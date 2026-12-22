@@ -86,6 +86,12 @@ few lines, and link the PR or the docs page for the rest.
 - `interactive.Confirm.Cancel` (`data-cui-confirm-cancel`) labels the button
   that declines a confirm dialog, and `ui.FormConfig.LeaveGuardCancel` the
   one that keeps the reader on a form with unsaved edits.
+- `interactive.Confirm.If` (`data-cui-confirm-if`) asks a confirm question only
+  while a field its selector matches holds words
+  ([runtime contract](framework/docs/content/runtime-contract.md)).
+- A tab nobody is looking at closes its event stream, unless it shows a
+  `data-cui-push` island, and joins again when it is seen, so many open tabs no
+  longer use up the browser's connections ([live data](framework/docs/content/live-data.md)).
 - `auth.MagicLinkConfig.OnFailureURL` sends a used or expired magic link to a
   page of the app, with the reason in `?error=`, instead of answering JSON
   ([auth](framework/docs/content/auth.md)).
@@ -209,6 +215,14 @@ few lines, and link the PR or the docs page for the rest.
   when no origin is stamped at build time.
 
 ### Fixed
+
+- A live region with a form no longer syncs as changed each time its channel
+  is bumped. The form's CSRF token, masked anew in every render, counted as
+  new content, so a reader who was typing saw "this changed" for nothing.
+- The toast that says no answer came to a submit leaves when a later submit is
+  answered, instead of staying after the connection is back.
+- A server's refusal of a `ui.FileUpload` is dressed as an error, and an error
+  of several lines keeps its lines.
 
 - A live region's swap no longer moves what the reader is looking at, and a
   form that emptied itself after its save lets the region's new content in.
