@@ -5,12 +5,13 @@ package settings
 import (
 	"fmt"
 	"os"
-	"syscall"
+
+	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
 func openRegularReadOnly(path string) (*os.File, error) {
 	// Open with O_NONBLOCK so a FIFO (or a symlink to one) never blocks Open.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|fileperm.OpenNonblock, 0)
 	if err != nil {
 		return nil, err
 	}
