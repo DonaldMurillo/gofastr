@@ -41,10 +41,14 @@ if [ "$ACTION" = synchronize ] || [ "$ACTION" = reopened ]; then
   fi
 fi
 
-verdict
-post "$state" "$why"
-# A push can take the label off between the read and the post above.
-if [ "$state" = success ]; then
+# Runs for one pull request can overlap, so read the labels again after each
+# post: whichever run posts last then leaves the status matching the labels.
+posted=""
+for _ in 1 2 3 4 5; do
   verdict
-  if [ "$state" != success ]; then post "$state" "$why"; fi
-fi
+  if [ "$state: $why" = "$posted" ]; then exit 0; fi
+  post "$state" "$why"
+  posted="$state: $why"
+done
+echo "the labels kept changing; the status may be out of date" >&2
+exit 1
