@@ -31,7 +31,9 @@ few lines, and link the PR or the docs page for the rest.
   the whole app, its server and SQLite included, in the visitor's browser, and
   `--target=cloudflare` writes a Cloudflare Worker that runs it in a Durable
   Object. Both name the packages that cannot work there; `--check` runs only
-  that check. Open the database through `sqlite/stdlib`. See
+  that check. Open the database through `sqlite/stdlib`. A handler of a
+  browser build passes a request on to a server with
+  `X-Gofastr-Answer: network`. See
   [WebAssembly builds](framework/docs/content/wasm.md).
 - `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
   banner (`Consent`), keeps the choice in a first-party cookie, and loads
