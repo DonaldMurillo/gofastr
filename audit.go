@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -50,7 +51,9 @@ func (m *memberStore) auditTrail(ctx context.Context, entity string, page int) (
 		}
 		var sides struct{ Old, New map[string]any }
 		if diff != "" {
-			if err := json.Unmarshal([]byte(diff), &sides); err != nil {
+			dec := json.NewDecoder(strings.NewReader(diff))
+			dec.UseNumber()
+			if err := dec.Decode(&sides); err != nil {
 				return nil, 0, err
 			}
 		}
@@ -75,9 +78,9 @@ func (s *AuditScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 
 func (s *AuditScreen) RenderCtx(ctx context.Context) render.HTML {
 	q := app.QueryFromContext(ctx)
-	entity := q.Get("entity")
-	if !slices.Contains(entities.Audited, entity) {
-		entity = ""
+	entity := ""
+	if i := slices.Index(entities.Audited, q.Get("entity")); i >= 0 {
+		entity = entities.Audited[i]
 	}
 	page, _ := strconv.Atoi(q.Get("p"))
 	page = min(max(page, 1), 100000)
