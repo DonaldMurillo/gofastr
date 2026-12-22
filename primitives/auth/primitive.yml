@@ -233,6 +233,12 @@ invariants:
     enforced_by:
       - test: battery/auth.TestDevSessionDoesNotSkipASecondFactor
       - test: battery/auth.TestDevSessionSignsInByEmailOrID
+  - id: dev-account-with-no-roles
+    rule: DevCreateUser gives an account the default roles when its roles are nil and stores none when they are an empty list.
+    enforced_by:
+      - test: battery/auth.TestDevSessionSignsInByEmailOrID
+      - test: battery/auth.TestDevAccountWithNoRoles
+      - test: framework.TestDevPeopleTools
   - id: own-dev-people-kept
     rule: Attaching the manager hands its accounts to the dev tools only when the app has set none.
     enforced_by:

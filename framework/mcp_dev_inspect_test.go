@@ -490,6 +490,14 @@ func TestDevPeopleTools(t *testing.T) {
 	if made.Email != "bob@example.com" || !slices.Equal(made.Roles, []string{"admin", "staff"}) {
 		t.Errorf("made = %+v", made)
 	}
+	for want, args := range map[string]map[string]any{
+		`"roles":[]`:   {"email": "none@example.com", "roles": []any{}},
+		`"roles":null`: {"email": "default@example.com"},
+	} {
+		if out := callDev(t, a, "dev_user_create", args, nil); !strings.Contains(out.Content[0].Text, want) {
+			t.Errorf("%v = %s, want %s passed on", args, out.Content[0].Text, want)
+		}
+	}
 	if out := callDev(t, a, "dev_user_create", map[string]any{"email": "c@example.com", "roles": []any{1}}, nil); !out.IsError {
 		t.Errorf("a numeric role was taken: %+v", out)
 	}

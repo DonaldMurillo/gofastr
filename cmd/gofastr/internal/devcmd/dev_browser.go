@@ -49,6 +49,7 @@ func (b *devBridge) browserTools() []bridgeTool {
 				"scheme":     map[string]any{"type": "string", "enum": []any{"light", "dark"}, "description": "Colour scheme to ask the page for."},
 			}),
 			handler: b.browserOpen,
+			effect:  movesBrowser,
 		},
 		{
 			name: "browser_act",
@@ -62,6 +63,7 @@ func (b *devBridge) browserTools() []bridgeTool {
 				})},
 			}),
 			handler: b.browserAct,
+			effect:  acts,
 		},
 		{
 			name:        "browser_page",
@@ -86,12 +88,14 @@ func (b *devBridge) browserTools() []bridgeTool {
 			description: "Run JavaScript in the open page and return its value; a promise is waited for. Use it for what the other tools do not show, such as a computed style.",
 			schema:      object([]string{"js"}, map[string]any{"js": field("string", "An expression, or statements whose last one is the value.")}),
 			handler:     b.browserEval,
+			effect:      acts,
 		},
 		{
 			name:        "browser_audit",
 			description: "Check the open page for accessibility problems with axe, in light and in dark mode, and return each one with the elements it is on. The page reloads afterwards.",
 			schema:      object(nil, map[string]any{}),
 			handler:     b.browserAudit,
+			effect:      movesBrowser,
 		},
 	}
 }

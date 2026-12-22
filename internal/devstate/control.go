@@ -1,9 +1,11 @@
 package devstate
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"strings"
@@ -74,35 +76,73 @@ func (r *Recorder) Restarts(ctx context.Context) <-chan struct{} {
 }
 
 // Mark is a place in the recorded output that Since reads on from.
-type Mark struct{ size int }
+type Mark struct {
+	file os.FileInfo
+	head []byte
+}
+
+// in reports whether data, read from file, goes on from m. A file made later can get a deleted one's identity, so the
+// text up to the mark has to match too.
+func (m Mark) in(file os.FileInfo, data []byte) bool {
+	return m.file != nil && file != nil && os.SameFile(m.file, file) && bytes.HasPrefix(data, m.head)
+}
 
 // MarkOutput is the end of the output recorded in dir so far.
 func MarkOutput(dir string) Mark {
-	data, err := readRecord(dir, outputFile)
+	file, data, err := readIdentified(dir, outputFile)
 	if err != nil {
 		return Mark{}
 	}
-	return Mark{len(data)}
+	return Mark{file, data}
 }
 
 // Since is what was printed after m, newest kept, as plain text.
 func Since(dir string, m Mark) (string, error) {
-	now, err := readRecord(dir, outputFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
+	file, text, err := readIdentified(dir, outputFile)
 	if err != nil {
 		return "", err
 	}
-	if len(now) < m.size {
-		old, err := readRecord(dir, olderFile)
+	if m.in(file, text) {
+		text = text[len(m.head):]
+	} else {
+		older, old, err := readIdentified(dir, olderFile)
 		if err != nil {
 			return "", err
 		}
-		now, m.size = append(old, now...), min(m.size, len(old))
+		if m.in(older, old) {
+			old = old[len(m.head):]
+		}
+		text = append(old, text...)
 	}
-	out := Query{AllBuilds: true}.pick(string(now[m.size:]))
+	out := Query{AllBuilds: true}.pick(string(text))
 	return clip(strings.Join(out, "\n")), nil
+}
+
+// readIdentified is a file of the recorded output and its identity, both empty when there is none.
+func readIdentified(dir, name string) (os.FileInfo, []byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, noneYet(err)
+	}
+	defer root.Close()
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, nil, noneYet(err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := io.ReadAll(f)
+	return info, data, err
+}
+
+func noneYet(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // SessionTool is the app tool gofastr dev mcp signs its browser in with. It stays off the bridge's own list, so no

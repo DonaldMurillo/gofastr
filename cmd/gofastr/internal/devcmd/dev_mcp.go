@@ -134,9 +134,8 @@ func newDevBridge(dir string, out io.Writer) (*devBridge, error) {
 	b.srv.SetServerName("gofastr dev")
 	b.srv.SetInstructions(bridgeInstructions)
 	for _, t := range b.ownTools() {
-		readOnly := !t.acts
 		if err := b.srv.RegisterTool(t.name, t.description, t.schema, devstate.Explained(t.handler), mcp.WithAnnotations(mcp.Annotations{
-			ReadOnlyHint: &readOnly, DestructiveHint: &t.acts, IdempotentHint: &readOnly, OpenWorldHint: mcp.Bool(false),
+			ReadOnlyHint: mcp.Bool(t.effect == reads), DestructiveHint: mcp.Bool(t.effect == acts), IdempotentHint: mcp.Bool(t.effect != acts), OpenWorldHint: mcp.Bool(false),
 		})); err != nil {
 			return nil, err
 		}
@@ -150,8 +149,17 @@ type bridgeTool struct {
 	name, description string
 	schema            map[string]any
 	handler           mcp.ToolHandler
-	acts              bool
+	effect            effect
 }
+
+// effect is what a call can change, which its hints tell the client.
+type effect int
+
+const (
+	reads        effect = iota
+	movesBrowser        // the page the browser shows, or who it is signed in as
+	acts                // the app or its data, once more each time
+)
 
 func (b *devBridge) ownTools() []bridgeTool {
 	var out []bridgeTool
@@ -169,7 +177,7 @@ func (b *devBridge) ownTools() []bridgeTool {
 		name: devstate.RestartTool,
 		description: "Rebuild and restart the app now, wait for it, and return what dev_status does. A save already does this. " +
 			"Use it after a change the watcher does not see, such as an environment file, or to start the app again after it exited.",
-		schema: object(nil, map[string]any{}), handler: b.restart, acts: true,
+		schema: object(nil, map[string]any{}), handler: b.restart, effect: acts,
 	}, bridgeTool{
 		name: devstate.CallTool,
 		description: "Call one of the app's tools by its name. Use it for a tool that the app has and you were not offered, such as one just added with app.AddDevTool. " +
@@ -178,7 +186,7 @@ func (b *devBridge) ownTools() []bridgeTool {
 			"tool":      field("string", "The tool's name."),
 			"arguments": field("object", "Its arguments."),
 		}),
-		handler: b.callAny, acts: true,
+		handler: b.callAny, effect: acts,
 	})
 	return append(out, b.browserTools()...)
 }

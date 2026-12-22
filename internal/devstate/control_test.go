@@ -122,3 +122,36 @@ func TestAnswerSendsLongTextUnquoted(t *testing.T) {
 		t.Errorf("explained = %+v", r)
 	}
 }
+
+func TestSinceFollowsTheMarkAcrossRotations(t *testing.T) {
+	old := maxOutputFile
+	maxOutputFile = 100
+	defer func() { maxOutputFile = old }()
+	line := func(c string, n int) string { return strings.Repeat(c, n-1) + "\n" }
+	for name, tc := range map[string]struct {
+		before, after []string
+		want          string
+	}{
+		"new file shorter than the mark":    {[]string{line("a", 60)}, []string{line("b", 30), line("c", 20)}, line("b", 30) + line("c", 20)},
+		"new file longer than the mark":     {[]string{line("a", 20)}, []string{line("b", 70), line("c", 90)}, line("b", 70) + line("c", 90)},
+		"new file starts as the old did":    {[]string{line("a", 20)}, []string{line("b", 70), line("a", 20), line("c", 70)}, line("b", 70) + line("a", 20) + line("c", 70)},
+		"marked while empty":                {nil, []string{line("b", 70), line("c", 90)}, line("b", 70) + line("c", 90)},
+		"marked file gone, the rest is new": {[]string{line("a", 20)}, []string{line("b", 90), line("c", 90), line("d", 90)}, line("c", 90) + line("d", 90)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newLoop(t, t.TempDir())
+			out := r.Tee(io.Discard)
+			for _, text := range tc.before {
+				io.WriteString(out, text)
+			}
+			mark := MarkOutput(r.Dir())
+			for _, text := range tc.after {
+				io.WriteString(out, text)
+			}
+			got, err := Since(r.Dir(), mark)
+			if err != nil || strings.TrimSpace(got) != strings.TrimSpace(tc.want) {
+				t.Errorf("Since = %q, %v, want %q", got, err, tc.want)
+			}
+		})
+	}
+}
