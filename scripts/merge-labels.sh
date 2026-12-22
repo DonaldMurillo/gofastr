@@ -54,11 +54,16 @@ verdict() {
 }
 
 if [ "$ACTION" = synchronize ] || [ "$ACTION" = reopened ]; then
+  # A late run for an older push takes the label off a newer commit, so the
+  # current head comes first. It turns pending before the label comes off: a
+  # failure in between must not leave a success behind.
+  head=$(for _ in 1 2 3; do
+    if gh api "repos/$REPO/pulls/$PR" --jq .head.sha; then break; fi
+    sleep "${RETRY_DELAY:-2}"
+  done)
+  if [ "${head:?could not read the head commit}" != "$SHA" ]; then TARGETS="$head $SHA"; fi
+  post pending "Taking $READY off after a push or a reopen"
   drop_ready
-  # A late run for an older push takes the label off a newer commit, so
-  # that commit needs the new status too.
-  head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
-  if [ "$head" != "$SHA" ]; then TARGETS="$SHA $head"; fi
 fi
 
 # Runs for one pull request can overlap, so read the labels again after each
