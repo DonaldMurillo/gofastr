@@ -618,7 +618,6 @@
 197 cmd/gofastr/internal/appgen/generate_cli_openapi.go oaBuildOp
 40 cmd/gofastr/internal/appgen/generate_cli_openapi.go oaGoType
 96 cmd/gofastr/internal/appgen/generate_cli_openapi.go oaResolveIn
-48 cmd/gofastr/internal/appgen/generate_cli_openapi_render.go renderCLIOpRunner
 37 cmd/gofastr/internal/appgen/generate_cli_openapi_render.go renderCLIOpsFile
 22 cmd/gofastr/internal/appgen/generate_cli_openapi_test.go TestOpenAPICLI_RoundTripLiveServer
 16 cmd/gofastr/internal/appgen/generate_cli_openapi_test.go TestOpenAPICLI_SpecModel

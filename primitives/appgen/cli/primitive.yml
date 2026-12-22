@@ -71,6 +71,10 @@ invariants:
       - test: cmd/gofastr/internal/generatecmd.TestCLIRefusesEditedLegacyFile
       - test: cmd/gofastr/internal/generatecmd.TestCLIUnmarkedLegacyNeedsForce
       - test: cmd/gofastr/internal/generatecmd.TestCLIRefusesSymlinkedClientDir
+  - id: openapi-url-flag-is-never-a-body-field
+    rule: A --from-openapi command names in its help the body fields that only --json can set. Without --json it sends nothing when a required one is missing, or when --url is given and the body has a url field, since --url names the server the token goes to.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSECURITY_CLIBodyFieldIsNotTheServer
   - id: openapi-json-refuses-only-body-flags
     rule: A --from-openapi command refuses --json beside one of its body-field flags and accepts it beside a query flag.
     enforced_by:

@@ -198,6 +198,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A CLI made with `gofastr generate cli --from-openapi` no longer sends your
+  token to the address of a webhook. On an operation whose body has a `url`
+  field, `--url https://example.com/hook` was taken as the server, and the call
+  went there. It is now refused, as is a call without a required body field that
+  has no flag of its own; the
+  [command's help](framework/docs/content/app-cli.md) lists those fields.
+  Generate your CLI again to get this.
 - `DiffSchema` on Postgres changes a table's key when the tables relate to each
   other in a circle. Applying the diff failed with "there is no unique
   constraint matching given keys".

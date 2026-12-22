@@ -3,6 +3,7 @@ package appgen
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
@@ -177,28 +178,87 @@ func paramString(varName string, p cliOpParam) string {
 func renderCLIOpRunner(sb *strings.Builder, spec cliSpec, op cliOp) {
 	fmt.Fprintf(sb, "\nfunc runOp%s(args []string) int {\n", op.GoName)
 	fmt.Fprintf(sb, "\tfs := newFlagSet(%q)\n", op.Command)
+	writeOpFlags(sb, op)
 
-	usage := func(p cliOpParam, kind string) string {
-		u := kind + " parameter"
-		if p.Description == "" {
-			if p.Required {
-				u += " (required)"
-			}
-			return u
-		}
-		if p.Required {
-			u += ", required"
-		}
-		return p.Description + " (" + u + ")"
+	sb.WriteString("\tg, code := parseGlobals(fs, args)\n\tif g == nil {\n\t\treturn code\n\t}\n")
+	if opNeedsVisited(op) {
+		sb.WriteString("\tvisited := map[string]bool{}\n\tfs.Visit(func(f *flag.Flag) { visited[f.Name] = true })\n")
 	}
+
+	writeOpChecks(sb, op)
+	writeOARequestParts(sb, op, func(in string, i int, p cliOpParam) (list, value, cond string) {
+		v := fmt.Sprintf("%sp%d", in[:1], i)
+		return v, paramString(v, p), fmt.Sprintf("visited[%q]", p.Flag)
+	})
+
+	caller := "g.client"
+	if op.AuthHeader != "" {
+		caller = "authed"
+		fmt.Fprintf(sb, "\tauthed := *g.client\n\tif authed.Token != \"\" {\n\t\thdr.Set(%q, %q+authed.Token)\n\t\tauthed.Token = \"\"\n\t}\n", op.AuthHeader, op.AuthPrefix)
+	}
+
+	switch op.BodyKind {
+	case "json":
+		writeJSONSend(sb, op, caller)
+	case "raw":
+		writeRawSend(sb, op, caller)
+	case "binary":
+		writeBinarySend(sb, op, caller)
+	default:
+		fmt.Fprintf(sb, "\tdata, respCT, err := %s.DoRaw(g.ctx, %q, path, q, hdr, \"\", nil)\n", caller, op.Method)
+	}
+	sb.WriteString("\tif err != nil {\n\t\treturn apiFail(err)\n\t}\n\treturn printResponse(data, respCT)\n}\n")
+}
+
+func wireNames(fields []cliOpBodyField) string {
+	names := make([]string, len(fields))
+	for i, f := range fields {
+		names[i] = strconv.Quote(f.Wire)
+	}
+	return strings.Join(names, ", ")
+}
+
+// writeNoFlagRefusals stops a call that needs --json. --url names the server
+// the token goes to, so on a body with a url field it is refused, not guessed.
+func writeNoFlagRefusals(sb *strings.Builder, fields []cliOpBodyField, built string) {
+	refuse := func(cond, format, args string) {
+		fmt.Fprintf(sb, "\tif *jsonF == \"\"%s {\n\t\tfmt.Fprintf(os.Stderr, %q%s)\n\t\treturn 2\n\t}\n", cond, format+"\n", args)
+	}
+	for _, f := range fields {
+		if f.Flag == "url" {
+			refuse(` && visited["url"]`, "--url names the server, not the body field %q: pass the body with --json, or name the server in $%s_URL",
+				fmt.Sprintf(", %q, envPrefix", f.Wire))
+		}
+	}
+	required := slices.DeleteFunc(slices.Clone(fields), func(f cliOpBodyField) bool { return !f.Required })
+	if len(required) > 0 {
+		refuse(built, "the body needs %s, which has no flag: pass the body with --json", fmt.Sprintf(", %q", wireNames(required)))
+	}
+}
+
+func paramUsage(p cliOpParam, kind string) string {
+	u := kind + " parameter"
+	if p.Description == "" {
+		if p.Required {
+			u += " (required)"
+		}
+		return u
+	}
+	if p.Required {
+		u += ", required"
+	}
+	return p.Description + " (" + u + ")"
+}
+
+func writeOpFlags(sb *strings.Builder, op cliOp) {
 	for i, p := range op.PathParams {
-		flagDecl(sb, fmt.Sprintf("pp%d", i), p, usage(p, "path"))
+		flagDecl(sb, fmt.Sprintf("pp%d", i), p, paramUsage(p, "path"))
 	}
 	for i, p := range op.QueryParams {
-		flagDecl(sb, fmt.Sprintf("qp%d", i), p, usage(p, "query"))
+		flagDecl(sb, fmt.Sprintf("qp%d", i), p, paramUsage(p, "query"))
 	}
 	for i, p := range op.HeaderParams {
-		flagDecl(sb, fmt.Sprintf("hp%d", i), p, usage(p, "header"))
+		flagDecl(sb, fmt.Sprintf("hp%d", i), p, paramUsage(p, "header"))
 	}
 	switch op.BodyKind {
 	case "json":
@@ -209,7 +269,11 @@ func renderCLIOpRunner(sb *strings.Builder, spec cliSpec, op cliOp) {
 			}
 			flagDecl(sb, fmt.Sprintf("bf%d", i), cliOpParam{Flag: f.Flag, GoType: f.GoType}, u)
 		}
-		sb.WriteString("\tjsonF := fs.String(\"json\", \"\", \"raw JSON body (inline, @file, or - for stdin); mutually exclusive with field flags\")\n")
+		u := "raw JSON body (inline, @file, or - for stdin); mutually exclusive with field flags"
+		if len(op.NoFlagFields) > 0 {
+			u += "; the only way to set " + wireNames(op.NoFlagFields)
+		}
+		fmt.Fprintf(sb, "\tjsonF := fs.String(\"json\", \"\", %q)\n", u)
 	case "raw":
 		sb.WriteString("\tjsonF := fs.String(\"json\", \"\", \"raw JSON body (inline, @file, or - for stdin)\")\n")
 	case "binary":
@@ -219,12 +283,9 @@ func renderCLIOpRunner(sb *strings.Builder, spec cliSpec, op cliOp) {
 		}
 		fmt.Fprintf(sb, "\tfileF := fs.String(\"file\", \"\", %q)\n", usage)
 	}
+}
 
-	sb.WriteString("\tg, code := parseGlobals(fs, args)\n\tif g == nil {\n\t\treturn code\n\t}\n")
-	if opNeedsVisited(op) {
-		sb.WriteString("\tvisited := map[string]bool{}\n\tfs.Visit(func(f *flag.Flag) { visited[f.Name] = true })\n")
-	}
-
+func writeOpChecks(sb *strings.Builder, op cliOp) {
 	var required []cliOpParam
 	required = append(required, op.PathParams...)
 	for _, p := range op.QueryParams {
@@ -241,68 +302,62 @@ func renderCLIOpRunner(sb *strings.Builder, spec cliSpec, op cliOp) {
 		fmt.Fprintf(sb, "\tif !visited[%q] {\n\t\tfmt.Fprintln(os.Stderr, \"--%s is required\")\n\t\treturn 2\n\t}\n", p.Flag, p.Flag)
 	}
 	if op.BodyKind == "json" {
-		flags := make([]string, 0, len(op.BodyFields))
-		for _, f := range op.BodyFields {
-			flags = append(flags, fmt.Sprintf("%q", f.Flag))
-		}
-		fmt.Fprintf(sb, "\tfieldSet := false\n\tfor _, fl := range []string{%s} {\n\t\tif visited[fl] {\n\t\t\tfieldSet = true\n\t\t}\n\t}\n", strings.Join(flags, ", "))
-		built := ""
-		if !op.BodyRequired {
-			built = " && fieldSet"
-		}
-		for _, f := range op.BodyFields {
-			if !f.Required {
-				continue
-			}
-			fmt.Fprintf(sb, "\tif *jsonF == \"\"%s && !visited[%q] {\n\t\tfmt.Fprintln(os.Stderr, \"--%s is required (or pass --json)\")\n\t\treturn 2\n\t}\n", built, f.Flag, f.Flag)
-		}
+		writeJSONChecks(sb, op)
 	}
 	if op.BodyKind == "binary" && op.BodyRequired {
 		sb.WriteString("\tif *fileF == \"\" {\n\t\tfmt.Fprintln(os.Stderr, \"--file is required\")\n\t\treturn 2\n\t}\n")
 	}
+}
 
-	writeOARequestParts(sb, op, func(in string, i int, p cliOpParam) (list, value, cond string) {
-		v := fmt.Sprintf("%sp%d", in[:1], i)
-		return v, paramString(v, p), fmt.Sprintf("visited[%q]", p.Flag)
-	})
-
-	caller := "g.client"
-	if op.AuthHeader != "" {
-		caller = "authed"
-		fmt.Fprintf(sb, "\tauthed := *g.client\n\tif authed.Token != \"\" {\n\t\thdr.Set(%q, %q+authed.Token)\n\t\tauthed.Token = \"\"\n\t}\n", op.AuthHeader, op.AuthPrefix)
+func writeJSONChecks(sb *strings.Builder, op cliOp) {
+	flags := make([]string, 0, len(op.BodyFields))
+	for _, f := range op.BodyFields {
+		flags = append(flags, fmt.Sprintf("%q", f.Flag))
 	}
-
-	switch op.BodyKind {
-	case "json":
-		sb.WriteString("\tif *jsonF != \"\" && fieldSet {\n\t\tfmt.Fprintln(os.Stderr, \"--json and body field flags are mutually exclusive\")\n\t\treturn 2\n\t}\n")
-		sb.WriteString("\tbodySet := *jsonF != \"\" || fieldSet\n")
-		if op.BodyRequired {
-			sb.WriteString("\tif !bodySet {\n\t\tfmt.Fprintln(os.Stderr, \"a request body is required: pass body field flags or --json\")\n\t\treturn 2\n\t}\n")
-		}
-		sb.WriteString("\tct := \"\"\n\tvar rdr io.Reader\n\tif bodySet {\n")
-		sb.WriteString("\t\tvar payload []byte\n\t\tif *jsonF != \"\" {\n\t\t\traw, err := readJSONArg(*jsonF)\n\t\t\tif err != nil {\n\t\t\t\treturn apiFail(err)\n\t\t\t}\n\t\t\tvar parsed map[string]any\n\t\t\tif err := decodeJSON(raw, &parsed); err != nil {\n\t\t\t\tfmt.Fprintf(os.Stderr, \"--json: %v\\n\", err)\n\t\t\t\treturn 2\n\t\t\t}\n\t\t\tpayload = raw\n\t\t} else {\n\t\t\tbody := map[string]any{}\n")
-		for i, f := range op.BodyFields {
-			fmt.Fprintf(sb, "\t\t\tif visited[%q] {\n\t\t\t\tbody[%q] = *bf%d\n\t\t\t}\n", f.Flag, f.Wire, i)
-		}
-		sb.WriteString("\t\t\tvar err error\n\t\t\tpayload, err = json.Marshal(body)\n\t\t\tif err != nil {\n\t\t\t\treturn apiFail(err)\n\t\t\t}\n\t\t}\n")
-		sb.WriteString("\t\tct = \"application/json\"\n\t\trdr = bytes.NewReader(payload)\n\t}\n")
-		fmt.Fprintf(sb, "\tdata, respCT, err := %s.DoRaw(g.ctx, %q, path, q, hdr, ct, rdr)\n", caller, op.Method)
-	case "raw":
-		if op.BodyRequired {
-			sb.WriteString("\tif *jsonF == \"\" {\n\t\tfmt.Fprintln(os.Stderr, \"a request body is required: pass --json\")\n\t\treturn 2\n\t}\n")
-		}
-		sb.WriteString("\tct := \"\"\n\tvar rdr io.Reader\n\tif *jsonF != \"\" {\n\t\tpayload, err := readJSONArg(*jsonF)\n\t\tif err != nil {\n\t\t\treturn apiFail(err)\n\t\t}\n\t\tct = \"application/json\"\n\t\trdr = bytes.NewReader(payload)\n\t}\n")
-		fmt.Fprintf(sb, "\tdata, respCT, err := %s.DoRaw(g.ctx, %q, path, q, hdr, ct, rdr)\n", caller, op.Method)
-	case "binary":
-		if op.BodyRequired {
-			sb.WriteString("\tf, err := openBodyFile(*fileF)\n\tif err != nil {\n\t\treturn apiFail(err)\n\t}\n\tif f != os.Stdin {\n\t\tdefer f.Close()\n\t}\n")
-			fmt.Fprintf(sb, "\tdata, respCT, err := %s.DoRaw(g.ctx, %q, path, q, hdr, %q, f)\n", caller, op.Method, op.BodyContentType)
-			break
-		}
-		fmt.Fprintf(sb, "\tct := \"\"\n\tvar rdr io.Reader\n\tif *fileF != \"\" {\n\t\tf, err := openBodyFile(*fileF)\n\t\tif err != nil {\n\t\t\treturn apiFail(err)\n\t\t}\n\t\tif f != os.Stdin {\n\t\t\tdefer f.Close()\n\t\t}\n\t\tct, rdr = %q, f\n\t}\n", op.BodyContentType)
-		fmt.Fprintf(sb, "\tdata, respCT, err := %s.DoRaw(g.ctx, %q, path, q, hdr, ct, rdr)\n", caller, op.Method)
-	default:
-		fmt.Fprintf(sb, "\tdata, respCT, err := %s.DoRaw(g.ctx, %q, path, q, hdr, \"\", nil)\n", caller, op.Method)
+	fmt.Fprintf(sb, "\tfieldSet := false\n\tfor _, fl := range []string{%s} {\n\t\tif visited[fl] {\n\t\t\tfieldSet = true\n\t\t}\n\t}\n", strings.Join(flags, ", "))
+	built := ""
+	if !op.BodyRequired {
+		built = " && fieldSet"
 	}
-	sb.WriteString("\tif err != nil {\n\t\treturn apiFail(err)\n\t}\n\treturn printResponse(data, respCT)\n}\n")
+	for _, f := range op.BodyFields {
+		if !f.Required {
+			continue
+		}
+		fmt.Fprintf(sb, "\tif *jsonF == \"\"%s && !visited[%q] {\n\t\tfmt.Fprintln(os.Stderr, \"--%s is required (or pass --json)\")\n\t\treturn 2\n\t}\n", built, f.Flag, f.Flag)
+	}
+	writeNoFlagRefusals(sb, op.NoFlagFields, built)
+}
+
+func writeJSONSend(sb *strings.Builder, op cliOp, caller string) {
+	sb.WriteString("\tif *jsonF != \"\" && fieldSet {\n\t\tfmt.Fprintln(os.Stderr, \"--json and body field flags are mutually exclusive\")\n\t\treturn 2\n\t}\n")
+	sb.WriteString("\tbodySet := *jsonF != \"\" || fieldSet\n")
+	if op.BodyRequired {
+		sb.WriteString("\tif !bodySet {\n\t\tfmt.Fprintln(os.Stderr, \"a request body is required: pass body field flags or --json\")\n\t\treturn 2\n\t}\n")
+	}
+	sb.WriteString("\tct := \"\"\n\tvar rdr io.Reader\n\tif bodySet {\n")
+	sb.WriteString("\t\tvar payload []byte\n\t\tif *jsonF != \"\" {\n\t\t\traw, err := readJSONArg(*jsonF)\n\t\t\tif err != nil {\n\t\t\t\treturn apiFail(err)\n\t\t\t}\n\t\t\tvar parsed map[string]any\n\t\t\tif err := decodeJSON(raw, &parsed); err != nil {\n\t\t\t\tfmt.Fprintf(os.Stderr, \"--json: %v\\n\", err)\n\t\t\t\treturn 2\n\t\t\t}\n\t\t\tpayload = raw\n\t\t} else {\n\t\t\tbody := map[string]any{}\n")
+	for i, f := range op.BodyFields {
+		fmt.Fprintf(sb, "\t\t\tif visited[%q] {\n\t\t\t\tbody[%q] = *bf%d\n\t\t\t}\n", f.Flag, f.Wire, i)
+	}
+	sb.WriteString("\t\t\tvar err error\n\t\t\tpayload, err = json.Marshal(body)\n\t\t\tif err != nil {\n\t\t\t\treturn apiFail(err)\n\t\t\t}\n\t\t}\n")
+	sb.WriteString("\t\tct = \"application/json\"\n\t\trdr = bytes.NewReader(payload)\n\t}\n")
+	fmt.Fprintf(sb, "\tdata, respCT, err := %s.DoRaw(g.ctx, %q, path, q, hdr, ct, rdr)\n", caller, op.Method)
+}
+
+func writeRawSend(sb *strings.Builder, op cliOp, caller string) {
+	if op.BodyRequired {
+		sb.WriteString("\tif *jsonF == \"\" {\n\t\tfmt.Fprintln(os.Stderr, \"a request body is required: pass --json\")\n\t\treturn 2\n\t}\n")
+	}
+	sb.WriteString("\tct := \"\"\n\tvar rdr io.Reader\n\tif *jsonF != \"\" {\n\t\tpayload, err := readJSONArg(*jsonF)\n\t\tif err != nil {\n\t\t\treturn apiFail(err)\n\t\t}\n\t\tct = \"application/json\"\n\t\trdr = bytes.NewReader(payload)\n\t}\n")
+	fmt.Fprintf(sb, "\tdata, respCT, err := %s.DoRaw(g.ctx, %q, path, q, hdr, ct, rdr)\n", caller, op.Method)
+}
+
+func writeBinarySend(sb *strings.Builder, op cliOp, caller string) {
+	if op.BodyRequired {
+		sb.WriteString("\tf, err := openBodyFile(*fileF)\n\tif err != nil {\n\t\treturn apiFail(err)\n\t}\n\tif f != os.Stdin {\n\t\tdefer f.Close()\n\t}\n")
+		fmt.Fprintf(sb, "\tdata, respCT, err := %s.DoRaw(g.ctx, %q, path, q, hdr, %q, f)\n", caller, op.Method, op.BodyContentType)
+		return
+	}
+	fmt.Fprintf(sb, "\tct := \"\"\n\tvar rdr io.Reader\n\tif *fileF != \"\" {\n\t\tf, err := openBodyFile(*fileF)\n\t\tif err != nil {\n\t\t\treturn apiFail(err)\n\t\t}\n\t\tif f != os.Stdin {\n\t\t\tdefer f.Close()\n\t\t}\n\t\tct, rdr = %q, f\n\t}\n", op.BodyContentType)
+	fmt.Fprintf(sb, "\tdata, respCT, err := %s.DoRaw(g.ctx, %q, path, q, hdr, ct, rdr)\n", caller, op.Method)
 }
