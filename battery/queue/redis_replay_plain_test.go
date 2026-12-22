@@ -111,37 +111,74 @@ func TestRedisReplayWithoutScriptsNeedsItsRecord(t *testing.T) {
 // A replay that fails or panics at either list command leaves the job on the
 // failed list, once.
 func TestRedisReplayWithoutScriptsKeepsAFailedReplay(t *testing.T) {
-	for _, at := range []string{"LRem test:dead", "LPush test"} {
-		for _, panics := range []bool{false, true} {
-			name := at + " error"
-			if panics {
-				name = at + " panic"
+	fail := func() error { return errors.New("redis down") }
+	die := func() error { panic("client died") }
+	for _, tc := range []struct {
+		name, at string
+		fault    func() error
+	}{
+		{"remove fails", "LRem test:dead", fail},
+		{"remove panics", "LRem test:dead", die},
+		{"push fails", "LPush test", fail},
+		{"push panics", "LPush test", die},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, q, id := plainReplayQueue(t)
+			r.faultOnce(tc.at, tc.fault)
+			wantReplayFails(t, q, id)
+			wantFailedJobs(t, q, id)
+			if ok, err := q.ReplayJob(t.Context(), id); !ok || err != nil {
+				t.Fatalf("retried replay = %v, %v; want true", ok, err)
 			}
-			t.Run(name, func(t *testing.T) {
-				r, q, id := plainReplayQueue(t)
-				r.before = func(op, key string) error {
-					if op+" "+key != at {
-						return nil
-					}
-					r.before = nil
-					if panics {
-						panic("client died")
-					}
-					return errors.New("redis down")
-				}
-				func() {
-					defer func() { _ = recover() }()
-					if ok, err := q.ReplayJob(t.Context(), id); ok || err == nil {
-						t.Errorf("failed replay = %v, %v; want false and an error", ok, err)
-					}
-				}()
-				wantFailedJobs(t, q, id)
-				if ok, err := q.ReplayJob(t.Context(), id); !ok || err != nil {
-					t.Fatalf("retried replay = %v, %v; want true", ok, err)
-				}
-				assertSingleReplay(t, q, id)
-			})
+			assertSingleReplay(t, q, id)
+		})
+	}
+}
+
+// faultOnce runs fault in place of the first write named at.
+func (f *replayHookRedis) faultOnce(at string, fault func() error) {
+	f.before = func(op, key string) error {
+		if op+" "+key != at {
+			return nil
 		}
+		f.before = nil
+		return fault()
+	}
+}
+
+// dieAt fails the write named at and every write after it.
+func (f *replayHookRedis) dieAt(at string) {
+	dead := false
+	f.before = func(op, key string) error {
+		dead = dead || op+" "+key == at
+		if dead {
+			return errors.New("the process is gone")
+		}
+		return nil
+	}
+}
+
+// wantReplayFails replays id and wants an error or a panic, never a success.
+func wantReplayFails(t *testing.T, q *RedisQueue, id string) {
+	t.Helper()
+	defer func() { _ = recover() }()
+	if ok, err := q.ReplayJob(t.Context(), id); ok || err == nil {
+		t.Errorf("failed replay = %v, %v; want false and an error", ok, err)
+	}
+}
+
+func wantReplayRecords(t *testing.T, r *replayHookRedis, step string, want int) {
+	t.Helper()
+	if n := len(r.hashes["test:popped"]); n != want {
+		t.Fatalf("%s: %d replay records, want %d", step, n, want)
+	}
+}
+
+func reclaimAfter(t *testing.T, q *RedisQueue, d time.Duration) {
+	t.Helper()
+	q.now = func() time.Time { return time.Now().Add(d) }
+	if _, err := q.Reclaim(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -152,35 +189,15 @@ func TestRedisReclaimPutsBackAnInterruptedReplay(t *testing.T) {
 	for _, at := range []string{"LRem test:dead", "LPush test"} {
 		t.Run(at, func(t *testing.T) {
 			r, q, id := plainReplayQueue(t)
-			dead := false
-			r.before = func(op, key string) error {
-				if dead = dead || op+" "+key == at; dead {
-					return errors.New("the process is gone")
-				}
-				return nil
-			}
-			if ok, err := q.ReplayJob(t.Context(), id); ok || err == nil {
-				t.Fatalf("interrupted replay = %v, %v; want false and an error", ok, err)
-			}
+			r.dieAt(at)
+			wantReplayFails(t, q, id)
 			r.before = nil
-			if n := len(r.hashes["test:popped"]); n != 1 {
-				t.Fatalf("%d replay records after the crash, want 1", n)
-			}
-			reclaimAt := func(d time.Duration) {
-				q.now = func() time.Time { return time.Now().Add(d) }
-				if _, err := q.Reclaim(t.Context()); err != nil {
-					t.Fatal(err)
-				}
-			}
-			reclaimAt(0)
-			if n := len(r.hashes["test:popped"]); n != 1 {
-				t.Fatal("Reclaim took the record of a replay that may still be running")
-			}
-			reclaimAt(time.Minute)
+			wantReplayRecords(t, r, "after the crash", 1)
+			reclaimAfter(t, q, 0)
+			wantReplayRecords(t, r, "while the replay may still run", 1)
+			reclaimAfter(t, q, time.Minute)
+			wantReplayRecords(t, r, "after the timeout", 0)
 			wantFailedJobs(t, q, id)
-			if n := len(r.hashes["test:popped"]); n != 0 {
-				t.Errorf("%d replay records after Reclaim, want 0", n)
-			}
 			if job, err := q.Dequeue(t.Context()); !errors.Is(err, ErrNoJob) {
 				t.Errorf("Dequeue = %q, %v; want the job on the failed list only", job.ID, err)
 			}
