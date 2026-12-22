@@ -2,82 +2,149 @@ package localfirst
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
-func (d *device) store(ctx context.Context, out *outgoing, in syncResponse) error {
-	return d.quiet(ctx, func(ctx context.Context, tx *sql.Tx) error {
+type stored struct {
+	more  bool  // another round has something to send or fetch
+	unfit error // why a row from the server is not in this browser
+}
+
+func (d *device) store(ctx context.Context, out *outgoing, in syncResponse, failed map[key]bool) (did stored, err error) {
+	err = d.quiet(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if s, err := readSession(ctx, tx); err != nil {
 			return err
-		} else if s.Copy != out.copy {
+		} else if s.Copy != out.req.Copy {
 			return errGreet
 		}
 		// A row comes without its tenant or a hidden owner, which are the caller's.
 		ctx = handler.SetUser(tenant.SetTenantID(ctx, in.Tenant), in.User)
-		if err := d.settle(ctx, tx, out, in.Refused); err != nil {
+		changed, err := d.settle(ctx, tx, out.sent, in.Refused, failed)
+		if err != nil {
 			return err
 		}
-		if err := d.storeRows(ctx, tx, in.Buckets); err != nil {
+		if did.unfit, err = d.storeRows(ctx, tx, in.Buckets); err != nil {
 			return err
 		}
-		return d.save(ctx, tx, func(s *session) { s.answered(in, in.More || out.more) })
+		unseen, err := unseen(ctx, tx, out.sent)
+		if err != nil {
+			return err
+		}
+		did.more = in.More || out.more || changed || unseen
+		whole := !did.more && did.unfit == nil && in.Problem == ""
+		return d.save(ctx, tx, func(s *session) { s.answered(in, whole) })
 	})
+	return did, err
 }
 
-func (d *device) storeRows(ctx context.Context, tx *sql.Tx, buckets map[string][]bucket) error {
+// unseen reports a row in sent that the answer did not hold. The server has it
+// no more, but could not say so of a row this copy had not named.
+func unseen(ctx context.Context, tx *sql.Tx, sent []sentOp) (found bool, err error) {
+	if len(sent) > 0 {
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM _localfirst_base WHERE version = '')`).Scan(&found)
+	}
+	return found, err
+}
+
+func (d *device) storeRows(ctx context.Context, tx *sql.Tx, buckets map[string][]bucket) (unfit, err error) {
 	for _, e := range d.entities {
 		if len(buckets[e.name]) == 0 {
 			continue
 		}
-		if err := d.storeEntity(ctx, tx, e, buckets[e.name]); err != nil {
-			return fmt.Errorf("localfirst: store %s: %w", e.name, err)
+		no, err := d.storeEntity(ctx, tx, e, buckets[e.name])
+		if err != nil {
+			return nil, fmt.Errorf("localfirst: store %s: %w", e.name, err)
 		}
+		unfit = cmp.Or(unfit, no)
 	}
-	return nil
+	return unfit, nil
 }
 
-// settle records what became of each change sent.
-func (d *device) settle(ctx context.Context, tx *sql.Tx, out *outgoing, refused []refusal) error {
-	no := map[key]refusal{}
+// settle records what became of each change sent. changed says some row
+// changed again since.
+func (d *device) settle(ctx context.Context, tx *sql.Tx, sent []sentOp, refused []refusal, failed map[key]bool) (changed bool, err error) {
+	no, unborn := map[key]refusal{}, map[key]bool{}
 	for _, r := range refused {
 		no[key{r.Entity, r.ID}] = r
 	}
-	for _, k := range out.same {
-		if err := clearDirty(ctx, tx, k, out.seq); err != nil {
-			return err
+	for _, s := range sent {
+		_, isRefused := no[s.key]
+		unborn[s.key] = isRefused && s.op.New
+	}
+	if len(sent) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM _localfirst_sent WHERE n <= $1`, sent[len(sent)-1].op.N); err != nil {
+			return false, err
 		}
 	}
-	for k, sent := range out.sent {
-		r, isRefused := no[k]
-		var err error
-		switch {
-		case isRefused && r.Status >= http.StatusInternalServerError:
-			continue
-		case isRefused:
-			err = writeRefusal(ctx, tx, k, out.seq, false, r, sent.op)
-		case sent.row == nil:
-			//gofastr:allow(GOFASTR1502) the database is this process's own SQLite, so a statement costs no round trip
-			_, err = tx.ExecContext(ctx, `DELETE FROM _localfirst_base WHERE entity = $1 AND id = $2`, k.entity, k.id)
-		default:
-			err = writeBase(ctx, tx, k, baseRow{row: sent.row})
+	for _, s := range sent {
+		later, err := changedSince(ctx, tx, s.key, s.seq)
+		if err != nil {
+			return false, err
 		}
-		if err == nil && !isRefused {
-			err = clearDirty(ctx, tx, k, out.seq)
+		r, isRefused := no[s.key]
+		switch {
+		case !isRefused:
+			later = later || s.part
+			err = accept(ctx, tx, s)
+		case r.Status >= http.StatusInternalServerError:
+			failed[s.key] = true
+			err = writeFailure(ctx, tx, s, r)
+		case !d.lacksParent(s, unborn):
+			err = writeRefusal(ctx, tx, s, r)
 		}
 		if err != nil {
-			return err
+			return false, err
+		}
+		changed = changed || later
+	}
+	return changed, nil
+}
+
+// lacksParent reports whether s was refused because it points at a new row
+// that was: one of unborn.
+func (d *device) lacksParent(s sentOp, unborn map[key]bool) bool {
+	e := d.entity(s.entity)
+	for link := range e.links {
+		if p, ok := e.pointsAt(link, s.op.Set); ok && unborn[p] {
+			return true
 		}
 	}
-	return nil
+	return false
+}
+
+func changedSince(ctx context.Context, tx *sql.Tx, k key, seq int64) (later bool, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM _localfirst_dirty WHERE entity = $1 AND id = $2 AND last > $3)`, k.entity, k.id, seq).Scan(&later)
+	return later, err
+}
+
+func accept(ctx context.Context, tx *sql.Tx, s sentOp) (err error) {
+	if s.row == nil {
+		_, err = tx.ExecContext(ctx, `DELETE FROM _localfirst_base WHERE entity = $1 AND id = $2`, s.entity, s.id)
+	} else {
+		err = writeBase(ctx, tx, s.key, baseRow{row: s.row})
+	}
+	if err != nil {
+		return err
+	}
+	if err := dropMoves(ctx, tx, s.key, s.move); err != nil {
+		return err
+	}
+	if s.part {
+		return nil // what was left out is still to be sent
+	}
+	return clearDirty(ctx, tx, s.key, s.seq)
 }
 
 func clearDirty(ctx context.Context, tx *sql.Tx, k key, seq int64) error {
@@ -92,44 +159,55 @@ func clearDirty(ctx context.Context, tx *sql.Tx, k key, seq int64) error {
 	return nil
 }
 
-func writeRefusal(ctx context.Context, tx *sql.Tx, k key, seq int64, gone bool, r refusal, o op) error {
-	no, err := json.Marshal(r)
+func writeRefusal(ctx context.Context, tx *sql.Tx, s sentOp, r refusal) error {
+	return writeNo(ctx, tx, s, r, 0)
+}
+
+// writeFailure counts another time the server failed on s; from the third it
+// is shown among the refused.
+func writeFailure(ctx context.Context, tx *sql.Tx, s sentOp, r refusal) error {
+	return writeNo(ctx, tx, s, r, 1)
+}
+
+func writeNo(ctx context.Context, tx *sql.Tx, s sentOp, r refusal, tries int) error {
+	no, lost, err := asText(r, s.op)
 	if err != nil {
 		return err
 	}
-	lost, err := json.Marshal(o)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO _localfirst_refused (entity, id, seq, gone, refusal, op) VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT (entity, id) DO UPDATE SET seq = excluded.seq, gone = excluded.gone, refusal = excluded.refusal, op = excluded.op`,
-		k.entity, k.id, seq, gone, string(no), string(lost))
+	_, err = tx.ExecContext(ctx, `INSERT INTO _localfirst_refused (entity, id, seq, tries, refusal, op) VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (entity, id) DO UPDATE SET seq = excluded.seq, tries = excluded.tries * (tries + 1), refusal = excluded.refusal, op = excluded.op`,
+		s.entity, s.id, s.seq, tries, no, lost)
 	return err
 }
 
-func (d *device) storeEntity(ctx context.Context, tx *sql.Tx, e *replicated, buckets []bucket) error {
+func asText(r refusal, o op) (no, lost string, err error) {
+	a, errA := json.Marshal(r)
+	b, errB := json.Marshal(o)
+	return string(a), string(b), errors.Join(errA, errB)
+}
+
+func (d *device) storeEntity(ctx context.Context, tx *sql.Tx, e *replicated, buckets []bucket) (unfit, err error) {
 	have, err := readHoldings(ctx, tx, e.name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var incoming []*arrival
 	for _, b := range buckets {
 		if b.Bits < 0 || b.Bits > maxBits || b.N < 0 || b.N >= 1<<b.Bits {
-			return fmt.Errorf("the server named bucket %d of %d bits", b.N, b.Bits)
+			return nil, fmt.Errorf("the server named bucket %d of %d bits", b.N, b.Bits)
 		}
 		came, err := e.arrivals(ctx, tx, have, b.Rows)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		incoming = append(incoming, came...)
 		if err := d.dropGone(ctx, tx, e, have.bucket(b), b.Rows); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	return d.admit(ctx, tx, e, incoming)
 }
 
-// holdings is what this copy has of one entity as an answer arrives.
 type holdings struct {
 	rows     []row
 	versions map[string]string
@@ -164,7 +242,6 @@ func (h *holdings) bucket(b bucket) []row {
 	return h.split[b.Bits][b.N]
 }
 
-// arrivals is the rows that differ from what this copy has.
 func (e *replicated) arrivals(ctx context.Context, tx *sql.Tx, have *holdings, rows []row) ([]*arrival, error) {
 	var out []*arrival
 	for _, r := range rows {
@@ -221,34 +298,36 @@ func (e *replicated) meet(ctx context.Context, tx *sql.Tx, r row, dirty bool) (*
 }
 
 // admit stores rows in whatever order their unique columns allow, first all in
-// one savepoint, which is far faster than one for each.
-func (d *device) admit(ctx context.Context, tx *sql.Tx, e *replicated, rows []*arrival) error {
+// one savepoint, which is far faster than one for each. unfit is why some
+// other row could not be stored; it stays as it was.
+func (d *device) admit(ctx context.Context, tx *sql.Tx, e *replicated, rows []*arrival) (unfit, err error) {
 	if e.putAll(ctx, tx, rows) == nil {
-		return nil
+		return nil, nil
 	}
-	left, _, err := e.putEach(ctx, tx, rows)
-	if err != nil || len(left) == 0 {
-		return err
+	taken, unfit, err := e.putEach(ctx, tx, rows)
+	if err != nil || len(taken) == 0 {
+		return unfit, err
 	}
-	for _, a := range left {
+	for _, a := range taken {
 		if err := e.ch.Copy().Delete(ctx, a.ID); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	var why error
-	for before := len(left) + 1; len(left) > 0 && len(left) < before; {
-		before = len(left)
-		if left, why, err = e.putEach(ctx, tx, left); err != nil {
-			return err
+	for before := len(taken) + 1; len(taken) > 0 && len(taken) < before; {
+		before = len(taken)
+		var no error
+		if taken, no, err = e.putEach(ctx, tx, taken); err != nil {
+			return nil, err
+		}
+		unfit = cmp.Or(unfit, no)
+	}
+	for _, a := range taken {
+		d.app.Logger().Warn("localfirst: a row from the server does not fit beside this browser's unsent ones", "entity", e.name, "id", a.ID)
+		if err := setAside(ctx, tx, e, a); err != nil {
+			return nil, err
 		}
 	}
-	for _, a := range left {
-		d.app.Logger().Warn("localfirst: a row from the server does not fit beside this browser's unsent ones", "entity", e.name, "id", a.ID, "err", why)
-		if err := d.setAside(ctx, tx, e, a); err != nil {
-			return err
-		}
-	}
-	return nil
+	return unfit, nil
 }
 
 func (e *replicated) putAll(ctx context.Context, tx *sql.Tx, rows []*arrival) error {
@@ -262,43 +341,60 @@ func (e *replicated) putAll(ctx context.Context, tx *sql.Tx, rows []*arrival) er
 	})
 }
 
-func (e *replicated) putEach(ctx context.Context, tx *sql.Tx, rows []*arrival) (left []*arrival, why, err error) {
+func (e *replicated) putEach(ctx context.Context, tx *sql.Tx, rows []*arrival) (taken []*arrival, unfit, err error) {
 	for _, a := range rows {
-		if fail := db.InSavepoint(ctx, tx, func(ctx context.Context, tx *sql.Tx) error { return e.put(ctx, tx, a) }); fail != nil {
-			left, why = append(left, a), fail
-		}
+		no := db.InSavepoint(ctx, tx, func(ctx context.Context, tx *sql.Tx) error { return e.put(ctx, tx, a) })
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
+		if e.isTaken(ctx, no) {
+			taken = append(taken, a)
+		} else if no != nil {
+			unfit = fmt.Errorf("localfirst: a row of %s from the server does not fit this build: %w", e.name, no)
+		}
 	}
-	return left, why, nil
+	return taken, unfit, nil
 }
 
-// setAside forgets a row that could not be stored, so the next sync asks again.
-func (d *device) setAside(ctx context.Context, tx *sql.Tx, e *replicated, a *arrival) error {
+// isTaken reports a unique value another row holds. It is asked of a write
+// with foreign keys off, so a conflict can be nothing else.
+func (e *replicated) isTaken(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	status, _, _ := e.ch.Refusal(ctx, err, nil)
+	return status == http.StatusConflict
+}
+
+func setAside(ctx context.Context, tx *sql.Tx, e *replicated, a *arrival) error {
 	k := key{e.name, a.ID}
 	if err := forgetRow(ctx, tx, k); err != nil || a.here == nil || !a.dirty {
 		return err
 	}
-	return keepLost(ctx, tx, k, e.edits(a.here, a.base))
+	return keepLost(ctx, tx, k, reasonTaken, e.edits(a.here, a.base))
 }
 
 func (e *replicated) put(ctx context.Context, tx *sql.Tx, a *arrival) error {
-	put, err := e.ch.Copy().Put(ctx, a.values)
+	k := key{e.name, a.ID}
+	if a.dirty && a.here == nil {
+		fields := map[string]json.RawMessage{}
+		if err := json.Unmarshal(a.Row, &fields); err != nil {
+			return err
+		}
+		return writeBase(ctx, tx, k, baseRow{version: a.Version, row: fields})
+	}
+	fields, err := e.ch.Copy().Put(ctx, a.values)
 	if err != nil {
 		return err
 	}
-	stored, err := rawFields(put)
+	raw, err := rawFields(fields)
 	if err != nil {
 		return err
 	}
-	if err := writeBase(ctx, tx, key{e.name, a.ID}, baseRow{version: a.Version, row: stored}); err != nil || !a.dirty {
+	if err := writeBase(ctx, tx, k, baseRow{version: a.Version, row: raw}); err != nil || !a.dirty {
 		return err
 	}
-	if a.here == nil {
-		return e.ch.Copy().Delete(ctx, a.ID)
-	}
-	merged := maps.Clone(stored)
+	merged := maps.Clone(raw)
 	maps.Copy(merged, e.edits(a.here, a.base))
 	return e.putFields(ctx, merged)
 }
@@ -339,11 +435,11 @@ func (d *device) drop(ctx context.Context, tx *sql.Tx, e *replicated, id string)
 	if err := forgetRow(ctx, tx, k); err != nil || here == nil {
 		return err
 	}
-	return keepLost(ctx, tx, k, e.edits(here, base))
+	return keepLost(ctx, tx, k, reasonGone, e.edits(here, base))
 }
 
 func forgetRow(ctx context.Context, tx *sql.Tx, k key) error {
-	for _, table := range []string{"_localfirst_base", "_localfirst_dirty", "_localfirst_refused"} {
+	for _, table := range perRow {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE entity = $1 AND id = $2`, k.entity, k.id); err != nil {
 			return err
 		}
@@ -351,10 +447,18 @@ func forgetRow(ctx context.Context, tx *sql.Tx, k key) error {
 	return nil
 }
 
-func keepLost(ctx context.Context, tx *sql.Tx, k key, lost map[string]json.RawMessage) error {
-	if len(lost) == 0 {
+func keepLost(ctx context.Context, tx *sql.Tx, k key, why i18n.Phrase, edits map[string]json.RawMessage) error {
+	if len(edits) == 0 {
 		return nil
 	}
-	return writeRefusal(ctx, tx, k, 0, true, refusal{Entity: k.entity, ID: k.id, Status: http.StatusNotFound, Text: reasonGone.Text(ctx)},
-		op{Entity: k.entity, ID: k.id, Set: lost})
+	return writeLost(ctx, tx, why, op{Entity: k.entity, ID: k.id, Set: edits})
+}
+
+func writeLost(ctx context.Context, tx *sql.Tx, why i18n.Phrase, o op) error {
+	no, lost, err := asText(refusal{Entity: o.Entity, ID: o.ID, Text: why.Text(ctx)}, o)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO _localfirst_lost (entity, id, refusal, op) VALUES ($1, $2, $3, $4)`, o.Entity, o.ID, no, lost)
+	return err
 }

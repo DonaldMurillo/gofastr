@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/migrate"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
@@ -64,14 +65,37 @@ func TestEntityABrowserCannotCopyIsRefused(t *testing.T) {
 	register := func(cfg framework.EntityConfig) func(*framework.App) {
 		return func(app *framework.App) { app.Entity("notes", cfg) }
 	}
+	with := func(fields ...schema.Field) func(*framework.App) {
+		return register(framework.EntityConfig{Fields: append(fields, title)})
+	}
+	token := schema.Field{Name: "token", Type: schema.String, Required: true, Hidden: true}
+	unique := token
+	unique.Unique = true
 	for want, prepare := range map[string]func(*framework.App){
 		`"notes"`:             func(*framework.App) {},
 		"CRUD routes are off": register(framework.EntityConfig{Fields: []schema.Field{title}, Exposure: &framework.ExposureConfig{CRUD: new(false)}}),
 		`route group "/admin"`: func(app *framework.App) {
 			app.GroupEntity(app.Group("/admin"), "notes", framework.EntityConfig{Fields: []schema.Field{title}})
 		},
-		"Unmanaged":            register(framework.EntityConfig{Unmanaged: true, Fields: []schema.Field{{Name: "id", Type: schema.String}, title}}),
-		"the database numbers": register(framework.EntityConfig{Fields: []schema.Field{{Name: "id", Type: schema.Int, AutoGenerate: schema.AutoIncrement}, title}}),
+		"Unmanaged":                            register(framework.EntityConfig{Unmanaged: true, Fields: []schema.Field{{Name: "id", Type: schema.String}, title}}),
+		"the database numbers":                 with(schema.Field{Name: "id", Type: schema.Int, AutoGenerate: schema.AutoIncrement}),
+		"has 2 columns":                        register(framework.EntityConfig{PrimaryKey: []string{"book", "page"}, Fields: []schema.Field{{Name: "book", Type: schema.String, Required: true}, {Name: "page", Type: schema.String, Required: true}, title}}),
+		"token is hidden, required and unique": with(unique),
+		"hidden, required and unique":          register(framework.EntityConfig{Fields: []schema.Field{token, title}, Indices: []entity.Index{{Columns: []string{"token"}, Unique: true}}}),
+		`labels points at "labels"`: func(app *framework.App) {
+			app.Entity("labels", framework.EntityConfig{Fields: []schema.Field{title}})
+			with(schema.Field{Name: "labels", Type: schema.Relation, To: "labels", Many: true})(app)
+		},
+		`the table "note_labels"`: func(app *framework.App) {
+			app.Entity("labels", framework.EntityConfig{Fields: []schema.Field{title}})
+			app.Entity("notes", framework.EntityConfig{Fields: []schema.Field{title},
+				Relations: []entity.Relation{entity.ManyToMany("labels", "labels", "note_labels", "note_id", "label_id")}})
+		},
+		"a database view": func(app *framework.App) {
+			app.Entity("drafts", framework.EntityConfig{Fields: []schema.Field{title}})
+			app.View(migrate.View{Name: "notes", Select: "SELECT id, title FROM drafts",
+				Columns: []migrate.Column{{Name: "id", Type: schema.String, PrimaryKey: true}, {Name: "title", Type: schema.String}}})
+		},
 		`add "folders" to Entit`: func(app *framework.App) {
 			app.Entity("folders", framework.EntityConfig{Fields: []schema.Field{title}})
 			app.Entity("notes", framework.EntityConfig{
@@ -83,6 +107,19 @@ func TestEntityABrowserCannotCopyIsRefused(t *testing.T) {
 		if _, err := start(t, Config{Entities: []string{"notes"}}, prepare); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Init = %v, want it to say %q", err, want)
 		}
+	}
+}
+
+// Every owner is a person, and the browser holds the rows of one.
+func TestOwnerNeedNotBeCopied(t *testing.T) {
+	_, err := start(t, Config{Entities: []string{"notes"}}, func(app *framework.App) {
+		app.Entity("people", framework.EntityConfig{Fields: []schema.Field{{Name: "name", Type: schema.String}}})
+		app.Entity("notes", framework.EntityConfig{Scope: &entity.ScopeConfig{OwnerField: "user_id"},
+			Fields:    []schema.Field{{Name: "user_id", Type: schema.String}, {Name: "title", Type: schema.String}},
+			Relations: []entity.Relation{entity.BelongsTo("user", "people", "user_id")}})
+	})
+	if err != nil {
+		t.Error(err)
 	}
 }
 

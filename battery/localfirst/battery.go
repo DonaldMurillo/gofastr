@@ -132,10 +132,17 @@ func (b *Battery) Init(app *framework.App) error {
 	if b.inBrowser {
 		b.device = newDevice(app, b.host, b.cfg, entities)
 		b.device.watchStatus()
+		for _, e := range entities {
+			b.device.watchWrites(e)
+		}
 		app.WrapServer(b.device.wrap)
 		return b.addScript()
 	}
-	(&server{app: app, entities: entities, maxRows: b.cfg.MaxRows}).mount()
+	srv := &server{app: app, entities: entities, maxRows: b.cfg.MaxRows}
+	if err := srv.keepReceipts(context.Background()); err != nil {
+		return fmt.Errorf("localfirst: prepare the table %s: %w", receiptTable, err)
+	}
+	srv.mount()
 	app.WrapServer(func(next http.Handler) http.Handler { return keepCopy(b.cfg.SignOutPath, next) })
 	if b.cfg.Build == nil {
 		app.Logger().Warn("localfirst: no browser build to offer, so every page comes from the server",
@@ -165,12 +172,19 @@ func (b *Battery) OnStop(context.Context) error {
 	return nil
 }
 
-// Sync syncs this browser now. On a server it does nothing.
+// Sync syncs this browser now. On a server it does nothing. In a request's
+// handler, ctx is cancelled when the sync finds that another person has signed
+// in, so that what follows is not saved as theirs.
 func (b *Battery) Sync(ctx context.Context) error {
 	if b.device == nil {
 		return nil
 	}
-	return b.device.sync(ctx)
+	before := b.device.now().Copy
+	err := b.device.sync(ctx)
+	if b.device.now().Copy != before {
+		endOwn(ctx)
+	}
+	return err
 }
 
 // Status is a line for the app's header saying whether this browser's changes

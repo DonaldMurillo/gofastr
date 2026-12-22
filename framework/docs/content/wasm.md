@@ -96,6 +96,19 @@ func signIn(w http.ResponseWriter, r *http.Request) {
 
 A Cloudflare build removes the header and sends the handler's own answer.
 
+The app does not see what the server answered, a sign-in for example. To hear when that request is over, the handler also sets `X-Gofastr-Tell` to a path of the app:
+
+```go
+w.Header().Set("X-Gofastr-Tell", "/signed-in?id="+id)
+```
+
+The browser then posts to that path in the app, before the page gets the answer. The post has the header `X-Gofastr-Answered`:
+
+- `no`: the server's answer did not arrive, so it set no cookie.
+- `yes`: it arrived, or may have. A script's request that fails counts as `yes`, because the server can have set a cookie and redirected before the connection broke.
+
+A page cannot set `X-Gofastr-Answered` in a browser build, so refuse a post without it. The post has no session and no CSRF token: answer it in a handler added with `App.WrapServer`, which runs before that middleware. If the browser stops the app before the request is over, no post comes. A Cloudflare build removes both headers.
+
 A page the server answered has the server's CSRF token and signed state, which the app in the browser cannot check, so its later requests have to go to the server too. To tell them apart, the app reads `X-Gofastr-Page`: the browser's id for the page a request comes from, or for the one a visit opens. It is missing when the browser gives none. A page cannot set it in a browser build, and a Cloudflare build removes it. A native build passes on whatever the visitor sends, so read it only when `GOFASTR_WASM_HOST` is `browser`.
 
 ## Cloudflare

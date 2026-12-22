@@ -141,7 +141,7 @@ func (c Copy) changed(ctx context.Context, id string) {
 	}
 }
 
-type givenIDKey struct{}
+type givenKeyKey struct{}
 
 // CreateWithID is CreateOne for a row another database already named id. The
 // entity's key is a generated UUID, or a key the body would carry; a taken id
@@ -159,6 +159,7 @@ func (ch *CrudHandler) CreateWithID(ctx context.Context, id string, body map[str
 	if err != nil {
 		return nil, badKey(keys[0])
 	}
+	given := map[string]string{}
 	for i, k := range keys {
 		f, _ := fieldNamed(ch.Entity, k)
 		switch f.AutoGenerate {
@@ -166,28 +167,29 @@ func (ch *CrudHandler) CreateWithID(ctx context.Context, id string, body map[str
 			if u, err := uuid.Parse(parts[i]); err != nil || u.String() != parts[i] {
 				return nil, badKey(k)
 			}
-			ctx = context.WithValue(ctx, givenIDKey{}, parts[i])
+			given[k] = parts[i]
 		case schema.AutoNone:
 			body[k] = parts[i]
 		default:
 			return nil, badKey(k)
 		}
 	}
-	return ch.CreateOne(ctx, body)
+	return ch.createOne(ctx, body, given)
 }
 
 func badKey(col string) error {
 	return &ValidationError{fields: map[string][]schema.Violation{col: {{Reason: reasonKeyMalformed}}}}
 }
 
-// takeGivenID returns CreateWithID's id and a context without it, so a write a
-// hook or a cascade makes gets an id of its own.
-func takeGivenID(ctx context.Context) (context.Context, string) {
-	id, _ := ctx.Value(givenIDKey{}).(string)
-	if id != "" {
-		ctx = context.WithValue(ctx, givenIDKey{}, "")
+// takeGivenKey returns the generated key columns CreateWithID was given and a
+// context without them, so a write a hook or a cascade makes gets a key of its
+// own.
+func takeGivenKey(ctx context.Context) (context.Context, map[string]string) {
+	given, _ := ctx.Value(givenKeyKey{}).(map[string]string)
+	if given != nil {
+		ctx = context.WithValue(ctx, givenKeyKey{}, map[string]string(nil))
 	}
-	return ctx, id
+	return ctx, given
 }
 
 // Refusal is what this entity's routes answer err with: the status, the text

@@ -34,6 +34,17 @@ type BatteryLifecycle interface {
 	OnStop(ctx context.Context) error
 }
 
+// SchemaPreparer is the optional interface for a battery that rearranges its
+// entities' tables before the App migrates them.
+type SchemaPreparer interface {
+	Battery
+
+	// BeforeMigrate runs once per boot, before AutoMigrate and so before every
+	// Init, in registration order, and after versioned migrations. It does not
+	// run under WithoutAutoMigrate. An error aborts startup.
+	BeforeMigrate(ctx context.Context, app *App) error
+}
+
 type batteryEntry struct {
 	battery     Battery
 	deps        []string
@@ -212,6 +223,17 @@ func (bm *BatteryManager) InitAll(app *App) error {
 	}
 	if app.modules != nil {
 		app.modules.clearCurrent()
+	}
+	return nil
+}
+
+func (bm *BatteryManager) beforeMigrate(ctx context.Context, app *App) error {
+	for _, b := range bm.registered() {
+		if p, ok := b.(SchemaPreparer); ok {
+			if err := callModuleSafe(bm.log(), "battery", b.Name(), "before migrate", func() error { return p.BeforeMigrate(ctx, app) }); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

@@ -427,6 +427,10 @@ invariants:
     enforced_by:
       - test: framework.TestRunServicesHostLocalInstallation
       - test: framework.TestStopDuringBatteryStartSkipsProcessModuleLoops
+  - id: batteries-prepare-before-auto-migrate
+    rule: A battery's BeforeMigrate runs once per boot, after versioned migrations and before AutoMigrate, the seeds and every Init, never under WithoutAutoMigrate, and its error aborts the boot.
+    enforced_by:
+      - test: framework.TestBatteryPreparesItsTablesBeforeTheMigration
   - id: no-start-hook-after-stop
     rule: Once Shutdown has begun no further OnStart hook starts, and the run treats the stop as graceful.
     enforced_by:

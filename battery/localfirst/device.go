@@ -2,6 +2,7 @@ package localfirst
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -20,17 +21,20 @@ import (
 )
 
 const (
-	answerHeader = "X-Gofastr-Answer"
-	pageHeader   = "X-Gofastr-Page"
-	keepHeader   = "X-Gofastr-Localfirst-Keep"
+	answerHeader   = "X-Gofastr-Answer"
+	tellHeader     = "X-Gofastr-Tell"
+	answeredHeader = "X-Gofastr-Answered"
+	pageHeader     = "X-Gofastr-Page"
+	keepHeader     = "X-Gofastr-Localfirst-Keep"
 
+	toldPath     = Path + "/told"
 	askTimeout   = 10 * time.Second
+	maxAsks      = 3
 	pageLifetime = 30 * 24 * time.Hour
 	settleDelay  = 50 * time.Millisecond
 	maxFormBytes = 64 << 10
 )
 
-// device is the copy in a visitor's browser.
 type device struct {
 	app      *framework.App
 	host     *uihost.UIHost
@@ -39,11 +43,14 @@ type device struct {
 
 	session atomic.Pointer[session]
 	csrf    atomic.Pointer[string]
-	problem atomic.Pointer[error] // how the last sync ended
-	synced  atomic.Int64          // when one last succeeded, in Unix nanoseconds
+	problem atomic.Pointer[error]     // how the last sync ended
+	synced  atomic.Pointer[time.Time] // when one last succeeded, nil for never
 	queued  atomic.Bool
-	tried   atomic.Int64  // the last change a sync tried to send
-	left    atomic.Bool   // the server has just signed the person out, see logOut
+	tried   atomic.Int64 // the last change a sync tried to send
+	left    atomic.Bool  // the server has just signed the person out, see logOut
+	ended   atomic.Bool  // and that is known for sure
+	leaving sync.RWMutex // see saving
+	gate    gate
 	turn    chan struct{} // held by the sync that runs
 	asking  chan struct{} // held by whoever settles or changes whose copy this is
 	pages   sync.Map      // ids of the open pages this copy rendered
@@ -54,6 +61,7 @@ type device struct {
 	client  *http.Client
 	server  string // "" in a browser, where a path is enough
 	timeout time.Duration
+	delay   time.Duration // from a write to the sync it starts
 
 	running context.Context
 	stop    context.CancelFunc
@@ -61,7 +69,7 @@ type device struct {
 
 func newDevice(app *framework.App, host *uihost.UIHost, cfg Config, entities []*replicated) *device {
 	d := &device{app: app, host: host, cfg: cfg, entities: entities, turn: make(chan struct{}, 1), asking: make(chan struct{}, 1),
-		client: http.DefaultClient, timeout: callTimeout}
+		client: http.DefaultClient, timeout: callTimeout, delay: settleDelay}
 	d.session.Store(&session{})
 	d.running, d.stop = context.WithCancel(context.Background())
 	return d
@@ -71,11 +79,31 @@ func (d *device) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { d.serve(w, r, next) })
 }
 
+func (d *device) entity(name string) *replicated { return entityNamed(d.entities, name) }
+
 func unsafeMethod(r *http.Request) bool {
 	return r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
 }
 
 func isNavigation(r *http.Request) bool { return r.Header.Get("Sec-Fetch-Mode") == "navigate" }
+
+func opensPage(r *http.Request) bool {
+	return isNavigation(r) || r.Header.Get("X-Gofastr-Navigate") != ""
+}
+
+func isStream(r *http.Request) bool { return r.Header.Get("Accept") == "text/event-stream" }
+
+// inLocale is path in the language r's own has.
+func inLocale(r *http.Request, path string) string {
+	set, tag, ok := i18n.PathLocale(r.Context())
+	if !ok {
+		return path
+	}
+	if own, _ := set.Split(path); own != "" {
+		return path
+	}
+	return set.Path(tag, path)
+}
 
 // isPart reports a request for a style, a script or what the runtime reads to
 // start, which name nobody.
@@ -84,17 +112,21 @@ func isPart(r *http.Request) bool {
 	case "style", "script", "font", "image":
 		return true
 	}
-	path := r.URL.Path
-	return r.Method == http.MethodGet && strings.HasPrefix(path, "/__gofastr/") && path != Path && !strings.HasPrefix(path, Path+"/") &&
-		r.Header.Get("Accept") != "text/event-stream"
+	path := routedPath(r)
+	return r.Method == http.MethodGet && strings.HasPrefix(path, "/__gofastr/") && path != Path && !strings.HasPrefix(path, Path+"/") && !isStream(r)
 }
 
 func (d *device) loggingOut() bool { return d.now().LogOut && !d.left.Load() }
 
 func (d *device) serve(w http.ResponseWriter, r *http.Request, next http.Handler) {
-	path := r.URL.Path
-	if path == Path+"/sync" && r.Method == http.MethodPost {
+	path := routedPath(r)
+	switch {
+	case r.Method != http.MethodPost:
+	case path == Path+"/sync":
 		d.serveSync(w, r)
+		return
+	case path == toldPath:
+		d.serveTold(w, r)
 		return
 	}
 	if d.loggingOut() && !isPart(r) {
@@ -109,41 +141,38 @@ func (d *device) serve(w http.ResponseWriter, r *http.Request, next http.Handler
 	}
 	s, leaving := d.now(), path == d.cfg.SignOutPath && unsafeMethod(r)
 	switch {
-	case isPart(r) && (s.LogOut || s.Other != nil):
-		d.pass(w, r, next)
-	case leaving && !s.Ready:
-		d.mark(w, r, next, func(s *session) { s.Check, s.Leaving = time.Now().UnixNano(), true })
-	case !leaving && d.isOnline(path):
-		d.serveOnline(w, r, next)
-	case !leaving && (!s.Ready || !d.fromOurPage(r)):
+	case !s.Ready, isPart(r) && s.Other != nil, !leaving && (d.isOnline(path) || !d.fromOurPage(r)):
 		d.pass(w, r, next)
 	default:
 		d.serveHere(w, r, next, leaving)
 	}
 }
 
-func (d *device) serveOnline(w http.ResponseWriter, r *http.Request, next http.Handler) {
-	if unsafeMethod(r) || isNavigation(r) {
-		d.mark(w, r, next, func(s *session) { s.Check = time.Now().UnixNano() })
+func (d *device) serveHere(w http.ResponseWriter, r *http.Request, next http.Handler, leaving bool) {
+	for {
+		d.settleWho(r.Context())
+		s := d.now()
+		switch {
+		case !s.Ready, handler.IsForgedCrossSiteWrite(r):
+			d.pass(w, r, next)
+		case s.Other != nil:
+			d.serveBlocked(w, r, s)
+		case leaving:
+			d.serveSignOut(w, r)
+		case s.Unsure:
+			d.say(w, r, http.StatusServiceUnavailable, unsureScreen{}, phraseUnsureBody)
+		case !d.answer(w, r, next, s):
+			continue
+		}
 		return
 	}
-	d.pass(w, r, next)
 }
 
-func (d *device) serveHere(w http.ResponseWriter, r *http.Request, next http.Handler, leaving bool) {
-	if d.now().unsure() {
-		d.ask(r.Context())
-	}
-	s := d.now()
-	switch {
-	case !s.Ready, handler.IsForgedCrossSiteWrite(r):
-		d.pass(w, r, next)
-	case s.Other != nil:
-		d.serveBlocked(w, r, s)
-	case leaving:
-		d.serveSignOut(w, r)
-	default:
-		d.answer(w, r, next, s)
+func (d *device) settleWho(ctx context.Context) {
+	for range maxAsks {
+		if !d.now().Unsure || !d.ask(ctx) {
+			return
+		}
 	}
 }
 
@@ -166,8 +195,6 @@ func (d *device) fromOurPage(r *http.Request) bool {
 	return ours
 }
 
-// rememberPage notes that this copy draws the page r opens, if any. It answers
-// r and reports false when it cannot.
 func (d *device) rememberPage(w http.ResponseWriter, r *http.Request) bool {
 	id := r.Header.Get(pageHeader)
 	if id == "" || !textsafe.Storable(id) || !isNavigation(r) {
@@ -197,10 +224,24 @@ func (d *device) loadPages(ctx context.Context) error {
 	})
 }
 
-// answer serves r from this copy, as its person.
-func (d *device) answer(w http.ResponseWriter, r *http.Request, next http.Handler, s session) {
+// answer serves r from this copy, as its person. It reports false, with
+// nothing served, when the copy is no longer the one s tells of.
+func (d *device) answer(w http.ResponseWriter, r *http.Request, next http.Handler, s session) (served bool) {
+	outside, leave := r.Context(), func() {}
+	if !isStream(r) {
+		ctx, end, err := d.gate.enter(outside)
+		if err != nil {
+			return true // the browser no longer waits
+		}
+		leave = end
+		defer leave()
+		if now := d.now(); now.Copy != s.Copy || now.Unsure || now.Other != nil {
+			return false
+		}
+		r = r.WithContext(ctx)
+	}
 	if !d.rememberPage(w, r) {
-		return
+		return true
 	}
 	if s.Tenant != "" {
 		r = r.WithContext(handler.SetTenantID(r.Context(), s.Tenant))
@@ -210,17 +251,21 @@ func (d *device) answer(w http.ResponseWriter, r *http.Request, next http.Handle
 		now := d.now()
 		return ctx, now.Ready && now.Other == nil && now.User != nil && now.User.ID == s.User.ID
 	}))
-	if r.URL.Path == Path+"/changes" && r.Method == http.MethodPost {
-		d.serveChange(w, r)
-		return
+	if routedPath(r) == Path+"/changes" && r.Method == http.MethodPost {
+		if d.serveChange(w, r) {
+			leave()
+			d.syncNow(outside)
+			d.goOn(w, r, d.cfg.ChangesPath)
+		}
+		return true
 	}
 	next.ServeHTTP(w, r)
 	if unsafeMethod(r) && d.wrote(r.Context()) {
 		d.soon()
 	}
+	return true
 }
 
-// wrote reports a change no sync has tried to send.
 func (d *device) wrote(ctx context.Context) bool {
 	last, err := lastChange(context.WithoutCancel(ctx), d.app.DB)
 	if err != nil {
@@ -229,22 +274,45 @@ func (d *device) wrote(ctx context.Context) bool {
 	return last > d.tried.Load()
 }
 
-// pass sends r to the server; what it writes is the answer without a connection.
 func (d *device) pass(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	w.Header().Set(answerHeader, "network")
 	if isPart(r) {
 		next.ServeHTTP(w, r)
 		return
 	}
+	if path := routedPath(r); unsafeMethod(r) || opensPage(r) && d.isOnline(path) {
+		id := rand.Text()
+		if err := d.note(r.Context(), func(s *session) {
+			s.pass(id)
+			s.Leaving = s.Leaving || path == d.cfg.SignOutPath && !handler.IsForgedCrossSiteWrite(r)
+		}); err != nil {
+			w.Header().Del(answerHeader)
+			d.fail(w, r, err)
+			return
+		}
+		w.Header().Set(tellHeader, toldPath+"?id="+id)
+	}
 	d.sayOffline(w, r)
 }
 
-func (d *device) mark(w http.ResponseWriter, r *http.Request, next http.Handler, edit func(*session)) {
-	if err := d.change(r.Context(), edit); err != nil {
+// serveTold hears how a request that went to the server ended. The worker
+// takes the header out of a page's own requests.
+func (d *device) serveTold(w http.ResponseWriter, r *http.Request) {
+	id, answered := r.URL.Query().Get("id"), r.Header.Get(answeredHeader) != "no"
+	if err := d.note(context.WithoutCancel(r.Context()), func(s *session) { s.told(id, answered) }); err != nil {
 		d.fail(w, r, err)
 		return
 	}
-	d.pass(w, r, next)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// note saves what a request tells of who is signed in. After a sign-out it need
+// not: the copy is empty, and asks the server again before it shows a page.
+func (d *device) note(ctx context.Context, edit func(*session)) error {
+	if err := d.change(ctx, edit); !errors.Is(err, errSignedOut) {
+		return err
+	}
+	return nil
 }
 
 func (d *device) sayOffline(w http.ResponseWriter, r *http.Request) {
@@ -252,7 +320,7 @@ func (d *device) sayOffline(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *device) say(w http.ResponseWriter, r *http.Request, status int, page component.Component, line i18n.Phrase) {
-	if isNavigation(r) || r.Header.Get("X-Gofastr-Navigate") != "" {
+	if opensPage(r) {
 		d.host.RenderScreen(w, r, page, uihost.ScreenResponse{Status: status})
 		return
 	}
@@ -265,7 +333,8 @@ func (d *device) fail(w http.ResponseWriter, r *http.Request, err error) {
 	handler.WriteError(w, r, handler.Fail(http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError)))
 }
 
-// alone runs fn while nobody else settles or changes whose copy this is.
+// alone runs fn, which may change whose copy this is, unless the server has just
+// signed the person out.
 func (d *device) alone(ctx context.Context, fn func(context.Context) error) error {
 	select {
 	case d.asking <- struct{}{}:
@@ -273,31 +342,33 @@ func (d *device) alone(ctx context.Context, fn func(context.Context) error) erro
 		return ctx.Err()
 	}
 	defer func() { <-d.asking }()
+	if d.left.Load() {
+		return errSignedOut
+	}
 	return fn(ctx)
 }
 
-// ask settles who is signed in, for a request that is waiting.
-func (d *device) ask(ctx context.Context) {
+func (d *device) ask(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
 	err := d.alone(ctx, d.meet)
 	if err != nil && !expected(err) {
 		d.app.Logger().Warn("localfirst: could not ask the server who is signed in", "err", err)
 	}
+	return err == nil || errors.Is(err, errSignedOut) || errors.Is(err, errOther)
 }
 
 func expected(err error) bool {
 	return errors.Is(err, errOffline) || errors.Is(err, errSignedOut) || errors.Is(err, errOther) || errors.Is(err, context.Canceled)
 }
 
-// soon syncs shortly, once for a burst of writes.
 func (d *device) soon() {
 	if !d.queued.CompareAndSwap(false, true) {
 		return
 	}
 	go func() {
 		select {
-		case <-time.After(settleDelay):
+		case <-time.After(d.delay):
 		case <-d.running.Done():
 		}
 		d.queued.Store(false)
@@ -311,7 +382,6 @@ func (d *device) syncNow(ctx context.Context) {
 	}
 }
 
-// serveSync answers a page asking for a sync once it is done.
 func (d *device) serveSync(w http.ResponseWriter, r *http.Request) {
 	if handler.IsForgedCrossSiteWrite(r) {
 		handler.WriteError(w, r, handler.Fail(http.StatusForbidden, handler.ReasonCrossSiteRefused))
@@ -322,7 +392,8 @@ func (d *device) serveSync(w http.ResponseWriter, r *http.Request) {
 		d.fail(w, r, err)
 		return
 	}
-	if waiting > 0 || time.Since(time.Unix(0, d.synced.Load())) > d.cfg.Every/2 {
+	// Since reads the clock that nobody sets back.
+	if last := d.synced.Load(); waiting > 0 || last == nil || time.Since(*last) > d.cfg.Every/2 {
 		d.syncNow(r.Context())
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -331,33 +402,47 @@ func (d *device) serveSync(w http.ResponseWriter, r *http.Request) {
 func (d *device) serveSignOut(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
-	next := handler.SafeRelativePathOr(r.FormValue("next"), "/")
-	if r.FormValue("discard") == "" {
+	next, discard := handler.SafeRelativePathOr(r.FormValue("next"), "/"), r.FormValue("discard") != ""
+	if !discard {
 		short, cancel := context.WithTimeout(ctx, askTimeout)
 		d.syncNow(short)
 		cancel()
-		waiting, refused, err := d.unsent(ctx)
-		if err != nil {
-			d.fail(w, r, err)
-			return
-		}
-		if waiting+refused > 0 {
-			if !d.rememberPage(w, r) {
-				return
-			}
-			d.say(w, r, http.StatusConflict, unsentScreen{path: d.cfg.SignOutPath, next: next, count: waiting + refused}, phraseUnsentLine)
+		if s := d.now(); s.Other != nil {
+			d.serveBlocked(w, r, s)
 			return
 		}
 	}
-	if err := d.alone(ctx, func(ctx context.Context) error { return d.forget(ctx, func(s *session) { s.LogOut = true }) }); err != nil {
-		d.fail(w, r, err)
+	err := d.alone(ctx, func(ctx context.Context) error {
+		id, s := "", d.now()
+		if s.User != nil && !s.Unsure {
+			id = s.User.ID
+		}
+		return d.forget(ctx, discard, func(s *session) { s.LogOut, s.LogOutID = true, id })
+	})
+	if unsent, ok := errors.AsType[*unsentError](err); ok {
+		if d.rememberPage(w, r) {
+			d.say(w, r, http.StatusConflict, unsentScreen{path: d.cfg.SignOutPath, next: next, count: unsent.count}, phraseUnsentLine)
+		}
 		return
 	}
-	d.ask(ctx)
+	switch {
+	case errors.Is(err, errSignedOut): // another request has just done it
+	case err != nil:
+		d.fail(w, r, err)
+		return
+	default:
+		d.finish(ctx)
+		d.ask(ctx)
+	}
 	d.goOn(w, r, next)
 }
 
-// serveLeft answers once the server has signed the person out.
+func (d *device) finish(ctx context.Context) {
+	if err := d.finishForget(ctx); err != nil {
+		d.app.Logger().Error("localfirst: a person's data is not all deleted yet", "err", err)
+	}
+}
+
 func (d *device) serveLeft(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	if r.Method == http.MethodGet && isNavigation(r) {
 		d.left.Store(false)
@@ -369,39 +454,24 @@ func (d *device) serveLeft(w http.ResponseWriter, r *http.Request, next http.Han
 
 func (d *device) goOn(w http.ResponseWriter, r *http.Request, to string) {
 	if isNavigation(r) {
-		http.Redirect(w, r, to, http.StatusSeeOther)
+		http.Redirect(w, r, inLocale(r, to), http.StatusSeeOther)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// serveBlocked answers while the unsent changes here are another person's.
 func (d *device) serveBlocked(w http.ResponseWriter, r *http.Request, s session) {
-	ctx := r.Context()
 	if r.Method == http.MethodPost {
-		switch r.URL.Path {
+		switch routedPath(r) {
 		case Path + "/forget":
-			if err := d.alone(ctx, func(ctx context.Context) error { return d.forget(ctx, func(*session) {}) }); err != nil {
-				d.fail(w, r, err)
-				return
-			}
-			d.goOn(w, r, "/")
+			d.serveForget(w, r)
 			return
 		case Path + "/return", d.cfg.SignOutPath:
-			err := d.alone(ctx, func(ctx context.Context) error { _, err := d.logOut(ctx, "1"); return err })
-			if err != nil {
-				d.sayOffline(w, r)
-				return
-			}
-			if err := d.change(ctx, func(s *session) { s.Other = &person{} }); err != nil {
-				d.fail(w, r, err)
-				return
-			}
-			d.goOn(w, r, d.cfg.SignInPath)
+			d.serveReturn(w, r)
 			return
 		}
 	}
-	waiting, refused, err := d.unsent(ctx)
+	waiting, refused, err := d.unsent(r.Context())
 	if err != nil {
 		d.fail(w, r, err)
 		return
@@ -409,65 +479,31 @@ func (d *device) serveBlocked(w http.ResponseWriter, r *http.Request, s session)
 	d.say(w, r, http.StatusConflict, blockedScreen{s: s, signIn: d.cfg.SignInPath, count: waiting + refused}, phraseBlockedLine)
 }
 
-func (d *device) serveChange(w http.ResponseWriter, r *http.Request) {
+func (d *device) serveForget(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
-	entity, id := r.FormValue("entity"), r.FormValue("id")
-	if !textsafe.Storable(entity) || !textsafe.Storable(id) {
-		handler.WriteError(w, r, handler.Fail(http.StatusBadRequest, i18n.StatusPhrase(http.StatusBadRequest)))
-		return
-	}
-	k := key{entity, id}
-	var err error
-	if r.FormValue("do") == "undo" {
-		err = d.undo(ctx, k)
-	} else {
-		_, err = d.app.DB.ExecContext(ctx, `DELETE FROM _localfirst_refused WHERE entity = $1 AND id = $2`, k.entity, k.id)
-	}
-	if err != nil {
+	if err := d.alone(ctx, func(ctx context.Context) error { return d.forget(ctx, true, func(*session) {}) }); err != nil {
 		d.fail(w, r, err)
 		return
 	}
-	d.syncNow(ctx)
-	d.goOn(w, r, d.cfg.ChangesPath)
+	d.finish(ctx)
+	d.goOn(w, r, "/")
 }
 
-func (d *device) undo(ctx context.Context, k key) error {
-	e := d.entity(k.entity)
-	if e == nil {
-		return nil
-	}
-	return d.quiet(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		if refused, err := isRefused(ctx, tx, k); err != nil || !refused {
+// serveReturn signs the person on the server out and keeps the changes here,
+// so that whose they are can sign in.
+func (d *device) serveReturn(w http.ResponseWriter, r *http.Request) {
+	err := d.alone(r.Context(), func(ctx context.Context) error {
+		if _, err := d.logOut(ctx, "", "1"); err != nil {
 			return err
 		}
-		return e.restore(ctx, tx, k)
+		return d.change(ctx, func(s *session) { s.Other = &person{} })
 	})
-}
-
-// restore puts a row back as the server last confirmed it.
-func (e *replicated) restore(ctx context.Context, tx *sql.Tx, k key) error {
-	base, err := readBase(ctx, tx, k)
-	if err != nil {
-		return err
+	switch {
+	case errors.Is(err, errOffline):
+		d.sayOffline(w, r)
+	case err != nil:
+		d.fail(w, r, err)
+	default:
+		d.goOn(w, r, d.cfg.SignInPath)
 	}
-	if base == nil {
-		if err := e.ch.Copy().Delete(ctx, k.id); err != nil {
-			return err
-		}
-		return forgetRow(ctx, tx, k)
-	}
-	if err := e.putFields(ctx, base.row); err != nil {
-		return err
-	}
-	if err := forgetRow(ctx, tx, k); err != nil {
-		return err
-	}
-	return writeBase(ctx, tx, k, *base)
-}
-
-func isRefused(ctx context.Context, tx *sql.Tx, k key) (bool, error) {
-	var n int
-	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM _localfirst_refused WHERE entity = $1 AND id = $2`, k.entity, k.id).Scan(&n)
-	return n > 0, err
 }

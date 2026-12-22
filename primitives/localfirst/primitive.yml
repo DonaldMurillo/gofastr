@@ -11,23 +11,65 @@ on_change:
   - Triggers are made again on every start, because a migration that rebuilds a table drops them and Entities may have changed.
   - Rows from the server are stored with foreign keys off, since a row a person may read can point at one they may not.
   - After logOut has posted, battery/auth's Clear-Site-Data may be deleting this copy's storage; save nothing then, and answer the next visit with a redirect, which goes to the server if the copy is gone.
-  - Emptying a copy also empties every other owner- or tenant-scoped entity, because a hook may have written the person's data there.
+  - Emptying a copy also empties every other owner- or tenant-scoped entity and every core/datexport table but those of the settings list, because a hook, the audit log or a battery may hold the person's data there; a source with the app's own configuration is added to that list.
+  - The browser tells the copy how a request it sent on ended through X-Gofastr-Tell (primitives/wasmhost); battery/localfirst.browser plays that part in the tests.
+  - The timeout middleware answers for a cancelled handler that still runs, so a request has left the gate before its goroutine ends; its writes fail on the cancelled context.
 invariants:
   - id: a-copy-holds-what-its-person-may-read
-    rule: A sync answers with exactly the rows the entity's list route would show the signed-in person, under its gates, scopes and read hooks, and takes a row back out of the copy once they may no longer read it.
+    rule: A sync answers with exactly the rows and values the entity's list route would show the signed-in person, under its gates, scopes, read hooks and masks, and takes a row back out of the copy once they may no longer read it.
     enforced_by:
+      - test: battery/localfirst.TestSecurity_SyncShowsNoMoreThanTheRoutes
       - test: battery/localfirst.TestSecurity_SyncNeverShowsAnotherPersonsRows
       - test: battery/localfirst.TestSecurity_SyncRunsTheRoutesGates
       - test: battery/localfirst.TestRowsFollowThePersonsRoles
   - id: a-change-passes-the-routes-rules
-    rule: The server applies each change as the signed-in person through the entity's own create, update, delete and transition rules, one transaction each, and sets only fields an update request may set.
+    rule: The server applies each change as the signed-in person through the entity's own create, update, delete and transition rules, whole or not at all, audited as a request of theirs, and refuses one that names a field an update request may not set or this build does not know.
     enforced_by:
       - test: battery/localfirst.TestSecurity_SyncRunsTheRoutesGates
+      - test: battery/localfirst.TestSecurity_SyncOfWhatOnePersonMayOnlyWrite
+      - test: battery/localfirst.TestChangeIsAppliedWholeOrNotAtAll
+      - test: battery/localfirst.TestFieldTheServerDoesNotKnowIsRefused
+      - test: battery/localfirst.TestNewRowWithATakenKeyIsRefused
+      - test: battery/localfirst.TestSyncWritesManyFields
+      - test: battery/localfirst.TestSyncIsAudited
+      - test: battery/localfirst.TestRowDeletedTwiceIsGone
+      - test: battery/localfirst.TestEmptiedFieldStaysEmpty
+  - id: the-server-makes-the-persons-moves
+    rule: The server runs the transitions the person ran, in their order and but for those its row is past, never a shortcut or a System one, and refuses the change when they do not end in the person's state.
+    enforced_by:
       - test: battery/localfirst.TestStateGoesThroughTheMoves
+      - test: battery/localfirst.TestServerMakesTheMoveThePersonMade
+      - test: battery/localfirst.TestServerTakesNoShortcut
+      - test: battery/localfirst.TestMovesTheServerIsPastAreSkipped
+      - test: battery/localfirst.TestStateThatIsNotReachedIsRefused
+      - test: battery/localfirst.TestNewRowStartsWhereThePersonStartedIt
+      - test: battery/localfirst.TestMovesAreMadeOnce
+  - id: a-change-is-applied-once
+    rule: The copy keeps a change it sent, with its number, until the server answers, and sends it again as it was; the server leaves a receipt with each change it applies, in the same transaction, and applies or refuses none that has one, though it is in an older build's terms.
+    enforced_by:
+      - test: battery/localfirst.TestLostAnswerIsAskedForAgain
+      - test: battery/localfirst.TestChangesAfterALostAnswer
+      - test: battery/localfirst.TestChangeSentAgainIsNotAppliedAgain
+      - test: battery/localfirst.TestReceiptsDoNotStayForEver
+      - test: battery/localfirst.TestReceiptsAreOfOneCopy
+      - test: battery/localfirst.TestUnknownEntityWhileTheDatabaseFails
+  - id: a-row-follows-what-it-points-at
+    rule: A new row is sent after the synced rows its links name, and otherwise in the order it was made; it waits while the server fails on one of them or refused it, and where two need each other, one goes without its link and the link follows. A change is shown as refused unless the row it points at is a new one that was.
+    enforced_by:
+      - test: battery/localfirst.TestRowIsSentAfterTheOneItPointsAt
+      - test: battery/localfirst.TestSyncWritesManyFields
+      - test: battery/localfirst.TestNewRowsArriveInTheirOrder
+      - test: battery/localfirst.TestRowWaitsForAParentThatDoesNotFit
+      - test: battery/localfirst.TestRowWaitsForAParentTheServerFailedOn
+      - test: battery/localfirst.TestRowWaitsForAParentTheServerRefused
+      - test: battery/localfirst.TestNewRowsThatPointAtEachOtherAreSent
+      - test: battery/localfirst.TestRowsThatPointAtEachOtherAreSent
+      - test: battery/localfirst.TestRefusedRowsThatPointAtEachOtherAreShown
   - id: sync-needs-an-unscoped-session
     rule: The sync route refuses a request with no signed-in person, from another site or without the CSRF token the app asks for, and one with a scoped token, whose scopes name routes while a sync reads several entities.
     enforced_by:
       - test: battery/localfirst.TestSecurity_SyncNeedsASessionAndAToken
+      - test: battery/localfirst.TestSecurity_SyncRefusesAnotherSite
       - test: battery/localfirst.TestSecurity_ScopedTokenCannotSync
   - id: a-copy-is-one-persons-in-one-tenant
     rule: A copy's rows and unsent changes are shown to and sent as only the person and tenant it was made for; another one gets an emptied copy or, while changes are unsent, a page that names none of the rows.
@@ -35,24 +77,68 @@ invariants:
       - test: battery/localfirst.TestSecurity_AnotherPersonNeverSeesOrSendsTheCopy
       - test: battery/localfirst.TestSecurity_ChangesAreNeverAppliedAsSomebodyElse
       - test: battery/localfirst.TestSecurity_TheCopyIsOfOneTenant
+      - test: battery/localfirst.TestSecurity_AnotherSessionThatEndsDoesNotShowTheCopy
+      - test: battery/localfirst.TestSignOutWithoutACopySettles
       - test: battery/localfirst.TestSecurity_SyncDuringASignInDoesNotSettleIt
       - test: battery/localfirst.TestSecurity_AnOpenStreamEndsWithItsPerson
+      - test: battery/localfirst.TestSecurity_NothingOfThePersonStays
+      - test: battery/localfirst.TestSecurity_NobodyGetsTheCopyBeforeForgetWorked
+      - test: battery/localfirst.TestSecurity_NobodyIsServedWhileTheCopyCannotBeEmptied
+      - test: battery/localfirst.TestSecurity_APageThatWaitedIsNotOfWhoLeft
+      - test: battery/localfirst.TestSecurity_ARequestIsAnsweredFromTheCopyItLookedAt
+      - test: battery/localfirst.TestARefusedChangeKeepsItsBrowser
   - id: who-is-signed-in-is-asked-again
-    rule: For a minute after a request that can change who is signed in went to the server, the copy asks the server before each answer, because nothing says when the server is done with that request.
+    rule: Once a request that can change who is signed in has ended, or the worker stopped before it did, the copy answers nobody until the server has said who is; only a page visit the server never answered counts as having changed nothing.
     enforced_by:
+      - test: battery/localfirst.TestSecurity_AnyRequestToTheServerCanChangeWhoIsHere
+      - test: battery/localfirst.TestSecurity_NobodyIsServedWhileTheCopyCannotAskWhoIsHere
+      - test: battery/localfirst.TestSecurity_ARestartRemembersASignInOnItsWay
+      - test: battery/localfirst.TestSecurity_HandingOverKeepsALaterDoubt
+      - test: battery/localfirst.TestSecurity_AnEmptiedCopyKeepsWhatIsInDoubt
+      - test: battery/localfirst.TestSecurity_AnOldAnswerDoesNotSettleASignIn
       - test: battery/localfirst.TestSecurity_SyncDuringASignInDoesNotSettleIt
-      - test: battery/localfirst.TestSecurity_AnotherPersonNeverSeesOrSendsTheCopy
-  - id: sign-out-empties-the-copy
-    rule: Signing out deletes the person's rows from the browser, with or without a connection, after asking when changes are unsent, and a sync under way then stores nothing.
+      - test: battery/localfirst.TestAnswerThatIsNotTheServersSettlesNothing
+      - test: battery/localfirst.TestAVisitThatDoesNotReachTheServerChangesNothing
+  - id: nothing-of-the-last-person-runs-on
+    rule: A copy is emptied only once no request is being answered from it, cancelling those that do not end by themselves, and a write in the name of somebody else than the copy's person is refused.
     enforced_by:
+      - test: battery/localfirst.TestGateWaitsThenCancelsThenGivesUp
+      - test: battery/localfirst.TestARequestCanShutTheGateItIsIn
+      - test: battery/localfirst.TestSecurity_RunningSaveIsNotSentAsTheNextPerson
+      - test: battery/localfirst.TestSecurity_SavesDuringASignOutLeaveNothing
+      - test: battery/localfirst.TestSecurity_NothingIsSavedForSomebodyWhoLeft
+      - test: battery/localfirst.TestSyncInAHandlerCanHandOver
+      - test: battery/localfirst.TestSignOutAsksAboutARunningSave
+  - id: paths-are-known-in-every-language
+    rule: The sign-out, sign-in and Online paths and the battery's own are recognised with a WithLocalePrefixes language in front.
+    enforced_by:
+      - test: battery/localfirst.TestSecurity_PathsWithALanguage
+  - id: sign-out-empties-the-copy
+    rule: Signing out deletes the person's rows from the browser, with or without a connection, after asking when changes are unsent; a sync under way then stores nothing and does not sign them in again, the copy saves nothing from when the server hears of the sign-out until the next page, for the answer has the browser delete its storage and it stops a copy that writes there, and the sign-out the server has not heard of ends no session but that person's.
+    enforced_by:
+      - test: battery/localfirst.TestSignOutDeletesAnIncompleteCopy
+      - test: battery/localfirst.TestFailedSignOutShowsThePersonSignedOut
+      - test: battery/localfirst.TestSignOutOfAnAppThatAnswers401
+      - test: battery/localfirst.TestSignOutOnItsWayIsNotTheNextPersons
+      - test: battery/localfirst.TestSignOutThatWaitedSparesWhoSignedInSince
+      - test: battery/localfirst.TestSignOutOfSomebodyElseKeepsTheChanges
+      - test: battery/localfirst.TestNothingIsSavedAfterTheServerSignedOut
+      - test: battery/localfirst.TestNothingThatWaitedForASignOutSaves
+      - test: battery/localfirst.TestSecurity_ASyncUnderWayDoesNotUndoASignOut
+      - test: battery/localfirst.TestSecurity_SignOutLeadsNowhereElse
       - test: battery/localfirst.TestSignOutDeletesTheCopy
       - test: battery/localfirst.TestSignOutAsksBeforeLosingChanges
       - test: battery/localfirst.TestSecurity_SignOutDuringASyncStoresNothing
       - test: battery/localfirst.TestSignOutSparesTheCopyOnlyWhenAsked
       - test: examples/localfirst.TestGoesOnWithoutAConnection
   - id: no-change-is-lost-in-silence
-    rule: A change made in the copy, by a route or by raw SQL, stays there until the server confirms it or the person drops it, also when an answer is lost, the row changes during a sync, the session ends, the worker restarts or the server deleted the row.
+    rule: A change made in the copy, by a route or by raw SQL, stays there until the server confirms it or the person drops it, also when an answer is lost, the row changes during a sync, the session ends, the worker restarts, a new build takes over or the server deleted the row or fails on the change; from the third failure it is shown. A write a sync cannot carry, a restore or a purge of a row the server has, is refused.
     enforced_by:
+      - test: battery/localfirst.TestFailureForGoodIsShown
+      - test: battery/localfirst.TestTooManyRowsStillSendsChanges
+      - test: battery/localfirst.TestRowSetAsideKeepsWhatWasTyped
+      - test: battery/localfirst.TestRowWhoseKeyChanges
+      - test: battery/localfirst.TestRestoreAndPurgeOfASyncedRowAreRefused
       - test: battery/localfirst.TestChangesReachTheServerAndAnotherBrowser
       - test: battery/localfirst.TestLostAnswerIsAskedForAgain
       - test: battery/localfirst.TestEditWhileSyncingIsKept
@@ -61,11 +147,23 @@ invariants:
       - test: battery/localfirst.TestTheCopySurvivesARestart
       - test: battery/localfirst.TestRefusedChangeIsKeptAndShown
       - test: battery/localfirst.TestEditToADeletedRowIsShown
+  - id: undo-takes-back-what-was-shown
+    rule: The changes page numbers each change it shows, and Undo does nothing to a row that changed after that; a change the server may have saved is taken back by another change once the server has said.
+    enforced_by:
+      - test: battery/localfirst.TestUndoTakesBackOnlyWhatWasShown
+      - test: battery/localfirst.TestUndoAfterALostAnswer
+      - test: battery/localfirst.TestUndoDuringASync
+      - test: battery/localfirst.TestUndoOfASwap
+      - test: battery/localfirst.TestUndoRemovesARowTheServerNeverHad
+      - test: battery/localfirst.TestRefusedDeleteCanBeUndone
+      - test: battery/localfirst.TestSecurity_ChangesPageTakesOnlyItsOwnForms
+      - test: battery/localfirst.TestChangesThatCannotBeReadAreNotCalledNone
   - id: only-changed-fields-are-sent
     rule: A change names only the fields that differ from the row the server last confirmed, so edits to different fields of one row both stay and a row changed back sends nothing.
     enforced_by:
       - test: battery/localfirst.TestEditsToDifferentFieldsBothSurvive
       - test: battery/localfirst.TestChangedBackSendsNothing
+      - test: battery/localfirst.TestChangedBackIsTheServersRowAgain
   - id: unreadable-is-not-deleted
     rule: A row this browser fails to read stops the sync and is never sent as a delete.
     enforced_by:
@@ -77,17 +175,37 @@ invariants:
       - test: battery/localfirst.TestChangeThatFillsARequest
       - test: battery/localfirst.TestValueTheServerCannotReadHoldsUpNoOther
   - id: rows-that-swapped-a-unique-value-arrive
-    rule: Rows of one answer are stored in whatever order their unique columns allow, and one that still collides with a row the person made is left for a later sync.
+    rule: Rows of one answer are stored in whatever order their unique columns allow, before those they point at too, and one that still collides with a row the person made is left for a later sync; the server takes a request's changes in whatever order theirs allow.
     enforced_by:
       - test: battery/localfirst.TestSwappedUniqueValuesArrive
+      - test: battery/localfirst.TestRowsArriveInAnyOrder
+      - test: battery/localfirst.TestRowFromTheServerThatDoesNotFitIsShown
+      - test: battery/localfirst.TestChangesThatWaitForAValue
   - id: a-new-build-asks-for-every-row-again
-    rule: A browser whose build knows other fields than the one before asks for every row again, since the older one dropped the fields it did not know, and keeps the unsent changes.
+    rule: A browser whose build declares an entity differently makes its table anew from the confirmed rows and the changed ones, since AutoMigrate drops no column, and asks for every row again, since the older build dropped the fields it did not know; under WithoutAutoMigrate the table stays the app's. A renamed field keeps its changes, a new one has its default in a new row and is no change in another, a change the old build had refused or was sending is sent in the new build's terms, and one with no place in the new build is shown.
     enforced_by:
       - test: battery/localfirst.TestNewFieldArrivesAfterAnUpdate
+      - test: battery/localfirst.TestNewFieldEditedBeforeTheFirstSync
+      - test: battery/localfirst.TestNewFieldWithADefault
+      - test: battery/localfirst.TestChangeSentByTheOldBuildIsMadeByTheNewOne
+      - test: battery/localfirst.TestRefusedChangeIsSentAgainByANewBuild
+      - test: battery/localfirst.TestHiddenOwnerIsKeptByANewBuild
+      - test: battery/localfirst.TestRequiredFieldIsGoneAfterAnUpdate
+      - test: battery/localfirst.TestChangesSurviveARenameAndANewType
+      - test: battery/localfirst.TestChangeThatDoesNotFitANewBuildIsShown
+      - test: battery/localfirst.TestConfirmedRowThatDoesNotFitANewBuildIsAskedForAgain
+      - test: battery/localfirst.TestEntityThatIsNoLongerSynced
+      - test: battery/localfirst.TestUpdateThatIsCutShort
+      - test: battery/localfirst.TestUpdateOfAnAppThatMigratesItself
+  - id: seeds-stay-here
+    rule: A row the app puts in a synced table while it starts in a browser is not sent, because its triggers go up after the seeds.
+    enforced_by:
+      - test: battery/localfirst.TestSeedsAreNotSent
   - id: the-server-renders-until-the-copy-is-whole
     rule: The copy answers a request only once its first sync is complete, and only for a visit or for a page it rendered, because a page the server rendered carries the server's tokens; every other request, one for an Online path and a forged cross-site write go to the server.
     enforced_by:
       - test: battery/localfirst.TestPagesComeFromTheServerUntilTheCopyIsReady
+      - test: battery/localfirst.TestTheUnsentScreenIsAPageOfTheCopy
       - test: battery/localfirst.TestSecurity_CrossSiteWriteDoesNotReachTheCopy
   - id: page-parts-come-from-either-side
     rule: A style, a script or what the runtime reads to start names nobody, so the copy serves its own when the server cannot be reached, also while it may show no rows.
@@ -98,27 +216,32 @@ invariants:
     enforced_by:
       - test: battery/localfirst.TestServerOffersTheBrowserBuild
   - id: a-copy-that-would-differ-stops-boot
-    rule: Init refuses an entity whose copy could not hold or check what its routes do, with its CRUD routes off, in a route group, a view, Unmanaged, with a composite or database-numbered key, or pointing at an entity that is not synced.
+    rule: Init refuses an entity whose copy could not hold or check what its routes do, with its CRUD routes off, in a route group, a view, Unmanaged, with a composite or database-numbered key, with a ManyToMany relation or a hidden, required and unique field, or pointing at an entity that is not synced, but for the owner.
     enforced_by:
       - test: battery/localfirst.TestEntityABrowserCannotCopyIsRefused
+      - test: battery/localfirst.TestOwnerNeedNotBeCopied
       - test: battery/localfirst.TestBuildThatCannotBeOfferedStopsBoot
       - test: battery/localfirst.TestConfigThatCannotWorkPanics
   - id: a-sync-is-bounded
-    rule: A sync refuses more than MaxRows rows of one entity, a body that handler.UnmarshalStrict refuses or that is over bodylimit.MaxJSONBodyBytes and a malformed digest, and splits a large answer over several rounds.
+    rule: A sync applies the changes but leaves out an entity with more than MaxRows rows and says so, refuses a body that handler.UnmarshalStrict refuses or that is over bodylimit.MaxJSONBodyBytes and a malformed digest, tries a change that waits for a unique value again at most maxOps times in one request, and splits a large answer over several rounds.
     enforced_by:
       - test: battery/localfirst.TestMoreRowsThanABrowserHoldsIsRefused
       - test: battery/localfirst.TestMalformedSyncIsRefused
       - test: battery/localfirst.TestSyncTakesOnlyJSON
       - test: battery/localfirst.TestManyRowsArriveOverSeveralAnswers
+      - test: battery/localfirst.TestWaitingForValuesIsBounded
+      - test: battery/localfirst.TestRowWithMoreMovesThanARequestHoldsIsRefused
+      - test: battery/localfirst.TestAnswerWithABucketThereIsNot
   - id: only-a-change-starts-a-sync
     rule: After a request, the copy starts a sync only when a synced row changed since the last sync began, one that got nowhere included, because each sync redraws the status and the page then posts to read it again.
     enforced_by:
       - test: battery/localfirst.TestARequestThatChangesNothingStartsNoSync
+      - test: battery/localfirst.TestAnOpenPageHasTheCopySync
 decisions:
   - id: the-server-remembers-no-copy
     date: 2026-12-22
     status: accepted
-    decision: A copy sends a digest per bucket of the rows it holds, and the server reads what the person may see now and answers with the buckets that differ.
+    decision: A copy sends a digest per bucket of the rows it holds, and the server reads what the person may see now and answers with the buckets that differ. It remembers nothing of a copy but the receipts of changes whose answer the copy has not confirmed.
     rejected:
       - option: A change log with tombstones and a cursor per browser.
         why: A row also leaves a person's view when a role, an owner or a read hook's answer changes, which writes no log entry, so the browser would keep rows they may no longer read.
@@ -154,3 +277,11 @@ decisions:
         why: A browser stops a worker that no request waits on, after about 30 seconds in Chrome, so the loop would stop with it.
       - option: Have the server push changes over SSE.
         why: The worker cannot hold a stream of its own without a page, and the server would have to work out for each write which copies it concerns.
+  - id: receipts-over-comparing
+    date: 2026-12-22
+    status: accepted
+    decision: The server records each applied change by person, copy and number until the copy sends a later one or 90 days pass.
+    rejected:
+      - option: Send a change again and let the server compare it with its row.
+        why: Another person may have edited or deleted the row since, so the second time undoes their edit or creates the row again.
+    upholds: [a-change-is-applied-once]

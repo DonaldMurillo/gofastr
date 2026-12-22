@@ -1,6 +1,7 @@
 package localfirst
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -18,6 +19,12 @@ type replicated struct {
 	ch   *crud.CrudHandler
 	// writable is the wire keys a caller of the entity's update route may set.
 	writable map[string]bool
+	// defaults is the wire keys the database or a create fills when left out.
+	defaults map[string]bool
+	// links is the entity each wire key's value names a row of, and optional
+	// the ones a new row can do without.
+	links    map[string]string
+	optional map[string]bool
 }
 
 func replicate(app *framework.App, names []string) ([]*replicated, error) {
@@ -34,7 +41,7 @@ func replicate(app *framework.App, names []string) ([]*replicated, error) {
 			errs = append(errs, fmt.Errorf("localfirst: entity %q: %w", name, err))
 			continue
 		}
-		r.writable = r.writableKeys()
+		r.describe()
 		out = append(out, r)
 	}
 	return out, errors.Join(errs...)
@@ -61,14 +68,62 @@ func (r *replicated) check(app *framework.App, names []string) error {
 			return fmt.Errorf("the database numbers its key %q, so two browsers offline would give two rows the same one; use a UUID key", f.Name)
 		}
 	}
-	for _, rel := range cfg.Relations {
-		if rel.Type != entity.RelManyToOne || slices.Contains(names, rel.Entity) || slices.Contains(rel.ForeignKey, cfg.Scope.OwnerField) {
+	return cmp.Or(r.checkUnique(), r.checkLinks(names))
+}
+
+func (r *replicated) checkLinks(names []string) error {
+	for _, f := range r.ent.GetFields() {
+		if f.Many && f.To != "" && !slices.Contains(names, f.To) {
+			return notSynced(f.Name, f.To)
+		}
+	}
+	for _, rel := range r.ent.Config.Relations {
+		if rel.Type == entity.RelManyToMany {
+			return fmt.Errorf("its relation %q keeps its links in the table %q, which a sync does not carry; make %q an entity with a relation to each side and add it to Entities", rel.Name, rel.Through, rel.Through)
+		}
+		if rel.Type != entity.RelManyToOne || slices.Contains(names, rel.Entity) || slices.Contains(rel.ForeignKey, r.ent.Config.Scope.OwnerField) {
 			continue
 		}
-		return fmt.Errorf("%s points at %q, which is not synced, so a browser could not check it; add %q to Entities",
-			strings.Join(rel.ForeignKey, ", "), rel.Entity, rel.Entity)
+		return notSynced(strings.Join(rel.ForeignKey, ", "), rel.Entity)
 	}
 	return nil
+}
+
+func notSynced(column, target string) error {
+	return fmt.Errorf("%s points at %q, which is not synced, so a browser could not check it; add %q to Entities", column, target, target)
+}
+
+// checkUnique refuses a unique column whose values the browser is never sent
+// and could not leave empty: every row there would get the same one.
+func (r *replicated) checkUnique() error {
+	cfg := r.ent.Config
+	for _, f := range r.ent.GetFields() {
+		filled := f.Name == cfg.Scope.OwnerField || cfg.Scope.MultiTenant && f.Name == cfg.TenantColumn()
+		if !f.Hidden || filled || entity.CanHoldNull(f, r.ent.KeyColumns()) {
+			continue
+		}
+		indexed := slices.ContainsFunc(cfg.Indices, func(i entity.Index) bool { return i.Unique && slices.Contains(i.Columns, f.Name) })
+		if f.Unique || indexed {
+			return fmt.Errorf("%s is hidden, required and unique, so a browser, which is not sent it, could hold one row only; drop Required", f.Name)
+		}
+	}
+	return nil
+}
+
+func (r *replicated) describe() {
+	r.writable, r.defaults, r.links, r.optional = r.writableKeys(), map[string]bool{}, map[string]string{}, map[string]bool{}
+	for _, f := range r.ent.GetFields() {
+		r.defaults[r.ch.WireKey(f.Name)] = f.Default != nil
+		r.optional[r.ch.WireKey(f.Name)] = f.Default == nil && entity.CanHoldNull(f, r.ent.KeyColumns())
+		if f.To != "" {
+			r.links[r.ch.WireKey(f.Name)] = f.To
+		}
+	}
+	for _, rel := range r.ent.Config.Relations {
+		if rel.Type == entity.RelManyToOne && len(rel.ForeignKey) == 1 {
+			r.links[r.ch.WireKey(rel.ForeignKey[0])] = rel.Entity
+		}
+	}
 }
 
 func (r *replicated) writableKeys() map[string]bool {
@@ -76,7 +131,7 @@ func (r *replicated) writableKeys() map[string]bool {
 	out := map[string]bool{}
 	for _, f := range r.ent.GetFields() {
 		switch {
-		case f.AutoGenerate != schema.AutoNone, f.Hidden, f.ReadOnly && !r.stateField(f.Name), f.Many,
+		case f.AutoGenerate != schema.AutoNone, f.Hidden, f.ReadOnly && !r.stateField(f.Name),
 			f.Name == cfg.Scope.OwnerField, cfg.Scope.MultiTenant && f.Name == cfg.TenantColumn(),
 			slices.Contains(r.ent.KeyColumns(), f.Name):
 			continue
@@ -89,5 +144,7 @@ func (r *replicated) writableKeys() map[string]bool {
 func (r *replicated) stateField(name string) bool {
 	return r.ent.Config.States != nil && r.ent.Config.States.Field == name
 }
+
+func (r *replicated) stateWire() string { return r.ch.WireKey(r.ent.Config.States.Field) }
 
 func (r *replicated) keyWire() string { return r.ch.WireKey(r.ent.KeyColumns()[0]) }

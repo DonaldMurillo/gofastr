@@ -1,14 +1,11 @@
 package localfirst
 
 import (
-	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -17,11 +14,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
-	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
-	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
@@ -39,11 +34,23 @@ func (s *server) mount() {
 
 func keepCopy(signOutPath string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == signOutPath && r.Header.Get(keepHeader) != "" {
+		if routedPath(r) == signOutPath && r.Header.Get(keepHeader) != "" {
 			w = &keepWriter{ResponseWriter: w}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// routedPath is the path the router sends r to, without the language it takes off.
+func routedPath(r *http.Request) string {
+	set, _, ok := i18n.PathLocale(r.Context())
+	if !ok || i18n.PathLocaleStripped(r.Context()) {
+		return r.URL.Path
+	}
+	if tag, rest := set.Split(r.URL.Path); tag != "" && tag != set.Default {
+		return rest
+	}
+	return r.URL.Path
 }
 
 type keepWriter struct{ http.ResponseWriter }
@@ -149,17 +156,17 @@ func (s *server) serveSync(w http.ResponseWriter, r *http.Request) {
 		handler.WriteError(w, r, handler.Fail(bodylimit.DecodeRefusal(err)))
 		return
 	}
-	if len(req.Ops) > maxOps || !allValid(req.Have) {
+	if !req.valid() {
 		handler.WriteError(w, r, handler.Fail(http.StatusBadRequest, i18n.StatusPhrase(http.StatusBadRequest)))
 		return
 	}
-	ctx := r.Context()
+	ctx := crud.WithReadHooks(crud.WithAuditRequest(r.Context(), r))
 	out := syncResponse{hello: s.hello(ctx, who)}
 	if req.User != who.ID || req.Tenant != out.Tenant {
 		writeJSON(w, r, http.StatusConflict, out)
 		return
 	}
-	out.Refused = s.apply(ctx, req.Ops)
+	out.Refused = s.apply(ctx, who.ID, &req)
 	if err := s.compare(ctx, req.Have, &out); err != nil {
 		s.fail(w, r, err)
 		return
@@ -167,23 +174,8 @@ func (s *server) serveSync(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, http.StatusOK, out)
 }
 
-func allValid(have map[string]held) bool {
-	for _, h := range have {
-		if !h.valid() {
-			return false
-		}
-	}
-	return true
-}
-
 func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if r.Context().Err() != nil {
-		return
-	}
-	if many, ok := errors.AsType[*tooManyRows](err); ok {
-		s.app.Logger().Error("localfirst: a user may read more rows than a browser copy holds", "entity", many.entity, "max", many.max,
-			"fix", "narrow what they read with the entity's Scope, or raise Config.MaxRows")
-		handler.WriteError(w, r, handler.Fail(http.StatusUnprocessableEntity, reasonTooManyRows, map[string]any{"entity": many.entity, "max": many.max}))
 		return
 	}
 	s.app.Logger().ErrorContext(r.Context(), "localfirst: sync failed", "err", err)
@@ -202,198 +194,14 @@ func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	_, _ = w.Write(raw)
 }
 
-func (s *server) entity(name string) *replicated {
-	i := slices.IndexFunc(s.entities, func(e *replicated) bool { return e.name == name })
+func (s *server) entity(name string) *replicated { return entityNamed(s.entities, name) }
+
+func entityNamed(entities []*replicated, name string) *replicated {
+	i := slices.IndexFunc(entities, func(e *replicated) bool { return e.name == name })
 	if i < 0 {
 		return nil
 	}
-	return s.entities[i]
-}
-
-// apply writes ops and returns the ones refused. One is tried again while
-// others still succeed, for a row can point at a later one.
-func (s *server) apply(ctx context.Context, ops []op) []refusal {
-	for {
-		var again []op
-		var refused []refusal
-		for _, o := range ops {
-			if no := s.applyOne(ctx, o); no != nil {
-				again, refused = append(again, o), append(refused, *no)
-			}
-		}
-		if len(again) == 0 || len(again) == len(ops) || ctx.Err() != nil {
-			return refused
-		}
-		ops = again
-	}
-}
-
-var (
-	errGone      = errors.New("localfirst: the row is gone")
-	errForbidden = errors.New("localfirst: not allowed")
-)
-
-func (s *server) applyOne(ctx context.Context, o op) *refusal {
-	no := &refusal{Entity: o.Entity, ID: o.ID}
-	e := s.entity(o.Entity)
-	if e == nil {
-		no.Status, no.Text = http.StatusNotFound, reasonNotSynced.Text(ctx)
-		return no
-	}
-	body, err := e.body(o.Set)
-	if err != nil || !textsafe.Storable(o.ID) {
-		no.Status, no.Text = http.StatusBadRequest, i18n.StatusPhrase(http.StatusBadRequest).Text(ctx)
-		return no
-	}
-	err = s.app.InTx(ctx, func(ctx context.Context, _ *sql.Tx) error { return e.write(ctx, o, body) })
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, errGone), crud.IsNotFound(err):
-		no.Status, no.Text = http.StatusNotFound, reasonGone.Text(ctx)
-	case errors.Is(err, errForbidden):
-		no.Status, no.Text = http.StatusForbidden, reasonForbidden.Text(ctx)
-	default:
-		no.Status, no.Text, no.Fields = e.ch.Refusal(ctx, err, body)
-	}
-	return no
-}
-
-func (e *replicated) body(set map[string]json.RawMessage) (map[string]any, error) {
-	out := make(map[string]any, len(set))
-	for key, raw := range set {
-		if !e.writable[key] {
-			continue
-		}
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.UseNumber()
-		var v any
-		if err := dec.Decode(&v); err != nil {
-			return nil, err
-		}
-		out[key] = v
-	}
-	return out, nil
-}
-
-func (e *replicated) write(ctx context.Context, o op, body map[string]any) error {
-	if !e.ch.CanReadScoped(ctx) {
-		return errForbidden
-	}
-	now, err := e.ch.GetOne(ctx, o.ID, nil)
-	if err != nil && !crud.IsNotFound(err) {
-		return err
-	}
-	found := err == nil
-	switch {
-	case o.Delete && !found:
-		return nil
-	case o.Delete && !e.ch.CanDeleteRecordScoped(ctx, o.ID):
-		return errForbidden
-	case o.Delete:
-		return e.ch.DeleteOne(ctx, o.ID)
-	case found:
-		return e.update(ctx, o.ID, now, body)
-	case !o.New:
-		return errGone
-	case !e.ch.CanCreateScoped(ctx):
-		return errForbidden
-	}
-	return e.create(ctx, o.ID, body)
-}
-
-func (e *replicated) create(ctx context.Context, id string, body map[string]any) error {
-	st, field, to := e.move(body)
-	if st != nil && !slices.Contains(st.InitialValues(e.ent.GetFields()), to) {
-		delete(body, field)
-	}
-	made, err := e.ch.CreateWithID(ctx, id, body)
-	if err != nil || st == nil {
-		return err
-	}
-	return e.runMoves(ctx, id, st, fmt.Sprint(made[field]), to)
-}
-
-func (e *replicated) update(ctx context.Context, id string, now, body map[string]any) error {
-	maps.DeleteFunc(body, func(key string, v any) bool { return sameJSON(v, now[key]) })
-	if len(body) == 0 {
-		return nil
-	}
-	if !e.ch.CanUpdateRecordScoped(ctx, id) {
-		return errForbidden
-	}
-	st, field, to := e.move(body)
-	var from string
-	if st != nil {
-		from, _ = now[field].(string)
-		if path(st, from, to) != nil {
-			delete(body, field)
-		}
-	}
-	if len(body) > 0 {
-		if _, err := e.ch.UpdateOne(ctx, id, body); err != nil {
-			return err
-		}
-	}
-	if st == nil {
-		return nil
-	}
-	return e.runMoves(ctx, id, st, from, to)
-}
-
-// move is the state change body asks for. The stamps a move sets are left to it.
-func (e *replicated) move(body map[string]any) (st *entity.StatesConfig, field, to string) {
-	st = e.ent.Config.States
-	if st == nil || st.Advisory {
-		return nil, "", ""
-	}
-	field = e.ch.WireKey(st.Field)
-	for _, stamp := range st.Guarded()[1:] {
-		delete(body, e.ch.WireKey(stamp))
-	}
-	to, ok := body[field].(string)
-	if !ok {
-		return nil, "", ""
-	}
-	return st, field, to
-}
-
-func (e *replicated) runMoves(ctx context.Context, id string, st *entity.StatesConfig, from, to string) error {
-	for _, key := range path(st, from, to) {
-		if _, err := e.ch.RunTransition(ctx, id, key); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// path is the shortest run of moves from one state to another, nil for none.
-func path(st *entity.StatesConfig, from, to string) []string {
-	type step struct {
-		at   string
-		keys []string
-	}
-	seen := map[string]bool{from: true}
-	for queue := []step{{at: from}}; len(queue) > 0; queue = queue[1:] {
-		here := queue[0]
-		if here.at == to {
-			return here.keys
-		}
-		for _, t := range st.Transitions {
-			if t.System || seen[t.To] || !slices.Contains(t.From, here.at) {
-				continue
-			}
-			seen[t.To] = true
-			queue = append(queue, step{t.To, append(slices.Clone(here.keys), t.Key)})
-		}
-	}
-	return nil
-}
-
-func sameJSON(a, b any) bool {
-	x, errX := json.Marshal(a)
-	y, errY := json.Marshal(b)
-	return errX == nil && errY == nil && bytes.Equal(x, y)
+	return entities[i]
 }
 
 type tooManyRows struct {
@@ -414,6 +222,12 @@ func (s *server) compare(ctx context.Context, have map[string]held, out *syncRes
 			continue
 		}
 		rows, err := e.rows(ctx, s.maxRows)
+		if many, ok := errors.AsType[*tooManyRows](err); ok {
+			s.app.Logger().Error("localfirst: a user may read more rows than a browser copy holds", "entity", many.entity, "max", many.max,
+				"fix", "narrow what they read with the entity's Scope, or raise Config.MaxRows")
+			out.Problem = reasonTooManyRows.Text(ctx, map[string]any{"entity": many.entity, "max": many.max})
+			continue
+		}
 		if err != nil {
 			return err
 		}

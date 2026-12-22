@@ -8,10 +8,13 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
@@ -234,6 +237,65 @@ func TestCreateWithIDRefusals(t *testing.T) {
 		if code, fields := status(id, map[string]any{"title": "c"}); code != http.StatusBadRequest || len(fields["id"]) != 1 {
 			t.Errorf("id %q answers %d %v", id, code, fields)
 		}
+	}
+}
+
+// A subscriber's own create gets an id of its own, and so does the caller's
+// next one with the same body.
+func TestCreateWithIDGivesTheIDToNoOtherRow(t *testing.T) {
+	ch, _ := idNotes(t)
+	ch.Events = event.NewEventBus()
+	done := make(chan error, 1)
+	var once sync.Once
+	ch.Events.On(event.EntityCreated, func(ctx context.Context, _ event.Event) error {
+		once.Do(func() {
+			_, err := ch.CreateOne(ctx, map[string]any{"title": "from the subscriber"})
+			done <- err
+		})
+		return nil
+	})
+	body := map[string]any{"title": "a"}
+	if _, err := ch.CreateWithID(context.Background(), copyID, body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body) != 1 {
+		t.Errorf("the caller's body became %v", body)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("the subscriber's create: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no event")
+	}
+}
+
+func TestCreateWithIDSplitsACompositeKey(t *testing.T) {
+	generated := func(name string) schema.Field {
+		return schema.Field{Name: name, Type: schema.UUID, AutoGenerate: schema.AutoUUID}
+	}
+	conn := setupDB(t)
+	ent := entity.Define("pairs", entity.EntityConfig{PrimaryKey: []string{"a", "b"}, Fields: []schema.Field{
+		generated("a"), generated("b"), {Name: "title", Type: schema.String}}})
+	if err := migrate.MigrateEntity(conn, ent); err != nil {
+		t.Fatal(err)
+	}
+	row, err := NewCrudHandler(ent, conn).CreateWithID(context.Background(), entity.JoinKey([]string{copyID, otherID}), map[string]any{"title": "x"})
+	if err != nil || row["a"] != copyID || row["b"] != otherID {
+		t.Errorf("CreateWithID = %v, %v; want the key (%s, %s)", row, err, copyID, otherID)
+	}
+}
+
+func TestCreateWithIDRefusesAKeyTheDatabaseNumbers(t *testing.T) {
+	conn := setupDB(t)
+	ent := entity.Define("rows", entity.EntityConfig{Fields: []schema.Field{
+		{Name: "id", Type: schema.Int, AutoGenerate: schema.AutoIncrement}, {Name: "title", Type: schema.String}}})
+	if err := migrate.MigrateEntity(conn, ent); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := NewCrudHandler(ent, conn).CreateWithID(context.Background(), "7", map[string]any{"title": "x"}); err == nil {
+		t.Errorf("CreateWithID took a number of its caller's choice: %v", row)
 	}
 }
 

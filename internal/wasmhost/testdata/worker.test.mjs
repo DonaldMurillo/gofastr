@@ -11,12 +11,12 @@ const text = async (path, env, init) => (await worker.fetch(new Request(at(path)
 test("a visitor's request reaches the app as sent", async () => {
   const env = namespace(GoFastrApp);
   const answer = await worker.fetch(new Request(at("/echo?a=1"), {
-    method: "POST", body: "hi", headers: {"cf-connecting-ip": "2001:db8::7", "x-test": "1", "accept-encoding": "gzip", "x-gofastr-page": "made up"},
+    method: "POST", body: "hi", headers: {"cf-connecting-ip": "2001:db8::7", "x-test": "1", "accept-encoding": "gzip", "x-gofastr-page": "made up", "x-gofastr-answered": "yes"},
   }), env);
   assert.deepEqual(answer.headers.getSetCookie(), ["a=1; Path=/", "b=2; Expires=Wed, 23 Dec 2026 00:00:00 GMT"]);
   const got = await answer.json();
   assert.match(got.remote, /^\[2001:db8::7\]:\d+$/);
-  assert.deepEqual([got.method, got.uri, got.host, got.body, got.tls, got.encoding, got.page], ["POST", "/echo?a=1", "app.example", "hi", true, "", ""]);
+  assert.deepEqual([got.method, got.uri, got.host, got.body, got.tls, got.encoding, got.page, got.answered], ["POST", "/echo?a=1", "app.example", "hi", true, "", "", ""]);
 });
 
 test("files and the secret outlive the object", async () => {
@@ -64,6 +64,7 @@ test("the app answers for itself, and is told which host it has", async () => {
   const answer = await worker.fetch(new Request(at("/passed"), {method: "POST", body: "hi"}), env);
   assert.equal(await answer.text(), `the app's own answer to "hi"`);
   assert.equal(answer.headers.get("x-gofastr-answer"), null);
+  assert.equal(answer.headers.get("x-gofastr-tell"), null);
 });
 
 test("a WebSocket is refused before the app sees it", async () => {

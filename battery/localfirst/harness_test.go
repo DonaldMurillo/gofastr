@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -27,6 +29,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
@@ -46,7 +49,7 @@ func (h *homeScreen) RenderCtx(ctx context.Context) render.HTML {
 	if u := auth.GetCurrentUser(ctx); u != nil {
 		who = u.GetEmail()
 	}
-	return html.Div(html.DivConfig{}, render.Text("signed in as "+who), h.b.Status(ctx))
+	return html.Div(html.DivConfig{}, render.Text("signed in as "+who), h.b.Status(ctx), ui.SignOut(ui.SignOutConfig{Ctx: ctx}))
 }
 
 type half struct {
@@ -57,16 +60,19 @@ type half struct {
 }
 
 type variant struct {
-	fields  []schema.Field // more fields on tasks
-	names   []string       // Entities, when not the usual two
+	fields  []schema.Field    // more fields on tasks
+	names   []string          // Entities, when not the usual two
+	renames map[string]string // of tasks
 	maxRows int
+	prompt  bool                                   // the browser syncs by itself after a write, not only when a test says so
 	more    func(app *framework.App, browser bool) // before the battery is registered
+	opts    []framework.AppOption
 }
 
 // tasksApp is one app: lists, their tasks, and tags anyone may read but only
 // staff may write.
 func tasksApp(conn *sql.DB, dir string, browser bool, v variant) (*half, error) {
-	app := framework.NewApp(framework.WithDB(conn))
+	app := framework.NewApp(append([]framework.AppOption{framework.WithDB(conn)}, v.opts...)...)
 	owned := func() *entity.ScopeConfig { return &entity.ScopeConfig{OwnerField: "user_id"} }
 	app.Entity("lists", framework.EntityConfig{
 		Scope:  owned(),
@@ -75,7 +81,7 @@ func tasksApp(conn *sql.DB, dir string, browser bool, v variant) (*half, error) 
 	tasks := owned()
 	tasks.SoftDelete = true
 	app.Entity("tasks", framework.EntityConfig{
-		Scope: tasks,
+		Scope: tasks, Renames: v.renames,
 		Fields: append([]schema.Field{
 			{Name: "user_id", Type: schema.String},
 			{Name: "title", Type: schema.String, Required: true},
@@ -135,6 +141,26 @@ func tasksApp(conn *sql.DB, dir string, browser bool, v variant) (*half, error) 
 	return &half{app: app, b: b, db: conn}, nil
 }
 
+// owned is an app with one entity of a person's own rows, each with a title.
+func owned(name string, states *entity.StatesConfig, exposure *framework.ExposureConfig, more ...schema.Field) variant {
+	return variant{names: []string{name}, more: func(app *framework.App, _ bool) {
+		app.Entity(name, framework.EntityConfig{Scope: &entity.ScopeConfig{OwnerField: "user_id"}, States: states, Exposure: exposure,
+			Fields: append([]schema.Field{{Name: "user_id", Type: schema.String}, {Name: "title", Type: schema.String}}, more...)})
+	}}
+}
+
+// onServer puts f in front of the server's app.
+func onServer(f func(w http.ResponseWriter, r *http.Request, next http.Handler)) variant {
+	return variant{more: func(app *framework.App, browser bool) {
+		if browser {
+			return
+		}
+		app.WrapServer(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f(w, r, next) })
+		})
+	}}
+}
+
 func (h *half) serve(t *testing.T) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -171,9 +197,11 @@ func sqliteDB(t *testing.T) *sql.DB {
 }
 
 // onBoth runs fn against a server on each engine. A browser is always SQLite.
-func onBoth(t *testing.T, fn func(t *testing.T, s *half)) {
+func onBoth(t *testing.T, fn func(t *testing.T, s *half)) { onBothWith(t, variant{}, fn) }
+
+func onBothWith(t *testing.T, v variant, fn func(t *testing.T, s *half)) {
 	run := func(open func(*testing.T) *sql.DB) func(t *testing.T) {
-		return func(t *testing.T) { fn(t, startServer(t, open(t), variant{})) }
+		return func(t *testing.T) { fn(t, startServer(t, open(t), v)) }
 	}
 	t.Run("sqlite", run(sqliteDB))
 	t.Run("postgres", run(pgtest.DB))
@@ -199,16 +227,18 @@ type browser struct {
 	net    *network
 	page   string // the open page, "" for none
 	pages  int
+	sent   int64 // the changes made by hand, see raw
 }
 
 // network is the way to the server. down makes every request fail before it
-// is sent, and lost after the server has answered it.
+// is sent, and lost makes a sync fail once the server has answered it.
 type network struct {
 	down, lost atomic.Bool
 	posts      atomic.Int64      // syncs tried, sent or not
 	calls      atomic.Int64      // the same and each time the copy asked who is signed in
 	changes    atomic.Int64      // syncs sent with something to change
 	onPost     func(sent []byte) // runs once the server has a sync, before its answer is back
+	saw        func(*http.Response)
 }
 
 func (n *network) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -234,12 +264,18 @@ func (n *network) RoundTrip(r *http.Request) (*http.Response, error) {
 	if sync && n.onPost != nil {
 		n.onPost(sent)
 	}
-	if err == nil && n.lost.Load() {
+	if err == nil && n.saw != nil {
+		n.saw(res)
+	}
+	if err == nil && sync && n.lost.Load() {
 		res.Body.Close()
 		return nil, errors.New("the answer got lost")
 	}
 	return res, err
 }
+
+func (b *browser) offline() { b.net.down.Store(true) }
+func (b *browser) online()  { b.net.down.Store(false) }
 
 func openBrowser(t *testing.T, s *half) *browser {
 	t.Helper()
@@ -256,12 +292,45 @@ func openBrowserWith(t *testing.T, s *half, conn *sql.DB, v variant) *browser {
 	b := &browser{t: t, server: s, copy: c, jar: jar, net: &network{}}
 	c.app.InitPlugins()
 	c.b.device.server, c.b.device.client = s.base, b.client()
+	if !v.prompt {
+		c.b.device.delay = time.Hour
+	}
 	c.serve(t)
 	return b
 }
 
 func (b *browser) client() *http.Client {
 	return &http.Client{Jar: b.jar, Transport: b.net, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// sender carries a request the copy passes on: a script's follows redirects.
+func (b *browser) sender(a ask) *http.Client {
+	c := b.client()
+	if a.fetch {
+		c.CheckRedirect = nil
+	}
+	return c
+}
+
+// tell says to the copy how a request it passed on ended, if it asked to know,
+// as gofastrTell in internal/wasmhost/js/browser.js does.
+func (b *browser) tell(path string, answered bool) {
+	b.t.Helper()
+	if path == "" {
+		return
+	}
+	r, err := http.NewRequest(http.MethodPost, b.copy.base+path, nil)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	r.Header.Set(answeredHeader, map[bool]string{true: "yes", false: "no"}[answered])
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if res.Body.Close(); res.StatusCode != http.StatusNoContent {
+		b.t.Fatalf("telling the copy how a request ended: %d", res.StatusCode)
+	}
 }
 
 type answer struct {
@@ -339,10 +408,12 @@ func (b *browser) do(a ask) answer {
 		if a.between != nil {
 			a.between()
 		}
-		if sent, err := b.client().Do(a.request(b.t, b.server.base)); err == nil {
+		tell := res.Header.Get(tellHeader)
+		if sent, err := b.sender(a).Do(a.request(b.t, b.server.base)); err == nil {
 			res.Body.Close()
 			res, fromNetwork = sent, true
 		}
+		b.tell(tell, fromNetwork || a.fetch)
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(res.Body)
@@ -435,11 +506,24 @@ func (b *browser) remove(entity, id string) {
 func signedUp(t *testing.T, s *half, email string, roles ...string) *browser {
 	t.Helper()
 	register(t, s, email, roles...)
-	b := openBrowser(t, s)
+	return signedIn(t, s, email, variant{})
+}
+
+func signedIn(t *testing.T, s *half, email string, v variant) *browser {
+	t.Helper()
+	b := openBrowserWith(t, s, sqliteDB(t), v)
 	b.signIn(email)
 	b.sync()
 	b.visit()
 	return b
+}
+
+// anaOn is ana's browser on a server of its own, both of v.
+func anaOn(t *testing.T, v variant) (*half, *browser) {
+	t.Helper()
+	s := startServer(t, sqliteDB(t), v)
+	register(t, s, "ana@example.com")
+	return s, signedIn(t, s, "ana@example.com", v)
 }
 
 func (b *browser) visit() {
@@ -521,6 +605,61 @@ func wantRows(t *testing.T, h *half, table, column string, want map[string]strin
 	t.Helper()
 	if got := h.rows(t, table, column); !reflect.DeepEqual(got, want) {
 		t.Errorf("%s.%s = %v, want %v", table, column, got, want)
+	}
+}
+
+// loseAnswer has the server apply what waits here, with no answer back.
+func (b *browser) loseAnswer() {
+	b.t.Helper()
+	b.online()
+	before := b.net.changes.Load()
+	b.net.lost.Store(true)
+	if b.copy.b.Sync(b.t.Context()) == nil || b.net.changes.Load() != before+1 {
+		b.t.Fatal("the change was not sent, or its answer arrived")
+	}
+	b.offline()
+	b.net.lost.Store(false)
+}
+
+// becomes is old's browser after a release: the same storage, another build.
+func (old *browser) becomes(s *half, v variant) *browser {
+	old.t.Helper()
+	old.copy.b.device.stop()
+	b := openBrowserWith(old.t, s, old.copy.db, v)
+	b.jar, b.page = old.jar, old.page
+	b.copy.b.device.client = b.client()
+	b.offline()
+	b.visit()
+	return b
+}
+
+// decide presses a button of the changes page.
+func (b *browser) decide(do, entity, id string) {
+	b.t.Helper()
+	list, err := b.copy.b.device.refusedChanges(b.t.Context())
+	i := slices.IndexFunc(list, func(c refusedChange) bool { return c.Entity == entity && c.ID == id })
+	if err != nil || i < 0 {
+		b.t.Fatalf("%s %s is not on the changes page: %v, %v", entity, id, list, err)
+	}
+	b.press(do, entity, id, max(list[i].last, list[i].lost))
+}
+
+func (b *browser) press(do, entity, id string, n int64) {
+	b.t.Helper()
+	form := url.Values{"entity": {entity}, "id": {id}, "do": {do}, "n": {strconv.FormatInt(n, 10)}}
+	if a := b.do(ask{method: "POST", path: Path + "/changes", form: form}); a.status != http.StatusSeeOther || a.location != "/changes" {
+		b.t.Fatalf("%s: %d to %q %s", do, a.status, a.location, a.body)
+	}
+}
+
+var logout = ask{method: "POST", path: "/auth/logout", form: url.Values{"discard": {"1"}}}
+
+func (b *browser) transition(entity, id string, moves ...string) {
+	b.t.Helper()
+	for _, move := range moves {
+		if status, row := b.api("POST", "/"+entity+"/"+id+"/transitions/"+move, map[string]any{}); status != http.StatusOK {
+			b.t.Fatalf("%s of %s %s: %d %v", move, entity, id, status, row)
+		}
 	}
 }
 
