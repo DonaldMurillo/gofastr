@@ -159,6 +159,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Markdown links and images may have a title.** `[a](/x "title")` put the
+  title into the address, so the link was broken. It is now the `title`
+  attribute.
 - **Renaming a `Unique` column in a generated migration renames its index too.**
   The index kept the old column's name, so a new `Unique` column given that
   name got none and accepted duplicates, and clearing `Unique` on the renamed

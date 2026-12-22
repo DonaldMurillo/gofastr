@@ -38,6 +38,13 @@ invariants:
       - test: core/markdown.TestSweepMarkdownImagePolicyIsImageSource
       - test: core/markdown.TestSweepMarkdownLinkURLDropsControlBytes
       - test: core/markdown.TestMarkdown_XSSInLinkTarget
+  - id: link-title-is-not-the-address
+    rule: A "…", '…' or (…) title that follows whitespace and ends a link or image destination is written as an escaped title attribute on that tag only, and the address without it is what the URL policy checks; an empty title writes no attribute, and anything short of a whole title stays in the address.
+    enforced_by:
+      - test: core/markdown.TestLinkTitleStaysOutOfTheAddress
+      - test: core/markdown.TestLinkWithoutATitleKeepsItsAddress
+      - test: core/markdown.TestMarkdown_LinkTitleKeepsTheURLPolicy
+      - test: core/markdown.TestMarkdown_LinkTitleScanIsLinear
   - id: emphasis-needs-flanking-text
     rule: A * or _ run followed by whitespace opens nothing, one preceded by whitespace closes nothing, and an underscore run inside a word is text.
     enforced_by:
