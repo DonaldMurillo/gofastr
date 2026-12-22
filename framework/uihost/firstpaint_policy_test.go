@@ -1,6 +1,7 @@
 package uihost
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unsafe"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
@@ -177,7 +179,7 @@ func TestFirstPaintSharedByteBudget(t *testing.T) {
 }
 
 // recurringPaints asks for n bundles and n subsets twice each, every one
-// carrying body, and returns the bytes and entries the store then holds.
+// carrying body, and returns what the store then holds.
 func recurringPaints(c *paintStore, n int, body string) (held int64, entries int) {
 	for i := range 2 * n {
 		full := paintTestKey(i / 2)
@@ -187,6 +189,10 @@ func recurringPaints(c *paintStore, n int, body string) (held int64, entries int
 		c.get(full, func() bundleBlock { return block })
 		c.get(sub, func() bundleBlock { return block })
 	}
+	return heldPaints(c)
+}
+
+func heldPaints(c *paintStore) (held int64, entries int) {
 	for _, idx := range []*paintIndex{&c.full, &c.subsets} {
 		entries += len(idx.entries)
 		for key, e := range idx.entries {
@@ -218,13 +224,119 @@ func TestFirstPaintDefaultByteBudget(t *testing.T) {
 			}
 		})
 	}
-	t.Run("raised", func(t *testing.T) {
-		ds := &UIHost{}
-		WithFirstPaintCache(FirstPaintCacheConfig{MaxBytes: 8 * limit})(ds)
-		if _, entries := recurringPaints(ds.firstPaint.blocks(), pages, body); entries != 2*pages {
-			t.Fatalf("a larger budget kept %d of %d entries", entries, 2*pages)
+	for name, budget := range map[string]int64{"raised": 8 * limit, "entry limits only": math.MaxInt64} {
+		t.Run(name, func(t *testing.T) {
+			ds := &UIHost{}
+			WithFirstPaintCache(FirstPaintCacheConfig{MaxBytes: budget})(ds)
+			if _, entries := recurringPaints(ds.firstPaint.blocks(), pages, body); entries != 2*pages {
+				t.Fatalf("a larger budget kept %d of %d entries", entries, 2*pages)
+			}
+		})
+	}
+}
+
+// recurOnce asks for key twice, enough for adaptive admission.
+func recurOnce(c *paintStore, key subsetKey, body string) {
+	for range 2 {
+		c.get(key, func() bundleBlock {
+			return bundleBlock{key: key.bundleKey, inlineBlock: inlineBlock{body: body}}
+		})
+	}
+}
+
+func TestFirstPaintLargeEntryMakesRoom(t *testing.T) {
+	const limit = 1 << 20
+	c := &paintStore{cfg: FirstPaintCacheConfig{MaxBytes: limit}}
+	small := strings.Repeat("x", 100<<10)
+	for i := range 8 {
+		recurOnce(c, paintTestKey(i), small)
+	}
+	if _, entries := heldPaints(c); entries != 8 {
+		t.Fatalf("cached %d small entries, want 8", entries)
+	}
+	large := paintTestKey(8)
+	recurOnce(c, large, strings.Repeat("x", 900<<10))
+	held, entries := heldPaints(c)
+	if held > limit || held != c.bytes {
+		t.Fatalf("held %d bytes and counted %d, limit %d", held, c.bytes, limit)
+	}
+	if c.full.entries[large] == nil || entries != 2 {
+		t.Fatalf("kept %d entries, want the large one and the newest small one", entries)
+	}
+}
+
+func TestFirstPaintEvictsLeastRecentlyUsed(t *testing.T) {
+	body := strings.Repeat("x", 1<<10)
+	size := paintBytes(paintTestKey(0), bundleBlock{key: paintTestKey(0).bundleKey, inlineBlock: inlineBlock{body: body}})
+	for _, tc := range []struct {
+		name string
+		cfg  FirstPaintCacheConfig
+		fill int
+	}{
+		{"byte budget", FirstPaintCacheConfig{MaxBytes: 4*size + size/2}, 4},
+		{"entry limit", FirstPaintCacheConfig{Mode: FirstPaintCacheCompact}, 64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := &paintStore{cfg: tc.cfg}
+				use := func(i int) {
+					time.Sleep(time.Second)
+					recurOnce(c, paintTestKey(i), body)
+				}
+				for i := range tc.fill {
+					use(i)
+				}
+				use(0)
+				use(tc.fill)
+				if _, entries := heldPaints(c); entries != tc.fill || c.full.entries[paintTestKey(1)] != nil {
+					t.Fatalf("kept %d entries, want %d without the least recently used one", entries, tc.fill)
+				}
+				if c.full.entries[paintTestKey(0)] == nil || c.full.entries[paintTestKey(tc.fill)] == nil {
+					t.Fatal("evicted a recently used entry")
+				}
+			})
+		})
+	}
+}
+
+func TestFirstPaintRepeatedPutCountsOnce(t *testing.T) {
+	c := &paintStore{cfg: FirstPaintCacheConfig{Mode: FirstPaintCacheFixed}}
+	key := paintTestKey(1)
+	block := bundleBlock{key: key.bundleKey, inlineBlock: inlineBlock{body: "css"}}
+	c.put(key, block)
+	first := c.full.entries[key]
+	c.put(key, block)
+	if c.full.entries[key] != first || c.bytes != paintBytes(key, block) {
+		t.Fatalf("a second put replaced the entry or counted it twice: %d bytes", c.bytes)
+	}
+}
+
+func TestFirstPaintBytesCountEveryField(t *testing.T) {
+	const n = 100
+	text := strings.Repeat("x", n)
+	key := paintTestKey(1)
+	empty := paintBytes(key, bundleBlock{})
+	word := int64(unsafe.Sizeof(""))
+	for name, tc := range map[string]struct {
+		block bundleBlock
+		want  int64
+	}{
+		"body":          {bundleBlock{inlineBlock: inlineBlock{body: text}}, n},
+		"tag":           {bundleBlock{inlineBlock: inlineBlock{tagHTML: text}}, n},
+		"deflate":       {bundleBlock{inlineBlock: inlineBlock{tagFlate: make([]byte, 1, n)}}, n},
+		"hash":          {bundleBlock{inlineBlock: inlineBlock{hash: text}}, n},
+		"version":       {bundleBlock{key: bundleKey{version: text}}, n},
+		"href":          {bundleBlock{href: text}, n},
+		"full URL":      {bundleBlock{fullURL: text}, n},
+		"behavior mask": {bundleBlock{behaviorMask: make([]byte, 1, n)}, n},
+		"names":         {bundleBlock{names: make([]string, 1, n)}, n * word},
+		"droppable":     {bundleBlock{droppable: make([]string, 1, n)}, n * word},
+		"index":         {bundleBlock{droppableIdx: map[string]int{"a": 0}}, word},
+	} {
+		if got := paintBytes(key, tc.block) - empty; got < tc.want {
+			t.Errorf("%s: counted %d bytes, want at least %d", name, got, tc.want)
 		}
-	})
+	}
 }
 
 func TestFirstPaintFixedByteBudget(t *testing.T) {

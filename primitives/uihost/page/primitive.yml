@@ -271,6 +271,7 @@ invariants:
       - test: framework/uihost.TestFirstPaintConcurrentSubsets
       - test: framework/uihost.TestFirstPaintFullCacheSkipsAllocation
       - test: framework/uihost.TestFirstPaintCacheLimits
+      - test: framework/uihost.TestFirstPaintEvictsLeastRecentlyUsed
   - id: first-paint-cache-policy-preserves-inlining
     rule: Adaptive admission is the default for new hosts and zero-value cache configurations. Cache policy changes retention only. Concurrent identical misses share one build even when caching is off.
     enforced_by:
@@ -279,8 +280,11 @@ invariants:
       - test: framework/uihost.TestFirstPaintPublishedDuringMiss
       - test: framework/uihost.TestFirstPaintInvalidPolicy
   - id: first-paint-cache-respects-budgets
-    rule: Adaptive and compact admission use bounded recent stylesheet hashes. The optional byte budget covers both indexes and timed expiry releases inactive entries without further traffic.
+    rule: Adaptive and compact admission use bounded recent stylesheet hashes. A byte budget always applies and covers both indexes. Optional timed expiry releases inactive entries without further traffic.
     enforced_by:
+      - test: framework/uihost.TestFirstPaintLargeEntryMakesRoom
+      - test: framework/uihost.TestFirstPaintRepeatedPutCountsOnce
+      - test: framework/uihost.TestFirstPaintBytesCountEveryField
       - test: framework/uihost.TestFirstPaintFixedByteBudget
       - test: framework/uihost.TestFirstPaintFixedIdleRefresh
       - test: framework/uihost.TestFirstPaintPruningBudget
