@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -61,35 +62,35 @@ func splitName(name string) (kind string, day time.Time, ext string, ok bool) {
 }
 
 func (s *Store) days(kind string, from, to time.Time) ([]dayRef, error) {
-	entries, err := fs.ReadDir(s.root.FS(), ".")
+	days, err := listDays(func() ([]fs.DirEntry, error) { return fs.ReadDir(s.root.FS(), ".") }, kind, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: list %s: %w", s.cfg.Dir, err)
 	}
-	found := map[time.Time]*dayRef{}
-	for _, e := range entries {
+	return days, nil
+}
+
+func listDays(list func() ([]fs.DirEntry, error), kind string, from, to time.Time) ([]dayRef, error) {
+	first, err := list()
+	if err != nil {
+		return nil, err
+	}
+	second, err := list()
+	if err != nil {
+		return nil, err
+	}
+	found := map[time.Time]dayRef{}
+	for _, e := range slices.Concat(first, second) {
 		k, day, ext, ok := splitName(e.Name())
-		if !ok || k != kind || !e.Type().IsRegular() || (ext != extPlain && ext != extIndex) {
+		if !ok || k != kind || !e.Type().IsRegular() || (ext != extPlain && ext != extIndex) || !dayIn(day, from, to) {
 			continue
 		}
-		if !to.IsZero() && day.After(to) {
-			continue
-		}
-		if !from.IsZero() && !day.Add(24*time.Hour).After(from) {
-			continue
-		}
-		d := found[day]
-		if d == nil {
-			d = &dayRef{base: dayBase(kind, day), day: day}
-			found[day] = d
-		}
-		d.sealed = d.sealed || ext == extIndex
+		found[day] = dayRef{base: dayBase(kind, day), day: day, sealed: found[day].sealed || ext == extIndex}
 	}
-	out := make([]dayRef, 0, len(found))
-	for _, d := range found {
-		out = append(out, *d)
-	}
-	slices.SortFunc(out, func(a, b dayRef) int { return b.day.Compare(a.day) })
-	return out, nil
+	return slices.SortedFunc(maps.Values(found), func(a, b dayRef) int { return b.day.Compare(a.day) }), nil
+}
+
+func dayIn(day, from, to time.Time) bool {
+	return (to.IsZero() || !day.After(to)) && (from.IsZero() || day.Add(24*time.Hour).After(from))
 }
 
 func (s *Store) scan(kind string, from, to time.Time, newestFirst, summaries bool, fn func(line []byte) bool) error {

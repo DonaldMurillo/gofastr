@@ -135,7 +135,7 @@ func (ds *UIHost) handlePartialPage(w http.ResponseWriter, r *http.Request, path
 		left := max(time.Until(sessionMinted.Add(sessionMaxAge)), 0)
 		w.Header().Set("X-Gofastr-Session-Expires-In", strconv.FormatInt(int64(left/time.Second), 10))
 	}
-	ds.writePartialResult(w, r, withOutcome(ctx, res), path, res, overlay, pageStatus(res, recorded()))
+	ds.writePartialResult(w, r, ds.withOutcome(ctx, res), path, res, overlay, pageStatus(res, recorded()))
 }
 
 func (ds *UIHost) renderPartialFor(ctx context.Context, r *http.Request, path string, overlay *app.Intercept) (app.RenderResult, error) {
@@ -192,8 +192,9 @@ func (ds *UIHost) writePartialResult(w http.ResponseWriter, r *http.Request, ctx
 		writeStaleMarkupReload(w, r, path, res.SwapLayer)
 		return
 	}
-	ds.writePartialMetaHeaders(w, r, path, res, overlay)
-	headCarrier := ds.partialHead(withRenderAlt(ctx, res), path, res.DocumentLanguage, res.Component)
+	title := ds.resolvePartialTitle(path, res)
+	ds.writePartialMetaHeaders(w, r, title, res, overlay)
+	headCarrier := ds.partialHead(withPageTitle(withRenderAlt(ctx, res), title), path, res.DocumentLanguage, res.Component)
 	if r.Header.Get("X-Gofastr-Fills") == "2" && len(res.Fills) > 0 {
 		ds.writePartialEnvelope(w, r, ctx, res, headCarrier, status)
 		return
@@ -207,8 +208,8 @@ func (ds *UIHost) writePartialResult(w http.ResponseWriter, r *http.Request, ctx
 	fmt.Fprint(w, cssPrefix+partialSeedIsland(ctx, htmlStr)+htmlStr)
 }
 
-func (ds *UIHost) writePartialMetaHeaders(w http.ResponseWriter, r *http.Request, path string, res app.RenderResult, overlay *app.Intercept) {
-	if title := ds.resolvePartialTitle(path, res); title != "" {
+func (ds *UIHost) writePartialMetaHeaders(w http.ResponseWriter, r *http.Request, title string, res app.RenderResult, overlay *app.Intercept) {
+	if title != "" {
 		w.Header().Set("X-Gofastr-Title", url.PathEscape(title))
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -229,6 +230,8 @@ func (ds *UIHost) writePartialMetaHeaders(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Cache-Control", "no-store")
 }
 
+// resolvePartialTitle is the <title> of what the route rendered; an
+// alternative render never takes the route's.
 func (ds *UIHost) resolvePartialTitle(path string, res app.RenderResult) string {
 	title := res.Title
 	if title == "" && res.Kind != app.DecisionRenderAlt {
@@ -236,11 +239,10 @@ func (ds *UIHost) resolvePartialTitle(path string, res app.RenderResult) string 
 			title = scr.Title
 		}
 	}
-	title = textsafe.StripInvisible(title)
 	if title == "" {
 		return textsafe.StripInvisible(ds.App.Name)
 	}
-	return suffixTitle(title, ds.App.Name)
+	return textsafe.StripInvisible(suffixTitle(title, ds.App.Name))
 }
 
 func (ds *UIHost) writePartialEnvelope(w http.ResponseWriter, r *http.Request, ctx context.Context, res app.RenderResult, headCarrier render.HTML, status int) {

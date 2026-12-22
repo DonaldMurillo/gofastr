@@ -102,6 +102,25 @@ app := framework.NewApp(framework.WithSecurityHeaders(middleware.SecurityHeaders
 
 Listing `default` only allows that name; your script still creates it with `trustedTypes.createPolicy("default", {...})`, and its callbacks decide what passes (one that returns every string unchanged lets injected strings through). `NoTrustedTypes: true` drops both directives. Both settings shape only the built-in policy; a `ContentSecurityPolicy` you set is sent as written.
 
+A script gated on cookie consent needs no policy of its own: [`battery/consent`](consent.md) serves each `consent.Script` same-origin and puts its `<script src>` only on the pages of a visitor who granted its category.
+
+### Media sources
+
+The default policy has no `media-src`, so `<audio>` and `<video>` fall back to `default-src 'self'` and load only from your own origin. To play files from another host, list it in `MediaSources`:
+
+<!-- gofastr:compile
+stmt: _ = app
+import "github.com/DonaldMurillo/gofastr/framework"
+import "github.com/DonaldMurillo/gofastr/core/middleware"
+-->
+```go
+app := framework.NewApp(framework.WithSecurityHeaders(middleware.SecurityHeadersConfig{
+    MediaSources: []string{"https://media.example.com/tracks/"},
+}))
+```
+
+The default policy then carries `media-src 'self' https://media.example.com/tracks/`, each source once (`middleware.MediaSrcDirective` builds it). A source with a path only matches files under it. A source that is blank or holds a space, quote, comma, semicolon, backslash or control byte panics when the middleware is built, and so does setting `MediaSources` beside `ContentSecurityPolicy`, because your own policy replaces the default one: write `media-src` into that policy instead.
+
 ### Violation reports
 
 `framework.WithCSPReports(fn)` mounts `handler.CSPReportHandler` at `POST /__gofastr/csp-report` (`middleware.CSPReportPath`) and points the default chain's policy at it: a `Reporting-Endpoints: csp-endpoint="…"` header (beside any endpoints already set), `report-to csp-endpoint` and `report-uri`, and `'report-sample'` in the built-in policy. An existing `csp-endpoint` on any `Reporting-Endpoints` line takes precedence. The middleware keeps existing endpoints and drops blank header lines. A nil `fn` logs at most 20 reports a minute at warn level.
@@ -140,7 +159,7 @@ Unset fields keep their strict defaults.
 
 ### Static exports
 
-A static export (the app binary's `--export <dir>` flag) embeds the CSP into each page via `<meta http-equiv="Content-Security-Policy">` and writes a `_headers` file for hosts like Netlify or Cloudflare Pages. It carries the same Trusted Types directives, shaped by the app's `TrustedTypesPolicies` and `NoTrustedTypes`.
+A static export (the app binary's `--export <dir>` flag) embeds the CSP into each page via `<meta http-equiv="Content-Security-Policy">` and writes a `_headers` file for hosts like Netlify or Cloudflare Pages. It carries the same Trusted Types directives, shaped by the app's `TrustedTypesPolicies` and `NoTrustedTypes`, and the same `media-src` from its `MediaSources`. The export fails if `MediaSources` is set beside `ContentSecurityPolicy`.
 
 **The `<meta>` tag cannot enforce clickjacking protection.** Per CSP Level 3, browsers ignore `frame-ancestors` inside `<meta>` policies (and static exports emit no `X-Frame-Options` header). Hosts that ignore `_headers` (S3, GitHub Pages) serve exported pages with no clickjacking guard unless you configure your CDN to send `Content-Security-Policy` (or `X-Frame-Options: DENY`) as a real HTTP response header.
 
@@ -206,6 +225,10 @@ It returns `403` for non-GET/HEAD/OPTIONS requests with a content type another s
 For clients without `Sec-Fetch-Site`, `handler.SameSiteHopTarget` puts
 `gofastr_hop=1` in the target's query, before any fragment, so the server
 can recognize the reload.
+
+### Consent cookie
+
+`battery/consent` keeps a visitor's cookie choice in `__Host-gofastr-consent` (`gofastr-consent` over plain HTTP): `Path=/`, `HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS. It is unsigned on purpose, since editing it changes only the editor's own consent. Its endpoint, `POST /__gofastr/consent`, is wrapped in `handler.RefuseCrossSite` and works under `middleware.CSRF`. Like the CSRF cookie, it is `Secure` behind a TLS proxy only when `AppConfig.TrustedProxies` lists the proxy. See [Cookie consent](consent.md).
 
 ### Resource isolation
 

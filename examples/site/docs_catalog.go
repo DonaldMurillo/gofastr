@@ -96,6 +96,7 @@ var docIntents = []docIntent{
 			{"accessibility", "Accessibility", "Built-in ARIA guarantees, live axe audits, and static a11y checks."},
 			{"static-export", "Static-site export", "Render every route in-process to static HTML and assets."},
 			{"site-search", "Site search", "Full-text search over rendered pages, live or in static exports."},
+			{"consent", "Cookie consent", "A cookie notice or opt-in banner, and scripts that load only after consent."},
 			{"image", "Image pipeline", "Pure-Go image resizing, variants, WebP, and BlurHash."},
 			{"print", "Print documents", "Print-friendly HTML documents and optional Chromium PDF rendering."},
 			{"porting", "Porting an existing frontend", "Serving an external design system or html/template pages."},
@@ -651,7 +652,6 @@ func docsSectionMenuConfig() interactive.SectionMenuConfig {
 		{Label: "Reference apps", Href: "/examples"},
 		{Label: "Support workspace", Href: "/examples/workspace"},
 		{Label: "Catalog", Href: "/examples/catalog"},
-		{Label: "Issue tracker", Href: "/examples/tracker"},
 		{Label: "Live dashboard", Href: "/examples/live-dashboard"},
 		{Label: "Live presence", Href: "/examples/presence"},
 	}

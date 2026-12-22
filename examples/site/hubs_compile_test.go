@@ -76,7 +76,7 @@ func wrapHubFrameworkSnippet(source string) (string, bool) {
 			source + "\n" +
 			"}\n\nfunc main() {}\n", true
 
-	// Auth concept: references db, fwApp, the auth battery, and log.
+	// Auth concept: references db, app, the auth battery, and log.
 	case strings.Contains(source, "authMgr"):
 		return "package main\n\n" +
 			"import (\n" +
@@ -88,7 +88,7 @@ func wrapHubFrameworkSnippet(source string) (string, bool) {
 			"\t\"github.com/DonaldMurillo/gofastr/framework\"\n" +
 			"\t\"github.com/DonaldMurillo/gofastr/framework/dev\"\n" +
 			")\n\n" +
-			"func setupAuth(db *sql.DB, fwApp *framework.App) {\n" +
+			"func setupAuth(db *sql.DB, app *framework.App) {\n" +
 			source + "\n" +
 			"}\n\nfunc main() {}\n", true
 

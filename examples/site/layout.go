@@ -57,6 +57,7 @@ func sectionDocLayout(name string, buildMenu func() interactive.SectionMenuConfi
 		menu := buildMenu()
 		menu.Ctx = ctx
 		menu.DrawerName = ""
+		menu.ID = siteRailID
 		return docpage.Layer(docpage.LayerConfig{
 			Nav:    interactive.SectionMenu(menu),
 			Crumbs: l.Place(o.Crumbs),
@@ -66,6 +67,10 @@ func sectionDocLayout(name string, buildMenu func() interactive.SectionMenuConfi
 		})
 	}), o
 }
+
+// siteRailID names the section-docs rail, so site code can find it
+// without reading the section menu's own classes.
+const siteRailID = "site-rail"
 
 func docsRailMenuConfig() interactive.SectionMenuConfig {
 	menu := docsSectionMenuConfig()
@@ -176,6 +181,7 @@ func siteFooterColumns() []sitefooter.Column {
 			{Label: "Roadmap", Href: "/roadmap"},
 			{Label: "Security", Href: "/security"},
 			{Label: "License", Href: "/license"},
+			{Label: "Cookies", Href: "/cookies"},
 			{Label: "Contribute", Href: "/contributing"},
 		}},
 		{Title: "Elsewhere", Links: []sitefooter.Link{

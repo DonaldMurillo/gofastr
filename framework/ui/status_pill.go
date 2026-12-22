@@ -1,8 +1,11 @@
 package ui
 
 import (
+	"context"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -17,7 +20,14 @@ const (
 
 // StatusPillConfig configures a StatusPill.
 type StatusPillConfig struct {
-	Label string         // required visible text
+	Label string // visible text; required unless Slice is set
+	// Slice binds the label to a client signal and wins over Label. The
+	// server paints the slice's value for Ctx, and the runtime replaces
+	// the text when the signal changes. A store.Computed slice keeps its
+	// reducer wiring.
+	Slice *store.Slice[string]
+	// Ctx is the request Slice reads its value from; nil reads the default.
+	Ctx   context.Context
 	Tone  StatusPillTone // default StatusPillNeutral
 	Dot   bool           // a leading status dot
 	Class string
@@ -29,8 +39,8 @@ type StatusPillConfig struct {
 // StatusPill renders a presentational status kicker ("● v0.0.4"): an
 // optional dot and a short label in a rounded pill.
 func StatusPill(cfg StatusPillConfig) render.HTML {
-	if cfg.Label == "" {
-		panic("ui: StatusPill requires Label")
+	if cfg.Label == "" && cfg.Slice == nil {
+		panic("ui: StatusPill requires Label or Slice")
 	}
 	switch cfg.Tone {
 	case StatusPillNeutral, StatusPillAccent:
@@ -52,7 +62,14 @@ func StatusPill(cfg StatusPillConfig) render.HTML {
 			ExtraAttrs: html.Attrs{"aria-hidden": "true"},
 		}))
 	}
-	children = append(children, render.Text(cfg.Label))
+	if cfg.Slice != nil {
+		// The signal rewrites its element's text, so it binds a label
+		// span of its own and the dot beside it survives the update.
+		children = append(children, cfg.Slice.Bind(cfg.Ctx, "span",
+			map[string]string{"class": "fui-status-pill__label", "data-cui-internal": ""}))
+	} else {
+		children = append(children, render.Text(cfg.Label))
+	}
 	return statusPillStyle.WrapHTML(
 		html.Span(html.TextConfig{Class: cls, ID: cfg.ID, ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs)}, children...))
 }

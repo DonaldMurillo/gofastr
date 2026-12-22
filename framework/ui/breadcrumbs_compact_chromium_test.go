@@ -79,3 +79,60 @@ func TestCompactTrailStaysOneLine(t *testing.T) {
 		t.Errorf("wide toolbar shows %d crumbs, want all three", visible)
 	}
 }
+
+// A compact phone trail hides its leading crumbs and their separators
+// with them: the first crumb it shows starts the trail with no "/",
+// and the crumb after it keeps its "/". At desktop width the full trail
+// draws a separator before every crumb but the first.
+func TestCompactTrailDropsTheLeadingSeparator(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	th := theme.Default()
+	var css strings.Builder
+	for _, e := range registry.All() {
+		css.WriteString(e.CSSFor(th))
+		css.WriteString("\n")
+	}
+	head := "<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
+	trail := ui.Breadcrumbs(ui.BreadcrumbsConfig{CompactMobile: true},
+		ui.Crumb{Text: "Home", Href: "/"},
+		ui.Crumb{Text: "Projects", Href: "/projects"},
+		ui.Crumb{Text: "Billing", Href: "/projects/billing"},
+		ui.Crumb{Text: "Issue 42", Current: true})
+	srv := themeTestPageWithHead(t, head, string(trail))
+	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(390, 700))
+	// seps lists the ::before content of every crumb the trail shows,
+	// "none" for a crumb with no separator.
+	const seps = `Array.from(document.querySelectorAll('.fui-breadcrumbs__item'))
+		.filter(item => getComputedStyle(item).display !== 'none')
+		.map(item => {
+			const c = getComputedStyle(item, '::before').content;
+			return c === 'none' || c === 'normal' ? 'none' : c;
+		})`
+	var phone []string
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(seps, &phone)); err != nil {
+		t.Fatalf("phone probe: %v", err)
+	}
+	if len(phone) != 2 {
+		t.Fatalf("phone trail shows %d crumbs (%v), want the last two", len(phone), phone)
+	}
+	if phone[0] != "none" {
+		t.Errorf("the first crumb a phone trail shows draws a separator: %s", phone[0])
+	}
+	if !strings.Contains(phone[1], "/") {
+		t.Errorf("the phone trail's second crumb lost its separator: %s", phone[1])
+	}
+	var wide []string
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1200, 800), chromedptest.EvalInto(seps, &wide)); err != nil {
+		t.Fatalf("wide probe: %v", err)
+	}
+	if len(wide) != 4 || wide[0] != "none" {
+		t.Fatalf("wide trail separators = %v, want four crumbs with none before the first", wide)
+	}
+	for i, s := range wide[1:] {
+		if !strings.Contains(s, "/") {
+			t.Errorf("wide crumb %d draws no separator: %s", i+2, s)
+		}
+	}
+}

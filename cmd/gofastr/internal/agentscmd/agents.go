@@ -15,6 +15,7 @@ import (
 	_ "github.com/DonaldMurillo/gofastr/battery/ai"
 	_ "github.com/DonaldMurillo/gofastr/battery/auth"
 	_ "github.com/DonaldMurillo/gofastr/battery/cache"
+	_ "github.com/DonaldMurillo/gofastr/battery/consent"
 	_ "github.com/DonaldMurillo/gofastr/battery/desktop"
 	_ "github.com/DonaldMurillo/gofastr/battery/email"
 	_ "github.com/DonaldMurillo/gofastr/battery/log"
