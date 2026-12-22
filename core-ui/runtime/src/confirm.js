@@ -25,7 +25,8 @@
   window.__gofastr = window.__gofastr || {};
   const NS = window.__gofastr;
   const A = 'data-cui-confirm';
-  const _ga = (el, k) => (NS._E ? NS._E('getAttribute', el, k) : el.getAttribute(k));
+  const _x = (m, el, ...a) => (NS._E ? NS._E(m, el, ...a) : el[m](...a));
+  const _ga = (el, k) => _x('getAttribute', el, k);
   const _ok = () => (NS._ok ||= new WeakSet());
 
   function part(root, name) {
@@ -42,11 +43,12 @@
   // what it would send is a layout form holding the next page's edits.
   function ask(el, e = NS._navShown) {
     const live = () => e === NS._navShown;
-    if (!live()) return Promise.resolve(false);
+    // A second ask is declined here, before it could drop the first one's mark.
+    if (!live() || busy()) return Promise.resolve(false);
     // Regions that redraw wait while a control in them is asked about: a
     // form swapped out behind its dialog submits nothing. The mark goes
     // after the caller has acted on the answer.
-    el.setAttribute(A + 'ing', '');
+    _x('setAttribute', el, A + 'ing', '');
     return askWords({
       message: _ga(el, A) || '',
       title: _ga(el, A + '-title'),
@@ -54,7 +56,7 @@
       cancel: _ga(el, A + '-cancel'),
       danger: _ga(el, A + '-tone') === 'danger',
     }, live).then((ok) => ok && live()).finally(() => setTimeout(() => {
-      el.removeAttribute(A + 'ing');
+      _x('removeAttribute', el, A + 'ing');
       document.dispatchEvent(new Event('gofastr:confirmed'));
     }));
   }

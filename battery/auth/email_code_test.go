@@ -585,7 +585,13 @@ func TestEmailCode_SentToNamesTheBrowsersAddress(t *testing.T) {
 	}
 	forged := *c
 	forged.Value = "not-a-challenge"
-	if got := ask() + ask(&forged); got != "" {
+	foreign := *c
+	link, err := createPurposeToken(context.Background(), f.plugin.tokenStore, purposeMagicLink, "ada@example.com", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign.Value = link
+	if got := ask() + ask(&forged) + ask(&foreign); got != "" {
 		t.Errorf("SentTo = %q for a browser that asked for nothing", got)
 	}
 	f.verify(t, code, c)

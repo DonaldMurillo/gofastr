@@ -46,6 +46,10 @@ invariants:
       - test: battery/auth.TestInviteOnlyRedeemCreatesNoAccount
       - test: battery/auth.TestInviteOnlyDoesNotMountRegister
       - test: battery/auth.TestInviteOnlyRefusesOAuthNewcomer
+  - id: failed-lookup-keeps-the-token
+    rule: Where the token store can peek, a mailed sign-in looks its account up before it redeems the token, so a database error answers 500 and the link or code still works afterwards.
+    enforced_by:
+      - test: battery/auth.TestMagicLinkVerify_DBErrorDoesNotAutoCreate
   - id: app-minted-links
     rule: CreateLink refuses an off-site Next, an empty address and, with InviteOnly, an address without an account; the confirmation form and the redirect after it keep a same-origin next and ignore any other.
     enforced_by:

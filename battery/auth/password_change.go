@@ -347,7 +347,8 @@ func (m *AuthManager) mailedFlows() []mailedFlow {
 	return flows
 }
 
-// WithdrawMailedSignIns ends the codes and links already mailed to email, so none signs in to a later account.
+// WithdrawMailedSignIns ends the codes and links already mailed to email, so none signs in to a later account,
+// one being redeemed at that moment included.
 func (m *AuthManager) WithdrawMailedSignIns(ctx context.Context, email string) error {
 	address, err := m.canonicalizeEmail(email)
 	if err != nil {
@@ -356,8 +357,8 @@ func (m *AuthManager) WithdrawMailedSignIns(ctx context.Context, email string) e
 	var failed error
 	for _, f := range m.mailedFlows() {
 		_, supported, err := purgePurposeTokens(ctx, f.store, f.purpose, address)
-		if err == nil && !supported {
-			err = fmt.Errorf("auth: the %s token store does not implement MagicLinkTokenPurger", f.purpose)
+		if _, peeks := f.store.(MagicLinkTokenPeeker); err == nil && (!supported || !peeks) {
+			err = fmt.Errorf("auth: the %s token store does not implement MagicLinkTokenPurger and MagicLinkTokenPeeker", f.purpose)
 		}
 		failed = errors.Join(failed, err)
 	}

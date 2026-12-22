@@ -47,8 +47,10 @@ func TestRuntimeModule_FormErrors(t *testing.T) {
 	// node, a radio named by its group's legend, and the region emptied
 	// on navigation. 4400 → 4540: a refusal that names no field stays as
 	// the form's last line (TestRefusalNamingNoFieldStaysInTheForm).
-	if size := ModuleSize("formerrors"); size > 4540 {
-		t.Errorf("formerrors module is %d bytes, budget is 4540", size)
+	// 4540 → 5040: that line is toasted only when it is out of sight, and a
+	// changed field loses its error (TestAChangedFieldLosesItsRefusal).
+	if size := ModuleSize("formerrors"); size > 5040 {
+		t.Errorf("formerrors module is %d bytes, budget is 5040", size)
 	}
 	trimmed := strings.TrimSpace(src)
 	if !strings.HasPrefix(trimmed, "(()=>{'use strict'") && !strings.HasPrefix(trimmed, "(() => {") {

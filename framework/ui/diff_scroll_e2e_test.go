@@ -11,16 +11,21 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-func TestDiffScrollsAsOneRegion(t *testing.T) {
-	if testing.Short() {
-		t.Skip("browser E2E disabled in short mode")
-	}
+// kitSheets is every component's sheet with the default theme, for a page's head.
+func kitSheets() string {
 	th := theme.Default()
 	var css strings.Builder
 	for _, e := range registry.All() {
 		css.WriteString(e.CSSFor(th) + "\n")
 	}
-	head := "<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
+	return "<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
+}
+
+func TestDiffScrollsAsOneRegion(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	head := kitSheets()
 	long := strings.Repeat("wide ", 200)
 	for _, mode := range []ui.DiffMode{ui.DiffUnified, ui.DiffSplit} {
 		server := themeTestPageWithHead(t, head, string(ui.DiffViewer(ui.DiffViewerConfig{Mode: mode, Patch: "--- a\n+++ b\n@@ -1,2 +1,2 @@\n-old\n+" + long + "\n same"})))

@@ -346,6 +346,13 @@ func TestLiveSwapKeepsFocusDetailsAndScroll(t *testing.T) {
 	if got != "true,true,true,100" {
 		t.Fatalf("after the swap [old button gone, focus on new button, details open, scroll] = %s", got)
 	}
+	// Panels without an id are told apart by their summary and their place, and a focused summary stays focused.
+	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`const add = document.querySelectorAll('.add')[1]; add.open = true; add.querySelector('summary').focus(); window.__old = add`))
+	f.set("43", "priority", "urgent", true)
+	until(t, a, `document.getElementById('sum').textContent === 'urgent: 2'`)
+	if got := eval[string](t, a, `(() => { const [one, two] = document.querySelectorAll('.add'); return [window.__old.isConnected, one.open, two.open, document.activeElement === two.querySelector('summary')].join(); })()`); got != "false,false,true,true" {
+		t.Fatalf("after the swap [old panel there, first open, second open, its summary focused] = %s", got)
+	}
 }
 
 // bumpIssues is a batch frame bumping "issues", unkeyed, with no commit id.

@@ -238,6 +238,15 @@ invariants:
     enforced_by:
       - test: core-ui/runtime.TestConfirmTeardownRunsInTheClosingTask
       - test: core-ui/runtime.TestConfirmInsideModalWidgetOwnsKeyboard
+  - id: confirm-asks-once-whatever-the-form-holds
+    rule: One confirm dialog is open at a time. A second ask is declined and leaves the first one's data-cui-confirming mark in place, and a form with controls named like its own methods is still asked about and submitted.
+    enforced_by:
+      - test: core-ui/runtime.TestConfirmAsksOneAtATime
+      - test: core-ui/runtime.TestConfirmAsksAFormWithNamedControls
+  - id: refresh-leaves-unheld-focus-alone
+    rule: refresh() on a page where nothing holds focus moves none, so the browser draws no focus ring round the whole page.
+    enforced_by:
+      - test: framework/uihost.TestBrowserZoneRedrawsThePageOnce
   - id: route-constraints-match-server
     rule: Navigation, route prefetch and intercept selection test typed parameters against the server router's constraints on decoded segment values; a constraint mismatch falls through to the next route.
     enforced_by:
@@ -255,6 +264,11 @@ invariants:
       - test: core-ui/runtime.TestRefusalIsReadFromOnePoliteRegion
       - test: core-ui/runtime.TestRefusalNamesTheGroupAndClearsOnNavigation
       - test: core-ui/runtime.TestRuntimeModule_FormErrors
+  - id: a-refusal-is-shown-once-where-it-can-be-fixed
+    rule: A refusal that names no field is the last line of a form the reader types into, and a toast only when that line is out of sight or the form is just a button; a refused field loses its mark, its description and its message once the reader changes it, and the other fields keep theirs.
+    enforced_by:
+      - test: core-ui/runtime.TestRefusalNamingNoFieldStaysInTheForm
+      - test: core-ui/runtime.TestAChangedFieldLosesItsRefusal
   - id: autogrow-defers-to-field-sizing
     rule: Where CSS.supports reports field-sizing content, the textarea module sets field-sizing content on each autogrow textarea, with its rows and cols as minimum block and inline size, the inline one capped at its container, so an empty one keeps its rendered size, and measures nothing after (no inline height, no ResizeObserver); elsewhere its scrollHeight fallback grows it, a hidden textarea included.
     enforced_by:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -200,5 +201,38 @@ func TestChangeEmailTxRefuses(t *testing.T) {
 	}
 	if err := changeEmail(t, db, store, "nobody", "new@test.com", (*sql.Tx).Rollback); !errors.Is(err, ErrUserNotFound) {
 		t.Errorf("unknown id: %v, want ErrUserNotFound", err)
+	}
+	if _, err := db.Exec(`ALTER TABLE accounts ADD COLUMN deleted_at DATETIME`); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeEmail(t, db, store, u.GetID(), "live@test.com", (*sql.Tx).Rollback); err != nil {
+		t.Errorf("a live account beside a deleted_at column: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE accounts SET deleted_at = '2026-01-02' WHERE id = $1`, u.GetID()); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeEmail(t, db, store, u.GetID(), "new@test.com", (*sql.Tx).Commit); !errors.Is(err, ErrUserNotFound) {
+		t.Errorf("a soft-deleted account: %v, want ErrUserNotFound", err)
+	}
+}
+
+// An id no database can hold is refused before any SQL, so the account a lax driver would match stays as it is.
+func TestTxAccountWritesRefuseUnstorableIDs(t *testing.T) {
+	db, store, _, _, _ := deleteUserRig(t)
+	for i, id := range []string{"a\x00b", "a\xffb"} {
+		email := fmt.Sprintf("odd%d@test.com", i)
+		if _, err := db.Exec(`INSERT INTO accounts (id, email, password_hash, roles) VALUES ($1, $2, '', '[]')`, id, email); err != nil {
+			t.Fatal(err)
+		}
+		if err := changeEmail(t, db, store, id, "moved@test.com", (*sql.Tx).Commit); !errors.Is(err, ErrUserNotFound) {
+			t.Errorf("change the address of %q: %v, want ErrUserNotFound", id, err)
+		}
+		if err := deleteUser(t, db, store, id, (*sql.Tx).Commit); !errors.Is(err, ErrUserNotFound) {
+			t.Errorf("delete %q: %v, want ErrUserNotFound", id, err)
+		}
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM accounts WHERE email = $1`, email).Scan(&n); err != nil || n != 1 {
+			t.Errorf("the row of %q was written: %d, %v", id, n, err)
+		}
 	}
 }

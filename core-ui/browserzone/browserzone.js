@@ -3,7 +3,8 @@
 // zone goes into the gofastr_tz cookie, and a page drawn in another one
 // is drawn again. Each zone is tried once, so a browser that keeps no
 // cookies, or a server that prefers a zone the reader chose, does not
-// loop.
+// loop. The redraw waits a task: the scan runs inside the commit of a
+// navigation, which a refresh of the same page would join.
 (() => {
   'use strict';
   const NS = window.__gofastr ||= {};
@@ -19,7 +20,7 @@
     const had = document.cookie.split('; ').includes('gofastr_tz=' + encodeURIComponent(tz));
     if (location.protocol === 'https:') document.cookie = 'gofastr_tz=' + encodeURIComponent(tz) + '; Path=/; Max-Age=31536000; SameSite=Lax; Secure';
     else document.cookie = 'gofastr_tz=' + encodeURIComponent(tz) + '; Path=/; Max-Age=31536000; SameSite=Lax';
-    if (!had && el.getAttribute('data-cui-browser-zone') !== tz) NS.refresh?.();
+    if (!had && el.getAttribute('data-cui-browser-zone') !== tz) setTimeout(() => NS.refresh?.());
   }
   (NS._moduleScanners ||= {}).browserzone = sync;
   sync();

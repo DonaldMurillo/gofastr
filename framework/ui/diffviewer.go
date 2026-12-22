@@ -74,7 +74,7 @@ func DiffViewer(cfg DiffViewerConfig) render.HTML {
 	}
 	sb.WriteString(`</div>`)
 
-	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs)
+	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "role", "tabindex", "aria-label")
 	if attrs == nil {
 		attrs = map[string]string{}
 	}

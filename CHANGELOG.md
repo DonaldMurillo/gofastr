@@ -54,6 +54,9 @@ few lines, and link the PR or the docs page for the rest.
   It does nothing outside `gofastr dev`. See
   [Add your own tools](framework/docs/content/dev-livereload.md#add-your-own-tools).
 
+- `print.Config.Refuse` answers a refused or missing print document with the
+  app's own page.
+
 - New in the packages under those tools: `tracing.WithStatements`,
   `middleware.Observe`, `Router.Match`, `cron.Scheduler.Jobs` and `RunJob`,
   `App.SetDevPeople` and `App.DevPeople`.
@@ -224,6 +227,22 @@ few lines, and link the PR or the docs page for the rest.
   region redraws before the answer. The page used to stay as it was.
 - A live or polled region no longer redraws while a control in it waits for
   its confirm dialog, which made the answer submit nothing.
+- A confirm dialog asks about a form that has a control named
+  `setAttribute` or `removeAttribute`, and a second ask no longer lets the
+  first one's form redraw behind its dialog.
+- A form error goes once the reader changes the field it is about, and a
+  refusal shown in the form is no longer toasted as well while it is in view.
+- An autogrowing `ui.TextArea` stops at 60vh and scrolls, so a long paste no
+  longer pushes the send button screens away.
+- `ui.FileUpload` and `ui.FileDropzone` name a chosen file once.
+- `ui.CodeBlock` counts one line as `1 line`.
+- With `--size-widget-bottom` set, a focused control stops above the bar fixed
+  to the bottom instead of under it.
+- A live region that redraws keeps an open `<details>` without an id, such as
+  `ui.Collapsible`, open. It used to shut under the reader.
+- A mailed link or code survives a sign-in the database failed to look up.
+- `__gofastr.refresh()` on a page where nothing holds focus moves none. It
+  used to focus the main landmark, and browsers drew a ring round the page.
 - `ui.OneTimeCode` keeps its cells on one line in a narrow column, and a
   `ui.SearchInput` with a `size` stops at the width of its container.
 - An auto-growing `ui.TextArea` no longer widens the page when its container

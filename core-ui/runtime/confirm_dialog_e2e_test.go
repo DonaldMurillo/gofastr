@@ -233,3 +233,39 @@ func TestConfirmDialogGatesNativeForm(t *testing.T) {
 		t.Errorf("POST /act with op=disable hit %d time(s), want 1", h)
 	}
 }
+
+// Fields named like the form's own methods neither stop the question nor keep its mark.
+func TestConfirmAsksAFormWithNamedControls(t *testing.T) {
+	var hits atomic.Int32
+	base := startPollServer(t, `<!doctype html><html><head></head><body>
+<form id="f" method="post" action="/act" data-cui-confirm="Send it?">
+<input type="hidden" name="setAttribute" value="x"><input type="hidden" name="removeAttribute" value="x">
+<button id="b" type="submit">Send</button>
+</form>
+`+confirmTemplate+`
+<script src="/__gofastr/runtime.js"></script></body></html>`, map[string]http.HandlerFunc{
+		"/act": func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		},
+	})
+	ctx := chromedptest.Context(t)
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/"),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
+		chromedp.Evaluate[chromedp.Void](confirmStubJS(true)),
+		chromedp.Evaluate[chromedp.Void](`document.addEventListener('gofastr:confirmed', () => { window.__confirmed = true; })`),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Click(`body > dialog [data-cui-confirm-part="accept"]`),
+		chromedp.Poll[chromedp.Void](`window.__confirmed && !document.querySelector('[data-cui-confirming]')`, chromedp.WithPollingTimeout(5*time.Second)),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	for end := time.Now().Add(5 * time.Second); hits.Load() == 0 && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if h := hits.Load(); h != 1 {
+		t.Errorf("POST /act hit %d time(s), want 1", h)
+	}
+}

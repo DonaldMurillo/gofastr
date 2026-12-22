@@ -566,13 +566,13 @@ func (p *MagicLinkPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	email, err := redeemPurposeToken(r.Context(), p.tokenStore, purposeMagicLink, token)
-	if err != nil {
-		p.refuseLink(w, r, http.StatusUnauthorized, reasonInvalidToken)
+	proof, refused := p.mgr.redeemMailbox(r.Context(), p.tokenStore, purposeMagicLink, token)
+	if refused != nil {
+		p.refuseLink(w, r, refused.status(), refused.reason)
 		return
 	}
 
-	user, sess, pending, refused := p.mgr.signInMailboxOwner(r.Context(), r, email, "magic_link")
+	user, sess, pending, refused := p.mgr.signInMailboxOwner(r.Context(), r, proof, "magic_link")
 	if refused != nil {
 		p.refuseLink(w, r, refused.status(), refused.reason)
 		return
@@ -583,7 +583,7 @@ func (p *MagicLinkPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 	consumed := SecurityEvent{
 		Kind:   "magiclink.consumed",
 		UserID: user.GetID(),
-		Email:  email,
+		Email:  proof.email,
 		Remote: remoteHost(r),
 	}
 	if pending {

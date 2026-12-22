@@ -254,7 +254,7 @@ requests carry no content type. Multipart RPC forms let the browser set
 | `data-hui-shortcut-click="<chord>"` / `data-hui-shortcut-focus="<chord>"` | Global keyboard shortcut: e.g. `Meta+K`, `Alt+R`, `Esc`, or `/` focuses or clicks the target element. Rendered by `ui.GlobalSearch`, `ui.CommandPalette`, `ui.ShortcutHint` (BindTarget) and host chrome; bound by the registered `headless-navigation` module, which owns one document keydown with an isComposing guard and resolves the first connected target outside an `inert` subtree, so a chord under an open drawer's lower layers or the page beneath reaches the top layer's control. Key aliases (`Esc`, `Return`, `Space`, `Up`/`Down`/`Left`/`Right`, `Opt`, `Control`) normalize to DOM `KeyboardEvent.key` names, and `Alt`+alphanumeric chords also match `e.code` (`Key*`/`Digit*`) so macOS Option-composed characters still trigger while preserving modifier checks. A chord without Mod or Alt never fires while focus is in an input, a contenteditable editor or a `role="textbox"` widget, and a modifier the chord does not name makes it a different chord (Shift+K is not `k`), except Shift on a non-letter, which is how `?` is typed. |
 | `data-cui-submit-on-enter` | On a `<form>`, Enter inside any child textarea submits the form, including textareas inserted or replaced later inside that form. Shift+Enter and an Enter that confirms an IME composition (`isComposing`, or keyCode 229, Safari's spelling) do not submit; other controls keep their own key behavior. The seven form helpers (`submit-on-enter`, `clear-on-esc`, `charcount-source`, `persist-storage`, `fill-input`, `tick-elapsed`, `disable-when-invalid`) demand-load on ordinary pages as well as widgets, at boot and after DOM insertion; no widget or manual module load is required. |
 | `data-cui-clear-on-esc` | On an `<input>`/`<textarea>`, Escape clears the value. |
-| `data-cui-autogrow` | On a `<textarea>`, height auto-grows with content. |
+| `data-cui-autogrow` | On a `<textarea>`, height auto-grows with content. `ui.TextArea` stops at 60vh and scrolls from there. |
 | `data-cui-charcount-source="<selector>"` | An element that displays the live character count of the input matched by this CSS selector (for example, `#message`, not the bare id `message`). |
 | `data-hui-copy` | On the wrapper `framework/ui.CopyButton` renders (the button and its status span live inside it): marks a copy control. The `headless-copy` module's delegated click reader performs the clipboard write (`navigator.clipboard.writeText` on the target's text) — no clipboard mutation is promised without script, the target stays readable and selectable. |
 | `data-hui-copy-target="<id>"` | On the same wrapper: the ELEMENT ID of the copy source (not a selector — the module resolves it with `getElementById`; a leading `#` is stripped at render). The copy is an `<input>` or `<textarea>`'s current `value`, exactly as typed (the click copies nothing from a native password field or a PasswordInput in either visibility state), a `<pre>`'s exact `textContent`, including indentation and trailing newlines, or the trimmed rendered text of other elements. |
@@ -561,7 +561,8 @@ are **not** on (an admin action that stales `/pricing`, a create that
 stales every page of a list). The JS mirrors are
 `__gofastr.invalidate(...selectors)` (same selector rules as the header)
 and `__gofastr.refresh()` (re-fetch and re-render the current screen,
-bypassing the cache). A forced fetch (`refresh()`,
+bypassing the cache; when nothing on the page holds focus, it moves
+none). A forced fetch (`refresh()`,
 `navigate(path, {force: true})`, `data-cui-rpc-navigate`) joins a
 navigation already fetching the same path, never one replaying a cached
 or prefetched copy: that copy is what the force exists to replace. Scope is per tab: the header only reaches the tab
@@ -968,8 +969,10 @@ form leaves the page acts before the submit, not on the redirect.
 An answer that is not a redirect is handled as on a `data-cui-rpc`
 form. A refusal (non-2xx) renders the server's validation envelope
 (`{error, fields}`, the one error envelope every route answers with)
-into the fields through the `formerrors` module, or
-toasts the status when no field matches. A 2xx answer delivers its
+into the fields through the `formerrors` module. A field loses its
+error once the reader changes it. When no field matches, the message is
+the form's last line, or a toast when that line would be out of sight
+or the form has nothing to type into. A 2xx answer delivers its
 `X-Gofastr-Toast` and `X-Gofastr-Invalidate` headers. Every intercepted
 submit carries the page's `<meta name="csrf-token">` as `X-CSRF-Token`,
 since a JSON body has no form field for `middleware.CSRF` to read.

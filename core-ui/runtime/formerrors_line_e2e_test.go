@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -10,25 +11,57 @@ import (
 )
 
 // A refusal that names no field stays in a form the reader types into
-// until the next answer; a form that is only a button keeps its shape.
+// until the next answer, and is not toasted as well while that line is
+// in view; a form that is only a button keeps its shape and is toasted.
 func TestRefusalNamingNoFieldStaysInTheForm(t *testing.T) {
 	url := typedRefusalServer(t, `<form id="typed" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><textarea name="body">words</textarea><button id="save" type="submit">Save</button></form>
+<form id="far" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><button id="top" type="submit">Save</button><textarea name="body">words</textarea>`+strings.Repeat("<p>line</p>", 80)+`</form>
 <form id="bare" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><input type="hidden" name="id" value="1"><button id="press" type="submit">Close</button></form>`, "title")
 	ctx := chromedptest.Context(t)
 	wait := chromedp.WithPollingTimeout(5 * time.Second)
-	var lines, bare int
+	var lines, bare, toasts int
 	var words string
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(url),
-		chromedp.Click(chromedp.ID(`save`)), chromedp.Poll[chromedp.Void](`window.__toasts.length === 1`, wait),
-		chromedp.Click(chromedp.ID(`save`)), chromedp.Poll[chromedp.Void](`window.__toasts.length === 2`, wait),
-		chromedp.Click(chromedp.ID(`press`)), chromedp.Poll[chromedp.Void](`window.__toasts.length === 3`, wait),
+		chromedp.Click(chromedp.ID(`save`)), chromedp.Poll[chromedp.Void](`document.getElementById('cui-form-errors')?.textContent === 'validation failed'`, wait),
+		chromedp.Click(chromedp.ID(`save`)), chromedp.Poll[chromedp.Void](`document.getElementById('cui-form-errors').textContent === ''`, wait),
+		chromedp.Poll[chromedp.Void](`document.getElementById('cui-form-errors').textContent === 'validation failed'`, wait),
+		chromedptest.EvalInto(`window.__toasts.length`, &toasts),
+		chromedp.Click(chromedp.ID(`top`)), chromedp.Poll[chromedp.Void](`window.__toasts.length === 1`, wait),
+		chromedp.Click(chromedp.ID(`press`)), chromedp.Poll[chromedp.Void](`window.__toasts.length === 2`, wait),
 		chromedptest.EvalInto(`document.querySelectorAll('#typed > [data-hui-field-error]').length`, &lines),
 		chromedptest.EvalInto(`document.querySelector('#typed').lastElementChild.textContent`, &words),
 		chromedptest.EvalInto(`document.querySelectorAll('#bare > [data-hui-field-error]').length`, &bare))
 	if lines != 1 || words != "validation failed" {
 		t.Errorf("two refusals left %d lines, the last %q; want one with the server's message", lines, words)
 	}
+	if toasts != 0 {
+		t.Errorf("%d toasts repeat a line the reader can see", toasts)
+	}
 	if bare != 0 {
 		t.Errorf("a form with nothing to type into got %d error lines", bare)
+	}
+}
+
+// The error under a refused field goes once the reader has changed that
+// field, with its mark and its description; the others keep theirs.
+func TestAChangedFieldLosesItsRefusal(t *testing.T) {
+	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST">
+<div data-hui-field><label for="a">A</label><input id="a" name="title" aria-describedby="hint"><p id="hint">Hint</p></div>
+<div data-hui-field><label for="b">B</label><input id="b" name="other" aria-invalid="true" aria-describedby="b-error"><p id="b-error" data-hui-field-error="filled">Kept</p></div>
+<button id="save" type="submit">Save</button></form>`, "title")
+	ctx := chromedptest.Context(t)
+	wait := chromedp.WithPollingTimeout(5 * time.Second)
+	state := `(() => { const a = document.getElementById('a'), b = document.getElementById('b'); return [a.getAttribute('aria-invalid'), a.getAttribute('aria-describedby'), document.querySelectorAll('#f [data-hui-field-error="live"]').length, b.getAttribute('aria-invalid')].join(); })()`
+	var refused, changed string
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(url),
+		chromedp.Click(chromedp.ID(`save`)), chromedp.Poll[chromedp.Void](`document.getElementById('a').getAttribute('aria-invalid') === 'true'`, wait),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('b').setAttribute('aria-invalid', 'true')`),
+		chromedptest.EvalInto(state, &refused),
+		chromedp.SendKeys(chromedp.ID(`a`), "Words\t"), chromedptest.EvalInto(state, &changed))
+	if refused != "true,hint a-error,1,true" {
+		t.Fatalf("after the refusal [invalid, described by, error lines, other invalid] = %s", refused)
+	}
+	if changed != ",hint,0,true" {
+		t.Errorf("after the change [invalid, described by, error lines, other invalid] = %s", changed)
 	}
 }

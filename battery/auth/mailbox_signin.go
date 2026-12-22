@@ -21,12 +21,53 @@ func (r *mailboxSignInRefusal) status() int {
 	return http.StatusInternalServerError
 }
 
-func (m *AuthManager) signInMailboxOwner(ctx context.Context, r *http.Request, email, via string) (User, *Session, bool, *mailboxSignInRefusal) {
+// mailboxProof is a redeemed mailed token: the address it proves and, when the token store can be read before
+// it is redeemed, the account that held the address then ("" for none).
+type mailboxProof struct {
+	email, holder string
+	bound         bool
+}
+
+// admits refuses an account that took the address after the token was read: WithdrawMailedSignIns, called while
+// a sign-in is between its redeem and its lookup, has no token left to end. Where anyone may register, two first
+// sign-ins for one address race to create its account, and both reach it.
+func (p mailboxProof) admits(userID string, inviteOnly bool) bool {
+	return !p.bound || p.holder == userID || p.holder == "" && !inviteOnly
+}
+
+func (m *AuthManager) redeemMailbox(ctx context.Context, store MagicLinkTokenStore, purpose tokenPurpose, token string) (mailboxProof, *mailboxSignInRefusal) {
+	stale := &mailboxSignInRefusal{stale: true, reason: reasonInvalidToken}
+	var proof mailboxProof
+	peeker, peeks := store.(MagicLinkTokenPeeker)
+	if users := m.UserStore(); peeks && users != nil {
+		raw, err := peeker.PeekToken(ctx, token)
+		email, ours := peekPurposePayload(raw, purpose)
+		if err != nil || !ours {
+			return proof, stale
+		}
+		switch user, _, err := users.FindByEmail(ctx, email); {
+		case err == nil:
+			proof.holder = user.GetID()
+		case !errors.Is(err, ErrUserNotFound):
+			return proof, &mailboxSignInRefusal{reason: reasonUserLookupFailed}
+		}
+		proof.bound = true
+	}
+	email, err := redeemPurposeToken(ctx, store, purpose, token)
+	if err != nil {
+		return proof, stale
+	}
+	proof.email = email
+	return proof, nil
+}
+
+func (m *AuthManager) signInMailboxOwner(ctx context.Context, r *http.Request, proof mailboxProof, via string) (User, *Session, bool, *mailboxSignInRefusal) {
+	email := proof.email
 	userStore := m.UserStore()
 	if userStore == nil {
 		return nil, nil, false, &mailboxSignInRefusal{reason: reasonUserStoreNotConfigured}
 	}
-	user, hash, created, refused := m.mailboxAccount(ctx, userStore, email)
+	user, hash, created, refused := m.mailboxAccount(ctx, userStore, proof)
 	if refused != nil {
 		return nil, nil, false, refused
 	}
@@ -47,16 +88,21 @@ func (m *AuthManager) signInMailboxOwner(ctx context.Context, r *http.Request, e
 	return user, sess, pending, nil
 }
 
-func (m *AuthManager) mailboxAccount(ctx context.Context, userStore UserStore, email string) (user User, hash string, created bool, refused *mailboxSignInRefusal) {
+func (m *AuthManager) mailboxAccount(ctx context.Context, userStore UserStore, proof mailboxProof) (user User, hash string, created bool, refused *mailboxSignInRefusal) {
+	email, inviteOnly := proof.email, m.Config().InviteOnly
+	stale := &mailboxSignInRefusal{stale: true, reason: reasonInvalidToken}
 	user, hash, err := userStore.FindByEmail(ctx, email)
 	if err == nil {
+		if !proof.admits(user.GetID(), inviteOnly) {
+			return nil, "", false, stale
+		}
 		return user, hash, false, nil
 	}
 	if !errors.Is(err, ErrUserNotFound) {
 		return nil, "", false, &mailboxSignInRefusal{reason: reasonUserLookupFailed}
 	}
-	if m.Config().InviteOnly {
-		return nil, "", false, &mailboxSignInRefusal{stale: true, reason: reasonInvalidToken}
+	if inviteOnly || !proof.admits("", inviteOnly) {
+		return nil, "", false, stale
 	}
 	user, err = createWithoutPassword(ctx, userStore, email, m.DefaultRoles())
 	if err == nil {
@@ -67,6 +113,9 @@ func (m *AuthManager) mailboxAccount(ctx context.Context, userStore UserStore, e
 	}
 	if user, hash, err = userStore.FindByEmail(ctx, email); err != nil {
 		return nil, "", false, &mailboxSignInRefusal{reason: reasonUserLookupFailed}
+	}
+	if !proof.admits(user.GetID(), inviteOnly) {
+		return nil, "", false, stale
 	}
 	return user, hash, false, nil
 }

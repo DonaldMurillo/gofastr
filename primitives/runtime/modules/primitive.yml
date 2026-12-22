@@ -48,9 +48,10 @@ invariants:
       - test: core-ui/runtime.TestDemandLoadMarkersMatchRuntimeJS
       - test: core-ui/runtime.TestDemandLoadModuleNamesMatchEmbeddedModules
   - id: browser-zone-is-tried-once
-    rule: A page marked by browserzone.Detect is refreshed at most once per zone, and only when it was drawn in a zone other than the browser's and the cookie did not already say so; browserzone.From returns nil for a cookie that names no zone.
+    rule: A page marked by browserzone.Detect is refreshed at most once per zone, and only when it was drawn in a zone other than the browser's and the cookie did not already say so; browserzone.From returns nil for a cookie that names no zone. A page reached by navigation is redrawn too, and the redraw moves no focus.
     enforced_by:
       - test: framework/uihost.TestBrowserZoneRedrawsThePageOnce
+      - test: framework/uihost.TestBrowserZoneRedrawsAPageItNavigatesTo
       - test: core-ui/browserzone.TestFromRequestReadsOnlyRealZones
 decisions:
   - id: requirements-checked-at-manifest-time
