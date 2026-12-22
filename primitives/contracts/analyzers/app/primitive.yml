@@ -28,7 +28,7 @@ invariants:
     enforced_by:
       - test: framework/contracts/analyzers.TestRouteTableReadsEachRegistration
   - id: wrapped-handler-is-guarded
-    rule: A route whose handler argument is built by framework or access RequirePermission or by battery/auth RequireAuth, RequireRole or RequireSession is guarded; a scope check that admits anonymous callers and a guard only named inside a function literal are not.
+    rule: A route is guarded when its handler argument is framework or access RequirePermission, or battery/auth RequireAuth, RequireRole or RequireSession, applied to a handler, alone or in a middleware.Chain, or a call whose only argument is one; a scope check that admits anonymous callers, a guard on one of several arguments, and a guard built but not applied are not.
     enforced_by:
       - test: framework/contracts/analyzers.TestAWrappedHandlerIsGuarded
   - id: method-case-finding

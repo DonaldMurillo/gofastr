@@ -1662,7 +1662,6 @@
 23 framework/contracts/analyzers/settlestamp.go ssSetColumns
 19 framework/contracts/analyzers/styleimports.go styleBuildExpr
 36 framework/contracts/analyzers/testing.go ruleDisabledTests
-38 framework/contracts/analyzers/testing.go semanticCoverage
 18 framework/contracts/analyzers/urlattrescape.go escapedIdents
 16 framework/contracts/analyzers/urlattrescape.go guardedExprs
 87 framework/contracts/analyzers/urlattrescape.go ruleURLAttrEscape

@@ -3,6 +3,7 @@ package analyzers
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 	"sort"
 	"strings"
 
@@ -333,25 +334,39 @@ var guardConstructors = map[string]map[string]bool{
 	frameworkModule + "/battery/auth": {"RequireAuth": true, "RequireRole": true, "RequireSession": true},
 }
 
-// wrappedInGuard reports whether the handler argument is built by calling
-// a guardConstructors function, as in RequirePermission("x")(h). What a
-// function literal does is not read.
+// wrappedInGuard reports whether every request to the handler argument
+// passes a guardConstructors middleware: the argument is that middleware
+// applied to a handler, alone or in a middleware.Chain, or a call whose
+// only argument is one. A guard in one argument of several may cover one
+// branch only, so it does not count.
 func wrappedInGuard(imports map[string]string, afterPattern []ast.Expr) bool {
-	if len(afterPattern) == 0 {
+	return len(afterPattern) > 0 && guardedHandler(imports, afterPattern[0])
+}
+
+func guardedHandler(imports map[string]string, e ast.Expr) bool {
+	switch e := ast.Unparen(e).(type) {
+	case *ast.SelectorExpr:
+		return e.Sel.Name == "ServeHTTP" && guardedHandler(imports, e.X)
+	case *ast.CallExpr:
+		return len(e.Args) == 1 && (isGuard(imports, e.Fun) || guardedHandler(imports, e.Args[0]))
+	}
+	return false
+}
+
+// isGuard reports whether mw is a call that returns a guard.
+func isGuard(imports map[string]string, mw ast.Expr) bool {
+	recv, name, call, ok := selectorCall(ast.Unparen(mw))
+	if !ok {
 		return false
 	}
-	guarded := false
-	ast.Inspect(afterPattern[0], func(n ast.Node) bool {
-		if _, isLit := n.(*ast.FuncLit); isLit {
-			return false
-		}
-		recv, name, _, _ := selectorCall(n)
-		if pkg, isIdent := recv.(*ast.Ident); isIdent && guardConstructors[imports[pkg.Name]][name] {
-			guarded = true
-		}
-		return !guarded
-	})
-	return guarded
+	pkg, isIdent := recv.(*ast.Ident)
+	if !isIdent {
+		return false
+	}
+	if imports[pkg.Name] == frameworkModule+"/core/middleware" && name == "Chain" {
+		return slices.ContainsFunc(call.Args, func(arg ast.Expr) bool { return isGuard(imports, arg) })
+	}
+	return guardConstructors[imports[pkg.Name]][name]
 }
 
 func handlerText(afterPattern []ast.Expr) string {

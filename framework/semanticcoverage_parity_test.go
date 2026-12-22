@@ -32,28 +32,34 @@ func TestBothCoverageEntrypointsRecordEveryKind(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			semcov.Reset()
-			t.Cleanup(func() {
-				semcov.Reset()
-				access.SetObserver(nil)
-				hook.SetObserver(nil)
-				event.SetObserver(nil)
-				uihost.SetObserver(nil)
-			})
+			t.Cleanup(semcov.Reset)
+			t.Cleanup(clearCoverageObservers)
 			t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", dir)
 			t.Setenv(semanticCoverageOptOut, "")
 			app := NewApp(WithConfig(AppConfig{Name: "cov-" + name}))
-			app.Entity("orders", EntityConfig{Fields: []schema.Field{{Name: "total", Type: schema.String}}})
+			for _, name := range []string{"orders", "invoices"} {
+				app.Entity(name, EntityConfig{Fields: []schema.Field{{Name: "total", Type: schema.String}}})
+			}
 			app.Router().Get("/orders/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 			site := uiapp.NewApp("cov")
 			site.RegisterScreen(uiapp.NewScreen("/reports/:id", covScreen{}), nil)
+			site.RegisterScreen(uiapp.NewScreen("/invoices/:id", covScreen{}), nil)
 			app.Mount(uihost.New(site))
 			enable(t, app)
 
 			app.Router().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/reports/7", nil))
+			app.Router().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/invoices/7", nil))
 			app.Router().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/orders/42", nil))
 			assertRecordsEveryKind(t, dir)
 		})
 	}
+}
+
+func clearCoverageObservers() {
+	access.SetObserver(nil)
+	hook.SetObserver(nil)
+	event.SetObserver(nil)
+	uihost.SetObserver(nil)
 }
 
 func assertRecordsEveryKind(t *testing.T, dir string) {
@@ -89,5 +95,8 @@ func assertRecordsEveryKind(t *testing.T, dir string) {
 		if !ok {
 			t.Errorf("%s not recorded", kind)
 		}
+	}
+	if !m.CoveredRoute("GET", "/invoices/:id") || m.CoveredEntity("invoices") {
+		t.Error("a screen named after an entity must be recorded as a route and credit no entity")
 	}
 }
