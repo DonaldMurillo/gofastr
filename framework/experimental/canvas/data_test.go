@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
 )
 
@@ -81,6 +82,28 @@ func TestColumnsKeepTheirPlaces(t *testing.T) {
 	}
 }
 
+// One slice can be filled again for the next series.
+func TestPointsAreCopied(t *testing.T) {
+	cfg := canvas.Config{Width: 100, Height: 50, Label: "x", Draw: func(c *canvas.Context) {
+		xs, ys := []float64{0, 1}, make([]float64, 2)
+		for _, series := range [][]float64{{1, 2}, {10, 20}} {
+			copy(ys, series)
+			c.Polyline(xs, ys)
+			c.FillCircles(xs, ys, 1)
+		}
+	}}
+	got := columns(t, payload(t, canvas.Render(cfg)))
+	calls := canvas.Record(cfg)
+	for i, want := range [][]float64{{1, 2}, {1, 2}, {10, 20}, {10, 20}} {
+		if ys := got[2*i+1]; !slices.Equal(ys, want) {
+			t.Errorf("call %d sends %v, want %v", i, ys, want)
+		}
+		if ys := calls[i].Args[1]; !reflect.DeepEqual(ys, want) {
+			t.Errorf("call %d records %v, want %v", i, ys, want)
+		}
+	}
+}
+
 func TestShortColumns(t *testing.T) {
 	for name, col := range map[string][]float64{"one value": {5, 5}, "no value": {math.NaN()}, "empty": {}} {
 		got := columns(t, payload(t, draw(func(c *canvas.Context) { c.Polyline(col, col) })))
@@ -107,6 +130,7 @@ func TestRecordNamesEveryCall(t *testing.T) {
 		"font":        {canvas.Font{Size: 14, Italic: true, Family: canvas.MonoFont}},
 		"arc":         {5.0, 5.0, 5.0, 0.0, math.Pi, true},
 		"fillText":    {"a", 0.0, 0.0, 5.0},
+		"ellipse":     {5.0, 5.0, 5.0, 2.0, 0.0, 0.0, math.Pi, false},
 		"polyline":    {[]float64{1, 2}, []float64{3, 4}},
 		"label":       {canvas.LabelText{Text: "L", Align: canvas.AlignRight, Baseline: canvas.MiddleBaseline}, 1.0, 2.0},
 	} {
@@ -119,6 +143,25 @@ func TestRecordNamesEveryCall(t *testing.T) {
 	}
 	if src := seen["drawImage"][0]; src != canvas.ImageURL("/dot.png") {
 		t.Errorf("drawImage = %#v", src)
+	}
+	if link, ok := seen["place"][0].(render.HTML); !ok || !strings.Contains(string(link), "Home") {
+		t.Errorf("place = %#v, want the link's HTML", seen["place"])
+	}
+}
+
+func TestRecordKeepsEachStyle(t *testing.T) {
+	fades := []*canvas.Gradient{canvas.LinearGradient(0, 0, 1, 1, canvas.Stop{Color: canvas.Text}), canvas.LinearGradient(0, 0, 2, 2, canvas.Stop{Color: canvas.Text})}
+	fonts := []canvas.Font{{Size: 10}, {Size: 12, Weight: 700}, {Size: 14}}
+	calls := canvas.Record(canvas.Config{Width: 100, Height: 50, Label: "x", Draw: func(c *canvas.Context) {
+		for _, i := range []int{0, 1, 2, 1, 0} {
+			c.SetFont(fonts[i])
+			c.SetFillStyle(fades[i%2])
+		}
+	}})
+	for at, i := range []int{0, 1, 2, 1, 0} {
+		if font, fade := calls[2*at].Args[0], calls[2*at+1].Args[0]; font != fonts[i] || fade != fades[i%2] {
+			t.Errorf("style %d is %v and %v, want %v and %v", at, font, fade, fonts[i], fades[i%2])
+		}
 	}
 }
 
@@ -166,15 +209,42 @@ func TestSelectedArea(t *testing.T) {
 	for query, want := range map[string]canvas.Rect{
 		"x0=1&y0=2&x1=11&y1=22": {X: 1, Y: 2, W: 10, H: 20},
 		"x0=11&y0=22&x1=1&y1=2": {X: 1, Y: 2, W: 10, H: 20},
+		// The reader cleared the box.
+		"now=5&x0=&y0=&x1=&y1=": {},
 	} {
 		if got, err := read(query); err != nil || got != want {
 			t.Errorf("%s = %+v, %v", query, got, err)
 		}
 	}
-	for _, query := range []string{"", "x0=1&y0=2&x1=1&y1=5", "x0=NaN&y0=0&x1=1&y1=1", "x0=0&y0=0&x1=Inf&y1=1", "x0=a&y0=0&x1=1&y1=1", "x0=1&y0=1"} {
+	for _, query := range []string{"", "x0=1&y0=2&x1=1&y1=5", "x0=NaN&y0=0&x1=1&y1=1", "x0=0&y0=0&x1=Inf&y1=1", "x0=a&y0=0&x1=1&y1=1", "x0=1&y0=1", "x0=1&y0=1&x1=&y1=", "x0=&y0=", "x0=-1.7e308&y0=0&x1=1.7e308&y1=1"} {
 		_, err := read(query)
 		if refused, ok := errors.AsType[*handler.Error](err); !ok || refused.Code != http.StatusBadRequest {
 			t.Errorf("%q = %v, want a 400", query, err)
+		}
+	}
+}
+
+func TestTheServersAreaIsCutToTheDrawing(t *testing.T) {
+	for _, tc := range []struct {
+		area canvas.Rect
+		want string
+	}{
+		{canvas.Rect{X: 1, Y: 2, W: 10, H: 20}, "1 2 11 22"},
+		{canvas.Rect{X: -150, Y: 10, W: 200, H: 5000}, "0 10 50 50"},
+		{canvas.Rect{X: 100, Y: 0, W: 10, H: 10}, "   "},
+		{canvas.Rect{X: 5, Y: 5, W: -1, H: 10}, "   "},
+		{canvas.Rect{X: math.NaN(), Y: 0, W: 10, H: 10}, "   "},
+	} {
+		page := string(canvas.Render(canvas.Config{Width: 100, Height: 50, Label: "x", ID: "c", Draw: func(*canvas.Context) {},
+			Select: &canvas.Select{Label: "x", Action: interactive.Get("/rows"), Area: tc.area}}))
+		var got []string
+		for _, name := range []string{"x0", "y0", "x1", "y1"} {
+			_, rest, _ := strings.Cut(page, `name="`+name+`" type="hidden" value="`)
+			value, _, _ := strings.Cut(rest, `"`)
+			got = append(got, value)
+		}
+		if got := strings.Join(got, " "); got != tc.want {
+			t.Errorf("%+v is sent as %q, want %q", tc.area, got, tc.want)
 		}
 	}
 }

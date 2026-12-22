@@ -36,7 +36,7 @@ const flatness = 0.05
 
 // arcSteps is how many lines stand for sweep radians of a circle.
 func arcSteps(radius, sweep float64) int {
-	if radius <= flatness {
+	if !(radius > flatness) {
 		return 4
 	}
 	return int(min(max(math.Ceil(math.Abs(sweep)/(2*math.Acos(1-flatness/radius))), 1), 1024))
@@ -132,10 +132,9 @@ func (p *path) ellipse(m matrix, start, end float64, counterclockwise bool) {
 		sweep = -sweep
 	}
 	if sweep = min(sweep, 2*math.Pi); sweep < 0 {
-		sweep = math.Mod(sweep, 2*math.Pi)
-		if sweep < 0 {
-			sweep += 2 * math.Pi
-		}
+		// An end behind the start is reached the long way round, and one a
+		// whole turn behind by a whole turn.
+		sweep = 2*math.Pi - math.Mod(-sweep, 2*math.Pi)
 	}
 	if counterclockwise {
 		sweep = -sweep

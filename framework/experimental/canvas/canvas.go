@@ -33,11 +33,17 @@ var (
 
 var canvasStyle = registry.RegisterStyle("canvas", func(style.Theme) string { return sheet })
 
+// The canvas fills the one cell of a grid, and what goes over it is placed in
+// that cell, so a root that is stretched or padded moves nothing.
 const sheet = `[data-cui-comp="canvas"] {
   position: relative;
+  display: grid;
+  grid-template: auto / minmax(0, max-content);
+  place-content: start;
   inline-size: fit-content;
   max-inline-size: 100%;
 }
+[data-cui-comp="canvas"] > :is(canvas, [data-fui-canvas-box], [data-fui-canvas-select]) { grid-area: 1 / 1 / 2 / 2; }
 [data-cui-comp="canvas"] > canvas {
   display: block;
   max-inline-size: 100%;
@@ -83,7 +89,7 @@ const sheet = `[data-cui-comp="canvas"] {
 }
 [data-cui-comp="canvas"] .fui-canvas__area {
   cursor: crosshair;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   user-select: none;
 }
 [data-cui-comp="canvas"] .fui-canvas__area > span {
@@ -92,13 +98,25 @@ const sheet = `[data-cui-comp="canvas"] {
   background: color-mix(in oklab, var(--color-text) 12%, transparent);
 }
 [data-cui-comp="canvas"] .fui-canvas__area > span[hidden] { display: none; }
+[data-cui-comp="canvas"] .fui-canvas__status {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 @media not (scripting: none) {
   [data-cui-comp="canvas"] > [data-fui-canvas-box]:not([style]) { visibility: hidden; }
 }
 @media (scripting: none) {
   [data-cui-comp="canvas"] > :is(canvas, [data-fui-canvas-select]),
   [data-cui-comp="canvas"] .fui-canvas__label { display: none; }
-  [data-cui-comp="canvas"] > [data-fui-canvas-box] { position: relative; }
+  [data-cui-comp="canvas"] > [data-fui-canvas-box] {
+    position: relative;
+    grid-area: auto;
+  }
   [data-cui-comp="canvas"] .fui-canvas__link {
     position: static;
     text-indent: 0;

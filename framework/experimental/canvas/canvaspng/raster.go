@@ -1,6 +1,7 @@
 package canvaspng
 
 import (
+	"cmp"
 	"image"
 	"math"
 	"slices"
@@ -32,81 +33,157 @@ func (m mask) at(x, y int) float32 {
 // is exact.
 const subRows = 16
 
-type crossing struct {
-	x   float64
-	dir int
+// edge is a side of an outline: from (x, y) below the picture's top, slope
+// across for each pixel down, over the sampling lines first to last. now is
+// where it meets the current line, in pixels from the mask's left side.
+type edge struct {
+	now, x, y, slope float64
+	first, last      int32
+	dir              int32
 }
 
-// rasterize covers what is inside the polygons, by the non-zero or the
-// even-odd rule, within bounds.
-func rasterize(bounds image.Rectangle, shapes []polygon, evenOdd bool) mask {
+// rasterizer covers outlines a sampling line at a time, so it holds their
+// edges and the order the current ones stand in. Reuse one for its memory.
+type rasterizer struct {
+	edges, active []edge
+}
+
+// cover is what is inside the polygons, by the non-zero or the even-odd rule,
+// within bounds.
+func (r *rasterizer) cover(bounds image.Rectangle, shapes []polygon, evenOdd bool) mask {
 	m := newMask(pixelBounds(shapes).Intersect(bounds))
 	if m.rect.Empty() {
 		return m
 	}
-	ends := make([]int, m.rect.Dy()*subRows+1)
-	eachCrossing(m.rect, shapes, func(line int, _ float64, _ int) { ends[line+1]++ })
-	for i := 1; i < len(ends); i++ {
-		ends[i] += ends[i-1]
-	}
-	all := make([]crossing, ends[len(ends)-1])
-	next := slices.Clone(ends)
-	eachCrossing(m.rect, shapes, func(line int, x float64, dir int) {
-		all[next[line]] = crossing{x, dir}
-		next[line]++
-	})
-	for line := range len(ends) - 1 {
-		m.addLine(line/subRows, all[ends[line]:ends[line+1]], evenOdd)
+	r.collect(m.rect, shapes)
+	r.active = r.active[:0]
+	next, width := 0, float64(m.rect.Dx())
+	for line := range int32(m.rect.Dy() * subRows) {
+		start := next
+		for next < len(r.edges) && r.edges[next].first == line {
+			next++
+		}
+		r.step(line, width)
+		r.join(r.edges[start:next], line, width)
+		m.addLine(int(line/subRows), r.active, evenOdd)
 	}
 	return m
 }
 
-// eachCrossing reports where every edge meets every sampling line.
-func eachCrossing(rect image.Rectangle, shapes []polygon, found func(line int, x float64, dir int)) {
-	top, lines := float64(rect.Min.Y), float64(rect.Dy()*subRows)
+// collect lists the edges that meet a sampling line of rect, the highest first.
+func (r *rasterizer) collect(rect image.Rectangle, shapes []polygon) {
+	corners := 0
+	for _, shape := range shapes {
+		corners += len(shape)
+	}
+	r.edges = slices.Grow(r.edges[:0], corners)
+	left, top, lines := float64(rect.Min.X), float64(rect.Min.Y), float64(rect.Dy()*subRows)
 	for _, shape := range shapes {
 		for i, b := range shape {
 			a := shape[(i+len(shape)-1)%len(shape)]
-			dir := 1
+			dir := int32(1)
 			if a.y > b.y {
 				a, b, dir = b, a, -1
 			}
 			first := max(0, math.Ceil((a.y-top)*subRows-0.5))
 			last := min(lines, math.Ceil((b.y-top)*subRows-0.5))
-			for line := first; line < last; line++ {
-				y := top + (line+0.5)/subRows
-				found(int(line), a.x+(b.x-a.x)*(y-a.y)/(b.y-a.y), dir)
+			if first < last {
+				r.edges = append(r.edges, edge{x: a.x - left, y: a.y - top, slope: (b.x - a.x) / (b.y - a.y), first: int32(first), last: int32(last), dir: dir})
 			}
 		}
 	}
+	slices.SortFunc(r.edges, func(a, b edge) int { return cmp.Compare(a.first, b.first) })
 }
 
-func (m mask) addLine(row int, line []crossing, evenOdd bool) {
-	slices.SortFunc(line, func(a, b crossing) int {
-		switch {
-		case a.x < b.x:
-			return -1
-		case a.x > b.x:
-			return 1
+func (e *edge) moveTo(line int32, width float64) {
+	x := e.x + e.slope*((float64(line)+0.5)/subRows-e.y)
+	// Past a side, only the order of the sides matters.
+	if !(x > 0) {
+		x = 0
+	}
+	e.now = min(x, width)
+}
+
+func byPlace(a, b edge) int { return cmp.Compare(a.now, b.now) }
+
+// step takes the active edges to the next line. Few edges cross between two
+// lines, so each goes back into place from where it was.
+func (r *rasterizer) step(line int32, width float64) {
+	n, moves, most := 0, 0, 8*len(r.active)
+	for i := range r.active {
+		if r.active[i].last <= line {
+			continue
 		}
-		return 0
-	})
-	winding := 0
-	for i, c := range line {
-		winding += c.dir
-		if inside := winding != 0 && (!evenOdd || winding%2 != 0); inside && i+1 < len(line) {
-			m.addSpan(row, c.x, line[i+1].x)
+		r.active[n] = r.active[i]
+		r.active[n].moveTo(line, width)
+		if moves <= most {
+			moves += sink(r.active[:n+1])
 		}
+		n++
+	}
+	r.active = r.active[:n]
+	if moves > most {
+		slices.SortFunc(r.active, byPlace)
 	}
 }
 
+// sink moves the last edge left to its place among the others, and is how far
+// that was.
+func sink(edges []edge) int {
+	last := len(edges) - 1
+	at, now := last, edges[last].now
+	for at > 0 && edges[at-1].now > now {
+		at--
+	}
+	if at < last {
+		e := edges[last]
+		copy(edges[at+1:], edges[at:last])
+		edges[at] = e
+	}
+	return last - at
+}
+
+// join puts the edges that start at a line among the active ones, from the
+// right.
+func (r *rasterizer) join(starting []edge, line int32, width float64) {
+	for i := range starting {
+		starting[i].moveTo(line, width)
+	}
+	slices.SortFunc(starting, byPlace)
+	end := len(r.active)
+	r.active = append(r.active, starting...)
+	for i := len(starting) - 1; i >= 0; i-- {
+		at := end
+		for at > 0 && r.active[at-1].now > starting[i].now {
+			at--
+		}
+		copy(r.active[at+i+1:], r.active[at:end])
+		r.active[at+i] = starting[i]
+		end = at
+	}
+}
+
+func (m mask) addLine(row int, line []edge, evenOdd bool) {
+	winding, start, within := int32(0), 0.0, false
+	for i := range line {
+		winding += line[i].dir
+		inside := winding != 0 && (!evenOdd || winding%2 != 0)
+		if inside && !within {
+			start = line[i].now
+		} else if within && !inside {
+			m.addSpan(row, start, line[i].now)
+		}
+		within = inside
+	}
+}
+
+// addSpan covers one sampling line of a row, between two places inside the
+// mask.
 func (m mask) addSpan(row int, from, to float64) {
-	width := m.rect.Dx()
-	from = max(from-float64(m.rect.Min.X), 0)
-	to = min(to-float64(m.rect.Min.X), float64(width))
-	if !(from < to) {
+	if from == to {
 		return
 	}
+	width := m.rect.Dx()
 	pixels := m.cov[row*width : (row+1)*width]
 	first, last := int(from), min(int(to), width-1)
 	if first == last {
@@ -122,17 +199,29 @@ func (m mask) addSpan(row int, from, to float64) {
 
 // pixelBounds is the rectangle of pixels the polygons touch.
 func pixelBounds(shapes []polygon) image.Rectangle {
-	lo, hi := point{math.Inf(1), math.Inf(1)}, point{math.Inf(-1), math.Inf(-1)}
+	b := boxOf(shapes...)
+	return image.Rectangle{
+		image.Pt(wholePixels(math.Floor(b.lo.x)), wholePixels(math.Floor(b.lo.y))),
+		image.Pt(wholePixels(math.Ceil(b.hi.x)), wholePixels(math.Ceil(b.hi.y))),
+	}
+}
+
+// box is a rectangle from lo to hi.
+type box struct{ lo, hi point }
+
+func (b box) meets(c box) bool {
+	return b.lo.x < c.hi.x && c.lo.x < b.hi.x && b.lo.y < c.hi.y && c.lo.y < b.hi.y
+}
+
+func boxOf(shapes ...polygon) box {
+	b := box{point{math.Inf(1), math.Inf(1)}, point{math.Inf(-1), math.Inf(-1)}}
 	for _, shape := range shapes {
 		for _, p := range shape {
-			lo = point{min(lo.x, p.x), min(lo.y, p.y)}
-			hi = point{max(hi.x, p.x), max(hi.y, p.y)}
+			b.lo = point{min(b.lo.x, p.x), min(b.lo.y, p.y)}
+			b.hi = point{max(b.hi.x, p.x), max(b.hi.y, p.y)}
 		}
 	}
-	if !(lo.x <= hi.x && lo.y <= hi.y) {
-		return image.Rectangle{}
-	}
-	return image.Rect(wholePixels(math.Floor(lo.x)), wholePixels(math.Floor(lo.y)), wholePixels(math.Ceil(hi.x)), wholePixels(math.Ceil(hi.y)))
+	return b
 }
 
 // wholePixels rounds v, held to what an image.Rectangle can be moved by.

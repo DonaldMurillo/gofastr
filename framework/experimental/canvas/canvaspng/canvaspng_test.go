@@ -4,16 +4,19 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"math"
 	"math/rand/v2"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas/canvaspng"
@@ -82,7 +85,8 @@ func TestColors(t *testing.T) {
 		"transparent":                       {},
 		canvas.RGB(200, 0, 0).Alpha(0.2):    {200, 0, 0, 51},
 		canvas.Danger.Alpha(0.5).Alpha(0.4): {0xB9, 0x1C, 0x1C, 51},
-		"color-mix(in srgb, #ff0000, transparent)": {255, 0, 0, 128},
+		"color-mix(in srgb, #ff0000, transparent)":      {255, 0, 0, 128},
+		"COLOR-MIX(in oklab,#ff0000 50% , transparent)": {255, 0, 0, 128},
 	} {
 		got := at(t, small(func(c *canvas.Context) {
 			c.SetFillStyle(css)
@@ -121,6 +125,11 @@ func TestRefusals(t *testing.T) {
 		"image that fails":      {picture, canvaspng.Options{Image: func(string) (image.Image, error) { return nil, errors.New("gone") }}, "gone"},
 		"image that is nothing": {picture, canvaspng.Options{Image: func(string) (image.Image, error) { return nil, nil }}, "/a.png"},
 		"color space":           {fill(canvas.Color("color-mix(in lch, lab(50 0 0), red)")), canvaspng.Options{}, "lab(50 0 0)"},
+		"mix of two colors":     {fill(canvas.Color("color-mix(in oklab, red 50%, blue)")), canvaspng.Options{}, "blue"},
+		"mix past a whole":      {fill(canvas.Color("color-mix(in oklab, red 150%, transparent)")), canvaspng.Options{}, "150%"},
+		"mix below nothing":     {fill(canvas.Color("color-mix(in oklab, red -10%, transparent)")), canvaspng.Options{}, "-10%"},
+		"theme with gaps":       {text("a"), canvaspng.Options{Theme: style.Theme{Name: "bare"}}, "--color-background"},
+		"token in capitals":     {fill(canvas.Color("var(--Color-Primary)")), canvaspng.Options{}, "--Color-Primary"},
 		"token it lacks":        {fill(canvas.Color("var(--nope)")), canvaspng.Options{}, "--nope"},
 		"gradient color":        {fill(canvas.LinearGradient(0, 0, 1, 1, canvas.Stop{Color: "var(--nope)"})), canvaspng.Options{}, "--nope"},
 		"background":            {text("a"), canvaspng.Options{Background: "var(--nope)"}, "--nope"},
@@ -300,20 +309,200 @@ func TestKerning(t *testing.T) {
 	}
 }
 
+// allocated is how many bytes drawing takes from the heap in all, which is
+// more than it holds at once.
+func allocated(cfg canvas.Config, opts canvaspng.Options) (uint64, error) {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := canvaspng.Render(cfg, opts)
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc, err
+}
+
 func TestOddDrawingsFinish(t *testing.T) {
 	methods := reflect.TypeFor[*canvas.Context]().NumMethod()
 	numbers := []float64{0, 1, -1, 7.5, 30, 1e-9, 1e30, -1e30, math.Pi}
 	for seed := range uint64(150) {
 		rng := rand.New(rand.NewPCG(seed, 1))
-		_, err := canvaspng.Render(small(func(c *canvas.Context) {
+		cfg := small(func(c *canvas.Context) {
 			for range 40 {
 				callAny(c, rng.IntN(methods), rng.IntN, numbers)
 			}
-		}), everythingItNeeds)
-		if err != nil {
-			t.Fatalf("seed %d: %v", seed, err)
+		})
+		cfg.Label = fmt.Sprint("seed ", seed)
+		if got, err := allocated(cfg, everythingItNeeds); err != nil || got > 100<<20 {
+			t.Errorf("seed %d takes %d MB: %v", seed, got>>20, err)
 		}
 	}
+}
+
+// What a stroke holds is in step with what of it is in the picture.
+func TestStrokesStaySmall(t *testing.T) {
+	noise := func(n int) (xs, ys []float64) {
+		rng := rand.New(rand.NewPCG(1, 1))
+		for i := range n {
+			xs, ys = append(xs, float64(i)*800/float64(n)), append(ys, rng.Float64()*300)
+		}
+		return xs, ys
+	}
+	for name, tc := range map[string]struct {
+		draw func(*canvas.Context)
+		most uint64
+	}{
+		"a noisy line": {func(c *canvas.Context) {
+			c.BeginPath()
+			c.Polyline(noise(10_000))
+			c.Stroke()
+		}, 30 << 20},
+		"dashes out of sight": {func(c *canvas.Context) {
+			c.SetLineDash(1, 2, 3)
+			c.SetLineCap(canvas.RoundCap)
+			c.Scale(1, 1e6)
+			c.BeginPath()
+			c.MoveTo(0, 0)
+			c.LineTo(1e5, 1)
+			c.Stroke()
+		}, 60 << 20},
+		"dashes on each other": {func(c *canvas.Context) {
+			c.SetLineDash(0.01, 0.01)
+			c.SetLineCap(canvas.RoundCap)
+			c.SetLineWidth(100)
+			c.BeginPath()
+			c.MoveTo(0, 150)
+			c.LineTo(800, 150)
+			c.Stroke()
+		}, 100 << 20},
+	} {
+		cfg := canvas.Config{Width: 800, Height: 300, Label: name, Draw: tc.draw}
+		if got, err := allocated(cfg, canvaspng.Options{}); err != nil || got > tc.most {
+			t.Errorf("%s takes %d MB, want at most %d: %v", name, got>>20, tc.most>>20, err)
+		}
+	}
+	dots := canvas.Config{Width: 800, Height: 300, Label: "x", Draw: func(c *canvas.Context) {
+		c.SetLineJoin(canvas.RoundJoin)
+		c.SetLineWidth(100)
+		c.BeginPath()
+		c.Polyline(noise(200_000))
+		c.Stroke()
+	}}
+	if got, err := allocated(dots, canvaspng.Options{}); err == nil || !strings.Contains(err.Error(), "canvaspng: Stroke") || got > 300<<20 {
+		t.Errorf("200,000 wide dots take %d MB: %v, want an error", got>>20, err)
+	}
+}
+
+func TestLinesHaveTheirCorners(t *testing.T) {
+	corner := func(dash ...float64) func(*canvas.Context) {
+		return func(c *canvas.Context) {
+			c.SetLineWidth(4)
+			c.SetLineDash(dash...)
+			c.BeginPath()
+			c.MoveTo(2, 4)
+			c.LineTo(20, 4)
+			c.LineTo(20, 4)
+			c.LineTo(20, 20)
+			c.Stroke()
+		}
+	}
+	for name, tc := range map[string]struct {
+		draw func(*canvas.Context)
+		x, y int
+		ink  uint8
+	}{
+		"a point given twice":      {corner(), 21, 2, 255},
+		"a dash around the corner": {corner(30), 21, 2, 255},
+		"a gap around the corner":  {corner(10, 100), 21, 2, 0},
+		"a gap down to the end":    {corner(10, 100), 20, 15, 0},
+		"a gap over the whole line": {func(c *canvas.Context) {
+			c.SetLineDashOffset(20)
+			corner(10, 100)(c)
+		}, 10, 4, 0},
+	} {
+		if got := at(t, small(tc.draw), canvaspng.Options{Background: "transparent"}, tc.x, tc.y).A; got != tc.ink {
+			t.Errorf("%s: the pixel at (%d, %d) has %d ink, want %d", name, tc.x, tc.y, got, tc.ink)
+		}
+	}
+}
+
+// Every line changes places with every other between two rows.
+func TestLinesThroughOnePoint(t *testing.T) {
+	img, err := canvaspng.Render(canvas.Config{Width: 400, Height: 100, Label: "x", Draw: func(c *canvas.Context) {
+		c.BeginPath()
+		for i := range 1000 {
+			x := float64(i) * 0.4
+			c.MoveTo(x, 0)
+			c.LineTo(400-x, 100)
+		}
+		c.SetLineWidth(0.1)
+		c.Stroke()
+	}}, canvaspng.Options{Background: "transparent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for y := range 50 {
+		for x := range 400 {
+			a, b := img.RGBAAt(x, y).A, img.RGBAAt(399-x, 99-y).A
+			if d := int(a) - int(b); d > 24 || d < -24 {
+				t.Fatalf("the pixel at (%d, %d) has %d ink and the one across the middle %d", x, y, a, b)
+			}
+		}
+	}
+}
+
+// A closed curve comes back a rounding step from its start, which is no corner.
+func TestClosedCurvesHaveNoSpikes(t *testing.T) {
+	for i := range 60 {
+		start := float64(i) * 0.21
+		img, err := canvaspng.Render(canvas.Config{Width: 200, Height: 200, Label: "x", Draw: func(c *canvas.Context) {
+			c.SetLineWidth(12)
+			c.BeginPath()
+			c.Arc(90.5, 100, 50, start, start+2*math.Pi, canvas.Clockwise)
+			c.ClosePath()
+			c.Stroke()
+		}}, canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, most := ink(img), image.Rect(34, 43, 147, 157); !got.In(most) {
+			t.Errorf("a ring from %v has ink in %v, outside %v", start, got, most)
+		}
+	}
+}
+
+func TestShrunkImagesAreAveraged(t *testing.T) {
+	stripes := image.NewGray(image.Rect(0, 0, 400, 100))
+	for i := range stripes.Pix {
+		stripes.Pix[i] = uint8(i % 4 / 3 * 255)
+	}
+	got := at(t, small(func(c *canvas.Context) { c.DrawImage("/stripes.png", 0, 0, 40, 10) }),
+		canvaspng.Options{Image: func(string) (image.Image, error) { return stripes, nil }}, 20, 5)
+	if got.R < 56 || got.R > 72 {
+		t.Errorf("one white stripe in four shrinks to %v, want a dark gray of 64", got)
+	}
+}
+
+func TestTextWithNoRoom(t *testing.T) {
+	for _, room := range []float64{0, -5} {
+		img, err := canvaspng.Render(small(func(c *canvas.Context) { c.FillTextWithin("wide", 5, 15, room) }), canvaspng.Options{Background: "transparent", Fonts: []canvaspng.Font{{Data: goregular.TTF}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 3; i < len(img.Pix); i += 4 {
+			if img.Pix[i] != 0 {
+				t.Errorf("text with %v pixels of room shows", room)
+				break
+			}
+		}
+	}
+}
+
+func TestHugeScalesFinish(t *testing.T) {
+	at(t, small(func(c *canvas.Context) {
+		for range 12 {
+			c.Scale(1e30, 1e30)
+		}
+		c.FillCircles([]float64{1}, []float64{1}, 0)
+		c.StrokeRect(0, 0, 5, 5)
+	}), canvaspng.Options{}, 0, 0)
 }
 
 func TestHugeBlurFinishes(t *testing.T) {

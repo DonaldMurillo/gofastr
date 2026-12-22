@@ -2,6 +2,7 @@ package canvaspng
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -43,7 +44,7 @@ func (t tokens) lookup(c canvas.Color) (out [4]float64, spaced bool, err error) 
 // read follows var() and the color-mix() that Color.Alpha writes, up to depth
 // levels.
 func (t tokens) read(s string, depth int) (out [4]float64, spaced, ok bool) {
-	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimSpace(s)
 	if depth == 0 {
 		return out, false, false
 	}
@@ -59,7 +60,7 @@ func (t tokens) read(s string, depth int) (out [4]float64, spaced, ok bool) {
 		out, ok = t.faded(inner, depth-1)
 		return out, true, ok
 	}
-	switch s {
+	switch s = strings.ToLower(s); s {
 	case "transparent":
 		return out, false, true
 	case "currentcolor":
@@ -74,29 +75,29 @@ func (t tokens) read(s string, depth int) (out [4]float64, spaced, ok bool) {
 	return out, strings.HasPrefix(s, "okl"), ok
 }
 
-// faded reads "in oklab, <color> 40%, transparent".
+// fade is "in oklab, <color> 40%, transparent".
+var fade = regexp.MustCompile(`(?is)^\s*in\s+(?:oklab|srgb)\s*,(.+?)(?:\s(\d+(?:\.\d+)?)%)?\s*,\s*transparent\s*$`)
+
 func (t tokens) faded(mix string, depth int) (out [4]float64, ok bool) {
-	_, mix, _ = strings.Cut(mix, ",")
-	mix, ok = strings.CutSuffix(strings.TrimSpace(mix), "transparent")
-	if !ok {
+	part := fade.FindStringSubmatch(mix)
+	if part == nil {
 		return out, false
 	}
-	mix = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(mix), ","))
 	share := 50.0
-	if at := strings.LastIndexByte(mix, ' '); at > 0 {
-		if v, err := strconv.ParseFloat(strings.TrimSuffix(mix[at+1:], "%"), 64); err == nil && strings.HasSuffix(mix, "%") {
-			mix, share = mix[:at], v
-		}
+	if part[2] != "" {
+		share, _ = strconv.ParseFloat(part[2], 64)
 	}
-	out, _, ok = t.read(mix, depth)
-	out[3] *= share / 100
-	return out, ok
+	out, _, ok = t.read(part[1], depth)
+	if out[3] *= share / 100; out[3] == 0 {
+		// What is mixed away has no color left.
+		out = [4]float64{}
+	}
+	return out, ok && share <= 100
 }
 
 func call(s, name string) (inner string, ok bool) {
-	s, ok = strings.CutPrefix(s, name+"(")
-	if !ok {
-		return "", false
+	if open := len(name) + 1; len(s) > open && strings.EqualFold(s[:open], name+"(") {
+		return strings.CutSuffix(s[open:], ")")
 	}
-	return strings.CutSuffix(s, ")")
+	return "", false
 }

@@ -140,12 +140,15 @@ type glyph struct {
 // layout places a line of text's glyphs. Lengths are in ems.
 func (f *faces) layout(face *face, text string) (line []glyph, width float64, err error) {
 	var last sfnt.GlyphIndex
-	for i, r := range []rune(norm.NFC.String(text)) {
+	for _, r := range norm.NFC.String(text) {
+		if unseen(r) {
+			continue
+		}
 		index, err := f.index(face, r, text)
 		if err != nil {
 			return nil, 0, err
 		}
-		if i > 0 {
+		if len(line) > 0 {
 			kern, err := face.Kern(&f.buf, last, index, perEm, font.HintingNone)
 			if err != nil && !errors.Is(err, sfnt.ErrNotFound) {
 				return nil, 0, fmt.Errorf("canvaspng: %w", err)
@@ -161,6 +164,15 @@ func (f *faces) layout(face *face, text string) (line []glyph, width float64, er
 		last = index
 	}
 	return line, width, nil
+}
+
+// unseen tells whether a letter only says how its neighbors join or break.
+func unseen(r rune) bool {
+	switch r {
+	case '\u00ad', '\u034f', '\u200b', '\u200c', '\u200d', '\u200e', '\u2060', '\ufeff':
+		return true
+	}
+	return false
 }
 
 func (f *faces) index(face *face, r rune, text string) (sfnt.GlyphIndex, error) {

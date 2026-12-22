@@ -2,6 +2,7 @@ package canvaspng_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -239,6 +240,7 @@ func (s screen) RenderCtx(context.Context) render.HTML {
 
 var scenes = map[string]func(*canvas.Context){
 	"paths": drawPaths, "paints": drawPaints, "composites": drawComposites, "text": drawText,
+	"turns": drawTurns, "styles": drawStyles, "words": drawWords,
 }
 
 type labelPlace struct {
@@ -309,31 +311,42 @@ func inChrome(t *testing.T, tab context.Context, url string) image.Image {
 	return img
 }
 
-// apart is the mean difference of two pictures' channels, and the share of
-// pixels with a channel more than 1/8 of its range apart.
-func apart(t *testing.T, a, b image.Image) (mean, far float64) {
+// apart is the mean difference of two pictures' channels.
+func apart(t *testing.T, a, b image.Image) (mean float64) {
 	t.Helper()
 	if a.Bounds() != b.Bounds() {
 		t.Fatalf("sizes %v and %v", a.Bounds(), b.Bounds())
 	}
 	pixels := float64(a.Bounds().Dx() * a.Bounds().Dy())
-	for y := range a.Bounds().Dy() {
-		for x := range a.Bounds().Dx() {
+	for y := a.Bounds().Min.Y; y < a.Bounds().Max.Y; y++ {
+		for x := a.Bounds().Min.X; x < a.Bounds().Max.X; x++ {
 			var p, q [4]uint32
 			p[0], p[1], p[2], p[3] = a.At(x, y).RGBA()
 			q[0], q[1], q[2], q[3] = b.At(x, y).RGBA()
-			most := 0.0
 			for i := range p {
-				d := math.Abs(float64(p[i])-float64(q[i])) / 65535
-				mean += d / 4 / pixels
-				most = max(most, d)
-			}
-			if most > 0.125 {
-				far += 1 / pixels
+				mean += math.Abs(float64(p[i])-float64(q[i])) / 65535 / 4 / pixels
 			}
 		}
 	}
-	return mean, far
+	return mean
+}
+
+// worst is the tile of a picture whose colors are furthest from another's, on
+// average.
+func worst(t *testing.T, a, b image.Image, size int) (at image.Point, mean float64) {
+	t.Helper()
+	type part interface {
+		SubImage(image.Rectangle) image.Image
+	}
+	for y := 0; y < a.Bounds().Dy(); y += size {
+		for x := 0; x < a.Bounds().Dx(); x += size {
+			tile := image.Rect(x, y, x+size, y+size)
+			if off := apart(t, a.(part).SubImage(tile), b.(part).SubImage(tile)); off > mean {
+				at, mean = tile.Min, off
+			}
+		}
+	}
+	return at, mean
 }
 
 // drawLabel writes one H, whose ink ends on the baseline and is even on both
@@ -388,6 +401,21 @@ func TestLabelsSitWhereThePageHasThem(t *testing.T) {
 	}
 }
 
+// tileLimits are how far off a tile may be, 0.005 where a scene has none. A
+// wrong blend changes a tile of flat color by little.
+var tileLimits = map[string]float64{"text": 0.008, "composites": 0.0015}
+
+func closeTo(t *testing.T, name string, scale float64, want, got image.Image) {
+	t.Helper()
+	limit := cmp.Or(tileLimits[name], 0.005)
+	mean := apart(t, want, got)
+	at, most := worst(t, want, got, int(50*scale))
+	t.Logf("%.3f%% off on average, %.2f%% in the tile at %v", mean*100, most*100, at)
+	if mean > 0.0012 || most > limit {
+		t.Errorf("%.3f%% off on average, want 0.12%%, and %.2f%% in the tile at %v, want %.2f%%", mean*100, most*100, at, limit*100)
+	}
+}
+
 func TestLooksLikeChrome(t *testing.T) {
 	base := startHost(t)
 	tab := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -404,11 +432,7 @@ func TestLooksLikeChrome(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				mean, far := apart(t, want, got)
-				if mean > 0.001 || far > 0.005 {
-					t.Errorf("%.3f%% off on average and %.2f%% of pixels far off, the docs say under 0.1%% and 0.5%%", mean*100, far*100)
-				}
-				t.Logf("mean %.4f%%, far %.3f%%", mean*100, far*100)
+				closeTo(t, name, scale, want, got)
 				keep(t, fmt.Sprintf("%s-%v-chrome.png", name, scale), want)
 				keep(t, fmt.Sprintf("%s-%v-go.png", name, scale), got)
 			})

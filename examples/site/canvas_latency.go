@@ -64,22 +64,30 @@ func (l *requestLog) between(from, to time.Time) []request {
 	return out
 }
 
-// middleware times every request but the event stream, which stays open.
+// middleware times every request but event streams, which stay open.
 func (l *requestLog) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		defer func() {
+			if answer := w.Header().Get("Content-Type"); !strings.HasPrefix(answer, "text/event-stream") {
+				l.add(request{At: start, Took: time.Since(start), Kind: requestKind(r.URL.Path, answer)})
+			}
+		}()
 		next.ServeHTTP(w, r)
-		kind := "Page"
-		switch {
-		case r.URL.Path == "/__gofastr/sse":
-			return
-		case strings.HasPrefix(r.URL.Path, "/__gofastr/"):
-			kind = "Script or style"
-		case strings.HasPrefix(r.URL.Path, "/__site/"):
-			kind = "Part of a page"
-		}
-		l.add(request{At: start, Took: time.Since(start), Kind: kind})
 	})
+}
+
+// requestKind names what a path and its answer's content type are.
+func requestKind(path, answer string) string {
+	switch {
+	case strings.HasPrefix(path, "/__site/"):
+		return "Part of a page"
+	case strings.HasPrefix(path, "/__gofastr/"):
+		return "Script or style"
+	case strings.HasPrefix(answer, "text/html"):
+		return "Page"
+	}
+	return "Other"
 }
 
 // latencyArea is what the reader boxed, in times and milliseconds, so it holds
@@ -167,7 +175,7 @@ func latencyChart(area latencyArea, now time.Time) render.HTML {
 	}
 	var chosen []request
 	if !area.From.IsZero() {
-		x0, x1 := max(across.At(float64(area.From.UnixMilli())), 0), across.At(float64(area.To.UnixMilli()))
+		x0, x1 := across.At(float64(area.From.UnixMilli())), across.At(float64(area.To.UnixMilli()))
 		y0, y1 := up.At(math.Log10(area.Slowest)), up.At(math.Log10(area.Fastest))
 		sel.Area = canvas.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
 		for _, r := range requests {
@@ -198,7 +206,11 @@ func latencySummary(requests []request) string {
 		took[i] = milliseconds(r)
 	}
 	slices.Sort(took)
-	return strconv.Itoa(len(took)) + " requests in the last 10 minutes. Half took under " + inMilliseconds(took[len(took)/2]) +
+	which := strconv.Itoa(len(took)) + " requests in the last 10 minutes."
+	if len(took) == latencyKept {
+		which = "The last " + strconv.Itoa(latencyKept) + " requests."
+	}
+	return which + " Half took under " + inMilliseconds(took[len(took)/2]) +
 		"; the slowest took " + inMilliseconds(took[len(took)-1]) + "."
 }
 
@@ -228,11 +240,16 @@ func latencyTable(area latencyArea, chosen []request) render.HTML {
 	return ui.DataTableRows(ui.DataTableConfig{
 		ID: "latency-rows", Caption: "Requests in the box", Summary: summary, Flush: true,
 		Empty: ui.EmptyStateConfig{Title: "No requests in the box", Compact: true},
-		FooterTools: ui.Button(ui.ButtonConfig{
-			Label: "Clear the box", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall,
-			ExtraAttrs: interactive.Get("/__site/canvas/latency/select").OnSuccess(interactive.SetSignal("canvas-latency")).Attrs(),
-		}),
 	}, []ui.Column{{Key: "at", Header: "Time (UTC)", RowHeader: true}, {Key: "kind", Header: "Asked for"}, {Key: "took", Header: "Took", Align: "end"}}, rows)
+}
+
+// clearLatency is the button that takes the box away. It stands outside the
+// region it replaces, so it keeps the keyboard focus.
+func clearLatency() render.HTML {
+	return ui.Cluster(ui.ClusterConfig{}, ui.Button(ui.ButtonConfig{
+		Label: "Clear the box", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall,
+		ExtraAttrs: interactive.Get("/__site/canvas/latency/select").OnSuccess(interactive.SetSignal("canvas-latency")).Attrs(),
+	}))
 }
 
 // latencyRegion polls for the chart. The box travels in the address it polls,
@@ -253,7 +270,7 @@ func serveLatency(w http.ResponseWriter, r *http.Request) {
 }
 
 // serveLatencySelect turns the box from pixels of the drawing made at "now"
-// into times. With no box it clears the last one.
+// into times. With no box, or an empty one, it clears the last.
 func serveLatencySelect(w http.ResponseWriter, r *http.Request) {
 	if !r.URL.Query().Has("now") {
 		writeFragment(w, latencyRegion(latencyArea{}))
@@ -263,6 +280,10 @@ func serveLatencySelect(w http.ResponseWriter, r *http.Request) {
 	box, boxErr := canvas.SelectedArea(r)
 	if err != nil || boxErr != nil {
 		http.Error(w, "bad area", http.StatusBadRequest)
+		return
+	}
+	if box == (canvas.Rect{}) {
+		writeFragment(w, latencyRegion(latencyArea{}))
 		return
 	}
 	across, up := latencyScales(time.UnixMilli(now))

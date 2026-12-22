@@ -30,6 +30,7 @@ type painter struct {
 	state
 	labels []label
 	saved  []state
+	raster rasterizer
 	path   path
 	out    *image.RGBA
 	scale  float64
@@ -112,14 +113,17 @@ var does = map[string]func(p *painter, a args) error{
 	"polyline":  plain(func(p *painter, a args) { p.path.polyline(p.m, arg[[]float64](a, 0), arg[[]float64](a, 1)) }),
 
 	"fill":        plain(func(p *painter, a args) { p.draw(p.path.polygons(), arg[string](a, 0) == "evenodd", p.fill.under(p.m)) }),
-	"stroke":      plain(func(p *painter, _ args) { p.strokePath(p.path) }),
+	"stroke":      func(p *painter, _ args) error { return p.strokePath(p.path) },
 	"clip":        plain((*painter).clipTo),
 	"fillRect":    plain(func(p *painter, a args) { p.draw(p.rect(a).polygons(), false, p.fill.under(p.m)) }),
-	"strokeRect":  plain(func(p *painter, a args) { p.strokePath(p.rect(a)) }),
+	"strokeRect":  func(p *painter, a args) error { return p.strokePath(p.rect(a)) },
 	"clearRect":   plain((*painter).clearRect),
 	"fillCircles": plain((*painter).fillCircles),
 	"fillText": func(p *painter, a args) error {
-		return p.text(a, func(shape path) { p.draw(shape.polygons(), false, p.fill.under(p.m)) })
+		return p.text(a, func(shape path) error {
+			p.draw(shape.polygons(), false, p.fill.under(p.m))
+			return nil
+		})
 	},
 	"strokeText": func(p *painter, a args) error { return p.text(a, p.strokePath) },
 	"drawImage":  (*painter).drawImage,
@@ -187,12 +191,23 @@ func (p *painter) rect(a args) path {
 	return out
 }
 
-func (p *painter) strokePath(shape path) {
-	p.draw(shape.outline(p.m, p.pen), false, p.stroke.under(p.m))
+func (p *painter) strokePath(shape path) error {
+	// What is out of sight can have a shadow in it.
+	sigma, x, y := p.shadowPlace()
+	views := []box{boxAt(p.out.Rect, 0, 0), boxAt(p.out.Rect.Inset(-blurReach(sigma)), -x, -y)}
+	lines, err := shape.outline(p.m, p.pen, views)
+	if err == nil {
+		p.draw(lines, false, p.stroke.under(p.m))
+	}
+	return err
+}
+
+func boxAt(r image.Rectangle, x, y float64) box {
+	return box{point{float64(r.Min.X) + x, float64(r.Min.Y) + y}, point{float64(r.Max.X) + x, float64(r.Max.Y) + y}}
 }
 
 func (p *painter) clipTo(a args) {
-	next := rasterize(p.out.Rect, p.path.polygons(), arg[string](a, 0) == "evenodd")
+	next := p.raster.cover(p.out.Rect, p.path.polygons(), arg[string](a, 0) == "evenodd")
 	if p.clip != nil {
 		i := 0
 		for y := next.rect.Min.Y; y < next.rect.Max.Y; y++ {
@@ -208,7 +223,7 @@ func (p *painter) clipTo(a args) {
 func (p *painter) clearRect(a args) {
 	was := p.composite
 	p.composite = canvas.DestinationOut
-	p.put(rasterize(p.out.Rect, p.rect(a).polygons(), false), solid{3: 1}, 1)
+	p.put(p.raster.cover(p.out.Rect, p.rect(a).polygons(), false), solid{3: 1}, 1)
 	p.composite = was
 }
 
@@ -230,15 +245,23 @@ func (p *painter) fillCircles(a args) {
 
 // draw fills the shapes, after their shadow.
 func (p *painter) draw(shapes []polygon, evenOdd bool, src source) {
-	if p.shadow.color[3] > 0 && (p.shadow.blur > 0 || p.shadow.x != 0 || p.shadow.y != 0) {
+	if p.hasShadow() {
 		p.drawShadow(shapes, evenOdd, src)
 	}
-	p.put(rasterize(p.out.Rect, shapes, evenOdd), src, p.alpha)
+	p.put(p.raster.cover(p.out.Rect, shapes, evenOdd), src, p.alpha)
+}
+
+func (p *painter) hasShadow() bool {
+	return p.shadow.color[3] > 0 && (p.shadow.blur > 0 || p.shadow.x != 0 || p.shadow.y != 0)
+}
+
+// shadowPlace is the shadow's blur and offset in pixels.
+func (p *painter) shadowPlace() (sigma, x, y float64) {
+	return min(p.shadow.blur*p.scale/2, maxSigma), p.shadow.x * p.scale, p.shadow.y * p.scale
 }
 
 func (p *painter) drawShadow(shapes []polygon, evenOdd bool, src source) {
-	sigma := min(p.shadow.blur*p.scale/2, maxSigma)
-	x, y := p.shadow.x*p.scale, p.shadow.y*p.scale
+	sigma, x, y := p.shadowPlace()
 	moved := make([]polygon, len(shapes))
 	for i, shape := range shapes {
 		moved[i] = make(polygon, len(shape))
@@ -247,7 +270,7 @@ func (p *painter) drawShadow(shapes []polygon, evenOdd bool, src source) {
 		}
 	}
 	near := p.out.Rect.Inset(-blurReach(sigma))
-	shade := rasterize(near, moved, evenOdd)
+	shade := p.raster.cover(near, moved, evenOdd)
 	dx, dy := wholePixels(x), wholePixels(y)
 	i := 0
 	for row := shade.rect.Min.Y; row < shade.rect.Max.Y; row++ {
@@ -264,7 +287,7 @@ func (p *painter) drawShadow(shapes []polygon, evenOdd bool, src source) {
 	p.put(shade, p.shadow.color, p.alpha)
 }
 
-func (p *painter) text(a args, draw func(path)) error {
+func (p *painter) text(a args, draw func(path) error) error {
 	face, err := p.faces.find(p.font)
 	if err != nil {
 		return err
@@ -297,8 +320,7 @@ func (p *painter) text(a args, draw func(path)) error {
 			return err
 		}
 	}
-	draw(shape)
-	return nil
+	return draw(shape)
 }
 
 // labelSize is the theme's --text-xs, the size of a canvas label in CSS
