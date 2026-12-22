@@ -41,6 +41,12 @@ invariants:
     rule: A text field the original leaves empty, or one a duplicate blanks for being unique, starts empty on the copy instead of at its Default unless a prefill names it. A field of another type shows its Default there, because a create stores the Default for a blank one (crud.write/blank-form-value-is-not-provided).
     enforced_by:
       - test: framework/entityui.TestDuplicateKeepsEmptyTextEmpty
+  - id: create-shows-only-a-file-it-saves
+    rule: A create form's file input shows a file only where leaving the input empty stores it (an optional field's Default), and is required whenever the field is. A duplicate carries an Image or File value only when it is an absolute http(s) URL, since a create refuses a storage key it did not upload (crud.uploads/key-provenance).
+    enforced_by:
+      - test: framework/entityui.TestDuplicateAsksForTheFileAgain
+      - test: framework/entityui.TestDuplicateCopiesOnlyFileURLsACreateTakes
+      - test: framework/entityui.TestCreateShowsADefaultFileOnlyWhereItIsSaved
   - id: create-starts-at-defaults
     rule: A create form starts each field a create may set at its declared Default, and a Prefill, a ?prefill_<field> (never for Image or File fields) or a duplicate overrides it.
     enforced_by:
