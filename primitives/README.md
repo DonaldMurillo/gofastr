@@ -372,7 +372,8 @@ Move any unrelated file or symlink with that name before running `gen`.
 
 In every external module, `gofastr primitives gen` and `Registry.Generate` emit tests
 that import `github.com/DonaldMurillo/gofastr/cmd/primitives/importcheck`.
-Its `Run` function checks each `Ban` against the app package's dependencies.
+Its `Run` function checks each `Ban` against the app package's dependencies,
+listed with no build tags whatever `GOFLAGS` sets.
 
 ## Judged invariants
 
