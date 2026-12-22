@@ -2,6 +2,7 @@ package devstate
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -140,6 +141,12 @@ func TestSinceFollowsTheMarkAcrossRotations(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newLoop(t, t.TempDir())
+			// Without its first line the file can start as a later one does.
+			_, err := r.out.Seek(0, io.SeekStart)
+			if err := errors.Join(err, r.out.Truncate(0)); err != nil {
+				t.Fatal(err)
+			}
+			r.size = 0
 			out := r.Tee(io.Discard)
 			for _, text := range tc.before {
 				io.WriteString(out, text)
