@@ -1423,7 +1423,6 @@
 30 core/render/ids.go containsToken
 19 core/router/bench_test.go BenchmarkRouter_Lookup
 30 core/router/callback_recover_security_test.go TestRouterHookPanicParity
-22 core/router/fallback.go (*Router).ServeHTTP
 21 core/router/fallback.go (*Router).fallbackFor
 21 core/router/fallback.go prefixCovers
 17 core/router/hook_test.go TestServeHookSkipsFallbacks
@@ -1690,7 +1689,6 @@
 33 framework/contracts/walk_regression_test.go TestPassRecordsUnreadableSourceLinks
 17 framework/contracts/walk_regression_test.go TestPassRecordsUnreadableSources
 20 framework/contracts/walk_regression_test.go TestRunRejectsUnreadableClientSource
-22 framework/cron/cron.go (*Scheduler).runOnce
 17 framework/cron/cron.go parseFieldPart
 16 framework/cron/cron_security_test.go TestCron_MalformedSpecRejectedAtParse
 33 framework/cron/cron_security_test.go TestCron_NextIsEarliestMatchNoSkips

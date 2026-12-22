@@ -1,0 +1,63 @@
+primitive: dev.state
+summary: The record gofastr dev keeps in .gofastr/dev of its phase, build count and output, and the dev_status and dev_output tools that read it.
+code:
+  - internal/devstate/
+docs:
+  - framework/docs/content/dev-livereload.md
+invariants:
+  - id: one-definition-of-the-tools
+    rule: Tools is the one definition of dev_status and dev_output, served by the app's /mcp and by gofastr dev mcp alike.
+    judge: Does this change define dev_status or dev_output, or read state.json or output.log, anywhere but internal/devstate?
+  - id: status-explains-a-down-app
+    rule: Status carries the build error after a failed build and the exit status with the app's last output after an exit, and reports starting until the address accepts connections.
+    enforced_by:
+      - test: internal/devstate.TestStatusFollowsTheLoop
+      - test: internal/devstate.TestStatusWithoutARecordSaysNotRunning
+  - id: a-dead-loop-reads-stopped
+    rule: A record whose process is gone, or whose PID a later process has, reads as stopped, and a recorder holds the record's lock until it closes or its process ends, which refuses every second recorder. A system without file locks gets no recorder.
+    enforced_by:
+      - test: internal/devstate.TestALoopThatDiedBlocksNoLaterOne
+      - test: internal/devstate.TestDeadLoopReadsAsStopped
+      - test: internal/devstate.TestSecondLoopIsRefusedWhileTheFirstLives
+  - id: record-is-bounded
+    rule: The output is kept in at most two files of maxOutputFile, however long one write is, and an answer holds at most maxOutputLines lines and maxOutputBytes bytes, newest kept. What an app prints after the next build began is not kept.
+    enforced_by:
+      - test: internal/devstate.TestOutputIsBounded
+      - test: internal/devstate.TestOutputCoversTheCurrentBuild
+  - id: record-is-private
+    rule: The directory is 0700, also one that was there with a wider mode, and its files are 0600, except on Windows, which keeps no such mode; it ignores itself in Git, and no writer or reader of it, the bridge included, follows a link out of the project.
+    enforced_by:
+      - test: internal/devstate.TestRecordBelongsToItsOwnProject
+      - test: internal/devstate.TestRecordIsPrivateAndIgnored
+      - test: internal/devstate.TestRecordClosesADirectoryLeftOpen
+      - test: internal/devstate.TestRecordFollowsNoLinkOut
+  - id: recording-never-breaks-the-loop
+    rule: A failed write to the output never fails the app's own write, dev_status reports it as output_error at once, a save that failed is tried again on the next write, and a nil Recorder does nothing.
+    enforced_by:
+      - test: internal/devstate.TestLostOutputIsReported
+      - test: internal/devstate.TestOutputLostToARotationIsReported
+      - test: internal/devstate.TestFailedSaveIsTriedAgain
+      - test: internal/devstate.TestNilRecorderRecordsNothing
+  - id: each-loop-has-its-own-key
+    rule: Each recorder writes a new random key to a 0600 file before the app starts, and a record without one has no key.
+    enforced_by:
+      - test: internal/devstate.TestEachLoopHasItsOwnPrivateKey
+  - id: the-key-itself-is-never-sent
+    rule: What a caller sends the app is Proof, made from the loop's key and the PID of the app process it is for, so whatever else receives it can use it on no other process.
+    enforced_by:
+      - test: internal/devstate.TestProofIsGoodForOneProcess
+      - test: cmd/gofastr/internal/devcmd.TestBridgeSendsTheKeyOfTheLoopThatRuns
+  - id: a-restart-request-is-used-once
+    rule: A restart asked of the loop reaches it once with its id, and one asked of an earlier loop is dropped.
+    enforced_by:
+      - test: internal/devstate.TestRestartRequestReachesTheLoopOnce
+  - id: since-returns-what-came-after
+    rule: Since returns only what was printed after its mark, as plain text, and all of it that the two output files still hold, however often they rotated.
+    enforced_by:
+      - test: internal/devstate.TestSinceReturnsOnlyWhatCameAfterTheMark
+      - test: internal/devstate.TestSinceFollowsTheMarkAcrossRotations
+      - test: internal/devstate.TestOutputRotatedBetweenItsReadsIsReadOnce
+  - id: answers-explain-themselves
+    rule: A dev tool answers an error as isError with the error's text, and sends a long text as a block of its own, unquoted.
+    enforced_by:
+      - test: internal/devstate.TestAnswerSendsLongTextUnquoted
