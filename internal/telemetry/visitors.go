@@ -141,13 +141,15 @@ func (vt *VisitorTracker) loadOrRecoverKey() string {
 		copy(vt.key[:], b)
 		return ""
 	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		_, _ = rand.Read(vt.key[:])
+		return fmt.Sprintf("unreadable %s (%v); using ephemeral key without overwriting file", visitorKeyFile, err)
+	}
 	warn := ""
 	if err == nil {
 		warn = fmt.Sprintf("invalid %s length (%d bytes); regenerated", visitorKeyFile, len(b))
 		backup := fmt.Sprintf("%s.corrupt.%d", visitorKeyFile, time.Now().UTC().UnixNano())
 		_ = vt.root.Rename(visitorKeyFile, backup)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		warn = fmt.Sprintf("unreadable %s (%v); using fresh key", visitorKeyFile, err)
 	}
 	_, _ = rand.Read(vt.key[:])
 	if werr := vt.writeKeyAtomic(); werr != nil {

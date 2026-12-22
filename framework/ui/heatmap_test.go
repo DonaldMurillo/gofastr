@@ -175,8 +175,9 @@ func TestHeatmapCellHrefAndSanitization(t *testing.T) {
 	if !strings.Contains(h, `role="group"`) || strings.Contains(h, `role="img"`) || strings.Contains(h, `aria-hidden="true"`) {
 		t.Errorf("interactive heatmap must expose role=\"group\" rather than img/aria-hidden:\n%s", h)
 	}
-	if !strings.Contains(h, `aria-label="`) {
-		t.Errorf("interactive heatmap links must carry aria-label:\n%s", h)
+	wantOverlay := regexp.MustCompile(`<foreignObject\b[^>]*><a href="/telemetry/requests\?max_ms=10" class="fui-heatmap__link" aria-label="&lt;10ms, t0: 3"[^>]*xmlns="http://www.w3.org/1999/xhtml"`)
+	if !wantOverlay.MatchString(h) {
+		t.Errorf("interactive heatmap cell must use an HTML anchor inside foreignObject with per-cell aria-label:\n%s", h)
 	}
 }
 

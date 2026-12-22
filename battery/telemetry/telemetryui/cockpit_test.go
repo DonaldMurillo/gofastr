@@ -449,6 +449,23 @@ func TestNPlusOneUTF8SafeTruncationAndOverviewBuiltinLegends(t *testing.T) {
 	has(t, "overview built-in legends", ovBody, []string{"fui-line-chart__legend"}, nil)
 }
 
+func assertHeatmapBounds(t *testing.T, router http.Handler, path, wantMin, wantMax string) {
+	t.Helper()
+	_, body := get(t, router, path, true)
+	hm := body[strings.Index(body, `id="telemetry-heatmap"`):]
+	m := regexp.MustCompile(`<a href="([^"]+)" class="fui-heatmap__link"`).FindStringSubmatch(hm)
+	if m == nil {
+		t.Fatalf("missing heatmap link for %s:\n%s", path, hm)
+	}
+	u, err := url.Parse(strings.ReplaceAll(m[1], "&amp;", "&"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Query().Get("min_ms") != wantMin || u.Query().Get("max_ms") != wantMax {
+		t.Fatalf("heatmap cell link for %s = %q, want min_ms=%s&max_ms=%s", path, m[1], wantMin, wantMax)
+	}
+}
+
 func TestHeatmapIntersectsDurationAndTracePreservesBoundsAndPhoneLogDetails(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now().UTC()
@@ -474,20 +491,9 @@ func TestHeatmapIntersectsDurationAndTracePreservesBoundsAndPhoneLogDetails(t *t
 	}
 	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
 
-	// 1. Existing min_ms=100 intersected with the 50-200ms heatmap band must keep min_ms=100, not widen to 50.
-	_, listHTML := get(t, app.Router(), "/telemetry/requests?min_ms=100", true)
-	hm := listHTML[strings.Index(listHTML, `id="telemetry-heatmap"`):]
-	m := regexp.MustCompile(`<a href="([^"]+)" class="fui-heatmap__link"`).FindStringSubmatch(hm)
-	if m == nil {
-		t.Fatalf("missing heatmap link under min_ms=100:\n%s", hm)
-	}
-	u, err := url.Parse(strings.ReplaceAll(m[1], "&amp;", "&"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if u.Query().Get("min_ms") != "100" || u.Query().Get("max_ms") != "200" {
-		t.Fatalf("heatmap cell link = %q, want intersected min_ms=100&max_ms=200", m[1])
-	}
+	// 1. Intersect both lower (min_ms=100) and upper (max_ms=150) duration filters with the 50-200ms band.
+	assertHeatmapBounds(t, app.Router(), "/telemetry/requests?min_ms=100", "100", "200")
+	assertHeatmapBounds(t, app.Router(), "/telemetry/requests?max_ms=150", "50", "150")
 
 	// 2. Trace Back link and span links must preserve since and until.
 	since := url.QueryEscape(now.Add(-10 * time.Minute).Format(time.RFC3339Nano))

@@ -1,15 +1,18 @@
 package telemetry
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -706,6 +709,11 @@ func TestSeenBloomPromotesRegularsAcrossRestart(t *testing.T) {
 	rh1, rh2 := vt1.HashAccount("regular-1")
 	t0 := time.Date(2026, 6, 20, 10, 0, 0, 0, time.UTC)
 	vt1.Observe(VisitorEvent{At: t0, Kind: VisitorAccount, Hash1: rh1, Hash2: rh2})
+	// Flush minute t0 BEFORE rotating active -> prev so only the subsequent
+	// returning visit (promoted=true, isNew=false) can re-populate persisted active.
+	if err := vt1.Flush(t0.Add(time.Minute), true, func([]byte) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	vt1.mu.Lock()
 	vt1.seen.prev = vt1.seen.active
 	clear(vt1.seen.active[:])
@@ -738,7 +746,7 @@ func TestSeenBloomPromotesRegularsAcrossRestart(t *testing.T) {
 }
 
 func TestVisitorTrackerRecoversBadKeyAndDeduplicatesDailyAnon(t *testing.T) {
-	// 1. Short/corrupt key is quarantined and recovered with warning.
+	// 1. Short/corrupt key is quarantined to telemetry.key.corrupt.* and regenerated.
 	dir1 := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir1, visitorKeyFile), []byte("short"), 0o600); err != nil {
 		t.Fatal(err)
@@ -748,15 +756,22 @@ func TestVisitorTrackerRecoversBadKeyAndDeduplicatesDailyAnon(t *testing.T) {
 		t.Fatalf("short key recovery = (%v, %q, %v), want tracker + warning", vt1, warn1, err)
 	}
 	_ = vt1.Close()
+	backups, err := filepath.Glob(filepath.Join(dir1, visitorKeyFile+".corrupt.*"))
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("expected 1 corrupt key backup, got %v (err=%v)", backups, err)
+	}
+	if raw, err := os.ReadFile(backups[0]); err != nil || string(raw) != "short" {
+		t.Fatalf("corrupt key backup content = %q (err=%v), want %q", raw, err, "short")
+	}
 
-	// 2. Directory at telemetry.key path falls back to ephemeral RAM key instead of blocking boot.
+	// 2. Directory at telemetry.key path warns "unreadable" and falls back to ephemeral RAM key.
 	dir2 := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir2, visitorKeyFile), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	vt2, warn2, err := NewVisitorTrackerRecover(dir2)
-	if err != nil || vt2 == nil || warn2 == "" {
-		t.Fatalf("dir key recovery = (%v, %q, %v), want tracker + warning", vt2, warn2, err)
+	if err != nil || vt2 == nil || !strings.Contains(warn2, "unreadable") {
+		t.Fatalf("dir key recovery = (%v, %q, %v), want tracker + unreadable warning", vt2, warn2, err)
 	}
 	defer vt2.Close()
 
@@ -848,6 +863,11 @@ func TestTriageSetEvictsOldestAtEntryCap(t *testing.T) {
 }
 
 func TestVisitorPendingFlushCappedOnRepeatedWriteErrors(t *testing.T) {
+	var logBuf bytes.Buffer
+	prevLog := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prevLog) })
+
 	dir := t.TempDir()
 	vt, err := NewVisitorTracker(dir)
 	if err != nil {
@@ -867,6 +887,9 @@ func TestVisitorPendingFlushCappedOnRepeatedWriteErrors(t *testing.T) {
 	if got > maxPendingVisitorMinutes {
 		t.Fatalf("pendingFlush grew to %d minutes, want <= %d", got, maxPendingVisitorMinutes)
 	}
+	if !strings.Contains(logBuf.String(), "visitor flush backlog cap reached") || !strings.Contains(logBuf.String(), "dropped=") {
+		t.Fatalf("expected warning log when backlog cap drops minutes, got %q", logBuf.String())
+	}
 }
 
 func TestDecodeHLLRejectsImpossibleRegisterValues(t *testing.T) {
@@ -879,7 +902,7 @@ func TestDecodeHLLRejectsImpossibleRegisterValues(t *testing.T) {
 	if got := DecodeHLL(base64.RawStdEncoding.EncodeToString(dense)); got != nil {
 		t.Fatalf("dense HLL with rank 255 decoded to non-nil (count=%d)", got.Count())
 	}
-	// Sparse payload with rank 56 (> hllMaxRank=55) or out-of-range index must be rejected.
+	// Sparse payload with rank 56 (> hllMaxRank=55), rank 0, or out-of-range index must be rejected.
 	sparseBadRank := make([]byte, 4)
 	sparseBadRank[0] = 1
 	binary.LittleEndian.PutUint16(sparseBadRank[1:], 0)
@@ -887,12 +910,154 @@ func TestDecodeHLLRejectsImpossibleRegisterValues(t *testing.T) {
 	if got := DecodeHLL(base64.RawStdEncoding.EncodeToString(sparseBadRank)); got != nil {
 		t.Fatalf("sparse HLL with rank %d decoded to non-nil", hllMaxRank+1)
 	}
+	sparseZeroRank := make([]byte, 4)
+	sparseZeroRank[0] = 1
+	binary.LittleEndian.PutUint16(sparseZeroRank[1:], 0)
+	sparseZeroRank[3] = 0
+	if got := DecodeHLL(base64.RawStdEncoding.EncodeToString(sparseZeroRank)); got != nil {
+		t.Fatalf("sparse HLL with zero rank decoded to non-nil")
+	}
 	sparseBadIdx := make([]byte, 4)
 	sparseBadIdx[0] = 1
 	binary.LittleEndian.PutUint16(sparseBadIdx[1:], hllM)
 	sparseBadIdx[3] = 5
 	if got := DecodeHLL(base64.RawStdEncoding.EncodeToString(sparseBadIdx)); got != nil {
 		t.Fatalf("sparse HLL with idx=%d decoded to non-nil", hllM)
+	}
+}
+
+func TestTriageRecoverGuardsTransientOpenErrAndPrunesBackups(t *testing.T) {
+	// 1. Transient EMFILE error must not quarantine valid triage.json.
+	dir1 := t.TempDir()
+	path1 := filepath.Join(dir1, triageFile)
+	const validJSON = `{"abcdef0123456789":{"status":"resolved"}}`
+	if err := os.WriteFile(path1, []byte(validJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ts1, backup1, err1 := openTriageRecoverWith(dir1, func(*os.Root) (map[string]IssueTriage, error) {
+		return nil, fmt.Errorf("open: %w", syscall.EMFILE)
+	})
+	if ts1 != nil {
+		_ = ts1.Close()
+	}
+	if !errors.Is(err1, syscall.EMFILE) || backup1 != "" {
+		t.Fatalf("EMFILE recovery = (backup=%q, err=%v), want empty backup + EMFILE", backup1, err1)
+	}
+	if raw, err := os.ReadFile(path1); err != nil || string(raw) != validJSON {
+		t.Fatalf("EMFILE altered triage.json: raw=%q err=%v", raw, err)
+	}
+
+	// 2. Repeated corrupt recoveries prune oldest backups down to maxTriageBackups (3).
+	dir2 := t.TempDir()
+	path2 := filepath.Join(dir2, triageFile)
+	for i := range maxTriageBackups + 3 {
+		if err := os.WriteFile(path2, []byte("{corrupt"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ts, backup, _ := OpenTriageRecover(dir2)
+		if ts != nil {
+			_ = ts.Close()
+		}
+		if backup == "" {
+			t.Fatalf("iteration %d: expected backup name", i)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	backups, err := filepath.Glob(filepath.Join(dir2, triageFile+".corrupt.*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(backups) != maxTriageBackups {
+		t.Fatalf("corrupt backups kept = %d, want %d (%v)", len(backups), maxTriageBackups, backups)
+	}
+}
+
+func TestVisitorTrackerPreservesUnreadableKey(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores chmod 0000")
+	}
+	dir := t.TempDir()
+	vtOrig, err := NewVisitorTracker(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origH1, origH2 := vtOrig.HashAccount("alice")
+	_ = vtOrig.Close()
+	keyPath := filepath.Join(dir, visitorKeyFile)
+	if err := os.Chmod(keyPath, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(keyPath, 0o600) })
+	vtUnreadable, warn, err := NewVisitorTrackerRecover(dir)
+	if err != nil || vtUnreadable == nil || !strings.Contains(warn, "unreadable") {
+		t.Fatalf("mode 0000 key recovery = (%v, %q, %v), want tracker + unreadable warning", vtUnreadable, warn, err)
+	}
+	_ = vtUnreadable.Close()
+	if err := os.Chmod(keyPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vtRestored, warnRestored, err := NewVisitorTrackerRecover(dir)
+	if err != nil || warnRestored != "" {
+		t.Fatalf("restored key open = (warn=%q, err=%v), want clean open", warnRestored, err)
+	}
+	gotH1, gotH2 := vtRestored.HashAccount("alice")
+	_ = vtRestored.Close()
+	if gotH1 != origH1 || gotH2 != origH2 {
+		t.Fatal("unreadable telemetry.key was overwritten instead of preserved")
+	}
+}
+
+func TestVisitorTrackerWritesKeyAtomically(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, visitorKeyFile+extTmp), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	vt, warn, err := NewVisitorTrackerRecover(dir)
+	if err != nil || vt == nil || warn == "" {
+		t.Fatalf("blocked .tmp atomic key write = (%v, %q, %v), want ephemeral warning", vt, warn, err)
+	}
+	_ = vt.Close()
+	if _, err := os.Stat(filepath.Join(dir, visitorKeyFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("non-atomic write created %s despite blocked %s", visitorKeyFile, visitorKeyFile+extTmp)
+	}
+}
+
+func TestDiskUsageExcludesAuxiliaryFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, visitorKeyFile), make([]byte, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, visitorBloomFile), make([]byte, 256<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, triageFile), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := NewWriter(Config{Dir: dir, MaxDiskBytes: 64 << 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := []byte(`{"time":"2026-06-20T12:00:00Z","level":"INFO","msg":"hi"}`)
+	if err := w.WriteLog(line); err != nil {
+		t.Fatalf("WriteLog with small cap and 256 KiB bloom failed: %v", err)
+	}
+	if err := w.prune(); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteLog(line); err != nil {
+		t.Fatalf("WriteLog after prune blocked by auxiliary files: %v", err)
+	}
+	_ = w.Close()
+
+	st, err := Open(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	used, _, _, _ := st.DiskUsage()
+	want := int64(2 * (len(line) + 1))
+	if used != want {
+		t.Fatalf("DiskUsage = %d, want %d (day files only, excluding auxiliary files)", used, want)
 	}
 }
 

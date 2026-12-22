@@ -28,7 +28,7 @@ type HeatmapConfig struct {
 	Color string
 	// Format writes a value in its cell's title. Default two decimals.
 	Format func(float64) string
-	// CellHref, when set, turns non-empty cells into clickable SVG links.
+	// CellHref, when set, turns non-empty cells into clickable HTML anchor overlays inside foreignObject.
 	CellHref func(row, col int) string
 	// FullWidth stretches the SVG cleanly to its container width.
 	FullWidth bool
