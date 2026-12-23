@@ -365,6 +365,11 @@ func TestFlattenedDrawingsAreBlank(t *testing.T) {
 				x, y := long*math.Cos(turn), long*math.Sin(turn)
 				c.Transform(x, y, x, y, 0, 0)
 			},
+			"flat along an edge of the picture": func(c *canvas.Context) {
+				x, y := long*math.Cos(turn), long*math.Sin(turn)
+				c.Rotate(-turn)
+				c.Transform(x, y, 3*x, 3*y, 0, 0)
+			},
 			"flat between two turns": func(c *canvas.Context) {
 				c.Rotate(turn)
 				c.Scale(long, 0)
@@ -428,6 +433,52 @@ func TestFlatnessEndsWithItsTransform(t *testing.T) {
 	} {
 		if got := square(before); got != want || want == 0 {
 			t.Errorf("after %s a square leaves %v pixels of paint, want %v", name, got, want)
+		}
+	}
+}
+
+// The determinant of these overflows or underflows before the matrix does.
+func TestUndoneStretchesDraw(t *testing.T) {
+	const far = 0x1p100
+	for name, by := range map[string][2]float64{
+		"larger": {far, far}, "smaller": {1 / far, 1 / far}, "wider": {far, 1 / far},
+	} {
+		img, err := canvaspng.Render(small(func(c *canvas.Context) {
+			c.Rotate(math.Pi / 6)
+			for range 6 {
+				c.Scale(by[0], by[1])
+			}
+			for range 6 {
+				c.Scale(1/by[0], 1/by[1])
+			}
+			c.Rotate(-math.Pi / 6)
+			c.FillRect(5, 5, 10, 10)
+		}), canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if got := paint(img); math.Abs(got-100) > 0.5 {
+			t.Errorf("%s and back: a square leaves %v pixels of paint, want 100", name, got)
+		}
+	}
+}
+
+func TestHugeStretchesAreBlank(t *testing.T) {
+	for name, draw := range map[string]func(*canvas.Context){
+		"FillRect":  func(c *canvas.Context) { c.FillRect(0, 0, 1, 1) },
+		"Stroke":    func(c *canvas.Context) { c.LineTo(0, 0); c.LineTo(1, 1); c.Stroke() },
+		"ClearRect": func(c *canvas.Context) { c.ClearRect(0, 0, 1, 1) },
+	} {
+		img, err := canvaspng.Render(small(func(c *canvas.Context) {
+			c.FillRect(5, 5, 10, 10)
+			for range 6 {
+				c.Scale(1e30, 1e30)
+			}
+			draw(c)
+		}), canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if got := paint(img); got != 100 {
+			t.Errorf("%s leaves %v pixels of paint, want 100", name, got)
 		}
 	}
 }

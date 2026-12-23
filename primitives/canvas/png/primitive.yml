@@ -39,6 +39,11 @@ invariants:
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestFlattenedDrawingsAreBlank
       - test: framework/experimental/canvas/canvaspng.TestFlatnessEndsWithItsTransform
+  - id: undone-stretches-draw
+    rule: A stretch whose determinant is too large or too small for a float64 does not flatten the picture for good. Nothing draws or erases under it, and undoing it draws as before.
+    enforced_by:
+      - test: framework/experimental/canvas/canvaspng.TestUndoneStretchesDraw
+      - test: framework/experimental/canvas/canvaspng.TestHugeStretchesAreBlank
   - id: odd-drawings-finish
     rule: A drawing with extreme coordinates, dashes, transforms or blurs finishes without a panic, and an image drawn again at the same size is not resized again. What a stroke holds grows with the part of it in the picture and not with the number of times it crosses a row, and one with over 4,000,000 corners in the picture is an error. Dashes too many to draw one by one are drawn longer and keep their shade to within a few percent, caps included; ones long enough to see keep their length until there are twice as many, or until the outline has over 4,000,000 corners. Of an image larger than a picture may be, only what can be seen is resized, and an image is read a row at a time. Letters outside the picture are not drawn, and a text of over 10,000 characters is an error.
     enforced_by:
