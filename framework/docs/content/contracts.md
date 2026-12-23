@@ -108,7 +108,7 @@ The question then moves to "Answered in the code" with your reason beside it.
 - **Exit codes do not change.** The report passes or fails exactly as `gofastr verify` does. Most questions are `info`, which fails a run only with `fail_on: info`; one marked `error` fails it.
 - **Filters work as usual.** Capabilities, `--rule` and `--changed` narrow the questions and the answers. "What the project uses" always counts the whole project.
 - **Each question prints its first 5 places.** `--verbose` prints them all. The last lines count what is not shown: findings with no question, findings the baseline accepts, and findings outside the change.
-- **`go vet` runs first.** Pass `--no-vet` to report on a project that does not compile yet.
+- **`go vet` runs first.** Pass `--no-vet` to report on a project that does not compile yet. With `--fix` it runs again on the fixed files: if it fails there, verify exits 1 and names the files it rewrote.
 - **`--json` adds one field.** The document is the one `gofastr verify --json` prints, plus `report`, which holds `project`, `framework`, `usage`, `open`, `questions`, `answered`, `other` and `unread`.
 - **`--baseline-write` is refused** together with `--report`.
 
