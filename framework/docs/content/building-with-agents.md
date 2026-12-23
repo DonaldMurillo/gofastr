@@ -42,7 +42,7 @@ Put durable rules in the owning primitive. For example, after adding a test name
 
 Run `gofastr primitives check` before committing. It checks the registry against the working tree, including test references and generated files. It also shows relevant decisions, changes to existing rules and questions for review. Answer the questions yourself or with your agent. The checker runs locally and makes no model calls. Run `gofastr test` to execute the tests.
 
-To see just the review questions, use `gofastr primitives judge`. To see which changed Go conditions have a named test, use `gofastr primitives prove --plan`. A plan with an uncovered condition exits 1. Run `gofastr primitives prove` to temporarily change each condition, run the named tests and restore the file. These commands work before the first commit. Once you have history, they report what changed since your branch left `origin/main`, or since `HEAD` if there is no `origin/main`. You can choose another branch with `--base`.
+To see just the review questions, use `gofastr primitives judge`, or `gofastr primitives judge <path>...` for files you name. To see which changed Go conditions have a named test, use `gofastr primitives prove --plan`. A plan with an uncovered condition exits 1. Run `gofastr primitives prove` to temporarily change each condition, run the named tests and restore the file. These commands work before the first commit. Once you have history, they report what changed since your branch left `origin/main`, or since `HEAD` if there is no `origin/main`. You can choose another branch with `--base`.
 
 For a dependency rule, add an `imports` list to the primitive. For example, in an app with `model/` and `storage/` packages, this rule keeps the model independent of the database.
 

@@ -525,6 +525,22 @@ func TestDevQueryIsLimitedByTheServerToo(t *testing.T) {
 	})
 }
 
+func TestDevQueryStopsAtItsLimit(t *testing.T) {
+	old := devQueryBudget
+	devQueryBudget = 5 * time.Second
+	defer func() { devQueryBudget = old }()
+	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
+		start := time.Now()
+		got, err := NewApp(WithDB(db)).devQuery(t.Context(), "WITH RECURSIVE endless(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM endless) SELECT i FROM endless", nil, 3)
+		if took := time.Since(start); took >= devQueryBudget {
+			t.Errorf("three rows took %v, the whole budget", took)
+		}
+		if err != nil || fmt.Sprint(got["rows"], got["more"]) != "[[1] [2] [3]] true" {
+			t.Errorf("got %v, %v", got, err)
+		}
+	})
+}
+
 func TestDevDBToolsReadBothEngines(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
 		mustExec(t, db, `CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)`)
