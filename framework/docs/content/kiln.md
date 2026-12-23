@@ -26,7 +26,8 @@ Kiln listens before it says it is ready. If the port is taken, `kiln serve`
 exits with code 1: pass another `--addr`. `kiln mcp` and `kiln acp` keep
 working over stdio and log that the HTTP server and the panel are off. An
 agent set with `--agent` works over HTTP, so it does not start when the port
-is taken or `--no-http` is set.
+is taken or `--no-http` is set. An `--addr` that is not `host:port`, an empty
+one included, exits with code 2 in every mode.
 
 Default bind: `127.0.0.1:8765` (loopback-only). Important routes:
 - `GET /kiln/world` / `GET /kiln/status` — current redacted world IR and status

@@ -77,6 +77,22 @@ func TestBusyPortKeepsStdio(t *testing.T) {
 	}
 }
 
+// kiln mcp goes on without HTTP when the port is taken, so a mistyped address
+// was a log line that an editor hides.
+func TestAddrThatNamesNoPortIsAUsageError(t *testing.T) {
+	bin := buildKiln(t)
+	for _, addr := range []string{"8765", "localhost", "127.0.0.1:abc", "127.0.0.1:99999", ""} {
+		for _, mode := range []string{"mcp", "serve"} {
+			cmd, stderr := kilnCmd(t, bin, mode, "--addr="+addr)
+			err := cmd.Run()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 2 || !strings.Contains(stderr.String(), "-addr") {
+				t.Errorf("%s --addr=%q ended with %v, want exit 2 and the flag named:\n%s", mode, addr, err, stderr)
+			}
+		}
+	}
+}
+
 // askInitialize runs cmd, sends it one initialize and returns the answer and
 // how cmd ended once its stdin closed.
 func askInitialize(t *testing.T, cmd *exec.Cmd) (string, error) {
