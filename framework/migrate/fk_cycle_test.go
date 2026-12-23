@@ -120,7 +120,7 @@ func TestAutoMigrateCreatesTablesThatPointAtEachOther(t *testing.T) {
 	})
 }
 
-func keyedOn(key string, e *entity.Entity) *entity.Entity {
+func rekeyed(key string, e *entity.Entity) *entity.Entity {
 	e.Config.Fields = append(e.Config.Fields, schema.Field{Name: "code", Type: schema.String, Required: true})
 	e.Config.PrimaryKey = []string{key}
 	return e
@@ -145,10 +145,10 @@ func oneKeyOntoCode(t *testing.T, db *sql.DB, d migrate.Dialect, table *entity.E
 func TestAutoMigrateClosesACircleOntoAChangedKey(t *testing.T) {
 	for _, pair := range [][2]string{{"ca", "cb"}, {longA, longB}} {
 		testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
-			if err := migrate.AutoMigrate(db, fkReg{keyedOn("id", pointsAt(pair[0]))}); err != nil {
+			if err := migrate.AutoMigrate(db, fkReg{rekeyed("id", pointsAt(pair[0]))}); err != nil {
 				t.Fatal(err)
 			}
-			reg := fkReg{keyedOn("code", pointsAt(pair[0], pair[1])), pointsAt(pair[1], pair[0])}
+			reg := fkReg{rekeyed("code", pointsAt(pair[0], pair[1])), pointsAt(pair[1], pair[0])}
 			if err := migrate.AutoMigrate(db, reg); err != nil {
 				t.Fatal(err)
 			}
@@ -159,12 +159,53 @@ func TestAutoMigrateClosesACircleOntoAChangedKey(t *testing.T) {
 
 // Whichever of the tables comes first, a foreign key onto a key that changes
 // is added once.
+// Postgres numbers a name that another table of the schema has.
+func TestAKeyChangeAddsNoSecondKeyToACircle(t *testing.T) {
+	db := testdb.Open(t, migrate.DialectPostgres)
+	taken := entity.Define("cb_ca", entity.EntityConfig{
+		Fields:    []schema.Field{{Name: "id", Type: schema.String, Required: true}},
+		Relations: []entity.Relation{entity.BelongsTo("p", "cp", "id")},
+		Indices:   []entity.Index{{Name: "own", Columns: []string{"id"}}},
+	})
+	if err := migrate.AutoMigrate(db, fkReg{rekeyed("id", pointsAt("ca")), pointsAt("cp"), taken}); err != nil {
+		t.Fatal(err)
+	}
+	reg := fkReg{rekeyed("code", pointsAt("ca", "cb")), pointsAt("cb", "ca"), pointsAt("cp"), taken}
+	if err := migrate.AutoMigrate(db, reg); err != nil {
+		t.Fatal(err)
+	}
+	if held := foreignKeys(t, db, migrate.DialectPostgres, reg[1:2]); len(held) != 1 {
+		t.Errorf("cb holds %q, want one foreign key", held)
+	}
+}
+
+func TestAKeyChangeKeepsTheKeyOfALongTable(t *testing.T) {
+	child := pointsAt("cb", "ca")
+	child.Config.Table, child.Config.Indices = "cb_"+strings.Repeat("c", 70), nil
+	reg := fkReg{rekeyed("code", pointsAt("ca")), child}
+	for name, change := range map[string]func(*testing.T, *sql.DB) error{
+		"boot": func(_ *testing.T, db *sql.DB) error { return migrate.AutoMigrate(db, reg) },
+		"diff": func(t *testing.T, db *sql.DB) error { fkApply(t, db, mustDiff(t, db, reg)); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testdb.Open(t, migrate.DialectPostgres)
+			if err := migrate.AutoMigrate(db, fkReg{rekeyed("id", pointsAt("ca")), child}); err != nil {
+				t.Fatal(err)
+			}
+			if err := change(t, db); err != nil {
+				t.Fatal(err)
+			}
+			noDifference(t, db, reg)
+		})
+	}
+}
+
 func TestDiffClosesACircleOntoAChangedKey(t *testing.T) {
 	for _, pair := range [][2]string{{"ca", "cb"}, {"cb", "ca"}, {longA, longB}, {longB, longA}} {
 		a, b := pair[0], pair[1]
 		for name, before := range map[string]fkReg{
-			"the relation is new": {keyedOn("id", pointsAt(a)), pointsAt(b)},
-			"the relation is old": {keyedOn("id", pointsAt(a)), pointsAt(b, a)},
+			"the relation is new": {rekeyed("id", pointsAt(a)), pointsAt(b)},
+			"the relation is old": {rekeyed("id", pointsAt(a)), pointsAt(b, a)},
 			"there was no key":    {pointsAt(b)},
 		} {
 			t.Run(a+" "+name, func(t *testing.T) {
@@ -172,7 +213,7 @@ func TestDiffClosesACircleOntoAChangedKey(t *testing.T) {
 					if len(before) == 1 {
 						fkExec(t, db, "CREATE TABLE "+a+" (id TEXT, note TEXT, code TEXT)")
 					}
-					closeOntoCode(t, db, d, before, fkReg{keyedOn("code", pointsAt(a, b)), pointsAt(b, a)})
+					closeOntoCode(t, db, d, before, fkReg{rekeyed("code", pointsAt(a, b)), pointsAt(b, a)})
 				})
 			})
 		}
@@ -211,7 +252,7 @@ func TestDiffOfACircleOntoAKeyWithANewName(t *testing.T) {
 			if err := migrate.AutoMigrate(db, fkReg{parent, pointsAt(pair[1], pair[0])}); err != nil {
 				t.Fatal(err)
 			}
-			moved := keyedOn("code", pointsAt(pair[0], pair[1]))
+			moved := rekeyed("code", pointsAt(pair[0], pair[1]))
 			moved.Config.Fields = append(moved.Config.Fields, schema.Field{Name: strings.Replace(key, "was", "now", 1), Type: schema.String, Required: true})
 			moved.Config.Renames = map[string]string{"was": "now"}
 			reg := fkReg{moved, pointsAt(pair[1], pair[0])}

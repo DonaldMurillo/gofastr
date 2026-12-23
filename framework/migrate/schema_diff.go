@@ -54,7 +54,7 @@ func DiffSchema(ctx context.Context, db *sql.DB, registry entity.Registry) ([]Sc
 	if err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	all := UnionEntities(registry)
+	all := tableEntities(registry)
 
 	ordered, err := topoSortEntities(all)
 	if err != nil {
@@ -93,7 +93,7 @@ func DiffSchema(ctx context.Context, db *sql.DB, registry entity.Registry) ([]Sc
 	if err != nil {
 		return nil, err
 	}
-	return slices.Concat(out, env.deferred, pivotChanges), nil
+	return withoutRepeats(slices.Concat(env.dropped, out, env.deferred, pivotChanges)), nil
 }
 
 // readLiveSchema reads what db holds of the tables ordered declares, and the
@@ -142,9 +142,17 @@ func readLiveSchema(ctx context.Context, db *sql.DB, ordered []*entity.Entity, a
 // names its columns will have, if ent declares another.
 func (env *fkDiffEnv) noteKeyChange(ent *entity.Entity, live []string) {
 	table := ent.GetTable()
-	key := renamedColumns(uncutKey(ent, live, DialectPostgres), renamesApplied(ent, env.tables[table]))
+	key := renamedColumns(uncutKey(ent, live, DialectPostgres), renamesApplied(ent, lookupTableCols(env.tables, table)))
 	if !sameKey(key, ent.KeyColumns()) {
 		env.keyChanged[strings.ToLower(table)] = key
+	}
+}
+
+func (env *fkDiffEnv) beforeKeyChanges(spec pivotSpec) {
+	for i, fk := range spec.fks {
+		if live, changes := env.keyChanged[strings.ToLower(fk.refTable)]; changes {
+			spec.fks[i].refCols = live
+		}
 	}
 }
 
@@ -174,11 +182,7 @@ func checkLivePivots(ctx context.Context, db *sql.DB, ordered []*entity.Entity, 
 		if err != nil {
 			return err
 		}
-		for index, foreignKey := range spec.fks {
-			if liveCols, rewritten := env.keyChanged[strings.ToLower(foreignKey.refTable)]; rewritten {
-				spec.fks[index].refCols = liveCols
-			}
-		}
+		env.beforeKeyChanges(spec)
 		if err := checkLivePivotConstraints(ctx, db, spec, all, dialect); err != nil {
 			return err
 		}
@@ -327,23 +331,16 @@ func applySQLiteRebuild(ctx context.Context, db *sql.DB, changes []SchemaChange)
 			return err
 		}
 		defer func() { _ = tx.Rollback() }()
-		before, err := foreignKeyViolations(ctx, tx)
-		if err != nil {
-			return fmt.Errorf("verify foreign keys before the rebuild: %w", err)
-		}
-		for i, c := range changes {
-			if err := execRebuild(ctx, tx, c); err != nil {
-				applied = i
-				return fmt.Errorf("apply %q: %w", c.Summary, err)
+		if err := refusingOrphans(ctx, tx, false, func() error {
+			for i, c := range changes {
+				if err := execRebuild(ctx, tx, c); err != nil {
+					applied = i
+					return fmt.Errorf("apply %q: %w", c.Summary, err)
+				}
 			}
-		}
-		after, err := foreignKeyViolations(ctx, tx)
-		if err != nil {
-			return fmt.Errorf("verify foreign keys after the rebuild: %w", err)
-		}
-		if violations := newViolations(before, after); len(violations) > 0 {
-			return fmt.Errorf("the rebuild would leave %d foreign key violation(s): %s; rolled back",
-				len(violations), strings.Join(violations, ", "))
+			return nil
+		}); err != nil {
+			return err
 		}
 		if err := tx.Commit(); err != nil {
 			return err
@@ -1178,7 +1175,7 @@ func entityIndices(ent *entity.Entity) []entity.Index {
 		if rel.Type != entity.RelManyToOne || len(fks) == 0 {
 			continue
 		}
-		if len(fks) == 1 && ent.Config.Scope.OwnerField != "" && strings.EqualFold(fks[0], ent.Config.Scope.OwnerField) {
+		if ownsColumn(ent, fks) {
 			continue
 		}
 		hasIdx := slices.ContainsFunc(ent.Config.Indices, func(idx entity.Index) bool {

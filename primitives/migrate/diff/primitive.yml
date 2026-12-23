@@ -4,6 +4,7 @@ code:
   - framework/migrate/schema_diff.go
   - framework/migrate/snapshot.go
   - framework/migrate/generate_file.go
+  - framework/migrate/generate_relations.go
   - framework/migrate/generate_inspect.go
 twins:
   - job: Keep the declared views that read a table usable across a change of one of its columns' types.
@@ -171,6 +172,52 @@ invariants:
       - test: framework/migrate.TestSweepDiffRepeatedRoutineKeepsLastBody
       - test: framework/migrate.TestSweepDiffSkipsOtherDialectRoutines
       - test: framework/migrate.TestRoutineRemovalWithoutDownRefused
+  - id: generated-file-follows-relations
+    rule: A generated file changes a kept table's foreign keys from the ones its recorded CREATE TABLE holds to the declared ones. Postgres drops the old ones before the table changes and adds the new ones after them, except those onto a table whose key changes, which the key change adds; SQLite adds a new column that has no default, in its RawType neither, with its REFERENCES and rebuilds the table for any other change, after creating a new table that it references. A table with no recorded CREATE TABLE is not compared.
+    enforced_by:
+      - test: framework/migrate.TestGeneratedFileFollowsChangedRelations
+      - test: framework/migrate.TestGeneratedRelationIsReadAsDeclared
+      - test: framework/migrate.TestGeneratedRelationMeetsPostgresKeyChange
+      - test: framework/migrate.TestGeneratedRelationClosesACircle
+      - test: framework/migrate.TestGeneratedRelationOntoAnotherSchema
+      - test: framework/migrate.TestGeneratedRelationSkipsWhatStays
+      - test: framework/migrate.TestSameRelationGeneratesNothing
+  - id: generated-key-is-dropped-by-its-columns
+    rule: A generated Postgres file finds the foreign key it drops by the child's table, the parent's table and the pairs of columns, not by a name, which boot, a rename or an older release may have chosen, and drops such a one before it adds a foreign key, so the table never holds two for one relation and one added by hand onto another table stays.
+    enforced_by:
+      - test: framework/migrate.TestGeneratedRelationTakesThePlaceOfAKey
+      - test: framework/migrate.TestGeneratedRelationIsReadAsDeclared
+      - test: framework/migrate.TestGeneratedRelationLeavesAHandAddedKey
+  - id: reference-names-the-table-the-engine-finds
+    rule: A foreign key's parent without a schema is the one in public on Postgres, and on SQLite the one in the child's own database, before one of that name in another, so spelling a parent with or without its default schema generates nothing.
+    enforced_by:
+      - test: framework/migrate.TestSpellingOfAParentIsNoRelationChange
+      - test: framework/migrate.TestGeneratedRelationOntoAnotherSchema
+  - id: key-change-releases-tables-that-go
+    rule: Where a generated Postgres file changes a table's key, or renames a column of it, and drops a table that references it, the reference is dropped first, and the Down adds it once the key is back.
+    enforced_by:
+      - test: framework/migrate.TestGeneratedKeyChangeMeetsOtherChanges
+  - id: old-snapshot-leaves-keys-alone
+    rule: A snapshot from before v0.94 lists no primary keys, so the generator proposes no key change from it (framework.TestGenerateKeyChange) and none of the foreign keys onto such a table for a key that only its recorded CREATE TABLE shows to differ. Boot and DiffSchema read the key from the database.
+    enforced_by:
+      - test: framework/migrate.TestOldSnapshotLeavesKeysAlone
+  - id: generated-rebuild-refuses-linked-copies
+    rule: GeneratePlan also refuses a SQLite rebuild of a table that a foreign key the plan declares on the table itself, or on a table rebuilt earlier in the file, references, since the copied rows hold on to the old table when it is dropped. A foreign key of a table the file creates, which has no rows yet, and one of the table's own that the plan removes do not stop it, save ON DELETE RESTRICT, which SQLite checks for each row the DROP deletes.
+    enforced_by:
+      - test: framework/migrate.TestGeneratedRelationRebuildsWithRows
+      - test: framework/migrate.TestRebuildThatLosesNoRowIsGenerated
+      - test: framework/migrate.TestRebuildUnderItsOwnRestrictIsRefused
+      - test: framework/migrate.TestGeneratedRelationSkipsWhatStays
+  - id: recorded-owner-key-is-left-to-repair
+    rule: On SQLite a recorded single-column foreign key on the owner column, under its new name too, that no relation declares any more asks for no table rebuild; boot names it and gofastr migrate repair takes it out.
+    enforced_by:
+      - test: framework/migrate.TestRecordedOwnerKeyIsLeftToRepair
+      - test: framework/migrate.TestGeneratedRelationSkipsWhatStays
+  - id: repointed-pivot-is-refused
+    rule: GeneratePlan refuses, on either dialect, a generated pivot over a table whose recorded CREATE TABLE lacks a foreign key its relation declares, unless the key it references changes in the same file, as boot refuses a pivot whose live foreign keys drifted.
+    enforced_by:
+      - test: framework/migrate.TestRepointedPivotRefused
+      - test: framework/migrate.TestPivotOverATableWithoutKeysRefused
   - id: generated-file-holds-no-directive
     rule: A generated file whose Up, Down or name holds a line the runner reads as a -- +migrate directive, near misses included, is refused, never written.
     enforced_by:

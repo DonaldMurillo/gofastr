@@ -2236,12 +2236,9 @@
 35 framework/migrate/keyword_ident_test.go TestKeywordNamesGenerate
 23 framework/migrate/long_ident_fk_test.go TestLongIdentifierForeignKeysConverge
 24 framework/migrate/long_ident_test.go TestLongIdentifiersConverge
-100 framework/migrate/migrate.go AutoMigratePlanContext
-21 framework/migrate/migrate.go declaredForeignKeys
 22 framework/migrate/migrate.go generatedPivots
 32 framework/migrate/migrate.go mergeEntityConfig
 17 framework/migrate/migrate.go migratePivotTables
-28 framework/migrate/migrate.go mutatingFKReferrers
 34 framework/migrate/migrate.go topoSortEntities
 18 framework/migrate/migrate_security_test.go TestGenerateRefusesDirectiveInRoutines
 22 framework/migrate/migrate_security_test.go TestSQLDefaultCannotSynthesizeDirective
@@ -2251,7 +2248,6 @@
 16 framework/migrate/pivot_drift_test.go TestReciprocalPivotDeclarationsAgree
 53 framework/migrate/pivot_drift_test.go TestReciprocalPivotDriftRefused
 26 framework/migrate/pivots.go checkGeneratedPivotDeclarations
-46 framework/migrate/primary_key.go convergeKey
 39 framework/migrate/primary_key.go postgresKeyChange
 21 framework/migrate/primary_key.go readLiveKeysQ
 18 framework/migrate/primary_key_test.go TestConvergeKeyRestoresLegacyAlter
@@ -2275,7 +2271,6 @@
 22 framework/migrate/sqlite_ownerfk.go rebuildWithoutOwnerFK
 23 framework/migrate/sqlite_ownerfk.go sqlTokens
 17 framework/migrate/sqlite_ownerfk.go staleOwnerKeysForTable
-17 framework/migrate/sqlite_ownerfk.go withSQLiteRebuildConn
 37 framework/migrate/sqlite_ownerfk_qualified_test.go TestRepairOwnerFKQualifiedTable
 34 framework/migrate/sqlite_ownerfk_test.go TestDDLWithoutForeignKeyOnEdgeCases
 17 framework/migrate/sqlite_ownerfk_test.go TestRepairOwnerFKUnblocksCreates

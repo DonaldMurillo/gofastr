@@ -20,6 +20,37 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestConvergeKeyRestoresLegacyAlter
       - test: framework/migrate.TestBootKeyRebuildWithView
+  - id: boot-key-rebuild-with-foreign-keys-off
+    rule: "A SQLite boot runs with foreign keys off when it changes the key of a table that references itself, an unmanaged table or one that is not there yet with the key it references, or that a new table created earlier in the boot references, since SQLite refuses to fill, drop or rename the copy then, and the PRAGMA does nothing inside the boot's transaction. The keys are read once more under the lock to decide it, so a table that a peer created meanwhile counts too. No boot reads an unmanaged table: it can be a view whose own table is gone, or in a database that is not attached. A connection that enforced none is left so, and every other SQLite boot keeps them on, other key changes included, so what its routines do cascades and is refused as ever."
+    enforced_by:
+      - test: framework/migrate.TestBootKeepsForeignKeysOnWhereItCan
+      - test: framework/migrate.TestBootChangesTheKeyOfATableInACircle
+      - test: framework/migrate.TestBootChangesTheKeyUnderAnUnmanagedParent
+      - test: framework/migrate.TestBootSeesTheKeyAPeerCreatedBeforeTheLock
+      - test: framework/migrate.TestBootThatChangesAKeyTurnsNoForeignKeysOn
+  - id: boot-without-foreign-keys-refuses-orphans
+    rule: A boot that has foreign keys off compares PRAGMA foreign_key_check before and after when a routine of the plan runs, and fails on a row that newly references nothing, rows told apart by rowid where the table has one. Without a routine it writes no row and the rebuilt tables are empty, so it does not scan.
+    enforced_by:
+      - test: framework/migrate.TestBootThatChangesAKeyRefusesOrphans
+  - id: key-change-names-the-key-of-a-circle
+    rule: A Postgres key change adds a foreign key in a circle under the name circleForeignKeys uses, so that the one the boot adds last takes its place. Postgres's own choice can carry a number, and the table would hold two.
+    enforced_by:
+      - test: framework/migrate.TestAKeyChangeAddsNoSecondKeyToACircle
+  - id: diff-key-change-releases-undeclared-keys
+    rule: DiffSchema and a generated file drop the foreign keys that no relation declares any more before any primary key changes. Later, such a key stops the key change, or its name belongs to the one the key change added.
+    enforced_by:
+      - test: framework/migrate.TestKeyChangeReleasesRemovedRelation
+      - test: framework/migrate.TestKeyChangeMeetsAKeyThatMoves
+  - id: key-change-knows-both-names
+    rule: The Postgres key change keeps a declared foreign key under the old and the new name of its column, since a rename in the same set has run already for the table itself and not for one that comes later.
+    enforced_by:
+      - test: framework/migrate.TestGeneratedKeyChangeMeetsOtherChanges
+      - test: framework/migrate.TestKeyChangeReaddsAfterChildRename
+  - id: foreign-key-compares-cut-names
+    rule: fkKeepKey cuts each part of the table's name and each column to 63 bytes, as Postgres stores them.
+    enforced_by:
+      - test: framework/migrate.TestAKeyChangeKeepsTheKeyOfALongTable
+      - test: framework/migrate.TestKeyChangeReleasesRemovedRelation
   - id: sqlite-key-change-refuses-stranded-referrers
     rule: A SQLite key change refuses when another table's foreign key names columns no key or unique index of the rebuilt table holds, and a bare REFERENCES strands only when the key's width changes.
     enforced_by:
