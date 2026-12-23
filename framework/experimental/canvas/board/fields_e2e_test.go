@@ -326,6 +326,51 @@ func TestAnUpdateAfterARefusal(t *testing.T) {
 	}
 }
 
+// The update can come first, and take the form away that would hear of the
+// refusal: the one in its place asks before the reader leaves. The answer to a
+// form that is gone does not reach the page, so nothing says it was taken either.
+func TestARefusalAfterAnUpdate(t *testing.T) {
+	tab := openSent(t)
+	chromedptest.MustDo(t, tab, do(`document.addEventListener('input', () => heard++)`))
+	const asks = `[one('sent').value, one('later').value, !dispatchEvent(new Event('beforeunload', { cancelable: true })), heard]`
+	for _, form := range []string{`method="post" action="/other" data-cui-spa`, `data-cui-rpc="/other" data-cui-rpc-method="POST"`} {
+		for _, tc := range []struct{ what, then, want string }{
+			{"is out", ``, "x,,false,0"},
+			{"was refused", `gates[0](refusal())`, "x,,true,1"},
+			{"was refused after two updates", `put(''); await new Promise(requestAnimationFrame); gates[0](refusal())`, "x,,true,1"},
+			{"was refused, and the update has the text", `put('x'); await new Promise(requestAnimationFrame); gates[0](refusal())`, "x,x,false,0"},
+			{"was refused after the reader sent the new form", `one('sent').form.requestSubmit(); while (gates.length < 2) await new Promise(requestAnimationFrame); gates[0](refusal())`, "x,,false,0"},
+		} {
+			chromedptest.MustDo(t, tab, do(`swap(); hold(); window.page = (value) => window.first.replace('Some text', '<form data-hui-leave-guard `+form+`><input name="sent" value="' + value + '"><input name="later" value="' + value + '"></form>')`), poll(frames), do(`put('')`), poll(`!!window.__gofastr.loadedModules['headless-leaveguard']`), poll(frames),
+				do(`one('sent').value = 'x'; one('sent').form.requestSubmit()`), poll(`gates.length === 1`), do(`put('')`), poll(frames), do(`window.heard = 0; (async () => { `+tc.then+` })()`), poll(frames), poll(frames), poll(frames))
+			if got := ask(t, tab, asks); got != tc.want {
+				t.Errorf("after an update, when the save of a form with %s %s, the fields hold, the page asks, and the form heard: %s, want %s", form, tc.what, got, tc.want)
+			}
+			chromedptest.MustDo(t, tab, do(`gates.forEach((go) => go(refusal()))`), poll(frames))
+		}
+	}
+	// A form around the board stays, but its fields are new, so the runtime does
+	// not say that the server took them.
+	chromedptest.MustDo(t, tab, do(`hold(); const region = document.querySelector('#region'), form = document.createElement('form'); form.method = 'post'; form.action = '/other'; form.setAttribute('data-cui-spa', ''); region.before(form); form.append(region);
+		window.page = (value) => window.first.replace('Some text', '<input name="sent" value="' + value + '">'); put('')`), poll(frames), do(`one('sent').value = 'x'; one('sent').form.requestSubmit()`), poll(`gates.length === 1`), do(`put('')`), poll(frames),
+		do(`window.old = new WeakRef(one('sent')); window.heard = 0; put('')`), poll(frames), do(`gates[0](new Response(''))`), poll(frames), poll(frames))
+	if got := ask(t, tab, `[one('sent').value, heard]`); got != "x,1" {
+		t.Errorf("after the save of a form around the board the field holds, and says it changed: %s", got)
+	}
+	for i := 0; i < 20 && ask(t, tab, `!!old.deref()`) == "true"; i++ {
+		chromedptest.MustDo(t, tab, poll(`new Promise((r) => setTimeout(() => r(true), 100))`), chromedptest.Send(heapprofiler.CollectGarbage, cdp.Empty{}))
+	}
+	if got := ask(t, tab, `!!old.deref()`); got != "false" {
+		t.Error("the page holds on to a field of a board before")
+	}
+	// One that saves as the reader types is not sent again.
+	_, tab = openFields(t)
+	chromedptest.MustDo(t, tab, do(`hold(); el('a', 'input').focus()`), write("no"), poll(`gates.length === 1`), do(`swap()`), poll(frames), do(`gates[0](refusal())`), poll(pause), poll(pause))
+	if got := ask(t, tab, `[`+text+`, gates.length]`); got != "no,1" {
+		t.Errorf("a field that saves as the reader types holds, and was sent so often: %s", got)
+	}
+}
+
 // A form around the board stays, and its message holds up the end of its request.
 func TestAnAnswerToAFormAroundTheBoard(t *testing.T) {
 	tab := openSent(t)
