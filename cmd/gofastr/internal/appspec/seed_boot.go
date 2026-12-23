@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/file"
@@ -43,7 +44,9 @@ func validateSeedBoots(errs *schemaErrors, bp AppSpec, decl framework.EntityDecl
 	if err != nil || appSpecHasBeforeCreate(bp.Hooks, decl.Name) {
 		return
 	}
-	c := &seedBootCheck{decl: decl, fields: fields, keys: AppSpecKeyColNames(decl), uniques: newSeedUniques(decl)}
+	driver, err := bp.App.DatabaseDriver()
+	sqlite := err == nil && !bp.appless && !strings.HasPrefix(driver, "postgres")
+	c := &seedBootCheck{decl: decl, fields: fields, keys: AppSpecKeyColNames(decl), uniques: newSeedUniques(decl), sqlite: sqlite}
 	for i, row := range seed.Rows {
 		c.writtenRow(errs, i+1, row)
 	}
@@ -55,6 +58,7 @@ type seedBootCheck struct {
 	fields  []schema.Field
 	keys    []string
 	uniques []*seedUnique
+	sqlite  bool
 }
 
 func (c *seedBootCheck) writtenRow(errs *schemaErrors, n int, row map[string]any) {
@@ -66,8 +70,8 @@ func (c *seedBootCheck) writtenRow(errs *schemaErrors, n int, row map[string]any
 		errs.add(fmt.Errorf("app spec: seed row %d for entity %q stores no value in the required field %q: the generated app would refuse the row and abort startup. %s", n, c.decl.Name, f.Name, way))
 	}
 	for _, f := range c.fields {
-		if s, ok := row[f.Name].(string); ok && s != "" && (f.Type == schema.Image || f.Type == schema.File) && !file.IsExternalURL(s) {
-			errs.add(fmt.Errorf("app spec: seed row %d for entity %q sets %q to %q: a seed uploads nothing, so the generated app would refuse the row and abort startup. Use an http or https URL", n, c.decl.Name, f.Name, s))
+		if why := c.refusal(f, row[f.Name]); why != "" {
+			errs.add(fmt.Errorf("app spec: seed row %d for entity %q sets %q to %q: %s", n, c.decl.Name, f.Name, fmt.Sprint(row[f.Name]), why))
 		}
 	}
 	for _, u := range c.uniques {
@@ -75,6 +79,34 @@ func (c *seedBootCheck) writtenRow(errs *schemaErrors, n int, row map[string]any
 			errs.add(fmt.Errorf("app spec: seed rows %d and %d for entity %q hold the same %s, which is unique: the second insert would abort startup", held, n, c.decl.Name, u.names()))
 		}
 	}
+}
+
+func (c *seedBootCheck) refusal(f schema.Field, v any) string {
+	if f.Type == schema.Decimal {
+		return c.decimalRefusal(f, v)
+	}
+	address, isText := v.(string)
+	switch {
+	case !isText || address == "" || f.Type != schema.Image && f.Type != schema.File:
+		return ""
+	case !file.IsExternalURL(address):
+		return "a seed uploads nothing, so the generated app would refuse the row and abort startup. Use an http or https URL"
+	case !urlsafe.Media(address):
+		return "the generated app would refuse the address as unsafe and abort startup. Use one without \"..\" or a backslash"
+	default:
+		return ""
+	}
+}
+
+func (c *seedBootCheck) decimalRefusal(f schema.Field, v any) string {
+	number := AppSpecDecimalLiteral(v)
+	if !c.sqlite || v == nil || schema.Validate(f, number) != nil {
+		return ""
+	}
+	if violation, refused := schema.SQLiteDecimalRefusal(f.RawType, number); refused {
+		return "the generated app would refuse the row and abort startup, because a decimal on SQLite " + violation.Error()
+	}
+	return ""
 }
 
 // needs reports whether a create without a value in f fails. SQLite numbers a lone integer key itself.

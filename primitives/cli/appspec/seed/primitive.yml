@@ -70,6 +70,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestSeedRefusesAReferenceNoRowAnswers
       - test: cmd/gofastr/internal/appspec.TestSeedAcceptsAReferenceARowMayAnswer
+  - id: seed-values-judged-as-stored
+    rule: Validate judges a seed value as the app stores it, so a whole number in quotes meets min and max, two spellings of one decimal, float, bool, date or moment repeat a unique value, an image or file address passes only if urlsafe.Media admits it, and on SQLite a decimal its column would round is refused; TestSeedVerdictMatchesTheFirstStart asks the framework for the same rows on each engine.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedVerdictMatchesTheFirstStart
   - id: owned-seed-rows-need-the-admin
     rule: Validate refuses a seed block for an entity with an owner field unless auth is on and the spec sets the admin's seed email and seed password, and names the settings that are missing; a fragment without an app section is not judged.
     enforced_by:

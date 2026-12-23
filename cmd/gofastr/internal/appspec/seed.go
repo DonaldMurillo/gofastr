@@ -5,6 +5,7 @@ import (
 	"hash/fnv"
 	"maps"
 	"math"
+	"math/big"
 	"slices"
 	"sort"
 	"strconv"
@@ -211,9 +212,42 @@ func seedRowKey(cols []framework.FieldDeclaration, row map[string]any) (key, mis
 }
 
 func seedKeyText(f framework.FieldDeclaration, v any) string {
-	if !appSpecIntType(f.Type) {
+	field, err := f.Field()
+	if err != nil {
 		return fmt.Sprint(v)
 	}
+	switch field.Type {
+	case schema.Int:
+		return seedIntText(v)
+	case schema.Float, schema.Decimal:
+		return seedNumberText(field.Type, AppSpecDecimalLiteral(v))
+	case schema.Bool:
+		return strconv.FormatBool(strings.EqualFold(fmt.Sprint(v), "true") || fmt.Sprint(v) == "1")
+	case schema.Date, schema.Timestamp:
+		for _, spelling := range seedBootSpellings(field, v) {
+			if schema.Validate(field, spelling) == nil {
+				return fmt.Sprint(schema.TimestampArg(spelling))
+			}
+		}
+		return fmt.Sprint(v)
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+func seedNumberText(t schema.FieldType, text string) string {
+	if !schema.DecimalRegexp.MatchString(text) || !schema.DecimalExponentFits(text) {
+		return text
+	}
+	if t == schema.Decimal {
+		n, _ := new(big.Rat).SetString(text)
+		return n.RatString()
+	}
+	n, _ := strconv.ParseFloat(text, 64)
+	return strconv.FormatFloat(n, 'g', -1, 64)
+}
+
+func seedIntText(v any) string {
 	switch n := v.(type) {
 	case float64:
 		if n == math.Trunc(n) && math.Abs(n) < 1<<63 {
@@ -598,7 +632,7 @@ func seedValueInFinalForm(f schema.Field, value any) bool {
 		return ok
 	case schema.Int:
 		switch v := value.(type) {
-		case int, int64:
+		case int, int64, string:
 			return true
 		case float64:
 			return v == math.Trunc(v)
