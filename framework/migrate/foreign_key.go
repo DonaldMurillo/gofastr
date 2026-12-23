@@ -416,21 +416,37 @@ func (env *fkDiffEnv) retypedKeyChanges(all map[string]*entity.Entity, dialect D
 		}
 		renames := renamesApplied(ent, uncutLiveColumns(ent, env.tables[child], DialectPostgres))
 		for _, fk := range env.fks[child] {
-			parent := entityForTable(all, fk.refTable)
-			if parent == nil || !retypesUnder(parent, all, env.tables[parent.GetTable()], fk.refCols) {
-				continue
+			if env.releaseRetyped(ent.GetName(), qchild, fk, all) {
+				env.restoreKey(ent, qchild, fk, declared, all, renames)
 			}
-			was := fk.asDeclared()
-			back, _ := addForeignKeySQL(qchild, "", was.clause(DialectPostgres))
-			env.dropped = append(env.dropped, SchemaChange{
-				Summary: fmt.Sprintf("%s: release foreign key %s", ent.GetName(), was.describe()),
-				SQL:     dropForeignKeySQL(qchild, fk.name),
-				Down:    back,
-			})
-			env.restoreKey(ent, qchild, fk, declared, all, renames)
 		}
 	}
 	return nil
+}
+
+func (env *fkDiffEnv) releaseRetyped(name, qchild string, fk liveFK, all map[string]*entity.Entity) bool {
+	parent := entityForTable(all, fk.refTable)
+	if parent == nil || !retypesUnder(parent, all, env.tables[parent.GetTable()], fk.refCols) {
+		return false
+	}
+	was := fk.asDeclared()
+	back, _ := addForeignKeySQL(qchild, "", was.clause(DialectPostgres))
+	env.dropped = append(env.dropped, SchemaChange{
+		Summary: fmt.Sprintf("%s: release foreign key %s", name, was.describe()),
+		SQL:     dropForeignKeySQL(qchild, fk.name),
+		Down:    back,
+	})
+	return true
+}
+
+func (env *fkDiffEnv) releasePivotKeys(table string, fks []liveFK, all map[string]*entity.Entity, dialect Dialect) {
+	if dialect != DialectPostgres {
+		return
+	}
+	canonicalRefTables(map[string][]liveFK{table: fks}, all, dialect)
+	for _, fk := range fks {
+		env.releaseRetyped(table, table, fk, all)
+	}
 }
 
 func (env *fkDiffEnv) restoreKey(ent *entity.Entity, qchild string, fk liveFK, declared []declaredFK, all map[string]*entity.Entity, renames map[string]string) {

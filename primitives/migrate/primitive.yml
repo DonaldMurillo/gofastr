@@ -199,12 +199,14 @@ invariants:
       - test: framework/migrate.TestDiffReplacesOnlyDeclarableIndexes
       - test: framework/migrate.TestDiffReplacesAnIndexUnderAForeignKey
       - test: framework/migrate.TestDiffReplacesAConstraintsIndex
+      - test: framework/migrate.TestDiffKeepsAPartialUniqueIndex
   - id: boot-warns-of-a-unique-index-not-in-force
     rule: Boot drops no index; it logs one warning per declared unique index that the database lacks, holds without its uniqueness or holds on other columns, naming the table, the index and the way out, and none for an index that is partial, on an expression, or different only in column order, direction or the 63-byte cut of its name.
     enforced_by:
       - test: framework/migrate.TestChangedIndexIsReplacedByDiff
       - test: framework/migrate.TestBootWarnsWhenAnIndexNameIsTaken
       - test: framework/migrate.TestBootAcceptsHarmlessIndexDifference
+      - test: framework/migrate.TestBootWarnsOncePerSharedTable
   - id: boot-warns-of-a-missing-foreign-key
     rule: Boot adds no foreign key to a table that is already there; after its changes it logs one warning per declared foreign key that the database lacks or holds with another target or ON DELETE action, naming the table, the key and the way out, and none for a key held under another name, for a relation that declares no key on its own table, for the owner column or for an unmanaged entity's table.
     enforced_by:
