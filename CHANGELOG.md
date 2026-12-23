@@ -209,6 +209,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Going back plays the mirrored slide, for the `slide` preset and for a typed
+  `app.Slide`. The browser never matched the rule for it, so the page slid in
+  the same direction as going forward.
 - `kiln freeze --diff` lists every kind of edit. It called the world empty when
   only the navigation, the theme or the middleware had changed. It also names
   the JSON names the app really serves (camelCase) and prints no control codes

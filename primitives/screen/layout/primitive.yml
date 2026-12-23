@@ -56,6 +56,12 @@ invariants:
       - test: core-ui/app.TestTransitionInnermostLayerWins
       - test: core-ui/app.TestTransitionPickedPerRender
       - test: core-ui/app.TestTransitionPickCarriedOnPartialAnswer
+  - id: back-mirrors-the-slide
+    rule: Going back plays the mirrored animation of the "slide" preset and of a typed Slide, so the browser matches the back rule. The snapshots belong to the root element itself, and a space before ::view-transition-new or -old matches nothing.
+    enforced_by:
+      - test: internal/testapps/layoutlab.TestBackMirrorsTheSlideE2E
+      - test: core-ui/app.TestTransitionCSSGeneratesSlideAndBackVariant
+      - test: core-ui/app.TestViewTransitionPresets
   - id: doc-shell-on-the-outermost-layer
     rule: The document shell markers ride the outermost rendered layer, or main when there is no layout, and a layoutless partial forces a full load on a language change.
     enforced_by:
