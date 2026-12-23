@@ -1,6 +1,7 @@
 package appgen
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
 func TestAriaParseEntryShapes(t *testing.T) {
@@ -382,6 +384,48 @@ func TestA11yTablesGetDistinctIDs(t *testing.T) {
 	}
 	if !strings.Contains(warnings, "no accessible name") {
 		t.Errorf("unnamed table not reported: %s", warnings)
+	}
+}
+
+func TestA11yTablesWithAlikeCaptionsGetDistinctIDs(t *testing.T) {
+	var src strings.Builder
+	for _, caption := range []string{"Users", "Users!", "Users 2", "users", "表", "表", "図", "図"} {
+		fmt.Fprintf(&src, "- table %q:\n  - row:\n    - cell \"a\"\n", caption)
+	}
+	blocks, _ := a11yMap(t, src.String())
+	owner := map[string]string{}
+	for _, tb := range a11yFind(blocks, "data_table") {
+		caption := appspec.AppSpecProp(tb, "caption")
+		id := headless.TableProps{ID: appspec.AppSpecProp(tb, "id"), Caption: caption}.CaptionID()
+		if other, taken := owner[id]; taken {
+			t.Errorf("tables %q and %q share the element id %q", other, caption, id)
+		}
+		owner[id] = caption
+	}
+}
+
+func TestA11yOptionsWithOneLabelGetDistinctValues(t *testing.T) {
+	blocks, _ := a11yMap(t, `- combobox "City":
+  - option "Springfield"
+  - option "Springfield" [selected]
+  - option "Springfield 2"
+`)
+	sel := a11yFind(blocks, "select_field")
+	if len(sel) != 1 {
+		t.Fatalf("blocks = %+v", blocks)
+	}
+	choices, err := appspec.AppSpecChoices(sel[0])
+	if err != nil || len(choices) != 3 {
+		t.Fatalf("choices = %+v, %v", choices, err)
+	}
+	chosen := 0
+	for _, c := range choices {
+		if c.Value == choices[1].Value {
+			chosen++
+		}
+	}
+	if chosen != 1 || !choices[1].On || choices[1].Label != "Springfield" {
+		t.Errorf("%d options hold the selected value: %+v", chosen, choices)
 	}
 }
 
