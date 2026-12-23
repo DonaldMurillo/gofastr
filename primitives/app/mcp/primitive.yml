@@ -247,6 +247,8 @@ invariants:
     enforced_by:
       - test: framework.TestDevQueryLeavesTheAppsSessionsAlone
       - test: framework.TestDevQueryStopsAtItsBudget
+      - test: framework.TestDevReadEndsOnlyWhenItReturns
+      - test: framework.TestDevQueryIsLimitedByTheServerToo
   - id: dev-shape-names-the-source
     rule: app_find_route, app_pages and app_entities name what answers a URL, a redirect and its target included, with the source file of its handler or screen, and each entity's fields, scope and access.
     enforced_by:
@@ -407,6 +409,18 @@ decisions:
       - option: Add a tool that runs any statement.
         why: A write past the app skips its validation, hooks and owner scope, and leaves rows the app could never make; dev_request and the entity tools change data through the app.
     upholds: [dev-db-query-only-reads]
+  - id: dev-read-begins-with-a-statement
+    date: 2026-12-23
+    status: accepted
+    decision: On Postgres dev_db_query sends BEGIN READ ONLY on its own connection, with a statement_timeout one second past the time that is left or the app's own where that is lower, and closes that connection when it is done. It has no sql.Tx.
+    rejected:
+      - option: Begin a sql.Tx with the query's context.
+        why: When the context ends, database/sql rolls the transaction back in a goroutine of its own and can close the connection while the tool retires it, and conn.Raw then panics on a nil connection.
+      - option: Begin a sql.Tx with a context that never ends.
+        why: BEGIN and ROLLBACK would then have no time limit, which pgx keeps for every call.
+      - option: Leave it to the driver to stop the query.
+        why: Postgres ignores a cancel request that comes before the statement starts. lib/pq sends one and then waits for the answer without a limit, so an endless query would run on.
+    upholds: [dev-db-query-leaves-no-session-behind]
   - id: dev-tools-show-error-and-panic-text
     date: 2026-12-22
     status: accepted
