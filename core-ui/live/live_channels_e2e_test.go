@@ -115,6 +115,28 @@ func TestLiveClearEmptiesAtOnceAndStaysEmpty(t *testing.T) {
 	}
 }
 
+// The page says that its viewer lost everything it follows, not one part of
+// it, and takes the words back once an address is granted again.
+func TestLiveLostWordsShowWhileEveryAddressIsDenied(t *testing.T) {
+	f := newFake(t, func(f *fakeLive) string {
+		return `<p id="lost" data-cui-live-lost hidden>Sign in again</p>` + f.region("list", "list") + f.region("c42", "card-42")
+	})
+	a := open(t, f)
+	hidden := func() bool { return eval[bool](t, a, `document.getElementById('lost').hidden`) }
+	f.clearAddr("card/42")
+	until(t, a, `document.getElementById('c42').childNodes.length === 0`)
+	if !hidden() {
+		t.Error("one lost address says the viewer lost them all")
+	}
+	f.clearAddr("issues")
+	until(t, a, `!document.getElementById('lost').hidden`)
+	f.mu.Lock()
+	f.deny = nil
+	f.live("", map[string]any{"recheck": 1})
+	f.mu.Unlock()
+	until(t, a, `document.getElementById('lost').hidden`)
+}
+
 // A recheck frame rereads what the page shows and joins again the
 // addresses it was refused, on a new stream.
 func TestLiveRecheckJoinsDeniedAddressesAgain(t *testing.T) {

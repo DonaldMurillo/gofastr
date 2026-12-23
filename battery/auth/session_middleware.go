@@ -2,10 +2,13 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
@@ -67,7 +70,7 @@ func SessionMiddleware(mgr *AuthManager, opts ...SessionMiddlewareOption) middle
 			tokens := sessionCookieCandidates(r, cfg.SessionCookie)
 			user, assurance, ok := resolveSessionCandidates(ctx, mgr, tokens, "", log)
 			if ok {
-				ctx = handler.SetUser(ctx, user)
+				ctx = handler.SetCredential(handler.SetUser(ctx, user), credentialDigest(tokens))
 				ctx = context.WithValue(ctx, sessionAssuranceKey{}, assurance)
 				ctx = handler.WithPrincipalCheck(ctx, sessionRecheck(mgr, tokens, assurance, log))
 				next.ServeHTTP(w, r.WithContext(ctx))
@@ -83,6 +86,11 @@ func SessionMiddleware(mgr *AuthManager, opts ...SessionMiddlewareOption) middle
 	}
 }
 
+func credentialDigest(tokens []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(tokens, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
 func sessionRecheck(mgr *AuthManager, tokens []string, principal sessionAssurance, log *slog.Logger) handler.PrincipalCheck {
 	return func(ctx context.Context) (context.Context, bool) {
 		lookupContext := ctx
@@ -93,7 +101,7 @@ func sessionRecheck(mgr *AuthManager, tokens []string, principal sessionAssuranc
 		if !ok {
 			return ctx, false
 		}
-		ctx = handler.SetUser(ctx, user)
+		ctx = handler.SetCredential(handler.SetUser(ctx, user), credentialDigest(tokens))
 		return context.WithValue(ctx, sessionAssuranceKey{}, assurance), true
 	}
 }

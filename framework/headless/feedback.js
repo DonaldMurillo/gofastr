@@ -226,6 +226,11 @@
     setTimeout(() => removeToast(item), ms);
   };
 
+  // lost is the row that says no answer came to a submit (rpc.js). It
+  // stays until a later submit ends one way or the other.
+  let lost;
+  document.addEventListener('gofastr:formresult', () => { NS._dismissToast(lost); });
+
   // ─── toast rows ─────────────────────────────────────────────────
 
   // Every word a built row says arrived on the stack or its template
@@ -395,7 +400,7 @@
     // A toast with an action stays up at least ten seconds, so there
     // is time to press it.
     const acted = fillAction(root, cfg.action);
-    const ttl = parseInt(cfg.ttl || 0, 10);
+    const ttl = cfg.lost ? (lost = item, 0) : parseInt(cfg.ttl || 0, 10);
     if (ttl > 0) item.setAttribute('data-hui-toast-ttl-ms', String(acted ? Math.max(ttl, 10000) : ttl));
     const dismiss = root.querySelector('[data-hui-toast-dismiss]');
     if (dismiss) {

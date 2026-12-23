@@ -86,6 +86,11 @@ type Config struct {
 
 	// PrintBaseCSS overrides the built-in readable print base stylesheet.
 	PrintBaseCSS string
+
+	// Refuse, when set, answers a 401, 403 or 404 in place of the bare status
+	// page, so a dead link shows the app's own page. It must write a response.
+	// File answers an error instead.
+	Refuse func(w http.ResponseWriter, r *http.Request, status int)
 }
 
 // Battery is the framework.Battery implementation for printable
@@ -95,6 +100,7 @@ type Battery struct {
 	docs    []*Document
 	byName  map[string]*Document
 	mounted bool
+	handler http.Handler // where File reads its documents
 
 	renderSem chan struct{}
 }
@@ -173,6 +179,7 @@ func (b *Battery) ReservedEmbedPrefixes() []string {
 
 // Init implements framework.Battery.
 func (b *Battery) Init(app *framework.App) error {
+	b.handler = app.InProcessHandler()
 	return b.RegisterRoutes(app.Router())
 }
 
@@ -191,6 +198,9 @@ func (b *Battery) RegisterRoutes(r *router.Router) error {
 	for _, doc := range b.docs {
 		r.Get(b.cfg.PathPrefix+doc.Path, hdr(b.serveHTML(doc)))
 		r.Get(b.cfg.PathPrefix+doc.Path+"/pdf", hdr(b.servePDF(doc)))
+	}
+	if b.handler == nil {
+		b.handler = r
 	}
 	b.mounted = true
 	return nil
@@ -223,7 +233,7 @@ func (b *Battery) admit(w http.ResponseWriter, r *http.Request, doc *Document) b
 			if reason.IsZero() {
 				reason = i18n.StatusPhrase(status)
 			}
-			i18n.HTTPError(w, r, status, reason)
+			b.refuse(w, r, status, reason)
 			return false
 		}
 	}
@@ -233,19 +243,19 @@ func (b *Battery) admit(w http.ResponseWriter, r *http.Request, doc *Document) b
 func (b *Battery) build(w http.ResponseWriter, r *http.Request, doc *Document, forPDF bool) (string, PageConfig, bool) {
 	comp, err := safeBuild(doc, r)
 	if err != nil {
-		writeBuildError(w, r, err)
+		b.writeBuildError(w, r, err)
 		return "", PageConfig{}, false
 	}
 
 	body, err := component.SafeRenderCtx(r.Context(), comp)
 	if err != nil {
-		writeBuildError(w, r, err)
+		b.writeBuildError(w, r, err)
 		return "", PageConfig{}, false
 	}
 
 	title, err := safeTitle(doc, r)
 	if err != nil {
-		writeBuildError(w, r, err)
+		b.writeBuildError(w, r, err)
 		return "", PageConfig{}, false
 	}
 
@@ -260,7 +270,10 @@ func (b *Battery) build(w http.ResponseWriter, r *http.Request, doc *Document, f
 		ComponentCSS: componentCSS(body),
 		DocCSS:       doc.Stylesheet,
 	}
-	if b.cfg.AppCSSURL != "" {
+	css, file := r.Context().Value(fileKey{}).(string)
+	if file {
+		in.AppCSS = css
+	} else if b.cfg.AppCSSURL != "" {
 		switch {
 		case forPDF && b.cfg.BaseURL != "":
 			in.AppCSSHref = b.cfg.BaseURL + b.cfg.AppCSSURL
@@ -273,7 +286,7 @@ func (b *Battery) build(w http.ResponseWriter, r *http.Request, doc *Document, f
 			in.AppCSSHref = b.cfg.AppCSSURL
 		}
 	}
-	if doc.AutoPrint && !forPDF {
+	if doc.AutoPrint && !forPDF && !file {
 		in.AutoPrintSrc = b.cfg.PathPrefix + autoPrintSuffix
 	}
 
@@ -322,12 +335,23 @@ func (b *Battery) baseCSS() string {
 	return printBaseCSS
 }
 
-func writeBuildError(w http.ResponseWriter, r *http.Request, err error) {
+func (b *Battery) refuse(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase) {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		if _, file := r.Context().Value(fileKey{}).(string); b.cfg.Refuse != nil && !file {
+			b.cfg.Refuse(w, r, status)
+			return
+		}
+	}
+	i18n.HTTPError(w, r, status, reason)
+}
+
+func (b *Battery) writeBuildError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
-		i18n.HTTPError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		b.refuse(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
 	case errors.Is(err, ErrForbidden):
-		i18n.HTTPError(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
+		b.refuse(w, r, http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden))
 	default:
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 	}
@@ -342,11 +366,7 @@ func (b *Battery) PrintLink(ctx context.Context, docName string, params map[stri
 	if label == "" {
 		label = printLabel.Text(ctx)
 	}
-	path := doc.Path
-	for k, v := range params {
-		path = strings.ReplaceAll(path, "{"+k+"}", url.PathEscape(v))
-	}
-	href := b.cfg.PathPrefix + path
+	href := b.path(doc, params)
 	return render.Tag("a", map[string]string{
 		"href":   href,
 		"target": "_blank",
