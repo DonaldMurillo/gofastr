@@ -737,7 +737,6 @@
 41 cmd/gofastr/internal/appspec/seed.go seedValueRejection
 30 cmd/gofastr/internal/appspec/sqlident.go validateAppSpecSQLNames
 19 cmd/gofastr/internal/appspec/staticdir.go staticDirProblem
-292 cmd/gofastr/internal/appspec/validate.go ValidateAppSpec
 25 cmd/gofastr/internal/appspec/validate_block.go appSpecRelationKeys
 29 cmd/gofastr/internal/appspec/validate_block.go validateAppSpecActions
 226 cmd/gofastr/internal/appspec/validate_block.go validateAppSpecBlock
