@@ -29,6 +29,11 @@ func TestScriptEndsWhenItsTestsDo(t *testing.T) {
 		"it exits early":   {main: `test("ends", () => process.exit(3));`, limit: time.Minute, want: "exit status"},
 		"it has no tests":  {main: `console.log("nothing here");`, limit: time.Minute, want: "nothing here"},
 		"it does not load": {main: `import "./missing.mjs";`, limit: time.Minute, want: "missing.mjs"},
+		"it waits, then adds a test that fails": {
+			main:  `test("passes", () => {}); await new Promise((done) => setTimeout(done, 300)); test("fails", () => assert.fail());`,
+			limit: time.Minute, want: "top level",
+		},
+		"it ends before its tests run": {main: `test("fails", () => assert.fail()); process.exit(0);`, limit: time.Minute, want: "top level"},
 		"a test never ends": {
 			main: `console.log("started"); test("waits", () => new Promise(() => setInterval(() => {}, 1000)));`, limit: 5 * time.Second, want: "started",
 		},
