@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -41,7 +42,8 @@ func RunSemantic(args []string) {
 	case "query", "q":
 		embedQuery(rest)
 	case "stats":
-		if !refusedArgs(sub, rest, failSemanticJSON) {
+		paths := slices.DeleteFunc(slices.Clone(rest), func(a string) bool { return a == "--json" })
+		if !refusedArgs(sub, paths, failSemanticJSON) {
 			embedStats()
 		}
 	case "clear":
