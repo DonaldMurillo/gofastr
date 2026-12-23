@@ -235,3 +235,36 @@ func removedFormSkipsEffect(t *testing.T, attrs, module, spy string) {
 		t.Errorf("the removed form's success effect ran: calls %s, want none", did)
 	}
 }
+
+// TestRedirectReadOnAnotherPageStaysThere: a plain form's save on /a
+// answers with a redirect, and the page reads the whole answer before it
+// follows. The reader moves to /b meanwhile and stays there.
+func TestRedirectReadOnAnotherPageStaysThere(t *testing.T) {
+	srv := commitSite(t, commitForm("plain"), true, false)
+	const redirected = `Object.defineProperties(new Response('<p>saved</p>'), { redirected: { value: true }, url: { value: location.origin + '/a?saved=1' } })`
+	for name, moves := range map[string]bool{"moved": true, "stayed": false} {
+		t.Run(name, func(t *testing.T) {
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			chromedptest.MustDo(t, ctx,
+				chromedp.Navigate(srv.URL+"/a"),
+				chromedp.WaitVisible(chromedp.ID(`save`)),
+				chromedp.Evaluate[chromedp.Void](holdSaves(redirected)+`; window.__gofastr._carry = () => new Promise((read) => { window.__read = read; })`),
+				setEmail("on-a"),
+				chromedp.Click(chromedp.ID(`save`)),
+				chromedp.Poll[chromedp.Void](`window.__held.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+				chromedp.Evaluate[chromedp.Void](`window.__held[0]()`),
+				chromedp.Poll[chromedp.Void](`!!window.__read`, chromedp.WithPollingTimeout(10*time.Second)))
+			if moves {
+				chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID(`to-b`)), waitOnB)
+			}
+			var at string
+			chromedptest.MustDo(t, ctx,
+				chromedp.Evaluate[chromedp.Void](`window.__read()`),
+				chromedp.Sleep(700*time.Millisecond),
+				chromedptest.EvalInto(`location.pathname + location.search`, &at))
+			if want := map[bool]string{true: "/b", false: "/a?saved=1"}[moves]; at != want {
+				t.Errorf("the page is at %s, want %s", at, want)
+			}
+		})
+	}
+}

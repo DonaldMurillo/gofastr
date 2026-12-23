@@ -98,7 +98,8 @@ func dropzoneRootAttrs(cfg FileDropzoneConfig, id string, ctx context.Context) m
 	if cfg.Class != "" {
 		cls += " " + cfg.Class
 	}
-	rootAttrs := headless.DropHooks(id, StringsFor(ctx))
+	rootAttrs := headless.LimitDrop(headless.DropHooks(id, StringsFor(ctx)), cfg.MaxSizeMB, StringsFor(ctx))
+	rootAttrs["data-hui-field"] = ""
 	rootAttrs["class"] = cls
 	merged := map[string]string{}
 	for k, v := range html.SafeExtraAttrs(cfg.ExtraAttrs) {
@@ -147,8 +148,9 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 	)
 
 	list, status := headless.DropListHooks(), headless.DropStatusHooks()
-	list["class"], status["class"] = "fui-drop__list", "fui-drop__status"
-	children := []render.HTML{zone, render.Tag("ul", list), render.Tag("span", status)}
+	clear := headless.DropClearHooks()
+	list["class"], status["class"], clear["class"] = "fui-drop__list", "fui-drop__status", "fui-drop__clear"
+	children := []render.HTML{zone, render.Tag("ul", list), render.Tag("button", clear, render.Text(StringsFor(ctx).FileClear)), render.Tag("span", status)}
 	if cfg.ShowPreview {
 		children = append(children, render.Tag("div", map[string]string{
 			"class":                         "fui-drop__previews",
@@ -164,7 +166,7 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 	}
 	if cfg.Error != "" {
 		children = append(children, render.Tag("p", map[string]string{
-			"id": id + "-error", "class": "fui-drop__error", "data-cui-internal": "",
+			"id": id + "-error", "class": "fui-drop__error", "data-hui-field-error": "filled", "data-cui-internal": "",
 		}, render.Text(cfg.Error)))
 	}
 	return dropzoneStyle.WrapHTML(render.Tag("div", dropzoneRootAttrs(cfg, id, ctx), children...))
@@ -199,6 +201,7 @@ var dropzoneStyle = registry.RegisterStyle("ui-dropzone", dropzoneCSS)
 
 func dropzoneCSS(_ style.Theme) string {
 	return `.fui-drop {
+  position: relative;
   display: grid;
   gap: var(--spacing-md, 8px);
 }
@@ -270,11 +273,30 @@ func dropzoneCSS(_ style.Theme) string {
   justify-items: start;
 }
 .fui-drop__list:empty { display: none; }
-.fui-drop__status {
+.fui-drop__clear {
+  justify-self: start;
+  min-block-size: var(--spacing-touch-target, 44px);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
   font-size: var(--text-sm, 0.875rem);
-  color: var(--color-text-muted, #52525B);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  color: var(--color-text, #09090B);
+  cursor: pointer;
 }
-.fui-drop__status:empty { display: none; }
+.fui-drop__clear[hidden] { display: none; }
+.fui-drop__status {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: clip;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .fui-drop__previews {
   display: flex;
   flex-wrap: wrap;
@@ -293,7 +315,8 @@ func dropzoneCSS(_ style.Theme) string {
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-text-muted, #52525B);
 }
-.fui-drop__error {
+.fui-drop__error,
+.fui-drop > [data-hui-field-error] {
   margin: 0;
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-danger, #B91C1C);

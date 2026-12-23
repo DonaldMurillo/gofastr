@@ -81,6 +81,12 @@
     });
 
     updateClearVisibility();
+    // The browser reads autofocus once per document. After a client
+    // navigation focus sits on the page itself, so take it from there.
+    if (input.autofocus && !input.value) requestAnimationFrame(function () {
+      const at = document.activeElement;
+      if (!at || at === document.body || at.tabIndex < 0) input.focus({ preventScroll: true });
+    });
   }
 
   // within: the scope itself when it matches, then its descendants.

@@ -46,6 +46,17 @@ type Hooks struct {
 	Admit func(ctx context.Context, q url.Values, mb Mailbox) (Conn, string)
 }
 
+type anotherViewersTabs struct{}
+
+func ForAnotherViewersTabs(ctx context.Context) context.Context {
+	return context.WithValue(ctx, anotherViewersTabs{}, true)
+}
+
+func AsksForAnotherViewersTabs(ctx context.Context) bool {
+	asks, _ := ctx.Value(anotherViewersTabs{}).(bool)
+	return asks
+}
+
 type Islands interface {
 	SetLiveHooks(h *Hooks)
 	SetStaleWindow(minWindow, maxWindow time.Duration)

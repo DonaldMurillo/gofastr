@@ -1515,7 +1515,8 @@ func TestE2E_FeedbackAndLoadingGuides(t *testing.T) {
 	)
 	run("networkretrybanner",
 		chromedp.Navigate(base+"/components/networkretrybanner"), pageReady(),
-		waitFor(`document.getElementById('guide-network-retry')?.hidden === true`),
+		// The page's first connection hides the banner too.
+		waitFor(`window.__gofastr?.sseStatus?.connected && document.getElementById('guide-network-retry')?.hidden === true`),
 		chromedp.Click(chromedp.ID("guide-network-show-offline")),
 		waitFor(`document.getElementById('guide-network-retry')?.hidden === false`),
 		chromedp.Click(chromedp.CSS(`#guide-network-retry a`)),

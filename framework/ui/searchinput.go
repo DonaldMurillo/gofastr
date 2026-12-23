@@ -34,8 +34,12 @@ type SearchInputConfig struct {
 	// Action, when set, wraps the field in a <form> inside a <search>
 	// landmark. A non-empty Action that the anchor policy refuses panics.
 	Action string
+	// SubmitLabel puts a submit button with these words beside the field. It needs Action.
+	SubmitLabel string
 	// Method is "GET" (default) or "POST".
 	Method string
+	// Autofocus puts the cursor in an empty field when its page opens, unless the reader is using something.
+	Autofocus bool
 	// Class adds classes to the wrapper.
 	Class string
 	// ExtraAttrs land on the input; class, id, data-cui-*, type and name are dropped (typed Value and Label win when set).
@@ -60,6 +64,9 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 	placeholder := cfg.Placeholder
 	if placeholder == "" {
 		placeholder = i18nui.SearchInputPlaceholder.Text(ctx)
+	}
+	if cfg.SubmitLabel != "" && cfg.Action == "" {
+		panic("ui: SearchInput SubmitLabel requires Action")
 	}
 	method := cfg.Method
 	if method == "" {
@@ -105,22 +112,28 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 	if cfg.Action != "" {
 		labelAttrs["data-cui-internal"] = ""
 	}
-	innerWrapper := render.Tag("label", labelAttrs, inner...)
-	if cfg.Action != "" {
-		action := urlsafe.CleanAnchor(cfg.Action)
-		if action == "" {
-			panic("ui: SearchInput Action " + strconv.Quote(cfg.Action) + " is not a URL the anchor policy allows")
-		}
-		return searchInputStyle.WrapHTML(render.Tag("search", map[string]string{"class": "fui-search__landmark"},
-			render.Tag("form", map[string]string{
-				"action":            action,
-				"method":            method,
-				"class":             "fui-search__form",
-				"data-cui-internal": "",
-			}, innerWrapper)))
+	labelled := render.Tag("label", labelAttrs, inner...)
+	if cfg.Action == "" {
+		return searchInputStyle.WrapHTML(labelled)
 	}
+	return searchInputStyle.WrapHTML(searchInputForm(ctx, cfg, method, labelled))
+}
 
-	return searchInputStyle.WrapHTML(innerWrapper)
+func searchInputForm(ctx context.Context, cfg SearchInputConfig, method string, field render.HTML) render.HTML {
+	action := urlsafe.CleanAnchor(cfg.Action)
+	if action == "" {
+		panic("ui: SearchInput Action " + strconv.Quote(cfg.Action) + " is not a URL the anchor policy allows")
+	}
+	if cfg.SubmitLabel != "" {
+		field += Button(ButtonConfig{Ctx: ctx, Label: cfg.SubmitLabel, Type: "submit", Variant: ButtonSecondary})
+	}
+	return render.Tag("search", map[string]string{"class": "fui-search__landmark"},
+		render.Tag("form", map[string]string{
+			"action":            action,
+			"method":            method,
+			"class":             "fui-search__form",
+			"data-cui-internal": "",
+		}, field))
 }
 
 func searchInputAttrs(cfg SearchInputConfig) html.Attrs {
@@ -138,6 +151,19 @@ func searchInputAttrs(cfg SearchInputConfig) html.Attrs {
 		}
 		safe["value"] = cfg.Value
 	}
+	// On Back the browser would refill the field with the words of the next search; "off" keeps the page's own.
+	if _, own := safe["autocomplete"]; cfg.Action != "" && cfg.Method != "POST" && !own {
+		if safe == nil {
+			safe = html.Attrs{}
+		}
+		safe["autocomplete"] = "off"
+	}
+	if cfg.Autofocus {
+		if safe == nil {
+			safe = html.Attrs{}
+		}
+		safe["autofocus"] = ""
+	}
 	return safe
 }
 
@@ -146,6 +172,8 @@ var searchInputStyle = registry.RegisterStyle("ui-search-input", searchInputCSS)
 func searchInputCSS(theme style.Theme) string {
 	return `.fui-search {
   display: inline-flex;
+  /* A size attribute sets the preferred width; the page sets the most. */
+  max-inline-size: 100%;
   align-items: stretch;
   border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
   border-radius: var(--radii-md, 8px);
@@ -197,8 +225,10 @@ func searchInputCSS(theme style.Theme) string {
      control (and any element-local focus check) reads as no indicator. */
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: calc(-1 * var(--stroke-focus-offset, 2px));
+  border-radius: var(--radii-md, 8px);
 }
 .fui-search .fui-search__clear:focus-visible {
+  border-radius: var(--radii-md, 8px);
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: calc(-1 * var(--stroke-focus-offset, 2px));
 }
@@ -227,6 +257,7 @@ func searchInputCSS(theme style.Theme) string {
    gives the root. */
 .fui-search__landmark {
   display: inline-flex;
+  max-inline-size: 100%;
 }
 .fui-search__landmark > .fui-search__form {
   flex: 1 1 auto;
@@ -234,6 +265,7 @@ func searchInputCSS(theme style.Theme) string {
 }
 .fui-search__form {
   display: inline-flex;
+  gap: var(--spacing-sm, 4px);
 }
 /* When a parent gives the form a width, the label must fill it so the
    input's flex:1 spans the box instead of shrink-wrapping. */

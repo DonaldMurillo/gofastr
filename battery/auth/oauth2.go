@@ -631,6 +631,14 @@ func (p *OAuth2Plugin) refuseResolution(w http.ResponseWriter, r *http.Request, 
 			Meta:   map[string]string{"provider": providerName, "reason": "no_email"},
 		})
 		writeAuthError(w, r, http.StatusBadRequest, reasonOauthNoEmail)
+	case errors.Is(err, errNotInvited):
+		p.mgr.emitSecurity(r.Context(), SecurityEvent{
+			Kind:   "oauth.refused",
+			Email:  info.Email,
+			Remote: remoteHost(r),
+			Meta:   map[string]string{"provider": providerName, "reason": "not_invited"},
+		})
+		writeAuthError(w, r, http.StatusForbidden, reasonNotInvited)
 	case errors.Is(err, errOAuthLookupFailed):
 		writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
 	case errors.Is(err, errOAuthNoLinker):
@@ -810,23 +818,14 @@ func (p *OAuth2Plugin) resolveOAuthUser(ctx context.Context, store UserStore, in
 	if !hasLinker {
 		return nil, false, errOAuthNoLinker
 	}
-
-	if found, err := linker.FindByOAuth(ctx, info.Provider, info.ID); err == nil {
-		if refresher, ok := store.(OAuthProfileRefresher); ok {
-			_ = refresher.RefreshOAuthProfile(ctx, found.GetID(), info.Provider, info.ID, OAuthAccountProfile{
-				Email:     info.Email,
-				Name:      info.Name,
-				AvatarURL: info.AvatarURL,
-			})
-		}
-		if info.EmailVerified && info.Email != "" && found.GetEmail() == info.Email {
-			markVerifiedIfUnproven(ctx, store, found.GetID())
-		}
+	found, err := linker.FindByOAuth(ctx, info.Provider, info.ID)
+	if err == nil {
+		refreshLinkedUser(ctx, store, found, info)
 		return found, false, nil
-	} else if !errors.Is(err, ErrUserNotFound) {
+	}
+	if !errors.Is(err, ErrUserNotFound) {
 		return nil, false, fmt.Errorf("%w: FindByOAuth: %v", errOAuthLookupFailed, err)
 	}
-
 	if info.Email == "" {
 		return nil, false, errOAuthNoEmail
 	}
@@ -838,63 +837,74 @@ func (p *OAuth2Plugin) resolveOAuthUser(ctx context.Context, store UserStore, in
 	if err == nil && info.noEmailLink {
 		return nil, false, &oauthEmailCollision{userID: existing.GetID()}
 	}
-	if err == nil {
-		if info.EmailVerified {
-			hasPw := true // conservative default when PasswordChecker is absent
-			if checker, ok := store.(PasswordChecker); ok {
-				hp, herr := checker.HasPassword(ctx, existing.GetID())
-				if herr != nil {
-					return nil, false, fmt.Errorf("%w: HasPassword: %v", errOAuthLookupFailed, herr)
-				}
-				hasPw = hp
-			}
-			if hasPw {
-				return nil, false, &oauthEmailCollision{userID: existing.GetID()}
-			}
-			proven := false // no checker: nothing says the address was proven
-			if checker, ok := store.(EmailVerifiedChecker); ok {
-				v, verr := checker.IsEmailVerified(ctx, existing.GetID())
-				if verr != nil {
-					return nil, false, fmt.Errorf("%w: IsEmailVerified: %v", errOAuthLookupFailed, verr)
-				}
-				proven = v
-			}
-			if !proven {
-				return nil, false, &oauthEmailCollision{userID: existing.GetID()}
-			}
-			if linkErr := linkOAuthPreferEnriched(ctx, store, linker, existing.GetID(), info); linkErr != nil {
-				return nil, false, fmt.Errorf("%w: LinkOAuth: %v", errOAuthLookupFailed, linkErr)
-			}
-			owner, oerr := p.authoritativeOAuthOwner(ctx, linker, info)
-			if oerr != nil {
-				return nil, false, oerr
-			}
-			return owner, true, nil
+	if err == nil && info.EmailVerified {
+		return p.linkExistingUser(ctx, store, linker, existing, info)
+	}
+	if p.mgr.Config().InviteOnly {
+		return nil, false, errNotInvited
+	}
+	return p.createLinkedUser(ctx, store, linker, info)
+}
+
+func refreshLinkedUser(ctx context.Context, store UserStore, found User, info *OAuth2UserInfo) {
+	if refresher, ok := store.(OAuthProfileRefresher); ok {
+		_ = refresher.RefreshOAuthProfile(ctx, found.GetID(), info.Provider, info.ID, OAuthAccountProfile{
+			Email:     info.Email,
+			Name:      info.Name,
+			AvatarURL: info.AvatarURL,
+		})
+	}
+	if info.EmailVerified && info.Email != "" && found.GetEmail() == info.Email {
+		markVerifiedIfUnproven(ctx, store, found.GetID())
+	}
+}
+
+func (p *OAuth2Plugin) linkExistingUser(ctx context.Context, store UserStore, linker OAuthLinker, existing User, info *OAuth2UserInfo) (User, bool, error) {
+	hasPw := true // conservative default when PasswordChecker is absent
+	if checker, ok := store.(PasswordChecker); ok {
+		var err error
+		if hasPw, err = checker.HasPassword(ctx, existing.GetID()); err != nil {
+			return nil, false, fmt.Errorf("%w: HasPassword: %v", errOAuthLookupFailed, err)
 		}
 	}
+	if hasPw {
+		return nil, false, &oauthEmailCollision{userID: existing.GetID()}
+	}
+	proven := false // no checker: nothing says the address was proven
+	if checker, ok := store.(EmailVerifiedChecker); ok {
+		var err error
+		if proven, err = checker.IsEmailVerified(ctx, existing.GetID()); err != nil {
+			return nil, false, fmt.Errorf("%w: IsEmailVerified: %v", errOAuthLookupFailed, err)
+		}
+	}
+	if !proven {
+		return nil, false, &oauthEmailCollision{userID: existing.GetID()}
+	}
+	owner, err := p.linkAndRead(ctx, store, linker, existing.GetID(), info)
+	return owner, err == nil, err
+}
 
-	var newUser User
-	var createErr error
-	if creator, ok := store.(OAuthUserCreator); ok {
-		newUser, createErr = creator.CreateUserNoPassword(ctx, info.Email, p.mgr.DefaultRoles())
-	} else {
-		newUser, createErr = store.CreateUser(ctx, info.Email, placeholderPasswordHash(), p.mgr.DefaultRoles())
+func (p *OAuth2Plugin) createLinkedUser(ctx context.Context, store UserStore, linker OAuthLinker, info *OAuth2UserInfo) (User, bool, error) {
+	made, err := createWithoutPassword(ctx, store, info.Email, p.mgr.DefaultRoles())
+	if err != nil {
+		return nil, false, err
 	}
-	if createErr != nil {
-		return nil, false, createErr
+	owner, err := p.linkAndRead(ctx, store, linker, made.GetID(), info)
+	if err != nil {
+		return nil, false, err
 	}
-	if linkErr := linkOAuthPreferEnriched(ctx, store, linker, newUser.GetID(), info); linkErr != nil {
-		return nil, false, fmt.Errorf("%w: LinkOAuth: %v", errOAuthLookupFailed, linkErr)
-	}
-
-	owner, oerr := p.authoritativeOAuthOwner(ctx, linker, info)
-	if oerr != nil {
-		return nil, false, oerr
-	}
-	if info.EmailVerified && owner.GetID() == newUser.GetID() {
+	if info.EmailVerified && owner.GetID() == made.GetID() {
 		markVerifiedIfUnproven(ctx, store, owner.GetID())
 	}
 	return owner, true, nil
+}
+
+// linkAndRead returns whoever the link names: another account when two callbacks raced.
+func (p *OAuth2Plugin) linkAndRead(ctx context.Context, store UserStore, linker OAuthLinker, userID string, info *OAuth2UserInfo) (User, error) {
+	if err := linkOAuthPreferEnriched(ctx, store, linker, userID, info); err != nil {
+		return nil, fmt.Errorf("%w: LinkOAuth: %v", errOAuthLookupFailed, err)
+	}
+	return p.authoritativeOAuthOwner(ctx, linker, info)
 }
 
 func markVerifiedIfUnproven(ctx context.Context, store UserStore, userID string) {

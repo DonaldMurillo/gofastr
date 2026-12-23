@@ -1,6 +1,7 @@
 package print
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 )
@@ -113,6 +115,34 @@ func TestBuildErrorIsCleanStatus(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "runtime") || strings.Contains(rec.Body.String(), "goroutine") {
 		t.Errorf("error body leaked internals: %q", rec.Body.String())
 	}
+}
+
+func TestRefuseAnswersADeadLink(t *testing.T) {
+	fail := ErrNotFound
+	refuse := func(w http.ResponseWriter, _ *http.Request, status int) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte("the app's own page"))
+	}
+	access := Public
+	b := New(Config{Refuse: refuse, DefaultAccess: func(r *http.Request) (int, i18n.Phrase) { return access(r) }}).Document(Document{
+		Name: "doc", Path: "/doc",
+		Build: func(*http.Request) (component.Component, error) { return nil, fail },
+	})
+	h := mount(t, b)
+	check := func(want int, own bool) {
+		t.Helper()
+		rec := get(t, h, "/print/doc")
+		if rec.Code != want || strings.Contains(rec.Body.String(), "own page") != own {
+			t.Errorf("status %d, body %q; want %d, own page %v", rec.Code, rec.Body.String(), want, own)
+		}
+	}
+	check(http.StatusNotFound, true)
+	fail = ErrForbidden
+	check(http.StatusForbidden, true)
+	fail = errors.New("store is down")
+	check(http.StatusInternalServerError, false)
+	access = RequireAuth
+	check(http.StatusUnauthorized, true)
 }
 
 func TestDocumentAfterInitPanics(t *testing.T) {

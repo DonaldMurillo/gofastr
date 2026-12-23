@@ -185,14 +185,33 @@ invariants:
       - test: core-ui/live.TestLiveFailedWriteIsShownAndAnnounced
       - test: core-ui/live.TestLiveWriteWithoutAnAnswerRereads
   - id: edits-hold-region-swaps
-    rule: A region holding the focused text control, changed text the reader has not sent, a dirty form, an open menu, or a sortable list (an empty one included) while a drag is under way keeps its content until the edit ends, which a focus change, a key release, a pointer drag ending or losing its capture, a closed menu or a form result signals; while it waits its syncs name the waiting content's tag, so a change back to what it shows still answers; a swap keeps open details, scroll offsets and focus, found again by id, by aria-controls, by a sortable row's data-hui-sort-key (its grip when the grip had focus), or for a write trigger by its mutation, field, record and value.
+    rule: A region holding the focused text control, changed text the reader has not sent, a dirty form, an open menu, a control whose confirm dialog is open, or a sortable list (an empty one included) while a drag is under way keeps its content until the edit ends, which a focus change, a key release, a pointer drag ending or losing its capture, a closed menu or a form result signals; while it waits its syncs name the waiting content's tag, so a change back to what it shows still answers; a swap keeps open details (found again by id, or by their summary and place while as many of them read the same), a focused summary, scroll offsets and focus, found again by id, by aria-controls, by a sortable row's data-hui-sort-key (its grip when the grip had focus), or for a write trigger by its mutation, field, record and value.
     enforced_by:
       - test: core-ui/live.TestLiveDefersARegionWhileEditing
       - test: core-ui/live.TestLiveDefersARegionDuringADragAndAnOpenMenu
+      - test: core-ui/live.TestLiveRegionWaitsForAnOpenConfirm
       - test: core-ui/live.TestLiveSortableDropsLetAWaitingRegionIn
       - test: core-ui/live.TestLiveDeferredRegionSettlesOnTheRevertedContent
       - test: core-ui/live.TestLiveSwapKeepsFocusDetailsAndScroll
+      - test: core-ui/live.TestLiveSwapGoesOnWithoutANameForTheFocusedControl
       - test: core-ui/live.TestLiveRegionSwapKeepsFocusOnGripsAndTriggers
+  - id: a-sending-form-is-left-alone
+    rule: A live region inside a form keeps its content from the moment the form goes out until its answer, and for a moment after an answer that went through, so that what the save itself changed is neither read as an edit nor shown on a page that is leaving.
+    enforced_by:
+      - test: core-ui/live.TestLiveRegionInAFormWaitsForItsAnswer
+  - id: a-swap-says-what-changed
+    rule: A swapped region whose data-cui-live-say words differ from the ones it replaced has them spoken once through the page's announcer, several regions' together; the first render says nothing. Words marked data-cui-live-held in a region show while an edit in it keeps new content waiting, and go with the swap.
+    enforced_by:
+      - test: core-ui/live.TestLiveSwapSpeaksWhatChanged
+      - test: core-ui/live.TestLiveHeldRegionSaysSo
+  - id: a-swap-does-not-move-the-page
+    rule: What the reader sees of a region that starts above the screen stands where it stood after a swap changes what is above it.
+    enforced_by:
+      - test: core-ui/live.TestLiveSwapKeepsTheReadersPlaceOnThePage
+  - id: a-reset-form-lets-its-region-in
+    rule: The control left focused by a form's own reset holds no edit, so it does not keep its region's new content out until something is typed there again.
+    enforced_by:
+      - test: core-ui/live.TestLiveResetFormLetsItsRegionIn
   - id: agrees-with-the-real-server
     rule: In a browser against framework/live itself, with two people signed in through battery/auth on a uihost page whose region follows a channel, a mutation from one session reaches the other's region and field without a reload, an optimistic write shows at once and commits, a write against a version changed elsewhere answers 409 and shows the value that won, and a stream that drops and comes back re-reads the page.
     enforced_by:
