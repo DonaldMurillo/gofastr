@@ -38,8 +38,10 @@ func DestructiveDrops(content string) []string {
 	var drops []string
 	walkSQL(up, func(stmt string) {
 		stmt = strings.TrimSpace(stmt)
-		if t, ok := dropTableTarget(stmt); ok {
-			drops = append(drops, "DROP TABLE "+t)
+		if m := dropTableRe.FindStringSubmatch(stmt); m != nil {
+			for _, t := range qualNameRe.FindAllString(m[1], -1) {
+				drops = append(drops, "DROP TABLE "+unquoteQualIdent(t))
+			}
 			return
 		}
 		if t, c, ok := dropColumnTarget(stmt); ok {
@@ -178,18 +180,11 @@ const (
 
 var (
 	dollarQuoteRe   = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
-	dropTableRe     = regexp.MustCompile(`(?i)^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(` + qualName + `)`)
+	dropTableRe     = regexp.MustCompile(`(?i)^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(` + qualName + `(?:\s*,\s*` + qualName + `)*)`)
+	qualNameRe      = regexp.MustCompile(qualName)
 	dropColumnRe    = regexp.MustCompile(`(?i)^ALTER\s+TABLE\s+(` + qualName + `)\s+DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?(` + identPart + `)`)
 	rebuildDropNote = regexp.MustCompile(`^-- DROP COLUMN (` + qualName + `)\.(` + identPart + `) by table rebuild`)
 )
-
-func dropTableTarget(stmt string) (string, bool) {
-	m := dropTableRe.FindStringSubmatch(stmt)
-	if m == nil {
-		return "", false
-	}
-	return unquoteQualIdent(m[1]), true
-}
 
 func dropColumnTarget(stmt string) (table, column string, ok bool) {
 	m := dropColumnRe.FindStringSubmatch(stmt)

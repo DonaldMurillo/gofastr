@@ -60,8 +60,8 @@ export class GoFastrApp extends DurableObject {
     const url = new URL(request.url);
     const running = await this.start(`${url.hostname}:${url.port || (url.protocol === "https:" ? 443 : 80)}`);
     // Cloudflare compresses what it sends to the visitor itself, and only a
-    // browser build knows the page a request comes from.
-    const headers = [...request.headers].filter(([name]) => name !== "accept-encoding" && name !== "x-gofastr-page");
+    // browser build tells its app the other two.
+    const headers = [...request.headers].filter(([name]) => !["accept-encoding", "x-gofastr-page", "x-gofastr-answered"].includes(name));
     const answer = await running.handle({
       method: request.method, url: request.url, headers, body: request.body, signal: request.signal,
       remoteAddr: request.headers.get("cf-connecting-ip") || undefined,

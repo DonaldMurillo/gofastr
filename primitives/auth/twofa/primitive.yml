@@ -6,6 +6,10 @@ code:
 docs:
   - framework/docs/content/auth.md
 invariants:
+  - id: init-keeps-the-store-it-is-given
+    rule: SetStore replaces the 2FA store before Init too, which would otherwise take the one of the config.
+    enforced_by:
+      - test: battery/auth.TestInitKeepsTheTwoFAStoreItIsGiven
   - id: stored-state-is-a-copy
     rule: A 2FA store keeps its own copy of a state it is handed by SetTwoFA or CompareAndSwapTwoFA, so a caller changing its slice later changes nothing stored.
     enforced_by:

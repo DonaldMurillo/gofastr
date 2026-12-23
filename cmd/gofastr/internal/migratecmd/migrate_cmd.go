@@ -73,7 +73,7 @@ var migrateFlags = map[string]struct{ valued, bare []string }{
 	"status":   {[]string{"--db-url", "--db", "--driver", "--group"}, nil},
 	"force":    {[]string{"--db-url", "--db", "--driver", "--group"}, []string{"--not-applied"}},
 	"repair":   {[]string{"--db-url", "--db", "--driver", "--from"}, []string{"--apply"}},
-	"generate": {[]string{"--db", "--driver", "--from", "--group", "--migrations", "--snapshot"}, nil},
+	"generate": {[]string{"--by-hand", "--db", "--driver", "--from", "--group", "--migrations", "--snapshot"}, nil},
 }
 
 var migratePositional = map[string]int{

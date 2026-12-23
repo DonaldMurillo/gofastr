@@ -231,6 +231,10 @@ func TestHiddenRowInProcessWritesHonourReadHooks(t *testing.T) {
 		{"DeleteOne", func(ch *CrudHandler, ctx context.Context, id string) error {
 			return ch.DeleteOne(ctx, id)
 		}},
+		{"UpdateTarget", func(ch *CrudHandler, ctx context.Context, id string) error {
+			_, err := ch.UpdateTarget(ctx, id)
+			return err
+		}},
 		{"BatchUpdateMany", func(ch *CrudHandler, ctx context.Context, id string) error {
 			_, err := ch.BatchUpdateMany(ctx, []string{id}, []map[string]any{{"body": "OVERWRITTEN"}})
 			return err
@@ -241,26 +245,29 @@ func TestHiddenRowInProcessWritesHonourReadHooks(t *testing.T) {
 		}},
 	}
 	for _, c := range calls {
-		t.Run(c.name, func(t *testing.T) {
-			notes := hookScopedNotes(t, teamScope("a"))
-			hooked := WithReadHooks(context.Background())
-			hErr := c.call(notes, hooked, "n2")
-			if !errors.Is(hErr, errNotFound) {
-				t.Errorf("SECURITY: %s of a hidden row under WithReadHooks = %v, want errNotFound", c.name, hErr)
-			}
-			if got := noteBody(t, notes.DB, "n2"); got != "B-NOTE-SECRET" {
-				t.Errorf("SECURITY: %s wrote a hidden row: body now %q", c.name, got)
-			}
-			if mErr := c.call(notes, hooked, "n404"); mErr == nil || hErr == nil || mErr.Error() != hErr.Error() {
-				t.Errorf("SECURITY: hidden and missing rows fail differently: hidden %v, missing %v", hErr, mErr)
-			}
-			if err := c.call(notes, hooked, "n1"); err != nil {
-				t.Errorf("%s of a visible row under WithReadHooks: %v", c.name, err)
-			}
-			if err := c.call(notes, context.Background(), "n2"); err != nil {
-				t.Errorf("%s without WithReadHooks = %v, want the hooks not to bind", c.name, err)
-			}
-		})
+		t.Run(c.name, func(t *testing.T) { hiddenRowIsMissingUnderReadHooks(t, c.call) })
+	}
+}
+
+func hiddenRowIsMissingUnderReadHooks(t *testing.T, call func(ch *CrudHandler, ctx context.Context, id string) error) {
+	t.Helper()
+	notes := hookScopedNotes(t, teamScope("a"))
+	hooked := WithReadHooks(context.Background())
+	hErr := call(notes, hooked, "n2")
+	if !errors.Is(hErr, errNotFound) {
+		t.Errorf("SECURITY: %s of a hidden row under WithReadHooks = %v, want errNotFound", t.Name(), hErr)
+	}
+	if got := noteBody(t, notes.DB, "n2"); got != "B-NOTE-SECRET" {
+		t.Errorf("SECURITY: %s wrote a hidden row: body now %q", t.Name(), got)
+	}
+	if mErr := call(notes, hooked, "n404"); mErr == nil || hErr == nil || mErr.Error() != hErr.Error() {
+		t.Errorf("SECURITY: hidden and missing rows fail differently: hidden %v, missing %v", hErr, mErr)
+	}
+	if err := call(notes, hooked, "n1"); err != nil {
+		t.Errorf("%s of a visible row under WithReadHooks: %v", t.Name(), err)
+	}
+	if err := call(notes, context.Background(), "n2"); err != nil {
+		t.Errorf("%s without WithReadHooks = %v, want the hooks not to bind", t.Name(), err)
 	}
 }
 
