@@ -154,7 +154,6 @@
 59 battery/desktop/desktop.go (*Battery).Run
 37 battery/desktop/desktop.go New
 20 battery/desktop/desktop_test.go TestRunEndToEndWithFakeShell
-20 battery/desktop/desktoptest/harness.go Run
 19 battery/desktop/desktoptest/harness_test.go TestEventsAndNavigationsParse
 17 battery/desktop/desktoptest/native.go NativeMain
 34 battery/desktop/eval_origin_security_test.go TestEveryPageEvalIsOriginGated
@@ -520,7 +519,6 @@
 24 cmd/affected/main.go (*testReadSet).parse
 18 cmd/affected/main.go closure
 19 cmd/affected/main.go format
-28 cmd/affected/main.go main
 26 cmd/affected/main.go namedImports
 18 cmd/affected/main.go ownerDirs
 45 cmd/affected/reads_audit_test.go TestRecordedReadsSelectTheirReader
@@ -973,7 +971,6 @@
 16 cmd/repolint/chromiumshard.go shardNames
 33 cmd/repolint/golex.go stripGoComments
 25 cmd/repolint/main.go lintBytes
-39 cmd/repolint/main.go lintRepo
 33 cmd/repolint/main_test.go TestLintCommandBinariesIgnored
 24 cmd/repolint/modgraph.go lintConsumerModuleGraph
 33 cmd/repolint/origins.go lintExampleOrigins

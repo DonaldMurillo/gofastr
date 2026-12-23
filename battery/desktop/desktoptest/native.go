@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
+	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/datadir"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
@@ -826,7 +827,7 @@ func (nw *NativeWindow) State() (desktop.WindowState, error) {
 
 func bootEnv() {
 	os.Setenv(isolation.EnvIsolation, "off")
-	if os.Getenv(desktop.DataDirEnv) == "" {
+	if datadir.Override() == "" {
 		if dir, err := os.MkdirTemp("", "gofastr-desktop-native-*"); err == nil {
 			os.Setenv(desktop.DataDirEnv, dir)
 		}
