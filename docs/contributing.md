@@ -232,6 +232,57 @@ These are the guide's Hard rules 10 to 13 in full.
     trades one wait for several: review it adversarially instead. Its
     findings and their triage go on the PR, not in the repo.
 
+**The Claude review.** Adding `ready-to-merge` to a PR starts it, so taking
+the label off and adding it again after a push reviews the new commits. To
+ask at any other time, or on a fork's PR, comment
+`@gofastr-agent-review review` as an owner, member or collaborator. The
+GoFastr Agent Review app then posts:
+
+- **One summary comment**, which every later review rewrites: the risk if the
+  change is wrong, how confident the review is that it can be merged (1 to 5,
+  at most 3 while something must be fixed or was not read), what the change
+  does, and a list of the findings.
+- **A comment on the line** of each new finding that must be fixed. A problem
+  that a thread already reports is linked from the summary instead.
+- **A review and a check.** The check, "GoFastr Agent Review", is set on the
+  commit it read:
+
+| What it found | Review | Check |
+|---|---|---|
+| something that must be fixed | requests changes and adds `changes-needed` | fails |
+| nits only, or nothing | approves | passes |
+| nothing that must be fixed, but it could not read every file, or commits arrived while it read | comments only | fails |
+| anything on a fork's PR | comments only | fails |
+
+A run that breaks off or is cancelled marks the check as an error and says so
+in the summary comment. The check belongs to one commit, so a push needs a
+new review. Changes to the base branch never affect it. If you move a PR to
+another base, ask for a review again.
+
+An approval means Claude found nothing that must be fixed. No test shows how
+hard it looked, and text in a PR could talk it out of a finding, so read a PR
+from someone you do not know yourself.
+
+Nits go to the open "Review nits" issue, one comment per PR, and never hold
+up a merge. To clear them, take a batch in one PR, check that each still
+applies, and close the issue; the next nit opens a new one. If you think a
+request for changes is wrong, say why on its thread, resolve it, and ask
+again: the next review reads the reply. Dismissing the review does not
+change the check.
+
+Each review counts against the owner's Claude subscription limits. The
+rules are in `tools.claudereview`. A comment runs the workflow from `main`,
+and the label runs the PR's own copy of it. A PR that edits the workflow can
+therefore make the check say anything: read that edit yourself.
+
+It needs the app installed with write access to pull requests, issues and
+commit statuses, one repository variable, `REVIEW_APP_CLIENT_ID` (the app's
+client ID), and two Actions secrets:
+
+- `REVIEW_APP_PRIVATE_KEY`: a private key made on the app's settings page.
+- `CLAUDE_CODE_OAUTH_TOKEN`: the output of `claude setup-token`, valid for a
+  year.
+
 **Merge labels.** The labels say whose turn it is. Each agent harness runs
 `scripts/merge-gate.sh` before a tool call and refuses to merge a PR until
 they allow it and every review thread is resolved (`tools.mergegate`). Only
@@ -247,8 +298,9 @@ yourself.
 | `review-follow-up` | anyone, on an issue | a review point the owner agreed to postpone |
 
 Whoever merges also checks what labels cannot show: a review of the latest
-commit has nothing left to fix, including points in the review's body, and
-each postponed point has its own `review-follow-up` issue. When finished,
+commit has nothing left to fix, including points in its body or summary, and
+each postponed point has its own `review-follow-up` issue; the Claude
+review's nits need neither. When finished,
 the author takes `agent-working` off and adds `ready-to-merge`. A push
 makes that mark stale: take the label off and add it again once the new
 commits are reviewed. The merger never adds it to a PR another

@@ -316,12 +316,19 @@ func TestCheckBeforeFirstCommit(t *testing.T) {
 	for _, args := range [][]string{
 		{"check", "--base", "main.go"}, {"check", "--range", "main.go"}, {"check", "--base", ""},
 		{"judge", "--base", "main.go"}, {"judge", "--base", "--cached"}, {"judge", "--base", ""},
+		{"judge", "--base", "HEAD", "main.go"}, {"judge", "-x"}, {"judge", ""},
 		{"prove", "--base", "", "--plan"},
 	} {
 		commandOutput(t, root, 2, args...)
 	}
 	if out := commandOutput(t, root, 0, "judge"); !strings.Contains(out, "app/safe") {
 		t.Errorf("missing review question: %s", out)
+	}
+	if out := commandOutput(t, root, 0, "judge", filepath.Join(root, "main.go")); !strings.Contains(out, "app/safe") || !strings.Contains(out, "1 changed file(s)\n") {
+		t.Errorf("judge asks nothing about the path it was given: %s", out)
+	}
+	if out := commandOutput(t, root, 0, "judge", filepath.Join(root, "no/such.txt")); strings.Contains(out, "app/safe") {
+		t.Errorf("judge asks about more than the path it was given: %s", out)
 	}
 	if out := commandOutput(t, root, 0, "prove", "--plan"); !strings.Contains(out, "main.go: 1 guard") {
 		t.Errorf("missing root package guard: %s", out)
