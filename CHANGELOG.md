@@ -212,7 +212,7 @@ few lines, and link the PR or the docs page for the rest.
 - **`gofastr primitives stop`, `check` and `judge` list only what your
   branch changed.** They compared with the tip of `origin/main`, so files
   changed on `main` after you branched were listed as yours. `stop` also no
-  longer leaves a compiled program in a module with one main package.
+  longer leaves a compiled program in a module whose only package is `main`.
 - `gofastr upgrade --apply` no longer leaves a compiled program in an app
   whose only package is `main`. Delete the file named after your module if
   it left one.
