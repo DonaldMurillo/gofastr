@@ -11,7 +11,7 @@
   // The kernel does not see the forms of a board, which are in a template.
   if (!document.__fuiStaticDispatch) NS.loadModule('rpc').catch(() => {});
 
-  const kit = NS._board, { boardOf, say, draw, endOf, spot } = kit;
+  const kit = NS._board, { boardOf, say, draw, portOf, endOf, spot } = kit;
   const NODE = '[data-fui-board-node]', GRIP = '[data-fui-board-grip]', OUT = 'button[data-fui-board-out]', IN = 'button[data-fui-board-in]';
   const SNAP = 10, STEP = 20, FAR = 100, LIMIT = 8000;
   // The node under the pointer or moved by keys that are still down, and the
@@ -20,6 +20,7 @@
 
   const snap = (at) => at.map((v) => kit.hold(Math.round(v / SNAP) * SNAP, -LIMIT, LIMIT));
   const idOf = (el) => el.closest(NODE).getAttribute('data-fui-board-node');
+  const nameOf = (b, id) => b.nodes.get(id).el.getAttribute('aria-label');
   const outOf = (el) => el.getAttribute('data-fui-board-out'), inOf = (el) => el.getAttribute('data-fui-board-in');
 
   // Where a node is: under the pointer, where the reader put it, or where the
@@ -32,34 +33,67 @@
     return kit.curve(endOf(b, v.from, 'out', v.out), v.to ? endOf(b, v.to, 'in', v.in) : j.at);
   };
 
+  // The answer to a change is a whole board, and rpc.js drops a request when
+  // another asks for the same signal. So one goes at a time: a board waits for
+  // the page's other controls of that signal and for the boards of a page
+  // before, and those controls are inert while one of them or a board saves.
+  const ASKS = 'data-cui-rpc-signal', saving = new Set();
+  const the = (signal) => '[' + ASKS + '="' + CSS.escape(signal) + '"]';
+  const asking = (signal) => signal ? [...document.querySelectorAll(the(signal)), ...saving].filter((el) => el.getAttribute(ASKS) === signal) : [];
+  const out = (el) => el.hasAttribute('aria-busy');
+  // idle runs then when the request of el has its whole answer on the page.
+  const idle = (el, then) => new MutationObserver((_, watch) => {
+    if (out(el)) return;
+    watch.disconnect();
+    then();
+  }).observe(el, { attributeFilter: ['aria-busy'] });
+  new MutationObserver((all) => all.forEach(({ target }) => {
+    const signal = target.getAttribute(ASKS);
+    if (!signal || !out(target) || ![...document.querySelectorAll('[data-fui-board-edit] > template')].some((el) => el.content.querySelector(the(signal)))) return;
+    const others = asking(signal).filter((el) => el !== target && !el.inert && !el.contains(document.activeElement));
+    others.forEach((el) => { el.inert = true; });
+    idle(target, () => others.forEach((el) => { el.inert = false; }));
+  })).observe(document, { subtree: true, attributeFilter: ['aria-busy'] });
+
   // One request at a time and in order: an answer can be a new board, whose
   // forms send the next.
-  function send(b, kind, values) {
+  function send(b, kind, values, said) {
     b.queue = b.queue.filter((old, i) => !i && b.out || old.kind !== 'move' || old.values.node !== values.node);
-    b.queue.push({ kind, values });
+    b.queue.push({ kind, values, said });
     next(b);
   }
+  const formOf = (b, kind) => b.root.querySelector(':scope > template').content.querySelector('[data-fui-board-send="' + kind + '"]');
   function next(b) {
     if (b.out || !b.queue.length) return;
-    const item = b.queue[0], form = b.root.querySelector(':scope > template').content.querySelector('[data-fui-board-send="' + CSS.escape(item.kind) + '"]');
+    const item = b.queue[0], form = formOf(b, item.kind);
     if (!form) return done(b, item);
+    const busy = asking(form.getAttribute(ASKS)).find(out);
+    if (busy) return idle(busy, () => next(b));
     // The form of a refused request stays until now: its error is shown by it.
     b.copy?.remove();
     const copy = b.out = b.copy = document.importNode(form, true);
+    saving.add(copy);
     for (const input of copy.querySelectorAll('input')) input.value = item.values[input.name];
-    copy.addEventListener('gofastr:formresult', ({ detail }) => { item.ok = detail.ok; });
-    // rpc.js holds the form busy until the whole answer is on the page.
-    new MutationObserver(() => copy.hasAttribute('aria-busy') || done(b, item)).observe(copy, { attributeFilter: ['aria-busy'] });
-    (b.root.closest('[data-cui-widget]') || document.body).append(copy);
+    // A form that was never busy was not sent: rpc.js did not load.
+    copy.addEventListener('gofastr:formresult', ({ detail }) => {
+      item.ok = detail.ok;
+      if (!out(copy)) done(b, item);
+    });
+    idle(copy, () => done(b, item));
+    kit.parentOf(b).append(copy);
     HTMLFormElement.prototype.requestSubmit.call(copy);
+    // A static export has no server, and says so.
+    if (document.__fuiStaticDispatch) done(b, item);
     // An answer finds its form gone, and does nothing to the page that is here now.
     if (!b.root.isConnected) copy.remove();
   }
   function done(b, item) {
     if (b.queue[0] !== item) return;
     b.queue.shift();
+    saving.delete(b.out);
     b.out = null;
     settle(b, item);
+    if (item.ok && item.said) say(b, 'joined', item.said);
     draw(b);
     next(b);
   }
@@ -89,30 +123,32 @@
   }
   function begin(b, from, out) {
     stop();
+    if (!portOf(b, from, 'out', out)) return;
     join = { board: b, values: { from, out } };
     joining(true);
-    say(b, 'join', { node: b.nodes.get(from).el.getAttribute('aria-label') });
+    say(b, 'join', { node: nameOf(b, from) });
   }
   function stop() {
-    if (!join) return false;
+    if (!join) return;
     const { board: b } = join;
     joining(false);
     join = null;
     draw(b);
-    return true;
+    say(b, 'stop');
   }
   function finish(port) {
-    const { board: b, values } = join;
-    stop();
-    send(b, 'connect', { ...values, to: idOf(port), in: inOf(port) });
+    const { board: b, values } = join, to = idOf(port);
+    joining(false);
+    join = null;
+    send(b, 'connect', { ...values, to, in: inOf(port) }, { from: nameOf(b, values.from), to: nameOf(b, to) });
     draw(b);
   }
-  // target is the port under the pointer, or the only one of the node there.
+  // target is the port under the pointer, or the only one of another node there.
   function target(b, e) {
     const el = document.elementFromPoint(e.clientX, e.clientY);
     if (!b.root.contains(el)) return null;
-    const ports = el.closest(NODE)?.querySelectorAll(IN);
-    return el.closest(IN) || (ports?.length === 1 ? ports[0] : null);
+    const node = el.closest(NODE), ports = node?.querySelectorAll(IN);
+    return el.closest(IN) || (ports?.length === 1 && idOf(node) !== join.values.from ? ports[0] : null);
   }
   function aim(e) {
     if (!join) return;
@@ -124,7 +160,7 @@
 
   kit.grab = (b, e, free) => {
     const node = e.target.closest(NODE), port = e.target.closest(OUT), grip = node?.querySelector(GRIP);
-    if (port) return { start: () => begin(b, idOf(port), outOf(port)), move: aim, end: stop, done(e) {
+    if (port) return { id: idOf(port), start: () => begin(b, idOf(port), outOf(port)), move: aim, end: stop, done(e) {
       const to = join && target(b, e);
       if (to) finish(to);
     } };
@@ -151,7 +187,7 @@
     if (b.queue[0]?.ok) settle(b, b.queue[0], true);
     for (const id of b.held.keys()) if (!b.nodes.has(id)) b.held.delete(id);
     if (join?.board !== b) return;
-    if (b.nodes.has(join.values.from)) joining(true);
+    if (portOf(b, join.values.from, 'out', join.values.out)) joining(true);
     else join = null;
   });
 
@@ -159,7 +195,8 @@
     const b = boardOf(e.target), out = b && e.target.closest(OUT), into = b && e.target.closest(IN);
     if (out && out.getAttribute('aria-pressed') !== 'true') begin(b, idOf(out), outOf(out));
     else if (into && join?.board === b) finish(into);
-    else stop();
+    // The reader pans or zooms to where the wire goes.
+    else if (!kit.dragged && (join?.board !== b || b.view.contains(e.target))) stop();
   });
 
   const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -167,8 +204,10 @@
     if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
     const b = boardOf(e.target), by = ARROWS[e.key], grip = b && e.target.closest(GRIP);
     if (e.key === 'Escape') {
-      const dropped = kit.drop();
-      if (!stop() && !dropped) return;
+      const waits = join;
+      kit.drop();
+      stop();
+      if (!waits && !kit.dragged) return;
     } else {
       if (!by || !grip) return;
       const id = idOf(grip), node = grip.closest(NODE), from = place(b, id), [x, y] = snap(from.map((v, i) => v + by[i] * (e.shiftKey ? FAR : STEP)));
@@ -176,7 +215,7 @@
       b.held.set(id, [x, y]);
       draw(b);
       node.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-      say(b, 'at', { node: node.getAttribute('aria-label'), x, y });
+      say(b, 'at', { node: nameOf(b, id), x, y });
     }
     e.stopPropagation();
     e.preventDefault();

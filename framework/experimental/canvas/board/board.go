@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
+	"unicode"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
@@ -28,6 +30,9 @@ const Limit = 8000
 //go:embed board.js
 var boardJS string
 
+//go:embed keep.js
+var keepJS string
+
 //go:embed view.js
 var viewJS string
 
@@ -36,7 +41,8 @@ var editJS string
 
 var (
 	_ = registry.RegisterBehavior("canvas-board", boardJS, registry.Markers("[data-fui-board]"), registry.Requires("canvas"))
-	_ = registry.RegisterBehavior("canvas-board-view", viewJS, registry.Markers("[data-fui-board]"), registry.Requires("canvas-board"))
+	_ = registry.RegisterBehavior("canvas-board-keep", keepJS, registry.Markers("[data-fui-board]"), registry.Requires("canvas-board"))
+	_ = registry.RegisterBehavior("canvas-board-view", viewJS, registry.Markers("[data-fui-board]"), registry.Requires("canvas-board-keep"))
 	_ = registry.RegisterBehavior("canvas-board-edit", editJS, registry.Markers("[data-fui-board-edit]"), registry.Requires("canvas-board-view"))
 )
 
@@ -48,7 +54,8 @@ type Config struct {
 	Label string
 	Nodes []Node
 	Wires []Wire
-	// Move receives a node the reader moved, which its handler reads with Moved.
+	// Move receives a node the reader moved, which its handler reads with Moved. While one
+	// is out, the page's other controls that set the same signal cannot be used.
 	Move interactive.Action
 	// Connect receives a wire the reader drew, which its handler reads with Connected.
 	Connect interactive.Action
@@ -60,7 +67,8 @@ type Config struct {
 
 // Node is one box, with its left top corner at (X, Y). ID and Label are required.
 type Node struct {
-	ID    string
+	ID string
+	// Label is its title and names its ports for a screen reader, so nodes need different ones.
 	Label string
 	Icon  render.HTML
 	X, Y  float64
@@ -92,12 +100,19 @@ var (
 	zoomIn   = i18n.Define("board.zoom_in", "Zoom in")
 	zoomOut  = i18n.Define("board.zoom_out", "Zoom out")
 	zoomFit  = i18n.Define("board.zoom_fit", "Show everything")
+
+	outNamed  = i18n.Define("board.port_out_named", "Connect {{node}}: {{port}}")
+	inNamed   = i18n.Define("board.port_in_named", "To {{node}}: {{port}}")
+	goesNamed = i18n.Define("board.goes_to_named", "{{port}}: Goes to {{node}}")
+	wireName  = i18n.Define("board.wire", "{{from}} to {{to}}")
 )
 
 var said = map[string]i18n.Phrase{
-	"at":   i18n.Define("board.said_at", "{{node}} is {{x}} across and {{y}} down."),
-	"join": i18n.Define("board.said_join", "Choose what {{node}} goes to. Escape stops."),
-	"zoom": i18n.Define("board.said_zoom", "{{percent}}%"),
+	"at":     i18n.Define("board.said_at", "{{node}} is {{x}} across and {{y}} down."),
+	"join":   i18n.Define("board.said_join", "Choose what {{node}} goes to. Escape stops."),
+	"joined": i18n.Define("board.said_joined", "{{from}} goes to {{to}}."),
+	"stop":   i18n.Define("board.said_stop", "Stopped. There is no new wire."),
+	"zoom":   i18n.Define("board.said_zoom", "{{percent}}%"),
 }
 
 type wiring struct {
@@ -120,7 +135,10 @@ func Render(cfg Config) render.HTML {
 	for i, w := range cfg.Wires {
 		data.Wires = append(data.Wires, [4]string{w.From, w.Out, w.To, w.In})
 		if w.Middle != "" {
-			over = append(over, render.Tag("div", map[string]string{"class": look.Style.BoardMiddle(), "data-fui-board-middle": strconv.Itoa(i)}, w.Middle))
+			over = append(over, render.Tag("div", map[string]string{
+				"class": look.Style.BoardMiddle(), "data-fui-board-middle": strconv.Itoa(i), "role": "group",
+				"aria-label": wireName.Text(cfg.Ctx, map[string]any{"from": cfg.nodeOf(w.From).Label, "to": cfg.nodeOf(w.To).Label}),
+			}, w.Middle))
 		}
 	}
 	payload, err := json.Marshal(data)
@@ -141,7 +159,6 @@ func Render(cfg Config) render.HTML {
 			div(look.Style.BoardWorld(), cfg.drawing(), div(look.Style.BoardLayer(), over...))),
 		cfg.tools(),
 		render.Tag("p", map[string]string{"id": helpID, "hidden": ""}, render.Text(gripHelp.Text(cfg.Ctx))),
-		render.Tag("p", map[string]string{"class": "fui-visually-hidden", "role": "status"}),
 		render.Tag("template", nil, form("move", cfg.Move, "node", "x", "y"), form("connect", cfg.Connect, "from", "out", "to", "in")),
 	))
 }
@@ -183,13 +200,24 @@ func (cfg Config) node(n Node, helpID string) render.HTML {
 		parts = append(parts, render.Tag("p", map[string]string{"class": look.Style.BoardGoes()}, goes...))
 	}
 	parts = append(parts,
-		cfg.ports(n, n.In, "in", portIn, look.Style.BoardPortsIn()),
-		cfg.ports(n, n.Out, "out", portOut, look.Style.BoardPortsOut()),
+		cfg.ports(n, n.In, "in", portIn, inNamed, look.Style.BoardPortsIn()),
+		cfg.ports(n, n.Out, "out", portOut, outNamed, look.Style.BoardPortsOut()),
 	)
 	return render.Tag("div", map[string]string{
 		"class": look.Style.BoardNode(), "role": "group", "aria-label": n.Label,
 		"data-fui-board-node": n.ID, "data-fui-board-at": number(n.X) + " " + number(n.Y),
 	}, parts...)
+}
+
+func (cfg Config) nodeOf(id string) Node {
+	return cfg.Nodes[slices.IndexFunc(cfg.Nodes, func(n Node) bool { return n.ID == id })]
+}
+
+func (cfg Config) name(plain, named i18n.Phrase, n Node, p Port) string {
+	if p.Label != "" {
+		plain = named
+	}
+	return plain.Text(cfg.Ctx, map[string]any{"node": n.Label, "port": p.Label})
 }
 
 func (cfg Config) goes(n Node) []render.HTML {
@@ -198,20 +226,15 @@ func (cfg Config) goes(n Node) []render.HTML {
 		if w.From != n.ID {
 			continue
 		}
-		to := cfg.Nodes[slices.IndexFunc(cfg.Nodes, func(n Node) bool { return n.ID == w.To })]
-		text := goesTo.Text(cfg.Ctx, map[string]any{"node": to.Label})
-		if label := n.Out[port(n.Out, w.Out)].Label; label != "" {
-			text = label + ": " + text
-		}
 		if len(out) > 0 {
 			out = append(out, render.VoidTag("br", nil))
 		}
-		out = append(out, render.Text(text))
+		out = append(out, render.Text(cfg.name(goesTo, goesNamed, cfg.nodeOf(w.To), n.Out[port(n.Out, w.Out)])))
 	}
 	return out
 }
 
-func (cfg Config) ports(n Node, ports []Port, side string, name i18n.Phrase, class string) render.HTML {
+func (cfg Config) ports(n Node, ports []Port, side string, plain, named i18n.Phrase, class string) render.HTML {
 	if len(ports) == 0 {
 		return ""
 	}
@@ -221,10 +244,7 @@ func (cfg Config) ports(n Node, ports []Port, side string, name i18n.Phrase, cla
 		tag := "span"
 		if !cfg.Connect.IsZero() {
 			tag = "button"
-			attrs["type"], attrs["aria-label"] = "button", name.Text(cfg.Ctx, map[string]any{"node": n.Label})
-			if p.Label != "" {
-				attrs["aria-label"] += ": " + p.Label
-			}
+			attrs["type"], attrs["aria-label"] = "button", cfg.name(plain, named, n, p)
 			if side == "out" {
 				attrs["aria-pressed"] = "false"
 			}
@@ -242,7 +262,7 @@ func (cfg Config) tools() render.HTML {
 	button := func(icon string, label i18n.Phrase, does string) render.HTML {
 		return ui.Button(ui.ButtonConfig{
 			Label: label.Text(cfg.Ctx), Icon: icon, IconOnly: true, Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall,
-			ID: cfg.ID + "-zoom-" + does,
+			ID: cfg.ID + "-zoom-" + does, Ctx: cfg.Ctx,
 		})
 	}
 	return div(look.Style.BoardTools(), ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS},
@@ -273,8 +293,8 @@ func port(ports []Port, id string) int {
 
 func check(cfg Config) {
 	switch {
-	case cfg.ID == "":
-		panic("board: Config.ID is required: the browser finds the reader's zoom and place by it")
+	case cfg.ID == "" || strings.ContainsFunc(cfg.ID, unicode.IsSpace):
+		panic("board: Config.ID is required and has no spaces: the browser finds the reader's zoom and place by it")
 	case cfg.Label == "":
 		panic("board: Config.Label is required: it is the board's name for a screen reader")
 	}
@@ -303,9 +323,24 @@ func checkNodes(list []Node) map[string]Node {
 		if n.Label == "" {
 			panic(fmt.Sprintf("board: node %q has no Label", n.ID))
 		}
+		checkPorts(n, "In", n.In)
+		checkPorts(n, "Out", n.Out)
 		nodes[n.ID] = n
 	}
 	return nodes
+}
+
+func checkPorts(n Node, side string, ports []Port) {
+	ids, labels := map[string]bool{}, map[string]bool{}
+	for i, p := range ports {
+		if p.ID == "" || ids[p.ID] {
+			panic(fmt.Sprintf("board: port %d of %s of node %q has the ID %q: each port of a side needs its own", i, side, n.ID, p.ID))
+		}
+		if len(ports) > 1 && (p.Label == "" || labels[p.Label]) {
+			panic(fmt.Sprintf("board: port %d of %s of node %q has the Label %q: ports that share a side each need their own", i, side, n.ID, p.Label))
+		}
+		ids[p.ID], labels[p.Label] = true, true
+	}
 }
 
 // Move is where a reader put a node.
@@ -317,18 +352,20 @@ type Move struct {
 // Moved reads the Move that Config.Move sent. Check that the node is the reader's to move.
 func Moved(r *http.Request) (Move, error) {
 	var in struct {
-		Node string   `query:"node" json:"node"`
-		X    *float64 `query:"x" json:"x,string"`
-		Y    *float64 `query:"y" json:"y,string"`
+		Node string      `query:"node" json:"node"`
+		X    json.Number `query:"x" json:"x"`
+		Y    json.Number `query:"y" json:"y"`
 	}
 	if err := handler.Bind(r, &in); err != nil {
 		return Move{}, err
 	}
-	on := func(v *float64) bool { return v != nil && math.Abs(*v) <= Limit }
-	if in.Node == "" || !on(in.X) || !on(in.Y) {
+	x, errX := in.X.Float64()
+	y, errY := in.Y.Float64()
+	on := func(v float64) bool { return math.Abs(v) <= Limit }
+	if in.Node == "" || errX != nil || errY != nil || !on(x) || !on(y) {
 		return Move{}, bad("node, x and y must put a node on the board")
 	}
-	return Move{Node: in.Node, X: *in.X, Y: *in.Y}, nil
+	return Move{Node: in.Node, X: x, Y: y}, nil
 }
 
 // Connected reads the Wire that Config.Connect sent. Check that both nodes are the reader's.

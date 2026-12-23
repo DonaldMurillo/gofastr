@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -26,7 +27,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/heapprofiler"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -69,7 +72,7 @@ func (h *host) move(r *http.Request) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.asked = append(h.asked, fmt.Sprintf("%s to %v %v", m.Node, m.X, m.Y))
+	h.asked = append(h.asked, strings.TrimSpace(fmt.Sprintf("%s %s to %v %v", r.URL.Query().Get("id"), m.Node, m.X, m.Y)))
 	if m.Node == "stuck" {
 		return fmt.Errorf("stuck")
 	}
@@ -109,31 +112,46 @@ func (h *host) log() string {
 
 type screen struct {
 	component.ContextOnly
-	body func() render.HTML
+	body func(context.Context) render.HTML
 }
 
-func (s screen) RenderCtx(context.Context) render.HTML {
+func (s screen) RenderCtx(ctx context.Context) render.HTML {
 	return ui.Stack(ui.StackConfig{}, ui.PageHeader(ui.PageHeaderConfig{Title: "Board"}),
-		html.Div(html.DivConfig{ID: "region", ExtraAttrs: html.Attrs{"data-cui-signal": "board", "data-cui-signal-mode": "html"}}, s.body()))
+		html.Div(html.DivConfig{ID: "region", ExtraAttrs: html.Attrs{"data-cui-signal": "board", "data-cui-signal-mode": "html"}}, s.body(ctx)),
+		ui.Button(ui.ButtonConfig{ID: "other", Label: "Other", ExtraAttrs: interactive.Get("/other").OnSuccess(interactive.SetSignal("board")).Attrs()}),
+		ui.Button(ui.ButtonConfig{ID: "more", Label: "More", ExtraAttrs: interactive.Get("/other").OnSuccess(interactive.SetSignal("board")).Attrs()}))
 }
 
 func startHost(t *testing.T) (*host, string) {
 	t.Helper()
 	h := newHost()
 	site := uiapp.NewApp("board-e2e").WithTheme(theme.Default())
-	site.RegisterScreen(uiapp.NewScreen("/", &screen{body: h.render}), nil)
-	site.RegisterScreen(uiapp.NewScreen("/next", &screen{body: func() render.HTML {
-		return board.Render(board.Config{ID: "board", Label: "Another", Nodes: []board.Node{{ID: "a", Label: "Other"}}, Move: interactive.Post("/move")})
-	}}), nil)
-	for path, nodes := range map[string][]board.Node{"/empty": nil, "/shown": h.nodes} {
-		site.RegisterScreen(uiapp.NewScreen(path, &screen{body: func() render.HTML {
-			return board.Render(board.Config{ID: "board", Label: "Only shown", Nodes: nodes})
+	page := func(path string, cfg func(q url.Values) board.Config) {
+		site.RegisterScreen(uiapp.NewScreen(path, &screen{body: func(ctx context.Context) render.HTML {
+			c := cfg(uiapp.QueryFromContext(ctx))
+			c.ID = "board"
+			return board.Render(c)
 		}}), nil)
 	}
-	site.RegisterScreen(uiapp.NewScreen("/quiet", &screen{body: func() render.HTML {
-		return board.Render(board.Config{ID: "board", Label: "Saved with no answer", Nodes: h.nodes, Move: interactive.Post("/quiet")})
-	}}), nil)
+	site.RegisterScreen(uiapp.NewScreen("/", &screen{body: func(context.Context) render.HTML { return h.render() }}), nil)
+	page("/next", func(url.Values) board.Config {
+		return board.Config{Label: "Another", Nodes: []board.Node{{ID: "a", Label: "Other"}}, Move: interactive.Post("/move")}
+	})
+	page("/record", func(q url.Values) board.Config {
+		return board.Config{Label: "Record " + q.Get("id"), Nodes: h.nodes, Move: interactive.Post("/move?id=" + q.Get("id")).OnSuccess(interactive.SetSignal("board"))}
+	})
+	page("/empty", func(url.Values) board.Config { return board.Config{Label: "Only shown"} })
+	page("/shown", func(url.Values) board.Config { return board.Config{Label: "Only shown", Nodes: h.nodes} })
+	page("/quiet", func(url.Values) board.Config {
+		return board.Config{Label: "Saved with no answer", Nodes: h.nodes, Move: interactive.Post("/quiet")}
+	})
 	app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "board-e2e"}))
+	app.Router().Get("/other", h.serve(func(*http.Request) error {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.asked = append(h.asked, "other")
+		return nil
+	}))
 	app.Router().Post("/move", h.serve(h.move))
 	app.Router().Get("/connect", h.serve(h.connect))
 	app.Router().Post("/quiet", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
@@ -157,8 +175,9 @@ func ask(t *testing.T, tab context.Context, js string) string {
 }
 
 // helpers for the page: el finds a node or one of its parts, at says where a
-// node is on the board, mid where an element is in the window, and pixel what
-// the drawing holds at the middle of an element. swap puts new markup in.
+// node is on the board, mid where an element is in the window, and pixel the
+// strongest color the drawing has within a pixel of the middle of an element.
+// swap puts new markup in.
 const helpers = `
 	window.el = (node, part) => document.querySelector('[data-fui-board-node="' + node + '"]' + (part ? ' ' + part : ''));
 	window.at = (node) => parseFloat(el(node).style.left) + ' ' + parseFloat(el(node).style.top);
@@ -166,14 +185,19 @@ const helpers = `
 	window.mid = (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
 	window.pixel = (e) => {
 		const c = document.querySelector('canvas'), r = c.getBoundingClientRect(), k = c.width / r.width, p = mid(e);
-		return [...c.getContext('2d').getImageData(Math.floor((p.x - r.x) * k), Math.floor((p.y - r.y) * k), 1, 1).data].join();
+		const { data } = c.getContext('2d').getImageData(Math.floor((p.x - r.x) * k) - 1, Math.floor((p.y - r.y) * k) - 1, 3, 3);
+		return Array.from({ length: 9 }, (_, i) => data.slice(4 * i, 4 * i + 4)).sort((a, b) => b[3] - a[3])[0].join();
 	};
 	window.swap = (change = (html) => html) => { const r = document.querySelector('#region'); window.__gofastr.setSignal('board', change(window.first)); };
-	window.hold = () => { const real = window.__gofastr.fetch || window.fetch; window.gates = []; window.__gofastr.fetch = async (...a) => { if (/move|connect/.test(a[0])) await new Promise((go) => gates.push(go)); return real(...a); }; };
+	window.hold = () => { const real = window.__gofastr.fetch || window.fetch; window.gates = []; window.__gofastr.fetch = async (...a) => { if (/move|connect|other/.test(a[0])) await new Promise((go) => gates.push(go)); return real(...a); }; };
 	window.errors = [];
 	window.addEventListener('error', (e) => errors.push(e.message));
 	window.type = (kind, key, more) => document.activeElement.dispatchEvent(new KeyboardEvent(kind, { key, bubbles: true, cancelable: true, ...more }));
 	window.spot = (x, y) => pixel({ getBoundingClientRect: () => new DOMRect(x, y, 0, 0) });
+	window.said = () => [...document.querySelectorAll('p[role=status].fui-visually-hidden')].map((e) => e.textContent).join();
+	window.zoom = () => new DOMMatrix(getComputedStyle(view().firstElementChild.lastElementChild).transform).a;
+	window.all = () => { const v = view().getBoundingClientRect(); return [...document.querySelectorAll('[data-fui-board-node]')].filter((n) => { const a = n.getBoundingClientRect(); return a.left >= v.left && a.right <= v.right && a.top >= v.top && a.bottom <= v.bottom; }).length; };
+	window.meets = () => { const m = mid(document.querySelector('#middle')), a = mid(el('a', '[data-fui-board-out=yes] > span')), b = mid(el('b', '[data-fui-board-in] > span')); return Math.hypot(m.x - (a.x + b.x) / 2, m.y - (a.y + b.y) / 2) < 2; };
 	window.sizes = () => Math.round(view().scrollLeft) + ' ' + Math.round(view().scrollTop);
 `
 
@@ -226,7 +250,9 @@ func (p point) by(x, y float64) point { return point{p.X + x, p.Y + y} }
 
 const (
 	grip = `[data-fui-board-grip]`
-	idle = `!document.querySelector('[data-fui-board-send][aria-busy]')`
+	// frames waits until the page was laid out and painted.
+	frames = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`
+	idle   = `!document.querySelector('[data-fui-board-send][aria-busy]')`
 )
 
 // A wire goes from port to port, in the color Go gave it.
@@ -236,11 +262,8 @@ func TestWiresMeetTheirPorts(t *testing.T) {
 	if got != "255,0,0,255" {
 		t.Errorf("the middle of the wire is %s, want red", got)
 	}
-	start := middleOf(t, tab, `el('a', '[data-fui-board-out=yes] > span')`)
-	end := middleOf(t, tab, `el('b', '[data-fui-board-in] > span')`)
-	middle := middleOf(t, tab, `document.querySelector('#middle')`)
-	if dx, dy := middle.X-(start.X+end.X)/2, middle.Y-(start.Y+end.Y)/2; dx*dx+dy*dy > 4 {
-		t.Errorf("the middle is at %v, between %v and %v", middle, start, end)
+	if got = ask(t, tab, `meets()`); got != "true" {
+		t.Error("the middle of the wire is not between its ports")
 	}
 }
 
@@ -302,7 +325,7 @@ func TestAHiddenBoardIsFittedWhenItShows(t *testing.T) {
 	// One the reader has not touched stays in the middle of a view that changes.
 	const width = `document.querySelector('#region').style.inlineSize = `
 	chromedptest.MustDo(t, tab, do(width+`'900px'`), poll(`Math.abs(mid(el('a')).x - `+fmt.Sprint(before.X-50)+`) < 2`),
-		press(before.by(0, 200)), drag(before.by(-20, 200)), drag(before.by(-30, 200)), drop(before.by(-30, 200)), poll(`Math.abs(mid(el('a')).x - `+fmt.Sprint(before.X-80)+`) < 2`), do(width+`'1000px'`), poll(`view().clientWidth > 950`))
+		press(before.by(0, 200)), drag(before.by(-20, 200)), drag(before.by(-30, 200)), drop(before.by(-30, 200)), poll(`Math.abs(mid(el('a')).x - `+fmt.Sprint(before.X-80)+`) < 2`), do(width+`'1000px'`), poll(`view().clientWidth > 950`), poll(frames))
 	if got := middleOf(t, tab, `el('a')`); got != before.by(-80, 0) {
 		t.Errorf("a wider view took the reader's place from %v to %v", before.by(-80, 0), got)
 	}
@@ -353,8 +376,8 @@ func TestTheServerPutsTheNode(t *testing.T) {
 	if got := ask(t, tab, `at('b')`); got != "900 40" {
 		t.Errorf("the server put the node at 900 40 and it shows at %s", got)
 	}
-	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/quiet')`), poll(`location.pathname === '/quiet' && !!el('a')?.style.left`),
-		do(`el('a', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(`!!document.querySelector('[data-fui-board-send]')`), poll(idle))
+	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/quiet')`), poll(`view()?.ariaLabel === 'Saved with no answer' && !!el('a').style.left`),
+		do(`el('a', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(`!!document.querySelector('[data-cui-rpc="/quiet"]')`), poll(idle))
 	if got := ask(t, tab, `at('a')`); got != "40 60" {
 		t.Errorf("after an answer without a board the node is at %s", got)
 	}
@@ -404,7 +427,11 @@ func TestAShakyPressMovesNothing(t *testing.T) {
 	h, tab := openBoard(t)
 	from := middleOf(t, tab, `el('b', '`+grip+`')`)
 	chromedptest.MustDo(t, tab, do(`swap((html) => html.replace('data-fui-board-at="400 40"', 'data-fui-board-at="404 40"'))`),
-		press(from), drag(from.by(2, 2)), drop(from.by(2, 2)), press(from), drag(from.by(50, 50)), mouse(input.DispatchMouseEventTypeMouseMoved, from.by(60, 60), 0),
+		press(from), drag(from.by(2, 2)), drop(from.by(2, 2)), press(from), drag(from.by(50, 50)), mouse(input.DispatchMouseEventTypeMouseMoved, from.by(60, 60), 0))
+	if got := ask(t, tab, `at('b')`); got != "404 40" {
+		t.Errorf("without a button the node follows the pointer to %s", got)
+	}
+	chromedptest.MustDo(t, tab,
 		press(from), drag(from.by(50, 50)), do(`document.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1 }))`), drag(from.by(60, 60)), drop(from.by(60, 60)),
 		chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMousePressed, X: from.X, Y: from.Y, Button: input.MouseButtonRight, Buttons: 2, ClickCount: 1}),
 		chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: from.X + 50, Y: from.Y + 50, Button: input.MouseButtonRight, Buttons: 2}),
@@ -528,7 +555,7 @@ func TestMovingByKeyboard(t *testing.T) {
 	h, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`el('b', '`+grip+`').focus()`),
 		do(`type('keydown', 'ArrowRight'); type('keydown', 'ArrowRight'); type('keydown', 'ArrowDown', { shiftKey: true });`))
-	if got := ask(t, tab, `at('b') + ' ' + document.querySelector('#board > [role=status]').textContent`); got != "440 140 Second is 440 across and 140 down." {
+	if got := ask(t, tab, `at('b') + ' ' + said()`); got != "440 140 Second is 440 across and 140 down." {
 		t.Errorf("the node is at %s", got)
 	}
 	if got := h.log(); got != "" {
@@ -570,7 +597,7 @@ func TestMovingByKeyboard(t *testing.T) {
 func TestConnecting(t *testing.T) {
 	const out, in = `[data-fui-board-out]`, `[data-fui-board-in]`
 	h, tab := openBoard(t)
-	from, to := middleOf(t, tab, `el('b', '`+out+`')`), middleOf(t, tab, `el('stuck', '`+in+`')`)
+	from, to := middleOf(t, tab, `el('b', '`+out+` > span')`), middleOf(t, tab, `el('stuck', '`+in+` > span')`)
 	chromedptest.MustDo(t, tab, press(from), drag(from.by(20, 20)), drag(to), do(`swap()`))
 	if got := ask(t, tab, `document.querySelector('#board').classList.contains('is-joining') && el('b', '`+out+`').ariaPressed`); got != "true" {
 		t.Error("nothing shows that a wire is on its way")
@@ -590,12 +617,12 @@ func TestConnecting(t *testing.T) {
 	chromedptest.MustDo(t, tab, do(`gates[0](); window.__gofastr.fetch = window.fetch.bind(window)`), poll(`document.querySelector('[data-fui-board]').dataset.fuiBoard.includes('["b","out","stuck","in"]')`))
 
 	// The middle of a node with one port on its left takes the wire too.
-	from, to = middleOf(t, tab, `el('a', '[data-fui-board-out=no]')`), middleOf(t, tab, `el('stuck')`)
+	from, to = middleOf(t, tab, `el('a', '[data-fui-board-out=no] > span')`), middleOf(t, tab, `el('stuck')`)
 	chromedptest.MustDo(t, tab, press(from), drag(from.by(20, 20)), drag(to), drop(to), poll(`document.querySelector('[data-fui-board]').dataset.fuiBoard.includes('["a","no","stuck","in"]')`))
 
 	// Two presses, as a keyboard makes them.
 	chromedptest.MustDo(t, tab, do(`el('a', '[data-fui-board-out=no]').focus()`), chromedp.KeyEvent(kb.Enter))
-	if got := ask(t, tab, `document.querySelector('#board > [role=status]').textContent`); got != "Choose what First goes to. Escape stops." {
+	if got := ask(t, tab, `said()`); got != "Choose what First goes to. Escape stops." {
 		t.Errorf("the board says %q", got)
 	}
 	away := from.by(80, 200)
@@ -630,7 +657,7 @@ func TestPanAndZoom(t *testing.T) {
 			t.Errorf("%s: it moved from %v to %v", what, a, b)
 		}
 	}
-	zoom := `new DOMMatrix(getComputedStyle(view().firstElementChild.lastElementChild).transform).a`
+	const zoom = `zoom()`
 	at := middleOf(t, tab, node)
 	for range 3 {
 		chromedptest.MustDo(t, tab, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{
@@ -650,8 +677,12 @@ func TestPanAndZoom(t *testing.T) {
 	chromedptest.MustDo(t, tab, press(empty), drag(empty.by(-10, -10)), drag(empty.by(-80, -60)), drop(empty.by(-80, -60)))
 	near("a pan", at.by(-80, -60), middleOf(t, tab, node))
 
-	const frames = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`
 	chromedptest.MustDo(t, tab, do(`view().scrollLeft -= 7`), poll(frames))
+	before := ask(t, tab, `sizes()`)
+	chromedptest.MustDo(t, tab, do(`swap()`))
+	if got := ask(t, tab, `sizes()`); got != before {
+		t.Errorf("an update after a scroll took the view from %s to %s", before, got)
+	}
 	// The wheel scrolls, also under a node on its way.
 	chromedptest.MustDo(t, tab, press(at.by(-80, -60)), drag(at.by(-70, -50)))
 	was := ask(t, tab, `at('b')`)
@@ -661,28 +692,31 @@ func TestPanAndZoom(t *testing.T) {
 		t.Errorf("the wheel zoomed to %s tenths", got)
 	}
 
-	before := ask(t, tab, zoom+` + ' ' + sizes()`)
+	before = ask(t, tab, zoom+` + ' ' + sizes()`)
 	chromedptest.MustDo(t, tab, do(`swap()`))
 	if got := ask(t, tab, zoom+` + ' ' + sizes()`); got != before {
 		t.Errorf("an update took the view from %s to %s", before, got)
+	}
+	if got := ask(t, tab, `meets()`); got != "true" {
+		t.Error("after an update of a board that is zoomed in the wire misses its ports")
 	}
 	chromedptest.MustDo(t, tab, do(`view().scrollLeft -= 5; document.querySelector('#region').replaceChildren()`),
 		poll(frames), do(`swap()`))
 	if got := ask(t, tab, zoom+` + ' ' + sizes()`); got != before {
 		t.Errorf("a board that was away took the view from %s to %s", before, got)
 	}
-	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/next')`), poll(`location.pathname === '/next' && !!el('a')?.style.left`),
-		chromedp.NavigateBack(), poll(`location.pathname === '/' && !!el('b')?.style.left`))
+	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/next')`), poll(`view()?.ariaLabel === 'Another' && !!el('a').style.left`),
+		chromedp.NavigateBack(), poll(`!!el('b')?.style.left`))
 	if got := ask(t, tab, zoom+` + ' ' + sizes()`); got != before {
 		t.Errorf("another page and back took the view from %s to %s", before, got)
 	}
 
 	chromedptest.MustDo(t, tab, do(`document.querySelector('#board-zoom-fit').click()`))
-	if got := ask(t, tab, `[...document.querySelectorAll('[data-fui-board-node]')].every((n) => { const a = n.getBoundingClientRect(), v = view().getBoundingClientRect(); return a.left >= v.left && a.right <= v.right && a.top >= v.top && a.bottom <= v.bottom; })`); got != "true" {
+	if got := ask(t, tab, `all()`); got != "3" {
 		t.Error("Show everything leaves a node out of the view")
 	}
 	chromedptest.MustDo(t, tab, do(`for (let i = 0; i < 20; i++) document.querySelector('#board-zoom-out').click()`))
-	if got := ask(t, tab, zoom+` + ' ' + document.querySelector('#board > [role=status]').textContent`); got != "0.25 25%" {
+	if got := ask(t, tab, zoom+` + ' ' + said()`); got != "0.25 25%" {
 		t.Errorf("zoomed all the way out the board is at %s", got)
 	}
 }
@@ -724,5 +758,336 @@ func TestWithoutJavaScript(t *testing.T) {
 	nojstest.Report(t, "/", problems)
 	if got := ask(t, tab, `document.querySelector('.board-goes').textContent + getComputedStyle(document.querySelector('.board-goes')).clipPath`); got != "yes: Goes to Secondnone" {
 		t.Errorf("the page says %q", got)
+	}
+}
+
+// Two records on one path are two boards: a change goes to the one it was made
+// on, and shows only there.
+func TestARecordKeepsItsChanges(t *testing.T) {
+	h, tab := openBoard(t)
+	open := func(id string) chromedp.Action[chromedp.Void] {
+		return poll(`view()?.ariaLabel === 'Record ` + id + `' && !!el('a').style.left`)
+	}
+	visit := func(id string) []chromedp.Action[chromedp.Void] {
+		return []chromedp.Action[chromedp.Void]{do(`window.__gofastr.navigate('/record?id=` + id + `')`), open(id)}
+	}
+	chromedptest.MustDo(t, tab, visit("1")...)
+	chromedptest.MustDo(t, tab, do(`hold(); for (let i = 0; i < 3; i++) document.querySelector('#board-zoom-in').click()`),
+		do(`el('a', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), do(`el('b', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(`gates.length === 1`))
+	const place = `zoom() + ' ' + Math.round(mid(el('a')).x)`
+	before := ask(t, tab, place)
+	chromedptest.MustDo(t, tab, visit("2")...)
+	if got := ask(t, tab, `[at('a'), at('b'), zoom() < parseFloat('`+before+`')]`); got != "40 40,400 40,true" {
+		t.Errorf("record 2 shows %s", got)
+	}
+	from := middleOf(t, tab, `el('b', '`+grip+`')`)
+	chromedptest.MustDo(t, tab, press(from), drag(from.by(20, 20)), drag(from.by(50, 50)), do(`gates[0]()`), poll(`gates.length === 2`), do(`gates[1]()`), chromedp.NavigateBack(), open("1"),
+		drag(from.by(60, 60)), drop(from.by(60, 60)), do(`el('stuck', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(`gates.length === 3`), do(`gates[2]()`), poll(idle))
+	if got := h.log(); got != "1 a to 40 60, 1 b to 400 60, 1 stuck to 400 260" {
+		t.Errorf("the server was asked to put %s", got)
+	}
+	if got := ask(t, tab, place); got != before {
+		t.Errorf("record 1 comes back at %s, want %s", got, before)
+	}
+}
+
+// What cannot be sent goes back, and does not keep the next change waiting.
+func TestTheQueueGoesOn(t *testing.T) {
+	h, tab := openBoard(t)
+	down := func(id string) []chromedp.Action[chromedp.Void] {
+		return []chromedp.Action[chromedp.Void]{do(`el('` + id + `', '` + grip + `').focus()`), chromedp.KeyEvent(kb.ArrowDown)}
+	}
+	// The dialog of the board closes while a second move waits.
+	chromedptest.MustDo(t, tab, do(`hold(); window.region = document.querySelector('#region'); region.dataset.cuiWidget = ''; window.home = region.parentElement`))
+	chromedptest.MustDo(t, tab, append(down("a"), down("b")...)...)
+	chromedptest.MustDo(t, tab, poll(`gates.length === 1`), do(`region.remove(); gates[0]()`), poll(`gates.length === 2`), do(`gates[1]()`), poll(idle), do(`delete region.dataset.cuiWidget; home.append(region); swap()`))
+	if got := h.log(); got != "a to 40 60, b to 400 60" {
+		t.Errorf("the server was asked to put %s", got)
+	}
+	// Nothing sends the form: rpc.js did not load, or the site is a static export.
+	refuse := `document.addEventListener('submit', window.no = (e) => { e.preventDefault(); e.stopImmediatePropagation(); if (!document.__fuiStaticDispatch) e.target.dispatchEvent(new CustomEvent('gofastr:formresult', { detail: { ok: false } })); }, true)`
+	for _, static := range []string{"", "document.__fuiStaticDispatch = true; "} {
+		chromedptest.MustDo(t, tab, do(static+refuse))
+		chromedptest.MustDo(t, tab, down("b")...)
+		if got := ask(t, tab, `at('b')`); got != "400 40" {
+			t.Errorf("a move nobody sent leaves the node at %s", got)
+		}
+		chromedptest.MustDo(t, tab, do(`document.removeEventListener('submit', window.no, true); delete document.__fuiStaticDispatch`))
+	}
+	chromedptest.MustDo(t, tab, down("b")...)
+	chromedptest.MustDo(t, tab, poll(`gates.length === 3`))
+}
+
+// An answer is a whole board, so the board and the page's other controls that
+// ask for it take turns. A page without a board that changes has no such answer.
+func TestTheOtherControlsWait(t *testing.T) {
+	h, tab := openBoard(t)
+	const other = `document.querySelector('#other')`
+	down := []chromedp.Action[chromedp.Void]{do(`el('b', '` + grip + `').focus()`), chromedp.KeyEvent(kb.ArrowDown)}
+	chromedptest.MustDo(t, tab, do(`hold(); document.querySelector('#inside').inert = true`))
+	chromedptest.MustDo(t, tab, down...)
+	button := middleOf(t, tab, other)
+	chromedptest.MustDo(t, tab, poll(`gates.length === 1`), press(button), drop(button))
+	const waits = `[gates.length, ` + other + `.inert, document.querySelector('#more').inert]`
+	if got := ask(t, tab, waits); got != "1,true,true" {
+		t.Errorf("while a move is out: %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`gates[0]()`), poll(`!`+other+`.inert && `+idle), press(button), drop(button), poll(`gates.length === 2`))
+	chromedptest.MustDo(t, tab, down...)
+	if got := ask(t, tab, `[at('b'), `+waits+`]`); got != "400 80,2,false,true" {
+		t.Errorf("while the button's request is out: %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`gates[1]()`), poll(`gates.length === 3`), do(`gates[2]()`), poll(`el('b').dataset.fuiBoardAt === '400 80' && `+idle))
+	if got := h.log() + ask(t, tab, waits); got != "b to 400 60, other, b to 400 80"+"3,false,false" {
+		t.Errorf("the server was asked for %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/shown')`), poll(`view()?.ariaLabel === 'Only shown' && !!el('a').style.left`), press(button), drop(button), poll(`gates.length === 4`))
+	if got := ask(t, tab, waits); got != "4,false,false" {
+		t.Errorf("on a page where the board is only shown: %s", got)
+	}
+}
+
+// A drag of a board that left the page, or of a node that left the board, ends
+// and sends nothing, also when it goes before the first move.
+func TestADragOfWhatIsGone(t *testing.T) {
+	_, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`hold()`))
+	from, port := middleOf(t, tab, `el('b', '`+grip+`')`), middleOf(t, tab, `el('b', '[data-fui-board-out]')`)
+	const none, other = `document.querySelector('#region').replaceChildren()`, `swap((html) => html.replaceAll('board-node="b"', 'board-node="c"').replaceAll('&quot;b&quot;', '&quot;c&quot;'))`
+	for _, tc := range []struct {
+		at   point
+		gone string
+	}{{from, none}, {port, none}, {from, other}, {port, other}, {port, `swap((html) => html.replaceAll('board-out="out"', 'board-out="o"'))`}} {
+		for _, first := range [][]chromedp.Action[chromedp.Void]{{press(tc.at), drag(tc.at.by(20, 20)), drag(tc.at.by(50, 50)), do(tc.gone)}, {press(tc.at), do(tc.gone)}} {
+			chromedptest.MustDo(t, tab, append(first, drag(tc.at.by(52, 50)), drag(tc.at.by(62, 50)), do(`swap()`), drop(tc.at.by(62, 50)), do(`swap()`))...)
+		}
+	}
+	if got := ask(t, tab, `[at('b'), document.querySelector('#board').classList.contains('is-joining'), gates.length]`); got != "400 40,false,0" {
+		t.Errorf("after the drags the board has %s", got)
+	}
+	// The pointer comes up where the board was.
+	chromedptest.MustDo(t, tab, press(from), drag(from.by(20, 20)), drag(from.by(50, 50)), do(none), drop(from.by(50, 50)), do(`swap()`), poll(frames))
+	if got := ask(t, tab, `[at('b'), gates.length]`); got != "400 40,0" {
+		t.Errorf("the node, and the requests: %s", got)
+	}
+}
+
+// What the reader typed in a node stays when the board is replaced, with the
+// focus and the caret, unless the server sends something else.
+func TestAnUpdateKeepsWhatIsTyped(t *testing.T) {
+	_, tab := openBoard(t)
+	fields := func(value, more string) string {
+		return `swap((html) => html.replace('Some text', 'Some text<input name="x" type="hidden" value="1"><input name="note" value="` + value + `"><input name="note" value="2"><input type="checkbox" name="on"><select name="pick"><option>1<option>2</select><textarea name="long"></textarea><input type="file" name="file"><form ` + more + `><input name="sent"></form>'))`
+	}
+	const values = `[...el('b').querySelectorAll('[name]')].map((e) => e.type === 'checkbox' ? e.checked : e.value).join()`
+	chromedptest.MustDo(t, tab, do(fields("", "")), poll(`!!el('b', '[name=note]')`),
+		do(`el('b', '[name=on]').checked = true; el('b', '[name=pick]').value = '2'; el('b', '[name=long]').value = 'text'; el('b', '[name=sent]').value = 'gone'; el('b', 'form').setAttribute('aria-busy', 'true'); el('b', '[name=note]').focus()`),
+		chromedptest.Send(input.InsertText, input.InsertTextParams{Text: "hello"}), do(`document.activeElement.setSelectionRange(1, 3)`), do(fields("", "")), poll(`document.activeElement.name === 'note'`))
+	if got := ask(t, tab, values+` + ' ' + [document.activeElement.selectionStart, document.activeElement.selectionEnd]`); got != "1,hello,2,true,2,text,, 1,3" {
+		t.Errorf("after an update the node holds %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(fields("new", "")))
+	if got := ask(t, tab, values); got != "1,new,2,true,2,text,," {
+		t.Errorf("after the server changed one the node holds %s", got)
+	}
+}
+
+// Focus that the reader took away stays away.
+func TestAnUpdateLeavesTheFocusAlone(t *testing.T) {
+	_, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`el('b', '`+grip+`').focus()`), do(`swap()`))
+	if got := ask(t, tab, `document.activeElement === el('b', '`+grip+`')`); got != "true" {
+		t.Error("an update took the focus")
+	}
+	chromedptest.MustDo(t, tab, do(`document.activeElement.blur()`), do(`swap()`))
+	if got := ask(t, tab, `document.activeElement.tagName`); got != "BODY" {
+		t.Errorf("an update put the focus on %s", got)
+	}
+}
+
+// A board opens at a size its own controls can be hit at, though not a small
+// button an app puts in a node. Show everything goes as far as it has to, also
+// when the view then changes.
+func TestShowEverything(t *testing.T) {
+	_, tab := openBoard(t)
+	far := func(x string) string {
+		return `swap((html) => html.replaceAll('id="board', 'id="late').replace('data-fui-board-at="400 240"', 'data-fui-board-at="` + x + ` 240"'))`
+	}
+	chromedptest.MustDo(t, tab, do(far("5000")))
+	if got := ask(t, tab, `[zoom(), all(), [...document.querySelectorAll('[data-fui-board] button')].filter((e) => { const r = e.getBoundingClientRect(); return Math.min(r.width, r.height) < 24; }).map((e) => e.id || e.outerHTML)]`); got != "0.75,2,inside" {
+		t.Errorf("the board opens with %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`document.querySelector('#late-zoom-fit').click()`), poll(`all() === 3`), do(`document.querySelector('#region').style.inlineSize = '600px'`), poll(`view().clientWidth < 610 && all() === 3`))
+	was := ask(t, tab, `zoom()`)
+	if got := ask(t, tab, `(document.querySelector('#late-zoom-out').click(), zoom())`); got != was {
+		t.Errorf("Zoom out goes from %s to %s", was, got)
+	}
+}
+
+// A node that comes with an update shows, unless the reader chose the place.
+func TestANewNodeShows(t *testing.T) {
+	_, tab := openBoard(t)
+	const none, more = `swap((html) => html.replace('data-fui-board-node="stuck" ', 'hidden '))`, `swap((html) => html.replace('data-fui-board-at="400 240"', 'data-fui-board-at="800 240"'))`
+	chromedptest.MustDo(t, tab, do(none), do(more))
+	if got := ask(t, tab, `all()`); got != "3" {
+		t.Errorf("%s of 3 nodes show", got)
+	}
+	chromedptest.MustDo(t, tab, do(`document.querySelector('#board-zoom-in').click()`), do(none))
+	was := ask(t, tab, `sizes()`)
+	chromedptest.MustDo(t, tab, do(more))
+	if got := ask(t, tab, `sizes()`); got != was {
+		t.Errorf("a new node took the view from %s to %s", was, got)
+	}
+}
+
+// The reader can look for the end of a wire, and hears what became of it.
+func TestAWireWaitsForItsEnd(t *testing.T) {
+	const out, in = `[data-fui-board-out]`, `[data-fui-board-in]`
+	h, tab := openBoard(t)
+	joining := func(when, want string) {
+		t.Helper()
+		if got := ask(t, tab, `document.querySelector('#board').classList.contains('is-joining')`); got != want {
+			t.Errorf("%s: joining is %s", when, got)
+		}
+	}
+	empty := middleOf(t, tab, `el('a')`).by(0, 200)
+	chromedptest.MustDo(t, tab, do(`el('b', '`+out+`').focus()`), chromedp.KeyEvent(kb.Enter), do(`document.querySelector('#board-zoom-out').click()`))
+	joining("after Zoom out", "true")
+	chromedptest.MustDo(t, tab, press(empty), drag(empty.by(-10, 0)), drag(empty.by(-50, 0)), drop(empty.by(-50, 0)))
+	joining("after a pan", "true")
+	page := middleOf(t, tab, `document.querySelector('h1')`)
+	chromedptest.MustDo(t, tab, press(page), drop(page))
+	joining("after a click outside the board", "false")
+	chromedptest.MustDo(t, tab, do(`el('b', '`+out+`').focus()`), chromedp.KeyEvent(kb.Enter))
+	joining("after Enter on the port", "true")
+	chromedptest.MustDo(t, tab, press(empty), drop(empty))
+	joining("after a click on the board", "false")
+	if got := ask(t, tab, `said()`); got != "Stopped. There is no new wire." {
+		t.Errorf("the board says %q", got)
+	}
+	chromedptest.MustDo(t, tab, do(`el('b', '`+out+`').focus()`), chromedp.KeyEvent(kb.Enter), chromedp.KeyEvent(kb.Escape))
+	joining("after Escape", "false")
+
+	// The node a wire comes from is no end for it, except by its own port.
+	from, own := middleOf(t, tab, `el('b', '`+out+`')`), middleOf(t, tab, `el('b')`)
+	chromedptest.MustDo(t, tab, press(from), drag(from.by(20, 20)), drag(own), drop(own))
+	joining("after a drop on its own node", "false")
+	chromedptest.MustDo(t, tab, do(`el('b', '`+out+`').focus()`), chromedp.KeyEvent(kb.Enter), do(`el('stuck', '`+in+`').focus()`), chromedp.KeyEvent(kb.Enter),
+		poll(`document.querySelector('[data-fui-board]').dataset.fuiBoard.includes('["b","out","stuck","in"]') && `+idle))
+	if got := h.log() + ": " + ask(t, tab, `said()`); got != "b out stuck in: Second goes to Third." {
+		t.Errorf("the server was asked for %s", got)
+	}
+}
+
+// What is not the board's stays the page's.
+func TestWhatTheBoardLeavesAlone(t *testing.T) {
+	h, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`el('b', '`+grip+`').focus()`))
+	for _, more := range []string{"{ altKey: true }", "{ metaKey: true }", "{ isComposing: true }", "{ keyCode: 229 }"} {
+		if got := ask(t, tab, `[type('keydown', 'ArrowDown', `+more+`), at('b')]`); got != "true,400 40" {
+			t.Errorf("an arrow key with %s: %s", more, got)
+		}
+	}
+	if got := ask(t, tab, `(window.heard = 0, document.body.addEventListener('keydown', () => { heard++; }), type('keydown', 'ArrowDown'), type('keyup', 'ArrowDown'), heard)`); got != "0" {
+		t.Error("the page hears a key that moved a node")
+	}
+	chromedptest.MustDo(t, tab, poll(`el('b').dataset.fuiBoardAt === '400 60' && `+idle))
+	const start = `(more) => { window.__gofastr._board.drag = null; view().dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', isPrimary: true, bubbles: true, ...more })); return !!window.__gofastr._board.drag; }`
+	if got := ask(t, tab, `[{}, { isPrimary: false }, { button: 1 }].map(`+start+`)`); got != "true,false,false" {
+		t.Errorf("a press, one of a second finger and one of the wheel start a pan: %s", got)
+	}
+	// This press ended where the page did not see it.
+	chromedptest.MustDo(t, tab, do(`(`+start+`)({ pointerId: 99 }); swap()`))
+	from := middleOf(t, tab, `el('b', '`+grip+`')`)
+	chromedptest.MustDo(t, tab, press(from), drag(from.by(20, 20)))
+	if got := ask(t, tab, `el('b').dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }))`); got != "false" {
+		t.Error("the browser drags a picture in the node")
+	}
+	chromedptest.MustDo(t, tab, chromedp.KeyEvent(kb.Escape), drop(from.by(20, 20)))
+	wheel := func(more string) string {
+		return ask(t, tab, `view().dispatchEvent(new WheelEvent('wheel', { deltaY: -1000, cancelable: true, `+more+` })) + ' ' + zoom().toFixed(2)`)
+	}
+	for more, want := range map[string]string{"": "true 1.00"} {
+		if got := wheel(more); got != want {
+			t.Errorf("the wheel with %q: %s, want %s", more, got, want)
+		}
+	}
+	if got := wheel("metaKey: true"); got != "false 1.65" {
+		t.Errorf("Cmd and the wheel: %s", got)
+	}
+	if got := wheel("ctrlKey: true"); got != "false 2.00" {
+		t.Errorf("past 200%% the wheel zooms to %s", got)
+	}
+	if got := h.log(); got != "b to 400 60" {
+		t.Errorf("the server was asked for %s", got)
+	}
+}
+
+// A finger gets larger ports.
+func TestPortsForAFinger(t *testing.T) {
+	_, tab := openBoard(t)
+	const size = `[matchMedia('(pointer: coarse)').matches, ...['[data-fui-board-in]', '[data-fui-board-out]'].map((side) => { const p = el('b', side).getBoundingClientRect(), n = el('b').getBoundingClientRect(); return [p.width, p.height, Math.abs(mid(el('b', side + ' > span')).x - (side.includes('in]') ? n.left : n.right)) <= 1].join(' '); })]`
+	if got := ask(t, tab, size); got != "false,32 32 true,32 32 true" {
+		t.Errorf("with a mouse the ports are %s", got)
+	}
+	chromedptest.MustDo(t, tab, chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 1000, Height: 800, DeviceScaleFactor: 1, Mobile: true}),
+		chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true}))
+	if got := ask(t, tab, size); got != "true,40 40 true,40 40 true" {
+		t.Errorf("with a finger the ports are %s", got)
+	}
+}
+
+// Nothing on the page holds on to a board that an update replaced, so a long
+// session of edits does not fill the memory.
+func TestAnOldBoardIsLetGo(t *testing.T) {
+	_, tab := openBoard(t)
+	port := middleOf(t, tab, `el('b', '[data-fui-board-out]')`)
+	chromedptest.MustDo(t, tab, do(`window.old = ['#board', '[data-fui-board-node]', 'canvas'].map((s) => new WeakRef(document.querySelector(s)))`),
+		press(port), drag(port.by(20, 20)), drag(port.by(50, 50)), chromedp.KeyEvent(kb.Escape), drop(port.by(50, 50)),
+		do(`el('b', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(`el('b').dataset.fuiBoardAt === '400 60' && `+idle), chromedp.KeyEvent(kb.ArrowDown), poll(`el('b').dataset.fuiBoardAt === '400 80' && `+idle))
+	for i := 0; i < 20 && ask(t, tab, `old.some((ref) => ref.deref())`) == "true"; i++ {
+		chromedptest.MustDo(t, tab, poll(`new Promise((r) => setTimeout(() => r(true), 100))`), chromedptest.Send(heapprofiler.CollectGarbage, cdp.Empty{}))
+	}
+	if got := ask(t, tab, `old.map((ref) => !!ref.deref())`); got != "false,false,false" {
+		t.Errorf("the page still holds the board, a node and the canvas: %s", got)
+	}
+}
+
+// A board in the layout is the same one on the next page.
+func TestABoardInTheLayout(t *testing.T) {
+	_, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`swap((html) => html.replaceAll('id="board', 'id="late'))`), poll(`!!el('a').style.left`),
+		do(`window.kept = document.querySelector('#region'); kept.removeAttribute('data-cui-signal'); document.body.append(kept); document.querySelector('#late-zoom-in').click()`))
+	const layout = `new DOMMatrix(getComputedStyle(kept.querySelector('[data-fui-board] > div > div > :last-child')).transform).a`
+	before := ask(t, tab, layout)
+	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/next')`), poll(`view()?.ariaLabel === 'Another' && !!el('a').style.left`),
+		do(`window.old = kept.firstElementChild; kept.replaceChildren(old.cloneNode(true))`), poll(frames))
+	if got := ask(t, tab, layout); got != before {
+		t.Errorf("an update on the next page took the zoom from %s to %s", before, got)
+	}
+}
+
+// The browser keeps the view of the last 20 boards.
+func TestTheBoardsThatAreKept(t *testing.T) {
+	_, tab := openBoard(t)
+	visit := func(ids ...int) {
+		for _, id := range ids {
+			chromedptest.MustDo(t, tab, do(fmt.Sprintf(`window.__gofastr.navigate('/record?id=%d')`, id)), poll(fmt.Sprintf(`view()?.ariaLabel === 'Record %d' && !!el('a').style.left`, id)))
+		}
+	}
+	visit(0)
+	fitted := ask(t, tab, `zoom()`)
+	zoomed := ask(t, tab, `(document.querySelector('#board-zoom-in').click(), zoom())`)
+	others := make([]int, 20)
+	for i := range others {
+		others[i] = i + 1
+	}
+	visit(append(others[:19:19], 0, 20, 0)...)
+	if got := ask(t, tab, `zoom()`); got != zoomed {
+		t.Errorf("a board among the last 20 is at zoom %s, want %s", got, zoomed)
+	}
+	visit(append(others, 0)...)
+	if got := ask(t, tab, `zoom()`); got != fitted {
+		t.Errorf("after 20 other boards the zoom is %s, want %s", got, fitted)
 	}
 }
