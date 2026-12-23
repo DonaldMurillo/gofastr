@@ -255,8 +255,6 @@ func rewriteSQLiteTime(db *sql.DB, table, id string, fix query.TimeFix) error {
 	return err
 }
 
-// liftZeroRevisions moves every row an earlier release left at revision 0,
-// which a write takes as "do not check", to revision 1.
 func (s *SQLStore) liftZeroRevisions(ctx context.Context) error {
 	var zeros bool
 	if err := s.db.QueryRowContext(ctx, fmt.Sprintf(
