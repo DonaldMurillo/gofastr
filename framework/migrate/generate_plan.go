@@ -188,7 +188,7 @@ func (g *generation) checkRebuilds(changes []SchemaChange) error {
 	for _, check := range []func(ent *entity.Entity, rebuilt []*entity.Entity) error{g.checkStranded, g.checkMutating, g.checkReferenced} {
 		for _, ent := range rebuilt {
 			if err := check(ent, rebuilt); err != nil {
-				return fmt.Errorf("%s: %w", ent.GetName(), err)
+				return fmt.Errorf("%s: %w", ent.GetName(), g.thenByHand(err, ent.GetTable()))
 			}
 		}
 	}
@@ -254,6 +254,11 @@ func refuseRebuild(why string, refs []string) error {
 	return fmt.Errorf("cannot generate this SQLite table rebuild: it drops the table, and "+why+"; "+
 		"write this migration by hand with -- +migrate NoTransaction and PRAGMA foreign_keys=OFF around the rebuild, "+
 		"or apply it with ApplySchemaDiffWithOptions, which turns foreign keys off for the rebuild", strings.Join(refs, ", "))
+}
+
+func (g *generation) thenByHand(err error, table string) error {
+	tables := strings.Join(slices.Concat(g.prev.byHand, []string{table}), ",")
+	return fmt.Errorf("%w; once your own migration makes the table what the app declares, run migrate generate with --by-hand=%s", err, tables)
 }
 
 func (g *generation) tableDrops() ([]SchemaChange, error) {

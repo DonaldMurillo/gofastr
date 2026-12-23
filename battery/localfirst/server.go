@@ -211,7 +211,13 @@ func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	_, _ = w.Write(raw)
 }
 
-func (s *server) entity(name string) *replicated { return entityNamed(s.entities, name) }
+// entity is nil for one that is not synced, or whose module is off.
+func (s *server) entity(name string) *replicated {
+	if e := entityNamed(s.entities, name); e != nil && s.app.Modules().EntityEnabled(e.ent) {
+		return e
+	}
+	return nil
+}
 
 func entityNamed(entities []*replicated, name string) *replicated {
 	i := slices.IndexFunc(entities, func(e *replicated) bool { return e.name == name })

@@ -35,7 +35,16 @@ func (b *browser) raw(req syncRequest) (int, syncResponse, string) {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	r, _ := http.NewRequest(http.MethodPost, b.server.base+Path, bytes.NewReader(body))
+	status, raw := b.post(Path, body)
+	var out syncResponse
+	_ = json.Unmarshal(raw, &out)
+	return status, out, string(raw)
+}
+
+// post sends JSON to the server itself, past the copy.
+func (b *browser) post(path string, body []byte) (int, []byte) {
+	b.t.Helper()
+	r, _ := http.NewRequest(http.MethodPost, b.server.base+path, bytes.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-CSRF-Token", b.serverToken())
 	res, err := b.client().Do(r)
@@ -44,9 +53,7 @@ func (b *browser) raw(req syncRequest) (int, syncResponse, string) {
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(res.Body)
-	var out syncResponse
-	_ = json.Unmarshal(raw, &out)
-	return res.StatusCode, out, string(raw)
+	return res.StatusCode, raw
 }
 
 // set is an op's fields from their names and JSON values.

@@ -151,7 +151,7 @@ func (e *replicated) body(o op) (map[string]any, error) {
 
 func (e *replicated) write(ctx context.Context, o op, body map[string]any) error {
 	if o.New && !o.Delete {
-		return e.create(ctx, o, body)
+		return e.create(crud.WithReadHooks(ctx), o, body)
 	}
 	may := e.ch.CanUpdateRecordScoped
 	if o.Delete {

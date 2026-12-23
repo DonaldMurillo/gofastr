@@ -433,13 +433,37 @@ func (d *device) drop(ctx context.Context, tx *sql.Tx, e *replicated, id string)
 	if err != nil {
 		return err
 	}
+	if here == nil {
+		return dropDeleted(ctx, tx, k, base)
+	}
 	if err := e.ch.Copy().Delete(ctx, id); err != nil {
 		return err
 	}
-	if err := forgetRow(ctx, tx, k); err != nil || here == nil {
+	if err := forgetRow(ctx, tx, k); err != nil {
 		return err
 	}
 	return keepLost(ctx, tx, k, reasonGone, e.edits(here, base))
+}
+
+// dropDeleted is drop of a row the person deleted. A delete the server has not
+// answered is still to be sent, and one it refused stays shown.
+func dropDeleted(ctx context.Context, tx *sql.Tx, k key, base *baseRow) error {
+	var unsent bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 `+waiting+`r.tries = 0) AND d.entity = $1 AND d.id = $2)`, k.entity, k.id).Scan(&unsent)
+	if err != nil || unsent {
+		return err
+	}
+	refused, err := scan(ctx, tx, scanRefused, `SELECT d.last, 0, 0, r.refusal, r.op `+refusedRows+` AND r.entity = $1 AND r.id = $2`, k.entity, k.id)
+	if err != nil {
+		return err
+	}
+	for _, c := range refused {
+		c.op.Set = base.row // for its title
+		if err := insertLost(ctx, tx, c.refusal, c.op); err != nil {
+			return err
+		}
+	}
+	return forgetRow(ctx, tx, k)
 }
 
 func forgetRow(ctx context.Context, tx *sql.Tx, k key) error {
@@ -459,7 +483,11 @@ func keepLost(ctx context.Context, tx *sql.Tx, k key, why i18n.Phrase, edits map
 }
 
 func writeLost(ctx context.Context, tx *sql.Tx, why i18n.Phrase, o op) error {
-	no, lost, err := asText(refusal{Entity: o.Entity, ID: o.ID, Text: why.Text(ctx)}, o)
+	return insertLost(ctx, tx, refusal{Entity: o.Entity, ID: o.ID, Text: why.Text(ctx)}, o)
+}
+
+func insertLost(ctx context.Context, tx *sql.Tx, r refusal, o op) error {
+	no, lost, err := asText(r, o)
 	if err != nil {
 		return err
 	}

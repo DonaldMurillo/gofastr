@@ -25,11 +25,17 @@ invariants:
       - test: battery/localfirst.TestRowsFollowThePersonsRoles
       - test: battery/localfirst.TestSecurity_ReadHooksGetTheRequestOfASync
       - test: battery/localfirst.TestReadHookMayRefuseAPersonAnEntity
+  - id: a-disabled-module-does-not-sync
+    rule: While the module that registered an entity is off on the server, a sync refuses the entity's changes with 404 and answers with none of its rows, as its routes do.
+    enforced_by:
+      - test: battery/localfirst.TestSecurity_SyncOfADisabledModulesEntity
+      - test: battery/localfirst.TestModuleGoesOffDuringASync
   - id: a-change-passes-the-routes-rules
-    rule: The server applies each change as the signed-in person through the entity's own create, update, delete and transition rules, whole or not at all, audited as a request of theirs, and refuses one that names a field an update request may not set or this build does not know. A row that a read hook hides or fails on is gone for it, as for the routes, and the state a move starts from is the stored one, whatever a hook shows. A change needs no permission to read, and is made to a row that ReadScope hides, as by the routes.
+    rule: The server applies each change as the signed-in person through the entity's own create, update, delete and transition rules, whole or not at all, audited as a request of theirs, and refuses one that names a field an update request may not set or this build does not know. A row that a read hook hides or fails on is gone for it, as for the routes, and no parent for a new row, and the state a move starts from is the stored one, whatever a hook shows. A change needs no permission to read, and is made to a row that ReadScope hides, as by the routes.
     enforced_by:
       - test: battery/localfirst.TestSecurity_SyncRunsTheRoutesGates
       - test: battery/localfirst.TestSecurity_SyncOfWhatOnePersonMayOnlyWrite
+      - test: battery/localfirst.TestSecurity_SyncOfARowUnderAHiddenParent
       - test: battery/localfirst.TestChangeOfARowReadScopeHides
       - test: battery/localfirst.TestChangeIsAppliedWholeOrNotAtAll
       - test: battery/localfirst.TestFieldTheServerDoesNotKnowIsRefused
@@ -236,8 +242,10 @@ invariants:
       - test: battery/localfirst.TestASignInAfterASignOutInDoubtStays
       - test: battery/localfirst.TestNobodyWaitsLongForADeadConnection
   - id: no-change-is-lost-in-silence
-    rule: A change made in the copy, by a route or by raw SQL, stays there until the server confirms it or the person drops it, also when an answer is lost, the row changes during a sync, the session ends, the worker restarts, a new build takes over or the server deleted the row or fails on the change; from the third failure it is shown. A write a sync cannot carry, a restore or a purge of a row the server has, is refused.
+    rule: A change made in the copy, by a route or by raw SQL, stays there until the server confirms it or the person drops it, also when an answer is lost, the row changes during a sync, the session ends, the worker restarts, a new build takes over or the server deleted the row, shows it no more or fails on the change; from the third failure it is shown. A write a sync cannot carry, a restore or a purge of a row the server has, is refused.
     enforced_by:
+      - test: battery/localfirst.TestChangesMadeWhileTheirModuleIsOff
+      - test: battery/localfirst.TestMoreDeletesThanARequestHoldsWhileTheirModuleIsOff
       - test: battery/localfirst.TestFailureForGoodIsShown
       - test: battery/localfirst.TestTooManyRowsStillSendsChanges
       - test: battery/localfirst.TestRowSetAsideKeepsWhatWasTyped

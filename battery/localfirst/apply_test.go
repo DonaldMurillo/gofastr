@@ -177,6 +177,163 @@ func TestReadHooksInTheWayOfAChange(t *testing.T) {
 	wantRows(t, s, "tasks", "status", map[string]string{testID(0): "doing", testID(1): "todo"})
 }
 
+func TestSecurity_SyncOfARowUnderAHiddenParent(t *testing.T) {
+	t.Parallel()
+	const seen, hidden, none = 0, 1, 2
+	s, b := anaOn(t, variant{names: []string{"projects", "items"}, more: func(app *framework.App, browser bool) {
+		public := &framework.ExposureConfig{Access: framework.AccessControl{Create: entity.Anyone, Update: entity.Anyone}}
+		app.Entity("projects", framework.EntityConfig{Exposure: public, Fields: []schema.Field{{Name: "name", Type: schema.String}}})
+		app.Entity("items", framework.EntityConfig{Exposure: public,
+			Fields:    []schema.Field{{Name: "project_id", Type: schema.Relation, To: "projects"}},
+			Relations: []entity.Relation{entity.BelongsTo("project", "projects", "project_id")}})
+		if !browser {
+			framework.OnBeforeGet(app, "projects", func(_ context.Context, p *hook.GetPayload) error {
+				p.AddWhere("name <> $1", "hidden")
+				return nil
+			})
+		}
+	}})
+	for i, name := range []string{"seen", "hidden"} {
+		if _, err := s.db.Exec(`INSERT INTO projects (id, name) VALUES ($1, $2)`, testID(i), name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, project := range []int{seen, hidden, none} {
+		status, _ := b.post("/items", []byte(`{"projectId":"`+testID(project)+`"}`))
+		if _, err := s.db.Exec(`DELETE FROM items`); err != nil {
+			t.Fatal(err)
+		}
+		got := http.StatusCreated
+		if no := b.send(op{Entity: "items", ID: testID(10 + i), New: true, Set: set("projectId", `"`+testID(project)+`"`)}); len(no) != 0 {
+			got = no[0].Status
+		}
+		if got != status {
+			t.Errorf("a new item of project %d: a sync answers %d, POST /items %d", project, got, status)
+		}
+	}
+}
+
+type desk struct{}
+
+func (desk) Name() string                       { return "desk" }
+func (desk) Manifest() framework.ModuleManifest { return framework.ModuleManifest{} }
+func (desk) Init(app *framework.App) error {
+	app.Entity("memos", framework.EntityConfig{Scope: &entity.ScopeConfig{OwnerField: "user_id"},
+		Fields: []schema.Field{{Name: "user_id", Type: schema.String}, {Name: "text", Type: schema.String}}})
+	return nil
+}
+
+// turnDesk turns the module of memos on or off.
+func (s *half) turnDesk(t *testing.T, on bool) {
+	t.Helper()
+	turn := s.app.Modules().Disable
+	if on {
+		turn = s.app.Modules().Enable
+	}
+	if err := turn(t.Context(), "desk"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The routes of a module that is off answer 404.
+func TestSecurity_SyncOfADisabledModulesEntity(t *testing.T) {
+	t.Parallel()
+	s, b := anaOn(t, variant{names: []string{"memos"}, more: func(app *framework.App, _ bool) { app.RegisterModule(desk{}) }})
+	kept := b.create("memos", map[string]any{"text": "a"})
+	b.sync()
+	s.turnDesk(t, false)
+	for name, o := range map[string]op{
+		"a new row": {ID: testID(1), New: true, Set: set("text", `"b"`)},
+		"an edit":   {ID: kept, Set: set("text", `"b"`)},
+		"a delete":  {ID: kept, Delete: true},
+	} {
+		o.Entity = "memos"
+		if no := b.send(o); len(no) != 1 || no[0].Status != http.StatusNotFound {
+			t.Errorf("%s: %v, want 404", name, no)
+		}
+	}
+	b.sync()
+	wantRows(t, b.copy, "memos", "text", map[string]string{})
+	wantRows(t, s, "memos", "text", map[string]string{kept: "a"})
+	s.turnDesk(t, true)
+	b.sync()
+	wantRows(t, b.copy, "memos", "text", map[string]string{kept: "a"})
+}
+
+func TestChangesMadeWhileTheirModuleIsOff(t *testing.T) {
+	t.Parallel()
+	s, b := anaOn(t, variant{names: []string{"memos"}, more: func(app *framework.App, _ bool) { app.RegisterModule(desk{}) }})
+	edited, deleted := b.create("memos", map[string]any{"text": "a"}), b.create("memos", map[string]any{"text": "old"})
+	b.sync()
+	s.turnDesk(t, false)
+	b.patch("memos", edited, map[string]any{"text": "b"})
+	b.remove("memos", deleted)
+	added := b.create("memos", map[string]any{"text": "c"})
+	b.sync()
+	b.wantUnsent(0, 3)
+	if page := b.do(ask{path: "/changes"}).body; !strings.Contains(page, "Memo: old") || !strings.Contains(page, phraseDeleted.Text(t.Context())) {
+		t.Errorf("the page does not say that the delete of old was refused:\n%s", page)
+	}
+	s.turnDesk(t, true)
+	b.decide("dismiss", "memos", edited) // its row had left the browser
+	b.decide("dismiss", "memos", deleted)
+	b.decide("retry", "memos", added)
+	b.sync()
+	b.wantUnsent(0, 0)
+	for _, h := range []*half{s, b.copy} {
+		wantRows(t, h, "memos", "text", map[string]string{edited: "a", deleted: "old", added: "c"})
+	}
+}
+
+// The answer to the first request says that the rows are gone, before the
+// others are sent.
+func TestMoreDeletesThanARequestHoldsWhileTheirModuleIsOff(t *testing.T) {
+	t.Parallel()
+	s, b := anaOn(t, variant{names: []string{"memos"}, more: func(app *framework.App, _ bool) { app.RegisterModule(desk{}) }})
+	const n = maxOps + 20
+	if _, err := b.copy.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $1)
+		INSERT INTO memos (id, user_id, text) SELECT printf('00000000-0000-4000-8000-%012d', i), $2, 'x' FROM n`, n, b.id()); err != nil {
+		t.Fatal(err)
+	}
+	b.sync()
+	b.wantUnsent(0, 0)
+	s.turnDesk(t, false)
+	if _, err := b.copy.db.Exec(`DELETE FROM memos`); err != nil {
+		t.Fatal(err)
+	}
+	b.sync()
+	b.wantUnsent(0, n)
+	if got := s.count(t, "memos"); got != n {
+		t.Errorf("the server has %d memos, want all %d", got, n)
+	}
+}
+
+// Its rows leave the browser whichever of the answers they were to come in.
+func TestModuleGoesOffDuringASync(t *testing.T) {
+	t.Parallel()
+	s, b := anaOn(t, variant{names: []string{"memos", "lists"}, more: func(app *framework.App, _ bool) { app.RegisterModule(desk{}) }})
+	for i := range 8 {
+		if _, err := s.db.Exec(`INSERT INTO memos (id, user_id, text) VALUES ($1, $2, $3)`, testID(i), b.id(), pad(i, 1<<20)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`INSERT INTO lists (id, user_id, name) VALUES ($1, $2, 'Home')`, testID(9), b.id()); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	b.net.onPost = func([]byte) {
+		if asked++; asked == 1 {
+			s.turnDesk(t, false)
+		}
+	}
+	b.sync()
+	if asked < 2 {
+		t.Fatalf("the sync took %d requests, want more", asked)
+	}
+	wantRows(t, b.copy, "memos", "id", map[string]string{})
+	wantRows(t, b.copy, "lists", "name", map[string]string{testID(9): "Home"})
+}
+
 // ReadScope filters reads, so a change made before it hid the row is taken, as
 // the routes take it.
 func TestChangeOfARowReadScopeHides(t *testing.T) {

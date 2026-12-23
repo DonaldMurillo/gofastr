@@ -61,7 +61,7 @@ func (s *server) compare(ctx context.Context, req *syncRequest, out *syncRespons
 	out.Buckets, out.Bits = map[string][]bucket{}, map[string]int{}
 	size, from := 0, req.From
 	if from != nil && s.entity(from.Entity) == nil {
-		from = nil // it is of an older build of this server
+		from = nil // an older build of this server had it, or its module went off
 	}
 	for _, e := range s.entities {
 		h, ok := req.Have[e.name]
@@ -127,7 +127,7 @@ func (l *listing) pick(entity string, h held, from *cursor, size *int) (picked [
 // list reads the rows a page at a time.
 func (s *server) list(ctx context.Context, e *replicated) (*listing, error) {
 	l := &listing{whole: true}
-	if !e.ch.CanReadScoped(ctx) {
+	if s.entity(e.name) == nil || !e.ch.CanReadScoped(ctx) {
 		return l, nil
 	}
 	var after *filter.Predicate

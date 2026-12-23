@@ -90,6 +90,14 @@ few lines, and link the PR or the docs page for the rest.
   they are migrated, are new. In a browser build `auth.CSRF` puts `gofastr_`
   in front of its cookie's name and keeps one key per browser. See
   [Local-first apps](framework/docs/content/local-first.md).
+- `gofastr migrate generate` and `./app migrate generate` take
+  `--by-hand=<table>` once you wrote a refused change as a migration of your
+  own. The snapshot then records that table as declared. Before, every later run
+  stopped at the same table. See
+  [Migrations](framework/docs/content/migrations.md#changes-you-write-by-hand).
+- `app.Modules().EntityEnabled(ent)` reports whether the module that registered
+  an entity is enabled. A module's `EntityCount` now includes its views and the
+  entities it registers in a route group.
 - `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
   banner (`Consent`), keeps the choice in a first-party cookie, and loads
   gated scripts only for granted categories. `ui.ConsentBanner`,
@@ -235,6 +243,12 @@ few lines, and link the PR or the docs page for the rest.
   foreign keys between them afterwards. Removing all of them at once also
   generates SQL that Postgres runs. See
   [Migrations](framework/docs/content/migrations.md#tables-that-reference-each-other).
+- A subscriber of an entity's live events no longer gets the marks that the
+  writing code put on its context: `crud.WithServerWrites`, `crud.WithElevation`,
+  `crud.WithStateOverride`, `crud.WithReadHooks`, `owner.AllowCrossOwner`,
+  `tenant.AllowCrossTenant` and the rest. Its own calls had the writer's rights
+  and, with `crud.WithReadHooks`, its masks. A subscriber that needs a mark puts
+  it on its context itself.
 - `DiffSchema` returns the foreign key onto a table together with the primary
   key that table lacked. It took a second run.
 - `gofastr migrate generate` writes the foreign key when you add, remove or

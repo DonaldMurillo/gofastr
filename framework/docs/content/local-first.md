@@ -180,6 +180,17 @@ Rows are copied as the entity's list route shows them, with its read hooks and f
 
 A [soft-deleted](entity-declarations.md) record leaves the browser once the server has the delete. In the browser, restoring or purging a record the server has returns an error. List a trash page, and the pages that restore or purge, in `Online`.
 
+### Entities of a module
+
+When a [module](modules.md) registers one of the `Entities`, name the module as a dependency, so that it starts first:
+
+```go
+a.RegisterModule(Memos{})
+a.RegisterBattery(offline, "memos")
+```
+
+While that module is off on the server, a sync answers as the module's routes do. Its rows leave each browser at the next sync, and a change made there is refused and listed on `ChangesPath`. When the module is on again, the rows come back as the server has them, and the person can send a new record with "Try again". An edit or a delete made while the module was off is not sent any more: the page only shows what it was. The browser does not know that the module is off, so its pages still open there, without rows.
+
 ## Two people change one record
 
 Changes are kept per field. If Ana changes a title while Ben changes the due date, both stay. If both change the title, the one that reaches the server last stays.
