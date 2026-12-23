@@ -1,0 +1,190 @@
+package board_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/heapprofiler"
+	"github.com/chromedp/chromedp"
+)
+
+func step(node, key string) chromedp.Action[chromedp.Void] {
+	return do(fmt.Sprintf("el('%s', '%s').focus(); type('keydown', '%s'); type('keyup', '%[3]s')", node, grip, key))
+}
+
+// rpc.js drops the request of a board when another control sets its signal all
+// the same. The change goes again, unless the server already had it.
+func TestADroppedChangeGoesAgain(t *testing.T) {
+	h, tab := openBoard(t)
+	asked := func(when, want string) {
+		t.Helper()
+		if got := h.log(); got != want {
+			t.Errorf("%s the server was asked for %s, want %s", when, got, want)
+		}
+	}
+	chromedptest.MustDo(t, tab, do(`hold()`), step("b", "ArrowDown"), poll(`gates.length === 1`), do(`fire('#other')`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`gates.length === 3`))
+	if got := ask(t, tab, `[at('b'), el('b').dataset.fuiBoardAt]`); got != "400 60,400 40" {
+		t.Errorf("while the move goes again the node is at %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`gates[2]()`), poll(`el('b').dataset.fuiBoardAt === '400 60' && `+idle))
+	asked("after a dropped move", "other, b to 400 60")
+
+	// The server has the change, and only its answer is lost.
+	chromedptest.MustDo(t, tab, do(`hold(true)`), step("b", "ArrowDown"), poll(`gates.length === 1`), do(`fire('#other')`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`el('b').dataset.fuiBoardAt === '400 80' && `+idle), poll(frames))
+	chromedptest.MustDo(t, tab, do(`el('b', '[data-fui-board-out]').click(); el('stuck', '[data-fui-board-in]').click()`), poll(`gates.length === 3`), do(`fire('#other')`), poll(`gates.length === 4`))
+	if got := ask(t, tab, `said()`); strings.Contains(got, "joined") {
+		t.Errorf("before the answer the board says %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`gates[3]()`), poll(`said().includes('Third')`), poll(frames))
+	asked("after two lost answers", "other, b to 400 60, b to 400 80, other, b out stuck in, other")
+	if got := ask(t, tab, `[gates.length, el('b', '[data-fui-board-out]').ariaPressed]`); got != "4,false" {
+		t.Errorf("after the lost answers: %s", got)
+	}
+
+	// The reader has gone to another page, whose control drops the move.
+	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/record?id=1')`), poll(`view()?.ariaLabel === 'Record 1' && !!el('a').style.left`), do(`hold()`), step("a", "ArrowDown"), poll(`gates.length === 1`),
+		do(`window.__gofastr.navigate('/record?id=2')`), poll(`view()?.ariaLabel === 'Record 2' && !!el('a').style.left`), do(`fire('#other')`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`gates.length === 3`), do(`gates[2]()`), poll(idle))
+	for range 100 {
+		if strings.Contains(h.log(), "1 a") {
+			break
+		}
+		chromedptest.MustDo(t, tab, poll(frames))
+	}
+	asked("on the next page", "other, b to 400 60, b to 400 80, other, b out stuck in, other, other, 1 a to 40 60")
+}
+
+// A control that an update brings while a request is out waits too, and one
+// around the button that sent it does not.
+func TestNewControlsWait(t *testing.T) {
+	_, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`hold()`), step("b", "ArrowDown"), poll(`gates.length === 1`),
+		do(`swap((html) => html.replace('Some text', '<button data-cui-rpc="/other" data-cui-rpc-signal="board" name="new">New</button>'))`), poll(frames))
+	if got := ask(t, tab, `[el('b', '[name=new]').inert, at('b')]`); got != "true,400 60" {
+		t.Errorf("while a move is out a new button is inert, and the node is at: %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`gates[0]()`), poll(`el('b').dataset.fuiBoardAt === '400 60' && `+idle),
+		do(`document.activeElement.blur(); const other = document.querySelector('#other'), box = document.createElement('div'); box.setAttribute('data-cui-rpc-signal', 'board'); other.before(box); box.append(document.createElement('select'), other); fire('#other')`), poll(`gates.length === 2`))
+	if got := ask(t, tab, `[box.inert, box.firstChild.inert, other.inert]`); got != "false,true,false" {
+		t.Errorf("around the button that asks: %s", got)
+	}
+}
+
+// Two boards can come in one answer.
+func TestTwoBoardsInOneRegion(t *testing.T) {
+	_, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`window.both = () => swap((html) => { html = html.replace('Some text', '<input name="note">'); return html + html.replaceAll('id="board', 'id="late'); }); both()`), poll(`!!document.querySelector('#late [data-fui-board-node]')?.style.left`),
+		do(`window.late = (s) => document.querySelector('#late [data-fui-board-node="b"] ' + s); document.querySelector('#late-zoom-in').click(); late('[name]').value = 'typed'; late('[name]').focus()`))
+	const seen = `[window.__gofastr._board.boardOf(document.querySelector('#late')).zoom, late('[name]').value, document.activeElement === late('[name]'), document.querySelector('#late').classList.contains('is-joining'), said()]`
+	chromedptest.MustDo(t, tab, do(`late('[data-fui-board-out]').click(); late('[name]').focus()`))
+	before := ask(t, tab, seen)
+	chromedptest.MustDo(t, tab, do(`both()`), poll(frames), do(`both()`), poll(frames))
+	if got := ask(t, tab, seen); got != before || !strings.HasPrefix(got, "1.25,typed,true,true,") || !strings.Contains(got, "Choose what Second goes to") {
+		t.Errorf("after an update the second board has %s, want %s", got, before)
+	}
+}
+
+// In a dialog the page around it is silent, so the board speaks inside it.
+func TestTheBoardSpeaksInADialog(t *testing.T) {
+	_, tab := openBoard(t)
+	const line = `[...document.querySelectorAll('p[role=status].fui-visually-hidden')].map((e) => e.closest('dialog, #region, main, body').id || e.parentNode.tagName)`
+	if got := ask(t, tab, line); got != "BODY" {
+		t.Errorf("on the page the board speaks in %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`const box = document.createElement('dialog'); box.id = 'box'; document.body.append(box); box.append(document.querySelector('#region')); box.showModal()`), step("b", "ArrowDown"))
+	if got := ask(t, tab, `[`+line+`, said()]`); got != "box,Second is 400 across and 60 down." {
+		t.Errorf("in a dialog the board speaks in and says %s", got)
+	}
+	chromedptest.MustDo(t, tab, poll(`el('b').dataset.fuiBoardAt === '400 60' && `+idle), do(`document.activeElement.blur()`),
+		do(`box.close(); document.body.append(document.querySelector('#region')); document.querySelector('#region').dataset.cuiWidget = ''; swap()`))
+	if got := ask(t, tab, line); got != "region" {
+		t.Errorf("in a widget the board speaks in %s", got)
+	}
+}
+
+// A wire is joined when the server took it.
+func TestARefusedWireIsNotJoined(t *testing.T) {
+	_, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`window.__gofastr.fetch = async () => new Response('{"error": "no"}', { status: 422, headers: { 'Content-Type': 'application/json' } }); el('b', '[data-fui-board-out]').click(); el('stuck', '[data-fui-board-in]').click()`),
+		poll(`!!document.querySelector('[data-fui-board-send]')`), poll(idle), poll(frames))
+	if got := ask(t, tab, `said()`); strings.Contains(got, "Third") {
+		t.Errorf("after a refusal the board says %s", got)
+	}
+}
+
+// Nothing stays of the boards of pages the reader left but where they looked.
+func TestAPageThatWasLeftIsLetGo(t *testing.T) {
+	_, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`window.left = []`))
+	for _, id := range []string{"1", "2", "3"} {
+		chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/record?id=`+id+`')`), poll(`view()?.ariaLabel === 'Record `+id+`' && !!el('a').style.left`), step("a", "ArrowDown"), poll(`document.querySelectorAll('[data-fui-board-send]').length === 1 && `+idle), do(`left.push(new WeakRef(document.querySelector('canvas')))`))
+	}
+	const place = `zoom() + ' ' + Math.round(mid(el('a')).x)`
+	before := ask(t, tab, `(document.querySelector('#board-zoom-in').click(), `+place+`)`)
+	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/none')`), poll(`!view()`), poll(frames))
+	if got := ask(t, tab, `[document.querySelectorAll('[data-fui-board-send]').length, document.querySelectorAll('p[role=status].fui-visually-hidden').length]`); got != "0,0" {
+		t.Errorf("the page has the forms and lines of the boards before: %s", got)
+	}
+	for i := 0; i < 20 && ask(t, tab, `left.some((ref) => ref.deref())`) == "true"; i++ {
+		chromedptest.MustDo(t, tab, poll(`new Promise((r) => setTimeout(() => r(true), 100))`), chromedptest.Send(heapprofiler.CollectGarbage, cdp.Empty{}))
+	}
+	if got := ask(t, tab, `left.map((ref) => !!ref.deref())`); got != "false,false,false" {
+		t.Errorf("the page still holds the boards before: %s", got)
+	}
+	chromedptest.MustDo(t, tab, chromedp.NavigateBack(), poll(`view()?.ariaLabel === 'Record 3' && !!el('a').style.left`))
+	if got := ask(t, tab, place); got != before {
+		t.Errorf("the last board comes back at %s, want %s", got, before)
+	}
+}
+
+// An answer that comes before the browser told of a scroll by keys leaves the
+// board where they took it.
+func TestAnUpdateRightAfterAKey(t *testing.T) {
+	_, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`for (let i = 0; i < 3; i++) document.querySelector('#board-zoom-in').click(); view().scrollTo(0, 0)`), poll(frames),
+		do(`el('stuck', '`+grip+`').focus({ preventScroll: true }); type('keydown', 'ArrowDown', { shiftKey: true }); window.was = sizes(); swap()`), poll(frames))
+	if got := ask(t, tab, `[sizes() === was, was !== '0 0', sizes(), was]`); !strings.HasPrefix(got, "true,true") {
+		t.Errorf("the update took the board away from where the key put it: %s", got)
+	}
+}
+
+// A board that is off the page when its answer comes is as it was when it is back.
+func TestAnAnswerToABoardThatIsAway(t *testing.T) {
+	_, tab := openBoard(t)
+	const place = `zoom() + ' ' + sizes()`
+	chromedptest.MustDo(t, tab, do(`for (let i = 0; i < 3; i++) document.querySelector('#board-zoom-in').click(); hold()`), step("a", "ArrowDown"), poll(`gates.length === 1`), poll(frames))
+	before := ask(t, tab, place)
+	chromedptest.MustDo(t, tab, do(`const real = window.fetch; window.fetch = async () => { window.fetch = real; return new Response('{"error": "no"}', { status: 422, headers: { 'Content-Type': 'application/json' } }); }; document.querySelector('#region').replaceChildren(); gates[0]()`), poll(idle), poll(frames), do(`swap()`), poll(frames))
+	if got := ask(t, tab, `[at('a'), `+place+`]`); got != "40 40,"+before {
+		t.Errorf("the board comes back at %s, want %s", got, before)
+	}
+}
+
+// A click on a board that came a moment ago does nothing, and breaks nothing.
+func TestAClickBeforeTheBoardIsReady(t *testing.T) {
+	_, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`swap(); el('b').click(); el('b', '[data-fui-board-out]').click()`), poll(frames))
+	if got := ask(t, tab, `document.querySelector('#board').classList.contains('is-joining')`); got != "false" {
+		t.Error("the click started a wire")
+	}
+}
+
+// The button beside the board that the reader pressed is replaced too, and has
+// the focus again when it has an id.
+func TestAControlBesideTheBoardKeepsTheFocus(t *testing.T) {
+	_, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`window.beside = () => swap((html) => '<button id="run">Run</button><button>Stop</button><button aria-controls="list">Menu</button>' + html); beside()`), poll(`!!el('b')?.style.left`), do(`document.querySelector('#run').focus(); beside()`), poll(frames))
+	if got := ask(t, tab, `document.activeElement.id`); got != "run" {
+		t.Errorf("after an update the focus is on %q", got)
+	}
+	chromedptest.MustDo(t, tab, do(`document.querySelector('[aria-controls=list]').focus(); beside()`), poll(frames))
+	if got := ask(t, tab, `document.activeElement.textContent`); got != "Menu" {
+		t.Errorf("after an update the focus is on %q, want the menu", got)
+	}
+	chromedptest.MustDo(t, tab, do(`document.querySelector('#run + button').focus(); beside()`), poll(frames))
+	if got := ask(t, tab, `document.activeElement.tagName`); got != "BODY" {
+		t.Errorf("a button without an id gave the focus to %s", got)
+	}
+}

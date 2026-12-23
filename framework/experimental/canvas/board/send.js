@@ -1,0 +1,136 @@
+// canvas-board-send: sends what the reader changed on a board, one change at a
+// time, through the RPC of the board's forms. Loaded by the kernel on
+// [data-fui-board-edit].
+(() => {
+  'use strict';
+  const NAME = 'canvas-board-send';
+  const NS = window.__gofastr = window.__gofastr || {};
+  if (NS.loadedModules && Object.prototype.hasOwnProperty.call(NS.loadedModules, NAME)) return;
+  NS.loadedModules = NS.loadedModules || {};
+  NS.loadedModules[NAME] = true;
+  // The kernel does not see the forms of a board, which are in a template.
+  if (!document.__fuiStaticDispatch) NS.loadModule('rpc').catch(() => {});
+
+  const kit = NS._board, ASKS = 'data-cui-rpc-signal';
+
+  // The answer to a change is a whole board, and rpc.js drops a request when
+  // another asks for the same signal. So they take turns. going has what a
+  // request is out for: a control of the page, or a form of a board, which can be
+  // the board of a page before, with its change. waiting has the boards whose
+  // turn it is not yet, and shut the controls that are inert meanwhile.
+  const going = new Map(), waiting = new Set(), shut = new Set();
+  const signalOf = (el) => el.getAttribute(ASKS);
+  const the = (signal) => '[' + ASKS + '="' + CSS.escape(signal) + '"]';
+  const out = (el) => el.hasAttribute('aria-busy');
+  // idle runs then when the request of el has its whole answer on the page.
+  const idle = (el, then) => new MutationObserver((_, watch) => {
+    if (out(el)) return;
+    watch.disconnect();
+    then();
+  }).observe(el, { attributeFilter: ['aria-busy'] });
+
+  function turns() {
+    shut.forEach((el) => { el.inert = false; });
+    shut.clear();
+    for (const one of going.keys()) {
+      const its = the(signalOf(one));
+      if (![...document.querySelectorAll('[data-fui-board-edit] > template')].some((el) => el.content.querySelector(its))) continue;
+      // What has the focus keeps it, and the controls around it wait alone.
+      const live = (el) => el.contains(one) || el.contains(document.activeElement);
+      for (const el of [...document.querySelectorAll(its)].flatMap((el) => live(el) ? [...el.querySelectorAll('button,input,select,textarea')] : el)) {
+        if (el.inert || live(el)) continue;
+        el.inert = true;
+        shut.add(el);
+      }
+    }
+  }
+  // over gives the next its turn, first of all the board b whose request it was.
+  function over(el, b) {
+    going.delete(el);
+    turns();
+    const all = new Set(b ? [b, ...waiting] : waiting);
+    waiting.clear();
+    all.forEach(next);
+  }
+  // A request that goes out all the same, of a control with the focus or a timer
+  // that ran, drops the one of a board.
+  kit.asked = (el) => {
+    if (!signalOf(el) || going.has(el)) return;
+    going.forEach((item, form) => { if (item && signalOf(form) === signalOf(el)) item.dropped = true; });
+    going.set(el, null);
+    idle(el, () => over(el));
+    turns();
+  };
+  // A control that comes with an update waits too, unless it gets the focus back.
+  kit.each(() => queueMicrotask(turns));
+
+  // One request at a time and in order: an answer can be a new board, whose
+  // forms send the next.
+  kit.send = (b, kind, values, said) => {
+    b.queue = b.queue.filter((old, i) => !i && b.out || old.kind !== 'move' || old.values.node !== values.node);
+    b.queue.push({ kind, values, said });
+    next(b);
+  };
+  // has says whether a board shows what item asks for.
+  const has = (b, { kind, values: { node, x, y, from, out, to, in: into } }) => kind === 'move'
+    ? String(b.nodes.get(node)?.at) === String([x, y])
+    : b.wires.some((wire) => JSON.stringify(wire) === JSON.stringify([from, out, to, into]));
+  function next(b) {
+    if (b.out || !b.queue.length) return;
+    const item = b.queue[0], form = b.root.querySelector(':scope > template').content.querySelector('[data-fui-board-send="' + CSS.escape(item.kind) + '"]');
+    // The server can have a change whose answer was dropped.
+    if (item.dropped) item.ok = has(b, item);
+    if (!form || item.dropped && item.ok) {
+      done(b, item);
+      return next(b);
+    }
+    if ([...going.keys()].some((el) => signalOf(el) && signalOf(el) === signalOf(form))) return waiting.add(b);
+    // The form of a refused request stays until now: its error is shown by it.
+    b.copy?.remove();
+    const copy = b.out = b.copy = document.importNode(form, true);
+    Object.assign(item, { ok: null, dropped: false });
+    going.set(copy, item);
+    for (const input of copy.querySelectorAll('input')) input.value = item.values[input.name];
+    const end = () => {
+      if (b.out !== copy) return;
+      b.out = null;
+      if (!item.dropped) done(b, item);
+      over(copy, b);
+    };
+    // A form that was never busy was not sent: rpc.js did not load.
+    copy.addEventListener('gofastr:formresult', ({ detail }) => {
+      item.ok = detail.ok;
+      if (!out(copy)) end();
+    });
+    idle(copy, end);
+    kit.parentOf(b).append(copy);
+    turns();
+    HTMLFormElement.prototype.requestSubmit.call(copy);
+    // A static export has no server, and says so.
+    if (document.__fuiStaticDispatch) end();
+    // An answer finds its form gone, and does nothing to the page that is here now.
+    if (!b.root.isConnected) copy.remove();
+  }
+  function done(b, item) {
+    b.queue.shift();
+    settle(b, item);
+    if (item.ok && item.said) kit.say(b, 'joined', item.said);
+    kit.draw(b);
+  }
+  // settle lets go of the place a move is held at: the server has it now, says
+  // another in the board it answered with (fresh), or refused it.
+  function settle(b, item, fresh) {
+    const { node, x, y } = item.values, n = b.nodes.get(node);
+    if (item.settled) return;
+    item.settled = true;
+    if (item.kind !== 'move') return;
+    if (item.ok && n && !fresh) n.at = [x, y];
+    kit.letGo(b, node);
+  }
+  kit.letGo = (b, node) => {
+    const moves = kit.keys?.board === b && kit.keys.id === node || b.queue.some((item) => !item.settled && item.values.node === node);
+    if (!moves) b.held.delete(node);
+  };
+  // The board that answers a move has it: what it says is newer.
+  kit.each((b) => { if (b.queue[0]?.ok) settle(b, b.queue[0], true); });
+})();

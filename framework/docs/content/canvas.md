@@ -326,9 +326,14 @@ The nodes are HTML, so a node's `Body` can hold a form, a table or a chart, and 
 | Pan | Drag the empty board, turn the wheel, or drag with a finger | Arrow keys on the board |
 | Zoom, 25% to 200% | The buttons, a pinch on a trackpad, or Ctrl or Cmd and the wheel | The buttons |
 
-A node lands on a multiple of 10, at most `board.Limit` (8000) from (0, 0) each way. The changes are sent one at a time and in order. The page's other controls that set the same signal take turns with the board: while one request is on its way the others cannot be used, and a change of the board waits for its answer. A node stays where the reader put it until your handler answers. When the handler refuses, the node goes back or the wire goes away, and the reader sees the message of your `handler.Errorf` in a toast. Nodes that a new board puts elsewhere move there in 0.3 seconds, or at once when the reader's system asks for less motion.
+A node lands on a multiple of 10, at most `board.Limit` (8000) from (0, 0) each way. The changes are sent one at a time and in order. The page's other controls that set the same signal take turns with the board: while one request is on its way the others cannot be used, and a change of the board waits for its answer. The control with the focus stays usable. When it, or a timer, asks for the signal meanwhile, the runtime drops the request of the board, and the board sends its change again after that answer if the answer does not show it. So your handler can get one change twice. A node stays where the reader put it until your handler answers. When the handler refuses, the node goes back or the wire goes away, and the reader sees the message of your `handler.Errorf` in a toast. Nodes that a new board puts elsewhere move there in 0.3 seconds, or at once when the reader's system asks for less motion.
 
-The zoom, the scroll, the keyboard focus, a drag, a half-drawn wire and what the reader typed in a node's fields survive an update of the board. A field that the server sends with a new value shows that value. The zoom and the scroll also survive leaving the page and coming back by a link or the Back button.
+The zoom, the scroll, the keyboard focus, a drag, a half-drawn wire and what the reader typed or chose in a node's fields survive an update of the board. The zoom and the scroll also survive leaving the page and coming back by a link or the Back button.
+
+- Give each field in a node a `name`, and an `id` too when a node has several of one name and their number can change. The browser finds a field by them. A field it does not find shows what the server sent.
+- Give a button in a node an `id` or a `name`, and one beside the board, in the same region, an `id`. It then has the focus again after the answer to it. A `ui.Menu` needs its `ID`.
+- A field that the server sends with a new value shows that value. After a save of its form a field shows what the server answered, unless the reader typed more since.
+- A field in an `interactive.LiveSearch` saves what the reader typed also when an update comes before it was sent.
 
 A board opens with every node in view, but at 75% or more, so that its dots stay large enough to press. The button "Show everything" goes as far down as it has to. Until the reader pans or zooms, the board does this again when a node is added or the view changes its size. A small `ui.Button` in a node is under 24 pixels high at 75%.
 
@@ -336,7 +341,7 @@ To keep the board in the page's address, answer with an `X-Gofastr-Push-State` h
 
 Without JavaScript the nodes are in a grid, with their forms and links, and the wires and ports are hidden. Each node says in words where its wires go. Screen readers read those words with JavaScript too.
 
-There is no way to mark several nodes, copy and paste, or draw freehand. A pointer moves a node only by a drag. Two readers of one board see each other's changes only when you [poll or push](reactivity.md) the board. A finger moves a node by its title and draws a wire from a dot, and a pinch on a touch screen does not zoom the board.
+There is no way to mark several nodes, copy and paste, or draw freehand. A pointer moves a node only by a drag. A reader who leaves the page while a change is on its way, and is back before its answer, sees the board without it until the next update. Two readers of one board see each other's changes only when you [poll or push](reactivity.md) the board. A finger moves a node by its title and draws a wire from a dot, and a pinch on a touch screen does not zoom the board.
 
 ## Draw a PNG
 

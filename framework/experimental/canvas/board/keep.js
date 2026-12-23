@@ -15,69 +15,130 @@
   // screen reader misses what a region said that is gone a moment later. In a
   // dialog that is inside it, since the rest of the page is inert.
   const parentOf = kit.parentOf = (b) => {
-    const widget = b.root.closest('[data-cui-widget]');
-    return widget?.isConnected ? widget : document.body;
+    const dialog = b.root.closest('dialog,[data-cui-widget]');
+    return dialog?.isConnected ? dialog : document.body;
   };
   const lines = new Map();
+  // The control that had the focus last, unless the reader left it for nothing.
+  let focus = null;
+  const place = (b) => {
+    const line = lines.get(b);
+    if (line.parentNode !== parentOf(b)) parentOf(b).append(line);
+  };
   kit.say = (b, key, vars) => {
     const line = lines.get(b);
     if (line) line.textContent = NS.say('', b.say[key], vars);
   };
-  const drop = () => lines.forEach((line, b) => {
-    if (b.root.isConnected) return;
-    line.remove();
-    lines.delete(b);
-  });
+  // drop lets go of what left the page.
+  const drop = () => {
+    if (!focus?.target.isConnected) focus = null;
+    lines.forEach((line, b) => {
+      if (b.root.isConnected) return;
+      line.remove();
+      b.copy?.remove();
+      lines.delete(b);
+    });
+  };
   window.addEventListener('gofastr:navigate', drop);
 
   // The control that had the focus, by what it is on the board. Several can
-  // have one name, and then their order tells.
+  // have one name, and then their order tells. A control beside the board, which
+  // the update replaced too, is found by its id, or a menu by that of its list.
   const KINDS = ['data-fui-board-grip', 'data-fui-board-out', 'data-fui-board-in', 'id', 'name'], NODE = '[data-fui-board-node]';
-  let focus = null;
+  const isBox = (el) => /^(checkbox|radio)$/.test(el.type);
   document.addEventListener('focusin', ({ target }) => {
-    const b = boardOf(target), kind = KINDS.find((name) => target.hasAttribute(name));
-    focus = b && { b, target, kind, id: target.closest(NODE)?.getAttribute('data-fui-board-node') };
+    const b = boardOf(target);
+    focus = { b, target, kind: KINDS.find((name) => target.hasAttribute(name)), id: target.closest(NODE)?.getAttribute('data-fui-board-node') };
+    // A dialog can take in a board that is on the page.
+    if (b) place(b);
   });
   // The reader left it for nothing; an update takes it off the page instead.
   document.addEventListener('focusout', ({ target }) => queueMicrotask(() => {
     if (target.isConnected && document.activeElement === document.body) focus = null;
   }));
-  function refocus(b) {
-    if (focus?.b !== b || document.activeElement !== document.body) return;
+  function same(b) {
     const { target, kind, id } = focus;
-    const alike = (el) => [...el?.querySelectorAll('[' + kind + ']') || []].filter((el) => el.getAttribute(kind) === target.getAttribute(kind));
-    const same = kind && alike(id ? b.nodes.get(id)?.el : b.root)[alike(target.closest(id ? NODE : '[data-fui-board]')).indexOf(target)];
-    (same || b.view).focus({ preventScroll: true });
-    if (same && target.selectionStart != null) same.setSelectionRange?.(target.selectionStart, target.selectionEnd);
+    const alike = (el) => [...el?.querySelectorAll('[' + CSS.escape(kind) + ']') || []]
+      .filter((el) => el.getAttribute(kind) === target.getAttribute(kind) && (!isBox(el) || el.value === target.value));
+    const old = alike(target.closest(id ? NODE : '[data-fui-board]')), now = alike(id ? b.nodes.get(id)?.el : b.root);
+    return kind && old.length === now.length && now[old.indexOf(target)];
+  }
+  function refocus(b) {
+    if (!focus || focus.target.isConnected || document.activeElement !== document.body) return;
+    const { target } = focus;
+    if (!focus.b) {
+      const its = ['id', 'aria-controls'].find((name) => target.getAttribute(name));
+      if (its) document.querySelector('[' + CSS.escape(its) + '="' + CSS.escape(target.getAttribute(its)) + '"]')?.focus({ preventScroll: true });
+      return;
+    }
+    if (focus.b !== b) return;
+    const to = same(b);
+    (to || b.view).focus({ preventScroll: true });
+    if (to && target.selectionStart != null) to.setSelectionRange?.(target.selectionStart, target.selectionEnd);
   }
 
-  // refill puts what the reader changed in a node's controls into the new ones.
-  // The server has the last word: a control it now sends with another value
-  // keeps that, and so does a form whose own answer this is.
-  const controls = (el) => [...el.querySelectorAll('input[name],select[name],textarea[name]')];
-  const isBox = (el) => /^(checkbox|radio)$/.test(el.type);
-  const marks = (list) => [...list.options].map((o) => [o.value, o.defaultSelected]).join('\n');
+  // has is what a control holds, and first what the server put in it.
+  const controls = (el) => [...el?.querySelectorAll('input[name],select[name],textarea[name]') || []];
+  const picks = (el, on) => JSON.stringify([...el.options].map((one) => [one.value, on(one)]));
+  const has = (el) => el.options ? picks(el, (one) => one.selected) : isBox(el) ? el.checked : el.value;
+  function sent(el) {
+    if (!el.options) return isBox(el) ? el.defaultChecked : el.defaultValue;
+    const all = [...el.options], one = el.multiple || all.find((one) => one.defaultSelected) || all.find((one) => !one.disabled);
+    return picks(el, el.multiple ? (one) => one.defaultSelected : (it) => it === one);
+  }
+  // A script sets a hidden field's value where the server's was, so that is read
+  // when the board comes. asked is the last request that went out with a control,
+  // and what that held: rpc.js drops one when another sets its signal.
+  const first = new WeakMap(), asked = new WeakMap(), last = new Map();
+  new MutationObserver((all) => all.forEach(({ target }) => {
+    const signal = target.getAttribute('data-cui-rpc-signal'), before = last.get(signal), ask = { by: target };
+    if (before?.by === target) last.delete(signal);
+    if (!target.hasAttribute('aria-busy')) return;
+    if (last.has(signal)) before.dropped = true;
+    if (signal) last.set(signal, ask);
+    if (boardOf(target)) for (const el of [target, ...controls(target.form || target)]) asked.set(el, { ask, now: has(el) });
+    kit.asked?.(target);
+  })).observe(document, { subtree: true, attributeFilter: ['aria-busy'] });
+
+  // refill puts what the reader changed in a control into the new one, and says
+  // whether the server has yet to hear of it. The server has the last word: a
+  // control it now sends with another value keeps that, and so does one whose own
+  // answer this is, unless the reader changed it since.
   function refill(from, to) {
-    if (from.type === 'file' || from.closest('[aria-busy]')) return;
-    const [now, first] = isBox(from) ? ['checked', 'defaultChecked'] : ['value', 'defaultValue'];
-    if (!from.options) {
-      if (from[first] === to[first]) to[now] = from[now];
-    } else if (marks(from) === marks(to)) [...to.options].forEach((o, i) => { o.selected = from.options[i].selected; });
+    const now = has(from), was = first.get(from), next = first.get(to), went = asked.get(from);
+    const own = went?.ask.by.hasAttribute('aria-busy');
+    if (now === has(to) || now === (own ? went.now : was) || !own && next !== was && next !== went?.now) return false;
+    if (from.type === 'file') to.files = from.files;
+    else if (from.options) {
+      const on = new Set([...from.selectedOptions].map((one) => one.value));
+      for (const one of to.options) one.selected = on.has(one.value);
+    } else if (isBox(from)) to.checked = from.checked;
+    else to.value = from.value;
+    // A closed list shows what was picked, and goes back to its default.
+    if (from.ariaExpanded === 'false') to.defaultValue = to.value;
+    if (went) asked.set(to, went);
+    return from.role !== 'combobox' && (went?.now !== now || went.ask.dropped);
   }
 
   kit.each((b, was) => {
-    drop();
-    const line = lines.get(b) || Object.assign(document.createElement('p'), { className: 'fui-visually-hidden', role: 'status' });
-    lines.set(b, line);
-    if (line.parentNode !== parentOf(b)) parentOf(b).append(line);
-    if (!was) return;
-    for (const [id, { el }] of was.nodes) {
-      const left = controls(el);
-      for (const to of b.nodes.has(id) ? controls(b.nodes.get(id).el) : []) {
-        const i = left.findIndex((from) => from.name === to.name && from.type === to.type && (!isBox(to) || from.value === to.value));
-        if (i >= 0) refill(left.splice(i, 1)[0], to);
+    setTimeout(drop);
+    if (!lines.has(b)) lines.set(b, Object.assign(document.createElement('p'), { className: 'fui-visually-hidden', role: 'status' }));
+    place(b);
+    const back = [], keyOf = (el) => JSON.stringify([el.id, el.name, el.type, isBox(el) && el.value]);
+    b.nodes.forEach(({ el }, id) => {
+      const left = controls(was?.nodes?.get(id)?.el), here = controls(el);
+      for (const to of here) first.set(to, sent(to));
+      for (const to of here) {
+        // Those that cannot be told apart keep their order, if none came or went.
+        const [from, now] = [left, here].map((all) => all.filter((el) => keyOf(el) === keyOf(to)));
+        if (from.length === now.length && refill(from[now.indexOf(to)], to)) back.push(to);
       }
-    }
-    queueMicrotask(() => refocus(b));
+    });
+    if (was) queueMicrotask(() => {
+      // It hears of it as if it were typed again: a form that saves as the reader
+      // types starts over, and one that asks before they leave knows.
+      for (const el of back) for (const its of ['input', 'change']) el.dispatchEvent(new Event(its, { bubbles: true }));
+      refocus(b);
+    });
   });
 })();

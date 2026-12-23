@@ -254,8 +254,9 @@ func workflowControls(v workflowView) render.HTML {
 		do := v.changeWith("add", "kind", kind.Name)
 		items[i] = ui.MenuItem{Label: kind.Label, Icon: ui.Icon(kind.Icon, ui.IconConfig{}), Do: &do}
 	}
+	// The board gives the focus back to a control beside it by its ID.
 	button := func(label, icon, edit string, variant ui.ButtonVariant) render.HTML {
-		return ui.Button(ui.ButtonConfig{Label: label, Icon: icon, Variant: variant, ExtraAttrs: v.change(edit).Attrs()})
+		return ui.Button(ui.ButtonConfig{ID: "workflow-" + edit, Label: label, Icon: icon, Variant: variant, ExtraAttrs: v.change(edit).Attrs()})
 	}
 	run := button("Run 20 orders", "play", "run", ui.ButtonPrimary)
 	if v.Running {

@@ -23,15 +23,17 @@ invariants:
       - test: framework/experimental/canvas/board.TestARefusedMoveGoesBack
       - test: framework/experimental/canvas/board.TestConnecting
   - id: changes-go-one-at-a-time
-    rule: A change is sent when the answer to the one before it is on the page, through the form that answer brought, and a request that fails or cannot be sent does not stop the next. Of the moves of one node that wait, only the last is sent. The board waits for the page's other controls that set its signal and for the board of a page before, and while it or one of them has a request out the rest are inert, since rpc.js drops a request when another asks for the same signal. No answer changes a page the reader has gone to.
+    rule: A change is sent when the answer to the one before it is on the page, through the form that answer brought, and a request that fails or cannot be sent does not stop the next. Of the moves of one node that wait, only the last is sent. The board waits for the page's other controls that set its signal and for the board of a page before, and while it or one of them has a request out the rest are inert, also one an update brings, since rpc.js drops a request when another asks for the same signal. The control with the focus, or a timer, can ask all the same. A change whose request was dropped is sent again after that answer, unless the board then has it. No answer changes a page the reader has gone to.
     enforced_by:
       - test: framework/experimental/canvas/board.TestMovesGoInOrder
       - test: framework/experimental/canvas/board.TestTheQueueGoesOn
       - test: framework/experimental/canvas/board.TestTheOtherControlsWait
+      - test: framework/experimental/canvas/board.TestNewControlsWait
+      - test: framework/experimental/canvas/board.TestADroppedChangeGoesAgain
       - test: framework/experimental/canvas/board.TestARecordKeepsItsChanges
       - test: framework/experimental/canvas/board.TestALateAnswerLeavesTheNextPageAlone
   - id: an-update-keeps-the-readers-place
-    rule: The zoom, the scroll, the keyboard focus, a drag and a wire still to be joined survive an update of the board, and the zoom and the scroll another page and back. So does what the reader typed or chose in a node's controls, but not in one the server now sends with another value. A focus that is elsewhere stays there. A drag of a node, and a wire from a port, that the update took away end. A node the update moved goes there in 0.3 seconds or at once for less motion. A view of another size, such as one that was hidden, and a new node show every node to a reader who has not panned or zoomed. Two pages of one address path, such as two records, keep their boards apart, and a board in the layout stays the same one on the next page. The page holds on to no board that was replaced.
+    rule: The zoom, the scroll, the keyboard focus, a drag and a wire still to be joined survive an update of the board, and the zoom and the scroll another page and back. So does the focus of a control beside the board that has an id and was replaced too, and what the reader typed or chose in a node's fields, but not in one the server now sends with another value, nor in one whose own answer this is and that did not change since. A field is found by its id, name and type, and its place among those that share them if their number is the same. One the server has yet to hear of fires input and change, so a form that saves as the reader types saves it; what the server refused is not sent again. A focus that is elsewhere stays there. A drag of a node, and a wire from a port, that the update took away end. A node the update moved goes there in 0.3 seconds or at once for less motion. A view of another size, such as one that was hidden, and a new node show every node to a reader who has not panned or zoomed. Two pages of one address path, such as two records, keep their boards apart, and a board in the layout stays the same one on the next page. Several boards can come in one answer. The page holds on to no board that was replaced or left, nor to its forms.
     enforced_by:
       - test: framework/experimental/canvas/board.TestAnUpdateDuringADrag
       - test: framework/experimental/canvas/board.TestAnUpdateMovesANode
@@ -39,22 +41,32 @@ invariants:
       - test: framework/experimental/canvas/board.TestANewNodeShows
       - test: framework/experimental/canvas/board.TestADragOfWhatIsGone
       - test: framework/experimental/canvas/board.TestAnUpdateKeepsWhatIsTyped
+      - test: framework/experimental/canvas/board.TestAnUpdateWhileTyping
+      - test: framework/experimental/canvas/board.TestAnUpdateKeepsWhatIsPicked
+      - test: framework/experimental/canvas/board.TestAnUpdateFindsTheField
+      - test: framework/experimental/canvas/board.TestAnUpdateRightAfterAKey
+      - test: framework/experimental/canvas/board.TestAnAnswerToABoardThatIsAway
+      - test: framework/experimental/canvas/board.TestTwoBoardsInOneRegion
+      - test: framework/experimental/canvas/board.TestAControlBesideTheBoardKeepsTheFocus
       - test: framework/experimental/canvas/board.TestAnUpdateLeavesTheFocusAlone
       - test: framework/experimental/canvas/board.TestARecordKeepsItsChanges
       - test: framework/experimental/canvas/board.TestTheBoardsThatAreKept
       - test: framework/experimental/canvas/board.TestABoardInTheLayout
       - test: framework/experimental/canvas/board.TestAnOldBoardIsLetGo
+      - test: framework/experimental/canvas/board.TestAPageThatWasLeftIsLetGo
       - test: framework/experimental/canvas/board.TestAWireWaitsForItsEnd
       - test: framework/experimental/canvas/board.TestConnecting
       - test: framework/experimental/canvas/board.TestPanAndZoom
       - test: framework/experimental/canvas/board.TestMovingByKeyboard
   - id: a-keyboard-does-what-a-pointer-does
-    rule: The arrow keys on a node's title move it, and Enter on two ports joins them; each says what it did, in the language of Config.Ctx, in a status region outside the board, which an update does not take away. A wire is said to be joined when the server took it. Keys that repeat are one move, sent when the key comes up or the title or the window loses the focus. Escape ends a drag or a wire and sends nothing, and one that ended neither goes on to the page. Keys with Ctrl, Cmd or Alt and those of an input method stay the browser's.
+    rule: The arrow keys on a node's title move it, and Enter on two ports joins them; each says what it did, in the language of Config.Ctx, in a status region outside the board, which an update does not take away, and inside the dialog when the board is in one. A wire is said to be joined when the server took it. Keys that repeat are one move, sent when the key comes up or the title or the window loses the focus. Escape ends a drag or a wire and sends nothing, and one that ended neither goes on to the page. Keys with Ctrl, Cmd or Alt and those of an input method stay the browser's.
     enforced_by:
       - test: framework/experimental/canvas/board.TestMovingByKeyboard
       - test: framework/experimental/canvas/board.TestConnecting
       - test: framework/experimental/canvas/board.TestAWireWaitsForItsEnd
       - test: framework/experimental/canvas/board.TestADragThatEndsInNothing
+      - test: framework/experimental/canvas/board.TestTheBoardSpeaksInADialog
+      - test: framework/experimental/canvas/board.TestARefusedWireIsNotJoined
       - test: framework/experimental/canvas/board.TestWhatTheBoardLeavesAlone
       - test: framework/experimental/canvas/board.TestAxe
   - id: the-board-scrolls
@@ -115,10 +127,10 @@ decisions:
         why: The reader would learn of a refusal long after the change, with others made on top of it.
     revisit_if: Several readers have to edit one board at the same time.
     upholds: [the-server-has-the-board, changes-go-one-at-a-time]
-  - id: four-modules
+  - id: five-modules
     date: 2026-12-22
     status: accepted
-    decision: canvas-board places the nodes and wires, canvas-board-keep keeps what the reader is in the middle of over an update, canvas-board-view pans and zooms, and canvas-board-edit moves nodes, joins them and sends. A board without actions does not load the last, and each stays under the 3 KB goal for a module.
+    decision: canvas-board places the nodes and wires, canvas-board-keep keeps what the reader is in the middle of over an update, canvas-board-view pans and zooms, canvas-board-edit moves nodes and joins them, and canvas-board-send sends that. A board without actions does not load the last two, and each stays under the 3 KB goal for a module.
     rejected:
       - option: One module with an exception from the size goal.
         why: A board that is only shown would load the editor.
