@@ -30,7 +30,7 @@ func main() {
 	mux.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Add("Set-Cookie", "a=1; Path=/")
-		w.Header().Add("Set-Cookie", "b=2; Expires=Wed, 23 Dec 2026 00:00:00 GMT")
+		w.Header().Add("Set-Cookie", "b=2; Expires=Fri, 31 Dec 9999 23:59:59 GMT")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"method": r.Method, "uri": r.URL.RequestURI(), "host": r.Host, "x": r.Header["X-Test"], "body": string(body),
 			"remote": r.RemoteAddr, "tls": r.TLS != nil, "encoding": r.Header.Get("Accept-Encoding"), "page": r.Header.Get("X-Gofastr-Page"), "length": r.ContentLength,
