@@ -113,7 +113,10 @@ func (a *App) inDevReadTx(ctx context.Context, fn func(context.Context, devReadT
 	}
 	defer conn.Close()
 	defer func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }()
-	if _, err := conn.ExecContext(ctx, "BEGIN READ ONLY"); err != nil {
+	end, _ := ctx.Deadline()
+	limit := max(time.Until(end), 0) + time.Second
+	begin := fmt.Sprintf("BEGIN READ ONLY; SET LOCAL statement_timeout = %d", limit.Milliseconds())
+	if _, err := conn.ExecContext(ctx, begin); err != nil {
 		return err
 	}
 	return fn(ctx, conn)
