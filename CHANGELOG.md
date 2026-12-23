@@ -209,6 +209,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `/llm-pages.md` links `/api/llm.md` only when the app serves it. A static
+  export and an app without entities linked a page that is not there.
 - A static export under a base path keeps a video's poster and a button's
   `formaction` on that path.
 - Applying a schema diff no longer fails when two entities on one table gain the

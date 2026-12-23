@@ -42,6 +42,11 @@ invariants:
     rule: The llm.md handlers answer Cache-Control private, no-store.
     enforced_by:
       - test: core-ui/app.TestMarkdownHandlersArePrivate
+  - id: page-index-links-a-served-api-index
+    rule: The page index links /api/llm.md only when the server that answers it serves that route; an exported index never does, since an export writes no such file.
+    enforced_by:
+      - test: framework.TestLLMPagesAPILinkMatchesRoutes
+      - test: framework/static.TestExportIndexLinksUseBasePath
   - id: markdown-honours-guards
     rule: The llm.md index and a screen's document run its region guards and resolvers, and a failed guard read yields no page.
     enforced_by:
