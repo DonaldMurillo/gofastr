@@ -78,25 +78,50 @@ func (h *Hub) verify(ctx context.Context, s string) (descriptor, bool) {
 // maskedInput starts a form's CSRF field, whose value gets a fresh mask in every render.
 var maskedInput = strings.TrimSuffix(middleware.CSRFHiddenInput("m1."), `">`)
 
-// contentTag hashes a region's HTML without the masks of its CSRF fields, so a form alone is no change.
+// contentTag hashes a region's HTML without what every render stamps anew, so a form alone is no change.
 func contentTag(html render.HTML) string {
 	h := sha256.New()
 	var buf [512]byte
-	for s := string(html); s != ""; {
-		part, rest, field := strings.Cut(s, maskedInput)
-		for part != "" {
-			n := copy(buf[:], part)
+	write := func(s string) {
+		for s != "" {
+			n := copy(buf[:], s)
 			h.Write(buf[:n])
-			part = part[n:]
+			s = s[n:]
 		}
-		if field {
-			h.Write(buf[:copy(buf[:], maskedInput)])
-			_, rest, _ = strings.Cut(rest, `"`)
+	}
+	for s := string(html); s != ""; {
+		i := strings.Index(s, "<input ")
+		if i < 0 {
+			write(s)
+			break
 		}
-		s = rest
+		before, after := unstamped(s[i:])
+		write(s[:i])
+		write(before)
+		s = after
 	}
 	var sum [sha256.Size]byte
 	return hex.EncodeToString(h.Sum(sum[:0])[:8])
+}
+
+// unstamped cuts the value out of the input s starts with when each render
+// gives it another: a CSRF field, or one marked data-hui-carry="new".
+func unstamped(s string) (before, after string) {
+	if rest, ok := strings.CutPrefix(s, maskedInput); ok {
+		_, after, _ = strings.Cut(rest, `"`)
+		return maskedInput, after
+	}
+	end := strings.IndexByte(s, '>') + 1
+	if end == 0 {
+		end = len(s)
+	}
+	const value = ` value="`
+	at := strings.Index(s[:end], value)
+	if at < 0 || !strings.Contains(s[:end], ` data-hui-carry="new"`) {
+		return s[:end], s[end:]
+	}
+	_, after, _ = strings.Cut(s[at+len(value):], `"`)
+	return s[:at], after
 }
 
 func regionAddrs(spec *RegionSpec, p map[string]string) []string {
