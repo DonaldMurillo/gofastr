@@ -2238,6 +2238,15 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// TestConfirmedCheckableRPC). Core keeps only the put-back for a
 		// missing rpc.js, paid for by dropping guards it repeated.
 		"rpc": 5399,
+		// 3293 measured + 2 (2026-12-22), over the goal by the owner's
+		// decision (over-the-size-goal in primitives/runtime/rtc). It
+		// bought an answer that says which offer it is for
+		// (TestRTCAnswerToAnotherOfferIsDropped) and goes to the newest
+		// one only (TestRTCOnlyTheNewestOfferIsAnswered), and a limit on
+		// replacements over time in place of three in all, so a call
+		// outlives more of them (TestRTCCallSurvivesAFarSideThatStartsOver,
+		// TestRTCFourthReplacementWaits).
+		"rtc": 3295,
 	}
 	const coreOverride = 0
 
