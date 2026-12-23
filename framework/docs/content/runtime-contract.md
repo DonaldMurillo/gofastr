@@ -36,8 +36,18 @@ any replica serves any request.
 
 On a full document request, the host can inline component CSS that fits the
 first-paint budget. It prepares a smaller subset when the full bundle is
-too large. By default, a host learns which stylesheet combinations recur
-and caches them on repeat use. Configure reuse per host with
+too large. When CSS is minified, the inlined copy leaves out the fallback of
+a `var()` whose token the theme sets and no registered sheet or
+`WithCustomCSS` rule can take away. An empty fallback, a keyword such as
+`inherit` and one that reads `var()`, `env()`, `attr()`, `if()` or a custom
+function stay, and linked sheets keep every fallback. The host does not read a
+stylesheet you link through `WithHeadHTML` or a screen's `HeadHTML()`, or
+one you add with `registry.RegisterRuntimeStyle` after its first page, so do
+not unset a theme token there. If one of the sheets it reads has an open or
+broken bracket, string, comment or URL, every fallback stays.
+
+By default, a host learns which stylesheet combinations recur and caches
+them on repeat use. Configure reuse per host with
 `uihost.WithFirstPaintCache`.
 For example, an application with changing traffic can raise the limit on
 cached CSS and expire entries after ten minutes without a hit.

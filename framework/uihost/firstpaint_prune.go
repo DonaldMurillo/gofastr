@@ -461,14 +461,16 @@ func scanPrelude(css string, i int) (int, bool) {
 	return 0, false
 }
 
-func matchBrace(css string, open int) (int, bool) {
+func matchBrace(css string, open int) (int, bool) { return matchPair(css, open, '{', '}') }
+
+func matchPair(css string, open int, opener, closer byte) (int, bool) {
 	depth := 0
 	for i := open; i < len(css); {
 		switch css[i] {
-		case '{':
+		case opener:
 			depth++
 			i++
-		case '}':
+		case closer:
 			depth--
 			if depth == 0 {
 				return i, true
