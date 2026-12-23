@@ -136,6 +136,10 @@ invariants:
       - test: framework/migrate.TestEntitiesSharingATableDiffClean
     applies:
       - framework/migrate/primary_key.go
+  - id: live-diff-repeats-no-statement
+    rule: DiffSchema returns a statement once when several entities on one table each need it, as migrate generate does, so a column they all gain is added once and one that none of them declares any more is dropped once.
+    enforced_by:
+      - test: framework/migrate.TestEntitiesSharingATableChangeItOnce
   - id: sqlite-pragma-table-is-validated
     rule: A SQLite column read refuses a table name SafeIdent refuses before building its PRAGMA.
     enforced_by:

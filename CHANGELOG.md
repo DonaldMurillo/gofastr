@@ -209,6 +209,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Applying a schema diff no longer fails when two entities on one table gain the
+  same column, index or foreign key. The statement was in the change set twice,
+  and the second one undid the whole set.
 - Going back plays the mirrored slide, for the `slide` preset and for a typed
   `app.Slide`. The browser never matched the rule for it, so the page slid in
   the same direction as going forward.
