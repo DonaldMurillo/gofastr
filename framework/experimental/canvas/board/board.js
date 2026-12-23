@@ -95,7 +95,9 @@
     world.style.width = w * zoom + 'px';
     world.style.height = h * zoom + 'px';
     world.style.backgroundPosition = x + ' ' + y;
-    world.style.backgroundSize = 20 * zoom + 'px ' + 20 * zoom + 'px';
+    // Dots closer than 8 pixels are a grey area that hides the wires.
+    const gap = 20 * zoom * 2 ** Math.max(0, Math.ceil(Math.log2(0.4 / zoom))) + 'px';
+    world.style.backgroundSize = gap + ' ' + gap;
     b.layer.style.transform = 'translate(' + x + ',' + y + ') scale(' + zoom + ')';
     const [left, top] = low.map((v, i) => -v * zoom - at[i]);
     if (Math.abs(left - view.scrollLeft) + Math.abs(top - view.scrollTop) > 1) view.scrollTo({ left, top, behavior: 'instant' });

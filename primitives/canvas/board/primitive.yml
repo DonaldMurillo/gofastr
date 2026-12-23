@@ -82,7 +82,7 @@ invariants:
       - test: framework/experimental/canvas/board.TestWhatTheBoardLeavesAlone
       - test: framework/experimental/canvas/board.TestAxe
   - id: the-board-scrolls
-    rule: The board is a scroll container, so a wheel and a finger pan it without the board's own code, and only a node's title and its ports, 40 pixels large for a finger, keep a finger from scrolling. A board opens at 75% or more, so that what is pressed on it stays 24 pixels, and "Show everything" goes as far down as every node needs. A mouse pans it by a drag on what is no node and no control, and a zoom keeps what is under the pointer there. A drag keeps the pointer over an iframe and an update. One the browser cancels, or whose end the page did not see, changes nothing.
+    rule: The board is a scroll container, so a wheel and a finger pan it without the board's own code, and only a node's title and its ports, 40 pixels large for a finger, keep a finger from scrolling. A board opens at 75% or more, so that what is pressed on it stays 24 pixels, and "Show everything" goes as far down as every node needs. The dots of its grid are at least 8 pixels apart at any zoom, so that the wires show between them. A mouse pans it by a drag on what is no node and no control, and a zoom keeps what is under the pointer there. A drag keeps the pointer over an iframe and an update. One the browser cancels, or whose end the page did not see, changes nothing.
     enforced_by:
       - test: framework/experimental/canvas/board.TestABoardThatIsOnlyShown
       - test: framework/experimental/canvas/board.TestADragCrossesAFrame
