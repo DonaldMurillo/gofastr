@@ -3,10 +3,13 @@ package log
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRingSinkAppendsUnderCap(t *testing.T) {
@@ -108,3 +111,55 @@ func TestLogToolsKeepBigIntegers(t *testing.T) {
 		t.Errorf("ordinary number decodes as %T %v, want float64 200", s, s)
 	}
 }
+
+func TestDecodedEntryKeepsTheRecordsOwnFields(t *testing.T) {
+	for _, addSource := range []bool{false, true} {
+		ring := NewRingSink(4)
+		logger := slog.New(slog.NewJSONHandler(sinkWriter{ring}, &slog.HandlerOptions{AddSource: addSource}))
+		logger.Info("booked", "time", "tomorrow", "level", 3, "msg", map[string]any{"a": 1}, "source", "phone", "room", "b")
+		logger.WithGroup("order").Warn("late", "time", "noon")
+		got := ring.SnapshotDecoded()
+		if len(got) != 2 {
+			t.Fatalf("AddSource %v: %d entries, want 2", addSource, len(got))
+		}
+		if _, err := time.Parse(time.RFC3339, fmt.Sprint(got[0]["time"])); err != nil || got[0]["level"] != "INFO" || got[0]["msg"] != "booked" {
+			t.Errorf("AddSource %v: attributes replaced the record's own fields: %v", addSource, got[0])
+		}
+		source := "source"
+		if addSource {
+			source = "attr.source"
+		}
+		if got[0]["attr.time"] != "tomorrow" || fmt.Sprint(got[0]["attr.level"]) != "3" || got[0]["attr.msg"] == nil || got[0][source] != "phone" || got[0]["room"] != "b" {
+			t.Errorf("AddSource %v: an attribute was lost: %v", addSource, got[0])
+		}
+		if _, renamed := got[1]["attr.time"]; renamed || got[1]["msg"] != "late" {
+			t.Errorf("AddSource %v: a grouped attribute counts as the record's: %v", addSource, got[1])
+		}
+	}
+}
+
+func TestDecodedEntryLosesNoAttribute(t *testing.T) {
+	const line = `{"time":"T","level":"INFO","msg":"same","msg":"same","level":9007199254740993,"attr.time":"explicit","time":"mine"}`
+	got := decodeLogEntry([]byte(line))
+	want := map[string]string{"time": "T", "level": "INFO", "msg": "same", "attr.msg": "same", "attr.level": "9007199254740993", "attr.time": "explicit", "attr.attr.time": "mine"}
+	for name, value := range want {
+		if fmt.Sprint(got[name]) != value {
+			t.Errorf("%s = %v, want %s", name, got[name], value)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("decoded %v", got)
+	}
+	for _, line := range []string{`{"msg":"a",}`, `{"msg":"a"} {}`, `{"time":"T","msg":"cut`, `null`, `[]`, `"msg"`} {
+		if got := decodeLogEntry([]byte(line)); got != nil {
+			t.Errorf("%s decoded as %v", line, got)
+		}
+	}
+	if got := decodeLogEntry([]byte(` { "time" : "T" , "time" : "mine" , "user" : 1 } `)); got["time"] != "T" || got["attr.time"] != "mine" || len(got) != 3 {
+		t.Errorf("a line without msg decoded as %v", got)
+	}
+}
+
+type sinkWriter struct{ sink Sink }
+
+func (w sinkWriter) Write(p []byte) (int, error) { return len(p), w.sink.Write(p) }

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/internal/testdb"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
@@ -52,6 +53,12 @@ func TestBootWarnsOfAForeignKeyWithAnotherAction(t *testing.T) {
 	})
 }
 
+func circleEntity(table, other string) *entity.Entity {
+	ent := relatedTo(codeEntity(table, "id"), entity.BelongsTo("other", other, "other_id"))
+	ent.Config.Fields = append(ent.Config.Fields, schema.Field{Name: "other_id", Type: schema.String})
+	return ent
+}
+
 func TestBootAcceptsTheForeignKeysThereAre(t *testing.T) {
 	posts, notes := codeEntity("posts", "id"), linkEntity("notes", "post_id", true)
 	owned, own := linkEntity("notes", "post_id", true), linkEntity("notes", "post_id", true)
@@ -77,8 +84,8 @@ func TestBootAcceptsTheForeignKeysThereAre(t *testing.T) {
 	}
 	for name, reg := range map[string]fkReg{
 		"new tables": {posts, notes},
-		"a circle":   pair("id", "id", "alpha"),
-		"itself":     {circleEntity("alphas", "id", "alphas", "beta")},
+		"a circle":   {circleEntity("alphas", "betas"), circleEntity("betas", "alphas")},
+		"itself":     {circleEntity("alphas", "alphas")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, _ migrate.Dialect) {

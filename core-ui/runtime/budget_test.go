@@ -1688,7 +1688,15 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// 1379 measured + 2 (2026-12-22): nothing opens a stream between
 		// pagehide and pageshow, so a late DOM scan cannot reopen the one a
 		// hidden page closed (TestSSERetriesBackOffWithJitter).
-		"sse": 1381,
+		// 1540 measured + 2 (2026-12-22): a page that may share its stream
+		// with the viewer's other tabs loads sse-tabs and takes a stand-in
+		// from it (TestLiveTabsShareOneStream).
+		// 1566 measured + 2 (2026-12-23): an answer that names another
+		// viewer moves the page to that viewer's stream
+		// (TestLiveE2E_ASignInInsideTheAppLeavesTheSharedStream).
+		"sse": 1568,
+		// 2150 measured + 2 (2026-12-23): the one stream a viewer's tabs share.
+		"sse-tabs": 2152,
 		// envelope 7696 measured (7694 + 2 clearance; that measure
 		// already carries the seen-path tracking, the stable pane
 		// keys and the hash-carrying pending slot);
@@ -2224,9 +2232,30 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// in place until the response settles instead of clearing before fetch
 		// and clear synchronously on 2xx with a stale guard (2026-12-16,
 		// TestDispatchRPC_RetryKeepsErrorsUntilResponse).
+		// 4372 measured (+11) after a plain form follows its own redirect
+		// when a live region redrew without it before the answer
+		// (2026-12-22, TestPlainFormRefusesCrossOriginAssign).
+		// 4382 measured (+10) after a plain form's redirect hands the leave
+		// guard its target, so a save that redraws its own page keeps what
+		// another form holds (2026-12-22, TestLeaveGuardCarriesTheOtherForm).
+		// 4495 measured (+115) after the second press of a double click no
+		// longer sends the form its first press emptied, and a plain form
+		// with no answer says to check whether it went through (2026-12-22,
+		// TestSecondPressAfterAResetSendsNothing,
+		// TestPlainTransportAbortSurfacesFailure). Both read this module's
+		// own dispatch state; plus 2 clearance.
 		// 4374 measured (+13, 2 clearance) after a radio another one
 		// replaced while this module loaded is not sent (2026-12-22,
 		// TestChoiceRPCKeepsItsSelection).
+		// 4509 measured with both of these together; plus 2 clearance.
+		// 4566 measured (+57) after a send with no connection says that
+		// nothing was sent, and an RPC form's lost answer stays on screen as
+		// a plain form's does (2026-12-22, TestFormsAnswerOffline). The
+		// sentence depends on this module's own failure; plus 2 clearance.
+		// 4571 measured (+5) after the carry reads the answer before the
+		// page is left, so words are put aside only for a page that can take
+		// them (2026-12-22,
+		// TestLeaveGuardAsksWhenTheAnswerCannotTakeTheWords); plus 2 clearance.
 		// 5399 (5397 measured, +1023, 2 clearance): a clicked checkbox or
 		// radio whose request is refused or unanswered, or whose question
 		// is declined, goes back to the choice the server has. The record
@@ -2237,8 +2266,9 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// after an edit of the reader's (2026-12-22, TestRefusedCheckableRPCGoesBack,
 		// TestConfirmedCheckableRPC). Core keeps only the put-back for a
 		// missing rpc.js, paid for by dropping guards it repeated.
-		"rpc": 5399,
-		// 3293 measured + 2 (2026-12-22), over the goal by the owner's
+		// 5596 measured with the entries above it together; plus 2 clearance.
+		"rpc": 5598,
+		// 3296 measured + 2 (2026-12-23), over the goal by the owner's
 		// decision (over-the-size-goal in primitives/runtime/rtc). It
 		// bought an answer that says which offer it is for
 		// (TestRTCAnswerToAnotherOfferIsDropped) and goes to the newest
@@ -2246,7 +2276,7 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// replacements over time in place of three in all, so a call
 		// outlives more of them (TestRTCCallSurvivesAFarSideThatStartsOver,
 		// TestRTCFourthReplacementWaits).
-		"rtc": 3295,
+		"rtc": 3298,
 	}
 	const coreOverride = 0
 

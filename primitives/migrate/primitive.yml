@@ -98,6 +98,18 @@ invariants:
     rule: The union tells two relations apart by type, target and foreign-key columns, so a belongs_to declared on any version keeps its foreign key, index and column type when a has_many names the same column.
     enforced_by:
       - test: framework/migrate.TestUnionKeepsBelongsToBesideHasMany
+  - id: entities-on-one-table-share-relations
+    rule: "Boot, DiffSchema, the generator, the snapshot and RunSeeds give every managed entity on one table the belongs_to relations and the indexes of all of them, the first by entity name for each list of columns and each index name, under one spelling of the table, so a table has one list of each whichever entity creates or compares it. A column that is the owner of one of them gets no foreign key and keeps the type of the key it holds. An entity without the columns of a relation or an index, those its expression names included, goes without it, one that spells them in another case gets the relation in its own spelling, and a change that two of them ask for is listed once. Code that looks for the foreign keys onto an entity compares tables, not entities: a relation can name another entity of the same table."
+    enforced_by:
+      - test: framework/migrate.TestEntitiesOnOneTableShareItsRelations
+      - test: framework/migrate.TestEntitiesOnOneTableShareItsIndexes
+      - test: framework/migrate.TestEntityLacksWhatItsTableHas
+      - test: framework/migrate.TestSharedRelationTakesTheEntitysSpelling
+      - test: framework/migrate.TestUnmanagedEntityAddsNothingToItsTable
+      - test: framework/migrate.TestSharedOwnerColumnKeepsItsType
+      - test: framework/migrate.TestSharedTableMeetsAKeyChange
+      - test: framework/migrate.TestRebuildOfASharedTableIsRefused
+      - test: framework/migrate.TestSeedsRunAfterASharedParent
   - id: int-is-64-bit-on-postgres
     rule: An Int column is BIGINT on Postgres, BIGSERIAL when auto-incremented, and INTEGER on SQLite; a RawType is used as written.
     enforced_by:
@@ -115,6 +127,26 @@ invariants:
       - test: framework.TestCompositeForeignKeyTypes
       - test: framework/migrate.TestSweepCoreForeignKeyJoinsIntegerWidths
       - test: framework/migrate.TestSweepCoreKeyShapeCheckedForEveryTable
+  - id: circular-foreign-keys-wait-for-their-tables
+    rule: On Postgres a new table's foreign key onto another table that leads back to it through belongs_to relations is left out of its CREATE TABLE and added by ALTER TABLE once every entity table exists, at boot, in DiffSchema and in generated migrations, and tables that reference each other are dropped in one DROP TABLE; a snapshot records the whole table. A self-relation, every other key and every key on SQLite stays in its CREATE TABLE. Boot does this only for tables it creates, so a second boot changes no foreign key.
+    enforced_by:
+      - test: framework/migrate.TestAutoMigrateCreatesTablesThatPointAtEachOther
+      - test: framework/migrate.TestDiffClosesACircleOntoTablesThatAreThere
+      - test: framework/migrate.TestGeneratedMigrationOfTablesThatPointAtEachOther
+      - test: framework/migrate.TestOtherForeignKeysStayInTheirTable
+      - test: framework/migrate.TestCircleInAnotherSchema
+      - test: framework/migrate.TestCircleThroughAnUnmanagedTable
+      - test: framework/migrate.TestSnapshotKeepsACircleThroughANewRequiredColumn
+  - id: circular-foreign-key-is-added-once
+    rule: "A foreign key that waits for its table has the name Postgres would choose, or that name with a hash of its columns when another foreign key of the table has it, and the statement that adds it replaces the one of that name. So a migration generated for tables that boot made, and a key change in the same run, leave one foreign key for each relation. DiffSchema knows every primary key that changes before it compares the first foreign key, because in a circle the referencing table can come first."
+    enforced_by:
+      - test: framework/migrate.TestGeneratedMigrationOverTablesFromBoot
+      - test: framework/migrate.TestAutoMigrateClosesACircleOntoAChangedKey
+      - test: framework/migrate.TestDiffClosesACircleOntoAChangedKey
+      - test: framework/migrate.TestDiffOfACircleOntoAKeyWithANewName
+      - test: framework/migrate.TestCircleKeysThatShareAName
+      - test: framework/migrate.TestCircleKeepsTheKeyOfARenamedColumn
+      - test: framework/migrate.TestChangedKeyOfACircleHasNoWayBack
   - id: defaults-render-as-safe-literals
     rule: SQLDefault writes integers, floats in shortest round-trip form and json.Number values matching the JSON number grammar bare, a bool as TRUE/FALSE on Postgres and 1/0 on SQLite, a JSON field's non-string value as quoted JSON text, and every other value as a single-quoted literal with its quotes doubled.
     enforced_by:
@@ -230,6 +262,28 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestSweepCoreRawTableIsOnlyItsColumns
 decisions:
+  - id: every-key-of-a-circle-waits
+    date: 2026-12-22
+    status: accepted
+    decision: All foreign keys between tables that lead back to each other are added after the tables, not only the one that closes the circle.
+    rejected:
+      - option: Hold back only the keys onto a table that is not there yet.
+        why: Which key that is depends on the entity names and on what the database already holds, so the same declaration would generate different SQL.
+      - option: Refuse the declaration at boot, naming both entities.
+        why: SQLite takes it, so an app that ran in development would stop on Postgres, and the relations are valid.
+      - option: Declare the constraints DEFERRABLE and keep them in CREATE TABLE.
+        why: Postgres still refuses to create a key onto a table that does not exist.
+    upholds: [circular-foreign-keys-wait-for-their-tables]
+  - id: circular-key-replaces-its-namesake
+    date: 2026-12-22
+    status: accepted
+    decision: The statement that adds a circular foreign key drops the constraint of that name first, in one ALTER TABLE.
+    rejected:
+      - option: Add it only if no constraint has that name.
+        why: A constraint boot made before the relation's ON DELETE changed would stay as it was.
+      - option: Add it plainly.
+        why: The first migration generated for an app that has already booted would fail on the constraint boot made, and the app would not start.
+    upholds: [circular-foreign-key-is-added-once]
   - id: column-readers-share-one-parser
     date: 2026-11-16
     status: accepted

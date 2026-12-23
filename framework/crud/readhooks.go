@@ -27,13 +27,23 @@ func withRealRequest(ctx context.Context, r *http.Request) context.Context {
 	return context.WithValue(ctx, realRequestKey{}, r)
 }
 
+type servedRequestKey struct{}
+
+// WithRequest returns a context whose in-process calls run their read hooks on
+// r, the request they are made for, where a hook would otherwise get a
+// placeholder with no headers, address or URL. The request a hook gets carries
+// the call's context.
+func WithRequest(ctx context.Context, r *http.Request) context.Context {
+	return context.WithValue(ctx, servedRequestKey{}, r)
+}
+
 // requestFrom is the request being served, or a synthetic GET carrying
 // hookCtx(ctx).
 func (ch *CrudHandler) requestFrom(ctx context.Context) *http.Request {
 	if r, ok := ctx.Value(realRequestKey{}).(*http.Request); ok && r != nil {
 		return r
 	}
-	return syntheticRequest(hookCtx(ctx), http.MethodGet, "/")
+	return hookRequest(syntheticRequest(hookCtx(ctx), http.MethodGet, "/"))
 }
 
 // WithReadHooks returns a context in which ListAll, CountAll, GetOne and
@@ -235,12 +245,20 @@ func (ch *CrudHandler) identityOnly(result map[string]any) map[string]any {
 	return out
 }
 
-// hookRequest is r without the read-hook opt-in on its context.
+// hookRequest is r without the read-hook opt-in on its context, and for a
+// placeholder the request that WithRequest named.
 func hookRequest(r *http.Request) *http.Request {
-	if r == nil || !readHooksEnabled(r.Context()) {
+	if r == nil {
+		return nil
+	}
+	ctx := r.Context()
+	if served, ok := ctx.Value(servedRequestKey{}).(*http.Request); ok && served != nil && inProcess(r) {
+		return served.WithContext(hookCtx(ctx))
+	}
+	if !readHooksEnabled(ctx) {
 		return r
 	}
-	return r.WithContext(hookCtx(r.Context()))
+	return r.WithContext(hookCtx(ctx))
 }
 
 func (ch *CrudHandler) applyAfterList(ctx context.Context, payload *hook.ListPayload) error {

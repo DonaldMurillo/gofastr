@@ -24,14 +24,17 @@ type MigrationFileOptions struct {
 	// Group stamps a "-- +migrate Group <name>" directive into the file;
 	// empty is the default group.
 	Group string
+	// ByHand names tables that a hand-written migration makes what plan declares
+	// (or drops): the snapshot records that, and the generated file skips them.
+	ByHand []string
 }
 
 // GenerateMigrationFile diffs plan against the snapshot at
 // opts.SnapshotPath, writes the next NNNN_name.sql migration into
 // opts.MigrationsDir and updates the snapshot. It returns the written path;
-// an empty path with a nil error means the schema is current, or that the
-// last committed migration already holds this delta and only the snapshot
-// was repaired. An invalid opts.Group is refused before anything is written.
+// an empty path with a nil error means the schema is current, or that only the
+// snapshot was written, for opts.ByHand or because the last committed migration
+// already holds this delta. An invalid opts.Group is refused before anything is written.
 func GenerateMigrationFile(plan Plan, name string, opts MigrationFileOptions) (string, error) {
 	rep, err := GenerateMigrationReport(plan, name, opts)
 	return rep.Path, err
@@ -49,15 +52,21 @@ func GenerateMigrationReport(plan Plan, name string, opts MigrationFileOptions) 
 	if err != nil {
 		return MigrationReport{}, fmt.Errorf("read snapshot %s: %w", snapPath, err)
 	}
+	if err := prev.takeByHand(plan, opts.Dialect, opts.ByHand); err != nil {
+		return MigrationReport{}, fmt.Errorf("generate: %w", err)
+	}
 	up, down, next, err := GeneratePlan(plan, prev, opts.Dialect)
 	if err != nil {
 		return MigrationReport{}, fmt.Errorf("generate: %w", err)
 	}
-	if up == "" {
+	if up == "" && len(opts.ByHand) == 0 {
 		return MigrationReport{}, nil // schema is up to date
 	}
 	if err := os.MkdirAll(opts.MigrationsDir, 0o755); err != nil {
 		return MigrationReport{}, fmt.Errorf("create %s: %w", opts.MigrationsDir, err)
+	}
+	if up == "" {
+		return MigrationReport{}, SaveSnapshot(snapPath, next)
 	}
 	if repaired, err := reconcileLastCommitted(opts.MigrationsDir, snapPath, up, down, next); err != nil || repaired {
 		return MigrationReport{}, err

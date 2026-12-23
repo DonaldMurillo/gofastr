@@ -1057,8 +1057,12 @@ func codeBlockHead(ctx context.Context, cfg CodeBlockConfig, bodyID string) rend
 	}
 	metaChildren := []render.HTML{}
 	if len(cfg.Lines) > 0 {
+		count := i18nui.CodeBlockLines
+		if len(cfg.Lines) == 1 {
+			count = i18nui.CodeBlockLinesOne
+		}
 		metaChildren = append(metaChildren,
-			html.Span(html.TextConfig{}, render.Text(i18nui.CodeBlockLines.Text(ctx, map[string]any{"n": len(cfg.Lines)}))))
+			html.Span(html.TextConfig{}, render.Text(count.Text(ctx, map[string]any{"n": len(cfg.Lines)}))))
 	}
 	if cfg.ShowCopy {
 		copyName := ""

@@ -89,7 +89,9 @@ type Confirm struct {
 	Title   string
 	Message string
 	Accept  string
+	Cancel  string // the button that declines; empty keeps the kit's Cancel
 	Danger  bool
+	If      string // asks only while a field this CSS selector matches holds words; empty always asks
 }
 
 // WithConfirm gates the action behind a PRE-FLIGHT confirmation.
@@ -414,18 +416,7 @@ func (a Action) attrs() map[string]string {
 		"data-cui-rpc":        a.path,
 		"data-cui-rpc-method": a.method,
 	}
-	if a.confirm.Message != "" {
-		m["data-cui-confirm"] = a.confirm.Message
-		if a.confirm.Title != "" {
-			m["data-cui-confirm-title"] = a.confirm.Title
-		}
-		if a.confirm.Accept != "" {
-			m["data-cui-confirm-accept"] = a.confirm.Accept
-		}
-		if a.confirm.Danger {
-			m["data-cui-confirm-tone"] = "danger"
-		}
-	}
+	visitConfirmAttrs(func(k, v string) { m[k] = v }, a.confirm)
 	if a.body != "" {
 		m["data-cui-rpc-body"] = a.body
 	}
@@ -591,6 +582,12 @@ func visitConfirmAttrs(fn func(k, v string), c Confirm) {
 	fn("data-cui-confirm", c.Message)
 	if c.Accept != "" {
 		fn("data-cui-confirm-accept", c.Accept)
+	}
+	if c.Cancel != "" {
+		fn("data-cui-confirm-cancel", c.Cancel)
+	}
+	if c.If != "" {
+		fn("data-cui-confirm-if", c.If)
 	}
 	if c.Title != "" {
 		fn("data-cui-confirm-title", c.Title)

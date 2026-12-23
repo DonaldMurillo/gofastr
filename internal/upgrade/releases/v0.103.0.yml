@@ -8,3 +8,11 @@ notes:
     find:
       uses:
         - gofastr/battery/desktop.Shell
+  - change: "BREAKING - a subscriber of an entity's live events no longer gets the marks the writing code put on its context, such as crud.WithServerWrites, crud.WithElevation, owner.AllowCrossOwner or tenant.AllowCrossTenant"
+    breaking: true
+    hits: review
+    guidance: "A subscriber that reads or writes owned or tenant rows, or server-only fields, with the context it gets puts the mark on that context itself, for example owner.AllowCrossOwner(ctx). Look first at events written by a job with no user: the subscriber's call now fails, and the bus does not report the error it returns. A subscriber that uses none of these needs nothing."
+    find:
+      uses:
+        - gofastr/framework/event.EventBus.On
+        - gofastr/framework/event.EventBus.Subscribe

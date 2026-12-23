@@ -105,12 +105,12 @@
   }
 
   function paint(s) {
-    const { el, ctx, w, h } = s;
-    const scale = Math.min(window.devicePixelRatio || 1, Math.sqrt(MAX_PIXELS / (w * h)));
+    const { el, ctx, w, h, zoom = 1 } = s;
+    const scale = Math.min((window.devicePixelRatio || 1) * zoom, Math.sqrt(MAX_PIXELS / (w * h)));
     // Setting the width also clears the canvas and resets its state.
     el.width = Math.max(1, Math.floor(w * scale));
     el.height = Math.max(1, Math.floor(h * scale));
-    el.style.width = w + 'px';
+    el.style.width = w * zoom + 'px';
     s.base = () => ctx.setTransform(el.width / w, 0, 0, el.height / h, 0, 0);
     s.base();
     for (const [name, kinds, raw] of s.now) {
@@ -131,6 +131,13 @@
       paint(s);
     } catch (e) { console.error('[gofastr] canvas:', e); }
   }
+
+  // For a module that moves what a drawing shows: change returns the scene's new
+  // size, the CSS pixels of a unit (zoom) and the calls to draw now.
+  NS._canvasChange = (el, change) => {
+    const s = scenes.get(el);
+    if (s) draw(Object.assign(s, change(s)), true);
+  };
 
   const between = (a, b, t) => (typeof b === 'number' ? a + (b - a) * t : a.length === b.length ? b.map((v, i) => between(a[i], v, t)) : b);
 

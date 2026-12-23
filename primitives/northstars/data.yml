@@ -24,6 +24,7 @@ covers:
   - sitesearch
   - fuzzy
   - localdb
+  - localfirst
   - asciicase
   - jsonexact
   - jsonstorable

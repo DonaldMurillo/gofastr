@@ -35,6 +35,8 @@ type OneTimeCodeConfig struct {
 	Placeholder string
 	// Disabled renders the code input disabled.
 	Disabled bool
+	// Autofocus puts the cursor in the first cell when the page opens, unless the reader is using something.
+	Autofocus bool
 	// Class appends an extra class to the root wrapper.
 	Class string
 	// Ctx resolves the digit cell labels; nil reads English.
@@ -84,6 +86,7 @@ func OneTimeCode(cfg OneTimeCodeConfig) render.HTML {
 		EnterKeyHint: cfg.EnterKeyHint,
 		Required:     cfg.Field.Required,
 		Disabled:     cfg.Disabled,
+		Autofocus:    cfg.Autofocus,
 		Invalid:      cfg.Field.Invalid,
 		ID:           cfg.Field.ID,
 		DescribedBy:  cfg.Field.DescribedBy,
@@ -139,9 +142,9 @@ func oneTimeCodeCSS(_ style.Theme) string {
 .fui-otp__cells {
   direction: ltr;
   display: none;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-sm, 4px);
+  max-inline-size: 100%;
 }
 .fui-otp[data-hui-otp-ready] .fui-otp__cells {
   display: inline-flex;
@@ -162,7 +165,10 @@ func oneTimeCodeCSS(_ style.Theme) string {
   pointer-events: none;
 }
 .fui-otp__cell {
+  /* The cells narrow together, so a code never breaks over two lines. */
+  flex: 0 1 var(--fui-density-control-h);
   inline-size: var(--fui-density-control-h);
+  min-inline-size: 0;
   block-size: var(--fui-density-control-h);
   box-sizing: border-box;
   padding: 0;

@@ -81,6 +81,9 @@ func (ds *UIHost) writePartReset(w http.ResponseWriter, reason string) {
 // minted.
 func (ds *UIHost) partialSession(w http.ResponseWriter, r *http.Request) (minted time.Time, done bool) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !ds.noLiveChannel {
+		w.Header().Set("X-Gofastr-Tab", ds.tabTag(r.Context())) // the page's own may name an earlier viewer
+	}
 	token := readSessionCookieWith(r, ds.trustedFor(r))
 	if _, live := ds.verifySessionToken(token); !live {
 		if r.Header.Get("X-Gofastr-Prefetch") == "1" {

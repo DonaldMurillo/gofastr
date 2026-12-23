@@ -1051,59 +1051,80 @@ func (a *App) GroupEntity(g *routegroup.RouteGroup, name string, config entity.E
 	}
 	a.grouped[e] = true
 
-	crudEnabled := a.entityCRUDEnabled(e)
-	if a.DB != nil {
-		if err := ValidateExposure(name, e.Config); err != nil {
-			panic("framework: " + err.Error())
-		}
+	s := entityServing{router: g.Router(), base: g.Prefix(), rel: "/" + e.GetTable(), mcpTools: a.entityMCPTools(e), mount: groupMount(g, e),
+		what: fmt.Sprintf("entity %q in group %q", name, g.Prefix())}
+	if a.entityCRUDEnabled(e) {
+		s.full = g.Prefix() + s.rel
 	}
-	mcpTools := (e.Config.Exposure.MCP || (crudEnabled && dev.DevMCPEnabled())) && a.DB != nil
-
-	crudMount := ""
-	if crudEnabled {
-		crudMount = g.Prefix() + "/" + e.GetTable()
-		if msg := a.entityRouteCollision(e, crudMount); msg != "" {
-			panic("framework: " + msg)
-		}
+	if err := a.checkEntityMount(e, s.full); err != nil {
+		panic("framework: " + err.Error())
 	}
-	mount := groupMount(g, e)
-	if err := a.validateEntityRegistration(e, config.Endpoints, mcpTools, crudMount, mount); err != nil {
-		panic(fmt.Sprintf("framework: failed to register entity %q in group %q: %v", name, g.Prefix(), err))
+	if err := a.validateEntityRegistration(e, config.Endpoints, s.mcpTools, s.full, s.mount); err != nil {
+		panic(fmt.Sprintf("framework: failed to register %s: %v", s.what, err))
 	}
 	if a.DB != nil {
 		e.SetDB(a.DB)
 	}
 
-	if err := a.Registry.Register(e); err != nil {
-		panic(fmt.Sprintf("framework: failed to register entity %q in group %q: %v", name, g.Prefix(), err))
+	if err := a.serveEntity(e, config.Endpoints, s); err != nil {
+		panic("framework: " + err.Error())
 	}
-
-	var crudHandler *crud.CrudHandler
-	if crudEnabled {
-		crudHandler = a.wireCrudHandler(e)
-		crudHandler.BasePath = g.Prefix()
-		crudHandler.MCPNamespace = g.MCPNamespace()
-
-		crud.RegisterCrudRoutes(g.Router(), crudHandler, "/"+e.GetTable(), crud.CrudRouteOptions{NoLLMMD: a.Config.NoLLMMD})
-		a.recordCrudMount(e, g.Router(), "/"+e.GetTable(), crudMount)
-	}
-
-	if mcpTools {
-		crudHandler.MCPRouteScoped = true
-		if err := crud.RegisterEntityMCPTools(a.MCP, crudHandler, g.Router()); err != nil {
-			panic(fmt.Sprintf("framework: failed to register MCP tools for entity %q in group %q: %v", name, g.Prefix(), err))
-		}
-		a.rememberDevEntityMCPTools(e, mount)
-	}
-
-	if len(config.Endpoints) > 0 {
-		if err := a.registerEntityEndpoints(g.Router(), e, config.Endpoints, mount); err != nil {
-			panic(fmt.Sprintf("framework: failed to register endpoints for entity %q in group %q: %v", name, g.Prefix(), err))
-		}
-	}
-
 	a.claimQueuedEndpoints(name)
 	return a
+}
+
+// entityServing is where an entity's routes and tools go; full is "" without CRUD.
+type entityServing struct {
+	router          *router.Router
+	base, rel, full string
+	mcpTools        bool
+	mount           registrationMount
+	what            string // names the entity in an error
+}
+
+func (a *App) entityMCPTools(e *entity.Entity) bool {
+	return (e.Config.Exposure.MCP || (a.entityCRUDEnabled(e) && dev.DevMCPEnabled())) && a.DB != nil
+}
+
+func (a *App) checkEntityMount(e *entity.Entity, crudMount string) error {
+	if a.DB != nil {
+		if err := ValidateExposure(e.GetName(), e.Config); err != nil {
+			return err
+		}
+	}
+	if crudMount == "" {
+		return nil
+	}
+	if msg := a.entityRouteCollision(e, crudMount); msg != "" {
+		return errors.New(msg)
+	}
+	return nil
+}
+
+// serveEntity registers e and its routes and tools.
+func (a *App) serveEntity(e *entity.Entity, endpoints []entity.Endpoint, s entityServing) error {
+	if err := a.register(e); err != nil {
+		return fmt.Errorf("failed to register %s: %w", s.what, err)
+	}
+	var ch *crud.CrudHandler
+	if s.full != "" {
+		ch = a.wireCrudHandler(e)
+		ch.BasePath, ch.MCPNamespace, ch.MCPRouteScoped = s.base, s.mount.mcpNamespace, s.mount.grouped && s.mcpTools
+		crud.RegisterCrudRoutes(s.router, ch, s.rel, crud.CrudRouteOptions{NoLLMMD: a.Config.NoLLMMD})
+		a.recordCrudMount(e, s.router, s.rel, s.full)
+	}
+	if s.mcpTools {
+		if err := crud.RegisterEntityMCPTools(a.MCP, ch, s.router); err != nil {
+			return fmt.Errorf("failed to register MCP tools for %s: %w", s.what, err)
+		}
+		a.rememberDevEntityMCPTools(e, s.mount)
+	}
+	if len(endpoints) > 0 {
+		if err := a.registerEntityEndpoints(s.router, e, endpoints, s.mount); err != nil {
+			return fmt.Errorf("failed to register endpoints for %s: %w", s.what, err)
+		}
+	}
+	return nil
 }
 
 type registrationMount struct {
@@ -1526,58 +1547,30 @@ func (a *App) TryEntity(name string, config entity.EntityConfig) (err error) {
 		e.SetDB(a.DB)
 	}
 
-	crudEnabled := a.entityCRUDEnabled(e)
-	if a.DB != nil {
-		if err := ValidateExposure(name, e.Config); err != nil {
-			return err
-		}
+	s := entityServing{router: a.router, base: a.apiPrefix(), rel: a.entityMountPath(e.GetTable()), mcpTools: a.entityMCPTools(e), mount: a.plainMount(e),
+		what: fmt.Sprintf("entity %q", name)}
+	if a.entityCRUDEnabled(e) {
+		s.full = s.rel
 	}
-
-	var mountPath string
-	if crudEnabled {
-		mountPath = a.entityMountPath(e.GetTable())
-		if msg := a.entityRouteCollision(e, mountPath); msg != "" {
-			return fmt.Errorf("%s", msg)
-		}
+	if err := a.checkEntityMount(e, s.full); err != nil {
+		return err
 	}
-
-	mcpToolsEnabled := (e.Config.Exposure.MCP || (crudEnabled && dev.DevMCPEnabled())) && a.DB != nil
-	mount := a.plainMount(e)
-	if verr := a.validateEntityRegistration(e, config.Endpoints, mcpToolsEnabled, mountPath, mount); verr != nil {
-		return fmt.Errorf("entity %q: %w", name, verr)
+	if err := a.validateEntityRegistration(e, config.Endpoints, s.mcpTools, s.full, s.mount); err != nil {
+		return fmt.Errorf("%s: %w", s.what, err)
 	}
-
-	if a.modules != nil {
-		a.modules.recordEntity(name)
-	}
-
-	if err := a.Registry.Register(e); err != nil {
-		return fmt.Errorf("failed to register entity %q: %w", name, err)
-	}
-
-	var crudHandler *crud.CrudHandler
-	if crudEnabled {
-		crudHandler = a.wireCrudHandler(e)
-		crudHandler.BasePath = a.apiPrefix()
-		crud.RegisterCrudRoutes(a.router, crudHandler, mountPath, crud.CrudRouteOptions{NoLLMMD: a.Config.NoLLMMD})
-		a.recordCrudMount(e, a.router, mountPath, mountPath)
-	}
-
-	if mcpToolsEnabled {
-		if err := crud.RegisterEntityMCPTools(a.MCP, crudHandler, a.router); err != nil {
-			return fmt.Errorf("failed to register MCP tools for entity %q: %w", name, err)
-		}
-		a.rememberDevEntityMCPTools(e, mount)
-	}
-
-	if len(config.Endpoints) > 0 {
-		if err := a.registerEntityEndpoints(a.router, e, config.Endpoints, mount); err != nil {
-			return fmt.Errorf("failed to register endpoints for entity %q: %w", name, err)
-		}
+	if err := a.serveEntity(e, config.Endpoints, s); err != nil {
+		return err
 	}
 	a.claimQueuedEndpoints(name)
-
 	return nil
+}
+
+func (a *App) register(ent *entity.Entity) error {
+	err := a.Registry.Register(ent)
+	if err == nil && a.modules != nil {
+		a.modules.recordEntity(ent)
+	}
+	return err
 }
 
 // CrudHandler returns the in-process CRUD handler for entity name. Errors when
@@ -1721,7 +1714,7 @@ func (a *App) View(v migrate.View) *App {
 	if a.DB != nil {
 		ent.SetDB(a.DB)
 	}
-	if err := a.Registry.Register(ent); err != nil {
+	if err := a.register(ent); err != nil {
 		panic(fmt.Sprintf("framework: failed to register view %q: %v", v.Name, err))
 	}
 	if a.DB != nil {

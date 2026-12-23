@@ -14,6 +14,13 @@ invariants:
       - test: framework/crud.TestAmbientTxCommitEmitsEvents
       - test: framework/crud.TestAmbientTxQueuePublishesOnDrainOnly
       - test: framework/crud.TestAmbientProbeDropsOnDeadline
+  - id: subscribers-get-the-writers-context
+    rule: A live-bus subscriber gets the values of the writer's context, such as its user, tenant and trace, however the write's transaction was opened, and neither that transaction nor its end. The marks on the context for the write itself, WithServerWrites, WithElevation, WithReadHooks, AllowCrossOwner, AllowCrossTenant and the record in flight included, are left out; only WithBrokeredCall, which limits a caller, WithAuditRequest, which names the request, and the purge that AuditOperationFor tells from a delete go along.
+    enforced_by:
+      - test: framework/crud.TestSubscriberGetsTheWritersContextAfterATransaction
+      - test: framework/crud.TestSecurity_SubscriberGetsNoneOfTheWritesMarks
+      - test: framework/crud.TestSubscriberWritesTheRecordAHookRanFor
+      - test: framework/crud.TestSubscriberTellsAPurgeFromADelete
   - id: stream-rechecks-authority
     rule: An open event stream re-checks its caller's authority on every delivery and on a ticker, closes once the caller would be refused, and passes each record through AfterGet before sending it, except a delete's primary-key-only stub.
     enforced_by:

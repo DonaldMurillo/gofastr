@@ -55,7 +55,7 @@ var (
 	TableNoResults = i18n.Define("ui.table.noResults", "No results")
 	TableLoading   = i18n.Define("ui.table.loading", "Loading…")
 
-	FileUploadDrop   = i18n.Define("ui.fileUpload.dropzone", "Drop files here, or click to browse")
+	FileUploadDrop   = i18n.Define("ui.fileUpload.dropzone", "Choose files, or drop them here")
 	FileUploadBrowse = i18n.Define("ui.fileUpload.browse", "Browse")
 	FileUploadRemove = i18n.Define("ui.fileUpload.remove", "Remove")
 
@@ -142,8 +142,9 @@ var (
 	CommandPaletteSelect      = i18n.Define("ui.commandPalette.select", "Select")
 	CommandPaletteClose       = i18n.Define("ui.commandPalette.close", "Close")
 
-	DiffOld = i18n.Define("ui.diff.old", "Old")
-	DiffNew = i18n.Define("ui.diff.new", "New")
+	DiffOld   = i18n.Define("ui.diff.old", "Old")
+	DiffNew   = i18n.Define("ui.diff.new", "New")
+	DiffLabel = i18n.Define("ui.diff.label", "Code changes")
 
 	FormErrorsSummary      = i18n.Define("ui.form.errorsSummary", "Please fix the highlighted fields and try again.")
 	FormHasErrors          = i18n.Define("ui.form.hasErrors", "Form has errors")
@@ -188,12 +189,12 @@ var (
 
 	SignOut = i18n.Define("ui.auth.signOut", "Sign out")
 
-	DropzoneDropFiles     = i18n.Define("ui.dropzone.promptMultiple", "Drop files here or click to browse")
-	DropzoneDropFile      = i18n.Define("ui.dropzone.promptSingle", "Drop a file here or click to browse")
+	DropzoneDropFiles     = i18n.Define("ui.dropzone.promptMultiple", "Choose files, or drop them here")
+	DropzoneDropFile      = i18n.Define("ui.dropzone.promptSingle", "Choose a file, or drop it here")
 	DropzoneMaxSize       = i18n.Define("ui.dropzone.maxSize", "Max {{n}} MB.")
 	DropzoneMaxSizeSuffix = i18n.Define("ui.dropzone.maxSizeSuffix", " (max {{n}} MB)")
 
-	FileUploadDropSingle = i18n.Define("ui.fileUpload.dropzoneSingle", "Drop a file here, or click to browse")
+	FileUploadDropSingle = i18n.Define("ui.fileUpload.dropzoneSingle", "Choose a file, or drop it here")
 	FileMaxSize          = i18n.Define("ui.fileUpload.maxSize", "Max {{n}} MB")
 
 	SkipToMain = i18n.Define("ui.skipLink.toMain", "Skip to main content")
@@ -285,6 +286,7 @@ var (
 	ToneDanger               = i18n.Define("ui.tone.danger", "Error")
 	FileSelected             = i18n.Define("ui.fileUpload.fileSelected", "{{name}} selected.")
 	FilesSelected            = i18n.Define("ui.fileUpload.filesSelected", "{{n}} files selected: {{names}}.")
+	FileTooBig               = i18n.Define("ui.fileUpload.tooBig", "{{name}} is {{size}} MB, which is too large. Choose a smaller file.")
 	ValidationProblem        = i18n.Define("ui.validationSummary.problem", "There is a problem")
 	TableSortedBy            = i18n.Define("ui.table.sortedBy", "Sorted by {{column}}, {{direction}}")
 	TableDirAscending        = i18n.Define("ui.table.dirAscending", "ascending")
@@ -367,6 +369,7 @@ var (
 	CodeBlockSource     = i18n.Define("ui.codeBlock.source", "source code")
 	CodeBlockLangSource = i18n.Define("ui.codeBlock.langSource", "{{language}} source")
 	CodeBlockLines      = i18n.Define("ui.codeBlock.lines", "{{n}} lines")
+	CodeBlockLinesOne   = i18n.Define("ui.codeBlock.linesOne", "1 line")
 	CodeBlockCopy       = i18n.Define("ui.codeBlock.copy", "copy")
 	CodeBlockCopied     = i18n.Define("ui.codeBlock.copied", "copied")
 	CodeBlockNotCopied  = i18n.Define("ui.codeBlock.notCopied", "not copied")

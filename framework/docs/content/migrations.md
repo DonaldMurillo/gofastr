@@ -2,7 +2,7 @@
 
 GoFastr supports two complementary migration paths that share the same DDL type mapping:
 
-1. **Boot auto-migrate (`framework.AutoMigrate`):** Runs on `App.Start` to create missing tables (with their foreign keys), indexes, and columns (`ALTER TABLE ADD COLUMN`). A relation added to a table that already exists gets no foreign key at boot; `gofastr migrate generate` writes it. Each boot logs one warning for every foreign key you declared that the database lacks or holds with another target or `OnDelete`. If `migrate generate` writes nothing for such a key, because the snapshot already records it, apply `DiffSchema`'s changes or add the key in a migration by hand. Strictly additive—boot never drops, renames, or retypes columns. It never drops an index either: an index you change under the same name (made unique, or moved to other columns) stays as it was, and boot logs a warning when that leaves a unique index you declared out of force. See [Changed indexes](#changed-indexes). Best for development and entity-driven apps.
+1. **Boot auto-migrate (`framework.AutoMigrate`):** Runs on `App.Start` to create missing tables (with their foreign keys), indexes, and columns (`ALTER TABLE ADD COLUMN`). A relation added to a table that already exists gets its column at boot but no foreign key; `gofastr migrate generate` writes one, and `migrate.DiffSchema`, which reads the live database, adds it. Each boot logs one warning for every foreign key you declared that the database lacks or holds with another target or `OnDelete`. If `migrate generate` writes nothing for such a key, because the snapshot already records it, apply `DiffSchema`'s changes or add the key in a migration by hand. Strictly additive—boot never drops, renames, or retypes columns. It never drops an index either: an index you change under the same name (made unique, or moved to other columns) stays as it was, and boot logs a warning when that leaves a unique index you declared out of force. See [Changed indexes](#changed-indexes). Best for development and entity-driven apps.
 2. **Versioned SQL migrations (`core/migrate`):** Runs numbered `.sql` files with checksums, locks, dirty-state tracking, and `Down` rollbacks. Best for data backfills, renames, destructive changes, and controlled production rollouts.
 
 Neither path migrates rows from another database; see [Data export & import](data-export.md#what-this-does-not-do) for one-off copy jobs.
@@ -53,6 +53,7 @@ Key flags (valued flags use `--name=<value>`):
 - `--create-db` (`up` only): Creates the database first via `migrate.EnsureDatabase` if missing (Postgres role needs `CREATEDB`). It does not create a name with a hyphen, a space or another special character, like `my-app`, but accepts such a database that already exists.
 - `--group=<name>`: Repeatable filter for `up`/`down`/`status`/`force`/`generate`.
 - `--from=<gofastr.yml>`, `--migrations=<dir>` (default `migrations`), `--snapshot=<path>` (default `migrations/schema.snapshot.json`).
+- `--by-hand=<table>[,<table>]` (`generate` only): tables that a migration you wrote makes what the app declares. See [Changes you write by hand](#changes-you-write-by-hand).
 
 ## Versioned migrations in the app binary
 
@@ -103,7 +104,7 @@ A register function can also call `m.Register(migrate.Migration{...})` directly.
 | `./app migrate generate <name>` | Diffs the app's compiled Go schema (`app.Entity`, `App.Table`, `App.View`, `App.Routine`, and battery/plugin schema) against `migrations/schema.snapshot.json`, writes the next numbered `.sql` file, and updates the snapshot—skips versioned migrations, auto-migrate, seeds, and serving; no `gofastr.yml` needed | `0` when generated or up to date, `1` on generation/dialect error, `2` on bad arguments |
 | `./app migrate <anything else>`, `./app -v migrate` | Prints usage and touches nothing | `2` (`-h`, `--help` and `help` print usage and exit `0`) |
 
-`migrate` must be the first argument: a command line that has `migrate` anywhere else exits `2` instead of serving, so a mistyped `./app -v migrate` cannot start the server by accident. The check reads arguments, not flags, so a flag whose value is `migrate` (`./app --name migrate`) is refused too; write it as `--name=migrate`. `./app migrate` and `./app migrate up` take no app flags, so configure a migrate run (the database URL, for one) through environment variables; `./app migrate generate <name>` accepts `--migrations`, `--snapshot`, `--driver`/`--db`, and `--group`. Note that `migrate generate` still runs your `build` function and plugin/battery `Init` hooks to collect schema declarations: setup code or batteries that create their own tables during initialization (such as an auth manager's `Init`, `WithAuditLog`, or `battery/admin` with `SavedViews`) will still run against the configured database unless you skip DB-writing setup and pass `--driver=sqlite|postgres`. An app with its own commands checks them before calling `Main`, as in the example below. `OnStop` hooks still run when `migrate` exits, so a hook that closes a connection or flushes a buffer works the same as after serving. SIGINT or SIGTERM during `migrate` shuts the app down and exits `1`, unless `AppConfig.DisableSignalHandling` is set. A second signal kills the process if that shutdown hangs.
+`migrate` must be the first argument: a command line that has `migrate` anywhere else exits `2` instead of serving, so a mistyped `./app -v migrate` cannot start the server by accident. The check reads arguments, not flags, so a flag whose value is `migrate` (`./app --name migrate`) is refused too; write it as `--name=migrate`. `./app migrate` and `./app migrate up` take no app flags, so configure a migrate run (the database URL, for one) through environment variables; `./app migrate generate <name>` accepts `--migrations`, `--snapshot`, `--driver`/`--db`, `--group`, and `--by-hand`. Note that `migrate generate` still runs your `build` function and plugin/battery `Init` hooks to collect schema declarations: setup code or batteries that create their own tables during initialization (such as an auth manager's `Init`, `WithAuditLog`, or `battery/admin` with `SavedViews`) will still run against the configured database unless you skip DB-writing setup and pass `--driver=sqlite|postgres`. An app with its own commands checks them before calling `Main`, as in the example below. `OnStop` hooks still run when `migrate` exits, so a hook that closes a connection or flushes a buffer works the same as after serving. SIGINT or SIGTERM during `migrate` shuts the app down and exits `1`, unless `AppConfig.DisableSignalHandling` is set. A second signal kills the process if that shutdown hangs.
 
 The binary has no `down`, `status` or `force`. Run those with the `gofastr migrate` CLI against the same database. The CLI reads the SQL files in `migrations/`, not the Go code that `WithMigrations` registers: without that directory it exits `1` with `directory 'migrations/' not found`, and `down` rolls back only versions that a file there registers, in the same group, with `Down` SQL.
 
@@ -153,10 +154,12 @@ It diffs your compiled Go schema (`app.Entity`, `App.Table`, `App.View`, `App.Ro
 If your project starts from an optional `gofastr.yml` app spec, `gofastr migrate generate <name> --from=gofastr.yml` runs the same diff engine offline against that YAML file.
 
 - **Adds & drops:** Emits `CREATE TABLE`, `ADD COLUMN`, `DROP COLUMN`, `DROP TABLE`, and index/unique changes. New `Required` columns without defaults are added nullable first (backfill rows, then tighten in the next migration). Table drops referenced by remaining foreign keys are refused.
-- **Relations:** A `BelongsTo` (or raw `Table` foreign key) you add, remove, point at another table or give another `OnDelete` on a table that already exists changes its foreign key. Postgres drops the old one and adds the new one, which fails if existing rows violate it. SQLite adds a new column together with its foreign key when the column has no default, and rebuilds the table for every other change. A `ManyToMany` whose generated pivot would point at another table is refused; change that pivot in a migration you write by hand.
+- **Relations:** A `BelongsTo`, or a foreign key of a raw table, that you add, remove, point at another table or give another `OnDelete` on a table that already exists changes its foreign key. Postgres drops the old one before the other changes and adds the new one after them, which fails if existing rows violate it. The new one takes the place of any foreign key the table already has on the same columns onto the same key. SQLite adds a new column together with its foreign key when the column has no default, and rebuilds the table for every other change; there too the file fails and is rolled back if existing rows violate the new foreign key. A `ManyToMany` whose generated pivot would point at another table, or whose table has no foreign keys yet, is refused; [change that pivot by hand](#changes-you-write-by-hand).
+- **Two entities on one table:** The table has the `BelongsTo` foreign keys and the indexes of all of them. If two declare a relation on one column, or an index of one name, the entity whose name sorts first counts. A column that is the `Scope.OwnerField` of one of them has no foreign key. Declare the same `Fields` in all of them: a column that one of them lacks is dropped or added again by the next file.
+- **A relation's column that becomes the owner:** The owner column has no foreign key. Postgres drops the old one. On SQLite the file leaves it in the database, and the app names it in a warning when it starts. Take it out with [`gofastr migrate repair`](#cli-reference) before you drop the column, because SQLite does not drop a column that a foreign key uses.
 - **Renames:** Undeclared renames look like drop + add and print a warning. Declare renames explicitly (`EntityConfig.Renames: {"old": "new"}` or `renames:` in `gofastr.yml`) to emit a non-destructive `RENAME COLUMN`; the index of a `Unique` column and an index in `Indices` without a `Name` get the name that goes with the new column, while an index you named keeps its name. A hint may stay after its rename has run: it does nothing once both columns exist. To give the old name to a new column, generate the rename first, then declare the new column and generate again; doing both at once is refused. In `gofastr.yml`, remove the hint in the same edit that declares the new column, since a spec may not rename a field it declares. So is a rename onto a name the table still uses, such as a swap or a merge of two columns: split it over several migrations, or write that migration by hand and remove the hint.
 - **Type changes:** Treated as destructive (refused by `ApplySchemaDiff` unless `AllowDestructive` is set). Type-change detection catches type classes (e.g., `TEXT → INTEGER`) and compares character widths on Postgres (`VARCHAR(50) → VARCHAR(100)` emits `ALTER COLUMN ... TYPE`; SQLite ignores widths). Decimal precision/scale changes (`DECIMAL(10,2) → DECIMAL(19,4)`) are normalized away and should be hand-written; `RawType` columns are skipped. On Postgres, a key that changes from text to a number takes its foreign keys along: they are dropped first and added back once both sides have the new type.
-- **SQLite table rebuilds:** Because SQLite cannot alter column types, constraints, or drop unique/indexed/FK columns in place, `migrate generate` emits a full table rebuild (`CREATE` + `INSERT ... SELECT` + `DROP` + `RENAME`) with no `Down`. Rebuilds on tables referenced by foreign keys, their own included, are refused by `generate` (write a `-- +migrate NoTransaction` migration with `PRAGMA foreign_keys=OFF` / `ON` instead).
+- **SQLite table rebuilds:** Because SQLite cannot alter column types, constraints, or drop unique/indexed/FK columns in place, `migrate generate` emits a full table rebuild (`CREATE` + `INSERT ... SELECT` + `DROP` + `RENAME`) with no `Down`. Rebuilds on tables referenced by foreign keys, the table's own included unless the same file removes it and it is not `ON DELETE RESTRICT`, are refused by `generate` ([write that migration by hand](#changes-you-write-by-hand)). A rebuild drops the indexes and triggers of the old table and creates the ones the app declares. If you added others by hand, create them again at the end of the file.
 - **Identifiers:** Reserved SQL keywords (`order`, `user`, `group`, etc.) are quoted automatically (`core/query`). Index names past Postgres's 63-byte limit are deterministically truncated with an 8-hex hash (`query.FitIdent`); duplicate index names across tables are rejected.
 
 ### Changed indexes
@@ -167,17 +170,81 @@ An index is found by its name, and the default name comes from the table and the
 - **`DiffSchema`:** Returns a change that drops the index and creates the declared one, for `ApplySchemaDiff` to run. If rows repeat a value of the new unique index, the whole change set is rolled back. On Postgres, a foreign key that depends on the index is dropped and put back in the same statement. A partial index in the database stays unless the declared index is unique and it is not. A changed `Expression` under the same name is not detected: give the index a new name.
 - **`migrate generate`:** Compares with the recorded snapshot and writes the drop and the create.
 
+### Changes you write by hand
+
+`migrate generate` refuses some changes, such as a SQLite rebuild of a table that others reference, and then writes no file for any table. Do these in order:
+
+1. Write the change as the next numbered file in the migrations folder, `0007_views.sql` here, where `views` of `posts` was text and is now an integer:
+
+   ```sql
+   -- +migrate Version 7
+   -- +migrate Name views
+   -- +migrate NoTransaction
+   -- +migrate Up
+   PRAGMA foreign_keys=OFF;
+   PRAGMA legacy_alter_table=ON;
+   BEGIN;
+   CREATE TABLE posts_new (
+   	id TEXT PRIMARY KEY NOT NULL,
+   	title TEXT,
+   	views INTEGER,
+   	created_at DATETIME,
+   	updated_at DATETIME
+   );
+   INSERT INTO posts_new (id, title, views, created_at, updated_at)
+   	SELECT id, title, views, created_at, updated_at FROM posts;
+   DROP TABLE posts;
+   ALTER TABLE posts_new RENAME TO posts;
+   COMMIT;
+   PRAGMA legacy_alter_table=OFF;
+   PRAGMA foreign_keys=ON;
+   ```
+
+   Copy the `CREATE TABLE` of the table as it is now, with every column, `created_at` and `updated_at` too, and change what you need. `DROP TABLE` also drops the table's indexes and triggers, so create them again before `COMMIT`. The first line needs `NoTransaction`: in a transaction SQLite ignores it. The second lets the rename pass when a view reads the table. If you change a primary key, rebuild every table that references it in the same file, and name those too in the next step.
+
+2. Generate again, with the flag from the error. Name every table that your file changes, separated by commas:
+
+   ```bash
+   gofastr migrate generate next --from=gofastr.yml --by-hand=posts
+   ```
+
+The snapshot now has `posts` as the app declares it, and later runs need no flag. What else changed goes into a new file as usual. With nothing else, only the snapshot is written. A table that you drop by hand also needs a file in the folder and its name in the flag. The generator does not read your file, so it does not notice when the table differs from the declaration. `DiffSchema` on a migrated database lists what differs.
+
 ### Primary-key changes
 
 Changing an entity's `PrimaryKey` (for example moving a join table from `id` to `(student_id, course_id)`) is flagged as destructive:
 
-- **Postgres:** Drops dependent declared foreign keys, drops the old primary key, clears old implicit `NOT NULL` flags (unless `Required`), adds the new `PRIMARY KEY`, and re-adds declared foreign keys. A foreign key whose relation you remove in the same migration goes too. Hand-added undeclared foreign keys block the change until removed or run with `AllowDestructive`.
+- **Postgres:** Drops dependent declared foreign keys, drops the old primary key, clears old implicit `NOT NULL` flags (unless `Required`), adds the new `PRIMARY KEY`, and re-adds declared foreign keys. A foreign key whose relation you remove in the same migration goes too. Any other foreign key that no relation declares blocks the change until you drop it. `DiffSchema`'s changes, run with `AllowDestructive`, drop one that an entity's table holds.
 - **SQLite:** Rebuilds the table (forward-only, no `Down`). Refused by boot and `migrate generate` if other tables reference the old key.
-- **Boot safety:** Auto-migrate only applies a primary-key change to an empty table; a populated table fails boot and directs you to `gofastr migrate generate`.
+- **Boot safety:** Auto-migrate only applies a primary-key change to an empty table; a populated table fails boot and directs you to `gofastr migrate generate`. On SQLite, a boot runs with foreign keys off when it changes the key of a table that references itself, references an `Unmanaged` table or is in a circle of relations. It turns them on again when it ends. If the plan has routines to run, that boot fails and rolls back when a row newly references nothing, and an `ON DELETE` action does not run for a row a routine deletes. Every other boot keeps foreign keys on.
+
+### Tables that reference each other
+
+Two entities can each have a relation to the other, directly or through further entities. Postgres refuses a foreign key onto a table that does not exist yet, so boot, `DiffSchema` and `migrate generate` create all the tables first and then add the foreign keys between these entities:
+
+```sql
+CREATE TABLE IF NOT EXISTS teams (
+	id TEXT PRIMARY KEY DEFAULT gen_random_uuid(),
+	lead_id TEXT
+);
+CREATE TABLE IF NOT EXISTS people (
+	id TEXT PRIMARY KEY DEFAULT gen_random_uuid(),
+	team_id TEXT
+);
+ALTER TABLE teams DROP CONSTRAINT IF EXISTS teams_lead_id_fkey, ADD CONSTRAINT teams_lead_id_fkey FOREIGN KEY (lead_id) REFERENCES people(id);
+ALTER TABLE people DROP CONSTRAINT IF EXISTS people_team_id_fkey, ADD CONSTRAINT people_team_id_fkey FOREIGN KEY (team_id) REFERENCES teams(id);
+```
+
+The next boot finds the tables and changes nothing. The first migration you generate for a database that boot made runs on it too: `CREATE TABLE IF NOT EXISTS` leaves the tables alone, and each `ALTER TABLE` replaces the foreign key boot added, for which Postgres checks the rows again. A relation from an entity to itself stays inside its `CREATE TABLE`, and so does every foreign key on SQLite, which does not check that the referenced table exists.
+
+- **Leave one of the columns nullable.** The database checks a foreign key on every write. If both are `Required`, the first create has no row to point at and is refused. Create the team without a lead, then the person, then set the lead.
+- **Removing them:** when no entity is left that references them, `migrate generate` drops them in one `DROP TABLE teams, people`, because Postgres refuses to drop either one alone.
+- **Rolling back on SQLite:** the `Down` of a file that created such tables can fail with `no such table`, or with `FOREIGN KEY constraint failed` once rows reference each other. It then changes nothing.
+- **Moving a primary key on SQLite:** a file that makes another existing column the primary key and also creates tables that close a circle can fail with `foreign key mismatch`. It then changes nothing. Generate and apply the key change first, then add the tables.
 
 ### Generating programmatically (custom options)
 
-`framework.Main` and `framework.MainFunc` handle `migrate generate <name>` (`--migrations`, `--snapshot`, `--driver`/`--db`, `--group`) directly with no extra code in `main.go`, sharing `migrate.GenerateMigrationReport`, `migrate.ParseDialect`, and `migrate.DestructiveDrops` with `gofastr migrate generate` (including destructive `DROP TABLE`/`DROP COLUMN` warnings and no-`Down` irreversibility notices). If you need custom options or a custom subcommand layout, call `migrate.GenerateMigrationFile` (or `migrate.GenerateMigrationReport` for the `MigrationReport` drops/reversibility summary) directly using the same snapshot format and diff engine:
+`framework.Main` and `framework.MainFunc` handle `migrate generate <name>` (`--migrations`, `--snapshot`, `--driver`/`--db`, `--group`, `--by-hand`) directly with no extra code in `main.go`, sharing `migrate.GenerateMigrationReport`, `migrate.ParseDialect`, and `migrate.DestructiveDrops` with `gofastr migrate generate` (including destructive `DROP TABLE`/`DROP COLUMN` warnings and no-`Down` irreversibility notices). If you need custom options or a custom subcommand layout, call `migrate.GenerateMigrationFile` (or `migrate.GenerateMigrationReport` for the `MigrationReport` drops/reversibility summary) directly using the same snapshot format and diff engine:
 
 <!-- gofastr:compile
 import "fmt"

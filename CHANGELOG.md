@@ -27,6 +27,16 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`gofastr devtools` writes a browser extension for GoFastr apps.** It adds
+  a GoFastr tab to DevTools in Chrome, Edge and other Chromium browsers, with
+  the page's islands, polls, signals, requests, events and server pushes.
+  Under `gofastr dev` it also follows the server's log and shows the page's
+  Go type and source file and the app's pages. It reads only the tab whose
+  DevTools are open. The access log of `battery/log` leaves out the panel's
+  reads of the log under `gofastr dev`. Each release carries the extension as
+  `gofastr-devtools.zip`, and `gofastr devtools --zip=<file>` makes one.
+  See [Browser DevTools panel](framework/docs/content/devtools.md).
+
 - **A desktop app can show a file in Finder, Explorer or the Linux file
   manager.** `d.Shell().FileManager()` has `Reveal(ctx, path)`, which
   selects the file in its folder, and `ShowFolder(ctx, path)`. A page calls
@@ -95,10 +105,78 @@ few lines, and link the PR or the docs page for the rest.
   It does nothing outside `gofastr dev`. See
   [Add your own tools](framework/docs/content/dev-livereload.md#add-your-own-tools).
 
+- `print.Config.Refuse` answers a refused or missing print document with the
+  app's own page. `Battery.File` renders a document as one HTML page that opens
+  without the app, for a download or a mail.
+
 - New in the packages under those tools: `tracing.WithStatements`,
   `middleware.Observe`, `Router.Match`, `cron.Scheduler.Jobs` and `RunJob`,
   `App.SetDevPeople` and `App.DevPeople`.
 
+- `ui.SearchInputConfig.SubmitLabel` adds a submit button beside the field, and
+  `Autofocus` puts the cursor in an empty one when its page opens, after a
+  client navigation too. `ui.OneTimeCodeConfig.Autofocus` does the same for a code.
+- A refusal that names no field scrolls into view as the form's last line. It
+  used to be a toast over the button the reader had to press again. An element
+  marked `data-cui-clear-on-refusal` (a "Saved" notice) goes when a form is refused.
+- `data-cui-live-say` in a live region speaks its words to a screen reader when
+  a swap changes them, and `data-cui-live-held` shows words of yours, taken from
+  the new content, while an edit keeps that content waiting ([live data](framework/docs/content/live-data.md)).
+- `data-cui-live-lost` on a hidden element shows it while the viewer may follow
+  none of the page's live channels, so a page left open after signing out can
+  say why it is empty ([live data](framework/docs/content/live-data.md)).
+- `ui.FileUpload` and `ui.FileDropzone` refuse a file over `MaxSizeMB` as it is
+  chosen, beside the picker, and gain a button that takes the chosen files
+  back. `headless.FileUploadProps` has `MaxMB` and `Clearable`.
+- `--size-widget-bottom` sets how far the toasts and other bottom-corner
+  widgets sit from the edge, to clear a bar fixed to the bottom.
+- `core-ui/browserzone` tells a page the browser's time zone:
+  `browserzone.Detect(zone)` marks a page that shows times and
+  `browserzone.From(ctx)` reads the zone on the next render
+  ([runtime contract](framework/docs/content/runtime-contract.md)).
+- `auth.EmailCodePlugin.SentTo` is the address the browser asked a code for,
+  for the page that takes it ([auth](framework/docs/content/auth.md)).
+- `auth.EmailCodeConfig.OnFailureURL` names the page that holds the code
+  form, so a wrong code returns there with its reason
+  ([auth](framework/docs/content/auth.md)).
+- `ui.FormConfig.SubmitVariant` gives a form that is not the page's main
+  action a quieter submit button.
+- `ui.MarkdownConfig.TopLevel` sets the level a `#` heading renders at, so
+  a text inside a page does not add a second h1.
+- `interactive.Confirm.Cancel` (`data-cui-confirm-cancel`) labels the button
+  that declines a confirm dialog, and `ui.FormConfig.LeaveGuardCancel` the
+  one that keeps the reader on a form with unsaved edits.
+- `interactive.Confirm.If` (`data-cui-confirm-if`) asks a confirm question only
+  while a field its selector matches holds words
+  ([runtime contract](framework/docs/content/runtime-contract.md)).
+- The open tabs of one viewer share one event stream over a `BroadcastChannel`,
+  so many tabs no longer use up the browser's connections. A live channel's
+  `Join` must decide from the user, the tenant and the sign-in session alone,
+  since its answer now holds for every tab that shares; code that signs a user in
+  itself names the session with `handler.SetCredential` to take part
+  ([live data](framework/docs/content/live-data.md)).
+- `auth.MagicLinkConfig.OnFailureURL` sends a used or expired magic link to a
+  page of the app, with the reason in `?error=`, instead of answering JSON
+  ([auth](framework/docs/content/auth.md)).
+- `auth.AuthConfig.InviteOnly` stops every sign-in flow from creating
+  accounts. Register is not mounted, and mailed sign-ins answer a stranger
+  and a member alike. `MagicLinkPlugin.CreateLink` mints a sign-in link for
+  your own invitation mail, with its own lifetime and landing page. An
+  emailed-code form now honours `next`, and keeps it after a wrong code.
+  See [Invite-only apps](framework/docs/content/auth.md#invite-only-apps).
+- `auth.EntityUserStore.CreateUserNoPasswordTx` creates an account in the
+  caller's transaction, so it commits with the app's own row for the person.
+  It, `CreateUserNoPassword` and `ChangeEmailTx` store the canonical form of
+  the address and refuse an empty one.
+- `auth.EntityUserStore.DeleteUserTx` ends an account in the caller's
+  transaction and leaves the audit log as it is.
+- `auth.EntityUserStore.ChangeEmailTx` moves an account to another proven
+  address in the caller's transaction and keeps its id and sessions.
+- `auth.AuthManager.WithdrawMailedSignIns` ends the codes, sign-in links and
+  password-reset links already mailed to an account's address, for after an account is deleted or its address changes.
+- `queue.DBQueue.EnqueueTx` inserts a job in the caller's transaction, so the
+  job commits or rolls back with the write it is about. See
+  [Enqueue with a write](framework/docs/content/queue.md#enqueue-with-a-write).
 - `axetest.NewBrowserContextWith` starts the audit browser with chromedp
   allocator options of your own.
 - Experimental and not supported yet: `gofastr build --target=browser` writes
@@ -109,6 +187,25 @@ few lines, and link the PR or the docs page for the rest.
   handler of a browser build passes a request on to a server with
   `X-Gofastr-Answer: network`. See
   [WebAssembly builds](framework/docs/content/wasm.md).
+- Experimental: `battery/localfirst` keeps a copy of the app and of the
+  signed-in person's rows in their browser, so pages open and edits save
+  without a connection, and syncs it with your server. The copy is the same
+  app built with `gofastr build --target=browser`. `CrudHandler.Copy`,
+  `CrudHandler.CreateWithID`, `CrudHandler.Refusal`, `auth.SessionManager`,
+  `auth.BrowserCSRFPrefix`, `(*auth.TwoFAPlugin).SetStore`,
+  `middleware.CSRFConfig.Carries`, `sqlite/guard` and
+  `framework.SchemaPreparer`, for a battery that rearranges its tables before
+  they are migrated, are new. In a browser build `auth.CSRF` puts `gofastr_`
+  in front of its cookie's name and keeps one key per browser. See
+  [Local-first apps](framework/docs/content/local-first.md).
+- `gofastr migrate generate` and `./app migrate generate` take
+  `--by-hand=<table>` once you wrote a refused change as a migration of your
+  own. The snapshot then records that table as declared. Before, every later run
+  stopped at the same table. See
+  [Migrations](framework/docs/content/migrations.md#changes-you-write-by-hand).
+- `app.Modules().EntityEnabled(ent)` reports whether the module that registered
+  an entity is enabled. A module's `EntityCount` now includes its views and the
+  entities it registers in a route group.
 - `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
   banner (`Consent`), keeps the choice in a first-party cookie, and loads
   gated scripts only for granted categories. `ui.ConsentBanner`,
@@ -124,6 +221,12 @@ few lines, and link the PR or the docs page for the rest.
   `canvaspng` draws the same `Config` as a PNG without a browser.
   gofastr.dev has a live page at `/examples/canvas`. Experimental: it can
   change in any release. See [Canvas](framework/docs/content/canvas.md).
+- `framework/experimental/canvas/board` shows nodes joined by wires on a
+  board the reader pans and zooms. `Move` and `Connect` send a node the
+  reader moved and a wire they drew to your handler, and a node holds any
+  HTML. gofastr.dev has a workflow editor made with it at
+  `/examples/workflow`. Experimental. See
+  [A board of nodes and wires](framework/docs/content/canvas.md#a-board-of-nodes-and-wires).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with byte and idle limits.
   The new adaptive default caches recurring styles. Every mode now keeps
@@ -178,6 +281,23 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **BREAKING: a subscriber of an entity's live events no longer gets the marks
+  that the writing code put on its context**: `crud.WithServerWrites`,
+  `crud.WithElevation`, `crud.WithStateOverride`, `crud.WithReadHooks`,
+  `owner.AllowCrossOwner`, `tenant.AllowCrossTenant` and the rest. Its own calls
+  had the writer's rights and, with `crud.WithReadHooks`, its masks. A subscriber
+  that needs a mark puts it on its context itself. Check those that read or
+  write owned or tenant rows after a write by a job with no user: such a call now
+  fails, and the bus does not report a subscriber's error. See
+  [Events](framework/docs/content/events.md).
+- **Pages inline less component CSS.** The copy a page carries no longer
+  repeats the layer wrapper per component, or most fallbacks of a `var()` whose
+  token the theme sets. Meridian's heaviest page ships about 700 bytes less
+  gzipped CSS. Sheets served on their own are unchanged. A test that looks for
+  `var(--token,fallback)` in a page's inline CSS needs the shorter form.
+- `ui.DiffViewer` is one Tab stop that scrolls sideways as a whole, named
+  "Code changes" or by the new `Label`. Every line used to be its own scroller
+  and its own Tab stop.
 - **A `BeforeCreate`, `BeforeUpdate` or `BeforeDelete` hook picks its HTTP
   status.** Returning
   `handler.Errorf(http.StatusForbidden, ...)` or an error wrapping
@@ -320,9 +440,6 @@ few lines, and link the PR or the docs page for the rest.
   export and an app without entities linked a page that is not there.
 - A static export under a base path keeps a video's poster and a button's
   `formaction` on that path.
-- Applying a schema diff no longer fails when two entities on one table gain the
-  same column, index or foreign key. The statement was in the change set twice,
-  and the second one undid the whole set.
 - Going back plays the mirrored slide, for the `slide` preset and for a typed
   `app.Slide`. The browser never matched the rule for it, so the page slid in
   the same direction as going forward.
@@ -343,6 +460,90 @@ few lines, and link the PR or the docs page for the rest.
   `--cursor` list with "page 0/0, 0 total". With `--fields`, the table draws
   only the columns the server answered with, `created_at` included, and no
   blank ones.
+- Entities whose relations point at each other can be created on Postgres.
+  Boot stopped with `relation "..." does not exist`. Auto-migrate,
+  `DiffSchema` and `migrate generate` now create the tables first and add the
+  foreign keys between them afterwards. Removing all of them at once also
+  generates SQL that Postgres runs. See
+  [Migrations](framework/docs/content/migrations.md#tables-that-reference-each-other).
+- `DiffSchema` returns the foreign key onto a table together with the primary
+  key that table lacked. It took a second run.
+- `gofastr migrate generate` writes the foreign key when you add, remove or
+  change a relation of a table that already exists. It left the foreign keys as
+  they were and recorded the change as done. A file generated before this release
+  is not corrected: `DiffSchema` shows what a database is missing. A
+  many-to-many relation that would point its generated join table at another
+  table is now refused, as it already was at start. See
+  [Migrations](framework/docs/content/migrations.md#declarative-migration-generation).
+- `gofastr migrate generate` refuses to rebuild a SQLite table that references
+  itself, for a column's new type for example, unless the same file removes that
+  relation and it is not `ON DELETE RESTRICT`. The file it wrote failed once rows
+  referenced each other.
+- Two entities on one table get one list of foreign keys and one of indexes, from
+  the relations and indexes of both. Which ones the table had depended on the
+  entities' names, and `DiffSchema` and `gofastr migrate generate` dropped the
+  others. See
+  [Migrations](framework/docs/content/migrations.md#declarative-migration-generation).
+- A SQLite app starts after the primary key of an empty table changed when that
+  table references itself or is in a circle of relations. It stopped with
+  `foreign key mismatch` or `no such table`.
+- On Postgres, a changed primary key no longer fails on a table that references
+  it and has a name over 63 bytes, or that references itself through a column
+  renamed with it. `DiffSchema`'s changes no longer fail when a relation is
+  removed or moved and the primary key it referenced changes with it, and a generated
+  file no longer fails when it also drops a table that references the key. Its
+  `Down` no longer fails when that key's column was renamed instead.
+- A link from another site keeps a signed-in person signed in when a service
+  worker passes the visit to the server. It used to open the sign-in page,
+  because `battery/auth` took the visit for a script's request.
+- **The log tools of `battery/log` keep a record's own `time`, `level` and
+  `msg`** when an attribute has the same name, and give the attribute as
+  `attr.time`, `attr.level` or `attr.msg`. Before, the attribute replaced the
+  field, so a filter by time or level could leave the line out.
+- **`ui.TabNav` no longer shows a vertical scrollbar** in browsers whose
+  scrollbars take up space.
+
+- An RPC that sets the page's address (`X-Gofastr-Push-State` or
+  `data-cui-push-state`) writes it once its whole answer is read, so an
+  answer that breaks off no longer leaves a new address on the old page.
+  A reader who clicks a link, or opens or closes a pane, before the answer
+  keeps the address of what they went to. When the browser refuses the write, a
+  toast says so (`runtime.address_failed`).
+- A modal that an RPC opens (`data-cui-rpc-open`) from an intercepted pane
+  closes with that pane, as one that a `data-cui-open` button opens does. It
+  stayed open when the button had lost the focus while it was disabled.
+- Closing an intercepted pane no longer goes back one entry too far when the
+  browser refused a change of its address after it opened.
+- Back in an intercepted pane shows that entry's content, also when the reader
+  opened another pane before it came. The first pane kept the content it had.
+- A live region with a form no longer syncs as changed each time its channel
+  is bumped. The form's CSRF token, masked anew in every render, counted as
+  new content, so a reader who was typing saw "this changed" for nothing.
+- A form with a live region inside it goes on to its answer. A booking whose
+  region was read again while it was being sent stayed on the form, and said
+  that the time it had just booked was taken.
+- Without a connection, a `data-cui-spa` form, a confirm and the leave guard
+  still answer when none of them was used before it dropped. A press did
+  nothing, or left for the browser's error page. The toast says that nothing
+  was sent, in the new phrase `runtime.submit_offline`.
+- A form does not go out while a file that was too large is still named beside
+  its picker. It used to go without the file.
+- A form with `data-cui-confirm-if` and no words to ask about submits when the
+  confirm module is already in. The press did nothing.
+- The toast that says no answer came to a submit leaves when a later submit is
+  answered, instead of staying after the connection is back.
+- A server's refusal of a `ui.FileUpload` is dressed as an error, and an error
+  of several lines keeps its lines.
+
+- A live region's swap no longer moves what the reader is looking at, and a
+  form that emptied itself after its save lets the region's new content in.
+- The second press of a double click no longer sends a form its first press
+  has just emptied.
+- A form that got no answer says so until the message is closed, and to check
+  whether it went through before sending it again.
+- A server's refusal of a file reads beside `ui.FileUpload` and
+  `ui.FileDropzone`, not under the form's button.
+- Back to an earlier search shows that search's words in `ui.SearchInput`.
 - **`gofastr primitives stop`, `check` and `judge` list only what your
   branch changed.** They compared with the tip of `origin/main`, so files
   changed on `main` after you branched were listed as yours. `stop` also no
@@ -373,10 +574,6 @@ few lines, and link the PR or the docs page for the rest.
   `host:port` with exit code 2. With `--addr 8765`, `kiln mcp` ran without its
   HTTP server and panel, and an empty address listened on a random port of every
   network interface.
-- On Postgres, tables whose relations form a circle keep one foreign key each.
-  A boot that also changed a key, and the first generated migration run on a
-  database that boot had made, added a second copy. `DiffSchema` also adds the
-  foreign key onto a table that had no primary key before.
 - Kiln's chat no longer ends a turn with "-2 tools" when the agent reset the
   session during it. The line counts the tools of that turn only.
 - `gofastr validate` refuses demo data whose relation names a row that is not
@@ -400,9 +597,6 @@ few lines, and link the PR or the docs page for the rest.
   has no flag of its own; the
   [command's help](framework/docs/content/app-cli.md) lists those fields.
   Generate your CLI again to get this.
-- `DiffSchema` on Postgres changes a table's key when the tables relate to each
-  other in a circle. Applying the diff failed with "there is no unique
-  constraint matching given keys".
 - A [local entity](framework/docs/content/local-entities.md) refuses a `Pattern`
   that JavaScript cannot compile, such as `^[\w-.]+$`, and says how to write it.
   The app used to start, and the browser then refused every value.
@@ -431,8 +625,7 @@ few lines, and link the PR or the docs page for the rest.
   [card's link](framework/docs/content/kiln.md#graduating-to-owned-go).
 - On Postgres, a migration that changes a table's key while another table
   renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on
-  the right column. It landed on `c` without an error. `DiffSchema` also accepts
-  a table that relates to itself and renames that column along with its key.
+  the right column. It landed on `c` without an error.
 - A column that is both a `schema.Relation` field and an `entity.BelongsTo` gets
   one index statement in a generated migration instead of two, and `DiffSchema`
   can rename it: SQLite refused with "index already exists", and on Postgres the
@@ -440,10 +633,6 @@ few lines, and link the PR or the docs page for the rest.
 - A generated app adds an entity's demo data in one step. When a row failed on
   the first start, the rows before it stayed, and every later start saw a table
   with data and left out the rest.
-- On Postgres, new entities that relate to each other, as a pair or in a longer
-  circle, are now created at start, by `gofastr migrate generate` and by
-  `DiffSchema`. All three failed with `relation "..." does not exist`. A
-  generated file that drops such tables works too.
 - `kiln serve` exits with an error when its port is taken. It said "Kiln runtime
   ready" with no server behind it, and an `--agent` could end up editing the app
   of the Kiln that held the port. `kiln mcp` and `kiln acp` still work over
@@ -508,8 +697,6 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr.yml` refuses a number written in quotes or in words, for `min`,
   `max`, `max_list_limit`, `limit` and `level`, and names the line. Before,
   it was read as 0, so `max: "200"` made an app that refused every value.
-- On Postgres, `DiffSchema` no longer reports a destructive key change and
-  foreign key changes that are not real when two entities share one table.
 - A Kiln page with a card, callout or link button the design system refuses
   now shows its other blocks. Before, one such block made the whole page
   answer 500, although `add_page` had said ok.
@@ -535,9 +722,6 @@ few lines, and link the PR or the docs page for the rest.
   generates a Postgres app. Before, the app opened the URL as a SQLite file
   while `gofastr migrate generate` wrote Postgres SQL. An address written as
   `host=... dbname=...` with no driver is now refused.
-- `gofastr migrate generate` now refuses a many-to-many relation that is
-  pointed at another table while it keeps its generated join table, as the app
-  already did at start. Before, it counted the change as done.
 - An app whose many-to-many link column has a name over 63 bytes now starts
   again on Postgres. Before, the first start created the tables and every
   later one was refused, because Postgres had cut the name.
@@ -548,11 +732,6 @@ few lines, and link the PR or the docs page for the rest.
   other tables reference it, both in files from `gofastr migrate generate` and
   in `DiffSchema`. Before, the whole migration failed with a foreign key
   error.
-- `gofastr migrate generate` now writes the foreign key when you add, remove
-  or change a relation on a table that already exists. Before, the file only
-  changed the index, and the snapshot counted the relation as done. On SQLite
-  such a change rebuilds the table, which `generate` refuses when other tables
-  or the table's own rows reference it.
 - An index you change under the same name, by making it unique or moving it to
   other columns, is now replaced by `DiffSchema`. Before, boot and
   `DiffSchema` both left the old index in place without a message, so the
@@ -567,9 +746,6 @@ few lines, and link the PR or the docs page for the rest.
   `gofastr generate cli --from-openapi` now gives each allowed key a flag, and
   refuses the document if the CLI already uses that name, such as `url`:
   rename the key, or delete that parameter from the document you saved.
-- An app on Postgres starts again when a parent table's key changes while a
-  child still has the hint of a finished rename to a column name longer than
-  63 bytes.
 - `gofastr migrate` refuses a `host=... dbname=...` database address when no
   driver is named, instead of creating a SQLite file of that name and
   reporting success. Write it as `postgres://...` or add `--driver=postgres`;
@@ -849,6 +1025,54 @@ few lines, and link the PR or the docs page for the rest.
 - `EntityUserStore.CreateUser` and `CreateUserNoPassword` store an empty,
   non-nil role list as no roles. They stored `["user"]` and returned a user
   without roles. Nil still means `["user"]`.
+
+- The leave guard no longer asks about an edit that was taken back: it
+  compares each control with what the page rendered or last saved.
+- Saving one form no longer discards, or asks about, what another guarded form
+  on the same page holds: the redraw puts it back in the same record's form,
+  or shows it when that form is gone. Mark a hidden input `data-hui-carry` when
+  it names the version the edit began from, and `data-hui-carry="new"` when its
+  value differs on every page, which a live region then takes for no change. A form whose action names its record sets
+  `ui.FormConfig.LeaveGuardAnyQuery`, so a notice in the query does not matter
+  ([runtime contract](framework/docs/content/runtime-contract.md)).
+- A live region swapped under a focused control that has no id or other name no
+  longer throws, which held back the regions after it.
+- A refusal that names no field stays as the form's last line until the next
+  answer. It used to leave with its toast after six seconds.
+- A form still sending after a moment shows it on its submit button.
+- A failed navigation says "Could not load this page" instead of naming its
+  path, stays up for eight seconds and clears a bar fixed to the bottom.
+- A form inside a live region follows the redirect of its save even when the
+  region redraws before the answer. The page used to stay as it was.
+- A live or polled region no longer redraws while a control in it waits for
+  its confirm dialog, which made the answer submit nothing.
+- A confirm dialog asks about a form that has a control named
+  `setAttribute` or `removeAttribute`, and a second ask no longer lets the
+  first one's form redraw behind its dialog.
+- A form error goes once the reader changes the field it is about, and a
+  refusal shown in the form is no longer toasted as well while it is in view.
+- An autogrowing `ui.TextArea` stops at 60vh and scrolls, so a long paste no
+  longer pushes the send button screens away.
+- `ui.FileUpload` and `ui.FileDropzone` name a chosen file once.
+- Their prompt says "Choose a file, or drop it here", which is also true on a
+  touch screen. It used to ask for a drop or a click.
+- The leave guard shows what a reader had typed when the form for it is gone
+  after another form's save redraws the page.
+- A field that takes focus scrolls into view with its label.
+- A printed page uses the theme's body font for its text. Only its headings did.
+- `ui.CodeBlock` counts one line as `1 line`.
+- With `--size-widget-bottom` set, a focused control stops above the bar fixed
+  to the bottom instead of under it.
+- A live region that redraws keeps an open `<details>` without an id, such as
+  `ui.Collapsible`, open. It used to shut under the reader.
+- A mailed link or code survives a sign-in the database failed to look up.
+- `__gofastr.refresh()` on a page where nothing holds focus moves none. It
+  used to focus the main landmark, and browsers drew a ring round the page.
+- `ui.OneTimeCode` keeps its cells on one line in a narrow column, and a
+  `ui.SearchInput` with a `size` stops at the width of its container.
+- An auto-growing `ui.TextArea` no longer widens the page when its container
+  is narrower than 20 characters, and inline code in `ui.Markdown` wraps
+  instead of widening a narrow column.
 - **Concurrent Redis replays queue a failed job once.** Over a client
   without `queue.ScriptRunner`, two `ReplayJob` calls for one job could both
   queue it and both report true. Now only the caller whose `LRem` removed the

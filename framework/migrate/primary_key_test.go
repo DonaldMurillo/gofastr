@@ -68,7 +68,7 @@ func TestMigrateEntityRereadsAbsentTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var deferred deferredKeys
+	var deferred []SchemaChange
 	// live and lk are the pre-lock read: no table.
 	if err := migrateEntity(ctx, tx, ent, map[string]*entity.Entity{"widget": ent}, DialectSQLite, nil, nil, &deferred); err != nil {
 		t.Fatal(err)

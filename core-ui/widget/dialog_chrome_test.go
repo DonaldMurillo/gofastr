@@ -47,3 +47,15 @@ func TestDialogChromeCSS(t *testing.T) {
 		}
 	}
 }
+
+// An app with a bar fixed to the bottom lifts the toasts above it.
+func TestCornerWidgetsClearABottomBar(t *testing.T) {
+	css := widgetCSS(New("p").Mount(BottomRight).Build())
+	for _, corner := range []string{".cui-pos-bottom-right", ".cui-pos-bottom-left", ".cui-pos-bottom-center"} {
+		_, rule, _ := strings.Cut(css, corner+" {")
+		rule, _, _ = strings.Cut(rule, "}")
+		if !strings.Contains(rule, "bottom: var(--size-widget-bottom, ") {
+			t.Errorf("%s does not read --size-widget-bottom: %q", corner, rule)
+		}
+	}
+}

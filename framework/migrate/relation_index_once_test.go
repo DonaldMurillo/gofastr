@@ -37,7 +37,7 @@ func TestRelationDeclaredBothWaysHasOneIndex(t *testing.T) {
 			t.Errorf("changes = %+v, want the column and its index renamed once", changes)
 		}
 		wantConverged(t, db, posts, after)
-		undo(t, db, changes)
+		revert(t, db, changes)
 		if got := indexNames(t, db, d, "replies"); !slices.Equal(got, []string{"idx_replies_post_id"}) {
 			t.Errorf("indexes after the Down = %v", got)
 		}

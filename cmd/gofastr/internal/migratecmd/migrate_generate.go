@@ -27,18 +27,22 @@ func runMigrateGenerate(args []string) {
 			SnapshotPath:  opts.snapshotPath,
 			Dialect:       dialect,
 			Group:         opts.group,
+			ByHand:        opts.byHand,
 		},
 	)
 	if err != nil {
 		cli.Fail("Generate failed: %v", err)
 		cli.OsExit(1)
 	}
+	if len(opts.byHand) > 0 {
+		cli.Success("Recorded in the snapshot, made by hand: %s", strings.Join(opts.byHand, ", "))
+	}
 	printGenerateReport(rep)
 }
 
 func validateMigrateGenOptions(opts migrateGenOptions) framework.Dialect {
 	if opts.name == "" {
-		cli.UsageFail("Usage: gofastr migrate generate <name> --from=<gofastr.yml> [--migrations=dir] [--snapshot=path] [--driver=name]")
+		cli.UsageFail("Usage: gofastr migrate generate <name> --from=<gofastr.yml> [--migrations=dir] [--snapshot=path] [--driver=name] [--by-hand=table,...]")
 	}
 	if opts.from == "" {
 		cli.UsageFail("An app spec is required: pass --from=<gofastr.yml>.")
@@ -142,6 +146,7 @@ type migrateGenOptions struct {
 	driver        string
 	driverSet     bool // --db or --driver was passed; it wins over the app spec
 	group         string
+	byHand        []string
 }
 
 func parseMigrateGenOptions(args []string) migrateGenOptions {
@@ -163,6 +168,8 @@ func parseMigrateGenOptions(args []string) migrateGenOptions {
 			opts.driverSet = true
 		case strings.HasPrefix(arg, "--group="):
 			opts.group = strings.TrimPrefix(arg, "--group=")
+		case strings.HasPrefix(arg, "--by-hand="):
+			opts.byHand = append(opts.byHand, strings.Split(strings.TrimPrefix(arg, "--by-hand="), ",")...)
 		case strings.HasPrefix(arg, "--"):
 		default:
 			if opts.name == "" {
