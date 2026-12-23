@@ -248,6 +248,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- When a replica's rtc fanout is stopped while the app keeps running, its own clients are
+  now told that the people on the other replicas left. They used to stay listed for good.
 - On SQLite, a hand-written `NoTransaction` migration that fails inside its own `BEGIN`
   no longer holds the migration lock for a minute, or leaves the database locked with
   foreign keys off. The open transaction is rolled back and the settings are put back.

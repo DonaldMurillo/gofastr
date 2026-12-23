@@ -146,6 +146,9 @@ func (s *Signaler) stopFanout(rooms map[string]*room) {
 			names = append(names, name)
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(s.remote)) {
+		s.announceRemoteDeltaLocked(name, s.remoteViewLocked(name, time.Time{}), nil)
+	}
 	s.clearFanoutLocked()
 	s.mu.Unlock()
 
