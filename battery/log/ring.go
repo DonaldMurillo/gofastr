@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
-	"reflect"
 	"slices"
 	"sync"
 
@@ -97,40 +96,62 @@ func (r *RingSink) SnapshotDecoded() []map[string]any {
 }
 
 // decodeLogEntry accepts JSON objects, including empty objects. Malformed
-// lines and JSON null are not log records.
+// lines and JSON null are not log records. An attribute named like one of the
+// record's own fields becomes attr.<name>.
 func decodeLogEntry(line []byte) map[string]any {
-	var entry map[string]any
-	if err := jsonexact.Unmarshal(line, &entry); err != nil {
+	if !json.Valid(line) {
 		return nil
 	}
-	restoreRecordFields(entry, line)
+	record, attrs := splitRecord(line)
+	var entry map[string]any
+	if jsonexact.Unmarshal(attrs, &entry) != nil {
+		return nil
+	}
+	for name, raw := range record {
+		var own any
+		if jsonexact.Unmarshal(raw, &own) != nil {
+			return nil
+		}
+		if attr, taken := entry[name]; taken {
+			entry[freeName(entry, "attr."+name)] = attr
+		}
+		entry[name] = own
+	}
 	return entry
 }
 
-// restoreRecordFields gives entry the record's own fields, which open the
-// line and end with msg, where an attribute of the same name took their
-// place, and keeps that attribute as attr.<name>.
-func restoreRecordFields(entry map[string]any, line []byte) {
-	dec := json.NewDecoder(bytes.NewReader(line))
-	if _, err := dec.Token(); err != nil {
-		return
+func freeName(entry map[string]any, name string) string {
+	for _, taken := entry[name]; taken; _, taken = entry[name] {
+		name = "attr." + name
 	}
-	for name := ""; name != slog.MessageKey; {
+	return name
+}
+
+// splitRecord takes the record's own fields, which open the line and end with
+// msg, off a valid JSON line and returns the attributes as an object.
+func splitRecord(line []byte) (record map[string]json.RawMessage, attrs []byte) {
+	dec := json.NewDecoder(bytes.NewReader(line))
+	if open, err := dec.Token(); err != nil || open != json.Delim('{') {
+		return nil, line
+	}
+	record = map[string]json.RawMessage{}
+	end := dec.InputOffset()
+	for dec.More() && record[slog.MessageKey] == nil {
 		token, err := dec.Token()
 		if err != nil {
-			return
+			return nil, line
 		}
-		name, _ = token.(string)
-		if !slices.Contains([]string{slog.TimeKey, slog.LevelKey, slog.SourceKey, slog.MessageKey}, name) {
-			return
+		name, _ := token.(string)
+		if _, twice := record[name]; twice || !slices.Contains([]string{slog.TimeKey, slog.LevelKey, slog.SourceKey, slog.MessageKey}, name) {
+			break
 		}
 		var raw json.RawMessage
-		var own any
-		if dec.Decode(&raw) != nil || jsonexact.Unmarshal(raw, &own) != nil {
-			return
+		if dec.Decode(&raw) != nil {
+			return nil, line
 		}
-		if last := entry[name]; !reflect.DeepEqual(last, own) {
-			entry[name], entry["attr."+name] = own, last
-		}
+		record[name] = raw
+		end = dec.InputOffset()
 	}
+	rest := bytes.TrimPrefix(bytes.TrimLeft(line[end:], " \t\r\n"), []byte(","))
+	return record, append([]byte("{"), rest...)
 }

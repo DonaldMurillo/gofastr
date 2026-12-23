@@ -138,6 +138,28 @@ func TestDecodedEntryKeepsTheRecordsOwnFields(t *testing.T) {
 	}
 }
 
+func TestDecodedEntryLosesNoAttribute(t *testing.T) {
+	const line = `{"time":"T","level":"INFO","msg":"same","msg":"same","level":9007199254740993,"attr.time":"explicit","time":"mine"}`
+	got := decodeLogEntry([]byte(line))
+	want := map[string]string{"time": "T", "level": "INFO", "msg": "same", "attr.msg": "same", "attr.level": "9007199254740993", "attr.time": "explicit", "attr.attr.time": "mine"}
+	for name, value := range want {
+		if fmt.Sprint(got[name]) != value {
+			t.Errorf("%s = %v, want %s", name, got[name], value)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("decoded %v", got)
+	}
+	for _, line := range []string{`{"msg":"a",}`, `{"msg":"a"} {}`, `{"time":"T","msg":"cut`, `null`, `[]`, `"msg"`} {
+		if got := decodeLogEntry([]byte(line)); got != nil {
+			t.Errorf("%s decoded as %v", line, got)
+		}
+	}
+	if got := decodeLogEntry([]byte(` { "time" : "T" , "time" : "mine" , "user" : 1 } `)); got["time"] != "T" || got["attr.time"] != "mine" || len(got) != 3 {
+		t.Errorf("a line without msg decoded as %v", got)
+	}
+}
+
 type sinkWriter struct{ sink Sink }
 
 func (w sinkWriter) Write(p []byte) (int, error) { return len(p), w.sink.Write(p) }

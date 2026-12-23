@@ -132,7 +132,9 @@ func write(dir string) error {
 
 func checkOurs(dir string) error {
 	entries, err := os.ReadDir(dir)
-	entries = slices.DeleteFunc(entries, func(e fs.DirEntry) bool { return e.Name() == ".DS_Store" })
+	entries = slices.DeleteFunc(entries, func(e fs.DirEntry) bool {
+		return e.Name() == ".DS_Store" || strings.HasPrefix(e.Name(), ".manifest.json.tmp-")
+	})
 	if errors.Is(err, fs.ErrNotExist) || err == nil && len(entries) == 0 {
 		return nil
 	}

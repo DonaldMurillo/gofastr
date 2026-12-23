@@ -69,7 +69,7 @@ An app generated from a `gofastr.yml` registers `battery/log`. An app from `gofa
 fwApp.RegisterPlugin(log.New(log.Config{})) // github.com/DonaldMurillo/gofastr/battery/log
 ```
 
-While the app rebuilds, the badge says `waiting for the server`. The lines you have stay, and the new process's lines follow. The panel stops asking while another DevTools tab is in front, and catches up when you come back.
+While the app rebuilds, the badge says `waiting for the server`. The lines you have stay, and the new process's lines follow. The panel stops asking while another DevTools tab is in front, and reads what it missed, up to the last 500 lines, when you come back.
 
 The panel's reads of the log do not appear in it under `gofastr dev`. The three calls the Server tab makes do. An app with [`battery/telemetry`](telemetry.md) still counts them as requests to `/mcp`, and an app on GoFastr v0.102.0 or older logs them too.
 

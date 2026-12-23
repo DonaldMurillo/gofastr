@@ -131,13 +131,14 @@ func TestRecorderLeavesThePageAsItFoundIt(t *testing.T) {
 			window.addEventListener = (type, ...rest) => { listening.add(type); on.call(window, type, ...rest); };
 			window.removeEventListener = (type, ...rest) => { listening.delete(type); off.call(window, type, ...rest); };
 			(`+string(source)+`)();
+			window.__armed = idle.size;
 			__gofastrDevtools.pull();
 			__gofastrDevtools.highlight(__gofastrDevtools.pull().regions[0].id);
 			window.__timers = idle.size;
 			Object.assign(window, { setTimeout: set, clearTimeout: clear, addEventListener: on });
 		})()`)
-		if n := eval[int](t, ctx, `window.__timers`); n != 1 {
-			t.Errorf("%d idle timers run after two pulls, so the recorder can stop while the panel still pulls", n)
+		if n := eval[int](t, ctx, `window.__armed * 10 + window.__timers`); n != 11 {
+			t.Errorf("idle timers before a pull and after two: %02d, want one each time", n)
 		}
 		if eval[string](t, ctx, pristine) == "" {
 			t.Fatal("the recorder changed nothing, so its undoing proves nothing")
@@ -264,6 +265,7 @@ func exceptionText(e *runtime.ExceptionDetails) string {
 func checkDockedColumns(t *testing.T, panel context.Context, tables ...string) {
 	t.Helper()
 	for _, table := range tables {
+		waitFor(t, panel, "a row of the "+table+" table", `!!document.querySelector('[data-table=`+table+`] tbody tr')`)
 		lost := eval[string](t, panel, `(() => {
 			const table = document.querySelector('[data-table=`+table+`]');
 			for (const v of document.querySelectorAll('[data-view]')) v.hidden = !v.contains(table);
@@ -321,10 +323,11 @@ func TestPanelInDevTools(t *testing.T) {
 	waitFor(t, d.panel, "the push", rows("events", "push: island", "one order"))
 	waitFor(t, d.page, "the pushed update in the page", `document.querySelector('[data-island=orders] b')?.textContent === 'one order'`)
 
+	checkDockedColumns(t, d.panel, "regions", "signals")
 	tab("requests")
 	eval[any](t, d.page, `document.getElementById('next').click()`)
 	waitFor(t, d.panel, "the navigation request", rows("requests", "navigation", "GET /next", "200"))
-	checkDockedColumns(t, d.panel, "regions", "signals", "requests")
+	checkDockedColumns(t, d.panel, "requests")
 	tab("events")
 	waitFor(t, d.panel, "the navigation event", rows("events", "gofastr:navigate", "/next"))
 
@@ -342,8 +345,15 @@ func TestPanelInDevTools(t *testing.T) {
 	before = eval[string](t, d.panel, build)
 	record.Phase(devstate.Building, "")
 	record.Started(1)
-	eval[any](t, d.page, `window.__gofastrLiveReload = { build: 'swapped' }`)
+	eval[any](t, d.page, `(() => {
+		const { fetch } = __gofastr;
+		__gofastr.fetch = (url, ...rest) => { window.__asked = url === location.origin + '/mcp'; return fetch(url, ...rest); };
+		window.__gofastrLiveReload = { build: 'swapped' };
+	})()`)
 	waitFor(t, d.panel, "the build after a hot swap", fmt.Sprintf(`%s !== %q && %[1]s.includes('build')`, build, before))
+	if !eval[bool](t, d.page, `window.__asked`) {
+		t.Error("the panel's calls follow a <base> of the page to another server")
+	}
 	if eval[bool](t, d.panel, rows("requests", "/mcp")) {
 		t.Error("the Requests tab lists the panel's own calls")
 	}

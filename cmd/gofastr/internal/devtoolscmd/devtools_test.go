@@ -97,12 +97,16 @@ func TestDevtoolsFinishesAnInterruptedRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, files[0].name), files[0].body, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if code, out := run(t, dir); code != -1 || len(names(t, dir)) != len(files) {
-		t.Errorf("exit %d, files %v, output:\n%s", code, names(t, dir), out)
+	for _, left := range []string{files[0].name, "." + files[0].name + ".tmp-0123456789abcdef"} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, left), files[0].body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		code, out := run(t, dir)
+		got := slices.DeleteFunc(names(t, dir), func(name string) bool { return strings.Contains(name, ".tmp-") })
+		if code != -1 || len(got) != len(files) {
+			t.Errorf("after a run that left %s: exit %d, files %v, output:\n%s", left, code, got, out)
+		}
 	}
 }
 

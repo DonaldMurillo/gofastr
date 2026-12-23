@@ -149,9 +149,13 @@ function recordPage() {
     return s.retryCount ? 'reconnecting, attempt ' + s.retryCount : 'closed';
   }
 
-  function pull() {
+  function stopLater() {
     clearTimeout(idle);
     idle = setTimeout(stop, IDLE_MS);
+  }
+
+  function pull() {
+    stopLater();
     forget();
     if (box.isConnected) {
       if (lit?.isConnected) keepBox();
@@ -209,7 +213,7 @@ function recordPage() {
     const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'X-Gofastr-Devtools': '1' };
     const token = document.querySelector('meta[name="csrf-token"]')?.content;
     if (token) headers['X-CSRF-Token'] = token;
-    G.fetch('/mcp', {
+    G.fetch(location.origin + '/mcp', {
       method: 'POST',
       redirect: 'error',
       headers,
@@ -239,4 +243,5 @@ function recordPage() {
     configurable: true,
     value: { pull, stop, element, highlight, unhighlight, ask, answer },
   });
+  stopLater();
 }
