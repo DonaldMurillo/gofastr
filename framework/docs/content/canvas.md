@@ -339,6 +339,8 @@ A board opens with every node in view, but at 75% or more, so that its dots stay
 
 To keep the board in the page's address, answer with an `X-Gofastr-Push-State` header, as the workflow editor does, and register the screen with `app.NoScreenCache()`. Without it, Back to the first address shows the board as it is now, not as it was.
 
+Anyone can write an address. Check its size before you compute anything from it, and refuse one that your handlers could not have written: answer an edit with an error, and call [`app.SetStatus(ctx, http.StatusNotFound)`](porting.md) in the screen and show no board. Do not show another board in its place: the reader would change that one and think it is theirs.
+
 Without JavaScript the nodes are in a grid, with their forms and links, and the wires and ports are hidden. Each node says in words where its wires go. Screen readers read those words with JavaScript too.
 
 There is no way to mark several nodes, copy and paste, or draw freehand. A pointer moves a node only by a drag. A reader who leaves the page while a change is on its way, and is back before its answer, sees the board without it until the next update. When the board is in the page's address, the next change is then made from that older board. Two readers of one board see each other's changes only when you [poll or push](reactivity.md) the board. A finger moves a node by its title and draws a wire from a dot, and a pinch on a touch screen does not zoom the board.

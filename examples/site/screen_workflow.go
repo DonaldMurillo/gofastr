@@ -30,13 +30,19 @@ type workflowView struct {
 	said    string
 }
 
-func readWorkflow(q url.Values) (workflowView, error) {
-	text := q.Get("flow")
-	if !q.Has("flow") {
-		text = startFlow
+// readWorkflow reads the query of an address. One without a flow is the first
+// workflow, and one it cannot read is an error, never the first workflow.
+func readWorkflow(query string) (workflowView, error) {
+	q, err := url.ParseQuery(query)
+	flows, runs := q["flow"], q["run"]
+	if err != nil || len(flows) > 1 || len(runs) > 1 || (len(runs) == 1 && runs[0] != "1") {
+		return workflowView{}, errNoFlow
 	}
-	f, err := readFlow(text)
-	return workflowView{flow: f, Running: q.Get("run") == "1"}, err
+	if len(flows) == 0 {
+		flows = []string{startFlow}
+	}
+	f, err := readFlow(flows[0])
+	return workflowView{flow: f, Running: len(runs) == 1}, err
 }
 
 func (v workflowView) query() string {
@@ -67,7 +73,7 @@ func mountWorkflowDemo(r *router.Router) {
 		"move": moveStep, "connect": connectSteps, "add": addStep, "remove": removeStep, "cut": cutWire, "choose": chooseForStep,
 		"tidy":  func(v *workflowView, _ *http.Request) error { v.tidy(); return nil },
 		"run":   runOrders,
-		"start": func(v *workflowView, _ *http.Request) error { *v, _ = readWorkflow(nil); return nil },
+		"start": func(v *workflowView, _ *http.Request) (err error) { *v, err = readWorkflow(""); return err },
 	} {
 		r.Get("/__site/workflow/"+name, serveEdit(edit))
 	}
@@ -77,15 +83,17 @@ func mountWorkflowDemo(r *router.Router) {
 // the page's address.
 func serveEdit(edit func(*workflowView, *http.Request) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		v, err := readWorkflow(r.URL.Query())
+		v, err := readWorkflow(r.URL.RawQuery)
+		if err == nil && !r.URL.Query().Has("flow") {
+			err = errNoFlow
+		}
 		if err == nil {
 			err = edit(&v, r)
 		}
 		if err != nil {
 			var known *handler.Error
 			if !errors.As(err, &known) {
-				text := err.Error()
-				known = handler.Errorf(http.StatusUnprocessableEntity, "%s%s.", strings.ToUpper(text[:1]), text[1:])
+				known = handler.Errorf(http.StatusUnprocessableEntity, "%s", sentence(err))
 			}
 			handler.WriteError(w, r, known)
 			return
@@ -96,6 +104,11 @@ func serveEdit(edit func(*workflowView, *http.Request) error) http.HandlerFunc {
 		}
 		writeFragment(w, workflowRegion(r.Context(), v))
 	}
+}
+
+func sentence(err error) string {
+	text := err.Error()
+	return strings.ToUpper(text[:1]) + text[1:] + "."
 }
 
 func moveStep(v *workflowView, r *http.Request) error {
@@ -115,6 +128,9 @@ func connectSteps(v *workflowView, r *http.Request) error {
 	w, err := board.Connected(r)
 	if err != nil {
 		return err
+	}
+	if w.In != "in" {
+		return errors.New("nothing goes there")
 	}
 	return v.connect(wire{From: atoi(w.From), Out: w.Out, To: atoi(w.To)})
 }
@@ -141,7 +157,11 @@ func runOrders(v *workflowView, _ *http.Request) error {
 }
 
 func removeStep(v *workflowView, r *http.Request) error {
-	v.remove(atoi(r.URL.Query().Get("step")))
+	id := atoi(r.URL.Query().Get("step"))
+	if v.step(id) == nil {
+		return errors.New("that step is gone")
+	}
+	v.remove(id)
 	return nil
 }
 
@@ -281,13 +301,17 @@ func (*WorkflowScreen) ScreenDescription(context.Context) string {
 }
 
 func (*WorkflowScreen) RenderCtx(ctx context.Context) render.HTML {
-	v, err := readWorkflow(app.QueryFromContext(ctx))
-	region := workflowRegion(ctx, v)
+	query := ""
+	if r := app.RequestFromContext(ctx); r != nil {
+		query = r.URL.RawQuery
+	}
+	v, err := readWorkflow(query)
 	if err != nil {
-		start, _ := readWorkflow(nil)
-		region = ui.Stack(ui.StackConfig{},
-			ui.Callout(ui.CalloutConfig{Title: "This address holds no workflow that works here", Variant: ui.StatusWarning}, render.Text("You see the first one again.")),
-			workflowRegion(ctx, start))
+		app.SetStatus(ctx, http.StatusNotFound)
+		return ui.EmptyState(ui.EmptyStateConfig{
+			Title: "This address holds no workflow that works here", Description: sentence(err), HeadingLevel: 1,
+			Action: ui.LinkButton(ui.LinkButtonConfig{Label: "Open the first workflow", Href: "/examples/workflow"}),
+		})
 	}
 	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
 		ui.PageHeader(ui.PageHeaderConfig{
@@ -296,7 +320,7 @@ func (*WorkflowScreen) RenderCtx(ctx context.Context) render.HTML {
 			Actions:  ui.LinkButton(ui.LinkButtonConfig{Label: "Read the docs", Href: "/docs/canvas#a-board-of-nodes-and-wires", Variant: ui.ButtonSecondary}),
 		}),
 		render.Tag("noscript", nil, ui.Callout(ui.CalloutConfig{Title: "You can look, but not change anything"}, render.Text("Changing the workflow needs JavaScript."))),
-		html.Div(html.DivConfig{ExtraAttrs: html.Attrs{"data-cui-signal": "workflow", "data-cui-signal-mode": "html"}}, region),
+		html.Div(html.DivConfig{ExtraAttrs: html.Attrs{"data-cui-signal": "workflow", "data-cui-signal-mode": "html"}}, workflowRegion(ctx, v)),
 		guideCode("workflowBoard", "serveEdit", "connect"),
 	)
 }
