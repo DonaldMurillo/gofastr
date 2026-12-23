@@ -1016,7 +1016,6 @@
 37 core-ui/app/ssr_containment_security_test.go unnettedHookCalls
 23 core-ui/app/title_suffix_test.go TestPageTitleSuffix
 17 core-ui/app/transition_pick_test.go TestOutletMarksItsPickedTransition
-34 core-ui/app/view_transition.go (Transition).animCSS
 25 core-ui/check/allowscope_parity_test.go TestAllowScopeParity
 24 core-ui/check/behaviors.go RegisteredBehaviorSources
 23 core-ui/check/behaviors.go behaviorSourcesInFile
