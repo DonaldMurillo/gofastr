@@ -506,13 +506,21 @@ func TestDevQueryIsLimitedByTheServerToo(t *testing.T) {
 		if dialect != DialectPostgres {
 			t.Skip("SQLite runs in the app and has no request to lose")
 		}
-		got, err := NewApp(WithDB(db)).devQuery(t.Context(), "SELECT setting::bigint FROM pg_settings WHERE name = 'statement_timeout'", nil, 5)
-		if err != nil {
-			t.Fatal(err)
+		db.SetMaxOpenConns(1)
+		a := NewApp(WithDB(db))
+		limit := func() int64 {
+			got, err := a.devQuery(t.Context(), "SELECT setting::bigint FROM pg_settings WHERE name = 'statement_timeout'", nil, 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got["rows"].([][]any)[0][0].(int64)
 		}
-		most := (devQueryBudget + time.Second).Milliseconds()
-		if ms, ok := got["rows"].([][]any)[0][0].(int64); !ok || ms < 1000 || ms > most {
-			t.Errorf("the server stops the query after %v ms, want 1000 to %d", got["rows"], most)
+		if ms, most := limit(), (devQueryBudget + time.Second).Milliseconds(); ms < 1000 || ms > most {
+			t.Errorf("the server stops the query after %d ms, want 1000 to %d", ms, most)
+		}
+		mustExec(t, db, `SET statement_timeout = 500`)
+		if ms := limit(); ms != 500 {
+			t.Errorf("the app's own limit of 500 ms became %d", ms)
 		}
 	})
 }

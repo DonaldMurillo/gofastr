@@ -412,7 +412,7 @@ decisions:
   - id: dev-read-begins-with-a-statement
     date: 2026-12-23
     status: accepted
-    decision: On Postgres dev_db_query sends BEGIN READ ONLY on its own connection, with a statement_timeout one second past the time that is left, and closes that connection when it is done. It has no sql.Tx.
+    decision: On Postgres dev_db_query sends BEGIN READ ONLY on its own connection, with a statement_timeout one second past the time that is left or the app's own where that is lower, and closes that connection when it is done. It has no sql.Tx.
     rejected:
       - option: Begin a sql.Tx with the query's context.
         why: When the context ends, database/sql rolls the transaction back in a goroutine of its own and can close the connection while the tool retires it, and conn.Raw then panics on a nil connection.
