@@ -209,6 +209,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr validate` names the columns of a unique index that leaves out the
+  entity's owner when the index has no name. It said `field "" is unique`.
 - `kiln serve`, `kiln mcp` and `kiln acp` refuse an `--addr` that is not
   `host:port` with exit code 2. With `--addr 8765`, `kiln mcp` ran without its
   HTTP server and panel, and an empty address listened on a random port of every
