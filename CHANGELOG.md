@@ -209,6 +209,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Under `gofastr dev mcp`, `dev_output` shows only the current build's output
+  when the app's last line had no line end, and two `dev_restart` calls at the
+  same moment both report the restart. One of them said it had not begun.
 - `gofastr migrate` says so when `DATABASE_URL` or `--db-url` holds a Postgres
   URL with quotes or spaces around it. It took the address for a SQLite file and
   answered "unable to open database file".

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
+	"github.com/DonaldMurillo/gofastr/internal/filelock"
 )
 
 // KeyHeader carries Proof from gofastr dev mcp to the app.
@@ -24,6 +25,7 @@ const KeyHeader = "X-Gofastr-Dev-Key"
 const (
 	keyFile     = "key"
 	restartFile = "restart"
+	askLockFile = "restart.lock"
 )
 
 // restartPoll is how often the loop looks for a restart request; a var so tests can shorten it.
@@ -60,6 +62,14 @@ func RequestRestart(dir string) (id string, err error) {
 		return "", err
 	}
 	defer root.Close()
+	lock, err := root.OpenFile(askLockFile, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	if err := filelock.Lock(lock); err != nil {
+		return "", err
+	}
 	if waiting, err := root.ReadFile(restartFile); err == nil && len(waiting) > 0 {
 		return string(waiting), nil
 	}

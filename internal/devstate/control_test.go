@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -88,6 +90,43 @@ func TestRestartRequestReachesTheLoopOnce(t *testing.T) {
 	}
 	if (*Recorder)(nil).Restarts(ctx) != nil {
 		t.Error("a nil Recorder sends restarts")
+	}
+}
+
+func askAtOnce(t *testing.T, dir string) []string {
+	t.Helper()
+	ids := make([]string, 8)
+	var start, done sync.WaitGroup
+	start.Add(1)
+	for i := range ids {
+		done.Go(func() {
+			start.Wait()
+			id, err := RequestRestart(dir)
+			if err != nil {
+				t.Error(err)
+			}
+			ids[i] = id
+		})
+	}
+	start.Done()
+	done.Wait()
+	return ids
+}
+
+func TestRestartRequestsAtOnceShareOneID(t *testing.T) {
+	r := newLoop(t, t.TempDir())
+	for range 50 {
+		ids := askAtOnce(t, r.Dir())
+		want, err := r.root.ReadFile(restartFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.IndexFunc(ids, func(id string) bool { return id != string(want) }); i >= 0 {
+			t.Fatalf("a caller waits for restart %q, but the loop will answer %q", ids[i], want)
+		}
+		if err := r.root.Remove(restartFile); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
