@@ -338,7 +338,7 @@ func validateRenames(errs *schemaErrors, decl framework.EntityDeclaration) {
 			errs.add(fmt.Errorf("app spec: entity %q renames %q to %q, but %q is not a declared field: a rename only fires when the new name is declared on the entity", decl.Name, old, next, next))
 		}
 		if declaredFields[old] {
-			errs.add(fmt.Errorf("app spec: entity %q renames %q to %q while still declaring %q as a field: the diff would see both columns; remove the old field", decl.Name, old, next, old))
+			errs.add(fmt.Errorf("app spec: entity %q renames %q to %q while still declaring %q as a field: the diff would see both columns; remove the old field, or remove the hint if the rename has already run", decl.Name, old, next, old))
 		}
 	}
 }

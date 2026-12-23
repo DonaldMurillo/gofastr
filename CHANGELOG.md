@@ -209,6 +209,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- The refusal of a rename hint whose old name is in use again says that you can
+  remove the hint once the rename has run.
 - `gofastr validate` refuses a button link such as `/ /host`. The page that drew
   it panicked. `ui.CheckLinkButtonHref` gives the reason a link is refused.
 - `gofastr validate` judges demo data as the app stores it. It refuses a whole
