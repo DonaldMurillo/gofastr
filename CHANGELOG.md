@@ -209,6 +209,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Kiln names what to change, with a hint, in the cases that still answered "internal
+  error": an index named like a table, a many-to-many relation with a wrong target or
+  table, text ids under an `int` id, and a file field whose name storage cannot hold.
+  It also refuses a relation without an entity, an index without columns and a
+  `pattern` that is no regular expression; it took these without a word.
 - The `log_filter` tool searches the log file itself, up to 32 MiB back, and says when
   older entries were left out. It read only the last few hundred lines, so a request
   ID from earlier was not found. `log_filter` and `log_recent` also keep entries with a

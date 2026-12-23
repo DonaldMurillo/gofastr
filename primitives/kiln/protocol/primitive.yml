@@ -68,6 +68,17 @@ invariants:
       - test: kiln/live.TestWrongEntityNamesWhatToChange
       - test: kiln/live.TestWrongFieldNamesWhatToChange
       - test: kiln/live.TestDeleteFieldNamesWhatStillUsesIt
+  - id: dead-parts-are-refused
+    rule: The entity checks also refuse, with a hint, a part the runtime would take and never use or never satisfy - an index with no columns or with one column twice, a relation of any type naming no entity, a pattern that is not a regular expression - and a file or image field whose own or entity name file storage cannot hold, and an index or many_to_many table name starting with sqlite_.
+    enforced_by:
+      - test: kiln/live.TestWrongEntityNamesWhatToChange
+      - test: kiln/live.TestWrongFieldNamesWhatToChange
+      - test: kiln/live.TestEditClashNamesWhatToChange
+  - id: clash-refusal-names-both-sides
+    rule: An edit the database or another entity refuses by name - an index and a table with one name, a many_to_many whose entity is missing or whose join entity lacks a key column or spells its table otherwise, a text id under an int id - answers validation or conflict in Kiln's own words with the names involved and a hint, never the runtime's text or a row's value.
+    enforced_by:
+      - test: kiln/live.TestWrongEntityNamesWhatToChange
+      - test: kiln/live.TestEditClashNamesWhatToChange
   - id: element-id-directions-name-a-read-that-answers
     rule: Every text that tells an agent where element ids are read names world_get with the page's path, which answers the tree with each node's _id.
     enforced_by:

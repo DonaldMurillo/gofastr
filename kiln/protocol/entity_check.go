@@ -2,11 +2,13 @@ package protocol
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/core/upload"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
@@ -17,6 +19,14 @@ import (
 )
 
 const nameForm = " holds ASCII letters, digits and _, and starts with a letter or _"
+
+const tableNameForm = nameForm + ", and does not start with sqlite_"
+
+// tableName reports whether SQLite takes name for a table or an index.
+func tableName(name string) bool {
+	n, err := kilndb.MainName(name)
+	return err == nil && !strings.HasPrefix(asciicase.Lower(n), "sqlite_")
+}
 
 // entityInvalid words what the runtime would refuse in e, before the edit is applied.
 func entityInvalid(e *world.Entity) Result {
@@ -63,11 +73,27 @@ func fieldsInvalid(entityName string, fields []world.Field) Result {
 			return invalid("entity %q: field %q has the unknown auto_generate %q", entityName, f.Name, f.AutoGenerate).
 				withHint("auto_generate takes uuid, timestamp or increment; leave it out for a field the client sends")
 		}
+		if name := unstorable(entityName, declared); name != "" {
+			return invalid("entity %q: field %q holds files, which are kept in a folder named %q, and file storage refuses that name", entityName, f.Name, name).
+				withHint("rename it: letters, digits, - and _, and none of the names Windows keeps, such as con; set table to keep the entity's table")
+		}
 		if what, hint := fieldProblem(declared); what != "" {
 			return invalid("entity %q: field %q %s", entityName, f.Name, what).withHint(hint)
 		}
 	}
 	return Result{OK: true}
+}
+
+func unstorable(entityName string, f schema.Field) string {
+	if f.Type != schema.File && f.Type != schema.Image {
+		return ""
+	}
+	for _, name := range []string{entityName, f.Name} {
+		if upload.CheckKeySegment(name) != nil {
+			return name
+		}
+	}
+	return ""
 }
 
 func fieldProblem(f schema.Field) (what, hint string) {
@@ -81,6 +107,10 @@ func fieldProblem(f schema.Field) (what, hint string) {
 	if f.Type == schema.Relation && f.To == "" {
 		return "is a relation with no target", "name the entity it points at in to"
 	}
+	if _, err := regexp.Compile(f.Pattern); err != nil {
+		return fmt.Sprintf("has the pattern %q, which is not a regular expression, so no value would fit it", f.Pattern),
+			"write the pattern in Go's regexp syntax, which has no look-ahead and no back-references, or leave it out"
+	}
 	if !defines("probed", f) {
 		return fmt.Sprintf("has the default %v, which the field itself would refuse", f.Default),
 			"make the default a value of the field's type that fits its values, min, max and pattern, or leave it out"
@@ -92,10 +122,9 @@ func fieldProblem(f schema.Field) (what, hint string) {
 }
 
 func namesInvalid(e *world.Entity) Result {
-	table, err := kilndb.MainName(e.TableName())
-	if err != nil || strings.HasPrefix(asciicase.Lower(table), "sqlite_") {
+	if !tableName(e.TableName()) {
 		return invalid("entity %q: %q cannot be a table name", e.Name, e.TableName()).
-			withHint("set table: a table name" + nameForm + ", and does not start with sqlite_")
+			withHint("set table: a table name" + tableNameForm)
 	}
 	if e.OwnerField != "" && !query.IsSafeSingleIdent(e.OwnerField) {
 		return invalid("entity %q: owner_field %q cannot be a column name", e.Name, e.OwnerField).
@@ -115,13 +144,16 @@ func relationsInvalid(e *world.Entity) Result {
 			return invalid("entity %q: relation %q has the unknown type %q", e.Name, r.Name, r.Type).
 				withHint("relation types: has_one, has_many, belongs_to, many_to_many")
 		}
+		if cfg.Relations[0].Entity == "" {
+			return invalid("entity %q: relation %q names no entity", e.Name, r.Name).
+				withHint("name the entity it points at in entity")
+		}
 		if cfg.Relations[0].Type != framework.RelManyToMany || r.Through == "" {
 			continue
 		}
-		_, err = kilndb.MainName(r.Through)
-		if err != nil || !query.IsSafeSingleIdent(r.LocalKey) || !query.IsSafeSingleIdent(r.ForeignKeyTarget) {
+		if !tableName(r.Through) || !query.IsSafeSingleIdent(r.LocalKey) || !query.IsSafeSingleIdent(r.ForeignKeyTarget) {
 			return invalid("entity %q: relation %q needs a table name in through and column names in local_key and foreign_key_target", e.Name, r.Name).
-				withHint("a name" + nameForm + "; local_key points at this entity and foreign_key_target at the other")
+				withHint("a name" + tableNameForm + "; local_key points at this entity and foreign_key_target at the other")
 		}
 	}
 	return Result{OK: true}
@@ -227,13 +259,20 @@ func (c columns) cursorInvalid(e *world.Entity) Result {
 
 func (c columns) indicesInvalid(e *world.Entity) Result {
 	for _, ix := range e.Indices {
-		if _, err := kilndb.MainName(ix.Name); ix.Name != "" && err != nil {
+		if ix.Name != "" && !tableName(ix.Name) {
 			return invalid("entity %q: %q cannot be an index name", c.entity, ix.Name).
-				withHint("an index name" + nameForm + "; leave it out and the runtime picks one")
+				withHint("an index name" + tableNameForm + "; leave it out and the runtime picks one")
 		}
-		for _, col := range ix.Columns {
+		if len(ix.Columns) == 0 {
+			return invalid("entity %q: index %q names no columns", c.entity, ix.Name).
+				withHint("list the fields it covers in columns, or leave the index out")
+		}
+		for i, col := range ix.Columns {
 			if !c.has(col) {
 				return c.missing("indices", col)
+			}
+			if slices.Contains(ix.Columns[:i], col) {
+				return invalid("entity %q: index %q names %q twice", c.entity, ix.Name, col).withHint("name each field once")
 			}
 		}
 	}
