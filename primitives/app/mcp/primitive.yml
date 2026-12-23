@@ -249,6 +249,10 @@ invariants:
       - test: framework.TestDevQueryStopsAtItsBudget
       - test: framework.TestDevReadEndsOnlyWhenItReturns
       - test: framework.TestDevQueryIsLimitedByTheServerToo
+  - id: dev-db-query-stops-at-its-limit
+    rule: dev_db_query ends the query once it has the rows it returns and has seen whether there is one more, and does not wait for the rest of the result.
+    enforced_by:
+      - test: framework.TestDevQueryStopsAtItsLimit
   - id: dev-shape-names-the-source
     rule: app_find_route, app_pages and app_entities name what answers a URL, a redirect and its target included, with the source file of its handler or screen, and each entity's fields, scope and access.
     enforced_by:
