@@ -46,7 +46,7 @@
     function want() {
       const v = [...vs.values()].pop();
       send({ t: 'want', id: v.id, j: v.j });
-      ask(lead ? 1500 : 250);
+      ask(lead ? 1500 : 50);
     }
     function ask(ms) {
       clearTimeout(askT);

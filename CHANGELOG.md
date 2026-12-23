@@ -351,7 +351,7 @@ few lines, and link the PR or the docs page for the rest.
   on the same page holds: the redraw puts it back in the same record's form,
   or shows it when that form is gone. Mark a hidden input `data-hui-carry` when
   it names the version the edit began from, and `data-hui-carry="new"` when its
-  value differs on every page. A form whose action names its record sets
+  value differs on every page, which a live region then takes for no change. A form whose action names its record sets
   `ui.FormConfig.LeaveGuardAnyQuery`, so a notice in the query does not matter
   ([runtime contract](framework/docs/content/runtime-contract.md)).
 - A live region swapped under a focused control that has no id or other name no
