@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -49,4 +51,27 @@ func CheckFileDialog(opts OpenOptions, defaultName string) ([][]string, error) {
 		}
 	}
 	return patterns, nil
+}
+
+// CheckFileManagerPath checks a path before the system file manager shows it and
+// returns its clean form: absolute NativeText that exists, and a folder when folder is set.
+func CheckFileManagerPath(path string, folder bool) (string, error) {
+	if !NativeText(path) || !filepath.IsAbs(path) {
+		return "", invalidDialogInput("path must be absolute")
+	}
+	path = filepath.Clean(path)
+	if !folder {
+		if _, err := os.Lstat(path); err != nil {
+			return "", fsError(err)
+		}
+		return path, nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fsError(err)
+	}
+	if !info.IsDir() {
+		return "", invalidDialogInput("path is not a folder")
+	}
+	return path, nil
 }

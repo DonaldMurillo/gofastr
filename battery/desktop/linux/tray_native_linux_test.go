@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -85,47 +84,7 @@ func startTrayTestWatcherInterface(t *testing.T, host bool, iface string) (*tray
 	w.retain.Store(true)
 	b := newTrayBroker(&trayModel{}, nil, nil)
 	w.broker = b
-	go func() {
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		defer close(b.done)
-		ctx := trayCall("g_main_context_new")
-		trayCall("g_main_context_push_thread_default", ctx)
-		defer trayCall("g_main_context_unref", ctx)
-		defer trayCall("g_main_context_pop_thread_default", ctx)
-		if err := b.connect(); err != nil {
-			b.ready <- err
-			return
-		}
-		defer b.cleanup(ctx)
-		reg, err := registerTrayEndpoint(b.connection, "/StatusNotifierWatcher", strings.ReplaceAll(trayWatcherXML, "org.kde.StatusNotifierWatcher", iface), iface, w)
-		if err != nil {
-			b.ready <- err
-			return
-		}
-		b.registrations = append(b.registrations, reg)
-		reply, err := b.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", trayTuple(trayString(iface), trayCall("g_variant_new_uint32", 4)), "(u)")
-		if err != nil {
-			b.ready <- err
-			return
-		}
-		value := trayChild(reply, 0)
-		owner := trayCall("g_variant_get_uint32", value)
-		trayUnref(value)
-		trayUnref(reply)
-		if owner != 1 {
-			b.ready <- errors.New("watcher name unavailable")
-			return
-		}
-		b.ready <- nil
-		for !b.stopping.Load() {
-			for i := 0; i < 64 && trayCall("g_main_context_pending", ctx) != 0; i++ {
-				trayCall("g_main_context_iteration", ctx, 0)
-			}
-			time.Sleep(time.Millisecond)
-		}
-	}()
-	if err := <-b.ready; err != nil {
+	if err := serveOnTestBus(b, "/StatusNotifierWatcher", strings.ReplaceAll(trayWatcherXML, "org.kde.StatusNotifierWatcher", iface), iface, w); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(b.close)

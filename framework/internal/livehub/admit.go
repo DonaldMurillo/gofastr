@@ -85,7 +85,7 @@ func (h *Hub) Admit(ctx context.Context, q url.Values, mb liveseam.Mailbox) (liv
 	h.registerLocked(s)
 	h.mu.Unlock()
 	denied := h.admit(ctx, s, addrs)
-	raw, _ := json.Marshal(readyFrame{Ready: 1, Denied: nonNil(denied), Skipped: nonNil(skipped), Moved: liveseam.Moved(ctx)})
+	raw, _ := json.Marshal(readyFrame{Ready: 1, Denied: nonNil(denied), Skipped: nonNil(skipped), Moved: liveseam.AsksForAnotherViewersTabs(ctx)})
 	return s, string(raw)
 }
 
