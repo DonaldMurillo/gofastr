@@ -112,6 +112,28 @@ func TestCacheFlushWhileWriting(t *testing.T) {
 	}
 }
 
+// A flush changes what every other method reads, so each of them takes
+// the recorder's lock. Only the race detector sees one that does not.
+func TestCacheFlushDuringEachCall(t *testing.T) {
+	for name, call := range map[string]func(*responseRecorder){
+		"Header":      func(r *responseRecorder) { r.Header() },
+		"WriteHeader": func(r *responseRecorder) { r.WriteHeader(http.StatusOK) },
+		"Write":       func(r *responseRecorder) { _, _ = r.Write([]byte("x")) },
+		"Hijack":      func(r *responseRecorder) { _, _, _ = r.Hijack() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &responseRecorder{header: http.Header{}, body: &bytes.Buffer{}, statusCode: http.StatusOK, w: &lockedWriter{ResponseRecorder: httptest.NewRecorder()}}
+			flushed := make(chan struct{})
+			go func() {
+				defer close(flushed)
+				_ = rec.FlushError()
+			}()
+			call(rec)
+			<-flushed
+		})
+	}
+}
+
 // lockedWriter takes calls from several goroutines, as the request
 // timeout's writer outside the cache does.
 type lockedWriter struct {
@@ -124,6 +146,8 @@ func (l *lockedWriter) Write(b []byte) (int, error) {
 	defer l.mu.Unlock()
 	return l.ResponseRecorder.Write(b)
 }
+
+func (l *lockedWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) { return nil, nil, nil }
 
 func (l *lockedWriter) Flush() {
 	l.mu.Lock()

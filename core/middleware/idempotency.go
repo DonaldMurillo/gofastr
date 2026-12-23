@@ -321,44 +321,52 @@ func writeReplay(w http.ResponseWriter, replay *IdempotentResponse) {
 }
 
 type idempotencyRecorder struct {
+	mu sync.Mutex // held through the client's write too, so a replay keeps the order sent
 	statusRecorder
 	headers      http.Header
 	upstreamKeys map[string]bool
 	maxBody      int64
-
-	mu           sync.Mutex // a handler may flush from one goroutine and write from another
 	body         bytes.Buffer
 	bodyOverflow bool
 	streamed     bool
 }
 
+func (r *idempotencyRecorder) WriteHeader(code int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.statusRecorder.WriteHeader(code)
+}
+
 func (r *idempotencyRecorder) FlushError() error {
-	r.stream()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.streamLocked()
 	return http.NewResponseController(r.ResponseWriter).Flush()
 }
 
 func (r *idempotencyRecorder) Flush() { _ = r.FlushError() }
 
-func (r *idempotencyRecorder) stream() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+func (r *idempotencyRecorder) streamLocked() {
 	r.streamed = true
 	r.body = bytes.Buffer{}
 }
 
 func (r *idempotencyRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	conn, rw, err := http.NewResponseController(r.ResponseWriter).Hijack()
 	if err == nil {
-		r.stream()
+		r.streamLocked()
 	}
 	return conn, rw, err
 }
 
 func (r *idempotencyRecorder) Write(p []byte) (int, error) {
-	if !r.wroteHeader {
-		r.WriteHeader(http.StatusOK)
-	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.wroteHeader {
+		r.statusRecorder.WriteHeader(http.StatusOK)
+	}
 	switch {
 	case r.bodyOverflow, r.streamed:
 	case int64(r.body.Len())+int64(len(p)) > r.maxBody:
@@ -367,7 +375,6 @@ func (r *idempotencyRecorder) Write(p []byte) (int, error) {
 	default:
 		r.body.Write(p)
 	}
-	r.mu.Unlock()
 	return r.ResponseWriter.Write(p)
 }
 
