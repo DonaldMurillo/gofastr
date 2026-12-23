@@ -81,7 +81,7 @@ func TestBusyPortKeepsStdio(t *testing.T) {
 // was a log line that an editor hides.
 func TestAddrThatNamesNoPortIsAUsageError(t *testing.T) {
 	bin := buildKiln(t)
-	for _, addr := range []string{"8765", "localhost", "127.0.0.1:abc", "127.0.0.1:99999", ""} {
+	for _, addr := range []string{"8765", "localhost", "127.0.0.1:abc", "127.0.0.1:99999", "127.0.0.1:", ":", ""} {
 		for _, mode := range []string{"mcp", "serve"} {
 			cmd, stderr := kilnCmd(t, bin, mode, "--addr="+addr)
 			err := cmd.Run()
