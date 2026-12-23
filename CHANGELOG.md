@@ -213,7 +213,9 @@ few lines, and link the PR or the docs page for the rest.
   branch changed.** They compared with the tip of `origin/main`, so files
   changed on `main` after you branched were listed as yours. `stop` also no
   longer leaves a compiled program in a module with one main package.
-
+- `gofastr upgrade --apply` no longer leaves a compiled program in an app
+  whose only package is `main`. Delete the file named after your module if
+  it left one.
 - **Fixes from three timed first-app runs** ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)):
   - Hooks no longer receive the `_csrf` form field.
   - An in-process write or a hook may set a Timestamp to a `time.Time`.
@@ -235,8 +237,6 @@ few lines, and link the PR or the docs page for the rest.
   now counts as no value: the `Default` or `NULL` on create, `NULL` on
   update. JSON writes, `CreateOne` and `UpdateOne` follow the same rule. A
   required field still refuses it.
-- **`gofastr upgrade --apply` leaves no compiled program in an app with one
-  main package.** Its build step now writes to the null device.
 - `gofastr init` writes `screens_auth.go` the way `gofmt` does.
 - The docs show how to write an `Exposure.ReadScope`, name the `"record"`
   and `"table"` keys of a CRUD event, and say that a transition request

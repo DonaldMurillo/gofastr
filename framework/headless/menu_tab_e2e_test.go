@@ -69,7 +69,7 @@ func menuTabCloses(t *testing.T, tc menuTabCase, back bool) {
 	}
 	chromedptest.MustDo(t, ctx,
 		chromedp.Focus(chromedp.CSS(trigger)),
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 	)
 	focused := `(() => {
 		const el = document.activeElement;
