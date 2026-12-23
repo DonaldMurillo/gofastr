@@ -78,10 +78,10 @@ contracts:
         # no app surface to share a bus with.
         - cmd/gofastr/internal/harnesscmd/harness_http.go
         - framework/experimental/harness/**
-        # `gofastr dev`'s hold page listens on the same /__livereload
-        # stream open app tabs reconnect to; it is dev tooling, never in
-        # an app binary.
-        - cmd/gofastr/internal/devcmd/dev_hold.go
+        # The one stream follower the livereload client, `gofastr dev`'s
+        # hold page and kiln's reload script share; it is dev tooling,
+        # never on a production page.
+        - internal/devmode/follow.js
 
     # The rule catalog quotes a deliberately-wrong example for each rule,
     # in a Go string literal. There is no way to write "here is what SQL

@@ -97,8 +97,10 @@ FLAGS=(-count=1 -timeout=20m)
 
 dryrun() { [ "${GOFASTR_TESTALL_DRYRUN:-0}" = "1" ]; }
 
+# With no -o and one main package in scope, go build writes the program into
+# the repository root, or stops when a folder there has its name.
 echo "==> go build $PKGS"
-dryrun || go build $PKGS
+dryrun || go build -o /dev/null $PKGS
 
 echo "==> go vet $PKGS"
 dryrun || go vet $PKGS

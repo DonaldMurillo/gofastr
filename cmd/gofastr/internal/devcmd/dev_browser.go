@@ -67,7 +67,7 @@ func (b *devBridge) browserTools() []bridgeTool {
 					"value":  field("string", "What to fill, the option to select, the text to wait for, or the key to press: Enter, Tab, Escape, ArrowDown, …"),
 				})},
 			}),
-			handler: b.browserAct,
+			handler: b.onPage("browser_act", b.browserAct),
 			effect:  acts,
 		},
 		{
@@ -77,7 +77,7 @@ func (b *devBridge) browserTools() []bridgeTool {
 				"what":   map[string]any{"type": "string", "enum": []any{"outline", "html", "console", "network"}},
 				"target": field("string", "For html. "+targetHelp),
 			}),
-			handler: b.browserPage,
+			handler: b.onPage("browser_page", b.browserPage),
 		},
 		{
 			name:        "browser_screenshot",
@@ -86,20 +86,20 @@ func (b *devBridge) browserTools() []bridgeTool {
 				"target":    field("string", "Capture only this element. "+targetHelp),
 				"full_page": field("boolean", "Capture the whole page, down to 6000 pixels."),
 			}),
-			handler: b.browserScreenshot,
+			handler: b.onPage("browser_screenshot", b.browserScreenshot),
 		},
 		{
 			name:        "browser_eval",
 			description: "Run JavaScript in the open page and return its value; a promise is waited for. Use it for what the other tools do not show, such as a computed style.",
 			schema:      object([]string{"js"}, map[string]any{"js": field("string", "An expression, or statements whose last one is the value.")}),
-			handler:     b.browserEval,
+			handler:     b.onPage("browser_eval", b.browserEval),
 			effect:      acts,
 		},
 		{
 			name:        "browser_audit",
 			description: "Check the open page for accessibility problems with axe, in light and in dark mode, and return each one with the elements it is on. The page reloads afterwards.",
 			schema:      object(nil, map[string]any{}),
-			handler:     b.browserAudit,
+			handler:     b.onPage("browser_audit", b.browserAudit),
 			effect:      movesBrowser,
 		},
 	}
@@ -146,6 +146,15 @@ func (b *devBridge) browserOpen(ctx context.Context, params map[string]any) (any
 		view.Cookie = cookie
 	}
 	return pageAnswer(b.browser.Open(ctx, view))
+}
+
+func (b *devBridge) onPage(name string, use mcp.ToolHandler) mcp.ToolHandler {
+	return func(ctx context.Context, params map[string]any) (any, error) {
+		if s, known, _ := b.settled(ctx, 0); known && moving(s) {
+			return b.appDown(name)
+		}
+		return use(ctx, params)
+	}
 }
 
 func windowSide(params map[string]any, name string, side *float64) error {

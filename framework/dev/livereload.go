@@ -3,6 +3,7 @@
 package dev
 
 import (
+	_ "embed"
 	"net/http"
 	"strconv"
 	"sync"
@@ -17,11 +18,14 @@ import (
 )
 
 // LiveReloadStreamURL is the SSE endpoint the dev client connects to.
-// LiveReloadScriptURL is the tiny EventSource client script.
+// LiveReloadScriptURL is its client script, which swaps a new build into the page.
 const (
 	LiveReloadStreamURL = "/__livereload"
 	LiveReloadScriptURL = "/__livereload.js"
 )
+
+//go:embed livereload.js
+var liveReloadJS string
 
 // LiveReloadExposeEnv keeps the livereload stream on a non-loopback listener.
 const LiveReloadExposeEnv = "GOFASTR_DEV_LIVERELOAD_EXPOSE"
@@ -44,6 +48,11 @@ func devFeatureEnabled(optOutEnv string) bool {
 	return Enabled() && !devmode.OptedOut(optOutEnv)
 }
 
+func liveReloadScript() string {
+	return "(() => {\n" + devmode.FollowJS + liveReloadJS +
+		"liveReload(" + strconv.FormatBool(!devmode.OptedOut("GOFASTR_DEV_SWAP")) + ");\n})();\n"
+}
+
 // Enabled reports whether the process runs under `gofastr dev`: GOFASTR_DEV
 // is truthy and GOFASTR_ENV is not production-like.
 func Enabled() bool {
@@ -56,6 +65,7 @@ var (
 )
 
 type liveReloadRoute struct {
+	build     string
 	installed bool
 	withdrawn atomic.Bool
 }
@@ -91,66 +101,82 @@ func WithdrawLiveReload(r *router.Router) Withdrawal {
 // adds the client to the HTML injector. It is idempotent and installs
 // nothing when r already has either route.
 func RegisterLiveReload(r *router.Router) {
-	if r == nil {
+	route := claimLiveReload(r)
+	if route == nil {
 		return
 	}
-	registeredMu.Lock()
-	if registered[r] != nil {
-		registeredMu.Unlock()
-		return
-	}
-	route := &liveReloadRoute{}
-	registered[r] = route
-	registeredMu.Unlock()
-
-	for _, rt := range r.Routes() {
-		if rt.Pattern == LiveReloadStreamURL || rt.Pattern == LiveReloadScriptURL {
-			return
-		}
-	}
-	registeredMu.Lock()
-	route.installed = true
-	registeredMu.Unlock()
-	withdrawn := &route.withdrawn
-
-	buildID := strconv.FormatInt(time.Now().UnixNano(), 10)
-	r.Get(LiveReloadStreamURL, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if withdrawn.Load() {
-			i18n.HTTPError(w, req, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream") //gofastr:allow(unseated) dev-mode livereload with no principal to seat; App.Start withdraws it on a non-loopback bind, so only this machine holds it
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		w.Header().Set("X-Accel-Buffering", "no")
-		if _, ok := w.(http.Flusher); !ok {
-			i18n.HTTPError(w, req, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-		sse := stream.NewSSEWriter(w)
-		if err := sse.WriteEvent("ready", buildID); err != nil {
-			return
-		}
-		ticker := time.NewTicker(heartbeatInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-req.Context().Done():
-				return
-			case <-ticker.C:
-				if err := sse.WriteComment("ping"); err != nil {
-					return
-				}
-			}
-		}
-	}))
+	route.build = strconv.FormatInt(time.Now().UnixNano(), 10)
+	r.Use(route.nameBuild)
+	r.Get(LiveReloadStreamURL, http.HandlerFunc(route.serveStream))
+	script := []byte(liveReloadScript())
 	r.Get(LiveReloadScriptURL, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write([]byte(liveReloadJS))
+		_, _ = w.Write(script)
 	}))
-
 	addDevScript(r, LiveReloadScriptURL)
+}
+
+// claimLiveReload records r and answers its route, or nil when r is recorded
+// already or serves a livereload of its own.
+func claimLiveReload(r *router.Router) *liveReloadRoute {
+	if r == nil {
+		return nil
+	}
+	registeredMu.Lock()
+	defer registeredMu.Unlock()
+	if registered[r] != nil {
+		return nil
+	}
+	route := &liveReloadRoute{}
+	registered[r] = route
+	for _, rt := range r.Routes() {
+		if rt.Pattern == LiveReloadStreamURL || rt.Pattern == LiveReloadScriptURL {
+			return nil
+		}
+	}
+	route.installed = true
+	return route
+}
+
+func (route *liveReloadRoute) nameBuild(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if !route.withdrawn.Load() {
+			w.Header().Add("Server-Timing", `gofastr-build;desc="`+route.build+`"`)
+		}
+		next.ServeHTTP(w, req)
+	})
+}
+
+func (route *liveReloadRoute) serveStream(w http.ResponseWriter, req *http.Request) {
+	if route.withdrawn.Load() {
+		i18n.HTTPError(w, req, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream") //gofastr:allow(unseated) dev-mode livereload with no principal to seat; App.Start withdraws it on a non-loopback bind, so only this machine holds it
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	if _, ok := w.(http.Flusher); !ok {
+		i18n.HTTPError(w, req, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return
+	}
+	sse := stream.NewSSEWriter(w)
+	if err := sse.WriteEvent("ready", route.build); err != nil {
+		return
+	}
+	ticker := time.NewTicker(heartbeatInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-req.Context().Done():
+			return
+		case <-ticker.C:
+			if err := sse.WriteComment("ping"); err != nil {
+				return
+			}
+		}
+	}
 }
 
 // MaybeRegisterLiveReload calls RegisterLiveReload when LiveReloadEnabled.
@@ -167,21 +193,3 @@ func SetHeartbeatIntervalForTest(_ interface{ Helper() }, d time.Duration) func(
 	heartbeatInterval = d
 	return func() { heartbeatInterval = prev }
 }
-
-const liveReloadJS = `(() => {
-  let lastBuildId = null;
-  const connect = () => {
-    const es = new EventSource('/__livereload');
-    es.addEventListener('ready', (e) => {
-      if (e.data && e.data !== lastBuildId) {
-        if (lastBuildId !== null) {
-          location.reload();
-          return;
-        }
-        lastBuildId = e.data;
-      }
-    });
-    es.addEventListener('error', () => {});
-  };
-  connect();
-})();`

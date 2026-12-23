@@ -231,7 +231,7 @@ func runStopGoChecks(modules []string, groups []packageGroup) ([]string, string)
 func buildChangedModules(ctx context.Context, modules []string) ([]string, string) {
 	var problems []string
 	for _, dir := range modules {
-		failText, err := runGoCommand(ctx, dir, "build", "./...")
+		failText, err := runGoCommand(ctx, dir, "build", "-o", os.DevNull, "./...")
 		if ctx.Err() != nil {
 			return problems, fmt.Sprintf("primitives stop: go build did not finish in %s in %s; run it yourself before you call this done.", stopBudget, dir)
 		}

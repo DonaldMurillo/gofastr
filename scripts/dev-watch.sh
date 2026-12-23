@@ -3,9 +3,9 @@
 # under core-ui/, framework/, $TARGET. Polls every 1s.
 #
 # Pairs with the dev-only livereload that GOFASTR_DEV=1 unlocks,
-# the browser long-polls /__livereload; when this script kills the
-# old binary the fetch errors and the page reloads as soon as the
-# new binary is up.
+# the browser follows /__livereload; when this script kills the old
+# binary the stream drops, and the page swaps the new build in as soon
+# as it is up.
 #
 # Usage:   PORT=8082 ./scripts/dev-watch.sh                     # examples/site (default)
 #          TARGET=examples/meridian PORT=8083 ./scripts/dev-watch.sh
@@ -26,8 +26,14 @@ WATCH_DIRS=(core-ui framework "$TARGET" core/render core/markdown)
 BIN=/tmp/$NAME-live
 PORT=${PORT:-8082}
 # -tags on the command line replaces the ones GOFLAGS sets, so carry them over.
-TAGS=$(go env GOFLAGS | sed -n "s/.*-tags=\([^ \"']*\).*/\1,/p")gofastr_dev
+# grep splits GOFLAGS as go does: a field is quoted whole or runs to the next space.
+# go takes tags apart at spaces too, but not mixed with commas.
+TAGS=$(go env GOFLAGS | grep -oE "\"[^\"]*\"|'[^']*'|[^[:space:]\"'][^[:space:]]*" | sed -nE "s/^[\"']?--?tags=//p" | tail -1 | tr -s "\"', \t" , | sed 's/^,//; s/,$//')
+TAGS=${TAGS:+$TAGS,}gofastr_dev
 case $PORT in *:*) ADDR=$PORT ;; *) ADDR=localhost:$PORT ;; esac
+
+# Prints each file's save time and name.
+if stat -c %Y . >/dev/null 2>&1; then STAT=(stat -c '%Y %n'); else STAT=(stat -f '%m %N'); fi
 
 last_hash=""
 PID=""
@@ -40,7 +46,7 @@ current_hash() {
   # //go:embed'd into core-ui/runtime, theme.css is built from .go but inline tweaks to
   # the runtime/CSS need a rebuild too.
   find "${WATCH_DIRS[@]}" \( -name '*.go' -o -name '*.js' -o -name '*.css' \) -type f -print0 2>/dev/null \
-    | xargs -0 stat -f '%m %N' 2>/dev/null \
+    | xargs -0 "${STAT[@]}" 2>/dev/null \
     | sort | shasum | awk '{print $1}'
 }
 
@@ -58,7 +64,7 @@ while true; do
     [ -n "$PID" ] && kill "$PID" 2>/dev/null && wait "$PID" 2>/dev/null
     if go build -tags "$TAGS" $LDFLAGS -o "$BIN" "./$TARGET" 2>&1; then
       # GOFASTR_DEV=1 unlocks /__livereload* endpoints so the browser
-      # auto-refreshes after each rebuild.
+      # picks up each rebuild.
       PORT=$ADDR GOFASTR_DEV=1 "$BIN" > /tmp/$NAME-live.log 2>&1 &
       PID=$!
       echo "[$(date +%H:%M:%S)] restarted $NAME pid=$PID on $ADDR"
