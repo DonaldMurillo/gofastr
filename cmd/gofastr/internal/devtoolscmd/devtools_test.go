@@ -2,8 +2,10 @@ package devtoolscmd
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -124,6 +126,50 @@ func TestExtensionAsksForNoPermission(t *testing.T) {
 	if m["version"] != "1.2.3" || m["version_name"] != "v1.2.3" || m["manifest_version"] != 3.0 {
 		t.Errorf("manifest = %v", m)
 	}
+}
+
+var eventName = regexp.MustCompile(`CustomEvent\(\s*['"]([a-z]+:[a-z-]+)['"]|['"](fui:[a-z-]+)['"]`)
+
+//gofastr:test-reads *.js
+func TestRecorderKnowsEveryRuntimeEvent(t *testing.T) {
+	recorder, err := scripts.ReadFile("extension/page.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fired := map[string]string{}
+	for _, tree := range []string{"core-ui", "framework", "battery"} {
+		if err := addEvents(fired, filepath.Join("..", "..", "..", "..", tree)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(fired) < 15 {
+		t.Fatalf("found only %v; the walk lost the scripts", fired)
+	}
+	for name, path := range fired {
+		if !strings.Contains(string(recorder), "'"+name+"'") {
+			t.Errorf("%s fires %s, which the Events tab does not record: add it to EVENTS in extension/page.js", path, name)
+		}
+	}
+}
+
+// addEvents maps each prefixed event the JavaScript under tree fires to a file that fires it.
+func addEvents(fired map[string]string, tree string) error {
+	return filepath.WalkDir(tree, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && slices.Contains([]string{"testdata", "node_modules", "dist"}, d.Name()) {
+			return fs.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".js") {
+			return nil
+		}
+		body, err := os.ReadFile(path)
+		for _, m := range eventName.FindAllStringSubmatch(string(body), -1) {
+			fired[m[1]+m[2]] = path
+		}
+		return err
+	})
 }
 
 func TestNumericVersion(t *testing.T) {
