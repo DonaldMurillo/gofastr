@@ -283,6 +283,19 @@ func TestEveryTabRecordsThePushes(t *testing.T) {
 			t.Errorf("tab %d recorded %d of %d different pushes: %q", i+1, len(shown[i]), n, shown[i])
 		}
 	}
+	const odd = `((app, shared) => {
+		const read = (target, data) => { let got; target.onmessage = (e) => { got = e.data; }; target.dispatchEvent(new MessageEvent('message', { data })); return got === data; };
+		const frame = (type, data) => ({ t: 'frame', type, data });
+		const kept = [read(app, frame('live', 'the app\'s')), read(shared, frame('island', '{}')), read(shared, frame('live', { toString: 1, valueOf: 1 })), read(shared, null)];
+		const { BroadcastChannel } = window;
+		delete window.BroadcastChannel;
+		kept.push(read(app, 'without the class'));
+		window.BroadcastChannel = BroadcastChannel;
+		return kept.join() + ' ' + __gofastrDevtools.pull().events.map((e) => e.kind + ' ' + e.detail).join();
+	})(new BroadcastChannel('an-app'), new BroadcastChannel('gofastr-sse /test'))`
+	if got := eval[string](t, second, odd); got != "true,true,true,true,true " {
+		t.Errorf("messages that are no pushes: read and recorded as %q", got)
+	}
 	if !slices.Equal(shown[0], shown[1]) {
 		t.Errorf("the tabs recorded different pushes: %q and %q", shown[0], shown[1])
 	}

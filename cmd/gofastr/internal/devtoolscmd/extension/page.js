@@ -99,17 +99,20 @@ function recordPage() {
 
   // The stream is usually open before the panel is, so its frames are
   // recorded where the runtime reads them. When another tab holds the
-  // stream, sse-tabs.js passes them on in {t: 'frame', type, data}.
+  // stream, sse-tabs.js passes them on in {t: 'frame', type, data},
+  // an island's without its content.
   const data = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data');
   function recordedData() {
     const value = data.get.call(this);
-    const from = this.target;
-    const own = from instanceof EventSource && new URL(from.url).pathname.endsWith('/__gofastr/sse');
-    const passed = from instanceof BroadcastChannel && from.name.startsWith('gofastr-sse ') && value?.t === 'frame';
-    if ((own || passed) && !seen.has(this)) {
-      seen.add(this);
-      record('push: ' + (own ? this : value).type, cut(String(own ? value : value.data)));
-    }
+    try {
+      const from = this.target;
+      const own = from instanceof EventSource && new URL(from.url).pathname.endsWith('/__gofastr/sse');
+      const passed = !own && from instanceof BroadcastChannel && from.name.startsWith('gofastr-sse ') && value?.t === 'frame' && value.type !== 'island';
+      if ((own || passed) && !seen.has(this)) {
+        seen.add(this);
+        record('push: ' + (own ? this : value).type, cut(String(own ? value : value.data)));
+      }
+    } catch { /* the app's read goes on */ }
     return value;
   }
   Object.defineProperty(MessageEvent.prototype, 'data', { ...data, get: recordedData });
