@@ -237,6 +237,31 @@ func TestE2E_RuntimeToastAction(t *testing.T) {
 	}
 }
 
+// The row that says no answer came to a submit stays until a later submit
+// ends, then leaves by itself; another row is not touched.
+func TestE2E_AnAnsweredSubmitClosesTheLostRow(t *testing.T) {
+	b := startBehaviorServer(t, toastStackWithTemplate())
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
+		t.Fatal("the stack marker never loaded headless-feedback")
+	}
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`window.__gofastr.toast({variant:'error', title:'No answer', ttl:300, lost:true}); window.__gofastr.toast({title:'Other', ttl:0});`)); err != nil {
+		t.Fatal(err)
+	}
+	const rows = `document.querySelectorAll('[data-hui-toast-stack] [data-hui-toast-id]')`
+	if !pollTrue(ctx, rows+`.length===2`) {
+		t.Fatal("the two rows never showed")
+	}
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.body.dispatchEvent(new CustomEvent('gofastr:formresult', {bubbles:true, detail:{ok:true}}))`)); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, rows+`.length===1 && `+rows+`[0].textContent.includes('Other')`) {
+		t.Fatal("the row about the lost submit is still there after a later one was answered")
+	}
+}
+
 // A server-rendered toast with a lifetime leaves when it is over: the
 // module arms the row it did not build.
 func TestE2E_ServerToastWithATTLLeaves(t *testing.T) {

@@ -301,6 +301,11 @@ invariants:
       - test: framework/internal/livehub.TestSyncAnswersRecordsItCannotHoldAsLost
       - test: framework/internal/livehub.TestSyncBodyBounds
       - test: framework.TestLiveRefusedSyncReadsNothing
+  - id: a-token-is-no-change
+    rule: A region's content tag leaves out the mask of each hidden CSRF field, which differs in every render of the same token, and the value of an input marked data-hui-carry="new", so a region with a form syncs new content only when something else in it changed, and a reader who is typing there is told it changed only then.
+    enforced_by:
+      - test: framework/internal/livehub.TestAFormsTokenIsNoChange
+      - test: framework/internal/livehub.TestAValueNewOnEveryPageIsNoChange
   - id: sync-work-is-bounded
     rule: A sync renders each region at most once, as one that lists a region name and params twice, signed under one key or two, answers 400 before any join or render, keeping at most 256 names and params to check against; its answer holds at most 4 MiB (MaxSyncAnswer) of region HTML, record fields and values counted as JSON encodes them, an unchanged region counting nothing, and past that it answers 413, one region alone included; and it gets 5 seconds (syncDeadline) for its joins, renders and reads, past which it answers 503, which the page splits and retries, and no join, render or read starts after it.
     enforced_by:

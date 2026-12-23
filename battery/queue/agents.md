@@ -34,6 +34,10 @@ _ = q.Enqueue(ctx, queue.Job{
 })
 ```
 
+Inside a transaction use `q.EnqueueTx(ctx, tx, job)`: the job commits or rolls
+back with the write it is about. `q.Enqueue` takes its own connection, which
+on SQLite waits for the transaction holding the write lock.
+
 **AI-typical anti-pattern.** If you're about to write any of these,
 stop and use `DBQueue` instead:
 - `go func() { for { doWork(); time.Sleep(N) } }()` in main

@@ -10,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unsafe"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -308,23 +307,15 @@ func (b *trayBroker) connect() error {
 	b.cancel = trayCall("g_cancellable_new")
 	cancel := b.cancel
 	b.mu.Unlock()
-	var nativeError uintptr
-	addressBytes, p := activationCString(address)
-	finished := make(chan struct{})
-	timer := time.AfterFunc(3*time.Second, func() { trayCall("g_cancellable_cancel", cancel); close(finished) })
-	b.connection = trayCall("g_dbus_connection_new_for_address_sync", p, 1|8, 0, cancel, uintptr(unsafe.Pointer(&nativeError)))
-	if !timer.Stop() {
-		<-finished
-	}
-	runtime.KeepAlive(addressBytes)
-	if b.connection == 0 {
+	connection, err := dialSessionBus(address, cancel)
+	if err != nil {
 		b.mu.Lock()
 		trayCall("g_object_unref", b.cancel)
 		b.cancel = 0
 		b.mu.Unlock()
-		return trayNativeError("connect tray session bus", nativeError)
+		return err
 	}
-	trayCall("g_dbus_connection_set_exit_on_close", b.connection, 0)
+	b.connection = connection
 	b.uniqueName, _ = readBoundedString(trayCall("g_dbus_connection_get_unique_name", b.connection), 256)
 	return nil
 }
@@ -486,25 +477,12 @@ func (b *trayBroker) owner(name string) string {
 
 // call takes a floating parameters tuple and returns an owned reply.
 func (b *trayBroker) call(destination, path, iface, method string, parameters uintptr, resultType string) (uintptr, error) {
-	trayCall("g_variant_ref_sink", parameters)
-	defer trayUnref(parameters)
-	d, dp := activationCString(destination)
-	p, pp := activationCString(path)
-	i, ip := activationCString(iface)
-	m, mp := activationCString(method)
-	typ := trayType(resultType)
-	defer trayCall("g_variant_type_free", typ)
-	var nativeError uintptr
-	r := trayCall("g_dbus_connection_call_sync", b.connection, dp, pp, ip, mp, parameters, typ, 1, 750, b.cancel, uintptr(unsafe.Pointer(&nativeError)))
-	runtime.KeepAlive(d)
-	runtime.KeepAlive(p)
-	runtime.KeepAlive(i)
-	runtime.KeepAlive(m)
-	if r == 0 {
-		return 0, trayNativeError("tray bus request", nativeError)
-	}
-	return r, nil
+	return busMethod{
+		destination: destination, path: path, iface: iface, method: method,
+		resultType: resultType, flags: busNoAutoStart, timeout: 750 * time.Millisecond,
+	}.call(b.connection, b.cancel, parameters)
 }
+
 func (b *trayBroker) emit(iface, signal string) {
 	p, pp := activationCString(trayPath)
 	i, ip := activationCString(iface)

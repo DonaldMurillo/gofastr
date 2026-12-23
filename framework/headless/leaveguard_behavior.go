@@ -19,8 +19,11 @@ const LeaveGuardBehaviorName = "headless-leaveguard"
 var _ = uiregistry.RegisterBehavior(LeaveGuardBehaviorName, leaveguardJS,
 	uiregistry.Markers("[data-hui-leave-guard]"))
 
-var leaveGuardMessage = i18n.Define("headless.leave_guard", "You have unsaved changes.")
+var (
+	leaveGuardMessage = i18n.Define("headless.leave_guard", "You have unsaved changes.")
+	leaveGuardUnsent  = i18n.Define("headless.leave_guard_unsent", "What you wrote was not sent.")
+)
 
 func init() {
-	runtime.RegisterStrings(leaveGuardMessage)
+	runtime.RegisterStrings(leaveGuardMessage, leaveGuardUnsent)
 }

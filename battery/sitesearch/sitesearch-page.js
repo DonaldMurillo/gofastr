@@ -72,9 +72,7 @@
       headers,
     });
     if (!current(sec, n)) return;
-    const rs = r.headers.get('X-Gofastr-Session'), meta = rs && document.querySelector('meta[name="gofastr-sse"]');
-    if (meta) meta.setAttribute('content', meta.getAttribute('content').replace(/([?&]session=)[^&]*/, function (_, p) { return p + rs; }));
-    if (rs && NS.invalidate) NS.invalidate('*');
+    NS._viewer(r);
     const followed = NS._followed(r, url);
     if (followed === null) return;
     const to = r.headers.get('X-Gofastr-Location') || followed;

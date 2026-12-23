@@ -27,6 +27,7 @@ var testKits = []struct{ path, except string }{
 	{"internal/sqltest", ""},
 	{"internal/streamtest", ""},
 	{"internal/treetest", ""},
+	{"internal/winversion/winversiontest", ""},
 }
 
 const modulePath = "github.com/DonaldMurillo/gofastr/"

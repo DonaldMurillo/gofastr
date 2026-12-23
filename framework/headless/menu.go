@@ -458,28 +458,34 @@ func checkMenuItemCoherence(it MenuItem) {
 }
 
 func checkMenuRowShape(it MenuItem) {
+	another := it.Href != "" || it.RPC != "" || it.Action != nil || it.Radio != "" || len(it.Children) > 0
 	if it.RPCAttrs != nil {
-		if it.Href != "" || it.RPC != "" || it.Action != nil || it.Copy != nil || it.Radio != "" || len(it.Children) > 0 {
+		if another || it.Copy != nil {
 			panic("headless: MenuItem with RPCAttrs cannot also set Href, RPC, Action, Copy, Radio or Children — the row is one RPC")
 		}
-		checkSameOrigin("MenuItem", "RPCAttrs data-cui-rpc", it.RPCAttrs["data-cui-rpc"])
-		for k := range it.RPCAttrs {
-			switch k {
-			case "data-cui-confirm", "data-cui-confirm-title", "data-cui-confirm-accept", "data-cui-confirm-tone":
-				continue
-			}
-			if !strings.HasPrefix(k, "data-cui-rpc") {
-				panic("headless: MenuItem RPCAttrs takes only data-cui-rpc* and data-cui-confirm* keys, got " + strconv.Quote(k))
-			}
-		}
+		checkMenuRPCAttrs(it.RPCAttrs)
 	}
-	if it.Copy != nil {
-		if it.Href != "" || it.RPC != "" || it.Action != nil || it.Radio != "" || len(it.Children) > 0 {
-			panic("headless: MenuItem with Copy cannot also set Href, RPC, Action, Radio or Children — the row is one copy command")
+	if it.Copy == nil {
+		return
+	}
+	if another {
+		panic("headless: MenuItem with Copy cannot also set Href, RPC, Action, Radio or Children — the row is one copy command")
+	}
+	id := strings.TrimPrefix(it.Copy.Target, "#")
+	if id == "" || strings.ContainsAny(id, " \t\n\r\f.>[:#") {
+		panic("headless: MenuCopy Target must be an element id (a leading # is allowed), not a CSS selector: " + strconv.Quote(it.Copy.Target))
+	}
+}
+
+func checkMenuRPCAttrs(attrs html.Attrs) {
+	checkSameOrigin("MenuItem", "RPCAttrs data-cui-rpc", attrs["data-cui-rpc"])
+	for k := range attrs {
+		switch k {
+		case "data-cui-confirm", "data-cui-confirm-title", "data-cui-confirm-accept", "data-cui-confirm-cancel", "data-cui-confirm-tone", "data-cui-confirm-if":
+			continue
 		}
-		id := strings.TrimPrefix(it.Copy.Target, "#")
-		if id == "" || strings.ContainsAny(id, " \t\n\r\f.>[:#") {
-			panic("headless: MenuCopy Target must be an element id (a leading # is allowed), not a CSS selector: " + strconv.Quote(it.Copy.Target))
+		if !strings.HasPrefix(k, "data-cui-rpc") {
+			panic("headless: MenuItem RPCAttrs takes only data-cui-rpc* and data-cui-confirm* keys, got " + strconv.Quote(k))
 		}
 	}
 }

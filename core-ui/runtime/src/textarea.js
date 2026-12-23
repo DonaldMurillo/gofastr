@@ -47,7 +47,8 @@
       const cs = getComputedStyle(ta);
       const px = (a, b, c, d) => cs.boxSizing === 'border-box' ? ' + ' + (parseFloat(cs[a]) + parseFloat(cs[b]) + parseFloat(cs[c]) + parseFloat(cs[d])) + 'px' : '';
       ta.style.minBlockSize = 'calc(' + ta.rows + 'lh' + px('paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth') + ')';
-      ta.style.minInlineSize = 'calc(' + ta.cols + 'ch' + px('paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth') + ')';
+      // Never wider than its container: a floor beats the sheet's width.
+      ta.style.minInlineSize = 'min(100%, ' + ta.cols + 'ch' + px('paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth') + ')';
       ta.style.fieldSizing = 'content';
       return;
     }
@@ -63,7 +64,8 @@
       if (!ta.getClientRects().length) return;
       // Reset to auto first so shrinking works; then read scrollHeight.
       ta.style.height = 'auto';
-      ta.style.height = ta.scrollHeight + 'px';
+      // The border is no part of scrollHeight; short of it the box scrolls.
+      ta.style.height = ta.scrollHeight + ta.offsetHeight - ta.clientHeight + 'px';
     };
     wired.set(ta, { grow, width: 0 });
     ta.addEventListener('input', grow);

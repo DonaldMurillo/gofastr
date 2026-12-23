@@ -50,7 +50,7 @@ func jsStripComments(src string) string {
 // moduleSources is every behaviour module source this package
 // registers, one entry per RegisterBehavior. The gates read them all:
 // a hook may be declared by one component and bound by any module in
-var moduleSources = []string{behaviorJS, controlsJS, collectionsJS, wizardJS, feedbackJS, copyJS, navigationJS, whenJS, railJS, tocJS, disclosureJS, menuJS, comboboxJS, tabsJS, carouselJS, panehostJS, sidebarJS, treeJS, sortablelistJS, sortabledragJS, multiselectJS, leaveguardJS, bellJS, selectionCopyJS, datepickerJS, validityJS, tooltipJS, toolbarJS, otpJS, resizableJS, fullscreenJS, overlayJS}
+var moduleSources = []string{behaviorJS, controlsJS, collectionsJS, wizardJS, feedbackJS, copyJS, uploadJS, readyJS, navigationJS, whenJS, railJS, tocJS, disclosureJS, menuJS, comboboxJS, tabsJS, carouselJS, panehostJS, sidebarJS, treeJS, sortablelistJS, sortabledragJS, multiselectJS, leaveguardJS, carryJS, bellJS, selectionCopyJS, datepickerJS, validityJS, tooltipJS, toolbarJS, otpJS, resizableJS, fullscreenJS, overlayJS}
 
 // others' hooks unbound. The list grows as the package registers
 // more modules (headless-controls, headless-collections,
@@ -246,6 +246,8 @@ var adapterHooks = map[string]string{
 	"data-hui-leave-guard-message": "the leave guard's ask words, rendered beside the mark by the same record-screen form builder",
 	"data-hui-leave-guard-title":   "the leave guard dialog's title, rendered beside the mark by the same record-screen form builder",
 	"data-hui-leave-guard-accept":  "the leave guard dialog's accept label, rendered beside the mark by the same record-screen form builder",
+	"data-hui-leave-guard-cancel":  "the leave guard dialog's cancel label, rendered beside the mark by the kit's Form",
+	"data-hui-carry":               "what a guarded form or its hidden input says about the edit when a save redraws the page, written by a host form (runtime-contract)",
 }
 
 var hostHooks = map[string]string{
@@ -468,6 +470,7 @@ var behaviorMarkerCases = []struct {
 	{FeedbackBehaviorName, []string{"[data-hui-copy]", "[data-hui-toast-stack]",
 		"[data-cui-toast-stack]", "[data-hui-network-retry]"}},
 	{CopyBehaviorName, []string{"[data-hui-copy]"}},
+	{UploadBehaviorName, []string{"[data-hui-drop]"}},
 	{BellBehaviorName, []string{"[data-hui-notification-bell]"}},
 	{NavigationBehaviorName, []string{"[data-hui-back-to-top]", "[data-hui-theme-toggle]", "[data-hui-theme-picker]",
 		"[data-hui-shortcut-focus]", "[data-hui-shortcut-click]"}},

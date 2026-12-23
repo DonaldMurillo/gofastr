@@ -37,6 +37,10 @@ invariants:
       - test: cmd/gofastr/internal/desktopcmd.TestDesktopBuildNotarizeFailsBuild
       - test: cmd/gofastr/internal/desktopcmd.TestNotarizeSubmitFailureMessage
       - test: cmd/gofastr/internal/desktopcmd.TestNotarizeProfileAndEntitlements
+  - id: zip-without-notarizing
+    rule: --zip without --notarize writes <name>.zip from the bundle as signing left it, unsigned after --no-sign or a failure, and says that another Mac blocks the app until the person allows it.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestMacBuildZipsWithoutNotarizing
   - id: bundle-zip-is-deterministic
     rule: zipAppBundle roots entries at the bundle's name, writes no timestamps, refuses a symlink or any non-regular file, and on a Windows host marks Contents/MacOS entries executable.
     enforced_by:

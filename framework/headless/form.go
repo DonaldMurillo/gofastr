@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"maps"
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -30,9 +31,12 @@ type FormProps struct {
 	NoValidate bool
 	// LeaveGuard is the sentence the leave guard asks with; empty is unguarded.
 	LeaveGuard string
-	// LeaveGuardTitle and LeaveGuardAccept word the guard's dialog.
+	// LeaveGuardTitle, LeaveGuardAccept and LeaveGuardCancel word the guard's dialog.
 	LeaveGuardTitle  string
 	LeaveGuardAccept string
+	LeaveGuardCancel string
+	// LeaveGuardAnyQuery says the action or hidden inputs name the record, not the page's query.
+	LeaveGuardAnyQuery bool
 	// Island is where the form's answer renders again over RPC.
 	Island Island
 	// Request is the form's RPC contract; an unknown key, or Island too, panics.
@@ -72,16 +76,7 @@ func Form(p FormProps, s Classes, fields ...render.HTML) render.HTML {
 	}
 	Flag(own, "data-cui-spa", p.SPA)
 	Flag(own, "novalidate", p.NoValidate)
-	if p.LeaveGuard != "" {
-		Mark(own, "data-hui-leave-guard")
-		own["data-hui-leave-guard-message"] = p.LeaveGuard
-		if p.LeaveGuardTitle != "" {
-			own["data-hui-leave-guard-title"] = p.LeaveGuardTitle
-		}
-		if p.LeaveGuardAccept != "" {
-			own["data-hui-leave-guard-accept"] = p.LeaveGuardAccept
-		}
-	}
+	markLeaveGuard(own, p)
 
 	b := p.Parts.Box(s)
 	kids := make([]render.HTML, 0, 3)
@@ -94,6 +89,18 @@ func Form(p FormProps, s Classes, fields ...render.HTML) render.HTML {
 		kids = append(kids, b.El("div", PartFormActions, internalIf(ownedSlot(p.Actions), nil), p.Actions))
 	}
 	return b.El("form", PartRoot, own, kids...)
+}
+
+func markLeaveGuard(own html.Attrs, p FormProps) {
+	if p.LeaveGuard == "" {
+		return
+	}
+	Mark(own, "data-hui-leave-guard")
+	Flag(own, "data-hui-carry", p.LeaveGuardAnyQuery)
+	maps.Copy(own, Attrs(map[string]string{
+		"data-hui-leave-guard-message": p.LeaveGuard, "data-hui-leave-guard-title": p.LeaveGuardTitle,
+		"data-hui-leave-guard-accept": p.LeaveGuardAccept, "data-hui-leave-guard-cancel": p.LeaveGuardCancel,
+	}))
 }
 
 func formRequestAttrs(a html.Attrs) html.Attrs {

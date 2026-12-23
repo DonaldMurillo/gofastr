@@ -3,6 +3,7 @@ summary: Demand modules from the host down - registered behaviours served, minif
 code:
   - core-ui/runtime/behaviors.go
   - core-ui/runtime/preload.go
+  - core-ui/browserzone/
 docs:
   - framework/docs/content/runtime-contract.md
   - framework/docs/content/ui-new-components.md
@@ -46,6 +47,12 @@ invariants:
       - test: core-ui/runtime.TestComputedDoesNotPreloadCompute
       - test: core-ui/runtime.TestDemandLoadMarkersMatchRuntimeJS
       - test: core-ui/runtime.TestDemandLoadModuleNamesMatchEmbeddedModules
+  - id: browser-zone-is-tried-once
+    rule: A page marked by browserzone.Detect is refreshed at most once per zone, and only when it was drawn in a zone other than the browser's and the cookie did not already say so; browserzone.From returns nil for a cookie that names no zone. A page reached by navigation is redrawn too, and the redraw moves no focus.
+    enforced_by:
+      - test: framework/uihost.TestBrowserZoneRedrawsThePageOnce
+      - test: framework/uihost.TestBrowserZoneRedrawsAPageItNavigatesTo
+      - test: core-ui/browserzone.TestFromRequestReadsOnlyRealZones
 decisions:
   - id: requirements-checked-at-manifest-time
     date: 2026-11-20

@@ -20,6 +20,10 @@ code:
   - framework/ui/sortablelist.go
   - framework/ui/selection.go
 invariants:
+  - id: diff-is-one-scroller
+    rule: DiffViewer is one named Tab stop that scrolls sideways as a whole, every row as wide as the longest line, so a keyboard user passes a long patch in one step and the lines stay aligned.
+    enforced_by:
+      - test: framework/ui.TestDiffScrollsAsOneRegion
   - id: row-header-column-uses-row-scope
     rule: A DataTable column with RowHeader renders its body cells as row headers and keeps its column header scoped to the column.
     enforced_by:
