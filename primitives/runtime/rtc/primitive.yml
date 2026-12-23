@@ -35,6 +35,7 @@ invariants:
     enforced_by:
       - test: core-ui/runtime.TestRTCNewerOfferIsNoCollision
       - test: core-ui/runtime.TestRTCOffersBehindAnAnswerAreNoCollision
+      - test: core-ui/runtime.TestRTCImpoliteSideIgnoresACollidingOffer
   - id: refusal-ends-no-call
     rule: A connection that has completed an offer and answer is kept when it cannot make another offer, refuses an answer, or refuses an offer from the far connection it did that with. Its call still works, and a new one might refuse the same description. So is one whose replacement the browser cannot build. One that a closed room or a departed peer left behind is never replaced.
     enforced_by:

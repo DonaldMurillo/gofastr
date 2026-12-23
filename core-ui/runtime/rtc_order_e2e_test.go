@@ -178,7 +178,8 @@ func rtcFillWindow(t *testing.T, env *rtcEnv) int {
 }
 
 const (
-	rtcAlphaPC = `window.__room.peers.get('bravo').pc`
+	rtcCandidate = `{"candidate":{"candidate":"candidate:1 1 udp 1 127.0.0.1 9 typ host","sdpMid":"0"}}`
+	rtcAlphaPC   = `window.__room.peers.get('bravo').pc`
 	// alpha's connection has taken, and answered, the offer in __said. They
 	// are compared up to the o= line's number: Chrome adds the candidates
 	// that come later.
@@ -248,7 +249,7 @@ func TestRTCOffersBehindAnAnswerAreNoCollision(t *testing.T) {
 		rtcFarMakes(t, env, "answer", `window.__newAnswers()`),
 		rtcFarMakes(t, env, "offer", `window.__far(1)`),
 		rtcFarMakes(t, env, "offer", `window.__far(3)`),
-		{To: "alpha", Type: "ice", Data: json.RawMessage(`{"candidate":{"candidate":"candidate:1 1 udp 1 127.0.0.1 9 typ host","sdpMid":"0"}}`)},
+		{To: "alpha", Type: "ice", Data: json.RawMessage(rtcCandidate)},
 	}
 	// The answer is applied once the candidate, the last of them, is there.
 	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`(() => {
@@ -261,6 +262,32 @@ func TestRTCOffersBehindAnAnswerAreNoCollision(t *testing.T) {
 		env.room.signal("bravo", in)
 	}
 	rtcPollTrue(t, env.a, rtcTookOffer, 10*time.Second)
+}
+
+// alpha is the impolite side and waits for the answer to its second offer.
+// The answer to the first is applied, so it ends no collision any more.
+func TestRTCImpoliteSideIgnoresACollidingOffer(t *testing.T) {
+	env := rtcSetup(t)
+	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
+	rtcAddVideo(t, env.a)
+	rtcVideoSent(t, env, "sendonly")
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`WebSocket.prototype.send = () => {}`))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](rtcFarScript))
+	rtcAddVideo(t, env.a)
+	rtcPollTrue(t, env.a, rtcAlphaPC+`.signalingState === 'have-local-offer'`, 10*time.Second)
+	offer := rtcFarMakes(t, env, "offer", `window.__far(1)`)
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`(() => {
+      const P = RTCPeerConnection.prototype, take = P.setRemoteDescription, ice = P.addIceCandidate;
+      window.__took = [];
+      P.setRemoteDescription = function (d) { window.__took.push(d.type); return take.call(this, d); };
+      P.addIceCandidate = function (c) { window.__took.push('ice'); return ice.call(this, c); };
+    })()`))
+	env.room.signal("bravo", offer)
+	env.room.signal("bravo", rtcInbound{To: "alpha", Type: "ice", Data: json.RawMessage(rtcCandidate)})
+	rtcPollTrue(t, env.a, `window.__took.includes('ice')`, 10*time.Second)
+	if got := rtcEval(t, env.a, `window.__took.join()`); got != "ice" {
+		t.Errorf("alpha took %s, want only the candidate behind the offer", got)
+	}
 }
 
 // Three replacements in five seconds are made at once. The fourth waits
@@ -290,7 +317,7 @@ func TestRTCFourthReplacementWaits(t *testing.T) {
 			// The connection alpha still has takes the candidate, and the
 			// next one takes it again.
 			rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__ice = window.__broken.ice`))
-			env.room.signal("bravo", rtcInbound{To: "alpha", Type: "ice", Data: json.RawMessage(`{"candidate":{"candidate":"candidate:1 1 udp 1 127.0.0.1 9 typ host","sdpMid":"0"}}`)})
+			env.room.signal("bravo", rtcInbound{To: "alpha", Type: "ice", Data: json.RawMessage(rtcCandidate)})
 			rtcPollTrue(t, env.a, `window.__broken.ice > window.__ice`, 10*time.Second)
 			rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__ice = window.__broken.ice; window.__broken.pass()`))
 			rtcPollTrue(t, env.a, `window.__broken.ice > window.__ice && `+rtcTookOffer, 10*time.Second)
