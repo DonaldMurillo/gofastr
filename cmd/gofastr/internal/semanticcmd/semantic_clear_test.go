@@ -96,5 +96,9 @@ func TestClearAndStatsRefuseArguments(t *testing.T) {
 	if out := clitest.CovT_capStdout(t, func() { RunSemantic([]string{"stats"}) }); !strings.Contains(out, `"docs": 1`) {
 		t.Errorf("clear ../other emptied the index of the current directory: %s", out)
 	}
+	if out := clitest.CovT_capStdout(t, func() { RunSemantic([]string{"stats", "--json"}) }); !strings.Contains(out, `"docs": 1`) {
+		t.Errorf("stats --json printed %q, want the index's numbers", out)
+	}
 	assertSemanticJSONError(t, []string{"stats", "../other"}, 2)
+	assertSemanticJSONError(t, []string{"stats", "--json", "../other"}, 2)
 }
