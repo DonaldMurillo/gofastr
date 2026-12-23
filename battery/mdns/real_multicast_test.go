@@ -20,16 +20,13 @@ func TestRealMulticastQuery(t *testing.T) {
 	if testing.Short() {
 		t.Skip("uses the network")
 	}
-	c, err := net.ListenUDP("udp4", &net.UDPAddr{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
 	// macOS refuses the first send, not the socket or the join, when the app
 	// behind the test has no Local Network permission.
-	if _, err := c.WriteTo(query(t, 30, "gofastr-mdns-check.local.", dnsmessage.TypeA, dnsmessage.ClassINET), group4); err != nil {
+	check := listen4(t)
+	if _, err := check.WriteTo(query(t, 30, "gofastr-mdns-check.local.", dnsmessage.TypeA, dnsmessage.ClassINET), group4); err != nil {
 		t.Skipf("cannot send multicast here: %v", err)
 	}
+	c := listen4(t)
 	conns, err := openConns()
 	if len(conns) == 0 {
 		t.Skipf("no multicast here: %v", err)
@@ -61,6 +58,16 @@ func TestRealMulticastQuery(t *testing.T) {
 	if m.hdr.ID != 31 || len(m.answers) != 1 || addrOf(m.answers[0]) != lanIP {
 		t.Errorf("reply %+v", m)
 	}
+}
+
+func listen4(t *testing.T) *net.UDPConn {
+	t.Helper()
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
 }
 
 // hears reports whether the query with id reaches l within two seconds.
