@@ -34,9 +34,11 @@ invariants:
       - test: cmd/gofastr/internal/desktopcmd.TestZipWindowsBundleRefusesAPathName
       - test: cmd/gofastr/internal/desktopcmd.TestZipWindowsBundleKeepsTheOldArchiveOnFailure
   - id: build-replaces-its-folder
-    rule: A build moves its <name>.resources folder, loader and executable into the output folder in that order, after removing the folder an earlier build left, also when this one has none.
+    rule: A build replaces an earlier one's <name>.resources folder, loader and executable together, also when it has no folder of its own; when a file cannot be replaced, or the earlier executable is running, the build fails and the earlier files are back in place.
     enforced_by:
       - test: cmd/gofastr/internal/desktopcmd.TestWindowsBuildReplacesItsResources
+      - test: cmd/gofastr/internal/desktopcmd.TestWindowsBuildFailureKeepsTheEarlierBuild
+      - test: cmd/gofastr/internal/desktopcmd.TestWindowsBuildKeepsARunningBuild
   - id: sign-last
     rule: The resources folder is signed first, then the executable takes its digest and every other resource update, then signtool signs the executable, and WebView2Loader.dll is never re-signed.
     judge: Does this change write to the Windows executable after signWindowsExecutable runs, or sign WebView2Loader.dll?
