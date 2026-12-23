@@ -41,6 +41,10 @@ invariants:
     enforced_by:
       - test: internal/testapps/processmodule-demo/host.TestHostUntrustedModule
       - test: internal/testapps/processmodule-demo/host.TestHostBinaryAnswersSandboxProbe
+  - id: host-tests-talk-to-the-host-they-started
+    rule: The host prints its address once it has bound one, and its tests start it on port 0 and use that address, so another server on the port is never taken for it.
+    enforced_by:
+      - test: internal/testapps/processmodule-demo/host.TestHostEndsOnATakenPort
 decisions:
   - id: crash-waits-for-the-call
     date: 2026-11-29

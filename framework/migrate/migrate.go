@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -171,18 +172,9 @@ func AutoMigratePlanContext(ctx context.Context, db *sql.DB, plan Plan) error {
 	if db == nil {
 		return nil
 	}
-	var ordered []*entity.Entity
-	all := map[string]*entity.Entity{}
-	if plan.Registry != nil {
-		all = UnionEntities(plan.Registry)
-		var err error
-		ordered, err = topoSortEntities(all)
-		if err != nil {
-			return err
-		}
-		if err := checkIndexNames(ordered, all); err != nil {
-			return err
-		}
+	ordered, all, err := planEntities(plan.Registry)
+	if err != nil {
+		return err
 	}
 	dialect, err := DetectDialectStrictContext(ctx, db)
 	if err != nil {
@@ -191,159 +183,247 @@ func AutoMigratePlanContext(ctx context.Context, db *sql.DB, plan Plan) error {
 	if err := checkGeneratedPivotDeclarations(ordered, all, dialect); err != nil {
 		return err
 	}
-	appliedRoutines, skippedRoutines := partitionRoutinesByDialect(plan.Routines, dialect)
-	if len(skippedRoutines) > 0 {
-		names := make([]string, 0, len(skippedRoutines))
-		for _, r := range skippedRoutines {
-			names = append(names, r.Name)
-		}
-		sort.Strings(names)
-		slog.Info("migrate: skipping routines declared for a different dialect",
-			"declared", DialectLabel(skippedRoutines[0].Dialect),
-			"running", DialectLabel(dialect),
-			"routines", strings.Join(names, ","),
-			"count", len(names),
-		)
+	b := bootRun{plan: plan, dialect: dialect, ordered: ordered, all: all}
+	b.applies, b.skipped = partitionRoutinesByDialect(plan.Routines, dialect)
+	b.logSkippedRoutines()
+	if err := b.readTables(ctx, db); err != nil {
+		return fmt.Errorf("migrate: read live schema: %w", wrapConnErr(err))
 	}
-	liveByTable := map[string]map[string]string{}
-	tableNames := make([]string, 0, len(ordered))
-	for _, ent := range ordered {
-		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
-			continue
-		}
-		tableNames = append(tableNames, ent.GetTable())
-	}
-	keysByTable := map[string]liveKey{}
-	if len(tableNames) > 0 {
-		var err error
-		liveByTable, err = ReadLiveColumnsBulk(ctx, db, tableNames, dialect)
-		if err != nil {
-			return fmt.Errorf("migrate: read live schema: %w", wrapConnErr(err))
-		}
-		keysByTable, err = readLiveKeysQ(ctx, db, existingEntityTables(ordered, liveByTable), dialect)
-		if err != nil {
-			return fmt.Errorf("migrate: read live schema: %w", wrapConnErr(err))
-		}
-	}
-
-	if err := coremig.WithAdvisoryLock(ctx, db, dialect, func(conn *sql.Conn) error {
-		tx, err := conn.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("migrate: begin tx: %w", err)
-		}
-		defer func() { _ = tx.Rollback() }()
-		var deferred []SchemaChange
-		for _, ent := range ordered {
-			var lk *liveKey
-			if len(liveByTable[ent.GetTable()]) > 0 {
-				k := keysByTable[ent.GetTable()]
-				lk = &k
-			}
-			if err := migrateEntity(ctx, tx, ent, all, dialect, liveByTable[ent.GetTable()], lk, &deferred); err != nil {
-				return fmt.Errorf("migrate %s: %w", ent.GetName(), err)
-			}
-		}
-		for _, c := range deferred {
-			if _, err := tx.ExecContext(ctx, c.SQL); err != nil {
-				return fmt.Errorf("migrate: %s: %w", c.Summary, err)
-			}
-		}
-		if err := migratePivotTables(ctx, tx, ordered, all, dialect); err != nil {
-			return err
-		}
-		if len(plan.Routines) > 0 {
-			if err := ensureRoutineLedger(ctx, tx, dialect); err != nil {
-				return fmt.Errorf("migrate: ensure routine ledger: %w", err)
-			}
-			prevLedger, err := readRoutineLedger(ctx, tx)
-			if err != nil {
-				return fmt.Errorf("migrate: read routine ledger: %w", err)
-			}
-
-			if err := applyViews(ctx, tx, plan.Views, dialect); err != nil {
-				return err
-			}
-			for _, r := range appliedRoutines {
-				if _, err := tx.ExecContext(ctx, r.Up); err != nil {
-					return fmt.Errorf("migrate routine %s: %w", r.Name, err)
-				}
-			}
-
-			var (
-				appliedCount   = len(appliedRoutines)
-				changedCount   int
-				firstTimeCount int
-			)
-			for _, r := range appliedRoutines {
-				newSum := RoutineChecksum(r)
-				if oldSum, ok := prevLedger[r.Name]; ok {
-					if oldSum != newSum {
-						changedCount++
-					}
-				} else {
-					firstTimeCount++
-				}
-				if err := upsertRoutineLedger(ctx, tx, dialect, r.Name, newSum); err != nil {
-					return fmt.Errorf("migrate: record routine %s: %w", r.Name, err)
-				}
-			}
-
-			registeredNames := make(map[string]struct{}, len(appliedRoutines)+len(skippedRoutines))
-			for _, r := range appliedRoutines {
-				registeredNames[r.Name] = struct{}{}
-			}
-			for _, r := range skippedRoutines {
-				registeredNames[r.Name] = struct{}{}
-			}
-			var orphaned []string
-			for name := range prevLedger {
-				if _, ok := registeredNames[name]; !ok {
-					orphaned = append(orphaned, name)
-				}
-			}
-			sort.Strings(orphaned)
-			for _, name := range orphaned {
-				slog.Warn("migrate: previously applied routine is no longer registered; not dropped (additive-only)",
-					"routine", name,
-					"hint", "drop via Routine.Down in a versioned migration, or remove the ledger row manually",
-				)
-			}
-
-			slog.Info("migrate: routine apply summary",
-				"applied", appliedCount,
-				"changed", changedCount,
-				"first_time", firstTimeCount,
-				"skipped", len(skippedRoutines),
-				"orphaned", len(orphaned),
-			)
-		} else {
-			if err := applyViews(ctx, tx, plan.Views, dialect); err != nil {
-				return err
-			}
-		}
-
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("migrate: commit: %w", err)
-		}
-		return nil
-	}); err != nil {
+	if err := coremig.WithAdvisoryLock(ctx, db, dialect, func(conn *sql.Conn) error { return b.apply(ctx, conn) }); err != nil {
 		return fmt.Errorf("migrate: %w", wrapConnErr(err))
 	}
 	if dialect == DialectSQLite {
-		stale, scanErr := FindStaleOwnerForeignKeys(ctx, db, plan.Registry)
-		if scanErr != nil {
-			slog.Warn("migrate: could not scan for stale owner-column foreign keys", "err", scanErr)
-		}
-		for _, s := range stale {
-			slog.Warn("migrate: table carries a foreign key on the column its entity declares as Scope.OwnerField; creates that stamp it from the session fail unless the referenced table holds those ids",
-				"table", s.Table,
-				"column", s.Column,
-				"references", s.References,
-				"fix", "gofastr migrate repair --from=<gofastr.yml> --db-url=<url> --apply",
-			)
-		}
+		warnStaleOwnerKeys(ctx, db, plan.Registry)
 	}
 	return nil
+}
+
+func planEntities(reg entity.Registry) (ordered []*entity.Entity, all map[string]*entity.Entity, err error) {
+	if reg == nil {
+		return nil, map[string]*entity.Entity{}, nil
+	}
+	all = tableEntities(reg)
+	if ordered, err = topoSortEntities(all); err != nil {
+		return nil, nil, err
+	}
+	return ordered, all, checkIndexNames(ordered, all)
+}
+
+type bootRun struct {
+	plan             Plan
+	dialect          Dialect
+	ordered          []*entity.Entity
+	all              map[string]*entity.Entity
+	applies, skipped []Routine
+	live             map[string]map[string]string
+	keys             map[string]liveKey
+}
+
+func (b *bootRun) logSkippedRoutines() {
+	if len(b.skipped) == 0 {
+		return
+	}
+	names := make([]string, 0, len(b.skipped))
+	for _, r := range b.skipped {
+		names = append(names, r.Name)
+	}
+	sort.Strings(names)
+	slog.Info("migrate: skipping routines declared for a different dialect",
+		"declared", DialectLabel(b.skipped[0].Dialect),
+		"running", DialectLabel(b.dialect),
+		"routines", strings.Join(names, ","),
+		"count", len(names),
+	)
+}
+
+func (b *bootRun) readTables(ctx context.Context, q queryer) error {
+	var tables []string
+	for _, ent := range b.ordered {
+		if !ent.Config.Unmanaged && len(ent.GetFields()) > 0 {
+			tables = append(tables, ent.GetTable())
+		}
+	}
+	if len(tables) == 0 {
+		return nil
+	}
+	var err error
+	if b.live, err = readLiveColumnsBulkQ(ctx, q, tables, b.dialect); err != nil {
+		return err
+	}
+	b.keys, err = readLiveKeysQ(ctx, q, existingEntityTables(b.ordered, b.live), b.dialect)
+	return err
+}
+
+func (b *bootRun) apply(ctx context.Context, conn *sql.Conn) error {
+	rebuilds, err := b.rebuildsEnforced(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if !rebuilds {
+		return b.applyPlan(ctx, conn, false)
+	}
+	return withoutForeignKeys(ctx, conn, func() error { return b.applyPlan(ctx, conn, len(b.applies) > 0) })
+}
+
+func (b *bootRun) rebuildsEnforced(ctx context.Context, conn *sql.Conn) (bool, error) {
+	if b.dialect != DialectSQLite || len(b.live) == 0 {
+		return false, nil
+	}
+	if on, err := enforcesForeignKeys(ctx, conn); err != nil || !on {
+		return false, err
+	}
+	if err := b.readTables(ctx, conn); err != nil {
+		return false, err
+	}
+	return b.rebuildsAhead()
+}
+
+func (b *bootRun) rebuildsAhead() (bool, error) {
+	rebuilt, ready := map[*entity.Entity]bool{}, map[*entity.Entity]bool{}
+	for _, ent := range b.ordered {
+		there := !ent.Config.Unmanaged && len(b.live[ent.GetTable()]) > 0
+		rebuilt[ent] = there && b.changesKey(ent)
+		ready[ent] = there && !rebuilt[ent]
+	}
+	for _, ent := range b.ordered {
+		if ready[ent] || ent.Config.Unmanaged {
+			continue
+		}
+		fks, err := declaredForeignKeys(ent, b.all)
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(fks, func(fk declaredFK) bool { return !ready[fk.target] && (rebuilt[ent] || rebuilt[fk.target]) }) {
+			return true, nil
+		}
+		ready[ent] = true
+	}
+	return false, nil
+}
+
+func (b *bootRun) changesKey(ent *entity.Entity) bool {
+	return !sameKey(uncutKey(ent, b.keys[ent.GetTable()].cols, b.dialect), ent.KeyColumns())
+}
+
+func (b *bootRun) applyPlan(ctx context.Context, conn *sql.Conn, refuseOrphans bool) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("migrate: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	apply := func() error {
+		if err := b.applyTables(ctx, tx); err != nil {
+			return err
+		}
+		return b.applyObjects(ctx, tx)
+	}
+	if refuseOrphans {
+		err = refusingOrphans(ctx, tx, true, apply)
+	} else {
+		err = apply()
+	}
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("migrate: commit: %w", err)
+	}
+	return nil
+}
+
+func (b *bootRun) applyTables(ctx context.Context, tx *sql.Tx) error {
+	var deferred []SchemaChange
+	for _, ent := range b.ordered {
+		var lk *liveKey
+		if len(b.live[ent.GetTable()]) > 0 {
+			k := b.keys[ent.GetTable()]
+			lk = &k
+		}
+		if err := migrateEntity(ctx, tx, ent, b.all, b.dialect, b.live[ent.GetTable()], lk, &deferred); err != nil {
+			return fmt.Errorf("migrate %s: %w", ent.GetName(), err)
+		}
+	}
+	for _, c := range deferred {
+		if _, err := tx.ExecContext(ctx, c.SQL); err != nil {
+			return fmt.Errorf("migrate: %s: %w", c.Summary, err)
+		}
+	}
+	return migratePivotTables(ctx, tx, b.ordered, b.all, b.dialect)
+}
+
+func (b *bootRun) applyObjects(ctx context.Context, tx *sql.Tx) error {
+	if len(b.plan.Routines) == 0 {
+		return applyViews(ctx, tx, b.plan.Views, b.dialect)
+	}
+	if err := ensureRoutineLedger(ctx, tx, b.dialect); err != nil {
+		return fmt.Errorf("migrate: ensure routine ledger: %w", err)
+	}
+	prevLedger, err := readRoutineLedger(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("migrate: read routine ledger: %w", err)
+	}
+	if err := applyViews(ctx, tx, b.plan.Views, b.dialect); err != nil {
+		return err
+	}
+	for _, r := range b.applies {
+		if _, err := tx.ExecContext(ctx, r.Up); err != nil {
+			return fmt.Errorf("migrate routine %s: %w", r.Name, err)
+		}
+	}
+	var changed, firstTime int
+	for _, r := range b.applies {
+		newSum := RoutineChecksum(r)
+		if oldSum, ok := prevLedger[r.Name]; !ok {
+			firstTime++
+		} else if oldSum != newSum {
+			changed++
+		}
+		if err := upsertRoutineLedger(ctx, tx, b.dialect, r.Name, newSum); err != nil {
+			return fmt.Errorf("migrate: record routine %s: %w", r.Name, err)
+		}
+	}
+	slog.Info("migrate: routine apply summary",
+		"applied", len(b.applies),
+		"changed", changed,
+		"first_time", firstTime,
+		"skipped", len(b.skipped),
+		"orphaned", b.warnOrphanedRoutines(prevLedger),
+	)
+	return nil
+}
+
+func (b *bootRun) warnOrphanedRoutines(ledger map[string]string) int {
+	registered := map[string]bool{}
+	for _, r := range b.plan.Routines {
+		registered[r.Name] = true
+	}
+	orphaned := 0
+	for _, name := range slices.Sorted(maps.Keys(ledger)) {
+		if registered[name] {
+			continue
+		}
+		orphaned++
+		slog.Warn("migrate: previously applied routine is no longer registered; not dropped (additive-only)",
+			"routine", name,
+			"hint", "drop via Routine.Down in a versioned migration, or remove the ledger row manually",
+		)
+	}
+	return orphaned
+}
+
+func warnStaleOwnerKeys(ctx context.Context, db *sql.DB, reg entity.Registry) {
+	stale, err := FindStaleOwnerForeignKeys(ctx, db, reg)
+	if err != nil {
+		slog.Warn("migrate: could not scan for stale owner-column foreign keys", "err", err)
+	}
+	for _, s := range stale {
+		slog.Warn("migrate: table carries a foreign key on the column its entity declares as Scope.OwnerField; creates that stamp it from the session fail unless the referenced table holds those ids",
+			"table", s.Table,
+			"column", s.Column,
+			"references", s.References,
+			"fix", "gofastr migrate repair --from=<gofastr.yml> --db-url=<url> --apply",
+		)
+	}
 }
 
 func partitionRoutinesByDialect(routines []Routine, running Dialect) (applies, skipped []Routine) {
@@ -376,65 +456,82 @@ func MigrateEntityDialect(db *sql.DB, ent *entity.Entity, dialect Dialect) error
 }
 
 func migrateEntity(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, live map[string]string, lk *liveKey, deferred *[]SchemaChange) error {
-	if ent.Config.Unmanaged {
+	if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
 		return nil
 	}
-	if len(ent.GetFields()) == 0 {
-		return nil
-	}
-
 	if len(live) == 0 && all != nil {
-		table := ent.GetTable()
-		fresh, err := readEntityColumnsQ(ctx, exec, table, dialect)
-		if err != nil {
-			return fmt.Errorf("re-read columns for %s: %w", table, err)
-		}
-		if len(fresh) > 0 {
-			keys, err := readLiveKeysQ(ctx, exec, []string{table}, dialect)
-			if err != nil {
-				return fmt.Errorf("re-read the key of %s: %w", table, err)
-			}
-			k := keys[table]
-			live, lk = fresh, &k
+		var err error
+		if live, lk, err = rereadTable(ctx, exec, ent.GetTable(), dialect); err != nil {
+			return err
 		}
 	}
-
+	var err error
 	if len(live) == 0 {
-		stmt, err := buildCreateTableSQL(ent, all, dialect)
-		if err != nil {
-			return fmt.Errorf("migrate %s: %w", ent.GetName(), err)
-		}
-		if _, err := exec.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
+		err = createTable(ctx, exec, ent, all, dialect, deferred)
 	} else {
-		if err := addMissingColumns(ctx, exec, ent, all, dialect, live); err != nil {
-			return err
-		}
-		if lk != nil {
-			if err := convergeKey(ctx, exec, ent, all, dialect, *lk, deferred); err != nil {
-				return err
-			}
-		}
-		if err := ensureUniqueIndexes(ctx, exec, ent, dialect); err != nil {
-			return err
-		}
-		if err := refuseStaleUniques(ctx, exec, ent, dialect); err != nil {
-			return err
-		}
+		err = convergeTable(ctx, exec, ent, all, dialect, live, lk, deferred)
+	}
+	if err != nil {
+		return err
 	}
 
 	safeTable, err := query.SafeIdent(ent.GetTable())
 	if err != nil {
 		return fmt.Errorf("migrate %s: invalid table name %q: %w", ent.GetName(), ent.GetTable(), err)
 	}
-
 	for _, idx := range entityIndices(ent) {
 		if _, err := exec.ExecContext(ctx, indexDDL(dialect, safeTable, idx)); err != nil {
 			return fmt.Errorf("create index on %s: %w", ent.GetTable(), err)
 		}
 	}
 	return nil
+}
+
+func rereadTable(ctx context.Context, exec execQueryer, table string, dialect Dialect) (map[string]string, *liveKey, error) {
+	live, err := readEntityColumnsQ(ctx, exec, table, dialect)
+	if err != nil {
+		return nil, nil, fmt.Errorf("re-read columns for %s: %w", table, err)
+	}
+	if len(live) == 0 {
+		return nil, nil, nil
+	}
+	keys, err := readLiveKeysQ(ctx, exec, []string{table}, dialect)
+	if err != nil {
+		return nil, nil, fmt.Errorf("re-read the key of %s: %w", table, err)
+	}
+	k := keys[table]
+	return live, &k, nil
+}
+
+func createTable(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, deferred *[]SchemaChange) error {
+	stmt, err := buildCreateTableSQL(ent, all, dialect)
+	if err != nil {
+		return fmt.Errorf("migrate %s: %w", ent.GetName(), err)
+	}
+	if _, err := exec.ExecContext(ctx, stmt); err != nil || all == nil {
+		return err
+	}
+	later, err := circleForeignKeys(ent, all, dialect)
+	if err != nil {
+		return err
+	}
+	*deferred = append(*deferred, later...)
+	return nil
+}
+
+func convergeTable(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, live map[string]string, lk *liveKey, deferred *[]SchemaChange) error {
+	if err := addMissingColumns(ctx, exec, ent, all, dialect, live); err != nil {
+		return err
+	}
+	if lk != nil {
+		if err := convergeKey(ctx, exec, ent, all, dialect, *lk, deferred); err != nil {
+			return err
+		}
+	}
+	if err := ensureUniqueIndexes(ctx, exec, ent, dialect); err != nil {
+		return err
+	}
+	return refuseStaleUniques(ctx, exec, ent, dialect)
 }
 
 func addMissingColumns(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, preRead map[string]string) error {
@@ -553,52 +650,49 @@ func declaredForeignKeys(ent *entity.Entity, all map[string]*entity.Entity) ([]d
 	var out []declaredFK
 	seen := make(map[string]bool)
 	for _, rel := range ent.Config.Relations {
-		fks := rel.ForeignKey
-		if rel.Type != entity.RelManyToOne || len(fks) == 0 {
-			continue
-		}
-		dedup := strings.Join(fks, ",")
-		if seen[dedup] {
-			continue
-		}
-		if len(fks) == 1 && ent.Config.Scope.OwnerField != "" && strings.EqualFold(fks[0], ent.Config.Scope.OwnerField) {
-			seen[dedup] = true
+		dedup := strings.Join(rel.ForeignKey, ",")
+		if rel.Type != entity.RelManyToOne || dedup == "" || seen[dedup] {
 			continue
 		}
 		seen[dedup] = true
+		if ownsColumn(ent, rel.ForeignKey) {
+			continue
+		}
 		target, ok := all[rel.Entity]
 		if !ok {
 			return nil, fmt.Errorf("relation %q references unknown entity %q", rel.Name, rel.Entity)
 		}
-		if err := entity.CheckRelationKeys(ent, rel, target); err != nil {
+		fk, err := relationKey(ent, rel, target)
+		if err != nil {
 			return nil, fmt.Errorf("relation %q: %w", rel.Name, err)
 		}
-		safeFKs, err := query.SafeColumns(fks, "column")
-		if err != nil {
-			return nil, fmt.Errorf("relation %q: invalid FK: %w", rel.Name, err)
-		}
-		safeTargetTable, err := query.SafeIdent(target.GetTable())
-		if err != nil {
-			return nil, fmt.Errorf("relation %q: invalid target table %q: %w", rel.Name, target.GetTable(), err)
-		}
-		safeTargetKey, err := query.SafeColumns(target.KeyColumns(), "column")
-		if err != nil {
-			return nil, fmt.Errorf("relation %q: invalid target key: %w", rel.Name, err)
-		}
-		switch rel.OnDelete {
-		case "", entity.OnDeleteCascade, entity.OnDeleteSetNull, entity.OnDeleteRestrict, entity.OnDeleteNoAction:
-		default:
-			return nil, fmt.Errorf("relation %q: invalid ON DELETE action %q", rel.Name, rel.OnDelete)
-		}
-		out = append(out, declaredFK{
-			cols:     safeFKs,
-			target:   target,
-			refTable: safeTargetTable,
-			refCols:  safeTargetKey,
-			onDelete: rel.OnDelete,
-		})
+		out = append(out, fk)
 	}
 	return out, nil
+}
+
+func relationKey(ent *entity.Entity, rel entity.Relation, target *entity.Entity) (declaredFK, error) {
+	if err := entity.CheckRelationKeys(ent, rel, target); err != nil {
+		return declaredFK{}, err
+	}
+	safeFKs, err := query.SafeColumns(rel.ForeignKey, "column")
+	if err != nil {
+		return declaredFK{}, fmt.Errorf("invalid FK: %w", err)
+	}
+	safeTargetTable, err := query.SafeIdent(target.GetTable())
+	if err != nil {
+		return declaredFK{}, fmt.Errorf("invalid target table %q: %w", target.GetTable(), err)
+	}
+	safeTargetKey, err := query.SafeColumns(target.KeyColumns(), "column")
+	if err != nil {
+		return declaredFK{}, fmt.Errorf("invalid target key: %w", err)
+	}
+	switch rel.OnDelete {
+	case "", entity.OnDeleteCascade, entity.OnDeleteSetNull, entity.OnDeleteRestrict, entity.OnDeleteNoAction:
+	default:
+		return declaredFK{}, fmt.Errorf("invalid ON DELETE action %q", rel.OnDelete)
+	}
+	return declaredFK{cols: safeFKs, target: target, refTable: safeTargetTable, refCols: safeTargetKey, onDelete: rel.OnDelete}, nil
 }
 
 func checkForeignKeyTypes(ent *entity.Entity, rel entity.Relation, all map[string]*entity.Entity) error {
@@ -639,32 +733,32 @@ func typeFamily(t string) string {
 }
 
 func mutatingFKReferrers(ent *entity.Entity, all map[string]*entity.Entity) []string {
-	if ent == nil {
-		return nil
-	}
 	seen := map[string]bool{}
-	for _, name := range slices.Sorted(maps.Keys(all)) {
-		other := all[name]
-		for _, rel := range other.Config.Relations {
-			switch rel.Type {
-			case entity.RelManyToMany:
-				if rel.Through != "" && (other == ent || all[rel.Entity] == ent) {
-					seen[rel.Through] = true
-				}
-			case entity.RelManyToOne:
-				if all[rel.Entity] != ent || len(rel.ForeignKey) == 0 {
-					continue
-				}
-				if other.Config.Scope.OwnerField != "" && len(rel.ForeignKey) == 1 && strings.EqualFold(rel.ForeignKey[0], other.Config.Scope.OwnerField) {
-					continue
-				}
-				if rel.OnDelete == entity.OnDeleteCascade || rel.OnDelete == entity.OnDeleteSetNull {
-					seen[other.GetTable()] = true
-				}
+	for _, holder := range all {
+		for _, rel := range holder.Config.Relations {
+			if table := mutatingReferrer(holder, rel, all[rel.Entity], ent); table != "" {
+				seen[table] = true
 			}
 		}
 	}
 	return slices.Sorted(maps.Keys(seen))
+}
+
+// mutatingReferrer is the table where rel, which holder declares onto target,
+// deletes or unlinks rows as ent's go, if it does.
+func mutatingReferrer(holder *entity.Entity, rel entity.Relation, target, ent *entity.Entity) string {
+	switch rel.Type {
+	case entity.RelManyToMany:
+		if sameTable(holder, ent) || sameTable(target, ent) {
+			return rel.Through
+		}
+	case entity.RelManyToOne:
+		mutates := rel.OnDelete == entity.OnDeleteCascade || rel.OnDelete == entity.OnDeleteSetNull
+		if mutates && !ownsColumn(holder, rel.ForeignKey) && len(rel.ForeignKey) > 0 && sameTable(target, ent) {
+			return holder.GetTable()
+		}
+	}
+	return ""
 }
 
 // UnionEntities returns one entity per name. A name with one registered
@@ -687,6 +781,95 @@ func UnionEntities(reg entity.Registry) map[string]*entity.Entity {
 		out[name] = mergeVersions(versions)
 	}
 	return out
+}
+
+func tableEntities(reg entity.Registry) map[string]*entity.Entity {
+	all := UnionEntities(reg)
+	onTable := map[string][]*entity.Entity{}
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		if ent := all[name]; !ent.Config.Unmanaged {
+			table := strings.ToLower(ent.GetTable())
+			onTable[table] = append(onTable[table], ent)
+		}
+	}
+	for _, sharing := range onTable {
+		if len(sharing) > 1 {
+			shareTable(sharing, all)
+		}
+	}
+	return all
+}
+
+func shareTable(sharing []*entity.Entity, all map[string]*entity.Entity) {
+	table := sharing[0].GetTable()
+	var fields []schema.Field
+	var owners []string
+	var relations []entity.Relation
+	var indices []entity.Index
+	for _, ent := range sharing {
+		fields = append(fields, ent.GetFields()...)
+		owners = append(owners, ent.Config.Scope.OwnerField)
+		relations = append(relations, ent.Config.Relations...)
+		indices = append(indices, ent.Config.Indices...)
+	}
+	relations = slices.DeleteFunc(relations, func(rel entity.Relation) bool { return rel.Type != entity.RelManyToOne })
+	relations = firstOf(relations, func(rel entity.Relation) string { return strings.Join(rel.ForeignKey, ",") })
+	indices = firstOf(indices, func(idx entity.Index) string {
+		return cmp.Or(idx.Name, defaultIndexName(table, idx.Columns)+idx.Expression)
+	})
+	for _, ent := range sharing {
+		out, scope := *ent, *ent.Config.Scope
+		scope.OwnerField = strings.Join(owners, ",")
+		out.Config.Scope, out.Config.Table = &scope, table
+		out.Config.Relations = slices.DeleteFunc(slices.Clone(ent.Config.Relations), func(rel entity.Relation) bool { return rel.Type == entity.RelManyToOne })
+		for _, rel := range relations {
+			if cols := spelledBy(ent, rel.ForeignKey); !slices.Contains(cols, "") {
+				rel.ForeignKey = cols
+				out.Config.Relations = append(out.Config.Relations, rel)
+			}
+		}
+		out.Config.Indices = slices.DeleteFunc(slices.Clone(indices), func(idx entity.Index) bool {
+			return slices.Contains(spelledBy(ent, indexColumns(idx, fields)), "")
+		})
+		all[ent.GetName()] = &out
+	}
+}
+
+// spelledBy is cols as ent's fields spell them, "" for one it lacks.
+func spelledBy(ent *entity.Entity, cols []string) []string {
+	out := make([]string, len(cols))
+	for i, col := range cols {
+		f, _ := declaredField(ent, col)
+		out[i] = f.Name
+	}
+	return out
+}
+
+var reWord = regexp.MustCompile(`\w+`)
+
+func indexColumns(idx entity.Index, fields []schema.Field) []string {
+	words := reWord.FindAllString(idx.Expression, -1)
+	return append(slices.DeleteFunc(words, func(word string) bool {
+		return !slices.ContainsFunc(fields, func(f schema.Field) bool { return strings.EqualFold(f.Name, word) })
+	}), idx.Columns...)
+}
+
+func firstOf[T any](list []T, key func(T) string) []T {
+	seen := map[string]bool{}
+	return slices.DeleteFunc(list, func(v T) bool {
+		k := strings.ToLower(key(v))
+		again := seen[k]
+		seen[k] = true
+		return again
+	})
+}
+
+func ownsColumn(ent *entity.Entity, cols []string) bool {
+	return len(cols) == 1 && slices.ContainsFunc(strings.Split(ent.Config.Scope.OwnerField, ","), func(owner string) bool { return strings.EqualFold(owner, cols[0]) })
+}
+
+func sameTable(a, b *entity.Entity) bool {
+	return a != nil && b != nil && strings.EqualFold(a.GetTable(), b.GetTable())
 }
 
 func mergeVersions(versions []*entity.Entity) *entity.Entity {

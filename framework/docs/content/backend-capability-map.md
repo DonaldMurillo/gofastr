@@ -60,6 +60,7 @@ Note: `/openapi.json` and `/api/llm.md` answer `401` by default (pass `framework
 | File & image uploads | `battery/storage`, `framework/imagefield` | `curl -F file=@x.png localhost:8080/api/posts` | [Storage](storage.md), [Uploads](uploads.md) |
 | Full-text & vector search | `battery/search`, `battery/semantic` | `curl 'localhost:8080/api/posts?q=term'` | [Search](search.md), [Semantic search](semantic-search.md) |
 | Cookie notice or consent | `battery/consent` | `curl -i -X POST -d choice=reject localhost:8080/__gofastr/consent` sets `gofastr-consent` | [Cookie consent](consent.md) |
+| Work offline and sync | `battery/localfirst` (experimental) | open a page once signed in, stop the server, reload | [Local-first apps](local-first.md) |
 | Site-wide page search | `battery/sitesearch` | `curl 'localhost:8080/__gofastr/search/query?q=term'` | [Site search](site-search.md) |
 | Multi-tenancy | `framework/tenant` | `gofastr verify data` | [Multi-tenant](multi-tenant.md) |
 | Soft delete | `framework/softdelete` | `?trashed=true` lists deleted rows | [Entity declarations](entity-declarations.md) |

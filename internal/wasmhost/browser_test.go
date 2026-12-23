@@ -268,6 +268,93 @@ func TestARequestWithoutAReferrer(t *testing.T) {
 	}
 }
 
+// TestTheAppHearsHowARequestItPassedOnEnded covers a sign-in that worked though
+// its answer never reached the page: the server sets a cookie, redirects, and
+// drops the second connection.
+//
+//gofastr:test-reads framework/internal/jshost/
+func TestTheAppHearsHowARequestItPassedOnEnded(t *testing.T) {
+	ctx, host := openTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.RawQuery {
+		case "hop":
+			w.Header().Set("Set-Cookie", "session=s; Path=/; HttpOnly")
+			http.Redirect(w, r, "/passed?drop", http.StatusSeeOther)
+		case "drop":
+			panic(http.ErrAbortHandler)
+		}
+		_, _ = fmt.Fprintf(w, "server: %q", r.Header["X-Gofastr-Answered"])
+	})
+	got := lines(t, ctx, `
+		const forged = {headers: {"X-Gofastr-Answered": "no"}};
+		const out = [await (await fetch("/passed?script", forged)).text()];
+		await fetch("/told?forged", {method: "POST", ...forged});
+		out.push(await fetch("/passed?hop").then(() => "answered", () => "failed"));
+		return out;`)
+	if want := []string{"server: []", "the app's own answer"}; got[0] != want[0] || got[1] == "failed" {
+		t.Errorf("got %q, want %q and the app's own answer", got, want)
+	}
+	for _, path := range []string{"/passed?visit", "/passed?hop"} {
+		chromedptest.MustDo(t, ctx, chromedp.Navigate(host.URL+path))
+	}
+	got = lines(t, ctx, `return await (await fetch("/told")).json()`)
+	want := []string{"script yes", "forged ", "hop yes", "visit yes", "hop yes", "drop no"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the app heard %q, want %q", got, want)
+	}
+}
+
+// TestThePageWaitsUntilTheAppHasHeard also covers a visit somebody stopped,
+// which can have signed them in, and an app that cannot be told.
+func TestThePageWaitsUntilTheAppHasHeard(t *testing.T) {
+	ctx, parts := workerParts(t, `{answer: gofastrAnswer, run: (app) => (gofastrRunning = app)}`)
+	got := lines(t, ctx, "const {answer, run} = "+parts+`;
+		const out = [];
+		let stopped = false;
+		run({
+			cookies: {header: async () => "", take() {}},
+			handle: async ({method, url, headers}) => {
+				if (method !== "POST") return {status: 503, headers: [], body: null, passOn: true, tell: "/told?id=1"};
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				if (stopped) throw new Error("stopped");
+				out.push(url.replace(location.origin, "") + " " + new Headers(headers).get("x-gofastr-answered"));
+				return {status: 204, headers: [], body: null};
+			},
+		});
+		const ask = async (init) => out.push(String((await answer(new Request("/", {redirect: "manual", ...init}), "new", "")).status));
+		await ask();
+		await ask({signal: AbortSignal.abort()});
+		stopped = true;
+		await ask();
+		return out;`)
+	want := []string{"/told?id=1 yes", "404", "/told?id=1 yes", "503", "404"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestTheAppThatRunsHearsHowARequestEnded covers one that asked and stopped
+// before the server answered, so that its successor is the one to tell.
+func TestTheAppThatRunsHearsHowARequestEnded(t *testing.T) {
+	ctx, parts := workerParts(t, `{answer: gofastrAnswer, run: (app) => (gofastrRunning = app)}`)
+	got := lines(t, ctx, "const {answer, run} = "+parts+`;
+		const out = [];
+		const app = (name, next) => ({
+			cookies: {header: async () => "", take() {}},
+			handle: async ({method}) => {
+				out.push(name + " " + method);
+				if (method === "POST") return {status: 204, headers: [], body: null};
+				run(next);
+				return {status: 503, headers: [], body: null, passOn: true, tell: "/told?id=1"};
+			},
+		});
+		run(app("first", app("second")));
+		await answer(new Request("/"), "new", "");
+		return out;`)
+	if want := []string{"first GET", "second POST"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // post is a script that has the page post a form to url.
 func post(url string) string {
 	return fmt.Sprintf(`setTimeout(() => {
@@ -277,6 +364,50 @@ func post(url string) string {
 		document.body.append(form);
 		form.submit();
 	})`, url)
+}
+
+// TestTheServerGetsTheTokenTheAppNames covers a page the app drew, whose own
+// token the server does not take: its script, its beacon, and its form, which a
+// page sends without headers.
+//
+//gofastr:test-reads framework/internal/jshost/
+func TestTheServerGetsTheTokenTheAppNames(t *testing.T) {
+	ctx, host := openTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.PostFormValue("then") != "" {
+			http.Redirect(w, r, "/passed?token&then", http.StatusSeeOther)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		_, _ = fmt.Fprintf(w, "server: %s %q %q %q %s", r.Method, r.PostForm["a"], body, r.Header["X-Csrf-Token"], r.Header.Get("Sec-Fetch-Site"))
+	})
+	got := lines(t, ctx, `
+		const send = async (path) => {
+			const answer = await fetch(path, {method: "POST", body: "hi", headers: {"X-CSRF-Token": "of the app"}});
+			return (await answer.text()) + ", " + answer.headers.get("X-Gofastr-Csrf");
+		};
+		const beacon = await fetch("/passed?token", {method: "POST", body: "hi", mode: "no-cors", keepalive: true}); // what sendBeacon does
+		return [await send("/passed?token"), await send("/passed"), await beacon.text()];`)
+	want := []string{`server: POST [] "hi" ["of the server"] same-origin, null`, `server: POST [] "hi" ["of the app"] same-origin, null`,
+		`server: POST [] "hi" ["of the server"] same-origin`}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	for field, want := range map[string]string{
+		"a":    `server: POST ["1"] "" ["of the server"] same-origin`,
+		"then": `server: GET [] "" [] same-origin`,
+	} {
+		chromedptest.MustDo(t, ctx, chromedp.Navigate(host.URL+"/env"), chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`setTimeout(() => {
+			const form = document.createElement("form");
+			form.method = "post";
+			form.action = "/passed?token";
+			form.innerHTML = '<input name="%s" value="1">';
+			document.body.append(form);
+			form.submit();
+		})`, field)))
+		if err := settles(ctx, fmt.Sprintf(`document.body.innerText === %q`, want), 20*time.Second); err != nil {
+			t.Errorf("a form with %s: %q, want %q (%v)", field, lines(t, ctx, `return [location.href, document.body.innerText]`), want, err)
+		}
+	}
 }
 
 // TestTheServerAnswersWhatTheAppPassesOn covers what a sign-in needs of it: the

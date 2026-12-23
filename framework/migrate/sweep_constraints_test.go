@@ -143,10 +143,10 @@ func TestSweepConstraintsPostgresForeignKeySwapAndDrop(t *testing.T) {
 		{name: "fc_q_fkey", cols: []string{"q"}, refTable: "fp", refCols: []string{"id"}, onDelete: "NO ACTION"},
 	}}}
 	changes, differ, err := foreignKeyChanges(child, all, DialectPostgres, "fc", env, nil)
-	if err != nil || !differ || len(changes) != 2 {
-		t.Fatalf("changes=%+v differ=%v err=%v", changes, differ, err)
+	if err != nil || !differ || len(changes) != 1 || len(env.dropped) != 1 {
+		t.Fatalf("changes=%+v dropped=%+v differ=%v err=%v", changes, env.dropped, differ, err)
 	}
-	swap, drop := changes[0], changes[1]
+	swap, drop := changes[0], env.dropped[0]
 	if !strings.Contains(swap.SQL, `DROP CONSTRAINT IF EXISTS "fc_p_id_fkey"`) || !strings.Contains(swap.SQL, "ADD") || swap.Destructive || !swap.irreversible {
 		t.Errorf("a redefined key is not one irreversible swap: %+v", swap)
 	}

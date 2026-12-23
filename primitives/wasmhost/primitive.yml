@@ -66,6 +66,18 @@ invariants:
       - test: internal/wasmhost.TestTheAppIsToldWhichPageAsks
       - test: internal/wasmhost.TestTheServerAnswersWhatTheAppPassesOn
       - test: internal/wasmhost.TestWorkerRunsTheApp
+  - id: app-hears-how-a-passed-on-request-ended
+    rule: After a request passed on with X-Gofastr-Tell, and before the page gets the answer, the worker posts to that path of the app, never to another origin, X-Gofastr-Answered no if the fetch failed, follows no redirect and was not aborted, and yes otherwise; no page can send that header to the app, the server and a Cloudflare build's app never see it, and a post that fails does not keep the answer from the page.
+    enforced_by:
+      - test: internal/wasmhost.TestTheAppHearsHowARequestItPassedOnEnded
+      - test: internal/wasmhost.TestThePageWaitsUntilTheAppHasHeard
+      - test: internal/wasmhost.TestTheAppThatRunsHearsHowARequestEnded
+      - test: internal/wasmhost.TestWorkerRunsTheApp
+  - id: app-names-the-servers-csrf-token
+    rule: A browser build passes a request on with the app's X-Gofastr-Csrf as its X-CSRF-Token, in place of what the page sent, on that request only, a beacon's included; the page never sees the header, nor does the client of a Cloudflare build.
+    enforced_by:
+      - test: internal/wasmhost.TestTheServerGetsTheTokenTheAppNames
+      - test: internal/wasmhost.TestWorkerRunsTheApp
   - id: app-is-told-its-host
     rule: GOFASTR_WASM_HOST is browser or cloudflare in the app's environment, and neither an env file nor a Worker's variable changes it.
     enforced_by:
@@ -83,6 +95,10 @@ invariants:
     rule: vendor/sqlite3.wasm has the hash THIRD_PARTY_NOTICES.md names.
     enforced_by:
       - test: internal/wasmhost.TestSQLiteIsTheOneTheNoticesName
+  - id: node-ends-when-its-tests-do
+    rule: A script run by wasmtest ends as soon as Node's main thread is about to exit, and the exit code Node had then decides; a failing test, a script that does not load, runs to its end without a test, exits before its top level is done or never ends, a worker thread or child process that ends first and a file the script brings under a name the runner uses never count as a pass, unless the script itself sets the exit code to 0. This holds for what the script does until its top level is done and the tests added by then have ended; Node may not wait for anything added later.
+    enforced_by:
+      - test: internal/wasmhost/wasmtest.TestScriptEndsWhenItsTestsDo
 decisions:
   - id: official-sqlite-beside-the-app
     date: 2026-12-22
@@ -144,3 +160,16 @@ decisions:
       - option: Count every visit without a referrer as from another site.
         why: A typed address has none either, and battery/auth's same-site hop, which sends the visitor on without one, would send them on again without end.
     upholds: [cross-site-visits-look-cross-site]
+  - id: node-is-killed-at-its-exit
+    date: 2026-12-23
+    status: accepted
+    decision: The scripts wasmtest runs note Node's exit code in process.reallyExit and kill the process there, because Node 22 can wait for ever in its own shutdown - its main thread joins the V8 worker threads while one of them waits for the main thread to collect garbage.
+    rejected:
+      - option: Give the run a shorter time limit and count a killed run whose tests passed.
+        why: Every such hang would still cost the limit, and the runner would have to read the reporter's text to know the tests had passed.
+      - option: Turn V8's background work off with a flag.
+        why: An app of 60 MB compiles in the background, and the flags that stop it differ between Node versions.
+      - option: Drop --test-force-exit, so that Node also waits for tests added late.
+        why: The Go app a script starts keeps running, so Node would stay until the limit after the tests had passed.
+    revisit_if: Node ends without waiting for V8's background threads.
+    upholds: [node-ends-when-its-tests-do]

@@ -46,6 +46,11 @@ invariants:
       - test: core/middleware.TestCSRF_FormBodyMaxSizeDefault
       - test: core/middleware.TestCSRF_FormBodyDownstreamCanRead
       - test: core/middleware.TestCSRF_MaxInt64FormCapKeepsToken
+  - id: carries-token-only-compares
+    rule: CSRFConfig.Carries compares the token submitted in the config's header or field with the given one in constant time, both unmasked, is false for an empty one and for a form over MaxFormBytes, and leaves the whole body to read.
+    enforced_by:
+      - test: core/middleware.TestCSRFConfigCarries
+      - test: battery/localfirst.TestALargeFormOfTheServerGoesThere
   - id: cookie-is-script-readable-and-lax
     rule: The CSRF cookie is not HttpOnly, so client script can copy it into the header, and is SameSite=Lax.
     enforced_by:

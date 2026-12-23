@@ -71,7 +71,7 @@ func (a *App) toolDevDBQuery(ctx context.Context, params map[string]any) (any, e
 func (a *App) devQuery(ctx context.Context, text string, args []any, limit int) (out map[string]any, err error) {
 	ctx, cancel := context.WithTimeout(ctx, devQueryBudget)
 	defer cancel()
-	err = a.inDevReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	err = a.inDevReadTx(ctx, func(ctx context.Context, tx devReadTx) error {
 		// Postgres prepares one statement and refuses a second. SQLite's driver runs them all, and one can end the
 		// read-only mode, so there oneReadStatement alone stands in the way.
 		stmt, err := tx.PrepareContext(ctx, text)
@@ -87,18 +87,25 @@ func (a *App) devQuery(ctx context.Context, text string, args []any, limit int) 
 		out, err = readDevRows(rows, limit)
 		return err
 	})
+	if end := ctx.Err(); err != nil && end != nil && !errors.Is(err, end) {
+		err = fmt.Errorf("%w: %w", end, err)
+	}
 	return out, err
 }
 
+type devReadTx interface {
+	PrepareContext(ctx context.Context, query string) (*sql.Stmt, error)
+}
+
 // inDevReadTx runs fn in a read-only transaction. On Postgres a read can still change its session, with set_config or
-// an advisory lock, so there the transaction rolls back and its connection never serves the app again.
-func (a *App) inDevReadTx(ctx context.Context, fn func(context.Context, *sql.Tx) error) error {
+// an advisory lock, so there the connection is closed, which rolls the transaction back, and never serves the app again.
+func (a *App) inDevReadTx(ctx context.Context, fn func(context.Context, devReadTx) error) error {
 	dialect, err := a.txDialect()
 	if err != nil {
 		return err
 	}
 	if dialect != migrate.DialectPostgres {
-		return a.InTx(ctx, fn, TxReadOnly())
+		return a.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error { return fn(ctx, tx) }, TxReadOnly())
 	}
 	conn, err := a.DB.Conn(ctx)
 	if err != nil {
@@ -106,12 +113,12 @@ func (a *App) inDevReadTx(ctx context.Context, fn func(context.Context, *sql.Tx)
 	}
 	defer conn.Close()
 	defer func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }()
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
+	end, _ := ctx.Deadline()
+	limit := max(time.Until(end), 0) + time.Second
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf(devPostgresBegin, limit.Milliseconds())); err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	return fn(ctx, tx)
+	return fn(ctx, conn)
 }
 
 func readDevRows(rows *sql.Rows, limit int) (map[string]any, error) {
@@ -259,6 +266,9 @@ func blankSQL(text string, postgres bool) bool {
 }
 
 const devSQLiteObjects = `SELECT name, type, tbl_name, COALESCE(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY type DESC, name`
+
+const devPostgresBegin = `BEGIN READ ONLY; SELECT set_config(name, LEAST(NULLIF(setting::bigint, 0), %d)::text, true)
+	FROM pg_settings WHERE name = 'statement_timeout'`
 
 const devPostgresObjects = `SELECT c.table_name, t.table_type, string_agg(c.column_name || ' ' || c.data_type ||
 	CASE WHEN c.is_nullable = 'NO' THEN ' NOT NULL' ELSE '' END, ', ' ORDER BY c.ordinal_position)
