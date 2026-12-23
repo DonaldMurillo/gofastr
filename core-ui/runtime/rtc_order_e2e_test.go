@@ -142,13 +142,19 @@ const rtcFarScript = `(() => {
   window.__newAnswers = () => open(() => { chat(); return far.setRemoteDescription(mine); });
 })()`
 
-// rtcFarSays runs one of rtcFarScript's functions and sends alpha what it
-// left in __said, as bravo.
-func rtcFarSays(t *testing.T, env *rtcEnv, kind, call string) {
+// rtcFarMakes runs one of rtcFarScript's functions and returns what it left
+// in __said, as a signal of the given kind.
+func rtcFarMakes(t *testing.T, env *rtcEnv, kind, call string) rtcInbound {
 	t.Helper()
 	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__said = ''; `+call+`; void 0`))
 	rtcPollTrue(t, env.a, `window.__said !== ''`, 10*time.Second)
-	env.room.signal("bravo", rtcInbound{To: "alpha", Type: kind, Data: json.RawMessage(rtcEval(t, env.a, `window.__said`))})
+	return rtcInbound{To: "alpha", Type: kind, Data: json.RawMessage(rtcEval(t, env.a, `window.__said`))}
+}
+
+// rtcFarSays sends alpha what rtcFarMakes returns, as bravo.
+func rtcFarSays(t *testing.T, env *rtcEnv, kind, call string) {
+	t.Helper()
+	env.room.signal("bravo", rtcFarMakes(t, env, kind, call))
 }
 
 // rtcFillWindow has alpha refuse offers until a replacement waits, and
@@ -224,6 +230,36 @@ func TestRTCNewerOfferIsNoCollision(t *testing.T) {
 	rtcFarSays(t, env, "offer", `window.__far(0)`)
 	rtcPollTrue(t, env.a, rtcAlphaPC+`.signalingState === 'have-remote-offer'`, 10*time.Second)
 	rtcFarSays(t, env, "offer", `window.__far(2)`)
+	rtcPollTrue(t, env.a, rtcTookOffer, 10*time.Second)
+}
+
+// The answer to alpha's offer and two offers of far connections opened
+// since arrive together. alpha's own offer is over with the answer, even
+// while it is still being applied, so alpha takes the second offer too.
+func TestRTCOffersBehindAnAnswerAreNoCollision(t *testing.T) {
+	env := rtcSetup(t)
+	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`WebSocket.prototype.send = () => {}`))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](rtcFarScript))
+	rtcAddVideo(t, env.a)
+	rtcPollTrue(t, env.a, rtcAlphaPC+`.signalingState === 'have-local-offer'`, 10*time.Second)
+	// Video in the offers too, as in alpha's, so that alpha can take them.
+	batch := []rtcInbound{
+		rtcFarMakes(t, env, "answer", `window.__newAnswers()`),
+		rtcFarMakes(t, env, "offer", `window.__far(1)`),
+		rtcFarMakes(t, env, "offer", `window.__far(3)`),
+		{To: "alpha", Type: "ice", Data: json.RawMessage(`{"candidate":{"candidate":"candidate:1 1 udp 1 127.0.0.1 9 typ host","sdpMid":"0"}}`)},
+	}
+	// The answer is applied once the candidate, the last of them, is there.
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`(() => {
+      const P = RTCPeerConnection.prototype, take = P.setRemoteDescription, ice = P.addIceCandidate;
+      let all, last = new Promise((r) => { all = r; });
+      P.setRemoteDescription = function (d) { const f = () => take.call(this, d); return last = last.then(f, f); };
+      P.addIceCandidate = function (c) { all(); return ice.call(this, c); };
+    })()`))
+	for _, in := range batch {
+		env.room.signal("bravo", in)
+	}
 	rtcPollTrue(t, env.a, rtcTookOffer, 10*time.Second)
 }
 
