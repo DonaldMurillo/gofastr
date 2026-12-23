@@ -695,23 +695,28 @@ func (ds *UIHost) injectPageLoading(page string) string {
 		"<body>"+`<div data-fui-page-loading>`+string(c)+"</div>", "page loading")
 }
 
+func (ds *UIHost) streamURL(ctx context.Context, sessionID, presenceTopic string, comp component.Component, status int) string {
+	base := "/__gofastr/sse?session=" + sessionID
+	presence := ""
+	if presenceTopic != "" {
+		presence = "&presence=" + url.QueryEscape(presenceTopic)
+	}
+	if status == 0 || (status >= 200 && status < 300) {
+		presence += ds.declaredPresenceQuery(ctx, comp)
+	}
+	if presence != "" {
+		return base + presence // presence counts the page's own stream, so such a page shares none
+	}
+	if tag := ds.tabTag(ctx); tag != "" {
+		return base + "&" + tabParam + "=" + tag
+	}
+	return base
+}
+
 func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builder, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component, status int) {
 	if sessionID != "" && !ds.noLiveChannel {
-		sseURL := "/__gofastr/sse?session=" + sessionID
-		if presenceTopic != "" {
-			sseURL += "&presence=" + url.QueryEscape(presenceTopic)
-		}
-		declared := ""
-		if status == 0 || (status >= 200 && status < 300) {
-			declared = ds.declaredPresenceQuery(ctx, comp)
-		}
-		sseURL += declared
-		// Presence counts the page's own stream, so such a page shares none.
-		if tag := ds.tabTag(ctx); tag != "" && presenceTopic == "" && declared == "" {
-			sseURL += "&" + tabParam + "=" + tag
-		}
 		headClose.WriteString(`<meta name="gofastr-sse" content="`)
-		headClose.WriteString(sseURL)
+		headClose.WriteString(ds.streamURL(ctx, sessionID, presenceTopic, comp, status))
 		headClose.WriteString("\">\n")
 	}
 	if tok := middleware.MaskCSRFToken(middleware.TokenFromContext(ctx)); tok != "" {
