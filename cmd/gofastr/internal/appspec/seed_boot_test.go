@@ -1,11 +1,16 @@
 package appspec
 
 import (
+	"context"
+	"database/sql"
 	"math"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // seedBootSpec builds a spec whose list items are written on one line, their keys apart by "; ".
@@ -185,4 +190,87 @@ func TestSeedOfOwnedRowsNeedsAnAdmin(t *testing.T) {
 	if _, err := validateSeedSpec(t, fragment); err != nil {
 		t.Errorf("validate judged a fragment by app settings it does not hold: %v", err)
 	}
+}
+
+// Validate judged a seed value by its spelling where the app judges what it
+// stores: a whole number written as text skipped min and max, "1.0" beside 1
+// passed as two values of a unique column, and an address with ".." in it
+// passed as an image. The first start refused each, on both engines. Every
+// case writes its rows the way the generated app does and asks for the same
+// answer from both.
+func TestSeedVerdictMatchesTheFirstStart(t *testing.T) {
+	engines := []struct {
+		driver string
+		open   func(*testing.T) *sql.DB
+	}{
+		{"sqlite", func(t *testing.T) *sql.DB { return sqltest.OpenMemory(t) }},
+		{"postgres", pgtest.DB},
+	}
+	for _, engine := range engines {
+		t.Run(engine.driver, func(t *testing.T) {
+			for _, tc := range []struct{ name, field, first, second string }{
+				{"text under min", "type: int; min: 10", `"5"`, "12"},
+				{"text over max", "type: int; max: 10", `"7"`, `"11"`},
+				{"text inside the bounds", "type: int; min: 10; max: 20", `"10"`, `"20"`},
+				{"dots in an image address", "type: image", "https://example.com/a.png", "https://example.com/../b.png"},
+				{"dots in a file name", "type: file", "https://example.com/a.png", "https://example.com/a..b.png"},
+				{"backslash in an image address", "type: image", "https://example.com/a.png", `'https://example.com/a\b.png'`},
+				{"plain image addresses", "type: image; unique: true", "https://example.com/a.png", "HTTPS://example.com/b.png"},
+				{"decimal with a zero", "type: decimal; unique: true", "1", `"1.0"`},
+				{"decimal with an exponent", "type: decimal; unique: true", `"1e1"`, `"+10.00"`},
+				{"decimals apart", "type: decimal; unique: true", `"1.0"`, `"1.01"`},
+				{"decimal of many digits", "type: decimal", "1", `"1234567890123.4567"`},
+				{"float and whole number", "type: float; unique: true", "1000000", "1000000.0"},
+				{"floats apart", "type: float; unique: true", "1", "1.5"},
+				{"whole numbers a float would merge", "type: int; unique: true", "9007199254740993", `"9007199254740992"`},
+				{"bool as a number", "type: bool; unique: true", "true", "1"},
+				{"bool as text", "type: bool; unique: true", "false", `"False"`},
+				{"bools apart", "type: bool; unique: true", "true", "false"},
+				{"midnight and a date", "type: date; unique: true", `"2026-01-15"`, `"2026-01-15T00:00:00Z"`},
+				{"dates apart", "type: date; unique: true", `"2026-01-15"`, `"2026-01-16"`},
+				{"one moment in two zones", "type: timestamp; unique: true", `"2026-01-15T10:00"`, `"2026-01-15T12:00:00+02:00"`},
+				{"moments apart", "type: timestamp; unique: true", `"2026-01-15T10:00"`, `"2026-01-15T10:00:01Z"`},
+				{"text in two cases", "type: string; unique: true", "a", "A"},
+				{"text that reads as numbers", "type: string; unique: true", `"1"`, `"1.0"`},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					spec := strings.Replace(seedBootSpec("", "      - name: v; "+tc.field+"\n",
+						"    rows:\n      - title: One; v: "+tc.first+"\n      - title: Two; v: "+tc.second+"\n"),
+						"entities:\n", "  db:\n    driver: "+engine.driver+"\n    url: demo.db\nentities:\n", 1)
+					bp, refused := validateSeedSpec(t, spec)
+					if started := seedFirstStart(t, engine.open(t), bp); (refused == nil) != (started == nil) {
+						t.Errorf("validate says %v, the first start says %v", refused, started)
+					}
+				})
+			}
+		})
+	}
+}
+
+// seedFirstStart creates bp's seed rows as the generated app's first start
+// does and returns the create that failed.
+func seedFirstStart(t *testing.T, db *sql.DB, bp AppSpec) error {
+	t.Helper()
+	cfg, err := bp.Entities[0].Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
+	a.Entity(bp.Entities[0].Name, cfg)
+	if err := framework.AutoMigrate(db, a.Registry); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := a.CrudHandler(bp.Entities[0].Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range bp.Seed[0].Rows {
+		if bp.Entities[0].Fields[1].Type == "decimal" {
+			row["v"] = AppSpecDecimalLiteral(row["v"])
+		}
+		if _, err := ch.CreateOne(context.Background(), row); err != nil {
+			return err
+		}
+	}
+	return nil
 }

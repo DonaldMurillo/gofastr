@@ -437,14 +437,7 @@ func (ch *CrudHandler) validateMediaURLs(body map[string]any) error {
 	return nil
 }
 
-// isSafeMediaURL admits what urlsafe.Resource admits, minus any value
-// containing "..".
-func isSafeMediaURL(s string) bool {
-	if strings.Contains(s, "..") {
-		return false
-	}
-	return urlsafe.OK(s, urlsafe.Resource)
-}
+func isSafeMediaURL(s string) bool { return urlsafe.Media(s) }
 
 type savedKeyLedger struct {
 	upload.Storage
