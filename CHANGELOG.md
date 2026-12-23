@@ -209,6 +209,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A static export under a base path keeps a video's poster and a button's
+  `formaction` on that path.
 - Applying a schema diff no longer fails when two entities on one table gain the
   same column, index or foreign key. The statement was in the change set twice,
   and the second one undid the whole set.
