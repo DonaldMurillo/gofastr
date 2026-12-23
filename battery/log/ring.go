@@ -1,6 +1,11 @@
 package log
 
 import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
+	"reflect"
+	"slices"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
@@ -98,5 +103,34 @@ func decodeLogEntry(line []byte) map[string]any {
 	if err := jsonexact.Unmarshal(line, &entry); err != nil {
 		return nil
 	}
+	restoreRecordFields(entry, line)
 	return entry
+}
+
+// restoreRecordFields gives entry the record's own fields, which open the
+// line and end with msg, where an attribute of the same name took their
+// place, and keeps that attribute as attr.<name>.
+func restoreRecordFields(entry map[string]any, line []byte) {
+	dec := json.NewDecoder(bytes.NewReader(line))
+	if _, err := dec.Token(); err != nil {
+		return
+	}
+	for name := ""; name != slog.MessageKey; {
+		token, err := dec.Token()
+		if err != nil {
+			return
+		}
+		name, _ = token.(string)
+		if !slices.Contains([]string{slog.TimeKey, slog.LevelKey, slog.SourceKey, slog.MessageKey}, name) {
+			return
+		}
+		var raw json.RawMessage
+		var own any
+		if dec.Decode(&raw) != nil || jsonexact.Unmarshal(raw, &own) != nil {
+			return
+		}
+		if last := entry[name]; !reflect.DeepEqual(last, own) {
+			entry[name], entry["attr."+name] = own, last
+		}
+	}
 }

@@ -31,9 +31,9 @@ few lines, and link the PR or the docs page for the rest.
   a GoFastr tab to DevTools in Chrome, Edge and other Chromium browsers, with
   the page's islands, polls, signals, requests, events and server pushes.
   Under `gofastr dev` it also follows the server's log and shows the page's
-  Go type and source file and the app's pages. The extension asks for no
-  permission. The access log of `battery/log` leaves out the panel's own calls
-  under `gofastr dev`. Each release carries the extension as
+  Go type and source file and the app's pages. It reads only the tab whose
+  DevTools are open. The access log of `battery/log` leaves out the panel's
+  reads of the log under `gofastr dev`. Each release carries the extension as
   `gofastr-devtools.zip`, and `gofastr devtools --zip=<file>` makes one.
   See [Browser DevTools panel](framework/docs/content/devtools.md).
 
@@ -219,6 +219,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **The log tools of `battery/log` keep a record's own `time`, `level` and
+  `msg`** when an attribute has the same name, and give the attribute as
+  `attr.time`, `attr.level` or `attr.msg`. Before, the attribute replaced the
+  field, so a filter by time or level could leave the line out.
 - **`ui.TabNav` no longer shows a vertical scrollbar** in browsers whose
   scrollbars take up space.
 

@@ -80,42 +80,42 @@ func pageView() render.HTML {
 			{Label: "Runtime modules", Value: value("page-modules")},
 		}}),
 		table("regions", "Islands, polls, widgets and components", "Nothing the runtime drives is on this page.",
-			ui.Column{Key: "kind", Header: "Kind", Fit: true, Phone: ui.PhoneLead},
-			ui.Column{Key: "name", Header: "Name", Wrap: true, Phone: ui.PhoneTitle},
-			ui.Column{Key: "detail", Header: "Detail", Wrap: true, Phone: ui.PhoneDetail},
-			ui.Column{Key: "element", Header: "Element", Wrap: true, Phone: ui.PhoneSubtitle},
-			ui.Column{Key: "inspect", Header: "", Fit: true, Phone: ui.PhoneEnd},
+			fit("kind", "Kind", ui.PhoneLead),
+			wrap("name", "Name", ui.PhoneTitle),
+			wrap("detail", "Detail", ui.PhoneDetail),
+			wrap("element", "Element", ui.PhoneSubtitle),
+			fit("inspect", "In Elements", ui.PhoneEnd),
 		))
 }
 
 func signalsView() render.HTML {
 	return view("signals", "Signals", table("signals", "Signals", "This page has no signals.",
-		ui.Column{Key: "name", Header: "Name", Fit: true, Phone: ui.PhoneTitle},
-		ui.Column{Key: "value", Header: "Value", Wrap: true, Phone: ui.PhoneSubtitle},
-		ui.Column{Key: "scope", Header: "Scope", Fit: true, Phone: ui.PhoneDetail},
-		ui.Column{Key: "bound", Header: "Elements", Fit: true, Align: "end"},
-		ui.Column{Key: "trust", Header: "", Fit: true, Phone: ui.PhoneEnd},
+		fit("name", "Name", ui.PhoneTitle),
+		wrap("value", "Value", ui.PhoneSubtitle),
+		fit("scope", "Scope", ui.PhoneDetail),
+		fit("bound", "Shown by", ui.PhoneMeta),
+		fit("trust", "Trust", ui.PhoneEnd),
 	))
 }
 
 func requestsView() render.HTML {
 	return view("requests", "Requests", ui.Cluster(ui.ClusterConfig{}, button("clear-requests", "Clear")),
 		table("requests", "Requests", "No requests yet. Requests made before DevTools opened are missing.",
-			ui.Column{Key: "time", Header: "Time", Fit: true, Phone: ui.PhoneDetail},
-			ui.Column{Key: "kind", Header: "Kind", Fit: true, Phone: ui.PhoneMeta},
-			ui.Column{Key: "call", Header: "Request", Wrap: true, Phone: ui.PhoneTitle},
-			ui.Column{Key: "status", Header: "Status", Fit: true, Phone: ui.PhoneEnd},
-			ui.Column{Key: "took", Header: "Took", Fit: true, Align: "end"},
-			ui.Column{Key: "asked", Header: "X-Gofastr answer headers", Wrap: true, Phone: ui.PhoneSubtitle},
+			fit("time", "Time", ui.PhoneDetail),
+			fit("kind", "Kind", ui.PhoneMeta),
+			wrap("call", "Request", ui.PhoneTitle),
+			fit("status", "Status", ui.PhoneLead),
+			ui.Column{Key: "took", Header: "Took", Fit: true, Align: "end", Phone: ui.PhoneEnd},
+			wrap("asked", "X-Gofastr answer headers", ui.PhoneSubtitle),
 		))
 }
 
 func eventsView() render.HTML {
 	return view("events", "Events", ui.Cluster(ui.ClusterConfig{}, button("clear-events", "Clear")),
 		table("events", "Events", "No events yet.",
-			ui.Column{Key: "time", Header: "Time", Fit: true, Phone: ui.PhoneDetail},
-			ui.Column{Key: "kind", Header: "Event", Fit: true, Phone: ui.PhoneTitle},
-			ui.Column{Key: "detail", Header: "Detail", Wrap: true, Phone: ui.PhoneSubtitle},
+			fit("time", "Time", ui.PhoneDetail),
+			fit("kind", "Event", ui.PhoneTitle),
+			wrap("detail", "Detail", ui.PhoneSubtitle),
 		))
 }
 
@@ -124,15 +124,15 @@ func logsView() render.HTML {
 		Title:       "The server gives out no log lines",
 		Description: "Run the app with gofastr dev on this machine. The lines come from battery/log: app.RegisterPlugin(log.New(log.Config{})).",
 	}))
-	present := render.Tag("div", map[string]string{"id": "logs-present", "hidden": ""}, ui.Stack(ui.StackConfig{Gap: ui.GapLG},
-		ui.Cluster(ui.ClusterConfig{}, button("clear-logs", "Clear"), button("ask-logs", "Refresh"), value("logs-state")),
+	present := render.Tag("div", map[string]string{"id": "logs-present", "hidden": ""},
 		table("logs", "Server log", "No log lines yet.",
-			ui.Column{Key: "time", Header: "Time", Fit: true, Phone: ui.PhoneDetail},
-			ui.Column{Key: "level", Header: "Level", Fit: true, Phone: ui.PhoneLead},
-			ui.Column{Key: "line", Header: "Line", Wrap: true, Phone: ui.PhoneTitle},
+			fit("time", "Time", ui.PhoneDetail),
+			fit("level", "Level", ui.PhoneLead),
+			wrap("line", "Line", ui.PhoneTitle),
 		),
-	))
-	return view("logs", "Logs", absent, present)
+	)
+	state := render.Tag("span", map[string]string{"id": "logs-state", "role": "status"})
+	return view("logs", "Logs", ui.Cluster(ui.ClusterConfig{}, button("clear-logs", "Clear"), button("ask-logs", "Refresh"), state), absent, present)
 }
 
 func serverView() render.HTML {
@@ -147,10 +147,10 @@ func serverView() render.HTML {
 			{Label: "Build", Value: value("server-build")},
 		}}),
 		table("pages", "Pages", "The app registers no pages.",
-			ui.Column{Key: "path", Header: "Path", Wrap: true, Phone: ui.PhoneTitle},
-			ui.Column{Key: "type", Header: "Screen", Wrap: true, Phone: ui.PhoneDetail},
-			ui.Column{Key: "source", Header: "Source", Wrap: true, Phone: ui.PhoneSubtitle},
-			ui.Column{Key: "policies", Header: "Policies", Fit: true, Align: "end"},
+			wrap("path", "Path", ui.PhoneTitle),
+			wrap("type", "Screen", ui.PhoneDetail),
+			wrap("source", "Source", ui.PhoneSubtitle),
+			fit("policies", "Policies", ui.PhoneMeta),
 		),
 	))
 	return view("server", "Server", ui.Cluster(ui.ClusterConfig{}, button("ask-server", "Refresh")), absent, present)
@@ -172,9 +172,14 @@ func value(id string) render.HTML {
 	return render.Tag("span", map[string]string{"id": id})
 }
 
-// table is a kit table with the one row panel.js copies for each value, and
-// the empty state it shows for none. A value that can be long goes in the
-// title or subtitle slot, the ones that give way in a docked panel.
+func fit(key, header string, phone ui.PhoneSlot) ui.Column {
+	return ui.Column{Key: key, Header: header, Fit: true, Phone: phone}
+}
+
+func wrap(key, header string, phone ui.PhoneSlot) ui.Column {
+	return ui.Column{Key: key, Header: header, Wrap: true, Phone: phone}
+}
+
 func table(id, caption, empty string, columns ...ui.Column) render.HTML {
 	cells := make(map[string]render.HTML, len(columns))
 	for _, c := range columns {

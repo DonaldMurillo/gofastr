@@ -159,6 +159,7 @@ jobs:
         run: |
           set -euo pipefail
           go run ./cmd/gofastr devtools --zip=/tmp/gofastr-devtools.zip --version="$TAG"
+          (cd /tmp && sha256sum gofastr-devtools.zip > gofastr-devtools.zip.sha256)
 
       # main can move (or the tag can be force-updated) while the gate waits
       # for checks, so re-verify immediately before publishing: the window
@@ -205,6 +206,6 @@ jobs:
           gh release create "$TAG" --verify-tag --latest \
             --title "$TAG" --notes-file /tmp/notes.md \
             "/tmp/gofastr-site-${TAG}.tar.gz" "/tmp/gofastr-site-${TAG}.tar.gz.sha256" \
-            /tmp/gofastr-devtools.zip \
+            /tmp/gofastr-devtools.zip /tmp/gofastr-devtools.zip.sha256 \
             /tmp/cli-release/*
           echo "created release for $TAG from its CHANGELOG.md section"

@@ -37,7 +37,7 @@ gofastr devtools --zip=gofastr-devtools.zip
 | Page | The path, the state of the push stream (`/__gofastr/sse`), the loaded runtime modules, and each island, poll, widget and component. Point at a row to highlight its element. **Inspect** opens it in the Elements panel. |
 | Signals | Each signal's name, value, scope (`page` or `app`) and how many elements show it. `untrusted` marks a value that is never rendered as HTML. |
 | Requests | Each page load, `fetch` and XHR, with what made it, the status, the time it took, and the `X-Gofastr-*` response headers. |
-| Events | The events the runtime and the UI kit fire (`gofastr:*`, `action:*`, `overlay:*`, `fui:widget-*`, `selection:change`), signal writes, and each message pushed over the stream, newest first. |
+| Events | The events the runtime and the UI kit fire (`gofastr:*`, `action:*`, `overlay:*`, `pane-host:*`, `fui:widget-*`, `selection:change`), signal writes, and each message pushed over the stream, newest first. |
 | Logs | The server's log, newest first. Under `gofastr dev` new lines arrive about once a second. |
 | Server | The Go type and source file of the open page, the build state, and every page of the app. |
 
@@ -71,15 +71,15 @@ fwApp.RegisterPlugin(log.New(log.Config{})) // github.com/DonaldMurillo/gofastr/
 
 While the app rebuilds, the badge says `waiting for the server`. The lines you have stay, and the new process's lines follow. The panel stops asking while another DevTools tab is in front, and catches up when you come back.
 
-The panel's own calls do not appear in the log under `gofastr dev`. An app with [`battery/telemetry`](telemetry.md) still counts them as requests to `/mcp`, and an app on GoFastr v0.102.0 or older logs them too.
+The panel's reads of the log do not appear in it under `gofastr dev`. The three calls the Server tab makes do. An app with [`battery/telemetry`](telemetry.md) still counts them as requests to `/mcp`, and an app on GoFastr v0.102.0 or older logs them too.
 
-An app that turned the log tools on itself (`EnableMCP: true`) gives its lines only to callers its gate lets in, an admin by default. Outside `gofastr dev` the tab reads the log when you open it or press **Refresh**.
+An app that turned the log tools on itself (`EnableMCP: true`) gives its lines only to callers its gate lets in, an admin by default. Outside `gofastr dev` the tab reads the log when you open it, reload the page or press **Refresh**.
 
 ## What it can read
 
-The extension asks for no permission. It reads only the tab whose DevTools are open. Until you open the GoFastr tab, it only checks whether the page has the GoFastr runtime. It sends nothing to any server except those four calls to your own app, which it makes while the Logs or the Server tab is open.
+The extension's manifest asks for no permission and no site access. Chrome still lists "Read and change all your data on all websites" on its page, as it does for every extension that adds a DevTools panel. This one reads only the tab whose DevTools are open. Until you open the GoFastr tab, it only checks whether the page has the GoFastr runtime. It sends nothing to any server except those four calls to your own app, which it makes while the Logs or the Server tab is open.
 
-While the GoFastr tab is open, a script in the page records its events. It wraps `__gofastr.setSignal` and `MessageEvent.data`. It undoes both 75 seconds after you close DevTools, or when the page reloads.
+From the first time you open the GoFastr tab until DevTools closes, a script in the page records its events. It wraps `__gofastr.setSignal` and `MessageEvent.data`. It undoes both 75 seconds after you close DevTools, or when the page reloads.
 
 ## Common mistakes
 
@@ -90,4 +90,5 @@ While the GoFastr tab is open, a script in the page records its events. It wraps
 - **The Server tab says the tools do not answer.** The app does not run under `gofastr dev`, it listens on a non-loopback address, or `GOFASTR_DEV_MCP=0` or `--no-mcp` turned them off.
 - **The Logs tab says the server gives out no log lines.** The app does not register `battery/log`, it does not run under `gofastr dev`, or its log tools refuse you.
 - **A line you printed is not in the Logs tab.** `fmt.Println` writes to the terminal, not to the log. Use `app.Logger()`. A panic's stack is in the terminal too.
+- **Two GoFastr tabs share the events.** Two copies of the extension are on, one from a store or a release and one you wrote with the command. Remove one of them.
 - **The command says the directory is not empty.** It writes only to an empty directory or over its own files. Name another directory.

@@ -87,6 +87,15 @@ func TestIconsHaveTheSizesTheManifestSays(t *testing.T) {
 			t.Errorf("%s is %dx%d, %v", icons[i].name, icon.Width, icon.Height, err)
 		}
 	}
+	store, err := png.Decode(bytes.NewReader(icons[len(icons)-1].body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, margin := store.At(15, 64).RGBA()
+	_, _, _, tile := store.At(18, 64).RGBA()
+	if margin != 0 || tile == 0 {
+		t.Errorf("the store icon has alpha %d in its 16-pixel margin and %d in its tile", margin, tile)
+	}
 }
 
 func TestZipRefusesWhatNoStoreTakes(t *testing.T) {
@@ -94,6 +103,8 @@ func TestZipRefusesWhatNoStoreTakes(t *testing.T) {
 	for _, tc := range []struct{ name, file, version, want string }{
 		{"a development build", "a.zip", "dev", `"dev" is not a release version`},
 		{"a pseudo-version", "a.zip", "v0.0.0-20261222000000-abcdef", "not a release version"},
+		{"a commit after a release", "a.zip", "v0.102.1-0.20261223023531-2f3194aae115", "not a release version"},
+		{"a release with local changes", "a.zip", "v0.102.0+dirty", "not a release version"},
 		{"half a version", "a.zip", "v1.2", "not a release version"},
 		{"text after the version", "a.zip", "v1.2.3x", "not a release version"},
 		{"another file type", "main.go", "v1.2.3", "ends in .zip"},

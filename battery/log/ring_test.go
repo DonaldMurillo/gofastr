@@ -3,10 +3,13 @@ package log
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRingSinkAppendsUnderCap(t *testing.T) {
@@ -108,3 +111,33 @@ func TestLogToolsKeepBigIntegers(t *testing.T) {
 		t.Errorf("ordinary number decodes as %T %v, want float64 200", s, s)
 	}
 }
+
+func TestDecodedEntryKeepsTheRecordsOwnFields(t *testing.T) {
+	for _, addSource := range []bool{false, true} {
+		ring := NewRingSink(4)
+		logger := slog.New(slog.NewJSONHandler(sinkWriter{ring}, &slog.HandlerOptions{AddSource: addSource}))
+		logger.Info("booked", "time", "tomorrow", "level", 3, "msg", map[string]any{"a": 1}, "source", "phone", "room", "b")
+		logger.WithGroup("order").Warn("late", "time", "noon")
+		got := ring.SnapshotDecoded()
+		if len(got) != 2 {
+			t.Fatalf("AddSource %v: %d entries, want 2", addSource, len(got))
+		}
+		if _, err := time.Parse(time.RFC3339, fmt.Sprint(got[0]["time"])); err != nil || got[0]["level"] != "INFO" || got[0]["msg"] != "booked" {
+			t.Errorf("AddSource %v: attributes replaced the record's own fields: %v", addSource, got[0])
+		}
+		source := "source"
+		if addSource {
+			source = "attr.source"
+		}
+		if got[0]["attr.time"] != "tomorrow" || fmt.Sprint(got[0]["attr.level"]) != "3" || got[0]["attr.msg"] == nil || got[0][source] != "phone" || got[0]["room"] != "b" {
+			t.Errorf("AddSource %v: an attribute was lost: %v", addSource, got[0])
+		}
+		if _, renamed := got[1]["attr.time"]; renamed || got[1]["msg"] != "late" {
+			t.Errorf("AddSource %v: a grouped attribute counts as the record's: %v", addSource, got[1])
+		}
+	}
+}
+
+type sinkWriter struct{ sink Sink }
+
+func (w sinkWriter) Write(p []byte) (int, error) { return len(p), w.sink.Write(p) }

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
@@ -37,12 +38,16 @@ func RunDevtools(args []string) {
 		printHelp()
 		return
 	}
-	if len(args) > 0 && cli.IsFlagToken(args[0]) {
+	if slices.ContainsFunc(args, cli.IsFlagToken) {
 		runPack(args)
 		return
 	}
 	if len(args) > 1 {
-		cli.UsageFail("Usage: gofastr devtools [dir]")
+		usageFail("it takes one directory")
+		return
+	}
+	if len(args) == 1 && args[0] == "" {
+		usageFail("the directory's name is empty")
 		return
 	}
 	dir, err := outputDir(args)
@@ -62,6 +67,10 @@ Load it once in Chrome, Edge or another Chromium browser:
   3. Open DevTools on a page of a GoFastr app and pick the GoFastr tab.
 
 After an upgrade, run this again and press the extension's reload button.`)
+}
+
+func usageFail(why string) {
+	cli.UsageFail("devtools: %s\nUsage: gofastr devtools [dir]\n       gofastr devtools --zip=<file.zip> [--version=<version>]", why)
 }
 
 func printHelp() {
@@ -121,9 +130,9 @@ func write(dir string) error {
 	return nil
 }
 
-// checkOurs refuses a directory that holds something other than this extension.
 func checkOurs(dir string) error {
 	entries, err := os.ReadDir(dir)
+	entries = slices.DeleteFunc(entries, func(e fs.DirEntry) bool { return e.Name() == ".DS_Store" })
 	if errors.Is(err, fs.ErrNotExist) || err == nil && len(entries) == 0 {
 		return nil
 	}
@@ -143,6 +152,7 @@ type file struct {
 	body []byte
 }
 
+// extensionFiles starts with the manifest, by which checkOurs knows a half-written directory.
 func extensionFiles(version string) ([]file, error) {
 	icons, iconNames, err := iconFiles()
 	if err != nil {
@@ -160,7 +170,8 @@ func extensionFiles(version string) ([]file, error) {
 	if err != nil {
 		return nil, err
 	}
-	files := append(icons,
+	files := append([]file{{"manifest.json", append(m, '\n')}}, icons...)
+	files = append(files,
 		file{"devtools.html", []byte(devtoolsPage())},
 		file{"panel.html", []byte(panelPage())},
 	)
@@ -171,14 +182,12 @@ func extensionFiles(version string) ([]file, error) {
 		}
 		files = append(files, file{name, body})
 	}
-	return append(files, file{"manifest.json", append(m, '\n')}), nil
+	return files, nil
 }
 
 // noVersion loads as an unpacked extension only.
 const noVersion = "0.0.0"
 
-// numericVersion is version as a manifest takes it: three dotted numbers, or
-// noVersion for a build without a release version.
 func numericVersion(version string) string {
 	core, _, _ := strings.Cut(strings.TrimPrefix(version, "v"), "-")
 	var major, minor, patch uint16

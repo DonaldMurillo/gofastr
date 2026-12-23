@@ -2,15 +2,18 @@ package log
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
@@ -30,6 +33,9 @@ func accessMiddleware(logger *slog.Logger, trustXFF bool) middleware.Middleware 
 			forwardedRaw := textsafe.Truncate(textsafe.ScrubControlBytes(strings.Join(r.Header.Values("X-Forwarded-For"), ", ")), maxPathLen)
 			rw := &countingResponseWriter{ResponseWriter: w, status: http.StatusOK}
 			defer func() {
+				if isPanelRead(r.Context()) {
+					return
+				}
 				logger.LogAttrs(r.Context(), slog.LevelInfo, "http.access",
 					slog.String("method", method),
 					slog.String("path", path),
@@ -46,19 +52,33 @@ func accessMiddleware(logger *slog.Logger, trustXFF bool) middleware.Middleware 
 	}
 }
 
-// exceptDevtools keeps the calls of the gofastr devtools panel, which reads
-// this log every second, from filling it.
-func exceptDevtools(access middleware.Middleware) middleware.Middleware {
-	return func(next http.Handler) http.Handler {
-		logged := access(next)
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPost && r.URL.Path == "/mcp" && r.Header.Get("X-Gofastr-Devtools") != "" {
-				next.ServeHTTP(w, r)
-				return
-			}
-			logged.ServeHTTP(w, r)
-		})
+// panelRead holds the *atomic.Bool that log_filter sets when the gofastr
+// devtools panel, which reads this log every second, calls it.
+type panelRead struct{}
+
+// allowPanelReads lets log_filter keep a call of that panel out of the access
+// log. The header alone hides nothing.
+func allowPanelReads(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Gofastr-Devtools") != "" {
+			r = r.WithContext(context.WithValue(r.Context(), panelRead{}, new(atomic.Bool)))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func hiddenPanelRead(tool mcp.ToolHandler) mcp.ToolHandler {
+	return func(ctx context.Context, params map[string]any) (any, error) {
+		if read, ok := ctx.Value(panelRead{}).(*atomic.Bool); ok {
+			read.Store(true)
+		}
+		return tool(ctx, params)
 	}
+}
+
+func isPanelRead(ctx context.Context) bool {
+	read, ok := ctx.Value(panelRead{}).(*atomic.Bool)
+	return ok && read.Load()
 }
 
 func recoveryMiddleware(reporter ErrorReporter) middleware.Middleware {

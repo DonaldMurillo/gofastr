@@ -5,9 +5,9 @@ code:
 docs:
   - framework/docs/content/devtools.md
   - framework/docs/content/cli.md
-  - docs/devtools-store.md
+  - docs/contributing.md
 on_change:
-  - A change to what the extension reads, keeps or sends is made in the privacy answers of docs/devtools-store.md too.
+  - A change to what the extension reads, keeps or sends is made in the privacy answers of docs/contributing.md, under Publishing the DevTools extension, too.
   - A new X-Gofastr-* request header or runtime marker a developer would look for is added to panel.js's KINDS or page.js's regions, and to the tables in devtools.md.
 invariants:
   - id: declares-no-permission
@@ -19,43 +19,64 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
   - id: recorder-leaves-the-page-as-found
-    rule: page.js undoes its wrapped setSignal and MessageEvent.data, its listeners and its highlight when it stops, and stops by itself when the panel has not pulled for 75 seconds.
+    rule: page.js undoes its wrapped setSignal and MessageEvent.data, its listeners and its highlight when it stops, and stops by itself when the panel has not pulled for 75 seconds. The highlight goes 3 seconds after the last pull, and at the next one when its element left the page.
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestRecorderLeavesThePageAsItFoundIt
   - id: every-runtime-event-is-recorded
-    rule: page.js records every custom event the JavaScript of core-ui, framework and battery fires under a prefixed name.
+    rule: page.js records every custom event that core-ui, framework and battery fire under a prefixed name, from a script or from one in a Go string.
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestRecorderKnowsEveryRuntimeEvent
   - id: logs-follow-the-server
     rule: Under gofastr dev the Logs tab adds each new line of battery/log once, without a press, and asks for none while another DevTools tab is in front.
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
+  - id: highlight-ends-with-the-pointing
+    rule: The highlight ends when the pointer and the focus leave the row and when another DevTools tab comes to the front, as after Inspect.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
+  - id: redraw-keeps-the-rows-that-stay
+    rule: A redraw keeps the element of each row that stays, so new lines leave a selection and the focus alone.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
+  - id: docked-panel-shows-every-column
+    rule: Every column of the Page, Signals and Requests tables has a place in the narrow row a docked panel draws, and a value that can be long is in the title or subtitle slot, the ones that give way.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
   - id: own-calls-are-not-the-apps
     rule: The panel's calls to /mcp carry X-Gofastr-Devtools and stay out of its Requests tab.
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
-  - id: writes-only-its-own-directory
-    rule: The command writes into a missing or empty directory or over an earlier copy of the extension, and refuses any other directory without changing it.
+  - id: calls-pass-the-csrf-check
+    rule: The panel's calls to /mcp carry the page's CSRF token, so an app that checks one on every request answers them.
     enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
+  - id: server-tab-follows-the-build
+    rule: The open Server tab asks again when the page's path, its app, its load or the build it shows changes.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
+  - id: writes-only-its-own-directory
+    rule: The command writes into a missing or empty directory or over an earlier copy of the extension, a half-written one included, and refuses any other directory without changing it.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestDevtoolsFinishesAnInterruptedRun
       - test: cmd/gofastr/internal/devtoolscmd.TestDevtoolsRefusesAnotherDirectory
       - test: cmd/gofastr/internal/devtoolscmd.TestDevtoolsWritesTheExtension
   - id: zip-is-the-same-extension
-    rule: --zip packs the files the unpacked extension has, at the root and byte for byte the same for one version, and refuses a version an extension store does not take.
+    rule: --zip packs the files the unpacked extension has, at the root and byte for byte the same for one version, and refuses a version that is not a release's, a commit after a release and a build with local changes included, or that an extension store does not take.
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestZipHoldsTheExtension
       - test: cmd/gofastr/internal/devtoolscmd.TestZipRefusesWhatNoStoreTakes
   - id: every-release-carries-the-zip
-    rule: The release workflow builds gofastr-devtools.zip for the tag and attaches it under that name, which devtools.md links.
+    rule: The release workflow builds gofastr-devtools.zip for the tag and attaches it with its checksum under that name, which devtools.md links.
     enforced_by:
       - test: cmd/gofastr.TestReleaseAttachesTheExtension
 decisions:
   - id: read-the-page-through-devtools
     date: 2026-12-22
     status: accepted
-    decision: The panel reads the page with chrome.devtools.inspectedWindow.eval and the network log, which need no permission and reach only the tab whose DevTools are open.
+    decision: The panel reads the page with chrome.devtools.inspectedWindow.eval and the network log, which reach only the tab whose DevTools are open. Chrome lists "Read and change all your data on all websites" for any extension with a devtools_page, so the docs and the store listing say so.
     rejected:
       - option: A content script with access to every site.
-        why: Chrome would warn that the extension can read and change data on all websites, it would run in every page, and its isolated world cannot see window.__gofastr.
+        why: It would run in every page a developer opens, and its isolated world cannot see window.__gofastr.
     upholds: [declares-no-permission]
   - id: panel-from-the-kit-at-run-time
     date: 2026-12-22

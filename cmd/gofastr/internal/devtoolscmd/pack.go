@@ -16,15 +16,16 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/image"
 	"github.com/DonaldMurillo/gofastr/framework/sdk"
 	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
-	"github.com/DonaldMurillo/gofastr/internal/semver"
 )
 
-// runPack implements `gofastr devtools --zip=<file>`.
 func runPack(args []string) {
 	path, version := "", project.CliVersion()
 	_, err := cli.ParseFlags(args, map[string]*string{"--zip": &path, "--version": &version}, nil)
-	if err != nil || path == "" {
-		cli.UsageFail("Usage: gofastr devtools --zip=<file.zip> [--version=<version>]")
+	if err == nil && path == "" {
+		err = cli.NeedsValue("--zip")
+	}
+	if err != nil {
+		usageFail(err.Error())
 		return
 	}
 	tag, err := checkPack(path, version)
@@ -40,13 +41,12 @@ func runPack(args []string) {
 	cli.Success("Packed %s %s into %s", extensionName, tag, path)
 }
 
-// checkPack returns version as a release tag, with its leading v.
 func checkPack(path, version string) (string, error) {
 	if filepath.Ext(path) != ".zip" {
 		return "", fmt.Errorf("--zip %s: name a file that ends in .zip", path)
 	}
 	tag := "v" + strings.TrimPrefix(version, "v")
-	if semver.Validate(tag) != nil || numericVersion(tag) == noVersion {
+	if !project.IsReleaseTag(tag) || numericVersion(tag) == noVersion {
 		return "", fmt.Errorf("%q is not a release version, which an extension store needs; add --version=vX.Y.Z", version)
 	}
 	return tag, nil
@@ -73,8 +73,6 @@ const (
 	storeIconTile = 96
 )
 
-// iconFiles is the brand's app icon in the sizes a browser shows, and the
-// manifest's list of them. The store's icon keeps the margin it asks for.
 func iconFiles() ([]file, map[string]string, error) {
 	tiles, err := image.DeriveAppIcons(brand.IconPNG(), 16, 32, 48, storeIconTile)
 	if err != nil {
