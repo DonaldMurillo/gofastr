@@ -43,7 +43,8 @@
   //               telemetry that must never queue behind old frames)
   //   onSnapshot({room, self, peers})   after each hydration
   //   onPeer(peer) / onPeerLeave(peer)  peer objects come and go
-  //   onTrack(peer, ev)                 RTCTrackEvent
+  //   onTrack(peer, ev)                 RTCTrackEvent; again for the
+  //                                     same track on a new pc
   //   onChannel(peer, ch)               a data channel opened
   //   onMessage(peer, ch, ev)           MessageEvent on a channel
   //   onPeerState(peer, state)          pc.connectionState changes
@@ -87,7 +88,32 @@
   // never-negotiated pc and answers from a fresh one, which has no
   // transport to break. Mid-call collisions roll back as the pattern
   // says. Offers are also burst-limited per pc: more than twelve in
-  // five seconds is a loop, and the pc is rebuilt to leave it.
+  // five seconds is a loop, and the pc is replaced to leave it. The far
+  // side can cause the loop, by refusing the data channels in every
+  // answer, so that counts towards the limits below.
+  //
+  // Chrome sometimes hands out a pc that cannot make a description
+  // ("Fingerprint provided but no identity available"). A pc that
+  // cannot make its first offer, or that refuses an offer from a far pc
+  // it has not negotiated with, is replaced, and the new one is given
+  // the offer and candidates the old one got. The second case also
+  // comes up in a call: the far side rebuilt its pc (see Generations,
+  // and the burst limit above), and its offer can list the media in an
+  // order the pc on this side refuses. A pc that refuses anything else
+  // is kept: in a call it still works, and a fresh pc might refuse the
+  // same description. Two limits slow down a peer that has pcs opened
+  // over and over. After three replacements in a row that never negotiated
+  // there are no more until the next generation. And five seconds,
+  // counted from the first replacement in them, have room for three: the
+  // next one waits, with its offer and up to 98 of the candidates that
+  // follow it.
+  //
+  // An answer says which offer it is for ('re', from the offer's o=
+  // line), and one for another offer is dropped. When a side replaces its
+  // pc, an answer to the old one can still be on its way, and the new pc
+  // may well take it. It would then refuse the answer meant for it.
+  // An offer that a newer one overtook gets no answer: the far side has
+  // given it up, and setLocalDescription would answer the newer one.
   //
   // Generations: a reconnect is a new WebSocket generation; peers
   // still present in the reconnect snapshot keep their pc while it is
@@ -125,9 +151,17 @@
     const send = (obj) => { if (ws) ws.send(obj); };
     const sig = (peer, type, data) => send({ kind: 'signal', to: peer.id, type: type, data: data });
 
-    const newPC = (peer) => {
-      const pc = new RTCPeerConnection(iceCfg());
-      const st = { offer: false, ans: false, ice: false, timer: 0, remote: false, win: 0, n: 0, rechan: 0 };
+    // Give the peer a fresh pc in place of the one it has, if any.
+    const newPC = (peer, tries = { row: 0 }) => {
+      const pc = new RTCPeerConnection(iceCfg()); // may throw: the peer keeps the one it has
+      closePC(peer);
+      // Unset until needed: offer (making one), ans (applying an answer),
+      // remote (got an offer or answer), far (the id of the far pc this
+      // one negotiated with), ice (restarted), n (offers in the window).
+      // tries is handed from pc to pc: row (replacements since one last
+      // negotiated), n (replacements in the window from win) and wait (the
+      // timer of the next one).
+      const st = { win: 0, rechan: 0, sigs: [], tries };
       nst.set(pc, st);
       peer.pc = pc;
       peer.state = pc.connectionState;
@@ -135,9 +169,15 @@
       const offer = () => {
         const now = Date.now();
         if (now - st.win > 5000) { st.win = now; st.n = 0; }
-        if (++st.n > 12) { closePC(peer); newPC(peer); return; }
+        // Still due while an offer waits: this may have taken its turn.
+        if (++st.n > 12) return replacePC(peer, pc, () => st.n > 12 || st.sigs[0]);
         st.offer = true;
-        pc.setLocalDescription().then(() => sig(peer, 'offer', { sdp: pc.localDescription }), () => {}).finally(() => { st.offer = false; });
+        pc.setLocalDescription().then(() => {
+          // The far side yields to an offer from the impolite side, and
+          // may open a new pc for it. An offer still kept here is over.
+          if (peer.polite) st.sigs = [];
+          sig(peer, 'offer', { sdp: pc.localDescription });
+        }, () => replacePC(peer, pc, () => !st.far)).finally(() => { st.offer = false; });
       };
       pc.onnegotiationneeded = () => {
         // The local side is polite when the remote is not (peer.polite
@@ -146,16 +186,12 @@
         // initial glare would mean rollback, which wedges Chrome's
         // first ICE gathering (see the header). Chrome re-fires this
         // event once the impolite side's offer is answered and
-        // signaling is stable again. One fallback timer per pc: if no
+        // signaling is stable again. It does not fire before that, so
+        // there is one fallback timer per pc: if no
         // remote description has arrived when it fires, the impolite
         // side had nothing to negotiate and the polite side offers.
         if (!peer.polite && !pc.remoteDescription) {
-          if (!st.timer) {
-            st.timer = setTimeout(() => {
-              st.timer = 0;
-              if (!st.remote && !pc.remoteDescription && pc.signalingState === 'stable') offer();
-            }, 1500);
-          }
+          setTimeout(() => { if (!st.remote && pc.signalingState === 'stable') offer(); }, 1500);
           return;
         }
         offer();
@@ -191,14 +227,24 @@
       };
     };
 
-    // Close one peer's pc, disarming its fallback timer with it (the
-    // timer must not fire an offer out of a closed pc).
-    const closePC = (peer) => {
-      const pc = peer.pc;
-      if (!pc) return;
-      const st = nst.get(pc);
-      if (st && st.timer) { clearTimeout(st.timer); st.timer = 0; }
-      try { pc.close(); } catch (_) {}
+    // Close one peer's pc, if its constructor did not throw. A fallback
+    // timer still running does nothing: a closed pc is not stable. Nor
+    // would the timer of a replacement, but it holds on to an offer.
+    const closePC = (peer) => { try { clearTimeout(nst.get(peer.pc).tries.wait); peer.pc.close(); } catch (_) {} };
+
+    // Replace a pc that refused a description (see the header), if due()
+    // still says so and the pc is open: a closed one was replaced or
+    // dropped already. Returns true when it has to wait for its turn.
+    const replacePC = (peer, pc, due) => {
+      const st = nst.get(pc), t = st.tries, now = performance.now();
+      if (pc.signalingState === 'closed' || !due() || t.row > 2) return;
+      if (!(now - t.win < 5000)) { t.win = now; t.n = 0; }
+      clearTimeout(t.wait); // one may wait, with one offer to keep
+      if (t.n > 2) { t.wait = setTimeout(replacePC, t.win + 5000 - now, peer, pc, due); return true; }
+      try { newPC(peer, t); } catch (_) { return; }
+      t.row++;
+      t.n++;
+      st.sigs.forEach(onSignal);
     };
 
     // A join for an id already present is a peer that reconnected
@@ -227,45 +273,61 @@
       hook('onPeerLeave', peer);
     };
 
+    // The id of the pc that made a description and the description's own
+    // number, from "o=- <id> <number> ...".
+    const origin = (d) => String(d.sdp).split(' ').slice(1, 3);
+
     // One inbound signal frame, already addressed to this peer.
     const onSignal = (p) => {
       const peer = peers.get(p.from);
       if (!peer || !peer.pc || !p.data) return;
       let pc = peer.pc, st = nst.get(pc);
       const polite = !peer.polite;
-      if (p.type === 'offer' || p.type === 'answer') {
+      const offered = p.type === 'offer';
+      if (offered || p.type === 'answer') {
         if (!p.data.sdp) return;
+        // Read first: these throw on a malformed frame, which must leave
+        // no trace in st.
+        const from = origin(p.data.sdp), far = from[0];
+        // An answer to another offer (see the header). A page that still
+        // runs an older version of this module sends no re.
+        if (!offered && p.data.re && String(p.data.re) !== String(origin(pc.localDescription || {}))) return;
         st.remote = true;
         // W3C perfect negotiation: on a colliding offer (this side is
-        // mid-offer, or not stable) the impolite side ignores it and
-        // the polite side yields. ready reads the flag a still-pending
-        // setRemoteDescription(answer) left (st.ans): an offer that
-        // arrives during it is chained behind it on a connection that
-        // is stable by then, so it is no collision. Writing this
-        // frame's own type into the flag before the check turned that
-        // offer into one and dropped it for good.
-        const ready = !st.offer && (pc.signalingState === 'stable' || st.ans);
-        if (!polite && p.type === 'offer' && !ready) return;
+        // mid-offer, or has one out) the impolite side ignores it and
+        // the polite side yields. An offer while an older one is being
+        // answered is no collision, it takes that one's place. ready
+        // reads the flag a still-pending setRemoteDescription(answer)
+        // left (st.ans): an offer that arrives during it is chained
+        // behind it on a connection that is stable by then, so it is no
+        // collision. Writing this frame's own type into the flag before
+        // the check turned that offer into one and dropped it for good.
+        const ready = !st.offer && (pc.signalingState !== 'have-local-offer' || st.ans);
+        if (!polite && offered && !ready) return;
         // The polite side yields by rollback only on a pc that has
         // negotiated before. A first-offer collision discards the pc
         // and answers from a fresh one (see the header for why).
-        if (p.type === 'offer' && !ready && !pc.remoteDescription) {
-          closePC(peer);
-          newPC(peer);
+        if (offered && !ready && !pc.remoteDescription) {
+          newPC(peer, st.tries);
           pc = peer.pc;
           st = nst.get(pc);
           st.remote = true;
         }
-        st.ans = p.type === 'answer';
-        pc.setRemoteDescription(p.data.sdp).then(() => {
-          if (st.timer) { clearTimeout(st.timer); st.timer = 0; }
-          if (p.type === 'offer') {
-            return pc.setLocalDescription().then(() => sig(peer, 'answer', { sdp: pc.localDescription }));
-          }
-        }, () => {}).finally(() => { st.ans = false; });
+        st.ans = !offered;
+        if (offered) st.sigs = [p];
+        let done = pc.setRemoteDescription(p.data.sdp);
+        // Only the newest offer is answered (see the header). For an older
+        // one no replacement is due below.
+        if (offered) done = done.then(() => { if (st.sigs[0] === p) return pc.setLocalDescription(); throw 0; }).then(() => sig(peer, 'answer', { sdp: pc.localDescription, re: from }));
+        // Agreed, so too many offers (n) are no reason to replace the pc
+        // any more. If one is still due, Chrome asks for it again.
+        done.then(() => { st.far = far; st.tries.row = 0; st.n = Math.min(st.n, 12); }, () => replacePC(peer, pc, () => st.sigs[0] === p && st.far !== far)).then((waits) => { st.ans = false; if (!waits && st.sigs[0] === p) st.sigs = []; });
         return;
       }
-      if (p.type === 'ice' && p.data.candidate) pc.addIceCandidate(p.data.candidate).catch(() => {});
+      if (p.type === 'ice' && p.data.candidate) {
+        if (st.sigs[0] && st.sigs.length < 99) st.sigs.push(p);
+        pc.addIceCandidate(p.data.candidate).catch(() => {});
+      }
     };
 
     // Reconcile the live peer objects against a fresh snapshot roster:
@@ -284,11 +346,10 @@
           peer.status = info.status;
           hook('onStatus', peer, peer.status);
         }
-        const cs = peer.pc ? peer.pc.connectionState : 'closed';
-        const st = peer.pc ? nst.get(peer.pc) : null;
-        if (st) { st.ice = false; st.rechan = 0; } // one restartIce, fresh channel budget, per generation
+        const cs = peer.pc && peer.pc.connectionState; // no pc if its constructor threw
+        const st = nst.get(peer.pc);
+        if (st) { st.ice = false; st.rechan = 0; } // one restartIce and a fresh channel budget per generation
         if (reborn || (cs !== 'connected' && cs !== 'connecting') || peer.pc.signalingState !== 'stable') {
-          closePC(peer);
           newPC(peer);
         }
       });

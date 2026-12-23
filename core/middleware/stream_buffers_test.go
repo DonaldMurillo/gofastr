@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -98,6 +99,58 @@ func TestIdempotencyRefusedHijackIsStored(t *testing.T) {
 	}
 	if got := last.Body.String(); got != "beforeafter" || last.Header().Get("Idempotent-Replay") != "true" {
 		t.Errorf("the retry got %q with headers %v, want the first answer replayed", got, last.Header())
+	}
+}
+
+// overtakeWriter holds the write of "a" until "b" passes it, or long
+// enough to show that "b" has to wait.
+type overtakeWriter struct {
+	*httptest.ResponseRecorder
+	mu         sync.Mutex
+	aIn, bDone chan struct{}
+}
+
+func (w *overtakeWriter) Write(p []byte) (int, error) {
+	if string(p) == "a" {
+		close(w.aIn)
+		select {
+		case <-w.bDone:
+		case <-time.After(50 * time.Millisecond):
+		}
+	} else {
+		defer close(w.bDone)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.ResponseRecorder.Write(p)
+}
+
+// Two goroutines may write one response. The replay has to give the
+// retry the bytes in the order the first client got them.
+func TestIdempotencyReplayKeepsTheOrderSent(t *testing.T) {
+	first := &overtakeWriter{ResponseRecorder: httptest.NewRecorder(), aIn: make(chan struct{}), bDone: make(chan struct{})}
+	h := Idempotency(IdempotencyConfig{
+		Store:     NewMemoryIdempotencyStore(time.Hour),
+		Principal: func(*http.Request) string { return "u" },
+	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		written := make(chan struct{})
+		go func() {
+			defer close(written)
+			_, _ = w.Write([]byte("a"))
+		}()
+		<-first.aIn
+		_, _ = w.Write([]byte("b"))
+		<-written
+	}))
+	retry := httptest.NewRecorder()
+	for _, w := range []http.ResponseWriter{first, retry} {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		req.Header.Set("Idempotency-Key", "k")
+		h.ServeHTTP(w, req)
+	}
+	if sent, replayed := first.Body.String(), retry.Body.String(); sent != replayed {
+		t.Errorf("the client got %q and the retry %q", sent, replayed)
 	}
 }
 

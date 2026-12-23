@@ -31,6 +31,12 @@ invariants:
     rule: The recorder guards the body it records with its own mutex, because Idempotency mounts inside the request timeout and a handler may flush from one goroutine while another writes.
     enforced_by:
       - test: framework.TestIdempotencyFlushWhileWriting
+  - id: every-method-holds-the-lock
+    rule: WriteHeader, Write, Flush and Hijack on the recorder each hold its mutex until the writer it wraps returns, so goroutines that write one response race on neither the status nor the body, and the retry gets the bytes in the order the first client did.
+    enforced_by:
+      - test: framework.TestIdempotencyWriteDuringEachCall
+      - test: framework.TestIdempotencyFirstWritesAtOnce
+      - test: core/middleware.TestIdempotencyReplayKeepsTheOrderSent
   - id: memory-store-judges-the-deploy-shape
     rule: The in-memory idempotency store refuses more than one replica and warns on a host that scales to zero.
     enforced_by:
