@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/deploycmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/desktopcmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/devcmd"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/devtoolscmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/docscmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/exportcmd"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/generatecmd"
@@ -88,6 +89,9 @@ func printHelp() {
                        --pkg ./cmd/<name> when main lives under cmd/, so the
                        watcher still sees internal/ and relative paths resolve
                        against the project root
+  devtools [dir]        Write the browser extension that adds a GoFastr tab to
+                        DevTools: islands, signals, requests, events, and the
+                        server's pages and logs. See "gofastr docs devtools"
   export <dir>          Render every page into <dir> as a static site
                         --base=<subpath> serves it under a URL subpath;
                         --pkg=<path> selects the main package (default .)
@@ -217,6 +221,7 @@ var commands = []commandSpec{
 	{names: []string{"dev"}, run: devcmd.RunDev, ownsHelp: true, versionChecked: true, json: func(args []string) bool {
 		return devcmd.IsMCP(args) || cli.HasFlagBeforeTerminator(args, "--json")
 	}},
+	{names: []string{"devtools"}, run: devtoolscmd.RunDevtools, ownsHelp: true, versionChecked: true},
 	{names: []string{"export"}, run: exportcmd.RunExport, ownsHelp: true, versionChecked: true},
 	{names: []string{"migrate", "m"}, run: migratecmd.RunMigrate, ownsHelp: true, versionChecked: true},
 	{names: []string{"test", "t"}, run: testcmd.RunTest, ownsHelp: true, versionChecked: true},

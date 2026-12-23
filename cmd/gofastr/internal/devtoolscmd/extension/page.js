@@ -1,0 +1,210 @@
+// page.js holds the function panel.js runs in the inspected page. It reads
+// the runtime's state and records its events for the panel to pull, and
+// takes itself out when the panel stops pulling.
+function recordPage() {
+  'use strict';
+  const KEY = '__gofastrDevtools';
+  const G = window.__gofastr;
+  if (!G?._signals || window[KEY]) return;
+
+  const MAX_EVENTS = 500, MAX_REGIONS = 500, MAX_TEXT = 2000, IDLE_MS = 75000;
+  const EVENTS = [
+    'gofastr:beforenavigate', 'gofastr:navigate', 'gofastr:navigateblocked', 'gofastr:fill',
+    'gofastr:widgets-synced', 'gofastr:formresult', 'gofastr:sse-status',
+  ];
+
+  let events = [], dropped = 0, idle = 0, box = null, nextId = 1;
+  const ids = new WeakMap(), elements = new Map(), answers = new Map(), seen = new WeakSet();
+
+  const cut = (s) => (s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) + '…' : s);
+
+  function name(el) {
+    const tag = el.localName;
+    return el.id ? tag + '#' + el.id : tag + (el.classList.length ? '.' + el.classList[0] : '');
+  }
+
+  function text(value) {
+    if (value === undefined) return 'undefined';
+    try {
+      return cut(String(JSON.stringify(value, (_, v) => {
+        if (v instanceof Node) return v instanceof Element ? '<' + name(v) + '>' : v.nodeName;
+        return typeof v === 'bigint' ? String(v) + 'n' : v;
+      })));
+    } catch {
+      return Object.prototype.toString.call(value);
+    }
+  }
+
+  function record(kind, detail) {
+    if (events.length === MAX_EVENTS) {
+      events.shift();
+      dropped++;
+    }
+    events.push({ at: Date.now(), kind, detail });
+  }
+
+  const onEvent = (e) => record(e.type, text(e.detail));
+  for (const type of EVENTS) window.addEventListener(type, onEvent, true);
+
+  const setSignal = G.setSignal;
+  function recordedSetSignal(...args) {
+    record('signal', args[0] + ' = ' + text(args[1]));
+    return setSignal.apply(this, args);
+  }
+  G.setSignal = recordedSetSignal;
+
+  // The stream is usually open before the panel is, so its frames are
+  // recorded where the runtime reads them.
+  const data = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data');
+  function recordedData() {
+    const value = data.get.call(this);
+    const from = this.target;
+    if (from instanceof EventSource && !seen.has(this) && new URL(from.url).pathname.endsWith('/__gofastr/sse')) {
+      seen.add(this);
+      record('push: ' + this.type, cut(String(value)));
+    }
+    return value;
+  }
+  Object.defineProperty(MessageEvent.prototype, 'data', { ...data, get: recordedData });
+
+  function stop() {
+    clearTimeout(idle);
+    for (const type of EVENTS) window.removeEventListener(type, onEvent, true);
+    if (G.setSignal === recordedSetSignal) G.setSignal = setSignal;
+    if (Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data').get === recordedData) {
+      Object.defineProperty(MessageEvent.prototype, 'data', data);
+    }
+    unhighlight();
+    delete window[KEY];
+  }
+
+  function idOf(el) {
+    let id = ids.get(el);
+    if (!id) {
+      id = nextId++;
+      ids.set(el, id);
+      elements.set(id, new WeakRef(el));
+    }
+    return id;
+  }
+
+  function element(id) {
+    const el = elements.get(id)?.deref();
+    return el?.isConnected ? el : null;
+  }
+
+  function forget() {
+    for (const [id, ref] of elements) if (!ref.deref()?.isConnected) {
+      ids.delete(ref.deref());
+      elements.delete(id);
+    }
+  }
+
+  function regions() {
+    const out = [];
+    const add = (kind, el, title, detail) => out.push({ kind, id: idOf(el), name: String(title), detail, element: name(el) });
+    for (const el of document.querySelectorAll('[data-island]')) {
+      add('island', el, el.getAttribute('data-island'), el.hasAttribute('data-cui-push') ? 'takes server pushes' : '');
+    }
+    for (const el of document.querySelectorAll('[data-cui-poll]')) {
+      add('poll', el, el.getAttribute('data-cui-poll-src') || '', 'every ' + el.getAttribute('data-cui-poll'));
+    }
+    for (const el of document.querySelectorAll('[data-cui-widget]')) {
+      add('widget', el, el.getAttribute('data-cui-widget'), el.checkVisibility() ? 'shown' : 'hidden');
+    }
+    const components = new Map();
+    for (const el of document.querySelectorAll('[data-cui-comp]')) {
+      const key = el.getAttribute('data-cui-comp');
+      const known = components.get(key);
+      if (known) known.count++;
+      else components.set(key, { el, count: 1 });
+    }
+    for (const [key, { el, count }] of [...components].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      add('component', el, key, count > 1 ? count + ' on the page' : '');
+    }
+    return out.slice(0, MAX_REGIONS);
+  }
+
+  function signals() {
+    const bound = new Map();
+    for (const el of document.querySelectorAll('[data-cui-signal]')) {
+      const key = el.getAttribute('data-cui-signal');
+      bound.set(key, (bound.get(key) || 0) + 1);
+    }
+    return Object.entries(G._signals).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, slot]) => (
+      { name: key, value: text(slot.value), scope: slot.global ? 'app' : 'page', untrusted: !!slot.untrusted, bound: bound.get(key) || 0 }));
+  }
+
+  function stream() {
+    const s = G.sseStatus;
+    if (!s) return 'not used on this page';
+    if (s.connected) return 'open';
+    return s.retryCount ? 'reconnecting, attempt ' + s.retryCount : 'closed';
+  }
+
+  function pull() {
+    clearTimeout(idle);
+    idle = setTimeout(stop, IDLE_MS);
+    forget();
+    const out = {
+      loaded: performance.timeOrigin,
+      path: String(G.currentPath || location.pathname + location.search),
+      modules: Object.keys(G.loadedModules || {}).sort(),
+      stream: stream(),
+      dev: !!window.__gofastrLiveReload,
+      regions: regions(),
+      signals: signals(),
+      events,
+      dropped,
+    };
+    events = [];
+    dropped = 0;
+    return out;
+  }
+
+  function unhighlight() {
+    box?.remove();
+    box = null;
+  }
+
+  function highlight(id) {
+    unhighlight();
+    const el = element(id);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    box = document.createElement('div');
+    Object.assign(box.style, {
+      position: 'fixed', inset: 'auto', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px',
+      margin: '0', padding: '0', border: '0', outline: '2px solid #2563eb', background: 'rgb(37 99 235 / .15)',
+      pointerEvents: 'none', zIndex: '2147483647',
+    });
+    box.setAttribute('aria-hidden', 'true');
+    box.popover = 'manual';
+    document.documentElement.append(box);
+    box.showPopover();
+  }
+
+  function ask(id, tool, args) {
+    G.fetch('/mcp', {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'X-Gofastr-Devtools': '1' },
+      body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: tool, arguments: args } }),
+    })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('the server answered ' + r.status))))
+      .then((m) => (m.error ? { error: String(m.error.message) } : { failed: !!m.result.isError, text: String(m.result.content[0].text) }))
+      .catch((e) => ({ error: String(e.message) }))
+      .then((a) => answers.set(id, a));
+  }
+
+  function answer(id) {
+    const a = answers.get(id) || null;
+    answers.delete(id);
+    return a;
+  }
+
+  Object.defineProperty(window, KEY, {
+    configurable: true,
+    value: { pull, stop, element, highlight, unhighlight, ask, answer },
+  });
+}
