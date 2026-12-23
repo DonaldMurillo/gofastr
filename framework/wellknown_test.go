@@ -103,10 +103,15 @@ func TestAPICatalog_RejectsInvalidURLs(t *testing.T) {
 		name  string
 		entry APICatalogEntry
 	}{
-		{"empty anchor", APICatalogEntry{}},
-		{"javascript anchor", APICatalogEntry{Anchor: "javascript:alert(1)"}},
+		{"empty anchor", APICatalogEntry{ServiceDesc: "/openapi.json"}},
+		{"no link targets", APICatalogEntry{Anchor: "/api"}},
+		{"javascript anchor", APICatalogEntry{Anchor: "javascript:alert(1)", ServiceDesc: "/openapi.json"}},
 		{"protocol-relative desc", APICatalogEntry{Anchor: "/api", ServiceDesc: "//evil.example/spec"}},
 		{"whitespace in status", APICatalogEntry{Anchor: "/api", Status: "/health\nz"}},
+		{"empty host https", APICatalogEntry{Anchor: "https://", ServiceDesc: "/openapi.json"}},
+		{"empty host http", APICatalogEntry{Anchor: "/api", ServiceDesc: "http://"}},
+		{"malformed host bracket", APICatalogEntry{Anchor: "https://[", ServiceDesc: "/openapi.json"}},
+		{"port without hostname", APICatalogEntry{Anchor: "https://:8080/api", ServiceDesc: "/openapi.json"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer func() {
@@ -116,6 +121,77 @@ func TestAPICatalog_RejectsInvalidURLs(t *testing.T) {
 			}()
 			WithAPICatalog(tc.entry)
 		})
+	}
+}
+
+func fetchCatalogLinkset(t *testing.T, app *App) []map[string]any {
+	t.Helper()
+	started, cleanup := startApp(t, app)
+	defer cleanup()
+	rec := httptest.NewRecorder()
+	started.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/api-catalog", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200", rec.Code)
+	}
+	var doc struct {
+		Linkset []map[string]any `json:"linkset"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	return doc.Linkset
+}
+
+func TestAPICatalog_MixedCRUDKeepsDefaultAnchorFirst(t *testing.T) {
+	app := openapiApp(t)
+	WithConfig(AppConfig{BaseURL: "https://example.com"})(app)
+	WithAPICatalog(APICatalogEntry{
+		Anchor:      "/api/custom",
+		ServiceDesc: "/api/openapi.json",
+		DescType:    "application/openapi+json",
+		ServiceDoc:  "/api/docs",
+		DocType:     "text/markdown",
+		Status:      "/healthz",
+		StatusType:  "application/health+json",
+		Service:     "/api/custom",
+		ServiceType: "application/vnd.custom+json",
+	})(app)
+
+	linkset := fetchCatalogLinkset(t, app)
+	if len(linkset) != 2 {
+		t.Fatalf("expected 2 entries (default CRUD + custom), got %d: %v", len(linkset), linkset)
+	}
+	if linkset[0]["anchor"] != "https://example.com/" || linkset[1]["anchor"] != "https://example.com/api/custom" {
+		t.Fatalf("unexpected anchors: %v, %v", linkset[0]["anchor"], linkset[1]["anchor"])
+	}
+	for rel, wantType := range map[string]string{
+		"service-desc": "application/openapi+json",
+		"service-doc":  "text/markdown",
+		"status":       "application/health+json",
+		"service":      "application/vnd.custom+json",
+	} {
+		links := linkset[1][rel].([]any)
+		if got := links[0].(map[string]any)["type"]; got != wantType {
+			t.Errorf("%s type = %v, want %q", rel, got, wantType)
+		}
+	}
+}
+
+func TestAPICatalog_CustomRootAnchorOverridesDefault(t *testing.T) {
+	app := openapiApp(t)
+	WithConfig(AppConfig{BaseURL: "https://example.com"})(app)
+	WithAPICatalog(APICatalogEntry{
+		Anchor:      "/",
+		ServiceDesc: "/custom-openapi.json",
+	})(app)
+
+	linkset := fetchCatalogLinkset(t, app)
+	if len(linkset) != 1 {
+		t.Fatalf("expected 1 overridden root entry, got %d: %v", len(linkset), linkset)
+	}
+	links := linkset[0]["service-desc"].([]any)
+	if got := links[0].(map[string]any)["href"]; got != "https://example.com/custom-openapi.json" {
+		t.Errorf("service-desc href = %v, want https://example.com/custom-openapi.json", got)
 	}
 }
 

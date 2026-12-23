@@ -445,7 +445,9 @@ func scrubStruct(v reflect.Value) (reflect.Value, bool) {
 
 func scrubField(f reflect.Value, jsonName string) bool {
 	if isURLField(jsonName) {
-		return scrubURLFieldValue(f)
+		if handled, changed := scrubURLFieldValue(f); handled {
+			return changed
+		}
 	}
 	switch f.Kind() {
 	case reflect.Pointer, reflect.Slice, reflect.Struct:
@@ -461,18 +463,18 @@ func isURLField(jsonName string) bool {
 	return jsonName != "" && jsonName != "-" && urlFields[jsonName]
 }
 
-func scrubURLFieldValue(f reflect.Value) bool {
+func scrubURLFieldValue(f reflect.Value) (handled, changed bool) {
 	if f.Kind() == reflect.String {
 		if s := f.String(); s != "" && !urlsafe.OK(s, urlsafe.Resource) {
 			f.SetString("")
-			return true
+			return true, true
 		}
-		return false
+		return true, false
 	}
 	if f.Kind() == reflect.Slice && f.Type().Elem().Kind() == reflect.String {
-		return scrubURLStringSlice(f)
+		return true, scrubURLStringSlice(f)
 	}
-	return false
+	return false, false
 }
 
 func scrubURLStringSlice(f reflect.Value) bool {
@@ -480,19 +482,23 @@ func scrubURLStringSlice(f reflect.Value) bool {
 	if n == 0 {
 		return false
 	}
-	var kept []string
+	kept := reflect.MakeSlice(f.Type(), 0, n)
 	changed := false
 	for i := range n {
-		s := f.Index(i).String()
-		if !urlsafe.OK(s, urlsafe.Resource) {
+		elem := f.Index(i)
+		if !urlsafe.OK(elem.String(), urlsafe.Resource) {
 			changed = true
 			continue
 		}
-		kept = append(kept, s)
+		kept = reflect.Append(kept, elem)
 	}
 	if !changed {
 		return false
 	}
-	f.Set(reflect.ValueOf(kept))
+	if kept.Len() == 0 {
+		f.Set(reflect.Zero(f.Type()))
+		return true
+	}
+	f.Set(kept)
 	return true
 }

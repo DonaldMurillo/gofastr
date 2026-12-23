@@ -2,6 +2,7 @@ package framework
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -9,15 +10,25 @@ import (
 )
 
 type testLifecycleBattery struct {
-	inited  atomic.Bool
-	started atomic.Bool
-	stopped atomic.Bool
+	name     string
+	startErr error
+	inited   atomic.Bool
+	started  atomic.Bool
+	stopped  atomic.Bool
 }
 
-func (b *testLifecycleBattery) Name() string { return "test-lifecycle" }
+func (b *testLifecycleBattery) Name() string {
+	if b.name != "" {
+		return b.name
+	}
+	return "test-lifecycle"
+}
 
 func (b *testLifecycleBattery) Init(app *App) error {
 	b.inited.Store(true)
+	if b.name != "" {
+		return nil
+	}
 	app.Router().Get("/__test/battery", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if !b.started.Load() {
 			http.Error(w, "not started", http.StatusServiceUnavailable)
@@ -29,6 +40,9 @@ func (b *testLifecycleBattery) Init(app *App) error {
 }
 
 func (b *testLifecycleBattery) OnStart(context.Context) error {
+	if b.startErr != nil {
+		return b.startErr
+	}
 	b.started.Store(true)
 	return nil
 }
@@ -56,6 +70,46 @@ func TestTestHandlerRunsBatteryLifecycleAndCleanup(t *testing.T) {
 	})
 	if !bat.stopped.Load() {
 		t.Fatal("expected TestHandler t.Cleanup to invoke battery OnStop")
+	}
+}
+
+type fakeFatalTB struct {
+	testing.TB
+	cleanups []func()
+	fataled  bool
+}
+
+func (f *fakeFatalTB) Helper()                  {}
+func (f *fakeFatalTB) Context() context.Context { return context.Background() }
+func (f *fakeFatalTB) Cleanup(fn func())        { f.cleanups = append(f.cleanups, fn) }
+func (f *fakeFatalTB) Fatalf(string, ...any) {
+	f.fataled = true
+	panic("fake-fatal")
+}
+
+func TestTestHandlerCleansUpStartedBatteriesOnStartFailure(t *testing.T) {
+	first := &testLifecycleBattery{name: "first"}
+	second := &testLifecycleBattery{name: "second", startErr: errors.New("boom")}
+	app := NewApp(WithoutDefaultMiddleware())
+	app.RegisterBattery(first)
+	app.RegisterBattery(second, "first")
+
+	tb := &fakeFatalTB{TB: t}
+	func() {
+		defer func() { _ = recover() }()
+		TestHandler(tb, app)
+	}()
+	if !tb.fataled {
+		t.Fatal("expected TestHandler to call Fatalf when second battery fails OnStart")
+	}
+	if !first.started.Load() {
+		t.Fatal("expected first battery to have started before second failed")
+	}
+	for i := len(tb.cleanups) - 1; i >= 0; i-- {
+		tb.cleanups[i]()
+	}
+	if !first.stopped.Load() {
+		t.Fatal("expected cleanup registered before StartAll to stop already-started first battery")
 	}
 }
 

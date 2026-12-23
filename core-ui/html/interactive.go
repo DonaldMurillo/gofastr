@@ -3,6 +3,10 @@ package html
 import (
 	"strconv"
 	"strings"
+	"unicode"
+
+	xhtml "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -157,7 +161,7 @@ func ButtonHTML(cfg ButtonHTMLConfig) render.HTML {
 		btnType = "button"
 	}
 	setAttr(attrs, "type", btnType)
-	if cfg.AriaLabel != "" {
+	if strings.TrimSpace(cfg.AriaLabel) != "" {
 		setAttr(attrs, "aria-label", cfg.AriaLabel)
 	}
 	return render.Tag("button", attrs, cfg.Content)
@@ -174,21 +178,53 @@ func buttonHTMLHasAccessibleName(cfg ButtonHTMLConfig) bool {
 }
 
 func hasVisibleHTMLText(s string) bool {
-	inTag := false
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '<':
-			inTag = true
-		case '>':
-			inTag = false
-		case ' ', '\t', '\n', '\r':
-		default:
-			if !inTag {
-				return true
-			}
+	ctx := &xhtml.Node{Type: xhtml.ElementNode, DataAtom: atom.Button, Data: "button"}
+	nodes, err := xhtml.ParseFragment(strings.NewReader(s), ctx)
+	if err != nil {
+		return false
+	}
+	for _, n := range nodes {
+		if nodeHasVisibleText(n) {
+			return true
 		}
 	}
 	return false
+}
+
+func nodeHasVisibleText(n *xhtml.Node) bool {
+	if n.Type == xhtml.TextNode {
+		return strings.TrimFunc(n.Data, isBlankAccessibleRune) != ""
+	}
+	if n.Type == xhtml.ElementNode && isHiddenElement(n) {
+		return false
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if nodeHasVisibleText(c) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHiddenElement(n *xhtml.Node) bool {
+	switch strings.ToLower(n.Data) {
+	case "script", "style", "template", "noscript":
+		return true
+	}
+	for _, a := range n.Attr {
+		key := strings.ToLower(a.Key)
+		if key == "hidden" {
+			return true
+		}
+		if key == "aria-hidden" && strings.EqualFold(strings.TrimSpace(a.Val), "true") {
+			return true
+		}
+	}
+	return false
+}
+
+func isBlankAccessibleRune(r rune) bool {
+	return unicode.IsSpace(r) || r == '\u200b' || r == '\ufeff'
 }
 
 // Link produces an <a> element with the given href and text content. Required: Href and Text.

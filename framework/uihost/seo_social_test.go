@@ -54,7 +54,7 @@ func FuzzSocialKeyShortcut(f *testing.F) {
 
 type ogExtendedScreen struct{ bundle SEO }
 
-func (*ogExtendedScreen) Render() render.HTML          { return render.Raw("<p>post</p>") }
+func (*ogExtendedScreen) Render() render.HTML             { return render.Raw("<p>post</p>") }
 func (s *ogExtendedScreen) ScreenSEO(context.Context) SEO { return s.bundle }
 
 func TestOGSiteNameLocaleAndArticleTags(t *testing.T) {
@@ -133,5 +133,39 @@ func TestScreenArticleDoesNotDuplicateBlogPosting(t *testing.T) {
 	}
 	if strings.Contains(body, `"@type":"Article"`) {
 		t.Errorf("should not emit a duplicate Article JSON-LD alongside BlogPosting")
+	}
+}
+
+func TestWithOpenGraphSiteNameLocaleAndArticle(t *testing.T) {
+	a := app.NewApp("blog")
+	a.Register("/", &ogExtendedScreen{}, nil)
+	ds := New(a, WithOpenGraph(OG{
+		Title:    "Home",
+		SiteName: `Acme & "Co"`,
+		Locale:   "en_US",
+		Article: &OGArticle{
+			PublishedTime: "2026-12-23T00:00:00Z",
+			ModifiedTime:  "2026-12-24T00:00:00Z",
+			Author:        "Ada",
+			Tags:          []string{"go", "ssr"},
+		},
+	}))
+
+	w := httptest.NewRecorder()
+	ds.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	body := withoutPageMetadataMarkers(w.Body.String())
+
+	for _, want := range []string{
+		`<meta property="og:site_name" content="Acme &amp; &#34;Co&#34;">`,
+		`<meta property="og:locale" content="en_US">`,
+		`<meta property="article:published_time" content="2026-12-23T00:00:00Z">`,
+		`<meta property="article:modified_time" content="2026-12-24T00:00:00Z">`,
+		`<meta property="article:author" content="Ada">`,
+		`<meta property="article:tag" content="go">`,
+		`<meta property="article:tag" content="ssr">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("WithOpenGraph missing %q in head", want)
+		}
 	}
 }

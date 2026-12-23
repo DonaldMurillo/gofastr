@@ -68,9 +68,6 @@ func TestHandler(t testing.TB, app *App) http.Handler {
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("TestHandler: InitPlugins: %v", err)
 	}
-	if err := app.Batteries.StartAll(t.Context()); err != nil {
-		t.Fatalf("TestHandler: StartAll: %v", err)
-	}
 	t.Cleanup(func() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -78,6 +75,9 @@ func TestHandler(t testing.TB, app *App) http.Handler {
 			t.Errorf("TestHandler: StopAll: %v", err)
 		}
 	})
+	if err := app.Batteries.StartAll(t.Context()); err != nil {
+		t.Fatalf("TestHandler: StartAll: %v", err)
+	}
 	RecordSemanticCoverage(t, app)
 	return testRouterHandler(t, app)
 }

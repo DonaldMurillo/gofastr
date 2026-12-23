@@ -456,7 +456,11 @@ func indexBuiltinTokenValues(builtins map[string]string) (map[tokenPairSlot]stri
 		cat := style.TokenCategory(k)
 		light := strings.ToLower(strings.TrimSpace(builtins[k]))
 		dark := strings.ToLower(strings.TrimSpace(builtins["dark."+k]))
-		ps := tokenPairSlot{cat, light, dark}
+		effDark := dark
+		if effDark == "" {
+			effDark = light
+		}
+		ps := tokenPairSlot{cat, light, effDark}
 		if _, taken := owners[ps]; !taken {
 			owners[ps] = k
 		}
@@ -480,7 +484,11 @@ func DuplicateTokenValues(app []AppTokenAt, builtins map[string]string) []FileDi
 		cat := style.TokenCategory(a.Token.Key)
 		light := strings.ToLower(v)
 		dark := strings.ToLower(strings.TrimSpace(a.Token.Dark))
-		ps := tokenPairSlot{cat, light, dark}
+		effDark := dark
+		if effDark == "" {
+			effDark = light
+		}
+		ps := tokenPairSlot{cat, light, effDark}
 		prev, taken := owners[ps]
 		if !taken && dark == "" {
 			prev, taken = builtinLight[tokenLightSlot{cat, light}]
