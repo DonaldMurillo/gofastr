@@ -64,7 +64,7 @@ app.Router().Get("/files/{key...}", http.HandlerFunc(func(w http.ResponseWriter,
 }))
 ```
 
-- **Cleanup:** deleting a record (or erasing a user via `App.EraseUserData`) removes associated stored objects. A soft delete keeps them, so the record can be restored, until the row is purged.
+- **Cleanup:** deleting a record (or erasing a user via `App.EraseUserData`) removes associated stored objects. A soft delete keeps them, so the record can be restored, until the row is purged. A row that the database deletes through a foreign key (`OnDelete: entity.OnDeleteCascade`) leaves its objects in storage, because GoFastr does not see that delete. Delete those rows through their own CRUD handler first, for example in a `BeforeDelete` hook on the parent.
 
 ## Storage keys on JSON and in-process writes
 
