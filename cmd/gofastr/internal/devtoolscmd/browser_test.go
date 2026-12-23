@@ -33,6 +33,7 @@ func (homeScreen) Render() render.HTML {
 		island.NewIsland("orders", staticText("no orders")).WithPush().Render(),
 		render.HTML(`<div data-cui-poll="1h" data-cui-poll-src="/stats"></div>
 <output data-cui-signal="note"></output>
+<p data-cui-comp="long-one" id="an-element-with-an-id-as-long-as-the-kit-gives-the-filters-of-a-toolbar"></p>
 <a id="next" href="/next">Next</a>`),
 	)
 }
@@ -258,6 +259,9 @@ func TestPanelInDevTools(t *testing.T) {
 
 	waitFor(t, d.panel, "the island", rows("regions", "island", "orders", "takes server pushes"))
 	waitFor(t, d.panel, "the poll", rows("regions", "poll", "/stats", "every 1h"))
+	if w := eval[float64](t, d.panel, `[...document.querySelectorAll('[data-table=regions] [data-field=name]')].find((n) => n.textContent === 'long-one').closest('td, th').getBoundingClientRect().width`); w < 150 {
+		t.Errorf("a long element name leaves %v pixels for the component's name", w)
+	}
 	waitFor(t, d.panel, "the path", `document.getElementById('page-path').textContent === '/'`)
 	waitFor(t, d.panel, "the open stream", `document.getElementById('page-stream').textContent === 'open'`)
 

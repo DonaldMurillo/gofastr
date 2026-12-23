@@ -150,6 +150,16 @@ jobs:
             -o /tmp/cli-release
           (cd /tmp/cli-release && sha256sum -c checksums.txt)
 
+      # The browser DevTools extension, for people without the CLI and for
+      # the extension stores. The name carries no version, so
+      # releases/latest/download/gofastr-devtools.zip stays the newest one.
+      - name: Build the DevTools extension
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          go run ./cmd/gofastr devtools --zip=/tmp/gofastr-devtools.zip --version="$TAG"
+
       # main can move (or the tag can be force-updated) while the gate waits
       # for checks, so re-verify immediately before publishing: the window
       # between the gate's last check and `gh release create` is the only
@@ -195,5 +205,6 @@ jobs:
           gh release create "$TAG" --verify-tag --latest \
             --title "$TAG" --notes-file /tmp/notes.md \
             "/tmp/gofastr-site-${TAG}.tar.gz" "/tmp/gofastr-site-${TAG}.tar.gz.sha256" \
+            /tmp/gofastr-devtools.zip \
             /tmp/cli-release/*
           echo "created release for $TAG from its CHANGELOG.md section"

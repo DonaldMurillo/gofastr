@@ -185,6 +185,24 @@ func TestReleaseWorkflowInvokesGate(t *testing.T) {
 	}
 }
 
+// devtools.md sends people to the asset by its name.
+//
+//gofastr:test-reads /framework/docs/content/devtools.md
+func TestReleaseAttachesTheExtension(t *testing.T) {
+	const asset = "gofastr-devtools.zip"
+	built, published, ok := strings.Cut(workflowSource(t, "release.yml"), "gh release create \"$TAG\"")
+	if !ok || !strings.Contains(built, "devtools --zip=/tmp/"+asset+" ") || !strings.Contains(published, "/tmp/"+asset+" ") {
+		t.Errorf("release.yml does not build %s and attach it to the release", asset)
+	}
+	doc, err := os.ReadFile("../../framework/docs/content/devtools.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc), "/releases/latest/download/"+asset) {
+		t.Errorf("devtools.md does not link %s", asset)
+	}
+}
+
 // TestReleaseGate exercises the extracted gate (scripts/release-gate.sh)
 // against a stubbed `gh` and `git`, covering every hole the audit found.
 // The script is the contract; release.yml only invokes it.

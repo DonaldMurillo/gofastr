@@ -41,7 +41,7 @@ func TestDevtoolsWritesTheExtension(t *testing.T) {
 		if code != -1 || !strings.Contains(out, dir) || !strings.Contains(out, "chrome://extensions") {
 			t.Fatalf("%s: exit %d, output:\n%s", round, code, out)
 		}
-		want := []string{"devtools.html", "devtools.js", "manifest.json", "page.js", "panel.html", "panel.js"}
+		want := []string{"devtools.html", "devtools.js", "icon-128.png", "icon-16.png", "icon-32.png", "icon-48.png", "manifest.json", "page.js", "panel.html", "panel.js"}
 		if got := names(t, dir); !slices.Equal(got, want) {
 			t.Fatalf("%s: files = %v, want %v", round, got, want)
 		}
@@ -94,7 +94,7 @@ func TestDevtoolsRefusesAnotherDirectory(t *testing.T) {
 
 func TestDevtoolsUsage(t *testing.T) {
 	dir := t.TempDir()
-	for _, args := range [][]string{{"--dir"}, {"--dir=" + dir}, {dir, "second"}, {"-x"}} {
+	for _, args := range [][]string{{"--dir"}, {"--dir=" + dir}, {dir, "second"}, {"-x"}, {"--zip"}, {"--version=v1.2.3"}, {"--zip=a.zip", dir}} {
 		if code, out := run(t, args...); code != 2 || !strings.Contains(out, "Usage: gofastr devtools") {
 			t.Errorf("%v: exit %d, output:\n%s", args, code, out)
 		}
@@ -117,7 +117,7 @@ func TestExtensionAsksForNoPermission(t *testing.T) {
 	if err := json.Unmarshal(last.body, &m); last.name != "manifest.json" || err != nil {
 		t.Fatalf("%s: %v", last.name, err)
 	}
-	allowed := []string{"manifest_version", "name", "description", "version", "version_name", "devtools_page"}
+	allowed := []string{"manifest_version", "name", "description", "version", "version_name", "devtools_page", "icons"}
 	for key := range m {
 		if !slices.Contains(allowed, key) {
 			t.Errorf("the manifest declares %q: the panel reads the inspected page through DevTools and needs no access of its own", key)

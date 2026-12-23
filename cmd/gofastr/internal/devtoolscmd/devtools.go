@@ -27,15 +27,21 @@ type manifest struct {
 	Version         string `json:"version"`
 	VersionName     string `json:"version_name"`
 	DevtoolsPage    string `json:"devtools_page"`
+
+	Icons map[string]string `json:"icons"`
 }
 
-// RunDevtools implements `gofastr devtools [dir]`.
+// RunDevtools implements `gofastr devtools [dir]` and `gofastr devtools --zip=<file>`.
 func RunDevtools(args []string) {
 	if cli.HasHelpFlag(args) {
 		printHelp()
 		return
 	}
-	if len(args) > 1 || len(args) == 1 && cli.IsFlagToken(args[0]) {
+	if len(args) > 0 && cli.IsFlagToken(args[0]) {
+		runPack(args)
+		return
+	}
+	if len(args) > 1 {
 		cli.UsageFail("Usage: gofastr devtools [dir]")
 		return
 	}
@@ -63,12 +69,17 @@ func printHelp() {
 
 Usage:
   gofastr devtools [dir]
+  gofastr devtools --zip=<file.zip> [--version=<version>]
 
 Writes an unpacked extension for Chrome, Edge and other Chromium browsers
 to [dir] (default $XDG_DATA_HOME/gofastr/devtools or
 ~/.local/share/gofastr/devtools). It adds a GoFastr tab to DevTools with
 the page's islands, signals, requests and events, and, for an app under
-gofastr dev, its routes and logs. See "gofastr docs devtools".`)
+gofastr dev, the server's log and its routes. See "gofastr docs devtools".
+
+With --zip it packs the same extension into one file, to hand out or to
+upload to a browser's extension store. --version is the version it carries
+(default: this gofastr's own).`)
 }
 
 func outputDir(args []string) (string, error) {
@@ -133,6 +144,10 @@ type file struct {
 }
 
 func extensionFiles(version string) ([]file, error) {
+	icons, iconNames, err := iconFiles()
+	if err != nil {
+		return nil, err
+	}
 	m, err := json.MarshalIndent(manifest{
 		ManifestVersion: 3,
 		Name:            extensionName,
@@ -140,14 +155,15 @@ func extensionFiles(version string) ([]file, error) {
 		Version:         numericVersion(version),
 		VersionName:     version,
 		DevtoolsPage:    "devtools.html",
+		Icons:           iconNames,
 	}, "", "  ")
 	if err != nil {
 		return nil, err
 	}
-	files := []file{
-		{"devtools.html", []byte(devtoolsPage())},
-		{"panel.html", []byte(panelPage())},
-	}
+	files := append(icons,
+		file{"devtools.html", []byte(devtoolsPage())},
+		file{"panel.html", []byte(panelPage())},
+	)
 	for _, name := range []string{"devtools.js", "page.js", "panel.js"} {
 		body, err := scripts.ReadFile("extension/" + name)
 		if err != nil {
@@ -158,13 +174,16 @@ func extensionFiles(version string) ([]file, error) {
 	return append(files, file{"manifest.json", append(m, '\n')}), nil
 }
 
-// numericVersion is version as a manifest takes it: up to three dotted
-// numbers, or 0.0.0 for a build without a release version.
+// noVersion loads as an unpacked extension only.
+const noVersion = "0.0.0"
+
+// numericVersion is version as a manifest takes it: three dotted numbers, or
+// noVersion for a build without a release version.
 func numericVersion(version string) string {
 	core, _, _ := strings.Cut(strings.TrimPrefix(version, "v"), "-")
 	var major, minor, patch uint16
 	if n, err := fmt.Sscanf(core, "%d.%d.%d", &major, &minor, &patch); err != nil || n != 3 {
-		return "0.0.0"
+		return noVersion
 	}
 	return fmt.Sprintf("%d.%d.%d", major, minor, patch)
 }
