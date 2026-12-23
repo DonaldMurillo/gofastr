@@ -611,7 +611,7 @@ func callsRegisterBehavior(file *ast.File) bool {
 	return found
 }
 
-var nonBrowserScriptDirs = []string{"testdata", "bench", "e2e", "scripts"}
+var topLevelToolScriptDirs = []string{"bench", "e2e", "scripts"}
 
 // appScripts returns the app's own browser JavaScript: no minified file, test
 // script, fixture, Node.js CLI script, or source of the framework itself.
@@ -634,12 +634,11 @@ func isNonBrowserScriptPath(rel string) bool {
 	if strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") || strings.Contains(base, ".config.") {
 		return true
 	}
-	for _, seg := range strings.Split(rel, "/") {
-		if slices.Contains(nonBrowserScriptDirs, seg) {
-			return true
-		}
+	segs := strings.Split(rel, "/")
+	if slices.Contains(segs, "testdata") {
+		return true
 	}
-	return false
+	return len(segs) > 1 && slices.Contains(topLevelToolScriptDirs, segs[0])
 }
 
 func hasNodeShebang(body []byte) bool {
