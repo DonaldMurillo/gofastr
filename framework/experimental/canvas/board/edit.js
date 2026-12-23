@@ -37,7 +37,7 @@
   // another asks for the same signal. So one goes at a time: a board waits for
   // the page's other controls of that signal and for the boards of a page
   // before, and those controls are inert while one of them or a board saves.
-  const ASKS = 'data-cui-rpc-signal', saving = new Set();
+  const ASKS = 'data-cui-rpc-signal', saving = new Set(), waiting = new Set();
   const the = (signal) => '[' + ASKS + '="' + CSS.escape(signal) + '"]';
   const asking = (signal) => signal ? [...document.querySelectorAll(the(signal)), ...saving].filter((el) => el.getAttribute(ASKS) === signal) : [];
   const out = (el) => el.hasAttribute('aria-busy');
@@ -49,7 +49,7 @@
   }).observe(el, { attributeFilter: ['aria-busy'] });
   new MutationObserver((all) => all.forEach(({ target }) => {
     const signal = target.getAttribute(ASKS);
-    if (!signal || !out(target) || ![...document.querySelectorAll('[data-fui-board-edit] > template')].some((el) => el.content.querySelector(the(signal)))) return;
+    if (!out(target) || ![...document.querySelectorAll('[data-fui-board-edit] > template')].some((el) => el.content.querySelector(the(signal)))) return;
     const others = asking(signal).filter((el) => el !== target && !el.inert && !el.contains(document.activeElement));
     others.forEach((el) => { el.inert = true; });
     idle(target, () => others.forEach((el) => { el.inert = false; }));
@@ -67,8 +67,13 @@
     if (b.out || !b.queue.length) return;
     const item = b.queue[0], form = formOf(b, item.kind);
     if (!form) return done(b, item);
-    const busy = asking(form.getAttribute(ASKS)).find(out);
-    if (busy) return idle(busy, () => next(b));
+    // A form that was just sent is not busy yet, but it is in saving.
+    const busy = asking(form.getAttribute(ASKS)).find((el) => saving.has(el) || out(el));
+    if (busy) {
+      waiting.add(b);
+      if (!saving.has(busy)) idle(busy, wake);
+      return;
+    }
     // The form of a refused request stays until now: its error is shown by it.
     b.copy?.remove();
     const copy = b.out = b.copy = document.importNode(form, true);
@@ -87,6 +92,12 @@
     // An answer finds its form gone, and does nothing to the page that is here now.
     if (!b.root.isConnected) copy.remove();
   }
+  // wake lets the boards that waited for another request send theirs.
+  function wake() {
+    const all = [...waiting];
+    waiting.clear();
+    all.forEach(next);
+  }
   function done(b, item) {
     if (b.queue[0] !== item) return;
     b.queue.shift();
@@ -96,6 +107,7 @@
     if (item.ok && item.said) say(b, 'joined', item.said);
     draw(b);
     next(b);
+    wake();
   }
   // settle lets go of the place a move is held at: the server has it now, says
   // another in the board it answered with (fresh), or refused it.
@@ -160,7 +172,7 @@
 
   kit.grab = (b, e, free) => {
     const node = e.target.closest(NODE), port = e.target.closest(OUT), grip = node?.querySelector(GRIP);
-    if (port) return { id: idOf(port), start: () => begin(b, idOf(port), outOf(port)), move: aim, end: stop, done(e) {
+    if (port) return { start: () => begin(b, idOf(port), outOf(port)), move: aim, end: stop, done(e) {
       const to = join && target(b, e);
       if (to) finish(to);
     } };
