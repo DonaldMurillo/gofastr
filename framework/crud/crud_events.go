@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -145,12 +146,34 @@ func (ch *CrudHandler) EmitEvent(ctx context.Context, eventType string, record a
 		} else if tx, ok := ch.DB.(*sql.Tx); ok {
 			ch.emitAfterAmbientTx(ctx, tx, eventType, record)
 		} else {
-			ch.Events.EmitAsync(ctx, event.Event{Type: eventType, Data: ch.eventData(ctx, record)})
+			publish(ctx, ch.Events, eventType, ch.eventData(ctx, record))
 		}
 	}
 	if ch.Outbox != nil {
 		ch.Outbox.Nudge()
 	}
+}
+
+func publish(ctx context.Context, bus *event.EventBus, eventType string, data any) {
+	bus.EmitAsync(subscriberCtx{ctx}, event.Event{Type: eventType, Data: data})
+}
+
+// subscriberCtx is a writer's context without the marks put on it for the write.
+type subscriberCtx struct{ context.Context }
+
+var markPkgs = []string{
+	reflect.TypeFor[subscriberCtx]().PkgPath(), reflect.TypeFor[owner.Extractor]().PkgPath(), reflect.TypeFor[tenant.TenantConfig]().PkgPath(),
+}
+
+func (c subscriberCtx) Value(key any) any {
+	switch key.(type) {
+	case nil, brokeredCallKey, auditRequestKey, auditOperationKey:
+	default:
+		if slices.Contains(markPkgs, reflect.TypeOf(key).PkgPath()) {
+			return nil
+		}
+	}
+	return c.Context.Value(key)
 }
 
 func (ch *CrudHandler) eventStreamReauthInterval() time.Duration {
@@ -583,7 +606,7 @@ func (ch *CrudHandler) emitAfterAmbientTx(ctx context.Context, tx *sql.Tx, event
 		data := ch.eventData(ctx, record)
 		bus := ch.Events
 		q.Add(func() {
-			bus.EmitAsync(ctx, event.Event{Type: eventType, Data: data})
+			publish(ctx, bus, eventType, data)
 		})
 		return
 	}
@@ -635,7 +658,7 @@ func (ch *CrudHandler) emitAfterAmbientTx(ctx context.Context, tx *sql.Tx, event
 		if !committed {
 			return
 		}
-		bus.EmitAsync(ctx, event.Event{Type: eventType, Data: data})
+		publish(ctx, bus, eventType, data)
 	}()
 }
 

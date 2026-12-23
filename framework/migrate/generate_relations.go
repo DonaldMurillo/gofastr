@@ -202,25 +202,28 @@ func (g *generation) rebuildKeys() map[string][]liveFK {
 	return fks
 }
 
+// creationOrder has SQLite create the new tables that one leads to before it.
 func (g *generation) creationOrder() []*entity.Entity {
-	var out []*entity.Entity
-	for _, ent := range g.ordered {
-		out = append(append(out, g.newParents(ent)...), ent)
+	if g.dialect != DialectSQLite {
+		return g.ordered
 	}
-	seen := map[*entity.Entity]bool{}
-	return slices.DeleteFunc(out, func(ent *entity.Entity) bool {
-		again := seen[ent]
-		seen[ent] = true
-		return again
-	})
-}
-
-func (g *generation) newParents(ent *entity.Entity) []*entity.Entity {
 	var out []*entity.Entity
-	for _, fk := range g.relations[ent] {
-		if g.dialect == DialectSQLite && g.exists(ent) && !g.exists(fk.target) {
-			out = append(out, fk.target)
+	placed := map[*entity.Entity]bool{}
+	var place func(ent *entity.Entity)
+	place = func(ent *entity.Entity) {
+		if placed[ent] {
+			return
 		}
+		placed[ent] = true
+		for _, fk := range g.relations[ent] {
+			if !g.exists(fk.target) {
+				place(fk.target)
+			}
+		}
+		out = append(out, ent)
+	}
+	for _, ent := range g.ordered {
+		place(ent)
 	}
 	return out
 }
@@ -254,23 +257,32 @@ func (g *generation) addReferences(ent *entity.Entity, changes []SchemaChange) {
 
 func (g *generation) checkPivots() error {
 	for ent, rel := range generatedPivots(g.ordered, g.all) {
-		recorded := lookupFKsCase(g.recorded.fks, rel.Through)
-		if recorded == nil {
-			continue
-		}
 		spec, err := buildPivotSpec(ent, rel, g.all, g.dialect)
 		if err != nil {
 			return err
 		}
-		for i, fk := range recorded {
-			if ref := entityForTable(g.all, fk.refTable); ref != nil {
-				recorded[i].refCols = renamedColumns(fk.refCols, g.renames(ref))
-			}
-		}
-		g.recorded.beforeKeyChanges(spec)
-		if err := spec.checkKeys(recorded); err != nil {
-			return err
+		if err := g.checkPivot(spec); err != nil {
+			return g.thenByHand(err, spec.Safe)
 		}
 	}
 	return nil
+}
+
+func (g *generation) checkPivot(spec pivotSpec) error {
+	if cols := lookupTableCols(g.prev.Tables, spec.Safe); len(cols) > 0 {
+		if err := checkPivotColumns(spec, cols, g.dialect); err != nil {
+			return err
+		}
+	}
+	recorded := lookupFKsCase(g.recorded.fks, spec.Safe)
+	if recorded == nil {
+		return nil
+	}
+	for i, fk := range recorded {
+		if ref := entityForTable(g.all, fk.refTable); ref != nil {
+			recorded[i].refCols = renamedColumns(fk.refCols, g.renames(ref))
+		}
+	}
+	g.recorded.beforeKeyChanges(spec)
+	return spec.checkKeys(recorded)
 }

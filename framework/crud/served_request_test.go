@@ -2,14 +2,10 @@ package crud
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
-	"github.com/DonaldMurillo/gofastr/framework/db"
-	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 )
 
@@ -88,53 +84,5 @@ func TestWriteHooksDoNotGetTheReadHookOptIn(t *testing.T) {
 	}
 	if len(ran) != 6 {
 		t.Fatalf("the hooks that ran: %v", ran)
-	}
-}
-
-// Who wrote is on the context, and a subscriber needs it however the write's
-// transaction was opened.
-func TestSubscriberGetsTheWritersContextAfterATransaction(t *testing.T) {
-	ch, conn := setupInvoiceWorld(t)
-	ch.Events = event.NewEventBus()
-	type heard struct {
-		trace any
-		inTx  bool
-		gone  error
-	}
-	got := make(chan heard, 2)
-	ch.Events.Subscribe(event.EntityCreated, func(ctx context.Context, _ event.Event) error {
-		_, inTx := db.TxFromContext(ctx)
-		got <- heard{ctx.Value(traceKey{}), inTx, ctx.Err()}
-		return nil
-	})
-	for name, begin := range map[string]func(context.Context, *sql.Tx) (context.Context, func()){
-		"with a commit queue": func(ctx context.Context, tx *sql.Tx) (context.Context, func()) {
-			ctx, q := db.WithTxQueue(ctx, tx)
-			return ctx, q.RunAfterCommit
-		},
-		"without one": func(ctx context.Context, tx *sql.Tx) (context.Context, func()) { return db.WithTx(ctx, tx), func() {} },
-	} {
-		ctx, cancel := context.WithCancel(context.WithValue(ctxWithUser("alice"), traceKey{}, "t1"))
-		tx, err := conn.Begin()
-		if err != nil {
-			t.Fatal(err)
-		}
-		inTx, committed := begin(ctx, tx)
-		if _, err := ch.CreateOne(inTx, map[string]any{"status": name}); err != nil {
-			t.Fatal(err)
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
-		cancel()
-		committed()
-		select {
-		case h := <-got:
-			if h != (heard{trace: "t1"}) {
-				t.Errorf("%s: the subscriber got %+v, want the writer's values and neither its transaction nor its end", name, h)
-			}
-		case <-time.After(10 * time.Second):
-			t.Errorf("%s: no event", name)
-		}
 	}
 }

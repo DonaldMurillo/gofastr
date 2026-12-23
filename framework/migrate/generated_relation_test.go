@@ -296,6 +296,14 @@ func TestGeneratedRelationClosesACircle(t *testing.T) {
 		"on its old column": {back + "posts FOREIGN KEY (best_id) REFERENCES articles(id)", []fkReg{{plain(link)}, {closed, articles}}},
 	}
 	for _, d := range []migrate.Dialect{migrate.DialectSQLite, migrate.DialectPostgres} {
+		if d == migrate.DialectPostgres {
+			tags, slugged := entity.Define("tags", keyedOn("tags", "id")), entity.Define("tags", keyedOn("tags", "slug"))
+			slugged.Config.Renames = map[string]string{"id": "slug"}
+			tagged := relatedTo(entity.Define("articles", keyedOn("articles", "id", schema.Field{Name: "post_id", Type: schema.String}, schema.Field{Name: "tag_id", Type: schema.String})),
+				articles.Config.Relations[0], entity.BelongsTo("tag", "tags", "tag_id"))
+			cases["as another key is renamed"] = relationCase{"articles FOREIGN KEY (post_id) REFERENCES posts(id)\narticles FOREIGN KEY (tag_id) REFERENCES tags(slug)\nposts FOREIGN KEY (best_id) REFERENCES articles(id)",
+				[]fkReg{{plain(link), tags}, {closed, slugged, tagged}}}
+		}
 		checkRelations(t, d, cases)
 		t.Run(string(d)+" with rows", func(t *testing.T) {
 			db := testdb.Open(t, d)
@@ -308,6 +316,30 @@ func TestGeneratedRelationClosesACircle(t *testing.T) {
 				t.Error("a post took the key of an article that is not there")
 			}
 		})
+	}
+}
+
+// Dropping the old copy of posts deletes from the new table too, for which
+// SQLite looks for every table that one references, and that those do.
+func TestTablesOfACircleComeBeforeItsRebuild(t *testing.T) {
+	text := func(name string) schema.Field { return schema.Field{Name: name, Type: schema.String} }
+	posts := entity.Define("posts", keyedOn("posts", "id", text("best_id")))
+	writers := relatedTo(entity.Define("writers", keyedOn("writers", "id", text("team_id"))),
+		onDelete(entity.BelongsTo("team", "zteams", "team_id"), entity.OnDeleteCascade))
+	teams := relatedTo(entity.Define("zteams", keyedOn("zteams", "id", text("lead_id"))), entity.BelongsTo("lead", "writers", "lead_id"))
+	for _, d := range bothDialects {
+		for _, name := range []string{"articles", "replies"} { // before and after posts
+			t.Run(string(d)+" "+name, func(t *testing.T) {
+				db, closed := testdb.Open(t, d), relatedTo(posts, entity.BelongsTo("best", name, "best_id"))
+				added := relatedTo(entity.Define(name, keyedOn(name, "id", text("post_id"), text("author_id"))),
+					onDelete(entity.BelongsTo("post", "posts", "post_id"), entity.OnDeleteCascade), entity.BelongsTo("author", "writers", "author_id"))
+				before, after := migrate.Plan{Registry: fkReg{posts}}, migrate.Plan{Registry: fkReg{closed, added, writers, teams}}
+				genChain(t, db, d, before)
+				fkExec(t, db, "INSERT INTO posts (id) VALUES ('p')")
+				genChain(t, db, d, before, after)
+				fkExec(t, db, "INSERT INTO "+name+" (id, post_id) VALUES ('a', 'p')", "UPDATE posts SET best_id = 'a'")
+			})
+		}
 	}
 }
 

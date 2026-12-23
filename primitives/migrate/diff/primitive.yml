@@ -173,13 +173,14 @@ invariants:
       - test: framework/migrate.TestSweepDiffSkipsOtherDialectRoutines
       - test: framework/migrate.TestRoutineRemovalWithoutDownRefused
   - id: generated-file-follows-relations
-    rule: A generated file changes a kept table's foreign keys from the ones its recorded CREATE TABLE holds to the declared ones. Postgres drops the old ones before the table changes and adds the new ones after them, except those onto a table whose key changes, which the key change adds; SQLite adds a new column that has no default, in its RawType neither, with its REFERENCES and rebuilds the table for any other change, after creating a new table that it references. A table with no recorded CREATE TABLE is not compared, and a quoted mixed-case column keeps its foreign key.
+    rule: A generated file changes a kept table's foreign keys from the ones its recorded CREATE TABLE holds to the declared ones. Postgres drops the old ones before the table changes and adds the new ones after them, except those onto a table whose key changes, which the key change adds; SQLite adds a new column that has no default, in its RawType neither, with its REFERENCES and rebuilds the table for any other change, after creating every new table that it leads to. A table with no recorded CREATE TABLE is not compared, and a quoted mixed-case column keeps its foreign key.
     enforced_by:
       - test: framework/migrate.TestFileLeavesAQuotedColumnItsKey
       - test: framework/migrate.TestGeneratedFileFollowsChangedRelations
       - test: framework/migrate.TestGeneratedRelationIsReadAsDeclared
       - test: framework/migrate.TestGeneratedRelationMeetsPostgresKeyChange
       - test: framework/migrate.TestGeneratedRelationClosesACircle
+      - test: framework/migrate.TestTablesOfACircleComeBeforeItsRebuild
       - test: framework/migrate.TestGeneratedRelationOntoAnotherSchema
       - test: framework/migrate.TestGeneratedRelationSkipsWhatStays
       - test: framework/migrate.TestSameRelationGeneratesNothing
@@ -219,6 +220,13 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestRepointedPivotRefused
       - test: framework/migrate.TestPivotOverATableWithoutKeysRefused
+  - id: change-by-hand-is-recorded-by-name
+    rule: The refusal of a SQLite rebuild or of a changed pivot names the table to pass in MigrationFileOptions.ByHand (--by-hand), which records that table as the plan declares it, or as gone, and generates every other change. A name neither the plan nor the snapshot has is an error, and a run that fails leaves the snapshot as it was.
+    enforced_by:
+      - test: framework/migrate.TestChangeMadeByHandIsTakenAsMade
+      - test: framework/migrate.TestByHandNamesATable
+      - test: cmd/gofastr/internal/migratecmd.TestGenerateGoesOnAfterAMigrationByHand
+      - test: framework.TestMainMigrateGenerateByHand
   - id: generated-file-holds-no-directive
     rule: A generated file whose Up, Down or name holds a line the runner reads as a -- +migrate directive, near misses included, is refused, never written.
     enforced_by:

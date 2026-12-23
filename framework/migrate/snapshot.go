@@ -38,6 +38,8 @@ type SchemaSnapshot struct {
 	// Views and Routines are the declared views and routines by name.
 	Views    map[string]RoutineDef `json:"views,omitempty"`
 	Routines map[string]RoutineDef `json:"routines,omitempty"`
+
+	byHand []string // the tables of takeByHand
 }
 
 // RoutineDef is the snapshot record of a view or routine.
@@ -171,6 +173,39 @@ func retainSnapshotTable(next *SchemaSnapshot, prev SchemaSnapshot, table string
 	copySnapshotTableEntry(&next.Indices, prev.Indices, table, slices.Clone[[]string])
 	copySnapshotTableEntry(&next.PrimaryKeys, prev.PrimaryKeys, table, slices.Clone[[]string])
 	copySnapshotTableEntry(&next.UniqueColumns, prev.UniqueColumns, table, slices.Clone[[]string])
+}
+
+func (s *SchemaSnapshot) takeByHand(plan Plan, dialect Dialect, tables []string) error {
+	declared := snapshotFromPlan(plan, dialect, s)
+	s.byHand = tables
+	for _, table := range tables {
+		is := func(name string) bool { return tableKey(dialect, name) == tableKey(dialect, table) }
+		known := false
+		for name := range s.Tables {
+			if is(name) {
+				known = true
+				s.forgetTable(name)
+			}
+		}
+		for name := range declared.Tables {
+			if is(name) {
+				known = true
+				retainSnapshotTable(s, declared, name)
+			}
+		}
+		if !known {
+			return fmt.Errorf("--by-hand names %q, which is no table that this app's migrations make", table)
+		}
+	}
+	return nil
+}
+
+func (s *SchemaSnapshot) forgetTable(table string) {
+	delete(s.Tables, table)
+	delete(s.TableDDL, table)
+	delete(s.Indices, table)
+	delete(s.PrimaryKeys, table)
+	delete(s.UniqueColumns, table)
 }
 
 func copySnapshotTableEntry[V any](next *map[string]V, prev map[string]V, table string, clone func(V) V) {
