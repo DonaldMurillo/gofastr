@@ -193,13 +193,14 @@ invariants:
       - test: framework/migrate.TestSweepCorePivotIndexNameIsClaimed
       - test: framework/migrate.TestSweepCoreIndexNamesCompareCut
   - id: changed-index-is-replaced-by-the-diff
-    rule: DiffSchema drops and creates an index the database holds under a declared name with another uniqueness or other columns, putting back the Postgres foreign keys that sit on it, and leaves a partial index alone unless the declared one is unique and it is not.
+    rule: DiffSchema drops and creates an index the database holds under a declared name with another uniqueness or other columns, putting back the Postgres foreign keys that sit on it, and leaves a partial index alone unless the declared one is unique and it is not. A replacement that is no longer unique is Destructive.
     enforced_by:
       - test: framework/migrate.TestChangedIndexIsReplacedByDiff
       - test: framework/migrate.TestDiffReplacesOnlyDeclarableIndexes
       - test: framework/migrate.TestDiffReplacesAnIndexUnderAForeignKey
       - test: framework/migrate.TestDiffReplacesAConstraintsIndex
       - test: framework/migrate.TestDiffKeepsAPartialUniqueIndex
+      - test: framework/migrate.TestGivingUpUniquenessIsDestructive
   - id: boot-warns-of-a-unique-index-not-in-force
     rule: Boot drops no index; it logs one warning per declared unique index that the database lacks, holds without its uniqueness or holds on other columns, naming the table, the index and the way out, and none for an index that is partial, on an expression, or different only in column order, direction or the 63-byte cut of its name.
     enforced_by:

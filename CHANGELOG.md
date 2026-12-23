@@ -737,7 +737,8 @@ few lines, and link the PR or the docs page for the rest.
   in `DiffSchema`. Before, the whole migration failed with a foreign key
   error.
 - An index you change under the same name, by making it unique or moving it to
-  other columns, is now replaced by `DiffSchema`. Before, boot and
+  other columns, is now replaced by `DiffSchema`. When the new index is not
+  unique any more, that needs `AllowDestructive`. Before, boot and
   `DiffSchema` both left the old index in place without a message, so the
   table went on taking rows the new index should refuse. Boot still drops
   nothing, and now logs a warning for each unique index you declared that the
