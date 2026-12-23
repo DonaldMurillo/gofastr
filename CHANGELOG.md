@@ -209,6 +209,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- An app logs a warning at its start for each foreign key you declared that the
+  database lacks, or holds with another target or `OnDelete`. A start adds none
+  to a table that is already there, and nothing said so.
 - `list -o table` of a generated CLI no longer ends the last page of a
   `--cursor` list with "page 0/0, 0 total". With `--fields`, the table draws
   only the columns the server answered with, `created_at` included, and no

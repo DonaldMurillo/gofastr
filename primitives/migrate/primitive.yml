@@ -173,6 +173,12 @@ invariants:
       - test: framework/migrate.TestChangedIndexIsReplacedByDiff
       - test: framework/migrate.TestBootWarnsWhenAnIndexNameIsTaken
       - test: framework/migrate.TestBootAcceptsHarmlessIndexDifference
+  - id: boot-warns-of-a-missing-foreign-key
+    rule: Boot adds no foreign key to a table that is already there; after its changes it logs one warning per declared foreign key that the database lacks or holds with another target or ON DELETE action, naming the table, the key and the way out, and none for a key held under another name, for a relation that declares no key on its own table, for the owner column or for an unmanaged entity's table.
+    enforced_by:
+      - test: framework/migrate.TestBootWarnsOfAMissingForeignKey
+      - test: framework/migrate.TestBootWarnsOfAForeignKeyWithAnotherAction
+      - test: framework/migrate.TestBootAcceptsTheForeignKeysThereAre
   - id: unqualified-table-shares-its-schemas-index-names
     rule: The index-name check puts a table named without a schema in main on SQLite and, on Postgres, in the connection's current schema for boot and DiffSchema and in public for a generated file, so naming the schema on one table hides no clash with a table that leaves it off, and two spellings of one table claim one index.
     enforced_by:
