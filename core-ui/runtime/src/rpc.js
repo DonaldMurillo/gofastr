@@ -108,6 +108,10 @@
   // named access), and the call threw or read the control instead.
   // Read at call time: a page without the DOM classes (a test harness)
   // still evaluates the module.
+  // _pane is the intercept layer and its entry that the address stands for,
+  // none on a page. While a navigation loads, the address is that of the page
+  // to come: NaN, which equals nothing.
+  const _pane = () => NS._navBase ? NaN : JSON.stringify(history.state?.cui);
   // _gone reports whether the page of a dispatch at page generation e
   // (NS._navShown) is gone: a client navigation committed another page
   // since, or form, when given, left the document.
@@ -243,21 +247,21 @@
     let url = p ? p.url : (a ? a[3] : _ga(node, 'data-cui-rpc'));
     const method = p ? p.method : ((a ? a[4] : _ga(node, 'data-cui-rpc-method')) || 'POST').toUpperCase();
     const sn = !p && _ga(node, 'data-cui-rpc-signal');
-    const dismiss = !p && _ha(node, 'data-cui-rpc-close');
-    const et = p ? null : _ga(node, 'data-cui-rpc-error-toast');
-    const ot = p ? null : _ga(node, 'data-cui-rpc-success-toast');
+    const dismiss = _ha(node, 'data-cui-rpc-close');
+    const et = _ga(node, 'data-cui-rpc-error-toast');
+    const ot = _ga(node, 'data-cui-rpc-success-toast');
 
     // src is node only when node is the form itself. Use prototype-safe _isF
     // so a control named "tagName" cannot shadow form identity.
     const src = p || _isF(node) ? node : node.form;
     const once = src === node && method === 'POST' && !opts?.input;
-    const reset = !p && src === node && _ha(node, 'data-cui-rpc-reset');
+    const reset = src === node && _ha(node, 'data-cui-rpc-reset');
     // The second press of a pair, landing after the first one's answer
     // emptied the form, would only earn an error about empty fields.
     if (_rz.has(node) && _eq(_rz.get(node), _edit(node))) return;
     // sig is a POST form's destination + payload, its lock's key.
     let body = p ? p.body : (a ? a[5] : _ga(node, 'data-cui-rpc-body'));
-    const en = p ? a[2] : ((a ? a[2] : src && _ga(src, 'enctype')) || '').toLowerCase();
+    const en = ((a ? a[2] : src && _ga(src, 'enctype')) || '').toLowerCase();
     const snap = a || [url, method, en, url, method, body];
     const sig = once && _sig(node, opts, url, p ? 0 : body);
     // A double click drops before the confirm asks; a changed save asks
@@ -285,7 +289,7 @@
       } catch (x) {
         // Core's own put-back is for a page without this module.
         if (!pick) throw x;
-        console.warn('[gofastr] confirm module unavailable');
+        console.warn('[gofastr] no confirm module');
         return _end(w);
       }
       if (pick) {
@@ -323,7 +327,7 @@
     // prefix (the kernel's _unlocalize).
     // nav is absent from the embed composition: no cache, nothing to name.
     const ro = !p && NS.invalidate && NS._unlocalize(NS._navBase ?? location.pathname + location.search);
-    const tok = { e: NS._navShown };
+    const tok = { e: NS._navShown }, pane = _pane();
     _la.set(src || node, tok);
     const st = () => _la.get(src || node) !== tok;
     const gone = () => st() || _gone(src, tok.e);
@@ -344,12 +348,9 @@
           // A form submits a button input only as its submitter: here
           // there is none, and each rode every request with its label.
           // An unchecked box or radio is not sent either.
-          if (c.disabled || _btn.test(c.type) || _cb.test(c.type) && !c.checked) continue;
-          if (c.selectedOptions) {
-            for (const o of c.selectedOptions) fd.append(c.name, o.value);
-            continue;
+          if (!c.disabled && !_btn.test(c.type) && (!_cb.test(c.type) || c.checked)) {
+            for (const o of c.selectedOptions || [c]) fd.append(c.name, o.value);
           }
-          fd.append(c.name, c.value);
         }
       }
     }
@@ -362,7 +363,7 @@
       } else body = opts?.json ?? _fj(fd, src);
     }
 
-    const widget = p ? '' : _E('closest', node, '[data-cui-widget]')?.getAttribute('data-cui-widget') || '';
+    const widget = !p && _E('closest', node, '[data-cui-widget]')?.getAttribute('data-cui-widget');
     // _w is the registered widget named n, never an inherited name.
     const _w = (n) => n && NS._widgets && Object.hasOwn(NS._widgets, n) && NS._widgets[n];
     const we = _w(widget);
@@ -394,7 +395,7 @@
         method,
         headers,
         body: body || undefined,
-        signal: ctl?.signal,
+        signal: ctl.signal,
         credentials: 'same-origin',
         redirect: 'follow',
       });
@@ -421,7 +422,7 @@
       }
       // A plain form follows its own redirect even when a live region
       // already redrew without it: the write went through on this page.
-      if (st() || _gone(p && r.redirected ? 0 : src, tok.e)) return;
+      if (st() || _gone(r.redirected && p ? 0 : src, tok.e)) return;
       if (r.redirected) {
         if (p) {
           if (r.url) {
@@ -479,7 +480,7 @@
             // The one error envelope every route answers: {error: "..."}.
             const m = JSON.parse(txt).error;
             if (typeof m === 'string') msg = m.slice(0, 300);
-          } catch (_) {}
+          } catch {}
           _et(et || NS.say('runtime.request_failed_status', 'Request failed ({{status}})', { status: r.status }), msg);
         }
         return;
@@ -499,10 +500,12 @@
       // during the body read.
       if (gone()) return;
       // The address says what the page now shows, so it waits for the whole
-      // answer. Past its limit of writes a browser throws, which _pushURL
-      // catches, or only leaves the entry as it was. An embed has no router
-      // and shares the host page's history: it writes none.
-      const ps = NS._pushURL && (r.headers.get('X-Gofastr-Push-State') || _ga(node, 'data-cui-push-state'));
+      // answer, and stays as it is when the reader went on meanwhile, to
+      // another page or in or out of a pane. Past its limit of writes a
+      // browser throws, which _pushURL catches, or only leaves the entry as
+      // it was. An embed has no router and shares the host page's history,
+      // so it writes none.
+      const ps = _pane() === pane && NS._pushURL && (r.headers.get('X-Gofastr-Push-State') || _ga(node, 'data-cui-push-state'));
       if (ps) {
         const at = history.state;
         NS._pushURL(ps);
@@ -542,7 +545,7 @@
         try {
           const tg = document.querySelector(scrollSel);
           queueMicrotask(() => tg?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
-        } catch (_) {}
+        } catch {}
       }
 
       _w(_ga(node, 'data-cui-rpc-refresh') || widget)?.pollNow?.();
@@ -552,15 +555,14 @@
       if (ot !== null) await NS._toastOrFallback?.({ variant: 'success', title: ot || NS.say('runtime.done', 'Done'), ttl: 6000, action: _ga(node, 'data-cui-rpc-success-action') });
       const dest = _ga(node, 'data-cui-rpc-navigate');
       if (dest && !left() && !NS._interceptReturn?.(dest, node)) {
-        try { NS.navigate(dest, { force: true }); }
-        catch (_) {}
+        try { NS.navigate(dest, { force: true }); } catch {}
       }
     } catch (err) {
-      if (ctl?.signal?.aborted || gone()) return;
+      if (ctl.signal?.aborted || gone()) return;
       if (p) {
         // The write may have committed. Surface the failure so the user does not
         // press submit again and duplicate it.
-        console.error('[gofastr] form submit could not complete', err);
+        console.error('[gofastr] form submit', err);
         _res(src, false);
         NS.toast?.({ variant: 'error', title: NS.say('runtime.submit_failed', 'Could not complete that submission.'),
           body: got ? '' : off ? NS.say('runtime.submit_offline', 'You are offline, so nothing was sent.') : NS.say('runtime.submit_lost', 'No answer came back. Check whether it went through before sending it again.'), ttl: 6000, lost: !got });
@@ -580,7 +582,7 @@
       if (_ctls.get(sn) === ctl) _ctls.delete(sn);
       if (busy) _rb.delete(node);
       _eds.delete(edit);
-      _end(w, got !== 2 && ctl?.signal?.aborted && 1);
+      _end(w, got !== 2 && ctl.signal?.aborted && 1);
       // A dispatch that took the node over owns its busy state now.
       if (_own.get(node) === tok) {
         // An after-disable that already ran keeps the node disabled.

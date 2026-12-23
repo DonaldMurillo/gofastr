@@ -19,8 +19,9 @@
   // another asks for the same signal. So they take turns. going has what a
   // request is out for: a control of the page, or a form of a board, which can be
   // the board of a page before, with its change. waiting has the boards whose
-  // turn it is not yet, and shut the controls that are inert meanwhile.
-  const going = new Map(), waiting = new Set(), shut = new Set();
+  // turn it is not yet, with the signal it waits for, and shut the controls that
+  // are inert meanwhile.
+  const going = new Map(), waiting = new Map(), shut = new Set();
   const signalOf = (el) => el.getAttribute(ASKS);
   const the = (signal) => '[' + ASKS + '="' + CSS.escape(signal) + '"]';
   const out = (el) => el.hasAttribute('aria-busy');
@@ -55,15 +56,18 @@
   function over(el, b) {
     going.delete(el);
     turns();
-    const all = new Set(b ? [b, ...waiting] : waiting);
+    const all = new Set(b ? [b, ...waiting.keys()] : waiting.keys());
     waiting.clear();
     all.forEach(next);
   }
   // A request that goes out all the same, of a control with the focus or a timer
-  // that ran, drops the one of a board.
+  // that ran, drops the one of a board. It came after all that the boards have.
+  const late = (b) => b.queue.forEach((one) => { one.late = true; });
   kit.asked = (el) => {
-    if (!signalOf(el) || going.has(el)) return;
-    going.forEach((item, form) => { if (item && signalOf(form) === signalOf(el)) item.drop(); });
+    const its = signalOf(el);
+    if (!its || going.has(el)) return;
+    going.forEach((item, form) => { if (item && signalOf(form) === its) item.drop(); });
+    waiting.forEach((signal, b) => { if (signal === its) late(b); });
     going.set(el, null);
     kit.idle(el, () => over(el));
     turns();
@@ -92,13 +96,13 @@
     : b.wires.some((wire) => JSON.stringify(wire) === JSON.stringify([from, out, to, into]));
   function next(b) {
     if (b.out || !b.queue.length) return;
-    const item = b.queue[0], late = b.root.isConnected ? [] : b.queue.filter((one) => one.late);
-    // Another request came after these, and the reader has gone to another page.
+    const item = b.queue[0], lost = b.root.isConnected ? [] : b.queue.filter((one) => one.late);
+    // Another request came after these, and the board is no longer on the page.
     // Sent now they could undo what that one did, and no one would see it. The
     // toast stays until it is closed.
-    if (late.length) {
-      if (late.some((one) => !one.ok)) NS._toastOrFallback?.({ variant: 'error', title: NS.say('', b.say.lost, { board: b.view.getAttribute('aria-label') }) });
-      late.forEach((one) => done(b, one));
+    if (lost.length) {
+      if (lost.some((one) => !one.ok)) NS._toastOrFallback?.({ variant: 'error', title: NS.say('', b.say.lost, { board: b.view.getAttribute('aria-label') }) });
+      lost.forEach((one) => done(b, one));
       return next(b);
     }
     const form = b.root.querySelector(':scope > template').content.querySelector('[data-fui-board-send="' + CSS.escape(item.kind) + '"]');
@@ -108,7 +112,7 @@
       done(b, item);
       return next(b);
     }
-    if ([...going.keys()].some((el) => signalOf(el) && signalOf(el) === signalOf(form))) return waiting.add(b);
+    if ([...going.keys()].some((el) => signalOf(el) && signalOf(el) === signalOf(form))) return waiting.set(b, signalOf(form));
     // The form of a refused request stays until now: its error is shown by it.
     b.copy?.remove();
     const copy = b.out = b.copy = document.importNode(form, true);
@@ -116,7 +120,7 @@
     Object.assign(item, { ok: null, dropped: false });
     item.drop = () => {
       item.dropped = true;
-      b.queue.forEach((one) => { one.late = true; });
+      late(b);
     };
     going.set(copy, item);
     for (const input of copy.querySelectorAll('input')) input.value = item.values[input.name];

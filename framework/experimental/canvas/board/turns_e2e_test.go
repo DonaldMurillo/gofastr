@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/cdp"
@@ -61,6 +62,10 @@ func TestAChangeOvertakenOnTheNextPage(t *testing.T) {
 	check := func(when, asked, said string) {
 		t.Helper()
 		chromedptest.MustDo(t, tab, poll(idle), poll(`(`+toasts+`).length > 0 || new Promise((r) => setTimeout(() => r(true), 500))`))
+		// The toast can be there before the server has the other request.
+		for i := 0; i < 200 && h.log() != asked; i++ {
+			time.Sleep(20 * time.Millisecond)
+		}
 		if got := h.log(); got != asked {
 			t.Errorf("%s the server was asked for %s, want %s", when, got, asked)
 		}
@@ -72,13 +77,13 @@ func TestAChangeOvertakenOnTheNextPage(t *testing.T) {
 	chromedptest.MustDo(t, tab, do(`hold()`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`))
 	chromedptest.MustDo(t, tab, leave("2")...)
 	chromedptest.MustDo(t, tab, do(`fire('#other')`), poll(`gates.length === 2`), do(`gates[1]()`))
-	check("after a control of the next page", "other", `Your last change to "Record 1" may not be saved.`)
+	check("after a control of the next page", "other", `Some changes to "Record 1" may not be saved.`)
 
 	// The request that came between was one of the page before.
 	chromedptest.MustDo(t, tab, do(`document.querySelector('#cui-toast-fallback').replaceChildren(); hold()`), step("a", "ArrowDown"), poll(`gates.length === 1`), do(`fire('#other')`), poll(`gates.length === 2`))
 	chromedptest.MustDo(t, tab, leave("1")...)
 	chromedptest.MustDo(t, tab, do(`gates[1]()`))
-	check("after a control of the page before", "other, other", `Your last change to "Three steps" may not be saved.`)
+	check("after a control of the page before", "other, other", `Some changes to "Three steps" may not be saved.`)
 
 	// Its answer came before the reader left, and the next change waited for it.
 	chromedptest.MustDo(t, tab, do(`document.querySelector('#cui-toast-fallback').replaceChildren(); hold()`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`), do(`fire('#other')`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`gates.length === 3`))
@@ -91,6 +96,17 @@ func TestAChangeOvertakenOnTheNextPage(t *testing.T) {
 	chromedptest.MustDo(t, tab, leave("1")...)
 	chromedptest.MustDo(t, tab, do(`fire('#other')`), poll(`gates.length === 2`), do(`body.error(new DOMException('', 'AbortError')); gates[1]()`))
 	check("after a change that the server took", "other, other, other, a to 40 60, b to 400 60, other", "")
+
+	// A move that waits for a control of its page is overtaken too, but only by a
+	// request for its own signal.
+	chromedptest.MustDo(t, tab, do(`hold(); fire('#other')`), poll(`gates.length === 1`), step("a", "ArrowDown"), poll(frames))
+	chromedptest.MustDo(t, tab, leave("2")...)
+	chromedptest.MustDo(t, tab, do(`document.querySelector('#more').setAttribute('data-cui-rpc-signal', 'else'); fire('#more')`), poll(`gates.length === 2`), do(`gates[1](); gates[0]()`), poll(`gates.length === 3`), do(`gates[2]()`))
+	check("after a control of another signal", "other, other, other, a to 40 60, b to 400 60, other, other, other, a to 40 80", "")
+	chromedptest.MustDo(t, tab, do(`hold(); fire('#other')`), poll(`gates.length === 1`), step("a", "ArrowDown"), poll(frames))
+	chromedptest.MustDo(t, tab, leave("1")...)
+	chromedptest.MustDo(t, tab, do(`fire('#other')`), poll(`gates.length === 2`), do(`gates[1]()`))
+	check("after a move that waited", "other, other, other, a to 40 60, b to 400 60, other, other, other, a to 40 80, other", `Some changes to "Record 2" may not be saved.`)
 }
 
 // A change goes once more only when its own request was dropped, and what waited

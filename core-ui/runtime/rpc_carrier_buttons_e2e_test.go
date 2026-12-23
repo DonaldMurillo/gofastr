@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -47,6 +48,11 @@ func TestNonFormCarrierLeavesButtonInputsOut(t *testing.T) {
   <input type="submit" name="sub" value="S">
   <input type="reset" name="rst" value="R">
   <input type="image" name="img" alt="I">
+  <select name="some" multiple><option selected>one</option><option>two</option><option selected>three</option></select>
+  <select name="one"><option>a</option><option selected>b</option></select>
+  <input type="checkbox" name="on" value="yes" checked>
+  <input type="checkbox" name="off" value="yes">
+  <input name="shut" value="x" disabled>
 </div>
 <script src="/__gofastr/runtime.js"></script></body></html>`)
 	})
@@ -69,6 +75,9 @@ func TestNonFormCarrierLeavesButtonInputsOut(t *testing.T) {
 	last := bodies[len(bodies)-1]
 	if last["q"] != "abc" || last["kept"] != "h" {
 		t.Fatalf("the carrier's own fields are missing: %v", last)
+	}
+	if got := fmt.Sprintf("%v %v %v %v %v", last["some"], last["one"], last["on"], last["off"], last["shut"]); got != "[one three] b yes <nil> <nil>" {
+		t.Errorf("the selects, the boxes and the disabled field send %s, want what a form sends", got)
 	}
 	for _, name := range []string{"btn", "sub", "rst", "img"} {
 		if _, ok := last[name]; ok {
