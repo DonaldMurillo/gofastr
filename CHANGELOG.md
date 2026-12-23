@@ -209,6 +209,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr validate` refuses a button link such as `/ /host`. The page that drew
+  it panicked. `ui.CheckLinkButtonHref` gives the reason a link is refused.
 - `gofastr validate` judges demo data as the app stores it. It refuses a whole
   number in quotes below `min`, `..` in an image address and `"1.0"` beside `1`
   in a unique decimal column. The first start on an empty database stopped at

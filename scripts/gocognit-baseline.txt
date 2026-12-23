@@ -703,7 +703,6 @@
 18 cmd/gofastr/internal/appspec/appspec_renames_test.go TestAuthFooterHrefRejectedAtValidate
 20 cmd/gofastr/internal/appspec/auth_screen_route_test.go TestScreenRefusesAuthMeRoute
 18 cmd/gofastr/internal/appspec/casing.go ToSnakeCase
-73 cmd/gofastr/internal/appspec/catalog_required.go validateCatalogRequired
 31 cmd/gofastr/internal/appspec/catalog_required_test.go TestCatalogTextPropRefusesNumber
 17 cmd/gofastr/internal/appspec/constraints_security_test.go TestConstraintFlagsRejectNonBools
 33 cmd/gofastr/internal/appspec/decode.go DecodeAppSpec
