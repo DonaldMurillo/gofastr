@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -154,5 +155,20 @@ func TestCommandExtensionStderrIsScrubbed(t *testing.T) {
 	}
 	if strings.ContainsAny(sink.String(), "\x1b\x07") {
 		t.Errorf("SECURITY: [terminal-injection] extension stderr reached the operator with escape bytes intact: %q", sink.String())
+	}
+}
+
+func TestCommandExtensionThatLeavesAProgramRunningAnswers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell probe")
+	}
+	prev := extensionWaitDelay
+	extensionWaitDelay = 300 * time.Millisecond
+	t.Cleanup(func() { extensionWaitDelay = prev })
+	ext := NewCommandExtension("forker", []string{"/bin/sh", "-c", `sleep 5 & printf '{"protocol_version":%d}' ` + strconv.Itoa(ProtocolVersion)}, io.Discard)
+	genCtx := &Context{ProjectDir: t.TempDir(), Files: NewFileSet(), Metadata: map[string]any{}, Inputs: map[string]any{}}
+	res, err := ext.RunPhase(context.Background(), "load", genCtx, GeneratorConfig{Name: "g"}, ExtensionConfig{Name: "forker"})
+	if err != nil || res.ProtocolVersion != ProtocolVersion {
+		t.Fatalf("response %+v, %v", res, err)
 	}
 }
