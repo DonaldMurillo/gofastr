@@ -781,7 +781,6 @@
 20 cmd/gofastr/internal/deploycmd/deploy_test.go TestLegacyReleaseUsesInvocationHealth
 18 cmd/gofastr/internal/deploycmd/deploy_test.go TestPortIsHeldBySystemdWhenTheAppCanTakeIt
 17 cmd/gofastr/internal/deploycmd/deploy_test.go TestRollbackRestoresTheReleasesOwnUnits
-59 cmd/gofastr/internal/desktopcmd/desktop.go runDesktopBuildForOS
 46 cmd/gofastr/internal/desktopcmd/desktop.go runDesktopRun
 28 cmd/gofastr/internal/desktopcmd/desktop_build_windows.go buildWindowsDesktop
 34 cmd/gofastr/internal/desktopcmd/desktop_build_windows.go fetchWebView2Loader
