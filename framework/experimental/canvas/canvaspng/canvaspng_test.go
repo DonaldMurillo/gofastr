@@ -370,6 +370,18 @@ func TestFlattenedDrawingsAreBlank(t *testing.T) {
 				c.Scale(long, 0)
 				c.Rotate(1)
 			},
+			"flat before two turns": func(c *canvas.Context) {
+				c.Rotate(turn)
+				c.Scale(long, 0)
+				c.Rotate(math.Pi / 4)
+				c.Rotate(math.Pi / 4)
+			},
+			"too flat to tell before two turns": func(c *canvas.Context) {
+				c.Rotate(turn)
+				c.Scale(long*1e9, long*1e-9)
+				c.Rotate(math.Pi / 4)
+				c.Rotate(math.Pi / 4)
+			},
 		} {
 			img, err := canvaspng.Render(small(func(c *canvas.Context) {
 				c.MoveTo(5, 5)
@@ -384,6 +396,28 @@ func TestFlattenedDrawingsAreBlank(t *testing.T) {
 			} else if got := paint(img); got != 0 {
 				t.Errorf("%s, turned by %v, %v long: %v pixels of paint", name, turn, long, got)
 			}
+		}
+	}
+}
+
+func TestFlatnessEndsWithItsTransform(t *testing.T) {
+	square := func(before func(*canvas.Context)) float64 {
+		img, err := canvaspng.Render(small(func(c *canvas.Context) {
+			before(c)
+			c.FillRect(5, 5, 10, 10)
+		}), canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return paint(img)
+	}
+	want := square(func(*canvas.Context) {})
+	for name, before := range map[string]func(*canvas.Context){
+		"Restore":        func(c *canvas.Context) { c.Save(); c.Scale(1, 0); c.Restore() },
+		"ResetTransform": func(c *canvas.Context) { c.Scale(1, 0); c.ResetTransform() },
+	} {
+		if got := square(before); got != want || want == 0 {
+			t.Errorf("after %s a square leaves %v pixels of paint, want %v", name, got, want)
 		}
 	}
 }
