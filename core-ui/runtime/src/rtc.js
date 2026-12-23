@@ -313,7 +313,7 @@
           st = nst.get(pc);
           st.remote = true;
         }
-        st.ans = !offered;
+        if (!offered) st.ans = true; // until it is applied, however many offers follow
         if (offered) st.sigs = [p];
         let done = pc.setRemoteDescription(p.data.sdp);
         // Only the newest offer is answered (see the header). For an older

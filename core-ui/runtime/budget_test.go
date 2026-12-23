@@ -2268,7 +2268,7 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// missing rpc.js, paid for by dropping guards it repeated.
 		// 5596 measured with the entries above it together; plus 2 clearance.
 		"rpc": 5598,
-		// 3293 measured + 2 (2026-12-22), over the goal by the owner's
+		// 3296 measured + 2 (2026-12-23), over the goal by the owner's
 		// decision (over-the-size-goal in primitives/runtime/rtc). It
 		// bought an answer that says which offer it is for
 		// (TestRTCAnswerToAnotherOfferIsDropped) and goes to the newest
@@ -2276,7 +2276,7 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// replacements over time in place of three in all, so a call
 		// outlives more of them (TestRTCCallSurvivesAFarSideThatStartsOver,
 		// TestRTCFourthReplacementWaits).
-		"rtc": 3295,
+		"rtc": 3298,
 	}
 	const coreOverride = 0
 
