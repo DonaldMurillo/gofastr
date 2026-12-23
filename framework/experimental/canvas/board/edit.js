@@ -121,7 +121,8 @@
     if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
     const b = boardOf(e.target), by = ARROWS[e.key], grip = b && e.target.closest(GRIP);
     if (e.key === 'Escape') {
-      const waits = join;
+      // A wire that went with its board is not there to end.
+      const waits = join?.board.root.isConnected;
       kit.drop();
       stop();
       if (!waits && !kit.dragged) return;

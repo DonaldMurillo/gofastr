@@ -140,7 +140,8 @@ func (h *host) record(id string) render.HTML {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return board.Render(board.Config{ID: "board", Label: "Opened " + id, Nodes: h.nodes,
-		Move: interactive.Post("/opened/move?id="+id).OnSuccess(interactive.SetSignal("opened"), interactive.PushState("/pane?moved&id="+id))})
+		Move:    interactive.Post("/opened/move?id="+id).OnSuccess(interactive.SetSignal("opened"), interactive.PushState("/pane?moved&id="+id)),
+		Connect: interactive.Get("/connect").OnSuccess(interactive.SetSignal("opened"))})
 }
 
 func startHost(t *testing.T) (*host, string) {
