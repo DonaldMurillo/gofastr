@@ -995,7 +995,16 @@ func TestShowEverything(t *testing.T) {
 	if got := ask(t, tab, `[zoom(), all(), [...document.querySelectorAll('[data-fui-board] button')].filter((e) => { const r = e.getBoundingClientRect(); return Math.min(r.width, r.height) < 24; }).map((e) => e.id || e.outerHTML)]`); got != "0.75,2,inside" {
 		t.Errorf("the board opens with %s", got)
 	}
-	chromedptest.MustDo(t, tab, do(`document.querySelector('#late-zoom-fit').click()`), poll(`all() === 3`), do(`document.querySelector('#region').style.inlineSize = '600px'`), poll(`view().clientWidth < 610 && all() === 3`))
+	// The dots of the grid never come so close that they hide the wires.
+	const gap = `parseFloat(view().firstElementChild.style.backgroundSize)`
+	if got := ask(t, tab, `(document.querySelector('#late-zoom-in').click(), [zoom(), `+gap+`])`); got != "0.9375,18.75" {
+		t.Errorf("after Zoom in, the zoom and the pixels between two dots are %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`document.querySelector('#late-zoom-fit').click()`), poll(`all() === 3`))
+	if got := ask(t, tab, `[20 * zoom() < 8, `+gap+` >= 8, `+gap+` < 16]`); got != "true,true,true" {
+		t.Errorf("at %s the dots are %s pixels apart", ask(t, tab, `zoom()`), ask(t, tab, gap))
+	}
+	chromedptest.MustDo(t, tab, do(`document.querySelector('#region').style.inlineSize = '600px'`), poll(`view().clientWidth < 610 && all() === 3`))
 	was := ask(t, tab, `zoom()`)
 	if got := ask(t, tab, `(document.querySelector('#late-zoom-out').click(), zoom())`); got != was {
 		t.Errorf("Zoom out goes from %s to %s", was, got)

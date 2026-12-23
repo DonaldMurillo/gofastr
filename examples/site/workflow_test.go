@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -214,6 +215,28 @@ func TestAKnottedFlow(t *testing.T) {
 		if n != len(sampleOrders) {
 			t.Errorf("%d orders go down wire %d", n, i)
 		}
+	}
+	// Here each step goes to the next by two wires, which makes 4 million ways.
+	// Reading that takes less than a millisecond, or a second when it walks each,
+	// as long as the wires at the end come first.
+	steps, joins := []string{"order1-0-0"}, []string{"1next2"}
+	for i := 2; i <= maxSteps; i++ {
+		steps = append(steps, fmt.Sprintf("if%d-0-0", i))
+		if i < maxSteps {
+			joins = append(joins, fmt.Sprintf("%dyes%d_%[1]dno%[2]d", i, i+1))
+		}
+	}
+	slices.Reverse(joins)
+	double, took := strings.Join(steps, "_")+"~"+strings.Join(joins, "_"), time.Hour
+	for range 3 {
+		start := time.Now()
+		if _, err := readFlow(double); err != nil {
+			t.Fatal(err)
+		}
+		took = min(took, time.Since(start))
+	}
+	if took > 100*time.Millisecond {
+		t.Errorf("a flow with two wires between its steps is read in %v", took)
 	}
 }
 
