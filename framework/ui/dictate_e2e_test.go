@@ -88,6 +88,20 @@ func (s dictateScreen) Render() render.HTML {
 
 var _ component.Component = dictateScreen{}
 
+// useFakeMicrophone makes the page ask for one of Chrome's fake microphones
+// by its id. Chrome reads {audio: true} as the system's default microphone
+// and opens the real one for its format, fake device or not, so on a Mac the
+// call hangs until someone answers the microphone prompt.
+func useFakeMicrophone() chromedp.Action[chromedp.Void] {
+	return chromedp.Evaluate[chromedp.Void](`(async () => {
+  const media = navigator.mediaDevices;
+  const open = media.getUserMedia.bind(media);
+  const mic = (await media.enumerateDevices()).find((d) => d.kind === 'audioinput' && d.label === 'Fake Audio Input 1');
+  if (!mic) throw new Error('Chrome has no fake microphone');
+  media.getUserMedia = (want) => open({ ...want, audio: want.audio === true ? { deviceId: { exact: mic.deviceId } } : want.audio });
+})()`, chromedp.EvalAwaitPromise)
+}
+
 func TestDictatePreloadsComputeAndDictate(t *testing.T) {
 	got := gofastrruntime.NeededModules(`<textarea data-cui-dictate></textarea>`)
 	if want := []string{"compute", "dictate", "dictate-audio", "dictate-ui"}; !reflect.DeepEqual(got, want) {
@@ -168,6 +182,7 @@ func TestDictateBehaviorAndPluginSeamE2E(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.dictate`),
+		useFakeMicrophone(),
 		chromedp.Evaluate[chromedp.Void](`window.__dictateResult = 'pending'; (async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const waitFor = async (pred, tries = 120, ms = 50) => {
@@ -363,6 +378,7 @@ func TestDictateConcurrencyNavigationAndTemplateE2E(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`!!document.getElementById('go-dictate')`),
 		chromedp.Evaluate[chromedp.Void](`window.__dictateHomeLoaded = !!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.dictate); document.getElementById('go-dictate').click();`),
 		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.dictate && !!document.querySelector('[data-cui-dictate-trigger="nav-note"]')`),
+		useFakeMicrophone(),
 		chromedp.Evaluate[chromedp.Void](`window.__dictateEdge = 'pending'; (async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const waitFor = async (pred, tries = 120, ms = 50) => {
