@@ -21,13 +21,16 @@ type generation struct {
 	ordered  []*entity.Entity
 	env      *fkDiffEnv
 	declared map[string]bool // the plan's tables, by tableKey
+
+	relations map[*entity.Entity][]declaredFK
+	recorded  *fkDiffEnv // what the snapshot's CREATE TABLEs hold
 }
 
 func newGeneration(plan Plan, prev SchemaSnapshot, dialect Dialect) (*generation, error) {
 	g := &generation{plan: plan, dialect: dialect, all: map[string]*entity.Entity{}, declared: map[string]bool{}}
 	if plan.Registry != nil {
 		var err error
-		g.all = UnionEntities(plan.Registry)
+		g.all = tableEntities(plan.Registry)
 		if g.ordered, err = topoSortEntities(g.all); err != nil {
 			return nil, err
 		}
@@ -44,6 +47,13 @@ func newGeneration(plan Plan, prev SchemaSnapshot, dialect Dialect) (*generation
 	}
 	g.prev = respellTables(prev, names, dialect)
 	g.env = &fkDiffEnv{tables: g.prev.Tables, uniques: snapshotUniques(g.prev), tableDDL: g.prev.TableDDL}
+	if err := g.readRelations(); err != nil {
+		return nil, err
+	}
+	g.readRecorded()
+	if dialect == DialectSQLite {
+		g.env.fks = g.rebuildKeys()
+	}
 	return g, nil
 }
 
@@ -81,8 +91,8 @@ func (g *generation) changes() ([]SchemaChange, error) {
 }
 
 func (g *generation) tableChanges() ([]SchemaChange, error) {
-	var changes []SchemaChange
-	for _, ent := range g.ordered {
+	changes, keys := g.relationChanges()
+	for _, ent := range g.creationOrder() {
 		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
 			continue
 		}
@@ -92,7 +102,10 @@ func (g *generation) tableChanges() ([]SchemaChange, error) {
 		}
 		changes = append(changes, c...)
 	}
-	changes = append(changes, g.env.deferred...)
+	changes = slices.Concat(changes, g.env.deferred, keys)
+	if err := g.checkPivots(); err != nil {
+		return nil, err
+	}
 	pivots, err := diffPivotTables(g.ordered, g.all, g.dialect, g.prev.Tables)
 	if err != nil {
 		return nil, err
@@ -118,6 +131,7 @@ func (g *generation) entityChanges(ent *entity.Entity) ([]SchemaChange, error) {
 	if len(prevCols) == 0 {
 		return changes, nil
 	}
+	g.addReferences(ent, changes)
 	drops, adds := g.indexChanges(ent)
 	return slices.Concat(drops, changes, adds), nil
 }
@@ -207,9 +221,9 @@ func (g *generation) checkStranded(ent *entity.Entity, rebuilt []*entity.Entity)
 }
 
 func (g *generation) checkMutating(ent *entity.Entity, _ []*entity.Entity) error {
-	refs := mutatingFKReferrers(ent, g.all)
+	refs := slices.DeleteFunc(mutatingFKReferrers(ent, g.all), func(r string) bool { return len(lookupTableCols(g.prev.Tables, r)) == 0 })
 	for _, t := range snapshotMutatingReferrers(g.dialect, g.prev, ent.GetTable()) {
-		if g.declares(t) && !slices.ContainsFunc(refs, func(r string) bool { return strings.EqualFold(r, t) }) {
+		if g.declares(t) && !strings.EqualFold(t, ent.GetTable()) && !slices.ContainsFunc(refs, func(r string) bool { return strings.EqualFold(r, t) }) {
 			refs = append(refs, t)
 		}
 	}
@@ -220,8 +234,20 @@ func (g *generation) checkMutating(ent *entity.Entity, _ []*entity.Entity) error
 	return refuseRebuild("the ON DELETE CASCADE / SET NULL foreign keys in %s would delete or unlink their rows", refs)
 }
 
-func (g *generation) checkReferenced(ent *entity.Entity, _ []*entity.Entity) error {
-	refs := slices.Sorted(maps.Keys(recordedReferencesOnto(g.dialect, g.prev.TableDDL, ent.GetTable())))
+// checkReferenced counts, beside the recorded foreign keys, the ones that
+// ent and the tables rebuilt before it hold by the time ent's is dropped.
+func (g *generation) checkReferenced(ent *entity.Entity, rebuilt []*entity.Entity) error {
+	refs := g.referrers(ent.GetTable())
+	if slices.ContainsFunc(lookupFKsCase(g.recorded.fks, ent.GetTable()), func(l liveFK) bool {
+		return strings.EqualFold(l.refTable, ent.GetTable()) && canonicalOnDelete(l.onDelete) == string(entity.OnDeleteRestrict)
+	}) {
+		refs = append(refs, ent.GetTable())
+	}
+	for _, r := range rebuilt[:slices.Index(rebuilt, ent)+1] {
+		if slices.ContainsFunc(g.relations[r], func(fk declaredFK) bool { return sameTable(fk.target, ent) }) && !slices.Contains(refs, r.GetTable()) {
+			refs = append(refs, r.GetTable())
+		}
+	}
 	if len(refs) == 0 {
 		return nil
 	}
@@ -273,6 +299,9 @@ func (g *generation) referrers(table string) []string {
 
 func (g *generation) recordedTable(table string) string {
 	if ddl := lookupStringCase(g.prev.TableDDL, table); ddl != "" {
+		if g.dialect == DialectPostgres {
+			ddl, _ = withoutForeignKeysOnto(ddl, table, g.keyMoves)
+		}
 		return ddl
 	}
 	return recreateTableSQL(table, lookupTableCols(g.prev.Tables, table))
@@ -298,7 +327,7 @@ func (g *generation) dropCircle(tables []string) SchemaChange {
 	}
 }
 
-var reForeignKeyDef = regexp.MustCompile(`^FOREIGN KEY \(([^)]*)\) REFERENCES ([^\s(]+)`)
+var reForeignKeyDef = regexp.MustCompile(`^FOREIGN KEY \(([^)]*)\) REFERENCES ([^\s(]+)\s*\(([^)]*)\)(?: ON DELETE (.+))?$`)
 
 // withoutForeignKeysOnto takes the foreign keys onto the tables that waits
 // names out of a recorded CREATE TABLE, and returns what adds each later.

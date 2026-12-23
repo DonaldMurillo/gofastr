@@ -217,6 +217,31 @@ few lines, and link the PR or the docs page for the rest.
   [Migrations](framework/docs/content/migrations.md#tables-that-reference-each-other).
 - `DiffSchema` returns the foreign key onto a table together with the primary
   key that table lacked. It took a second run.
+- `gofastr migrate generate` writes the foreign key when you add, remove or
+  change a relation of a table that already exists. It left the foreign keys as
+  they were and recorded the change as done. A file generated before this release
+  is not corrected: `DiffSchema` shows what a database is missing. A
+  many-to-many relation that would point its generated join table at another
+  table is now refused, as it already was at start. See
+  [Migrations](framework/docs/content/migrations.md#declarative-migration-generation).
+- `gofastr migrate generate` refuses to rebuild a SQLite table that references
+  itself, for a column's new type for example, unless the same file removes that
+  relation and it is not `ON DELETE RESTRICT`. The file it wrote failed once rows
+  referenced each other.
+- Two entities on one table get one list of foreign keys and one of indexes, from
+  the relations and indexes of both. Which ones the table had depended on the
+  entities' names, and `DiffSchema` and `gofastr migrate generate` dropped the
+  others. See
+  [Migrations](framework/docs/content/migrations.md#declarative-migration-generation).
+- A SQLite app starts after the primary key of an empty table changed when that
+  table references itself or is in a circle of relations. It stopped with
+  `foreign key mismatch` or `no such table`.
+- On Postgres, a changed primary key no longer fails on a table that references
+  it and has a name over 63 bytes, or that references itself through a column
+  renamed with it. `DiffSchema`'s changes no longer fail when a relation is
+  removed or moved and the primary key it referenced changes with it, and a generated
+  file no longer fails when it also drops a table that references the key. Its
+  `Down` no longer fails when that key's column was renamed instead.
 - A link from another site keeps a signed-in person signed in when a service
   worker passes the visit to the server. It used to open the sign-in page,
   because `battery/auth` took the visit for a script's request.

@@ -38,15 +38,28 @@ func canonicalRefTables(fks map[string][]liveFK, all map[string]*entity.Entity, 
 			if child != nil {
 				list[i].cols = uncutKey(child, list[i].cols, dialect)
 			}
-			for _, n := range names {
-				if e := all[n]; !e.Config.Unmanaged && refIsTable(list[i], e.GetTable(), dialect) {
-					list[i].refTable = e.GetTable()
-					list[i].refCols = uncutKey(e, list[i].refCols, dialect)
-					break
-				}
+			if e := referencedEntity(list[i], table, all, names, dialect); e != nil {
+				list[i].refTable = e.GetTable()
+				list[i].refCols = uncutKey(e, list[i].refCols, dialect)
 			}
 		}
 	}
+}
+
+// referencedEntity prefers, on SQLite, the table in child's own database.
+func referencedEntity(fk liveFK, child string, all map[string]*entity.Entity, names []string, dialect Dialect) *entity.Entity {
+	var namesake *entity.Entity
+	for _, n := range names {
+		e := all[n]
+		if !refIsTable(fk, e.GetTable(), dialect) {
+			continue
+		}
+		if dialect == DialectPostgres || refersTo(dialect, child, fk.refTable, e.GetTable()) {
+			return e
+		}
+		namesake = cmp.Or(namesake, e)
+	}
+	return namesake
 }
 
 func refIsTable(fk liveFK, table string, dialect Dialect) bool {
@@ -225,6 +238,7 @@ type fkDiffEnv struct {
 	fks             map[string][]liveFK
 	tables          map[string]map[string]string
 	keyChanged      map[string][]string
+	dropped         []SchemaChange // run first: a key change frees no key it does not add
 	deferred        []SchemaChange
 	deferredNotNull map[string][]string
 	uniques         map[string][]string
@@ -294,7 +308,7 @@ func foreignKeyChanges(ent *entity.Entity, all map[string]*entity.Entity, dialec
 		env.deferred = append(env.deferred, declareForeignKey(ent, qtable, d, circleKeyName(qtable, d.cols, taken), replaced))
 	}
 	for _, l := range stale {
-		changes = append(changes, SchemaChange{
+		env.dropped = append(env.dropped, SchemaChange{
 			Summary:      fmt.Sprintf("%s: drop foreign key %s (destructive: no relation declares it)", ent.GetName(), describeFK(l.cols, l.refTable, l.refCols)),
 			SQL:          dropForeignKeySQL(qtable, l.name),
 			Destructive:  true,
@@ -328,6 +342,14 @@ func liveForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, env *fkD
 		}
 	}
 	return live
+}
+
+func oldNames(newByOld map[string]string) map[string]string {
+	out := make(map[string]string, len(newByOld))
+	for o, n := range newByOld {
+		out[strings.ToLower(n)] = o
+	}
+	return out
 }
 
 func renamedColumns(cols []string, newByOld map[string]string) []string {
@@ -396,11 +418,14 @@ func (fk declaredFK) describe() string {
 // inCircle reports whether the table fk references leads back to ent's, so
 // that neither table can be created holding its foreign key onto the other.
 func inCircle(ent *entity.Entity, fk declaredFK, all map[string]*entity.Entity) bool {
-	if fk.target == ent {
+	if sameTable(fk.target, ent) {
 		return false
 	}
 	reached := map[*entity.Entity]bool{}
 	for next := []*entity.Entity{fk.target}; len(next) > 0; next = next[1:] {
+		if sameTable(next[0], ent) {
+			return true
+		}
 		if next[0] == nil || reached[next[0]] {
 			continue
 		}
@@ -411,7 +436,7 @@ func inCircle(ent *entity.Entity, fk declaredFK, all map[string]*entity.Entity) 
 			}
 		}
 	}
-	return reached[ent]
+	return false
 }
 
 // circleForeignKeys returns the foreign keys that ent's CREATE TABLE leaves
@@ -525,15 +550,19 @@ type incomingFKs struct {
 	deferred []SchemaChange
 }
 
-// fkKeepKey identifies a foreign key by its child table and sorted
-// lower-case column set.
+// fkKeepKey identifies a foreign key by its child table and sorted column
+// set, as Postgres spells their names.
 func fkKeepKey(table string, cols []string) string {
 	low := make([]string, len(cols))
 	for i, c := range cols {
-		low[i] = strings.ToLower(strings.Trim(strings.TrimSpace(c), `"`))
+		low[i] = pgIdentCut(strings.ToLower(strings.Trim(strings.TrimSpace(c), `"`)))
 	}
 	slices.Sort(low)
-	return strings.ToLower(table) + ":" + strings.Join(low, ",")
+	parts := strings.Split(strings.ToLower(table), ".")
+	for i, part := range parts {
+		parts[i] = pgIdentCut(part)
+	}
+	return strings.Join(parts, ".") + ":" + strings.Join(low, ",")
 }
 
 var reFKReferenceCols = regexp.MustCompile(`(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*(?:\(([^)]*)\))?`)
@@ -564,7 +593,8 @@ func recordedReferencesOnto(dialect Dialect, tableDDL map[string]string, table s
 }
 
 // incomingForeignKeys lists the declared foreign keys onto ent held by the
-// tables in tables, entity tables and generated pivots.
+// tables in tables, entity tables and generated pivots. extraKeep is the
+// fkKeepKey of others to detach.
 func incomingForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, tables map[string]map[string]string, extraKeep []string) (incomingFKs, error) {
 	in := incomingFKs{keep: slices.Clone(extraKeep)}
 	for _, name := range slices.Sorted(maps.Keys(all)) {
@@ -586,7 +616,7 @@ func incomingForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, tabl
 			return incomingFKs{}, err
 		}
 		fks := slices.DeleteFunc(slices.Clone(spec.fks), func(fk declaredFK) bool { return !hasColumns(cols, fk.cols) })
-		if err := in.add(rel.Through, rel.Through, ent, cols, nil, fks); err != nil {
+		if err := in.add(rel.Through, rel.Through, ent, cols, nil, fks, func(declaredFK) bool { return false }); err != nil {
 			return incomingFKs{}, err
 		}
 	}
@@ -601,30 +631,33 @@ func (in *incomingFKs) ofEntity(holder, ent *entity.Entity, all map[string]*enti
 	if err != nil {
 		return err
 	}
-	oldNames := map[string]string{}
-	for o, n := range renamesApplied(holder, cols) {
-		oldNames[strings.ToLower(n)] = o
-	}
-	return in.add(holder.GetName(), holder.GetTable(), ent, cols, oldNames, fks)
+	return in.add(holder.GetName(), holder.GetTable(), ent, cols, oldNames(renamesApplied(holder, cols)), fks,
+		func(fk declaredFK) bool { return inCircle(holder, fk, all) })
 }
 
-func (in *incomingFKs) add(holder, table string, ent *entity.Entity, cols, oldNames map[string]string, fks []declaredFK) error {
+func (in *incomingFKs) add(holder, table string, ent *entity.Entity, cols, oldNames map[string]string, fks []declaredFK, circle func(declaredFK) bool) error {
 	qchild, err := query.SafeIdent(table)
 	if err != nil {
 		return fmt.Errorf("invalid table name %q: %w", table, err)
 	}
 	names := keysByName(qchild, fks)
 	for _, fk := range fks {
-		if fk.target != ent {
+		if !sameTable(fk.target, ent) {
 			continue
 		}
 		if !slices.Contains(in.children, qchild) {
 			in.children = append(in.children, qchild)
 		}
-		in.keep = append(in.keep, fkKeepKey(table, renamedColumns(fk.cols, oldNames)))
-		stmt, _ := addForeignKeySQL(qchild, sharedKeyName(qchild, fk.cols, names), fk.clause(DialectPostgres))
+		in.keep = append(in.keep, fkKeepKey(table, renamedColumns(fk.cols, oldNames)), fkKeepKey(table, fk.cols))
+		name := sharedKeyName(qchild, fk.cols, names)
+		if circle(fk) {
+			name = circleKeyName(qchild, fk.cols, names)
+		}
+		stmt, _ := addForeignKeySQL(qchild, name, fk.clause(DialectPostgres))
 		if hasColumns(cols, fk.cols) {
-			in.readd = append(in.readd, stmt)
+			if !slices.Contains(in.readd, stmt) {
+				in.readd = append(in.readd, stmt)
+			}
 			continue
 		}
 		in.deferred = append(in.deferred, SchemaChange{
@@ -643,11 +676,34 @@ func pivotTablesOnto(ent *entity.Entity, all map[string]*entity.Entity) ([]strin
 	}
 	var out []string
 	for owner, rel := range generatedPivots(ordered, all) {
-		if owner == ent || all[rel.Entity] == ent {
+		if sameTable(owner, ent) || sameTable(all[rel.Entity], ent) {
 			out = append(out, rel.Through)
 		}
 	}
 	return out, nil
+}
+
+// dropForeignKeysOntoSQL renders a Postgres block that drops every foreign
+// key qtable holds with fk's columns and the ones they reference, whatever its name.
+func dropForeignKeysOntoSQL(qtable string, fk declaredFK) string {
+	pairs := make([]string, len(fk.cols))
+	for i, c := range fk.cols {
+		pairs[i] = pgIdentCut(strings.ToLower(c)) + " " + pgIdentCut(strings.ToLower(fk.refCols[i]))
+	}
+	slices.Sort(pairs)
+	return fmt.Sprintf(`DO $$
+DECLARE fk name;
+BEGIN
+	FOR fk IN SELECT con.conname FROM pg_constraint con
+		WHERE con.contype = 'f' AND con.conrelid = to_regclass(%[1]s) AND con.confrelid = to_regclass(%[2]s)
+			AND (SELECT string_agg(p.pair, ',' ORDER BY p.pair COLLATE "C") FROM (
+				SELECT lower(a.attname) || ' ' || lower(r.attname) AS pair FROM unnest(con.conkey, con.confkey) AS k(n, m)
+				JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.n
+				JOIN pg_attribute r ON r.attrelid = con.confrelid AND r.attnum = k.m) AS p) = %[3]s
+	LOOP
+		EXECUTE format('ALTER TABLE %%s DROP CONSTRAINT %%I', to_regclass(%[1]s), fk);
+	END LOOP;
+END $$`, quoteSQLLiteral(qtable), quoteSQLLiteral(fk.refTable), quoteSQLLiteral(strings.Join(pairs, ",")))
 }
 
 // detachForeignKeysSQL renders a Postgres block that drops the foreign keys

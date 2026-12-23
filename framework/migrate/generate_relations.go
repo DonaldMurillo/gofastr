@@ -1,0 +1,278 @@
+package migrate
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+// recordedKeys has an empty list for a table without foreign keys, and nothing
+// for one whose CREATE TABLE an older snapshot lacks.
+func recordedKeys(tableDDL map[string]string, all map[string]*entity.Entity, dialect Dialect) map[string][]liveFK {
+	out := map[string][]liveFK{}
+	for table, ddl := range tableDDL {
+		_, defs, ok := recordedDefs(ddl)
+		if !ok {
+			continue
+		}
+		out[table] = []liveFK{}
+		for _, def := range defs {
+			if m := reForeignKeyDef.FindStringSubmatch(def); m != nil {
+				ref := unquoteDDLIdent(m[2])
+				schema, _ := splitTable(ref)
+				schema = cmp.Or(schema, "public")
+				out[table] = append(out[table], liveFK{
+					cols: ddlColumns(m[1]), refTable: ref, refCols: ddlColumns(m[3]), onDelete: m[4],
+					refSchema: schema, refCurrent: strings.EqualFold(schema, "public"),
+				})
+			}
+		}
+	}
+	canonicalRefTables(out, all, dialect)
+	return out
+}
+
+var reInlineKey = regexp.MustCompile(`(?i)^(\S+) .*\bPRIMARY KEY\b`)
+
+func (g *generation) recordedKey(table string) (key []string, listed bool) {
+	if key, listed = lookupKeyCase(g.prev.PrimaryKeys, table); listed {
+		return key, true
+	}
+	_, defs, _ := recordedDefs(lookupStringCase(g.prev.TableDDL, table))
+	for _, def := range defs {
+		if list, ok := strings.CutPrefix(def, "PRIMARY KEY ("); ok {
+			return ddlColumns(strings.TrimSuffix(list, ")")), false
+		}
+		if m := reInlineKey.FindStringSubmatch(ddlWithoutLiterals(def)); m != nil {
+			return ddlColumns(m[1]), false
+		}
+	}
+	return nil, false
+}
+
+func ddlColumns(list string) []string { return strings.Split(unquoteDDLIdent(list), ", ") }
+
+func (g *generation) readRelations() error {
+	g.relations = map[*entity.Entity][]declaredFK{}
+	for _, ent := range g.ordered {
+		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
+			continue
+		}
+		fks, err := declaredForeignKeys(ent, g.all)
+		if err != nil {
+			return fmt.Errorf("generate %s: %w", ent.GetName(), err)
+		}
+		g.relations[ent] = fks
+	}
+	return nil
+}
+
+func (g *generation) readRecorded() {
+	g.recorded = &fkDiffEnv{fks: recordedKeys(g.prev.TableDDL, g.all, g.dialect), tables: g.prev.Tables, keyChanged: map[string][]string{}}
+	for _, ent := range g.existing() {
+		if key, _ := g.recordedKey(ent.GetTable()); len(key) > 0 {
+			g.recorded.noteKeyChange(ent, key)
+		}
+	}
+}
+
+func (g *generation) rekeyed(table string) bool {
+	_, listed := g.recordedKey(table)
+	return listed && g.keyDiffers(table)
+}
+
+func (g *generation) keyDiffers(table string) bool {
+	for changed := range g.recorded.keyChanged {
+		if tableKey(g.dialect, changed) == tableKey(g.dialect, table) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *generation) keyMoves(table string) bool {
+	ent := entityForTable(g.all, table)
+	return g.rekeyed(table) || ent != nil && slices.ContainsFunc(ent.KeyColumns(), func(col string) bool {
+		return oldNames(g.renames(ent))[strings.ToLower(col)] != ""
+	})
+}
+
+func (g *generation) existing() []*entity.Entity {
+	return slices.DeleteFunc(slices.Clone(g.ordered), func(ent *entity.Entity) bool { return !g.exists(ent) })
+}
+
+func (g *generation) exists(ent *entity.Entity) bool {
+	return !ent.Config.Unmanaged && len(ent.GetFields()) > 0 && len(lookupTableCols(g.prev.Tables, ent.GetTable())) > 0
+}
+
+func (g *generation) renames(ent *entity.Entity) map[string]string {
+	return renamesApplied(ent, lookupTableCols(g.prev.Tables, ent.GetTable()))
+}
+
+func (g *generation) relationChanges() (drops, adds []SchemaChange) {
+	if g.dialect != DialectPostgres {
+		return nil, nil
+	}
+	for _, ent := range g.existing() {
+		if lookupFKsCase(g.recorded.fks, ent.GetTable()) == nil {
+			continue
+		}
+		declared := g.relations[ent]
+		missing, stale := foreignKeyDifference(declared, liveForeignKeys(ent, g.all, g.recorded, declared, g.renames(ent)))
+		table := query.MustIdent(ent.GetTable())
+		for _, l := range stale {
+			drops = append(drops, g.dropRecordedKey(ent.GetName(), table, g.asRecorded(ent, l)))
+		}
+		for _, d := range missing {
+			// The table can hold it: boot made it, or an older release left it behind.
+			drop := dropForeignKeysOntoSQL(table, d)
+			add, _ := addForeignKeySQL(table, "", d.clause(g.dialect))
+			adds = append(adds, SchemaChange{
+				Summary: addForeignKeySummary(ent, d) + " (fails if existing rows violate it)",
+				SQL:     joinStatements([]string{drop, add}),
+				Down:    drop,
+			})
+		}
+	}
+	return append(drops, g.releasedKeys()...), adds
+}
+
+func (g *generation) releasedKeys() []SchemaChange {
+	var out []SchemaChange
+	for _, table := range slices.Sorted(maps.Keys(g.recorded.fks)) {
+		if g.declares(table) {
+			continue
+		}
+		for _, l := range g.recorded.fks[table] {
+			if g.keyMoves(l.refTable) {
+				out = append(out, g.dropRecordedKey(table, table, g.asRecorded(nil, l)))
+			}
+		}
+	}
+	return out
+}
+
+func (g *generation) dropRecordedKey(name, table string, was declaredFK) SchemaChange {
+	back, _ := addForeignKeySQL(table, "", was.clause(g.dialect))
+	return SchemaChange{
+		Summary: fmt.Sprintf("%s: drop foreign key %s", name, was.describe()),
+		SQL:     dropForeignKeysOntoSQL(table, was),
+		Down:    back,
+	}
+}
+
+// asRecorded is l under the names its columns have before the renames; ent
+// is nil for a table that goes.
+func (g *generation) asRecorded(ent *entity.Entity, l liveFK) declaredFK {
+	fk := declaredFK{cols: l.cols, refTable: l.refTable, refCols: l.refCols, onDelete: entity.OnDeleteAction(l.onDelete)}
+	if ent != nil {
+		fk.cols = renamedColumns(l.cols, oldNames(g.renames(ent)))
+	}
+	if ref := entityForTable(g.all, l.refTable); ref != nil {
+		fk.refCols = renamedColumns(l.refCols, oldNames(g.renames(ref)))
+	}
+	return fk
+}
+
+// rebuildKeys is what diffEntity compares on SQLite: a foreign key missing or
+// stale in it rebuilds the table.
+func (g *generation) rebuildKeys() map[string][]liveFK {
+	fks := recordedKeys(g.prev.TableDDL, g.all, g.dialect)
+	for _, ent := range g.existing() {
+		recorded := lookupFKsCase(fks, ent.GetTable())
+		compared := slices.DeleteFunc(slices.Clone(recorded), func(l liveFK) bool {
+			return ownsColumn(ent, renamedColumns(l.cols, g.renames(ent)))
+		})
+		for i, l := range compared {
+			if ref := entityForTable(g.all, l.refTable); ref != nil && g.keyDiffers(l.refTable) {
+				compared[i].refCols = ref.KeyColumns()
+			}
+		}
+		for _, d := range g.relations[ent] {
+			if recorded == nil || g.comesWithColumn(ent, d) {
+				compared = append(compared, liveFK{cols: d.cols, refTable: d.refTable, refCols: d.refCols, onDelete: string(d.onDelete)})
+			}
+		}
+		fks[ent.GetTable()] = compared
+	}
+	return fks
+}
+
+func (g *generation) creationOrder() []*entity.Entity {
+	var out []*entity.Entity
+	for _, ent := range g.ordered {
+		out = append(append(out, g.newParents(ent)...), ent)
+	}
+	seen := map[*entity.Entity]bool{}
+	return slices.DeleteFunc(out, func(ent *entity.Entity) bool {
+		again := seen[ent]
+		seen[ent] = true
+		return again
+	})
+}
+
+func (g *generation) newParents(ent *entity.Entity) []*entity.Entity {
+	var out []*entity.Entity
+	for _, fk := range g.relations[ent] {
+		if g.dialect == DialectSQLite && g.exists(ent) && !g.exists(fk.target) {
+			out = append(out, fk.target)
+		}
+	}
+	return out
+}
+
+var reDefault = regexp.MustCompile(`(?i)\bDEFAULT\b`)
+
+func (g *generation) comesWithColumn(ent *entity.Entity, fk declaredFK) bool {
+	if g.dialect != DialectSQLite || len(fk.cols) != 1 || !g.exists(ent) || hasColumns(lookupTableCols(g.prev.Tables, ent.GetTable()), fk.cols) {
+		return false
+	}
+	f, ok := declaredField(ent, fk.cols[0])
+	_, renamed := oldNames(g.renames(ent))[strings.ToLower(fk.cols[0])]
+	return ok && !renamed && ColumnDefaultClause(f, g.dialect) == "" && !reDefault.MatchString(ddlWithoutLiterals(f.RawType))
+}
+
+func (g *generation) addReferences(ent *entity.Entity, changes []SchemaChange) {
+	for _, d := range g.relations[ent] {
+		if !g.comesWithColumn(ent, d) {
+			continue
+		}
+		f, _ := declaredField(ent, d.cols[0])
+		add := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s ", ddlIdent(query.MustIdent(ent.GetTable())), ddlIdent(f.Name))
+		_, references, _ := strings.Cut(d.clause(g.dialect), ") ")
+		for i, c := range changes {
+			if strings.HasPrefix(c.SQL, add) {
+				changes[i].SQL += " " + references
+			}
+		}
+	}
+}
+
+func (g *generation) checkPivots() error {
+	for ent, rel := range generatedPivots(g.ordered, g.all) {
+		recorded := lookupFKsCase(g.recorded.fks, rel.Through)
+		if recorded == nil {
+			continue
+		}
+		spec, err := buildPivotSpec(ent, rel, g.all, g.dialect)
+		if err != nil {
+			return err
+		}
+		for i, fk := range recorded {
+			if ref := entityForTable(g.all, fk.refTable); ref != nil {
+				recorded[i].refCols = renamedColumns(fk.refCols, g.renames(ref))
+			}
+		}
+		g.recorded.beforeKeyChanges(spec)
+		if err := spec.checkKeys(recorded); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -65,7 +65,7 @@ func SnapshotFromPlan(plan Plan, dialect Dialect) SchemaSnapshot {
 func snapshotFromPlan(plan Plan, dialect Dialect, prev *SchemaSnapshot) SchemaSnapshot {
 	snap := SchemaSnapshot{Tables: map[string]map[string]string{}}
 	if plan.Registry != nil {
-		recordTables(&snap, UnionEntities(plan.Registry), dialect, prev)
+		recordTables(&snap, tableEntities(plan.Registry), dialect, prev)
 	}
 	if len(plan.Views) > 0 {
 		snap.Views = map[string]RoutineDef{}
@@ -81,7 +81,8 @@ func snapshotFromPlan(plan Plan, dialect Dialect, prev *SchemaSnapshot) SchemaSn
 }
 
 func recordTables(snap *SchemaSnapshot, all map[string]*entity.Entity, dialect Dialect, prev *SchemaSnapshot) {
-	for _, ent := range all {
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		ent := all[name]
 		if ent.Config.Unmanaged {
 			continue
 		}
@@ -217,7 +218,6 @@ func recordDeferredNotNull(all map[string]*entity.Entity, next SchemaSnapshot, d
 // GenerateMigration diffs the registered entities against prev and returns
 // the up and down DDL for the delta and the snapshot to save; up is empty
 // when nothing changed and down is empty when the delta has no inverse.
-// Foreign keys are not compared: the snapshot records no constraint names.
 func GenerateMigration(reg entity.Registry, prev SchemaSnapshot, dialect Dialect) (up, down string, next SchemaSnapshot, err error) {
 	return GeneratePlan(Plan{Registry: reg}, prev, dialect)
 }
