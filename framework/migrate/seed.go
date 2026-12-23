@@ -84,7 +84,7 @@ func RunSeeds(ctx context.Context, db *sql.DB, registry entity.Registry) error {
 	if db == nil {
 		return nil
 	}
-	merged := UnionEntities(registry)
+	merged := tableEntities(registry)
 
 	hasSeed := false
 	for _, ent := range merged {

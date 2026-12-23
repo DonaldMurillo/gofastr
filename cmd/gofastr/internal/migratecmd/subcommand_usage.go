@@ -16,6 +16,9 @@ Run database migrations. The subcommand defaults to 'up'.
                    --migrations=<dir> where migration files live (default migrations)
                    --snapshot=<path> the committed schema snapshot (default
                    <migrations>/schema.snapshot.json)
+                   --by-hand=<table>[,<table>] tables that a migration you wrote
+                   makes what the app spec declares: the snapshot records
+                   them, the new file leaves them out
   force <V>        mark version V applied without running its SQL (--not-applied removes it)
   repair           report stale owner-column foreign keys on SQLite (--from=<yml>, --apply rebuilds)
 

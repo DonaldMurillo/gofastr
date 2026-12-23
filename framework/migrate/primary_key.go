@@ -129,8 +129,9 @@ func readLiveKeysPostgres(ctx context.Context, q queryer, tables []string) (map[
 func existingEntityTables(ordered []*entity.Entity, liveByTable map[string]map[string]string) []string {
 	var out []string
 	for _, ent := range ordered {
-		if !ent.Config.Unmanaged && len(liveByTable[ent.GetTable()]) > 0 {
-			out = append(out, ent.GetTable())
+		table := ent.GetTable()
+		if !ent.Config.Unmanaged && len(liveByTable[table]) > 0 && !slices.Contains(out, table) {
+			out = append(out, table)
 		}
 	}
 	return out
@@ -266,6 +267,25 @@ func convergeKey(ctx context.Context, exec execQueryer, ent *entity.Entity, all 
 	if sameKey(cur.cols, declared) {
 		return nil
 	}
+	if err := checkKeyIsFree(ctx, exec, table, qtable, cur.cols, declared); err != nil {
+		return err
+	}
+	change, err := bootKeyChange(ctx, exec, ent, all, dialect, qtable, cur)
+	if err != nil {
+		return err
+	}
+	if err := execUnderLegacyAlter(ctx, exec, dialect, change); err != nil {
+		return err
+	}
+	if deferred != nil {
+		*deferred = append(*deferred, change.deferredFKs...)
+	} else if len(change.deferredFKs) > 0 {
+		return fmt.Errorf("%s: %s needs running after the other tables converge, and this caller runs none", change.Summary, change.deferredFKs[0].Summary)
+	}
+	return nil
+}
+
+func checkKeyIsFree(ctx context.Context, exec execQueryer, table, qtable string, live, declared []string) error {
 	rows, err := exec.QueryContext(ctx, fmt.Sprintf("SELECT 1 FROM %s LIMIT 1", ddlIdent(qtable)))
 	if err != nil {
 		return fmt.Errorf("count rows of %s: %w", table, err)
@@ -276,62 +296,68 @@ func convergeKey(ctx context.Context, exec execQueryer, ent *entity.Entity, all 
 	if err != nil {
 		return fmt.Errorf("count rows of %s: %w", table, err)
 	}
-	if populated {
-		if len(cur.cols) == 0 {
-			return fmt.Errorf("table %s has rows and no primary key, and the entity declares (%s): boot does not add a populated table's primary key; "+
-				"generate a migration with `gofastr migrate generate` and review it, or apply DiffSchema's changes with ApplySchemaDiffWithOptions and AllowDestructive",
-				table, strings.Join(declared, ", "))
-		}
-		return fmt.Errorf("table %s is keyed on (%s) but the entity declares (%s), and the table has rows: boot does not change a populated table's primary key; "+
-			"generate a migration with `gofastr migrate generate` and review it, or apply DiffSchema's changes with ApplySchemaDiffWithOptions and AllowDestructive",
-			table, strings.Join(cur.cols, ", "), strings.Join(declared, ", "))
+	if !populated {
+		return nil
 	}
-	var change SchemaChange
+	if len(live) == 0 {
+		return fmt.Errorf("table %s has rows and no primary key, and the entity declares (%s): boot does not add a populated table's primary key; "+
+			"generate a migration with `gofastr migrate generate` and review it, or apply DiffSchema's changes with ApplySchemaDiffWithOptions and AllowDestructive",
+			table, strings.Join(declared, ", "))
+	}
+	return fmt.Errorf("table %s is keyed on (%s) but the entity declares (%s), and the table has rows: boot does not change a populated table's primary key; "+
+		"generate a migration with `gofastr migrate generate` and review it, or apply DiffSchema's changes with ApplySchemaDiffWithOptions and AllowDestructive",
+		table, strings.Join(live, ", "), strings.Join(declared, ", "))
+}
+
+func bootKeyChange(ctx context.Context, exec execQueryer, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, qtable string, cur liveKey) (SchemaChange, error) {
+	table := ent.GetTable()
 	if dialect == DialectPostgres {
-		var referrers []string
-		for _, name := range slices.Sorted(maps.Keys(all)) {
-			other := all[name]
-			if other.Config.Unmanaged {
-				continue
-			}
-			fks, ferr := declaredForeignKeys(other, all)
-			if ferr != nil {
-				return ferr
-			}
-			if slices.ContainsFunc(fks, func(fk declaredFK) bool { return fk.target == ent }) {
-				referrers = append(referrers, other.GetTable())
-			}
-		}
-		pivots, perr := pivotTablesOnto(ent, all)
-		if perr != nil {
-			return perr
+		referrers, err := tablesOnto(ent, all)
+		if err != nil {
+			return SchemaChange{}, err
 		}
 		tables := map[string]map[string]string{}
-		for _, t := range append(referrers, pivots...) {
-			cols, rerr := readEntityColumnsQ(ctx, exec, t, dialect)
-			if rerr != nil {
-				return fmt.Errorf("re-read columns for %s: %w", t, rerr)
+		for _, t := range referrers {
+			if tables[t], err = readEntityColumnsQ(ctx, exec, t, dialect); err != nil {
+				return SchemaChange{}, fmt.Errorf("re-read columns for %s: %w", t, err)
 			}
-			tables[t] = cols
 		}
-		change, err = postgresKeyChange(ent, all, qtable, cur, tables, nil)
-	} else {
-		stranded, serr := sqliteStrandedReferrers(ctx, exec, ent, cur.cols)
-		if serr != nil {
-			return serr
-		}
-		if len(stranded) > 0 {
-			return strandedReferrersError(table, cur.cols, declared, stranded, "boot rebuilds no table but the one whose key changes")
-		}
-		var live map[string]string
-		if live, err = readEntityColumnsQ(ctx, exec, table, dialect); err != nil {
-			return fmt.Errorf("re-read columns for %s: %w", table, err)
-		}
-		change, err = sqliteRebuildChange(ent, all, dialect, live, nil, keyChangeSummary(cur.cols, declared), true)
+		return postgresKeyChange(ent, all, qtable, cur, tables, nil)
 	}
+	stranded, err := sqliteStrandedReferrers(ctx, exec, ent, cur.cols)
 	if err != nil {
-		return err
+		return SchemaChange{}, err
 	}
+	if len(stranded) > 0 {
+		return SchemaChange{}, strandedReferrersError(table, cur.cols, ent.KeyColumns(), stranded, "boot rebuilds no table but the one whose key changes")
+	}
+	live, err := readEntityColumnsQ(ctx, exec, table, dialect)
+	if err != nil {
+		return SchemaChange{}, fmt.Errorf("re-read columns for %s: %w", table, err)
+	}
+	return sqliteRebuildChange(ent, all, dialect, live, nil, keyChangeSummary(cur.cols, ent.KeyColumns()), true)
+}
+
+func tablesOnto(ent *entity.Entity, all map[string]*entity.Entity) ([]string, error) {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		other := all[name]
+		if other.Config.Unmanaged {
+			continue
+		}
+		fks, err := declaredForeignKeys(other, all)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(fks, func(fk declaredFK) bool { return sameTable(fk.target, ent) }) {
+			out = append(out, other.GetTable())
+		}
+	}
+	pivots, err := pivotTablesOnto(ent, all)
+	return append(out, pivots...), err
+}
+
+func execUnderLegacyAlter(ctx context.Context, exec execQueryer, dialect Dialect, change SchemaChange) error {
 	if dialect == DialectSQLite {
 		if _, err := exec.ExecContext(ctx, "PRAGMA legacy_alter_table=ON"); err != nil {
 			return fmt.Errorf("enable legacy_alter_table for the rebuild: %w", err)
@@ -345,11 +371,6 @@ func convergeKey(ctx context.Context, exec execQueryer, ent *entity.Entity, all 
 	}
 	if rerr != nil {
 		return fmt.Errorf("%s: %w", change.Summary, rerr)
-	}
-	if deferred != nil {
-		*deferred = append(*deferred, change.deferredFKs...)
-	} else if len(change.deferredFKs) > 0 {
-		return fmt.Errorf("%s: %s needs running after the other tables converge, and this caller runs none", change.Summary, change.deferredFKs[0].Summary)
 	}
 	return nil
 }

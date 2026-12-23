@@ -9,8 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +19,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/servertest"
 )
 
 // These tests drive the REAL host binary, not this test binary: the point
@@ -144,16 +146,12 @@ func TestHostUntrustedModule(t *testing.T) {
 		t.Fatalf("the %s backend does not conform and GOFASTR_REQUIRE_SANDBOX_CONFORMANCE is set", rep.Backend)
 	}
 	if rep.Conforms {
-		srv := startHost(t, host, module, "untrusted")
-		body := getUntil200(t, srv.url+"/demo/hello")
-		if !strings.Contains(body, "Hello from the demo module") {
-			t.Fatalf("GET /demo/hello body = %q, want the demo screen", body)
-		}
+		wantDemoScreen(t, "untrusted")
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, host, "-module", module, "-addr", freeAddr(t))
+	cmd := exec.CommandContext(ctx, host, "-module", module, "-addr", "127.0.0.1:0")
 	cmd.Dir = t.TempDir()
 	out, err := cmd.CombinedOutput()
 	ee, ok := err.(*exec.ExitError)
@@ -171,53 +169,48 @@ func TestHostUntrustedModule(t *testing.T) {
 // only: the example works on any machine, and the module's screen renders
 // through the host.
 func TestHostTrustedModule(t *testing.T) {
+	wantDemoScreen(t, "trusted")
+}
+
+// serve starts the host with the module at tier on addr and returns its base
+// URL. The host is interrupted when the test ends, and its shutdown removes
+// the module's scratch and the host's database.
+func serve(t *testing.T, tier, addr string) (string, error) {
+	t.Helper()
 	host, module := binaries(t)
-	srv := startHost(t, host, module, "trusted")
-	body := getUntil200(t, srv.url+"/demo/hello")
-	if !strings.Contains(body, "Hello from the demo module") {
+	cmd := exec.Command(host, "-module", module, "-trust", tier, "-addr", addr)
+	cmd.Dir = t.TempDir()
+	tmp := hostTempDir(t)
+	cmd.Env = append(os.Environ(), "TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp)
+	t.Cleanup(func() {
+		if left, _ := os.ReadDir(tmp); len(left) > 0 && runtime.GOOS != "windows" {
+			t.Errorf("stopped host left %d entries in its temp dir, first %s", len(left), left[0].Name())
+		}
+	})
+	return servertest.Start(t, cmd)
+}
+
+// wantDemoScreen fails unless the host at tier serves the module's screen.
+func wantDemoScreen(t *testing.T, tier string) {
+	t.Helper()
+	base, err := serve(t, tier, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := getUntil200(t, base+"/demo/hello"); !strings.Contains(body, "Hello from the demo module") {
 		t.Fatalf("GET /demo/hello body = %q, want the demo screen", body)
 	}
 }
 
-type hostServer struct {
-	url string
-	out *bytes.Buffer
-}
-
-// startHost runs the host serving the module at tier on a free port and
-// stops it when the test ends.
-func startHost(t *testing.T, host, module, tier string) hostServer {
-	t.Helper()
-	addr := freeAddr(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, host, "-module", module, "-trust", tier, "-addr", addr)
-	cmd.Dir = t.TempDir()
-	tmp := hostTempDir(t)
-	cmd.Env = append(os.Environ(), "TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp)
-	// A killed host never removes the module scratch and its DB dir;
-	// SIGINT takes the shutdown path that does. WaitDelay still kills.
-	if runtime.GOOS != "windows" {
-		cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+// Another server holds the port and says yes to everything. Its answers were
+// taken for the host's when the test chose the port itself.
+func TestHostEndsOnATakenPort(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer other.Close()
+	addr := other.Listener.Addr().String()
+	if base, err := serve(t, "trusted", addr); err == nil || !strings.Contains(err.Error(), addr) {
+		t.Errorf("on a port that is taken: base %q, error %v, want the bind error", base, err)
 	}
-	out := &bytes.Buffer{}
-	cmd.Stdout = out
-	cmd.Stderr = out
-	cmd.WaitDelay = 5 * time.Second
-	if err := cmd.Start(); err != nil {
-		cancel()
-		t.Fatalf("start host: %v", err)
-	}
-	t.Cleanup(func() {
-		cancel()
-		_ = cmd.Wait()
-		if left, _ := os.ReadDir(tmp); len(left) > 0 && runtime.GOOS != "windows" {
-			t.Errorf("stopped host left %d entries in its temp dir, first %s", len(left), left[0].Name())
-		}
-		if t.Failed() {
-			t.Logf("host output:\n%s", out.String())
-		}
-	})
-	return hostServer{url: "http://" + addr, out: out}
 }
 
 // getUntil200 polls url until it answers 200: the module starts after the
@@ -243,17 +236,6 @@ func getUntil200(t *testing.T, url string) string {
 	}
 	t.Fatalf("GET %s never answered 200; last: %s", url, last)
 	return ""
-}
-
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	return addr
 }
 
 // hostTempDir is the host's TMPDIR for one test, readable by the sandbox

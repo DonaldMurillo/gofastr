@@ -91,6 +91,7 @@ var docIntents = []docIntent{
 			{"presence", "Presence", "Live 'who's here' rosters over SSE, with cross-replica aggregation via WithFanout."},
 			{"localdb", "Browser-local databases", "IndexedDB stores declared in Go, kept in the visitor's browser."},
 			{"local-entities", "Local entities", "Forms and lists over browser-local IndexedDB stores with zero server table."},
+			{"local-first", "Local-first apps", "Experimental: each browser keeps a copy of the app and its person's rows, works offline and syncs with your server."},
 			{"seo", "SEO", "Meta tags, Open Graph, JSON-LD, sitemaps, robots, and app icons."},
 			{"pwa", "PWA", "Installable web manifest, versioned offline shell, and service worker."},
 			{"accessibility", "Accessibility", "Built-in ARIA guarantees, live axe audits, and static a11y checks."},

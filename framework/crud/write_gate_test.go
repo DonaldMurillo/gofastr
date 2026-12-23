@@ -7,6 +7,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/owner"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
@@ -127,5 +128,57 @@ func TestWriteGatesRequireScope(t *testing.T) {
 	plain := writeGateHandler(t, entity.EntityConfig{Fields: []schema.Field{{Name: "name", Type: schema.String}}})
 	if plain.CanUpdateRecordScoped(context.Background(), "x") {
 		t.Error("a default-posture entity allowed an anonymous write")
+	}
+}
+
+// UpdateTarget finds the rows UpdateOne would write, and only those, as they
+// are stored.
+func TestUpdateTargetIsTheRowAnUpdateWrites(t *testing.T) {
+	ch := writeGateHandler(t, entity.EntityConfig{
+		Scope: &entity.ScopeConfig{OwnerField: "user_id", CrossOwnerRead: "projects:all", MultiTenant: true, SoftDelete: true},
+		Fields: []schema.Field{{Name: "user_id", Type: schema.String}, {Name: "tenant_id", Type: schema.String},
+			{Name: "name", Type: schema.String}, {Name: "deleted_at", Type: schema.Timestamp}},
+		Exposure: &entity.ExposureConfig{ReadScope: &entity.ReadScopeConfig{Unrestricted: "projects:hidden", Filter: []entity.RowPredicate{{Field: "name", Value: "shown"}}}},
+	})
+	for _, q := range []string{
+		`CREATE TABLE projects (id TEXT PRIMARY KEY, user_id TEXT, tenant_id TEXT, name TEXT, deleted_at TEXT)`,
+		`INSERT INTO projects VALUES ('shown', 'ana', 'acme', 'shown', NULL), ('hidden', 'ana', 'acme', 'hidden', NULL), ('ben', 'ben', 'acme', 'shown', NULL),
+			('globex', 'ana', 'globex', 'shown', NULL), ('deleted', 'ana', 'acme', 'shown', '2026-01-01T00:00:00Z')`,
+	} {
+		if _, err := ch.DB.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy := access.NewRolePolicy()
+	if err := policy.Grant("reader", "projects:all"); err != nil {
+		t.Fatal(err)
+	}
+	ch.Hooks = hook.NewHookRegistry()
+	ch.Hooks.RegisterHook(hook.AfterGet, func(_ context.Context, data any) error {
+		data.(*hook.GetPayload).Result["name"] = "of a hook"
+		return nil
+	})
+	prev := owner.GetExtractor()
+	owner.SetExtractor(func(ctx context.Context) (any, bool) {
+		v, ok := ctx.Value(writeGateOwnerKey{}).(string)
+		return v, ok
+	})
+	t.Cleanup(func() { owner.SetExtractor(prev) })
+	owned := context.WithValue(access.WithRoles(access.WithPolicy(t.Context(), policy), []string{"reader"}), writeGateOwnerKey{}, "ana")
+	ctx := WithReadHooks(tenant.SetTenantID(owned, "acme"))
+	for id, name := range map[string]string{"shown": "shown", "hidden": "hidden", "ben": "", "globex": "", "deleted": "", "none": ""} {
+		row, err := ch.UpdateTarget(ctx, id)
+		_, updateErr := ch.UpdateOne(ctx, id, map[string]any{"name": name})
+		if IsNotFound(err) != IsNotFound(updateErr) || (err == nil) != (name != "") {
+			t.Errorf("%s: %v, and UpdateOne says %v", id, err, updateErr)
+		}
+		if err == nil && row["name"] != name {
+			t.Errorf("%s has the name %v, want %q", id, row["name"], name)
+		}
+	}
+	for what, ctx := range map[string]context.Context{"no owner": tenant.SetTenantID(t.Context(), "acme"), "no tenant": owned} {
+		if _, err := ch.UpdateTarget(ctx, "shown"); err == nil || IsNotFound(err) {
+			t.Errorf("%s: %v, want a refusal", what, err)
+		}
 	}
 }

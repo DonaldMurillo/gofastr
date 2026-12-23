@@ -47,6 +47,10 @@ invariants:
       - test: battery/auth.TestInProcessTwoFAAssuranceTenantBinding
       - test: battery/auth.TestInProcessTwoFAAssuranceCustomStoreDefaultTenantBinding
       - test: battery/auth.TestRequireAuthClearsSessionAssurance
+  - id: session-manager-is-who-found-the-user
+    rule: SessionManager names the AuthManager whose live session gave the request its user, and whether that session passed the second factor, and nil for a user that came another way.
+    enforced_by:
+      - test: battery/auth.TestSessionManagerNamesWhoSignedTheUserIn
   - id: open-requests-recheck
     rule: SessionMiddleware installs a principal check that re-resolves the request's cookies under the original lookup tenant, so a revoked session or deleted user ends an open event stream.
     enforced_by:
@@ -58,6 +62,10 @@ invariants:
       - test: battery/auth.TestSessionMiddleware_LogsStoreError
       - test: battery/auth.TestSessionMiddleware_NotFoundIsNotLouder
       - test: battery/auth.TestSessionMiddleware_PanicsOnNilUserStore
+  - id: unread-session-is-not-nobody
+    rule: The principal check SessionMiddleware installs answers that it does not know who the caller is (handler.RecheckPrincipal's second value is false) when a session or user lookup failed other than by finding none, so a handler can tell that from nobody being signed in.
+    enforced_by:
+      - test: battery/auth.TestUnreadSessionIsNotNobody
   - id: require-session-is-session-only
     rule: RequireSession refuses an API-token caller with 401, redirects a refused HTML request to WithRedirectOnFail's path with 303 and a noted session refusal, and answers 401 otherwise.
     enforced_by:
