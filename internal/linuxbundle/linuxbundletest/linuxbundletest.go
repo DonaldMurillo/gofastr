@@ -4,6 +4,7 @@ package linuxbundletest
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -19,6 +20,7 @@ import (
 // Spec is one bundle's identity; Marker varies the executable's bytes.
 type Spec struct {
 	ID, Name, Version, Scheme, Arch, Marker string
+	Resources                               []Entry
 }
 
 // Default is a bundle for this host's architecture.
@@ -89,6 +91,7 @@ func entries(s Spec, exe, icon []byte) []Entry {
 		{Name: "icon.png", Mode: 0o644, Data: icon},
 		{Name: linuxbundle.EntryPoint, Mode: 0o755, Data: []byte("#!/bin/sh\nexec \"${0%/*}/bin/" + s.ID + "\" \"$@\"\n")},
 	}
+	payload = append(payload, s.Resources...)
 	m := linuxbundle.Manifest{SchemaVersion: 1, ID: s.ID, Name: s.Name, Version: s.Version, Platform: "linux-" + s.Arch, EntryPoint: linuxbundle.EntryPoint, EmbeddedScheme: s.Scheme, Runtime: []string{"GTK 3"}}
 	out, err := linuxbundle.WithManifest(m, payload)
 	if err != nil {
@@ -111,37 +114,42 @@ func TarGz(t testing.TB, s Spec, entries []Entry) []byte {
 	return buf.Bytes()
 }
 
+func installRoot(t testing.TB, apps, dir string, resources []Entry) *os.Root {
+	t.Helper()
+	errs := []error{os.MkdirAll(dir, 0o700)}
+	for _, d := range []string{apps, dir} {
+		errs = append(errs, os.Chmod(d, 0o700))
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errs = append(errs, root.MkdirAll("bin", 0o700), root.Chmod("bin", 0o700))
+	for _, e := range resources {
+		errs = append(errs, root.MkdirAll(path.Dir(e.Name), 0o700))
+	}
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 // Install writes s's installed form at apps/<id> and returns that directory.
 func Install(t testing.TB, apps string, s Spec, launcher, desktopEntry []byte) string {
 	t.Helper()
 	dir := filepath.Join(apps, s.ID)
-	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, d := range []string{apps, dir, filepath.Join(dir, "bin")} {
-		if err := os.Chmod(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	root := installRoot(t, apps, dir, s.Resources)
+	defer root.Close()
 	var raw []byte
 	for _, e := range Entries(s) {
 		mode := linuxbundle.InstalledMode(fmt.Sprintf("%04o", e.Mode))
 		if e.Name == linuxbundle.ManifestName {
 			raw, mode = e.Data, 0o600
 		}
-		name := filepath.Join(dir, filepath.FromSlash(e.Name))
-		if err := os.WriteFile(name, e.Data, mode); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(name, mode); err != nil {
+		if err := errors.Join(root.WriteFile(e.Name, e.Data, mode), root.Chmod(e.Name, mode)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
 	if err := linuxbundle.WriteReceipt(root, linuxbundle.NewReceipt(s.ID, raw, launcher, desktopEntry)); err != nil {
 		t.Fatal(err)
 	}

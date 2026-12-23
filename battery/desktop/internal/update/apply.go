@@ -211,6 +211,8 @@ type Unit struct {
 	// beside it; "" means ".". A platform whose units sit among other
 	// apps' sets one their names cannot hold.
 	Sep string
+	// Optional is set on a unit either version may lack.
+	Optional bool
 }
 
 // Old is where the swap keeps the replaced copy until the next launch.
@@ -218,6 +220,9 @@ func (u Unit) Old() string { return u.Current + u.sep() + "old" }
 
 // New is where the swap stages the replacement before it moves in.
 func (u Unit) New() string { return u.Current + u.sep() + "new" }
+
+// Absent reports whether err only says that an optional unit is not there.
+func (u Unit) Absent(err error) bool { return u.Optional && errors.Is(err, fs.ErrNotExist) }
 
 func (u Unit) sep() string {
 	if u.Sep == "" {
@@ -228,7 +233,8 @@ func (u Unit) sep() string {
 
 // FileLayout is the optional Platform extension for a host whose
 // install replaces files beside the running executable instead of one
-// bundle directory (Windows: the .exe and WebView2Loader.dll).
+// bundle directory (Windows: the .exe, WebView2Loader.dll and the
+// <Name>.resources folder).
 type FileLayout interface {
 	// Units lists the installed paths the swap replaces, in order; the first is the one Relaunch starts.
 	Units() (units []Unit, ok bool)
