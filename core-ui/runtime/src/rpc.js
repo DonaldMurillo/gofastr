@@ -244,8 +244,8 @@
     const method = p ? p.method : ((a ? a[4] : _ga(node, 'data-cui-rpc-method')) || 'POST').toUpperCase();
     const sn = !p && _ga(node, 'data-cui-rpc-signal');
     const dismiss = !p && _ha(node, 'data-cui-rpc-close');
-    const et = !p ? _ga(node, 'data-cui-rpc-error-toast') : null;
-    const ot = !p ? _ga(node, 'data-cui-rpc-success-toast') : null;
+    const et = p ? null : _ga(node, 'data-cui-rpc-error-toast');
+    const ot = p ? null : _ga(node, 'data-cui-rpc-success-toast');
 
     // src is node only when node is the form itself. Use prototype-safe _isF
     // so a control named "tagName" cannot shadow form identity.
@@ -332,14 +332,13 @@
     // parsing. Serialize its named, enabled controls exactly like a
     // form so the handler sees name=value; a carrier with no named
     // controls (a plain RPC button) keeps the legacy empty body.
-    let fd = null;
-    if (!p && !body && src) {
+    let fd;
+    if (!p && !body) {
+      const cs = !src && node.querySelectorAll(':is(input:not([type=file]),select,textarea)[name]');
       // The pressed submit button's name=value rides along, as on a
       // native submit; FormData throws on a submitter the form does not own.
-      fd = _fd(src, opts);
-    } else if (!p && !body) {
-      const cs = node.querySelectorAll(':is(input:not([type=file]),select,textarea)[name]');
-      if (cs.length) {
+      if (src) fd = _fd(src, opts);
+      else if (cs.length) {
         fd = new FormData();
         for (const c of cs) {
           // A form submits a button input only as its submitter: here
@@ -495,18 +494,20 @@
       const th = r.headers.get('X-Gofastr-Toast');
       if (th) NS._dispatchToastHeader(th);
       if (p) return;
-      const ps = r.headers.get('X-Gofastr-Push-State') || _ga(node, 'data-cui-push-state');
-      if (ps) try {
-        // Through the router's choke point (entry id + currentPath).
-        // nav is absent from the embed composition, so fall back to a
-        // raw write there, an embed has no router state to keep.
-        NS._pushURL ? NS._pushURL(ps) : (history.pushState(null, '', ps), NS._setCurrentPath(location.pathname + location.search));
-      } catch (_) {}
-
       const data = await (isJSON(r) ? r.json() : r.text());
       // A newer dispatch may own the form, or its page may have gone,
       // during the body read.
       if (gone()) return;
+      // The address says what the page now shows, so it waits for the whole
+      // answer. Past its limit of writes a browser throws, which _pushURL
+      // catches, or only leaves the entry as it was. An embed has no router
+      // and shares the host page's history: it writes none.
+      const ps = NS._pushURL && (r.headers.get('X-Gofastr-Push-State') || _ga(node, 'data-cui-push-state'));
+      if (ps) {
+        const at = history.state;
+        NS._pushURL(ps);
+        if (history.state === at) _et(NS.say('runtime.address_failed', 'Could not change the address: a reload shows an earlier state.'));
+      }
       if (sn) NS.setSignal(sn, data);
       // Checked after the body read and the signal broadcast: a newer
       // dispatch may have started during either, and a signal listener
@@ -555,7 +556,7 @@
         catch (_) {}
       }
     } catch (err) {
-      if (ctl && ctl.signal.aborted || gone()) return;
+      if (ctl?.signal?.aborted || gone()) return;
       if (p) {
         // The write may have committed. Surface the failure so the user does not
         // press submit again and duplicate it.
@@ -583,7 +584,7 @@
       // A dispatch that took the node over owns its busy state now.
       if (_own.get(node) === tok) {
         // An after-disable that already ran keeps the node disabled.
-        if (di && !(node.hasAttribute('data-cui-rpc-after-disable') && node.dataset.cuiRpcAfterDone)) node.disabled = false;
+        if (di && !(_ha(node, 'data-cui-rpc-after-disable') && node.dataset.cuiRpcAfterDone)) node.disabled = false;
         p || node.classList.remove('cui-loading');
         _E('removeAttribute', node, 'aria-busy');
       }

@@ -101,6 +101,10 @@ invariants:
     enforced_by:
       - test: core-ui/runtime.TestScrollPersistsOncePerGesture
       - test: core-ui/runtime.TestReloadRestoresScrollWithoutScrollEnd
+  - id: the-address-follows-the-page
+    rule: An RPC writes the address it names, by header or attribute, once its whole answer is read and nothing newer owns the control, just before the signal is set. An answer that breaks off leaves the address as it was. A write that the browser refuses, by an exception or by leaving the history entry as it was, shows the toast runtime.address_failed, since a reload or a copied link would then show an earlier state. An embed, which shares the history of the page around it, writes none.
+    enforced_by:
+      - test: core-ui/runtime.TestRPCAddressFollowsWhatThePageShows
   - id: no-hard-navigation
     rule: Navigation goes through the client router; nothing assigns location.href or reloads the page to move between pages or to refresh one.
     enforced_by:

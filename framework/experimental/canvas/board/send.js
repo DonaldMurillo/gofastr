@@ -63,7 +63,7 @@
   // that ran, drops the one of a board.
   kit.asked = (el) => {
     if (!signalOf(el) || going.has(el)) return;
-    going.forEach((item, form) => { if (item && signalOf(form) === signalOf(el)) item.dropped = true; });
+    going.forEach((item, form) => { if (item && signalOf(form) === signalOf(el)) item.drop(); });
     going.set(el, null);
     kit.idle(el, () => over(el));
     turns();
@@ -92,7 +92,16 @@
     : b.wires.some((wire) => JSON.stringify(wire) === JSON.stringify([from, out, to, into]));
   function next(b) {
     if (b.out || !b.queue.length) return;
-    const item = b.queue[0], form = b.root.querySelector(':scope > template').content.querySelector('[data-fui-board-send="' + CSS.escape(item.kind) + '"]');
+    const item = b.queue[0], late = b.root.isConnected ? [] : b.queue.filter((one) => one.late);
+    // Another request came after these, and the reader has gone to another page.
+    // Sent now they could undo what that one did, and no one would see it. The
+    // toast stays until it is closed.
+    if (late.length) {
+      if (late.some((one) => !one.ok)) NS._toastOrFallback?.({ variant: 'error', title: NS.say('', b.say.lost, { board: b.view.getAttribute('aria-label') }) });
+      late.forEach((one) => done(b, one));
+      return next(b);
+    }
+    const form = b.root.querySelector(':scope > template').content.querySelector('[data-fui-board-send="' + CSS.escape(item.kind) + '"]');
     // The server can have a change whose answer was dropped.
     if (item.dropped) item.ok = has(b, item);
     if (!form || item.dropped && item.ok) {
@@ -103,7 +112,12 @@
     // The form of a refused request stays until now: its error is shown by it.
     b.copy?.remove();
     const copy = b.out = b.copy = document.importNode(form, true);
+    b.queue.forEach((one) => { one.late = false; });
     Object.assign(item, { ok: null, dropped: false });
+    item.drop = () => {
+      item.dropped = true;
+      b.queue.forEach((one) => { one.late = true; });
+    };
     going.set(copy, item);
     for (const input of copy.querySelectorAll('input')) input.value = item.values[input.name];
     const before = NS.getSignal(signalOf(copy));
@@ -131,7 +145,7 @@
     if (!b.root.isConnected) copy.remove();
   }
   function done(b, item) {
-    b.queue.shift();
+    b.queue = b.queue.filter((one) => one !== item);
     settle(b, item);
     if (item.ok && item.said) kit.say(b, 'joined', item.said);
     kit.draw(b);

@@ -231,6 +231,22 @@ func (f *flow) name(id int) string {
 	return kind.Label + " " + strconv.Itoa(n)
 }
 
+// startAgain is the first workflow with numbers that no step here has. A move of
+// a step here can still be on its way, and would move the new one of its number.
+func (f *flow) startAgain() flow {
+	first, _ := readFlow(startFlow)
+	for slices.ContainsFunc(first.Steps, func(s step) bool { return f.step(s.ID) != nil }) {
+		for i := range first.Steps {
+			first.Steps[i].ID++
+		}
+		for i := range first.Wires {
+			first.Wires[i].From++
+			first.Wires[i].To++
+		}
+	}
+	return first
+}
+
 func (f *flow) remove(id int) {
 	f.Steps = slices.DeleteFunc(f.Steps, func(s step) bool { return s.ID == id })
 	f.Wires = slices.DeleteFunc(f.Wires, func(w wire) bool { return w.From == id || w.To == id })

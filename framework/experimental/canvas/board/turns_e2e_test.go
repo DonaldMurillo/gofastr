@@ -43,17 +43,54 @@ func TestADroppedChangeGoesAgain(t *testing.T) {
 	if got := ask(t, tab, `[gates.length, el('b', '[data-fui-board-out]').ariaPressed]`); got != "4,false" {
 		t.Errorf("after the lost answers: %s", got)
 	}
+}
 
-	// The reader has gone to another page, whose control drops the move.
-	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/record?id=1')`), poll(`view()?.ariaLabel === 'Record 1' && !!el('a').style.left`), do(`hold()`), step("a", "ArrowDown"), poll(`gates.length === 1`),
-		do(`window.__gofastr.navigate('/record?id=2')`), poll(`view()?.ariaLabel === 'Record 2' && !!el('a').style.left`), do(`fire('#other')`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`gates.length === 3`), do(`gates[2]()`), poll(idle))
-	for range 100 {
-		if strings.Contains(h.log(), "1 a") {
-			break
-		}
-		chromedptest.MustDo(t, tab, poll(frames))
+// A move whose request another one dropped after the reader left its page is not
+// sent again, nor is what waited behind it: sent now it could undo what the other
+// one did. The reader hears of it, unless the server had said that it took it.
+func TestAChangeOvertakenOnTheNextPage(t *testing.T) {
+	h, tab := openBoard(t)
+	open := func(id string) chromedp.Action[chromedp.Void] {
+		return poll(`view()?.ariaLabel === 'Record ` + id + `' && !!el('a').style.left`)
 	}
-	asked("on the next page", "other, b to 400 60, b to 400 80, other, b out stuck in, other, other, 1 a to 40 60")
+	// This page has no place for toasts, so they are in the plain one of the runtime.
+	const toasts = `[...document.querySelectorAll('#cui-toast-fallback strong')].map((el) => el.textContent)`
+	leave := func(id string) []chromedp.Action[chromedp.Void] {
+		return []chromedp.Action[chromedp.Void]{do(`window.__gofastr.navigate('/record?id=` + id + `')`), open(id)}
+	}
+	check := func(when, asked, said string) {
+		t.Helper()
+		chromedptest.MustDo(t, tab, poll(idle), poll(`(`+toasts+`).length > 0 || new Promise((r) => setTimeout(() => r(true), 500))`))
+		if got := h.log(); got != asked {
+			t.Errorf("%s the server was asked for %s, want %s", when, got, asked)
+		}
+		if got := ask(t, tab, toasts); got != said {
+			t.Errorf("%s the page says %q, want %q", when, got, said)
+		}
+	}
+	chromedptest.MustDo(t, tab, leave("1")...)
+	chromedptest.MustDo(t, tab, do(`hold()`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`))
+	chromedptest.MustDo(t, tab, leave("2")...)
+	chromedptest.MustDo(t, tab, do(`fire('#other')`), poll(`gates.length === 2`), do(`gates[1]()`))
+	check("after a control of the next page", "other", `Your last change to "Record 1" may not be saved.`)
+
+	// The request that came between was one of the page before.
+	chromedptest.MustDo(t, tab, do(`document.querySelector('#cui-toast-fallback').replaceChildren(); hold()`), step("a", "ArrowDown"), poll(`gates.length === 1`), do(`fire('#other')`), poll(`gates.length === 2`))
+	chromedptest.MustDo(t, tab, leave("1")...)
+	chromedptest.MustDo(t, tab, do(`gates[1]()`))
+	check("after a control of the page before", "other, other", `Your last change to "Three steps" may not be saved.`)
+
+	// Its answer came before the reader left, and the next change waited for it.
+	chromedptest.MustDo(t, tab, do(`document.querySelector('#cui-toast-fallback').replaceChildren(); hold()`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`), do(`fire('#other')`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`gates.length === 3`))
+	chromedptest.MustDo(t, tab, leave("2")...)
+	chromedptest.MustDo(t, tab, do(`gates[2]()`), poll(`gates.length === 4`), do(`gates[3]()`))
+	check("after an answer on its own page", "other, other, other, a to 40 60, b to 400 60", "")
+
+	// The server had said yes, and only its board is still on the way.
+	chromedptest.MustDo(t, tab, do(`hold()`), step("stuck", "ArrowDown"), poll(`gates.length === 1`), do(`gates[0](new Response(new ReadableStream({ start: (body) => { window.body = body; } }), { headers: { 'Content-Type': 'text/html' } }))`), poll(frames))
+	chromedptest.MustDo(t, tab, leave("1")...)
+	chromedptest.MustDo(t, tab, do(`fire('#other')`), poll(`gates.length === 2`), do(`body.error(new DOMException('', 'AbortError')); gates[1]()`))
+	check("after a change that the server took", "other, other, other, a to 40 60, b to 400 60, other", "")
 }
 
 // A change goes once more only when its own request was dropped, and what waited

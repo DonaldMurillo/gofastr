@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -56,6 +58,38 @@ func TestAWorkflowAddressIsReadOrRefused(t *testing.T) {
 	}
 }
 
+// An address that ends where its wires should start is refused, and its page
+// offers the steps: whether there were wires is the reader's to say.
+func TestAnAddressWithoutItsWires(t *testing.T) {
+	base := siteE2EServer(t)
+	for query, want := range map[string]string{
+		"flow=order1-1-1~": "?flow=order1-1-1~none", "run=1&flow=order1-1-1_mail2-9-9~": "?flow=order1-1-1_mail2-9-9~none&run=1",
+		"run=2": "", "flow=~": "", "flow=order1-1-1": "", "flow=order1-1-1_ma": "", "flow=x~": "", "flow=order1-1-1~&flow=order1-1-1~": "", "flow=order1-1-1~&run=2": "",
+		"flow=order1-1-1_mail2-9-9~1next": "", "flow=order1-1-1~1next1~": "", "flow=" + strings.TrimSuffix(strings.Repeat("order1-1-1_", 2), "_") + "~": "",
+	} {
+		resp, err := http.Get(base + "/examples/workflow?" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, link, _ := strings.Cut(html.UnescapeString(string(body)), `href="/examples/workflow?`)
+		link, _, _ = strings.Cut(link, `"`)
+		if link != "" {
+			link = "?" + link
+		}
+		if resp.StatusCode != http.StatusNotFound || link != want || strings.Contains(string(body), "data-fui-board") {
+			t.Errorf("%s: status %d and a link to %q, want %q", query, resp.StatusCode, link, want)
+		}
+	}
+	if v, ok := withoutWires("flow=" + startFlow); ok {
+		t.Errorf("a whole address is offered as %s", v.query())
+	}
+}
+
 // edit asks for one change to a flow and returns the flow that comes of it, or
 // what the server said.
 func edit(t *testing.T, what, flow, query string) string {
@@ -107,7 +141,7 @@ func TestWorkflowEdits(t *testing.T) {
 		"tidy":                   {"tidy", "", "order1-40-40_mail2-340-40_wait3-40-200~1next2"},
 		"run":                    {"run", "", flow + "&run=1"},
 		"stop":                   {"run", "&run=1", flow},
-		"start again":            {"start", "&run=1", startFlow},
+		"start again":            {"start", "&run=1", "order4-40-200_if5-340-200-1_chat6-640-40_mail7-640-200-1_mail8-640-360~4next5_5yes6_5yes7_5no8"},
 		"move by another name":   {"move", "&node=02&x=1&y=1", "That step is gone."},
 		"remove by another name": {"remove", "&step=%2B2", "That step is gone."},
 		"cut by another name":    {"cut", "&wire=00", "That wire is gone."},
@@ -148,9 +182,16 @@ func TestWorkflowEdits(t *testing.T) {
 	if got := edit(t, "add", "order1-100-50~none", "&kind=chat"); got != "order1-100-50_chat2-340-40~none" {
 		t.Errorf("a new step next to one that was moved: %s", got)
 	}
+	// Start again takes numbers that are free, and the first ones when they are.
+	if got := edit(t, "start", edit(t, "start", startFlow, ""), ""); got != startFlow {
+		t.Errorf("start again and again: %s", got)
+	}
 	full := startFlow
 	for i := 0; i < maxSteps-5; i++ {
 		full = edit(t, "add", full, "&kind=wait")
+	}
+	if got := edit(t, "start", full, ""); !strings.HasPrefix(got, "order25-40-200_if26-") {
+		t.Errorf("start again from %d steps: %s", maxSteps, got)
 	}
 	if f, err := readFlow(full); err != nil || len(f.Steps) != maxSteps {
 		t.Fatalf("%d steps: %v", len(f.Steps), err)
@@ -312,6 +353,19 @@ func TestE2E_Workflow(t *testing.T) {
 	if errs := sink.errors(); len(errs) > 0 {
 		t.Errorf("console: %s", strings.Join(errs, "\n"))
 	}
+	// A move that waits while "Start again" is on its way is for a step that the
+	// answer takes away, and moves none of the new ones.
+	fresh := edit(t, "start", startFlow, "")
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/examples/workflow?flow="+startFlow), pageReady(), waitFor(`!!document.querySelector('`+node("1")+`')?.style.left`),
+		chromedp.Evaluate[chromedp.Void](`const real = window.__gofastr.fetch; window.__gofastr.fetch = async (url, how) => { if (String(url).includes('/start')) await new Promise((r) => { window.go = r; }); return real(url, how); }`),
+		focus("#workflow-start"), chromedp.KeyEvent(kb.Enter), waitFor(`!!window.go`),
+		focus(node("1")+grip), chromedp.KeyEvent(kb.ArrowRight), waitFor(`document.querySelector('`+node("1")+`').style.left === '60px'`),
+		chromedp.Evaluate[chromedp.Void](`window.go()`), waitFor(`[...document.querySelectorAll('[data-hui-toast-id]')].some((el) => el.textContent.includes('That step is gone.'))`), flow(fresh),
+		waitFor(`document.querySelector('`+node("6")+`').style.left === '40px' && document.querySelectorAll('[data-fui-board-node]').length === 5`),
+	); err != nil {
+		t.Error("a move that waits for Start again is not refused: ", err)
+	}
 	// The reader sees why a control was refused.
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/examples/workflow?flow="+knot(1)), pageReady(),
@@ -357,5 +411,13 @@ func TestABadWorkflowAddressIsRefused(t *testing.T) {
 		waitFor(`location.search === '' && document.title.startsWith('Workflow editor') && document.querySelectorAll('[data-fui-board-node]').length === 5`),
 	); err != nil {
 		t.Error("the first workflow does not open from there: ", err)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/examples/workflow?flow=order1-40-40_mail2-340-40~"), pageReady(),
+		waitFor(`document.querySelector('main .fui-empty-state a').textContent.trim() === 'Open 2 steps without wires'`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('main .fui-empty-state a').click()`),
+		waitFor(`location.search === '?flow=order1-40-40_mail2-340-40~none' && document.querySelectorAll('[data-fui-board-node]').length === 2`),
+	); err != nil {
+		t.Error("the steps without wires do not open: ", err)
 	}
 }
