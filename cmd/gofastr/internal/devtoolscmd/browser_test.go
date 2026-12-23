@@ -260,12 +260,22 @@ func exceptionText(e *runtime.ExceptionDetails) string {
 	return e.Text
 }
 
-// rows is a panel expression: some row of table holds every one of texts.
-// squeezedOut names the columns of a table that its first row does not show at the docked panel's width.
-func squeezedOut(table string) string {
-	return `[...document.querySelectorAll('[data-table=` + table + `] tbody tr:first-child [data-field]')].filter((f) => !f.closest('td, th').checkVisibility()).map((f) => f.dataset.field).join()`
+// checkDockedColumns shows each table at the docked panel's width and looks for every column in its first row.
+func checkDockedColumns(t *testing.T, panel context.Context, tables ...string) {
+	t.Helper()
+	for _, table := range tables {
+		lost := eval[string](t, panel, `(() => {
+			const table = document.querySelector('[data-table=`+table+`]');
+			for (const v of document.querySelectorAll('[data-view]')) v.hidden = !v.contains(table);
+			return [...table.querySelectorAll('tbody tr:first-child [data-field]')].filter((f) => !f.closest('td, th').checkVisibility()).map((f) => f.dataset.field).join();
+		})()`)
+		if lost != "" {
+			t.Errorf("a docked panel leaves out %s of the %s table", lost, table)
+		}
+	}
 }
 
+// rows is a panel expression: some row of table holds every one of texts.
 func rows(table string, texts ...string) string {
 	return fmt.Sprintf(`!document.querySelector('[data-table=%[1]s]').hidden && [...document.querySelectorAll('[data-table=%[1]s] tbody tr')]
 		.some((row) => %[2]s.every((text) => row.textContent.includes(text)))`, table, jsStrings(texts))
@@ -314,11 +324,7 @@ func TestPanelInDevTools(t *testing.T) {
 	tab("requests")
 	eval[any](t, d.page, `document.getElementById('next').click()`)
 	waitFor(t, d.panel, "the navigation request", rows("requests", "navigation", "GET /next", "200"))
-	for _, table := range []string{"regions", "signals", "requests"} {
-		if lost := eval[string](t, d.panel, `(() => { for (const v of document.querySelectorAll('[data-view]')) v.hidden = !v.querySelector('[data-table=`+table+`]'); return `+squeezedOut(table)+`; })()`); lost != "" {
-			t.Errorf("a docked panel leaves out %s of the %s table", lost, table)
-		}
-	}
+	checkDockedColumns(t, d.panel, "regions", "signals", "requests")
 	tab("events")
 	waitFor(t, d.panel, "the navigation event", rows("events", "gofastr:navigate", "/next"))
 
@@ -326,6 +332,7 @@ func TestPanelInDevTools(t *testing.T) {
 	waitFor(t, d.panel, "the screen of this page", `document.getElementById('server-screen').textContent.includes('nextScreen')`)
 	waitFor(t, d.panel, "its source", `/browser_test\.go:\d+/.test(document.getElementById('server-source').textContent)`)
 	waitFor(t, d.panel, "the app's pages", rows("pages", "/next", "nextScreen"))
+	checkDockedColumns(t, d.panel, "pages")
 	const build = `document.getElementById('server-build').textContent`
 	before := eval[string](t, d.panel, build)
 	record.Phase(devstate.Building, "")
@@ -406,6 +413,9 @@ func TestPanelInDevTools(t *testing.T) {
 	eval[any](t, d.panel, `document.activeElement.blur()`)
 	waitFor(t, d.page, "the highlight's end without the focus", `!document.querySelector('[popover]')`)
 
+	if got := eval[string](t, d.panel, inspect+`.ariaLabel`); got != "Inspect orders" {
+		t.Errorf("the button of the orders row is called %q", got)
+	}
 	const hover = inspect + `.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))`
 	eval[any](t, d.panel, hover)
 	waitFor(t, d.page, "the highlight under the pointer", `!!document.querySelector('[popover]')`)
