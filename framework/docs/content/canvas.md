@@ -98,7 +98,7 @@ c.SetFillStyle(canvas.LinearGradient(0, 0, 0, 200,
 	canvas.Stop{At: 1, Color: canvas.Surface}))
 ```
 
-A theme token follows the page: switching to dark mode, or to another page theme, redraws the canvas in the new colors. The canvas is also redrawn when a web font arrives, when an image loads, and when the window moves to a screen with another pixel ratio. When `gofastr dev` [swaps in](dev-livereload.md#hot-swap) a changed theme token, a canvas keeps the old color until you reload the page.
+A theme token follows the page: switching to dark mode, or to another page theme, redraws the canvas in the new colors. The canvas is also redrawn when a web font arrives, when an image loads, and when the window moves to a screen with another pixel ratio. When `gofastr dev` [swaps in](dev-livereload.md#hot-swap) a changed theme token, a canvas can keep the old color until it is drawn again. Reload the page to see the new one.
 
 `DrawImage(src, x, y, w, h)` draws the picture once it has loaded. The URL goes through the same check as `html.Image`, and a refused or broken one draws nothing.
 
