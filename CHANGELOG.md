@@ -42,6 +42,13 @@ few lines, and link the PR or the docs page for the rest.
   one version built with this GoFastr and no `--resources` first. See
   [Shipping files and helper programs](framework/docs/content/desktop.md#shipping-files-and-helper-programs-with-the-app).
 
+- **People can install a Linux desktop app without a terminal.** `gofastr
+  desktop build --format=deb --maintainer="Name <email>"` writes a package
+  that Debian, Ubuntu and systems built on them open in their software
+  installer. An app installed this way does not update itself. On macOS,
+  `--zip` now writes `<Name>.zip` without notarizing. See
+  [Files a person can install](framework/docs/content/desktop.md#files-a-person-can-install-without-a-terminal).
+
 - **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab
   changes only the HTML and CSS that differ. Typed text, focus, scroll and
   open dialogs stay. A changed script or route, an edit to a part the page

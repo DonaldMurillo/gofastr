@@ -138,7 +138,7 @@ decisions:
         why: The updater must write an installation uninstall accepts, and two copies of the receipt and mode rules would drift until an update leaves an app uninstall refuses to remove.
       - option: Export the format from battery/desktop.
         why: It is not an app-facing API, and an exported package would have to be documented and kept stable for callers that do not exist.
-    revisit_if: A third tool, such as a system-wide installer, needs a different installed form.
+    revisit_if: A tool other than the Debian package, which has a form of its own, needs a different installed form.
     upholds: [installed-form-is-what-uninstall-accepts]
   - id: rollback-is-not-a-crash-transaction
     date: 2026-11-28

@@ -135,11 +135,24 @@ Every call goes through one POST route (`/__gofastr/desktop/call/{cap}/{method}`
 | Verb | Purpose |
 | --- | --- |
 | `gofastr desktop run` | Build and launch the desktop app in dev mode |
-| `gofastr desktop build --id <rev.dns> --name <Name>` | Package a `.app` bundle (macOS, ad-hoc signed by default; `--sign`, `--notarize`, `--scheme`), `.exe` + `WebView2Loader.dll` (Windows; `--sign`, `--zip`), or ELF / `--format=tar.gz` (Linux). `--resources=<dir>` packages [files and helper programs](#shipping-files-and-helper-programs-with-the-app). Use `--launch-args` + `desktop.LaunchArgs` when desktop mode is a subcommand. |
+| `gofastr desktop build --id <rev.dns> --name <Name>` | Package a `.app` bundle (macOS, ad-hoc signed by default; `--sign`, `--notarize`, `--zip`, `--scheme`), `.exe` + `WebView2Loader.dll` (Windows; `--sign`, `--zip`), or ELF / `--format=deb` / `--format=tar.gz` (Linux). See [what a person can install without a terminal](#files-a-person-can-install-without-a-terminal). `--resources=<dir>` packages [files and helper programs](#shipping-files-and-helper-programs-with-the-app). Use `--launch-args` + `desktop.LaunchArgs` when desktop mode is a subcommand. |
 | `gofastr desktop install / uninstall` | Per-user Linux install/uninstall of an extracted `tar.gz` bundle; an installed app can auto-update |
 | `gofastr desktop types` | Generate `desktop.d.ts` TypeScript definitions for registered capabilities |
 | `gofastr desktop keygen -o <path>` | Mint an ed25519 keypair for signed update feeds |
 | `gofastr desktop feed --key ... --version ... --platform ... --archive ... --url ...` | Build and sign `manifest.json` + `manifest.json.sig`; `--archive` is the `.app` zip (macOS), the `--zip` output (Windows) or the `--format=tar.gz` archive (Linux) |
+
+### Files a person can install without a terminal
+
+| System | Build with | What the person does |
+| --- | --- | --- |
+| macOS | `--sign=<Developer ID> --notarize` | Opens `<Name>.zip` and moves the app to Applications |
+| macOS, not notarized | `--zip`, on a Mac, where the app gets at least an ad-hoc signature | The same, then allows the app in System Settings, Privacy & Security, because macOS blocks it the first time |
+| Windows | `--zip` | Extracts the `.zip` in Explorer and opens `<Name>.exe`. Without a signature SmartScreen may warn first |
+| Debian, Ubuntu and systems built on them | `--format=deb --maintainer="Name <email>"` | Opens the `.deb`, which starts the system's software installer |
+
+The `.deb` is written in Go, so it can be built on any Linux machine without `dpkg`. It installs for every user of the computer: the app under `/usr/lib/<package>`, a command `/usr/bin/<app id>`, a menu entry, an icon and, with `--scheme`, the link handler. It runs no install scripts. The package name is the app id in lower case, `--maintainer` is public inside it, and it asks the system for GTK 3 and WebKitGTK 4.1 (Debian 12, Ubuntu 22.04 or later). It is not signed: people trust it for where they got it, unless you serve it from a signed apt repository.
+
+**An app installed from a `.deb` does not update itself.** Its files belong to the administrator, so `InstallUpdate` answers `unsupported`. Publish a new `.deb` with a higher `--version`; opening it replaces the installed one. For self-updating apps, and for other Linux distributions, use `--format=tar.gz` with `gofastr desktop install`. Install an app one way only: with both, the menu shows the per-user copy.
 
 ### Shipping files and helper programs with the app
 
@@ -153,13 +166,13 @@ if err != nil {
 out, err := exec.CommandContext(ctx, filepath.Join(dir, "bin", "converter"), input).Output()
 ```
 
-- **Where it goes:** `Contents/Resources/resources` in a macOS bundle, `<Name>.resources` beside `<Name>.exe`, `resources/` in a Linux archive. Linux needs `--format=tar.gz`: a plain executable carries no folder.
+- **Where it goes:** `Contents/Resources/resources` in a macOS bundle, `<Name>.resources` beside `<Name>.exe`, `resources/` in a Linux archive. A `.deb` keeps the Linux layout under `/usr/lib/<package>`. Linux needs `--format=deb` or `--format=tar.gz`: a plain executable carries no folder.
 - **While developing:** `gofastr desktop run` packages nothing. Set `GOFASTR_DESKTOP_RESOURCES` to the absolute path of the folder. A packaged app ignores the variable, so nothing in a user's environment can point it at other programs.
 - **What it can hold:** regular files with printable UTF-8 names without a backslash, up to 20,000 of them, each up to 1 GiB. A link is refused; package a copy of its target. An empty folder is left out. A macOS build also refuses an `.app`, `.framework`, `.xpc` or `.bundle` inside, which codesign must sign as a whole.
 - **Executable files:** a file with an execute bit on the build machine keeps one. A Windows disk has no such bit, so build macOS apps with helper programs on macOS or Linux. Build each helper for the system and architecture you package for.
 - **Signing on macOS:** every program and library in the folder is signed before the bundle, with the same identity, hardened runtime and `--entitlements`. If one fails to sign, the build reports it as it does for the app.
 - **Signing on Windows:** `--sign` also signs each `.exe` and `.dll` in the folder that has no signature. The app's executable carries a digest of the folder, and an update whose folder does not match it is refused.
-- **On Linux:** `manifest.json` lists every file, so install, update and uninstall check, replace and remove them with the app.
+- **On Linux:** `manifest.json` in the `tar.gz` lists every file, so install, update and uninstall check, replace and remove them with the app. The package manager does this for a `.deb`.
 - **Read only:** an update replaces the folder, and a changed file breaks the macOS signature and makes a Linux uninstall refuse. Write to the app's data directory instead.
 - **Updates:** the folder counts towards the 256 MiB download limit. On Windows, stop helpers that are still running before the user installs an update, because Windows does not replace a folder in use; the update is then undone. Apps already released with a GoFastr older than this flag cannot update to a build that has the folder on Windows or Linux. Release one version without `--resources` first, or ask those users to install again.
 
