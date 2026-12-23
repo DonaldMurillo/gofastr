@@ -274,7 +274,7 @@ func dispatch(args []string) {
 		return
 	}
 
-	bypassPlugins := os.Getenv(cliplugin.EnvBypassPlugins) == "1"
+	bypassPlugins := plugincmd.Bypassed()
 	if args[0] == "--builtin" {
 		bypassPlugins = true
 		args = args[1:]

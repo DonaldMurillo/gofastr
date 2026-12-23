@@ -27,6 +27,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`core/hostenv` reads `GOFASTR_SECRET`, `GOFASTR_SETUP` and
+  `GOFASTR_WASM_HOST`.** The framework and the batteries that need these
+  settings now call it, so they always agree on what a value means. What each
+  value does has not changed. See
+  [Core packages](framework/docs/content/core-packages.md).
+
 - **`gofastr devtools` writes a browser extension for GoFastr apps.** It adds
   a GoFastr tab to DevTools in Chrome, Edge and other Chromium browsers, with
   the page's islands, polls, signals, requests, events and server pushes.

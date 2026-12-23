@@ -1,0 +1,32 @@
+primitive: tools.repolint.envreaders
+summary: The env-second-reader rule, which keeps each GOFASTR_ variable read by one package of a program.
+code:
+  - cmd/repolint/envreaders.go
+on_change:
+  - The scan reads syntax, not types. It resolves a string literal, a constant or list of names in this module, a loop over one, and a function that hands its own parameter to os.Getenv or os.LookupEnv. It does not see a name built at run time, a method that forwards a name, or os.Environ.
+invariants:
+  - id: one-package-reads-a-setting
+    rule: A GOFASTR_ variable that a second package of the same program reads, through os.Getenv, os.LookupEnv or a function that forwards its name to one, is an env-second-reader finding at the read. A package that declares both the constant and the function it is handed to is the reader, whoever calls it; setting a variable or naming it without reading it is not.
+    enforced_by:
+      - test: cmd/repolint.TestSecondEnvReader
+      - test: cmd/repolint.TestEnvReadersOfOnePackageAreOneReader
+      - test: cmd/repolint.TestLintRepoReportsASecondEnvReader
+  - id: a-program-is-an-app-and-the-framework
+    rule: Each directory under examples/ and internal/testapps/ is its own app, checked with the framework's readers but not with another app's, and the finding is reported in the app.
+    enforced_by:
+      - test: cmd/repolint.TestEnvReadersArePerProgram
+  - id: only-shipped-code-is-read
+    rule: The scan skips _test.go files, testdata, directories whose name starts with an underscore, nested Go modules and the directories the tree walk skips.
+    enforced_by:
+      - test: cmd/repolint.TestEnvReadersSkipWhatDoesNotShip
+decisions:
+  - id: one-reader-is-a-package
+    date: 2026-12-23
+    status: accepted
+    decision: The rule counts packages, not functions, so a package may read its own setting in several functions.
+    rejected:
+      - option: One function per setting.
+        why: Of the 16 settings it flagged in this repository, 9 had their readers side by side in one package, where a reader sees both. The bug the rule is for was between packages - gofastr verify looked for the semantic-coverage manifest in the project root while the tests wrote it where GOFASTR_AXE_COVERAGE_DIR said (changelog/v0.90-v0.99.md).
+      - option: An owns key in primitive.yml that names each setting's reader.
+        why: The code already says who reads a setting, so the list would be a second copy to keep in step.
+    upholds: [one-package-reads-a-setting]

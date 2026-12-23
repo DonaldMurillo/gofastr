@@ -2,13 +2,19 @@ primitive: tools.affected
 summary: cmd/affected, the default scope of make test, the git hooks, the red and coverage sweeps and CI's pull-request run, which prints the packages whose tests a change could affect or runs a command with them appended.
 code:
   - cmd/affected/
+  - internal/testscope/
 docs:
   - docs/contributing.md
 on_change:
-  - GOFASTR_AFFECTED_FILES and GOFASTR_TEST_ALL are read by cmd/gofastr/internal/clitest.VariantBuild; a change to what either means changes it too.
+  - internal/testscope reads GOFASTR_AFFECTED_FILES and GOFASTR_TEST_ALL for cmd/affected and for cmd/gofastr/internal/clitest.VariantBuild; a change to what either means changes both.
   - A new way for a test to depend on a file no import reaches (a repo walk, a subprocess) needs a selection rule here and a case in the audit scripts/test-reads-audit.sh runs (TestRecordedReadsSelectTheirReader).
   - The Makefile's ANALYZE_AFFECTED and CI pass -all-if-changed and -files-differ-from; a change to either flag's meaning is checked against both.
 invariants:
+  - id: run-scope-is-read-as-written
+    rule: testscope.All is true only when GOFASTR_TEST_ALL is 1, and testscope.Changed yields each non-blank line of GOFASTR_AFFECTED_FILES in order.
+    enforced_by:
+      - test: internal/testscope.TestAllIsOnlyOne
+      - test: internal/testscope.TestChangedSkipsBlankLines
   - id: changed-file-marks-enclosing-package
     rule: A changed file selects the nearest enclosing package directory, so testdata, embedded assets and fixtures below a package select it, and a file under no package selects nothing.
     enforced_by:

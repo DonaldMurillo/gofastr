@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/urlprefix"
+	"github.com/DonaldMurillo/gofastr/core/hostenv"
 	coreoa "github.com/DonaldMurillo/gofastr/core/openapi"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 
@@ -2575,18 +2576,18 @@ func (a *App) planSetup(ctx context.Context) (setupPlan, error) {
 	if a.setup == nil {
 		return setupNothing, nil
 	}
-	mode, err := resolveSetupEnv()
+	mode, err := hostenv.Setup()
 	if err != nil {
 		return setupNothing, fmt.Errorf("setup: %w", err)
 	}
-	if mode == setupOff {
+	if mode == hostenv.SetupOff {
 		return setupNothing, nil
 	}
 	incomplete, err := a.setup.Incomplete(ctx)
 	if err != nil {
 		return setupNothing, fmt.Errorf("setup: %w", err)
 	}
-	if mode != setupForce && !incomplete {
+	if mode != hostenv.SetupForce && !incomplete {
 		return setupNothing, nil
 	}
 	if a.role == RoleWorker {
