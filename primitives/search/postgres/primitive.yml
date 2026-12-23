@@ -13,6 +13,12 @@ invariants:
     rule: The tsquery is parsed with the configured regconfig, the one the tsv column was built with, never the database default.
     enforced_by:
       - test: battery/search.TestPostgresLanguageStemming
+  - id: punctuation-ends-a-word
+    rule: Text and weighted fields reach to_tsvector, in Index and in the tsv_prefix trigger, with the punctuation that Postgres's parser keeps inside an address, host, path, version, decimal or tag turned into spaces, because queryTerms splits the query there; a row indexed by an older build keeps its words until it is indexed again.
+    enforced_by:
+      - test: battery/search.TestSearchMatchParity
+      - test: battery/search.TestSearchRankParityInPunctuatedText
+      - test: battery/search.TestPostgresKeepsWordsOfOlderRows
   - id: weighted-non-string-is-an-error
     rule: Index returns an error for a present weighted field whose value is not a string.
     enforced_by:
