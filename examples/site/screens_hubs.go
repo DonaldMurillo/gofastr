@@ -421,7 +421,7 @@ site.WithTheme(t)`,
 			},
 			{
 				Title:    "Auth",
-				Body:     []render.HTML{hubP("Register sign-in methods; SessionMiddleware identifies the user per request.")},
+				Body:     []render.HTML{hubP("SessionMiddleware finds the user of each request.")},
 				CodeFile: "auth.go",
 				CodeLang: "go",
 				Code: `authMgr := auth.New(auth.AuthConfig{
@@ -455,7 +455,7 @@ app.Use(auth.SessionMiddleware(authMgr))`,
 			},
 			{
 				Title:    "Migrations",
-				Body:     []render.HTML{hubP("Auto-migrate declared entities in dev; run ordered migrations in prod.")},
+				Body:     []render.HTML{hubP("Auto-migrate in dev; run ordered migrations in prod.")},
 				CodeFile: "main.go",
 				CodeLang: "go",
 				Code: `if err := framework.AutoMigrate(db, app.Registry); err != nil {

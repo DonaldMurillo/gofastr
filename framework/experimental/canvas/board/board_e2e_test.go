@@ -123,8 +123,8 @@ func (s screen) RenderCtx(ctx context.Context) render.HTML {
 }
 
 // opened shows the board of one of two records, with links to it again and to the
-// other, and a button that asks for it. The board has the ID "board" and what the
-// address says in own.
+// other, and a button that asks for it. What the address says in own and in signal
+// is added to the ID of the board and to the name of its signal.
 type opened struct {
 	component.ContextOnly
 	h *host
@@ -134,22 +134,22 @@ func (o opened) RenderCtx(ctx context.Context) render.HTML {
 	q := uiapp.QueryFromContext(ctx)
 	id := q.Get("id")
 	return html.Div(html.DivConfig{ID: "opened"},
-		ui.Button(ui.ButtonConfig{ID: "undo", Label: "Undo", ExtraAttrs: interactive.Get("/opened/other?" + ofRecord(q)).OnSuccess(interactive.SetSignal("opened")).Attrs()}),
+		ui.Button(ui.ButtonConfig{ID: "undo", Label: "Undo", ExtraAttrs: interactive.Get("/opened/other?" + ofRecord(q)).OnSuccess(interactive.SetSignal("opened" + q.Get("signal"))).Attrs()}),
 		html.Link(html.LinkConfig{ID: "again", Href: "/pane?again&id=" + id, Text: "Again"}), html.Link(html.LinkConfig{ID: "next", Href: "/pane?id=2", Text: "Next"}),
-		html.Div(html.DivConfig{ExtraAttrs: html.Attrs{"data-cui-signal": "opened", "data-cui-signal-mode": "html"}}, o.h.record(q)))
+		html.Div(html.DivConfig{ExtraAttrs: html.Attrs{"data-cui-signal": "opened" + q.Get("signal"), "data-cui-signal-mode": "html"}}, o.h.record(q)))
 }
 
 func ofRecord(q url.Values) string {
-	return url.Values{"id": q["id"], "own": q["own"]}.Encode()
+	return url.Values{"id": q["id"], "own": q["own"], "signal": q["signal"]}.Encode()
 }
 
 func (h *host) record(q url.Values) render.HTML {
-	id := q.Get("id")
+	id, say := q.Get("id"), interactive.SetSignal("opened"+q.Get("signal"))
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return board.Render(board.Config{ID: "board" + q.Get("own"), Label: "Opened " + id, Nodes: h.nodes,
-		Move:    interactive.Post("/opened/move?"+ofRecord(q)).OnSuccess(interactive.SetSignal("opened"), interactive.PushState("/pane?moved&id="+id)),
-		Connect: interactive.Get("/connect").OnSuccess(interactive.SetSignal("opened"))})
+		Move:    interactive.Post("/opened/move?"+ofRecord(q)).OnSuccess(say, interactive.PushState("/pane?moved&id="+id)),
+		Connect: interactive.Get("/connect").OnSuccess(say)})
 }
 
 func startHost(t *testing.T) (*host, string) {

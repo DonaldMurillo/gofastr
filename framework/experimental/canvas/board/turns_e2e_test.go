@@ -340,22 +340,32 @@ func leavePane(t *testing.T, leave []chromedp.Action[chromedp.Void], id, to stri
 	}
 }
 
-// The answer to a button of the pane can come when the pane shows another record,
-// and puts the board of the first there. With an ID for each record, a move that
-// waited for it goes to its own.
+// The answer to a button of the pane can come when the pane shows another record.
+// With an ID for each record, a move that waited for it goes to its own. With a
+// signal for each, the move does not wait, and the pane keeps its record.
 func TestALateAnswerInAPane(t *testing.T) {
-	h, tab := openBoard(t)
-	own := func(link, id string) chromedp.Action[chromedp.Void] {
-		return do(`{ const to = document.querySelector('#` + link + `'); to.setAttribute('href', to.getAttribute('href') + '&own=-` + id + `'); to.click(); }`)
-	}
-	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/none')`), poll(`location.pathname === '/none' && !!document.querySelector('#to-1')`), own("to-1", "1"), showsRecord("1"),
-		do(`hold()`), click("undo"), poll(`gates.length === 1`), own("next", "2"), showsRecord("2"), step("b", "ArrowDown"), poll(frames))
-	if got := ask(t, tab, `[at('b'), gates.length]`); got != "400 60,1" {
-		t.Errorf("where the node is, and how many requests are out: %s", got)
-	}
-	chromedptest.MustDo(t, tab, do(`gates[0]()`), showsRecord("1"), poll(`gates.length === 2`), do(`gates[1]()`), poll(`answers === 2`))
-	if got := h.log(); got != "2 b to 400 60" {
-		t.Errorf("the server was asked to put %s", got)
+	for name, tc := range map[string]struct{ own, wait, shows, then string }{
+		"an ID":    {"own", "400 60,1", "1", "2 b to 400 60"},
+		"a signal": {"signal", "400 60,2", "2", "2 b to 400 60, 2 a to 40 60"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, tab := openBoard(t)
+			open := func(link, id string) chromedp.Action[chromedp.Void] {
+				return do(`{ const to = document.querySelector('#` + link + `'); to.setAttribute('href', to.getAttribute('href') + '&` + tc.own + `=-` + id + `'); to.click(); }`)
+			}
+			chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/none')`), poll(`location.pathname === '/none' && !!document.querySelector('#to-1')`), open("to-1", "1"), showsRecord("1"),
+				do(`hold()`), click("undo"), poll(`gates.length === 1`), open("next", "2"), showsRecord("2"), step("b", "ArrowDown"), poll(frames))
+			if got := ask(t, tab, `[at('b'), gates.length]`); got != tc.wait {
+				t.Errorf("where the node is, and how many requests are out: %s, want %s", got, tc.wait)
+			}
+			chromedptest.MustDo(t, tab, do(`gates[0]()`), poll(`gates.length === 2`), showsRecord(tc.shows), do(`gates[1](); window.__gofastr.fetch = real`), poll(`answers === 2`), poll(idle), poll(frames))
+			if tc.shows == "2" {
+				chromedptest.MustDo(t, tab, step("a", "ArrowDown"), poll(`el('a').dataset.fuiBoardAt === '40 60' && `+idle), showsRecord("2"))
+			}
+			if got := h.log(); got != tc.then {
+				t.Errorf("the server was asked to put %s, want %s", got, tc.then)
+			}
+		})
 	}
 }
 
