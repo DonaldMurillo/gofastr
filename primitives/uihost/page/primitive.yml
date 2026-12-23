@@ -328,6 +328,14 @@ invariants:
       - test: framework/uihost.TestFirstPaintSubsetSeesWidgetChrome
       - test: framework/uihost.TestSweepPagePruneKeepsNonASCIISelectors
       - test: framework/uihost.TestSweepPagePruneSkipsURLInPrelude
+  - id: inline-block-loses-only-unused-fallbacks
+    rule: "When CSS is minified, the component block a live page inlines puts each run of kit sheets with balanced braces in one gofastr-kit layer, and drops the fallback of a var() only for a token of the active theme that the app sheet and the inlined sheets never leave empty, set to a CSS-wide keyword or read from var(), env(), attr(), if() or a custom function; the same sheets served on their own keep every fallback."
+    enforced_by:
+      - test: framework/uihost.TestJoinKitLayers
+      - test: framework/uihost.TestDropFallbacks
+      - test: framework/uihost.TestMarkUnsure
+      - test: framework/uihost.TestInlineSheetsKeepTheFallbacksTheyNeed
+      - test: framework/uihost.TestFirstPaintInlinesHeadCSS
   - id: subset-page-loads-the-full-bundle
     rule: A page carrying data-cui-bundle-href loads the fullbundle behaviour, which links the full bundle after the subset.
     enforced_by:
@@ -605,3 +613,14 @@ decisions:
       - option: Parse and filter CSS rules from raw strings on every cache miss or page render.
         why: Per-request CSS parsing dominated CPU when distinct class sets exceeded the subset cache.
     upholds: [subset-drops-only-absent-design-classes]
+  - id: shorten-only-the-inline-block
+    date: 2026-12-23
+    status: accepted
+    decision: Token fallbacks and repeated layer wrappers are cut from the CSS a page inlines, where the app sheet with the theme's tokens is always on the same page, and from no other sheet.
+    rejected:
+      - option: Cut the fallbacks from every served sheet.
+        why: battery/print and a host using ui.ComponentCSS can put component CSS on a page without the theme's tokens, and there the fallbacks are what draws it.
+      - option: Take the fallbacks out of the sheets' source.
+        why: A theme may leave a token out, and taking them out of one sheet at a time made the gzipped page larger.
+    revisit_if: Every page that carries component CSS also carries the theme's tokens.
+    upholds: [inline-block-loses-only-unused-fallbacks]
