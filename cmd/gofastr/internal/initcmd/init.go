@@ -495,6 +495,9 @@ func hasAncestorGit(dir string) bool {
 		return false
 	}
 	cur := filepath.Dir(abs)
+	if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+		cur = resolved
+	}
 	for {
 		if _, err := os.Lstat(filepath.Join(cur, ".git")); err == nil {
 			return true
@@ -728,6 +731,8 @@ Flags:
   --db=<driver>      sqlite (default) or postgres (aliases: sqlite3,
                      postgresql); fullstack only
   --no-entity        Same as --template=minimal
+  --no-git           Skip git init and hook setup (also skipped automatically
+                     inside an existing Git worktree)
   --reinit           Refresh AI onboarding files in an existing project
   --force            With --reinit, overwrite customized onboarding files;
                      with init ., overwrite the files the project already has

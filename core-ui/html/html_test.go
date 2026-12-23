@@ -1128,6 +1128,11 @@ func TestButtonHTMLPanicsWithoutContentOrAccessibleName(t *testing.T) {
 		{"empty content", ButtonHTMLConfig{AriaLabel: "Search"}},
 		{"icon-only without accessible name", ButtonHTMLConfig{Content: render.Raw(`<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>`)}},
 		{"whitespace-only text without accessible name", ButtonHTMLConfig{Content: render.Raw(`<span>   </span>`)}},
+		{"aria-hidden svg text without accessible name", ButtonHTMLConfig{Content: render.Raw(`<svg aria-hidden="true"><text>Search</text></svg>`)}},
+		{"nbsp entity only without accessible name", ButtonHTMLConfig{Content: render.Raw(`<span>&nbsp;</span>`)}},
+		{"hidden attribute text without accessible name", ButtonHTMLConfig{Content: render.Raw(`<span hidden>Hidden</span>`)}},
+		{"style content only without accessible name", ButtonHTMLConfig{Content: render.Raw(`<style>.x{color:red}</style>`)}},
+		{"html comment only without accessible name", ButtonHTMLConfig{Content: render.Raw(`<!-- Search -->`)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer func() {

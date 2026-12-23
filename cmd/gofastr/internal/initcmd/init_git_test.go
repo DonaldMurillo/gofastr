@@ -1,8 +1,11 @@
 package initcmd
 
 import (
+	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -58,5 +61,25 @@ func TestInitReinitRejectsNoGit(t *testing.T) {
 	t.Chdir(root)
 	if code := runInitCode(t, ".", "--reinit", "--no-git"); code != 2 {
 		t.Fatalf("expected --reinit --no-git to exit 2, got %d", code)
+	}
+}
+
+func TestInitHelpDocumentsNoGit(t *testing.T) {
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+
+	printInitHelp()
+	_ = w.Close()
+	var buf bytes.Buffer
+	_, _ = io.Copy(&buf, r)
+	_ = r.Close()
+
+	if !strings.Contains(buf.String(), "--no-git") {
+		t.Errorf("printInitHelp missing --no-git:\n%s", buf.String())
 	}
 }

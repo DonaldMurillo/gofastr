@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -74,6 +75,9 @@ func WithAPICatalog(entries ...APICatalogEntry) AppOption {
 		if strings.TrimSpace(e.Anchor) == "" {
 			panic("framework.WithAPICatalog: Anchor is required")
 		}
+		if e.ServiceDesc == "" && e.ServiceDoc == "" && e.Status == "" && e.Service == "" {
+			panic("framework.WithAPICatalog: at least one link target (ServiceDesc, ServiceDoc, Status, or Service) is required")
+		}
 		validateCatalogURL("Anchor", e.Anchor)
 		validateCatalogURL("ServiceDesc", e.ServiceDesc)
 		validateCatalogURL("ServiceDoc", e.ServiceDoc)
@@ -95,6 +99,10 @@ func validateCatalogURL(field, raw string) {
 		}
 	}
 	if strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://") {
+		u, err := url.Parse(raw)
+		if err != nil || u.Host == "" || u.Hostname() == "" {
+			panic("framework.WithAPICatalog: " + field + " must be a valid http(s) URL with a non-empty host")
+		}
 		return
 	}
 	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {

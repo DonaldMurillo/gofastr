@@ -252,3 +252,14 @@ func TestParseTokensRefusesInvalidDarkBlockShape(t *testing.T) {
 		})
 	}
 }
+
+func TestDuplicateTokenValuesComparesEffectiveDarkValue(t *testing.T) {
+	app := []AppTokenAt{
+		{File: "site.tokens.css", Token: AppToken{Key: "color-a", Light: "#fafafa"}},
+		{File: "site.tokens.css", Token: AppToken{Key: "color-b", Light: "#fafafa", Dark: "#fafafa"}},
+	}
+	diags := DuplicateTokenValues(app, nil)
+	if len(diags) != 1 || diags[0].Diag.Rule != RuleDuplicateTokenValue {
+		t.Fatalf("expected 1 GOFASTR1821 diagnostic when dark override equals light, got %v", diags)
+	}
+}
