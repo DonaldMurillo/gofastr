@@ -1,6 +1,6 @@
 // canvas-board: puts the nodes that framework/experimental/canvas/board rendered
 // where they belong, tells canvas.js where the wires go, and keeps the reader's
-// place over an update. Loaded by the kernel on [data-fui-board].
+// zoom and place. Loaded by the kernel on [data-fui-board].
 (() => {
   'use strict';
   const NAME = 'canvas-board';
@@ -10,45 +10,48 @@
   NS.loadedModules[NAME] = true;
 
   const SEL = '[data-fui-board]', NODE = '[data-fui-board-node]';
-  const ROOM = 40;
-  // By page and id, what an update of the board must not lose: the zoom, the
-  // scroll, where each node is shown and what is still to send.
-  const boards = new Map();
+  // LEAST is the smallest zoom a board opens at: its controls stay 24 pixels.
+  const ROOM = 40, LEAST = 0.75;
+  // The boards of this page by id, and the ones seen by address and id. An
+  // update keeps all of a board. Another page, also one of the same path, gets
+  // the zoom and the scroll of the one it had last time.
+  const boards = new Map(), seen = new Map();
 
   const hold = (v, low, high) => Math.min(high, Math.max(low, v));
   const boardOf = (el) => {
     const root = el?.closest?.(SEL);
     return root && [...boards.values()].find((b) => b.root === root);
   };
-  const say = (b, key, vars) => { b.root.querySelector(':scope > [role=status]').textContent = NS.say('', b.say[key], vars); };
   const hooks = [];
-  // view.js and edit.js work with these. drag is what the pointer is doing;
-  // edit.js replaces place, which is where a node is, and loose, the wire no
-  // node has yet.
+  // The other files work with these. drag is what the pointer is doing; edit.js
+  // replaces place, which is where a node is, and loose, the wire no node has
+  // yet.
   const kit = NS._board = {
-    boardOf, say, hold, draw, atOf, endOf, curve, bring, fit, drag: null,
+    boardOf, hold, draw, atOf, portOf, endOf, curve, bring, fit, drag: null,
     place: (b, id) => b.nodes.get(id).at, loose: () => null,
-    // each runs hook for every board, also each time an update replaces one.
-    each: (hook) => { hooks.push(hook); boards.forEach(hook); },
+    // each runs hook for every board, also each time an update replaces one:
+    // was then has the root and the nodes before it.
+    each: (hook) => { hooks.push(hook); boards.forEach((b) => hook(b)); },
   };
 
   // measure reads how large each node is and where its ports are on it.
   function measure(b) {
     b.ports = new Map();
     for (const [id, node] of b.nodes) {
-      const { el } = node, at = el.getBoundingClientRect();
+      const { el } = node, at = el.getBoundingClientRect(), scale = at.width / el.offsetWidth || 1;
       node.size = [el.offsetWidth, el.offsetHeight];
       for (const side of ['in', 'out']) {
         for (const port of el.querySelectorAll('[data-fui-board-' + side + ']')) {
-          const r = port.getBoundingClientRect();
+          const r = port.firstElementChild.getBoundingClientRect();
           b.ports.set([id, side, port.getAttribute('data-fui-board-' + side)].join('\n'),
-            [(r.left + r.width / 2 - at.left) / b.zoom, (r.top + r.height / 2 - at.top) / b.zoom]);
+            [(r.left + r.width / 2 - at.left) / scale, (r.top + r.height / 2 - at.top) / scale]);
         }
       }
     }
   }
+  function portOf(b, id, side, port) { return b.ports.get([id, side, port].join('\n')); }
   function endOf(b, id, side, port) {
-    const [x, y] = b.shown.get(id), [dx, dy] = b.ports.get([id, side, port].join('\n')) || [NaN, NaN];
+    const [x, y] = b.shown.get(id), [dx, dy] = portOf(b, id, side, port) || [NaN, NaN];
     return [x + dx, y + dy];
   }
   function curve([x0, y0], [x1, y1]) {
@@ -68,9 +71,11 @@
     return [low, high];
   }
   // draw puts everything where it is now, and the board's (0, 0) at at. The
-  // world holds every node and what the reader sees, so it can scroll there.
+  // world holds every node and what the reader sees, so it can scroll there. A
+  // board that left the page has no size, and keeps its place.
   function draw(b, at = atOf(b)) {
     const { zoom, view, world } = b;
+    if (!view.isConnected) return;
     b.nodes.forEach(({ el }, id) => {
       const place = between(b, id, kit.place(b, id));
       b.shown.set(id, place);
@@ -78,7 +83,7 @@
     });
     let [low, high] = reach(b, (b, id) => b.shown.get(id));
     low = low.map((v, i) => Math.min(v - ROOM, -at[i] / zoom));
-    high = high.map((v, i) => Math.max(v + ROOM, ([view.clientWidth, view.clientHeight][i] - at[i]) / zoom));
+    high = high.map((v, i) => Math.max(v + ROOM, (roomOf(b)[i] - at[i]) / zoom));
     const [x, y] = low.map((v) => -v * zoom + 'px'), [w, h] = high.map((v, i) => v - low[i]);
     Object.assign(b, { low, at });
     world.style.width = w * zoom + 'px';
@@ -136,75 +141,64 @@
     b.zoom = zoom;
     draw(b, [x - r.left - ux * zoom, y - r.top - uy * zoom]);
   }
-  // fit shows every node, and home is what it did: a reader who changed nothing
-  // since then sees every node in a view of another size too, such as one that
-  // was in a closed tab.
-  function fit(b, least = 0.6) {
+  // fit shows every node that has room at the zoom least, and home is what it
+  // did: a reader who changed nothing since then gets the same in a view of
+  // another size, such as one that was in a closed tab.
+  function fit(b, least = b.least) {
     if (!b.nodes.size) return draw(b, b.at);
-    const [low, high] = reach(b, kit.place), room = [b.view.clientWidth, b.view.clientHeight];
+    const [low, high] = reach(b, kit.place), room = roomOf(b);
     const { left, top } = b.view.getBoundingClientRect(), long = high.map((v, i) => v - low[i]);
     const zoom = hold(Math.min(...long.map((v, i) => (room[i] - 40) / v)), least, 1);
     const [x, y] = long.map((v, i) => Math.max(20, (room[i] - v * zoom) / 2));
     bring(b, zoom, low, left + x, top + y);
-    b.home = [...b.at, ...room];
+    Object.assign(b, { least, home: [...b.at, ...room] });
   }
-  function away(b) {
-    const home = b.home || [], now = [...b.at, b.view.clientWidth, b.view.clientHeight];
-    return now.some((v, i) => i > 1 && v !== home[i]) && !now.some((v, i) => i < 2 && Math.abs(v - home[i]) > 1);
-  }
-
-  const sizes = new ResizeObserver((entries) => {
-    for (const b of new Set(entries.map((e) => boardOf(e.target)))) {
-      if (!b) continue;
-      measure(b);
-      if (away(b)) fit(b);
-      else draw(b, b.at);
-    }
+  const roomOf = ({ view }) => [view.clientWidth, view.clientHeight];
+  const touched = ({ at, home }) => at.some((v, i) => Math.abs(v - home[i]) > 1);
+  const watch = (b) => new ResizeObserver(() => {
+    measure(b);
+    if (b.home && !touched(b) && roomOf(b).some((v, i) => v !== b.home[i + 2])) fit(b);
+    else draw(b, b.at);
   });
 
-  // The control that had the focus, by what it is on the board: an update puts
-  // another one in its place.
-  const KINDS = ['data-fui-board-grip', 'data-fui-board-out', 'data-fui-board-in', 'id'], FOCUS = KINDS.map((kind) => '[' + kind + ']').join();
-  document.addEventListener('focusin', ({ target }) => {
-    const b = boardOf(target), kind = KINDS.find((name) => target.hasAttribute(name));
-    boards.forEach((one) => { one.focus = one === b && [target.closest(NODE)?.getAttribute('data-fui-board-node'), kind, kind && target.getAttribute(kind)]; });
-  });
-  function refocus(b) {
-    if (!b.focus || document.activeElement !== document.body) return;
-    const [id, kind, value] = b.focus, within = id ? b.nodes.get(id)?.el : b.root;
-    const same = kind && [...within?.querySelectorAll(FOCUS) || []].find((el) => el.getAttribute(kind) === value);
-    (same || b.view).focus({ preventScroll: true });
-  }
+  // Not in mount, where it would hold on to the board before this one.
+  const follow = (b, view) => view.addEventListener('scroll', () => { if (view.isConnected) b.at = atOf(b); }, { passive: true });
 
-  const keyOf = (root) => location.pathname + '\n' + root.id;
   function mount(root) {
-    const key = keyOf(root), old = boards.get(key);
+    const old = boards.get(root.id), page = NS._navShown;
     if (old?.root === root) return;
-    const b = old || { zoom: 1, held: new Map(), queue: [], shown: new Map(), low: [0, 0], at: [20, 20] };
+    const key = (NS._navBase ?? location.pathname + location.search) + '\n' + root.id;
+    const was = old?.page === page && { root: old.root, nodes: old.nodes };
+    const { zoom = 1, low = [0, 0], at = [20, 20], least = LEAST, home } = seen.get(key) || {};
+    const b = was ? old : { zoom, low, at, least, home, page, held: new Map(), queue: [], shown: new Map() };
     const from = b.shown, [view] = root.children, [world] = view.children, [drawing, layer] = world.children;
     const { wires, say: words } = JSON.parse(root.getAttribute('data-fui-board'));
-    Object.assign(b, { root, view, world, layer, wires, say: words, canvas: drawing.querySelector('canvas'), nodes: new Map(), shown: new Map(), glide: null });
+    old?.sizes.disconnect();
+    Object.assign(b, { root, view, world, layer, wires, say: words, canvas: drawing.querySelector('canvas'), nodes: new Map(), shown: new Map(), glide: null, sizes: watch(b) });
     for (const el of layer.querySelectorAll(NODE)) {
       b.nodes.set(el.getAttribute('data-fui-board-node'), { el, at: el.getAttribute('data-fui-board-at').split(' ').map(Number) });
-      sizes.observe(el);
+      b.sizes.observe(el);
     }
+    b.sizes.observe(view);
     b.middles = new Map([...layer.querySelectorAll('[data-fui-board-middle]')].map((el) => [el.getAttribute('data-fui-board-middle'), el]));
-    sizes.observe(view);
-    boards.set(key, b);
-    for (const [of, one] of boards) if (boards.size > 20 && !one.root.isConnected) boards.delete(of);
+    boards.forEach((one, id) => one.root.isConnected || boards.delete(id));
+    boards.set(root.id, b);
+    seen.delete(key);
+    seen.set(key, b);
+    if (seen.size > 20) seen.delete(seen.keys().next().value);
     NS._moduleScanners.canvas(root);
-    view.addEventListener('scroll', () => { if (view.isConnected) b.at = atOf(b); }, { passive: true });
+    follow(b, view);
     measure(b);
-    hooks.forEach((hook) => hook(b));
+    hooks.forEach((hook) => hook(b, was));
     layer.dir = getComputedStyle(root).direction;
-    if (!b.home) fit(b);
-    else {
-      const moved = [...b.nodes.keys()].some((id) => from.has(id) && String(from.get(id)) !== String(kit.place(b, id)));
-      if (moved && !matchMedia('(prefers-reduced-motion: reduce)').matches) glide(b, from);
-      draw(b, b.at);
-    }
-    refocus(b);
+    const ids = [...b.nodes.keys()];
+    if (!b.home || was && !touched(b) && ids.some((id) => !was.nodes.has(id))) return fit(b);
+    if (ids.some((id) => from.has(id) && String(from.get(id)) !== String(kit.place(b, id))) && !matchMedia('(prefers-reduced-motion: reduce)').matches) glide(b, from);
+    draw(b, b.at);
   }
+  // A board in the layout outlives the page.
+  window.addEventListener('gofastr:navigate', () => boards.forEach((b) => { if (b.root.isConnected) b.page = NS._navShown; }));
+
   function scan(root) {
     const scope = root && root.querySelectorAll ? root : document;
     if (scope.matches && scope.matches(SEL)) mount(scope);

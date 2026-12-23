@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -25,7 +26,7 @@ func TestFlowsAreReadAsWritten(t *testing.T) {
 		}
 	}
 	for _, text := range []string{
-		"x", "order1", "order0-1-1", "order1-1-1_order1-2-2", "nothing1-1-1", "order1-1-1-2", "order1-8001-1", "order1-1-1 ",
+		"x", "order1", "order0-1-1", "order1-1-1_order1-2-2", "nothing1-1-1", "order1-1-1-2", "order1-8001-1", "order1-1-8001", "order1-1-1 ",
 		"order1-1-1~1next1", "order1-1-1_mail2-1-1~1yes2", "order1-1-1_mail2-1-1~2next1", "order1-1-1~1next2", "order1-1-1_mail2-1-1~1next2_1next2",
 		"mail1-1-1_mail2-1-1~1next2_2next1", "order1-1-1_mail2-1-1~x",
 		strings.TrimSuffix(strings.Repeat("order1-1-1_", 25), "_"),
@@ -45,6 +46,10 @@ func edit(t *testing.T, what, flow, query string) string {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/__site/workflow/"+what+"?flow="+flow+query, nil))
 	if w.Code != http.StatusOK {
+		// board answers for what it cannot read, and the demo for the rest.
+		if want := map[bool]int{true: http.StatusBadRequest, false: http.StatusUnprocessableEntity}[strings.Contains(w.Body.String(), " must ")]; w.Code != want {
+			t.Errorf("%s: status %d, want %d: %s", what, w.Code, want, w.Body)
+		}
 		return w.Body.String()
 	}
 	to, err := url.Parse(w.Header().Get("X-Gofastr-Push-State"))
@@ -69,9 +74,10 @@ func TestWorkflowEdits(t *testing.T) {
 		"connect to the start":   {"connect", "&from=2&out=next&to=1&in=in", "Nothing goes there."},
 		"connect what is gone":   {"connect", "&from=2&out=next&to=8&in=in", "That step is gone."},
 		"connect half":           {"connect", "&from=2", "must name two nodes"},
-		"add":                    {"add", "&kind=chat", "order1-40-40_mail2-340-40_wait3-340-200_chat4-40-360~1next2"},
+		"add":                    {"add", "&kind=chat", "order1-40-40_mail2-340-40_wait3-340-200_chat4-640-40~1next2"},
 		"add what nobody knows":  {"add", "&kind=x", "This is not a workflow."},
 		"remove":                 {"remove", "&step=2", "order1-40-40_wait3-340-200~"},
+		"cut one before all":     {"cut", "&wire=-1", "That wire is gone."},
 		"cut":                    {"cut", "&wire=0", strings.TrimSuffix(flow, "1next2")},
 		"cut what is gone":       {"cut", "&wire=1", "That wire is gone."},
 		"choose":                 {"choose", "&step=2&choice=Accounts", "order1-40-40_mail2-340-40-2_wait3-340-200~1next2"},
@@ -89,6 +95,12 @@ func TestWorkflowEdits(t *testing.T) {
 	if got := edit(t, "tidy", "x", ""); !strings.Contains(got, "This is not a workflow.") {
 		t.Errorf("a bad address: %s", got)
 	}
+	if got := edit(t, "remove", flow+"_2next3", "&step=2"); got != "order1-40-40_wait3-340-200~" {
+		t.Errorf("without a step that has wires both ways: %s", got)
+	}
+	if got := edit(t, "add", "order1-100-50~", "&kind=chat"); got != "order1-100-50_chat2-340-40~" {
+		t.Errorf("a new step next to one that was moved: %s", got)
+	}
 	full := startFlow
 	for i := 0; i < maxSteps-5; i++ {
 		full = edit(t, "add", full, "&kind=wait")
@@ -104,15 +116,17 @@ func TestWorkflowEdits(t *testing.T) {
 func TestOrdersGoThroughTheFlow(t *testing.T) {
 	for text, want := range map[string][]int{
 		startFlow: {20, 8, 8, 12},
-		"order1-0-0_if2-0-0-2_mail3-0-0_mail4-0-0~2yes3_1next2_2no3_3next4":         {4, 20, 16, 20},
-		"mail1-0-0_mail2-0-0~1next2":                                                {0},
-		"order1-0-0_mail2-0-0_mail3-0-0_mail4-0-0~1next2_1next3_2next4_3next4":      {20, 20, 20, 20},
-		"if1-0-0_order2-0-0_mail3-0-0~2next1_1no3_1yes3":                            {20, 6, 14},
-		"order1-0-0_order2-0-0_wait3-0-0_sheet4-0-0~1next3_2next3_3next4":           {20, 20, 40},
-		"wait1-0-0_wait2-0-0_order3-0-0_wait4-0-0~1next2_3next1_2next4_3next4":      {20, 20, 20, 20},
-		"order1-0-0_if2-0-0_if3-0-0-1_mail4-0-0_mail5-0-0~1next2_2yes3_3yes4_3no5":  {20, 14, 8, 6},
-		"order1-0-0_if2-0-0-1_if3-0-0_mail4-0-0_mail5-0-0~1next2_2yes3_3yes4_3no5":  {20, 8, 8, 0},
-		"order1-0-0_if2-0-0-1_if3-0-0-2_mail4-0-0_mail5-0-0~1next2_2no3_3yes4_3no5": {20, 12, 0, 12},
+		"order1-0-0_if2-0-0-2_mail3-0-0_mail4-0-0~2yes3_1next2_2no3_3next4":    {4, 20, 16, 20},
+		"mail1-0-0_mail2-0-0~1next2":                                           {0},
+		"order1-0-0_mail2-0-0_mail3-0-0_mail4-0-0~1next2_1next3_2next4_3next4": {20, 20, 20, 20},
+		"if1-0-0_order2-0-0_mail3-0-0~2next1_1no3_1yes3":                       {20, 6, 14},
+		"order1-0-0_order2-0-0_wait3-0-0_sheet4-0-0~1next3_2next3_3next4":      {20, 20, 20},
+		// A large order and a small one meet again.
+		"order1-0-0_if2-0-0_mail3-0-0_mail4-0-0_wait5-0-0_mail6-0-0~1next2_2yes3_2no4_3next5_4next5_5next6": {20, 14, 6, 14, 6, 20},
+		"wait1-0-0_wait2-0-0_order3-0-0_wait4-0-0~1next2_3next1_2next4_3next4":                              {20, 20, 20, 20},
+		"order1-0-0_if2-0-0_if3-0-0-1_mail4-0-0_mail5-0-0~1next2_2yes3_3yes4_3no5":                          {20, 14, 8, 6},
+		"order1-0-0_if2-0-0-1_if3-0-0_mail4-0-0_mail5-0-0~1next2_2yes3_3yes4_3no5":                          {20, 8, 8, 0},
+		"order1-0-0_if2-0-0-1_if3-0-0-2_mail4-0-0_mail5-0-0~1next2_2no3_3yes4_3no5":                         {20, 12, 0, 12},
 		"order1-0-0_mail2-0-0~": nil,
 	} {
 		f, err := readFlow(text)
@@ -121,6 +135,50 @@ func TestOrdersGoThroughTheFlow(t *testing.T) {
 		}
 		if got := f.run(); !slices.Equal(got, want) {
 			t.Errorf("%s: %v orders, want %v", text, got, want)
+		}
+	}
+}
+
+// knot is a flow in which each step goes to the next ones, as far as wires last.
+func knot(wires int) string {
+	steps, joins := []string{"order1-0-0"}, []string{}
+	for i := 2; i <= maxSteps; i++ {
+		steps = append(steps, fmt.Sprintf("mail%d-0-0", i))
+	}
+	for far := 1; far < maxSteps; far++ {
+		for i := 1; i+far <= maxSteps && len(joins) < wires; i++ {
+			joins = append(joins, fmt.Sprintf("%dnext%d", i, i+far))
+		}
+	}
+	slices.Reverse(joins)
+	return strings.Join(steps, "_") + "~" + strings.Join(joins, "_")
+}
+
+// Anyone can write an address. In this one there are over 46,000 ways from the
+// first step to the last, and an order still passes each step once.
+func TestAKnottedFlow(t *testing.T) {
+	f, err := readFlow(knot(maxWires))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readFlow(knot(maxWires + 1)); err == nil || err.Error() != "a workflow here has 48 wires at most" {
+		t.Errorf("one wire more: %v", err)
+	}
+	for i, n := range f.run() {
+		if n != len(sampleOrders) {
+			t.Errorf("%d orders go down wire %d", n, i)
+		}
+	}
+}
+
+func TestStepsOfAKindAreNumbered(t *testing.T) {
+	f, err := readFlow("mail1-0-0_wait3-0-0_mail2-0-0_mail5-0-0~")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int]string{1: "Send an email", 3: "Wait", 2: "Send an email 2", 5: "Send an email 3"} {
+		if got := f.name(id); got != want {
+			t.Errorf("step %d is %q, want %q", id, got, want)
 		}
 	}
 }
@@ -144,6 +202,9 @@ func TestE2E_Workflow(t *testing.T) {
 	flow := func(want string) chromedp.Action[chromedp.Void] {
 		return waitFor(`new URLSearchParams(location.search).get('flow') === '` + want + `' && !document.querySelector('[aria-busy]')`)
 	}
+	toast := func(text string) chromedp.Action[chromedp.Void] {
+		return waitFor(`[...document.querySelectorAll('[role=status]')].some((el) => el.textContent.includes('` + text + `'))`)
+	}
 	moved := strings.Replace(startFlow, "1-40-200", "1-60-200", 1)
 	both := strings.Replace(moved, "2-340-200", "2-340-220", 1)
 	if err := chromedp.Do(ctx,
@@ -152,6 +213,9 @@ func TestE2E_Workflow(t *testing.T) {
 		chromedp.Navigate(base+"/examples/workflow"),
 		pageReady(),
 		waitFor(`!!document.querySelector('`+node("5")+`')?.style.left`),
+		// Back to the address the reader came to, which holds no flow.
+		focus(node("1")+grip), chromedp.KeyEvent(kb.ArrowRight), flow(moved), chromedp.NavigateBack(),
+		waitFor(`location.search === '' && document.querySelector('`+node("1")+`')?.style.left === '40px'`),
 		// The second move goes with the flow that the first one made.
 		focus(node("1")+grip), chromedp.KeyEvent(kb.ArrowRight), focus(node("2")+grip), chromedp.KeyEvent(kb.ArrowDown), flow(both),
 		focus(node("5")+" [data-fui-board-out]"), chromedp.KeyEvent(kb.Enter), focus(node("4")+" [data-fui-board-in]"), chromedp.KeyEvent(kb.Enter), flow(both+"_5next4"),
@@ -159,9 +223,15 @@ func TestE2E_Workflow(t *testing.T) {
 		chromedp.NavigateBack(), flow(both+"_5next4"),
 		waitFor(`document.querySelectorAll('[data-fui-board-middle]').length === 5`),
 		click(`[data-cui-rpc^="/__site/workflow/run"]`),
-		waitFor(`document.querySelector('[data-fui-board-middle="1"]').textContent.trim() === '8 orders' && location.search.endsWith('&run=1')`),
+		waitFor(`document.querySelector('[data-fui-board-middle="1"]').textContent.trim() === '8 orders' && location.search.endsWith('&run=1')`), toast("20 orders went through"),
 		on("#step-2", "el.value = '$50'; el.dispatchEvent(new Event('input', { bubbles: true }))"),
 		waitFor(`document.querySelector('[data-fui-board-middle="1"]').textContent.trim() === '14 orders'`),
+		// A new step shows without a look around for it.
+		click(`[data-cui-rpc^="/__site/workflow/add"][data-cui-rpc$="kind=mail"]`), toast("Added Send an email 3"),
+		waitFor(`(() => {
+			const view = document.querySelector('[data-fui-board] > div').getBoundingClientRect(), at = document.querySelector('`+node("6")+`').getBoundingClientRect();
+			return at.top >= view.top && at.bottom <= view.bottom && at.left >= view.left && at.right <= view.right;
+		})()`),
 	); err != nil {
 		t.Fatal(err)
 	}
