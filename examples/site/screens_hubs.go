@@ -395,7 +395,7 @@ func frameworkHub() *TeachHubScreen {
 		Concepts: []hubConcept{
 			{
 				Title:    "Components",
-				Body:     []render.HTML{hubP("Pair a screen title and its main action in a PageHeader.")},
+				Body:     []render.HTML{hubP("A PageHeader has the title and the main action.")},
 				CodeFile: "screen.go",
 				CodeLang: "go",
 				Code: `ui.PageHeader(ui.PageHeaderConfig{
@@ -421,7 +421,7 @@ site.WithTheme(t)`,
 			},
 			{
 				Title:    "Auth",
-				Body:     []render.HTML{hubP("SessionMiddleware finds the user of each request.")},
+				Body:     []render.HTML{hubP("Plugins add sign-in; SessionMiddleware finds the user.")},
 				CodeFile: "auth.go",
 				CodeLang: "go",
 				Code: `authMgr := auth.New(auth.AuthConfig{
@@ -439,7 +439,7 @@ app.Use(auth.SessionMiddleware(authMgr))`,
 			},
 			{
 				Title:    "Access control",
-				Body:     []render.HTML{hubP("Roles, permissions, and per-user owner scoping. Fails closed.")},
+				Body:     []render.HTML{hubP("Roles, permissions and per-user rows. Fails closed.")},
 				CodeFile: "entities.go",
 				CodeLang: "go",
 				Code: `app.Entity("notes", framework.EntityConfig{
@@ -465,7 +465,7 @@ app.Use(auth.SessionMiddleware(authMgr))`,
 			},
 			{
 				Title:    "Entities",
-				Body:     []render.HTML{hubP("Declare an entity once for its table, REST routes, validation, OpenAPI, and MCP tools.")},
+				Body:     []render.HTML{hubP("One declaration makes the table, REST routes, validation, OpenAPI and MCP tools.")},
 				CodeFile: "main.go",
 				CodeLang: "go",
 				Code: `app.Entity("posts", framework.EntityConfig{
