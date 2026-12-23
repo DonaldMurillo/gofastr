@@ -97,7 +97,7 @@ invariants:
       - test: framework/experimental/canvas.TestADrawingThatLeftIsFreed
       - test: framework/experimental/canvas.TestTransitionJumps
   - id: marking-survives-an-update
-    rule: A box a reader is dragging, and one they have not sent while its drawing has the keyboard focus, stay when an update replaces the drawing, and so do that focus, a box on its way and its answer; any other box is the server's, which says it in Select.Area or took it from the reader. A box the server refused was not sent. An answer that finds no drawing is dropped, and one that has begun or that takes the place of the drawing runs its whole action. A box ends with its page, and one still unsent when the reader starts another.
+    rule: A box a reader is dragging, and one they have not sent while its drawing has the keyboard focus, stay when an update replaces the drawing, and so do that focus, a box on its way and its answer; any other box is the server's, which says it in Select.Area or took it from the reader. A box the server refused was not sent. An answer that finds no drawing is dropped, and one that has begun or that takes the place of the drawing runs its whole action if the server took the box. A box ends with its page, and one still unsent when the reader starts another.
     enforced_by:
       - test: framework/experimental/canvas.TestDragSelectsAcrossAnUpdate
       - test: framework/experimental/canvas.TestTheServersAreaIsShown
