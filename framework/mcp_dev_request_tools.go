@@ -55,7 +55,8 @@ func (a *App) devRequestTools() []mcpToolSpec {
 			name: "dev_requests",
 			description: "List the newest requests the app served, from the browser, from tests or from dev_request: id, method, path, status, " +
 				"milliseconds, SQL count and panic. Pass `id` (or the X-Request-ID of a response) for one request with its SQL and stack. " +
-				"Use it to see what the user just did, or which request failed or was slow.",
+				"Use it to see what the user just did, or which request failed or was slow. " +
+				"One visit to a page shows up as two or three requests, and each of its files as two: the open tab asks again, to compare with the next build.",
 			schema: toolSchema(nil, map[string]any{
 				"id":         prop("string", "Return this one request in full."),
 				"contains":   prop("string", "Keep only paths that hold this text."),

@@ -37,7 +37,8 @@ func Latency(hours, ms []float64) render.HTML {
 	y := canvas.Scale{Min: 0, Max: 500, From: h - 20, To: 20}
 	across, up := make([]float64, len(hours)), make([]float64, len(ms))
 	for i := range hours {
-		across[i], up[i] = x.At(hours[i]), y.At(ms[i])
+		// One dot far above the axis would make the places of all of them coarse.
+		across[i], up[i] = x.At(hours[i]), y.At(min(ms[i], 500))
 	}
 	return canvas.Render(canvas.Config{
 		Width: w, Height: h,
@@ -97,13 +98,13 @@ c.SetFillStyle(canvas.LinearGradient(0, 0, 0, 200,
 	canvas.Stop{At: 1, Color: canvas.Surface}))
 ```
 
-A theme token follows the page: switching to dark mode, or to another page theme, redraws the canvas in the new colors. The canvas is also redrawn when a web font arrives, when an image loads, and when the window moves to a screen with another pixel ratio.
+A theme token follows the page: switching to dark mode, or to another page theme, redraws the canvas in the new colors. The canvas is also redrawn when a web font arrives, when an image loads, and when the window moves to a screen with another pixel ratio. When `gofastr dev` [swaps in](dev-livereload.md#hot-swap) a changed theme token, a canvas keeps the old color until you reload the page.
 
 `DrawImage(src, x, y, w, h)` draws the picture once it has loaded. The URL goes through the same check as `html.Image`, and a refused or broken one draws nothing.
 
 ## Thousands of points
 
-`FillCircles(xs, ys, radius)` fills a circle at each point, and `Polyline(xs, ys)` adds a line through the points to the path. They send each column of numbers as 16-bit steps between its smallest and largest value, so a point lands within 1/65,000 of the column's range. A `NaN` leaves out a circle and breaks a line.
+`FillCircles(xs, ys, radius)` fills a circle at each point, and `Polyline(xs, ys)` adds a line through the points to the path. They send each column of numbers as 16-bit steps between its smallest and largest value, so a point lands within 1/65,000 of the column's range. One point far from the rest makes that range large: a reading of an hour on an axis of 500 ms and 260 pixels moves the others by up to 14 pixels. Hold each value to the axis first, as `Latency` above does with `min`. A `NaN` leaves out a circle and breaks a line.
 
 This is the HTML of a drawing of circles, for points at random places and for a series such as a day of readings:
 
@@ -357,11 +358,11 @@ func main() {
 | `Fonts` | The TrueType or OpenType files text is drawn with: `Family`, `Weight`, `Italic` and `Data`. A file with no `Family` is used for every family without its own. |
 | `Image` | Returns the picture for a `DrawImage` URL. |
 
-`Encode` returns an error instead of leaving something out: text with no font file, a letter the font does not have, an image with no `Image` function, an image over 65,535 pixels on a side or 268,435,456 in all, or a color it cannot read. A picture has at most 16,777,216 pixels, and a very long one cannot have a wide shadow blur. It lays text out left to right with kerning and without ligatures. Arabic, Hebrew, Hindi and other scripts whose letters join, stack or run right to left are an error. HTML from `Place` and `Link` is left out of the picture; `Label` is drawn, in the default theme's size of 12 pixels.
+`Encode` returns an error instead of leaving something out: text with no font file, a letter the font does not have, an image with no `Image` function, an image over 65,535 pixels on a side or 268,435,456 in all, or a color it cannot read. A picture has at most 16,777,216 pixels, and a very long one cannot have a wide shadow blur. One text has at most 10,000 characters. It lays text out left to right with kerning and without ligatures. Arabic, Hebrew, Hindi and other scripts whose letters join, stack or run right to left are an error. HTML from `Place` and `Link` is left out of the picture; `Label` is drawn, in the default theme's size of 12 pixels.
 
 The picture is close to the browser's and not identical. In our eight test drawings, at one and two pixels to a CSS pixel, the average color difference from Chromium with font hinting off is at most 0.12%, and at most 0.8% in any part of 50 by 50 CSS pixels. Text differs most. Hinting fits small letters to the pixels and is a setting of the reader's system: with the slight hinting that Ubuntu uses, the same drawings differ by at most 0.2% on average and 1.25% in such a part.
 
-A 1600 by 800 picture of text took about 0.1 seconds on the same server, and one with 100,000 circles about 1.3 seconds. A line that crosses the picture between every two points takes longest, and its time grows with the number of points times the height of the picture: in an 800 by 300 picture, 10,000 such points took about 0.4 seconds and 200,000 about 11 seconds. One `Stroke` whose outline has more than 4 million corners in the picture is an error; a line of 500,000 points has about that many. Past a few hundred thousand dashes in the picture, they are drawn longer with nearly the same shade. Keep the PNG instead of drawing it for every request.
+A 1600 by 800 picture of text took about 0.1 seconds on the same server, and one with 100,000 circles about 1.3 seconds. A line that crosses the picture between every two points takes longest, and its time grows with the number of points times the height of the picture: in an 800 by 300 picture, 10,000 such points took about 0.4 seconds and 200,000 about 11 seconds. One `Stroke` whose outline has more than 4 million corners in the picture is an error; a line of 500,000 points has about that many. Two more drawings that took about 10 seconds at that size: `FillCircles` with 10,000 points and a shadow blur of 30, which blurs each circle on its own (the same circles in one path took 0.5 seconds), and `Fill` of a path whose 100,000 points jump all over the picture. Past a few hundred thousand dashes in the picture, they are drawn longer with nearly the same shade. Keep the PNG instead of drawing it for every request.
 
 ## Test a drawing
 

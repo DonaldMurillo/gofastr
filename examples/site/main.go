@@ -306,6 +306,10 @@ func setupServer() *framework.App {
 	}
 	// The link-preview card, served live and written by the static export.
 	mountShareImage(fwApp)
+	// The pictures /examples/canvas links to.
+	if err := fwApp.Batteries.Register(exportedFiles{"site-canvas-pictures", docsPictures}); err != nil {
+		panic(err)
+	}
 	// The static export writes the embedded GoFastr FM MP3 tracks at /radio/*.
 	if err := fwApp.Batteries.Register(siteradio.StaticExport()); err != nil {
 		panic(err)

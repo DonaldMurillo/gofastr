@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
 	"golang.org/x/image/font"
@@ -131,7 +133,12 @@ type glyph struct {
 	index sfnt.GlyphIndex
 }
 
+const maxText = 10_000
+
 func (f *faces) layout(face *face, text string) (line []glyph, width float64, err error) {
+	if n := utf8.RuneCountInString(text); n > maxText {
+		return nil, 0, fmt.Errorf("canvaspng: a text of %d characters: the limit is %d", n, maxText)
+	}
 	var last sfnt.GlyphIndex
 	for _, r := range norm.NFC.String(text) {
 		if unseen(r) {
@@ -185,12 +192,16 @@ func (f *faces) index(face *face, r rune, text string) (sfnt.GlyphIndex, error) 
 	return index, nil
 }
 
-func (f *faces) outline(p *path, face *face, m matrix, g glyph) error {
+func (f *faces) outline(p *path, face *face, m matrix, g glyph, views []box) error {
 	shape, err := face.LoadGlyph(&f.buf, g.index, perEm, nil)
 	if err != nil {
 		return fmt.Errorf("canvaspng: %w", err)
 	}
 	at := func(v fixed.Point26_6) point { return m.at(g.at+ems(v.X), ems(v.Y)) }
+	b := shape.Bounds()
+	if !slices.ContainsFunc(views, boxOf(polygon{at(b.Min), at(b.Max), at(fixed.Point26_6{X: b.Min.X, Y: b.Max.Y}), at(fixed.Point26_6{X: b.Max.X, Y: b.Min.Y})}).meets) {
+		return nil
+	}
 	for _, part := range shape {
 		switch part.Op {
 		case sfnt.SegmentOpMoveTo:
