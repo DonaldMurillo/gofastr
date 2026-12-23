@@ -105,7 +105,9 @@ func (c *CorePlugin) RegisterRoutes(r *router.Router, basePath string) {
 	r.Post(basePath+"/login", c.loginHandler())
 	r.Post(basePath+"/logout", c.logoutHandler())
 	r.Get(basePath+"/me", c.meHandler())
-	r.Post(basePath+"/register", c.registerHandler())
+	if !c.mgr.Config().InviteOnly {
+		r.Post(basePath+"/register", c.registerHandler())
+	}
 	r.Post(basePath+"/password", c.changePasswordHandler())
 }
 

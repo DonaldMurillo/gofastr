@@ -140,6 +140,9 @@
         // A redirect, signalled or followed, is the click's to take.
         if (!r.ok || r.redirected || r.headers.get('X-Gofastr-Location')) return null;
         if (r.headers.get('X-Gofastr-Partial') !== 'true') return null;
+        // Another viewer's page: the click fetches it, and learns of them.
+        const tab = r.headers.get('X-Gofastr-Tab'), mine = /\btab=([^&]*)/.exec(document.querySelector('meta[name="gofastr-sse"]')?.content);
+        if (mine && tab !== null && tab !== mine[1]) return null;
         // The navigators' decode: uihost percent-encodes a key holding
         // non-ASCII or % (headers read as Latin-1); a key that does not
         // decode stays as sent. Raw, it never matched a live slot.

@@ -63,17 +63,17 @@ func TestWireErrorsMatchNamesExactly(t *testing.T) {
 			url := typedRefusalServer(t, body, "addressLine1")
 			ctx := chromedptest.Context(t)
 			var invalid string
-			var toasts int
+			var lines int
 			if err := chromedp.Do(ctx, chromedp.Navigate(url), chromedp.Click(chromedp.ID(`save`)),
-				chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.formerrors && (!!document.getElementById('author').getAttribute('aria-invalid') || window.__toasts.length>0)`),
+				chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.formerrors && (!!document.getElementById('author').getAttribute('aria-invalid') || !!document.querySelector('form>[data-hui-field-error]'))`),
 				chromedptest.EvalInto(`document.getElementById('author').getAttribute('aria-invalid') || ''`, &invalid),
-				chromedptest.EvalInto(`window.__toasts.length`, &toasts),
+				chromedptest.EvalInto(`document.querySelectorAll('form>[data-hui-field-error]').length`, &lines),
 			); err != nil {
 				t.Fatal(err)
 			}
 			matched := name == "addressLine1"
-			if (invalid == "true") != matched || (toasts == 0) != matched {
-				t.Fatalf("field name %q: aria-invalid=%q toasts=%d; want an inline error only for an exact wire-key match", name, invalid, toasts)
+			if (invalid == "true") != matched || (lines == 0) != matched {
+				t.Fatalf("field name %q: aria-invalid=%q form lines=%d; want an inline error only for an exact wire-key match", name, invalid, lines)
 			}
 		})
 	}

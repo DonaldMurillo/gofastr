@@ -90,6 +90,7 @@ var moduleAttrs = map[string][]string{
 		"data-cui-match-prefix",
 		"data-cui-activelink-skip",
 	},
+	"formerrors": {"data-cui-clear-on-refusal"},
 	"animate": {
 		"data-cui-animate-signal",
 		"data-cui-animate-class",
@@ -148,9 +149,12 @@ var moduleAttrs = map[string][]string{
 	"confirm": {
 		"data-cui-confirm-title",
 		"data-cui-confirm-accept",
+		"data-cui-confirm-cancel",
 		"data-cui-confirm-tone",
+		"data-cui-confirm-if",
 		"data-cui-confirm-dialog",
 		"data-cui-confirm-part",
+		"data-cui-confirming",
 	},
 	"rpc": {
 		"data-cui-rpc",

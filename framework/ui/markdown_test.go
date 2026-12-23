@@ -252,6 +252,28 @@ func TestMarkdownTableScrollsInItsOwnBox(t *testing.T) {
 	}
 }
 
+func TestMarkdownTopLevelLowersEveryHeading(t *testing.T) {
+	src := "# One\n\n### Three\n\n###### Six\n\n`<h1>` stays"
+	got := string(Markdown(MarkdownConfig{Source: src, TopLevel: 2}))
+	for _, want := range []string{`<h2 id="one">One</h2>`, `<h4 id="three">Three</h4>`, `<h6 id="six">Six</h6>`, "&lt;h1&gt;"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s:\n%s", want, got)
+		}
+	}
+	if plain := string(Markdown(MarkdownConfig{Source: src})); !strings.Contains(plain, `<h1 id="one">One</h1>`) {
+		t.Errorf("without TopLevel a # heading is an h1:\n%s", plain)
+	}
+}
+
+func TestMarkdownInlineCodeWrapsInANarrowColumn(t *testing.T) {
+	css := markdownCSS(style.DefaultTheme())
+	_, rule, _ := strings.Cut(css, "[data-cui-comp=\"ui-markdown\"] code {")
+	rule, _, _ = strings.Cut(rule, "}")
+	if !strings.Contains(rule, "overflow-wrap: break-word;") {
+		t.Errorf("a long path in inline code must wrap rather than widen the page:\n%s", rule)
+	}
+}
+
 func TestMarkdownTitleWithoutLanguage(t *testing.T) {
 	got := string(Markdown(MarkdownConfig{Source: "```title=\"release notes.txt\" showLineNumbers\nhello\n```"}))
 	if !strings.Contains(got, `release notes.txt`) || !strings.Contains(got, `fui-code-block--numbered`) || strings.Contains(got, `language-title`) {
