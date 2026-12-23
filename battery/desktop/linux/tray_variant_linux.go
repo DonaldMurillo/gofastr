@@ -5,7 +5,7 @@ package linux
 import (
 	"errors"
 	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/ffi"
-	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/gtk"
+	"maps"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -24,30 +24,13 @@ func loadTrayGIO() error {
 			return
 		}
 		// Copy rather than mutate activation's live, frozen map.
-		trayGIO.symbols = make(map[string]uintptr, len(activationGIO.symbols)+20)
-		for n, p := range activationGIO.symbols {
-			trayGIO.symbols[n] = p
-		}
-		for lib, names := range map[string][]string{
+		trayGIO.symbols = maps.Clone(activationGIO.symbols)
+		trayGIO.err = loadSymbols(trayGIO.symbols, map[string][]string{
 			"libglib-2.0.so.0":    {"g_variant_new_int32", "g_variant_new_boolean", "g_variant_new_object_path", "g_variant_new_array", "g_variant_new_dict_entry", "g_variant_new_variant", "g_variant_new_fixed_array", "g_variant_get_variant", "g_variant_get_int32", "g_variant_get_boolean", "g_variant_n_children", "g_variant_get_size", "g_variant_is_of_type"},
 			"libgobject-2.0.so.0": {"g_value_get_string", "g_value_take_variant"},
-			"libgio-2.0.so.0":     {"g_dbus_connection_get_unique_name", "g_dbus_connection_emit_signal"},
+			"libgio-2.0.so.0":     {"g_dbus_connection_get_unique_name", "g_dbus_connection_emit_signal", "g_app_info_launch_default_for_uri"},
 			"libgtk-3.so.0":       {"gtk_widget_hide", "gtk_widget_show"},
-		} {
-			h, err := gtk.DlopenGlobal(lib)
-			if err != nil {
-				trayGIO.err = err
-				return
-			}
-			for _, n := range names {
-				p, err := gtk.Dlsym(h, n)
-				if err != nil {
-					trayGIO.err = err
-					return
-				}
-				trayGIO.symbols[n] = p
-			}
-		}
+		})
 	})
 	return trayGIO.err
 }

@@ -45,6 +45,9 @@ type Shell struct {
 	appearance    desktop.Appearance
 	notifications []desktop.Notification
 	notifyErr     error
+
+	fileManagerCalls []FileManagerCall
+	fileManagerErr   error
 }
 
 // NewShell returns an unscripted Shell.
@@ -213,6 +216,8 @@ func (f *Shell) Clipboard() desktop.Clipboard { return f }
 
 func (f *Shell) Dialogs() desktop.Dialogs { return f }
 
+func (f *Shell) FileManager() desktop.FileManager { return f }
+
 func (f *Shell) Notifier() desktop.Notifier { return f }
 
 func (f *Shell) ReadText(context.Context) (string, error) {
@@ -250,6 +255,36 @@ func (f *Shell) OpenFolder(_ context.Context) (string, error) {
 	return f.folderResult, f.folderErr
 }
 
+// FileManagerCall records one path the shell showed in the file manager.
+type FileManagerCall struct {
+	Method string // "Reveal" or "ShowFolder"
+	Path   string // the clean path shown
+}
+
+// Reveal implements desktop.FileManager: the path check every real shell makes, then a record.
+func (f *Shell) Reveal(_ context.Context, path string) error {
+	return f.showInFileManager("Reveal", path, false)
+}
+
+// ShowFolder implements desktop.FileManager like Reveal, for a folder.
+func (f *Shell) ShowFolder(_ context.Context, path string) error {
+	return f.showInFileManager("ShowFolder", path, true)
+}
+
+func (f *Shell) showInFileManager(method, path string, folder bool) error {
+	path, err := desktop.CheckFileManagerPath(path, folder)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fileManagerErr != nil {
+		return f.fileManagerErr
+	}
+	f.fileManagerCalls = append(f.fileManagerCalls, FileManagerCall{Method: method, Path: path})
+	return nil
+}
+
 func (f *Shell) Show(_ context.Context, n desktop.Notification) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -261,11 +296,12 @@ func (f *Shell) Show(_ context.Context, n desktop.Notification) error {
 }
 
 var (
-	_ desktop.Shell     = (*Shell)(nil)
-	_ desktop.Window    = (*Window)(nil)
-	_ desktop.Clipboard = (*Shell)(nil)
-	_ desktop.Dialogs   = (*Shell)(nil)
-	_ desktop.Notifier  = (*Shell)(nil)
+	_ desktop.Shell       = (*Shell)(nil)
+	_ desktop.Window      = (*Window)(nil)
+	_ desktop.Clipboard   = (*Shell)(nil)
+	_ desktop.Dialogs     = (*Shell)(nil)
+	_ desktop.FileManager = (*Shell)(nil)
+	_ desktop.Notifier    = (*Shell)(nil)
 )
 
 // Window returns the fake window with the given id ("main" for the one Run created, else the id OpenWindow received), or nil.
@@ -345,6 +381,13 @@ func (f *Shell) SetOpenFolder(path string, err error) {
 	f.folderResult, f.folderErr = path, err
 }
 
+// SetFileManagerErr makes Reveal and ShowFolder return err instead of recording.
+func (f *Shell) SetFileManagerErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fileManagerErr = err
+}
+
 // SetNotifyErr makes Show return err instead of recording.
 func (f *Shell) SetNotifyErr(err error) {
 	f.mu.Lock()
@@ -392,4 +435,11 @@ func (f *Shell) DialogCalls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.dialogCalls
+}
+
+// FileManagerCalls returns every path the file manager was shown, in order.
+func (f *Shell) FileManagerCalls() []FileManagerCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]FileManagerCall{}, f.fileManagerCalls...)
 }

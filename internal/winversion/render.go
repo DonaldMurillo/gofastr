@@ -5,11 +5,12 @@ import (
 	"unicode/utf16"
 )
 
-// KeyProductVersion and KeyAppID are the string table keys the updater
-// reads; a build without KeyAppID predates the Windows updater.
+// The string table keys the updater reads; a build without KeyAppID
+// predates the Windows updater.
 const (
 	KeyProductVersion = "ProductVersion"
 	KeyAppID          = "GoFastrAppID"
+	KeyResources      = "GoFastrResources"
 )
 
 // Info is the identity one build embeds.
@@ -17,13 +18,15 @@ type Info struct {
 	Name    string // product name; the executable is Name + ".exe"
 	ID      string // reverse-DNS application ID
 	Version string // the --version string, verbatim
+	// Resources is the appresources digest, "" for none.
+	Resources string
 	// Parts fills the fixed file version: four components, each 0-65535.
 	Parts [4]uint16
 }
 
 // Render returns the RT_VERSION resource bytes for info.
 func Render(info Info) []byte {
-	stringsTable := block("040904B0", nil, 0, 1,
+	entries := [][]byte{
 		stringEntry("CompanyName", "GoFastr"),
 		stringEntry("FileDescription", info.Name),
 		stringEntry("FileVersion", info.Version),
@@ -33,7 +36,11 @@ func Render(info Info) []byte {
 		stringEntry(KeyProductVersion, info.Version),
 		stringEntry("Comments", "Application ID: "+info.ID),
 		stringEntry(KeyAppID, info.ID),
-	)
+	}
+	if info.Resources != "" {
+		entries = append(entries, stringEntry(KeyResources, info.Resources))
+	}
+	stringsTable := block("040904B0", nil, 0, 1, entries...)
 	stringFileInfo := block("StringFileInfo", nil, 0, 1, stringsTable)
 	translation := []byte{0x09, 0x04, 0xB0, 0x04} // LANG_ENGLISH/US, Unicode
 	translationEntry := block("Translation", translation, uint16(len(translation)), 0)
