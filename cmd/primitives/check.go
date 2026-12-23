@@ -97,8 +97,7 @@ func resolveCheckFiles(root string, opts primitives.CheckOptions, scope string) 
 	if opts.DiffSpec != "" {
 		return gitNameOnly(root, "diff", "--relative", "--no-renames", "--name-only", "-z", opts.DiffSpec, "--")
 	}
-	base := branchBase(root, scope)
-	files, err := changedFiles(root, base)
+	base, files, err := branchChanges(root, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -197,6 +196,16 @@ func defaultHead(ref string) string {
 		return "HEAD"
 	}
 	return ref
+}
+
+func branchChanges(root, ref string) (base string, files []string, err error) {
+	base = branchBase(root, ref)
+	files, err = changedFiles(root, base)
+	if err != nil || base == ref {
+		return base, files, err
+	}
+	fromTip, err := changedFiles(root, ref)
+	return base, slices.DeleteFunc(files, func(file string) bool { return !slices.Contains(fromTip, file) }), err
 }
 
 func branchBase(root, ref string) string {

@@ -74,6 +74,11 @@ func TestUpgradeBuildStepLeavesNoProgram(t *testing.T) {
 	if len(entries) != 2 {
 		t.Errorf("the build step left %v, want only go.mod and main.go", entries)
 	}
+	clitest.WriteFileAll(t, filepath.Join(dir, "cmd", "worker", "main.go"), "package main\n\nfunc main() {}\n")
+	clitest.WriteFileAll(t, filepath.Join(dir, "entities", "entities.go"), "package entities\n")
+	if err := build(); err != nil {
+		t.Errorf("the build step failed on an app with several packages: %v", err)
+	}
 	clitest.WriteFileAll(t, filepath.Join(dir, "main.go"), "package main\n\nfunc main() { missing() }\n")
 	if build() == nil {
 		t.Error("the build step passed an app that does not compile")

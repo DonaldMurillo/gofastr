@@ -54,7 +54,8 @@ Other check modes and `lint` / `gen --check` read the working tree.
 The default base for `check`, `judge`, `prove` and `stop` is `origin/main`
 when available, otherwise `HEAD`. They compare the working tree with the
 commit your branch shares with that base, so what only `main` gained since
-you branched is not listed as yours, also while you are merging it in.
+you branched is not listed as yours. For `check`, `judge` and `stop` that
+also holds while you are merging it in.
 Before the first commit they include indexed files and untracked files that
 Git has not ignored.
 

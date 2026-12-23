@@ -156,11 +156,11 @@ entities:
         type: string
 ```
 
-`Exposure.ReadScope` keeps rows out of reads by fixed column values, for example so that visitors see only published posts:
+`Exposure.ReadScope` keeps rows out of reads by fixed column values. Here visitors read only published posts, and only roles with a permission write:
 
 ```go
 Exposure: &framework.ExposureConfig{
-	Public: true,
+	Access: framework.AccessControl{Create: "posts:write", Update: "posts:write", Delete: "posts:write"},
 	ReadScope: &framework.ReadScopeConfig{
 		Filter:       []framework.RowPredicate{{Field: "status", Value: "published"}},
 		Unrestricted: "posts:review",
@@ -170,7 +170,10 @@ Exposure: &framework.ExposureConfig{
 
 ```yaml
 exposure:
-  public: true
+  access:
+    create: posts:write
+    update: posts:write
+    delete: posts:write
   read_scope:
     unrestricted: posts:review
     filter:
@@ -180,7 +183,7 @@ exposure:
 
 - `Filter`: a row must match every entry. `Op` is `eq` (the default) or `neq` with one `Value`, or `in` or `not_in` with a `Values` list. `Field` is a column of this entity.
 - `Unrestricted`: the permission that lifts the filter. Left blank, every signed-in caller reads all rows and only anonymous callers are filtered.
-- It filters reads only. Limit writes with `Exposure.Access`, `Scope.OwnerField` or a `Before` hook.
+- It filters reads only: with `Public: true` and no `Access`, a visitor can still change a row they cannot read. Limit writes with `Exposure.Access`, `Scope.OwnerField` or a `Before` hook.
 - The values are the same for every caller. For a rule that depends on who asks, such as "technicians see the jobs assigned to them", add a condition in the [`BeforeList` and `BeforeGet` hooks](hooks-and-transactions.md).
 
 See [Access control](access-control.md) for `RolePolicy` grants and per-row `Decider` hooks, and [Multi-tenancy](multi-tenant.md) for `Scope.MultiTenant`.

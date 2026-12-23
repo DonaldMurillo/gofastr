@@ -233,8 +233,8 @@ few lines, and link the PR or the docs page for the rest.
 - **An optional text field with a `Pattern` or `Min` can be left empty in a
   form.** The form posts `""`, and the server refused it as not matching. It
   now counts as no value: the `Default` or `NULL` on create, `NULL` on
-  update. JSON and in-process writes follow the same rule. A required field
-  still refuses it.
+  update. JSON writes, `CreateOne` and `UpdateOne` follow the same rule. A
+  required field still refuses it.
 - **`gofastr upgrade --apply` leaves no compiled program in an app with one
   main package.** Its build step now writes to the null device.
 - `gofastr init` writes `screens_auth.go` the way `gofmt` does.
