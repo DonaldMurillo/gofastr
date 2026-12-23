@@ -31,7 +31,7 @@ gofastr audit a11y \
   --pages /admin,/admin/entities/products
 ```
 
-Drives headless Chromium with vendored axe-core (zero CDN calls) across **both light and dark color schemes**, discovering routes from `/sitemap.xml` (falling back to `/` when no sitemap exists) or `--pages`. Unreachable/redirected pages fail the run so a silent `/login` redirect never reports a false pass.
+Drives headless Chromium with vendored axe-core (zero CDN calls) across **both light and dark color schemes**, discovering routes from `/sitemap.xml` (falling back to `/` when no sitemap exists) or `--pages`. A page that redirects elsewhere or answers a 4xx or 5xx is listed as unreachable and fails the run, so a silent `/login` redirect or an error page never reports a false pass.
 
 ## Pinning axe in `go test` (`framework/testkit/axetest`)
 

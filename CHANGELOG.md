@@ -248,6 +248,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr audit a11y --url` lists a page that answers a 4xx or 5xx as unreachable and
+  exits 1. It used to scan the error page and report it as clean.
 - When a replica's rtc fanout is stopped while the app keeps running, its own clients are
   now told that the people on the other replicas left. They used to stay listed for good.
 - On SQLite, a hand-written `NoTransaction` migration that fails inside its own `BEGIN`
