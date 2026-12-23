@@ -71,7 +71,7 @@ func main() {
 | `Draw` | The function that records the drawing. Required. |
 | `Transition` | How long marks take to move to their new places after an update. Needs `ID`. |
 | `Select` | Lets the reader mark an area. Needs `ID`. |
-| `ID`, `Class`, `ExtraAttrs` | Go on the `<div>` around the canvas. A drawing with a `Transition`, a `Select` or a `Link` needs an `ID`, the same each time you render it. |
+| `ID`, `Class`, `ExtraAttrs` | Go on the `<div>` around the canvas. A drawing with a `Transition`, a `Select` or a `Link` needs an `ID`, the same each time you render it. Give the drawings of two records different ones: the page takes the same `ID` for the same drawing. |
 
 `canvas.Scale` turns values into pixels: `At` gives a value's pixel, `Value` gives a pixel's value, and `Ticks(n)` gives about `n` round values for an axis. It is linear. For a log axis, scale the logarithm.
 
@@ -197,7 +197,7 @@ The drawing can sit in a form of yours. Your form does not send the box; only `A
 
 On a touch screen, dragging sideways marks an area and dragging up or down scrolls the page.
 
-A box the reader is dragging, or moving with the keys, stays while a poll replaces the drawing. An answer that comes when the drawing is no longer in the page is dropped. After a box is sent, it stays only when the next drawing sets `Area`, so on a chart that moves on, send your values back in the poll's address and compute `Area` from them. The requests chart in the live examples does this.
+A box the reader is dragging, or moving with the keys, stays while a poll replaces the drawing. An answer that comes when the drawing is no longer in the page is dropped. A box on its way stays too. Once its answer is in, it stays only when the next drawing sets `Area`, so on a chart that moves on, send your values back in the poll's address and compute `Area` from them. The requests chart in the live examples does this. If your handler changes the box, for example to whole bars, send the drawing back in its answer: until the next drawing, the page shows the box as the reader sent it.
 
 ## Change a drawing
 
