@@ -30,6 +30,7 @@ covers:
   - uihost
   - harness
   - consent
+  - localfirst
 decisions:
   - id: fail-closed-on-uncertainty
     date: 2026-12-09

@@ -38,6 +38,8 @@ type SchemaSnapshot struct {
 	// Views and Routines are the declared views and routines by name.
 	Views    map[string]RoutineDef `json:"views,omitempty"`
 	Routines map[string]RoutineDef `json:"routines,omitempty"`
+
+	byHand []string // the tables of takeByHand
 }
 
 // RoutineDef is the snapshot record of a view or routine.
@@ -65,80 +67,7 @@ func SnapshotFromPlan(plan Plan, dialect Dialect) SchemaSnapshot {
 func snapshotFromPlan(plan Plan, dialect Dialect, prev *SchemaSnapshot) SchemaSnapshot {
 	snap := SchemaSnapshot{Tables: map[string]map[string]string{}}
 	if plan.Registry != nil {
-		all := UnionEntities(plan.Registry)
-		for _, ent := range all {
-			if ent.Config.Unmanaged {
-				continue
-			}
-			fields := ent.GetFields()
-			if len(fields) == 0 && prev != nil {
-				retainSnapshotTable(&snap, *prev, ent.GetTable())
-				continue
-			}
-			cols := map[string]string{}
-			for _, f := range fields {
-				cols[f.Name] = columnSQLType(ent, f, all, dialect)
-			}
-			snap.Tables[ent.GetTable()] = cols
-			if snap.PrimaryKeys == nil {
-				snap.PrimaryKeys = map[string][]string{}
-			}
-			snap.PrimaryKeys[ent.GetTable()] = ent.KeyColumns()
-			if snap.UniqueColumns == nil {
-				snap.UniqueColumns = map[string][]string{}
-			}
-			snap.UniqueColumns[ent.GetTable()] = uniqueColumns(ent)
-			if ddl, err := buildCreateTableSQL(ent, all, dialect); err == nil {
-				if snap.TableDDL == nil {
-					snap.TableDDL = map[string]string{}
-				}
-				snap.TableDDL[ent.GetTable()] = ddl
-			}
-			if safeTable, err := query.SafeIdent(ent.GetTable()); err == nil {
-				var idxDDLs []string
-				for _, idx := range entityIndices(ent) {
-					idxDDLs = append(idxDDLs, indexDDL(dialect, safeTable, idx))
-				}
-				if len(idxDDLs) > 0 {
-					if snap.Indices == nil {
-						snap.Indices = map[string][]string{}
-					}
-					snap.Indices[ent.GetTable()] = idxDDLs
-				}
-			}
-		}
-
-		orderedPivots, err := topoSortEntities(all)
-		if err != nil {
-			names := make([]string, 0, len(all))
-			for n := range all {
-				names = append(names, n)
-			}
-			sort.Strings(names)
-			orderedPivots = make([]*entity.Entity, 0, len(names))
-			for _, n := range names {
-				orderedPivots = append(orderedPivots, all[n])
-			}
-		}
-		for ent, rel := range generatedPivots(orderedPivots, all) {
-			spec, err := buildPivotSpec(ent, rel, all, dialect)
-			if err != nil {
-				continue
-			}
-			snap.Tables[spec.Safe] = spec.Cols
-			if snap.PrimaryKeys == nil {
-				snap.PrimaryKeys = map[string][]string{}
-			}
-			snap.PrimaryKeys[spec.Safe] = []string{rel.LocalKey, rel.ForeignKeyTarget}
-			if snap.TableDDL == nil {
-				snap.TableDDL = map[string]string{}
-			}
-			snap.TableDDL[spec.Safe] = spec.DDL
-			if snap.Indices == nil {
-				snap.Indices = map[string][]string{}
-			}
-			snap.Indices[spec.Safe] = []string{spec.IndexDDL}
-		}
+		recordTables(&snap, tableEntities(plan.Registry), dialect, prev)
 	}
 	if len(plan.Views) > 0 {
 		snap.Views = map[string]RoutineDef{}
@@ -148,16 +77,90 @@ func snapshotFromPlan(plan Plan, dialect Dialect, prev *SchemaSnapshot) SchemaSn
 		}
 	}
 	if routines, _ := partitionRoutinesByDialect(plan.Routines, dialect); len(routines) > 0 {
-		snap.Routines = map[string]RoutineDef{}
-		for i, r := range routines {
-			def := RoutineDef{Up: r.Up, Down: r.Down, Order: i + 1}
-			if first, ok := snap.Routines[r.Name]; ok {
-				def.Order = first.Order
-			}
-			snap.Routines[r.Name] = def
-		}
+		snap.Routines = recordedRoutines(routines)
 	}
 	return snap
+}
+
+func recordTables(snap *SchemaSnapshot, all map[string]*entity.Entity, dialect Dialect, prev *SchemaSnapshot) {
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		ent := all[name]
+		if ent.Config.Unmanaged {
+			continue
+		}
+		if len(ent.GetFields()) == 0 && prev != nil {
+			retainSnapshotTable(snap, *prev, ent.GetTable())
+			continue
+		}
+		recordTable(snap, ent, all, dialect)
+	}
+	for ent, rel := range generatedPivots(pivotOrder(all), all) {
+		if spec, err := buildPivotSpec(ent, rel, all, dialect); err == nil {
+			recordPivot(snap, rel, spec)
+		}
+	}
+}
+
+func recordTable(snap *SchemaSnapshot, ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect) {
+	table := ent.GetTable()
+	cols := map[string]string{}
+	for _, f := range ent.GetFields() {
+		cols[f.Name] = columnSQLType(ent, f, all, dialect)
+	}
+	snap.Tables[table] = cols
+	record(&snap.PrimaryKeys, table, ent.KeyColumns())
+	record(&snap.UniqueColumns, table, uniqueColumns(ent))
+	if ddl, err := wholeTableSQL(ent, all, dialect); err == nil {
+		record(&snap.TableDDL, table, ddl)
+	}
+	safeTable, err := query.SafeIdent(table)
+	if err != nil {
+		return
+	}
+	var idxDDLs []string
+	for _, idx := range entityIndices(ent) {
+		idxDDLs = append(idxDDLs, indexDDL(dialect, safeTable, idx))
+	}
+	if len(idxDDLs) > 0 {
+		record(&snap.Indices, table, idxDDLs)
+	}
+}
+
+func record[V any](m *map[string]V, table string, v V) {
+	if *m == nil {
+		*m = map[string]V{}
+	}
+	(*m)[table] = v
+}
+
+func pivotOrder(all map[string]*entity.Entity) []*entity.Entity {
+	if ordered, err := topoSortEntities(all); err == nil {
+		return ordered
+	}
+	ordered := make([]*entity.Entity, 0, len(all))
+	for _, n := range slices.Sorted(maps.Keys(all)) {
+		ordered = append(ordered, all[n])
+	}
+	return ordered
+}
+
+func recordPivot(snap *SchemaSnapshot, rel entity.Relation, spec pivotSpec) {
+	snap.Tables[spec.Safe] = spec.Cols
+	record(&snap.PrimaryKeys, spec.Safe, []string{rel.LocalKey, rel.ForeignKeyTarget})
+	record(&snap.TableDDL, spec.Safe, spec.DDL)
+	record(&snap.Indices, spec.Safe, []string{spec.IndexDDL})
+}
+
+func recordedRoutines(routines []Routine) map[string]RoutineDef {
+	out := map[string]RoutineDef{}
+	for i, r := range routines {
+		def := RoutineDef{Up: r.Up, Down: r.Down, Order: i + 1}
+		if first, ok := out[r.Name]; ok {
+			def.Order = first.Order
+		}
+		out[r.Name] = def
+	}
+	return out
 }
 
 func retainSnapshotTable(next *SchemaSnapshot, prev SchemaSnapshot, table string) {
@@ -170,6 +173,39 @@ func retainSnapshotTable(next *SchemaSnapshot, prev SchemaSnapshot, table string
 	copySnapshotTableEntry(&next.Indices, prev.Indices, table, slices.Clone[[]string])
 	copySnapshotTableEntry(&next.PrimaryKeys, prev.PrimaryKeys, table, slices.Clone[[]string])
 	copySnapshotTableEntry(&next.UniqueColumns, prev.UniqueColumns, table, slices.Clone[[]string])
+}
+
+func (s *SchemaSnapshot) takeByHand(plan Plan, dialect Dialect, tables []string) error {
+	declared := snapshotFromPlan(plan, dialect, s)
+	s.byHand = tables
+	for _, table := range tables {
+		is := func(name string) bool { return tableKey(dialect, name) == tableKey(dialect, table) }
+		known := false
+		for name := range s.Tables {
+			if is(name) {
+				known = true
+				s.forgetTable(name)
+			}
+		}
+		for name := range declared.Tables {
+			if is(name) {
+				known = true
+				retainSnapshotTable(s, declared, name)
+			}
+		}
+		if !known {
+			return fmt.Errorf("--by-hand names %q, which is no table that this app's migrations make", table)
+		}
+	}
+	return nil
+}
+
+func (s *SchemaSnapshot) forgetTable(table string) {
+	delete(s.Tables, table)
+	delete(s.TableDDL, table)
+	delete(s.Indices, table)
+	delete(s.PrimaryKeys, table)
+	delete(s.UniqueColumns, table)
 }
 
 func copySnapshotTableEntry[V any](next *map[string]V, prev map[string]V, table string, clone func(V) V) {
@@ -188,10 +224,7 @@ func copySnapshotTableEntry[V any](next *map[string]V, prev map[string]V, table 
 	if clone != nil {
 		entry = clone(entry)
 	}
-	if *next == nil {
-		*next = make(map[string]V)
-	}
-	(*next)[table] = entry
+	record(next, table, entry)
 }
 
 func recordDeferredNotNull(all map[string]*entity.Entity, next SchemaSnapshot, dialect Dialect, deferred map[string][]string) error {
@@ -207,14 +240,11 @@ func recordDeferredNotNull(all map[string]*entity.Entity, next SchemaSnapshot, d
 				relaxed.Config.Fields[i].Required = false
 			}
 		}
-		ddl, err := buildCreateTableSQL(&relaxed, all, dialect)
+		ddl, err := wholeTableSQL(&relaxed, all, dialect)
 		if err != nil {
 			return err
 		}
-		if next.TableDDL == nil {
-			next.TableDDL = map[string]string{}
-		}
-		next.TableDDL[ent.GetTable()] = ddl
+		record(&next.TableDDL, ent.GetTable(), ddl)
 	}
 	return nil
 }
@@ -222,7 +252,6 @@ func recordDeferredNotNull(all map[string]*entity.Entity, next SchemaSnapshot, d
 // GenerateMigration diffs the registered entities against prev and returns
 // the up and down DDL for the delta and the snapshot to save; up is empty
 // when nothing changed and down is empty when the delta has no inverse.
-// Foreign keys are not compared: the snapshot records no constraint names.
 func GenerateMigration(reg entity.Registry, prev SchemaSnapshot, dialect Dialect) (up, down string, next SchemaSnapshot, err error) {
 	return GeneratePlan(Plan{Registry: reg}, prev, dialect)
 }
@@ -232,295 +261,20 @@ func GenerateMigration(reg entity.Registry, prev SchemaSnapshot, dialect Dialect
 // cannot write safely, such as a SQLite rebuild that foreign keys onto the
 // table would break, or a removed routine with no recorded Down.
 func GeneratePlan(plan Plan, prev SchemaSnapshot, dialect Dialect) (up, down string, next SchemaSnapshot, err error) {
-	all := map[string]*entity.Entity{}
-	var ordered []*entity.Entity
-	if plan.Registry != nil {
-		all = UnionEntities(plan.Registry)
-		ordered, err = topoSortEntities(all)
-		if err != nil {
-			return "", "", SchemaSnapshot{}, err
-		}
-		if err := checkIndexNames(ordered, all); err != nil {
-			return "", "", SchemaSnapshot{}, err
-		}
-		if err := checkGeneratedPivotDeclarations(ordered, all, dialect); err != nil {
-			return "", "", SchemaSnapshot{}, err
-		}
-	}
-	prev = respellTables(prev, declaredTableNames(all), dialect)
-
-	viewRoutines := make([]Routine, 0, len(plan.Views))
-	for _, v := range topoSortViews(plan.Views) {
-		viewRoutines = append(viewRoutines, v.routine(dialect))
-	}
-	routines, _ := partitionRoutinesByDialect(plan.Routines, dialect)
-	_, viewDrops, err := routineChanges(viewRoutines, prev.Views, viewRemovalOrder)
+	g, err := newGeneration(plan, prev, dialect)
 	if err != nil {
 		return "", "", SchemaSnapshot{}, err
 	}
-	routineUpserts, routineDrops, err := routineChanges(routines, prev.Routines, routineRemovalOrder)
+	changes, err := g.changes()
 	if err != nil {
 		return "", "", SchemaSnapshot{}, err
 	}
-
-	var changes []SchemaChange
-	env := &fkDiffEnv{tables: prev.Tables, uniques: snapshotUniques(prev), tableDDL: prev.TableDDL}
-	for _, ent := range ordered {
-		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
-			continue
-		}
-		prevCols := lookupTableCols(prev.Tables, ent.GetTable())
-		var lk *liveKey
-		if cols, ok := lookupKeyCase(prev.PrimaryKeys, ent.GetTable()); ok && len(prevCols) > 0 {
-			lk = &liveKey{cols: cols, constraint: defaultPKName(ent.GetTable())}
-		}
-		entChanges, derr := diffEntity(ent, all, dialect, prevCols, lk, env)
-		if derr != nil {
-			return "", "", SchemaSnapshot{}, fmt.Errorf("generate %s: %w", ent.GetName(), derr)
-		}
-		var idxDrops, idxAdds []SchemaChange
-		if len(prevCols) > 0 {
-			safeTable, err := query.SafeIdent(ent.GetTable())
-			if err == nil {
-				desiredIdxList := entityIndices(ent)
-				desiredIdxDDLs := make([]string, len(desiredIdxList))
-				for i, idx := range desiredIdxList {
-					desiredIdxDDLs[i] = indexDDL(dialect, safeTable, idx)
-				}
-				if prev.Indices != nil {
-					prevIdxDDLs := lookupIndicesCase(prev.Indices, ent.GetTable())
-					for _, c := range diffTableIndices(ent.GetName(), safeTable, desiredIdxDDLs, prevIdxDDLs) {
-						if isIndexDrop(c.SQL) {
-							idxDrops = append(idxDrops, c)
-						} else {
-							idxAdds = append(idxAdds, c)
-						}
-					}
-				} else {
-					for _, ddl := range desiredIdxDDLs {
-						idxName := parseIndexName(ddl)
-						safeIdxName, err := query.SafeIdent(idxName)
-						if err != nil {
-							continue
-						}
-						idxAdds = append(idxAdds, SchemaChange{
-							Summary: fmt.Sprintf("%s: index %s", ent.GetName(), safeIdxName),
-							SQL:     ddl,
-							Down:    dropIndexSQL(safeTable, safeIdxName),
-						})
-					}
-				}
-			}
-		}
-		changes = append(changes, idxDrops...)
-		changes = append(changes, entChanges...)
-		changes = append(changes, idxAdds...)
-	}
-
-	changes = append(changes, env.deferred...)
-
-	retyped := map[string]bool{}
-	for _, c := range changes {
-		for _, name := range c.pgRetypes {
-			retyped[strings.ToLower(name)] = true
-			retyped[tableKey(dialect, name)] = true
-		}
-	}
-	viewRedrops, viewUpserts := viewChanges(topoSortViews(plan.Views), prev.Views, dialect, retyped)
-	changes = slices.Concat(routineDrops, viewRedrops, viewDrops, changes)
-
-	if len(ordered) > 0 {
-		pivotChanges, err := diffPivotTables(ordered, all, dialect, prev.Tables)
-		if err != nil {
-			return "", "", SchemaSnapshot{}, err
-		}
-		changes = append(changes, pivotChanges...)
-	}
-
-	declaredTables := map[string]bool{}
-	for _, t := range declaredTableNames(all) {
-		declaredTables[tableKey(dialect, t)] = true
-	}
-
-	if dialect == DialectSQLite {
-		rebuilt := map[string]bool{}
-		for _, c := range changes {
-			if c.sqliteRebuildOf != "" {
-				rebuilt[strings.ToLower(all[c.sqliteRebuildOf].GetTable())] = true
-			}
-		}
-		for _, c := range changes {
-			if c.sqliteRebuildOf == "" {
-				continue
-			}
-			ent := all[c.sqliteRebuildOf]
-			oldKey, _ := lookupKeyCase(prev.PrimaryKeys, ent.GetTable())
-			renames := renamesApplied(ent, lookupTableCols(prev.Tables, ent.GetTable()))
-			refs := recordedReferencesOnto(dialect, prev.TableDDL, ent.GetTable())
-			var stranded []string
-			for _, t := range slices.Sorted(maps.Keys(refs)) {
-				if rebuilt[strings.ToLower(t)] || !declaredTables[tableKey(dialect, t)] {
-					continue
-				}
-				for _, cols := range refs[t] {
-					named := make([]string, len(cols))
-					for i, col := range cols {
-						named[i] = col
-						if n, ok := renames[strings.ToLower(col)]; ok {
-							named[i] = n
-						}
-					}
-					if strandsReference(ent, oldKey, named) {
-						stranded = append(stranded, t)
-						break
-					}
-				}
-			}
-			if len(stranded) > 0 {
-				return "", "", SchemaSnapshot{}, fmt.Errorf("%s: %w", c.sqliteRebuildOf,
-					strandedReferrersError(ent.GetTable(), oldKey, ent.KeyColumns(), stranded, "this migration rebuilds no table but the ones whose columns change"))
-			}
-		}
-	}
-
-	for _, c := range changes {
-		if c.sqliteRebuildOf == "" {
-			continue
-		}
-		ent := all[c.sqliteRebuildOf]
-		refs := mutatingFKReferrers(ent, all)
-		for _, t := range snapshotMutatingReferrers(dialect, prev, ent.GetTable()) {
-			if declaredTables[tableKey(dialect, t)] && !slices.ContainsFunc(refs, func(r string) bool { return strings.EqualFold(r, t) }) {
-				refs = append(refs, t)
-			}
-		}
-		if len(refs) > 0 {
-			sort.Strings(refs)
-			return "", "", SchemaSnapshot{}, fmt.Errorf("%s: cannot generate this SQLite table rebuild: it drops the table, "+
-				"and the ON DELETE CASCADE / SET NULL foreign keys in %s would delete or unlink their rows; "+
-				"write this migration by hand with -- +migrate NoTransaction and PRAGMA foreign_keys=OFF around the rebuild, "+
-				"or apply it with ApplySchemaDiffWithOptions, which turns foreign keys off for the rebuild",
-				c.sqliteRebuildOf, strings.Join(refs, ", "))
-		}
-	}
-	for _, c := range changes {
-		if c.sqliteRebuildOf == "" {
-			continue
-		}
-		ent := all[c.sqliteRebuildOf]
-		refs := slices.Sorted(maps.Keys(recordedReferencesOnto(dialect, prev.TableDDL, ent.GetTable())))
-		if len(refs) > 0 {
-			return "", "", SchemaSnapshot{}, fmt.Errorf("%s: cannot generate this SQLite table rebuild: it drops the table, "+
-				"and the foreign keys in %s that reference it fail the DROP while any of their rows do; "+
-				"write this migration by hand with -- +migrate NoTransaction and PRAGMA foreign_keys=OFF around the rebuild, "+
-				"or apply it with ApplySchemaDiffWithOptions, which turns foreign keys off for the rebuild",
-				c.sqliteRebuildOf, strings.Join(refs, ", "))
-		}
-	}
-
-	dropped := make([]string, 0)
-	for table := range prev.Tables {
-		if !declaredTables[tableKey(dialect, table)] {
-			dropped = append(dropped, table)
-		}
-	}
-	dropped = sortDroppedTables(dialect, dropped, prev.TableDDL)
-	for _, table := range dropped {
-		var kept []string
-		for _, referrer := range slices.Sorted(maps.Keys(recordedReferencesOnto(dialect, prev.TableDDL, table))) {
-			if declaredTables[tableKey(dialect, referrer)] {
-				kept = append(kept, referrer)
-			}
-		}
-		if len(kept) > 0 {
-			return "", "", SchemaSnapshot{}, fmt.Errorf("%s: cannot drop table while kept tables %s reference it; remove their foreign keys in a separate migration first", table, strings.Join(kept, ", "))
-		}
-		qtable, qerr := query.SafeIdent(table)
-		if qerr != nil {
-			return "", "", SchemaSnapshot{}, fmt.Errorf("generate: invalid table name %q: %w", table, qerr)
-		}
-		down := lookupStringCase(prev.TableDDL, table)
-		if down == "" {
-			down = recreateTableSQL(table, lookupTableCols(prev.Tables, table))
-		}
-		if prev.Indices != nil {
-			if idxs := lookupIndicesCase(prev.Indices, table); len(idxs) > 0 {
-				var trimmedIdxs []string
-				for _, idx := range idxs {
-					trimmedIdxs = append(trimmedIdxs, strings.TrimRight(strings.TrimSpace(idx), ";"))
-				}
-				down = strings.TrimRight(strings.TrimSpace(down), ";") + ";\n" + strings.Join(trimmedIdxs, ";\n")
-			}
-		}
-		changes = append(changes, SchemaChange{
-			Summary:     fmt.Sprintf("%s: drop table", table),
-			SQL:         fmt.Sprintf("DROP TABLE IF EXISTS %s", ddlIdent(qtable)),
-			Down:        down,
-			Destructive: true,
-		})
-	}
-
-	if dialect == DialectSQLite && slices.ContainsFunc(changes, func(c SchemaChange) bool { return c.sqliteRebuildOf != "" }) {
-		for i, c := range changes {
-			if c.sqliteRebuildOf == "" {
-				continue
-			}
-			qtable, qerr := query.SafeIdent(all[c.sqliteRebuildOf].GetTable())
-			if qerr != nil {
-				return "", "", SchemaSnapshot{}, fmt.Errorf("generate: invalid table name %q: %w", all[c.sqliteRebuildOf].GetTable(), qerr)
-			}
-			rename := sqliteRebuildRename(qtable)
-			changes[i].SQL = strings.Replace(c.SQL, rename,
-				"PRAGMA legacy_alter_table=ON;\n"+rename+";\nPRAGMA legacy_alter_table=OFF", 1)
-		}
-		routineUpserts, _, _ = routineChanges(routines, nil, routineRemovalOrder)
-	}
-
-	changes = append(changes, viewUpserts...)
-	changes = append(changes, routineUpserts...)
-
-	seenSQL := make(map[string]int, len(changes))
-	dedupedChanges := make([]SchemaChange, 0, len(changes))
-	for _, c := range changes {
-		norm := strings.TrimRight(strings.TrimSpace(c.SQL), ";")
-		if i, ok := seenSQL[norm]; ok && norm != "" {
-			dedupedChanges[i].irreversible = dedupedChanges[i].irreversible || c.irreversible
-			continue
-		}
-		if norm != "" {
-			seenSQL[norm] = len(dedupedChanges)
-		}
-		dedupedChanges = append(dedupedChanges, c)
-	}
-	changes = dedupedChanges
-
-	next = snapshotFromPlan(plan, dialect, &prev)
-	if err := recordDeferredNotNull(all, next, dialect, env.deferredNotNull); err != nil {
+	next = snapshotFromPlan(plan, dialect, &g.prev)
+	if err := recordDeferredNotNull(g.all, next, dialect, g.env.deferredNotNull); err != nil {
 		return "", "", SchemaSnapshot{}, err
 	}
-	keepRefitted(prev, next)
-	if len(changes) == 0 {
-		return "", "", next, nil
-	}
-
-	ups := make([]string, 0, len(changes))
-	for _, c := range changes {
-		ups = append(ups, strings.TrimRight(strings.TrimSpace(c.SQL), ";"))
-	}
-	downs := make([]string, 0, len(changes))
-	if slices.ContainsFunc(changes, func(c SchemaChange) bool { return c.irreversible }) {
-		return strings.Join(ups, ";\n") + ";", "", next, nil
-	}
-	for _, change := range slices.Backward(changes) {
-		if d := strings.TrimSpace(change.Down); d != "" {
-			downs = append(downs, strings.TrimRight(d, ";"))
-		}
-	}
-	up = strings.Join(ups, ";\n") + ";"
-	down = strings.Join(downs, ";\n")
-	if down != "" {
-		down += ";"
-	}
+	keepRefitted(g.prev, next)
+	up, down = renderChanges(changes)
 	return up, down, next, nil
 }
 

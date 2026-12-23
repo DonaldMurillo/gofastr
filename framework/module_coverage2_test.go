@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/fanout"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
 // buildTogglePayload constructs a fanout envelope for a module toggle,
@@ -70,12 +71,47 @@ func TestRecordEntityDuringModuleInit(t *testing.T) {
 	}
 }
 
+func TestEntityEnabledFollowsItsModule(t *testing.T) {
+	app := NewApp()
+	app.Entity("notes", minimalEntityConfig())
+	app.Entity("gadgets", minimalEntityConfig())
+	var taken error
+	app.RegisterModule(&modStub{name: "m1", init: func(app *App) error {
+		app.Entity("widgets", minimalEntityConfig())
+		app.GroupEntity(app.Group("/v2"), "gadgets", minimalEntityConfig())
+		app.View(migrate.View{Name: "names", Select: "SELECT id FROM widgets", Columns: []migrate.Column{{Name: "id", Type: schema.UUID, PrimaryKey: true}}})
+		taken = app.TryEntity("notes", minimalEntityConfig())
+		return nil
+	}})
+	if err := app.InitPlugins(); err != nil || taken == nil {
+		t.Fatalf("init: %v; the module's second notes: %v, want it refused", err, taken)
+	}
+	if n := app.Modules().List()[0].EntityCount; n != 3 {
+		t.Errorf("the module has %d entities, want 3", n)
+	}
+	for _, on := range []bool{true, false, true} {
+		turn := app.Modules().Disable
+		if on {
+			turn = app.Modules().Enable
+		}
+		if err := turn(t.Context(), "m1"); err != nil {
+			t.Fatal(err)
+		}
+		for ent, want := range map[entityKey]bool{{name: "widgets"}: on, {name: "gadgets", version: "/v2"}: on, {name: "names"}: on,
+			{name: "gadgets"}: true, {name: "notes"}: true} {
+			if got := app.Modules().EntityEnabled(app.Registry.entities[ent]); got != want {
+				t.Errorf("with the module on = %v, %v is enabled = %v", on, ent, got)
+			}
+		}
+	}
+}
+
 // Test recordRoute/recordTool/recordEntity when no module is current
 func TestAttributionNoCurrentModule(t *testing.T) {
 	mm := NewModuleManager(nil, nil)
 	mm.recordRoute("GET", "/test")
 	mm.recordTool("test_tool")
-	mm.recordEntity("test_entity")
+	mm.recordEntity(entity.Define("test_entity", minimalEntityConfig()))
 	// Nothing should be attributed.
 	mm.mu.RLock()
 	defer mm.mu.RUnlock()

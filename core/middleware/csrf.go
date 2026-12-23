@@ -100,18 +100,22 @@ func ensureCSRFKey(cfg *CSRFConfig) {
 	cfg.SecretKey = csrfAutoKey
 }
 
-func normalizeCSRFConfig(cfg *CSRFConfig) {
+func (cfg *CSRFConfig) locate() {
 	if cfg.HeaderName == "" {
 		cfg.HeaderName = "X-CSRF-Token"
-	}
-	if cfg.CookiePath == "" {
-		cfg.CookiePath = "/"
 	}
 	if cfg.FormField == "" {
 		cfg.FormField = CSRFFormField
 	}
 	if cfg.MaxFormBytes <= 0 {
 		cfg.MaxFormBytes = defaultCSRFMaxFormBytes
+	}
+}
+
+func normalizeCSRFConfig(cfg *CSRFConfig) {
+	cfg.locate()
+	if cfg.CookiePath == "" {
+		cfg.CookiePath = "/"
 	}
 	if cfg.CookiePath != "/" && (!cfg.NoHostPrefix || strings.HasPrefix(cfg.CookieName, "__Host-")) {
 		panic(fmt.Sprintf("csrf: CookiePath %q cannot carry the __Host- prefix, which needs Path=/; set NoHostPrefix to accept a cookie a sibling subdomain can plant", cfg.CookiePath))
@@ -173,8 +177,9 @@ func handleUnsafeCSRF(w http.ResponseWriter, r *http.Request, next http.Handler,
 		i18n.HTTPError(w, r, http.StatusForbidden, reasonCSRFMissingCookie)
 		return
 	}
-	submitted, ok := readSubmittedCSRFToken(w, r, cfg)
-	if !ok {
+	submitted, err := submittedCSRFToken(r, cfg.HeaderName, cfg.FormField, cfg.MaxFormBytes)
+	if err != nil {
+		i18n.HTTPError(w, r, http.StatusRequestEntityTooLarge, reasonCSRFFormTooLarge)
 		return
 	}
 	submitted = unmaskCSRFToken(submitted)
@@ -191,18 +196,16 @@ func handleUnsafeCSRF(w http.ResponseWriter, r *http.Request, next http.Handler,
 	next.ServeHTTP(w, r.WithContext(ctx))
 }
 
-func readSubmittedCSRFToken(w http.ResponseWriter, r *http.Request, cfg CSRFConfig) (string, bool) {
-	submitted := r.Header.Get(cfg.HeaderName)
+func submittedCSRFToken(r *http.Request, header, field string, maxForm int64) (string, error) {
+	submitted := r.Header.Get(header)
 	if submitted != "" || !isFormContentType(r) {
-		return submitted, true
+		return submitted, nil
 	}
-	buf, err := readAndBufferCapped(r, cfg.MaxFormBytes)
+	buf, err := readAndBufferCapped(r, maxForm)
 	if err != nil {
-		i18n.HTTPError(w, r, http.StatusRequestEntityTooLarge, reasonCSRFFormTooLarge)
-		return "", false
+		return "", err
 	}
-	r.Body = io.NopCloser(bytes.NewReader(buf))
-	return parseFormField(buf, r.Header.Get("Content-Type"), cfg.FormField), true
+	return parseFormField(buf, r.Header.Get("Content-Type"), field), nil
 }
 
 // CSRF returns middleware that sets a signed token cookie on safe methods and answers 403 to an unsafe method whose header or form token does not match a validly signed cookie.
@@ -248,8 +251,12 @@ func readAndBufferCapped(r *http.Request, cap int64) ([]byte, error) {
 	if r.Body == nil {
 		return nil, nil
 	}
-	limited := io.LimitReader(r.Body, sentinelLimit(cap))
-	buf, err := io.ReadAll(limited)
+	body := r.Body
+	buf, err := io.ReadAll(io.LimitReader(body, sentinelLimit(cap)))
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(buf), body), body}
 	if err != nil {
 		return nil, err
 	}
@@ -298,6 +305,16 @@ func isFormContentType(r *http.Request) bool {
 	}
 	ct = strings.TrimSpace(strings.ToLower(ct))
 	return ct == "application/x-www-form-urlencoded" || ct == "multipart/form-data"
+}
+
+// Carries reports whether r sends token, either of them masked or not, where CSRF with cfg looks for it: in HeaderName or, without that header, in FormField of a form of at most MaxFormBytes. It checks nothing else, and the body stays readable.
+func (cfg CSRFConfig) Carries(r *http.Request, token string) bool {
+	if token = unmaskCSRFToken(token); token == "" {
+		return false
+	}
+	cfg.locate()
+	submitted, err := submittedCSRFToken(r, cfg.HeaderName, cfg.FormField, cfg.MaxFormBytes)
+	return err == nil && subtle.ConstantTimeCompare([]byte(unmaskCSRFToken(submitted)), []byte(token)) == 1
 }
 
 func generateCSRFToken() (string, error) {

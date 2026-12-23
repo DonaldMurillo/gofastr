@@ -39,6 +39,10 @@ invariants:
     rule: An item write reads the order's status only after the recompute's UPDATE has taken the order's row lock, so on Postgres a status move racing it on the same row commits first and the item is checked against the status that move left.
     enforced_by:
       - test: internal/testapps/ecommerce/app/entities.TestOpenOrderCheckReadsTheStatusAfterTheLock
+  - id: flagship-tests-talk-to-the-app-they-started
+    rule: The flagship tests start the storefront on port 0 and send their requests to the address it prints once it has bound one, and fail with what it printed when it ends first. A port chosen by the test can be taken by another package's test before the app binds it, and that server then answers.
+    enforced_by:
+      - test: internal/testapps/ecommerce.TestShopfrontIsTheServerThatAnswers
 decisions:
   - id: sum-in-go
     date: 2026-11-29

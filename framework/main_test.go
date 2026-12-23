@@ -604,6 +604,28 @@ func TestMainMigrateGenerateUnchangedIsUpToDate(t *testing.T) {
 	}
 }
 
+func TestMainMigrateGenerateByHand(t *testing.T) {
+	t.Chdir(t.TempDir())
+	hooked := false
+	run := func(args ...string) string {
+		var stdout, stderr bytes.Buffer
+		argv := append([]string{"app", "migrate", "generate", "init", "--driver=sqlite"}, args...)
+		if code := runMain(generateTestApp(&hooked), argv, "", &stdout, &stderr); code != 0 {
+			t.Fatalf("exit %d, stderr %q", code, stderr.String())
+		}
+		return stdout.String()
+	}
+	if out := run("--by-hand=posts"); !strings.Contains(out, "made by hand: posts") {
+		t.Fatalf("stdout %q", out)
+	}
+	if out := run(); !strings.Contains(out, "schema is up to date") {
+		t.Fatalf("stdout %q", out)
+	}
+	if files := sqlFiles(t, "migrations"); len(files) != 0 {
+		t.Fatalf("wrote %v for a table made by hand", files)
+	}
+}
+
 func TestMainMigrateGenerateWithoutDB(t *testing.T) {
 	t.Run("driver flag", func(t *testing.T) {
 		dir := t.TempDir()
@@ -650,6 +672,7 @@ func TestMainFuncRefusesBadGenerateBeforeBuild(t *testing.T) {
 		{"init", "--driver"},
 		{"init", "--migrations="},
 		{"init", "--group=bad group"},
+		{"init", "--by-hand"},
 		{"init", "--dry-run"},
 		{"init", "-"},
 		{"init", "--"},

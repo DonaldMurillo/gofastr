@@ -152,13 +152,34 @@ function gofastrPage(body, status, headers) {
   return new Response(body, {status, headers});
 }
 
-// gofastrWithoutPage is request as the server gets it. Only a script can have
-// sent the header, and a script does not send a navigation.
-function gofastrWithoutPage(request) {
-  if (!request.headers.has("x-gofastr-page")) return request;
+// gofastrWithoutOurs is request as the server gets it, without the headers only
+// this worker may set. Only a script can have sent one, and a script does not
+// send a navigation.
+function gofastrWithoutOurs(request) {
+  const ours = ["x-gofastr-page", "x-gofastr-answered"].filter((name) => request.headers.has(name));
+  if (!ours.length) return request;
+  return gofastrWithHeaders(request, (headers) => ours.forEach((name) => headers.delete(name)));
+}
+
+function gofastrWithHeaders(request, change) {
   const headers = new Headers(request.headers), {referrer, referrerPolicy} = request;
-  headers.delete("x-gofastr-page");
-  return new Request(request, {headers, referrer, referrerPolicy});
+  change(headers);
+  const init = {headers, referrer, referrerPolicy};
+  // A beacon's mode allows few headers. Every address here is of this origin.
+  if (request.mode === "no-cors") init.mode = "same-origin";
+  return new Request(request, init);
+}
+
+// gofastrTell posts to the app's path to whether a request it passed on may
+// have changed this browser's cookies. One that failed did not if it follows no
+// redirect, as a visit does not, and nobody stopped it.
+async function gofastrTell(to, request, sent) {
+  const answered = sent || request.redirect !== "manual" || request.signal.aborted;
+  const running = await gofastrStart(); // the app that asked can have stopped since
+  const heard = await running.handle({
+    method: "POST", url: new URL(to, location.origin).href, headers: [["x-gofastr-answered", answered ? "yes" : "no"]], body: null,
+  });
+  await heard.body?.cancel();
 }
 
 // page is the id the browser gives the page a request comes from, or the one a
@@ -171,9 +192,10 @@ async function gofastrAnswer(request, page, shown) {
   const site = await gofastrSite(request, shown);
   const running = await gofastrStart();
   const reads = request.method === "GET" || request.method === "HEAD";
-  const asked = gofastrWithoutPage(reads ? request : request.clone());
+  let asked = gofastrWithoutOurs(reads ? request : request.clone());
   const added = {
     "x-gofastr-page": page,
+    "x-gofastr-answered": "",
     cookie: await running.cookies.header(url.pathname, site, request.method === "GET" && request.destination === "document"),
     "sec-fetch-site": site,
     "sec-fetch-mode": request.mode,
@@ -186,8 +208,12 @@ async function gofastrAnswer(request, page, shown) {
     method: request.method, url: request.url, headers, signal: request.signal,
     body: reads ? null : new Uint8Array(await request.arrayBuffer()),
   });
+  if (answer.passOn && answer.csrf) asked = gofastrWithHeaders(asked, (headers) => headers.set("x-csrf-token", answer.csrf));
   // A failed fetch means there is no connection, which the app's own answer is for.
   const sent = answer.passOn && await fetch(asked).catch(() => null);
+  // The app hears of it before the page can act on the answer, which the page
+  // gets even if the app has stopped.
+  if (answer.passOn && answer.tell) await gofastrTell(answer.tell, request, sent).catch(console.error);
   if (sent) {
     await answer.body?.cancel();
     return request.mode === "navigate" && sent.type === "basic" ? gofastrPage(sent.body, sent.status, new Headers(sent.headers)) : sent;

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bufio"
-	"context"
 	"html"
 	"os"
 	"os/exec"
@@ -13,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/servertest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -116,34 +115,12 @@ func TestGetStartedGoBlocksCompile(t *testing.T) {
 }
 
 func gsTryApp(t *testing.T, project string) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	server := exec.CommandContext(ctx, filepath.Join(project, "bin", "server"))
+	server := exec.Command(filepath.Join(project, "bin", "server"))
 	server.Dir = project
 	server.Env = append(os.Environ(), "PORT=127.0.0.1:0")
-	server.WaitDelay = 5 * time.Second
-	server.Stderr = os.Stderr
-	stdout, err := server.StdoutPipe()
+	base, err := servertest.Start(t, server)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if err := server.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		cancel()
-		_ = server.Wait()
-	}()
-	var base string
-	lines := bufio.NewScanner(stdout)
-	for lines.Scan() {
-		if _, addr, ok := strings.Cut(lines.Text(), "Server running at "); ok {
-			base = addr
-			break
-		}
-	}
-	if base == "" {
-		t.Fatalf("generated server did not report its address: %v", lines.Err())
 	}
 	if err := chromedp.Do(siteBrowserCtx(t),
 		chromedp.Navigate(base+"/"), pageReady(),
