@@ -145,7 +145,7 @@ func execSQLiteNoTx(ctx context.Context, x connish, body string) error {
 	_, err := x.ExecContext(ctx, body)
 	if err != nil {
 		for _, stmt := range undo {
-			_, _ = x.ExecContext(context.WithoutCancel(ctx), stmt)
+			_, _ = x.ExecContext(context.WithoutCancel(ctx), stmt) // best-effort: ROLLBACK fails when the body left nothing open, and the body's own error is returned
 		}
 	}
 	return err
