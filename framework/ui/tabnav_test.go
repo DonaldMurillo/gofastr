@@ -107,6 +107,7 @@ func TestTabNavCSSSingleRowScrollAndCoarseTouchTarget(t *testing.T) {
 	for _, want := range []string{
 		`flex-wrap: nowrap;`,
 		`overflow-x: auto;`,
+		`overflow-y: hidden;`,
 		`white-space: nowrap;`,
 		`@media (hover: hover)`,
 		`@media (pointer: coarse)`,
