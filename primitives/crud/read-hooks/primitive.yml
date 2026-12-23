@@ -21,11 +21,16 @@ invariants:
       - test: framework/crud.TestHookRequestStripsTheOptIn
       - test: framework/crud.TestReadHookReadingOwnEntityDoesNotRecurse
       - test: framework/crud.TestRequestFromStripsTheOptIn
+      - test: framework/crud.TestWriteHooksDoNotGetTheReadHookOptIn
       - test: framework/crud.TestRelationsSweepMaskRunsWithoutOptIn
   - id: read-hooks-see-the-real-request
     rule: A read hook run for a request being served receives that request, and only an in-process read hands it a synthetic GET.
     enforced_by:
       - test: framework/crud.TestReadHooksRestrictSeesRealRequest
+  - id: with-request-names-the-request
+    rule: An in-process call under WithRequest hands its read hooks, child hooks included, that request with the call's own context and without the read-hook opt-in; a call made for a request being served keeps that one.
+    enforced_by:
+      - test: framework/crud.TestReadHooksSeeTheRequestACallIsMadeFor
   - id: read-hooks-restrict-fails-closed
     rule: ReadHooksRestrict reports true when the caller's BeforeList or BeforeGet hooks append a clause or return an error.
     enforced_by:

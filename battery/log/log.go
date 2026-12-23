@@ -189,6 +189,9 @@ func (p *Plugin) Init(app *framework.App) error {
 	app.SetLogger(p.logger)
 	_ = app.Metrics()
 
+	if dev.DevMCPEnabled() {
+		app.Use(allowPanelReads)
+	}
 	app.Use(router.Middleware(accessMiddleware(p.logger, cfg.TrustForwardedFor)))
 
 	p.reporter = cfg.ErrorReporter

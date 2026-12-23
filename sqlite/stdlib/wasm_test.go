@@ -34,6 +34,7 @@ func TestDriverInWebAssembly(t *testing.T) {
 	onBoth := []string{
 		"TestDriverKeepsWhatItCommitted", "TestDriverWritersWaitForEachOther", "TestDriverWaitsForALockWithoutStoppingTheApp",
 		"TestDriverReportsAFailureAfterTheFirstRow", "TestDriverRunsAStatementAgainWhileItsRowsAreRead", "TestDriverKnowsTheHostsTimeZone",
+		"TestDriverAsksTheGuard",
 	}
 	for disk, ran := range map[string][]string{"real": onBoth, "memory": append(onBoth, "TestDriverReturnsOnceItsChangeIsStored")} {
 		t.Run(disk, func(t *testing.T) {

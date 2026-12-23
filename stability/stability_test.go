@@ -108,6 +108,8 @@ func TestClassifyLongestPrefixWins(t *testing.T) {
 		{ModulePath + "/battery/rtc", Experimental},
 		{ModulePath + "/battery/service", Experimental},
 		{ModulePath + "/battery/telemetry", Experimental},
+		{ModulePath + "/sqlite/guard", Experimental},
+		{ModulePath + "/sqlite/stdlib", Provisional},
 		{ModulePath + "/battery/auth", Provisional},
 		{ModulePath + "/examples/site", Excluded},
 		{ModulePath + "/sqlite/stdlib", Provisional},

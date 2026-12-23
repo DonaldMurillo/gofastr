@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -25,22 +26,10 @@ func (ch *CrudHandler) doCreate(ctx context.Context, r *http.Request, body map[s
 	if body == nil {
 		body = map[string]any{}
 	}
-	if ch.Entity != nil && ch.Entity.Config.Scope.OwnerField != "" && !serverWrites(ctx) {
-		if err := ch.requireOwnerContext(ctx); err != nil {
-			return nil, err
-		}
-	}
-	if err := ch.checkMediaProvenance(ctx, body, nil); err != nil {
+	ctx, err := ch.fillCreate(ctx, body)
+	if err != nil {
 		return nil, err
 	}
-	ch.InjectTenant(body, ctx)
-	ch.InjectOwner(body, ctx)
-	for _, f := range ch.Entity.GetFields() {
-		if f.AutoGenerate != schema.AutoNone {
-			body[f.Name] = generateFieldValue(f.AutoGenerate)
-		}
-	}
-
 	if ch.Hooks != nil {
 		ch.coerceBeforeHooks(ch.entitySchema(), body, false)
 		if err := runHooks(ch.Hooks, ctx, hook.BeforeCreate, body); err != nil {
@@ -52,67 +41,105 @@ func (ch *CrudHandler) doCreate(ctx context.Context, r *http.Request, body map[s
 	if err != nil {
 		return nil, err
 	}
-
-	if err := ch.validateMediaURLs(body); err != nil {
+	if err := ch.checkCreate(ctx, r, body); err != nil {
 		return nil, err
+	}
+	result, err := ch.insertRow(ctx, body)
+	if err != nil {
+		return nil, err
+	}
+	depResults, err := ch.processDependentCascadeWrites(ctx, r, ch.cascadeParentID(result, body), body, false)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(result, belongsToResults)
+	maps.Copy(result, depResults)
+
+	if ch.Hooks != nil {
+		if err := ch.afterRow(ctx, hook.AfterCreate, result); err != nil {
+			return nil, fmt.Errorf("after-create hook: %w", err)
+		}
+	}
+	if err := ch.StageEvent(ctx, event.EntityCreated, result); err != nil {
+		return nil, fmt.Errorf("stage event: %w", err)
+	}
+	return result, nil
+}
+
+func (ch *CrudHandler) fillCreate(ctx context.Context, body map[string]any) (context.Context, error) {
+	if ch.Entity != nil && ch.Entity.Config.Scope.OwnerField != "" && !serverWrites(ctx) {
+		if err := ch.requireOwnerContext(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if err := ch.checkMediaProvenance(ctx, body, nil); err != nil {
+		return nil, err
+	}
+	ch.InjectTenant(body, ctx)
+	ch.InjectOwner(body, ctx)
+	ctx, given := takeGivenKey(ctx)
+	for _, f := range ch.Entity.GetFields() {
+		if f.AutoGenerate == schema.AutoNone {
+			continue
+		}
+		body[f.Name] = generateFieldValue(f.AutoGenerate)
+		if part, ok := given[f.Name]; ok {
+			body[f.Name] = part
+		}
+	}
+	return ctx, nil
+}
+
+func (ch *CrudHandler) checkCreate(ctx context.Context, r *http.Request, body map[string]any) error {
+	if err := ch.validateMediaURLs(body); err != nil {
+		return err
 	}
 	dropEmptyFormValues(ch.entitySchema(), body, false)
 	if err := ch.coerceNumberColumnValues(body); err != nil {
-		return nil, err
+		return err
 	}
-	vr := schema.ValidateAll(ch.entitySchema(), body)
-	if !vr.Valid {
-		return nil, &ValidationError{fields: vr.Errors}
+	if vr := schema.ValidateAll(ch.entitySchema(), body); !vr.Valid {
+		return &ValidationError{fields: vr.Errors}
 	}
 	if err := ch.refuseInexactDecimals(ctx, body); err != nil {
-		return nil, err
+		return err
 	}
 	if err := ch.refuseBlankKeyParts(body); err != nil {
-		return nil, err
+		return err
 	}
-
 	if err := ch.checkBelongsToScope(ctx, r, ch.createWrite(ctx, body)); err != nil {
-		return nil, err
+		return err
 	}
-	if err := ch.checkStateCreate(ctx, body); err != nil {
-		return nil, err
-	}
+	return ch.checkStateCreate(ctx, body)
+}
 
+func (ch *CrudHandler) createValue(ctx context.Context, f schema.Field, body map[string]any) (any, bool) {
+	scope := ch.Entity.Config.Scope
+	switch {
+	case f.AutoGenerate == schema.AutoIncrement:
+		return nil, false
+	case f.AutoGenerate != schema.AutoNone:
+		return body[f.Name], true
+	case scope.MultiTenant && f.Name == ch.Entity.Config.TenantColumn():
+		return nil, false
+	case (f.ReadOnly || f.Hidden) && f.Name != scope.OwnerField && !serverWrites(ctx) && !ch.stateOverrideColumn(ctx, f.Name):
+		return f.Default, ch.writesStateDefault(f)
+	}
+	if val, ok := body[f.Name]; ok {
+		return val, true
+	}
+	return f.Default, f.Default != nil
+}
+
+func (ch *CrudHandler) insertRow(ctx context.Context, body map[string]any) (map[string]any, error) {
 	var cols []string
 	var vals []any
 	for _, f := range ch.Entity.GetFields() {
-		if f.AutoGenerate == schema.AutoIncrement {
-			continue
-		}
-		if f.AutoGenerate != schema.AutoNone {
+		if val, ok := ch.createValue(ctx, f, body); ok {
 			cols = append(cols, f.Name)
-			vals = append(vals, ch.bindJSONValue(f.Name, body[f.Name]))
-			continue
+			vals = append(vals, ch.bindJSONValue(f.Name, val))
 		}
-		if ch.Entity.Config.Scope.MultiTenant && f.Name == ch.Entity.Config.TenantColumn() {
-			continue
-		}
-		if (f.ReadOnly || f.Hidden) && f.Name != ch.Entity.Config.Scope.OwnerField {
-			if !serverWrites(ctx) && !ch.stateOverrideColumn(ctx, f.Name) {
-				if ch.writesStateDefault(f) {
-					cols = append(cols, f.Name)
-					vals = append(vals, ch.bindJSONValue(f.Name, f.Default))
-				}
-				continue
-			}
-		}
-		val, ok := body[f.Name]
-		if !ok {
-			if f.Default != nil {
-				val = f.Default
-			} else {
-				continue
-			}
-		}
-		cols = append(cols, f.Name)
-		vals = append(vals, ch.bindJSONValue(f.Name, val))
 	}
-
 	if ch.Entity.Config.Scope.MultiTenant {
 		tenantID := tenant.GetTenantID(ctx)
 		if tenantID == "" {
@@ -123,15 +150,12 @@ func (ch *CrudHandler) doCreate(ctx context.Context, r *http.Request, body map[s
 	}
 
 	visFields := ch.visibleFields()
-	ib := query.Insert(ch.Entity.GetTable()).
+	sqlStr, args := query.Insert(ch.Entity.GetTable()).
 		Columns(cols...).
 		Values(vals...).
-		Returning(visFields...)
-
-	sqlStr, args := ib.Build()
-	row := ch.conn(ctx).QueryRowContext(ctx, sqlStr, args...)
-
-	result, err := ch.scanOne(row, visFields)
+		Returning(visFields...).
+		Build()
+	result, err := ch.scanOne(ch.conn(ctx).QueryRowContext(ctx, sqlStr, args...), visFields)
 	if err != nil {
 		return nil, fmt.Errorf("insert: %w", err)
 	}
@@ -142,27 +166,6 @@ func (ch *CrudHandler) doCreate(ctx context.Context, r *http.Request, body map[s
 		if err := ch.stampRow(ctx, id); err != nil {
 			return nil, err
 		}
-	}
-
-	depResults, err := ch.processDependentCascadeWrites(ctx, r, ch.cascadeParentID(result, body), body, false)
-	if err != nil {
-		return nil, err
-	}
-
-	for k, v := range belongsToResults {
-		result[k] = v
-	}
-	for k, v := range depResults {
-		result[k] = v
-	}
-
-	if ch.Hooks != nil {
-		if err := ch.afterRow(ctx, hook.AfterCreate, result); err != nil {
-			return nil, fmt.Errorf("after-create hook: %w", err)
-		}
-	}
-	if err := ch.StageEvent(ctx, event.EntityCreated, result); err != nil {
-		return nil, fmt.Errorf("stage event: %w", err)
 	}
 	return result, nil
 }

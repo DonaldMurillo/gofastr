@@ -21,6 +21,11 @@ invariants:
       - test: internal/sqltest.TestPositionalUsesFirstAppearance
       - test: framework/outbox.TestReplayPositionalBindings
       - test: framework/softdelete.TestHelpersWriteOnlyTheNamedRow
+  - id: guarded-sqlite-is-the-browsers
+    rule: GuardedSQLite is the "sqlite3" driver of a native build with the guard in front that a WebAssembly build has, and asks SQLite itself whether a transaction is open.
+    enforced_by:
+      - test: sqlite/guard.TestATransactionAsksOnceAndLeavesWhenItIsOver
+      - test: sqlite/guard.TestATransactionThatEndsOtherwiseLeaves
 decisions:
   - id: positional-test-driver
     date: 2026-12-12
