@@ -126,7 +126,7 @@ func TestABoardOvertakesNothing(t *testing.T) {
 	for i := range 3 {
 		chromedptest.MustDo(t, tab, poll(fmt.Sprintf(`gates.length === %d`, i+1)), do(fmt.Sprintf(`gates[%d]()`, i)))
 	}
-	chromedptest.MustDo(t, tab, poll(idle))
+	chromedptest.MustDo(t, tab, poll(`answers === 3`))
 	if got := h.log(); got != "a to 40 60, b to 400 60, stuck to 400 260" {
 		t.Errorf("the server was asked for %s", got)
 	}
@@ -319,7 +319,7 @@ func leavePane(t *testing.T, leave []chromedp.Action[chromedp.Void], id, to stri
 	h, tab := openPane(t)
 	chromedptest.MustDo(t, tab, do(`hold()`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`))
 	chromedptest.MustDo(t, tab, leave...)
-	chromedptest.MustDo(t, tab, poll(frames), do(`gates[0]()`), poll(`gates.length === 2`), do(`gates[1](); window.__gofastr.fetch = real`), poll(idle), poll(frames))
+	chromedptest.MustDo(t, tab, poll(frames), do(`gates[0]()`), poll(`gates.length === 2`), do(`gates[1](); window.__gofastr.fetch = real`), poll(`answers === 2`), poll(idle), poll(frames))
 	if got := ask(t, tab, where); got != to || h.log() != "1 a to 40 60, 1 b to 400 60" {
 		t.Errorf("then: %s, and the server was asked to put %s", got, h.log())
 	}
@@ -340,14 +340,32 @@ func leavePane(t *testing.T, leave []chromedp.Action[chromedp.Void], id, to stri
 	}
 }
 
-// A wire that waits for its other end goes with its board, so Escape then closes
-// the pane.
-func TestAWireGoesWithItsBoard(t *testing.T) {
-	_, tab := openPane(t)
-	chromedptest.MustDo(t, tab, click("next"), showsRecord("2"), do(`el('b', '[data-fui-board-out]').click(); window.was = view(); history.back()`), showsRecord("1"),
-		do(`window.waited = was.parentNode.classList.contains('is-joining'); type('keydown', 'Escape')`))
-	if got := ask(t, tab, `[waited, !!document.querySelector('#cui-intercept')]`); got != "true,false" {
-		t.Errorf("a wire waited, and the pane is there after Escape: %s", got)
+// Escape ends a wire or a drag and leaves the pane open. One that went with its
+// board, when the pane was loaded again, is not there to end, so Escape closes the
+// pane.
+func TestEscapeInAPane(t *testing.T) {
+	for _, what := range []string{"wire", "drag"} {
+		t.Run(what, func(t *testing.T) {
+			_, tab := openPane(t)
+			chromedptest.MustDo(t, tab, click("next"), showsRecord("2"))
+			from := middleOf(t, tab, `el('b', '`+grip+`')`)
+			begin := []chromedp.Action[chromedp.Void]{do(`el('b', '[data-fui-board-out]').click()`)}
+			if what == "drag" {
+				begin = []chromedp.Action[chromedp.Void]{press(from), drag(from.by(20, 20)), drag(from.by(50, 50))}
+			}
+			escape := func(want string) {
+				t.Helper()
+				chromedptest.MustDo(t, tab, do(`window.began = !!was.querySelector('.is-joining, .is-held'); type('keydown', 'Escape')`))
+				if got := ask(t, tab, `[began, !!was.querySelector('.is-joining, .is-held'), !!document.querySelector('#cui-intercept')]`); got != want {
+					t.Errorf("there was a %s, there is one after Escape, and the pane is there: %s, want %s", what, got, want)
+				}
+			}
+			chromedptest.MustDo(t, tab, append(begin, do(`window.was = document.querySelector('#opened')`))...)
+			escape("true,false,true")
+			chromedptest.MustDo(t, tab, drop(from.by(50, 50)))
+			chromedptest.MustDo(t, tab, append(begin, do(`history.back()`), poll(`!was.isConnected`), showsRecord("1"))...)
+			escape("true,false,false")
+		})
 	}
 }
 
@@ -362,7 +380,7 @@ func TestABoardInAnotherWidget(t *testing.T) {
 			document.body.append(box);
 			return box;
 		}; window.box = put(1)`), poll(`!!el('a')?.style.left`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`),
-		do(`box.remove(); put(2)`), poll(`!!el('a')?.style.left`), poll(frames), do(`gates[0]()`), poll(`gates.length === 2`), do(`gates[1]()`), poll(idle))
+		do(`box.remove(); put(2)`), poll(`!!el('a')?.style.left`), poll(frames), do(`gates[0]()`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`answers === 2`))
 	if got := h.log(); got != "1 a to 40 60, 1 b to 400 60" {
 		t.Errorf("the server was asked to put %s", got)
 	}

@@ -121,11 +121,11 @@
     if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
     const b = boardOf(e.target), by = ARROWS[e.key], grip = b && e.target.closest(GRIP);
     if (e.key === 'Escape') {
-      // A wire that went with its board is not there to end.
-      const waits = join?.board.root.isConnected;
+      // One that went with its board is not there to end.
+      const ends = [join, kit.drag?.last && kit.drag].some((it) => it?.board.root.isConnected);
       kit.drop();
       stop();
-      if (!waits && !kit.dragged) return;
+      if (!ends) return;
     } else {
       if (!by || !grip) return;
       const id = idOf(grip), node = grip.closest(NODE), from = place(b, id), [x, y] = snap(from.map((v, i) => v + by[i] * (e.shiftKey ? FAR : STEP)));

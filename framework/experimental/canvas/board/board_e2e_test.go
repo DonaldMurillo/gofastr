@@ -226,13 +226,14 @@ const helpers = `
 	};
 	window.swap = (change = (html) => html) => { const r = document.querySelector('#region'); window.__gofastr.setSignal('board', change(window.first)); };
 	window.hold = (late) => {
-		const real = window.real ||= window.__gofastr.fetch;
+		const real = window.real ||= window.__gofastr.fetch, send = (url, how) => real(url, how).finally(() => { answers++; });
 		window.gates = [];
+		window.answers = 0;
 		window.__gofastr.fetch = async (url, how) => {
 			if (!/move|connect|other|text/.test(url)) return real(url, how);
-			const answer = late && await real(url, how);
+			const answer = late && await send(url, how);
 			const said = await new Promise((go, no) => { gates.push(go); how.signal?.addEventListener('abort', () => no(how.signal.reason)); });
-			return said || answer || real(url, how);
+			return said || answer || send(url, how);
 		};
 	};
 	window.refusal = () => new Response('{"error": "no"}', { status: 422, headers: { 'Content-Type': 'application/json' } });
@@ -478,7 +479,12 @@ func TestADragThatEndsInNothing(t *testing.T) {
 	if got := ask(t, tab, `at('b')`); got != "400 40" {
 		t.Errorf("after Escape the node is at %s", got)
 	}
-	chromedptest.MustDo(t, tab, drop(from.by(50, 50)), press(from), drag(from.by(50, 50)),
+	// A press is no drag yet, so the page gets the Escape.
+	chromedptest.MustDo(t, tab, drop(from.by(50, 50)), press(from))
+	if got := ask(t, tab, `type('keydown', 'Escape')`); got != "true" {
+		t.Error("Escape during a press does not reach the page")
+	}
+	chromedptest.MustDo(t, tab, drop(from), press(from), drag(from.by(50, 50)),
 		do(`swap((html) => html.replaceAll('board-node="b"', 'board-node="c"').replaceAll('&quot;b&quot;', '&quot;c&quot;'))`), drag(from.by(60, 60)), drop(from.by(60, 60)))
 	if got := ask(t, tab, `at('c')`); got != "400 40" || h.log() != "" {
 		t.Errorf("the new node is at %s, and the server was asked %q", got, h.log())
@@ -874,7 +880,7 @@ func TestTheQueueGoesOn(t *testing.T) {
 	// The dialog of the board closes while a second move waits.
 	chromedptest.MustDo(t, tab, do(`hold(); window.region = document.querySelector('#region'); region.dataset.cuiWidget = ''; window.home = region.parentElement`))
 	chromedptest.MustDo(t, tab, append(down("a"), down("b")...)...)
-	chromedptest.MustDo(t, tab, poll(`gates.length === 1`), do(`region.remove(); gates[0]()`), poll(`gates.length === 2`), do(`gates[1]()`), poll(idle), do(`delete region.dataset.cuiWidget; home.append(region); swap()`))
+	chromedptest.MustDo(t, tab, poll(`gates.length === 1`), do(`region.remove(); gates[0]()`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`answers === 2`), poll(idle), do(`delete region.dataset.cuiWidget; home.append(region); swap()`))
 	if got := h.log(); got != "a to 40 60, b to 400 60" {
 		t.Errorf("the server was asked to put %s", got)
 	}
