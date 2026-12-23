@@ -340,6 +340,25 @@ func leavePane(t *testing.T, leave []chromedp.Action[chromedp.Void], id, to stri
 	}
 }
 
+// The answer to a button of the pane can come when the pane shows another record,
+// and puts the board of the first there. With an ID for each record, a move that
+// waited for it goes to its own.
+func TestALateAnswerInAPane(t *testing.T) {
+	h, tab := openBoard(t)
+	own := func(link, id string) chromedp.Action[chromedp.Void] {
+		return do(`{ const to = document.querySelector('#` + link + `'); to.setAttribute('href', to.getAttribute('href') + '&own=-` + id + `'); to.click(); }`)
+	}
+	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/none')`), poll(`location.pathname === '/none' && !!document.querySelector('#to-1')`), own("to-1", "1"), showsRecord("1"),
+		do(`hold()`), click("undo"), poll(`gates.length === 1`), own("next", "2"), showsRecord("2"), step("b", "ArrowDown"), poll(frames))
+	if got := ask(t, tab, `[at('b'), gates.length]`); got != "400 60,1" {
+		t.Errorf("where the node is, and how many requests are out: %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`gates[0]()`), showsRecord("1"), poll(`gates.length === 2`), do(`gates[1]()`), poll(`answers === 2`))
+	if got := h.log(); got != "2 b to 400 60" {
+		t.Errorf("the server was asked to put %s", got)
+	}
+}
+
 // Escape ends a wire or a drag and leaves the pane open. One that went with its
 // board, when the pane was loaded again, is not there to end, so Escape closes the
 // pane.
