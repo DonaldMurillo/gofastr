@@ -87,9 +87,10 @@
   // island cannot read again what a change of holder drops. deaf: this
   // browser cannot share.
   let deaf = !window.BroadcastChannel;
+  const address = () => document.querySelector('meta[name="gofastr-sse"]')?.content;
   const solo = () => {
-    const url = document.querySelector('meta[name="gofastr-sse"]')?.content;
-    return deaf || !!document.querySelector('[data-cui-push]') || !/[?&]tab=/.test(url) || url == NS._tabs?.moved;
+    const url = address();
+    return deaf || !!document.querySelector('[data-cui-push]') || !/[?&]tab=[^&]/.test(url) || url == NS._tabs?.moved;
   };
 
   // open starts a stream joining the channel addresses core-ui/live
@@ -98,7 +99,7 @@
   // follows never leaves a gap (make-before-break); until then the open
   // one keeps delivering, and island frames from both apply.
   function open(again) {
-    const sseUrl = document.querySelector('meta[name="gofastr-sse"]')?.content;
+    const sseUrl = address();
     if (!sseUrl) return null;
     const j = NS._liveJ?.(again);
     const es = !solo() && NS._tabs?.(sseUrl, j) || new EventSource(sseUrl + (j ? '&j=' + j : ''));
@@ -231,8 +232,9 @@
   // banner arriving on the reopening page).
   function demand() {
     if (want()) {
-      // The page's last pushed island left, or its first came in.
-      if (source && !source.shared != solo()) {
+      // The page's last pushed island left, or its first came in, or an
+      // answer named another viewer for the page.
+      if (source && (!source.shared != solo() || source.shared && source.shared != address())) {
         next?.close();
         source.close();
         source = next = null;

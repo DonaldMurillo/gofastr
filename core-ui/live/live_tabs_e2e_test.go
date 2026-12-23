@@ -134,6 +134,68 @@ func TestLiveTabTakesOverFromAFrozenOne(t *testing.T) {
 	oneStream(t, f)
 }
 
+// A page the browser really froze still hears the channel, while its
+// stream and its timers stand still. It gives the stream up as it freezes,
+// or, when it had no word of that, answers no ping.
+func TestLiveTabTakesOverFromOneTheBrowserFroze(t *testing.T) {
+	for name, unaware := range map[string]bool{"told": false, "untold": true} {
+		t.Run(name, func(t *testing.T) {
+			f := tabFake(t, listPage)
+			holder := open(t, f)
+			a, _ := tab(t, holder, f)
+			oneStream(t, f)
+			n := f.streams()
+			if unaware {
+				eval[any](t, holder, `window.addEventListener('freeze', (e) => e.stopImmediatePropagation(), true)`)
+			}
+			lifecycle := func(s page.SetWebLifecycleStateState) {
+				chromedptest.MustDo(t, holder, chromedptest.Send(page.SetWebLifecycleState, page.SetWebLifecycleStateParams{State: s}))
+			}
+			froze := time.Now()
+			lifecycle(page.SetWebLifecycleStateStateFrozen)
+			if unaware {
+				eval[any](t, a, `document.dispatchEvent(new Event('visibilitychange'))`)
+			}
+			waitFor(t, "a stream of the tab in sight", func() bool { return f.streams() > n })
+			if took := time.Since(froze); !unaware && took > 2*time.Second {
+				t.Fatalf("the next tab took over after %v, so nobody told it", took)
+			}
+			f.set("42", "priority", "urgent", true)
+			until(t, a, fmt.Sprintf(updated, 1))
+			b, _ := tab(t, a, f)
+			f.set("43", "priority", "urgent", true)
+			until(t, a, fmt.Sprintf(updated, 2))
+			until(t, b, fmt.Sprintf(updated, 2))
+			lifecycle(page.SetWebLifecycleStateStateActive)
+			// It reads once somebody looks at it.
+			eval[any](t, holder, `Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+				document.dispatchEvent(new Event('visibilitychange'))`)
+			until(t, holder, fmt.Sprintf(updated, 2))
+			oneStream(t, f)
+		})
+	}
+}
+
+// A tab asks again for an address it was refused, and that request fails
+// once: the tab hears of it and tries again.
+func TestLiveTabTriesAgainAfterAFailedRequest(t *testing.T) {
+	f := tabFake(t, listPage)
+	f.deny = func(_, addr string) bool { return addr == issues }
+	a := open(t, f)
+	oneStream(t, f)
+	f.mu.Lock()
+	f.deny = nil
+	f.busy = 1
+	f.mu.Unlock()
+	b, _ := chromedp.NewContext(a)
+	chromedptest.MustDo(t, b, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
+	waitFor(t, "the refusal", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.busy == 0 })
+	waitFor(t, "a stream that joins it", func() bool { return slices.Contains(f.joinedBy(f.streams()-1), issues) })
+	f.set("42", "priority", "urgent", true)
+	until(t, b, fmt.Sprintf(updated, 1))
+	oneStream(t, f)
+}
+
 // Tabs that follow different addresses share a stream joining both, and
 // each hears only of its own: its refusals, and its values.
 func TestLiveTabsHearOnlyWhatTheyFollow(t *testing.T) {
@@ -159,11 +221,11 @@ func TestLiveTabsHearOnlyWhatTheyFollow(t *testing.T) {
 	f.mu.Unlock()
 	f.eachConn(func(c *fakeConn) {
 		if !c.ended {
-			c.send("live", `{"b":[{"k":"`+theirs+`","p":{"text":"secret"},"pv":"1","v":"2"},{"k":"`+issues+`"}],"clear":["`+theirs+`"]}`, 0)
+			c.send("live", `{"b":[{"k":"`+theirs+`","p":{"text":"secret"},"pv":"1","v":"2"},{"k":"`+issues+`"}],"stale":["`+theirs+`","`+mine+`"],"clear":["`+theirs+`"]}`, 0)
 		}
 	})
 	until(t, a, `window.heard.some((d) => d.includes('"b"'))`)
-	if got := eval[string](t, a, `window.heard.join('\n')`); strings.Contains(got, theirs) || strings.Contains(got, "secret") || strings.Contains(got, `"clear"`) || !strings.Contains(got, issues) {
+	if got := eval[string](t, a, `window.heard.join('\n')`); strings.Contains(got, theirs) || strings.Contains(got, "secret") || strings.Contains(got, `"clear"`) || !strings.Contains(got, issues) || !strings.Contains(got, `"stale":["`+mine) {
 		t.Fatalf("a tab heard what only the other follows:\n%s", got)
 	}
 }
@@ -189,6 +251,23 @@ func TestLiveTabsPartWhenTheViewerMoved(t *testing.T) {
 	until(t, b, fmt.Sprintf(updated, 1))
 	if n := f.openStreams(); n != 2 {
 		t.Fatalf("%d streams open, want one a tab", n)
+	}
+}
+
+// The page has learnt that its viewer is another, and its stream is about
+// to change: what still arrives for the one before is not for it.
+func TestLiveTabDropsFramesForTheViewerBefore(t *testing.T) {
+	f := tabFake(t, listPage)
+	a := open(t, f)
+	b, _ := tab(t, a, f)
+	oneStream(t, f)
+	eval[any](t, b, `window.heard = []; const L = window.__gofastr, was = L._live; L._live = (e, es) => { window.heard.push(e.data); was(e, es); };
+		const m = document.querySelector('meta[name="gofastr-sse"]'); m.content = m.content.replace('viewer1', 'viewer2')`)
+	f.set("42", "priority", "urgent", true)
+	until(t, a, fmt.Sprintf(updated, 1))
+	time.Sleep(300 * time.Millisecond)
+	if got := eval[string](t, b, `window.heard.join()`); got != "" {
+		t.Fatalf("SECURITY: a tab of another viewer heard %s", got)
 	}
 }
 

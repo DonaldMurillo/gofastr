@@ -48,6 +48,15 @@
       send({ t: 'want', id: v.id, j: v.j });
       ask(lead ? 1500 : 50);
     }
+    // nap: a frozen page still hears the channel, but its stream and its
+    // timers stop. It gives the stream up before, and asks for one after.
+    function nap() {
+      if (lead != me) return;
+      drop();
+      wants.clear();
+      lead = '';
+      send({ t: 'bye' });
+    }
     function ask(ms) {
       clearTimeout(askT);
       if (lead != me) askT = setTimeout(claim, ms);
@@ -84,7 +93,7 @@
         wants.set(from, m);
         if (from != me) send({ t: 'lead', got: m.id });
         serve(m);
-      } else if (t == 'ping' && mine) send({ t: 'lead' });
+      } else if (t == 'ping' && mine) setTimeout(() => { if (!shut && lead == me) send({ t: 'lead' }); });
       else if (t == 'bye') {
         wants.delete(from);
         if (from != lead) return;
@@ -110,7 +119,8 @@
         v.on = true;
         v.fire('live', JSON.stringify({ ready: 1, denied: m.denied.filter((a) => v.j.includes(a)) }), m.id);
       }
-      if (t == 'frame') for (const v of all) if (v.on) v.fire(m.type, trim(m.data, v.j), m.id);
+      // The page may just have learnt that its viewer is another.
+      if (t == 'frame' && document.querySelector('meta[name="gofastr-sse"]')?.content == url) for (const v of all) if (v.on) v.fire(m.type, trim(m.data, v.j), m.id);
     }
 
     // trim leaves out what a frame says of addresses only other tabs follow.
@@ -134,7 +144,10 @@
       }
       if (!s || !covers(s, w.j) || w.j.some((a) => s.denied.includes(a)) || wants.size == 1 && s.j.length > w.j.length) {
         openT ||= setTimeout(start, 20);
-      } else if (s.ready) send({ t: 'ready', to: w.id, j: s.j, denied: s.denied, id: s.last });
+      } else if (s.ready) {
+        w.done = true;
+        send({ t: 'ready', to: w.id, j: s.j, denied: s.denied, id: s.last });
+      }
       else if (s.up) send({ t: 'open', to: w.id });
     }
 
@@ -170,6 +183,7 @@
         if (m.ready) {
           over();
           s.ready = true;
+          for (const w of wants.values()) w.done ||= covers(s, w.j);
           s.denied = m.denied || [];
         }
         if (held != s) return;
@@ -200,7 +214,7 @@
         if (!late) wants.clear();
         return send({ t: 'err', on: !!late });
       }
-      for (const [tab, w] of wants) if (!covers(late || held, w.j)) {
+      if (!late) for (const [tab, w] of wants) if (!w.done) {
         wants.delete(tab);
         send({ t: 'err', to: w.id });
       }
@@ -210,10 +224,11 @@
     const ping = () => {
       if (document.hidden || !lead || lead == me) return;
       send({ t: 'ping' });
-      ask(2000);
+      ask(3000); // a tab out of sight runs its timers once a second
     };
     const pingT = setInterval(ping, 1e4);
-    document.addEventListener('visibilitychange', ping);
+    const on = { visibilitychange: ping, freeze: nap, resume: want };
+    for (const t in on) document.addEventListener(t, on[t]);
     bc.onmessage = (e) => hear(e.data);
 
     function end() {
@@ -222,7 +237,7 @@
       drop();
       clearTimeout(askT);
       clearInterval(pingT);
-      document.removeEventListener('visibilitychange', ping);
+      for (const t in on) document.removeEventListener(t, on[t]);
       bc.close();
       if (hub == self) hub = null;
     }
@@ -233,7 +248,7 @@
         const on = new Map();
         let es = null;
         const v = {
-          id: me + ++n, j, shared: true,
+          id: me + ++n, j, shared: url,
           addEventListener: (type, fn) => { on.set(type, fn); },
           fire: (type, data, lastEventId) => on.get(type)?.({ type, data, lastEventId }),
           // Too many addresses for one stream, or another viewer.
@@ -241,7 +256,7 @@
             if (es) return;
             v.on = false;
             v.own = true;
-            v.shared = !!full;
+            v.shared = full && url;
             es = new EventSource(url + (j.length ? '&j=' + enc(j) : ''));
             es.onopen = () => v.onopen?.();
             es.onerror = () => v.onerror?.();

@@ -1017,11 +1017,7 @@
       }
       const resp = await NS.fetch(path, Object.assign({ headers: hdrs }, parts && parts.fetchOpts));
       if (!NS._navLive(myEpoch)) return;
-      const rs = resp.headers.get('X-Gofastr-Session'), rm = rs && sseMeta();
-      if (rm) rm.setAttribute('content', rm.getAttribute('content').replace(/([?&]session=)[^&]*/, (_, p) => p + rs));
-      // A session change is an identity change: one identity's pages
-      // must never replay for another.
-      if (rs) NS.invalidate('*');
+      NS._viewer(resp);
       const notOk = !resp.ok;
       NS._inval(resp);
       // A followed 3xx takes the same leg as the header (nav.js).
