@@ -443,6 +443,32 @@ return {ready, origin:location.origin, heading:document.querySelector('h1')?.tex
 }
 
 func exerciseProfileNative(ctx context.Context, role, root, id, dataDir string, battery *desktop.Battery, shell *profileNativeShell) error {
+	evaluator, state, err := awaitProfilePage(ctx, battery)
+	if err != nil {
+		return err
+	}
+	if err := checkProfileFreshBridge(role, state); err != nil {
+		return err
+	}
+	if err := checkProfileInheritedData(role, state, shell.previous.Origin); err != nil {
+		return err
+	}
+	switch role {
+	case "write":
+		if err := seedProfileCookies(ctx, evaluator); err != nil {
+			return err
+		}
+		return exerciseProfileWriter(ctx, root, filepath.Join(dataDir, "browser-profiles", id), state.Origin, evaluator, shell)
+	case "ephemeral-write":
+		return seedProfileCookies(ctx, evaluator)
+	case "read":
+		fmt.Println("PROFILE: retained origin, cookie/localStorage, session/expiry exclusion, stale credentials and worker clearing passed")
+		return profileNativeSnapshot(ctx, battery)
+	}
+	return nil
+}
+
+func awaitProfilePage(ctx context.Context, battery *desktop.Battery) (desktop.PageEvaluator, profilePageObservation, error) {
 	var evaluator desktop.PageEvaluator
 	var state profilePageObservation
 	if err := pollProfile(ctx, func() bool {
@@ -460,62 +486,84 @@ func exerciseProfileNative(ctx context.Context, role, root, id, dataDir string, 
 		state, err = observeProfilePage(probe, evaluator)
 		return err == nil && state.Ready && state.Heading == profileNativeTitle
 	}); err != nil {
-		return errors.New("fresh native boot/bridge did not become ready (worker interception is a failure)")
+		return nil, state, errors.New("fresh native boot/bridge did not become ready (worker interception is a failure)")
 	}
+	return evaluator, state, nil
+}
+
+func checkProfileFreshBridge(role string, state profilePageObservation) error {
 	if state.ProbeStatus != 200 || state.Title != profileNativeTitle || state.BootVisible || state.OldSession || state.Controlled || (state.Registrations != 0 && !(strings.HasPrefix(role, "ephemeral-") && state.Registrations == -1)) {
 		return errors.New("fresh bridge/session/HttpOnly or pre-boot worker clearing assertion failed")
 	}
+	return nil
+}
+
+func checkProfileInheritedData(role string, state profilePageObservation, previousOrigin string) error {
 	if role == "read" {
-		if state.Origin != shell.previous.Origin || !state.Kept || state.Local != "stored" || state.Session || state.Deleted || state.Expiring {
+		if state.Origin != previousOrigin || !state.Kept || state.Local != "stored" || state.Session || state.Deleted || state.Expiring {
 			return errors.New("fresh-process cookie/localStorage/origin persistence or session/expiry semantics failed")
 		}
-	} else if state.Kept || state.Local != "" || state.Session || state.Deleted || state.Expiring {
+		return nil
+	}
+	if state.Kept || state.Local != "" || state.Session || state.Deleted || state.Expiring {
 		return errors.New("fresh or isolated profile unexpectedly inherited website data")
 	}
-	if role == "write" || role == "ephemeral-write" {
-		raw, err := evaluator.EvalAsync(ctx, `await fetch('/__profile/seed', {cache:'no-store'});
-localStorage.setItem('profile-persisted', 'stored');
-const seeded = document.cookie.includes('profile-deleted=temporary') && document.cookie.includes('profile-session=temporary') && document.cookie.includes('profile-kept=kept') && document.cookie.includes('profile-expiring=short-lived');
-await fetch('/__profile/expire', {cache:'no-store'});
-return seeded && !document.cookie.includes('profile-deleted=');`)
-		if err != nil || string(raw) != "true" {
-			return errors.New("native cookie seed/session/expiry deletion prerequisite failed")
-		}
+	return nil
+}
+
+func exerciseProfileWriter(ctx context.Context, root, profileDir, origin string, evaluator desktop.PageEvaluator, shell *profileNativeShell) error {
+	if output, err := runProfileChild(ctx, root, "locked"); err != nil || !bytes.Contains(output, []byte("--- PASS: TestProfileNativeChild")) {
+		return errors.New("second live process was not refused by profile lease")
 	}
-	if role == "write" {
-		if output, err := runProfileChild(ctx, root, "locked"); err != nil || !bytes.Contains(output, []byte("--- PASS: TestProfileNativeChild")) {
-			return errors.New("second live process was not refused by profile lease")
+	fmt.Println("PROFILE: lock contender refused before native shell entry")
+	shell.mu.Lock()
+	evidence := shell.evidence
+	shell.mu.Unlock()
+	if evidence.SessionName == "" || evidence.SessionValue == "" || evidence.BootURL == "" || evidence.Origin != origin {
+		return errors.New("real native boot/session witness missing")
+	}
+	data, err := json.Marshal(evidence)
+	if err != nil || fileperm.WriteOwnerOnly(filepath.Join(root, "credentials.json"), data) != nil {
+		return errors.New("could not save private credential witness")
+	}
+	if _, err := evaluator.EvalAsync(ctx, `const G = window.__gofastr, u = '/__profile/sw.js'; await navigator.serviceWorker.register(G && G._scriptURL ? G._scriptURL(u) : u, {scope:'/'}); await navigator.serviceWorker.ready; return true;`); err != nil {
+		return errors.New("service-worker registration prerequisite failed")
+	}
+	if err := pollProfile(ctx, func() bool {
+		raw, err := evaluator.EvalAsync(ctx, `return !!navigator.serviceWorker.controller && (await fetch('/__profile/sw-sentinel', {cache:'no-store'})).status === 418;`)
+		return err == nil && string(raw) == "true"
+	}); err != nil {
+		return errors.New("service-worker interception prerequisite was not demonstrated")
+	}
+	if err := pollProfile(ctx, func() bool {
+		return profileWorkerDiskEvidence(ctx, profileDir) == nil && profileCookieDiskEvidence(ctx, profileDir) == nil
+	}); err != nil {
+		return errors.New("native writes did not produce the required on-disk cookie/worker witnesses")
+	}
+	return nil
+}
+
+func seedProfileCookies(ctx context.Context, evaluator desktop.PageEvaluator) error {
+	step := func(script, visible string) error {
+		stepCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if _, err := evaluator.EvalAsync(stepCtx, script); err != nil {
+			return err
 		}
-		fmt.Println("PROFILE: lock contender refused before native shell entry")
-		shell.mu.Lock()
-		evidence := shell.evidence
-		shell.mu.Unlock()
-		if evidence.SessionName == "" || evidence.SessionValue == "" || evidence.BootURL == "" || evidence.Origin != state.Origin {
-			return errors.New("real native boot/session witness missing")
-		}
-		data, err := json.Marshal(evidence)
-		if err != nil || fileperm.WriteOwnerOnly(filepath.Join(root, "credentials.json"), data) != nil {
-			return errors.New("could not save private credential witness")
-		}
-		if _, err := evaluator.EvalAsync(ctx, `const G = window.__gofastr, u = '/__profile/sw.js'; await navigator.serviceWorker.register(G && G._scriptURL ? G._scriptURL(u) : u, {scope:'/'}); await navigator.serviceWorker.ready; return true;`); err != nil {
-			return errors.New("service-worker registration prerequisite failed")
-		}
-		if err := pollProfile(ctx, func() bool {
-			raw, err := evaluator.EvalAsync(ctx, `return !!navigator.serviceWorker.controller && (await fetch('/__profile/sw-sentinel', {cache:'no-store'})).status === 418;`)
+		return pollProfile(stepCtx, func() bool {
+			raw, err := evaluator.EvalAsync(stepCtx, `const cookies = document.cookie; return `+visible+`;`)
 			return err == nil && string(raw) == "true"
-		}); err != nil {
-			return errors.New("service-worker interception prerequisite was not demonstrated")
-		}
-		profileDir := filepath.Join(dataDir, "browser-profiles", id)
-		if err := pollProfile(ctx, func() bool {
-			return profileWorkerDiskEvidence(ctx, profileDir) == nil && profileCookieDiskEvidence(ctx, profileDir) == nil
-		}); err != nil {
-			return errors.New("native writes did not produce the required on-disk cookie/worker witnesses")
-		}
+		})
 	}
-	if role == "read" {
-		fmt.Println("PROFILE: retained origin, cookie/localStorage, session/expiry exclusion, stale credentials and worker clearing passed")
-		return profileNativeSnapshot(ctx, battery)
+	const stay = `cookies.includes('profile-session=temporary') && cookies.includes('profile-kept=kept')`
+	if err := step(`await fetch('/__profile/seed', {cache:'no-store'});
+localStorage.setItem('profile-persisted', 'stored');`,
+		stay+` && cookies.includes('profile-expiring=short-lived') && cookies.includes('profile-deleted=temporary')`); err != nil {
+		return errors.New("native cookie seed/session/expiry prerequisite failed")
+	}
+	if err := step(`await fetch('/__profile/expire', {cache:'no-store'});`,
+		stay+` && !cookies.includes('profile-deleted=')`); err != nil {
+		return errors.New("native cookie deletion prerequisite failed")
 	}
 	return nil
 }

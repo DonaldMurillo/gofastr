@@ -7,6 +7,7 @@ docs:
   - framework/docs/content/desktop.md
 on_change:
   - Many of its tests need a display, D-Bus or the GTK stack and skip without them; run them under the Linux desktop CI job before merging.
+  - WebKitGTK can resolve a fetch before document.cookie shows what the response's Set-Cookie deleted, so a native test polls document.cookie for a cookie change and never reads it once right after the fetch.
 invariants:
   - id: frame-needs-real-overlap
     rule: placement.Restore keeps a remembered frame only when it overlaps a screen by at least 100 by 50, and otherwise centres a default frame no larger than the first usable screen.

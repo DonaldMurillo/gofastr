@@ -224,7 +224,6 @@
 21 battery/desktop/linux/profile_linux_test.go TestProfileUnsafePaths
 31 battery/desktop/linux/profile_native_linux_test.go TestNativeProfile
 21 battery/desktop/linux/profile_native_linux_test.go TestProfileNativeChild
-40 battery/desktop/linux/profile_native_linux_test.go exerciseProfileNative
 17 battery/desktop/linux/shell_linux.go (*linuxShell).createWindow
 16 battery/desktop/linux/shell_linux.go (*linuxShell).runToolkit
 48 battery/desktop/linux/shell_linux_test.go exerciseNative
