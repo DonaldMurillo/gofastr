@@ -43,10 +43,11 @@ func TestStartRefusesTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := wasmhost.TestHost(app, `import assert from "node:assert/strict";
+	script := wasmhost.TestHost(app, `import test from "node:test";
+import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 const [app, sqliteModule] = ["app", "sqlite3"].map((name) => new WebAssembly.Module(readFileSync(import.meta.dirname + "/" + name + ".wasm")));
-await assert.rejects(gofastrBoot({host: "test", app, sqliteModule, store: gofastrMemoryStore(), env: {}, address: "app.test:443"}), /Config\.TLS/);
+test("refuses Config.TLS", () => assert.rejects(gofastrBoot({host: "test", app, sqliteModule, store: gofastrMemoryStore(), env: {}, address: "app.test:443"}), /Config\.TLS/));
 `)
 	wasmtest.Run(t, map[string][]byte{"app.wasm": app.Wasm, "sqlite3.wasm": worker["sqlite3.wasm"], "tls.test.mjs": script}, "tls.test.mjs")
 }

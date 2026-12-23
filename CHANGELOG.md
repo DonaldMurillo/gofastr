@@ -27,6 +27,16 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`gofastr devtools` writes a browser extension for GoFastr apps.** It adds
+  a GoFastr tab to DevTools in Chrome, Edge and other Chromium browsers, with
+  the page's islands, polls, signals, requests, events and server pushes.
+  Under `gofastr dev` it also follows the server's log and shows the page's
+  Go type and source file and the app's pages. It reads only the tab whose
+  DevTools are open. The access log of `battery/log` leaves out the panel's
+  reads of the log under `gofastr dev`. Each release carries the extension as
+  `gofastr-devtools.zip`, and `gofastr devtools --zip=<file>` makes one.
+  See [Browser DevTools panel](framework/docs/content/devtools.md).
+
 - **A desktop app can show a file in Finder, Explorer or the Linux file
   manager.** `d.Shell().FileManager()` has `Reveal(ctx, path)`, which
   selects the file in its folder, and `ShowFolder(ctx, path)`. A page calls
@@ -177,6 +187,25 @@ few lines, and link the PR or the docs page for the rest.
   handler of a browser build passes a request on to a server with
   `X-Gofastr-Answer: network`. See
   [WebAssembly builds](framework/docs/content/wasm.md).
+- Experimental: `battery/localfirst` keeps a copy of the app and of the
+  signed-in person's rows in their browser, so pages open and edits save
+  without a connection, and syncs it with your server. The copy is the same
+  app built with `gofastr build --target=browser`. `CrudHandler.Copy`,
+  `CrudHandler.CreateWithID`, `CrudHandler.Refusal`, `auth.SessionManager`,
+  `auth.BrowserCSRFPrefix`, `(*auth.TwoFAPlugin).SetStore`,
+  `middleware.CSRFConfig.Carries`, `sqlite/guard` and
+  `framework.SchemaPreparer`, for a battery that rearranges its tables before
+  they are migrated, are new. In a browser build `auth.CSRF` puts `gofastr_`
+  in front of its cookie's name and keeps one key per browser. See
+  [Local-first apps](framework/docs/content/local-first.md).
+- `gofastr migrate generate` and `./app migrate generate` take
+  `--by-hand=<table>` once you wrote a refused change as a migration of your
+  own. The snapshot then records that table as declared. Before, every later run
+  stopped at the same table. See
+  [Migrations](framework/docs/content/migrations.md#changes-you-write-by-hand).
+- `app.Modules().EntityEnabled(ent)` reports whether the module that registered
+  an entity is enabled. A module's `EntityCount` now includes its views and the
+  entities it registers in a route group.
 - `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
   banner (`Consent`), keeps the choice in a first-party cookie, and loads
   gated scripts only for granted categories. `ui.ConsentBanner`,
@@ -192,6 +221,12 @@ few lines, and link the PR or the docs page for the rest.
   `canvaspng` draws the same `Config` as a PNG without a browser.
   gofastr.dev has a live page at `/examples/canvas`. Experimental: it can
   change in any release. See [Canvas](framework/docs/content/canvas.md).
+- `framework/experimental/canvas/board` shows nodes joined by wires on a
+  board the reader pans and zooms. `Move` and `Connect` send a node the
+  reader moved and a wire they drew to your handler, and a node holds any
+  HTML. gofastr.dev has a workflow editor made with it at
+  `/examples/workflow`. Experimental. See
+  [A board of nodes and wires](framework/docs/content/canvas.md#a-board-of-nodes-and-wires).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with byte and idle limits.
   The new adaptive default caches recurring styles. Every mode now keeps
@@ -246,6 +281,20 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **BREAKING: a subscriber of an entity's live events no longer gets the marks
+  that the writing code put on its context**: `crud.WithServerWrites`,
+  `crud.WithElevation`, `crud.WithStateOverride`, `crud.WithReadHooks`,
+  `owner.AllowCrossOwner`, `tenant.AllowCrossTenant` and the rest. Its own calls
+  had the writer's rights and, with `crud.WithReadHooks`, its masks. A subscriber
+  that needs a mark puts it on its context itself. Check those that read or
+  write owned or tenant rows after a write by a job with no user: such a call now
+  fails, and the bus does not report a subscriber's error. See
+  [Events](framework/docs/content/events.md).
+- **Pages inline less component CSS.** The copy a page carries no longer
+  repeats the layer wrapper per component, or most fallbacks of a `var()` whose
+  token the theme sets. Meridian's heaviest page ships about 700 bytes less
+  gzipped CSS. Sheets served on their own are unchanged. A test that looks for
+  `var(--token,fallback)` in a page's inline CSS needs the shorter form.
 - `ui.DiffViewer` is one Tab stop that scrolls sideways as a whole, named
   "Code changes" or by the new `Label`. Every line used to be its own scroller
   and its own Tab stop.
@@ -319,6 +368,62 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Entities whose relations point at each other can be created on Postgres.
+  Boot stopped with `relation "..." does not exist`. Auto-migrate,
+  `DiffSchema` and `migrate generate` now create the tables first and add the
+  foreign keys between them afterwards. Removing all of them at once also
+  generates SQL that Postgres runs. See
+  [Migrations](framework/docs/content/migrations.md#tables-that-reference-each-other).
+- `DiffSchema` returns the foreign key onto a table together with the primary
+  key that table lacked. It took a second run.
+- `gofastr migrate generate` writes the foreign key when you add, remove or
+  change a relation of a table that already exists. It left the foreign keys as
+  they were and recorded the change as done. A file generated before this release
+  is not corrected: `DiffSchema` shows what a database is missing. A
+  many-to-many relation that would point its generated join table at another
+  table is now refused, as it already was at start. See
+  [Migrations](framework/docs/content/migrations.md#declarative-migration-generation).
+- `gofastr migrate generate` refuses to rebuild a SQLite table that references
+  itself, for a column's new type for example, unless the same file removes that
+  relation and it is not `ON DELETE RESTRICT`. The file it wrote failed once rows
+  referenced each other.
+- Two entities on one table get one list of foreign keys and one of indexes, from
+  the relations and indexes of both. Which ones the table had depended on the
+  entities' names, and `DiffSchema` and `gofastr migrate generate` dropped the
+  others. See
+  [Migrations](framework/docs/content/migrations.md#declarative-migration-generation).
+- A SQLite app starts after the primary key of an empty table changed when that
+  table references itself or is in a circle of relations. It stopped with
+  `foreign key mismatch` or `no such table`.
+- On Postgres, a changed primary key no longer fails on a table that references
+  it and has a name over 63 bytes, or that references itself through a column
+  renamed with it. `DiffSchema`'s changes no longer fail when a relation is
+  removed or moved and the primary key it referenced changes with it, and a generated
+  file no longer fails when it also drops a table that references the key. Its
+  `Down` no longer fails when that key's column was renamed instead.
+- A link from another site keeps a signed-in person signed in when a service
+  worker passes the visit to the server. It used to open the sign-in page,
+  because `battery/auth` took the visit for a script's request.
+- **The log tools of `battery/log` keep a record's own `time`, `level` and
+  `msg`** when an attribute has the same name, and give the attribute as
+  `attr.time`, `attr.level` or `attr.msg`. Before, the attribute replaced the
+  field, so a filter by time or level could leave the line out.
+- **`ui.TabNav` no longer shows a vertical scrollbar** in browsers whose
+  scrollbars take up space.
+
+- An RPC that sets the page's address (`X-Gofastr-Push-State` or
+  `data-cui-push-state`) writes it once its whole answer is read, so an
+  answer that breaks off no longer leaves a new address on the old page.
+  A reader who clicks a link, or opens or closes a pane, before the answer
+  keeps the address of what they went to. When the browser refuses the write, a
+  toast says so (`runtime.address_failed`).
+- A modal that an RPC opens (`data-cui-rpc-open`) from an intercepted pane
+  closes with that pane, as one that a `data-cui-open` button opens does. It
+  stayed open when the button had lost the focus while it was disabled.
+- Closing an intercepted pane no longer goes back one entry too far when the
+  browser refused a change of its address after it opened.
+- Back in an intercepted pane shows that entry's content, also when the reader
+  opened another pane before it came. The first pane kept the content it had.
 - A live region with a form no longer syncs as changed each time its channel
   is bumped. The form's CSRF token, masked anew in every render, counted as
   new content, so a reader who was typing saw "this changed" for nothing.

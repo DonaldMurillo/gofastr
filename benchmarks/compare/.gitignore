@@ -6,5 +6,6 @@ apps/nextjs/next-env.d.ts
 harness/browser/node_modules/
 dist/
 *.exe
-# go build output of the gofastr benchmark apps
+# go build output of the Go benchmark apps
 **/apps/gofastr/gofastr
+**/apps/htmx/htmx

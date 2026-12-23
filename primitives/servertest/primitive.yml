@@ -1,0 +1,20 @@
+primitive: servertest
+summary: The start of a server program under test, shared by the tests that build one and send it requests, in internal/servertest.
+code:
+  - internal/servertest/
+on_change:
+  - "The line it reads, Server running at <url>, is what a generated main.go prints from OnReady, from gofastr generate (cmd/gofastr/internal/appgen/appspec_main.go) and from gofastr init (cmd/gofastr/internal/initcmd/scaffold), and what the processmodule-demo host prints; a change to it there is made here too."
+invariants:
+  - id: only-tests-import-it
+    rule: Only _test.go files import servertest, so it never links into a binary.
+    enforced_by:
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
+  - id: address-comes-from-the-server
+    rule: Start returns the address the server prints once it has bound one, and fails with what it printed when it ends first. A port chosen by the test can be taken by another package's test before the server binds it, and that other server then answers.
+    enforced_by:
+      - test: internal/servertest.TestStartReadsTheAddressAndInterrupts
+      - test: internal/servertest.TestStartReturnsWhatAServerThatEndsPrinted
+  - id: stopped-by-an-interrupt
+    rule: The server is interrupted when the test ends, so it runs its own shutdown, and killed ten seconds later or where a process cannot be interrupted (Windows).
+    enforced_by:
+      - test: internal/servertest.TestStartReadsTheAddressAndInterrupts

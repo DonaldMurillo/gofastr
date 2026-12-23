@@ -243,21 +243,21 @@
     let url = p ? p.url : (a ? a[3] : _ga(node, 'data-cui-rpc'));
     const method = p ? p.method : ((a ? a[4] : _ga(node, 'data-cui-rpc-method')) || 'POST').toUpperCase();
     const sn = !p && _ga(node, 'data-cui-rpc-signal');
-    const dismiss = !p && _ha(node, 'data-cui-rpc-close');
-    const et = !p ? _ga(node, 'data-cui-rpc-error-toast') : null;
-    const ot = !p ? _ga(node, 'data-cui-rpc-success-toast') : null;
+    const dismiss = _ha(node, 'data-cui-rpc-close');
+    const et = _ga(node, 'data-cui-rpc-error-toast');
+    const ot = _ga(node, 'data-cui-rpc-success-toast');
 
     // src is node only when node is the form itself. Use prototype-safe _isF
     // so a control named "tagName" cannot shadow form identity.
     const src = p || _isF(node) ? node : node.form;
     const once = src === node && method === 'POST' && !opts?.input;
-    const reset = !p && src === node && _ha(node, 'data-cui-rpc-reset');
+    const reset = src === node && _ha(node, 'data-cui-rpc-reset');
     // The second press of a pair, landing after the first one's answer
     // emptied the form, would only earn an error about empty fields.
     if (_rz.has(node) && _eq(_rz.get(node), _edit(node))) return;
     // sig is a POST form's destination + payload, its lock's key.
     let body = p ? p.body : (a ? a[5] : _ga(node, 'data-cui-rpc-body'));
-    const en = p ? a[2] : ((a ? a[2] : src && _ga(src, 'enctype')) || '').toLowerCase();
+    const en = ((a ? a[2] : src && _ga(src, 'enctype')) || '').toLowerCase();
     const snap = a || [url, method, en, url, method, body];
     const sig = once && _sig(node, opts, url, p ? 0 : body);
     // A double click drops before the confirm asks; a changed save asks
@@ -285,7 +285,7 @@
       } catch (x) {
         // Core's own put-back is for a page without this module.
         if (!pick) throw x;
-        console.warn('[gofastr] confirm module unavailable');
+        console.warn('[gofastr] no confirm module');
         return _end(w);
       }
       if (pick) {
@@ -332,25 +332,21 @@
     // parsing. Serialize its named, enabled controls exactly like a
     // form so the handler sees name=value; a carrier with no named
     // controls (a plain RPC button) keeps the legacy empty body.
-    let fd = null;
-    if (!p && !body && src) {
+    let fd;
+    if (!p && !body) {
+      const cs = !src && node.querySelectorAll(':is(input:not([type=file]),select,textarea)[name]');
       // The pressed submit button's name=value rides along, as on a
       // native submit; FormData throws on a submitter the form does not own.
-      fd = _fd(src, opts);
-    } else if (!p && !body) {
-      const cs = node.querySelectorAll(':is(input:not([type=file]),select,textarea)[name]');
-      if (cs.length) {
+      if (src) fd = _fd(src, opts);
+      else if (cs.length) {
         fd = new FormData();
         for (const c of cs) {
           // A form submits a button input only as its submitter: here
           // there is none, and each rode every request with its label.
           // An unchecked box or radio is not sent either.
-          if (c.disabled || _btn.test(c.type) || _cb.test(c.type) && !c.checked) continue;
-          if (c.selectedOptions) {
-            for (const o of c.selectedOptions) fd.append(c.name, o.value);
-            continue;
+          if (!c.disabled && !_btn.test(c.type) && (!_cb.test(c.type) || c.checked)) {
+            for (const o of c.selectedOptions || [c]) fd.append(c.name, o.value);
           }
-          fd.append(c.name, c.value);
         }
       }
     }
@@ -363,10 +359,12 @@
       } else body = opts?.json ?? _fj(fd, src);
     }
 
-    const widget = p ? '' : _E('closest', node, '[data-cui-widget]')?.getAttribute('data-cui-widget') || '';
+    const widget = !p && _E('closest', node, '[data-cui-widget]')?.getAttribute('data-cui-widget');
     // _w is the registered widget named n, never an inherited name.
     const _w = (n) => n && NS._widgets && Object.hasOwn(NS._widgets, n) && NS._widgets[n];
     const we = _w(widget);
+    // What the intercepted pane the control is in shows now. None on the page.
+    const pane = !p && NS._paneOf?.(node, we);
     // Bodyless writes also need JSON content type; fetch owns multipart boundaries.
     const headers = p ? p.headers : method === 'GET' || method === 'HEAD'
       ? {} : _csrf(body instanceof FormData ? {} : { 'Content-Type': 'application/json' });
@@ -395,7 +393,7 @@
         method,
         headers,
         body: body || undefined,
-        signal: ctl?.signal,
+        signal: ctl.signal,
         credentials: 'same-origin',
         redirect: 'follow',
       });
@@ -422,7 +420,7 @@
       }
       // A plain form follows its own redirect even when a live region
       // already redrew without it: the write went through on this page.
-      if (st() || _gone(p && r.redirected ? 0 : src, tok.e)) return;
+      if (st() || _gone(r.redirected && p ? 0 : src, tok.e)) return;
       if (r.redirected) {
         if (p) {
           if (r.url) {
@@ -480,7 +478,7 @@
             // The one error envelope every route answers: {error: "..."}.
             const m = JSON.parse(txt).error;
             if (typeof m === 'string') msg = m.slice(0, 300);
-          } catch (_) {}
+          } catch {}
           _et(et || NS.say('runtime.request_failed_status', 'Request failed ({{status}})', { status: r.status }), msg);
         }
         return;
@@ -495,18 +493,22 @@
       const th = r.headers.get('X-Gofastr-Toast');
       if (th) NS._dispatchToastHeader(th);
       if (p) return;
-      const ps = r.headers.get('X-Gofastr-Push-State') || _ga(node, 'data-cui-push-state');
-      if (ps) try {
-        // Through the router's choke point (entry id + currentPath).
-        // nav is absent from the embed composition, so fall back to a
-        // raw write there, an embed has no router state to keep.
-        NS._pushURL ? NS._pushURL(ps) : (history.pushState(null, '', ps), NS._setCurrentPath(location.pathname + location.search));
-      } catch (_) {}
-
       const data = await (isJSON(r) ? r.json() : r.text());
       // A newer dispatch may own the form, or its page may have gone,
       // during the body read.
       if (gone()) return;
+      // The address says what the page now shows, so it waits for the whole
+      // answer. It is left alone while a navigation loads, whose page it
+      // names already, and when it is that of another pane, or of the page
+      // under one. Past its limit of writes a browser throws, which _pushURL
+      // catches, or only leaves the entry as it was. An embed has no router
+      // and shares the host page's history, so it writes none.
+      const ps = !NS._navBase && NS._pane?.() === pane && NS._pushURL && (r.headers.get('X-Gofastr-Push-State') || _ga(node, 'data-cui-push-state'));
+      if (ps) {
+        const at = history.state;
+        NS._pushURL(ps);
+        if (history.state === at) _et(NS.say('runtime.address_failed', 'Could not change the address: a reload shows an earlier state.'));
+      }
       if (sn) NS.setSignal(sn, data);
       // Checked after the body read and the signal broadcast: a newer
       // dispatch may have started during either, and a signal listener
@@ -541,25 +543,24 @@
         try {
           const tg = document.querySelector(scrollSel);
           queueMicrotask(() => tg?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
-        } catch (_) {}
+        } catch {}
       }
 
       _w(_ga(node, 'data-cui-rpc-refresh') || widget)?.pollNow?.();
 
-      const op = _ga(node, 'data-cui-rpc-open');
-      if (op) NS.loadModule('widgets').then(() => left() || NS.openWidget(op)).catch(() => {});
+      const op = _ga(node, 'data-cui-rpc-open'), dest = _ga(node, 'data-cui-rpc-navigate');
+      // The widget is the pane's, unless what comes next can close the pane.
+      if (op) NS.loadModule('widgets').then(() => left() || NS.openWidget(op, { origin: !dest && pane?.el })).catch(() => {});
       if (ot !== null) await NS._toastOrFallback?.({ variant: 'success', title: ot || NS.say('runtime.done', 'Done'), ttl: 6000, action: _ga(node, 'data-cui-rpc-success-action') });
-      const dest = _ga(node, 'data-cui-rpc-navigate');
       if (dest && !left() && !NS._interceptReturn?.(dest, node)) {
-        try { NS.navigate(dest, { force: true }); }
-        catch (_) {}
+        try { NS.navigate(dest, { force: true }); } catch {}
       }
     } catch (err) {
-      if (ctl && ctl.signal.aborted || gone()) return;
+      if (ctl.signal?.aborted || gone()) return;
       if (p) {
         // The write may have committed. Surface the failure so the user does not
         // press submit again and duplicate it.
-        console.error('[gofastr] form submit could not complete', err);
+        console.error('[gofastr] form submit', err);
         _res(src, false);
         NS.toast?.({ variant: 'error', title: NS.say('runtime.submit_failed', 'Could not complete that submission.'),
           body: got ? '' : off ? NS.say('runtime.submit_offline', 'You are offline, so nothing was sent.') : NS.say('runtime.submit_lost', 'No answer came back. Check whether it went through before sending it again.'), ttl: 6000, lost: !got });
@@ -579,11 +580,11 @@
       if (_ctls.get(sn) === ctl) _ctls.delete(sn);
       if (busy) _rb.delete(node);
       _eds.delete(edit);
-      _end(w, got !== 2 && ctl?.signal?.aborted && 1);
+      _end(w, got !== 2 && ctl.signal?.aborted && 1);
       // A dispatch that took the node over owns its busy state now.
       if (_own.get(node) === tok) {
         // An after-disable that already ran keeps the node disabled.
-        if (di && !(node.hasAttribute('data-cui-rpc-after-disable') && node.dataset.cuiRpcAfterDone)) node.disabled = false;
+        if (di && !(_ha(node, 'data-cui-rpc-after-disable') && node.dataset.cuiRpcAfterDone)) node.disabled = false;
         p || node.classList.remove('cui-loading');
         _E('removeAttribute', node, 'aria-busy');
       }

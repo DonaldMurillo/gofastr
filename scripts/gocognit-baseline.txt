@@ -93,7 +93,6 @@
 17 battery/auth/rolegate_token_security_test.go TestRoleGateTokenNeedsRoleScope
 32 battery/auth/samesite_mint_security_test.go TestSessionCookieSingleMintSite
 16 battery/auth/session_hop_security_test.go TestOnlyCookielessCrossSiteNavigationsHop
-27 battery/auth/session_middleware.go resolveSessionUser
 16 battery/auth/session_race_security_test.go TestMemSession_GetVsMarkersNoRace
 19 battery/auth/session_shadow_test.go TestSessionReadsTryEveryCookieCandidate
 20 battery/auth/sql_ratelimit_store.go (*SQLRateLimitStore).Allow
@@ -1471,9 +1470,7 @@
 52 framework/agentready_isagentic_test.go TestAgentReady_IsAgentic
 16 framework/api_method_security_test.go TestAPIWrongMethodIsProblemJSON
 21 framework/api_prefix_llmmd_test.go TestLLMIndexLinksUnderAPIPrefix
-20 framework/app.go (*App).GroupEntity
 43 framework/app.go (*App).Mount
-24 framework/app.go (*App).TryEntity
 29 framework/app.go (*App).printStartupBanner
 30 framework/app.go (*App).validateEntityRegistration
 27 framework/app.go DefaultMiddleware
@@ -1696,7 +1693,6 @@
 22 framework/crud/crud_cursor.go decodeCursorAny
 18 framework/crud/crud_events.go landed
 38 framework/crud/crud_ops.go (*CrudHandler).checkForeignKeyTuples
-61 framework/crud/crud_ops.go (*CrudHandler).doCreate
 67 framework/crud/crud_ops.go (*CrudHandler).doUpdate
 19 framework/crud/crud_ops.go (*CrudHandler).updateWrite
 20 framework/crud/crud_projection.go (*CrudHandler).projectFromRequestQ
@@ -1724,7 +1720,6 @@
 20 framework/crud/fieldcache.go buildFieldSnapshot
 24 framework/crud/form_values_test.go TestBlankFormValuesDropOrNil
 17 framework/crud/hidden_row_write_security_test.go TestHiddenRowBatchWritesFailLikeMissing
-17 framework/crud/hidden_row_write_security_test.go TestHiddenRowInProcessWritesHonourReadHooks
 20 framework/crud/hidden_row_write_security_test.go TestHiddenRowRecordWritesAnswer404
 29 framework/crud/hidden_row_write_security_test.go TestHiddenRowRestorePurgeAnswerNotFound
 18 framework/crud/hook_scope.go (*CrudHandler).refuseHiddenTarget
@@ -2204,8 +2199,6 @@
 21 framework/migrate/fk_keychange_test.go TestKeyChangeRefusesUndeclaredKey
 18 framework/migrate/fk_keychange_test.go TestParentKeyRenameKeepsChildKey
 20 framework/migrate/fk_keychange_test.go TestSQLiteKeyChangeRefusesStrandedKeys
-49 framework/migrate/foreign_key.go foreignKeyChanges
-44 framework/migrate/foreign_key.go incomingForeignKeys
 29 framework/migrate/foreign_key.go readLiveForeignKeysQ
 45 framework/migrate/generate_file_atomic_security_test.go TestMigrationWritePublishesWholeFile
 16 framework/migrate/genfile_snapshot_crash_security_test.go TestGenFileRerunAfterSnapshotFail
@@ -2219,13 +2212,9 @@
 35 framework/migrate/keyword_ident_test.go TestKeywordNamesGenerate
 23 framework/migrate/long_ident_fk_test.go TestLongIdentifierForeignKeysConverge
 24 framework/migrate/long_ident_test.go TestLongIdentifiersConverge
-100 framework/migrate/migrate.go AutoMigratePlanContext
-21 framework/migrate/migrate.go declaredForeignKeys
 22 framework/migrate/migrate.go generatedPivots
 32 framework/migrate/migrate.go mergeEntityConfig
-32 framework/migrate/migrate.go migrateEntity
 17 framework/migrate/migrate.go migratePivotTables
-28 framework/migrate/migrate.go mutatingFKReferrers
 34 framework/migrate/migrate.go topoSortEntities
 18 framework/migrate/migrate_security_test.go TestGenerateRefusesDirectiveInRoutines
 22 framework/migrate/migrate_security_test.go TestSQLDefaultCannotSynthesizeDirective
@@ -2235,7 +2224,6 @@
 16 framework/migrate/pivot_drift_test.go TestReciprocalPivotDeclarationsAgree
 53 framework/migrate/pivot_drift_test.go TestReciprocalPivotDriftRefused
 26 framework/migrate/pivots.go checkGeneratedPivotDeclarations
-46 framework/migrate/primary_key.go convergeKey
 39 framework/migrate/primary_key.go postgresKeyChange
 21 framework/migrate/primary_key.go readLiveKeysQ
 18 framework/migrate/primary_key_test.go TestConvergeKeyRestoresLegacyAlter
@@ -2246,13 +2234,8 @@
 41 framework/migrate/required_rebuild_test.go TestRebuildDefersNewRequiredFields
 18 framework/migrate/retype_rollback_default_test.go TestRetypeDownRestoresOldDefault
 41 framework/migrate/routines_fs.go RoutinesFS
-57 framework/migrate/schema_diff.go DiffSchema
-26 framework/migrate/schema_diff.go columnDefs
 194 framework/migrate/schema_diff.go diffEntity
-24 framework/migrate/schema_diff.go sqliteRebuildChange
-170 framework/migrate/snapshot.go GeneratePlan
 24 framework/migrate/snapshot.go diffTableIndices
-73 framework/migrate/snapshot.go snapshotFromPlan
 33 framework/migrate/snapshot.go sortDroppedTables
 17 framework/migrate/snapshot.go viewChanges
 19 framework/migrate/sqlite_drop_column.go sqliteHeldColumns
@@ -2264,7 +2247,6 @@
 22 framework/migrate/sqlite_ownerfk.go rebuildWithoutOwnerFK
 23 framework/migrate/sqlite_ownerfk.go sqlTokens
 17 framework/migrate/sqlite_ownerfk.go staleOwnerKeysForTable
-17 framework/migrate/sqlite_ownerfk.go withSQLiteRebuildConn
 37 framework/migrate/sqlite_ownerfk_qualified_test.go TestRepairOwnerFKQualifiedTable
 34 framework/migrate/sqlite_ownerfk_test.go TestDDLWithoutForeignKeyOnEdgeCases
 17 framework/migrate/sqlite_ownerfk_test.go TestRepairOwnerFKUnblocksCreates

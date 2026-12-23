@@ -66,8 +66,8 @@ func TestFirstPaintInlinesHeadCSS(t *testing.T) {
 		}
 		e, _ := registry.Lookup(s.Name())
 		th := ds.activeTheme()
-		if !strings.Contains(m[2], e.ServedCSSForHash(th, style.ThemeHash(th))) {
-			t.Errorf("inline bundle lacks %s's served sheet", s.Name())
+		if rules := kitRules(t, e.ServedCSSForHash(th, style.ThemeHash(th))); !strings.Contains(m[2], rules) {
+			t.Errorf("inline bundle lacks %s's rules %q", s.Name(), rules)
 		}
 	}
 	app := inlineAppRe.FindStringSubmatch(body)
@@ -83,6 +83,17 @@ func TestFirstPaintInlinesHeadCSS(t *testing.T) {
 	if inlineSchemeRe.FindStringSubmatch(body) == nil {
 		t.Error("the color-scheme bootstrap is not the first thing in <head>")
 	}
+}
+
+// kitRules returns what a served kit sheet holds inside its layer block.
+func kitRules(t *testing.T, served string) string {
+	t.Helper()
+	_, rules, _ := strings.Cut(strings.TrimSpace(served), "@layer gofastr-kit")
+	rules = strings.TrimSpace(strings.TrimSuffix(strings.TrimLeft(rules, " {"), "}"))
+	if rules == "" {
+		t.Fatalf("no kit rules in %q", served)
+	}
+	return rules
 }
 
 // TestFirstPaintCSPAllowsInlined pins the policy half: every inlined block

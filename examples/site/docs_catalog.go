@@ -91,6 +91,7 @@ var docIntents = []docIntent{
 			{"presence", "Presence", "Live 'who's here' rosters over SSE, with cross-replica aggregation via WithFanout."},
 			{"localdb", "Browser-local databases", "IndexedDB stores declared in Go, kept in the visitor's browser."},
 			{"local-entities", "Local entities", "Forms and lists over browser-local IndexedDB stores with zero server table."},
+			{"local-first", "Local-first apps", "Experimental: each browser keeps a copy of the app and its person's rows, works offline and syncs with your server."},
 			{"seo", "SEO", "Meta tags, Open Graph, JSON-LD, sitemaps, robots, and app icons."},
 			{"pwa", "PWA", "Installable web manifest, versioned offline shell, and service worker."},
 			{"accessibility", "Accessibility", "Built-in ARIA guarantees, live axe audits, and static a11y checks."},
@@ -98,7 +99,7 @@ var docIntents = []docIntent{
 			{"site-search", "Site search", "Full-text search over rendered pages, live or in static exports."},
 			{"consent", "Cookie consent", "A cookie notice or opt-in banner, and scripts that load only after consent."},
 			{"image", "Image pipeline", "Pure-Go image resizing, variants, WebP, and BlurHash."},
-			{"canvas", "Canvas", "Experimental: draw on an HTML canvas from Go, let readers mark an area, move marks between updates, and draw the same chart as a PNG."},
+			{"canvas", "Canvas", "Experimental: draw on an HTML canvas from Go, let readers mark an area, move marks between updates, show nodes and wires a reader rearranges, and draw the same chart as a PNG."},
 			{"print", "Print documents", "Print-friendly HTML documents and optional Chromium PDF rendering."},
 			{"porting", "Porting an existing frontend", "Serving an external design system or html/template pages."},
 			{"compute", "Background compute", "Content-addressed, CSP-safe Web Workers and WASM off the main thread."},
@@ -211,6 +212,7 @@ var docIntents = []docIntent{
 			{"testkit", "Testkit", "Real HTTP and isolated Postgres integration test helpers."},
 			{"factories", "Factories", "Rails-style test fixtures and factories."},
 			{"dev-livereload", "Dev livereload", "Rebuild-on-save, hot swap into open tabs, and dev MCP under gofastr dev."},
+			{"devtools", "Browser DevTools panel", "A browser extension that shows a page's islands, signals, requests and events, and follows the server's log."},
 			{"strict-mode", "Strict mode", "Fail boot on missing SEO metadata or missing per-screen axe coverage."},
 			{"isolation", "Worktree isolation", "Per-worktree ports and local databases for parallel coding agents."},
 			{"release", "Release downloads", "Cross-built archives, checksums.txt, and install.sh / install.ps1."},
@@ -494,11 +496,12 @@ var previousHeadings = map[string]map[string][]string{
 		"signals-and-islands": {"introduction", "using-the-parts-you-need", "barebones-or-full-stack", "1-barebones-core-core-ui", "2-managed-server-ui-mcp-framework-frameworkui", "3-full-stack-gofastr-init-battery", "backend-data-batteries", "shipping-growing", "working-with-agents", "agents-that-build-and-use-your-app", "where-to-go-next"},
 	},
 	"ui-getting-started": {
-		"first-component":              {"inspect-a-component"},
-		"building-screens":             {"ui-getting-started", "1-scaffold-and-run"},
-		"build-a-screen":               {"2-build-a-screen"},
-		"customize-the-theme":          {"3-customize-the-theme"},
-		"compose-pages-and-navigation": {"4-compose-pages-and-navigation"},
+		"first-component":                    {"inspect-a-component"},
+		"building-screens":                   {"ui-getting-started", "1-scaffold-and-run"},
+		"build-a-screen":                     {"2-build-a-screen"},
+		"customize-the-theme":                {"3-customize-the-theme"},
+		"compose-pages-and-navigation":       {"4-compose-pages-and-navigation"},
+		"intercepting-routes-drawers-sheets": {"intercepting-routes-drawers--sheets"},
 	},
 }
 
@@ -660,6 +663,7 @@ func docsSectionMenuConfig() interactive.SectionMenuConfig {
 		{Label: "Live dashboard", Href: "/examples/live-dashboard"},
 		{Label: "Live presence", Href: "/examples/presence"},
 		{Label: "Canvas", Href: "/examples/canvas"},
+		{Label: "Workflow editor", Href: "/examples/workflow"},
 	}
 	for _, route := range landingRoutes {
 		examples = append(examples,
