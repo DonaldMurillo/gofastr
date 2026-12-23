@@ -47,6 +47,10 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestOwnerScopedUniqueQuietCases
       - test: cmd/gofastr/internal/appgen.TestOwnerScopedUniqueFieldWarns
       - test: cmd/gofastr/internal/appgen.TestOwnerScopedUniqueIndexWarns
+  - id: owner-unique-tells-an-index-by-its-columns
+    rule: The warning for a unique index gives its columns, and its name only when it has one.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestOwnerScopedUniqueIndexWithoutANameWarns
   - id: signed-out-reads-the-project-auth
     rule: A screen drawing an entity that needs a session is flagged when the project has no sign-in, judged by AppSpec.RouteApp so a fragment takes the project's auth, and an entity that is public or has an access gate stays quiet.
     enforced_by:
