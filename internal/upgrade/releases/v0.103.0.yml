@@ -1,0 +1,10 @@
+version: v0.103.0
+title: Desktop apps that show files, ship helper programs and install from a .deb
+notes:
+  - change: "BREAKING - desktop.Shell gains FileManager() desktop.FileManager; every built-in shell and desktoptest.Shell implement it"
+    breaking: true
+    hits: review
+    guidance: "A Shell of your own adds FileManager, returning a value with Reveal(ctx, path) and ShowFolder(ctx, path). One that embeds the shell desktop.NewUnsupportedShell() returns needs nothing: FileManager then answers unsupported. An app that uses a built-in shell needs nothing."
+    find:
+      uses:
+        - gofastr/battery/desktop.Shell

@@ -106,9 +106,7 @@ func buttonCSS(t style.Theme) string {
 }
 /* The action lifecycle marks an in-flight request with aria-busy; the
    click that started it must not still read as ready for another. */
-.fui-button[aria-busy="true"] {
-  cursor: progress;
-}
+.fui-button[aria-busy="true"] { cursor: progress; }
 
 /* Variants. Primary and danger read the treatment trio the
    component-options compiler declares per variant at every theme
@@ -661,6 +659,10 @@ func formFieldCSS(theme style.Theme) string {
   /* A long label wraps rather than widening its track. */
   overflow-wrap: break-word;
 }
+/* Focus that scrolls to a control brings its label into view. */
+.fui-field :is(input, select, textarea) {
+  scroll-margin-block-start: calc(var(--ui-sticky-top, 0px) + 7rem);
+}
 /* A label hidden from view stays the control's accessible name. */
 .fui-field--label-hidden > .fui-field__label {
   position: absolute;
@@ -706,7 +708,8 @@ func formFieldCSS(theme style.Theme) string {
    headless hook, never this class, so the class rule alone would leave
    a live error unstyled. */
 .fui-field__error,
-.fui-field > [data-hui-field-error] { color: var(--color-danger, #B91C1C); }
+.fui-field > [data-hui-field-error],
+form > [data-hui-field-error] { margin: 0; white-space: pre-line; font-size: var(--text-sm, 0.875rem); color: var(--color-danger, #B91C1C); }
 /* A server's message is a fragment written to follow the field's name
    ("is required"); under the label it starts the line, so its first
    letter is capitalized, by the page's own lang. */
@@ -1182,6 +1185,12 @@ func formCSS(_ style.Theme) string {
   display: flex;
   justify-content: flex-end;
   gap: var(--spacing-md, 8px);
+}
+/* A form that is still sending after a moment dims its submit button; a
+   quick answer never flashes. */
+.fui-form[aria-busy="true"] .fui-button[type="submit"] {
+  opacity: var(--opacity-disabled, 0.5);
+  transition: opacity var(--duration-slow, 400ms) var(--duration-slow, 400ms);
 }
 .fui-form--block-actions .fui-form__actions {
   display: grid;

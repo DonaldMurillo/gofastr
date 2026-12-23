@@ -774,6 +774,7 @@
       "value": "{{label}}: {{value}}"
     },
     "codeBlock": {
+      "linesOne": "1 línea",
       "copied": "copiado",
       "copy": "copiar",
       "copyOf": "copiar {{what}}",
@@ -806,6 +807,7 @@
       "title": "Paleta de comandos"
     },
     "diff": {
+      "label": "Cambios en el código",
       "new": "Nuevo",
       "old": "Anterior"
     },
@@ -868,8 +870,8 @@
     "dropzone": {
       "maxSize": "Máx. {{n}} MB.",
       "maxSizeSuffix": " (máx. {{n}} MB)",
-      "promptMultiple": "Suelta archivos aquí o haz clic para elegirlos",
-      "promptSingle": "Suelta un archivo aquí o haz clic para elegirlo"
+      "promptMultiple": "Elige archivos o suéltalos aquí",
+      "promptSingle": "Elige un archivo o suéltalo aquí"
     },
     "empty": {
       "description": "No hay elementos que mostrar.",
@@ -1046,12 +1048,13 @@
     },
     "fileUpload": {
       "browse": "Examinar",
-      "dropzone": "Suelta archivos aquí o haz clic para elegirlos",
-      "dropzoneSingle": "Suelta un archivo aquí o haz clic para elegirlo",
+      "dropzone": "Elige archivos o suéltalos aquí",
+      "dropzoneSingle": "Elige un archivo o suéltalo aquí",
       "fileSelected": "{{name}} seleccionado.",
       "filesSelected": "{{n}} archivos seleccionados: {{names}}.",
       "maxSize": "Máx. {{n}} MB",
-      "remove": "Quitar"
+      "remove": "Quitar",
+      "tooBig": "{{name}} ocupa {{size}} MB, que es demasiado. Elige un archivo más pequeño."
     },
     "filterChipBar": {
       "clearAll": "Borrar todo",

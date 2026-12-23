@@ -60,6 +60,8 @@ func TestMagicLinkVerify_DBErrorDoesNotAutoCreate(t *testing.T) {
 	if err := mgr.Init(nil); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
+	// The link outlives the failed lookup, so an erasure in a later test would ask this store about it.
+	t.Cleanup(func() { _ = mgr.OnStop(context.Background()) })
 	r := router.New()
 	mgr.RegisterRoutes(r)
 
@@ -77,6 +79,9 @@ func TestMagicLinkVerify_DBErrorDoesNotAutoCreate(t *testing.T) {
 	// FindByEmail is not the same as "user does not exist".
 	if store.createCalled {
 		t.Fatalf("CreateUser should not be invoked on a non-NotFound FindByEmail error")
+	}
+	if _, err := plugin.tokenStore.(MagicLinkTokenPeeker).PeekToken(context.Background(), token); err != nil {
+		t.Errorf("a lookup the database failed spent the link: %v", err)
 	}
 	// And the response must surface the failure rather than redirect.
 	if w.Code < 500 {

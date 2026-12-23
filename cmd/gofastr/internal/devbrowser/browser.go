@@ -129,6 +129,7 @@ func (b *Browser) Open(ctx context.Context, v View) (Report, error) {
 	}
 	var out Report
 	err := b.use(ctx, callBudget, func(tab context.Context) error {
+		b.log.waitPrinted(tab)
 		b.log.clear()
 		b.log.setHome(v.URL)
 		if err := chromedp.Do(tab, v.steps()...); err != nil {

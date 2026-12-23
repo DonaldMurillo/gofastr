@@ -1,0 +1,74 @@
+primitive: desktop.resources
+summary: The folder of files and helper programs gofastr desktop build --resources packages with an app - what it may hold, its copy and digest, its signing, and desktop.ResourceDir, which finds it at run time.
+code:
+  - internal/appresources/
+  - battery/desktop/resources.go
+  - cmd/gofastr/internal/desktopcmd/desktop_resources.go
+docs:
+  - framework/docs/content/desktop.md
+on_change:
+  - The build and desktop.ResourceDir agree on where each system keeps the folder; move both together, and an update must keep replacing it.
+invariants:
+  - id: only-listed-regular-files
+    rule: appresources.List refuses a link, a device or any other non-regular file, a name that is not printable UTF-8 or holds a backslash, a file over MaxFileSize, more than MaxFiles files and a folder with none, and the build copies only the files it listed.
+    enforced_by:
+      - test: internal/appresources.TestCopyKeepsTheListedTree
+      - test: internal/appresources.TestCheckPath
+      - test: internal/appresources.TestListRefusesALink
+      - test: internal/appresources.TestListRefusesTooMuch
+      - test: internal/appresources.TestListRefusesAFolderWithoutFiles
+      - test: internal/appresources.TestListRefusesANameSystemsDisagreeOn
+  - id: checked-before-building
+    rule: desktop build refuses a --resources folder it cannot package, one that holds the output folder or sits in it, one for a plain Linux executable, and one with a nested bundle for macOS, before the output directory appears.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestDesktopResourcesRefusals
+  - id: packaged-app-ignores-the-environment
+    rule: ResourceDir answers the folder beside the app's own executable in a build that packaged one and never reads GOFASTR_DESKTOP_RESOURCES there, and answers that variable's absolute folder in any other build.
+    enforced_by:
+      - test: battery/desktop.TestPackagedAppIgnoresTheDevelopmentFolder
+      - test: battery/desktop.TestPackagedResourcesFollowsTheLayout
+      - test: battery/desktop.TestResourceDirWithoutAPackagedFolder
+      - test: cmd/gofastr/internal/desktopcmd.TestResourcesStampReachesTheApp
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxDesktopUpdateEndToEnd
+  - id: digest-names-the-folder
+    rule: appresources.Digest changes with any file's path or content, and the Windows executable carries the packaged folder's digest under its own signature.
+    enforced_by:
+      - test: internal/appresources.TestDigestNamesPathsAndContents
+      - test: battery/desktop/internal/update.TestWindowsBundleHoldsTheFolderItsExecutableNames
+  - id: mac-helpers-signed-inside-out
+    rule: Every Mach-O program and library in the folder is signed with the bundle's identity, options and entitlements before the bundle, and one that fails to sign leaves the bundle unsigned.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestMacBuildSignsItsResources
+      - test: cmd/gofastr/internal/desktopcmd.TestMacBuildReportsAnUnsignableResource
+      - test: cmd/gofastr/internal/desktopcmd.TestNotarizeSignsResourcesUnderTheHardenedRuntime
+  - id: windows-helpers-keep-a-signature
+    rule: With --sign, signtool signs each .exe and .dll in the folder that carries no signature and leaves one that does.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestUnsignedPEKeepsAPublishersSignature
+decisions:
+  - id: one-folder-one-flag
+    date: 2026-12-22
+    status: accepted
+    decision: A build takes one folder and keeps its tree, and the app gets one path to it.
+    rejected:
+      - option: Repeatable flags for single files and for helper programs.
+        why: The app would then need a name for each, and the build already tells a program from a file by its execute bit and its header.
+      - option: Embedding the files with go:embed and writing them out at start.
+        why: A helper written at run time carries no signature the app's covers, and doubles the disk use.
+  - id: windows-folder-carries-the-app-name
+    date: 2026-12-22
+    status: accepted
+    decision: On Windows the folder is <Name>.resources, not resources.
+    rejected:
+      - option: A folder named resources beside the executable, as on Linux.
+        why: A person may unpack the app into a folder of their own; an update replaces and later removes what sits under this name, so it must be one that nothing else uses.
+  - id: links-refused
+    date: 2026-12-22
+    status: accepted
+    decision: A link in the folder is refused.
+    rejected:
+      - option: Package the link.
+        why: The update archives refuse links on every system, because one can point out of the bundle.
+      - option: Package a copy of what the link names.
+        why: The copy could come from outside the folder without a word to the person who builds.
+    upholds: [only-listed-regular-files]

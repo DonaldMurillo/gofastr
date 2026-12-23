@@ -222,6 +222,7 @@ var uploadClasses = headless.Classes{
 	headless.PartDropHint:  "fui-upload__hint",
 	headless.PartDropInput: "fui-upload__input",
 	headless.PartDropList:  "fui-upload__list",
+	headless.PartDropClear: "fui-upload__clear",
 	headless.PartStatus:    "fui-upload__status",
 }
 

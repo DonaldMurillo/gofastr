@@ -1,5 +1,5 @@
 primitive: desktop.linuxbundle
-summary: The Linux desktop bundle, the fixed five-file payload and manifest the tar.gz release carries, and its installed form with an install receipt, read and written the same way by desktop install, desktop uninstall and the Linux updater.
+summary: The Linux desktop bundle, the payload the tar.gz release carries - five fixed files and the optional resources folder - its manifest, and its installed form with an install receipt, read and written the same way by desktop install, desktop uninstall and the Linux updater.
 code:
   - internal/linuxbundle/
   - cmd/gofastr/internal/desktopcmd/desktop_install_linux.go
@@ -16,16 +16,21 @@ invariants:
     enforced_by:
       - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
   - id: open-verifies-the-fixed-payload
-    rule: Open refuses a bundle whose manifest is not strict JSON of this format, whose payload is not exactly the five expected files at their modes, sizes and sha256, that holds an unlisted file, link or directory, whose executable is not an ELF for the manifest's architecture with its entry in an executable segment, or whose icon is not a PNG of 1 to 4096 pixels a side.
+    rule: Open refuses a bundle whose manifest is not strict JSON of this format, that lacks one of the five expected files, that lists any other outside resources/ or one there at a mode other than 0644 or 0755, whose files are not at their listed sizes and sha256, that holds an unlisted file, link or directory, whose executable is not an ELF for the manifest's architecture with its entry in an executable segment, or whose icon is not a PNG of 1 to 4096 pixels a side.
     enforced_by:
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallManifestRefusals
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallPayloadRefusals
       - test: internal/linuxbundle.TestOpenRefusesABadPayload
+      - test: internal/linuxbundle.TestOpenNeedsEveryFixedFile
+      - test: internal/linuxbundle.TestOpenAcceptsOnlyResourcesBesideThePayload
       - test: battery/desktop/internal/update.TestLinuxExtractRefusesABadBundle
   - id: installed-form-is-what-uninstall-accepts
-    rule: OpenInstalled accepts a directory only when Open does with installed set, the directory, bin, manifest and receipt are owned by this user at 0700, 0700, 0600 and 0600, and the receipt names the id and the manifest's sha256; Populate and WriteReceipt write exactly that form.
+    rule: OpenInstalled accepts a directory only when Open does with installed set, the directory, every directory in it, the manifest and the receipt are owned by this user at 0700, 0700, 0600 and 0600, and the receipt names the id and the manifest's sha256; Populate and WriteReceipt write exactly that form.
     enforced_by:
       - test: internal/linuxbundle.TestOpenInstalledRefusesAChangedInstallation
+      - test: internal/linuxbundle.TestPopulateWritesResourcesOwnerOnly
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallKeepsAndRemovesResources
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxUninstallRefusesChangedResources
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallRoundTrip
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxUninstallRetainsChanges
       - test: battery/desktop/internal/update.TestLinuxExtractStagesAnInstallationUninstallAccepts
@@ -69,6 +74,10 @@ invariants:
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxArchiveInvalidInputBeforeOutput
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxArchiveMetadataValidation
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxInvalidSchemeBeforeOutput
+  - id: archive-manifest-fits
+    rule: WithManifest refuses to build a manifest over MaxManifest, so no release carries one Open refuses.
+    enforced_by:
+      - test: internal/linuxbundle.TestManifestSizeIsCheckedWhenBuilding
   - id: archive-icon-is-a-regular-png
     rule: The archive's --icon must be a regular file, checked before it is opened so a FIFO cannot block the build, of at most 16 MiB, decoding as a PNG of 1 to 4096 pixels a side.
     enforced_by:

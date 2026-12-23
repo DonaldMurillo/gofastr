@@ -27,7 +27,7 @@ app.Entity("invoices", framework.EntityConfig{
 ```
 
 What GoFastr generates and enforces automatically:
-- **Transition route:** `POST /<table>/{id}/transitions/{key}` executes the named move inside a transaction, checks that the current value is in `From`, verifies `Permission` (if set), stamps `Stamp` with the current UTC time (if set), and runs update hooks + emits `entity.updated`.
+- **Transition route:** `POST /<table>/{id}/transitions/{key}` executes the named move inside a transaction, checks that the current value is in `From`, verifies `Permission` (if set), stamps `Stamp` with the current UTC time (if set), and runs update hooks + emits `entity.updated`. The request needs `Content-Type: application/json` or it is answered `415`; the body is not read and may be empty.
 - **Direct edits blocked:** once `States` owns a column (unless `Advisory: true`), `PUT`/`PATCH` cannot overwrite that column directly, and codegen removes the state field from `<Entity>Patch` ([entity declarations](entity-declarations.md#the-typed-repository)).
 - **UI integration:** `framework/entityui` and `battery/admin` render non-danger transitions applicable to the current state as header buttons, move `Variant: "danger"` transitions behind a confirm flow, and show transition timestamps in the Details sidebar.
 - **MCP tools:** when `Exposure.MCP` is enabled, non-system transitions are exposed to agents alongside CRUD tools.

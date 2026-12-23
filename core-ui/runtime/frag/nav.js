@@ -57,6 +57,8 @@
   // the live one). The SSE module re-reads it on every reconnect, so
   // pointing it at a fresh session id is the whole recovery contract.
   const sseMeta = (d) => (d || document).querySelector('meta[name="gofastr-sse"]');
+  // _who finds who the stream's address is for: its session and its tab tag.
+  const _who = /\b(session|tab)=[^&]*/g;
   const MAX_CACHE_SIZE = 20;
 
   // True LRU: Map preserves insertion order, so delete+set on every
@@ -337,7 +339,7 @@
     t.textContent = msg;
     t.classList.add('is-visible');
     clearTimeout(t._fuiTimer);
-    t._fuiTimer = setTimeout(() => t.classList.remove('is-visible'), 4000);
+    t._fuiTimer = setTimeout(() => t.classList.remove('is-visible'), 8000);
   };
 
   // Wait for component styles before measuring hash/history destinations.
@@ -579,11 +581,13 @@
   // paint the ring: focusVisible:false keeps it keyboard signal.
   // undefined is a programmatic navigation (no click of its own): the
   // browser's heuristic decides. focusVisible:true there forced the
-  // ring after a mouse-submitted RPC form.
+  // ring after a mouse-submitted RPC form. null is a redraw of a page
+  // whose reader has focused nothing: focus stays where it is, or the
+  // browser would ring the whole page.
   let _navRing;
   const _focusSwapTarget = (el) => {
-    if (typeof el.focus !== 'function') return;
-    try { el.focus({ preventScroll: true, focusVisible: _navRing }); } catch (_) { /* older Safari */ }
+    if (_navRing === null) return _navRing = void 0;
+    el?.focus({ preventScroll: true, focusVisible: _navRing });
   };
 
   const swapAtSlot = (slot, html) => {
@@ -616,8 +620,7 @@
     // The parent: the new shell root itself carries its layout's
     // data-cui-scope, and the scan reads descendants only.
     _G.scanAndLoadCSS(el.parentNode);
-    const m = el.matches('main, [role="main"]') ? el : (el.querySelector('[role="main"]') || el.querySelector('main'));
-    if (m) _focusSwapTarget(m);
+    _focusSwapTarget(mainEl());
     return el;
   };
   // applyDocShell syncs the document-level markers that ride the swapped
@@ -756,6 +759,7 @@
       // after the click, so a listener of its own would miss that
       // click and paint the ring on the first mouse navigation.
       opts = Object.assign({ ring: _navRing }, opts);
+      if (_navRing === null) _navRing = void 0;
       if (N) return N(path, opts);
       // loadModule resolves only when the module registered its hooks,
       // so nav is there on the success arm. The load is this
@@ -901,11 +905,7 @@
         // head carries the new stream id. Copy it onto the live meta so
         // the SSE reconnect loop recovers here too, not only on the
         // partial branch's X-Gofastr-Session path.
-        const fm = sseMeta(pdoc), lm = sseMeta();
-        if (fm && lm) {
-          if (new URL(fm.content, location.href).searchParams.get('session') !== new URL(lm.content, location.href).searchParams.get('session')) G.invalidate('*');
-          lm.setAttribute('content', fm.getAttribute('content'));
-        }
+        G._viewer(fr, pdoc);
         const nm = pdoc.querySelector('main');
         await _swapCommit(myEpoch, prevPath, dest, () => {
           const sourceRoot = shellEl(pdoc) || nm;
@@ -942,11 +942,7 @@
       // too, and the browser has already stored the new cookie, if we
       // threw first, the meta would keep the dead id and never recover
       // (the next OK nav presents the now-valid cookie, so no header).
-      const rs = resp.headers.get('X-Gofastr-Session'), rm = rs && sseMeta();
-      if (rm) rm.setAttribute('content', rm.getAttribute('content').replace(/([?&]session=)[^&]*/, (_, p) => p + rs));
-      // A session change is an identity change: one identity's pages
-      // must never replay for another.
-      if (rs) G.invalidate('*');
+      G._viewer(resp);
       const notOk = !resp.ok;
 
       // Evict server-named stale screens BEFORE chasing a redirect, so
@@ -1030,8 +1026,8 @@
       // destination when this one started while that one loaded.
       console.warn('[gofastr] Nav failed:', err);
       _showNavToast(err && /^HTTP \d+$/.test(err.message)
-        ? say('runtime.load_failed_status', 'Could not load {{path}} ({{status}})', { path, status: err.message })
-        : say('runtime.load_failed', 'Could not load {{path}}: check your connection', { path }));
+        ? say('runtime.load_failed_status', 'Could not load this page ({{status}})', { path, status: err.message })
+        : say('runtime.load_failed', 'Could not load this page: check your connection', { path }));
       const base = G._navBase;
       _pushPub(base || location.pathname, { replace: true });
       currentPath = base;
@@ -1428,7 +1424,18 @@
     /** Re-fetch and re-render the current screen from the server,
         bypassing the cache. Goes straight to loadPage, history is not
         touched, so a #fragment on the URL survives. */
-    refresh() { _navRing = void 0; loadPage(currentPath, { bypassCache: true }); },
+    refresh() { _navRing = document.querySelector(':focus') && void 0; loadPage(currentPath, { bypassCache: true }); },
+
+    // _viewer takes the stream's address from d, a whole page just
+    // fetched, or the session and the viewer's tab tag from what the
+    // partial answer r names. Either one changed is an identity change:
+    // one identity's pages must never replay for another.
+    _viewer(r, d) {
+      const h = (k) => r.headers.get('X-Gofastr-' + k), m = sseMeta();
+      const u = d ? sseMeta(d)?.content : m?.content.replace(_who, (a, k) => h(k) === null ? a : k + '=' + h(k));
+      if (m && u ? u.match(_who) + '' != m.content.match(_who) : h('Session')) this.invalidate('*');
+      if (m && u) m.content = u;
+    },
 
     // X-Gofastr-Invalidate consumer, takes the whole Response (keeps
     // the header literal in one module; the callers in rpc/widgets/

@@ -27,6 +27,36 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **A desktop app can show a file in Finder, Explorer or the Linux file
+  manager.** `d.Shell().FileManager()` has `Reveal(ctx, path)`, which
+  selects the file in its folder, and `ShowFolder(ctx, path)`. A page calls
+  `fs.reveal` and `fs.showFolder` on paths the user picked. **BREAKING** if
+  you wrote your own `desktop.Shell`: add `FileManager()`. Not tested on a
+  real Mac ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209))
+  or Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210))
+  yet. See
+  [Desktop apps](framework/docs/content/desktop.md#showing-a-file-in-finder-explorer-or-the-linux-file-manager).
+
+- **A desktop app can ship files and helper programs.** `gofastr desktop
+  build --resources=<dir>` packages the folder, and `desktop.ResourceDir()`
+  finds it at run time. Helpers are signed with the app, and updates,
+  install and uninstall account for every file. On Windows and Linux, an app
+  already released cannot update to its first build with the folder: release
+  one version built with this GoFastr and no `--resources` first. Not tested
+  on a real Mac ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209))
+  or Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210))
+  yet. See
+  [Shipping files and helper programs](framework/docs/content/desktop.md#shipping-files-and-helper-programs-with-the-app).
+
+- **People can install a Linux desktop app without a terminal.** `gofastr
+  desktop build --format=deb --maintainer="Name <email>"` writes a package
+  that Debian, Ubuntu and systems built on them open in their software
+  installer. An app installed this way does not update itself. On macOS,
+  `--zip` now writes `<Name>.zip` without notarizing; that is not tested on
+  a real Mac yet ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209)).
+  See
+  [Files a person can install](framework/docs/content/desktop.md#files-a-person-can-install-without-a-terminal).
+
 - **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab
   changes only the HTML and CSS that differ. Typed text, focus, scroll and
   open dialogs stay. A changed script or route, an edit to a part the page
@@ -65,10 +95,78 @@ few lines, and link the PR or the docs page for the rest.
   It does nothing outside `gofastr dev`. See
   [Add your own tools](framework/docs/content/dev-livereload.md#add-your-own-tools).
 
+- `print.Config.Refuse` answers a refused or missing print document with the
+  app's own page. `Battery.File` renders a document as one HTML page that opens
+  without the app, for a download or a mail.
+
 - New in the packages under those tools: `tracing.WithStatements`,
   `middleware.Observe`, `Router.Match`, `cron.Scheduler.Jobs` and `RunJob`,
   `App.SetDevPeople` and `App.DevPeople`.
 
+- `ui.SearchInputConfig.SubmitLabel` adds a submit button beside the field, and
+  `Autofocus` puts the cursor in an empty one when its page opens, after a
+  client navigation too. `ui.OneTimeCodeConfig.Autofocus` does the same for a code.
+- A refusal that names no field scrolls into view as the form's last line. It
+  used to be a toast over the button the reader had to press again. An element
+  marked `data-cui-clear-on-refusal` (a "Saved" notice) goes when a form is refused.
+- `data-cui-live-say` in a live region speaks its words to a screen reader when
+  a swap changes them, and `data-cui-live-held` shows words of yours, taken from
+  the new content, while an edit keeps that content waiting ([live data](framework/docs/content/live-data.md)).
+- `data-cui-live-lost` on a hidden element shows it while the viewer may follow
+  none of the page's live channels, so a page left open after signing out can
+  say why it is empty ([live data](framework/docs/content/live-data.md)).
+- `ui.FileUpload` and `ui.FileDropzone` refuse a file over `MaxSizeMB` as it is
+  chosen, beside the picker, and gain a button that takes the chosen files
+  back. `headless.FileUploadProps` has `MaxMB` and `Clearable`.
+- `--size-widget-bottom` sets how far the toasts and other bottom-corner
+  widgets sit from the edge, to clear a bar fixed to the bottom.
+- `core-ui/browserzone` tells a page the browser's time zone:
+  `browserzone.Detect(zone)` marks a page that shows times and
+  `browserzone.From(ctx)` reads the zone on the next render
+  ([runtime contract](framework/docs/content/runtime-contract.md)).
+- `auth.EmailCodePlugin.SentTo` is the address the browser asked a code for,
+  for the page that takes it ([auth](framework/docs/content/auth.md)).
+- `auth.EmailCodeConfig.OnFailureURL` names the page that holds the code
+  form, so a wrong code returns there with its reason
+  ([auth](framework/docs/content/auth.md)).
+- `ui.FormConfig.SubmitVariant` gives a form that is not the page's main
+  action a quieter submit button.
+- `ui.MarkdownConfig.TopLevel` sets the level a `#` heading renders at, so
+  a text inside a page does not add a second h1.
+- `interactive.Confirm.Cancel` (`data-cui-confirm-cancel`) labels the button
+  that declines a confirm dialog, and `ui.FormConfig.LeaveGuardCancel` the
+  one that keeps the reader on a form with unsaved edits.
+- `interactive.Confirm.If` (`data-cui-confirm-if`) asks a confirm question only
+  while a field its selector matches holds words
+  ([runtime contract](framework/docs/content/runtime-contract.md)).
+- The open tabs of one viewer share one event stream over a `BroadcastChannel`,
+  so many tabs no longer use up the browser's connections. A live channel's
+  `Join` must decide from the user, the tenant and the sign-in session alone,
+  since its answer now holds for every tab that shares; code that signs a user in
+  itself names the session with `handler.SetCredential` to take part
+  ([live data](framework/docs/content/live-data.md)).
+- `auth.MagicLinkConfig.OnFailureURL` sends a used or expired magic link to a
+  page of the app, with the reason in `?error=`, instead of answering JSON
+  ([auth](framework/docs/content/auth.md)).
+- `auth.AuthConfig.InviteOnly` stops every sign-in flow from creating
+  accounts. Register is not mounted, and mailed sign-ins answer a stranger
+  and a member alike. `MagicLinkPlugin.CreateLink` mints a sign-in link for
+  your own invitation mail, with its own lifetime and landing page. An
+  emailed-code form now honours `next`, and keeps it after a wrong code.
+  See [Invite-only apps](framework/docs/content/auth.md#invite-only-apps).
+- `auth.EntityUserStore.CreateUserNoPasswordTx` creates an account in the
+  caller's transaction, so it commits with the app's own row for the person.
+  It, `CreateUserNoPassword` and `ChangeEmailTx` store the canonical form of
+  the address and refuse an empty one.
+- `auth.EntityUserStore.DeleteUserTx` ends an account in the caller's
+  transaction and leaves the audit log as it is.
+- `auth.EntityUserStore.ChangeEmailTx` moves an account to another proven
+  address in the caller's transaction and keeps its id and sessions.
+- `auth.AuthManager.WithdrawMailedSignIns` ends the codes, sign-in links and
+  password-reset links already mailed to an account's address, for after an account is deleted or its address changes.
+- `queue.DBQueue.EnqueueTx` inserts a job in the caller's transaction, so the
+  job commits or rolls back with the write it is about. See
+  [Enqueue with a write](framework/docs/content/queue.md#enqueue-with-a-write).
 - `axetest.NewBrowserContextWith` starts the audit browser with chromedp
   allocator options of your own.
 - Experimental and not supported yet: `gofastr build --target=browser` writes
@@ -85,6 +183,15 @@ few lines, and link the PR or the docs page for the rest.
   `ui.ConsentSettings` and `uihost.IsStaticExport` are new. gofastr.dev
   lists what it stores on a new `/cookies` page. See
   [Cookie consent](framework/docs/content/consent.md).
+- `framework/experimental/canvas` draws on an HTML canvas from Go.
+  `canvas.Render` records typed 2D calls on the server, and a runtime
+  module draws them at the screen's pixel ratio and in the page's theme.
+  `FillCircles` and `Polyline` send points in about 5 bytes each,
+  `Transition` moves marks between updates, `Link` puts links on a
+  drawing, and `Select` sends the area a reader marks to a handler.
+  `canvaspng` draws the same `Config` as a PNG without a browser.
+  gofastr.dev has a live page at `/examples/canvas`. Experimental: it can
+  change in any release. See [Canvas](framework/docs/content/canvas.md).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with byte and idle limits.
   The new adaptive default caches recurring styles. Every mode now keeps
@@ -139,6 +246,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- `ui.DiffViewer` is one Tab stop that scrolls sideways as a whole, named
+  "Code changes" or by the new `Label`. Every line used to be its own scroller
+  and its own Tab stop.
 - **A `BeforeCreate`, `BeforeUpdate` or `BeforeDelete` hook picks its HTTP
   status.** Returning
   `handler.Errorf(http.StatusForbidden, ...)` or an error wrapping
@@ -209,6 +319,38 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A live region with a form no longer syncs as changed each time its channel
+  is bumped. The form's CSRF token, masked anew in every render, counted as
+  new content, so a reader who was typing saw "this changed" for nothing.
+- A form with a live region inside it goes on to its answer. A booking whose
+  region was read again while it was being sent stayed on the form, and said
+  that the time it had just booked was taken.
+- Without a connection, a `data-cui-spa` form, a confirm and the leave guard
+  still answer when none of them was used before it dropped. A press did
+  nothing, or left for the browser's error page. The toast says that nothing
+  was sent, in the new phrase `runtime.submit_offline`.
+- A form does not go out while a file that was too large is still named beside
+  its picker. It used to go without the file.
+- A form with `data-cui-confirm-if` and no words to ask about submits when the
+  confirm module is already in. The press did nothing.
+- The toast that says no answer came to a submit leaves when a later submit is
+  answered, instead of staying after the connection is back.
+- A server's refusal of a `ui.FileUpload` is dressed as an error, and an error
+  of several lines keeps its lines.
+
+- A live region's swap no longer moves what the reader is looking at, and a
+  form that emptied itself after its save lets the region's new content in.
+- The second press of a double click no longer sends a form its first press
+  has just emptied.
+- A form that got no answer says so until the message is closed, and to check
+  whether it went through before sending it again.
+- A server's refusal of a file reads beside `ui.FileUpload` and
+  `ui.FileDropzone`, not under the form's button.
+- Back to an earlier search shows that search's words in `ui.SearchInput`.
+- **`gofastr primitives stop`, `check` and `judge` list only what your
+  branch changed.** They compared with the tip of `origin/main`, so files
+  changed on `main` after you branched were listed as yours. `stop` also no
+  longer leaves a compiled program in a module whose only package is `main`.
 - `gofastr upgrade --apply` no longer leaves a compiled program in an app
   whose only package is `main`. Delete the file named after your module if
   it left one.
@@ -228,6 +370,17 @@ few lines, and link the PR or the docs page for the rest.
     `UI.WithActorName` gives when no account matches the actor. They
     showed the raw id. An account's email still comes first
     ([Admin](framework/docs/content/admin.md#what-it-mounts)).
+- **An optional text field with a `Pattern` or `Min` can be left empty in a
+  form.** The form posts `""`, and the server refused it as not matching. It
+  now counts as no value: the `Default` or `NULL` on create, `NULL` on
+  update. JSON writes, `CreateOne` and `UpdateOne` follow the same rule. A
+  required field still refuses it.
+- `gofastr init` writes `screens_auth.go` the way `gofmt` does.
+- The docs show how to write an `Exposure.ReadScope`, name the `"record"`
+  and `"table"` keys of a CRUD event, and say that a transition request
+  needs a JSON content type, that rows deleted by a database cascade keep
+  their stored files, and that a route group guarding a form's `POST` also
+  answers the page at that path.
 - A checkbox or radio that posts on click goes back when the server
   refuses the choice or does not answer, or the reader declines its
   `data-cui-confirm` question. The page showed a choice the server did not
@@ -245,6 +398,54 @@ few lines, and link the PR or the docs page for the rest.
 - `EntityUserStore.CreateUser` and `CreateUserNoPassword` store an empty,
   non-nil role list as no roles. They stored `["user"]` and returned a user
   without roles. Nil still means `["user"]`.
+
+- The leave guard no longer asks about an edit that was taken back: it
+  compares each control with what the page rendered or last saved.
+- Saving one form no longer discards, or asks about, what another guarded form
+  on the same page holds: the redraw puts it back in the same record's form,
+  or shows it when that form is gone. Mark a hidden input `data-hui-carry` when
+  it names the version the edit began from, and `data-hui-carry="new"` when its
+  value differs on every page, which a live region then takes for no change. A form whose action names its record sets
+  `ui.FormConfig.LeaveGuardAnyQuery`, so a notice in the query does not matter
+  ([runtime contract](framework/docs/content/runtime-contract.md)).
+- A live region swapped under a focused control that has no id or other name no
+  longer throws, which held back the regions after it.
+- A refusal that names no field stays as the form's last line until the next
+  answer. It used to leave with its toast after six seconds.
+- A form still sending after a moment shows it on its submit button.
+- A failed navigation says "Could not load this page" instead of naming its
+  path, stays up for eight seconds and clears a bar fixed to the bottom.
+- A form inside a live region follows the redirect of its save even when the
+  region redraws before the answer. The page used to stay as it was.
+- A live or polled region no longer redraws while a control in it waits for
+  its confirm dialog, which made the answer submit nothing.
+- A confirm dialog asks about a form that has a control named
+  `setAttribute` or `removeAttribute`, and a second ask no longer lets the
+  first one's form redraw behind its dialog.
+- A form error goes once the reader changes the field it is about, and a
+  refusal shown in the form is no longer toasted as well while it is in view.
+- An autogrowing `ui.TextArea` stops at 60vh and scrolls, so a long paste no
+  longer pushes the send button screens away.
+- `ui.FileUpload` and `ui.FileDropzone` name a chosen file once.
+- Their prompt says "Choose a file, or drop it here", which is also true on a
+  touch screen. It used to ask for a drop or a click.
+- The leave guard shows what a reader had typed when the form for it is gone
+  after another form's save redraws the page.
+- A field that takes focus scrolls into view with its label.
+- A printed page uses the theme's body font for its text. Only its headings did.
+- `ui.CodeBlock` counts one line as `1 line`.
+- With `--size-widget-bottom` set, a focused control stops above the bar fixed
+  to the bottom instead of under it.
+- A live region that redraws keeps an open `<details>` without an id, such as
+  `ui.Collapsible`, open. It used to shut under the reader.
+- A mailed link or code survives a sign-in the database failed to look up.
+- `__gofastr.refresh()` on a page where nothing holds focus moves none. It
+  used to focus the main landmark, and browsers drew a ring round the page.
+- `ui.OneTimeCode` keeps its cells on one line in a narrow column, and a
+  `ui.SearchInput` with a `size` stops at the width of its container.
+- An auto-growing `ui.TextArea` no longer widens the page when its container
+  is narrower than 20 characters, and inline code in `ui.Markdown` wraps
+  instead of widening a narrow column.
 - **Concurrent Redis replays queue a failed job once.** Over a client
   without `queue.ScriptRunner`, two `ReplayJob` calls for one job could both
   queue it and both report true. Now only the caller whose `LRem` removed the

@@ -3,6 +3,7 @@ package devbrowser
 import (
 	"context"
 	"fmt"
+	"iter"
 	"net/url"
 	"slices"
 	"strings"
@@ -10,8 +11,10 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	cdplog "github.com/chromedp/cdproto/log"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 
@@ -24,6 +27,7 @@ const (
 	quietFor    = 120 * time.Millisecond
 	quietBudget = 6 * time.Second
 	quietPoll   = 30 * time.Millisecond
+	printBudget = time.Second
 )
 
 type Request struct {
@@ -50,6 +54,8 @@ type pageLog struct {
 	console  []string
 	requests []Request
 	reported int
+	arrived  int
+	handled  int
 	lastMove time.Time
 	home     string
 	away     string
@@ -64,17 +70,13 @@ func (l *pageLog) clear() {
 
 func (l *pageLog) follow(tab context.Context) error {
 	messages := chromedp.Console(tab)
-	go func() {
-		for m, err := range messages {
-			if err != nil {
-				return
-			}
-			if line := describeMessage(m); !strings.Contains(line, "[gofastr dev]") && !followsBuilds(m.URL) {
-				l.print(line)
-			}
-		}
-	}()
+	go l.printAll(messages)
 	return chromedp.Listen(tab, func(ev any) {
+		switch ev.(type) {
+		case *runtime.EventConsoleAPICalled, *runtime.EventExceptionThrown, *cdplog.EventEntryAdded:
+			l.count(&l.arrived)
+			return
+		}
 		if dialog, ok := ev.(*page.EventJavascriptDialogOpening); ok {
 			l.print(fmt.Sprintf("dialog: %s %q was accepted", dialog.Type, dialog.Message))
 			// A dialog blocks the page until it is answered, and the answer cannot be sent from the listener itself.
@@ -87,6 +89,36 @@ func (l *pageLog) follow(tab context.Context) error {
 			l.left(nav.Frame.LoaderID)
 		}
 		l.network(ev)
+	})
+}
+
+func (l *pageLog) printAll(messages iter.Seq2[chromedp.ConsoleMessage, error]) {
+	for m, err := range messages {
+		if err != nil {
+			return
+		}
+		if line := describeMessage(m); !strings.Contains(line, "[gofastr dev]") && !followsBuilds(m.URL) {
+			l.print(line)
+		}
+		l.count(&l.handled)
+	}
+}
+
+func (l *pageLog) count(n *int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	*n++
+}
+
+// waitPrinted waits for the lines that arrived so far: chromedp hands them over on another goroutine than the page's answers.
+func (l *pageLog) waitPrinted(ctx context.Context) {
+	l.mu.Lock()
+	want := l.arrived
+	l.mu.Unlock()
+	waitFor(ctx, printBudget, func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.handled >= want
 	})
 }
 
@@ -187,9 +219,11 @@ func (l *pageLog) quiet() bool {
 }
 
 // waitQuiet waits for the page's requests to finish, and reports whether they did. Streams never do, and are not waited for.
-func (l *pageLog) waitQuiet(ctx context.Context) bool {
-	for deadline := time.Now().Add(quietBudget); time.Now().Before(deadline); {
-		if l.quiet() {
+func (l *pageLog) waitQuiet(ctx context.Context) bool { return waitFor(ctx, quietBudget, l.quiet) }
+
+func waitFor(ctx context.Context, budget time.Duration, done func() bool) bool {
+	for deadline := time.Now().Add(budget); time.Now().Before(deadline); {
+		if done() {
 			return true
 		}
 		select {

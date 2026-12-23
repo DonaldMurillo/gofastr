@@ -19,7 +19,7 @@ code:
   - framework/ui/segmented.go
 invariants:
   - id: one-drop-hook-writer
-    rule: The drop module's hooks (data-hui-drop, data-hui-drop-input, -one, -many, -list and -status) are written only by headless.DropHooks, DropListHooks and DropStatusHooks in framework/headless/upload.go, which headless.FileUpload and ui.FileDropzone both call, and FileDropzone's and FileUpload's markup is unchanged by it.
+    rule: The drop module's hooks (data-hui-drop, data-hui-drop-input, -one, -many, -max, -big, -list, -clear and -status) are written only by headless.DropHooks, LimitDrop, DropListHooks, DropClearHooks and DropStatusHooks in framework/headless/upload.go, which headless.FileUpload and ui.FileDropzone both call, and FileDropzone's and FileUpload's markup is unchanged by it.
     enforced_by:
       - test: framework/headless.TestDropHooksHaveOneWriter
       - test: framework/ui.TestDropzoneAndUploadMarkupGolden

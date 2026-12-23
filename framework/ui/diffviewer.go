@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 	"strings"
@@ -22,7 +23,7 @@ const (
 
 // DiffViewerConfig configures a DiffViewer.
 type DiffViewerConfig struct {
-	// Ctx localizes the default split labels; nil uses English.
+	// Ctx localizes the default labels; nil uses English.
 	Ctx context.Context
 	// Patch is the unified-diff body. Required.
 	Patch string
@@ -30,8 +31,10 @@ type DiffViewerConfig struct {
 	// LeftLabel and RightLabel head the split columns ("Old", "New").
 	LeftLabel  string
 	RightLabel string
-	ID         string
-	Class      string
+	// Label is the viewer's accessible name in place of "Code changes".
+	Label string
+	ID    string
+	Class string
 	// ExtraAttrs land on the root, minus class, id and data-cui-*.
 	ExtraAttrs html.Attrs
 }
@@ -61,113 +64,97 @@ func DiffViewer(cfg DiffViewerConfig) render.HTML {
 	for index := range lines {
 		lines[index] = strings.TrimSuffix(lines[index], "\r")
 	}
-	fileHeaders := diffFileHeaders(lines)
 	var sb strings.Builder
-
+	sb.WriteString(`<div class="fui-diff-viewer__body" data-cui-internal="">`)
 	if cfg.Mode == DiffSplit {
-		left := cfg.LeftLabel
-		if left == "" {
-			left = i18nui.DiffOld.Text(cfg.Ctx)
-		}
-		right := cfg.RightLabel
-		if right == "" {
-			right = i18nui.DiffNew.Text(cfg.Ctx)
-		}
-		sb.WriteString(`<div class="fui-diff-viewer__header" data-cui-internal=""><div class="fui-diff-viewer__header-cell">`)
-		sb.WriteString(render.Escape(left))
-		sb.WriteString(`</div><div class="fui-diff-viewer__header-cell">`)
-		sb.WriteString(render.Escape(right))
-		sb.WriteString(`</div></div>`)
-
-		i := 0
-		for i < len(lines) {
-			ln := lines[i]
-			if strings.HasPrefix(ln, "@@") {
-				sb.WriteString(`<div class="fui-diff-viewer__hunk" data-cui-internal="">`)
-				sb.WriteString(render.Escape(ln))
-				sb.WriteString(`</div>`)
-				i++
-				continue
-			}
-			if fileHeaders[i] {
-				sb.WriteString(`<div class="fui-diff-viewer__file" data-cui-internal="">`)
-				sb.WriteString(render.Escape(ln))
-				sb.WriteString(`</div>`)
-				i++
-				continue
-			}
-			var removed, added []string
-			for i < len(lines) {
-				cur := lines[i]
-				if strings.HasPrefix(cur, "@@") || fileHeaders[i] {
-					break
-				}
-				if strings.HasPrefix(cur, "-") {
-					removed = append(removed, cur[1:])
-					i++
-					continue
-				}
-				if strings.HasPrefix(cur, "+") {
-					added = append(added, cur[1:])
-					i++
-					continue
-				}
-				flushSplit(&sb, removed, added)
-				removed, added = nil, nil
-				ctx := cur
-				if strings.HasPrefix(cur, " ") {
-					ctx = cur[1:]
-				}
-				sb.WriteString(`<div class="fui-diff-viewer__row fui-diff-viewer__row--context" data-cui-internal="">`)
-				sb.WriteString(`<div class="fui-diff-viewer__cell"><pre class="fui-diff-viewer__code" tabindex="0">`)
-				sb.WriteString(render.Escape(ctx))
-				sb.WriteString(`</pre></div><div class="fui-diff-viewer__cell"><pre class="fui-diff-viewer__code" tabindex="0">`)
-				sb.WriteString(render.Escape(ctx))
-				sb.WriteString(`</pre></div></div>`)
-				i++
-			}
-			flushSplit(&sb, removed, added)
-		}
+		writeSplitHeader(&sb, cmp.Or(cfg.LeftLabel, i18nui.DiffOld.Text(cfg.Ctx)), cmp.Or(cfg.RightLabel, i18nui.DiffNew.Text(cfg.Ctx)))
+		writeSplit(&sb, lines, diffFileHeaders(lines))
 	} else {
-		for index, ln := range lines {
-			switch {
-			case strings.HasPrefix(ln, "@@"):
-				sb.WriteString(`<div class="fui-diff-viewer__hunk" data-cui-internal="">`)
-				sb.WriteString(render.Escape(ln))
-				sb.WriteString(`</div>`)
-			case fileHeaders[index]:
-				sb.WriteString(`<div class="fui-diff-viewer__file" data-cui-internal="">`)
-				sb.WriteString(render.Escape(ln))
-				sb.WriteString(`</div>`)
-			case strings.HasPrefix(ln, "+"):
-				sb.WriteString(`<div class="fui-diff-viewer__line fui-diff-viewer__line--add" data-cui-internal=""><span class="fui-diff-viewer__gutter">+</span><pre class="fui-diff-viewer__code" tabindex="0">`)
-				sb.WriteString(render.Escape(ln[1:]))
-				sb.WriteString(`</pre></div>`)
-			case strings.HasPrefix(ln, "-"):
-				sb.WriteString(`<div class="fui-diff-viewer__line fui-diff-viewer__line--remove" data-cui-internal=""><span class="fui-diff-viewer__gutter">−</span><pre class="fui-diff-viewer__code" tabindex="0">`)
-				sb.WriteString(render.Escape(ln[1:]))
-				sb.WriteString(`</pre></div>`)
-			default:
-				body := ln
-				if strings.HasPrefix(ln, " ") {
-					body = ln[1:]
-				}
-				sb.WriteString(`<div class="fui-diff-viewer__line fui-diff-viewer__line--context" data-cui-internal=""><span class="fui-diff-viewer__gutter"> </span><pre class="fui-diff-viewer__code" tabindex="0">`)
-				sb.WriteString(render.Escape(body))
-				sb.WriteString(`</pre></div>`)
-			}
-		}
+		writeUnified(&sb, lines, diffFileHeaders(lines))
 	}
+	sb.WriteString(`</div>`)
 
-	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs)
+	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "role", "tabindex", "aria-label")
 	if attrs == nil {
 		attrs = map[string]string{}
 	}
 	attrs["class"] = cls
+	attrs["role"], attrs["tabindex"], attrs["aria-label"] = "group", "0", cmp.Or(cfg.Label, i18nui.DiffLabel.Text(cfg.Ctx))
 	if cfg.ID != "" {
 		attrs["id"] = cfg.ID
 	}
 	return diffViewerStyle.WrapHTML(render.Tag("div", attrs, render.HTML(sb.String())))
+}
+
+func writeSplitHeader(sb *strings.Builder, left, right string) {
+	sb.WriteString(`<div class="fui-diff-viewer__header" data-cui-internal=""><div class="fui-diff-viewer__header-cell">`)
+	sb.WriteString(render.Escape(left))
+	sb.WriteString(`</div><div class="fui-diff-viewer__header-cell">`)
+	sb.WriteString(render.Escape(right))
+	sb.WriteString(`</div></div>`)
+}
+
+func writeDiffHeading(sb *strings.Builder, line string, file bool) bool {
+	kind := "hunk"
+	if !strings.HasPrefix(line, "@@") {
+		if !file {
+			return false
+		}
+		kind = "file"
+	}
+	sb.WriteString(`<div class="fui-diff-viewer__` + kind + `" data-cui-internal="">`)
+	sb.WriteString(render.Escape(line))
+	sb.WriteString(`</div>`)
+	return true
+}
+
+func writeUnified(sb *strings.Builder, lines []string, fileHeaders []bool) {
+	for index, ln := range lines {
+		if writeDiffHeading(sb, ln, fileHeaders[index]) {
+			continue
+		}
+		kind, gutter := "context", " "
+		switch {
+		case strings.HasPrefix(ln, "+"):
+			kind, gutter = "add", "+"
+		case strings.HasPrefix(ln, "-"):
+			kind, gutter = "remove", "−"
+		}
+		sb.WriteString(`<div class="fui-diff-viewer__line fui-diff-viewer__line--` + kind + `" data-cui-internal=""><span class="fui-diff-viewer__gutter">` + gutter + `</span><pre class="fui-diff-viewer__code">`)
+		sb.WriteString(render.Escape(diffText(ln)))
+		sb.WriteString(`</pre></div>`)
+	}
+}
+
+func diffText(ln string) string {
+	if ln != "" && strings.ContainsRune("+- ", rune(ln[0])) {
+		return ln[1:]
+	}
+	return ln
+}
+
+func writeSplit(sb *strings.Builder, lines []string, fileHeaders []bool) {
+	var removed, added []string
+	flush := func() {
+		flushSplit(sb, removed, added)
+		removed, added = nil, nil
+	}
+	for i, ln := range lines {
+		switch {
+		case strings.HasPrefix(ln, "@@"), fileHeaders[i]:
+			flush()
+			writeDiffHeading(sb, ln, fileHeaders[i])
+		case strings.HasPrefix(ln, "-"):
+			removed = append(removed, ln[1:])
+		case strings.HasPrefix(ln, "+"):
+			added = append(added, ln[1:])
+		default:
+			flush()
+			cell := `<div class="fui-diff-viewer__cell"><pre class="fui-diff-viewer__code">` + render.Escape(diffText(ln)) + `</pre></div>`
+			sb.WriteString(`<div class="fui-diff-viewer__row fui-diff-viewer__row--context" data-cui-internal="">` + cell + cell + `</div>`)
+		}
+	}
+	flush()
 }
 
 func diffFileHeaders(lines []string) []bool {
@@ -231,14 +218,14 @@ func flushSplit(sb *strings.Builder, removed, added []string) {
 		sb.WriteString(`<div class="fui-diff-viewer__row" data-cui-internal="">`)
 		sb.WriteString(`<div class="fui-diff-viewer__cell fui-diff-viewer__cell--remove">`)
 		if i < len(removed) {
-			sb.WriteString(`<pre class="fui-diff-viewer__code" tabindex="0">`)
+			sb.WriteString(`<pre class="fui-diff-viewer__code">`)
 			sb.WriteString(render.Escape(removed[i]))
 			sb.WriteString(`</pre>`)
 		}
 		sb.WriteString(`</div>`)
 		sb.WriteString(`<div class="fui-diff-viewer__cell fui-diff-viewer__cell--add">`)
 		if i < len(added) {
-			sb.WriteString(`<pre class="fui-diff-viewer__code" tabindex="0">`)
+			sb.WriteString(`<pre class="fui-diff-viewer__code">`)
 			sb.WriteString(render.Escape(added[i]))
 			sb.WriteString(`</pre>`)
 		}
@@ -256,8 +243,16 @@ func diffViewerCSS(_ style.Theme) string {
   line-height: var(--leading-normal, 1.5);
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
   border-radius: var(--radii-md, 8px);
-  overflow: clip;
+  overflow-x: auto;
   background: var(--color-surface, #FFFFFF);
+}
+[data-cui-comp="ui-diff-viewer"]:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+[data-cui-comp="ui-diff-viewer"] .fui-diff-viewer__body {
+  inline-size: max-content;
+  min-inline-size: 100%;
 }
 [data-cui-comp="ui-diff-viewer"] .fui-diff-viewer__hunk {
   padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
@@ -289,7 +284,6 @@ func diffViewerCSS(_ style.Theme) string {
   padding: 0;
   font: inherit;
   white-space: pre;
-  overflow-x: auto;
 }
 [data-cui-comp="ui-diff-viewer"] .fui-diff-viewer__line--add {
   background: color-mix(in oklab, var(--color-success, #166534) 12%, transparent);

@@ -87,7 +87,7 @@ Pages call native capabilities over the authenticated bridge (`__gofastr.desktop
 | `dialogs` | `openFile`, `saveFile`, `openFolder` | none (user-mediated) |
 | `clipboard` | `readText`, `writeText` | `clipboard:read`, `clipboard:write` |
 | `notifications` | `show` | `notifications:show` |
-| `fs` | `readText`, `writeText`, `stat`, `list` | `fs:read`, `fs:write` |
+| `fs` | `readText`, `writeText`, `stat`, `list`, `reveal`, `showFolder` | `fs:read`, `fs:write` |
 | `tray` | `setTitle` | none |
 | `state` | `get`, `set`, `delete`, `keys` | none (`page.` prefix only) |
 | `preferences` | `get`, `set` | none (declared keys only) |
@@ -98,6 +98,23 @@ Pages call native capabilities over the authenticated bridge (`__gofastr.desktop
 `fs` can only touch paths returned by a `dialogs` call during the current session (or explicitly granted in Go via `Battery.AllowPath` / `Battery.AllowFolder`):
 - `openFile` and `saveFile` grant only the exact returned file paths for `fs.stat`, `fs.readText`, and `fs.writeText` — never siblings or parent directories.
 - `openFolder` grants `fs.stat`, `fs.readText` and `fs.list` on the picked folder and everything under it, and never `fs.writeText` (saving requires a `saveFile` dialog). Reads inside an allowed folder go through an `os.Root` opened on the path the folder resolved to when it was picked, so symlinks and `..` cannot escape, and a folder later replaced by a symlink elsewhere is refused.
+- `fs.reveal` and `fs.showFolder` take any path `fs.stat` accepts, under the same `fs:read` permission.
+
+### Showing a file in Finder, Explorer or the Linux file manager
+
+After an export, show the user where the file went:
+
+```go
+fm := d.Shell().FileManager()
+err := fm.Reveal(ctx, exportedFile)   // opens its folder with the file selected
+err = fm.ShowFolder(ctx, exportsDir)  // opens the folder itself
+```
+
+Both take an absolute path that exists. They answer `invalid_input` for a relative path or a `ShowFolder` target that is not a folder, `not_found` for a missing one and `cancelled` when the context ends. Go code needs no grant; a page calls `fs.reveal` or `fs.showFolder` with a granted path. Neither ever opens the file or starts an app bundle.
+
+> **Not tested yet:** opening Finder on a real Mac ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209)) and Explorer on a real Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210)). Linux is tested.
+
+On Linux the shell asks the file manager over the session bus (`org.freedesktop.FileManager1`: GNOME Files, Dolphin, Nemo, Caja and others). When none answers, both calls open the folder in the default folder app, without selecting the file, and answer `unsupported` when there is no such app.
 
 Register custom Go capabilities before `Run` with `Register(Capability)` (the registry freezes when the window opens). A plugin does it from its `Init`: `desktop.FromApp(app)` returns the battery (and an error when none is registered), then call `Register` on it.
 
@@ -120,11 +137,48 @@ Every call goes through one POST route (`/__gofastr/desktop/call/{cap}/{method}`
 | Verb | Purpose |
 | --- | --- |
 | `gofastr desktop run` | Build and launch the desktop app in dev mode |
-| `gofastr desktop build --id <rev.dns> --name <Name>` | Package a `.app` bundle (macOS, ad-hoc signed by default; `--sign`, `--notarize`, `--scheme`), `.exe` + `WebView2Loader.dll` (Windows; `--sign`, `--zip`), or ELF / `--format=tar.gz` (Linux). Use `--launch-args` + `desktop.LaunchArgs` when desktop mode is a subcommand. |
+| `gofastr desktop build --id <rev.dns> --name <Name>` | Package a `.app` bundle (macOS, ad-hoc signed by default; `--sign`, `--notarize`, `--zip`, `--scheme`), `.exe` + `WebView2Loader.dll` (Windows; `--sign`, `--zip`), or ELF / `--format=deb` / `--format=tar.gz` (Linux). See [what a person can install without a terminal](#files-a-person-can-install-without-a-terminal). `--resources=<dir>` packages [files and helper programs](#shipping-files-and-helper-programs-with-the-app). Use `--launch-args` + `desktop.LaunchArgs` when desktop mode is a subcommand. |
 | `gofastr desktop install / uninstall` | Per-user Linux install/uninstall of an extracted `tar.gz` bundle; an installed app can auto-update |
 | `gofastr desktop types` | Generate `desktop.d.ts` TypeScript definitions for registered capabilities |
 | `gofastr desktop keygen -o <path>` | Mint an ed25519 keypair for signed update feeds |
 | `gofastr desktop feed --key ... --version ... --platform ... --archive ... --url ...` | Build and sign `manifest.json` + `manifest.json.sig`; `--archive` is the `.app` zip (macOS), the `--zip` output (Windows) or the `--format=tar.gz` archive (Linux) |
+
+### Files a person can install without a terminal
+
+| System | Build with | What the person does |
+| --- | --- | --- |
+| macOS | `--sign=<Developer ID> --notarize` | Opens `<Name>.zip` and moves the app to Applications |
+| macOS, not notarized | `--zip`, on a Mac, where the app gets at least an ad-hoc signature | The same, then allows the app in System Settings, Privacy & Security, because macOS blocks it the first time |
+| Windows | `--zip` | Extracts the `.zip` in Explorer and opens `<Name>.exe`. Without a signature SmartScreen may warn first |
+| Debian, Ubuntu and systems built on them | `--format=deb --maintainer="Name <email>"` | Opens the `.deb`, which starts the system's software installer |
+
+The `.deb` is written in Go, so it can be built on any Linux machine without `dpkg`. It installs for every user of the computer: the app under `/usr/lib/<package>`, a command `/usr/bin/<app id>`, a menu entry, an icon and, with `--scheme`, the link handler. It runs no install scripts. The package name is the app id in lower case, `--maintainer` is public inside it, and it asks the system for GTK 3 and WebKitGTK 4.1 (Debian 12, Ubuntu 22.04 or later). It is not signed: people trust it for where they got it, unless you serve it from a signed apt repository.
+
+**An app installed from a `.deb` does not update itself.** Its files belong to the administrator, so `InstallUpdate` answers `unsupported`. Publish a new `.deb` with a higher `--version`; opening it replaces the installed one. For self-updating apps, and for other Linux distributions, use `--format=tar.gz` with `gofastr desktop install`. Install an app one way only: with both, the menu shows the per-user copy.
+
+### Shipping files and helper programs with the app
+
+`gofastr desktop build --resources=<dir>` copies a folder into the packaged app: data files, command-line tools, anything too large or not suited to `go:embed`. `desktop.ResourceDir` finds it at run time:
+
+```go
+dir, err := desktop.ResourceDir()
+if err != nil {
+	return err
+}
+out, err := exec.CommandContext(ctx, filepath.Join(dir, "bin", "converter"), input).Output()
+```
+
+> **Not tested yet:** a packaged app with this folder on a real Mac ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209)) or Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210)), its signing and its updates included. Linux is tested.
+
+- **Where it goes:** `Contents/Resources/resources` in a macOS bundle, `<Name>.resources` beside `<Name>.exe`, `resources/` in a Linux archive. A `.deb` keeps the Linux layout under `/usr/lib/<package>`. Linux needs `--format=deb` or `--format=tar.gz`: a plain executable carries no folder.
+- **While developing:** `gofastr desktop run` packages nothing. Set `GOFASTR_DESKTOP_RESOURCES` to the absolute path of the folder. A packaged app ignores the variable, so nothing in a user's environment can point it at other programs.
+- **What it can hold:** regular files with printable UTF-8 names without a backslash, up to 20,000 of them, each up to 1 GiB. A link is refused; package a copy of its target. An empty folder is left out. A macOS build also refuses an `.app`, `.framework`, `.xpc` or `.bundle` inside, which codesign must sign as a whole.
+- **Executable files:** a macOS or Linux build keeps each file's execute bit, so set it on your helper programs. `gofastr desktop build` packages for the system it runs on; build each helper for that system and the architecture you package for.
+- **Signing on macOS:** every program and library in the folder is signed before the bundle, with the same identity, hardened runtime and `--entitlements`. If one fails to sign, the build reports it as it does for the app.
+- **Signing on Windows:** `--sign` also signs each `.exe` and `.dll` in the folder that has no signature. The app's executable carries a digest of the folder, and an update whose folder does not match it is refused.
+- **On Linux:** `manifest.json` in the `tar.gz` lists every file, so install, update and uninstall check, replace and remove them with the app. The package manager does this for a `.deb`.
+- **Read only:** an update replaces the folder, and a changed file breaks the macOS signature and makes a Linux uninstall refuse. Write to the app's data directory instead.
+- **Updates:** the folder counts towards the 256 MiB download limit. In a `.zip`, which macOS and Windows updates use, no single file may be over 256 MiB either, even when it compresses well: `gofastr desktop feed` refuses such an archive. On Windows, stop helpers that are still running before the user installs an update, because Windows does not replace a folder in use; the update is then undone. Apps already released with a GoFastr older than this flag cannot update to a build that has the folder on Windows or Linux. Release one version without `--resources` first, or ask those users to install again.
 
 ## Testing
 
@@ -134,7 +188,7 @@ The harness plays three roles:
 
 - the page: `h.Get`, `h.Post`, `h.Call(cap, method, input)` (then `AssertOK(t)` or `AssertCode(t, desktop.CodeDenied)`), and `h.Stranger()` for a local caller with no window cookie;
 - the user: `h.ClickMenu`, `h.ClickTray`, `h.PressKey`, `h.OpenSettings`, `h.CloseWindow`, and `h.Answer` for the next permission prompts;
-- the record: `h.Shell.Notifications()`, `h.Events()`, `h.Navigations()`.
+- the record: `h.Shell.Notifications()`, `h.Shell.FileManagerCalls()`, `h.Events()`, `h.Navigations()`.
 
 For full WebView e2e runs on macOS, use `desktoptest.NativeMain` and `desktoptest.Native(t)` with `-tags desktop_e2e`; the native shell exposes a `desktop.NativeDriver` that fires menus and tray rows by title.
 

@@ -592,6 +592,10 @@ func defaultSkeleton(def Definition, slots map[string]render.HTML) render.HTML {
 	return render.HTML(b.String())
 }
 
+// cornerBottom keeps corner widgets, the toasts among them, off the page's edge. An app with a bar
+// fixed to the bottom sets --size-widget-bottom to clear it.
+const cornerBottom = "var(--size-widget-bottom, calc(var(--spacing-sm, 4px) * 5))"
+
 func widgetCSS(def Definition) string {
 	theme := style.DefaultTheme()
 	ss := style.NewStyleSheet(theme)
@@ -632,8 +636,8 @@ func widgetCSS(def Definition) string {
 		End()
 
 	for _, p := range []struct{ cls, top, right, bottom, left string }{
-		{"cui-pos-bottom-right", "", "calc(var(--spacing-sm, 4px) * 5)", "calc(var(--spacing-sm, 4px) * 5)", ""},
-		{"cui-pos-bottom-left", "", "", "calc(var(--spacing-sm, 4px) * 5)", "calc(var(--spacing-sm, 4px) * 5)"},
+		{"cui-pos-bottom-right", "", "calc(var(--spacing-sm, 4px) * 5)", cornerBottom, ""},
+		{"cui-pos-bottom-left", "", "", cornerBottom, "calc(var(--spacing-sm, 4px) * 5)"},
 		{"cui-pos-top-right", "calc(var(--spacing-sm, 4px) * 5)", "calc(var(--spacing-sm, 4px) * 5)", "", ""},
 		{"cui-pos-top-left", "calc(var(--spacing-sm, 4px) * 5)", "", "", "calc(var(--spacing-sm, 4px) * 5)"},
 		{"cui-pos-top", "0", "0", "", "0"},
@@ -658,7 +662,7 @@ func widgetCSS(def Definition) string {
 		Set("top", "calc(var(--spacing-sm, 4px) * 5)", "left", "50%", "transform", "translateX(-50%)").
 		End()
 	ss.Rule(".cui-pos-bottom-center").
-		Set("bottom", "calc(var(--spacing-sm, 4px) * 5)", "left", "50%", "transform", "translateX(-50%)").
+		Set("bottom", cornerBottom, "left", "50%", "transform", "translateX(-50%)").
 		End()
 
 	ss.Rule(".cui-pos-edge-left").
