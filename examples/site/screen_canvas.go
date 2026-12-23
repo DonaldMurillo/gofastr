@@ -23,7 +23,9 @@ func mountCanvasDemo(r *router.Router) {
 	r.Get("/__site/canvas/latency", http.HandlerFunc(serveLatency))
 	r.Get("/__site/canvas/latency/select", http.HandlerFunc(serveLatencySelect))
 	r.Get("/__site/canvas/pages", http.HandlerFunc(serveDocsRegion))
-	r.Get("/__site/canvas/pages.png", http.HandlerFunc(serveDocsPNG))
+	for path := range docsPNG {
+		r.Get(path, http.HandlerFunc(serveDocsPNG))
+	}
 	r.Get("/__site/canvas/points", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeFragment(w, pointsRegion()) }))
 }
 

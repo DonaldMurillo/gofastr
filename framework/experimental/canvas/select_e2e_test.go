@@ -439,11 +439,23 @@ func TestFocusStaysWhereTheReaderPutIt(t *testing.T) {
 
 func TestABoxStaysOnItsPage(t *testing.T) {
 	tab := slideTab(t)
-	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), poll(markJS+` !== 'none'`),
-		run(`window.__gofastr.navigate('/every')`), poll(`!!document.querySelector('#every canvas')?.style.width`),
-		run(`window.__gofastr.navigate('/slide?again=1')`), poll(`!!document.querySelector('#slide canvas')?.style.width`))
+	mark := func() {
+		chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), poll(markJS+` !== 'none'`))
+	}
+	open := func(page, id string) {
+		chromedptest.MustDo(t, tab, run(`window.__gofastr.navigate('`+page+`')`),
+			poll(`location.pathname + location.search === '`+page+`' && !!document.querySelector('#`+id+` canvas')?.style.width`))
+	}
+	mark()
+	open("/every", "every")
+	open("/slide?again=1", "slide")
 	if got := ask(t, tab, markJS); got != "none" {
-		t.Errorf("a box marked on another page is drawn at %s", got)
+		t.Errorf("a box marked two pages ago is drawn at %s", got)
+	}
+	mark()
+	open("/slide?again=2", "slide")
+	if got := ask(t, tab, markJS); got != "none" {
+		t.Errorf("a box marked on the page before is drawn at %s", got)
 	}
 }
 

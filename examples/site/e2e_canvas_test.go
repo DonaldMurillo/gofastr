@@ -1,12 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"image/png"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -230,15 +230,24 @@ func TestCanvasDemoKeepsRequestsOnTheEdge(t *testing.T) {
 }
 
 func TestCanvasDemoPNG(t *testing.T) {
-	for _, query := range []string{"", "?order=name", "?scheme=dark", "?order=name&scheme=dark"} {
-		img, err := png.Decode(bytes.NewReader([]byte(get(t, http.HandlerFunc(serveDocsPNG), "/"+query, http.StatusOK))))
-		if err != nil {
-			t.Errorf("%s: %v", query, err)
+	r := router.New()
+	mountCanvasDemo(r)
+	links := regexp.MustCompile(`href="([^"]+\.png)"`).FindAllStringSubmatch(string(docsControls()), -1)
+	if len(links) != 2 || links[0][1] == links[1][1] {
+		t.Fatalf("the page links to %v, want a light and a dark picture", links)
+	}
+	files, exported := docsPictures(), slices.Contains(newTestApp(t).Batteries.Names(), "site-canvas-pictures")
+	for _, link := range links {
+		body := get(t, r, link[1], http.StatusOK)
+		if img, err := png.Decode(strings.NewReader(body)); err != nil {
+			t.Errorf("%s: %v", link[1], err)
 		} else if size := img.Bounds().Size(); size.X != 1040 || size.Y != 896 {
-			t.Errorf("%s: the picture is %v", query, size)
+			t.Errorf("%s: the picture is %v", link[1], size)
+		}
+		if !exported || string(files[link[1]]) != body {
+			t.Errorf("%s is not in the static export", link[1])
 		}
 	}
-	get(t, http.HandlerFunc(serveDocsPNG), "/?order=size", http.StatusNotFound)
 }
 
 func get(t *testing.T, h http.Handler, target string, status int) string {
