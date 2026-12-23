@@ -2,6 +2,7 @@ package headless
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/chromedp/chromedp"
@@ -165,5 +166,35 @@ func TestE2E_OneTimeCodeCanonicalAutofill(t *testing.T) {
 	})()`)
 	if got != "012345/789012/78_012/78012" {
 		t.Fatalf("canonical input/change and cell deletion: %q", got)
+	}
+}
+
+// The browser honours autofocus once per document, so a code a client
+// navigation brings takes focus from the page, and from nothing in use.
+func TestE2E_OneTimeCodeAutofocusAfterArrival(t *testing.T) {
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	code := func(id string) string {
+		return string(OneTimeCode(OneTimeCodeProps{Name: "code", ID: id, Digits: 4, Autofocus: true}, nil))
+	}
+	ctx := behaviorPage(t, startBehaviorServer(t, `<button id="busy">Busy</button><main id="page" tabindex="-1"></main><div id="first">`+code("one")+`</div>`))
+	if !pollTrue(ctx, `document.activeElement?.closest('#first') && document.activeElement.getAttribute('data-hui-otp-cell') === '0'`) {
+		t.Fatal("a fresh page did not put the cursor in the first cell")
+	}
+	for from, want := range map[string]string{"page": "0", "busy": "null"} {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+			const page = document.getElementById('page');
+			document.getElementById('`+from+`').focus();
+			page.innerHTML = `+strconv.Quote(code("two"))+`;
+			window.__gofastr._moduleScanners['headless-otp'](page);
+			window.settled = false;
+			requestAnimationFrame(() => requestAnimationFrame(() => { window.settled = true; }));
+		})()`)); err != nil {
+			t.Fatal(err)
+		}
+		if !pollTrue(ctx, `window.settled && String(document.activeElement.getAttribute('data-hui-otp-cell')) === '`+want+`'`) {
+			t.Errorf("from %s the focus is not where it should be, cell %s", from, want)
+		}
 	}
 }

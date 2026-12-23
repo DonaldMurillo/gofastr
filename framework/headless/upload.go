@@ -1,6 +1,8 @@
 package headless
 
 import (
+	"strconv"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -12,6 +14,7 @@ const (
 	PartDropHint  Part = "drop-hint"
 	PartDropInput Part = "drop-input"
 	PartDropList  Part = "drop-list"
+	PartDropClear Part = "drop-clear"
 )
 
 // FileUploadProps is a file picker with a drop target.
@@ -23,11 +26,15 @@ type FileUploadProps struct {
 	Label string
 	CTA   string
 	// Hint is the accepted types and size, described as ID+"-accept".
-	Hint        string
-	Accept      string
-	Multiple    bool
-	Required    bool
-	Disabled    bool
+	Hint string
+	// MaxMB refuses a larger file as it is chosen; the server still checks. 0 is no limit.
+	MaxMB    int
+	Accept   string
+	Multiple bool
+	Required bool
+	Disabled bool
+	// Clearable adds a button that takes the chosen files back.
+	Clearable   bool
 	Invalid     bool
 	DescribedBy string
 
@@ -38,8 +45,7 @@ type FileUploadProps struct {
 	ExtraAttrs html.Attrs
 }
 
-// FileUpload renders a file input whose label is the drop zone; it panics
-// without Name, ID or Label.
+// FileUpload renders a file input whose label is the drop zone; it panics without Name, ID or Label.
 func FileUpload(p FileUploadProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
 	if p.Name == "" {
@@ -79,10 +85,16 @@ func FileUpload(p FileUploadProps, s Classes) render.HTML {
 			Attrs(map[string]string{"id": hintID}), render.Text(p.Hint)))
 	}
 
-	return b.El("div", PartRoot, DropHooks(p.ID, p.Strings),
+	root := LimitDrop(DropHooks(p.ID, p.Strings), p.MaxMB, p.Strings)
+	clear := render.HTML("")
+	if p.Clearable {
+		clear = b.El("button", PartDropClear, DropClearHooks(), render.Text(p.Strings.Resolve().FileClear))
+	}
+	return b.El("div", PartRoot, root,
 		b.El("label", PartDropZone, Internal(Attrs(map[string]string{"for": p.ID})), zoneKids...),
 		b.El("input", PartDropInput, Internal(input)),
 		b.El("ul", PartDropList, DropListHooks()),
+		clear,
 		b.El("span", PartStatus, DropStatusHooks()),
 	)
 }
@@ -98,14 +110,29 @@ func DropHooks(inputID string, s *Strings) html.Attrs {
 	}), "data-hui-drop")
 }
 
-// DropListHooks returns the attributes of the list the drop module fills
-// with the picked names.
+// LimitDrop adds the size limit, in megabytes, to a drop root's hooks. 0 adds nothing.
+func LimitDrop(root html.Attrs, maxMB int, s *Strings) html.Attrs {
+	if maxMB > 0 {
+		if root == nil {
+			root = html.Attrs{}
+		}
+		root["data-hui-drop-max"] = strconv.Itoa(maxMB)
+		root["data-hui-drop-big"] = s.Resolve().FileTooBig
+	}
+	return root
+}
+
+// DropClearHooks returns the attributes of the button that takes chosen files back; its words are Strings.FileClear.
+func DropClearHooks() html.Attrs {
+	return Internal(Mark(Attrs(map[string]string{"type": "button"}), "hidden", "data-hui-drop-clear"))
+}
+
+// DropListHooks returns the attributes of the list the drop module fills with the picked names.
 func DropListHooks() html.Attrs {
 	return Internal(Mark(Attrs(map[string]string{"role": "list"}), "data-hui-drop-list"))
 }
 
-// DropStatusHooks returns the attributes of the status the drop module
-// announces a pick in.
+// DropStatusHooks returns the attributes of the status the drop module announces a pick in.
 func DropStatusHooks() html.Attrs {
 	return Internal(Mark(Attrs(map[string]string{"role": "status"}), "data-hui-drop-status"))
 }
@@ -124,12 +151,13 @@ func joinIDs(a, b string) string {
 func init() {
 	Register(Spec{
 		Name:    "FileUpload",
-		Anatomy: []Part{PartRoot, PartDropZone, PartText, PartDropCTA, PartDropHint, PartDropInput, PartDropList, PartStatus},
+		Anatomy: []Part{PartRoot, PartDropZone, PartText, PartDropCTA, PartDropHint, PartDropInput, PartDropList, PartDropClear, PartStatus},
 		Hooks: []string{"data-hui-drop", "data-hui-drop-input", "data-hui-drop-list",
-			"data-hui-drop-status", "data-hui-drop-one", "data-hui-drop-many"},
+			"data-hui-drop-status", "data-hui-drop-one", "data-hui-drop-many",
+			"data-hui-drop-max", "data-hui-drop-big", "data-hui-drop-clear"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return FileUpload(FileUploadProps{Name: "seam-upload", ID: "seam-upload",
-				Label: "Drag an archive here, or ", CTA: "choose a file", Parts: parts}, s)
+				Label: "Drag an archive here, or ", CTA: "choose a file", Clearable: true, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
@@ -139,6 +167,12 @@ func init() {
 				HTML: FileUpload(FileUploadProps{Name: "backup", ID: "backup",
 					Label: "Drag an archive here, or ", CTA: "choose a file",
 					Hint: ".tar.gz up to 2 GB", Accept: ".tar.gz"}, s),
+			}, {
+				Name: "with a limit",
+				Why:  "a file over the limit is refused as it is chosen, and the chosen one can be taken back",
+				HTML: FileUpload(FileUploadProps{Name: "photo", ID: "photo",
+					Label: "Drag a photo here, or ", CTA: "choose a file",
+					Hint: "Up to 5 MB", MaxMB: 5, Clearable: true}, s),
 			}}
 		},
 	})

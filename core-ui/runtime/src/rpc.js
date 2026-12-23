@@ -114,7 +114,7 @@
   const _gone = (form, e) => e !== NS._navShown || form && !_conn(form);
   // _errToast says a request failed, through the toasts module or its
   // fallback.
-  const _et = (title, body) => NS._toastOrFallback?.({ variant: 'error', title, body, ttl: 6000 });
+  const _et = (title, body, lost) => NS._toastOrFallback?.({ variant: 'error', title, body, ttl: 6000, lost });
 
   // hasFormErrors reports whether form shows an error: the validation
   // summary a server-rendered form marks data-hui-form-errors (any child
@@ -162,6 +162,9 @@
     return _rpc(src, opts, { url, method, body, headers, a: [url, method, enctype, null, null, null] });
   }
 
+
+  // _rz holds the edit of a form its save has just emptied, for a moment.
+  const _rz = new WeakMap();
 
   // A clicked checkbox or radio shows the reader's choice before the
   // server has it, so each request that carries choices is recorded while
@@ -249,6 +252,9 @@
     const src = p || _isF(node) ? node : node.form;
     const once = src === node && method === 'POST' && !opts?.input;
     const reset = !p && src === node && _ha(node, 'data-cui-rpc-reset');
+    // The second press of a pair, landing after the first one's answer
+    // emptied the form, would only earn an error about empty fields.
+    if (_rz.has(node) && _eq(_rz.get(node), _edit(node))) return;
     // sig is a POST form's destination + payload, its lock's key.
     let body = p ? p.body : (a ? a[5] : _ga(node, 'data-cui-rpc-body'));
     const en = p ? a[2] : ((a ? a[2] : src && _ga(src, 'enctype')) || '').toLowerCase();
@@ -382,6 +388,7 @@
     if (once) _lk(node, sig, tok);
     if (src) _eds.add(edit);
     let got; // answered (2: refused): a later throw is no network failure
+    const off = navigator.onLine === false;
     try {
       if (!p && !NS._originOK(url)) return;
       const r = await NS.fetch(NS._lp?.(url) ?? url, {
@@ -413,14 +420,19 @@
         NS._inval?.(r);
         if (ro && method !== 'GET') NS.invalidate(ro);
       }
-      if (gone()) return;
+      // A plain form follows its own redirect even when a live region
+      // already redrew without it: the write went through on this page.
+      if (st() || _gone(p && r.redirected ? 0 : src, tok.e)) return;
       if (r.redirected) {
         if (p) {
           if (r.url) {
             if (!NS._originOK(r.url)) throw new Error('cross-origin redirect');
             const s = same();
             if (!r.ok || s) _res(src, r.ok);
-            if (s) location.assign(r.url);
+            if (s) {
+              await NS._carry?.(r);
+              _gone(0, tok.e) || location.assign(r.url);
+            }
             return;
           }
         } else {
@@ -511,7 +523,7 @@
       // Refresh edit after reset so the runtime's own reset never reads
       // as a newer edit when an open or navigate checks left() below.
       // What it shows counts as accepted now, over any request out.
-      if (reset && !e) HTMLFormElement.prototype.reset.call(node), edit.splice(0, edit.length, ..._edit(src)), edit.forEach((c) => c?.type && _has.set(c, [++_seq, c.checked]));
+      if (reset && !e) HTMLFormElement.prototype.reset.call(node), edit.splice(0, edit.length, ..._edit(src)), edit.forEach((c) => c?.type && _has.set(c, [++_seq, c.checked])), _rz.set(node, edit), setTimeout(() => _rz.delete(node), 250);
 
       // data-cui-rpc-after-done is written through dataset so repeated clicks
       // cannot reapply one-shot text or disabled state.
@@ -549,7 +561,8 @@
         // press submit again and duplicate it.
         console.error('[gofastr] form submit could not complete', err);
         _res(src, false);
-        NS.toast?.({ variant: 'error', title: NS.say('runtime.submit_failed', 'Could not complete that submission.'), ttl: 6000 });
+        NS.toast?.({ variant: 'error', title: NS.say('runtime.submit_failed', 'Could not complete that submission.'),
+          body: got ? '' : off ? NS.say('runtime.submit_offline', 'You are offline, so nothing was sent.') : NS.say('runtime.submit_lost', 'No answer came back. Check whether it went through before sending it again.'), ttl: 6000, lost: !got });
         return;
       }
       // A form fetch that never answered (offline) toasts, opted in or
@@ -557,7 +570,7 @@
       const lost = src && !got;
       lost && _res(src, false);
       const text = NS.say('runtime.network_error', 'Network error: please try again');
-      if (lost || et !== null) _et(et || NS.say('runtime.request_failed', 'Request failed'), text);
+      if (lost || et !== null) _et(et || NS.say('runtime.request_failed', 'Request failed'), text, lost);
       if (sn) NS.setSignal(sn, { ok: false, status: 0, text });
     } finally {
       // First: the form's hold ends whatever the cleanup below meets,

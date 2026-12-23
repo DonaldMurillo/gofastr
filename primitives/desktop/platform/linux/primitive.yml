@@ -8,6 +8,10 @@ docs:
 on_change:
   - Many of its tests need a display, D-Bus or the GTK stack and skip without them; run them under the Linux desktop CI job before merging.
 invariants:
+  - id: file-manager-over-the-bus-then-the-default-app
+    rule: Reveal and ShowFolder call org.freedesktop.FileManager1 on the local session bus with file URIs, open the folder in the default inode/directory app when no service answers, and answer unsupported without naming the path when there is no such app.
+    enforced_by:
+      - test: battery/desktop/linux.TestNativeFileManager
   - id: frame-needs-real-overlap
     rule: placement.Restore keeps a remembered frame only when it overlaps a screen by at least 100 by 50, and otherwise centres a default frame no larger than the first usable screen.
     enforced_by:

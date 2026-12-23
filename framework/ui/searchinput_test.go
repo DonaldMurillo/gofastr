@@ -31,6 +31,22 @@ func TestSearchInputActionVariantKeepsBoxStyle(t *testing.T) {
 	}
 }
 
+func TestSearchInputSubmitButton(t *testing.T) {
+	h := string(SearchInput(SearchInputConfig{Name: "q", ID: "q", Action: "/search", SubmitLabel: "Find <it>"}))
+	if !strings.Contains(h, `type="submit"`) || !strings.Contains(h, "Find &lt;it&gt;") || strings.Index(h, "</label>") > strings.Index(h, `type="submit"`) {
+		t.Errorf("the submit button should follow the field's label, inside the form:\n%s", h)
+	}
+	if strings.Contains(string(SearchInput(SearchInputConfig{Name: "q", ID: "q", Action: "/search"})), `type="submit"`) {
+		t.Error("no SubmitLabel should mean no button")
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("SubmitLabel without Action should panic")
+		}
+	}()
+	SearchInput(SearchInputConfig{Name: "q", ID: "q", SubmitLabel: "Search"})
+}
+
 func TestSearchInputRequiresName(t *testing.T) {
 	defer func() {
 		if recover() == nil {
@@ -198,5 +214,25 @@ func TestSearchInputTypedValueAndLabel(t *testing.T) {
 		if strings.Contains(input, banned) {
 			t.Errorf("typed Value/Label should take precedence over ExtraAttrs (%q):\n%s", banned, input)
 		}
+	}
+}
+
+// TestSearchInputKeepsThePagesWords: the browser would refill the field on
+// Back with the next search's words, beside this page's results.
+func TestSearchInputKeepsThePagesWords(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg  SearchInputConfig
+		want string
+	}{
+		"get":   {SearchInputConfig{Name: "q", ID: "q", Action: "/find", Value: "cache"}, `autocomplete="off"`},
+		"empty": {SearchInputConfig{Name: "q", ID: "q", Action: "/find"}, `autocomplete="off"`},
+		"own":   {SearchInputConfig{Name: "q", ID: "q", Action: "/find", ExtraAttrs: map[string]string{"autocomplete": "on"}}, `autocomplete="on"`},
+	} {
+		if got := string(SearchInput(tc.cfg)); !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %s lacks %s", name, got, tc.want)
+		}
+	}
+	if got := string(SearchInput(SearchInputConfig{Name: "q", ID: "q"})); strings.Contains(got, "autocomplete") {
+		t.Errorf("a field with no form of its own sets autocomplete: %s", got)
 	}
 }

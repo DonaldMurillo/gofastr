@@ -50,6 +50,18 @@ func TestDefaultShellUnsupportedNamesPlatform(t *testing.T) {
 	}
 }
 
+func TestDefaultShellHasNoFileManager(t *testing.T) {
+	fm := NewUnsupportedShell().FileManager()
+	for name, show := range map[string]func(context.Context, string) error{
+		"Reveal": fm.Reveal, "ShowFolder": fm.ShowFolder,
+	} {
+		err := show(context.Background(), t.TempDir())
+		if de, ok := err.(*Error); !ok || de.Code != CodeUnsupported || !strings.Contains(de.Message, runtime.GOOS) {
+			t.Fatalf("%s = %v, want unsupported naming the platform", name, err)
+		}
+	}
+}
+
 func TestErrSentinels(t *testing.T) {
 	if ErrUnsupported.Code != CodeUnsupported || ErrCancelled.Code != CodeCancelled {
 		t.Fatal("sentinels carry the wrong codes")

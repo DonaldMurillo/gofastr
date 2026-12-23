@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -64,6 +65,9 @@ func WithManifest(m Manifest, entries []Entry) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(data) >= MaxManifest {
+		return nil, fmt.Errorf("the bundle's %s is larger than %d bytes; package fewer files or shorter names", ManifestName, MaxManifest)
+	}
 	return append(entries, Entry{Name: ManifestName, Mode: 0o644, Data: append(data, '\n')}), nil
 }
 
@@ -73,42 +77,61 @@ func WriteArchive(dst io.Writer, root string, entries []Entry) error {
 	if root == "." || !fs.ValidPath(root) || strings.ContainsAny(root, "/\\\x00") || path.Clean(root) != root {
 		return fmt.Errorf("unsafe archive root %q", root)
 	}
+	entries, err := checkEntries(entries)
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(dst)
+	tw := tar.NewWriter(gz)
+	for _, entry := range entries {
+		header := tar.Header{Name: path.Join(root, entry.Name), ModTime: time.Unix(0, 0), Format: tar.FormatPAX}
+		if err := entry.writeTar(tw, header); err != nil {
+			return err
+		}
+	}
+	return errors.Join(tw.Close(), gz.Close())
+}
+
+// checkEntries also sorts entries by name.
+func checkEntries(entries []Entry) ([]Entry, error) {
 	entries = slices.Clone(entries)
 	slices.SortFunc(entries, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
 	previous := ""
 	for _, entry := range entries {
 		if !fs.ValidPath(entry.Name) || strings.ContainsAny(entry.Name, "\\\x00") || path.Clean(entry.Name) != entry.Name || entry.Name == "." || entry.Name == previous {
-			return fmt.Errorf("unsafe or duplicate archive path %q", entry.Name)
+			return nil, fmt.Errorf("unsafe or duplicate archive path %q", entry.Name)
 		}
 		if entry.Mode != 0o644 && entry.Mode != 0o755 {
-			return fmt.Errorf("unsupported archive mode %o", entry.Mode)
+			return nil, fmt.Errorf("unsupported archive mode %o", entry.Mode)
 		}
 		previous = entry.Name
 	}
-	gz := gzip.NewWriter(dst)
-	tw := tar.NewWriter(gz)
-	for _, entry := range entries {
-		size := int64(len(entry.Data))
-		if entry.Source != "" {
-			st, err := os.Lstat(entry.Source)
-			if err != nil {
-				return err
-			}
-			if !st.Mode().IsRegular() {
-				return fmt.Errorf("archive source is not a regular file: %s", entry.Source)
-			}
-			size = st.Size()
-		}
-		header := &tar.Header{Name: path.Join(root, entry.Name), Typeflag: tar.TypeReg, Mode: entry.Mode, Size: size, ModTime: time.Unix(0, 0), Format: tar.FormatPAX}
-		if err := tw.WriteHeader(header); err != nil {
-			return err
-		}
-		if _, err := entry.CopyTo(tw); err != nil {
-			return err
-		}
+	return entries, nil
+}
+
+func (e Entry) size() (int64, error) {
+	if e.Source == "" {
+		return int64(len(e.Data)), nil
 	}
-	if err := tw.Close(); err != nil {
+	st, err := os.Lstat(e.Source)
+	if err != nil {
+		return 0, err
+	}
+	if !st.Mode().IsRegular() {
+		return 0, fmt.Errorf("archive source is not a regular file: %s", e.Source)
+	}
+	return st.Size(), nil
+}
+
+func (e Entry) writeTar(tw *tar.Writer, header tar.Header) error {
+	size, err := e.size()
+	if err != nil {
 		return err
 	}
-	return gz.Close()
+	header.Typeflag, header.Mode, header.Size = tar.TypeReg, e.Mode, size
+	if err := tw.WriteHeader(&header); err != nil {
+		return err
+	}
+	_, err = e.CopyTo(tw)
+	return err
 }

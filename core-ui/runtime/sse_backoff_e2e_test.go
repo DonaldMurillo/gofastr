@@ -9,17 +9,30 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-func TestSSERetriesBackOffWithJitter(t *testing.T) {
-	base := startPollServer(t, `<!doctype html><html><head><title>Retry policy</title>
-<meta name="gofastr-sse" content="/__gofastr/sse?session=dead"></head><body><div data-island="live" data-cui-push>Live</div>
-<script>window.__streams=[];window.EventSource=class{constructor(){window.__streams.push(this)}addEventListener(){}close(){}};</script>
+// checkStreams runs script, which returns what it found wrong, on a page
+// with body whose EventSource only records itself in window.__streams.
+func checkStreams(t *testing.T, body, script string) {
+	t.Helper()
+	base := startPollServer(t, `<!doctype html><html><head><title>Streams</title>
+<meta name="gofastr-sse" content="/__gofastr/sse?session=dead"></head><body>`+body+`
+<script>window.__streams=[];window.EventSource=class{constructor(){window.__streams.push(this)}addEventListener(){}close(){this.shut=true}};</script>
 <script src="/__gofastr/runtime.js"></script></body></html>`, nil)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	var failures []string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base),
 		chromedp.Poll[chromedp.Void](`window.__streams.length && window.__gofastr?.loadedModules?.sse`),
-		chromedptest.EvalInto(`(() => {
+		chromedptest.EvalInto(script, &failures),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if len(failures) > 0 {
+		t.Fatal(strings.Join(failures, "; "))
+	}
+}
+
+func TestSSERetriesBackOffWithJitter(t *testing.T) {
+	checkStreams(t, `<div data-island="live" data-cui-push>Live</div>`, `(() => {
 			const failures = [], G = window.__gofastr;
 			const timeout = window.setTimeout, random = Math.random;
 			function fail(draw) {
@@ -58,11 +71,5 @@ func TestSSERetriesBackOffWithJitter(t *testing.T) {
 			if (window.__streams.length !== beforeRestore + 1) failures.push('bfcache restore kept a cancelled retry pending');
 			window.__streams.at(-1).onopen();
 			return failures;
-		})()`, &failures),
-	); err != nil {
-		t.Fatal(err)
-	}
-	if len(failures) > 0 {
-		t.Fatal(strings.Join(failures, "; "))
-	}
+		})()`)
 }

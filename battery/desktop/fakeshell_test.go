@@ -53,6 +53,9 @@ type fakeShell struct {
 	folderErr      error
 	dialogCalls    int
 
+	shown   []string
+	showErr error
+
 	notifications []Notification
 	notifyErr     error
 }
@@ -142,9 +145,10 @@ func (f *fakeShell) Prompt(ctx context.Context, req PermissionRequest) (Decision
 	return d, nil
 }
 
-func (f *fakeShell) Clipboard() Clipboard { return f }
-func (f *fakeShell) Dialogs() Dialogs     { return f }
-func (f *fakeShell) Notifier() Notifier   { return f }
+func (f *fakeShell) Clipboard() Clipboard     { return f }
+func (f *fakeShell) Dialogs() Dialogs         { return f }
+func (f *fakeShell) FileManager() FileManager { return f }
+func (f *fakeShell) Notifier() Notifier       { return f }
 
 func (f *fakeShell) ReadText(context.Context) (string, error) {
 	f.mu.Lock()
@@ -179,6 +183,28 @@ func (f *fakeShell) OpenFolder(context.Context) (string, error) {
 	defer f.mu.Unlock()
 	f.dialogCalls++
 	return f.folderResult, f.folderErr
+}
+
+func (f *fakeShell) Reveal(_ context.Context, path string) error {
+	return f.show("reveal", path, false)
+}
+
+func (f *fakeShell) ShowFolder(_ context.Context, path string) error {
+	return f.show("folder", path, true)
+}
+
+func (f *fakeShell) show(kind, path string, folder bool) error {
+	path, err := CheckFileManagerPath(path, folder)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.showErr != nil {
+		return f.showErr
+	}
+	f.shown = append(f.shown, kind+" "+path)
+	return nil
 }
 
 func (f *fakeShell) Show(_ context.Context, n Notification) error {

@@ -37,6 +37,7 @@ type updateE2EReport struct {
 	Shell            string `json:"shell"`
 	SessionLeader    bool   `json:"session_leader"`
 	PredecessorAlive bool   `json:"predecessor_alive"`
+	Helper           string `json:"helper"`
 	Error            string `json:"error"`
 }
 
@@ -67,76 +68,108 @@ func TestLinuxDesktopUpdateNative(t *testing.T) {
 
 func runLinuxUpdateEndToEnd(t *testing.T, native bool) {
 	dist := t.TempDir()
-	archives := map[string]string{}
-	for _, version := range []string{"1.0.0", "2.0.0"} {
-		out := filepath.Join(dist, version)
-		f := desktopBuildFlags{id: updateE2EID, version: version, pkg: "./testdata/updatemain", out: out, format: "tar.gz"}
-		if err := buildLinuxDesktopArchive(f, "Update E2E", runtime.GOARCH); err != nil {
-			t.Fatalf("build %s: %v", version, err)
-		}
-		root, err := linuxBundleRoot(f, "Update E2E", runtime.GOARCH)
-		if err != nil {
-			t.Fatal(err)
-		}
-		archives[version] = filepath.Join(out, root+".tar.gz")
+	first, second := buildUpdateRelease(t, dist, "1.0.0"), buildUpdateRelease(t, dist, "2.0.0")
+	env := append(serveUpdateRelease(t, second), "GOFASTR_DESKTOP_UPDATE_PREDECESSOR=")
+	if native {
+		env = append(env, "UPDATEMAIN_NATIVE=1")
 	}
-
-	pub, priv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyPath := filepath.Join(dist, "update.key")
-	if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(priv.Seed())+hex.EncodeToString(pub)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	feedDir := filepath.Join(dist, "feed")
-	srv := httptest.NewServer(http.FileServer(http.Dir(feedDir)))
-	t.Cleanup(srv.Close)
-	if err := os.MkdirAll(feedDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	archive, err := os.ReadFile(archives["2.0.0"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(feedDir, "app.tar.gz"), archive, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := desktop.SignUpdateFeed(feedDir, keyPath, "2.0.0", "", "linux-"+runtime.GOARCH, archives["2.0.0"], srv.URL+"/app.tar.gz", 0); err != nil {
-		t.Fatalf("desktop feed refused the Linux archive: %v", err)
-	}
-
 	paths := linuxInstallTestHome(t)
 	extracted := filepath.Join(t.TempDir(), "v1")
-	extractTestTarGz(t, archives["1.0.0"], extracted)
+	extractTestTarGz(t, first, extracted)
 	if err := installLinuxBundle(extracted); err != nil {
 		t.Fatalf("install 1.0.0: %v", err)
 	}
 
+	before, after := runUpdateReleases(t, filepath.Join(paths.bin, updateE2EID), env)
+	if !before.Available || before.FeedVersion != "2.0.0" || before.Error != "" || !before.Window {
+		t.Fatalf("1.0.0 saw %+v", before)
+	}
+	checkRelaunchedRelease(t, before, after)
+	for version, r := range map[string]updateE2EReport{"1.0.0": before, "2.0.0": after} {
+		if onTestShell := strings.Contains(r.Shell, "desktoptest"); onTestShell == native {
+			t.Errorf("pid %d ran on %s, native=%v", r.PID, r.Shell, native)
+		}
+		if r.Helper != "helper "+version {
+			t.Errorf("the helper packaged with %s answered %q", version, r.Helper)
+		}
+	}
+	checkUpdatedInstallation(t, paths)
+	if err := uninstallLinuxBundle(updateE2EID); err != nil {
+		t.Fatalf("desktop uninstall refused the updated installation: %v", err)
+	}
+	for _, p := range []string{filepath.Join(paths.bin, updateE2EID), filepath.Join(paths.applications, updateE2EID+".desktop")} {
+		if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s survived uninstall: %v", p, err)
+		}
+	}
+	if left, _ := os.ReadDir(paths.apps); len(left) != 0 {
+		t.Errorf("the apps directory still holds %d entries", len(left))
+	}
+}
+
+// buildUpdateRelease builds version's archive with a helper in a folder of
+// its own, so the update adds one folder and drops another.
+func buildUpdateRelease(t *testing.T, dist, version string) string {
+	t.Helper()
+	f := desktopBuildFlags{id: updateE2EID, version: version, pkg: "./testdata/updatemain", out: filepath.Join(dist, version), format: "tar.gz"}
+	f.resources = resourceFolder(t, map[string]string{"bin/" + version + "/helper": "#!/bin/sh\necho helper " + version + "\n", "data.txt": version})
+	var err error
+	if f.resourceFiles, err = listDesktopResources(f, "linux"); err != nil {
+		t.Fatal(err)
+	}
+	if err := buildLinuxDesktopArchive(f, "Update E2E", runtime.GOARCH); err != nil {
+		t.Fatalf("build %s: %v", version, err)
+	}
+	root, err := linuxBundleRoot(f, "Update E2E", runtime.GOARCH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(f.out, root+".tar.gz")
+}
+
+// serveUpdateRelease signs a feed offering archive as 2.0.0, serves both,
+// and answers the environment that points updatemain at them.
+func serveUpdateRelease(t *testing.T, archive string) []string {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "update.key")
+	if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(priv.Seed())+hex.EncodeToString(pub)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	feedDir := t.TempDir()
+	srv := httptest.NewServer(http.FileServer(http.Dir(feedDir)))
+	t.Cleanup(srv.Close)
+	data, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(feedDir, "app.tar.gz"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := desktop.SignUpdateFeed(feedDir, keyPath, "2.0.0", "", "linux-"+runtime.GOARCH, archive, srv.URL+"/app.tar.gz", 0); err != nil {
+		t.Fatalf("desktop feed refused the Linux archive: %v", err)
+	}
+	return []string{"UPDATEMAIN_FEED=" + srv.URL + "/manifest.json", "UPDATEMAIN_KEY=" + hex.EncodeToString(pub)}
+}
+
+// runUpdateReleases runs the installed launcher and answers what it saw and
+// what the release it relaunched as saw.
+func runUpdateReleases(t *testing.T, launcher string, env []string) (first, second updateE2EReport) {
+	t.Helper()
 	reports := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, filepath.Join(paths.bin, updateE2EID))
-	cmd.Env = append(os.Environ(),
-		"UPDATEMAIN_FEED="+srv.URL+"/manifest.json",
-		"UPDATEMAIN_KEY="+hex.EncodeToString(pub),
-		"UPDATEMAIN_REPORTS="+reports,
-		"GOFASTR_DESKTOP_UPDATE_PREDECESSOR=",
-	)
-	if native {
-		cmd.Env = append(cmd.Env, "UPDATEMAIN_NATIVE=1")
-	}
+	cmd := exec.CommandContext(ctx, launcher)
+	cmd.Env = append(append(os.Environ(), env...), "UPDATEMAIN_REPORTS="+reports)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("1.0.0 exited with %v:\n%s", err, output.String())
 	}
-	first := readUpdateReport(t, reports, cmd.Process.Pid, &output)
-	if !first.Available || first.FeedVersion != "2.0.0" || first.Error != "" || !first.Window {
-		t.Fatalf("1.0.0 saw %+v\n%s", first, output.String())
-	}
-
-	var second updateE2EReport
+	first = readUpdateReport(t, reports, cmd.Process.Pid, &output)
 	waitUntil(t, "the relaunched 2.0.0 to report", func() bool {
 		entries, _ := os.ReadDir(reports)
 		for _, e := range entries {
@@ -154,6 +187,11 @@ func runLinuxUpdateEndToEnd(t *testing.T, native bool) {
 			}
 		}
 	})
+	return first, second
+}
+
+func checkRelaunchedRelease(t *testing.T, first, second updateE2EReport) {
+	t.Helper()
 	if second.Predecessor != strconv.Itoa(first.PID) {
 		t.Fatalf("2.0.0 named predecessor %q, want 1.0.0's pid %d", second.Predecessor, first.PID)
 	}
@@ -166,14 +204,13 @@ func runLinuxUpdateEndToEnd(t *testing.T, native bool) {
 	if !second.SessionLeader {
 		t.Fatal("2.0.0 does not run in a session of its own")
 	}
-	for _, r := range []updateE2EReport{first, second} {
-		if onTestShell := strings.Contains(r.Shell, "desktoptest"); onTestShell == native {
-			t.Fatalf("pid %d ran on %s, native=%v", r.PID, r.Shell, native)
-		}
-	}
 	waitUntil(t, "2.0.0 to exit", func() bool { return !procalive.Alive(second.PID) })
+}
 
-	manifest, err := os.ReadFile(filepath.Join(paths.apps, updateE2EID, "manifest.json"))
+func checkUpdatedInstallation(t *testing.T, paths linuxInstallPaths) {
+	t.Helper()
+	installed := filepath.Join(paths.apps, updateE2EID)
+	manifest, err := os.ReadFile(filepath.Join(installed, "manifest.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,20 +218,10 @@ func runLinuxUpdateEndToEnd(t *testing.T, native bool) {
 	if err := json.Unmarshal(manifest, &m); err != nil || m.Version != "2.0.0" {
 		t.Fatalf("installed manifest version %q (%v), want 2.0.0", m.Version, err)
 	}
-	if _, err := os.Lstat(filepath.Join(paths.apps, updateE2EID+"~old")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("2.0.0 did not clear the previous installation: %v", err)
-	}
-
-	if err := uninstallLinuxBundle(updateE2EID); err != nil {
-		t.Fatalf("desktop uninstall refused the updated installation: %v", err)
-	}
-	for _, p := range []string{filepath.Join(paths.apps, updateE2EID), filepath.Join(paths.bin, updateE2EID), filepath.Join(paths.applications, updateE2EID+".desktop")} {
-		if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("%s survived uninstall: %v", p, err)
+	for _, gone := range []string{installed + "~old", filepath.Join(installed, "resources", "bin", "1.0.0")} {
+		if _, err := os.Lstat(gone); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("2.0.0 kept %s of the previous release: %v", filepath.Base(gone), err)
 		}
-	}
-	if left, _ := os.ReadDir(paths.apps); len(left) != 0 {
-		t.Errorf("the apps directory still holds %d entries", len(left))
 	}
 }
 

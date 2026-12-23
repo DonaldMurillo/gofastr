@@ -277,6 +277,7 @@ nav	2	_swapCommit
 nav	2	_userIntent
 nav	2	_userScrolls
 nav	2	_warmEnv
+nav	2	_who
 nav	2	announceRoute
 nav	2	applyDocShell
 nav	2	cacheScreen
@@ -341,7 +342,6 @@ nav	4	keys
 nav	4	lang
 nav	4	left
 nav	4	link
-nav	4	m
 nav	4	myEpoch
 nav	4	names
 nav	4	navHash
@@ -385,6 +385,7 @@ nav	6	e
 nav	6	followed
 nav	6	fromPath
 nav	6	h
+nav	6	h
 nav	6	hdrs
 nav	6	html
 nav	6	k
@@ -404,7 +405,6 @@ nav	6	q
 nav	6	rawHtml
 nav	6	redirectTo
 nav	6	resp
-nav	6	rs
 nav	6	s
 nav	6	same
 nav	6	slot
@@ -414,6 +414,7 @@ nav	6	t
 nav	6	title
 nav	6	u
 nav	6	u
+nav	6	u
 nav	6	v
 nav	6	v
 nav	6	value
@@ -421,7 +422,6 @@ nav	6	y
 nav	8	a
 nav	8	dest
 nav	8	el
-nav	8	fm
 nav	8	fr
 nav	8	nm
 nav	8	nm
