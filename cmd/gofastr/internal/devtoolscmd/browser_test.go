@@ -23,6 +23,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/island"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/live"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
@@ -43,6 +44,30 @@ func (homeScreen) Render() render.HTML {
 type nextScreen struct{}
 
 func (nextScreen) Render() render.HTML { return render.HTML(`<h1>Next page</h1>`) }
+
+// liveScreen follows a channel and takes no push of its own, so its tabs
+// share one stream.
+type liveScreen struct {
+	component.ContextOnly
+	news *live.Region
+}
+
+func (s liveScreen) RenderCtx(ctx context.Context) render.HTML {
+	return s.news.Render(ctx, live.Params{})
+}
+
+// publishScreen tells the channel's readers that it changed.
+type publishScreen struct {
+	component.ContextOnly
+	news *live.Channel
+}
+
+func (s publishScreen) RenderCtx(ctx context.Context) render.HTML {
+	if err := s.news.Notify(ctx, live.Params{}); err != nil {
+		return render.Text(err.Error())
+	}
+	return render.HTML(`<h1>Published</h1>`)
+}
 
 type staticText string
 
@@ -66,8 +91,13 @@ func devApp(t *testing.T) (*framework.App, *uihost.UIHost, *devstate.Recorder, s
 	site := app.NewApp("devtools-test")
 	site.Register("/", homeScreen{}, nil)
 	site.Register("/next", nextScreen{}, nil)
-	host := uihost.New(site)
 	fw := framework.NewApp()
+	news := fw.Live().Channel("news", func(context.Context, live.Params) (live.Audience, error) { return "all", nil })
+	site.Register("/live", liveScreen{news: fw.Live().Region("news", func(context.Context, live.Params) (render.HTML, error) {
+		return render.HTML(`<p>` + time.Now().Format(time.RFC3339Nano) + `</p>`), nil
+	}, news)}, nil)
+	site.Register("/publish", publishScreen{news: news}, nil)
+	host := uihost.New(site)
 	fw.RegisterPlugin(log.New(log.Config{Sinks: []log.Sink{log.NewRingSink(1)}, Console: log.ConsoleOff}))
 	fw.Use(auth.CSRF(auth.WithCSRFSecret([]byte("devtools-test-key-of-32-bytes-ok"))))
 	fw.Mount(host)
@@ -223,6 +253,38 @@ func TestLongValuesDoNotPauseTheDebugger(t *testing.T) {
 	eval[any](t, ctx, `__gofastr.setSignal('long', Array(3000).fill('x')), __gofastr.setSignal('wide', { a: { b: 'x'.repeat(5000) } }), __gofastrDevtools.pull(), 0`)
 	if n := len(paused); n != 0 {
 		t.Errorf("reading long values paused the debugger %d times, first in %s", n, <-paused)
+	}
+}
+
+// Tabs of one viewer share a stream that one of them holds.
+func TestEveryTabRecordsThePushes(t *testing.T) {
+	ctx, source := recorderPage(t)
+	url := eval[string](t, ctx, `location.origin`)
+	first, closeFirst := chromedp.NewContext(ctx)
+	t.Cleanup(closeFirst)
+	second, closeSecond := chromedp.NewContext(ctx)
+	t.Cleanup(closeSecond)
+	tabs := []context.Context{first, second}
+	for _, tab := range tabs {
+		chromedptest.MustDo(t, tab, chromedp.Navigate(url+"/live"))
+		waitFor(t, tab, "the open, shared stream", `!!window.__gofastr?.sseStatus?.connected && !!__gofastr.loadedModules['sse-tabs']`)
+		eval[any](t, tab, `(`+source+`)(), window.pushes = [], 0`)
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(url+"/publish"))
+	const kept = `window.pushes.push(...__gofastrDevtools.pull().events.filter((e) => e.kind.startsWith('push')).map((e) => e.kind + ' ' + e.detail))`
+	var shown [2][]string
+	for i, tab := range tabs {
+		waitFor(t, tab, fmt.Sprintf("the push in tab %d", i+1), kept+`, pushes.length > 0`)
+	}
+	time.Sleep(500 * time.Millisecond) // the page may publish more than once
+	for i, tab := range tabs {
+		shown[i] = eval[[]string](t, tab, kept+`, pushes`)
+		if n := len(slices.Compact(slices.Sorted(slices.Values(shown[i])))); n != len(shown[i]) || !strings.HasPrefix(shown[i][0], `push: live {"b":[{"k":"news"`) {
+			t.Errorf("tab %d recorded %d of %d different pushes: %q", i+1, len(shown[i]), n, shown[i])
+		}
+	}
+	if !slices.Equal(shown[0], shown[1]) {
+		t.Errorf("the tabs recorded different pushes: %q and %q", shown[0], shown[1])
 	}
 }
 
