@@ -83,6 +83,12 @@ few lines, and link the PR or the docs page for the rest.
   `canvaspng` draws the same `Config` as a PNG without a browser.
   gofastr.dev has a live page at `/examples/canvas`. Experimental: it can
   change in any release. See [Canvas](framework/docs/content/canvas.md).
+- `framework/experimental/canvas/board` shows nodes joined by wires on a
+  board the reader pans and zooms. `Move` and `Connect` send a node the
+  reader moved and a wire they drew to your handler, and a node holds any
+  HTML. gofastr.dev has a workflow editor made with it at
+  `/examples/workflow`. Experimental. See
+  [A board of nodes and wires](framework/docs/content/canvas.md#a-board-of-nodes-and-wires).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with byte and idle limits.
   The new adaptive default caches recurring styles. Every mode now keeps
