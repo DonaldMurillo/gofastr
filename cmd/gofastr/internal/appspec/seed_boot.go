@@ -213,7 +213,7 @@ func (u *seedUnique) take(row map[string]any, n int) (held int, ok bool) {
 	parts := make([]string, len(u.cols))
 	for i, f := range u.cols {
 		v, set := row[f.Name]
-		if !set {
+		if !set || f.Hidden || f.ReadOnly {
 			v = f.Default
 		}
 		if f.Name == u.owner {
