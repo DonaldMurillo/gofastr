@@ -1,0 +1,50 @@
+primitive: runtime.rtc
+summary: The browser half of a room, the rtc demand module's connectRoom, which keeps one RTCPeerConnection per remote peer and negotiates it over the signaling socket.
+code:
+  - core-ui/runtime/src/rtc.js
+docs:
+  - framework/docs/content/rtc.md
+invariants:
+  - id: refused-connection-is-replaced
+    rule: A connection that cannot make its first offer, or that refuses an offer from a far connection it has not negotiated with, is closed and replaced. The new one gets the offer and the candidates the old one was given, since the far side sends them once. The id in the SDP's o= line tells the far side's connections apart. An offer frame without a description is dropped, and the candidates behind it are not kept. One with a made-up or missing id that the browser refuses does have the connection replaced. Only the far side of that one call can send it, and it can end the call anyway.
+    enforced_by:
+      - test: core-ui/runtime.TestRTCReplacesAConnectionThatCannotNegotiate
+      - test: core-ui/runtime.TestRTCCandidatesKeptForAnOfferAreBounded
+      - test: core-ui/runtime.TestRTCCallWithVideoSurvivesReconnects
+      - test: core-ui/runtime.TestRTCCallSurvivesAFarSideThatStartsOver
+      - test: core-ui/runtime.TestRTCReplacesForAnOfferBehindAnAnswer
+      - test: core-ui/runtime.TestRTCReplacesForTheNewestOffer
+  - id: replacements-are-limited
+    rule: A far side cannot have connections opened as fast as it likes. After three replacements in a row that never negotiated there are no more until the signaling socket reconnects. The five seconds that start with a replacement have room for three. The next one waits for them to pass, keeps its offer and at most 98 candidates until its turn or until the connection is closed, takes the place of one that waits already, and is not made when the connection has agreed with the far side by then, or when this side is the impolite one and has made an offer, which the far side yields to. A connection opened because this side made more than twelve offers in five seconds counts as a replacement, since a far side that refuses the data channel in every answer can cause that. If it has to wait it takes over the offer that waits, and without one it is not made when this side has offered again by then. One opened because two first offers crossed does not count, but gets only what is left of both limits.
+    enforced_by:
+      - test: core-ui/runtime.TestRTCStopsReplacingBrokenConnections
+      - test: core-ui/runtime.TestRTCNewConnectionGetsNoNewReplacements
+      - test: core-ui/runtime.TestRTCFourthReplacementWaits
+      - test: core-ui/runtime.TestRTCWaitingReplacementIsNotMade
+      - test: core-ui/runtime.TestRTCTooManyOffersWaitTheirTurn
+      - test: core-ui/runtime.TestRTCWaitingReplacementGoesWithThePeer
+      - test: core-ui/runtime.TestRTCCandidatesKeptForAnOfferAreBounded
+  - id: answer-names-its-offer
+    rule: An answer says which offer it is for, by the id and number in that offer's o= line, and a connection drops an answer to any other offer. An answer to a connection that was replaced can still be on its way, and the new connection may take it and then refuse the right one. An answer that names no offer comes from a page with an older module and is taken. An offer that a newer one overtook before its answer was made gets none, because the browser would answer the newer one in its name, and the far side would drop that.
+    enforced_by:
+      - test: core-ui/runtime.TestRTCAnswerToAnotherOfferIsDropped
+      - test: core-ui/runtime.TestRTCAnswerFromAnOlderModuleIsTaken
+      - test: core-ui/runtime.TestRTCOnlyTheNewestOfferIsAnswered
+  - id: only-own-offers-collide
+    rule: The impolite side ignores an offer only while an offer of its own is being made or is out. One that comes while an older offer from the far side is applied or answered takes that one's place, since the far side has given the older one up.
+    enforced_by:
+      - test: core-ui/runtime.TestRTCNewerOfferIsNoCollision
+  - id: refusal-ends-no-call
+    rule: A connection that has completed an offer and answer is kept when it cannot make another offer, refuses an answer, or refuses an offer from the far connection it did that with. Its call still works, and a new one might refuse the same description. So is one whose replacement the browser cannot build. One that a closed room or a departed peer left behind is never replaced.
+    enforced_by:
+      - test: core-ui/runtime.TestRTCRefusedDescriptionKeepsTheCall
+      - test: core-ui/runtime.TestRTCReplacementThatCannotBeBuilt
+      - test: core-ui/runtime.TestRTCDroppedPeerReplacesNoConnection
+decisions:
+  - id: over-the-size-goal
+    date: 2026-12-22
+    status: accepted
+    decision: The rtc module is larger than the 3072-byte gzip goal and carries a budget override. The owner chose this in the session that wrote PR 1185, in the words 'We can increase the limit. Rtc enabled sites deserve it'.
+    rejected:
+      - option: Stay under the goal and leave three rare failures in, a lost call, a missing video and a call that stays down until the socket reconnects.
+        why: Only pages that open a room load the module, and those need a call that lasts.
