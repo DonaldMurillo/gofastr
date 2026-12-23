@@ -306,191 +306,97 @@ func runDesktopBuildForOS(args []string, targetOS string) {
 		cli.OsExit(2)
 		return
 	}
-	if f.formatSet && (targetOS != "linux" || (f.format != "executable" && f.format != "tar.gz")) {
-		cli.Fail("--format supports executable or tar.gz on Linux only")
-		cli.OsExit(1)
-		return
-	}
-	if err := validateDesktopID(f.id); err != nil {
+	if err := buildDesktop(f, targetOS); err != nil {
 		cli.Fail("%v", err)
 		cli.OsExit(1)
-		return
 	}
-	name := f.name
-	if name == "" {
-		seg := f.id
-		if i := strings.LastIndexByte(seg, '.'); i >= 0 && i < len(seg)-1 {
-			seg = seg[i+1:]
-		}
-		name = seg
+}
+
+func buildDesktop(f desktopBuildFlags, targetOS string) error {
+	name := desktopAppName(f)
+	if err := checkDesktopBuildFlags(f, name, targetOS); err != nil {
+		return err
 	}
-	if err := validateDesktopName(name); err != nil {
-		cli.Fail("%v", err)
-		cli.OsExit(1)
-		return
-	}
-	if f.scheme != "" && !desktopSchemeRe.MatchString(f.scheme) {
-		cli.Fail("--scheme %q must match %s", f.scheme, desktopSchemeRe.String())
-		cli.OsExit(1)
-		return
-	}
-	if _, err := extraLinkerFlags(f); err != nil {
-		cli.Fail("%v", err)
-		cli.OsExit(1)
-		return
-	}
-	if f.noSign && f.sign != "" {
-		cli.Fail("--no-sign and --sign are mutually exclusive")
-		cli.OsExit(1)
-		return
-	}
-	if err := validateNotarizeFlags(f); err != nil {
-		cli.Fail("%v", err)
-		cli.OsExit(1)
-		return
-	}
-	if targetOS != "windows" && (f.timestampURL != "" || f.zip) {
-		cli.Fail("--timestamp-url and --zip are Windows build flags")
-		cli.OsExit(1)
-		return
-	}
-	if targetOS == "windows" {
-		if f.notarize || f.entitlements != "" {
-			cli.Fail("Notarization is macOS-only. Windows desktop builds sign with --sign=<certificate thumbprint or subject> and --timestamp-url.")
-			cli.OsExit(1)
-			return
-		}
-		if f.timestampURL != "" && f.sign == "" {
-			cli.Fail("--timestamp-url needs --sign")
-			cli.OsExit(1)
-			return
-		}
-		if f.zip {
-			if err := desktop.ValidateAppVersion(f.version); err != nil || len(f.version) > 64 {
-				cli.Fail("--version %q must be major.minor.patch with an optional -pre-release (no build metadata, no leading zeros), at most 64 characters, to build an update archive with --zip", f.version)
-				cli.OsExit(1)
-				return
-			}
+	switch targetOS {
+	case "windows":
+		if err := checkWindowsBuildFlags(f); err != nil {
+			return err
 		}
 		if err := buildWindowsDesktop(f, name); err != nil {
-			cli.Fail("Windows desktop build failed: %v", err)
-			cli.OsExit(1)
-			return
+			return fmt.Errorf("Windows desktop build failed: %w", err)
 		}
-		return
-	}
-
-	if targetOS == "linux" {
+		return nil
+	case "linux":
 		if err := buildLinuxDesktop(f, name); err != nil {
-			cli.Fail("Linux desktop build failed: %v", err)
-			cli.OsExit(1)
+			return fmt.Errorf("Linux desktop build failed: %w", err)
 		}
-		return
+		return nil
+	case "darwin":
+		return buildMacDesktop(f, name)
 	}
-	if targetOS != "darwin" {
-		cli.Fail("Desktop build is not supported on %s", targetOS)
-		cli.OsExit(1)
-		return
-	}
-	if err := desktop.ValidateAppVersion(f.version); err != nil || len(f.version) > 64 {
-		cli.Fail("--version %q must be major.minor.patch with an optional -pre-release (no build metadata, no leading zeros), at most 64 characters", f.version)
-		cli.OsExit(1)
-		return
-	}
+	return fmt.Errorf("Desktop build is not supported on %s", targetOS)
+}
 
-	archs, err := macDesktopArchs(os.Getenv("GOARCH"))
-	if err != nil {
-		cli.Fail("%v", err)
-		cli.OsExit(1)
-		return
+func desktopAppName(f desktopBuildFlags) string {
+	if f.name != "" {
+		return f.name
 	}
-	if len(archs) > 1 {
-		if _, err := lookTool("lipo"); err != nil {
-			cli.Fail("A universal macOS build merges its two executables with lipo, which is not on PATH (it ships with the Xcode command line tools: xcode-select --install). Set GOARCH=arm64 or GOARCH=amd64 to build one architecture.")
-			cli.OsExit(1)
-			return
-		}
+	if i := strings.LastIndexByte(f.id, '.'); i >= 0 && i < len(f.id)-1 {
+		return f.id[i+1:]
 	}
+	return f.id
+}
 
-	appDir := filepath.Join(f.out, name+".app")
-	if err := os.RemoveAll(appDir); err != nil {
-		cli.Fail("Remove previous bundle %s: %v", appDir, err)
-		cli.OsExit(1)
-		return
+func checkDesktopBuildFlags(f desktopBuildFlags, name, targetOS string) error {
+	if f.formatSet && (targetOS != "linux" || (f.format != "executable" && f.format != "tar.gz")) {
+		return fmt.Errorf("--format supports executable or tar.gz on Linux only")
 	}
-	contents := filepath.Join(appDir, "Contents")
-	macOS := filepath.Join(contents, "MacOS")
-	resources := filepath.Join(contents, "Resources")
-	for _, d := range []string{macOS, resources} {
-		//gofastr:allow(worldreadable) an .app bundle is a public artifact: Finder and LaunchServices traverse Contents/ as any user, and it holds no state or secret
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			cli.Fail("Create %s: %v", d, err)
-			cli.OsExit(1)
-			return
-		}
+	if err := validateDesktopID(f.id); err != nil {
+		return err
 	}
+	if err := validateDesktopName(name); err != nil {
+		return err
+	}
+	if f.scheme != "" && !desktopSchemeRe.MatchString(f.scheme) {
+		return fmt.Errorf("--scheme %q must match %s", f.scheme, desktopSchemeRe.String())
+	}
+	if _, err := extraLinkerFlags(f); err != nil {
+		return err
+	}
+	if f.noSign && f.sign != "" {
+		return fmt.Errorf("--no-sign and --sign are mutually exclusive")
+	}
+	if err := validateNotarizeFlags(f); err != nil {
+		return err
+	}
+	if targetOS != "windows" && (f.timestampURL != "" || f.zip) {
+		return fmt.Errorf("--timestamp-url and --zip are Windows build flags")
+	}
+	return nil
+}
 
-	exe := filepath.Join(macOS, name)
-	extra, err := extraLinkerFlags(f)
-	if err != nil {
-		cli.Fail("%v", err)
-		cli.OsExit(1)
-		return
+func checkWindowsBuildFlags(f desktopBuildFlags) error {
+	if f.notarize || f.entitlements != "" {
+		return fmt.Errorf("Notarization is macOS-only. Windows desktop builds sign with --sign=<certificate thumbprint or subject> and --timestamp-url.")
 	}
-	if err := buildMacExecutable(f.pkg, "-s -w"+extra, exe, archs); err != nil {
-		cli.Fail("Build failed: %v", err)
-		cli.OsExit(1)
-		return
+	if f.timestampURL != "" && f.sign == "" {
+		return fmt.Errorf("--timestamp-url needs --sign")
 	}
+	if !f.zip {
+		return nil
+	}
+	if err := checkUpdateVersion(f.version); err != nil {
+		return fmt.Errorf("%w, to build an update archive with --zip", err)
+	}
+	return nil
+}
 
-	plist := renderInfoPlist(infoPlistValues{
-		Scheme:       f.scheme,
-		Name:         name,
-		DisplayName:  name,
-		Identifier:   f.id,
-		Executable:   name,
-		ShortVersion: f.version,
-		Version:      f.version,
-	})
-	//gofastr:allow(worldreadable) bundle metadata is a public artifact: LaunchServices reads Contents/Info.plist as any user, and it holds no state or secret
-	if err := os.WriteFile(filepath.Join(contents, "Info.plist"), plist, 0o644); err != nil {
-		cli.Fail("Write Info.plist: %v", err)
-		cli.OsExit(1)
-		return
+// checkUpdateVersion holds --version to what the updater compares.
+func checkUpdateVersion(version string) error {
+	if err := desktop.ValidateAppVersion(version); err != nil || len(version) > 64 {
+		return fmt.Errorf("--version %q must be major.minor.patch with an optional -pre-release (no build metadata, no leading zeros), at most 64 characters", version)
 	}
-	//gofastr:allow(worldreadable) bundle metadata is a public artifact: the eight-byte type/creator code Finder reads, no state and no secret
-	if err := os.WriteFile(filepath.Join(contents, "PkgInfo"), []byte("APPL????"), 0o644); err != nil {
-		cli.Fail("Write PkgInfo: %v", err)
-		cli.OsExit(1)
-		return
-	}
-
-	iconBytes, iconSource := loadIconSource(f.icon)
-	icns, err := buildICNS(iconBytes)
-	if err != nil {
-		cli.Fail("Build icon.icns: %v", err)
-		cli.OsExit(1)
-		return
-	}
-	//gofastr:allow(worldreadable) a bundle resource: Finder, LaunchServices, and the Dock read icon.icns as any user, it holds no state or secret
-	if err := os.WriteFile(filepath.Join(resources, "icon.icns"), icns, 0o644); err != nil {
-		cli.Fail("Write icon.icns: %v", err)
-		cli.OsExit(1)
-		return
-	}
-
-	cli.Success("Wrote %s", appDir)
-	if f.notarize {
-		if err := notarizeDesktopBundle(f, name, appDir); err != nil {
-			cli.Fail("Notarization failed: %v", err)
-			cli.OsExit(1)
-			return
-		}
-		cli.Info("Icon source: %s.", iconSource)
-		return
-	}
-	signDesktopBundle(f, appDir)
-	cli.Info("Icon source: %s. Notarize before distributing a signed bundle.", iconSource)
+	return nil
 }
 
 type desktopTypesFlags struct {
