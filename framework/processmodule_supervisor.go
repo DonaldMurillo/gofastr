@@ -347,6 +347,9 @@ func (s *ProcessModuleSupervisor) stopLoops(ctx context.Context) []*moduleSlot {
 	s.mu.Unlock()
 	for _, sl := range slots {
 		close(sl.done)
+		sl.mu.Lock()
+		sl.supersedeSpawnLocked()
+		sl.mu.Unlock()
 	}
 	waitUntilDone(ctx, s.wg.Wait)
 	return slots

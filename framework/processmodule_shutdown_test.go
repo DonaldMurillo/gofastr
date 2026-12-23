@@ -22,8 +22,8 @@ func (r *countingRunner) Start(ctx context.Context, spec ChildSpec) (RunningChil
 	return r.inner.Start(ctx, spec)
 }
 
-// gatedRunner holds Start until gate closes, and keeps the child it
-// started.
+// gatedRunner holds Start until gate closes, whether or not its context has
+// ended, and keeps the child it started.
 type gatedRunner struct {
 	inner   Runner
 	entered chan struct{}
@@ -34,7 +34,7 @@ type gatedRunner struct {
 func (r *gatedRunner) Start(ctx context.Context, spec ChildSpec) (RunningChild, error) {
 	r.entered <- struct{}{}
 	<-r.gate
-	c, err := r.inner.Start(ctx, spec)
+	c, err := r.inner.Start(context.WithoutCancel(ctx), spec)
 	if err == nil {
 		r.child.Store(&c)
 	}
@@ -281,6 +281,40 @@ func TestStopWaitsForASpawnInFlight(t *testing.T) {
 	}
 }
 
+// patientRunner starts nothing until its context ends.
+type patientRunner struct{ entered chan struct{} }
+
+func (r patientRunner) Start(ctx context.Context, _ ChildSpec) (RunningChild, error) {
+	r.entered <- struct{}{}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// Batteries and stop hooks get what the modules leave of the app's shutdown
+// budget, so a module that is only starting must not use it up.
+func TestStopCancelsASpawnInFlight(t *testing.T) {
+	if os.Getenv(pmtestkit.EnvName) != "" {
+		return
+	}
+	for name, stop := range map[string]func(*ProcessModuleSupervisor, context.Context) error{
+		"Close": (*ProcessModuleSupervisor).Close,
+		"Drain": (*ProcessModuleSupervisor).Drain,
+	} {
+		t.Run(name, func(t *testing.T) {
+			runner := patientRunner{entered: make(chan struct{}, 1)}
+			sup := newBareTestSupervisor(t, newTestStore(t), runner)
+			sup.cfg.SpawnDeadline, sup.cfg.DrainPerModule = time.Hour, time.Hour
+			enableAndAwaitSpawn(t, sup, runner.entered)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			_ = stop(sup, ctx)
+			if ctx.Err() != nil {
+				t.Error("it used the whole budget on a module that was only starting")
+			}
+		})
+	}
+}
+
 // supervisorMidSpawn returns a supervisor whose runner is inside Start until
 // its gate closes.
 func supervisorMidSpawn(t *testing.T) (*ProcessModuleSupervisor, *gatedRunner) {
@@ -296,6 +330,12 @@ func supervisorMidSpawn(t *testing.T) (*ProcessModuleSupervisor, *gatedRunner) {
 		}
 	})
 	sup := newBareTestSupervisor(t, newTestStore(t), runner)
+	enableAndAwaitSpawn(t, sup, runner.entered)
+	return sup, runner
+}
+
+func enableAndAwaitSpawn(t *testing.T, sup *ProcessModuleSupervisor, entered <-chan struct{}) {
+	t.Helper()
 	d := descriptorForChild(t, pmtestkit.ModeEcho)
 	if _, err := sup.Register(context.Background(), d, ApprovedGrants{"articles:read"}); err != nil {
 		t.Fatal(err)
@@ -305,11 +345,10 @@ func supervisorMidSpawn(t *testing.T) (*ProcessModuleSupervisor, *gatedRunner) {
 		t.Fatal(err)
 	}
 	select {
-	case <-runner.entered:
+	case <-entered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the spawn never reached the runner")
 	}
-	return sup, runner
 }
 
 // Close killed the children but never reaped them, and the runner removes
