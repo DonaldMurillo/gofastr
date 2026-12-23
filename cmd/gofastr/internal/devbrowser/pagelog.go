@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
@@ -33,6 +34,7 @@ type Request struct {
 	Error  string `json:"error,omitempty"`
 
 	id     network.RequestID
+	loader cdp.LoaderID
 	done   bool
 	stream bool
 }
@@ -67,7 +69,7 @@ func (l *pageLog) follow(tab context.Context) error {
 			if err != nil {
 				return
 			}
-			if line := describeMessage(m); !strings.Contains(line, "[gofastr dev]") {
+			if line := describeMessage(m); !strings.Contains(line, "[gofastr dev]") && !followsBuilds(m.URL) {
 				l.print(line)
 			}
 		}
@@ -81,8 +83,20 @@ func (l *pageLog) follow(tab context.Context) error {
 			}()
 			return
 		}
+		if nav, ok := ev.(*page.EventFrameNavigated); ok && nav.Frame.ParentID == "" {
+			l.left(nav.Frame.LoaderID)
+		}
 		l.network(ev)
 	})
+}
+
+// left ends the requests of the pages before loader: Chrome says nothing of one that a reload cut off.
+func (l *pageLog) left(loader cdp.LoaderID) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.requests {
+		l.requests[i].done = l.requests[i].done || l.requests[i].loader != loader
+	}
 }
 
 func origin(raw string) string {
@@ -143,14 +157,14 @@ func (l *pageLog) sent(ev *network.EventRequestWillBeSent) {
 	if ev.RedirectResponse != nil {
 		l.update(ev.RequestID, func(r *Request) { r.done, r.Status, r.id = true, ev.RedirectResponse.Status, "" })
 	}
-	if strings.HasPrefix(ev.Request.URL, "data:") {
+	if strings.HasPrefix(ev.Request.URL, "data:") || followsBuilds(ev.Request.URL) {
 		return
 	}
 	if len(l.requests) == keptLines {
 		l.requests = slices.Delete(l.requests, 0, 1)
 	}
 	l.requests = append(l.requests, Request{
-		Method: ev.Request.Method, URL: ev.Request.URL, Type: string(ev.Type), id: ev.RequestID,
+		Method: ev.Request.Method, URL: ev.Request.URL, Type: string(ev.Type), id: ev.RequestID, loader: ev.LoaderID,
 		stream: ev.Type == network.ResourceTypeEventSource || ev.Type == network.ResourceTypeWebSocket,
 	})
 	l.lastMove = time.Now()
@@ -199,6 +213,10 @@ func (l *pageLog) unreported() (console []string, failed []Request) {
 		}
 	}
 	return console, failed
+}
+
+func followsBuilds(raw string) bool {
+	return origin(raw) != "" && strings.TrimPrefix(raw, origin(raw)) == "/__livereload"
 }
 
 // loadedByTools reports whether url is one the runtime or gofastr dev loads

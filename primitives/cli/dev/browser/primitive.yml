@@ -29,6 +29,17 @@ invariants:
     rule: A page that is still waiting for requests when settleBudget or quietBudget ends is reported with a note that it did not settle.
     enforced_by:
       - test: cmd/gofastr/internal/devbrowser.TestAPageThatNeverRestsIsReportedAsSuch
+  - id: a-reload-ends-its-requests
+    rule: When the tab loads another document, the requests of the one before it count as done, since Chrome does not say that a reload cut them off.
+    enforced_by:
+      - test: cmd/gofastr/internal/devbrowser.TestARequestThatAReloadCutOffIsOver
+  - id: a-report-is-of-the-running-build
+    rule: A tool on the open page first waits for a build or a start in progress, as the app's tools do, then up to swapBudget for the tab to show a new build it already knows of, before it reads the page or takes a step; a page report says so when the tab still shows the last build. It leaves the tab's own /__livereload stream, which is refused many times during a restart, out of the console lines and the failed requests.
+    enforced_by:
+      - test: cmd/gofastr/internal/devbrowser.TestAReportWaitsForTheTabToCatchUp
+      - test: cmd/gofastr/internal/devbrowser.TestEveryToolWaitsForTheTabToCatchUp
+      - test: cmd/gofastr/internal/devcmd.TestBrowserToolsWaitForTheBuild
+      - test: cmd/gofastr/internal/devbrowser.TestARestartIsNoErrorOfThePage
   - id: a-cancelled-start-leaves-no-browser
     rule: A caller that gives up while the browser starts ends it, and one that ends after the start leaves the tab open.
     enforced_by:
