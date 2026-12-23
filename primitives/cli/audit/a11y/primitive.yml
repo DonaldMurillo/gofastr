@@ -32,6 +32,10 @@ invariants:
       - test: cmd/gofastr/internal/auditcmd.TestAuditA11yURLCountsRedirectsAsUnreachable
       - test: cmd/gofastr/internal/auditcmd.TestAxeReportShowsCoverage
       - test: cmd/gofastr/internal/auditcmd.TestAxeReportFlagsLoginOnly
+  - id: http-errors-are-unreachable
+    rule: A page whose document answers a 4xx or 5xx, with a body or without one, is recorded as unreachable and not scanned, and the pages after it are still audited.
+    enforced_by:
+      - test: cmd/gofastr/internal/auditcmd.TestAuditA11yURLCountsHTTPErrorsAsUnreachable
   - id: sitemap-discovery
     rule: With no --pages, pages come from /sitemap.xml, a URL set or an index whose parts are each read once and must be URL sets, and each page location, an http or https URL with a host or a root-relative path, is reduced to its path whatever its origin; a missing sitemap means /, while any other read failure, a redirected sitemap, or a sitemap with no page location fails the run.
     enforced_by:
