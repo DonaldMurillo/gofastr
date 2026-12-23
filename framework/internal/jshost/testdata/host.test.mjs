@@ -21,7 +21,7 @@ test("requests and answers", async (t) => {
       body: new TextEncoder().encode("höla"), remoteAddr: "203.0.113.9",
     });
     assert.equal(answer.status, 200);
-    assert.deepEqual(answer.headers.filter(([n]) => n === "set-cookie").map(([, v]) => v), ["a=1; Path=/", "b=2; Expires=Wed, 23 Dec 2026 00:00:00 GMT"]);
+    assert.deepEqual(answer.headers.filter(([n]) => n === "set-cookie").map(([, v]) => v), ["a=1; Path=/", "b=2; Expires=Wed, 23 Dec 2099 00:00:00 GMT"]);
     const got = JSON.parse(await text(answer));
     assert.match(got.remote, /^203\.0\.113\.9:\d+$/);
     delete got.remote;

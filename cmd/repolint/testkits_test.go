@@ -24,6 +24,7 @@ var testKits = []struct{ path, except string }{
 	{"internal/handlertest", ""},
 	{"internal/linuxbundle/linuxbundletest", ""},
 	{"internal/outputtest", "cmd/gofastr/internal/clitest/"},
+	{"internal/servertest", ""},
 	{"internal/sqltest", ""},
 	{"internal/streamtest", ""},
 	{"internal/treetest", ""},
