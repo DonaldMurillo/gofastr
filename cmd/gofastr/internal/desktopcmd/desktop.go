@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/devcmd"
 	"github.com/DonaldMurillo/gofastr/framework/isolation"
 	"github.com/DonaldMurillo/gofastr/internal/appid"
+	"github.com/DonaldMurillo/gofastr/internal/appresources"
 	"github.com/DonaldMurillo/gofastr/internal/linuxbundle"
 )
 
@@ -257,6 +258,9 @@ type desktopBuildFlags struct {
 	launchArgs    string
 	ldflags       string
 	entitlements  string
+	resources     string
+	// resourceFiles is what resources holds, listed before anything is built.
+	resourceFiles []appresources.File
 }
 
 func parseDesktopBuildFlags(args []string) (desktopBuildFlags, error) {
@@ -266,7 +270,7 @@ func parseDesktopBuildFlags(args []string) (desktopBuildFlags, error) {
 		"--sign": &f.sign, "--scheme": &f.scheme, "--notary-profile": &f.notaryProfile,
 		"--entitlements": &f.entitlements, "--pkg": &f.pkg, "--version": &f.version,
 		"-o": &f.out, "--output": &f.out, "--launch-args": &f.launchArgs, "--ldflags": &f.ldflags,
-		"--timestamp-url": &f.timestampURL,
+		"--timestamp-url": &f.timestampURL, "--resources": &f.resources,
 	}, map[string]*bool{"--no-sign": &f.noSign, "--notarize": &f.notarize, "--zip": &f.zip})
 	f.formatSet = seen["--format"]
 	return f, err
@@ -315,6 +319,10 @@ func runDesktopBuildForOS(args []string, targetOS string) {
 func buildDesktop(f desktopBuildFlags, targetOS string) error {
 	name := desktopAppName(f)
 	if err := checkDesktopBuildFlags(f, name, targetOS); err != nil {
+		return err
+	}
+	var err error
+	if f.resourceFiles, err = listDesktopResources(f, targetOS); err != nil {
 		return err
 	}
 	switch targetOS {

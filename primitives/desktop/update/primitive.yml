@@ -63,10 +63,13 @@ invariants:
       - test: battery/desktop.TestInstallRefusesMislabelledBundle
       - test: battery/desktop.TestInstallRefusesWithoutRunningIdentifier
   - id: swap-rolls-back
-    rule: swap refuses before touching anything when an installed path is missing, and a failed rename puts back every unit already swapped, last first.
+    rule: swap refuses before touching anything when an installed path is missing, unless its unit is optional, and a failed rename puts back every unit already swapped, last first, an optional unit the old version lacked included.
     enforced_by:
       - test: battery/desktop.TestInstallRetryAfterFailedRollbackKeepsOldBundle
       - test: battery/desktop.TestFileLayoutInstallRollsBackEarlierFiles
+      - test: battery/desktop.TestSwapTakesAnOptionalUnitEitherVersionLacks
+      - test: battery/desktop.TestSwapRollsBackAnOptionalUnit
+      - test: battery/desktop.TestSwapStillNeedsARequiredUnit
   - id: notify-once-per-version
     rule: update_available is emitted once per version, one delivery at a time, and a version counts as notified only after a delivery succeeded.
     enforced_by:
@@ -194,10 +197,12 @@ invariants:
       - test: battery/desktop/internal/update.TestWriteFeedChecksALinuxArchive
       - test: battery/desktop/internal/update.TestWriteFeedRefusesABadLinuxArchive
   - id: windows-layout-is-closed
-    rule: A Windows install swaps exactly the executable and WebView2Loader.dll, refuses a running layout where the loader is missing or not a regular file, and relaunches the new executable with PredecessorEnv naming the quitting process.
+    rule: A Windows install swaps exactly the executable, WebView2Loader.dll and, where either version has one, the <Name>.resources folder, refuses an archive whose folder is not the one its executable names, refuses a running layout where the loader is missing or not a regular file, and relaunches the new executable with PredecessorEnv naming the quitting process.
     enforced_by:
       - test: battery/desktop/internal/update.TestReadRunningBuildRefusesABrokenLayout
       - test: battery/desktop/internal/update.TestWindowsPlatformInspect
+      - test: battery/desktop/internal/update.TestWindowsPlatformReadsTheBuild
+      - test: battery/desktop/internal/update.TestWindowsBundleHoldsTheFolderItsExecutableNames
       - test: battery/desktop/internal/update.TestWindowsRelaunchNamesThePredecessor
       - test: battery/desktop/internal/update.TestRelaunchEnvReplacesEveryPredecessorEntry
 decisions:

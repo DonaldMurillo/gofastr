@@ -5,9 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"github.com/DonaldMurillo/gofastr/internal/appresources"
 )
 
 func buildMacDesktop(f desktopBuildFlags, name string) error {
@@ -52,6 +54,11 @@ func writeMacBundle(f desktopBuildFlags, name, appDir string, archs []string) (i
 		//gofastr:allow(worldreadable) an .app bundle is a public artifact: Finder and LaunchServices traverse Contents/ as any user, and it holds no state or secret
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return "", fmt.Errorf("Create %s: %w", d, err)
+		}
+	}
+	if f.resources != "" {
+		if err := copyDesktopResources(f, macResourceDir(appDir)); err != nil {
+			return "", fmt.Errorf("Package --resources: %w", err)
 		}
 	}
 	extra, err := extraLinkerFlags(f)
@@ -104,9 +111,8 @@ func signDesktopBundle(f desktopBuildFlags, appDir string) {
 		}
 		identity = "-" // ad-hoc
 	}
-	out, err := runTool("codesign", "--force", "--deep", "--sign", identity, appDir)
-	if err != nil {
-		cli.Fail("Signing failed; the bundle stays unsigned: %v", toolDetail(out, err))
+	if err := codesignBundle(f, appDir, "--sign", identity); err != nil {
+		cli.Fail("Signing failed; the bundle stays unsigned: %v", err)
 		return
 	}
 	if f.sign == "" {
@@ -114,6 +120,25 @@ func signDesktopBundle(f desktopBuildFlags, appDir string) {
 	} else {
 		cli.Success("Signed %s with identity %q.", appDir, f.sign)
 	}
+}
+
+func macResourceDir(appDir string) string {
+	return filepath.Join(appDir, "Contents", "Resources", appresources.Dir)
+}
+
+// codesign --deep does not reach code under Contents/Resources, so it is signed first.
+func codesignBundle(f desktopBuildFlags, appDir string, identity ...string) error {
+	args := append([]string{"--force"}, identity...)
+	for _, code := range machOCode(macResourceDir(appDir), f.resourceFiles) {
+		if out, err := runTool("codesign", append(slices.Clone(args), code)...); err != nil {
+			return fmt.Errorf("%s: %w", filepath.Base(code), toolDetail(out, err))
+		}
+	}
+	args = append(slices.Insert(args, 1, "--deep"), appDir)
+	if out, err := runTool("codesign", args...); err != nil {
+		return toolDetail(out, err)
+	}
+	return nil
 }
 
 var lookTool = exec.LookPath

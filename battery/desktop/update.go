@@ -374,39 +374,19 @@ func installLayout(platform update.Platform, name, bundleDir string) ([]update.U
 }
 
 func (u *updater) swap(newApp string, units []update.Unit) bool {
-	for _, unit := range units {
-		if _, err := os.Lstat(unit.Current); err != nil {
-			u.b.logger.Error("desktop: the app bundle is missing, so the update was not applied; rename the copy beside it ending in old back", "error", update.LogDetail(err))
-			return false
-		}
-	}
-	for _, unit := range units {
-		beside := unit.New()
-		if err := os.RemoveAll(beside); err != nil {
-			u.b.logger.Error("desktop: clearing the previous staged bundle failed", "error", update.LogDetail(err))
-			return false
-		}
-		if err := update.MoveTree(filepath.Join(newApp, unit.Rel), beside); err != nil {
-			u.b.logger.Error("desktop: moving the new bundle into place failed", "error", update.LogDetail(err))
-			return false
-		}
-	}
-	for _, unit := range units {
-		if err := os.RemoveAll(unit.Old()); err != nil {
-			u.b.logger.Error("desktop: clearing the leftover old bundle failed", "error", update.LogDetail(err))
-			return false
-		}
+	if !u.stageUnits(newApp, units) {
+		return false
 	}
 	for i, unit := range units {
 		old, beside := unit.Old(), unit.New()
-		if err := u.renameFile(unit.Current, old); err != nil {
+		if err := u.moveUnit(unit, unit.Current, old); err != nil {
 			u.b.logger.Error("desktop: moving the current bundle aside failed", "error", update.LogDetail(err))
 			u.rollback(units[:i])
 			return false
 		}
-		if err := u.renameFile(beside, unit.Current); err != nil {
+		if err := u.moveUnit(unit, beside, unit.Current); err != nil {
 			u.b.logger.Error("desktop: moving the new bundle into place failed", "error", update.LogDetail(err))
-			if rb := u.renameFile(old, unit.Current); rb != nil {
+			if rb := u.moveUnit(unit, old, unit.Current); rb != nil {
 				u.b.logger.Error("desktop: ROLLBACK FAILED; the app bundle is missing, rename the copy beside it ending in old back", "error", update.LogDetail(rb))
 				return false
 			}
@@ -417,14 +397,51 @@ func (u *updater) swap(newApp string, units []update.Unit) bool {
 	return true
 }
 
+// stageUnits puts every unit's new copy beside its current one, on the same
+// disk, and clears what an earlier update left there.
+func (u *updater) stageUnits(newApp string, units []update.Unit) bool {
+	for _, unit := range units {
+		if _, err := os.Lstat(unit.Current); err != nil && !unit.Absent(err) {
+			u.b.logger.Error("desktop: the app bundle is missing, so the update was not applied; rename the copy beside it ending in old back", "error", update.LogDetail(err))
+			return false
+		}
+	}
+	for _, unit := range units {
+		beside := unit.New()
+		if err := os.RemoveAll(beside); err != nil {
+			u.b.logger.Error("desktop: clearing the previous staged bundle failed", "error", update.LogDetail(err))
+			return false
+		}
+		if err := update.MoveTree(filepath.Join(newApp, unit.Rel), beside); err != nil && !unit.Absent(err) {
+			u.b.logger.Error("desktop: moving the new bundle into place failed", "error", update.LogDetail(err))
+			return false
+		}
+	}
+	for _, unit := range units {
+		if err := os.RemoveAll(unit.Old()); err != nil {
+			u.b.logger.Error("desktop: clearing the leftover old bundle failed", "error", update.LogDetail(err))
+			return false
+		}
+	}
+	return true
+}
+
+// moveUnit renames one copy of unit, and does nothing where an optional unit has none.
+func (u *updater) moveUnit(unit update.Unit, from, to string) error {
+	if _, err := os.Lstat(from); err != nil && unit.Absent(err) {
+		return nil
+	}
+	return u.renameFile(from, to)
+}
+
 func (u *updater) rollback(done []update.Unit) {
 	for i := len(done) - 1; i >= 0; i-- {
 		cur := done[i].Current
-		if err := u.renameFile(cur, done[i].New()); err != nil {
+		if err := u.moveUnit(done[i], cur, done[i].New()); err != nil {
 			u.b.logger.Error("desktop: ROLLBACK FAILED; the app bundle is half updated", "error", update.LogDetail(err))
 			return
 		}
-		if err := u.renameFile(done[i].Old(), cur); err != nil {
+		if err := u.moveUnit(done[i], done[i].Old(), cur); err != nil {
 			u.b.logger.Error("desktop: ROLLBACK FAILED; the app bundle is missing, rename the copy beside it ending in old back", "error", update.LogDetail(err))
 			return
 		}

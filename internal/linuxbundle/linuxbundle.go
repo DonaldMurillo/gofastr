@@ -11,16 +11,19 @@ import (
 	"fmt"
 	"image/png"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/appid"
+	"github.com/DonaldMurillo/gofastr/internal/appresources"
 )
 
 const (
@@ -32,8 +35,8 @@ const (
 	EntryPoint = "launch.sh"
 	// MaxExecutable is the largest bin/<id> a bundle may carry.
 	MaxExecutable = 1 << 30
-	// MaxManifest is the largest manifest.json a bundle may carry.
-	MaxManifest = 512 << 10
+	// MaxManifest has room for appresources.MaxFiles entries.
+	MaxManifest = 8 << 20
 	// MaxReceipt is the largest install receipt read back.
 	MaxReceipt = 64 << 10
 
@@ -179,9 +182,38 @@ func CheckIdentity(m Manifest) error {
 	return err
 }
 
-// ExpectedFiles is the fixed payload inventory of app id, path to archive mode.
+// ExpectedFiles is what every bundle of app id has, path to archive mode.
 func ExpectedFiles(id string) map[string]string {
 	return map[string]string{"README.txt": "0644", "bin/" + id: "0755", id + ".desktop.in": "0644", "icon.png": "0644", EntryPoint: "0755"}
+}
+
+// maxSize refuses a path no bundle of app id holds, or not at that mode.
+func (f File) maxSize(id string) (int64, error) {
+	if mode, ok := ExpectedFiles(id)[f.Path]; ok {
+		if mode != f.Mode {
+			return 0, errors.New("unexpected mode")
+		}
+		if f.Path == "bin/"+id {
+			return MaxExecutable, nil
+		}
+		return maxPayloadFile, nil
+	}
+	name, ok := strings.CutPrefix(f.Path, appresources.Dir+"/")
+	if !ok || f.Mode != "0644" && f.Mode != "0755" {
+		return 0, errors.New("unexpected path or mode")
+	}
+	return appresources.MaxFileSize, appresources.CheckPath(name)
+}
+
+// Dirs is every directory the payload sits in, a parent before its children.
+func (m Manifest) Dirs() []string {
+	dirs := map[string]bool{}
+	for _, f := range m.Files {
+		for dir := path.Dir(f.Path); dir != "." && dir != "/"; dir = path.Dir(dir) {
+			dirs[dir] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(dirs))
 }
 
 // InstalledMode is the owner-only mode an installed copy of a payload entry with archive mode has.

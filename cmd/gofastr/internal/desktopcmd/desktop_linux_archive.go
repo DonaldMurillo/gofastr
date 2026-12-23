@@ -249,6 +249,9 @@ compiled executable, so pin those separately for reproducible builds.
 			"restart. A later different bus may admit a new primary while that app remains\n" +
 			"open. This is bus-scoped delivery, not a cross-session/global process lock.\n"
 	}
+	if f.resources != "" {
+		readme += "\nresources/ holds files and helper programs the app uses. Keep it beside bin/.\n"
+	}
 	entries := []linuxArchiveEntry{
 		{Name: "README.txt", Mode: 0644, Data: []byte(readme)},
 		{Name: "bin/" + f.id, Mode: 0755, Source: executable},
@@ -256,6 +259,7 @@ compiled executable, so pin those separately for reproducible builds.
 		{Name: "icon.png", Mode: 0644, Data: icon},
 		{Name: "launch.sh", Mode: 0755, Data: []byte(launcher)},
 	}
+	entries = append(entries, linuxResourceEntries(f)...)
 	manifest := linuxBundleManifest{SchemaVersion: 1, ID: f.id, Name: name, Version: f.version, Platform: "linux-" + arch, EntryPoint: "launch.sh", Runtime: []string{"glibc >= 2.34", "GTK 3", "WebKitGTK 4.1 >= 2.40", "X11 or Wayland graphical session"}}
 	if f.scheme != "" {
 		manifest.EmbeddedScheme = f.scheme

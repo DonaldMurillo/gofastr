@@ -34,6 +34,14 @@ few lines, and link the PR or the docs page for the rest.
   you wrote your own `desktop.Shell`: add `FileManager()`. See
   [Desktop apps](framework/docs/content/desktop.md#showing-a-file-in-finder-explorer-or-the-linux-file-manager).
 
+- **A desktop app can ship files and helper programs.** `gofastr desktop
+  build --resources=<dir>` packages the folder, and `desktop.ResourceDir()`
+  finds it at run time. Helpers are signed with the app, and updates,
+  install and uninstall account for every file. On Windows and Linux, an app
+  already released cannot update to its first build with the folder: release
+  one version built with this GoFastr and no `--resources` first. See
+  [Shipping files and helper programs](framework/docs/content/desktop.md#shipping-files-and-helper-programs-with-the-app).
+
 - **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab
   changes only the HTML and CSS that differ. Typed text, focus, scroll and
   open dialogs stay. A changed script or route, an edit to a part the page
