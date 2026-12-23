@@ -126,31 +126,62 @@ func recorderPage(t *testing.T) (ctx context.Context, source string) {
 	return ctx, string(body)
 }
 
+// shown sets a signal to value and gives what the panel would show for it,
+// what JSON.stringify makes of it cut to the same length, the reads of a leaf
+// and the characters given to JSON.stringify.
+const shown = `(value) => {
+	const stringify = JSON.stringify;
+	let written = 0;
+	JSON.stringify = (v, ...rest) => { written += typeof v === 'string' ? v.length : 0; return stringify(v, ...rest); };
+	window.reads = 0;
+	__gofastr.setSignal('shown', value);
+	const Text = __gofastrDevtools.pull().signals.find((s) => s.name === 'shown').value;
+	const Reads = window.reads;
+	JSON.stringify = stringify;
+	let Want;
+	try { Want = String(stringify(value)); } catch { Want = '[object]'; }
+	return { Text, Want: Want.length > 2000 ? Want.slice(0, 2000) + '…' : Want, Reads, Written: written };
+}`
+
 func TestRecorderReadsNoMoreThanItShows(t *testing.T) {
 	ctx, source := recorderPage(t)
-	eval[any](t, ctx, `(`+source+`)()`)
+	eval[any](t, ctx, `(`+source+`)(), window.shown = `+shown+`,
+		window.leaf = () => ({ get x() { window.reads++; return 1; } }),
+		window.many = (n, make) => Array.from({ length: n }, (_, i) => make(i)),
+		window.List = class extends Array { constructor(items) { super(); window.reads += 1e6; for (const i of items) this.push(i); } }, 0`)
 	for _, value := range []string{
-		`Array.from({ length: 50000 }, leaf)`,
-		`Object.fromEntries(Array.from({ length: 50000 }, (_, i) => [i, leaf()]))`,
-		`Array.from({ length: 16 }).reduce((v) => ({ a: v, b: v }), leaf())`,
-		`['x'.repeat(5e6), ...Array.from({ length: 50000 }, leaf)]`,
+		`many(50000, leaf)`,
+		`Object.fromEntries(many(50000, (i) => ['k' + i, leaf()]))`,
+		`many(16, leaf).reduce((v) => ({ a: v, b: v }), leaf())`,
+		`['x'.repeat(5e6), ...many(50000, leaf)]`,
+		`many(2000, (i) => 'x'.repeat(2000))`,
+		`({ ['x'.repeat(5e6)]: leaf() })`,
+		`(() => { const a = many(3000, () => 0); return a.fill(a); })()`,
+		`(() => { const a = {}; for (let i = 0; i < 3000; i++) a['k' + i] = a; return a; })()`,
+		`({ body: 'x'.repeat(1990), list: (() => { const l = new List([1, 2, 3]); window.reads = 0; return l; })() })`,
+		`many(400, () => ({ a: undefined, b() {}, c: Symbol('c') }))`,
+		`({ a: [1, 'b"\\\n', undefined, , NaN, -0], c: { d: true, e: undefined, 'f g': null }, h: [], i: {} })`,
+		`[new Date(0), new Map([[1, 2]]), new String('s'), new Number(3), new Boolean(false), { toJSON: (k) => 'at ' + k }, Object.create({ inherited: 1 })]`,
+		`'a string'`, `'"'.repeat(3000)`, `() => 1`, `undefined`, `null`, `0`,
 	} {
 		got := eval[struct {
-			Reads int
-			Text  string
-		}](t, ctx, `(() => {
-			let Reads = 0;
-			const leaf = () => ({ get x() { Reads++; return 1; } });
-			__gofastr.setSignal('big', `+value+`);
-			return { Reads, Text: __gofastrDevtools.pull().signals.find((s) => s.name === 'big').value };
-		})()`)
-		if got.Reads > 5000 || len([]rune(got.Text)) != 2001 || !strings.HasSuffix(got.Text, "…") {
-			t.Errorf("%s: read %d parts for %d characters", value, got.Reads, len([]rune(got.Text)))
+			Text, Want     string
+			Reads, Written int
+		}](t, ctx, `shown(`+value+`)`)
+		if got.Text != got.Want {
+			t.Errorf("%s is shown as %.80q, want %.80q", value, got.Text, got.Want)
+		}
+		if got.Reads > 5000 || got.Written > 15000 {
+			t.Errorf("%s: read %d parts and wrote %d characters", value, got.Reads, got.Written)
 		}
 	}
-	const small = `{"a":[1,"b",null,"3n"],"c":{"d":true},"e":"<h1>"}`
-	if got := eval[string](t, ctx, `__gofastr.setSignal('small', { a: [1, 'b', undefined, 3n], c: { d: true }, e: document.createElement('h1') }), __gofastrDevtools.pull().signals.find((s) => s.name === 'small').value`); got != small {
-		t.Errorf("a small value is shown as %s, want %s", got, small)
+	for value, want := range map[string]string{
+		`[3n, document.createElement('h1'), document]`:                                           `["3n","<h1>","#document"]`,
+		`many(700, () => window.wide ??= Object.fromEntries(many(5000, (i) => [i, undefined])))`: `[{},{}…`,
+	} {
+		if got := eval[string](t, ctx, `shown(`+value+`).Text`); got != want {
+			t.Errorf("%s is shown as %.80q, want %q", value, got, want)
+		}
 	}
 }
 
@@ -191,13 +222,21 @@ func TestRecorderLeavesThePageAsItFoundIt(t *testing.T) {
 		t.Fatal("nothing is highlighted")
 	}
 	const follows = `(() => {
-		const el = document.querySelector('[data-cui-comp=long-one]');
-		el.style.marginTop = '40px';
+		const el = document.querySelector('[data-cui-comp=long-one]'), box = document.querySelector('[popover]');
+		const at = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(' '); };
+		el.style.cssText = 'display: block; margin: 40px 0 0 30px; width: 123px; height: 45px';
 		__gofastrDevtools.pull();
-		return document.querySelector('[popover]').getBoundingClientRect().top === el.getBoundingClientRect().top;
+		const moved = at(el) === at(box) || at(box) + ', want ' + at(el);
+		el.style.display = 'none';
+		__gofastrDevtools.pull();
+		const hidden = getComputedStyle(box).visibility === 'hidden' || 'drawn for a hidden element';
+		el.style.display = 'block';
+		__gofastrDevtools.pull();
+		const back = getComputedStyle(box).visibility === 'visible' || 'gone for an element shown again';
+		return [moved, hidden, back].filter((r) => r !== true).join('; ');
 	})()`
-	if !eval[bool](t, ctx, follows) {
-		t.Error("the highlight stays behind when its element moves")
+	if wrong := eval[string](t, ctx, follows); wrong != "" {
+		t.Errorf("the highlight does not follow its element: %s", wrong)
 	}
 	if err := chromedptest.Poll(ctx, `!document.querySelector('[popover]')`, 10*time.Second); err != nil {
 		t.Error("the highlight outlasts a panel that has gone")
