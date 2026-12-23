@@ -78,6 +78,7 @@ window.ResizeObserver = class extends NativeResizeObserver {
 func TestAutogrowUsesFieldSizing(t *testing.T) {
 	markup := `<section id="container" hidden><textarea id="draft" data-cui-autogrow>` + strings.Repeat("prefilled text\n", 12) + `</textarea></section>` +
 		`<textarea id="empty" rows="5" data-cui-autogrow style="padding:8px;border:1px solid;box-sizing:border-box"></textarea>` +
+		`<div style="width:90px"><textarea id="narrow" data-cui-autogrow style="width:100%;box-sizing:border-box"></textarea></div>` +
 		`<textarea id="plain" rows="5" style="padding:8px;border:1px solid;box-sizing:border-box"></textarea>`
 	server := widgetHelpersServer(t, markup)
 	ctx := chromedptest.Context(t)
@@ -108,6 +109,7 @@ window.ResizeObserver = class extends NativeResizeObserver {
 		Grew     bool   `json:"grew"`
 		Empty    [2]int `json:"empty"`
 		Plain    [2]int `json:"plain"`
+		Narrow   [2]int `json:"narrow"`
 	}
 	if err := chromedp.Do(ctx,
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.textarea`),
@@ -119,7 +121,7 @@ window.ResizeObserver = class extends NativeResizeObserver {
 			const fits = ta.clientHeight >= ta.scrollHeight && ta.clientHeight > 100;
 			ta.value += 'one more line\nand another\n';
 			const box = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
-			return { sizing: ta.style.fieldSizing, height: ta.style.height, observed: window.__observedTextareas, fits, grew: ta.clientHeight > before, empty: box('empty'), plain: box('plain') };
+			return { sizing: ta.style.fieldSizing, height: ta.style.height, observed: window.__observedTextareas, fits, grew: ta.clientHeight > before, empty: box('empty'), plain: box('plain'), narrow: box('narrow') };
 		})()`, &got),
 	); err != nil {
 		t.Fatal(err)
@@ -131,6 +133,9 @@ window.ResizeObserver = class extends NativeResizeObserver {
 	// cols-sized box, which a ch floor does not carry.
 	if got.Empty[1] != got.Plain[1] || got.Empty[0] < got.Plain[0]*4/5 {
 		t.Errorf("an empty autogrow textarea is %v, want about the %v its rows and cols render: field-sizing ignores both, so they must stay the floor", got.Empty, got.Plain)
+	}
+	if got.Narrow[0] != 90 {
+		t.Errorf("in a 90px container the textarea is %dpx wide: its cols floor must give way", got.Narrow[0])
 	}
 	if !got.Fits || !got.Grew {
 		t.Errorf("the revealed textarea does not fit or follow its value: %+v", got)

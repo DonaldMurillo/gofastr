@@ -70,3 +70,29 @@ invariants:
   - id: dollar-placeholders
     rule: The SQL stores use $N placeholders only, which both lib/pq and the SQLite driver bind.
     judge: Does this change add SQL with ? placeholders to battery/auth?
+  - id: create-user-tx-follows-its-transaction
+    rule: CreateUserNoPasswordTx inserts the account on the caller's transaction, so a rollback leaves no account and a commit leaves one without a password.
+    enforced_by:
+      - test: battery/auth.TestCreateUserTxFollowsItsTransaction
+  - id: delete-user-ends-access-keeps-record
+    rule: DeleteUserTx removes the account and its provider links on the caller's transaction, so its live session no longer signs anyone in and its address can be created again, and it leaves the audit log untouched.
+    enforced_by:
+      - test: battery/auth.TestDeleteUserTxEndsAccess
+      - test: battery/auth.TestDeleteUserTxFollowsItsTransaction
+  - id: mailed-sign-ins-can-be-withdrawn
+    rule: WithdrawMailedSignIns ends every code and link already mailed to an address, so none signs in to an account the address gets later, and every password-reset link of the account that had it, so the old mailbox cannot take the account back; a link asked for while the address changes is not mailed. It reports a token store that cannot do it. A sign-in already past its redeem reaches only the account that held the address when its token was read; where anyone may register, an address that had no account may also reach the one another first sign-in just created.
+    enforced_by:
+      - test: battery/auth.TestWithdrawMailedSignIns
+      - test: battery/auth.TestWithdrawReachesASignInUnderWay
+      - test: battery/auth.TestAnAddressChangeEndsTheOldMailboxesResetLink
+      - test: battery/auth.TestAResetAskedForDuringAnAddressChangeMailsNothing
+  - id: accounts-are-stored-under-the-canonical-address
+    rule: CreateUserNoPassword, CreateUserNoPasswordTx and ChangeEmailTx store an address in the manager's canonical form, the one every sign-in looks up, so a mixed-case address neither locks its holder out nor opens a second account, and they refuse an empty one.
+    enforced_by:
+      - test: battery/auth.TestTxAccountWritesStoreTheCanonicalAddress
+  - id: change-email-tx-keeps-the-account
+    rule: ChangeEmailTx moves the account to another address on the caller's transaction and marks it verified, keeps its id and sessions, and refuses an address another account has, a soft-deleted account and an id no database can hold; DeleteUserTx refuses such an id too.
+    enforced_by:
+      - test: battery/auth.TestChangeEmailTxMovesTheAccount
+      - test: battery/auth.TestChangeEmailTxRefuses
+      - test: battery/auth.TestTxAccountWritesRefuseUnstorableIDs

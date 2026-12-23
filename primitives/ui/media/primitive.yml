@@ -208,6 +208,14 @@ invariants:
     rule: Markdown wraps each table in a tabindex=0 fui-markdown__table box that scrolls sideways.
     enforced_by:
       - test: framework/ui.TestMarkdownTableScrollsInItsOwnBox
+  - id: markdown-top-level
+    rule: MarkdownConfig.TopLevel sets the level a "#" heading renders at and lowers the deeper ones with it, no further than h6; 0 keeps h1.
+    enforced_by:
+      - test: framework/ui.TestMarkdownTopLevelLowersEveryHeading
+  - id: markdown-inline-code-wraps
+    rule: Inline code in Markdown breaks inside a long word when its column is narrower than the word.
+    enforced_by:
+      - test: framework/ui.TestMarkdownInlineCodeWrapsInANarrowColumn
   - id: markdown-fences-are-code-blocks
     rule: Markdown renders each fenced block as a highlighted CodeBlock with a copy button, keeping the raw info string in data-meta, and only the diff option, not the diff language, marks diff lines.
     enforced_by:

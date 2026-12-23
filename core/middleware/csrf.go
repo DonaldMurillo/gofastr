@@ -100,7 +100,6 @@ func ensureCSRFKey(cfg *CSRFConfig) {
 	cfg.SecretKey = csrfAutoKey
 }
 
-// locate fills in where a request has its token.
 func (cfg *CSRFConfig) locate() {
 	if cfg.HeaderName == "" {
 		cfg.HeaderName = "X-CSRF-Token"

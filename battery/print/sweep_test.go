@@ -19,3 +19,9 @@ func TestPrintBaseCSSHasTheColumnKnob(t *testing.T) {
 		t.Fatal("printBaseCSS lost the --ui-print-doc-max-width knob print.md documents")
 	}
 }
+
+func TestPrintTextUsesTheThemeBodyFont(t *testing.T) {
+	if !strings.Contains(printBaseCSS, "font-family: var(--font-body,") {
+		t.Fatal("a printed page sets its text in the browser's font beside headings in the theme's")
+	}
+}
