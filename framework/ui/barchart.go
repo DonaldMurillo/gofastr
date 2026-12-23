@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
+	"github.com/DonaldMurillo/gofastr/internal/nicenum"
 )
 
 // BarChartBar is one bar.
@@ -304,12 +305,7 @@ func barSlots(plotW float64, n int) (barW, gap float64) {
 }
 
 // chartLog10 is math.Log10 that holds for subnormals too.
-func chartLog10(v float64) float64 {
-	if v > 0 && v < 0x1p-1022 {
-		return math.Log2(v) * math.Log10(2)
-	}
-	return math.Log10(v)
-}
+func chartLog10(v float64) float64 { return nicenum.Log10(v) }
 
 // niceCeil rounds v up to 1, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 times a power of ten.
 func niceCeil(v float64) float64 {

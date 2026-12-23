@@ -1196,7 +1196,6 @@
 32 core-ui/style/classes.go resolveUtilityClass
 16 core-ui/style/component_sheet.go scopeSelector
 19 core-ui/style/component_sheet.go splitTopLevelCommas
-20 core-ui/style/contrast.go parseColor
 21 core-ui/style/extend.go deepenCopy
 17 core-ui/style/stylesheet.go validCSSPropName
 16 core-ui/style/stylesheet_security_test.go TestStyleSheetRejectsNonIdentPropNames
@@ -1717,7 +1716,6 @@
 61 framework/crud/crud_ops.go (*CrudHandler).doCreate
 67 framework/crud/crud_ops.go (*CrudHandler).doUpdate
 19 framework/crud/crud_ops.go (*CrudHandler).updateWrite
-17 framework/crud/crud_ops.go dropEmptyFormValues
 20 framework/crud/crud_projection.go (*CrudHandler).projectFromRequestQ
 17 framework/crud/crud_softdelete.go (*CrudHandler).doPurge
 17 framework/crud/crud_softdelete.go (*CrudHandler).doRestore

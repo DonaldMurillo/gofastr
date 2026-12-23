@@ -95,6 +95,15 @@ few lines, and link the PR or the docs page for the rest.
   `ui.ConsentSettings` and `uihost.IsStaticExport` are new. gofastr.dev
   lists what it stores on a new `/cookies` page. See
   [Cookie consent](framework/docs/content/consent.md).
+- `framework/experimental/canvas` draws on an HTML canvas from Go.
+  `canvas.Render` records typed 2D calls on the server, and a runtime
+  module draws them at the screen's pixel ratio and in the page's theme.
+  `FillCircles` and `Polyline` send points in about 5 bytes each,
+  `Transition` moves marks between updates, `Link` puts links on a
+  drawing, and `Select` sends the area a reader marks to a handler.
+  `canvaspng` draws the same `Config` as a PNG without a browser.
+  gofastr.dev has a live page at `/examples/canvas`. Experimental: it can
+  change in any release. See [Canvas](framework/docs/content/canvas.md).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with byte and idle limits.
   The new adaptive default caches recurring styles. Every mode now keeps
@@ -225,7 +234,10 @@ few lines, and link the PR or the docs page for the rest.
   field, so a filter by time or level could leave the line out.
 - **`ui.TabNav` no longer shows a vertical scrollbar** in browsers whose
   scrollbars take up space.
-
+- **`gofastr primitives stop`, `check` and `judge` list only what your
+  branch changed.** They compared with the tip of `origin/main`, so files
+  changed on `main` after you branched were listed as yours. `stop` also no
+  longer leaves a compiled program in a module whose only package is `main`.
 - `gofastr upgrade --apply` no longer leaves a compiled program in an app
   whose only package is `main`. Delete the file named after your module if
   it left one.
@@ -245,6 +257,17 @@ few lines, and link the PR or the docs page for the rest.
     `UI.WithActorName` gives when no account matches the actor. They
     showed the raw id. An account's email still comes first
     ([Admin](framework/docs/content/admin.md#what-it-mounts)).
+- **An optional text field with a `Pattern` or `Min` can be left empty in a
+  form.** The form posts `""`, and the server refused it as not matching. It
+  now counts as no value: the `Default` or `NULL` on create, `NULL` on
+  update. JSON writes, `CreateOne` and `UpdateOne` follow the same rule. A
+  required field still refuses it.
+- `gofastr init` writes `screens_auth.go` the way `gofmt` does.
+- The docs show how to write an `Exposure.ReadScope`, name the `"record"`
+  and `"table"` keys of a CRUD event, and say that a transition request
+  needs a JSON content type, that rows deleted by a database cascade keep
+  their stored files, and that a route group guarding a form's `POST` also
+  answers the page at that path.
 - A checkbox or radio that posts on click goes back when the server
   refuses the choice or does not answer, or the reader declines its
   `data-cui-confirm` question. The page showed a choice the server did not

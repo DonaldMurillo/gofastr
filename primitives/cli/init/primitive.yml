@@ -159,6 +159,10 @@ invariants:
       - test: cmd/gofastr/internal/initcmd.TestInitGeneratedMainUsesIsolationHelpers
       - test: cmd/gofastr/internal/initcmd.TestInitGeneratedUIIsFrameworkComposed
       - test: cmd/gofastr/internal/initcmd.TestInitIsolationConfigOmitsDecorativeStrategy
+  - id: scaffolded-go-is-gofmt-clean
+    rule: gofmt changes no Go file that gofastr init writes, for any template.
+    enforced_by:
+      - test: cmd/gofastr/internal/initcmd.TestInitTemplateFileSets
   - id: reinit-per-file
     rule: For framework templates (fullstack, ui, minimal), --reinit rewrites a generated host skill, syncs AGENTS.md between its markers, creates a missing CLAUDE.md as @AGENTS.md and keeps an edited one, never creates or changes DESIGN.md, and with --force replaces customized files.
     enforced_by:

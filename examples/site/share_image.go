@@ -19,18 +19,24 @@ func mountShareImage(fwApp *framework.App) {
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		w.Write(brand.SharePNG())
 	}))
-	if err := fwApp.Batteries.Register(shareImageExport{}); err != nil {
+	if err := fwApp.Batteries.Register(exportedFiles{"site-share-image", func() map[string][]byte {
+		return map[string][]byte{shareImagePath: brand.SharePNG()}
+	}}); err != nil {
 		panic(err)
 	}
 }
 
-type shareImageExport struct{}
+// exportedFiles is a battery that writes what files returns into a static export.
+type exportedFiles struct {
+	name  string
+	files func() map[string][]byte
+}
 
-func (shareImageExport) Name() string                      { return "site-share-image" }
-func (shareImageExport) Init(*framework.App) error         { return nil }
-func (shareImageExport) ExportStart(context.Context) error { return nil }
-func (shareImageExport) ExportPage(string, string) error   { return nil }
+func (e exportedFiles) Name() string                    { return e.name }
+func (exportedFiles) Init(*framework.App) error         { return nil }
+func (exportedFiles) ExportStart(context.Context) error { return nil }
+func (exportedFiles) ExportPage(string, string) error   { return nil }
 
-func (shareImageExport) ExportFiles(context.Context) (map[string][]byte, error) {
-	return map[string][]byte{shareImagePath: brand.SharePNG()}, nil
+func (e exportedFiles) ExportFiles(context.Context) (map[string][]byte, error) {
+	return e.files(), nil
 }
