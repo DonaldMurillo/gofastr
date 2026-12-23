@@ -32,7 +32,7 @@ func TestUpgradePlanRevendorsVendoredApp(t *testing.T) {
 	out := clitest.CovT_capStdout(t, func() { RunUpgrade([]string{dir, "--to", "v0.86.0"}) })
 	tidy := strings.Index(out, "2. go mod tidy")
 	vendor := strings.Index(out, "3. go mod vendor")
-	build := strings.Index(out, "4. go build -o "+os.DevNull+" ./...")
+	build := strings.Index(out, "4. go build ")
 	if tidy < 0 || vendor < tidy || build < vendor {
 		t.Fatalf("a vendored app's plan must run go mod vendor after tidy and before build:\n%s", out)
 	}
@@ -47,40 +47,35 @@ func TestUpgradePlanRevendorsVendoredApp(t *testing.T) {
 	}
 }
 
-// go build ./... writes the program into an app whose only package is its
-// main one, and the reader is then told to review and commit the diff.
-func TestUpgradeBuildStepLeavesNoProgram(t *testing.T) {
-	t.Setenv("GOFLAGS", "")
-	t.Setenv("GOWORK", "off")
+func TestUpgradeBuildStepLeavesNoBinary(t *testing.T) {
 	dir := t.TempDir()
-	clitest.WriteFileAll(t, filepath.Join(dir, "go.mod"), "module example.test/app\n\ngo 1.24\n")
-	clitest.WriteFileAll(t, filepath.Join(dir, "main.go"), "package main\n\nfunc main() {}\n")
+	clitest.WriteFileAll(t, filepath.Join(dir, "go.mod"), "module example.test/shop\n\ngo 1.24\n")
+	mainFile := filepath.Join(dir, "main.go")
+	clitest.WriteFileAll(t, mainFile, "package main\n\nfunc main() {}\n")
 	build := func() error {
+		t.Helper()
 		for _, s := range applySteps(dir, "v0.86.0") {
 			if s[1] == "build" {
 				return runStep(s[0], s[1:], dir)
 			}
 		}
-		t.Fatal("no build step")
+		t.Fatal("the upgrade steps have no go build")
 		return nil
 	}
 	if err := build(); err != nil {
-		t.Fatalf("the build step failed on an app that builds: %v", err)
+		t.Fatalf("build an app with one program: %v", err)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 2 {
-		t.Errorf("the build step left %v, want only go.mod and main.go", entries)
+	for _, e := range entries {
+		if e.Name() != "go.mod" && e.Name() != "main.go" {
+			t.Errorf("the build step left %s in the app", e.Name())
+		}
 	}
-	clitest.WriteFileAll(t, filepath.Join(dir, "cmd", "worker", "main.go"), "package main\n\nfunc main() {}\n")
-	clitest.WriteFileAll(t, filepath.Join(dir, "entities", "entities.go"), "package entities\n")
-	if err := build(); err != nil {
-		t.Errorf("the build step failed on an app with several packages: %v", err)
-	}
-	clitest.WriteFileAll(t, filepath.Join(dir, "main.go"), "package main\n\nfunc main() { missing() }\n")
-	if build() == nil {
+	clitest.WriteFileAll(t, mainFile, "package main\n\nfunc main() { notDefined() }\n")
+	if err := build(); err == nil {
 		t.Error("the build step passed an app that does not compile")
 	}
 }

@@ -147,7 +147,7 @@ func assertSkipLinkEnterBypassesNav(t *testing.T, ctx context.Context) {
 		SkipOffScreen                 bool
 	}
 	if err := chromedp.Do(ctx,
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 		chromedptest.EvalInto(`document.activeElement?.id || ''`, &afterEnter.AfterEnterID),
 		chromedptest.EvalInto(`location.hash`, &afterEnter.Hash),
 		chromedp.KeyEvent(kb.Tab),
