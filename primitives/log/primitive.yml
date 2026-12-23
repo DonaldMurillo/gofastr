@@ -14,6 +14,11 @@ docs:
 on_change:
   - A new Config field, sink option or MCP tool goes in log.md.
 invariants:
+  - id: record-fields-outrank-attributes
+    rule: A decoded entry holds the record's own time, level, msg and source, and an attribute of the same name as attr.<name>, with attr. again where that name is taken, so a line filtered by time or level is judged by the record's.
+    enforced_by:
+      - test: battery/log.TestDecodedEntryKeepsTheRecordsOwnFields
+      - test: battery/log.TestDecodedEntryLosesNoAttribute
   - id: mcp-follows-enable
     rule: With EnableMCP the plugin registers its log_* MCP tools and keeps a ring sink for them; without it, it registers no tool and keeps no ring.
     enforced_by:
