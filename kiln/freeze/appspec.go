@@ -201,7 +201,7 @@ func appMap(a world.AppConfig) map[string]any {
 	if a.DBDriver != "" || a.DBURL != "" {
 		db := map[string]any{}
 		driver := a.DBDriver
-		if driver == "" && dsnredact.IsPostgresURL(a.DBURL) {
+		if url := strings.TrimSpace(a.DBURL); driver == "" && (dsnredact.IsPostgresURL(url) || dsnredact.IsKeyword(url)) {
 			driver = "postgres"
 		}
 		putString(db, "driver", driver)

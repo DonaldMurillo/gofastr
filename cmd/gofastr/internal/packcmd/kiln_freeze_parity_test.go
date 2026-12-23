@@ -116,3 +116,38 @@ func TestKilnFreezeEntityLLMMDReachesGeneratedGo(t *testing.T) {
 		}
 	}
 }
+
+// A keyword string hides its password behind ${DATABASE_URL} as a URL does, so
+// the frozen spec has to name the engine or the generated app opens SQLite.
+func TestKilnFreezeKeywordDSNGeneratesPostgresApp(t *testing.T) {
+	for _, dsn := range []string{
+		"host=db.internal dbname=prod user=kiln password=S3CRET-DB-PASSWORD",
+		"host=db.internal dbname=prod user=kiln",
+		" postgres://kiln:S3CRET-DB-PASSWORD@db.internal:5432/prod",
+	} {
+		main := frozenMain(t, dsn)
+		if want := `getEnv("DB_DRIVER", "postgres")`; !strings.Contains(main, want) {
+			t.Errorf("db_url %q: the generated main.go lacks %s", dsn, want)
+		}
+	}
+}
+
+func frozenMain(t *testing.T, dsn string) string {
+	t.Helper()
+	w := world.New()
+	w.App = world.AppConfig{Name: "blog", Module: "example.com/blog", DBURL: dsn}
+	w.Entities["posts"] = &world.Entity{Name: "posts", Fields: []world.Field{{Name: "title", Type: "string"}}}
+	buf, err := freeze.AppSpecYAML(w)
+	if err != nil {
+		t.Fatalf("AppSpecYAML: %v", err)
+	}
+	bp, err := decodeAppSpecString(string(buf))
+	if err != nil {
+		t.Fatalf("decode: %v\n%s", err, buf)
+	}
+	files, err := appgen.RenderAppSpecFiles(bp)
+	if err != nil {
+		t.Errorf("db_url %q: %v", dsn, err)
+	}
+	return fileContent(files, "main.go")
+}
