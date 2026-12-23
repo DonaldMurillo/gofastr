@@ -247,11 +247,10 @@ few lines, and link the PR or the docs page for the rest.
   photo and `Resize` keeps its proportions, which neither does by itself.
 - A generated app on SQLite finds the right rows when it compares a `date`
   field with a `time.Time`. `Eq` and `Gte` missed the rows of that day and `Lt`
-  returned them. A date field's typed column is now a
-  [`framework.DateColumn`](framework/docs/content/entity-declarations.md): it
-  has the same methods, and code that names `framework.TimestampColumn` as its
-  type needs the new name after generating again. On Postgres too, a time now
-  stands for the day its own clock shows, not the day in UTC.
+  returned them. Generate the app again: a date field's typed column is now made
+  with [`framework.NewDateColumn`](framework/docs/content/entity-declarations.md),
+  which compares by day. On Postgres too, a time now stands for the day its own
+  clock shows, not the day in UTC.
 - When a page or the app settings changed under an edit, Kiln tells the agent to
   call `world_get` with the page's path. It named a URL that an agent on
   `kiln mcp --no-http` does not have.

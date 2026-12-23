@@ -175,7 +175,7 @@ invariants:
       - test: framework/crud.TestTypedTimestampMatchesStored
       - test: framework/crud.TestTypedQueryRefusesLegacyTimestamps
   - id: date-conditions-compare-by-day
-    rule: A DateColumn comparison binds a time.Time, a non-nil *time.Time or an RFC 3339 string as the YYYY-MM-DD its own clock shows, so SQLite and Postgres match the same rows, and any other value as given.
+    rule: A comparison of a column made with NewDateColumn binds a time.Time, a non-nil *time.Time or an RFC 3339 string as the YYYY-MM-DD its own clock shows, so SQLite and Postgres match the same rows, and any other value as given.
     enforced_by:
       - test: framework/crud.TestDateColumnComparesByDay
   - id: portable-typed-like
