@@ -1739,7 +1739,6 @@
 20 framework/crud/fieldcache.go buildFieldSnapshot
 24 framework/crud/form_values_test.go TestBlankFormValuesDropOrNil
 17 framework/crud/hidden_row_write_security_test.go TestHiddenRowBatchWritesFailLikeMissing
-17 framework/crud/hidden_row_write_security_test.go TestHiddenRowInProcessWritesHonourReadHooks
 20 framework/crud/hidden_row_write_security_test.go TestHiddenRowRecordWritesAnswer404
 29 framework/crud/hidden_row_write_security_test.go TestHiddenRowRestorePurgeAnswerNotFound
 18 framework/crud/hook_scope.go (*CrudHandler).refuseHiddenTarget

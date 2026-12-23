@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"database/sql"
+	"io"
 	"net"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -73,6 +75,10 @@ func serve(t *testing.T, files map[string][]byte) (base string, l *line) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	app.Router().Get("/service-worker.js", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		_, _ = io.WriteString(w, `self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));`)
+	}))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +143,11 @@ func (b *tab) signIn(name string) {
 	b.visit("/sign-in")
 	b.press("Continue as " + name)
 	b.until(`location.pathname === '/' && !!navigator.serviceWorker.controller`)
+	b.getsItsCopy()
+}
+
+func (b *tab) getsItsCopy() {
+	b.t.Helper()
 	for start := time.Now(); ; {
 		b.visit("/")
 		var copied bool
@@ -151,6 +162,69 @@ func (b *tab) signIn(name string) {
 	}
 }
 
+func open(t *testing.T, base string) *tab {
+	return &tab{t: t, base: base, ctx: chromedptest.Context(t, chromedptest.WindowSize(1100, 800), chromedptest.Timeout(240*time.Second))}
+}
+
+func browserBuild(t *testing.T) map[string][]byte {
+	t.Helper()
+	files, err := wasmhost.Browser(wasmtest.Build(t, "."), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// TestCopyArrivesWithoutAReload signs in by a script on a page that stays, and
+// once more where the app had another service worker before. That one stays
+// until the person has left the app.
+//
+//gofastr:test-reads internal/wasmhost/
+//gofastr:test-reads framework/internal/jshost/
+//gofastr:test-reads sqlite/internal/wasmdriver/
+//gofastr:test-reads internal/jspromise/
+func TestCopyArrivesWithoutAReload(t *testing.T) {
+	base, _ := serve(t, browserBuild(t))
+	signIn := func(b *tab) {
+		t.Helper()
+		var status int
+		chromedptest.MustDo(t, b.ctx, chromedptest.EvalInto(`(async () => {
+			const form = document.querySelector('form[action="/auth/login"]');
+			const answer = await fetch(form.action, {method: 'POST', body: new URLSearchParams(new FormData(form))});
+			window.stays = true;
+			window.__gofastr.navigate('/');
+			return answer.status;
+		})()`, &status, chromedp.EvalAwaitPromise))
+		if status != http.StatusOK {
+			t.Fatalf("signing in answered %d", status)
+		}
+	}
+	fresh, had := open(t, base), open(t, base)
+	fresh.visit("/sign-in")
+	fresh.shows("Continue as Ana")
+	signIn(fresh)
+	fresh.until(`window.stays && location.pathname === '/' && !!navigator.serviceWorker.controller`)
+	fresh.getsItsCopy()
+
+	had.visit("/sign-in")
+	had.shows("Continue as Ana")
+	chromedptest.MustDo(t, had.ctx, chromedptest.EvalInto(`navigator.serviceWorker.register(window.__gofastr._scriptURL('/service-worker.js')).then(() => {})`, nil, chromedp.EvalAwaitPromise))
+	had.until(`!!navigator.serviceWorker.controller`)
+	signIn(had)
+	had.until(`(navigator.serviceWorker.getRegistration().then(r => { window.next = r.waiting && r.waiting.scriptURL; }), String(window.next).endsWith('/sw.js'))`)
+	for range 10 {
+		chromedptest.MustDo(t, had.ctx, chromedp.Navigate("about:blank"))
+		time.Sleep(time.Second)
+		had.visit("/")
+		var replaced bool
+		chromedptest.MustDo(t, had.ctx, chromedptest.EvalInto(`!!navigator.serviceWorker.controller && navigator.serviceWorker.controller.scriptURL.endsWith('/sw.js')`, &replaced))
+		if replaced {
+			break
+		}
+	}
+	had.getsItsCopy()
+}
+
 // TestGoesOnWithoutAConnection adds a task with the server out of reach, finds
 // it after the browser stopped the copy, and sees it arrive in another browser
 // of the same person once the server is back. Signing out leaves nothing.
@@ -160,15 +234,8 @@ func (b *tab) signIn(name string) {
 //gofastr:test-reads sqlite/internal/wasmdriver/
 //gofastr:test-reads internal/jspromise/
 func TestGoesOnWithoutAConnection(t *testing.T) {
-	files, err := wasmhost.Browser(wasmtest.Build(t, "."), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	base, l := serve(t, files)
-	open := func() *tab {
-		return &tab{t: t, base: base, ctx: chromedptest.Context(t, chromedptest.WindowSize(1100, 800), chromedptest.Timeout(240*time.Second))}
-	}
-	one, two := open(), open()
+	base, l := serve(t, browserBuild(t))
+	one, two := open(t, base), open(t, base)
 	one.signIn("Ana")
 	one.shows("All changes saved")
 

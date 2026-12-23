@@ -340,7 +340,7 @@ func TestSecurity_SyncRefusesAnotherSite(t *testing.T) {
 	}
 }
 
-// A person may write a record that they may not read back.
+// The routes let a person write a record that they may not read back.
 func TestSecurity_SyncOfWhatOnePersonMayOnlyWrite(t *testing.T) {
 	t.Parallel()
 	v := variant{names: []string{"lists", "tasks", "tips"}, more: func(app *framework.App, _ bool) {
@@ -353,11 +353,14 @@ func TestSecurity_SyncOfWhatOnePersonMayOnlyWrite(t *testing.T) {
 	}
 	for _, o := range []op{{ID: testID(1), Set: set("text", `"mine"`)}, {ID: testID(1), Delete: true}} {
 		o.Entity = "tips"
-		if no := b.send(o); len(no) != 1 || no[0].Status != http.StatusForbidden {
-			t.Errorf("%+v: %v, want 403", o, no)
+		if no := b.send(o); len(no) != 0 {
+			t.Errorf("%+v: %v, want it saved", o, no)
+		}
+		if !o.Delete {
+			wantRows(t, s, "tips", "text", map[string]string{testID(1): "mine"})
 		}
 	}
-	wantRows(t, s, "tips", "text", map[string]string{testID(1): "a tip"})
+	wantRows(t, s, "tips", "text", map[string]string{})
 }
 
 func TestSyncWritesManyFields(t *testing.T) {

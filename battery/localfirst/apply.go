@@ -49,7 +49,6 @@ func (s *server) apply(ctx context.Context, user string, req *syncRequest) (refu
 }
 
 var (
-	errGone      = errors.New("localfirst: the row is gone")
 	errForbidden = errors.New("localfirst: not allowed")
 	errNotSynced = errors.New("localfirst: the entity is not synced")
 	errMalformed = errors.New("localfirst: not a change")
@@ -116,7 +115,7 @@ func (s *server) refusal(ctx context.Context, e *replicated, o op, body map[stri
 	case isUnknown:
 		no.Status, no.Text = http.StatusBadRequest, reasonOtherVersion.Text(ctx)
 		no.Fields = map[string][]string{string(unknown): {reasonUnknownField.Text(ctx)}}
-	case errors.Is(err, errGone), crud.IsNotFound(err):
+	case crud.IsNotFound(err):
 		no.Status, no.Text = http.StatusNotFound, reasonGone.Text(ctx)
 	case errors.Is(err, errForbidden):
 		no.Status, no.Text = http.StatusForbidden, reasonForbidden.Text(ctx)
@@ -158,21 +157,21 @@ func (e *replicated) write(ctx context.Context, o op, body map[string]any) error
 	if o.Delete {
 		may = e.ch.CanDeleteRecordScoped
 	}
-	if !e.ch.CanReadScoped(ctx) || !may(ctx, o.ID) {
+	if !may(ctx, o.ID) {
 		return errForbidden
 	}
-	// The row as it is stored, whatever a hook shows; the writes answer for the hooks.
-	now, err := e.ch.GetOne(ctx, o.ID, nil)
-	if err == nil && o.Delete {
-		err = e.ch.DeleteOne(crud.WithReadHooks(ctx), o.ID)
-	}
-	switch {
-	case o.Delete && crud.IsNotFound(err):
+	ctx = crud.WithReadHooks(ctx)
+	if o.Delete {
+		if err := e.ch.DeleteOne(ctx, o.ID); !crud.IsNotFound(err) {
+			return err
+		}
 		return nil
-	case o.Delete || err != nil:
+	}
+	now, err := e.ch.UpdateTarget(ctx, o.ID)
+	if err != nil {
 		return err
 	}
-	return e.update(crud.WithReadHooks(ctx), o, now, body)
+	return e.update(ctx, o, now, body)
 }
 
 func (e *replicated) create(ctx context.Context, o op, body map[string]any) error {
@@ -186,12 +185,6 @@ func (e *replicated) create(ctx context.Context, o op, body map[string]any) erro
 func (e *replicated) update(ctx context.Context, o op, now, body map[string]any) error {
 	to, moved := e.moved(o, body)
 	from, _ := now[e.stateWire()].(string)
-	if len(body) == 0 && (!moved || from == to) {
-		// There may be nothing to write, and a write is what finds that a hook hides the row.
-		if _, err := e.ch.GetOne(ctx, o.ID, nil); err != nil {
-			return errGone
-		}
-	}
 	fields := func(ctx context.Context) error { _, err := e.ch.UpdateOne(ctx, o.ID, body); return err }
 	moves := func(ctx context.Context) error { return e.runMoves(ctx, o, from, to) }
 	switch {

@@ -26,10 +26,11 @@ invariants:
       - test: battery/localfirst.TestSecurity_ReadHooksGetTheRequestOfASync
       - test: battery/localfirst.TestReadHookMayRefuseAPersonAnEntity
   - id: a-change-passes-the-routes-rules
-    rule: The server applies each change as the signed-in person through the entity's own create, update, delete and transition rules, whole or not at all, audited as a request of theirs, and refuses one that names a field an update request may not set or this build does not know. A row that a read hook hides or fails on is gone for it, as for the routes, and the state a move starts from is the stored one, whatever a hook shows.
+    rule: The server applies each change as the signed-in person through the entity's own create, update, delete and transition rules, whole or not at all, audited as a request of theirs, and refuses one that names a field an update request may not set or this build does not know. A row that a read hook hides or fails on is gone for it, as for the routes, and the state a move starts from is the stored one, whatever a hook shows. A change needs no permission to read, and is made to a row that ReadScope hides, as by the routes.
     enforced_by:
       - test: battery/localfirst.TestSecurity_SyncRunsTheRoutesGates
       - test: battery/localfirst.TestSecurity_SyncOfWhatOnePersonMayOnlyWrite
+      - test: battery/localfirst.TestChangeOfARowReadScopeHides
       - test: battery/localfirst.TestChangeIsAppliedWholeOrNotAtAll
       - test: battery/localfirst.TestFieldTheServerDoesNotKnowIsRefused
       - test: battery/localfirst.TestNewRowWithATakenKeyIsRefused
@@ -331,6 +332,10 @@ invariants:
     rule: A style, a script or what the runtime reads to start names nobody, so the copy serves its own when the server cannot be reached, also while it may show no rows.
     enforced_by:
       - test: battery/localfirst.TestStylesAndScriptsAreServedWhileSignedOut
+  - id: a-page-that-stays-installs-the-copy
+    rule: The page's script installs the copy's worker for someone signed in, on a page load and after each navigation the page makes itself, unless that worker is installed already. A worker with another address, such as the one WithPWA registered, does not count as the copy's, and is not asked to sync.
+    enforced_by:
+      - test: examples/localfirst.TestCopyArrivesWithoutAReload
   - id: the-worker-has-its-own-policy
     rule: The server serves the browser build's files but its two pages, and sw.js with a Content-Security-Policy that allows WebAssembly, since a browser holds a worker to the policy of its own response.
     enforced_by:
@@ -343,7 +348,7 @@ invariants:
       - test: battery/localfirst.TestBuildThatCannotBeOfferedStopsBoot
       - test: battery/localfirst.TestConfigThatCannotWorkPanics
   - id: a-sync-is-bounded
-    rule: A sync applies the changes but leaves out an entity with more than MaxRows rows or MaxBytes of them, one whose read hook fails and a row too deep for UnmarshalStrict, says so, and compares the rest. It refuses a body that handler.UnmarshalStrict refuses or that is over bodylimit.MaxJSONBodyBytes and a malformed digest, and tries a change that waits for a unique value again at most maxOps times in one request. The server reads rows in pages, holds no more JSON than an answer has, and ends an answer at answerBytes with the place where the next one goes on.
+    rule: A sync applies the changes but leaves out an entity with more than MaxRows rows or MaxBytes of them, one whose read hook fails and a row too deep for UnmarshalStrict, says so, and compares the rest. It refuses a body that handler.UnmarshalStrict refuses or that is over bodylimit.MaxJSONBodyBytes and a malformed digest, and tries a change that waits for a unique value again at most maxOps times in one request. The server reads each row once, in pages by its key whatever order a read hook puts them in, holds no more JSON than an answer has, and ends an answer at answerBytes with the place where the next one goes on.
     enforced_by:
       - test: battery/localfirst.TestMoreThanABrowserHoldsIsRefused
       - test: battery/localfirst.TestMalformedSyncIsRefused
@@ -357,6 +362,7 @@ invariants:
       - test: battery/localfirst.TestSecondReadOfLongRows
       - test: battery/localfirst.TestLongRowsAreNotAllInMemory
       - test: battery/localfirst.TestLongRowsAreReadAFewAtATime
+      - test: battery/localfirst.TestReorderedPagesAreReadOnce
       - test: battery/localfirst.TestComparisonGoesOnAfterAnEntityIsGone
       - test: battery/localfirst.TestReadHookThatFailsHoldsUpNoOtherEntity
   - id: a-sync-ends

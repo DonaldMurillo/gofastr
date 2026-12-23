@@ -43,6 +43,11 @@ invariants:
       - test: framework/crud.TestCreateWithIDGivesTheIDToNoOtherRow
       - test: framework/crud.TestCreateWithIDSplitsACompositeKey
       - test: framework/crud.TestCreateWithIDRefusesAKeyTheDatabaseNumbers
+  - id: update-target-is-what-an-update-writes
+    rule: UpdateTarget returns the stored row, unchanged by read hooks, for exactly the ids UpdateOne finds under the write's owner, tenant and soft-delete scopes and the caller's BeforeGet hooks, a row ReadScope hides included.
+    enforced_by:
+      - test: framework/crud.TestUpdateTargetIsTheRowAnUpdateWrites
+      - test: framework/crud.TestHiddenRowInProcessWritesHonourReadHooks
   - id: refusal-hides-unknown-errors
     rule: Refusal answers a known write error as the entity's routes do, and any other with a logged, generic 500.
     enforced_by:

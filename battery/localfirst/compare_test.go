@@ -306,6 +306,25 @@ func TestComparisonGoesOnAfterAnEntityIsGone(t *testing.T) {
 	}
 }
 
+// A read hook may show rows in an order of its own.
+func TestReorderedPagesAreReadOnce(t *testing.T) {
+	t.Parallel()
+	s, b := anaOn(t, variant{more: func(app *framework.App, browser bool) {
+		if !browser {
+			framework.OnAfterList(app, "tasks", func(_ context.Context, p *hook.ListPayload) error { slices.Reverse(p.Results); return nil })
+		}
+	}})
+	var want []string
+	for i := range 3 * firstPage {
+		s.addTask(t, b, testID(i), "")
+		want = append(want, testID(i))
+	}
+	_, out, _ := b.raw(syncRequest{User: b.id(), Have: map[string]held{"tasks": empty()}})
+	if ids := slices.Sorted(slices.Values(idsIn(out.Buckets["tasks"]))); !slices.Equal(ids, want) || out.Problem != "" {
+		t.Errorf("%d rows of %d, problem %q", len(ids), len(want), out.Problem)
+	}
+}
+
 func TestLongRowsAreReadAFewAtATime(t *testing.T) {
 	t.Parallel()
 	const size = 200 << 10

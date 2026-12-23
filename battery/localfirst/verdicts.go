@@ -47,7 +47,6 @@ func (e *replicated) asked(ctx context.Context, o op) context.Context {
 
 func (e *replicated) askGates(ctx context.Context, o op) {
 	e.ch.CanCreateScoped(ctx)
-	e.ch.CanReadScoped(ctx)
 	e.ch.CanUpdateRecordScoped(ctx, o.ID)
 	e.ch.CanDeleteRecordScoped(ctx, o.ID)
 	for _, m := range o.Moves {

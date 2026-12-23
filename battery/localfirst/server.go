@@ -193,7 +193,7 @@ func (s *server) serveSync(w http.ResponseWriter, r *http.Request) {
 		handler.WriteError(w, r, handler.Fail(http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError)))
 		return
 	}
-	s.compare(crud.WithReadHooks(ctx), &req, &out)
+	s.compare(ctx, &req, &out)
 	if ctx.Err() == nil {
 		writeJSON(w, r, http.StatusOK, out)
 	}

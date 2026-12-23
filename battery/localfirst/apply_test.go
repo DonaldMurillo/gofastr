@@ -177,6 +177,39 @@ func TestReadHooksInTheWayOfAChange(t *testing.T) {
 	wantRows(t, s, "tasks", "status", map[string]string{testID(0): "doing", testID(1): "todo"})
 }
 
+// ReadScope filters reads, so a change made before it hid the row is taken, as
+// the routes take it.
+func TestChangeOfARowReadScopeHides(t *testing.T) {
+	t.Parallel()
+	s, b := anaOn(t, variant{names: []string{"posts"}, more: func(app *framework.App, _ bool) {
+		app.Entity("posts", framework.EntityConfig{
+			Fields: []schema.Field{{Name: "title", Type: schema.String}, states("draft", "sent", "read")},
+			States: &entity.StatesConfig{Field: "status", Transitions: []entity.Transition{
+				{Key: "send", From: []string{"draft"}, To: "sent"}, {Key: "read", From: []string{"sent"}, To: "read"}}},
+			Exposure: &framework.ExposureConfig{
+				Access:    framework.AccessControl{Create: entity.Anyone, Update: entity.Anyone, Delete: entity.Anyone},
+				ReadScope: &entity.ReadScopeConfig{Unrestricted: "posts:all", Filter: []entity.RowPredicate{{Field: "status", Value: "draft"}}}},
+		})
+	}})
+	for i := range 4 {
+		if _, err := s.db.Exec(`INSERT INTO posts (id, title, status) VALUES ($1, 'x', 'sent')`, testID(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, o := range []op{
+		{Set: set("title", `"y"`)},
+		{Set: set("status", `"read"`), Moves: []move{{Key: "read", From: "sent"}}},
+		{Set: set("status", `"sent"`), Moves: []move{{Key: "send", From: "draft"}}},
+		{Delete: true},
+	} {
+		o.Entity, o.ID = "posts", testID(i)
+		if no := b.send(o); len(no) != 0 {
+			t.Errorf("%+v: %v, want it saved", o, no)
+		}
+	}
+	wantRows(t, s, "posts", "title||' '||status", map[string]string{testID(0): "y sent", testID(1): "x read", testID(2): "x sent"})
+}
+
 func TestSecurity_NoReceiptForWhatAPersonMayNotDo(t *testing.T) {
 	t.Parallel()
 	s := startServer(t, sqliteDB(t), variant{})
