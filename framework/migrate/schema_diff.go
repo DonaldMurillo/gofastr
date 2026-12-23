@@ -79,7 +79,7 @@ func DiffSchema(ctx context.Context, db *sql.DB, registry entity.Registry) ([]Sc
 	if err != nil {
 		return nil, err
 	}
-	return append(out, pivotChanges...), nil
+	return dedupeChanges(append(out, pivotChanges...)), nil
 }
 
 func diffLiveTables(ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect, env *fkDiffEnv, keys map[string]liveKey) ([]SchemaChange, error) {
