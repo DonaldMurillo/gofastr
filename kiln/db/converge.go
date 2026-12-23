@@ -22,6 +22,9 @@ func Converge(d *sql.DB, before, after *framework.Registry) error {
 	if err == nil {
 		err = tryDrops(d, p.drops)
 	}
+	if err == nil {
+		err = p.rebuildStuckColumns(d)
+	}
 	if err != nil {
 		return errors.Join(err, ErrTableRestored)
 	}
@@ -49,13 +52,32 @@ func tryDrops(d *sql.DB, tables []string) error {
 	if len(tables) == 0 {
 		return nil
 	}
+	return tryOut(d, func(ctx context.Context, tx *sql.Tx) error { return dropTables(ctx, tx, tables) })
+}
+
+func tryOut(d *sql.DB, fn func(context.Context, *sql.Tx) error) error {
 	ctx := context.Background()
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("kiln/db: drop: %w", err)
 	}
 	defer tx.Rollback()
-	return dropTables(ctx, tx, tables)
+	return fn(ctx, tx)
+}
+
+// rebuildStuckColumns moves each table SQLite will not drop a column of, so the one rebuild that can be put back whole takes it.
+func (p *tablePlan) rebuildStuckColumns(d *sql.DB) error {
+	for _, table := range slices.Sorted(maps.Keys(p.trims)) {
+		t, err := MainName(table)
+		if err != nil {
+			return fmt.Errorf("kiln/db: drop columns: %w", err)
+		}
+		if tryOut(d, func(ctx context.Context, tx *sql.Tx) error { return dropInPlace(ctx, tx, t, p.trims[table]) }) != nil {
+			p.moves = append(p.moves, tableMove{from: table, to: table})
+			delete(p.trims, table)
+		}
+	}
+	return nil
 }
 
 func dropTables(ctx context.Context, d execer, tables []string) error {
@@ -101,7 +123,20 @@ func planTables(before, after *framework.Registry) (p tablePlan, err error) {
 		}
 		p.trims = nil
 	}
+	for _, m := range p.moves {
+		p.setAsideTarget(m, was)
+	}
 	return p, nil
+}
+
+// setAsideTarget moves the table m's rows join as well, so a refused edit puts it back without the columns m would add.
+func (p *tablePlan) setAsideTarget(m tableMove, was map[string]declaredTable) {
+	for _, w := range was {
+		joined := asciicase.EqualFold(w.name, m.to)
+		if joined && !slices.ContainsFunc(p.moves, func(o tableMove) bool { return asciicase.EqualFold(o.from, m.to) }) {
+			p.moves = append(p.moves, tableMove{from: w.name, to: w.name, loose: true})
+		}
+	}
 }
 
 func (p *tablePlan) compare(w, n declaredTable) {

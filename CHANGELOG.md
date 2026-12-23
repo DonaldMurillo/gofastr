@@ -209,6 +209,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Kiln: an edit that is refused because of the rows leaves nothing behind in the
+  preview. The join table of a new relation, or the columns of an entity moving
+  into another table, stayed there until the next reload.
 - The log battery's console escapes control and invisible characters inside groups,
   lists, maps and raw JSON too. It did so for plain text values only, so text from
   a request could change what your terminal shows.
