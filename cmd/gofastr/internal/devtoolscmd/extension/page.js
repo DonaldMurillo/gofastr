@@ -36,7 +36,7 @@ function recordPage() {
         return typeof v === 'bigint' ? String(v) + 'n' : v;
       })));
     } catch {
-      return Object.prototype.toString.call(value);
+      return '[' + typeof value + ']';
     }
   }
 

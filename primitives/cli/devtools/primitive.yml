@@ -47,7 +47,7 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
   - id: calls-pass-the-csrf-check
-    rule: The panel's calls to /mcp carry the page's CSRF token, so an app that checks one on every request answers them. They go to the page's own origin whatever its <base> says.
+    rule: The panel's calls to /mcp carry the page's CSRF token, so an app that checks one on every request answers them. They go to the page's own origin whatever its <base> says, and follow no redirect.
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
   - id: server-tab-follows-the-build
