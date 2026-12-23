@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -38,7 +40,7 @@ func (p *Plugin) registerMCPTools(app *framework.App) error {
 		},
 		{
 			name:        "log_filter",
-			description: "Query log entries by structured field match. Filters: `msg` (substring), `path` (substring), `request_id` (exact), `since_ts` / `until_ts` (RFC3339 timestamps), `level`, `limit`. When `historical=true` and a file sink is configured, also reads the persistent log file for entries older than the ring window.",
+			description: "Query log entries by structured field match. Filters: `msg` (substring), `path` (substring), `request_id` (exact), `since_ts` / `until_ts` (RFC3339 timestamps), `level`, `limit`. When `historical=true` and the default file sink is in use, also searches the log file, newest first, for entries older than the ring window; `history_truncated: true` with a `note` means older entries were left unsearched.",
 			schema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -49,7 +51,7 @@ func (p *Plugin) registerMCPTools(app *framework.App) error {
 					"until_ts":   map[string]any{"type": "string", "description": "RFC3339 timestamp; only entries at or before this time."},
 					"level":      map[string]any{"type": "string", "enum": []string{"DEBUG", "INFO", "WARN", "ERROR"}},
 					"limit":      map[string]any{"type": "integer", "minimum": 1, "description": "Max entries to return; defaults to 100."},
-					"historical": map[string]any{"type": "boolean", "description": "Include entries from the file sink (older than the ring window). Default false."},
+					"historical": map[string]any{"type": "boolean", "description": "Include entries from the log file (older than the ring window). Default false."},
 				},
 			},
 			handler: p.toolFilter,
@@ -124,100 +126,105 @@ func (p *Plugin) toolRecent(_ context.Context, params map[string]any) (any, erro
 	}, nil
 }
 
+const historyByteLimit = 32 << 20
+
 func (p *Plugin) toolFilter(_ context.Context, params map[string]any) (any, error) {
 	limit := p.clampLimit(intParam(params, "limit", 100))
-	minLevel, hasLevel := levelParam(params, "level")
-	msgFilter := strParam(params, "msg", "")
-	pathFilter := strParam(params, "path", "")
-	requestID := strParam(params, "request_id", "")
-	historical := boolParam(params, "historical", false)
-
-	since, hasSince, err := timeParam(params, "since_ts")
+	filter, err := entryFilterFrom(params)
 	if err != nil {
 		return nil, err
 	}
-	until, hasUntil, err := timeParam(params, "until_ts")
-	if err != nil {
-		return nil, err
-	}
-	if hasSince && hasUntil && since.After(until) {
-		return nil, fmt.Errorf("since_ts is after until_ts")
-	}
 
-	pool := p.ring.SnapshotDecoded()
-	if historical && p.resolvedFilePath != "" {
-		extra, err := tailFile(p.resolvedFilePath, limit*4)
+	ring := p.ring.SnapshotDecoded()
+	out := make([]map[string]any, 0, limit)
+	for i := len(ring) - 1; i >= 0 && len(out) < limit; i-- {
+		if filter.match(ring[i]) {
+			out = append(out, ring[i])
+		}
+	}
+	slices.Reverse(out)
+
+	res := map[string]any{}
+	if boolParam(params, "historical", false) && p.resolvedFilePath != "" && len(out) < limit {
+		older, note, err := p.history(ring, limit-len(out), filter)
 		if err != nil {
 			return nil, fmt.Errorf("historical read: %w", err)
 		}
-		if len(extra) > 0 {
-			seen := make(map[string]struct{}, len(pool))
-			key := func(e map[string]any) string {
-				t, _ := e["time"].(string)
-				m, _ := e["msg"].(string)
-				r, _ := e["request_id"].(string)
-				return t + "\x00" + m + "\x00" + r
-			}
-			for _, e := range pool {
-				seen[key(e)] = struct{}{}
-			}
-			deduped := make([]map[string]any, 0, len(extra))
-			for _, e := range extra {
-				if _, dup := seen[key(e)]; !dup {
-					deduped = append(deduped, e)
-				}
-			}
-			pool = append(deduped, pool...)
+		out = append(older, out...)
+		if note != "" {
+			res["history_truncated"] = true
+			res["note"] = note
 		}
 	}
+	res["entries"] = out
+	res["count"] = len(out)
+	return res, nil
+}
 
-	out := make([]map[string]any, 0, limit)
-	for i := len(pool) - 1; i >= 0 && len(out) < limit; i-- {
-		e := pool[i]
-		if hasLevel && !levelAtLeast(e, minLevel) {
-			continue
-		}
-		if msgFilter != "" {
-			s, _ := e["msg"].(string)
-			if !strings.Contains(s, msgFilter) {
-				continue
-			}
-		}
-		if pathFilter != "" {
-			s, _ := e["path"].(string)
-			if !strings.Contains(s, pathFilter) {
-				continue
-			}
-		}
-		if requestID != "" {
-			s, _ := e["request_id"].(string)
-			if s != requestID {
-				continue
-			}
-		}
-		if hasSince || hasUntil {
-			ts, _ := e["time"].(string)
-			t, err := time.Parse(time.RFC3339Nano, ts)
-			if err != nil {
-				t, err = time.Parse(time.RFC3339, ts)
-			}
-			if err != nil {
-				continue
-			}
-			if hasSince && t.Before(since) {
-				continue
-			}
-			if hasUntil && t.After(until) {
-				continue
-			}
-		}
-		out = append(out, e)
+// history returns the newest limit matches the log file holds beyond the
+// ring's entries. The note says which older entries it did not search.
+func (p *Plugin) history(ring []map[string]any, limit int, filter entryFilter) ([]map[string]any, string, error) {
+	key := func(e map[string]any) [3]string {
+		return [3]string{strParam(e, "time", ""), strParam(e, "msg", ""), strParam(e, "request_id", "")}
 	}
-	slices.Reverse(out)
-	return map[string]any{
-		"entries": out,
-		"count":   len(out),
-	}, nil
+	seen := make(map[[3]string]bool, len(ring))
+	for _, e := range ring {
+		seen[key(e)] = true
+	}
+	older, cut, err := tailFile(p.resolvedFilePath, limit, historyByteLimit, func(e map[string]any) bool {
+		return filter.match(e) && !seen[key(e)]
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if cut {
+		return older, fmt.Sprintf("Only the newest %d MiB of the log file were searched; older entries may match too.", historyByteLimit>>20), nil
+	}
+	if _, err := os.Lstat(p.resolvedFilePath + ".1"); err == nil && len(older) < limit {
+		return older, fmt.Sprintf("Rotated files (%s.1 and up) were not searched; older entries may match too.", filepath.Base(p.resolvedFilePath)), nil
+	}
+	return older, "", nil
+}
+
+type entryFilter struct {
+	minLevel             slog.Level
+	since, until         time.Time
+	hasLevel             bool
+	hasSince, hasUntil   bool
+	msg, path, requestID string
+}
+
+func entryFilterFrom(params map[string]any) (f entryFilter, err error) {
+	f.minLevel, f.hasLevel = levelParam(params, "level")
+	f.msg = strParam(params, "msg", "")
+	f.path = strParam(params, "path", "")
+	f.requestID = strParam(params, "request_id", "")
+	if f.since, f.hasSince, err = timeParam(params, "since_ts"); err != nil {
+		return f, err
+	}
+	if f.until, f.hasUntil, err = timeParam(params, "until_ts"); err != nil {
+		return f, err
+	}
+	if f.hasSince && f.hasUntil && f.since.After(f.until) {
+		return f, fmt.Errorf("since_ts is after until_ts")
+	}
+	return f, nil
+}
+
+func (f entryFilter) match(e map[string]any) bool {
+	return (!f.hasLevel || levelAtLeast(e, f.minLevel)) &&
+		strings.Contains(strParam(e, "msg", ""), f.msg) &&
+		strings.Contains(strParam(e, "path", ""), f.path) &&
+		(f.requestID == "" || strParam(e, "request_id", "") == f.requestID) &&
+		f.inWindow(e)
+}
+
+func (f entryFilter) inWindow(e map[string]any) bool {
+	if !f.hasSince && !f.hasUntil {
+		return true
+	}
+	t, ok, err := timeParam(e, "time")
+	return err == nil && ok && !(f.hasSince && t.Before(f.since)) && !(f.hasUntil && t.After(f.until))
 }
 
 func (p *Plugin) toolMetrics(_ context.Context, _ map[string]any) (any, error) {
@@ -323,24 +330,9 @@ func levelParam(params map[string]any, name string) (slog.Level, bool) {
 }
 
 func levelAtLeast(entry map[string]any, min slog.Level) bool {
-	s, ok := entry["level"].(string)
-	if !ok {
-		return false
-	}
 	var lv slog.Level
-	switch strings.ToUpper(s) {
-	case "DEBUG":
-		lv = slog.LevelDebug
-	case "INFO":
-		lv = slog.LevelInfo
-	case "WARN":
-		lv = slog.LevelWarn
-	case "ERROR":
-		lv = slog.LevelError
-	default:
-		return false
-	}
-	return lv >= min
+	err := lv.UnmarshalText([]byte(strParam(entry, "level", "")))
+	return err == nil && lv >= min
 }
 
 var errTenantCaller = errors.New("log: these tools read or change the server-wide log stream and are for a caller with no tenant")

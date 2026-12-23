@@ -37,7 +37,7 @@ func TestTailFileSkipsOverlongLine(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := tailFileWithWindow(path, 10, int64(len(content)))
+	entries, _, err := tailFileWithWindow(path, 10, int64(len(content)), keepAll)
 	if err != nil {
 		t.Fatalf("tail: %v", err)
 	}
@@ -50,3 +50,5 @@ func TestTailFileSkipsOverlongLine(t *testing.T) {
 		t.Errorf("entries = %q, want before,after1,after2 (the overlong line skipped)", got)
 	}
 }
+
+func keepAll(map[string]any) bool { return true }
