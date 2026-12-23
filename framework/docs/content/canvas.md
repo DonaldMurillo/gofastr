@@ -332,7 +332,7 @@ The zoom, the scroll, the keyboard focus, a drag, a half-drawn wire and what the
 
 - Give each field in a node a `name`, and an `id` too when a node has several of one name and their number can change. The browser finds a field by them. A field it does not find shows what the server sent.
 - Give a button in a node an `id` or a `name`, and one beside the board, in the same region, an `id`. It then has the focus again after the answer to it. A `ui.Menu` needs its `ID`.
-- A field that the server sends with a new value shows that value. So does a field whose form your handler took, also when the value is an older one or empty, unless the reader typed more since.
+- A field that the server sends with a new value shows that value. In the answer to its own form a field shows what your handler made of it, also when that is the old value or an empty one, unless the reader typed more since. A button in a form sends the form's fields too, so the handler of the button must save them or give them back.
 - A field in an `interactive.LiveSearch` saves what the reader typed also when an update comes before it was sent.
 
 A board opens with every node in view, but at 75% or more, so that its dots stay large enough to press. The button "Show everything" goes as far down as it has to. Until the reader pans or zooms, the board does this again when a node is added or the view changes its size. A small `ui.Button` in a node is under 24 pixels high at 75%.

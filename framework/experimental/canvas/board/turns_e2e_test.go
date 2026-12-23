@@ -66,7 +66,7 @@ func TestAChangeGoesNoMoreThanItMust(t *testing.T) {
 		t.Errorf("after a refusal: %s", got)
 	}
 	// Something else on the page is busy.
-	const busy = `for (const signal of ['lamp', '']) { const lamp = document.createElement('i'); if (signal) lamp.setAttribute('data-cui-rpc-signal', signal); document.body.append(lamp); lamp.setAttribute('aria-busy', 'true'); setTimeout(() => lamp.remove()); }`
+	const busy = `for (const signal of ['lamp', '']) { const lamp = document.createElement('i'); lamp.className = 'cui-loading'; if (signal) lamp.setAttribute('data-cui-rpc-signal', signal); document.body.append(lamp); lamp.setAttribute('aria-busy', 'true'); setTimeout(() => lamp.remove()); }`
 	chromedptest.MustDo(t, tab, do(`hold()`), step("b", "ArrowDown"), poll(`gates.length === 1`), do(busy), poll(frames), do(`gates[0](refusal())`), poll(idle), poll(frames))
 	if got := ask(t, tab, `[gates.length, at('b')]`); got != "1,400 40" {
 		t.Errorf("after a refusal while something else is busy: %s", got)
@@ -113,11 +113,21 @@ func TestNewControlsWait(t *testing.T) {
 // they hold then. So can the board, whose changes wait.
 func TestWhatCanBeUsedMeanwhile(t *testing.T) {
 	_, tab := openBoard(t)
-	chromedptest.MustDo(t, tab, do(`swap((html) => html.replace('Some text', '<form data-cui-rpc="/other" data-cui-rpc-signal="board"><input name="one"><input name="two"><button type="button" data-cui-rpc="/other" data-cui-rpc-signal="board">Remove</button></form>')); hold(); el('b', '[name=one]').focus(); fire('form[data-cui-rpc="/other"]')`), poll(`gates.length === 1`))
-	if got := ask(t, tab, `[...el('b').querySelectorAll('form, [name], form button')].map((el) => el.inert)`); got != "false,false,false,true" {
-		t.Errorf("while a form is out it, its fields and a button in it are inert: %s", got)
+	chromedptest.MustDo(t, tab, do(`window.put = () => swap((html) => html.replace('Some text', '<form data-cui-rpc="/other" data-cui-rpc-signal="board"><input name="one"><input name="two"><button type="button" data-cui-rpc="/other" data-cui-rpc-signal="board">Remove</button></form><form data-cui-rpc="/text" data-cui-rpc-signal="board"><input name="one"></form>') + '<form class="alike" data-cui-rpc="/other" data-cui-rpc-signal="board"><input name="one"></form>'.repeat(2)); put()`), poll(frames), do(`hold(); el('b', '[name=one]').focus(); fire('form[data-cui-rpc="/other"]')`), poll(`gates.length === 1`))
+	const inert = `[...document.querySelectorAll('#region form, #region form [name], #region form button')].map((el) => Number(el.inert)).join('')`
+	if got := ask(t, tab, inert); got != "0001"+"10"+"1010" {
+		t.Errorf("while a form is out it, its fields, a button in it and the other forms are inert: %s", got)
 	}
-	chromedptest.MustDo(t, tab, do(`gates[0]()`), poll(`!document.querySelector('#other').inert`), do(`hold(); document.querySelector('#region').parentNode.setAttribute('data-cui-rpc-signal', 'board')`), step("b", "ArrowDown"), poll(`gates.length === 1`), do(`document.activeElement.blur()`))
+	chromedptest.MustDo(t, tab, do(`put()`), poll(frames))
+	if got := ask(t, tab, `[document.activeElement.name, `+inert+`]`); got != "one,0001"+"10"+"1010" {
+		t.Errorf("after an update the focus is on, and the form, its fields, a button in it and the other forms are inert: %s", got)
+	}
+	// Two forms can be alike, and only one of them is out.
+	chromedptest.MustDo(t, tab, do(`gates[0]()`), poll(`!document.querySelector('#other').inert`), do(`put()`), poll(frames), do(`document.activeElement.blur(); hold(); fire('.alike')`), poll(`gates.length === 1`))
+	if got := ask(t, tab, inert); got != "1001"+"10"+"0010" {
+		t.Errorf("while one of two forms is out these are inert: %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`gates[0]()`), poll(`!document.querySelector('#other').inert`), do(`hold(); const region = document.querySelector('#region'), box = document.createElement('div'); region.before(box); box.append(region); box.setAttribute('data-cui-rpc-signal', 'board'); fire('#other')`), poll(`gates.length === 1`))
 	const own = `['#region', '#inside', '#board-zoom-in'].map((id) => document.querySelector(id).closest('[inert]')?.id), !!el('a', '` + grip + `').closest('[inert]'), !!el('a', '[data-fui-board-out]').closest('[inert]')`
 	if got := ask(t, tab, `[`+own+`]`); got != ",inside,,false,false" {
 		t.Errorf("in a form around the board what waits is %s", got)
@@ -128,13 +138,27 @@ func TestWhatCanBeUsedMeanwhile(t *testing.T) {
 func TestARequestBeforeTheBoard(t *testing.T) {
 	h, base := startHost(t)
 	tab := openPage(t, base+"/shown")
-	chromedptest.MustDo(t, tab, do(`hold(); document.querySelector('#other').click()`), poll(`gates.length === 1`), do(`if (window.__gofastr.loadedModules['canvas-board-send']) throw new Error('too soon'); window.asks = document.createElement('i'); asks.setAttribute('data-cui-rpc-signal', 'board'); asks.setAttribute('aria-busy', 'true'); document.body.append(asks); window.__gofastr.navigate('/')`),
+	chromedptest.MustDo(t, tab, do(`hold(); document.querySelector('#other').click()`), poll(`gates.length === 1`), do(`if (window.__gofastr.loadedModules['canvas-board-send']) throw new Error('too soon'); window.asks = document.createElement('i'); asks.setAttribute('data-cui-rpc-signal', 'board'); asks.setAttribute('aria-busy', 'true'); document.body.append(asks.cloneNode(), asks); asks.className = 'cui-loading'; window.__gofastr.navigate('/')`),
 		poll(`view()?.ariaLabel === 'Three steps' && !!window.__gofastr.loadedModules['canvas-board-edit']`), step("b", "ArrowDown"), poll(frames))
 	if got := ask(t, tab, `[at('b'), !!document.querySelector('[data-fui-board-send]')]`); got != "400 60,false" {
 		t.Errorf("while a request is out: %s", got)
 	}
-	chromedptest.MustDo(t, tab, do(`asks.removeAttribute('aria-busy'); window.__gofastr.fetch = real`), poll(`el('b').dataset.fuiBoardAt === '400 60'`))
+	// An app can say that a control is busy, and no request ends that. One was there
+	// before the code, and one is new.
+	chromedptest.MustDo(t, tab, do(`document.querySelector('#more').setAttribute('aria-busy', 'true'); asks.removeAttribute('aria-busy'); window.__gofastr.fetch = real`), poll(`el('b').dataset.fuiBoardAt === '400 60'`))
 	if got := h.log(); !strings.HasSuffix(got, "b to 400 60") {
+		t.Errorf("the server was asked for %s", got)
+	}
+}
+
+// A move waits for rpc.js to load, and the kernel drops it when the reader goes
+// to another page meanwhile.
+func TestAMoveThatWaitsForItsCode(t *testing.T) {
+	h, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/record?id=1')`), poll(`view()?.ariaLabel === 'Record 1' && !!el('a').style.left`),
+		do(`window.dispatch = window.__gofastr.dispatchRPC; window.__gofastr.dispatchRPC = () => {}`), step("a", "ArrowDown"), poll(frames),
+		do(`window.__gofastr.dispatchRPC = dispatch; window.__gofastr.navigate('/record?id=2')`), poll(`view()?.ariaLabel === 'Record 2' && !!el('a').style.left`), step("a", "ArrowRight"), poll(`el('a').dataset.fuiBoardAt === '60 40'`))
+	if got := h.log(); got != "1 a to 40 60, 2 a to 60 40" {
 		t.Errorf("the server was asked for %s", got)
 	}
 }

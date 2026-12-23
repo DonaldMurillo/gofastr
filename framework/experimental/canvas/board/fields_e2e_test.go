@@ -134,8 +134,9 @@ func TestAnUpdateWhileTyping(t *testing.T) {
 	if got := f.said(); got != `"hel", "hello", b to 60, "hello!"` {
 		t.Errorf("the server was asked for %s", got)
 	}
-	// The answer to another control takes the place of its own.
-	chromedptest.MustDo(t, tab, do(`el('a', 'input').focus()`), write("?"), poll(`gates.length === 5`), do(`fire('#other')`), poll(`gates.length === 6`), do(`gates[5]()`), poll(`gates.length === 7`), do(`gates[6]()`), poll(`el('a', 'input').defaultValue === '?hello!'`))
+	// The answer to another control takes the place of its own, which had taken
+	// that of a third.
+	chromedptest.MustDo(t, tab, do(`el('a', 'input').focus(); fire('#more')`), poll(`gates.length === 5`), write("?"), poll(`gates.length === 6`), poll(frames), do(`fire('#other')`), poll(`gates.length === 7`), do(`gates[6]()`), poll(`gates.length === 8`), do(`gates[7]()`), poll(`el('a', 'input').defaultValue === '?hello!'`))
 	if got := f.said(); !strings.HasSuffix(got, `"hello!", other, "?hello!"`) {
 		t.Errorf("the server was asked for %s", got)
 	}
@@ -176,6 +177,11 @@ func (s swapped) check(t *testing.T, tab context.Context) {
 	if got := ask(t, tab, held); got != s.want {
 		t.Errorf("when %s the fields hold %s, want %s", s.what, got, s.want)
 	}
+	// An error on the way would leave the new board without its wheel.
+	const wheel = `(() => { const was = zoom(); for (const deltaY of [50, -50]) { view().dispatchEvent(new WheelEvent('wheel', { deltaY, ctrlKey: true, bubbles: true, cancelable: true })); if (zoom() !== was) return true; } })()`
+	if got := ask(t, tab, wheel); got != "true" {
+		t.Errorf("when %s the board does not zoom", s.what)
+	}
 }
 
 // Fields are told apart by their id, and then by their place among the ones of
@@ -213,6 +219,7 @@ func TestAnUpdateFindsTheChoice(t *testing.T) {
 		{"the server chooses another button", `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b"><input type="radio" name="r" value="c">`, `one('[value=b]').click()`, `<input type="radio" name="r" value="a"><input type="radio" name="r" value="b"><input type="radio" name="r" value="c" checked>`, "afalse,bfalse,ctrue BODY"},
 		{"the server chose the first button", `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b">`, `one('[value=b]').click()`, `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b">`, "afalse,btrue BODY"},
 		{"the chosen button goes", `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b">`, `one('[value=b]').click()`, `<input type="radio" name="r" value="a" checked>`, "atrue BODY"},
+		{"a form and the node have the buttons", `<form><input type="radio" name="r" value="a" checked></form><input type="radio" name="r" value="b"><input type="radio" name="r" value="c">`, `one('[value=c]').click()`, `<form><input type="radio" name="r" value="a" checked></form><input type="radio" name="r" value="b"><input type="radio" name="r" value="c">`, "atrue,bfalse,ctrue BODY"},
 		{"two forms have the buttons", `<form><input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b"></form><form><input type="radio" name="r" value="c" checked><input type="radio" name="r" value="d"></form>`, `one('[value=d]').click()`, `<form><input type="radio" name="r" value="a"><input type="radio" name="r" value="b" checked></form><form><input type="radio" name="r" value="c" checked><input type="radio" name="r" value="d"></form>`, "afalse,btrue,cfalse,dtrue BODY"},
 		{"the server checks a box", `<input type="checkbox" name="c" value="1">`, ``, `<input type="checkbox" name="c" value="1" checked>`, "1true BODY"},
 		{"an option comes first", `<input type="radio" name="r" value="a"><input type="radio" name="r" value="b">`, `one('[value=b]').click(); one('[value=b]').focus()`, `<input type="radio" name="r" value="z"><input type="radio" name="r" value="a"><input type="radio" name="r" value="b">`, "zfalse,afalse,btrue r"},
@@ -245,8 +252,9 @@ func TestAnUpdateAfterTheFieldsWereSent(t *testing.T) {
 		{"answers while the reader types", board, []string{`one('later').value = 'xy'; gates[0](reply('X'))`}, "X,xy,false"},
 		{"answers with empty fields", board, []string{`gates[0](reply(''))`}, ",,false"},
 		{"answers with empty fields and a message", board + ` data-cui-rpc-success-toast="Sent"`, []string{`gates[0](reply(''))`}, ",,false"},
-		{"takes it, and a later update has empty fields", `data-cui-rpc-signal="none"`, []string{`gates[0](reply(''))`, `put('')`}, ",,false"},
+		{"answers something else, and an update has empty fields", `data-cui-rpc-signal="none"`, []string{`gates[0](reply(''))`, `put('')`}, "x,x,true"},
 		{"has not answered", board, []string{`put('')`}, "x,x,true"},
+		{"has it, and the reader took it back", board, []string{`one('sent').value = ''; put('x')`}, ",x,true"},
 		{"refuses it", board, []string{`gates[0](refusal())`, `put('')`}, "x,x,true"},
 		{"refuses it after an update", board, []string{`put('')`, `gates[0](refusal())`, `put('')`}, "x,x,true"},
 		{"never answers, and another request does", board, []string{`fire('#other')`, `gates[1](reply(''))`}, "x,x,true"},
@@ -259,6 +267,12 @@ func TestAnUpdateAfterTheFieldsWereSent(t *testing.T) {
 		if got := ask(t, tab, held); got != tc.want {
 			t.Errorf("when the server %s the fields hold %s, want %s", tc.what, got, tc.want)
 		}
+	}
+	// So does the button the reader chose after the one that was sent.
+	chromedptest.MustDo(t, tab, do(`hold(); window.page = (value) => window.first.replace('Some text', '<form>' + ['a', 'b', 'c'].map((one) => '<input type="radio" name="pick" value="' + one + '"' + (one === value ? ' checked' : '') + '>').join('') + '<button type="button" data-cui-rpc="/other" data-cui-rpc-signal="board">Send</button></form>'); put('a')`), poll(frames),
+		do(`el('b', '[value=b]').click(); el('b', 'button[data-cui-rpc]').click()`), poll(`gates.length === 1`), do(`el('b', '[value=c]').click(); put('b')`), poll(frames))
+	if got := ask(t, tab, `el('b', '[name=pick]:checked').value`); got != "c" {
+		t.Errorf("when the reader chose another button since, the one that is on is %s", got)
 	}
 }
 
