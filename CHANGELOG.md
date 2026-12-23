@@ -85,6 +85,15 @@ few lines, and link the PR or the docs page for the rest.
   `ui.ConsentSettings` and `uihost.IsStaticExport` are new. gofastr.dev
   lists what it stores on a new `/cookies` page. See
   [Cookie consent](framework/docs/content/consent.md).
+- `framework/experimental/canvas` draws on an HTML canvas from Go.
+  `canvas.Render` records typed 2D calls on the server, and a runtime
+  module draws them at the screen's pixel ratio and in the page's theme.
+  `FillCircles` and `Polyline` send points in about 5 bytes each,
+  `Transition` moves marks between updates, `Link` puts links on a
+  drawing, and `Select` sends the area a reader marks to a handler.
+  `canvaspng` draws the same `Config` as a PNG without a browser.
+  gofastr.dev has a live page at `/examples/canvas`. Experimental: it can
+  change in any release. See [Canvas](framework/docs/content/canvas.md).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with byte and idle limits.
   The new adaptive default caches recurring styles. Every mode now keeps
