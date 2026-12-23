@@ -16,7 +16,7 @@ invariants:
       - test: framework/experimental/canvas/board.TestMovingANode
       - test: framework/experimental/canvas/board.TestPanAndZoom
   - id: the-server-has-the-board
-    rule: The browser keeps no change of its own. It sends a move or a wire through the action of the board it shows, and drops what it showed meanwhile when the answer comes. A refused move goes back, and so does one whose answer breaks off after its status when the action sets a signal, a node goes where the answer puts it, and a move to where the node was is not sent.
+    rule: The browser keeps no change of its own. It sends a move or a wire through the action of the board it shows, and drops what it showed meanwhile when the answer comes. A refused move goes back, and so does one whose answer breaks off after its status when the action sets a signal and the reader is still on that page, a node goes where the answer puts it, and a move to where the node was is not sent.
     enforced_by:
       - test: framework/experimental/canvas/board.TestMovingANode
       - test: framework/experimental/canvas/board.TestTheServerPutsTheNode

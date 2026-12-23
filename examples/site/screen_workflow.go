@@ -85,7 +85,7 @@ func serveEdit(edit func(*workflowView, *http.Request) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		v, err := readWorkflow(r.URL.RawQuery)
 		if err == nil {
-			err = onceEach(r.URL.Query())
+			err = oneEdit(r)
 		}
 		if err == nil {
 			err = edit(&v, r)
@@ -106,19 +106,26 @@ func serveEdit(edit func(*workflowView, *http.Request) error) http.HandlerFunc {
 	}
 }
 
-// onceEach refuses an edit without a flow, and one that says a thing twice: the
-// page writes neither, and nothing says which one counts.
-func onceEach(q url.Values) error {
+// oneEdit refuses an edit without a flow, and one that says a thing twice or has a
+// body, which can say it again: the page writes none of these, and nothing says
+// which one counts.
+func oneEdit(r *http.Request) error {
+	q := r.URL.Query()
 	if !q.Has("flow") {
 		return errNoFlow
 	}
+	if r.ContentLength != 0 {
+		return errTwice
+	}
 	for _, values := range q {
 		if len(values) > 1 {
-			return errors.New("that says two things at once")
+			return errTwice
 		}
 	}
 	return nil
 }
+
+var errTwice = errors.New("that says two things at once")
 
 func sentence(err error) string {
 	text := err.Error()
