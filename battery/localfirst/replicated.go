@@ -152,7 +152,6 @@ func (r *replicated) stateField(name string) bool {
 	return r.ent.Config.States != nil && r.ent.Config.States.Field == name
 }
 
-// stateWire is "" for an entity with no States.
 func (r *replicated) stateWire() string {
 	if r.ent.Config.States == nil {
 		return ""

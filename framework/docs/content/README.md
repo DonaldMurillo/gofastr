@@ -114,5 +114,5 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 - [Application hosts](application-hosts.md), [Local apps](local-apps.md), and [Local runs](local-runs.md): running headless or managing local state.
 - [Desktop host (experimental)](desktop.md), [OS service host (experimental)](service.md), and [On-disk telemetry (experimental)](telemetry.md).
 - [Core packages](core-packages.md): standalone `core/` utilities without dedicated guides.
-- [Compute workers](compute.md), [On-device dictation](dictation.md), [Dev livereload](dev-livereload.md), [Runtime minification](runtime-minification.md), [Unmounting packages](unmount.md), and [Auditing deps](audit-deps.md).
+- [Compute workers](compute.md), [On-device dictation](dictation.md), [Dev livereload](dev-livereload.md), [Browser DevTools panel](devtools.md), [Runtime minification](runtime-minification.md), [Unmounting packages](unmount.md), and [Auditing deps](audit-deps.md).
 - [Benchmarks](benchmarks.md), [Performance results](perf-results.md), and the [Roadmap](../../../ROADMAP.md).

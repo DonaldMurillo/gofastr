@@ -54,7 +54,6 @@ var (
 	errMalformed = errors.New("localfirst: not a change")
 )
 
-// unknownField names a key that is no field a person may write.
 type unknownField string
 
 func (u unknownField) Error() string { return "localfirst: unknown field " + string(u) }
@@ -125,7 +124,6 @@ func (s *server) refusal(ctx context.Context, e *replicated, o op, body map[stri
 	return no
 }
 
-// body is o's fields as a route's body.
 func (e *replicated) body(o op) (map[string]any, error) {
 	if e == nil {
 		return nil, errNotSynced

@@ -90,7 +90,6 @@ type cursor struct {
 	N      int    `json:"n"`
 }
 
-// passed reports whether the comparison is past bucket n of 1<<bits.
 func (c *cursor) passed(bits, n int) bool {
 	return (n+1)<<(maxBits-bits) <= c.N<<(maxBits-c.Bits)
 }

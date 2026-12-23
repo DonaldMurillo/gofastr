@@ -228,7 +228,6 @@ func (e *replicated) again(ctx context.Context, rows []row, now map[string]row) 
 	return err
 }
 
-// firstPart is how many of rows to read at once.
 func firstPart(rows []row) int {
 	size := 0
 	for i, r := range rows {
