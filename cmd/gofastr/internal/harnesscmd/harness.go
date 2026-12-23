@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
@@ -313,8 +314,7 @@ func runSingle(c *inproc.Client, sess ids.SessionID, prompt string) bool {
 		cli.Fprintln(os.Stderr, err)
 		return false
 	}
-	_, ok := streamOneTurn(sub)
-	return ok
+	return streamToTurnEnd(sub)
 }
 
 func runREPL(c *inproc.Client, sess ids.SessionID) bool {
@@ -344,18 +344,15 @@ func runREPL(c *inproc.Client, sess ids.SessionID) bool {
 			cli.Fprintln(os.Stderr, err)
 			continue
 		}
-		if ended, _ := streamOneTurn(sub); !ended {
-			skipToTurnEnd(sub)
-		}
+		streamToTurnEnd(sub)
 	}
 }
 
-func skipToTurnEnd(sub <-chan control.EventEnvelope) {
-	for env := range sub {
-		if env.Kind == "TurnEnded" {
-			return
-		}
+func streamToTurnEnd(sub <-chan control.EventEnvelope) (ok bool) {
+	for ended := false; !ended; {
+		ended, ok = streamOneTurn(sub)
 	}
+	return ok
 }
 
 func streamOneTurn(sub <-chan control.EventEnvelope) (ended, ok bool) {
@@ -367,13 +364,13 @@ func streamOneTurn(sub <-chan control.EventEnvelope) (ended, ok bool) {
 				fmt.Print(textsafe.ScrubTerminal(t.Text))
 			}
 		case "TurnEnded":
-			fmt.Println()
 			e, _ := control.DecodeEvent(env)
 			end, _ := e.(control.TurnEnded)
-			if end.Reason == "error" || end.Reason == "cancelled" {
-				cli.Fprintf(os.Stderr, "[error] turn ended: %s\n", end.Reason)
+			if slices.Contains([]string{"error", "cancelled", "empty", "iteration_limit"}, end.Reason) {
+				cli.Fprintf(os.Stderr, "\n[error] turn ended: %s\n", end.Reason)
 				return true, false
 			}
+			fmt.Println()
 			return true, true
 		case "Error":
 			e, _ := control.DecodeEvent(env)

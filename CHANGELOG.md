@@ -271,6 +271,8 @@ few lines, and link the PR or the docs page for the rest.
   `stats` works when `GOFASTR_URL` ends in a slash.
 - `gofastr harness --prompt` exits 1 when the model request fails; it exited 0. With
   piped input, the prompt after a failed one prints its answer again.
+- `gofastr harness` prints the answer a model gives after a tool call that failed; with
+  `--prompt` it stopped at the failure.
 - `gofastr harness creds add` refuses an empty secret, which replaced a good key when a
   shell variable was not set. `creds delete` fails for a credential that is not stored.
 - `gofastr harness`, `harness mcp` and `harness creds` stop with exit code 2 at an

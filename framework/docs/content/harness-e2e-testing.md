@@ -73,7 +73,8 @@ ZAI_API_KEY=zai_... GOFASTR_HARNESS_PASSPHRASE="$GOFASTR_HARNESS_PASSPHRASE" \
 ```
 
 The `--prompt` run exits 1 when the turn fails: the provider refused the
-key, the stream broke off, or a tool call returned an error.
+key, the stream broke off, or the model gave no answer. A tool call that fails
+inside a turn is shown on stderr, and the answer after it is still printed.
 
 ### Step 2: add the MCP server entry to Claude Code's config
 
