@@ -201,7 +201,7 @@
   // over the navigation's own, and a decline's or failure's fallback
   // would navigate over it.
   function fetchOverlay(path, fromURL) {
-    const n = NS._navEpoch;
+    const n = NS._navEpoch, e = epoch;
     const hdrs = {
       'X-Gofastr-Navigate': '1',
       'X-Gofastr-Intercept': '1',
@@ -210,8 +210,9 @@
     if (NS._markup) hdrs['X-Gofastr-Markup'] = NS._markup;
     return NS.fetch(path, { headers: hdrs, credentials: 'same-origin' }).then((r) => {
       // An intercepted response can invalidate regular screens even
-      // though the overlay itself is never cached.
-      NS._viewer(r);
+      // though the overlay itself is never cached. An answer a newer move
+      // overtook may name the viewer before.
+      if (n === NS._navEpoch && e === epoch) NS._viewer(r);
       if (r.ok) {
         NS._inval?.(r);
       }
