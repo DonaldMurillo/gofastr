@@ -152,3 +152,39 @@ func TestNamedControlsLetTheFormFinish(t *testing.T) {
 		t.Errorf("saves sent = %d, want 2 (the form is free after the first)", hits.Load())
 	}
 }
+
+// TestSecondPressAfterAResetSendsNothing: the second press of a double click
+// can land after the first one's answer emptied the form. It sends nothing;
+// a later press, or one after typing, does.
+func TestSecondPressAfterAResetSendsNothing(t *testing.T) {
+	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-reset>`, ``, false)
+	var hits atomic.Int32
+	srv := formErrorsServer(t, page, func(n int32) (int, string) { hits.Store(n); return 200, `{"ok":true}` })
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		// Presses again in the same moment the form is reset, then types and presses.
+		chromedp.Evaluate[chromedp.Void](`(() => {
+			const f = document.getElementById('f'), save = document.getElementById('save');
+			f.addEventListener('gofastr:formresult', () => setTimeout(() => { window.__again = 1; save.click(); }, 50), { once: true });
+			document.getElementById('email').value = 'changed'; save.click();
+		})()`),
+		chromedp.Poll[chromedp.Void](`window.__again`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Sleep(300*time.Millisecond),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("a double press sent the form %d times, want 1", n)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`save`)),
+		chromedp.Poll[chromedp.Void](`window.__results.length > 1`, chromedp.WithPollingTimeout(5*time.Second)),
+	); err != nil {
+		t.Fatalf("a later press: %v", err)
+	}
+	if n := hits.Load(); n != 2 {
+		t.Errorf("after a later press the form was sent %d times, want 2", n)
+	}
+}

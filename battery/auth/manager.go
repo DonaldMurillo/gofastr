@@ -69,6 +69,9 @@ type AuthConfig struct {
 	// AllowInMemoryStores lets production boot on the in-memory session and 2FA stores.
 	AllowInMemoryStores bool
 
+	// InviteOnly stops every sign-in flow from creating an account: register is not mounted, and mailed and OAuth sign-ins admit only an address that has one.
+	InviteOnly bool
+
 	// DefaultRoles are the roles every new account gets; empty means ["user"].
 	DefaultRoles []string
 
@@ -246,7 +249,7 @@ func New(config AuthConfig) *AuthManager {
 	}
 
 	if config.UserStore != nil {
-		mgr.userStore = config.UserStore
+		mgr.SetUserStore(config.UserStore)
 	}
 	if config.SessionStore != nil {
 		mgr.sessionStore = config.SessionStore
@@ -353,6 +356,10 @@ func (m *AuthManager) JWT() *JWTAuth {
 // SetUserStore replaces the user store; call it before Init.
 func (m *AuthManager) SetUserStore(store UserStore) {
 	m.userStore = store
+	if own, ok := store.(*EntityUserStore); ok {
+		rule := m.canonicalizeEmail
+		own.canonicalEmail.Store(&rule)
+	}
 }
 
 // SetSessionStore allows plugins or external code to set the session store.

@@ -200,6 +200,7 @@ func (p *PasswordResetPlugin) mailResetLink(r *http.Request, email string) {
 			Meta:   map[string]string{"known": "false"},
 		})
 		p.burnUnknownBranchWork(r)
+		_, _ = store.FindByID(r.Context(), "no-account")
 		return
 	}
 	p.mgr.emitSecurity(r.Context(), SecurityEvent{
@@ -211,6 +212,15 @@ func (p *PasswordResetPlugin) mailResetLink(r *http.Request, email string) {
 	})
 	tok, err := createPurposeToken(r.Context(), p.store, purposeReset, user.GetID(), p.cfg.TokenTTL)
 	if err != nil {
+		return
+	}
+	// The address may have changed since it was read. WithdrawMailedSignIns, called after that, ends the
+	// links minted before it; this ends one minted later.
+	if now, err := store.FindByID(r.Context(), user.GetID()); err != nil || now == nil || now.GetEmail() != user.GetEmail() {
+		if _, err := redeemPurposeToken(r.Context(), p.store, purposeReset, tok); err != nil {
+			slog.Warn("password-reset link for a former address could not be ended",
+				"plugin", "password-reset", "user_hash", hashedIdentifier(user.GetID()), "err", err)
+		}
 		return
 	}
 	p.deliverResetLink(r, user.GetEmail(), tok)

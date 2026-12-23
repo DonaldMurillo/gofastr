@@ -314,6 +314,10 @@ a group with no name renders as a plain div: an unlabelled fieldset is a landmar
 the zone is a label around a real input, so the whole target opens the picker — and the call to action is styled text, because a button inside a label swallows the label's click
 <div data-hui-drop="" data-hui-drop-input="backup" data-hui-drop-many="&lt;FilesSelected {{n}} {{names}}&gt;" data-hui-drop-one="&lt;FileSelected {{name}}&gt;"><label data-cui-internal="" for="backup"><span>Drag an archive here, or </span><span>choose a file</span><span id="backup-accept">.tar.gz up to 2 GB</span></label><input accept=".tar.gz" aria-describedby="backup-accept" data-cui-internal="" id="backup" name="backup" type="file"><ul data-cui-internal="" data-hui-drop-list="" role="list"></ul><span data-cui-internal="" data-hui-drop-status="" role="status"></span></div>
 
+=== FileUpload / with a limit ===
+a file over the limit is refused as it is chosen, and the chosen one can be taken back
+<div data-hui-drop="" data-hui-drop-big="&lt;FileTooBig {{name}} {{size}}&gt;" data-hui-drop-input="photo" data-hui-drop-many="&lt;FilesSelected {{n}} {{names}}&gt;" data-hui-drop-max="5" data-hui-drop-one="&lt;FileSelected {{name}}&gt;"><label data-cui-internal="" for="photo"><span>Drag a photo here, or </span><span>choose a file</span><span id="photo-accept">Up to 5 MB</span></label><input aria-describedby="photo-accept" data-cui-internal="" id="photo" name="photo" type="file"><ul data-cui-internal="" data-hui-drop-list="" role="list"></ul><button data-cui-internal="" data-hui-drop-clear="" hidden="" type="button">&lt;FileClear&gt;</button><span data-cui-internal="" data-hui-drop-status="" role="status"></span></div>
+
 === Form / a create form ===
 the fields land in the body and the submits in the actions row, and the method defaults to post so a create never rides a GET a browser may repeat on its own
 <form action="/apps" aria-label="Create an app" method="post"><div><div data-hui-field=""><label data-cui-internal="" for="new-app-name">App name</label><input id="new-app-name" name="app-name" type="text"></div></div><div><button type="submit">Create app</button></div></form>
