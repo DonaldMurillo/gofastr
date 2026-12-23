@@ -359,6 +359,8 @@ func assistLeave(t *testing.T, support context.Context) {
 	// ── 9. Leaving support is a hard navigation; tools retire ────
 	chromedptest.MustDo(t, support, chromedp.Evaluate[chromedp.Void](`window.__marker = 'support-doc'`))
 	clickSel(t, support, `nav a[href="/"]`)
+	// A poll that lands mid-navigation fails; the wait goes on in the new document.
+	waitReady(t, support, `main a[href="/support/login"]`)
 	pollExpr(t, support, `'' + (typeof window.__marker)`, "undefined", 30*time.Second)
 	pollExpr(t, support, toolNamesExpr, "", 15*time.Second)
 }

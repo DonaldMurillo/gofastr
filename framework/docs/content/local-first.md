@@ -127,7 +127,7 @@ Create an account, sign in and wait until the header says "All changes saved": p
 
 ## What happens
 
-1. **First visit:** the server draws every page. A small script on it installs the service worker once somebody is signed in. The app stays usable during the download, which was 15 MB for `examples/localfirst` on 2026-12-23.
+1. **First visit:** the server draws every page. A small script on it installs the service worker once somebody is signed in, also when they sign in without a full page load. The app stays usable during the download, which was 15 MB for `examples/localfirst` on 2026-12-23.
 2. **First copy:** the worker asks the server for every row of `Config.Entities` that the person's list route would show them. From the next page on, the browser's copy answers.
 3. **A change:** a form, an API call or raw SQL in the copy changes its own SQLite database, through the same validation, hooks and access rules as on the server. The changed fields are then sent. A new record is sent after the ones it points at, and its [transitions](states.md) after that. When two new records point at each other, the server first gets one without that field, then an update that sets it. Deletes are sent last, in the order they were made.
 4. **On the server:** each change is checked again as a request by that person to the entity's own create, update, delete or transition route: access rules, validation and hooks. The copy cannot save anything those routes would refuse. Middleware you put on one of those paths does not run for a sync, so keep checks in access rules and hooks.
@@ -164,7 +164,7 @@ When the connection drops before the server's answer arrives, the browser sends 
 | `InBrowser()` | Whether this process is the copy in a browser. |
 | `Sync(ctx)` | Syncs now. Does nothing on a server. In a handler, it cancels `ctx` if it finds that another person has signed in, so return when it does. |
 
-Mount the `UIHost` before you register the battery. Remove `uihost.WithPWA`: its service worker would replace this one, so the server refuses to start with both.
+Mount the `UIHost` before you register the battery. Remove `uihost.WithPWA`: its service worker would replace this one, so the server refuses to start with both. A browser that has the old worker installs this one at the person's next visit, and starts using it once every tab of the app is closed.
 
 ## Which entities can be copied
 

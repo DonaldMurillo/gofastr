@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 )
 
 const (
@@ -151,9 +152,33 @@ func (s *server) list(ctx context.Context, e *replicated) (*listing, error) {
 		case len(page) < n:
 			return l, nil
 		}
-		after = &filter.Predicate{Field: e.ent.KeyColumns()[0], Op: filter.OpGt, Value: page[len(page)-1].ID}
+		last, err := e.last(ctx, page)
+		if err != nil {
+			return nil, err
+		}
+		after = &filter.Predicate{Field: e.ent.KeyColumns()[0], Op: filter.OpGt, Value: last}
 		n = min(8*n, maxPage, 1+pageBytes/(1+size/len(page)))
 	}
+}
+
+// last is the key that page ends at, which a read hook may have put anywhere in it.
+func (e *replicated) last(ctx context.Context, page []row) (string, error) {
+	if e.ch.Hooks == nil || len(e.ch.Hooks.HooksFor(hook.AfterList)) == 0 {
+		return page[len(page)-1].ID, nil
+	}
+	key, ids := e.ent.KeyColumns()[0], make([]string, len(page))
+	for i, r := range page {
+		ids[i] = r.ID
+	}
+	found, err := e.ch.ListAll(ctx, crud.ListOptions{Fields: []string{key}, Limit: 1,
+		Where: &filter.Predicate{Field: key, Op: filter.OpIn, Values: ids}, Sorts: []filter.ParsedSort{{Field: key, Desc: true}}})
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("read %s: %w", e.name, err)
+	case len(found) == 0:
+		return "", fmt.Errorf("read %s: a page of it is gone", e.name)
+	}
+	return fmt.Sprint(found[0][e.keyWire()]), nil
 }
 
 // refusesReader reports a read hook's word that the caller may read none of an entity's rows.
@@ -216,7 +241,7 @@ func firstPart(rows []row) int {
 
 // page is the first n rows that where allows, in the order of their keys.
 func (e *replicated) page(ctx context.Context, where *filter.Predicate, n int) ([]row, error) {
-	found, err := e.ch.ListAll(ctx, crud.ListOptions{Where: where, Sorts: []filter.ParsedSort{{Field: e.ent.KeyColumns()[0]}}, Limit: n})
+	found, err := e.ch.ListAll(crud.WithReadHooks(ctx), crud.ListOptions{Where: where, Sorts: []filter.ParsedSort{{Field: e.ent.KeyColumns()[0]}}, Limit: n})
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", e.name, err)
 	}

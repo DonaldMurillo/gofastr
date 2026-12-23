@@ -200,6 +200,7 @@ err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 - **Validation errors in process:** Check `var ve *crud.ValidationError; errors.As(err, &ve)` and read `ve.Fields()`. `ve.Error()` names each field and its message: `validation failed: name is required`.
 - **What the routes would answer:** `ch.Refusal(ctx, err, body)` turns an error of a write into the status, the text in the caller's language and the messages per field that the entity's own routes send. An unknown error is logged and becomes a generic 500.
 - **A row another database already named:** `ch.CreateWithID(ctx, id, body)` is `CreateOne` with the id given: same hooks, validation and defaults. The key must be a generated UUID or one a create request carries. A taken id is a unique conflict.
+- **The row before an update:** `ch.UpdateTarget(ctx, id)` returns the stored row that `UpdateOne` would write, under the owner, tenant and soft-delete scopes of a write. It also finds a row that `Exposure.ReadScope` hides, because `ReadScope` filters reads only. Its error satisfies `crud.IsNotFound` when `UpdateOne` would find no row.
 - **A nil body:** `CreateOne`, `UpsertOne`, `UpdateOne` and each body passed to `BatchCreateMany` or `BatchUpdateMany` treat a nil map as an empty one. Defaults, required-field checks and hooks still apply.
 
 If an after-commit callback panics, `RunAfterCommit` finishes the remaining
