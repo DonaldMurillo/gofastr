@@ -52,14 +52,12 @@ index. On Windows, if the process lacks symlink privileges, staged links
 use the raw target text just as in a `core.symlinks=false` checkout.
 Other check modes and `lint` / `gen --check` read the working tree.
 The default base for `check`, `judge`, `prove` and `stop` is `origin/main`
-when available, otherwise `HEAD`. They report what changed since the merge
-base of that ref and `HEAD`, so a commit made only on `origin/main` is not
-your change. While a merge is uncommitted, `check`, `judge` and `stop` leave
-out what it brings in from the base. If the two share no commit, those three
-compare with the ref itself and `prove` exits 2. An `origin/main` older than
-the commit you branched from still counts main's newer commits as yours: run
-`git fetch origin main`. Before the first commit they include
-indexed files and untracked files that Git has not ignored.
+when available, otherwise `HEAD`. They compare the working tree with the
+commit your branch shares with that base, so what only `main` gained since
+you branched is not listed as yours. For `check`, `judge` and `stop` that
+also holds while you are merging it in.
+Before the first commit they include indexed files and untracked files that
+Git has not ignored.
 
 `lint` accepts only the optional `--strict` flag. `install-hooks`, `hook` and
 `stop` accept no arguments or flags. Unsupported arguments exit 2 with

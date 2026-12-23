@@ -12,7 +12,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
-// generation is one GeneratePlan run.
 type generation struct {
 	plan     Plan
 	prev     SchemaSnapshot
@@ -59,7 +58,6 @@ func newGeneration(plan Plan, prev SchemaSnapshot, dialect Dialect) (*generation
 
 func (g *generation) declares(table string) bool { return g.declared[tableKey(g.dialect, table)] }
 
-// changes lists what takes prev to the plan, in the order it runs.
 func (g *generation) changes() ([]SchemaChange, error) {
 	views := topoSortViews(g.plan.Views)
 	viewRoutines := make([]Routine, 0, len(views))
@@ -180,8 +178,6 @@ func retypedTables(changes []SchemaChange, dialect Dialect) map[string]bool {
 	return retyped
 }
 
-// checkRebuilds refuses a SQLite table rebuild that foreign keys onto the
-// table would break.
 func (g *generation) checkRebuilds(changes []SchemaChange) error {
 	var rebuilt []*entity.Entity
 	for _, c := range changes {
@@ -260,7 +256,6 @@ func refuseRebuild(why string, refs []string) error {
 		"or apply it with ApplySchemaDiffWithOptions, which turns foreign keys off for the rebuild", strings.Join(refs, ", "))
 }
 
-// tableDrops drops the tables the plan no longer declares.
 func (g *generation) tableDrops() ([]SchemaChange, error) {
 	var dropped []string
 	for table := range g.prev.Tables {
@@ -307,9 +302,6 @@ func (g *generation) recordedTable(table string) string {
 	return recreateTableSQL(table, lookupTableCols(g.prev.Tables, table))
 }
 
-// dropCircle drops tables that reference each other, which Postgres does
-// only in one statement. Its Down adds their foreign keys onto each other
-// once every table is back.
 func (g *generation) dropCircle(tables []string) SchemaChange {
 	var creates, later []string
 	for _, table := range tables {
@@ -364,8 +356,6 @@ func joinStatements(stmts []string) string {
 	return strings.Join(trimmed, ";\n")
 }
 
-// keepLegacyReferences makes each SQLite table rebuild in changes rename its
-// copy without following foreign keys, and reports whether there is one.
 func (g *generation) keepLegacyReferences(changes []SchemaChange) (bool, error) {
 	rebuilds := false
 	for i, c := range changes {
@@ -384,7 +374,6 @@ func (g *generation) keepLegacyReferences(changes []SchemaChange) (bool, error) 
 	return rebuilds, nil
 }
 
-// withoutRepeats keeps the first of the changes that run the same SQL.
 func withoutRepeats(changes []SchemaChange) []SchemaChange {
 	seen := make(map[string]int, len(changes))
 	out := make([]SchemaChange, 0, len(changes))

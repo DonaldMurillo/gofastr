@@ -97,8 +97,7 @@ func resolveCheckFiles(root string, opts primitives.CheckOptions, scope string) 
 	if opts.DiffSpec != "" {
 		return gitNameOnly(root, "diff", "--relative", "--no-renames", "--name-only", "-z", opts.DiffSpec, "--")
 	}
-	base := changeBase(root, scope)
-	files, err := changedFiles(root, base)
+	base, files, err := branchChanges(root, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +165,7 @@ func readRuleVersions(root string, opts primitives.CheckOptions, scope, file str
 	}
 	beforeRef := scope
 	if opts.DiffSpec == "" {
-		beforeRef = changeBase(root, scope)
+		beforeRef = branchBase(root, scope)
 	}
 	before = read(beforeRef)
 	dir, err := os.OpenRoot(root)
@@ -199,16 +198,25 @@ func defaultHead(ref string) string {
 	return ref
 }
 
-func changeBase(root, ref string) string {
-	tips := []string{"HEAD"}
-	if exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD").Run() == nil {
-		tips = append(tips, "MERGE_HEAD")
+func branchChanges(root, ref string) (base string, files []string, err error) {
+	base = branchBase(root, ref)
+	files, err = changedFiles(root, base)
+	if err != nil || base == ref {
+		return base, files, err
 	}
-	return gitMergeBase(root, ref, tips...)
+	fromTip, err := changedFiles(root, ref)
+	return base, slices.DeleteFunc(files, func(file string) bool { return !slices.Contains(fromTip, file) }), err
 }
 
-func gitMergeBase(root, a string, tips ...string) string {
-	cmd := exec.Command("git", append([]string{"merge-base", a}, tips...)...)
+func branchBase(root, ref string) string {
+	if exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD").Run() == nil {
+		return gitMergeBase(root, ref, "HEAD", "MERGE_HEAD")
+	}
+	return gitMergeBase(root, ref, "HEAD")
+}
+
+func gitMergeBase(root, a string, others ...string) string {
+	cmd := exec.Command("git", append([]string{"merge-base", a}, others...)...)
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {

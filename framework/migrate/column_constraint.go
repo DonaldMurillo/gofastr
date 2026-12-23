@@ -68,8 +68,6 @@ func recordedColumnDefs(ddl string) ([]recordedColumnDef, bool) {
 	return out, true
 }
 
-// recordedDefs splits a buildCreateTableSQL statement into what comes before
-// its parenthesis and the definitions in it.
 func recordedDefs(ddl string) (head string, defs []string, ok bool) {
 	head, body, ok := strings.Cut(ddl, " (\n\t")
 	if !ok {

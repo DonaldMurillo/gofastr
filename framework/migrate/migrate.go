@@ -278,8 +278,6 @@ func (b *bootRun) rebuildsEnforced(ctx context.Context, conn *sql.Conn) (bool, e
 	return b.rebuildsAhead()
 }
 
-// rebuildsAhead reports whether the run rebuilds a table while one of its
-// foreign keys, or one onto it from a new table, may not match a key.
 func (b *bootRun) rebuildsAhead() (bool, error) {
 	rebuilt, ready := map[*entity.Entity]bool{}, map[*entity.Entity]bool{}
 	for _, ent := range b.ordered {
@@ -785,9 +783,6 @@ func UnionEntities(reg entity.Registry) map[string]*entity.Entity {
 	return out
 }
 
-// tableEntities is UnionEntities, where the entities on one table share its
-// spelling, its belongs_to relations and indexes, first by name winning, and the
-// list of its owner columns. One that lacks a column goes without what needs it.
 func tableEntities(reg entity.Registry) map[string]*entity.Entity {
 	all := UnionEntities(reg)
 	onTable := map[string][]*entity.Entity{}
@@ -869,8 +864,6 @@ func firstOf[T any](list []T, key func(T) string) []T {
 	})
 }
 
-// ownsColumn reports whether cols is an owner column of ent's table, which gets
-// no foreign key and no index of a relation.
 func ownsColumn(ent *entity.Entity, cols []string) bool {
 	return len(cols) == 1 && slices.ContainsFunc(strings.Split(ent.Config.Scope.OwnerField, ","), func(owner string) bool { return strings.EqualFold(owner, cols[0]) })
 }

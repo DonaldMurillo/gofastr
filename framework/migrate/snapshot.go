@@ -131,7 +131,6 @@ func record[V any](m *map[string]V, table string, v V) {
 	(*m)[table] = v
 }
 
-// pivotOrder is topoSortEntities, or name order when that fails.
 func pivotOrder(all map[string]*entity.Entity) []*entity.Entity {
 	if ordered, err := topoSortEntities(all); err == nil {
 		return ordered

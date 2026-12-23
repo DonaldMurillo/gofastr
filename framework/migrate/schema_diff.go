@@ -96,8 +96,6 @@ func DiffSchema(ctx context.Context, db *sql.DB, registry entity.Registry) ([]Sc
 	return withoutRepeats(slices.Concat(env.dropped, out, env.deferred, pivotChanges)), nil
 }
 
-// readLiveSchema reads what db holds of the tables ordered declares, and the
-// primary key of each table that is there.
 func readLiveSchema(ctx context.Context, db *sql.DB, ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect) (*fkDiffEnv, map[string]liveKey, error) {
 	live, err := ReadLiveColumnsBulk(ctx, db, managedTables(ordered), dialect)
 	if err != nil {
@@ -156,7 +154,6 @@ func (env *fkDiffEnv) beforeKeyChanges(spec pivotSpec) {
 	}
 }
 
-// managedTables lists the entity tables and many-to-many tables of ordered.
 func managedTables(ordered []*entity.Entity) []string {
 	var tables, through []string
 	for _, ent := range ordered {
@@ -190,8 +187,6 @@ func checkLivePivots(ctx context.Context, db *sql.DB, ordered []*entity.Entity, 
 	return nil
 }
 
-// diffPivotTables returns what needs every entity table: the foreign keys
-// new tables leave out, then the generated pivot tables.
 func diffPivotTables(ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect, existingTables map[string]map[string]string) ([]SchemaChange, error) {
 	out, err := newCircleForeignKeys(ordered, all, dialect, existingTables)
 	if err != nil {
@@ -1060,16 +1055,12 @@ func readLiveColumnsSQLiteQ(ctx context.Context, q queryer, table string) (map[s
 	return out, rows.Err()
 }
 
-// buildCreateTableSQL is the statement that creates ent's table. On Postgres
-// it leaves out what circleForeignKeys returns.
 func buildCreateTableSQL(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect) (string, error) {
 	return createTableSQL(ent, all, dialect, func(fk declaredFK) bool {
 		return dialect != DialectPostgres || !inCircle(ent, fk, all)
 	})
 }
 
-// wholeTableSQL is ent's table with every foreign key, as a snapshot
-// records it.
 func wholeTableSQL(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect) (string, error) {
 	return createTableSQL(ent, all, dialect, func(declaredFK) bool { return true })
 }
@@ -1101,7 +1092,6 @@ func createTableSQL(ent *entity.Entity, all map[string]*entity.Entity, dialect D
 		ddlIdent(safeTable), strings.Join(columns, ",\n\t")), nil
 }
 
-// columnDefs are the lines of ent's CREATE TABLE before its foreign keys.
 func columnDefs(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect) ([]string, error) {
 	var columns []string
 	keys := ent.KeyColumns()
