@@ -78,6 +78,17 @@ func TestPromptExitsOneWhenTheTurnFails(t *testing.T) {
 	}
 }
 
+func TestAnswerAfterAToolErrorIsPrinted(t *testing.T) {
+	const callsAMissingTool = `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"nope","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
+	for _, args := range [][]string{{"--prompt", "ping"}, nil} {
+		withStdin(t, "ping\n")
+		code, stdout, stderr := harnessRun(t, args, callsAMissingTool, says("answer without the tool"))
+		if code != -1 || !strings.Contains(stdout, "answer without the tool") || !strings.Contains(stderr, "[error]") {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q; want the tool's error and then the answer", args, code, stdout, stderr)
+		}
+	}
+}
+
 func TestREPLAnswersThePromptAfterAFailedOne(t *testing.T) {
 	withStdin(t, "first\nsecond\n")
 	_, stdout, stderr := harnessRun(t, nil, refused, says("answer to second"))
