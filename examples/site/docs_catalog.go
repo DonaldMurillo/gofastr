@@ -99,7 +99,7 @@ var docIntents = []docIntent{
 			{"site-search", "Site search", "Full-text search over rendered pages, live or in static exports."},
 			{"consent", "Cookie consent", "A cookie notice or opt-in banner, and scripts that load only after consent."},
 			{"image", "Image pipeline", "Pure-Go image resizing, variants, WebP, and BlurHash."},
-			{"canvas", "Canvas", "Experimental: draw on an HTML canvas from Go, let readers mark an area, move marks between updates, and draw the same chart as a PNG."},
+			{"canvas", "Canvas", "Experimental: draw on an HTML canvas from Go, let readers mark an area, move marks between updates, show nodes and wires a reader rearranges, and draw the same chart as a PNG."},
 			{"print", "Print documents", "Print-friendly HTML documents and optional Chromium PDF rendering."},
 			{"porting", "Porting an existing frontend", "Serving an external design system or html/template pages."},
 			{"compute", "Background compute", "Content-addressed, CSP-safe Web Workers and WASM off the main thread."},
@@ -496,11 +496,12 @@ var previousHeadings = map[string]map[string][]string{
 		"signals-and-islands": {"introduction", "using-the-parts-you-need", "barebones-or-full-stack", "1-barebones-core-core-ui", "2-managed-server-ui-mcp-framework-frameworkui", "3-full-stack-gofastr-init-battery", "backend-data-batteries", "shipping-growing", "working-with-agents", "agents-that-build-and-use-your-app", "where-to-go-next"},
 	},
 	"ui-getting-started": {
-		"first-component":              {"inspect-a-component"},
-		"building-screens":             {"ui-getting-started", "1-scaffold-and-run"},
-		"build-a-screen":               {"2-build-a-screen"},
-		"customize-the-theme":          {"3-customize-the-theme"},
-		"compose-pages-and-navigation": {"4-compose-pages-and-navigation"},
+		"first-component":                    {"inspect-a-component"},
+		"building-screens":                   {"ui-getting-started", "1-scaffold-and-run"},
+		"build-a-screen":                     {"2-build-a-screen"},
+		"customize-the-theme":                {"3-customize-the-theme"},
+		"compose-pages-and-navigation":       {"4-compose-pages-and-navigation"},
+		"intercepting-routes-drawers-sheets": {"intercepting-routes-drawers--sheets"},
 	},
 }
 
@@ -662,6 +663,7 @@ func docsSectionMenuConfig() interactive.SectionMenuConfig {
 		{Label: "Live dashboard", Href: "/examples/live-dashboard"},
 		{Label: "Live presence", Href: "/examples/presence"},
 		{Label: "Canvas", Href: "/examples/canvas"},
+		{Label: "Workflow editor", Href: "/examples/workflow"},
 	}
 	for _, route := range landingRoutes {
 		examples = append(examples,

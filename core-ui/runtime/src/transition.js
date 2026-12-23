@@ -53,7 +53,7 @@
   // pick-edge rule must survive a redirect, the direction must not.
   let _pending = null;
   let _rec = null;
-  let _lastId = (history.state && history.state.__fui) || 0;
+  let _lastId = history.state?.__fui || 0;
   // The id of the entry the last write through _pushURL left the
   // browser on (null: none since the last take). Only a navigation
   // that takes on that entry is click-shaped: a URL-only write
@@ -125,7 +125,7 @@
     // destination's answer, exactly wrong for a Back edge. The
     // refresh() wrap records the reload direction through _pending.
     take(epoch) {
-      const id = (history.state && history.state.__fui) || 0;
+      const id = history.state?.__fui || 0;
       let types, decided = false;
       if (_pending) { types = _pending.types; decided = true; _pending = null; }
       else if (_pushed === id) { types = ['forward']; }
@@ -242,8 +242,9 @@
   // itself folds into take: entry ids are monotonic, so the id the
   // take reads off history.state names the move — no popstate seam.
   const _origPush = NS._pushURL;
-  NS._pushURL = function (...a) {
-    const v = _origPush.apply(this, a);
+  // An embed has no router, and gets none here.
+  if (_origPush) NS._pushURL = (...a) => {
+    const v = _origPush(...a);
     _pushed = history.state?.__fui;
     return v;
   };
