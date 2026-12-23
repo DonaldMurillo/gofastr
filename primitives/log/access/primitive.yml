@@ -14,6 +14,10 @@ invariants:
       - test: battery/log.TestForwardedHeaderCapped
       - test: battery/log.TestAccessLogAllForwardedLines
       - test: battery/log.TestAccessLogOmitsQueryString
+  - id: devtools-reads-left-out-in-dev
+    rule: Under the dev loop, a request with X-Gofastr-Devtools that log_filter answered gets no access line. The header alone hides nothing, so a refused call and a call of any other tool are logged, as is every request outside the dev loop.
+    enforced_by:
+      - test: battery/log.TestAccessLogLeavesOutDevtoolsReadsInDev
   - id: access-path-taken-before-the-handler
     rule: The access line's method and path are read before the handler runs, so a handler that rewrites r.URL.Path does not change what is logged.
     enforced_by:
@@ -36,3 +40,14 @@ invariants:
     rule: A 1xx other than 101 does not become the logged status.
     enforced_by:
       - test: battery/log.TestAccessLogKeepsStatusAfterHints
+decisions:
+  - id: log-filter-hides-its-own-reads
+    date: 2026-12-23
+    status: accepted
+    decision: Under the dev loop, log_filter itself marks a request of the gofastr devtools panel, which reads the log every second, as one the access log leaves out.
+    rejected:
+      - option: Log them.
+        why: A minute of watching the log would add 60 lines to it, and the ring the panel reads keeps 1000.
+      - option: Leave out every request with the panel's header.
+        why: A script in the page, or anyone who can reach the server, could then hide a call that changes the log level.
+    upholds: [devtools-reads-left-out-in-dev]
