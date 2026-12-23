@@ -611,7 +611,6 @@
 24 cmd/gofastr/internal/appgen/generate_cli.go parseCLIOptions
 26 cmd/gofastr/internal/appgen/generate_cli.go parseVerbSelection
 39 cmd/gofastr/internal/appgen/generate_cli.go renderCLIEntityFile
-34 cmd/gofastr/internal/appgen/generate_cli.go renderCLIVerbsFile
 30 cmd/gofastr/internal/appgen/generate_cli_derived.go planCLIRemovals
 17 cmd/gofastr/internal/appgen/generate_cli_injection_security_test.go TestCLIRouteLiteralsEscapeTable
 64 cmd/gofastr/internal/appgen/generate_cli_openapi.go buildOpenAPIModel
