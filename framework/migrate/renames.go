@@ -10,9 +10,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
-// renamesApplied maps each column a rename hint renames (lower case) to its
-// new name. A hint whose new name is already a column is left out, unless
-// another hint moves that column away.
 func renamesApplied(ent *entity.Entity, live map[string]string) map[string]string {
 	out := map[string]string{}
 	for _, oldName := range slices.Sorted(maps.Keys(ent.Config.Renames)) {
@@ -36,8 +33,6 @@ func renameConcerns(ent *entity.Entity, live map[string]string, oldName string) 
 	return declared && !strings.EqualFold(oldName, newName) && hasColumns(live, []string{oldName})
 }
 
-// checkRenames refuses the hints one change set cannot carry out by running
-// the renames in the order of their old names.
 func checkRenames(ent *entity.Entity, live map[string]string) error {
 	applied := renamesApplied(ent, live)
 	cols := make(map[string]string, len(live))
@@ -75,9 +70,6 @@ type indexMove struct {
 	wasUnique bool
 }
 
-// moveIndexes gives each live index named by default after a renamed column
-// the name its declaration has now; RENAME COLUMN leaves the index name as it
-// was. Generated files compare the recorded indexes instead.
 func (d *entityDiff) moveIndexes() {
 	if d.lk == nil {
 		return
@@ -96,8 +88,6 @@ func (d *entityDiff) moveIndexes() {
 		}
 		from, to := liveNames(d.dialect, m.from)[0], liveNames(d.dialect, m.to)[0]
 		x := d.lk.indexes[from]
-		// A foreign key can hang on the index, and then Postgres refuses to
-		// drop it.
 		if d.dialect == DialectPostgres {
 			change.SQL, change.Down = renameIndexSQL(d.qtable, m.from, m.to), renameIndexSQL(d.qtable, m.to, m.from)
 		} else {
@@ -109,8 +99,6 @@ func (d *entityDiff) moveIndexes() {
 	}
 }
 
-// freeNamesFirst orders moves so that an index gives its name up before
-// another one takes it.
 func freeNamesFirst(moves []indexMove) []indexMove {
 	var out []indexMove
 	for len(moves) > 0 {

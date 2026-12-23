@@ -52,8 +52,6 @@ func sqliteRebuildDropNote(qtable, qcol string) string {
 		ddlIdent(qtable), ddlIdent(qcol))
 }
 
-// indexedColumns returns, per table, the columns its indexes cover, automatic
-// ones included.
 func indexedColumns(indexes map[string]map[string]liveIndex) map[string]map[string]bool {
 	out := make(map[string]map[string]bool, len(indexes))
 	for table, held := range indexes {

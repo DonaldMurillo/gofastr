@@ -110,9 +110,6 @@ func uniquesAlone(indexes map[string]liveIndex) map[string]bool {
 	return out
 }
 
-// differs reports whether x is not idx. A partial index was made by hand,
-// since no declaration makes one, and is left as it is unless idx is unique
-// and x is not.
 func (x liveIndex) differs(dialect Dialect, idx entity.Index) bool {
 	if x.partial && (x.unique || !idx.Unique) {
 		return false
@@ -120,8 +117,6 @@ func (x liveIndex) differs(dialect Dialect, idx entity.Index) bool {
 	return x.unique != idx.Unique || (idx.Expression == "" && !slices.Equal(x.cols, liveNames(dialect, idx.Columns...)))
 }
 
-// enforces reports whether x refuses the rows the unique idx refuses, as far
-// as the columns tell.
 func (x liveIndex) enforces(dialect Dialect, idx entity.Index) bool {
 	return x.unique && (x.partial || x.hasExpression() || idx.Expression != "" || sameColumnSet(x.cols, liveNames(dialect, idx.Columns...)))
 }
@@ -150,9 +145,6 @@ func uniqueness(unique bool) string {
 	return ""
 }
 
-// replaceIndexes drops and creates each declared index the database holds
-// under the same name with another uniqueness or other columns, which CREATE
-// INDEX IF NOT EXISTS leaves as it is. A SQLite rebuild creates them all.
 func (d *entityDiff) replaceIndexes() error {
 	if d.lk == nil || len(d.rebuildReasons()) > 0 {
 		return nil
@@ -209,9 +201,6 @@ func uniqueIndices(ent *entity.Entity) []entity.Index {
 	return slices.DeleteFunc(entityIndices(ent), func(idx entity.Index) bool { return !idx.Unique })
 }
 
-// warnUniquesNotInForce logs each declared unique index that the database
-// lacks, or holds without its uniqueness or on other columns: boot drops no
-// index, so it cannot make them so.
 func warnUniquesNotInForce(ctx context.Context, db *sql.DB, ordered []*entity.Entity, dialect Dialect) {
 	declared := map[string][]entity.Index{}
 	for _, ent := range ordered {

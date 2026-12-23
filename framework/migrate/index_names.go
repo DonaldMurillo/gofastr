@@ -17,8 +17,6 @@ type indexClaim struct {
 	declared string
 }
 
-// indexClaims holds the index names a plan uses in each schema; home is the
-// schema of a table named without one.
 type indexClaims struct {
 	home string
 	held map[string]indexClaim

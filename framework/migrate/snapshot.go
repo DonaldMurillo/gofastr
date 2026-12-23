@@ -482,8 +482,6 @@ func (g *planDiff) refuseMutatingReferrers(ent *entity.Entity) error {
 	return refuseRebuild("the ON DELETE CASCADE / SET NULL foreign keys in %s would delete or unlink their rows", refs)
 }
 
-// refuseReferrers takes the tables rebuilt up to ent, itself included: their
-// copies hold the declared foreign keys when ent's old table goes.
 func (g *planDiff) refuseReferrers(ent *entity.Entity, copies []*entity.Entity) error {
 	refs := slices.Sorted(maps.Keys(recordedReferencesOnto(g.dialect, g.prev.TableDDL, ent.GetTable())))
 	for _, c := range copies {
@@ -507,10 +505,6 @@ func refuseRebuild(why string, refs []string) error {
 		strings.Join(refs, ", "))
 }
 
-// droppedTableChanges returns the DROPs, which run after the table changes,
-// and the changes to run before them: the foreign keys onto a table that
-// changes, the indexes whose name another table takes, and each table's
-// re-creation, which has no Up and brings its foreign keys back.
 func (g *planDiff) droppedTableChanges() (before, drops []SchemaChange, err error) {
 	var tables []string
 	for table := range g.prev.Tables {
@@ -547,8 +541,6 @@ func (g *planDiff) droppedTableChanges() (before, drops []SchemaChange, err erro
 	return append(before, restores...), drops, nil
 }
 
-// keysOnto is the foreign keys table holds onto the tables dropped before it,
-// a cycle: they go first and come back once the Down has every table again.
 func (g *planDiff) keysOnto(table string, earlier []string) []recordedFK {
 	if g.dialect != DialectPostgres {
 		return nil
@@ -570,9 +562,6 @@ func releaseKeysChange(qtable string, fks []recordedFK) SchemaChange {
 	}
 }
 
-// releasedKeys drops the foreign keys of a table to be dropped when a table
-// they reference changes first: Postgres refuses to drop a key, column or
-// index a foreign key depends on.
 func (g *planDiff) releasedKeys(qtable string) []SchemaChange {
 	held := map[string]string{qtable: lookupStringCase(g.prev.TableDDL, qtable)}
 	if g.dialect != DialectPostgres || !slices.ContainsFunc(slices.Collect(maps.Keys(g.prev.Tables)), func(parent string) bool {
@@ -586,11 +575,6 @@ func (g *planDiff) releasedKeys(qtable string) []SchemaChange {
 	}}
 }
 
-// foreignKeyChanges drops the recorded foreign keys of kept tables that no
-// relation declares any more or that sit on a key, a unique index or a column
-// type the table changes replace, which Postgres refuses (2BP01, 42804), and
-// adds the declared ones that are new or were dropped. A key change adds those
-// onto its table itself.
 func (g *planDiff) foreignKeyChanges(changes []SchemaChange) (dropped, added []SchemaChange, err error) {
 	if g.dialect != DialectPostgres {
 		return nil, nil, nil
@@ -662,9 +646,6 @@ func (g *planDiff) renamedIn(table string, cols []string) []string {
 	return cols
 }
 
-// checkPivotKeys refuses a generated pivot that recorded a foreign key its
-// relation no longer declares, as boot does, unless the key it references
-// changes with it.
 func (g *planDiff) checkPivotKeys() error {
 	for _, rel := range generatedPivots(g.ordered, g.all) {
 		for _, d := range g.foreignKeyDiffs(rel.Through) {
@@ -718,9 +699,6 @@ func addForeignKeysSQL(qtable string, fks []recordedFK) string {
 	return strings.Join(adds, ";\n")
 }
 
-// planSQLiteKeys finds the tables SQLite has to rebuild for their foreign
-// keys. An added column brings its own along when it has no default, and an
-// old one on the owner column is left to migrate repair.
 func (g *planDiff) planSQLiteKeys() {
 	g.env.addedRefs, g.env.rebuildFKs = map[string]map[string]string{}, map[string]bool{}
 	for _, ent := range g.ordered {
@@ -743,8 +721,6 @@ func (g *planDiff) planSQLiteKeys() {
 	}
 }
 
-// addsPlainColumn reports whether cols is one column the plan adds to ent's
-// table without a default.
 func (g *planDiff) addsPlainColumn(ent *entity.Entity, cols []string) bool {
 	prev := lookupTableCols(g.prev.Tables, ent.GetTable())
 	f, ok := declaredField(ent, cols[0])
@@ -965,8 +941,6 @@ func readsAny(body string, names map[string]bool) bool {
 
 var reDropTrigger = regexp.MustCompile(`(?i)^\s*DROP\s+TRIGGER\b`)
 
-// triggerDrops is the DROP TRIGGER statements of a routine's Down. Nothing
-// depends on a trigger, so they can run ahead of the rest.
 func triggerDrops(down string) string {
 	var drops []string
 	walkSQL(down, func(stmt string) {
@@ -977,10 +951,6 @@ func triggerDrops(down string) string {
 	return strings.Join(drops, ";\n")
 }
 
-// routineChanges returns the changes that run after the table changes and
-// those that run before them. A changed routine whose recorded body reads a
-// gone name is in both: its triggers go before the tables change, and the
-// Down restores that body once they have changed back.
 func routineChanges(current []Routine, prev map[string]RoutineDef, gone map[string]bool, removalOrder func(removed []string, prev map[string]RoutineDef) []string) (upserts, removals []SchemaChange, err error) {
 	var early []string
 	seen := map[string]bool{}

@@ -121,8 +121,6 @@ func applyView(ctx context.Context, tx *sql.Tx, v View, dependents []View, diale
 	return err
 }
 
-// pgClearView drops what stands in the way of creating v: a live relation of
-// the other kind and, when v itself is dropped, the plan's views that read it.
 func pgClearView(ctx context.Context, tx *sql.Tx, v View, dependents []View) error {
 	stale, err := pgStaleViewKind(ctx, tx, v)
 	if err != nil || (stale == "" && !v.Materialized) {
@@ -219,9 +217,6 @@ func pgDropView(ctx context.Context, exec execQueryer, v View) error {
 	return err
 }
 
-// mergeViews folds views of one name, as tableKey reads it, into the first of
-// them, which takes the DependsOn of all. Two that would create different
-// objects are an error.
 func mergeViews(views []View, dialect Dialect) ([]View, error) {
 	at := make(map[string]int, len(views))
 	out := make([]View, 0, len(views))
@@ -244,9 +239,6 @@ func mergeViews(views []View, dialect Dialect) ([]View, error) {
 	return out, nil
 }
 
-// respellViews re-keys prev to the spelling views declares. A snapshot that
-// holds one view under two spellings keeps the other one, so the view is
-// recreated rather than dropped.
 func respellViews(prev map[string]RoutineDef, views []View, dialect Dialect) map[string]RoutineDef {
 	out := maps.Clone(prev)
 	for _, v := range views {
@@ -260,8 +252,6 @@ func respellViews(prev map[string]RoutineDef, views []View, dialect Dialect) map
 	return out
 }
 
-// orderViews is topoSortViews over views whose DependsOn spells each view of
-// the plan as that view's Name does.
 func orderViews(views []View, dialect Dialect) []View {
 	names := make(map[string]string, len(views))
 	for _, v := range views {
@@ -279,9 +269,6 @@ func orderViews(views []View, dialect Dialect) []View {
 	return topoSortViews(out)
 }
 
-// viewDependents maps each view to the views that read it, directly or
-// through another view, in the dependency order of ordered. DependsOn is
-// matched as both engines match names, without case.
 func viewDependents(ordered []View) map[string][]View {
 	pos := make(map[string]int, len(ordered))
 	for i, v := range ordered {

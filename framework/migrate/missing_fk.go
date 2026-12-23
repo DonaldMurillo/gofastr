@@ -9,8 +9,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
-// warnMissingForeignKeys logs each declared foreign key that the database
-// lacks: boot adds none to a table that is there.
 func warnMissingForeignKeys(ctx context.Context, db *sql.DB, ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect) {
 	live, err := readLiveForeignKeysQ(ctx, db, slices.Compact(slices.Sorted(slices.Values(managedTables(ordered)))), dialect)
 	if err != nil {

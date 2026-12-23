@@ -217,9 +217,6 @@ func postgresDeleteAction(code string) string {
 	return string(entity.OnDeleteNoAction)
 }
 
-// deferredKeys is the foreign keys a run adds after every table's own changes.
-// place is each entity's position in the order Postgres creates the tables in:
-// a foreign key onto a table created later cannot be in the CREATE TABLE.
 type deferredKeys struct {
 	place   map[*entity.Entity]int
 	changes []SchemaChange
@@ -278,8 +275,6 @@ func entityForTable(all map[string]*entity.Entity, table string) *entity.Entity 
 	return nil
 }
 
-// waitsForKey reports whether a table after ent's gets the key fk references,
-// as a new table or by a change.
 func (env *fkDiffEnv) waitsForKey(ent *entity.Entity, fk declaredFK) bool {
 	_, changed := env.keyChanged[strings.ToLower(fk.refTable)]
 	return env.deferred.waits(ent, fk) && (changed || len(lookupTableCols(env.tables, fk.refTable)) == 0)
@@ -328,8 +323,6 @@ func foreignKeyChanges(ent *entity.Entity, all map[string]*entity.Entity, dialec
 	return changes, true, nil
 }
 
-// keysToCompare is the live foreign keys of ent's table, renames applied; the
-// ones a changed key of their parent re-adds count as live already.
 func (env *fkDiffEnv) keysToCompare(ent *entity.Entity, all map[string]*entity.Entity, declared []declaredFK, renames map[string]string) []liveFK {
 	var live []liveFK
 	for _, fk := range lookupFKsCase(env.fks, ent.GetTable()) {
@@ -402,8 +395,6 @@ func addClauseSQL(qtable, clause string) string {
 	return fmt.Sprintf("ALTER TABLE %s ADD %s", ddlIdent(qtable), clause)
 }
 
-// addClauseOnceSQL adds fk after dropping the ones it repeats, since a key
-// change or an earlier boot can have added it.
 func addClauseOnceSQL(qtable string, fk declaredFK) string {
 	return dropForeignKeysSQL(qtable, fk.refTable, fk.cols) + ";\n" + addClauseSQL(qtable, fk.clause(DialectPostgres))
 }
@@ -413,9 +404,6 @@ func dropConstraintSQL(qtable, name string) string {
 	return fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s", ddlIdent(qtable), query.QuoteIdent(name))
 }
 
-// retypedKeyChanges drops the live foreign keys onto a column whose type
-// changes, to run before the table changes, and puts the declared ones back,
-// to run after them. A key change puts back the ones onto its table itself.
 func (env *fkDiffEnv) retypedKeyChanges(all map[string]*entity.Entity) (dropped, added []SchemaChange, err error) {
 	for _, child := range slices.Sorted(maps.Keys(env.fks)) {
 		ent := entityForTable(all, child)
@@ -462,9 +450,6 @@ func (env *fkDiffEnv) retypedKeyChange(ent *entity.Entity, qchild string, fk liv
 	}}
 }
 
-// retypesUnder reports whether one of cols, columns of ent's table as live
-// has it, changes to a type Postgres does not compare with the old one, so
-// that no foreign key can hold it to a column still, or already, changed.
 func retypesUnder(ent *entity.Entity, all map[string]*entity.Entity, live map[string]string, cols []string) bool {
 	live = uncutLiveColumns(ent, live, DialectPostgres)
 	family := func(t string) string { return typeFamily(canonicalType(t, DialectPostgres)) }
@@ -527,8 +512,6 @@ type incomingFKs struct {
 	deferred []SchemaChange
 }
 
-// fkKeepKey identifies a foreign key by its child table and sorted
-// lower-case column set, each name as Postgres cuts it.
 func fkKeepKey(table string, cols []string) string {
 	schema, name := splitTable(asciicase.Lower(table))
 	if name = pgIdentCut(name); schema != "" {
