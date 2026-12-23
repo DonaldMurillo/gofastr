@@ -30,12 +30,13 @@
   });
   window.addEventListener('gofastr:navigate', drop);
 
-  // The control that had the focus, by what it is on the board.
-  const KINDS = ['data-fui-board-grip', 'data-fui-board-out', 'data-fui-board-in', 'id', 'name'], FOCUS = KINDS.map((kind) => '[' + kind + ']').join();
+  // The control that had the focus, by what it is on the board. Several can
+  // have one name, and then their order tells.
+  const KINDS = ['data-fui-board-grip', 'data-fui-board-out', 'data-fui-board-in', 'id', 'name'], NODE = '[data-fui-board-node]';
   let focus = null;
   document.addEventListener('focusin', ({ target }) => {
     const b = boardOf(target), kind = KINDS.find((name) => target.hasAttribute(name));
-    focus = b && { b, target, kind, id: target.closest('[data-fui-board-node]')?.getAttribute('data-fui-board-node') };
+    focus = b && { b, target, kind, id: target.closest(NODE)?.getAttribute('data-fui-board-node') };
   });
   // The reader left it for nothing; an update takes it off the page instead.
   document.addEventListener('focusout', ({ target }) => queueMicrotask(() => {
@@ -43,8 +44,9 @@
   }));
   function refocus(b) {
     if (focus?.b !== b || document.activeElement !== document.body) return;
-    const { target, kind, id } = focus, within = id ? b.nodes.get(id)?.el : b.root;
-    const same = kind && [...within?.querySelectorAll(FOCUS) || []].find((el) => el.getAttribute(kind) === target.getAttribute(kind));
+    const { target, kind, id } = focus;
+    const alike = (el) => [...el?.querySelectorAll('[' + kind + ']') || []].filter((el) => el.getAttribute(kind) === target.getAttribute(kind));
+    const same = kind && alike(id ? b.nodes.get(id)?.el : b.root)[alike(target.closest(id ? NODE : '[data-fui-board]')).indexOf(target)];
     (same || b.view).focus({ preventScroll: true });
     if (same && target.selectionStart != null) same.setSelectionRange?.(target.selectionStart, target.selectionEnd);
   }
@@ -53,10 +55,11 @@
   // The server has the last word: a control it now sends with another value
   // keeps that, and so does a form whose own answer this is.
   const controls = (el) => [...el.querySelectorAll('input[name],select[name],textarea[name]')];
+  const isBox = (el) => /^(checkbox|radio)$/.test(el.type);
   const marks = (list) => [...list.options].map((o) => [o.value, o.defaultSelected]).join('\n');
   function refill(from, to) {
     if (from.type === 'file' || from.closest('[aria-busy]')) return;
-    const [now, first] = /^(checkbox|radio)$/.test(from.type) ? ['checked', 'defaultChecked'] : ['value', 'defaultValue'];
+    const [now, first] = isBox(from) ? ['checked', 'defaultChecked'] : ['value', 'defaultValue'];
     if (!from.options) {
       if (from[first] === to[first]) to[now] = from[now];
     } else if (marks(from) === marks(to)) [...to.options].forEach((o, i) => { o.selected = from.options[i].selected; });
@@ -71,7 +74,7 @@
     for (const [id, { el }] of was.nodes) {
       const left = controls(el);
       for (const to of b.nodes.has(id) ? controls(b.nodes.get(id).el) : []) {
-        const i = left.findIndex((from) => from.name === to.name && from.type === to.type);
+        const i = left.findIndex((from) => from.name === to.name && from.type === to.type && (!isBox(to) || from.value === to.value));
         if (i >= 0) refill(left.splice(i, 1)[0], to);
       }
     }

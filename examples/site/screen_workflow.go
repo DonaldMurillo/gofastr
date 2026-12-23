@@ -48,9 +48,18 @@ func (v workflowView) query() string {
 }
 
 // change is the action of one edit. Its path holds the flow it edits: the
-// server keeps none.
+// server keeps none. The reader sees why an edit is refused.
 func (v workflowView) change(edit string) interactive.Action {
-	return interactive.Get("/__site/workflow/" + edit + v.query()).OnSuccess(interactive.SetSignal("workflow"))
+	return v.changeWith(edit, "", "")
+}
+
+// changeWith is change with one more value in the path.
+func (v workflowView) changeWith(edit, name, value string) interactive.Action {
+	path := "/__site/workflow/" + edit + v.query()
+	if name != "" {
+		path += "&" + name + "=" + url.QueryEscape(value)
+	}
+	return interactive.Get(path).OnSuccess(interactive.SetSignal("workflow")).OnErrorToast("")
 }
 
 func mountWorkflowDemo(r *router.Router) {
@@ -230,10 +239,6 @@ func (v workflowView) settings(s step, kind stepKind) render.HTML {
 			}),
 		}),
 	), v.change("choose"), 1)
-}
-
-func (v workflowView) changeWith(edit, name, value string) interactive.Action {
-	return interactive.Get("/__site/workflow/" + edit + v.query() + "&" + name + "=" + url.QueryEscape(value)).OnSuccess(interactive.SetSignal("workflow"))
 }
 
 func (v workflowView) cutButton(i int) render.HTML {
