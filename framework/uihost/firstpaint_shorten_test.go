@@ -40,6 +40,8 @@ func TestDropFallbacks(t *testing.T) {
 		`a{b:var(--set,")")c}`:                        "a{b:var(--set)c}",
 		`a{content:"var(--set,4px)"}`:                 `a{content:"var(--set,4px)"}`,
 		`.a\"b{c:"var(--set,4px)"}`:                   `.a\"b{c:"var(--set,4px)"}`,
+		"a{b:var(--set,VAR(--b))}":                    "a{b:var(--set,VAR(--b))}",
+		"a{b:var(--set,env())}":                       "a{b:var(--set,env())}",
 		"a{b:var(--set,!)}":                           "a{b:var(--set,!)}",
 		"a{b:var(--set,;)}":                           "a{b:var(--set,;)}",
 		"a{b:url(var(--set,4px))}":                    "a{b:url(var(--set,4px))}",
@@ -70,7 +72,7 @@ func TestMarkUnsure(t *testing.T) {
 		"var(--b)": true, "0 0 var(--b,1px)": true, `";" var(--b)`: true, "url(a;b) var(--b)": true,
 		"red !x": true, "/**/initial": true, "1 /*;*/ var(--b)": true, `\} var(--b)`: true,
 		"[a;b] var(--b)": true, "{a:b;c:d} var(--b)": true, "[a;b]": false,
-		`\69nitial`: true, `\69 nitial`: true, `\000069nitial`: true, `v\61r(--b)`: true, `"\69nitial"`: false,
+		`\69nitial`: true, `\69 nitial`: true, "\\69\r\nnitial": true, `\000069nitial`: true, `v\61r(--b)`: true, `"\69nitial"`: false,
 		"calc(1px + env(b))": true, "attr(b)": true, "if(b)": true, "--fn(1)": true,
 	} {
 		for _, css := range []string{"x{--a:" + value + "}", "x{--a : " + value + ";c:d}", "y{e:var(--a,f)}x{--a:1;--a:" + value + "}"} {
@@ -111,6 +113,8 @@ func TestMarkUnsureReadsEscapedNames(t *testing.T) {
 	for in, css := range map[string]string{
 		"an @property rule":   `@property --spacing-md{syntax:"*";inherits:false}`,
 		"@keyframes":          "@keyframes k{0%{a:b}to{--spacing-md:9px}}",
+		"a quoted name":       `@keyframes "{\"{" /*{*/ {to{--spacing-md:9px}}`,
+		"a name in '":         `@keyframes '{"{' {to{--spacing-md:9px}}`,
 		"prefixed @KEYFRAMES": "@-webkit-KEYFRAMES k {to{--spacing-md/**/ :9px}}",
 	} {
 		got := map[string]bool{}

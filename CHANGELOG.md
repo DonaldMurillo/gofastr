@@ -285,7 +285,7 @@ few lines, and link the PR or the docs page for the rest.
   fails, and the bus does not report a subscriber's error. See
   [Events](framework/docs/content/events.md).
 - **Pages inline less component CSS.** The copy a page carries no longer
-  repeats the layer wrapper per component or the fallback of a `var()` whose
+  repeats the layer wrapper per component, or most fallbacks of a `var()` whose
   token the theme sets. Meridian's heaviest page ships about 700 bytes less
   gzipped CSS. Sheets served on their own are unchanged. A test that looks for
   `var(--token,fallback)` in a page's inline CSS needs the shorter form.

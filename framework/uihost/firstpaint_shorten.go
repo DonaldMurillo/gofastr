@@ -75,7 +75,7 @@ func plainTokens(theme style.Theme, app string) map[string]bool {
 // unsureValue matches a value that can send var() to its fallback.
 var unsureValue = regexp.MustCompile(`(?i)^\s*(?:$|initial|inherit|unset|revert)|(?:var|env|attr|if)\(|--[\w-]+\(`)
 
-var cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}\s?|[^0-9a-fA-F])`)
+var cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|\s)?|[^0-9a-fA-F])`)
 
 // plainNames writes each escaped name character in css as itself.
 func plainNames(css string) string {
@@ -119,7 +119,9 @@ func wellFormed(css string) bool {
 	return len(closers) == 0
 }
 
-var keyframes, declared = regexp.MustCompile(`(?i)@(?:-\w+-)?keyframes\b[^{]*`), regexp.MustCompile(`(?s)--([\w-]+)(?:\s|/\*.*?\*/)*:`)
+var keyframes = regexp.MustCompile(`(?is)@(?:-\w+-)?keyframes\b(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|/\*.*?\*/|[^{"'])*`)
+
+var declared = regexp.MustCompile(`(?s)--([\w-]+)(?:\s|/\*.*?\*/)*:`)
 
 // markAnimated adds each custom property that an @keyframes in css declares.
 func markAnimated(css string, unsure map[string]bool) {
@@ -226,7 +228,7 @@ func unusedFallback(css string, i int, hasValue map[string]bool) (from, to int) 
 		return end, end
 	}
 	closing, ok := matchPair(css, i+len("var"), '(', ')')
-	if ok && !strings.ContainsAny(css[end:closing], "!;") && !strings.Contains(css[end:closing], "var(") {
+	if ok && !strings.ContainsAny(css[end:closing], "!;") && !unsureValue.MatchString(css[end+1:closing]) {
 		return end, closing
 	}
 	return end, end
