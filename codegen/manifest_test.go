@@ -121,28 +121,49 @@ func TestInterruptedRunOwnsWhatItWrote(t *testing.T) {
 	}
 }
 
-// A panic stands in for the process dying: nothing after the write runs.
-func TestKilledRunOwnsWhatItWrote(t *testing.T) {
-	t.Chdir(t.TempDir())
-	mustRun(t, true, "old.txt")
+// runKilled writes names until the write of second.txt. A panic stands in
+// for the process dying: nothing after the write runs.
+func runKilled(t *testing.T, names ...string) {
+	t.Helper()
 	old := writeFileContent
-	t.Cleanup(func() { writeFileContent = old })
+	defer func() { writeFileContent = old }()
 	writeFileContent = func(f *os.File, s string) (int, error) {
 		if s == "second.txt" {
 			panic("killed")
 		}
 		return old(f, s)
 	}
-	func() {
-		defer func() { _ = recover() }()
-		_ = run(t, false, "first.txt", "second.txt")
-	}()
-	writeFileContent = old
+	defer func() { _ = recover() }()
+	_ = run(t, false, names...)
+}
+
+func TestKilledRunOwnsWhatItWrote(t *testing.T) {
+	t.Chdir(t.TempDir())
+	mustRun(t, true, "old.txt")
+	runKilled(t, "first.txt", "second.txt")
 	if got := outputs(t); !slices.Equal(got, []string{"first.txt", "old.txt", "second.txt"}) {
 		t.Fatalf("after the killed run: %v", got)
 	}
 	mustRun(t, true, "new.txt")
 	if got := outputs(t); !slices.Equal(got, []string{"new.txt"}) {
 		t.Errorf("outputs = %v, want only new.txt", got)
+	}
+}
+
+// The killed run had listed third.txt, which it never reached.
+func TestKilledRunLeavesAFileWrittenByHandAfterIt(t *testing.T) {
+	for name, between := range map[string]bool{"clean run": false, "after a no-clean run": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			runKilled(t, "first.txt", "second.txt", "third.txt")
+			byHand(t, "third.txt")
+			if between {
+				mustRun(t, false, "first.txt")
+			}
+			mustRun(t, true, "new.txt")
+			if got := outputs(t); !slices.Equal(got, []string{"new.txt", "third.txt"}) {
+				t.Errorf("outputs = %v, want new.txt and the file written by hand", got)
+			}
+		})
 	}
 }
