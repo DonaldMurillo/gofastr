@@ -115,8 +115,7 @@ func (a *App) inDevReadTx(ctx context.Context, fn func(context.Context, devReadT
 	defer func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }()
 	end, _ := ctx.Deadline()
 	limit := max(time.Until(end), 0) + time.Second
-	begin := fmt.Sprintf("BEGIN READ ONLY; SET LOCAL statement_timeout = %d", limit.Milliseconds())
-	if _, err := conn.ExecContext(ctx, begin); err != nil {
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf(devPostgresBegin, limit.Milliseconds())); err != nil {
 		return err
 	}
 	return fn(ctx, conn)
@@ -267,6 +266,9 @@ func blankSQL(text string, postgres bool) bool {
 }
 
 const devSQLiteObjects = `SELECT name, type, tbl_name, COALESCE(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY type DESC, name`
+
+const devPostgresBegin = `BEGIN READ ONLY; SELECT set_config(name, LEAST(NULLIF(setting::bigint, 0), %d)::text, true)
+	FROM pg_settings WHERE name = 'statement_timeout'`
 
 const devPostgresObjects = `SELECT c.table_name, t.table_type, string_agg(c.column_name || ' ' || c.data_type ||
 	CASE WHEN c.is_nullable = 'NO' THEN ' NOT NULL' ELSE '' END, ', ' ORDER BY c.ordinal_position)
