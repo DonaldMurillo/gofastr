@@ -39,6 +39,10 @@ invariants:
     enforced_by:
       - test: cmd/primitives.TestAMainThatMovedOnIsNotThisBranchsChange
       - test: cmd/primitives.TestABaseWithNoSharedCommitIsComparedDirectly
+  - id: a-file-the-base-already-has-is-not-listed
+    rule: check, judge and stop leave out a file that is the same in the working tree as at the tip of the base, so a squashed merge, which leaves no merge commit, does not make main's files the branch's own.
+    enforced_by:
+      - test: cmd/primitives.TestAMergeWithoutItsRecordIsNotThisBranchsChange
   - id: strict-uses-selected-tree
     rule: Lint and check accept --strict. Check --staged loads project settings and guides from the same index as the rules, even when the working copy opts out.
     enforced_by:

@@ -279,6 +279,28 @@ func TestAMainThatMovedOnIsNotThisBranchsChange(t *testing.T) {
 	verify("while main is merged in", own)
 }
 
+func TestAMergeWithoutItsRecordIsNotThisBranchsChange(t *testing.T) {
+	root := fixtureRepo(t, map[string]string{
+		"AGENTS.md":                       testGuide,
+		"primitives/northstars/guide.yml": guideNorthStar("x"),
+		"go.mod":                          "module example.test/m\n",
+		"a/a.go":                          "package a\n",
+		"a/b.go":                          "package a\n",
+		"primitives/x/primitive.yml":      "primitive: x\nsummary: Does x.\ncode:\n  - a/\n",
+	})
+	gitRun(t, root, "branch", "work")
+	putFixture(t, root, "a/b.go", "package a\n\nfunc B() {}\n")
+	commitFixture(t, root, "main moves on", "-A")
+	gitRun(t, root, "update-ref", "refs/remotes/origin/main", "HEAD")
+	gitRun(t, root, "checkout", "-q", "work")
+	putFixture(t, root, "a/a.go", "package a\n\nfunc A() {}\n")
+	commitFixture(t, root, "work", "-A")
+	gitRun(t, root, "merge", "-q", "--squash", "origin/main")
+	if report := runCheckJSON(t, root, "check", "--json"); !slices.Equal(report.Changed, []string{"a/a.go"}) {
+		t.Errorf("after a squashed merge of main check lists %v, want a/a.go", report.Changed)
+	}
+}
+
 func TestABaseWithNoSharedCommitIsComparedDirectly(t *testing.T) {
 	root := fixtureRepo(t, map[string]string{
 		"AGENTS.md":                       testGuide,
