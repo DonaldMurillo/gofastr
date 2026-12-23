@@ -83,6 +83,10 @@ invariants:
     rule: vendor/sqlite3.wasm has the hash THIRD_PARTY_NOTICES.md names.
     enforced_by:
       - test: internal/wasmhost.TestSQLiteIsTheOneTheNoticesName
+  - id: node-ends-when-its-tests-do
+    rule: A script run by wasmtest ends as soon as Node's main thread is about to exit, and the exit code Node had then decides; a failing test, a script that does not load or never ends, and a worker thread that ends itself first never count as a pass.
+    enforced_by:
+      - test: internal/wasmhost/wasmtest.TestScriptEndsWhenItsTestsDo
 decisions:
   - id: official-sqlite-beside-the-app
     date: 2026-12-22
@@ -144,3 +148,14 @@ decisions:
       - option: Count every visit without a referrer as from another site.
         why: A typed address has none either, and battery/auth's same-site hop, which sends the visitor on without one, would send them on again without end.
     upholds: [cross-site-visits-look-cross-site]
+  - id: node-is-killed-at-its-exit
+    date: 2026-12-23
+    status: accepted
+    decision: The scripts wasmtest runs note Node's exit code in process.reallyExit and kill the process there, because Node 22 can wait for ever in its own shutdown - its main thread joins the V8 worker threads while one of them waits for the main thread to collect garbage.
+    rejected:
+      - option: Give the run a shorter time limit and count a killed run whose tests passed.
+        why: Every such hang would still cost the limit, and the runner would have to read the reporter's text to know the tests had passed.
+      - option: Turn V8's background work off with a flag.
+        why: An app of 60 MB compiles in the background, and the flags that stop it differ between Node versions.
+    revisit_if: Node ends without waiting for V8's background threads.
+    upholds: [node-ends-when-its-tests-do]
