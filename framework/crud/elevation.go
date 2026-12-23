@@ -36,7 +36,7 @@ func WithoutElevation(ctx context.Context) context.Context {
 }
 
 // runHooks runs reg's typ chain without WithElevation, on ctx and on a read
-// payload's request.
+// payload's request, and without the read-hook opt-in.
 func runHooks(reg *hook.HookRegistry, ctx context.Context, typ hook.HookType, data any) error {
 	switch p := data.(type) {
 	case *hook.ListPayload:
@@ -44,7 +44,7 @@ func runHooks(reg *hook.HookRegistry, ctx context.Context, typ hook.HookType, da
 	case *hook.GetPayload:
 		p.Request = callerRequest(p.Request)
 	}
-	return reg.ExecuteHooks(WithoutElevation(ctx), typ, data)
+	return reg.ExecuteHooks(hookCtx(WithoutElevation(ctx)), typ, data)
 }
 
 func callerRequest(r *http.Request) *http.Request {

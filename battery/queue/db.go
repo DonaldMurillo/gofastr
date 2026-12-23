@@ -534,6 +534,11 @@ func (q *DBQueue) Enqueue(ctx context.Context, job Job) error {
 	return q.enqueueWith(ctx, q.db, job)
 }
 
+// EnqueueTx inserts a job in tx, on the queue's own database; no worker sees it before tx commits.
+func (q *DBQueue) EnqueueTx(ctx context.Context, tx *sql.Tx, job Job) error {
+	return q.enqueueWith(ctx, tx, job)
+}
+
 // Dequeue claims the highest-priority eligible job in one atomic step.
 func (q *DBQueue) Dequeue(ctx context.Context, types ...string) (Job, error) {
 	return q.dequeue(ctx, "", types)

@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -139,7 +140,7 @@ func RepairStaleOwnerForeignKeys(ctx context.Context, db *sql.DB, stale []StaleO
 				return fmt.Errorf("repair %s: %w", s.Table, err)
 			}
 		}
-		violations, err := foreignKeyViolations(ctx, conn)
+		violations, err := foreignKeyViolations(ctx, conn, false)
 		if err != nil {
 			return fmt.Errorf("verify foreign keys after the rebuild: %w", err)
 		}
@@ -158,81 +159,119 @@ func withSQLiteRebuildConn(ctx context.Context, db *sql.DB, fn func(conn *sql.Co
 	if err != nil {
 		return err
 	}
-	closed := false
+	defer func() { _ = conn.Close() }()
+	return withoutForeignKeys(ctx, conn, func() error {
+		if _, err := conn.ExecContext(ctx, "PRAGMA legacy_alter_table=ON"); err != nil {
+			return fmt.Errorf("enable legacy_alter_table for the rebuild: %w", err)
+		}
+		return fn(conn)
+	})
+}
+
+func withoutForeignKeys(ctx context.Context, conn *sql.Conn, fn func() error) (err error) {
 	defer func() {
-		if !closed {
-			_ = conn.Close()
+		rerr := enforceForeignKeys(context.WithoutCancel(ctx), conn)
+		switch {
+		case rerr == nil:
+		case err == nil:
+			err = rerr
+		default:
+			err = fmt.Errorf("%w; additionally: %v", err, rerr)
 		}
 	}()
-
 	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=off"); err != nil {
 		return fmt.Errorf("disable foreign keys for the rebuild: %w", err)
 	}
-	restore := func() error {
-		restoreCtx := context.WithoutCancel(ctx)
-		_, legacyErr := conn.ExecContext(restoreCtx, "PRAGMA legacy_alter_table=OFF")
-		if _, err := conn.ExecContext(restoreCtx, "PRAGMA foreign_keys=on"); err == nil && legacyErr == nil {
-			return nil
-		} else {
-			if err == nil {
-				err = legacyErr
-			}
-			closed = true
-			bad := conn.Raw(func(any) error { return driver.ErrBadConn })
-			cerr := conn.Close()
-			return fmt.Errorf("could not re-enable foreign keys after the rebuild (%w); "+
-				"the connection was retired so it cannot serve unenforced writes (retire: %v, close: %v)", err, bad, cerr)
-		}
-	}
+	return fn()
+}
 
-	if _, err := conn.ExecContext(ctx, "PRAGMA legacy_alter_table=ON"); err != nil {
-		if rerr := restore(); rerr != nil {
-			return fmt.Errorf("enable legacy_alter_table for the rebuild: %w; additionally: %v", err, rerr)
+func enforceForeignKeys(ctx context.Context, conn *sql.Conn) error {
+	_, legacyErr := conn.ExecContext(ctx, "PRAGMA legacy_alter_table=OFF")
+	_, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=on")
+	if err = cmp.Or(err, legacyErr); err == nil {
+		// Inside a transaction the PRAGMA does nothing and says nothing.
+		var on bool
+		if on, err = enforcesForeignKeys(ctx, conn); err == nil && !on {
+			err = errors.New("foreign_keys stayed off")
 		}
-		return fmt.Errorf("enable legacy_alter_table for the rebuild: %w", err)
 	}
-	if err := fn(conn); err != nil {
-		if rerr := restore(); rerr != nil {
-			return fmt.Errorf("%w; additionally: %v", err, rerr)
-		}
+	if err == nil {
+		return nil
+	}
+	bad := conn.Raw(func(any) error { return driver.ErrBadConn })
+	cerr := conn.Close()
+	return fmt.Errorf("could not re-enable foreign keys after the rebuild (%w); "+
+		"the connection was retired so it cannot serve unenforced writes (retire: %v, close: %v)", err, bad, cerr)
+}
+
+func enforcesForeignKeys(ctx context.Context, conn *sql.Conn) (on bool, err error) {
+	if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&on); err != nil {
+		return false, fmt.Errorf("read foreign_keys: %w", err)
+	}
+	return on, nil
+}
+
+// refusingOrphans fails when fn has a row reference nothing. byRow tells rows
+// apart, which a rebuild of a table with rows can number anew.
+func refusingOrphans(ctx context.Context, tx *sql.Tx, byRow bool, fn func() error) error {
+	before, err := foreignKeyViolations(ctx, tx, byRow)
+	if err != nil {
+		return fmt.Errorf("verify foreign keys before the rebuild: %w", err)
+	}
+	if err := fn(); err != nil {
 		return err
 	}
-	return restore()
+	after, err := foreignKeyViolations(ctx, tx, byRow)
+	if err != nil {
+		return fmt.Errorf("verify foreign keys after the rebuild: %w", err)
+	}
+	if violations := newViolations(before, after); len(violations) > 0 {
+		return fmt.Errorf("the rebuild would leave %d foreign key violation(s): %s; rolled back",
+			len(violations), strings.Join(violations, ", "))
+	}
+	return nil
 }
 
 // foreignKeyViolations runs PRAGMA foreign_key_check in every schema and
-// names each violation as "child → parent", the child qualified outside main.
-func foreignKeyViolations(ctx context.Context, q queryer) ([]string, error) {
+// names each violation as "child → parent", the child qualified outside main,
+// and byRow its row where the table numbers them.
+func foreignKeyViolations(ctx context.Context, q queryer, byRow bool) ([]string, error) {
 	schemas, err := sqliteSchemas(ctx, q)
 	if err != nil {
 		return nil, err
 	}
 	var violations []string
 	for _, schema := range schemas {
-		//gofastr:allow(quoteident) schema was read from PRAGMA database_list with its case kept
-		rows, err := q.QueryContext(ctx, "PRAGMA "+query.QuoteIdent(schema)+".foreign_key_check")
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var table, rowid, parent, fkid any
-			if err := rows.Scan(&table, &rowid, &parent, &fkid); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			child := fmt.Sprintf("%v", table)
-			if schema != "main" {
-				child = schema + "." + child
-			}
-			violations = append(violations, fmt.Sprintf("%s → %v", child, parent))
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
+		if violations, err = appendViolations(ctx, q, violations, schema, byRow); err != nil {
 			return nil, err
 		}
 	}
 	return violations, nil
+}
+
+func appendViolations(ctx context.Context, q queryer, violations []string, schema string, byRow bool) ([]string, error) {
+	//gofastr:allow(quoteident) schema was read from PRAGMA database_list with its case kept
+	rows, err := q.QueryContext(ctx, "PRAGMA "+query.QuoteIdent(schema)+".foreign_key_check")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	prefix := ""
+	if schema != "main" {
+		prefix = schema + "."
+	}
+	for rows.Next() {
+		var table, rowid, parent, fkid any
+		if err := rows.Scan(&table, &rowid, &parent, &fkid); err != nil {
+			return nil, err
+		}
+		violation := fmt.Sprintf("%s%v → %v", prefix, table, parent)
+		if byRow && rowid != nil {
+			violation += fmt.Sprintf(" (row %v)", rowid)
+		}
+		violations = append(violations, violation)
+	}
+	return violations, rows.Err()
 }
 
 func sqliteSchemas(ctx context.Context, q queryer) ([]string, error) {

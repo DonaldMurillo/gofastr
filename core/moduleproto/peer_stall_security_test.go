@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -32,12 +31,10 @@ func TestStalledReaderFaultsPeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var served atomic.Int64
 	handled := make(chan struct{}, 64)
 	peer := NewPeer(codec, RoleHost,
 		WithMaxServeInflight(serveCap),
 		WithHandler("echo", func(ctx context.Context, params json.RawMessage) (any, error) {
-			served.Add(1)
 			handled <- struct{}{}
 			return "ok", nil
 		}),
@@ -45,35 +42,32 @@ func TestStalledReaderFaultsPeer(t *testing.T) {
 	peer.Start()
 	t.Cleanup(func() { _ = peer.Close() })
 
-	// Paced: each request waits for the previous handler, so the serve
-	// cap itself never trips and only the unwritten responses pile up.
-	for i := range 20 {
-		select {
-		case <-peer.FatalDone():
-			if !errors.Is(peer.FatalError(), ErrStalled) {
-				t.Fatalf("fatal = %v, want ErrStalled", peer.FatalError())
-			}
-			// One response blocks inside the write nobody reads, serveCap
-			// more wait behind it, and the next one faults the peer.
-			if n := served.Load(); n != serveCap+2 {
-				t.Fatalf("%d requests served before the stall fault, want %d", n, serveCap+2)
-			}
-			return
-		default:
-		}
+	// Paced: each request waits for the previous response, so the serve cap
+	// itself never trips and only the unwritten responses pile up. One
+	// blocks inside the write nobody reads, serveCap more wait behind it,
+	// and the next one faults the peer.
+	for i := range serveCap + 2 {
 		line := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"echo"}`+"\n", i+1)
 		if _, err := inW.Write([]byte(line)); err != nil {
 			t.Fatal(err)
 		}
 		select {
 		case <-handled:
-		case <-peer.FatalDone():
 		case <-time.After(2 * time.Second):
-			t.Fatal("request not served")
+			t.Fatalf("request %d not served; fatal = %v", i+1, peer.FatalError())
 		}
-		waitParked(t, peer, min(i, serveCap))
+		if i <= serveCap {
+			waitParked(t, peer, i)
+		}
 	}
-	t.Fatalf("SECURITY: [moduleproto-stall] 20 paced requests whose responses nobody read left %d goroutines parked on the write and never faulted the peer", served.Load())
+	select {
+	case <-peer.FatalDone():
+	case <-time.After(2 * time.Second):
+		t.Fatalf("SECURITY: [moduleproto-stall] %d paced requests whose responses nobody read never faulted the peer", serveCap+2)
+	}
+	if !errors.Is(peer.FatalError(), ErrStalled) {
+		t.Fatalf("fatal = %v, want ErrStalled", peer.FatalError())
+	}
 }
 
 // TestReadingCounterpartyNeverStalls pins the other side: a counterparty
@@ -235,21 +229,19 @@ func TestUnwritableResponseFaultsPeer(t *testing.T) {
 	}
 }
 
-// waitParked waits until want served responses wait behind a blocked
-// write, or the peer faulted.
+// waitParked waits until every request has its response, one of them is in a
+// blocked write and want wait behind it.
 func waitParked(t *testing.T, p *Peer, want int) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		p.mu.Lock()
-		n := p.respPending
+		serving, waiting := p.serveInflight, p.respPending
 		p.mu.Unlock()
-		select {
-		case <-p.FatalDone():
-			return
-		default:
+		if err := p.FatalError(); err != nil {
+			t.Fatalf("faulted with %d responses unread: %v", want+1, err)
 		}
-		if n >= want {
+		if serving == 0 && waiting == want {
 			return
 		}
 		time.Sleep(time.Millisecond)

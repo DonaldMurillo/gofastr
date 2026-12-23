@@ -92,8 +92,9 @@ async function gofastrBoot({host, app, sqliteModule, store, env, address, overri
   const handler = await booted;
 
   // handle answers {method, url, headers, body, signal, remoteAddr} with
-  // {status, headers, body, passOn}, where body is a ReadableStream or null. passOn
-  // says the app wants the server behind this host to answer in its place.
+  // {status, headers, body, passOn, tell, csrf}, where body is a ReadableStream or
+  // null. passOn says the app wants the server behind this host to answer in its
+  // place, tell where to post how that ended, and csrf the token that server takes.
   function handle(request) {
     if (stopped) return Promise.reject(stopped);
     return new Promise((resolve, reject) => {
@@ -101,11 +102,12 @@ async function gofastrBoot({host, app, sqliteModule, store, env, address, overri
       const settle = (done) => (value) => (rejecters.delete(reject), done(value));
       handler(request, settle(resolve), settle(reject));
     }).then(({status, headers: all, read, close}) => {
-      const headers = all.filter(([name]) => name !== "x-gofastr-answer");
-      const passOn = all.some(([name, value]) => name === "x-gofastr-answer" && value === "network");
+      const [answer, tell, csrf] = ["answer", "tell", "csrf"].map((ask) => all.find(([name]) => name === "x-gofastr-" + ask)?.[1]);
+      const headers = all.filter(([name]) => !["x-gofastr-answer", "x-gofastr-tell", "x-gofastr-csrf"].includes(name));
+      const passOn = answer === "network";
       if (request.method === "HEAD" || status === 204 || status === 205 || status === 304) {
         close();
-        return {status, headers, body: null, passOn};
+        return {status, headers, body: null, passOn, tell, csrf};
       }
       const body = new ReadableStream({
         pull: (stream) => new Promise((resolve, reject) => {
@@ -119,7 +121,7 @@ async function gofastrBoot({host, app, sqliteModule, store, env, address, overri
         }),
         cancel: () => close(),
       });
-      return {status, headers, body, passOn};
+      return {status, headers, body, passOn, tell, csrf};
     });
   }
   return {handle, fs, stopped: () => stopped};

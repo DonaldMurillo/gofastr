@@ -7,7 +7,7 @@ GoFastr gives you four ways to update a page after first paint, ordered from che
 | **1. Client signals** | Browser signal store (`data-cui-signal-*`). Zero network. | UI-only state: tabs, toggles, theme, open/closed panels. |
 | **2. Island RPC** | `fetch` to a server handler; swaps HTML or sets a signal. | Every user-triggered data action (forms, filters, sorts, CRUD). |
 | **3. Polling** | Interval GET (`data-cui-poll` or `Builder.Poll`). No held socket. | Passive freshness: counters, job status, dashboards. |
-| **4. SSE push** | Single `/__gofastr/sse` stream per page. | Presence, collaboration, and sub-second live updates. |
+| **4. SSE push** | Single `/__gofastr/sse` stream per page, shared by a viewer's tabs for live data. | Presence, collaboration, and sub-second live updates. |
 
 ## 1. Client signals
 

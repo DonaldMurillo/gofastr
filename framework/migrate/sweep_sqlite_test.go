@@ -7,6 +7,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
 const (
@@ -81,11 +84,7 @@ func TestSweepSQLiteRepairRetiresConnWhenRestoreFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "retired") {
 		t.Fatalf("want the retire error, got %v", err)
 	}
-	var on int
-	if err := db.QueryRow("PRAGMA foreign_keys").Scan(&on); err != nil {
-		t.Fatal(err)
-	}
-	if on != 1 {
+	if !enforcing(t, db) {
 		t.Error("SECURITY: the connection whose foreign_keys could not be restored went back to the pool")
 	}
 }
@@ -100,6 +99,79 @@ func TestSweepSQLiteRestoreSurvivesCancel(t *testing.T) {
 	})
 	if !errors.Is(err, fnErr) || strings.Contains(err.Error(), "additionally") {
 		t.Fatalf("a cancelled rebuild did not restore its pragmas: %v", err)
+	}
+}
+
+func enforcing(t *testing.T, db *sql.DB) bool {
+	t.Helper()
+	var on bool
+	if err := db.QueryRow("PRAGMA foreign_keys").Scan(&on); err != nil {
+		t.Fatal(err)
+	}
+	return on
+}
+
+func TestForeignKeysAreBackAfterAPanic(t *testing.T) {
+	db := legacyDB(t)
+	func() {
+		defer func() { _ = recover() }()
+		_ = withSQLiteRebuildConn(t.Context(), db, func(*sql.Conn) error { panic("fn") })
+	}()
+	if !enforcing(t, db) {
+		t.Error("the connection went back to the pool without foreign keys")
+	}
+}
+
+// SQLite ignores PRAGMA foreign_keys inside a transaction, which a COMMIT
+// that failed can leave open.
+func TestConnectionStuckInATransactionIsRetired(t *testing.T) {
+	db := legacyDB(t)
+	err := withSQLiteRebuildConn(t.Context(), db, func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(t.Context(), "BEGIN")
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "retired") {
+		t.Errorf("want the retire error, got %v", err)
+	}
+	if !enforcing(t, db) {
+		t.Error("the connection went back to the pool without foreign keys")
+	}
+}
+
+// An older version of the app creates its tables while this boot waits for
+// the lock.
+func TestBootSeesTheKeyAPeerCreatedBeforeTheLock(t *testing.T) {
+	task := entity.Define("tasks", entity.EntityConfig{
+		Fields:     []schema.Field{{Name: "code", Type: schema.String, Required: true}, {Name: "up", Type: schema.String}},
+		PrimaryKey: []string{"code"},
+		Relations:  []entity.Relation{entity.BelongsTo("up", "tasks", "up")},
+	})
+	db := legacyDB(t)
+	if _, err := db.Exec("PRAGMA foreign_keys=on"); err != nil {
+		t.Fatal(err)
+	}
+	ordered, all, err := planEntities(testReg{"tasks": task})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := bootRun{dialect: DialectSQLite, ordered: ordered, all: all}
+	if err := b.readTables(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE tasks (id TEXT PRIMARY KEY, code TEXT NOT NULL, up TEXT REFERENCES tasks(id))"); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = b.apply(t.Context(), conn)
+	_ = conn.Close()
+	if err != nil {
+		t.Error(err)
+	}
+	if !enforcing(t, db) {
+		t.Error("the connection went back to the pool without foreign keys")
 	}
 }
 

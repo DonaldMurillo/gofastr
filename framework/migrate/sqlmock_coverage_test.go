@@ -78,6 +78,12 @@ func expectNoLiveColumns(m sqlmock.Sqlmock) {
 		sqlmock.NewRows([]string{"cid", "name", "type", "notnull", "dflt_value", "pk"}))
 }
 
+// expectForeignKeysOff answers the question a boot with tables asks before
+// its transaction.
+func expectForeignKeysOff(m sqlmock.Sqlmock) {
+	m.ExpectQuery("PRAGMA foreign_keys").WillReturnRows(sqlmock.NewRows([]string{"foreign_keys"}).AddRow(0))
+}
+
 const ctxBg = "bg"
 
 func ctxB() context.Context { return context.Background() }
@@ -250,6 +256,7 @@ func TestAutoMigratePlan_MigrateEntityBranches(t *testing.T) {
 	expectSQLiteDialect(m2)
 	expectNoLiveColumns(m2)
 	expectSQLiteMigrateLease(m2)
+	expectForeignKeysOff(m2)
 	m2.ExpectBegin()
 	m2.ExpectRollback()
 	expectSQLiteMigrateLeaseRelease(m2)
@@ -263,6 +270,7 @@ func TestAutoMigratePlan_MigrateEntityBranches(t *testing.T) {
 	expectSQLiteDialect(m3)
 	expectNoLiveColumns(m3)
 	expectSQLiteMigrateLease(m3)
+	expectForeignKeysOff(m3)
 	m3.ExpectBegin()
 	expectNoLiveColumns(m3) // the re-read under the lock
 	m3.ExpectExec("CREATE TABLE IF NOT EXISTS").WillReturnResult(sqlmock.NewResult(0, 0))
@@ -279,6 +287,7 @@ func TestAutoMigratePlan_MigrateEntityBranches(t *testing.T) {
 	expectSQLiteDialect(m4)
 	expectNoLiveColumns(m4)
 	expectSQLiteMigrateLease(m4)
+	expectForeignKeysOff(m4)
 	m4.ExpectBegin()
 	expectNoLiveColumns(m4) // the re-read under the lock
 	m4.ExpectExec("CREATE TABLE IF NOT EXISTS").WillReturnResult(sqlmock.NewResult(0, 0))

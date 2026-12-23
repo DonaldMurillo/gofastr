@@ -1,14 +1,15 @@
 # GoFastr examples
 
-Three reference apps, `meridian`, `site` and `teamwork`, plus a desktop example
-and one probe. Each is kept deliberately: if a framework change breaks one of
-the reference apps, the change is wrong.
+Four reference apps, `meridian`, `site`, `teamwork` and `localfirst`, plus a
+desktop example and one probe. Each is kept deliberately: if a framework change
+breaks one of the reference apps, the change is wrong.
 
 | Example | What it is |
 |---|---|
 | [`meridian`](meridian) | The flagship SaaS app: a billing and revenue console with a marketing site, sign-in, owner-scoped CRUD, roles, an admin back office, scoped API tokens, and a generated customer CLI under `meridian/cmd/meridian` (`go install ./examples/meridian/cmd/meridian`; docs at `gofastr docs app-cli`). It was seeded from [`meridian/gofastr.yml`](meridian/gofastr.yml) and has been hand-evolved since. It is also the design-system screenshot reference (AGENTS.md hard rule 9). |
 | [`site`](site) | The framework's docs site and component gallery: every UI component on its own page, the reference docs, and the gofastr-plugins registry rendered from a vendored `plugins.json` (`scripts/vendor-plugins-json.sh` refreshes it). It also hosts in-site demo apps, such as the support workspace, the catalog and the live dashboard under `/examples`. It is what gofastr.dev serves. |
 | [`teamwork`](teamwork) | Data that belongs to a team: headless entities read only through `App.Reader` under per-team read gates, version-checked transactional commands, and an issue list, board and drawer kept current by `framework/live` across browsers. No generated CRUD, no app JavaScript. |
+| [`localfirst`](localfirst) | Lists and tasks that go on working without a connection: one `main` built twice, as an ordinary server and with `gofastr build --target=browser`, with `battery/localfirst` (experimental) syncing each person's rows. `app_test.go` runs it in Chromium with the server cut off. |
 | [`ai-desktop`](ai-desktop) | Not a reference app: a ticket desk in a desktop window (`battery/desktop`) that summarizes a ticket through `battery/ai`, both experimental. With no flags the connection and its output are simulated. Its [README](ai-desktop/README.md) has the flags. |
 | [`extension-lab`](extension-lab) | Not a reference app: a probe for issue #1029 (OpenAI MCP Extensions). A bare `core/mcp` server on `127.0.0.1:8089/mcp` with one MCP Apps widget, used to record by hand how ChatGPT and other chat hosts handle global and thread entrypoints. It does not run under `gofastr dev` and ignores `$PORT`. Its [README](extension-lab/README.md) has the test matrix. |
 

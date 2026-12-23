@@ -152,7 +152,7 @@ func axePages(t *testing.T) []string {
 		}
 	}
 	out = append(out,
-		"/", "/docs/", "/examples", "/examples/workspace", "/examples/canvas", "/kiln",
+		"/", "/docs/", "/examples", "/examples/workspace", "/examples/canvas", "/examples/workflow", "/kiln",
 		"/seo", "/seo-bundle", "/components/", "/headless/",
 		wizardDemoPath,
 	)
@@ -263,7 +263,7 @@ func TestAxe_AllPagesAreClean(t *testing.T) {
 		"/headless/button", "/headless/table", "/components/datatable",
 		"/components/filtertoolbar", "/components/multiselect",
 		"/components/recordsummary", "/components/metricband",
-		"/components/toggleaction", "/components/pagination", "/examples/canvas",
+		"/components/toggleaction", "/components/pagination", "/examples/canvas", "/examples/workflow",
 	}
 	// The headless showcase joins the mobile pass from the same route
 	// table (both pages under every theme): it is exactly the family

@@ -21,7 +21,7 @@ differ (`gofastr.settings.yml`): open the URL it prints.
 - Package detail (`battery/<name>`, `framework/ui`, `framework/headless`, …):
   `cat "$(go list -m -f '{{.Dir}}' github.com/DonaldMurillo/gofastr)/<pkg>/agents.md"`
 - `gofastr new component [slug]` writes compiling UI starters into this package.
-- `gofastr generate screen <name>` adds a screen file and its `site.Register` line.
+- `gofastr generate screen <name>` adds a screen and its `site.Register` line.
 - MCP (or `/mcp`): `framework_docs_*`, `contracts_verify`.
 
 The scaffold (`main.go`, `screens*.go`, plus `layout.go` in fullstack and
@@ -64,16 +64,16 @@ ui, `entities/` in fullstack) is the reference wiring.
 | Need | Use | Docs |
 |---|---|---|
 | login, session, roles, passkeys, CSRF | `battery/auth` | auth |
-| admin pages, record editing | `battery/admin` | admin |
+| admin pages, editing | `battery/admin` | admin |
 | background jobs, schedules, retry | `battery/queue` (`DBQueue`; set `Job.UserID`) | queue, cron |
 | email | `battery/email` | email |
 | notify, magic link, reset link | `battery/notify` | notifications |
-| full-text search / site search | `battery/search` / `battery/sitesearch` | search, site-search |
-| cookie banner, consent, gated analytics | `battery/consent` | consent |
+| full-text / site search | `battery/search` / `battery/sitesearch` | search, site-search |
+| cookie banner, gated analytics | `battery/consent` | consent |
 | vector search, RAG | `battery/semantic` | semantic-search |
 | uploads, S3 | `battery/storage` + `framework.WithFileStorage` | storage, uploads |
-| image thumbnails, blur placeholder | `framework.WithImagePipeline` | image |
-| outbound signed webhooks | `battery/webhook` | webhooks |
+| thumbnails, blur placeholder | `framework.WithImagePipeline` | image |
+| signed webhooks | `battery/webhook` | webhooks |
 | cache | `battery/cache` | cache |
 | request logs, panic recovery | `battery/log` | log |
 | traces, log retention | `battery/telemetry` | telemetry, observability |
@@ -84,9 +84,9 @@ ui, `entities/` in fullstack) is the reference wiring.
 | LLM calls | `battery/ai` | ai |
 | desktop app / OS service / LAN `.local` | `battery/desktop` / `battery/service` / `battery/mdns` | desktop, service, local-network |
 | audit trail | `app.WithAuditLog` | audit-log |
-| browser-local data | `framework/localentity` | local-entities |
+| browser-local data / sync (experimental) | `framework/localentity` / `battery/localfirst` | local-entities, local-first |
 | SEO, icons, a11y | `uihost.WithSitemap`, `uihost.WithAppIcons`, `gofastr audit a11y` | seo, accessibility, strict-mode |
-| upgrade | install new CLI, `gofastr upgrade`, `gofastr agents sync` | upgrading |
+| upgrade | new CLI, `gofastr upgrade`, `gofastr agents sync` | upgrading |
 <!-- gofastr-batteries:end -->
 
 ## Project conventions

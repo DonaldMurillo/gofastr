@@ -32,6 +32,10 @@ invariants:
       - test: battery/print.TestBuildErrorGeneric500
       - test: battery/print.TestBuildPanicIsClean500
       - test: battery/print.TestRenderPanicIsClean500
+  - id: refuse-answers-only-refusals
+    rule: Config.Refuse, when set, writes the answer to a 401, 403 or 404, from the access policy or from Build; every other failure keeps the battery's own status page.
+    enforced_by:
+      - test: battery/print.TestRefuseAnswersADeadLink
   - id: html-route-is-no-store
     rule: The HTML route answers with Cache-Control no-store.
     enforced_by:

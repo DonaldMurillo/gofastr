@@ -213,7 +213,7 @@ func applyDiff(t *testing.T, db *sql.DB, reg fkReg) []migrate.SchemaChange {
 	return changes
 }
 
-func undo(t *testing.T, db *sql.DB, changes []migrate.SchemaChange) {
+func revert(t *testing.T, db *sql.DB, changes []migrate.SchemaChange) {
 	t.Helper()
 	for _, c := range slices.Backward(changes) {
 		fkExec(t, db, c.Down)
@@ -269,7 +269,7 @@ func TestLiveRenameTakesDefaultIndexesAlong(t *testing.T) {
 		changes := applyDiff(t, db, renamed)
 		wantIndexes(t, db, d, "after the rename", labelIndexes)
 		kwDiffEmpty(t, db, renamed)
-		undo(t, db, changes)
+		revert(t, db, changes)
 		wantIndexes(t, db, d, "after the Down", nameIndexes)
 		fkApply(t, db, changes)
 		bootPlan(t, db, "with name used again", in(table, reusedName(hint))...)
@@ -395,7 +395,7 @@ func TestLiveRenameAppliesANewUnique(t *testing.T) {
 		bootPlan(t, db, "before", before.Registry.(fkReg)...)
 		changes := applyDiff(t, db, after.Registry.(fkReg))
 		wantUnique(t, db, "after the rename", map[string]bool{"label": true})
-		undo(t, db, changes)
+		revert(t, db, changes)
 		wantUnique(t, db, "after the Down", map[string]bool{"name": false})
 		wantIndexes(t, db, d, "after the Down", "idx_w_name")
 	})

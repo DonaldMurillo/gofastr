@@ -49,7 +49,7 @@ del := ui.Button(ui.ButtonConfig{Label: "Delete", Variant: ui.ButtonDanger,
 | `OnSubmit(form, action)` | Intercepts `<form>` submit → JSON (or multipart) `fetch()` |
 | `LiveSearch(form, action, debounceMs)` | Debounced `input` trigger (default 250ms) for search & filter forms |
 | `.WithBody(json)` | Attaches a validated static JSON body to a non-form RPC |
-| `.WithConfirm(msg)` / `.WithConfirmDialog(Confirm{Title, Message, Accept, Danger})` | Pre-flight themed confirmation dialog (Cancel focused by default); also `ui.MenuItem.Confirm` |
+| `.WithConfirm(msg)` / `.WithConfirmDialog(Confirm{Title, Message, Accept, Danger, If})` | Pre-flight themed confirmation dialog (Cancel focused by default); also `ui.MenuItem.Confirm` |
 | `.OnSuccess(interactive.SetSignal(name))` | Writes response into `interactive.BindHTML` / `BindText` / `BindAttr` regions |
 | `.OnSuccess(interactive.Navigate(path))` | Cache-bypassing SPA navigation; pair with server-side `ui.InvalidateScreens(w, "/orders")` to evict other cached routes |
 | `.OnSuccess(interactive.AfterText(s), interactive.AfterDisable())` | One-shot button text swap + disable after 2xx |

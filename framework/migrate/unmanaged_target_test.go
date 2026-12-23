@@ -5,10 +5,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/internal/testdb"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
+
+// refsTo is a table holding one column per parent, <parent>_id, each a
+// belongs_to on it.
+func refsTo(table string, parents ...string) *entity.Entity {
+	cfg := keyedOn(table, "id")
+	for _, p := range parents {
+		cfg.Fields = append(cfg.Fields, schema.Field{Name: p + "_id", Type: schema.Relation, To: p})
+		cfg.Relations = append(cfg.Relations, entity.BelongsTo(p, p, p+"_id"))
+	}
+	return entity.Define(table, cfg)
+}
 
 // currentSchema is the schema a bare table name lands in.
 func currentSchema(t *testing.T, db *sql.DB, d migrate.Dialect) string {

@@ -509,6 +509,27 @@ A stream also closes when the request's user or tenant is no longer the
 one it was admitted as, checked before every frame and every recheck. The
 page reconnects and joins again as the new one.
 
+All open tabs of one viewer share one stream, so many tabs do not use up
+the browser's six connections to a host over HTTP/1.1. One tab holds the
+stream, joined to what every tab follows, and passes its frames on over a
+`BroadcastChannel`; a tab applies only what is said of addresses it
+follows. When the holding tab closes, or the browser freezes it, another
+opens a stream and every page reads its live data again, so nothing is
+missed. A tab out of sight stays live, and reads what changed when it is
+seen.
+
+Tabs share only under one user, tenant and sign-in session. The server
+signs these into the stream's address and checks them against the request
+that opens it; after a sign-in or sign-out, tabs rendered before it each
+hold their own stream. So a `Join` must decide from the user, the tenant
+and the sign-in session. One that reads anything else from the request,
+such as a cookie of your own, answers for every tab that shares.
+
+These hold a stream of their own: a page with a `data-cui-push` island or
+declared presence, a tab whose addresses do not fit in one join beside
+the others', a user signed in by code that names no session
+(`handler.SetCredential`), and a browser without `BroadcastChannel`.
+
 ### Knowing the page is stale
 
 The runtime tells the page when what it shows may be out of date, and
@@ -533,6 +554,25 @@ part of the page stale:
 
 A region stays stale while either cause holds. One that comes into the
 page while its address is stale is marked as it arrives.
+
+A swap is silent for a screen reader. Put `data-cui-live-say="Marcus wrote:
+…"` on an element inside the region and the page speaks those words when a
+swap changes them. While someone is typing in a region its new content waits;
+an element there with `data-cui-live-held` and `hidden` is shown meanwhile, to
+say that something changed. Its words come from the content that waits, so it
+can name what happened and who did it.
+
+A region inside a form waits while that form is being sent, and for a moment
+after a send that went through, so the page can go on to the answer.
+
+A viewer who signs out in another tab, or is removed, loses every channel, and
+the regions empty at once. Put words for that outside the regions, on an element
+with `data-cui-live-lost` and `hidden`: the page shows it while every address it
+follows is denied, so an open page says why it went blank.
+
+```html
+<p data-cui-live-lost hidden role="alert">You are signed out. <a href="/sign-in">Sign in again</a></p>
+```
 
 A stale region carries `data-cui-live-stale`. `window.__gofastr.liveStatus`
 holds `{stale, addresses, syncFailing}`, updated in place, and

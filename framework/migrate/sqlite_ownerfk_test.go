@@ -3,6 +3,7 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -998,6 +999,27 @@ func TestRepairRestoresEnforcementWhenTheSecondPragmaFails(t *testing.T) {
 		if v != want {
 			t.Errorf("SECURITY: PRAGMA %s = %d on the pooled connection after the early return, want %d", p, v, want)
 		}
+	}
+}
+
+func TestForeignKeysComeBackWhenTheContextEndsAsTheyGoOff(t *testing.T) {
+	const off = "PRAGMA foreign_keys=off"
+	db := legacyDBOn(t, failLegacyPragmaDriver, "PRAGMA foreign_keys=on")
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx, stop := context.WithCancel(t.Context())
+	err = withoutForeignKeys(context.WithValue(ctx, stopAfter(off), stop), conn, func() error {
+		t.Error("went on")
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v, want the context's error", err)
+	}
+	if on, err := enforcesForeignKeys(t.Context(), conn); err != nil || !on {
+		t.Errorf("foreign keys are on: %v, %v", on, err)
 	}
 }
 

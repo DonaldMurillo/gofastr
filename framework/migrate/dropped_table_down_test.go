@@ -10,14 +10,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
-func keyedOn(table, key string, more ...schema.Field) entity.EntityConfig {
-	return entity.EntityConfig{
-		Table:      table,
-		Fields:     append([]schema.Field{{Name: key, Type: schema.String, Required: true}}, more...),
-		PrimaryKey: []string{key},
-	}.WithTimestamps(false)
-}
-
 // A dropped table's recorded CREATE TABLE names its parents' columns as they
 // were before the migration. The Down ran it first, while a parent's key
 // still had its new name, and Postgres refused the foreign key.

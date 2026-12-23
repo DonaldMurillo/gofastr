@@ -108,6 +108,7 @@ type mainCommand struct {
 // generateArgs are the options of "migrate generate".
 type generateArgs struct {
 	name, migrationsDir, snapshotPath, group string
+	byHand                                   []string
 	dialect                                  migrate.Dialect
 	dialectSet                               bool
 }
@@ -119,12 +120,13 @@ func parseMain(argv []string, stdout, stderr io.Writer) (cmd mainCommand, code i
 	if len(argv) > 0 {
 		cmd.name = filepath.Base(argv[0])
 	}
-	cmd.usage = fmt.Sprintf("usage: %[1]s migrate [up]\n       %[1]s migrate generate <name> [--migrations=dir] [--snapshot=path] [--driver=sqlite|postgres] [--group=name]\n\n"+
+	cmd.usage = fmt.Sprintf("usage: %[1]s migrate [up]\n       %[1]s migrate generate <name> [--migrations=dir] [--snapshot=path] [--driver=sqlite|postgres] [--group=name] [--by-hand=table,...]\n\n"+
 		"migrate [up] applies the app's schema (versioned migrations, auto-migrate, seeds) and exits.\n"+
 		"migrate generate writes the next numbered SQL migration and the schema snapshot from the app's\n"+
 		"entity declarations, skipping versioned migrations, auto-migrate and seeds. --migrations defaults\n"+
 		"to migrations, --snapshot to <migrations>/schema.snapshot.json; --db is a synonym for --driver,\n"+
-		"which defaults to the dialect of the app's database.\n", cmd.name)
+		"which defaults to the dialect of the app's database. --by-hand names tables that a migration you\n"+
+		"wrote yourself makes what the app declares: the snapshot records them, the new file leaves them out.\n", cmd.name)
 	if len(argv) >= 2 && argv[1] == "migrate" {
 		return parseMigrate(cmd, argv[2:], stdout, stderr)
 	}
@@ -227,12 +229,14 @@ func (g *generateArgs) setFlag(arg string) string {
 			return fmt.Sprintf("--group=%q: %v", value, err)
 		}
 		g.group = value
+	case "by-hand":
+		g.byHand = append(g.byHand, strings.Split(value, ",")...)
 	}
 	return ""
 }
 
 // generateFlags are the flag names "migrate generate" accepts.
-var generateFlags = []string{"migrations", "snapshot", "driver", "db", "group"}
+var generateFlags = []string{"migrations", "snapshot", "driver", "db", "group", "by-hand"}
 
 func runMain(app *App, argv []string, addr string, stdout, stderr io.Writer) int {
 	cmd, code, done := parseMain(argv, stdout, stderr)
@@ -341,6 +345,9 @@ func runMigrateGenerate(app *App, cmd mainCommand, stdout, stderr io.Writer) (co
 	if err != nil {
 		return fail(err)
 	}
+	if len(cmd.gen.byHand) > 0 {
+		fmt.Fprintf(stdout, "%s migrate generate: recorded in the snapshot, made by hand: %s\n", cmd.name, strings.Join(cmd.gen.byHand, ", "))
+	}
 	if rep.Path == "" {
 		fmt.Fprintf(stdout, "%s migrate generate: schema is up to date\n", cmd.name)
 		return 0
@@ -374,6 +381,7 @@ func (a *App) generateMigration(g generateArgs) (migrate.MigrationReport, error)
 		SnapshotPath:  g.snapshotPath,
 		Dialect:       dialect,
 		Group:         g.group,
+		ByHand:        g.byHand,
 	})
 	if err != nil {
 		return migrate.MigrationReport{}, err

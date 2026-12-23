@@ -54,7 +54,7 @@ func (p *Plugin) registerMCPTools(app *framework.App) error {
 					"historical": map[string]any{"type": "boolean", "description": "Include entries from the log file (older than the ring window). Default false."},
 				},
 			},
-			handler: p.toolFilter,
+			handler: hiddenPanelRead(p.toolFilter),
 			gate:    p.readGate(),
 		},
 		{

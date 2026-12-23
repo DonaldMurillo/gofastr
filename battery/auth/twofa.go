@@ -233,6 +233,10 @@ func (m *MemoryTwoFAStore) CompareAndSwapTwoFA(_ context.Context, userID string,
 	return true, nil
 }
 
+// SetStore replaces the 2FA store, before Init or after it, and before the first request.
+// Init makes the schema of a store it already has; one set later needs its own.
+func (p *TwoFAPlugin) SetStore(store TwoFAStore) { p.config.Store, p.store = store, store }
+
 // Name returns the plugin identifier.
 func (p *TwoFAPlugin) Name() string { return "twofa" }
 

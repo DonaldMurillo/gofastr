@@ -344,7 +344,7 @@ SQLite serializes writes; heavy concurrent write traffic can stall non-write req
 - `SecurityHeaders(SecurityHeadersConfig)` — CSP, HSTS, frame, referrer, permissions headers.
 - `TrustedTypesDirectives(names...)` — the built-in policy's Trusted Types directives, for a policy you write yourself.
 - `CORS(CORSConfig)` — cross-origin headers and preflights.
-- `CSRF(CSRFConfig)`, `MaskCSRFToken(token)`, `CSRFHiddenInput(masked)`, `VerifiedCSRFSubmission(ctx)` — double-submit CSRF protection.
+- `CSRF(CSRFConfig)`, `MaskCSRFToken(token)`, `CSRFHiddenInput(masked)`, `VerifiedCSRFSubmission(ctx)` — double-submit CSRF protection. `CSRFConfig.Carries(r, token)` reports whether a request sends `token`, masked or not, in the config's `HeaderName` or `FormField`, and leaves the body readable; it does not check the cookie.
 - `Compress()` — gzip compression for text responses.
 - `RateLimit(RateLimitConfig)` — per-key token bucket.
 - `Timeout(d)` — per-request context deadline.

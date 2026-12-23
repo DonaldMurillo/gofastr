@@ -385,7 +385,7 @@ func validateRPCAttr(seam, component, k, v string, hasConfirm bool) bool {
 	case "data-cui-rpc-success-action":
 		checkToastAction(seam, v)
 		return true
-	case "data-cui-confirm-title", "data-cui-confirm-accept", "data-cui-confirm-tone":
+	case "data-cui-confirm-title", "data-cui-confirm-accept", "data-cui-confirm-cancel", "data-cui-confirm-tone", "data-cui-confirm-if":
 		checkConfirmWordingBool(seam, hasConfirm, k, v)
 		return true
 	default:

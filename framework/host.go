@@ -169,7 +169,7 @@ func (a *App) bootSchema(web *httpHost) (stop bool, err error) {
 	if err := a.checkDeployShape(a.appCtx, false); err != nil {
 		return true, err
 	}
-	if err := a.runVersionedMigrations(); err != nil {
+	if err := a.prepareSchema(); err != nil {
 		return true, err
 	}
 	if err := a.migrateAndSeed(); err != nil {
@@ -203,6 +203,13 @@ func (a *App) bootSchema(web *httpHost) (stop bool, err error) {
 		}
 	}
 	return a.stopRequestedNow(), nil
+}
+
+func (a *App) prepareSchema() error {
+	if err := a.runVersionedMigrations(); err != nil || a.DB == nil || a.noAutoMigrate {
+		return err
+	}
+	return a.Batteries.beforeMigrate(a.appCtx, a)
 }
 
 // bootStart runs first-run setup, or the start hooks and the outbox relay.

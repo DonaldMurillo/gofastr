@@ -17,8 +17,11 @@
 // the document's one polite region (#cui-form-errors). The kit's sheet
 // styles the hook, so this module names no class of the kit's and the
 // kit may rename every one of its own. When no field matched, the
-// error text is toasted (module or fallback). Before this module a
-// refused Save did nothing the user could see.
+// error text is the last line of a form the reader types into until the
+// next try, scrolled into view when it is near, and is toasted (module or
+// fallback) when it is out of sight or the form is only a button. A refused field loses its error
+// once the reader has changed it. Before this module a refused Save did
+// nothing the user could see.
 (() => {
   'use strict';
   const NS = window.__gofastr ||= {};
@@ -87,6 +90,18 @@
     else el.removeAttribute('aria-describedby');
   }
 
+  // drop takes one error away: a live paragraph goes with its describedby
+  // token, and any other error node empties back to reserved.
+  function drop(e, ctrls) {
+    if (e.matches('[data-hui-field-error="live"]')) {
+      if (e.id) ctrls.forEach((c) => describe(c, e.id, false));
+      e.remove();
+    } else {
+      e.textContent = '';
+      e.setAttribute('data-hui-field-error', '');
+    }
+  }
+
   // clear removes every error the form shows, so a retry starts clean
   // and a success leaves no stale error behind: live paragraphs go with
   // their describedby token, and every other error node (one this
@@ -117,15 +132,7 @@
         errs.push(c.nextElementSibling);
       }
     }
-    for (const e of new Set(errs)) {
-      if (e.matches('[data-hui-field-error="live"]')) {
-        if (e.id) ctrls.forEach((c) => describe(c, e.id, false));
-        e.remove();
-      } else {
-        e.textContent = '';
-        e.setAttribute('data-hui-field-error', '');
-      }
-    }
+    for (const e of new Set(errs)) drop(e, ctrls);
     for (const e of [...qsa(form, '[aria-invalid="true"]'), ...els(form)]) {
       if (bad(e)) e.removeAttribute('aria-invalid');
     }
@@ -147,6 +154,8 @@
     // The first refusal in a document loads this module after the
     // request, so rpc.js could not clear the server's own messages.
     clear(form);
+    // "Saved" over a refusal would tell the reader both.
+    for (const e of document.querySelectorAll('[data-cui-clear-on-refusal]')) e.remove();
     let d;
     try { d = JSON.parse(txt); } catch (_) {}
     // Every route refuses in one envelope ({error: "...", code, reason,
@@ -218,8 +227,38 @@
         }
       }
     }
-    if (!n) NS._toastOrFallback?.({ variant: 'error', title: (typeof d?.error === 'string' && d.error) || NS.say('runtime.request_failed_status', 'Request failed ({{status}})', { status }), ttl: 6000 });
+    if (!n) {
+      const title = (typeof d?.error === 'string' && d.error) || NS.say('runtime.request_failed_status', 'Request failed ({{status}})', { status });
+      let seen;
+      if (qsa(form, 'textarea,select,input:not([type=hidden])')[0]) {
+        const p = document.createElement('p');
+        p.setAttribute('data-hui-field-error', 'live');
+        p.textContent = title;
+        E.append.call(form, p);
+        let b = p.getBoundingClientRect();
+        // Near enough that its button stays in sight.
+        if (b.top < innerHeight * 1.5) p.scrollIntoView({ block: 'nearest', behavior: 'instant' }), b = p.getBoundingClientRect();
+        seen = b.height && b.top > -1 && b.bottom < innerHeight + 1;
+      }
+      if (seen) say(title, form);
+      else NS._toastOrFallback?.({ variant: 'error', title, ttl: 6000 });
+    }
   }
+
+  // A refused field the reader has changed is no longer the one the server
+  // refused. A radio answers for its group, which its last one marks. Typing
+  // counts at once: a text field's change comes as the mouse goes down on
+  // Save, and the button that moved up with the error lost its click. A
+  // dropped file or a removed chip sends only change.
+  for (const k of ['input', 'change']) document.addEventListener(k, ({ target: t }) => {
+    const field = t.closest(FIELD), box = field || t.closest(CHOICE);
+    const on = box ? [...box.querySelectorAll('*')].filter(bad) : [];
+    if (!on[0]) return;
+    const p = field ? box.querySelector(':scope>' + ERR) : box.nextElementSibling;
+    if (p?.matches(ERR)) drop(p, on);
+    // What the browser or a JSON field's own check still refuses stays marked.
+    on.forEach((c) => c.matches(':user-invalid') || c.validity?.customError || c.removeAttribute('aria-invalid'));
+  });
 
   // A page the reader navigated to keeps no other page's refusal.
   addEventListener('gofastr:navigate', () => say(''));

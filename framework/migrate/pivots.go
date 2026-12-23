@@ -57,9 +57,12 @@ func checkLivePivotConstraints(ctx context.Context, database queryer, spec pivot
 	if err != nil {
 		return err
 	}
+	return spec.checkKeys(foreignKeys[spec.Safe], dialect)
+}
+
+func (spec pivotSpec) checkKeys(fks []liveFK, dialect Dialect) error {
 	for _, expected := range spec.fks {
-		held := expected.liveOnes(spec.links, foreignKeys[spec.Safe], dialect)
-		if !slices.ContainsFunc(held, func(actual liveFK) bool { return sameForeignKey(actual, expected) }) {
+		if !slices.ContainsFunc(expected.liveOnes(spec.links, fks, dialect), func(actual liveFK) bool { return sameForeignKey(actual, expected) }) {
 			return fmt.Errorf("pivot table %q: cascading foreign key for %v drifted; migrate the pivot explicitly", spec.Safe, expected.cols)
 		}
 	}

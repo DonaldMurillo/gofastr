@@ -100,6 +100,10 @@ func inProcess(r *http.Request) bool {
 // ReadOnly and Hidden fields in body are skipped unless ctx carries
 // WithServerWrites.
 func (ch *CrudHandler) CreateOne(ctx context.Context, body map[string]any) (map[string]any, error) {
+	return ch.createOne(ctx, body, nil)
+}
+
+func (ch *CrudHandler) createOne(ctx context.Context, body map[string]any, given map[string]string) (map[string]any, error) {
 	ctx = withEventStamps(ctx)
 	if err := ch.requireOwnerContext(ctx); err != nil {
 		return nil, err
@@ -113,7 +117,7 @@ func (ch *CrudHandler) CreateOne(ctx context.Context, body map[string]any) (map[
 	req := syntheticRequest(ctx, http.MethodPost, "/")
 	var result, out map[string]any
 	err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
-		res, err := ch.doCreate(ctx, req, body)
+		res, err := ch.doCreate(context.WithValue(ctx, givenKeyKey{}, given), req, body)
 		if err != nil {
 			return err
 		}

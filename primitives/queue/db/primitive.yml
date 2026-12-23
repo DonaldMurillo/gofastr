@@ -60,6 +60,10 @@ invariants:
     rule: Close of a queue that never started returns at once.
     enforced_by:
       - test: battery/queue.TestCloseWithoutStartReturns
+  - id: enqueue-tx-follows-its-transaction
+    rule: EnqueueTx inserts the job on the caller's transaction, so a rollback leaves no job and a commit leaves one.
+    enforced_by:
+      - test: battery/queue.TestEnqueueTxFollowsItsTransaction
 decisions:
   - id: one-lease-cutoff-per-dequeue
     date: 2026-12-12

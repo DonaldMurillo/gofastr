@@ -271,8 +271,11 @@ func writeFormAuthError(w http.ResponseWriter, r *http.Request, status int, reas
 }
 
 func writeLoginFormError(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase) {
-	next := cmp.Or(r.URL.Query().Get("next"), r.PostForm.Get("next"))
-	redirectFormAuthError(w, r, status, reason, handler.SafeRelativePathOr(next, ""))
+	redirectFormAuthError(w, r, status, reason, formNext(r))
+}
+
+func formNext(r *http.Request) string {
+	return handler.SafeRelativePathOr(cmp.Or(r.URL.Query().Get("next"), r.PostForm.Get("next")), "")
 }
 
 func redirectFormAuthError(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase, next string) {
@@ -287,6 +290,10 @@ func redirectFormAuthError(w http.ResponseWriter, r *http.Request, status int, r
 		writeAuthError(w, r, status, reason)
 		return
 	}
+	redirectAuthError(w, r, target, reason, next)
+}
+
+func redirectAuthError(w http.ResponseWriter, r *http.Request, target string, reason i18n.Phrase, next string) {
 	target = handler.WithQuery(target, func(q url.Values) {
 		q.Set("error", sanitiseErr(reason.Code()))
 		if next != "" {
