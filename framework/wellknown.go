@@ -50,25 +50,19 @@ func (a *App) writeWellKnownJSON(w http.ResponseWriter, r *http.Request, doc any
 }
 
 // APICatalogEntry is one RFC 9727 linkset anchor served at /.well-known/api-catalog.
-// Root-relative paths (e.g. "/api", "/api/openapi.json") resolve against the app's
-// canonical BaseURL (or request origin); absolute http/https URLs are kept as-is.
 type APICatalogEntry struct {
-	Anchor      string // required: API anchor path or URL (e.g. "/api" or "/api/v1")
-	ServiceDesc string // optional: rel="service-desc" OpenAPI spec path or URL
-	ServiceDoc  string // optional: rel="service-doc" human docs path or URL
-	Status      string // optional: rel="status" health/status path or URL
-	Service     string // optional: rel="service" endpoint path or URL
-	DescType    string // media type for service-desc (defaults to "application/vnd.oai.openapi+json;version=3.0")
-	DocType     string // media type for service-doc (defaults to "text/html")
-	StatusType  string // media type for status (defaults to "application/json")
-	ServiceType string // media type for service (defaults to "application/json")
+	Anchor      string
+	ServiceDesc string
+	ServiceDoc  string
+	Status      string
+	Service     string
+	DescType    string
+	DocType     string
+	StatusType  string
+	ServiceType string
 }
 
-// WithAPICatalog mounts /.well-known/api-catalog (RFC 9727) with custom API
-// anchors, even when the app registers no CRUD entities. When CRUD entities
-// are also registered, their default anchor is included first unless a custom
-// entry already declares the same anchor. Panics if an entry has an empty
-// Anchor or an unsafe URL (anything other than root-relative /... or http(s)://).
+// WithAPICatalog mounts /.well-known/api-catalog (RFC 9727) with custom API anchors.
 func WithAPICatalog(entries ...APICatalogEntry) AppOption {
 	cloned := slices.Clone(entries)
 	for _, e := range cloned {

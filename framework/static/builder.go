@@ -70,9 +70,7 @@ type Builder struct {
 	// policy, as middleware.SecurityHeadersConfig.MediaSources does. Build
 	// refuses it beside a ContentSecurityPolicy, which it cannot change.
 	MediaSources []string
-	// ConnectSources adds connect-src 'self' and these sources to the built-in
-	// policy, as middleware.SecurityHeadersConfig.ConnectSources does. Build
-	// refuses it beside a ContentSecurityPolicy, which it cannot change.
+	// ConnectSources adds connect-src 'self' and these sources to the built-in static CSP.
 	ConnectSources []string
 
 	extraDirs    map[string]fs.FS
