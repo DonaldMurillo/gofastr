@@ -218,8 +218,10 @@ func TestAnUpdateFindsTheChoice(t *testing.T) {
 	for _, s := range []swapped{
 		{"the server chooses another button", `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b"><input type="radio" name="r" value="c">`, `one('[value=b]').click()`, `<input type="radio" name="r" value="a"><input type="radio" name="r" value="b"><input type="radio" name="r" value="c" checked>`, "afalse,bfalse,ctrue BODY"},
 		{"the server chose the first button", `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b">`, `one('[value=b]').click()`, `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b">`, "afalse,btrue BODY"},
+		{"the server chooses none", `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b">`, `one('[value=b]').click()`, `<input type="radio" name="r" value="a"><input type="radio" name="r" value="b">`, "afalse,bfalse BODY"},
 		{"the chosen button goes", `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b">`, `one('[value=b]').click()`, `<input type="radio" name="r" value="a" checked>`, "atrue BODY"},
 		{"a form and the node have the buttons", `<form><input type="radio" name="r" value="a" checked></form><input type="radio" name="r" value="b"><input type="radio" name="r" value="c">`, `one('[value=c]').click()`, `<form><input type="radio" name="r" value="a" checked></form><input type="radio" name="r" value="b"><input type="radio" name="r" value="c">`, "atrue,bfalse,ctrue BODY"},
+		{"a node has buttons of two names", `<input type="radio" name="r" value="a" checked><input type="radio" name="s" value="b" checked><input type="radio" name="s" value="c">`, `one('[value=c]').click()`, `<input type="radio" name="r" value="a" checked><input type="radio" name="s" value="b" checked><input type="radio" name="s" value="c">`, "atrue,bfalse,ctrue BODY"},
 		{"two forms have the buttons", `<form><input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b"></form><form><input type="radio" name="r" value="c" checked><input type="radio" name="r" value="d"></form>`, `one('[value=d]').click()`, `<form><input type="radio" name="r" value="a"><input type="radio" name="r" value="b" checked></form><form><input type="radio" name="r" value="c" checked><input type="radio" name="r" value="d"></form>`, "afalse,btrue,cfalse,dtrue BODY"},
 		{"the server checks a box", `<input type="checkbox" name="c" value="1">`, ``, `<input type="checkbox" name="c" value="1" checked>`, "1true BODY"},
 		{"an option comes first", `<input type="radio" name="r" value="a"><input type="radio" name="r" value="b">`, `one('[value=b]').click(); one('[value=b]').focus()`, `<input type="radio" name="r" value="z"><input type="radio" name="r" value="a"><input type="radio" name="r" value="b">`, "zfalse,afalse,btrue r"},
@@ -243,6 +245,9 @@ func TestAnUpdateAfterTheFieldsWereSent(t *testing.T) {
 		window.reply = (value) => new Response(page(value), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 		window.one = (name) => el('b', '[name=' + name + ']')`))
 	const board = `data-cui-rpc-signal="board"`
+	again := func(text string) string {
+		return `one('sent').value = '` + text + `'; el('b', 'button[data-cui-rpc]').click()`
+	}
 	for _, tc := range []struct {
 		what, more string
 		then       []string
@@ -254,6 +259,9 @@ func TestAnUpdateAfterTheFieldsWereSent(t *testing.T) {
 		{"answers with empty fields and a message", board + ` data-cui-rpc-success-toast="Sent"`, []string{`gates[0](reply(''))`}, ",,false"},
 		{"answers something else, and an update has empty fields", `data-cui-rpc-signal="none"`, []string{`gates[0](reply(''))`, `put('')`}, "x,x,true"},
 		{"has not answered", board, []string{`put('')`}, "x,x,true"},
+		{"has not answered three, and an update has the first", board, []string{again("xy"), again("xyz"), `put('x')`}, "xyz,x,true"},
+		{"took one but not the next, and an update has the first", `data-cui-rpc-signal="none"`, []string{`gates[0](reply(''))`, again("xy"), `put('x')`}, "xy,x,true"},
+		{"took two, and an update has the first", `data-cui-rpc-signal="none"`, []string{again("xy"), `gates[1](reply(''))`, `put('x')`}, "x,x,true"},
 		{"has it, and the reader took it back", board, []string{`one('sent').value = ''; put('x')`}, ",x,true"},
 		{"refuses it", board, []string{`gates[0](refusal())`, `put('')`}, "x,x,true"},
 		{"refuses it after an update", board, []string{`put('')`, `gates[0](refusal())`, `put('')`}, "x,x,true"},
@@ -273,6 +281,20 @@ func TestAnUpdateAfterTheFieldsWereSent(t *testing.T) {
 		do(`el('b', '[value=b]').click(); el('b', 'button[data-cui-rpc]').click()`), poll(`gates.length === 1`), do(`el('b', '[value=c]').click(); put('b')`), poll(frames))
 	if got := ask(t, tab, `el('b', '[name=pick]:checked').value`); got != "c" {
 		t.Errorf("when the reader chose another button since, the one that is on is %s", got)
+	}
+	// What a plain form sent does not say that it was typed again.
+	chromedptest.MustDo(t, tab, do(`hold(); window.page = (value) => window.first.replace('Some text', '<form method="post" action="/other" data-cui-spa><input name="sent" value="' + value + '"></form>'); put('')`), poll(frames),
+		do(`one('sent').value = 'x'; one('sent').form.requestSubmit()`), poll(`gates.length === 1`), do(`window.heard = 0; document.addEventListener('input', () => heard++); put('')`), poll(frames))
+	if got := ask(t, tab, `[one('sent').value, heard]`); got != "x,0" {
+		t.Errorf("after an update during the save of a plain form the field holds, and says it changed: %s", got)
+	}
+	// A form around the board stays, and its message holds up the end of its request.
+	chromedptest.MustDo(t, tab, do(`hold(); const form = document.createElement('form'), region = document.querySelector('#region'); form.id = 'around'; region.before(form); form.append(region);
+		for (const [name, value] of [['rpc', '/other'], ['rpc-method', 'POST'], ['rpc-signal', 'board'], ['rpc-success-toast', 'Sent']]) form.setAttribute('data-cui-' + name, value);
+		window.page = (value) => window.first.replace('Some text', '<input name="sent" value="' + value + '">'); put('')`), poll(frames),
+		do(`one('sent').value = 'x'; fire('#around')`), poll(`gates.length === 1`), do(`gates[0](reply(''))`), poll(frames), poll(frames))
+	if got := ask(t, tab, `one('sent').value`); got != "" {
+		t.Errorf("after the answer to a form around the board, which empties the field, that holds %s", got)
 	}
 }
 

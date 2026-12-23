@@ -113,20 +113,29 @@ func TestNewControlsWait(t *testing.T) {
 // they hold then. So can the board, whose changes wait.
 func TestWhatCanBeUsedMeanwhile(t *testing.T) {
 	_, tab := openBoard(t)
-	chromedptest.MustDo(t, tab, do(`window.put = () => swap((html) => html.replace('Some text', '<form data-cui-rpc="/other" data-cui-rpc-signal="board"><input name="one"><input name="two"><button type="button" data-cui-rpc="/other" data-cui-rpc-signal="board">Remove</button></form><form data-cui-rpc="/text" data-cui-rpc-signal="board"><input name="one"></form>') + '<form class="alike" data-cui-rpc="/other" data-cui-rpc-signal="board"><input name="one"></form>'.repeat(2)); put()`), poll(frames), do(`hold(); el('b', '[name=one]').focus(); fire('form[data-cui-rpc="/other"]')`), poll(`gates.length === 1`))
-	const inert = `[...document.querySelectorAll('#region form, #region form [name], #region form button')].map((el) => Number(el.inert)).join('')`
-	if got := ask(t, tab, inert); got != "0001"+"10"+"1010" {
-		t.Errorf("while a form is out it, its fields, a button in it and the other forms are inert: %s", got)
+	// One form in node a, three in node b, and three and a button beside the
+	// board. The first of b has a second field and a button.
+	chromedptest.MustDo(t, tab, do(`const ask = ' data-cui-rpc-signal="board" data-cui-rpc=', form = (to, more = '') => '<form' + ask + to + '><input name="one">' + more + '</form>';
+		window.put = () => swap((html) => html.replace(/<button(?=[^>]*id="inside")/, form('/other') + '<button')
+			.replace('Some text', form('/other', '<input name="two"><button type="button"' + ask + '/other>Remove</button>') + form('/text') + form('/other')) + form('/other') + form('/other') + form('/text') + '<button id="alone"' + ask + '/other>Alone</button>');
+		window.go = (form) => window.__gofastr.dispatchRPC(form); put()`), poll(frames))
+	state := func(when, want string) {
+		t.Helper()
+		if got := ask(t, tab, `[...document.querySelectorAll('#region form, #alone')].map((el) => Number(el.inert)).join('') + ' ' + [...el('b', 'form').elements].map((el) => Number(!!el.closest('[inert]'))).join('') + ' ' + (document.activeElement.name || '')`); got != want {
+			t.Errorf("%s, these forms and the button, and these parts of the second form, are inert, and the focus is on: %s, want %s", when, got, want)
+		}
 	}
+	chromedptest.MustDo(t, tab, do(`hold(); el('b', '[name=one]').focus(); go(el('b', 'form'))`), poll(`gates.length === 1`))
+	state("while the second form is out", "10111111 001 one")
 	chromedptest.MustDo(t, tab, do(`put()`), poll(frames))
-	if got := ask(t, tab, `[document.activeElement.name, `+inert+`]`); got != "one,0001"+"10"+"1010" {
-		t.Errorf("after an update the focus is on, and the form, its fields, a button in it and the other forms are inert: %s", got)
-	}
-	// Two forms can be alike, and only one of them is out.
-	chromedptest.MustDo(t, tab, do(`gates[0]()`), poll(`!document.querySelector('#other').inert`), do(`put()`), poll(frames), do(`document.activeElement.blur(); hold(); fire('.alike')`), poll(`gates.length === 1`))
-	if got := ask(t, tab, inert); got != "1001"+"10"+"0010" {
-		t.Errorf("while one of two forms is out these are inert: %s", got)
-	}
+	state("after an update", "10111111 001 one")
+	chromedptest.MustDo(t, tab, do(`gates[0]()`), poll(`!document.querySelector('#other').inert`), do(`put()`), poll(frames), do(`document.activeElement.blur(); hold(); go(document.querySelectorAll('#region form')[4])`), poll(`gates.length === 1`))
+	state("while a form beside the board is out", "11110111 111 ")
+	// Beside the board nothing tells two of one address apart.
+	chromedptest.MustDo(t, tab, do(`put()`), poll(frames))
+	state("after another update", "11110011 111 ")
+	chromedptest.MustDo(t, tab, do(`gates[0]()`), poll(`!document.querySelector('#other').inert`), do(`put()`), poll(frames), do(`hold(); go(document.querySelector('#alone'))`), poll(`gates.length === 1`), do(`put()`), poll(frames))
+	state("when an update took the button that asked away", "11111111 111 ")
 	chromedptest.MustDo(t, tab, do(`gates[0]()`), poll(`!document.querySelector('#other').inert`), do(`hold(); const region = document.querySelector('#region'), box = document.createElement('div'); region.before(box); box.append(region); box.setAttribute('data-cui-rpc-signal', 'board'); fire('#other')`), poll(`gates.length === 1`))
 	const own = `['#region', '#inside', '#board-zoom-in'].map((id) => document.querySelector(id).closest('[inert]')?.id), !!el('a', '` + grip + `').closest('[inert]'), !!el('a', '[data-fui-board-out]').closest('[inert]')`
 	if got := ask(t, tab, `[`+own+`]`); got != ",inside,,false,false" {
@@ -144,8 +153,8 @@ func TestARequestBeforeTheBoard(t *testing.T) {
 		t.Errorf("while a request is out: %s", got)
 	}
 	// An app can say that a control is busy, and no request ends that. One was there
-	// before the code, and one is new.
-	chromedptest.MustDo(t, tab, do(`document.querySelector('#more').setAttribute('aria-busy', 'true'); asks.removeAttribute('aria-busy'); window.__gofastr.fetch = real`), poll(`el('b').dataset.fuiBoardAt === '400 60'`))
+	// before the code, and two are new.
+	chromedptest.MustDo(t, tab, do(`const form = document.createElement('form'); form.setAttribute('data-cui-rpc', '/other'); form.setAttribute('data-cui-rpc-signal', 'board'); document.body.append(form); for (const el of [form, document.querySelector('#more')]) el.setAttribute('aria-busy', 'true'); asks.removeAttribute('aria-busy'); window.__gofastr.fetch = real`), poll(`el('b').dataset.fuiBoardAt === '400 60'`))
 	if got := h.log(); !strings.HasSuffix(got, "b to 400 60") {
 		t.Errorf("the server was asked for %s", got)
 	}
@@ -270,13 +279,12 @@ func TestAClickBeforeTheBoardIsReady(t *testing.T) {
 // the focus again when it has an id.
 func TestAControlBesideTheBoardKeepsTheFocus(t *testing.T) {
 	_, tab := openBoard(t)
-	// A frame does not say that it has it.
-	chromedptest.MustDo(t, tab, do(`document.body.append(Object.assign(document.createElement('iframe'), { id: 'frame' })); el('b', '`+grip+`').focus(); document.querySelector('#frame').focus(); swap()`), poll(frames))
-	if got := ask(t, tab, `document.activeElement.id`); got != "frame" {
-		t.Errorf("an update takes the focus from a frame to %s", got)
+	// One of two buttons for one list has it.
+	chromedptest.MustDo(t, tab, do(`window.two = [1, 2].map(() => { const el = document.createElement('button'); el.setAttribute('aria-controls', 'both'); document.body.append(el); return el; }); two[1].focus(); swap()`), poll(frames))
+	if got := ask(t, tab, `two.indexOf(document.activeElement)`); got != "1" {
+		t.Errorf("an update moves the focus to %s", got)
 	}
-	chromedptest.MustDo(t, tab, do(`document.querySelector('#frame').remove()`))
-	chromedptest.MustDo(t, tab, do(`window.beside = () => swap((html) => '<button id="run">Run</button><button>Stop</button><button aria-controls="list">Menu</button>' + html); beside()`), poll(`!!el('b')?.style.left`), do(`document.querySelector('#run').focus(); beside()`), poll(frames))
+	chromedptest.MustDo(t, tab, do(`window.beside = () => swap((html) => '<button id="run">Run</button><button>Stop</button><button aria-controls="list">Menu</button>' + html); beside()`), poll(`!!el('b')?.style.left`), do(`document.querySelector('#run').focus()`), do(`beside()`), poll(frames))
 	if got := ask(t, tab, `document.activeElement.id`); got != "run" {
 		t.Errorf("after an update the focus is on %q", got)
 	}

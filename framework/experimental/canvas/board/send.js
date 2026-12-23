@@ -24,8 +24,11 @@
   const signalOf = (el) => el.getAttribute(ASKS);
   const the = (signal) => '[' + ASKS + '="' + CSS.escape(signal) + '"]';
   const out = (el) => el.hasAttribute('aria-busy');
-  // Who a control is on the next board: its request and its node.
-  const nameOf = (el) => el.getAttribute('data-cui-rpc') + ' ' + el.closest('[data-fui-board-node]')?.getAttribute('data-fui-board-node');
+  // Who a control is on the next board: its request, its node and its place there.
+  const nameOf = (el) => {
+    const node = el.closest('[data-fui-board-node]');
+    return JSON.stringify([el.getAttribute('data-cui-rpc'), node && [node.getAttribute('data-fui-board-node'), [...node.querySelectorAll('[data-cui-rpc]')].indexOf(el)]]);
+  };
 
   function turns() {
     shut.forEach((el) => { el.inert = false; });
@@ -38,7 +41,7 @@
       // form that asks, or the one an update put in its place, sends its fields
       // again when they change, so they stay.
       const live = (el) => el.contains(one) || el.contains(document.activeElement);
-      const again = (el) => el === one || !one.isConnected && nameOf(el) === nameOf(one) && !!el.querySelector('[name]');
+      const again = (el) => el === one || !one.isConnected && nameOf(el) === nameOf(one) && [el, one].every((it) => it.querySelector('[name]'));
       const around = (el) => [...el.querySelectorAll('button,input,select,textarea')].filter((el) => !el.closest(OWN));
       for (const el of [...document.querySelectorAll(its)].flatMap((el) => again(el) ? [] : live(el) || el.querySelector('[data-fui-board]') ? around(el) : el)) {
         if (el.inert || live(el)) continue;

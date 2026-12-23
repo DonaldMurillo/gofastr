@@ -80,8 +80,9 @@
   // has is what a control holds, and first what the server put in it.
   const controls = (el) => [...el?.querySelectorAll('input[name],select[name],textarea[name]') || []];
   const picks = (el, on) => JSON.stringify([...el.options].map((one) => [one.value, on(one)]));
-  // Radio buttons of one name are one control: what counts is which one is on.
-  const chosen = (el, how) => [...(el.form || el.getRootNode()).querySelectorAll('[type=radio]')].find((one) => one.name === el.name && one.form === el.form && one[how])?.value;
+  // Radio buttons of one name are one control: what counts is which one is on, or
+  // null for none.
+  const chosen = (el, how) => [...(el.form || el.getRootNode()).querySelectorAll('[type=radio]')].find((one) => one.name === el.name && one.form === el.form && one[how])?.value ?? null;
   const has = (el) => el.options ? picks(el, (one) => one.selected) : el.type === 'radio' ? chosen(el, 'checked') : isBox(el) ? el.checked : el.value;
   function sent(el) {
     if (el.type === 'radio') return chosen(el, 'defaultChecked');
@@ -98,33 +99,45 @@
   }).observe(el, { attributeFilter: ['aria-busy'] });
   // A script sets a hidden field's value where the server's was, so that is read
   // when the board comes. asked is the last request that went out with a control,
-  // and what that held: by is who sent it, until the board that answers it is
-  // there. rpc.js drops a request when another sets its signal. It marks what
-  // sends one with a class; an app can say aria-busy of something else.
+  // what that held (now), and what it held in the last few before that (old): by is
+  // who sent it, until the board that answers it is there, and ok says
+  // that the server took it. rpc.js drops a request when another sets its signal.
+  // It marks what sends one with a class, or it is a plain form; an app can say
+  // aria-busy of something else.
   const first = new WeakMap(), asked = new WeakMap(), last = new Map();
   new MutationObserver((all) => all.forEach(({ target }) => {
-    if (!target.matches('.cui-loading[aria-busy]')) return;
+    if (!target.matches('.cui-loading[aria-busy],form[aria-busy]:not([data-cui-rpc])')) return;
     const signal = target.getAttribute('data-cui-rpc-signal'), box = target.form || target, ask = { by: target };
     if (last.has(signal)) last.get(signal).dropped = true;
     if (signal) last.set(signal, ask);
-    for (const el of [target, box, ...controls(box)]) asked.set(el, { ask, now: has(el) });
+    for (const el of [target, box, ...controls(box)]) {
+      const was = asked.get(el);
+      asked.set(el, { ask, now: has(el), old: [...was?.old || [], was?.now].slice(-9) });
+    }
     idle(target, () => {
       if (last.get(signal) === ask) last.delete(signal);
       ask.by = null;
     });
     kit.asked?.(target);
   })).observe(document, { subtree: true, attributeFilter: ['aria-busy'] });
+  document.addEventListener('gofastr:formresult', ({ target, detail }) => {
+    const went = asked.get(target);
+    if (went) went.ask.ok = detail.ok;
+  });
 
   // refill puts what the reader changed in a control into the new one, and says
   // whether the server has yet to hear of it. The server has the last word: a
   // control it now sends with another value keeps that, and so does one whose own
   // answer this is, unless the reader changed it since. That answer comes in the
-  // task that ends the request.
+  // task that ends the request, or after a form around the board said that the
+  // server took it. While a request is out, a value the reader sent before it is
+  // not the server's own.
   function refill(from, to) {
     const now = has(from), was = first.get(from), next = first.get(to), went = asked.get(from);
-    const own = went?.ask.by && !went.ask.by.hasAttribute('aria-busy');
+    const own = went?.ask.by && (went.ask.ok || !went.ask.by.hasAttribute('aria-busy'));
+    const mine = [was, went?.now, ...(went?.ask.by ? went.old : [])];
     if (from.type === 'radio' && !from.checked) return false;
-    if (now === has(to) || (own ? now === went.now : next !== was && next !== went?.now)) return false;
+    if (now === has(to) || (own ? now === went.now : !mine.includes(next))) return false;
     if (from.type === 'file') to.files = from.files;
     else if (from.options) {
       const on = new Set([...from.selectedOptions].map((one) => one.value));
