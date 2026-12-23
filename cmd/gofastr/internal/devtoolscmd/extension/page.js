@@ -7,8 +7,9 @@ function recordPage() {
   const G = window.__gofastr;
   if (!G?._signals || window[KEY]) return;
 
-  const MAX_EVENTS = 500, MAX_REGIONS = 500, MAX_TEXT = 2000, MAX_ANSWERS = 20;
+  const MAX_EVENTS = 500, MAX_REGIONS = 500, MAX_TEXT = 2000, MAX_READS = 10000, MAX_ANSWERS = 20;
   const IDLE_MS = 75000, BOX_MS = 3000;
+  const BOXED = [String, Number, Boolean];
   const EVENTS = [
     'gofastr:beforenavigate', 'gofastr:navigate', 'gofastr:navigateblocked', 'gofastr:transition', 'gofastr:fill',
     'gofastr:widgets-synced', 'gofastr:formresult', 'gofastr:sse-status', 'gofastr:local-saved', 'gofastr:dictate',
@@ -28,30 +29,51 @@ function recordPage() {
     return el.id ? tag + '#' + el.id : tag + (el.classList.length ? '.' + el.classList[0] : '');
   }
 
-  // text reads about as much of a value as it shows, however large the value.
+  // text writes a value as JSON.stringify would, and stops at MAX_TEXT.
   function text(value) {
-    if (value === undefined) return 'undefined';
-    let left = MAX_TEXT;
-    try {
-      return cut(String(JSON.stringify(value, (_, v) => {
-        if (v instanceof Node) return v instanceof Element ? '<' + name(v) + '>' : v.nodeName;
-        left--;
-        if (typeof v === 'bigint') return String(v) + 'n';
-        if (typeof v === 'string') {
-          left -= v.length;
-          return cut(v);
+    const open = new Set();
+    let out = '', reads = 0;
+    const full = () => out.length > MAX_TEXT || reads > MAX_READS;
+    function put(more) {
+      out += more;
+      if (full()) throw open;
+    }
+    function write(v) {
+      if (typeof v === 'string') return put(JSON.stringify(v.slice(0, MAX_TEXT + 1)));
+      if (v === null || typeof v !== 'object' || BOXED.some((type) => v instanceof type)) return put(String(JSON.stringify(v)));
+      if (open.has(v)) throw open;
+      open.add(v);
+      const keys = Array.isArray(v) ? null : Object.keys(v);
+      put(keys ? '{' : '[');
+      for (let i = 0, comma = ''; i < (keys || v).length; i++) {
+        reads++;
+        const member = plain(v, keys ? keys[i] : String(i));
+        if (keys && member === undefined) continue;
+        put(comma);
+        if (keys) {
+          write(keys[i]);
+          put(':');
         }
-        return typeof v === 'object' && v ? part(v, Math.max(left, 0)) : v;
-      })));
+        write(member === undefined ? null : member);
+        comma = ',';
+      }
+      put(keys ? '}' : ']');
+      open.delete(v);
+    }
+    try {
+      write(plain({ '': value }, ''));
+      return out;
     } catch {
-      return '[' + typeof value + ']';
+      return full() ? out.slice(0, MAX_TEXT) + '…' : '[' + typeof value + ']';
     }
   }
 
-  function part(object, size) {
-    if (Array.isArray(object)) return object.length > size ? [...object.slice(0, size), '…'] : object;
-    const keys = Object.keys(object);
-    return keys.length > size ? { ...Object.fromEntries(keys.slice(0, size).map((k) => [k, object[k]])), '…': '…' } : object;
+  function plain(holder, key) {
+    let v = holder[key];
+    if (typeof v?.toJSON === 'function') v = v.toJSON(key);
+    if (v instanceof Node) return v instanceof Element ? '<' + name(v) + '>' : v.nodeName;
+    if (typeof v === 'bigint') return String(v) + 'n';
+    return typeof v === 'function' || typeof v === 'symbol' ? undefined : v;
   }
 
   function record(kind, detail) {
@@ -208,7 +230,10 @@ function recordPage() {
 
   function placeBox() {
     const r = lit.getBoundingClientRect();
-    Object.assign(box.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    Object.assign(box.style, {
+      left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px',
+      visibility: r.width || r.height ? 'visible' : 'hidden',
+    });
     keepBox();
   }
 

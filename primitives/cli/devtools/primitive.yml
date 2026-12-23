@@ -23,7 +23,7 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestRecorderLeavesThePageAsItFoundIt
   - id: recorder-reads-no-more-than-it-shows
-    rule: page.js stops reading a signal's value or an event's detail once it has the 2000 characters it shows, so a large value costs the app no more than a small one.
+    rule: page.js writes a signal's value and an event's detail as JSON.stringify would, and stops at the 2000 characters it shows or after 10000 members. Only listing an object's names takes longer the more it has.
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestRecorderReadsNoMoreThanItShows
   - id: every-runtime-event-is-recorded
