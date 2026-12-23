@@ -218,6 +218,25 @@ func TestARefusedWireIsNotJoined(t *testing.T) {
 	}
 }
 
+// An answer that breaks off brings no board, whatever its status says: the
+// change counts as refused, and the next goes.
+func TestAnAnswerThatBreaksOff(t *testing.T) {
+	h, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`hold(); window.cut = () => new Response(new ReadableStream({ start: (it) => { it.enqueue(new Uint8Array(9)); it.error(new Error('cut')); } }), { headers: { 'Content-Type': 'text/html' } })`),
+		do(`el('b', '[data-fui-board-out]').click(); el('stuck', '[data-fui-board-in]').click()`), step("b", "ArrowDown"), step("a", "ArrowDown"), poll(`gates.length === 1`), do(`gates[0](cut())`), poll(`gates.length === 2`), poll(frames))
+	if got := ask(t, tab, `[said().includes('Third'), at('b')]`); got != "false,400 60" {
+		t.Errorf("after a cut answer to a wire the board says it is joined, and the next change shows: %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`gates[1](cut())`), poll(`gates.length === 3`), poll(frames))
+	if got := ask(t, tab, `[at('b'), at('a')]`); got != "400 40,40 60" {
+		t.Errorf("after a cut answer to a move the nodes are at %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`gates[2]()`), poll(`el('a').dataset.fuiBoardAt === '40 60' && `+idle), poll(frames), step("b", "ArrowDown"), poll(`gates.length === 4`), do(`gates[3]()`), poll(`el('b').dataset.fuiBoardAt === '400 60' && `+idle))
+	if got := h.log(); got != "a to 40 60, b to 400 60" {
+		t.Errorf("the server was asked for %s", got)
+	}
+}
+
 // Nothing stays of the boards of pages the reader left but where they looked.
 func TestAPageThatWasLeftIsLetGo(t *testing.T) {
 	_, tab := openBoard(t)

@@ -103,13 +103,14 @@
   // when the board comes. asked is the last request that went out with a control,
   // what that held (now), and what it held in the last few before that (old): by is
   // who sent it, until the board that answers it is there, and ok says
-  // that the server took it. rpc.js drops a request when another sets its signal.
+  // that the server took it; on has the controls that an update put its text in
+  // meanwhile. rpc.js drops a request when another sets its signal.
   // It marks what sends one with a class, or it is a plain form; an app can say
   // aria-busy of something else.
   const first = new WeakMap(), asked = new WeakMap(), last = new Map();
   new MutationObserver((all) => all.forEach(({ target }) => {
     if (!target.matches('.cui-loading[aria-busy],form[aria-busy]:not([data-cui-rpc])')) return;
-    const signal = target.getAttribute('data-cui-rpc-signal'), box = target.form || target, ask = { by: target, box };
+    const signal = target.getAttribute('data-cui-rpc-signal'), box = target.form || target, ask = { by: target, box, on: [] };
     if (last.has(signal)) last.get(signal).dropped = true;
     if (signal) last.set(signal, ask);
     for (const el of [target, box, ...controls(box)]) {
@@ -118,7 +119,10 @@
     }
     idle(target, () => {
       if (last.get(signal) === ask) last.delete(signal);
+      // rpc.js says no more that the server took it when its fields are others.
+      tell(ask.on.filter((el) => asked.get(el).ask === ask));
       ask.by = ask.box = null;
+      ask.on = [];
     });
     kit.asked?.(target);
   })).observe(document, { subtree: true, attributeFilter: ['aria-busy'] });
@@ -126,6 +130,11 @@
     const went = asked.get(target);
     if (went) went.ask.ok = detail.ok;
   });
+
+  // tell says of controls that they changed, as if it were typed again: a form that
+  // saves as the reader types starts over, and one that asks before they leave
+  // knows.
+  const tell = (all) => all.forEach((el) => ['input', 'change'].forEach((its) => el.dispatchEvent(new Event(its, { bubbles: true }))));
 
   // refill puts what the reader changed in a control into the new one, and says
   // whether the server has yet to hear of it. The server has the last word: a
@@ -154,8 +163,11 @@
     if (from.role === 'combobox') return false;
     if (went?.now !== now || went.ask.dropped) return true;
     // Its form has to ask before the reader leaves when nothing says that the
-    // server took it. One that saves as the reader types would send it again.
-    return !went.ask.by && !went.ask.ok && !to.closest('[data-cui-rpc-trigger]');
+    // server took it, now or when the request ends. One that saves as the reader
+    // types would send it again.
+    if (to.closest('[data-cui-rpc-trigger]')) return false;
+    if (went.ask.by) went.ask.on.push(to);
+    return !went.ask.by && !went.ask.ok;
   }
 
   kit.each((b, was) => {
@@ -173,9 +185,7 @@
       }
     });
     if (was) queueMicrotask(() => {
-      // It hears of it as if it were typed again: a form that saves as the reader
-      // types starts over, and one that asks before they leave knows.
-      for (const el of back) for (const its of ['input', 'change']) el.dispatchEvent(new Event(its, { bubbles: true }));
+      tell(back);
       refocus(b);
     });
   });
