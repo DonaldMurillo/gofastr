@@ -187,16 +187,23 @@
         if (held == s) held = null;
         else if (late == s) late = null;
         else return;
-        if (late) return held || send({ t: 'err', on: 1 });
-        if (!held) {
-          wants.clear();
-          return send({ t: 'err' });
-        }
-        for (const [tab, w] of wants) if (!covers(held, w.j)) {
-          wants.delete(tab);
-          send({ t: 'err', to: w.id });
-        }
+        setTimeout(failed, 100);
       };
+    }
+
+    // failed tells the tabs a stream left without one. It runs a moment
+    // after the error, since a page being left has its stream cut before
+    // its pagehide, and then says bye instead.
+    function failed() {
+      if (shut || lead != me) return;
+      if (!held) {
+        if (!late) wants.clear();
+        return send({ t: 'err', on: !!late });
+      }
+      for (const [tab, w] of wants) if (!covers(late || held, w.j)) {
+        wants.delete(tab);
+        send({ t: 'err', to: w.id });
+      }
     }
 
     // A page in sight makes sure its holder still answers.

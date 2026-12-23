@@ -146,6 +146,7 @@ invariants:
     enforced_by:
       - test: core-ui/live.TestLiveTabsShareOneStream
       - test: core-ui/live.TestLiveTabsOutliveTheOneHoldingTheStream
+      - test: core-ui/live.TestLiveTabsOutliveAHolderChangingPage
       - test: core-ui/live.TestLiveTabTakesOverFromAFrozenOne
       - test: core-ui/live.TestLiveTabsHearOnlyWhatTheyFollow
       - test: core-ui/live.TestLiveTabPastTheJoinBoundHoldsItsOwnStream

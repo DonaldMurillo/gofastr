@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -86,6 +87,33 @@ func TestLiveTabsOutliveTheOneHoldingTheStream(t *testing.T) {
 	f.set("43", "priority", "urgent", true)
 	until(t, a, fmt.Sprintf(updated, 2))
 	until(t, b, fmt.Sprintf(updated, 2))
+}
+
+// The tab holding the stream goes to another page. A browser may cut its
+// stream just before it hides the page, and the others still take that for
+// a hand-over, not for an outage.
+func TestLiveTabsOutliveAHolderChangingPage(t *testing.T) {
+	f := tabFake(t, listPage)
+	root := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+	holder, _ := chromedp.NewContext(root)
+	chromedptest.MustDo(t, root, chromedp.Navigate("about:blank"))
+	chromedptest.MustDo(t, holder, chromedptest.Send(page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{
+		Source: `window.streams = []; window.EventSource = class extends EventSource { constructor(u) { super(u); window.streams.push(this); } }`}))
+	visit(t, holder, f)
+	a, _ := tab(t, root, f)
+	oneStream(t, f)
+	eval[any](t, a, `window.downs = 0; document.addEventListener('gofastr:sse-status', (e) => { if (!e.detail.connected) window.downs++; })`)
+	n := f.streams()
+	eval[any](t, holder, `for (const es of window.streams) es.dispatchEvent(new Event('error'));
+		dispatchEvent(new PageTransitionEvent('pagehide')); location.href = '/other'`)
+	waitFor(t, "a stream after the page change", func() bool { return f.streams() > n })
+	oneStream(t, f)
+	if n := eval[int](t, a, `window.downs`); n != 0 {
+		t.Fatalf("the other tab reported %d outages", n)
+	}
+	f.set("42", "priority", "urgent", true)
+	until(t, a, fmt.Sprintf(updated, 1))
+	until(t, holder, fmt.Sprintf(updated, 1))
 }
 
 // A browser freezes tabs it thinks nobody needs. One that held the stream
