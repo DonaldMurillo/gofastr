@@ -1,8 +1,10 @@
 package localfirst
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -65,6 +67,10 @@ func TestAPageOfTheCopyPostsToTheServer(t *testing.T) {
 	put.method = "PUT"
 	b.wantAnswer("another method", put, http.StatusOK, ana, true)
 	b.wantAnswer("a form", online.asForm(), http.StatusOK, ana, true)
+	b.visit()
+	b.tokens.Store(b.page, b.serverToken())
+	delete(b.jar.shared, auth.CSRFCookieName)
+	b.wantAnswer("a script with a token of the server's that is over", online, http.StatusOK, ana, true)
 	b.visit()
 
 	forged := online.asForm()
@@ -202,6 +208,30 @@ func TestAPageOfTheCopyCanHoldTheServersToken(t *testing.T) {
 	b.tokens.Store(b.page, b.serverToken())
 	delete(b.jar.shared, auth.BrowserCSRFPrefix+auth.CSRFCookieName)
 	b.wantAnswer("the server's token without the copy's cookie", note, http.StatusForbidden, "", false)
+}
+
+// A middleware can read the body and give the request it passes on another.
+func TestTheServersTokenLeavesTheBody(t *testing.T) {
+	t.Parallel()
+	_, b := anaOn(t, variant{more: func(app *framework.App, _ bool) {
+		app.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				r = r.Clone(r.Context())
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				next.ServeHTTP(w, r)
+			})
+		})
+	}})
+	id := b.create("tasks", map[string]any{"title": "Milk"})
+	b.tokens.Store(b.page, b.serverToken())
+	b.patch("tasks", id, map[string]any{"title": "Tea"})
+	if _, row := b.api("GET", "/tasks/"+id, nil); row["title"] != "Tea" {
+		t.Errorf("the task is %v", row)
+	}
 }
 
 // The copy knows one person, and only the server knows whose a key is.

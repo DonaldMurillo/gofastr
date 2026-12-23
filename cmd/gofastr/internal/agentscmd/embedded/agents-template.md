@@ -84,9 +84,9 @@ ui, `entities/` in fullstack) is the reference wiring.
 | LLM calls | `battery/ai` | ai |
 | desktop app / OS service / LAN `.local` | `battery/desktop` / `battery/service` / `battery/mdns` | desktop, service, local-network |
 | audit trail | `app.WithAuditLog` | audit-log |
-| browser-local data / with sync | `framework/localentity` / `battery/localfirst` | local-entities, local-first |
+| browser-local data / sync (experimental) | `framework/localentity` / `battery/localfirst` | local-entities, local-first |
 | SEO, icons, a11y | `uihost.WithSitemap`, `uihost.WithAppIcons`, `gofastr audit a11y` | seo, accessibility, strict-mode |
-| upgrade | install new CLI, `gofastr upgrade`, `gofastr agents sync` | upgrading |
+| upgrade | new CLI, `gofastr upgrade`, `gofastr agents sync` | upgrading |
 <!-- gofastr-batteries:end -->
 
 ## Project conventions

@@ -165,10 +165,13 @@ type check struct {
 	token  string // the copy's, for the cookie the request has
 }
 
-// checked sends r to serveToken by method, through the app's own middleware.
+// checked sends r to serveToken by method, through the app's own middleware. A GET
+// leaves r its body, which that middleware may read.
 func checked(r *http.Request, next http.Handler, method string) (made check) {
 	r = r.Clone(context.WithValue(r.Context(), checkKey{}, &made))
-	r.Method, r.URL.Path = method, tokenPath
+	if r.Method, r.URL.Path = method, tokenPath; method == http.MethodGet {
+		r.Body, r.ContentLength = http.NoBody, 0
+	}
 	next.ServeHTTP(unread{http.Header{}}, r)
 	return made
 }

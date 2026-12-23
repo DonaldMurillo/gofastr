@@ -280,6 +280,34 @@ func TestWhatRunsBesideATransactionIsLetInWithIt(t *testing.T) {
 	}
 }
 
+// A statement that was refused only after its context began a transaction is
+// let in with it.
+func TestAStatementThatWaitsIsLetInWithATransaction(t *testing.T) {
+	db := open(t)
+	var tx *sql.Tx
+	var ctx context.Context
+	asked, left := 0, 0
+	ctx = guard.With(t.Context(), func(context.Context, bool) (func(), error) {
+		if asked++; asked == 1 {
+			var err error
+			if tx, err = db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true}); err != nil {
+				t.Fatal(err)
+			}
+			return nil, errNo
+		}
+		return func() { left++ }, nil
+	})
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM t`).Scan(new(int)); err != nil {
+		t.Errorf("a read beside the transaction: %v", err)
+	}
+	if left != 0 {
+		t.Error("left before the transaction was over")
+	}
+	if err := tx.Rollback(); err != nil || left != 1 {
+		t.Errorf("left %d times after it, want 1: %v", left, err)
+	}
+}
+
 // Of two transactions that asked at the same time, each lets work in beside it.
 func TestTheEndOfOneTransactionLeavesTheOther(t *testing.T) {
 	db := open(t)
@@ -476,6 +504,53 @@ func TestABeginOrEndThatFailsChangesNothing(t *testing.T) {
 	step(ctx, "BEGIN IMMEDIATE", false, []bool{false, false}, 2)
 }
 
+// fake is a driver whose connections are what it returns.
+type fake func() guard.Conn
+
+func (f fake) OpenConnector(string) (driver.Connector, error) { return f, nil }
+func (f fake) Open(string) (driver.Conn, error)               { return f(), nil }
+func (f fake) Driver() driver.Driver                          { return f }
+func (f fake) Connect(context.Context) (driver.Conn, error)   { return f(), nil }
+
+func openFake(t *testing.T, f fake) *sql.DB {
+	t.Helper()
+	c, err := guard.Driver(f).(driver.DriverContext).OpenConnector("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := sql.OpenDB(c)
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// stuck is a connection whose transaction does not end.
+type stuck struct{ guard.Conn }
+
+func (stuck) InTransaction() bool                { return true }
+func (stuck) IsValid() bool                      { return true }
+func (stuck) ResetSession(context.Context) error { return nil }
+func (stuck) Close() error                       { return nil }
+
+func (stuck) ExecContext(_ context.Context, text string, _ []driver.NamedValue) (driver.Result, error) {
+	if text == "ROLLBACK" {
+		return nil, errNo
+	}
+	return driver.RowsAffected(0), nil
+}
+
+func TestATransactionThatCannotEndTakesItsConnectionAlong(t *testing.T) {
+	opened, a := 0, &asker{}
+	db := openFake(t, func() guard.Conn { opened++; return stuck{} })
+	for range 2 {
+		if _, err := db.ExecContext(a.with(t), "BEGIN"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if opened != 2 || a.left != 2 {
+		t.Errorf("%d connections, left %d times; want 2 and 2", opened, a.left)
+	}
+}
+
 type panicking struct{ guard.Conn }
 
 func (panicking) InTransaction() bool { return false }
@@ -484,20 +559,8 @@ func (panicking) ExecContext(context.Context, string, []driver.NamedValue) (driv
 	panic("the driver")
 }
 
-type panics struct{}
-
-func (p panics) OpenConnector(string) (driver.Connector, error) { return p, nil }
-func (p panics) Open(string) (driver.Conn, error)               { return p.Connect(context.Background()) }
-func (p panics) Driver() driver.Driver                          { return p }
-func (p panics) Connect(context.Context) (driver.Conn, error)   { return panicking{}, nil }
-
 func TestAStatementThatPanicsLeaves(t *testing.T) {
-	c, err := guard.Driver(panics{}).(driver.DriverContext).OpenConnector("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, a := sql.OpenDB(c), &asker{}
-	defer db.Close()
+	db, a := openFake(t, func() guard.Conn { return panicking{} }), &asker{}
 	func() {
 		defer func() {
 			if recover() == nil {

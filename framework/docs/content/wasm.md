@@ -106,7 +106,7 @@ func signIn(w http.ResponseWriter, r *http.Request) {
 - The server sees `Sec-Fetch-Dest: empty` on a page visit passed on this way. `Origin`, `Sec-Fetch-Site` and `SameSite` cookies are as without the app.
 - A server answer with `Clear-Site-Data: "storage"` deletes the app's database and stops the app in that browser. `battery/auth` sends it on sign-out. Use `WithLogoutClearSiteData` on the server if the data has to stay. The app's own answers do not delete anything.
 
-[Local-first apps](local-first.md) are built on this: the person signs in on your server, their browser keeps a copy of their rows, and the two sync.
+[Local-first apps](local-first.md) (experimental) are built on this: the person signs in on your server, their browser keeps a copy of their rows, and the two sync.
 
 A Cloudflare build removes the header and sends the handler's own answer.
 

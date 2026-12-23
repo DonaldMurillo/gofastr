@@ -1,6 +1,8 @@
 // Package guard has the SQL run with a context ask first, so that who made the
 // context can refuse what still uses it later. The SQLite of an app compiled to
 // WebAssembly is guarded.
+//
+// EXPERIMENTAL: the API may change in any release; pin a version.
 package guard
 
 import (
@@ -49,7 +51,13 @@ func (w *with) ask(ctx context.Context, inTx bool) (*pass, error) {
 		return p, nil
 	}
 	leave, err := w.enter(ctx, inTx)
-	return &pass{leave: leave, conns: 1}, err
+	if err == nil {
+		return &pass{leave: leave, conns: 1}, nil
+	}
+	if p := w.beside(); p != nil { // began while enter waited
+		return p, nil
+	}
+	return nil, err
 }
 
 func (w *with) beside() *pass {

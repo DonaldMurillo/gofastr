@@ -53,7 +53,7 @@ invariants:
       - test: sqlite/stdlib.TestDriverReportsAFailureAfterTheFirstRow
       - test: sqlite/stdlib.TestDriverInWebAssembly
   - id: guarded-sql-asks-first
-    rule: A statement or BeginTx with a context made by guard.With, or one made from it, calls its Enter before it runs, told whether somebody else's transaction is open, does not run when that refuses, and calls leave once it ran. A transaction, whatever began it, asks each With once and calls leave when SQLite says that it is over; until then what the With runs on another connection is let in with it. One that somebody asked left open is rolled back as its connection goes back to the pool, so that others never get it. The WebAssembly driver is guarded; the native one is not.
+    rule: A statement or BeginTx with a context made by guard.With, or one made from it, calls its Enter before it runs, told whether somebody else's transaction is open, does not run when that refuses, and calls leave once it ran. A transaction, whatever began it, asks each With once and calls leave when SQLite says that it is over; until then what the With runs on another connection is let in with it, also a statement that was already waiting for Enter. One that somebody asked left open is rolled back as its connection goes back to the pool, so that others never get it. The WebAssembly driver is guarded; the native one is not.
     enforced_by:
       - test: sqlite/guard.TestEveryStatementAsksFirst
       - test: sqlite/guard.TestATransactionAsksOnceAndLeavesWhenItIsOver
@@ -61,7 +61,9 @@ invariants:
       - test: sqlite/guard.TestATextThatHoldsATransactionLeavesAtItsEnd
       - test: sqlite/guard.TestWhatRunsBesideATransactionIsLetInWithIt
       - test: sqlite/guard.TestTheEndOfOneTransactionLeavesTheOther
+      - test: sqlite/guard.TestAStatementThatWaitsIsLetInWithATransaction
       - test: sqlite/guard.TestATransactionNobodyEndsIsRolledBack
+      - test: sqlite/guard.TestATransactionThatCannotEndTakesItsConnectionAlong
       - test: sqlite/guard.TestRowsOutliveTheGuard
       - test: sqlite/stdlib.TestDriverInWebAssembly
 decisions:

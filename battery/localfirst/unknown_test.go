@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/sqlite/guard"
 	"github.com/lib/pq"
 )
 
@@ -257,6 +258,20 @@ func TestACommitThatTakesItsTimeIsWaitedFor(t *testing.T) {
 		s.waitsFor(t, "committed", (*sql.Tx).Commit, true)
 		s.waitsFor(t, "rolled back", (*sql.Tx).Rollback, false)
 	})
+}
+
+// Nobody waits for the answer any more, and the question must still end.
+func TestAskingForACommitHasALimit(t *testing.T) {
+	t.Parallel()
+	_, b := anaOn(t, variant{})
+	limited := false
+	ctx := guard.With(t.Context(), func(ctx context.Context, _ bool) (func(), error) {
+		_, limited = ctx.Deadline()
+		return nil, errOnlyAsking
+	})
+	if _, err := (&server{app: b.copy.app}).applied(ctx, receipt{}); err != nil || !limited {
+		t.Errorf("asked with a limit: %v, %v", limited, err)
+	}
 }
 
 func (h *half) waitsFor(t *testing.T, name string, end func(*sql.Tx) error, want bool) {
