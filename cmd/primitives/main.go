@@ -16,7 +16,7 @@
 //	                            else does the job of a file it changed
 //	primitives stop             Stop hook (Claude Code, Codex, Antigravity, omp): sends the
 //	                            agent back while changed packages fail vet/tests or rules
-//	primitives judge [--base <ref>] [--json]
+//	primitives judge [--json] [--base <ref> | <path>...]
 //	                            list the judged questions that apply to the changed files
 //	primitives prove [--base <ref>] [--plan]
 //	                            break each guard the change adds or edits and run the tests
@@ -513,8 +513,7 @@ func reportStale(c *primitives.Registry, stale map[string]string, stderr io.Writ
 	return 1
 }
 
-func judge(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
-	base, asJSON := defaultBaseRef(c.Root), false
+func judgeArgs(root string, args []string) (base string, files []string, asJSON, ok bool) {
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--json":
@@ -522,15 +521,32 @@ func judge(c *primitives.Registry, args []string, stdout, stderr io.Writer) int 
 		case args[i] == "--base" && primitives.HasRevision(args, i):
 			i++
 			base = args[i]
+		case args[i] != "" && !strings.HasPrefix(args[i], "-"):
+			files = append(files, relPath(root, args[i]))
 		default:
-			fmt.Fprintln(stderr, "usage: primitives judge [--base <ref>] [--json]")
-			return 2
+			return "", nil, false, false
 		}
 	}
-	_, changed, err := branchChanges(c.Root, base)
-	if err != nil {
-		fmt.Fprintf(stderr, "primitives: %v\n", err)
+	return base, files, asJSON, base == "" || len(files) == 0
+}
+
+func judge(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
+	base, changed, asJSON, ok := judgeArgs(c.Root, args)
+	if !ok {
+		fmt.Fprintln(stderr, "usage: primitives judge [--json] [--base <ref> | <path>...]")
 		return 2
+	}
+	against := ""
+	if len(changed) == 0 {
+		if base == "" {
+			base = defaultBaseRef(c.Root)
+		}
+		against = " against " + base
+		var err error
+		if _, changed, err = branchChanges(c.Root, base); err != nil {
+			fmt.Fprintf(stderr, "primitives: %v\n", err)
+			return 2
+		}
 	}
 	checks := c.Checks(changed)
 	if asJSON {
@@ -548,7 +564,7 @@ func judge(c *primitives.Registry, args []string, stdout, stderr io.Writer) int 
 	for _, check := range checks {
 		fmt.Fprintf(stdout, "%s/%s\n  rule: %s\n  ask:  %s\n  in:   %s\n", check.Primitive, check.Invariant, check.Rule, check.Question, strings.Join(check.Files, ", "))
 	}
-	fmt.Fprintf(stdout, "primitives: %d judged question(s) apply to %d changed file(s) against %s\n", len(checks), len(changed), base)
+	fmt.Fprintf(stdout, "primitives: %d judged question(s) apply to %d changed file(s)%s\n", len(checks), len(changed), against)
 	return 0
 }
 

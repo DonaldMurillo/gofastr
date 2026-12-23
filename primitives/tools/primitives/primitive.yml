@@ -48,6 +48,10 @@ invariants:
     enforced_by:
       - test: cmd/primitives.TestStrictCommandsAndIndex
       - test: cmd/primitives.TestMixedCaseSettingsCannotHideAnOptOut
+  - id: judge-takes-paths
+    rule: judge given paths asks about those files alone, without reading Git, and refuses --base beside them.
+    enforced_by:
+      - test: cmd/primitives.TestCheckBeforeFirstCommit
   - id: check-before-first-commit
     rule: Before HEAD exists, check and judge include indexed and untracked project files and check --staged sees only the index. Invalid explicit base references still fail.
     enforced_by:
