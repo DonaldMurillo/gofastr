@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -206,7 +207,8 @@ func removeLinuxInstallation(apps *os.Root, name string, bundle *linuxbundle.Bun
 			return fmt.Errorf("partial uninstall; retained remaining installation files: %w", err)
 		}
 	}
-	for _, entry := range []string{linuxbundle.ManifestName, linuxInstallReceiptName, "bin"} {
+	rest := append(bundle.Manifest.Dirs(), linuxInstallReceiptName, linuxbundle.ManifestName)
+	for _, entry := range slices.Backward(rest) {
 		if err := bundle.Root.Remove(entry); err != nil {
 			return err
 		}

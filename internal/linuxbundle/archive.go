@@ -64,6 +64,9 @@ func WithManifest(m Manifest, entries []Entry) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(data) >= MaxManifest {
+		return nil, fmt.Errorf("the bundle's %s is larger than %d bytes; package fewer files or shorter names", ManifestName, MaxManifest)
+	}
 	return append(entries, Entry{Name: ManifestName, Mode: 0o644, Data: append(data, '\n')}), nil
 }
 

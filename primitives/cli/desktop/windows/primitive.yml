@@ -3,13 +3,14 @@ summary: The Windows side of gofastr desktop build and run - the GUI executable 
 code:
   - cmd/gofastr/internal/desktopcmd/desktop_build_windows.go
   - cmd/gofastr/internal/desktopcmd/desktop_sign_windows.go
+  - cmd/gofastr/internal/desktopcmd/desktop_windows_bundle.go
   - cmd/gofastr/internal/desktopcmd/desktop_windows_version.go
   - cmd/gofastr/internal/desktopcmd/desktop_version_parts.go
   - cmd/gofastr/internal/desktopcmd/desktop_run_windows.go
 docs:
   - framework/docs/content/desktop.md
 on_change:
-  - Every test here but TestWindowsVersionsUseCoreNumbers is built for Windows only, and the Windows job in .github/workflows/windows-init.yml runs each one an invariant here names; a new Windows-only enforcer joins that job's desktopcmd step in the same change, and GOOS=windows go vet checks the package builds.
+  - Every test here but TestWindowsVersionsUseCoreNumbers and those of desktop_windows_bundle.go is built for Windows only, and the Windows job in .github/workflows/windows-init.yml runs each one an invariant here names; a new Windows-only enforcer joins that job's desktopcmd step in the same change, and GOOS=windows go vet checks the package builds.
 invariants:
   - id: version-resource-from-core
     rule: windowsVersionParts takes up to four numeric components from the version's core, dropping a valid semver pre-release, and refuses an invalid suffix, a fifth component or a version over 256 characters.
@@ -26,13 +27,18 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/desktopcmd.TestCompareSDKPathsIsNumeric
   - id: zip-is-a-feed-archive
-    rule: The --zip archive holds one <name>/ directory with <name>.exe and WebView2Loader.dll and no timestamps, refuses a name that is not one plain path element, and is renamed over the destination only once fully written.
+    rule: The --zip archive holds one <name>/ directory with <name>.exe, WebView2Loader.dll and the <name>.resources folder when the build has one, and no timestamps, refuses a name that is not one plain path element, and is renamed over the destination only once fully written.
     enforced_by:
       - test: cmd/gofastr/internal/desktopcmd.TestWindowsZipIsAFeedArchive
+      - test: cmd/gofastr/internal/desktopcmd.TestWindowsZipHoldsItsResources
       - test: cmd/gofastr/internal/desktopcmd.TestZipWindowsBundleRefusesAPathName
       - test: cmd/gofastr/internal/desktopcmd.TestZipWindowsBundleKeepsTheOldArchiveOnFailure
+  - id: build-replaces-its-folder
+    rule: A build moves its <name>.resources folder, loader and executable into the output folder in that order, after removing the folder an earlier build left, also when this one has none.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestWindowsBuildReplacesItsResources
   - id: sign-last
-    rule: signtool runs after every resource update to the executable, and WebView2Loader.dll is never re-signed.
+    rule: The resources folder is signed first, then the executable takes its digest and every other resource update, then signtool signs the executable, and WebView2Loader.dll is never re-signed.
     judge: Does this change write to the Windows executable after signWindowsExecutable runs, or sign WebView2Loader.dll?
 decisions:
   - id: timestamp-by-default

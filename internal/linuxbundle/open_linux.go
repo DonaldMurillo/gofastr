@@ -46,73 +46,105 @@ func Open(dir string, installed, requireHost bool) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	fail := func(e error) (*Bundle, error) { root.Close(); return nil, e }
+	b, err := verify(root, installed, requireHost)
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	return b, nil
+}
+
+func verify(root *os.Root, installed, requireHost bool) (*Bundle, error) {
 	raw, err := ReadFile(root, ManifestName, MaxManifest)
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
 	manifest, err := ParseManifest(raw)
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
 	arch := strings.TrimPrefix(manifest.Platform, "linux-")
 	if requireHost && arch != runtime.GOARCH {
-		return fail(fmt.Errorf("bundle architecture %s does not match this host's %s", arch, runtime.GOARCH))
+		return nil, fmt.Errorf("bundle architecture %s does not match this host's %s", arch, runtime.GOARCH)
 	}
-	expected := ExpectedFiles(manifest.ID)
-	if len(manifest.Files) != len(expected) {
-		return fail(fmt.Errorf("bundle must contain the fixed five-file payload"))
-	}
-	seen := make(map[string]bool)
-	for _, entry := range manifest.Files {
-		mode, ok := expected[entry.Path]
-		sum, e := hex.DecodeString(entry.SHA256)
-		maxSize := int64(maxPayloadFile)
-		if entry.Path == "bin/"+manifest.ID {
-			maxSize = MaxExecutable
-		}
-		if !ok || seen[entry.Path] || mode != entry.Mode || entry.Size < 0 || entry.Size > maxSize || e != nil || len(sum) != sha256.Size || entry.SHA256 != strings.ToLower(entry.SHA256) {
-			return fail(fmt.Errorf("invalid or duplicate bundle inventory entry %q", entry.Path))
-		}
-		seen[entry.Path] = true
-		if err = VerifyFile(root, entry); err != nil {
-			return fail(err)
-		}
-		if installed {
-			if err = VerifyInstalledMode(root, entry.Path, InstalledMode(entry.Mode)); err != nil {
-				return fail(err)
-			}
-		}
-	}
-	err = fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, e error) error {
-		if e != nil {
-			return e
-		}
-		if path == "." || path == "bin" {
-			if !d.IsDir() {
-				return fmt.Errorf("invalid bundle directory")
-			}
-			return nil
-		}
-		if (path == ManifestName || installed && path == ReceiptName || seen[path]) && d.Type().IsRegular() {
-			return nil
-		}
-		return fmt.Errorf("unexpected bundle entry %q; no unlisted files, links, or directories are installed or removed", path)
-	})
+	allowed, err := verifyInventory(root, manifest, installed)
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
-	if err = checkExecutable(root, "bin/"+manifest.ID, arch); err != nil {
-		return fail(fmt.Errorf("invalid bundle executable: %w", err))
+	if err := refuseUnlisted(root, manifest, allowed); err != nil {
+		return nil, err
+	}
+	if err := checkExecutable(root, "bin/"+manifest.ID, arch); err != nil {
+		return nil, fmt.Errorf("invalid bundle executable: %w", err)
 	}
 	icon, err := ReadFile(root, "icon.png", maxPayloadFile)
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
-	if err = ValidateIcon(icon); err != nil {
-		return fail(err)
+	if err := ValidateIcon(icon); err != nil {
+		return nil, err
 	}
 	return &Bundle{Root: root, Manifest: manifest, RawManifest: raw}, nil
+}
+
+// verifyInventory answers the file names the bundle may hold.
+func verifyInventory(root *os.Root, manifest Manifest, installed bool) (map[string]bool, error) {
+	seen := map[string]bool{}
+	for _, entry := range manifest.Files {
+		if seen[entry.Path] {
+			return nil, fmt.Errorf("duplicate bundle inventory entry %q", entry.Path)
+		}
+		seen[entry.Path] = true
+		if err := checkEntry(entry, manifest.ID); err != nil {
+			return nil, fmt.Errorf("invalid bundle inventory entry %q: %w", entry.Path, err)
+		}
+		if err := VerifyFile(root, entry); err != nil {
+			return nil, err
+		}
+		if installed {
+			if err := VerifyInstalledMode(root, entry.Path, InstalledMode(entry.Mode)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for name := range ExpectedFiles(manifest.ID) {
+		if !seen[name] {
+			return nil, fmt.Errorf("bundle inventory has no %q", name)
+		}
+	}
+	seen[ManifestName] = true
+	seen[ReceiptName] = installed
+	return seen, nil
+}
+
+func checkEntry(entry File, id string) error {
+	limit, err := entry.maxSize(id)
+	if err != nil {
+		return err
+	}
+	if entry.Size < 0 || entry.Size > limit {
+		return errors.New("size out of range")
+	}
+	if sum, err := hex.DecodeString(entry.SHA256); err != nil || len(sum) != sha256.Size || entry.SHA256 != strings.ToLower(entry.SHA256) {
+		return errors.New("not a lowercase sha256")
+	}
+	return nil
+}
+
+func refuseUnlisted(root *os.Root, manifest Manifest, files map[string]bool) error {
+	dirs := map[string]bool{".": true}
+	for _, dir := range manifest.Dirs() {
+		dirs[dir] = true
+	}
+	return fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && dirs[name] || d.Type().IsRegular() && files[name] {
+			return nil
+		}
+		return fmt.Errorf("unexpected bundle entry %q; no unlisted files, links, or directories are installed or removed", name)
+	})
 }
 
 func checkExecutable(root *os.Root, name, arch string) error {
@@ -150,11 +182,13 @@ func OpenInstalled(dir, id string) (*Bundle, Receipt, error) {
 		return nil, Receipt{}, err
 	}
 	fail := func(e error) (*Bundle, Receipt, error) { b.Close(); return nil, Receipt{}, e }
-	for _, target := range []struct {
-		name string
-		mode fs.FileMode
-	}{{".", 0o700}, {"bin", 0o700}, {ManifestName, 0o600}, {ReceiptName, 0o600}} {
-		if err = VerifyInstalledMode(b.Root, target.name, target.mode); err != nil {
+	for _, dir := range append(b.Manifest.Dirs(), ".") {
+		if err = VerifyInstalledMode(b.Root, dir, 0o700); err != nil {
+			return fail(err)
+		}
+	}
+	for _, name := range []string{ManifestName, ReceiptName} {
+		if err = VerifyInstalledMode(b.Root, name, 0o600); err != nil {
 			return fail(err)
 		}
 	}
@@ -220,10 +254,12 @@ func ReadInstalled(dir, id string) (Manifest, Receipt, error) {
 // order; on its own failure it has removed the file it failed on.
 func Populate(src *Bundle, dest *os.Root) ([]string, error) {
 	var created []string
-	if err := dest.Mkdir("bin", 0o700); err != nil {
-		return created, err
+	for _, dir := range src.Manifest.Dirs() {
+		if err := dest.Mkdir(dir, 0o700); err != nil {
+			return created, err
+		}
+		created = append(created, dir)
 	}
-	created = append(created, "bin")
 	for _, entry := range src.Manifest.Files {
 		if err := CopyFile(src.Root, dest, entry); err != nil {
 			return created, err

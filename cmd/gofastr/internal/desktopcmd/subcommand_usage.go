@@ -22,7 +22,7 @@ Linux/arm64).
         [--notarize] [--notary-profile=<name>] [--entitlements=<plist>]
         [--timestamp-url=<url>|none] [--zip] (Windows only)
         [--scheme=<scheme>] [--format=executable|tar.gz (Linux only)]
-        [--launch-args=<args>] [--ldflags=<flags>]
+        [--resources=<dir>] [--launch-args=<args>] [--ldflags=<flags>]
         On Linux, writes <o>/<Name> as a CGO-free ELF executable for
         the current architecture (or GOARCH=amd64/arm64). Install GTK 3
         and WebKitGTK 4.1 on the target machine. --format=tar.gz opts
@@ -73,6 +73,11 @@ Linux/arm64).
         default. --zip writes <o>/<Name>-<version>-windows-amd64.zip,
         the auto-update archive gofastr desktop feed signs.
         Notarization is macOS-only.
+        --resources=<dir> packages a folder of files and helper programs
+        with the app, which finds it with desktop.ResourceDir(). Linux
+        needs --format=tar.gz. Programs in it are signed with the app on
+        macOS, and on Windows when they have no signature. Links are
+        refused.
         --launch-args=desktop bakes in the arguments a double-clicked
         executable starts with, for a binary whose desktop mode is a
         subcommand; main reads them through desktop.LaunchArgs(os.Args[1:]).
