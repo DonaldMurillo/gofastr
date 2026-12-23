@@ -100,9 +100,9 @@ type Select struct {
 	// Action receives the area, which its handler reads with SelectedArea. It
 	// is a GET without WithConfirm, because it reads. Required.
 	Action interactive.Action
-	// Area is the area already marked, if any, cut to the drawing. Another area
-	// the reader marked goes when a new drawing replaces this one, unless the
-	// server says it here.
+	// Area is the area already marked, if any, cut to the drawing. Another one
+	// the server took from the reader goes when a new drawing replaces this one,
+	// unless the server says it here.
 	Area Rect
 	// Ctx resolves the text that tells a screen reader user the keys and where
 	// the box is; nil uses English.

@@ -389,6 +389,20 @@ func TestTextOutsideThePicture(t *testing.T) {
 		},
 		"stroke": func(c *canvas.Context) { c.SetLineWidth(12); c.StrokeText("AW Y  V", 0, 40) },
 		"turned": func(c *canvas.Context) { c.Rotate(0.2); c.StrokeText("AWAY from here", 0, 20) },
+		"steep":  func(c *canvas.Context) { c.Rotate(0.8); c.FillText("AWAY from here", 0, 10) },
+		"wide pen": func(c *canvas.Context) {
+			c.Scale(4, 1)
+			c.SetLineWidth(6)
+			c.SetMiterLimit(1)
+			c.StrokeText("A Y", 0, 40)
+		},
+		"square ends": func(c *canvas.Context) {
+			c.SetLineWidth(24)
+			c.SetMiterLimit(1)
+			c.SetLineCap(canvas.SquareCap)
+			c.SetLineDash(1, 40)
+			c.StrokeText("X  W  O  X  A", 0, 40)
+		},
 	} {
 		render := func(width int, left float64) *image.RGBA {
 			img, err := canvaspng.Render(canvas.Config{Width: width, Height: 60, Label: name, Draw: func(c *canvas.Context) {
