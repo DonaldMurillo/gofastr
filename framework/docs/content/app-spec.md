@@ -263,7 +263,7 @@ By default, `gofastr generate app` writes a flat `package main` at the module ro
 - `main.go` — entrypoint and server startup; `main` calls `framework.MainFunc(buildApp)`, so the built binary also runs `./app migrate`, and `buildApp` holds the setup ([deploy](deploy.md#running-migrations-from-the-app-binary))
 - `app.go` — `RegisterGenerated` wiring (DB, auth, theme, admin, entityui); it returns the auth battery's setup error, and `buildApp` returns it to `framework.MainFunc`
 - `screens_register.go` — mounts every screen in declaration order
-- `screen_<name>.go` — one file per screen; screens bound to an entity share `screen_<entity>_crud.go`
+- `screen_<name>.go` — one file per screen; screens bound to an entity share `screen_<entity>_crud.go`. `gofastr validate` warns about a screen named like a test or a system, such as `smoke_test` or `maintenance_windows`: Go leaves such a file out of other builds, where the page answers 404
 - `entities/` — one `<entity>.go` per entity plus `register.go` and `events.go`. Go builds a file such as `user_windows.go` on one system only and `notes_test.go` only in tests, so an entity with a name like that gets `user_windows_.go`
 - `extensions.go` — always written; holds the `entityui` extensions you add beside the generated screens
 - `stubs.go` — written when the spec declares hooks, middleware, plugins, helpers, or a seed. Endpoint handlers go in the file each endpoint names
@@ -308,7 +308,7 @@ endpoints:
     mcp: true
 ```
 
-Allowed keys per endpoint: `name`, `entity`, `method`, `path`, `handler`, `description`, `mcp`, `public`, and `hints`. The handler's file is one of its own: `entities/<entity>.go` belongs to the generator and is refused. See [Custom endpoints](endpoints.md) for implementing the handler, configuring `MCPGate`, and setting MCP tool hints.
+Allowed keys per endpoint: `name`, `entity`, `method`, `path`, `handler`, `description`, `mcp`, `public`, and `hints`. The handler's file is one of its own: `entities/<entity>.go` belongs to the generator and is refused. `gofastr validate` warns about a file Go builds on one system only, such as `entities/refund_windows.go`, since the app does not build on the others. See [Custom endpoints](endpoints.md) for implementing the handler, configuring `MCPGate`, and setting MCP tool hints.
 
 ## Additive generation (`--add`)
 
