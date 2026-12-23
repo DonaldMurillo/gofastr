@@ -96,7 +96,7 @@ invariants:
     enforced_by:
       - test: internal/wasmhost.TestSQLiteIsTheOneTheNoticesName
   - id: node-ends-when-its-tests-do
-    rule: A script run by wasmtest ends as soon as Node's main thread is about to exit, and the exit code Node had then decides; a failing test, a script that does not load, runs to its end without a test, exits before its top level is done or never ends, a worker thread or child process that ends first and a file the script brings under a name the runner uses never count as a pass.
+    rule: A script run by wasmtest ends as soon as Node's main thread is about to exit, and the exit code Node had then decides; a failing test, a script that does not load, runs to its end without a test, exits before its top level is done or never ends, a worker thread or child process that ends first and a file the script brings under a name the runner uses never count as a pass. This holds for what the script does until its top level is done and the tests added by then have ended; Node waits for nothing added later.
     enforced_by:
       - test: internal/wasmhost/wasmtest.TestScriptEndsWhenItsTestsDo
 decisions:
@@ -169,5 +169,7 @@ decisions:
         why: Every such hang would still cost the limit, and the runner would have to read the reporter's text to know the tests had passed.
       - option: Turn V8's background work off with a flag.
         why: An app of 60 MB compiles in the background, and the flags that stop it differ between Node versions.
+      - option: Drop --test-force-exit, so that Node also waits for tests added late.
+        why: The Go app a script starts keeps running, so Node would stay until the limit after the tests had passed.
     revisit_if: Node ends without waiting for V8's background threads.
     upholds: [node-ends-when-its-tests-do]
