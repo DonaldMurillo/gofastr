@@ -1,10 +1,8 @@
 package ecommerce_test
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,7 +15,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/servertest"
 )
 
 // The storefront's catalog reads open and gates every write behind a
@@ -35,7 +34,7 @@ const (
 // database, so tests stay independent.
 func startShopfront(t *testing.T) string {
 	t.Helper()
-	base, err := servingAt(t, shopfront(t, buildShopfront(t), "localhost:0"))
+	base, err := servertest.Start(t, shopfront(t, buildShopfront(t), "localhost:0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,50 +91,6 @@ func shopfront(t *testing.T, bin, addr string) *exec.Cmd {
 	return srv
 }
 
-// servingAt starts srv and returns the base URL it prints once it has bound
-// its port, or an error with what it printed if it ends first.
-func servingAt(t *testing.T, srv *exec.Cmd) (string, error) {
-	t.Helper()
-	out, in := io.Pipe()
-	srv.Stdout, srv.Stderr = in, in
-	if err := srv.Start(); err != nil {
-		return "", err
-	}
-	go func() { _ = in.CloseWithError(srv.Wait()) }()
-
-	var printed strings.Builder
-	serving, ended := make(chan string, 1), make(chan struct{})
-	go func() {
-		defer close(ended)
-		for lines := bufio.NewReader(out); ; {
-			line, err := lines.ReadString('\n')
-			printed.WriteString(line)
-			if base, ok := strings.CutPrefix(line, "Server running at "); ok {
-				serving <- strings.TrimSpace(base)
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-	t.Cleanup(func() {
-		_ = srv.Process.Kill()
-		<-ended
-		if t.Failed() {
-			t.Logf("the server printed:\n%s", printed.String())
-		}
-	})
-
-	select {
-	case base := <-serving:
-		return base, nil
-	case <-ended:
-		return "", fmt.Errorf("the server ended before it served:\n%s", printed.String())
-	case <-time.After(time.Minute):
-		return "", errors.New("the server printed no address within a minute")
-	}
-}
-
 // TestShopfrontIsTheServerThatAnswers holds a port with a server that says
 // yes to everything, as another package's test can.
 func TestShopfrontIsTheServerThatAnswers(t *testing.T) {
@@ -146,11 +101,11 @@ func TestShopfrontIsTheServerThatAnswers(t *testing.T) {
 	defer other.Close()
 	bin := buildShopfront(t)
 
-	base, err := servingAt(t, shopfront(t, bin, other.Listener.Addr().String()))
+	base, err := servertest.Start(t, shopfront(t, bin, other.Listener.Addr().String()))
 	if err == nil || !strings.Contains(err.Error(), other.Listener.Addr().String()) {
 		t.Errorf("on a port that is taken: base %q, error %v, want the bind error", base, err)
 	}
-	base, err = servingAt(t, shopfront(t, bin, "localhost:0"))
+	base, err = servertest.Start(t, shopfront(t, bin, "localhost:0"))
 	if err != nil {
 		t.Fatal(err)
 	}
