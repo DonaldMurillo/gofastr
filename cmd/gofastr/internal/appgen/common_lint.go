@@ -2,7 +2,9 @@ package appgen
 
 import (
 	"fmt"
+	"path"
 	"slices"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
@@ -24,6 +26,7 @@ func CommonLintFindings(bp appspec.AppSpec, navRoot string, order ...LintOrder) 
 	out = append(out, messages(LintNavHrefs(bp, navRoot))...)
 	out = append(out, messages(LintLocaleRoutes(bp))...)
 	out = append(out, messages(lintScreenFiles(bp))...)
+	out = append(out, messages(lintEndpointFiles(bp))...)
 	if slices.Contains(order, ModuleCollisionsFirst) {
 		return slices.Insert(out, 0, collisions...)
 	}
@@ -52,6 +55,24 @@ func lintScreenFiles(bp appspec.AppSpec) []screenFileFinding {
 		file := appspec.ScreenFileName(screen.Name)
 		if _, crud := appspec.ScreenEntityRef(screen); !crud && !project.BuiltOnEverySystem(file) {
 			findings = append(findings, screenFileFinding{screen.Name, screen.Route, file})
+		}
+	}
+	return findings
+}
+
+type endpointFileFinding struct {
+	Endpoint, File, Func string
+}
+
+func (f endpointFileFinding) Message() string {
+	return fmt.Sprintf("endpoint %q has its handler in %s. Go reads the end of that name as an operating system or a CPU type and leaves the file out of the other builds, which then stop at \"undefined: %s\". Give the file another name, such as %s_endpoint.go.", f.Endpoint, f.File, f.Func, strings.TrimSuffix(f.File, ".go"))
+}
+
+func lintEndpointFiles(bp appspec.AppSpec) []endpointFileFinding {
+	var findings []endpointFileFinding
+	for _, e := range bp.Endpoints {
+		if file := e.HandlerFile(); !project.BuiltOnEverySystem(path.Base(file)) {
+			findings = append(findings, endpointFileFinding{e.Name, file, e.HandlerName()})
 		}
 	}
 	return findings

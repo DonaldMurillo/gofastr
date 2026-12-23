@@ -27,6 +27,10 @@ invariants:
     rule: A screen whose own file go/build would leave out of some builds, or keep for tests, is flagged with the file and the route that answers 404, and one drawn in its entity's _crud file stays quiet.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestScreenFileLeftOutOfTheBuildWarns
+  - id: endpoint-file-left-out-warns
+    rule: An endpoint whose handler file go/build would leave out of some builds is flagged with the file and the handler those builds find undefined.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestEndpointFileLeftOutOfTheBuildWarns
   - id: post-form-ignores-other-hosts
     rule: A custom_form whose action names another host, or a scheme other than http or https, is not flagged as posting to a screen.
     enforced_by:

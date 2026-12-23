@@ -209,6 +209,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr validate` and `gofastr generate` warn about an endpoint whose handler
+  file has a name that Go builds on one system only, such as
+  `entities/refund_windows.go`. The app then failed to build elsewhere with
+  "undefined" for a handler that was there.
 - A program that ends well and leaves another one running no longer counts as
   failed when it is a CLI plugin asked for its manifest, a command extension of
   the code generator, a tool the service battery runs, or the generate step of
