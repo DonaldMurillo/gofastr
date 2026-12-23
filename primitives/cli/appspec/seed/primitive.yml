@@ -61,7 +61,7 @@ invariants:
       - test: cmd/gofastr/internal/appspec.TestSeedCountKeepsValuesThatFit
       - test: cmd/gofastr.TestAppSpecSeed_OwnerScopedRowsOnFreshDB
   - id: validate-refuses-rows-the-first-start-refuses
-    rule: Validate refuses, naming the entity and the field, a written or generated seed row that leaves a required field without a value, repeats a unique value, or names an uploaded file; a field with a default, one the server fills, the owner field and any entity with a before_create hook are left alone.
+    rule: Validate refuses, naming the entity and the field, a written or generated seed row that leaves a required field without a value, repeats a unique value, or names an uploaded file; a field with a default, one the server fills, the owner field and any entity with a before_create hook are left alone. A hidden or read-only field counts as its default, because a create skips the value a row gives it.
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestSeedRefusesWhatTheFirstStartRefuses
       - test: cmd/gofastr/internal/appspec.TestSeedAcceptsWhatTheFirstStartAccepts
