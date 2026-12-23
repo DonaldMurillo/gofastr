@@ -209,6 +209,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A hybrid search over `PgVectorStore` returns an error when Postgres fails while its
+  word matches are read. It answered from the vector search alone, or with nothing, as
+  if no document held the words.
 - Kiln names what to change, with a hint, in the cases that still answered "internal
   error": an index named like a table, a many-to-many relation with a wrong target or
   table, text ids under an `int` id, and a file field whose name storage cannot hold.
