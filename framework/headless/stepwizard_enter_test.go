@@ -54,7 +54,7 @@ func TestE2E_StepWizardEnterInAFieldSubmitsNext(t *testing.T) {
 			window.__by = String(fd.getAll('wizard_action'));
 		})`),
 		chromedp.Focus(chromedp.ID(`wf`)),
-		chromedp.KeyEvent("\r"),
+		chromedptest.PressEnter(),
 	); err != nil {
 		t.Fatal(err)
 	}

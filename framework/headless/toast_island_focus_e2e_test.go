@@ -51,7 +51,7 @@ func islandToastReturnsFocus(t *testing.T, test islandToastCase) {
 	}
 	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('origin').focus(); document.querySelector('#server-toast [data-hui-toast-dismiss]').focus()`),
-		chromedp.KeyEvent("\r"),
+		chromedptest.PressEnter(),
 	)
 	waitSignal(t, requested, 5*time.Second, "dismiss did not reach its Island endpoint")
 	want := "origin"

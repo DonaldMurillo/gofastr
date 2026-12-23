@@ -119,13 +119,15 @@ var does = map[string]func(p *painter, a args) error{
 	"clearRect":   plain((*painter).clearRect),
 	"fillCircles": plain((*painter).fillCircles),
 	"fillText": func(p *painter, a args) error {
-		return p.text(a, func(shape path) error {
+		return p.text(a, 0, func(shape path) error {
 			p.draw(shape.polygons(), false, p.fill.under(p.m))
 			return nil
 		})
 	},
-	"strokeText": func(p *painter, a args) error { return p.text(a, p.strokePath) },
-	"drawImage":  (*painter).drawImage,
+	"strokeText": func(p *painter, a args) error {
+		return p.text(a, p.pen.width/2*max(p.pen.miter, math.Sqrt2), p.strokePath)
+	},
+	"drawImage": (*painter).drawImage,
 	"label": plain(func(p *painter, a args) {
 		p.labels = append(p.labels, label{arg[canvas.LabelText](a, 0), p.m.at(a.n[0], a.n[1])})
 	}),
@@ -325,7 +327,8 @@ func (p *painter) drawShadow(shapes []polygon, evenOdd bool, src source) {
 	p.put(shade, p.shadow.color, p.alpha)
 }
 
-func (p *painter) text(a args, draw func(path) error) error {
+// text leaves out the letters that end further than reach from the picture.
+func (p *painter) text(a args, reach float64, draw func(path) error) error {
 	face, err := p.faces.find(p.font)
 	if err != nil {
 		return err
@@ -352,9 +355,13 @@ func (p *painter) text(a args, draw func(path) error) error {
 		// Browsers put level text on a whole pixel.
 		m.f = math.Round(m.f)
 	}
+	views := p.views()
+	for i, v := range views {
+		views[i] = v.grown(reach*(math.Abs(p.m.a)+math.Abs(p.m.c)), reach*(math.Abs(p.m.b)+math.Abs(p.m.d)))
+	}
 	var shape path
 	for _, g := range line {
-		if err := p.faces.outline(&shape, face, m, g); err != nil {
+		if err := p.faces.outline(&shape, face, m, g, views); err != nil {
 			return err
 		}
 	}

@@ -27,6 +27,17 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab
+  changes only the HTML and CSS that differ. Typed text, focus, scroll and
+  open dialogs stay. A changed script or route, an edit to a part the page
+  has changed since it loaded, or any other change the tab cannot apply
+  safely is still a full reload, and the browser console says why. A
+  build error now shows in a panel over the page instead of replacing it.
+  In dev the tab requests each page and its files again after it loads, so
+  a screen's `Load` runs two or three times per visit. Set
+  `GOFASTR_DEV_SWAP=0` for a full reload every time. See
+  [Dev livereload](framework/docs/content/dev-livereload.md#hot-swap).
+
 - **`gofastr dev` shows a coding agent what the terminal shows, by
   default.** The MCP tool `dev_status` reports the build state, compiler
   error or crash. `dev_output` returns recent build and app output, panics
@@ -213,6 +224,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr upgrade --apply` no longer leaves a compiled program in an app
+  whose only package is `main`. Delete the file named after your module if
+  it left one.
 - **Fixes from three timed first-app runs** ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)):
   - Hooks no longer receive the `_csrf` form field.
   - An in-process write or a hook may set a Timestamp to a `time.Time`.
@@ -225,6 +239,10 @@ few lines, and link the PR or the docs page for the rest.
   - An entity named in both `Related` and `RelatedAt` is listed once.
   - The docs cover `Extensions.FilesURL`, `RelatedAt`, and the names MCP
     tools use for arguments and answers.
+  - The admin's audit page, dashboard and Activity tab show the name
+    `UI.WithActorName` gives when no account matches the actor. They
+    showed the raw id. An account's email still comes first
+    ([Admin](framework/docs/content/admin.md#what-it-mounts)).
 - A checkbox or radio that posts on click goes back when the server
   refuses the choice or does not answer, or the reader declines its
   `data-cui-confirm` question. The page showed a choice the server did not
@@ -293,6 +311,9 @@ few lines, and link the PR or the docs page for the rest.
   `ui.Switch` lines up with its label (#1170).
 - Telemetry pages no longer leave out a whole day when they are read in the
   moment that day's file is being compressed.
+- **Tabs under `gofastr dev` and Kiln notice a restarted server sooner.**
+  They ask again every 150 ms. Before, the browser waited about three
+  seconds.
 - **iMessage shows link cards.** Apple's preview creates its own
   Trusted Types policy, which the default CSP's named list refused, so
   it showed no card. A request whose User-Agent names

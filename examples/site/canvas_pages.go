@@ -81,37 +81,37 @@ func docsRegion(order string) render.HTML {
 	return canvas.Render(docsChart(order))
 }
 
-// docsPNG draws the chart as a picture, once for each order and scheme.
-var docsPNG = func() map[string]func() []byte {
-	out := map[string]func() []byte{}
-	for _, order := range []string{"", "name"} {
-		for _, scheme := range []string{"", "dark"} {
-			out[order+" "+scheme] = sync.OnceValue(func() []byte {
-				var png bytes.Buffer
-				if err := canvaspng.Encode(&png, docsChart(order), canvaspng.Options{
-					Scale: 2, Dark: scheme == "dark", Theme: createTheme(), Fonts: []canvaspng.Font{{Data: goregular.TTF}},
-				}); err != nil {
-					panic(err)
-				}
-				return png.Bytes()
-			})
-		}
+// docsPNG draws the chart as a picture, once for each address.
+var docsPNG = map[string]func() []byte{
+	"/__site/canvas/pages.png":      sync.OnceValue(func() []byte { return docsPicture(false) }),
+	"/__site/canvas/pages-dark.png": sync.OnceValue(func() []byte { return docsPicture(true) }),
+}
+
+func docsPicture(dark bool) []byte {
+	var png bytes.Buffer
+	if err := canvaspng.Encode(&png, docsChart(""), canvaspng.Options{
+		Scale: 2, Dark: dark, Theme: createTheme(), Fonts: []canvaspng.Font{{Data: goregular.TTF}},
+	}); err != nil {
+		panic(err)
 	}
-	return out
-}()
+	return png.Bytes()
+}
+
+func docsPictures() map[string][]byte {
+	files := map[string][]byte{}
+	for path, draw := range docsPNG {
+		files[path] = draw()
+	}
+	return files
+}
 
 func serveDocsRegion(w http.ResponseWriter, r *http.Request) {
 	writeFragment(w, docsRegion(r.URL.Query().Get("order")))
 }
 
 func serveDocsPNG(w http.ResponseWriter, r *http.Request) {
-	draw, ok := docsPNG[r.URL.Query().Get("order")+" "+r.URL.Query().Get("scheme")]
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
 	w.Header().Set("Content-Type", "image/png")
-	_, _ = w.Write(draw())
+	_, _ = w.Write(docsPNG[r.URL.Path]())
 }
 
 func docsControls() render.HTML {
@@ -121,10 +121,10 @@ func docsControls() render.HTML {
 			ExtraAttrs: interactive.Get("/__site/canvas/pages" + query).OnSuccess(interactive.SetSignal("canvas-pages")).Attrs(),
 		})
 	}
-	picture := func(label, query string) render.HTML {
-		return ui.LinkButton(ui.LinkButtonConfig{Label: label, Href: "/__site/canvas/pages.png" + query, External: true, Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall})
+	picture := func(label, path string) render.HTML {
+		return ui.LinkButton(ui.LinkButtonConfig{Label: label, Href: path, External: true, Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall})
 	}
 	return ui.Cluster(ui.ClusterConfig{},
 		order("Longest first", ""), order("By name", "?order=name"),
-		picture("PNG, light", ""), picture("PNG, dark", "?scheme=dark"))
+		picture("PNG, light", "/__site/canvas/pages.png"), picture("PNG, dark", "/__site/canvas/pages-dark.png"))
 }

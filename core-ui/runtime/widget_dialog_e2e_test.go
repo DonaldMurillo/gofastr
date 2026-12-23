@@ -382,7 +382,7 @@ func TestDialogBackdropClickDoesNotFocusLandmark(t *testing.T) {
 		// Keyboard activation of [data-cui-action="close"] also returns focus to the trigger.
 		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg', { btn: document.getElementById('trigger') })`),
 		chromedp.Poll[chromedp.Void](`document.activeElement?.id === 'dlg-close'`, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 		chromedp.Poll[chromedp.Void](`!document.querySelector('[data-cui-widget="dlg"]')`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedptest.EvalInto(`document.activeElement?.id || document.activeElement?.tagName || ''`, &activeAfterCloseKey),
 		// Navigation / detached trigger close (closeWidget(name, true) or detached pf) must blur the landmark.
