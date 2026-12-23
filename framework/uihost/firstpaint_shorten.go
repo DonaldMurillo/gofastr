@@ -12,15 +12,14 @@ import (
 )
 
 // shortenSheets joins served sheets for a page that also carries the app sheet
-// giving tokens their values. Without minify.Enabled it only joins them.
-func shortenSheets(sheets []string, tokens map[string]bool) string {
-	if !minify.Enabled() {
+// giving tokens their values. Unless they are minified it only joins them.
+func shortenSheets(sheets []string, tokens map[string]bool, minified bool) string {
+	if !minified {
 		return strings.Join(sheets, "\n")
 	}
 	return dropFallbacks(joinKitLayers(sheets), tokens)
 }
 
-// joinKitLayers puts each run of kit sheets in one layer block.
 func joinKitLayers(sheets []string) string {
 	head := minify.CSS(registry.CSSLayerOrder + "@layer gofastr-kit{")
 	b := borrowBuilder()
@@ -70,8 +69,7 @@ func plainTokens(theme style.Theme, app string) map[string]bool {
 	return out
 }
 
-// unsureValue matches a custom property's value that can send var() to its
-// fallback: none, a CSS-wide keyword, or one read from somewhere else.
+// unsureValue matches a value that can send var() to its fallback.
 var unsureValue = regexp.MustCompile(`(?i)^\s*(?:$|initial|inherit|unset|revert)|(?:var|env|attr|if)\(|--[\w-]+\(`)
 
 var cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}\s?|[^0-9a-fA-F])`)
@@ -90,7 +88,7 @@ func plainNames(css string) string {
 	})
 }
 
-// markUnsure adds each custom property that css gives such a value.
+// markUnsure adds each custom property that css can leave without a value.
 func markUnsure(css string, unsure map[string]bool) {
 	css = plainNames(css)
 	for at := 0; ; {
@@ -103,36 +101,44 @@ func markUnsure(css string, unsure map[string]bool) {
 		for at < len(css) && isClassByte(css[at]) {
 			at++
 		}
-		value, ok := strings.CutPrefix(strings.TrimLeft(css[at:], " \t\r\n"), ":")
-		if ok && unsureValue.MatchString(value[:valueEnd(value)]) {
-			unsure[css[start:at]] = true
+		name := css[start:at]
+		next := skipSpaceAndComments(css, at)
+		if next == len(css) {
+			return
+		}
+		if css[next] == '{' || css[next] == ':' && !sureValue(css[skipSpaceAndComments(css, next+1):]) {
+			unsure[name] = true
 		}
 	}
 }
 
-// valueEnd returns where the declaration value css starts with ends.
-func valueEnd(css string) int {
+// sureValue reports whether the declaration value css starts with stands alone.
+func sureValue(css string) bool {
 	for i := 0; i < len(css); {
 		switch css[i] {
 		case ';', '}':
-			return i
+			return !unsureValue.MatchString(css[:i])
+		case ')', ']', '!':
+			return false
 		case '"', '\'':
 			i = skipString(css, i)
+		case '\\':
+			i += 2
+		case '/':
+			i = max(skipSpaceAndComments(css, i), i+1)
 		case '(', '[', '{':
-			closer := map[byte]byte{'(': ')', '[': ']', '{': '}'}[css[i]]
-			end, ok := matchPair(css, i, css[i], closer)
+			end, ok := matchPair(css, i, css[i], map[byte]byte{'(': ')', '[': ']', '{': '}'}[css[i]])
 			if !ok {
-				return len(css)
+				return false
 			}
 			i = end + 1
 		default:
 			i++
 		}
 	}
-	return len(css)
+	return false
 }
 
-// dropFallbacks cuts the fallback from each var() whose token has a value.
 func dropFallbacks(css string, hasValue map[string]bool) string {
 	b := borrowBuilder()
 	defer returnBuilder(b)
