@@ -24,7 +24,7 @@ myapp posts watch                          # live SSE feed, JSON lines
 Built-in conventions:
 - **Subcommands per entity:** `list`, `get`, `create`, `update`, `patch`, `delete`, `batch-create`, `batch-update`, `batch-delete`, `watch`, plus custom endpoints from `gofastr.settings.yml` in kebab case.
 - **Presence-faithful flags:** `--published=false` sends `false` explicitly; `--json` accepts inline JSON, `@file`, or `-` (stdin); `Image`/`File` fields accept file paths (or `-`) as multipart uploads.
-- **Output modes:** `-o json` (default, exact numeric precision) or `-o table` (aligned, stripped of terminal control/bidi characters).
+- **Output modes:** `-o json` (default, exact numeric precision) or `-o table` (aligned, stripped of terminal control/bidi characters). With `--fields`, the table has only the columns the server answered with: the ones you asked for, the key and the required fields. A table of a `--cursor` list ends with the next cursor, or with `last page`.
 - **Connection precedence:** `--url` → `<BINARY>_URL` / `<BINARY>_TOKEN` env vars → `login` config (`0600` in `os.UserConfigDir()`). Stored tokens are only sent to the exact origin logged into; there is intentionally no `--token` CLI flag (avoiding `ps` leaks).
 - **Exit codes:** `0` success, `1` API/transport error, `2` usage, `4` auth failure (`401`/`403`).
 

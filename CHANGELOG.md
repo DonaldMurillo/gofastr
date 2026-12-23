@@ -209,6 +209,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `list -o table` of a generated CLI no longer ends the last page of a
+  `--cursor` list with "page 0/0, 0 total". With `--fields`, the table draws
+  only the columns the server answered with, `created_at` included, and no
+  blank ones.
 - `gofastr upgrade --apply` no longer leaves a compiled program in an app
   whose only package is `main`. Delete the file named after your module if
   it left one.

@@ -95,6 +95,11 @@ invariants:
     rule: Generated CLI JSON output escapes DEL and C1 controls without changing decoded values, including watch event names and data, get records, and list JSON envelopes.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestGeneratedCLIWatchPrintsJSONLines
+  - id: table-shows-what-the-answer-holds
+    rule: "A list verb's -o table draws under --fields only the columns asked for or answered, one the table otherwise leaves out included, and ends with the page line of the envelope it got: page and total for a numbered page, the next cursor or last page for a keyset page."
+    enforced_by:
+      - test: cmd/gofastr/internal/generatecmd.TestCLITableFooterFollowsThePageKind
+      - test: cmd/gofastr/internal/generatecmd.TestCLITableShowsTheFieldsAskedFor
 decisions:
   - id: refuse-not-rename
     date: 2026-11-28
