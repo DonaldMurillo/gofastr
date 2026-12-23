@@ -119,6 +119,18 @@ func wellFormed(css string) bool {
 	return len(closers) == 0
 }
 
+var keyframes, declared = regexp.MustCompile(`(?i)@(?:-\w+-)?keyframes\b[^{]*`), regexp.MustCompile(`(?s)--([\w-]+)(?:\s|/\*.*?\*/)*:`)
+
+// markAnimated adds each custom property that an @keyframes in css declares.
+func markAnimated(css string, unsure map[string]bool) {
+	for _, at := range keyframes.FindAllStringIndex(css, -1) {
+		end, _ := matchPair(css, at[1], '{', '}')
+		for _, m := range declared.FindAllStringSubmatch(css[at[1]:max(end, at[1])], -1) {
+			unsure[m[1]] = true
+		}
+	}
+}
+
 // markUnsure adds each custom property that css can leave without a value. It
 // returns false when css is not wellFormed, so any could be.
 func markUnsure(css string, unsure map[string]bool) bool {
@@ -126,6 +138,7 @@ func markUnsure(css string, unsure map[string]bool) bool {
 	if !wellFormed(css) {
 		return false
 	}
+	markAnimated(css, unsure)
 	for at := 0; ; {
 		k := strings.Index(css[at:], "--")
 		if k < 0 {
@@ -212,7 +225,8 @@ func unusedFallback(css string, i int, hasValue map[string]bool) (from, to int) 
 	if end == len(css) || css[end] != ',' || !hasValue[css[i+len(open):end]] {
 		return end, end
 	}
-	if closing, ok := matchPair(css, i+len("var"), '(', ')'); ok && !strings.ContainsAny(css[end:closing], "!;") {
+	closing, ok := matchPair(css, i+len("var"), '(', ')')
+	if ok && !strings.ContainsAny(css[end:closing], "!;") && !strings.Contains(css[end:closing], "var(") {
 		return end, closing
 	}
 	return end, end

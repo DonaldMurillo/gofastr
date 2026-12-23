@@ -40,10 +40,12 @@ too large. When CSS is minified, the inlined copy leaves out the fallback of
 a `var()` whose token the theme sets and no registered sheet or
 `WithCustomCSS` rule can take away. Linked sheets keep every fallback. The
 host does not read a stylesheet you link through `WithHeadHTML` or a
-screen's `HeadHTML()`, so do not unset a theme token there. If one
-of the sheets it reads has an open or broken bracket, string, comment or
-URL, every fallback stays. By default, a host learns which stylesheet
-combinations recur and caches them on repeat use. Configure reuse per host with
+screen's `HeadHTML()`, or one registered after its first page (a layout
+created later with its own `TransitionCSS`, say), so do not unset a theme
+token there. If one of the sheets it reads has an open or broken bracket,
+string, comment or URL, every fallback stays. By default, a host learns
+which stylesheet combinations recur and caches them on repeat use. Configure
+reuse per host with
 `uihost.WithFirstPaintCache`.
 For example, an application with changing traffic can raise the limit on
 cached CSS and expire entries after ten minutes without a hit.

@@ -1,6 +1,7 @@
 package uihost
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -34,7 +35,8 @@ func TestDropFallbacks(t *testing.T) {
 		"a{b:var(--set,4px)}":                         "a{b:var(--set)}",
 		"a{b:var(--unset,4px)}":                       "a{b:var(--unset,4px)}",
 		"a{b:var(--unset,var(--set,4px))}":            "a{b:var(--unset,var(--set))}",
-		"a{b:var(--set,calc(1px + var(--too,2px)))c}": "a{b:var(--set)c}",
+		"a{--b:var(--set,var(--b,var(--too,4px)))}":   "a{--b:var(--set,var(--b,var(--too)))}",
+		"a{b:var(--set,calc(1px + var(--too,2px)))c}": "a{b:var(--set,calc(1px + var(--too)))c}",
 		`a{b:var(--set,")")c}`:                        "a{b:var(--set)c}",
 		`a{content:"var(--set,4px)"}`:                 `a{content:"var(--set,4px)"}`,
 		`.a\"b{c:"var(--set,4px)"}`:                   `.a\"b{c:"var(--set,4px)"}`,
@@ -106,9 +108,15 @@ func TestMarkUnsureReadsEscapedNames(t *testing.T) {
 			t.Errorf("%s: missed, got %v", name, got)
 		}
 	}
-	got := map[string]bool{}
-	if markUnsure(`@property --spacing-md{syntax:"*";inherits:false}`, got); !got["spacing-md"] {
-		t.Error("a registered property can have no value, and was missed")
+	for in, css := range map[string]string{
+		"an @property rule":   `@property --spacing-md{syntax:"*";inherits:false}`,
+		"@keyframes":          "@keyframes k{0%{a:b}to{--spacing-md:9px}}",
+		"prefixed @KEYFRAMES": "@-webkit-KEYFRAMES k {to{--spacing-md/**/ :9px}}",
+	} {
+		got := map[string]bool{}
+		if markUnsure("x{--spacing-sm:1px}"+css+"y{--spacing-lg:1px;a:var(--spacing-xl)}", got); !maps.Equal(got, map[string]bool{"spacing-md": true}) {
+			t.Errorf("in %s: unsure is %v, want spacing-md alone", in, got)
+		}
 	}
 }
 
