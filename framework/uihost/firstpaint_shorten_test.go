@@ -37,6 +37,9 @@ func TestDropFallbacks(t *testing.T) {
 		"a{b:var(--set,calc(1px + var(--too,2px)))c}": "a{b:var(--set)c}",
 		`a{b:var(--set,")")c}`:                        "a{b:var(--set)c}",
 		`a{content:"var(--set,4px)"}`:                 `a{content:"var(--set,4px)"}`,
+		`.a\"b{c:"var(--set,4px)"}`:                   `.a\"b{c:"var(--set,4px)"}`,
+		"a{b:var(--set,!)}":                           "a{b:var(--set,!)}",
+		"a{b:var(--set,;)}":                           "a{b:var(--set,;)}",
 		"a{b:url(var(--set,4px))}":                    "a{b:url(var(--set,4px))}",
 		"a{b:my-var(--set,4px)}":                      "a{b:my-var(--set,4px)}",
 		"a{b:var(--set-2,4px) var(--set)}":            "a{b:var(--set-2,4px) var(--set)}",
@@ -63,7 +66,7 @@ func TestMarkUnsure(t *testing.T) {
 		"4px": false, `"a;b",serif`: false, "cubic-bezier(0.4,0,1,1)": false, "rgb(0 0 0 / 50%)": false,
 		"": true, " ": true, "initial": true, "INHERIT": true, "unset!important": true, "revert-layer": true,
 		"var(--b)": true, "0 0 var(--b,1px)": true, `";" var(--b)`: true, "url(a;b) var(--b)": true,
-		"Inter)": true, "a]": true, "(": true, `"a`: true, "red !x": true, "/**/initial": true, "1 /*;*/ var(--b)": true, `\; var(--b)`: true,
+		"red !x": true, "/**/initial": true, "1 /*;*/ var(--b)": true, `\} var(--b)`: true,
 		"[a;b] var(--b)": true, "{a:b;c:d} var(--b)": true, "[a;b]": false,
 		`\69nitial`: true, `\69 nitial`: true, `\000069nitial`: true, `v\61r(--b)`: true, `"\69nitial"`: false,
 		"calc(1px + env(b))": true, "attr(b)": true, "if(b)": true, "--fn(1)": true,
@@ -74,6 +77,25 @@ func TestMarkUnsure(t *testing.T) {
 				t.Errorf("%s: unsure is %v, want %v", css, got["a"], want)
 			}
 		}
+	}
+}
+
+func TestPlainTokensNeedCSSThatReadsOneWay(t *testing.T) {
+	registry.IsolateForTest(t)
+	theme := style.DefaultTheme()
+	for css, want := range map[string]bool{
+		"x{y:z}": true, `.a\[b\]{c:url(d;e) "(" '\'' /*(*/}`: true, `x{y:"a\` + "\n" + `b"}`: true, "x{y:url( 'a b' )}": true,
+		"x{y:rgb(0 0 0}": false, "x{y:Inter)}": false, "x}": false, "x{y:calc(]}": false, "x{y:([)]}": false, "x{": false,
+		`x{y:"a}`: false, "x{y:'a\nb'}": false, `x{y:z\;a:b}`: false, `x{y:z\`: false, "x{}/*": false,
+		"x{y:url(a b)}": false, "x{y:url(a(b)}": false, `x{y:url(a"b)}`: false, "x{y:url(a": false,
+	} {
+		if got := plainTokens(theme, css); got["spacing-md"] != want {
+			t.Errorf("%s: spacing-md always has a value is %v, want %v", css, got["spacing-md"], want)
+		}
+	}
+	registry.RegisterStyle("fp-short-open", func(style.Theme) string { return ".o{a:calc(1px;b:c}" }, registry.WithUnlayeredCSS())
+	if got := plainTokens(theme, "x{y:z}"); len(got) != 0 {
+		t.Errorf("a registered sheet leaves a bracket open, yet %d tokens always have a value", len(got))
 	}
 }
 

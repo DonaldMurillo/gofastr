@@ -1,6 +1,7 @@
 package uihost
 
 import (
+	"bytes"
 	"regexp"
 	"strconv"
 	"strings"
@@ -54,13 +55,15 @@ func joinKitLayers(sheets []string) string {
 // plainTokens returns the names of the theme's tokens that app, the app sheet
 // declaring them, and every registered sheet leave with a value of their own.
 func plainTokens(theme style.Theme, app string) map[string]bool {
-	unsure := map[string]bool{}
-	markUnsure(app, unsure)
+	unsure, out := map[string]bool{}, map[string]bool{}
+	clear := markUnsure(app, unsure)
 	hash := style.ThemeHash(theme)
 	for _, e := range registry.All() {
-		markUnsure(e.ServedCSSForHash(theme, hash), unsure)
+		clear = markUnsure(e.ServedCSSForHash(theme, hash), unsure) && clear
 	}
-	out := map[string]bool{}
+	if !clear {
+		return out
+	}
 	for name := range style.ThemeToTokens(theme) {
 		if !unsure[name] {
 			out[name] = true
@@ -88,13 +91,45 @@ func plainNames(css string) string {
 	})
 }
 
-// markUnsure adds each custom property that css can leave without a value.
-func markUnsure(css string, unsure map[string]bool) {
+// cssToken matches a whole string, escape, comment or unquoted URL.
+var cssToken = regexp.MustCompile(`(?s)^(?:"(?:[^"\\\n\r\f]|\\.)*"|'(?:[^'\\\n\r\f]|\\.)*'|\\[^;\n\r\f]|/\*.*?\*/|(?i:url)\(\s*(?:[^\s"'(\\)\x00-\x1f\x7f]|\\[^\n\r\f])*\s*\))`)
+
+// wellFormed reports whether css closes all it opens, so no part hides another.
+func wellFormed(css string) bool {
+	var closers []byte
+	for i := 0; i < len(css); i++ {
+		switch c := css[i]; {
+		case c == '(':
+			closers = append(closers, ')')
+		case c == '[' || c == '{':
+			closers = append(closers, c+2)
+		case c == ')' || c == ']' || c == '}':
+			if !bytes.HasSuffix(closers, []byte{c}) {
+				return false
+			}
+			closers = closers[:len(closers)-1]
+		case c == '"' || c == '\'' || c == '\\' || strings.HasPrefix(css[i:], "/*") || urlEnd(css, i) > i:
+			token := cssToken.FindString(css[i:])
+			if token == "" {
+				return false
+			}
+			i += len(token) - 1
+		}
+	}
+	return len(closers) == 0
+}
+
+// markUnsure adds each custom property that css can leave without a value. It
+// returns false when css is not wellFormed, so any could be.
+func markUnsure(css string, unsure map[string]bool) bool {
 	css = plainNames(css)
+	if !wellFormed(css) {
+		return false
+	}
 	for at := 0; ; {
 		k := strings.Index(css[at:], "--")
 		if k < 0 {
-			return
+			return true
 		}
 		start := at + k + len("--")
 		at = start
@@ -104,7 +139,7 @@ func markUnsure(css string, unsure map[string]bool) {
 		name := css[start:at]
 		next := skipSpaceAndComments(css, at)
 		if next == len(css) {
-			return
+			return true
 		}
 		if css[next] == '{' || css[next] == ':' && !sureValue(css[skipSpaceAndComments(css, next+1):]) {
 			unsure[name] = true
@@ -118,7 +153,7 @@ func sureValue(css string) bool {
 		switch css[i] {
 		case ';', '}':
 			return !unsureValue.MatchString(css[:i])
-		case ')', ']', '!':
+		case '!':
 			return false
 		case '"', '\'':
 			i = skipString(css, i)
@@ -177,7 +212,7 @@ func unusedFallback(css string, i int, hasValue map[string]bool) (from, to int) 
 	if end == len(css) || css[end] != ',' || !hasValue[css[i+len(open):end]] {
 		return end, end
 	}
-	if closing, ok := matchPair(css, i+len("var"), '(', ')'); ok {
+	if closing, ok := matchPair(css, i+len("var"), '(', ')'); ok && !strings.ContainsAny(css[end:closing], "!;") {
 		return end, closing
 	}
 	return end, end
