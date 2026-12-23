@@ -19,7 +19,7 @@ var ErrTableRestored = errors.New("kiln/db: the table was put back as it was")
 
 // DropColumns removes cols from table, falling back to RebuildTable when SQLite refuses DROP COLUMN.
 func DropColumns(d *sql.DB, registry *framework.Registry, table string, cols []string) error {
-	t, err := mainTable(table)
+	t, err := MainName(table)
 	if err != nil {
 		return fmt.Errorf("kiln/db: drop columns: %w", err)
 	}
@@ -64,8 +64,9 @@ type tableMove struct {
 
 func (m *tableMove) aside() string { return "_kiln_rebuild_" + m.from }
 
-func mainTable(table string) (string, error) {
-	t, err := query.SafeIdent(table)
+// MainName returns a table or index name without a leading "main.", or an error for a name SQLite's main schema cannot hold.
+func MainName(name string) (string, error) {
+	t, err := query.SafeIdent(name)
 	if err != nil {
 		return "", err
 	}
@@ -79,8 +80,8 @@ func mainTable(table string) (string, error) {
 }
 
 func (m *tableMove) resolve() (err error) {
-	if m.from, err = mainTable(m.from); err == nil {
-		m.to, err = mainTable(m.to)
+	if m.from, err = MainName(m.from); err == nil {
+		m.to, err = MainName(m.to)
 	}
 	return err
 }
@@ -106,7 +107,7 @@ func rebuildTables(d *sql.DB, registry *framework.Registry, moves []tableMove, d
 func createTables(ctx context.Context, d *sql.DB, registry *framework.Registry, moves []tableMove) error {
 	for _, e := range registry.All() {
 		i := slices.IndexFunc(moves, func(m tableMove) bool {
-			t, err := mainTable(e.GetTable())
+			t, err := MainName(e.GetTable())
 			return err == nil && m.loose && strings.EqualFold(m.to, t)
 		})
 		if i < 0 {
