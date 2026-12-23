@@ -23,9 +23,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestRecorderLeavesThePageAsItFoundIt
   - id: recorder-reads-no-more-than-it-shows
-    rule: page.js writes a signal's value and an event's detail as JSON.stringify would, and stops at the 2000 characters it shows or after 10000 members. Only listing an object's names takes longer the more it has.
+    rule: page.js writes a signal's value and an event's detail as JSON.stringify would, and stops at the 2000 characters it shows or after 10000 members, without an exception that DevTools could pause on. Only listing an object's names takes longer the more it has.
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestRecorderReadsNoMoreThanItShows
+      - test: cmd/gofastr/internal/devtoolscmd.TestLongValuesDoNotPauseTheDebugger
   - id: every-runtime-event-is-recorded
     rule: page.js records every custom event that core-ui, framework and battery fire under a prefixed name, from a script or from one in a Go string.
     enforced_by:

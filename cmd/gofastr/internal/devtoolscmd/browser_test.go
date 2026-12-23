@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/debugger"
 	"github.com/chromedp/cdproto/extensions"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
@@ -163,6 +164,8 @@ func TestRecorderReadsNoMoreThanItShows(t *testing.T) {
 		`({ a: [1, 'b"\\\n', undefined, , NaN, -0], c: { d: true, e: undefined, 'f g': null }, h: [], i: {} })`,
 		`[new Date(0), new Map([[1, 2]]), new String('s'), new Number(3), new Boolean(false), { toJSON: (k) => 'at ' + k }, Object.create({ inherited: 1 })]`,
 		`'a string'`, `'"'.repeat(3000)`, `() => 1`, `undefined`, `null`, `0`,
+		`({ toJSON() { const a = [0, { toJSON() { a.push(9); return 1; } }]; return a; } })`,
+		`(String.prototype.toJSON = Number.prototype.toJSON = () => 'wrong', { a: 'x', n: 1 })`,
 	} {
 		got := eval[struct {
 			Text, Want     string
@@ -176,12 +179,50 @@ func TestRecorderReadsNoMoreThanItShows(t *testing.T) {
 		}
 	}
 	for value, want := range map[string]string{
-		`[3n, document.createElement('h1'), document]`:                                           `["3n","<h1>","#document"]`,
-		`many(700, () => window.wide ??= Object.fromEntries(many(5000, (i) => [i, undefined])))`: `[{},{}…`,
+		`[3n, document.createElement('h1'), document]`: `["3n","<h1>","#document"]`,
+		`Object.defineProperties({}, Object.fromEntries(many(50000, (i) => ['k' + i, { enumerable: true, get() { window.reads++; } }])))`: `{…`,
 	} {
-		if got := eval[string](t, ctx, `shown(`+value+`).Text`); got != want {
-			t.Errorf("%s is shown as %.80q, want %q", value, got, want)
+		got := eval[struct {
+			Text  string
+			Reads int
+		}](t, ctx, `shown(`+value+`)`)
+		if got.Text != want || got.Reads > 25000 {
+			t.Errorf("%s is shown as %.80q after %d reads, want %q", value, got.Text, got.Reads, want)
 		}
+	}
+}
+
+// A developer may have DevTools pause on caught exceptions.
+func TestLongValuesDoNotPauseTheDebugger(t *testing.T) {
+	ctx, source := recorderPage(t)
+	paused := make(chan string, 100)
+	pauses := chromedp.Events(ctx, debugger.Paused)
+	go func() {
+		for e, err := range pauses {
+			if err != nil {
+				return
+			}
+			paused <- e.CallFrames[0].FunctionName
+			if _, err := chromedp.Call(ctx, debugger.Resume, debugger.ResumeParams{}); err != nil {
+				return
+			}
+		}
+	}()
+	eval[any](t, ctx, `(`+source+`)()`)
+	if _, err := chromedp.Call(ctx, debugger.Enable, debugger.EnableParams{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chromedp.Call(ctx, debugger.SetPauseOnExceptions, debugger.SetPauseOnExceptionsParams{State: debugger.SetPauseOnExceptionsStateAll}); err != nil {
+		t.Fatal(err)
+	}
+	eval[any](t, ctx, `try { throw new Error('seen'); } catch {}`)
+	if len(paused) != 1 {
+		t.Fatal("the debugger does not pause, so this test proves nothing")
+	}
+	<-paused
+	eval[any](t, ctx, `__gofastr.setSignal('long', Array(3000).fill('x')), __gofastr.setSignal('wide', { a: { b: 'x'.repeat(5000) } }), __gofastrDevtools.pull(), 0`)
+	if n := len(paused); n != 0 {
+		t.Errorf("reading long values paused the debugger %d times, first in %s", n, <-paused)
 	}
 }
 
@@ -222,6 +263,9 @@ func TestRecorderLeavesThePageAsItFoundIt(t *testing.T) {
 		t.Fatal("nothing is highlighted")
 	}
 	const follows = `(() => {
+		const sheet = new CSSStyleSheet();
+		sheet.replaceSync('[popover] { transition: all 1s }');
+		document.adoptedStyleSheets.push(sheet);
 		const el = document.querySelector('[data-cui-comp=long-one]'), box = document.querySelector('[popover]');
 		const at = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(' '); };
 		el.style.cssText = 'display: block; margin: 40px 0 0 30px; width: 123px; height: 45px';
