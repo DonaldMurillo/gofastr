@@ -905,11 +905,7 @@
         // head carries the new stream id. Copy it onto the live meta so
         // the SSE reconnect loop recovers here too, not only on the
         // partial branch's X-Gofastr-Session path.
-        const fm = sseMeta(pdoc), lm = sseMeta();
-        if (fm && lm) {
-          if ('' + fm.content.match(_who) !== '' + lm.content.match(_who)) G.invalidate('*');
-          lm.content = fm.content;
-        }
+        G._viewer(fr, pdoc);
         const nm = pdoc.querySelector('main');
         await _swapCommit(myEpoch, prevPath, dest, () => {
           const sourceRoot = shellEl(pdoc) || nm;
@@ -1430,19 +1426,15 @@
         touched, so a #fragment on the URL survives. */
     refresh() { _navRing = document.querySelector(':focus') && void 0; loadPage(currentPath, { bypassCache: true }); },
 
-    // _viewer takes the session and the viewer's tab tag a partial answer
-    // names into the stream's address. Either one changed is an identity
-    // change: one identity's pages must never replay for another.
-    _viewer(r) {
-      let rs = r.headers.get('X-Gofastr-Session');
-      const m = sseMeta();
-      if (m) m.content = m.content.replace(_who, (a, k) => {
-        const n = k + '=' + r.headers.get('X-Gofastr-' + k);
-        if (n === a || n === k + '=null') return a;
-        rs = 1;
-        return n;
-      });
-      if (rs) this.invalidate('*');
+    // _viewer takes the stream's address from d, a whole page just
+    // fetched, or the session and the viewer's tab tag from what the
+    // partial answer r names. Either one changed is an identity change:
+    // one identity's pages must never replay for another.
+    _viewer(r, d) {
+      const h = (k) => r.headers.get('X-Gofastr-' + k), m = sseMeta();
+      const u = d ? sseMeta(d)?.content : m?.content.replace(_who, (a, k) => h(k) === null ? a : k + '=' + h(k));
+      if (m && u ? u.match(_who) + '' != m.content.match(_who) : h('Session')) this.invalidate('*');
+      if (m && u) m.content = u;
     },
 
     // X-Gofastr-Invalidate consumer, takes the whole Response (keeps

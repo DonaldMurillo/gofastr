@@ -385,12 +385,12 @@ nav	6	e
 nav	6	followed
 nav	6	fromPath
 nav	6	h
+nav	6	h
 nav	6	hdrs
 nav	6	html
 nav	6	k
 nav	6	l
 nav	6	layouts
-nav	6	m
 nav	6	m
 nav	6	name
 nav	6	notOk
@@ -405,7 +405,6 @@ nav	6	q
 nav	6	rawHtml
 nav	6	redirectTo
 nav	6	resp
-nav	6	rs
 nav	6	s
 nav	6	same
 nav	6	slot
@@ -415,6 +414,7 @@ nav	6	t
 nav	6	title
 nav	6	u
 nav	6	u
+nav	6	u
 nav	6	v
 nav	6	v
 nav	6	value
@@ -422,9 +422,7 @@ nav	6	y
 nav	8	a
 nav	8	dest
 nav	8	el
-nav	8	fm
 nav	8	fr
-nav	8	n
 nav	8	nm
 nav	8	nm
 nav	8	origin

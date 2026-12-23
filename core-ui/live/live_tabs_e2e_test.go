@@ -176,6 +176,27 @@ func TestLiveTabTakesOverFromOneTheBrowserFroze(t *testing.T) {
 	}
 }
 
+// A frozen tab with no other to take its stream asks for one as it wakes.
+func TestLiveTabAloneAsksAgainAfterAFreeze(t *testing.T) {
+	f := tabFake(t, listPage)
+	a := open(t, f)
+	oneStream(t, f)
+	n := f.streams()
+	lifecycle := func(s page.SetWebLifecycleStateState) {
+		chromedptest.MustDo(t, a, chromedptest.Send(page.SetWebLifecycleState, page.SetWebLifecycleStateParams{State: s}))
+	}
+	lifecycle(page.SetWebLifecycleStateStateFrozen)
+	time.Sleep(300 * time.Millisecond)
+	f.set("42", "priority", "urgent", true)
+	lifecycle(page.SetWebLifecycleStateStateActive)
+	waitFor(t, "a stream after the freeze", func() bool { return f.streams() > n })
+	// It reads once somebody looks at it.
+	eval[any](t, a, `Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+		document.dispatchEvent(new Event('visibilitychange'))`)
+	until(t, a, fmt.Sprintf(updated, 1))
+	oneStream(t, f)
+}
+
 // A tab asks again for an address it was refused, and that request fails
 // once: the tab hears of it and tries again.
 func TestLiveTabTriesAgainAfterAFailedRequest(t *testing.T) {

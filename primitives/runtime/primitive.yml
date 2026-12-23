@@ -149,6 +149,7 @@ invariants:
       - test: core-ui/live.TestLiveTabsOutliveAHolderChangingPage
       - test: core-ui/live.TestLiveTabTakesOverFromAFrozenOne
       - test: core-ui/live.TestLiveTabTakesOverFromOneTheBrowserFroze
+      - test: core-ui/live.TestLiveTabAloneAsksAgainAfterAFreeze
       - test: core-ui/live.TestLiveTabTriesAgainAfterAFailedRequest
       - test: core-ui/live.TestLiveTabsHearOnlyWhatTheyFollow
       - test: core-ui/live.TestLiveTabPastTheJoinBoundHoldsItsOwnStream
@@ -164,6 +165,8 @@ invariants:
       - test: core-ui/live.TestLiveTabDropsFramesForTheViewerBefore
       - test: framework/uihost.TestPartialNamesItsViewer
       - test: framework/uie2e.TestLiveE2E_ASignInInsideTheAppLeavesTheSharedStream
+      - test: framework/uie2e.TestViewerE2E_AShellChangeDropsThePagesOfTheViewerBefore
+      - test: core-ui/runtime.TestInterceptLateAnswerNamesNoViewer
   - id: no-list-math-in-js
     rule: Pagination, sort and filter are computed on the server; the runtime only follows the links and swaps the regions the server returns.
     judge: Does this change compute a page, a sort order or a filter result in JavaScript instead of asking the server?

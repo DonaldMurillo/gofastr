@@ -692,7 +692,6 @@
     if (!notOk) _liveDomPath = path, _liveStale = 0;
     finishNav(path, prevPath, cached, root, ps, skipCSRF);
   };
-  const sseMeta = (d) => (d || document).querySelector('meta[name="gofastr-sse"]');
   // core's rule (nav.js): an HTML answer applies, any status; any other
   // answer, a 200 included, throws so the toast names it.
   /* gofastr:html-response-check */
@@ -962,11 +961,7 @@
         const t = pdoc.querySelector('title')?.textContent || document.title;
         document.title = t;
         announceRoute(t);
-        const fm = sseMeta(pdoc), lm = sseMeta();
-        if (fm && lm) {
-          if (new URL(fm.content, location.href).searchParams.get('session') !== new URL(lm.content, location.href).searchParams.get('session')) NS.invalidate('*');
-          lm.setAttribute('content', fm.getAttribute('content'));
-        }
+        NS._viewer(fr, pdoc);
         const nm = pdoc.querySelector('main');
         await swapCommit(myEpoch, prevPath, dest, () => {
           // The whole-shell swap: cross-chain replaces the outermost
