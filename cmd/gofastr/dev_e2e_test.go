@@ -268,104 +268,57 @@ func TestE2E_HotReload_LivereloadScriptServed(t *testing.T) {
 	}
 }
 
-// TestE2E_HotReload_BrowserAutoRefreshes is the keystone E2E test. It
-// proves the FULL hot-reload cycle works end-to-end in a real browser:
-//
-//  1. Chrome loads the page (h1 = "hotreload")
-//  2. The livereload EventSource connects (first open → everConnected = true)
-//  3. We modify screens.go → h1 changes to "RELOADED_TITLE"
-//  4. gofastr dev detects the change, rebuilds, restarts the server
-//  5. Server restart kills the SSE connection
-//  6. EventSource auto-reconnects → second open → location.reload()
-//  7. Chrome re-fetches the page from the new server
-//  8. h1 now reads "RELOADED_TITLE"
-//
-// This is the only test that proves the browser's EventSource client,
-// the SSE server, the file watcher, the rebuild loop, and the page
-// content update all compose correctly. Everything else tests pieces.
+// TestE2E_HotReload_BrowserAutoRefreshes runs the whole loop in a browser: an
+// edit, a build that breaks and its fix all reach one open tab, which keeps
+// its document the whole time.
 func TestE2E_HotReload_BrowserAutoRefreshes(t *testing.T) {
 	shouldSkip(t)
 
 	h := newDevHarness(t)
 	h.start()
 
-	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(120*time.Second))
-	base := h.baseURL()
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(150*time.Second))
+	wait := func(expr string) {
+		t.Helper()
+		deadline := time.Now().Add(45 * time.Second)
+		for {
+			var ok bool
+			err := chromedp.Do(ctx, chromedptest.EvalInto(`!!(`+expr+`)`, &ok))
+			if ok && err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				var state string
+				_ = chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({kept: window.__kept, reason: window.__gofastrLiveReload?.reason, h1: document.querySelector('h1')?.textContent})`, &state))
+				t.Fatalf("waiting for %s: %v\npage: %s\nDev output:\n%s", expr, err, state, h.output.String())
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
 
-	// Phase 1: load page, verify initial content + livereload wired.
-	var initialTitle string
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(base),
-		chromedp.WaitReady(chromedp.CSS("h1")),
-		chromedp.Sleep(1*time.Second), // let EventSource connect
-		chromedptest.Into(&initialTitle, chromedp.Text(chromedp.CSS("h1"))),
-	); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(h.baseURL())); err != nil {
 		t.Fatalf("initial load: %v", err)
 	}
-	if !strings.Contains(strings.ToLower(initialTitle), "hotreload") {
-		t.Fatalf("initial h1 = %q, want 'hotreload'", initialTitle)
+	wait(`window.__gofastrLiveReload?.ready && document.querySelector('h1').textContent.toLowerCase().includes('hotreload')`)
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__kept = true`)); err != nil {
+		t.Fatal(err)
 	}
 
-	// Verify livereload script tag is present.
-	var hasLivereload bool
-	if err := chromedp.Do(ctx,
-		chromedptest.EvalInto(`document.querySelector('script[src="/__livereload.js"]') !== null`, &hasLivereload),
-	); err != nil {
-		t.Fatalf("check livereload script: %v", err)
-	}
-	if !hasLivereload {
-		t.Fatal("livereload script tag not found in page")
-	}
-
-	// Verify the EventSource connected (everConnected should be true in JS land).
-	var esConnected bool
-	if err := chromedp.Do(ctx,
-		// The livereload script doesn't expose state, but we can check that
-		// the EventSource exists and is in OPEN state (readyState === 0).
-		chromedptest.EvalInto(`(function(){ try { var es = document.querySelector('script[src="/__livereload.js"]'); return performance.getEntriesByType("resource").some(function(e){return e.name.includes("__livereload");}); } catch(e) { return false; } })()`, &esConnected),
-	); err != nil {
-		t.Fatalf("check EventSource: %v", err)
-	}
-	if !esConnected {
-		t.Log("WARNING: livereload SSE connection not detected in performance entries (may still work)")
-	}
-
-	// Phase 2: modify the home screen to change the h1 text.
 	h.modifyHomeScreen("RELOADED_TITLE")
-	t.Log("modified screens.go — waiting for rebuild + browser reload...")
+	wait(`window.__kept && document.querySelector('h1').textContent.includes('RELOADED_TITLE')`)
 
-	// Phase 3: wait for the browser to auto-refresh.
-	//
-	// The cycle is:
-	//   file change → watcher detects (500ms poll) → go build (~3-5s)
-	//   → server restart → SSE connection drops → EventSource reconnects
-	//   → second "open" fires → location.reload() → new page loaded
-	//
-	// Total: ~5-15s. We poll for the new h1 content with a generous timeout.
-	// chromedp's CDP connection survives location.reload() because it's
-	// attached to the tab target, not a page snapshot. After reload, the
-	// DOM is fresh and we can read the new content.
-	//
-	// We retry on error because during the brief reload window, DOM queries
-	// may fail (page is navigating).
-	deadline := time.Now().Add(45 * time.Second)
-	for time.Now().Before(deadline) {
-		var title string
-		err := chromedp.Do(ctx,
-			chromedp.WaitReady(chromedp.CSS("h1")),
-			chromedptest.Into(&title, chromedp.Text(chromedp.CSS("h1"))),
-		)
-		if err == nil && strings.Contains(title, "RELOADED_TITLE") {
-			t.Logf("browser saw updated content: h1 = %q", title)
-			return // SUCCESS
-		}
-		// On error (page navigating), wait and retry.
-		time.Sleep(500 * time.Millisecond)
+	screens := filepath.Join(h.dir, "screens.go")
+	good, err := os.ReadFile(screens)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := os.WriteFile(screens, append(good, "\nvar broken int = undefinedName\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wait(`window.__kept && document.querySelector('fui-dev-failure')?.shadowRoot.textContent.includes('undefinedName')`)
 
-	// Failure: dump diagnostics.
-	var finalTitle string
-	_ = chromedp.Do(ctx, chromedptest.Into(&finalTitle, chromedp.Text(chromedp.CSS("h1"))))
-	t.Fatalf("browser never saw 'RELOADED_TITLE' after 45s. Final h1 = %q.\nDev output:\n%s",
-		finalTitle, h.output.String())
+	if err := os.WriteFile(screens, []byte(strings.ReplaceAll(string(good), "RELOADED_TITLE", "FIXED_TITLE")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wait(`window.__kept && !document.querySelector('fui-dev-failure') && document.querySelector('h1').textContent.includes('FIXED_TITLE')`)
 }

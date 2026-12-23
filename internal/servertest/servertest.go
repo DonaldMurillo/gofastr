@@ -1,5 +1,4 @@
-// Package servertest starts a server program under test and finds out where
-// it listens.
+// Package servertest starts a server program under test.
 package servertest
 
 import (
@@ -14,10 +13,7 @@ import (
 	"time"
 )
 
-// Start starts srv and returns the base URL it prints after "Server running
-// at" once it has bound its port, or an error with what it printed when it
-// ends first. The server is stopped when the test ends, by an interrupt
-// where there is one, and a failed test logs what it printed.
+// Start returns the base URL srv prints after "Server running at", and stops srv with the test.
 func Start(t testing.TB, srv *exec.Cmd) (string, error) {
 	t.Helper()
 	out, in := io.Pipe()
@@ -51,7 +47,6 @@ func Start(t testing.TB, srv *exec.Cmd) (string, error) {
 	}
 }
 
-// read sends the first address out prints to serving and reads to its end.
 func read(out io.Reader, serving chan<- string) {
 	lines := bufio.NewReader(out)
 	for {

@@ -1,0 +1,26 @@
+primitive: tools.devwatch
+summary: scripts/dev-watch.sh, the loop that rebuilds and restarts an example of this repository when a watched Go, JavaScript or CSS file is saved.
+code:
+  - scripts/dev-watch.sh
+docs:
+  - docs/contributing.md
+twins:
+  - job: Add the gofastr_dev tag to a dev build and keep the tags GOFLAGS sets.
+    why: The script is bash and runs go build itself, so it cannot call devcmd's Go function.
+    status: apart
+    parity:
+      - cmd/gofastr/internal/devcmd.TestDevWatchScriptKeepsTheTagsInGoflags
+    sites:
+      - path: cmd/gofastr/internal/devcmd/dev_process.go
+        note: devTagsFlag; TestDevBuildKeepsTheTagsInGoflags runs it on the same table, goflagsTags.
+      - path: scripts/dev-watch.sh
+        note: The TAGS lines.
+invariants:
+  - id: rebuilds-only-for-a-watched-file
+    rule: The script rebuilds when the save time or name of a watched file changes, read with the flags of the stat it finds (GNU or BSD), and not when something else writes to the disk.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestDevWatchScriptRebuildsOnlyForAWatchedFile
+  - id: bare-port-means-localhost
+    rule: A PORT without a host listens on localhost, because the framework turns livereload and the dev MCP tools off on any other address.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestDevWatchScriptListensOnLocalhost

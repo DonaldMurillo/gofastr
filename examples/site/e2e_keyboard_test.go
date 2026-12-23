@@ -2,8 +2,9 @@ package main
 
 // Keyboard-only traversal gate, the WCAG chunk axe cannot automate.
 //
-// For each page we drive ONLY the keyboard (chromedp.KeyEvent with kb.Tab /
-// kb.Enter / kb.Escape, never a synthetic focus() to "advance") and assert:
+// For each page we drive ONLY the keyboard (chromedp.KeyEvent and
+// chromedptest.PressEnter, never a synthetic focus() to "advance")
+// and assert:
 //
 //  a) TERMINATION / NO TRAP: repeated Tab from <body> visits a finite
 //     sequence and cycles back to the first tabbable (or browser chrome)
@@ -512,7 +513,7 @@ func TestKeyboardSkipDocsNavigation(t *testing.T) {
 			t.Fatal(err)
 		}
 		if onSkip {
-			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Enter), waitFor(`document.activeElement.matches('article#docs-article')`)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.PressEnter(), waitFor(`document.activeElement.matches('article#docs-article')`)); err != nil {
 				t.Fatal(err)
 			}
 			return
