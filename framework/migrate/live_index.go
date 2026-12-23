@@ -157,7 +157,10 @@ func (d *entityDiff) replaceIndexes() error {
 		ddl := indexDDL(d.dialect, d.qtable, idx)
 		name := parseIndexName(ddl)
 		drop := dropIndexSQL(d.qtable, name)
-		change := SchemaChange{Summary: fmt.Sprintf("%s: replace index %s %s with %s", d.ent.GetName(), name, live, declaration(idx))}
+		change := SchemaChange{
+			Summary:     fmt.Sprintf("%s: replace index %s %s with %s", d.ent.GetName(), name, live, declaration(idx)),
+			Destructive: live.unique && !idx.Unique,
+		}
 		if !live.partial && !live.hasExpression() {
 			back := indexDDL(d.dialect, d.qtable, entity.Index{Name: name, Columns: live.cols, Unique: live.unique})
 			change.Down = swapIndexSQL(d.dialect, d.qtable, name, idx.Unique, drop, back)

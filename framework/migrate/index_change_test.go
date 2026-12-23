@@ -3,6 +3,7 @@ package migrate_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
@@ -245,6 +246,27 @@ func TestBootWarnsOncePerSharedTable(t *testing.T) {
 		twin := entity.Define("twin", areaCode(c.after).Config)
 		if got := bootWarnings(t, db, "2", areaCode(c.after), twin); len(got) != 1 {
 			t.Errorf("warnings for one index two entities declare = %q, want one", got)
+		}
+	})
+}
+
+func TestGivingUpUniquenessIsDestructive(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		c := changedIndexes["made unique"]
+		bootPlan(t, db, "1", areaCode(c.after))
+		changes := liveDiff(t, db, areaCode(c.before))
+		var refused *migrate.DestructiveChangeError
+		if _, err := migrate.ApplySchemaDiff(context.Background(), db, changes); !errors.As(err, &refused) {
+			t.Fatalf("applying %v = %v, want it refused as destructive", changes, err)
+		}
+		fkApply(t, db, changes)
+		wantConverged(t, db, areaCode(c.before))
+		if _, err := migrate.ApplySchemaDiff(context.Background(), db, liveDiff(t, db, areaCode(c.after))); err != nil {
+			t.Errorf("making the index unique again: %v", err)
+		}
+		moved := areaCode(entity.Index{Name: "idx_ixt_code", Columns: []string{"area"}, Unique: true})
+		if _, err := migrate.ApplySchemaDiff(context.Background(), db, liveDiff(t, db, moved)); err != nil {
+			t.Errorf("moving the unique index to another column: %v", err)
 		}
 	})
 }
