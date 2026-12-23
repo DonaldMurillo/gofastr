@@ -2278,6 +2278,10 @@ gofastr harness creds list
 gofastr harness creds delete openrouter default
 ```
 
+`creds add` refuses an empty secret, so an unset shell variable cannot
+replace a good key, and `creds delete` fails when nothing is stored for
+that provider and account. Both exit 1.
+
 **Key resolution** (same priority order as `gofastr harness`):
 1. `GOFASTR_HARNESS_MACHINE_KEY` env var: 32-byte key in raw, hex,
    or base64 encoding. Used for CI/headless where no passphrase prompt

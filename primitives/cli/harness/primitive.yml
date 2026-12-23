@@ -57,6 +57,18 @@ invariants:
     rule: gofastr harness refuses unwired flags (--auto-approve, --no-listen) with exit 2 instead of silently ignoring them.
     enforced_by:
       - test: cmd/gofastr/internal/harnesscmd.TestHarnessRefusesUnwiredFlags
+  - id: failed-prompt-exits-one
+    rule: gofastr harness --prompt exits 1 after shutting the harness down when the prompt cannot be sent, the turn reports an error, or the turn ends as error or cancelled; it exits 0 only for a turn that ended without one.
+    enforced_by:
+      - test: cmd/gofastr/internal/harnesscmd.TestPromptExitsOneWhenTheTurnFails
+  - id: repl-reads-a-failed-turn-to-its-end
+    rule: After a turn that reports an error, the REPL reads that turn's events up to its TurnEnded before it takes the next line, so the next prompt prints its own answer.
+    enforced_by:
+      - test: cmd/gofastr/internal/harnesscmd.TestREPLAnswersThePromptAfterAFailedOne
+  - id: extra-words-refused
+    rule: gofastr harness and gofastr harness mcp exit 2 on an argument that is not a flag, and creds add, list and delete exit 2 on one argument too many without printing it, since it may be part of a secret; none of them starts or changes anything.
+    enforced_by:
+      - test: cmd/gofastr/internal/harnesscmd.TestHarnessRefusesExtraWords
 decisions:
   - id: no-default-passphrase
     date: 2026-11-28
