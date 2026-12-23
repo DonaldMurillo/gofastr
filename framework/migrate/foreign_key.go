@@ -36,15 +36,31 @@ func canonicalRefTables(fks map[string][]liveFK, all map[string]*entity.Entity, 
 			if child != nil {
 				list[i].cols = uncutKey(child, list[i].cols, dialect)
 			}
-			for _, n := range names {
-				if e := all[n]; !e.Config.Unmanaged && refIsTable(list[i], e.GetTable(), dialect) {
-					list[i].refTable = e.GetTable()
-					list[i].refCols = uncutKey(e, list[i].refCols, dialect)
-					break
-				}
+			if e := referencedEntity(list[i], names, all, dialect); e != nil {
+				list[i].refTable = e.GetTable()
+				list[i].refCols = uncutKey(e, list[i].refCols, dialect)
 			}
 		}
 	}
+}
+
+// referencedEntity is the entity whose table fk references: a managed one if
+// there is one, else an unmanaged one, the spelling fk already has first.
+func referencedEntity(fk liveFK, names []string, all map[string]*entity.Entity, dialect Dialect) *entity.Entity {
+	var external *entity.Entity
+	for _, n := range names {
+		e := all[n]
+		if !refIsTable(fk, e.GetTable(), dialect) {
+			continue
+		}
+		if !e.Config.Unmanaged {
+			return e
+		}
+		if external == nil || asciicase.EqualFold(fk.refTable, e.GetTable()) {
+			external = e
+		}
+	}
+	return external
 }
 
 func refIsTable(fk liveFK, table string, dialect Dialect) bool {
