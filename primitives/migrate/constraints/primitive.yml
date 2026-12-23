@@ -100,6 +100,10 @@ invariants:
     rule: On Postgres a live foreign key references an entity table only when its schema matches too, the search-path schema for a bare table.
     enforced_by:
       - test: framework/migrate.TestSweepConstraintsPostgresRefNamesItsSchema
+  - id: unmanaged-table-can-be-referenced
+    rule: A live foreign key onto an unmanaged entity's table is read back under the name that entity declares, a schema or a name past 63 bytes included, so a relation or a generated pivot onto it is in sync after boot and boots again; where a managed entity names the same table, its spelling is used.
+    enforced_by:
+      - test: framework/migrate.TestForeignKeyOntoAnUnmanagedTableConverges
   - id: bare-reference-reads-the-parent-key
     rule: A SQLite REFERENCES naming no columns is read as referencing the parent's primary key columns.
     enforced_by:
