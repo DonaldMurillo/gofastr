@@ -211,6 +211,7 @@ var docIntents = []docIntent{
 			{"testkit", "Testkit", "Real HTTP and isolated Postgres integration test helpers."},
 			{"factories", "Factories", "Rails-style test fixtures and factories."},
 			{"dev-livereload", "Dev livereload", "Rebuild-on-save, hot swap into open tabs, and dev MCP under gofastr dev."},
+			{"devtools", "Browser DevTools panel", "A browser extension that shows a page's islands, signals, requests and events, and follows the server's log."},
 			{"strict-mode", "Strict mode", "Fail boot on missing SEO metadata or missing per-screen axe coverage."},
 			{"isolation", "Worktree isolation", "Per-worktree ports and local databases for parallel coding agents."},
 			{"release", "Release downloads", "Cross-built archives, checksums.txt, and install.sh / install.ps1."},
