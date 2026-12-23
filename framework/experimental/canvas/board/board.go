@@ -50,16 +50,14 @@ var (
 	_ = registry.RegisterBehavior("canvas-board-edit", editJS, registry.Markers("[data-fui-board-edit]"), registry.Requires("canvas-board-send"))
 )
 
-// Config configures one board. ID and Label are required.
+// Config configures one board. ID and Label, its name for a screen reader, are required.
 type Config struct {
 	// ID is the same each time: the browser finds the reader's zoom and place by it.
-	ID string
-	// Label says what the board shows, for screen readers.
+	ID    string
 	Label string
 	Nodes []Node
 	Wires []Wire
-	// Move receives a node the reader moved, which its handler reads with Moved. While one
-	// is out, the page's other controls that set the same signal cannot be used.
+	// Move receives a node the reader moved, which its handler reads with Moved.
 	Move interactive.Action
 	// Connect receives a wire the reader drew, which its handler reads with Connected.
 	Connect interactive.Action
@@ -172,7 +170,6 @@ func div(class string, parts ...render.HTML) render.HTML {
 	return render.Tag("div", map[string]string{"class": class}, parts...)
 }
 
-// drawing records five calls for each wire, and for the one a reader draws; board.js fills them in.
 func (cfg Config) drawing() render.HTML {
 	return render.Tag("div", map[string]string{"class": look.Style.BoardDrawing(), "aria-hidden": "true"}, canvas.Render(canvas.Config{
 		Width: 1, Height: 1, Label: cfg.Label,
