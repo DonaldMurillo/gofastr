@@ -29,7 +29,6 @@ func ProductionLike() bool {
 	return false
 }
 
-// MCPEnv names the opt-out of the dev MCP surface.
 const MCPEnv = "GOFASTR_DEV_MCP"
 
 // MCPOptedOut reports whether MCPEnv turns the dev MCP surface off.

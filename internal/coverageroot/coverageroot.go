@@ -10,7 +10,6 @@ import (
 // AxeDirEnv is the shared axe coverage root override.
 const AxeDirEnv = "GOFASTR_AXE_COVERAGE_DIR"
 
-// Override returns the first set variable in keys, or "".
 func Override(keys ...string) string {
 	for _, key := range keys {
 		if v := os.Getenv(key); v != "" {
