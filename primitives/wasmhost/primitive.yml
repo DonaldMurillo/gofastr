@@ -66,6 +66,18 @@ invariants:
       - test: internal/wasmhost.TestTheAppIsToldWhichPageAsks
       - test: internal/wasmhost.TestTheServerAnswersWhatTheAppPassesOn
       - test: internal/wasmhost.TestWorkerRunsTheApp
+  - id: app-hears-how-a-passed-on-request-ended
+    rule: After a request passed on with X-Gofastr-Tell, and before the page gets the answer, the worker posts to that path of the app, never to another origin, X-Gofastr-Answered no if the fetch failed, follows no redirect and was not aborted, and yes otherwise; no page can send that header to the app, the server and a Cloudflare build's app never see it, and a post that fails does not keep the answer from the page.
+    enforced_by:
+      - test: internal/wasmhost.TestTheAppHearsHowARequestItPassedOnEnded
+      - test: internal/wasmhost.TestThePageWaitsUntilTheAppHasHeard
+      - test: internal/wasmhost.TestTheAppThatRunsHearsHowARequestEnded
+      - test: internal/wasmhost.TestWorkerRunsTheApp
+  - id: app-names-the-servers-csrf-token
+    rule: A browser build passes a request on with the app's X-Gofastr-Csrf as its X-CSRF-Token, in place of what the page sent, on that request only, a beacon's included; the page never sees the header, nor does the client of a Cloudflare build.
+    enforced_by:
+      - test: internal/wasmhost.TestTheServerGetsTheTokenTheAppNames
+      - test: internal/wasmhost.TestWorkerRunsTheApp
   - id: app-is-told-its-host
     rule: GOFASTR_WASM_HOST is browser or cloudflare in the app's environment, and neither an env file nor a Worker's variable changes it.
     enforced_by:

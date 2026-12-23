@@ -18,7 +18,8 @@ runtime attributes.
   registry that finds the affected code in an app and says what to
   write instead. Run `gofastr upgrade` before bumping the version.
 - Packages classified as Experimental — `framework/experimental/`, `kiln/`,
-  `codegen/`, `battery/ai`, `battery/desktop`, `battery/rtc`, `battery/service`, and `battery/telemetry`
+  `codegen/`, `battery/ai`, `battery/desktop`, `battery/localfirst`,
+  `battery/rtc`, `battery/service`, `battery/telemetry` and `sqlite/guard`
   (see `stability/stability.go`; paths under `internal/` always classify as
   `Internal`) — are exempt. Their docs must identify them as experimental
   and consumers should pin a version.

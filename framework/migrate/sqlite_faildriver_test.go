@@ -55,5 +55,14 @@ func (c failPragmaConn) ExecContext(ctx context.Context, q string, args []driver
 	if !ok {
 		return nil, driver.ErrSkip
 	}
-	return ec.ExecContext(ctx, q, args)
+	res, err := ec.ExecContext(ctx, q, args)
+	if stop, ok := ctx.Value(stopAfter(q)).(context.CancelFunc); ok && err == nil {
+		stop()
+		return nil, ctx.Err()
+	}
+	return res, err
 }
+
+// stopAfter is the context key of a cancel to call once that statement ran:
+// SQLite's driver can answer with the context's error then.
+type stopAfter string

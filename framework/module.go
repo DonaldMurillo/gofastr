@@ -13,6 +13,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/fanout"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
@@ -176,7 +177,7 @@ type ModuleManager struct {
 
 	routes   map[string]string
 	tools    map[string]string
-	entities map[string]string
+	entities map[entityKey]string
 
 	current  string
 	toggleMu sync.Mutex
@@ -202,7 +203,7 @@ func NewModuleManager(db *sql.DB, f fanout.Fanout) *ModuleManager {
 		enabled:  make(map[string]bool),
 		routes:   make(map[string]string),
 		tools:    make(map[string]string),
-		entities: make(map[string]string),
+		entities: make(map[entityKey]string),
 		process:  make(map[string]bool),
 		fanout:   f,
 		nodeID:   fanout.NewNodeID(),
@@ -262,10 +263,10 @@ func (mm *ModuleManager) recordTool(toolName string) {
 	mm.mu.Unlock()
 }
 
-func (mm *ModuleManager) recordEntity(entityName string) {
+func (mm *ModuleManager) recordEntity(ent *entity.Entity) {
 	mm.mu.Lock()
 	if mm.current != "" {
-		mm.entities[entityName] = mm.current
+		mm.entities[entityKey{name: ent.GetName(), version: ent.Version}] = mm.current
 	}
 	mm.mu.Unlock()
 }
@@ -305,6 +306,14 @@ func (mm *ModuleManager) Enabled(name string) bool {
 		return true
 	}
 	return v
+}
+
+// EntityEnabled is Enabled of the module that registered ent, else true.
+func (mm *ModuleManager) EntityEnabled(ent *entity.Entity) bool {
+	mm.mu.RLock()
+	owner := mm.entities[entityKey{name: ent.GetName(), version: ent.Version}]
+	mm.mu.RUnlock()
+	return owner == "" || mm.Enabled(owner)
 }
 
 func (mm *ModuleManager) routeAllowed(key string) bool {

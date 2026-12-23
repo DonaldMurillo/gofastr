@@ -18,6 +18,12 @@ invariants:
       - test: framework/migrate.TestRepairRestoresEnforcementAfterASuccessfulRun
       - test: framework/migrate.TestRepairRestoresLegacyAlterTable
       - test: framework/migrate.TestSweepSQLiteRestoreSurvivesCancel
+  - id: foreign-keys-come-back-or-the-connection-goes
+    rule: withoutForeignKeys, under every SQLite rebuild and the boot that changes a key, turns foreign keys back on after a panic too, and when the context ends as they go off, reads the PRAGMA back, and retires the connection when they stayed off, as they do inside a transaction that a failed COMMIT left open.
+    enforced_by:
+      - test: framework/migrate.TestForeignKeysAreBackAfterAPanic
+      - test: framework/migrate.TestForeignKeysComeBackWhenTheContextEndsAsTheyGoOff
+      - test: framework/migrate.TestConnectionStuckInATransactionIsRetired
   - id: unrestorable-connection-is-retired
     rule: A rebuild connection whose pragmas cannot be restored is marked bad with driver.ErrBadConn and never serves another query.
     enforced_by:

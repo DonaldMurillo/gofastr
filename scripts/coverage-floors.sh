@@ -107,6 +107,7 @@ FLOORS="
 ./battery/auth/ 77.5
 ./battery/cache/ 80.1
 ./battery/consent/ 94.0
+./battery/localfirst/ 84.5
 ./battery/log/ 78.1
 ./battery/notify/ 81.7
 ./battery/print/ 87.6
