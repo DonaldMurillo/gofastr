@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -106,9 +107,9 @@ func serveEdit(edit func(*workflowView, *http.Request) error) http.HandlerFunc {
 	}
 }
 
-// oneEdit refuses an edit without a flow, and one that says a thing twice or has a
-// body, which can say it again: the page writes none of these, and nothing says
-// which one counts.
+// oneEdit refuses an edit without a flow, and one that says a thing twice, has a
+// body, which can say it again, or a control character, where handler.Bind ends a
+// value: the page writes none of these, and nothing says which one counts.
 func oneEdit(r *http.Request) error {
 	q := r.URL.Query()
 	if !q.Has("flow") {
@@ -118,7 +119,7 @@ func oneEdit(r *http.Request) error {
 		return errTwice
 	}
 	for _, values := range q {
-		if len(values) > 1 {
+		if len(values) > 1 || strings.ContainsFunc(values[0], unicode.IsControl) {
 			return errTwice
 		}
 	}

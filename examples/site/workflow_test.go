@@ -113,6 +113,8 @@ func TestWorkflowEdits(t *testing.T) {
 		"choose by another name": {"choose", "&step=02&choice=Accounts", "That step is gone."},
 		"connect by another":     {"connect", "&from=2&out=next&to=03&in=in", "That step is gone."},
 		"move two":               {"move", "&node=2&node=3&x=1&y=1", "That says two things at once."},
+		"move a step and more":   {"move", "&node=2%00x&x=1&y=1", "That says two things at once."},
+		"connect to more":        {"connect", "&from=2&out=next&to=3&in=in%7F", "That says two things at once."},
 		"remove two":             {"remove", "&step=2&step=2", "That says two things at once."},
 		"run in no known way":    {"tidy", "&run=2", "This is not a workflow."},
 	} {
