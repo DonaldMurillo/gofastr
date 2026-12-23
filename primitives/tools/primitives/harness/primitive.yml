@@ -114,3 +114,13 @@ decisions:
       - option: Block until the check passes.
         why: A failure the agent cannot fix, such as a flaky test elsewhere in the package, would hold the session forever.
     upholds: [a-session-is-sent-back-once]
+  - id: module-build-goes-to-the-null-device
+    date: 2026-12-22
+    status: accepted
+    decision: The stop check builds a changed module with go build -o os.DevNull ./..., which cmd/go reads as write nothing before it counts the packages, so it links every program and works for one main package, several or none.
+    rejected:
+      - option: Write the programs into a temporary folder.
+        why: go build -o with a folder exits 1 with "no main packages to build" in a module that holds only libraries.
+      - option: Delete what the build wrote afterwards.
+        why: A file of the program's name may already be there, and it can be the user's.
+    upholds: [module-build-leaves-no-program, changed-module-builds-whole]

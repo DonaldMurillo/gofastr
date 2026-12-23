@@ -1,0 +1,271 @@
+primitive: canvas
+summary: Experimental HTML canvas drawing from Go - Render records typed 2D context calls into a JSON drawing on the canvas element, the canvas behaviour replays it at the screen's pixel ratio in the page's theme, and the canvas-select behaviour sends the area a reader marks.
+code:
+  - framework/experimental/canvas/
+docs:
+  - framework/docs/content/canvas.md
+on_change:
+  - Screenshot /examples/canvas on the docs site in light, dark and at a phone width, and look at it; the pixel tests read a few spots of small drawings.
+  - The browser tests run in Chromium only; try a change to how colors or fonts are resolved in Firefox and Safari by hand.
+twins:
+  - job: Draw a recorded call.
+    why: canvas.js calls the browser's own 2D context, which Go cannot reach; canvaspng's painter does the context's work itself, for places that have no browser.
+    status: apart
+    parity:
+      - framework/experimental/canvas/canvaspng.TestLooksLikeChrome
+      - framework/experimental/canvas/canvaspng.TestLabelsSitWhereThePageHasThem
+      - framework/experimental/canvas/canvaspng.TestDrawsEveryMethod
+    sites:
+      - path: framework/experimental/canvas/canvas.js
+        note: paint, resolve and the calls in own.
+      - path: framework/experimental/canvas/canvaspng/painter.go
+        note: The does table.
+invariants:
+  - id: every-call-exists-in-the-browser
+    rule: Every op a Context method records names a member of CanvasRenderingContext2D or one of canvas.js's own five (fillCircles, polyline, label, place, resetTransform), and a drawing that calls each method once replays without an error.
+    enforced_by:
+      - test: framework/experimental/canvas.TestEveryMethodReplays
+  - id: drawing-wire
+    rule: A drawing names each op once with a letter per argument, keeps texts, colors, fonts, gradients and columns of points in tables, and lists its calls as one flat run of numbers written with float32's shortest digits.
+    enforced_by:
+      - test: framework/experimental/canvas.TestDrawingWire
+      - test: framework/experimental/canvas.TestDrawingIsJSON
+  - id: non-finite-drops-the-call
+    rule: A Context call given a NaN, an infinity or a number past float32 adds no call to the drawing, as the browser draws nothing for it; in the columns of FillCircles and Polyline it leaves out that point.
+    enforced_by:
+      - test: framework/experimental/canvas.TestNonFiniteDropsTheCall
+      - test: framework/experimental/canvas.TestColumnsKeepTheirPlaces
+  - id: refused-calls-panic
+    rule: A call the browser would throw on, or ignore because an argument has no meaning, panics with a message that starts "canvas:" and names what is wrong, and so does a Config with no Label, no Draw or a size a browser cannot draw. The words inside a color function are not checked, an opacity is held to its range, and text with no room is no mistake.
+    enforced_by:
+      - test: framework/experimental/canvas.TestRefusals
+      - test: framework/experimental/canvas.TestFontFamilies
+  - id: rounding-is-not-a-refusal
+    rule: Color.Alpha holds its argument to 0 to 1 and reads NaN as 0, SetGlobalAlpha holds its argument to 0 to 1, and a gradient stop a rounding step outside 0 to 1 is held to it. An arc given against its direction by a whole turn is a whole circle, however the browser rounds its angles.
+    enforced_by:
+      - test: framework/experimental/canvas.TestAlphaIsHeldToItsRange
+      - test: framework/experimental/canvas.TestAWholeTurnGoesItsOwnWay
+      - test: framework/experimental/canvas/canvaspng.TestLooksLikeChrome
+  - id: faded-colors-keep-their-hue
+    rule: Color.Alpha never writes an opacity of 0, because a browser reads a color mixed down to nothing as black and a gradient to it would turn dark.
+    enforced_by:
+      - test: framework/experimental/canvas.TestAlphaIsHeldToItsRange
+      - test: framework/experimental/canvas/canvaspng.TestLooksLikeChrome
+  - id: one-unit-is-a-css-pixel
+    rule: The replay sizes the canvas by the device pixel ratio, follows a later change of it, and scales shadows by it, so a drawing keeps its CSS size and marks at every ratio and holds at most 16777216 pixels.
+    enforced_by:
+      - test: framework/experimental/canvas.TestReplayFollowsThePixelRatio
+      - test: framework/experimental/canvas.TestWideDrawingFitsThePage
+  - id: drawing-follows-the-page
+    rule: A canvas is replayed when the color scheme or the page theme changes, a web font arrives, one of its images loads or the browser restores its memory, and resolves theme tokens on the element itself past the app's transitions and forced colors.
+    enforced_by:
+      - test: framework/experimental/canvas.TestReplay
+      - test: framework/experimental/canvas.TestRedraws
+      - test: framework/experimental/canvas.TestForcedColorsKeepTheDrawing
+  - id: swapped-in-canvas-is-drawn
+    rule: A canvas that arrives in swapped HTML is drawn, whether or not the behaviour is already on the page.
+    enforced_by:
+      - test: framework/experimental/canvas.TestReplayOfSwappedMarkup
+  - id: drawing-has-words
+    rule: The canvas is an image named by Label, and without JavaScript the blank canvas is hidden and Fallback, or Label, is shown.
+    enforced_by:
+      - test: framework/experimental/canvas.TestMarkup
+      - test: framework/experimental/canvas.TestFallbackReplacesLabel
+      - test: framework/experimental/canvas.TestWithoutJavaScript
+      - test: framework/experimental/canvas.TestDrawingHasNoAxeViolations
+  - id: text-and-urls-stay-data
+    rule: Drawn text and labels are escaped, an image URL html.Image refuses never reaches the page, and ExtraAttrs cannot add a second drawing.
+    enforced_by:
+      - test: framework/experimental/canvas.TestMarkup
+  - id: tokens-are-in-the-theme
+    rule: Every Color and Family constant names a custom property the default theme declares.
+    enforced_by:
+      - test: framework/experimental/canvas.TestTokensAreInTheTheme
+  - id: points-travel-as-columns
+    rule: FillCircles and Polyline send each column of coordinates as 16-bit steps between its smallest and largest value, at most 5.4 bytes a point for the pair in a set of 5,000, and a reader of the steps gets every coordinate back within one step and a gap where the coordinate was not finite. The caller can change its slices after the call.
+    enforced_by:
+      - test: framework/experimental/canvas.TestColumnsKeepTheirPlaces
+      - test: framework/experimental/canvas.TestShortColumns
+      - test: framework/experimental/canvas.TestPointsAreCopied
+      - test: framework/experimental/canvas.TestColumnsReplay
+  - id: marks-move-between-like-drawings
+    rule: A drawing with a Transition moves numbers from what its predecessor of the same ID shows at that moment, with a Transition or without, to its own, and shows at once when the calls differ or the reader asked for less motion. The page lets go of a drawing that left it.
+    enforced_by:
+      - test: framework/experimental/canvas.TestTransitionMovesMarksAndLinks
+      - test: framework/experimental/canvas.TestTransitionStartsFromWhatIsShown
+      - test: framework/experimental/canvas.TestTransitionStartsFromADrawingWithNone
+      - test: framework/experimental/canvas.TestADrawingThatLeftIsFreed
+      - test: framework/experimental/canvas.TestTransitionJumps
+  - id: marking-survives-an-update
+    rule: A box a reader is dragging, and one they have not sent while its drawing has the keyboard focus, stay when an update replaces the drawing, and so do that focus, a box on its way and its answer; any other box is the server's, which says it in Select.Area or took it from the reader. A box the server refused was not sent. An answer that finds no drawing is dropped, and one that has begun or that takes the place of the drawing runs its whole action if the server took the box. A box ends with its page, and one still unsent when the reader starts another.
+    enforced_by:
+      - test: framework/experimental/canvas.TestDragSelectsAcrossAnUpdate
+      - test: framework/experimental/canvas.TestTheServersAreaIsShown
+      - test: framework/experimental/canvas.TestKeysMoveTheServersArea
+      - test: framework/experimental/canvas.TestKeysSelect
+      - test: framework/experimental/canvas.TestAnUnsentBoxSurvivesAnUpdate
+      - test: framework/experimental/canvas.TestAnUnsentBoxGoesWhenTheReaderLeaves
+      - test: framework/experimental/canvas.TestAPressLeavesTheServersArea
+      - test: framework/experimental/canvas.TestAnAnswerSurvivesAnUpdate
+      - test: framework/experimental/canvas.TestOneFormWaits
+      - test: framework/experimental/canvas.TestFormsGoWithTheirPage
+      - test: framework/experimental/canvas.TestAFormGoesWithItsDrawing
+      - test: framework/experimental/canvas.TestAnAnswerCanReplaceItsDrawing
+      - test: framework/experimental/canvas.TestABoxOnItsWay
+      - test: framework/experimental/canvas.TestAnAnswerIsReadToItsEnd
+      - test: framework/experimental/canvas.TestEscapeTakesBackABoxOnItsWay
+      - test: framework/experimental/canvas.TestEachDrawingGetsItsAnswer
+      - test: framework/experimental/canvas.TestFocusStaysWhereTheReaderPutIt
+      - test: framework/experimental/canvas.TestABoxStaysOnItsPage
+      - test: framework/experimental/canvas.TestASecondDrawingTakesTheBox
+  - id: a-drawing-fits-in-a-form
+    rule: A drawing with a Select can sit in an app's own form, which keeps its fields and sends none of the drawing's.
+    enforced_by:
+      - test: framework/experimental/canvas.TestADrawingInAForm
+  - id: escape-takes-the-box-away
+    rule: Escape ends a drag and clears the box, tells the server with four empty fields when the server has a box, and closes what holds the drawing only when there is no box.
+    enforced_by:
+      - test: framework/experimental/canvas.TestEscapeEndsADrag
+      - test: framework/experimental/canvas.TestEscapeClearsWhatWasSent
+      - test: framework/experimental/canvas.TestAPopoverStaysOpen
+      - test: framework/experimental/canvas.TestSelectedArea
+  - id: only-the-keys-of-the-box-are-taken
+    rule: On the marking area an arrow key, and Enter or Escape when there is a box, do nothing else on the page; any other key, one pressed with Ctrl, Meta or Alt and one from an input method stay the page's.
+    enforced_by:
+      - test: framework/experimental/canvas.TestOnlyItsKeysAreTaken
+      - test: framework/experimental/canvas.TestKeysSelect
+      - test: framework/experimental/canvas.TestAThinBoxGrowsOneWay
+  - id: keys-say-where-the-box-is
+    rule: A key that moves the box writes its place to a status region in the language of Select.Ctx.
+    enforced_by:
+      - test: framework/experimental/canvas.TestKeysSayWhereTheBoxIs
+  - id: what-is-over-the-drawing-stays-on-it
+    rule: Links, labels, placed HTML and the marking area cover the canvas's own box, whatever size, padding or grid a page gives the element around it.
+    enforced_by:
+      - test: framework/experimental/canvas.TestWhatIsOverADrawingStaysOnIt
+      - test: framework/experimental/canvas.TestLabelsSitWhereTheyAreAligned
+  - id: the-host-styles-the-root
+    rule: A host's own style reaches the canvas's outer element by Config.Class and wins over the canvas's, and reaches HTML the host scopes to that style before Place. The canvas's sheet loads with the first canvas, on a page move too.
+    enforced_by:
+      - test: framework/experimental/canvas.TestTheHostStylesWhatIsItsOwn
+  - id: a-drag-keeps-the-pointer
+    rule: A drag that started on the drawing with the main button or a finger keeps the pointer until it ends, over an iframe and an update too. One that the browser cancels, or whose release the page did not see, leaves the box as it was. The click that ends it is on the drawing, so a popover around it stays open. A finger that moves up or down scrolls the page.
+    enforced_by:
+      - test: framework/experimental/canvas.TestDragCrossesAFrame
+      - test: framework/experimental/canvas.TestALostDragLeavesTheUnsentBox
+      - test: framework/experimental/canvas.TestADragStaysOnItsDrawing
+      - test: framework/experimental/canvas.TestAPopoverStaysOpen
+      - test: framework/experimental/canvas.TestTouch
+      - test: framework/experimental/canvas.TestOnlyTheMainButtonMarks
+      - test: framework/experimental/canvas.TestASecondFingerMarksNothing
+      - test: framework/experimental/canvas.TestWhatIsOverADrawingStaysOnIt
+  - id: marking-is-not-a-press
+    rule: A press without a drag marks nothing and still follows a link under the pointer.
+    enforced_by:
+      - test: framework/experimental/canvas.TestAPressIsNotASelection
+  - id: selected-area-is-checked
+    rule: SelectedArea is the zero Rect for a box the reader cleared and a 400 for an area that is missing, empty or not made of finite numbers, Select.Action is a GET that asks for no confirmation, Select.Area is cut to the drawing, and a straight drag marks an area at least a pixel wide.
+    enforced_by:
+      - test: framework/experimental/canvas.TestSelectedArea
+      - test: framework/experimental/canvas.TestRefusals
+      - test: framework/experimental/canvas.TestTheServersAreaIsCutToTheDrawing
+      - test: framework/experimental/canvas.TestAFlatDragMarksAThinArea
+  - id: links-are-elements
+    rule: A Link is an anchor over its rectangle that takes the keyboard focus, shows its label as a tooltip and is listed when JavaScript is off.
+    enforced_by:
+      - test: framework/experimental/canvas.TestLinksAreReachable
+      - test: framework/experimental/canvas.TestLinksWithoutJavaScript
+      - test: framework/experimental/canvas.TestSelectAndLinkMarkup
+      - test: framework/experimental/canvas.TestWhatIsOverADrawingStaysOnIt
+  - id: record-reads-the-wire
+    rule: Record returns every call a drawing holds with its arguments - numbers, colors, gradients, fonts, columns of points, labels and placed HTML as they were given, words such as a line cap as a string and a Turn as a bool.
+    enforced_by:
+      - test: framework/experimental/canvas.TestRecordNamesEveryCall
+      - test: framework/experimental/canvas.TestRecordKeepsEachStyle
+decisions:
+  - id: record-on-the-server
+    date: 2026-12-22
+    status: superseded
+    superseded_by: record-once-replay-anywhere
+    decision: Draw runs once on the server and records its calls, and one generic module replays them.
+    rejected:
+      - option: Compile the drawing code to WebAssembly and call the canvas from Go in the browser.
+        why: Every page with a drawing would download a Go runtime, and the drawing would become client code outside the reactivity ladder.
+      - option: Draw a PNG on the server.
+        why: The picture would have one pixel ratio and one color scheme, and the server would need font files.
+  - id: record-once-replay-anywhere
+    date: 2026-12-22
+    status: accepted
+    decision: Draw runs once on the server and records its calls. In a page one generic module replays them, moves numbers between two recordings and sends a box the reader marks; canvaspng replays them in Go for places that have no page.
+    rejected:
+      - option: Compile the drawing code to WebAssembly and call the canvas from Go in the browser.
+        why: Every page with a drawing would download a Go runtime, and the drawing would become client code outside the reactivity ladder.
+      - option: Put a PNG drawn on the server in the page.
+        why: The picture would have one pixel ratio and one color scheme, and the server would need font files.
+      - option: Run Draw again for each frame or pointer event.
+        why: Every frame would be a request, and the server would answer events that change nothing it stores.
+    revisit_if: A drawing has to follow the pointer in ways a marked area cannot serve, or change at the display's frame rate by more than a move between two drawings.
+    upholds: [every-call-exists-in-the-browser, marks-move-between-like-drawings, marking-survives-an-update]
+  - id: drawing-names-its-ops
+    date: 2026-12-22
+    status: superseded
+    superseded_by: canvas-js-has-only-what-the-browser-lacks
+    decision: Each drawing carries the names and argument letters of the ops it uses, so canvas.js knows how to read an argument and holds no list of ops.
+    rejected:
+      - option: Number the ops in one table in Go and the same table in canvas.js.
+        why: The two tables would be one job done twice, and a page rendered by another build could replay the wrong calls.
+  - id: canvas-js-has-only-what-the-browser-lacks
+    date: 2026-12-22
+    status: accepted
+    decision: Each drawing carries the names and argument letters of the ops it uses. canvas.js calls the browser's context by those names, and has code of its own only for the five calls the context lacks or would do wrong - fillCircles, polyline, label, place and resetTransform.
+    rejected:
+      - option: Number the ops in one table in Go and the same table in canvas.js.
+        why: The two tables would be one job done twice, and a page rendered by another build could replay the wrong calls.
+      - option: Record circles and lines through many points as the browser's own calls.
+        why: A cloud of 100,000 points would be 300,000 calls and about twice the download.
+    upholds: [drawing-wire, every-call-exists-in-the-browser, points-travel-as-columns]
+  - id: float32-coordinates
+    date: 2026-12-22
+    status: accepted
+    decision: The numbers of a drawing's calls are written with the shortest digits that read back as the same float32. A gradient's coordinates and the ends of a column are few, and stay float64.
+    rejected:
+      - option: Write float64's shortest digits.
+        why: A computed coordinate takes about 17 digits instead of 8, which doubles a large drawing for a difference no pixel shows.
+    revisit_if: A drawing has to pan across coordinates past seven digits.
+    upholds: [drawing-wire]
+  - id: images-are-elements
+    date: 2026-12-22
+    status: accepted
+    decision: An image a drawing uses is an img element inside the canvas, and the drawing refers to it by position.
+    rejected:
+      - option: Put the image URLs in the drawing's JSON.
+        why: The code that checks and prefixes URLs in HTML reads src attributes, and would miss them.
+    upholds: [text-and-urls-stay-data]
+  - id: a-drawing-changes-as-html
+    date: 2026-12-22
+    status: accepted
+    decision: A drawing changes when an RPC, a poll or a navigation swaps in a new canvas.
+    rejected:
+      - option: Send new calls to a canvas on the page through a signal or an endpoint of its own.
+        why: It would add a second way to update the page, with state the server's HTML does not show.
+    revisit_if: A drawing has to change more often than polling allows.
+    upholds: [swapped-in-canvas-is-drawn]
+  - id: moves-are-between-two-drawings
+    date: 2026-12-22
+    status: accepted
+    decision: A move is worked out in the browser from two whole drawings the server sent, matched call by call.
+    rejected:
+      - option: Let Draw say how a mark moves, with keyframes or a function of time.
+        why: The server would send a program instead of a drawing, and a drawing would no longer be what the page shows.
+      - option: Match marks by a key of their own.
+        why: It would add a key to every call; looping over the data in a fixed order gives the same match.
+    revisit_if: Drawings that gain or lose marks have to move as well.
+    upholds: [marks-move-between-like-drawings]
+  - id: over-the-drawing-is-html
+    date: 2026-12-22
+    status: accepted
+    decision: Labels, links and other controls on a drawing are HTML elements placed over the canvas in percentages of it.
+    rejected:
+      - option: Send pointer events to a handler that works out which mark was hit.
+        why: A keyboard or a screen reader would not reach the mark, and hovering would ask the server.
+    upholds: [links-are-elements]
