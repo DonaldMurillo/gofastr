@@ -92,10 +92,14 @@
   };
   const pathOf = (u) => u.split(/[?#]/)[0];
   const top = () => layers.at(-1);
-  // The content of the layer the address stands for, none for the page, asked by
-  // the rpc module before it writes one. NaN, which equals nothing, while a move is
-  // on its way or the top layer still shows what it had before its refetch.
-  NS._pane = () => away || top()?.loads ? NaN : top()?.el._cuiGen;
+  // An answer writes the address only when it is that of the content its control was
+  // in. _paneOf is the content of the layer el is in, itself or by the widget w that
+  // was opened there, and none on the page. _pane is the content the address stands
+  // for: NaN, which equals nothing, while a move is on its way or the content of the
+  // top layer is still to come. A later move drops that refetch, and what the layer
+  // shows then stays.
+  NS._paneOf = (el, w) => (Element.prototype.closest.call(el, '[data-cui-intercept-as]') || w?.layer?.isConnected && w.layer)?._cuiGen;
+  NS._pane = () => away || top()?.loads === epoch ? NaN : top()?.el._cuiGen;
   // Does the route's intercept open over the origin route o? Its from
   // pattern, or any of its also patterns.
   const fromOK = (target, o) => o.path === target.intercept.from || target.intercept.also?.includes(o.path);
@@ -110,9 +114,12 @@
   // history), so a move off the stack has a known distance too. A
   // replace keeps the entry's id and what other modules put on it (the
   // leave guard's numbering).
+  // A browser that has had too many writes can ignore one: no entry is added.
   function rawPush(t, replace, url = t.url, cur = t.cur) {
+    const was = history.state;
     history[replace ? 'replaceState' : 'pushState']({ ...replace && history.state, ...NS._entryTag(+!replace), cui: { s: stackId, k: t.key, i: cur } }, '', url);
-    t.cur = cur; t.url = location.pathname + location.search + location.hash;
+    if (history.state !== was) t.cur = cur;
+    t.url = location.pathname + location.search + location.hash;
   }
 
   const pushURL = NS._pushURL;
@@ -132,7 +139,7 @@
   // other swap path does.
   function swap(t, res) {
     NS._closeInterceptWidgets?.(t.el);
-    t.el._cuiGen = {}; // equal to itself alone
+    t.el._cuiGen = { el: t.el }; // equal to itself alone
     t.el.innerHTML = NS._html?.(res.html) ?? res.html;
     const h = document.createElement('div');
     h.setAttribute('data-cui-drag-handle', 'true');
@@ -142,7 +149,7 @@
     NS._mergeSeed?.(t.el);
     t.el.setAttribute('data-cui-intercept-as', res.as);
     t.el.setAttribute('data-cui-drag-dismiss', 'true');
-    t.stale = t.loads = false;
+    t.stale = false;
   }
 
   function refresh(t, res, focus) {
@@ -321,14 +328,17 @@
 
   function refetchLayer(lay, focus, e) {
     const u = lay.url;
-    lay.loads = true;
+    // Until it lands: a layer that opens over this one drops it.
+    lay.stale = true;
+    lay.loads = e;
     fetchOverlay(u, lay.fromURL)
       .then((res) => {
         if (e !== epoch) return;
+        lay.loads = 0;
         if (!res) { fallbackNav(u, ''); return; }
         refresh(lay, res, focus);
       })
-      .catch(() => { if (e === epoch) fallbackNav(u, ''); });
+      .catch(() => { if (e === epoch) { lay.loads = 0; fallbackNav(u, ''); } });
   }
 
   // Drop every layer without a history move: a real navigation has
@@ -344,6 +354,7 @@
   function drop(layer) {
     NS._closeInterceptWidgets?.(layer.el);
     layer.el.remove();
+    layer.el._cuiGen.el = null;
   }
 
   // After dropping layer(s): expose the new top (or nothing), restore
