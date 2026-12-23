@@ -74,7 +74,10 @@ func TestLiveTabsOutliveTheOneHoldingTheStream(t *testing.T) {
 	n := f.streams()
 	closeHolder()
 	f.set("42", "priority", "urgent", true)
-	until(t, a, fmt.Sprintf(updated, 1))
+	// Sooner than a tab would find out by asking (every 10 seconds).
+	if err := chromedptest.Poll(a, fmt.Sprintf(updated, 1), 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
 	until(t, b, fmt.Sprintf(updated, 1))
 	oneStream(t, f)
 	if f.streams() == n {

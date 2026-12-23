@@ -223,12 +223,12 @@
     const self = {
       url,
       add(j) {
-        const on = {};
+        const on = new Map();
         let es = null;
         const v = {
           id: me + ++n, j, shared: true,
-          addEventListener: (type, fn) => { on[type] = fn; },
-          fire: (type, data, lastEventId) => on[type]?.({ type, data, lastEventId }),
+          addEventListener: (type, fn) => { on.set(type, fn); },
+          fire: (type, data, lastEventId) => on.get(type)?.({ type, data, lastEventId }),
           // Too many addresses for one stream, or another viewer.
           alone(full) {
             if (es) return;
@@ -238,7 +238,7 @@
             es = new EventSource(url + (j.length ? '&j=' + enc(j) : ''));
             es.onopen = () => v.onopen?.();
             es.onerror = () => v.onerror?.();
-            for (const type in on) es.addEventListener(type, on[type]);
+            for (const [type, fn] of on) es.addEventListener(type, fn);
           },
           close() {
             es?.close();
