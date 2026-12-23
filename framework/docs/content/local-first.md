@@ -127,7 +127,7 @@ Create an account, sign in and wait until the header says "All changes saved": p
 
 ## What happens
 
-1. **First visit:** the server draws every page. A small script on it installs the service worker once somebody is signed in. The download is about 14 MB, and the app stays usable meanwhile.
+1. **First visit:** the server draws every page. A small script on it installs the service worker once somebody is signed in. The app stays usable during the download, which was 15 MB for `examples/localfirst` on 2026-12-23.
 2. **First copy:** the worker asks the server for every row of `Config.Entities` that the person's list route would show them. From the next page on, the browser's copy answers.
 3. **A change:** a form, an API call or raw SQL in the copy changes its own SQLite database, through the same validation, hooks and access rules as on the server. The changed fields are then sent. A new record is sent after the ones it points at, and its [transitions](states.md) after that. When two new records point at each other, the server first gets one without that field, then an update that sets it. Deletes are sent last, in the order they were made.
 4. **On the server:** each change is checked again as a request by that person to the entity's own create, update, delete or transition route: access rules, validation and hooks. The copy cannot save anything those routes would refuse. Middleware you put on one of those paths does not run for a sync, so keep checks in access rules and hooks.
@@ -247,7 +247,7 @@ An app started with `framework.WithoutAutoMigrate` changes its own tables in the
 - Uploaded files. The copy holds the file's key, not its bytes.
 - Rows of an entity that is not in `Entities`. In the browser its table is empty, so list the pages that show it in `Online`.
 
-Each sync reads all of a person's copied rows on the server to compare them. In one test in Chromium, a first copy of 10,000 rows took 10 seconds, and a sync with one change 0.6 seconds.
+Each sync reads all of a person's copied rows on the server to compare them. On 2026-12-23, with headless Chromium and the server on one Linux machine with 4 cores, a first copy of 10,000 rows (4.8 MB of JSON) was ready 10 seconds after sign-in, and a sync with one change took 0.6 seconds.
 
 ## Known limits
 
