@@ -95,6 +95,15 @@ type Dialogs interface {
 	OpenFolder(ctx context.Context) (string, error)
 }
 
+// FileManager is the system file manager: Finder, Explorer, or the one the Linux desktop uses.
+type FileManager interface {
+	// Reveal opens the folder holding path with path selected. On Linux
+	// without org.freedesktop.FileManager1 it opens the folder alone.
+	Reveal(ctx context.Context, path string) error
+	// ShowFolder opens the folder path.
+	ShowFolder(ctx context.Context, path string) error
+}
+
 // Notifier shows OS notifications.
 type Notifier interface {
 	Show(ctx context.Context, n Notification) error
@@ -318,6 +327,8 @@ type Shell interface {
 	Clipboard() Clipboard
 	// Dialogs returns the file/folder dialog surface.
 	Dialogs() Dialogs
+	// FileManager returns the system file manager surface.
+	FileManager() FileManager
 	// Notifier returns the notification surface.
 	Notifier() Notifier
 	// Appearance returns the current appearance state (the settings the page cannot read through CSS).

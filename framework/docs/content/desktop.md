@@ -87,7 +87,7 @@ Pages call native capabilities over the authenticated bridge (`__gofastr.desktop
 | `dialogs` | `openFile`, `saveFile`, `openFolder` | none (user-mediated) |
 | `clipboard` | `readText`, `writeText` | `clipboard:read`, `clipboard:write` |
 | `notifications` | `show` | `notifications:show` |
-| `fs` | `readText`, `writeText`, `stat`, `list` | `fs:read`, `fs:write` |
+| `fs` | `readText`, `writeText`, `stat`, `list`, `reveal`, `showFolder` | `fs:read`, `fs:write` |
 | `tray` | `setTitle` | none |
 | `state` | `get`, `set`, `delete`, `keys` | none (`page.` prefix only) |
 | `preferences` | `get`, `set` | none (declared keys only) |
@@ -98,6 +98,21 @@ Pages call native capabilities over the authenticated bridge (`__gofastr.desktop
 `fs` can only touch paths returned by a `dialogs` call during the current session (or explicitly granted in Go via `Battery.AllowPath` / `Battery.AllowFolder`):
 - `openFile` and `saveFile` grant only the exact returned file paths for `fs.stat`, `fs.readText`, and `fs.writeText` — never siblings or parent directories.
 - `openFolder` grants `fs.stat`, `fs.readText` and `fs.list` on the picked folder and everything under it, and never `fs.writeText` (saving requires a `saveFile` dialog). Reads inside an allowed folder go through an `os.Root` opened on the path the folder resolved to when it was picked, so symlinks and `..` cannot escape, and a folder later replaced by a symlink elsewhere is refused.
+- `fs.reveal` and `fs.showFolder` take any path `fs.stat` accepts, under the same `fs:read` permission.
+
+### Showing a file in Finder, Explorer or the Linux file manager
+
+After an export, show the user where the file went:
+
+```go
+fm := d.Shell().FileManager()
+err := fm.Reveal(ctx, exportedFile)   // opens its folder with the file selected
+err = fm.ShowFolder(ctx, exportsDir)  // opens the folder itself
+```
+
+Both take an absolute path that exists. They answer `invalid_input` for a relative path or a `ShowFolder` target that is not a folder, `not_found` for a missing one and `cancelled` when the context ends. Go code needs no grant; a page calls `fs.reveal` or `fs.showFolder` with a granted path. Neither ever opens the file or starts an app bundle.
+
+On Linux the shell asks the file manager over the session bus (`org.freedesktop.FileManager1`: GNOME Files, Dolphin, Nemo, Caja and others). When none answers, both calls open the folder in the default folder app, without selecting the file, and answer `unsupported` when there is no such app.
 
 Register custom Go capabilities before `Run` with `Register(Capability)` (the registry freezes when the window opens). A plugin does it from its `Init`: `desktop.FromApp(app)` returns the battery (and an error when none is registered), then call `Register` on it.
 
@@ -134,7 +149,7 @@ The harness plays three roles:
 
 - the page: `h.Get`, `h.Post`, `h.Call(cap, method, input)` (then `AssertOK(t)` or `AssertCode(t, desktop.CodeDenied)`), and `h.Stranger()` for a local caller with no window cookie;
 - the user: `h.ClickMenu`, `h.ClickTray`, `h.PressKey`, `h.OpenSettings`, `h.CloseWindow`, and `h.Answer` for the next permission prompts;
-- the record: `h.Shell.Notifications()`, `h.Events()`, `h.Navigations()`.
+- the record: `h.Shell.Notifications()`, `h.Shell.FileManagerCalls()`, `h.Events()`, `h.Navigations()`.
 
 For full WebView e2e runs on macOS, use `desktoptest.NativeMain` and `desktoptest.Native(t)` with `-tags desktop_e2e`; the native shell exposes a `desktop.NativeDriver` that fires menus and tray rows by title.
 
