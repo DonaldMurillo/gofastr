@@ -10,12 +10,20 @@ import (
 // AxeDirEnv is the shared axe coverage root override.
 const AxeDirEnv = "GOFASTR_AXE_COVERAGE_DIR"
 
-// Resolve returns the first set variable in keys, else the go.work, go.mod or working directory.
-func Resolve(keys ...string) string {
+// Override returns the first set variable in keys, or "".
+func Override(keys ...string) string {
 	for _, key := range keys {
 		if v := os.Getenv(key); v != "" {
 			return v
 		}
+	}
+	return ""
+}
+
+// Resolve returns the first set variable in keys, else the go.work, go.mod or working directory.
+func Resolve(keys ...string) string {
+	if v := Override(keys...); v != "" {
+		return v
 	}
 	wd, err := os.Getwd()
 	if err != nil {

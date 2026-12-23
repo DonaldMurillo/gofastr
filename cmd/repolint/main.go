@@ -45,7 +45,45 @@ func main() {
 	os.Exit(1)
 }
 
+// repoRules are the rules that read the repository as a whole.
+var repoRules = []func(root string) ([]finding, error){
+	lintRepositoryTruth,
+	lintRootMarkdown,
+	lintConsumerModuleGraph,
+	lintFrontDoor,
+	lintExampleOrigins,
+	lintCommandBinariesIgnored,
+	lintChromiumShard,
+	lintSelectorStatus,
+	lintVettoolBuildVCS,
+	lintEnvReaders,
+}
+
 func lintRepo(root string) ([]finding, error) {
+	findings, err := lintFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, rule := range repoRules {
+		more, err := rule(root)
+		if err != nil {
+			return nil, err
+		}
+		findings = append(findings, more...)
+	}
+	sort.Slice(findings, func(i, j int) bool {
+		if findings[i].File != findings[j].File {
+			return findings[i].File < findings[j].File
+		}
+		if findings[i].Line != findings[j].Line {
+			return findings[i].Line < findings[j].Line
+		}
+		return findings[i].Rule < findings[j].Rule
+	})
+	return findings, nil
+}
+
+func lintFiles(root string) ([]finding, error) {
 	var findings []finding
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -57,30 +95,12 @@ func lintRepo(root string) ([]finding, error) {
 			}
 			return nil
 		}
-		if name := d.Name(); isProcessArtifactMarkdown(name) {
-			rel, relErr := filepath.Rel(root, path)
-			if relErr != nil {
-				rel = path
-			}
-			findings = append(findings, finding{
-				File:    filepath.ToSlash(rel),
-				Line:    1,
-				Rule:    "process-artifact-markdown",
-				Message: "process ledgers/journals/handoffs don't live as tracked markdown: the rationale goes in commit messages and pinning tests; the history IS git history",
-			})
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			rel = path
 		}
-		if name := d.Name(); textsafe.HasControlBytes(name) {
-			rel, relErr := filepath.Rel(root, path)
-			if relErr != nil {
-				rel = path
-			}
-			findings = append(findings, finding{
-				File:    strconv.Quote(filepath.ToSlash(rel)),
-				Line:    1,
-				Rule:    "bad-filename",
-				Message: "file name contains a control character (likely a botched edit artifact)",
-			})
-		}
+		rel = filepath.ToSlash(rel)
+		findings = append(findings, lintFileName(rel, d.Name())...)
 		if !isLintedFile(path) {
 			return nil
 		}
@@ -88,75 +108,34 @@ func lintRepo(root string) ([]finding, error) {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			rel = path
-		}
-		rel = filepath.ToSlash(rel)
 		findings = append(findings, lintBytes(rel, body)...)
 		if strings.HasSuffix(path, ".go") {
 			findings = append(findings, lintGoSyntax(rel, path, body)...)
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
+	return findings, err
+}
+
+func lintFileName(rel, name string) []finding {
+	var out []finding
+	if isProcessArtifactMarkdown(name) {
+		out = append(out, finding{
+			File:    rel,
+			Line:    1,
+			Rule:    "process-artifact-markdown",
+			Message: "process ledgers/journals/handoffs don't live as tracked markdown: the rationale goes in commit messages and pinning tests; the history IS git history",
+		})
 	}
-	truthFindings, err := lintRepositoryTruth(root)
-	if err != nil {
-		return nil, err
+	if textsafe.HasControlBytes(name) {
+		out = append(out, finding{
+			File:    strconv.Quote(rel),
+			Line:    1,
+			Rule:    "bad-filename",
+			Message: "file name contains a control character (likely a botched edit artifact)",
+		})
 	}
-	findings = append(findings, truthFindings...)
-	rootMDFindings, err := lintRootMarkdown(root)
-	if err != nil {
-		return nil, err
-	}
-	findings = append(findings, rootMDFindings...)
-	graphFindings, err := lintConsumerModuleGraph(root)
-	if err != nil {
-		return nil, err
-	}
-	findings = append(findings, graphFindings...)
-	doorFindings, err := lintFrontDoor(root)
-	if err != nil {
-		return nil, err
-	}
-	findings = append(findings, doorFindings...)
-	originFindings, err := lintExampleOrigins(root)
-	if err != nil {
-		return nil, err
-	}
-	findings = append(findings, originFindings...)
-	binFindings, err := lintCommandBinariesIgnored(root)
-	if err != nil {
-		return nil, err
-	}
-	findings = append(findings, binFindings...)
-	shardFindings, err := lintChromiumShard(root)
-	if err != nil {
-		return nil, err
-	}
-	findings = append(findings, shardFindings...)
-	selectorFindings, err := lintSelectorStatus(root)
-	if err != nil {
-		return nil, err
-	}
-	findings = append(findings, selectorFindings...)
-	vettoolFindings, err := lintVettoolBuildVCS(root)
-	if err != nil {
-		return nil, err
-	}
-	findings = append(findings, vettoolFindings...)
-	sort.Slice(findings, func(i, j int) bool {
-		if findings[i].File != findings[j].File {
-			return findings[i].File < findings[j].File
-		}
-		if findings[i].Line != findings[j].Line {
-			return findings[i].Line < findings[j].Line
-		}
-		return findings[i].Rule < findings[j].Rule
-	})
-	return findings, nil
+	return out
 }
 
 func shouldSkipDir(name string, isRoot bool) bool {

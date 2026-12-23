@@ -355,7 +355,7 @@ func normalizePattern(p string) string {
 
 // DirFor is the coverage root a writer in the project at root resolves.
 func DirFor(root string) string {
-	if v := overrideDir(); v != "" {
+	if v := coverageroot.Override(overrideKeys...); v != "" {
 		return v
 	}
 	start := root
@@ -369,15 +369,6 @@ func DirFor(root string) string {
 }
 
 var overrideKeys = []string{"GOFASTR_SEMANTIC_COVERAGE_DIR", coverageroot.AxeDirEnv}
-
-func overrideDir() string {
-	for _, key := range overrideKeys {
-		if v := os.Getenv(key); v != "" {
-			return v
-		}
-	}
-	return ""
-}
 
 // DefaultDir is GOFASTR_SEMANTIC_COVERAGE_DIR, else axecov.DefaultDir.
 func DefaultDir() string {

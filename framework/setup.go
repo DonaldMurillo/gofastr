@@ -2,10 +2,7 @@ package framework
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"os"
-	"strings"
 )
 
 // SetupRunner is a first-run setup implementation, wired with WithSetup.
@@ -51,25 +48,4 @@ func (a *App) SetSetup(r SetupRunner) *App {
 	}
 	a.setup = r
 	return a
-}
-
-type setupEnvMode int
-
-const (
-	setupAuto setupEnvMode = iota
-	setupOff
-	setupForce
-)
-
-func resolveSetupEnv() (setupEnvMode, error) {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("GOFASTR_SETUP"))) {
-	case "", "auto":
-		return setupAuto, nil
-	case "off":
-		return setupOff, nil
-	case "force":
-		return setupForce, nil
-	default:
-		return 0, fmt.Errorf("GOFASTR_SETUP=%q: invalid value (want off|force|auto)", os.Getenv("GOFASTR_SETUP"))
-	}
 }
