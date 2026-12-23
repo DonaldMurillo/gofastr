@@ -404,3 +404,16 @@ func TestPrepareVerifiedExecPreventsTOCTOU(t *testing.T) {
 		t.Fatalf("verified snapshot affected by post-verify write: m=%+v err=%v", m, err)
 	}
 }
+
+func TestProbeReadsTheManifestOfAPluginThatLeavesAProgramRunning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	prev := ProbeWaitDelay
+	ProbeWaitDelay = 300 * time.Millisecond
+	t.Cleanup(func() { ProbeWaitDelay = prev })
+	m, err := Probe(context.Background(), []string{"/bin/sh", "-c", `sleep 5 & printf '{"protocol_version":1,"name":"forker","version":"v0.1.0","summary":"Forker"}'`}, "")
+	if err != nil || m.Name != "forker" {
+		t.Fatalf("manifest %+v, %v", m, err)
+	}
+}

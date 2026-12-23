@@ -209,6 +209,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A program that ends well and leaves another one running no longer counts as
+  failed when it is a CLI plugin asked for its manifest, a command extension of
+  the code generator, a tool the service battery runs, or the generate step of
+  `kiln freeze`.
 - Under `gofastr dev mcp`, `dev_output` shows only the current build's output
   when the app's last line had no line end, and two `dev_restart` calls at the
   same moment both report the restart. One of them said it had not begun.
