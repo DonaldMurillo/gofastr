@@ -155,6 +155,12 @@ const sent = `
 	const open = async () => { id('to-a').click(); await until(() => id('a-sort')); };
 	const shut = async () => { id('a-close').click(); await until(() => !id('a-sort') && location.pathname === '/list'); await rest(); };
 	const widget = async (name, from) => { await until(() => G._widgetCatalog?.[name]); await G.openWidget(name, { btn: id(from) }); await until(() => id(name + '-action')); };
+	// Back to the first of two contents of a pane, which takes a while to come.
+	const loads = async () => {
+		await open(); id('pg-slow').click(); await until(() => id('rec-a-page-slow'));
+		id('pg-2').click(); await until(() => id('rec-a-page-2')); await rest();
+		history.back(); await until(() => at() === '/rec/a?page=slow');
+	};
 	// The button of a pane whose answer opens a widget, and goes to dest. Without a
 	// signal it is disabled meanwhile, which takes the focus from it.
 	const opens = async (dest) => {
@@ -216,10 +222,13 @@ func TestRPCAddressIsOfThePaneTheControlIsIn(t *testing.T) {
 		"a pane over one that loads": {`await open(); id('pg-slow').click(); await until(() => id('rec-a-page-slow')); const home = document.createElement('a'); home.href = '/rec/a'; id('pg-2').after(home); home.click(); await until(() => id('a-to-rel')); await rest();
 			history.back(); await until(() => at() === '/rec/a?page=slow'); id('a-to-rel').click(); await until(() => id('rel-r1')); await rest(); history.back(); await until(() => id('rec-a-page-slow')); await press('pg-2', 'one'); await answer('one'); return at();`,
 			"/rec/a?at=one1"},
-		"a pane that stays as it was": {`await open(); id('pg-slow').click(); await until(() => id('rec-a-page-slow')); id('pg-2').click(); await until(() => id('rec-a-page-2')); await rest();
-			history.back(); await until(() => at() === '/rec/a?page=slow'); const was = G._leaveGuard; G._leaveGuard = { ...was, ok: () => false }; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); G._leaveGuard = was;
-			await press('pg-2', 'one'); await answer('one'); const first = at(); await new Promise((r) => setTimeout(r, 800)); return first + ' ' + !!id('rec-a-page-2');`,
+		"a pane that stays as it was": {`await loads(); const kept = id('rec-a-page-2'), was = G._leaveGuard; G._leaveGuard = { ...was, ok: () => false }; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); G._leaveGuard = was;
+			await press('pg-2', 'one'); await answer('one'); const first = at(), over = document.createElement('a'); over.href = '/rel/r1'; id('pg-2').after(over);
+			over.click(); await until(() => id('rel-r1')); await rest(); history.back(); await until(() => !id('rel-r1')); await new Promise((r) => setTimeout(r, 800)); return first + ' ' + (id('rec-a-page-2') === kept);`,
 			"/rec/a?at=one1 true"},
+		// As the leave guard does when the reader stays.
+		"a pane with a link that was declined": {`await loads(); G._navEpoch++; await press('pg-2', 'one'); await answer('one'); return at();`,
+			"/rec/a?at=one1"},
 		"a pane that does not load": {`await open(); id('pg-2').click(); await until(() => id('rec-a-page-2')); const load = G.fetch; G.fetch = (url, how) => url === '/rec/a' ? Promise.reject(new TypeError('offline')) : load(url, how);
 			let asked; G._navAsk = () => { asked = true; }; history.back(); await until(() => asked); await press('pg-2', 'one'); await answer('one'); return at();`,
 			"/rec/a?at=one1"},

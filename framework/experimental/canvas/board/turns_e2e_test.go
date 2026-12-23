@@ -279,28 +279,65 @@ func TestTheBoardSpeaksInADialog(t *testing.T) {
 	}
 }
 
-// The forms of a board are in the pane that the board is in, so an answer writes
-// the address of that pane. What still waits when the pane closes is sent, and its
-// last form goes with it.
+// What a board in a pane still has to send goes to its own record, also when the
+// pane closed or shows another one, whose board has the same ID. An answer writes
+// the address of the pane that the board is in, and no other.
 func TestABoardInAPane(t *testing.T) {
-	h, tab := openBoard(t)
-	open := []chromedp.Action[chromedp.Void]{poll(`location.pathname === '/none' && !!document.querySelector('#to-pane')`), do(`document.querySelector('#to-pane').click()`),
-		poll(`!!document.querySelector('#cui-intercept [data-fui-board]') && !!el('a').style.left && ` + idle)}
+	shows := func(id string) chromedp.Action[chromedp.Void] {
+		return poll(`view()?.ariaLabel === 'Opened ` + id + `' && !!el('a').style.left`)
+	}
+	press := func(id string) chromedp.Action[chromedp.Void] {
+		return do(`document.querySelector('#` + id + `').click()`)
+	}
 	const where = `[location.pathname + location.search, !!document.querySelector('#cui-intercept'), document.querySelectorAll('[data-fui-board-send]').length]`
-	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/none')`))
-	chromedptest.MustDo(t, tab, open...)
-	chromedptest.MustDo(t, tab, do(`hold()`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`), do(`history.back()`), poll(`!document.querySelector('#cui-intercept')`),
-		do(`gates[0]()`), poll(`gates.length === 2`), do(`gates[1](); window.__gofastr.fetch = real`), poll(idle), poll(frames))
-	if got := ask(t, tab, where); got != "/none,false,0" || h.log() != "a to 40 60, b to 400 60" {
-		t.Errorf("after the pane closed: %s, and the server was asked to put %s", got, h.log())
+	for name, tc := range map[string]struct {
+		leave []chromedp.Action[chromedp.Void]
+		id    string
+		where string
+	}{
+		"closed":       {[]chromedp.Action[chromedp.Void]{do(`history.back()`), poll(`!document.querySelector('#cui-intercept')`)}, "", "/none,false,0"},
+		"another pane": {[]chromedp.Action[chromedp.Void]{do(`history.back()`), poll(`!document.querySelector('#cui-intercept') && location.pathname === '/none'`), press("to-2"), shows("2")}, "2", "/pane?id=2,true,0"},
+		"the next":     {[]chromedp.Action[chromedp.Void]{press("next"), shows("2")}, "2", "/pane?id=2,true,0"},
+		"itself":       {[]chromedp.Action[chromedp.Void]{do(`window.was = view()`), press("again"), poll(`view() !== was`), shows("1")}, "1", "/pane?again&id=1,true,0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, tab := openBoard(t)
+			chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/none')`), poll(`location.pathname === '/none' && !!document.querySelector('#to-1')`), press("to-1"), shows("1"),
+				do(`hold()`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`))
+			chromedptest.MustDo(t, tab, tc.leave...)
+			chromedptest.MustDo(t, tab, poll(frames), do(`gates[0]()`), poll(`gates.length === 2`), do(`gates[1](); window.__gofastr.fetch = real`), poll(idle), poll(frames))
+			if got := ask(t, tab, where); got != tc.where || h.log() != "1 a to 40 60, 1 b to 400 60" {
+				t.Errorf("then: %s, and the server was asked to put %s", got, h.log())
+			}
+			if tc.id == "" {
+				return
+			}
+			// It shows the two moves with the next answer.
+			chromedptest.MustDo(t, tab, step("a", "ArrowDown"), poll(`el('b').dataset.fuiBoardAt === '400 60' && `+idle))
+			if got := ask(t, tab, where); got != "/pane?moved&id="+tc.id+",true,1" || !strings.HasSuffix(h.log(), ", "+tc.id+" a to 40 60") {
+				t.Errorf("after a move: %s, and the server was asked to put %s", got, h.log())
+			}
+			if got := ask(t, tab, `[!!document.querySelector('#cui-intercept p[role=status].fui-visually-hidden'), said()]`); got != "true,First is 40 across and 60 down." {
+				t.Errorf("in the pane, and what the board says: %s", got)
+			}
+		})
 	}
-	chromedptest.MustDo(t, tab, open...)
-	chromedptest.MustDo(t, tab, step("a", "ArrowDown"), poll(`el('a').dataset.fuiBoardAt === '40 80' && `+idle))
-	if got := ask(t, tab, where); got != "/pane?moved,true,1" {
-		t.Errorf("after a move in the pane: %s", got)
-	}
-	if got := ask(t, tab, `[!!document.querySelector('#cui-intercept p[role=status].fui-visually-hidden'), said()]`); got != "true,First is 40 across and 80 down." {
-		t.Errorf("in the pane, and what the board says: %s", got)
+}
+
+// So does what a board in a widget still has to send when that opens for another
+// record.
+func TestABoardInAnotherWidget(t *testing.T) {
+	h, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`hold(); document.querySelector('#region').replaceChildren(); window.put = (id) => {
+			const box = document.createElement('div'), html = first.replaceAll('"/move"', '"/move?id=' + id + '"');
+			box.dataset.cuiWidget = 'record';
+			box.innerHTML = window.__gofastr._html?.(html) ?? html;
+			document.body.append(box);
+			return box;
+		}; window.box = put(1)`), poll(`!!el('a')?.style.left`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`),
+		do(`box.remove(); put(2)`), poll(`!!el('a')?.style.left`), poll(frames), do(`gates[0]()`), poll(`gates.length === 2`), do(`gates[1]()`), poll(idle))
+	if got := h.log(); got != "1 a to 40 60, 1 b to 400 60" {
+		t.Errorf("the server was asked to put %s", got)
 	}
 }
 

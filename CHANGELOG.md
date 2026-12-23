@@ -351,8 +351,8 @@ few lines, and link the PR or the docs page for the rest.
 - A modal that an RPC opens (`data-cui-rpc-open`) from an intercepted pane
   closes with that pane, as one that a `data-cui-open` button opens does. It
   stayed open when the button had lost the focus while it was disabled.
-- Closing an intercepted pane whose address the browser refused to change no
-  longer goes back one entry too far.
+- Closing an intercepted pane no longer goes back one entry too far when the
+  browser refused a change of its address after it opened.
 - Back in an intercepted pane shows that entry's content, also when the reader
   opened another pane before it came. The first pane kept the content it had.
 - A live region with a form no longer syncs as changed each time its channel

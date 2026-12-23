@@ -122,6 +122,27 @@ func (s screen) RenderCtx(ctx context.Context) render.HTML {
 		ui.Button(ui.ButtonConfig{ID: "more", Label: "More", ExtraAttrs: interactive.Get("/other").OnSuccess(interactive.SetSignal("board")).Attrs()}))
 }
 
+// opened shows the board of one of two records, with links to it again and to the
+// other.
+type opened struct {
+	component.ContextOnly
+	h *host
+}
+
+func (o opened) RenderCtx(ctx context.Context) render.HTML {
+	id := uiapp.QueryFromContext(ctx).Get("id")
+	return html.Div(html.DivConfig{ID: "opened"},
+		html.Link(html.LinkConfig{ID: "again", Href: "/pane?again&id=" + id, Text: "Again"}), html.Link(html.LinkConfig{ID: "next", Href: "/pane?id=2", Text: "Next"}),
+		html.Div(html.DivConfig{ExtraAttrs: html.Attrs{"data-cui-signal": "opened", "data-cui-signal-mode": "html"}}, o.h.record(id)))
+}
+
+func (h *host) record(id string) render.HTML {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return board.Render(board.Config{ID: "board", Label: "Opened " + id, Nodes: h.nodes,
+		Move: interactive.Post("/opened/move?id="+id).OnSuccess(interactive.SetSignal("opened"), interactive.PushState("/pane?moved&id="+id))})
+}
+
 func startHost(t *testing.T) (*host, string) {
 	t.Helper()
 	h := newHost()
@@ -141,11 +162,9 @@ func startHost(t *testing.T) (*host, string) {
 		return board.Config{Label: "Record " + q.Get("id"), Nodes: h.nodes, Move: interactive.Post("/move?id=" + q.Get("id")).OnSuccess(interactive.SetSignal("board"))}
 	})
 	site.RegisterScreen(uiapp.NewScreen("/none", &screen{body: func(context.Context) render.HTML {
-		return html.Link(html.LinkConfig{ID: "to-pane", Href: "/pane", Text: "No board"})
+		return html.Div(html.DivConfig{}, html.Link(html.LinkConfig{ID: "to-1", Href: "/pane?id=1", Text: "No board"}), html.Link(html.LinkConfig{ID: "to-2", Href: "/pane?id=2", Text: "Nor here"}))
 	}}), nil)
-	site.Register("/pane", &screen{body: func(context.Context) render.HTML {
-		return board.Render(board.Config{ID: "board", Label: "Opened", Nodes: h.nodes, Move: interactive.Post("/move").OnSuccess(interactive.SetSignal("board"), interactive.PushState("/pane?moved"))})
-	}}, nil, uiapp.InterceptFrom("/none", uiapp.ScreenDrawer))
+	site.Register("/pane", &opened{h: h}, nil, uiapp.InterceptFrom("/none", uiapp.ScreenDrawer))
 	page("/empty", func(url.Values) board.Config { return board.Config{Label: "Only shown"} })
 	page("/shown", func(url.Values) board.Config { return board.Config{Label: "Only shown", Nodes: h.nodes} })
 	page("/quiet", func(url.Values) board.Config {
@@ -159,6 +178,14 @@ func startHost(t *testing.T) (*host, string) {
 		return nil
 	}))
 	app.Router().Post("/move", h.serve(h.move))
+	app.Router().Post("/opened/move", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := h.move(r); err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(h.record(r.URL.Query().Get("id"))))
+	}))
 	app.Router().Get("/connect", h.serve(h.connect))
 	app.Router().Post("/quiet", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	app.Mount(uihost.New(site))

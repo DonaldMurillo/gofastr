@@ -14,7 +14,9 @@
   const ROOM = 40, LEAST = 0.75;
   // The boards of this page by id, and by address and id the zoom and the scroll
   // of the ones that left. An update keeps all of a board. Another page, also one
-  // of the same path, gets what its board had last time.
+  // of the same path, gets what its board had last time. So does an intercepted pane
+  // with each content it shows, and another widget: the board there can be that of
+  // another record, which must not get the changes that still wait.
   const boards = new Map(), seen = new Map();
   const leave = ({ kept, zoom, low, at, least, home }) => Object.assign(kept, { zoom, low, at, least, home });
   const tidy = () => boards.forEach((b, id) => {
@@ -177,11 +179,12 @@
   function mount(root) {
     const old = boards.get(root.id), page = NS._navShown;
     if (old?.root === root) return;
+    const pane = root.closest('[data-cui-widget]') ?? NS._paneOf?.(root);
     const key = (NS._navBase ?? location.pathname + location.search) + '\n' + root.id;
-    const was = old?.page === page && { root: old.root, nodes: old.nodes };
+    const was = old?.page === page && old.pane === pane && { root: old.root, nodes: old.nodes };
     if (old && !was) leave(old);
     const { zoom = 1, low = [0, 0], at = [20, 20], least = LEAST, home } = seen.get(key) || {};
-    const b = was ? old : { zoom, low, at, least, home, page, kept: {}, held: new Map(), queue: [], shown: new Map() };
+    const b = was ? old : { zoom, low, at, least, home, page, pane, kept: {}, held: new Map(), queue: [], shown: new Map() };
     const from = b.shown, [view] = root.children, [world] = view.children, [drawing, layer] = world.children;
     const { wires, say: words } = JSON.parse(root.getAttribute('data-fui-board'));
     old?.sizes.disconnect();

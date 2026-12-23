@@ -64,6 +64,8 @@
   // captures it and drops its answer when it moved meanwhile, so a pane
   // closed (or superseded) mid-fetch is never written into or revived.
   let epoch = 0;
+  // Both counts only go up, so an equal sum says that no move dropped a fetch.
+  const moves = () => epoch + NS._navEpoch;
   // The entry a declined move's history.go is heading back to: its
   // popstate is the repair arriving, not a move of its own.
   let repair = null;
@@ -99,7 +101,7 @@
   // top layer is still to come. A later move drops that refetch, and what the layer
   // shows then stays.
   NS._paneOf = (el, w) => (Element.prototype.closest.call(el, '[data-cui-intercept-as]') || w?.layer?.isConnected && w.layer)?._cuiGen;
-  NS._pane = () => away || top()?.loads === epoch ? NaN : top()?.el._cuiGen;
+  NS._pane = () => away || top()?.loads === moves() ? NaN : top()?.el._cuiGen;
   // Does the route's intercept open over the origin route o? Its from
   // pattern, or any of its also patterns.
   const fromOK = (target, o) => o.path === target.intercept.from || target.intercept.also?.includes(o.path);
@@ -328,9 +330,7 @@
 
   function refetchLayer(lay, focus, e) {
     const u = lay.url;
-    // Until it lands: a layer that opens over this one drops it.
-    lay.stale = true;
-    lay.loads = e;
+    lay.loads = moves();
     fetchOverlay(u, lay.fromURL)
       .then((res) => {
         if (e !== epoch) return;
@@ -471,6 +471,8 @@
       return true;
     }
     const trigger = anchor || document.activeElement;
+    // This drops the refetch the top layer waits for, so it is still to come.
+    if (top()?.loads === moves()) top().stale = true;
     const e = ++epoch;
     fetchOverlay(path, d.origin)
       .then((res) => {
