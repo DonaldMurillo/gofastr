@@ -153,10 +153,13 @@ func (p *painter) rotate(a args) {
 }
 
 func (p *painter) transform(by matrix) {
-	_, ok := by.inverse()
 	p.m = p.m.mul(by)
-	_, still := p.m.inverse()
-	p.flat = p.flat || !ok || !still
+	p.flat = p.flat || by.flattens() || p.m.flattens()
+}
+
+func (p *painter) blank() bool {
+	_, ok := p.m.inverse()
+	return p.flat || !ok
 }
 
 func (p *painter) setPaint(to *paint, a args) (err error) {
@@ -228,7 +231,7 @@ func (p *painter) views() []box {
 }
 
 func (p *painter) strokePath(shape path) error {
-	if p.flat {
+	if p.blank() {
 		return nil
 	}
 	lines, err := shape.outline(p.m, p.pen, p.views())
@@ -264,7 +267,7 @@ func (p *painter) clipTo(a args) {
 }
 
 func (p *painter) clearRect(a args) {
-	if p.flat {
+	if p.blank() {
 		return
 	}
 	was := p.composite
@@ -297,7 +300,7 @@ func (p *painter) fillCircles(a args) {
 }
 
 func (p *painter) draw(shapes []polygon, evenOdd bool, src source) {
-	if p.flat {
+	if p.blank() {
 		return
 	}
 	if p.hasShadow() {
