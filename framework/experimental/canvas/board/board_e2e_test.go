@@ -780,14 +780,20 @@ func TestARecordKeepsItsChanges(t *testing.T) {
 	if got := ask(t, tab, `[at('a'), at('b'), zoom() < parseFloat('`+before+`')]`); got != "40 40,400 40,true" {
 		t.Errorf("record 2 shows %s", got)
 	}
-	from := middleOf(t, tab, `el('b', '`+grip+`')`)
-	chromedptest.MustDo(t, tab, press(from), drag(from.by(20, 20)), drag(from.by(50, 50)), do(`gates[0]()`), poll(`gates.length === 2`), do(`gates[1]()`), chromedp.NavigateBack(), open("1"),
-		drag(from.by(60, 60)), drop(from.by(60, 60)), do(`el('stuck', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(`gates.length === 3`), do(`gates[2]()`), poll(idle))
-	if got := h.log(); got != "1 a to 40 60, 1 b to 400 60, 1 stuck to 400 260" {
-		t.Errorf("the server was asked to put %s", got)
+	// Its own move waits for the answers to those of record 1.
+	chromedptest.MustDo(t, tab, do(`el('stuck', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(frames))
+	if got := ask(t, tab, `gates.length`); got != "1" {
+		t.Errorf("%s requests are out at a time", got)
 	}
+	from := middleOf(t, tab, `el('b', '`+grip+`')`)
+	chromedptest.MustDo(t, tab, press(from), drag(from.by(20, 20)), drag(from.by(50, 50)),
+		do(`gates[0]()`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`gates.length === 3`), do(`gates[2]()`), chromedp.NavigateBack(), open("1"))
 	if got := ask(t, tab, place); got != before {
 		t.Errorf("record 1 comes back at %s, want %s", got, before)
+	}
+	chromedptest.MustDo(t, tab, drag(from.by(60, 60)), drop(from.by(60, 60)), do(`el('stuck', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(`gates.length === 4`), do(`gates[3]()`), poll(idle))
+	if got := h.log(); got != "1 a to 40 60, 1 b to 400 60, 2 stuck to 400 260, 1 stuck to 400 260" {
+		t.Errorf("the server was asked to put %s", got)
 	}
 }
 
@@ -841,8 +847,18 @@ func TestTheOtherControlsWait(t *testing.T) {
 	if got := h.log() + ask(t, tab, waits); got != "b to 400 60, other, b to 400 80"+"3,false,false" {
 		t.Errorf("the server was asked for %s", got)
 	}
-	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/shown')`), poll(`view()?.ariaLabel === 'Only shown' && !!el('a').style.left`), press(button), drop(button), poll(`gates.length === 4`))
+	// A control that has the focus keeps it, and what the app made inert stays so.
+	const more = `document.querySelector('#more')`
+	chromedptest.MustDo(t, tab, do(more+`.focus(); `+other+`.click()`), poll(`gates.length === 4`))
 	if got := ask(t, tab, waits); got != "4,false,false" {
+		t.Errorf("with the focus on the other button: %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`gates[3]()`), poll(`!`+other+`.ariaBusy`), do(more+`.blur(); `+more+`.inert = true; `+other+`.click()`), poll(`gates.length === 5`), do(`gates[4]()`), poll(`!`+other+`.ariaBusy`), poll(frames))
+	if got := ask(t, tab, waits); got != "5,false,true" {
+		t.Errorf("with a button the app made inert: %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/shown')`), poll(`view()?.ariaLabel === 'Only shown' && !!el('a').style.left`), press(button), drop(button), poll(`gates.length === 6`))
+	if got := ask(t, tab, waits); got != "6,false,false" {
 		t.Errorf("on a page where the board is only shown: %s", got)
 	}
 }
@@ -853,19 +869,27 @@ func TestADragOfWhatIsGone(t *testing.T) {
 	_, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`hold()`))
 	from, port := middleOf(t, tab, `el('b', '`+grip+`')`), middleOf(t, tab, `el('b', '[data-fui-board-out]')`)
-	const none, other = `document.querySelector('#region').replaceChildren()`, `swap((html) => html.replaceAll('board-node="b"', 'board-node="c"').replaceAll('&quot;b&quot;', '&quot;c&quot;'))`
+	const none, renamed = `document.querySelector('#region').replaceChildren()`, `swap((html) => html.replaceAll('board-out="out"', 'board-out="o"'))`
+	const other = `swap((html) => html.replaceAll('board-node="b"', 'board-node="c"').replaceAll('&quot;b&quot;', '&quot;c&quot;'))`
 	for _, tc := range []struct {
 		at   point
 		gone string
-	}{{from, none}, {port, none}, {from, other}, {port, other}, {port, `swap((html) => html.replaceAll('board-out="out"', 'board-out="o"'))`}} {
+	}{{from, none}, {port, none}, {from, other}, {port, other}, {port, renamed}} {
 		for _, first := range [][]chromedp.Action[chromedp.Void]{{press(tc.at), drag(tc.at.by(20, 20)), drag(tc.at.by(50, 50)), do(tc.gone)}, {press(tc.at), do(tc.gone)}} {
-			chromedptest.MustDo(t, tab, append(first, drag(tc.at.by(52, 50)), drag(tc.at.by(62, 50)), do(`swap()`), drop(tc.at.by(62, 50)), do(`swap()`))...)
+			chromedptest.MustDo(t, tab, append(first, drag(tc.at.by(52, 50)), drag(tc.at.by(62, 50)))...)
+			if got := ask(t, tab, `document.querySelectorAll('.is-joining, .is-held').length`); got != "0" {
+				t.Errorf("after %s the drag from %v goes on", tc.gone, tc.at)
+			}
+			chromedptest.MustDo(t, tab, do(`swap()`), drop(tc.at.by(62, 50)), do(`swap()`))
 		}
 	}
 	if got := ask(t, tab, `[at('b'), document.querySelector('#board').classList.contains('is-joining'), gates.length]`); got != "400 40,false,0" {
 		t.Errorf("after the drags the board has %s", got)
 	}
-	// The pointer comes up where the board was.
+	// The pointer comes up on a node that could have taken the wire, and where
+	// the board was.
+	end := middleOf(t, tab, `el('stuck')`)
+	chromedptest.MustDo(t, tab, press(port), drag(port.by(20, 20)), drag(end), do(renamed), drop(end), do(`swap()`))
 	chromedptest.MustDo(t, tab, press(from), drag(from.by(20, 20)), drag(from.by(50, 50)), do(none), drop(from.by(50, 50)), do(`swap()`), poll(frames))
 	if got := ask(t, tab, `[at('b'), gates.length]`); got != "400 40,0" {
 		t.Errorf("the node, and the requests: %s", got)
@@ -997,7 +1021,10 @@ func TestWhatTheBoardLeavesAlone(t *testing.T) {
 		t.Errorf("a press, one of a second finger and one of the wheel start a pan: %s", got)
 	}
 	// This press ended where the page did not see it.
-	chromedptest.MustDo(t, tab, do(`(`+start+`)({ pointerId: 99 }); swap()`))
+	chromedptest.MustDo(t, tab, do(`(`+start+`)({ pointerId: 99 }); swap()`), poll(frames))
+	if got := ask(t, tab, `at('b')`); got != "400 40" {
+		t.Errorf("an update after a press that ended elsewhere leaves the node at %s", got)
+	}
 	from := middleOf(t, tab, `el('b', '`+grip+`')`)
 	chromedptest.MustDo(t, tab, press(from), drag(from.by(20, 20)))
 	if got := ask(t, tab, `el('b').dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }))`); got != "false" {
