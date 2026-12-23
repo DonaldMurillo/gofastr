@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
+	"github.com/DonaldMurillo/gofastr/internal/nicenum"
 )
 
 // ScatterPoint is one point.
@@ -236,7 +237,7 @@ func axisTicks(vs []float64) ([]float64, float64) {
 			span = 1
 		}
 	}
-	step := niceStep(span / 4)
+	step := nicenum.Step(span / 4)
 	kLo, kHi := math.Floor(lo/step), math.Ceil(hi/step)
 	if kHi == kLo {
 		kLo, kHi = kLo-1, kHi+1
@@ -284,17 +285,6 @@ func exactText(ctx context.Context, v float64) string {
 	}
 	s, _ := i18n.Decimal(ctx, strconv.FormatFloat(v+0, 'f', -1, 64), i18n.MaxFraction(20))
 	return s
-}
-
-// niceStep rounds v up to 1, 2, 2.5 or 5 times a power of ten.
-func niceStep(v float64) float64 {
-	base := math.Pow(10, math.Floor(chartLog10(v)))
-	for _, f := range []float64{1, 2, 2.5, 5, 10} {
-		if v <= f*base {
-			return f * base
-		}
-	}
-	return 10 * base
 }
 
 var scatterChartStyle = registry.RegisterStyle("ui-scatter-chart", scatterChartCSS)

@@ -12,6 +12,7 @@ code:
   - framework/ui/chart_empty.go
   - framework/ui/chart_finite.go
   - framework/ui/chart_palette.go
+  - internal/nicenum/
   - framework/ui/ago.go
   - framework/ui/animatedcounter.go
   - framework/ui/counter.go

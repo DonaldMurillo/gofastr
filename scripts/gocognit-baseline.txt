@@ -1196,7 +1196,6 @@
 32 core-ui/style/classes.go resolveUtilityClass
 16 core-ui/style/component_sheet.go scopeSelector
 19 core-ui/style/component_sheet.go splitTopLevelCommas
-20 core-ui/style/contrast.go parseColor
 21 core-ui/style/extend.go deepenCopy
 17 core-ui/style/stylesheet.go validCSSPropName
 16 core-ui/style/stylesheet_security_test.go TestStyleSheetRejectsNonIdentPropNames
