@@ -12,6 +12,8 @@
   if (!document.__fuiStaticDispatch) NS.loadModule('rpc').catch(() => {});
 
   const kit = NS._board, ASKS = 'data-cui-rpc-signal';
+  // The controls that Render puts on a board: titles, ports and the zoom buttons.
+  const OWN = '[data-fui-board-grip],[data-fui-board-out],[data-fui-board-in],[data-fui-board] > :nth-child(2)';
 
   // The answer to a change is a whole board, and rpc.js drops a request when
   // another asks for the same signal. So they take turns. going has what a
@@ -22,12 +24,6 @@
   const signalOf = (el) => el.getAttribute(ASKS);
   const the = (signal) => '[' + ASKS + '="' + CSS.escape(signal) + '"]';
   const out = (el) => el.hasAttribute('aria-busy');
-  // idle runs then when the request of el has its whole answer on the page.
-  const idle = (el, then) => new MutationObserver((_, watch) => {
-    if (out(el)) return;
-    watch.disconnect();
-    then();
-  }).observe(el, { attributeFilter: ['aria-busy'] });
 
   function turns() {
     shut.forEach((el) => { el.inert = false; });
@@ -35,9 +31,12 @@
     for (const one of going.keys()) {
       const its = the(signalOf(one));
       if (![...document.querySelectorAll('[data-fui-board-edit] > template')].some((el) => el.content.querySelector(its))) continue;
-      // What has the focus keeps it, and the controls around it wait alone.
+      // What has the focus keeps it, and the controls around it wait alone. So do
+      // those around a board, but not its own, whose changes wait in its queue. A
+      // form that asks sends its fields again when they change, so they stay.
       const live = (el) => el.contains(one) || el.contains(document.activeElement);
-      for (const el of [...document.querySelectorAll(its)].flatMap((el) => live(el) ? [...el.querySelectorAll('button,input,select,textarea')] : el)) {
+      const around = (el) => [...el.querySelectorAll('button,input,select,textarea')].filter((el) => !el.closest(OWN));
+      for (const el of [...document.querySelectorAll(its)].flatMap((el) => el === one ? [] : live(el) || el.querySelector('[data-fui-board]') ? around(el) : el)) {
         if (el.inert || live(el)) continue;
         el.inert = true;
         shut.add(el);
@@ -58,9 +57,11 @@
     if (!signalOf(el) || going.has(el)) return;
     going.forEach((item, form) => { if (item && signalOf(form) === signalOf(el)) item.dropped = true; });
     going.set(el, null);
-    idle(el, () => over(el));
+    kit.idle(el, () => over(el));
     turns();
   };
+  // One can be on its way before this file is here.
+  document.querySelectorAll('[data-cui-rpc-signal][aria-busy]').forEach(kit.asked);
   // A control that comes with an update waits too, unless it gets the focus back.
   kit.each(() => queueMicrotask(turns));
 
@@ -92,7 +93,6 @@
     going.set(copy, item);
     for (const input of copy.querySelectorAll('input')) input.value = item.values[input.name];
     const end = () => {
-      if (b.out !== copy) return;
       b.out = null;
       if (!item.dropped) done(b, item);
       over(copy, b);
@@ -102,7 +102,7 @@
       item.ok = detail.ok;
       if (!out(copy)) end();
     });
-    idle(copy, end);
+    kit.idle(copy, end);
     kit.parentOf(b).append(copy);
     turns();
     HTMLFormElement.prototype.requestSubmit.call(copy);

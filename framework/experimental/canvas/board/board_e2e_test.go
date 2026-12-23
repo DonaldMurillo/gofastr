@@ -198,10 +198,11 @@ const helpers = `
 		window.__gofastr.fetch = async (url, how) => {
 			if (!/move|connect|other|text/.test(url)) return real(url, how);
 			const answer = late && await real(url, how);
-			await new Promise((go, no) => { gates.push(go); how.signal?.addEventListener('abort', () => no(how.signal.reason)); });
-			return answer || real(url, how);
+			const said = await new Promise((go, no) => { gates.push(go); how.signal?.addEventListener('abort', () => no(how.signal.reason)); });
+			return said || answer || real(url, how);
 		};
 	};
+	window.refusal = () => new Response('{"error": "no"}', { status: 422, headers: { 'Content-Type': 'application/json' } });
 	window.fire = (id) => { window.__gofastr.dispatchRPC(document.querySelector(id)); };
 	window.errors = [];
 	window.addEventListener('error', (e) => errors.push(e.message));
@@ -227,7 +228,7 @@ func openPage(t *testing.T, address string) context.Context {
 		chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}),
 		chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}}),
 		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 1000, Height: 800, DeviceScaleFactor: 1}),
-		chromedp.Navigate(address), do(helpers), poll(`!!el('a')?.style.left && !!window.__gofastr.loadedModules.rpc && !!window.__gofastr.loadedModules['canvas-board-edit']`),
+		chromedp.Navigate(address), do(helpers), poll(`!!el('a')?.style.left && !!window.__gofastr.loadedModules.rpc && (!document.querySelector('[data-fui-board-edit]') || !!window.__gofastr.loadedModules['canvas-board-edit'])`),
 		do(`window.first = document.querySelector('#region').innerHTML`))
 	t.Cleanup(func() {
 		if got := ask(t, tab, `errors`); got != "" {
@@ -945,18 +946,18 @@ func TestADragOfWhatIsGone(t *testing.T) {
 // focus and the caret, unless the server sends something else.
 func TestAnUpdateKeepsWhatIsTyped(t *testing.T) {
 	_, tab := openBoard(t)
-	fields := func(value, more string) string {
-		return `swap((html) => html.replace('Some text', 'Some text<input name="x" type="hidden" value="1"><input name="note" value="` + value + `"><input name="note" value="2"><input type="checkbox" name="on"><select name="pick"><option>1<option>2</select><textarea name="long"></textarea><input type="file" name="file"><form ` + more + `><input name="sent"></form>'))`
+	fields := func(value string) string {
+		return `swap((html) => html.replace('Some text', 'Some text<input name="x" type="hidden" value="1"><input name="note" value="` + value + `"><input name="note" value="2"><input type="checkbox" name="on"><select name="pick"><option>1<option>2</select><textarea name="long"></textarea><input type="file" name="file">'))`
 	}
 	const values = `[...el('b').querySelectorAll('[name]')].map((e) => e.type === 'checkbox' ? e.checked : e.value).join()`
-	chromedptest.MustDo(t, tab, do(fields("", "")), poll(`!!el('b', '[name=note]')`),
-		do(`el('b', '[name=on]').checked = true; el('b', '[name=pick]').value = '2'; el('b', '[name=long]').value = 'text'; el('b', '[name=sent]').value = 'gone'; el('b', 'form').setAttribute('aria-busy', 'true'); el('b', '[name=note]').focus()`),
-		chromedptest.Send(input.InsertText, input.InsertTextParams{Text: "hello"}), do(`document.activeElement.setSelectionRange(1, 3)`), do(fields("", "")), poll(`document.activeElement.name === 'note'`))
-	if got := ask(t, tab, values+` + ' ' + [document.activeElement.selectionStart, document.activeElement.selectionEnd]`); got != "1,hello,2,true,2,text,, 1,3" {
+	chromedptest.MustDo(t, tab, do(fields("")), poll(`!!el('b', '[name=note]')`),
+		do(`el('b', '[name=on]').checked = true; el('b', '[name=pick]').value = '2'; el('b', '[name=long]').value = 'text'; el('b', '[name=note]').focus()`),
+		chromedptest.Send(input.InsertText, input.InsertTextParams{Text: "hello"}), do(`document.activeElement.setSelectionRange(1, 3)`), do(fields("")), poll(`document.activeElement.name === 'note'`))
+	if got := ask(t, tab, values+` + ' ' + [document.activeElement.selectionStart, document.activeElement.selectionEnd]`); got != "1,hello,2,true,2,text, 1,3" {
 		t.Errorf("after an update the node holds %s", got)
 	}
-	chromedptest.MustDo(t, tab, do(fields("new", "")))
-	if got := ask(t, tab, values); got != "1,new,2,true,2,text,," {
+	chromedptest.MustDo(t, tab, do(fields("new")))
+	if got := ask(t, tab, values); got != "1,new,2,true,2,text," {
 		t.Errorf("after the server changed one the node holds %s", got)
 	}
 	// Two fields can have one name, and boxes come in another order.

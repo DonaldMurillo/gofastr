@@ -64,7 +64,7 @@
     return kind && old.length === now.length && now[old.indexOf(target)];
   }
   function refocus(b) {
-    if (!focus || focus.target.isConnected || document.activeElement !== document.body) return;
+    if (!focus || document.activeElement !== document.body) return;
     const { target } = focus;
     if (!focus.b) {
       const its = ['id', 'aria-controls'].find((name) => target.getAttribute(name));
@@ -80,33 +80,54 @@
   // has is what a control holds, and first what the server put in it.
   const controls = (el) => [...el?.querySelectorAll('input[name],select[name],textarea[name]') || []];
   const picks = (el, on) => JSON.stringify([...el.options].map((one) => [one.value, on(one)]));
-  const has = (el) => el.options ? picks(el, (one) => one.selected) : isBox(el) ? el.checked : el.value;
+  // Radio buttons of one name are one control: what counts is which one is on.
+  const chosen = (el, how) => [...el.getRootNode().querySelectorAll('[type=radio]')].find((one) => one.name === el.name && one.form === el.form && one[how])?.value;
+  const has = (el) => el.options ? picks(el, (one) => one.selected) : el.type === 'radio' ? chosen(el, 'checked') : isBox(el) ? el.checked : el.value;
   function sent(el) {
+    if (el.type === 'radio') return chosen(el, 'defaultChecked');
     if (!el.options) return isBox(el) ? el.defaultChecked : el.defaultValue;
     const all = [...el.options], one = el.multiple || all.find((one) => one.defaultSelected) || all.find((one) => !one.disabled);
     return picks(el, el.multiple ? (one) => one.defaultSelected : (it) => it === one);
   }
+  // idle runs then when the request of el has its whole answer on the page, also
+  // when an update took el away meanwhile.
+  const idle = kit.idle = (el, then) => new MutationObserver((_, watch) => {
+    if (el.hasAttribute('aria-busy')) return;
+    watch.disconnect();
+    then();
+  }).observe(el, { attributeFilter: ['aria-busy'] });
   // A script sets a hidden field's value where the server's was, so that is read
   // when the board comes. asked is the last request that went out with a control,
-  // and what that held: rpc.js drops one when another sets its signal.
+  // and what that held: by is who sent it, until the board that answers it is
+  // there, and ok says that the server took it. rpc.js drops a request when
+  // another sets its signal.
   const first = new WeakMap(), asked = new WeakMap(), last = new Map();
   new MutationObserver((all) => all.forEach(({ target }) => {
-    const signal = target.getAttribute('data-cui-rpc-signal'), before = last.get(signal), ask = { by: target };
-    if (before?.by === target) last.delete(signal);
     if (!target.hasAttribute('aria-busy')) return;
-    if (last.has(signal)) before.dropped = true;
+    const signal = target.getAttribute('data-cui-rpc-signal'), box = target.form || target, ask = { by: target };
+    if (last.has(signal)) last.get(signal).dropped = true;
     if (signal) last.set(signal, ask);
-    if (boardOf(target)) for (const el of [target, ...controls(target.form || target)]) asked.set(el, { ask, now: has(el) });
+    for (const el of [target, box, ...controls(box)]) asked.set(el, { ask, now: has(el) });
+    idle(target, () => {
+      if (last.get(signal) === ask) last.delete(signal);
+      setTimeout(() => { ask.by = null; });
+    });
     kit.asked?.(target);
   })).observe(document, { subtree: true, attributeFilter: ['aria-busy'] });
+  document.addEventListener('gofastr:formresult', ({ target, detail }) => {
+    const went = asked.get(target);
+    if (went) went.ask.ok = detail.ok;
+  });
 
   // refill puts what the reader changed in a control into the new one, and says
   // whether the server has yet to hear of it. The server has the last word: a
-  // control it now sends with another value keeps that, and so does one whose own
-  // answer this is, unless the reader changed it since.
+  // control it now sends with another value keeps that, and so does one it took
+  // the value of (own), unless the reader changed it since. The answer to a
+  // request comes in the task that ends it, and a form says that it was taken.
   function refill(from, to) {
     const now = has(from), was = first.get(from), next = first.get(to), went = asked.get(from);
-    const own = went?.ask.by.hasAttribute('aria-busy');
+    const own = went && (went.ask.ok || went.ask.by && !went.ask.by.hasAttribute('aria-busy'));
+    if (from.type === 'radio' && !from.checked) return false;
     if (now === has(to) || now === (own ? went.now : was) || !own && next !== was && next !== went?.now) return false;
     if (from.type === 'file') to.files = from.files;
     else if (from.options) {

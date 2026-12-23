@@ -20,6 +20,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/heapprofiler"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -50,7 +52,7 @@ func (f *fields) draw() render.HTML {
 	return board.Render(board.Config{ID: "board", Label: "Fields", Move: interactive.Post("/move").OnSuccess(answer), Nodes: []board.Node{
 		{ID: "a", Label: "First", X: 40, Y: 40, Body: interactive.LiveSearch(html.Div(html.DivConfig{},
 			html.Input(html.InputConfig{Type: "text", Name: "text", Value: f.text, ExtraAttrs: html.Attrs{"aria-label": "Text"}})), interactive.Post("/text").OnSuccess(answer), 300)},
-		{ID: "b", Label: "Second", X: 400, Y: f.b},
+		{ID: "b", Label: "Second", X: 400, Y: f.b, Body: html.Input(html.InputConfig{Type: "text", Name: "plain", ExtraAttrs: html.Attrs{"aria-label": "Plain"}})},
 		{ID: "c", Label: "Third", X: 40, Y: 240, Body: html.Form(html.FormConfig{Method: "post", Action: "/person"},
 			ui.Picker(ui.PickerConfig{Name: "person", Label: "Person", Value: "1", ValueLabel: "Ada", Endpoint: "/people", Options: people}))},
 	}})
@@ -139,8 +141,9 @@ func TestAnUpdateWhileTyping(t *testing.T) {
 	}
 	// What the server refused stays, and is not sent again.
 	chromedptest.MustDo(t, tab, do(`window.__gofastr.fetch = real; el('a', 'input').select()`), write("no"), poll(pause), down, poll(`el('b').dataset.fuiBoardAt === '400 80'`), poll(pause))
-	if got := ask(t, tab, text); got != "no" || !strings.HasSuffix(f.said(), `"no", b to 80`) {
-		t.Errorf("after a refusal and a move the field holds %s, and the server was asked for %s", got, f.said())
+	chromedptest.MustDo(t, tab, down, poll(`el('b').dataset.fuiBoardAt === '400 100'`), poll(pause))
+	if got := ask(t, tab, text); got != "no" || !strings.HasSuffix(f.said(), `"no", b to 80, b to 100`) {
+		t.Errorf("after a refusal and two moves the field holds %s, and the server was asked for %s", got, f.said())
 	}
 }
 
@@ -160,45 +163,133 @@ func TestAnUpdateKeepsWhatIsPicked(t *testing.T) {
 	}
 }
 
+// swapped is what a node held first, what the reader did, and what came then.
+type swapped struct{ what, from, does, to, want string }
+
+func (s swapped) check(t *testing.T, tab context.Context) {
+	t.Helper()
+	const held = `[...el('b').querySelectorAll('[name]')].map((e) => e.type === 'checkbox' || e.type === 'radio' ? e.value + e.checked : e.value).join() + ' ' + (document.activeElement.id || document.activeElement.name || document.activeElement.tagName)`
+	put := func(fields string) chromedp.Action[chromedp.Void] {
+		return do(`swap((html) => html.replace('Some text', '` + fields + `'))`)
+	}
+	chromedptest.MustDo(t, tab, do(`document.activeElement.blur(); window.one = (s) => el('b', s)`), do(`swap()`), poll(frames), put(s.from), poll(frames), do(s.does), put(s.to), poll(frames))
+	if got := ask(t, tab, held); got != s.want {
+		t.Errorf("when %s the fields hold %s, want %s", s.what, got, s.want)
+	}
+}
+
 // Fields are told apart by their id, and then by their place among the ones of
 // their name. When one of those came or went nobody knows which is which.
 func TestAnUpdateFindsTheField(t *testing.T) {
 	_, tab := openBoard(t)
-	const held = `[...el('b').querySelectorAll('[name]')].map((e) => e.type === 'checkbox' || e.type === 'radio' ? e.value + e.checked : e.value).join() + ' ' + (document.activeElement.id || document.activeElement.name || document.activeElement.tagName)`
-	for _, tc := range []struct{ what, from, does, to, want string }{
+	for _, s := range []swapped{
 		{"a row above goes", `<input name="n" id="n1" value="1"><input name="n" id="n2" value="1">`, `one('#n2').value = '25'; one('#n2').focus()`, `<input name="n" id="n2" value="1">`, "25 n2"},
 		{"a row above comes", `<input name="n" id="n1" value="1">`, `one('#n1').value = '25'; one('#n1').focus()`, `<input name="n" id="n0" value="1"><input name="n" id="n1" value="1">`, "1,25 n1"},
 		{"a row without an id goes", `<input name="n" value="1"><input name="n" value="1">`, `one('[name]:last-of-type').value = '25'; one('[name]:last-of-type').focus()`, `<input name="n" value="1">`, "1 DIV"},
-		{"an option comes first", `<input type="radio" name="r" value="a"><input type="radio" name="r" value="b">`, `one('[value=b]').click(); one('[value=b]').focus()`, `<input type="radio" name="r" value="z"><input type="radio" name="r" value="a"><input type="radio" name="r" value="b">`, "zfalse,afalse,btrue r"},
-		{"a box beside its hidden field", `<input type="hidden" name="on" value="0"><input type="checkbox" name="on" value="1">`, `one('[type=checkbox]').click()`, `<input type="checkbox" name="on" value="1"><input type="hidden" name="on" value="0">`, "1true,0 BODY"},
-		{"the server chooses another", `<select name="s"><option>1<option>2<option>3</select>`, `one('select').value = '2'`, `<select name="s"><option>1<option>2<option selected>3</select>`, "3 BODY"},
-		{"the server has other choices", `<select name="s"><option>1<option>2</select>`, `one('select').value = '2'`, `<select name="s"><option>0<option>1<option>2</select>`, "0 BODY"},
-		{"the first choice is disabled", `<select name="s"><option disabled>1<option>2<option>3</select>`, ``, `<select name="s"><option disabled>1<option selected>2<option>3</select>`, "2 BODY"},
-		{"the reader unselects", `<select multiple name="s"><option selected>1<option selected>2</select>`, `one('option').selected = false`, `<select multiple name="s"><option selected>1<option selected>2</select>`, "2 BODY"},
+		{"a row without an id comes", `<input name="n" value="1">`, `one('[name]').value = '25'; one('[name]').focus()`, `<input name="n" value="1"><input name="n" value="1">`, "1,1 DIV"},
+		{"a field takes a file now", `<input name="t">`, `one('input').value = '2'`, `<input type="file" name="t">`, " BODY"},
+		{"two rows stay", `<input name="n" value="1"><input name="n" value="1">`, `one('[name]:last-of-type').value = '25'`, `<input name="n" value="1"><input name="n" value="1">`, "1,25 BODY"},
+		{"a field turns into a list", `<input name="t">`, `one('input').value = '2'`, `<select name="t"><option>1<option>2</select>`, "1 BODY"},
 		{"a script fills in a hidden field", `<input type="hidden" name="h" value="1">`, `one('input').value = '2'`, `<input type="hidden" name="h" value="1">`, "2 BODY"},
 		{"the server sent no value for a slider", `<input type="range" name="k">`, `window.heard = 0; document.addEventListener('input', () => heard++)`, `<input type="range" name="k">`, "50 BODY"},
 	} {
-		put := func(fields string) chromedp.Action[chromedp.Void] {
-			return do(`swap((html) => html.replace('Some text', '` + fields + `'))`)
-		}
-		chromedptest.MustDo(t, tab, do(`document.activeElement.blur(); window.one = (s) => el('b', s)`), do(`document.querySelector('#region').replaceChildren()`), poll(frames), put(tc.from), poll(`!!el('b').style.left`), do(tc.does), put(tc.to), poll(frames))
-		if got := ask(t, tab, held); got != tc.want {
-			t.Errorf("when %s the fields hold %s, want %s", tc.what, got, tc.want)
-		}
+		s.check(t, tab)
 	}
 	if got := ask(t, tab, `heard`); got != "0" {
 		t.Errorf("a field nobody touched says it changed %s times", got)
-	}
-	// The answer to a button of a form is the answer to its fields too.
-	chromedptest.MustDo(t, tab, do(`hold(); window.put = () => swap((html) => html.replace('Some text', '<form><input name="sent"><input name="later"><button type="button" data-cui-rpc="/other" data-cui-rpc-signal="board">Send</button></form>')); put()`),
-		do(`one('[name=sent]').value = one('[name=later]').value = 'x'; one('button[data-cui-rpc]').click()`), poll(`gates.length === 1`), do(`one('[name=later]').value = 'xy'; put()`), poll(frames))
-	if got := ask(t, tab, held); got != ",xy BODY" {
-		t.Errorf("after the answer to a button its fields hold %s", got)
 	}
 	// A chosen file stays chosen.
 	chromedptest.MustDo(t, tab, do(`window.put = () => swap((html) => html.replace('Some text', '<input type="file" name="f">')); put()`),
 		do(`const files = new DataTransfer(); files.items.add(new File(['x'], 'one.txt')); one('input').files = files.files; put()`), poll(frames))
 	if got := ask(t, tab, `one('input').files[0]?.name`); got != "one.txt" {
 		t.Errorf("after an update the file field holds %s", got)
+	}
+}
+
+// Of a box the value counts too, and of radio buttons which one is on.
+func TestAnUpdateFindsTheChoice(t *testing.T) {
+	_, tab := openBoard(t)
+	for _, s := range []swapped{
+		{"the server chooses another button", `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b"><input type="radio" name="r" value="c">`, `one('[value=b]').click()`, `<input type="radio" name="r" value="a"><input type="radio" name="r" value="b"><input type="radio" name="r" value="c" checked>`, "afalse,bfalse,ctrue BODY"},
+		{"the server chose the first button", `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b">`, `one('[value=b]').click()`, `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b">`, "afalse,btrue BODY"},
+		{"the chosen button goes", `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b">`, `one('[value=b]').click()`, `<input type="radio" name="r" value="a" checked>`, "atrue BODY"},
+		{"two forms have the buttons", `<form><input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b"></form><form><input type="radio" name="r" value="c" checked><input type="radio" name="r" value="d"></form>`, `one('[value=d]').click()`, `<form><input type="radio" name="r" value="a"><input type="radio" name="r" value="b" checked></form><form><input type="radio" name="r" value="c" checked><input type="radio" name="r" value="d"></form>`, "afalse,btrue,cfalse,dtrue BODY"},
+		{"the server checks a box", `<input type="checkbox" name="c" value="1">`, ``, `<input type="checkbox" name="c" value="1" checked>`, "1true BODY"},
+		{"an option comes first", `<input type="radio" name="r" value="a"><input type="radio" name="r" value="b">`, `one('[value=b]').click(); one('[value=b]').focus()`, `<input type="radio" name="r" value="z"><input type="radio" name="r" value="a"><input type="radio" name="r" value="b">`, "zfalse,afalse,btrue r"},
+		{"a box beside its hidden field", `<input type="hidden" name="on" value="0"><input type="checkbox" name="on" value="1">`, `one('[type=checkbox]').click()`, `<input type="checkbox" name="on" value="1"><input type="hidden" name="on" value="0">`, "1true,0 BODY"},
+		{"the server chooses another", `<select name="s"><option>1<option>2<option>3</select>`, `one('select').value = '2'`, `<select name="s"><option>1<option>2<option selected>3</select>`, "3 BODY"},
+		{"the server has other choices", `<select name="s"><option>1<option>2</select>`, `one('select').value = '2'`, `<select name="s"><option>0<option>1<option>2</select>`, "0 BODY"},
+		{"the first choice is disabled", `<select name="s"><option disabled>1<option>2<option>3</select>`, `one('select').value = '3'`, `<select name="s"><option disabled>1<option selected>2<option>3</select>`, "3 BODY"},
+		{"the reader unselects", `<select multiple name="s"><option selected>1<option selected>2</select>`, `one('option').selected = false`, `<select multiple name="s"><option selected>1<option selected>2</select>`, "2 BODY"},
+	} {
+		s.check(t, tab)
+	}
+}
+
+// What a form sent shows what the server made of it, when it took it, and stays
+// until then and when it refused.
+func TestAnUpdateAfterTheFieldsWereSent(t *testing.T) {
+	_, tab := openBoard(t)
+	const held = `[...el('b').querySelectorAll('[name]')].map((e) => e.type === 'checkbox' ? e.checked : e.value).join()`
+	chromedptest.MustDo(t, tab, do(`window.page = (value) => window.first.replace('Some text', '<form><input name="sent" value="' + value + '"><input name="later" value="' + value + '"><input type="checkbox" name="on"><button type="button" data-cui-rpc="/other" ' + window.more + '>Send</button></form>');
+		window.put = (value) => window.__gofastr.setSignal('board', page(value));
+		window.reply = (value) => new Response(page(value), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+		window.one = (name) => el('b', '[name=' + name + ']')`))
+	const board = `data-cui-rpc-signal="board"`
+	for _, tc := range []struct {
+		what, more string
+		then       []string
+		want       string
+	}{
+		{"answers", board, []string{`gates[0](reply('X'))`}, "X,X,false"},
+		{"answers while the reader types", board, []string{`one('later').value = 'xy'; gates[0](reply('X'))`}, "X,xy,false"},
+		{"answers with empty fields", board, []string{`gates[0](reply(''))`}, ",,false"},
+		{"answers with empty fields and a message", board + ` data-cui-rpc-success-toast="Sent"`, []string{`gates[0](reply(''))`}, ",,false"},
+		{"takes it, and a later update has empty fields", `data-cui-rpc-signal="none"`, []string{`gates[0](reply(''))`, `put('')`}, ",,false"},
+		{"has not answered", board, []string{`put('')`}, "x,x,true"},
+		{"refuses it", board, []string{`gates[0](refusal())`, `put('')`}, "x,x,true"},
+		{"refuses it after an update", board, []string{`put('')`, `gates[0](refusal())`, `put('')`}, "x,x,true"},
+		{"never answers, and another request does", board, []string{`fire('#other')`, `gates[1](reply(''))`}, "x,x,true"},
+	} {
+		chromedptest.MustDo(t, tab, do(`swap(); window.more = '`+tc.more+`'; hold()`), poll(frames), do(`put('')`), poll(frames),
+			do(`one('sent').value = one('later').value = 'x'; one('on').click(); el('b', 'button[data-cui-rpc]').click()`), poll(`gates.length === 1`))
+		for _, js := range tc.then {
+			chromedptest.MustDo(t, tab, do(js), poll(frames), poll(frames))
+		}
+		if got := ask(t, tab, held); got != tc.want {
+			t.Errorf("when the server %s the fields hold %s, want %s", tc.what, got, tc.want)
+		}
+	}
+}
+
+// A field that saves as the reader types keeps what they typed while a save is
+// on its way, and a form around the board saves once.
+func TestAnUpdateDuringASave(t *testing.T) {
+	f, tab := openFields(t)
+	chromedptest.MustDo(t, tab, do(`hold(); el('a', 'input').focus()`), write("hel"), poll(`gates.length === 1`), do(`swap()`), poll(frames))
+	if got := ask(t, tab, `[`+text+`, document.activeElement === el('a', 'input')]`); got != "hel,true" {
+		t.Errorf("after an update during the save the field holds %s", got)
+	}
+	// The update can have the first letters already.
+	chromedptest.MustDo(t, tab, write("lo"), do(`swap((html) => html.replace('name="text"', 'name="text" value="hel"'))`), poll(frames))
+	if got := ask(t, tab, `[`+text+`, el('a', 'input').defaultValue]`); got != "hello,hel" {
+		t.Errorf("after an update with the first letters the field holds %s", got)
+	}
+	chromedptest.MustDo(t, tab, poll(`gates.length === 2`), do(`gates[1]()`), poll(`el('a', 'input').defaultValue === 'hello'`))
+	if got := f.said(); got != `"hello"` {
+		t.Errorf("the server was asked for %s", got)
+	}
+	// Nothing holds on to the board that a value was sent from.
+	chromedptest.MustDo(t, tab, do(`window.first = document.querySelector('#region').innerHTML; window.old = new WeakRef(document.querySelector('canvas')); el('a', 'input').select()`), write("no"), poll(`gates.length === 3`), do(`gates[2](refusal())`), poll(frames), do(`swap()`), poll(frames), do(`swap()`))
+	for i := 0; i < 20 && ask(t, tab, `!!old.deref()`) == "true"; i++ {
+		chromedptest.MustDo(t, tab, poll(`new Promise((r) => setTimeout(() => r(true), 100))`), chromedptest.Send(heapprofiler.CollectGarbage, cdp.Empty{}))
+	}
+	if got := ask(t, tab, `[`+text+`, !!old.deref()]`); got != "no,false" {
+		t.Errorf("after a refusal and two updates the field holds, and the page holds the old board: %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`window.__gofastr.fetch = real; const live = el('a', '[data-cui-rpc]').cloneNode(false), region = document.querySelector('#region'); live.setAttribute('data-cui-rpc', '/other'); live.setAttribute('data-cui-rpc-method', 'GET'); region.before(live); live.append(region); el('b', '[name=plain]').focus()`),
+		write("x"), poll(`el('b', '[name=plain]').value === ''`), poll(pause), poll(pause))
+	if got := f.said(); got != `"hello", other` {
+		t.Errorf("a form around the board makes the server hear %s", got)
 	}
 }

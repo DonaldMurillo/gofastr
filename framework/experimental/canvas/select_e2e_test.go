@@ -478,8 +478,9 @@ func TestABoxStaysOnItsPage(t *testing.T) {
 		chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), poll(markJS+` !== 'none'`))
 	}
 	open := func(page, id string) {
-		chromedptest.MustDo(t, tab, run(`window.__gofastr.navigate('`+page+`')`),
-			poll(`location.pathname + location.search === '`+page+`' && !!document.querySelector('#`+id+` canvas')?.style.width`))
+		// The address changes before the page does, and two pages have a #slide.
+		chromedptest.MustDo(t, tab, run(`window.left = document.querySelector('canvas'); window.__gofastr.navigate('`+page+`')`),
+			poll(`location.pathname + location.search === '`+page+`' && !left.isConnected && !!document.querySelector('#`+id+` canvas')?.style.width`))
 	}
 	mark()
 	open("/every", "every")
