@@ -1,6 +1,7 @@
 package log
 
 import (
+	"cmp"
 	"context"
 	"net/http/httptest"
 	"slices"
@@ -34,11 +35,12 @@ func TestDevLoopAutoEnablesMCPTools(t *testing.T) {
 
 func TestAccessLogLeavesOutDevtoolsReadsInDev(t *testing.T) {
 	for _, tc := range []struct {
-		name, dev, tool, header string
-		explicit, logged        bool
+		name, dev, tool, args, header string
+		explicit, logged              bool
 	}{
 		{name: "the panel reads the log", dev: "1", tool: "log_filter", header: "1"},
 		{name: "another MCP client reads the log", dev: "1", tool: "log_filter", logged: true},
+		{name: "the panel's read fails", dev: "1", tool: "log_filter", args: `{"since_ts":"yesterday"}`, header: "1", logged: true},
 		{name: "the header on a call that changes the level", dev: "1", tool: "log_set_level", header: "1", logged: true},
 		{name: "the header on a call of another tool", dev: "1", tool: "log_metrics", header: "1", logged: true},
 		{name: "the header on a tool that does not exist", dev: "1", tool: "nope", header: "1", logged: true},
@@ -55,7 +57,7 @@ func TestAccessLogLeavesOutDevtoolsReadsInDev(t *testing.T) {
 				t.Fatalf("InitPlugins: %v", err)
 			}
 			app.Router().Post("/mcp", app.MCP.ServeSSE("/mcp"))
-			req := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tc.tool+`","arguments":{"level":"INFO"}}}`))
+			req := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tc.tool+`","arguments":`+cmp.Or(tc.args, `{"level":"INFO"}`)+`}}`))
 			req.Host = "localhost"
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Accept", "application/json, text/event-stream")
@@ -64,8 +66,8 @@ func TestAccessLogLeavesOutDevtoolsReadsInDev(t *testing.T) {
 			}
 			res := httptest.NewRecorder()
 			app.Router().ServeHTTP(res, req)
-			if tc.tool == "log_filter" && !strings.Contains(res.Body.String(), "entries") {
-				t.Fatalf("the call was not answered: %d %s", res.Code, res.Body)
+			if tc.tool == "log_filter" && strings.Contains(res.Body.String(), "entries") == (tc.args != "") {
+				t.Fatalf("the call was answered with %d %s", res.Code, res.Body)
 			}
 			logged := slices.ContainsFunc(ring.SnapshotDecoded(), func(e map[string]any) bool { return e["msg"] == "http.access" })
 			if logged != tc.logged {

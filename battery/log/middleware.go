@@ -69,10 +69,11 @@ func allowPanelReads(next http.Handler) http.Handler {
 
 func hiddenPanelRead(tool mcp.ToolHandler) mcp.ToolHandler {
 	return func(ctx context.Context, params map[string]any) (any, error) {
-		if read, ok := ctx.Value(panelRead{}).(*atomic.Bool); ok {
+		answer, err := tool(ctx, params)
+		if read, ok := ctx.Value(panelRead{}).(*atomic.Bool); ok && err == nil {
 			read.Store(true)
 		}
-		return tool(ctx, params)
+		return answer, err
 	}
 }
 
