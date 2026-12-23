@@ -27,6 +27,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`gofastr devtools` writes a browser extension for GoFastr apps.** It adds
+  a GoFastr tab to DevTools in Chrome, Edge and other Chromium browsers, with
+  the page's islands, polls, signals, requests, events and server pushes.
+  Under `gofastr dev` it also shows the page's Go type and source file, the
+  app's pages and its latest log lines. The extension asks for no permission.
+  See [Browser DevTools panel](framework/docs/content/devtools.md).
+
 - **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab
   changes only the HTML and CSS that differ. Typed text, focus, scroll and
   open dialogs stay. A changed script or route, an edit to a part the page
@@ -208,6 +215,9 @@ few lines, and link the PR or the docs page for the rest.
   when no origin is stamped at build time.
 
 ### Fixed
+
+- **`ui.TabNav` no longer shows a vertical scrollbar** in browsers whose
+  scrollbars take up space.
 
 - **Fixes from three timed first-app runs** ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)):
   - Hooks no longer receive the `_csrf` form field.

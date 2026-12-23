@@ -1,0 +1,62 @@
+# Browser DevTools panel
+
+`gofastr devtools` writes a browser extension that adds a **GoFastr** tab to the browser's DevTools. The tab shows the open page's islands, polls, widgets, signals, requests and events. When the app runs under `gofastr dev`, it also shows the Go type and source file behind the page, the app's pages and its latest log lines.
+
+It works in Chrome, Edge and other Chromium browsers, on any page that loads the GoFastr runtime, in development or deployed.
+
+## Install it
+
+```bash
+gofastr devtools
+```
+
+The command prints the directory it wrote, `$XDG_DATA_HOME/gofastr/devtools` or `~/.local/share/gofastr/devtools`. To choose another one, name it: `gofastr devtools ~/gofastr-devtools`.
+
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. Choose **Load unpacked** and pick that directory.
+3. Open a page of your app, open DevTools, and pick the **GoFastr** tab. It is under `»` when the tab bar is full.
+
+After `gofastr upgrade`, run `gofastr devtools` again and press the reload button on the extension's card.
+
+## What each tab shows
+
+| Tab | Shows |
+| --- | --- |
+| Page | The path, the state of the push stream (`/__gofastr/sse`), the loaded runtime modules, and each island, poll, widget and component. Point at a row to highlight its element. **Inspect** opens it in the Elements panel. |
+| Signals | Each signal's name, value, scope (`page` or `app`) and how many elements show it. `untrusted` marks a value that is never rendered as HTML. |
+| Requests | Each page load, `fetch` and XHR, with what made it, the status, the time it took, and the `X-Gofastr-*` response headers. |
+| Events | `gofastr:*` events, signal writes, and each message pushed over the stream, newest first. |
+| Server | The Go type and source file of the open page, the build state, the latest log lines, and every page of the app. |
+
+The **Kind** of a request is one of:
+
+| Kind | The request |
+| --- | --- |
+| `page load` | loaded a whole document |
+| `navigation` | fetched a page for a link the runtime followed |
+| `prefetch` | fetched a page before its link was followed |
+| `pane` | fetched a page to open in a pane over the current one |
+| `part` | fetched one part of a page |
+| `poll` | came from `data-cui-poll` |
+| `widget` | asked which widgets the new page has |
+| `rpc` | came from another part of the runtime, such as `data-cui-rpc` |
+| `style` | fetched component CSS |
+| `live reload` | came from the `gofastr dev` live reload script |
+| `fetch` | came from your own script |
+
+The Server tab calls four read-only tools of the app's `/mcp` endpoint: `app_find_route`, `app_pages`, `log_recent` and `dev_status`. `gofastr dev` turns them on for an app on a loopback address ([dev MCP tools](dev-livereload.md#dev-loop-and-agents)). Log lines need [`battery/log`](log.md).
+
+## What it can read
+
+The extension asks for no permission. It reads only the tab whose DevTools are open. Until you open the GoFastr tab, it only checks whether the page has the GoFastr runtime. It sends nothing to any server except the four calls to your own app, which it makes while the Server tab is open.
+
+While the GoFastr tab is open, a script in the page records its events. It wraps `__gofastr.setSignal` and `MessageEvent.data`. It undoes both 75 seconds after you close DevTools, or when the page reloads.
+
+## Common mistakes
+
+- **Looking for earlier events.** The panel records from the moment you first open the GoFastr tab, and requests from the moment you open DevTools. Open the tab, then reload the page.
+- **The GoFastr tab is missing.** The page has no GoFastr runtime, or it loaded more than ten seconds after DevTools opened. Reload the page with DevTools open.
+- **The file picker does not show the directory.** `~/.local` is hidden. Press **Ctrl+H** on Linux or **Cmd+Shift+.** on macOS, or write the extension to a visible directory.
+- **Chromium from snap cannot load the directory.** It cannot read hidden directories in your home. Use `gofastr devtools ~/gofastr-devtools`.
+- **The Server tab says the tools do not answer.** The app does not run under `gofastr dev`, it listens on a non-loopback address, or `GOFASTR_DEV_MCP=0` or `--no-mcp` turned them off.
+- **The command says the directory is not empty.** It writes only to an empty directory or over its own files. Name another directory.
