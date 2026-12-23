@@ -269,8 +269,9 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr semantic clear <path>` stops with exit code 2. It ignored the path and
   deleted the index of the current folder. `semantic stats <path>` stops too, and
   `stats` works when `GOFASTR_URL` ends in a slash.
-- `gofastr harness --prompt` exits 1 when the model request fails; it exited 0. With
-  piped input, the prompt after a failed one prints its answer again.
+- `gofastr harness --prompt` exits 1 when the model request fails, the model answers
+  nothing or the turn reaches its limit of rounds; it exited 0. With piped input, the
+  prompt after a failed one prints its answer again.
 - `gofastr harness` prints the answer a model gives after a tool call that failed; with
   `--prompt` it stopped at the failure.
 - `gofastr harness creds add` refuses an empty secret, which replaced a good key when a
