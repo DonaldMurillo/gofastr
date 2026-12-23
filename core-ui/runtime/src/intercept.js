@@ -67,6 +67,14 @@
   // The entry a declined move's history.go is heading back to: its
   // popstate is the repair arriving, not a move of its own.
   let repair = null;
+  // A history move of the stack lands later: until then the address is that of
+  // the entry the move leaves.
+  let away = 0;
+  const go = (d) => {
+    away = 1;
+    window.addEventListener('popstate', () => { away = 0; }, { once: true });
+    history.go(d);
+  };
   // A save that keeps a layer changes what the layers under it and the
   // page under the stack show; each re-renders when it is uncovered.
   let pageStale = false;
@@ -84,6 +92,10 @@
   };
   const pathOf = (u) => u.split(/[?#]/)[0];
   const top = () => layers.at(-1);
+  // The content of the layer the address stands for, none for the page, asked by
+  // the rpc module before it writes one. NaN, which equals nothing, while a move is
+  // on its way or the top layer still shows what it had before its refetch.
+  NS._pane = () => away || top()?.loads ? NaN : top()?.el._cuiGen;
   // Does the route's intercept open over the origin route o? Its from
   // pattern, or any of its also patterns.
   const fromOK = (target, o) => o.path === target.intercept.from || target.intercept.also?.includes(o.path);
@@ -120,7 +132,7 @@
   // other swap path does.
   function swap(t, res) {
     NS._closeInterceptWidgets?.(t.el);
-    t.el._cuiGen = (t.el._cuiGen || 0) + 1;
+    t.el._cuiGen = {}; // equal to itself alone
     t.el.innerHTML = NS._html?.(res.html) ?? res.html;
     const h = document.createElement('div');
     h.setAttribute('data-cui-drag-handle', 'true');
@@ -130,7 +142,7 @@
     NS._mergeSeed?.(t.el);
     t.el.setAttribute('data-cui-intercept-as', res.as);
     t.el.setAttribute('data-cui-drag-dismiss', 'true');
-    t.stale = false;
+    t.stale = t.loads = false;
   }
 
   function refresh(t, res, focus) {
@@ -292,7 +304,7 @@
     // A stale layer or page re-renders once the move has landed.
     const below = top();
     if (below ? below.stale : pageStale) repair = { k: below?.key, i: below?.cur, then: () => uncover(t.restoreFocus) };
-    history.go(-(t.cur + 1)); // the entries this layer owns
+    go(-(t.cur + 1)); // the entries this layer owns
   }
 
   // The top layer, or the page when none is left, has just been
@@ -309,6 +321,7 @@
 
   function refetchLayer(lay, focus, e) {
     const u = lay.url;
+    lay.loads = true;
     fetchOverlay(u, lay.fromURL)
       .then((res) => {
         if (e !== epoch) return;
@@ -437,7 +450,7 @@
       const held = NS._navHold?.();
       closeAllNow();
       repair = { then: () => fallbackNav(path, hash, held) };
-      history.go(-n);
+      go(-n);
       return true;
     }
     if (d.kind === 'refuse') {
@@ -511,7 +524,7 @@
     if (back) {
       // The popstate this move fires is the return arriving, not a move.
       repair = { k: lay?.key, i: lay?.cur };
-      history.go(-back);
+      go(-back);
     }
     settleAfterDrop(focus);
     pageStale = true;
@@ -540,7 +553,7 @@
     const t = top();
     // A declined move cannot be cancelled; go back to the entry it left
     // by the distance it moved, so nothing ahead of it is truncated.
-    const undo = (p) => { repair = { k: t.key, i: t.cur }; history.go(t.p0 + t.cur - p); };
+    const undo = (p) => { repair = { k: t.key, i: t.cur }; go(t.p0 + t.cur - p); };
     const i = tag.s === stackId && tag.k ? layers.findIndex((l) => l.key === tag.k) : -1;
     if (i >= 0) {
       const lay = layers[i];
@@ -552,7 +565,7 @@
       const refetch = j !== lay.cur;
       if (refetch) scope.push(lay.el);
       const d = lay.p0 + j - t.p0 - t.cur;
-      if (!guardOK(scope, () => history.go(d), { to: location.href, delta: d, pop: 1 })) { undo(lay.p0 + j); return true; }
+      if (!guardOK(scope, () => go(d), { to: location.href, delta: d, pop: 1 })) { undo(lay.p0 + j); return true; }
       // Focus returns to the control that opened the LOWEST closed
       // layer: it lives in layer i, the one left showing.
       let focus = null;
@@ -581,7 +594,7 @@
     // the stack and let the router load the destination.
     const base = tag.s === stackId && !tag.k;
     const dest = location.href;
-    const ok = guardOK(base ? layers.map((l) => l.el) : null, () => (base ? history.go(-t.p0 - t.cur) : NS.navigate(dest)), base ? { to: dest, delta: -t.p0 - t.cur, pop: 1 } : { to: dest, at: 1 });
+    const ok = guardOK(base ? layers.map((l) => l.el) : null, () => (base ? go(-t.p0 - t.cur) : NS.navigate(dest)), base ? { to: dest, delta: -t.p0 - t.cur, pop: 1 } : { to: dest, at: 1 });
     if (!ok) {
       if (base) undo(0);
       else if (ok === false) rawPush(t);

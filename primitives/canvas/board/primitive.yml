@@ -32,6 +32,7 @@ invariants:
       - test: framework/experimental/canvas/board.TestNewControlsWait
       - test: framework/experimental/canvas/board.TestADroppedChangeGoesAgain
       - test: framework/experimental/canvas/board.TestAChangeOvertakenOnTheNextPage
+      - test: framework/experimental/canvas/board.TestABoardOvertakesNothing
       - test: framework/experimental/canvas/board.TestAChangeGoesNoMoreThanItMust
       - test: framework/experimental/canvas/board.TestWhatCanBeUsedMeanwhile
       - test: framework/experimental/canvas/board.TestARequestBeforeTheBoard

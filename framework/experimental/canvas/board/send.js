@@ -65,9 +65,10 @@
   const late = (b) => b.queue.forEach((one) => { one.late = true; });
   kit.asked = (el) => {
     const its = signalOf(el);
-    if (!its || going.has(el)) return;
-    going.forEach((item, form) => { if (item && signalOf(form) === its) item.drop(); });
+    if (!its || going.get(el)) return;
     waiting.forEach((signal, b) => { if (signal === its) late(b); });
+    if (going.has(el)) return;
+    going.forEach((item, form) => { if (item && signalOf(form) === its) item.drop(); });
     going.set(el, null);
     kit.idle(el, () => over(el));
     turns();

@@ -108,10 +108,6 @@
   // named access), and the call threw or read the control instead.
   // Read at call time: a page without the DOM classes (a test harness)
   // still evaluates the module.
-  // _pane is the intercept layer and its entry that the address stands for,
-  // none on a page. While a navigation loads, the address is that of the page
-  // to come: NaN, which equals nothing.
-  const _pane = () => NS._navBase ? NaN : JSON.stringify(history.state?.cui);
   // _gone reports whether the page of a dispatch at page generation e
   // (NS._navShown) is gone: a client navigation committed another page
   // since, or form, when given, left the document.
@@ -327,7 +323,7 @@
     // prefix (the kernel's _unlocalize).
     // nav is absent from the embed composition: no cache, nothing to name.
     const ro = !p && NS.invalidate && NS._unlocalize(NS._navBase ?? location.pathname + location.search);
-    const tok = { e: NS._navShown }, pane = _pane();
+    const tok = { e: NS._navShown };
     _la.set(src || node, tok);
     const st = () => _la.get(src || node) !== tok;
     const gone = () => st() || _gone(src, tok.e);
@@ -367,6 +363,9 @@
     // _w is the registered widget named n, never an inherited name.
     const _w = (n) => n && NS._widgets && Object.hasOwn(NS._widgets, n) && NS._widgets[n];
     const we = _w(widget);
+    // The content of the intercepted pane the control is in, itself or by the
+    // widget that was opened there. None on the page.
+    const pane = !p && (_E('closest', node, '[data-cui-intercept-as]') || we?.layer)?._cuiGen;
     // Bodyless writes also need JSON content type; fetch owns multipart boundaries.
     const headers = p ? p.headers : method === 'GET' || method === 'HEAD'
       ? {} : _csrf(body instanceof FormData ? {} : { 'Content-Type': 'application/json' });
@@ -500,12 +499,12 @@
       // during the body read.
       if (gone()) return;
       // The address says what the page now shows, so it waits for the whole
-      // answer, and stays as it is when the reader went on meanwhile, to
-      // another page or in or out of a pane. Past its limit of writes a
-      // browser throws, which _pushURL catches, or only leaves the entry as
-      // it was. An embed has no router and shares the host page's history,
-      // so it writes none.
-      const ps = _pane() === pane && NS._pushURL && (r.headers.get('X-Gofastr-Push-State') || _ga(node, 'data-cui-push-state'));
+      // answer. It is left alone while a navigation loads, whose page it
+      // names already, and when it is that of another pane, or of the page
+      // under one. Past its limit of writes a browser throws, which _pushURL
+      // catches, or only leaves the entry as it was. An embed has no router
+      // and shares the host page's history, so it writes none.
+      const ps = !NS._navBase && NS._pane?.() === pane && NS._pushURL && (r.headers.get('X-Gofastr-Push-State') || _ga(node, 'data-cui-push-state'));
       if (ps) {
         const at = history.state;
         NS._pushURL(ps);

@@ -107,6 +107,28 @@ func TestAChangeOvertakenOnTheNextPage(t *testing.T) {
 	chromedptest.MustDo(t, tab, leave("1")...)
 	chromedptest.MustDo(t, tab, do(`fire('#other')`), poll(`gates.length === 2`), do(`gates[1]()`))
 	check("after a move that waited", "other, other, other, a to 40 60, b to 400 60, other, other, other, a to 40 80, other", `Some changes to "Record 2" may not be saved.`)
+
+	// So is one that waits for a control that then asks once more.
+	chromedptest.MustDo(t, tab, poll(`view()?.ariaLabel === 'Three steps' && !!el('a').style.left`), do(`document.querySelector('#cui-toast-fallback').replaceChildren(); hold(); fire('#other')`), poll(`gates.length === 1`), step("a", "ArrowDown"), poll(frames), do(`fire('#other')`), poll(`gates.length === 2`))
+	chromedptest.MustDo(t, tab, leave("2")...)
+	chromedptest.MustDo(t, tab, do(`gates[1]()`))
+	check("after a control that asked twice", "other, other, other, a to 40 60, b to 400 60, other, other, other, a to 40 80, other, other", `Some changes to "Three steps" may not be saved.`)
+}
+
+// What a board sends in its turn overtakes nothing: another board that waited
+// meanwhile still sends its change, also when an answer has taken it away.
+func TestABoardOvertakesNothing(t *testing.T) {
+	h, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`swap((html) => html + html.replaceAll('id="board', 'id="late'))`), poll(`!!document.querySelector('#late [data-fui-board-node]')?.style.left`),
+		do(`hold()`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`),
+		do(`document.querySelector('#late [data-fui-board-node="stuck"] `+grip+`').focus(); type('keydown', 'ArrowDown'); type('keyup', 'ArrowDown')`), poll(frames))
+	for i := range 3 {
+		chromedptest.MustDo(t, tab, poll(fmt.Sprintf(`gates.length === %d`, i+1)), do(fmt.Sprintf(`gates[%d]()`, i)))
+	}
+	chromedptest.MustDo(t, tab, poll(idle))
+	if got := h.log(); got != "a to 40 60, b to 400 60, stuck to 400 260" {
+		t.Errorf("the server was asked for %s", got)
+	}
 }
 
 // A change goes once more only when its own request was dropped, and what waited
