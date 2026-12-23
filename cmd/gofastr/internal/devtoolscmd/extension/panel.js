@@ -52,7 +52,8 @@
       if (r.content !== content) {
         r.content = content;
         if (values.id) r.node.dataset.element = values.id;
-        r.node.querySelector('button')?.setAttribute('aria-label', 'Inspect ' + values.name);
+        const button = r.node.querySelector('button');
+        button?.setAttribute('aria-label', button.textContent + ' ' + values.name);
         for (const slot of r.node.querySelectorAll('[data-field]')) fill(slot, values[slot.dataset.field]);
       }
       return r;

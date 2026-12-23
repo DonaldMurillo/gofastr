@@ -39,7 +39,7 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
   - id: docked-panel-shows-every-column
-    rule: Every column of the Page, Signals and Requests tables has a place in the narrow row a docked panel draws, and a value that can be long is in the title or subtitle slot, the ones that give way.
+    rule: Every column of the Page, Signals, Requests and Pages tables has a place in the narrow row a docked panel draws, and a value that can be long is in the title or subtitle slot, the ones that give way.
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
   - id: own-calls-are-not-the-apps
