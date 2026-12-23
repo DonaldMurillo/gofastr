@@ -185,14 +185,51 @@ func TestReleaseWorkflowInvokesGate(t *testing.T) {
 	}
 }
 
+// releaseCommands returns the commands of one release.yml step, a continued
+// line joined to the one it continues, without comments.
+func releaseCommands(t *testing.T, step string) []string {
+	t.Helper()
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name string `yaml:"name"`
+				If   string `yaml:"if"`
+				Run  string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(workflowSource(t, "release.yml")), &wf); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, s := range wf.Jobs["ensure-release"].Steps {
+		if s.Name != step || s.If != "" {
+			continue
+		}
+		for line := range strings.Lines(strings.ReplaceAll(s.Run, "\\\n", "")) {
+			if line = strings.Join(strings.Fields(line), " "); line != "" && line[0] != '#' {
+				out = append(out, line)
+			}
+		}
+	}
+	return out
+}
+
 // devtools.md sends people to the asset by its name.
 //
 //gofastr:test-reads /framework/docs/content/devtools.md
 func TestReleaseAttachesTheExtension(t *testing.T) {
 	const asset = "gofastr-devtools.zip"
-	built, published, ok := strings.Cut(workflowSource(t, "release.yml"), "gh release create \"$TAG\"")
-	if !ok || !strings.Contains(built, "devtools --zip=/tmp/"+asset+" ") || !strings.Contains(published, "/tmp/"+asset+" ") {
-		t.Errorf("release.yml does not build %s and attach it to the release", asset)
+	build := `go run ./cmd/gofastr devtools --zip=/tmp/` + asset + ` --version="$TAG"`
+	if got := releaseCommands(t, "Build the DevTools extension"); !slices.Contains(got, build) {
+		t.Errorf("release.yml does not run %s; the step runs %q", build, got)
+	}
+	attached := slices.ContainsFunc(releaseCommands(t, "Create release from CHANGELOG"), func(c string) bool {
+		words := strings.Fields(c)
+		return strings.HasPrefix(c, "gh release create ") && slices.Contains(words, "/tmp/"+asset) && slices.Contains(words, "/tmp/"+asset+".sha256")
+	})
+	if !attached {
+		t.Errorf("release.yml does not attach %s and its checksum to the release", asset)
 	}
 	doc, err := os.ReadFile("../../framework/docs/content/devtools.md")
 	if err != nil {

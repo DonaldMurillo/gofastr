@@ -92,11 +92,48 @@ func TestDevtoolsRefusesAnotherDirectory(t *testing.T) {
 	}
 }
 
+func TestDevtoolsFinishesAnInterruptedRun(t *testing.T) {
+	files, err := extensionFiles("v1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, files[0].name), files[0].body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := run(t, dir); code != -1 || len(names(t, dir)) != len(files) {
+		t.Errorf("exit %d, files %v, output:\n%s", code, names(t, dir), out)
+	}
+}
+
+func TestDevtoolsTakesAFolderTheFinderOpened(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".DS_Store"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := run(t, dir); code != -1 {
+		t.Errorf("exit %d, output:\n%s", code, out)
+	}
+}
+
 func TestDevtoolsUsage(t *testing.T) {
 	dir := t.TempDir()
-	for _, args := range [][]string{{"--dir"}, {"--dir=" + dir}, {dir, "second"}, {"-x"}, {"--zip"}, {"--version=v1.2.3"}, {"--zip=a.zip", dir}} {
-		if code, out := run(t, args...); code != 2 || !strings.Contains(out, "Usage: gofastr devtools") {
-			t.Errorf("%v: exit %d, output:\n%s", args, code, out)
+	for _, tc := range []struct {
+		why  string
+		args []string
+	}{
+		{"--dir", []string{"--dir"}},
+		{"--dir", []string{"--dir=" + dir}},
+		{"one directory", []string{dir, "second"}},
+		{"is empty", []string{""}},
+		{"-x", []string{"-x"}},
+		{"--zip needs a value", []string{"--zip"}},
+		{"--zip needs a value", []string{"--version=v1.2.3"}},
+		{dir, []string{"--zip=a.zip", dir}},
+		{dir, []string{dir, "--zip=a.zip"}},
+	} {
+		if code, out := run(t, tc.args...); code != 2 || !strings.Contains(out, tc.why) || !strings.Contains(out, "Usage: gofastr devtools") {
+			t.Errorf("%q: exit %d, output:\n%s", tc.args, code, out)
 		}
 	}
 	if code, out := run(t, dir, "--help"); code != -1 || !strings.Contains(out, "$XDG_DATA_HOME/gofastr/devtools") {
@@ -113,9 +150,8 @@ func TestExtensionAsksForNoPermission(t *testing.T) {
 		t.Fatal(err)
 	}
 	var m map[string]any
-	last := files[len(files)-1]
-	if err := json.Unmarshal(last.body, &m); last.name != "manifest.json" || err != nil {
-		t.Fatalf("%s: %v", last.name, err)
+	if err := json.Unmarshal(files[0].body, &m); files[0].name != "manifest.json" || err != nil {
+		t.Fatalf("%s: %v", files[0].name, err)
 	}
 	allowed := []string{"manifest_version", "name", "description", "version", "version_name", "devtools_page", "icons"}
 	for key := range m {
@@ -128,9 +164,9 @@ func TestExtensionAsksForNoPermission(t *testing.T) {
 	}
 }
 
-var eventName = regexp.MustCompile(`CustomEvent\(\s*['"]([a-z]+:[a-z-]+)['"]|['"](fui:[a-z-]+)['"]`)
+var eventName = regexp.MustCompile(`CustomEvent\(\s*['"]([a-z-]+:[a-z-]+)['"]|['"](fui:[a-z-]+)['"]`)
 
-//gofastr:test-reads *.js
+//gofastr:test-reads *.js *.go
 func TestRecorderKnowsEveryRuntimeEvent(t *testing.T) {
 	recorder, err := scripts.ReadFile("extension/page.js")
 	if err != nil {
@@ -152,7 +188,7 @@ func TestRecorderKnowsEveryRuntimeEvent(t *testing.T) {
 	}
 }
 
-// addEvents maps each prefixed event the JavaScript under tree fires to a file that fires it.
+// addEvents maps each prefixed event the scripts under tree fire, those in Go strings too, to a file that fires it.
 func addEvents(fired map[string]string, tree string) error {
 	return filepath.WalkDir(tree, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -161,7 +197,7 @@ func addEvents(fired map[string]string, tree string) error {
 		if d.IsDir() && slices.Contains([]string{"testdata", "node_modules", "dist"}, d.Name()) {
 			return fs.SkipDir
 		}
-		if d.IsDir() || !strings.HasSuffix(path, ".js") {
+		if d.IsDir() || !strings.HasSuffix(path, ".js") && !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
 		body, err := os.ReadFile(path)

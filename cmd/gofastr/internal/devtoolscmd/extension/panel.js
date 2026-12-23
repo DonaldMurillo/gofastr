@@ -3,7 +3,7 @@
 // and server text is written with textContent.
 (() => {
   'use strict';
-  const PULL_MS = 500, ANSWER_MS = 100, ANSWER_TRIES = 100, MAX_ROWS = 500;
+  const PULL_MS = 500, HIDDEN_PULL_MS = 5000, ANSWER_MS = 100, ANSWER_TRIES = 100, MAX_ROWS = 500;
   const LOG_MS = 1000, LOG_RETRY_MS = 3000, LOG_OVERLAP_MS = 2000;
   const inspected = chrome.devtools.inspectedWindow;
   const $ = (id) => document.getElementById(id);
@@ -21,32 +21,48 @@
     const body = table.querySelector('tbody');
     const row = body.rows[0];
     row.remove();
-    tables.set(table.dataset.table, { table, body, row, empty: $(table.dataset.table + '-empty'), drawn: '' });
+    tables.set(table.dataset.table, { table, body, row, empty: $(table.dataset.table + '-empty'), rows: [] });
   }
 
   function badge(tone, label) {
     const node = $('badge-' + tone).cloneNode(true);
     node.removeAttribute('id');
+    node.dataset.badge = '';
     node.textContent = label;
     return node;
   }
 
   function fill(slot, value) {
     if (value?.tone) slot.replaceChildren(badge(value.tone, value.label));
-    else (slot.firstElementChild || slot).textContent = value ?? '';
+    else (slot.querySelector(':scope > :not([data-badge])') || slot).textContent = value ?? '';
   }
 
+  // draw keeps the row elements that stay, so a selection, the focus and the
+  // reader's place outlast a new line. A row is known by its id, its key or
+  // else its whole content.
   function draw(name, rows) {
-    const t = tables.get(name);
-    const next = JSON.stringify(rows);
-    if (next === t.drawn) return;
-    t.drawn = next;
-    t.body.replaceChildren(...rows.map((values) => {
-      const row = t.row.cloneNode(true);
-      if (values.id) row.dataset.element = values.id;
-      for (const slot of row.querySelectorAll('[data-field]')) fill(slot, values[slot.dataset.field]);
-      return row;
-    }));
+    const t = tables.get(name), kept = new Map();
+    for (const r of t.rows) {
+      if (kept.has(r.key)) kept.get(r.key).push(r);
+      else kept.set(r.key, [r]);
+    }
+    t.rows = rows.map((values) => {
+      const content = JSON.stringify(values), key = values.id || values.key || content;
+      const r = kept.get(key)?.shift() || { key, node: t.row.cloneNode(true) };
+      if (r.content !== content) {
+        r.content = content;
+        if (values.id) r.node.dataset.element = values.id;
+        r.node.querySelector('button')?.setAttribute('aria-label', 'Inspect ' + values.name);
+        for (const slot of r.node.querySelectorAll('[data-field]')) fill(slot, values[slot.dataset.field]);
+      }
+      return r;
+    });
+    for (const gone of kept.values()) for (const r of gone) r.node.remove();
+    let at = t.body.firstElementChild;
+    for (const { node } of t.rows) {
+      if (node === at) at = at.nextElementSibling;
+      else t.body.insertBefore(node, at);
+    }
     t.table.hidden = !rows.length;
     t.empty.hidden = !!rows.length;
   }
@@ -73,7 +89,9 @@
   // === Page, signals and events =========================================
   const TONES = { island: 'info', poll: 'warning', widget: 'success', component: 'neutral' };
   const clock = (at) => new Date(at).toLocaleTimeString([], { hour12: false }) + '.' + String(at % 1000 | 0).padStart(3, '0');
-  let events = [], loaded = 0, path = '', origin = '', live = false;
+  let events = [], loaded = 0, path = '', origin = '', served = '', live = false;
+
+  const count = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many);
 
   function say(id, value) {
     $(id).textContent = value;
@@ -98,21 +116,27 @@
     say('page-modules', state.modules.join(', ') || 'none');
     draw('regions', state.regions.map((r) => ({ ...r, kind: { tone: TONES[r.kind], label: r.kind } })));
     draw('signals', state.signals.map((s) => ({
-      ...s, bound: String(s.bound), trust: s.untrusted ? { tone: 'warning', label: 'untrusted' } : '',
+      ...s, key: s.name, bound: count(s.bound, 'element'), trust: s.untrusted ? { tone: 'warning', label: 'untrusted' } : '',
     })));
-    const reloaded = state.loaded !== loaded, moved = state.path !== path;
     addEvents(state);
     draw('events', events);
-    path = state.path;
-    live = state.dev;
     if (state.origin !== origin) {
       origin = state.origin;
       forgetLogs();
+      forgetServer();
     }
-    if (moved && shown === 'server') askServer();
-    if (reloaded && shown === 'logs') followLogs();
+    live = state.dev;
+    // A reload, a hot swap and another app at the same path change what the
+    // server answers too.
+    const now = JSON.stringify([state.origin, state.loaded, state.build]);
+    const renewed = now !== served, moved = state.path !== path;
+    served = now;
+    path = state.path;
+    if ((renewed || moved) && shown === 'server') askServer();
+    if (renewed && shown === 'logs') followLogs();
   }
 
+  let next = 0;
   async function pull() {
     try {
       let state = await call('pull');
@@ -126,7 +150,8 @@
         $('present').hidden = true;
       }
     } finally {
-      setTimeout(pull, PULL_MS);
+      clearTimeout(next);
+      next = setTimeout(pull, hidden ? HIDDEN_PULL_MS : PULL_MS);
     }
   }
 
@@ -141,6 +166,7 @@
   }
   document.addEventListener('pointerover', (e) => light(elementOf(e.target)));
   document.addEventListener('focusin', (e) => light(elementOf(e.target)));
+  document.addEventListener('focusout', () => light(0));
   document.documentElement.addEventListener('pointerleave', () => light(0));
 
   // === Requests =========================================================
@@ -190,15 +216,19 @@
       asked: asked.join(' · '),
     });
     requests.length = Math.min(requests.length, MAX_ROWS);
-    draw('requests', requests);
   }
   chrome.devtools.network.getHAR((log) => {
-    for (const entry of log.entries) addRequest(entry);
-    chrome.devtools.network.onRequestFinished.addListener(addRequest);
+    log.entries.forEach(addRequest);
+    draw('requests', requests);
+    chrome.devtools.network.onRequestFinished.addListener((entry) => {
+      addRequest(entry);
+      draw('requests', requests);
+    });
   });
 
   // === Server ===========================================================
-  let asks = 0;
+  // Another copy of the extension on this page must not get this one's answers.
+  let asks = Math.floor(Math.random() * 2 ** 40);
   const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
   // ask resolves to the tool's answer, null when the server refuses it, and
@@ -219,6 +249,11 @@
   }
 
   let round = 0;
+  function forgetServer() {
+    round++;
+    $('server-absent').hidden = $('server-present').hidden = true;
+  }
+
   async function askServer() {
     const mine = ++round;
     const [route, pages, dev] = await Promise.all([
@@ -231,7 +266,9 @@
     say('server-screen', route?.type || route?.handler || 'no page answers this path');
     say('server-source', route?.source || '—');
     say('server-build', dev ? dev.phase + ', build ' + dev.build : 'not under gofastr dev');
-    draw('pages', (pages?.pages || []).map((p) => ({ path: p.path, type: p.type, source: p.source, policies: p.policies ? String(p.policies) : '' })));
+    draw('pages', (pages?.pages || []).map((p) => ({
+      key: p.path, path: p.path, type: p.type, source: p.source, policies: p.policies ? count(p.policies, 'policy', 'policies') : '',
+    })));
   }
 
   // === Logs =============================================================
@@ -263,8 +300,11 @@
       const key = JSON.stringify(e);
       answer.add(key);
       if (last.has(key)) continue;
-      newest = Math.max(newest, Date.parse(e.time));
-      lines.unshift({ time: clock(Date.parse(e.time)), level: { tone: LEVELS[e.level] || 'neutral', label: String(e.level) }, line: logLine(e) });
+      // An older server gives a line's own time attribute in place of the
+      // log's, and one that is no date or lies ahead must not hide what follows.
+      const at = Date.parse(e.time) || 0;
+      newest = Math.max(newest, Math.min(at, Date.now()));
+      lines.unshift({ time: at ? clock(at) : String(e.time), level: { tone: LEVELS[e.level] || 'neutral', label: String(e.level) }, line: logLine(e) });
     }
     last = answer;
     lines.length = Math.min(lines.length, MAX_ROWS);
@@ -276,6 +316,7 @@
     $('logs-absent').hidden = !!answer || waiting;
     $('logs-present').hidden = !answer && !waiting;
     if (waiting) fill($('logs-state'), { tone: 'warning', label: 'waiting for the server' });
+    else if (!answer) $('logs-state').replaceChildren();
     else fill($('logs-state'), live ? { tone: 'success', label: 'live' } : { tone: 'neutral', label: 'not live' });
   }
 
@@ -293,9 +334,13 @@
       await pause(answer ? LOG_MS : LOG_RETRY_MS);
     }
   }
-  window.addEventListener('panelhidden', () => { hidden = true; });
+  window.addEventListener('panelhidden', () => {
+    hidden = true;
+    light(0);
+  });
   window.addEventListener('panelshown', () => {
     hidden = false;
+    pull();
     if (shown === 'logs') followLogs();
   });
 

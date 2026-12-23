@@ -7,16 +7,18 @@ function recordPage() {
   const G = window.__gofastr;
   if (!G?._signals || window[KEY]) return;
 
-  const MAX_EVENTS = 500, MAX_REGIONS = 500, MAX_TEXT = 2000, IDLE_MS = 75000;
+  const MAX_EVENTS = 500, MAX_REGIONS = 500, MAX_TEXT = 2000, MAX_ANSWERS = 20;
+  const IDLE_MS = 75000, BOX_MS = 3000;
   const EVENTS = [
     'gofastr:beforenavigate', 'gofastr:navigate', 'gofastr:navigateblocked', 'gofastr:transition', 'gofastr:fill',
     'gofastr:widgets-synced', 'gofastr:formresult', 'gofastr:sse-status', 'gofastr:local-saved', 'gofastr:dictate',
     'gofastr:live-status', 'gofastr:localdb',
     'action:start', 'action:committed', 'action:rolled-back', 'action:untoggle',
-    'overlay:open', 'overlay:close', 'selection:change', 'fui:widget-open', 'fui:widget-close',
+    'overlay:open', 'overlay:close', 'pane-host:open', 'pane-host:close', 'gofastr:pwa-update', 'selection:change', 'fui:widget-open', 'fui:widget-close',
   ];
 
-  let events = [], dropped = 0, idle = 0, box = null, nextId = 1;
+  let events = [], dropped = 0, idle = 0, fade = 0, nextId = 1;
+  const box = document.createElement('div');
   const ids = new WeakMap(), elements = new Map(), answers = new Map(), seen = new WeakSet();
 
   const cut = (s) => (s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) + '…' : s);
@@ -53,7 +55,7 @@ function recordPage() {
 
   const setSignal = G.setSignal;
   function recordedSetSignal(...args) {
-    record('signal', args[0] + ' = ' + text(args[1]));
+    record('signal', String(args[0]) + ' = ' + text(args[1]));
     return setSignal.apply(this, args);
   }
   G.setSignal = recordedSetSignal;
@@ -151,6 +153,10 @@ function recordPage() {
     clearTimeout(idle);
     idle = setTimeout(stop, IDLE_MS);
     forget();
+    if (box.isConnected) {
+      if (lit?.isConnected) keepBox();
+      else unhighlight();
+    }
     const out = {
       loaded: performance.timeOrigin,
       origin: location.origin,
@@ -158,6 +164,7 @@ function recordPage() {
       modules: Object.keys(G.loadedModules || {}).sort(),
       stream: stream(),
       dev: !!window.__gofastrLiveReload,
+      build: window.__gofastrLiveReload?.build,
       regions: regions(),
       signals: signals(),
       events,
@@ -168,17 +175,24 @@ function recordPage() {
     return out;
   }
 
+  let lit = null;
   function unhighlight() {
-    box?.remove();
-    box = null;
+    clearTimeout(fade);
+    box.remove();
+    lit = null;
+  }
+
+  // The box goes when the panel stops pulling, as when DevTools closes.
+  function keepBox() {
+    clearTimeout(fade);
+    fade = setTimeout(unhighlight, BOX_MS);
   }
 
   function highlight(id) {
     unhighlight();
-    const el = element(id);
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    box = document.createElement('div');
+    lit = element(id);
+    if (!lit) return;
+    const r = lit.getBoundingClientRect();
     Object.assign(box.style, {
       position: 'fixed', inset: 'auto', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px',
       margin: '0', padding: '0', border: '0', outline: '2px solid #2563eb', background: 'rgb(37 99 235 / .15)',
@@ -188,13 +202,17 @@ function recordPage() {
     box.popover = 'manual';
     document.documentElement.append(box);
     box.showPopover();
+    keepBox();
   }
 
   function ask(id, tool, args) {
+    const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'X-Gofastr-Devtools': '1' };
+    const token = document.querySelector('meta[name="csrf-token"]')?.content;
+    if (token) headers['X-CSRF-Token'] = token;
     G.fetch('/mcp', {
       method: 'POST',
       redirect: 'error',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'X-Gofastr-Devtools': '1' },
+      headers,
       body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: tool, arguments: args } }),
     })
       .then((r) => {
@@ -205,7 +223,10 @@ function recordPage() {
       })
       .then((m) => (m.error || m.result.isError ? { refused: true } : { text: String(m.result.content[0].text) }))
       .catch(() => ({ lost: true }))
-      .then((a) => answers.set(id, a));
+      .then((a) => {
+        answers.set(id, a);
+        if (answers.size > MAX_ANSWERS) answers.delete(answers.keys().next().value);
+      });
   }
 
   function answer(id) {

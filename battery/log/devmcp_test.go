@@ -1,8 +1,10 @@
 package log
 
 import (
+	"context"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -30,33 +32,41 @@ func TestDevLoopAutoEnablesMCPTools(t *testing.T) {
 	}
 }
 
-func TestAccessLogLeavesOutDevtoolsCallsInDev(t *testing.T) {
+func TestAccessLogLeavesOutDevtoolsReadsInDev(t *testing.T) {
 	for _, tc := range []struct {
-		name, dev, optOut, method, path, header string
-		logged                                  bool
+		name, dev, tool, header string
+		explicit, logged        bool
 	}{
-		{name: "the panel's call", dev: "1", method: "POST", path: "/mcp", header: "1"},
-		{name: "another MCP client", dev: "1", method: "POST", path: "/mcp", logged: true},
-		{name: "the header on another path", dev: "1", method: "POST", path: "/login", header: "1", logged: true},
-		{name: "the header on another method", dev: "1", method: "GET", path: "/mcp", header: "1", logged: true},
-		{name: "dev tools turned off", dev: "1", optOut: "0", method: "POST", path: "/mcp", header: "1", logged: true},
-		{name: "outside dev", method: "POST", path: "/mcp", header: "1", logged: true},
+		{name: "the panel reads the log", dev: "1", tool: "log_filter", header: "1"},
+		{name: "another MCP client reads the log", dev: "1", tool: "log_filter", logged: true},
+		{name: "the header on a call that changes the level", dev: "1", tool: "log_set_level", header: "1", logged: true},
+		{name: "the header on a call of another tool", dev: "1", tool: "log_metrics", header: "1", logged: true},
+		{name: "the header on a tool that does not exist", dev: "1", tool: "nope", header: "1", logged: true},
+		{name: "outside dev", tool: "log_filter", header: "1", explicit: true, logged: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("GOFASTR_DEV", tc.dev)
 			t.Setenv("GOFASTR_ENV", "")
-			t.Setenv("GOFASTR_DEV_MCP", tc.optOut)
+			t.Setenv("GOFASTR_DEV_MCP", "")
 			ring := NewRingSink(10)
 			app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "test"}))
-			app.RegisterPlugin(New(Config{Sinks: []Sink{ring}, Console: ConsoleOff}))
+			app.RegisterPlugin(New(Config{Sinks: []Sink{ring}, Console: ConsoleOff, EnableMCP: tc.explicit, MCPGate: func(context.Context) error { return nil }}))
 			if err := app.InitPlugins(); err != nil {
 				t.Fatalf("InitPlugins: %v", err)
 			}
-			req := httptest.NewRequest(tc.method, tc.path, nil)
+			app.Router().Post("/mcp", app.MCP.ServeSSE("/mcp"))
+			req := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tc.tool+`","arguments":{"level":"INFO"}}}`))
+			req.Host = "localhost"
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
 			if tc.header != "" {
 				req.Header.Set("X-Gofastr-Devtools", tc.header)
 			}
-			app.Router().ServeHTTP(httptest.NewRecorder(), req)
+			res := httptest.NewRecorder()
+			app.Router().ServeHTTP(res, req)
+			if tc.tool == "log_filter" && !strings.Contains(res.Body.String(), "entries") {
+				t.Fatalf("the call was not answered: %d %s", res.Code, res.Body)
+			}
 			logged := slices.ContainsFunc(ring.SnapshotDecoded(), func(e map[string]any) bool { return e["msg"] == "http.access" })
 			if logged != tc.logged {
 				t.Errorf("logged = %v, want %v", logged, tc.logged)
