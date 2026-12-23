@@ -1,0 +1,100 @@
+package uihost
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
+)
+
+func TestJoinKitLayers(t *testing.T) {
+	const head = "@layer gofastr-reset,gofastr-kit,gofastr-app;@layer gofastr-kit{"
+	for _, c := range []struct {
+		name, want string
+		sheets     []string
+	}{
+		{"a run of kit sheets", head + "a{b:c}d{e:f}}", []string{head + "a{b:c}}", head + "d{e:f}}"}},
+		{"an owned sheet keeps its place", head + "a{b:c}}\nx{y:z}\n" + head + "d{e:f}}", []string{head + "a{b:c}}", "x{y:z}", head + "d{e:f}}"}},
+		{"a sheet with a brace too many", head + "a{b:c}}\n" + head + "d{e:f}}}\n" + head + "g{h:i}}",
+			[]string{head + "a{b:c}}", head + "d{e:f}}}", head + "g{h:i}}"}},
+		{"a brace in a string", head + `a{content:"}"}d{e:f}}`, []string{head + `a{content:"}"}}`, head + "d{e:f}}"}},
+	} {
+		if got := joinKitLayers(c.sheets); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
+		}
+	}
+}
+
+func TestDropFallbacks(t *testing.T) {
+	has := func(token string) bool { return token == "set" || token == "too" }
+	for in, want := range map[string]string{
+		"a{b:var(--set,4px)}":                         "a{b:var(--set)}",
+		"a{b:var(--unset,4px)}":                       "a{b:var(--unset,4px)}",
+		"a{b:var(--unset,var(--set,4px))}":            "a{b:var(--unset,var(--set))}",
+		"a{b:var(--set,calc(1px + var(--too,2px)))c}": "a{b:var(--set)c}",
+		`a{b:var(--set,")")c}`:                        "a{b:var(--set)c}",
+		`a{content:"var(--set,4px)"}`:                 `a{content:"var(--set,4px)"}`,
+		"a{b:url(var(--set,4px))}":                    "a{b:url(var(--set,4px))}",
+		"a{b:my-var(--set,4px)}":                      "a{b:my-var(--set,4px)}",
+		"a{b:var(--set-2,4px) var(--set)}":            "a{b:var(--set-2,4px) var(--set)}",
+		"a{b:var(--set,4px":                           "a{b:var(--set,4px",
+	} {
+		if got := dropFallbacks(in, has); got != want {
+			t.Errorf("dropFallbacks(%s)\n got %s\nwant %s", in, got, want)
+		}
+	}
+}
+
+func TestMarkUnsure(t *testing.T) {
+	for value, want := range map[string]bool{
+		"4px": false, `"a;b",serif`: false, "cubic-bezier(0.4,0,1,1)": false, "rgb(0 0 0 / 50%)": false,
+		"": true, " ": true, "initial": true, "INHERIT": true, "unset!important": true, "revert-layer": true,
+		"var(--b)": true, "0 0 var(--b,1px)": true, `";" var(--b)`: true, "url(a;b) var(--b)": true,
+		"calc(1px + env(b))": true, "attr(b)": true, "if(b)": true, "--fn(1)": true,
+	} {
+		for _, css := range []string{"x{--a:" + value + "}", "x{--a : " + value + ";c:d}", "y{e:var(--a,f)}x{--a:1;--a:" + value + "}"} {
+			got := map[string]bool{}
+			if markUnsure(css, got); got["a"] != want {
+				t.Errorf("%s: unsure is %v, want %v", css, got["a"], want)
+			}
+		}
+	}
+}
+
+// TestInlineSheetsKeepTheFallbacksTheyNeed serves a page on which every token
+// but spacing-md can end up without a value: the theme, its dark palette, the
+// app's own CSS and an owned sheet each take one away.
+func TestInlineSheetsKeepTheFallbacksTheyNeed(t *testing.T) {
+	if !minify.Enabled() {
+		t.Skip("the inline block is shortened only when CSS is minified")
+	}
+	registry.IsolateForTest(t)
+	kit := registry.RegisterStyle("fp-short-kit", func(style.Theme) string {
+		return `.k { a: var(--spacing-md, 1px); b: var(--spacing-xl, 2px); c: var(--color-info, red); d: var(--color-accent, blue); e: var(--spacing-lg, 3px); f: var(--ui-mine, 4px); g: var(--color-surface, tan); h: var(--spacing-sm, 5px); }`
+	})
+	owned := registry.RegisterStyle("fp-short-owned", func(style.Theme) string {
+		return `.o { --spacing-lg: initial; }`
+	}, registry.WithUnlayeredCSS())
+	ds := newTestUIHostForMany(kit, owned)
+	theme := style.DefaultTheme()
+	theme.Colors.Info = style.Color{}
+	theme.Colors.Accent.Value = "var(--brand)"
+	theme.DarkColors = map[string]string{"surface": "var(--brand-dark)"}
+	ds.App.Theme = &theme
+	ds.customCSS += "\n.x { --spacing-xl: initial; } .y { --spacing-sm: var(--mine); }"
+
+	m := inlineBundleRe.FindStringSubmatch(servePage(t, ds, "/").Body.String())
+	if m == nil {
+		t.Fatal("no inline component bundle")
+	}
+	const want = ".k{a:var(--spacing-md);b:var(--spacing-xl,2px);c:var(--color-info,red);d:var(--color-accent,blue);e:var(--spacing-lg,3px);f:var(--ui-mine,4px);g:var(--color-surface,tan);h:var(--spacing-sm,5px)}"
+	if !strings.Contains(m[2], want) {
+		t.Errorf("the inline block is\n%s\nwant in it\n%s", m[2], want)
+	}
+	served := kit.Entry().ServedCSSFor(theme)
+	if !strings.Contains(served, "a:var(--spacing-md,1px)") {
+		t.Errorf("the sheet served on its own lost a fallback: %s", served)
+	}
+}

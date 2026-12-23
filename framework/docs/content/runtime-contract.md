@@ -36,7 +36,9 @@ any replica serves any request.
 
 On a full document request, the host can inline component CSS that fits the
 first-paint budget. It prepares a smaller subset when the full bundle is
-too large. By default, a host learns which stylesheet combinations recur
+too large. In the inlined copy each `var()` loses its fallback when the
+theme gives that token a value; the linked sheets keep theirs. By default,
+a host learns which stylesheet combinations recur
 and caches them on repeat use. Configure reuse per host with
 `uihost.WithFirstPaintCache`.
 For example, an application with changing traffic can raise the limit on

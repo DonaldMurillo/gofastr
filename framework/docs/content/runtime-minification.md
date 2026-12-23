@@ -20,6 +20,7 @@ Minification strips comments and collapses whitespace while preserving JS identi
 
 - **Core runtime (`runtime.js`):** held under strict automated gzip gates in `core-ui/runtime/budget_test.go`; feature modules (`headless-copy`, `headless-feedback`, `widgets`, `popover`, `sse`, etc.) load only when a page emits their markers. The rest load from other signals: `preload`, `intercept` and `parts` when a route declares the feature, `actionloader` when a screen has compiled actions, and `activelink` when the browser is idle, on every page with navigation.
 - **HTTP compression:** enable `AppConfig.Compression` (or gzip/brotli at your reverse proxy/CDN) to compress served JS, CSS, and HTML on the wire (see [Security](security.md#compression)).
+- **Inlined component CSS:** a page that inlines its component CSS also puts the kit's sheets in one `@layer gofastr-kit` block and drops the fallback of each `var()` whose token the theme sets.
 - **Tests inspecting served CSS:** use `minify.ServedCSS(needle)` instead of asserting unminified whitespace so tests pass in both dev and production modes.
 
 ## Common mistakes

@@ -196,6 +196,7 @@ type firstPaintCache struct {
 	appOnce        sync.Once
 	app            inlineBlock
 	appOK          bool
+	tokens         map[string]bool
 	storeOnce      sync.Once
 	store          *paintStore
 	behaviorOnce   sync.Once
@@ -238,6 +239,7 @@ func (ds *UIHost) appCSSBlock() (inlineBlock, bool) {
 	c.appOnce.Do(func() {
 		body, _ := ds.appCSSCached()
 		c.app, c.appOK = newStyleBlock(body)
+		c.tokens = plainTokens(ds.activeTheme(), body)
 		if c.appOK {
 			c.app.prepareStyle(buildAppStyleTag(c.app.body))
 		}
@@ -280,13 +282,12 @@ func (ds *UIHost) buildBundleBlock(kept []string, entries []*registry.Entry, the
 		versions = append(versions, e.VersionForHash(theme, th))
 	}
 	key.version = hashStrings(versions...)
-	b := borrowBuilder()
-	defer returnBuilder(b)
+	sheets := make([]string, 0, len(entries))
 	for _, e := range entries {
-		b.WriteString(e.ServedCSSForHash(theme, th))
-		b.WriteByte('\n')
+		sheets = append(sheets, e.ServedCSSForHash(theme, th))
 	}
-	blk, ok := newStyleBlock(b.String())
+	ds.appCSSBlock()
+	blk, ok := newStyleBlock(shortenSheets(sheets, ds.firstPaint.tokens))
 	if !ok {
 		return bundleBlock{}
 	}

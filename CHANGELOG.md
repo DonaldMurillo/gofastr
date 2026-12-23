@@ -256,6 +256,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **Pages inline less component CSS.** The copy a page carries no longer
+  repeats the layer wrapper per component or the fallback of a `var()` whose
+  token the theme sets. Meridian's heaviest page ships about 720 bytes less
+  gzipped CSS. Sheets served on their own are unchanged. A test that looks for
+  `var(--token,fallback)` in a page's inline CSS needs the shorter form.
 - `ui.DiffViewer` is one Tab stop that scrolls sideways as a whole, named
   "Code changes" or by the new `Label`. Every line used to be its own scroller
   and its own Tab stop.
