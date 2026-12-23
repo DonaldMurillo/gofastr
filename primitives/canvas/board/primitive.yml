@@ -77,7 +77,7 @@ invariants:
   - id: a-keyboard-does-what-a-pointer-does
     rule: The arrow keys on a node's title move it, and Enter on two ports joins them; each says what it did, in the language of Config.Ctx, in a status region outside the board, which an update does not take away, and inside the dialog or the intercepted pane when the board is in one. A wire is said to be joined when the server took it. Keys that repeat are one move, sent when the key comes up or the title or the window loses the focus. Escape ends a drag or a wire and sends nothing, and one that ended neither goes on to the page. Keys with Ctrl, Cmd or Alt and those of an input method stay the browser's.
     enforced_by:
-      - test: framework/experimental/canvas/board.TestAWireGoesWithItsBoard
+      - test: framework/experimental/canvas/board.TestEscapeInAPane
       - test: framework/experimental/canvas/board.TestMovingByKeyboard
       - test: framework/experimental/canvas/board.TestConnecting
       - test: framework/experimental/canvas/board.TestAWireWaitsForItsEnd

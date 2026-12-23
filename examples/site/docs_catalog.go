@@ -495,11 +495,12 @@ var previousHeadings = map[string]map[string][]string{
 		"signals-and-islands": {"introduction", "using-the-parts-you-need", "barebones-or-full-stack", "1-barebones-core-core-ui", "2-managed-server-ui-mcp-framework-frameworkui", "3-full-stack-gofastr-init-battery", "backend-data-batteries", "shipping-growing", "working-with-agents", "agents-that-build-and-use-your-app", "where-to-go-next"},
 	},
 	"ui-getting-started": {
-		"first-component":              {"inspect-a-component"},
-		"building-screens":             {"ui-getting-started", "1-scaffold-and-run"},
-		"build-a-screen":               {"2-build-a-screen"},
-		"customize-the-theme":          {"3-customize-the-theme"},
-		"compose-pages-and-navigation": {"4-compose-pages-and-navigation"},
+		"first-component":                    {"inspect-a-component"},
+		"building-screens":                   {"ui-getting-started", "1-scaffold-and-run"},
+		"build-a-screen":                     {"2-build-a-screen"},
+		"customize-the-theme":                {"3-customize-the-theme"},
+		"compose-pages-and-navigation":       {"4-compose-pages-and-navigation"},
+		"intercepting-routes-drawers-sheets": {"intercepting-routes-drawers--sheets"},
 	},
 }
 

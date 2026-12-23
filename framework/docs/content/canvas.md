@@ -312,7 +312,7 @@ The nodes are HTML, so a node's `Body` can hold a form, a table or a chart, and 
 | `Move` | The action that gets a node the reader moved. `board.Moved` reads it. Without `Move` the nodes stay where they are, and with it a drag does not select their text. |
 | `Connect` | The action that gets a wire the reader drew. `board.Connected` reads it. Without `Connect` the reader draws none. |
 | `Ctx` | The request's context, which picks the language of the board's own words. The catalog keys start with `board.`. |
-| `Class`, `ExtraAttrs` | Go on the board's `<div>`. The board is 30rem high and as wide as what it is in; a `Class` can change that. In something that is as wide as its content, such as a `preset.FloatingPanel`, give it a width, or it has none. |
+| `Class`, `ExtraAttrs` | Go on the board's `<div>`. The board is 30rem high and as wide as what it is in; a `Class` can change that. In something that is as wide as its content, such as a `preset.FloatingPanel`, give it a width, or it has none. That panel is at most 360 pixels wide. |
 
 `Render` panics on a missing `ID`, two nodes with one `ID`, two ports with one `ID` on the same side of a node, a space in the board's `ID`, a missing `Label`, a wire that ends where there is no port, and an action with `WithConfirm`.
 
@@ -347,7 +347,7 @@ Anyone can write an address. Check its size before you compute anything from it,
 
 Without JavaScript the nodes are in a grid, with their forms and links, and the wires and ports are hidden. Each node says in words where its wires go. Screen readers read those words with JavaScript too.
 
-The page keeps the HTML of a widget from the first time it opens until the reader goes to another page: opened again, it can show the board without the changes made since, and send the next with the old revision. Put a board that the reader opens more than once in an [intercepted pane](ui-getting-started.md), which asks the server each time.
+The page keeps the HTML of a widget from the first time it opens until the reader goes to another page: opened again, it can show the board without the changes made since. With a revision in the paths, your handler then refuses every change to it until the reader goes to another page. Put a board that the reader opens more than once in an [intercepted pane](ui-getting-started.md#intercepting-routes-drawers--sheets), which asks the server each time.
 
 There is no way to mark several nodes, copy and paste, or draw freehand. A pointer moves a node only by a drag. A reader who leaves the page or the pane while a change is on its way, and is back before its answer, sees the board without it until the next update. So does one whose pane is loaded again meanwhile. When the board is in the page's address, the next change is then made from that older board. Two readers of one board see each other's changes only when you [poll or push](reactivity.md) the board. A finger moves a node by its title and draws a wire from a dot, and a pinch on a touch screen does not zoom the board.
 
