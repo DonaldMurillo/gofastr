@@ -31,7 +31,7 @@ func cancelledEnterKeepsCombobox(t *testing.T, rows, listener string) {
 	}
 	ctx := comboboxLinkPage(t, server, rows, "", beforeBoot...)
 	recordComboboxHistory(t, ctx)
-	enter := rawEnter()
+	enter := chromedptest.PressEnter()
 	if listener == "input" {
 		chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`pickedInput.addEventListener('keydown', `+cancel+`);`))
 	}

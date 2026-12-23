@@ -10,7 +10,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
-	"github.com/chromedp/chromedp/kb"
 )
 
 func TestNoCacheRouteAlwaysRefetches(t *testing.T) {
@@ -453,7 +452,7 @@ func TestHeatmapForeignObjectAnchorNavigatesClientSide(t *testing.T) {
 		chromedp.Click(chromedp.ID("hm-link")),
 		waitText("#v", "b"),
 		chromedp.Focus(chromedp.ID("hm-link-back")),
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 		waitText("#v", "a"),
 		chromedptest.EvalInto(`window.__stay || 0`, &stayed),
 	); err != nil {
