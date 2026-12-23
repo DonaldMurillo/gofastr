@@ -1,0 +1,155 @@
+primitive: canvas.board
+summary: board - HTML nodes joined by wires drawn on a canvas, on a board a reader pans, zooms and rearranges as in a workflow editor, which sends each move and each new wire to the server.
+code:
+  - framework/experimental/canvas/board/
+docs:
+  - framework/docs/content/canvas.md
+on_change:
+  - Screenshot /examples/workflow on the docs site in light, dark, at a phone width and with JavaScript off, and look at it; the browser tests read places and one pixel.
+  - Drag a node, a wire and the board by hand with a finger on a phone; the browser tests only read what each part leaves to the browser.
+invariants:
+  - id: wires-meet-their-ports
+    rule: A wire goes from the middle of its From port to the middle of its To port in the color Go gave it, at every zoom, while a node moves or grows and on a page read from right to left, and what Middle holds is at its middle. The canvas has a pixel for each one on the screen until it reaches the canvas's own limit.
+    enforced_by:
+      - test: framework/experimental/canvas/board.TestWiresMeetTheirPorts
+      - test: framework/experimental/canvas/board.TestWiresFollowTheLayout
+      - test: framework/experimental/canvas/board.TestMovingANode
+      - test: framework/experimental/canvas/board.TestPanAndZoom
+  - id: the-server-has-the-board
+    rule: The browser keeps no change of its own. It sends a move or a wire through the action of the board it shows, and drops what it showed meanwhile when the answer comes. A refused move goes back, and so does one whose answer breaks off after its status when the action sets a signal and the reader is still on that page, a node goes where the answer puts it, and a move to where the node was is not sent.
+    enforced_by:
+      - test: framework/experimental/canvas/board.TestMovingANode
+      - test: framework/experimental/canvas/board.TestTheServerPutsTheNode
+      - test: framework/experimental/canvas/board.TestARefusedMoveGoesBack
+      - test: framework/experimental/canvas/board.TestAnAnswerThatBreaksOff
+      - test: framework/experimental/canvas/board.TestConnecting
+  - id: changes-go-one-at-a-time
+    rule: A change is sent when the answer to the one before it is on the page, through the form that answer brought, and a request that fails or cannot be sent does not stop the next. Of the moves of one node that wait, only the last is sent. The board waits for the page's other controls that set its signal and for the board of a page before, and while it or one of them has a request out the rest are inert, also one an update brings, since rpc.js drops a request when another asks for the same signal. The board's own controls are not, whatever is around it, nor are the fields of the form that asked, also when an update replaced it, since it goes again with what they hold then. A control that an app set aria-busy on asks for nothing. The control with the focus, or a timer, can ask all the same. A change whose request was dropped is sent again after that answer, unless the board then has it. When the board is no longer on the page by then, neither that change nor any other that waited when the other request went out is sent, since it could undo what that one did, and a toast that stays until it is closed says that some changes may not be saved. No answer changes a page the reader has gone to. What a board in an intercepted pane or a widget still has to send goes through its own forms, also when the pane closed or shows other content, or the widget opened again, and a board of the same ID is there now, since that can be the board of another record. The answer to a control outside a form that sets the signal is an update of the board that is there, also when the control was in what the pane showed before. So a change that waited for such an answer goes to its own record only when the boards of two records have different IDs. When they have different signals, no change waits for that answer. The forms of a board are in the pane that the board is in, so an answer writes no address when that pane has closed.
+    enforced_by:
+      - test: framework/experimental/canvas/board.TestABoardInAPane
+      - test: framework/experimental/canvas/board.TestALateAnswerInAPane
+      - test: framework/experimental/canvas/board.TestABoardInAnotherWidget
+      - test: framework/experimental/canvas/board.TestMovesGoInOrder
+      - test: framework/experimental/canvas/board.TestTheQueueGoesOn
+      - test: framework/experimental/canvas/board.TestTheOtherControlsWait
+      - test: framework/experimental/canvas/board.TestNewControlsWait
+      - test: framework/experimental/canvas/board.TestADroppedChangeGoesAgain
+      - test: framework/experimental/canvas/board.TestAChangeOvertakenOnTheNextPage
+      - test: framework/experimental/canvas/board.TestABoardOvertakesNothing
+      - test: framework/experimental/canvas/board.TestAChangeGoesNoMoreThanItMust
+      - test: framework/experimental/canvas/board.TestWhatCanBeUsedMeanwhile
+      - test: framework/experimental/canvas/board.TestARequestBeforeTheBoard
+      - test: framework/experimental/canvas/board.TestAMoveThatWaitsForItsCode
+      - test: framework/experimental/canvas/board.TestARecordKeepsItsChanges
+      - test: framework/experimental/canvas/board.TestALateAnswerLeavesTheNextPageAlone
+  - id: an-update-keeps-the-readers-place
+    rule: The zoom, the scroll, the keyboard focus, a drag and a wire still to be joined survive an update of the board, and the zoom and the scroll another page and back. So does the focus of a control beside the board that has an id and was replaced too, and what the reader typed or chose in a node's fields, but not in one the server now sends with another value, nor in one whose own answer this is and that did not change since. A value the reader sent earlier is not another one while a later one is on its way. Radio buttons of one name count as one field. A field is found by its id, name and type, and its place among those that share them if their number is the same. One the server has yet to hear of fires input and change, so a form that saves as the reader types saves it; what is on its way or was refused is not sent again, but another form hears of what was refused, or not said to be taken because an update came first, once the request ends, so that it asks before the reader leaves. It hears nothing when the reader changed or reset it meanwhile. A focus that is elsewhere stays there. A drag of a node, and a wire from a port, that the update took away end. A node the update moved goes there in 0.3 seconds or at once for less motion. A view of another size, such as one that was hidden, and a new node show every node to a reader who has not panned or zoomed. Two pages of one address path, such as two records, keep their boards apart, and a board in the layout stays the same one on the next page. Several boards can come in one answer. The page holds on to no board that was replaced or left, nor to its forms.
+    enforced_by:
+      - test: framework/experimental/canvas/board.TestAnUpdateDuringADrag
+      - test: framework/experimental/canvas/board.TestAnUpdateMovesANode
+      - test: framework/experimental/canvas/board.TestAHiddenBoardIsFittedWhenItShows
+      - test: framework/experimental/canvas/board.TestANewNodeShows
+      - test: framework/experimental/canvas/board.TestADragOfWhatIsGone
+      - test: framework/experimental/canvas/board.TestAnUpdateKeepsWhatIsTyped
+      - test: framework/experimental/canvas/board.TestAnUpdateWhileTyping
+      - test: framework/experimental/canvas/board.TestAnUpdateKeepsWhatIsPicked
+      - test: framework/experimental/canvas/board.TestAnUpdateFindsTheField
+      - test: framework/experimental/canvas/board.TestAnUpdateFindsTheChoice
+      - test: framework/experimental/canvas/board.TestAnUpdateAfterTheFieldsWereSent
+      - test: framework/experimental/canvas/board.TestAnUpdateAfterAFileWasSent
+      - test: framework/experimental/canvas/board.TestAnUpdateAfterARefusal
+      - test: framework/experimental/canvas/board.TestARefusalAfterAnUpdate
+      - test: framework/experimental/canvas/board.TestAnAnswerToAFormAroundTheBoard
+      - test: framework/experimental/canvas/board.TestAnUpdateDuringASave
+      - test: framework/experimental/canvas/board.TestAnUpdateRightAfterAKey
+      - test: framework/experimental/canvas/board.TestAnAnswerToABoardThatIsAway
+      - test: framework/experimental/canvas/board.TestTwoBoardsInOneRegion
+      - test: framework/experimental/canvas/board.TestAControlBesideTheBoardKeepsTheFocus
+      - test: framework/experimental/canvas/board.TestAnUpdateLeavesTheFocusAlone
+      - test: framework/experimental/canvas/board.TestARecordKeepsItsChanges
+      - test: framework/experimental/canvas/board.TestTheBoardsThatAreKept
+      - test: framework/experimental/canvas/board.TestABoardInTheLayout
+      - test: framework/experimental/canvas/board.TestAnOldBoardIsLetGo
+      - test: framework/experimental/canvas/board.TestAPageThatWasLeftIsLetGo
+      - test: framework/experimental/canvas/board.TestAWireWaitsForItsEnd
+      - test: framework/experimental/canvas/board.TestConnecting
+      - test: framework/experimental/canvas/board.TestPanAndZoom
+      - test: framework/experimental/canvas/board.TestMovingByKeyboard
+  - id: a-keyboard-does-what-a-pointer-does
+    rule: The arrow keys on a node's title move it, and Enter on two ports joins them; each says what it did, in the language of Config.Ctx, in a status region outside the board, which an update does not take away, and inside the dialog or the intercepted pane when the board is in one. A wire is said to be joined when the server took it. Keys that repeat are one move, sent when the key comes up or the title or the window loses the focus. Escape ends a drag or a wire and sends nothing, and one that ended neither goes on to the page. Keys with Ctrl, Cmd or Alt and those of an input method stay the browser's.
+    enforced_by:
+      - test: framework/experimental/canvas/board.TestEscapeInAPane
+      - test: framework/experimental/canvas/board.TestMovingByKeyboard
+      - test: framework/experimental/canvas/board.TestConnecting
+      - test: framework/experimental/canvas/board.TestAWireWaitsForItsEnd
+      - test: framework/experimental/canvas/board.TestADragThatEndsInNothing
+      - test: framework/experimental/canvas/board.TestTheBoardSpeaksInADialog
+      - test: framework/experimental/canvas/board.TestABoardInAPane
+      - test: framework/experimental/canvas/board.TestARefusedWireIsNotJoined
+      - test: framework/experimental/canvas/board.TestWhatTheBoardLeavesAlone
+      - test: framework/experimental/canvas/board.TestAxe
+  - id: the-board-scrolls
+    rule: The board is a scroll container, so a wheel and a finger pan it without the board's own code, and only a node's title and its ports, 40 pixels large for a finger, keep a finger from scrolling. A board opens at 75% or more, so that what is pressed on it stays 24 pixels, and "Show everything" goes as far down as every node needs. The dots of its grid are at least 8 pixels apart at any zoom, so that the wires show between them. A mouse pans it by a drag on what is no node and no control, and a zoom keeps what is under the pointer there. A drag keeps the pointer over an iframe and an update. One the browser cancels, or whose end the page did not see, changes nothing.
+    enforced_by:
+      - test: framework/experimental/canvas/board.TestABoardThatIsOnlyShown
+      - test: framework/experimental/canvas/board.TestADragCrossesAFrame
+      - test: framework/experimental/canvas/board.TestAShakyPressMovesNothing
+      - test: framework/experimental/canvas/board.TestWhatTheBoardLeavesAlone
+      - test: framework/experimental/canvas/board.TestShowEverything
+      - test: framework/experimental/canvas/board.TestPortsForAFinger
+      - test: framework/experimental/canvas/board.TestTouch
+      - test: framework/experimental/canvas/board.TestPanAndZoom
+  - id: reads-without-javascript
+    rule: Without JavaScript the nodes are a grid with what they hold, and each says in words where its wires go; the canvas, the ports and the tools are hidden.
+    enforced_by:
+      - test: framework/experimental/canvas/board.TestWithoutJavaScript
+      - test: framework/experimental/canvas/board.TestRender
+  - id: refused-boards-panic
+    rule: A missing or repeated ID, an ID of the board with a space in it, a missing Label, a wire that ends where there is no port and an action that asks for a confirmation panic with a message that starts "board:" and names what is wrong.
+    enforced_by:
+      - test: framework/experimental/canvas/board.TestRefusals
+  - id: changes-are-checked
+    rule: Moved is a 400 for a move without a node or with a place that is missing, not finite or past Limit, and Connected for a wire without both nodes. Neither knows whose nodes they are; its comment says so.
+    enforced_by:
+      - test: framework/experimental/canvas/board.TestMoved
+      - test: framework/experimental/canvas/board.TestConnected
+decisions:
+  - id: nodes-are-html-wires-are-canvas
+    date: 2026-12-22
+    status: accepted
+    decision: A node is an HTML element that holds any HTML, and only the wires are drawn, in one canvas under the nodes.
+    rejected:
+      - option: Draw the nodes on the canvas too.
+        why: A form in a node, its focus, its text and its translation would have to be written again, and a screen reader would find nothing.
+      - option: Draw the wires as SVG.
+        why: It would work as well for a few dozen wires, and would be a second way to draw beside the recorded one, with its own colors, theme and pixel ratio.
+    revisit_if: A board has to show thousands of nodes, which HTML elements do slowly.
+    upholds: [wires-meet-their-ports, reads-without-javascript]
+  - id: the-wires-are-a-recording
+    date: 2026-12-22
+    status: accepted
+    decision: Render records the wires as an ordinary canvas drawing, five calls for each, and the board fills in the numbers where the nodes are through NS._canvasChange, a hook of canvas.js that is not for apps.
+    rejected:
+      - option: Compute the wires on the server.
+        why: The ports are where the browser laid out the nodes, and the wires follow a node under the pointer.
+      - option: Get the 2D context and draw in the board's own code.
+        why: Theme colors, the pixel ratio, lost memory and a change of theme are solved in canvas.js.
+    upholds: [wires-meet-their-ports]
+  - id: a-change-is-an-action
+    date: 2026-12-22
+    status: accepted
+    decision: The board sends a change through the app's own action, one request for each, and the answer is a whole new board.
+    rejected:
+      - option: Keep the graph in the browser and save it as JSON.
+        why: The rules of a graph, such as no loops, would be needed on both sides, and the server's HTML would not show what the reader sees.
+      - option: Send all changes together after a pause.
+        why: The reader would learn of a refusal long after the change, with others made on top of it.
+    revisit_if: Several readers have to edit one board at the same time.
+    upholds: [the-server-has-the-board, changes-go-one-at-a-time]
+  - id: five-modules
+    date: 2026-12-22
+    status: accepted
+    decision: canvas-board places the nodes and wires, canvas-board-keep keeps what the reader is in the middle of over an update, canvas-board-view pans and zooms, canvas-board-edit moves nodes and joins them, and canvas-board-send sends that. A board without actions does not load the last two, and each stays under the 3 KB goal for a module.
+    rejected:
+      - option: One module with an exception from the size goal.
+        why: A board that is only shown would load the editor.

@@ -221,6 +221,12 @@ few lines, and link the PR or the docs page for the rest.
   `canvaspng` draws the same `Config` as a PNG without a browser.
   gofastr.dev has a live page at `/examples/canvas`. Experimental: it can
   change in any release. See [Canvas](framework/docs/content/canvas.md).
+- `framework/experimental/canvas/board` shows nodes joined by wires on a
+  board the reader pans and zooms. `Move` and `Connect` send a node the
+  reader moved and a wire they drew to your handler, and a node holds any
+  HTML. gofastr.dev has a workflow editor made with it at
+  `/examples/workflow`. Experimental. See
+  [A board of nodes and wires](framework/docs/content/canvas.md#a-board-of-nodes-and-wires).
 - `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
   compact or uncached component CSS builds, with byte and idle limits.
   The new adaptive default caches recurring styles. Every mode now keeps
@@ -405,6 +411,19 @@ few lines, and link the PR or the docs page for the rest.
 - **`ui.TabNav` no longer shows a vertical scrollbar** in browsers whose
   scrollbars take up space.
 
+- An RPC that sets the page's address (`X-Gofastr-Push-State` or
+  `data-cui-push-state`) writes it once its whole answer is read, so an
+  answer that breaks off no longer leaves a new address on the old page.
+  A reader who clicks a link, or opens or closes a pane, before the answer
+  keeps the address of what they went to. When the browser refuses the write, a
+  toast says so (`runtime.address_failed`).
+- A modal that an RPC opens (`data-cui-rpc-open`) from an intercepted pane
+  closes with that pane, as one that a `data-cui-open` button opens does. It
+  stayed open when the button had lost the focus while it was disabled.
+- Closing an intercepted pane no longer goes back one entry too far when the
+  browser refused a change of its address after it opened.
+- Back in an intercepted pane shows that entry's content, also when the reader
+  opened another pane before it came. The first pane kept the content it had.
 - A live region with a form no longer syncs as changed each time its channel
   is bumped. The form's CSRF token, masked anew in every render, counted as
   new content, so a reader who was typing saw "this changed" for nothing.
