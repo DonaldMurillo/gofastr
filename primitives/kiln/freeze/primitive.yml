@@ -15,6 +15,10 @@ invariants:
     rule: A postgres:// DBURL with no DBDriver freezes with driver postgres, since the ${DATABASE_URL} reference that replaces a credentialed URL no longer shows the engine.
     enforced_by:
       - test: kiln/freeze.TestFreezeKeepsTheEngineOfAReplacedDSN
+  - id: freeze-names-a-keyword-dsns-engine
+    rule: A Postgres keyword DBURL ("host=... dbname=...") with no DBDriver freezes with driver postgres, with or without a password in it, so the generated app opens Postgres and generate does not refuse the spec.
+    enforced_by:
+      - test: cmd/gofastr/internal/packcmd.TestKilnFreezeKeywordDSNGeneratesPostgresApp
   - id: freeze-validates-graduation-parity-with-live
     rule: validateGraduation refuses multi_tenant entities, forbidden page props, production auth without jwt_secret, seeds with missing entities or unsafe SQL identifiers, conflicting seed weights, and cross-origin PWA paths.
     enforced_by:

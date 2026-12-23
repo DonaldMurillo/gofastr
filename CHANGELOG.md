@@ -209,6 +209,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `kiln freeze` writes `driver: postgres` for a database address in the form
+  `host=... dbname=...`. The generated app opened a SQLite file instead, or
+  `gofastr generate app` refused the spec that freeze had just written.
 - `gofastr validate` and `gofastr generate` warn about an endpoint whose handler
   file has a name that Go builds on one system only, such as
   `entities/refund_windows.go`. The app then failed to build elsewhere with
