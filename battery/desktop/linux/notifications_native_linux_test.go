@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -94,54 +93,11 @@ func (d *notificationTestDaemon) method(_, name string, args uintptr) (uintptr, 
 	return 0, errors.New("unexpected notification method")
 }
 
-// Reuse the native GIO endpoint/connection machinery, but own a fresh connection
-// and main context. No service is ever exported on the user's desktop bus.
 func startNotificationTestDaemon() (*trayBroker, *notificationTestDaemon, error) {
 	d := &notificationTestDaemon{messages: make(chan notificationTestMessage, 16)}
 	d.markup.Store(true)
 	b := newTrayBroker(&trayModel{}, nil, nil)
-	go func() {
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		defer close(b.done)
-		ctx := trayCall("g_main_context_new")
-		trayCall("g_main_context_push_thread_default", ctx)
-		defer trayCall("g_main_context_unref", ctx)
-		defer trayCall("g_main_context_pop_thread_default", ctx)
-		if err := b.connect(); err != nil {
-			b.ready <- err
-			return
-		}
-		defer b.cleanup(ctx)
-		reg, err := registerTrayEndpoint(b.connection, notificationPath, notificationTestXML, notificationInterface, d)
-		if err != nil {
-			b.ready <- err
-			return
-		}
-		b.registrations = append(b.registrations, reg)
-		reply, err := b.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", trayTuple(trayString(notificationInterface), trayCall("g_variant_new_uint32", 4)), "(u)")
-		if err != nil {
-			b.ready <- err
-			return
-		}
-		value := trayChild(reply, 0)
-		owner := trayCall("g_variant_get_uint32", value)
-		trayUnref(value)
-		trayUnref(reply)
-		if owner != 1 {
-			b.ready <- errors.New("notification fixture name unavailable")
-			return
-		}
-		b.ready <- nil
-		for !b.stopping.Load() {
-			for i := 0; i < 64 && trayCall("g_main_context_pending", ctx) != 0; i++ {
-				trayCall("g_main_context_iteration", ctx, 0)
-			}
-			time.Sleep(time.Millisecond)
-		}
-	}()
-	if err := <-b.ready; err != nil {
-		b.close()
+	if err := serveOnTestBus(b, notificationPath, notificationTestXML, notificationInterface, d); err != nil {
 		return nil, nil, err
 	}
 	return b, d, nil

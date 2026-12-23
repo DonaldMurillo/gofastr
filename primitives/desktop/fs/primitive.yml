@@ -32,6 +32,10 @@ invariants:
       - test: battery/desktop.TestFolderPickGrantsReadUnderIt
       - test: battery/desktop.TestFolderPickRefusesARelativeLinkOut
       - test: battery/desktop.TestFSErrorsNeverEchoThePath
+  - id: shows-only-what-stat-reads
+    rule: fs.reveal and fs.showFolder resolve their path as fs.stat does before the file manager sees it, so a path with no grant, an unclean one and a link out of a picked folder are refused.
+    enforced_by:
+      - test: battery/desktop.TestFSShowsOnlyGrantedPaths
   - id: fs-errors-echo-no-path
     rule: An fs or folder-grant error reaches the page as fixed words (path does not exist, path is not accessible, or the internal error message), never the OS error text, so no refusal echoes a path.
     enforced_by:

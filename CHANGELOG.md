@@ -27,6 +27,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **A desktop app can show a file in Finder, Explorer or the Linux file
+  manager.** `d.Shell().FileManager()` has `Reveal(ctx, path)`, which
+  selects the file in its folder, and `ShowFolder(ctx, path)`. A page calls
+  `fs.reveal` and `fs.showFolder` on paths the user picked. **BREAKING** if
+  you wrote your own `desktop.Shell`: add `FileManager()`. See
+  [Desktop apps](framework/docs/content/desktop.md#showing-a-file-in-finder-explorer-or-the-linux-file-manager).
+
 - **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab
   changes only the HTML and CSS that differ. Typed text, focus, scroll and
   open dialogs stay. A changed script or route, an edit to a part the page
