@@ -222,6 +222,9 @@ few lines, and link the PR or the docs page for the rest.
 - **`ui.TabNav` no longer shows a vertical scrollbar** in browsers whose
   scrollbars take up space.
 
+- `gofastr upgrade --apply` no longer leaves a compiled program in an app
+  whose only package is `main`. Delete the file named after your module if
+  it left one.
 - **Fixes from three timed first-app runs** ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)):
   - Hooks no longer receive the `_csrf` form field.
   - An in-process write or a hook may set a Timestamp to a `time.Time`.
@@ -348,6 +351,15 @@ few lines, and link the PR or the docs page for the rest.
 - A handler behind `cache.CacheMiddleware` can flush from one goroutine
   while another writes. Before, the client could lose part of the
   response, or the request could panic.
+- A handler behind `middleware.Idempotency` can write from several
+  goroutines. Before, a retry could get the bytes in another order than
+  the first client did.
+- `__gofastr.connectRoom` replaces a peer connection that cannot be
+  negotiated. Before, two peers never connected when Chrome handed out
+  a broken connection, and a reconnect of the signaling socket could
+  end a call that had a data channel and video. A change of network
+  while both sides added video could also end the call or lose a video.
+  See [WebRTC](framework/docs/content/rtc.md).
 
 ## [0.102.0] - 2026-12-20
 
