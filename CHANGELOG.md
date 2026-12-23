@@ -371,6 +371,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr primitives check` reports a weakened import ban.** Removing an
+  `imports` entry from a `primitive.yml`, or a package from its `from` list,
+  did not appear among the rule edits, so a change could drop the ban it broke
+  without the reviewer seeing it. The agent stop hook reports it too.
 - Entities whose relations point at each other can be created on Postgres.
   Boot stopped with `relation "..." does not exist`. Auto-migrate,
   `DiffSchema` and `migrate generate` now create the tables first and add the
