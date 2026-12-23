@@ -193,7 +193,7 @@ func buildApp(shell desktop.Shell) (*framework.App, *desktop.Battery, error) {
 
 	app.RegisterBattery(d)
 	app.RegisterPlugin(systemInfoPlugin{})
-	registerNotesHooks(app, d)
+	notifySavedNotes(app, d)
 	return app, d, nil
 }
 

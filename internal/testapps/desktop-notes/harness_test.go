@@ -9,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
 	"github.com/DonaldMurillo/gofastr/battery/desktop/desktoptest"
+	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 )
 
@@ -195,7 +196,12 @@ func TestSettingsSaveThroughTheWindowSession(t *testing.T) {
 	if strings.Contains(box[:strings.Index(box, ">")], "checked") {
 		t.Fatal("the form still renders the box checked after saving false")
 	}
-	createNote(t, h, "Quiet", "")
+	// Emit returns after the subscriber has run; a save's own event
+	// could still be on its way when the box goes back on.
+	quiet := framework.Event{Type: framework.EntityCreated, Data: map[string]any{"entity": "notes", "record": map[string]any{"title": "Quiet"}}}
+	if err := h.App.Events().Emit(t.Context(), quiet); err != nil {
+		t.Fatal(err)
+	}
 	if n := len(h.Shell.Notifications()); n != 0 {
 		t.Fatalf("notifications with notify_on_save off = %d", n)
 	}
@@ -203,8 +209,8 @@ func TestSettingsSaveThroughTheWindowSession(t *testing.T) {
 	// On again: a save notifies through the shell.
 	h.Call("preferences", "set", map[string]any{"values": map[string]any{"notify_on_save": true}}).AssertOK(t)
 	createNote(t, h, "Loud", "")
-	got := h.Shell.Notifications()
-	if len(got) != 1 || got[0].Title != "Saved" || got[0].Body != "Loud" {
+	got := waitNotifications(t, h.Shell, 1)
+	if got[0].Title != "Saved" || got[0].Body != "Loud" {
 		t.Fatalf("notifications = %+v", got)
 	}
 }

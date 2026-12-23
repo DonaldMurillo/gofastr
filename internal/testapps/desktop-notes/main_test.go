@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
 	"github.com/DonaldMurillo/gofastr/battery/desktop/desktoptest"
@@ -278,26 +280,59 @@ func TestSaveNotifiesOnTheDeclaredDefault(t *testing.T) {
 
 	ta.Post("/api/notes", map[string]any{"title": "Default on", "body": ""}).AssertStatus(t, http.StatusCreated)
 	ta.Post("/api/notes", map[string]any{"title": "Still on", "body": ""}).AssertStatus(t, http.StatusCreated)
-	if n := len(shell.Notifications()); n != 2 {
-		t.Fatalf("notifications on the declared default = %d, want 2", n)
-	}
+	waitNotifications(t, shell, 2)
 }
 
-// TestSavedNoteFiresNotification: the AfterCreate hook reaches the
-// shell's notifier through the fake shell (the plugin and battery
-// wiring, observable without a window).
+// waitNotifications returns the shell's notifications once there are n:
+// a created event reaches its subscribers after the save has answered.
+func waitNotifications(t *testing.T, shell *desktoptest.Shell, n int) []desktop.Notification {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for len(shell.Notifications()) < n && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	got := shell.Notifications()
+	if len(got) != n {
+		t.Fatalf("notifications = %+v, want %d", got, n)
+	}
+	return got
+}
+
+// TestSavedNoteFiresNotification: a save reaches the shell's notifier
+// through the fake shell (the plugin and battery wiring, observable
+// without a window).
 func TestSavedNoteFiresNotification(t *testing.T) {
 	app, _, shell := newTestApp(t)
 	ta := framework.TestHarness(t, app).AsUser(harnessUser{id: "u1"})
 
 	ta.Post("/api/notes", map[string]any{"title": "Notify me", "body": ""}).AssertStatus(t, http.StatusCreated)
 
-	notes := shell.Notifications()
-	if len(notes) != 1 {
-		t.Fatalf("notifications = %d, want 1", len(notes))
-	}
+	notes := waitNotifications(t, shell, 1)
 	if notes[0].Title != "Saved" || notes[0].Body != "Notify me" {
 		t.Fatalf("notification = %+v", notes[0])
+	}
+}
+
+// TestRolledBackNoteIsNotAnnounced: a later hook refuses the note, so
+// nothing was saved and nothing may say it was.
+func TestRolledBackNoteIsNotAnnounced(t *testing.T) {
+	app, _, shell := newTestApp(t)
+	type row struct {
+		Title string `json:"title"`
+	}
+	framework.OnAfterCreate[row](app, "notes", func(_ context.Context, n *row) error {
+		if n.Title == "Refused" {
+			return errors.New("refused after the insert")
+		}
+		return nil
+	})
+	ta := framework.TestHarness(t, app).AsUser(harnessUser{id: "u1"})
+	if rec := ta.Post("/api/notes", map[string]any{"title": "Refused", "body": ""}); rec.Status() < 400 {
+		t.Fatalf("the refused save answered %d", rec.Status())
+	}
+	ta.Post("/api/notes", map[string]any{"title": "Kept", "body": ""}).AssertStatus(t, http.StatusCreated)
+	if got := waitNotifications(t, shell, 1); got[0].Body != "Kept" {
+		t.Fatalf("notifications = %+v, want only the kept note's", got)
 	}
 }
 
