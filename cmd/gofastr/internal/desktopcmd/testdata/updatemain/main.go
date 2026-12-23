@@ -11,8 +11,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
@@ -38,8 +40,27 @@ type report struct {
 	// SessionLeader is whether this process leads its own session.
 	SessionLeader bool `json:"session_leader"`
 	// PredecessorAlive is whether the predecessor was still running once the window opened.
-	PredecessorAlive bool   `json:"predecessor_alive"`
-	Error            string `json:"error,omitempty"`
+	PredecessorAlive bool `json:"predecessor_alive"`
+	// Helper is what the helper program packaged with this release printed.
+	Helper string `json:"helper"`
+	Error  string `json:"error,omitempty"`
+}
+
+// runHelper runs the one helper in the packaged resources folder.
+func runHelper() string {
+	dir, err := desktop.ResourceDir()
+	if err != nil {
+		return err.Error()
+	}
+	found, err := filepath.Glob(filepath.Join(dir, "bin", "*", "helper"))
+	if err != nil || len(found) != 1 {
+		return fmt.Sprintf("found %q, %v", found, err)
+	}
+	out, err := exec.Command(found[0]).Output()
+	if err != nil {
+		return err.Error()
+	}
+	return strings.TrimSpace(string(out))
 }
 
 type screen struct{}
@@ -49,7 +70,7 @@ func (screen) Render() render.HTML {
 }
 
 func main() {
-	r := report{PID: os.Getpid(), Predecessor: os.Getenv("GOFASTR_DESKTOP_UPDATE_PREDECESSOR")}
+	r := report{PID: os.Getpid(), Predecessor: os.Getenv("GOFASTR_DESKTOP_UPDATE_PREDECESSOR"), Helper: runHelper()}
 	if sid, err := unix.Getsid(0); err == nil {
 		r.SessionLeader = sid == r.PID
 	}
