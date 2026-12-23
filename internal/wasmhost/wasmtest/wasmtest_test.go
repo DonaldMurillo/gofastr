@@ -33,7 +33,7 @@ func TestScriptEndsWhenItsTestsDo(t *testing.T) {
 			main:  `test("passes", () => {}); await new Promise((done) => setTimeout(done, 300)); test("fails", () => assert.fail());`,
 			limit: time.Minute, want: "top level",
 		},
-		"it is the main module":        {main: `test("fails", () => assert.fail("main is " + import.meta.main));`, limit: time.Minute, want: "main is true"},
+		"it is the main module":        {main: `test("fails", () => assert.equal(import.meta.main, false, "not a mere import"));`, limit: time.Minute, want: "not a mere import"},
 		"it ends before its tests run": {main: `test("fails", () => assert.fail()); process.exit(0);`, limit: time.Minute, want: "top level"},
 		"a test never ends": {
 			main: `console.log("started"); test("waits", () => new Promise(() => setInterval(() => {}, 1000)));`, limit: 5 * time.Second, want: "started",

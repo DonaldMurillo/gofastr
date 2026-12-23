@@ -13,7 +13,7 @@ import (
 // meridianCSSCap is the most CSS, gzip-compressed, one Meridian page may
 // ship. After the v0.101 component additions (Selection items/custom bar,
 // collapsible Toolbar, ActionList variants, and mobile input sizing), the
-// heaviest page is /admin/entities/customers at about 18,740 B.
+// heaviest page is /admin/entities/customers at about 18,755 B.
 const meridianCSSCap = 19 << 10
 
 // meridianCSSFloor is the least CSS a styled page can ship: the theme
