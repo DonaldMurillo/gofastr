@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/bom"
@@ -122,8 +123,7 @@ func (s *statementState) word(word string) {
 
 func (m *Migrator) execNoTx(ctx context.Context, x connish, body string) error {
 	if m.dialect == DialectSQLite {
-		_, err := x.ExecContext(ctx, body)
-		return err
+		return execSQLiteNoTx(ctx, x, body)
 	}
 	for _, stmt := range splitStatements(body) {
 		if _, err := x.ExecContext(ctx, stmt); err != nil {
@@ -131,6 +131,24 @@ func (m *Migrator) execNoTx(ctx context.Context, x connish, body string) error {
 		}
 	}
 	return nil
+}
+
+func execSQLiteNoTx(ctx context.Context, x connish, body string) error {
+	undo := []string{"ROLLBACK"}
+	for _, setting := range []string{"foreign_keys", "legacy_alter_table"} {
+		var on bool
+		if err := x.QueryRowContext(ctx, "PRAGMA "+setting).Scan(&on); err != nil {
+			return fmt.Errorf("read %s: %w", setting, err)
+		}
+		undo = append(undo, fmt.Sprintf("PRAGMA %s=%t", setting, on))
+	}
+	_, err := x.ExecContext(ctx, body)
+	if err != nil {
+		for _, stmt := range undo {
+			_, _ = x.ExecContext(context.WithoutCancel(ctx), stmt)
+		}
+	}
+	return err
 }
 
 func identByte(c byte) bool {

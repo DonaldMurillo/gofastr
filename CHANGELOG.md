@@ -248,6 +248,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- On SQLite, a hand-written `NoTransaction` migration that fails inside its own `BEGIN`
+  no longer holds the migration lock for a minute, or leaves the database locked with
+  foreign keys off. The open transaction is rolled back and the settings are put back.
 - `gofastr verify --fix` changes a cookie's `HttpOnly: false` or `Secure: false` to true
   in place. It used to write the field a second time, which does not compile, and
   reported success. It now runs `go vet` again after a fix, and exits 1 and names the
