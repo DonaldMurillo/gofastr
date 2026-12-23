@@ -78,9 +78,10 @@ func TestAnAnswerSurvivesAnUpdate(t *testing.T) {
 	if got := ask(t, tab, `document.querySelectorAll('form').length`); got != "1" {
 		t.Errorf("the page has %s forms after one area was sent, want one", got)
 	}
-	// Its place says "Loading" while the answer is on its way.
+	// Its place says "Loading" while the answer is on its way. The box is the one
+	// the server took, moved once more.
 	chromedptest.MustDo(t, tab, run(`document.querySelector('#rows').textContent = ''`), chromedp.Evaluate[chromedp.Void](`(async () => {`+
-		focusArea+`;`+press("ArrowRight")+press("Enter")+swapJS("<p>Loading</p>")+`;await 0;await 0;`+swapJS(slide(0, "", canvas.Rect{}))+`})()`), poll(rowsJS+` === '80 40 40 20'`))
+		focusArea+`;`+press("ArrowRight")+press("Enter")+swapJS("<p>Loading</p>")+`;await 0;await 0;`+swapJS(slide(0, "", canvas.Rect{}))+`})()`), poll(rowsJS+` === '84 40 40 20'`))
 }
 
 func TestAnUnsentBoxSurvivesAnUpdate(t *testing.T) {
@@ -245,6 +246,8 @@ const waitingJS = `
 	Element.prototype.setPointerCapture = () => {};
 	const area = (id) => document.querySelector('#' + id + '-select');
 	const key = (id, key) => { area(id).focus(); area(id).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); };
+	const first = Object.fromEntries(['a', 'b'].map((id) => [id, document.querySelector('#' + id).outerHTML]));
+	const fresh = async (id) => { document.querySelector('#' + id).outerHTML = window.__gofastr._html(first[id]); await wait(20); };
 	const send = async (id) => { key(id, 'ArrowRight'); key(id, 'Enter'); await wait(20); };
 	const pointer = (type, share) => {
 		const r = area('a').getBoundingClientRect(), at = { clientX: r.left + r.width * share, clientY: r.top + r.height * share };
@@ -278,6 +281,10 @@ func TestABoxOnItsWay(t *testing.T) {
 		"a newer one still out":            {"rows", `await send('a'); await send('b'); log(); pointer('pointerdown', 0.6); log()`, "10% 12%, 10% 12%"},
 		"a newer one on its signal":        {"rows", `await send('a'); await send('b'); await done(200); log()`, "10% 12%"},
 		"its drawing leaves and is back":   {"others", `await send('a'); await away('a', () => done(200)); log(); pointer('pointerdown', 0.6); log()`, "12% 10%, 12% 10%"},
+		"a poll, and it is taken":          {"others", `await send('a'); await fresh('a'); log(); await done(200); log(); key('b', 'ArrowDown'); log()`, "12% 10%, 12% 10%, 12% 10%"},
+		"a poll, and it is refused":        {"others", `await send('a'); await fresh('a'); await done(422); log(); key('a', 'Enter'); await wait(20); out.push(open.length); await done(200); key('b', 'ArrowDown'); log()`, "12% 10%, 1, 12% 10%"},
+		"a poll after the reader left":     {"others", `await send('a'); key('b', 'ArrowDown'); await fresh('a'); log(); await done(422); log()`, "12% 10%, 10% 10%"},
+		"the answer brings the drawing":    {"others", `await send('a'); open.pop()(new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/html' } })); await wait(20); await fresh('a'); log()`, "10% 10%"},
 		"away when the reader left":        {"others", `key('a', 'ArrowRight'); await away('a', () => key('b', 'ArrowDown')); pointer('pointerdown', 0.6); log()`, "10% 10%"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -286,6 +293,34 @@ func TestABoxOnItsWay(t *testing.T) {
 				run(`(async () => {`+waitingJS+tc.do+`; window.log = out.join(', '); })()`), poll(`window.log !== undefined`))
 			if got := ask(t, tab, `window.log`); got != tc.want {
 				t.Errorf("the boxes are at %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// An answer the server gave is applied to its end, also when the drawing or the
+// widget around it goes and the reader sends a box on another drawing.
+func TestAnAnswerIsReadToItsEnd(t *testing.T) {
+	drawing := func(id, signal string) render.HTML {
+		return canvas.Render(canvas.Config{Width: 200, Height: 100, Label: id, ID: id, Draw: func(*canvas.Context) {},
+			Select: &canvas.Select{Label: "Choose", Action: interactive.Get("/rows").OnSuccess(interactive.SetSignal(signal))}})
+	}
+	const forms = `out.push([...document.querySelectorAll('form')].length);`
+	const answer = `let body; const text = new ReadableStream({ start(c) { body = c; } }), a = document.querySelector('#a').parentElement;
+		await send('a'); open.pop()(new Response(text, { headers: { 'Content-Type': 'text/plain' } })); await wait(20);`
+	const end = `body.enqueue(new TextEncoder().encode('all of it')); body.close(); await wait(50); out.push(document.querySelector('#rows').textContent);`
+	for name, tc := range map[string]struct{ do, want string }{
+		"the drawing goes": {answer + `a.remove(); await send('b');` + end, "all of it"},
+		"its widget goes":  {`document.querySelector('#a').parentElement.dataset.cuiWidget = '';` + answer + `a.remove(); await wait(20);` + end, "all of it"},
+		// A form whose answer was dropped does not come back with its drawing.
+		"no answer is left": {`await send('a'); await away('a', async () => { await done(200); await send('b'); });` + forms, "1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tab := slideTab(t)
+			chromedptest.MustDo(t, tab, swapSlide(ui.Stack(ui.StackConfig{}, html.Div(html.DivConfig{}, drawing("a", "rows")), html.Div(html.DivConfig{}, drawing("b", "others")))), poll(`!!window.__gofastr.loadedModules.rpc`),
+				run(`(async () => {`+waitingJS+tc.do+`; window.log = out.join(', '); })()`), poll(`window.log !== undefined`))
+			if got := ask(t, tab, `window.log`); got != tc.want {
+				t.Errorf("the page has %q, want %q", got, tc.want)
 			}
 		})
 	}
