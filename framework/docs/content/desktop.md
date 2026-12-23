@@ -112,6 +112,8 @@ err = fm.ShowFolder(ctx, exportsDir)  // opens the folder itself
 
 Both take an absolute path that exists. They answer `invalid_input` for a relative path or a `ShowFolder` target that is not a folder, `not_found` for a missing one and `cancelled` when the context ends. Go code needs no grant; a page calls `fs.reveal` or `fs.showFolder` with a granted path. Neither ever opens the file or starts an app bundle.
 
+> **Not tested yet:** opening Finder on a real Mac ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209)) and Explorer on a real Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210)). Linux is tested.
+
 On Linux the shell asks the file manager over the session bus (`org.freedesktop.FileManager1`: GNOME Files, Dolphin, Nemo, Caja and others). When none answers, both calls open the folder in the default folder app, without selecting the file, and answer `unsupported` when there is no such app.
 
 Register custom Go capabilities before `Run` with `Register(Capability)` (the registry freezes when the window opens). A plugin does it from its `Init`: `desktop.FromApp(app)` returns the battery (and an error when none is registered), then call `Register` on it.
@@ -165,6 +167,8 @@ if err != nil {
 }
 out, err := exec.CommandContext(ctx, filepath.Join(dir, "bin", "converter"), input).Output()
 ```
+
+> **Not tested yet:** a packaged app with this folder on a real Mac ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209)) or Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210)), its signing and its updates included. Linux is tested.
 
 - **Where it goes:** `Contents/Resources/resources` in a macOS bundle, `<Name>.resources` beside `<Name>.exe`, `resources/` in a Linux archive. A `.deb` keeps the Linux layout under `/usr/lib/<package>`. Linux needs `--format=deb` or `--format=tar.gz`: a plain executable carries no folder.
 - **While developing:** `gofastr desktop run` packages nothing. Set `GOFASTR_DESKTOP_RESOURCES` to the absolute path of the folder. A packaged app ignores the variable, so nothing in a user's environment can point it at other programs.
