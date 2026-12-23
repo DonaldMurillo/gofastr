@@ -15,7 +15,7 @@ type LoginScreen struct{ component.ContextOnly }
 
 func (s *LoginScreen) ScreenTitle(ctx context.Context) string       { return "Sign in" }
 func (s *LoginScreen) ScreenDescription(ctx context.Context) string { return "" }
-func (s *LoginScreen) ScreenType() app.ScreenType                  { return app.ScreenPage }
+func (s *LoginScreen) ScreenType() app.ScreenType                   { return app.ScreenPage }
 
 func (s *LoginScreen) RenderCtx(ctx context.Context) render.HTML {
 	q := app.QueryFromContext(ctx)
@@ -50,7 +50,7 @@ type RegisterScreen struct{ component.ContextOnly }
 
 func (s *RegisterScreen) ScreenTitle(ctx context.Context) string       { return "Create account" }
 func (s *RegisterScreen) ScreenDescription(ctx context.Context) string { return "" }
-func (s *RegisterScreen) ScreenType() app.ScreenType                  { return app.ScreenPage }
+func (s *RegisterScreen) ScreenType() app.ScreenType                   { return app.ScreenPage }
 
 // Registering does not sign the user in. battery/auth answers a new
 // address and an already-registered one with the same redirect, so the

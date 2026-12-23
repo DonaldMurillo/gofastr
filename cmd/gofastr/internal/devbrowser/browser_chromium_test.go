@@ -376,6 +376,42 @@ func TestEveryToolWaitsForTheTabToCatchUp(t *testing.T) {
 	}
 }
 
+// The page writes just before it answers what a tool asks last: for the console whether a new build is on its way, for a report its outline.
+func TestTheConsoleIsReadToItsLastLine(t *testing.T) {
+	b, url := serveTest(t)
+	const write = `const write = () => { for (let i = 0; i < 500; i++) console.log('old', i); console.log('last'); };`
+	run := func(js string) {
+		t.Helper()
+		if _, err := b.Eval(t.Context(), `void (() => { `+write+js+` })()`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(name string, lines []string, err error) {
+		t.Helper()
+		if err != nil || len(lines) == 0 || !strings.Contains(lines[len(lines)-1], "last") {
+			t.Errorf("%s ends with %v, %v", name, lines[max(0, len(lines)-1):], err)
+		}
+	}
+	open(t, b, View{URL: url + "/"})
+	run(`Object.defineProperty(document, 'title', { get() {
+		setTimeout(() => { write(); document.querySelector('h1').textContent = 'Changed'; });
+		return 'Page';
+	} });`)
+	r, err := b.Read(t.Context())
+	check("report", r.Console, err)
+	if !strings.Contains(r.Outline, "Changed") {
+		t.Errorf("outline = %s", r.Outline)
+	}
+	run(`window.__gofastrLiveReload = { get waiting() { write(); return false; } };`)
+	lines, _, err := b.Traffic(t.Context())
+	check("console", lines, err)
+
+	run(`write();`)
+	if r, err := b.Open(t.Context(), View{URL: url + "/"}); err != nil || strings.Contains(strings.Join(r.Console, "\n"), "old") {
+		t.Errorf("the next page's report has %d lines of the page before, %v", len(r.Console), err)
+	}
+}
+
 // Chrome does not say that a reload ended a request.
 func TestARequestThatAReloadCutOffIsOver(t *testing.T) {
 	b, url := serveTest(t)
