@@ -2168,61 +2168,67 @@ func sendMultipart(ctx context.Context, c *client.Client, method, path string, f
 //go:embed generate_cli_watch.go.txt
 var cliWatchVerbSource string
 
+type cliVerbUse struct {
+	list, get, del, mutation, batchJSON, batchDel, watch, transition, endpoint, uploads bool
+}
+
+func cliVerbUseOf(spec cliSpec) cliVerbUse {
+	return cliVerbUse{
+		list:       cliAnyVerb(spec, "list"),
+		get:        cliAnyVerb(spec, "get"),
+		del:        cliAnyVerb(spec, "delete"),
+		mutation:   cliAnyVerb(spec, "create") || cliAnyVerb(spec, "update") || cliAnyVerb(spec, "patch"),
+		batchJSON:  cliAnyVerb(spec, "batch-create") || cliAnyVerb(spec, "batch-update"),
+		batchDel:   cliAnyVerb(spec, "batch-delete"),
+		watch:      cliAnyVerb(spec, "watch"),
+		transition: cliAnyTransition(spec),
+		endpoint:   cliAnyEndpoint(spec),
+		uploads:    cliAnyUpload(spec),
+	}
+}
+
+func (u cliVerbUse) fields() bool { return u.mutation || u.endpoint }
+
+func (u cliVerbUse) imports(client string) string {
+	var lines []string
+	for _, imp := range []struct {
+		used bool
+		line string
+	}{
+		{u.watch, `"bytes"`},
+		{u.watch || u.uploads, `"context"`},
+		{u.list || u.watch, `"encoding/json"`},
+		{u.list || u.fields(), `"flag"`},
+		{u.list || u.del || u.batchDel || u.watch || u.fields(), `"fmt"`},
+		{u.list || u.get || u.del || u.batchDel || u.mutation || u.transition, `"net/http"`},
+		{u.list || u.transition || u.endpoint, `"net/url"`},
+		{u.list || u.batchDel || u.endpoint || u.uploads, `"os"`},
+		{u.uploads, `"path/filepath"`},
+		{u.list, `"slices"`},
+		{u.list || u.endpoint, `"strings"`},
+	} {
+		if imp.used {
+			lines = append(lines, "\t"+imp.line)
+		}
+	}
+	if u.watch || u.uploads {
+		lines = append(lines, "\n\tclient `"+client+"`")
+	}
+	return strings.Join(lines, "\n")
+}
+
 func renderCLIVerbsFile(spec cliSpec) string {
-	list := cliAnyVerb(spec, "list")
-	get := cliAnyVerb(spec, "get")
-	del := cliAnyVerb(spec, "delete")
-	mutation := cliAnyVerb(spec, "create") || cliAnyVerb(spec, "update") || cliAnyVerb(spec, "patch")
-	batchJSON := cliAnyVerb(spec, "batch-create") || cliAnyVerb(spec, "batch-update")
-	batchDel := cliAnyVerb(spec, "batch-delete")
-	watch := cliAnyVerb(spec, "watch")
-	transition := cliAnyTransition(spec)
-	endpoint := cliAnyEndpoint(spec)
-	fields := mutation || endpoint
-	uploads := cliAnyUpload(spec)
-
-	var imports []string
-	if watch {
-		imports = append(imports, "\t\"bytes\"")
-	}
-	if watch || uploads {
-		imports = append(imports, "\t\"context\"")
-	}
-	if list || watch {
-		imports = append(imports, "\t\"encoding/json\"")
-	}
-	if fields || list {
-		imports = append(imports, "\t\"flag\"")
-	}
-	if list || del || batchDel || watch || fields {
-		imports = append(imports, "\t\"fmt\"")
-	}
-	if list || get || del || batchDel || mutation || transition {
-		imports = append(imports, "\t\"net/http\"")
-	}
-	if list || transition || endpoint {
-		imports = append(imports, "\t\"net/url\"")
-	}
-	if list || batchDel || endpoint || uploads {
-		imports = append(imports, "\t\"os\"")
-	}
-	if uploads {
-		imports = append(imports, "\t\"path/filepath\"")
-	}
-	if list {
-		imports = append(imports, "\t\"slices\"")
-	}
-	if list || endpoint {
-		imports = append(imports, "\t\"strings\"")
-	}
-	if watch || uploads {
-		imports = append(imports, "\n\tclient `"+spec.ClientImport+"`")
-	}
+	use := cliVerbUseOf(spec)
+	uploads := use.uploads
 	var sb strings.Builder
-	sb.WriteString("package main\n\nimport (\n" + strings.Join(imports, "\n") + "\n)\n\n")
+	add := func(used bool, source string) {
+		if used {
+			sb.WriteString(source)
+		}
+	}
+	sb.WriteString("package main\n\nimport (\n" + use.imports(spec.ClientImport) + "\n)\n\n")
 
-	if list {
-		sb.WriteString(`// filterFlag binds one list flag to the query param it sets. String
+	add(use.list, `// filterFlag binds one list flag to the query param it sets. String
 // filters (the default) only set their param when non-empty; isBool
 // filters (soft-delete trashed) set theirs to "true" when given.
 type filterFlag struct {
@@ -2355,9 +2361,7 @@ func projectedColumns(headers, keys, asked []string, rows []map[string]any) (out
 }
 
 `)
-	}
-	if get {
-		sb.WriteString(`// runGetVerb is the shared get body: take the positional key, GET
+	add(use.get, `// runGetVerb is the shared get body: take the positional key, GET
 // base/{key}, print the record.
 func runGetVerb(cmd, base string, keys, args []string) int {
 	tail, _, rest, ok := takeKey(cmd, keys, args)
@@ -2380,9 +2384,7 @@ func runGetVerb(cmd, base string, keys, args []string) int {
 }
 
 `)
-	}
-	if fields {
-		sb.WriteString(`// fieldKind is the flag type a mutation field declares.
+	add(use.fields(), `// fieldKind is the flag type a mutation field declares.
 type fieldKind int
 
 const (
@@ -2391,7 +2393,7 @@ const (
 	fieldFloat
 	fieldBool
 	fieldJSON
-` + fileFlagConst(uploads) + `)
+`+fileFlagConst(uploads)+`)
 
 // mutationField describes one field flag behind create/update/patch or an
 // endpoint command: the CLI flag, the JSON wire key it sets, the column a
@@ -2446,7 +2448,7 @@ func fieldFlags(fs *flag.FlagSet, fields []mutationField) func(name string, body
 					return fmt.Errorf("--%s: %w", f.flag, err)
 				}
 				body[f.wire] = v
-` + fileFlagArm(uploads) + `			default:
+`+fileFlagArm(uploads)+`			default:
 				body[f.wire] = *strVals[i]
 			}
 		}
@@ -2455,9 +2457,7 @@ func fieldFlags(fs *flag.FlagSet, fields []mutationField) func(name string, body
 }
 
 `)
-	}
-	if mutation {
-		sb.WriteString(`// runCreateVerb is the shared create body over the entity's field table.
+	add(use.mutation, `// runCreateVerb is the shared create body over the entity's field table.
 func runCreateVerb(cmd, base string, fields []mutationField, args []string) int {
 	return runMutationVerb(cmd, http.MethodPost, nil, base, fields, args)
 }
@@ -2502,16 +2502,12 @@ func runMutationVerb(cmd, method string, keys []string, base string, fields []mu
 		return code
 	}
 	var out singleResponse
-` + mutationSend(uploads) + `	return printJSON(out.Data)
+`+mutationSend(uploads)+`	return printJSON(out.Data)
 }
 
 `)
-		if uploads {
-			sb.WriteString(cliUploadHelpers)
-		}
-	}
-	if del {
-		sb.WriteString(`// runDeleteVerb is the shared delete body: take the positional key,
+	add(use.mutation && uploads, cliUploadHelpers)
+	add(use.del, `// runDeleteVerb is the shared delete body: take the positional key,
 // DELETE base/{key}, confirm on stdout.
 func runDeleteVerb(cmd, base string, keys, args []string) int {
 	tail, id, rest, ok := takeKey(cmd, keys, args)
@@ -2534,9 +2530,7 @@ func runDeleteVerb(cmd, base string, keys, args []string) int {
 }
 
 `)
-	}
-	if transition {
-		sb.WriteString(`// runTransitionVerb is the shared move body: take the positional key,
+	add(use.transition, `// runTransitionVerb is the shared move body: take the positional key,
 // POST base/{key}/transitions/{move}, print the moved record. The route
 // takes no payload but requires the JSON content type (its cross-site
 // gate), so the request carries an empty JSON body.
@@ -2562,9 +2556,7 @@ func runTransitionVerb(cmd, base, key string, keys, args []string) int {
 }
 
 `)
-	}
-	if endpoint {
-		sb.WriteString(`// endpointCall is one gofastr.settings.yml endpoint behind its command:
+	add(use.endpoint, `// endpointCall is one gofastr.settings.yml endpoint behind its command:
 // the method, the route segments ("{name}" takes the next positional
 // argument), and the flag table. query sends the flags as the query
 // string; otherwise they, or --json, are the JSON body.
@@ -2668,9 +2660,7 @@ func runEndpointVerb(cmd, base string, call endpointCall, args []string) int {
 }
 
 `)
-	}
-	if batchJSON {
-		sb.WriteString(`// runBatchJSONVerb is the shared batch-create/batch-update body: send a
+	add(use.batchJSON, `// runBatchJSONVerb is the shared batch-create/batch-update body: send a
 // --json array through the atomic _batch route wrapped into the
 // {items: [...]} envelope. A rolled-back batch prints its
 // {committed, results[]} envelope and exits 1.
@@ -2696,9 +2686,7 @@ func runBatchJSONVerb(cmd, base, method string, args []string) int {
 }
 
 `)
-	}
-	if batchDel {
-		sb.WriteString(`// runBatchDeleteVerb deletes the positional ids in one transaction. Ids
+	add(use.batchDel, `// runBatchDeleteVerb deletes the positional ids in one transaction. Ids
 // may appear before or after flags: flag.Parse stops at the first
 // positional, so the trailing ones are collected from fs.Args().
 func runBatchDeleteVerb(cmd, base string, args []string) int {
@@ -2731,10 +2719,7 @@ func runBatchDeleteVerb(cmd, base string, args []string) int {
 }
 
 `)
-	}
-	if watch {
-		sb.WriteString(cliWatchVerbSource)
-	}
+	add(use.watch, cliWatchVerbSource)
 	return sb.String()
 }
 
