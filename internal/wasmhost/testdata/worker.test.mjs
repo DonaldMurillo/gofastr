@@ -13,7 +13,7 @@ test("a visitor's request reaches the app as sent", async () => {
   const answer = await worker.fetch(new Request(at("/echo?a=1"), {
     method: "POST", body: "hi", headers: {"cf-connecting-ip": "2001:db8::7", "x-test": "1", "accept-encoding": "gzip", "x-gofastr-page": "made up"},
   }), env);
-  assert.deepEqual(answer.headers.getSetCookie(), ["a=1; Path=/", "b=2; Expires=Wed, 23 Dec 2026 00:00:00 GMT"]);
+  assert.deepEqual(answer.headers.getSetCookie(), ["a=1; Path=/", "b=2; Expires=Fri, 31 Dec 9999 23:59:59 GMT"]);
   const got = await answer.json();
   assert.match(got.remote, /^\[2001:db8::7\]:\d+$/);
   assert.deepEqual([got.method, got.uri, got.host, got.body, got.tls, got.encoding, got.page], ["POST", "/echo?a=1", "app.example", "hi", true, "", ""]);
