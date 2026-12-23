@@ -754,6 +754,7 @@ func setupServer() *framework.App {
 	registerPrintDemos(fwApp)
 
 	mountCanvasDemo(fwApp.Router())
+	mountWorkflowDemo(fwApp.Router())
 	fwApp.Use(siteRequests.middleware)
 
 	// ── Live-dashboard demo wiring (additive) ───────────────────
@@ -934,6 +935,7 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 	// demo state is wired in setupServer; see screen_livedash.go.
 	group.Screen(groupScreen("/examples/live-dashboard", &LiveDashboardScreen{}), nil)
 	group.Screen(groupScreen("/examples/canvas", &CanvasScreen{}), nil)
+	group.Screen(groupScreen("/examples/workflow", &WorkflowScreen{}), nil)
 
 	// The headless showcases stay out of the docs layer on purpose:
 	// each renders a whole themed product page (its own theme scope), so a

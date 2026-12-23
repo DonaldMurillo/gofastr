@@ -14,7 +14,7 @@
 
 A page with no canvas loads neither module.
 
-Use it when a drawing has thousands of marks, or needs gradients, shadows or blending. For bars, lines, pies, scatter plots and heat maps of a few hundred marks, use the [`framework/ui` charts](ui-new-components.md): they are SVG, so their text can be selected and they show without JavaScript. Write your own JavaScript instead when the drawing has to change on every frame: a game, an editor, or zooming and panning under the pointer. The browser cannot ask this package for the next frame.
+Use it when a drawing has thousands of marks, or needs gradients, shadows or blending. For bars, lines, pies, scatter plots and heat maps of a few hundred marks, use the [`framework/ui` charts](ui-new-components.md): they are SVG, so their text can be selected and they show without JavaScript. For a workflow editor or a diagram the reader rearranges, use [a board of nodes and wires](#a-board-of-nodes-and-wires). Write your own JavaScript instead when the drawing has to change on every frame, as a game or a drawing program does. The browser cannot ask this package for the next frame.
 
 ## Draw something
 
@@ -214,6 +214,102 @@ canvas.Render(canvas.Config{
 ```
 
 The marks move from what the last drawing with this `ID` shows, with or without a `Transition` of its own. The two drawings must make the same calls in the same order. When they do not, the new one shows at once, and so does one that arrives after its place in the page was empty or held a "Loading" line. To move bars to a new order, loop over them in a fixed order and change their coordinates. Positions, sizes and points move; colors and text switch at once. A reader whose system asks for less motion sees the new drawing at once.
+
+## A board of nodes and wires
+
+`framework/experimental/canvas/board` shows nodes joined by wires, as a workflow editor does. The reader drags the board to pan it, zooms it, moves the nodes and draws new wires. Your handler gets each change and answers with the board that comes of it. The [workflow editor](https://gofastr.dev/examples/workflow) in the live examples is built with it.
+
+<!-- gofastr:compile
+-->
+```go
+package main
+
+import (
+	"fmt"
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas/board"
+)
+
+// steps draws the board. The page has it in an element with
+// data-cui-signal="steps" and data-cui-signal-mode="html".
+func steps(mailX, mailY float64, wires []board.Wire) render.HTML {
+	return board.Render(board.Config{
+		ID:    "steps",
+		Label: "What happens to an order",
+		Nodes: []board.Node{
+			{ID: "order", Label: "New order", X: 40, Y: 40, Out: []board.Port{{ID: "next"}}},
+			{ID: "mail", Label: "Send an email", X: mailX, Y: mailY, In: []board.Port{{ID: "in"}}},
+		},
+		Wires:   wires,
+		Move:    interactive.Post("/steps/move").OnSuccess(interactive.SetSignal("steps")),
+		Connect: interactive.Post("/steps/connect").OnSuccess(interactive.SetSignal("steps")),
+	})
+}
+
+func moveStep(w http.ResponseWriter, r *http.Request) {
+	m, err := board.Moved(r)
+	if err != nil || m.Node != "mail" {
+		handler.WriteError(w, r, handler.Errorf(http.StatusUnprocessableEntity, "That step stays where it is."))
+		return
+	}
+	// Save m.X and m.Y here.
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprint(w, steps(m.X, m.Y, nil))
+}
+
+func connectSteps(w http.ResponseWriter, r *http.Request) {
+	wire, err := board.Connected(r)
+	if err != nil || wire.From != "order" || wire.To != "mail" {
+		handler.WriteError(w, r, handler.Errorf(http.StatusUnprocessableEntity, "Those two cannot be connected."))
+		return
+	}
+	// Save the wire here.
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprint(w, steps(340, 40, []board.Wire{wire}))
+}
+
+func main() {
+	http.HandleFunc("POST /steps/move", moveStep)
+	http.HandleFunc("POST /steps/connect", connectSteps)
+}
+```
+
+The nodes are HTML, so a node's `Body` can hold a form, a table or a chart, and the page's own controls work in it. Only the wires are on a canvas.
+
+| `Config` field | What it does |
+|---|---|
+| `ID` | The id of the board's `<div>`, the same each time you render it. The browser finds the reader's zoom and place by it. Required. |
+| `Label` | What the board shows, for screen readers. Required. |
+| `Nodes` | Each has an `ID`, a `Label` for its title, an `Icon`, the place of its left top corner (`X`, `Y`), a `Body`, and its ports: `In` on the left, `Out` on the right. |
+| `Wires` | Each goes from the port `Out` of the node `From` to the port `In` of the node `To`. `Color` is a `canvas.Color`. `Middle` is HTML at the middle of the wire, such as a button that removes it. |
+| `Move` | The action that gets a node the reader moved. `board.Moved` reads it. Without `Move` the nodes stay where they are. |
+| `Connect` | The action that gets a wire the reader drew. `board.Connected` reads it. Without `Connect` the reader draws none. |
+| `Ctx` | The request's context, which picks the language of the board's own words. The catalog keys start with `board.`. |
+| `Class`, `ExtraAttrs` | Go on the board's `<div>`. The board is 30rem high; a `Class` can change that. |
+
+`Render` panics on a missing or repeated `ID`, a missing `Label`, a wire that ends where there is no port, and an action with `WithConfirm`.
+
+`board.Moved` and `board.Connected` return a 400 for a change without the IDs of its nodes, and for a place off the board. The IDs come from the browser: check that the nodes are the reader's to change and that the wire makes sense.
+
+| To do this | With a pointer | With the keyboard |
+|---|---|---|
+| Move a node | Drag its title, or a part of it that is no control | Arrow keys on its title; Shift and an arrow key go five times as far |
+| Connect two nodes | Drag from a dot on the right of a node to another node, or press both dots | Enter on both dots |
+| Stop | Escape | Escape |
+| Pan | Drag the empty board, turn the wheel, or drag with a finger | Arrow keys on the board |
+| Zoom, 25% to 200% | The buttons, a pinch on a trackpad, or Ctrl or Cmd and the wheel | The buttons |
+
+A node lands on a multiple of 10, at most `board.Limit` (8000) from (0, 0) each way. The changes are sent one at a time and in order. A node stays where the reader put it until your handler answers. When the handler refuses, the node goes back or the wire goes away, and the reader sees the message of your `handler.Errorf` in a toast. Nodes that a new board puts elsewhere move there in 0.3 seconds, or at once when the reader's system asks for less motion.
+
+The zoom, the scroll, the keyboard focus, a drag and a half-drawn wire survive an update of the board. The zoom and the scroll also survive leaving the page and coming back by a link or the Back button. A reload shows every node again, and so does a view that changes its size before the reader pans or zooms.
+
+Without JavaScript the nodes are in a grid, with their forms and links, and the wires and ports are hidden. Each node says in words where its wires go. Screen readers read those words with JavaScript too.
+
+There is no way to mark several nodes, copy and paste, or draw freehand, and two readers of one board see each other's changes only when you [poll or push](reactivity.md) the board. A finger moves a node by its title and draws a wire from a dot, and a pinch on a touch screen does not zoom the board.
 
 ## Draw a PNG
 
