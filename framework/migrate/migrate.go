@@ -751,7 +751,7 @@ func mutatingFKReferrers(ent *entity.Entity, all map[string]*entity.Entity) []st
 func mutatingReferrer(holder *entity.Entity, rel entity.Relation, target, ent *entity.Entity) string {
 	switch rel.Type {
 	case entity.RelManyToMany:
-		if holder == ent || target == ent {
+		if sameTable(holder, ent) || sameTable(target, ent) {
 			return rel.Through
 		}
 	case entity.RelManyToOne:

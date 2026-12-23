@@ -204,21 +204,25 @@ func TestSharedTableMeetsAKeyChange(t *testing.T) {
 	}
 }
 
-// The rebuild of a table looks for foreign keys onto every entity on it, one of
-// the table's own and one that would delete rows included.
+// The rebuild of a table looks for foreign keys onto every entity on it. The
+// snapshot is an older one, which has no CREATE TABLE to find them in.
 func TestRebuildOfASharedTableIsRefused(t *testing.T) {
 	const d = migrate.DialectSQLite
 	views := func(ft schema.FieldType, rels ...entity.Relation) fkReg {
-		cfg := keyedOn("posts", "id", schema.Field{Name: "n", Type: ft}, schema.Field{Name: "up_id", Type: schema.String})
-		return fkReg{relatedTo(entity.Define("a_view", cfg), rels...), entity.Define("z_view", cfg)}
+		up := schema.Field{Name: "up_id", Type: schema.String}
+		return fkReg{entity.Define("a_view", keyedOn("posts", "id", up)), relatedTo(entity.Define("z_view", keyedOn("posts", "id", up, schema.Field{Name: "n", Type: ft})), rels...)}
 	}
 	kids := linkEntity("kids", "post_id", false)
-	cascades := onDelete(entity.BelongsTo("post", "z_view", "post_id"), entity.OnDeleteCascade)
+	tagged := relatedTo(entity.Define("tags", keyedOn("tags", "id")), entity.ManyToMany("posts", "a_view", "post_tags", "tag_id", "post_id"))
+	cascades := onDelete(entity.BelongsTo("post", "a_view", "post_id"), entity.OnDeleteCascade)
 	for want, after := range map[string]fkReg{
-		"CASCADE / SET NULL foreign keys in kids": append(views(schema.Int), relatedTo(kids, cascades)),
-		"foreign keys in posts that reference it": append(views(schema.Int, entity.BelongsTo("up", "z_view", "up_id")), kids),
+		"CASCADE / SET NULL foreign keys in kids":      append(views(schema.Int), relatedTo(kids, cascades)),
+		"CASCADE / SET NULL foreign keys in post_tags": append(views(schema.Int), tagged),
+		"foreign keys in posts that reference it":      append(views(schema.Int, entity.BelongsTo("up", "a_view", "up_id")), kids),
 	} {
-		up, _, _, err := migrate.GenerateMigration(after, migrate.SnapshotFromRegistry(append(views(schema.String), kids), d), d)
+		before := migrate.SnapshotFromRegistry(append(views(schema.String), after[2]), d)
+		before.TableDDL = nil
+		up, _, _, err := migrate.GenerateMigration(after, before, d)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("up = %q, %v; want a refusal for the %s", up, err, want)
 		}

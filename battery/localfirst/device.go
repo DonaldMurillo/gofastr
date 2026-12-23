@@ -298,14 +298,14 @@ func (d *device) pass(w http.ResponseWriter, r *http.Request, next http.Handler)
 }
 
 // reachable asks the server who is signed in before it gets r, a script's
-// request or one whose token the app's own check takes in this copy. The page it
-// is from is s.User's, so only their session, or nobody's, is given the server's.
+// request or one of a page of this copy whose token the app's own check takes. That
+// page is s.User's, so only their session, or nobody's, is given the server's.
 func (d *device) reachable(w http.ResponseWriter, r *http.Request, next http.Handler) bool {
 	s, script := d.now(), !isNavigation(r)
 	if !s.Ready {
 		return true
 	}
-	ours := unsafeMethod(r) && !handler.IsCrossSiteRequest(r) && d.signed(r, next, s)
+	ours := unsafeMethod(r) && !handler.IsCrossSiteRequest(r) && d.fromOurPage(r) && d.signed(r, next, s)
 	if !ours && (s.Unsure || !script) {
 		return true
 	}
