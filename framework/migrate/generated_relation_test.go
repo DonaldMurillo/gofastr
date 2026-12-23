@@ -343,6 +343,25 @@ func TestTablesOfACircleComeBeforeItsRebuild(t *testing.T) {
 	}
 }
 
+// The key is renamed before any row is copied into a table that references
+// it, also when the renamed table is in a circle with that one.
+func TestKeyRenamedAsACircleCloses(t *testing.T) {
+	for _, d := range bothDialects {
+		for _, name := range []string{"articles", "replies"} { // before and after posts
+			t.Run(string(d)+" "+name, func(t *testing.T) {
+				renamed := relatedTo(entity.Define("posts", keyedOn("posts", "slug", schema.Field{Name: "best_id", Type: schema.String})), entity.BelongsTo("best", name, "best_id"))
+				renamed.Config.Renames = map[string]string{"id": "slug"}
+				before := migrate.Plan{Registry: fkReg{entity.Define("posts", keyedOn("posts", "id")), linkEntity(name, "post_id", false)}}
+				db := testdb.Open(t, d)
+				genChain(t, db, d, before)
+				fkExec(t, db, "INSERT INTO posts (id) VALUES ('p')", "INSERT INTO "+name+" (id, post_id) VALUES ('a', 'p')")
+				genChain(t, db, d, before, migrate.Plan{Registry: fkReg{renamed, linkEntity(name, "post_id", true)}})
+				fkExec(t, db, "UPDATE posts SET best_id = 'a' WHERE slug = 'p'")
+			})
+		}
+	}
+}
+
 // An older snapshot records no CREATE TABLE, so its foreign keys are unknown,
 // and NO ACTION is what a relation with no action has.
 func TestSameRelationGeneratesNothing(t *testing.T) {

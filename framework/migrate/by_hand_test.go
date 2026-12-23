@@ -1,6 +1,8 @@
 package migrate_test
 
 import (
+	"cmp"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -8,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	coremig "github.com/DonaldMurillo/gofastr/core/migrate"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/internal/testdb"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
@@ -61,6 +65,70 @@ func (g byHandRuns) next(reg fkReg, byHand ...string) (string, error) {
 	}
 	raw, err := os.ReadFile(path)
 	return string(raw), err
+}
+
+// up migrates db to reg with the generated file, after it rebuilds byHand and
+// the tables that the generator refuses as migrations.md says.
+func (g byHandRuns) up(db *sql.DB, reg fkReg, byHand ...string) []string {
+	g.Helper()
+	file, err := g.next(reg, byHand...)
+	for err != nil {
+		_, refused, found := strings.Cut(err.Error(), "--by-hand=")
+		if !found {
+			g.Fatal(err)
+		}
+		byHand = strings.Split(refused, ",")
+		for _, table := range byHand {
+			if len(reg.All()[table].Config.Renames) > 0 {
+				byHand = append(byHand, g.names(db, `SELECT coalesce(group_concat(m.name), '') FROM sqlite_schema m JOIN pragma_foreign_key_list(m.name) f WHERE f."table" = $1`, table)...)
+			}
+		}
+		slices.Sort(byHand)
+		byHand = slices.Compact(byHand)
+		file, err = g.next(reg, byHand...)
+	}
+	for _, table := range byHand {
+		g.rebuild(db, reg, table)
+	}
+	if file == "" {
+		return byHand
+	}
+	m := coremig.New(db, coremig.WithDialect(g.Dialect))
+	if err := m.RegisterFromReader(strings.NewReader(file)); err != nil {
+		g.Fatal(err)
+	}
+	if err := m.Up(g.Context()); err != nil {
+		g.Fatalf("after %v by hand:\n%s\n%v", byHand, file, err)
+	}
+	return byHand
+}
+
+// names is the list that q makes of names with group_concat.
+func (g byHandRuns) names(db *sql.DB, q, table string) []string {
+	g.Helper()
+	var names string
+	if err := db.QueryRow(q, table).Scan(&names); err != nil {
+		g.Fatal(err)
+	}
+	return strings.FieldsFunc(names, func(r rune) bool { return r == ',' })
+}
+
+func (g byHandRuns) rebuild(db *sql.DB, reg fkReg, table string) {
+	g.Helper()
+	ent := reg.All()[table]
+	old := g.names(db, "SELECT group_concat(name) FROM pragma_table_info($1)", table)
+	for i, col := range old {
+		old[i] = cmp.Or(ent.Config.Renames[col], col)
+	}
+	into := strings.Join(old, ", ")
+	for was, col := range ent.Config.Renames {
+		old[slices.Index(old, col)] = was
+	}
+	made := migrate.SnapshotFromRegistry(reg, g.Dialect).TableDDL[table]
+	fkExec(g.T, db, "PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON; BEGIN;\n"+
+		strings.Replace(made, " "+table+" (", " "+table+"_new (", 1)+";\n"+
+		"INSERT INTO "+table+"_new ("+into+") SELECT "+strings.Join(old, ", ")+" FROM "+table+"; DROP TABLE "+table+"; ALTER TABLE "+table+"_new RENAME TO "+table+";\n"+
+		"COMMIT; PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON;")
 }
 
 func (g byHandRuns) snapshot() string {
@@ -138,4 +206,19 @@ func TestByHandNamesATable(t *testing.T) {
 			t.Errorf("%s: the snapshot holds the table that is gone:\n%s", d, g.snapshot())
 		}
 	}
+}
+
+// The table made by hand references a new one, which the file created only
+// after it dropped the old copy of a table that leads to it.
+func TestNewTablesOfATableMadeByHandComeFirst(t *testing.T) {
+	text := func(name string) schema.Field { return schema.Field{Name: name, Type: schema.String} }
+	boards, cards := entity.Define("boards", keyedOn("boards", "id", text("top_id"))), entity.Define("cards", keyedOn("cards", "id", text("area_id"), text("desk_id")))
+	after := fkReg{relatedTo(boards, entity.BelongsTo("top", "areas", "top_id")), entity.Define("desks", keyedOn("desks", "id")),
+		relatedTo(entity.Define("areas", keyedOn("areas", "id", text("board_id"))), onDelete(entity.BelongsTo("board", "boards", "board_id"), entity.OnDeleteCascade)),
+		relatedTo(cards, onDelete(entity.BelongsTo("area", "areas", "area_id"), entity.OnDeleteCascade), entity.BelongsTo("desk", "desks", "desk_id"))}
+	db, g := testdb.Open(t, migrate.DialectSQLite), newByHandRuns(t, migrate.DialectSQLite)
+	g.up(db, fkReg{boards, cards})
+	fkExec(t, db, "INSERT INTO boards (id) VALUES ('b')")
+	g.up(db, after, "cards")
+	fkExec(t, db, "INSERT INTO areas (id, board_id) VALUES ('a', 'b')", "UPDATE boards SET top_id = 'a'", "INSERT INTO cards (id, area_id) VALUES ('c', 'a')")
 }

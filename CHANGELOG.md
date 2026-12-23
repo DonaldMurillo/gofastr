@@ -265,6 +265,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **BREAKING: a subscriber of an entity's live events no longer gets the marks
+  that the writing code put on its context**: `crud.WithServerWrites`,
+  `crud.WithElevation`, `crud.WithStateOverride`, `crud.WithReadHooks`,
+  `owner.AllowCrossOwner`, `tenant.AllowCrossTenant` and the rest. Its own calls
+  had the writer's rights and, with `crud.WithReadHooks`, its masks. A subscriber
+  that needs a mark puts it on its context itself. Check those that read or
+  write owned or tenant rows after a write by a job with no user: such a call now
+  fails, and the bus does not report a subscriber's error. See
+  [Events](framework/docs/content/events.md).
 - `ui.DiffViewer` is one Tab stop that scrolls sideways as a whole, named
   "Code changes" or by the new `Label`. Every line used to be its own scroller
   and its own Tab stop.
@@ -344,12 +353,6 @@ few lines, and link the PR or the docs page for the rest.
   foreign keys between them afterwards. Removing all of them at once also
   generates SQL that Postgres runs. See
   [Migrations](framework/docs/content/migrations.md#tables-that-reference-each-other).
-- A subscriber of an entity's live events no longer gets the marks that the
-  writing code put on its context: `crud.WithServerWrites`, `crud.WithElevation`,
-  `crud.WithStateOverride`, `crud.WithReadHooks`, `owner.AllowCrossOwner`,
-  `tenant.AllowCrossTenant` and the rest. Its own calls had the writer's rights
-  and, with `crud.WithReadHooks`, its masks. A subscriber that needs a mark puts
-  it on its context itself.
 - `DiffSchema` returns the foreign key onto a table together with the primary
   key that table lacked. It took a second run.
 - `gofastr migrate generate` writes the foreign key when you add, remove or

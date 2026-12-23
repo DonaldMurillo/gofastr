@@ -90,6 +90,7 @@ func (g *generation) changes() ([]SchemaChange, error) {
 
 func (g *generation) tableChanges() ([]SchemaChange, error) {
 	changes, keys := g.relationChanges()
+	var rest []SchemaChange
 	for _, ent := range g.creationOrder() {
 		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
 			continue
@@ -98,9 +99,10 @@ func (g *generation) tableChanges() ([]SchemaChange, error) {
 		if err != nil {
 			return nil, err
 		}
-		changes = append(changes, c...)
+		n := g.untilKeyRenamed(ent, c)
+		changes, rest = append(changes, c[:n]...), append(rest, c[n:]...)
 	}
-	changes = slices.Concat(changes, g.env.deferred, keys)
+	changes = slices.Concat(changes, rest, g.env.deferred, keys)
 	if err := g.checkPivots(); err != nil {
 		return nil, err
 	}
@@ -114,6 +116,19 @@ func (g *generation) tableChanges() ([]SchemaChange, error) {
 	}
 	drops, err := g.tableDrops()
 	return append(changes, drops...), err
+}
+
+// untilKeyRenamed is how many of ent's changes come before those of all tables on SQLite, where a
+// statement that touches rows needs the key they reference under its new name.
+func (g *generation) untilKeyRenamed(ent *entity.Entity, changes []SchemaChange) int {
+	if g.dialect == DialectSQLite && g.keyMoves(ent.GetTable()) {
+		for i, c := range slices.Backward(changes) {
+			if isRenameChange(c.SQL) {
+				return i + 1
+			}
+		}
+	}
+	return 0
 }
 
 func (g *generation) entityChanges(ent *entity.Entity) ([]SchemaChange, error) {

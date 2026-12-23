@@ -17,6 +17,7 @@ import (
 type randomTable struct {
 	name                 string
 	exists, retyped      bool
+	key                  string // after the change
 	columns, from, links map[string]bool
 	actions              map[string]entity.OnDeleteAction
 }
@@ -25,7 +26,7 @@ func randomTables(rng *rand.Rand) []randomTable {
 	out := make([]randomTable, 3+rng.Intn(3))
 	names := []string{"a", "b", "c", "d", "e"}[:len(out)]
 	for i := range out {
-		out[i] = randomTable{name: names[i], exists: rng.Intn(5) < 2, retyped: rng.Intn(4) == 0,
+		out[i] = randomTable{name: names[i], exists: rng.Intn(5) < 2, retyped: rng.Intn(4) == 0, key: []string{"id", "id", "id", "code"}[rng.Intn(4)],
 			columns: map[string]bool{}, from: map[string]bool{}, links: map[string]bool{}, actions: map[string]entity.OnDeleteAction{}}
 	}
 	actions := []entity.OnDeleteAction{"", entity.OnDeleteCascade, entity.OnDeleteSetNull, entity.OnDeleteRestrict}
@@ -41,8 +42,11 @@ func randomTables(rng *rand.Rand) []randomTable {
 	return out
 }
 
-func (r randomTable) entity(columns, links map[string]bool, n schema.FieldType) *entity.Entity {
-	cfg := keyedOn(r.name, "id", schema.Field{Name: "n", Type: n})
+func (r randomTable) entity(key string, columns, links map[string]bool, n schema.FieldType) *entity.Entity {
+	cfg := keyedOn(r.name, key, schema.Field{Name: "n", Type: n})
+	if key != "id" && r.exists {
+		cfg.Renames = map[string]string{"id": key}
+	}
 	for _, to := range []string{"a", "b", "c", "d", "e"} {
 		if columns[to] {
 			cfg.Fields = append(cfg.Fields, schema.Field{Name: to + "_id", Type: schema.String})
@@ -58,42 +62,39 @@ func randomChange(rng *rand.Rand) (before, after fkReg) {
 	for _, r := range randomTables(rng) {
 		n := schema.String
 		if r.exists {
-			before = append(before, r.entity(r.columns, r.from, n))
+			before = append(before, r.entity("id", r.columns, r.from, n))
 			if r.retyped {
 				n = schema.Int
 			}
 		}
-		after = append(after, r.entity(r.links, r.links, n))
+		after = append(after, r.entity(r.key, r.links, r.links, n))
 	}
 	return before, after
 }
 
 // A generated file runs over tables with rows, whatever tables and relations
-// it adds, and leaves nothing to generate or to repair.
+// it adds and whatever the app had to do by hand before it, and leaves nothing
+// to generate or to repair.
 func TestGeneratedFileOfRandomRelationsRuns(t *testing.T) {
 	for d, runs := range map[migrate.Dialect]int64{migrate.DialectSQLite: 200, migrate.DialectPostgres: 20} {
-		var ran int64
+		byHand := 0
 		for seed := range runs {
 			before, after := randomChange(rand.New(rand.NewSource(seed)))
 			t.Run(fmt.Sprint(d, " ", seed), func(t *testing.T) {
-				_, _, _, err := migrate.GenerateMigration(after, migrate.SnapshotFromRegistry(before, d), d)
-				if err != nil && strings.Contains(err.Error(), "cannot generate this SQLite table rebuild") {
-					return
+				if runRandomChange(t, d, before, after) {
+					byHand++
 				}
-				ran++
-				runRandomChange(t, d, before, after)
 			})
 		}
-		if ran < runs/4 {
-			t.Errorf("%s: %d of %d changes were generated", d, ran, runs)
+		if d == migrate.DialectSQLite && byHand < 20 {
+			t.Errorf("%d of %d changes needed a table made by hand, want more", byHand, runs)
 		}
 	}
 }
 
-func runRandomChange(t *testing.T, d migrate.Dialect, before, after fkReg) {
-	db := testdb.Open(t, d)
-	from, to := migrate.Plan{Registry: before}, migrate.Plan{Registry: after}
-	genChain(t, db, d, from)
+func runRandomChange(t *testing.T, d migrate.Dialect, before, after fkReg) bool {
+	db, g := testdb.Open(t, d), newByHandRuns(t, d)
+	g.up(db, before)
 	for _, ent := range before {
 		fkExec(t, db, "INSERT INTO "+ent.GetTable()+" (id) VALUES ('1')")
 	}
@@ -104,17 +105,18 @@ func runRandomChange(t *testing.T, d migrate.Dialect, before, after fkReg) {
 			}
 		}
 	}
-	genChain(t, db, d, from, to)
+	byHand := g.up(db, after)
 	for _, ent := range before {
 		var n int
 		if err := db.QueryRow("SELECT count(*) FROM " + ent.GetTable()).Scan(&n); err != nil || n != 1 {
 			t.Errorf("%s has %d rows, %v; want its one", ent.GetTable(), n, err)
 		}
 	}
-	if up, _, _, err := migrate.GeneratePlan(to, migrate.SnapshotFromPlan(to, d), d); err != nil || up != "" {
-		t.Errorf("generating again = %q, %v; want nothing", up, err)
+	if file, err := g.next(after); err != nil || file != "" {
+		t.Errorf("generating again = %q, %v; want nothing", file, err)
 	}
 	if left, err := migrate.DiffSchema(t.Context(), db, after); err != nil || len(left) > 0 {
 		t.Errorf("DiffSchema still finds %v, %v", left, err)
 	}
+	return len(byHand) > 0
 }
