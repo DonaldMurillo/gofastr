@@ -70,6 +70,11 @@ invariants:
       - test: battery/desktop.TestSwapTakesAnOptionalUnitEitherVersionLacks
       - test: battery/desktop.TestSwapRollsBackAnOptionalUnit
       - test: battery/desktop.TestSwapStillNeedsARequiredUnit
+  - id: half-staged-unit-fails-the-update
+    rule: Staging skips an optional unit only when the new version has none; any error while one is copied, a file that vanishes included, fails the update before an installed path moves.
+    enforced_by:
+      - test: battery/desktop.TestSwapRefusesAHalfCopiedOptionalUnit
+      - test: battery/desktop.TestSwapTakesAnOptionalUnitEitherVersionLacks
   - id: notify-once-per-version
     rule: update_available is emitted once per version, one delivery at a time, and a version counts as notified only after a delivery succeeded.
     enforced_by:

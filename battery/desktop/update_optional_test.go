@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -98,6 +99,31 @@ func TestSwapRollsBackAnOptionalUnit(t *testing.T) {
 		}
 		if got := helpers(t, dir)[".resources"]; got != c.have {
 			t.Errorf("%q to %q: the folder holds %q after the rollback, want %q", c.have, c.want, got, c.have)
+		}
+	}
+}
+
+// A copy to another disk can lose a file part way, to an antivirus program
+// for example. That is not a version without the folder.
+func TestSwapRefusesAHalfCopiedOptionalUnit(t *testing.T) {
+	for _, have := range []string{"1", ""} {
+		b, _ := newTestBattery(t)
+		dir, staged, units := optionalUnits(t, have, "2")
+		u := &updater{b: b, moveTree: func(src, dst string) error {
+			if !strings.HasSuffix(src, "Notes.resources") {
+				return update.MoveTree(src, dst)
+			}
+			writeTree(t, dst, map[string]string{"first": "2"})
+			return &fs.PathError{Op: "open", Path: filepath.Join(src, "helper"), Err: fs.ErrNotExist}
+		}}
+		if u.swap(staged, units) {
+			t.Errorf("from %q: swap reported success with half the folder", have)
+		}
+		if got := helpers(t, dir)[".resources"]; got != have {
+			t.Errorf("from %q: the folder holds %q, want the installed copy", have, got)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "Notes.exe.old")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("from %q: the executable was moved: %v", have, err)
 		}
 	}
 }
