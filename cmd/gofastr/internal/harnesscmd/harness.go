@@ -344,7 +344,9 @@ func runREPL(c *inproc.Client, sess ids.SessionID) bool {
 			cli.Fprintln(os.Stderr, err)
 			continue
 		}
-		streamToTurnEnd(sub)
+		if !streamToTurnEnd(sub) {
+			fmt.Println()
+		}
 	}
 }
 

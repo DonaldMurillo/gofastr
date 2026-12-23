@@ -97,6 +97,14 @@ func TestREPLAnswersThePromptAfterAFailedOne(t *testing.T) {
 	}
 }
 
+func TestREPLStartsAnAnswerOnItsOwnLine(t *testing.T) {
+	withStdin(t, "first\nsecond\n")
+	_, stdout, _ := harnessRun(t, nil, cutOff, says("answer to second"))
+	if stdout != "half an ans\nanswer to second\n" {
+		t.Errorf("stdout %q: want the answer on a line of its own, after the text of the turn that broke off", stdout)
+	}
+}
+
 func TestHarnessRefusesExtraWords(t *testing.T) {
 	for _, line := range []string{
 		"serve", "--no-web mcp", "mcp serve",

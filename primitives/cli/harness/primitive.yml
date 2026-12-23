@@ -69,6 +69,10 @@ invariants:
     rule: The REPL and the --prompt run go on printing a turn after an Error event, up to its TurnEnded, so the answer a model gives after a tool call that failed is not lost.
     enforced_by:
       - test: cmd/gofastr/internal/harnesscmd.TestAnswerAfterAToolErrorIsPrinted
+  - id: repl-answer-starts-a-line
+    rule: The REPL ends the output of every turn with a newline on stdout, a failed one included, so the next answer starts on a line of its own.
+    enforced_by:
+      - test: cmd/gofastr/internal/harnesscmd.TestREPLStartsAnAnswerOnItsOwnLine
   - id: extra-words-refused
     rule: gofastr harness and gofastr harness mcp exit 2 on an argument that is not a flag, and creds add, list and delete exit 2 on one argument too many without printing it, since it may be part of a secret; none of them starts or changes anything.
     enforced_by:
