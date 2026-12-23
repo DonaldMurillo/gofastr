@@ -1,0 +1,123 @@
+primitive: tools.claudereview
+summary: The pull request review that starts when a pull request is labeled ready-to-merge or a maintainer comments "@gofastr-agent-review review", run by .github/workflows/claude-review.yml on the owner's Claude subscription and posted by the GoFastr Agent Review app; its tests are in internal/claudereview.
+code:
+  - internal/claudereview/
+invariants:
+  - id: only-a-maintainer-starts-it
+    rule: The workflow runs only when ready-to-merge is added to a pull request from this repository's own branch, or for a new comment on a pull request that starts with the command and was written by an owner, member or collaborator.
+    enforced_by:
+      - test: internal/claudereview.TestOnlyAMaintainerStartsIt
+    applies:
+      - .github/workflows/claude-review.yml
+  - id: the-reviewer-only-reads
+    rule: The reviewer holds a read-only token and the Read, Grep and Glob tools, confined to the default branch's checkout. The app's token is made after its step ends and writes pull requests, issues and commit statuses alone, never the code. No run script takes a workflow expression.
+    enforced_by:
+      - test: internal/claudereview.TestTheReviewerCanOnlyRead
+      - test: internal/claudereview.TestTheAppsTokenComesAfterTheReview
+      - test: internal/claudereview.TestTheJobNeverTakesInThePullRequest
+    applies:
+      - .github/workflows/claude-review.yml
+  - id: the-change-is-text
+    rule: The pull request reaches the reviewer as text files whose line numbers are the new file's, with the default branch's registry questions for the changed paths; none of its files are checked out or run. An empty diff fails the run.
+    enforced_by:
+      - test: internal/claudereview.TestPrepareNumbersTheDiff
+      - test: internal/claudereview.TestTheJobNeverTakesInThePullRequest
+    applies:
+      - scripts/claude-review.sh
+      - .github/workflows/claude-review.yml
+  - id: findings-decide-the-verdict
+    rule: The script approves only a pull request from this repository's own branch with no must-fix finding, no unread file and no commit newer than the one reviewed. A must-fix finding requests changes and adds changes-needed, anything else is a comment, a fork only ever gets a comment, and an empty review fails the run.
+    enforced_by:
+      - test: internal/claudereview.TestFindingsDecideTheVerdict
+      - test: internal/claudereview.TestPostRefusesAnEmptyReview
+    applies:
+      - scripts/claude-review.sh
+  - id: every-finding-is-posted
+    rule: A must-fix finding on a changed line gets a comment of its own there, unless a thread already reports it. The summary comment lists every must-fix finding, linked to its thread, or in full when GitHub has no line for it. Nits become the pull request's one comment on the open "Review nits" issue, replaced by its next review, or go in the summary for a fork or when the issue cannot be written.
+    enforced_by:
+      - test: internal/claudereview.TestEveryFindingIsPosted
+      - test: internal/claudereview.TestNitsGoToOneIssue
+    applies:
+      - scripts/claude-review.sh
+  - id: one-summary-comment
+    rule: A pull request has one summary comment, with the risk, the confidence, a short summary and the findings. Every review rewrites it, and a run that breaks off says so above the last one. Beside a must-fix finding or an unread file the confidence is at most 3 of 5, and no text of the reviewer can hide the rest.
+    enforced_by:
+      - test: internal/claudereview.TestEveryFindingIsPosted
+      - test: internal/claudereview.TestFindingsDecideTheVerdict
+      - test: internal/claudereview.TestOneSummaryIsKeptUpToDate
+      - test: internal/claudereview.TestNoTextHidesTheRest
+      - test: internal/claudereview.TestAFailedRunFailsTheCheck
+    applies:
+      - scripts/claude-review.sh
+  - id: the-check-follows-the-verdict
+    rule: The "GoFastr Agent Review" check passes only on the commit an approval was posted for. Any other review fails it, and a run that breaks off or is cancelled marks it as an error. A pull request's base never changes it.
+    enforced_by:
+      - test: internal/claudereview.TestFindingsDecideTheVerdict
+      - test: internal/claudereview.TestAFailedRunFailsTheCheck
+      - test: internal/claudereview.TestTheWorkflowFeedsTheScript
+      - test: internal/claudereview.TestOnlyAMaintainerStartsIt
+    applies:
+      - scripts/claude-review.sh
+      - .github/workflows/claude-review.yml
+  - id: a-reported-problem-still-counts
+    rule: The reviewer reads its last summary and the earlier line comments of bots and maintainers, replies included. A must-fix problem in them that is still in the code requests changes again, and only the ID of a real thread keeps it from opening a new one.
+    enforced_by:
+      - test: internal/claudereview.TestPrepareNumbersTheDiff
+      - test: internal/claudereview.TestFindingsDecideTheVerdict
+      - test: internal/claudereview.TestEveryFindingIsPosted
+    applies:
+      - scripts/claude-review.sh
+      - .github/workflows/claude-review.yml
+decisions:
+  - id: started-by-ready-to-merge
+    date: 2026-12-23
+    status: accepted
+    decision: Adding ready-to-merge starts the review, because the merge rules ask for a review of the latest commit at that point and a push makes the author add the label again. A fork's pull request needs the comment, since its label event has no secrets.
+    rejected:
+      - option: Review every push.
+        why: Most of the owner's subscription would go to unfinished work.
+      - option: pull_request_target, which would give a fork's label event the secrets.
+        why: GitHub blocks it by default in public repositories.
+    upholds: [only-a-maintainer-starts-it]
+  - id: a-script-posts-the-review
+    date: 2026-12-23
+    status: accepted
+    decision: The reviewer returns its findings as JSON, and a script picks the verdict from them and posts it with the app's token. The script takes the findings and the list of unread files at their word, so text that talks the reviewer into finding nothing still gets an approval.
+    rejected:
+      - option: Give the reviewer the app's token and let it approve or request changes itself.
+        why: Text hidden in a pull request could then tell it to approve, or have it post whatever it can read.
+    upholds: [the-reviewer-only-reads, findings-decide-the-verdict]
+  - id: a-check-enforces-the-verdict
+    date: 2026-12-23
+    status: accepted
+    decision: The script also sets the verdict as a commit status, which main can require from this app alone. The app may write commit statuses and only reads the repository's contents.
+    rejected:
+      - option: Require an approving review on main.
+        why: GitHub counts an app's approval only if the app can write contents. Its key could then push branches and release tags, and any other review app that can write would satisfy the rule.
+    upholds: [the-check-follows-the-verdict, the-reviewer-only-reads]
+  - id: the-base-is-not-enforced
+    date: 2026-12-23
+    status: accepted
+    decision: The check follows the reviewed commit alone. Neither a new base branch nor commits on the base withdraw it, so a pull request moved to another base needs someone to ask for a new review.
+    rejected:
+      - option: Compare the base again and turn the check to an error when the diff would start elsewhere.
+        why: Enforcing the base on GitHub has caused trouble here before, which is also why main does not require a pull request to be up to date.
+    upholds: [the-check-follows-the-verdict]
+  - id: the-label-runs-the-branchs-workflow
+    date: 2026-12-23
+    status: accepted
+    decision: GitHub runs a labeled pull request with the workflow file on its own branch, so whoever can push a branch here can change what the check says, as with every check that runs on Actions. Only the owner can push, and a pull request that edits the workflow is read by a person.
+    rejected:
+      - option: Keep the secrets in an environment that only main may use, and have the label start a run on main.
+        why: Worth it once someone besides the owner can push. Until then the same person could change the Actions checks main already requires.
+    upholds: [the-check-follows-the-verdict]
+  - id: nits-share-one-issue
+    date: 2026-12-23
+    status: accepted
+    decision: Nits never hold up a merge and collect on one open issue, one comment per pull request, to be fixed in batches.
+    rejected:
+      - option: One issue per pull request.
+        why: They would pile up faster than anyone closes them.
+      - option: One checklist in the issue's body.
+        why: Two reviews that end together would overwrite each other's edit.
+    upholds: [every-finding-is-posted]
