@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -65,8 +66,8 @@ func Build(t testing.TB, pkg string) wasmhost.App {
 }
 
 // Run writes files to a new directory and runs main, one of them, in Node.
-// The test fails with what it printed when it exits with an error. Node ends
-// once every node:test test has, though a Go program it started never does.
+// The test fails with what it printed when it exits with an error or runs no
+// node:test test. A test main adds after its top level is done may never run.
 func Run(t testing.TB, files map[string][]byte, main string) {
 	t.Helper()
 	node, dir := Node(t), t.TempDir()
@@ -76,7 +77,39 @@ func Run(t testing.TB, files map[string][]byte, main string) {
 			t.Fatal(err)
 		}
 	}
-	run(t, []string{"NODE_NO_WARNINGS=1"}, node, "--test-force-exit", filepath.Join(dir, main))
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
+	defer cancel()
+	if err := script(ctx, node, dir, main); err != nil {
+		t.Fatal(err)
+	}
+}
+
+//go:embed exit.cjs
+var exitHook []byte
+
+// script runs main, a file in dir, in Node.
+func script(ctx context.Context, node, dir, main string, flags ...string) error {
+	own, err := os.MkdirTemp("", "wasmtest")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(own)
+	hook, code := filepath.Join(own, "exit.cjs"), filepath.Join(own, "exit-code")
+	//gofastr:allow(worldreadable) a test script in the test's own directory
+	if err := os.WriteFile(hook, exitHook, 0o644); err != nil {
+		return err
+	}
+	args := append(flags, "--require", hook, "--test-force-exit", filepath.Join(dir, main))
+	out, err := output(ctx, []string{"NODE_NO_WARNINGS=1", "WASMTEST_EXIT_CODE=" + code}, node, args...)
+	switch got, readErr := os.ReadFile(code); {
+	case readErr != nil && err == nil:
+		return fmt.Errorf("%s: Node ended without running a test\n%s", main, out)
+	case readErr != nil:
+		return err
+	case string(got) != "0":
+		return fmt.Errorf("%s: exit status %s\n%s", main, got, out)
+	}
+	return nil
 }
 
 // StaticHost serves files the way a plain static host does: a path it has no
@@ -126,17 +159,28 @@ func Worker(t testing.TB, a wasmhost.App, test string) {
 	Run(t, files, "worker.test.mjs")
 }
 
+const limit = 10 * time.Minute
+
 // run returns what the command wrote to its standard output.
 func run(t testing.TB, env []string, name string, args ...string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
 	defer cancel()
+	out, err := output(ctx, env, name, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func output(ctx context.Context, env []string, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env, cmd.WaitDelay = append(os.Environ(), env...), 5*time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("%s %s: %v\n%s%s", name, strings.Join(args, " "), err, stdout.Bytes(), stderr.Bytes())
+		all := stdout.String() + stderr.String()
+		return all, fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "), err, all)
 	}
-	return stdout.String()
+	return stdout.String(), nil
 }
