@@ -1118,6 +1118,16 @@ func TestButtonHTML(t *testing.T) {
 		ExtraAttrs: Attrs{"aria-labelledby": "label-id"},
 	})
 	assertContains(t, viaExtra, `aria-labelledby="label-id"`)
+
+	dedup := ButtonHTML(ButtonHTMLConfig{
+		Content:    render.Raw(`<svg></svg>`),
+		AriaLabel:  "Search",
+		ExtraAttrs: Attrs{"ARIA-LABEL": "", "TYPE": "submit"},
+	})
+	assertContains(t, dedup, `aria-label="Search"`)
+	assertContains(t, dedup, `type="button"`)
+	assertNotContains(t, dedup, `ARIA-LABEL`)
+	assertNotContains(t, dedup, `TYPE=`)
 }
 
 func TestButtonHTMLPanicsWithoutContentOrAccessibleName(t *testing.T) {

@@ -148,6 +148,11 @@ func setAttr(attrs Attrs, key, value string) Attrs {
 	if attrs == nil {
 		attrs = make(Attrs, 1)
 	}
+	for k := range attrs {
+		if k != key && strings.EqualFold(k, key) {
+			delete(attrs, k)
+		}
+	}
 	attrs[key] = value
 	return attrs
 }

@@ -195,6 +195,7 @@ func TestHandrolledScript(t *testing.T) {
 	}
 	// A non-node shebang or commented shebang in a browser path still fires.
 	assertHas(t, fixture(t, map[string]string{"main.go": "package main\n", "static/app.js": "// #!/usr/bin/env node\nfetch('/x')\n"}), contracts.RuleHandrolledScript)
+	assertHas(t, fixture(t, map[string]string{"main.go": "package main\n", "static/scripts/app.js": "fetch('/x')\n"}), contracts.RuleHandrolledScript)
 }
 
 func TestChoicesSkipTheFrameworkButNotItsExamples(t *testing.T) {
