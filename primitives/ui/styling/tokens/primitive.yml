@@ -10,6 +10,7 @@ code:
   - core-ui/style/optional_defaults.go
   - core-ui/style/darkpalette.go
   - core-ui/style/scheme.go
+  - internal/csscolor/
   - core-ui/style/contrast.go
   - core-ui/style/extend.go
   - core-ui/style/components.go
@@ -19,6 +20,13 @@ docs:
   - framework/docs/content/theming.md
   - framework/docs/content/runtime-contract.md
 invariants:
+  - id: css-colors-are-read-in-one-place
+    rule: csscolor.Parse reads hex, rgb(), hsl(), oklab() and oklch() into sRGB for the contrast check and for canvaspng, and refuses anything else, a number or a mix of commas, percentages and none that CSS would not accept included.
+    enforced_by:
+      - test: internal/csscolor.TestParse
+      - test: internal/csscolor.TestOKLabRoundTrip
+      - test: core-ui/style.TestParseColorReadsCSSColourFunctions
+      - test: framework/experimental/canvas/canvaspng.TestColors
   - id: token-values-cannot-break-a-declaration
     rule: ApplyTokens, ParseToken and the component and knob setters refuse an unknown key and any value holding a declaration-breaking sequence, matched without case, a colour value must fit the colour grammar, and a web font family loses every quote, backslash, semicolon, brace and angle bracket.
     enforced_by:
