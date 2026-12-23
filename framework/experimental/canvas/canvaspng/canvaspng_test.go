@@ -396,6 +396,16 @@ func TestFlattenedDrawingsAreBlank(t *testing.T) {
 			} else if got := paint(img); got != 0 {
 				t.Errorf("%s, turned by %v, %v long: %v pixels of paint", name, turn, long, got)
 			}
+			img, err = canvaspng.Render(small(func(c *canvas.Context) {
+				c.FillRect(0, 0, 40, 20)
+				flatten(c)
+				c.ClearRect(0, 0, 40, 30)
+			}), canvaspng.Options{Background: "transparent"})
+			if err != nil {
+				t.Errorf("%s, turned by %v, %v long: %v", name, turn, long, err)
+			} else if got := paint(img); got != 40*20 {
+				t.Errorf("%s, turned by %v, %v long: ClearRect leaves %v pixels of 800", name, turn, long, got)
+			}
 		}
 	}
 }

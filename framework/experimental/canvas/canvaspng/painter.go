@@ -264,6 +264,9 @@ func (p *painter) clipTo(a args) {
 }
 
 func (p *painter) clearRect(a args) {
+	if p.flat {
+		return
+	}
 	was := p.composite
 	p.composite = canvas.DestinationOut
 	p.put(p.raster.cover(p.out.Rect, p.rect(a).polygons(), false), solid{3: 1}, 1)
