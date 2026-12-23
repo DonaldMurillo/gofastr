@@ -119,8 +119,8 @@
     }
     idle(target, () => {
       if (last.get(signal) === ask) last.delete(signal);
-      // rpc.js says no more that the server took it when its fields are others.
-      tell(ask.on.filter((el) => asked.get(el).ask === ask));
+      // rpc.js says that the server took it only of fields that are still there.
+      if (!ask.ok) tell(ask.on.filter((el) => asked.get(el).ask === ask && asked.get(el).now === has(el)));
       ask.by = ask.box = null;
       ask.on = [];
     });
@@ -166,7 +166,7 @@
     // server took it, now or when the request ends. One that saves as the reader
     // types would send it again.
     if (to.closest('[data-cui-rpc-trigger]')) return false;
-    if (went.ask.by) went.ask.on.push(to);
+    if (went.ask.by) went.ask.on = [...went.ask.on.filter((el) => el.isConnected), to];
     return !went.ask.by && !went.ask.ok;
   }
 

@@ -84,8 +84,8 @@ func mountWorkflowDemo(r *router.Router) {
 func serveEdit(edit func(*workflowView, *http.Request) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		v, err := readWorkflow(r.URL.RawQuery)
-		if err == nil && !r.URL.Query().Has("flow") {
-			err = errNoFlow
+		if err == nil {
+			err = onceEach(r.URL.Query())
 		}
 		if err == nil {
 			err = edit(&v, r)
@@ -106,6 +106,20 @@ func serveEdit(edit func(*workflowView, *http.Request) error) http.HandlerFunc {
 	}
 }
 
+// onceEach refuses an edit without a flow, and one that says a thing twice: the
+// page writes neither, and nothing says which one counts.
+func onceEach(q url.Values) error {
+	if !q.Has("flow") {
+		return errNoFlow
+	}
+	for _, values := range q {
+		if len(values) > 1 {
+			return errors.New("that says two things at once")
+		}
+	}
+	return nil
+}
+
 func sentence(err error) string {
 	text := err.Error()
 	return strings.ToUpper(text[:1]) + text[1:] + "."
@@ -116,7 +130,7 @@ func moveStep(v *workflowView, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	s := v.step(atoi(m.Node))
+	s := v.step(idOf(m.Node))
 	if s == nil {
 		return errors.New("that step is gone")
 	}
@@ -132,7 +146,7 @@ func connectSteps(v *workflowView, r *http.Request) error {
 	if w.In != "in" {
 		return errors.New("nothing goes there")
 	}
-	return v.connect(wire{From: atoi(w.From), Out: w.Out, To: atoi(w.To)})
+	return v.connect(wire{From: idOf(w.From), Out: w.Out, To: idOf(w.To)})
 }
 
 func addStep(v *workflowView, r *http.Request) error {
@@ -157,7 +171,7 @@ func runOrders(v *workflowView, _ *http.Request) error {
 }
 
 func removeStep(v *workflowView, r *http.Request) error {
-	id := atoi(r.URL.Query().Get("step"))
+	id := idOf(r.URL.Query().Get("step"))
 	if v.step(id) == nil {
 		return errors.New("that step is gone")
 	}
@@ -166,8 +180,8 @@ func removeStep(v *workflowView, r *http.Request) error {
 }
 
 func cutWire(v *workflowView, r *http.Request) error {
-	i, err := strconv.Atoi(r.URL.Query().Get("wire"))
-	if err != nil || i < 0 || i >= len(v.Wires) {
+	i := idOf(r.URL.Query().Get("wire"))
+	if i < 0 || i >= len(v.Wires) {
 		return errors.New("that wire is gone")
 	}
 	v.Wires = slices.Delete(v.Wires, i, i+1)
@@ -175,7 +189,7 @@ func cutWire(v *workflowView, r *http.Request) error {
 }
 
 func chooseForStep(v *workflowView, r *http.Request) error {
-	s := v.step(atoi(r.URL.Query().Get("step")))
+	s := v.step(idOf(r.URL.Query().Get("step")))
 	if s == nil {
 		return errors.New("that step is gone")
 	}
@@ -295,17 +309,26 @@ type WorkflowScreen struct {
 	component.ContextOnly
 }
 
-func (*WorkflowScreen) ScreenTitle(context.Context) string { return "Workflow editor" }
+// asked is the workflow in the address of the request.
+func (*WorkflowScreen) asked(ctx context.Context) (workflowView, error) {
+	if r := app.RequestFromContext(ctx); r != nil {
+		return readWorkflow(r.URL.RawQuery)
+	}
+	return readWorkflow("")
+}
+
+func (s *WorkflowScreen) ScreenTitle(ctx context.Context) string {
+	if _, err := s.asked(ctx); err != nil {
+		return "No workflow at this address"
+	}
+	return "Workflow editor"
+}
 func (*WorkflowScreen) ScreenDescription(context.Context) string {
 	return "A workflow editor written in Go: move the steps, connect them, change them and send 20 orders through."
 }
 
-func (*WorkflowScreen) RenderCtx(ctx context.Context) render.HTML {
-	query := ""
-	if r := app.RequestFromContext(ctx); r != nil {
-		query = r.URL.RawQuery
-	}
-	v, err := readWorkflow(query)
+func (s *WorkflowScreen) RenderCtx(ctx context.Context) render.HTML {
+	v, err := s.asked(ctx)
 	if err != nil {
 		app.SetStatus(ctx, http.StatusNotFound)
 		return ui.EmptyState(ui.EmptyStateConfig{

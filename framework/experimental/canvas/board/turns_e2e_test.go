@@ -235,6 +235,15 @@ func TestAnAnswerThatBreaksOff(t *testing.T) {
 	if got := h.log(); got != "a to 40 60, b to 400 60" {
 		t.Errorf("the server was asked for %s", got)
 	}
+	// The runtime says nothing of an answer that comes in on another page. What it
+	// said of an earlier change of a board that stays is not of this one.
+	_, tab = openBoard(t)
+	chromedptest.MustDo(t, tab, do(late+`swap((html) => html.replaceAll('id="board', 'id="kept')); document.body.append(document.querySelector('#region'))`), poll(`!!el('b')?.style.left`), poll(frames),
+		do(`hold()`), step("b", "ArrowDown"), poll(`gates.length === 1`), do(`gates[0](refusal())`), poll(`at('b') === '400 40'`), step("b", "ArrowDown"), poll(`gates.length === 2`), do(`window.answer = late(''); gates[1](answer)`), poll(pause),
+		do(`window.__gofastr.navigate('/none')`), poll(`document.querySelector('main').textContent.includes('No board')`), do(`answer.end()`), poll(idle), poll(frames))
+	if got := ask(t, tab, `at('b')`); got != "400 60" {
+		t.Errorf("after a move that the server took, and a refused one before it, the node is at %s", got)
+	}
 }
 
 // Nothing stays of the boards of pages the reader left but where they looked.

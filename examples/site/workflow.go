@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"regexp"
 	"slices"
 	"strconv"
@@ -70,6 +71,10 @@ var (
 	wireText = regexp.MustCompile(`^([1-9][0-9]{0,2})([a-z]+)([1-9][0-9]{0,2})$`)
 )
 
+// noWires stands for the wires of a flow without any. An app that turns an
+// address into a link can leave out a "~" at its end.
+const noWires = "none"
+
 // String is the flow as the address holds it: steps, "~", wires.
 func (f flow) String() string {
 	var steps, wires []string
@@ -83,6 +88,9 @@ func (f flow) String() string {
 	for _, w := range f.Wires {
 		wires = append(wires, fmt.Sprintf("%d%s%d", w.From, w.Out, w.To))
 	}
+	if len(wires) == 0 {
+		wires = []string{noWires}
+	}
 	return strings.Join(steps, "_") + "~" + strings.Join(wires, "_")
 }
 
@@ -92,8 +100,11 @@ var errNoFlow = errors.New("this is not a workflow")
 // only a flow that the board could have made, as String would write it.
 func readFlow(text string) (flow, error) {
 	steps, wires, _ := strings.Cut(text, "~")
+	if wires == noWires {
+		wires = ""
+	}
 	var f flow
-	for _, part := range split(steps) {
+	for part := range split(steps) {
 		m := stepText.FindStringSubmatch(part)
 		if m == nil {
 			return flow{}, errNoFlow
@@ -103,7 +114,7 @@ func readFlow(text string) (flow, error) {
 			return flow{}, err
 		}
 	}
-	for _, part := range split(wires) {
+	for part := range split(wires) {
 		m := wireText.FindStringSubmatch(part)
 		if m == nil {
 			return flow{}, errNoFlow
@@ -118,11 +129,23 @@ func readFlow(text string) (flow, error) {
 	return f, nil
 }
 
-func split(text string) []string {
+// split gives one part at a time, so that a long text costs no more than the
+// parts before the first bad one.
+func split(text string) iter.Seq[string] {
 	if text == "" {
-		return nil
+		return func(func(string) bool) {}
 	}
-	return strings.Split(text, "_")
+	return strings.SplitSeq(text, "_")
+}
+
+// idOf reads a number that the page wrote into a request, and is -1 for text it
+// would not write.
+func idOf(text string) int {
+	n, err := strconv.Atoi(text)
+	if err != nil || strconv.Itoa(n) != text {
+		return -1
+	}
+	return n
 }
 
 func atoi(digits string) int {
