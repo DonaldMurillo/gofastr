@@ -170,8 +170,6 @@ func writeMigrationFile(dir, filename, path, content string) error {
 // creating the file.
 var afterVersionScan func(dir, filename string)
 
-// fileVersion is the number a migration file's name starts with, whatever
-// follows it.
 func fileVersion(e os.DirEntry) (uint64, bool) {
 	name := e.Name()
 	if e.IsDir() || !strings.HasSuffix(name, ".sql") {

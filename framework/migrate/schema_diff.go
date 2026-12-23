@@ -161,8 +161,6 @@ func readLiveDiffEnv(ctx context.Context, db *sql.DB, ordered []*entity.Entity, 
 	return env, keys, nil
 }
 
-// recordKeyChanges runs before any table is compared: a key change puts back
-// the foreign keys onto its table, also those of a table that comes first.
 func (env *fkDiffEnv) recordKeyChanges(ordered []*entity.Entity, keys map[string]liveKey) {
 	for _, ent := range ordered {
 		live := uncutLiveColumns(ent, env.tables[ent.GetTable()], DialectPostgres)
@@ -452,8 +450,6 @@ func newEntityDiff(ent *entity.Entity, all map[string]*entity.Entity, dialect Di
 	return d
 }
 
-// renameColumns runs the entity's rename hints. Boot passes no env and
-// applies no rename, so a hint it cannot run is not its error.
 func (d *entityDiff) renameColumns() error {
 	if d.env != nil {
 		if err := checkRenames(d.ent, d.live); err != nil {
@@ -789,8 +785,6 @@ func (d *entityDiff) changeConstraints() error {
 	return nil
 }
 
-// rebuildReasons says what only a SQLite table rebuild can change, nil when
-// nothing needs one.
 func (d *entityDiff) rebuildReasons() []string {
 	if d.dialect != DialectSQLite {
 		return nil
@@ -983,8 +977,6 @@ func sqliteRebuildChange(ent *entity.Entity, all map[string]*entity.Entity, dial
 	}, nil
 }
 
-// rebuiltColumns is the column definitions of a rebuilt table and the columns
-// whose values its rows keep.
 func rebuiltColumns(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, live, renameOldByNew map[string]string, keepUndeclared bool) (defs, copied []string, err error) {
 	if defs, err = columnDefs(ent, all, dialect); err != nil {
 		return nil, nil, err
@@ -1181,8 +1173,6 @@ func buildCreateTableSQL(ent *entity.Entity, all map[string]*entity.Entity, dial
 	return none.createTableSQL(ent, all, dialect)
 }
 
-// createTableSQL renders ent's CREATE TABLE, its foreign keys that wait for
-// another table added to k.
 func (k *deferredKeys) createTableSQL(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect) (string, error) {
 	if len(ent.GetFields()) == 0 {
 		return "", fmt.Errorf("entity %s has no fields", ent.GetName())

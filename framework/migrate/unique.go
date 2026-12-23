@@ -65,9 +65,6 @@ func uniqueIndexName(ent *entity.Entity, col string) (string, error) {
 	return name, nil
 }
 
-// renameUniqueIndex names the index of a renamed column that stays Unique
-// after its new name; RENAME COLUMN leaves the index name as it was. SQLite
-// cannot rename an index, and an inline UNIQUE there has no name to free.
 func (d *entityDiff) renameUniqueIndex(oldName, newName, qcol string) error {
 	if f, _ := declaredField(d.ent, newName); !f.Unique || d.env == nil {
 		return nil
@@ -165,8 +162,6 @@ func createNewUniqueIndexSQL(dialect Dialect, name, qtable, qcol string) string 
 	return createNewSQL(createIndexSQL(dialect, true, name, qtable, ddlIdent(qcol)))
 }
 
-// createNewSQL takes IF NOT EXISTS out of an index's DDL, so that it fails
-// when another index holds the name.
 func createNewSQL(ddl string) string {
 	return strings.Replace(ddl, " IF NOT EXISTS", "", 1)
 }

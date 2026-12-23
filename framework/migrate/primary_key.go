@@ -128,8 +128,6 @@ func readLiveKeysPostgres(ctx context.Context, q queryer, tables []string) (map[
 	return out, rows.Err()
 }
 
-// existingEntityTables lists each existing table once, however many entities
-// are on it: the catalog readers return a table's rows once per listing.
 func existingEntityTables(ordered []*entity.Entity, liveByTable map[string]map[string]string) []string {
 	var out []string
 	for _, ent := range ordered {
