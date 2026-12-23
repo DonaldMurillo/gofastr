@@ -46,6 +46,19 @@ func readWorkflow(query string) (workflowView, error) {
 	return workflowView{flow: f, Running: len(runs) == 1}, err
 }
 
+// withoutWires reads an address that ends where its wires should start. It is cut
+// off there, or was made before String wrote noWires, and only the reader can tell:
+// the page asks, and shows no board. The "~" says that no step is missing.
+func withoutWires(query string) (workflowView, bool) {
+	q, err := url.ParseQuery(query)
+	if err != nil || !strings.HasSuffix(q.Get("flow"), "~") {
+		return workflowView{}, false
+	}
+	q["flow"][0] += noWires
+	v, err := readWorkflow(q.Encode())
+	return v, err == nil && len(v.Steps) > 0
+}
+
 func (v workflowView) query() string {
 	q := "?flow=" + v.String()
 	if v.Running {
@@ -74,7 +87,7 @@ func mountWorkflowDemo(r *router.Router) {
 		"move": moveStep, "connect": connectSteps, "add": addStep, "remove": removeStep, "cut": cutWire, "choose": chooseForStep,
 		"tidy":  func(v *workflowView, _ *http.Request) error { v.tidy(); return nil },
 		"run":   runOrders,
-		"start": func(v *workflowView, _ *http.Request) (err error) { *v, err = readWorkflow(""); return err },
+		"start": func(v *workflowView, _ *http.Request) error { *v = workflowView{flow: v.startAgain()}; return nil },
 	} {
 		r.Get("/__site/workflow/"+name, serveEdit(edit))
 	}
@@ -317,16 +330,17 @@ type WorkflowScreen struct {
 	component.ContextOnly
 }
 
-// asked is the workflow in the address of the request.
-func (*WorkflowScreen) asked(ctx context.Context) (workflowView, error) {
+// asked is the workflow in the address of the request, and its query.
+func (*WorkflowScreen) asked(ctx context.Context) (v workflowView, query string, err error) {
 	if r := app.RequestFromContext(ctx); r != nil {
-		return readWorkflow(r.URL.RawQuery)
+		query = r.URL.RawQuery
 	}
-	return readWorkflow("")
+	v, err = readWorkflow(query)
+	return v, query, err
 }
 
 func (s *WorkflowScreen) ScreenTitle(ctx context.Context) string {
-	if _, err := s.asked(ctx); err != nil {
+	if _, _, err := s.asked(ctx); err != nil {
 		return "No workflow at this address"
 	}
 	return "Workflow editor"
@@ -335,14 +349,27 @@ func (*WorkflowScreen) ScreenDescription(context.Context) string {
 	return "A workflow editor written in Go: move the steps, connect them, change them and send 20 orders through."
 }
 
+// noWorkflow is the page of an address that is refused.
+func noWorkflow(query string, why error) render.HTML {
+	cfg := ui.EmptyStateConfig{
+		Title: "This address holds no workflow that works here", Description: sentence(why), HeadingLevel: 1,
+		Action: ui.LinkButton(ui.LinkButtonConfig{Label: "Open the first workflow", Href: "/examples/workflow"}),
+	}
+	if v, ok := withoutWires(query); ok {
+		cfg.Description = "It says nothing about wires. It is an older link to a workflow that has none, or its end is missing."
+		cfg.Action = ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyCenter},
+			ui.LinkButton(ui.LinkButtonConfig{Label: "Open " + count(len(v.Steps), "step") + " without wires", Href: "/examples/workflow" + v.query()}),
+			ui.LinkButton(ui.LinkButtonConfig{Label: "Open the first workflow", Href: "/examples/workflow", Variant: ui.ButtonSecondary}),
+		)
+	}
+	return ui.EmptyState(cfg)
+}
+
 func (s *WorkflowScreen) RenderCtx(ctx context.Context) render.HTML {
-	v, err := s.asked(ctx)
+	v, query, err := s.asked(ctx)
 	if err != nil {
 		app.SetStatus(ctx, http.StatusNotFound)
-		return ui.EmptyState(ui.EmptyStateConfig{
-			Title: "This address holds no workflow that works here", Description: sentence(err), HeadingLevel: 1,
-			Action: ui.LinkButton(ui.LinkButtonConfig{Label: "Open the first workflow", Href: "/examples/workflow"}),
-		})
+		return noWorkflow(query, err)
 	}
 	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
 		ui.PageHeader(ui.PageHeaderConfig{

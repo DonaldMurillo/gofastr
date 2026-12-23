@@ -117,6 +117,7 @@ var said = map[string]i18n.Phrase{
 	"joined": i18n.Define("board.said_joined", "{{from}} goes to {{to}}."),
 	"stop":   i18n.Define("board.said_stop", "Stopped. There is no new wire."),
 	"zoom":   i18n.Define("board.said_zoom", "{{percent}}%"),
+	"lost":   i18n.Define("board.said_lost", "Your last change to \"{{board}}\" may not be saved."),
 }
 
 type wiring struct {

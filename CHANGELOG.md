@@ -325,6 +325,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- An RPC that sets the page's address (`X-Gofastr-Push-State` or
+  `data-cui-push-state`) writes it once its whole answer is read, so an
+  answer that breaks off no longer leaves a new address on the old page.
+  When the browser refuses the write, a toast says so
+  (`runtime.address_failed`).
 - A live region with a form no longer syncs as changed each time its channel
   is bumped. The form's CSRF token, masked anew in every render, counted as
   new content, so a reader who was typing saw "this changed" for nothing.
