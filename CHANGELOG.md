@@ -30,8 +30,10 @@ few lines, and link the PR or the docs page for the rest.
 - **`gofastr devtools` writes a browser extension for GoFastr apps.** It adds
   a GoFastr tab to DevTools in Chrome, Edge and other Chromium browsers, with
   the page's islands, polls, signals, requests, events and server pushes.
-  Under `gofastr dev` it also shows the page's Go type and source file, the
-  app's pages and its latest log lines. The extension asks for no permission.
+  Under `gofastr dev` it also follows the server's log and shows the page's
+  Go type and source file and the app's pages. The extension asks for no
+  permission. The access log of `battery/log` leaves out the panel's own calls
+  under `gofastr dev`.
   See [Browser DevTools panel](framework/docs/content/devtools.md).
 
 - **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab

@@ -1,5 +1,5 @@
 primitive: cli.devtools
-summary: gofastr devtools - write the browser extension that adds a GoFastr panel to DevTools, with the page's islands, signals, requests and events and, under gofastr dev, the app's pages and logs.
+summary: gofastr devtools - write the browser extension that adds a GoFastr panel to DevTools, with the page's islands, signals, requests and events and, under gofastr dev, the server's log and the app's pages.
 code:
   - cmd/gofastr/internal/devtoolscmd/
 docs:
@@ -24,6 +24,10 @@ invariants:
     rule: page.js records every custom event the JavaScript of core-ui, framework and battery fires under a prefixed name.
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestRecorderKnowsEveryRuntimeEvent
+  - id: logs-follow-the-server
+    rule: Under gofastr dev the Logs tab adds each new line of battery/log once, without a press, and asks for none while another DevTools tab is in front.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
   - id: own-calls-are-not-the-apps
     rule: The panel's calls to /mcp carry X-Gofastr-Devtools and stay out of its Requests tab.
     enforced_by:
@@ -52,6 +56,18 @@ decisions:
       - option: Commit the rendered page and embed it.
         why: Every kit or theme change would have to regenerate it.
     upholds: [page-text-is-text]
+  - id: logs-tab-asks-every-second
+    date: 2026-12-23
+    status: accepted
+    decision: The Logs tab asks log_filter for the lines since its last answer once a second while it is in view, and keeps the lines it has while the app rebuilds.
+    rejected:
+      - option: Push the lines over /__gofastr/sse.
+        why: The bus belongs to the page and is open only on pages that take pushes, and every open tab of the app would receive the log.
+      - option: Hold one request open until a line arrives.
+        why: It takes one of the browser's six connections to the app from the page and holds up the restart of gofastr dev.
+      - option: Show the raw output dev_output keeps.
+        why: It needs the dev loop's key, which decision server-tab-takes-no-dev-key keeps out of the page.
+    upholds: [logs-follow-the-server]
   - id: server-tab-takes-no-dev-key
     date: 2026-12-22
     status: accepted

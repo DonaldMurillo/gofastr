@@ -49,9 +49,10 @@ func panelBody() render.HTML {
 				{Text: "Signals", Href: "#signals"},
 				{Text: "Requests", Href: "#requests"},
 				{Text: "Events", Href: "#events"},
+				{Text: "Logs", Href: "#logs"},
 				{Text: "Server", Href: "#server"},
 			}}),
-			pageView(), signalsView(), requestsView(), eventsView(), serverView(),
+			pageView(), signalsView(), requestsView(), eventsView(), logsView(), serverView(),
 		))
 	return render.Join(
 		html.Main(html.MainConfig{}, ui.Box(ui.BoxConfig{Pad: ui.BoxPadMD}, absent, present)),
@@ -98,7 +99,7 @@ func signalsView() render.HTML {
 }
 
 func requestsView() render.HTML {
-	return view("requests", "Requests", button("clear-requests", "Clear"),
+	return view("requests", "Requests", ui.Cluster(ui.ClusterConfig{}, button("clear-requests", "Clear")),
 		table("requests", "Requests", "No requests yet. Requests made before DevTools opened are missing.",
 			ui.Column{Key: "time", Header: "Time", Fit: true, Phone: ui.PhoneDetail},
 			ui.Column{Key: "kind", Header: "Kind", Fit: true, Phone: ui.PhoneMeta},
@@ -110,7 +111,7 @@ func requestsView() render.HTML {
 }
 
 func eventsView() render.HTML {
-	return view("events", "Events", button("clear-events", "Clear"),
+	return view("events", "Events", ui.Cluster(ui.ClusterConfig{}, button("clear-events", "Clear")),
 		table("events", "Events", "No events yet.",
 			ui.Column{Key: "time", Header: "Time", Fit: true, Phone: ui.PhoneDetail},
 			ui.Column{Key: "kind", Header: "Event", Fit: true, Phone: ui.PhoneTitle},
@@ -118,10 +119,26 @@ func eventsView() render.HTML {
 		))
 }
 
+func logsView() render.HTML {
+	absent := render.Tag("div", map[string]string{"id": "logs-absent", "hidden": ""}, ui.EmptyState(ui.EmptyStateConfig{
+		Title:       "The server gives out no log lines",
+		Description: "Run the app with gofastr dev on this machine. The lines come from battery/log: app.RegisterPlugin(log.New(log.Config{})).",
+	}))
+	present := render.Tag("div", map[string]string{"id": "logs-present", "hidden": ""}, ui.Stack(ui.StackConfig{Gap: ui.GapLG},
+		ui.Cluster(ui.ClusterConfig{}, button("clear-logs", "Clear"), button("ask-logs", "Refresh"), value("logs-state")),
+		table("logs", "Server log", "No log lines yet.",
+			ui.Column{Key: "time", Header: "Time", Fit: true, Phone: ui.PhoneDetail},
+			ui.Column{Key: "level", Header: "Level", Fit: true, Phone: ui.PhoneLead},
+			ui.Column{Key: "line", Header: "Line", Wrap: true, Phone: ui.PhoneTitle},
+		),
+	))
+	return view("logs", "Logs", absent, present)
+}
+
 func serverView() render.HTML {
 	absent := render.Tag("div", map[string]string{"id": "server-absent"}, ui.EmptyState(ui.EmptyStateConfig{
 		Title:       "The server's tools do not answer",
-		Description: "Run the app with gofastr dev on this machine to see its pages and logs here.",
+		Description: "Run the app with gofastr dev on this machine to see its pages here.",
 	}))
 	present := render.Tag("div", map[string]string{"id": "server-present", "hidden": ""}, ui.Stack(ui.StackConfig{Gap: ui.GapLG},
 		ui.DetailList(ui.DetailListConfig{Inline: true, Items: []ui.DetailItem{
@@ -129,11 +146,6 @@ func serverView() render.HTML {
 			{Label: "Source", Value: value("server-source")},
 			{Label: "Build", Value: value("server-build")},
 		}}),
-		table("logs", "Latest log lines", "No log lines. An app without battery/log keeps none.",
-			ui.Column{Key: "time", Header: "Time", Fit: true, Phone: ui.PhoneDetail},
-			ui.Column{Key: "level", Header: "Level", Fit: true, Phone: ui.PhoneLead},
-			ui.Column{Key: "line", Header: "Line", Wrap: true, Phone: ui.PhoneTitle},
-		),
 		table("pages", "Pages", "The app registers no pages.",
 			ui.Column{Key: "path", Header: "Path", Wrap: true, Phone: ui.PhoneTitle},
 			ui.Column{Key: "type", Header: "Screen", Wrap: true, Phone: ui.PhoneSubtitle},
@@ -141,7 +153,7 @@ func serverView() render.HTML {
 			ui.Column{Key: "policies", Header: "Policies", Fit: true, Align: "end"},
 		),
 	))
-	return view("server", "Server", button("ask-server", "Refresh"), absent, present)
+	return view("server", "Server", ui.Cluster(ui.ClusterConfig{}, button("ask-server", "Refresh")), absent, present)
 }
 
 func view(id, label string, children ...render.HTML) render.HTML {
@@ -153,7 +165,7 @@ func view(id, label string, children ...render.HTML) render.HTML {
 }
 
 func button(id, label string) render.HTML {
-	return ui.Cluster(ui.ClusterConfig{}, ui.Button(ui.ButtonConfig{ID: id, Label: label, Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}))
+	return ui.Button(ui.ButtonConfig{ID: id, Label: label, Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall})
 }
 
 func value(id string) render.HTML {

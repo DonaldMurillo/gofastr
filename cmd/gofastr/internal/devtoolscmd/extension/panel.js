@@ -4,6 +4,7 @@
 (() => {
   'use strict';
   const PULL_MS = 500, ANSWER_MS = 100, ANSWER_TRIES = 100, MAX_ROWS = 500;
+  const LOG_MS = 1000, LOG_RETRY_MS = 3000, LOG_OVERLAP_MS = 2000;
   const inspected = chrome.devtools.inspectedWindow;
   const $ = (id) => document.getElementById(id);
 
@@ -65,13 +66,14 @@
     }
     scrollTo(0, 0);
     if (shown === 'server') askServer();
+    if (shown === 'logs') followLogs();
   }
   window.addEventListener('hashchange', show);
 
   // === Page, signals and events =========================================
   const TONES = { island: 'info', poll: 'warning', widget: 'success', component: 'neutral' };
   const clock = (at) => new Date(at).toLocaleTimeString([], { hour12: false }) + '.' + String(at % 1000 | 0).padStart(3, '0');
-  let events = [], loaded = 0, path = '';
+  let events = [], loaded = 0, path = '', origin = '', live = false;
 
   function say(id, value) {
     $(id).textContent = value;
@@ -98,11 +100,17 @@
     draw('signals', state.signals.map((s) => ({
       ...s, bound: String(s.bound), trust: s.untrusted ? { tone: 'warning', label: 'untrusted' } : '',
     })));
+    const reloaded = state.loaded !== loaded, moved = state.path !== path;
     addEvents(state);
     draw('events', events);
-    const moved = state.path !== path;
     path = state.path;
+    live = state.dev;
+    if (state.origin !== origin) {
+      origin = state.origin;
+      forgetLogs();
+    }
     if (moved && shown === 'server') askServer();
+    if (reloaded && shown === 'logs') followLogs();
   }
 
   async function pull() {
@@ -193,28 +201,28 @@
   let asks = 0;
   const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
+  // ask resolves to the tool's answer, null when the server refuses it, and
+  // undefined when no server answers.
   async function ask(tool, args) {
     const id = ++asks;
     await call('ask', id, tool, args);
     for (let i = 0; i < ANSWER_TRIES; i++) {
       const got = await call('answer', id);
       if (got) {
-        if (got.error || got.failed) return null;
+        if (got.lost) return undefined;
+        if (got.refused) return null;
         try { return JSON.parse(got.text); } catch { return null; }
       }
       await pause(ANSWER_MS);
     }
-    return null;
+    return undefined;
   }
-
-  const LEVELS = { ERROR: 'danger', WARN: 'warning', INFO: 'info' };
-  const logLine = (e) => [e.msg, e.method, e.path, e.status, e.error].filter(Boolean).join(' ');
 
   let round = 0;
   async function askServer() {
     const mine = ++round;
-    const [route, pages, logs, dev] = await Promise.all([
-      ask('app_find_route', { path: path.split('?')[0] }), ask('app_pages', {}), ask('log_recent', {}), ask('dev_status', {}),
+    const [route, pages, dev] = await Promise.all([
+      ask('app_find_route', { path: path.split('?')[0] }), ask('app_pages', {}), ask('dev_status', {}),
     ]);
     if (mine !== round) return;
     const answered = !!(route || pages);
@@ -224,15 +232,79 @@
     say('server-source', route?.source || '—');
     say('server-build', dev ? dev.phase + ', build ' + dev.build : 'not under gofastr dev');
     draw('pages', (pages?.pages || []).map((p) => ({ path: p.path, type: p.type, source: p.source, policies: p.policies ? String(p.policies) : '' })));
-    draw('logs', (logs?.entries || []).toReversed().map((e) => ({
-      time: clock(Date.parse(e.time)), level: { tone: LEVELS[e.level] || 'neutral', label: String(e.level) }, line: logLine(e),
-    })));
   }
+
+  // === Logs =============================================================
+  const LEVELS = { ERROR: 'danger', WARN: 'warning', INFO: 'info' };
+  let lines = [], newest = 0, last = new Set(), turn = 0, hidden = false;
+
+  function forgetLogs() {
+    lines = [];
+    newest = 0;
+    last = new Set();
+    draw('logs', lines);
+  }
+
+  function logValue(value) {
+    if (typeof value === 'string' && /^[^\s"=]+$/.test(value)) return value;
+    return JSON.stringify(value);
+  }
+
+  function logLine({ time, level, msg, stack, ...rest }) {
+    if (msg === 'http.access') return [msg, rest.method, rest.path, rest.status, rest.dur_ms + ' ms'].join(' ');
+    return [msg, ...Object.entries(rest).map(([key, value]) => key + '=' + logValue(value))].join(' ');
+  }
+
+  // Lines can reach the log a little out of order, so each question goes
+  // back over the last moments and the lines of the last answer are skipped.
+  function addLogs(entries) {
+    const answer = new Set();
+    for (const e of entries) {
+      const key = JSON.stringify(e);
+      answer.add(key);
+      if (last.has(key)) continue;
+      newest = Math.max(newest, Date.parse(e.time));
+      lines.unshift({ time: clock(Date.parse(e.time)), level: { tone: LEVELS[e.level] || 'neutral', label: String(e.level) }, line: logLine(e) });
+    }
+    last = answer;
+    lines.length = Math.min(lines.length, MAX_ROWS);
+    draw('logs', lines);
+  }
+
+  function showLogState(answer) {
+    const waiting = answer === undefined && live;
+    $('logs-absent').hidden = !!answer || waiting;
+    $('logs-present').hidden = !answer && !waiting;
+    if (waiting) fill($('logs-state'), { tone: 'warning', label: 'waiting for the server' });
+    else fill($('logs-state'), live ? { tone: 'success', label: 'live' } : { tone: 'neutral', label: 'not live' });
+  }
+
+  // followLogs asks once, and under gofastr dev goes on asking while the
+  // Logs tab is in view.
+  async function followLogs() {
+    const mine = ++turn;
+    while (mine === turn && shown === 'logs' && !hidden) {
+      const since = newest ? { since_ts: new Date(newest - LOG_OVERLAP_MS).toISOString() } : {};
+      const answer = await ask('log_filter', { limit: MAX_ROWS, ...since });
+      if (mine !== turn) return;
+      if (answer) addLogs(answer.entries);
+      showLogState(answer);
+      if (!live || answer === null) return;
+      await pause(answer ? LOG_MS : LOG_RETRY_MS);
+    }
+  }
+  window.addEventListener('panelhidden', () => { hidden = true; });
+  window.addEventListener('panelshown', () => {
+    hidden = false;
+    if (shown === 'logs') followLogs();
+  });
 
   // === Buttons ==========================================================
   const PRESSES = {
     'clear-requests': () => draw('requests', requests = []),
     'clear-events': () => draw('events', events = []),
+    'clear-logs': () => draw('logs', lines = []),
+    'ask-logs': followLogs,
     'ask-server': askServer,
   };
   document.addEventListener('click', (e) => {

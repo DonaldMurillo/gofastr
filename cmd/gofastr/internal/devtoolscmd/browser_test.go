@@ -15,6 +15,7 @@ import (
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 
+	"github.com/DonaldMurillo/gofastr/battery/log"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/island"
@@ -47,7 +48,7 @@ func (s staticText) Render() render.HTML { return render.Text(string(s)) }
 var _ component.Component = homeScreen{}
 
 // devApp serves a two-page app as gofastr dev runs one.
-func devApp(t *testing.T) (*uihost.UIHost, string) {
+func devApp(t *testing.T) (*framework.App, *uihost.UIHost, string) {
 	t.Helper()
 	record, err := devstate.NewRecorder(t.TempDir(), "127.0.0.1:1")
 	if err != nil {
@@ -64,6 +65,7 @@ func devApp(t *testing.T) (*uihost.UIHost, string) {
 	site.Register("/next", nextScreen{}, nil)
 	host := uihost.New(site)
 	fw := framework.NewApp()
+	fw.RegisterPlugin(log.New(log.Config{Sinks: []log.Sink{log.NewRingSink(1)}, Console: log.ConsoleOff}))
 	fw.Mount(host)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -77,7 +79,7 @@ func devApp(t *testing.T) (*uihost.UIHost, string) {
 		_ = fw.Shutdown(ctx)
 		<-served
 	})
-	return host, "http://" + ln.Addr().String()
+	return fw, host, "http://" + ln.Addr().String()
 }
 
 func eval[T any](t *testing.T, ctx context.Context, expr string, opts ...chromedp.EvaluateOption) (out T) {
@@ -109,7 +111,7 @@ func TestRecorderLeavesThePageAsItFoundIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, url := devApp(t)
+	_, _, url := devApp(t)
 	ctx := chromedptest.Context(t)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(url))
 	if err := chromedptest.Poll(ctx, `!!window.__gofastr?._signals`, 30*time.Second); err != nil {
@@ -250,7 +252,7 @@ func TestPanelInDevTools(t *testing.T) {
 	if err := write(dir); err != nil {
 		t.Fatal(err)
 	}
-	host, url := devApp(t)
+	fw, host, url := devApp(t)
 	d := openDevTools(t, dir, url)
 	tab := func(name string) { eval[any](t, d.panel, `document.querySelector('nav a[href="#`+name+`"]').click()`) }
 
@@ -287,6 +289,32 @@ func TestPanelInDevTools(t *testing.T) {
 	if eval[bool](t, d.panel, rows("requests", "/mcp")) {
 		t.Error("the Requests tab lists the panel's own calls")
 	}
+
+	tab("logs")
+	waitFor(t, d.panel, "a line from before the tab was open", rows("logs", "INFO", "http.access GET /next 200"))
+	waitFor(t, d.panel, "the live badge", `document.getElementById('logs-state').textContent === 'live'`)
+	for _, order := range []string{"first", "second"} {
+		fw.Logger().Error("order failed", "order", order, "reason", hostile)
+		waitFor(t, d.panel, "the "+order+" new line", rows("logs", "ERROR", "order failed order="+order, `<img src=x id=injected>`))
+	}
+	if n := eval[int](t, d.panel, `[...document.querySelectorAll('[data-table=logs] tbody tr')].filter((r) => r.textContent.includes('order=first')).length`); n != 1 {
+		t.Errorf("the first line is listed %d times, want once", n)
+	}
+	if eval[bool](t, d.panel, `!!document.getElementById('injected')`) {
+		t.Error("SECURITY: [markup-injection] the panel parsed a log line as HTML")
+	}
+	if eval[bool](t, d.panel, rows("logs", "/mcp")) {
+		t.Error("the Logs tab lists the panel's own calls")
+	}
+	eval[any](t, d.front, `(async () => { window.__gofastrTab = __view.tabbedPane.selectedTabId; await __view.showPanel('elements'); })()`, chromedp.EvalAwaitPromise)
+	time.Sleep(500 * time.Millisecond)
+	fw.Logger().Info("logged out of view")
+	time.Sleep(2500 * time.Millisecond)
+	if eval[bool](t, d.panel, rows("logs", "logged out of view")) {
+		t.Error("the panel went on asking for log lines behind another DevTools tab")
+	}
+	eval[any](t, d.front, `(async () => { await __view.showPanel(__gofastrTab); })()`, chromedp.EvalAwaitPromise)
+	waitFor(t, d.panel, "the line logged out of view", rows("logs", "logged out of view"))
 
 	eval[any](t, d.page, `history.back()`)
 	tab("page")
