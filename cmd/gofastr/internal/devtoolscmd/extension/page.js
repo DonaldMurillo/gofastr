@@ -29,14 +29,14 @@ function recordPage() {
     return el.id ? tag + '#' + el.id : tag + (el.classList.length ? '.' + el.classList[0] : '');
   }
 
-  // text writes a value as JSON.stringify would, and stops at MAX_TEXT.
+  // text writes a value as JSON.stringify would, and stops at MAX_TEXT. It
+  // does not throw to stop, or DevTools could pause the app there.
   function text(value) {
     const open = new Set();
     let out = '', reads = 0;
     const full = () => out.length > MAX_TEXT || reads > MAX_READS;
     function put(more) {
-      out += more;
-      if (full()) throw open;
+      if (!full()) out += more;
     }
     function write(v) {
       if (typeof v === 'string') return put(JSON.stringify(v.slice(0, MAX_TEXT + 1)));
@@ -45,7 +45,7 @@ function recordPage() {
       open.add(v);
       const keys = Array.isArray(v) ? null : Object.keys(v);
       put(keys ? '{' : '[');
-      for (let i = 0, comma = ''; i < (keys || v).length; i++) {
+      for (let i = 0, size = (keys || v).length, comma = ''; i < size && !full(); i++) {
         reads++;
         const member = plain(v, keys ? keys[i] : String(i));
         if (keys && member === undefined) continue;
@@ -62,15 +62,16 @@ function recordPage() {
     }
     try {
       write(plain({ '': value }, ''));
-      return out;
+      return full() ? out.slice(0, MAX_TEXT) + '…' : out;
     } catch {
-      return full() ? out.slice(0, MAX_TEXT) + '…' : '[' + typeof value + ']';
+      return '[' + typeof value + ']';
     }
   }
 
   function plain(holder, key) {
     let v = holder[key];
-    if (typeof v?.toJSON === 'function') v = v.toJSON(key);
+    const own = Object(v) === v || typeof v === 'bigint' ? v.toJSON : null;
+    if (typeof own === 'function') v = own.call(v, key);
     if (v instanceof Node) return v instanceof Element ? '<' + name(v) + '>' : v.nodeName;
     if (typeof v === 'bigint') return String(v) + 'n';
     return typeof v === 'function' || typeof v === 'symbol' ? undefined : v;
@@ -244,7 +245,7 @@ function recordPage() {
     Object.assign(box.style, {
       position: 'fixed', inset: 'auto',
       margin: '0', padding: '0', border: '0', outline: '2px solid #2563eb', background: 'rgb(37 99 235 / .15)',
-      pointerEvents: 'none', zIndex: '2147483647',
+      pointerEvents: 'none', transition: 'none', zIndex: '2147483647',
     });
     box.setAttribute('aria-hidden', 'true');
     box.popover = 'manual';
