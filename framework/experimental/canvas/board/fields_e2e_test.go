@@ -113,6 +113,13 @@ const (
 	text   = `el('a', 'input').value`
 	person = `[el('c', '[role=combobox]').value, el('c', '[type=hidden]').value]`
 	pause  = `new Promise((r) => setTimeout(() => r(true), 500))`
+	// late makes an answer whose text comes when its end is called.
+	late = `window.late = (text) => {
+		let to;
+		const answer = new Response(new ReadableStream({ start: (it) => { to = it; } }), { headers: { 'Content-Type': 'text/html' } });
+		answer.end = () => { to.enqueue(new TextEncoder().encode(text)); to.close(); };
+		return answer;
+	}; `
 )
 
 // A field that saves as the reader types saves all of it, whatever answer comes
@@ -340,6 +347,7 @@ func TestARefusalAfterAnUpdate(t *testing.T) {
 			{"was refused after two updates", `put(''); await new Promise(requestAnimationFrame); gates[0](refusal())`, "x,,true,1"},
 			{"was refused, and the update has the text", `put('x'); await new Promise(requestAnimationFrame); gates[0](refusal())`, "x,x,false,0"},
 			{"was refused after the reader sent the new form", `one('sent').form.requestSubmit(); while (gates.length < 2) await new Promise(requestAnimationFrame); gates[0](refusal())`, "x,,false,0"},
+			{"was refused after the reader reset the new form", `one('sent').form.reset(); gates[0](refusal())`, ",,false,0"},
 		} {
 			chromedptest.MustDo(t, tab, do(`swap(); hold(); window.page = (value) => window.first.replace('Some text', '<form data-hui-leave-guard `+form+`><input name="sent" value="' + value + '"><input name="later" value="' + value + '"></form>')`), poll(frames), do(`put('')`), poll(`!!window.__gofastr.loadedModules['headless-leaveguard']`), poll(frames),
 				do(`one('sent').value = 'x'; one('sent').form.requestSubmit()`), poll(`gates.length === 1`), do(`put('')`), poll(frames), do(`window.heard = 0; (async () => { `+tc.then+` })()`), poll(frames), poll(frames), poll(frames))
@@ -349,20 +357,33 @@ func TestARefusalAfterAnUpdate(t *testing.T) {
 			chromedptest.MustDo(t, tab, do(`gates.forEach((go) => go(refusal()))`), poll(frames))
 		}
 	}
+	// The server took it before the update, and its answer ends after that.
+	chromedptest.MustDo(t, tab, do(late+`swap(); hold(); window.page = (value) => window.first.replace('Some text', '<form data-hui-leave-guard data-cui-rpc="/other" data-cui-rpc-method="POST"><input name="sent" value="' + value + '"><input name="later"></form>'); put('')`), poll(frames),
+		do(`one('sent').value = 'x'; one('sent').form.requestSubmit()`), poll(`gates.length === 1`), do(`window.taken = 0; document.addEventListener('gofastr:formresult', () => taken++); window.answer = late('ok'); gates[0](answer)`), poll(`taken === 1`),
+		do(`put('')`), poll(frames), do(`window.heard = 0; answer.end()`), poll(frames), poll(frames))
+	if got := ask(t, tab, asks); got != "x,,false,0" {
+		t.Errorf("after an update between the status and the end of an answer, the fields hold, the page asks, and the form heard: %s", got)
+	}
+	collected := func(when string) {
+		for i := 0; i < 20 && ask(t, tab, `!!old.deref()`) == "true"; i++ {
+			chromedptest.MustDo(t, tab, poll(`new Promise((r) => setTimeout(() => r(true), 100))`), chromedptest.Send(heapprofiler.CollectGarbage, cdp.Empty{}))
+		}
+		if got := ask(t, tab, `!!old.deref()`); got != "false" {
+			t.Errorf("%s the page holds on to a field of a board before", when)
+		}
+	}
 	// A form around the board stays, but its fields are new, so the runtime does
 	// not say that the server took them.
 	chromedptest.MustDo(t, tab, do(`hold(); const region = document.querySelector('#region'), form = document.createElement('form'); form.method = 'post'; form.action = '/other'; form.setAttribute('data-cui-spa', ''); region.before(form); form.append(region);
 		window.page = (value) => window.first.replace('Some text', '<input name="sent" value="' + value + '">'); put('')`), poll(frames), do(`one('sent').value = 'x'; one('sent').form.requestSubmit()`), poll(`gates.length === 1`), do(`put('')`), poll(frames),
-		do(`window.old = new WeakRef(one('sent')); window.heard = 0; put('')`), poll(frames), do(`gates[0](new Response(''))`), poll(frames), poll(frames))
+		do(`window.old = new WeakRef(one('sent')); put('')`), poll(frames))
+	collected("while a save is out")
+	chromedptest.MustDo(t, tab, do(`window.old = new WeakRef(one('sent')); window.heard = 0; gates[0](new Response(''))`), poll(frames), poll(frames))
 	if got := ask(t, tab, `[one('sent').value, heard]`); got != "x,1" {
 		t.Errorf("after the save of a form around the board the field holds, and says it changed: %s", got)
 	}
-	for i := 0; i < 20 && ask(t, tab, `!!old.deref()`) == "true"; i++ {
-		chromedptest.MustDo(t, tab, poll(`new Promise((r) => setTimeout(() => r(true), 100))`), chromedptest.Send(heapprofiler.CollectGarbage, cdp.Empty{}))
-	}
-	if got := ask(t, tab, `!!old.deref()`); got != "false" {
-		t.Error("the page holds on to a field of a board before")
-	}
+	chromedptest.MustDo(t, tab, do(`put('')`), poll(frames))
+	collected("after a save")
 	// One that saves as the reader types is not sent again.
 	_, tab = openFields(t)
 	chromedptest.MustDo(t, tab, do(`hold(); el('a', 'input').focus()`), write("no"), poll(`gates.length === 1`), do(`swap()`), poll(frames), do(`gates[0](refusal())`), poll(pause), poll(pause))

@@ -106,10 +106,13 @@
     Object.assign(item, { ok: null, dropped: false });
     going.set(copy, item);
     for (const input of copy.querySelectorAll('input')) input.value = item.values[input.name];
+    const before = NS.getSignal(signalOf(copy));
     const end = item.end = () => {
       b.out = null;
-      // rpc.js says this of an answer that broke off after its status.
-      if (NS.getSignal(signalOf(copy))?.ok === false) item.ok = false;
+      // rpc.js says this of an answer that broke off after its status. The one
+      // before can be of an earlier request.
+      const now = NS.getSignal(signalOf(copy));
+      if (now !== before && now?.ok === false) item.ok = false;
       if (!item.dropped) done(b, item);
       over(copy, b);
     };

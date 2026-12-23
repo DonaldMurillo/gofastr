@@ -19,19 +19,19 @@ import (
 )
 
 func TestFlowsAreReadAsWritten(t *testing.T) {
-	for _, text := range []string{startFlow, "~", "order1--40-0-1~", "order1-0-0_if2-8000--8000-2~1next2"} {
+	for _, text := range []string{startFlow, "~none", "order1--40-0-1~none", "order1-0-0_if2-8000--8000-2~1next2"} {
 		f, err := readFlow(text)
 		if err != nil || f.String() != text {
 			t.Errorf("%q comes back as %q, %v", text, f, err)
 		}
 	}
 	for _, text := range []string{
-		"x~", "order1~", "order0-1-1~", "order1-1-1_order1-2-2~", "nothing1-1-1~", "order1-1-1-2~", "order1-8001-1~", "order1-1-8001~", "order1-1-1 ~",
+		"x~none", "order1~none", "order0-1-1~none", "order1-1-1_order1-2-2~none", "nothing1-1-1~none", "order1-1-1-2~none", "order1-8001-1~none", "order1-1-8001~none", "order1-1-1 ~none",
 		"order1-1-1~1next1", "order1-1-1_mail2-1-1~1yes2", "order1-1-1_mail2-1-1~2next1", "order1-1-1~1next2", "order1-1-1_mail2-1-1~1next2_1next2",
 		"mail1-1-1_mail2-1-1~1next2_2next1", "order1-1-1_mail2-1-1~x",
-		strings.TrimSuffix(strings.Repeat("order1-1-1_", 25), "_") + "~",
+		strings.TrimSuffix(strings.Repeat("order1-1-1_", 25), "_") + "~none",
 		// String writes none of these.
-		"", "order1-1-1", "order1-01-1~", "order1--0-1~", "order1-1-1-0~",
+		"", "order1-1-1", "order1-1-1~", "~", "order1-1-1_mail2-1-1~1next2_none", "order1-01-1~none", "order1--0-1~none", "order1-1-1-0~none",
 	} {
 		if f, err := readFlow(text); err == nil {
 			t.Errorf("%q is read as %q", text, f)
@@ -40,7 +40,7 @@ func TestFlowsAreReadAsWritten(t *testing.T) {
 }
 
 func TestAWorkflowAddressIsReadOrRefused(t *testing.T) {
-	const flow = "flow=order1-1-1~"
+	const flow = "flow=order1-1-1~none"
 	for query, want := range map[string]string{
 		"": "?flow=" + startFlow, "utm_source=mail": "?flow=" + startFlow, flow: "?" + flow, "run=1&" + flow: "?" + flow + "&run=1",
 	} {
@@ -95,10 +95,10 @@ func TestWorkflowEdits(t *testing.T) {
 		"connect half":           {"connect", "&from=2", "must name two nodes"},
 		"add":                    {"add", "&kind=chat", "order1-40-40_mail2-340-40_wait3-340-200_chat4-640-40~1next2"},
 		"add what nobody knows":  {"add", "&kind=x", "This is not a workflow."},
-		"remove":                 {"remove", "&step=2", "order1-40-40_wait3-340-200~"},
+		"remove":                 {"remove", "&step=2", "order1-40-40_wait3-340-200~none"},
 		"remove what is gone":    {"remove", "&step=9", "That step is gone."},
 		"cut one before all":     {"cut", "&wire=-1", "That wire is gone."},
-		"cut":                    {"cut", "&wire=0", strings.TrimSuffix(flow, "1next2")},
+		"cut":                    {"cut", "&wire=0", strings.TrimSuffix(flow, "1next2") + "none"},
 		"cut what is gone":       {"cut", "&wire=1", "That wire is gone."},
 		"choose":                 {"choose", "&step=2&choice=Accounts", "order1-40-40_mail2-340-40-2_wait3-340-200~1next2"},
 		"choose what is not one": {"choose", "&step=2&choice=x", "That is not one of the choices."},
@@ -107,6 +107,13 @@ func TestWorkflowEdits(t *testing.T) {
 		"run":                    {"run", "", flow + "&run=1"},
 		"stop":                   {"run", "&run=1", flow},
 		"start again":            {"start", "&run=1", startFlow},
+		"move by another name":   {"move", "&node=02&x=1&y=1", "That step is gone."},
+		"remove by another name": {"remove", "&step=%2B2", "That step is gone."},
+		"cut by another name":    {"cut", "&wire=00", "That wire is gone."},
+		"choose by another name": {"choose", "&step=02&choice=Accounts", "That step is gone."},
+		"connect by another":     {"connect", "&from=2&out=next&to=03&in=in", "That step is gone."},
+		"move two":               {"move", "&node=2&node=3&x=1&y=1", "That says two things at once."},
+		"remove two":             {"remove", "&step=2&step=2", "That says two things at once."},
 		"run in no known way":    {"tidy", "&run=2", "This is not a workflow."},
 	} {
 		got := edit(t, tc.what, flow, tc.query)
@@ -126,10 +133,10 @@ func TestWorkflowEdits(t *testing.T) {
 	if r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/__site/workflow/tidy", nil)); w.Code != http.StatusUnprocessableEntity {
 		t.Errorf("an edit of nothing: %d, %s", w.Code, w.Body)
 	}
-	if got := edit(t, "remove", flow+"_2next3", "&step=2"); got != "order1-40-40_wait3-340-200~" {
+	if got := edit(t, "remove", flow+"_2next3", "&step=2"); got != "order1-40-40_wait3-340-200~none" {
 		t.Errorf("without a step that has wires both ways: %s", got)
 	}
-	if got := edit(t, "add", "order1-100-50~", "&kind=chat"); got != "order1-100-50_chat2-340-40~" {
+	if got := edit(t, "add", "order1-100-50~none", "&kind=chat"); got != "order1-100-50_chat2-340-40~none" {
 		t.Errorf("a new step next to one that was moved: %s", got)
 	}
 	full := startFlow
@@ -158,7 +165,7 @@ func TestOrdersGoThroughTheFlow(t *testing.T) {
 		"order1-0-0_if2-0-0_if3-0-0-1_mail4-0-0_mail5-0-0~1next2_2yes3_3yes4_3no5":                          {20, 14, 8, 6},
 		"order1-0-0_if2-0-0-1_if3-0-0_mail4-0-0_mail5-0-0~1next2_2yes3_3yes4_3no5":                          {20, 8, 8, 0},
 		"order1-0-0_if2-0-0-1_if3-0-0-2_mail4-0-0_mail5-0-0~1next2_2no3_3yes4_3no5":                         {20, 12, 0, 12},
-		"order1-0-0_mail2-0-0~": nil,
+		"order1-0-0_mail2-0-0~none": nil,
 	} {
 		f, err := readFlow(text)
 		if err != nil {
@@ -203,7 +210,7 @@ func TestAKnottedFlow(t *testing.T) {
 }
 
 func TestStepsOfAKindAreNumbered(t *testing.T) {
-	f, err := readFlow("mail1-0-0_wait3-0-0_mail2-0-0_mail5-0-0~")
+	f, err := readFlow("mail1-0-0_wait3-0-0_mail2-0-0_mail5-0-0~none")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,8 +321,9 @@ func TestABadWorkflowAddressIsRefused(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/examples/workflow?flow=x"), pageReady(),
+		waitFor(`document.title.startsWith('No workflow at this address')`),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('main .fui-empty-state a').click()`),
-		waitFor(`location.search === '' && document.querySelectorAll('[data-fui-board-node]').length === 5`),
+		waitFor(`location.search === '' && document.title.startsWith('Workflow editor') && document.querySelectorAll('[data-fui-board-node]').length === 5`),
 	); err != nil {
 		t.Error("the first workflow does not open from there: ", err)
 	}
