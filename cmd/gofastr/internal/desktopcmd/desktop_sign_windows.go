@@ -3,12 +3,9 @@
 package desktopcmd
 
 import (
-	"archive/zip"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -80,61 +77,4 @@ func compareNumeric(a, b string) int {
 		return len(a) - len(b)
 	}
 	return strings.Compare(a, b)
-}
-
-func zipWindowsBundle(outDir, name, dest string) error {
-	root := path.Clean(name)
-	if root != name || root == "." || root == ".." || strings.ContainsAny(root, `/\:`) {
-		return fmt.Errorf("app name %q cannot name an archive directory", name)
-	}
-	f, err := os.CreateTemp(filepath.Dir(dest), ".zip-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	zw := zip.NewWriter(f)
-	write := func() error {
-		dir := &zip.FileHeader{Name: root + "/"}
-		dir.SetMode(os.ModeDir | 0o755)
-		if _, err := zw.CreateHeader(dir); err != nil {
-			return err
-		}
-		for _, file := range []string{root + ".exe", "WebView2Loader.dll"} {
-			hdr := &zip.FileHeader{Name: path.Join(root, file), Method: zip.Deflate}
-			hdr.SetMode(0o755)
-			w, err := zw.CreateHeader(hdr)
-			if err != nil {
-				return err
-			}
-			src, err := os.Open(filepath.Join(outDir, file))
-			if err != nil {
-				return err
-			}
-			_, err = io.Copy(w, src)
-			src.Close()
-			if err != nil {
-				return err
-			}
-		}
-		return zw.Close()
-	}
-	if err := write(); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	//gofastr:allow(worldreadable) a distributed archive is a public artifact: it is the update download, holds no state or secret
-	if err := os.Chmod(tmp, 0o644); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := replaceArtifact(tmp, dest); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
 }

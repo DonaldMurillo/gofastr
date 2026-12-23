@@ -2,8 +2,13 @@ package linuxbundle_test
 
 import (
 	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/linuxbundle"
@@ -101,6 +106,153 @@ func TestOpenInstalledRefusesAChangedInstallation(t *testing.T) {
 			t.Fatal("receipt does not carry the launcher digest")
 		}
 	})
+}
+
+// withTools is a bundle that ships a helper program and a data file.
+func withTools(version string) linuxbundletest.Spec {
+	spec := linuxbundletest.Default(version)
+	spec.Resources = []linuxbundletest.Entry{
+		{Name: "resources/tools/bin/cc", Mode: 0o755, Data: []byte("#!/bin/sh\necho " + version + "\n")},
+		{Name: "resources/tools/lib/a.h", Mode: 0o644, Data: []byte("a")},
+	}
+	return spec
+}
+
+func TestOpenAcceptsOnlyResourcesBesideThePayload(t *testing.T) {
+	entry := func(name string, mode int64) linuxbundletest.Entry {
+		return linuxbundletest.Entry{Name: name, Mode: mode, Data: []byte("x")}
+	}
+	open := func(t *testing.T, resources ...linuxbundletest.Entry) error {
+		t.Helper()
+		spec := linuxbundletest.Default("1.0.0")
+		spec.Resources = resources
+		b, err := linuxbundle.Open(linuxbundletest.WriteSource(t, t.TempDir(), linuxbundletest.Entries(spec)), false, true)
+		if err == nil {
+			b.Close()
+		}
+		return err
+	}
+	for _, ok := range []linuxbundletest.Entry{entry("resources/a", 0o644), entry("resources/deep/er/tool", 0o755), entry("resources/manifest.json", 0o644)} {
+		if err := open(t, ok); err != nil {
+			t.Errorf("%s: %v", ok.Name, err)
+		}
+	}
+	for _, bad := range []linuxbundletest.Entry{entry("extra.txt", 0o644), entry("bin/tool", 0o755), entry("other/a", 0o644), entry("resources", 0o644), entry("resources/a", 0o600), entry("resources/a\nb", 0o644)} {
+		if err := open(t, bad); err == nil {
+			t.Errorf("%q at %o: accepted", bad.Name, bad.Mode)
+		}
+	}
+	for name, change := range map[string]func(dir string) error{
+		"an unlisted folder": func(dir string) error { return os.Mkdir(filepath.Join(dir, "resources", "empty"), 0o700) },
+		"an unlisted file": func(dir string) error {
+			return os.WriteFile(filepath.Join(dir, "resources", "tools", "extra"), nil, 0o600)
+		},
+		"a changed helper": func(dir string) error {
+			return os.WriteFile(filepath.Join(dir, "resources", "tools", "bin", "cc"), []byte("evil"), 0o600)
+		},
+		"a missing helper": func(dir string) error { return os.Remove(filepath.Join(dir, "resources", "tools", "bin", "cc")) },
+	} {
+		dir := linuxbundletest.WriteSource(t, t.TempDir(), linuxbundletest.Entries(withTools("1.0.0")))
+		if err := change(dir); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := linuxbundle.Open(dir, false, true); err == nil {
+			b.Close()
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestOpenNeedsEveryFixedFile(t *testing.T) {
+	spec := withTools("1.0.0")
+	entries := linuxbundletest.Entries(spec)
+	for i, e := range entries {
+		if e.Name == linuxbundle.ManifestName {
+			continue
+		}
+		var m linuxbundle.Manifest
+		if err := json.Unmarshal(entries[len(entries)-1].Data, &m); err != nil {
+			t.Fatal(err)
+		}
+		short, err := linuxbundle.WithManifest(m, slices.Delete(slices.Clone(entries[:len(entries)-1]), i, i+1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := linuxbundle.Open(linuxbundletest.WriteSource(t, t.TempDir(), short), false, true)
+		if err == nil {
+			b.Close()
+		}
+		if optional := strings.HasPrefix(e.Name, "resources/"); (err == nil) != optional {
+			t.Errorf("a bundle without %s: %v", e.Name, err)
+		}
+	}
+}
+
+// populated installs spec's bundle in a new directory with Populate and
+// answers what it created, in order, the receipt last.
+func populated(t *testing.T, spec linuxbundletest.Spec) (dest *os.Root, created []string) {
+	t.Helper()
+	src, err := linuxbundle.Open(linuxbundletest.WriteSource(t, t.TempDir(), linuxbundletest.Entries(spec)), false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if dest, err = os.OpenRoot(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { dest.Close() })
+	if created, err = linuxbundle.Populate(src, dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := linuxbundle.WriteReceipt(dest, linuxbundle.NewReceipt(spec.ID, src.RawManifest, nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	return dest, append(created, linuxbundle.ReceiptName)
+}
+
+func TestPopulateWritesResourcesOwnerOnly(t *testing.T) {
+	spec := withTools("1.0.0")
+	dest, created := populated(t, spec)
+	openInstalled := func() error {
+		b, _, err := linuxbundle.OpenInstalled(dest.Name(), spec.ID)
+		if err == nil {
+			b.Close()
+		}
+		return err
+	}
+	if err := openInstalled(); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range []string{"resources", "resources/tools", "resources/tools/bin"} {
+		opened := dest.Chmod(folder, 0o755)
+		if openInstalled() == nil {
+			t.Errorf("%s open to others: accepted", folder)
+		}
+		if err := errors.Join(opened, dest.Chmod(folder, 0o700)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range slices.Backward(created) {
+		if err := dest.Remove(name); err != nil {
+			t.Fatalf("removing what Populate created, last first: %v", err)
+		}
+	}
+}
+
+func TestManifestSizeIsCheckedWhenBuilding(t *testing.T) {
+	spec := linuxbundletest.Default("1.0.0")
+	entries := linuxbundletest.Entries(spec)
+	entries = entries[:len(entries)-1]
+	for i := range linuxbundle.MaxManifest / 400 {
+		entries = append(entries, linuxbundletest.Entry{Name: fmt.Sprintf("resources/%0240d", i), Mode: 0o644})
+	}
+	if _, err := linuxbundle.WithManifest(linuxbundle.Manifest{ID: spec.ID}, entries); err == nil {
+		t.Fatal("built a manifest Open refuses")
+	}
 }
 
 func TestOpenDirectoryRefusesAnUnsafeChain(t *testing.T) {
