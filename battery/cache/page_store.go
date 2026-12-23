@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// runningPages counts the GETs being answered, by cache and page key, across
-// every middleware in the process, so that an eviction reaches them: a GET
-// that started before a write may have read what the write replaced.
 var runningPages = struct {
 	sync.Mutex
 	m map[string]*runningPage
@@ -54,14 +51,12 @@ func (s pageStore) drop(key string) {
 	_ = s.cache.Delete(context.Background(), key)
 }
 
-// pageFill is one GET's claim to store its page.
 type pageFill struct {
 	pageStore
 	key  string
 	page *runningPage
 }
 
-// begin is called before the handler reads anything, and end when it is done.
 func (s pageStore) begin(key string) pageFill {
 	runningPages.Lock()
 	defer runningPages.Unlock()

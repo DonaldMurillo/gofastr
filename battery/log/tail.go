@@ -10,9 +10,6 @@ import (
 
 const historyFirstWindow = 1 << 20
 
-// tailFile returns the newest maxLines entries of path that keep accepts,
-// oldest first. It reads back at most limit bytes; cut reports that older
-// entries were left unread.
 func tailFile(path string, maxLines int, limit int64, keep func(map[string]any) bool) (entries []map[string]any, cut bool, err error) {
 	for window := min(historyFirstWindow, limit); ; window = min(window*4, limit) {
 		entries, whole, err := tailFileWithWindow(path, maxLines, window, keep)
@@ -52,9 +49,6 @@ func tailFileWithWindow(path string, maxLines int, window int64, keep func(map[s
 	return entries, offset == 0, nil
 }
 
-// openTail opens path one byte before its last window bytes, so the first
-// line read from there ends where the first whole line begins. A missing
-// file is a nil file and no error.
 func openTail(path string, window int64) (*os.File, int64, error) {
 	if li, err := os.Lstat(path); err == nil && li.Mode()&os.ModeSymlink != 0 {
 		return nil, 0, fmt.Errorf("log: tail refuses symlink at %s", path)

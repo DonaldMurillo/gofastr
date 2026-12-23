@@ -117,7 +117,6 @@ func (f pageFill) storeRecorded(r *http.Request, rec *responseRecorder, outer ht
 	}, ttl)
 }
 
-// isPartialOrConditional reports whether the origin has to answer r itself.
 func isPartialOrConditional(r *http.Request) bool {
 	return r.Header.Get("Range") != "" || r.Header.Get("X-Gofastr-Navigate") == "1" || hasPrecondition(r.Header)
 }
@@ -298,8 +297,6 @@ func originTTL(ttl time.Duration, now time.Time, headers ...http.Header) (time.D
 	return ttl, ttl > 0
 }
 
-// originAge is how old the response already was at now, in seconds, by its
-// Age and Date; valid is false when either cannot be read.
 func originAge(now time.Time, headers ...http.Header) (age uint64, valid bool) {
 	if raw := allValues("Age", headers...); raw != "" {
 		if age, valid = deltaSeconds(strings.TrimSpace(raw)); !valid {
@@ -510,7 +507,6 @@ func (r *responseRecorder) Write(b []byte) (int, error) {
 	return r.body.Write(b)
 }
 
-// replay sends the client a response that was buffered whole.
 func (r *responseRecorder) replay(w http.ResponseWriter) {
 	w.Header().Set("X-Cache", "MISS")
 	for k, vals := range r.header {

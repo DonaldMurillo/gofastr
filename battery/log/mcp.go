@@ -161,8 +161,6 @@ func (p *Plugin) toolFilter(_ context.Context, params map[string]any) (any, erro
 	return res, nil
 }
 
-// history returns the newest limit matches the log file holds beyond the
-// ring's entries. The note says which older entries it did not search.
 func (p *Plugin) history(ring []map[string]any, limit int, filter entryFilter) ([]map[string]any, string, error) {
 	key := func(e map[string]any) [3]string {
 		return [3]string{strParam(e, "time", ""), strParam(e, "msg", ""), strParam(e, "request_id", "")}

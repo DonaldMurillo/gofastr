@@ -486,14 +486,10 @@ func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, erro
 	return stored, nil
 }
 
-// storedAdder is a store that answers a subscriber write with the Created,
-// CreatedBy and Revision it now holds; MemoryStore and SQLStore are.
 type storedAdder interface {
 	addSubscriber(ctx context.Context, s Subscriber) (Subscriber, error)
 }
 
-// addSubscriber writes s and answers it as stored. A store that cannot say
-// answers s, at s.Revision+1 after a revisioned write and zero after a blind one.
 func (m *Manager) addSubscriber(ctx context.Context, s Subscriber) (Subscriber, error) {
 	if sa, ok := m.store.(storedAdder); ok {
 		return sa.addSubscriber(ctx, s)
