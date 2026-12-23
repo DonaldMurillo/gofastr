@@ -127,6 +127,82 @@ func TestRPCAddressStaysWithTheReader(t *testing.T) {
 	}
 }
 
+// sent answers each request for /sent/<name> when the test calls its gate, with an
+// address that names it and counts.
+const sent = `
+	const G = window.__gofastr, gate = {}, id = (it) => document.getElementById(it);
+	const real = G.fetch;
+	G.fetch = (url, how) => {
+		const name = /sent\/(\w+)/.exec(url)?.[1];
+		if (!name) return real.call(G, url, how);
+		return new Promise((then) => (gate[name] ||= []).push(() => then(new Response(name, { headers: { 'Content-Type': 'text/html', 'X-Gofastr-Push-State': '?at=' + name + gate[name].length } }))));
+	};
+	const until = async (what) => {
+		for (let i = 0; i < 400; i++) { if (what()) return; await new Promise((r) => setTimeout(r, 20)); }
+		throw new Error('never: ' + what);
+	};
+	// Every step ends with a while for what must not happen.
+	const rest = () => new Promise((r) => setTimeout(r, 150));
+	const put = (beside, name, tag = 'button') => {
+		const el = document.createElement(tag);
+		el.setAttribute('data-cui-rpc', '/sent/' + name);
+		el.setAttribute('data-cui-rpc-signal', name);
+		id(beside).after(el);
+		return el;
+	};
+	const press = async (beside, name) => { put(beside, name).click(); await until(() => gate[name]); };
+	const answer = async (name, n = 0) => { await until(() => gate[name]?.[n]); gate[name][n](); await until(() => G.getSignal(name) === name); await rest(); };
+	const open = async () => { id('to-a').click(); await until(() => id('a-sort')); };
+	const shut = async () => { id('a-close').click(); await until(() => !id('a-sort') && location.pathname === '/list'); await rest(); };
+	const widget = async (name, from) => { await until(() => G._widgetCatalog?.[name]); await G.openWidget(name, { btn: id(from) }); await until(() => id(name + '-action')); };
+	const at = () => location.pathname + location.search;`
+
+// TestRPCAddressIsOfThePaneTheControlIsIn: an answer writes the address when it is
+// that of the page or the pane its control is in, whatever happened meanwhile and
+// whenever the request went out, and leaves that of another alone.
+func TestRPCAddressIsOfThePaneTheControlIsIn(t *testing.T) {
+	site := ownedModalSite(t, "back", false, "")
+	for name, tc := range map[string]struct{ run, want string }{
+		"two controls of a pane": {`await open(); await press('a-sort', 'one'); await press('a-sort', 'two'); await answer('one'); const first = at(); await answer('two'); return first + ' ' + at();`,
+			"/rec/a?at=one1 /rec/a?at=two1"},
+		"two controls after a pane": {`await open(); await shut(); await press('to-a', 'one'); await press('to-a', 'two'); await answer('one'); const first = at(); await answer('two'); return first + ' ' + at();`,
+			"/list?at=one1 /list?at=two1"},
+		"a pane that came and went": {`await press('to-a', 'one'); await open(); await shut(); await answer('one'); return at();`,
+			"/list?at=one1"},
+		"a request of the page under a pane": {`const input = put('to-a', 'one', 'input'); await open(); G.dispatchRPC(input, 'input'); await answer('one'); return at();`,
+			"/rec/a"},
+		"a pane that is closing": {`const go = history.go; history.go = (n) => setTimeout(() => go.call(history, n), 400);
+			await press('to-a', 'one'); await open(); id('a-close').click(); await answer('one'); const first = at(); await until(() => at() !== first); await rest(); return first + ' ' + at();`,
+			"/rec/a /list"},
+		"Back to what a pane had": {`await open(); id('pg-slow').click(); await until(() => id('rec-a-page-slow')); id('pg-2').click(); await until(() => id('rec-a-page-2')); await press('pg-2', 'one');
+			history.back(); await until(() => at() === '/rec/a?page=slow'); await answer('one'); const first = at(); await until(() => id('rec-a-page-slow')); return first + ' ' + at();`,
+			"/rec/a?page=slow /rec/a?page=slow"},
+		"a pane with another content": {`await open(); await press('a-sort', 'one'); id('pg-2').click(); await until(() => id('rec-a-page-2')); await answer('one'); return at();`,
+			"/rec/a?page=2"},
+		"a pane after Back": {`await open(); id('pg-2').click(); await until(() => id('rec-a-page-2')); history.back(); await until(() => id('rec-a')); await press('a-sort', 'one'); await answer('one'); return at();`,
+			"/rec/a?at=one1"},
+		"a widget that a pane opened": {`await open(); await widget('nested', 'a-close'); await press('nested-action', 'one'); await answer('one'); return at();`,
+			"/rec/a?at=one1"},
+		"a widget that the page opened": {`await widget('unrelated', 'to-a'); await open(); await press('unrelated-action', 'one'); await answer('one'); return at();`,
+			"/rec/a"},
+		"a page that does not load": {`const load = window.fetch; let fail; window.fetch = (url, how) => String(url.url || url).includes('/plain') ? new Promise((_, no) => { fail = no; }) : load.call(window, url, how);
+			G.navigate('/plain'); await until(() => fail); await press('to-a', 'one'); await press('to-a', 'two'); await answer('one'); const first = at();
+			fail(new TypeError('offline')); await until(() => location.pathname === '/list'); await rest(); await answer('two'); return first + ' ' + at();`,
+			"/plain /list?at=two1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			var got string
+			chromedptest.MustDo(t, ctx, chromedp.Navigate(site.URL+"/list"), chromedp.WaitVisible(chromedp.ID("ready")),
+				chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('rpc').then(async () => {`+sent+tc.run+`}).then((v) => { window.got = v; }, (e) => { window.got = String(e); })`),
+				chromedp.Poll[chromedp.Void](`!!window.got`, chromedp.WithPollingTimeout(30*time.Second)), chromedptest.EvalInto(`window.got`, &got))
+			if got != tc.want {
+				t.Errorf("the address is %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestRPCInAnEmbedWritesNoAddress: an embed has no router, also when it loads the
 // module for view transitions, and what an answer does there is all the same.
 func TestRPCInAnEmbedWritesNoAddress(t *testing.T) {
