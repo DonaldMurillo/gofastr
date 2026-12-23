@@ -295,7 +295,7 @@ func TestAMergeWithoutItsRecordIsNotThisBranchsChange(t *testing.T) {
 	gitRun(t, root, "checkout", "-q", "work")
 	putFixture(t, root, "a/a.go", "package a\n\nfunc A() {}\n")
 	commitFixture(t, root, "work", "-A")
-	gitRun(t, root, "merge", "-q", "--squash", "origin/main")
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "-q", "--squash", "origin/main")
 	if report := runCheckJSON(t, root, "check", "--json"); !slices.Equal(report.Changed, []string{"a/a.go"}) {
 		t.Errorf("after a squashed merge of main check lists %v, want a/a.go", report.Changed)
 	}
