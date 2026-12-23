@@ -355,6 +355,64 @@ func TestOddDrawingsFinish(t *testing.T) {
 	}
 }
 
+func TestLongTextFinishes(t *testing.T) {
+	long, tooLong := strings.Repeat("Hamburgefonts ", 10_000/14), strings.Repeat("W", 10_001)
+	for name, draw := range map[string]func(c *canvas.Context, text string){
+		"FillText":       func(c *canvas.Context, text string) { c.FillText(text, 0, 50) },
+		"StrokeText":     func(c *canvas.Context, text string) { c.StrokeText(text, 0, 50) },
+		"FillTextWithin": func(c *canvas.Context, text string) { c.FillTextWithin(text, 0, 50, 800) },
+		"Label":          func(c *canvas.Context, text string) { c.Label(text, 0, 50, canvas.AlignLeft, canvas.MiddleBaseline) },
+	} {
+		drawing := func(text string) canvas.Config {
+			return canvas.Config{Width: 800, Height: 400, Label: name, Draw: func(c *canvas.Context) { draw(c, text) }}
+		}
+		most := uint64(30 << 20)
+		if name == "FillTextWithin" {
+			most = 100 << 20
+		}
+		if got, err := allocated(drawing(long), everythingItNeeds); err != nil || got > most {
+			t.Errorf("%s of %d characters takes %d MB: %v", name, len(long), got>>20, err)
+		}
+		if _, err := canvaspng.Render(drawing(tooLong), everythingItNeeds); err == nil || !strings.Contains(err.Error(), "10001 characters") || len(err.Error()) > 200 {
+			t.Errorf("%s of %d characters: %.300v", name, len(tooLong), err)
+		}
+	}
+}
+
+// Letters outside the picture are left out, but not what of them reaches in.
+func TestTextOutsideThePicture(t *testing.T) {
+	for name, draw := range map[string]func(*canvas.Context){
+		"fill": func(c *canvas.Context) { c.FillText("AWAY from here", 0, 40) },
+		"shadow": func(c *canvas.Context) {
+			c.SetShadow(canvas.Shadow{Color: canvas.Accent, Blur: 6, X: 70, Y: 5})
+			c.FillText("AWAY from here", 0, 40)
+		},
+		"stroke": func(c *canvas.Context) { c.SetLineWidth(12); c.StrokeText("AW Y  V", 0, 40) },
+		"turned": func(c *canvas.Context) { c.Rotate(0.2); c.StrokeText("AWAY from here", 0, 20) },
+	} {
+		render := func(width int, left float64) *image.RGBA {
+			img, err := canvaspng.Render(canvas.Config{Width: width, Height: 60, Label: name, Draw: func(c *canvas.Context) {
+				c.Translate(-left, 0)
+				c.SetFont(canvas.Font{Size: 30})
+				draw(c)
+			}}, everythingItNeeds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return img
+		}
+		whole := render(300, 0)
+		for left := 0; left <= 250; left += 2 {
+			part := render(50, float64(left))
+			for y := range 60 {
+				if want, got := whole.Pix[whole.PixOffset(left, y):whole.PixOffset(left+50, y)], part.Pix[part.PixOffset(0, y):part.PixOffset(50, y)]; !bytes.Equal(want, got) {
+					t.Fatalf("%s: row %d of the picture is not as in a wider one that starts %d to the left", name, y, left)
+				}
+			}
+		}
+	}
+}
+
 // What a stroke holds is in step with what of it is in the picture.
 func TestStrokesStaySmall(t *testing.T) {
 	noise := func(n int) (xs, ys []float64) {
