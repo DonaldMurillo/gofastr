@@ -53,6 +53,8 @@ type fakeLive struct {
 	// browser's viewer is not the one of the tag.
 	tabs  string
 	moved bool
+	// busy answers this many streams 429 before they count.
+	busy int
 	// vals holds each value channel's revision and object.
 	vals map[string]*fakeVal
 	// admitHook holds a stream's admission, before its ready frame: a
@@ -500,6 +502,12 @@ func (f *fakeLive) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.mu.Lock()
+	if f.busy > 0 {
+		f.busy--
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
 	f.nconn++
 	i := f.nconn - 1
 	c := &fakeConn{id: "k" + strconv.Itoa(f.nconn), frames: make(chan string, 1024), done: make(chan struct{})}

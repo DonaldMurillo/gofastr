@@ -58,6 +58,26 @@ func TestTabTagNamesOneViewer(t *testing.T) {
 	}
 }
 
+// A partial answer names who asked, so a page rendered for another viewer
+// leaves that viewer's stream; an empty name is sent too.
+func TestPartialNamesItsViewer(t *testing.T) {
+	ds := newDocRoomHost(t)
+	_, cookie := loadRoomPage(t, ds, "/", "")
+	for name, ctx := range map[string]context.Context{
+		"nobody": context.Background(), "alice": signedIn("alice", "t1", "s1"), "a sign-in without a name": signedIn("alice", "t1", ""),
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+		req.Header.Set("X-Gofastr-Navigate", "1")
+		req.AddCookie(&http.Cookie{Name: "__Host-gofastr-session", Value: cookie.Value})
+		rec := httptest.NewRecorder()
+		ds.ServeHTTP(rec, req)
+		got := rec.Header().Values("X-Gofastr-Tab")
+		if rec.Header().Get("X-Gofastr-Partial") != "true" || len(got) != 1 || got[0] != ds.tabTag(ctx) {
+			t.Errorf("SECURITY: %s: status %d, X-Gofastr-Tab = %q, want %q", name, rec.Code, got, ds.tabTag(ctx))
+		}
+	}
+}
+
 // A stream opened after a sign-in under the address of a page rendered
 // before it is marked, so the tabs that share it part.
 func TestStreamOfAnotherViewerSaysMoved(t *testing.T) {

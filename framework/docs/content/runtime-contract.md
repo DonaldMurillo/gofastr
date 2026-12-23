@@ -520,10 +520,11 @@ and `X-Gofastr-Toast` (form submissions, below), `X-Gofastr-Overlay`
 (`data-cui-intercept-as` above), `X-Gofastr-Transition`
 (`data-cui-vt-kinds` above), `X-Gofastr-Poll-Stop`
 ([reactivity](reactivity.md)) and `X-Gofastr-Live-Changes`
-([live data](live-data.md)). Two more pass only between uihost and the
-runtime: `X-Gofastr-Session` carries a re-minted session's ID, and a 409
-with `X-Gofastr-Part-Reset` makes the page re-request a deferred part or
-reload.
+([live data](live-data.md)). Three more pass only between uihost and the
+runtime: `X-Gofastr-Session` carries a re-minted session's ID,
+`X-Gofastr-Tab` names the viewer a partial was rendered for, so a page
+leaves the event stream it shared as someone else, and a 409 with
+`X-Gofastr-Part-Reset` makes the page re-request a deferred part or reload.
 
 **Layer-key encoding.** `X-Gofastr-Swap` percent-encodes C0 control bytes,
 DEL, non-ASCII bytes and literal percent signs. Decode it once with

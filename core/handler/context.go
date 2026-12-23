@@ -57,14 +57,13 @@ func SetUser(ctx context.Context, user any) context.Context {
 	return context.WithValue(ctx, userKey{}, user)
 }
 
-// SetCredential names the sign-in the user in ctx came from, as a digest and
-// never the secret itself. Two sign-ins of one user have different names, so
-// what one was allowed is never taken for the other. SetUser clears it.
+// SetCredential names the sign-in the user in ctx came from: a digest, never
+// the secret, and another for each sign-in. SetUser clears it.
 func SetCredential(ctx context.Context, digest string) context.Context {
 	return context.WithValue(ctx, credentialKey{}, digest)
 }
 
-// Credential returns what SetCredential stored, or "" when nothing did.
+// Credential returns what SetCredential stored.
 func Credential(ctx context.Context) string {
 	digest, _ := ctx.Value(credentialKey{}).(string)
 	return digest

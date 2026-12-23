@@ -277,6 +277,7 @@ nav	2	_swapCommit
 nav	2	_userIntent
 nav	2	_userScrolls
 nav	2	_warmEnv
+nav	2	_who
 nav	2	announceRoute
 nav	2	applyDocShell
 nav	2	cacheScreen
@@ -390,6 +391,7 @@ nav	6	k
 nav	6	l
 nav	6	layouts
 nav	6	m
+nav	6	m
 nav	6	name
 nav	6	notOk
 nav	6	ok
@@ -422,6 +424,7 @@ nav	8	dest
 nav	8	el
 nav	8	fm
 nav	8	fr
+nav	8	n
 nav	8	nm
 nav	8	nm
 nav	8	origin

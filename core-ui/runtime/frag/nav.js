@@ -57,6 +57,8 @@
   // the live one). The SSE module re-reads it on every reconnect, so
   // pointing it at a fresh session id is the whole recovery contract.
   const sseMeta = (d) => (d || document).querySelector('meta[name="gofastr-sse"]');
+  // _who finds who the stream's address is for: its session and its tab tag.
+  const _who = /\b(session|tab)=[^&]*/g;
   const MAX_CACHE_SIZE = 20;
 
   // True LRU: Map preserves insertion order, so delete+set on every
@@ -905,8 +907,8 @@
         // partial branch's X-Gofastr-Session path.
         const fm = sseMeta(pdoc), lm = sseMeta();
         if (fm && lm) {
-          if (new URL(fm.content, location.href).searchParams.get('session') !== new URL(lm.content, location.href).searchParams.get('session')) G.invalidate('*');
-          lm.setAttribute('content', fm.getAttribute('content'));
+          if ('' + fm.content.match(_who) !== '' + lm.content.match(_who)) G.invalidate('*');
+          lm.content = fm.content;
         }
         const nm = pdoc.querySelector('main');
         await _swapCommit(myEpoch, prevPath, dest, () => {
@@ -944,11 +946,7 @@
       // too, and the browser has already stored the new cookie, if we
       // threw first, the meta would keep the dead id and never recover
       // (the next OK nav presents the now-valid cookie, so no header).
-      const rs = resp.headers.get('X-Gofastr-Session'), rm = rs && sseMeta();
-      if (rm) rm.setAttribute('content', rm.getAttribute('content').replace(/([?&]session=)[^&]*/, (_, p) => p + rs));
-      // A session change is an identity change: one identity's pages
-      // must never replay for another.
-      if (rs) G.invalidate('*');
+      G._viewer(resp);
       const notOk = !resp.ok;
 
       // Evict server-named stale screens BEFORE chasing a redirect, so
@@ -1431,6 +1429,21 @@
         bypassing the cache. Goes straight to loadPage, history is not
         touched, so a #fragment on the URL survives. */
     refresh() { _navRing = document.querySelector(':focus') && void 0; loadPage(currentPath, { bypassCache: true }); },
+
+    // _viewer takes the session and the viewer's tab tag a partial answer
+    // names into the stream's address. Either one changed is an identity
+    // change: one identity's pages must never replay for another.
+    _viewer(r) {
+      let rs = r.headers.get('X-Gofastr-Session');
+      const m = sseMeta();
+      if (m) m.content = m.content.replace(_who, (a, k) => {
+        const n = k + '=' + r.headers.get('X-Gofastr-' + k);
+        if (n === a || n === k + '=null') return a;
+        rs = 1;
+        return n;
+      });
+      if (rs) this.invalidate('*');
+    },
 
     // X-Gofastr-Invalidate consumer, takes the whole Response (keeps
     // the header literal in one module; the callers in rpc/widgets/

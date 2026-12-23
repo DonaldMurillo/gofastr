@@ -1691,7 +1691,12 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// 1540 measured + 2 (2026-12-22): a page that may share its stream
 		// with the viewer's other tabs loads sse-tabs and takes a stand-in
 		// from it (TestLiveTabsShareOneStream).
-		"sse": 1542,
+		// 1566 measured + 2 (2026-12-23): an answer that names another
+		// viewer moves the page to that viewer's stream
+		// (TestLiveE2E_ASignInInsideTheAppLeavesTheSharedStream).
+		"sse": 1568,
+		// 2150 measured + 2 (2026-12-23): the one stream a viewer's tabs share.
+		"sse-tabs": 2152,
 		// envelope 7696 measured (7694 + 2 clearance; that measure
 		// already carries the seen-path tracking, the stable pane
 		// keys and the hash-carrying pending slot);

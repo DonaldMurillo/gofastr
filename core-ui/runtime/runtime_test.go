@@ -261,9 +261,10 @@ func TestRuntimeModule_SSE(t *testing.T) {
 	// (TestSSERetriesBackOffWithJitter, 2026-12-22): 3355 plus 2. A
 	// page that may share its stream with the viewer's other tabs takes a
 	// stand-in from sse-tabs (TestLiveTabsShareOneStream, 2026-12-22):
-	// 3811 plus 2.
-	if size := ModuleSize("sse"); size > 3813 {
-		t.Errorf("sse module is %d bytes — budget is 3813", size)
+	// 3811 plus 2. An answer that names another viewer moves the page to
+	// that viewer's stream (2026-12-23): 3834 plus 2.
+	if size := ModuleSize("sse"); size > 3836 {
+		t.Errorf("sse module is %d bytes — budget is 3836", size)
 	}
 }
 
