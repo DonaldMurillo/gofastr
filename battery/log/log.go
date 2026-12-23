@@ -189,7 +189,11 @@ func (p *Plugin) Init(app *framework.App) error {
 	app.SetLogger(p.logger)
 	_ = app.Metrics()
 
-	app.Use(router.Middleware(accessMiddleware(p.logger, cfg.TrustForwardedFor)))
+	access := accessMiddleware(p.logger, cfg.TrustForwardedFor)
+	if dev.DevMCPEnabled() {
+		access = exceptDevtools(access)
+	}
+	app.Use(router.Middleware(access))
 
 	p.reporter = cfg.ErrorReporter
 	if p.reporter == nil {

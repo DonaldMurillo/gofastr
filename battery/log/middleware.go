@@ -46,6 +46,21 @@ func accessMiddleware(logger *slog.Logger, trustXFF bool) middleware.Middleware 
 	}
 }
 
+// exceptDevtools keeps the calls of the gofastr devtools panel, which reads
+// this log every second, from filling it.
+func exceptDevtools(access middleware.Middleware) middleware.Middleware {
+	return func(next http.Handler) http.Handler {
+		logged := access(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && r.URL.Path == "/mcp" && r.Header.Get("X-Gofastr-Devtools") != "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			logged.ServeHTTP(w, r)
+		})
+	}
+}
+
 func recoveryMiddleware(reporter ErrorReporter) middleware.Middleware {
 	if reporter == nil {
 		reporter = noopReporter{}

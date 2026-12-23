@@ -153,6 +153,7 @@ function recordPage() {
     forget();
     const out = {
       loaded: performance.timeOrigin,
+      origin: location.origin,
       path: String(G.currentPath || location.pathname + location.search),
       modules: Object.keys(G.loadedModules || {}).sort(),
       stream: stream(),
@@ -196,9 +197,14 @@ function recordPage() {
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'X-Gofastr-Devtools': '1' },
       body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: tool, arguments: args } }),
     })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('the server answered ' + r.status))))
-      .then((m) => (m.error ? { error: String(m.error.message) } : { failed: !!m.result.isError, text: String(m.result.content[0].text) }))
-      .catch((e) => ({ error: String(e.message) }))
+      .then((r) => {
+        if (r.ok) return r.json();
+        // gofastr dev answers 503 while the app builds.
+        if (r.status >= 500) throw new Error('the server answered ' + r.status);
+        return { error: r.status };
+      })
+      .then((m) => (m.error || m.result.isError ? { refused: true } : { text: String(m.result.content[0].text) }))
+      .catch(() => ({ lost: true }))
       .then((a) => answers.set(id, a));
   }
 
