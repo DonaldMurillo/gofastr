@@ -218,6 +218,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- The markdown of a page (`llm.md`) keeps the texts of neighbouring blocks on separate
+  lines: a legend and a label came out as `ShippingStreet`. Items of a nested list have
+  their own marker and indentation, table captions are kept, an icon or picture no
+  longer splits its sentence, and a card link is one line.
 - `gofastr generate screen --from-a11y` gives two tables with similar captions, such as
   `Users` and `Users!`, different ids, and two options with one label different values.
 - A hybrid search over `PgVectorStore` returns an error when Postgres fails while its
