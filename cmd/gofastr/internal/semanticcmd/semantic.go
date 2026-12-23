@@ -41,9 +41,13 @@ func RunSemantic(args []string) {
 	case "query", "q":
 		embedQuery(rest)
 	case "stats":
-		embedStats()
+		if !refusedArgs(sub, rest, failSemanticJSON) {
+			embedStats()
+		}
 	case "clear":
-		embedClear()
+		if !refusedArgs(sub, rest, func(err error) { cli.Fail("%v", err) }) {
+			embedClear()
+		}
 	case "help", "--help", "-h":
 		printSemanticHelp()
 	default:
@@ -384,9 +388,18 @@ func printHits(hits []semantic.Hit) {
 	}
 }
 
+func refusedArgs(sub string, args []string, report func(error)) bool {
+	if len(args) == 0 {
+		return false
+	}
+	report(fmt.Errorf("semantic %s takes no arguments, got %q: it works on the current directory's index", sub, args[0]))
+	cli.OsExit(2)
+	return true
+}
+
 func embedStats() {
 	if url := os.Getenv("GOFASTR_URL"); url != "" {
-		body, err := remoteGet(url + "/semantic/stats")
+		body, err := remoteGet(remoteURL(url, "/semantic/stats"))
 		if err == nil {
 			err = cli.EmitRawJSON(body)
 		}
@@ -494,12 +507,14 @@ func remoteDo(req *http.Request) (*http.Response, error) {
 
 const remoteMaxBodyBytes = 1 << 20
 
+func remoteURL(base, path string) string { return strings.TrimRight(base, "/") + path }
+
 func remoteQuery(base string, q semantic.Query) ([]semantic.Hit, error) {
 	body, err := json.Marshal(q)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(base, "/")+"/semantic/query", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, remoteURL(base, "/semantic/query"), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
