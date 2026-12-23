@@ -115,6 +115,9 @@ func (a *listenAddr) String() string { return string(*a) }
 
 func (a *listenAddr) Set(s string) error {
 	_, port, err := net.SplitHostPort(s)
+	if err == nil && port == "" {
+		err = &net.AddrError{Err: "missing port in address", Addr: s}
+	}
 	if err == nil {
 		_, err = net.LookupPort("tcp", port)
 	}
