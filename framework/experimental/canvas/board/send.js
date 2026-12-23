@@ -24,6 +24,8 @@
   const signalOf = (el) => el.getAttribute(ASKS);
   const the = (signal) => '[' + ASKS + '="' + CSS.escape(signal) + '"]';
   const out = (el) => el.hasAttribute('aria-busy');
+  // Who a control is on the next board: its request and its node.
+  const nameOf = (el) => el.getAttribute('data-cui-rpc') + ' ' + el.closest('[data-fui-board-node]')?.getAttribute('data-fui-board-node');
 
   function turns() {
     shut.forEach((el) => { el.inert = false; });
@@ -33,10 +35,12 @@
       if (![...document.querySelectorAll('[data-fui-board-edit] > template')].some((el) => el.content.querySelector(its))) continue;
       // What has the focus keeps it, and the controls around it wait alone. So do
       // those around a board, but not its own, whose changes wait in its queue. A
-      // form that asks sends its fields again when they change, so they stay.
+      // form that asks, or the one an update put in its place, sends its fields
+      // again when they change, so they stay.
       const live = (el) => el.contains(one) || el.contains(document.activeElement);
+      const again = (el) => el === one || !one.isConnected && nameOf(el) === nameOf(one) && !!el.querySelector('[name]');
       const around = (el) => [...el.querySelectorAll('button,input,select,textarea')].filter((el) => !el.closest(OWN));
-      for (const el of [...document.querySelectorAll(its)].flatMap((el) => el === one ? [] : live(el) || el.querySelector('[data-fui-board]') ? around(el) : el)) {
+      for (const el of [...document.querySelectorAll(its)].flatMap((el) => again(el) ? [] : live(el) || el.querySelector('[data-fui-board]') ? around(el) : el)) {
         if (el.inert || live(el)) continue;
         el.inert = true;
         shut.add(el);
@@ -61,7 +65,13 @@
     turns();
   };
   // One can be on its way before this file is here.
-  document.querySelectorAll('[data-cui-rpc-signal][aria-busy]').forEach(kit.asked);
+  document.querySelectorAll('.cui-loading[data-cui-rpc-signal][aria-busy]').forEach(kit.asked);
+  // The kernel drops a form that still waited for rpc.js when the page changes.
+  window.addEventListener('gofastr:navigate', () => [...going].forEach(([el, item]) => {
+    if (!item || out(el)) return;
+    item.dropped = true;
+    item.end();
+  }));
   // A control that comes with an update waits too, unless it gets the focus back.
   kit.each(() => queueMicrotask(turns));
 
@@ -92,7 +102,7 @@
     Object.assign(item, { ok: null, dropped: false });
     going.set(copy, item);
     for (const input of copy.querySelectorAll('input')) input.value = item.values[input.name];
-    const end = () => {
+    const end = item.end = () => {
       b.out = null;
       if (!item.dropped) done(b, item);
       over(copy, b);
