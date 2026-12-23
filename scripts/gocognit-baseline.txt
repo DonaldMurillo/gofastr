@@ -1585,7 +1585,6 @@
 84 framework/contracts/analyzers/security.go reflectedScheme
 29 framework/contracts/analyzers/security.go ruleHTMLBuiltAST
 38 framework/contracts/analyzers/security.go ruleHardcodedSecret
-48 framework/contracts/analyzers/security.go ruleInsecureCookie
 35 framework/contracts/analyzers/security.go ruleRawJSONBody
 21 framework/contracts/analyzers/security.go ruleSQLConcat
 44 framework/contracts/analyzers/security.go ruleSQLConcatAST

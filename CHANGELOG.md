@@ -248,6 +248,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr verify --fix` changes a cookie's `HttpOnly: false` or `Secure: false` to true
+  in place. It used to write the field a second time, which does not compile, and
+  reported success. It now runs `go vet` again after a fix, and exits 1 and names the
+  files when that fails.
 - A route resolver that reads its own key, or two that read each other, answers an
   error that names the keys. The page used to load for good.
 - An app with a many-to-many relation to an `Unmanaged` entity starts a second time

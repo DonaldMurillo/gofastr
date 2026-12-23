@@ -81,8 +81,8 @@ func (v *verifyRun) run() (int, error) {
 	if err := v.readChanged(); err != nil {
 		return 0, err
 	}
-	if err := v.fix(); err != nil {
-		return 0, err
+	if ok, err := v.fix(); !ok {
+		return 1, err
 	}
 	if v.opts.baselineWrite {
 		return v.writeBaseline()
@@ -148,15 +148,32 @@ func (v *verifyRun) runVet() (passed bool) {
 	var out string
 	out, v.vet.SuiteSkipped, v.vet.Passed = runGoVet(v.opts.root, v.opts.json)
 	switch {
-	case v.vet.Passed && !v.opts.json:
-		cli.Success("go vet passed")
-	case !v.vet.Passed && v.opts.json:
-		v.vet.Output = out
-		emitVetFailureJSON(v.pass.Root, v.cfg, v.vet)
 	case !v.vet.Passed:
-		cli.Fail("go vet found issues: fix those first")
+		v.vetFailed(out)
+	case !v.opts.json:
+		cli.Success("go vet passed")
 	}
 	return v.vet.Passed
+}
+
+func (v *verifyRun) vetFailed(out string) {
+	if len(v.fixed) > 0 {
+		v.noteWarn("go vet passed before the fixes and fails after them: %s", partialWriteNote(v.fixed))
+	}
+	if !v.opts.json {
+		cli.Fail("go vet found issues: fix those first")
+		return
+	}
+	v.vet.Output = out
+	data, err := contracts.FormatJSON(&contracts.Report{
+		Root: v.pass.Root, ConfigPath: v.cfg.Path, FailOn: v.cfg.FailOn,
+		Vet: v.vet, Notices: v.notices, Fixed: v.fixed,
+	})
+	if err != nil {
+		failRun(true, "render JSON: %v", err)
+		return
+	}
+	emitVerifyJSON(data)
 }
 
 func (v *verifyRun) analyze() (err error) {
@@ -190,9 +207,9 @@ func (v *verifyRun) readChanged() error {
 	return nil
 }
 
-func (v *verifyRun) fix() error {
+func (v *verifyRun) fix() (ok bool, err error) {
 	if !v.opts.fix {
-		return nil
+		return true, nil
 	}
 	noteUnfixableRules(v.opts.rules, v.noteWarn, v.note)
 
@@ -201,28 +218,37 @@ func (v *verifyRun) fix() error {
 		scope = scope.Only(v.opts.rules...)
 	}
 	applied, err := scope.OnlyFiles(v.changed).Apply()
-	switch {
-	case err != nil && len(applied) > 0:
-		return fmt.Errorf("%w: %s", err, partialWriteNote(applied))
-	case err != nil:
-		return err
-	case len(applied) == 0:
-		v.noteNothingFixed(scope)
-		return nil
-	}
 	for _, d := range applied {
 		v.fixed = append(v.fixed, contracts.FixedDiagnostic{Rule: d.RuleID, File: d.File, Line: d.Line})
-		if !v.opts.json {
+	}
+	switch {
+	case err != nil && len(applied) > 0:
+		return false, fmt.Errorf("%w: %s", err, partialWriteNote(v.fixed))
+	case err != nil:
+		return false, err
+	case len(applied) == 0:
+		v.noteNothingFixed(scope)
+		return true, nil
+	}
+	if !v.opts.json {
+		for _, d := range applied {
 			cli.Success("fixed %s at %s", d.RuleID, d.Location())
 		}
+	}
+	return v.verifyFixed()
+}
+
+func (v *verifyRun) verifyFixed() (ok bool, err error) {
+	if !v.runVet() {
+		return false, nil
 	}
 	if v.pass, err = contracts.NewPass(v.opts.root, v.cfg); err == nil {
 		err = v.analyze()
 	}
 	if err != nil {
-		return fmt.Errorf("re-verify after fixes: %w", err)
+		return false, fmt.Errorf("re-verify after fixes: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 func (v *verifyRun) noteNothingFixed(scope *contracts.Report) {
@@ -481,16 +507,6 @@ func buildRepoVettool(root string) (bin, dir string, err error) {
 	return bin, dir, nil
 }
 
-func emitVetFailureJSON(root string, cfg *contracts.Config, vet *contracts.VetResult) {
-	report := &contracts.Report{Root: root, ConfigPath: cfg.Path, FailOn: cfg.FailOn, Vet: vet}
-	data, err := contracts.FormatJSON(report)
-	if err != nil {
-		failRun(true, "render JSON: %v", err)
-		return
-	}
-	emitVerifyJSON(data)
-}
-
 func explainRule(idOrSlug string, asJSON bool) {
 	rule, ok := contracts.LookupRule(idOrSlug)
 	if !ok {
@@ -735,7 +751,7 @@ func emitVerifyJSON(data []byte) {
 	}
 }
 
-func partialWriteNote(applied []contracts.Diagnostic) string {
+func partialWriteNote(applied []contracts.FixedDiagnostic) string {
 	files := map[string]bool{}
 	for _, d := range applied {
 		files[d.File] = true

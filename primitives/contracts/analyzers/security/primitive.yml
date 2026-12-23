@@ -53,6 +53,10 @@ invariants:
       - test: framework/contracts/analyzers.TestSweepSecurityCookieFixAnchorsOnTheLiteralTail
       - test: framework/contracts/analyzers.TestCookieFixSingleLineLiteral
       - test: framework/contracts/analyzers.TestCookieFixPreservesAPartialLiteral
+  - id: cookie-fix-sets-false-in-place
+    rule: The GOFASTR1404 fix turns an attribute written as false into its safe value where it stands and never writes the field a second time, and a comma inside a comment does not count as the literal's separating comma.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestCookieFixSetsAnExplicitFalseInPlace
   - id: secret-needs-name-and-shape
     rule: GOFASTR1405 reports a literal that starts with a vendor key prefix whatever its name, and otherwise only a literal that looks like a credential (16 or more characters, no spaces or path characters, not identifier-shaped, three character classes with a digit) assigned to a secret-named target.
     enforced_by:

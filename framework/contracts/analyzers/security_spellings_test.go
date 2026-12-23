@@ -65,6 +65,14 @@ func f(v string) any {
 	return http.Cookie{Name: "sid", Value: v}
 }
 `, nil},
+		{"nor is a package named http whose path ends in another word", contracts.RuleInsecureCookie, `package main
+
+import "example.com/app/myhttp"
+
+func f(v string) any {
+	return http.Cookie{Name: "sid", Value: v}
+}
+`, nil},
 		{"render.HTML over Sprintf, Sprint, a split and a nested call", contracts.RuleHTMLConcat, `package main
 
 import (
