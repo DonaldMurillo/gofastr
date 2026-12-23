@@ -58,8 +58,8 @@ func TestScriptEndsWhenItsTestsDo(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), c.limit)
 			defer cancel()
 			err := script(ctx, node, dir, "main.test.mjs", c.flags...)
-			if c.want == "" && err != nil {
-				t.Fatalf("its tests passed, but: %v", err)
+			if c.want == "" && (err != nil || ctx.Err() != nil) {
+				t.Fatalf("its tests passed, but: %v, %v", err, ctx.Err())
 			}
 			if c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 				t.Fatalf("got %v, want an error with %q", err, c.want)
