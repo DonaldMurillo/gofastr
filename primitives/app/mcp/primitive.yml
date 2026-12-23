@@ -247,6 +247,7 @@ invariants:
     enforced_by:
       - test: framework.TestDevQueryLeavesTheAppsSessionsAlone
       - test: framework.TestDevQueryStopsAtItsBudget
+      - test: framework.TestDevReadEndsOnlyWhenItReturns
   - id: dev-shape-names-the-source
     rule: app_find_route, app_pages and app_entities name what answers a URL, a redirect and its target included, with the source file of its handler or screen, and each entity's fields, scope and access.
     enforced_by:
@@ -407,6 +408,16 @@ decisions:
       - option: Add a tool that runs any statement.
         why: A write past the app skips its validation, hooks and owner scope, and leaves rows the app could never make; dev_request and the entity tools change data through the app.
     upholds: [dev-db-query-only-reads]
+  - id: dev-read-begins-with-a-statement
+    date: 2026-12-23
+    status: accepted
+    decision: On Postgres dev_db_query sends BEGIN READ ONLY on its own connection and closes that connection when it is done, with no sql.Tx.
+    rejected:
+      - option: Begin a sql.Tx with the query's context.
+        why: When the context ends, database/sql rolls the transaction back in a goroutine of its own and can close the connection while the tool retires it, and conn.Raw then panics on a nil connection.
+      - option: Begin a sql.Tx with a context that never ends.
+        why: BEGIN and ROLLBACK would then wait past devQueryBudget for a server that does not answer.
+    upholds: [dev-db-query-leaves-no-session-behind]
   - id: dev-tools-show-error-and-panic-text
     date: 2026-12-22
     status: accepted
