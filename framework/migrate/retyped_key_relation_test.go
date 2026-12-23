@@ -2,6 +2,7 @@ package migrate_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -78,5 +79,22 @@ func TestRetypedKeyTakesItsRelationsAlong(t *testing.T) {
 				t.Errorf("diffing again = %v, %v; want nothing", again, err)
 			}
 		})
+	}
+}
+
+// The join table's own column would have to change type as well, so nothing
+// is dropped that no later change adds back.
+func TestRetypedKeyInPlaceIsRefusedUnderAJoinTable(t *testing.T) {
+	db := testdb.Open(t, migrate.DialectPostgres)
+	reg := func(tp schema.FieldType) fkReg {
+		posts := keyedOn("posts", "id")
+		posts.Fields[0].Type = tp
+		return fkReg{relatedTo(entity.Define("posts", posts), entity.ManyToMany("tags", "tags", "post_tags", "post_id", "tag_id")),
+			entity.Define("tags", keyedOn("tags", "id"))}
+	}
+	bootPlan(t, db, "1", reg(schema.String)...)
+	changes, err := migrate.DiffSchema(context.Background(), db, reg(schema.Int))
+	if err == nil || !strings.Contains(err.Error(), "migrate the pivot explicitly") || len(changes) != 0 {
+		t.Fatalf("diff = %v, %v; want the join table's column refused", changes, err)
 	}
 }

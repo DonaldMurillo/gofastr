@@ -79,9 +79,10 @@ invariants:
       - test: framework/migrate.TestSweepConstraintsKeyChangedParentKeepsChildKeys
       - test: framework/migrate.TestSweepPGPivotKeyNeedsItsColumns
   - id: retyped-key-releases-its-foreign-keys
-    rule: On Postgres, when a column a recorded or live foreign key references changes to a type Postgres does not compare with the old one, such as text to a number, a generated file and DiffSchema drop that foreign key, a join table's too, before the table changes and add it back as declared after them; a key change adds a foreign key whose own column changes that way only after the child's changes.
+    rule: On Postgres, when a column a recorded or live foreign key references changes to a type Postgres does not compare with the old one, such as text to a number, a generated file and DiffSchema drop that foreign key, a join table's too, before the table changes and add it back as declared after them; a key change adds a foreign key whose own column changes that way only after the child's changes. A key that changes type in place under a join table is refused, since the join table's column would have to change too.
     enforced_by:
       - test: framework/migrate.TestRetypedKeyTakesItsRelationsAlong
+      - test: framework/migrate.TestRetypedKeyInPlaceIsRefusedUnderAJoinTable
   - id: finished-long-rename-is-not-pending
     rule: On Postgres, a rename hint left in place after its rename has run counts as done in a key change even when the new name is past 63 bytes and the old name is declared again, so the parent's key still changes at boot.
     enforced_by:
