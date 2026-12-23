@@ -355,6 +355,59 @@ func TestOddDrawingsFinish(t *testing.T) {
 	}
 }
 
+// A transform that flattens the drawing leaves a determinant of rounding error,
+// and which one depends on the processor.
+func TestFlattenedDrawingsAreBlank(t *testing.T) {
+	for i := range 30 {
+		long, turn := math.Pow(10, float64(i)), 0.1+float64(i)/10
+		for name, flatten := range map[string]func(*canvas.Context){
+			"both sides on one line": func(c *canvas.Context) {
+				x, y := long*math.Cos(turn), long*math.Sin(turn)
+				c.Transform(x, y, x, y, 0, 0)
+			},
+			"flat between two turns": func(c *canvas.Context) {
+				c.Rotate(turn)
+				c.Scale(long, 0)
+				c.Rotate(1)
+			},
+		} {
+			img, err := canvaspng.Render(small(func(c *canvas.Context) {
+				c.MoveTo(5, 5)
+				c.LineTo(30, 15)
+				flatten(c)
+				c.SetLineJoin(canvas.RoundJoin)
+				c.Stroke()
+				c.StrokeText("a", 0, 0)
+			}), canvaspng.Options{Fonts: everythingItNeeds.Fonts, Background: "transparent"})
+			if err != nil {
+				t.Errorf("%s, turned by %v, %v long: %v", name, turn, long, err)
+			} else if got := paint(img); got != 0 {
+				t.Errorf("%s, turned by %v, %v long: %v pixels of paint", name, turn, long, got)
+			}
+		}
+	}
+}
+
+func TestNearlyFlatDrawingsAreDrawn(t *testing.T) {
+	stroke := func(high float64) float64 {
+		img, err := canvaspng.Render(small(func(c *canvas.Context) {
+			c.MoveTo(5, 5)
+			c.LineTo(30, 15)
+			c.Rotate(2)
+			c.Scale(3, high)
+			c.Rotate(1)
+			c.Stroke()
+		}), canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return paint(img)
+	}
+	if got, want := stroke(1e-12), stroke(1e-6); want < 20 || math.Abs(got-want) > 1 {
+		t.Errorf("a pen flat to 1e-12 leaves %v pixels of paint, and to 1e-6 %v", got, want)
+	}
+}
+
 func TestLongTextFinishes(t *testing.T) {
 	long, tooLong := strings.Repeat("Hamburgefonts ", 10_000/14), strings.Repeat("W", 10_001)
 	for name, draw := range map[string]func(c *canvas.Context, text string){
