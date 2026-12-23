@@ -2209,7 +2209,10 @@ func renderCLIVerbsFile(spec cliSpec) string {
 	if uploads {
 		imports = append(imports, "\t\"path/filepath\"")
 	}
-	if endpoint {
+	if list {
+		imports = append(imports, "\t\"slices\"")
+	}
+	if list || endpoint {
 		imports = append(imports, "\t\"strings\"")
 	}
 	if watch || uploads {
@@ -2311,13 +2314,44 @@ func runListVerb(cmd, base string, filters []filterFlag, headers, keys []string,
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	if asked := q.Get("fields"); asked != "" {
+		headers, keys = projectedColumns(headers, keys, strings.Split(asked, ","), resp.Data)
+	}
 	printListTable(headers, keys, resp.Data)
-	if resp.Cursor != "" || resp.HasMore {
+	switch {
+	case resp.Cursor != "" || resp.HasMore:
 		fmt.Printf("%d rows, next cursor: %s\n", len(resp.Data), scrubTerminal(resp.Cursor))
-	} else {
+	case resp.Page == 0: // a keyset page is not numbered
+		fmt.Printf("%d rows, last page\n", len(resp.Data))
+	default:
 		fmt.Printf("page %d/%d, %d total\n", resp.Page, resp.TotalPages, resp.Total)
 	}
 	return 0
+}
+
+// projectedColumns is the table's columns under --fields: each one asked
+// for or present in an answered row, then what was asked for that the
+// table has no column of its own for, such as created_at.
+func projectedColumns(headers, keys, asked []string, rows []map[string]any) (outHeaders, outKeys []string) {
+	bare := func(name string) string { return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(name), "_", "")) }
+	answered := map[string]string{}
+	for _, row := range rows {
+		for key := range row {
+			answered[bare(key)] = key
+		}
+	}
+	for i, key := range keys {
+		_, shown := answered[bare(key)]
+		if shown || slices.ContainsFunc(asked, func(name string) bool { return bare(name) == bare(key) }) {
+			outHeaders, outKeys = append(outHeaders, headers[i]), append(outKeys, key)
+		}
+	}
+	for _, name := range asked {
+		if key := answered[bare(name)]; key != "" && !slices.Contains(outKeys, key) {
+			outHeaders, outKeys = append(outHeaders, strings.TrimSpace(name)), append(outKeys, key)
+		}
+	}
+	return outHeaders, outKeys
 }
 
 `)
