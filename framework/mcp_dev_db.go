@@ -79,12 +79,15 @@ func (a *App) devQuery(ctx context.Context, text string, args []any, limit int) 
 			return err
 		}
 		defer stmt.Close()
+		ctx, stop := context.WithCancel(ctx)
+		defer stop()
 		rows, err := stmt.QueryContext(ctx, args...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		out, err = readDevRows(rows, limit)
+		stop()
 		return err
 	})
 	if end := ctx.Err(); err != nil && end != nil && !errors.Is(err, end) {
