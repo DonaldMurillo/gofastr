@@ -29,6 +29,7 @@ covers:
   - localrun
   - dev
   - config
+  - hostenv
   - dotenv
   - settings
   - featureflag

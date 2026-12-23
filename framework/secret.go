@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/hostenv"
 )
 
 const minSecretLen = 32
@@ -35,7 +37,7 @@ func WithSecret(secret string) AppOption {
 // option set a secret, then keys what the secret signs.
 func (a *App) loadSecrets() {
 	if a.secret == nil {
-		if env := os.Getenv("GOFASTR_SECRET"); env != "" {
+		if env := hostenv.Secret(); env != "" {
 			a.secret = []byte(validateSecret(env))
 		}
 	}

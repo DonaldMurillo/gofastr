@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
 	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/bootcookie"
+	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/datadir"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
@@ -56,7 +56,7 @@ func Run(t testing.TB, app *framework.App, d *desktop.Battery) *Harness {
 	if !ok {
 		t.Fatalf("desktoptest.Run: the battery's Shell is %T; construct it with desktop.Config{Shell: desktoptest.NewShell()}", d.Shell())
 	}
-	if os.Getenv(desktop.DataDirEnv) == "" {
+	if datadir.Override() == "" {
 		t.Setenv(desktop.DataDirEnv, t.TempDir())
 	}
 	h := &Harness{t: t, App: app, Battery: d, Shell: shell, runErr: make(chan error, 1)}
@@ -67,15 +67,21 @@ func Run(t testing.TB, app *framework.App, d *desktop.Battery) *Harness {
 		}
 	})
 
+	h.enter(h.waitBootURL())
+	return h
+}
+
+func (h *Harness) waitBootURL() string {
+	h.t.Helper()
 	var enterURL string
 	h.Wait("the window to open and load the boot URL", func() bool {
 		select {
 		case err := <-h.runErr:
 			h.runErr <- err
-			t.Fatalf("desktoptest.Run: Battery.Run returned before the window opened: %v", err)
+			h.t.Fatalf("desktoptest.Run: Battery.Run returned before the window opened: %v", err)
 		default:
 		}
-		w := shell.Window(desktop.MainWindowID)
+		w := h.Shell.Window(desktop.MainWindowID)
 		if w == nil {
 			return false
 		}
@@ -86,15 +92,21 @@ func Run(t testing.TB, app *framework.App, d *desktop.Battery) *Harness {
 		enterURL = urls[0]
 		return true
 	})
+	return enterURL
+}
+
+// enter follows the boot handshake at enterURL and keeps its session.
+func (h *Harness) enter(enterURL string) {
+	h.t.Helper()
 	u, err := url.Parse(enterURL)
 	if err != nil || u.Host == "" {
-		t.Fatalf("desktoptest.Run: boot URL %q is not absolute", enterURL)
+		h.t.Fatalf("desktoptest.Run: boot URL %q is not absolute", enterURL)
 	}
 	h.addr = u.Host
 
 	jar, err := cookiejar.New(nil)
 	if err != nil {
-		t.Fatalf("desktoptest.Run: cookie jar: %v", err)
+		h.t.Fatalf("desktoptest.Run: cookie jar: %v", err)
 	}
 	h.client = &http.Client{
 		Jar: jar,
@@ -105,12 +117,12 @@ func Run(t testing.TB, app *framework.App, d *desktop.Battery) *Harness {
 	}
 	resp, err := h.client.Get(enterURL)
 	if err != nil {
-		t.Fatalf("desktoptest.Run: boot handshake: %v", err)
+		h.t.Fatalf("desktoptest.Run: boot handshake: %v", err)
 	}
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("desktoptest.Run: boot handshake answered %d, want 302", resp.StatusCode)
+		h.t.Fatalf("desktoptest.Run: boot handshake answered %d, want 302", resp.StatusCode)
 	}
 	h.bootRedirect = resp.Header.Get("Location")
 	for _, c := range resp.Cookies() {
@@ -119,9 +131,8 @@ func Run(t testing.TB, app *framework.App, d *desktop.Battery) *Harness {
 		}
 	}
 	if h.session == nil {
-		t.Fatal("desktoptest.Run: boot handshake set no session cookie")
+		h.t.Fatal("desktoptest.Run: boot handshake set no session cookie")
 	}
-	return h
 }
 
 // Addr is the loopback host:port the app is listening on.
