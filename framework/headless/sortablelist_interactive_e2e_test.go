@@ -251,10 +251,10 @@ func TestE2E_SortableInteractiveGripTakesEnterAndSaysPressed(t *testing.T) {
 	chromedptest.MustDo(t, ctx,
 		chromedptest.EvalInto(gripPressed, &rest),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sort-key="a"] > button[data-hui-sortable-grip]').focus()`),
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 		chromedptest.EvalInto(gripPressed, &held),
 		chromedp.KeyEvent(kb.ArrowDown),
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 		chromedptest.EvalInto(gripPressed, &dropped),
 		chromedptest.EvalInto(sortOrder, &order),
 	)
@@ -269,7 +269,7 @@ func TestE2E_SortableInteractiveGripTakesEnterAndSaysPressed(t *testing.T) {
 		t.Fatalf("the Enter drop committed %q, want exactly [b,a,c]", got)
 	}
 	chromedptest.MustDo(t, ctx,
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 		chromedp.KeyEvent(kb.Escape),
 		chromedptest.EvalInto(gripPressed, &cancelled),
 	)
@@ -292,7 +292,7 @@ func TestE2E_SortableListboxRowIgnoresEnter(t *testing.T) {
 	var order string
 	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sort-key="a"]').focus()`),
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 		chromedp.KeyEvent(kb.ArrowDown),
 		chromedptest.EvalInto(`!!document.querySelector('.is-grabbed, [aria-pressed]')`, &grabbed),
 		chromedptest.EvalInto(sortOrder, &order),

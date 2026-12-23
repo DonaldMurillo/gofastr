@@ -6,18 +6,9 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
-
-// rawEnter presses and releases Enter as raw key events.
-func rawEnter() chromedp.Action[chromedp.Void] {
-	key := input.DispatchKeyEventParams{Type: input.DispatchKeyEventTypeRawKeyDown, Key: "Enter", Code: "Enter", WindowsVirtualKeyCode: 13}
-	up := key
-	up.Type = input.DispatchKeyEventTypeKeyUp
-	return chromedp.Steps(chromedptest.Send(input.DispatchKeyEvent, key), chromedptest.Send(input.DispatchKeyEvent, up))
-}
 
 func recordComboboxHistory(t *testing.T, ctx context.Context) {
 	t.Helper()
@@ -89,7 +80,7 @@ func pickComboboxOptionByKeyboard(t *testing.T, ctx context.Context, option stri
 	if !active {
 		t.Fatal("keyboard did not reach the destination option")
 	}
-	chromedptest.MustDo(t, ctx, rawEnter())
+	chromedptest.MustDo(t, ctx, chromedptest.PressEnter())
 }
 
 // checkComboboxPick checks that the pick of label by method navigated

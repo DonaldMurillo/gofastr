@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
-	"github.com/chromedp/chromedp/kb"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
@@ -63,7 +62,7 @@ func programmaticNavFocusRing(t *testing.T, plain bool) {
 	}
 	chromedptest.MustDof(t, ctx, "keyboard leg",
 		chromedp.Focus(chromedp.ID(`prog`)),
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 	)
 	if !pollTrue(ctx, `document.querySelector('#main').textContent.indexOf('MAIN-B') >= 0`) {
 		t.Fatal("the keyboard-started navigation's swap never applied")
