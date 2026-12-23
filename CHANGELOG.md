@@ -248,6 +248,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr remount` and `gofastr unmount` stop and name the file when a Go file that
+  imports the package does not parse. Remount used to delete the copy such a file still
+  imported.
 - `gofastr audit a11y --url` lists a page that answers a 4xx or 5xx as unreachable and
   exits 1. It used to scan the error page and report it as clean.
 - When a replica's rtc fanout is stopped while the app keeps running, its own clients are

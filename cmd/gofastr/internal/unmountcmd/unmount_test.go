@@ -576,6 +576,34 @@ func TestRemountDeletedCopy(t *testing.T) {
 	}
 }
 
+// A file whose imports do not parse was left out of the rewire without a
+// word, so remount deleted the copy it still imported.
+func TestRemountRefusesAnImporterThatDoesNotParse(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the go toolchain in a temp module")
+	}
+	dir := writeUnmountModule(t, unmountMainGo)
+	if out, code := runUnmountCmd(t, RunUnmount, "core/textsafe"); code != -1 {
+		t.Fatalf("unmount exited %d:\n%s", code, out)
+	}
+	before, err := os.ReadFile(filepath.Join(dir, "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clitest.WriteTestFile(t, filepath.Join(dir, "unrelated.go"), "package main\n\nimport \"fmt\n")
+	clitest.WriteTestFile(t, filepath.Join(dir, "half.go"), "package main\n\nimport \"fmt\nimport \"example.com/app/unmounted/core/textsafe\"\n")
+	out, code := runUnmountCmd(t, RunRemount, "core/textsafe")
+	if code != 1 || !strings.Contains(out, "half.go") || strings.Contains(out, "unrelated.go") {
+		t.Errorf("remount: exit %d, want 1 and only half.go named\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "unmounted", "core", "textsafe")); err != nil {
+		t.Errorf("the copy half.go imports was deleted: %v", err)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, "main.go")); string(after) != string(before) {
+		t.Errorf("main.go was rewired by a refused remount:\n%s", after)
+	}
+}
+
 // The count a failed rewire returns covers the file that failed: a write
 // can fail after its truncate, so the undo must restore that file too.
 func TestApplyImportRewireCountsFailedFile(t *testing.T) {
