@@ -133,6 +133,7 @@ func TestConfirmAsksOneAtATime(t *testing.T) {
 		func(w http.ResponseWriter, r *http.Request) { hits.Add(1); okJSON(w, r) })
 	ctx := chromedptest.Context(t)
 	var dialogs int
+	var marked bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitVisible(chromedp.ID(`b`)),
@@ -141,6 +142,7 @@ func TestConfirmAsksOneAtATime(t *testing.T) {
 		chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Sleep(300*time.Millisecond),
 		chromedptest.EvalInto(`document.querySelectorAll('body > dialog').length`, &dialogs),
+		chromedptest.EvalInto(`document.getElementById('b').hasAttribute('data-cui-confirming')`, &marked),
 		chromedp.Click(chromedp.CSS(`body > dialog [data-cui-confirm-part="accept"]`)),
 		chromedp.Sleep(500*time.Millisecond),
 	); err != nil {
@@ -148,6 +150,9 @@ func TestConfirmAsksOneAtATime(t *testing.T) {
 	}
 	if dialogs != 1 {
 		t.Errorf("dialogs open = %d, want 1", dialogs)
+	}
+	if !marked {
+		t.Error("the declined second ask dropped the open question's mark, so a redraw could replace its control")
 	}
 	if n := hits.Load(); n != 1 {
 		t.Errorf("requests after one accept = %d, want 1", n)

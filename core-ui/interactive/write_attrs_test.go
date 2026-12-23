@@ -93,7 +93,7 @@ func TestActionWriteAttrsPanicsWhenToastActionHasNoSuccessToast(t *testing.T) {
 
 func TestActionWriteAttrsMatchesAttrsOnRepeatedEffects(t *testing.T) {
 	act := Post("/api/items/1").
-		WithConfirmDialog(Confirm{Title: "Confirm", Message: "Proceed?", Accept: "Yes", Danger: true}).
+		WithConfirmDialog(Confirm{Title: "Confirm", Message: "Proceed?", Accept: "Yes", Cancel: "No", Danger: true}).
 		OnSuccessToast("Done").
 		OnSuccess(
 			Navigate("/first"),

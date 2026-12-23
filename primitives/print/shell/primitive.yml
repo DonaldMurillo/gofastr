@@ -2,6 +2,7 @@ primitive: print.shell
 summary: The standalone print document, with its @page rule, print base stylesheet, inlined component CSS, in-document CSP and external auto-print script.
 code:
   - battery/print/shell.go
+  - battery/print/file.go
 docs:
   - framework/docs/content/print.md
 invariants:
@@ -20,6 +21,11 @@ invariants:
     rule: The app.css href and the auto-print src pass urlsafe.Clean with the Resource allow-list, so a javascript, vbscript, data or protocol-relative value is dropped.
     enforced_by:
       - test: battery/print.TestShellAssetsRedSchemeGuarded
+  - id: a-file-opens-without-the-app
+    rule: File renders a document through its own route, so the access policy and Build decide as for the page, with every stylesheet inside and no script or link. A refusal is an error, never the app's own page for a dead link.
+    enforced_by:
+      - test: battery/print.TestFileOpensWithoutTheApp
+      - test: battery/print.TestFileAsksTheAccessPolicy
   - id: title-is-escaped
     rule: The document title is HTML-escaped in the shell.
     enforced_by:

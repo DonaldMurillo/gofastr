@@ -43,7 +43,7 @@ func keepsFreshSession(t *testing.T, withMeta bool) {
 	ctx := chromedptest.Context(t)
 	metaSetup := `document.querySelector('meta[name="gofastr-sse"]')?.remove();`
 	if withMeta {
-		metaSetup += `document.head.appendChild(Object.assign(document.createElement('meta'), {name: 'gofastr-sse', content: '/__gofastr/sse?session=initial'}));`
+		metaSetup += `document.head.appendChild(Object.assign(document.createElement('meta'), {name: 'gofastr-sse', content: '/__gofastr/sse?session=initial&tab=initial'}));`
 	}
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(server.URL+"/search"),
@@ -62,8 +62,8 @@ func keepsFreshSession(t *testing.T, withMeta bool) {
 		chromedptest.EvalInto(`document.querySelector('meta[name="gofastr-sse"]')?.content || ''`, &token),
 		chromedptest.EvalInto(`window.invalidations`, &invalidations),
 	)
-	if withMeta && token != "/__gofastr/sse?session=fresh" {
-		t.Errorf("stream meta = %q, want fresh session", token)
+	if withMeta && token != "/__gofastr/sse?session=fresh&tab=fresh" {
+		t.Errorf("stream meta = %q, want the fresh session and viewer", token)
 	}
 	if len(invalidations) != 1 || invalidations[0] != "*" {
 		t.Errorf("cache invalidations = %v, want one current-session invalidation", invalidations)
@@ -83,10 +83,28 @@ func sessionRace(release <-chan struct{}, site http.Handler) http.Handler {
 					return
 				}
 				w.Header().Set("X-Gofastr-Session", "stale")
+				w = tabNamed{w, "stale"}
 			case "valid":
 				w.Header().Set("X-Gofastr-Session", "fresh")
+				w = tabNamed{w, "fresh"}
 			}
 		}
 		site.ServeHTTP(w, r)
 	})
+}
+
+// tabNamed answers as another viewer than the site's own.
+type tabNamed struct {
+	http.ResponseWriter
+	tag string
+}
+
+func (w tabNamed) WriteHeader(code int) {
+	w.Header().Set("X-Gofastr-Tab", w.tag)
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w tabNamed) Write(b []byte) (int, error) {
+	w.Header().Set("X-Gofastr-Tab", w.tag)
+	return w.ResponseWriter.Write(b)
 }

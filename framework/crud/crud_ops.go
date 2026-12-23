@@ -854,38 +854,31 @@ func (ch *CrudHandler) selectStored(ctx context.Context, r *http.Request, id str
 	return ch.scanOwn(ctx, id, cols, sqlStr, args)
 }
 
-// dropEmptyFormValues reads a blank form value of a non-text field as
-// not provided: removed on create, nil on update or when required, and
-// left alone for a file on update. It returns the create-removed fields an
-// update would have set to nil.
+// dropEmptyFormValues reads a blank form value of a non-text field, or of an
+// optional text field whose Min or Pattern refuses it, as not provided: removed
+// on create, nil on update or when required, and left alone for a file on
+// update. It returns the create-removed fields an update would have set to nil.
 func dropEmptyFormValues(s schema.Schema, body map[string]any, update bool) (cleared []string) {
 	for _, f := range s.Fields {
-		v, ok := body[f.Name]
-		if !ok {
+		if v, ok := body[f.Name]; !ok || v != "" || blankIsAValue(f) {
 			continue
 		}
-		str, isString := v.(string)
-		if !isString || str != "" {
-			continue
-		}
-		switch f.Type {
-		case schema.String, schema.Text:
-			continue
-		case schema.Image, schema.File:
-			if update {
-				delete(body, f.Name)
-				continue
-			}
-		default:
-		}
-		if f.Required || update {
+		isFile := f.Type == schema.Image || f.Type == schema.File
+		if !(isFile && update) && (f.Required || update) {
 			body[f.Name] = nil
 			continue
 		}
 		delete(body, f.Name)
-		if f.Type != schema.Image && f.Type != schema.File {
+		if !isFile {
 			cleared = append(cleared, f.Name)
 		}
 	}
 	return cleared
+}
+
+func blankIsAValue(f schema.Field) bool {
+	if f.Type != schema.String && f.Type != schema.Text {
+		return false
+	}
+	return f.Required || schema.Validate(f, "") == nil
 }

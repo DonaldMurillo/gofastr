@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -44,6 +45,9 @@ type MagicLinkConfig struct {
 
 	// OnSuccessURL is the URL to redirect to after successful login (default: "/").
 	OnSuccessURL string
+
+	// OnFailureURL is the same-origin page a link that cannot sign in goes to, with the reason in ?error=; empty answers JSON.
+	OnFailureURL string
 
 	// TwoFactorURL is the same-origin page a sign-in of a 2FA account goes to; Init requires it next to a 2FA plugin.
 	TwoFactorURL string
@@ -179,6 +183,7 @@ type MagicLinkPlugin struct {
 	sendLimit   *RateLimiter
 	verifyLimit *RateLimiter
 	basePath    string
+	delivery    *mailQueue // used with AuthConfig.InviteOnly
 
 	lifecycleMu  sync.Mutex
 	started      bool
@@ -215,6 +220,7 @@ func NewMagicLinkPlugin(config MagicLinkConfig) *MagicLinkPlugin {
 		tokenStore:  store,
 		sendLimit:   newScopedRateLimiter(*config.RateLimit, "magiclink_send"),
 		verifyLimit: newScopedRateLimiter(*config.VerifyRateLimit, "magiclink_verify"),
+		delivery:    newMailQueue("magic-link"),
 	}
 	return p
 }
@@ -222,7 +228,7 @@ func NewMagicLinkPlugin(config MagicLinkConfig) *MagicLinkPlugin {
 // Name returns the plugin identifier.
 func (p *MagicLinkPlugin) Name() string { return "magic-link" }
 
-// Init checks BaseURL, the token store and TwoFactorURL.
+// Init checks BaseURL, the token store, OnFailureURL and TwoFactorURL.
 func (p *MagicLinkPlugin) Init(mgr *AuthManager) error {
 	if why := invalidLinkBaseURL(p.config.BaseURL); why != "" {
 		return fmt.Errorf("auth: magic-link plugin: BaseURL %q %s", p.config.BaseURL, why)
@@ -231,6 +237,9 @@ func (p *MagicLinkPlugin) Init(mgr *AuthManager) error {
 		if err := refuseInMemoryTokenStore(mgr, "magic-link"); err != nil {
 			return err
 		}
+	}
+	if to := p.config.OnFailureURL; to != "" && !handler.IsSafeRelativePath(to) {
+		return fmt.Errorf("auth: magic-link plugin: MagicLinkConfig.OnFailureURL %q is not a same-origin path (one leading \"/\", no scheme or host)", to)
 	}
 	if err := checkTwoFactorURL("magic-link", "MagicLinkConfig.TwoFactorURL", p.config.TwoFactorURL); err != nil {
 		return err
@@ -346,8 +355,12 @@ func (p *MagicLinkPlugin) reapExpiredTokensContext(ctx context.Context) {
 	}
 }
 
-// OnStop stops the reaper.
+// OnStop stops the reaper and the mail queue; ctx bounds the wait.
 func (p *MagicLinkPlugin) OnStop(ctx context.Context) error {
+	return errors.Join(p.stopReaper(ctx), p.delivery.stop(ctx))
+}
+
+func (p *MagicLinkPlugin) stopReaper(ctx context.Context) error {
 	p.lifecycleMu.Lock()
 	if !p.stopped {
 		p.stopped = true
@@ -413,7 +426,7 @@ func (p *MagicLinkPlugin) sendHandler(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToCreateToken)
 		return
 	}
-	linkURL := fmt.Sprintf("%s%s/magic-link/verify?token=%s", p.config.BaseURL, p.mgr.Config().BasePath, token)
+	linkURL := p.linkURL(token, "")
 	if !p.deliver(w, r, body.Email, token, linkURL) {
 		return
 	}
@@ -440,6 +453,11 @@ func (p *MagicLinkPlugin) deliver(w http.ResponseWriter, r *http.Request, email,
 		linkBody := linkURL
 		if p.config.BodyTemplate != nil {
 			linkBody = p.config.BodyTemplate(r.Context(), linkURL)
+		}
+		if p.mgr.Config().InviteOnly {
+			return p.mgr.mailInvited(w, r, p.delivery, email, func(ctx context.Context) error {
+				return p.config.EmailSender.SendMagicLink(ctx, email, linkBody)
+			})
 		}
 		if err := p.config.EmailSender.SendMagicLink(r.Context(), email, linkBody); err != nil {
 			writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToSendEmail)
@@ -485,22 +503,31 @@ type ConfirmPageData struct {
 	Words ConfirmWords
 }
 
+func (p *MagicLinkPlugin) refuseLink(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase) {
+	if p.config.OnFailureURL == "" {
+		writeAuthError(w, r, status, reason)
+		return
+	}
+	setCredentialPageHeaders(w)
+	http.Redirect(w, r, handler.WithQuery(p.config.OnFailureURL, func(q url.Values) { q.Set("error", reason.Code()) }), http.StatusSeeOther)
+}
+
 func (p *MagicLinkPlugin) confirmHandler(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("token")
 	if token == "" {
-		writeAuthError(w, r, http.StatusUnauthorized, reasonTokenIsRequired)
+		p.refuseLink(w, r, http.StatusUnauthorized, reasonTokenIsRequired)
 		return
 	}
 	email := ""
 	if peeker, ok := p.tokenStore.(MagicLinkTokenPeeker); ok {
 		got, err := peeker.PeekToken(r.Context(), token)
 		if err != nil {
-			writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidToken)
+			p.refuseLink(w, r, http.StatusUnauthorized, reasonInvalidToken)
 			return
 		}
 		addr, ok := peekPurposePayload(got, purposeMagicLink)
 		if !ok {
-			writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidToken)
+			p.refuseLink(w, r, http.StatusUnauthorized, reasonInvalidToken)
 			return
 		}
 		email = addr
@@ -513,7 +540,7 @@ func (p *MagicLinkPlugin) confirmHandler(w http.ResponseWriter, r *http.Request)
 	writeConfirmPage(w, r, p.mgr.config.Pages, ConfirmPageData{
 		Email:     email,
 		Token:     token,
-		Action:    p.basePath + "/magic-link/verify",
+		Action:    handler.WithQuery(p.basePath+"/magic-link/verify", keepNext(r)),
 		CSRFField: csrfField,
 		Words:     confirmWords(r.Context(), email),
 	})
@@ -535,19 +562,19 @@ func (p *MagicLinkPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 		token = r.URL.Query().Get("token")
 	}
 	if token == "" {
-		writeAuthError(w, r, http.StatusUnauthorized, reasonTokenIsRequired)
+		p.refuseLink(w, r, http.StatusUnauthorized, reasonTokenIsRequired)
 		return
 	}
 
-	email, err := redeemPurposeToken(r.Context(), p.tokenStore, purposeMagicLink, token)
-	if err != nil {
-		writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidToken)
-		return
-	}
-
-	user, sess, pending, refused := p.mgr.signInMailboxOwner(r.Context(), r, email, "magic_link")
+	proof, refused := p.mgr.redeemMailbox(r.Context(), p.tokenStore, purposeMagicLink, token)
 	if refused != nil {
-		writeAuthError(w, r, refused.status(), refused.reason)
+		p.refuseLink(w, r, refused.status(), refused.reason)
+		return
+	}
+
+	user, sess, pending, refused := p.mgr.signInMailboxOwner(r.Context(), r, proof, "magic_link")
+	if refused != nil {
+		p.refuseLink(w, r, refused.status(), refused.reason)
 		return
 	}
 	cfg := p.mgr.Config()
@@ -556,7 +583,7 @@ func (p *MagicLinkPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 	consumed := SecurityEvent{
 		Kind:   "magiclink.consumed",
 		UserID: user.GetID(),
-		Email:  email,
+		Email:  proof.email,
 		Remote: remoteHost(r),
 	}
 	if pending {
@@ -564,11 +591,20 @@ func (p *MagicLinkPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	p.mgr.emitSecurity(r.Context(), consumed)
 
-	target := p.config.OnSuccessURL
+	target := handler.SafeRelativePathOr(r.URL.Query().Get("next"), p.config.OnSuccessURL)
 	if pending {
 		target = p.config.TwoFactorURL
 	}
-	http.Redirect(w, r, safeRedirectURL(target), http.StatusFound)
+	http.Redirect(w, r, textsafe.SanitizeControlBytes(safeRedirectURL(target)), http.StatusFound)
+}
+
+func keepNext(r *http.Request) func(url.Values) {
+	next := handler.SafeRelativePathOr(r.URL.Query().Get("next"), "")
+	return func(q url.Values) {
+		if next != "" {
+			q.Set("next", next)
+		}
+	}
 }
 
 func safeRedirectURL(u string) string {

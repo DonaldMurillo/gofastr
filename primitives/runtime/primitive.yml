@@ -83,6 +83,10 @@ invariants:
       - test: core-ui/runtime.TestUncoveredStalePageSurvivesStartingANewStack
       - test: core-ui/runtime.TestUncoveredStaleLayerRetriesSupersededRefresh
       - test: core-ui/runtime.TestUncoveredStaleLayerFallsBackWhenItsRefetchFails
+  - id: poll-waits-for-an-open-confirm
+    rule: A data-cui-poll region whose control has its confirm dialog open is not replaced until the dialog closes, so the answer still reaches the control that asked.
+    enforced_by:
+      - test: core-ui/runtime.TestPolledRegionWaitsForAnOpenConfirm
   - id: off-screen-poll-waits
     rule: A data-cui-poll region more than 200px outside the viewport is not fetched, and the tick that came due while it was away fetches once the region comes near.
     enforced_by:
@@ -137,6 +141,32 @@ invariants:
       - test: core-ui/runtime.TestSSEClosesStreamOnHardNav
       - test: core-ui/runtime.TestSSERetriesBackOffWithJitter
       - test: framework/uie2e.TestLiveE2E_RealServerTwoSessions
+  - id: tabs-share-one-stream
+    rule: Tabs whose stream address carries the same tab tag hold one event stream between them, in sight or not; one tab holds it, joined to the addresses all of them follow, and posts its frames over a BroadcastChannel, and each tab applies only entries, clears, refusals and stale marks of addresses it follows. When the holder closes or is frozen, or answers nothing for three seconds while a tab in sight asks, another opens a stream, whose ready frame makes every page read again. The holder answers from a timer, since a frozen page still hears the channel. A tab whose request failed hears of it, though the open stream lives on. A page with a data-cui-push island, an address without the tag, a tab whose addresses pass the join bounds beside the others' and a browser without BroadcastChannel hold a stream of their own.
+    enforced_by:
+      - test: core-ui/live.TestLiveTabsShareOneStream
+      - test: core-ui/live.TestLiveTabsOutliveTheOneHoldingTheStream
+      - test: core-ui/live.TestLiveTabsOutliveAHolderChangingPage
+      - test: core-ui/live.TestLiveTabTakesOverFromAFrozenOne
+      - test: core-ui/live.TestLiveTabTakesOverFromOneTheBrowserFroze
+      - test: core-ui/live.TestLiveTabAloneAsksAgainAfterAFreeze
+      - test: core-ui/live.TestLiveTabTriesAgainAfterAFailedRequest
+      - test: core-ui/live.TestLiveTabsHearOnlyWhatTheyFollow
+      - test: core-ui/live.TestLiveTabPastTheJoinBoundHoldsItsOwnStream
+      - test: core-ui/live.TestLiveTabWithAPushedIslandHoldsItsOwnStream
+      - test: core-ui/live.TestLiveTabOutOfSightKeepsTheStream
+  - id: only-one-viewers-tabs-share
+    rule: The tab tag is a MAC over the user id, the tenant and the digest of the sign-in session, and a page of a user whose sign-in has no digest, or with presence, carries none. A stream whose request does not match its tag says so in its ready frame, and the tabs that asked for it stop sharing before any of them applies a frame of it. A partial answer names the tag of who asked in X-Gofastr-Tab, and a page it names another viewer for leaves the shared stream, applies no more of its frames and drops what it had cached or fetched ahead.
+    enforced_by:
+      - test: framework/uihost.TestTabTagNamesOneViewer
+      - test: framework/uihost.TestStreamOfAnotherViewerSaysMoved
+      - test: battery/auth.TestSessionMiddlewareNamesTheSignIn
+      - test: core-ui/live.TestLiveTabsPartWhenTheViewerMoved
+      - test: core-ui/live.TestLiveTabDropsFramesForTheViewerBefore
+      - test: framework/uihost.TestPartialNamesItsViewer
+      - test: framework/uie2e.TestLiveE2E_ASignInInsideTheAppLeavesTheSharedStream
+      - test: framework/uie2e.TestViewerE2E_AShellChangeDropsThePagesOfTheViewerBefore
+      - test: core-ui/runtime.TestInterceptLateAnswerNamesNoViewer
   - id: no-list-math-in-js
     rule: Pagination, sort and filter are computed on the server; the runtime only follows the links and swaps the regions the server returns.
     judge: Does this change compute a page, a sort order or a filter result in JavaScript instead of asking the server?
@@ -234,6 +264,19 @@ invariants:
     enforced_by:
       - test: core-ui/runtime.TestConfirmTeardownRunsInTheClosingTask
       - test: core-ui/runtime.TestConfirmInsideModalWidgetOwnsKeyboard
+  - id: confirm-asks-once-whatever-the-form-holds
+    rule: One confirm dialog is open at a time. A second ask is declined and leaves the first one's data-cui-confirming mark in place, and a form with controls named like its own methods is still asked about and submitted.
+    enforced_by:
+      - test: core-ui/runtime.TestConfirmAsksOneAtATime
+      - test: core-ui/runtime.TestConfirmAsksAFormWithNamedControls
+  - id: an-unasked-question-still-submits
+    rule: A form whose data-cui-confirm-if question is not asked submits on every press, whether the confirm module came with that press or was in already. The submit goes out in a later task than the event it follows.
+    enforced_by:
+      - test: core-ui/runtime.TestConfirmIfSubmitsAFormOnceLoaded
+  - id: refresh-leaves-unheld-focus-alone
+    rule: refresh() on a page where nothing holds focus moves none, so the browser draws no focus ring round the whole page.
+    enforced_by:
+      - test: framework/uihost.TestBrowserZoneRedrawsThePageOnce
   - id: route-constraints-match-server
     rule: Navigation, route prefetch and intercept selection test typed parameters against the server router's constraints on decoded segment values; a constraint mismatch falls through to the next route.
     enforced_by:
@@ -251,8 +294,14 @@ invariants:
       - test: core-ui/runtime.TestRefusalIsReadFromOnePoliteRegion
       - test: core-ui/runtime.TestRefusalNamesTheGroupAndClearsOnNavigation
       - test: core-ui/runtime.TestRuntimeModule_FormErrors
+  - id: a-refusal-is-shown-once-where-it-can-be-fixed
+    rule: A refusal that names no field is the last line of a form the reader types into, and a toast only when that line is out of sight or the form is just a button; a refused field loses its mark, its description and its message once the reader changes it, unless the browser or the field's own check still refuses the value, and the other fields keep theirs.
+    enforced_by:
+      - test: core-ui/runtime.TestRefusalNamingNoFieldStaysInTheForm
+      - test: core-ui/runtime.TestAChangedFieldLosesItsRefusal
+      - test: core-ui/runtime.TestAChangedFieldKeepsAnotherChecksMark
   - id: autogrow-defers-to-field-sizing
-    rule: Where CSS.supports reports field-sizing content, the textarea module sets field-sizing content on each autogrow textarea, with its rows and cols as minimum block and inline size so an empty one keeps its rendered size, and measures nothing after (no inline height, no ResizeObserver); elsewhere its scrollHeight fallback grows it, a hidden textarea included.
+    rule: Where CSS.supports reports field-sizing content, the textarea module sets field-sizing content on each autogrow textarea, with its rows and cols as minimum block and inline size, the inline one capped at its container, so an empty one keeps its rendered size, and measures nothing after (no inline height, no ResizeObserver); elsewhere its scrollHeight fallback grows it, a hidden textarea included.
     enforced_by:
       - test: core-ui/runtime.TestAutogrowUsesFieldSizing
       - test: core-ui/runtime.TestHiddenTextareaGrowsOnReveal
@@ -288,6 +337,24 @@ invariants:
     enforced_by:
       - test: core-ui/runtime.TestSafeRPCOmitsCSRFHeader
     judge: Does this change add or modify a state-changing fetch in a runtime or behaviour module without reading meta[name="csrf-token"] and sending X-CSRF-Token?
+  - id: a-double-press-saves-once
+    rule: A form emptied by data-cui-rpc-reset ignores a press within 250 ms of the reset while nothing was typed since, so the second press of a double click is not a save of an empty form.
+    enforced_by:
+      - test: core-ui/runtime.TestSecondPressAfterAResetSendsNothing
+      - test: core-ui/runtime.TestNamedControlsLetTheFormFinish
+  - id: a-lost-answer-is-not-a-refusal
+    rule: A plain form that got no answer toasts runtime.submit_failed with runtime.submit_lost under it, and the toast stays until it is closed, because the save may have gone through.
+    enforced_by:
+      - test: core-ui/runtime.TestPlainTransportAbortSurfacesFailure
+  - id: forms-answer-offline
+    rule: A page with a data-cui-spa form, a data-cui-confirm or a leave guard fetches rpc and confirm while it is idle, so that a press after the connection dropped still asks, says runtime.submit_offline and leaves the page and its words where they are.
+    enforced_by:
+      - test: framework/ui.TestFormsAnswerOffline
+    judge: Does this change add a module that a press on a form needs first and that is fetched only by that press?
+  - id: a-redrawn-form-keeps-its-redirect
+    rule: A plain form follows the redirect of its own save even when a live region redrew without it before the answer; a navigation or a newer save still wins.
+    enforced_by:
+      - test: core-ui/runtime.TestPlainFormRefusesCrossOriginAssign
   - id: plain-form-redirect-stays-same-origin
     rule: The plain-form submit bridge refuses a cross-origin response URL instead of passing it to location.assign.
     enforced_by:

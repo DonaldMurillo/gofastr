@@ -12,7 +12,9 @@
 //
 // Hooks on the gated element: data-cui-confirm (the message, required),
 // data-cui-confirm-title, data-cui-confirm-accept (the accept button's
-// label) and data-cui-confirm-tone="danger". Hooks in the template:
+// label), data-cui-confirm-cancel (the cancel button's label) and
+// data-cui-confirm-tone="danger". data-cui-confirm-if="<selector>" asks
+// only while a field it matches holds words. Hooks in the template:
 // data-cui-confirm-part="title|message|accept|accept-danger|cancel".
 // The template carries the default title and labels; the two accept
 // buttons are the kit's primary and danger variants, and the tone
@@ -24,7 +26,8 @@
   window.__gofastr = window.__gofastr || {};
   const NS = window.__gofastr;
   const A = 'data-cui-confirm';
-  const _ga = (el, k) => (NS._E ? NS._E('getAttribute', el, k) : el.getAttribute(k));
+  const _x = (m, el, ...a) => (NS._E ? NS._E(m, el, ...a) : el[m](...a));
+  const _ga = (el, k) => _x('getAttribute', el, k);
   const _ok = () => (NS._ok ||= new WeakSet());
 
   function part(root, name) {
@@ -41,13 +44,26 @@
   // what it would send is a layout form holding the next page's edits.
   function ask(el, e = NS._navShown) {
     const live = () => e === NS._navShown;
-    if (!live()) return Promise.resolve(false);
+    // A second ask is declined here, before it could drop the first one's mark.
+    if (!live() || busy()) return Promise.resolve(false);
+    // A question nobody is asked answers in a task of its own: the browser
+    // drops a requestSubmit made while the submit event is still going round.
+    const held = _ga(el, A + '-if');
+    if (held && ![...document.querySelectorAll(held)].some((c) => c.value?.trim())) return new Promise((r) => setTimeout(() => r(live())));
+    // Regions that redraw wait while a control in them is asked about: a
+    // form swapped out behind its dialog submits nothing. The mark goes
+    // after the caller has acted on the answer.
+    _x('setAttribute', el, A + 'ing', '');
     return askWords({
       message: _ga(el, A) || '',
       title: _ga(el, A + '-title'),
       accept: _ga(el, A + '-accept'),
+      cancel: _ga(el, A + '-cancel'),
       danger: _ga(el, A + '-tone') === 'danger',
-    }, live).then((ok) => ok && live());
+    }, live).then((ok) => ok && live()).finally(() => setTimeout(() => {
+      _x('removeAttribute', el, A + 'ing');
+      document.dispatchEvent(new Event('gofastr:confirmed'));
+    }));
   }
 
   // One question at a time. A second ask while one waits on its sheets
@@ -83,8 +99,8 @@
     return Promise.all(waits);
   }
 
-  // askWords: {message, title, accept, danger}; an empty title or
-  // accept keeps the template's own. live reports whether the question
+  // askWords: {message, title, accept, cancel, danger}; an empty title,
+  // accept or cancel keeps the template's own. live reports whether the question
   // is still the page's: one that stops being so while the dialog waits
   // on its sheets is declined and never opens.
   function askWords(w, live = () => true) {
@@ -110,6 +126,7 @@
       const text = part(ok, 'label') || ok;
       text.textContent = label;
     }
+    if (cancel && w.cancel) (part(cancel, 'label') || cancel).textContent = w.cancel;
     const back = document.activeElement;
     const mine = { dlg, opened: false, live };
     pending = mine;

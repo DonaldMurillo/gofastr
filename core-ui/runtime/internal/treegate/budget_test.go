@@ -60,8 +60,9 @@ func TestRegisteredBehaviorSizeBudgets(t *testing.T) {
 		// TestToastStackTheBrowserWillNotRaiseStillDraws (#706): the raise
 		// drops the popover attribute when the browser refuses, inline so a
 		// toast shown before widgets.js loads still rises (+11). 3701
-		// measured + 2.
-		"framework/headless/feedback.js": 3703,
+		// measured + 2. The row that says no answer came to a submit leaves
+		// when a later one is answered (+15). 3716 measured.
+		"framework/headless/feedback.js": 3716,
 		// framework/headless's disclosure, at the walk's line before the
 		// 2026-11-05 IME Escape fix: an Escape handler ignores a
 		// composition event (`isComposing` or keyCode 229, Safari's), so

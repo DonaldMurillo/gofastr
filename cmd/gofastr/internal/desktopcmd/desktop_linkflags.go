@@ -45,31 +45,37 @@ func parseLaunchArgs(s string) ([]string, error) {
 }
 
 func extraLinkerFlags(f desktopBuildFlags) (string, error) {
-	var extra string
-	args, err := parseLaunchArgs(f.launchArgs)
+	extra, err := launchLinkerFlags(f)
 	if err != nil {
 		return "", err
 	}
-	if len(args) > 0 {
-		b, err := json.Marshal(args)
-		if err != nil {
-			return "", err
-		}
-		extra += " -X " + builtLaunchArgsVar + "=" + base64.RawURLEncoding.EncodeToString(b)
-		if f.scheme != "" {
-			if !desktopSchemeRe.MatchString(f.scheme) {
-				return "", fmt.Errorf("--scheme %q must match %s", f.scheme, desktopSchemeRe.String())
-			}
-			extra += " -X " + builtLaunchSchemeVar + "=" + f.scheme
-		}
+	if f.resources != "" {
+		extra += " -X " + builtResourcesVar + "=1"
+	}
+	if strings.ContainsFunc(f.ldflags, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return "", fmt.Errorf("--ldflags holds a control character")
 	}
 	if f.ldflags != "" {
-		for _, r := range f.ldflags {
-			if r < 0x20 || r == 0x7f {
-				return "", fmt.Errorf("--ldflags holds a control character")
-			}
-		}
 		extra += " " + f.ldflags
 	}
 	return extra, nil
+}
+
+func launchLinkerFlags(f desktopBuildFlags) (string, error) {
+	args, err := parseLaunchArgs(f.launchArgs)
+	if err != nil || len(args) == 0 {
+		return "", err
+	}
+	b, err := json.Marshal(args)
+	if err != nil {
+		return "", err
+	}
+	extra := " -X " + builtLaunchArgsVar + "=" + base64.RawURLEncoding.EncodeToString(b)
+	if f.scheme == "" {
+		return extra, nil
+	}
+	if !desktopSchemeRe.MatchString(f.scheme) {
+		return "", fmt.Errorf("--scheme %q must match %s", f.scheme, desktopSchemeRe.String())
+	}
+	return extra + " -X " + builtLaunchSchemeVar + "=" + f.scheme, nil
 }

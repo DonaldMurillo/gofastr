@@ -29,6 +29,7 @@ invariants:
     rule: Every method of the unsupported shell that does native work returns an unsupported *Error naming GOOS and GOARCH, and its Main runs fn inline.
     enforced_by:
       - test: battery/desktop.TestDefaultShellUnsupportedNamesPlatform
+      - test: battery/desktop.TestDefaultShellHasNoFileManager
   - id: shell-words-follow-preferred-language
     rule: ShellContext picks the first of the OS's preferred languages the app's catalog has, else the environment's locale, and attaches the default translator.
     enforced_by:
@@ -38,6 +39,17 @@ invariants:
     enforced_by:
       - test: battery/desktop.TestFilterPatternsForms
       - test: battery/desktop.TestCheckFileDialogRefuses
+  - id: file-manager-path-checked-the-same-everywhere
+    rule: Every shell passes a Reveal or ShowFolder path through desktop.CheckFileManagerPath before it asks the OS for anything, which refuses a relative, NUL-holding or non-UTF-8 path and a ShowFolder target that is not a folder with invalid_input and a missing path with not_found; a cancelled context answers ErrCancelled.
+    enforced_by:
+      - test: battery/desktop.TestCheckFileManagerPath
+      - test: battery/desktop/native.TestFileManagerChecksBeforeShowing
+  - id: showing-a-folder-never-launches-it
+    rule: ShowFolder shows a folder and never opens it as an app, so macOS roots a Finder window at it instead of calling openURL:, and Windows hands Explorer its item ID instead of its path.
+    judge: Does this change open a path from Reveal or ShowFolder with openURL:, a ShellExecute path or any call that starts an .app bundle or an .exe of the same name?
+    applies:
+      - battery/desktop/macos/filemanager_darwin.go
+      - battery/desktop/windows/filemanager_windows.go
   - id: shells-check-dialog-input-first
     rule: Every platform shell passes dialog options through desktop.CheckFileDialog before handing them to the OS, so a page gets the same answer for the same input on every OS.
     judge: Does this change open a native file dialog without first running its filters and default name through desktop.CheckFileDialog?

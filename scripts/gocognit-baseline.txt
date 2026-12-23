@@ -64,12 +64,10 @@
 18 battery/auth/loadtest_test.go TestLoad_LoginEndpoint_RateLimiterHoldsUnderConcurrency
 27 battery/auth/login_reset_race_security_test.go TestLoginLosesRaceToReset
 21 battery/auth/magiclink_reset_race_security_test.go TestMagicLinkLosesRaceToReset
-39 battery/auth/mailbox_signin.go (*AuthManager).signInMailboxOwner
 26 battery/auth/memory_erase.go registerMemoryStoreEraser
 36 battery/auth/memory_erase_security_test.go TestMemoryStoresReachedByErasure
 19 battery/auth/mixed_case_test.go TestMixedCaseTwoFAStore
 51 battery/auth/mixed_case_test.go TestMixedCaseUserStore
-49 battery/auth/oauth2.go (*OAuth2Plugin).resolveOAuthUser
 80 battery/auth/oauth2_link_samesite_security_test.go TestOAuthLinkSurvivesStrictCookie
 22 battery/auth/oauth2_resolve_security_test.go TestOAuthLinksKeyedToRegistryName
 16 battery/auth/oauth2_resolve_security_test.go TestResolveOAuth_ConcurrentSameIdentityProducesOneLink
@@ -146,7 +144,6 @@
 18 battery/desktop/cap_appwindows_test.go TestOpenWindowDedupesByPathAndFocuses
 19 battery/desktop/cap_appwindows_test.go TestWindowsCapabilityEdges
 23 battery/desktop/cap_dialogs.go (*Battery).dialogsCapability
-30 battery/desktop/cap_fs.go (*Battery).fsCapability
 22 battery/desktop/cap_preferences_test.go TestPreferencesGetAnswersValuesAndDeclarations
 34 battery/desktop/cap_state.go (*Battery).stateCapability
 31 battery/desktop/cap_window.go (*Battery).windowCapability
@@ -240,7 +237,6 @@
 36 battery/desktop/linux/tray_pointer_contract_linux_test.go TestTrayPointerEscapeContract
 52 battery/desktop/linux/tray_protocol_linux.go (*trayBroker).method
 43 battery/desktop/linux/tray_recovery_model_linux_test.go TestTrayModelHasOneRecoveryShow
-16 battery/desktop/linux/tray_variant_linux.go loadTrayGIO
 60 battery/desktop/macos/frame_scope_darwin_security_test.go frameScopeCheck
 18 battery/desktop/macos/modal_wait_test.go TestModalsWaitForThePerson
 27 battery/desktop/macos/shell_darwin.go (*darwinShell).Run
@@ -265,7 +261,6 @@
 19 battery/desktop/ui_harness_test.go TestNotificationGateAsThePageSeesIt
 19 battery/desktop/update.go (*updater).install
 16 battery/desktop/update.go (*updater).resolve
-19 battery/desktop/update.go (*updater).swap
 17 battery/desktop/update_filelayout_test.go TestFileLayoutInstallRollsBackEarlierFiles
 33 battery/desktop/update_harness_test.go TestUpdatesCheckAndInstallThroughThePage
 25 battery/desktop/windows/activation_windows.go checkProtocolOwnership
@@ -783,11 +778,8 @@
 20 cmd/gofastr/internal/deploycmd/deploy_test.go TestLegacyReleaseUsesInvocationHealth
 18 cmd/gofastr/internal/deploycmd/deploy_test.go TestPortIsHeldBySystemdWhenTheAppCanTakeIt
 17 cmd/gofastr/internal/deploycmd/deploy_test.go TestRollbackRestoresTheReleasesOwnUnits
-59 cmd/gofastr/internal/desktopcmd/desktop.go runDesktopBuildForOS
 46 cmd/gofastr/internal/desktopcmd/desktop.go runDesktopRun
-28 cmd/gofastr/internal/desktopcmd/desktop_build_windows.go buildWindowsDesktop
 34 cmd/gofastr/internal/desktopcmd/desktop_build_windows.go fetchWebView2Loader
-19 cmd/gofastr/internal/desktopcmd/desktop_flags_guard_test.go TestDesktopBuildRefusesMisplacedSigningFlags
 16 cmd/gofastr/internal/desktopcmd/desktop_icons_test.go TestNonSquareIconIsCroppedNotStretched
 25 cmd/gofastr/internal/desktopcmd/desktop_install_linux.go installVerifiedLinuxBundle
 23 cmd/gofastr/internal/desktopcmd/desktop_install_linux.go uninstallLinuxBundle
@@ -796,25 +788,19 @@
 38 cmd/gofastr/internal/desktopcmd/desktop_install_linux_test.go TestLinuxInstallRoundTrip
 71 cmd/gofastr/internal/desktopcmd/desktop_install_linux_test.go TestLinuxUninstallRetainsChanges
 33 cmd/gofastr/internal/desktopcmd/desktop_keygen_security_test.go TestDesktopKeygenRefusesSymlinks
-16 cmd/gofastr/internal/desktopcmd/desktop_linkflags.go extraLinkerFlags
-20 cmd/gofastr/internal/desktopcmd/desktop_linux_archive.go buildLinuxDesktopArchive
 21 cmd/gofastr/internal/desktopcmd/desktop_linux_archive.go linuxBundleIcon
 27 cmd/gofastr/internal/desktopcmd/desktop_linux_archive_test.go TestDesktopBuildLinuxArchive
 27 cmd/gofastr/internal/desktopcmd/desktop_linux_archive_test.go TestLinuxArchiveDeterministic
 18 cmd/gofastr/internal/desktopcmd/desktop_linux_archive_test.go TestLinuxArchiveLauncherQuotes
-16 cmd/gofastr/internal/desktopcmd/desktop_linux_bundle.go buildLinuxDesktop
 43 cmd/gofastr/internal/desktopcmd/desktop_linux_scheme_test.go TestLinuxArchiveEmbeddedSchemeMetadata
 16 cmd/gofastr/internal/desktopcmd/desktop_linux_scheme_test.go TestLinuxInvalidSchemeBeforeOutput
 19 cmd/gofastr/internal/desktopcmd/desktop_notarize_test.go TestDesktopBuildNotarizeRefusesAdhoc
 18 cmd/gofastr/internal/desktopcmd/desktop_notarize_test.go TestNotarizePipelineArgv
 35 cmd/gofastr/internal/desktopcmd/desktop_scheme_linux_test.go TestLinuxBuildEmbedsScheme
-20 cmd/gofastr/internal/desktopcmd/desktop_sign_windows.go zipWindowsBundle
-18 cmd/gofastr/internal/desktopcmd/desktop_sign_windows_test.go TestWindowsZipIsAFeedArchive
 23 cmd/gofastr/internal/desktopcmd/desktop_test.go TestBuildWindowsICOEmitsFourPNGFrames
 19 cmd/gofastr/internal/desktopcmd/desktop_test.go TestDesktopBuildProducesBundleLayout
 34 cmd/gofastr/internal/desktopcmd/desktop_test.go parsePlistKeys
 21 cmd/gofastr/internal/desktopcmd/desktop_types_cleanup_test.go TestFailedTypesRemovesStaging
-44 cmd/gofastr/internal/desktopcmd/desktop_update_e2e_linux_test.go runLinuxUpdateEndToEnd
 18 cmd/gofastr/internal/desktopcmd/desktop_verbs_test.go TestDesktopFeedWritesVerifiedPair
 28 cmd/gofastr/internal/desktopcmd/desktop_zip.go zipAppBundle
 28 cmd/gofastr/internal/desktopcmd/desktop_zip_test.go TestZipBundleRoundTripModes
@@ -1196,7 +1182,6 @@
 32 core-ui/style/classes.go resolveUtilityClass
 16 core-ui/style/component_sheet.go scopeSelector
 19 core-ui/style/component_sheet.go splitTopLevelCommas
-20 core-ui/style/contrast.go parseColor
 21 core-ui/style/extend.go deepenCopy
 17 core-ui/style/stylesheet.go validCSSPropName
 16 core-ui/style/stylesheet_security_test.go TestStyleSheetRejectsNonIdentPropNames
@@ -1717,7 +1702,6 @@
 61 framework/crud/crud_ops.go (*CrudHandler).doCreate
 67 framework/crud/crud_ops.go (*CrudHandler).doUpdate
 19 framework/crud/crud_ops.go (*CrudHandler).updateWrite
-17 framework/crud/crud_ops.go dropEmptyFormValues
 20 framework/crud/crud_projection.go (*CrudHandler).projectFromRequestQ
 17 framework/crud/crud_softdelete.go (*CrudHandler).doPurge
 17 framework/crud/crud_softdelete.go (*CrudHandler).doRestore
@@ -2142,7 +2126,6 @@
 24 framework/headless/harness_test.go TestFilledSlotsKeepTheContract
 26 framework/headless/harness_test.go exportedComponents
 18 framework/headless/menu.go checkMenuItemCoherence
-19 framework/headless/menu.go checkMenuRowShape
 49 framework/headless/menu.go menuItemEl
 17 framework/headless/menu.go menuSubmenu
 38 framework/headless/nav.go Steps
@@ -2499,7 +2482,6 @@
 16 framework/ui/componentoptions_test.go TestCompilerEmitsTreatmentVariables
 22 framework/ui/content_row.go ContentRow
 22 framework/ui/css_wellformed_test.go TestRegisteredStylesheetsAreWellFormed
-50 framework/ui/diffviewer.go DiffViewer
 19 framework/ui/diffviewer.go diffFileHeaders
 16 framework/ui/entrylist.go EntryList
 65 framework/ui/extraattrs_contract_test.go TestEveryComponentConfigHasExtraAttrs
@@ -3078,8 +3060,6 @@
 16 internal/fileperm/ownerwrite_new_security_test.go TestPublishNewOwnerOnlyRefusesLinks
 30 internal/fileperm/ownerwrite_windows_test.go TestOwnerWritesProtectWindowsACL
 42 internal/jsonexact/jsonexact.go walk
-23 internal/linuxbundle/archive.go WriteArchive
-41 internal/linuxbundle/open_linux.go Open
 22 internal/linuxbundle/open_linux.go OpenDirectory
 35 internal/linuxbundle/open_linux_test.go TestOpenDirectoryRefusesAnUnsafeChain
 48 internal/localstoragetest/localstoragetest.go (Suite).RefusesMidResolvePlant

@@ -23,6 +23,9 @@ const infoPlistPath = "Contents/Info.plist"
 type BundleInfo struct {
 	Identifier   string // CFBundleIdentifier
 	ShortVersion string // CFBundleShortVersionString
+	// Resources is the digest a Windows executable declares of the folder
+	// packaged beside it, "" for none.
+	Resources string
 }
 
 // ParseInfoPlist reads the identity keys from an XML property list (the format `gofastr desktop build` writes).

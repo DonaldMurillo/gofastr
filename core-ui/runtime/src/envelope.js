@@ -193,15 +193,16 @@
     t.textContent = msg;
     t.classList.add('is-visible');
     clearTimeout(t._fuiTimer);
-    t._fuiTimer = setTimeout(() => t.classList.remove('is-visible'), 4000);
+    t._fuiTimer = setTimeout(() => t.classList.remove('is-visible'), 8000);
   };
 
   const _focusSwapTarget = (el) => {
-    if (typeof el.focus !== 'function') return;
-    try { el.focus({ preventScroll: true, focusVisible: _navRing }); } catch (_) { /* older Safari */ }
+    if (_navRing === null) return;
+    el?.focus({ preventScroll: true, focusVisible: _navRing });
   };
   // _navRing is core's modality record for the navigation being
-  // applied (undefined for a programmatic one: the browser decides),
+  // applied (undefined for a programmatic one: the browser decides; null
+  // for a redraw nobody holds focus in, which moves none),
   // handed over with each delegated load (nav's `ring` opt). This module never listens for clicks itself: it
   // demand-loads beside the first navigation's fetch, after that
   // click, so its own listener would miss it and the ring would
@@ -691,7 +692,6 @@
     if (!notOk) _liveDomPath = path, _liveStale = 0;
     finishNav(path, prevPath, cached, root, ps, skipCSRF);
   };
-  const sseMeta = (d) => (d || document).querySelector('meta[name="gofastr-sse"]');
   // core's rule (nav.js): an HTML answer applies, any status; any other
   // answer, a 200 included, throws so the toast names it.
   /* gofastr:html-response-check */
@@ -961,11 +961,7 @@
         const t = pdoc.querySelector('title')?.textContent || document.title;
         document.title = t;
         announceRoute(t);
-        const fm = sseMeta(pdoc), lm = sseMeta();
-        if (fm && lm) {
-          if (new URL(fm.content, location.href).searchParams.get('session') !== new URL(lm.content, location.href).searchParams.get('session')) NS.invalidate('*');
-          lm.setAttribute('content', fm.getAttribute('content'));
-        }
+        NS._viewer(fr, pdoc);
         const nm = pdoc.querySelector('main');
         await swapCommit(myEpoch, prevPath, dest, () => {
           // The whole-shell swap: cross-chain replaces the outermost
@@ -1016,11 +1012,7 @@
       }
       const resp = await NS.fetch(path, Object.assign({ headers: hdrs }, parts && parts.fetchOpts));
       if (!NS._navLive(myEpoch)) return;
-      const rs = resp.headers.get('X-Gofastr-Session'), rm = rs && sseMeta();
-      if (rm) rm.setAttribute('content', rm.getAttribute('content').replace(/([?&]session=)[^&]*/, (_, p) => p + rs));
-      // A session change is an identity change: one identity's pages
-      // must never replay for another.
-      if (rs) NS.invalidate('*');
+      NS._viewer(resp);
       const notOk = !resp.ok;
       NS._inval(resp);
       // A followed 3xx takes the same leg as the header (nav.js).
@@ -1175,8 +1167,8 @@
       // shows (NS._navBase), not a superseded navigation's destination.
       console.warn('[gofastr] Nav failed:', err);
       _showNavToast(err && /^HTTP \d+$/.test(err.message)
-        ? NS.say('runtime.load_failed_status', 'Could not load {{path}} ({{status}})', { path, status: err.message })
-        : NS.say('runtime.load_failed', 'Could not load {{path}}: check your connection', { path }));
+        ? NS.say('runtime.load_failed_status', 'Could not load this page ({{status}})', { path, status: err.message })
+        : NS.say('runtime.load_failed', 'Could not load this page: check your connection', { path }));
       const base = NS._navBase;
       NS._pushURL(base || location.pathname, { replace: true });
       NS._setCurrentPath(base);
