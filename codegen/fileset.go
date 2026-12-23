@@ -267,12 +267,14 @@ func writeRecorded(root string, files []GeneratedFile, opts WriteOptions, last m
 	if err != nil {
 		return err
 	}
+	var planned []string
 	for _, file := range files {
 		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(file.Path))); os.IsNotExist(err) {
 			owned[file.Path] = Sum(file.Content)
+			planned = append(planned, file.Path)
 		}
 	}
-	if err := writeManifest(root, owned); err != nil {
+	if err := writeManifest(root, owned, planned); err != nil {
 		return err
 	}
 	written, skipped, writeErr := writeAll(root, files, opts)
@@ -280,7 +282,7 @@ func writeRecorded(root string, files []GeneratedFile, opts WriteOptions, last m
 	for _, file := range written {
 		owned[file.Path] = Sum(file.Content)
 	}
-	return errors.Join(writeErr, writeManifest(root, owned))
+	return errors.Join(writeErr, writeManifest(root, owned, nil))
 }
 
 // writeAll writes files in order up to the first failure, and names those it
@@ -380,6 +382,22 @@ type manifest struct {
 	// Sums maps each file to the Sum of the content this run wrote, so the
 	// next run can tell a file edited since from an untouched one.
 	Sums map[string]string `json:"sums,omitempty"`
+	// Planned lists the files a run was about to create; only a run that
+	// died leaves any here.
+	Planned []string `json:"planned,omitempty"`
+}
+
+// wrote reports whether the last run wrote the listed file at rel. One that
+// was only planned counts while it is empty or holds the planned content.
+func (m manifest) wrote(root, rel, listed string) bool {
+	if !slices.Contains(m.Planned, listed) {
+		return true
+	}
+	if !isRegular(root, rel) {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	return err == nil && (len(data) == 0 || Sum(string(data)) == m.Sums[listed])
 }
 
 // readManifest loads root's manifest; a missing one is the zero manifest.
@@ -455,7 +473,7 @@ func (m manifest) sumsOnDisk(root string) (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if isRegular(root, rel) {
+		if isRegular(root, rel) && m.wrote(root, rel, listed) {
 			out[rel] = m.Sums[listed]
 		}
 	}
@@ -468,14 +486,17 @@ func isRegular(root, rel string) bool {
 }
 
 func cleanManifestFiles(root string, m manifest) error {
-	for _, path := range m.Files {
-		rel, err := SafeRelativePath(path)
+	for _, listed := range m.Files {
+		rel, err := SafeRelativePath(listed)
 		if err != nil {
 			return err
 		}
 		path := filepath.Join(root, filepath.FromSlash(rel))
 		if err := EnsureNoSymlinkPath(filepath.Dir(path)); err != nil {
 			return err
+		}
+		if !m.wrote(root, rel, listed) {
+			continue
 		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
@@ -562,8 +583,8 @@ func pruneEmptyParents(root, dir string) {
 	}
 }
 
-func writeManifest(outputRoot string, sums map[string]string) error {
-	m := manifest{Version: ProtocolVersion, Files: slices.AppendSeq([]string{}, maps.Keys(sums)), Sums: maps.Clone(sums)}
+func writeManifest(outputRoot string, sums map[string]string, planned []string) error {
+	m := manifest{Version: ProtocolVersion, Files: slices.AppendSeq([]string{}, maps.Keys(sums)), Sums: maps.Clone(sums), Planned: planned}
 	slices.Sort(m.Files)
 	maps.DeleteFunc(m.Sums, func(_, sum string) bool { return sum == "" })
 	data, err := json.MarshalIndent(m, "", "  ")

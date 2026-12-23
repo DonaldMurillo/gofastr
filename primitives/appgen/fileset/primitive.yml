@@ -12,8 +12,9 @@ invariants:
       - test: codegen.TestInterruptedRunOwnsWhatItWrote
       - test: codegen.TestKilledRunOwnsWhatItWrote
   - id: manifest-lists-no-hand-written-file
-    rule: The manifest lists a path that held a file before the run only once the run has written it, and drops a listed file the user deleted, so a clean run deletes no file written by hand.
+    rule: The manifest lists a path that held a file before the run only once the run has written it, and drops a listed file the user deleted, so a clean run deletes no file written by hand. A file a killed run had only planned counts as its own while it is empty or holds the planned content, and no longer.
     enforced_by:
       - test: codegen.TestInterruptedRunOwnsWhatItWrote
       - test: codegen.TestNoCleanRunForgetsDeletedFiles
       - test: codegen.TestSkippedOutputIsNotClaimedByManifest
+      - test: codegen.TestKilledRunLeavesAFileWrittenByHandAfterIt
