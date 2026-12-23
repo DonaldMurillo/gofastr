@@ -37,7 +37,7 @@ gofastr devtools --zip=gofastr-devtools.zip
 | Page | The path, the state of the push stream (`/__gofastr/sse`), the loaded runtime modules, and each island, poll, widget and component. Point at a row to highlight its element. **Inspect** opens it in the Elements panel. |
 | Signals | Each signal's name, value, scope (`page` or `app`) and how many elements show it. `untrusted` marks a value that is never rendered as HTML. |
 | Requests | Each page load, `fetch` and XHR, with what made it, the status, the time it took, and the `X-Gofastr-*` response headers. A request to another origin shows its whole address. |
-| Events | The events the runtime and the UI kit fire (`gofastr:*`, `action:*`, `overlay:*`, `pane-host:*`, `fui:widget-*`, `selection:change`), signal writes, and each message pushed over the stream, newest first. |
+| Events | The events the runtime and the UI kit fire (`gofastr:*`, `action:*`, `overlay:*`, `pane-host:*`, `fui:widget-*`, `selection:change`), signal writes, and each message pushed over the stream, newest first. Tabs of one viewer can share a stream, so a message may be for another of them. |
 | Logs | The server's log, newest first. Under `gofastr dev` new lines arrive about once a second. |
 | Server | The Go type and source file of the open page, the build state, and every page of the app. |
 

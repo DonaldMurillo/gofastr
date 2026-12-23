@@ -27,6 +27,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestRecorderReadsNoMoreThanItShows
       - test: cmd/gofastr/internal/devtoolscmd.TestLongValuesDoNotPauseTheDebugger
+  - id: every-tab-shows-the-pushes
+    rule: page.js records a pushed message in each tab that hears it, from the tab's own stream or from the tab that holds the stream for the others.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestEveryTabRecordsThePushes
   - id: every-runtime-event-is-recorded
     rule: page.js records every custom event that core-ui, framework and battery fire under a prefixed name, from a script or from one in a Go string.
     enforced_by:

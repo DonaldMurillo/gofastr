@@ -98,14 +98,17 @@ function recordPage() {
   G.setSignal = recordedSetSignal;
 
   // The stream is usually open before the panel is, so its frames are
-  // recorded where the runtime reads them.
+  // recorded where the runtime reads them. When another tab holds the
+  // stream, sse-tabs.js passes them on in {t: 'frame', type, data}.
   const data = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data');
   function recordedData() {
     const value = data.get.call(this);
     const from = this.target;
-    if (from instanceof EventSource && !seen.has(this) && new URL(from.url).pathname.endsWith('/__gofastr/sse')) {
+    const own = from instanceof EventSource && new URL(from.url).pathname.endsWith('/__gofastr/sse');
+    const passed = from instanceof BroadcastChannel && from.name.startsWith('gofastr-sse ') && value?.t === 'frame';
+    if ((own || passed) && !seen.has(this)) {
       seen.add(this);
-      record('push: ' + this.type, cut(String(value)));
+      record('push: ' + (own ? this : value).type, cut(String(own ? value : value.data)));
     }
     return value;
   }
