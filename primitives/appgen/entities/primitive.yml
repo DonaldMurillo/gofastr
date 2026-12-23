@@ -41,7 +41,7 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestTypedColumnRendererOmitsNoQueryFields
   - id: date-field-gets-a-date-column
-    rule: A date field's typed column is a framework.DateColumn and a timestamp field's a framework.TimestampColumn.
+    rule: A date field's typed column is made with framework.NewDateColumn and a timestamp field's with framework.NewTimestampColumn. Both are a framework.TimestampColumn, so code that names the type compiles after generating again.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestColumnConstructorAll
   - id: key-params-are-free-names

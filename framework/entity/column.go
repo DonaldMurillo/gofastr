@@ -228,12 +228,20 @@ func (c BoolColumn) Eq(v bool) Condition { return Condition{sql: c.name() + " = 
 func (c BoolColumn) IsTrue() Condition   { return c.Eq(true) }
 func (c BoolColumn) IsFalse() Condition  { return c.Eq(false) }
 
-// TimestampColumn is a TIMESTAMP column. A time.Time, *time.Time or RFC 3339
-// string binds in schema.TimestampLayout; anything else binds as given.
-type TimestampColumn struct{ rawColumn }
+// TimestampColumn is a TIMESTAMP column, or a DATE one from NewDateColumn. A
+// time.Time, *time.Time or RFC 3339 string binds in schema.TimestampLayout, or
+// as the day its own clock shows; anything else binds as given.
+type TimestampColumn struct {
+	rawColumn
+	day bool
+}
 
 func NewTimestampColumn(name string) TimestampColumn {
 	return TimestampColumn{rawColumn: rawColumn(name)}
+}
+
+func NewDateColumn(name string) TimestampColumn {
+	return TimestampColumn{rawColumn: rawColumn(name), day: true}
 }
 
 func (c TimestampColumn) Eq(v any) Condition  { return c.compare(" = $1", v) }
@@ -243,23 +251,10 @@ func (c TimestampColumn) Lt(v any) Condition  { return c.compare(" < $1", v) }
 func (c TimestampColumn) Lte(v any) Condition { return c.compare(" <= $1", v) }
 
 func (c TimestampColumn) compare(op string, v any) Condition {
+	if c.day {
+		return Condition{sql: c.name() + op, args: []any{dayArg(v)}}
+	}
 	return Condition{sql: c.name() + op, args: []any{schema.TimestampArg(v)}, timestamps: []string{string(c.rawColumn)}}
-}
-
-// DateColumn is a DATE column. A time.Time, *time.Time or RFC 3339 string
-// binds as the day its own clock shows; anything else binds as given.
-type DateColumn struct{ rawColumn }
-
-func NewDateColumn(name string) DateColumn { return DateColumn{rawColumn: rawColumn(name)} }
-
-func (c DateColumn) Eq(v any) Condition  { return c.compare(" = $1", v) }
-func (c DateColumn) Gt(v any) Condition  { return c.compare(" > $1", v) }
-func (c DateColumn) Gte(v any) Condition { return c.compare(" >= $1", v) }
-func (c DateColumn) Lt(v any) Condition  { return c.compare(" < $1", v) }
-func (c DateColumn) Lte(v any) Condition { return c.compare(" <= $1", v) }
-
-func (c DateColumn) compare(op string, v any) Condition {
-	return Condition{sql: c.name() + op, args: []any{dayArg(v)}}
 }
 
 func dayArg(v any) any {
