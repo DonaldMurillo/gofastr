@@ -9,24 +9,73 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/internal/appresources"
 )
 
 func installWindowsDesktop(stage, outDir, name string) error {
-	exe := name + ".exe"
-	folder := appresources.BesideExe(exe)
-	if err := os.RemoveAll(filepath.Join(outDir, folder)); err != nil {
-		return fmt.Errorf("remove the previous %s: %w", folder, err)
+	previous, err := os.MkdirTemp(outDir, ".windows-previous-*")
+	if err != nil {
+		return err
 	}
-	for _, file := range []string{folder, "WebView2Loader.dll", exe} {
-		err := replaceArtifact(filepath.Join(stage, file), filepath.Join(outDir, file))
-		if err != nil && !(file == folder && errors.Is(err, fs.ErrNotExist)) {
-			return fmt.Errorf("install %s: %w", filepath.Join(outDir, file), err)
+	exe := name + ".exe"
+	var moved fileMoves
+	if err := moved.replaceBuild(stage, outDir, previous, exe); err != nil {
+		err = errors.Join(fmt.Errorf("replace %s: %w", filepath.Join(outDir, exe), err), moved.undo())
+		os.Remove(previous) // stays when a file could not go back
+		return err
+	}
+	os.RemoveAll(previous)
+	return nil
+}
+
+type fileMoves [][2]string
+
+func (m *fileMoves) replaceBuild(stage, outDir, previous, exe string) error {
+	folder, loader := appresources.BesideExe(exe), "WebView2Loader.dll"
+	if err := m.moveAny(outDir, previous, folder, loader, exe); err != nil {
+		return err
+	}
+	if err := m.moveAny(stage, outDir, folder); err != nil {
+		return err
+	}
+	for _, name := range []string{loader, exe} {
+		if err := m.move(stage, outDir, name); err != nil {
+			return err
+		}
+	}
+	// Windows renames a running program but does not delete it.
+	if err := os.Remove(filepath.Join(previous, exe)); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (m *fileMoves) moveAny(from, to string, names ...string) error {
+	for _, name := range names {
+		if err := m.move(from, to, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
 	}
 	return nil
+}
+
+func (m *fileMoves) move(from, to, name string) error {
+	pair := [2]string{filepath.Join(from, name), filepath.Join(to, name)}
+	if err := os.Rename(pair[0], pair[1]); err != nil {
+		return err
+	}
+	*m = append(*m, pair)
+	return nil
+}
+
+func (m fileMoves) undo() (err error) {
+	for _, pair := range slices.Backward(m) {
+		err = errors.Join(err, os.Rename(pair[1], pair[0]))
+	}
+	return err
 }
 
 func replaceArtifact(from, to string) error {

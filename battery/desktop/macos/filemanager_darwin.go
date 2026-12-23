@@ -39,11 +39,18 @@ func (s *darwinShell) finder(ctx context.Context, path string, folder bool, show
 		return err
 	}
 	shown := false
-	if err := s.onMain(func() {
+	err = s.onMain(func() {
+		if ctx.Err() != nil {
+			return
+		}
 		ws := objc.ID(objc.Send(objc.Class("NSWorkspace"), objc.Sel("sharedWorkspace")))
 		shown = ws != 0 && show(ws, uintptr(objc.NSString(path)))
-	}); err != nil || !shown {
-		return &desktop.Error{Code: desktop.CodeInternal, Message: desktop.InternalErrorMsg}
+	})
+	if err == nil && shown {
+		return nil
 	}
-	return nil
+	if ctx.Err() != nil {
+		return desktop.ErrCancelled
+	}
+	return &desktop.Error{Code: desktop.CodeInternal, Message: desktop.InternalErrorMsg}
 }

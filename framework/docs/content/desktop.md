@@ -174,7 +174,7 @@ out, err := exec.CommandContext(ctx, filepath.Join(dir, "bin", "converter"), inp
 - **Signing on Windows:** `--sign` also signs each `.exe` and `.dll` in the folder that has no signature. The app's executable carries a digest of the folder, and an update whose folder does not match it is refused.
 - **On Linux:** `manifest.json` in the `tar.gz` lists every file, so install, update and uninstall check, replace and remove them with the app. The package manager does this for a `.deb`.
 - **Read only:** an update replaces the folder, and a changed file breaks the macOS signature and makes a Linux uninstall refuse. Write to the app's data directory instead.
-- **Updates:** the folder counts towards the 256 MiB download limit. On Windows, stop helpers that are still running before the user installs an update, because Windows does not replace a folder in use; the update is then undone. Apps already released with a GoFastr older than this flag cannot update to a build that has the folder on Windows or Linux. Release one version without `--resources` first, or ask those users to install again.
+- **Updates:** the folder counts towards the 256 MiB download limit. In a `.zip`, which macOS and Windows updates use, no single file may be over 256 MiB either, even when it compresses well: `gofastr desktop feed` refuses such an archive. On Windows, stop helpers that are still running before the user installs an update, because Windows does not replace a folder in use; the update is then undone. Apps already released with a GoFastr older than this flag cannot update to a build that has the folder on Windows or Linux. Release one version without `--resources` first, or ask those users to install again.
 
 ## Testing
 

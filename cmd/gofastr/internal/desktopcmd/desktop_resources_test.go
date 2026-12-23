@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -210,9 +211,51 @@ func TestWindowsBuildReplacesItsResources(t *testing.T) {
 			t.Fatalf("version %s: helper = %q, %v; want %q", c.version, got, err, c.helper)
 		}
 	}
-	if err := installWindowsDesktop(t.TempDir(), out, "Notes"); err == nil {
-		t.Fatal("installed a build with no executable")
+}
+
+func TestWindowsBuildFailureKeepsTheEarlierBuild(t *testing.T) {
+	for name, breakIt := range map[string]func(stage, out string) error{
+		"no new executable": func(stage, _ string) error { return os.Remove(filepath.Join(stage, "Notes.exe")) },
+		// Like a running program on Windows, it can be renamed and not deleted.
+		"old executable stays": func(_, out string) error {
+			exe := filepath.Join(out, "Notes.exe")
+			return errors.Join(os.Remove(exe), os.MkdirAll(filepath.Join(exe, "held"), 0o700))
+		},
+	} {
+		for _, newHelper := range []string{"helper 2", ""} {
+			t.Run(name+"/"+newHelper, func(t *testing.T) {
+				stage, out := windowsStage(t, "2", newHelper), windowsStage(t, "1", "helper 1")
+				if err := breakIt(stage, out); err != nil {
+					t.Fatal(err)
+				}
+				before := treeContents(t, out)
+				if err := installWindowsDesktop(stage, out, "Notes"); err == nil {
+					t.Fatal("the broken build installed")
+				}
+				if after := treeContents(t, out); !maps.Equal(after, before) {
+					t.Errorf("after the failure the folder holds %q, want %q", after, before)
+				}
+			})
+		}
 	}
+}
+
+func treeContents(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	contents := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			contents[path] = "folder"
+			return err
+		}
+		data, err := os.ReadFile(path)
+		contents[path] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return contents
 }
 
 func TestWindowsZipHoldsItsResources(t *testing.T) {
