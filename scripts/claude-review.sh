@@ -105,13 +105,18 @@ save() {
   jq -n --arg body "$3" '{$body}' | send "$method" "$path" --jq .html_url
 }
 
+# nits_issue prints the number of the oldest open "Review nits" issue, if any.
+nits_issue() {
+  gh api --method GET "repos/$REPO/issues" -f state=open -f "creator=$BOT" -f per_page=100 \
+    --jq 'map(select(.title == "Review nits" and .pull_request == null) | .number) | min // empty'
+}
+
 # file_nits keeps this pull request's comment on the open "Review nits" issue
 # in step with $1, its checklist, and prints the issue's number. One comment
 # per pull request: two reviews that end together never edit the same text.
 file_nits() {
-  local list="$1" marker="<!-- nits of pull request $PR -->" issue comment=""
-  issue=$(gh api --method GET "repos/$REPO/issues" -f state=open -f "creator=$BOT" -f per_page=100 \
-    --jq 'map(select(.title == "Review nits" and .pull_request == null))[0].number // empty')
+  local list="$1" marker="<!-- nits of pull request $PR -->" issue made comment=""
+  issue=$(nits_issue)
   if [ -n "$issue" ]; then
     comment=$(own "$issue" "$marker")
   fi
@@ -122,8 +127,15 @@ file_nits() {
     return
   fi
   if [ -z "$issue" ]; then
-    issue=$(jq -n '{title: "Review nits", body: "Small points from reviews that did not hold up a merge, one comment per pull request.\n\nFix a batch in one pull request: check that each still applies, tick it, and close this issue. The next nit opens a new one."}' |
+    made=$(jq -n '{title: "Review nits", body: "Small points from reviews that did not hold up a merge, one comment per pull request.\n\nFix a batch in one pull request: check that each still applies, tick it, and close this issue. The next nit opens a new one."}' |
       send POST "repos/$REPO/issues" --jq .number)
+    # Another pull request's review may have opened one meanwhile. Both keep the older.
+    issue=$(nits_issue) || issue=$made
+    if [ "${issue:-$made}" -lt "$made" ]; then
+      send PATCH "repos/$REPO/issues/$made" --silent <<<'{"state": "closed"}' >&2
+    else
+      issue=$made
+    fi
   fi
   save "$issue" "$comment" "$marker"$'\n'"From #$PR:"$'\n\n'"$list" >&2
   echo "$issue"
@@ -170,15 +182,17 @@ post() {
       comments: [.must[] | select(.inline) | {path, line, side: "RIGHT", body: "**\(.title)**\n\n\(.body)"}]
     }' <<<"$verdict" | send POST "repos/$REPO/pulls/$PR/reviews" --jq .id)
   # Without them the summary names the lines and does not link to the threads.
-  threads=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews/$review/comments?per_page=100" \
-    --jq '.[] | {path, body, html_url}' | jq -s .) || threads="[]"
+  # The review's own list of its comments has no line numbers.
+  threads=$(gh api --paginate "repos/$REPO/pulls/$PR/comments?per_page=100" --jq \
+    '.[] | select(.pull_request_review_id == '"$review"') | {path, line: .original_line, body, html_url}' |
+    jq -s .) || threads="[]"
 
   old=$(own "$PR" "$SUMMARY")
   body=$(jq -r --argjson threads "$threads" --arg marker "$SUMMARY" --arg old "$old" --arg nits "$nits" \
     --arg nits_issue "$nits_issue" --arg head "$HEAD_SHA" --arg pull "https://github.com/$REPO/pull/$PR" "$TEXT"'
     def item: . as $f
       | "`\(.path):\(.line)`" as $at
-      | ($threads | map(select(.path == $f.path and (.body | startswith("**\($f.title)**"))))[0].html_url) as $thread
+      | ($threads | map(select(.path == $f.path and .line == $f.line and (.body | startswith("**\($f.title)**"))))[0].html_url) as $thread
       | "**\(.title)**: " + (
           if .known then "[\($at)](\($pull)#discussion_r\(.earlier)), reported before"
           elif .inline | not then "\($at)\n\n\(.body)" | gsub("\n(?=[^\n])"; "\n   ")

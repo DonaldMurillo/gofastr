@@ -33,10 +33,11 @@ invariants:
     applies:
       - scripts/claude-review.sh
   - id: every-finding-is-posted
-    rule: A must-fix finding on a changed line gets a comment of its own there, unless a thread already reports it. The summary comment lists every must-fix finding, linked to its thread, or in full when GitHub has no line for it. Nits become the pull request's one comment on the open "Review nits" issue, replaced by its next review, or go in the summary for a fork or when the issue cannot be written.
+    rule: A must-fix finding on a changed line gets a comment of its own there, unless a thread already reports it. The summary comment lists every must-fix finding, linked to its thread, or in full when GitHub has no line for it. Nits become the pull request's one comment on the oldest open "Review nits" issue, replaced by its next review, or go in the summary for a fork or when the issue cannot be written.
     enforced_by:
       - test: internal/claudereview.TestEveryFindingIsPosted
       - test: internal/claudereview.TestNitsGoToOneIssue
+      - test: internal/claudereview.TestTwoFirstNitsShareTheOlderIssue
     applies:
       - scripts/claude-review.sh
   - id: one-summary-comment
