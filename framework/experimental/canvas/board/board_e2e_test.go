@@ -123,24 +123,32 @@ func (s screen) RenderCtx(ctx context.Context) render.HTML {
 }
 
 // opened shows the board of one of two records, with links to it again and to the
-// other.
+// other, and a button that asks for it. The board has the ID "board" and what the
+// address says in own.
 type opened struct {
 	component.ContextOnly
 	h *host
 }
 
 func (o opened) RenderCtx(ctx context.Context) render.HTML {
-	id := uiapp.QueryFromContext(ctx).Get("id")
+	q := uiapp.QueryFromContext(ctx)
+	id := q.Get("id")
 	return html.Div(html.DivConfig{ID: "opened"},
+		ui.Button(ui.ButtonConfig{ID: "undo", Label: "Undo", ExtraAttrs: interactive.Get("/opened/other?" + ofRecord(q)).OnSuccess(interactive.SetSignal("opened")).Attrs()}),
 		html.Link(html.LinkConfig{ID: "again", Href: "/pane?again&id=" + id, Text: "Again"}), html.Link(html.LinkConfig{ID: "next", Href: "/pane?id=2", Text: "Next"}),
-		html.Div(html.DivConfig{ExtraAttrs: html.Attrs{"data-cui-signal": "opened", "data-cui-signal-mode": "html"}}, o.h.record(id)))
+		html.Div(html.DivConfig{ExtraAttrs: html.Attrs{"data-cui-signal": "opened", "data-cui-signal-mode": "html"}}, o.h.record(q)))
 }
 
-func (h *host) record(id string) render.HTML {
+func ofRecord(q url.Values) string {
+	return url.Values{"id": q["id"], "own": q["own"]}.Encode()
+}
+
+func (h *host) record(q url.Values) render.HTML {
+	id := q.Get("id")
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return board.Render(board.Config{ID: "board", Label: "Opened " + id, Nodes: h.nodes,
-		Move:    interactive.Post("/opened/move?id="+id).OnSuccess(interactive.SetSignal("opened"), interactive.PushState("/pane?moved&id="+id)),
+	return board.Render(board.Config{ID: "board" + q.Get("own"), Label: "Opened " + id, Nodes: h.nodes,
+		Move:    interactive.Post("/opened/move?"+ofRecord(q)).OnSuccess(interactive.SetSignal("opened"), interactive.PushState("/pane?moved&id="+id)),
 		Connect: interactive.Get("/connect").OnSuccess(interactive.SetSignal("opened"))})
 }
 
@@ -185,7 +193,11 @@ func startHost(t *testing.T) (*host, string) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(h.record(r.URL.Query().Get("id"))))
+		_, _ = w.Write([]byte(h.record(r.URL.Query())))
+	}))
+	app.Router().Get("/opened/other", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(h.record(r.URL.Query())))
 	}))
 	app.Router().Get("/connect", h.serve(h.connect))
 	app.Router().Post("/quiet", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
@@ -473,9 +485,9 @@ func TestARefusedMoveGoesBack(t *testing.T) {
 
 // Escape, and a board that comes without the node, end a drag. Nothing is sent.
 func TestADragThatEndsInNothing(t *testing.T) {
-	h, tab := openBoard(t)
+	_, tab := openBoard(t)
 	from := middleOf(t, tab, `el('b', '`+grip+`')`)
-	chromedptest.MustDo(t, tab, press(from), drag(from.by(50, 50)), chromedp.KeyEvent(kb.Escape))
+	chromedptest.MustDo(t, tab, do(`hold()`), press(from), drag(from.by(50, 50)), chromedp.KeyEvent(kb.Escape))
 	if got := ask(t, tab, `at('b')`); got != "400 40" {
 		t.Errorf("after Escape the node is at %s", got)
 	}
@@ -485,9 +497,9 @@ func TestADragThatEndsInNothing(t *testing.T) {
 		t.Error("Escape during a press does not reach the page")
 	}
 	chromedptest.MustDo(t, tab, drop(from), press(from), drag(from.by(50, 50)),
-		do(`swap((html) => html.replaceAll('board-node="b"', 'board-node="c"').replaceAll('&quot;b&quot;', '&quot;c&quot;'))`), drag(from.by(60, 60)), drop(from.by(60, 60)))
-	if got := ask(t, tab, `at('c')`); got != "400 40" || h.log() != "" {
-		t.Errorf("the new node is at %s, and the server was asked %q", got, h.log())
+		do(`swap((html) => html.replaceAll('board-node="b"', 'board-node="c"').replaceAll('&quot;b&quot;', '&quot;c&quot;'))`), drag(from.by(60, 60)), drop(from.by(60, 60)), poll(frames))
+	if got := ask(t, tab, `[at('c'), gates.length]`); got != "400 40,0" {
+		t.Errorf("where the new node is, and how often the server was asked: %s", got)
 	}
 	chromedptest.MustDo(t, tab, do(`swap()`))
 	if got := ask(t, tab, `at('b')`); got != "400 40" {
@@ -498,9 +510,9 @@ func TestADragThatEndsInNothing(t *testing.T) {
 // A press that shakes moves nothing, and neither does a drag whose end the page
 // did not see.
 func TestAShakyPressMovesNothing(t *testing.T) {
-	h, tab := openBoard(t)
+	_, tab := openBoard(t)
 	from := middleOf(t, tab, `el('b', '`+grip+`')`)
-	chromedptest.MustDo(t, tab, do(`swap((html) => html.replace('data-fui-board-at="400 40"', 'data-fui-board-at="404 40"'))`),
+	chromedptest.MustDo(t, tab, do(`hold(); swap((html) => html.replace('data-fui-board-at="400 40"', 'data-fui-board-at="404 40"'))`),
 		press(from), drag(from.by(2, 2)), drop(from.by(2, 2)), press(from), drag(from.by(50, 50)), mouse(input.DispatchMouseEventTypeMouseMoved, from.by(60, 60), 0))
 	if got := ask(t, tab, `at('b')`); got != "404 40" {
 		t.Errorf("without a button the node follows the pointer to %s", got)
@@ -509,9 +521,9 @@ func TestAShakyPressMovesNothing(t *testing.T) {
 		press(from), drag(from.by(50, 50)), do(`document.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1 }))`), drag(from.by(60, 60)), drop(from.by(60, 60)),
 		chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMousePressed, X: from.X, Y: from.Y, Button: input.MouseButtonRight, Buttons: 2, ClickCount: 1}),
 		chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: from.X + 50, Y: from.Y + 50, Button: input.MouseButtonRight, Buttons: 2}),
-		chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseReleased, X: from.X + 50, Y: from.Y + 50, Button: input.MouseButtonRight, ClickCount: 1}))
-	if got := ask(t, tab, `at('b')`); got != "404 40" || h.log() != "" {
-		t.Errorf("the node is at %s, and the server was asked %q", got, h.log())
+		chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseReleased, X: from.X + 50, Y: from.Y + 50, Button: input.MouseButtonRight, ClickCount: 1}), poll(frames))
+	if got := ask(t, tab, `[at('b'), gates.length]`); got != "404 40,0" {
+		t.Errorf("where the node is, and how often the server was asked: %s", got)
 	}
 }
 
@@ -1128,7 +1140,7 @@ func TestWhatTheBoardLeavesAlone(t *testing.T) {
 		t.Errorf("an update after a press that ended elsewhere leaves the node at %s", got)
 	}
 	from := middleOf(t, tab, `el('b', '`+grip+`')`)
-	chromedptest.MustDo(t, tab, press(from), drag(from.by(20, 20)))
+	chromedptest.MustDo(t, tab, do(`hold()`), press(from), drag(from.by(20, 20)))
 	if got := ask(t, tab, `el('b').dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }))`); got != "false" {
 		t.Error("the browser drags a picture in the node")
 	}
@@ -1147,8 +1159,8 @@ func TestWhatTheBoardLeavesAlone(t *testing.T) {
 	if got := wheel("ctrlKey: true"); got != "false 2.00" {
 		t.Errorf("past 200%% the wheel zooms to %s", got)
 	}
-	if got := h.log(); got != "b to 400 60" {
-		t.Errorf("the server was asked for %s", got)
+	if got := ask(t, tab, `gates.length`); got != "0" || h.log() != "b to 400 60" {
+		t.Errorf("the server was asked for %s, and then %s times more", h.log(), got)
 	}
 }
 

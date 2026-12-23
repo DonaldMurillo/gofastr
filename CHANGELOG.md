@@ -347,7 +347,8 @@ few lines, and link the PR or the docs page for the rest.
   answer that breaks off no longer leaves a new address on the old page.
   A reader who clicks a link, or opens or closes a pane, before the answer
   keeps the address of what they went to. When the browser refuses the write, a
-  toast says so (`runtime.address_failed`).
+  toast says so (`runtime.address_failed`). An RPC in an embed writes no
+  address any more, since that would be the host page's.
 - A modal that an RPC opens (`data-cui-rpc-open`) from an intercepted pane
   closes with that pane, as one that a `data-cui-open` button opens does. It
   stayed open when the button had lost the focus while it was disabled.

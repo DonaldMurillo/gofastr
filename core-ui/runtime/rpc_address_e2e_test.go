@@ -191,6 +191,13 @@ func TestRPCAddressIsOfThePaneTheControlIsIn(t *testing.T) {
 		"a pane that is closing": {`const go = history.go; history.go = (n) => setTimeout(() => go.call(history, n), 400);
 			await press('to-a', 'one'); await open(); id('a-close').click(); await answer('one'); const first = at(); await until(() => at() !== first); await rest(); return first + ' ' + at();`,
 			"/rec/a /list"},
+		"a Back that was declined": {`const go = history.go; history.go = (n) => setTimeout(() => go.call(history, n), 400);
+			await open(); await press('a-sort', 'one'); const was = G._leaveGuard; G._leaveGuard = { ...was, ok: () => false }; history.back(); await until(() => at() === '/list'); G._leaveGuard = was;
+			await answer('one'); const first = at(); await until(() => at() !== '/list').catch(() => 0); await rest(); return first + ' ' + at() + ' ' + !!id('a-sort');`,
+			"/list /rec/a true"},
+		"a link to a page": {`const go = history.go; history.go = (n) => setTimeout(() => go.call(history, n), 400);
+			await press('to-a', 'one'); await open(); id('a-page').click(); await until(() => !id('a-sort')); await answer('one'); return at();`,
+			"/rec/a"},
 		"Back to what a pane had": {`await open(); id('pg-slow').click(); await until(() => id('rec-a-page-slow')); id('pg-2').click(); await until(() => id('rec-a-page-2')); await press('pg-2', 'one');
 			history.back(); await until(() => at() === '/rec/a?page=slow'); await answer('one'); const first = at(); await until(() => id('rec-a-page-slow')); return first + ' ' + at();`,
 			"/rec/a?page=slow /rec/a?page=slow"},
