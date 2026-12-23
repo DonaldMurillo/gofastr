@@ -67,7 +67,7 @@ func Build(t testing.TB, pkg string) wasmhost.App {
 
 // Run writes files to a new directory and runs main, one of them, in Node.
 // The test fails with what it printed when it exits with an error or runs no
-// node:test test.
+// node:test test. A test main adds after its top level is done may never run.
 func Run(t testing.TB, files map[string][]byte, main string) {
 	t.Helper()
 	node, dir := Node(t), t.TempDir()
