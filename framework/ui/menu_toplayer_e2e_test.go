@@ -123,7 +123,7 @@ func TestMenuPanelFlipsAboveNearTheBottom(t *testing.T) {
 	ctx := popupPage(t, true)
 	const panel = `[data-hui-menu="mb"] > .fui-menu__panel`
 	evalJS(t, ctx, `document.querySelector('[data-hui-menu="mb"] > summary').focus()`, nil)
-	if err := chromedp.Do(ctx, chromedp.KeyEvent("\r")); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.PressEnter()); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.querySelector('`+panel+`').matches(':popover-open') && document.querySelector('`+panel+`').contains(document.activeElement)`) {

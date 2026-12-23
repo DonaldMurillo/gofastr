@@ -54,7 +54,7 @@ func TestComboboxMiddleClickOpensTab(t *testing.T) {
 	if !untouched {
 		t.Fatal("native navigation picked a value or moved combobox focus")
 	}
-	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.Enter), chromedp.Poll[chromedp.Void](`window.picks === 1 && document.getElementById('links').value === 'Birch'`))
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.ArrowDown), chromedptest.PressEnter(), chromedp.Poll[chromedp.Void](`window.picks === 1 && document.getElementById('links').value === 'Birch'`))
 }
 
 // screenshotComboboxLinks saves the page as combobox-links.png in

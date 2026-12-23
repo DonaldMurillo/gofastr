@@ -5,9 +5,9 @@ package main
 // (the two apps are separate packages, so the JS + Go helpers are duplicated
 // rather than shared) and adds the quick-add MODAL trap-then-release gate.
 //
-// For each page we drive ONLY the keyboard (chromedp.KeyEvent with kb.Tab /
-// kb.Enter / kb.Escape, never a synthetic focus() to advance the walk) and
-// assert:
+// For each page we drive ONLY the keyboard (chromedp.KeyEvent and
+// chromedptest.PressEnter, never a synthetic focus() to advance the walk)
+// and assert:
 //
 //  a) TERMINATION / NO TRAP: repeated Tab from <body> cycles back to the
 //     first tabbable within a sane bound.
@@ -565,7 +565,7 @@ func TestModalFocusTrap(t *testing.T) {
 		chromedp.WaitVisible(chromedp.CSS(triggerSel)),
 		chromedp.Sleep(800*time.Millisecond),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('`+triggerSel+`').focus()`),
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 		chromedp.WaitVisible(chromedp.CSS(`#qa-name`)),
 		chromedp.Sleep(450*time.Millisecond),
 	); err != nil {

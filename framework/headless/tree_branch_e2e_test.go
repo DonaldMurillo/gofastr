@@ -25,7 +25,7 @@ func TestTreeBranchEnterFollowsLink(t *testing.T) {
 		if err := chromedp.Do(ctx,
 			chromedp.Evaluate[chromedp.Void](`window.__followed = 0; document.querySelector('#docs a').addEventListener('click', event => { event.preventDefault(); window.__followed++; });`),
 			chromedp.Focus(chromedp.ID(`docs`)),
-			chromedp.KeyEvent("\r"),
+			chromedptest.PressEnter(),
 			chromedptest.EvalInto(`window.__followed`, &followed),
 			chromedptest.EvalInto(`document.getElementById('docs').getAttribute('aria-expanded') === 'true'`, &expanded),
 		); err != nil {
