@@ -16,6 +16,7 @@ invariants:
     rule: The cache recorder guards its state with its own mutex, so a handler may flush from one goroutine while another writes.
     enforced_by:
       - test: battery/cache.TestCacheFlushWhileWriting
+      - test: battery/cache.TestCacheFlushDuringEachCall
   - id: one-credential-canon
     rule: internal/credheader names the credential headers (Authorization, X-API-Key, X-Gofastr-Embed, Cookie), and the cache bypass, credentialFingerprint, the broker's delegation snapshot, InProcessHandler's refusal and the crud MCP re-dispatch all read that one list.
     enforced_by:

@@ -75,7 +75,7 @@ func enterInRepeaterRow(t *testing.T, body, field, record string) string {
 			window.__by = `+record+`;
 		})`),
 		chromedp.Focus(chromedp.ID(`#`+field)),
-		chromedp.KeyEvent("\r"),
+		chromedptest.PressEnter(),
 	); err != nil {
 		t.Fatal(err)
 	}

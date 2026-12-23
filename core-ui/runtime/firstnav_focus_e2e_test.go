@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
-	"github.com/chromedp/chromedp/kb"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
@@ -88,7 +87,7 @@ func TestFirstOutletNavigationFocusModality(t *testing.T) {
 	// keyboard signal and must stay.
 	if err := chromedp.Do(ctx,
 		chromedp.Focus(chromedp.ID(`goB`)),
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 	); err != nil {
 		t.Fatalf("keyboard activation: %v", err)
 	}

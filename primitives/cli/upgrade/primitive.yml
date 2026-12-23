@@ -61,6 +61,10 @@ invariants:
     rule: The report lists every unmounted copy, with the upstream compare URL for one older than the target and a by-hand note for one copied from a checkout.
     enforced_by:
       - test: cmd/gofastr/internal/upgradecmd.TestUpgradeListsUnmountedDiffs
+  - id: build-step-leaves-no-binary
+    rule: The build step discards what it builds, so --apply leaves no compiled program in an app whose only package is main.
+    enforced_by:
+      - test: cmd/gofastr/internal/upgradecmd.TestUpgradeBuildStepLeavesNoBinary
   - id: flag-forms
     rule: --from and --to take --flag=v or --flag v, an empty value or the next flag is refused, and only the first argument error is reported, each exiting 2.
     enforced_by:

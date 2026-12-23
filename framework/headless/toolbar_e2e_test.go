@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestE2E_ToolbarOverflowCollapsesPreservesStateAndRestores(t *testing.T) {
@@ -116,7 +117,7 @@ func TestE2E_ToolbarPinnedOrderAndFocus(t *testing.T) {
 	if !pollTrue(ctx, `document.querySelector('#tools [data-hui-toolbar-overflow-panel]')?.childElementCount===2`) {
 		t.Fatal("toolbar didn't collapse")
 	}
-	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS("#tools summary")), chromedp.KeyEvent(kb.Enter), chromedp.KeyEvent(kb.Tab)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS("#tools summary")), chromedptest.PressEnter(), chromedp.KeyEvent(kb.Tab)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement.id==='btn-a'`) {
