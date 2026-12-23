@@ -7,6 +7,7 @@ code:
   - framework/uihost/firstpaint.go
   - framework/uihost/firstpaint_cache.go
   - framework/uihost/firstpaint_prune.go
+  - framework/uihost/firstpaint_shorten.go
   - framework/uihost/markupskew.go
   - framework/uihost/register_script.go
   - framework/uihost/docredirect.go
@@ -329,11 +330,12 @@ invariants:
       - test: framework/uihost.TestSweepPagePruneKeepsNonASCIISelectors
       - test: framework/uihost.TestSweepPagePruneSkipsURLInPrelude
   - id: inline-block-loses-only-unused-fallbacks
-    rule: "When CSS is minified, the component block a live page inlines puts each run of kit sheets with balanced braces in one gofastr-kit layer, and drops the fallback of a var() only for a token of the active theme that the app sheet and the inlined sheets never leave empty, set to a CSS-wide keyword or read from var(), env(), attr(), if() or a custom function; the same sheets served on their own keep every fallback."
+    rule: "When CSS is minified, the component block a live page inlines puts each run of kit sheets with balanced braces in one gofastr-kit layer, and drops the fallback of a var() only for a token of the active theme that neither the app sheet nor any registered sheet leaves empty, sets to a CSS-wide keyword or reads from var(), env(), attr(), if() or a custom function, escaped or not; the same sheets served on their own keep every fallback."
     enforced_by:
       - test: framework/uihost.TestJoinKitLayers
       - test: framework/uihost.TestDropFallbacks
       - test: framework/uihost.TestMarkUnsure
+      - test: framework/uihost.TestMarkUnsureReadsEscapedNames
       - test: framework/uihost.TestInlineSheetsKeepTheFallbacksTheyNeed
       - test: framework/uihost.TestFirstPaintInlinesHeadCSS
   - id: subset-page-loads-the-full-bundle
@@ -622,5 +624,9 @@ decisions:
         why: battery/print and a host using ui.ComponentCSS can put component CSS on a page without the theme's tokens, and there the fallbacks are what draws it.
       - option: Take the fallbacks out of the sheets' source.
         why: A theme may leave a token out, and taking them out of one sheet at a time made the gzipped page larger.
+      - option: Look only at the sheets on the page for one that takes a token's value away.
+        why: A client navigation or a widget can add such a sheet around markup whose rules the page inlined without their fallbacks.
+      - option: Keep the fallbacks on a page that links its app sheet.
+        why: The heaviest pages link it. First paint waits for that sheet, and a page it fails to reach has lost its tokens and the app's own CSS as well.
     revisit_if: Every page that carries component CSS also carries the theme's tokens.
     upholds: [inline-block-loses-only-unused-fallbacks]

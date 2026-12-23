@@ -28,7 +28,7 @@ func TestJoinKitLayers(t *testing.T) {
 }
 
 func TestDropFallbacks(t *testing.T) {
-	has := func(token string) bool { return token == "set" || token == "too" }
+	has := map[string]bool{"set": true, "too": true}
 	for in, want := range map[string]string{
 		"a{b:var(--set,4px)}":                         "a{b:var(--set)}",
 		"a{b:var(--unset,4px)}":                       "a{b:var(--unset,4px)}",
@@ -52,6 +52,8 @@ func TestMarkUnsure(t *testing.T) {
 		"4px": false, `"a;b",serif`: false, "cubic-bezier(0.4,0,1,1)": false, "rgb(0 0 0 / 50%)": false,
 		"": true, " ": true, "initial": true, "INHERIT": true, "unset!important": true, "revert-layer": true,
 		"var(--b)": true, "0 0 var(--b,1px)": true, `";" var(--b)`: true, "url(a;b) var(--b)": true,
+		"[a;b] var(--b)": true, "{a:b;c:d} var(--b)": true, "[a;b]": false,
+		`\69nitial`: true, `\69 nitial`: true, `\000069nitial`: true, `v\61r(--b)`: true, `"\69nitial"`: false,
 		"calc(1px + env(b))": true, "attr(b)": true, "if(b)": true, "--fn(1)": true,
 	} {
 		for _, css := range []string{"x{--a:" + value + "}", "x{--a : " + value + ";c:d}", "y{e:var(--a,f)}x{--a:1;--a:" + value + "}"} {
@@ -63,19 +65,31 @@ func TestMarkUnsure(t *testing.T) {
 	}
 }
 
+func TestMarkUnsureReadsEscapedNames(t *testing.T) {
+	for _, name := range []string{`--spacing\-md`, `\--spacing-md`, `--\73pacing-md`, `--\73 pacing-md`} {
+		got := map[string]bool{}
+		if markUnsure(`.w-1\/2,.a\:b{c:"\\"}x{`+name+`:initial}`, got); !got["spacing-md"] {
+			t.Errorf("%s: missed, got %v", name, got)
+		}
+	}
+}
+
 // TestInlineSheetsKeepTheFallbacksTheyNeed serves a page on which every token
 // but spacing-md can end up without a value: the theme, its dark palette, the
-// app's own CSS and an owned sheet each take one away.
+// app's own CSS, an owned sheet and one no page shows yet each take one away.
 func TestInlineSheetsKeepTheFallbacksTheyNeed(t *testing.T) {
 	if !minify.Enabled() {
 		t.Skip("the inline block is shortened only when CSS is minified")
 	}
 	registry.IsolateForTest(t)
 	kit := registry.RegisterStyle("fp-short-kit", func(style.Theme) string {
-		return `.k { a: var(--spacing-md, 1px); b: var(--spacing-xl, 2px); c: var(--color-info, red); d: var(--color-accent, blue); e: var(--spacing-lg, 3px); f: var(--ui-mine, 4px); g: var(--color-surface, tan); h: var(--spacing-sm, 5px); }`
+		return `.k { a: var(--spacing-md, 1px); b: var(--spacing-xl, 2px); c: var(--color-info, red); d: var(--color-accent, blue); e: var(--spacing-lg, 3px); f: var(--ui-mine, 4px); g: var(--color-surface, tan); h: var(--spacing-sm, 5px); i: var(--spacing-xs, 6px); }`
 	})
 	owned := registry.RegisterStyle("fp-short-owned", func(style.Theme) string {
 		return `.o { --spacing-lg: initial; }`
+	}, registry.WithUnlayeredCSS())
+	registry.RegisterStyle("fp-short-later", func(style.Theme) string {
+		return `.l { --spacing-xs: initial; }`
 	}, registry.WithUnlayeredCSS())
 	ds := newTestUIHostForMany(kit, owned)
 	theme := style.DefaultTheme()
@@ -89,7 +103,7 @@ func TestInlineSheetsKeepTheFallbacksTheyNeed(t *testing.T) {
 	if m == nil {
 		t.Fatal("no inline component bundle")
 	}
-	const want = ".k{a:var(--spacing-md);b:var(--spacing-xl,2px);c:var(--color-info,red);d:var(--color-accent,blue);e:var(--spacing-lg,3px);f:var(--ui-mine,4px);g:var(--color-surface,tan);h:var(--spacing-sm,5px)}"
+	const want = ".k{a:var(--spacing-md);b:var(--spacing-xl,2px);c:var(--color-info,red);d:var(--color-accent,blue);e:var(--spacing-lg,3px);f:var(--ui-mine,4px);g:var(--color-surface,tan);h:var(--spacing-sm,5px);i:var(--spacing-xs,6px)}"
 	if !strings.Contains(m[2], want) {
 		t.Errorf("the inline block is\n%s\nwant in it\n%s", m[2], want)
 	}

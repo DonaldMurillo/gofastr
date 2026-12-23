@@ -2,7 +2,9 @@ package uihost
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
@@ -15,10 +17,7 @@ func shortenSheets(sheets []string, tokens map[string]bool) string {
 	if !minify.Enabled() {
 		return strings.Join(sheets, "\n")
 	}
-	css := joinKitLayers(sheets)
-	unsure := map[string]bool{}
-	markUnsure(css, unsure)
-	return dropFallbacks(css, func(token string) bool { return tokens[token] && !unsure[token] })
+	return dropFallbacks(joinKitLayers(sheets), tokens)
 }
 
 // joinKitLayers puts each run of kit sheets in one layer block.
@@ -54,10 +53,14 @@ func joinKitLayers(sheets []string) string {
 }
 
 // plainTokens returns the names of the theme's tokens that app, the app sheet
-// declaring them, always leaves with a value of their own.
+// declaring them, and every registered sheet leave with a value of their own.
 func plainTokens(theme style.Theme, app string) map[string]bool {
 	unsure := map[string]bool{}
 	markUnsure(app, unsure)
+	hash := style.ThemeHash(theme)
+	for _, e := range registry.All() {
+		markUnsure(e.ServedCSSForHash(theme, hash), unsure)
+	}
 	out := map[string]bool{}
 	for name := range style.ThemeToTokens(theme) {
 		if !unsure[name] {
@@ -71,8 +74,25 @@ func plainTokens(theme style.Theme, app string) map[string]bool {
 // fallback: none, a CSS-wide keyword, or one read from somewhere else.
 var unsureValue = regexp.MustCompile(`(?i)^\s*(?:$|initial|inherit|unset|revert)|(?:var|env|attr|if)\(|--[\w-]+\(`)
 
+var cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}\s?|[^0-9a-fA-F])`)
+
+// plainNames writes each escaped name character in css as itself.
+func plainNames(css string) string {
+	return cssEscape.ReplaceAllStringFunc(css, func(escape string) string {
+		code, err := strconv.ParseUint(strings.TrimSpace(escape[1:]), 16, 32)
+		if err != nil {
+			code = uint64(escape[1])
+		}
+		if code < utf8.RuneSelf && isClassByte(byte(code)) {
+			return string(rune(code))
+		}
+		return escape
+	})
+}
+
 // markUnsure adds each custom property that css gives such a value.
 func markUnsure(css string, unsure map[string]bool) {
+	css = plainNames(css)
 	for at := 0; ; {
 		k := strings.Index(css[at:], "--")
 		if k < 0 {
@@ -98,8 +118,9 @@ func valueEnd(css string) int {
 			return i
 		case '"', '\'':
 			i = skipString(css, i)
-		case '(':
-			end, ok := matchPair(css, i, '(', ')')
+		case '(', '[', '{':
+			closer := map[byte]byte{'(': ')', '[': ']', '{': '}'}[css[i]]
+			end, ok := matchPair(css, i, css[i], closer)
 			if !ok {
 				return len(css)
 			}
@@ -112,7 +133,7 @@ func valueEnd(css string) int {
 }
 
 // dropFallbacks cuts the fallback from each var() whose token has a value.
-func dropFallbacks(css string, hasValue func(token string) bool) string {
+func dropFallbacks(css string, hasValue map[string]bool) string {
 	b := borrowBuilder()
 	defer returnBuilder(b)
 	last := 0
@@ -138,7 +159,7 @@ func dropFallbacks(css string, hasValue func(token string) bool) string {
 
 // unusedFallback returns the bounds of the fallback of a var() at i, its comma
 // included. With nothing to cut, both are where the next read starts.
-func unusedFallback(css string, i int, hasValue func(token string) bool) (from, to int) {
+func unusedFallback(css string, i int, hasValue map[string]bool) (from, to int) {
 	const open = "var(--"
 	if !strings.HasPrefix(css[i:], open) || i > 0 && isClassByte(css[i-1]) {
 		return i + 1, i + 1
@@ -147,7 +168,7 @@ func unusedFallback(css string, i int, hasValue func(token string) bool) (from, 
 	for end < len(css) && isClassByte(css[end]) {
 		end++
 	}
-	if end == len(css) || css[end] != ',' || !hasValue(css[i+len(open):end]) {
+	if end == len(css) || css[end] != ',' || !hasValue[css[i+len(open):end]] {
 		return end, end
 	}
 	if closing, ok := matchPair(css, i+len("var"), '(', ')'); ok {
