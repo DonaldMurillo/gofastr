@@ -19,6 +19,7 @@ func TestJoinKitLayers(t *testing.T) {
 		{"an owned sheet keeps its place", head + "a{b:c}}\nx{y:z}\n" + head + "d{e:f}}", []string{head + "a{b:c}}", "x{y:z}", head + "d{e:f}}"}},
 		{"a sheet with a brace too many", head + "a{b:c}}\n" + head + "d{e:f}}}\n" + head + "g{h:i}}",
 			[]string{head + "a{b:c}}", head + "d{e:f}}}", head + "g{h:i}}"}},
+		{"a sheet that ends in a selector", head + "a{b:c}x}\n" + head + "d{e:f}}", []string{head + "a{b:c}x}", head + "d{e:f}}"}},
 		{"a brace in a string", head + `a{content:"}"}d{e:f}}`, []string{head + `a{content:"}"}}`, head + "d{e:f}}"}},
 	} {
 		if got := joinKitLayers(c.sheets); got != c.want {
@@ -47,11 +48,22 @@ func TestDropFallbacks(t *testing.T) {
 	}
 }
 
+func TestShortenSheetsLeavesReadableCSS(t *testing.T) {
+	sheets, tokens := []string{"a { b: var(--set, 4px); }", "c { d: e; }"}, map[string]bool{"set": true}
+	if got, want := shortenSheets(sheets, tokens, false), sheets[0]+"\n"+sheets[1]; got != want {
+		t.Errorf("not minified:\n got %s\nwant %s", got, want)
+	}
+	if got := shortenSheets(sheets, tokens, true); strings.Contains(got, "4px") {
+		t.Errorf("minified, but kept a fallback: %s", got)
+	}
+}
+
 func TestMarkUnsure(t *testing.T) {
 	for value, want := range map[string]bool{
 		"4px": false, `"a;b",serif`: false, "cubic-bezier(0.4,0,1,1)": false, "rgb(0 0 0 / 50%)": false,
 		"": true, " ": true, "initial": true, "INHERIT": true, "unset!important": true, "revert-layer": true,
 		"var(--b)": true, "0 0 var(--b,1px)": true, `";" var(--b)`: true, "url(a;b) var(--b)": true,
+		"Inter)": true, "a]": true, "(": true, `"a`: true, "red !x": true, "/**/initial": true, "1 /*;*/ var(--b)": true, `\; var(--b)`: true,
 		"[a;b] var(--b)": true, "{a:b;c:d} var(--b)": true, "[a;b]": false,
 		`\69nitial`: true, `\69 nitial`: true, `\000069nitial`: true, `v\61r(--b)`: true, `"\69nitial"`: false,
 		"calc(1px + env(b))": true, "attr(b)": true, "if(b)": true, "--fn(1)": true,
@@ -66,11 +78,15 @@ func TestMarkUnsure(t *testing.T) {
 }
 
 func TestMarkUnsureReadsEscapedNames(t *testing.T) {
-	for _, name := range []string{`--spacing\-md`, `\--spacing-md`, `--\73pacing-md`, `--\73 pacing-md`} {
+	for _, name := range []string{`--spacing\-md`, `\--spacing-md`, `--\73pacing-md`, `--\73 pacing-md`, "--spacing-md/**/"} {
 		got := map[string]bool{}
 		if markUnsure(`.w-1\/2,.a\:b{c:"\\"}x{`+name+`:initial}`, got); !got["spacing-md"] {
 			t.Errorf("%s: missed, got %v", name, got)
 		}
+	}
+	got := map[string]bool{}
+	if markUnsure(`@property --spacing-md{syntax:"*";inherits:false}`, got); !got["spacing-md"] {
+		t.Error("a registered property can have no value, and was missed")
 	}
 }
 

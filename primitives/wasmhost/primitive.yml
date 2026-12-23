@@ -84,7 +84,7 @@ invariants:
     enforced_by:
       - test: internal/wasmhost.TestSQLiteIsTheOneTheNoticesName
   - id: node-ends-when-its-tests-do
-    rule: A script run by wasmtest ends as soon as Node's main thread is about to exit, and the exit code Node had then decides; a failing test, a script that does not load, runs no test or never ends, a worker thread that ends itself first and a file the script brings under a name the runner uses never count as a pass.
+    rule: A script run by wasmtest ends as soon as Node's main thread is about to exit, and the exit code Node had then decides; a failing test, a script that does not load, runs to its end without a test or never ends, a worker thread or child process that ends first and a file the script brings under a name the runner uses never count as a pass.
     enforced_by:
       - test: internal/wasmhost/wasmtest.TestScriptEndsWhenItsTestsDo
 decisions:

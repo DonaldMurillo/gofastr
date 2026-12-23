@@ -16,6 +16,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
@@ -287,7 +288,7 @@ func (ds *UIHost) buildBundleBlock(kept []string, entries []*registry.Entry, the
 		sheets = append(sheets, e.ServedCSSForHash(theme, th))
 	}
 	ds.appCSSBlock()
-	blk, ok := newStyleBlock(shortenSheets(sheets, ds.firstPaint.tokens))
+	blk, ok := newStyleBlock(shortenSheets(sheets, ds.firstPaint.tokens, minify.Enabled()))
 	if !ok {
 		return bundleBlock{}
 	}

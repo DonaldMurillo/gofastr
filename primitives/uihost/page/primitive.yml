@@ -330,9 +330,10 @@ invariants:
       - test: framework/uihost.TestSweepPagePruneKeepsNonASCIISelectors
       - test: framework/uihost.TestSweepPagePruneSkipsURLInPrelude
   - id: inline-block-loses-only-unused-fallbacks
-    rule: "When CSS is minified, the component block a live page inlines puts each run of kit sheets with balanced braces in one gofastr-kit layer, and drops the fallback of a var() only for a token of the active theme that neither the app sheet nor any registered sheet leaves empty, sets to a CSS-wide keyword or reads from var(), env(), attr(), if() or a custom function, escaped or not; the same sheets served on their own keep every fallback."
+    rule: "When CSS is minified, the component block a live page inlines puts each run of kit sheets with balanced braces in one gofastr-kit layer, and drops the fallback of a var() only for a token of the active theme that neither the app sheet nor any registered sheet names in an @property rule, leaves empty, sets to a CSS-wide keyword or a value the browser refuses, or reads from var(), env(), attr(), if() or a custom function, escaped or not; the same sheets served on their own keep every fallback."
     enforced_by:
       - test: framework/uihost.TestJoinKitLayers
+      - test: framework/uihost.TestShortenSheetsLeavesReadableCSS
       - test: framework/uihost.TestDropFallbacks
       - test: framework/uihost.TestMarkUnsure
       - test: framework/uihost.TestMarkUnsureReadsEscapedNames

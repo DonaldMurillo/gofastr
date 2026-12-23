@@ -11,7 +11,7 @@ import (
 
 func TestScriptEndsWhenItsTestsDo(t *testing.T) {
 	node := Node(t)
-	const imports = `import test from "node:test"; import assert from "node:assert/strict"; import {Worker} from "node:worker_threads";` + "\n"
+	const imports = `import test from "node:test"; import assert from "node:assert/strict"; import {Worker} from "node:worker_threads"; import {fork} from "node:child_process";` + "\n"
 	for name, c := range map[string]struct {
 		main  string
 		flags []string
@@ -31,6 +31,14 @@ func TestScriptEndsWhenItsTestsDo(t *testing.T) {
 		"it does not load": {main: `import "./missing.mjs";`, limit: time.Minute, want: "missing.mjs"},
 		"a test never ends": {
 			main: `console.log("started"); test("waits", () => new Promise(() => setInterval(() => {}, 1000)));`, limit: 5 * time.Second, want: "started",
+		},
+		"a child process ends first": {
+			main: `if (process.argv[2]) process.exit(3);
+			console.log("started");
+			test("waits", async () => {
+				console.log("the child gave", await new Promise((done) => fork(import.meta.filename, ["child"]).on("exit", done)));
+				await new Promise(() => setInterval(() => {}, 1000));
+			});`, limit: 5 * time.Second, want: "the child gave 3",
 		},
 		"a worker ends first": {
 			main: `test("fails", async () => {
