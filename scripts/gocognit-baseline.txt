@@ -903,7 +903,6 @@
 21 cmd/gofastr/internal/themecmd/theme_symlink_security_test.go TestThemeWritesStayInsideTheProject
 20 cmd/gofastr/internal/unmountcmd/unmount.go embeddedDir
 21 cmd/gofastr/internal/unmountcmd/unmount.go parseUnmountArgs
-28 cmd/gofastr/internal/unmountcmd/unmount.go planImportRewire
 28 cmd/gofastr/internal/unmountcmd/unmount.go readUnmountTree
 35 cmd/gofastr/internal/unmountcmd/unmount.go remountPackage
 21 cmd/gofastr/internal/unmountcmd/unmount.go unmountCopyChanges
