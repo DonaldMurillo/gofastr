@@ -95,6 +95,7 @@ invariants:
       - test: framework/migrate.TestBootClosesACircleOntoAChangedKeyOnce
       - test: framework/migrate.TestFirstFileOverBootsCircleAddsNoSecondKey
       - test: framework/migrate.TestDiffClosesACircleOntoATableThatHadNoKey
+      - test: framework/migrate.TestDiffAddsAForeignKeyOntoATableThatHadNoKey
   - id: postgres-reference-matches-schema
     rule: On Postgres a live foreign key references an entity table only when its schema matches too, the search-path schema for a bare table.
     enforced_by:

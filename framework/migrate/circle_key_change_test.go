@@ -79,6 +79,20 @@ func TestFirstFileOverBootsCircleAddsNoSecondKey(t *testing.T) {
 	}
 }
 
+// One diff gave the table its key, and only the next offered the foreign key.
+func TestDiffAddsAForeignKeyOntoATableThatHadNoKey(t *testing.T) {
+	const d = migrate.DialectPostgres
+	db := testdb.Open(t, d)
+	fkExec(t, db, "CREATE TABLE posts (id TEXT, code TEXT)")
+	bootPlan(t, db, "links", linkEntity("links", "post_id", false))
+	reg := fkReg{linkEntity("links", "post_id", true), codeEntity("posts", "id")}
+	applyDiff(t, db, reg)
+	if got, want := keyDefs(t, db, d), "links FOREIGN KEY (post_id) REFERENCES posts(id)"; got != want {
+		t.Errorf("foreign keys = %q, want %q", got, want)
+	}
+	wantConverged(t, db, reg...)
+}
+
 // A table without a primary key has no foreign keys onto it to put back.
 func TestDiffClosesACircleOntoATableThatHadNoKey(t *testing.T) {
 	const d = migrate.DialectPostgres
