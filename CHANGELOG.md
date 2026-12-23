@@ -209,6 +209,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Search on Postgres finds email addresses, host names, file names, paths,
+  version numbers and decimals, as the memory and SQLite backends do. Index
+  your existing documents once more to make them findable this way; until then
+  they are found by the same words as before.
 - `/llm-pages.md` links `/api/llm.md` only when the app serves it. A static
   export and an app without entities linked a page that is not there.
 - A static export under a base path keeps a video's poster and a button's
