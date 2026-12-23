@@ -107,9 +107,25 @@ type runOptions struct {
 	allowCustom bool
 }
 
+// listenAddr is a host:port flag. An empty one, such as an unset shell
+// variable, would listen on a random port of every interface.
+type listenAddr string
+
+func (a *listenAddr) String() string { return string(*a) }
+
+func (a *listenAddr) Set(s string) error {
+	_, port, err := net.SplitHostPort(s)
+	if err == nil {
+		_, err = net.LookupPort("tcp", port)
+	}
+	*a = listenAddr(s)
+	return err
+}
+
 func parseFlags(args []string) runOptions {
 	fs := flag.NewFlagSet("kiln", flag.ExitOnError)
-	addr := fs.String("addr", "127.0.0.1:8765", "HTTP listen address (loopback by default; the tool API is unauthenticated: pass 0.0.0.0:8765 to expose it deliberately)")
+	addr := listenAddr("127.0.0.1:8765")
+	fs.Var(&addr, "addr", "HTTP listen address, `host:port` (loopback by default; the tool API is unauthenticated: pass 0.0.0.0:8765 to expose it deliberately)")
 	journalPath := fs.String("journal", ".kiln.session.jsonl", "JSONL journal path (use :memory: to disable persistence)")
 	noHTTP := fs.Bool("no-http", false, "Skip the HTTP server in stdio modes")
 	keepDB := fs.Bool("keep-db", false, "Don't delete the ephemeral SQLite on exit")
@@ -121,7 +137,7 @@ func parseFlags(args []string) runOptions {
   "<freeform cmd>"           : custom, e.g. "omp -p --model glm-5.2"
 KILN_URL is injected into the env so the agent can drive the runtime.`)
 	_ = fs.Parse(args)
-	return runOptions{addr: *addr, journal: *journalPath, noHTTP: *noHTTP, keepDB: *keepDB, agentCmd: *agentCmd, allowCustom: *allowCustom}
+	return runOptions{addr: string(addr), journal: *journalPath, noHTTP: *noHTTP, keepDB: *keepDB, agentCmd: *agentCmd, allowCustom: *allowCustom}
 }
 
 func run(args []string, mcpStdio, acpStdio bool) int {

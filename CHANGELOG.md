@@ -209,6 +209,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `kiln serve`, `kiln mcp` and `kiln acp` refuse an `--addr` that is not
+  `host:port` with exit code 2. With `--addr 8765`, `kiln mcp` ran without its
+  HTTP server and panel, and an empty address listened on a random port of every
+  network interface.
 - On Postgres, tables whose relations form a circle keep one foreign key each.
   A boot that also changed a key, and the first generated migration run on a
   database that boot had made, added a second copy. `DiffSchema` also adds the

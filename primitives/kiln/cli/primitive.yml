@@ -50,6 +50,10 @@ invariants:
       - test: cmd/kiln.TestBusyPortKeepsStdio
       - test: cmd/kiln.TestRunHTTPNamesTheBoundPort
       - test: cmd/kiln.TestNoHTTPStartsNoAgent
+  - id: addr-names-a-port
+    rule: An --addr that is not host:port with a known port, an empty one included, is a usage error with exit 2 in every mode, before the journal opens.
+    enforced_by:
+      - test: cmd/kiln.TestAddrThatNamesNoPortIsAUsageError
   - id: freeze-reads-without-healing
     rule: kiln freeze reads the journal with journal.ReadFile and never opens it for writing, so a torn tail that a running kiln serve is still appending is left as it is.
     enforced_by:
