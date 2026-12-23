@@ -1,0 +1,66 @@
+primitive: desktop.linuxbundle.deb
+summary: The Debian package gofastr desktop build --format=deb writes in pure Go, which installs the app for every user of a computer from the file manager, and the build steps it shares with the tar.gz.
+code:
+  - internal/linuxbundle/deb.go
+  - internal/linuxbundle/deb_test.go
+  - cmd/gofastr/internal/desktopcmd/desktop_linux_package.go
+docs:
+  - framework/docs/content/desktop.md
+on_change:
+  - No Go test installs the package. After a change to what it holds, install one with dpkg -i on a machine that can be thrown away, run dpkg -V, open the app, upgrade it and remove it.
+invariants:
+  - id: installs-under-usr-as-root
+    rule: The package holds the payload under /usr/lib/<package>, a relative link in /usr/bin, a desktop entry and an icon, and every directory of theirs, all owned by root at 0755 or 0644, with no maintainer scripts.
+    enforced_by:
+      - test: internal/linuxbundle.TestDebInstallsTheAppUnderUsr
+      - test: cmd/gofastr/internal/desktopcmd.TestDesktopBuildWritesADeb
+  - id: dpkg-reads-every-header
+    rule: The archive's tar headers are GNU ones, long and non-ASCII names included, because dpkg refuses a PAX header, and its ar members are padded to an even length.
+    enforced_by:
+      - test: internal/linuxbundle.TestDebInstallsTheAppUnderUsr
+      - test: internal/linuxbundle.TestDebPadsItsMembers
+  - id: control-fields-hold-one-line
+    rule: Write refuses, before it writes a byte, a maintainer that is not a name and an address or that decodes to a control character, an id that cannot name a package, an identity CheckIdentity refuses, a payload without its executable bin/<id>, and an entry with an unsafe or repeated path or a mode other than 0644 and 0755.
+    enforced_by:
+      - test: internal/linuxbundle.TestDebRefusesWhatItCannotCarry
+  - id: package-is-deterministic
+    rule: Two packages of the same files and flags are byte-identical.
+    enforced_by:
+      - test: internal/linuxbundle.TestDebControl
+  - id: failed-package-keeps-the-last
+    rule: A Linux package is written in a stage folder inside the output folder and renamed into place, so a failed build leaves the last package and nothing else.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestDebBuildFailureKeepsTheLastPackage
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxArchiveBuildFailurePreservesRelease
+decisions:
+  - id: package-does-not-self-update
+    date: 2026-12-22
+    status: accepted
+    decision: An app installed from the package answers unsupported to an update, and the publisher ships a new package.
+    rejected:
+      - option: Let the app replace its files after asking for the administrator's password.
+        why: The package manager's record of the files would no longer match them, and its next upgrade would undo the update.
+      - option: A package that only runs the per-user install at first start.
+        why: The removal would then leave the real app behind, and each user of the computer would hold a copy.
+  - id: deb-before-other-formats
+    date: 2026-12-22
+    status: accepted
+    decision: The one package format is .deb.
+    rejected:
+      - option: AppImage.
+        why: It needs a prebuilt runtime inside, FUSE on many systems and an execute bit the person sets by hand, and it installs no menu entry.
+      - option: Flatpak.
+        why: It needs its own toolchain and runtime to build, and its sandbox blocks the helper programs and folders an app here uses.
+      - option: RPM as well.
+        why: Nobody has asked for it yet, and each format needs its own check on a real system.
+    revisit_if: An app needs to reach Fedora, openSUSE or Arch users who will not use a terminal.
+  - id: fixed-file-time
+    date: 2026-12-22
+    status: accepted
+    decision: Every packaged file carries the same date in the year 2000.
+    rejected:
+      - option: The build's own time.
+        why: Two builds of the same source would differ.
+      - option: The epoch, as in the tar.gz.
+        why: dpkg keeps the date on the installed file, and Debian's checker reports files that old as an error.
+    upholds: [package-is-deterministic]

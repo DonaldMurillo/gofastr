@@ -254,13 +254,17 @@ func DesktopEntry(manifest Manifest, root, launcher string) ([]byte, error) {
 		return nil, fmt.Errorf("embedded scheme %q must match %s", manifest.EmbeddedScheme, SchemeGrammar)
 	}
 	quoted := `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`, `%`, `%%`).Replace(launcher) + `"`
-	command := "/bin/sh " + EscapeDesktopString(quoted)
+	return renderDesktopEntry(manifest, "/bin/sh "+EscapeDesktopString(quoted), EscapeDesktopString(filepath.Join(root, "icon.png"))), nil
+}
+
+// renderDesktopEntry takes command and icon as the entry holds them, escaped.
+func renderDesktopEntry(manifest Manifest, command, icon string) []byte {
 	mime := ""
 	if manifest.EmbeddedScheme != "" {
 		command += " %u"
 		mime = "MimeType=x-scheme-handler/" + manifest.EmbeddedScheme + ";\n"
 	}
-	return []byte("[Desktop Entry]\nType=Application\nVersion=1.0\nName=" + EscapeDesktopString(manifest.Name) + "\nExec=" + command + "\nIcon=" + EscapeDesktopString(filepath.Join(root, "icon.png")) + "\nTerminal=false\n" + mime), nil
+	return []byte("[Desktop Entry]\nType=Application\nVersion=1.0\nName=" + EscapeDesktopString(manifest.Name) + "\nExec=" + command + "\nIcon=" + icon + "\nTerminal=false\n" + mime)
 }
 
 // ValidateIcon refuses icon bytes that are not a PNG of 1 to 4096 pixels a side.

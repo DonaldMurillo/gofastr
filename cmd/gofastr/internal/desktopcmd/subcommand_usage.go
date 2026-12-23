@@ -20,8 +20,10 @@ Linux/arm64).
         [--pkg=<path>] [--version=<x.y.z>]
         [--sign=<identity>|--no-sign] [-o=<dir>]
         [--notarize] [--notary-profile=<name>] [--entitlements=<plist>]
-        [--timestamp-url=<url>|none] [--zip] (Windows only)
-        [--scheme=<scheme>] [--format=executable|tar.gz (Linux only)]
+        [--timestamp-url=<url>|none] (Windows only)
+        [--zip] (macOS and Windows)
+        [--scheme=<scheme>] [--format=executable|deb|tar.gz (Linux only)]
+        [--maintainer="Name <email>"] (with --format=deb)
         [--resources=<dir>] [--launch-args=<args>] [--ldflags=<flags>]
         On Linux, writes <o>/<Name> as a CGO-free ELF executable for
         the current architecture (or GOARCH=amd64/arm64). Install GTK 3
@@ -30,6 +32,12 @@ Linux/arm64).
         a PNG icon (--icon or generated), launch.sh, an inert .desktop.in
         template, manifest.json, and runtime README. No libraries,
         installer, signing, or URL-scheme registration are bundled.
+        --format=deb writes <o>/<id>_<version>_<arch>.deb, the id in
+        lower case, which a person installs by opening it on Debian,
+        Ubuntu and systems built on them: the app under /usr/lib, a
+        command, a menu entry and, with --scheme, the link handler. It
+        names --maintainer as the contact. The app cannot update
+        itself; publish a new package.
         --scheme embeds opt-in cold/warm URL delivery via an existing
         local Unix D-Bus session bus. Pass URLs as executable/launch.sh
         arguments; no browser or OS protocol association is installed.
@@ -54,6 +62,8 @@ Linux/arm64).
         stored via xcrun notarytool store-credentials), staples the
         ticket with xcrun stapler staple, re-zips so the archive
         carries the staple, and FAILS the build if any step fails.
+        --zip writes <Name>.zip without notarizing; another Mac blocks
+        the app until the person allows it in Privacy & Security.
         On macOS, --scheme writes CFBundleURLTypes so the OS hands
         gofastr-notes://... links to the app (desktop.Config.DeepLink
         handles them).
@@ -75,7 +85,7 @@ Linux/arm64).
         Notarization is macOS-only.
         --resources=<dir> packages a folder of files and helper programs
         with the app, which finds it with desktop.ResourceDir(). Linux
-        needs --format=tar.gz. Programs in it are signed with the app on
+        needs --format=deb or tar.gz. Programs in it are signed with the app on
         macOS, and on Windows when they have no signature. Links are
         refused.
         --launch-args=desktop bakes in the arguments a double-clicked

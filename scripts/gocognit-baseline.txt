@@ -782,7 +782,6 @@
 17 cmd/gofastr/internal/deploycmd/deploy_test.go TestRollbackRestoresTheReleasesOwnUnits
 46 cmd/gofastr/internal/desktopcmd/desktop.go runDesktopRun
 34 cmd/gofastr/internal/desktopcmd/desktop_build_windows.go fetchWebView2Loader
-19 cmd/gofastr/internal/desktopcmd/desktop_flags_guard_test.go TestDesktopBuildRefusesMisplacedSigningFlags
 16 cmd/gofastr/internal/desktopcmd/desktop_icons_test.go TestNonSquareIconIsCroppedNotStretched
 25 cmd/gofastr/internal/desktopcmd/desktop_install_linux.go installVerifiedLinuxBundle
 23 cmd/gofastr/internal/desktopcmd/desktop_install_linux.go uninstallLinuxBundle
@@ -791,12 +790,10 @@
 38 cmd/gofastr/internal/desktopcmd/desktop_install_linux_test.go TestLinuxInstallRoundTrip
 71 cmd/gofastr/internal/desktopcmd/desktop_install_linux_test.go TestLinuxUninstallRetainsChanges
 33 cmd/gofastr/internal/desktopcmd/desktop_keygen_security_test.go TestDesktopKeygenRefusesSymlinks
-20 cmd/gofastr/internal/desktopcmd/desktop_linux_archive.go buildLinuxDesktopArchive
 21 cmd/gofastr/internal/desktopcmd/desktop_linux_archive.go linuxBundleIcon
 27 cmd/gofastr/internal/desktopcmd/desktop_linux_archive_test.go TestDesktopBuildLinuxArchive
 27 cmd/gofastr/internal/desktopcmd/desktop_linux_archive_test.go TestLinuxArchiveDeterministic
 18 cmd/gofastr/internal/desktopcmd/desktop_linux_archive_test.go TestLinuxArchiveLauncherQuotes
-16 cmd/gofastr/internal/desktopcmd/desktop_linux_bundle.go buildLinuxDesktop
 43 cmd/gofastr/internal/desktopcmd/desktop_linux_scheme_test.go TestLinuxArchiveEmbeddedSchemeMetadata
 16 cmd/gofastr/internal/desktopcmd/desktop_linux_scheme_test.go TestLinuxInvalidSchemeBeforeOutput
 19 cmd/gofastr/internal/desktopcmd/desktop_notarize_test.go TestDesktopBuildNotarizeRefusesAdhoc
@@ -3069,7 +3066,6 @@
 16 internal/fileperm/ownerwrite_new_security_test.go TestPublishNewOwnerOnlyRefusesLinks
 30 internal/fileperm/ownerwrite_windows_test.go TestOwnerWritesProtectWindowsACL
 42 internal/jsonexact/jsonexact.go walk
-23 internal/linuxbundle/archive.go WriteArchive
 22 internal/linuxbundle/open_linux.go OpenDirectory
 35 internal/linuxbundle/open_linux_test.go TestOpenDirectoryRefusesAnUnsafeChain
 48 internal/localstoragetest/localstoragetest.go (Suite).RefusesMidResolvePlant

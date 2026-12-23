@@ -22,7 +22,7 @@ func listDesktopResources(f desktopBuildFlags, targetOS string) ([]appresources.
 		return nil, nil
 	}
 	if targetOS == "linux" && (f.format == "" || f.format == "executable") {
-		return nil, fmt.Errorf("--resources needs --format=tar.gz on Linux: a plain executable carries no folder")
+		return nil, fmt.Errorf("--resources needs --format=deb or --format=tar.gz on Linux: a plain executable carries no folder")
 	}
 	root, err := os.OpenRoot(f.resources)
 	if err != nil {

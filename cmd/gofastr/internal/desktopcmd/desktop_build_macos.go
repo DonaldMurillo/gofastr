@@ -39,6 +39,13 @@ func buildMacDesktop(f desktopBuildFlags, name string) error {
 		return nil
 	}
 	signDesktopBundle(f, appDir)
+	if f.zip {
+		zipPath := filepath.Join(f.out, name+".zip")
+		if err := zipAppBundle(appDir, zipPath); err != nil {
+			return fmt.Errorf("Write %s: %w", zipPath, err)
+		}
+		cli.Success("Wrote %s. Another Mac blocks the app inside until the person allows it in Privacy & Security; --notarize avoids that.", zipPath)
+	}
 	cli.Info("Icon source: %s. Notarize before distributing a signed bundle.", iconSource)
 	return nil
 }
