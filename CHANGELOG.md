@@ -718,7 +718,8 @@ few lines, and link the PR or the docs page for the rest.
   the rows: deleting an entity, removing a relation, renaming a table, and
   changing a field's type, default or the case of its name. Before, it stayed
   wrong until a restart, and creating a record could answer 500. An edit the
-  rows do not allow now says which column to change.
+  rows do not allow now says which column to change. **BREAKING** if you call
+  `kiln/db.DropTable` yourself: it is gone, use `db.Converge`.
 - Kiln keeps a field's seed values when `update_entity` renames it only by
   case, such as `title` to `Title`. Before, the next restart lost them.
 - A `gofastr.yml` with a `postgres://` `app.db.url` and no `app.db.driver` now

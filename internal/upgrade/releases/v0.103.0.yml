@@ -16,3 +16,10 @@ notes:
       uses:
         - gofastr/framework/event.EventBus.On
         - gofastr/framework/event.EventBus.Subscribe
+  - change: "BREAKING - kiln/db.DropTable is removed; db.Converge moves a preview database from the tables one registry declares to those another declares"
+    breaking: true
+    hits: edit
+    guidance: "Call db.Converge(d, before, after) with the registry before and after the entity goes: it drops, renames and rebuilds what differs and keeps the rows. An error wrapping db.ErrTableRestored still means every table is as it was. To drop one table and nothing else, run DROP TABLE yourself."
+    find:
+      uses:
+        - gofastr/kiln/db.DropTable
