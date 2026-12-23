@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -443,6 +444,38 @@ func verifyOpenEndedAndIOErrors(t *testing.T, root string) {
 	}
 	gitRun(t, root, "checkout", "--", "primitives/northstars/architecture.yml")
 	verifyRenamedRuleFiles(t, root, nsPath)
+}
+
+func TestCheckAndStopReportDroppedImportBans(t *testing.T) {
+	root := initCheckFixture(t)
+	primPath := filepath.Join(root, "primitives/a/primitive.yml")
+	bare := mustRead(t, primPath)
+	banned := bare + "imports:\n  - deny: b\n    from: [a]\n    why: A stands alone.\n    instead: Pass the value in.\n"
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(primPath, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(banned)
+	if code := run(root, []string{"gen"}, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
+		t.Fatalf("gen exited %d", code)
+	}
+	gitRun(t, root, "add", "-A")
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "ban b in a")
+
+	write(bare)
+	if code := run(root, []string{"gen"}, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
+		t.Fatalf("gen exited %d", code)
+	}
+	const want = "removed import a/b (primitives/a/primitive.yml)"
+	out := runCheckOK(t, root, "check", "--base", "HEAD")
+	if head, _, _ := strings.Cut(out, "\n"); !strings.HasPrefix(head, "RULE / DECISION EDITS") || !strings.Contains(out, want) {
+		t.Errorf("check does not lead with %q:\n%s", want, out)
+	}
+	if notice := ruleEditStopNotice(root, "s", "HEAD", []string{"primitives/a/primitive.yml"}); !strings.Contains(notice, want) {
+		t.Errorf("stop does not name %q:\n%s", want, notice)
+	}
 }
 
 func verifyRenamedRuleFiles(t *testing.T, root, nsPath string) {
