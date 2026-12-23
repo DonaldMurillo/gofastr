@@ -50,7 +50,9 @@
   new MutationObserver((all) => all.forEach(({ target }) => {
     const signal = target.getAttribute(ASKS);
     if (!out(target) || ![...document.querySelectorAll('[data-fui-board-edit] > template')].some((el) => el.content.querySelector(the(signal)))) return;
-    const others = asking(signal).filter((el) => el !== target && !el.inert && !el.contains(document.activeElement));
+    const focused = (el) => el.contains(document.activeElement);
+    const others = asking(signal).flatMap((el) => focused(el) ? [...el.querySelectorAll('button,input,select,textarea')] : el)
+      .filter((el) => el !== target && !el.inert && !focused(el));
     others.forEach((el) => { el.inert = true; });
     idle(target, () => others.forEach((el) => { el.inert = false; }));
   })).observe(document, { subtree: true, attributeFilter: ['aria-busy'] });
