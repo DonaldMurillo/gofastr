@@ -501,6 +501,22 @@ func TestDevReadEndsOnlyWhenItReturns(t *testing.T) {
 	})
 }
 
+func TestDevQueryIsLimitedByTheServerToo(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, dialect Dialect) {
+		if dialect != DialectPostgres {
+			t.Skip("SQLite runs in the app and has no request to lose")
+		}
+		got, err := NewApp(WithDB(db)).devQuery(t.Context(), "SELECT setting::bigint FROM pg_settings WHERE name = 'statement_timeout'", nil, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		most := (devQueryBudget + time.Second).Milliseconds()
+		if ms, ok := got["rows"].([][]any)[0][0].(int64); !ok || ms < 1000 || ms > most {
+			t.Errorf("the server stops the query after %v ms, want 1000 to %d", got["rows"], most)
+		}
+	})
+}
+
 func TestDevDBToolsReadBothEngines(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
 		mustExec(t, db, `CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)`)
