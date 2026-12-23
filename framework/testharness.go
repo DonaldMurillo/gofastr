@@ -57,12 +57,7 @@ func TestHarness(t testing.TB, app *App) *TestApp {
 	}
 }
 
-// TestHandler initializes plugins and batteries, starts battery lifecycles
-// with t.Context(), registers t.Cleanup to stop batteries when the test ends,
-// records semantic coverage, and returns an http.Handler wrapped with test
-// render-panic and retired-markup guards. Use it with httptest.NewServer or
-// httptest.ResponseRecorder when testing apps that rely on battery OnStart
-// lifecycle hooks (such as battery/sitesearch).
+// TestHandler initializes plugins, starts and cleans up batteries, and returns a guarded http.Handler.
 func TestHandler(t testing.TB, app *App) http.Handler {
 	t.Helper()
 	if err := app.InitPlugins(); err != nil {

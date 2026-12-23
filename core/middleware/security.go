@@ -64,11 +64,8 @@ type SecurityHeadersConfig struct {
 
 	// MediaSources names more sources the default policy lets audio and video load from, beside
 	// 'self'. Setting it beside ContentSecurityPolicy panics.
-	MediaSources []string
-
-	// ConnectSources names more sources the default policy lets fetch, XHR, EventSource and
-	// WebSocket connect to, beside 'self'. Setting it beside ContentSecurityPolicy panics.
-	ConnectSources []string
+	MediaSources   []string
+	ConnectSources []string // extra connect-src sources beside 'self'; panics beside ContentSecurityPolicy
 }
 
 // TrustedTypesPolicy is the Trusted Types policy the runtime creates; the default policy
