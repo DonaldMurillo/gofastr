@@ -89,7 +89,6 @@ func (c Copy) Put(ctx context.Context, row map[string]any) (map[string]any, erro
 	return stored, nil
 }
 
-// copyBlank is what Put stores in a column the row does not carry.
 func (ch *CrudHandler) copyBlank(ctx context.Context, f schema.Field) any {
 	scope := ch.Entity.Config.Scope
 	if scope.MultiTenant && f.Name == ch.Entity.Config.TenantColumn() {
@@ -181,9 +180,6 @@ func badKey(col string) error {
 	return &ValidationError{fields: map[string][]schema.Violation{col: {{Reason: reasonKeyMalformed}}}}
 }
 
-// takeGivenKey returns the generated key columns CreateWithID was given and a
-// context without them, so a write a hook or a cascade makes gets a key of its
-// own.
 func takeGivenKey(ctx context.Context) (context.Context, map[string]string) {
 	given, _ := ctx.Value(givenKeyKey{}).(map[string]string)
 	if given != nil {

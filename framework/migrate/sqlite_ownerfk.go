@@ -167,8 +167,6 @@ func withSQLiteRebuildConn(ctx context.Context, db *sql.DB, fn func(conn *sql.Co
 	})
 }
 
-// withoutForeignKeys runs fn while conn enforces no foreign keys, then has it
-// enforce them, with legacy_alter_table OFF, or retires it.
 func withoutForeignKeys(ctx context.Context, conn *sql.Conn, fn func() error) (err error) {
 	defer func() {
 		rerr := enforceForeignKeys(context.WithoutCancel(ctx), conn)

@@ -376,8 +376,6 @@ func foreignKeyDifference(declared []declaredFK, live []liveFK) (missing []decla
 	return missing, stale
 }
 
-// declareForeignKey adds d to ent's existing table in place of replaced; no
-// name leaves that to Postgres.
 func declareForeignKey(ent *entity.Entity, qtable string, d declaredFK, name string, replaced []liveFK) SchemaChange {
 	var stmts, from []string
 	for _, l := range replaced {
@@ -415,8 +413,6 @@ func (fk declaredFK) describe() string {
 	return s
 }
 
-// inCircle reports whether the table fk references leads back to ent's, so
-// that neither table can be created holding its foreign key onto the other.
 func inCircle(ent *entity.Entity, fk declaredFK, all map[string]*entity.Entity) bool {
 	if sameTable(fk.target, ent) {
 		return false
@@ -439,8 +435,6 @@ func inCircle(ent *entity.Entity, fk declaredFK, all map[string]*entity.Entity) 
 	return false
 }
 
-// circleForeignKeys returns the foreign keys that ent's CREATE TABLE leaves
-// out on Postgres, each a change to make once every table is there.
 func circleForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect) ([]SchemaChange, error) {
 	if dialect != DialectPostgres {
 		return nil, nil
@@ -461,9 +455,6 @@ func circleForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, dialec
 	return out, nil
 }
 
-// addForeignKeySQL adds a foreign key to table. A named one takes the place
-// of the one with its name, which boot or a key change can have added; no
-// name leaves that to Postgres.
 func addForeignKeySQL(table, name, clause string) (up, down string) {
 	alter := "ALTER TABLE " + ddlIdent(table)
 	if name == "" {
@@ -482,7 +473,6 @@ func keysByName(table string, fks []declaredFK) map[string][][]string {
 	return out
 }
 
-// postgresKeyName is what Postgres calls table's foreign key on cols.
 func postgresKeyName(table string, cols []string) string {
 	return strings.ToLower(query.ObjectName(tableBase(table), strings.Join(cols, "_"), "fkey"))
 }
@@ -491,8 +481,6 @@ func circleKeyName(table string, cols []string, taken map[string][][]string) str
 	return cmp.Or(sharedKeyName(table, cols, taken), postgresKeyName(table, cols))
 }
 
-// sharedKeyName is a name with a hash of cols where taken gives the one
-// Postgres would choose to other columns too, and else empty.
 func sharedKeyName(table string, cols []string, taken map[string][][]string) string {
 	if !slices.ContainsFunc(taken[postgresKeyName(table, cols)], func(other []string) bool { return !sameColumnSet(other, cols) }) {
 		return ""
@@ -683,8 +671,6 @@ func pivotTablesOnto(ent *entity.Entity, all map[string]*entity.Entity) ([]strin
 	return out, nil
 }
 
-// dropForeignKeysOntoSQL renders a Postgres block that drops every foreign
-// key qtable holds with fk's columns and the ones they reference, whatever its name.
 func dropForeignKeysOntoSQL(qtable string, fk declaredFK) string {
 	pairs := make([]string, len(fk.cols))
 	for i, c := range fk.cols {

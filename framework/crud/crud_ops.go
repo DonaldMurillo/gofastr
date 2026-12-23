@@ -66,8 +66,6 @@ func (ch *CrudHandler) doCreate(ctx context.Context, r *http.Request, body map[s
 	return result, nil
 }
 
-// fillCreate puts the values the server decides in body: tenant, owner and
-// generated fields.
 func (ch *CrudHandler) fillCreate(ctx context.Context, body map[string]any) (context.Context, error) {
 	if ch.Entity != nil && ch.Entity.Config.Scope.OwnerField != "" && !serverWrites(ctx) {
 		if err := ch.requireOwnerContext(ctx); err != nil {
@@ -92,7 +90,6 @@ func (ch *CrudHandler) fillCreate(ctx context.Context, body map[string]any) (con
 	return ctx, nil
 }
 
-// checkCreate refuses a body the entity's rules do not allow as a new row.
 func (ch *CrudHandler) checkCreate(ctx context.Context, r *http.Request, body map[string]any) error {
 	if err := ch.validateMediaURLs(body); err != nil {
 		return err
@@ -116,8 +113,6 @@ func (ch *CrudHandler) checkCreate(ctx context.Context, r *http.Request, body ma
 	return ch.checkStateCreate(ctx, body)
 }
 
-// createValue is what an insert stores in f, and false for a column it leaves
-// out.
 func (ch *CrudHandler) createValue(ctx context.Context, f schema.Field, body map[string]any) (any, bool) {
 	scope := ch.Entity.Config.Scope
 	switch {
@@ -862,38 +857,31 @@ func (ch *CrudHandler) selectStored(ctx context.Context, r *http.Request, id str
 	return ch.scanOwn(ctx, id, cols, sqlStr, args)
 }
 
-// dropEmptyFormValues reads a blank form value of a non-text field as
-// not provided: removed on create, nil on update or when required, and
-// left alone for a file on update. It returns the create-removed fields an
-// update would have set to nil.
+// dropEmptyFormValues reads a blank form value of a non-text field, or of an
+// optional text field whose Min or Pattern refuses it, as not provided: removed
+// on create, nil on update or when required, and left alone for a file on
+// update. It returns the create-removed fields an update would have set to nil.
 func dropEmptyFormValues(s schema.Schema, body map[string]any, update bool) (cleared []string) {
 	for _, f := range s.Fields {
-		v, ok := body[f.Name]
-		if !ok {
+		if v, ok := body[f.Name]; !ok || v != "" || blankIsAValue(f) {
 			continue
 		}
-		str, isString := v.(string)
-		if !isString || str != "" {
-			continue
-		}
-		switch f.Type {
-		case schema.String, schema.Text:
-			continue
-		case schema.Image, schema.File:
-			if update {
-				delete(body, f.Name)
-				continue
-			}
-		default:
-		}
-		if f.Required || update {
+		isFile := f.Type == schema.Image || f.Type == schema.File
+		if !(isFile && update) && (f.Required || update) {
 			body[f.Name] = nil
 			continue
 		}
 		delete(body, f.Name)
-		if f.Type != schema.Image && f.Type != schema.File {
+		if !isFile {
 			cleared = append(cleared, f.Name)
 		}
 	}
 	return cleared
+}
+
+func blankIsAValue(f schema.Field) bool {
+	if f.Type != schema.String && f.Type != schema.Text {
+		return false
+	}
+	return f.Required || schema.Validate(f, "") == nil
 }

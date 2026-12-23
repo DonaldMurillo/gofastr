@@ -180,8 +180,6 @@ func (g *generation) asRecorded(ent *entity.Entity, l liveFK) declaredFK {
 	return fk
 }
 
-// rebuildKeys is what diffEntity compares on SQLite: a foreign key missing or
-// stale in it rebuilds the table.
 func (g *generation) rebuildKeys() map[string][]liveFK {
 	fks := recordedKeys(g.prev.TableDDL, g.all, g.dialect)
 	for _, ent := range g.existing() {
