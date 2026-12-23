@@ -75,7 +75,6 @@ func (h *Hub) verify(ctx context.Context, s string) (descriptor, bool) {
 	return d, true
 }
 
-// maskedInput starts a form's CSRF field, whose value gets a fresh mask in every render.
 var maskedInput = strings.TrimSuffix(middleware.CSRFHiddenInput("m1."), `">`)
 
 // contentTag hashes a region's HTML without what every render stamps anew, so a form alone is no change.
@@ -104,8 +103,7 @@ func contentTag(html render.HTML) string {
 	return hex.EncodeToString(h.Sum(sum[:0])[:8])
 }
 
-// unstamped cuts the value out of the input s starts with when each render
-// gives it another: a CSRF field, or one marked data-hui-carry="new".
+// unstamped cuts the value out of the input s starts with if each render gives it another.
 func unstamped(s string) (before, after string) {
 	if rest, ok := strings.CutPrefix(s, maskedInput); ok {
 		_, after, _ = strings.Cut(rest, `"`)

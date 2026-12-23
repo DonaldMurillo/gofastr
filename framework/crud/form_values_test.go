@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
 // An HTML form posts every control, so a blank number or date arrives
@@ -105,5 +106,54 @@ func TestBlankUpdateKeepsImage(t *testing.T) {
 	}
 	if got := rtGet(t, ch, id)["photo"]; got != "/uploads/a.png" {
 		t.Fatalf("photo = %#v after a blank file input, want it kept", got)
+	}
+}
+
+// A generated form posts an untouched optional field as "", and the browser
+// checks neither pattern nor minlength on it. The server refused it.
+func TestBlankOptionalTextIsNotJudgedByItsRules(t *testing.T) {
+	ch, _ := setupSecurityTestHandler(t, blankTextFields(), `CREATE TABLE things (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT, code TEXT, title TEXT, note TEXT)`)
+	checkBlankOptionalText(t, ch)
+}
+
+func TestPGBlankOptionalTextIsNotJudgedByItsRules(t *testing.T) {
+	ch, _ := pgCrudSetup(t, blankTextFields(), `CREATE TABLE things (id SERIAL PRIMARY KEY, email TEXT, code TEXT, title TEXT, note TEXT)`)
+	checkBlankOptionalText(t, ch)
+}
+
+func blankTextFields() entity.EntityConfig {
+	three := 3.0
+	return makeEntityConfig("things", "things", "", []schema.Field{
+		{Name: "id", Type: schema.Int, AutoGenerate: schema.AutoIncrement},
+		{Name: "email", Type: schema.String, Pattern: `^[^@]+@[^@]+$`},
+		{Name: "code", Type: schema.Text, Min: &three, Default: "none"},
+		{Name: "title", Type: schema.String, Required: true, Pattern: `^[a-z]+$`},
+		{Name: "note", Type: schema.String, Pattern: `^[a-z]*$`},
+	}, func(c *entity.EntityConfig) { c.Exposure = &entity.ExposureConfig{Public: true} })
+}
+
+func checkBlankOptionalText(t *testing.T, ch *CrudHandler) {
+	t.Helper()
+	w := rtCreate(t, ch, `{"email":"","code":"","title":"a","note":""}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create with blank optional text = %d: %s", w.Code, w.Body.String())
+	}
+	id := fmt.Sprint(decodeSingleResponse(t, w.Body.Bytes())["id"])
+	if got := rtGet(t, ch, id); got["email"] != nil || got["code"] != "none" || got["note"] != "" {
+		t.Errorf("created row = %#v, want email null, code at its default and note as sent", got)
+	}
+	if w := rtUpdate(t, ch, id, `{"email":"a@b","code":"abc"}`); w.Code != http.StatusOK {
+		t.Fatalf("update = %d: %s", w.Code, w.Body.String())
+	}
+	if w := rtUpdate(t, ch, id, `{"email":"","code":""}`); w.Code != http.StatusOK {
+		t.Fatalf("blank update = %d: %s", w.Code, w.Body.String())
+	}
+	if got := rtGet(t, ch, id); got["email"] != nil || got["code"] != nil {
+		t.Errorf("row after a blank update = %#v, want email and code null", got)
+	}
+	for _, body := range []string{`{"title":""}`, `{"email":" "}`, `{"code":"ab"}`} {
+		if w := rtUpdate(t, ch, id, body); w.Code != http.StatusBadRequest && w.Code != http.StatusUnprocessableEntity {
+			t.Errorf("update %s = %d, want it refused", body, w.Code)
+		}
 	}
 }

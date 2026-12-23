@@ -9,8 +9,7 @@ import (
 //go:embed upload.js
 var uploadJS string
 
-// UploadBehaviorName is the runtime module that refuses a file over a
-// field's limit as it is chosen and takes chosen files back.
+// UploadBehaviorName is the module that refuses a file over a field's limit and takes chosen files back.
 const UploadBehaviorName = "headless-upload"
 
 var _ = uiregistry.RegisterBehavior(UploadBehaviorName, uploadJS,

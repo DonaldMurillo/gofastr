@@ -27,8 +27,7 @@ type FileUploadProps struct {
 	CTA   string
 	// Hint is the accepted types and size, described as ID+"-accept".
 	Hint string
-	// MaxMB refuses a larger file as it is chosen, before anything is sent.
-	// The server still checks. 0 is no limit.
+	// MaxMB refuses a larger file as it is chosen; the server still checks. 0 is no limit.
 	MaxMB    int
 	Accept   string
 	Multiple bool
@@ -46,8 +45,7 @@ type FileUploadProps struct {
 	ExtraAttrs html.Attrs
 }
 
-// FileUpload renders a file input whose label is the drop zone; it panics
-// without Name, ID or Label.
+// FileUpload renders a file input whose label is the drop zone; it panics without Name, ID or Label.
 func FileUpload(p FileUploadProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
 	if p.Name == "" {
@@ -112,8 +110,7 @@ func DropHooks(inputID string, s *Strings) html.Attrs {
 	}), "data-hui-drop")
 }
 
-// LimitDrop adds the size limit, in megabytes, to a drop root's hooks: the
-// module refuses a larger file as it is chosen. 0 adds nothing.
+// LimitDrop adds the size limit, in megabytes, to a drop root's hooks. 0 adds nothing.
 func LimitDrop(root html.Attrs, maxMB int, s *Strings) html.Attrs {
 	if maxMB > 0 {
 		if root == nil {
@@ -125,20 +122,17 @@ func LimitDrop(root html.Attrs, maxMB int, s *Strings) html.Attrs {
 	return root
 }
 
-// DropClearHooks returns the attributes of the button that takes the chosen
-// files back, hidden until there are some. Its words are Strings.FileClear.
+// DropClearHooks returns the attributes of the button that takes chosen files back; its words are Strings.FileClear.
 func DropClearHooks() html.Attrs {
 	return Internal(Mark(Attrs(map[string]string{"type": "button"}), "hidden", "data-hui-drop-clear"))
 }
 
-// DropListHooks returns the attributes of the list the drop module fills
-// with the picked names.
+// DropListHooks returns the attributes of the list the drop module fills with the picked names.
 func DropListHooks() html.Attrs {
 	return Internal(Mark(Attrs(map[string]string{"role": "list"}), "data-hui-drop-list"))
 }
 
-// DropStatusHooks returns the attributes of the status the drop module
-// announces a pick in.
+// DropStatusHooks returns the attributes of the status the drop module announces a pick in.
 func DropStatusHooks() html.Attrs {
 	return Internal(Mark(Attrs(map[string]string{"role": "status"}), "data-hui-drop-status"))
 }

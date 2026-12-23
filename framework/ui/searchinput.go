@@ -34,13 +34,11 @@ type SearchInputConfig struct {
 	// Action, when set, wraps the field in a <form> inside a <search>
 	// landmark. A non-empty Action that the anchor policy refuses panics.
 	Action string
-	// SubmitLabel, when set, puts a submit button with these words beside
-	// the field. It needs Action.
+	// SubmitLabel puts a submit button with these words beside the field. It needs Action.
 	SubmitLabel string
 	// Method is "GET" (default) or "POST".
 	Method string
-	// Autofocus puts the cursor in an empty field when its page opens, after a
-	// client navigation too. It takes focus from nothing the reader is using.
+	// Autofocus puts the cursor in an empty field when its page opens, unless the reader is using something.
 	Autofocus bool
 	// Class adds classes to the wrapper.
 	Class string
@@ -121,7 +119,6 @@ func SearchInput(cfg SearchInputConfig) render.HTML {
 	return searchInputStyle.WrapHTML(searchInputForm(ctx, cfg, method, labelled))
 }
 
-// searchInputForm is the landmark and form around a field that has an Action.
 func searchInputForm(ctx context.Context, cfg SearchInputConfig, method string, field render.HTML) render.HTML {
 	action := urlsafe.CleanAnchor(cfg.Action)
 	if action == "" {
@@ -154,9 +151,7 @@ func searchInputAttrs(cfg SearchInputConfig) html.Attrs {
 		}
 		safe["value"] = cfg.Value
 	}
-	// Back opens the page of an earlier search, and the browser refills the
-	// field with what was typed there last: the words of the next search.
-	// autocomplete="off" keeps the page's own.
+	// On Back the browser would refill the field with the words of the next search; "off" keeps the page's own.
 	if _, own := safe["autocomplete"]; cfg.Action != "" && cfg.Method != "POST" && !own {
 		if safe == nil {
 			safe = html.Attrs{}

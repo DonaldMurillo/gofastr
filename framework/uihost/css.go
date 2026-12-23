@@ -57,9 +57,7 @@ func (ds *UIHost) AppCSSFor(t style.Theme) string {
 	return out
 }
 
-// bottomBarSet finds an app that sets the height of a bar fixed to the
-// bottom, so only its pages carry the rules that keep focus and the failure
-// toast above the bar.
+// bottomBarSet finds an app with a fixed bottom bar: only its pages carry the rules that keep focus above it.
 var bottomBarSet = regexp.MustCompile(`@property\s+--size-widget-bottom\b|--size-widget-bottom\s*:`)
 
 func (ds *UIHost) frameworkCSS() string {

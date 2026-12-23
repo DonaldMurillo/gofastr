@@ -22,8 +22,7 @@ type MarkdownConfig struct {
 	Compact bool
 	// Measure caps the line length at --ui-markdown-measure (72ch).
 	Measure bool
-	// TopLevel is the level a "#" heading renders at, deeper ones following
-	// down to h6; 0 is h1. Set 2 for a text inside a page with its own h1.
+	// TopLevel is the level a "#" heading renders at, down to h6; 0 is h1. Set 2 inside a page with its own h1.
 	TopLevel int
 	ID       string
 	Class    string
@@ -70,8 +69,7 @@ func MarkdownNode(cfg MarkdownConfig) render.Node {
 	return markdownNode{cfg: cfg}
 }
 
-// Markdown renders Source as themed prose, each fenced block a
-// highlighted CodeBlock. It panics without Source.
+// Markdown renders Source as themed prose, each fenced block a highlighted CodeBlock. It panics without Source.
 func Markdown(cfg MarkdownConfig) render.HTML {
 	return render.Render(MarkdownNode(cfg))
 }
@@ -149,8 +147,7 @@ func enrichCodeBlocks(ctx context.Context, body string) string {
 	return out.String()
 }
 
-// codeAttr returns the quoted value after marker in a <code> tag's
-// attributes, or "".
+// codeAttr returns the quoted value after marker in a <code> tag's attributes, or "".
 func codeAttr(attrs, marker string) string {
 	_, after, ok := strings.Cut(attrs, marker)
 	if !ok {

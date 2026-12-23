@@ -94,7 +94,6 @@ func writeSplitHeader(sb *strings.Builder, left, right string) {
 	sb.WriteString(`</div></div>`)
 }
 
-// writeDiffHeading writes a hunk or file line, which both layouts draw full width.
 func writeDiffHeading(sb *strings.Builder, line string, file bool) bool {
 	kind := "hunk"
 	if !strings.HasPrefix(line, "@@") {
@@ -127,7 +126,6 @@ func writeUnified(sb *strings.Builder, lines []string, fileHeaders []bool) {
 	}
 }
 
-// diffText is a line without its marker.
 func diffText(ln string) string {
 	if ln != "" && strings.ContainsRune("+- ", rune(ln[0])) {
 		return ln[1:]

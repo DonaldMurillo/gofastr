@@ -32,18 +32,15 @@ type OneTimeCodeProps struct {
 	// If it is a single rune or consists of Digits ASCII digits, each cell also
 	// receives its matching rune as a placeholder.
 	Placeholder string
-	// EnterKeyHint labels the on-screen keyboard's enter key on the canonical
-	// input and the final cell. Default "done".
+	// EnterKeyHint labels the on-screen keyboard's enter key on the canonical input and the final cell. Default "done".
 	EnterKeyHint string
 	Required     bool
 	Disabled     bool
 	Invalid      bool
-	// Autofocus puts the cursor in the first cell when the page opens, after a
-	// client navigation too. It takes focus from nothing the reader is using.
+	// Autofocus puts the cursor in the first cell when the page opens, unless the reader is using something.
 	Autofocus bool
 
-	// ID and Extra land on the canonical input so a host Field's <label for>
-	// points directly at the submitted control.
+	// ID and Extra land on the canonical input so a host Field's <label for> points directly at the submitted control.
 	ID          string
 	DescribedBy string
 	Extra       html.Attrs

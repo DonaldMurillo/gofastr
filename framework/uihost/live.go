@@ -47,9 +47,7 @@ func (ds *UIHost) handleSSE(w http.ResponseWriter, r *http.Request) {
 
 const tabParam = "tab" // names the viewer whose tabs may share one stream
 
-// tabTag names the viewer of ctx: user, tenant and sign-in. Tabs share a
-// stream only under one tag, so no tab gets what another viewer's stream
-// was admitted to. It is empty, and nothing is shared, for a user whose
+// tabTag names the viewer of ctx: user, tenant and sign-in. Empty, nothing is shared: the user's
 // sign-in has no name (handler.SetCredential).
 func (ds *UIHost) tabTag(ctx context.Context) string {
 	user, _ := handler.GetUser(ctx)
