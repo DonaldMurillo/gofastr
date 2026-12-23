@@ -41,14 +41,25 @@ func TestRetypedKeyTakesItsRelationsAlong(t *testing.T) {
 	reply := func(tp schema.FieldType) *entity.Entity {
 		return relatedTo(entity.Define("replies", keyedOn("replies", "id", schema.Field{Name: "post_id", Type: tp})), entity.BelongsTo("post", "posts", "post_id"))
 	}
+	tags := entity.Define("tags", keyedOn("tags", "id"))
+	tagged := func(key string, tp schema.FieldType) *entity.Entity {
+		posts := codeEntity("posts", key)
+		posts.Config.Fields[0].Type = tp
+		return relatedTo(entity.Define("posts", posts.Config), entity.ManyToMany("tags", "tags", "post_tags", "post_id", "tag_id"))
+	}
+	const onTags = "post_tags FOREIGN KEY (post_id) REFERENCES posts(code) ON DELETE CASCADE\npost_tags FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE"
 	cases := map[string]relationCase{
 		"both sides":     {own + onPosts + "id)", []fkReg{keyTyped(text, ""), keyTyped(number, "")}},
 		"and a new rule": {own + onPosts + "id) ON DELETE CASCADE", []fkReg{keyTyped(text, ""), keyTyped(number, entity.OnDeleteCascade)}},
 		"and removed": {own[:len(own)-1], []fkReg{keyTyped(text, ""),
 			{keyTyped(number, "")[0], relatedTo(keyTyped(number, "")[1])}}},
 		"key moves to a number": {onPosts + "num)", []fkReg{{numbered("id"), reply(text)}, {numbered("num"), reply(number)}}},
+		"under a join table":    {onTags, []fkReg{{tagged("id", text), tags}, {tagged("code", number), tags}}},
 	}
 	checkRelations(t, migrate.DialectPostgres, cases)
+	checkRelations(t, migrate.DialectPostgres, map[string]relationCase{
+		"with its table": {own[:len(own)-1], []fkReg{keyTyped(text, ""), keyTyped(number, "")[:1]}},
+	})
 	for name, c := range cases {
 		t.Run("live "+name, func(t *testing.T) {
 			const d = migrate.DialectPostgres

@@ -1327,7 +1327,8 @@ func checkStoredPivot(ctx context.Context, q queryer, table string, spec pivotSp
 	if err := checkPivotColumns(spec, cols, dialect); err != nil {
 		return err
 	}
-	return checkLivePivotConstraints(ctx, q, spec, dialect)
+	_, err = checkLivePivotConstraints(ctx, q, spec, dialect)
+	return err
 }
 
 func migratePivotTables(ctx context.Context, exec execQueryer, ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect) error {

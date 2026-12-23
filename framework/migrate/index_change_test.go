@@ -221,3 +221,30 @@ func TestDiffReplacesAConstraintsIndex(t *testing.T) {
 	fkApply(t, db, liveDiff(t, db, after))
 	wantConverged(t, db, after)
 }
+
+// A partial index made by hand refuses less than the declared one: replacing
+// it would refuse rows the table holds, or drop a rule nobody took back.
+func TestDiffKeepsAPartialUniqueIndex(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		bootPlan(t, db, "1", areaCode())
+		fkExec(t, db, "CREATE UNIQUE INDEX kept ON ixt (code) WHERE area IS NOT NULL")
+		for _, idx := range []entity.Index{
+			{Name: "kept", Columns: []string{"code"}},
+			{Name: "kept", Columns: []string{"area"}},
+			{Name: "kept", Columns: []string{"area"}, Unique: true},
+		} {
+			wantConverged(t, db, areaCode(idx))
+		}
+	})
+}
+
+func TestBootWarnsOncePerSharedTable(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		c := changedIndexes["made unique"]
+		bootPlan(t, db, "1", areaCode(c.before))
+		twin := entity.Define("twin", areaCode(c.after).Config)
+		if got := bootWarnings(t, db, "2", areaCode(c.after), twin); len(got) != 1 {
+			t.Errorf("warnings for one index two entities declare = %q, want one", got)
+		}
+	})
+}

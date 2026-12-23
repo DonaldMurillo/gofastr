@@ -82,3 +82,36 @@ func wantLogged(t *testing.T, db *sql.DB, value string, cols []string) {
 		t.Fatalf("log rows holding %q = %d, %v; want 1", want, n, err)
 	}
 }
+
+// A trigger moved off a table the plan drops names no column of it.
+func TestMovedTriggerOutlivesItsOldTable(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		plan := func(on string, tables ...string) migrate.Plan {
+			reg := fkReg{entity.Define("log", keyedOn("log", "v"))}
+			for _, name := range tables {
+				reg = append(reg, entity.Define(name, keyedOn(name, "id")))
+			}
+			r := migrate.Routine{Name: "trg",
+				Up:   "DROP TRIGGER IF EXISTS trg; CREATE TRIGGER trg AFTER INSERT ON " + on + " BEGIN INSERT INTO log (v) VALUES ('" + on + "'); END",
+				Down: "DROP TRIGGER IF EXISTS trg"}
+			if d == migrate.DialectPostgres {
+				r.Up = "CREATE OR REPLACE FUNCTION put_log() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO log (v) VALUES (TG_TABLE_NAME); RETURN NULL; END $$; " +
+					"CREATE TRIGGER trg AFTER INSERT ON " + on + " FOR EACH ROW EXECUTE FUNCTION put_log()"
+				r.Down = "DROP TRIGGER IF EXISTS trg ON " + on + "; DROP FUNCTION IF EXISTS put_log()"
+			}
+			return migrate.Plan{Registry: reg, Routines: []migrate.Routine{r}}
+		}
+		logged := func(table string) {
+			t.Helper()
+			fkExec(t, db, "DELETE FROM log", "INSERT INTO "+table+" (id) VALUES ('1')")
+			var got string
+			if err := db.QueryRow("SELECT v FROM log").Scan(&got); err != nil || got != table {
+				t.Errorf("trigger on %s logged %q, %v", table, got, err)
+			}
+		}
+		migs := genChain(t, db, d, plan("posts", "posts", "notes"), plan("notes", "notes"))
+		logged("notes")
+		genDown(t, db, d, migs)
+		logged("posts")
+	})
+}

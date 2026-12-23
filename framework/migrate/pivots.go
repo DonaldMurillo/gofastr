@@ -45,19 +45,19 @@ func checkGeneratedPivotDeclarations(ordered []*entity.Entity, all map[string]*e
 	return nil
 }
 
-func checkLivePivotConstraints(ctx context.Context, database queryer, spec pivotSpec, dialect Dialect) error {
+func checkLivePivotConstraints(ctx context.Context, database queryer, spec pivotSpec, dialect Dialect) ([]liveFK, error) {
 	keys, err := readLiveKeysQ(ctx, database, []string{spec.Safe}, dialect)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !sameColumnSet(uncutKey(spec.links, keys[spec.Safe].cols, dialect), slices.Sorted(maps.Keys(spec.Cols))) {
-		return fmt.Errorf("pivot table %q: composite primary key drifted; migrate the pivot explicitly", spec.Safe)
+		return nil, fmt.Errorf("pivot table %q: composite primary key drifted; migrate the pivot explicitly", spec.Safe)
 	}
 	foreignKeys, err := readLiveForeignKeysQ(ctx, database, []string{spec.Safe}, dialect)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return spec.checkKeys(foreignKeys[spec.Safe], dialect)
+	return foreignKeys[spec.Safe], spec.checkKeys(foreignKeys[spec.Safe], dialect)
 }
 
 func (spec pivotSpec) checkKeys(fks []liveFK, dialect Dialect) error {

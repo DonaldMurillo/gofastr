@@ -188,9 +188,11 @@ func checkLivePivots(ctx context.Context, db *sql.DB, ordered []*entity.Entity, 
 			return err
 		}
 		env.beforeKeyChanges(spec)
-		if err := checkLivePivotConstraints(ctx, db, spec, dialect); err != nil {
+		fks, err := checkLivePivotConstraints(ctx, db, spec, dialect)
+		if err != nil {
 			return err
 		}
+		env.releasePivotKeys(spec.Safe, fks, all, dialect)
 	}
 	return nil
 }

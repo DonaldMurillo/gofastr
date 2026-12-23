@@ -240,6 +240,7 @@ invariants:
     rule: When a changed routine's recorded body names a table or column the plan drops, renames or retypes, the generated Up runs the DROP TRIGGER statements of its recorded Down before any table change, and the Down runs those of its new Down first and restores the recorded body only once every table change is undone; any other changed routine swaps bodies after the table changes on the way up and before them on the way down.
     enforced_by:
       - test: framework/migrate.TestChangedRoutineFollowsItsColumns
+      - test: framework/migrate.TestMovedTriggerOutlivesItsOldTable
   - id: generated-file-follows-relations
     rule: A generated file changes a kept table's foreign keys from the ones its recorded CREATE TABLE holds to the declared ones. Postgres drops the old ones before the table changes and adds the new ones after them, except those onto a table whose key changes, which the key change adds; SQLite adds a new column that has no default, in its RawType neither, with its REFERENCES and rebuilds the table for any other change, after creating every new table that it leads to. A table with no recorded CREATE TABLE is not compared, and a quoted mixed-case column keeps its foreign key.
     enforced_by:
