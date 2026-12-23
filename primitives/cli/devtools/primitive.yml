@@ -6,7 +6,7 @@ docs:
   - framework/docs/content/devtools.md
   - framework/docs/content/cli.md
 on_change:
-  - A new gofastr:* event, X-Gofastr-* request header or runtime marker a developer would look for is added to page.js's EVENTS, panel.js's KINDS or page.js's regions, and to the tables in devtools.md.
+  - A new X-Gofastr-* request header or runtime marker a developer would look for is added to panel.js's KINDS or page.js's regions, and to the tables in devtools.md.
 invariants:
   - id: declares-no-permission
     rule: The manifest declares a devtools_page and no permission, host access, content script or background worker.
@@ -20,6 +20,10 @@ invariants:
     rule: page.js undoes its wrapped setSignal and MessageEvent.data, its listeners and its highlight when it stops, and stops by itself when the panel has not pulled for 75 seconds.
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestRecorderLeavesThePageAsItFoundIt
+  - id: every-runtime-event-is-recorded
+    rule: page.js records every custom event the JavaScript of core-ui, framework and battery fires under a prefixed name.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestRecorderKnowsEveryRuntimeEvent
   - id: own-calls-are-not-the-apps
     rule: The panel's calls to /mcp carry X-Gofastr-Devtools and stay out of its Requests tab.
     enforced_by:

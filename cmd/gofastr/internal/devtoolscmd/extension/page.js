@@ -9,8 +9,11 @@ function recordPage() {
 
   const MAX_EVENTS = 500, MAX_REGIONS = 500, MAX_TEXT = 2000, IDLE_MS = 75000;
   const EVENTS = [
-    'gofastr:beforenavigate', 'gofastr:navigate', 'gofastr:navigateblocked', 'gofastr:fill',
-    'gofastr:widgets-synced', 'gofastr:formresult', 'gofastr:sse-status',
+    'gofastr:beforenavigate', 'gofastr:navigate', 'gofastr:navigateblocked', 'gofastr:transition', 'gofastr:fill',
+    'gofastr:widgets-synced', 'gofastr:formresult', 'gofastr:sse-status', 'gofastr:local-saved', 'gofastr:dictate',
+    'gofastr:live-status', 'gofastr:localdb',
+    'action:start', 'action:committed', 'action:rolled-back', 'action:untoggle',
+    'overlay:open', 'overlay:close', 'selection:change', 'fui:widget-open', 'fui:widget-close',
   ];
 
   let events = [], dropped = 0, idle = 0, box = null, nextId = 1;
@@ -43,7 +46,9 @@ function recordPage() {
     events.push({ at: Date.now(), kind, detail });
   }
 
-  const onEvent = (e) => record(e.type, text(e.detail));
+  const onEvent = (e) => record(e.type, [
+    e.target instanceof Element ? '<' + name(e.target) + '>' : '', e.detail == null ? '' : text(e.detail),
+  ].filter(Boolean).join(' '));
   for (const type of EVENTS) window.addEventListener(type, onEvent, true);
 
   const setSignal = G.setSignal;

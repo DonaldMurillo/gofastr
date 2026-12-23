@@ -25,7 +25,7 @@ After `gofastr upgrade`, run `gofastr devtools` again and press the reload butto
 | Page | The path, the state of the push stream (`/__gofastr/sse`), the loaded runtime modules, and each island, poll, widget and component. Point at a row to highlight its element. **Inspect** opens it in the Elements panel. |
 | Signals | Each signal's name, value, scope (`page` or `app`) and how many elements show it. `untrusted` marks a value that is never rendered as HTML. |
 | Requests | Each page load, `fetch` and XHR, with what made it, the status, the time it took, and the `X-Gofastr-*` response headers. |
-| Events | `gofastr:*` events, signal writes, and each message pushed over the stream, newest first. |
+| Events | The events the runtime and the UI kit fire (`gofastr:*`, `action:*`, `overlay:*`, `fui:widget-*`, `selection:change`), signal writes, and each message pushed over the stream, newest first. |
 | Server | The Go type and source file of the open page, the build state, the latest log lines, and every page of the app. |
 
 The **Kind** of a request is one of:
