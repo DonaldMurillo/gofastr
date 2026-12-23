@@ -69,7 +69,7 @@ func databaseOf(t *testing.T, d *sql.DB) string {
 				fmt.Fprintln(&b, " ", line)
 			}
 		}
-		for _, line := range query(t, d, `SELECT 'row', `+strings.Join(cols, ", ")+` FROM "`+table+`" ORDER BY id`) {
+		for _, line := range query(t, d, `SELECT 'row', `+strings.Join(cols, ", ")+` FROM "`+table+`" ORDER BY `+strings.Join(cols, ", ")) {
 			fmt.Fprintln(&b, " ", line)
 		}
 	}
@@ -150,6 +150,12 @@ func TestEditLeavesTheReloadedDatabase(t *testing.T) {
 		start: note(func(e *world.Entity) { e.Table = "main.notes" }),
 		edit: func(t *testing.T, tools *protocol.Tools) {
 			updateEntity(t, tools, note(func(e *world.Entity) { e.Table, e.Relations = "main.notes", nil }))
+		},
+	}, {
+		name:  "table joined to another entity's",
+		start: note(func(e *world.Entity) { e.Relations = nil }),
+		edit: func(t *testing.T, tools *protocol.Tools) {
+			updateEntity(t, tools, note(func(e *world.Entity) { e.Relations = nil; joinAuthors(e) }))
 		},
 	}, {
 		name:  "field retyped",
@@ -237,14 +243,56 @@ func TestLateParentGetsItsForeignKey(t *testing.T) {
 	}
 }
 
+// joinAuthors keeps an entity in the authors' table, without CRUD of its own.
+func joinAuthors(e *world.Entity) {
+	e.Table, e.CRUD = "authors", new(bool)
+}
+
+var (
+	tagsEntity = world.Entity{Name: "tags", Fields: []world.Field{{Name: "name", Type: "string"}}}
+	noteTags   = world.Relation{Name: "tags", Type: "many_to_many", Entity: "tags", Through: "note_tags", LocalKey: "note_id", ForeignKeyTarget: "tag_id"}
+)
+
+// An edit the rows refuse used to leave what it had already added in the
+// database until a reload: a many-to-many relation's join table, and the
+// columns of an entity moving into another's table.
+func TestRefusedEditAddsNothing(t *testing.T) {
+	for name, change := range map[string]func(*world.Entity){
+		"field retyped": func(e *world.Entity) { e.Fields[0].Unique, e.Fields[1].Type = true, "int" },
+		"table renamed": func(e *world.Entity) { e.Fields[0].Unique, e.Table = true, "articles" },
+		"table joined":  func(e *world.Entity) { e.Fields[0].Unique = true; joinAuthors(e) },
+		"unique field replaced by a required one": func(e *world.Entity) { e.Fields[1] = status },
+	} {
+		t.Run(name, func(t *testing.T) {
+			tools, d := oneConnLive(t)
+			for _, e := range []*world.Entity{&authorsEntity, &tagsEntity, note(func(e *world.Entity) { e.Fields[1].Unique = true })} {
+				mustOK(t, "add_entity "+e.Name, tools.AddEntity(t.Context(), protocol.AddEntityArgs{Entity: e}))
+			}
+			if _, err := d.Exec(`INSERT INTO notes (id, title) VALUES ('n1', 'same'), ('n2', 'same')`); err != nil {
+				t.Fatal(err)
+			}
+			before := databaseOf(t, d)
+			approve(t, tools, "p1", "update_entity", "notes")
+			r := tools.UpdateEntity(t.Context(), protocol.UpdateEntityArgs{PlanID: "p1", Entity: note(func(e *world.Entity) {
+				change(e)
+				e.Relations = append(e.Relations, noteTags)
+			})})
+			if r.OK || r.Kind != "validation" {
+				t.Fatalf("update_entity = %+v, want the rows to refuse it", r)
+			}
+			if after := databaseOf(t, d); after != before {
+				t.Errorf("the refused edit left\n%s\nit was\n%s", after, before)
+			}
+			checkConnRestored(t, d)
+		})
+	}
+}
+
 // A many-to-many relation's generated pivot table goes with the relation.
 func TestPivotTableGoesWithItsRelation(t *testing.T) {
 	tools, d := oneConnLive(t)
-	tags := world.Entity{Name: "tags", Fields: []world.Field{{Name: "name", Type: "string"}}}
-	tagged := note(func(e *world.Entity) {
-		e.Relations = []world.Relation{{Name: "tags", Type: "many_to_many", Entity: "tags", Through: "note_tags", LocalKey: "note_id", ForeignKeyTarget: "tag_id"}}
-	})
-	for _, e := range []*world.Entity{&tags, tagged} {
+	tagged := note(func(e *world.Entity) { e.Relations = []world.Relation{noteTags} })
+	for _, e := range []*world.Entity{&tagsEntity, tagged} {
 		mustOK(t, "add_entity "+e.Name, tools.AddEntity(t.Context(), protocol.AddEntityArgs{Entity: e}))
 	}
 	if len(columnsOf(t, d, "note_tags")) == 0 {

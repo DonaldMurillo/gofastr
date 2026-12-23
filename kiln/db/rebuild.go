@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
 // ErrTableRestored marks a failed table change whose prior table and indexes were left intact.
@@ -24,27 +25,34 @@ func DropColumns(d *sql.DB, registry *framework.Registry, table string, cols []s
 		return fmt.Errorf("kiln/db: drop columns: %w", err)
 	}
 	ctx := context.Background()
-	live, err := orderedColumns(ctx, d, t)
-	if err != nil {
-		return err
-	}
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("kiln/db: drop columns: %w", err)
 	}
 	defer tx.Rollback()
+	if err := dropInPlace(ctx, tx, t, cols); err != nil {
+		_ = tx.Rollback()
+		return RebuildTable(d, registry, t)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("kiln/db: drop columns: %w", err)
+	}
+	return nil
+}
+
+func dropInPlace(ctx context.Context, tx *sql.Tx, table string, cols []string) error {
+	live, err := orderedColumns(ctx, tx, table)
+	if err != nil {
+		return err
+	}
 	for _, c := range cols {
 		i := indexFold(live, c)
 		if i < 0 {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, "ALTER TABLE "+query.QuoteFolded(t)+" DROP COLUMN "+query.QuoteFolded(live[i])); err != nil {
-			_ = tx.Rollback()
-			return RebuildTable(d, registry, t)
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE "+query.QuoteFolded(table)+" DROP COLUMN "+query.QuoteFolded(live[i])); err != nil {
+			return fmt.Errorf("kiln/db: drop column %s.%s: %w", table, c, err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("kiln/db: drop columns: %w", err)
 	}
 	return nil
 }
@@ -58,7 +66,6 @@ type tableMove struct {
 	from, to string
 	loose    bool // a required column some row has no value for stays nullable
 	moved    bool
-	joined   bool
 	indexes  []string
 }
 
@@ -88,7 +95,10 @@ func (m *tableMove) resolve() (err error) {
 
 func rebuildTables(d *sql.DB, registry *framework.Registry, moves []tableMove, drops []string) error {
 	ctx := context.Background()
-	err := setTablesAside(ctx, d, moves)
+	added, err := missingTables(ctx, d, registry)
+	if err == nil {
+		err = setTablesAside(ctx, d, moves)
+	}
 	if err == nil {
 		err = createTables(ctx, d, registry, moves)
 	}
@@ -98,28 +108,45 @@ func rebuildTables(d *sql.DB, registry *framework.Registry, moves []tableMove, d
 	if err == nil {
 		return nil
 	}
-	if perr := putTablesBack(ctx, d, moves); perr != nil {
+	if perr := putTablesBack(ctx, d, moves, added); perr != nil {
 		return errors.Join(err, perr)
 	}
 	return errors.Join(err, ErrTableRestored)
 }
 
+// missingTables returns the tables registry declares and d lacks.
+func missingTables(ctx context.Context, d *sql.DB, registry *framework.Registry) (missing []string, err error) {
+	defer recoverTo(&err)
+	rows, err := listTables(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	for table := range migrate.SnapshotFromRegistry(registry, migrate.DialectSQLite).Tables {
+		t, err := MainName(table)
+		if err != nil {
+			return nil, fmt.Errorf("kiln/db: rebuild: %w", err)
+		}
+		if indexFold(rows, t) < 0 {
+			missing = append(missing, t)
+		}
+	}
+	return missing, nil
+}
+
 func createTables(ctx context.Context, d *sql.DB, registry *framework.Registry, moves []tableMove) error {
 	for _, e := range registry.All() {
-		i := slices.IndexFunc(moves, func(m tableMove) bool {
-			t, err := MainName(e.GetTable())
-			return err == nil && m.loose && strings.EqualFold(m.to, t)
-		})
-		if i < 0 {
-			continue
-		}
-		loosened, err := moves[i].loosen(ctx, d, e.GetFields())
-		if err != nil {
-			return err
-		}
 		declared := e.Config.Fields
 		defer func() { e.Config.Fields = declared }()
-		e.Config.Fields = loosened
+		for _, m := range moves {
+			if t, err := MainName(e.GetTable()); err != nil || !m.loose || !strings.EqualFold(m.to, t) {
+				continue
+			}
+			loosened, err := m.loosen(ctx, d, e.Config.Fields)
+			if err != nil {
+				return err
+			}
+			e.Config.Fields = loosened
+		}
 	}
 	if err := Migrate(d, registry); err != nil {
 		return fmt.Errorf("kiln/db: create tables: %w", err)
@@ -175,13 +202,6 @@ func (m *tableMove) setAside(ctx context.Context, conn *sql.Conn) error {
 	names, sqls, err := explicitIndexes(ctx, conn, m.from)
 	if err != nil {
 		return err
-	}
-	if !strings.EqualFold(m.from, m.to) {
-		cols, err := orderedColumns(ctx, conn, m.to)
-		if err != nil {
-			return err
-		}
-		m.joined = len(cols) > 0
 	}
 	if err := renameTable(ctx, conn, m.from, m.aside()); err != nil {
 		return fmt.Errorf("kiln/db: rebuild %s: set aside: %w", m.from, err)
@@ -249,12 +269,9 @@ func (m *tableMove) copyAcross(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-func putTablesBack(ctx context.Context, d *sql.DB, moves []tableMove) error {
-	if !slices.ContainsFunc(moves, func(m tableMove) bool { return m.moved }) {
-		return nil
-	}
+func putTablesBack(ctx context.Context, d *sql.DB, moves []tableMove, added []string) error {
 	return onAlterConn(ctx, d, func(conn *sql.Conn) error {
-		var errs []error
+		errs := []error{dropTables(ctx, conn, added)}
 		for i := range moves {
 			if err := moves[i].putBack(ctx, conn); err != nil {
 				errs = append(errs, fmt.Errorf("kiln/db: put %s back: %w", moves[i].from, err))
@@ -268,10 +285,8 @@ func (m *tableMove) putBack(ctx context.Context, conn *sql.Conn) error {
 	if !m.moved {
 		return nil
 	}
-	if !m.joined {
-		if err := dropTable(ctx, conn, m.to); err != nil {
-			return err
-		}
+	if err := dropTable(ctx, conn, m.from); err != nil {
+		return err
 	}
 	if err := renameTable(ctx, conn, m.aside(), m.from); err != nil {
 		return err

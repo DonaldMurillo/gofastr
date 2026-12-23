@@ -37,6 +37,10 @@ invariants:
       - test: kiln/live.TestPivotTableGoesWithItsRelation
       - test: kiln/live.TestRenamedTableKeepsCRUDRows
       - test: kiln/live.TestRefusedRenameRestoresEveryTable
+  - id: refused-edit-adds-nothing
+    rule: An edit Converge refuses leaves no table it added. A failed rebuild drops every table the new registry declares and the database lacked, keeps the ones that were there, and puts back a table the edit moved another entity's rows into without the columns and indexes the move gave it.
+    enforced_by:
+      - test: kiln/live.TestRefusedEditAddsNothing
   - id: rows-without-a-required-value-move
     rule: A table Converge rebuilds leaves a required column nullable while a row it moves has no value for it, and gives every other required column its NOT NULL.
     enforced_by:
