@@ -21,6 +21,7 @@ func TestLinuxDesktopRunner(t *testing.T) {
 		"pass", "safe-zero", "skip", "missing", "fail", "pass-then-fail", "wrapper-fail",
 		"unsafe-sandbox", "empty-sandbox",
 		"activation-skip", "activation-missing", "activation-fail", "graphical-activation-skip",
+		"filemanager-skip", "filemanager-missing", "filemanager-fail",
 		"profile-skip", "profile-missing", "profile-fail",
 		"tray-skip", "tray-missing", "tray-fail", "tray-graphical-skip", "tray-graphical-missing", "tray-graphical-fail",
 		"notifications-skip", "notifications-missing", "notifications-fail",
@@ -73,7 +74,7 @@ func writeLinuxDesktopFixture(t *testing.T, src string) string {
 func linuxDesktopSuiteNames() []string {
 	return []string{
 		"TestNativeGTKWebKit", "TestNativeGTKLifetimes", "TestNativeWindowEffects", "TestNativeGoFastrBridge",
-		"TestNativeActivation", "TestNativeActivationGraphical", "TestNativeProfile",
+		"TestNativeActivation", "TestNativeActivationGraphical", "TestNativeFileManager", "TestNativeProfile",
 		"TestNativeTray", "TestNativeTrayGraphical",
 		"TestNativeNotifications", "TestNativeNotificationGraphical",
 		"TestNativePickersAutomated", "TestLinuxDesktopUpdateNative",
@@ -93,7 +94,7 @@ func linuxDesktopEnv(dir, trace, mode string) []string {
 		env = append(env, kv)
 	}
 	env = append(env, "PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"TRACE="+trace, "MODE="+mode, "CGO_ENABLED=1", "GOFASTR_LINUX_NATIVE=0", "GOFASTR_LINUX_ACTIVATION=0", "GOFASTR_LINUX_PROFILE=0", "GOFASTR_LINUX_TRAY=0", "GOFASTR_LINUX_NOTIFICATIONS=0", "GOFASTR_LINUX_COMPOSITOR=0", "GOFASTR_LINUX_PICKERS=0", "GOOS=windows", "GOARCH=arm64",
+		"TRACE="+trace, "MODE="+mode, "CGO_ENABLED=1", "GOFASTR_LINUX_NATIVE=0", "GOFASTR_LINUX_FILEMANAGER=0", "GOFASTR_LINUX_ACTIVATION=0", "GOFASTR_LINUX_PROFILE=0", "GOFASTR_LINUX_TRAY=0", "GOFASTR_LINUX_NOTIFICATIONS=0", "GOFASTR_LINUX_COMPOSITOR=0", "GOFASTR_LINUX_PICKERS=0", "GOOS=windows", "GOARCH=arm64",
 		"LC_ALL=C", "LANGUAGE=es")
 	switch mode {
 	case "unsafe-sandbox":
@@ -154,6 +155,7 @@ func assertLinuxDesktopPass(t *testing.T, trace string, out []byte, err error) {
 		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeGoFastrBridge$ -count=1 -timeout=90s -v\n" +
 		"dbus\ngo test ./battery/desktop/linux -run ^TestNativeActivation$ -count=1 -timeout=120s -v -ldflags -X github.com/DonaldMurillo/gofastr/battery/desktop.builtDeepLinkScheme=gofastr605test\n" +
 		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeActivationGraphical$ -count=1 -timeout=150s -v -ldflags -X github.com/DonaldMurillo/gofastr/battery/desktop.builtDeepLinkScheme=gofastr605test\n" +
+		"dbus\ngo test ./battery/desktop/linux -run ^TestNativeFileManager$ -count=1 -timeout=90s -v\n" +
 		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeProfile$ -count=1 -timeout=240s -v\n" +
 		"dbus\ngo test ./battery/desktop/linux -run ^TestNativeTray$ -count=1 -timeout=120s -v\n" +
 		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeTrayGraphical$ -count=1 -timeout=180s -v\n" +
@@ -200,14 +202,14 @@ esac
 printf 'go %s\n' "$*" >> "$TRACE"
 [[ $CGO_ENABLED = 0 && $GOFASTR_LINUX_NATIVE = 1 && $GDK_BACKEND = x11 ]]
 [[ $GOFASTR_LINUX_ACTIVATION = 1 && $GOFASTR_LINUX_PROFILE = 1 && $GOFASTR_LINUX_TRAY = 1 && $GOFASTR_LINUX_NOTIFICATIONS = 1 ]]
-[[ $GOFASTR_LINUX_COMPOSITOR = 1 && $GOFASTR_LINUX_PICKERS = 1 ]]
+[[ $GOFASTR_LINUX_COMPOSITOR = 1 && $GOFASTR_LINUX_PICKERS = 1 && $GOFASTR_LINUX_FILEMANAGER = 1 ]]
 [[ $GOOS = linux && $GOARCH = amd64 && $LC_ALL = C.UTF-8 && $LANGUAGE = en ]]
 [[ $GOFASTR_LINUX_TEST_OUTPUT = "$PWD/dist/ci/linux-native" ]]
 [[ $1 = test && $3 = -run && $5 = -count=1 && $7 = -v ]]
 name=${4#^}; name=${name%$}
 if [[ $name = TestLinuxDesktopUpdateNative ]]; then [[ $2 = ./cmd/gofastr/internal/desktopcmd ]]; else [[ $2 = ./battery/desktop/linux ]]; fi
 case "$name" in
-  TestNativeGTKWebKit|TestNativeGTKLifetimes|TestNativeWindowEffects|TestNativeGoFastrBridge|TestNativeNotifications|TestNativeNotificationGraphical|TestNativePickersAutomated) [[ $# = 7 && $6 = -timeout=90s ]] ;;
+  TestNativeGTKWebKit|TestNativeGTKLifetimes|TestNativeWindowEffects|TestNativeGoFastrBridge|TestNativeFileManager|TestNativeNotifications|TestNativeNotificationGraphical|TestNativePickersAutomated) [[ $# = 7 && $6 = -timeout=90s ]] ;;
   TestNativeProfile) [[ $# = 7 && $6 = -timeout=240s ]] ;;
   TestNativeTray) [[ $# = 7 && $6 = -timeout=120s ]] ;;
   TestNativeTrayGraphical) [[ $# = 7 && $6 = -timeout=180s ]] ;;
@@ -223,6 +225,9 @@ case "$MODE:$name" in
   activation-skip:TestNativeActivation|graphical-activation-skip:TestNativeActivationGraphical) mode=skip ;;
   activation-missing:TestNativeActivation) mode=missing ;;
   activation-fail:TestNativeActivation) mode=fail ;;
+  filemanager-skip:TestNativeFileManager) mode=skip ;;
+  filemanager-missing:TestNativeFileManager) mode=missing ;;
+  filemanager-fail:TestNativeFileManager) mode=fail ;;
   profile-skip:TestNativeProfile) mode=skip ;;
   profile-missing:TestNativeProfile) mode=missing ;;
   profile-fail:TestNativeProfile) mode=fail ;;

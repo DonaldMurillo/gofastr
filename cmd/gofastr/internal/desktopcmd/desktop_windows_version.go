@@ -16,6 +16,8 @@ type windowsDesktopVersion struct {
 	Name    string
 	ID      string
 	Version string
+	// Resources is the digest of the packaged folder, "" for none.
+	Resources string
 }
 
 type windowsResource struct {
@@ -128,5 +130,5 @@ func windowsResourceCallError(name string, err error) error {
 }
 
 func renderWindowsVersionResource(info windowsDesktopVersion, version [4]uint16) []byte {
-	return winversion.Render(winversion.Info{Name: info.Name, ID: info.ID, Version: info.Version, Parts: version})
+	return winversion.Render(winversion.Info{Name: info.Name, ID: info.ID, Version: info.Version, Parts: version, Resources: info.Resources})
 }

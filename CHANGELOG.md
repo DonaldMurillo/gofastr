@@ -37,6 +37,36 @@ few lines, and link the PR or the docs page for the rest.
   `gofastr-devtools.zip`, and `gofastr devtools --zip=<file>` makes one.
   See [Browser DevTools panel](framework/docs/content/devtools.md).
 
+- **A desktop app can show a file in Finder, Explorer or the Linux file
+  manager.** `d.Shell().FileManager()` has `Reveal(ctx, path)`, which
+  selects the file in its folder, and `ShowFolder(ctx, path)`. A page calls
+  `fs.reveal` and `fs.showFolder` on paths the user picked. **BREAKING** if
+  you wrote your own `desktop.Shell`: add `FileManager()`. Not tested on a
+  real Mac ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209))
+  or Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210))
+  yet. See
+  [Desktop apps](framework/docs/content/desktop.md#showing-a-file-in-finder-explorer-or-the-linux-file-manager).
+
+- **A desktop app can ship files and helper programs.** `gofastr desktop
+  build --resources=<dir>` packages the folder, and `desktop.ResourceDir()`
+  finds it at run time. Helpers are signed with the app, and updates,
+  install and uninstall account for every file. On Windows and Linux, an app
+  already released cannot update to its first build with the folder: release
+  one version built with this GoFastr and no `--resources` first. Not tested
+  on a real Mac ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209))
+  or Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210))
+  yet. See
+  [Shipping files and helper programs](framework/docs/content/desktop.md#shipping-files-and-helper-programs-with-the-app).
+
+- **People can install a Linux desktop app without a terminal.** `gofastr
+  desktop build --format=deb --maintainer="Name <email>"` writes a package
+  that Debian, Ubuntu and systems built on them open in their software
+  installer. An app installed this way does not update itself. On macOS,
+  `--zip` now writes `<Name>.zip` without notarizing; that is not tested on
+  a real Mac yet ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209)).
+  See
+  [Files a person can install](framework/docs/content/desktop.md#files-a-person-can-install-without-a-terminal).
+
 - **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab
   changes only the HTML and CSS that differ. Typed text, focus, scroll and
   open dialogs stay. A changed script or route, an edit to a part the page

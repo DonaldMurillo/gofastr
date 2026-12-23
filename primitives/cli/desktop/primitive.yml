@@ -18,7 +18,7 @@ on_change:
   - A new verb or flag goes in printDesktopUsage and framework/docs/content/desktop.md, and every flag check runs before anything is built or written.
 invariants:
   - id: flags-checked-before-building
-    rule: desktop build refuses an invalid --id, --name or --scheme, a bad --launch-args or --ldflags, --no-sign with --sign, --notarize without a real identity, a Windows-only flag off Windows and a macOS-only flag on Windows, all before any tool runs or the output directory appears.
+    rule: desktop build refuses an invalid --id, --name or --scheme, a bad --launch-args or --ldflags, --no-sign with --sign, --notarize without a real identity, --timestamp-url off Windows, --zip on Linux, --format off Linux, --maintainer without --format=deb or the reverse and a macOS-only flag on Windows, all before any tool runs or the output directory appears.
     enforced_by:
       - test: cmd/gofastr/internal/desktopcmd.TestDesktopBuildRefusesMisplacedSigningFlags
       - test: cmd/gofastr/internal/desktopcmd.TestDesktopBuildRejectsBadIDBeforeBuilding
@@ -37,7 +37,7 @@ invariants:
       - test: cmd/gofastr/internal/desktopcmd.TestExtraLinkerFlags
       - test: cmd/gofastr/internal/desktopcmd.TestLaunchArgsStampReachesBattery
   - id: linux-build-is-a-plain-executable
-    rule: The default Linux build is one ELF executable for amd64 or arm64; signing, notarization and --icon are refused there, and the tar.gz bundle is the opt-in --format.
+    rule: The default Linux build is one ELF executable for amd64 or arm64; signing, notarization and --icon are refused there, and the deb and tar.gz packages are the opt-in --format.
     enforced_by:
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxDesktopBuildRejectsUnsupportedOptions
       - test: cmd/gofastr/internal/desktopcmd.TestDesktopBuildProducesLinuxELF

@@ -6,49 +6,13 @@ import (
 	"errors"
 	"strings"
 	"testing"
-)
 
-// fakePE lays out a DOS stub, a PE header with one optional header of
-// the given magic, and one section holding rsrcSection(blob).
-func fakePE(magic uint16, blob []byte, rawSize uint32) []byte {
-	const peOff, secVA = 64, 0x5000
-	ddOff := 112
-	if magic == 0x10b {
-		ddOff = 96
-	}
-	optSize := ddOff + 16*8
-	sec := rsrcSection(blob, secVA)
-	if rawSize == 0 {
-		rawSize = uint32(len(sec))
-	}
-	rawPtr := uint32(peOff + 24 + optSize + 40)
-	b := make([]byte, peOff)
-	b[0], b[1] = 'M', 'Z'
-	binary.LittleEndian.PutUint32(b[0x3c:], peOff)
-	hdr := make([]byte, 24)
-	copy(hdr, "PE\x00\x00")
-	binary.LittleEndian.PutUint16(hdr[6:], 1)
-	binary.LittleEndian.PutUint16(hdr[20:], uint16(optSize))
-	b = append(b, hdr...)
-	opt := make([]byte, optSize)
-	binary.LittleEndian.PutUint16(opt, magic)
-	binary.LittleEndian.PutUint32(opt[ddOff-4:], 16)
-	binary.LittleEndian.PutUint32(opt[ddOff+16:], secVA)
-	binary.LittleEndian.PutUint32(opt[ddOff+20:], uint32(len(sec)))
-	b = append(b, opt...)
-	sh := make([]byte, 40)
-	copy(sh, ".rsrc")
-	binary.LittleEndian.PutUint32(sh[8:], uint32(len(sec)))
-	binary.LittleEndian.PutUint32(sh[12:], secVA)
-	binary.LittleEndian.PutUint32(sh[16:], rawSize)
-	binary.LittleEndian.PutUint32(sh[20:], rawPtr)
-	b = append(b, sh...)
-	return append(b, sec...)
-}
+	"github.com/DonaldMurillo/gofastr/internal/winversion/winversiontest"
+)
 
 func TestReadFindsTheVersionInPE32AndPE32Plus(t *testing.T) {
 	for _, magic := range []uint16{0x10b, 0x20b} {
-		strs, err := read(bytes.NewReader(fakePE(magic, Render(testInfo()), 0)))
+		strs, err := read(bytes.NewReader(winversiontest.PE(magic, Render(testInfo()), 0)))
 		if err != nil {
 			t.Fatalf("magic %#x: %v", magic, err)
 		}
@@ -59,7 +23,7 @@ func TestReadFindsTheVersionInPE32AndPE32Plus(t *testing.T) {
 }
 
 func TestReadRefusesAnOversizedResourceSection(t *testing.T) {
-	_, err := read(bytes.NewReader(fakePE(0x20b, Render(testInfo()), maxResourceSection+1)))
+	_, err := read(bytes.NewReader(winversiontest.PE(0x20b, Render(testInfo()), maxResourceSection+1)))
 	if !errors.Is(err, ErrNoVersion) || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("err = %v, want the section refused as too large", err)
 	}
@@ -67,7 +31,7 @@ func TestReadRefusesAnOversizedResourceSection(t *testing.T) {
 
 func TestFindVersionSkipsANamedEntry(t *testing.T) {
 	const secVA = 0x5000
-	sec := rsrcSection(Render(testInfo()), secVA)
+	sec := winversiontest.ResourceSection(Render(testInfo()), secVA)
 	binary.LittleEndian.PutUint32(sec[16:], 0x80000000|rtVersion)
 	if _, err := findVersion(sec, secVA, 0); !errors.Is(err, ErrNoVersion) {
 		t.Fatalf("a named entry whose offset reads 16 was taken for RT_VERSION: %v", err)
