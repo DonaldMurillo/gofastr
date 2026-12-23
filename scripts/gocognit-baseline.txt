@@ -2173,7 +2173,6 @@
 24 framework/migrate/long_ident_test.go TestLongIdentifiersConverge
 21 framework/migrate/migrate.go declaredForeignKeys
 22 framework/migrate/migrate.go generatedPivots
-17 framework/migrate/migrate.go migratePivotTables
 28 framework/migrate/migrate.go mutatingFKReferrers
 34 framework/migrate/migrate.go topoSortEntities
 18 framework/migrate/migrate_security_test.go TestGenerateRefusesDirectiveInRoutines

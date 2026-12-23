@@ -24,9 +24,10 @@ func currentSchema(t *testing.T, db *sql.DB, d migrate.Dialect) string {
 }
 
 // A foreign key onto a table another program owns was read back under the
-// name Postgres reports, so a target declared as schema.table, or past 63
+// name the database reports, so a target declared as schema.table, or past 63
 // bytes, never matched: DiffSchema added the key and dropped it on every run,
-// and a pivot refused the second boot.
+// and a pivot refused the second boot. A table two entities spell differently
+// went the same way for a relation onto the spelling not picked.
 func TestForeignKeyOntoAnUnmanagedTableConverges(t *testing.T) {
 	long := "parent_" + strings.Repeat("p", 70)
 	external := func(name, table string) *entity.Entity {
@@ -34,7 +35,8 @@ func TestForeignKeyOntoAnUnmanagedTableConverges(t *testing.T) {
 		ent.Config.Unmanaged = true
 		return ent
 	}
-	kid := refsTo("kids", "parents")
+	managed := func(table string) *entity.Entity { return entity.Define("parents", keyedOn(table, "id")) }
+	kid, ward := refsTo("kids", "parents"), refsTo("wards", "mirror")
 	tied := relatedTo(refsTo("kids"), entity.ManyToMany("linked", "parents", "links", "left_id", "right_id"))
 	for name, c := range map[string]func(schema string) (string, fkReg){
 		"schema named":        func(s string) (string, fkReg) { return "parents", fkReg{external("parents", s+".parents"), kid} },
@@ -43,13 +45,16 @@ func TestForeignKeyOntoAnUnmanagedTableConverges(t *testing.T) {
 		"pivot, schema named": func(s string) (string, fkReg) { return "parents", fkReg{external("parents", s+".parents"), tied} },
 		"pivot, past 63":      func(string) (string, fkReg) { return long, fkReg{external("parents", long), tied} },
 		"beside its managed twin": func(s string) (string, fkReg) {
-			return "", fkReg{external("mirror", s+".parents"), entity.Define("parents", keyedOn("parents", "id")), kid}
+			return "", fkReg{external("mirror", s+".parents"), managed("parents"), kid}
 		},
 		"the managed one names the schema": func(s string) (string, fkReg) {
-			return "", fkReg{external("mirror", "parents"), entity.Define("parents", keyedOn(s+".parents", "id")), kid}
+			return "", fkReg{external("mirror", "parents"), managed(s + ".parents"), kid}
 		},
 		"beside another external name": func(s string) (string, fkReg) {
-			return "parents", fkReg{external("mirror", s+".parents"), external("parents", "parents"), kid}
+			return "parents", fkReg{external("mirror", s+".parents"), external("parents", "parents"), kid, ward}
+		},
+		"onto the managed one's twin": func(s string) (string, fkReg) {
+			return "", fkReg{external("mirror", s+".parents"), managed("parents"), kid, ward}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

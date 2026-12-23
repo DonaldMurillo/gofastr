@@ -38,15 +38,20 @@ func warnMissingForeignKeys(ctx context.Context, db *sql.DB, ordered []*entity.E
 func (fk declaredFK) liveOnes(ent *entity.Entity, live []liveFK, dialect Dialect) []liveFK {
 	var out []liveFK
 	for _, l := range live {
-		if l.cols = uncutKey(ent, l.cols, dialect); !sameColumnSet(l.cols, fk.cols) {
-			continue
+		if l.cols = uncutKey(ent, l.cols, dialect); sameColumnSet(l.cols, fk.cols) {
+			out = append(out, fk.named(l, dialect))
 		}
-		if refIsTable(l, fk.refTable, dialect) {
-			l.refTable, l.refCols = fk.refTable, uncutKey(fk.target, l.refCols, dialect)
-		}
-		out = append(out, l)
 	}
 	return out
+}
+
+// named is l with the table and columns it references spelled as fk spells
+// them, when both are foreign keys on the same columns onto one table.
+func (fk declaredFK) named(l liveFK, dialect Dialect) liveFK {
+	if sameColumnSet(l.cols, fk.cols) && refIsTable(l, fk.refTable, dialect) {
+		l.refTable, l.refCols = fk.refTable, uncutKey(fk.target, l.refCols, dialect)
+	}
+	return l
 }
 
 func warnMissingForeignKey(table string, fk declaredFK, held []liveFK) {
