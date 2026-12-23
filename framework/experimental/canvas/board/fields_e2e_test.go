@@ -228,6 +228,10 @@ func TestAnUpdateFindsTheChoice(t *testing.T) {
 		{"a box beside its hidden field", `<input type="hidden" name="on" value="0"><input type="checkbox" name="on" value="1">`, `one('[type=checkbox]').click()`, `<input type="checkbox" name="on" value="1"><input type="hidden" name="on" value="0">`, "1true,0 BODY"},
 		{"the server chooses another", `<select name="s"><option>1<option>2<option>3</select>`, `one('select').value = '2'`, `<select name="s"><option>1<option>2<option selected>3</select>`, "3 BODY"},
 		{"the server has other choices", `<select name="s"><option>1<option>2</select>`, `one('select').value = '2'`, `<select name="s"><option>0<option>1<option>2</select>`, "0 BODY"},
+		{"the server has one more choice", `<select name="s"><option>1<option>2</select>`, `one('select').value = '2'`, `<select name="s"><option>1<option>2<option>3</select>`, "2 BODY"},
+		{"the choices change places", `<select name="s"><option selected>1<option>2</select>`, `one('select').value = '2'`, `<select name="s"><option>2<option selected>1</select>`, "2 BODY"},
+		{"several choices change places", `<select multiple name="s"><option selected>1<option selected>2<option>3</select>`, `for (const it of one('select').options) it.selected = it.value === '3'`, `<select multiple name="s"><option selected>2<option selected>1<option>3</select>`, "3 BODY"},
+		{"the choice of the reader goes", `<select name="s"><option>1<option>2<option selected>3</select>`, `one('select').value = '2'`, `<select name="s"><option>1<option selected>3</select>`, "3 BODY"},
 		{"the first choice is disabled", `<select name="s"><option disabled>1<option>2<option>3</select>`, `one('select').value = '3'`, `<select name="s"><option disabled>1<option selected>2<option>3</select>`, "3 BODY"},
 		{"the reader unselects", `<select multiple name="s"><option selected>1<option selected>2</select>`, `one('option').selected = false`, `<select multiple name="s"><option selected>1<option selected>2</select>`, "2 BODY"},
 	} {
@@ -235,15 +239,23 @@ func TestAnUpdateFindsTheChoice(t *testing.T) {
 	}
 }
 
+// openSent opens a board whose page function a test sets: put shows the page with
+// a value in its fields, and reply answers with it.
+func openSent(t *testing.T) context.Context {
+	t.Helper()
+	_, tab := openBoard(t)
+	chromedptest.MustDo(t, tab, do(`window.put = (value) => window.__gofastr.setSignal('board', page(value));
+		window.reply = (value) => new Response(page(value), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+		window.one = (name) => el('b', '[name=' + name + ']')`))
+	return tab
+}
+
 // What a form sent shows what the server made of it, when it took it, and stays
 // until then and when it refused.
 func TestAnUpdateAfterTheFieldsWereSent(t *testing.T) {
-	_, tab := openBoard(t)
+	tab := openSent(t)
 	const held = `[...el('b').querySelectorAll('[name]')].map((e) => e.type === 'checkbox' ? e.checked : e.value).join()`
-	chromedptest.MustDo(t, tab, do(`window.page = (value) => window.first.replace('Some text', '<form><input name="sent" value="' + value + '"><input name="later" value="' + value + '"><input type="checkbox" name="on"><button type="button" data-cui-rpc="/other" ' + window.more + '>Send</button></form>');
-		window.put = (value) => window.__gofastr.setSignal('board', page(value));
-		window.reply = (value) => new Response(page(value), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
-		window.one = (name) => el('b', '[name=' + name + ']')`))
+	chromedptest.MustDo(t, tab, do(`window.page = (value) => window.first.replace('Some text', '<form><input name="sent" value="' + value + '"><input name="later" value="' + value + '"><input type="checkbox" name="on"><button type="button" data-cui-rpc="/other" ' + window.more + '>Send</button></form>')`))
 	const board = `data-cui-rpc-signal="board"`
 	again := func(text string) string {
 		return `one('sent').value = '` + text + `'; el('b', 'button[data-cui-rpc]').click()`
@@ -259,6 +271,7 @@ func TestAnUpdateAfterTheFieldsWereSent(t *testing.T) {
 		{"answers with empty fields and a message", board + ` data-cui-rpc-success-toast="Sent"`, []string{`gates[0](reply(''))`}, ",,false"},
 		{"answers something else, and an update has empty fields", `data-cui-rpc-signal="none"`, []string{`gates[0](reply(''))`, `put('')`}, "x,x,true"},
 		{"has not answered", board, []string{`put('')`}, "x,x,true"},
+		{"took it, and an update comes before the answer", board, []string{`el('b', 'form').dispatchEvent(new CustomEvent('gofastr:formresult', { bubbles: true, detail: { ok: true } })); put('')`}, "x,x,true"},
 		{"has not answered three, and an update has the first", board, []string{again("xy"), again("xyz"), `put('x')`}, "xyz,x,true"},
 		{"took one but not the next, and an update has the first", `data-cui-rpc-signal="none"`, []string{`gates[0](reply(''))`, again("xy"), `put('x')`}, "xy,x,true"},
 		{"took two, and an update has the first", `data-cui-rpc-signal="none"`, []string{again("xy"), `gates[1](reply(''))`, `put('x')`}, "x,x,true"},
@@ -282,19 +295,48 @@ func TestAnUpdateAfterTheFieldsWereSent(t *testing.T) {
 	if got := ask(t, tab, `el('b', '[name=pick]:checked').value`); got != "c" {
 		t.Errorf("when the reader chose another button since, the one that is on is %s", got)
 	}
-	// What a plain form sent does not say that it was typed again.
-	chromedptest.MustDo(t, tab, do(`hold(); window.page = (value) => window.first.replace('Some text', '<form method="post" action="/other" data-cui-spa><input name="sent" value="' + value + '"></form>'); put('')`), poll(frames),
-		do(`one('sent').value = 'x'; one('sent').form.requestSubmit()`), poll(`gates.length === 1`), do(`window.heard = 0; document.addEventListener('input', () => heard++); put('')`), poll(frames))
-	if got := ask(t, tab, `[one('sent').value, heard]`); got != "x,0" {
-		t.Errorf("after an update during the save of a plain form the field holds, and says it changed: %s", got)
+}
+
+// A file of the same name can be another one.
+func TestAnUpdateAfterAFileWasSent(t *testing.T) {
+	tab := openSent(t)
+	chromedptest.MustDo(t, tab, do(`hold(); window.pick = (text) => { const all = new DataTransfer(); all.items.add(new File([text], 'one.txt', { lastModified: 1 })); one('sent').files = all.files; };
+		window.page = () => window.first.replace('Some text', '<form><input type="file" name="sent"><button type="button" data-cui-rpc="/other" data-cui-rpc-signal="board">Send</button></form>'); put()`), poll(frames),
+		do(`pick('x'); el('b', 'button[data-cui-rpc]').click()`), poll(`gates.length === 1`), do(`pick('xy'); gates[0](reply())`), poll(frames), poll(frames))
+	if got := ask(t, tab, `one('sent').files[0]?.size`); got != "2" {
+		t.Errorf("after the answer to the file before it the field holds one of %s bytes", got)
 	}
-	// A form around the board stays, and its message holds up the end of its request.
+}
+
+// What a form sent says that it was typed again when the server did not take it,
+// so that the form asks before the reader leaves.
+func TestAnUpdateAfterARefusal(t *testing.T) {
+	tab := openSent(t)
+	chromedptest.MustDo(t, tab, do(`document.addEventListener('input', () => heard++)`))
+	for _, form := range []string{`method="post" action="/other" data-cui-spa`, `data-cui-rpc="/other" data-cui-rpc-method="POST"`} {
+		for _, tc := range []struct{ what, then, want string }{
+			{"is out", ``, "x,0"}, {"was taken", `gates[0](new Response(''))`, "x,0"}, {"was refused", `gates[0](refusal())`, "x,1"},
+		} {
+			chromedptest.MustDo(t, tab, do(`swap(); hold(); window.page = (value) => window.first.replace('Some text', '<form `+form+`><input name="sent" value="' + value + '"></form>')`), poll(frames), do(`put('')`), poll(frames),
+				do(`one('sent').value = 'x'; one('sent').form.requestSubmit()`), poll(`gates.length === 1`), do(tc.then), poll(frames), poll(frames), do(`window.heard = 0; put('')`), poll(frames))
+			if got := ask(t, tab, `[one('sent').value, heard]`); got != tc.want {
+				t.Errorf("after an update when the save of a form with %s %s the field holds, and says it changed: %s, want %s", form, tc.what, got, tc.want)
+			}
+		}
+	}
+}
+
+// A form around the board stays, and its message holds up the end of its request.
+func TestAnAnswerToAFormAroundTheBoard(t *testing.T) {
+	tab := openSent(t)
 	chromedptest.MustDo(t, tab, do(`hold(); const form = document.createElement('form'), region = document.querySelector('#region'); form.id = 'around'; region.before(form); form.append(region);
 		for (const [name, value] of [['rpc', '/other'], ['rpc-method', 'POST'], ['rpc-signal', 'board'], ['rpc-success-toast', 'Sent']]) form.setAttribute('data-cui-' + name, value);
-		window.page = (value) => window.first.replace('Some text', '<input name="sent" value="' + value + '">'); put('')`), poll(frames),
-		do(`one('sent').value = 'x'; fire('#around')`), poll(`gates.length === 1`), do(`gates[0](reply(''))`), poll(frames), poll(frames))
-	if got := ask(t, tab, `one('sent').value`); got != "" {
-		t.Errorf("after the answer to a form around the board, which empties the field, that holds %s", got)
+		window.page = (value) => window.first.replace('Some text', '<input name="sent" value="' + value + '"><button id="add" type="button" data-cui-rpc="/other" data-cui-rpc-signal="board" data-cui-rpc-success-toast="Sent">Add</button>')`))
+	for _, by := range []string{"#around", "#add"} {
+		chromedptest.MustDo(t, tab, do(`hold(); put('')`), poll(frames), do(`one('sent').value = 'x'; fire('`+by+`')`), poll(`gates.length === 1`), do(`gates[0](reply(''))`), poll(frames), poll(frames))
+		if got := ask(t, tab, `one('sent').value`); got != "" {
+			t.Errorf("after the answer to %s in a form around the board, which empties the field, that holds %s", by, got)
+		}
 	}
 }
 
@@ -320,8 +362,9 @@ func TestAnUpdateDuringASave(t *testing.T) {
 	for i := 0; i < 20 && ask(t, tab, `!!old.deref()`) == "true"; i++ {
 		chromedptest.MustDo(t, tab, poll(`new Promise((r) => setTimeout(() => r(true), 100))`), chromedptest.Send(heapprofiler.CollectGarbage, cdp.Empty{}))
 	}
-	if got := ask(t, tab, `[`+text+`, !!old.deref()]`); got != "no,false" {
-		t.Errorf("after a refusal and two updates the field holds, and the page holds the old board: %s", got)
+	chromedptest.MustDo(t, tab, poll(pause))
+	if got := ask(t, tab, `[`+text+`, !!old.deref(), gates.length]`); got != "no,false,3" {
+		t.Errorf("after a refusal and two updates the field holds, the page holds the old board, and saves went out: %s", got)
 	}
 	chromedptest.MustDo(t, tab, do(`window.__gofastr.fetch = real; const live = el('a', '[data-cui-rpc]').cloneNode(false), region = document.querySelector('#region'); live.setAttribute('data-cui-rpc', '/other'); live.setAttribute('data-cui-rpc-method', 'GET'); region.before(live); live.append(region); el('b', '[name=plain]').focus()`),
 		write("x"), poll(`el('b', '[name=plain]').value === ''`), poll(pause), poll(pause))

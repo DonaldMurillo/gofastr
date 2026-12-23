@@ -24,10 +24,11 @@
   const signalOf = (el) => el.getAttribute(ASKS);
   const the = (signal) => '[' + ASKS + '="' + CSS.escape(signal) + '"]';
   const out = (el) => el.hasAttribute('aria-busy');
-  // Who a control is on the next board: its request, its node and its place there.
+  // Who a control is on the next board: its request, its node and its place among
+  // the ones there with that request.
   const nameOf = (el) => {
-    const node = el.closest('[data-fui-board-node]');
-    return JSON.stringify([el.getAttribute('data-cui-rpc'), node && [node.getAttribute('data-fui-board-node'), [...node.querySelectorAll('[data-cui-rpc]')].indexOf(el)]]);
+    const node = el.closest('[data-fui-board-node]'), rpc = el.getAttribute('data-cui-rpc');
+    return JSON.stringify([rpc, node && [node.getAttribute('data-fui-board-node'), [...node.querySelectorAll('[data-cui-rpc]')].filter((it) => it.getAttribute('data-cui-rpc') === rpc).indexOf(el)]]);
   };
 
   function turns() {

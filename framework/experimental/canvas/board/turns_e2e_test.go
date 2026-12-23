@@ -127,8 +127,8 @@ func TestWhatCanBeUsedMeanwhile(t *testing.T) {
 	}
 	chromedptest.MustDo(t, tab, do(`hold(); el('b', '[name=one]').focus(); go(el('b', 'form'))`), poll(`gates.length === 1`))
 	state("while the second form is out", "10111111 001 one")
-	chromedptest.MustDo(t, tab, do(`put()`), poll(frames))
-	state("after an update", "10111111 001 one")
+	chromedptest.MustDo(t, tab, do(`put(); el('b', 'form').before(Object.assign(document.createElement('button'), { id: 'first' })); document.querySelector('#first').setAttribute('data-cui-rpc', '/text')`), poll(frames))
+	state("after an update that brings a button", "10111111 001 one")
 	chromedptest.MustDo(t, tab, do(`gates[0]()`), poll(`!document.querySelector('#other').inert`), do(`put()`), poll(frames), do(`document.activeElement.blur(); hold(); go(document.querySelectorAll('#region form')[4])`), poll(`gates.length === 1`))
 	state("while a form beside the board is out", "11110111 111 ")
 	// Beside the board nothing tells two of one address apart.

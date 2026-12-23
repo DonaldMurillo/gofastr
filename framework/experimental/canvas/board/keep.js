@@ -79,11 +79,13 @@
 
   // has is what a control holds, and first what the server put in it.
   const controls = (el) => [...el?.querySelectorAll('input[name],select[name],textarea[name]') || []];
-  const picks = (el, on) => JSON.stringify([...el.options].map((one) => [one.value, on(one)]));
+  const picks = (el, on) => JSON.stringify([...el.options].filter(on).map((one) => one.value).sort());
+  // A file field tells its files by more than their names, which are its value.
+  const files = (el) => JSON.stringify([...el.files].map((one) => [one.name, one.size, one.lastModified]));
   // Radio buttons of one name are one control: what counts is which one is on, or
   // null for none.
   const chosen = (el, how) => [...(el.form || el.getRootNode()).querySelectorAll('[type=radio]')].find((one) => one.name === el.name && one.form === el.form && one[how])?.value ?? null;
-  const has = (el) => el.options ? picks(el, (one) => one.selected) : el.type === 'radio' ? chosen(el, 'checked') : isBox(el) ? el.checked : el.value;
+  const has = (el) => el.options ? picks(el, (one) => one.selected) : el.type === 'radio' ? chosen(el, 'checked') : isBox(el) ? el.checked : el.type === 'file' ? files(el) : el.value;
   function sent(el) {
     if (el.type === 'radio') return chosen(el, 'defaultChecked');
     if (!el.options) return isBox(el) ? el.defaultChecked : el.defaultValue;
@@ -107,7 +109,7 @@
   const first = new WeakMap(), asked = new WeakMap(), last = new Map();
   new MutationObserver((all) => all.forEach(({ target }) => {
     if (!target.matches('.cui-loading[aria-busy],form[aria-busy]:not([data-cui-rpc])')) return;
-    const signal = target.getAttribute('data-cui-rpc-signal'), box = target.form || target, ask = { by: target };
+    const signal = target.getAttribute('data-cui-rpc-signal'), box = target.form || target, ask = { by: target, box };
     if (last.has(signal)) last.get(signal).dropped = true;
     if (signal) last.set(signal, ask);
     for (const el of [target, box, ...controls(box)]) {
@@ -116,7 +118,7 @@
     }
     idle(target, () => {
       if (last.get(signal) === ask) last.delete(signal);
-      ask.by = null;
+      ask.by = ask.box = null;
     });
     kit.asked?.(target);
   })).observe(document, { subtree: true, attributeFilter: ['aria-busy'] });
@@ -129,25 +131,31 @@
   // whether the server has yet to hear of it. The server has the last word: a
   // control it now sends with another value keeps that, and so does one whose own
   // answer this is, unless the reader changed it since. That answer comes in the
-  // task that ends the request, or after a form around the board said that the
-  // server took it. While a request is out, a value the reader sent before it is
-  // not the server's own.
+  // task that ends the request, or after a form around the board, which stays, said
+  // that the server took it. While a request is out, a value the reader sent before
+  // it is not the server's own.
   function refill(from, to) {
     const now = has(from), was = first.get(from), next = first.get(to), went = asked.get(from);
-    const own = went?.ask.by && (went.ask.ok || !went.ask.by.hasAttribute('aria-busy'));
+    const own = went?.ask.by && (went.ask.ok && went.ask.box.isConnected || !went.ask.by.hasAttribute('aria-busy'));
     const mine = [was, went?.now, ...(went?.ask.by ? went.old : [])];
     if (from.type === 'radio' && !from.checked) return false;
     if (now === has(to) || (own ? now === went.now : !mine.includes(next))) return false;
     if (from.type === 'file') to.files = from.files;
     else if (from.options) {
       const on = new Set([...from.selectedOptions].map((one) => one.value));
+      // What the reader chose can be no choice any more.
+      if ([...on].some((value) => ![...to.options].some((one) => one.value === value))) return false;
       for (const one of to.options) one.selected = on.has(one.value);
     } else if (isBox(from)) to.checked = from.checked;
     else to.value = from.value;
     // A closed list shows what was picked, and goes back to its default.
     if (from.ariaExpanded === 'false') to.defaultValue = to.value;
     if (went) asked.set(to, went);
-    return from.role !== 'combobox' && (went?.now !== now || went.ask.dropped);
+    if (from.role === 'combobox') return false;
+    if (went?.now !== now || went.ask.dropped) return true;
+    // Its form has to ask before the reader leaves when nothing says that the
+    // server took it. One that saves as the reader types would send it again.
+    return !went.ask.by && !went.ask.ok && !to.closest('[data-cui-rpc-trigger]');
   }
 
   kit.each((b, was) => {
