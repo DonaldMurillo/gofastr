@@ -34,7 +34,9 @@ func NavNode(cfg NavConfig, children ...render.Node) render.Node {
 		panic("html: Nav requires Label or LabelledBy")
 	}
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	setAttr(attrs, "role", RoleNavigation)
+	if !hasNonEmptyAttr(attrs, "role") {
+		setAttr(attrs, "role", RoleNavigation)
+	}
 	if cfg.Label != "" {
 		setAttr(attrs, "aria-label", cfg.Label)
 	}

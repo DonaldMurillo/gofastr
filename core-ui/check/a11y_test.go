@@ -91,7 +91,7 @@ import h "github.com/DonaldMurillo/gofastr/core-ui/html"
 func view() any {
 	return h.Button(h.ButtonConfig{})
 }
-`, `"Label"`)
+`, "Label")
 }
 
 func TestLintA11yOrFieldsSatisfiedByEither(t *testing.T) {
@@ -214,5 +214,53 @@ func view() any {
 	}
 	if len(res.Violations) != 0 {
 		t.Errorf("Nav with aria-label via ExtraAttrs must pass, got: %s", res.Error())
+	}
+}
+
+func TestLintA11yAcceptsButtonTypedAriaLabel(t *testing.T) {
+	path := writeA11yFixture(t, `package app
+
+import "github.com/DonaldMurillo/gofastr/core-ui/html"
+
+func view() any {
+	return html.Button(html.ButtonConfig{AriaLabel: "Highlight in yellow"})
+}
+`)
+	res, err := LintA11yFile(path)
+	if err != nil {
+		t.Fatalf("LintA11yFile: %v", err)
+	}
+	if len(res.Violations) != 0 {
+		t.Errorf("icon-only button with typed AriaLabel must pass, got: %s", res.Error())
+	}
+}
+
+func TestLintA11yButtonHTMLRequiresContent(t *testing.T) {
+	lintA11yNaming(t, `package app
+
+import "github.com/DonaldMurillo/gofastr/core-ui/html"
+
+func view() any {
+	return html.ButtonHTML(html.ButtonHTMLConfig{AriaLabel: "Search"})
+}
+`, `"Content"`)
+
+	path := writeA11yFixture(t, `package app
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/render"
+)
+
+func view() any {
+	return html.ButtonHTML(html.ButtonHTMLConfig{Content: render.Raw("<span>Search</span><kbd>K</kbd>")})
+}
+`)
+	res, err := LintA11yFile(path)
+	if err != nil {
+		t.Fatalf("LintA11yFile: %v", err)
+	}
+	if len(res.Violations) != 0 {
+		t.Errorf("ButtonHTML with Content must pass, got: %s", res.Error())
 	}
 }

@@ -104,9 +104,10 @@ var elementRequiredFields = map[string]fieldRule{
 
 	"Group": {required: []string{"Role"}},
 
-	"Button":   {required: []string{"Label"}},
-	"Link":     {required: []string{"Href", "Text"}},
-	"LinkHTML": {required: []string{"Href", "Content"}},
+	"Button":     {orFields: []string{"Label", "AriaLabel"}},
+	"ButtonHTML": {required: []string{"Content"}},
+	"Link":       {required: []string{"Href", "Text"}},
+	"LinkHTML":   {required: []string{"Href", "Content"}},
 	"Form":     {required: []string{"Method"}},
 	"Input":    {required: []string{"Type", "Name"}},
 	"Label":    {required: []string{"For", "Text"}},

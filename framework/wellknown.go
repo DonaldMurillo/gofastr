@@ -48,26 +48,123 @@ func (a *App) writeWellKnownJSON(w http.ResponseWriter, r *http.Request, doc any
 	w.Write([]byte("\n"))
 }
 
+// APICatalogEntry is one RFC 9727 linkset anchor served at /.well-known/api-catalog.
+// Root-relative paths (e.g. "/api", "/api/openapi.json") resolve against the app's
+// canonical BaseURL (or request origin); absolute http/https URLs are kept as-is.
+type APICatalogEntry struct {
+	Anchor      string // required: API anchor path or URL (e.g. "/api" or "/api/v1")
+	ServiceDesc string // optional: rel="service-desc" OpenAPI spec path or URL
+	ServiceDoc  string // optional: rel="service-doc" human docs path or URL
+	Status      string // optional: rel="status" health/status path or URL
+	Service     string // optional: rel="service" endpoint path or URL
+	DescType    string // media type for service-desc (defaults to "application/vnd.oai.openapi+json;version=3.0")
+	DocType     string // media type for service-doc (defaults to "text/html")
+	StatusType  string // media type for status (defaults to "application/json")
+	ServiceType string // media type for service (defaults to "application/json")
+}
+
+// WithAPICatalog mounts /.well-known/api-catalog (RFC 9727) with custom API
+// anchors, even when the app registers no CRUD entities. When CRUD entities
+// are also registered, their default anchor is included first unless a custom
+// entry already declares the same anchor. Panics if an entry has an empty
+// Anchor or an unsafe URL (anything other than root-relative /... or http(s)://).
+func WithAPICatalog(entries ...APICatalogEntry) AppOption {
+	cloned := slices.Clone(entries)
+	for _, e := range cloned {
+		if strings.TrimSpace(e.Anchor) == "" {
+			panic("framework.WithAPICatalog: Anchor is required")
+		}
+		validateCatalogURL("Anchor", e.Anchor)
+		validateCatalogURL("ServiceDesc", e.ServiceDesc)
+		validateCatalogURL("ServiceDoc", e.ServiceDoc)
+		validateCatalogURL("Status", e.Status)
+		validateCatalogURL("Service", e.Service)
+	}
+	return func(a *App) {
+		a.apiCatalog = append(a.apiCatalog, cloned...)
+	}
+}
+
+func validateCatalogURL(field, raw string) {
+	if raw == "" {
+		return
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] <= ' ' || raw[i] == 0x7f {
+			panic("framework.WithAPICatalog: " + field + " contains whitespace or control bytes")
+		}
+	}
+	if strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://") {
+		return
+	}
+	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
+		return
+	}
+	panic("framework.WithAPICatalog: " + field + " must be a root-relative path or http(s) URL")
+}
+
+func resolveCatalogURL(base, raw string) string {
+	if strings.HasPrefix(raw, "/") {
+		return base + raw
+	}
+	return raw
+}
+
+func catalogLink(href, mediaType, fallbackType string) []map[string]any {
+	if mediaType == "" {
+		mediaType = fallbackType
+	}
+	return []map[string]any{{
+		"href": href,
+		"type": mediaType,
+	}}
+}
+
+func buildCatalogEntry(base string, e APICatalogEntry) map[string]any {
+	item := map[string]any{
+		"anchor": resolveCatalogURL(base, e.Anchor),
+	}
+	if e.ServiceDesc != "" {
+		item["service-desc"] = catalogLink(resolveCatalogURL(base, e.ServiceDesc), e.DescType, "application/vnd.oai.openapi+json;version=3.0")
+	}
+	if e.ServiceDoc != "" {
+		item["service-doc"] = catalogLink(resolveCatalogURL(base, e.ServiceDoc), e.DocType, "text/html")
+	}
+	if e.Status != "" {
+		item["status"] = catalogLink(resolveCatalogURL(base, e.Status), e.StatusType, "application/json")
+	}
+	if e.Service != "" {
+		item["service"] = catalogLink(resolveCatalogURL(base, e.Service), e.ServiceType, "application/json")
+	}
+	return item
+}
+
 func (a *App) handleAPICatalog(w http.ResponseWriter, r *http.Request) {
 	base := a.resolveWellKnownBase(r)
-	prefix := a.apiPrefix() // "" or "/api"
+	var linkset []map[string]any
+	defaultAnchor := base + "/"
+	customOverridesDefault := false
+	for _, e := range a.apiCatalog {
+		if resolveCatalogURL(base, e.Anchor) == defaultAnchor {
+			customOverridesDefault = true
+			break
+		}
+	}
+	if len(a.Registry.All()) > 0 && !customOverridesDefault {
+		prefix := a.apiPrefix() // "" or "/api"
+		linkset = append(linkset, map[string]any{
+			"anchor":       defaultAnchor,
+			"service-desc": catalogLink(base+"/openapi.json", "", "application/vnd.oai.openapi+json;version=3.0"),
+			"service-doc":  catalogLink(base+"/api/docs/", "", "text/html"),
+			"service":      catalogLink(base+prefix+"/", "", "application/json"),
+		})
+	}
+	for _, e := range a.apiCatalog {
+		linkset = append(linkset, buildCatalogEntry(base, e))
+	}
 	w.Header().Set("Content-Type", "application/linkset+json")
 	a.writeWellKnownJSON(w, r, map[string]any{
-		"linkset": []map[string]any{{
-			"anchor": base + "/",
-			"service-desc": []map[string]any{{
-				"href": base + "/openapi.json",
-				"type": "application/vnd.oai.openapi+json;version=3.0",
-			}},
-			"service-doc": []map[string]any{{
-				"href": base + "/api/docs/",
-				"type": "text/html",
-			}},
-			"service": []map[string]any{{
-				"href": base + prefix + "/",
-				"type": "application/json",
-			}},
-		}},
+		"linkset": linkset,
 	})
 }
 

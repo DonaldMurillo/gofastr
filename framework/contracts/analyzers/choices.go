@@ -611,19 +611,59 @@ func callsRegisterBehavior(file *ast.File) bool {
 	return found
 }
 
-// appScripts returns the app's own JavaScript: no minified file, test
-// script, fixture or source of the framework itself.
+var nonBrowserScriptDirs = []string{"testdata", "bench", "e2e", "scripts"}
+
+// appScripts returns the app's own browser JavaScript: no minified file, test
+// script, fixture, Node.js CLI script, or source of the framework itself.
 func appScripts(p *contracts.Pass) []contracts.SourceFile {
 	var out []contracts.SourceFile
 	for _, f := range p.ScriptFiles() {
-		base := path.Base(f.Rel)
-		if frameworkSource(p, f.Rel) || slices.Contains(strings.Split(f.Rel, "/"), "testdata") ||
-			strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") || strings.Contains(base, ".config.") {
+		if frameworkSource(p, f.Rel) || isNonBrowserScriptPath(f.Rel) {
+			continue
+		}
+		if body, ok := p.Source(f.Rel); ok && hasNodeShebang(body) {
 			continue
 		}
 		out = append(out, f)
 	}
 	return out
+}
+
+func isNonBrowserScriptPath(rel string) bool {
+	base := path.Base(rel)
+	if strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") || strings.Contains(base, ".config.") {
+		return true
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if slices.Contains(nonBrowserScriptDirs, seg) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNodeShebang(body []byte) bool {
+	s := strings.TrimPrefix(string(body), "\xef\xbb\xbf")
+	if !strings.HasPrefix(s, "#!") {
+		return false
+	}
+	line, _, _ := strings.Cut(s, "\n")
+	fields := strings.Fields(strings.TrimPrefix(line, "#!"))
+	if len(fields) == 0 {
+		return false
+	}
+	if path.Base(fields[0]) == "node" {
+		return true
+	}
+	if path.Base(fields[0]) != "env" {
+		return false
+	}
+	for _, arg := range fields[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			return path.Base(arg) == "node"
+		}
+	}
+	return false
 }
 
 func handrolledScripts(p *contracts.Pass) []contracts.Diagnostic {

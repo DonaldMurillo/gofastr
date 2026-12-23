@@ -1092,3 +1092,75 @@ func TestTHRowGroupHasRowHeaderRole(t *testing.T) {
 		t.Fatalf("rowgroup header has wrong role: %s", got)
 	}
 }
+
+func TestButtonHTML(t *testing.T) {
+	composite := ButtonHTML(ButtonHTMLConfig{
+		Content: render.Raw(`<svg aria-hidden="true"></svg><span>Search</span><kbd>⌘K</kbd>`),
+		Class:   "search-trigger",
+		ID:      "search-btn",
+	})
+	assertContains(t, composite, `<button`)
+	assertContains(t, composite, `type="button"`)
+	assertContains(t, composite, `class="search-trigger"`)
+	assertContains(t, composite, `id="search-btn"`)
+	assertContains(t, composite, `<span>Search</span><kbd>⌘K</kbd>`)
+
+	iconOnly := ButtonHTML(ButtonHTMLConfig{
+		Content:   render.Raw(`<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>`),
+		AriaLabel: "Toggle theme",
+		Type:      "submit",
+	})
+	assertContains(t, iconOnly, `type="submit"`)
+	assertContains(t, iconOnly, `aria-label="Toggle theme"`)
+
+	viaExtra := ButtonHTML(ButtonHTMLConfig{
+		Content:    render.Raw(`<svg></svg>`),
+		ExtraAttrs: Attrs{"aria-labelledby": "label-id"},
+	})
+	assertContains(t, viaExtra, `aria-labelledby="label-id"`)
+}
+
+func TestButtonHTMLPanicsWithoutContentOrAccessibleName(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  ButtonHTMLConfig
+	}{
+		{"empty content", ButtonHTMLConfig{AriaLabel: "Search"}},
+		{"icon-only without accessible name", ButtonHTMLConfig{Content: render.Raw(`<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>`)}},
+		{"whitespace-only text without accessible name", ButtonHTMLConfig{Content: render.Raw(`<span>   </span>`)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("expected panic for %s", tc.name)
+				}
+			}()
+			ButtonHTML(tc.cfg)
+		})
+	}
+}
+
+func TestNavRespectsExplicitRoleInExtraAttrs(t *testing.T) {
+	menu := Nav(NavConfig{
+		Label:      "Mobile navigation",
+		ExtraAttrs: Attrs{"role": "menu"},
+	}, render.Text("links"))
+	assertContains(t, menu, `role="menu"`)
+	if strings.Contains(string(menu), `role="navigation"`) {
+		t.Errorf("explicit role should not be overwritten by navigation: %s", menu)
+	}
+
+	emptyRole := Nav(NavConfig{
+		Label:      "Primary",
+		ExtraAttrs: Attrs{"role": ""},
+	}, render.Text("links"))
+	assertContains(t, emptyRole, `role="navigation"`)
+
+	menuNode := render.Render(NavNode(NavConfig{
+		Label:      "Mobile navigation",
+		ExtraAttrs: Attrs{"role": "menu"},
+	}, render.TextNode("links")))
+	if menuNode != menu {
+		t.Errorf("NavNode mismatch:\ngot:  %s\nwant: %s", menuNode, menu)
+	}
+}

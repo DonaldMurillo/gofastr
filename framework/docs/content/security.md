@@ -121,6 +121,23 @@ app := framework.NewApp(framework.WithSecurityHeaders(middleware.SecurityHeaders
 
 The default policy then carries `media-src 'self' https://media.example.com/tracks/`, each source once (`middleware.MediaSrcDirective` builds it). A source with a path only matches files under it. A source that is blank or holds a space, quote, comma, semicolon, backslash or control byte panics when the middleware is built, and so does setting `MediaSources` beside `ContentSecurityPolicy`, because your own policy replaces the default one: write `media-src` into that policy instead.
 
+### Connect sources
+
+The default policy has no `connect-src`, so `fetch`, `XMLHttpRequest`, `EventSource`, and WebSockets fall back to `default-src 'self'`. To allow browser connections to external APIs without replacing the entire `ContentSecurityPolicy`, list those origins in `ConnectSources`:
+
+<!-- gofastr:compile
+stmt: _ = app
+import "github.com/DonaldMurillo/gofastr/framework"
+import "github.com/DonaldMurillo/gofastr/core/middleware"
+-->
+```go
+app := framework.NewApp(framework.WithSecurityHeaders(middleware.SecurityHeadersConfig{
+    ConnectSources: []string{"https://api.github.com"},
+}))
+```
+
+The default policy then carries `connect-src 'self' https://api.github.com`, each source once (`middleware.ConnectSrcDirective` builds it). It applies the same bare-source validation and panics if set beside `ContentSecurityPolicy`.
+
 ### Violation reports
 
 `framework.WithCSPReports(fn)` mounts `handler.CSPReportHandler` at `POST /__gofastr/csp-report` (`middleware.CSPReportPath`) and points the default chain's policy at it: a `Reporting-Endpoints: csp-endpoint="…"` header (beside any endpoints already set), `report-to csp-endpoint` and `report-uri`, and `'report-sample'` in the built-in policy. An existing `csp-endpoint` on any `Reporting-Endpoints` line takes precedence. The middleware keeps existing endpoints and drops blank header lines. A nil `fn` logs at most 20 reports a minute at warn level.
@@ -159,7 +176,7 @@ Unset fields keep their strict defaults.
 
 ### Static exports
 
-A static export (the app binary's `--export <dir>` flag) embeds the CSP into each page via `<meta http-equiv="Content-Security-Policy">` and writes a `_headers` file for hosts like Netlify or Cloudflare Pages. It carries the same Trusted Types directives, shaped by the app's `TrustedTypesPolicies` and `NoTrustedTypes`, and the same `media-src` from its `MediaSources`. The export fails if `MediaSources` is set beside `ContentSecurityPolicy`.
+A static export (the app binary's `--export <dir>` flag) embeds the CSP into each page via `<meta http-equiv="Content-Security-Policy">` and writes a `_headers` file for hosts like Netlify or Cloudflare Pages. It carries the same Trusted Types directives, shaped by the app's `TrustedTypesPolicies` and `NoTrustedTypes`, and the same `media-src` and `connect-src` from its `MediaSources` and `ConnectSources`. The export fails if `MediaSources` or `ConnectSources` is set beside `ContentSecurityPolicy`.
 
 **The `<meta>` tag cannot enforce clickjacking protection.** Per CSP Level 3, browsers ignore `frame-ancestors` inside `<meta>` policies (and static exports emit no `X-Frame-Options` header). Hosts that ignore `_headers` (S3, GitHub Pages) serve exported pages with no clickjacking guard unless you configure your CDN to send `Content-Security-Policy` (or `X-Frame-Options: DENY`) as a real HTTP response header.
 

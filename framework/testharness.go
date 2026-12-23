@@ -2,12 +2,14 @@ package framework
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
@@ -21,6 +23,11 @@ type TestApp struct {
 	router http.Handler
 	user   any
 	tenant any
+}
+
+// Handler returns the test-wrapped http.Handler backing ta.
+func (ta *TestApp) Handler() http.Handler {
+	return ta.router
 }
 
 // AsUser returns a copy of the harness whose requests carry user as the
@@ -45,19 +52,48 @@ func TestHarness(t testing.TB, app *App) *TestApp {
 	}
 	RecordSemanticCoverage(t, app)
 	return &TestApp{
-		App: app,
-		router: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx := renderdiag.WithObserver(r.Context(), func(message string) {
-				t.Helper()
-				t.Errorf("%s %s: %s", r.Method, r.URL.Path, message)
-			})
-			ctx = renderdiag.WithRetiredReporter(ctx, func(message string) {
-				t.Helper()
-				t.Errorf("%s %s: %s", r.Method, r.URL.Path, message)
-			})
-			app.router.ServeHTTP(w, r.WithContext(ctx))
-		}),
+		App:    app,
+		router: testRouterHandler(t, app),
 	}
+}
+
+// TestHandler initializes plugins and batteries, starts battery lifecycles
+// with t.Context(), registers t.Cleanup to stop batteries when the test ends,
+// records semantic coverage, and returns an http.Handler wrapped with test
+// render-panic and retired-markup guards. Use it with httptest.NewServer or
+// httptest.ResponseRecorder when testing apps that rely on battery OnStart
+// lifecycle hooks (such as battery/sitesearch).
+func TestHandler(t testing.TB, app *App) http.Handler {
+	t.Helper()
+	if err := app.InitPlugins(); err != nil {
+		t.Fatalf("TestHandler: InitPlugins: %v", err)
+	}
+	if err := app.Batteries.StartAll(t.Context()); err != nil {
+		t.Fatalf("TestHandler: StartAll: %v", err)
+	}
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := app.Batteries.StopAll(stopCtx); err != nil {
+			t.Errorf("TestHandler: StopAll: %v", err)
+		}
+	})
+	RecordSemanticCoverage(t, app)
+	return testRouterHandler(t, app)
+}
+
+func testRouterHandler(t testing.TB, app *App) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := renderdiag.WithObserver(r.Context(), func(message string) {
+			t.Helper()
+			t.Errorf("%s %s: %s", r.Method, r.URL.Path, message)
+		})
+		ctx = renderdiag.WithRetiredReporter(ctx, func(message string) {
+			t.Helper()
+			t.Errorf("%s %s: %s", r.Method, r.URL.Path, message)
+		})
+		app.router.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // Get performs a GET request and returns a TestResponse for assertions.

@@ -129,12 +129,92 @@ func NewOrganization() Organization { return Organization{base: newBase("Organiz
 // Person describes a human, used as Article author / Review author.
 type Person struct {
 	base
-	Name string `json:"name,omitempty"`
-	URL  string `json:"url,omitempty"`
+	Name        string   `json:"name,omitempty"`
+	URL         string   `json:"url,omitempty"`
+	JobTitle    string   `json:"jobTitle,omitempty"`
+	Email       string   `json:"email,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Image       string   `json:"image,omitempty"`
+	SameAs      []string `json:"sameAs,omitempty"`
 }
 
 // NewPerson returns a Person with the envelope pre-filled.
 func NewPerson() Person { return Person{base: newBase("Person")} }
+
+// BlogPosting is a blog post, a more specific Schema.org subtype of Article.
+type BlogPosting struct {
+	base
+	Headline         string        `json:"headline,omitempty"`
+	Description      string        `json:"description,omitempty"`
+	URL              string        `json:"url,omitempty"`
+	MainEntityOfPage string        `json:"mainEntityOfPage,omitempty"`
+	Image            string        `json:"image,omitempty"`
+	DatePublished    string        `json:"datePublished,omitempty"`
+	DateModified     string        `json:"dateModified,omitempty"`
+	Author           *Person       `json:"author,omitempty"`
+	Publisher        *Organization `json:"publisher,omitempty"`
+	Keywords         []string      `json:"keywords,omitempty"`
+}
+
+// NewBlogPosting returns a BlogPosting with the JSON-LD envelope pre-filled.
+func NewBlogPosting() BlogPosting { return BlogPosting{base: newBase("BlogPosting")} }
+
+// Service describes a service provided by an organization or person.
+type Service struct {
+	base
+	Name        string        `json:"name,omitempty"`
+	Description string        `json:"description,omitempty"`
+	URL         string        `json:"url,omitempty"`
+	Image       string        `json:"image,omitempty"`
+	ServiceType string        `json:"serviceType,omitempty"`
+	AreaServed  string        `json:"areaServed,omitempty"`
+	Provider    *Organization `json:"provider,omitempty"`
+	Offers      *Offer        `json:"offers,omitempty"`
+}
+
+// NewService returns a Service with the JSON-LD envelope pre-filled.
+func NewService() Service { return Service{base: newBase("Service")} }
+
+// ProfessionalService describes a consulting or professional service provider.
+type ProfessionalService struct {
+	base
+	Name        string   `json:"name,omitempty"`
+	Description string   `json:"description,omitempty"`
+	URL         string   `json:"url,omitempty"`
+	Image       string   `json:"image,omitempty"`
+	Email       string   `json:"email,omitempty"`
+	Telephone   string   `json:"telephone,omitempty"`
+	AreaServed  string   `json:"areaServed,omitempty"`
+	PriceRange  string   `json:"priceRange,omitempty"`
+	SameAs      []string `json:"sameAs,omitempty"`
+}
+
+// NewProfessionalService returns a ProfessionalService with the envelope pre-filled.
+func NewProfessionalService() ProfessionalService {
+	return ProfessionalService{base: newBase("ProfessionalService")}
+}
+
+// SoftwareApplication describes a software package, library, CLI, or desktop/mobile app.
+type SoftwareApplication struct {
+	base
+	Name                string  `json:"name,omitempty"`
+	Description         string  `json:"description,omitempty"`
+	URL                 string  `json:"url,omitempty"`
+	Image               string  `json:"image,omitempty"`
+	ApplicationCategory string  `json:"applicationCategory,omitempty"`
+	OperatingSystem     string  `json:"operatingSystem,omitempty"`
+	SoftwareVersion     string  `json:"softwareVersion,omitempty"`
+	CodeRepository      string  `json:"codeRepository,omitempty"`
+	ProgrammingLanguage string  `json:"programmingLanguage,omitempty"`
+	License             string  `json:"license,omitempty"`
+	Author              *Person `json:"author,omitempty"`
+	Offers              *Offer  `json:"offers,omitempty"`
+}
+
+// NewSoftwareApplication returns a SoftwareApplication with the envelope pre-filled.
+func NewSoftwareApplication() SoftwareApplication {
+	return SoftwareApplication{base: newBase("SoftwareApplication")}
+}
 
 // WebSite is the whole site; PotentialAction declares its search box.
 type WebSite struct {
@@ -173,6 +253,42 @@ type WebPage struct {
 
 // NewWebPage returns a WebPage with the envelope pre-filled.
 func NewWebPage() WebPage { return WebPage{base: newBase("WebPage")} }
+
+// CollectionPage is a WebPage listing a collection of items (portfolio, archive, index).
+type CollectionPage struct {
+	base
+	Name        string `json:"name,omitempty"`
+	URL         string `json:"url,omitempty"`
+	Description string `json:"description,omitempty"`
+	Image       string `json:"image,omitempty"`
+}
+
+// NewCollectionPage returns a CollectionPage with the envelope pre-filled.
+func NewCollectionPage() CollectionPage { return CollectionPage{base: newBase("CollectionPage")} }
+
+// AboutPage is a WebPage describing a person, team, or organization.
+type AboutPage struct {
+	base
+	Name        string `json:"name,omitempty"`
+	URL         string `json:"url,omitempty"`
+	Description string `json:"description,omitempty"`
+	Image       string `json:"image,omitempty"`
+}
+
+// NewAboutPage returns an AboutPage with the envelope pre-filled.
+func NewAboutPage() AboutPage { return AboutPage{base: newBase("AboutPage")} }
+
+// ContactPage is a WebPage presenting contact information or a contact form.
+type ContactPage struct {
+	base
+	Name        string `json:"name,omitempty"`
+	URL         string `json:"url,omitempty"`
+	Description string `json:"description,omitempty"`
+	Image       string `json:"image,omitempty"`
+}
+
+// NewContactPage returns a ContactPage with the envelope pre-filled.
+func NewContactPage() ContactPage { return ContactPage{base: newBase("ContactPage")} }
 
 // WebApplication is an application a user runs at a URL.
 type WebApplication struct {
@@ -247,48 +363,55 @@ func Render(items ...Thing) render.HTML {
 
 var urlFields = map[string]bool{
 	"url": true, "image": true, "logo": true, "item": true, "target": true,
+	"sameAs": true, "mainEntityOfPage": true, "codeRepository": true, "license": true,
 }
 
 func scrubUnsafeURLs(v reflect.Value) (reflect.Value, bool) {
 	switch v.Kind() {
 	case reflect.Pointer:
-		if v.IsNil() {
-			return v, false
-		}
-		scrubbed, changed := scrubStruct(v.Elem())
-		if !changed {
-			return v, false
-		}
-		out := reflect.New(v.Type().Elem())
-		out.Elem().Set(scrubbed)
-		return out, true
+		return scrubPointer(v)
 	case reflect.Slice:
-		if v.Len() == 0 {
-			return v, false
-		}
-		var out reflect.Value
-		changedAny := false
-		for i := range v.Len() {
-			scrubbed, changed := scrubUnsafeURLs(v.Index(i))
-			if !changed {
-				continue
-			}
-			if !out.IsValid() {
-				out = reflect.MakeSlice(v.Type(), v.Len(), v.Len())
-				reflect.Copy(out, v)
-			}
-			out.Index(i).Set(scrubbed)
-			changedAny = true
-		}
-		if changedAny {
-			return out, true
-		}
+		return scrubSlice(v)
+	case reflect.Struct:
+		return scrubStruct(v)
+	default:
 		return v, false
 	}
-	if v.Kind() != reflect.Struct {
+}
+
+func scrubPointer(v reflect.Value) (reflect.Value, bool) {
+	if v.IsNil() {
 		return v, false
 	}
-	return scrubStruct(v)
+	scrubbed, changed := scrubStruct(v.Elem())
+	if !changed {
+		return v, false
+	}
+	out := reflect.New(v.Type().Elem())
+	out.Elem().Set(scrubbed)
+	return out, true
+}
+
+func scrubSlice(v reflect.Value) (reflect.Value, bool) {
+	if v.Len() == 0 {
+		return v, false
+	}
+	var out reflect.Value
+	for i := range v.Len() {
+		scrubbed, changed := scrubUnsafeURLs(v.Index(i))
+		if !changed {
+			continue
+		}
+		if !out.IsValid() {
+			out = reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+			reflect.Copy(out, v)
+		}
+		out.Index(i).Set(scrubbed)
+	}
+	if !out.IsValid() {
+		return v, false
+	}
+	return out, true
 }
 
 func scrubStruct(v reflect.Value) (reflect.Value, bool) {
@@ -301,24 +424,75 @@ func scrubStruct(v reflect.Value) (reflect.Value, bool) {
 		if !f.CanSet() {
 			continue
 		}
-		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
-		if name != "" && name != "-" && urlFields[name] && f.Kind() == reflect.String {
-			if s := f.String(); s != "" && !urlsafe.OK(s, urlsafe.Resource) {
-				f.SetString("")
-				changed = true
-				continue
-			}
-		}
-		switch f.Kind() {
-		case reflect.Pointer, reflect.Slice, reflect.Struct:
+		sf := t.Field(i)
+		if sf.Anonymous {
 			if scrubbed, ch := scrubUnsafeURLs(f); ch {
 				f.Set(scrubbed)
 				changed = true
 			}
+			continue
+		}
+		name, _, _ := strings.Cut(sf.Tag.Get("json"), ",")
+		if scrubField(f, name) {
+			changed = true
 		}
 	}
 	if !changed {
 		return v, false
 	}
 	return out, true
+}
+
+func scrubField(f reflect.Value, jsonName string) bool {
+	if isURLField(jsonName) {
+		return scrubURLFieldValue(f)
+	}
+	switch f.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Struct:
+		if scrubbed, ch := scrubUnsafeURLs(f); ch {
+			f.Set(scrubbed)
+			return true
+		}
+	}
+	return false
+}
+
+func isURLField(jsonName string) bool {
+	return jsonName != "" && jsonName != "-" && urlFields[jsonName]
+}
+
+func scrubURLFieldValue(f reflect.Value) bool {
+	if f.Kind() == reflect.String {
+		if s := f.String(); s != "" && !urlsafe.OK(s, urlsafe.Resource) {
+			f.SetString("")
+			return true
+		}
+		return false
+	}
+	if f.Kind() == reflect.Slice && f.Type().Elem().Kind() == reflect.String {
+		return scrubURLStringSlice(f)
+	}
+	return false
+}
+
+func scrubURLStringSlice(f reflect.Value) bool {
+	n := f.Len()
+	if n == 0 {
+		return false
+	}
+	var kept []string
+	changed := false
+	for i := range n {
+		s := f.Index(i).String()
+		if !urlsafe.OK(s, urlsafe.Resource) {
+			changed = true
+			continue
+		}
+		kept = append(kept, s)
+	}
+	if !changed {
+		return false
+	}
+	f.Set(reflect.ValueOf(kept))
+	return true
 }

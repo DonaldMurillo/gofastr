@@ -70,6 +70,10 @@ type Builder struct {
 	// policy, as middleware.SecurityHeadersConfig.MediaSources does. Build
 	// refuses it beside a ContentSecurityPolicy, which it cannot change.
 	MediaSources []string
+	// ConnectSources adds connect-src 'self' and these sources to the built-in
+	// policy, as middleware.SecurityHeadersConfig.ConnectSources does. Build
+	// refuses it beside a ContentSecurityPolicy, which it cannot change.
+	ConnectSources []string
 
 	extraDirs    map[string]fs.FS
 	redirectDirs redirectDirs
@@ -195,6 +199,9 @@ func (b *Builder) validateAndStart(ctx context.Context) error {
 	}
 	if strings.TrimSpace(b.ContentSecurityPolicy) != "" && len(b.MediaSources) > 0 {
 		return fmt.Errorf("static: MediaSources has no effect beside ContentSecurityPolicy: add the media-src directive to ContentSecurityPolicy or drop it to use the built-in policy")
+	}
+	if strings.TrimSpace(b.ContentSecurityPolicy) != "" && len(b.ConnectSources) > 0 {
+		return fmt.Errorf("static: ConnectSources has no effect beside ContentSecurityPolicy: add the connect-src directive to ContentSecurityPolicy or drop it to use the built-in policy")
 	}
 	if err := checkExportCSP(b.policy()); err != nil {
 		return err
