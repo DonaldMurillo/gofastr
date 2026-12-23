@@ -110,17 +110,52 @@ const pristine = `(() => {
 	].filter((r) => r !== true).join('; ');
 })()`
 
-func TestRecorderLeavesThePageAsItFoundIt(t *testing.T) {
-	source, err := scripts.ReadFile("extension/page.js")
+// recorderPage opens a page of the test app and returns page.js to run in it.
+func recorderPage(t *testing.T) (ctx context.Context, source string) {
+	t.Helper()
+	body, err := scripts.ReadFile("extension/page.js")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, _, _, url := devApp(t)
-	ctx := chromedptest.Context(t)
+	ctx = chromedptest.Context(t)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(url))
 	if err := chromedptest.Poll(ctx, `!!window.__gofastr?._signals`, 30*time.Second); err != nil {
 		t.Fatal(err)
 	}
+	return ctx, string(body)
+}
+
+func TestRecorderReadsNoMoreThanItShows(t *testing.T) {
+	ctx, source := recorderPage(t)
+	eval[any](t, ctx, `(`+source+`)()`)
+	for _, value := range []string{
+		`Array.from({ length: 50000 }, leaf)`,
+		`Object.fromEntries(Array.from({ length: 50000 }, (_, i) => [i, leaf()]))`,
+		`Array.from({ length: 16 }).reduce((v) => ({ a: v, b: v }), leaf())`,
+		`['x'.repeat(5e6), ...Array.from({ length: 50000 }, leaf)]`,
+	} {
+		got := eval[struct {
+			Reads int
+			Text  string
+		}](t, ctx, `(() => {
+			let Reads = 0;
+			const leaf = () => ({ get x() { Reads++; return 1; } });
+			__gofastr.setSignal('big', `+value+`);
+			return { Reads, Text: __gofastrDevtools.pull().signals.find((s) => s.name === 'big').value };
+		})()`)
+		if got.Reads > 5000 || len([]rune(got.Text)) != 2001 || !strings.HasSuffix(got.Text, "…") {
+			t.Errorf("%s: read %d parts for %d characters", value, got.Reads, len([]rune(got.Text)))
+		}
+	}
+	const small = `{"a":[1,"b",null,"3n"],"c":{"d":true},"e":"<h1>"}`
+	if got := eval[string](t, ctx, `__gofastr.setSignal('small', { a: [1, 'b', undefined, 3n], c: { d: true }, e: document.createElement('h1') }), __gofastrDevtools.pull().signals.find((s) => s.name === 'small').value`); got != small {
+		t.Errorf("a small value is shown as %s, want %s", got, small)
+	}
+}
+
+func TestRecorderLeavesThePageAsItFoundIt(t *testing.T) {
+	ctx, source := recorderPage(t)
 	for _, end := range []string{`__gofastrDevtools.stop()`, `window.__idle.fn()`} {
 		eval[any](t, ctx, `(() => {
 			window.__setSignal = __gofastr.setSignal;
@@ -130,7 +165,7 @@ func TestRecorderLeavesThePageAsItFoundIt(t *testing.T) {
 			const listening = window.__listening = new Set(), { addEventListener: on, removeEventListener: off } = window;
 			window.addEventListener = (type, ...rest) => { listening.add(type); on.call(window, type, ...rest); };
 			window.removeEventListener = (type, ...rest) => { listening.delete(type); off.call(window, type, ...rest); };
-			(`+string(source)+`)();
+			(`+source+`)();
 			window.__armed = idle.size;
 			__gofastrDevtools.pull();
 			__gofastrDevtools.highlight(__gofastrDevtools.pull().regions[0].id);
@@ -151,9 +186,18 @@ func TestRecorderLeavesThePageAsItFoundIt(t *testing.T) {
 
 	const lit = `!!document.querySelector('[popover]')`
 	light := `__gofastrDevtools.highlight(__gofastrDevtools.pull().regions.find((r) => r.name === 'long-one').id)`
-	eval[any](t, ctx, `(`+string(source)+`)(), `+light)
+	eval[any](t, ctx, `(`+source+`)(), `+light)
 	if !eval[bool](t, ctx, lit) {
 		t.Fatal("nothing is highlighted")
+	}
+	const follows = `(() => {
+		const el = document.querySelector('[data-cui-comp=long-one]');
+		el.style.marginTop = '40px';
+		__gofastrDevtools.pull();
+		return document.querySelector('[popover]').getBoundingClientRect().top === el.getBoundingClientRect().top;
+	})()`
+	if !eval[bool](t, ctx, follows) {
+		t.Error("the highlight stays behind when its element moves")
 	}
 	if err := chromedptest.Poll(ctx, `!document.querySelector('[popover]')`, 10*time.Second); err != nil {
 		t.Error("the highlight outlasts a panel that has gone")
