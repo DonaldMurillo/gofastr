@@ -709,7 +709,7 @@ func TestPanAndZoom(t *testing.T) {
 	}
 
 	before = ask(t, tab, zoom+` + ' ' + sizes()`)
-	chromedptest.MustDo(t, tab, do(`swap()`))
+	chromedptest.MustDo(t, tab, do(`swap()`), poll(frames))
 	if got := ask(t, tab, zoom+` + ' ' + sizes()`); got != before {
 		t.Errorf("an update took the view from %s to %s", before, got)
 	}
