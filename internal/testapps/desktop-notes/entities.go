@@ -47,12 +47,9 @@ func registerNotesEntity(app *framework.App) {
 // export_folder are preferences declared on desktop.Config (see
 // buildApp), stored in the app state under "settings".
 
-// notifySavedNotes fires a native notification after a save. It
-// subscribes to entity.created, which fires once the write has
-// committed. An AfterCreate hook runs before that, so it would say
-// "Saved" for a note a later hook can still roll back. The bus carries
-// every entity's events, so the subscriber checks which one this is;
-// the record's keys are the ones the API answers with.
+// notifySavedNotes listens for entity.created because it fires once the
+// write has committed. An AfterCreate hook runs before that, so it would
+// say "Saved" for a note that is rolled back.
 //
 // ErrUnsupported is the unbundled run (`go run` outside a signed .app,
 // or a host without a native shell): the notification is skipped, not
