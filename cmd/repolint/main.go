@@ -45,7 +45,6 @@ func main() {
 	os.Exit(1)
 }
 
-// repoRules are the rules that read the repository as a whole.
 var repoRules = []func(root string) ([]finding, error){
 	lintRepositoryTruth,
 	lintRootMarkdown,
