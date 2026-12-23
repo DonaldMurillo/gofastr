@@ -209,6 +209,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr migrate` says so when `DATABASE_URL` or `--db-url` holds a Postgres
+  URL with quotes or spaces around it. It took the address for a SQLite file and
+  answered "unable to open database file".
 - `gofastr validate` names the columns of a unique index that leaves out the
   entity's owner when the index has no name. It said `field "" is unique`.
 - `kiln serve`, `kiln mcp` and `kiln acp` refuse an `--addr` that is not

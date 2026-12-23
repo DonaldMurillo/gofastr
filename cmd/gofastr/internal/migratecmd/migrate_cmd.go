@@ -554,7 +554,14 @@ func migrateURLError(subcmd string, args []string) error {
 	if !slices.Contains(migrateFlags[subcmd].valued, "--db-url") || slices.ContainsFunc(args, isMigrateDriverFlag) {
 		return nil
 	}
-	if url, err := getMigrateDBURL(args); err != nil || !dsnredact.IsKeyword(url) {
+	url, err := getMigrateDBURL(args)
+	if err != nil {
+		return nil
+	}
+	if bare := strings.Trim(url, "\"' \t\r\n"); bare != url && dsnredact.IsPostgresURL(bare) {
+		return fmt.Errorf("migrate %s: the database URL has quotes or spaces around it; remove them (a .env file that Docker reads keeps its quotes)", subcmd)
+	}
+	if !dsnredact.IsKeyword(url) {
 		return nil
 	}
 	return fmt.Errorf("migrate %s: the database URL %s; write it as postgres://user:password@host:5432/dbname, or pass --driver=postgres (--driver=sqlite if it is a file)", subcmd, appspec.KeywordDSNRefusal)

@@ -62,6 +62,21 @@ func TestMigrateRefusesKeywordDSNWithoutDriver(t *testing.T) {
 	}
 }
 
+// The quotes made it a SQLite path: "unable to open database file".
+func TestMigrateRefusesAPostgresURLInQuotes(t *testing.T) {
+	covT_migrationsDir(t)
+	const dsn = "postgres://u:hunter2@127.0.0.1:1/app?sslmode=disable"
+	for _, url := range []string{`"` + dsn + `"`, "'" + dsn + "'", " " + dsn, dsn + "\n"} {
+		t.Setenv("DATABASE_URL", url)
+		for _, args := range [][]string{{"status"}, {"up"}} {
+			code, out := runMigrateOut(t, args...)
+			if code != 2 || !strings.Contains(out, "quotes or spaces around it") || strings.Contains(out, "hunter2") {
+				t.Errorf("DATABASE_URL=%q migrate %v: exit %d, want 2, the cause and no password:\n%s", url, args, code, out)
+			}
+		}
+	}
+}
+
 func TestMigrateOpensSQLitePathsHoldingEquals(t *testing.T) {
 	dir := covT_migrationsDir(t)
 	for _, path := range []string{"host=eu/app.db", "dbname=app/user=x.db", "k=v.db", "my host=eu.db", "file:host=eu.db", filepath.Join(dir, "host=eu", "b.db")} {

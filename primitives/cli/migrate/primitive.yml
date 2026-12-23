@@ -71,6 +71,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/migratecmd.TestMigrateRefusesKeywordDSNWithoutDriver
       - test: cmd/gofastr/internal/migratecmd.TestMigrateOpensSQLitePathsHoldingEquals
+  - id: quoted-postgres-url-is-refused
+    rule: Without --db or --driver, a postgres:// URL with quotes or white space around it is refused with exit 2 and a message that says to remove them, instead of being opened as a SQLite path.
+    enforced_by:
+      - test: cmd/gofastr/internal/migratecmd.TestMigrateRefusesAPostgresURLInQuotes
   - id: group-column-only-for-groups
     rule: status prints a migration's group only when an applied or pending migration belongs to a group other than the default, and an all-default status prints none.
     enforced_by:
