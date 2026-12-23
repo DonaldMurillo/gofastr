@@ -1,0 +1,260 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas/board"
+)
+
+// flow is a workflow: the steps on the board and the wires between them. It is
+// kept in the page's address and nowhere else.
+type flow struct {
+	Steps []step
+	Wires []wire
+}
+
+type step struct {
+	ID     int
+	Kind   string
+	X, Y   int
+	Choice int
+}
+
+type wire struct {
+	From int
+	Out  string
+	To   int
+}
+
+// stepKind is a kind of step: what it is called, what it asks and where an
+// order leaves it.
+type stepKind struct {
+	Name, Label, Icon string
+	Ask               string
+	Choices           []string
+	First             bool
+	Outs              []string
+}
+
+var stepKinds = []stepKind{
+	{Name: "order", Label: "New order", Icon: "shopping-cart", Ask: "From", Choices: []string{"The shop", "The phone"}, First: true, Outs: []string{"next"}},
+	{Name: "if", Label: "Is it large?", Icon: "git-branch", Ask: "Over", Choices: []string{"$50", "$100", "$200"}, Outs: []string{"yes", "no"}},
+	{Name: "wait", Label: "Wait", Icon: "clock", Ask: "For", Choices: []string{"1 hour", "1 day", "1 week"}, Outs: []string{"next"}},
+	{Name: "mail", Label: "Send an email", Icon: "mail", Ask: "To", Choices: []string{"The buyer", "The warehouse", "Accounts"}, Outs: []string{"next"}},
+	{Name: "chat", Label: "Post a message", Icon: "message-square", Ask: "In", Choices: []string{"#sales", "#support"}, Outs: []string{"next"}},
+	{Name: "sheet", Label: "Add a row", Icon: "table", Ask: "In", Choices: []string{"Orders", "Large orders"}, Outs: []string{"next"}},
+}
+
+func kindOf(name string) (stepKind, bool) {
+	i := slices.IndexFunc(stepKinds, func(k stepKind) bool { return k.Name == name })
+	if i < 0 {
+		return stepKind{}, false
+	}
+	return stepKinds[i], true
+}
+
+const (
+	maxSteps = 24
+	maxWires = 48
+)
+
+const startFlow = "order1-40-200_if2-340-200-1_chat3-640-40_mail4-640-200-1_mail5-640-360~1next2_2yes3_2yes4_2no5"
+
+var (
+	stepText = regexp.MustCompile(`^([a-z]+)([1-9][0-9]{0,2})-(-?[0-9]{1,4})-(-?[0-9]{1,4})(?:-([0-9]))?$`)
+	wireText = regexp.MustCompile(`^([1-9][0-9]{0,2})([a-z]+)([1-9][0-9]{0,2})$`)
+)
+
+// String is the flow as the address holds it: steps, "~", wires.
+func (f flow) String() string {
+	var steps, wires []string
+	for _, s := range f.Steps {
+		text := fmt.Sprintf("%s%d-%d-%d", s.Kind, s.ID, s.X, s.Y)
+		if s.Choice > 0 {
+			text += "-" + strconv.Itoa(s.Choice)
+		}
+		steps = append(steps, text)
+	}
+	for _, w := range f.Wires {
+		wires = append(wires, fmt.Sprintf("%d%s%d", w.From, w.Out, w.To))
+	}
+	return strings.Join(steps, "_") + "~" + strings.Join(wires, "_")
+}
+
+// readFlow reads what String wrote. Anyone can write an address, so it takes
+// only a flow that the board could have made.
+func readFlow(text string) (flow, error) {
+	steps, wires, _ := strings.Cut(text, "~")
+	var f flow
+	for _, part := range split(steps) {
+		m := stepText.FindStringSubmatch(part)
+		if m == nil {
+			return flow{}, errors.New("this is not a workflow")
+		}
+		s := step{Kind: m[1], ID: atoi(m[2]), X: atoi(m[3]), Y: atoi(m[4]), Choice: atoi(m[5])}
+		if err := f.add(s); err != nil {
+			return flow{}, err
+		}
+	}
+	for _, part := range split(wires) {
+		m := wireText.FindStringSubmatch(part)
+		if m == nil {
+			return flow{}, errors.New("this is not a workflow")
+		}
+		if err := f.connect(wire{From: atoi(m[1]), Out: m[2], To: atoi(m[3])}); err != nil {
+			return flow{}, err
+		}
+	}
+	return f, nil
+}
+
+func split(text string) []string {
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "_")
+}
+
+func atoi(digits string) int {
+	n, _ := strconv.Atoi(digits)
+	return n
+}
+
+func (f *flow) step(id int) *step {
+	i := slices.IndexFunc(f.Steps, func(s step) bool { return s.ID == id })
+	if i < 0 {
+		return nil
+	}
+	return &f.Steps[i]
+}
+
+func (f *flow) add(s step) error {
+	kind, ok := kindOf(s.Kind)
+	switch {
+	case !ok || s.Choice >= len(kind.Choices) || abs(s.X) > board.Limit || abs(s.Y) > board.Limit || f.step(s.ID) != nil:
+		return errors.New("this is not a workflow")
+	case len(f.Steps) == maxSteps:
+		return fmt.Errorf("a workflow here has %d steps at most", maxSteps)
+	}
+	f.Steps = append(f.Steps, s)
+	return nil
+}
+
+// connect adds a wire if an order can follow it.
+func (f *flow) connect(w wire) error {
+	from, to := f.step(w.From), f.step(w.To)
+	if from == nil || to == nil {
+		return errors.New("that step is gone")
+	}
+	fromKind, _ := kindOf(from.Kind)
+	toKind, _ := kindOf(to.Kind)
+	switch {
+	case toKind.First || !slices.Contains(fromKind.Outs, w.Out):
+		return errors.New("nothing goes there")
+	case slices.Contains(f.Wires, w):
+		return errors.New("those two are connected already")
+	case f.reaches(w.To, w.From):
+		return errors.New("an order would go round forever")
+	case len(f.Wires) == maxWires:
+		return fmt.Errorf("a workflow here has %d wires at most", maxWires)
+	}
+	f.Wires = append(f.Wires, w)
+	return nil
+}
+
+// reaches reports whether an order at one step can get to another.
+func (f *flow) reaches(from, to int) bool {
+	return from == to || slices.ContainsFunc(f.Wires, func(w wire) bool { return w.From == from && f.reaches(w.To, to) })
+}
+
+func (f *flow) remove(id int) {
+	f.Steps = slices.DeleteFunc(f.Steps, func(s step) bool { return s.ID == id })
+	f.Wires = slices.DeleteFunc(f.Wires, func(w wire) bool { return w.From == id || w.To == id })
+}
+
+// inOrder lists the steps so that every wire goes forward, with the column of
+// each: one more than the furthest step before it.
+func (f *flow) inOrder() (order []*step, column map[int]int) {
+	column = map[int]int{}
+	waits := map[int]int{}
+	for _, w := range f.Wires {
+		waits[w.To]++
+	}
+	for i := range f.Steps {
+		if waits[f.Steps[i].ID] == 0 {
+			order = append(order, &f.Steps[i])
+		}
+	}
+	for i := 0; i < len(order); i++ {
+		for _, w := range f.Wires {
+			if w.From != order[i].ID {
+				continue
+			}
+			column[w.To] = max(column[w.To], column[w.From]+1)
+			if waits[w.To]--; waits[w.To] == 0 {
+				order = append(order, f.step(w.To))
+			}
+		}
+	}
+	return order, column
+}
+
+// tidy puts the steps in columns, left to right in the order they run.
+func (f *flow) tidy() {
+	order, column := f.inOrder()
+	rows := map[int]int{}
+	for _, s := range order {
+		s.X, s.Y = 40+300*column[s.ID], 40+160*rows[column[s.ID]]
+		rows[column[s.ID]]++
+	}
+}
+
+// place is where a new step goes: the first free spot, top to bottom and left
+// to right.
+func (f *flow) place() (x, y int) {
+	for i := 0; ; i++ {
+		x, y = 40+300*(i/3), 360-160*(i%3)
+		taken := slices.ContainsFunc(f.Steps, func(s step) bool { return abs(s.X-x) < 240 && abs(s.Y-y) < 140 })
+		if !taken {
+			return x, y
+		}
+	}
+}
+
+func abs(n int) int { return max(n, -n) }
+
+// sampleOrders are the amounts of the orders that Run sends through.
+var sampleOrders = []int{18, 24, 31, 35, 42, 48, 55, 63, 70, 84, 95, 99, 110, 125, 140, 180, 220, 260, 340, 500}
+
+var largeOver = []int{50, 100, 200}
+
+// run sends the sample orders through and counts the ones on each wire. A step
+// passes an order down every wire of the port it leaves by.
+func (f *flow) run() []int {
+	counts := make([]int, len(f.Wires))
+	order, _ := f.inOrder()
+	at := map[int][]int{}
+	for _, s := range order {
+		if kind, _ := kindOf(s.Kind); kind.First {
+			at[s.ID] = sampleOrders
+		}
+		for i, w := range f.Wires {
+			if w.From != s.ID {
+				continue
+			}
+			for _, amount := range at[s.ID] {
+				if s.Kind == "if" && (amount > largeOver[s.Choice]) != (w.Out == "yes") {
+					continue
+				}
+				counts[i]++
+				at[w.To] = append(at[w.To], amount)
+			}
+		}
+	}
+	return counts
+}

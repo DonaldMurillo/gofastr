@@ -242,12 +242,22 @@ decisions:
     upholds: [text-and-urls-stay-data]
   - id: a-drawing-changes-as-html
     date: 2026-12-22
-    status: accepted
+    status: superseded
+    superseded_by: an-apps-drawing-changes-as-html
     decision: A drawing changes when an RPC, a poll or a navigation swaps in a new canvas.
     rejected:
       - option: Send new calls to a canvas on the page through a signal or an endpoint of its own.
         why: It would add a second way to update the page, with state the server's HTML does not show.
-    revisit_if: A drawing has to change more often than polling allows.
+  - id: an-apps-drawing-changes-as-html
+    date: 2026-12-22
+    status: accepted
+    decision: An app's drawing changes when an RPC, a poll or a navigation swaps in a new canvas. The one drawing that changes in the page is the board's wires (canvas.board), which follow a node under the pointer; the board fills in where they go through a hook that is not for apps, and the server's next board replaces them.
+    rejected:
+      - option: Send new calls to a canvas on the page through a signal or an endpoint of its own.
+        why: It would add a second way to update the page, with state the server's HTML does not show.
+      - option: Ask the server for the wires while a node is dragged.
+        why: It would be a request for each frame, and the wires would lag behind the pointer.
+    revisit_if: A second drawing has to change under the pointer.
     upholds: [swapped-in-canvas-is-drawn]
   - id: moves-are-between-two-drawings
     date: 2026-12-22
