@@ -11,9 +11,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
-// The notes entity and its hooks. Everything here is plain GoFastr: no
-// desktop-specific code except the AfterCreate notification, which is
-// the point of the example. The same entity, hooks, and screens run in
+// The notes entity and its events. Everything here is plain GoFastr: no
+// desktop-specific code except the notification after a save, which is
+// the point of the example. The same entity, events, and screens run in
 // the desktop window and behind `--serve`.
 
 // registerNotesEntity declares the one entity. Owner-scoped (hard rule
@@ -47,28 +47,25 @@ func registerNotesEntity(app *framework.App) {
 // export_folder are preferences declared on desktop.Config (see
 // buildApp), stored in the app state under "settings".
 
-// noteRow is the typed hook payload. The framework hands hooks a
-// snake_cased map; the typed wrappers translate through these json
-// tags, so camelCase tags are the contract.
-type noteRow struct {
-	Title string `json:"title"`
-}
-
-// registerNotesHooks fires a native notification after a save.
-// created_at and updated_at come from the entity's default
-// Timestamps=true and are auto-stamped. ErrUnsupported is the
-// unbundled run (`go run` outside a signed .app, or a host without a
-// native shell): the notification is skipped, not an error. Anything
-// else is logged at Warn; a failed toast must never fail the save.
-func registerNotesHooks(app *framework.App, d *desktop.Battery) {
-	framework.OnAfterCreate[noteRow](app, "notes", func(ctx context.Context, n *noteRow) error {
-		if d == nil {
+// notifySavedNotes fires a native notification after a save. It
+// subscribes to entity.created, which fires once the write has
+// committed. An AfterCreate hook runs before that, so it would say
+// "Saved" for a note a later hook can still roll back. The bus carries
+// every entity's events, so the subscriber checks which one this is;
+// the record's keys are the ones the API answers with.
+//
+// ErrUnsupported is the unbundled run (`go run` outside a signed .app,
+// or a host without a native shell): the notification is skipped, not
+// an error. Anything else is logged at Warn.
+func notifySavedNotes(app *framework.App, d *desktop.Battery) {
+	app.Events().Subscribe(framework.EntityCreated, func(ctx context.Context, ev framework.Event) error {
+		data, _ := ev.Data.(map[string]any)
+		note, _ := data["record"].(map[string]any)
+		if data["entity"] != "notes" || !notifyOnSave(d) {
 			return nil
 		}
-		if !notifyOnSave(d) {
-			return nil
-		}
-		err := d.Notify(ctx, desktop.Notification{Title: "Saved", Subtitle: "Notes", Body: n.Title})
+		title, _ := note["title"].(string)
+		err := d.Notify(ctx, desktop.Notification{Title: "Saved", Subtitle: "Notes", Body: title})
 		var de *desktop.Error
 		if err == nil || (errors.As(err, &de) && de.Code == desktop.CodeUnsupported) {
 			// Unsupported covers every "this host cannot notify" answer:
