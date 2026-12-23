@@ -279,6 +279,9 @@ few lines, and link the PR or the docs page for the rest.
   answers with, for code that writes in process. `uihost.SetObserver`
   reports the screen each page request matched, for test tooling.
 
+- **`gofastr primitives judge` takes paths.** `judge <path>...` lists the
+  review questions for the files you name, without comparing branches.
+
 ### Changed
 
 - **BREAKING: a subscriber of an entity's live events no longer gets the marks
