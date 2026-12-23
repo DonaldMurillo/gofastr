@@ -16,14 +16,13 @@ import (
 
 const envSettingPrefix = "GOFASTR_"
 
-// envFile is one parsed Go file; dir is its package directory, relative to the root.
+// envFile is one parsed Go file; dir is its package directory.
 type envFile struct {
 	rel, dir string
 	syntax   *ast.File
 	imports  map[string]string
 }
 
-// envRead is one call that reads a setting.
 type envRead struct {
 	name, dir, file string
 	line            int
@@ -36,14 +35,12 @@ type envReader struct {
 	rest  bool
 }
 
-// envList is a package-level list of names, with the file it is in.
 type envList struct {
 	file envFile
 	lit  *ast.CompositeLit
 }
 
-// envScan holds what the reads resolve against, keyed by package directory
-// and name.
+// envScan keys its maps by package directory and name.
 type envScan struct {
 	fset    *token.FileSet
 	files   []envFile
@@ -52,8 +49,6 @@ type envScan struct {
 	readers map[string]envReader
 }
 
-// lintEnvReaders reports a GOFASTR_ variable that a second package of one
-// program reads. An app's program is its own packages and the framework's.
 func lintEnvReaders(root string) ([]finding, error) {
 	scan, err := loadEnvFiles(root)
 	if err != nil {
@@ -75,8 +70,6 @@ func lintEnvReaders(root string) ([]finding, error) {
 	return out, nil
 }
 
-// secondReaders reports each read by a package other than the first that
-// reads the setting, in base or in reads, and returns the first ones.
 func secondReaders(base map[string]envRead, reads []envRead) (map[string]envRead, []finding) {
 	first := map[string]envRead{}
 	maps.Copy(first, base)
@@ -99,8 +92,7 @@ func secondReaders(base map[string]envRead, reads []envRead) (map[string]envRead
 	return first, out
 }
 
-// envApp names the app a file belongs to, or "" for the framework, whose
-// readers every app also has.
+// envApp names the app a file belongs to, or "" for the framework.
 func envApp(rel string) string {
 	for _, dir := range []string{"examples/", "internal/testapps/"} {
 		if rest, ok := strings.CutPrefix(rel, dir); ok {
@@ -136,7 +128,6 @@ func loadEnvFiles(root string) (*envScan, error) {
 	return scan, err
 }
 
-// envShippedDir reports whether the files under dir are this module's code.
 func envShippedDir(dir string) bool {
 	name := filepath.Base(dir)
 	if shouldSkipDir(name, false) || name == "testdata" || strings.HasPrefix(name, "_") {
@@ -176,8 +167,6 @@ func envModule(root string) (string, error) {
 	return "", nil
 }
 
-// envImports maps the names a file gives its imports to "os" or to a
-// package directory of this module.
 func envImports(f *ast.File, module string) map[string]string {
 	out := map[string]string{}
 	for _, spec := range f.Imports {
@@ -244,11 +233,9 @@ func (f envFile) key(e ast.Expr) string {
 	return ""
 }
 
-// envKeyDir is the package directory of a key.
 func envKeyDir(key string) string { return key[:strings.LastIndexByte(key, '.')] }
 
-// findReaders adds every function that hands one of its own parameters to
-// a reader, until a pass adds none.
+// findReaders adds the functions that forward a parameter to a reader.
 func (s *envScan) findReaders() {
 	s.readers["os.Getenv"], s.readers["os.LookupEnv"] = envReader{}, envReader{}
 	for known := 0; known != len(s.readers); {
@@ -325,7 +312,6 @@ func (s *envScan) readArgs(f envFile, decl ast.Decl) []envArg {
 	return out
 }
 
-// namedBy returns the arguments that name what callee reads, if it reads.
 func (s *envScan) namedBy(callee string, args []ast.Expr) []ast.Expr {
 	r, ok := s.readers[callee]
 	if !ok || r.param >= len(args) {
@@ -357,7 +343,6 @@ func (s *envScan) reads() []envRead {
 	return out
 }
 
-// names returns the settings e spells: a literal, a constant or a list.
 func (s *envScan) names(f envFile, e ast.Expr) []envName {
 	if v, ok := envLiteral(e); ok {
 		return []envName{{value: v}}
