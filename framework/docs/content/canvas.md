@@ -305,7 +305,7 @@ The nodes are HTML, so a node's `Body` can hold a form, a table or a chart, and 
 
 | `Config` field | What it does |
 |---|---|
-| `ID` | The id of the board's `<div>`, the same each time you render it and on nothing else in the page. The browser finds the reader's zoom and place by it. Required. |
+| `ID` | The id of the board's `<div>`, the same each time you render it and on nothing else in the page. The browser finds the reader's zoom and place by it. Give the boards of two records different IDs, such as `"board-" + id`, when an answer can bring one in the place of the other: with one `ID`, a move that still waits is sent for the wrong record. Give them different IDs also when they open in a widget at one address, or the second has the zoom and place of the first. Required. |
 | `Label` | What the board shows, for screen readers. Required. |
 | `Nodes` | Each has an `ID` that stays with it, a `Label` for its title, an `Icon`, the place of its left top corner (`X`, `Y`), a `Body`, and its ports: `In` on the left, `Out` on the right. Give the nodes different labels, such as "Send an email 2": a screen reader user knows the ports and wires by them. Each port has an `ID`, and a `Label` when it is not the only one of its side. |
 | `Wires` | Each goes from the port `Out` of the node `From` to the port `In` of the node `To`. `Color` is a `canvas.Color`. `Middle` is HTML at the middle of the wire, such as a button that removes it. |
@@ -337,7 +337,7 @@ The zoom, the scroll, the keyboard focus, a drag, a half-drawn wire and what the
 
 A board opens with every node in view, but at 75% or more, so that its dots stay large enough to press. The button "Show everything" goes as far down as it has to. Until the reader pans or zooms, the board does this again when a node is added or the view changes its size. A small `ui.Button` in a node is under 24 pixels high at 75%.
 
-When the reader leaves the page, the changes that still wait are sent one after the other, and no answer to them is shown. If others can change the same board, put its revision in the paths of `Move` and `Connect`, such as `/board/move?rev=12`, and refuse a request with an old one. Otherwise a late move puts a node back where another reader took it from. The changes of a reader who left then go with the old revision, so your handler refuses all but the first, and the reader does not see that.
+When the reader leaves the page, the changes that still wait are sent one after the other, and no answer to them is shown. The same goes for a board in an intercepted pane or a widget when that closes, and for one in a pane that shows another record or is loaded again. If others can change the same board, put its revision in the paths of `Move` and `Connect`, such as `/board/move?rev=12`, and refuse a request with an old one. Otherwise a late move puts a node back where another reader took it from. The changes of a reader who left then go with the old revision, so your handler refuses all but the first, and the reader does not see that.
 
 Give an `ID` to one node only. An answer that replaces the nodes, as "Start again" does in the workflow editor, needs IDs that the board before did not have. A change that the reader made meanwhile is still sent, for the old `ID`, and your handler can refuse it. With the same IDs it would move one of the new nodes.
 
@@ -347,7 +347,7 @@ Anyone can write an address. Check its size before you compute anything from it,
 
 Without JavaScript the nodes are in a grid, with their forms and links, and the wires and ports are hidden. Each node says in words where its wires go. Screen readers read those words with JavaScript too.
 
-There is no way to mark several nodes, copy and paste, or draw freehand. A pointer moves a node only by a drag. A reader who leaves the page while a change is on its way, and is back before its answer, sees the board without it until the next update. When the board is in the page's address, the next change is then made from that older board. Two readers of one board see each other's changes only when you [poll or push](reactivity.md) the board. A finger moves a node by its title and draws a wire from a dot, and a pinch on a touch screen does not zoom the board.
+There is no way to mark several nodes, copy and paste, or draw freehand. A pointer moves a node only by a drag. A reader who leaves the page or the pane while a change is on its way, and is back before its answer, sees the board without it until the next update. So does one whose pane is loaded again meanwhile. When the board is in the page's address, the next change is then made from that older board. Two readers of one board see each other's changes only when you [poll or push](reactivity.md) the board. A finger moves a node by its title and draws a wire from a dot, and a pinch on a touch screen does not zoom the board.
 
 ## Draw a PNG
 
