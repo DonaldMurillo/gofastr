@@ -140,6 +140,7 @@ func startHost(t *testing.T) (*host, string) {
 	page("/record", func(q url.Values) board.Config {
 		return board.Config{Label: "Record " + q.Get("id"), Nodes: h.nodes, Move: interactive.Post("/move?id=" + q.Get("id")).OnSuccess(interactive.SetSignal("board"))}
 	})
+	site.RegisterScreen(uiapp.NewScreen("/none", &screen{body: func(context.Context) render.HTML { return render.Text("No board") }}), nil)
 	page("/empty", func(url.Values) board.Config { return board.Config{Label: "Only shown"} })
 	page("/shown", func(url.Values) board.Config { return board.Config{Label: "Only shown", Nodes: h.nodes} })
 	page("/quiet", func(url.Values) board.Config {
@@ -177,7 +178,9 @@ func ask(t *testing.T, tab context.Context, js string) string {
 // helpers for the page: el finds a node or one of its parts, at says where a
 // node is on the board, mid where an element is in the window, and pixel the
 // strongest color the drawing has within a pixel of the middle of an element.
-// swap puts new markup in.
+// swap puts new markup in. hold keeps each request, or its answer when late is
+// true, until its gate is opened, and fire sends the request of a control that is
+// inert, as a timer does.
 const helpers = `
 	window.el = (node, part) => document.querySelector('[data-fui-board-node="' + node + '"]' + (part ? ' ' + part : ''));
 	window.at = (node) => parseFloat(el(node).style.left) + ' ' + parseFloat(el(node).style.top);
@@ -189,7 +192,17 @@ const helpers = `
 		return Array.from({ length: 9 }, (_, i) => data.slice(4 * i, 4 * i + 4)).sort((a, b) => b[3] - a[3])[0].join();
 	};
 	window.swap = (change = (html) => html) => { const r = document.querySelector('#region'); window.__gofastr.setSignal('board', change(window.first)); };
-	window.hold = () => { const real = window.__gofastr.fetch || window.fetch; window.gates = []; window.__gofastr.fetch = async (...a) => { if (/move|connect|other/.test(a[0])) await new Promise((go) => gates.push(go)); return real(...a); }; };
+	window.hold = (late) => {
+		const real = window.real ||= window.__gofastr.fetch;
+		window.gates = [];
+		window.__gofastr.fetch = async (url, how) => {
+			if (!/move|connect|other|text/.test(url)) return real(url, how);
+			const answer = late && await real(url, how);
+			await new Promise((go, no) => { gates.push(go); how.signal?.addEventListener('abort', () => no(how.signal.reason)); });
+			return answer || real(url, how);
+		};
+	};
+	window.fire = (id) => { window.__gofastr.dispatchRPC(document.querySelector(id)); };
 	window.errors = [];
 	window.addEventListener('error', (e) => errors.push(e.message));
 	window.type = (kind, key, more) => document.activeElement.dispatchEvent(new KeyboardEvent(kind, { key, bubbles: true, cancelable: true, ...more }));
@@ -204,19 +217,24 @@ const helpers = `
 func openBoard(t *testing.T) (*host, context.Context) {
 	t.Helper()
 	h, base := startHost(t)
+	return h, openPage(t, base+"/")
+}
+
+func openPage(t *testing.T, address string) context.Context {
+	t.Helper()
 	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, tab,
 		chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}),
 		chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}}),
 		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 1000, Height: 800, DeviceScaleFactor: 1}),
-		chromedp.Navigate(base+"/"), do(helpers), poll(`!!el('a')?.style.left && !!window.__gofastr.loadedModules.rpc && !!window.__gofastr.loadedModules['canvas-board-edit']`),
+		chromedp.Navigate(address), do(helpers), poll(`!!el('a')?.style.left && !!window.__gofastr.loadedModules.rpc && !!window.__gofastr.loadedModules['canvas-board-edit']`),
 		do(`window.first = document.querySelector('#region').innerHTML`))
 	t.Cleanup(func() {
 		if got := ask(t, tab, `errors`); got != "" {
 			t.Errorf("the page reports %s", got)
 		}
 	})
-	return h, tab
+	return tab
 }
 
 type point struct{ X, Y float64 }
@@ -1112,6 +1130,14 @@ func TestAnOldBoardIsLetGo(t *testing.T) {
 	}
 	if got := ask(t, tab, `old.map((ref) => !!ref.deref())`); got != "false,false,false" {
 		t.Errorf("the page still holds the board, a node and the canvas: %s", got)
+	}
+	// So is one whose place another board takes.
+	chromedptest.MustDo(t, tab, do(`window.old = new WeakRef(document.querySelector('canvas')); swap((html) => html.replaceAll('id="board', 'id="late'))`), poll(frames), do(`swap((html) => html.replaceAll('id="board', 'id="later'))`))
+	for i := 0; i < 20 && ask(t, tab, `!!old.deref()`) == "true"; i++ {
+		chromedptest.MustDo(t, tab, poll(`new Promise((r) => setTimeout(() => r(true), 100))`), chromedptest.Send(heapprofiler.CollectGarbage, cdp.Empty{}))
+	}
+	if got := ask(t, tab, `[!!old.deref(), document.querySelectorAll('p[role=status].fui-visually-hidden').length]`); got != "false,1" {
+		t.Errorf("the page still holds the board before, and speaks for so many: %s", got)
 	}
 }
 

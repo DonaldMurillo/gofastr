@@ -12,10 +12,16 @@
   const SEL = '[data-fui-board]', NODE = '[data-fui-board-node]';
   // LEAST is the smallest zoom a board opens at: its controls stay 24 pixels.
   const ROOM = 40, LEAST = 0.75;
-  // The boards of this page by id, and the ones seen by address and id. An
-  // update keeps all of a board. Another page, also one of the same path, gets
-  // the zoom and the scroll of the one it had last time.
+  // The boards of this page by id, and by address and id the zoom and the scroll
+  // of the ones that left. An update keeps all of a board. Another page, also one
+  // of the same path, gets what its board had last time.
   const boards = new Map(), seen = new Map();
+  const leave = ({ kept, zoom, low, at, least, home }) => Object.assign(kept, { zoom, low, at, least, home });
+  const tidy = () => boards.forEach((b, id) => {
+    if (b.root.isConnected) return;
+    leave(b);
+    boards.delete(id);
+  });
 
   const hold = (v, low, high) => Math.min(high, Math.max(low, v));
   const boardOf = (el) => {
@@ -171,8 +177,9 @@
     if (old?.root === root) return;
     const key = (NS._navBase ?? location.pathname + location.search) + '\n' + root.id;
     const was = old?.page === page && { root: old.root, nodes: old.nodes };
+    if (old && !was) leave(old);
     const { zoom = 1, low = [0, 0], at = [20, 20], least = LEAST, home } = seen.get(key) || {};
-    const b = was ? old : { zoom, low, at, least, home, page, held: new Map(), queue: [], shown: new Map() };
+    const b = was ? old : { zoom, low, at, least, home, page, kept: {}, held: new Map(), queue: [], shown: new Map() };
     const from = b.shown, [view] = root.children, [world] = view.children, [drawing, layer] = world.children;
     const { wires, say: words } = JSON.parse(root.getAttribute('data-fui-board'));
     old?.sizes.disconnect();
@@ -183,11 +190,12 @@
     }
     b.sizes.observe(view);
     b.middles = new Map([...layer.querySelectorAll('[data-fui-board-middle]')].map((el) => [el.getAttribute('data-fui-board-middle'), el]));
-    boards.forEach((one, id) => one.root.isConnected || boards.delete(id));
     boards.set(root.id, b);
     seen.delete(key);
-    seen.set(key, b);
+    seen.set(key, b.kept);
     if (seen.size > 20) seen.delete(seen.keys().next().value);
+    // Later: one update can replace several boards, and they mount in turn.
+    setTimeout(tidy);
     NS._moduleScanners.canvas(root);
     follow(b, view);
     measure(b);
@@ -199,7 +207,10 @@
     draw(b, b.at);
   }
   // A board in the layout outlives the page.
-  window.addEventListener('gofastr:navigate', () => boards.forEach((b) => { if (b.root.isConnected) b.page = NS._navShown; }));
+  window.addEventListener('gofastr:navigate', () => {
+    tidy();
+    boards.forEach((b) => { b.page = NS._navShown; });
+  });
 
   function scan(root) {
     const scope = root && root.querySelectorAll ? root : document;

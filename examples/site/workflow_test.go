@@ -227,6 +227,11 @@ func TestE2E_Workflow(t *testing.T) {
 		waitFor(`document.querySelector('[data-fui-board-middle="1"]').textContent.trim() === '8 orders' && location.search.endsWith('&run=1')`), toast("20 orders went through"),
 		on("#step-2", "el.value = '$50'; el.dispatchEvent(new Event('input', { bubbles: true }))"),
 		waitFor(`document.querySelector('[data-fui-board-middle="1"]').textContent.trim() === '14 orders'`),
+		// What the reader pressed has the focus again, though the answer replaced it.
+		focus("#workflow-tidy"), chromedp.KeyEvent(kb.Enter), waitFor(`!location.search.includes('_1-60-200') && !document.querySelector('[aria-busy]') && document.activeElement.id === 'workflow-tidy'`),
+		focus("#workflow-run"), chromedp.KeyEvent(kb.Enter), waitFor(`!location.search.includes('run=1') && !document.querySelector('[aria-busy]') && document.activeElement.textContent.trim() === 'Run 20 orders'`),
+		focus("[data-hui-menu=workflow-add] > summary"), chromedp.KeyEvent(kb.Enter), waitFor(`document.activeElement.role === 'menuitem'`), chromedp.KeyEvent(kb.Enter), toast("Added New order"),
+		waitFor(`!document.querySelector('[aria-busy]') && document.activeElement.matches('[data-hui-menu=workflow-add] > summary')`),
 		// A new step shows without a look around for it.
 		click(`[data-cui-rpc^="/__site/workflow/add"][data-cui-rpc$="kind=mail"]`), toast("Added Send an email 3"),
 		waitFor(`(() => {
