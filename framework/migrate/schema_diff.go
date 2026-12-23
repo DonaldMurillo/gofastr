@@ -188,7 +188,7 @@ func checkLivePivots(ctx context.Context, db *sql.DB, ordered []*entity.Entity, 
 				spec.fks[index].refCols = liveCols
 			}
 		}
-		if err := checkLivePivotConstraints(ctx, db, spec, all, dialect); err != nil {
+		if err := checkLivePivotConstraints(ctx, db, spec, dialect); err != nil {
 			return err
 		}
 	}

@@ -252,7 +252,8 @@ few lines, and link the PR or the docs page for the rest.
   error that names the keys. The page used to load for good.
 - An app with a many-to-many relation to an `Unmanaged` entity starts a second time
   when that entity's table is named with its schema, or is longer than 63 bytes on
-  Postgres. `DiffSchema` no longer offers to drop and add foreign keys to such tables.
+  Postgres. `DiffSchema` no longer offers to drop and add foreign keys to such tables,
+  or to a table that two entities name in two ways, with and without its schema.
 - The markdown of a page (`llm.md`) keeps the texts of neighbouring blocks on separate
   lines: a legend and a label came out as `ShippingStreet`. Items of a nested list have
   their own marker and indentation, table captions are kept, an icon or picture no

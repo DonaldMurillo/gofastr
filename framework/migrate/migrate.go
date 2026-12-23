@@ -1173,23 +1173,28 @@ func buildPivotSpec(ent *entity.Entity, rel entity.Relation, all map[string]*ent
 	}, nil
 }
 
+func checkStoredPivot(ctx context.Context, q queryer, table string, spec pivotSpec, dialect Dialect) error {
+	cols, err := readLiveColumnsQ(ctx, q, table, dialect)
+	if err != nil {
+		return fmt.Errorf("read pivot table %s: %w", table, err)
+	}
+	if len(cols) == 0 {
+		return nil
+	}
+	if err := checkPivotColumns(spec, cols, dialect); err != nil {
+		return err
+	}
+	return checkLivePivotConstraints(ctx, q, spec, dialect)
+}
+
 func migratePivotTables(ctx context.Context, exec execQueryer, ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect) error {
 	for ent, rel := range generatedPivots(ordered, all) {
 		spec, err := buildPivotSpec(ent, rel, all, dialect)
 		if err != nil {
 			return err
 		}
-		cols, err := readLiveColumnsQ(ctx, exec, rel.Through, dialect)
-		if err != nil {
-			return fmt.Errorf("read pivot table %s: %w", rel.Through, err)
-		}
-		if len(cols) > 0 {
-			if err := checkPivotColumns(spec, cols, dialect); err != nil {
-				return err
-			}
-			if err := checkLivePivotConstraints(ctx, exec, spec, all, dialect); err != nil {
-				return err
-			}
+		if err := checkStoredPivot(ctx, exec, rel.Through, spec, dialect); err != nil {
+			return err
 		}
 		if _, err := exec.ExecContext(ctx, spec.DDL); err != nil {
 			return fmt.Errorf("create pivot table %s: %w", rel.Through, err)

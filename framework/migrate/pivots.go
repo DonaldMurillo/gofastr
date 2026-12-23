@@ -45,7 +45,7 @@ func checkGeneratedPivotDeclarations(ordered []*entity.Entity, all map[string]*e
 	return nil
 }
 
-func checkLivePivotConstraints(ctx context.Context, database queryer, spec pivotSpec, all map[string]*entity.Entity, dialect Dialect) error {
+func checkLivePivotConstraints(ctx context.Context, database queryer, spec pivotSpec, dialect Dialect) error {
 	keys, err := readLiveKeysQ(ctx, database, []string{spec.Safe}, dialect)
 	if err != nil {
 		return err
@@ -57,12 +57,9 @@ func checkLivePivotConstraints(ctx context.Context, database queryer, spec pivot
 	if err != nil {
 		return err
 	}
-	canonicalRefTables(foreignKeys, all, dialect)
 	for _, expected := range spec.fks {
-		if !slices.ContainsFunc(foreignKeys[spec.Safe], func(actual liveFK) bool {
-			actual.cols = uncutKey(spec.links, actual.cols, dialect)
-			return sameForeignKey(actual, expected)
-		}) {
+		held := expected.liveOnes(spec.links, foreignKeys[spec.Safe], dialect)
+		if !slices.ContainsFunc(held, func(actual liveFK) bool { return sameForeignKey(actual, expected) }) {
 			return fmt.Errorf("pivot table %q: cascading foreign key for %v drifted; migrate the pivot explicitly", spec.Safe, expected.cols)
 		}
 	}
