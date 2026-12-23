@@ -362,7 +362,7 @@ These are true of the extension today. Check them against the code before you ce
 - **Single purpose:** Shows developers what the GoFastr runtime is doing on the page they are inspecting.
 - **Permissions:** the manifest asks for none. Chrome still shows "Read and change all your data on all websites", because of `devtools_page`. If a form asks for the reason: the extension adds a DevTools panel, and reads and highlights parts of the page a developer is inspecting.
 - **Remote code:** no. Every script is in the package. The panel passes its own `page.js` to the inspected page through `chrome.devtools.inspectedWindow.eval`.
-- **Data collected:** none. The panel shows the inspected page's state inside DevTools and keeps it in memory, never on disk. The recorder it puts in the page stops 75 seconds after DevTools closes. Its only requests go to the inspected app's own `/mcp`.
+- **Data collected:** none. The panel shows the inspected page's state inside DevTools and keeps it in memory, never on disk. The recorder it puts in the page stops 75 seconds after DevTools closes. Its only requests go to the inspected app's own `/mcp`. They carry the page's CSRF token, which goes nowhere else.
 - **Privacy policy, if a store asks for one:** https://gofastr.dev/docs/devtools, under "What it can read".
 
 ## Where to look first

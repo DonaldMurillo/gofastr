@@ -123,6 +123,7 @@
     draw('events', events);
     if (state.origin !== origin) {
       origin = state.origin;
+      drawRequests();
       forgetLogs();
       forgetServer();
     }
@@ -211,19 +212,24 @@
     requests.unshift({
       time: clock(Date.parse(entry.startedDateTime)),
       kind,
-      call: request.method + ' ' + url.pathname + url.search,
+      method: request.method,
+      url,
       status: { tone: statusTone(response.status), label: String(response.status || 'failed') },
       took: Math.round(entry.time) + ' ms',
       asked: asked.join(' · '),
     });
     requests.length = Math.min(requests.length, MAX_ROWS);
   }
+  function drawRequests() {
+    draw('requests', requests.map(({ url, method, ...row }) => (
+      { ...row, call: method + ' ' + (url.origin === origin ? '' : url.origin) + url.pathname + url.search })));
+  }
   chrome.devtools.network.getHAR((log) => {
     log.entries.forEach(addRequest);
-    draw('requests', requests);
+    drawRequests();
     chrome.devtools.network.onRequestFinished.addListener((entry) => {
       addRequest(entry);
-      draw('requests', requests);
+      drawRequests();
     });
   });
 

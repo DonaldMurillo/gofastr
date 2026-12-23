@@ -36,7 +36,7 @@ gofastr devtools --zip=gofastr-devtools.zip
 | --- | --- |
 | Page | The path, the state of the push stream (`/__gofastr/sse`), the loaded runtime modules, and each island, poll, widget and component. Point at a row to highlight its element. **Inspect** opens it in the Elements panel. |
 | Signals | Each signal's name, value, scope (`page` or `app`) and how many elements show it. `untrusted` marks a value that is never rendered as HTML. |
-| Requests | Each page load, `fetch` and XHR, with what made it, the status, the time it took, and the `X-Gofastr-*` response headers. |
+| Requests | Each page load, `fetch` and XHR, with what made it, the status, the time it took, and the `X-Gofastr-*` response headers. A request to another origin shows its whole address. |
 | Events | The events the runtime and the UI kit fire (`gofastr:*`, `action:*`, `overlay:*`, `pane-host:*`, `fui:widget-*`, `selection:change`), signal writes, and each message pushed over the stream, newest first. |
 | Logs | The server's log, newest first. Under `gofastr dev` new lines arrive about once a second. |
 | Server | The Go type and source file of the open page, the build state, and every page of the app. |
@@ -77,7 +77,7 @@ An app that turned the log tools on itself (`EnableMCP: true`) gives its lines o
 
 ## What it can read
 
-The extension's manifest asks for no permission and no site access. Chrome still lists "Read and change all your data on all websites" on its page, as it does for every extension that adds a DevTools panel. This one reads only the tab whose DevTools are open. Until you open the GoFastr tab, it only checks whether the page has the GoFastr runtime. It sends nothing to any server except those four calls to your own app, which it makes while the Logs or the Server tab is open.
+The extension's manifest asks for no permission and no site access. Chrome still lists "Read and change all your data on all websites" on its page, as it does for every extension that adds a DevTools panel. This one reads only the tab whose DevTools are open. Until you open the GoFastr tab, it only checks whether the page has the GoFastr runtime. It sends nothing to any server except those four calls to your own app, which it makes while the Logs or the Server tab is open. They carry the page's own CSRF token, as the app's own requests do.
 
 From the first time you open the GoFastr tab until DevTools closes, a script in the page records its events. It wraps `__gofastr.setSignal` and `MessageEvent.data`. It undoes both 75 seconds after you close DevTools, or when the page reloads.
 

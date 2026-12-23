@@ -314,6 +314,8 @@ func TestPanelInDevTools(t *testing.T) {
 	waitFor(t, d.panel, "the signal", rows("signals", "note", hostile, "page", "1 element"))
 	tab("events")
 	waitFor(t, d.panel, "the signal event", rows("events", "signal", hostile))
+	eval[any](t, d.page, `__gofastr.setSignal('odd', new Proxy({}, { get() { throw new Error('unreadable'); } }))`)
+	waitFor(t, d.panel, "a value that cannot be read", rows("signals", "odd", "[object]", "page"))
 	if eval[bool](t, d.panel, `!!document.getElementById('injected')`) {
 		t.Error("SECURITY: [markup-injection] the panel parsed a signal's value as HTML")
 	}
@@ -347,12 +349,12 @@ func TestPanelInDevTools(t *testing.T) {
 	record.Started(1)
 	eval[any](t, d.page, `(() => {
 		const { fetch } = __gofastr;
-		__gofastr.fetch = (url, ...rest) => { window.__asked = url === location.origin + '/mcp'; return fetch(url, ...rest); };
+		__gofastr.fetch = (url, ...rest) => { window.__asked = url === location.origin + '/mcp' && rest[0].redirect === 'error'; return fetch(url, ...rest); };
 		window.__gofastrLiveReload = { build: 'swapped' };
 	})()`)
 	waitFor(t, d.panel, "the build after a hot swap", fmt.Sprintf(`%s !== %q && %[1]s.includes('build')`, build, before))
 	if !eval[bool](t, d.page, `window.__asked`) {
-		t.Error("the panel's calls follow a <base> of the page to another server")
+		t.Error("the panel's calls follow a <base> of the page or a redirect to another server")
 	}
 	if eval[bool](t, d.panel, rows("requests", "/mcp")) {
 		t.Error("the Requests tab lists the panel's own calls")
@@ -444,6 +446,10 @@ func TestPanelInDevTools(t *testing.T) {
 	eval[any](t, d.panel, inspect+`.click()`)
 	waitFor(t, d.front, "the switch to the Elements panel", `__view.tabbedPane.selectedTabId === 'elements'`)
 	waitFor(t, d.page, "the highlight's end after Inspect", `!document.querySelector('[popover]')`)
+
+	chromedptest.MustDo(t, d.page, chromedp.Navigate(strings.Replace(url, "127.0.0.1", "localhost", 1)))
+	waitFor(t, d.panel, "a request to what is now another origin", rows("requests", "navigation", "GET "+url+"/next"))
+	waitFor(t, d.panel, "a request to the page's origin", rows("requests", "page load", "GET /"))
 
 	chromedptest.MustDo(t, d.page, chromedp.Navigate("about:blank"))
 	waitFor(t, d.panel, "the answer for another site", `!document.getElementById('absent').hidden && document.getElementById('present').hidden`)
