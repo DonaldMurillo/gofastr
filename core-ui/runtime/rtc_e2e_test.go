@@ -468,7 +468,7 @@ func rtcModulePage(t *testing.T, mux *http.ServeMux, script string) string {
 // flags, connection states, channel traffic, status documents, an
 // offers-sent counter, and leave events. No SDP or candidates are
 // recorded here, and nothing here logs: the console tap is the point.
-const rtcPageScript = wsConsoleTap + `
+const rtcPageScript = wsConsoleTap + rtcBrokenScript + `
 (() => {
   const qp = new URLSearchParams(location.search);
   const peer = qp.get('peer');
@@ -513,6 +513,7 @@ const rtcPageScript = wsConsoleTap + `
     const fwd = ['holdOffer', 'pairAnswer', 'refuse', 'crossOffer', 'rotate'].map((k) => (qp.get(k) ? '&' + k + '=' + encodeURIComponent(qp.get(k)) : '')).join('');
     R.room = __gofastr.connectRoom('ws://' + location.host + '/ws?peer=' + encodeURIComponent(peer) + fwd, {
       channels: chans,
+      rtc: qp.get('relay') ? { iceTransportPolicy: 'relay' } : {},
       onPhase: (p) => { R.phases.push(p); },
       onSnapshot: (s) => { R.selfId = s.self && s.self.id; R.snapStatus = s.self && s.self.status; R.snapshotPeers = Array.from(s.peers.keys()); },
       onPeer: (p) => { R.joined.push({ id: p.id, polite: !!p.polite }); },

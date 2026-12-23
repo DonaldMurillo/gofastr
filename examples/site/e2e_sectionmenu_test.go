@@ -666,7 +666,7 @@ func TestE2E_GetStartedOutlineFocus(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/get-started"), pageReady(),
 		chromedp.Focus(`nav[aria-label="On this page"] a[href="#install-gofastr"]`),
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 		waitFor(`location.hash === '#install-gofastr'`),
 		chromedptest.EvalInto(`document.activeElement.matches('section#install-gofastr')`, &focused),
 		chromedp.KeyEvent(kb.Tab),

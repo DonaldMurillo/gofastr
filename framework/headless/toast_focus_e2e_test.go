@@ -47,7 +47,7 @@ func toastDismissRestoresFocus(t *testing.T, control string, testCase toastFocus
 	}
 	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`window.__firstRow.querySelector('[data-hui-toast-`+control+`]').focus()`),
-		chromedp.KeyEvent("\r"),
+		chromedptest.PressEnter(),
 	)
 	if !pollTrue(ctx, `!window.__firstRow.isConnected`) {
 		t.Fatal("toast did not leave after keyboard activation")
