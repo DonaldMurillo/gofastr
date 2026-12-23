@@ -86,15 +86,17 @@ func (f flow) String() string {
 	return strings.Join(steps, "_") + "~" + strings.Join(wires, "_")
 }
 
+var errNoFlow = errors.New("this is not a workflow")
+
 // readFlow reads what String wrote. Anyone can write an address, so it takes
-// only a flow that the board could have made.
+// only a flow that the board could have made, as String would write it.
 func readFlow(text string) (flow, error) {
 	steps, wires, _ := strings.Cut(text, "~")
 	var f flow
 	for _, part := range split(steps) {
 		m := stepText.FindStringSubmatch(part)
 		if m == nil {
-			return flow{}, errors.New("this is not a workflow")
+			return flow{}, errNoFlow
 		}
 		s := step{Kind: m[1], ID: atoi(m[2]), X: atoi(m[3]), Y: atoi(m[4]), Choice: atoi(m[5])}
 		if err := f.add(s); err != nil {
@@ -104,11 +106,14 @@ func readFlow(text string) (flow, error) {
 	for _, part := range split(wires) {
 		m := wireText.FindStringSubmatch(part)
 		if m == nil {
-			return flow{}, errors.New("this is not a workflow")
+			return flow{}, errNoFlow
 		}
 		if err := f.connect(wire{From: atoi(m[1]), Out: m[2], To: atoi(m[3])}); err != nil {
 			return flow{}, err
 		}
+	}
+	if f.String() != text {
+		return flow{}, errNoFlow
 	}
 	return f, nil
 }
@@ -137,7 +142,7 @@ func (f *flow) add(s step) error {
 	kind, ok := kindOf(s.Kind)
 	switch {
 	case !ok || s.Choice >= len(kind.Choices) || abs(s.X) > board.Limit || abs(s.Y) > board.Limit || f.step(s.ID) != nil:
-		return errors.New("this is not a workflow")
+		return errNoFlow
 	case len(f.Steps) == maxSteps:
 		return fmt.Errorf("a workflow here has %d steps at most", maxSteps)
 	}

@@ -26,13 +26,31 @@ func TestFlowsAreReadAsWritten(t *testing.T) {
 		}
 	}
 	for _, text := range []string{
-		"x", "order1", "order0-1-1", "order1-1-1_order1-2-2", "nothing1-1-1", "order1-1-1-2", "order1-8001-1", "order1-1-8001", "order1-1-1 ",
+		"x~", "order1~", "order0-1-1~", "order1-1-1_order1-2-2~", "nothing1-1-1~", "order1-1-1-2~", "order1-8001-1~", "order1-1-8001~", "order1-1-1 ~",
 		"order1-1-1~1next1", "order1-1-1_mail2-1-1~1yes2", "order1-1-1_mail2-1-1~2next1", "order1-1-1~1next2", "order1-1-1_mail2-1-1~1next2_1next2",
 		"mail1-1-1_mail2-1-1~1next2_2next1", "order1-1-1_mail2-1-1~x",
-		strings.TrimSuffix(strings.Repeat("order1-1-1_", 25), "_"),
+		strings.TrimSuffix(strings.Repeat("order1-1-1_", 25), "_") + "~",
+		// String writes none of these.
+		"", "order1-1-1", "order1-01-1~", "order1--0-1~", "order1-1-1-0~",
 	} {
 		if f, err := readFlow(text); err == nil {
 			t.Errorf("%q is read as %q", text, f)
+		}
+	}
+}
+
+func TestAWorkflowAddressIsReadOrRefused(t *testing.T) {
+	const flow = "flow=order1-1-1~"
+	for query, want := range map[string]string{
+		"": "?flow=" + startFlow, "utm_source=mail": "?flow=" + startFlow, flow: "?" + flow, "run=1&" + flow: "?" + flow + "&run=1",
+	} {
+		if v, err := readWorkflow(query); err != nil || v.query() != want {
+			t.Errorf("%q is read as %s, %v", query, v.query(), err)
+		}
+	}
+	for _, query := range []string{"flow=", "flow=x", "flow=%zz", flow + ";", flow + "&" + flow, flow + "&run=", flow + "&run=2", flow + "&run=1&run=1"} {
+		if v, err := readWorkflow(query); err == nil || v.Steps != nil {
+			t.Errorf("%q is read as %s, %v", query, v.query(), err)
 		}
 	}
 }
@@ -73,10 +91,12 @@ func TestWorkflowEdits(t *testing.T) {
 		"connect round":          {"connect", "&from=2&out=next&to=2&in=in", "An order would go round forever."},
 		"connect to the start":   {"connect", "&from=2&out=next&to=1&in=in", "Nothing goes there."},
 		"connect what is gone":   {"connect", "&from=2&out=next&to=8&in=in", "That step is gone."},
+		"connect to no port":     {"connect", "&from=2&out=next&to=3&in=x", "Nothing goes there."},
 		"connect half":           {"connect", "&from=2", "must name two nodes"},
 		"add":                    {"add", "&kind=chat", "order1-40-40_mail2-340-40_wait3-340-200_chat4-640-40~1next2"},
 		"add what nobody knows":  {"add", "&kind=x", "This is not a workflow."},
 		"remove":                 {"remove", "&step=2", "order1-40-40_wait3-340-200~"},
+		"remove what is gone":    {"remove", "&step=9", "That step is gone."},
 		"cut one before all":     {"cut", "&wire=-1", "That wire is gone."},
 		"cut":                    {"cut", "&wire=0", strings.TrimSuffix(flow, "1next2")},
 		"cut what is gone":       {"cut", "&wire=1", "That wire is gone."},
@@ -87,14 +107,24 @@ func TestWorkflowEdits(t *testing.T) {
 		"run":                    {"run", "", flow + "&run=1"},
 		"stop":                   {"run", "&run=1", flow},
 		"start again":            {"start", "&run=1", startFlow},
+		"run in no known way":    {"tidy", "&run=2", "This is not a workflow."},
 	} {
 		got := edit(t, tc.what, flow, tc.query)
 		if refused := strings.HasPrefix(got, "{"); got != tc.want && !(refused && strings.Contains(got, tc.want)) {
 			t.Errorf("%s: %s, want %s", name, got, tc.want)
 		}
 	}
-	if got := edit(t, "tidy", "x", ""); !strings.Contains(got, "This is not a workflow.") {
-		t.Errorf("a bad address: %s", got)
+	// An edit never falls back to the first workflow.
+	for _, bad := range []string{"x", "", "%zz", flow + "&flow=" + flow} {
+		if got := edit(t, "tidy", bad, ""); !strings.Contains(got, "This is not a workflow.") {
+			t.Errorf("an edit of %q: %s", bad, got)
+		}
+	}
+	r := router.New()
+	mountWorkflowDemo(r)
+	w := httptest.NewRecorder()
+	if r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/__site/workflow/tidy", nil)); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("an edit of nothing: %d, %s", w.Code, w.Body)
 	}
 	if got := edit(t, "remove", flow+"_2next3", "&step=2"); got != "order1-40-40_wait3-340-200~" {
 		t.Errorf("without a step that has wires both ways: %s", got)
@@ -253,18 +283,40 @@ func TestE2E_Workflow(t *testing.T) {
 	}
 }
 
-func TestABadWorkflowAddressShowsTheFirst(t *testing.T) {
+// An address the editor cannot read gets no board: not the first workflow, and
+// nothing to change.
+func TestABadWorkflowAddressIsRefused(t *testing.T) {
 	base := siteE2EServer(t)
-	resp, err := http.Get(base + "/examples/workflow?flow=x")
-	if err != nil {
-		t.Fatal(err)
+	for _, query := range []string{"flow=x", "flow=", "flow=%zz", "flow=" + startFlow + "&run=2", "flow=" + knot(maxWires+1)} {
+		resp, err := http.Get(base + "/examples/workflow?" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := new(strings.Builder)
+		err = resp.Write(body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := body.String()
+		if resp.StatusCode != http.StatusNotFound || !strings.Contains(page, "This address holds no workflow that works here") {
+			t.Errorf("%s: status %d", query, resp.StatusCode)
+		}
+		for _, part := range []string{"data-fui-board", "/__site/workflow/"} {
+			if strings.Contains(page, part) {
+				t.Errorf("%s: the page has %s", query, part)
+			}
+		}
 	}
-	defer resp.Body.Close()
-	body := new(strings.Builder)
-	if err := resp.Write(body); err != nil {
-		t.Fatal(err)
+	if testing.Short() {
+		return
 	}
-	if resp.StatusCode != http.StatusOK || !strings.Contains(body.String(), "This address holds no workflow that works here") || strings.Count(body.String(), "data-fui-board-node") != 5 {
-		t.Errorf("status %d, %d steps", resp.StatusCode, strings.Count(body.String(), "data-fui-board-node"))
+	ctx := siteBrowserCtx(t)
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/examples/workflow?flow=x"), pageReady(),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('main .fui-empty-state a').click()`),
+		waitFor(`location.search === '' && document.querySelectorAll('[data-fui-board-node]').length === 5`),
+	); err != nil {
+		t.Error("the first workflow does not open from there: ", err)
 	}
 }
