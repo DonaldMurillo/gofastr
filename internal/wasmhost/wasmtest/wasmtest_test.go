@@ -27,6 +27,7 @@ func TestScriptEndsWhenItsTestsDo(t *testing.T) {
 		},
 		"a test fails":     {main: `test("fails", () => assert.equal(1, 2, "one is not two"));`, limit: time.Minute, want: "one is not two"},
 		"it exits early":   {main: `test("ends", () => process.exit(3));`, limit: time.Minute, want: "exit status"},
+		"it has no tests":  {main: `console.log("nothing here");`, limit: time.Minute, want: "nothing here"},
 		"it does not load": {main: `import "./missing.mjs";`, limit: time.Minute, want: "missing.mjs"},
 		"a test never ends": {
 			main: `console.log("started"); test("waits", () => new Promise(() => setInterval(() => {}, 1000)));`, limit: 5 * time.Second, want: "started",
@@ -39,10 +40,7 @@ func TestScriptEndsWhenItsTestsDo(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "main.test.mjs"), []byte(imports+c.main), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			dir := scriptDir(t, imports+c.main)
 			ctx, cancel := context.WithTimeout(t.Context(), c.limit)
 			defer cancel()
 			err := script(ctx, node, dir, "main.test.mjs", c.flags...)
@@ -52,6 +50,22 @@ func TestScriptEndsWhenItsTestsDo(t *testing.T) {
 			if c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 				t.Fatalf("got %v, want an error with %q", err, c.want)
 			}
+			if own, _ := os.ReadFile(filepath.Join(dir, "exit.cjs")); string(own) != "its own" {
+				t.Fatalf("the script's own exit.cjs is now %q", own)
+			}
 		})
 	}
+}
+
+// scriptDir returns a new directory with script in it, and files of its own
+// under the names the runner gives its hook and exit code.
+func scriptDir(t *testing.T, script string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range map[string]string{"main.test.mjs": script, "exit-code": "0", "exit.cjs": "its own"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
 }

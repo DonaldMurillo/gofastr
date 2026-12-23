@@ -66,7 +66,8 @@ func Build(t testing.TB, pkg string) wasmhost.App {
 }
 
 // Run writes files to a new directory and runs main, one of them, in Node.
-// The test fails with what it printed when it exits with an error.
+// The test fails with what it printed when it exits with an error or runs no
+// node:test test.
 func Run(t testing.TB, files map[string][]byte, main string) {
 	t.Helper()
 	node, dir := Node(t), t.TempDir()
@@ -88,7 +89,12 @@ var exitHook []byte
 
 // script runs main, a file in dir, in Node.
 func script(ctx context.Context, node, dir, main string, flags ...string) error {
-	hook, code := filepath.Join(dir, "exit.cjs"), filepath.Join(dir, "exit-code")
+	own, err := os.MkdirTemp("", "wasmtest")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(own)
+	hook, code := filepath.Join(own, "exit.cjs"), filepath.Join(own, "exit-code")
 	//gofastr:allow(worldreadable) a test script in the test's own directory
 	if err := os.WriteFile(hook, exitHook, 0o644); err != nil {
 		return err
@@ -96,6 +102,8 @@ func script(ctx context.Context, node, dir, main string, flags ...string) error 
 	args := append(flags, "--require", hook, "--test-force-exit", filepath.Join(dir, main))
 	out, err := output(ctx, []string{"NODE_NO_WARNINGS=1", "WASMTEST_EXIT_CODE=" + code}, node, args...)
 	switch got, readErr := os.ReadFile(code); {
+	case readErr != nil && err == nil:
+		return fmt.Errorf("%s: Node ended without running a test\n%s", main, out)
 	case readErr != nil:
 		return err
 	case string(got) != "0":
