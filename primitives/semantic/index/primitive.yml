@@ -67,6 +67,11 @@ invariants:
       - test: battery/semantic.TestQueryCallerFaultsAnswer400
       - test: battery/semantic.TestQueryClampsK
       - test: battery/semantic.TestHybridKeywordQueryTermsBounded
+  - id: failed-keyword-read-fails-the-query
+    rule: A hybrid query whose store cannot read the keyword hits' chunks, or count its chunks to widen a filtered search, returns the error; it never answers from the vector leg alone.
+    enforced_by:
+      - test: battery/semantic.TestHybridQueryReportsAFailedKeywordRead
+      - test: battery/semantic.TestPgHybridQueryReportsAFailedLookup
   - id: reranker-sees-the-candidate-set
     rule: Without MMR the reranker receives up to the candidate width, and K cuts its output.
     enforced_by:
