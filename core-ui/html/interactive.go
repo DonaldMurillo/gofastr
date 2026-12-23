@@ -25,6 +25,18 @@ type ButtonConfig struct {
 	ExtraAttrs Attrs
 }
 
+// ButtonHTMLConfig configures a <button> element with raw HTML content (e.g., icon + text/badge/<kbd>).
+// Required: Content, plus an accessible name via visible text in Content, AriaLabel, or
+// aria-label / aria-labelledby in ExtraAttrs.
+type ButtonHTMLConfig struct {
+	Content    render.HTML // required (raw HTML content)
+	AriaLabel  string      // optional explicit accessible name (required when Content has no visible text)
+	Type       string      // defaults to "button"
+	Class      string
+	ID         string
+	ExtraAttrs Attrs
+}
+
 // LinkConfig configures an <a> element. Required: Href and Text.
 type LinkConfig struct {
 	Href       string // required
@@ -126,6 +138,57 @@ func Button(cfg ButtonConfig) render.HTML {
 		setAttr(attrs, "aria-label", cfg.Label)
 	}
 	return render.Tag("button", attrs, render.Text(cfg.Label))
+}
+
+// ButtonHTML produces a <button> element with raw HTML content (not escaped),
+// mirroring LinkHTML for composite buttons (icon + text, badges, <kbd> shortcuts).
+// Required: Content, plus an accessible name via visible text in Content, AriaLabel,
+// or aria-label / aria-labelledby in ExtraAttrs.
+func ButtonHTML(cfg ButtonHTMLConfig) render.HTML {
+	if cfg.Content == "" {
+		panic("html: ButtonHTML requires Content")
+	}
+	if !buttonHTMLHasAccessibleName(cfg) {
+		panic("html: ButtonHTML requires visible text in Content, AriaLabel, or aria-label/aria-labelledby in ExtraAttrs")
+	}
+	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
+	btnType := cfg.Type
+	if btnType == "" {
+		btnType = "button"
+	}
+	setAttr(attrs, "type", btnType)
+	if cfg.AriaLabel != "" {
+		setAttr(attrs, "aria-label", cfg.AriaLabel)
+	}
+	return render.Tag("button", attrs, cfg.Content)
+}
+
+func buttonHTMLHasAccessibleName(cfg ButtonHTMLConfig) bool {
+	if strings.TrimSpace(cfg.AriaLabel) != "" {
+		return true
+	}
+	if hasNonEmptyAttr(cfg.ExtraAttrs, "aria-label") || hasNonEmptyAttr(cfg.ExtraAttrs, "aria-labelledby") {
+		return true
+	}
+	return hasVisibleHTMLText(string(cfg.Content))
+}
+
+func hasVisibleHTMLText(s string) bool {
+	inTag := false
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '<':
+			inTag = true
+		case '>':
+			inTag = false
+		case ' ', '\t', '\n', '\r':
+		default:
+			if !inTag {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Link produces an <a> element with the given href and text content. Required: Href and Text.

@@ -163,3 +163,12 @@ func setURLAttr(attrs Attrs, key, value string, policy urlsafe.Policy) Attrs {
 	}
 	return setAttr(attrs, key, value)
 }
+
+func hasNonEmptyAttr(attrs Attrs, key string) bool {
+	for k, v := range attrs {
+		if strings.EqualFold(k, key) && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}

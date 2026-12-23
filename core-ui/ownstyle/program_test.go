@@ -146,16 +146,16 @@ func TestRepeatedLiteralsEscapedName(t *testing.T) {
 // other than -1 and a non-zero length still count.
 func TestRepeatedStructuralValuesPass(t *testing.T) {
 	sheets := []SheetSource{
-		{File: "a/x.style.css", Src: ".l { margin: 0; padding: 0 0; inline-size: 100%; z-index: -1; }\n.m { z-index: 5; margin: 0 1px; }"},
-		{File: "b/y.style.css", Src: ".l { margin: 0px; padding: 0; inline-size: 100%; z-index: -1; }\n.m { z-index: 5; margin: 0 1px; }"},
+		{File: "a/x.style.css", Src: ".l { margin: 0; padding: 0 0; inline-size: 100%; block-size: 1px; min-block-size: 100svh; max-block-size: 100dvh; height: 100vh; z-index: -1; }\n.m { z-index: 5; margin: 0 1px; }"},
+		{File: "b/y.style.css", Src: ".l { margin: 0px; padding: 0; inline-size: 100%; block-size: 1px; min-block-size: 100svh; max-block-size: 100dvh; height: 100vh; z-index: -1; }\n.m { z-index: 5; margin: 0 1px; }"},
 	}
 	var msgs []string
 	for _, d := range repeatedLiteralFindings(sheets, nil) {
 		msgs = append(msgs, d.Diag.Message)
 	}
-	joined := strings.Join(msgs, "\n")
-	for _, quiet := range []string{"0 is also", "0px is also", "0 0 is also", "100% is also", "-1 is also"} {
-		if strings.Contains(joined, quiet) {
+	joined := "\n" + strings.Join(msgs, "\n")
+	for _, quiet := range []string{"0 is also", "0px is also", "0 0 is also", "100% is also", "1px is also", "100svh is also", "100dvh is also", "100vh is also", "-1 is also"} {
+		if strings.Contains(joined, "\n"+quiet) {
 			t.Errorf("structural value reported (%q):\n%s", quiet, joined)
 		}
 	}

@@ -83,7 +83,9 @@ func RunInit(args []string) {
 	if !ok {
 		return
 	}
-	runGitInit(name)
+	if !opts.noGit {
+		runGitInit(name)
+	}
 	printInitSummary(name, projName, opts.tmpl, pinnedVersion)
 }
 
@@ -92,6 +94,7 @@ type initOptions struct {
 	dbDriver    string
 	dbSet       bool
 	noEntity    bool
+	noGit       bool
 	reinit      bool
 	force       bool
 	tmpl        initTemplate
@@ -116,6 +119,8 @@ func (o *initOptions) apply(arg string) {
 		o.modulePath = parseModuleFlag(strings.TrimPrefix(arg, "--module="))
 	case arg == "--no-entity":
 		o.noEntity = true
+	case arg == "--no-git":
+		o.noGit = true
 	case strings.HasPrefix(arg, "--template="):
 		o.tmpl, o.templateSet = parseTemplateFlag(strings.TrimPrefix(arg, "--template=")), true
 	case strings.HasPrefix(arg, "--db="):
@@ -463,6 +468,10 @@ func runGitInit(name string) {
 		return
 	}
 	if _, err := os.Lstat(filepath.Join(name, ".git")); errors.Is(err, fs.ErrNotExist) {
+		if hasAncestorGit(name) {
+			cli.Info("Skipping git init: %s is already inside an existing Git repository.", name)
+			return
+		}
 		gitCmd := exec.Command("git", "init", name)
 		gitCmd.Stdout = os.Stdout
 		gitCmd.Stderr = os.Stderr
@@ -477,6 +486,25 @@ func runGitInit(name string) {
 		return
 	}
 	cli.Info("Enabled the local pre-commit hook. After cloning, run `gofastr primitives install-hooks`.")
+}
+
+// hasAncestorGit reports whether a strict ancestor of dir holds a .git directory or file.
+func hasAncestorGit(dir string) bool {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	cur := filepath.Dir(abs)
+	for {
+		if _, err := os.Lstat(filepath.Join(cur, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return false
+		}
+		cur = parent
+	}
 }
 
 func printInitSummary(name, projName string, tmpl initTemplate, pinnedVersion string) {

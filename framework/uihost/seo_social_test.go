@@ -1,6 +1,15 @@
 package uihost
 
-import "testing"
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/seo"
+	"github.com/DonaldMurillo/gofastr/core/render"
+)
 
 var socialHeads = []string{
 	``,
@@ -10,6 +19,8 @@ var socialHeads = []string{
 	`<meta property=" og:image ">`,
 	`<meta property="&#111;g:title">`,
 	`<meta name="tw` + "\u0130" + `tter:card">`,
+	`<meta property="art` + "\u0130" + `cle:published_time" content="2026-01-01">`,
+	`<meta property="article:tag" content="go">`,
 	`<!-- <meta property="og:type"> -->`,
 	`<meta property="blog:title">`,
 	`<meta property="og` + "\r\n" + `:title">`,
@@ -39,4 +50,88 @@ func FuzzSocialKeyShortcut(f *testing.F) {
 			t.Fatalf("%q sets %v and the shortcut skipped it", head, keys)
 		}
 	})
+}
+
+type ogExtendedScreen struct{ bundle SEO }
+
+func (*ogExtendedScreen) Render() render.HTML          { return render.Raw("<p>post</p>") }
+func (s *ogExtendedScreen) ScreenSEO(context.Context) SEO { return s.bundle }
+
+func TestOGSiteNameLocaleAndArticleTags(t *testing.T) {
+	a := app.NewApp("blog")
+	a.Register("/post", &ogExtendedScreen{bundle: SEO{
+		OG: &OG{
+			Title:    "Post Title",
+			Type:     "article",
+			SiteName: `Acme & "Friends"`,
+			Locale:   "en_US",
+			Article: &OGArticle{
+				PublishedTime: "2026-12-23T00:00:00Z",
+				ModifiedTime:  "2026-12-24T00:00:00Z",
+				Author:        `Ada <script>alert(1)</script>`,
+				Tags:          []string{"go", "", `web&"ssr"`},
+			},
+		},
+	}}, nil)
+	ds := New(a, WithHeadHTML(
+		`<meta property="og:site_name" content="Site Default">`+
+			`<meta property="og:locale" content="fr_FR">`+
+			`<meta property="article:published_time" content="2020-01-01">`+
+			`<meta property="article:author" content="Site Author">`,
+	))
+
+	w := httptest.NewRecorder()
+	ds.ServeHTTP(w, httptest.NewRequest("GET", "/post", nil))
+	body := withoutPageMetadataMarkers(w.Body.String())
+
+	for _, want := range []string{
+		`<meta property="og:site_name" content="Acme &amp; &#34;Friends&#34;">`,
+		`<meta property="og:locale" content="en_US">`,
+		`<meta property="article:published_time" content="2026-12-23T00:00:00Z">`,
+		`<meta property="article:modified_time" content="2026-12-24T00:00:00Z">`,
+		`<meta property="article:author" content="Ada &lt;script&gt;alert(1)&lt;/script&gt;">`,
+		`<meta property="article:tag" content="go">`,
+		`<meta property="article:tag" content="web&amp;&#34;ssr&#34;">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in rendered head", want)
+		}
+	}
+	for _, overridden := range []string{"Site Default", "fr_FR", "2020-01-01", "Site Author"} {
+		if strings.Contains(body, overridden) {
+			t.Errorf("site default %q was not overridden by page OG", overridden)
+		}
+	}
+	if got := strings.Count(body, `property="article:tag"`); got != 2 {
+		t.Errorf("expected 2 non-empty article:tag metas, got %d", got)
+	}
+}
+
+type blogPostingArticleScreen struct{}
+
+func (*blogPostingArticleScreen) Render() render.HTML { return render.Raw("<p>blog</p>") }
+func (*blogPostingArticleScreen) ScreenArticle() app.ArticleMeta {
+	return app.ArticleMeta{Headline: "From Meta"}
+}
+func (*blogPostingArticleScreen) ScreenSchema(context.Context) []seo.Thing {
+	bp := seo.NewBlogPosting()
+	bp.Headline = "From BlogPosting"
+	return []seo.Thing{bp}
+}
+
+func TestScreenArticleDoesNotDuplicateBlogPosting(t *testing.T) {
+	a := app.NewApp("blog")
+	a.Register("/post", &blogPostingArticleScreen{}, nil)
+	ds := New(a)
+
+	w := httptest.NewRecorder()
+	ds.ServeHTTP(w, httptest.NewRequest("GET", "/post", nil))
+	body := withoutPageMetadataMarkers(w.Body.String())
+
+	if !strings.Contains(body, `"@type":"BlogPosting"`) {
+		t.Errorf("expected BlogPosting JSON-LD")
+	}
+	if strings.Contains(body, `"@type":"Article"`) {
+		t.Errorf("should not emit a duplicate Article JSON-LD alongside BlogPosting")
+	}
 }

@@ -221,3 +221,139 @@ func TestRenderSkipsAbsentItems(t *testing.T) {
 		t.Errorf("Render = %q, want %q", got, want)
 	}
 }
+
+func TestNewSchemaTypesShape(t *testing.T) {
+	author := NewPerson()
+	author.Name = "Ada Lovelace"
+	author.URL = "https://example.com/ada"
+	author.JobTitle = "Principal Engineer"
+	author.Email = "ada@example.com"
+	author.Description = "Author and systems engineer"
+	author.Image = "https://example.com/ada.jpg"
+	author.SameAs = []string{"https://github.com/ada", "https://linkedin.com/in/ada"}
+
+	bp := NewBlogPosting()
+	bp.Headline = "Zero-Bundler Go Web Apps"
+	bp.URL = "https://example.com/blog/zero-bundler"
+	bp.MainEntityOfPage = "https://example.com/blog/zero-bundler"
+	bp.DatePublished = "2026-12-23"
+	bp.Author = &author
+	bp.Keywords = []string{"go", "ssr"}
+
+	svc := NewService()
+	svc.Name = "Architecture Review"
+	svc.ServiceType = "Consulting"
+	svc.AreaServed = "Worldwide"
+	org := NewOrganization()
+	org.Name = "Acme"
+	svc.Provider = &org
+
+	ps := NewProfessionalService()
+	ps.Name = "Acme Advisory"
+	ps.Email = "hello@acme.example"
+	ps.Telephone = "+1-555-0100"
+	ps.PriceRange = "$$$"
+	ps.SameAs = []string{"https://github.com/acme"}
+
+	sw := NewSoftwareApplication()
+	sw.Name = "GoFastr"
+	sw.ApplicationCategory = "DeveloperApplication"
+	sw.OperatingSystem = "Linux, macOS, Windows"
+	sw.SoftwareVersion = "1.0.0"
+	sw.CodeRepository = "https://github.com/example/gofastr"
+	sw.ProgrammingLanguage = "Go"
+	sw.License = "https://opensource.org/licenses/MIT"
+	sw.Author = &author
+
+	cp := NewCollectionPage()
+	cp.Name = "Portfolio"
+	cp.URL = "https://example.com/portfolio"
+
+	ap := NewAboutPage()
+	ap.Name = "About"
+	ap.URL = "https://example.com/about"
+
+	ctp := NewContactPage()
+	ctp.Name = "Contact"
+	ctp.URL = "https://example.com/contact"
+
+	out := string(Render(bp, svc, ps, sw, cp, ap, ctp))
+	for _, want := range []string{
+		`"@type":"BlogPosting"`,
+		`"jobTitle":"Principal Engineer"`,
+		`"email":"ada@example.com"`,
+		`"sameAs":["https://github.com/ada","https://linkedin.com/in/ada"]`,
+		`"mainEntityOfPage":"https://example.com/blog/zero-bundler"`,
+		`"keywords":["go","ssr"]`,
+		`"@type":"Service"`,
+		`"serviceType":"Consulting"`,
+		`"@type":"ProfessionalService"`,
+		`"priceRange":"$$$"`,
+		`"@type":"SoftwareApplication"`,
+		`"codeRepository":"https://github.com/example/gofastr"`,
+		`"programmingLanguage":"Go"`,
+		`"@type":"CollectionPage"`,
+		`"@type":"AboutPage"`,
+		`"@type":"ContactPage"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("Render missing %s:\n%s", want, out)
+		}
+	}
+}
+
+func TestScrubsUnsafeURLsInNewTypesAndSameAs(t *testing.T) {
+	origSameAs := []string{
+		"https://github.com/safe",
+		"javascript:alert(1)",
+		"data:text/html,<script>x</script>",
+		"//evil.example/hijack",
+		"https://example.com/profile",
+	}
+	p := NewPerson()
+	p.Name = "Test </script> User"
+	p.URL = "javascript:alert(1)"
+	p.Image = "data:text/html,boom"
+	p.SameAs = origSameAs
+
+	bp := NewBlogPosting()
+	bp.Headline = "Post"
+	bp.MainEntityOfPage = "javascript:alert(2)"
+	bp.Author = &p
+
+	sw := NewSoftwareApplication()
+	sw.Name = "App"
+	sw.CodeRepository = "file:///etc/passwd"
+	sw.License = "javascript:alert(3)"
+
+	ps := NewProfessionalService()
+	ps.Name = "AllUnsafe"
+	ps.SameAs = []string{"javascript:alert(4)", "blob:https://evil.example/x"}
+
+	out := string(Render(bp, sw, ps))
+	for _, bad := range []string{
+		"javascript:",
+		"data:text/html",
+		"//evil.example",
+		"file:///etc/passwd",
+		"blob:https://evil.example",
+	} {
+		if strings.Contains(out, bad) {
+			t.Errorf("SECURITY: Render emitted unsafe URL %q:\n%s", bad, out)
+		}
+	}
+	if !strings.Contains(out, `"sameAs":["https://github.com/safe","https://example.com/profile"]`) {
+		t.Errorf("safe SameAs entries lost:\n%s", out)
+	}
+	if strings.Contains(out, `"AllUnsafe","sameAs"`) {
+		t.Errorf("all-unsafe SameAs slice should be omitted:\n%s", out)
+	}
+	// Closing script tags in text must be neutralized.
+	if got := strings.Count(out, "</script>"); got != 3 {
+		t.Errorf("expected exactly 3 real </script> closers, got %d:\n%s", got, out)
+	}
+	// Caller's slice must not be mutated.
+	if len(origSameAs) != 5 || origSameAs[1] != "javascript:alert(1)" {
+		t.Errorf("Render mutated caller's SameAs slice: %v", origSameAs)
+	}
+}

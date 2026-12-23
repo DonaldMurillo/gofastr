@@ -54,6 +54,71 @@ func TestAPICatalog_NotMountedWithoutAPI(t *testing.T) {
 	expectDefaultApp404(t, "/.well-known/api-catalog", "want 404 without entities,")
 }
 
+func TestAPICatalog_CustomEntriesWithoutEntities(t *testing.T) {
+	app, cleanup := startApp(t, NewApp(
+		WithConfig(AppConfig{BaseURL: "https://example.com"}),
+		WithAPICatalog(
+			APICatalogEntry{
+				Anchor:      "/api/custom",
+				ServiceDesc: "/api/openapi.json",
+				ServiceDoc:  "/api",
+				Status:      "/healthz",
+				Service:     "/api/custom",
+			},
+			APICatalogEntry{
+				Anchor:      "https://status.example.com/v1",
+				ServiceDesc: "https://status.example.com/openapi.json",
+			},
+		),
+	))
+	defer cleanup()
+
+	rec := httptest.NewRecorder()
+	app.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/api-catalog", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/linkset+json") {
+		t.Errorf("Content-Type %q, want application/linkset+json", ct)
+	}
+	var doc struct {
+		Linkset []map[string]any `json:"linkset"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if len(doc.Linkset) != 2 {
+		t.Fatalf("expected 2 linkset entries, got %d: %v", len(doc.Linkset), doc.Linkset)
+	}
+	if got := doc.Linkset[0]["anchor"]; got != "https://example.com/api/custom" {
+		t.Errorf("entry[0].anchor = %v", got)
+	}
+	if got := doc.Linkset[1]["anchor"]; got != "https://status.example.com/v1" {
+		t.Errorf("entry[1].anchor = %v", got)
+	}
+}
+
+func TestAPICatalog_RejectsInvalidURLs(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		entry APICatalogEntry
+	}{
+		{"empty anchor", APICatalogEntry{}},
+		{"javascript anchor", APICatalogEntry{Anchor: "javascript:alert(1)"}},
+		{"protocol-relative desc", APICatalogEntry{Anchor: "/api", ServiceDesc: "//evil.example/spec"}},
+		{"whitespace in status", APICatalogEntry{Anchor: "/api", Status: "/health\nz"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("expected panic for %s", tc.name)
+				}
+			}()
+			WithAPICatalog(tc.entry)
+		})
+	}
+}
+
 // ── MCP server card ────────────────────────────────────────────────
 
 func TestMCPServerCard_RouteMountedWithMCP(t *testing.T) {

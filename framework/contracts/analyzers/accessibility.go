@@ -26,9 +26,10 @@ func init() {
 
 var elementRule = map[string]string{
 	"Image":    contracts.RuleMissingAlt,
-	"Button":   contracts.RuleMissingAccessibleName,
-	"Link":     contracts.RuleMissingAccessibleName,
-	"LinkHTML": contracts.RuleMissingAccessibleName,
+	"Button":     contracts.RuleMissingAccessibleName,
+	"ButtonHTML": contracts.RuleMissingAccessibleName,
+	"Link":       contracts.RuleMissingAccessibleName,
+	"LinkHTML":   contracts.RuleMissingAccessibleName,
 	"Nav":      contracts.RuleUnnamedLandmark,
 	"Section":  contracts.RuleUnnamedLandmark,
 	"Aside":    contracts.RuleUnnamedLandmark,
