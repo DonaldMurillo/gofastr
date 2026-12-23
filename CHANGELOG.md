@@ -209,6 +209,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- Kiln says what is wrong with an entity or a field it refuses, such as an enum
+  without values, a relation without a target or a `search_fields` entry that
+  names no field. It answered only "internal error" before.
 - An app logs a warning at its start for each foreign key you declared that the
   database lacks, or holds with another target or `OnDelete`. A start adds none
   to a table that is already there, and nothing said so.

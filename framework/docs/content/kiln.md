@@ -62,11 +62,19 @@ some row has no value for it, does not become `NOT NULL` in the preview
 database until the next reload; the API checks it at once. The
 package that does this is `kiln/db`: `Converge` compares the entities before
 and after an edit, and `DeferDanglingRelations` leaves out a relation whose
-entity the world does not have yet.
+entity the world does not have yet. `MainName` gives a table or index name
+without a leading `main.` and refuses one the preview database cannot hold.
 
-`add_entity`, `update_entity` and `add_field` answer a field type the runtime
-does not have, or a field name that cannot be a column name, with a
-`validation` error that names the field and says what is allowed.
+`add_entity`, `update_entity`, `add_field` and `delete_field` check the
+entity an edit would leave before they apply it. An entity the runtime would
+refuse is answered with a `validation` error, or a `conflict` when two names
+collide, that names the part to change and says what is allowed: for example
+a field type the runtime does not have, an enum without `values`, a default
+its own field would refuse, a table name with a space in it, or
+`search_fields`, `cursor_field` or an index naming a field the entity does
+not have, which includes a field `delete_field` is asked to remove.
+`EntityConfig` in `kiln/render` is what the tools read an entity with: it
+returns the `framework.EntityConfig` a world entity becomes.
 
 `add_route` rejects a numeric `respond_json` status that is not an integer
 from 200 to 999 after JSON decoding. If decoding rounds a number to an integer,

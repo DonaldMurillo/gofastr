@@ -12,6 +12,8 @@ var brokenConstraint = regexp.MustCompile(`(UNIQUE|NOT NULL) constraint failed: 
 
 var repeatedColumn = regexp.MustCompile(`duplicate column name: (\w+)|fields \w+ and (\w+) name one column`)
 
+var repeatedIndex = regexp.MustCompile(`declares two different indexes named "([^"]+)"|index name "([^"]+)" is used on both`)
+
 // rowsRefusal words what the database's rows or columns refuse, by table and column and never by value.
 func rowsRefusal(op journal.Op, err error) (Result, bool) {
 	text := err.Error()
@@ -27,6 +29,10 @@ func rowsRefusal(op journal.Op, err error) (Result, bool) {
 	if m := repeatedColumn.FindStringSubmatch(text); m != nil {
 		return conflict("the edit was refused: the table already has a column named %s", cmp.Or(m[1], m[2])).
 			withHint("column names are compared without case, and the runtime adds id, created_at, updated_at and deleted_at itself"), true
+	}
+	if m := repeatedIndex.FindStringSubmatch(text); m != nil {
+		return conflict("the edit was refused: the database already has another index named %s", cmp.Or(m[1], m[2])).
+			withHint("index names are shared by every table: name this one differently, or leave its name out"), true
 	}
 	if !strings.Contains(text, "FOREIGN KEY constraint failed") {
 		return Result{}, false

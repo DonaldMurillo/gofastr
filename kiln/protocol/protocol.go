@@ -12,12 +12,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DonaldMurillo/gofastr/core/query"
-	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 	"github.com/DonaldMurillo/gofastr/kiln/internal/kid"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/live"
+	"github.com/DonaldMurillo/gofastr/kiln/render"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
@@ -330,7 +329,7 @@ func (t *Tools) AddEntity(_ context.Context, args AddEntityArgs) Result {
 	if !res.OK && res.Error != "" {
 		return res
 	}
-	if r := fieldsInvalid(args.Entity.Name, args.Entity.Fields); !r.OK {
+	if r := entityInvalid(args.Entity); !r.OK {
 		return r
 	}
 	return t.applyEdit(journal.OpAddEntity, journal.AddEntityPayload{Entity: args.Entity})
@@ -349,20 +348,6 @@ func entityConflict(w *world.World, e *world.Entity) Result {
 		}
 	}
 	return fieldConflict(e.Name, e.Fields)
-}
-
-func fieldsInvalid(entityName string, fields []world.Field) Result {
-	for _, f := range fields {
-		if !query.IsSafeSingleIdent(f.Name) {
-			return invalid("entity %q: field name %q cannot be a column name", entityName, f.Name).
-				withHint("a field name holds ASCII letters, digits and _, and starts with a letter or _")
-		}
-		if _, err := (entity.FieldDeclaration{Name: f.Name, Type: f.Type}).Field(); err != nil {
-			return invalid("entity %q: field %q: %v", entityName, f.Name, err).
-				withHint("field types: " + strings.Join(entity.FieldTypeNames(), ", "))
-		}
-	}
-	return Result{OK: true}
 }
 
 func servesCRUD(e *world.Entity) bool { return e.CRUD == nil || *e.CRUD }
@@ -408,7 +393,7 @@ func (t *Tools) UpdateEntity(_ context.Context, args UpdateEntityArgs) Result {
 	if !mountRes.OK {
 		return mountRes
 	}
-	if r := fieldsInvalid(args.Entity.Name, args.Entity.Fields); !r.OK {
+	if r := entityInvalid(args.Entity); !r.OK {
 		return r
 	}
 	target := journal.PlanTarget{Op: "update_entity", Name: args.Entity.Name}
@@ -434,41 +419,39 @@ func (t *Tools) AddField(_ context.Context, args AddFieldArgs) Result {
 	if args.Field.Name == "" {
 		return invalid("missing field.name")
 	}
-	var conflictRes Result
-	t.live.ReadSession(func(sess *journal.Session) {
-		ent, exists := sess.World.Entities[args.Entity]
-		if !exists {
-			conflictRes = notFound("entity %q not found", args.Entity)
-			return
-		}
-		conflictRes = fieldConflict(args.Entity, append(slices.Clone(ent.Fields), args.Field))
-	})
-	if !conflictRes.OK && conflictRes.Error != "" {
-		return conflictRes
+	ent := t.snapshotEntity(args.Entity)
+	if ent == nil {
+		return notFound("entity %q not found", args.Entity)
+	}
+	ent.Fields = append(ent.Fields, args.Field)
+	if r := fieldConflict(args.Entity, ent.Fields); !r.OK {
+		return r
 	}
 	if r := fieldsInvalid(args.Entity, []world.Field{args.Field}); !r.OK {
 		return r
+	}
+	if cfg, err := render.EntityConfig(ent); err == nil {
+		if r := columnClash(args.Entity, cfg); !r.OK {
+			return r
+		}
 	}
 	return t.applyEdit(journal.OpAddField, journal.AddFieldPayload{Entity: args.Entity, Field: args.Field})
 }
 
 func (t *Tools) DeleteField(_ context.Context, args DeleteFieldArgs) Result {
-	var prev *world.Field
-	t.live.ReadSession(func(sess *journal.Session) {
-		ent, exists := sess.World.Entities[args.Entity]
-		if !exists {
-			return
-		}
-		for i := range ent.Fields {
-			if ent.Fields[i].Name == args.Field {
-				cp := ent.Fields[i]
-				prev = &cp
-				break
-			}
-		}
-	})
-	if prev == nil {
+	ent := t.snapshotEntity(args.Entity)
+	i := -1
+	if ent != nil {
+		i = slices.IndexFunc(ent.Fields, func(f world.Field) bool { return f.Name == args.Field })
+	}
+	if i < 0 {
 		return notFound("field %s.%s not found", args.Entity, args.Field)
+	}
+	prev := &ent.Fields[i]
+	without := *ent
+	without.Fields = slices.Concat(ent.Fields[:i], ent.Fields[i+1:])
+	if r := entityInvalid(&without); !r.OK {
+		return r
 	}
 	target := journal.PlanTarget{Op: "delete_field", Name: args.Entity + "." + args.Field}
 	if r := t.requirePlan(args.PlanID, target); !r.OK {

@@ -62,6 +62,12 @@ invariants:
     rule: AddEntity, UpdateEntity and AddField answer kind validation for a field type entity.FieldDeclaration.Field refuses and for a name that is not one safe SQL identifier, naming the field and hinting entity.FieldTypeNames or the name form, before the edit is applied.
     enforced_by:
       - test: kiln/live.TestUnusableFieldAnswersValidation
+  - id: wrong-entity-names-what-to-change
+    rule: AddEntity, UpdateEntity, AddField and DeleteField check the entity an edit would leave, and answer kind validation, or conflict for two names that collide, in Kiln's own words and with a hint, for an entity the runtime would refuse because of an enum without values, a relation without a target or of an unknown type, an unknown auto_generate, a default its field refuses, a table, owner_field or index name SQLite cannot hold, or a foreign key, search_fields, cursor_field, cursor_fields or index naming a field the entity does not have. The change the hint names is accepted.
+    enforced_by:
+      - test: kiln/live.TestWrongEntityNamesWhatToChange
+      - test: kiln/live.TestWrongFieldNamesWhatToChange
+      - test: kiln/live.TestDeleteFieldNamesWhatStillUsesIt
   - id: element-id-directions-name-a-read-that-answers
     rule: Every text that tells an agent where element ids are read names world_get with the page's path, which answers the tree with each node's _id.
     enforced_by:
