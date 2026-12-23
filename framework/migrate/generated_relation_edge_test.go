@@ -245,6 +245,21 @@ func TestPivotOverATableWithoutKeysRefused(t *testing.T) {
 	}
 }
 
+// A quoted mixed-case column is not the entity's, though it folds to its name.
+func TestFileLeavesAQuotedColumnItsKey(t *testing.T) {
+	const d = migrate.DialectPostgres
+	db, posts := testdb.Open(t, d), codeEntity("posts", "id")
+	from := migrate.Plan{Registry: fkReg{posts, linkEntity("replies", "post_id", false)}}
+	to := migrate.Plan{Registry: fkReg{posts, linkEntity("replies", "post_id", true)}}
+	genChain(t, db, d, from)
+	fkExec(t, db, `ALTER TABLE replies ADD COLUMN "Post_ID" TEXT REFERENCES posts (id)`)
+	genChain(t, db, d, from, to)
+	const both = `replies FOREIGN KEY ("Post_ID") REFERENCES posts(id)` + "\nreplies FOREIGN KEY (post_id) REFERENCES posts(id)"
+	if got := keyDefs(t, db, d); got != both {
+		t.Errorf("foreign keys:\n%s\nwant:\n%s", got, both)
+	}
+}
+
 // What a key change of the parent meets in the same file: the table's own
 // foreign key under a new column name, and one of a table that goes.
 func TestGeneratedKeyChangeMeetsOtherChanges(t *testing.T) {

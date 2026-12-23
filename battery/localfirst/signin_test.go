@@ -85,6 +85,9 @@ func TestAPageOfTheCopyPostsToTheServer(t *testing.T) {
 	unsigned := online
 	unsigned.page = "a page of the server"
 	b.wantAnswer("a page of the server without its token", unsigned, http.StatusForbidden, "", true)
+	unsigned.csrf = token.(string)
+	b.visit()
+	b.wantAnswer("a page the copy did not draw, with its token", unsigned, http.StatusForbidden, "", true)
 
 	for what, token := range map[string]string{"no token": "", "another token": "m1.AAAA"} {
 		b.visit()

@@ -697,7 +697,7 @@ BEGIN
 	FOR fk IN SELECT con.conname FROM pg_constraint con
 		WHERE con.contype = 'f' AND con.conrelid = to_regclass(%[1]s) AND con.confrelid = to_regclass(%[2]s)
 			AND (SELECT string_agg(p.pair, ',' ORDER BY p.pair COLLATE "C") FROM (
-				SELECT lower(a.attname) || ' ' || lower(r.attname) AS pair FROM unnest(con.conkey, con.confkey) AS k(n, m)
+				SELECT a.attname || ' ' || r.attname AS pair FROM unnest(con.conkey, con.confkey) AS k(n, m)
 				JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.n
 				JOIN pg_attribute r ON r.attrelid = con.confrelid AND r.attnum = k.m) AS p) = %[3]s
 	LOOP
