@@ -126,6 +126,10 @@ invariants:
     rule: A blank form value a BeforeCreate hook fills is written by the upsert's conflict arm, not cleared.
     enforced_by:
       - test: framework/crud.TestUpsertHookFilledBlankIsKept
+  - id: blank-optional-text-is-not-judged-by-its-rules
+    rule: A blank value for an optional String or Text field whose Min or Pattern refuses the empty string is not provided, removed on create so the Default applies and nil on update; one that allows the empty string stores it, and a required one is refused.
+    enforced_by:
+      - test: framework/crud.TestBlankOptionalTextIsNotJudgedByItsRules
   - id: upsert-that-writes-nothing-is-silent
     rule: An upsert that lands on an existing row and writes no column runs no After hook and emits no event.
     enforced_by:

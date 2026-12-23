@@ -9,8 +9,7 @@ import (
 //go:embed carry.js
 var carryJS string
 
-// CarryBehaviorName is the runtime module that keeps what the other guarded forms on a page hold
-// when a save redraws it.
+// CarryBehaviorName is the module that keeps what other guarded forms hold when a save redraws the page.
 const CarryBehaviorName = "headless-carry"
 
 var _ = uiregistry.RegisterBehavior(CarryBehaviorName, carryJS,

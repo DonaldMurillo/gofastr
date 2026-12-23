@@ -35,8 +35,7 @@ type FormProps struct {
 	LeaveGuardTitle  string
 	LeaveGuardAccept string
 	LeaveGuardCancel string
-	// LeaveGuardAnyQuery says that the action or hidden inputs name the record, so what the form holds
-	// comes back after another form's save even when the page's query changed.
+	// LeaveGuardAnyQuery says the action or hidden inputs name the record, not the page's query.
 	LeaveGuardAnyQuery bool
 	// Island is where the form's answer renders again over RPC.
 	Island Island
@@ -92,7 +91,6 @@ func Form(p FormProps, s Classes, fields ...render.HTML) render.HTML {
 	return b.El("form", PartRoot, own, kids...)
 }
 
-// markLeaveGuard puts the guard and the words of its dialog on the form.
 func markLeaveGuard(own html.Attrs, p FormProps) {
 	if p.LeaveGuard == "" {
 		return

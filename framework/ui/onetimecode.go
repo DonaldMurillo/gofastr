@@ -35,8 +35,7 @@ type OneTimeCodeConfig struct {
 	Placeholder string
 	// Disabled renders the code input disabled.
 	Disabled bool
-	// Autofocus puts the cursor in the first cell when the page opens, after a
-	// client navigation too. It takes focus from nothing the reader is using.
+	// Autofocus puts the cursor in the first cell when the page opens, unless the reader is using something.
 	Autofocus bool
 	// Class appends an extra class to the root wrapper.
 	Class string

@@ -132,7 +132,7 @@ srv.RegisterTool("generate_barcode", "Generate a barcode image",
 - `SetAnnotationWarnings(true)` (enabled automatically in `gofastr dev`) warns once per non-dev-implied tool missing `readOnlyHint`, `destructiveHint`, or `openWorldHint`.
 - Generated entity item tools (`_get`, `_update`, `_delete`, transitions) take the record key as `id`. A composite key takes one argument per key column, named by its wire name, and so does a single key column other than `id` when another field is called `id`, so `_update` can still write that field.
 - **Arguments are named by column, answers by JSON key.** `jobs_create` takes `customer_id`; the row it returns has `customerId`. A field with a `WireName` uses that name in both. The tool's `inputSchema` in `tools/list` holds the argument names.
-- A call the entity's route refuses returns a JSON-RPC error whose message holds the HTTP status and body: `entity mcp request failed: status 403: {...}`.
+- A call the entity's route refuses returns a JSON-RPC error with the code `-32603` for every error status, `4xx` included. Its message holds the HTTP status and body: `entity mcp request failed: status 403: {...}`. Read the status there to tell a refused request from a server error.
 - Generated entity CRUD tools set annotations automatically: `_list`/`_get` are read-only + idempotent; `_create` is non-destructive; `_update`/`_delete` are destructive + idempotent; state transitions are destructive + non-idempotent. Set custom endpoint hints via `entity.Endpoint.MCPAnnotations` and app hints via `AppConfig.Annotations`.
 
 ### Request `_meta`

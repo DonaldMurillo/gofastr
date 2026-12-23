@@ -39,8 +39,7 @@ type FormConfig struct {
 	// SubmitLabel is the submit button's label; empty reads "Save".
 	SubmitLabel string
 
-	// SubmitVariant defaults to ButtonPrimary. A form that is not the page's
-	// main action takes ButtonSecondary.
+	// SubmitVariant defaults to ButtonPrimary; a form that is not the page's main action takes ButtonSecondary.
 	SubmitVariant ButtonVariant
 
 	// HideSubmit omits the submit button.
@@ -81,8 +80,7 @@ type FormConfig struct {
 	LeaveGuardTitle  string
 	LeaveGuardAccept string
 	LeaveGuardCancel string
-	// LeaveGuardAnyQuery says that the action or hidden inputs name the record, so what the form holds
-	// comes back after another form's save even when the page's query changed.
+	// LeaveGuardAnyQuery says the action or hidden inputs name the record, not the page's query.
 	LeaveGuardAnyQuery bool
 }
 

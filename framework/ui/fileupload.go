@@ -23,24 +23,20 @@ type FileUploadConfig struct {
 	Multiple bool
 	Required bool
 	Disabled bool
-	// MaxSizeMB is announced in the hint, and a larger file is refused as
-	// it is chosen; the server enforces it.
+	// MaxSizeMB is in the hint, and a larger file is refused as it is chosen; the server enforces it.
 	MaxSizeMB int
 	// Help is shown in the zone beside the size hint.
 	Help string
-	// Error marks the input invalid and renders below the zone as an
-	// alert the input's aria-describedby names.
+	// Error marks the input invalid and renders below the zone as an alert the input's aria-describedby names.
 	Error string
 	Class string
-	// ExtraAttrs forwards attributes to the root; keys the component
-	// owns, every data-hui-* key included, are dropped.
+	// ExtraAttrs forwards attributes to the root; keys the component owns, every data-hui-* key included, are dropped.
 	ExtraAttrs html.Attrs
 	// Ctx resolves the drop sentence and announcements. Nil means English.
 	Ctx context.Context
 }
 
-// FileUpload renders a drag-drop file picker whose zone is a label
-// for the real file input.
+// FileUpload renders a drag-drop file picker whose zone is a label for the real file input.
 func FileUpload(cfg FileUploadConfig) render.HTML {
 	if cfg.Name == "" {
 		panic("ui: FileUpload requires Name")
