@@ -279,6 +279,31 @@ func TestTheBoardSpeaksInADialog(t *testing.T) {
 	}
 }
 
+// The forms of a board are in the pane that the board is in, so an answer writes
+// the address of that pane. What still waits when the pane closes is sent, and its
+// last form goes with it.
+func TestABoardInAPane(t *testing.T) {
+	h, tab := openBoard(t)
+	open := []chromedp.Action[chromedp.Void]{poll(`location.pathname === '/none' && !!document.querySelector('#to-pane')`), do(`document.querySelector('#to-pane').click()`),
+		poll(`!!document.querySelector('#cui-intercept [data-fui-board]') && !!el('a').style.left && ` + idle)}
+	const where = `[location.pathname + location.search, !!document.querySelector('#cui-intercept'), document.querySelectorAll('[data-fui-board-send]').length]`
+	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/none')`))
+	chromedptest.MustDo(t, tab, open...)
+	chromedptest.MustDo(t, tab, do(`hold()`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`), do(`history.back()`), poll(`!document.querySelector('#cui-intercept')`),
+		do(`gates[0]()`), poll(`gates.length === 2`), do(`gates[1](); window.__gofastr.fetch = real`), poll(idle), poll(frames))
+	if got := ask(t, tab, where); got != "/none,false,0" || h.log() != "a to 40 60, b to 400 60" {
+		t.Errorf("after the pane closed: %s, and the server was asked to put %s", got, h.log())
+	}
+	chromedptest.MustDo(t, tab, open...)
+	chromedptest.MustDo(t, tab, step("a", "ArrowDown"), poll(`el('a').dataset.fuiBoardAt === '40 80' && `+idle))
+	if got := ask(t, tab, where); got != "/pane?moved,true,1" {
+		t.Errorf("after a move in the pane: %s", got)
+	}
+	if got := ask(t, tab, `[!!document.querySelector('#cui-intercept p[role=status].fui-visually-hidden'), said()]`); got != "true,First is 40 across and 80 down." {
+		t.Errorf("in the pane, and what the board says: %s", got)
+	}
+}
+
 // A wire is joined when the server took it.
 func TestARefusedWireIsNotJoined(t *testing.T) {
 	_, tab := openBoard(t)

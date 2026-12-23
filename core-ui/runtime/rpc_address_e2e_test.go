@@ -155,6 +155,17 @@ const sent = `
 	const open = async () => { id('to-a').click(); await until(() => id('a-sort')); };
 	const shut = async () => { id('a-close').click(); await until(() => !id('a-sort') && location.pathname === '/list'); await rest(); };
 	const widget = async (name, from) => { await until(() => G._widgetCatalog?.[name]); await G.openWidget(name, { btn: id(from) }); await until(() => id(name + '-action')); };
+	// The button of a pane whose answer opens a widget, and goes to dest. Without a
+	// signal it is disabled meanwhile, which takes the focus from it.
+	const opens = async (dest) => {
+		await until(() => G._widgetCatalog?.nested);
+		const button = put('a-sort', 'one');
+		button.removeAttribute('data-cui-rpc-signal');
+		button.setAttribute('data-cui-rpc-open', 'nested');
+		if (dest) button.setAttribute('data-cui-rpc-navigate', dest);
+		button.focus(); button.click();
+		await until(() => gate.one && document.activeElement === document.body);
+	};
 	const at = () => location.pathname + location.search;`
 
 // TestRPCAddressIsOfThePaneTheControlIsIn: an answer writes the address when it is
@@ -185,6 +196,36 @@ func TestRPCAddressIsOfThePaneTheControlIsIn(t *testing.T) {
 			"/rec/a?at=one1"},
 		"a widget that the page opened": {`await widget('unrelated', 'to-a'); await open(); await press('unrelated-action', 'one'); await answer('one'); return at();`,
 			"/rec/a"},
+		"a pane over the pane": {`await open(); await press('a-sort', 'one'); await press('a-sort', 'two'); id('a-to-rel').click(); await until(() => id('rel-r1')); await answer('one'); const first = at();
+			history.back(); await until(() => !id('rel-r1')); await rest(); await answer('two'); return first + ' ' + at();`,
+			"/rel/r1 /rec/a?at=two1"},
+		"a widget that an answer opened in a pane": {`await open(); await opens(); gate.one[0](); await until(() => id('nested-action')); await press('nested-action', 'two'); await answer('two'); const first = at(); await shut(); return first + ' ' + at() + ' ' + !!id('nested-action');`,
+			"/rec/a?at=two1 /list false"},
+		"a widget that an answer opened as it closed the pane": {`await open(); await opens('/list'); gate.one[0](); await until(() => id('nested-action') && !id('a-sort')); await rest(); await press('nested-action', 'two'); await answer('two'); return at();`,
+			"/list?at=two1"},
+		"a widget that an answer opened as it renewed the pane": {`await open(); const old = id('a-sort'); await opens('/rec/a'); gate.one[0](); await until(() => id('nested-action') && id('a-sort') !== old); await rest(); return at() + ' ' + !!id('nested-action');`,
+			"/rec/a?at=one1 true"},
+		"a widget that an answer opened after the pane": {`await open(); await opens(); await shut(); gate.one[0](); await until(() => id('nested-action')); await press('nested-action', 'two'); await answer('two'); return at();`,
+			"/list?at=two1"},
+		"a widget that outlives its pane": {`await until(() => G._widgetCatalog?.nested); G._widgetCatalog.loose = { hidden: true, cfg: { name: 'loose', chromePath: '/chrome/loose' } };
+			const load = G.fetch; G.fetch = (url, how) => String(url).includes('/chrome/loose') ? Promise.resolve(new Response('<div data-cui-widget="loose"><button id="loose-action">x</button></div>')) : load(url, how);
+			await open(); await widget('loose', 'a-close'); await shut(); await press('loose-action', 'one'); await answer('one'); return at();`,
+			"/list?at=one1"},
+		// The pane has the address Back went to and not yet its content, and what
+		// comes next drops the request for that, or the request fails.
+		"a pane over one that loads": {`await open(); id('pg-slow').click(); await until(() => id('rec-a-page-slow')); const home = document.createElement('a'); home.href = '/rec/a'; id('pg-2').after(home); home.click(); await until(() => id('a-to-rel')); await rest();
+			history.back(); await until(() => at() === '/rec/a?page=slow'); id('a-to-rel').click(); await until(() => id('rel-r1')); await rest(); history.back(); await until(() => id('rec-a-page-slow')); await press('pg-2', 'one'); await answer('one'); return at();`,
+			"/rec/a?at=one1"},
+		"a pane that stays as it was": {`await open(); id('pg-slow').click(); await until(() => id('rec-a-page-slow')); id('pg-2').click(); await until(() => id('rec-a-page-2')); await rest();
+			history.back(); await until(() => at() === '/rec/a?page=slow'); const was = G._leaveGuard; G._leaveGuard = { ...was, ok: () => false }; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); G._leaveGuard = was;
+			await press('pg-2', 'one'); await answer('one'); const first = at(); await new Promise((r) => setTimeout(r, 800)); return first + ' ' + !!id('rec-a-page-2');`,
+			"/rec/a?at=one1 true"},
+		"a pane that does not load": {`await open(); id('pg-2').click(); await until(() => id('rec-a-page-2')); const load = G.fetch; G.fetch = (url, how) => url === '/rec/a' ? Promise.reject(new TypeError('offline')) : load(url, how);
+			let asked; G._navAsk = () => { asked = true; }; history.back(); await until(() => asked); await press('pg-2', 'one'); await answer('one'); return at();`,
+			"/rec/a?at=one1"},
+		"a write that the browser ignores": {`history.pushState({ second: 'the second' }, '', '/list'); await open(); const push = history.pushState; history.pushState = () => {}; await press('a-sort', 'one'); await answer('one'); history.pushState = push;
+			const first = at(); await shut(); return first + ' ' + history.state.second + ' ' + at();`,
+			"/rec/a the second /list"},
 		"a page that does not load": {`const load = window.fetch; let fail; window.fetch = (url, how) => String(url.url || url).includes('/plain') ? new Promise((_, no) => { fail = no; }) : load.call(window, url, how);
 			G.navigate('/plain'); await until(() => fail); await press('to-a', 'one'); await press('to-a', 'two'); await answer('one'); const first = at();
 			fail(new TypeError('offline')); await until(() => location.pathname === '/list'); await rest(); await answer('two'); return first + ' ' + at();`,

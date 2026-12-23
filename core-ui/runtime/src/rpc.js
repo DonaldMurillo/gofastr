@@ -363,9 +363,8 @@
     // _w is the registered widget named n, never an inherited name.
     const _w = (n) => n && NS._widgets && Object.hasOwn(NS._widgets, n) && NS._widgets[n];
     const we = _w(widget);
-    // The content of the intercepted pane the control is in, itself or by the
-    // widget that was opened there. None on the page.
-    const pane = !p && (_E('closest', node, '[data-cui-intercept-as]') || we?.layer)?._cuiGen;
+    // What the intercepted pane the control is in shows now. None on the page.
+    const pane = !p && NS._paneOf?.(node, we);
     // Bodyless writes also need JSON content type; fetch owns multipart boundaries.
     const headers = p ? p.headers : method === 'GET' || method === 'HEAD'
       ? {} : _csrf(body instanceof FormData ? {} : { 'Content-Type': 'application/json' });
@@ -549,10 +548,10 @@
 
       _w(_ga(node, 'data-cui-rpc-refresh') || widget)?.pollNow?.();
 
-      const op = _ga(node, 'data-cui-rpc-open');
-      if (op) NS.loadModule('widgets').then(() => left() || NS.openWidget(op)).catch(() => {});
+      const op = _ga(node, 'data-cui-rpc-open'), dest = _ga(node, 'data-cui-rpc-navigate');
+      // The widget is the pane's, unless what comes next can close the pane.
+      if (op) NS.loadModule('widgets').then(() => left() || NS.openWidget(op, { origin: !dest && pane?.el })).catch(() => {});
       if (ot !== null) await NS._toastOrFallback?.({ variant: 'success', title: ot || NS.say('runtime.done', 'Done'), ttl: 6000, action: _ga(node, 'data-cui-rpc-success-action') });
-      const dest = _ga(node, 'data-cui-rpc-navigate');
       if (dest && !left() && !NS._interceptReturn?.(dest, node)) {
         try { NS.navigate(dest, { force: true }); } catch {}
       }

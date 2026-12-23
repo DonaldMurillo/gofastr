@@ -74,8 +74,9 @@ invariants:
       - test: core-ui/runtime.TestRefusedRadioGroupWithADisabledLastRadio
       - test: core-ui/runtime.TestRefusedPlainFormSubmitFocusesFirstInvalidField
   - id: saved-stack-refreshes-what-it-uncovers
-    rule: A save inside an intercept stack that keeps a layer re-renders each layer under it and the page under the stack when a close or Back uncovers it; the navigation guards and the leave guard can stop the re-render to preserve edits, and a failed refetch falls back to a plain navigation. Declining or superseding a refresh does not clear the stale state before the content is replaced.
+    rule: A save inside an intercept stack that keeps a layer re-renders each layer under it and the page under the stack when a close or Back uncovers it; the navigation guards and the leave guard can stop the re-render to preserve edits, and a failed refetch falls back to a plain navigation. Declining or superseding a refresh does not clear the stale state before the content is replaced. A layer whose refetch after Back is dropped by a layer that opens over it is stale too.
     enforced_by:
+      - test: core-ui/runtime.TestRPCAddressIsOfThePaneTheControlIsIn
       - test: core-ui/runtime.TestSaveInPaneRefreshesTheListOnClose
       - test: core-ui/runtime.TestSaveInUpperPaneRefreshesTheLayersUnder
       - test: core-ui/runtime.TestUncoveredStaleLayerAsksTheLeaveGuard
@@ -102,7 +103,7 @@ invariants:
       - test: core-ui/runtime.TestScrollPersistsOncePerGesture
       - test: core-ui/runtime.TestReloadRestoresScrollWithoutScrollEnd
   - id: the-address-follows-the-page
-    rule: An RPC writes the address it names, by header or attribute, once its whole answer is read and nothing newer owns the control, just before the signal is set. An answer that breaks off or does not parse leaves the address as it was, and so does one that ends while a navigation loads, or when the address is not that of the page or the intercept layer the control was in, or that layer shows other content or loads some, since the address is then that of what the reader went to. When the request went out does not matter, nor what the reader opened and closed meanwhile. A control in a widget is in the layer the widget was opened from. A write that the browser refuses, by an exception or by leaving the history entry as it was, shows the toast runtime.address_failed, since a reload or a copied link would then show an earlier state. An embed, which shares the history of the page around it, writes none.
+    rule: An RPC writes the address it names, by header or attribute, once its whole answer is read and nothing newer owns the control, just before the signal is set. An answer that breaks off or does not parse leaves the address as it was, and so does one that ends while a navigation loads, or when the address is not that of the page or the intercept layer the control was in, or that layer shows other content or loads some, since the address is then that of what the reader went to. When the request went out does not matter, nor what the reader opened and closed meanwhile. A control in a widget is in the layer the widget was opened from, also by an answer, until that layer closes. A write that the browser refuses, by an exception or by leaving the history entry as it was, shows the toast runtime.address_failed, since a reload or a copied link would then show an earlier state. An embed, which shares the history of the page around it, writes none.
     enforced_by:
       - test: core-ui/runtime.TestRPCAddressFollowsWhatThePageShows
       - test: core-ui/runtime.TestRPCAddressStaysWithTheReader

@@ -140,7 +140,12 @@ func startHost(t *testing.T) (*host, string) {
 	page("/record", func(q url.Values) board.Config {
 		return board.Config{Label: "Record " + q.Get("id"), Nodes: h.nodes, Move: interactive.Post("/move?id=" + q.Get("id")).OnSuccess(interactive.SetSignal("board"))}
 	})
-	site.RegisterScreen(uiapp.NewScreen("/none", &screen{body: func(context.Context) render.HTML { return render.Text("No board") }}), nil)
+	site.RegisterScreen(uiapp.NewScreen("/none", &screen{body: func(context.Context) render.HTML {
+		return html.Link(html.LinkConfig{ID: "to-pane", Href: "/pane", Text: "No board"})
+	}}), nil)
+	site.Register("/pane", &screen{body: func(context.Context) render.HTML {
+		return board.Render(board.Config{ID: "board", Label: "Opened", Nodes: h.nodes, Move: interactive.Post("/move").OnSuccess(interactive.SetSignal("board"), interactive.PushState("/pane?moved"))})
+	}}, nil, uiapp.InterceptFrom("/none", uiapp.ScreenDrawer))
 	page("/empty", func(url.Values) board.Config { return board.Config{Label: "Only shown"} })
 	page("/shown", func(url.Values) board.Config { return board.Config{Label: "Only shown", Nodes: h.nodes} })
 	page("/quiet", func(url.Values) board.Config {

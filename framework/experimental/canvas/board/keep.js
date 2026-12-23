@@ -13,9 +13,10 @@
 
   // An update replaces the board, so its live region stands outside it: a
   // screen reader misses what a region said that is gone a moment later. In a
-  // dialog that is inside it, since the rest of the page is inert.
+  // dialog that is inside it, since the rest of the page is inert. In an
+  // intercepted pane too, whose address the forms write from there.
   const parentOf = kit.parentOf = (b) => {
-    const dialog = b.root.closest('dialog,[data-cui-widget]');
+    const dialog = b.root.closest('dialog,[data-cui-widget],[data-cui-intercept-as]');
     return dialog?.isConnected ? dialog : document.body;
   };
   const lines = new Map();
