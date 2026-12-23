@@ -91,7 +91,8 @@ func printHelp() {
                        against the project root
   devtools [dir]        Write the browser extension that adds a GoFastr tab to
                         DevTools: islands, signals, requests, events, and the
-                        server's pages and logs. See "gofastr docs devtools"
+                        server's pages and logs. --zip=<file.zip> packs it
+                        into one file. See "gofastr docs devtools"
   export <dir>          Render every page into <dir> as a static site
                         --base=<subpath> serves it under a URL subpath;
                         --pkg=<path> selects the main package (default .)

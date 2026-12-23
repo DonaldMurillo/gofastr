@@ -1,11 +1,13 @@
 primitive: cli.devtools
-summary: gofastr devtools - write the browser extension that adds a GoFastr panel to DevTools, with the page's islands, signals, requests and events and, under gofastr dev, the server's log and the app's pages.
+summary: gofastr devtools - write the browser extension that adds a GoFastr panel to DevTools, with the page's islands, signals, requests and events and, under gofastr dev, the server's log and the app's pages, as a directory or as a zip.
 code:
   - cmd/gofastr/internal/devtoolscmd/
 docs:
   - framework/docs/content/devtools.md
   - framework/docs/content/cli.md
+  - docs/devtools-store.md
 on_change:
+  - A change to what the extension reads, keeps or sends is made in the privacy answers of docs/devtools-store.md too.
   - A new X-Gofastr-* request header or runtime marker a developer would look for is added to panel.js's KINDS or page.js's regions, and to the tables in devtools.md.
 invariants:
   - id: declares-no-permission
@@ -37,6 +39,15 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestDevtoolsRefusesAnotherDirectory
       - test: cmd/gofastr/internal/devtoolscmd.TestDevtoolsWritesTheExtension
+  - id: zip-is-the-same-extension
+    rule: --zip packs the files the unpacked extension has, at the root and byte for byte the same for one version, and refuses a version an extension store does not take.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestZipHoldsTheExtension
+      - test: cmd/gofastr/internal/devtoolscmd.TestZipRefusesWhatNoStoreTakes
+  - id: every-release-carries-the-zip
+    rule: The release workflow builds gofastr-devtools.zip for the tag and attaches it under that name, which devtools.md links.
+    enforced_by:
+      - test: cmd/gofastr.TestReleaseAttachesTheExtension
 decisions:
   - id: read-the-page-through-devtools
     date: 2026-12-22
@@ -75,6 +86,15 @@ decisions:
     rejected:
       - option: Give the panel the key, for the tools that read the database and recorded requests or act as a user.
         why: The calls are made in the inspected page, whose own scripts could read the key.
+  - id: people-upload-to-the-stores
+    date: 2026-12-23
+    status: accepted
+    decision: The release workflow attaches the zip to the GitHub release, and a maintainer uploads it to the extension stores by hand.
+    rejected:
+      - option: Upload to the Chrome Web Store from the workflow.
+        why: The first upload, the listing and the privacy answers are made by hand in the publisher's account, and a store login in CI could push code to everyone who installed the extension.
+    revisit_if: Uploading by hand is forgotten or takes too long.
+    upholds: [every-release-carries-the-zip]
   - id: highlight-carries-its-own-look
     date: 2026-12-22
     status: accepted

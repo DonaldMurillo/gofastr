@@ -18,6 +18,18 @@ The command prints the directory it wrote, `$XDG_DATA_HOME/gofastr/devtools` or 
 
 After `gofastr upgrade`, run `gofastr devtools` again and press the reload button on the extension's card.
 
+### Without the CLI
+
+Each GoFastr release has the extension as a file: [gofastr-devtools.zip](https://github.com/DonaldMurillo/gofastr/releases/latest/download/gofastr-devtools.zip). Unpack it, then follow the steps above with the unpacked directory. For a newer version, unpack the new file over the old one and press the reload button.
+
+To make that file yourself, for example to hand your team one version:
+
+```bash
+gofastr devtools --zip=gofastr-devtools.zip
+```
+
+`--version=v1.2.3` sets the version it carries. The default is the version of `gofastr` itself, so a build from a checkout has to name one.
+
 ## What each tab shows
 
 | Tab | Shows |
@@ -59,7 +71,7 @@ fwApp.RegisterPlugin(log.New(log.Config{})) // github.com/DonaldMurillo/gofastr/
 
 While the app rebuilds, the badge says `waiting for the server`. The lines you have stay, and the new process's lines follow. The panel stops asking while another DevTools tab is in front, and catches up when you come back.
 
-The panel's own calls do not appear in the log under `gofastr dev`. An app with [`battery/telemetry`](telemetry.md) still counts them as requests to `/mcp`.
+The panel's own calls do not appear in the log under `gofastr dev`. An app with [`battery/telemetry`](telemetry.md) still counts them as requests to `/mcp`, and an app on GoFastr v0.102.0 or older logs them too.
 
 An app that turned the log tools on itself (`EnableMCP: true`) gives its lines only to callers its gate lets in, an admin by default. Outside `gofastr dev` the tab reads the log when you open it or press **Refresh**.
 

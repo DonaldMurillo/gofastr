@@ -328,6 +328,8 @@ Meridian screenshot `on_change` line on `ui` and `ui.styling`).
   tokens**: never inline CSS into a page, an app, or the generator.
   Aesthetics ship as components + tokens, so every surface inherits them.
 - New island? Use `core-ui/widget` builder.
+- Uploading the DevTools extension to the Chrome Web Store or Edge
+  Add-ons? [`docs/devtools-store.md`](devtools-store.md).
 - Theme tokens? `framework/ui/theme` for the canonical theme;
   `core-ui/style` for the underlying machinery.
 - Entity model, columns, relations, validators, EntityDeclaration?

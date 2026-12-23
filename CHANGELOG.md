@@ -33,7 +33,8 @@ few lines, and link the PR or the docs page for the rest.
   Under `gofastr dev` it also follows the server's log and shows the page's
   Go type and source file and the app's pages. The extension asks for no
   permission. The access log of `battery/log` leaves out the panel's own calls
-  under `gofastr dev`.
+  under `gofastr dev`. Each release carries the extension as
+  `gofastr-devtools.zip`, and `gofastr devtools --zip=<file>` makes one.
   See [Browser DevTools panel](framework/docs/content/devtools.md).
 
 - **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab

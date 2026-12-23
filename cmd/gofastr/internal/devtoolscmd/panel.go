@@ -82,8 +82,8 @@ func pageView() render.HTML {
 		table("regions", "Islands, polls, widgets and components", "Nothing the runtime drives is on this page.",
 			ui.Column{Key: "kind", Header: "Kind", Fit: true, Phone: ui.PhoneLead},
 			ui.Column{Key: "name", Header: "Name", Wrap: true, Phone: ui.PhoneTitle},
-			ui.Column{Key: "detail", Header: "Detail", Wrap: true, Phone: ui.PhoneSubtitle},
-			ui.Column{Key: "element", Header: "Element", Wrap: true, Phone: ui.PhoneDetail},
+			ui.Column{Key: "detail", Header: "Detail", Wrap: true, Phone: ui.PhoneDetail},
+			ui.Column{Key: "element", Header: "Element", Wrap: true, Phone: ui.PhoneSubtitle},
 			ui.Column{Key: "inspect", Header: "", Fit: true, Phone: ui.PhoneEnd},
 		))
 }
@@ -148,8 +148,8 @@ func serverView() render.HTML {
 		}}),
 		table("pages", "Pages", "The app registers no pages.",
 			ui.Column{Key: "path", Header: "Path", Wrap: true, Phone: ui.PhoneTitle},
-			ui.Column{Key: "type", Header: "Screen", Wrap: true, Phone: ui.PhoneSubtitle},
-			ui.Column{Key: "source", Header: "Source", Wrap: true, Phone: ui.PhoneDetail},
+			ui.Column{Key: "type", Header: "Screen", Wrap: true, Phone: ui.PhoneDetail},
+			ui.Column{Key: "source", Header: "Source", Wrap: true, Phone: ui.PhoneSubtitle},
 			ui.Column{Key: "policies", Header: "Policies", Fit: true, Align: "end"},
 		),
 	))
@@ -173,7 +173,8 @@ func value(id string) render.HTML {
 }
 
 // table is a kit table with the one row panel.js copies for each value, and
-// the empty state it shows for none.
+// the empty state it shows for none. A value that can be long goes in the
+// title or subtitle slot, the ones that give way in a docked panel.
 func table(id, caption, empty string, columns ...ui.Column) render.HTML {
 	cells := make(map[string]render.HTML, len(columns))
 	for _, c := range columns {
