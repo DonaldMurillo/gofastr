@@ -20,7 +20,10 @@ func runHarnessMCP(args []string) {
 	profilePath := fs.String("profile", "", "explicit profile TOML path")
 	requiredToken := fs.String("required-token", "", "if set, GOFASTR_HARNESS_TOKEN env must match")
 	allowRepoSecrets := fs.Bool("allow-repo-secrets", false, "use provider keys from this repository's .harness-secrets/env without a remembered approval")
-	_ = fs.Parse(args)
+	if err := parseNoExtras(fs, args, os.Stderr); err != nil {
+		cli.OsExit(2)
+		return
+	}
 
 	xdgConfig, xdgState, err := harnessDirs()
 	if err != nil {

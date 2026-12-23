@@ -72,6 +72,9 @@ ZAI_API_KEY=zai_... GOFASTR_HARNESS_PASSPHRASE="$GOFASTR_HARNESS_PASSPHRASE" \
   gofastr harness --prompt "ping"
 ```
 
+The `--prompt` run exits 1 when the turn fails: the provider refused the
+key, the stream broke off, or a tool call returned an error.
+
 ### Step 2: add the MCP server entry to Claude Code's config
 
 Edit `~/Library/Application Support/Claude/claude_desktop_config.json`

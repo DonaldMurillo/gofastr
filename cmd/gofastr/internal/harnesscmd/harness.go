@@ -55,10 +55,22 @@ func parseHarnessFlags(args []string, out io.Writer) (harnessFlags, error) {
 	fs.BoolVar(&f.logToStderr, "log-to-stderr", false, "also write logs to stderr")
 	fs.StringVar(&f.logLevel, "log-level", "", "per-component level overrides (engine=debug,...)")
 	fs.StringVar(&f.prompt, "prompt", "", "send a single prompt and exit (handy for smoke tests)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseNoExtras(fs, args, out); err != nil {
 		return harnessFlags{}, err
 	}
 	return f, nil
+}
+
+func parseNoExtras(fs *flag.FlagSet, args []string, out io.Writer) error {
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		return nil
+	}
+	err := fmt.Errorf("gofastr %s: unexpected argument %q", fs.Name(), fs.Arg(0))
+	cli.Fprintln(out, err)
+	return err
 }
 
 func RunHarness(args []string) {
@@ -79,15 +91,16 @@ func RunHarness(args []string) {
 		cli.OsExit(2)
 		return
 	}
-	runHarnessBoot(f)
+	if !runHarnessBoot(f) {
+		cli.OsExit(1)
+	}
 }
 
-func runHarnessBoot(f harnessFlags) {
+func runHarnessBoot(f harnessFlags) bool {
 	xdgConfig, xdgState, err := harnessDirs()
 	if err != nil {
 		cli.Fprintf(os.Stderr, "gofastr harness: %v\n", err)
-		cli.OsExit(1)
-		return
+		return false
 	}
 
 	loadRepoSecrets(xdgConfig, f.allowRepoSecrets, isTTY(os.Stdin) && isTTY(os.Stderr), os.Stdin, os.Stderr)
@@ -95,7 +108,7 @@ func runHarnessBoot(f harnessFlags) {
 	prof, err := loadProfile(f.useFramework, f.profilePath)
 	if err != nil {
 		cli.Fprintln(os.Stderr, err)
-		cli.OsExit(1)
+		return false
 	}
 
 	logger, closeLogger := buildLogger(xdgState, f.logToStderr, f.logLevel)
@@ -105,7 +118,7 @@ func runHarnessBoot(f harnessFlags) {
 	machineKey, err := machineKeyFromEnv()
 	if err != nil {
 		cli.Fprintln(os.Stderr, err)
-		cli.OsExit(1)
+		return false
 	}
 
 	cfg := xharness.Config{
@@ -120,39 +133,38 @@ func runHarnessBoot(f harnessFlags) {
 	}
 	if cfg.CredstorePass == "" && len(cfg.MachineKey) == 0 {
 		fmt.Fprintf(os.Stderr, "gofastr harness: %s\n", noCredstoreKeyHelp)
-		cli.OsExit(1)
-		return
+		return false
 	}
 	h, err := xharness.New(cfg)
 	if err != nil {
 		cli.Fprintf(os.Stderr, "gofastr harness: %v\n", err)
-		cli.OsExit(1)
+		return false
 	}
 	defer h.Shutdown()
 
 	if f.strictPerms {
 		h.Perms.StrictPermissions = true
 	}
-	runHarnessSession(h, prof, logger, f)
+	return runHarnessSession(h, prof, logger, f)
 }
 
-func runHarnessSession(h *xharness.Harness, prof *profile.Profile, logger *logging.Logger, f harnessFlags) {
+func runHarnessSession(h *xharness.Harness, prof *profile.Profile, logger *logging.Logger, f harnessFlags) bool {
 	prov, modelID := resolveDefaultModel(h, prof)
 	if prov == nil {
 		cli.Fprintf(os.Stderr, "harness: no provider matches %q\n", prof.DefaultModel)
-		cli.OsExit(1)
+		return false
 	}
 
 	sess, err := h.CreateSession(prov, modelID)
 	if err != nil {
 		cli.Fprintln(os.Stderr, err)
-		cli.OsExit(1)
+		return false
 	}
 
 	c := inproc.New(ids.NewClientID(), control.IdentityHuman, h.Mux.EngineFor(sess).Bus, h.Mux)
 	if err := h.Mux.Attach(sess, c); err != nil {
 		cli.Fprintln(os.Stderr, err)
-		cli.OsExit(1)
+		return false
 	}
 	defer c.Close()
 
@@ -162,8 +174,7 @@ func runHarnessSession(h *xharness.Harness, prof *profile.Profile, logger *loggi
 	}
 
 	if f.prompt != "" {
-		runSingle(c, sess, f.prompt)
-		return
+		return runSingle(c, sess, f.prompt)
 	}
 	if isTTY(os.Stdin) {
 		t := tui.New(c, sess)
@@ -173,10 +184,11 @@ func runHarnessSession(h *xharness.Harness, prof *profile.Profile, logger *loggi
 		t.WebToken = webToken
 		if err := t.Run(context.Background()); err != nil {
 			cli.Fprintln(os.Stderr, err)
+			return false
 		}
-		return
+		return true
 	}
-	runREPL(c, sess)
+	return runREPL(c, sess)
 }
 
 func maybeStartWebSidecar(h *xharness.Harness, sess ids.SessionID, logger *logging.Logger, f harnessFlags) (string, string, func()) {
@@ -290,7 +302,7 @@ func resolveDefaultModel(h *xharness.Harness, prof *profile.Profile) (provider.P
 	return nil, ""
 }
 
-func runSingle(c *inproc.Client, sess ids.SessionID, prompt string) {
+func runSingle(c *inproc.Client, sess ids.SessionID, prompt string) bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sub := c.Subscribe(ctx)
@@ -299,12 +311,13 @@ func runSingle(c *inproc.Client, sess ids.SessionID, prompt string) {
 		Content:   engine.SimpleInput(prompt),
 	}); err != nil {
 		cli.Fprintln(os.Stderr, err)
-		return
+		return false
 	}
-	streamOneTurn(sub)
+	_, ok := streamOneTurn(sub)
+	return ok
 }
 
-func runREPL(c *inproc.Client, sess ids.SessionID) {
+func runREPL(c *inproc.Client, sess ids.SessionID) bool {
 	fmt.Fprintln(os.Stderr, "gofastr harness: interactive REPL. Ctrl-D to exit.")
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 64*1024), 1<<20)
@@ -314,10 +327,11 @@ func runREPL(c *inproc.Client, sess ids.SessionID) {
 	for {
 		fmt.Fprint(os.Stderr, "> ")
 		if !scanner.Scan() {
-			if err := scanner.Err(); err != nil {
+			err := scanner.Err()
+			if err != nil {
 				cli.Fprintf(os.Stderr, "\nread input: %v\n", err)
 			}
-			return
+			return err == nil
 		}
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -330,11 +344,21 @@ func runREPL(c *inproc.Client, sess ids.SessionID) {
 			cli.Fprintln(os.Stderr, err)
 			continue
 		}
-		streamOneTurn(sub)
+		if ended, _ := streamOneTurn(sub); !ended {
+			skipToTurnEnd(sub)
+		}
 	}
 }
 
-func streamOneTurn(sub <-chan control.EventEnvelope) {
+func skipToTurnEnd(sub <-chan control.EventEnvelope) {
+	for env := range sub {
+		if env.Kind == "TurnEnded" {
+			return
+		}
+	}
+}
+
+func streamOneTurn(sub <-chan control.EventEnvelope) (ended, ok bool) {
 	for env := range sub {
 		switch env.Kind {
 		case "TextDelta":
@@ -344,13 +368,20 @@ func streamOneTurn(sub <-chan control.EventEnvelope) {
 			}
 		case "TurnEnded":
 			fmt.Println()
-			return
+			e, _ := control.DecodeEvent(env)
+			end, _ := e.(control.TurnEnded)
+			if end.Reason == "error" || end.Reason == "cancelled" {
+				cli.Fprintf(os.Stderr, "[error] turn ended: %s\n", end.Reason)
+				return true, false
+			}
+			return true, true
 		case "Error":
 			e, _ := control.DecodeEvent(env)
 			cli.Fprintf(os.Stderr, "\n[error] %v\n", e)
-			return
+			return false, false
 		}
 	}
+	return true, false
 }
 
 func mustGetwd() string {

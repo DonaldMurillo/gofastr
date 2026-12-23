@@ -209,6 +209,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr harness --prompt` exits 1 when the model request fails; it exited 0. With
+  piped input, the prompt after a failed one prints its answer again.
+- `gofastr harness creds add` refuses an empty secret, which replaced a good key when a
+  shell variable was not set. `creds delete` fails for a credential that is not stored.
+- `gofastr harness`, `harness mcp` and `harness creds` stop with exit code 2 at an
+  argument they do not know, and no longer ignore it.
 - Kiln: an edit that is refused because of the rows leaves nothing behind in the
   preview. The join table of a new relation, or the columns of an entity moving
   into another table, stayed there until the next reload.

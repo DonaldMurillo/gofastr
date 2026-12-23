@@ -13,11 +13,18 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider/credstore"
 )
 
+var credsWords = map[string]int{"add": 3, "list": 0, "delete": 2, "del": 2, "rm": 2}
+
 func runHarnessCreds(args []string) {
 	if len(args) == 0 {
 		cli.Fail("Subcommand required.")
 		cli.Info("Usage: gofastr harness creds [add|list|delete]")
 		cli.OsExit(1)
+		return
+	}
+	if most, known := credsWords[args[0]]; known && len(args)-1 > most {
+		cli.Fail("creds %s takes %d arguments, got %d; quote a value that holds spaces.", args[0], most, len(args)-1)
+		cli.OsExit(2)
 		return
 	}
 	switch args[0] {
@@ -63,11 +70,14 @@ func runHarnessCredsAdd(args []string) {
 }
 
 func resolveCredSecret(literal string) (string, error) {
+	if strings.TrimSpace(literal) == "" {
+		return "", errors.New("the secret is empty (an unset variable?); nothing was stored")
+	}
 	if literal != "-" {
 		fmt.Fprintln(os.Stderr, "warning: a secret passed as an argument is visible to every local process via ps; prefer GOFASTR_HARNESS_SECRET or `add <provider> <account> -` (reads the secret from stdin)")
 		return literal, nil
 	}
-	if env := os.Getenv("GOFASTR_HARNESS_SECRET"); env != "" {
+	if env := os.Getenv("GOFASTR_HARNESS_SECRET"); strings.TrimSpace(env) != "" {
 		return env, nil
 	}
 	data, err := io.ReadAll(os.Stdin)
@@ -124,6 +134,11 @@ func runHarnessCredsDelete(args []string) {
 	store, err := openCredstore()
 	if err != nil {
 		cli.Fail("Cannot open credstore: %v", err)
+		cli.OsExit(1)
+		return
+	}
+	if _, err := store.Get(provider, account); errors.Is(err, credstore.ErrNotFound) {
+		cli.Fail("No credential stored for %s/%s; `gofastr harness creds list` shows the stored ones", provider, account)
 		cli.OsExit(1)
 		return
 	}
