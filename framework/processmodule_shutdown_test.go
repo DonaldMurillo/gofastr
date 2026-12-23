@@ -219,6 +219,72 @@ func TestCloseRefusesALateChild(t *testing.T) {
 	if os.Getenv(pmtestkit.EnvName) != "" {
 		return
 	}
+	sup, runner := supervisorMidSpawn(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := sup.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(runner.gate)
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		sl := sup.Slot("demo")
+		sl.mu.RLock()
+		child, state := sl.child, sl.state
+		sl.mu.RUnlock()
+		if child != nil || state == StateReady {
+			t.Fatalf("a child started after Close was installed (state %s)", state)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if runner.child.Load() == nil {
+		t.Fatal("the runner never started the late child, so the refusal went untested")
+	}
+}
+
+// Close and Drain returned while a spawn was still inside the runner, so a
+// host that exited next, as one whose port is taken does, left the child's
+// scratch dir behind and could leave the child running.
+func TestStopWaitsForASpawnInFlight(t *testing.T) {
+	if os.Getenv(pmtestkit.EnvName) != "" {
+		return
+	}
+	for name, stop := range map[string]func(*ProcessModuleSupervisor, context.Context) error{
+		"Close": (*ProcessModuleSupervisor).Close,
+		"Drain": (*ProcessModuleSupervisor).Drain,
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmp := t.TempDir()
+			for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+				t.Setenv(k, tmp)
+			}
+			sup, runner := supervisorMidSpawn(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			stopped := make(chan struct{})
+			go func() { _ = stop(sup, ctx); close(stopped) }()
+			select {
+			case <-stopped:
+				t.Error("it returned while the runner was still starting a child")
+			case <-time.After(200 * time.Millisecond):
+			}
+			close(runner.gate)
+			<-stopped
+			if left, _ := filepath.Glob(filepath.Join(tmp, "gofastr-module-*")); len(left) > 0 {
+				t.Errorf("it left scratch dirs: %v", left)
+			}
+			if runner.child.Load() == nil {
+				t.Error("the runner had not started the child when it returned")
+			}
+		})
+	}
+}
+
+// supervisorMidSpawn returns a supervisor whose runner is inside Start until
+// its gate closes.
+func supervisorMidSpawn(t *testing.T) (*ProcessModuleSupervisor, *gatedRunner) {
+	t.Helper()
 	runner := &gatedRunner{
 		inner:   &envRunner{inner: &TrustedProcessRunner{}, env: pmtestkit.Env(pmtestkit.ModeEcho, nil)},
 		entered: make(chan struct{}, 1),
@@ -243,27 +309,7 @@ func TestCloseRefusesALateChild(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the spawn never reached the runner")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := sup.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-	close(runner.gate)
-
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		sl := sup.Slot(d.Name)
-		sl.mu.RLock()
-		child, state := sl.child, sl.state
-		sl.mu.RUnlock()
-		if child != nil || state == StateReady {
-			t.Fatalf("a child started after Close was installed (state %s)", state)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if runner.child.Load() == nil {
-		t.Fatal("the runner never started the late child, so the refusal went untested")
-	}
+	return sup, runner
 }
 
 // Close killed the children but never reaped them, and the runner removes
