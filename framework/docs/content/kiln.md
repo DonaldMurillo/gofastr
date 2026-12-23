@@ -70,9 +70,14 @@ entity an edit would leave before they apply it. An entity the runtime would
 refuse is answered with a `validation` error, or a `conflict` when two names
 collide, that names the part to change and says what is allowed: for example
 a field type the runtime does not have, an enum without `values`, a default
-its own field would refuse, a table name with a space in it, or
-`search_fields`, `cursor_field` or an index naming a field the entity does
-not have, which includes a field `delete_field` is asked to remove.
+its own field would refuse, a `pattern` that is not a regular expression, a
+table name with a space in it, a relation that names no entity, an index with
+no columns, or `search_fields`, `cursor_field` or an index naming a field the
+entity does not have, which includes a field `delete_field` is asked to
+remove. A clash with another entity or with the rows is answered the same way,
+for example an index named like a table, a `many_to_many` whose `through` is an
+entity's table without the key columns, or an `id` made an int while rows hold
+text ids.
 `EntityConfig` in `kiln/render` is what the tools read an entity with: it
 returns the `framework.EntityConfig` a world entity becomes.
 

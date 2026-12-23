@@ -99,6 +99,39 @@ var wrongEntities = map[string]struct{ wrong, names, hint, right string }{
 	"two indexes with one name": {
 		`"indices":[{"name":"i","columns":["a"]},{"name":"i","columns":["b"]}],"fields":[{"name":"a","type":"string"},{"name":"b","type":"string"}]`, "named i", "name",
 		`"indices":[{"name":"i","columns":["a"]},{"columns":["b"]}],"fields":[{"name":"a","type":"string"},{"name":"b","type":"string"}]`},
+	"index without columns": {
+		`"indices":[{"name":"i","columns":[]}],"fields":[{"name":"title","type":"string"}]`, `index "i" names no columns`, "in columns",
+		`"indices":[{"name":"i","columns":["title"]}],"fields":[{"name":"title","type":"string"}]`},
+	"index column named twice": {
+		`"indices":[{"columns":["title","title"]}],"fields":[{"name":"title","type":"string"}]`, `"title" twice`, "once",
+		`"indices":[{"columns":["title"]}],"fields":[{"name":"title","type":"string"}]`},
+	"index name SQLite keeps": {
+		`"indices":[{"name":"sqlite_i","columns":["title"]}],"fields":[{"name":"title","type":"string"}]`, `"sqlite_i"`, "sqlite_",
+		`"indices":[{"name":"i","columns":["title"]}],"fields":[{"name":"title","type":"string"}]`},
+	"index named like a table": {
+		`"indices":[{"name":"authors","columns":["title"]}],"fields":[{"name":"title","type":"string"}]`, "a table named authors", "differently",
+		`"indices":[{"name":"by_title","columns":["title"]}],"fields":[{"name":"title","type":"string"}]`},
+	"relation without an entity": {
+		`"fields":[],"relations":[{"name":"writers","type":"has_many"}]`, `"writers" names no entity`, "in entity",
+		`"fields":[],"relations":[{"name":"writers","type":"has_many","entity":"authors"}]`},
+	"pivot to an entity that is not there": {
+		`"fields":[],"relations":[{"name":"labels","type":"many_to_many","entity":"labels","through":"pairs","local_key":"a_id","foreign_key_target":"b_id"}]`, `"labels" needs entity "labels"`, "add that entity first",
+		`"fields":[],"relations":[{"name":"labels","type":"many_to_many","entity":"authors","through":"pairs","local_key":"a_id","foreign_key_target":"b_id"}]`},
+	"pivot SQLite keeps": {
+		`"fields":[],"relations":[{"name":"writers","type":"many_to_many","entity":"authors","through":"sqlite_pairs","local_key":"a_id","foreign_key_target":"b_id"}]`, `"writers"`, "sqlite_",
+		`"fields":[],"relations":[{"name":"writers","type":"many_to_many","entity":"authors","through":"pairs","local_key":"a_id","foreign_key_target":"b_id"}]`},
+	"pivot in an entity's table without its columns": {
+		`"fields":[],"relations":[{"name":"writers","type":"many_to_many","entity":"authors","through":"authors","local_key":"a_id","foreign_key_target":"id"}]`, `entity "authors", which has no field "a_id"`, "no entity uses in through",
+		`"fields":[],"relations":[{"name":"writers","type":"many_to_many","entity":"authors","through":"pairs","local_key":"a_id","foreign_key_target":"b_id"}]`},
+	"pivot in an entity's table spelled otherwise": {
+		`"fields":[],"relations":[{"name":"writers","type":"many_to_many","entity":"authors","through":"main.authors","local_key":"name","foreign_key_target":"id"}]`, `"main.authors"`, "spell through",
+		`"fields":[],"relations":[{"name":"writers","type":"many_to_many","entity":"authors","through":"authors","local_key":"name","foreign_key_target":"id"}]`},
+	"pattern that is no expression": {
+		`"fields":[{"name":"code","type":"string","pattern":"(a"}]`, `"code" has the pattern "(a"`, "regexp",
+		`"fields":[{"name":"code","type":"string","pattern":"(a)"}]`},
+	"file field file storage cannot name": {
+		`"fields":[{"name":"con","type":"file"}]`, `"con"`, "rename it",
+		`"fields":[{"name":"icon","type":"file"}]`},
 	"camelCase over a runtime column": {
 		`"fields":[{"name":"createdAt","type":"timestamp"}]`, `"createdAt" and "created_at"`, "leave out one",
 		`"fields":[]`},
@@ -133,6 +166,64 @@ func TestWrongEntityNamesWhatToChange(t *testing.T) {
 	}
 }
 
+// An edit refused because of another entity, or of the rows, names both sides
+// of the clash. Each of these used to answer "internal error".
+func TestEditClashNamesWhatToChange(t *testing.T) {
+	update := func(name, body string) func(*testing.T, *protocol.Tools) protocol.Result {
+		return func(t *testing.T, tools *protocol.Tools) protocol.Result {
+			approve(t, tools, "p1", "update_entity", name)
+			return tools.UpdateEntity(t.Context(), protocol.UpdateEntityArgs{Entity: decodeEntity(t, name, body), PlanID: "p1"})
+		}
+	}
+	add := func(name, body string) func(*testing.T, *protocol.Tools) protocol.Result {
+		return func(t *testing.T, tools *protocol.Tools) protocol.Result {
+			return tools.AddEntity(t.Context(), protocol.AddEntityArgs{Entity: decodeEntity(t, name, body)})
+		}
+	}
+	for name, tc := range map[string]struct {
+		edit        func(*testing.T, *protocol.Tools) protocol.Result
+		names, hint string
+	}{
+		"id made an int over text ids": {update("notes", `"fields":[{"name":"id","type":"int"}]`), "notes.id", "uuid or a string"},
+		"seed with a text id for an int": {func(t *testing.T, tools *protocol.Tools) protocol.Result {
+			return tools.AddSeed(t.Context(), protocol.AddSeedArgs{Seed: &world.Seed{Entity: "counted", Rows: []map[string]any{{"id": "secret"}}}})
+		}, "counted.id", "whole number"},
+		"table named like an index":            {add("tags", `"table":"idx_notes_author_id","fields":[]`), "an index named idx_notes_author_id", "differently"},
+		"file field on an entity with a colon": {add("a:b", `"table":"ab","fields":[{"name":"scan","type":"file"}]`), `named "a:b"`, "rename it"},
+		"add_field of a file on such an entity": {func(t *testing.T, tools *protocol.Tools) protocol.Result {
+			return tools.AddField(t.Context(), protocol.AddFieldArgs{Entity: "c:d", Field: world.Field{Name: "scan", Type: "image"}})
+		}, `named "c:d"`, "rename it"},
+		"delete of a many_to_many target": {func(t *testing.T, tools *protocol.Tools) protocol.Result {
+			approve(t, tools, "p1", "delete_entity", "labels")
+			return tools.DeleteEntity(t.Context(), protocol.DeleteEntityArgs{Name: "labels", PlanID: "p1"})
+		}, `"labels" needs entity "labels"`, "remove the relation"},
+		"join entity losing a key": {update("pairs", `"fields":[{"name":"a_id","type":"uuid"}]`), `entity "pairs", which has no field "b_id"`, "foreign_key_target"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tools, d := authorWithTheSameName(t)
+			for _, e := range []struct{ name, body string }{
+				{"counted", `"fields":[{"name":"id","type":"int"}]`},
+				{"c:d", `"table":"cd","fields":[]`},
+				{"labels", `"fields":[]`},
+				{"pairs", `"fields":[{"name":"a_id","type":"uuid"},{"name":"b_id","type":"uuid"}]`},
+				{"items", `"fields":[],"relations":[{"name":"labels","type":"many_to_many","entity":"labels","through":"item_labels","local_key":"a_id","foreign_key_target":"b_id"},
+					{"name":"writers","type":"many_to_many","entity":"authors","through":"pairs","local_key":"a_id","foreign_key_target":"b_id"}]`},
+			} {
+				mustOK(t, "add "+e.name, add(e.name, e.body)(t, tools))
+			}
+			before := databaseOf(t, d)
+			r := tc.edit(t, tools)
+			refusedNaming(t, r, tc.names, tc.hint)
+			if strings.Contains(r.Error+r.Hint, "secret") {
+				t.Errorf("the refusal repeats a row's value: %+v", r)
+			}
+			if after := databaseOf(t, d); after != before {
+				t.Errorf("the refused edit left\n%s\nit was\n%s", after, before)
+			}
+		})
+	}
+}
+
 func refusedNaming(t *testing.T, r protocol.Result, names, hint string) {
 	t.Helper()
 	if r.OK || (r.Kind != "validation" && r.Kind != "conflict") || !strings.Contains(r.Error, names) || !strings.Contains(r.Hint, hint) {
@@ -151,6 +242,8 @@ func TestWrongFieldNamesWhatToChange(t *testing.T) {
 			world.Field{Name: "state", Type: "enum", Values: []string{"open"}}},
 		"default of another type": {world.Field{Name: "n", Type: "int", Default: "many"}, "the default many", "or leave it out",
 			world.Field{Name: "n", Type: "int"}},
+		"pattern that is no expression": {world.Field{Name: "code", Type: "string", Pattern: "[a"}, `the pattern "[a"`, "regexp",
+			world.Field{Name: "code", Type: "string", Pattern: "[a]"}},
 		"camelCase over a runtime column": {world.Field{Name: "updatedAt", Type: "timestamp"}, `"updated_at"`, "rename",
 			world.Field{Name: "edited_at", Type: "timestamp"}},
 	} {
