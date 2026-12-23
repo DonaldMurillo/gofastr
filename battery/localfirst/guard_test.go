@@ -10,7 +10,9 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
 // later is what a handler of the browser's copy hands to work that runs on
@@ -256,6 +258,69 @@ func TestAHandOverGivesUpOnAConnection(t *testing.T) {
 	err = b.copy.b.device.inPeace(t.Context(), func(context.Context, *sql.Tx) error { return nil })
 	if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 2*gateLimit {
 		t.Errorf("%v after %v, want %v", err, took, context.DeadlineExceeded)
+	}
+}
+
+// SQL without its request's context is not stopped, and what it adds for
+// somebody else than the copy's person goes no further.
+func TestSecurity_ARowOfSomebodyElseIsNotSent(t *testing.T) {
+	t.Parallel()
+	s, b := anaAndBen(t, variant{})
+	her := b.id()
+	b.signIn("ben@example.com")
+	b.sync()
+	b.visit()
+	if _, err := b.copy.db.ExecContext(t.Context(), addTask, testID(1), her, "Ana's"); err != nil {
+		t.Fatal(err)
+	}
+	b.create("tasks", map[string]any{"title": "Ben's"})
+	b.sync()
+	for name, h := range map[string]*half{"the server": s, "the copy": b.copy} {
+		var got string
+		if err := h.db.QueryRowContext(t.Context(), `SELECT group_concat(title) FROM tasks`).Scan(&got); err != nil || got != "Ben's" {
+			t.Errorf("%s has the tasks %q: %v", name, got, err)
+		}
+	}
+	if n, refused, err := b.copy.b.device.unsent(t.Context()); n+refused != 0 || err != nil {
+		t.Errorf("%d unsent and %d refused changes are left: %v", n, refused, err)
+	}
+}
+
+// A row the server sent may be somebody else's, and what became of an edit of it is told.
+func TestAnEditOfARowOnlyToReadIsRefused(t *testing.T) {
+	t.Parallel()
+	v := variant{names: []string{"notes"}, more: func(app *framework.App, _ bool) {
+		app.Entity("notes", framework.EntityConfig{Scope: &entity.ScopeConfig{OwnerField: "user_id", CrossOwnerRead: "tags:read"},
+			Fields: []schema.Field{{Name: "user_id", Type: schema.String}, {Name: "title", Type: schema.String}}})
+	}}
+	s := startServer(t, sqliteDB(t), v)
+	register(t, s, ana, "reader")
+	if _, err := s.db.ExecContext(t.Context(), `INSERT INTO notes (id, user_id, title) VALUES ($1, 'ben', $2)`, testID(1), "Ben's"); err != nil {
+		t.Fatal(err)
+	}
+	b := signedIn(t, s, ana, v)
+	if _, err := b.copy.db.ExecContext(t.Context(), `UPDATE notes SET title = 'Mine'`); err != nil {
+		t.Fatal(err)
+	}
+	b.sync()
+	if list, err := b.copy.b.device.refusedChanges(t.Context()); err != nil || len(list) != 1 {
+		t.Errorf("the refused changes are %v: %v", list, err)
+	}
+}
+
+func TestSecurity_ARowOfAnotherTenantIsNotSent(t *testing.T) {
+	t.Parallel()
+	v, _ := inTenant("acme", &entity.ScopeConfig{MultiTenant: true})
+	s, b := anaOn(t, v)
+	for n, tenant := range []string{"acme", "", "globex"} {
+		if _, err := b.copy.db.ExecContext(t.Context(), `INSERT INTO notes (id, tenant_id, text) VALUES ($1, $2, 'of ' || $2)`, testID(n), tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.sync()
+	var got string
+	if err := s.db.QueryRowContext(t.Context(), `SELECT group_concat(text) FROM (SELECT text FROM notes ORDER BY text)`).Scan(&got); err != nil || got != "of ,of acme" {
+		t.Errorf("the server has the notes %q: %v", got, err)
 	}
 }
 

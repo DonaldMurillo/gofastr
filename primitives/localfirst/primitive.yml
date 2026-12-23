@@ -59,8 +59,9 @@ invariants:
       - test: battery/localfirst.TestEditAndMovesInEitherOrder
       - test: battery/localfirst.TestOrderThatIsRefusedLeavesNothingBehind
   - id: a-change-is-applied-once
-    rule: The copy keeps a change it sent, with its number, until the server answers, and sends it again as it was; the server leaves a receipt with each change it applies, in the same transaction, for the person, the copy, the number and what the change says, and applies or refuses none that has one, though it is in an older build's terms. When a commit fails, the server looks for the receipt, waiting for a commit that is still under way, though the browser hung up. It answers nothing about a change while it cannot tell whether it was applied, before or now. What waited for a commit that was made runs once the receipt is found, and never when the server cannot look. A receipt stays for an hour at least, for the first of two sends can arrive after later changes.
+    rule: The copy keeps a change it sent, with its number, until the server answers, and sends it again as it was; the server leaves a receipt with each change it applies, in the same transaction, for the person, the copy, the number and what the change says, and applies or refuses none that has one, though it is in an older build's terms. When a commit fails, the server looks for the receipt, waiting for a commit that is still under way, though the browser hung up. It answers nothing about a change while it cannot tell whether it was applied, before or now. What waited for a commit that was made runs once the receipt is found, and never when the server cannot look. A receipt stays for an hour at least, for the first of two sends can arrive after later changes. The wait for a commit has a limit.
     enforced_by:
+      - test: battery/localfirst.TestAskingForACommitHasALimit
       - test: battery/localfirst.TestLostAnswerIsAskedForAgain
       - test: battery/localfirst.TestChangesAfterALostAnswer
       - test: battery/localfirst.TestChangeSentAgainIsNotAppliedAgain
@@ -114,8 +115,10 @@ invariants:
       - test: battery/localfirst.TestSecurity_SyncRefusesAnotherSite
       - test: battery/localfirst.TestSecurity_ScopedTokenCannotSync
   - id: a-copy-is-one-persons-in-one-tenant
-    rule: A copy's rows and unsent changes are shown to and sent as only the person and tenant it was made for; another one gets an emptied copy or, while changes are unsent, a page that names none of the rows.
+    rule: A copy's rows and unsent changes are shown to and sent as only the person and tenant it was made for; another one gets an emptied copy or, while changes are unsent, a page that names none of the rows. A new row that names somebody else, or another tenant, in its owner or tenant column was written by code of a person who left; the sync deletes it from the browser, logs that, and does not send it.
     enforced_by:
+      - test: battery/localfirst.TestSecurity_ARowOfSomebodyElseIsNotSent
+      - test: battery/localfirst.TestSecurity_ARowOfAnotherTenantIsNotSent
       - test: battery/localfirst.TestSecurity_AnotherPersonNeverSeesOrSendsTheCopy
       - test: battery/localfirst.TestSecurity_ChangesAreNeverAppliedAsSomebodyElse
       - test: battery/localfirst.TestSecurity_TheCopyIsOfOneTenant
@@ -192,8 +195,9 @@ invariants:
     enforced_by:
       - test: battery/localfirst.TestTheAuthRoutesAreWhereConfigAuthHasThem
   - id: each-side-checks-its-own-token
-    rule: A page of the copy saves in it with the copy's CSRF token. A form that carries the server's goes to the server. An unsafe request of such a page that goes to the server gets the server's token from the worker, but only once a CSRF check of the copy found the copy's token in it, when it is sent through the app's middleware as a request of its own, and never for a request from another site, nor when the server names another person or tenant than the copy's. A page of the copy may hold the server's token, after a part of it came from the server. The copy puts its own in place of it before the app's middleware gets the request, so no check of the app lets by a token other than its cookie's. The copy asks the server for its token when a request brings one that the browser has in a cookie and the copy does not know.
+    rule: A page of the copy saves in it with the copy's CSRF token. A form that carries the server's goes to the server. An unsafe request of such a page that goes to the server gets the server's token from the worker, but only once a CSRF check of the copy found the copy's token in it, when it is sent through the app's middleware as a request of its own, and never for a request from another site, nor when the server names another person or tenant than the copy's. A page of the copy may hold the server's token, after a part of it came from the server. The copy puts its own in place of it before the app's middleware gets the request, so no check of the app lets by a token other than its cookie's. The copy asks the server for its token when a request brings one that the browser has in a cookie and the copy does not know. The check gets no body, since the app's middleware may read it to its end.
     enforced_by:
+      - test: battery/localfirst.TestTheServersTokenLeavesTheBody
       - test: battery/localfirst.TestSecurity_TheCopyChecksTheTokenOfItsPages
       - test: battery/localfirst.TestAPageOfTheCopyPostsToTheServer
       - test: battery/localfirst.TestAPageOfTheCopyPostsAgainBehindASignInWall

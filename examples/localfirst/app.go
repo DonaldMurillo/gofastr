@@ -1,5 +1,6 @@
 // Command localfirst is a to-do app that goes on working without a connection:
-// each person's tasks are kept in their browser and synced with this server.
+// each person's tasks are kept in their browser and synced with this server,
+// by battery/localfirst, which is experimental.
 package main
 
 import (

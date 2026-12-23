@@ -6,10 +6,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
@@ -184,7 +187,7 @@ func (b *batch) place(ctx context.Context, k key) (at placement, err error) {
 			delete(b.placed, k) // it goes once the other is in
 		}
 	}()
-	s, err := b.d.diff(ctx, b.tx, k)
+	s, err := b.diff(ctx, k)
 	if err != nil {
 		return settled, err
 	}
@@ -200,6 +203,43 @@ func (b *batch) place(ctx context.Context, k key) (at placement, err error) {
 		return at, err
 	}
 	return b.add(ctx, *s)
+}
+
+// diff is nil too for a new row that names somebody else than whose copy this
+// is, which goes from the copy: the server would save it as this person's.
+func (b *batch) diff(ctx context.Context, k key) (*sentOp, error) {
+	other, err := b.ofSomebodyElse(ctx, k)
+	switch {
+	case err != nil:
+		return nil, err
+	case other:
+		b.d.app.Logger().ErrorContext(ctx, "localfirst: deleted a new row of another person or tenant than the copy's, and did not send it",
+			"entity", k.entity, "id", k.id)
+		return nil, nil
+	}
+	return b.d.diff(ctx, b.tx, k)
+}
+
+func (b *batch) ofSomebodyElse(ctx context.Context, k key) (yes bool, err error) {
+	e := b.d.entity(k.entity)
+	if e == nil {
+		return false, nil
+	}
+	cfg, args, others := e.ent.Config, []any{k.id, k.entity}, []string{"FALSE"}
+	names := func(column, whose string) {
+		args = append(args, whose)
+		others = append(others, fmt.Sprintf(`%s <> '' AND CAST(%[1]s AS TEXT) <> $%d`, query.QuoteKeyword(column), len(args)))
+	}
+	if cfg.Scope.OwnerField != "" {
+		names(cfg.Scope.OwnerField, b.out.req.User)
+	}
+	if cfg.Scope.MultiTenant {
+		names(cfg.TenantColumn(), b.out.req.Tenant)
+	}
+	err = b.tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s WHERE %s = $1 AND (%s))
+		AND NOT EXISTS (SELECT 1 FROM _localfirst_base WHERE entity = $2 AND id = $1)`,
+		query.QuoteKeyword(e.ent.GetTable()), query.QuoteKeyword(e.ent.KeyColumns()[0]), strings.Join(others, " OR ")), args...).Scan(&yes)
+	return yes, err
 }
 
 // placeParents sees to the rows s points at, and leaves a link out when the row there
