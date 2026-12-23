@@ -88,7 +88,8 @@ func TestWorkflowEdits(t *testing.T) {
 		"stop":                   {"run", "&run=1", flow},
 		"start again":            {"start", "&run=1", startFlow},
 	} {
-		if got := edit(t, tc.what, flow, tc.query); got != tc.want && !strings.Contains(got, tc.want) {
+		got := edit(t, tc.what, flow, tc.query)
+		if refused := strings.HasPrefix(got, "{"); got != tc.want && !(refused && strings.Contains(got, tc.want)) {
 			t.Errorf("%s: %s, want %s", name, got, tc.want)
 		}
 	}
@@ -237,6 +238,13 @@ func TestE2E_Workflow(t *testing.T) {
 	}
 	if errs := sink.errors(); len(errs) > 0 {
 		t.Errorf("console: %s", strings.Join(errs, "\n"))
+	}
+	// The reader sees why a control was refused.
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/examples/workflow?flow="+knot(1)), pageReady(),
+		click(`[data-cui-rpc^="/__site/workflow/add"][data-cui-rpc$="kind=mail"]`), waitFor(`document.body.textContent.includes('A workflow here has 24 steps at most.')`),
+	); err != nil {
+		t.Error("a workflow with 24 steps takes one more, or does not say why not: ", err)
 	}
 }
 

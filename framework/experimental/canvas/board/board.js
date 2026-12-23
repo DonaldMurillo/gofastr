@@ -43,13 +43,13 @@
       for (const side of ['in', 'out']) {
         for (const port of el.querySelectorAll('[data-fui-board-' + side + ']')) {
           const r = port.firstElementChild.getBoundingClientRect();
-          b.ports.set([id, side, port.getAttribute('data-fui-board-' + side)].join('\n'),
+          b.ports.set(JSON.stringify([id, side, port.getAttribute('data-fui-board-' + side)]),
             [(r.left + r.width / 2 - at.left) / scale, (r.top + r.height / 2 - at.top) / scale]);
         }
       }
     }
   }
-  function portOf(b, id, side, port) { return b.ports.get([id, side, port].join('\n')); }
+  function portOf(b, id, side, port) { return b.ports.get(JSON.stringify([id, side, port])); }
   function endOf(b, id, side, port) {
     const [x, y] = b.shown.get(id), [dx, dy] = portOf(b, id, side, port) || [NaN, NaN];
     return [x + dx, y + dy];
@@ -156,6 +156,8 @@
   const roomOf = ({ view }) => [view.clientWidth, view.clientHeight];
   const touched = ({ at, home }) => at.some((v, i) => Math.abs(v - home[i]) > 1);
   const watch = (b) => new ResizeObserver(() => {
+    // Off the page it has no size, and would come back at another zoom.
+    if (!b.view.isConnected) return;
     measure(b);
     if (b.home && !touched(b) && roomOf(b).some((v, i) => v !== b.home[i + 2])) fit(b);
     else draw(b, b.at);

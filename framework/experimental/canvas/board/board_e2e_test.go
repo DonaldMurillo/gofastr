@@ -265,6 +265,13 @@ func TestWiresMeetTheirPorts(t *testing.T) {
 	if got = ask(t, tab, `meets()`); got != "true" {
 		t.Error("the middle of the wire is not between its ports")
 	}
+	// IDs that make one string when a line break joins them are still two ports.
+	const middle = `Object.values(mid(document.querySelector('#middle')))`
+	before := ask(t, tab, middle)
+	chromedptest.MustDo(t, tab, do(`swap((html) => [['b', 'a&#10;out&#10;yes', 'a\\nout\\nyes'], ['yes', 'yes&#10;in&#10;in', 'yes\\nin\\nin']].reduce((html, [id, attr, json]) => html.replace('-node="' + id + '"', '-node="' + attr + '"').replace('-out="' + id + '"', '-out="' + attr + '"').replace('&quot;' + id + '&quot;', '&quot;' + json + '&quot;'), html))`))
+	if got := ask(t, tab, `[document.querySelectorAll('[data-fui-board-node^="a\\a "], [data-fui-board-out^="yes\\a "]').length, `+middle+`]`); got != "2,"+before {
+		t.Errorf("with line breaks in the IDs the wire's middle is at %s, want %s", got, before)
+	}
 }
 
 // A node that grows takes its wires along, and a page read from right to left
@@ -321,6 +328,15 @@ func TestAHiddenBoardIsFittedWhenItShows(t *testing.T) {
 	chromedptest.MustDo(t, tab, do(`document.querySelector('#region').hidden = true; swap((html) => html.replaceAll('id="board', 'id="late'))`),
 		do(`document.querySelector('#region').hidden = false`), poll(`el('a').getBoundingClientRect().width > 0`),
 		poll(`Math.abs(mid(el('a')).x - `+fmt.Sprint(before.X)+`) < 2`))
+
+	// One that comes back to the page is as it was, also before a frame is drawn.
+	const left = `mid(el('a')).x`
+	was := ask(t, tab, left)
+	chromedptest.MustDo(t, tab, do(`document.querySelector('#region').replaceChildren()`), poll(frames),
+		do(`swap((html) => html.replaceAll('id="board', 'id="late')); queueMicrotask(() => { window.back = `+left+`; })`))
+	if got := ask(t, tab, `back`); got != was {
+		t.Errorf("a board that comes back has its first node at %s, want %s", got, was)
+	}
 
 	// One the reader has not touched stays in the middle of a view that changes.
 	const width = `document.querySelector('#region').style.inlineSize = `
@@ -773,7 +789,7 @@ func TestARecordKeepsItsChanges(t *testing.T) {
 	}
 	chromedptest.MustDo(t, tab, visit("1")...)
 	chromedptest.MustDo(t, tab, do(`hold(); for (let i = 0; i < 3; i++) document.querySelector('#board-zoom-in').click()`),
-		do(`el('a', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), do(`el('b', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(`gates.length === 1`))
+		do(`el('a', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), do(`el('b', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(`gates.length === 1`), poll(frames))
 	const place = `zoom() + ' ' + Math.round(mid(el('a')).x)`
 	before := ask(t, tab, place)
 	chromedptest.MustDo(t, tab, visit("2")...)
@@ -857,8 +873,18 @@ func TestTheOtherControlsWait(t *testing.T) {
 	if got := ask(t, tab, waits); got != "5,false,true" {
 		t.Errorf("with a button the app made inert: %s", got)
 	}
-	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/shown')`), poll(`view()?.ariaLabel === 'Only shown' && !!el('a').style.left`), press(button), drop(button), poll(`gates.length === 6`))
-	if got := ask(t, tab, waits); got != "6,false,false" {
+	// Next to a button that has the focus in one control are others that wait.
+	chromedptest.MustDo(t, tab, do(`const box = document.createElement('div'); box.setAttribute('data-cui-rpc-signal', 'board'); `+other+`.before(box); box.append(document.createElement('select'), `+other+`); `+other+`.focus(); `+other+`.click()`), poll(`gates.length === 6`))
+	if got := ask(t, tab, `[document.querySelector('#other').parentNode.inert, document.querySelector('#other').inert, document.querySelector('#other').previousSibling.inert]`); got != "false,false,true" {
+		t.Errorf("around a button that has the focus: %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`gates[5]()`), poll(`!`+other+`.previousSibling.inert`), do(other+`.previousSibling.focus(); `+other+`.click()`), poll(`gates.length === 7`))
+	if got := ask(t, tab, `[document.activeElement === `+other+`.previousSibling, `+other+`.previousSibling.inert]`); got != "true,false" {
+		t.Errorf("a list next to the button keeps the focus, and is inert: %s", got)
+	}
+	chromedptest.MustDo(t, tab, do(`gates[6]()`), poll(`!`+other+`.ariaBusy`))
+	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/shown')`), poll(`view()?.ariaLabel === 'Only shown' && !!el('a').style.left`), press(button), drop(button), poll(`gates.length === 8`))
+	if got := ask(t, tab, waits); got != "8,false,false" {
 		t.Errorf("on a page where the board is only shown: %s", got)
 	}
 }
@@ -889,7 +915,8 @@ func TestADragOfWhatIsGone(t *testing.T) {
 	// The pointer comes up on a node that could have taken the wire, and where
 	// the board was.
 	end := middleOf(t, tab, `el('stuck')`)
-	chromedptest.MustDo(t, tab, press(port), drag(port.by(20, 20)), drag(end), do(renamed), drop(end), do(`swap()`))
+	chromedptest.MustDo(t, tab, press(port), drag(port.by(20, 20)), drag(end), do(renamed), drop(end), do(`swap()`),
+		press(port), do(renamed), drag(port.by(20, 20)), drag(end), drop(end), do(`swap()`))
 	chromedptest.MustDo(t, tab, press(from), drag(from.by(20, 20)), drag(from.by(50, 50)), do(none), drop(from.by(50, 50)), do(`swap()`), poll(frames))
 	if got := ask(t, tab, `[at('b'), gates.length]`); got != "400 40,0" {
 		t.Errorf("the node, and the requests: %s", got)
@@ -913,6 +940,14 @@ func TestAnUpdateKeepsWhatIsTyped(t *testing.T) {
 	chromedptest.MustDo(t, tab, do(fields("new", "")))
 	if got := ask(t, tab, values); got != "1,new,2,true,2,text,," {
 		t.Errorf("after the server changed one the node holds %s", got)
+	}
+	// Two fields can have one name, and boxes come in another order.
+	boxes := func(values ...string) string {
+		return `swap((html) => html.replace('Some text', '` + "Some text<input name=\"note\"><input name=\"note\">" + `' + ['` + strings.Join(values, `', '`) + `'].map((v) => '<input type="checkbox" name="to" value="' + v + '">').join('')))`
+	}
+	chromedptest.MustDo(t, tab, do(boxes("x", "y")), do(`el('b', '[value=x]').checked = true; el('b').querySelectorAll('[name=note]')[1].focus()`), do(boxes("y", "x", "z")))
+	if got := ask(t, tab, `[...el('b').querySelectorAll(':checked')].map((e) => e.value) + ' ' + [...el('b').querySelectorAll('[name=note]')].indexOf(document.activeElement)`); got != "x 1" {
+		t.Errorf("after the boxes changed places the checked ones, and the field with the focus: %s", got)
 	}
 }
 

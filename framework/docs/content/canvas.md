@@ -305,16 +305,16 @@ The nodes are HTML, so a node's `Body` can hold a form, a table or a chart, and 
 
 | `Config` field | What it does |
 |---|---|
-| `ID` | The id of the board's `<div>`, the same each time you render it. The browser finds the reader's zoom and place by it. Required. |
+| `ID` | The id of the board's `<div>`, the same each time you render it and on nothing else in the page. The browser finds the reader's zoom and place by it. Required. |
 | `Label` | What the board shows, for screen readers. Required. |
-| `Nodes` | Each has an `ID`, a `Label` for its title, an `Icon`, the place of its left top corner (`X`, `Y`), a `Body`, and its ports: `In` on the left, `Out` on the right. Give the nodes different labels, such as "Send an email 2": a screen reader user knows the ports and wires by them. Each port has an `ID`, and a `Label` when it is not the only one of its side. |
+| `Nodes` | Each has an `ID` that stays with it, a `Label` for its title, an `Icon`, the place of its left top corner (`X`, `Y`), a `Body`, and its ports: `In` on the left, `Out` on the right. Give the nodes different labels, such as "Send an email 2": a screen reader user knows the ports and wires by them. Each port has an `ID`, and a `Label` when it is not the only one of its side. |
 | `Wires` | Each goes from the port `Out` of the node `From` to the port `In` of the node `To`. `Color` is a `canvas.Color`. `Middle` is HTML at the middle of the wire, such as a button that removes it. |
 | `Move` | The action that gets a node the reader moved. `board.Moved` reads it. Without `Move` the nodes stay where they are, and with it a drag does not select their text. |
 | `Connect` | The action that gets a wire the reader drew. `board.Connected` reads it. Without `Connect` the reader draws none. |
 | `Ctx` | The request's context, which picks the language of the board's own words. The catalog keys start with `board.`. |
 | `Class`, `ExtraAttrs` | Go on the board's `<div>`. The board is 30rem high; a `Class` can change that. |
 
-`Render` panics on a missing or repeated `ID` of the board, a node or a port, a space in the board's `ID`, a missing `Label`, a wire that ends where there is no port, and an action with `WithConfirm`.
+`Render` panics on a missing `ID`, two nodes with one `ID`, two ports with one `ID` on the same side of a node, a space in the board's `ID`, a missing `Label`, a wire that ends where there is no port, and an action with `WithConfirm`.
 
 `board.Moved` and `board.Connected` return a 400 for a change without the IDs of its nodes, and for a place off the board. The IDs come from the browser: check that the nodes are the reader's to change and that the wire makes sense.
 
