@@ -97,9 +97,12 @@ func (b *Browser) report(tab context.Context) (Report, error) {
 		return out, err
 	}
 	out.URL, out.Title, out.Overflow = facts.URL, facts.Title, facts.Overflow
+	if out.Outline, err = outline(tab, origin(out.URL)); err != nil {
+		return out, err
+	}
+	b.log.waitPrinted(tab)
 	out.Console, out.FailedRequests = b.log.unreported()
-	out.Outline, err = outline(tab, origin(out.URL))
-	return out, err
+	return out, nil
 }
 
 type Step struct{ Do, Target, Value string }
@@ -341,7 +344,8 @@ func (b *Browser) Read(ctx context.Context) (Report, error) { return b.Act(ctx, 
 
 // Traffic returns every console line and request since the page was opened.
 func (b *Browser) Traffic(ctx context.Context) (console []string, requests []Request, err error) {
-	err = b.read(ctx, func(context.Context) error {
+	err = b.read(ctx, func(tab context.Context) error {
+		b.log.waitPrinted(tab)
 		console, requests = b.log.all()
 		return nil
 	})

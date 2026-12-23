@@ -40,6 +40,10 @@ invariants:
       - test: cmd/gofastr/internal/devbrowser.TestEveryToolWaitsForTheTabToCatchUp
       - test: cmd/gofastr/internal/devcmd.TestBrowserToolsWaitForTheBuild
       - test: cmd/gofastr/internal/devbrowser.TestARestartIsNoErrorOfThePage
+  - id: console-lines-are-waited-for
+    rule: A page report and the console tool wait up to printBudget for the console lines the page wrote before it answered the tool's last question, which for a report is its outline, and opening a page waits for those of the page before, which it then drops. The log keeps the newest keptLines.
+    enforced_by:
+      - test: cmd/gofastr/internal/devbrowser.TestTheConsoleIsReadToItsLastLine
   - id: a-cancelled-start-leaves-no-browser
     rule: A caller that gives up while the browser starts ends it, and one that ends after the start leaves the tab open.
     enforced_by:
