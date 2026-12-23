@@ -387,7 +387,8 @@ listed with no build tags whatever `GOFLAGS` sets.
 
 Prefer `enforced_by`. Use `judge` alone only for a rule no test or
 analyzer can state. `go run ./cmd/primitives judge --json` lists the questions
-that apply to the files changed against the default base, each with its rule
+that apply to the files changed against the default base, or to the paths
+you name instead (`judge <path>...`), each with its rule
 and files, for a reviewer model to answer. It asks nothing itself and
 costs nothing: questions are limited to changed files on judged
 invariants.
