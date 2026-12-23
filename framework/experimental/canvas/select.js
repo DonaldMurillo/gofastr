@@ -21,15 +21,18 @@
   let id = '', box = null, unsent = false, drag = null, focused, shown = NS._navShown;
   // The form that waits for the answer, by its drawing's id. The runtime drops
   // an answer to a form that has left the page, so a form is in the page only
-  // while its drawing is. An answer can take the drawing's place, and the rest
-  // of its action needs the form: an answered one stays until the next box.
-  const asking = new Map(), answered = new WeakSet(), copies = new WeakMap();
+  // while its drawing is. An answer can take the drawing's place, or the widget
+  // around it, and the rest of its action needs the form: an answered one stays
+  // until its request is over and the reader sends the next box.
+  const asking = new Map(), answered = new WeakSet(), over = new WeakSet();
   const waits = (of) => asking.has(of) && !answered.has(asking.get(of));
   const put = (f, drawing) => (drawing.closest('[data-cui-widget]') || document.body).append(f);
   new MutationObserver(() => asking.forEach((f, of) => {
     const drawing = document.getElementById(of);
-    if (answered.has(f) || !drawing === !f.isConnected) return;
-    if (drawing) put(f, drawing);
+    if (answered.has(f)) {
+      if (!f.isConnected) document.body.append(f);
+    } else if (!drawing === !f.isConnected) return;
+    else if (drawing) put(f, drawing);
     else f.remove();
   })).observe(document.body, { childList: true, subtree: true });
   const seen = new WeakSet();
@@ -40,7 +43,8 @@
 
   // The element over the drawing. Its form is in a template: an app's own form
   // can be around the drawing, and a form in a form breaks both.
-  const area = () => document.getElementById(id)?.querySelector(':scope > ' + SEL);
+  const areaOf = (of) => document.getElementById(of)?.querySelector(':scope > ' + SEL);
+  const area = () => areaOf(id);
   const form = (f) => f.querySelector('template').content.firstElementChild;
   const fields = (el) => [...el.querySelectorAll('input')];
   const size = (f) => f.getAttribute('data-fui-canvas-select').split(' ').map(Number);
@@ -53,8 +57,8 @@
   }
   // The box of the request that is out, or else the server's.
   function sent(f) {
-    const copy = copies.get(f);
-    return taken(f, copy?.hasAttribute('aria-busy') ? copy : undefined);
+    const of = f.parentElement.id, copy = asking.get(of);
+    return taken(f, waits(of) && !over.has(copy) ? copy : undefined);
   }
 
   function show(f, b) {
@@ -106,9 +110,11 @@
   }
   // settle ends a submit. A box the server refused was not sent, and one it did
   // not clear is back.
-  function settle(f, values, ok) {
+  function settle(of, values, ok) {
+    const f = areaOf(of);
+    if (!f) return;
     if (ok) fields(form(f)).forEach((input, i) => { input.value = values[i]; });
-    if (f !== area()) return;
+    if (of !== id) return;
     if (!ok && box) unsent = true;
     else if (!unsent) {
       show(f, box = taken(f));
@@ -121,7 +127,7 @@
   function submit() {
     const f = area();
     if (!f) return;
-    const unit = size(f), b = box && spanOf(box), copy = document.importNode(form(f), true);
+    const unit = size(f), b = box && spanOf(box), copy = document.importNode(form(f), true), mine = id;
     fields(copy).forEach((input, i) => {
       const side = i % 2, least = 1 / unit[side];
       const low = b && Math.min(b[side], 1 - least);
@@ -129,19 +135,23 @@
     });
     unsent = false;
     asking.forEach((old, of) => {
-      if (of !== id && (document.getElementById(of) || waits(of))) return;
+      if (of !== id && (document.getElementById(of) || !over.has(old))) return;
       old.remove();
       asking.delete(of);
     });
     asking.set(id, copy);
-    copies.set(f, copy);
     const values = fields(copy).map((input) => input.value);
     copy.addEventListener('gofastr:formresult', ({ detail }) => {
       answered.add(copy);
-      settle(f, values, detail.ok);
+      settle(mine, values, detail.ok);
     });
     // It is busy until its request ends, which a newer one on its signal does too.
-    new MutationObserver(() => f.parentElement.id === id || show(f, sent(f))).observe(copy, { attributeFilter: ['aria-busy'] });
+    new MutationObserver(() => {
+      if (copy.hasAttribute('aria-busy')) return;
+      over.add(copy);
+      const now = areaOf(mine);
+      if (now && mine !== id) show(now, sent(now));
+    }).observe(copy, { attributeFilter: ['aria-busy'] });
     put(copy, f);
     HTMLFormElement.prototype.requestSubmit.call(copy);
   }
@@ -235,10 +245,10 @@
       seen.add(f);
       const mine = f.parentElement.id === id;
       if (mine && !drag?.moved && !(unsent && focused === id)) {
-        box = taken(f);
+        box = sent(f);
         unsent = false;
       }
-      show(f, mine ? box : taken(f));
+      show(f, mine ? box : sent(f));
       if (f.parentElement.id === focused && document.activeElement === document.body) f.firstElementChild.focus({ preventScroll: true });
       if (mine && drag) f.firstElementChild.setPointerCapture(drag.pointer);
     }
