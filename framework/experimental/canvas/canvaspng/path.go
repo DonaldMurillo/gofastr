@@ -21,8 +21,9 @@ func (m matrix) at(x, y float64) point {
 }
 
 func (m matrix) inverse() (matrix, bool) {
-	det := m.a*m.d - m.b*m.c
-	if det == 0 || math.IsNaN(det) || math.IsInf(det, 0) {
+	ad, bc := m.a*m.d, m.b*m.c
+	det := ad - bc
+	if !(math.Abs(det) > 1e-15*max(math.Abs(ad), math.Abs(bc))) || math.IsInf(det, 0) {
 		return matrix{}, false
 	}
 	return matrix{
