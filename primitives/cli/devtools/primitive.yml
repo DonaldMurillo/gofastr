@@ -19,9 +19,13 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
   - id: recorder-leaves-the-page-as-found
-    rule: page.js undoes its wrapped setSignal and MessageEvent.data, its listeners and its highlight when it stops, and stops by itself when the panel has not pulled for 75 seconds. The highlight goes 3 seconds after the last pull, and at the next one when its element left the page.
+    rule: page.js undoes its wrapped setSignal and MessageEvent.data, its listeners and its highlight when it stops, and stops by itself when the panel has not pulled for 75 seconds. The highlight follows its element at each pull, and goes 3 seconds after the last pull, and at the next one when its element left the page.
     enforced_by:
       - test: cmd/gofastr/internal/devtoolscmd.TestRecorderLeavesThePageAsItFoundIt
+  - id: recorder-reads-no-more-than-it-shows
+    rule: page.js stops reading a signal's value or an event's detail once it has the 2000 characters it shows, so a large value costs the app no more than a small one.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestRecorderReadsNoMoreThanItShows
   - id: every-runtime-event-is-recorded
     rule: page.js records every custom event that core-ui, framework and battery fire under a prefixed name, from a script or from one in a Go string.
     enforced_by:

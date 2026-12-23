@@ -28,16 +28,30 @@ function recordPage() {
     return el.id ? tag + '#' + el.id : tag + (el.classList.length ? '.' + el.classList[0] : '');
   }
 
+  // text reads about as much of a value as it shows, however large the value.
   function text(value) {
     if (value === undefined) return 'undefined';
+    let left = MAX_TEXT;
     try {
       return cut(String(JSON.stringify(value, (_, v) => {
         if (v instanceof Node) return v instanceof Element ? '<' + name(v) + '>' : v.nodeName;
-        return typeof v === 'bigint' ? String(v) + 'n' : v;
+        left--;
+        if (typeof v === 'bigint') return String(v) + 'n';
+        if (typeof v === 'string') {
+          left -= v.length;
+          return cut(v);
+        }
+        return typeof v === 'object' && v ? part(v, Math.max(left, 0)) : v;
       })));
     } catch {
       return '[' + typeof value + ']';
     }
+  }
+
+  function part(object, size) {
+    if (Array.isArray(object)) return object.length > size ? [...object.slice(0, size), '…'] : object;
+    const keys = Object.keys(object);
+    return keys.length > size ? { ...Object.fromEntries(keys.slice(0, size).map((k) => [k, object[k]])), '…': '…' } : object;
   }
 
   function record(kind, detail) {
@@ -158,7 +172,7 @@ function recordPage() {
     stopLater();
     forget();
     if (box.isConnected) {
-      if (lit?.isConnected) keepBox();
+      if (lit?.isConnected) placeBox();
       else unhighlight();
     }
     const out = {
@@ -192,13 +206,18 @@ function recordPage() {
     fade = setTimeout(unhighlight, BOX_MS);
   }
 
+  function placeBox() {
+    const r = lit.getBoundingClientRect();
+    Object.assign(box.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    keepBox();
+  }
+
   function highlight(id) {
     unhighlight();
     lit = element(id);
     if (!lit) return;
-    const r = lit.getBoundingClientRect();
     Object.assign(box.style, {
-      position: 'fixed', inset: 'auto', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px',
+      position: 'fixed', inset: 'auto',
       margin: '0', padding: '0', border: '0', outline: '2px solid #2563eb', background: 'rgb(37 99 235 / .15)',
       pointerEvents: 'none', zIndex: '2147483647',
     });
@@ -206,7 +225,7 @@ function recordPage() {
     box.popover = 'manual';
     document.documentElement.append(box);
     box.showPopover();
-    keepBox();
+    placeBox();
   }
 
   function ask(id, tool, args) {
