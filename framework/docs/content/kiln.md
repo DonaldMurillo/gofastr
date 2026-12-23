@@ -120,6 +120,8 @@ cd app && go test ./...
 ```
 
 Notes on freezing:
+- `--diff` lists everything the journal changed: entities, pages, navigation, theme, hooks, routes, endpoints, seeds, middleware, plugins, helpers and plans, and the names of the changed `app` settings without their values, because `db_url` and the admin settings can hold a password. Control characters from the journal print as `%xx`, so a field default cannot clear or move the terminal it is read on.
+- `--dir` names the directory to write; the default is `build`. An argument that belongs to no flag, as in `kiln freeze myapp`, ends any `kiln` command but `agent` with exit code 2 and changes nothing.
 - Credentialed database URLs are replaced with `${DATABASE_URL}` rather than written into `gofastr.yml`.
 - `app.json_case` must be camelCase (or empty) to freeze for generated clients.
 - Freeze reports map keys with control or invisible characters or invalid UTF-8 before writing any files. Rename the key in the Kiln world and run freeze again.

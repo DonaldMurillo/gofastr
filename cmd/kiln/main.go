@@ -65,6 +65,7 @@ Usage:
   kiln acp   [flags]      HTTP + ACP over stdio
   kiln freeze [flags]     Read journal, emit gofastr.yml + world.json
                           for one-shot owned-Go generation
+                          --dir names the directory to write (default: build)
                           --diff to print a review summary instead of writing
 
 Flags:
@@ -139,7 +140,7 @@ func parseFlags(args []string) runOptions {
   none                       : explicitly run no agent (default if unset)
   "<freeform cmd>"           : custom, e.g. "omp -p --model glm-5.2"
 KILN_URL is injected into the env so the agent can drive the runtime.`)
-	_ = fs.Parse(args)
+	parseOnlyFlags(fs, args, "the flags after it were not read")
 	return runOptions{addr: string(addr), journal: *journalPath, noHTTP: *noHTTP, keepDB: *keepDB, agentCmd: *agentCmd, allowCustom: *allowCustom}
 }
 

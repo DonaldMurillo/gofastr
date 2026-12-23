@@ -209,6 +209,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `kiln freeze --diff` lists every kind of edit. It called the world empty when
+  only the navigation, the theme or the middleware had changed. It also names
+  the JSON names the app really serves (camelCase) and prints no control codes
+  from the journal.
+- `kiln serve`, `mcp`, `acp` and `freeze` stop with exit code 2 at an argument
+  they do not know. `kiln freeze myapp` wrote to `build/` without a word, and
+  flags after such an argument were not read.
 - Kiln says what is wrong with an entity or a field it refuses, such as an enum
   without values, a relation without a target or a `search_fields` entry that
   names no field. It answered only "internal error" before.
