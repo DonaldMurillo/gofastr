@@ -167,9 +167,40 @@ func (f *flow) connect(w wire) error {
 	return nil
 }
 
-// reaches reports whether an order at one step can get to another.
+// reaches reports whether an order at one step can get to another. It looks at
+// each step once: 24 steps can have many thousands of ways between two of them.
 func (f *flow) reaches(from, to int) bool {
-	return from == to || slices.ContainsFunc(f.Wires, func(w wire) bool { return w.From == from && f.reaches(w.To, to) })
+	seen, next := map[int]bool{from: true}, []int{from}
+	for len(next) > 0 && !seen[to] {
+		at := next[0]
+		next = next[1:]
+		for _, w := range f.Wires {
+			if w.From == at && !seen[w.To] {
+				seen[w.To] = true
+				next = append(next, w.To)
+			}
+		}
+	}
+	return seen[to]
+}
+
+// name is what a step is called: its kind, and a number from the second of a
+// kind on.
+func (f *flow) name(id int) string {
+	kind, _ := kindOf(f.step(id).Kind)
+	n := 0
+	for _, s := range f.Steps {
+		if s.Kind == kind.Name {
+			n++
+		}
+		if s.ID == id {
+			break
+		}
+	}
+	if n == 1 {
+		return kind.Label
+	}
+	return kind.Label + " " + strconv.Itoa(n)
 }
 
 func (f *flow) remove(id int) {
@@ -214,11 +245,11 @@ func (f *flow) tidy() {
 	}
 }
 
-// place is where a new step goes: the first free spot, top to bottom and left
-// to right.
+// place is where a new step goes: the first free spot of three columns, from
+// the top down.
 func (f *flow) place() (x, y int) {
 	for i := 0; ; i++ {
-		x, y = 40+300*(i/3), 360-160*(i%3)
+		x, y = 40+300*(i%3), 40+160*(i/3)
 		taken := slices.ContainsFunc(f.Steps, func(s step) bool { return abs(s.X-x) < 240 && abs(s.Y-y) < 140 })
 		if !taken {
 			return x, y
@@ -234,27 +265,32 @@ var sampleOrders = []int{18, 24, 31, 35, 42, 48, 55, 63, 70, 84, 95, 99, 110, 12
 var largeOver = []int{50, 100, 200}
 
 // run sends the sample orders through and counts the ones on each wire. A step
-// passes an order down every wire of the port it leaves by.
+// passes an order down every wire of the port it leaves by, and passes it once,
+// however many wires it came by.
 func (f *flow) run() []int {
 	counts := make([]int, len(f.Wires))
 	order, _ := f.inOrder()
-	at := map[int][]int{}
+	at := map[int][]bool{}
 	for _, s := range order {
-		if kind, _ := kindOf(s.Kind); kind.First {
-			at[s.ID] = sampleOrders
+		kind, _ := kindOf(s.Kind)
+		at[s.ID] = make([]bool, len(sampleOrders))
+		for n, amount := range sampleOrders {
+			at[s.ID][n] = kind.First || slices.ContainsFunc(f.Wires, func(w wire) bool { return w.To == s.ID && f.passes(w, at, n, amount) })
 		}
-		for i, w := range f.Wires {
-			if w.From != s.ID {
-				continue
-			}
-			for _, amount := range at[s.ID] {
-				if s.Kind == "if" && (amount > largeOver[s.Choice]) != (w.Out == "yes") {
-					continue
-				}
+	}
+	for i, w := range f.Wires {
+		for n, amount := range sampleOrders {
+			if f.passes(w, at, n, amount) {
 				counts[i]++
-				at[w.To] = append(at[w.To], amount)
 			}
 		}
 	}
 	return counts
+}
+
+// passes reports whether the order n goes down a wire. at has the orders that
+// come to each step.
+func (f *flow) passes(w wire, at map[int][]bool, n, amount int) bool {
+	s := f.step(w.From)
+	return at[w.From][n] && (s.Kind != "if" || (amount > largeOver[s.Choice]) == (w.Out == "yes"))
 }

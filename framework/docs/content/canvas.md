@@ -219,11 +219,15 @@ The marks move from what the last drawing with this `ID` shows, with or without 
 
 `framework/experimental/canvas/board` shows nodes joined by wires, as a workflow editor does. The reader drags the board to pan it, zooms it, moves the nodes and draws new wires. Your handler gets each change and answers with the board that comes of it. The [workflow editor](https://gofastr.dev/examples/workflow) in the live examples is built with it.
 
+Here `loadSteps` and `saveSteps` are yours, and read and write a `flow` in your database:
+
 <!-- gofastr:compile
+import "context"
+type flow struct { X, Y float64; Wires []board.Wire }
+func loadSteps(context.Context) flow { return flow{} }
+func saveSteps(context.Context, flow) error { return nil }
 -->
 ```go
-package main
-
 import (
 	"fmt"
 	"net/http"
@@ -236,62 +240,81 @@ import (
 
 // steps draws the board. The page has it in an element with
 // data-cui-signal="steps" and data-cui-signal-mode="html".
-func steps(mailX, mailY float64, wires []board.Wire) render.HTML {
+func steps(f flow) render.HTML {
 	return board.Render(board.Config{
 		ID:    "steps",
 		Label: "What happens to an order",
 		Nodes: []board.Node{
 			{ID: "order", Label: "New order", X: 40, Y: 40, Out: []board.Port{{ID: "next"}}},
-			{ID: "mail", Label: "Send an email", X: mailX, Y: mailY, In: []board.Port{{ID: "in"}}},
+			{ID: "mail", Label: "Send an email", X: f.X, Y: f.Y, In: []board.Port{{ID: "in"}}},
 		},
-		Wires:   wires,
+		Wires:   f.Wires,
 		Move:    interactive.Post("/steps/move").OnSuccess(interactive.SetSignal("steps")),
 		Connect: interactive.Post("/steps/connect").OnSuccess(interactive.SetSignal("steps")),
 	})
 }
 
-func moveStep(w http.ResponseWriter, r *http.Request) {
+func moveStep(f *flow, r *http.Request) error {
 	m, err := board.Moved(r)
-	if err != nil || m.Node != "mail" {
-		handler.WriteError(w, r, handler.Errorf(http.StatusUnprocessableEntity, "That step stays where it is."))
-		return
+	if err != nil {
+		return err
 	}
-	// Save m.X and m.Y here.
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, steps(m.X, m.Y, nil))
+	if m.Node != "mail" {
+		return handler.Errorf(http.StatusUnprocessableEntity, "That step stays where it is.")
+	}
+	f.X, f.Y = m.X, m.Y
+	return nil
 }
 
-func connectSteps(w http.ResponseWriter, r *http.Request) {
+func connectSteps(f *flow, r *http.Request) error {
 	wire, err := board.Connected(r)
-	if err != nil || wire.From != "order" || wire.To != "mail" {
-		handler.WriteError(w, r, handler.Errorf(http.StatusUnprocessableEntity, "Those two cannot be connected."))
-		return
+	if err != nil {
+		return err
 	}
-	// Save the wire here.
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, steps(340, 40, []board.Wire{wire}))
+	if wire.From != "order" || wire.To != "mail" || len(f.Wires) > 0 {
+		return handler.Errorf(http.StatusUnprocessableEntity, "Those two cannot be connected.")
+	}
+	f.Wires = []board.Wire{{From: "order", Out: "next", To: "mail", In: "in"}}
+	return nil
+}
+
+// change saves what an edit makes of the board, and answers with it.
+func change(edit func(*flow, *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		f := loadSteps(r.Context())
+		err := edit(&f, r)
+		if err == nil {
+			err = saveSteps(r.Context(), f)
+		}
+		if err != nil {
+			handler.WriteError(w, r, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, steps(f))
+	}
 }
 
 func main() {
-	http.HandleFunc("POST /steps/move", moveStep)
-	http.HandleFunc("POST /steps/connect", connectSteps)
+	http.HandleFunc("POST /steps/move", change(moveStep))
+	http.HandleFunc("POST /steps/connect", change(connectSteps))
 }
 ```
 
-The nodes are HTML, so a node's `Body` can hold a form, a table or a chart, and the page's own controls work in it. Only the wires are on a canvas.
+The nodes are HTML, so a node's `Body` can hold a form, a table or a chart, and the page's own controls work in it. Only the wires are on a canvas. An app's or a screen's own style stops at the board: scope the HTML you put in `Body` or `Middle` with `YourStyle.Scope(html)`.
 
 | `Config` field | What it does |
 |---|---|
 | `ID` | The id of the board's `<div>`, the same each time you render it. The browser finds the reader's zoom and place by it. Required. |
 | `Label` | What the board shows, for screen readers. Required. |
-| `Nodes` | Each has an `ID`, a `Label` for its title, an `Icon`, the place of its left top corner (`X`, `Y`), a `Body`, and its ports: `In` on the left, `Out` on the right. |
+| `Nodes` | Each has an `ID`, a `Label` for its title, an `Icon`, the place of its left top corner (`X`, `Y`), a `Body`, and its ports: `In` on the left, `Out` on the right. Give the nodes different labels, such as "Send an email 2": a screen reader user knows the ports and wires by them. Each port has an `ID`, and a `Label` when it is not the only one of its side. |
 | `Wires` | Each goes from the port `Out` of the node `From` to the port `In` of the node `To`. `Color` is a `canvas.Color`. `Middle` is HTML at the middle of the wire, such as a button that removes it. |
-| `Move` | The action that gets a node the reader moved. `board.Moved` reads it. Without `Move` the nodes stay where they are. |
+| `Move` | The action that gets a node the reader moved. `board.Moved` reads it. Without `Move` the nodes stay where they are, and with it a drag does not select their text. |
 | `Connect` | The action that gets a wire the reader drew. `board.Connected` reads it. Without `Connect` the reader draws none. |
 | `Ctx` | The request's context, which picks the language of the board's own words. The catalog keys start with `board.`. |
 | `Class`, `ExtraAttrs` | Go on the board's `<div>`. The board is 30rem high; a `Class` can change that. |
 
-`Render` panics on a missing or repeated `ID`, a missing `Label`, a wire that ends where there is no port, and an action with `WithConfirm`.
+`Render` panics on a missing or repeated `ID` of the board, a node or a port, a space in the board's `ID`, a missing `Label`, a wire that ends where there is no port, and an action with `WithConfirm`.
 
 `board.Moved` and `board.Connected` return a 400 for a change without the IDs of its nodes, and for a place off the board. The IDs come from the browser: check that the nodes are the reader's to change and that the wire makes sense.
 
@@ -303,13 +326,17 @@ The nodes are HTML, so a node's `Body` can hold a form, a table or a chart, and 
 | Pan | Drag the empty board, turn the wheel, or drag with a finger | Arrow keys on the board |
 | Zoom, 25% to 200% | The buttons, a pinch on a trackpad, or Ctrl or Cmd and the wheel | The buttons |
 
-A node lands on a multiple of 10, at most `board.Limit` (8000) from (0, 0) each way. The changes are sent one at a time and in order. A node stays where the reader put it until your handler answers. When the handler refuses, the node goes back or the wire goes away, and the reader sees the message of your `handler.Errorf` in a toast. Nodes that a new board puts elsewhere move there in 0.3 seconds, or at once when the reader's system asks for less motion.
+A node lands on a multiple of 10, at most `board.Limit` (8000) from (0, 0) each way. The changes are sent one at a time and in order. The page's other controls that set the same signal take turns with the board: while one request is on its way the others cannot be used, and a change of the board waits for its answer. A node stays where the reader put it until your handler answers. When the handler refuses, the node goes back or the wire goes away, and the reader sees the message of your `handler.Errorf` in a toast. Nodes that a new board puts elsewhere move there in 0.3 seconds, or at once when the reader's system asks for less motion.
 
-The zoom, the scroll, the keyboard focus, a drag and a half-drawn wire survive an update of the board. The zoom and the scroll also survive leaving the page and coming back by a link or the Back button. A reload shows every node again, and so does a view that changes its size before the reader pans or zooms.
+The zoom, the scroll, the keyboard focus, a drag, a half-drawn wire and what the reader typed in a node's fields survive an update of the board. A field that the server sends with a new value shows that value. The zoom and the scroll also survive leaving the page and coming back by a link or the Back button.
+
+A board opens with every node in view, but at 75% or more, so that its dots stay large enough to press. The button "Show everything" goes as far down as it has to. Until the reader pans or zooms, the board does this again when a node is added or the view changes its size. A small `ui.Button` in a node is under 24 pixels high at 75%.
+
+To keep the board in the page's address, answer with an `X-Gofastr-Push-State` header, as the workflow editor does, and register the screen with `app.NoScreenCache()`. Without it, Back to the first address shows the board as it is now, not as it was.
 
 Without JavaScript the nodes are in a grid, with their forms and links, and the wires and ports are hidden. Each node says in words where its wires go. Screen readers read those words with JavaScript too.
 
-There is no way to mark several nodes, copy and paste, or draw freehand, and two readers of one board see each other's changes only when you [poll or push](reactivity.md) the board. A finger moves a node by its title and draws a wire from a dot, and a pinch on a touch screen does not zoom the board.
+There is no way to mark several nodes, copy and paste, or draw freehand. A pointer moves a node only by a drag. Two readers of one board see each other's changes only when you [poll or push](reactivity.md) the board. A finger moves a node by its title and draws a wire from a dot, and a pinch on a touch screen does not zoom the board.
 
 ## Draw a PNG
 

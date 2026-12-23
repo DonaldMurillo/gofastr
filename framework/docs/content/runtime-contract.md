@@ -181,7 +181,8 @@ after a key moves it, with `{{left}}`, `{{right}}`, `{{top}}` and
 `data-fui-board-node`, `data-fui-board-at`, `data-fui-board-grip`,
 `data-fui-board-in`, `data-fui-board-out`, `data-fui-board-middle` and
 `data-fui-board-send` (`framework/experimental/canvas/board`'s
-`canvas-board`, `canvas-board-view` and `canvas-board-edit` behaviours:
+`canvas-board`, `canvas-board-keep`, `canvas-board-view` and
+`canvas-board-edit` behaviours:
 the board with its wires and the sentences it says as JSON, a board the
 reader can change, a node with its ID, its place as `x y`, the button
 that moves it, a port on its left or right with the port's ID, the HTML

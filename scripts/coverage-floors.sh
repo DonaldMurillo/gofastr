@@ -178,6 +178,7 @@ FLOORS="
 ./framework/entity/ 86.5
 ./framework/event/ 80.5
 ./framework/experimental/canvas/ 97.5
+./framework/experimental/canvas/board/ 96.0
 ./framework/experimental/canvas/canvaspng/ 95.5
 ./framework/experimental/harness/ 79.5
 ./framework/experimental/harness/client/tui/ 68.9
