@@ -31,11 +31,16 @@ func liveDiff(t *testing.T, db *sql.DB, ents ...*entity.Entity) []migrate.Schema
 // bootWarnings boots ents and returns the unique-index warnings it logged.
 func bootWarnings(t *testing.T, db *sql.DB, step string, ents ...*entity.Entity) []string {
 	t.Helper()
+	return bootLogged(t, db, step, indexWarning, ents...)
+}
+
+func bootLogged(t *testing.T, db *sql.DB, step, message string, ents ...*entity.Entity) []string {
+	t.Helper()
 	logs := migrate.CaptureSlog(t)
 	bootPlan(t, db, step, ents...)
 	var out []string
 	for line := range strings.Lines(logs.String()) {
-		if strings.Contains(line, indexWarning) {
+		if strings.Contains(line, message) {
 			out = append(out, line)
 		}
 	}

@@ -199,6 +199,7 @@ func AutoMigratePlanContext(ctx context.Context, db *sql.DB, plan Plan) error {
 		warnStaleOwnerKeys(ctx, db, plan.Registry)
 	}
 	warnUniquesNotInForce(ctx, db, ordered, dialect)
+	warnMissingForeignKeys(ctx, db, ordered, all, dialect)
 	return nil
 }
 
