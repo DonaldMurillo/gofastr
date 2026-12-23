@@ -35,7 +35,7 @@ func TestE2E_TreeIsOneTabStop(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('#a a').addEventListener('click', (e) => { e.preventDefault(); window.__followed = true; })`),
 		chromedp.Focus(chromedp.ID(`a`)),
-		chromedp.KeyEvent("\r"),
+		chromedptest.PressEnter(),
 	); err != nil {
 		t.Fatal(err)
 	}

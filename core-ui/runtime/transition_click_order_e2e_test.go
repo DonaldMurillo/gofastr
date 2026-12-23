@@ -10,7 +10,6 @@ import (
 
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
-	"github.com/chromedp/chromedp/kb"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
@@ -188,7 +187,7 @@ func TestHeldClickKeepsPointerModality(t *testing.T) {
 		}
 		chromedptest.MustDo(t, ctx,
 			chromedp.Evaluate[chromedp.Void](`document.querySelector('#goA').focus(); 1`),
-			chromedp.KeyEvent(kb.Enter))
+			chromedptest.PressEnter())
 		waitTextContent(t, ctx, `#main`, "PAGE-A")
 		if ring := heldClickRing(t, ctx); !ring {
 			t.Error("Enter on a link landed without the focus ring, so this probe cannot tell the modalities apart")

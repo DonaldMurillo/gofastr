@@ -7,7 +7,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
-	"github.com/chromedp/chromedp/kb"
 )
 
 // TestE2E_PaletteSearchFindsSection drives the header palette the way a
@@ -44,7 +43,7 @@ func TestE2E_PaletteSearchFindsSection(t *testing.T) {
 
 	var path string
 	if err := chromedp.Do(ctx,
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 		chromedp.Poll[chromedp.Void](`location.pathname === '/docs/theming'`, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedptest.EvalInto(`location.pathname`, &path),
 	); err != nil {

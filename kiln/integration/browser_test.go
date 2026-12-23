@@ -1932,7 +1932,7 @@ func TestBrowser_EnterSubmitsChat(t *testing.T) {
 		chromedp.WaitVisible(chromedp.CSS(`.kiln-input`)),
 		chromedp.SendKeys(`.kiln-input`, "hi via enter"),
 		chromedp.Focus(chromedp.CSS(`.kiln-input`)),
-		chromedp.KeyEvent(kb.Enter),
+		chromedptest.PressEnter(),
 		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
 	); err != nil {
 		t.Fatalf("enter-submit flow: %v", err)

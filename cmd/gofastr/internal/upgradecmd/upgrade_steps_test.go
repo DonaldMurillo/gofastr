@@ -1,6 +1,7 @@
 package upgradecmd
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,7 +32,7 @@ func TestUpgradePlanRevendorsVendoredApp(t *testing.T) {
 	out := clitest.CovT_capStdout(t, func() { RunUpgrade([]string{dir, "--to", "v0.86.0"}) })
 	tidy := strings.Index(out, "2. go mod tidy")
 	vendor := strings.Index(out, "3. go mod vendor")
-	build := strings.Index(out, "4. go build ./...")
+	build := strings.Index(out, "4. go build ")
 	if tidy < 0 || vendor < tidy || build < vendor {
 		t.Fatalf("a vendored app's plan must run go mod vendor after tidy and before build:\n%s", out)
 	}
@@ -43,6 +44,39 @@ func TestUpgradePlanRevendorsVendoredApp(t *testing.T) {
 		if strings.Join(s, " ") == "go mod vendor" {
 			t.Fatalf("an app with no vendor/modules.txt must not vendor: %v", plain)
 		}
+	}
+}
+
+func TestUpgradeBuildStepLeavesNoBinary(t *testing.T) {
+	dir := t.TempDir()
+	clitest.WriteFileAll(t, filepath.Join(dir, "go.mod"), "module example.test/shop\n\ngo 1.24\n")
+	mainFile := filepath.Join(dir, "main.go")
+	clitest.WriteFileAll(t, mainFile, "package main\n\nfunc main() {}\n")
+	build := func() error {
+		t.Helper()
+		for _, s := range applySteps(dir, "v0.86.0") {
+			if s[1] == "build" {
+				return runStep(s[0], s[1:], dir)
+			}
+		}
+		t.Fatal("the upgrade steps have no go build")
+		return nil
+	}
+	if err := build(); err != nil {
+		t.Fatalf("build an app with one program: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() != "go.mod" && e.Name() != "main.go" {
+			t.Errorf("the build step left %s in the app", e.Name())
+		}
+	}
+	clitest.WriteFileAll(t, mainFile, "package main\n\nfunc main() { notDefined() }\n")
+	if err := build(); err == nil {
+		t.Error("the build step passed an app that does not compile")
 	}
 }
 
