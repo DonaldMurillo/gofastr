@@ -472,8 +472,31 @@ func TestDevQueryStopsAtItsBudget(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
 		_, err := NewApp(WithDB(db)).devQuery(ctx, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT COUNT(*) FROM n", nil, 5)
-		if err == nil || ctx.Err() != nil {
+		if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 			t.Errorf("an endless query ended with %v, the caller's own limit with %v", err, ctx.Err())
+		}
+	})
+}
+
+// The panic that a rollback beside the read can cause needs a gap too short to hit here, so this looks for the rollback.
+func TestDevReadEndsOnlyWhenItReturns(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, db *sql.DB, dialect Dialect) {
+		if dialect != DialectPostgres {
+			t.Skip("only the Postgres read retires its connection")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		err := NewApp(WithDB(db)).inDevReadTx(ctx, func(_ context.Context, tx devReadTx) error {
+			cancel()
+			time.Sleep(100 * time.Millisecond)
+			stmt, err := tx.PrepareContext(t.Context(), "SELECT 1")
+			if err != nil {
+				return err
+			}
+			return stmt.Close()
+		})
+		if err != nil {
+			t.Errorf("the read ended beside its function: %v", err)
 		}
 	})
 }
