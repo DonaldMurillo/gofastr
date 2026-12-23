@@ -192,7 +192,7 @@ If your project starts from an optional `gofastr.yml` app spec, `gofastr migrate
    PRAGMA foreign_keys=ON;
    ```
 
-   Copy the `CREATE TABLE` of the table as it is now, with every column, `created_at` and `updated_at` too, and change what you need. `DROP TABLE` also drops the table's indexes and triggers, so create them again before `COMMIT`. The first line needs `NoTransaction`: in a transaction SQLite ignores it. The second lets the rename pass when a view reads the table.
+   Copy the `CREATE TABLE` of the table as it is now, with every column, `created_at` and `updated_at` too, and change what you need. `DROP TABLE` also drops the table's indexes and triggers, so create them again before `COMMIT`. The first line needs `NoTransaction`: in a transaction SQLite ignores it. The second lets the rename pass when a view reads the table. If you change a primary key, rebuild every table that references it in the same file, and name those too in the next step.
 
 2. Generate again, with the flag from the error. Name every table that your file changes, separated by commas:
 
@@ -232,6 +232,7 @@ The next boot finds the tables and changes nothing. The first migration you gene
 - **Leave one of the columns nullable.** The database checks a foreign key on every write. If both are `Required`, the first create has no row to point at and is refused. Create the team without a lead, then the person, then set the lead.
 - **Removing them:** when no entity is left that references them, `migrate generate` drops them in one `DROP TABLE teams, people`, because Postgres refuses to drop either one alone.
 - **Rolling back on SQLite:** the `Down` of a file that created such tables can fail with `no such table`, or with `FOREIGN KEY constraint failed` once rows reference each other. It then changes nothing.
+- **Moving a primary key on SQLite:** a file that makes another existing column the primary key and also creates tables that close a circle can fail with `foreign key mismatch`. It then changes nothing. Generate and apply the key change first, then add the tables.
 
 ### Generating programmatically (custom options)
 

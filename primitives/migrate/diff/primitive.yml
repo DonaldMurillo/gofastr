@@ -184,6 +184,12 @@ invariants:
       - test: framework/migrate.TestGeneratedRelationOntoAnotherSchema
       - test: framework/migrate.TestGeneratedRelationSkipsWhatStays
       - test: framework/migrate.TestSameRelationGeneratesNothing
+  - id: sqlite-file-first-makes-what-rows-need
+    rule: A generated SQLite file creates the new tables that a table made by hand already references, and those they lead to, before every other table, and renames a primary key's columns before the changes of all tables, since a statement that copies or deletes rows fails while a table or a key that their foreign keys lead to is missing. A file in which no key is renamed keeps the order of the tables.
+    enforced_by:
+      - test: framework/migrate.TestNewTablesOfATableMadeByHandComeFirst
+      - test: framework/migrate.TestKeyRenamedAsACircleCloses
+      - test: framework/migrate.TestGeneratedFileOfRandomRelationsRuns
   - id: generated-key-is-dropped-by-its-columns
     rule: A generated Postgres file finds the foreign key it drops by the child's table, the parent's table and the pairs of columns, not by a name, which boot, a rename or an older release may have chosen, and drops such a one before it adds a foreign key, so the table never holds two for one relation and one added by hand onto another table stays.
     enforced_by:

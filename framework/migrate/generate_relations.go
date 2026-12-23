@@ -222,8 +222,21 @@ func (g *generation) creationOrder() []*entity.Entity {
 		}
 		out = append(out, ent)
 	}
-	for _, ent := range g.ordered {
+	for _, ent := range slices.Concat(g.missingParents(), g.ordered) {
 		place(ent)
+	}
+	return out
+}
+
+// missingParents is the new tables that a table made by hand references already.
+func (g *generation) missingParents() []*entity.Entity {
+	var out []*entity.Entity
+	for _, ent := range g.existing() {
+		for _, fk := range lookupFKsCase(g.recorded.fks, ent.GetTable()) {
+			if to := entityForTable(g.all, fk.refTable); to != nil && !g.exists(to) {
+				out = append(out, to)
+			}
+		}
 	}
 	return out
 }
