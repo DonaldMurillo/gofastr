@@ -5,6 +5,7 @@ package stdlib
 import (
 	"database/sql/driver"
 
+	"github.com/DonaldMurillo/gofastr/sqlite/guard"
 	"github.com/DonaldMurillo/gofastr/sqlite/internal/wasmdriver"
 )
 
@@ -12,4 +13,4 @@ import (
 // defaults this package installs on the "sqlite3" name.
 type SQLiteDriver = wasmdriver.Driver
 
-func openDriver() driver.Driver { return &wasmdriver.Driver{} }
+func openDriver() driver.Driver { return guard.Driver(&wasmdriver.Driver{}) }

@@ -1,0 +1,134 @@
+primitive: cli.devtools
+summary: gofastr devtools - write the browser extension that adds a GoFastr panel to DevTools, with the page's islands, signals, requests and events and, under gofastr dev, the server's log and the app's pages, as a directory or as a zip.
+code:
+  - cmd/gofastr/internal/devtoolscmd/
+docs:
+  - framework/docs/content/devtools.md
+  - framework/docs/content/cli.md
+  - docs/contributing.md
+on_change:
+  - A change to what the extension reads, keeps or sends is made in the privacy answers of docs/contributing.md, under Publishing the DevTools extension, too.
+  - A new X-Gofastr-* request header or runtime marker a developer would look for is added to panel.js's KINDS or page.js's regions, and to the tables in devtools.md.
+invariants:
+  - id: declares-no-permission
+    rule: The manifest declares a devtools_page and no permission, host access, content script or background worker.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestExtensionAsksForNoPermission
+  - id: page-text-is-text
+    rule: The panel writes what the page and the server answer with textContent, never as markup.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
+  - id: recorder-leaves-the-page-as-found
+    rule: page.js undoes its wrapped setSignal and MessageEvent.data, its listeners and its highlight when it stops, and stops by itself when the panel has not pulled for 75 seconds. The highlight follows its element at each pull, and goes 3 seconds after the last pull, and at the next one when its element left the page.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestRecorderLeavesThePageAsItFoundIt
+  - id: recorder-reads-no-more-than-it-shows
+    rule: page.js writes a signal's value and an event's detail as JSON.stringify would, and stops at the 2000 characters it shows or after 10000 members, without an exception that DevTools could pause on. Only listing an object's names takes longer the more it has.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestRecorderReadsNoMoreThanItShows
+      - test: cmd/gofastr/internal/devtoolscmd.TestLongValuesDoNotPauseTheDebugger
+  - id: every-tab-shows-the-pushes
+    rule: page.js records a pushed message in each tab that hears it, from the tab's own stream or from the tab that holds the stream for the others. An island's push shows only in a page with its own stream, because the holding tab passes it on without content. Nothing the recorder does while the page reads a message can throw into the page.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestEveryTabRecordsThePushes
+  - id: every-runtime-event-is-recorded
+    rule: page.js records every custom event that core-ui, framework and battery fire under a prefixed name, from a script or from one in a Go string.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestRecorderKnowsEveryRuntimeEvent
+  - id: logs-follow-the-server
+    rule: Under gofastr dev the Logs tab adds each new line of battery/log once, without a press, and asks for none while another DevTools tab is in front.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
+  - id: highlight-ends-with-the-pointing
+    rule: The highlight ends when the pointer and the focus leave the row and when another DevTools tab comes to the front, as after Inspect.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
+  - id: redraw-keeps-the-rows-that-stay
+    rule: A redraw keeps the element of each row that stays, so new lines leave a selection and the focus alone.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
+  - id: docked-panel-shows-every-column
+    rule: Every column of the Page, Signals, Requests and Pages tables has a place in the narrow row a docked panel draws, and a value that can be long is in the title or subtitle slot, the ones that give way.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
+  - id: own-calls-are-not-the-apps
+    rule: The panel's calls to /mcp carry X-Gofastr-Devtools and stay out of its Requests tab.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
+  - id: calls-pass-the-csrf-check
+    rule: The panel's calls to /mcp carry the page's CSRF token, so an app that checks one on every request answers them. They go to the page's own origin whatever its <base> says, and follow no redirect.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
+  - id: server-tab-follows-the-build
+    rule: The open Server tab asks again when the page's path, its app, its load or the build it shows changes.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestPanelInDevTools
+  - id: writes-only-its-own-directory
+    rule: The command writes into a missing or empty directory or over an earlier copy of the extension, a half-written one included, and refuses any other directory without changing it.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestDevtoolsFinishesAnInterruptedRun
+      - test: cmd/gofastr/internal/devtoolscmd.TestDevtoolsRefusesAnotherDirectory
+      - test: cmd/gofastr/internal/devtoolscmd.TestDevtoolsWritesTheExtension
+  - id: zip-is-the-same-extension
+    rule: --zip packs the files the unpacked extension has, at the root and byte for byte the same for one version, and refuses a version that is not a release's, a commit after a release and a build with local changes included, or that an extension store does not take.
+    enforced_by:
+      - test: cmd/gofastr/internal/devtoolscmd.TestZipHoldsTheExtension
+      - test: cmd/gofastr/internal/devtoolscmd.TestZipRefusesWhatNoStoreTakes
+  - id: every-release-carries-the-zip
+    rule: The release workflow builds gofastr-devtools.zip for the tag and attaches it with its checksum under that name, which devtools.md links.
+    enforced_by:
+      - test: cmd/gofastr.TestReleaseAttachesTheExtension
+decisions:
+  - id: read-the-page-through-devtools
+    date: 2026-12-22
+    status: accepted
+    decision: The panel reads the page with chrome.devtools.inspectedWindow.eval and the network log, which reach only the tab whose DevTools are open. Chrome lists "Read and change all your data on all websites" for any extension with a devtools_page, so the docs and the store listing say so.
+    rejected:
+      - option: A content script with access to every site.
+        why: It would run in every page a developer opens, and its isolated world cannot see window.__gofastr.
+    upholds: [declares-no-permission]
+  - id: panel-from-the-kit-at-run-time
+    date: 2026-12-22
+    status: accepted
+    decision: The command renders panel.html with framework/ui and the default theme when it runs, and the scripts copy the rendered rows.
+    rejected:
+      - option: Hand-written panel HTML and CSS.
+        why: It would be a second styling surface beside the kit.
+      - option: Commit the rendered page and embed it.
+        why: Every kit or theme change would have to regenerate it.
+    upholds: [page-text-is-text]
+  - id: logs-tab-asks-every-second
+    date: 2026-12-23
+    status: accepted
+    decision: The Logs tab asks log_filter for the lines since its last answer once a second while it is in view, and keeps the lines it has while the app rebuilds.
+    rejected:
+      - option: Push the lines over /__gofastr/sse.
+        why: The bus belongs to the page and is open only on pages that take pushes, and every open tab of the app would receive the log.
+      - option: Hold one request open until a line arrives.
+        why: It takes one of the browser's six connections to the app from the page and holds up the restart of gofastr dev.
+      - option: Show the raw output dev_output keeps.
+        why: It needs the dev loop's key, which decision server-tab-takes-no-dev-key keeps out of the page.
+    upholds: [logs-follow-the-server]
+  - id: server-tab-takes-no-dev-key
+    date: 2026-12-22
+    status: accepted
+    decision: The Server tab calls only the read-only tools /mcp answers without the dev loop's key.
+    rejected:
+      - option: Give the panel the key, for the tools that read the database and recorded requests or act as a user.
+        why: The calls are made in the inspected page, whose own scripts could read the key.
+  - id: people-upload-to-the-stores
+    date: 2026-12-23
+    status: accepted
+    decision: The release workflow attaches the zip to the GitHub release, and a maintainer uploads it to the extension stores by hand.
+    rejected:
+      - option: Upload to the Chrome Web Store from the workflow.
+        why: The first upload, the listing and the privacy answers are made by hand in the publisher's account, and a store login in CI could push code to everyone who installed the extension.
+    revisit_if: Uploading by hand is forgotten or takes too long.
+    upholds: [every-release-carries-the-zip]
+  - id: highlight-carries-its-own-look
+    date: 2026-12-22
+    status: accepted
+    decision: The box page.js draws over an element sets its own inline styles and fixed colours, as a developer's tool drawn on someone else's page.
+    rejected:
+      - option: Theme tokens or a kit component.
+        why: The inspected page may load neither, and a box in the page's own colours is hard to see on it.

@@ -46,7 +46,7 @@ app.OnReady(func(addr string) {
 ## Plugin vs. Battery vs. Module
 
 - **Plugin:** lightweight, runs in registration order. Use by default.
-- **Battery:** adds dependency-ordered `Init` (`app.RegisterBattery(b, "cache")`) and `BatteryLifecycle` (`OnStart`/`OnStop`). Auth/identity batteries call `app.NoteAuthenticator()` so startup banners know auth is wired.
+- **Battery:** adds dependency-ordered `Init` (`app.RegisterBattery(b, "cache")`) and `BatteryLifecycle` (`OnStart`/`OnStop`). One that implements `SchemaPreparer` has `BeforeMigrate(ctx, app)` run before auto-migrate, to rearrange its entities' tables first. Auth/identity batteries call `app.NoteAuthenticator()` so startup banners know auth is wired.
 - **Module:** a Battery with live runtime enable/disable gating (see [Modules](modules.md)).
 
 ## Typed lookups

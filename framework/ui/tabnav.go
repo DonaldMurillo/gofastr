@@ -105,7 +105,7 @@ func tabNavCSS(_ style.Theme) string {
   display: flex;
   flex-wrap: nowrap;
   max-inline-size: 100%;
-  overflow-x: auto;
+  overflow: auto hidden;
   scrollbar-width: thin;
   gap: var(--spacing-xs, 2px);
   border-block-end: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);

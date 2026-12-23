@@ -160,6 +160,17 @@ func TestHopUsesTheSharedCrossSitePredicate(t *testing.T) {
 	}
 }
 
+// A browser build of the app (or any service worker) sends a visit on to the
+// server as Sec-Fetch-Dest: empty, with the Strict cookie still withheld.
+func TestVisitSentOnByAServiceWorkerHops(t *testing.T) {
+	g := newHopRig(t)
+	h := navigation("cross-site")
+	h.Set("Sec-Fetch-Dest", "empty")
+	if w := g.do(http.MethodGet, "/app/orders", h, ""); w.Code != http.StatusOK || w.Header().Get("Refresh") != "0;url=/app/orders" {
+		t.Fatalf("status = %d Refresh %q, want the hop", w.Code, w.Header().Get("Refresh"))
+	}
+}
+
 func TestOnlyCookielessCrossSiteNavigationsHop(t *testing.T) {
 	g := newHopRig(t)
 	with := func(site, mode, dest string, more ...string) http.Header {

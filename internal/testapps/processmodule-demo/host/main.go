@@ -96,7 +96,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "host: serving the %s demo module on %s (GET /demo/hello)\n", tier, *addr)
+	app.OnReady(func(bound string) {
+		fmt.Fprintf(stdout, "host: serving the %s demo module (GET /demo/hello)\nServer running at http://%s\n", tier, bound)
+	})
 	if err := app.Start(*addr); err != nil {
 		fmt.Fprintln(stderr, "host:", err)
 		return 1

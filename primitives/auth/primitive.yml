@@ -51,6 +51,10 @@ invariants:
       - test: battery/auth.TestOnlyCookielessCrossSiteNavigationsHop
       - test: battery/auth.TestCrossSiteArrivalHopIsNoOpenRedirect
       - test: battery/auth.TestCrossSiteArrivalHopReplacesTheRefusal
+  - id: visit-sent-on-by-a-service-worker-hops
+    rule: A navigation a service worker passes to the server, as a browser build's does, arrives with Sec-Fetch-Mode navigate and Sec-Fetch-Dest empty, and counts as a document navigation for the hop.
+    enforced_by:
+      - test: battery/auth.TestVisitSentOnByAServiceWorkerHops
   - id: hop-only-on-a-401-or-a-marked-redirect
     rule: The hop replaces a 401, or a redirect whose gate called handler.NoteSessionRefusal; RequireSession, SessionPolicy, RolePolicy and the admin gate mark their login redirects, the UI host marks none, and an unmarked redirect reaches a cross-site visitor as it is.
     enforced_by:

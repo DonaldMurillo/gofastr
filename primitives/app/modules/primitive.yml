@@ -51,6 +51,10 @@ invariants:
       - test: framework.TestRecordEntityDuringModuleInit
       - test: framework.TestAttributionNoCurrentModule
       - test: framework.TestDisabledModuleRoute404s
+  - id: entity-follows-its-module
+    rule: EntityEnabled is Enabled of the module that registered the entity, plain, in a route group or as a view, and true for an entity no module registered, one a module tried to register again included, so code that reaches an entity past its routes can answer as they do.
+    enforced_by:
+      - test: framework.TestEntityEnabledFollowsItsModule
   - id: disabled-module-skips-middleware-and-fallbacks
     rule: Disabling a module skips its router middleware, fallback handlers and wrappers registered during Init until it is enabled again.
     enforced_by:

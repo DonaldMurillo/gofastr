@@ -106,9 +106,33 @@ func signIn(w http.ResponseWriter, r *http.Request) {
 - The server sees `Sec-Fetch-Dest: empty` on a page visit passed on this way. `Origin`, `Sec-Fetch-Site` and `SameSite` cookies are as without the app.
 - A server answer with `Clear-Site-Data: "storage"` deletes the app's database and stops the app in that browser. `battery/auth` sends it on sign-out. Use `WithLogoutClearSiteData` on the server if the data has to stay. The app's own answers do not delete anything.
 
+[Local-first apps](local-first.md) (experimental) are built on this: the person signs in on your server, their browser keeps a copy of their rows, and the two sync.
+
 A Cloudflare build removes the header and sends the handler's own answer.
 
+The app does not see what the server answered, a sign-in for example. To hear when that request is over, the handler also sets `X-Gofastr-Tell` to a path of the app:
+
+```go
+w.Header().Set("X-Gofastr-Tell", "/signed-in?id="+id)
+```
+
+The browser then posts to that path in the app, before the page gets the answer. The post has the header `X-Gofastr-Answered`:
+
+- `no`: the server's answer did not arrive, so it set no cookie.
+- `yes`: it arrived, or may have. A script's request that fails counts as `yes`, because the server can have set a cookie and redirected before the connection broke.
+
+A page cannot set `X-Gofastr-Answered` in a browser build, so refuse a post without it. The post has no session and no CSRF token: answer it in a handler added with `App.WrapServer`, which runs before that middleware. If the browser stops the app before the request is over, no post comes. A Cloudflare build removes both headers.
+
 A page the server answered has the server's CSRF token and signed state, which the app in the browser cannot check, so its later requests have to go to the server too. To tell them apart, the app reads `X-Gofastr-Page`: the browser's id for the page a request comes from, or for the one a visit opens. It is missing when the browser gives none. A page cannot set it in a browser build, and a Cloudflare build removes it. A native build passes on whatever the visitor sends, so read it only when `GOFASTR_WASM_HOST` is `browser`.
+
+A page the app drew has the app's CSRF token, which the server cannot check. When a request from such a page has to go to the server, name the token the server gave this browser in `X-Gofastr-Csrf`:
+
+```go
+w.Header().Set("X-Gofastr-Answer", "network")
+w.Header().Set("X-Gofastr-Csrf", token)
+```
+
+The browser then sends the request on with `X-CSRF-Token: <token>`. The page does not get to see the header, and a Cloudflare build removes it. Have a route of your server answer with `auth.CSRFToken(r)` to get the token. Do not set the header on a request from another site, or that site can post in the visitor's name.
 
 ## Cloudflare
 

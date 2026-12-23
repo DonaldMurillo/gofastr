@@ -13,13 +13,17 @@ import (
 // ReadLiveColumns reports. A table that does not exist is absent (Postgres)
 // or empty (SQLite).
 func ReadLiveColumnsBulk(ctx context.Context, db *sql.DB, tables []string, dialect Dialect) (map[string]map[string]string, error) {
+	return readLiveColumnsBulkQ(ctx, db, tables, dialect)
+}
+
+func readLiveColumnsBulkQ(ctx context.Context, q queryer, tables []string, dialect Dialect) (map[string]map[string]string, error) {
 	if len(tables) == 0 {
 		return map[string]map[string]string{}, nil
 	}
 	if dialect == DialectPostgres {
-		return readLiveColumnsBulkPostgres(ctx, db, tables)
+		return readLiveColumnsBulkPostgres(ctx, q, tables)
 	}
-	return readLiveColumnsBulkSQLite(ctx, db, tables)
+	return readLiveColumnsBulkSQLite(ctx, q, tables)
 }
 
 func readLiveColumnsBulkPostgres(ctx context.Context, q queryer, tables []string) (map[string]map[string]string, error) {
@@ -55,10 +59,10 @@ func readLiveColumnsBulkPostgres(ctx context.Context, q queryer, tables []string
 	return result, rows.Err()
 }
 
-func readLiveColumnsBulkSQLite(ctx context.Context, db *sql.DB, tables []string) (map[string]map[string]string, error) {
+func readLiveColumnsBulkSQLite(ctx context.Context, q queryer, tables []string) (map[string]map[string]string, error) {
 	result := make(map[string]map[string]string, len(tables))
 	for _, table := range tables {
-		cols, err := ReadLiveColumnsSQLite(ctx, db, table)
+		cols, err := readLiveColumnsSQLiteQ(ctx, q, table)
 		if err != nil {
 			return nil, fmt.Errorf("bulk read %s: %w", table, err)
 		}

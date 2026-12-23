@@ -13,8 +13,13 @@ func withheldCookieArrival(r *http.Request, cookie string) bool {
 		return false
 	}
 	h := r.Header
-	return handler.IsCrossSiteRequest(r) && h.Get("Sec-Fetch-Mode") == "navigate" &&
-		h.Get("Sec-Fetch-Dest") == "document" && len(r.CookiesNamed(cookie)) == 0
+	switch h.Get("Sec-Fetch-Dest") {
+	case "document":
+	case "empty": // a visit a service worker sends on; a page cannot fetch in navigate mode
+	default:
+		return false
+	}
+	return handler.IsCrossSiteRequest(r) && h.Get("Sec-Fetch-Mode") == "navigate" && len(r.CookiesNamed(cookie)) == 0
 }
 
 type arrivalHopWriter struct {
