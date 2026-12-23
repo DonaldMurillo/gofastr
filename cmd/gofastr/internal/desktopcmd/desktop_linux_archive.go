@@ -6,9 +6,6 @@ import (
 	"image/png"
 	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
@@ -52,83 +49,23 @@ func linuxUpdateVersionWarning(version string) string {
 }
 
 func buildLinuxDesktopArchive(f desktopBuildFlags, name, arch string) error {
-	ldflags, err := linuxDesktopLinkerFlags(f.scheme)
-	if err != nil {
-		return err
-	}
-	extra, err := extraLinkerFlags(f)
-	if err != nil {
-		return err
-	}
-	ldflags += extra
-	bundleRoot, err := linuxBundleRoot(f, name, arch)
+	root, err := linuxBundleRoot(f, name, arch)
 	if err != nil {
 		return err
 	}
 	if warning := linuxUpdateVersionWarning(f.version); warning != "" {
 		cli.Warn("%s", warning)
 	}
-	icon, err := linuxBundleIcon(f.icon)
+	err = buildLinuxPackage(f, arch, root+".tar.gz", func(dst io.WriteSeeker, executable string, icon []byte) error {
+		entries, err := linuxBundleEntries(f, name, arch, executable, icon)
+		if err != nil {
+			return err
+		}
+		return writeLinuxArchive(dst, root, entries)
+	})
 	if err != nil {
 		return err
 	}
-	if strings.ContainsRune(f.out, 0) {
-		return fmt.Errorf("invalid output directory")
-	}
-	//gofastr:allow(worldreadable) dist holds public release artifacts, not state or secrets
-	if err = os.MkdirAll(f.out, 0755); err != nil {
-		return err
-	}
-	output, err := os.OpenRoot(f.out)
-	if err != nil {
-		return err
-	}
-	defer output.Close()
-	destination := bundleRoot + ".tar.gz"
-	if st, e := output.Lstat(destination); e == nil && !st.Mode().IsRegular() {
-		return fmt.Errorf("refusing non-regular archive destination %s", destination)
-	} else if e != nil && !os.IsNotExist(e) {
-		return e
-	}
-	stage, err := os.MkdirTemp(f.out, ".linux-desktop-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(stage)
-	executable := filepath.Join(stage, "app")
-	cli.Info("Building %s (linux/%s, CGO_ENABLED=0)...", f.pkg, arch)
-	cmd := exec.Command("go", "build", "-trimpath", "-ldflags", ldflags, "-o", executable, f.pkg)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err = cmd.Run(); err != nil {
-		return fmt.Errorf("build: %w", err)
-	}
-	entries, err := linuxBundleEntries(f, name, arch, executable, icon)
-	if err != nil {
-		return err
-	}
-	temp, err := os.CreateTemp(f.out, ".linux-archive-*.tar.gz")
-	if err != nil {
-		return err
-	}
-	tempName := filepath.Base(temp.Name())
-	defer output.Remove(tempName)
-	if err = writeLinuxArchive(temp, bundleRoot, entries); err != nil {
-		_ = temp.Close()
-		return err
-	}
-	//gofastr:allow(worldreadable) the compressed release artifact is intentionally public
-	if err = temp.Chmod(0644); err != nil {
-		_ = temp.Close()
-		return err
-	}
-	if err = temp.Close(); err != nil {
-		return err
-	}
-	if err = output.Rename(tempName, destination); err != nil {
-		return err
-	}
-	cli.Success("Wrote %s", filepath.Join(f.out, destination))
 	cli.Info("Artifact only: extract and run launch.sh; desktop entry template is not installed. GTK 3 and WebKitGTK 4.1 remain system dependencies.")
 	return nil
 }
@@ -249,6 +186,9 @@ compiled executable, so pin those separately for reproducible builds.
 			"restart. A later different bus may admit a new primary while that app remains\n" +
 			"open. This is bus-scoped delivery, not a cross-session/global process lock.\n"
 	}
+	if f.resources != "" {
+		readme += "\nresources/ holds files and helper programs the app uses. Keep it beside bin/.\n"
+	}
 	entries := []linuxArchiveEntry{
 		{Name: "README.txt", Mode: 0644, Data: []byte(readme)},
 		{Name: "bin/" + f.id, Mode: 0755, Source: executable},
@@ -256,6 +196,7 @@ compiled executable, so pin those separately for reproducible builds.
 		{Name: "icon.png", Mode: 0644, Data: icon},
 		{Name: "launch.sh", Mode: 0755, Data: []byte(launcher)},
 	}
+	entries = append(entries, linuxResourceEntries(f)...)
 	manifest := linuxBundleManifest{SchemaVersion: 1, ID: f.id, Name: name, Version: f.version, Platform: "linux-" + arch, EntryPoint: "launch.sh", Runtime: []string{"glibc >= 2.34", "GTK 3", "WebKitGTK 4.1 >= 2.40", "X11 or Wayland graphical session"}}
 	if f.scheme != "" {
 		manifest.EmbeddedScheme = f.scheme

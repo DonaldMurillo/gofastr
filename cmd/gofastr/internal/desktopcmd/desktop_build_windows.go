@@ -18,6 +18,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
+	"github.com/DonaldMurillo/gofastr/internal/appresources"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
@@ -47,76 +48,22 @@ func buildWindowsDesktop(f desktopBuildFlags, name string) error {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return fmt.Errorf("create output folder %s: %w", outDir, err)
 	}
-
-	loader, err := fetchWebView2Loader()
+	stage, err := os.MkdirTemp(outDir, ".windows-desktop-*")
 	if err != nil {
+		return fmt.Errorf("stage the build: %w", err)
+	}
+	defer os.RemoveAll(stage)
+	if err := stageWindowsDesktop(f, name, stage, icon); err != nil {
 		return err
 	}
-	loaderTemp, err := writeArtifactTemp(outDir, ".WebView2Loader-*.dll", loader, 0o644)
-	if err != nil {
-		return fmt.Errorf("stage WebView2 loader: %w", err)
+	if err := installWindowsDesktop(stage, outDir, name); err != nil {
+		return err
 	}
-	defer os.Remove(loaderTemp)
-
 	exePath := filepath.Join(outDir, name+".exe")
-	exeFile, err := os.CreateTemp(outDir, "."+name+"-*.exe")
-	if err != nil {
-		return fmt.Errorf("stage executable: %w", err)
-	}
-	exeTemp := exeFile.Name()
-	if err := exeFile.Close(); err != nil {
-		os.Remove(exeTemp)
-		return err
-	}
-	if err := os.Remove(exeTemp); err != nil {
-		return err
-	}
-	defer os.Remove(exeTemp)
-
-	extra, err := extraLinkerFlags(f)
-	if err != nil {
-		return err
-	}
-	ldflags := windowsDesktopLinkerFlags(f.scheme) + extra
-	cli.Info("Building %s (windows/amd64, CGO_ENABLED=0)...", f.pkg)
-	cmd := exec.Command("go", "build", "-trimpath", "-ldflags", ldflags, "-o", exeTemp, f.pkg)
-	cmd.Env = desktopBuildEnvironment(map[string]string{"CGO_ENABLED": "0", "GOOS": "windows", "GOARCH": "amd64"})
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("go build: %w", err)
-	}
-	if st, err := os.Stat(exeTemp); err != nil || st.IsDir() {
-		return fmt.Errorf("go build did not produce %s", exeTemp)
-	}
-	if err := writeWindowsVersionResource(exeTemp, windowsDesktopVersion{
-		Name:    name,
-		ID:      f.id,
-		Version: f.version,
-	}); err != nil {
-		return fmt.Errorf("embed Windows version resource: %w", err)
-	}
-	if err := writeWindowsIconResource(exeTemp, icon); err != nil {
-		return fmt.Errorf("embed Windows application icon: %w", err)
-	}
-	if f.sign != "" {
-		timestamp := f.timestampURL
-		if timestamp == "" {
-			timestamp = defaultTimestampURL
-		}
-		cli.Info("Signing %s.exe with signtool (certificate %q)...", name, f.sign)
-		if err := signWindowsExecutable(exeTemp, f.sign, timestamp); err != nil {
-			return err
-		}
-	}
-
-	loaderPath := filepath.Join(outDir, "WebView2Loader.dll")
-	if err := replaceArtifact(loaderTemp, loaderPath); err != nil {
-		return fmt.Errorf("install WebView2Loader.dll: %w", err)
-	}
-	if err := replaceArtifact(exeTemp, exePath); err != nil {
-		return fmt.Errorf("install %s: %w", exePath, err)
-	}
 	cli.Success("Wrote %s with version information and an application icon, plus WebView2Loader.dll", exePath)
+	if f.resources != "" {
+		cli.Success("Wrote %s; keep it beside %s.exe", appresources.BesideExe(exePath), name)
+	}
 	cli.Info("Icon source: %s.", iconSource)
 	if f.sign != "" {
 		cli.Success("Signed %s.exe; WebView2Loader.dll keeps Microsoft's signature.", name)
@@ -129,6 +76,85 @@ func buildWindowsDesktop(f desktopBuildFlags, name string) error {
 			return fmt.Errorf("write update archive: %w", err)
 		}
 		cli.Success("Wrote %s, the archive gofastr desktop feed signs for windows-amd64.", zipPath)
+	}
+	return nil
+}
+
+func stageWindowsDesktop(f desktopBuildFlags, name, stage string, icon []byte) error {
+	loader, err := fetchWebView2Loader()
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(stage, "WebView2Loader.dll"), loader, 0o644); err != nil {
+		return fmt.Errorf("stage WebView2 loader: %w", err)
+	}
+	exe := filepath.Join(stage, name+".exe")
+	version := windowsDesktopVersion{Name: name, ID: f.id, Version: f.version}
+	if version.Resources, err = stageWindowsResources(f, appresources.BesideExe(exe)); err != nil {
+		return err
+	}
+	extra, err := extraLinkerFlags(f)
+	if err != nil {
+		return err
+	}
+	ldflags := windowsDesktopLinkerFlags(f.scheme) + extra
+	cli.Info("Building %s (windows/amd64, CGO_ENABLED=0)...", f.pkg)
+	cmd := exec.Command("go", "build", "-trimpath", "-ldflags", ldflags, "-o", exe, f.pkg)
+	cmd.Env = desktopBuildEnvironment(map[string]string{"CGO_ENABLED": "0", "GOOS": "windows", "GOARCH": "amd64"})
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("go build: %w", err)
+	}
+	if st, err := os.Stat(exe); err != nil || st.IsDir() {
+		return fmt.Errorf("go build did not produce %s", exe)
+	}
+	if err := writeWindowsVersionResource(exe, version); err != nil {
+		return fmt.Errorf("embed Windows version resource: %w", err)
+	}
+	if err := writeWindowsIconResource(exe, icon); err != nil {
+		return fmt.Errorf("embed Windows application icon: %w", err)
+	}
+	return signWindowsFiles(f, exe)
+}
+
+// stageWindowsResources answers the folder's digest, "" without one.
+func stageWindowsResources(f desktopBuildFlags, dest string) (string, error) {
+	if f.resources == "" {
+		return "", nil
+	}
+	if err := copyDesktopResources(f, dest); err != nil {
+		return "", fmt.Errorf("package --resources: %w", err)
+	}
+	if f.sign != "" {
+		code, err := unsignedPE(dest, f.resourceFiles)
+		if err != nil {
+			return "", err
+		}
+		if err := signWindowsFiles(f, code...); err != nil {
+			return "", err
+		}
+	}
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	return appresources.Digest(root)
+}
+
+func signWindowsFiles(f desktopBuildFlags, files ...string) error {
+	if f.sign == "" {
+		return nil
+	}
+	timestamp := f.timestampURL
+	if timestamp == "" {
+		timestamp = defaultTimestampURL
+	}
+	for _, file := range files {
+		cli.Info("Signing %s with signtool (certificate %q)...", filepath.Base(file), f.sign)
+		if err := signWindowsExecutable(file, f.sign, timestamp); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -211,35 +237,6 @@ func fetchWebView2Loader() ([]byte, error) {
 		return loader, nil
 	}
 	return nil, fmt.Errorf("Microsoft.Web.WebView2 %s package has no x64 loader at %s", webView2SDKVersion, webView2LoaderEntry)
-}
-
-func writeArtifactTemp(dir, pattern string, data []byte, mode os.FileMode) (string, error) {
-	f, err := os.CreateTemp(dir, pattern)
-	if err != nil {
-		return "", err
-	}
-	path := f.Name()
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(path)
-		return "", err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(path)
-		return "", err
-	}
-	if err := os.Chmod(path, mode); err != nil {
-		os.Remove(path)
-		return "", err
-	}
-	return path, nil
-}
-
-func replaceArtifact(from, to string) error {
-	if err := os.Remove(to); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return os.Rename(from, to)
 }
 
 func desktopBuildEnvironment(values map[string]string) []string {

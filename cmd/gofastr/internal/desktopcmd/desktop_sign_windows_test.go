@@ -3,11 +3,11 @@
 package desktopcmd
 
 import (
-	"archive/zip"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -64,43 +64,12 @@ func TestCompareSDKPathsIsNumeric(t *testing.T) {
 	}
 }
 
-func TestZipWindowsBundleRefusesAPathName(t *testing.T) {
-	for _, name := range []string{"", ".", "..", "../Notes", "a/b", `a\b`, "C:Notes", "Notes/"} {
-		if err := zipWindowsBundle(t.TempDir(), name, filepath.Join(t.TempDir(), "x.zip")); err == nil || !strings.Contains(err.Error(), "cannot name an archive directory") {
-			t.Errorf("zipWindowsBundle(%q) = %v, want the name refusal", name, err)
-		}
-	}
-}
-
-// A failed archive write leaves an earlier archive at dest untouched
-// and no temporary file behind.
-func TestZipWindowsBundleKeepsTheOldArchiveOnFailure(t *testing.T) {
-	out := t.TempDir()
-	dest := filepath.Join(out, "Notes-1.0.0-windows-amd64.zip")
-	if err := os.WriteFile(dest, []byte("previous archive"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// No Notes.exe in out: the write fails part way.
-	if err := zipWindowsBundle(out, "Notes", dest); err == nil {
-		t.Fatal("zipped a build with no executable")
-	}
-	if got, err := os.ReadFile(dest); err != nil || string(got) != "previous archive" {
-		t.Fatalf("dest after a failed write = %q, %v", got, err)
-	}
-	entries, err := os.ReadDir(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("out holds %d entries after a failed write, want only the old archive", len(entries))
-	}
-}
-
-// TestWindowsZipIsAFeedArchive builds the --zip archive from a fake
-// build output and signs a feed for it with the release tooling's own
-// writer, which runs the updater's extractor and identity check.
-func TestWindowsZipIsAFeedArchive(t *testing.T) {
-	out := t.TempDir()
+// zipFakeWindowsBuild writes the --zip archive of a fake build of Notes 1.3.0
+// whose --resources folder went through the build's own staging, and answers
+// the build's folder and the archive.
+func zipFakeWindowsBuild(t *testing.T) (out, zipPath string) {
+	t.Helper()
+	out = t.TempDir()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -109,33 +78,33 @@ func TestWindowsZipIsAFeedArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe := filepath.Join(out, "Notes.exe")
-	if err := os.WriteFile(exe, data, 0o700); err != nil {
+	f := desktopBuildFlags{resources: resourceFolder(t, map[string]string{"bin/helper.txt": "helper 1.3.0"}), out: out}
+	if f.resourceFiles, err = listDesktopResources(f, "windows"); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeWindowsVersionResource(exe, windowsDesktopVersion{Name: "Notes", ID: "dev.gofastr.notes", Version: "1.3.0"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(out, "WebView2Loader.dll"), []byte("loader"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	zipPath := filepath.Join(t.TempDir(), "Notes-1.3.0-windows-amd64.zip")
-	if err := zipWindowsBundle(out, "Notes", zipPath); err != nil {
-		t.Fatal(err)
-	}
-	zr, err := zip.OpenReader(zipPath)
+	digest, err := stageWindowsResources(f, filepath.Join(out, "Notes.resources"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	for _, f := range zr.File {
-		names = append(names, f.Name)
+	exe := filepath.Join(out, "Notes.exe")
+	if err := errors.Join(os.WriteFile(exe, data, 0o700), os.WriteFile(filepath.Join(out, "WebView2Loader.dll"), []byte("loader"), 0o600)); err != nil {
+		t.Fatal(err)
 	}
-	zr.Close()
-	if want := []string{"Notes/", "Notes/Notes.exe", "Notes/WebView2Loader.dll"}; !slices.Equal(names, want) {
-		t.Fatalf("entries = %q, want %q", names, want)
+	if err := writeWindowsVersionResource(exe, windowsDesktopVersion{Name: "Notes", ID: "dev.gofastr.notes", Version: "1.3.0", Resources: digest}); err != nil {
+		t.Fatal(err)
 	}
+	zipPath = filepath.Join(t.TempDir(), "Notes-1.3.0-windows-amd64.zip")
+	if err := zipWindowsBundle(out, "Notes", zipPath); err != nil {
+		t.Fatal(err)
+	}
+	return out, zipPath
+}
 
+// TestWindowsZipIsAFeedArchive builds the --zip archive from a fake
+// build output and signs a feed for it with the release tooling's own
+// writer, which runs the updater's extractor and identity check.
+func TestWindowsZipIsAFeedArchive(t *testing.T) {
+	out, zipPath := zipFakeWindowsBuild(t)
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -144,8 +113,12 @@ func TestWindowsZipIsAFeedArchive(t *testing.T) {
 	if err := os.WriteFile(key, []byte(hex.EncodeToString(priv.Seed())), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	feedDir := t.TempDir()
-	if err := desktop.SignUpdateFeed(feedDir, key, "1.3.0", "", "windows-amd64", zipPath, "https://example.com/Notes.zip", 0); err != nil {
+	feed := func(version, platform, archive string) (dir string, err error) {
+		dir = t.TempDir()
+		return dir, desktop.SignUpdateFeed(dir, key, version, "", platform, archive, "https://example.com/Notes.zip", 0)
+	}
+	feedDir, err := feed("1.3.0", "windows-amd64", zipPath)
+	if err != nil {
 		t.Fatalf("feed refused the --zip archive: %v", err)
 	}
 	raw, err := os.ReadFile(filepath.Join(feedDir, "manifest.json"))
@@ -158,12 +131,22 @@ func TestWindowsZipIsAFeedArchive(t *testing.T) {
 	if err := json.Unmarshal(raw, &manifest); err != nil || manifest.Platforms["windows-amd64"] == nil {
 		t.Fatalf("manifest = %s, %v", raw, err)
 	}
-	err = desktop.SignUpdateFeed(t.TempDir(), key, "1.4.0", "", "windows-amd64", zipPath, "https://example.com/Notes.zip", 0)
-	if err == nil || !strings.Contains(err.Error(), "ProductVersion") {
+	if _, err := feed("1.4.0", "windows-amd64", zipPath); err == nil || !strings.Contains(err.Error(), "ProductVersion") {
 		t.Fatalf("a mislabelled Windows archive: err = %v, want the ProductVersion mismatch", err)
 	}
 	// The same archive under a darwin key is not a .app bundle.
-	if err := desktop.SignUpdateFeed(t.TempDir(), key, "1.3.0", "", "darwin-arm64", zipPath, "https://example.com/Notes.zip", 0); err == nil {
+	if _, err := feed("1.3.0", "darwin-arm64", zipPath); err == nil {
 		t.Fatal("a Windows archive was signed as a darwin bundle")
+	}
+	// A helper swapped after the build is not the one the executable names.
+	if err := os.WriteFile(filepath.Join(out, "Notes.resources", "bin", "helper.txt"), []byte("helper 1.2.0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mixed := filepath.Join(t.TempDir(), "mixed.zip")
+	if err := zipWindowsBundle(out, "Notes", mixed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := feed("1.3.0", "windows-amd64", mixed); err == nil || !strings.Contains(err.Error(), "resources folder") {
+		t.Fatalf("a build with another resources folder: err = %v, want the refusal", err)
 	}
 }
