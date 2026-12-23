@@ -53,6 +53,14 @@
     }
   });
 
+  document.addEventListener('reset', function (e) {
+    setTimeout(function () {
+      for (const input of document.querySelectorAll('input[data-fui-dropzone-preview]')) {
+        if (input.form === e.target) renderPreviews(input);
+      }
+    });
+  });
+
   // within: the scope itself when it matches, then its descendants.
   // The kernel hands an arrival pass the inserted node, and a swap
   // whose root IS the input must be wired too.

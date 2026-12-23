@@ -201,6 +201,20 @@ A driver that resends an `Eval` whose reply was lost, as go-redis does by
 default, runs the script a second time and it finds nothing left to move:
 `ReplayJob` then returns `false` for a job it did queue, once.
 
+## Enqueue with a write
+
+`DBQueue.EnqueueTx` inserts the job in your transaction, so the job exists exactly
+when the change it is about does. The queue must use the same database as the app.
+
+```go
+err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+    if _, err := orders.UpdateOne(ctx, id, map[string]any{"status": "paid"}); err != nil {
+        return err
+    }
+    return q.EnqueueTx(ctx, tx, queue.Job{Type: "receipt", Payload: payload})
+})
+```
+
 ## Sentinel errors
 
 ```go
@@ -220,4 +234,4 @@ A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-hos
 - **Retrying malformed payloads forever:** wrap unmarshal or domain-invalid errors with `queue.Permanent(err)` so they go straight to dead-letter.
 - **Forgetting to map `redis.Nil` to `queue.ErrRedisEmpty` in a custom Redis adapter:** the worker loop will treat every empty poll as a transport error.
 - **Relying on `UniqueKey` to deduplicate a schedule across replicas:** it refuses a second job only while the first is live, so a replica that ticks after the first job finished queues it again. Use `queue.NewDurableScheduler`, which queues each occurrence once.
-- **Holding open database transactions across `q.Enqueue` with a separate connection:** enqueue after commit or use an outbox when enqueueing must be atomic with an entity write.
+- **Holding open database transactions across `q.Enqueue` with a separate connection:** pass the transaction to `q.EnqueueTx` instead, or enqueue after commit. On SQLite the separate connection waits for the write lock your transaction holds.

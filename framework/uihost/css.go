@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -49,8 +50,15 @@ func (ds *UIHost) AppCSSFor(t style.Theme) string {
 	if css := contrib.CSS(); css != "" {
 		out += "\n" + css
 	}
+	if bottomBarSet.MatchString(out) {
+		out += "\nhtml { scroll-padding-block-end: var(--size-widget-bottom); }\n" +
+			":where(.cui-nav-toast) { inset-block-end: calc(var(--size-widget-bottom) + var(--fui-safe-block-end)); }\n"
+	}
 	return out
 }
+
+// bottomBarSet finds an app with a fixed bottom bar: only its pages carry the rules that keep focus above it.
+var bottomBarSet = regexp.MustCompile(`@property\s+--size-widget-bottom\b|--size-widget-bottom\s*:`)
 
 func (ds *UIHost) frameworkCSS() string {
 	if ds.pageLoading != nil {
@@ -205,8 +213,7 @@ article[tabindex="-1"]:focus:not(:focus-visible),
   text-decoration: none;
 }
 /* SPA-nav failure toast — shown when loadPage can't fetch the new
-   page (offline, server error). Positioned bottom-right; auto-hides
-   after 4s via the runtime. Strict-CSP-clean (no inline styles). */
+   page (offline, server error). Positioned bottom-right; auto-hides after 8s via the runtime. Strict-CSP-clean (no inline styles). */
 .cui-nav-toast {
   position: fixed;
   inset-inline-end: calc(var(--spacing-lg, 16px) + var(--fui-safe-inline-end));

@@ -11,6 +11,7 @@ func TestWithConfirmDialogEmitsWording(t *testing.T) {
 		Message: "This cannot be undone.",
 		Accept:  "Delete",
 		Danger:  true,
+		If:      "#note",
 	}).Attrs()
 	want := map[string]string{
 		"data-cui-rpc":            "/api/invoices/1",
@@ -19,6 +20,7 @@ func TestWithConfirmDialogEmitsWording(t *testing.T) {
 		"data-cui-confirm-title":  "Delete this invoice?",
 		"data-cui-confirm-accept": "Delete",
 		"data-cui-confirm-tone":   "danger",
+		"data-cui-confirm-if":     "#note",
 	}
 	if !maps.Equal(map[string]string(got), want) {
 		t.Errorf("attrs = %v\nwant %v", got, want)

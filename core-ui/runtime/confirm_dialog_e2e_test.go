@@ -38,6 +38,7 @@ const confirmDialogState = `(() => {
 		message: p('message').textContent,
 		accept: !!p('accept'),
 		danger: p('accept-danger') ? p('accept-danger').textContent : null,
+		cancel: p('cancel').textContent,
 		focused: document.activeElement === p('cancel'),
 	};
 })()`
@@ -60,7 +61,7 @@ func TestConfirmDialogGatesRPCButton(t *testing.T) {
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <button id="b" data-cui-rpc="/act" data-cui-rpc-method="POST"
  data-cui-confirm="It cannot be undone." data-cui-confirm-title="Delete this invoice?"
- data-cui-confirm-accept="Delete" data-cui-confirm-tone="danger">Delete</button>
+ data-cui-confirm-accept="Delete" data-cui-confirm-cancel="Keep it" data-cui-confirm-tone="danger">Delete</button>
 `+confirmTemplate+`
 <script src="/__gofastr/runtime.js"></script></body></html>`, map[string]http.HandlerFunc{
 		"/act": func(w http.ResponseWriter, _ *http.Request) {
@@ -85,6 +86,9 @@ func TestConfirmDialogGatesRPCButton(t *testing.T) {
 	}
 	if opened["accept"] != false || opened["danger"] != "Delete" {
 		t.Errorf("a danger confirm must keep only the danger button, labelled Delete: %v", opened)
+	}
+	if opened["cancel"] != "Keep it" {
+		t.Errorf("the cancel button does not carry its label: %v", opened)
 	}
 	if opened["focused"] != true {
 		t.Errorf("cancel must take focus when the dialog opens: %v", opened)
@@ -227,5 +231,41 @@ func TestConfirmDialogGatesNativeForm(t *testing.T) {
 	// with two buttons must post the one pressed.
 	if h := hits.Load(); h != 1 {
 		t.Errorf("POST /act with op=disable hit %d time(s), want 1", h)
+	}
+}
+
+// Fields named like the form's own methods neither stop the question nor keep its mark.
+func TestConfirmAsksAFormWithNamedControls(t *testing.T) {
+	var hits atomic.Int32
+	base := startPollServer(t, `<!doctype html><html><head></head><body>
+<form id="f" method="post" action="/act" data-cui-confirm="Send it?">
+<input type="hidden" name="setAttribute" value="x"><input type="hidden" name="removeAttribute" value="x">
+<button id="b" type="submit">Send</button>
+</form>
+`+confirmTemplate+`
+<script src="/__gofastr/runtime.js"></script></body></html>`, map[string]http.HandlerFunc{
+		"/act": func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		},
+	})
+	ctx := chromedptest.Context(t)
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/"),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
+		chromedp.Evaluate[chromedp.Void](confirmStubJS(true)),
+		chromedp.Evaluate[chromedp.Void](`document.addEventListener('gofastr:confirmed', () => { window.__confirmed = true; })`),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Click(`body > dialog [data-cui-confirm-part="accept"]`),
+		chromedp.Poll[chromedp.Void](`window.__confirmed && !document.querySelector('[data-cui-confirming]')`, chromedp.WithPollingTimeout(5*time.Second)),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	for end := time.Now().Add(5 * time.Second); hits.Load() == 0 && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if h := hits.Load(); h != 1 {
+		t.Errorf("POST /act hit %d time(s), want 1", h)
 	}
 }

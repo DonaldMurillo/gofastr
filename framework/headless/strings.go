@@ -57,6 +57,10 @@ type Strings struct {
 	FileSelected string
 	// FilesSelected says several files were chosen; the runtime fills {{n}} and {{names}}.
 	FilesSelected string
+	// FileTooBig refuses a file over the size limit; the runtime fills {{name}} and {{size}}.
+	FileTooBig string
+	// FileClear is the button that takes the chosen files back. A verb.
+	FileClear string
 
 	// LightboxViewerLabel is the open viewer's accessible name. A short noun phrase.
 	LightboxViewerLabel string
@@ -316,6 +320,8 @@ var defaultStrings = Strings{
 	ToneDanger:    "Error",
 	FileSelected:  "{{name}} selected.",
 	FilesSelected: "{{n}} files selected: {{names}}.",
+	FileTooBig:    "{{name}} is {{size}} MB, which is too large. Choose a smaller file.",
+	FileClear:     "Remove",
 
 	LightboxViewerLabel: "Image viewer",
 	LightboxPrevious:    "Previous image",

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
@@ -423,6 +424,40 @@ func TestContentTagHashesWithoutCopying(t *testing.T) {
 	b := testing.AllocsPerRun(50, func() { contentTag(long) })
 	if b > a {
 		t.Fatalf("a 72 KB region allocates %v times, a short one %v: the hash copies the HTML", b, a)
+	}
+}
+
+// A value stamped into every render of a page is no change either; one of
+// any other input is, and so is what stands around it.
+func TestAValueNewOnEveryPageIsNoChange(t *testing.T) {
+	form := func(carry, value, label string) render.HTML {
+		return render.HTML(`<form><input data-hui-carry` + carry + ` name="visit" type="hidden" value="` + value + `"><input name="q" value="a">` + label + `</form>`)
+	}
+	if contentTag(form(`="new"`, "one", "Save")) != contentTag(form(`="new"`, "two", "Save")) {
+		t.Error("a value that is new on every page counts as a change")
+	}
+	if contentTag(form(`="new"`, "one", "Save")) == contentTag(form(`="new"`, "one", "Withdraw")) {
+		t.Error("new words after the input are missed")
+	}
+	if contentTag(form("", "one", "Save")) == contentTag(form("", "two", "Save")) {
+		t.Error("the version an edit begins from is missed")
+	}
+}
+
+func TestAFormsTokenIsNoChange(t *testing.T) {
+	form := func(token, label string) render.HTML {
+		field := middleware.CSRFHiddenInput(middleware.MaskCSRFToken(token))
+		return render.HTML("<form>" + field + "<button>" + label + "</button></form><form>" + field + "</form>")
+	}
+	a, b := form("secret", "Approve"), form("secret", "Approve")
+	if a == b {
+		t.Fatal("two renders carry one mask, so this proves nothing")
+	}
+	if contentTag(a) != contentTag(b) {
+		t.Error("a region with a form changes on every sync")
+	}
+	if contentTag(a) == contentTag(form("secret", "Withdraw")) {
+		t.Error("a change after the token is missed")
 	}
 }
 
