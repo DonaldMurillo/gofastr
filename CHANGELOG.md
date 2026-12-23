@@ -248,6 +248,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A route resolver that reads its own key, or two that read each other, answers an
+  error that names the keys. The page used to load for good.
 - An app with a many-to-many relation to an `Unmanaged` entity starts a second time
   when that entity's table is named with its schema, or is longer than 63 bytes on
   Postgres. `DiffSchema` no longer offers to drop and add foreign keys to such tables.

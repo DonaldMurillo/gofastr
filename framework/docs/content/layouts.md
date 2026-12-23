@@ -201,6 +201,8 @@ p, err := ProjectKey.Get(ctx)
 
 Errors read during policies, `Requires`, or screen `Load` become whole-page outcomes (`app.ErrNotFound` → 404, other errors → 500 via `uihost.WithErrorScreen`); errors read only inside a fill or area stay contained to that region.
 
+A resolver can read other keys with `Get(ctx)`, but not its own, and two resolvers cannot read each other: that read returns an error that names them (`project -> team -> project`). A screen's resolver replaces its group's for the same key, so it cannot read the group's value either; give the group's a key of its own.
+
 The screen's `ScreenTitle`, `ScreenDescription` and `ScreenSEO` can read the same key with `Get(ctx)`. They get the value the page already resolved, on a full load and on in-app navigation.
 
 ### Region guards
