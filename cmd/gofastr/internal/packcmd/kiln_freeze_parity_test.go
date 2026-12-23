@@ -24,7 +24,7 @@ func TestKilnFreezeAppSpecParsesAndValidates(t *testing.T) {
 		ThemeDark: map[string]string{"primary": "#a5b4fc"},
 		Auth:      world.AuthConfig{Enabled: true, DevMode: true, BasePath: "/auth"},
 		// The seeded tasks belong to this admin; without one the app never starts.
-		Admin: world.AdminConfig{Enabled: true, SeedEmail: "admin@example.com", SeedPassword: "seed-pw-123"},
+		Admin: world.AdminConfig{Enabled: true, SeedEmail: "admin@example.com", SeedPassword: "seed-pw-123"}, // not-a-secret: fixture seed for the frozen app
 		PWA:   world.PWAConfig{Enabled: true, Name: "Forge", StartURL: "/", Scope: "/", Display: "standalone"},
 	}
 	w.Entities["tasks"] = &world.Entity{

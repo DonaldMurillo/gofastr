@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	seedIntLimit   = 1 << 62
+	seedIntLimit   = math.MaxInt/2 + 1
 	seedMaxPadding = 1000
 )
 
