@@ -27,3 +27,25 @@ func prepareDesktopRun(binary string) error {
 	}
 	return nil
 }
+
+func writeArtifactTemp(dir, pattern string, data []byte, mode os.FileMode) (string, error) {
+	f, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", err
+	}
+	path := f.Name()
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(path)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(path)
+		return "", err
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}

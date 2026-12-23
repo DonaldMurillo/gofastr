@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -188,10 +189,13 @@ func TestWindowsPlatformReadsTheBuild(t *testing.T) {
 	if !ok || name != "Notes" || bdir != dir {
 		t.Fatalf("Bundle = %q %q %v", name, bdir, ok)
 	}
-	units, ok := p.Units()
-	if !ok || len(units) != 2 || units[0] != (Unit{Rel: "Notes.exe", Current: exe}) ||
-		units[1] != (Unit{Rel: WebView2LoaderName, Current: filepath.Join(dir, WebView2LoaderName)}) {
-		t.Fatalf("Units = %+v %v", units, ok)
+	want := []Unit{
+		{Rel: "Notes.exe", Current: exe},
+		{Rel: WebView2LoaderName, Current: filepath.Join(dir, WebView2LoaderName)},
+		{Rel: "Notes.resources", Current: filepath.Join(dir, "Notes.resources"), Optional: true},
+	}
+	if units, ok := p.Units(); !ok || !slices.Equal(units, want) {
+		t.Fatalf("Units = %+v %v, want %+v", units, ok, want)
 	}
 }
 

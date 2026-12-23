@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/winversion/winversiontest"
 )
 
 func testInfo() Info {
@@ -25,34 +27,20 @@ func TestRenderParseRoundTrip(t *testing.T) {
 			t.Errorf("%s = %q, want %q", key, got[key], want)
 		}
 	}
-}
-
-// rsrcSection lays out a three-level resource tree (type 16, name 1,
-// language 0x409) followed by the version blob, the way the linker and
-// UpdateResource do, inside a section mapped at secVA.
-func rsrcSection(blob []byte, secVA uint32) []byte {
-	dir := func(entryName, target uint32) []byte {
-		b := make([]byte, 16, 24)
-		binary.LittleEndian.PutUint16(b[14:], 1) // one ID entry
-		b = binary.LittleEndian.AppendUint32(b, entryName)
-		b = binary.LittleEndian.AppendUint32(b, target)
-		return b
+	if sum, ok := got[KeyResources]; ok {
+		t.Errorf("%s = %q in a build with no folder", KeyResources, sum)
 	}
-	// type dir at 0, name dir at 24, lang dir at 48, data entry at 72,
-	// blob at 88.
-	sec := dir(rtVersion, 0x80000000|24)
-	sec = append(sec, dir(1, 0x80000000|48)...)
-	sec = append(sec, dir(0x409, 72)...)
-	sec = binary.LittleEndian.AppendUint32(sec, secVA+88)
-	sec = binary.LittleEndian.AppendUint32(sec, uint32(len(blob)))
-	sec = append(sec, make([]byte, 8)...)
-	return append(sec, blob...)
+	info := testInfo()
+	info.Resources = "0123abcd"
+	if got, err = ParseStrings(Render(info)); err != nil || got[KeyResources] != info.Resources || got[KeyAppID] != info.ID {
+		t.Fatalf("with a folder: %v, %v", got, err)
+	}
 }
 
 func TestFindVersionWalksTheResourceTree(t *testing.T) {
 	const secVA = 0x5000
 	blob := Render(testInfo())
-	found, err := findVersion(rsrcSection(blob, secVA), secVA, 0)
+	found, err := findVersion(winversiontest.ResourceSection(blob, secVA), secVA, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +55,7 @@ func TestFindVersionWalksTheResourceTree(t *testing.T) {
 
 func TestFindVersionRefusesOutOfRangeData(t *testing.T) {
 	const secVA = 0x5000
-	sec := rsrcSection(Render(testInfo()), secVA)
+	sec := winversiontest.ResourceSection(Render(testInfo()), secVA)
 	// Point the data entry past the section.
 	binary.LittleEndian.PutUint32(sec[72:], secVA+uint32(len(sec)))
 	if _, err := findVersion(sec, secVA, 0); !errors.Is(err, ErrNoVersion) {
@@ -82,7 +70,7 @@ func TestFindVersionRefusesOutOfRangeData(t *testing.T) {
 
 func TestFindVersionWithoutVersionType(t *testing.T) {
 	const secVA = 0x5000
-	sec := rsrcSection(Render(testInfo()), secVA)
+	sec := winversiontest.ResourceSection(Render(testInfo()), secVA)
 	binary.LittleEndian.PutUint32(sec[16:], 3) // RT_ICON, not RT_VERSION
 	if _, err := findVersion(sec, secVA, 0); !errors.Is(err, ErrNoVersion) {
 		t.Fatalf("err = %v, want ErrNoVersion", err)

@@ -52,10 +52,9 @@ func notarizeDesktopBundle(f desktopBuildFlags, name, appDir string) error {
 	defer cleanup()
 
 	cli.Info("Signing %s with %q (hardened runtime, timestamped)...", appDir, f.sign)
-	out, err := runTool("codesign", "--force", "--deep", "--sign", f.sign,
-		"--options", "runtime", "--timestamp", "--entitlements", plistPath, appDir)
-	if err != nil {
-		return fmt.Errorf("signing: %w", toolDetail(out, err))
+	if err := codesignBundle(f, appDir, "--sign", f.sign,
+		"--options", "runtime", "--timestamp", "--entitlements", plistPath); err != nil {
+		return fmt.Errorf("signing: %w", err)
 	}
 	cli.Success("Signed %s (hardened runtime, timestamped).", appDir)
 
@@ -66,7 +65,7 @@ func notarizeDesktopBundle(f desktopBuildFlags, name, appDir string) error {
 	cli.Success("Wrote %s", zipPath)
 
 	cli.Info("Submitting %s to Apple's notary service (profile %q, waiting)...", zipPath, f.notaryProfile)
-	out, err = runTool("xcrun", "notarytool", "submit", zipPath,
+	out, err := runTool("xcrun", "notarytool", "submit", zipPath,
 		"--keychain-profile", f.notaryProfile, "--wait")
 	if err != nil {
 		return fmt.Errorf("notarytool submit: %w", toolDetail(out, err))

@@ -40,9 +40,10 @@ func (s *unsupportedShell) Prompt(context.Context, PermissionRequest) (Decision,
 
 func (s *unsupportedShell) Appearance() Appearance { return Appearance{} }
 
-func (s *unsupportedShell) Clipboard() Clipboard { return s }
-func (s *unsupportedShell) Dialogs() Dialogs     { return s }
-func (s *unsupportedShell) Notifier() Notifier   { return s }
+func (s *unsupportedShell) Clipboard() Clipboard     { return s }
+func (s *unsupportedShell) Dialogs() Dialogs         { return s }
+func (s *unsupportedShell) FileManager() FileManager { return s }
+func (s *unsupportedShell) Notifier() Notifier       { return s }
 
 func (s *unsupportedShell) ReadText(context.Context) (string, error) {
 	return "", unsupportedErrorf(s.goos, s.goarch)
@@ -62,6 +63,14 @@ func (s *unsupportedShell) SaveFile(context.Context, SaveOptions) (string, error
 
 func (s *unsupportedShell) OpenFolder(context.Context) (string, error) {
 	return "", unsupportedErrorf(s.goos, s.goarch)
+}
+
+func (s *unsupportedShell) Reveal(context.Context, string) error {
+	return unsupportedErrorf(s.goos, s.goarch)
+}
+
+func (s *unsupportedShell) ShowFolder(context.Context, string) error {
+	return unsupportedErrorf(s.goos, s.goarch)
 }
 
 func (s *unsupportedShell) Show(context.Context, Notification) error {

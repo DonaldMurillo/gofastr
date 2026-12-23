@@ -1,6 +1,10 @@
 package native
 
 import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -47,5 +51,41 @@ func TestNewFillsShellAndKeepsExplicit(t *testing.T) {
 	b2 := New(desktop.Config{ID: "dev.gofastr.native-test", Shell: fake})
 	if b2.Shell() != fake {
 		t.Fatalf("New overrode an explicit Shell: %T", b2.Shell())
+	}
+}
+
+// TestFileManagerChecksBeforeShowing: every platform's shell refuses a path it
+// cannot show, and a cancelled call, before it asks the OS to open anything.
+func TestFileManagerChecksBeforeShowing(t *testing.T) {
+	probe := Shell().SetTrayTitle("probe").Error()
+	if strings.Contains(probe, "GOOS=") {
+		t.Skip("no native shell on " + runtime.GOOS)
+	}
+	fm := Shell().FileManager()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		show func(context.Context, string) error
+		path string
+		code string
+	}{
+		{fm.Reveal, "a.txt", desktop.CodeInvalidInput},
+		{fm.Reveal, filepath.Join(dir, "none"), desktop.CodeNotFound},
+		{fm.ShowFolder, file, desktop.CodeInvalidInput},
+	} {
+		var de *desktop.Error
+		if err := tc.show(context.Background(), tc.path); !errors.As(err, &de) || de.Code != tc.code {
+			t.Errorf("%s = %v, want %s", tc.path, err, tc.code)
+		}
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, show := range []func(context.Context, string) error{fm.Reveal, fm.ShowFolder} {
+		if err := show(cancelled, dir); !errors.Is(err, desktop.ErrCancelled) {
+			t.Errorf("cancelled = %v, want ErrCancelled", err)
+		}
 	}
 }
