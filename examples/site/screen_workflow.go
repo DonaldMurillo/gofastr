@@ -22,10 +22,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// workflowView is what the page shows: a flow, and whether it runs.
+// workflowView is what the page shows: a flow, and whether it runs. said is
+// what an edit tells the reader.
 type workflowView struct {
 	flow
 	Running bool
+	said    string
 }
 
 func readWorkflow(q url.Values) (workflowView, error) {
@@ -55,7 +57,7 @@ func mountWorkflowDemo(r *router.Router) {
 	for name, edit := range map[string]func(*workflowView, *http.Request) error{
 		"move": moveStep, "connect": connectSteps, "add": addStep, "remove": removeStep, "cut": cutWire, "choose": chooseForStep,
 		"tidy":  func(v *workflowView, _ *http.Request) error { v.tidy(); return nil },
-		"run":   func(v *workflowView, _ *http.Request) error { v.Running = !v.Running; return nil },
+		"run":   runOrders,
 		"start": func(v *workflowView, _ *http.Request) error { *v, _ = readWorkflow(nil); return nil },
 	} {
 		r.Get("/__site/workflow/"+name, serveEdit(edit))
@@ -80,6 +82,9 @@ func serveEdit(edit func(*workflowView, *http.Request) error) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("X-Gofastr-Push-State", "/examples/workflow"+v.query())
+		if v.said != "" {
+			ui.AddToastSuccess(w, v.said, "", 4000)
+		}
 		writeFragment(w, workflowRegion(r.Context(), v))
 	}
 }
@@ -111,7 +116,19 @@ func addStep(v *workflowView, r *http.Request) error {
 		id++
 	}
 	x, y := v.place()
-	return v.add(step{ID: id, Kind: r.URL.Query().Get("kind"), X: x, Y: y})
+	if err := v.add(step{ID: id, Kind: r.URL.Query().Get("kind"), X: x, Y: y}); err != nil {
+		return err
+	}
+	v.said = "Added " + v.name(id)
+	return nil
+}
+
+func runOrders(v *workflowView, _ *http.Request) error {
+	v.Running = !v.Running
+	if v.Running {
+		v.said = count(len(sampleOrders), "order") + " went through"
+	}
+	return nil
 }
 
 func removeStep(v *workflowView, r *http.Request) error {
@@ -154,7 +171,10 @@ func workflowBoard(ctx context.Context, v workflowView) render.HTML {
 	for _, s := range v.Steps {
 		cfg.Nodes = append(cfg.Nodes, v.node(s))
 	}
-	counts := v.run()
+	var counts []int
+	if v.Running {
+		counts = v.run()
+	}
 	for i, w := range v.Wires {
 		on := board.Wire{From: strconv.Itoa(w.From), Out: w.Out, To: strconv.Itoa(w.To), In: "in", Middle: v.cutButton(i)}
 		if v.Running {
@@ -178,7 +198,7 @@ func count(n int, what string) string {
 func (v workflowView) node(s step) board.Node {
 	id := strconv.Itoa(s.ID)
 	kind, _ := kindOf(s.Kind)
-	n := board.Node{ID: id, Label: kind.Label, Icon: ui.Icon(kind.Icon, ui.IconConfig{Size: "16"}), X: float64(s.X), Y: float64(s.Y), Body: v.settings(s, kind)}
+	n := board.Node{ID: id, Label: v.name(s.ID), Icon: ui.Icon(kind.Icon, ui.IconConfig{Size: "16"}), X: float64(s.X), Y: float64(s.Y), Body: v.settings(s, kind)}
 	if !kind.First {
 		n.In = []board.Port{{ID: "in"}}
 	}
@@ -192,20 +212,20 @@ func (v workflowView) node(s step) board.Node {
 	return n
 }
 
-// settings is the form inside a step: its choice and the button that removes
-// the step.
+// settings is what a step holds: its choice and the button that removes the
+// step.
 func (v workflowView) settings(s step, kind stepKind) render.HTML {
 	id := strconv.Itoa(s.ID)
 	options := make([]ui.SelectOption, len(kind.Choices))
 	for i, choice := range kind.Choices {
 		options[i] = ui.SelectOption{Value: choice, Text: choice}
 	}
-	return interactive.LiveSearch(html.Form(html.FormConfig{Method: "GET", Action: "/examples/workflow"},
+	return interactive.LiveSearch(html.Div(html.DivConfig{},
 		html.Input(html.InputConfig{Type: "hidden", Name: "step", Value: id}),
 		ui.Select(ui.SelectConfig{
 			ID: "step-" + id, Name: "choice", Label: kind.Ask, Options: options, Selected: kind.Choices[s.Choice],
 			Action: ui.Button(ui.ButtonConfig{
-				Label: "Remove " + kind.Label, Icon: "trash", IconOnly: true, Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall,
+				Label: "Remove " + v.name(s.ID), Icon: "trash", IconOnly: true, Variant: ui.ButtonGhost, Size: ui.ButtonSizeSmall,
 				ExtraAttrs: v.changeWith("remove", "step", id).Attrs(),
 			}),
 		}),
@@ -217,10 +237,8 @@ func (v workflowView) changeWith(edit, name, value string) interactive.Action {
 }
 
 func (v workflowView) cutButton(i int) render.HTML {
-	from, _ := kindOf(v.step(v.Wires[i].From).Kind)
-	to, _ := kindOf(v.step(v.Wires[i].To).Kind)
 	return ui.Button(ui.ButtonConfig{
-		Label: "Remove the wire from " + from.Label + " to " + to.Label, Icon: "close", IconOnly: true, Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall,
+		Label: "Remove the wire from " + v.name(v.Wires[i].From) + " to " + v.name(v.Wires[i].To), Icon: "close", IconOnly: true, Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall,
 		ExtraAttrs: v.changeWith("cut", "wire", strconv.Itoa(i)).Attrs(),
 	})
 }
@@ -271,6 +289,7 @@ func (*WorkflowScreen) RenderCtx(ctx context.Context) render.HTML {
 			Subtitle: "Drag a step by its title. Drag from the dot on its right to the next step. The server checks each change and the address holds the result, so Back undoes it.",
 			Actions:  ui.LinkButton(ui.LinkButtonConfig{Label: "Read the docs", Href: "/docs/canvas#a-board-of-nodes-and-wires", Variant: ui.ButtonSecondary}),
 		}),
+		render.Tag("noscript", nil, ui.Callout(ui.CalloutConfig{Title: "You can look, but not change anything"}, render.Text("Changing the workflow needs JavaScript."))),
 		html.Div(html.DivConfig{ExtraAttrs: html.Attrs{"data-cui-signal": "workflow", "data-cui-signal-mode": "html"}}, region),
 		guideCode("workflowBoard", "serveEdit", "connect"),
 	)

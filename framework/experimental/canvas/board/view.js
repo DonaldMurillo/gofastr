@@ -10,14 +10,14 @@
 
   const kit = NS._board, { boardOf, hold, draw, atOf } = kit;
   const CONTROLS = 'a,button,input,select,textarea,label,summary,[contenteditable],[tabindex]';
-  const NODE = '[data-fui-board-node]', LEAST = 0.25, MOST = 2;
+  const NODE = '[data-fui-board-node]', LEAST = 0.25, MOST = 2, ALL = 0.01;
 
   // spot is where the pointer is, in the board's own units.
   kit.spot = (b, e) => {
     const r = b.layer.getBoundingClientRect();
     return [(e.clientX - r.left) / b.zoom, (e.clientY - r.top) / b.zoom];
   };
-  const zoomTo = (b, zoom, x, y) => kit.bring(b, hold(zoom, LEAST, MOST), kit.spot(b, { clientX: x, clientY: y }), x, y);
+  const zoomTo = (b, zoom, x, y) => kit.bring(b, hold(zoom, Math.min(LEAST, b.zoom), MOST), kit.spot(b, { clientX: x, clientY: y }), x, y);
 
   // A drag has a move, may have a start, a done and an end, and names the node
   // it holds in id. edit.js replaces grab, which returns the drag a press starts.
@@ -31,6 +31,7 @@
     } };
   };
   document.addEventListener('pointerdown', (e) => {
+    kit.dragged = false;
     const b = boardOf(e.target);
     if (!b || e.button || !e.isPrimary || !b.view.contains(e.target)) return;
     drop();
@@ -41,8 +42,8 @@
   });
   document.addEventListener('pointermove', (e) => {
     if (kit.drag?.pointer !== e.pointerId) return;
-    // The button came up where the page could not see it.
-    if (!e.buttons) return drop();
+    // The button came up where the page could not see it, or the board is gone.
+    if (!e.buttons || !kit.drag.board.root.isConnected) return drop();
     if (!kit.drag.last) {
       if (Math.hypot(e.clientX - kit.drag.x, e.clientY - kit.drag.y) < 4) return;
       kit.drag.board.view.setPointerCapture(kit.drag.pointer);
@@ -50,22 +51,23 @@
     }
     kit.drag.move(kit.drag.last = e);
   });
-  // drop ends a drag that changes nothing, and says whether there was one.
+  // drop ends a drag that changes nothing. dragged says whether there was one:
+  // the click after a drag is no click.
   const drop = kit.drop = () => {
     const was = kit.drag;
     kit.drag = null;
-    if (was?.last) {
-      was.end?.();
-      draw(was.board);
-    }
-    return !!was?.last;
+    kit.dragged = !!was?.last;
+    if (!kit.dragged) return;
+    was.end?.();
+    draw(was.board);
   };
   document.addEventListener('pointerup', (e) => {
     if (kit.drag?.pointer !== e.pointerId) return;
-    if (kit.drag.last) kit.drag.done?.(e);
+    if (kit.drag.last && kit.drag.board.root.isConnected) kit.drag.done?.(e);
     drop();
   });
-  document.addEventListener('selectstart', (e) => { if (kit.drag) e.preventDefault(); });
+  // The browser's own drags, of a text or a picture, would end this one.
+  for (const its of ['selectstart', 'dragstart']) document.addEventListener(its, (e) => { if (kit.drag) e.preventDefault(); });
   document.addEventListener('pointercancel', (e) => { if (kit.drag?.pointer === e.pointerId) drop(); });
 
   document.addEventListener('click', (e) => {
@@ -73,7 +75,7 @@
     const does = b && ['in', 'out', 'fit'].find((name) => id === b.root.id + '-zoom-' + name);
     if (!does) return;
     const r = b.view.getBoundingClientRect();
-    if (does === 'fit') kit.fit(b, LEAST);
+    if (does === 'fit') kit.fit(b, ALL);
     else zoomTo(b, b.zoom * (does === 'in' ? 1.25 : 0.8), r.left + r.width / 2, r.top + r.height / 2);
     kit.say(b, 'zoom', { percent: Math.round(b.zoom * 100) });
   });
@@ -87,9 +89,10 @@
     }, { passive: false });
     const drags = () => kit.drag?.board === b && kit.drag.last;
     view.addEventListener('scroll', () => { if (view.isConnected && drags()) kit.drag.move(kit.drag.last); }, { passive: true });
-    if (!drags()) return;
-    if (!kit.drag.id || b.nodes.has(kit.drag.id)) return view.setPointerCapture(kit.drag.pointer);
-    kit.drag.end();
-    kit.drag = null;
+    if (kit.drag?.board !== b) return;
+    if (kit.drag.id && !b.nodes.has(kit.drag.id)) {
+      if (kit.drag.last) kit.drag.end();
+      kit.drag = null;
+    } else if (kit.drag.last) view.setPointerCapture(kit.drag.pointer);
   });
 })();
