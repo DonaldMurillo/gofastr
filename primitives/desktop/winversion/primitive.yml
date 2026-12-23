@@ -8,7 +8,7 @@ on_change:
   - The writer and every reader of the resource go through this package, so a change to Render or to the reader changes what desktop build embeds and what the Windows updater and desktop feed accept; run the Windows updater tests in windows-init.yml.
 invariants:
   - id: render-reads-back
-    rule: ParseStrings of Render(info) returns ProductVersion and GoFastrAppID as info's Version and ID, beside the file names derived from info.Name.
+    rule: ParseStrings of Render(info) returns ProductVersion and GoFastrAppID as info's Version and ID and GoFastrResources as its Resources, absent when that is empty, beside the file names derived from info.Name.
     enforced_by:
       - test: internal/winversion.TestRenderParseRoundTrip
       - test: internal/winversion.TestReadFindsTheVersionInPE32AndPE32Plus

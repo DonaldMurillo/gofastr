@@ -37,7 +37,7 @@ func (ds *UIHost) handleSSE(w http.ResponseWriter, r *http.Request) {
 	identity := island.PresenceIdentityFromContext(r.Context())
 	q := r.URL.Query()
 	if tag := q.Get(tabParam); tag != "" && !hmac.Equal([]byte(tag), []byte(ds.tabTag(r.Context()))) {
-		r = r.WithContext(liveseam.WithMoved(r.Context()))
+		r = r.WithContext(liveseam.ForAnotherViewersTabs(r.Context()))
 	}
 	ds.Islands.ServeSSEWithPresence(w, r, identity, island.PresenceTopics{
 		Declared:  ds.verifiedDeclaredTopics(q, identity.UserID, time.Now()),

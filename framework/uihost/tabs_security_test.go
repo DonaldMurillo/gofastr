@@ -99,7 +99,7 @@ func TestStreamOfAnotherViewerSaysMoved(t *testing.T) {
 		}
 		got := make(chan bool, 1)
 		islands.SetLiveHooks(&liveseam.Hooks{Admit: func(ctx context.Context, _ url.Values, _ liveseam.Mailbox) (liveseam.Conn, string) {
-			got <- liveseam.Moved(ctx)
+			got <- liveseam.AsksForAnotherViewersTabs(ctx)
 			return idleConn{}, `{"ready":1}`
 		}})
 		ctx, cancel := context.WithCancel(tc.ctx)

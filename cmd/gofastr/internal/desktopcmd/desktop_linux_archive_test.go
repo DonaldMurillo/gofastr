@@ -25,7 +25,7 @@ import (
 )
 
 func TestDesktopBuildRejectsUnsupportedFormat(t *testing.T) {
-	for _, test := range []struct{ target, format string }{{"linux", "deb"}, {"linux", ""}, {"darwin", "tar.gz"}, {"windows", "tar.gz"}, {"darwin", "executable"}} {
+	for _, test := range []struct{ target, format string }{{"linux", "rpm"}, {"linux", ""}, {"darwin", "tar.gz"}, {"windows", "tar.gz"}, {"darwin", "executable"}} {
 		t.Run(test.target, func(t *testing.T) {
 			output := filepath.Join(t.TempDir(), "not-created")
 			var code int

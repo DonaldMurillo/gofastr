@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"github.com/DonaldMurillo/gofastr/internal/appresources"
 )
 
 type windowsPlatform struct {
@@ -88,6 +90,7 @@ func (p *windowsPlatform) Units() ([]Unit, bool) {
 	return []Unit{
 		{Rel: name + ".exe", Current: p.exe},
 		{Rel: WebView2LoaderName, Current: filepath.Join(dir, WebView2LoaderName)},
+		{Rel: appresources.BesideExe(name + ".exe"), Current: appresources.BesideExe(p.exe), Optional: true},
 	}, true
 }
 
