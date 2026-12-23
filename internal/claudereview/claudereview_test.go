@@ -180,17 +180,24 @@ func post(t *testing.T, findings, unread, fork string, github map[string]string)
 }
 
 // send runs half of the script against a fake gh that answers reads from
-// github, keyed by path. A path answered with "fail" fails.
+// github, keyed by path. A path answered with "fail" fails, and what is under
+// path+".next" is its answer once the script has written there.
 func send(t *testing.T, half string, github map[string]string, env ...string) (calls []request) {
 	t.Helper()
 	dir, bin := t.TempDir(), t.TempDir()
 	write(t, filepath.Join(dir, "pr-review", "lines.tsv"), "a.go\t3\n")
 	write(t, filepath.Join(dir, "pr-review", "earlier.txt"), "88 a.go:3 b[bot]: seen\n")
 	answers := map[string]string{
-		"repos/o/r/pulls/7":                     `{"head":{"sha":"abc"}}`,
-		"repos/o/r/pulls/7/reviews/12/comments": `[{"path":"b.go","body":"**On**","html_url":"https://wrong"},{"path":"a.go","body":"**Other**","html_url":"https://wrong"},{"path":"a.go","body":"**On**\n\non","html_url":"https://thread","diff_hunk":"` + strings.Repeat("x", 2<<20) + `"}]`,
-		"repos/o/r/issues":                      "[]",
-		"repos/o/r/issues/7/comments":           "[]",
+		"repos/o/r/pulls/7": `{"head":{"sha":"abc"}}`,
+		"repos/o/r/pulls/7/comments": `[
+			{"pull_request_review_id":11,"path":"a.go","original_line":3,"body":"**On**","html_url":"https://wrong/review"},
+			{"pull_request_review_id":12,"path":"b.go","original_line":3,"body":"**On**","html_url":"https://wrong/file"},
+			{"pull_request_review_id":12,"path":"a.go","original_line":2,"body":"**On**","html_url":"https://wrong/line"},
+			{"pull_request_review_id":12,"path":"a.go","original_line":3,"body":"**Other**","html_url":"https://wrong/title"},
+			{"pull_request_review_id":12,"path":"a.go","original_line":3,"line":null,"body":"**On**\n\non","html_url":"https://thread","diff_hunk":"` + strings.Repeat("x", 2<<20) + `"}]`,
+		"repos/o/r/issues":             "[]",
+		"repos/o/r/issues/7/comments":  "[]",
+		"repos/o/r/issues/12/comments": "[]",
 	}
 	for path, body := range github {
 		answers[path] = body
@@ -216,6 +223,7 @@ answer="$bin/answers/${path//\//_}"
 [ "$(cat "$answer" 2>/dev/null)" != fail ] || exit 1
 if [ "$method" != GET ]; then
   jq -nc --arg method "$method" --arg path "$path" --argjson body "$body" '$ARGS.named' >>"$bin/calls"
+  [ ! -e "$answer.next" ] || mv "$answer.next" "$answer"
   echo '{"number": 12, "id": 12, "html_url": "https://'"$path"'"}' | jq -r "$filter"
 else
   jq -r "$filter" "$answer"
@@ -352,7 +360,7 @@ S.
 
 	// A comment nobody left cannot keep a finding from getting its thread,
 	// and the summary stands when GitHub does not say where the threads are.
-	calls = post(t, made, "", "false", map[string]string{"repos/o/r/pulls/7/reviews/12/comments": "fail"})
+	calls = post(t, made, "", "false", map[string]string{"repos/o/r/pulls/7/comments": "fail"})
 	if len(calls[0].Body.Comments) != 1 || !strings.Contains(calls[1].Body.Body, "\n1. **On**: `a.go:3`\n") {
 		t.Errorf("comments = %+v, summary:\n%s", calls[0].Body.Comments, calls[1].Body.Body)
 	}
@@ -423,7 +431,7 @@ func TestAFailedRunFailsTheCheck(t *testing.T) {
 }
 
 func TestNitsGoToOneIssue(t *testing.T) {
-	const open = `[{"number":5,"title":"Other"},{"number":6,"title":"Review nits","pull_request":{}},{"number":4,"title":"Review nits"}]`
+	const open = `[{"number":2,"title":"Other"},{"number":3,"title":"Review nits","pull_request":{}},{"number":6,"title":"Review nits"},{"number":4,"title":"Review nits"}]`
 	mine := map[string]string{
 		"repos/o/r/issues": open,
 		"repos/o/r/issues/4/comments": `[{"id":1,"user":{"login":"someone"},"body":"<!-- nits of pull request 7 -->"},
@@ -459,6 +467,32 @@ func TestNitsGoToOneIssue(t *testing.T) {
 				t.Errorf("filed %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// The review looked, found no issue and opened 12. The list then says whether
+// another pull request's review opened one too.
+func TestTwoFirstNitsShareTheOlderIssue(t *testing.T) {
+	for list, want := range map[string]string{
+		`[{"number":12,"title":"Review nits"},{"number":11,"title":"Review nits"}]`: "11",
+		`[{"number":13,"title":"Review nits"},{"number":12,"title":"Review nits"}]`: "12",
+		"fail": "12",
+	} {
+		calls := post(t, nit, "", "false", map[string]string{"repos/o/r/issues.next": list, "repos/o/r/issues/11/comments": "[]"})
+		filed := []string{"POST issues", "POST issues/" + want + "/comments"}
+		if want == "11" {
+			filed = slices.Insert(filed, 1, "PATCH issues/12")
+		}
+		if got := methods(calls); !slices.Equal(got, append(filed, reviews, summary, check)) {
+			t.Errorf("calls = %v with %s", got, list)
+			continue
+		}
+		if want == "11" && calls[1].Body.State != "closed" {
+			t.Errorf("issue 12 was changed with %+v, want it closed", calls[1].Body)
+		}
+		if got := calls[len(filed)+1].Body.Body; !strings.Contains(got, "1, listed in #"+want+".") {
+			t.Errorf("summary with %s:\n%s", list, got)
+		}
 	}
 }
 
