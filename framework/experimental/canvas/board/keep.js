@@ -104,7 +104,8 @@
   // what that held (now), and what it held in the last few before that (old): by is
   // who sent it, until the board that answers it is there, and ok says
   // that the server took it; on has the controls that an update put its text in
-  // meanwhile. rpc.js drops a request when another sets its signal.
+  // meanwhile, with what they held then: a shorter range can not hold it all.
+  // rpc.js drops a request when another sets its signal.
   // It marks what sends one with a class, or it is a plain form; an app can say
   // aria-busy of something else.
   const first = new WeakMap(), asked = new WeakMap(), last = new Map();
@@ -120,7 +121,7 @@
     idle(target, () => {
       if (last.get(signal) === ask) last.delete(signal);
       // rpc.js says that the server took it only of fields that are still there.
-      if (!ask.ok) tell(ask.on.filter((el) => asked.get(el).ask === ask && asked.get(el).now === has(el)));
+      if (!ask.ok) tell(ask.on.filter(([el, held]) => asked.get(el).ask === ask && has(el) === held).map(([el]) => el));
       ask.by = ask.box = null;
       ask.on = [];
     });
@@ -166,7 +167,7 @@
     // server took it, now or when the request ends. One that saves as the reader
     // types would send it again.
     if (to.closest('[data-cui-rpc-trigger]')) return false;
-    if (went.ask.by) went.ask.on = [...went.ask.on.filter((el) => el.isConnected), to];
+    if (went.ask.by) went.ask.on = [...went.ask.on.filter(([el]) => el.isConnected), [to, has(to)]];
     return !went.ask.by && !went.ask.ok;
   }
 

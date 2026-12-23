@@ -133,6 +133,12 @@ func TestWorkflowEdits(t *testing.T) {
 	if r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/__site/workflow/tidy", nil)); w.Code != http.StatusUnprocessableEntity {
 		t.Errorf("an edit of nothing: %d, %s", w.Code, w.Body)
 	}
+	w = httptest.NewRecorder()
+	both := httptest.NewRequest(http.MethodGet, "/__site/workflow/move?flow="+flow+"&node=2&x=1&y=1", strings.NewReader(`{"node":"3"}`))
+	both.Header.Set("Content-Type", "application/json")
+	if r.ServeHTTP(w, both); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("an edit that names one step in the address and one in its body: %d, %s", w.Code, w.Header())
+	}
 	if got := edit(t, "remove", flow+"_2next3", "&step=2"); got != "order1-40-40_wait3-340-200~none" {
 		t.Errorf("without a step that has wires both ways: %s", got)
 	}

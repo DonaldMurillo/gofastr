@@ -357,6 +357,12 @@ func TestARefusalAfterAnUpdate(t *testing.T) {
 			chromedptest.MustDo(t, tab, do(`gates.forEach((go) => go(refusal()))`), poll(frames))
 		}
 	}
+	// The new control can hold less than what was sent.
+	chromedptest.MustDo(t, tab, do(`swap(); hold(); window.page = (max) => window.first.replace('Some text', '<form data-hui-leave-guard data-cui-rpc="/other" data-cui-rpc-method="POST"><input type="range" name="sent" value="0" max="' + max + '"><input name="later"></form>'); put(100)`), poll(frames),
+		do(`one('sent').value = 20; one('sent').form.requestSubmit()`), poll(`gates.length === 1`), do(`put(10)`), poll(frames), do(`window.heard = 0; gates[0](refusal())`), poll(frames), poll(frames))
+	if got := ask(t, tab, asks); got != "10,,true,1" {
+		t.Errorf("after an update with a shorter range and a refusal, the fields hold, the page asks, and the form heard: %s", got)
+	}
 	// The server took it before the update, and its answer ends after that.
 	chromedptest.MustDo(t, tab, do(late+`swap(); hold(); window.page = (value) => window.first.replace('Some text', '<form data-hui-leave-guard data-cui-rpc="/other" data-cui-rpc-method="POST"><input name="sent" value="' + value + '"><input name="later"></form>'); put('')`), poll(frames),
 		do(`one('sent').value = 'x'; one('sent').form.requestSubmit()`), poll(`gates.length === 1`), do(`window.taken = 0; document.addEventListener('gofastr:formresult', () => taken++); window.answer = late('ok'); gates[0](answer)`), poll(`taken === 1`),
