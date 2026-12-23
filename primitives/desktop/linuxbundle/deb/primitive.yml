@@ -42,6 +42,14 @@ decisions:
         why: The package manager's record of the files would no longer match them, and its next upgrade would undo the update.
       - option: A package that only runs the per-user install at first start.
         why: The removal would then leave the real app behind, and each user of the computer would hold a copy.
+  - id: package-has-its-own-installed-form
+    date: 2026-12-23
+    status: accepted
+    decision: The package installs the executable and the resources folder owned by root, with no manifest or receipt, and only dpkg updates and removes them. The per-user form stays as it is, and internal/linuxbundle writes both, so one-package-for-the-format still holds.
+    rejected:
+      - option: Install the per-user form, manifest and receipt included, under /usr/lib.
+        why: That form is private to the one user who owns it, so nobody else on the computer could open the app, and dpkg already records every file.
+    upholds: [installs-under-usr-as-root]
   - id: deb-before-other-formats
     date: 2026-12-22
     status: accepted

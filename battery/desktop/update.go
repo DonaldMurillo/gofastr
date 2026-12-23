@@ -117,6 +117,7 @@ type updater struct {
 	http     *http.Client
 	platform update.Platform
 	rename   func(oldpath, newpath string) error
+	moveTree func(src, dst string) error
 
 	platformKey string
 
@@ -149,6 +150,13 @@ func (u *updater) renameFile(oldpath, newpath string) error {
 		return u.rename(oldpath, newpath)
 	}
 	return os.Rename(oldpath, newpath)
+}
+
+func (u *updater) stageTree(src, dst string) error {
+	if u.moveTree != nil {
+		return u.moveTree(src, dst)
+	}
+	return update.MoveTree(src, dst)
 }
 
 func (u *updater) platformOrDefault() update.Platform {
@@ -412,7 +420,13 @@ func (u *updater) stageUnits(newApp string, units []update.Unit) bool {
 			u.b.logger.Error("desktop: clearing the previous staged bundle failed", "error", update.LogDetail(err))
 			return false
 		}
-		if err := update.MoveTree(filepath.Join(newApp, unit.Rel), beside); err != nil && !unit.Absent(err) {
+		src := filepath.Join(newApp, unit.Rel)
+		// A file that vanishes during the copy fails with the same error as a
+		// missing folder, so only the folder's own absence skips it.
+		if _, err := os.Lstat(src); err != nil && unit.Absent(err) {
+			continue
+		}
+		if err := u.stageTree(src, beside); err != nil {
 			u.b.logger.Error("desktop: moving the new bundle into place failed", "error", update.LogDetail(err))
 			return false
 		}
