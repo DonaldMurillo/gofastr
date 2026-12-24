@@ -24,7 +24,7 @@ func TestTailWindowStartsAtCompleteLine(t *testing.T) {
 }
 
 func TestReadLineCappedRejectsOverlongUnterminatedLine(t *testing.T) {
-	line, err := readLineCapped(bufio.NewReader(strings.NewReader("12345")), 4)
+	line, _, err := readLineCapped(bufio.NewReader(strings.NewReader("12345")), 4)
 	if line != nil || !errors.Is(err, io.EOF) {
 		t.Fatalf("line = %q, %v; want nil, EOF", line, err)
 	}
