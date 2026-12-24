@@ -224,9 +224,10 @@ type directoryResolver struct {
 }
 
 type fetchCall struct {
-	done chan struct{}
-	set  *jwkSet
-	err  error
+	done      chan struct{}
+	set       *jwkSet
+	err       error
+	abandoned bool
 }
 
 func newDirectoryResolver(log *slog.Logger) *directoryResolver {
@@ -332,45 +333,52 @@ func (d *directoryResolver) fetchBounded(ctx context.Context, ref *agentRef) (*j
 }
 
 func (d *directoryResolver) fetchCoalesced(ctx context.Context, ref *agentRef) (*jwkSet, error) {
-	d.mu.Lock()
-	if call, ok := d.inflight[ref.identifier]; ok {
+	for {
+		d.mu.Lock()
+		call, joined := d.inflight[ref.identifier]
+		if !joined {
+			call = &fetchCall{done: make(chan struct{})}
+			d.inflight[ref.identifier] = call
+		}
 		d.mu.Unlock()
+		if !joined {
+			d.leadFetch(ctx, ref, call)
+			return call.set, call.err
+		}
 		select {
 		case <-call.done:
-			return call.set, call.err
+			if !call.abandoned {
+				return call.set, call.err
+			}
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 	}
-	call := &fetchCall{done: make(chan struct{})}
-	d.inflight[ref.identifier] = call
-	d.mu.Unlock()
+}
 
-	set, err := d.fetchBounded(ctx, ref)
-	call.set, call.err = set, err
-	close(call.done)
-
+func (d *directoryResolver) leadFetch(ctx context.Context, ref *agentRef, call *fetchCall) {
+	call.set, call.err = d.fetchBounded(ctx, ref)
+	ended := errors.Is(call.err, context.Canceled) || errors.Is(call.err, context.DeadlineExceeded)
+	call.abandoned = ended && contextEnded(ctx)
+	switch v, held := d.pos.get(ref.identifier); {
+	case call.err == nil:
+		d.neg.delete(ref.identifier)
+		d.pos.put(ref.identifier, &cacheEntry{keys: call.set.keys, expiresAt: d.now().Add(call.set.ttl)})
+	case held && !contextEnded(ctx):
+		e := v.(*cacheEntry)
+		d.pos.put(ref.identifier, &cacheEntry{keys: e.keys, expiresAt: e.expiresAt, retryAt: d.now().Add(d.negativeTTL)})
+	case !held && !ended && !errors.Is(call.err, ErrResolverBusy):
+		d.neg.put(ref.identifier, &negativeEntry{reason: call.err.Error(), expiresAt: d.now().Add(d.negativeTTL)})
+	}
 	d.mu.Lock()
 	delete(d.inflight, ref.identifier)
 	d.mu.Unlock()
+	close(call.done)
+}
 
-	if err != nil {
-		if v, ok := d.pos.get(ref.identifier); ok {
-			e := v.(*cacheEntry)
-			if ctx.Err() == nil {
-				d.pos.put(ref.identifier, &cacheEntry{keys: e.keys, expiresAt: e.expiresAt, retryAt: d.now().Add(d.negativeTTL)})
-			}
-			return nil, err
-		}
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrResolverBusy) {
-			return nil, err
-		}
-		d.neg.put(ref.identifier, &negativeEntry{reason: err.Error(), expiresAt: d.now().Add(d.negativeTTL)})
-		return nil, err
-	}
-	d.neg.delete(ref.identifier)
-	d.pos.put(ref.identifier, &cacheEntry{keys: set.keys, expiresAt: d.now().Add(set.ttl)})
-	return set, nil
+func contextEnded(ctx context.Context) bool {
+	dl, ok := ctx.Deadline()
+	return ctx.Err() != nil || ok && !time.Now().Before(dl)
 }
 
 func (d *directoryResolver) fetch(ctx context.Context, ref *agentRef) (*jwkSet, error) {

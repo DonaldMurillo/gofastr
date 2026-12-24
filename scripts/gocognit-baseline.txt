@@ -993,7 +993,6 @@
 21 core-ui/app/layout_chain.go resolveChainKeys
 53 core-ui/app/layout_tree.go NewLayout
 16 core-ui/app/layout_tree_test.go TestFillErrorContainedToOutlet
-45 core-ui/app/llmmd.go AppLLMMDCtx
 27 core-ui/app/notfound_outlet_test.go TestNotFoundOutletOutcome
 16 core-ui/app/outlet.go NewOutlet
 16 core-ui/app/policy_test.go TestRenderAlt_FactoryConcurrentAcrossScreens
@@ -1011,7 +1010,6 @@
 37 core-ui/app/ssr_containment_security_test.go unnettedHookCalls
 23 core-ui/app/title_suffix_test.go TestPageTitleSuffix
 17 core-ui/app/transition_pick_test.go TestOutletMarksItsPickedTransition
-34 core-ui/app/view_transition.go (Transition).animCSS
 25 core-ui/check/allowscope_parity_test.go TestAllowScopeParity
 24 core-ui/check/behaviors.go RegisteredBehaviorSources
 23 core-ui/check/behaviors.go behaviorSourcesInFile
@@ -1216,7 +1214,6 @@
 19 core/a2a/server.go (*Server).handleListTasks
 36 core/a2a/server.go (*Server).pollEvents
 27 core/a2a/server.go (*Server).prepareNewTask
-21 core/a2a/server.go (*Server).prepareResume
 25 core/a2a/server.go (*Server).watchRemoteCancel
 30 core/a2a/server.go DefaultRouter
 23 core/a2a/server.go NewServer
@@ -1246,8 +1243,6 @@
 30 core/acp/params_strict_security_test.go TestACPParamsRedRefuseFoldedKeys
 21 core/acp/server.go (*Server).Serve
 23 core/acp/server.go (*serverState).startPrompt
-16 core/acp/server_test.go TestHeldBytesReleased
-21 core/acp/server_test.go TestHeldFramesBounded
 20 core/acp/server_test.go TestInitializeDeclaresAbsencesExplicitly
 33 core/acp/server_test.go TestNewSessionRefusesHeldID
 18 core/acp/sessions.go (*serverState).recordSession
@@ -1310,9 +1305,6 @@
 20 core/markdown/e2e_test.go TestRendersProjectDocs
 28 core/markdown/frontmatter.go splitFrontmatter
 29 core/markdown/fuzz_safety_test.go checkRenderedSafe
-22 core/markdown/inline.go findClosingDelim
-56 core/markdown/inline.go renderInlineAt
-41 core/markdown/parser.go renderList
 18 core/markdown/xss_security_test.go TestMarkdown_TableAlignClassFixedSet
 16 core/markdown/xss_security_test.go TestMarkdown_TableCellsEscapeInline
 38 core/mcp/callback_error_parity_test.go TestCallbackErrorAnswersAlikeOnEveryMethod
@@ -1428,15 +1420,11 @@
 18 core/upload/keyfold.go RefuseFoldedKey
 18 core/upload/keyfold.go foldedEntryName
 21 core/upload/keyfold_security_test.go TestFoldedKeysDoNotAlias
-26 core/upload/local.go (*LocalStorage).Save
-17 core/upload/local.go ResolveUnderRoot
 16 core/upload/serve_security_test.go TestServeGuardAppliesToHeadRequests
 29 core/upload/symlink_security_test.go TestLocalStorageRefusesSymlinkEscape
 19 core/webbotauth/base.go responseComponentValue
 22 core/webbotauth/directory.go responseTTL
-19 core/webbotauth/jwks.go parseJWK
 20 core/webbotauth/legacy_busy_security_test.go TestResolverBusy_SurvivesTheLegacyAgentHeader
-16 core/webbotauth/sfv.go (*sfParser).parseBareItem
 25 core/webbotauth/sfv.go (*sfParser).parseNumber
 18 core/webbotauth/webbotauth.go (*Verifier).VerifyRequest
 17 core/webbotauth/webbotauth.go agentRefFor
@@ -2165,8 +2153,6 @@
 20 framework/internal/testdb/searchpath_test.go TestWithSearchPathPreservesQuotedValues
 22 framework/internal/testdb/testdb.go Open
 17 framework/internal/wstest/wstest_test.go TestMaskedTextFrameIsAValidClientFrame
-20 framework/isolation/isolation.go (*Runtime).Env
-24 framework/isolation/isolation.go (*Runtime).postgresDSN
 51 framework/isolation/isolation.go loadConfig
 40 framework/isolation/postgres_query_dsn_test.go TestPostgresQueryDatabaseIsIsolated
 17 framework/json_upload_security_test.go TestUpload_JSONUpdateRejectsUnsafeURL

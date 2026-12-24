@@ -30,134 +30,169 @@ func renderInlineAt(input string, depth int, links *linkIndex, base int) string 
 	if depth >= maxInlineDepth {
 		return render.Escape(input)
 	}
-	var sb strings.Builder
-	var noCloser map[int]bool
-	var runs *backtickRuns
+	w := inlineWriter{in: input, depth: depth, links: links, base: base}
 	if strings.IndexByte(input, '`') >= 0 {
-		runs = buildBacktickRuns(input)
+		w.runs = buildBacktickRuns(input)
 	}
-	i := 0
-	for i < len(input) {
-		ch := input[i]
-		switch {
-		case ch == '\\' && i+1 < len(input) && input[i+1] == '\n':
-			sb.WriteString("<br>\n")
-			i += 2
-		case ch == ' ':
-			j := i
-			for j < len(input) && input[j] == ' ' {
-				j++
-			}
-			switch {
-			case j == len(input):
-			case input[j] == '\n' && j-i >= 2:
-				sb.WriteString("<br>\n")
-				j++
-			case input[j] == '\n':
-				sb.WriteByte('\n')
-				j++
-			default:
-				sb.WriteString(input[i:j])
-			}
-			i = j
-		case ch == '\\' && i+1 < len(input) && isPunct(input[i+1]):
-			sb.WriteString(render.Escape(string(input[i+1])))
-			i += 2
-		case ch == '`':
-			end, open := runs.findCodeEnd(i)
-			if end >= 0 {
-				sb.WriteString("<code>")
-				sb.WriteString(render.Escape(input[i+open : end]))
-				sb.WriteString("</code>")
-				i = end + open
-				continue
-			}
-			sb.WriteString(input[i : i+open])
-			i += open
-		case ch == '!' && i+1 < len(input) && input[i+1] == '[':
-			alt, url, end, ok := links.parseLink(input, base, i+1)
-			if ok {
-				sb.WriteString("<img src=\"")
-				sb.WriteString(render.Escape(safeImageURL(url)))
-				sb.WriteString("\" alt=\"")
-				sb.WriteString(render.Escape(alt))
-				sb.WriteString("\">")
-				i = end
-				continue
-			}
-			sb.WriteString("!")
-			i++
-		case ch == '[':
-			text, url, end, ok := links.parseLink(input, base, i)
-			if ok {
-				sb.WriteString("<a href=\"")
-				sb.WriteString(render.Escape(safeLinkURL(url)))
-				sb.WriteString("\">")
-				sb.WriteString(renderInlineAt(text, depth+1, links, base+i+1))
-				sb.WriteString("</a>")
-				i = end
-				continue
-			}
-			sb.WriteString("[")
-			i++
-		case ch == '_' && wordByteBefore(input, i):
-			j := i
-			for j < len(input) && input[j] == '_' {
-				j++
-			}
-			sb.WriteString(input[i:j])
-			i = j
-		case ch == '*' || ch == '_':
-			delim, run := scanRun(input, i, ch)
-			if i+run >= len(input) || isBlank(input[i+run]) {
-				sb.WriteString(input[i : i+run])
-				i += run
-				continue
-			}
-			key := int(delim)<<2 | run
-			closeIdx := -1
-			if noCloser == nil || !noCloser[key] {
-				closeIdx = findClosingDelim(runs, links, input, base, i+run, delim, run)
-				if closeIdx < 0 {
-					if noCloser == nil {
-						noCloser = make(map[int]bool, 4)
-					}
-					noCloser[key] = true
-				}
-			}
-			if closeIdx >= 0 {
-				inner := input[i+run : closeIdx]
-				switch run {
-				case 1:
-					sb.WriteString("<em>")
-					sb.WriteString(renderInlineAt(inner, depth+1, links, base+i+run))
-					sb.WriteString("</em>")
-				case 2:
-					sb.WriteString("<strong>")
-					sb.WriteString(renderInlineAt(inner, depth+1, links, base+i+run))
-					sb.WriteString("</strong>")
-				default:
-					sb.WriteString("<strong><em>")
-					sb.WriteString(renderInlineAt(inner, depth+1, links, base+i+run))
-					sb.WriteString("</em></strong>")
-				}
-				i = closeIdx + run
-				continue
-			}
-			sb.WriteString(render.Escape(string(ch)))
-			i++
-		case ch == '\n':
-			sb.WriteByte('\n')
-			i++
-		case ch == '<', ch == '>', ch == '&', ch == '"', ch == '\'':
-			sb.WriteString(render.Escape(string(ch)))
-			i++
-		default:
-			sb.WriteByte(ch)
-			i++
+	for i := 0; i < len(input); {
+		i = w.next(i)
+	}
+	return w.sb.String()
+}
+
+type inlineWriter struct {
+	sb       strings.Builder
+	in       string
+	depth    int
+	links    *linkIndex
+	base     int
+	runs     *backtickRuns
+	noCloser map[int]bool
+}
+
+func (w *inlineWriter) next(i int) int {
+	switch ch := w.in[i]; ch {
+	case '\\':
+		return w.escape(i)
+	case ' ':
+		return w.spaces(i)
+	case '`':
+		return w.codeSpan(i)
+	case '!':
+		return w.image(i)
+	case '[':
+		return w.link(i)
+	case '*', '_':
+		return w.emphasis(i, ch)
+	case '<', '>', '&', '"', '\'':
+		w.sb.WriteString(render.Escape(w.in[i : i+1]))
+	default:
+		w.sb.WriteByte(ch)
+	}
+	return i + 1
+}
+
+func (w *inlineWriter) escape(i int) int {
+	switch {
+	case i+1 < len(w.in) && w.in[i+1] == '\n':
+		w.sb.WriteString("<br>\n")
+	case i+1 < len(w.in) && isPunct(w.in[i+1]):
+		w.sb.WriteString(render.Escape(w.in[i+1 : i+2]))
+	default:
+		w.sb.WriteByte('\\')
+		return i + 1
+	}
+	return i + 2
+}
+
+func (w *inlineWriter) spaces(i int) int {
+	j := i
+	for j < len(w.in) && w.in[j] == ' ' {
+		j++
+	}
+	switch {
+	case j == len(w.in):
+		return j
+	case w.in[j] != '\n':
+		w.sb.WriteString(w.in[i:j])
+		return j
+	case j-i >= 2:
+		w.sb.WriteString("<br>")
+	}
+	w.sb.WriteByte('\n')
+	return j + 1
+}
+
+func (w *inlineWriter) codeSpan(i int) int {
+	end, open := w.runs.findCodeEnd(i)
+	if end < 0 {
+		w.sb.WriteString(w.in[i : i+open])
+		return i + open
+	}
+	w.sb.WriteString("<code>")
+	w.sb.WriteString(render.Escape(w.in[i+open : end]))
+	w.sb.WriteString("</code>")
+	return end + open
+}
+
+func (w *inlineWriter) image(i int) int {
+	l, ok := w.links.parseLink(w.in, w.base, i+1)
+	if !ok {
+		w.sb.WriteByte('!')
+		return i + 1
+	}
+	w.sb.WriteString("<img src=\"")
+	w.sb.WriteString(render.Escape(safeImageURL(l.url)))
+	w.sb.WriteString("\" alt=\"")
+	w.sb.WriteString(render.Escape(l.text))
+	w.sb.WriteByte('"')
+	w.title(l.title)
+	w.sb.WriteByte('>')
+	return l.end
+}
+
+func (w *inlineWriter) link(i int) int {
+	l, ok := w.links.parseLink(w.in, w.base, i)
+	if !ok {
+		w.sb.WriteByte('[')
+		return i + 1
+	}
+	w.sb.WriteString("<a href=\"")
+	w.sb.WriteString(render.Escape(safeLinkURL(l.url)))
+	w.sb.WriteByte('"')
+	w.title(l.title)
+	w.sb.WriteByte('>')
+	w.sb.WriteString(renderInlineAt(l.text, w.depth+1, w.links, w.base+i+1))
+	w.sb.WriteString("</a>")
+	return l.end
+}
+
+func (w *inlineWriter) title(title string) {
+	if title == "" {
+		return
+	}
+	w.sb.WriteString(" title=\"")
+	w.sb.WriteString(render.Escape(title))
+	w.sb.WriteByte('"')
+}
+
+var emphasisTags = [...][2]string{1: {"<em>", "</em>"}, 2: {"<strong>", "</strong>"}, 3: {"<strong><em>", "</em></strong>"}}
+
+func (w *inlineWriter) emphasis(i int, ch byte) int {
+	if ch == '_' && wordByteBefore(w.in, i) {
+		j := i + runLen(w.in, i, ch)
+		w.sb.WriteString(w.in[i:j])
+		return j
+	}
+	delim, run := scanRun(w.in, i, ch)
+	if i+run >= len(w.in) || isBlank(w.in[i+run]) {
+		w.sb.WriteString(w.in[i : i+run])
+		return i + run
+	}
+	closeIdx := w.closer(i+run, delim, run)
+	if closeIdx < 0 {
+		w.sb.WriteByte(ch)
+		return i + 1
+	}
+	w.sb.WriteString(emphasisTags[run][0])
+	w.sb.WriteString(renderInlineAt(w.in[i+run:closeIdx], w.depth+1, w.links, w.base+i+run))
+	w.sb.WriteString(emphasisTags[run][1])
+	return closeIdx + run
+}
+
+func (w *inlineWriter) closer(start int, delim byte, run int) int {
+	key := int(delim)<<2 | run
+	if w.noCloser[key] {
+		return -1
+	}
+	closeIdx := findClosingDelim(w.runs, w.links, w.in, w.base, start, delim, run)
+	if closeIdx < 0 {
+		if w.noCloser == nil {
+			w.noCloser = make(map[int]bool, 4)
 		}
+		w.noCloser[key] = true
 	}
-	return sb.String()
+	return closeIdx
 }
 
 func scanRun(s string, i int, delim byte) (byte, int) {
@@ -168,40 +203,54 @@ func scanRun(s string, i int, delim byte) (byte, int) {
 	return delim, n
 }
 
+func runLen(s string, i int, ch byte) int {
+	n := 0
+	for i+n < len(s) && s[i+n] == ch {
+		n++
+	}
+	return n
+}
+
 func findClosingDelim(runs *backtickRuns, links *linkIndex, s string, base, start int, delim byte, run int) int {
-	i := start
+	i, inner := start, 0
 	for i < len(s) {
-		if s[i] == '[' {
-			if _, _, end, ok := links.parseLink(s, base, i); ok {
-				i = end
-				continue
-			}
+		if next := skipLinkOrCode(runs, links, s, base, i); next > i {
+			i = next
+			continue
+		}
+		if s[i] != delim {
 			i++
 			continue
 		}
-		if s[i] == '`' {
-			end, open := runs.findCodeEnd(i)
-			if end >= 0 {
-				i = end + open
-				continue
-			}
-			i += open
-			continue
+		n := runLen(s, i, delim)
+		closes := !isBlank(s[i-1]) && (delim != '_' || !wordByteAt(s, i+n))
+		switch {
+		case closes && (n == run || n == 3 && inner == n-run):
+			return i + n - run
+		case closes && n == inner:
+			inner = 0
+		case i+n < len(s) && !isBlank(s[i+n]) && (delim != '_' || !wordByteBefore(s, i)):
+			inner = n
 		}
-		if s[i] == delim {
-			n := 0
-			for i+n < len(s) && s[i+n] == delim {
-				n++
-			}
-			if n == run && !isBlank(s[i-1]) && (delim != '_' || !wordByteAt(s, i+n)) {
-				return i
-			}
-			i += n
-			continue
-		}
-		i++
+		i += n
 	}
 	return -1
+}
+
+func skipLinkOrCode(runs *backtickRuns, links *linkIndex, s string, base, i int) int {
+	switch s[i] {
+	case '[':
+		if l, ok := links.parseLink(s, base, i); ok {
+			return l.end
+		}
+		return i + 1
+	case '`':
+		end, open := runs.findCodeEnd(i)
+		return max(i, end) + open
+	case '\\':
+		return min(i+2, len(s))
+	}
+	return i
 }
 
 type backtickRuns struct {
@@ -271,27 +320,31 @@ func buildLinkIndex(s string) *linkIndex {
 	return l
 }
 
-func (l *linkIndex) parseLink(s string, base, i int) (text, url string, end int, ok bool) {
+type inlineLink struct {
+	text, url, title string
+	end              int
+}
+
+func (l *linkIndex) parseLink(s string, base, i int) (link inlineLink, ok bool) {
 	if l == nil || i >= len(s) || s[i] != '[' {
-		return "", "", 0, false
+		return link, false
 	}
 	limit := base + len(s)
 	o := sort.SearchInts(l.opens, base+i)
 	if o == len(l.opens) || l.opens[o] != base+i {
-		return "", "", 0, false
+		return link, false
 	}
 	if m := l.match[o]; m < 0 || m >= limit {
-		return "", "", 0, false
+		return link, false
 	}
 	j := l.match[o] - base
-	text = s[i+1 : j]
 	if j+1 >= len(s) || s[j+1] != '(' {
-		return "", "", 0, false
+		return link, false
 	}
 	urlStart := j + 2
 	p := sort.SearchInts(l.parens, base+urlStart)
 	if p == len(l.parens) || l.parens[p] >= limit {
-		return "", "", 0, false
+		return link, false
 	}
 	lo := sort.SearchInts(l.lparens, base+urlStart)
 	for q := p; q < len(l.parens) && l.parens[q] < limit && q-p <= maxURLParenDepth; q++ {
@@ -301,8 +354,62 @@ func (l *linkIndex) parseLink(s string, base, i int) (text, url string, end int,
 		}
 	}
 	k := l.parens[p] - base
-	url = strings.TrimSpace(s[urlStart:k])
-	return text, url, k + 1, true
+	url, title := splitTitle(strings.TrimSpace(s[urlStart:k]))
+	return inlineLink{text: s[i+1 : j], url: url, title: title, end: k + 1}, true
+}
+
+func splitTitle(dest string) (url, title string) {
+	open := titleStart(dest)
+	if open < 0 {
+		return dest, ""
+	}
+	opener, closer := dest[open], dest[open]
+	if opener == '(' {
+		closer = ')'
+	}
+	last := len(dest) - 1
+	for i := open + 1; i <= last; i++ {
+		switch dest[i] {
+		case '\\':
+			i++
+		case closer:
+			if i < last {
+				return dest, ""
+			}
+			return strings.TrimSpace(dest[:open]), unescapeTitle(dest[open+1 : last])
+		case opener:
+			return dest, ""
+		}
+	}
+	return dest, ""
+}
+
+func titleStart(dest string) int {
+	spaced := false
+	for i := 1; i < len(dest); i++ {
+		if !isBlank(dest[i-1]) || isBlank(dest[i]) {
+			continue
+		}
+		if dest[i] == '"' || dest[i] == '\'' || dest[i] == '(' && !spaced {
+			return i
+		}
+		spaced = true
+	}
+	return -1
+}
+
+func unescapeTitle(s string) string {
+	if strings.IndexByte(s, '\\') < 0 {
+		return s
+	}
+	var sb strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) && (isPunct(s[i+1]) || s[i+1] == '"' || s[i+1] == '\'') {
+			i++
+		}
+		sb.WriteByte(s[i])
+	}
+	return sb.String()
 }
 
 func wordByteBefore(s string, i int) bool {

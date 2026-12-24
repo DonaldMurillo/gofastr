@@ -1330,6 +1330,9 @@ Bidirectional. Frames are tagged JSON:
 
 Reconnect resumes from a `lastEventId` query param.
 
+The server subscribes the socket to the session before it answers 101,
+so a client that has its 101 receives every event published after it.
+
 The upgrade must be a well-formed RFC 6455 handshake (GET, a
 `Connection: Upgrade` token, version 13, a 16-byte key), or it answers
 400. A command may arrive in fragments: a text frame without FIN, then

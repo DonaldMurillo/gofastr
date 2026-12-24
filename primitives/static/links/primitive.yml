@@ -29,6 +29,10 @@ invariants:
       - test: framework/static.TestBasePrefixesInterceptFrom
       - test: framework/static.TestBasePrefixesRouteGraphScriptsAndRedirect
       - test: framework/static.TestBasePrefixesRuntimeURLAttributes
+  - id: base-path-prefixes-poster-and-formaction
+    rule: With BasePath set, a root-absolute poster or formaction value gains the prefix, so an exported video shows its still beside a source that already loads from the subpath.
+    enforced_by:
+      - test: framework/static.TestBasePrefixesVideoPosterAndFormaction
   - id: js-assets-take-base-path
     rule: With BasePath set, the /__gofastr/ literals in runtime JS assets and fetched rail scripts are prefixed.
     enforced_by:

@@ -77,8 +77,10 @@ func (p *parser) skipComment() {
 	p.pos = p.commentEnd() + 1
 }
 
-func (p *parser) atHR() bool {
-	t := strings.TrimSpace(p.line())
+func (p *parser) atHR() bool { return isRule(p.line()) }
+
+func isRule(line string) bool {
+	t := strings.TrimSpace(line)
 	if len(t) < 3 {
 		return false
 	}
@@ -282,7 +284,7 @@ func renderList(p *parser, sb *strings.Builder, ordered bool) {
 	if ordered {
 		tag = "ol"
 	}
-	base := leadingSpaces(p.line())
+	need := leadingSpaces(p.line()) + 2
 	if n, ok := listStart(p.line()); ordered && ok && n != 1 {
 		fmt.Fprintf(sb, "<ol start=\"%d\">\n", n)
 	} else {
@@ -294,42 +296,12 @@ func renderList(p *parser, sb *strings.Builder, ordered bool) {
 		if !ok {
 			break
 		}
-		width := len(line) - len(content)
-		item := []string{content}
 		p.advance()
-		for !p.eof() {
-			next := p.line()
-			if strings.TrimSpace(next) == "" {
-				j := p.pos
-				for j < len(p.lines) && strings.TrimSpace(p.lines[j]) == "" {
-					j++
-				}
-				if j == len(p.lines) || leadingSpaces(p.lines[j]) < base+2 {
-					break
-				}
-				for ; p.pos < j; p.advance() {
-					item = append(item, "")
-				}
-				continue
-			}
-			if leadingSpaces(next) < base+2 {
-				break
-			}
-			if end := p.commentEnd(); end >= 0 {
-				p.pos = end + 1
-				continue
-			}
-			item = append(item, stripIndent(next, width))
-			p.advance()
-		}
+		item := p.itemLines(content, need, len(line)-len(content))
 		sb.WriteString("  <li>")
 		writeListItem(p, sb, item)
 		sb.WriteString("</li>\n")
-		j := p.pos
-		for j < len(p.lines) && strings.TrimSpace(p.lines[j]) == "" {
-			j++
-		}
-		if j > p.pos && j < len(p.lines) && leadingSpaces(p.lines[j]) < base+2 {
+		if j := p.nextText(); j > p.pos && j < len(p.lines) && leadingSpaces(p.lines[j]) < need {
 			if _, _, sibling := splitListItem(p.lines[j], ordered); sibling {
 				p.pos = j
 			}
@@ -338,17 +310,54 @@ func renderList(p *parser, sb *strings.Builder, ordered bool) {
 	sb.WriteString("</" + tag + ">\n")
 }
 
+func (p *parser) nextText() int {
+	j := p.pos
+	for j < len(p.lines) && strings.TrimSpace(p.lines[j]) == "" {
+		j++
+	}
+	return j
+}
+
+func (p *parser) itemLines(first string, need, width int) []string {
+	item := []string{first}
+	var fence itemFence
+	fence.read(first)
+	for {
+		j := p.nextText()
+		if j == len(p.lines) || leadingSpaces(p.lines[j]) < need {
+			return item
+		}
+		for ; p.pos < j; p.advance() {
+			item = append(item, "")
+		}
+		line := stripIndent(p.line(), width)
+		if end := p.commentEnd(); end >= 0 && !fence.holds(leadingSpaces(line)) {
+			if fence.open {
+				fence.read(line)
+				item = append(item, line[:leadingSpaces(line)]+"<!---->")
+			}
+			p.pos = end + 1
+			continue
+		}
+		fence.read(line)
+		item = append(item, line)
+		p.advance()
+	}
+}
+
 func writeListItem(p *parser, sb *strings.Builder, item []string) {
-	ip := &parser{lines: item, pos: 1}
-	for !ip.eof() && strings.TrimSpace(ip.line()) != "" && !ip.atBlockStart() {
+	ip := &parser{lines: item}
+	for !ip.eof() && (ip.pos == 0 || strings.TrimSpace(ip.line()) != "") && !ip.atBlockStart() {
 		ip.advance()
 	}
 	if ip.eof() || p.depth+1 >= maxBlockquoteDepth {
 		sb.WriteString(renderInline(strings.Join(item, "\n")))
 		return
 	}
-	sb.WriteString(renderInline(strings.Join(item[:ip.pos], "\n")))
-	sb.WriteByte('\n')
+	if ip.pos > 0 {
+		sb.WriteString(renderInline(strings.Join(item[:ip.pos], "\n")))
+		sb.WriteByte('\n')
+	}
 	sub, _ := renderBodyDepth(strings.Join(item[ip.pos:], "\n"), p.depth+1, p.headingIDs, p.headingUsed)
 	sb.WriteString(string(sub))
 }
@@ -387,6 +396,13 @@ func splitListItem(line string, ordered bool) (marker, content string, ok bool) 
 		return "", "", false
 	}
 	return string(t[0]), t[2:], true
+}
+
+func nestedItem(line string) (content string, ok bool) {
+	if _, content, ok = splitListItem(line, false); !ok {
+		_, content, ok = splitListItem(line, true)
+	}
+	return content, ok
 }
 
 func renderTable(p *parser, sb *strings.Builder) {

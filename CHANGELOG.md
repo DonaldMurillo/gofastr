@@ -387,13 +387,22 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
-- **`gofastr primitives check` reports a weakened import ban.** Removing an
-  `imports` entry from a `primitive.yml`, or a package from its `from` list,
-  did not appear among the rule edits, so a change could drop the ban it broke
-  without the reviewer seeing it. The agent stop hook reports it too.
 - On SQLite, a hand-written `NoTransaction` migration that fails inside its own `BEGIN`
   no longer holds the migration lock for a minute, or leaves the database locked with
   foreign keys off. The open transaction is rolled back and the settings are put back.
+- A route resolver that reads its own key, or two that read each other, answers an
+  error that names the keys. The page used to load for good.
+- The markdown of a page (`llm.md`) keeps the texts of neighbouring blocks on separate
+  lines: a legend and a label came out as `ShippingStreet`. Items of a nested list have
+  their own marker and indentation, table captions are kept, an icon or picture no
+  longer splits its sentence, and a card link is one line.
+- `/llm-pages.md` links `/api/llm.md` only when the app serves it. A static
+  export and an app without entities linked a page that is not there.
+- A static export under a base path keeps a video's poster and a button's
+  `formaction` on that path.
+- Going back plays the mirrored slide, for the `slide` preset and for a typed
+  `app.Slide`. The browser never matched the rule for it, so the page slid in
+  the same direction as going forward.
 - Entities whose relations point at each other can be created on Postgres.
   Boot stopped with `relation "..." does not exist`. Auto-migrate,
   `DiffSchema` and `migrate generate` now create the tables first and add the
@@ -485,6 +494,12 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr upgrade --apply` no longer leaves a compiled program in an app
   whose only package is `main`. Delete the file named after your module if
   it left one.
+- Under `gofastr dev mcp`, `dev_output` shows only the current build's output
+  when the app's last line had no line end, and two `dev_restart` calls at the
+  same moment both report the restart. One of them said it had not begun.
+- The [image guide](framework/docs/content/image.md)'s first example makes an
+  upright thumbnail with the photo's own proportions. It said `Decode` turns a
+  photo and `Resize` keeps its proportions, which neither does by itself.
 - A JSON body or an MCP tool param can no longer set a field that only a
   `header`, `query` or `path` tag names. An input made only of embedded structs,
   such as `struct { PathID; UpdateBody }`, let the body replace the id from the
@@ -503,8 +518,32 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr migrate up --create-db` accepts every way a Postgres address can
   name its database: a quoted or spaced `dbname`, and `?dbname=` in a URL.
   An address that names two now creates the one the driver connects to.
+- Markdown bold text that ends in italic text, such as `**a *b***`, and the
+  reverse, no longer shows its asterisks. An escaped `\*` or `\_` inside
+  emphasis no longer ends it.
+- A line that holds only an HTML comment is no longer dropped from a code
+  block inside a Markdown list item.
+- In a linked git worktree, an in-memory SQLite database written as
+  `file::memory:` or with `mode=memory` or options stays in memory, instead of
+  becoming a file that kept the last run's rows. Two ports or
+  `isolation.services` are never given the same isolated port. A SQLite
+  address without `file:` and with a slash in its options, such as
+  `app.db?_timezone=America/New_York`, keeps its file name and options, so
+  such a worktree starts on a new `app.db`.
+- **Markdown links and images may have a title.** `[a](/x "title")` put the
+  title into the address, so the link was broken. It is now the `title`
+  attribute.
+- **Markdown list items may start with a code block, heading, quote, table or
+  nested list.** A code block there came out as plain text followed by an
+  empty box, and the others kept their markers.
+- **The ACP server's answer to a line it cannot parse has an `id`.** JSON-RPC
+  requires one, `null` when the request's own could not be read, and it was
+  missing.
 - **The webhook management routes answer `400` when a request body breaks
   off.** They answered `413`, as if the body were too large.
+- **A process module that answers and exits right away has its answer
+  delivered.** The host sometimes reported the exit instead and answered `503`
+  with `Retry-After`, which asked the client to repeat a write already made.
 - **`gofastr migrate` no longer crashes on some non-English comments while it
   repairs owner keys on SQLite.** It panicked when a hand-written table had a
   letter such as the Turkish `ı` before `REFERENCES`, and refused a table with
@@ -524,6 +563,14 @@ few lines, and link the PR or the docs page for the rest.
 - **`gofastr migrate force` works on a tracking table an older build left
   half upgraded.** The table had the group column but still a key on the
   version alone, so a dirty migration could not be cleared.
+- **An upload still being received when `LocalStorage`'s base folder is moved
+  or replaced is stored in the folder now at that path.** It went into the old
+  folder, and `Save` reported it stored.
+- **Web Bot Auth accepts a signature over a header such as `Content-Type:
+  application/json` covered with `;sf` or `;key`.** It refused a token holding
+  `/` or `:` or starting with `*`, a dictionary member with parameters and no
+  value, and a list of inner lists, so a correct signature was answered as
+  invalid.
 - **Subscribing a webhook again under the same ID keeps its first creation
   date on the memory store too.** `Subscribe` now answers the creation date
   and creator the store holds, on every store.
@@ -533,10 +580,37 @@ few lines, and link the PR or the docs page for the rest.
 - **`CreateMigrationsTable` leaves an older tracking table usable.** Called
   from a runner with migration groups, it added the group column without its
   key, so `Force` from a runner without groups failed.
+- **App specs and settings files report block text and text after a list.**
+  `key: |` or `key: >-` with nothing under it was stored as the text `|` or
+  `>-`, and `[a] [b]` read as one item. Both are now errors with the line and
+  column.
+- **Web Bot Auth skips a directory key it cannot use, such as X25519.** One
+  such key made the agent's whole key directory unusable, so every signed
+  request from it was refused in require mode.
+- **A missing S3 object answers 404 whatever error your `S3Client` returns.**
+  `S3Storage.Get` passed the client's own error through, so
+  `upload.ServeHandler` answered 500. It now asks `HeadObject` when
+  `GetObject` fails.
+- **`LocalStorage` follows its base folder when it is replaced while the app
+  runs.** After a move, new files went into the old folder. After a delete,
+  every save failed until a restart. A missing folder is created again.
 - **A webhook subscriber stored before an upgrade is guarded against stale
   writes.** Saving a copy read before its secret was rotated brought the old
   secret back. It answers `ErrConflict` now. `NewSQLStore` moves such rows
   to revision 1.
+- **Web Bot Auth verifies `@target-uri` behind a proxy that ends TLS.** With
+  the proxy in `AppConfig.TrustedProxies`, the signed address was still
+  checked as `http`, so a correct `https` signature got a 403. An address
+  ending in a bare `?` failed too.
+- **Local file storage answers 404 for a path under a stored file**, such as
+  `/photo.jpg/x`, as memory storage does. It answered 500.
+- **`gofastr primitives check` reports a weakened import ban.** Removing an
+  `imports` entry from a `primitive.yml`, or a package from its `from` list,
+  did not appear among the rule edits, so a change could drop the ban it broke
+  without the reviewer seeing it. The agent stop hook reports it too.
+- **Web Bot Auth no longer refuses a signed request because another one hung
+  up.** Requests from one agent share a fetch of its key directory. When the
+  first of them left early, the others got its error and a 403.
 - **A harness WebSocket client gets every event sent after it connects.**
   The server answered the upgrade before it subscribed the socket to the
   session, so an event published right after the 101 was lost.
@@ -544,12 +618,26 @@ few lines, and link the PR or the docs page for the rest.
   error quoting invalid UTF-8 made Postgres refuse the update, so the job
   stayed claimed until its lease ran out. A NUL in a stored job error now
   reads as `U+FFFD`, not `%00`.
+- **The A2A server refuses a message that names one conversation's task and
+  another's `contextId`.** It used to add the message to the task and run
+  it. It now answers `-32602` and the task stays paused; leaving
+  `contextId` out still works. See [A2A](framework/docs/content/a2a.md).
 - **A failed inbound webhook on Postgres is marked failed whatever its
   error says.** An error quoting a NUL byte or invalid UTF-8 made Postgres
   refuse the whole update, so the event stayed `processing` or `received`.
   The new `textsafe.StorableText` rewrites such text for the outbox,
   inbound events and stored delivery responses. A NUL in a stored delivery
   response now reads as `U+FFFD`, not `%00`.
+- **Web Bot Auth matches a signed query parameter by its encoded name.**
+  RFC 9421 has an agent sign `?a%20b=x` as `name="a%20b"`. Such requests
+  were refused, and a captured signature could be replayed on a query
+  where that parameter had another value. A signature that gives the name
+  unencoded is now refused. See
+  [Web Bot Auth](framework/docs/content/web-bot-auth.md).
+- **An MCP client that reconnects its `subscriptions/listen` stream keeps
+  getting resource updates.** If the old stream finished closing after the
+  new one opened on the same URI, the new stream silently stopped
+  receiving `notifications/resources/updated`.
 - **An inbound webhook whose sender hangs up is still recorded.** When the
   sender closed the connection just as its event was queued,
   `webhook.IngestHandler` lost the event's dedupe key with

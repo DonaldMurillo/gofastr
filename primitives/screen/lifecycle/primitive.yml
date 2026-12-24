@@ -22,6 +22,12 @@ invariants:
       - test: core-ui/app.TestResolverOnceUnderConcurrentFills
       - test: core-ui/app.TestResolverOnceSequentialValue
       - test: core-ui/app.TestP3PanicInResolutionConverted
+  - id: resolver-loop-is-an-error
+    rule: A resolver that would wait for its own answer, by reading its own key or through the resolvers it reads, in one goroutine or across fills that load at once, gets an error that names the keys in the loop, and a reader stops waiting for another reader's run when its context ends.
+    enforced_by:
+      - test: core-ui/app.TestResolverThatReadsItselfIsAnError
+      - test: core-ui/app.TestResolversThatReadEachOtherFromTwoFillsAreAnError
+      - test: core-ui/app.TestWaitForAResolverEndsWithTheContext
   - id: resolver-error-by-phase
     rule: A resolver read in the policy or Load phase that failed decides the page's outcome, not-found for ErrNotFound and the error page otherwise, while one read in a region is contained to that region.
     enforced_by:
