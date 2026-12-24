@@ -1173,7 +1173,7 @@ func renderingRules() []Rule {
 		Summary: "The same literal value appears in two or more *.style.css files of one program — the same grouping " +
 			"GOFASTR1816 judges (per target platform, build constraints honoured; style files no program reaches form one " +
 			"group together) — for properties of one token type " +
-			"(a colour, a size, a spacing, …). Zeros, 100% and a z-index of -1 pass: they say none, fill or behind, not a size.",
+			"(a colour, a size, a spacing, …). Zeros, 100%, 100vh, 100svh, 100dvh and a z-index of -1 pass: they say none, fill or behind, not a size.",
 		Why: "A value written in two sheets is a design decision with no name. The two copies drift the first time one sheet " +
 			"is edited, and a theme swap reaches neither. The second copy is the moment a token was missing. Sheets are " +
 			"checked per program, so a literal repeated only across two binaries that never link is not a finding.",
@@ -1382,7 +1382,7 @@ func aiRules() []Rule {
 	}, {
 		ID: RuleHandrolledScript, Slug: "ai/handrolled-script",
 		Title: "Client JavaScript outside the runtime", Severity: SeverityInfo,
-		Summary: "The app ships a `.js` file that no `registry.RegisterBehavior` call embeds. Minified files, `testdata` and test scripts are not reported.",
+		Summary: "The app ships a `.js` file that no `registry.RegisterBehavior` call embeds. Minified files, `testdata`, test scripts and Node.js CLI scripts (`#!/usr/bin/env node`) are not reported.",
 		Why: "The runtime already sends requests, swaps regions, polls and keeps signals from `data-cui-*` attributes. A " +
 			"separate script does not know when a client navigation or an island swap replaces the markup it bound, so its " +
 			"handlers go missing or run twice, and it loads on every page that links it.",

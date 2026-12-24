@@ -25,21 +25,22 @@ func init() {
 }
 
 var elementRule = map[string]string{
-	"Image":    contracts.RuleMissingAlt,
-	"Button":   contracts.RuleMissingAccessibleName,
-	"Link":     contracts.RuleMissingAccessibleName,
-	"LinkHTML": contracts.RuleMissingAccessibleName,
-	"Nav":      contracts.RuleUnnamedLandmark,
-	"Section":  contracts.RuleUnnamedLandmark,
-	"Aside":    contracts.RuleUnnamedLandmark,
-	"Group":    contracts.RuleUnnamedLandmark,
-	"Form":     contracts.RuleIncompleteFormControl,
-	"Input":    contracts.RuleIncompleteFormControl,
-	"Label":    contracts.RuleIncompleteFormControl,
-	"Select":   contracts.RuleIncompleteFormControl,
-	"TextArea": contracts.RuleIncompleteFormControl,
-	"FieldSet": contracts.RuleIncompleteFormControl,
-	"Heading":  contracts.RuleImplicitHeadingLevel,
+	"Image":      contracts.RuleMissingAlt,
+	"Button":     contracts.RuleMissingAccessibleName,
+	"ButtonHTML": contracts.RuleMissingAccessibleName,
+	"Link":       contracts.RuleMissingAccessibleName,
+	"LinkHTML":   contracts.RuleMissingAccessibleName,
+	"Nav":        contracts.RuleUnnamedLandmark,
+	"Section":    contracts.RuleUnnamedLandmark,
+	"Aside":      contracts.RuleUnnamedLandmark,
+	"Group":      contracts.RuleUnnamedLandmark,
+	"Form":       contracts.RuleIncompleteFormControl,
+	"Input":      contracts.RuleIncompleteFormControl,
+	"Label":      contracts.RuleIncompleteFormControl,
+	"Select":     contracts.RuleIncompleteFormControl,
+	"TextArea":   contracts.RuleIncompleteFormControl,
+	"FieldSet":   contracts.RuleIncompleteFormControl,
+	"Heading":    contracts.RuleImplicitHeadingLevel,
 }
 
 var reA11yElement = regexp.MustCompile(`^html\.(\w+):`)

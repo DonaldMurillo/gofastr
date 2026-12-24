@@ -412,7 +412,9 @@ func copyCanonicalPackage(name, targetImport string) (files []GeneratedFile, has
 }
 
 func checkCanonicalPackageSheets(name string, files map[string]string) error {
-	builtins := style.ThemeToTokens(style.DefaultTheme())
+	t := style.DefaultTheme()
+	t.DarkColors = style.DefaultDarkColors()
+	builtins := style.ThemeToTokens(t)
 	rel := func(file string) string { return name + "/" + file }
 
 	var appTokens []ownstyle.AppTokenAt

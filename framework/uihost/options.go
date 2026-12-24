@@ -141,20 +141,51 @@ func (ds *UIHost) setSocialTag(attr, key, value string) {
 // dropped. Used twice, the later value of a tag counts.
 func WithOpenGraph(og OG) Option {
 	return func(ds *UIHost) {
-		if og.Title != "" {
-			ds.setSocialTag("property", "og:title", og.Title)
+		ds.setOGTags(og)
+	}
+}
+
+func (ds *UIHost) setOGTags(og OG) {
+	for _, pair := range [][2]string{
+		{"og:title", og.Title},
+		{"og:description", og.Description},
+		{"og:type", og.Type},
+		{"og:site_name", og.SiteName},
+		{"og:locale", og.Locale},
+	} {
+		if pair[1] != "" {
+			ds.setSocialTag("property", pair[0], pair[1])
 		}
-		if og.Description != "" {
-			ds.setSocialTag("property", "og:description", og.Description)
-		}
-		if og.Image != "" && isSafeHeadURL(og.Image) {
-			ds.setSocialTag("property", "og:image", og.Image)
-		}
-		if og.URL != "" && isSafeHeadURL(og.URL) {
-			ds.setSocialTag("property", "og:url", og.URL)
-		}
-		if og.Type != "" {
-			ds.setSocialTag("property", "og:type", og.Type)
+	}
+	if og.Image != "" && isSafeHeadURL(og.Image) {
+		ds.setSocialTag("property", "og:image", og.Image)
+	}
+	if og.URL != "" && isSafeHeadURL(og.URL) {
+		ds.setSocialTag("property", "og:url", og.URL)
+	}
+	if og.Article != nil {
+		ds.setOGArticleTags(og.Article)
+	}
+}
+
+func (ds *UIHost) setOGArticleTags(art *OGArticle) {
+	if art.PublishedTime != "" {
+		ds.setSocialTag("property", "article:published_time", art.PublishedTime)
+	}
+	if art.ModifiedTime != "" {
+		ds.setSocialTag("property", "article:modified_time", art.ModifiedTime)
+	}
+	if art.Author != "" {
+		ds.setSocialTag("property", "article:author", art.Author)
+	}
+	if len(art.Tags) > 0 {
+		open := `<meta property="article:tag" `
+		ds.socialTags = slices.DeleteFunc(ds.socialTags, func(t string) bool { return strings.HasPrefix(t, open) })
+		for _, tag := range art.Tags {
+			if tag == "" {
+				continue
+			}
+			ds.socialTags = append(ds.socialTags, open+`content="`+stdhtml.EscapeString(tag)+`">`)
 		}
 	}
 }
