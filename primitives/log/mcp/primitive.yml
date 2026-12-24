@@ -26,11 +26,13 @@ invariants:
     enforced_by:
       - test: battery/log.TestMCPToolsCarryListingHints
   - id: history-search-filters-as-it-reads
-    rule: log_filter with historical=true applies its filters while it reads the log file and returns the newest matches; when the byte limit or a rotated file leaves older entries unsearched, the result carries history_truncated and a note.
+    rule: log_filter with historical=true applies its filters while it reads the log file and returns the newest matches; when the byte limit or a rotated file leaves older entries unsearched, the result carries history_truncated and a note. A search that finds nothing answers an empty list, and one whose caller is gone stops reading.
     enforced_by:
       - test: battery/log.TestLogFilterHistoryFindsMatchesBehindOtherEntries
       - test: battery/log.TestLogFilterSaysWhenHistoryWasCutShort
       - test: battery/log.TestLogFilterSaysWhenABackupHoldsOlderEntries
+      - test: battery/log.TestLogFilterOverHistoryAnswersAnEmptyList
+      - test: battery/log.TestTailFileStopsWhenTheCallerIsGone
   - id: custom-levels-keep-their-rank
     rule: A level filter ranks an entry by slog's own level text, so a custom level such as ERROR+4 passes every filter at or below it.
     enforced_by:

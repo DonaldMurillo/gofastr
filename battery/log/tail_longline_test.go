@@ -2,6 +2,7 @@ package log
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -37,7 +38,7 @@ func TestTailFileSkipsOverlongLine(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	entries, _, err := tailFileWithWindow(path, 10, int64(len(content)), keepAll)
+	entries, _, err := tailFileWithWindow(t.Context(), path, 10, int64(len(content)), keepAll)
 	if err != nil {
 		t.Fatalf("tail: %v", err)
 	}
@@ -48,6 +49,19 @@ func TestTailFileSkipsOverlongLine(t *testing.T) {
 	}
 	if got := strings.Join(msgs, ","); got != "before,after1,after2" {
 		t.Errorf("entries = %q, want before,after1,after2 (the overlong line skipped)", got)
+	}
+}
+
+// A caller that hung up stops a search of the whole file.
+func TestTailFileStopsWhenTheCallerIsGone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.log")
+	if err := os.WriteFile(path, []byte(`{"msg":"a"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := tailFile(ctx, path, 1, 1<<20, keepAll); !errors.Is(err, context.Canceled) {
+		t.Errorf("tail = %v, want context.Canceled", err)
 	}
 }
 

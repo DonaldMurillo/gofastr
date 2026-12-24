@@ -3,6 +3,7 @@ package log
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -10,9 +11,9 @@ import (
 
 const historyFirstWindow = 1 << 20
 
-func tailFile(path string, maxLines int, limit int64, keep func(map[string]any) bool) (entries []map[string]any, cut bool, err error) {
+func tailFile(ctx context.Context, path string, maxLines int, limit int64, keep func(map[string]any) bool) (entries []map[string]any, cut bool, err error) {
 	for window := min(historyFirstWindow, limit); ; window = min(window*4, limit) {
-		entries, whole, err := tailFileWithWindow(path, maxLines, window, keep)
+		entries, whole, err := tailFileWithWindow(ctx, path, maxLines, window, keep)
 		if err != nil || whole || len(entries) == maxLines {
 			return entries, false, err
 		}
@@ -22,7 +23,7 @@ func tailFile(path string, maxLines int, limit int64, keep func(map[string]any) 
 	}
 }
 
-func tailFileWithWindow(path string, maxLines int, window int64, keep func(map[string]any) bool) (entries []map[string]any, whole bool, err error) {
+func tailFileWithWindow(ctx context.Context, path string, maxLines int, window int64, keep func(map[string]any) bool) (entries []map[string]any, whole bool, err error) {
 	f, offset, err := openTail(path, window)
 	if f == nil {
 		return nil, true, err
@@ -34,6 +35,9 @@ func tailFileWithWindow(path string, maxLines int, window int64, keep func(map[s
 		_, err = readLineCapped(rd, 0)
 	}
 	for err == nil {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
 		var line []byte
 		line, err = readLineCapped(rd, 1<<20)
 		if m := decodeLogEntry(line); m != nil && keep(m) {

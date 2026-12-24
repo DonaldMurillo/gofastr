@@ -71,7 +71,7 @@ func TestTailFileRejectsSymlinkPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	entries, _, err := tailFile(link, 10, 1<<20, keepAll)
+	entries, _, err := tailFile(t.Context(), link, 10, 1<<20, keepAll)
 	if err == nil {
 		t.Fatalf("SECURITY: [log-tail] historical log reader followed symlink and exposed %#v. Attack: swapped log path can exfiltrate arbitrary JSONL files through MCP historical reads.", entries)
 	}
