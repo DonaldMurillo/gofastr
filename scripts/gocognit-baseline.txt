@@ -2168,7 +2168,6 @@
 25 framework/migrate/index_fit_rename_test.go TestFittedIndexNameDropsNothing
 26 framework/migrate/index_fit_rename_test.go TestRetainedIndexDroppedOnRemoval
 22 framework/migrate/index_name_collision_test.go TestIndexNameCollisionRefused
-38 framework/migrate/index_names.go checkIndexNames
 17 framework/migrate/keyword_golden_test.go TestNonKeywordSchemaRendersUnchanged
 36 framework/migrate/keyword_ident_more_test.go TestKeywordColumnsAlterThroughGenerate
 28 framework/migrate/keyword_ident_test.go TestKeywordNamesBootAndConverge
@@ -2176,7 +2175,6 @@
 23 framework/migrate/long_ident_fk_test.go TestLongIdentifierForeignKeysConverge
 24 framework/migrate/long_ident_test.go TestLongIdentifiersConverge
 22 framework/migrate/migrate.go generatedPivots
-17 framework/migrate/migrate.go migratePivotTables
 34 framework/migrate/migrate.go topoSortEntities
 18 framework/migrate/migrate_security_test.go TestGenerateRefusesDirectiveInRoutines
 22 framework/migrate/migrate_security_test.go TestSQLDefaultCannotSynthesizeDirective
@@ -2196,12 +2194,10 @@
 41 framework/migrate/required_rebuild_test.go TestRebuildDefersNewRequiredFields
 18 framework/migrate/retype_rollback_default_test.go TestRetypeDownRestoresOldDefault
 41 framework/migrate/routines_fs.go RoutinesFS
-194 framework/migrate/schema_diff.go diffEntity
 24 framework/migrate/snapshot.go diffTableIndices
 33 framework/migrate/snapshot.go sortDroppedTables
 17 framework/migrate/snapshot.go viewChanges
 19 framework/migrate/sqlite_drop_column.go sqliteHeldColumns
-24 framework/migrate/sqlite_drop_column.go sqliteIndexColumns
 21 framework/migrate/sqlite_drop_column_test.go TestGeneratedSQLiteColumnDropApplies
 26 framework/migrate/sqlite_drop_column_test.go TestLiveSQLiteColumnDropApplies
 24 framework/migrate/sqlite_live_rebuild_trigger_test.go TestLiveSQLiteRebuildKeepsTriggers
@@ -2216,12 +2212,9 @@
 26 framework/migrate/stale_unique_security_test.go TestBootRefusesStaleUnique
 17 framework/migrate/sweep_core_test.go TestSweepCoreUnmanagedEntityGetsNoDDL
 16 framework/migrate/table_key.go respellTables
-16 framework/migrate/unique.go ensureUniqueIndexes
-22 framework/migrate/unique.go staleUniqueColumns
 18 framework/migrate/unique.go uniqueFlipChanges
 20 framework/migrate/unit_coverage_test.go TestDiffEntityFromLive_Branches
 19 framework/migrate/varchar_width_change_test.go TestVarcharWidthChangeDiffs
-34 framework/migrate/view.go applyViews
 16 framework/migrate/view.go pgReplaceView
 23 framework/migrate/view_replace_savepoint_test.go TestPGReplaceViewDoesNotRecreateAfterSavepointError
 25 framework/migrate_destructive_test.go TestApplySchemaDiff_DestructivePreservesData

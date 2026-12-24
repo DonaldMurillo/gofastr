@@ -115,32 +115,99 @@ func (g *generation) renames(ent *entity.Entity) map[string]string {
 	return renamesApplied(ent, lookupTableCols(g.prev.Tables, ent.GetTable()))
 }
 
-func (g *generation) relationChanges() (drops, adds []SchemaChange) {
+func (g *generation) relationChanges(changes []SchemaChange) (drops, adds []SchemaChange, err error) {
 	if g.dialect != DialectPostgres {
-		return nil, nil
+		return nil, nil, nil
+	}
+	hold := func(name, table string, declared []declaredFK, renames map[string]string) {
+		out, in := g.heldKeys(name, table, declared, renames, changes)
+		drops, adds = append(drops, out...), append(adds, in...)
 	}
 	for _, ent := range g.existing() {
 		if lookupFKsCase(g.recorded.fks, ent.GetTable()) == nil {
 			continue
 		}
 		declared := g.relations[ent]
-		missing, stale := foreignKeyDifference(declared, liveForeignKeys(ent, g.all, g.recorded, declared, g.renames(ent)))
+		missing, stale := foreignKeyDifference(declared, liveForeignKeys(ent, g.all, g.recorded, declared, g.renames(ent), g.dialect))
 		table := query.MustIdent(ent.GetTable())
 		for _, l := range stale {
 			drops = append(drops, g.dropRecordedKey(ent.GetName(), table, g.asRecorded(ent, l)))
 		}
 		for _, d := range missing {
-			// The table can hold it: boot made it, or an older release left it behind.
-			drop := dropForeignKeysOntoSQL(table, d)
-			add, _ := addForeignKeySQL(table, "", d.clause(g.dialect))
-			adds = append(adds, SchemaChange{
-				Summary: addForeignKeySummary(ent, d) + " (fails if existing rows violate it)",
-				SQL:     joinStatements([]string{drop, add}),
-				Down:    drop,
-			})
+			adds = append(adds, g.addDeclaredKey(ent.GetName(), table, d))
+		}
+		hold(ent.GetName(), table, declared, g.renames(ent))
+	}
+	for ent, rel := range generatedPivots(g.ordered, g.all) {
+		spec, err := buildPivotSpec(ent, rel, g.all, g.dialect)
+		if err != nil {
+			return nil, nil, err
+		}
+		hold(rel.Through, spec.Safe, spec.fks, nil)
+	}
+	return append(drops, g.releasedKeys()...), adds, nil
+}
+
+func (g *generation) addDeclaredKey(name, table string, d declaredFK) SchemaChange {
+	// The table can hold it: boot made it, or an older release left it behind.
+	drop := dropForeignKeysOntoSQL(table, d)
+	add, _ := addForeignKeySQL(table, "", d.clause(g.dialect))
+	return SchemaChange{
+		Summary: addForeignKeySummary(name, d) + " (fails if existing rows violate it)",
+		SQL:     joinStatements([]string{drop, add}),
+		Down:    drop,
+	}
+}
+
+// heldKeys takes off the recorded foreign keys of table that stand in the
+// way of changes, and puts back the declared ones, but for those onto a
+// table whose key changes: that change adds them.
+func (g *generation) heldKeys(name, table string, declared []declaredFK, renames map[string]string, changes []SchemaChange) (drops, adds []SchemaChange) {
+	for _, l := range lookupFKsCase(g.recorded.fks, table) {
+		rekeyed := g.rekeyed(l.refTable)
+		if !rekeyed && !g.standsInTheWay(l, changes) {
+			continue
+		}
+		drops = append(drops, g.dropRecordedKey(name, table, l.asDeclared()))
+		now := g.recorded.renamedKey(l, g.all, renames)
+		if i := slices.IndexFunc(declared, func(d declaredFK) bool { return sameForeignKey(now, d) }); i >= 0 && !rekeyed {
+			adds = append(adds, g.addDeclaredKey(name, table, declared[i]))
 		}
 	}
-	return append(drops, g.releasedKeys()...), adds
+	return drops, adds
+}
+
+func (g *generation) standsInTheWay(l liveFK, changes []SchemaChange) bool {
+	parent := entityForTable(g.all, l.refTable)
+	return parent != nil && (g.dropsUniqueUnder(changes, parent, l.refCols) ||
+		retypesUnder(parent, g.all, lookupTableCols(g.prev.Tables, parent.GetTable()), l.refCols))
+}
+
+var reUniqueIndexOn = regexp.MustCompile(`(?i)\bUNIQUE INDEX (?:IF NOT EXISTS )?\S+ ON (\S+) \(([^()]*)\)`)
+
+func (g *generation) dropsUniqueUnder(changes []SchemaChange, ent *entity.Entity, cols []string) bool {
+	renamed := renamedColumns(cols, g.renames(ent))
+	return slices.ContainsFunc(changes, func(c SchemaChange) bool {
+		m := reUniqueIndexOn.FindStringSubmatch(c.Down)
+		if m == nil || tableKey(g.dialect, unquoteDDLIdent(m[1])) != tableKey(g.dialect, ent.GetTable()) {
+			return false
+		}
+		on := splitKeyColumns(m[2])
+		return sameColumnSet(on, cols) || sameColumnSet(on, renamed)
+	})
+}
+
+// changesFirst reports whether the migration changes table before it drops
+// the tables that go, so that their foreign keys onto it go first.
+func (g *generation) changesFirst(table string) bool {
+	if !g.declares(table) {
+		return len(g.releasedIndexes(table)) > 0
+	}
+	indexes := func(snap SchemaSnapshot) []string {
+		return slices.Compact(slices.Sorted(slices.Values(lookupIndicesCase(snap.Indices, table))))
+	}
+	return g.keyMoves(table) || lookupStringCase(g.prev.TableDDL, table) != lookupStringCase(g.next.TableDDL, table) ||
+		!slices.Equal(indexes(g.prev), indexes(g.next))
 }
 
 func (g *generation) releasedKeys() []SchemaChange {
@@ -150,7 +217,7 @@ func (g *generation) releasedKeys() []SchemaChange {
 			continue
 		}
 		for _, l := range g.recorded.fks[table] {
-			if g.keyMoves(l.refTable) {
+			if g.changesFirst(l.refTable) {
 				out = append(out, g.dropRecordedKey(table, table, g.asRecorded(nil, l)))
 			}
 		}
@@ -170,7 +237,7 @@ func (g *generation) dropRecordedKey(name, table string, was declaredFK) SchemaC
 // asRecorded is l under the names its columns have before the renames; ent
 // is nil for a table that goes.
 func (g *generation) asRecorded(ent *entity.Entity, l liveFK) declaredFK {
-	fk := declaredFK{cols: l.cols, refTable: l.refTable, refCols: l.refCols, onDelete: entity.OnDeleteAction(l.onDelete)}
+	fk := l.asDeclared()
 	if ent != nil {
 		fk.cols = renamedColumns(l.cols, oldNames(g.renames(ent)))
 	}
@@ -297,5 +364,5 @@ func (g *generation) checkPivot(spec pivotSpec) error {
 		}
 	}
 	g.recorded.beforeKeyChanges(spec)
-	return spec.checkKeys(recorded)
+	return spec.checkKeys(recorded, g.dialect)
 }

@@ -269,13 +269,12 @@ func GeneratePlan(plan Plan, prev SchemaSnapshot, dialect Dialect) (up, down str
 	if err != nil {
 		return "", "", SchemaSnapshot{}, err
 	}
-	next = snapshotFromPlan(plan, dialect, &g.prev)
-	if err := recordDeferredNotNull(g.all, next, dialect, g.env.deferredNotNull); err != nil {
+	if err := recordDeferredNotNull(g.all, g.next, dialect, g.env.deferredNotNull); err != nil {
 		return "", "", SchemaSnapshot{}, err
 	}
-	keepRefitted(g.prev, next)
+	keepRefitted(g.prev, g.next)
 	up, down = renderChanges(changes)
-	return up, down, next, nil
+	return up, down, g.next, nil
 }
 
 func viewChanges(ordered []View, prev map[string]RoutineDef, dialect Dialect, retyped map[string]bool) (drops, creates []SchemaChange) {
@@ -307,7 +306,41 @@ func viewChanges(ordered []View, prev map[string]RoutineDef, dialect Dialect, re
 	return drops, creates
 }
 
-func routineChanges(current []Routine, prev map[string]RoutineDef, removalOrder func(removed []string, prev map[string]RoutineDef) []string) (upserts, removals []SchemaChange, err error) {
+func (g *generation) goneNames() map[string]bool {
+	gone := map[string]bool{}
+	for table, cols := range g.prev.Tables {
+		next := lookupTableCols(g.next.Tables, table)
+		if len(next) == 0 {
+			gone[asciicase.Lower(tableBase(table))] = true
+		}
+		for col, colType := range cols {
+			if next[col] != colType {
+				gone[asciicase.Lower(col)] = true
+			}
+		}
+	}
+	return gone
+}
+
+func readsAny(body string, names map[string]bool) bool {
+	words := strings.FieldsFunc(body, func(r rune) bool { return r > 127 || !isIdentByte(byte(r)) })
+	return slices.ContainsFunc(words, func(w string) bool { return names[asciicase.Lower(w)] })
+}
+
+var reDropTrigger = regexp.MustCompile(`(?i)^\s*DROP\s+TRIGGER\b`)
+
+func triggerDrops(down string) string {
+	var drops []string
+	walkSQL(down, func(stmt string) {
+		if reDropTrigger.MatchString(stmt) {
+			drops = append(drops, strings.TrimSpace(stmt))
+		}
+	}, func(string) {})
+	return strings.Join(drops, ";\n")
+}
+
+func routineChanges(current []Routine, prev map[string]RoutineDef, gone map[string]bool, removalOrder func(removed []string, prev map[string]RoutineDef) []string) (upserts, removals []SchemaChange, err error) {
+	var early []string
 	seen := map[string]bool{}
 	byName := map[string]Routine{}
 	for _, r := range current {
@@ -328,6 +361,13 @@ func routineChanges(current []Routine, prev map[string]RoutineDef, removalOrder 
 				SQL:     r.Up,
 				Down:    r.Down,
 			})
+		case prevDef.Up != r.Up && readsAny(prevDef.Up, gone):
+			early = append(early, name)
+			upserts = append(upserts, SchemaChange{
+				Summary: fmt.Sprintf("routine %s: replace", name),
+				SQL:     r.Up,
+				Down:    triggerDrops(r.Down),
+			})
 		case prevDef.Up != r.Up:
 			upserts = append(upserts, SchemaChange{
 				Summary: fmt.Sprintf("routine %s: replace", name),
@@ -342,30 +382,36 @@ func routineChanges(current []Routine, prev map[string]RoutineDef, removalOrder 
 		}
 	}
 
-	removed := make([]string, 0)
 	for name := range prev {
 		if !seen[name] {
-			removed = append(removed, name)
+			early = append(early, name)
 		}
 	}
-	sort.Strings(removed)
-	for _, name := range removalOrder(removed, prev) {
-		drop := strings.TrimSpace(prev[name].Down)
-		if drop == "" {
-			return nil, nil, fmt.Errorf("routine %q was removed, but the snapshot records no Down for it, "+
-				"so its drop cannot be generated: declare it again with the same Up and a Down "+
-				"(e.g. DROP FUNCTION ...), generate to record the Down, then remove it", name)
+	sort.Strings(early)
+	for _, name := range removalOrder(early, prev) {
+		c, err := earlyRoutineChange(name, prev[name], seen[name])
+		if err != nil {
+			return nil, nil, err
 		}
-		removals = append(removals, SchemaChange{
-			Summary: fmt.Sprintf("routine %s: drop", name),
-			SQL:     drop,
-			Down:    prev[name].Up,
-		})
+		removals = append(removals, c)
 	}
 	return upserts, removals, nil
 }
 
-func viewRemovalOrder(removed []string, prev map[string]RoutineDef) []string {
+func earlyRoutineChange(name string, def RoutineDef, replaced bool) (SchemaChange, error) {
+	c := SchemaChange{Summary: fmt.Sprintf("routine %s: drop", name), SQL: strings.TrimSpace(def.Down), Down: def.Up}
+	if replaced {
+		c.Summary += " triggers to replace"
+		c.SQL = triggerDrops(def.Down)
+	} else if c.SQL == "" {
+		return c, fmt.Errorf("routine %q was removed, but the snapshot records no Down for it, "+
+			"so its drop cannot be generated: declare it again with the same Up and a Down "+
+			"(e.g. DROP FUNCTION ...), generate to record the Down, then remove it", name)
+	}
+	return c, nil
+}
+
+func viewRemovalOrder(dialect Dialect, removed []string, prev map[string]RoutineDef) []string {
 	out := make([]string, 0, len(removed))
 	done := map[string]bool{}
 	var visit func(name string)
@@ -375,7 +421,7 @@ func viewRemovalOrder(removed []string, prev map[string]RoutineDef) []string {
 		}
 		done[name] = true
 		for _, other := range removed {
-			if slices.ContainsFunc(prev[other].DependsOn, func(d string) bool { return strings.EqualFold(d, name) }) {
+			if slices.ContainsFunc(prev[other].DependsOn, func(d string) bool { return tableKey(dialect, d) == tableKey(dialect, name) }) {
 				visit(other)
 			}
 		}

@@ -20,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 )
 
 var jsonNumberLiteral = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
@@ -86,7 +87,7 @@ func DetectDialectStrictContext(ctx context.Context, db *sql.DB) (Dialect, error
 		}
 	}
 	return "", fmt.Errorf("dialect probe failed after %d attempts: %w "+
-		"(check the database connection / DATABASE_URL)", attempts, lastErr)
+		"(check the database connection / DATABASE_URL)", attempts, dsnredact.Error(lastErr))
 }
 
 func isConnectionErr(err error) bool {
@@ -180,6 +181,9 @@ func AutoMigratePlanContext(ctx context.Context, db *sql.DB, plan Plan) error {
 	if err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
+	if err := checkLiveIndexNames(ctx, db, ordered, all, dialect); err != nil {
+		return err
+	}
 	if err := checkGeneratedPivotDeclarations(ordered, all, dialect); err != nil {
 		return err
 	}
@@ -195,6 +199,8 @@ func AutoMigratePlanContext(ctx context.Context, db *sql.DB, plan Plan) error {
 	if dialect == DialectSQLite {
 		warnStaleOwnerKeys(ctx, db, plan.Registry)
 	}
+	warnUniquesNotInForce(ctx, db, ordered, dialect)
+	warnMissingForeignKeys(ctx, db, ordered, all, dialect)
 	return nil
 }
 
@@ -203,10 +209,8 @@ func planEntities(reg entity.Registry) (ordered []*entity.Entity, all map[string
 		return nil, map[string]*entity.Entity{}, nil
 	}
 	all = tableEntities(reg)
-	if ordered, err = topoSortEntities(all); err != nil {
-		return nil, nil, err
-	}
-	return ordered, all, checkIndexNames(ordered, all)
+	ordered, err = topoSortEntities(all)
+	return ordered, all, err
 }
 
 type bootRun struct {
@@ -474,7 +478,10 @@ func migrateEntity(ctx context.Context, exec execQueryer, ent *entity.Entity, al
 	if err != nil {
 		return err
 	}
+	return createEntityIndexes(ctx, exec, ent, dialect)
+}
 
+func createEntityIndexes(ctx context.Context, exec execQueryer, ent *entity.Entity, dialect Dialect) error {
 	safeTable, err := query.SafeIdent(ent.GetTable())
 	if err != nil {
 		return fmt.Errorf("migrate %s: invalid table name %q: %w", ent.GetName(), ent.GetTable(), err)
@@ -1238,6 +1245,7 @@ type pivotSpec struct {
 	IndexDDL     string
 	DropIndexDDL string
 	fks          []declaredFK
+	links        *entity.Entity // an entity holding only the link columns
 }
 
 func buildPivotSpec(ent *entity.Entity, rel entity.Relation, all map[string]*entity.Entity, dialect Dialect) (pivotSpec, error) {
@@ -1304,7 +1312,23 @@ func buildPivotSpec(ent *entity.Entity, rel entity.Relation, all map[string]*ent
 			{cols: []string{safeLocalKey}, target: ent, refTable: safeSourceTable, refCols: []string{safeSourcePK}, onDelete: entity.OnDeleteCascade},
 			{cols: []string{safeTargetKey}, target: target, refTable: safeTargetTable, refCols: []string{safeTargetPK}, onDelete: entity.OnDeleteCascade},
 		},
+		links: &entity.Entity{Config: entity.EntityConfig{Fields: []schema.Field{{Name: safeLocalKey}, {Name: safeTargetKey}}}},
 	}, nil
+}
+
+func checkStoredPivot(ctx context.Context, q queryer, table string, spec pivotSpec, dialect Dialect) error {
+	cols, err := readLiveColumnsQ(ctx, q, table, dialect)
+	if err != nil {
+		return fmt.Errorf("read pivot table %s: %w", table, err)
+	}
+	if len(cols) == 0 {
+		return nil
+	}
+	if err := checkPivotColumns(spec, cols, dialect); err != nil {
+		return err
+	}
+	_, err = checkLivePivotConstraints(ctx, q, spec, dialect)
+	return err
 }
 
 func migratePivotTables(ctx context.Context, exec execQueryer, ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect) error {
@@ -1313,17 +1337,8 @@ func migratePivotTables(ctx context.Context, exec execQueryer, ordered []*entity
 		if err != nil {
 			return err
 		}
-		cols, err := readLiveColumnsQ(ctx, exec, rel.Through, dialect)
-		if err != nil {
-			return fmt.Errorf("read pivot table %s: %w", rel.Through, err)
-		}
-		if len(cols) > 0 {
-			if err := checkPivotColumns(spec, cols, dialect); err != nil {
-				return err
-			}
-			if err := checkLivePivotConstraints(ctx, exec, spec, all, dialect); err != nil {
-				return err
-			}
+		if err := checkStoredPivot(ctx, exec, rel.Through, spec, dialect); err != nil {
+			return err
 		}
 		if _, err := exec.ExecContext(ctx, spec.DDL); err != nil {
 			return fmt.Errorf("create pivot table %s: %w", rel.Through, err)

@@ -27,13 +27,109 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- An app with a many-to-many relation to an `Unmanaged` entity starts a second time
+  when that entity's table is named with its schema, or is longer than 63 bytes on
+  Postgres. `DiffSchema` no longer offers to drop and add foreign keys to such tables,
+  or to a table that two entities name in two ways, with and without its schema.
+
 - The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
   whose record was that long looked as if it had never been logged.
+
+- An app logs a warning at its start for each foreign key you declared that the
+  database lacks, or holds with another target or `OnDelete`. A start adds none
+  to a table that is already there, and nothing said so.
+
+- On Postgres, a migration that changes a table's key while another table
+  renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on
+  the right column. It landed on `c` without an error.
+
+- A column that is both a `schema.Relation` field and an `entity.BelongsTo` gets
+  one index statement in a generated migration instead of two, and `DiffSchema`
+  can rename it: SQLite refused with "index already exists", and on Postgres the
+  change could not be undone.
+
+- Two views with the same name, in any letter case, but different definitions
+  now stop the start of the app and `gofastr migrate generate` with an error
+  that names them. Before, one of the two was silently left out. The same view
+  declared twice is still created once.
+
+- A view whose `DependsOn` names another view with the default schema
+  (`public.v`, or `main.v` on SQLite) is now created after that view and
+  dropped before it. Before, the app could fail to start on Postgres.
+
+- An app whose many-to-many link column has a name over 63 bytes now starts
+  again on Postgres. Before, the first start created the tables and every
+  later one was refused, because Postgres had cut the name.
+
+- On Postgres, a primary key can now change between text and a number while
+  other tables reference it, both in files from `gofastr migrate generate` and
+  in `DiffSchema`. Before, the whole migration failed with a foreign key
+  error.
+
+- An index you change under the same name, by making it unique or moving it to
+  other columns, is now replaced by `DiffSchema`. When the new index lets rows
+  repeat that the old one refused, that needs `AllowDestructive`. Before, boot and
+  `DiffSchema` both left the old index in place without a message, so the
+  table went on taking rows the new index should refuse. Boot still drops
+  nothing, and now logs a warning for each unique index you declared that the
+  database does not enforce.
+
+- A view's `DependsOn` now matches the other view's name in any case, so on
+  Postgres boot and generated migrations create the two in the right order.
+
+- Renaming a column with `DiffSchema` now renames the indexes named after it
+  too, so a new column that takes the old name gets its own index. Before, a
+  unique one was left out without a message and duplicates got in.
+
+- On Postgres, a generated migration that changes a table's primary key, or
+  drops a unique index on it, no longer fails with "other objects depend on
+  it" or leaves the old foreign key behind when a table that stays references
+  it.
+
+- Two tables that use the same index name in one schema are now refused when
+  only one of them names the schema, as with `main.orders` and `invoices` on
+  SQLite. Before, the second table's index was left out without a message, so
+  a unique one let duplicates in.
+
+- **Renaming a `Unique` column in a generated migration renames its index too.**
+  The index kept the old column's name, so a new `Unique` column given that
+  name got none and accepted duplicates, and clearing `Unique` on the renamed
+  column could do nothing on Postgres. A database that already renamed such a
+  column keeps the old index name: check it before you reuse the old column
+  name.
+
+- **`migrate generate` handles a rename hint whose old name is in use again.**
+  A hint in `Renames` stays in the code after its rename has run. When a new
+  column took the old name, every later file repeated the rename and failed to
+  apply; the hint now does nothing once both columns exist. Renaming a column
+  and declaring a new one under its old name in the same step used to leave
+  the new column out for good. That is now refused, with the columns named,
+  and so are a swap, a merge and a chain the renames cannot run in order.
+
+- **On Postgres, a generated migration can drop a table and change the key of
+  a table it referenced.** The old key could not go while the dropped table's
+  foreign key still depended on it. The same holds for a unique index whose
+  name moves to another table in that file.
+
+- **A generated migration can change a trigger or function together with a
+  column it reads.** Rolling back a rename failed, because the old body came
+  back before the column had its old name, and dropping a column failed while
+  the old trigger still read it.
 
 - **The admin's Related tab shows no "Couldn't load this section" box for an
   entity that points at the record only through a `Hidden` or `NoQuery`
   column.** An entity that also holds a visible key is listed by that one:
   `ForeignKeyTo` returns a hidden key only when there is no other.
+
+- **Rolling back a generated migration that dropped a table and renamed its
+  parent's key works on Postgres.** The rollback created the dropped table
+  again before the key had its old name back, so it failed and changed
+  nothing.
+
+- **`gofastr migrate generate` keeps an index whose name moves to another
+  table.** The generated file created it while the old table still held the
+  name, which was skipped without an error, so the new table could end up with
+  no index, a unique one included.
 
 - **A record's Related tab lists only entities that hold a key to it.** With
   `HasMany` and `BelongsTo` declared on both sides, the admin gave each child
