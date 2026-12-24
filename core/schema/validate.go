@@ -1,10 +1,8 @@
 package schema
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"math/big"
 	"regexp"
@@ -16,6 +14,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/jsonstorable"
 )
 
 // DecimalRegexp matches a decimal literal with an optional sign and exponent.
@@ -295,25 +294,15 @@ func validateJSON(value any) error {
 			return violate(ReasonNotJSON, nil)
 		}
 	}
-	if !json.Valid(encoded) {
-		return violate(ReasonNotJSON, nil)
-	}
-	if !utf8.Valid(encoded) {
+	switch err := jsonstorable.Check(encoded); err {
+	case nil:
+		return nil
+	case jsonstorable.ErrText:
 		return violate(ReasonInvalidText, nil)
-	}
-	decoder := json.NewDecoder(bytes.NewReader(encoded))
-	decoder.UseNumber()
-	for {
-		token, err := decoder.Token()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return violate(ReasonNotJSON, nil)
-		}
-		if text, ok := token.(string); ok && strings.IndexByte(text, 0) >= 0 {
-			return violate(ReasonInvalidText, nil)
-		}
+	case jsonstorable.ErrNumber:
+		return violate(ReasonJSONNumberRange, map[string]any{"integer": jsonstorable.MaxIntegerDigits, "fraction": jsonstorable.MaxFractionDigits})
+	default:
+		return violate(ReasonNotJSON, nil)
 	}
 }
 

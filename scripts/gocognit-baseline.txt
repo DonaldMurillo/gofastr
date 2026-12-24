@@ -405,7 +405,6 @@
 25 battery/semantic/routes.go indexHandler
 26 battery/semantic/semantic.go Open
 16 battery/semantic/semantic_security_test.go TestChunkLinearTime
-27 battery/semantic/storable.go loneSurrogateEscape
 17 battery/semantic/storable_security_test.go TestAddMetadataMatchesStoredJSON
 44 battery/semantic/storable_security_test.go TestOpenKeepsLegacyTextOutOfKeywordIndex
 17 battery/semantic/store_flat.go (*FlatStore).Candidates
@@ -1289,7 +1288,6 @@
 24 core/fanout/subscriber_queue.go dropOldestQueue
 19 core/featureflag/sweep_featureflag_test.go TestSweepFeatureflagStoreParity
 22 core/handler/bind.go Bind
-18 core/handler/bind.go collectJSONTagsSeen
 31 core/handler/bind.go collectTagged
 17 core/handler/bind.go setField
 18 core/handler/bind_tool_parity_test.go TestBindAndToolParamsAgree
