@@ -20,8 +20,8 @@ func TestSidebarPathMatchParity(t *testing.T) {
 	}
 	type matchCase struct{ Path, Prefix string }
 	var cases []matchCase
-	for _, prefix := range []string{"/docs", "/docs/", "/", "/a/b"} {
-		for _, path := range []string{"/", "/docs", "/docs/", "/docs/x", "/docs/x/", "/docs-old", "/doc", "/a", "/a/b", "/a/b/c", "/a/bc", "/x/docs"} {
+	for _, prefix := range []string{"/docs", "/docs/", "/", "/a/b", "true"} {
+		for _, path := range []string{"/", "/docs", "/docs/", "/docs/x", "/docs/x/", "/docs-old", "/doc", "/a", "/a/b", "/a/b/c", "/a/bc", "/x/docs", "/true"} {
 			cases = append(cases, matchCase{path, prefix})
 		}
 	}

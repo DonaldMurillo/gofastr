@@ -101,7 +101,7 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
   - `--strict --baseline-write`: baseline existing debt so only new findings fail.
   - `--json` / `--sarif <file>`: machine-readable output (each JSON finding includes its full rule text).
   - `--analyzer <name>`, `--config <file>`, `--no-vet`.
-- **`gofastr audit a11y --url <base>`**: run a live axe-core accessibility scan in light and dark mode (`--email`, `--password -` reads from `GOFASTR_AUDIT_PASSWORD` or stdin).
+- **`gofastr audit a11y --url <base>`**: run a live axe-core accessibility scan in light and dark mode, and report a second skip link (`--email`, `--password -` reads from `GOFASTR_AUDIT_PASSWORD` or stdin).
 - **`gofastr audit deps`**: list the calls to global registration APIs in a source tree, and any [unmounted](unmount.md) packages.
 
 ## Generators & packages
