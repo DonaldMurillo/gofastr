@@ -560,8 +560,6 @@ func BuildOpenAPICLISpec(doc map[string]any, opts CliOptions, clientImport strin
 	return spec, nil
 }
 
-// oaCheckBodyFields sets which JSON body fields a request must hold, and
-// collects those without a flag in NoFlagFields.
 func oaCheckBodyFields(doc map[string]any, op *cliOp) error {
 	if op.BodyKind != "json" {
 		return nil

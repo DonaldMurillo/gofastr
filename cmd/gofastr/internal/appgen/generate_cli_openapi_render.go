@@ -244,8 +244,6 @@ func wireNames(fields []cliOpBodyField) string {
 	return strings.Join(names, ", ")
 }
 
-// writeNoFlagRefusals stops a call that needs --json. --url names the server
-// the token goes to, so on a body with a url field it is refused, not guessed.
 func writeNoFlagRefusals(sb *strings.Builder, fields []cliOpBodyField, built string) {
 	refuse := func(cond, format, args string) {
 		fmt.Fprintf(sb, "\tif *jsonF == \"\"%s {\n\t\tfmt.Fprintf(os.Stderr, %q%s)\n\t\treturn 2\n\t}\n", cond, format+"\n", args)
