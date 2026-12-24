@@ -232,7 +232,8 @@ func (i *index) rebuildKeyword() error {
 }
 
 type chunkFilterer interface {
-	chunksByIDMatching(ctx context.Context, ids []string, filter Filter) map[string]Chunk
+	chunksByIDMatching(ctx context.Context, ids []string, filter Filter) (map[string]Chunk, error)
+	chunkCount(ctx context.Context) (int, error)
 }
 
 type docSourceLister interface {
@@ -754,10 +755,10 @@ func boundedKeywordText(q string) string {
 	return q
 }
 
-func (i *index) hydrateKeywordHits(ctx context.Context, raw []KeywordHit, filter Filter) []Hit {
+func (i *index) hydrateKeywordHits(ctx context.Context, raw []KeywordHit, filter Filter) ([]Hit, error) {
 	cl, ok := i.store.(chunkLister)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	fl, filtersItself := i.store.(chunkFilterer)
 	var matched map[string]Chunk
@@ -766,7 +767,10 @@ func (i *index) hydrateKeywordHits(ctx context.Context, raw []KeywordHit, filter
 		for j, kh := range raw {
 			ids[j] = kh.ChunkID
 		}
-		matched = fl.chunksByIDMatching(ctx, ids, filter)
+		var err error
+		if matched, err = fl.chunksByIDMatching(ctx, ids, filter); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]Hit, 0, len(raw))
 	match := newFilterMatcher(filter)
@@ -781,26 +785,44 @@ func (i *index) hydrateKeywordHits(ctx context.Context, raw []KeywordHit, filter
 		}
 		out = append(out, Hit{Chunk: c, Score: kh.Score, Reason: "kw"})
 	}
-	return out
+	return out, nil
+}
+
+func (i *index) keywordCeiling(ctx context.Context, known int) (int, error) {
+	if known >= 0 {
+		return known, nil
+	}
+	if fl, ok := i.store.(chunkFilterer); ok {
+		return fl.chunkCount(ctx)
+	}
+	return i.store.Stats().Chunks, nil
+}
+
+func (i *index) keywordPage(ctx context.Context, text string, filter Filter, top int) (hits []Hit, found int, err error) {
+	raw, err := i.keywordSearch(ctx, text, top)
+	if err != nil {
+		return nil, 0, err
+	}
+	hits, err = i.hydrateKeywordHits(ctx, raw, filter)
+	return hits, len(raw), err
 }
 
 func (i *index) scopedKeywordHits(ctx context.Context, text string, filter Filter, width int) ([]Hit, error) {
 	unfiltered := filter.Source == "" && filter.Kind == "" && len(filter.MetaMatch) == 0
 	top, ceiling := width, -1
 	for {
-		raw, err := i.keywordSearch(ctx, text, top)
+		hits, found, err := i.keywordPage(ctx, text, filter, top)
 		if err != nil {
 			return nil, err
 		}
-		hits := i.hydrateKeywordHits(ctx, raw, filter)
 		if len(hits) >= width {
 			return hits[:width], nil
 		}
-		if unfiltered || len(raw) < top {
+		if unfiltered || found < top {
 			return hits, nil
 		}
-		if ceiling < 0 {
-			ceiling = i.store.Stats().Chunks
+		if ceiling, err = i.keywordCeiling(ctx, ceiling); err != nil {
+			return nil, err
 		}
 		if top >= ceiling {
 			return hits, nil

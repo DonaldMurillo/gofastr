@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -116,5 +117,54 @@ func TestSharedFetchOutlivesItsFirstCaller(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A waiter that resumes after another one has already replaced the abandoned fetch takes the keys from the cache.
+func TestLateWaiterTakesTheKeysAnotherFetched(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		res := newDirectoryResolver(nil)
+		res.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("a second fetch")
+		})
+		ref := &agentRef{identifier: "https://1.1.1.1", fetchURL: "https://1.1.1.1/keys"}
+		left := &fetchCall{done: make(chan struct{}), abandoned: true}
+		res.inflight[ref.identifier] = left
+
+		var set *jwkSet
+		var err error
+		go func() { set, err = res.resolve(t.Context(), ref) }()
+		synctest.Wait()
+
+		res.mu.Lock()
+		delete(res.inflight, ref.identifier)
+		res.mu.Unlock()
+		res.pos.put(ref.identifier, &cacheEntry{keys: []jwk{{}}, expiresAt: res.now().Add(time.Hour)})
+		close(left.done)
+		synctest.Wait()
+		if err != nil || set == nil || len(set.keys) != 1 {
+			t.Fatalf("resolve = %v, %v; want the cached keys", set, err)
+		}
+	})
+}
+
+// A caller that is already gone could take a free fetch slot and hold it for the whole fetch.
+func TestEndedCallerStartsNoFetch(t *testing.T) {
+	res := newDirectoryResolver(nil)
+	fetches := 0
+	res.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		fetches++
+		return nil, errors.New("fetched")
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for i := range 40 {
+		id := fmt.Sprintf("https://1.1.1.1/%d", i)
+		if _, err := res.resolve(ctx, &agentRef{identifier: id, fetchURL: id}); !errors.Is(err, context.Canceled) {
+			t.Errorf("resolve = %v, want context.Canceled", err)
+		}
+	}
+	if fetches != 0 {
+		t.Errorf("%d of 40 callers that had left started a fetch", fetches)
 	}
 }

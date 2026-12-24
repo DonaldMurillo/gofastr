@@ -316,6 +316,9 @@ func (d *directoryResolver) fetchBounded(ctx context.Context, ref *agentRef) (*j
 	select {
 	case d.sem <- struct{}{}:
 		defer func() { <-d.sem }()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 	case <-wait.C:
 		return nil, fmt.Errorf("directory fetch for %q not attempted: %w", site, ErrResolverBusy)
 	case <-ctx.Done():
@@ -333,26 +336,25 @@ func (d *directoryResolver) fetchBounded(ctx context.Context, ref *agentRef) (*j
 }
 
 func (d *directoryResolver) fetchCoalesced(ctx context.Context, ref *agentRef) (*jwkSet, error) {
-	for {
-		d.mu.Lock()
-		call, joined := d.inflight[ref.identifier]
-		if !joined {
-			call = &fetchCall{done: make(chan struct{})}
-			d.inflight[ref.identifier] = call
+	d.mu.Lock()
+	call, joined := d.inflight[ref.identifier]
+	if !joined {
+		call = &fetchCall{done: make(chan struct{})}
+		d.inflight[ref.identifier] = call
+	}
+	d.mu.Unlock()
+	if !joined {
+		d.leadFetch(ctx, ref, call)
+		return call.set, call.err
+	}
+	select {
+	case <-call.done:
+		if call.abandoned {
+			return d.resolve(ctx, ref)
 		}
-		d.mu.Unlock()
-		if !joined {
-			d.leadFetch(ctx, ref, call)
-			return call.set, call.err
-		}
-		select {
-		case <-call.done:
-			if !call.abandoned {
-				return call.set, call.err
-			}
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+		return call.set, call.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }
 

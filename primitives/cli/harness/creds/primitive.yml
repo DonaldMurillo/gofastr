@@ -36,6 +36,15 @@ invariants:
       - test: cmd/gofastr/internal/harnesscmd.TestCredsAddIsReadByTheHarness
       - test: framework/experimental/harness/provider/credstore.TestDirKeyPrefersTheMachineKeyAndRefusesNone
       - test: framework/experimental/harness/provider/credstore.TestDirKeySaltIsOwnerOnly
+  - id: empty-secret-never-stored
+    rule: creds add exits 1 for a secret that is empty or only whitespace, given as an argument or read through "-", and leaves the stored credential as it was.
+    enforced_by:
+      - test: cmd/gofastr/internal/harnesscmd.TestCredsAddKeepsTheKeyWhenTheNewOneIsEmpty
+      - test: cmd/gofastr/internal/harnesscmd.TestResolveCredSecret
+  - id: delete-names-a-stored-credential
+    rule: creds delete exits 1 and says so when no credential is stored for the provider and account it was given.
+    enforced_by:
+      - test: cmd/gofastr/internal/harnesscmd.TestCredsDeleteOfAMissingCredentialFails
 decisions:
   - id: relative-xdg-config-home-ignored
     date: 2026-11-28
