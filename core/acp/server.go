@@ -78,6 +78,8 @@ type Server struct {
 	agent  Agent
 	opts   Options
 	loader SessionLoader
+
+	heldBytesLimit int
 }
 
 // NewServer binds an Agent to a new Server.
@@ -92,7 +94,7 @@ func NewServer(agent Agent, opts *Options) *Server {
 			loader = l
 		}
 	}
-	return &Server{agent: agent, opts: o, loader: loader}
+	return &Server{agent: agent, opts: o, loader: loader, heldBytesLimit: maxHeldBytes}
 }
 
 type wireRequest struct {
@@ -112,7 +114,7 @@ type wireRespError struct {
 
 type wireResponse struct {
 	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
+	ID      json.RawMessage `json:"id"`
 	Result  any             `json:"result,omitempty"`
 	Error   *wireRespError  `json:"error,omitempty"`
 }
@@ -487,7 +489,7 @@ func (st *serverState) holdLine(line []byte, r *reader) {
 	if parsed && f.ID == nil && f.Method == "session/cancel" && validRequestEnvelope(f) {
 		st.handleNotification(f)
 	}
-	if len(r.held) >= maxHeldFrames || r.heldBytes+len(line) > maxHeldBytes {
+	if len(r.held) >= maxHeldFrames || r.heldBytes+len(line) > st.srv.heldBytesLimit {
 		if parsed && f.ID != nil && validRequestEnvelope(f) {
 			st.respond(f.ID, st.errResp(ErrInternalError, "server busy: too many frames waiting behind a running request"))
 		}

@@ -129,6 +129,7 @@ type Server struct {
 	resourceSubsBy  map[resourceSubKey]int
 	listenSubs      map[string]int
 	listenSubsBy    map[resourceSubKey]int
+	listenEpoch     int
 	sseSeatCap      int
 	sseStreamLimit  int
 	sseSeatOverflow SeatOverflowPolicy
