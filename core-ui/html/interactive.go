@@ -163,7 +163,10 @@ func ButtonHTML(cfg ButtonHTMLConfig) render.HTML {
 	setAttr(attrs, "type", btnType)
 	if strings.TrimSpace(cfg.AriaLabel) != "" {
 		setAttr(attrs, "aria-label", cfg.AriaLabel)
+	} else {
+		normalizeNonEmptyAttr(attrs, "aria-label")
 	}
+	normalizeNonEmptyAttr(attrs, "aria-labelledby")
 	return render.Tag("button", attrs, cfg.Content)
 }
 

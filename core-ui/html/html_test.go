@@ -1187,3 +1187,28 @@ func TestNavRespectsExplicitRoleInExtraAttrs(t *testing.T) {
 		t.Errorf("NavNode mismatch:\ngot:  %s\nwant: %s", menuNode, menu)
 	}
 }
+
+func TestHeadingPreservesCaseVariantExtraAttrID(t *testing.T) {
+	h := Heading(HeadingConfig{
+		Level:      2,
+		ExtraAttrs: Attrs{"ID": "custom"},
+	}, render.Text("Hi"))
+	assertContains(t, h, `ID="custom"`)
+	assertNotContains(t, h, `id="heading-hi"`)
+
+	hn := render.Render(HeadingNode(HeadingConfig{
+		Level:      2,
+		ExtraAttrs: Attrs{"ID": "custom"},
+	}, "Hi"))
+	assertContains(t, hn, `ID="custom"`)
+	assertNotContains(t, hn, `id="heading-hi"`)
+}
+
+func TestButtonHTMLNormalizesDuplicateCaseExtraAttrsAriaLabel(t *testing.T) {
+	got := ButtonHTML(ButtonHTMLConfig{
+		Content:    render.Raw(`<svg></svg>`),
+		ExtraAttrs: Attrs{"ARIA-LABEL": "", "aria-label": "Search"},
+	})
+	assertContains(t, got, `aria-label="Search"`)
+	assertNotContains(t, got, `ARIA-LABEL`)
+}

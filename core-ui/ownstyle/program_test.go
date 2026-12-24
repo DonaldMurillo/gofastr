@@ -160,7 +160,7 @@ func TestRepeatedStructuralValuesPass(t *testing.T) {
 		}
 	}
 	for _, loud := range []string{"5 is also", "0 1px is also", "1px is also"} {
-		if !strings.Contains(joined, loud) {
+		if !strings.Contains(joined, "\n"+loud) {
 			t.Errorf("missing %q in\n%s", loud, joined)
 		}
 	}
