@@ -96,6 +96,7 @@ func TestFieldBoundsNoValueFitsAreRefused(t *testing.T) {
 		{"type: int", "min: 3", "max: 3"},
 		{"type: float", "min: 2.2", "max: 2.8"},
 		{"type: date", "min: 5", "max: 1"},
+		{"type: int", "auto_generate: increment", "min: 10", "max: 3"},
 	} {
 		if _, err := decodeSpecString(t, field(keys...)); err != nil {
 			t.Errorf("%v: refused bounds some value fits: %v", keys, err)
