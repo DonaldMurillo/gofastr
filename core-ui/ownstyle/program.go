@@ -165,7 +165,8 @@ func RepeatedLiteralsIn(sheets []SheetSource, tokens map[string]string) []Repeat
 var zeroLength = regexp.MustCompile(`^[+-]?0*\.?0+([a-z]+|%)?$`)
 
 func structuralLiteral(prop, lv string) bool {
-	if lv == "100%" {
+	switch lv {
+	case "100%", "100svh", "100dvh", "100vh":
 		return true
 	}
 	if prop == "z-index" && lv == "-1" {

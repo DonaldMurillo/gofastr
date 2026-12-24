@@ -346,31 +346,51 @@ func TestExportRouteGraphHidesUnexported(t *testing.T) {
 	}
 }
 
-// TestExportCarriesMediaSources: an app that lets audio load from a media
-// host on the live server gets the same media-src in every exported page's
-// meta and in _headers, and Build refuses MediaSources beside a policy it
-// cannot change.
-func TestExportCarriesMediaSources(t *testing.T) {
-	const cdn = "https://media.example.com/tracks/"
-	a := coreapp.NewApp("CSPMedia")
+func assertExportDirectiveSources(t *testing.T, directive, fieldName, source string, configure func(*Builder)) {
+	t.Helper()
+	a := coreapp.NewApp("CSP" + fieldName)
 	a.Register("/", &homeScreen{}, nil)
 	dir := t.TempDir()
-	if _, err := (&Builder{Host: uihost.New(a), OutDir: dir, MediaSources: []string{cdn}}).Build(context.Background()); err != nil {
+	b := &Builder{Host: uihost.New(a), OutDir: dir}
+	configure(b)
+	if _, err := b.Build(context.Background()); err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	want := "media-src 'self' " + cdn
+	want := directive + " 'self' " + source
 	if page := readOut(t, dir, "index.html"); !strings.Contains(page, want+"; require-trusted-types-for 'script'") {
 		t.Errorf("the page meta does not carry %q:\n%s", want, page)
 	}
 	if headers := readOut(t, dir, "_headers"); !strings.Contains(headers, want) {
 		t.Errorf("_headers does not carry %q:\n%s", want, headers)
 	}
-	if strings.Contains(staticExportCSP, "media-src") {
-		t.Errorf("the built-in policy names media-src with no MediaSources: %q", staticExportCSP)
+	if strings.Contains(staticExportCSP, directive) {
+		t.Errorf("the built-in policy names %s with no %s: %q", directive, fieldName, staticExportCSP)
 	}
 
-	_, err := (&Builder{Host: uihost.New(a), OutDir: t.TempDir(), ContentSecurityPolicy: "default-src 'self'", MediaSources: []string{cdn}}).Build(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "MediaSources") {
-		t.Errorf("Build accepted MediaSources beside ContentSecurityPolicy: %v", err)
+	conflict := &Builder{Host: uihost.New(a), OutDir: t.TempDir(), ContentSecurityPolicy: "default-src 'self'"}
+	configure(conflict)
+	if _, err := conflict.Build(context.Background()); err == nil || !strings.Contains(err.Error(), fieldName) {
+		t.Errorf("Build accepted %s beside ContentSecurityPolicy: %v", fieldName, err)
 	}
+}
+
+// TestExportCarriesMediaSources: an app that lets audio load from a media
+// host on the live server gets the same media-src in every exported page's
+// meta and in _headers, and Build refuses MediaSources beside a policy it
+// cannot change.
+func TestExportCarriesMediaSources(t *testing.T) {
+	const cdn = "https://media.example.com/tracks/"
+	assertExportDirectiveSources(t, "media-src", "MediaSources", cdn, func(b *Builder) {
+		b.MediaSources = []string{cdn}
+	})
+}
+
+// TestExportCarriesConnectSources: ConnectSources appends connect-src to the
+// exported page meta and _headers, and Build refuses ConnectSources beside an
+// explicit ContentSecurityPolicy.
+func TestExportCarriesConnectSources(t *testing.T) {
+	const api = "https://api.example.com"
+	assertExportDirectiveSources(t, "connect-src", "ConnectSources", api, func(b *Builder) {
+		b.ConnectSources = []string{api}
+	})
 }

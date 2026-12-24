@@ -66,6 +66,45 @@ func TestExportStaticUsesAppMediaSources(t *testing.T) {
 	}
 }
 
+// TestExportStaticUsesAppConnectSources: ExportStatic forwards ConnectSources
+// into both the exported page's CSP meta tag and _headers, and fails if
+// ConnectSources is set beside an explicit ContentSecurityPolicy.
+func TestExportStaticUsesAppConnectSources(t *testing.T) {
+	site := coreapp.NewApp("export-connect")
+	site.Register("/", &exportHomeComp{}, nil)
+	const api = "https://api.example.com"
+	fwApp := NewApp(WithoutDefaultMiddleware(), WithSecurityHeaders(middleware.SecurityHeadersConfig{
+		ConnectSources: []string{api},
+	})).Mount(uihost.New(site))
+	dir := t.TempDir()
+	if err := fwApp.ExportStatic(context.Background(), dir, ""); err != nil {
+		t.Fatalf("ExportStatic: %v", err)
+	}
+	want := "connect-src 'self' " + api
+	page, err := os.ReadFile(filepath.Join(dir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(page), want) {
+		t.Errorf("page meta ignored the app's ConnectSources:\n%s", page)
+	}
+	headers, err := os.ReadFile(filepath.Join(dir, "_headers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(headers), want) {
+		t.Errorf("_headers ignored the app's ConnectSources:\n%s", headers)
+	}
+
+	conflictApp := NewApp(WithoutDefaultMiddleware(), WithSecurityHeaders(middleware.SecurityHeadersConfig{
+		ContentSecurityPolicy: "default-src 'self'",
+		ConnectSources:        []string{api},
+	})).Mount(uihost.New(site))
+	if err := conflictApp.ExportStatic(context.Background(), t.TempDir(), ""); err == nil || !strings.Contains(err.Error(), "ConnectSources") {
+		t.Errorf("ExportStatic accepted ConnectSources beside ContentSecurityPolicy: %v", err)
+	}
+}
+
 type exportHomeComp struct{}
 
 func (exportHomeComp) Render() render.HTML { return render.HTML("<main>home</main>") }

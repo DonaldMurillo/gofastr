@@ -94,6 +94,10 @@ invariants:
       - test: framework/migrate.TestSweepCoreUnionDedupesUnnamedIndex
       - test: framework/migrate.TestSweepCoreUnionKeepsEveryManyToMany
       - test: framework/migrate.TestSweepCoreUnionBaseIsUnversioned
+  - id: union-keeps-belongs-to-beside-has-many
+    rule: The union tells two relations apart by type, target and foreign-key columns, so a belongs_to declared on any version keeps its foreign key, index and column type when a has_many names the same column.
+    enforced_by:
+      - test: framework/migrate.TestUnionKeepsBelongsToBesideHasMany
   - id: entities-on-one-table-share-relations
     rule: "Boot, DiffSchema, the generator, the snapshot and RunSeeds give every managed entity on one table the belongs_to relations and the indexes of all of them, the first by entity name for each list of columns and each index name, under one spelling of the table, so a table has one list of each whichever entity creates or compares it. A column that is the owner of one of them gets no foreign key and keeps the type of the key it holds. An entity without the columns of a relation or an index, those its expression names included, goes without it, one that spells them in another case gets the relation in its own spelling, and a change that two of them ask for is listed once. Code that looks for the foreign keys onto an entity compares tables, not entities: a relation can name another entity of the same table."
     enforced_by:
