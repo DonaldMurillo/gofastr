@@ -81,9 +81,13 @@ func TestDecimalStepReachesTheColumnFromMin(t *testing.T) {
 }
 
 func TestDecimalShowsEveryDigitTheColumnHolds(t *testing.T) {
-	const small = "0.000000000000000001"
-	x := priceUI(t, "NUMERIC(30,18)", "", small)
-	if body := listHTML(t, x.ui.List("coins"), x.userCtx("/coins", "", "u1")); !strings.Contains(body, small) {
-		t.Errorf("the list rounds %s away:\n%s", small, body)
+	for column, small := range map[string]string{
+		"NUMERIC(30,18)": "0.000000000000000001",
+		"NUMERIC(3,5)":   "0.00123",
+	} {
+		x := priceUI(t, column, "", small)
+		if body := listHTML(t, x.ui.List("coins"), x.userCtx("/coins", "", "u1")); !strings.Contains(body, small) {
+			t.Errorf("the list of a %s column rounds %s away:\n%s", column, small, body)
+		}
 	}
 }

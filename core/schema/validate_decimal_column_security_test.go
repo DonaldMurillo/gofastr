@@ -161,3 +161,15 @@ func TestDecimalColumn(t *testing.T) {
 		}
 	}
 }
+
+func TestDecimalScaleReadsPastThePrecision(t *testing.T) {
+	for raw, want := range map[string]int{
+		"": 4, "NUMERIC(10,2)": 2, "NUMERIC(10)": 0, "NUMERIC(3,5)": 5,
+		"NUMERIC": -1, "TEXT": -1, "NUMERIC(0,2)": -1, "NUMERIC(3,1001)": -1,
+	} {
+		scale, ok := DecimalScale(Field{Type: Decimal, RawType: raw})
+		if ok != (want >= 0) || scale != max(want, 0) {
+			t.Errorf("DecimalScale(%q) = %d, %v; want %d", raw, scale, ok, want)
+		}
+	}
+}

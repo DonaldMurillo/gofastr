@@ -129,3 +129,28 @@ func TestFilterRowsKeepTermsPastTheCap(t *testing.T) {
 		}
 	}
 }
+
+// Terms past the drawn rows go back to the box as a group of their own,
+// which put a filter at the parser's limit one node past it.
+func TestFilterRowsKeepAFilterAtTheLimit(t *testing.T) {
+	x := newTestUI(t,
+		map[string]entity.EntityConfig{"orders": ordersConfig()},
+		map[string][]map[string]any{"orders": ordersRows()},
+	)
+	b := x.ui.List("orders").QueryBox()
+	differ := func(prefix string, n int) []string {
+		var out []string
+		for i := range n {
+			out = append(out, `name != "`+prefix+strconv.Itoa(i)+`"`)
+		}
+		return out
+	}
+	terms := append(differ("x", maxFilterRows-1), `name != "alpha"`, "("+strings.Join(differ("g", 52), " or ")+")")
+	h := listHTML(t, b, x.ctx("/orders", "?"+url.Values{"filter": {strings.Join(terms, " and ")}}.Encode()))
+	for _, when := range []string{"as typed", "applied unchanged"} {
+		if strings.Contains(h, ">alpha<") || !strings.Contains(h, "zeta") {
+			t.Fatalf("%s: the filter of 64 nodes did not narrow the list; it submits %q", when, submitQueryBox(h)["filter"])
+		}
+		h = listHTML(t, b, x.ctx("/orders", "?"+submitQueryBox(h).Encode()))
+	}
+}
