@@ -35,23 +35,24 @@ func (m *MemoryStore) AddSubscriber(ctx context.Context, s Subscriber) error {
 	return err
 }
 
-func (m *MemoryStore) addSubscriber(_ context.Context, s Subscriber) (int64, error) {
+func (m *MemoryStore) addSubscriber(_ context.Context, s Subscriber) (Subscriber, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cur, ok := m.subscribers[s.ID]
 	if ok && cur.Scope() != s.Scope() {
-		return 0, ErrScopeChange
+		return Subscriber{}, ErrScopeChange
 	}
 	if s.Revision != 0 && (!ok || cur.Revision != s.Revision) {
-		return 0, ErrConflict
+		return Subscriber{}, ErrConflict
 	}
 	s.Revision = cur.Revision + 1
 	if ok {
-		s.CreatedBy = cur.CreatedBy
+		s.Created, s.CreatedBy = cur.Created, cur.CreatedBy
 	}
-	s.Events = slices.Clone(s.Events)
-	m.subscribers[s.ID] = s
-	return s.Revision, nil
+	stored := s
+	stored.Events = slices.Clone(s.Events)
+	m.subscribers[s.ID] = stored
+	return s, nil
 }
 
 // ScopingEnabled implements ScopedStore; MemoryStore always keeps the scope.

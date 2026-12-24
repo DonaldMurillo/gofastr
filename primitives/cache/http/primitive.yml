@@ -2,6 +2,7 @@ primitive: cache.http
 summary: CacheMiddleware, the shared HTTP response cache for anonymous GETs, keyed by host, escaped path and query, with variants per Vary and eviction on unsafe requests.
 code:
   - battery/cache/middleware.go
+  - battery/cache/page_store.go
   - internal/credheader/
 docs:
   - framework/docs/content/cache.md
@@ -46,6 +47,15 @@ invariants:
       - test: battery/cache.TestUnsafeRequestEvictsEveryLocale
       - test: battery/cache.TestUnsafeRequestEvictsEveryVariant
       - test: battery/cache.TestSafeRequestKeepsGET
+  - id: panicking-write-evicts
+    rule: An unsafe request evicts its target's stored GET when the handler panics too, since the write may already have committed.
+    enforced_by:
+      - test: battery/cache.TestUnsafeRequestEvictsWhenTheHandlerPanics
+  - id: eviction-reaches-running-gets
+    rule: A GET still being answered when an unsafe request evicts its page is not stored, whichever middleware over the same cache served either one. This holds within one process; a cache shared by several leaves the page to its TTL.
+    enforced_by:
+      - test: battery/cache.TestUnsafeRequestKeepsRunningGETOut
+      - test: battery/cache.TestUnsafeRequestDuringTheStoreEvictsIt
   - id: key-has-host-and-escaped-path
     rule: The key includes the request Host and the escaped path, so two hosts or /a%2Fb and /a/b never share an entry.
     enforced_by:
@@ -61,6 +71,10 @@ invariants:
       - test: battery/cache.TestCacheMiddleware_DoesNotCachePrivateResponses
       - test: battery/cache.TestCacheMiddleware_DoesNotCacheNoCacheResponses
       - test: battery/cache.TestVaryStarOnSecondLineNotStored
+  - id: hit-carries-its-age
+    rule: A hit sends one Age header, the seconds since the origin made the response, counting the Age or Date it was stored with, so a client does not restart max-age at the hit.
+    enforced_by:
+      - test: battery/cache.TestCacheHitSendsAge
   - id: variant-keys-are-unambiguous
     rule: A variant's key digests each captured field with its length, so two variants whose fields concatenate to the same string get two keys.
     enforced_by:
