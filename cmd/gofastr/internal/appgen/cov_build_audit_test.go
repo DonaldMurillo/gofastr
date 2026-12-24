@@ -11,7 +11,7 @@ func TestColumnConstructorAll(t *testing.T) {
 		"int": "framework.NewIntColumn", "integer": "framework.NewIntColumn",
 		"float": "framework.NewFloatColumn", "decimal": "framework.NewFloatColumn",
 		"bool": "framework.NewBoolColumn", "timestamp": "framework.NewTimestampColumn",
-		"date": "framework.NewTimestampColumn", "uuid": "framework.NewUUIDColumn",
+		"date": "framework.NewDateColumn", "uuid": "framework.NewUUIDColumn",
 		"relation": "framework.NewUUIDColumn", "string": "framework.NewStringColumn",
 		"json": "framework.NewStringColumn",
 	}

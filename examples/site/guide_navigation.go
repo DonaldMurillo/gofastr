@@ -246,7 +246,7 @@ var navigationGuides = map[string]componentGuide{
 		},
 	},
 	"skiplink": {
-		Use:     "Let keyboard and screen-reader users jump past the header and nav on the first Tab press (WCAG 2.4.1). Put it first inside <body>.",
+		Use:     "Let keyboard and screen-reader users jump to a part of the page you name, such as a long article (WCAG 2.4.1). Every page already starts with a skip link to the main content, so do not add another.",
 		Notes:   "Target defaults to \"main-content\" (leading '#' optional, fragment-escaped). Give the destination a matching id and tabindex=\"-1\" if it is not natively focusable. Text defaults to the localized 'Skip to main content' from Ctx. The link stays off-screen until focused.",
 		Symbols: []string{"SkipLink", "SkipLinkConfig"},
 		Related: []string{"backtotop", "breadcrumbs", "sidebar"},

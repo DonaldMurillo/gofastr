@@ -28,6 +28,10 @@ invariants:
     rule: A turn's cmd.Wait is bounded by WaitDelay, so a descendant holding the stdout pipe cannot wedge the turn after its context ends.
     enforced_by:
       - test: cmd/kiln.TestKilnAgentTurnPipeWedge
+  - id: left-running-program-is-no-error
+    rule: A turn whose adapter exits 0 and leaves a program holding its output posts no agent error in the chat; a non-zero exit still does.
+    enforced_by:
+      - test: cmd/kiln.TestAgentTurnWithAProgramLeftRunningIsNoError
   - id: turn-kills-its-group
     rule: On Unix the adapter child joins an internal/procgroup holder-backed group; cancellation SIGKILLs that group promptly, and ending the turn sweeps remaining members before reaping the holder, so the PGID stays reserved across the child's Wait and every failed start releases its holder.
     enforced_by:
@@ -69,6 +73,10 @@ invariants:
     enforced_by:
       - test: cmd/kiln.TestTurnSummary
       - test: cmd/kiln.TestWatcherJournalsATurnSummary
+  - id: turn-counts-only-its-own-tools
+    rule: The summary counts the tool calls journaled since the turn started, so a turn that resets the session counts from the reset and never below zero.
+    enforced_by:
+      - test: cmd/kiln.TestTurnCountsItsToolsAcrossAReset
   - id: one-capped-output-buffer
     rule: An agent turn's stdout and a command extension's stdout and stderr are each an internal/cappedbuf.Buffer, which keeps at most its Limit, sets Truncated past it and never fails a write.
     enforced_by:

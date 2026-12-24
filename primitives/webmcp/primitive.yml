@@ -90,6 +90,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/webmcp.TestStandalonePolyfill
       - test: framework/experimental/webmcp.TestPolyfillChangesOnlyBridgeAsset
+  - id: embeds-survive-module-zip
+    rule: Every file webmcp embeds via //go:embed and its vendored polyfill LICENSE stay present in the Go module archive golang.org/x/mod/zip builds (vendored files sit directly in vendor/, not in a subdirectory that isVendoredPackage omits).
+    enforced_by:
+      - test: framework/experimental/webmcp.TestModuleZipRetainsEmbeddedFiles
 decisions:
   - id: check-names-on-the-server
     date: 2026-11-18

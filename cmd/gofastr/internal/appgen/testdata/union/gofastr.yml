@@ -469,6 +469,16 @@ entities:
       - name: action
         type: string
         required: true
+  # A file named after either would be a Windows-only file and a test; the
+  # seed below fails the boot when one is not in the app.
+  - name: maintenance_windows
+    fields:
+      - name: title
+        type: string
+  - name: load_test
+    fields:
+      - name: title
+        type: string
 
 screens:
   # Plain blocks, node blocks, an island, a widget with a client action,
@@ -1022,3 +1032,9 @@ seed:
         status: published
       - title: Draft lesson
         status: draft
+  - entity: maintenance_windows
+    rows:
+      - title: Nightly
+  - entity: load_test
+    rows:
+      - title: Ramp up

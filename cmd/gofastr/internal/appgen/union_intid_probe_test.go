@@ -122,6 +122,21 @@ func TestIntIDRepo(t *testing.T) {
 		t.Fatalf("tag after cascade update = %+v, %v", got, err)
 	}
 
+	// A date column's comparisons take a time.Time as its day.
+	products := entities.NewProductsRepo(app)
+	launch := time.Date(2025, 3, 4, 0, 0, 0, 0, time.UTC)
+	if _, err := products.Create(ctx, entities.ProductsInput{Name: "lamp", LaunchedOn: new("2025-03-04")}); err != nil {
+		t.Fatalf("create product: %v", err)
+	}
+	for want, cond := range map[int]framework.Condition{
+		1: entities.ProductsLaunchedOn.Eq(launch),
+		0: entities.ProductsLaunchedOn.Lt(launch),
+	} {
+		if n, err := products.Query().Where(cond).Count(ctx); err != nil || n != want {
+			t.Errorf("%s matched %d products, %v, want %d", cond.SQL(), n, err, want)
+		}
+	}
+
 	// The HTTP client takes the id its rows carry.
 	_ = func(c *client.Client) error {
 		got, err := c.GetTickets(ctx, row.ID)

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/childexit"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
@@ -28,7 +29,8 @@ func FreezeAndGenerate(ctx context.Context, w *world.World, dir, pkgPath string)
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.WaitDelay = generateWaitDelay
-	if output, err := cmd.CombinedOutput(); err != nil {
+	output, err := cmd.CombinedOutput()
+	if err := childexit.Err(err); err != nil {
 		return fmt.Errorf("freeze: gofastr generate: %w\n%s", err, output)
 	}
 	return nil

@@ -500,6 +500,19 @@ function pathEscape(value) {
     .replace(/%(24|26|2B|3A|3D|40)/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 }
 
+/**
+ * keepSegments returns path, or throws when a value put into template left an
+ * empty, "." or ".." segment. A URL cannot carry those, escaped or not: ".."
+ * would send the call to the parent.
+ */
+function keepSegments(path, template = "id") {
+  const lost = (p) => p.split("/").filter((s) => s === "" || s === "." || s === "..").length;
+  if (lost(path) !== lost(template)) {
+    throw new TypeError(JSON.stringify(path) + ': a path value may not be "", "." or ".."');
+  }
+  return path;
+}
+
 `
 
 const jsRuntimeTail = `/** recordID joins a composite key's values into the record id the server uses. */
@@ -526,7 +539,7 @@ class Resource {
    * values in key order, one path segment each.
    */
   _key(id) {
-    return "/" + (Array.isArray(id) ? recordID(id) : encodeURIComponent(id));
+    return "/" + keepSegments(Array.isArray(id) ? recordID(id) : encodeURIComponent(id));
   }
 
   _path(suffix, params) {
@@ -627,7 +640,7 @@ class Resource {
    * keys as named methods (api.invoices.pay(id)).
    */
   async transition(id, key) {
-    const out = await this.client.do("POST", this._path(this._key(id) + "/transitions/" + encodeURIComponent(key)), {});
+    const out = await this.client.do("POST", this._path(this._key(id) + "/transitions/" + keepSegments(encodeURIComponent(key))), {});
     return out && out.data !== undefined ? out.data : out;
   }
 

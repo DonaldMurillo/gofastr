@@ -249,7 +249,11 @@ func axeScanPage(browser context.Context, base, page, scheme string) ([]axetest.
 		return nil, finalURL, err
 	}
 	vs, err := axetest.Scan(ctx, scheme, nil)
-	return vs, finalURL, err
+	if err != nil {
+		return vs, finalURL, err
+	}
+	skips, err := duplicateSkipLinks(ctx, scheme)
+	return append(vs, skips...), finalURL, err
 }
 
 func samePage(want, got string) bool { return cleanPagePath(want) == cleanPagePath(got) }

@@ -44,6 +44,8 @@ Rejected with line/column errors:
 - **Inline/flow maps** (`{type: relation, to: users}` is invalid — always use indented `key: value` lines)
 - Anchors, aliases, block scalars (`key: |`, `key: >-`; write the text on one line, in double quotes with `\n` for a line break), YAML tags (`!env`, `!!str` — quote literal `"!important"`), and invalid UTF-8 strings
 - Non-boolean constraint flags: `fields[].required`, `fields[].unique`, and `indices[].unique` accept only booleans or `"true"`/`"false"` (not `yes`, `on`, or `1`)
+- Numbers in quotes or in words: `fields[].min` and `fields[].max`, `max_list_limit`, a block's `level` and `limit`, and a seed's `count` and `weights` take a plain number (`200`, not `"200"`). All but `min` and `max` must be whole numbers
+- A field whose `min` and `max` no value fits, such as `min: 10` with `max: 3`, or a negative `max` on a string: they bound the length of a string or text field, and the value of a number
 
 Quote hex/octal-looking string values (for example `values: ["0x01", "0x02"]`) so YAML 1.2 does not parse them as integers.
 
@@ -79,6 +81,16 @@ app:
       background: "#0b0f19"
       surface: "#111827"
 ```
+
+### Database
+
+`app.db.driver` is `sqlite` or `postgres`. Leave it out and a `postgres://` or
+`postgresql://` `app.db.url` picks Postgres; anything else picks SQLite. The
+generated app, its e2e tests and `gofastr migrate generate` all read it this
+way. Name the driver when the URL does not show the engine, as with
+`url: ${DATABASE_URL}`. A Postgres keyword string
+(`host=db dbname=notes`) with no driver is refused. `DB_DRIVER` and
+`DATABASE_URL` replace both values when the app starts.
 
 ### API prefix and route ownership
 
@@ -251,14 +263,14 @@ By default, `gofastr generate app` writes a flat `package main` at the module ro
 - `main.go` — entrypoint and server startup; `main` calls `framework.MainFunc(buildApp)`, so the built binary also runs `./app migrate`, and `buildApp` holds the setup ([deploy](deploy.md#running-migrations-from-the-app-binary))
 - `app.go` — `RegisterGenerated` wiring (DB, auth, theme, admin, entityui); it returns the auth battery's setup error, and `buildApp` returns it to `framework.MainFunc`
 - `screens_register.go` — mounts every screen in declaration order
-- `screen_<name>.go` — one file per screen; screens bound to an entity share `screen_<entity>_crud.go`
-- `entities/` — one `<entity>.go` per entity plus `register.go` and `events.go`
+- `screen_<name>.go` — one file per screen; screens bound to an entity share `screen_<entity>_crud.go`. `gofastr validate` warns about a screen named like a test or a system, such as `smoke_test` or `maintenance_windows`: Go leaves such a file out of other builds, where the page answers 404
+- `entities/` — one `<entity>.go` per entity plus `register.go` and `events.go`. Go builds a file such as `user_windows.go` on one system only and `notes_test.go` only in tests, so an entity with a name like that gets `user_windows_.go`
 - `extensions.go` — always written; holds the `entityui` extensions you add beside the generated screens
 - `stubs.go` — written when the spec declares hooks, middleware, plugins, helpers, or a seed. Endpoint handlers go in the file each endpoint names
 
 ## Seed data (`seed:`)
 
-The generated app inserts a `seed:` block's rows the first time it starts with an empty table, through the same checks as a create request. One refused row stops the start, so `gofastr validate` refuses such a row first, naming the entity and the field.
+The generated app inserts a `seed:` block's rows the first time it starts with an empty table, through the same checks as a create request. One refused row stops the start, so `gofastr validate` refuses such a row first, naming the entity and the field. Each entity's rows are written in one transaction, so a start that stops partway leaves none of them and the next start tries again. A `before_create` hook of yours that reads through the app's own database does not see the rows before it in that transaction.
 
 ```yaml
 seed:
@@ -274,10 +286,11 @@ seed:
         closed: 1
 ```
 
-- `rows:` are written by hand. Each row sets every required field that has no default. A `null` counts as no value, even where the field has a default. A unique value appears once, compared as the app stores it: the decimals `1` and `"1.0"` are one value, and so are two timestamps that name one moment. `min` and `max` hold for a whole number in quotes too. An `image` or `file` value is an `http` or `https` URL with no `..` in it, since a seed uploads nothing. On SQLite a decimal with a fraction has at most 15 significant digits.
+- `rows:` are written by hand. Each row sets every required field that has no default. An entity's state field that a row leaves out starts at the first of its `initial` values. A `null` counts as no value, even where the field has a default. A unique value appears once, compared as the app stores it: the decimals `1` and `"1.0"` are one value, and so are two timestamps that name one moment. `min` and `max` hold for a whole number in quotes too. An `image` or `file` value is an `http` or `https` URL with no `..` in it, since a seed uploads nothing. On SQLite a decimal with a fraction has at most 15 significant digits.
 - A relation names a row that is seeded before it, by a value the row holds: `plan_id: "@plans.name=Team"`. The app puts that row's id in its place. A read-only field holds its default there, whatever the row says, unless it is the entity's state field or a stamp of it; a hidden field finds no row. A plain id works too, when the other row sets its own `id`. `gofastr validate` refuses a value that no earlier row holds, unless a hook on that entity or an `after_create` hook may supply the row.
 - `count:` generates that many rows. Text, numbers and enums stay inside the field's `min` and `max`, and a unique field gets a different value on each row. An optional field that no generated value fits (a `pattern`, or a unique field with no values left) stays blank.
 - `count:` fills no relation, date, timestamp, JSON or file field. If one is required and has no default, write `rows:` instead.
+- Rows of an entity with an `owner_field` belong to the admin the app creates, so seeding one needs `app.auth.enabled: true`, `app.admin.seed_email` and `app.admin.seed_password`.
 - An entity with a `before_create` hook is not checked for missing or repeated values, since the hook may set them.
 
 ## Custom endpoints (`endpoints:`)
@@ -295,7 +308,7 @@ endpoints:
     mcp: true
 ```
 
-Allowed keys per endpoint: `name`, `entity`, `method`, `path`, `handler`, `description`, `mcp`, `public`, and `hints`. The handler's file is one of its own: `entities/<entity>.go` belongs to the generator and is refused. See [Custom endpoints](endpoints.md) for implementing the handler, configuring `MCPGate`, and setting MCP tool hints.
+Allowed keys per endpoint: `name`, `entity`, `method`, `path`, `handler`, `description`, `mcp`, `public`, and `hints`. The handler's file is one of its own: `entities/<entity>.go` belongs to the generator and is refused. `gofastr validate` warns about a file Go builds on one system only, such as `entities/refund_windows.go`, since the app does not build on the others. See [Custom endpoints](endpoints.md) for implementing the handler, configuring `MCPGate`, and setting MCP tool hints.
 
 ## Additive generation (`--add`)
 
@@ -319,6 +332,10 @@ The same approach applies when an existing owned screen file needs a new
 screen declaration; edit an existing screen and registration directly to
 resolve a route collision. `gofastr pack` is a lossy snapshot and must not
 be used as an edit/regenerate sync loop over an owned app.
+
+When a project still has `entities/user_windows.go` from an earlier release,
+`--add` keeps that file and asks you to rename it to
+`entities/user_windows_.go`; `--force` replaces it.
 
 ## Quick scaffolds (`generate entity`/`screen`)
 
