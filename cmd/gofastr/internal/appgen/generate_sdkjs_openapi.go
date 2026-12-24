@@ -244,6 +244,7 @@ const jsOAClientTail = jsSendDo + `  async _call(op, params, body) {
     for (const name of op.pathParams) {
       path = path.split("{" + name + "}").join(pathEscape(readParam(name)));
     }
+    keepSegments(path, op.path);
     const q = new URLSearchParams();
     const joined = [];
     for (const [name, mode] of op.query) {
