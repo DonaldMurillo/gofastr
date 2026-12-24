@@ -86,12 +86,14 @@ func (s *OrderReceiptScreen) RenderCtx(ctx context.Context) render.HTML {
 	}
 	return ui.Stack(ui.StackConfig{Gap: ui.GapXL},
 		html.Heading(html.HeadingConfig{Level: 1}, render.Text(receiptTitle.Text(ctx))),
+		placedNotice(ctx),
 		ui.DetailList(ui.DetailListConfig{Items: []ui.DetailItem{
 			fact(receiptOrder, r.OrderNumber), fact(receiptCustomer, r.CustomerName)}}),
 		lines,
 		ui.DetailList(ui.DetailListConfig{Spread: true, Items: []ui.DetailItem{
 			fact(receiptSubtotal, money(r.Subtotal)), fact(receiptTax, money(r.Tax)),
 			fact(receiptShipping, money(r.ShippingCost)), fact(receiptTotal, money(r.Total))}}),
+		s.actions(ctx),
 		ui.Link(ui.LinkConfig{Href: "/orders/" + s.id, Text: receiptBack.Text(ctx)}),
 	)
 }
@@ -109,6 +111,7 @@ func init() {
 	screenRegistrars = append(screenRegistrars, screenRegistrar{order: 99, fn: func(fwApp *framework.App, site *app.App, _ *sql.DB) {
 		invalidateScreensOnWrite(fwApp, "/api/order_items", "*")
 		site.Register("/orders/:id/receipt", &OrderReceiptScreen{load: ordertotals.ReceiptPage(entities.Needs)}, appLayout)
+		mountOrderActions(fwApp.Router(), entities.Needs)
 	}})
 	appExtensions.Entities = map[string]entityui.Extension{"orders": {Side: []entityui.SidePanel{{
 		Key:   "receipt",

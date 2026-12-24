@@ -71,8 +71,13 @@ func newShop(t *testing.T, pool *sql.DB) shop {
 		Fields: []schema.Field{
 			{Name: "order_id", Type: schema.Relation, To: "orders", Required: true},
 			{Name: "amount", Type: schema.Decimal, Required: true},
+			{Name: "code", Type: schema.String, Unique: true},
 		},
 		Exposure: &framework.ExposureConfig{Public: true},
+	})
+	fw.Entity("prices", framework.EntityConfig{
+		Fields:   []schema.Field{{Name: "label", Type: schema.String}},
+		Exposure: &framework.ExposureConfig{Access: framework.AccessControl{Read: framework.Anyone, Create: "prices.write", Update: "prices.write"}},
 	})
 	if err := framework.AutoMigrate(pool, fw.Registry); err != nil {
 		t.Fatal(err)
@@ -134,6 +139,7 @@ func TestTheCompilerRefusesWhatARowDoesNotList(t *testing.T) {
 		"notastatement": "string does not satisfy needs.Statement",
 		"forged":        "cannot refer to unexported field lent",
 		"unnameable":    "undefined: shop.totals",
+		"otherjob":      "cannot use shop.Order{} (value of struct type shop.Order) as shop.Bill value",
 	} {
 		out, err := exec.Command("go", "build", "./testdata/refused/"+name).CombinedOutput()
 		if err == nil || !strings.Contains(string(out), want) {
@@ -163,12 +169,14 @@ type badSQL struct{ ID string }
 
 func (badSQL) SQL() string { return `SELECT id FROM nowhere` }
 
+type broken struct {
+	add  func(shop)
+	want string
+}
+
 func TestCheckRefuses(t *testing.T) {
 	_ = hiddenColumn{total: ""}
-	for name, tc := range map[string]struct {
-		add  func(shop)
-		want string
-	}{
+	refuses(t, map[string]broken{
 		"a write set on a column clients may write": {func(s shop) {
 			s.AfterCreate("orders", noop[struct {
 				N needs.Set[notReadOnly] `of:"orders"`
@@ -199,7 +207,7 @@ func TestCheckRefuses(t *testing.T) {
 			s.AfterCreate("orders", noop[struct {
 				N needs.Set[embedded] `of:"orders"`
 			}, order])
-		}, "needs_test.embedded embeds needs_test.totals"},
+		}, "needs_test.embedded.totals names no one column of orders"},
 		"a write set with no entity": {func(s shop) {
 			s.AfterCreate("orders", noop[struct{ N needs.Set[totals] }, order])
 		}, `an of:"entity" tag must name the entity`},
@@ -233,17 +241,22 @@ func TestCheckRefuses(t *testing.T) {
 			page[struct {
 				N needs.Set[totals] `of:"orders"`
 			}](s)
-		}, "a page may not write, and needs_test.totals writes orders"},
+		}, "a page may not write orders through needs_test.totals; a hook or a job may"},
 		"a page that reads every owner's rows": {func(s shop) {
 			page[struct{ Q needs.Query[everyNote] }](s)
-		}, "needs_test.everyNote reads orders, which not every caller may read"},
+		}, "a page may not read orders through needs_test.everyNote: not every caller may read it"},
 		"a page that reads a table no entity owns": {func(s shop) {
 			if _, err := s.fw.DB.Exec(`CREATE TABLE secrets (note TEXT)`); err != nil {
 				s.t.Fatal(err)
 			}
 			page[struct{ Q needs.Query[secret] }](s)
-		}, "needs_test.secret reads secrets, which not every caller may read"},
-	} {
+		}, "a page may not read secrets through needs_test.secret: not every caller may read it"},
+	})
+}
+
+func refuses(t *testing.T, cases map[string]broken) {
+	t.Helper()
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
 			tc.add(s)
