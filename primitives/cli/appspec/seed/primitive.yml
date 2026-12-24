@@ -70,6 +70,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestSeedRefusesAReferenceNoRowAnswers
       - test: cmd/gofastr/internal/appspec.TestSeedAcceptsAReferenceARowMayAnswer
+  - id: a-reference-reads-the-stored-value
+    rule: The value an "@entity.field=value" reference is compared with is the one a create stores, so a read-only field holds its default whatever the row gives, a state field or its stamp holds the row's value unless the states are advisory, and a reference by a hidden field is always refused, because the lookup cannot filter on it.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestSeedReferenceReadsTheStoredValue
   - id: seed-values-judged-as-stored
     rule: Validate judges a seed value as the app stores it, so a whole number in quotes meets min and max, two spellings of one decimal, float, bool, date or moment repeat a unique value, an image or file address passes only if urlsafe.Media admits it, and on SQLite a decimal its column would round is refused; TestSeedVerdictMatchesTheFirstStart asks the framework for the same rows on each engine.
     enforced_by:
