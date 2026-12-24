@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/urlprefix"
+	"github.com/DonaldMurillo/gofastr/core/hostenv"
 	coreoa "github.com/DonaldMurillo/gofastr/core/openapi"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 
@@ -342,6 +343,7 @@ type App struct {
 	a2a                        *a2a.Server
 	a2aPath                    string
 	oauthResource              *OAuthProtectedResourceConfig
+	apiCatalog                 []APICatalogEntry
 	agentSkills                []AgentSkillEntry
 	oauthAuthServer            *OAuthAuthorizationServerConfig
 	authMD                     *AuthMDConfig
@@ -2576,18 +2578,18 @@ func (a *App) planSetup(ctx context.Context) (setupPlan, error) {
 	if a.setup == nil {
 		return setupNothing, nil
 	}
-	mode, err := resolveSetupEnv()
+	mode, err := hostenv.Setup()
 	if err != nil {
 		return setupNothing, fmt.Errorf("setup: %w", err)
 	}
-	if mode == setupOff {
+	if mode == hostenv.SetupOff {
 		return setupNothing, nil
 	}
 	incomplete, err := a.setup.Incomplete(ctx)
 	if err != nil {
 		return setupNothing, fmt.Errorf("setup: %w", err)
 	}
-	if mode != setupForce && !incomplete {
+	if mode != hostenv.SetupForce && !incomplete {
 		return setupNothing, nil
 	}
 	if a.role == RoleWorker {
@@ -2704,18 +2706,43 @@ func (a *App) logCSPReport(r *http.Request, rep handler.CSPReport) {
 func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 	hasAPI = len(a.Registry.All()) > 0
 	if hasAPI {
-		appName := a.Config.Name
-		if appName == "" {
-			appName = "GoFastr API"
-		}
-		spec := a.OpenAPISpec(appName)
-		if a.Config.PublicOpenAPI {
-			a.router.Get("/openapi.json", coreoa.PublicHandler(spec))
-		} else {
-			a.router.Get("/openapi.json", coreoa.Handler(spec))
-		}
-		a.router.Get("/api/docs/", coreoa.DocsHandler(spec, "/api/docs", a.Config.PublicOpenAPI))
+		a.mountOpenAPIRoutes()
 	}
+	a.mountObservabilityRoutes()
+	hasLLMMD = a.MountLLMMDAndDebugRoutes()
+	a.mountMCPRoutes()
+	if a.a2aCfg != nil {
+		if err := a.mountA2A(); err != nil {
+			return hasAPI, hasLLMMD, err
+		}
+	}
+	a.mountWellKnownRoutes(hasAPI)
+	a.installAPIMissProblems()
+	if a.DB != nil {
+		c := dbReadinessCheck(a)
+		a.RegisterReadiness(c.Name, c.Check)
+	}
+	a.registerHealthEndpoints()
+	a.checkLocaleRoutes()
+	a.validateMountables()
+	return hasAPI, hasLLMMD, nil
+}
+
+func (a *App) mountOpenAPIRoutes() {
+	appName := a.Config.Name
+	if appName == "" {
+		appName = "GoFastr API"
+	}
+	spec := a.OpenAPISpec(appName)
+	if a.Config.PublicOpenAPI {
+		a.router.Get("/openapi.json", coreoa.PublicHandler(spec))
+	} else {
+		a.router.Get("/openapi.json", coreoa.Handler(spec))
+	}
+	a.router.Get("/api/docs/", coreoa.DocsHandler(spec, "/api/docs", a.Config.PublicOpenAPI))
+}
+
+func (a *App) mountObservabilityRoutes() {
 	if a.metrics != nil {
 		a.router.Get("/metrics", middleware.MetricsHandler(a.Metrics()))
 	}
@@ -2726,8 +2753,9 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 		}
 		a.router.Handle("POST", middleware.CSPReportPath, handler.CSPReportHandler(fn))
 	}
+}
 
-	hasLLMMD = a.MountLLMMDAndDebugRoutes()
+func (a *App) mountMCPRoutes() {
 	if a.Config.Name != "" {
 		a.MCP.SetServerName(a.Config.Name)
 	}
@@ -2739,23 +2767,29 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 			a.router.Post("/mcp", h)
 			a.router.Get("/mcp", h)
 		}
+		return
 	}
-	if len(a.mcpApps) > 0 && !a.mcpAutoMount && !a.routerHasMCPRoute() {
+	if a.routerHasMCPRoute() {
+		return
+	}
+	if len(a.mcpApps) > 0 {
 		a.Logger().Warn("WithMCPApp registered but /mcp is not mounted: the widget and its tool will be unreachable; add framework.WithMCP()")
 	}
-	if a.DB != nil && !a.mcpAutoMount && !a.routerHasMCPRoute() {
-		for _, e := range a.Registry.All() {
-			if e.Config.Exposure != nil && e.Config.Exposure.MCP {
-				a.Logger().Warn("entity MCP tools are registered but /mcp is not mounted: they will be unreachable; add framework.WithMCP()")
-				break
-			}
+	if a.DB != nil && a.hasEntityMCPExposure() {
+		a.Logger().Warn("entity MCP tools are registered but /mcp is not mounted: they will be unreachable; add framework.WithMCP()")
+	}
+}
+
+func (a *App) hasEntityMCPExposure() bool {
+	for _, e := range a.Registry.All() {
+		if e.Config.Exposure != nil && e.Config.Exposure.MCP {
+			return true
 		}
 	}
-	if a.a2aCfg != nil {
-		if err := a.mountA2A(); err != nil {
-			return hasAPI, hasLLMMD, err
-		}
-	}
+	return false
+}
+
+func (a *App) mountWellKnownRoutes(hasAPI bool) {
 	if a.mcpAutoMount {
 		a.router.Get("/mcp/server-card", http.HandlerFunc(a.handleMCPServerCard))
 		a.router.Get("/.well-known/mcp/catalog.json", http.HandlerFunc(a.handleMCPCatalog))
@@ -2765,19 +2799,27 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 			a.router.Get(p, http.HandlerFunc(a.handleOAuthProtectedResource))
 		}
 	}
-	if hasAPI {
+	if hasAPI || len(a.apiCatalog) > 0 {
 		a.router.Get("/.well-known/api-catalog", http.HandlerFunc(a.handleAPICatalog))
 	}
 	if a.mcpAutoMount {
-		a.router.Get("/.well-known/mcp/server-card.json", http.HandlerFunc(a.handleMCPServerCard))
-		a.router.Get("/.well-known/mcp.json", http.HandlerFunc(a.handleMCPManifest))
-		for _, mountable := range a.mountables {
-			if discovery, ok := mountable.(interface{ SetMCPManifestPath(string) }); ok {
-				discovery.SetMCPManifestPath("/.well-known/mcp.json")
-			}
-		}
+		a.mountMCPWellKnownDiscovery()
 	}
 	a.router.Get("/.well-known/agent-skills/index.json", http.HandlerFunc(a.handleAgentSkillsIndex))
+	a.mountOptionalWellKnownRoutes()
+}
+
+func (a *App) mountMCPWellKnownDiscovery() {
+	a.router.Get("/.well-known/mcp/server-card.json", http.HandlerFunc(a.handleMCPServerCard))
+	a.router.Get("/.well-known/mcp.json", http.HandlerFunc(a.handleMCPManifest))
+	for _, mountable := range a.mountables {
+		if discovery, ok := mountable.(interface{ SetMCPManifestPath(string) }); ok {
+			discovery.SetMCPManifestPath("/.well-known/mcp.json")
+		}
+	}
+}
+
+func (a *App) mountOptionalWellKnownRoutes() {
 	if a.openAIAppsChallenge != "" {
 		a.router.Get("/.well-known/openai-apps-challenge", http.HandlerFunc(a.handleOpenAIAppsChallenge))
 	}
@@ -2796,20 +2838,14 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 	if a.acp != nil {
 		a.router.Get("/.well-known/acp.json", http.HandlerFunc(a.handleACP))
 	}
-	a.installAPIMissProblems()
-	if a.DB != nil {
-		c := dbReadinessCheck(a)
-		a.RegisterReadiness(c.Name, c.Check)
-	}
-	a.registerHealthEndpoints()
-	a.checkLocaleRoutes()
+}
+
+func (a *App) validateMountables() {
 	for _, m := range a.mountables {
 		if bv, ok := m.(BootValidator); ok {
 			bv.ValidateBoot()
 		}
 	}
-
-	return hasAPI, hasLLMMD, nil
 }
 
 func (a *App) runReadyHookSafe(fn func(addr string), addr string) (err error) {

@@ -8,7 +8,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
-	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/internal/devmode"
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
 )
@@ -18,7 +17,7 @@ const outputDrain = 3 * time.Second
 // recordDevLoop starts the record the dev MCP tools read and returns its close. There is none with MCP off, in a
 // shared preview, or without a hold, whose phases it follows.
 func recordDevLoop(hold *devHold, dir, addr, shareMode string) func() {
-	if hold == nil || shareMode != "" || devmode.OptedOut(dev.MCPOptOutEnv) || devmode.ProductionLike() {
+	if hold == nil || shareMode != "" || devmode.MCPOptedOut() || devmode.ProductionLike() {
 		return func() {}
 	}
 	record, err := devstate.NewRecorder(dir, addr)

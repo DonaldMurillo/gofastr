@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
+	"github.com/DonaldMurillo/gofastr/internal/testscope"
 	"github.com/DonaldMurillo/gofastr/internal/treetest"
 )
 
@@ -487,18 +488,18 @@ func TestWrappedCommandGetsCoverageDir(t *testing.T) {
 // string degrades to the full run rather than failing the exec.
 func TestChangeEnvNamesWhatTheSetCameFrom(t *testing.T) {
 	var stderr strings.Builder
-	inherited := []string{"HOME=/h", changedFilesEnv + "=stale/x.go"}
+	inherited := []string{"HOME=/h", testscope.ChangedEnv + "=stale/x.go"}
 	env := changeEnv(inherited, nil, &stderr)
 	if v, _ := envValue(env, "GOFASTR_TEST_ALL"); v != "1" {
 		t.Errorf("full run: GOFASTR_TEST_ALL=%q, want 1", v)
 	}
-	if _, ok := envValue(env, changedFilesEnv); ok {
-		t.Errorf("full run: %s set", changedFilesEnv)
+	if _, ok := envValue(env, testscope.ChangedEnv); ok {
+		t.Errorf("full run: %s set", testscope.ChangedEnv)
 	}
 
 	env = changeEnv(nil, []string{"a/a.go", "b/b.go"}, &stderr)
-	if v, _ := envValue(env, changedFilesEnv); v != "a/a.go\nb/b.go" {
-		t.Errorf("graph run: %s=%q, want both paths one per line", changedFilesEnv, v)
+	if v, _ := envValue(env, testscope.ChangedEnv); v != "a/a.go\nb/b.go" {
+		t.Errorf("graph run: %s=%q, want both paths one per line", testscope.ChangedEnv, v)
 	}
 	if _, ok := envValue(env, "GOFASTR_TEST_ALL"); ok {
 		t.Errorf("graph run: GOFASTR_TEST_ALL set")
@@ -511,13 +512,13 @@ func TestChangeEnvNamesWhatTheSetCameFrom(t *testing.T) {
 	// exactly the cap, and a three-byte one goes one over.
 	fits := slices.Repeat([]string{"a"}, maxChangedEnv/2)
 	fits[len(fits)-1] = "ab"
-	if v, _ := envValue(changeEnv(nil, fits, &stderr), changedFilesEnv); len(v) != maxChangedEnv {
+	if v, _ := envValue(changeEnv(nil, fits, &stderr), testscope.ChangedEnv); len(v) != maxChangedEnv {
 		t.Errorf("a %d-byte list was not handed over (got %d bytes)", maxChangedEnv, len(v))
 	}
 	over := slices.Clone(fits)
 	over[len(over)-1] = "abc"
 	env = changeEnv(inherited, over, &stderr)
-	if _, ok := envValue(env, changedFilesEnv); ok {
+	if _, ok := envValue(env, testscope.ChangedEnv); ok {
 		t.Errorf("a %d-byte list was handed over past the cap", maxChangedEnv+1)
 	}
 	if v, _ := envValue(env, "GOFASTR_TEST_ALL"); v != "1" {
@@ -532,13 +533,13 @@ func TestWrappedCommandGetsTheChangeSet(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("prints the variables through sh")
 	}
-	t.Setenv(changedFilesEnv, "stale/x.go")
+	t.Setenv(testscope.ChangedEnv, "stale/x.go")
 	t.Setenv("GOFASTR_TEST_ALL", "")
 	bin := buildAffected(t)
 	root := newRepo(t)
 	show := func() string {
 		t.Helper()
-		cmd := exec.Command(bin, "-base", "main", "--", "sh", "-c", `printf '%s|%s' "$`+changedFilesEnv+`" "$GOFASTR_TEST_ALL"`)
+		cmd := exec.Command(bin, "-base", "main", "--", "sh", "-c", `printf '%s|%s' "$`+testscope.ChangedEnv+`" "$GOFASTR_TEST_ALL"`)
 		cmd.Dir = root
 		out, err := cmd.Output()
 		if err != nil {

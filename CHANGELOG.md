@@ -27,6 +27,22 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Experimental: hooks, pages, routes and jobs that list what they may
+  touch.** With `framework/experimental/needs`, a function's second parameter
+  names the queries it runs, the columns it writes, the jobs it queues and the
+  messages it sends, and the compiler refuses anything else. The app does not
+  start when the list breaks a rule, such as a route that writes past its
+  caller or a job that sends mail inside a transaction. `Sites` and the
+  `app_needs` MCP tool list what each function can reach and what that sets
+  off; the tool needs `WithMCPIntrospection`. No existing API changes. See
+  [Handlers that list what they need](framework/docs/content/needs.md).
+
+- **`core/hostenv` reads `GOFASTR_SECRET`, `GOFASTR_SETUP` and
+  `GOFASTR_WASM_HOST`.** The framework and the batteries that need these
+  settings now call it, so they always agree on what a value means. What each
+  value does has not changed. See
+  [Core packages](framework/docs/content/core-packages.md).
+
 - **`gofastr devtools` writes a browser extension for GoFastr apps.** It adds
   a GoFastr tab to DevTools in Chrome, Edge and other Chromium browsers, with
   the page's islands, polls, signals, requests, events and server pushes.
@@ -281,9 +297,39 @@ few lines, and link the PR or the docs page for the rest.
 
 - **`gofastr primitives judge` takes paths.** `judge <path>...` lists the
   review questions for the files you name, without comparing branches.
+- **`core-ui/seo`, `framework/uihost`, `core-ui/html`, `core/middleware` and
+  `framework` additions:** typed Schema.org `BlogPosting`, `Service`,
+  `ProfessionalService`, `SoftwareApplication`, `CollectionPage`, `AboutPage`,
+  `ContactPage` and richer `Person` fields (`JobTitle`, `Email`, `Description`,
+  `Image`, `SameAs`); `uihost.OG.SiteName`, `Locale` and `Article`
+  (`OGArticle`) for `og:site_name`, `og:locale` and `article:*` tags;
+  `html.ButtonHTML` for composite buttons with accessible-name validation;
+  `middleware.SecurityHeadersConfig.ConnectSources` and `ConnectSrcDirective`
+  (live and static export); `framework.WithAPICatalog` for custom RFC 9727
+  entries at `/.well-known/api-catalog`; `framework.TestHandler` and
+  `(*TestApp).Handler()` for `httptest` suites with battery lifecycles; and
+  `gofastr init --no-git`.
 
 ### Changed
 
+- **`gofastr init` inside an existing Git repository creates neither a nested
+  `.git` repository nor a local pre-commit hook.** Run
+  `gofastr primitives install-hooks` inside the module to print the command to
+  add to the parent repository's pre-commit hook, or pass `--no-git` to opt out
+  explicitly.
+- **Explicit `role` in `ExtraAttrs` now wins on `html.Nav`, `NavNode`,
+  `Section` and `Aside`.** Passing a non-empty `role` (such as `role="menu"`)
+  is preserved instead of overwritten by the default landmark role.
+- **A page's `article:*` tags replace the site's.** `ScreenSEO` and page
+  `HeadHTML` override host-level `article:*` tags (matching `og:*` and
+  `twitter:*`), and `seo.BlogPosting` suppresses the duplicate auto-generated
+  `Article` JSON-LD block.
+- **Contract checks tightened for false positives:** `GOFASTR1821` compares
+  `(light, dark)` colour pairs against the default light+dark palette so tokens
+  with distinct dark overrides pass; `GOFASTR1822` exempts full-viewport fills
+  (`100vh`, `100svh`, `100dvh`); `GOFASTR1202` accepts `html.Button` with
+  `AriaLabel`; and `GOFASTR2006` skips Node.js CLI scripts carrying a
+  `#!/usr/bin/env node` or `#!/usr/bin/node` shebang.
 - **BREAKING: a subscriber of an entity's live events no longer gets the marks
   that the writing code put on its context**: `crud.WithServerWrites`,
   `crud.WithElevation`, `crud.WithStateOverride`, `crud.WithReadHooks`,
@@ -905,6 +951,9 @@ few lines, and link the PR or the docs page for the rest.
   same column.** Posts whose comments and likes both use `post_id`, or a tree
   with children and a parent, failed at boot with "declared with incompatible
   definitions across versions" although the versions were identical.
+- **An entity served at several versions keeps its `BelongsTo` foreign key.**
+  When a `HasMany` named the same column and came first, the new table got no
+  foreign key or index, and on Postgres a text column beside an integer id.
 - **A missing S3 object answers 404 whatever error your `S3Client` returns.**
   `S3Storage.Get` passed the client's own error through, so
   `upload.ServeHandler` answered 500. It now asks `HeadObject` when
@@ -928,9 +977,6 @@ few lines, and link the PR or the docs page for the rest.
   answered not found for a row that exists.
 - **A many-to-many child sent with an id like `1.0000000000000001` is
   refused.** The id was rounded, so the write linked or updated row 1.
-- **An entity served at several versions keeps its `BelongsTo` foreign key.**
-  When a `HasMany` named the same column and came first, the new table got no
-  foreign key or index, and on Postgres a text column beside an integer id.
 - **Web Bot Auth verifies `@target-uri` behind a proxy that ends TLS.** With
   the proxy in `AppConfig.TrustedProxies`, the signed address was still
   checked as `http`, so a correct `https` signature got a 403. An address
@@ -943,6 +989,10 @@ few lines, and link the PR or the docs page for the rest.
   original never had.
 - **Local file storage answers 404 for a path under a stored file**, such as
   `/photo.jpg/x`, as memory storage does. It answered 500.
+- **`gofastr primitives check` reports a weakened import ban.** Removing an
+  `imports` entry from a `primitive.yml`, or a package from its `from` list,
+  did not appear among the rule edits, so a change could drop the ban it broke
+  without the reviewer seeing it. The agent stop hook reports it too.
 - **Web Bot Auth no longer refuses a signed request because another one hung
   up.** Requests from one agent share a fetch of its key directory. When the
   first of them left early, the others got its error and a 403.

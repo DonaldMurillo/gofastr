@@ -152,7 +152,6 @@
 59 battery/desktop/desktop.go (*Battery).Run
 37 battery/desktop/desktop.go New
 20 battery/desktop/desktop_test.go TestRunEndToEndWithFakeShell
-20 battery/desktop/desktoptest/harness.go Run
 19 battery/desktop/desktoptest/harness_test.go TestEventsAndNavigationsParse
 17 battery/desktop/desktoptest/native.go NativeMain
 34 battery/desktop/eval_origin_security_test.go TestEveryPageEvalIsOriginGated
@@ -514,7 +513,6 @@
 24 cmd/affected/main.go (*testReadSet).parse
 18 cmd/affected/main.go closure
 19 cmd/affected/main.go format
-28 cmd/affected/main.go main
 26 cmd/affected/main.go namedImports
 18 cmd/affected/main.go ownerDirs
 45 cmd/affected/reads_audit_test.go TestRecordedReadsSelectTheirReader
@@ -947,7 +945,6 @@
 16 cmd/repolint/chromiumshard.go shardNames
 33 cmd/repolint/golex.go stripGoComments
 25 cmd/repolint/main.go lintBytes
-39 cmd/repolint/main.go lintRepo
 33 cmd/repolint/main_test.go TestLintCommandBinariesIgnored
 24 cmd/repolint/modgraph.go lintConsumerModuleGraph
 33 cmd/repolint/origins.go lintExampleOrigins
@@ -1143,8 +1140,6 @@
 20 core-ui/runtime/runtime_security_test.go scanCookieConcat
 23 core-ui/runtime/runtime_security_test.go scanModuleURLShape
 27 core-ui/runtime/supersede_gap_e2e_test.go newGapRig
-17 core-ui/seo/seo.go scrubStruct
-19 core-ui/seo/seo.go scrubUnsafeURLs
 21 core-ui/store/bindattr_security_test.go TestSignalURLGuardMirrorsRuntimeAttrs
 19 core-ui/store/route_prefix_test.go TestStoreRefusesRoutePrefix
 32 core-ui/store/slice.go jsKeyOrder
@@ -1432,7 +1427,6 @@
 16 framework/api_method_security_test.go TestAPIWrongMethodIsProblemJSON
 21 framework/api_prefix_llmmd_test.go TestLLMIndexLinksUnderAPIPrefix
 43 framework/app.go (*App).Mount
-50 framework/app.go (*App).finalizeRoutes
 29 framework/app.go (*App).printStartupBanner
 30 framework/app.go (*App).validateEntityRegistration
 27 framework/app.go DefaultMiddleware
@@ -3043,7 +3037,6 @@
 27 internal/testapps/ecommerce/app/entities/client/client.go (*Client).watchSSE
 25 internal/testapps/ecommerce/app/entities/client/client.go encodeMultipart
 21 internal/testapps/ecommerce/app/entities/client/client.go sseLineSplitter
-32 internal/testapps/ecommerce/app/entities/order_totals_hooks.go registerOrderTotalsHooks
 16 internal/testapps/ecommerce/app/main.go resolveSeedRefs
 33 internal/testapps/ecommerce/app/order_prices_security_test.go TestOrderPricesComeFromProducts
 34 internal/testapps/ecommerce/app/orderitem_relwrite_security_test.go TestOrderItemRelOwnTargetOnly

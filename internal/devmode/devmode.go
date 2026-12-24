@@ -29,6 +29,11 @@ func ProductionLike() bool {
 	return false
 }
 
+const MCPEnv = "GOFASTR_DEV_MCP"
+
+// MCPOptedOut reports whether MCPEnv turns the dev MCP surface off.
+func MCPOptedOut() bool { return OptedOut(MCPEnv) }
+
 // OptedOut reports whether a dev feature's opt-out variable is set to a false value; an unparseable one opts out of nothing.
 func OptedOut(env string) bool {
 	on, err := strconv.ParseBool(os.Getenv(env))
