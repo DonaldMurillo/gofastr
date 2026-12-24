@@ -1422,7 +1422,7 @@ func olderFileOf(writeRoot string, file GeneratedFile) (string, bool) {
 	}
 	have, haveErr := parser.ParseFile(token.NewFileSet(), older, src, parser.SkipObjectResolution)
 	want, wantErr := parser.ParseFile(token.NewFileSet(), file.Name, file.Content, parser.SkipObjectResolution)
-	if haveErr != nil || wantErr != nil {
+	if haveErr != nil || wantErr != nil || have.Name.Name != want.Name.Name {
 		return "", false
 	}
 	names := topLevelNames(have)
