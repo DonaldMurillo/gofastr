@@ -97,6 +97,8 @@ func NewBoolColumn(name string) entity.BoolColumn { return entity.NewBoolColumn(
 
 func NewTimestampColumn(name string) entity.TimestampColumn { return entity.NewTimestampColumn(name) }
 
+func NewDateColumn(name string) entity.TimestampColumn { return entity.NewDateColumn(name) }
+
 func NewUUIDColumn(name string) entity.UUIDColumn { return entity.NewUUIDColumn(name) }
 
 func NewValidationRegistry() *entity.ValidationRegistry { return entity.NewValidationRegistry() }

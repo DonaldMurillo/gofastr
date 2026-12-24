@@ -1,9 +1,7 @@
 package i18n
 
 import (
-	"unicode"
-	"unicode/utf8"
-
+	"github.com/DonaldMurillo/gofastr/internal/casing"
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
 )
@@ -30,6 +28,5 @@ func LanguageName(tag string) string {
 			name += " (" + rname + ")"
 		}
 	}
-	r, size := utf8.DecodeRuneInString(name)
-	return string(unicode.ToTitle(r)) + name[size:]
+	return casing.UpperFirst(name)
 }

@@ -70,6 +70,10 @@ invariants:
       - test: framework.TestVersionConflict_IndexColumnsAndOrderDiverge
       - test: framework.TestUnion_RejectsConflictingForeignKey
       - test: framework.TestRegistry_RejectsConflictingRelationsAcrossVersions
+  - id: shared-table-relations-meet-by-name-or-owned-column
+    rule: Two declarations on one table are held to one relation when they give it the same name and columns, or when each has a belongs_to on those columns; a has_one or has_many names a column of the child table, so it never meets a relation of another name there.
+    enforced_by:
+      - test: framework.TestVersionConflict_RelationTargetAndTypeDiverge
   - id: transition-not-on-composite-foreign-key
     rule: Registration refuses a state field or transition stamp that is one column of a multi-column belongs_to foreign key on the same table, in the entity itself or any declaration sharing its table.
     enforced_by:

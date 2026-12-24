@@ -31,3 +31,24 @@ func TestCheckPatternRefusesJSGoAmbiguous(t *testing.T) {
 		}
 	}
 }
+
+// JavaScript's u mode compiles neither shape, so the browser refused every
+// value of such a field.
+func TestCheckPatternRefusesWhatOnlyGoCompiles(t *testing.T) {
+	for _, p := range []string{
+		`^[\w-.]+$`, `[\d-x]`, `[^\W-_]`, `[\p{L}-']`, `[a\w-\d]`,
+		`^*a`, `a$?`, `\b+a`, `\B{2}a`,
+	} {
+		if err := checkPattern(p); err == nil {
+			t.Errorf("checkPattern(%q) accepted a pattern JavaScript does not compile", p)
+		}
+	}
+	for _, p := range []string{
+		`^[\w.-]+$`, `[\w\-.]`, `[-\w]`, `[^-\d]`, `[a-z\d]`, `[\\-a]`, `\d-x`,
+		`^a*$`, `\$?`, `(?:^)*a`, `[$^]*`, `[\d^]+`,
+	} {
+		if err := checkPattern(p); err != nil {
+			t.Errorf("checkPattern(%q) = %v, want accepted", p, err)
+		}
+	}
+}
