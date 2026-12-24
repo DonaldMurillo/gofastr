@@ -1,0 +1,15 @@
+primitive: childexit
+summary: How a child process itself ended when a program it started still holds its output, shared by the harness Bash tool and hooks, core/cliplugin, command extensions of the generator, battery/service's tools, kiln freeze and the Kiln agent watcher.
+code:
+  - internal/childexit/
+invariants:
+  - id: own-exit-is-the-result
+    rule: Err turns exec.ErrWaitDelay, which Wait returns only for a child that exited 0, into nil and passes every other error through, and Watch reports whether the child exited before its context stopped it, false when it never started.
+    enforced_by:
+      - test: internal/childexit.TestALeftRunningProgramDoesNotChangeTheExit
+      - test: internal/childexit.TestAStoppedChildDidNotExitByItself
+  - id: a-worked-child-did-not-fail
+    rule: A plugin's manifest probe, a generator's command extension, a tool battery/service runs and the generate step of kiln freeze succeed with the output they printed when the child exits 0 and leaves a program holding its output.
+    enforced_by:
+      - test: core/cliplugin.TestProbeReadsTheManifestOfAPluginThatLeavesAProgramRunning
+      - test: codegen.TestCommandExtensionThatLeavesAProgramRunningAnswers

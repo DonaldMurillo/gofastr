@@ -36,6 +36,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/hook.TestRunNonZeroExit
       - test: framework/experimental/harness/hook.TestRunOK
+  - id: left-running-program-keeps-the-exit
+    rule: A hook that exits by itself and leaves a program holding its output reports its own exit status with the output so far, is not marked TimedOut when its deadline passes while Run waits for that output, and the program is not killed.
+    enforced_by:
+      - test: framework/experimental/harness/hook.TestRunReportsItsOwnExitWithAProgramLeftRunning
 decisions:
   - id: reject-negative-timeout
     date: 2026-11-18

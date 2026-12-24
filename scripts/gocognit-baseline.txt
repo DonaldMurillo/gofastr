@@ -984,7 +984,6 @@
 17 codegen/config.go decodeGenerators
 17 codegen/config.go validateConfig
 18 codegen/fileset.go EnsureNoSymlinkPath
-47 codegen/fileset.go WriteFiles
 17 codegen/fileset_test.go TestWriteFiles_ConflictRefuse
 16 codegen/provenance.go ReadMarker
 38 codegen/runner.go (*Registry).Run
@@ -2031,7 +2030,6 @@
 16 framework/experimental/harness/skill/registry_symlink_security_test.go TestSkillTreeSymlinkEscapeRefused
 24 framework/experimental/harness/skill/skillmd/skillmd.go parseFrontmatter
 17 framework/experimental/harness/slash/slash.go splitArgs
-18 framework/experimental/harness/tool/builtins/bash.go (bashImpl).Run
 18 framework/experimental/harness/tool/builtins/glob.go doublestarRec
 44 framework/experimental/harness/tool/builtins/grep.go (Grep).Run
 16 framework/experimental/harness/tool/builtins/read_unix_test.go TestReadAndEditRefuseNonRegularFiles

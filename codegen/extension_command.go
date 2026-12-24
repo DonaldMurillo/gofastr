@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/cappedbuf"
+	"github.com/DonaldMurillo/gofastr/internal/childexit"
 	"io"
 	"os"
 	"os/exec"
@@ -76,7 +77,7 @@ func (e *commandExtension) RunPhase(ctx context.Context, phase string, genCtx *C
 	stderr := &cappedbuf.Buffer{Limit: maxExtensionStderr}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	runErr := cmd.Run()
+	runErr := childexit.Err(cmd.Run())
 	e.replayStderr(stderr)
 	if runErr != nil {
 		return ExtensionResponse{}, runErr
