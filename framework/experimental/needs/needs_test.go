@@ -652,6 +652,15 @@ func TestNothingRunsBeforeCheck(t *testing.T) {
 	}
 }
 
+func TestCheckStopsWithItsContext(t *testing.T) {
+	fw := framework.NewApp(framework.WithDB(testdb.Open(t, migrate.DialectSQLite)))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := needs.New(fw, fw.DB, fw.Registry).Check(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("Check with a cancelled context = %v", err)
+	}
+}
+
 func TestSQLiteRefusesADecimalItCannotStore(t *testing.T) {
 	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, dialect migrate.Dialect) {
 		s := newShop(t, pool)

@@ -64,6 +64,8 @@ func TestSecondEnvReader(t *testing.T) {
 		"helper's second":         {"package b\n\nimport \"example.test/m/names\"\n\nvar x = names.Both(\"GOFASTR_Z\", \"GOFASTR_X\")\n", []string{"b/b.go:5"}},
 		"an index assigned to":    {"package b\n\nimport \"os\"\n\nvar m = map[string]int{}\n\nfunc f() { m[os.Getenv(\"GOFASTR_X\")] = 1 }\n", []string{"b/b.go:7"}},
 		"an index ranged into":    {"package b\n\nimport \"os\"\n\nvar m = map[string]int{}\n\nfunc f() {\n\tfor m[os.Getenv(\"GOFASTR_X\")] = range 3 {\n\t}\n}\n", []string{"b/b.go:8"}},
+		"a helper's name reused":  {"package b\n\nimport \"os\"\n\nfunc read(key string) string { return os.Getenv(key) }\n\nfunc f(read func(string) string) string { return read(\"GOFASTR_X\") }\n", nil},
+		"a package's name reused": {"package b\n\nimport \"example.test/m/names\"\n\nvar _ = names.X\n\nfunc f(names interface{ Bool(string) bool }) bool { return names.Bool(\"GOFASTR_X\") }\n", nil},
 		"only a name":             {"package b\n\nvar secrets = map[string]bool{\"GOFASTR_X\": true}\n", nil},
 	} {
 		got := envFindings(t, map[string]string{

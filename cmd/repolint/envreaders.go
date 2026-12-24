@@ -422,7 +422,23 @@ func (w *envWalk) assign(left, right []ast.Expr, names envScope) {
 	names.bindAll(left, right)
 }
 
+// hides reports whether a local name stands in front of the function e names.
+func (names envScope) hides(e ast.Expr) bool {
+	if sel, ok := e.(*ast.SelectorExpr); ok {
+		e = sel.X
+	}
+	id, ok := e.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	_, local := names[id.Name]
+	return local
+}
+
 func (w *envWalk) call(n *ast.CallExpr, names envScope) {
+	if names.hides(n.Fun) {
+		return
+	}
 	callee := w.file.key(n.Fun)
 	for _, r := range w.scan.readers[callee] {
 		args := n.Args[min(r.param, len(n.Args)):]

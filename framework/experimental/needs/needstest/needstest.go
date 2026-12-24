@@ -22,7 +22,14 @@ var Allowed = []string{
 	module + "core/i18n", module + "core/schema", module + "framework/crud", module + "framework/experimental/needs",
 }
 
-// Sealed fails t for each non-test import of the package under test that is not in Allowed or extra, and for i18n.EnvLocale.
+// environment names what an allowed package still reads from the server's environment or files.
+var environment = map[string][]string{
+	module + "core/i18n": {"EnvLocale"},
+	"time":               {"LoadLocation", "Local"},
+}
+
+// Sealed fails t for each non-test import of the package under test that is not in Allowed or extra, and for i18n.EnvLocale,
+// time.LoadLocation and time.Local, which extra can hold too.
 func Sealed(t testing.TB, extra ...string) {
 	t.Helper()
 	for _, refused := range imports(t, ".") {
@@ -66,8 +73,10 @@ func importsOf(t testing.TB, name string) (out []string) {
 			t.Fatal(err)
 		}
 		out = append(out, path)
-		if path == module+"core/i18n" && names(file, "EnvLocale") {
-			out = append(out, path+".EnvLocale")
+		for _, name := range environment[path] {
+			if names(file, name) {
+				out = append(out, path+"."+name)
+			}
 		}
 	}
 	return out
