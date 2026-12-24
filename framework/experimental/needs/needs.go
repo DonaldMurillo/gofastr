@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,7 +19,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
-	"github.com/DonaldMurillo/gofastr/internal/casing"
 )
 
 var (
@@ -136,7 +136,7 @@ func (a *App) Sites() []Site {
 		site := s.Site
 		for _, g := range *plan {
 			for _, e := range g.effects {
-				e.Then = a.then(g.entity, e)
+				e.Columns, e.Then = slices.Clone(e.Columns), a.then(g.entity, e)
 				site.Effects = append(site.Effects, e)
 			}
 		}
@@ -181,7 +181,7 @@ func (a *App) after[N, T any](on hook.HookType, kind, entity string, fn func(con
 	s := a.add(kindHook, entity, reflect.TypeFor[N](), fn)
 	s.Kind, s.hook = kind, on
 	a.host.HookRegistry(entity).RegisterHook(on, func(ctx context.Context, data any) error {
-		c, row, err := changeOf[T](ctx, data)
+		c, row, err := changeOf[T](ctx, entity, data)
 		if err != nil {
 			return fmt.Errorf("needs: %s %s: %w", kind, entity, err)
 		}
@@ -192,7 +192,7 @@ func (a *App) after[N, T any](on hook.HookType, kind, entity string, fn func(con
 	})
 }
 
-func changeOf[T any](ctx context.Context, data any) (c Change[T], row map[string]any, err error) {
+func changeOf[T any](ctx context.Context, entity string, data any) (c Change[T], row map[string]any, err error) {
 	c.Move = crud.TransitionFromContext(ctx)
 	if was, ok := crud.AuditPreImageAs[T](ctx); ok {
 		c.Was = &was
@@ -202,13 +202,17 @@ func changeOf[T any](ctx context.Context, data any) (c Change[T], row map[string
 		c.ID = v
 	case map[string]any:
 		row = v
-		c.ID, _ = v["id"].(string)
+		if id, ok := crud.AuditRecordIDFor(ctx, entity); ok {
+			c.ID = id
+		} else {
+			c.ID, _ = v["id"].(string) // a hook run by hand
+		}
 		err = crud.UnmarshalEntity(v, &c.Row)
 	default:
 		err = fmt.Errorf("the hook's data is a %T, want a row or an id", data)
 	}
 	if err == nil && c.ID == "" {
-		err = errors.New("the row carries no string id")
+		err = errors.New("nothing says which row this is")
 	}
 	return c, row, err
 }
@@ -227,18 +231,20 @@ type scope struct {
 	app  *App
 	site *site
 
-	mu     sync.RWMutex
-	over   bool
-	failed atomic.Pointer[error]
+	mu      sync.RWMutex // read-locked while a capability is at work
+	over    bool
+	writing sync.Mutex
+	failed  error // the first write that failed; set under both locks
 
 	entity, id string
 	row        map[string]any
 }
 
-func (s *scope) end() {
+func (s *scope) end() (failed error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.over = true
+	return s.failed
 }
 
 func run[N, O any](a *App, s *site, sc *scope, fn func(context.Context, N) (O, error)) (out O, err error) {
@@ -249,9 +255,8 @@ func run[N, O any](a *App, s *site, sc *scope, fn func(context.Context, N) (O, e
 	}
 	sc.app, sc.site = a, s
 	defer func() {
-		sc.end()
-		if lost := sc.failed.Load(); err == nil && lost != nil {
-			err = *lost
+		if failed := sc.end(); err == nil {
+			err = failed
 		}
 	}()
 	v := reflect.ValueOf(&row).Elem()
@@ -262,17 +267,16 @@ func run[N, O any](a *App, s *site, sc *scope, fn func(context.Context, N) (O, e
 	return fn(db.WithoutTx(sc.ctx), row)
 }
 
-// stored puts what a write set back into the payload the response is made from.
-func (s *scope) stored(entity, id string, columns []string, values []any) {
-	if s.row == nil || s.entity != entity || s.id != id {
+// stored puts what a Set wrote into the row the response is made from, which has no key for a hidden column.
+func (s *scope) stored(g *grant, id string, values []any) {
+	if s.entity != g.entity || s.id != id {
 		return
 	}
-	for i, column := range columns {
-		key := casing.ToCamel(column)
-		if _, ok := s.row[key]; !ok {
-			key = column
+	for i, column := range g.columns {
+		key := g.handler.WireKey(column)
+		if _, shown := s.row[key]; shown {
+			s.row[key] = values[i]
 		}
-		s.row[key] = values[i]
 	}
 }
 

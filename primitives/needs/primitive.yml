@@ -6,6 +6,7 @@ docs:
   - framework/docs/content/needs.md
 on_change:
   - A new capability is a type with a plan method that names its effects and a lend method; it gets a refused program under testdata if its misuse is a compile error, a verb in the list each kind of function may hold, and a row in needs.md's table.
+  - TestAFailedWriteIsKnownWhenItsCallEnds sees a failure recorded too late only as a data race, so run the tests with -race after a change to lent.go or the scope.
   - The trial has one user, internal/testapps/ecommerce/app, in ordertotals and orderactions. Run its tests with TEST_POSTGRES_DSN set, since the lock order is only proved on Postgres.
 imports:
   - deny: framework
@@ -59,15 +60,20 @@ invariants:
     enforced_by:
       - test: framework/experimental/needs.TestAPageReadsAsItsCaller
   - id: write-joins-the-hook
-    rule: A Set writes only inside the transaction of the hook or job that holds it, so it rolls back with it, and the response to a hook's own row shows what the Set stored.
+    rule: A Set writes only inside the transaction of the hook or job that holds it, so it rolls back with it, and the response to a hook's own row shows what the Set stored under each column's wire name, but never a hidden column. A call's writes run one at a time, so the response shows the last one.
     enforced_by:
+      - test: framework/experimental/needs.TestAHookFindsItsRowByTheEntitysKey
+      - test: framework/experimental/needs.TestWritesAtOnceLeaveTheResponseRight
+      - test: framework/experimental/needs.TestAnotherRowsWriteStaysOutOfTheResponse
       - test: framework/experimental/needs.TestAWriteNeedsATransaction
       - test: framework/experimental/needs.TestAWriteRollsBackWithItsHook
       - test: framework/experimental/needs.TestAJobIsOneTransaction
       - test: framework/experimental/needs.TestAHookSumsAndTheResponseShowsIt
   - id: failed-write-fails-its-function
-    rule: A write or an enqueue that failed fails the function that asked for it, also when the function ignored the error, so half of its work never commits.
+    rule: A write or an enqueue that failed fails the function that asked for it, also when the function ignored the error or returned before the write did, so half of its work never commits.
     enforced_by:
+      - test: framework/experimental/needs.TestAFailedWriteIsKnownWhenItsCallEnds
+      - test: framework/experimental/needs.TestAnActionWaitsForAWriteItLeftRunning
       - test: framework/experimental/needs.TestAnIgnoredRefusalStillFailsTheAction
       - test: framework/experimental/needs.TestAHookThatIgnoresAFailedWriteFails
   - id: statement-is-one-select
@@ -122,8 +128,9 @@ invariants:
       - test: framework/experimental/needs.TestAJobSendsOutsideATransaction
       - test: framework/experimental/needs.TestCheckRefusesAJobThat
   - id: sealed-package-imports
-    rule: needstest.Sealed fails for any direct import outside its list, which holds no package that opens a database, a file, a connection or the environment.
+    rule: needstest.Sealed fails for any direct import outside its list, which holds no package that opens a database, a file, a connection or the environment, but for i18n.EnvLocale, which it refuses by name.
     enforced_by:
+      - test: framework/experimental/needs/needstest.TestSealedRefusesTheEnvironmentsLocale
       - test: framework/experimental/needs/needstest.TestSealedRefusesAnImportOutsideTheList
 decisions:
   - id: rows-not-annotations

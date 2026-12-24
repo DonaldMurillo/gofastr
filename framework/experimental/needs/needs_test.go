@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -392,6 +394,88 @@ func TestAHookSumsAndTheResponseShowsIt(t *testing.T) {
 	})
 }
 
+type stock struct{ Total, Margin string }
+
+func TestAnotherRowsWriteStaysOutOfTheResponse(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, _ migrate.Dialect) {
+		s := newShop(t, pool)
+		var ids []string
+		s.AfterCreate("orders", func(ctx context.Context, n sums, c needs.Change[order]) error {
+			ids = append(ids, c.ID)
+			return n.Totals.Row(ctx, ids[0], totals{Total: "9"})
+		})
+		s.check()
+		s.order(as("ann"))
+		row, err := s.create(as("ann"), "orders", map[string]any{"note": "hi"})
+		if err != nil || row["total"] == "9" {
+			t.Errorf("the second order's response = %v (%v): the 9 is the first order's", row, err)
+		}
+	})
+}
+
+func TestAHookFindsItsRowByTheEntitysKey(t *testing.T) {
+	t.Run("renamed", func(t *testing.T) {
+		stockByKey(t, schema.Field{Name: "code", Type: schema.String, Required: true, WireName: "sku"}, "7")
+	})
+	t.Run("integer", func(t *testing.T) {
+		stockByKey(t, schema.Field{Name: "code", Type: schema.Int, Required: true}, 7)
+	})
+}
+
+func stockByKey(t *testing.T, key schema.Field, code any) {
+	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, _ migrate.Dialect) {
+		s := newShop(t, pool)
+		s.fw.Entity("stock", framework.EntityConfig{PrimaryKey: []string{"code"}, Fields: []schema.Field{key,
+			{Name: "total", Type: schema.Decimal, ReadOnly: true, WireName: "sum"},
+			{Name: "margin", Type: schema.Decimal, ReadOnly: true, Hidden: true},
+		}})
+		if err := framework.AutoMigrate(pool, s.fw.Registry); err != nil {
+			t.Fatal(err)
+		}
+		s.AfterCreate("stock", func(ctx context.Context, n struct {
+			Stock needs.Set[stock] `of:"stock"`
+		}, c needs.Change[struct{}]) error {
+			return n.Stock.Row(ctx, c.ID, stock{"2", "1.5"})
+		})
+		s.check()
+		row, err := s.create(as("ann"), "stock", map[string]any{"code": code})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, twice := row["total"]
+		if _, shown := row["margin"]; row["sum"] != "2" || twice || shown {
+			t.Errorf("the response = %v, want the sum of 2 the hook stored, once, and no margin", row)
+		}
+		var margin string
+		if err := pool.QueryRow(`SELECT CAST(margin AS TEXT) FROM stock`).Scan(&margin); err != nil || !strings.HasPrefix(margin, "1.5") {
+			t.Errorf("stored margin = %q, %v, want 1.5", margin, err)
+		}
+	})
+}
+
+func TestWritesAtOnceLeaveTheResponseRight(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, _ migrate.Dialect) {
+		s := newShop(t, pool)
+		s.AfterCreate("orders", func(ctx context.Context, n sums, c needs.Change[order]) error {
+			var all sync.WaitGroup
+			for i := range 40 {
+				all.Go(func() { _ = n.Totals.Row(ctx, c.ID, totals{Total: strconv.Itoa(i)}) })
+			}
+			all.Wait()
+			return nil
+		})
+		s.check()
+		row, err := s.create(as("ann"), "orders", map[string]any{"note": "hi"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stored string
+		if err := pool.QueryRow(`SELECT CAST(CAST(total AS INTEGER) AS TEXT) FROM orders`).Scan(&stored); err != nil || row["total"] != stored {
+			t.Errorf("the response's total = %v, and %s is stored (%v)", row["total"], stored, err)
+		}
+	})
+}
+
 func TestAMissingRowIsNotFound(t *testing.T) {
 	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, _ migrate.Dialect) {
 		s := newShop(t, pool)
@@ -651,5 +735,9 @@ func TestSitesListWhatEachRowReaches(t *testing.T) {
 	first[0].Effects[0].Table = "changed"
 	if slices.ContainsFunc(s.Sites(), func(site needs.Site) bool { return site.Effects[0].Table == "changed" }) {
 		t.Error("a caller can change what Sites lists")
+	}
+	first[0].Effects[1].Columns[0] = "changed"
+	if got := s.Sites()[0].Effects[1].Columns[0]; got != "total" {
+		t.Errorf("a caller changed the column a Set writes to %s", got)
 	}
 }
