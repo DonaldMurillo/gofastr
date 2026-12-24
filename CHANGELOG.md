@@ -630,6 +630,8 @@ few lines, and link the PR or the docs page for the rest.
 - **Nested and batch updates find a row whose integer id arrives as a
   float.** An id of a million or more, from `json.Unmarshal` or written `3e6`,
   answered not found for a row that exists.
+- **A many-to-many child sent with an id like `1.0000000000000001` is
+  refused.** The id was rounded, so the write linked or updated row 1.
 - **Web Bot Auth verifies `@target-uri` behind a proxy that ends TLS.** With
   the proxy in `AppConfig.TrustedProxies`, the signed address was still
   checked as `http`, so a correct `https` signature got a 403. An address
