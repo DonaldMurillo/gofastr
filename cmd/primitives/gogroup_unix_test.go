@@ -1,0 +1,81 @@
+//go:build unix
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// A go test cut off by the stop budget left its test binary running, for up
+// to go test's own ten minutes, and its work directory on disk.
+func TestACutOffGoTestLeavesNothingBehind(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("GOTMPDIR", tmp)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	root := fixtureRepo(t, map[string]string{
+		"go.mod": "module example.test/m\n\ngo 1.24\n",
+		"a/a_test.go": fmt.Sprintf(`package a
+
+import (
+	"os"
+	"strconv"
+	"testing"
+	"time"
+)
+
+func TestA(t *testing.T) {
+	os.WriteFile(%[1]q+".new", []byte(strconv.Itoa(os.Getpid())), 0o600)
+	os.Rename(%[1]q+".new", %[1]q)
+	time.Sleep(time.Minute)
+}
+`, pidFile),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	found := make(chan int, 1)
+	go func() {
+		defer cancel()
+		found <- waitForPid(pidFile)
+	}()
+	if _, err := runGoCommand(ctx, root, "test", "./a"); err == nil {
+		t.Fatal("the test ran to its end; want it cut off")
+	}
+	pid := <-found
+	if pid == 0 {
+		t.Fatal("the test binary never started")
+	}
+	if !gone(pid) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Errorf("the test binary (pid %d) outlived the go test that was cut off", pid)
+	}
+	if left, err := os.ReadDir(tmp); err != nil || len(left) > 0 {
+		t.Errorf("go left %v (%v) in its temporary directory", left, err)
+	}
+}
+
+func waitForPid(file string) int {
+	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if data, err := os.ReadFile(file); err == nil {
+			pid, _ := strconv.Atoi(string(data))
+			return pid
+		}
+	}
+	return 0
+}
+
+func gone(pid int) bool {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+			return true
+		}
+	}
+	return false
+}

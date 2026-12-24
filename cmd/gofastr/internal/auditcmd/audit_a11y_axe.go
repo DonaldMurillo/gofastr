@@ -155,23 +155,28 @@ func auditA11yURL(base string, pages []string, credentials a11yCredentials) (axe
 
 	run := axeAuditRun{Pages: append([]string(nil), pages...)}
 	for _, page := range pages {
-		for _, scheme := range axetest.Schemes {
-			vs, finalURL, err := axeScanPage(browser, base, page, scheme)
-			if err != nil {
-				return run, fmt.Errorf("axe on %s (%s): %w", page, scheme, err)
-			}
-			if !samePage(page, finalURL) {
-				run.Unreachable = append(run.Unreachable, a11yUnreachable{
-					Page: page, Reason: "redirected to " + cleanPagePath(finalURL),
-				})
-				break
-			}
-			if len(vs) > 0 {
-				run.Results = append(run.Results, AxePageResult{Page: page, Scheme: scheme, Violations: vs})
-			}
+		if err := run.scan(browser, base, page); err != nil {
+			return run, err
 		}
 	}
 	return run, nil
+}
+
+func (r *axeAuditRun) scan(browser context.Context, base, page string) error {
+	for _, scheme := range axetest.Schemes {
+		vs, unreachable, err := axeScanPage(browser, base, page, scheme)
+		if err != nil {
+			return fmt.Errorf("axe on %s (%s): %w", page, scheme, err)
+		}
+		if unreachable != "" {
+			r.Unreachable = append(r.Unreachable, a11yUnreachable{Page: page, Reason: unreachable})
+			return nil
+		}
+		if len(vs) > 0 {
+			r.Results = append(r.Results, AxePageResult{Page: page, Scheme: scheme, Violations: vs})
+		}
+	}
+	return nil
 }
 
 func loginA11y(browser context.Context, base string, credentials a11yCredentials) error {
@@ -232,28 +237,37 @@ func discoverA11yPagesFromBrowser(browser context.Context, base string) ([]strin
 	})
 }
 
-func axeScanPage(browser context.Context, base, page, scheme string) ([]axetest.Violation, string, error) {
+func axeScanPage(browser context.Context, base, page, scheme string) (found []axetest.Violation, unreachable string, err error) {
 	ctx, cancel := axetest.NewTabContext(browser, 30*time.Second)
 	defer cancel()
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(base+page),
-		chromedp.Sleep(400*time.Millisecond), // hydration settle
-	); err != nil {
+	resp, err := chromedp.Run(ctx, chromedp.NavigateResponse(base+page))
+	if loadErr, ok := errors.AsType[*chromedp.LoadError](err); ok && loadErr.ErrorText == "net::ERR_HTTP_RESPONSE_CODE_FAILURE" {
+		return nil, "answered an HTTP error with no page", nil
+	}
+	if err == nil {
+		err = chromedp.Do(ctx, chromedp.Sleep(400*time.Millisecond)) // hydration settle
+	}
+	if err != nil {
 		return nil, "", err
 	}
 	finalURL, err := chromedp.Run(ctx, chromedp.Location())
-	if err == nil {
-		err = chromedp.Do(ctx, axetest.Prepare(scheme))
+	switch {
+	case err != nil:
+		return nil, "", err
+	case !samePage(page, finalURL):
+		return nil, "redirected to " + cleanPagePath(finalURL), nil
+	case resp != nil && resp.Status >= http.StatusBadRequest:
+		return nil, fmt.Sprintf("answered HTTP %d", resp.Status), nil
 	}
-	if err != nil {
-		return nil, finalURL, err
+	if err := chromedp.Do(ctx, axetest.Prepare(scheme)); err != nil {
+		return nil, "", err
 	}
-	vs, err := axetest.Scan(ctx, scheme, nil)
+	found, err = axetest.Scan(ctx, scheme, nil)
 	if err != nil {
-		return vs, finalURL, err
+		return nil, "", err
 	}
 	skips, err := duplicateSkipLinks(ctx, scheme)
-	return append(vs, skips...), finalURL, err
+	return append(found, skips...), "", err
 }
 
 func samePage(want, got string) bool { return cleanPagePath(want) == cleanPagePath(got) }

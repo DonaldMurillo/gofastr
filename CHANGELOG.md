@@ -33,6 +33,11 @@ few lines, and link the PR or the docs page for the rest.
   `i18n.WithHourCycle` and `browserzone.With` do the same for your own pages.
   See [Customizing the admin](framework/docs/content/admin.md#customizing-the-admin).
 
+- **`gofastr audit a11y --url` reports a second skip link.** Every page already
+  starts with a link to the main content, so one in your layout makes keyboard
+  users tab through two. The audit names yours as `duplicate-skip-link` and exits 1.
+  Remove it, and set the words with `App.WithSkipLabel`.
+
 ### Changed
 
 - **Admin and telemetry pages write times in the reader's browser zone**
@@ -46,9 +51,24 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A nav link with `data-cui-match-prefix="true"` now stays current on the pages under
+  its href, the same as with an empty value. The runtime read `true` as the path to
+  match, so a Blog link lit up on `/blog` but on no post under it.
+
+- An app that imports `framework/experimental/webmcp` from a published version now
+  compiles. The published module left out the package's polyfill file.
+
 - `gofastr remount` and `gofastr unmount` stop and name the file when a Go file that
   imports the package does not parse. Remount used to delete the copy such a file still
   imported.
+
+- `gofastr audit a11y --url` lists a page that answers a 4xx or 5xx as unreachable and
+  exits 1. It used to scan the error page and report it as clean.
+
+- `gofastr verify --fix` changes a cookie's `HttpOnly: false` or `Secure: false` to true
+  in place. It used to write the field a second time, which does not compile, and
+  reported success. It now runs `go vet` again after a fix, and exits 1 and names the
+  files when that fails.
 
 - An app with a many-to-many relation to an `Unmanaged` entity starts a second time
   when that entity's table is named with its schema, or is longer than 63 bytes on
@@ -257,6 +277,11 @@ few lines, and link the PR or the docs page for the rest.
   now shows its other blocks. Before, one such block made the whole page
   answer 500, although `add_page` had said ok.
 
+- `primitives stop` no longer leaves things behind. In a module with a single
+  program, its build wrote that program into the folder as a new file. And
+  when its tests ran past five minutes, the test programs kept running for up
+  to ten more, with their temporary files left on disk.
+
 - Two views with the same name, in any letter case, but different definitions
   now stop the start of the app and `gofastr migrate generate` with an error
   that names them. Before, one of the two was silently left out. The same view
@@ -406,11 +431,6 @@ few lines, and link the PR or the docs page for the rest.
 ## [0.103.0] - 2026-12-24
 
 ### Added
-
-- **`gofastr audit a11y --url` reports a second skip link.** Every page already
-  starts with a link to the main content, so one in your layout makes keyboard
-  users tab through two. The audit names yours as `duplicate-skip-link` and exits 1.
-  Remove it, and set the words with `App.WithSkipLabel`.
 
 - **Experimental: hooks, pages, routes and jobs that list what they may
   touch.** With `framework/experimental/needs`, a function's second parameter
@@ -802,9 +822,6 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
-- A nav link with `data-cui-match-prefix="true"` now stays current on the pages under
-  its href, the same as with an empty value. The runtime read `true` as the path to
-  match, so a Blog link lit up on `/blog` but on no post under it.
 - When a replica's rtc fanout is stopped while the app keeps running, its own clients are
   now told that the people on the other replicas left. They used to stay listed for good.
 - On SQLite, a hand-written `NoTransaction` migration that fails inside its own `BEGIN`
