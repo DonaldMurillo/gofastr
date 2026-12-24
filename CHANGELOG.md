@@ -25,6 +25,28 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
+  whose record was that long looked as if it had never been logged.
+
+- **A chart grouped by a relation shows names, not ids.** The label is the
+  related record's title, or its id when the caller cannot read that record.
+  A number keeps its minus sign, and a date or yes/no value reads as it does
+  in the list.
+
+- **A bulk action works on more than 1,000 selected records.** It answered
+  500, and a list page of more than 1,000 rows showed none of its related
+  records' names. Both read every id in one query, past the list limit.
+
+- **A list filter with more than ten terms survives Apply.** The query box
+  drew a row for every term but read back only ten, so pressing Apply
+  without a change dropped the rest and the excluded rows came back.
+
+- **The record drawer steps in the order its list shows.** With
+  `ColumnsMenu`, a list ignores a sort on a column the reader hid, but the
+  drawer's previous and next kept using it.
+
 ## [0.103.0] - 2026-12-24
 
 ### Added

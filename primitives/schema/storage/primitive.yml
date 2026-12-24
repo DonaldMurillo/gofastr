@@ -15,6 +15,10 @@ invariants:
     enforced_by:
       - test: core/schema.TestDecimalColumn
       - test: core/schema.TestDecimalColumnViolationParams
+  - id: decimal-scale-reads-past-the-precision
+    rule: DecimalScale reports the scale a DECIMAL(p[,s]) or NUMERIC(p[,s]) column declares even where s is greater than p, which Postgres 15 takes, so entity screens round a value to the digits its column holds.
+    enforced_by:
+      - test: core/schema.TestDecimalScaleReadsPastThePrecision
   - id: decimal-exponent-bound
     rule: DecimalExponentFits accepts an exponent of at most ±1000 and refuses one past it, reading the exponent text alone.
     enforced_by:

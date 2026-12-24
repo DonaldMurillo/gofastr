@@ -452,9 +452,6 @@ func (b *ListBuilder) state(ctx context.Context, m *meta) (*listState, crud.List
 	if err := s.resolveColumns(b); err != nil {
 		return nil, crud.ListOptions{}, err
 	}
-	if b.colsMenu {
-		s.applyColsParam()
-	}
 	if err := b.openSaved(ctx, s); err != nil {
 		return nil, crud.ListOptions{}, err
 	}
