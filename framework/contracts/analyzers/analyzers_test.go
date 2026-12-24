@@ -642,6 +642,35 @@ func f(w http.ResponseWriter, token string) {
 	}
 }
 
+func TestCookieFixSetsAnExplicitFalseInPlace(t *testing.T) {
+	const added = "\n\t\tHttpOnly: true,\n\t\tSecure:   true,\n\t\tSameSite: http.SameSiteLaxMode,\n\t}"
+	for name, tc := range map[string]struct{ in, want string }{
+		"false in the middle": {
+			`{HttpOnly: false, Name: "s", Value: v, Secure: true, SameSite: http.SameSiteLaxMode}`,
+			`{HttpOnly: true, Name: "s", Value: v, Secure: true, SameSite: http.SameSiteLaxMode}`,
+		},
+		"false last, one absent": {
+			`{Name: "s", Value: v, Secure: true, HttpOnly: false}`,
+			"{Name: \"s\", Value: v, Secure: true, HttpOnly: true,\n\t\tSameSite: http.SameSiteLaxMode,\n\t}",
+		},
+		"false before a comment that names a comma": {
+			`{Name: "s", Value: v, Secure: false, HttpOnly: false /* js, reads it */}`,
+			"{Name: \"s\", Value: v, Secure: true, HttpOnly: true, /* js, reads it */\n\t\tSameSite: http.SameSiteLaxMode,\n\t}",
+		},
+		"a comma only in the last comment": {
+			`{Name: "s", Value: v /* a, b */}`,
+			`{Name: "s", Value: v, /* a, b */` + added,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			const source = "package main\n\nimport \"net/http\"\n\nfunc f(w http.ResponseWriter, v string) {\n\thttp.SetCookie(w, &http.Cookie%s)\n}\n"
+			if got, want := applyFixes(t, fmt.Sprintf(source, tc.in)), fmt.Sprintf(source, tc.want); got != want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
 func TestSecureCookieIsClean(t *testing.T) {
 	ds := fixture(t, map[string]string{
 		"h.go": `package main

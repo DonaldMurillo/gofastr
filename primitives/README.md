@@ -262,8 +262,11 @@ in `.claude/settings.json`).
   checks those limits for comment-only edits and for Markdown outside its
   owned paths. Packages under a nested `go.mod`
   run in that module. A changed `go.mod` or `go.sum` builds its whole
-  module, and the build leaves no program in the tree. A testdata module is skipped: those trees exist to
-  be wrong, so `go build ./...` there is not a session failure. A failure sends the agent back once, with the
+  module, and the build leaves no program in the tree. A testdata module is
+  skipped: those trees exist to be wrong, so `go build ./...` there is not a
+  session failure. The checks get five minutes; what still runs then is
+  stopped, with the test programs it started, and reported as a warning. A
+  failure sends the agent back once, with the
   output, as a block decision on stdout: the hook runs through `go run`,
   which cannot pass on the exit code Claude Code treats as blocking. A tree that already passed is not tested again. Once the
   code passes it asks, once per session, whether another code path does
