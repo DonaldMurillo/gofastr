@@ -1,6 +1,7 @@
 package entityui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -413,19 +414,46 @@ func enumRank(f schema.Field, v string) int {
 	return len(f.Values)
 }
 
-func groupLabel(ctx context.Context, m *meta, field, key string) string {
-	if key == "" {
-		return "—"
+func (u *UI) groupLabels(ctx context.Context, m *meta, field string, counts []groupCount) []string {
+	if len(counts) == 0 {
+		return nil
 	}
-	return m.valueLabel(ctx, field, key)
+	f, _ := m.field(field)
+	var titles map[string]string
+	if f.Type == schema.Relation {
+		ids := make([]string, 0, len(counts))
+		for _, g := range counts {
+			if g.key != "" {
+				ids = append(ids, g.key)
+			}
+		}
+		titles = u.resolveLabels(ctx, m, field, ids)
+	}
+	out := make([]string, len(counts))
+	for i, g := range counts {
+		out[i] = cmp.Or(titles[g.key], m.groupText(ctx, f, g.key), "—")
+	}
+	return out
+}
+
+func (m *meta) groupText(ctx context.Context, f schema.Field, key string) string {
+	switch f.Type {
+	case schema.Relation, schema.Bool, schema.Int, schema.Float, schema.Decimal, schema.Date, schema.Timestamp:
+		return m.fieldText(ctx, f, key)
+	default:
+		if key == "" {
+			return ""
+		}
+		return m.valueLabel(ctx, f.Name, key)
+	}
 }
 
 // groupSeries maps the grouped counts to the label/value pairs a chart
 // takes, sharing one loop over groupCounts between the chart shapes.
-func groupSeries[T any](ctx context.Context, m *meta, groupBy string, counts []groupCount, pair func(label string, value float64) T) []T {
+func groupSeries[T any](labels []string, counts []groupCount, pair func(label string, value float64) T) []T {
 	out := make([]T, 0, len(counts))
-	for _, g := range counts {
-		out = append(out, pair(groupLabel(ctx, m, groupBy, g.key), float64(g.n)))
+	for i, g := range counts {
+		out = append(out, pair(labels[i], float64(g.n)))
 	}
 	return out
 }
@@ -433,7 +461,7 @@ func groupSeries[T any](ctx context.Context, m *meta, groupBy string, counts []g
 // GroupBars counts an entity's rows per value of groupBy, as bar chart bars.
 func (u *UI) GroupBars(ctx context.Context, entityName, groupBy string) []ui.BarChartBar {
 	m, counts := u.groupCounts(ctx, entityName, groupBy)
-	return groupSeries(ctx, m, groupBy, counts, func(label string, value float64) ui.BarChartBar {
+	return groupSeries(u.groupLabels(ctx, m, groupBy, counts), counts, func(label string, value float64) ui.BarChartBar {
 		return ui.BarChartBar{Label: label, Value: value}
 	})
 }
@@ -441,7 +469,7 @@ func (u *UI) GroupBars(ctx context.Context, entityName, groupBy string) []ui.Bar
 // GroupSlices is GroupBars as pie chart slices.
 func (u *UI) GroupSlices(ctx context.Context, entityName, groupBy string) []ui.PieSlice {
 	m, counts := u.groupCounts(ctx, entityName, groupBy)
-	return groupSeries(ctx, m, groupBy, counts, func(label string, value float64) ui.PieSlice {
+	return groupSeries(u.groupLabels(ctx, m, groupBy, counts), counts, func(label string, value float64) ui.PieSlice {
 		return ui.PieSlice{Label: label, Value: value}
 	})
 }
@@ -449,15 +477,14 @@ func (u *UI) GroupSlices(ctx context.Context, entityName, groupBy string) []ui.P
 // LineChart draws the grouped counts as a single-series line chart.
 func (u *UI) LineChart(ctx context.Context, entityName, groupBy string) render.HTML {
 	m, counts := u.groupCounts(ctx, entityName, groupBy)
-	labels := make([]string, 0, len(counts))
 	values := make([]float64, 0, len(counts))
 	for _, g := range counts {
-		labels = append(labels, groupLabel(ctx, m, groupBy, g.key))
 		values = append(values, float64(g.n))
 	}
 	name := groupBy
 	if m != nil {
 		name = m.label(ctx, groupBy)
 	}
+	labels := u.groupLabels(ctx, m, groupBy, counts)
 	return ui.LineChart(ui.LineChartConfig{Ctx: ctx, Series: []ui.LineSeries{{Name: name, Values: values}}, Labels: labels})
 }
