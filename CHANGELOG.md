@@ -636,6 +636,10 @@ few lines, and link the PR or the docs page for the rest.
 - **`CacheMiddleware` sends `Age` on a cache hit.** Without it, a browser
   counted `max-age` from the hit and could keep a page almost twice as long
   as the handler allowed.
+- **The admin's Related tab shows no "Couldn't load this section" box for an
+  entity that points at the record only through a `Hidden` or `NoQuery`
+  column.** An entity that also holds a visible key is listed by that one:
+  `ForeignKeyTo` returns a hidden key only when there is no other.
 - **`CacheMiddleware` does not store a page that was read before a write
   evicted it.** A slow `GET` that finished after the write put the old page
   back, and anonymous visitors got it until it expired.
@@ -671,6 +675,10 @@ few lines, and link the PR or the docs page for the rest.
 - **A nested many-to-many child sent with an empty id is created**, as the
   other relation types already did. The whole write answered 404, or 500 on
   Postgres with an integer id. `null` works too.
+- **A record's Related tab lists only entities that hold a key to it.** With
+  `HasMany` and `BelongsTo` declared on both sides, the admin gave each child
+  record a section that could not load, and opened the parent's New form over
+  it. `entity.ForeignKeyTo` answers which columns an entity holds for another.
 - **`CreateMigrationsTable` leaves an older tracking table usable.** Called
   from a runner with migration groups, it added the group column without its
   key, so `Force` from a runner without groups failed.
@@ -682,6 +690,10 @@ few lines, and link the PR or the docs page for the rest.
   related record's title, or its id when the caller cannot read that record.
   A number keeps its minus sign, and a date or yes/no value reads as it does
   in the list.
+- **A decimal input follows its column's scale.** Every one stepped by
+  0.0001, so the browser refused fine values a `NUMERIC(20,8)` column holds
+  and took ones a `NUMERIC(10,2)` column refuses. Lists round to that scale
+  too, so `NUMERIC(30,18)` shows all its digits.
 - **Web Bot Auth skips a directory key it cannot use, such as X25519.** One
   such key made the agent's whole key directory unusable, so every signed
   request from it was refused in require mode.
@@ -699,6 +711,9 @@ few lines, and link the PR or the docs page for the rest.
 - **`LocalStorage` follows its base folder when it is replaced while the app
   runs.** After a move, new files went into the old folder. After a delete,
   every save failed until a restart. A missing folder is created again.
+- **Duplicating a record with an image leaves out the image's previews.** The
+  copy got the original's variants, blurhash and placeholder without its
+  image, so saving it answered 400. `crud.DerivedColumns` names those columns.
 - **A webhook subscriber stored before an upgrade is guarded against stale
   writes.** Saving a copy read before its secret was rotated brought the old
   secret back. It answers `ErrConflict` now. `NewSQLStore` moves such rows
@@ -716,6 +731,12 @@ few lines, and link the PR or the docs page for the rest.
   the proxy in `AppConfig.TrustedProxies`, the signed address was still
   checked as `http`, so a correct `https` signature got a 403. An address
   ending in a bare `?` failed too.
+- **Duplicating a record asks for its uploaded image or file again.** The
+  form showed the original's, but saving the copy answered 400, or stored it
+  without the file when the field was optional.
+- **Duplicating a record keeps its empty text fields empty.** The copy's form
+  filled them with the field's default, so saving it stored a value the
+  original never had.
 - **Local file storage answers 404 for a path under a stored file**, such as
   `/photo.jpg/x`, as memory storage does. It answered 500.
 - **`gofastr primitives check` reports a weakened import ban.** Removing an
@@ -751,6 +772,9 @@ few lines, and link the PR or the docs page for the rest.
   The new `textsafe.StorableText` rewrites such text for the outbox,
   inbound events and stored delivery responses. A NUL in a stored delivery
   response now reads as `U+FFFD`, not `%00`.
+- **The Replace form of a masked Decimal or Float field takes fractions.**
+  The record screen drew the input without a step, so the browser accepted
+  whole numbers only and refused `12.50`.
 - **Web Bot Auth matches a signed query parameter by its encoded name.**
   RFC 9421 has an agent sign `?a%20b=x` as `name="a%20b"`. Such requests
   were refused, and a captured signature could be replayed on a query

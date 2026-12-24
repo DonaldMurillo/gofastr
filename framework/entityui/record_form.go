@@ -15,8 +15,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/dsl"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/file"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -38,6 +40,7 @@ func (b *RecordBuilder) createScreen(ctx context.Context, m *meta, base string) 
 			return m.notFound(ctx)
 		}
 	}
+	fillDefaults(m, values)
 	cfg := ui.PageHeaderConfig{
 		Title: i18nui.EntityNew.Text(ctx, map[string]any{"entity": m.singular(ctx)}),
 	}
@@ -55,11 +58,6 @@ func (b *RecordBuilder) createScreen(ctx context.Context, m *meta, base string) 
 
 func createPrefillValues(m *meta, prefill map[string]string, q url.Values) map[string]string {
 	values := map[string]string{}
-	for _, f := range m.fields {
-		if f.Default != nil && mayCreateSet(m, f) {
-			values[f.Name] = fieldtext.Form(f, f.Default)
-		}
-	}
 	for k, v := range prefill {
 		values[k] = v
 	}
@@ -75,8 +73,16 @@ func createPrefillValues(m *meta, prefill map[string]string, q url.Values) map[s
 	return values
 }
 
+func fillDefaults(m *meta, values map[string]string) {
+	for _, f := range m.fields {
+		if _, set := values[f.Name]; !set && f.Default != nil && mayCreateSet(m, f) {
+			values[f.Name] = fieldtext.Form(f, f.Default)
+		}
+	}
+}
+
 func mayQueryPrefill(m *meta, f schema.Field) bool {
-	return mayCreateSet(m, f) && f.Type != schema.Image && f.Type != schema.File
+	return mayCreateSet(m, f) && !isFile(f)
 }
 
 func applyDuplicateValues(ctx context.Context, m *meta, dup string, values map[string]string) bool {
@@ -91,19 +97,53 @@ func applyDuplicateValues(ctx context.Context, m *meta, dup string, values map[s
 	if err != nil || row == nil {
 		return false
 	}
-	blank := uniqueBlank(m)
+	copied := duplicateValues(m, row, changedFields(m, row, hooked, nil))
+	dropDerivedColumns(m, copied)
 	for _, f := range m.fields {
-		if !mayCreateSet(m, f) || blank[f.Name] {
-			continue
-		}
-		if fieldtext.Cell(m.rowValue(row, f.Name)) != fieldtext.Cell(m.rowValue(hooked, f.Name)) {
-			continue
-		}
-		if v := fieldtext.Form(f, m.rowValue(row, f.Name)); v != "" {
-			values[f.Name] = v
+		if v, ok := copied[f.Name]; ok {
+			setDuplicateValue(f, v, values)
 		}
 	}
 	return true
+}
+
+func duplicateValues(m *meta, row map[string]any, masked map[string]bool) map[string]string {
+	blank := uniqueBlank(m)
+	copied := make(map[string]string, len(m.fields))
+	for _, f := range m.fields {
+		if !mayCreateSet(m, f) || masked[f.Name] && !blank[f.Name] {
+			continue
+		}
+		v := ""
+		if !blank[f.Name] {
+			v = fieldtext.Form(f, m.rowValue(row, f.Name))
+		}
+		if isFile(f) && !file.IsExternalURL(v) {
+			continue
+		}
+		copied[f.Name] = v
+	}
+	return copied
+}
+
+func dropDerivedColumns(m *meta, copied map[string]string) {
+	for _, f := range m.fields {
+		if copied[f.Name] != "" && !m.uploads() {
+			continue
+		}
+		for _, name := range crud.DerivedColumns(f) {
+			delete(copied, name)
+		}
+	}
+}
+
+func setDuplicateValue(f schema.Field, v string, values map[string]string) {
+	if v == "" && f.Type != schema.String && f.Type != schema.Text {
+		return
+	}
+	if _, set := values[f.Name]; v != "" || !set {
+		values[f.Name] = v
+	}
 }
 
 func uniqueBlank(m *meta) map[string]bool {
@@ -570,6 +610,10 @@ func (fb *formBuilder) maskedControl(ctx context.Context, f schema.Field, label,
 		ph := i18nui.EntityNewValue.Text(ctx)
 		owner := html.Attrs{"form": formID}
 		var input render.HTML
+		step := ""
+		if s := numberStep(f, ""); s > 0 {
+			step = bound(&s)
+		}
 		if f.Type == schema.Text || f.Type == schema.JSON {
 			input = ui.TextArea(ui.TextAreaConfig{
 				Ctx:  ctx,
@@ -582,7 +626,7 @@ func (fb *formBuilder) maskedControl(ctx context.Context, f schema.Field, label,
 				Input: func(c headless.FieldControl) render.HTML {
 					return ui.Control(ui.ControlConfig{
 						Field: c, Type: inputType(f), Name: fb.m.inputName(f.Name), Placeholder: ph,
-						ExtraAttrs: owner,
+						Step: step, ExtraAttrs: owner,
 					})
 				},
 			})
@@ -624,7 +668,7 @@ func (fb *formBuilder) typedInput(ctx context.Context, f schema.Field, label, he
 		})
 	case schema.Int:
 		if fb.compact || !required {
-			step := 1.0
+			step := numberStep(f, val)
 			return ui.NumberField(ui.NumberFieldConfig{Ctx: ctx,
 				Name: fb.m.inputName(f.Name), Label: label, ID: id, Value: val, LabelHidden: fb.compact,
 				Help: help, Required: required, Min: f.Min, Max: f.Max, Step: &step,
@@ -635,10 +679,7 @@ func (fb *formBuilder) typedInput(ctx context.Context, f schema.Field, label, he
 			Help: help, Required: required, Min: intBound(f.Min), Max: intBound(f.Max),
 		})
 	case schema.Float, schema.Decimal:
-		step := decimalStep(val)
-		if f.Type == schema.Float {
-			step = 1e-9
-		}
+		step := numberStep(f, val)
 		return ui.NumberField(ui.NumberFieldConfig{Ctx: ctx,
 			Name: fb.m.inputName(f.Name), Label: label, ID: id, Value: val, Placeholder: ph, LabelHidden: fb.compact,
 			Help: help, Required: required, Min: f.Min, Max: f.Max, Step: &step,
@@ -659,28 +700,7 @@ func (fb *formBuilder) typedInput(ctx context.Context, f schema.Field, label, he
 			ui.Switch(ui.ToggleConfig{Ctx: ctx, Name: fb.m.inputName(f.Name), Label: label, ID: id, Value: "true", Checked: fieldtext.Truthy(val), Help: help, LabelHidden: fb.compact}),
 		)
 	case schema.Enum:
-		stale := val != "" && !slices.Contains(f.Values, val)
-		if len(f.Values) >= 2 && len(f.Values) <= 4 && required && !fb.compact && !stale {
-			return ui.SegmentedControl(ui.SegmentedControlConfig{
-				Name: fb.m.inputName(f.Name), ID: id, Label: label,
-				Options:  enumSegments(ctx, fb.m, f),
-				Selected: val,
-			})
-		}
-		opts, ph := enumOptions(ctx, fb.m, f, val), ""
-		switch {
-		case stale:
-			ph = i18nui.EntitySelect.Text(ctx)
-		case required || len(f.Values) == 0:
-		default:
-			opts = append([]ui.SelectOption{{
-				Value: "", Text: i18nui.EntitySelect.Text(ctx), Selected: val == "",
-			}}, opts...)
-		}
-		return ui.Select(ui.SelectConfig{Ctx: ctx,
-			Name: fb.m.inputName(f.Name), Label: label, ID: id, Help: help, LabelHidden: fb.compact,
-			Placeholder: ph, Options: opts, Required: required,
-		})
+		return fb.enumInput(ctx, f, label, help, id, val, required)
 	case schema.Date:
 		return ui.DateField(ui.DateFieldConfig{Ctx: ctx,
 			Name: fb.m.inputName(f.Name), Label: label, ID: id, Value: fieldtext.DateInput(val),
@@ -721,6 +741,31 @@ func (fb *formBuilder) typedInput(ctx context.Context, f schema.Field, label, he
 			},
 		})
 	}
+}
+
+func (fb *formBuilder) enumInput(ctx context.Context, f schema.Field, label, help, id, val string, required bool) render.HTML {
+	stale := val != "" && !slices.Contains(f.Values, val)
+	if len(f.Values) >= 2 && len(f.Values) <= 4 && required && !fb.compact && !stale {
+		return ui.SegmentedControl(ui.SegmentedControlConfig{
+			Name: fb.m.inputName(f.Name), ID: id, Label: label,
+			Options:  enumSegments(ctx, fb.m, f),
+			Selected: val,
+		})
+	}
+	opts, ph := enumOptions(ctx, fb.m, f, val), ""
+	switch {
+	case stale:
+		ph = i18nui.EntitySelect.Text(ctx)
+	case required || len(f.Values) == 0:
+	default:
+		opts = append([]ui.SelectOption{{
+			Value: "", Text: i18nui.EntitySelect.Text(ctx), Selected: val == "",
+		}}, opts...)
+	}
+	return ui.Select(ui.SelectConfig{Ctx: ctx,
+		Name: fb.m.inputName(f.Name), Label: label, ID: id, Help: help, LabelHidden: fb.compact,
+		Placeholder: ph, Options: opts, Required: required,
+	})
 }
 
 func (fb *formBuilder) relationOpen(ctx context.Context, f schema.Field, cur string) render.HTML {
@@ -845,8 +890,25 @@ func patternAttr(p string) html.Attrs {
 	return html.Attrs{"pattern": `[\s\S]*(?:` + p + `)[\s\S]*`}
 }
 
-func decimalStep(val string) float64 {
-	return fractionStep(val, defaultScale)
+func numberStep(f schema.Field, val string) float64 {
+	switch f.Type {
+	case schema.Int:
+		return 1
+	case schema.Float:
+		return math.Pow10(-openScale)
+	case schema.Decimal:
+		return decimalStep(f, val, columnScale(f, openScale))
+	default:
+		return 0
+	}
+}
+
+const openScale = 9
+
+const maxStepDigits = 300
+
+func decimalStep(f schema.Field, val string, digits int) float64 {
+	return min(fractionStep(val, digits), fractionStep(bound(f.Min), digits))
 }
 
 func fractionStep(val string, digits int) float64 {
@@ -855,7 +917,7 @@ func fractionStep(val string, digits int) float64 {
 			digits = len(frac)
 		}
 	}
-	return math.Pow10(-digits)
+	return math.Pow10(-min(digits, maxStepDigits))
 }
 
 func intInputValue(s string) int {
