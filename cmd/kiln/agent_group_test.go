@@ -164,6 +164,40 @@ func TestAgentTurnDirReportsCreateFailure(t *testing.T) {
 	}
 }
 
+// An agent that did its work through tools, said nothing and left a program
+// holding its output has not failed; the chat used to say it had.
+func TestAgentTurnWithAProgramLeftRunningIsNoError(t *testing.T) {
+	d, cleanup, err := db.EphemeralSQLite("kiln-agent-left-running")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	l, err := live.New(journal.NewMemory(), func() *framework.App { return framework.NewApp(framework.WithDB(d)) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for exit, want := range map[string]string{"0": "", "3": "(agent error: exit status 3)"} {
+		adapter := Adapter{
+			Name:      "left-running",
+			BuildArgs: func(string) []string { return []string{"/bin/sh", "-c", "sleep 60 & exit " + exit} },
+		}
+		var before int
+		l.ReadSession(func(sess *journal.Session) { before = len(sess.Chat) })
+		runOneAgentTurn(context.Background(), log.New(io.Discard, "", 0), protocol.New(l), adapter, "http://127.0.0.1:1", "hi")
+		got := ""
+		l.ReadSession(func(sess *journal.Session) {
+			for _, e := range sess.Chat[before:] {
+				if e.Message != nil {
+					got += e.Message.Text
+				}
+			}
+		})
+		if got != want {
+			t.Errorf("the turn exited %s and said %q in the chat, want %q", exit, got, want)
+		}
+	}
+}
+
 func TestAgentTurnGroupFailureReportsError(t *testing.T) {
 	prev := newAgentProcGroup
 	sentinel := errors.New("fork limit reached")
