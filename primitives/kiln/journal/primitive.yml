@@ -13,6 +13,12 @@ invariants:
     enforced_by:
       - test: kiln/journal.TestTornTailLosesOnlyInFlightEntry
       - test: kiln/journal.TestReadFileLeavesTornTail
+  - id: one-writer-per-journal
+    rule: OpenJSONL holds the OS lock on <journal>.lock from before it opens the journal until Close, so a second open is refused with what to do instead. ReadFile takes no lock, so freeze reads the journal of a running Kiln, and a killed Kiln leaves no lock behind.
+    enforced_by:
+      - test: kiln/journal.TestSecondOpenRefusedWhileOpen
+      - test: kiln/journal.TestKilledKilnFreesTheJournal
+      - test: kiln/journal.TestFailedOpenReleasesTheLock
   - id: append-enforces-scan-limit-and-undoes-failures
     rule: JSONL.Append refuses entries over maxLineBytes before writing, truncates failed writes or fsyncs back to the prior offset, and marks the journal broken if truncation fails.
     enforced_by:
@@ -68,6 +74,10 @@ invariants:
     enforced_by:
       - test: kiln/journal.TestDeleteEntityDropsItsSeeds
       - test: kiln/live.TestDropFieldStripsSeedRows
+  - id: case-rename-keeps-seed-columns
+    rule: OpUpdateEntity matches seed columns to fields without regard to ASCII case and gives them the field's new spelling.
+    enforced_by:
+      - test: kiln/journal.TestCaseRenameKeepsSeedColumn
 decisions:
   - id: derive-plan-consumption-from-log
     date: 2026-12-19

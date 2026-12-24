@@ -14,6 +14,15 @@ kiln agent -p "build a small issue tracker"
 kiln serve --agent auto
 ```
 
+One running Kiln at a time can use a journal. While `kiln serve`, `kiln mcp`,
+`kiln acp` or `kiln agent` has it open, it holds a lock on
+`.kiln.session.jsonl.lock`, and a second one on the same file exits with an
+error. Stop the first, or give the second its own file with
+`--journal other.jsonl`. `kiln freeze` only reads, so it works while a Kiln
+runs. The lock ends with the process, also when it is killed; the empty
+`.lock` file stays and can be ignored by Git along with the journal.
+
+
 Default bind: `127.0.0.1:8765` (loopback-only). Important routes:
 - `GET /kiln/world` / `GET /kiln/status` — current redacted world IR and status
 - `POST /kiln/tool/<name>` — JSON authoring tool dispatch
@@ -35,6 +44,23 @@ Agents mutate the app through Kiln's typed tools rather than editing files direc
 - **Pages & behavior:** `add_page`, `update_page_element` (optimistic version checks), `delete_page`, `add_hook`, `delete_hook`, `add_route`, `delete_route`. Page nodes use `framework/ui` component kinds and reject `class`, `style`, and `on*` props.
 - **Plans & undo:** `propose_plan`, `approve_plan`, `reject_plan`, `undo`, `reset_session`. Destructive deletes and `update_entity` require a single-use approved plan (enforced at both call time and journal replay). `undo` truncates the journal and deterministically rebuilds the preview DB from seeds.
 
+An edit takes the preview database to the tables a reload would create and
+keeps the rows, those created through the preview's API included. Changing
+an entity's `table` moves its rows, changing a field's type converts the
+column, and removing a relation, or the entity it names, removes the foreign
+key. If the rows do not fit the new tables, for example because two rows
+repeat a value the edit makes unique, Kiln refuses the edit, leaves every
+table as it was, and answers with a `validation` error that names the table
+and column to change. A field made required, or a required field added while
+some row has no value for it, does not become `NOT NULL` in the preview
+database until the next reload; the API checks it at once. A relation also
+gets no foreign key until then while some row names a record that does not
+exist, so that row can still be saved. The package that does this is
+`kiln/db`: `Converge` compares the entities before and after an edit, and
+`DeferDanglingRelations` leaves out a relation whose entity the world does
+not have yet. `MainName` gives a table or index name without a leading
+`main.` and refuses one the preview database cannot hold.
+
 `add_route` rejects a numeric `respond_json` status that is not an integer
 from 200 to 999 after JSON decoding. If decoding rounds a number to an integer,
 Kiln uses that integer both when adding the route and when serving it. For
@@ -45,8 +71,8 @@ expressions when a request runs the route.
 
 ## API prefix and hook points
 
-`kiln/world` exports the two rules the world applies to `api_prefix` and
-to hooks, so a tool that reads a world spells them the same way:
+`kiln/world` exports the rules the world applies to `api_prefix`, to hooks
+and to page blocks, so a tool that reads a world spells them the same way:
 
 - `world.CleanAPIPrefix(prefix)` returns the prefix as the app mounts
   entity CRUD, without the leading slash: `v1//api`, `/v1/api/` and
@@ -60,6 +86,11 @@ to hooks, so a tool that reads a world spells them the same way:
   lists the same names in lifecycle order, and the app spec's hook check
   reads the same table, so a hook that freezes is one `gofastr generate
   app` accepts.
+- `world.BlockPropNames` maps each design-system kind to the props the
+  preview draws and the names each answers to; the first name set wins.
+  `world.BlockProps(node)` returns a node's props under those keys, and
+  `world.BlockKind(kind)` returns the spelling the map is keyed by. The
+  preview and `kiln freeze` both read them.
 
 ## Graduating to owned Go
 
