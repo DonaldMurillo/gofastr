@@ -67,11 +67,12 @@ invariants:
       - test: cmd/gofastr/internal/initcmd.TestInitModuleFlagSpaceForm
       - test: cmd/gofastr/internal/initcmd.TestSplitInitArgs
   - id: templates-pick-the-file-set
-    rule: --template picks fullstack (the default), ui, minimal or barebones (alias core) and writes only that template's files, and --no-entity is minimal; barebones gets its own AGENTS.md for a core/-only app and no gofastr-host skill, and no template writes DESIGN.md or .agents/; fullstack and ui serve static/ through uihost.WithStaticDir; an unknown name exits 2, as do --no-entity with another template, --db with a template other than fullstack, or --template, --no-entity, --db or --module with --reinit, all before any file is written; init . guards only the files the chosen template writes.
+    rule: --template picks fullstack (the default), ui, minimal or barebones (alias core) and writes only that template's files, and --no-entity is minimal; barebones gets its own AGENTS.md for a core/-only app and no gofastr-host skill, and no template writes DESIGN.md or .agents/; fullstack and ui serve static/ through uihost.WithStaticDir; an unknown name exits 2, as do --no-entity with another template, --db with a template other than fullstack, or --template, --no-entity, --no-git, --db or --module with --reinit, all before any file is written; init . guards only the files the chosen template writes.
     enforced_by:
       - test: cmd/gofastr/internal/initcmd.TestInitTemplateFileSets
       - test: cmd/gofastr/internal/initcmd.TestInitRejectsUnknownTemplate
       - test: cmd/gofastr/internal/initcmd.TestInitTemplateFlagConflicts
+      - test: cmd/gofastr/internal/initcmd.TestInitReinitRejectsNoGit
       - test: cmd/gofastr/internal/initcmd.TestInitDotGuardsTemplateFiles
       - test: cmd/gofastr/internal/initcmd.TestInitLayoutNavMatchesTemplate
       - test: cmd/gofastr/internal/initcmd.TestInitTemplatesBuild

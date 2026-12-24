@@ -19,6 +19,11 @@ invariants:
     enforced_by:
       - test: framework/static.TestExportCarriesMediaSources
       - test: framework.TestExportStaticUsesAppMediaSources
+  - id: connect-sources
+    rule: With ConnectSources set and no ContentSecurityPolicy, every page meta and the _headers file carry middleware.ConnectSrcDirective of ConnectSources, which ExportStatic copies from the app's SecurityHeaders; Build refuses ConnectSources beside a ContentSecurityPolicy.
+    enforced_by:
+      - test: framework/static.TestExportCarriesConnectSources
+      - test: framework.TestExportStaticUsesAppConnectSources
   - id: unsafe-policy-refused
     rule: Build refuses a policy holding a nonce source in any case, a control byte other than tab, a double quote or an angle bracket.
     enforced_by:

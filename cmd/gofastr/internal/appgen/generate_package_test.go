@@ -636,3 +636,23 @@ func TestFirstDocSentenceSkipsDotsInNames(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestCheckCanonicalPackageSheetsComparesDarkColors(t *testing.T) {
+	theme := style.DefaultTheme()
+	theme.DarkColors = style.DefaultDarkColors()
+	builtins := style.ThemeToTokens(theme)
+	bgLight := builtins["color-background"]
+	bgDark := builtins["dark.color-background"]
+
+	distinctDark := "@property --color-card-custom { syntax: \"<color>\"; inherits: true; initial-value: " + bgLight + "; }\n" +
+		"@media (--dark) { :root { --color-card-custom: #292524; } }\n"
+	if err := checkCanonicalPackageSheets("demo", map[string]string{"demo.tokens.css": distinctDark}); err != nil {
+		t.Fatalf("distinct dark override should pass checkCanonicalPackageSheets, got: %v", err)
+	}
+
+	matchingPair := "@property --color-card-copy { syntax: \"<color>\"; inherits: true; initial-value: " + bgLight + "; }\n" +
+		"@media (--dark) { :root { --color-card-copy: " + bgDark + "; } }\n"
+	if err := checkCanonicalPackageSheets("demo", map[string]string{"demo.tokens.css": matchingPair}); err == nil || !strings.Contains(err.Error(), ownstyle.RuleDuplicateTokenValue) {
+		t.Fatalf("matching light+dark builtin pair must fail with %s, got: %v", ownstyle.RuleDuplicateTokenValue, err)
+	}
+}

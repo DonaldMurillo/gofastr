@@ -17,12 +17,14 @@ invariants:
       - test: framework/uihost.TestOneOGTitleAtTheEdges
       - test: examples/site.TestE2E_HeadInjection_MultiplePagesAllGetGlobalTags
   - id: page-social-tags-replace-site-tags
-    rule: An og or twitter tag the page sets replaces the site's, whether WithHeadHTML or a typed option set it, and a page's og:image, og:video or og:audio also drops the site's sub-properties of it; within one page a ScreenSEO tag replaces the same one in its HeadHTML, which replaces one derived from its article metadata, of a repeated single-valued tag in one markup the first is kept, and of a typed option given twice the last.
+    rule: An og, article or twitter tag the page sets replaces the site's, whether WithHeadHTML or a typed option set it, and a page's og:image, og:video or og:audio also drops the site's sub-properties of it; within one page a ScreenSEO tag replaces the same one in its HeadHTML, which replaces one derived from its article metadata, of a repeated single-valued tag in one markup the first is kept, and of a typed option given twice the last.
     enforced_by:
       - test: framework/uihost.TestPageImageReplacesTheHostHeadsImage
       - test: framework/uihost.TestOGTitleFollowsThePage
       - test: framework/uihost.TestRecoveryPagesShareTheirOwnTitle
       - test: framework/uihost.TestOneOGTitleAtTheEdges
+      - test: framework/uihost.TestOGSiteNameLocaleAndArticleTags
+      - test: framework/uihost.TestWithOpenGraphSiteNameLocaleAndArticle
   - id: head-reads-the-routes-resolvers
     rule: A screen's title, description and SEO read the resolvers the page render ran, without running them again.
     enforced_by:

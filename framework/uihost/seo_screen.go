@@ -14,6 +14,14 @@ import (
 	xhtml "golang.org/x/net/html"
 )
 
+// OGArticle holds per-page Open Graph article:* values; empty fields are not emitted.
+type OGArticle struct {
+	PublishedTime string
+	ModifiedTime  string
+	Author        string
+	Tags          []string
+}
+
 // OG holds per-page Open Graph values; empty fields are not emitted.
 type OG struct {
 	Title       string
@@ -21,6 +29,9 @@ type OG struct {
 	Image       string
 	URL         string
 	Type        string
+	SiteName    string
+	Locale      string
+	Article     *OGArticle
 }
 
 // TwitterCard holds per-page Twitter Card values; empty fields are not emitted.
@@ -322,6 +333,40 @@ func ogTags(og OG) []string {
 		out = append(out, fmt.Sprintf(`<meta property="og:type" content="%s">`,
 			stdhtml.EscapeString(og.Type)))
 	}
+	if og.SiteName != "" {
+		out = append(out, fmt.Sprintf(`<meta property="og:site_name" content="%s">`,
+			stdhtml.EscapeString(og.SiteName)))
+	}
+	if og.Locale != "" {
+		out = append(out, fmt.Sprintf(`<meta property="og:locale" content="%s">`,
+			stdhtml.EscapeString(og.Locale)))
+	}
+	if og.Article != nil {
+		out = append(out, ogArticleTags(og.Article)...)
+	}
+	return out
+}
+
+func ogArticleTags(a *OGArticle) []string {
+	var out []string
+	if a.PublishedTime != "" {
+		out = append(out, fmt.Sprintf(`<meta property="article:published_time" content="%s">`,
+			stdhtml.EscapeString(a.PublishedTime)))
+	}
+	if a.ModifiedTime != "" {
+		out = append(out, fmt.Sprintf(`<meta property="article:modified_time" content="%s">`,
+			stdhtml.EscapeString(a.ModifiedTime)))
+	}
+	if a.Author != "" {
+		out = append(out, fmt.Sprintf(`<meta property="article:author" content="%s">`,
+			stdhtml.EscapeString(a.Author)))
+	}
+	for _, tag := range a.Tags {
+		if tag != "" {
+			out = append(out, fmt.Sprintf(`<meta property="article:tag" content="%s">`,
+				stdhtml.EscapeString(tag)))
+		}
+	}
 	return out
 }
 
@@ -425,13 +470,14 @@ func readSocialKeys(head string) map[string]bool {
 
 // mayHoldSocialKey is false only when no attribute of head can read as a
 // social key: one is spelled out up to its colon, or hidden in an entity.
-// It asks for "tter", since the i of twitter may be İ, which lower-cases to i.
+// It asks for "tter" and "cle", since the i of twitter or article may be İ,
+// which lower-cases to i.
 func mayHoldSocialKey(head string) bool {
 	if strings.IndexByte(head, '&') >= 0 {
 		return true
 	}
 	for i, c := range []byte(head) {
-		if c == ':' && (endsFold(head[:i], "og") || endsFold(head[:i], "tter")) {
+		if c == ':' && (endsFold(head[:i], "og") || endsFold(head[:i], "tter") || endsFold(head[:i], "cle")) {
 			return true
 		}
 	}
@@ -454,9 +500,10 @@ func markRepeat(seen, keys map[string]bool) bool {
 }
 
 // repeatableOG reports whether k is an Open Graph array: a page may list
-// several images, videos, audio files and alternate locales.
+// several images, videos, audio files, alternate locales, article tags and
+// article authors.
 func repeatableOG(k string) bool {
-	for _, p := range []string{"og:image", "og:video", "og:audio", "og:locale:alternate"} {
+	for _, p := range []string{"og:image", "og:video", "og:audio", "og:locale:alternate", "article:tag", "article:author"} {
 		if k == p || strings.HasPrefix(k, p+":") {
 			return true
 		}
@@ -465,7 +512,7 @@ func repeatableOG(k string) bool {
 }
 
 func isSocialKey(k string) bool {
-	return strings.HasPrefix(k, "og:") || strings.HasPrefix(k, "twitter:")
+	return strings.HasPrefix(k, "og:") || strings.HasPrefix(k, "twitter:") || strings.HasPrefix(k, "article:")
 }
 
 func setsAny(set, keys map[string]bool) bool {

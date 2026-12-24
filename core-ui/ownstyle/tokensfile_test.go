@@ -174,6 +174,47 @@ func TestDuplicateTokenValues(t *testing.T) {
 	}
 }
 
+func TestDuplicateTokenValuesComparesDarkPairs(t *testing.T) {
+	builtins := map[string]string{
+		"color-background":      "#FFFFFF",
+		"dark.color-background": "#09090D",
+	}
+	app := []AppTokenAt{
+		// Same light value as --color-background, distinct dark overrides: neither is a duplicate.
+		{File: "a.tokens.css", Token: AppToken{Key: "color-oss-card", Light: "#FFFFFF", Dark: "rgba(10, 13, 24, 0.85)", Pos: Pos{1, 1}}},
+		{File: "a.tokens.css", Token: AppToken{Key: "color-consult-elev", Light: "#ffffff", Dark: "#292524", Pos: Pos{2, 1}}},
+		// Same light and dark as --color-background: duplicate of builtin.
+		{File: "a.tokens.css", Token: AppToken{Key: "color-bg-copy", Light: "#ffffff", Dark: "#09090d", Pos: Pos{3, 1}}},
+		// Same light and dark as --color-consult-elev: duplicate of earlier app token.
+		{File: "b.tokens.css", Token: AppToken{Key: "color-elev-copy", Light: "#FFFFFF", Dark: "#292524", Pos: Pos{1, 1}}},
+		// Same light as builtin with no dark override: still flagged against builtin.
+		{File: "b.tokens.css", Token: AppToken{Key: "color-plain-white", Light: "#FFFFFF", Pos: Pos{2, 1}}},
+	}
+	got := DuplicateTokenValues(app, builtins)
+	var msgs []string
+	for _, d := range got {
+		msgs = append(msgs, d.File+": "+d.Diag.Message)
+	}
+	joined := strings.Join(msgs, "\n")
+	for _, want := range []string{
+		"a.tokens.css: --color-bg-copy has the value of --color-background",
+		"b.tokens.css: --color-elev-copy has the value of --color-consult-elev",
+		"b.tokens.css: --color-plain-white has the value of --color-background",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in\n%s", want, joined)
+		}
+	}
+	for _, quiet := range []string{"color-oss-card", "color-consult-elev"} {
+		if strings.Contains(joined, "--"+quiet+" has") {
+			t.Errorf("token with distinct dark override should not be flagged (%s):\n%s", quiet, joined)
+		}
+	}
+	if len(got) != 3 {
+		t.Errorf("want 3 findings, got %d:\n%s", len(got), joined)
+	}
+}
+
 // An app can declare its own line width the way it declares a size.
 func TestTokensFileStroke(t *testing.T) {
 	src := `@property --stroke-heavy { syntax: "<length>"; inherits: true; initial-value: 4px; }` + "\n"
@@ -209,5 +250,37 @@ func TestParseTokensRefusesInvalidDarkBlockShape(t *testing.T) {
 				t.Errorf("want error on line %d containing %q, got %v", tc.line, tc.want, ds)
 			}
 		})
+	}
+}
+
+func TestDuplicateTokenValuesComparesEffectiveDarkValue(t *testing.T) {
+	app := []AppTokenAt{
+		{File: "site.tokens.css", Token: AppToken{Key: "color-a", Light: "#fafafa"}},
+		{File: "site.tokens.css", Token: AppToken{Key: "color-b", Light: "#fafafa", Dark: "#fafafa"}},
+	}
+	diags := DuplicateTokenValues(app, nil)
+	if len(diags) != 1 || diags[0].Diag.Rule != RuleDuplicateTokenValue {
+		t.Fatalf("expected 1 GOFASTR1821 diagnostic when dark override equals light, got %v", diags)
+	}
+}
+
+func TestDuplicateTokenValuesRetainsPairAfterLightOnlyFallback(t *testing.T) {
+	builtins := map[string]string{
+		"color-background":      "#FFFFFF",
+		"dark.color-background": "#09090B",
+	}
+	app := []AppTokenAt{
+		{File: "site.tokens.css", Token: AppToken{Key: "color-a", Light: "#FFFFFF", Pos: Pos{1, 1}}},
+		{File: "site.tokens.css", Token: AppToken{Key: "color-b", Light: "#FFFFFF", Dark: "#FFFFFF", Pos: Pos{2, 1}}},
+	}
+	diags := DuplicateTokenValues(app, builtins)
+	if len(diags) != 2 {
+		t.Fatalf("expected 2 GOFASTR1821 diagnostics (fallback + duplicate pair), got %v", diags)
+	}
+	if !strings.Contains(diags[0].Diag.Message, "--color-a has the value of --color-background") {
+		t.Errorf("first diagnostic = %q", diags[0].Diag.Message)
+	}
+	if !strings.Contains(diags[1].Diag.Message, "--color-b has the value of --color-a") {
+		t.Errorf("second diagnostic = %q", diags[1].Diag.Message)
 	}
 }
