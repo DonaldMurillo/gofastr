@@ -128,13 +128,13 @@ func TestRunHTTPNamesTheBoundPort(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	addr, err := runHTTP(ctx, log.New(io.Discard, "", 0), "127.0.0.1:0", l)
-	if err != nil {
-		t.Fatal(err)
+	opts := runOptions{addr: "127.0.0.1:0"}
+	if on, err := startHTTP(ctx, log.New(io.Discard, "", 0), &opts, l, false); err != nil || !on {
+		t.Fatalf("startHTTP = %v, %v", on, err)
 	}
-	resp, err := http.Get("http://" + addr + "/kiln/world")
+	resp, err := http.Get("http://" + opts.addr + "/kiln/world")
 	if err != nil {
-		t.Fatalf("nothing answers at %s: %v", addr, err)
+		t.Fatalf("nothing answers at %s: %v", opts.addr, err)
 	}
 	resp.Body.Close()
 }
