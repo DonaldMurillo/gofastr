@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -215,12 +216,37 @@ func TestDiffReplacesAnIndexUnderAForeignKey(t *testing.T) {
 
 // A UNIQUE constraint owns its index, which goes with the constraint.
 func TestDiffReplacesAConstraintsIndex(t *testing.T) {
-	db := testdb.Open(t, migrate.DialectPostgres)
-	bootPlan(t, db, "1", areaCode())
-	fkExec(t, db, "ALTER TABLE ixt ADD CONSTRAINT ux UNIQUE (area, code)")
-	after := areaCode(changedIndexes["other columns"].after)
-	fkApply(t, db, liveDiff(t, db, after))
-	wantConverged(t, db, after)
+	c := changedIndexes["other columns"]
+	for cols, declared := range map[string]entity.Index{"area, code": c.after, "code": c.before} {
+		t.Run(cols, func(t *testing.T) {
+			db := testdb.Open(t, migrate.DialectPostgres)
+			bootPlan(t, db, "1", areaCode())
+			fkExec(t, db, "ALTER TABLE ixt ADD CONSTRAINT ux UNIQUE ("+cols+")")
+			after := areaCode(declared)
+			fkApply(t, db, liveDiff(t, db, after))
+			wantConverged(t, db, after)
+		})
+	}
+}
+
+// The index of a single column is replaced in one step, not dropped as a
+// rule nobody declares first, so a rollback leaves one index as before.
+func TestReplacedSingleColumnIndexIsNoStaleUnique(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		c := changedIndexes["other columns"]
+		bootPlan(t, db, "1", areaCode(c.after))
+		before := indexNames(t, db, d, "ixt")
+		changes := liveDiff(t, db, areaCode(c.before))
+		if len(changes) != 1 {
+			t.Errorf("diff = %v, want the replacement alone", changes)
+		}
+		fkApply(t, db, changes)
+		wantConverged(t, db, areaCode(c.before))
+		revert(t, db, changes)
+		if got := indexNames(t, db, d, "ixt"); !slices.Equal(got, before) {
+			t.Errorf("indexes after the rollback = %v, want %v", got, before)
+		}
+	})
 }
 
 // A partial index made by hand refuses less than the declared one: replacing
@@ -264,9 +290,118 @@ func TestGivingUpUniquenessIsDestructive(t *testing.T) {
 		if _, err := migrate.ApplySchemaDiff(context.Background(), db, liveDiff(t, db, areaCode(c.after))); err != nil {
 			t.Errorf("making the index unique again: %v", err)
 		}
-		moved := areaCode(entity.Index{Name: "idx_ixt_code", Columns: []string{"area"}, Unique: true})
-		if _, err := migrate.ApplySchemaDiff(context.Background(), db, liveDiff(t, db, moved)); err != nil {
-			t.Errorf("moving the unique index to another column: %v", err)
-		}
 	})
+}
+
+// A unique index moved to other columns lets the old ones repeat, unless each
+// of its columns was in the old index.
+func TestMovingAUniqueIndexIsDestructive(t *testing.T) {
+	ux := func(cols ...string) *entity.Entity {
+		return areaCode(entity.Index{Name: "ux", Columns: cols, Unique: true})
+	}
+	for name, c := range map[string]struct {
+		before, after []string
+		refused       bool
+	}{
+		"another column": {[]string{"code"}, []string{"area"}, true},
+		"one more":       {[]string{"code"}, []string{"code", "area"}, true},
+		"one less":       {[]string{"code", "area"}, []string{"code"}, false},
+		"another order":  {[]string{"code", "area"}, []string{"area", "code"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+				bootPlan(t, db, "1", ux(c.before...))
+				_, err := migrate.ApplySchemaDiff(context.Background(), db, liveDiff(t, db, ux(c.after...)))
+				var refused *migrate.DestructiveChangeError
+				if errors.As(err, &refused) != c.refused || (err != nil && !c.refused) {
+					t.Errorf("%v to %v = %v, want refused = %v", c.before, c.after, err, c.refused)
+				}
+			})
+		})
+	}
+}
+
+// DROP COLUMN takes an index over the column with it on Postgres, a
+// constraint's included, so the index is replaced before the column goes.
+func TestDiffReplacesAnIndexOverADroppedColumn(t *testing.T) {
+	fields := []schema.Field{{Name: "code", Type: schema.String}, {Name: "zone", Type: schema.String}}
+	after := ixEntity(fields, entity.Index{Name: "ux", Columns: []string{"code", "zone"}, Unique: true})
+	repeats := func(t *testing.T, db *sql.DB, col string) bool {
+		t.Helper()
+		fkExec(t, db, "DELETE FROM ixt", "INSERT INTO ixt (id, code, "+col+") VALUES ('r1', 'c', 'x')")
+		_, err := db.Exec("INSERT INTO ixt (id, code, " + col + ") VALUES ('r2', 'c', 'x')")
+		return err == nil
+	}
+	for name, ddl := range map[string]string{
+		"constraint": "ALTER TABLE ixt ADD CONSTRAINT ux UNIQUE (code, area)",
+		"index":      "CREATE UNIQUE INDEX ux ON ixt (code, area)",
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testdb.Open(t, migrate.DialectPostgres)
+			bootPlan(t, db, "1", areaCode())
+			fkExec(t, db, ddl)
+			changes := liveDiff(t, db, after)
+			fkApply(t, db, changes)
+			wantConverged(t, db, after)
+			if repeats(t, db, "zone") {
+				t.Error("the new index is not unique")
+			}
+			revert(t, db, changes)
+			if repeats(t, db, "area") {
+				t.Error("the rollback lost the unique index")
+			}
+		})
+	}
+	t.Run("generated", func(t *testing.T) {
+		testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+			before := areaCode(entity.Index{Name: "ux", Columns: []string{"code", "area"}, Unique: true})
+			migs := genChain(t, db, d, migrate.Plan{Registry: fkReg{before}}, migrate.Plan{Registry: fkReg{after}})
+			if repeats(t, db, "zone") {
+				t.Error("the new index is not unique")
+			}
+			genDown(t, db, d, migs)
+			if repeats(t, db, "area") {
+				t.Error("the rollback lost the unique index")
+			}
+		})
+	})
+}
+
+// A CREATE INDEX CONCURRENTLY that failed leaves an index that has the name
+// and refuses nothing.
+func TestInvalidIndexIsReplaced(t *testing.T) {
+	db := testdb.Open(t, migrate.DialectPostgres)
+	after := areaCode(changedIndexes["other columns"].after)
+	bootPlan(t, db, "1", areaCode())
+	fkExec(t, db, "INSERT INTO ixt (id, code) VALUES ('r1', 'same'), ('r2', 'same')")
+	if _, err := db.Exec("CREATE UNIQUE INDEX CONCURRENTLY ux ON ixt (code)"); err == nil {
+		t.Fatal("fixture: the index was built over repeated values")
+	}
+	fkExec(t, db, "DELETE FROM ixt")
+	if got := bootWarnings(t, db, "2", after); len(got) != 1 {
+		t.Errorf("boot warnings = %q, want one", got)
+	}
+	fkApply(t, db, liveDiff(t, db, after))
+	if !rejectsDuplicate(t, db, "code") {
+		t.Error("the table takes duplicates after the diff")
+	}
+	wantConverged(t, db, after)
+}
+
+// The table SQLite rebuilds gets its indexes as declared, so none is
+// replaced a second time, and a rollback has one of each to put back.
+func TestRebuiltTableReplacesNoIndex(t *testing.T) {
+	db := testdb.Open(t, migrate.DialectSQLite)
+	c := changedIndexes["made unique"]
+	bootPlan(t, db, "1", areaCode(c.before))
+	after := ixEntity([]schema.Field{{Name: "area", Type: schema.Int}, {Name: "code", Type: schema.String}}, c.after)
+	changes := liveDiff(t, db, after)
+	if len(changes) != 1 {
+		t.Fatalf("diff = %v, want the rebuild alone", changes)
+	}
+	fkApply(t, db, changes)
+	if !rejectsDuplicate(t, db, "code") {
+		t.Error("the rebuilt table takes duplicates")
+	}
+	wantConverged(t, db, after)
 }

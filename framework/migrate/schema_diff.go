@@ -136,7 +136,7 @@ func readLiveSchema(ctx context.Context, db *sql.DB, ordered []*entity.Entity, a
 		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 || !slices.Contains(existing, table) {
 			continue
 		}
-		env.staleUniques[table] = staleUniqueColumns(ent, uniquesAlone(indexes[table]), dialect)
+		env.staleUniques[table] = staleUniqueColumns(ent, uniquesAlone(keptIndexes(ent, indexes[table], dialect)), dialect)
 		if dialect == DialectPostgres {
 			env.noteKeyChange(ent, keys[table].cols)
 		}
@@ -689,6 +689,9 @@ func (d *entityDiff) dropColumns() error {
 		downType := d.live[name]
 		if downType == "" {
 			downType = "TEXT"
+		}
+		if d.dialect == DialectPostgres {
+			d.replaceIndexesOver(name)
 		}
 		d.changes = append(d.changes, SchemaChange{
 			Summary:     fmt.Sprintf("%s: drop column %s", d.ent.GetName(), name),
