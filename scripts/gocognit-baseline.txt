@@ -295,10 +295,8 @@
 19 battery/log/file_mode_security_test.go TestFileSinkTightensExistingLooseFile
 29 battery/log/invisible_security_test.go TestAccessInvisibleCharsScrubbed
 23 battery/log/log.go (*fanoutHandler).Handle
-57 battery/log/mcp.go (*Plugin).toolFilter
 24 battery/log/rotation_index_test.go TestRotationTreatsZeroPaddedBackupsAsForeign
 16 battery/log/tail.go readLineCapped
-26 battery/log/tail.go tailFileWithWindow
 23 battery/notify/notify.go (*Notifier).Send
 25 battery/notify/notify.go interpolateValues
 22 battery/print/renderlimit_security_test.go driveRenderCap

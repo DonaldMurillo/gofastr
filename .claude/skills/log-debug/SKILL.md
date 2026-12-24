@@ -36,7 +36,7 @@ Then curl `http://localhost:8082/mcp` (or whatever port your app uses).
 | Tool            | Use                                                                                  |
 |-----------------|--------------------------------------------------------------------------------------|
 | `log_recent`    | Last N entries in chrono order. Optional `limit` (default 50) + `level` filter.       |
-| `log_filter`    | Match by `msg`/`path`/`request_id`/`since_ts`/`until_ts`/`level`. `historical=true` tails the file sink for entries evicted from the ring. |
+| `log_filter`    | Match by `msg`/`path`/`request_id`/`since_ts`/`until_ts`/`level`. `historical=true` also searches the log file, newest first, for entries evicted from the ring; `history_truncated` + `note` in the result say when older entries were left unsearched. |
 | `log_metrics`   | Counter snapshot: `post_stop_drops`, `sink_write_failures`, `webhook_dropped`, `webhook_gave_up`. |
 | `log_set_level` | Flip the runtime log level (DEBUG/INFO/WARN/ERROR). Returns the previous value. **Only registered when `log.Config.AllowMCPMutation` is `true`.** |
 
