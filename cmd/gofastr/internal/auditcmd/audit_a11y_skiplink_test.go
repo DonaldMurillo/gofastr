@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 )
 
 const builtinSkipLink = `<a class="skip-link" data-skip-link="" href="#main-content">Skip to main content</a>`
@@ -52,24 +55,31 @@ func TestAuditA11yURLReportsASecondSkipLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("auditA11yURL: %v", err)
 	}
+	reports := skipLinkReports(run)
+	for path, p := range pages {
+		checkSkipLinkReport(t, path, reports[path], p.want)
+	}
+}
+
+func skipLinkReports(run axeAuditRun) map[string]string {
 	reports := map[string]string{}
 	for _, r := range run.Results {
-		for _, v := range r.Violations {
-			if v.ID == duplicateSkipLinkID {
-				reports[r.Page] = formatAxeReport(axeAuditRun{Pages: []string{r.Page}, Results: []AxePageResult{r}})
-			}
+		if slices.ContainsFunc(r.Violations, func(v axetest.Violation) bool { return v.ID == duplicateSkipLinkID }) {
+			reports[r.Page] = formatAxeReport(axeAuditRun{Pages: []string{r.Page}, Results: []AxePageResult{r}})
 		}
 	}
-	for path, p := range pages {
-		report, reported := reports[path]
-		if reported != (len(p.want) > 0) {
-			t.Errorf("%s: %s reported = %v, want %v\n%s", path, duplicateSkipLinkID, reported, len(p.want) > 0, report)
-			continue
-		}
-		for _, want := range p.want {
-			if !strings.Contains(report, want) {
-				t.Errorf("%s: report lacks %q:\n%s", path, want, report)
-			}
+	return reports
+}
+
+func checkSkipLinkReport(t *testing.T, path, report string, want []string) {
+	t.Helper()
+	if reported := report != ""; reported != (len(want) > 0) {
+		t.Errorf("%s: %s reported = %v, want %v\n%s", path, duplicateSkipLinkID, reported, len(want) > 0, report)
+		return
+	}
+	for _, part := range want {
+		if !strings.Contains(report, part) {
+			t.Errorf("%s: report lacks %q:\n%s", path, part, report)
 		}
 	}
 }
