@@ -8,9 +8,13 @@ import (
 func ensureArticleSchema(schema []seo.Thing, meta app.ArticleMeta) []seo.Thing {
 	for _, s := range schema {
 		switch a := s.(type) {
-		case seo.Article:
+		case seo.Article, seo.BlogPosting:
 			return schema
 		case *seo.Article:
+			if a != nil {
+				return schema
+			}
+		case *seo.BlogPosting:
 			if a != nil {
 				return schema
 			}

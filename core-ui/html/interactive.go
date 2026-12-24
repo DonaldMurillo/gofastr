@@ -3,6 +3,10 @@ package html
 import (
 	"strconv"
 	"strings"
+	"unicode"
+
+	xhtml "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -20,6 +24,18 @@ type ButtonConfig struct {
 	Label      string // visible text; also the accessible name unless AriaLabel is set
 	AriaLabel  string
 	Type       string // defaults to "button"
+	Class      string
+	ID         string
+	ExtraAttrs Attrs
+}
+
+// ButtonHTMLConfig configures a <button> element with raw HTML content (e.g., icon + text/badge/<kbd>).
+// Required: Content, plus an accessible name via visible text in Content, AriaLabel, or
+// aria-label / aria-labelledby in ExtraAttrs.
+type ButtonHTMLConfig struct {
+	Content    render.HTML // required (raw HTML content)
+	AriaLabel  string      // optional explicit accessible name (required when Content has no visible text)
+	Type       string      // defaults to "button"
 	Class      string
 	ID         string
 	ExtraAttrs Attrs
@@ -126,6 +142,92 @@ func Button(cfg ButtonConfig) render.HTML {
 		setAttr(attrs, "aria-label", cfg.Label)
 	}
 	return render.Tag("button", attrs, render.Text(cfg.Label))
+}
+
+// ButtonHTML produces a <button> element with raw HTML content (not escaped),
+// mirroring LinkHTML for composite buttons (icon + text, badges, <kbd> shortcuts).
+// Required: Content, plus an accessible name via visible text in Content, AriaLabel,
+// or aria-label / aria-labelledby in ExtraAttrs.
+func ButtonHTML(cfg ButtonHTMLConfig) render.HTML {
+	if cfg.Content == "" {
+		panic("html: ButtonHTML requires Content")
+	}
+	if !buttonHTMLHasAccessibleName(cfg) {
+		panic("html: ButtonHTML requires visible text in Content, AriaLabel, or aria-label/aria-labelledby in ExtraAttrs")
+	}
+	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
+	btnType := cfg.Type
+	if btnType == "" {
+		btnType = "button"
+	}
+	setAttr(attrs, "type", btnType)
+	if strings.TrimSpace(cfg.AriaLabel) != "" {
+		setAttr(attrs, "aria-label", cfg.AriaLabel)
+	} else {
+		normalizeNonEmptyAttr(attrs, "aria-label")
+	}
+	normalizeNonEmptyAttr(attrs, "aria-labelledby")
+	return render.Tag("button", attrs, cfg.Content)
+}
+
+func buttonHTMLHasAccessibleName(cfg ButtonHTMLConfig) bool {
+	if strings.TrimSpace(cfg.AriaLabel) != "" {
+		return true
+	}
+	if hasNonEmptyAttr(cfg.ExtraAttrs, "aria-label") || hasNonEmptyAttr(cfg.ExtraAttrs, "aria-labelledby") {
+		return true
+	}
+	return hasVisibleHTMLText(string(cfg.Content))
+}
+
+func hasVisibleHTMLText(s string) bool {
+	ctx := &xhtml.Node{Type: xhtml.ElementNode, DataAtom: atom.Button, Data: "button"}
+	nodes, err := xhtml.ParseFragment(strings.NewReader(s), ctx)
+	if err != nil {
+		return false
+	}
+	for _, n := range nodes {
+		if nodeHasVisibleText(n) {
+			return true
+		}
+	}
+	return false
+}
+
+func nodeHasVisibleText(n *xhtml.Node) bool {
+	if n.Type == xhtml.TextNode {
+		return strings.TrimFunc(n.Data, isBlankAccessibleRune) != ""
+	}
+	if n.Type == xhtml.ElementNode && isHiddenElement(n) {
+		return false
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if nodeHasVisibleText(c) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHiddenElement(n *xhtml.Node) bool {
+	switch strings.ToLower(n.Data) {
+	case "script", "style", "template", "noscript":
+		return true
+	}
+	for _, a := range n.Attr {
+		key := strings.ToLower(a.Key)
+		if key == "hidden" {
+			return true
+		}
+		if key == "aria-hidden" && strings.EqualFold(strings.TrimSpace(a.Val), "true") {
+			return true
+		}
+	}
+	return false
+}
+
+func isBlankAccessibleRune(r rune) bool {
+	return unicode.IsSpace(r) || r == '\u200b' || r == '\ufeff'
 }
 
 // Link produces an <a> element with the given href and text content. Required: Href and Text.

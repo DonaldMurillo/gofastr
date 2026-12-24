@@ -77,6 +77,13 @@ func TestDuplicateTokenValueAtVerify(t *testing.T) {
 	}
 	waived := "/* gofastr:allow(GOFASTR1821) the brand blue matches primary on purpose until the rebrand */\n" + css
 	assertNot(t, fixture(t, tokensPair(t, "theme", "theme", "acme", waived)), contracts.RuleDuplicateTokenValue, "an allow marker with a reason")
+
+	sameLightAndDark := css + "@media (--dark) { :root { --color-brand: #FAFAFA; } }\n"
+	if found := countRule(t, fixture(t, tokensPair(t, "theme", "theme", "acme", sameLightAndDark)), contracts.RuleDuplicateTokenValue); len(found) != 1 {
+		t.Fatalf("want 1821 for app token copying built-in --color-primary light+dark, got %v", found)
+	}
+	distinctDark := css + "@media (--dark) { :root { --color-brand: #112233; } }\n"
+	assertNot(t, fixture(t, tokensPair(t, "theme", "theme", "acme", distinctDark)), contracts.RuleDuplicateTokenValue, "distinct dark override should not duplicate built-in")
 }
 
 func TestRepeatedLiteralAtVerify(t *testing.T) {
