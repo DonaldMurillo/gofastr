@@ -114,20 +114,14 @@ func filterRowsOf(s *listState) (rows []ui.FilterRow, box string) {
 	if s.filterPred == nil {
 		return nil, s.filterText
 	}
-	terms := []*filter.Predicate{s.filterPred}
-	if len(s.filterPred.Children) > 0 && !s.filterPred.Or {
-		terms = terms[:0]
-		for i := range s.filterPred.Children {
-			terms = append(terms, &s.filterPred.Children[i])
-		}
-	}
+	const drawn = maxFilterRows - 1 // ui.FilterRows adds a blank row
 	var rest []*filter.Predicate
-	for _, t := range terms {
-		if op, ok := rowOp(t); ok && rowValue(t.Value) {
+	for _, t := range andTerms(s.filterPred) {
+		if op, ok := rowOp(t); ok && rowValue(t.Value) && len(rows) < drawn {
 			rows = append(rows, ui.FilterRow{Field: t.Field, Op: op, Value: t.Value})
 			continue
 		}
-		rest = append(rest, t)
+		rest = append(rest, andTerms(t)...)
 	}
 	if len(rest) == 1 {
 		return rows, predicateText(rest[0])
@@ -137,6 +131,17 @@ func filterRowsOf(s *listState) (rows []ui.FilterRow, box string) {
 		texts = append(texts, termText(t))
 	}
 	return rows, strings.Join(texts, " and ")
+}
+
+func andTerms(p *filter.Predicate) []*filter.Predicate {
+	if len(p.Children) == 0 || p.Or {
+		return []*filter.Predicate{p}
+	}
+	terms := make([]*filter.Predicate, 0, len(p.Children))
+	for i := range p.Children {
+		terms = append(terms, &p.Children[i])
+	}
+	return terms
 }
 
 func rowOp(p *filter.Predicate) (string, bool) {

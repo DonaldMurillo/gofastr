@@ -116,6 +116,11 @@ invariants:
       - test: framework/entityui.TestFilterRowsWriteTheFilter
       - test: framework/entityui.TestFilterRowsBindUnspacedOr
       - test: framework/entityui.TestSweepListFilterRowsCapped
+  - id: drawn-filter-rows-fit-what-a-submit-reads
+    rule: The query box draws at most maxFilterRows rows, its blank one counted, and leaves every other term in the box unnested, so applying the page unchanged keeps the whole filter however many terms it has.
+    enforced_by:
+      - test: framework/entityui.TestFilterRowsKeepTermsPastTheCap
+      - test: framework/entityui.TestFilterRowsKeepUnrowableTerms
 decisions:
   - id: bad-url-state-warns
     date: 2026-11-17

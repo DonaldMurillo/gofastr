@@ -33,6 +33,10 @@ invariants:
       - test: battery/log.TestLogFilterSaysWhenABackupHoldsOlderEntries
       - test: battery/log.TestLogFilterOverHistoryAnswersAnEmptyList
       - test: battery/log.TestTailFileStopsWhenTheCallerIsGone
+  - id: skipped-log-lines-are-named
+    rule: When log_filter's search of the log file skips a line over historyLineLimit and fewer entries than the limit match, the result carries history_truncated and a note that names the skipped lines.
+    enforced_by:
+      - test: battery/log.TestLogFilterSaysWhenItSkippedALongLine
   - id: custom-levels-keep-their-rank
     rule: A level filter ranks an entry by slog's own level text, so a custom level such as ERROR+4 passes every filter at or below it.
     enforced_by:

@@ -108,14 +108,14 @@ func (m *meta) keyWheres(ids []string) []*filter.Predicate {
 			valid = append(valid, id)
 		}
 	}
-	if len(valid) == 0 {
-		return nil
-	}
+	var out []*filter.Predicate
 	if len(m.keys) == 1 {
-		return []*filter.Predicate{{Field: m.keys[0], Op: filter.OpIn, Values: valid}}
+		for part := range slices.Chunk(valid, filter.MaxINListEntries) {
+			out = append(out, &filter.Predicate{Field: m.keys[0], Op: filter.OpIn, Values: part})
+		}
+		return out
 	}
 	per := 63 / (1 + len(m.keys))
-	var out []*filter.Predicate
 	for _, id := range valid {
 		parts, _ := entity.SplitKey(id, len(m.keys))
 		if len(out) == 0 || len(out[len(out)-1].Children) == per {

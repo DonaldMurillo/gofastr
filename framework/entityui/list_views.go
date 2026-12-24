@@ -300,12 +300,13 @@ func topLevelTerms(p *filter.Predicate) []string {
 	if p == nil {
 		return nil
 	}
-	if len(p.Children) == 0 || p.Or {
-		return []string{predicateText(p)}
+	terms := andTerms(p)
+	if len(terms) == 1 {
+		return []string{predicateText(terms[0])}
 	}
-	out := make([]string, 0, len(p.Children))
-	for i := range p.Children {
-		out = append(out, termText(&p.Children[i]))
+	out := make([]string, 0, len(terms))
+	for _, t := range terms {
+		out = append(out, termText(t))
 	}
 	return out
 }

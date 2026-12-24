@@ -9,7 +9,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
-	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
@@ -43,12 +42,7 @@ func (u *UI) resolveLabelsAt(ctx context.Context, m *meta, col string, ids []str
 	if !ok {
 		return nil
 	}
-	if len(ids) == 0 {
-		return map[string]string{}
-	}
-	pred := &filter.Predicate{Field: tm.pk, Op: filter.OpIn, Values: ids}
-	opts := crud.ListOptions{Where: pred, Fields: tm.readTitleFields(), Limit: len(ids)}
-	rows, err := tm.listRows(ctx, opts)
+	rows, err := tm.listByIDs(ctx, ids, crud.ListOptions{Fields: tm.readTitleFields()})
 	if err != nil {
 		slog.WarnContext(ctx, "entityui: relation labels", "entity", m.name, "column", col, "target", target.GetName(), "error", err)
 		return nil

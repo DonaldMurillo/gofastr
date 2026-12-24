@@ -108,6 +108,26 @@ func TestLogFilterSaysWhenHistoryWasCutShort(t *testing.T) {
 	}
 }
 
+// The search skips a line over 1 MiB, so a trace by request ID must not read
+// as complete when such a line may belong to it.
+func TestLogFilterSaysWhenItSkippedALongLine(t *testing.T) {
+	app := newHistoryApp(t, func(f *os.File) {
+		long := `{"msg":"wanted.long","request_id":"r1","blob":"` + strings.Repeat("x", 1<<20) + `"}` + "\n"
+		if _, err := f.WriteString(long + `{"msg":"wanted.old","request_id":"r1"}` + "\n"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	args := map[string]any{"request_id": "r1", "historical": true}
+	res, got := filterLogs(t, app, args)
+	if note := fmt.Sprint(res["note"]); got != "wanted.old" || res["history_truncated"] != true || !strings.Contains(note, "over 1 MiB") {
+		t.Errorf("entries = %q, history_truncated = %v, note = %q; want wanted.old, true and the skipped line named", got, res["history_truncated"], note)
+	}
+	args["limit"] = 1
+	if res, _ := filterLogs(t, app, args); res["history_truncated"] != nil {
+		t.Errorf("a filled limit reports history_truncated = %v", res["history_truncated"])
+	}
+}
+
 func TestLogFilterSaysWhenABackupHoldsOlderEntries(t *testing.T) {
 	app := newHistoryApp(t, func(f *os.File) {
 		if err := os.WriteFile(f.Name()+".1", []byte(`{"msg":"wanted.rotated"}`+"\n"), 0o600); err != nil {
