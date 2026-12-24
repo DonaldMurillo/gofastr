@@ -10,6 +10,8 @@ import (
 	"os/signal"
 	"strings"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/childexit"
 )
 
 // ExecGracePeriod is how long Run waits for a plugin process to exit cleanly
@@ -187,7 +189,7 @@ func hasNonEmptyEnv(environ []string, name string) bool {
 }
 
 func exitCodeFromWait(err error, interrupted bool) int {
-	if err == nil {
+	if childexit.Err(err) == nil {
 		return 0
 	}
 	var exitErr *exec.ExitError

@@ -17,6 +17,7 @@ covers:
   - bom
   - procalive
   - procgroup
+  - childexit
   - sdlisten
   - localrun
   - desktop

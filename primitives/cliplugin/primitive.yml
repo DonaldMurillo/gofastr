@@ -50,6 +50,10 @@ invariants:
     enforced_by:
       - test: core/cliplugin.TestProbeRejectsProtocolMismatchAndScrubsStderr
       - test: core/cliplugin.TestProbeWaitIsBoundedAndOversizedManifestRefused
+  - id: left-running-program-keeps-the-exit
+    rule: Run returns the plugin's own exit code when the plugin leaves a program holding its output pipe, and keeps the output written so far.
+    enforced_by:
+      - test: core/cliplugin.TestRunReportsItsOwnExitWithAProgramLeftRunning
   - id: registry-locked-and-owner-only
     rule: User registry updates run inside one lock-protected read-modify-write transaction and refuse symlinks or group/world-writable files and directories.
     enforced_by:

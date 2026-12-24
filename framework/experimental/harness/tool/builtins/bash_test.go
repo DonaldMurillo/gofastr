@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/childexit/childexittest"
 )
 
 func skipNonUnix(t *testing.T) {
@@ -84,6 +86,40 @@ func TestBashTimeoutEndsPipeHolder(t *testing.T) {
 	}
 	if !res.IsError || !strings.Contains(res.Content[0].Text, "timeout") {
 		t.Fatalf("expected a timeout error, got %+v", res)
+	}
+}
+
+// A command that starts a dev server with & and exits has finished: its own
+// exit status is the result, with what it printed, even when the timeout
+// passes while Bash waits for the output the server still holds.
+func TestBashReportsItsOwnExitWithAProgramLeftRunning(t *testing.T) {
+	skipNonUnix(t)
+	old := bashWaitDelay
+	bashWaitDelay = 4 * time.Second
+	t.Cleanup(func() { bashWaitDelay = old })
+	for name, tc := range map[string]struct {
+		cmd       string
+		timeoutMs int
+		want      string
+	}{
+		"worked":                     {"sleep 60 & echo $!", 0, ""},
+		"failed":                     {"sleep 60 & echo $!; exit 3", 0, "Bash: exit code 3\nOutput:\n"},
+		"worked, then timeout spent": {"sleep 60 & echo $!", 3000, ""},
+		"failed, then timeout spent": {"sleep 60 & echo $!; exit 3", 3000, "Bash: exit code 3\nOutput:\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			res, err := (Bash{}).Run(context.Background(), mustCall(t, map[string]any{"cmd": tc.cmd, "timeout_ms": tc.timeoutMs}), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := res.Content[0].Text
+			pid := got[strings.LastIndexByte(strings.TrimSpace(got), '\n')+1:]
+			childexittest.WantRunning(t, pid)
+			if got != tc.want+pid || res.IsError != (tc.want != "") {
+				t.Errorf("IsError %v, %q; want %q and the output", res.IsError, got, tc.want)
+			}
+		})
 	}
 }
 

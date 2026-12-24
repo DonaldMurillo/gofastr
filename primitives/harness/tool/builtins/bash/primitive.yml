@@ -27,6 +27,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/tool/builtins.TestBashOutputIsCapped
       - test: framework/experimental/harness/tool/builtins.TestCappedWriterNotesTruncationAtAnExactBoundary
+  - id: left-running-program-keeps-the-exit
+    rule: A command that exits by itself and leaves a program holding its output is answered by its own exit status with the output so far, even when the timeout passes while Bash waits for that output, and the program is not killed.
+    enforced_by:
+      - test: framework/experimental/harness/tool/builtins.TestBashReportsItsOwnExitWithAProgramLeftRunning
 decisions:
   - id: blocklist-is-defense-in-depth
     date: 2026-11-18
