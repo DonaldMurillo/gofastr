@@ -71,6 +71,7 @@ var (
 	ReasonNotTimestamp             = i18n.Define("validation.not_timestamp", "must be a valid RFC 3339 timestamp")
 	ReasonNotDate                  = i18n.Define("validation.not_date", "must be a valid date (YYYY-MM-DD)")
 	ReasonNotJSON                  = i18n.Define("validation.not_json", "must be valid JSON")
+	ReasonJSONNumberRange          = i18n.Define("validation.json_number_range", "must hold no number with more than {{integer}} digits before the decimal point or {{fraction}} after it")
 	ReasonNotReference             = i18n.Define("validation.not_reference", "must be a string reference")
 	ReasonEmptyReference           = i18n.Define("validation.empty_reference", "must be a non-empty reference")
 	ReasonNotPath                  = i18n.Define("validation.not_path", "must be a string path or URL")

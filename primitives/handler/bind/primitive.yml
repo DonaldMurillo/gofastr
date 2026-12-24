@@ -21,6 +21,12 @@ invariants:
       - test: core/handler.TestBodyCannotWriteNestedSourceOwnedField
       - test: core/handler.TestBodyWritesJsonFieldOverPromotedSourceField
       - test: core/handler.TestToolParamsCannotWriteSourceOwnedField
+  - id: body-fields-match-the-decoder
+    rule: Which field a body key can write comes from one list per type, built as encoding/json builds its own, with structs embedded or tagged ",embed" promoted at every depth; the walk that keeps a body and an MCP tool param off header, query and path fields asks it, enters maps, lists and a list at the top, and runs whenever the type can reach such a field. In that walk a key that matches no name exactly and fits several only by case is refused, since Go's two decoders pick different ones.
+    enforced_by:
+      - test: core/handler.TestBodyCannotReachSourceOwnedField
+      - test: core/handler.TestJSONFieldsMatchTheDecoder
+    judge: Does this change decide which struct field a JSON key writes with a walk of its own instead of jsonFieldsOf?
   - id: body-only-for-json
     rule: The body is decoded only under a Content-Type whose parsed media type is application/json or ends in +json, for struct and non-struct destinations alike, and capped at 1 MiB with a larger body a 413 that keeps the *http.MaxBytesError.
     enforced_by:
