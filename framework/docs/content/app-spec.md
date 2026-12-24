@@ -82,6 +82,16 @@ app:
       surface: "#111827"
 ```
 
+### Database
+
+`app.db.driver` is `sqlite` or `postgres`. Leave it out and a `postgres://` or
+`postgresql://` `app.db.url` picks Postgres; anything else picks SQLite. The
+generated app, its e2e tests and `gofastr migrate generate` all read it this
+way. Name the driver when the URL does not show the engine, as with
+`url: ${DATABASE_URL}`. A Postgres keyword string
+(`host=db dbname=notes`) with no driver is refused. `DB_DRIVER` and
+`DATABASE_URL` replace both values when the app starts.
+
 ### API prefix and route ownership
 
 - `app.api_prefix` defaults to `"api"`, mounting entity JSON APIs at `/api/<table>` so bare `/<table>` paths stay free for HTML screens. MCP tools, OpenAPI, and generated `entityui` screens follow the prefix automatically. The prefix is cleaned the way the framework mounts it, so `v1/api`, `/v1/api/`, `v1//api` and `./v1/api` all mount at `/v1/api`, and generated screens, the PWA deny list and the route checks use that one path.
@@ -253,14 +263,14 @@ By default, `gofastr generate app` writes a flat `package main` at the module ro
 - `main.go` — entrypoint and server startup; `main` calls `framework.MainFunc(buildApp)`, so the built binary also runs `./app migrate`, and `buildApp` holds the setup ([deploy](deploy.md#running-migrations-from-the-app-binary))
 - `app.go` — `RegisterGenerated` wiring (DB, auth, theme, admin, entityui); it returns the auth battery's setup error, and `buildApp` returns it to `framework.MainFunc`
 - `screens_register.go` — mounts every screen in declaration order
-- `screen_<name>.go` — one file per screen; screens bound to an entity share `screen_<entity>_crud.go`
-- `entities/` — one `<entity>.go` per entity plus `register.go` and `events.go`
+- `screen_<name>.go` — one file per screen; screens bound to an entity share `screen_<entity>_crud.go`. `gofastr validate` warns about a screen named like a test or a system, such as `smoke_test` or `maintenance_windows`: Go leaves such a file out of other builds, where the page answers 404
+- `entities/` — one `<entity>.go` per entity plus `register.go` and `events.go`. Go builds a file such as `user_windows.go` on one system only and `notes_test.go` only in tests, so an entity with a name like that gets `user_windows_.go`
 - `extensions.go` — always written; holds the `entityui` extensions you add beside the generated screens
 - `stubs.go` — written when the spec declares hooks, middleware, plugins, helpers, or a seed. Endpoint handlers go in the file each endpoint names
 
 ## Seed data (`seed:`)
 
-The generated app inserts a `seed:` block's rows the first time it starts with an empty table, through the same checks as a create request. One refused row stops the start, so `gofastr validate` refuses such a row first, naming the entity and the field.
+The generated app inserts a `seed:` block's rows the first time it starts with an empty table, through the same checks as a create request. One refused row stops the start, so `gofastr validate` refuses such a row first, naming the entity and the field. Each entity's rows are written in one transaction, so a start that stops partway leaves none of them and the next start tries again. A `before_create` hook of yours that reads through the app's own database does not see the rows before it in that transaction.
 
 ```yaml
 seed:
@@ -322,6 +332,10 @@ The same approach applies when an existing owned screen file needs a new
 screen declaration; edit an existing screen and registration directly to
 resolve a route collision. `gofastr pack` is a lossy snapshot and must not
 be used as an edit/regenerate sync loop over an owned app.
+
+When a project still has `entities/user_windows.go` from an earlier release,
+`--add` keeps that file and asks you to rename it to
+`entities/user_windows_.go`; `--force` replaces it.
 
 ## Quick scaffolds (`generate entity`/`screen`)
 
