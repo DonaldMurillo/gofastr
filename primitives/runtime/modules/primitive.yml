@@ -64,6 +64,7 @@ invariants:
       - test: framework/uihost.TestTimeChoiceKeepsEdits
       - test: framework/uihost.TestTimeChoiceDuringBack
       - test: framework/uihost.TestTimeChoiceDuringAFailedLoad
+      - test: framework/uihost.TestTimeChoiceDuringAJump
       - test: framework/uihost.TestSecondTimeChoiceIsNotLost
       - test: framework/uihost.TestTimeChoiceReachesKeptPages
       - test: framework/uihost.TestTimeChoiceFocus
