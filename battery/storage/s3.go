@@ -2,13 +2,17 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/upload"
 )
 
-// S3Client is a minimal interface for S3-compatible operations.
+// S3Client is a minimal interface for S3-compatible operations. GetObject
+// returns an error for a missing object, never a reader that fails later.
 type S3Client interface {
 	PutObject(ctx context.Context, bucket, key string, r io.Reader, size int64, contentType string) error
 	GetObject(ctx context.Context, bucket, key string) (io.ReadCloser, error)
@@ -94,7 +98,9 @@ func (s *S3Storage) Delete(ctx context.Context, key string) error {
 	return s.Client.DeleteObject(ctx, s.Bucket, key)
 }
 
-// Get returns a ReadCloser for the S3 object identified by key.
+// Get returns a ReadCloser for the S3 object identified by key. When the
+// client's GetObject fails, one HeadObject decides whether the error wraps
+// upload.ErrNotFound.
 func (s *S3Storage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	if err := validateKey(key); err != nil {
 		return nil, err
@@ -102,7 +108,14 @@ func (s *S3Storage) Get(ctx context.Context, key string) (io.ReadCloser, error) 
 	if s.Client == nil {
 		return nil, fmt.Errorf("storage: s3 client not configured")
 	}
-	return s.Client.GetObject(ctx, s.Bucket, key)
+	rc, err := s.Client.GetObject(ctx, s.Bucket, key)
+	if err == nil || errors.Is(err, upload.ErrNotFound) {
+		return rc, err
+	}
+	if exists, headErr := s.Client.HeadObject(ctx, s.Bucket, key); headErr == nil && !exists {
+		return nil, fmt.Errorf("%w: %q: %w", upload.ErrNotFound, key, err)
+	}
+	return nil, err
 }
 
 // Exists reports whether an S3 object exists for the given key.

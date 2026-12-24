@@ -51,6 +51,14 @@ invariants:
     rule: A restart asked of the loop reaches it once with its id, and one asked of an earlier loop is dropped.
     enforced_by:
       - test: internal/devstate.TestRestartRequestReachesTheLoopOnce
+  - id: restart-requests-at-once-share-an-id
+    rule: Callers that ask for a restart at the same moment, in one process or several, get the id the loop answers, because a request is looked for and written under one file lock.
+    enforced_by:
+      - test: internal/devstate.TestRestartRequestsAtOnceShareOneID
+  - id: a-build-marker-starts-a-line
+    rule: The line that marks a new build in the output starts on its own line, also when the output before it did not end one, so the current build's output holds nothing of an earlier build.
+    enforced_by:
+      - test: internal/devstate.TestOutputOfABuildStartsAfterAnUnfinishedLine
   - id: since-returns-what-came-after
     rule: Since returns only what was printed after its mark, as plain text, and all of it that the two output files still hold, however often they rotated.
     enforced_by:
