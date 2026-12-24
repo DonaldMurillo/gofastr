@@ -48,6 +48,19 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestTopoSortViews_SharedDependency
       - test: framework/migrate.TestSweepObjectsViewDependentsAreTransitive
+  - id: view-dependencies-match-without-case
+    rule: A view's DependsOn names another view of the plan without regard to ASCII case, as both engines read a bare name, both when views are ordered and when a view's dependents are listed.
+    enforced_by:
+      - test: framework/migrate.TestViewDependsOnIgnoresCase
+  - id: view-dependencies-match-the-default-schema
+    rule: A view's DependsOn and Name match with or without the default schema (public.v on Postgres, main.v on SQLite), when views are ordered at boot and in a generated file and when removed views are dropped.
+    enforced_by:
+      - test: framework/migrate.TestViewDependsOnTheDefaultSchema
+  - id: one-view-per-name
+    rule: Two views of a plan whose names match without case or the default schema are refused with an error naming both when they would create different objects, at boot and by a generated file; when they would create the same one, the first name is kept with the DependsOn of both, and a snapshot that holds both spellings recreates the view instead of dropping it.
+    enforced_by:
+      - test: framework/migrate.TestTwoViewsWithOneNameAreRefused
+      - test: framework/migrate.TestOneViewDeclaredTwiceIsKept
   - id: postgres-view-replace-falls-back
     rule: On Postgres boot drops the plan's views that read a materialized view or a view whose kind changed before recreating it, and a CREATE OR REPLACE VIEW Postgres refuses is retried as drop and create under a savepoint.
     enforced_by:

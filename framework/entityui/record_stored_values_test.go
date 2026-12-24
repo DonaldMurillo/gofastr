@@ -68,8 +68,8 @@ func TestDecimalStepAdmitsStoredValue(t *testing.T) {
 // the column's four; the step follows it.
 func TestDecimalStepFollowsFinerValue(t *testing.T) {
 	for val, want := range map[string]float64{"19.995": 1e-4, "3.14159": 1e-5, "7": 1e-4, "1.23456e3": 1e-4, "0.1234567890123456": 1e-4} {
-		if got := decimalStep(val); got != want {
-			t.Errorf("decimalStep(%q) = %g, want %g", val, got, want)
+		if got := numberStep(schema.Field{Type: schema.Decimal}, val); got != want {
+			t.Errorf("numberStep(%q) = %g, want %g", val, got, want)
 		}
 	}
 	x := storedValuesUI(t, map[string]any{"id": "d1", "price": "3.14159"})

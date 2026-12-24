@@ -192,6 +192,38 @@ invariants:
       - test: framework/migrate.TestUniqueFieldNameCollisions
       - test: framework/migrate.TestSweepCorePivotIndexNameIsClaimed
       - test: framework/migrate.TestSweepCoreIndexNamesCompareCut
+  - id: changed-index-is-replaced-by-the-diff
+    rule: DiffSchema drops and creates an index the database holds under a declared name with another uniqueness or other columns, putting back the Postgres foreign keys that sit on it, and leaves a partial index alone unless the declared one is unique and it is not. A replacement that lets rows repeat which the old unique index refused is Destructive. Such an index is not also dropped as a single-column unique that nobody declares. On Postgres it is replaced before a column it holds is dropped, and a table SQLite rebuilds replaces none.
+    enforced_by:
+      - test: framework/migrate.TestChangedIndexIsReplacedByDiff
+      - test: framework/migrate.TestDiffReplacesOnlyDeclarableIndexes
+      - test: framework/migrate.TestDiffReplacesAnIndexUnderAForeignKey
+      - test: framework/migrate.TestDiffReplacesAConstraintsIndex
+      - test: framework/migrate.TestDiffKeepsAPartialUniqueIndex
+      - test: framework/migrate.TestGivingUpUniquenessIsDestructive
+      - test: framework/migrate.TestMovingAUniqueIndexIsDestructive
+      - test: framework/migrate.TestDiffReplacesAnIndexOverADroppedColumn
+      - test: framework/migrate.TestReplacedSingleColumnIndexIsNoStaleUnique
+      - test: framework/migrate.TestInvalidIndexIsReplaced
+      - test: framework/migrate.TestRebuiltTableReplacesNoIndex
+  - id: boot-warns-of-a-unique-index-not-in-force
+    rule: Boot drops no index; it logs one warning per declared unique index that the database lacks, holds without its uniqueness or holds on other columns, naming the table, the index and the way out, and none for an index that is partial, on an expression, or different only in column order, direction or the 63-byte cut of its name.
+    enforced_by:
+      - test: framework/migrate.TestChangedIndexIsReplacedByDiff
+      - test: framework/migrate.TestBootWarnsWhenAnIndexNameIsTaken
+      - test: framework/migrate.TestBootAcceptsHarmlessIndexDifference
+      - test: framework/migrate.TestBootWarnsOncePerSharedTable
+  - id: boot-warns-of-a-missing-foreign-key
+    rule: Boot adds no foreign key to a table that is already there; after its changes it logs one warning per declared foreign key that the database lacks or holds with another target or ON DELETE action, naming the table, the key and the way out, and none for a key held under another name, for a relation that declares no key on its own table, for the owner column or for an unmanaged entity's table.
+    enforced_by:
+      - test: framework/migrate.TestBootWarnsOfAMissingForeignKey
+      - test: framework/migrate.TestBootWarnsOfAForeignKeyWithAnotherAction
+      - test: framework/migrate.TestBootAcceptsTheForeignKeysThereAre
+  - id: unqualified-table-shares-its-schemas-index-names
+    rule: The index-name check puts a table named without a schema in main on SQLite and, on Postgres, in the connection's current schema for boot and DiffSchema and in public for a generated file, so naming the schema on one table hides no clash with a table that leaves it off, and two spellings of one table claim one index.
+    enforced_by:
+      - test: framework/migrate.TestIndexNameSharedAcrossSpellingsRefused
+      - test: framework/migrate.TestIndexNamesInOtherSchemasBoot
   - id: seeds-run-once
     rule: RunSeeds probes the dialect only when some entity has a Seed, runs each Seed once across replicas under the seed lock (a Postgres advisory lock distinct from the migration lock, skipped with a warning on a one-connection pool; a leased row on SQLite), stops between seeds once ctx is cancelled, and records a seed that ran on a context that outlives the cancel, a second record being a no-op.
     enforced_by:
@@ -216,6 +248,10 @@ invariants:
       - test: framework/migrate.TestKeywordTableKeyChangeAtBoot
       - test: framework/migrate.TestLiveSQLiteRebuildKeepsTriggers
       - test: framework/migrate.TestRepairOwnerFKQualifiedTable
+  - id: long-pivot-columns-read-as-cut
+    rule: On Postgres the boot check of a generated pivot, DiffSchema and a key change compare the pivot's live columns, key and foreign keys with the declared link columns by names cut to 63 bytes, so an app with a longer link column boots again and can change the key behind it.
+    enforced_by:
+      - test: framework/migrate.TestLongPivotColumnsConverge
   - id: long-postgres-names-read-as-cut
     rule: A table, column or key name past 63 bytes is looked up on Postgres under its first 63 bytes and read back under the declared name, so it converges instead of being added or dropped on every boot.
     enforced_by:

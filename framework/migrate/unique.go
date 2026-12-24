@@ -65,6 +65,35 @@ func uniqueIndexName(ent *entity.Entity, col string) (string, error) {
 	return name, nil
 }
 
+func (d *entityDiff) renameUniqueIndex(oldName, newName, qcol string) error {
+	if f, _ := declaredField(d.ent, newName); !f.Unique || d.env == nil {
+		return nil
+	}
+	if prev, known := lookupKeyCase(d.env.uniques, d.ent.GetTable()); known && !keyHas(prev, oldName) {
+		return nil
+	}
+	from, err := uniqueIndexName(d.ent, oldName)
+	if err != nil {
+		return err
+	}
+	to, err := uniqueIndexName(d.ent, newName)
+	if err != nil {
+		return err
+	}
+	move := func(from, to string) string {
+		if d.dialect == DialectSQLite {
+			return dropIndexSQL(d.qtable, from) + ";\n" + createNewUniqueIndexSQL(d.dialect, to, d.qtable, qcol)
+		}
+		return renameIndexSQL(d.qtable, from, to)
+	}
+	d.changes = append(d.changes, SchemaChange{
+		Summary: fmt.Sprintf("%s: rename unique index %s → %s", d.ent.GetName(), from, to),
+		SQL:     move(from, to),
+		Down:    move(to, from),
+	})
+	return nil
+}
+
 // uniqueFlipChanges compares ent's unique columns with prevUnique for the
 // columns live already holds; cleared names the columns no longer Unique.
 func uniqueFlipChanges(ent *entity.Entity, dialect Dialect, qtable string, liveLower, renameOldByNew map[string]string, prevUnique []string) (adds, drops []SchemaChange, cleared []string, err error) {
@@ -129,6 +158,14 @@ BEGIN
 END $$`, quoteSQLLiteral(qtable), quoteSQLLiteral(asciicase.Lower(oldCol)), quoteSQLLiteral(asciicase.Lower(col)))
 }
 
+func createNewUniqueIndexSQL(dialect Dialect, name, qtable, qcol string) string {
+	return createNewSQL(createIndexSQL(dialect, true, name, qtable, ddlIdent(qcol)))
+}
+
+func createNewSQL(ddl string) string {
+	return strings.Replace(ddl, " IF NOT EXISTS", "", 1)
+}
+
 // ensureUniqueIndexes gives every Unique column of an existing table that
 // no single-column unique index covers a unique index.
 func ensureUniqueIndexes(ctx context.Context, q execQueryer, ent *entity.Entity, dialect Dialect) error {
@@ -153,7 +190,7 @@ func ensureUniqueIndexes(ctx context.Context, q execQueryer, ent *entity.Entity,
 		return fmt.Errorf("read unique indexes of %s: %w", ent.GetTable(), err)
 	}
 	for _, c := range cols {
-		if !present[strings.ToLower(c)] || covered[strings.ToLower(c)] || (dialect == DialectPostgres && covered[pgIdentCut(strings.ToLower(c))]) {
+		if !present[strings.ToLower(c)] || holdsColumn(covered, c, dialect) {
 			continue
 		}
 		qcol, err := query.SafeIdent(c)
@@ -164,54 +201,23 @@ func ensureUniqueIndexes(ctx context.Context, q execQueryer, ent *entity.Entity,
 		if err != nil {
 			return err
 		}
-		ddl := strings.Replace(createIndexSQL(dialect, true, name, qtable, ddlIdent(qcol)), " IF NOT EXISTS", "", 1)
-		if _, err := q.ExecContext(ctx, ddl); err != nil {
+		if _, err := q.ExecContext(ctx, createNewUniqueIndexSQL(dialect, name, qtable, qcol)); err != nil {
 			return fmt.Errorf("%s.%s is declared unique, and its unique index %s could not be created (do rows repeat a value, or does another table hold an index of that name? a unique index of another name on the column alone also counts): %w", ent.GetTable(), c, name, err)
 		}
 	}
 	return nil
 }
 
-// liveUniqueColumns returns the lower-cased columns of table that a valid,
-// non-partial unique index on that column alone covers.
 func liveUniqueColumns(ctx context.Context, q queryer, table string, dialect Dialect) (map[string]bool, error) {
-	out := map[string]bool{}
-	if dialect == DialectPostgres {
-		refs, args := pgTableRefs([]string{table})
-		rows, err := q.QueryContext(ctx, fmt.Sprintf(`
-			SELECT a.attname
-			FROM %s
-			JOIN pg_namespace n ON n.nspname = coalesce(t.s, current_schema())
-			JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = t.n
-			JOIN pg_index i ON i.indrelid = c.oid AND i.indisunique AND i.indisvalid
-				AND i.indnkeyatts = 1 AND i.indpred IS NULL AND i.indexprs IS NULL
-			JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = i.indkey[0]
-		`, refs), args...)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var col string
-			if err := rows.Scan(&col); err != nil {
-				return nil, err
-			}
-			out[strings.ToLower(col)] = true
-		}
-		return out, rows.Err()
-	}
-	indexes, err := sqliteIndexColumns(ctx, q, table, func(unique, partial int) bool {
-		return unique == 1 && partial == 0
-	}, false)
-	if err != nil {
-		return nil, err
-	}
-	for _, cols := range indexes {
-		if len(cols) == 1 && cols[0] != nil && *cols[0] != "" {
-			out[strings.ToLower(*cols[0])] = true
-		}
-	}
-	return out, nil
+	indexes, err := liveIndexes(ctx, q, []string{table}, dialect)
+	return uniquesAlone(indexes[table]), err
+}
+
+// holdsColumn reports whether cols, read from the database in lower case and
+// cut at 63 bytes on Postgres, holds col.
+func holdsColumn(cols map[string]bool, col string, dialect Dialect) bool {
+	low := strings.ToLower(col)
+	return cols[low] || (dialect == DialectPostgres && cols[pgIdentCut(low)])
 }
 
 func hasCompositeUnique(ent *entity.Entity) bool {
@@ -220,15 +226,10 @@ func hasCompositeUnique(ent *entity.Entity) bool {
 	})
 }
 
-// staleUniqueColumns returns the columns of ent's composite unique indexes
-// that liveUnique holds unique alone while ent declares them unique alone
-// nowhere.
-func staleUniqueColumns(ent *entity.Entity, liveUnique map[string]bool, dialect Dialect) []string {
+func uniqueAlone(ent *entity.Entity) map[string]bool {
 	alone := map[string]bool{}
-	for _, f := range ent.GetFields() {
-		if f.Unique {
-			alone[strings.ToLower(f.Name)] = true
-		}
+	for _, c := range uniqueColumns(ent) {
+		alone[strings.ToLower(c)] = true
 	}
 	if key := ent.KeyColumns(); len(key) == 1 {
 		alone[strings.ToLower(key[0])] = true
@@ -238,6 +239,14 @@ func staleUniqueColumns(ent *entity.Entity, liveUnique map[string]bool, dialect 
 			alone[strings.ToLower(idx.Columns[0])] = true
 		}
 	}
+	return alone
+}
+
+// staleUniqueColumns returns the columns of ent's composite unique indexes
+// that liveUnique holds unique alone while ent declares them unique alone
+// nowhere.
+func staleUniqueColumns(ent *entity.Entity, liveUnique map[string]bool, dialect Dialect) []string {
+	alone := uniqueAlone(ent)
 	var out []string
 	for _, idx := range ent.Config.Indices {
 		if !idx.Unique || idx.Expression != "" || len(idx.Columns) < 2 {
@@ -245,37 +254,27 @@ func staleUniqueColumns(ent *entity.Entity, liveUnique map[string]bool, dialect 
 		}
 		for _, c := range idx.Columns {
 			low := strings.ToLower(c)
-			if alone[low] {
+			if alone[low] || !holdsColumn(liveUnique, c, dialect) {
 				continue
 			}
-			if liveUnique[low] || (dialect == DialectPostgres && liveUnique[pgIdentCut(low)]) {
-				alone[low] = true
-				out = append(out, c)
-			}
+			alone[low] = true
+			out = append(out, c)
 		}
 	}
 	return out
 }
 
-func readStaleUniques(ctx context.Context, q queryer, ent *entity.Entity, dialect Dialect) ([]string, error) {
-	if !hasCompositeUnique(ent) {
-		return nil, nil
-	}
-	qtable, err := query.SafeIdent(ent.GetTable())
-	if err != nil {
-		return nil, fmt.Errorf("invalid table name %q: %w", ent.GetTable(), err)
-	}
-	covered, err := liveUniqueColumns(ctx, q, qtable, dialect)
-	if err != nil {
-		return nil, fmt.Errorf("read unique indexes of %s: %w", ent.GetTable(), err)
-	}
-	return staleUniqueColumns(ent, covered, dialect), nil
-}
-
 func refuseStaleUniques(ctx context.Context, q queryer, ent *entity.Entity, dialect Dialect) error {
-	stale, err := readStaleUniques(ctx, q, ent, dialect)
-	if err != nil || len(stale) == 0 {
-		return err
+	if !hasCompositeUnique(ent) {
+		return nil
+	}
+	covered, err := liveUniqueColumns(ctx, q, ent.GetTable(), dialect)
+	if err != nil {
+		return fmt.Errorf("read unique indexes of %s: %w", ent.GetTable(), err)
+	}
+	stale := staleUniqueColumns(ent, covered, dialect)
+	if len(stale) == 0 {
+		return nil
 	}
 	cols := make([]string, len(stale))
 	for i, c := range stale {
@@ -283,7 +282,7 @@ func refuseStaleUniques(ctx context.Context, q queryer, ent *entity.Entity, dial
 	}
 	return fmt.Errorf("%s is unique on its own in the database, but the entity declares it unique only within a composite unique index, "+
 		"so a value one row holds is refused for every other owner or tenant: boot does not drop a unique constraint; "+
-		"apply DiffSchema's changes with ApplySchemaDiffWithOptions (AllowDestructive on SQLite, where the table is rebuilt), "+
+		"apply DiffSchema's changes with ApplySchemaDiffWithOptions (AllowDestructive on SQLite, where the table is rebuilt, and for an index you changed under its own name), "+
 		"or drop it in a reviewed migration",
 		strings.Join(cols, ", "))
 }
