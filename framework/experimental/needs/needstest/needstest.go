@@ -74,7 +74,7 @@ func importsOf(t testing.TB, name string) (out []string) {
 		}
 		out = append(out, path)
 		for _, name := range environment[path] {
-			if names(file, name) {
+			if uses(file, localName(spec, path), name) {
 				out = append(out, path+"."+name)
 			}
 		}
@@ -82,10 +82,23 @@ func importsOf(t testing.TB, name string) (out []string) {
 	return out
 }
 
-func names(file *ast.File, name string) (found bool) {
+func localName(spec *ast.ImportSpec, path string) string {
+	if spec.Name != nil {
+		return spec.Name.Name
+	}
+	return path[strings.LastIndexByte(path, '/')+1:]
+}
+
+// uses reports whether file names pkg.name. After a dot import any name like it counts.
+func uses(file *ast.File, pkg, name string) (found bool) {
 	ast.Inspect(file, func(n ast.Node) bool {
-		id, ok := n.(*ast.Ident)
-		found = found || ok && id.Name == name
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			of, ok := n.X.(*ast.Ident)
+			found = found || ok && of.Name == pkg && n.Sel.Name == name
+		case *ast.Ident:
+			found = found || pkg == "." && n.Name == name
+		}
 		return !found
 	})
 	return found

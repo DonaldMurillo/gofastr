@@ -727,6 +727,10 @@ func wantTool(t *testing.T, server *mcp.Server, when string, want bool) {
 }
 
 func TestTheToolFollowsIntrospection(t *testing.T) {
+	ownRoutes := func(server *mcp.Server) error {
+		return server.RegisterTool("app_routes", "The app's own.", map[string]any{"type": "object"},
+			func(context.Context, map[string]any) (any, error) { return "mine", nil })
+	}
 	for name, tc := range map[string]struct {
 		dev  string
 		opts []framework.AppOption
@@ -735,6 +739,7 @@ func TestTheToolFollowsIntrospection(t *testing.T) {
 		kept bool
 	}{
 		"left out":     {},
+		"a namesake":   {opts: []framework.AppOption{framework.WithMCPTools(ownRoutes)}},
 		"with it":      {opts: []framework.AppOption{framework.WithMCPIntrospection()}, want: true, kept: true},
 		"the dev loop": {dev: "1", want: true},
 	} {
