@@ -24,8 +24,22 @@ import (
 //
 //gofastr:test-reads /go.mod vendor/
 func TestModuleZipRetainsEmbeddedFiles(t *testing.T) {
-	goModPath := filepath.Join("..", "..", "..", "go.mod")
-	goModBytes, err := os.ReadFile(goModPath)
+	modPath, goModBytes := readRepoGoMod(t)
+	pkgDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	const pkgRel = "framework/experimental/webmcp"
+
+	zipFiles := buildPackageModuleZip(t, modPath, pkgRel, pkgDir, goModBytes)
+	embedded := packageEmbedFiles(t, pkgDir)
+	assertZipRetainsFiles(t, pkgRel, pkgDir, zipFiles, embedded)
+	assertZipRetainsFiles(t, pkgRel, pkgDir, zipFiles, []string{"vendor/polyfill.js", "vendor/LICENSE"})
+}
+
+func readRepoGoMod(t *testing.T) (string, []byte) {
+	t.Helper()
+	goModBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "go.mod"))
 	if err != nil {
 		t.Fatalf("read repo go.mod: %v", err)
 	}
@@ -33,14 +47,11 @@ func TestModuleZipRetainsEmbeddedFiles(t *testing.T) {
 	if err != nil || mf.Module == nil {
 		t.Fatalf("parse repo go.mod: %v", err)
 	}
-	modPath := mf.Module.Mod.Path
+	return mf.Module.Mod.Path, goModBytes
+}
 
-	pkgDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
-	const pkgRel = "framework/experimental/webmcp"
-
+func buildPackageModuleZip(t *testing.T, modPath, pkgRel, pkgDir string, goModBytes []byte) map[string]*zip.File {
+	t.Helper()
 	// Mirror go.mod and this package into a temporary module root so
 	// modzip.CreateFromDir runs the exact rules (including the Go version in
 	// go.mod) that proxy.golang.org and `go` apply when creating a module zip.
@@ -67,7 +78,11 @@ func TestModuleZipRetainsEmbeddedFiles(t *testing.T) {
 	for _, zf := range zr.File {
 		zipFiles[strings.TrimPrefix(zf.Name, prefix)] = zf
 	}
+	return zipFiles
+}
 
+func packageEmbedFiles(t *testing.T, pkgDir string) []string {
+	t.Helper()
 	bp, err := build.Default.ImportDir(pkgDir, 0)
 	if err != nil {
 		t.Fatalf("build.ImportDir: %v", err)
@@ -75,63 +90,57 @@ func TestModuleZipRetainsEmbeddedFiles(t *testing.T) {
 	if len(bp.EmbedPatterns) == 0 {
 		t.Fatal("expected //go:embed patterns in package webmcp, found none")
 	}
-
-	embedded := resolveEmbedPatterns(t, pkgDir, bp.EmbedPatterns)
-	if len(embedded) == 0 {
+	pkgFS := os.DirFS(pkgDir)
+	seen := make(map[string]bool)
+	var out []string
+	for _, raw := range bp.EmbedPatterns {
+		out = appendEmbedPattern(t, pkgFS, raw, seen, out)
+	}
+	if len(out) == 0 {
 		t.Fatal("resolved zero embedded files for package webmcp")
 	}
-	for _, rel := range embedded {
+	return out
+}
+
+func appendEmbedPattern(t *testing.T, pkgFS fs.FS, raw string, seen map[string]bool, out []string) []string {
+	t.Helper()
+	matches, err := fs.Glob(pkgFS, strings.TrimPrefix(raw, "all:"))
+	if err != nil {
+		t.Fatalf("glob embed pattern %q: %v", raw, err)
+	}
+	for _, m := range matches {
+		out = walkEmbedMatch(t, pkgFS, m, seen, out)
+	}
+	return out
+}
+
+func walkEmbedMatch(t *testing.T, pkgFS fs.FS, root string, seen map[string]bool, out []string) []string {
+	t.Helper()
+	err := fs.WalkDir(pkgFS, root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || seen[p] {
+			return err
+		}
+		seen[p] = true
+		out = append(out, p)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk embed match %q: %v", root, err)
+	}
+	return out
+}
+
+func assertZipRetainsFiles(t *testing.T, pkgRel, pkgDir string, zipFiles map[string]*zip.File, rels []string) {
+	t.Helper()
+	for _, rel := range rels {
 		wantPath := path.Join(pkgRel, rel)
 		zf, ok := zipFiles[wantPath]
 		if !ok {
-			t.Errorf("embedded file %s was omitted from the module zip", wantPath)
+			t.Errorf("file %s was omitted from the module zip", wantPath)
 			continue
 		}
 		assertZipFileMatchesDisk(t, zf, filepath.Join(pkgDir, filepath.FromSlash(rel)))
 	}
-
-	for _, extra := range []string{"vendor/polyfill.js", "vendor/LICENSE"} {
-		wantPath := path.Join(pkgRel, extra)
-		zf, ok := zipFiles[wantPath]
-		if !ok {
-			t.Errorf("required asset %s was omitted from the module zip", wantPath)
-			continue
-		}
-		assertZipFileMatchesDisk(t, zf, filepath.Join(pkgDir, filepath.FromSlash(extra)))
-	}
-}
-
-func resolveEmbedPatterns(t *testing.T, pkgDir string, patterns []string) []string {
-	t.Helper()
-	pkgFS := os.DirFS(pkgDir)
-	seen := make(map[string]bool)
-	var out []string
-	for _, raw := range patterns {
-		pat := strings.TrimPrefix(raw, "all:")
-		matches, err := fs.Glob(pkgFS, pat)
-		if err != nil {
-			t.Fatalf("glob embed pattern %q: %v", raw, err)
-		}
-		for _, m := range matches {
-			err := fs.WalkDir(pkgFS, m, func(p string, d fs.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
-				if d.IsDir() {
-					return nil
-				}
-				if !seen[p] {
-					seen[p] = true
-					out = append(out, p)
-				}
-				return nil
-			})
-			if err != nil {
-				t.Fatalf("walk embed match %q: %v", m, err)
-			}
-		}
-	}
-	return out
 }
 
 func assertZipFileMatchesDisk(t *testing.T, zf *zip.File, diskPath string) {
