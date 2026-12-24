@@ -45,28 +45,17 @@ func checksumOf(mig Migration) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (m *Migrator) ensureTrackingColumns(ctx context.Context, x connish, tbl string, ga bool) error {
-	adds := []struct{ col, def string }{
-		{"checksum", "TEXT NOT NULL DEFAULT ''"},
-		{"dirty", "BOOLEAN NOT NULL DEFAULT FALSE"},
+func (m *Migrator) ensureTrackingColumn(ctx context.Context, x connish, tbl, name, def string) error {
+	guard := ""
+	if m.dialect == DialectPostgres {
+		guard = "IF NOT EXISTS "
 	}
-	if ga {
-		adds = append(adds, struct{ col, def string }{"group_name", "TEXT NOT NULL DEFAULT ''"})
-	}
-	for _, a := range adds {
-		col := query.QuoteFolded(a.col)
-		var stmt string
-		if m.dialect == DialectPostgres {
-			stmt = fmt.Sprintf("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s %s", tbl, col, a.def)
-		} else {
-			stmt = fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", tbl, col, a.def)
+	stmt := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s%s %s", tbl, guard, query.QuoteFolded(name), def)
+	if _, err := x.ExecContext(ctx, stmt); err != nil {
+		if m.dialect != DialectPostgres && isDuplicateColumn(err) {
+			return nil
 		}
-		if _, err := x.ExecContext(ctx, stmt); err != nil {
-			if m.dialect != DialectPostgres && isDuplicateColumn(err) {
-				continue
-			}
-			return fmt.Errorf("migrate: backfill %s column: %w", a.col, err)
-		}
+		return fmt.Errorf("migrate: backfill %s column: %w", name, err)
 	}
 	return nil
 }
