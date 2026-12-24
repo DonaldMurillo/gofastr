@@ -145,13 +145,22 @@ func (a *App) Sites() []Site {
 	return out
 }
 
-// AddTool registers the read-only app_needs tool, which returns Sites.
+var errNoIntrospection = errors.New("needs: the app's introspection tools are off")
+
+// AddTool registers the read-only app_needs tool, which returns Sites. It is one of the app's introspection tools:
+// without framework.WithMCPIntrospection or the dev loop, no caller sees it.
 func (a *App) AddTool(server *mcp.Server) error {
 	return server.RegisterTool("app_needs",
 		"List what each hook, page, action and job registered through needs can read, write, queue and send, and what that sets off.",
 		map[string]any{"type": "object"},
 		func(context.Context, map[string]any) (any, error) { return map[string]any{"sites": a.Sites()}, nil },
-		mcp.WithAnnotations(mcp.Annotations{ReadOnlyHint: mcp.Bool(true)}))
+		mcp.WithAnnotations(mcp.Annotations{ReadOnlyHint: mcp.Bool(true)}),
+		mcp.WithToolGate(func(context.Context) error {
+			if !server.HasTool("app_routes") {
+				return errNoIntrospection
+			}
+			return nil
+		}))
 }
 
 // Change is the write an After hook runs on, decoded into T by its json tags.

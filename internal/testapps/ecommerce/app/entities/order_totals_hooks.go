@@ -17,7 +17,6 @@ func init() {
 		ordertotals.Register(Needs)
 		wireMail(app)
 		app.WithSeed(Needs.Check)
-		// app_needs reveals the app's shape too: remove it with WithMCPIntrospection (main.go).
 		app.WithSeed(func(context.Context) error { return Needs.AddTool(app.MCP) })
 	}})
 }

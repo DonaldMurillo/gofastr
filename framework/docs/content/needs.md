@@ -209,7 +209,7 @@ What a function was given stops working when the function returns, so a goroutin
 
 ## See what each function can reach
 
-`n.Sites()` lists each function with the tables it reads, the columns it writes, the jobs it queues and the messages it sends. `n.AddTool(app.MCP)` adds the same list to the app's [MCP server](mcp.md) as `app_needs`. Everyone who can call that server's tools can read it, whether or not the app uses `WithMCPIntrospection`. Compare the list in a test, and a change to what a function can reach shows up in review.
+`n.Sites()` lists each function with the tables it reads, the columns it writes, the jobs it queues and the messages it sends. `n.AddTool(app.MCP)` adds the same list to the app's [MCP server](mcp.md) as `app_needs`. It is one of the introspection tools: an app without `WithMCPIntrospection` shows it only under `gofastr dev`. Compare the list in a test, and a change to what a function can reach shows up in review.
 
 Each entry also says what it sets off, in `then`. A `Create` names the entity's hooks and an `Enqueue` names its job, so you can follow a request to the end:
 

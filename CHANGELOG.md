@@ -34,7 +34,7 @@ few lines, and link the PR or the docs page for the rest.
   start when the list breaks a rule, such as a route that writes past its
   caller or a job that sends mail inside a transaction. `Sites` and the
   `app_needs` MCP tool list what each function can reach and what that sets
-  off. No existing API changes. See
+  off; the tool needs `WithMCPIntrospection`. No existing API changes. See
   [Handlers that list what they need](framework/docs/content/needs.md).
 
 - **`core/hostenv` reads `GOFASTR_SECRET`, `GOFASTR_SETUP` and
