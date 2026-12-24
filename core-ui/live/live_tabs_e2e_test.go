@@ -25,13 +25,38 @@ func tabFake(t *testing.T, body func(f *fakeLive) string) *fakeLive {
 	return f
 }
 
-// tab opens the page in one more tab of ctx's browser.
+// tab opens the page in one more tab of ctx's browser, which notes the
+// streams it opens.
 func tab(t *testing.T, ctx context.Context, f *fakeLive) (context.Context, context.CancelFunc) {
 	t.Helper()
 	next, cancel := chromedp.NewContext(ctx)
 	t.Cleanup(cancel)
+	chromedptest.MustDo(t, next, chromedptest.Send(page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{
+		Source: `window.streams = []; window.EventSource = class extends EventSource { constructor(u) { super(u); window.streams.push(this); } }`}))
 	visit(t, next, f)
 	return next, cancel
+}
+
+// openTabs opens the page in n tabs and returns the one holding their stream
+// first. A later tab may hold it: it claims the stream when the holder takes
+// more than 50 ms to answer, as on a busy machine.
+func openTabs(t *testing.T, f *fakeLive, n int) []context.Context {
+	t.Helper()
+	root := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+	chromedptest.MustDo(t, root, chromedp.Navigate("about:blank"))
+	tabs := make([]context.Context, n)
+	for i := range tabs {
+		tabs[i], _ = tab(t, root, f)
+	}
+	oneStream(t, f)
+	i := slices.IndexFunc(tabs, func(ctx context.Context) bool {
+		return eval[bool](t, ctx, `window.streams.some((s) => s.readyState !== EventSource.CLOSED)`)
+	})
+	if i < 0 {
+		t.Fatal("no tab holds the stream")
+	}
+	tabs[0], tabs[i] = tabs[i], tabs[0]
+	return tabs
 }
 
 // oneStream waits until a single stream is open, and stays so.
@@ -66,14 +91,12 @@ func TestLiveTabsShareOneStream(t *testing.T) {
 // tab has taken over: the others still show it.
 func TestLiveTabsOutliveTheOneHoldingTheStream(t *testing.T) {
 	f := tabFake(t, listPage)
-	root := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
-	chromedptest.MustDo(t, root, chromedp.Navigate("about:blank"))
-	_, closeHolder := tab(t, root, f)
-	a, _ := tab(t, root, f)
-	b, _ := tab(t, root, f)
-	oneStream(t, f)
+	tabs := openTabs(t, f, 3)
+	holder, a, b := tabs[0], tabs[1], tabs[2]
 	n := f.streams()
-	closeHolder()
+	if err := chromedp.Cancel(holder); err != nil {
+		t.Fatal(err)
+	}
 	f.set("42", "priority", "urgent", true)
 	// Sooner than a tab would find out by asking (every 10 seconds).
 	if err := chromedptest.Poll(a, fmt.Sprintf(updated, 1), 5*time.Second); err != nil {
@@ -94,14 +117,8 @@ func TestLiveTabsOutliveTheOneHoldingTheStream(t *testing.T) {
 // a hand-over, not for an outage.
 func TestLiveTabsOutliveAHolderChangingPage(t *testing.T) {
 	f := tabFake(t, listPage)
-	root := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
-	holder, _ := chromedp.NewContext(root)
-	chromedptest.MustDo(t, root, chromedp.Navigate("about:blank"))
-	chromedptest.MustDo(t, holder, chromedptest.Send(page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{
-		Source: `window.streams = []; window.EventSource = class extends EventSource { constructor(u) { super(u); window.streams.push(this); } }`}))
-	visit(t, holder, f)
-	a, _ := tab(t, root, f)
-	oneStream(t, f)
+	tabs := openTabs(t, f, 2)
+	holder, a := tabs[0], tabs[1]
 	eval[any](t, a, `window.downs = 0; document.addEventListener('gofastr:sse-status', (e) => { if (!e.detail.connected) window.downs++; })`)
 	n := f.streams()
 	eval[any](t, holder, `for (const es of window.streams) es.dispatchEvent(new Event('error'));
@@ -120,9 +137,8 @@ func TestLiveTabsOutliveAHolderChangingPage(t *testing.T) {
 // answers nothing, so a tab in sight takes over; woken, it gives way.
 func TestLiveTabTakesOverFromAFrozenOne(t *testing.T) {
 	f := tabFake(t, listPage)
-	holder := open(t, f)
-	a, _ := tab(t, holder, f)
-	oneStream(t, f)
+	tabs := openTabs(t, f, 2)
+	holder, a := tabs[0], tabs[1]
 	n := f.streams()
 	eval[any](t, holder, `setTimeout(() => { for (const end = Date.now() + 6000; Date.now() < end;); }, 50)`)
 	time.Sleep(200 * time.Millisecond)
@@ -141,9 +157,8 @@ func TestLiveTabTakesOverFromOneTheBrowserFroze(t *testing.T) {
 	for name, unaware := range map[string]bool{"told": false, "untold": true} {
 		t.Run(name, func(t *testing.T) {
 			f := tabFake(t, listPage)
-			holder := open(t, f)
-			a, _ := tab(t, holder, f)
-			oneStream(t, f)
+			tabs := openTabs(t, f, 2)
+			holder, a := tabs[0], tabs[1]
 			n := f.streams()
 			if unaware {
 				eval[any](t, holder, `window.addEventListener('freeze', (e) => e.stopImmediatePropagation(), true)`)
