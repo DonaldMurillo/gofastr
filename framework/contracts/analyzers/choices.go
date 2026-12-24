@@ -645,18 +645,43 @@ func hasNodeShebang(body []byte) bool {
 	if len(fields) == 0 {
 		return false
 	}
-	if path.Base(fields[0]) == "node" {
-		return true
+	cmd := fields[0]
+	if path.Base(cmd) == "env" {
+		cmd = envCommand(fields[1:])
 	}
-	if path.Base(fields[0]) != "env" {
+	return path.Base(cmd) == "node"
+}
+
+func envCommand(args []string) string {
+	skipNext, endOpts := false, false
+	for _, arg := range args {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(arg, "-") {
+			skipNext = envFlagTakesArg(arg)
+			continue
+		}
+		if strings.Contains(arg, "=") && !strings.HasPrefix(arg, "=") {
+			continue
+		}
+		return arg
+	}
+	return ""
+}
+
+func envFlagTakesArg(arg string) bool {
+	switch arg {
+	case "-u", "--unset", "-C", "--chdir", "-P", "-a", "--argv0":
+		return true
+	default:
 		return false
 	}
-	for _, arg := range fields[1:] {
-		if !strings.HasPrefix(arg, "-") {
-			return path.Base(arg) == "node"
-		}
-	}
-	return false
 }
 
 func handrolledScripts(p *contracts.Pass) []contracts.Diagnostic {

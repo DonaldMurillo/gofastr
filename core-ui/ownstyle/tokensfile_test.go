@@ -263,3 +263,24 @@ func TestDuplicateTokenValuesComparesEffectiveDarkValue(t *testing.T) {
 		t.Fatalf("expected 1 GOFASTR1821 diagnostic when dark override equals light, got %v", diags)
 	}
 }
+
+func TestDuplicateTokenValuesRetainsPairAfterLightOnlyFallback(t *testing.T) {
+	builtins := map[string]string{
+		"color-background":      "#FFFFFF",
+		"dark.color-background": "#09090B",
+	}
+	app := []AppTokenAt{
+		{File: "site.tokens.css", Token: AppToken{Key: "color-a", Light: "#FFFFFF", Pos: Pos{1, 1}}},
+		{File: "site.tokens.css", Token: AppToken{Key: "color-b", Light: "#FFFFFF", Dark: "#FFFFFF", Pos: Pos{2, 1}}},
+	}
+	diags := DuplicateTokenValues(app, builtins)
+	if len(diags) != 2 {
+		t.Fatalf("expected 2 GOFASTR1821 diagnostics (fallback + duplicate pair), got %v", diags)
+	}
+	if !strings.Contains(diags[0].Diag.Message, "--color-a has the value of --color-background") {
+		t.Errorf("first diagnostic = %q", diags[0].Diag.Message)
+	}
+	if !strings.Contains(diags[1].Diag.Message, "--color-b has the value of --color-a") {
+		t.Errorf("second diagnostic = %q", diags[1].Diag.Message)
+	}
+}

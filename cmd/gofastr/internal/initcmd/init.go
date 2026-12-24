@@ -469,7 +469,7 @@ func runGitInit(name string) {
 	}
 	if _, err := os.Lstat(filepath.Join(name, ".git")); errors.Is(err, fs.ErrNotExist) {
 		if hasAncestorGit(name) {
-			cli.Info("Skipping git init and pre-commit hook: %s is already inside an existing Git repository. Run `gofastr primitives install-hooks` in the parent repo to install the hook.", name)
+			cli.Info("Skipping git init and pre-commit hook: %s is already inside an existing Git repository. Run `gofastr primitives install-hooks` inside %s to print the command to add to the parent repo's pre-commit hook.", name, name)
 			return
 		}
 		gitCmd := exec.Command("git", "init", name)

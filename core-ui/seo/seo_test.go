@@ -360,14 +360,14 @@ func TestScrubsUnsafeURLsInNewTypesAndSameAs(t *testing.T) {
 
 func TestScrubsTypedURLSlicesAndNestedURLObjects(t *testing.T) {
 	type customURL string
-	type embeddedURL string
+	type EmbeddedURL string
 	type customImageObject struct {
 		Type string `json:"@type"`
 		URL  string `json:"url"`
 	}
 	type customProfile struct {
 		Person
-		embeddedURL `json:"url,omitempty"`
+		EmbeddedURL `json:"url,omitempty"`
 		SameAs      []customURL        `json:"sameAs,omitempty"`
 		Image       *customImageObject `json:"image,omitempty"`
 	}
@@ -375,7 +375,7 @@ func TestScrubsTypedURLSlicesAndNestedURLObjects(t *testing.T) {
 	orig := []customURL{"https://github.com/safe", "javascript:alert(1)"}
 	schema := customProfile{
 		Person:      NewPerson(),
-		embeddedURL: "javascript:alert(3)",
+		EmbeddedURL: "javascript:alert(3)",
 		SameAs:      orig,
 		Image: &customImageObject{
 			Type: "ImageObject",
@@ -393,5 +393,14 @@ func TestScrubsTypedURLSlicesAndNestedURLObjects(t *testing.T) {
 	}
 	if len(orig) != 2 || orig[1] != "javascript:alert(1)" {
 		t.Errorf("Render mutated caller's typed SameAs slice: %v", orig)
+	}
+
+	safe := customProfile{
+		Person:      NewPerson(),
+		EmbeddedURL: "https://example.com/ada",
+	}
+	safe.Name = "Ada"
+	if safeOut := string(Render(safe)); !strings.Contains(safeOut, `"url":"https://example.com/ada"`) {
+		t.Errorf("safe exported EmbeddedURL was not serialized:\n%s", safeOut)
 	}
 }

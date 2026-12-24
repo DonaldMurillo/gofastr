@@ -298,8 +298,9 @@ few lines, and link the PR or the docs page for the rest.
 
 - **`gofastr init` inside an existing Git repository creates neither a nested
   `.git` repository nor a local pre-commit hook.** Run
-  `gofastr primitives install-hooks` in the parent repository if you want the
-  hook there, or pass `--no-git` to opt out explicitly.
+  `gofastr primitives install-hooks` inside the module to print the command to
+  add to the parent repository's pre-commit hook, or pass `--no-git` to opt out
+  explicitly.
 - **Explicit `role` in `ExtraAttrs` now wins on `html.Nav`, `NavNode`,
   `Section` and `Aside`.** Passing a non-empty `role` (such as `role="menu"`)
   is preserved instead of overwritten by the default landmark role.

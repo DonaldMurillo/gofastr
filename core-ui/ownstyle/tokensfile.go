@@ -490,8 +490,10 @@ func DuplicateTokenValues(app []AppTokenAt, builtins map[string]string) []FileDi
 		}
 		ps := tokenPairSlot{cat, light, effDark}
 		prev, taken := owners[ps]
+		fallback := false
 		if !taken && dark == "" {
 			prev, taken = builtinLight[tokenLightSlot{cat, light}]
+			fallback = taken
 		}
 		if taken {
 			out = append(out, FileDiagnostic{File: a.File, Diag: Diagnostic{
@@ -500,6 +502,9 @@ func DuplicateTokenValues(app []AppTokenAt, builtins map[string]string) []FileDi
 				Message: fmt.Sprintf("--%s has the value of --%s (%s); read var(--%s), or give --%s a value of its own",
 					a.Token.Key, prev, v, prev, a.Token.Key),
 			}})
+			if fallback {
+				owners[ps] = a.Token.Key
+			}
 			continue
 		}
 		owners[ps] = a.Token.Key

@@ -195,6 +195,25 @@ func TestAPICatalog_CustomRootAnchorOverridesDefault(t *testing.T) {
 	}
 }
 
+func TestAPICatalog_AcceptsCaseInsensitiveHTTPScheme(t *testing.T) {
+	app := NewApp(
+		WithConfig(AppConfig{BaseURL: "https://example.com"}),
+		WithAPICatalog(APICatalogEntry{
+			Anchor:      "/api",
+			ServiceDesc: "HTTPS://api.example.com/openapi.json",
+			ServiceDoc:  "HTTP://docs.example.com/api",
+		}),
+	)
+	linkset := fetchCatalogLinkset(t, app)
+	if len(linkset) != 1 {
+		t.Fatalf("expected 1 entry, got %d: %v", len(linkset), linkset)
+	}
+	desc := linkset[0]["service-desc"].([]any)[0].(map[string]any)["href"]
+	if desc != "HTTPS://api.example.com/openapi.json" {
+		t.Errorf("service-desc href = %v", desc)
+	}
+}
+
 // ── MCP server card ────────────────────────────────────────────────
 
 func TestMCPServerCard_RouteMountedWithMCP(t *testing.T) {

@@ -92,14 +92,14 @@ func validateCatalogURL(field, raw string) {
 			panic("framework.WithAPICatalog: " + field + " contains whitespace or control bytes")
 		}
 	}
-	if strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://") {
-		u, err := url.Parse(raw)
-		if err != nil || u.Host == "" || u.Hostname() == "" {
-			panic("framework.WithAPICatalog: " + field + " must be a valid http(s) URL with a non-empty host")
-		}
+	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
 		return
 	}
-	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
+	u, err := url.Parse(raw)
+	if err == nil && (strings.EqualFold(u.Scheme, "https") || strings.EqualFold(u.Scheme, "http")) {
+		if u.Host == "" || u.Hostname() == "" {
+			panic("framework.WithAPICatalog: " + field + " must be a valid http(s) URL with a non-empty host")
+		}
 		return
 	}
 	panic("framework.WithAPICatalog: " + field + " must be a root-relative path or http(s) URL")
