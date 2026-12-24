@@ -334,38 +334,42 @@ func (ch *CrudHandler) BatchUpdate() http.HandlerFunc {
 			shape: true,
 			tx: func(ctx context.Context, r *http.Request, ch *CrudHandler, results []batchResult, hidden []bool) error {
 				for i, item := range req.Items {
-					body := ch.unconvertMapKeys(item)
-					id, ok := entity.RowKey(body, ch.keyCols(), nil)
-					if !ok {
-						keys := make([]string, len(ch.keyCols()))
-						for k, c := range ch.keyCols() {
-							keys[k] = ch.convertKey(c)
-						}
-						f := phraseRefusal(ctx, http.StatusBadRequest, reasonItemMissingKey, map[string]any{"key": strings.Join(keys, ", ")})
-						results[i] = batchResult{Index: i, Error: f.text, Reason: f.reason}
+					var ok bool
+					if results[i], hidden[i], ok = ch.updateBatchItem(ctx, r, i, item); !ok {
 						return errBatchAborted
 					}
-					for _, c := range ch.keyCols() {
-						delete(body, c)
-					}
-					if !ch.itemPermitted(ctx, opUpdate, id) {
-						results[i] = batchResult{Index: i, Error: reasonAccessDenied.Text(ctx), Reason: reasonAccessDenied.Code()}
-						return errBatchAborted
-					}
-					res, err := ch.doUpdate(ctx, r, id, body)
-					if err == nil {
-						hidden[i], err = ch.readScopeHidesRow(ctx, res)
-					}
-					if err != nil {
-						results[i] = classifyDoErr(ctx, i, err, ch.convertKey)
-						return errBatchAborted
-					}
-					results[i] = batchResult{Index: i, Data: res}
 				}
 				return nil
 			},
 		})
 	}
+}
+
+func (ch *CrudHandler) updateBatchItem(ctx context.Context, r *http.Request, i int, item map[string]any) (result batchResult, hidden, ok bool) {
+	body := ch.wholeKeys(ch.unconvertMapKeys(item))
+	id, keyed := entity.RowKey(body, ch.keyCols(), nil)
+	if !keyed {
+		keys := make([]string, len(ch.keyCols()))
+		for k, c := range ch.keyCols() {
+			keys[k] = ch.convertKey(c)
+		}
+		f := phraseRefusal(ctx, http.StatusBadRequest, reasonItemMissingKey, map[string]any{"key": strings.Join(keys, ", ")})
+		return batchResult{Index: i, Error: f.text, Reason: f.reason}, false, false
+	}
+	for _, c := range ch.keyCols() {
+		delete(body, c)
+	}
+	if !ch.itemPermitted(ctx, opUpdate, id) {
+		return batchResult{Index: i, Error: reasonAccessDenied.Text(ctx), Reason: reasonAccessDenied.Code()}, false, false
+	}
+	res, err := ch.doUpdate(ctx, r, id, body)
+	if err == nil {
+		hidden, err = ch.readScopeHidesRow(ctx, res)
+	}
+	if err != nil {
+		return classifyDoErr(ctx, i, err, ch.convertKey), hidden, false
+	}
+	return batchResult{Index: i, Data: res}, hidden, true
 }
 
 type batchDeleteRequest struct {
