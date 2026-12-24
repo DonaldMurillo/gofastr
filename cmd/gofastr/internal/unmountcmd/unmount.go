@@ -398,45 +398,57 @@ func planImportRewire(moduleRoot, skip, from, to string) ([]importRewire, error)
 	defer func() { _ = root.Close() }()
 	var plan []importRewire
 	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
+		switch {
+		case err != nil:
 			return err
-		}
-		name := d.Name()
-		if d.IsDir() {
-			if p == "." {
-				return nil
-			}
-			if p == skip || skipUnmountDir(name) {
-				return fs.SkipDir
-			}
-			if _, err := root.Stat(path.Join(p, "go.mod")); err == nil {
-				return fs.SkipDir
-			}
+		case d.IsDir():
+			return enterRewireDir(root, p, skip)
+		case !d.Type().IsRegular() || !strings.HasSuffix(p, ".go"):
 			return nil
 		}
-		if !d.Type().IsRegular() || !strings.HasSuffix(name, ".go") {
-			return nil
+		rewire, err := planFileRewire(root, p, from, to)
+		if rewire != nil {
+			plan = append(plan, *rewire)
 		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		body, err := root.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		old := string(body)
-		rewritten, changed, err := appgen.RewriteImportPrefix(old, from, to)
-		if err != nil || !changed {
-			return nil
-		}
-		if formatted, ferr := format.Source(body); ferr == nil && string(formatted) == old {
-			rewritten = appgen.FormatGenerated(name, rewritten)
-		}
-		plan = append(plan, importRewire{name: p, mode: info.Mode().Perm(), old: old, new: rewritten})
-		return nil
+		return err
 	})
 	return plan, err
+}
+
+func enterRewireDir(root *os.Root, dir, skip string) error {
+	if dir == "." {
+		return nil
+	}
+	if dir == skip || skipUnmountDir(path.Base(dir)) {
+		return fs.SkipDir
+	}
+	if _, err := root.Stat(path.Join(dir, "go.mod")); err == nil {
+		return fs.SkipDir
+	}
+	return nil
+}
+
+func planFileRewire(root *os.Root, name, from, to string) (*importRewire, error) {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	body, err := root.ReadFile(name)
+	if err != nil {
+		return nil, err
+	}
+	old := string(body)
+	rewritten, changed, err := appgen.RewriteImportPrefix(old, from, to)
+	if err != nil && strings.Contains(old, from) {
+		return nil, fmt.Errorf("%s names %s and does not parse, so its imports cannot be rewired: fix it first: %w", name, from, err)
+	}
+	if err != nil || !changed {
+		return nil, nil
+	}
+	if formatted, ferr := format.Source(body); ferr == nil && string(formatted) == old {
+		rewritten = appgen.FormatGenerated(path.Base(name), rewritten)
+	}
+	return &importRewire{name: name, mode: info.Mode().Perm(), old: old, new: rewritten}, nil
 }
 
 func applyImportRewire(moduleRoot string, plan []importRewire, undo bool) (int, error) {

@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
+	"github.com/DonaldMurillo/gofastr/internal/idslug"
 )
 
 const a11ySnapshotMaxBytes = 4 << 20
@@ -55,13 +56,13 @@ type a11yMapper struct {
 	warnings  []string
 	warned    map[string]bool
 	names     map[string]bool
-	tables    map[string]int
+	tables    map[string]bool
 	formDepth int
 	titled    bool
 }
 
 func newA11yMapper(action string) *a11yMapper {
-	return &a11yMapper{action: action, warned: map[string]bool{}, names: map[string]bool{}, tables: map[string]int{}}
+	return &a11yMapper{action: action, warned: map[string]bool{}, names: map[string]bool{}, tables: map[string]bool{}}
 }
 
 func mapA11yToBlocks(nodes []*ariaNode, action string) ([]appspec.AppSpecBlock, []string) {
@@ -419,18 +420,7 @@ func (m *a11yMapper) field(n *ariaNode) appspec.AppSpecBlock {
 	case "spinbutton":
 		return appspec.AppSpecBlock{Kind: "number_field", Props: props}
 	case "combobox", "listbox":
-		var options []any
-		for _, o := range a11yDescendants(n, "option") {
-			if o.Label() == "" {
-				continue
-			}
-			opt := map[string]any{"label": o.Label()}
-			if a11yAttrOn(o, "selected") {
-				opt["selected"] = true
-			}
-			options = append(options, opt)
-		}
-		if len(options) > 0 {
+		if options := a11yOptions(n); len(options) > 0 {
 			m.warnDropped(n, "options", "option")
 			props["options"] = options
 			return appspec.AppSpecBlock{Kind: "select_field", Props: props}
@@ -459,32 +449,58 @@ func (m *a11yMapper) fieldLabel(n *ariaNode) string {
 }
 
 func (m *a11yMapper) fieldName(label string) string {
-	base := a11ySlug(label, '_')
+	base := a11ySlug(label)
 	switch {
 	case base == "":
 		base = "field"
 	case base[0] >= '0' && base[0] <= '9':
 		base = "field_" + base
 	}
+	return a11yUnique(m.names, base, "_")
+}
+
+func a11yUnique(taken map[string]bool, base, sep string) string {
 	name := base
-	for k := 2; m.names[name]; k++ {
-		name = fmt.Sprintf("%s_%d", base, k)
+	for k := 2; taken[name]; k++ {
+		name = fmt.Sprintf("%s%s%d", base, sep, k)
 	}
-	m.names[name] = true
+	taken[name] = true
 	return name
 }
 
-func a11ySlug(s string, sep byte) string {
+func a11ySlug(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(s) {
 		switch {
 		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
 			b.WriteRune(r)
-		case b.Len() > 0 && b.String()[b.Len()-1] != sep:
-			b.WriteByte(sep)
+		case b.Len() > 0 && b.String()[b.Len()-1] != '_':
+			b.WriteByte('_')
 		}
 	}
-	return strings.TrimRight(b.String(), string(sep))
+	return strings.TrimRight(b.String(), "_")
+}
+
+func a11yOptions(n *ariaNode) []any {
+	var options []any
+	seen := map[string]bool{}
+	for _, o := range a11yDescendants(n, "option") {
+		if o.Label() != "" {
+			options = append(options, a11yChoice(seen, o, "selected"))
+		}
+	}
+	return options
+}
+
+func a11yChoice(seen map[string]bool, n *ariaNode, on string) map[string]any {
+	choice := map[string]any{"label": n.Label()}
+	if value := a11yUnique(seen, n.Label(), " "); value != n.Label() {
+		choice["value"] = value
+	}
+	if a11yAttrOn(n, on) {
+		choice[on] = true
+	}
+	return choice
 }
 
 func (m *a11yMapper) radioGroup(legend string, line int, radios []*ariaNode) []appspec.AppSpecBlock {
@@ -495,19 +511,7 @@ func (m *a11yMapper) radioGroup(legend string, line int, radios []*ariaNode) []a
 			m.warn(fmt.Sprintf("unnamed:%d", r.Line), "radio (line %d) has no accessible name: skipped", r.Line)
 			continue
 		}
-		opt := map[string]any{"label": r.Label()}
-		value := r.Label()
-		for k := 2; seen[value]; k++ {
-			value = fmt.Sprintf("%s %d", r.Label(), k)
-		}
-		seen[value] = true
-		if value != r.Label() {
-			opt["value"] = value
-		}
-		if a11yAttrOn(r, "checked") {
-			opt["checked"] = true
-		}
-		options = append(options, opt)
+		options = append(options, a11yChoice(seen, r, "checked"))
 	}
 	if len(options) == 0 {
 		m.warn(fmt.Sprintf("radios:%d", line), "skipped radio group (line %d): it has no named radios", line)
@@ -588,22 +592,7 @@ func (m *a11yMapper) table(n *ariaNode) (appspec.AppSpecBlock, bool) {
 	var header []string
 	var rows []any
 	for _, row := range a11yDescendants(n, "row") {
-		var cells []string
-		isHeader := true
-		for _, c := range row.Children {
-			switch c.Role {
-			case "columnheader":
-				cells = append(cells, a11yTextOf(c))
-			case "cell", "gridcell", "rowheader":
-				isHeader = false
-				cells = append(cells, a11yTextOf(c))
-			default:
-				continue
-			}
-			if len(a11yDescendants(c, "link"))+len(a11yDescendants(c, "button")) > 0 {
-				m.warn(fmt.Sprintf("cell:%d", n.Line), "table (line %d): cells holding links or buttons became plain text; add the controls by hand", n.Line)
-			}
-		}
+		cells, isHeader := m.tableRow(row, n.Line)
 		if len(cells) == 0 {
 			continue
 		}
@@ -625,6 +614,20 @@ func (m *a11yMapper) table(n *ariaNode) (appspec.AppSpecBlock, bool) {
 		m.warn(fmt.Sprintf("table:%d", n.Line), "skipped table (line %d): no rows or cells", n.Line)
 		return appspec.AppSpecBlock{}, false
 	}
+	props := map[string]any{"caption": n.Name, "columns": a11yColumns(header, width), "rows": rows}
+	if n.Name == "" {
+		m.warn(fmt.Sprintf("caption:%d", n.Line), "table (line %d) has no accessible name: captioned \"Table\" for screen readers only", n.Line)
+		props["caption"] = "Table"
+		props["caption_hidden"] = true
+	}
+	base := "table-" + idslug.Make(props["caption"].(string))
+	if id := a11yUnique(m.tables, base, "-"); id != base {
+		props["id"] = id
+	}
+	return appspec.AppSpecBlock{Kind: "data_table", Props: props}, true
+}
+
+func a11yColumns(header []string, width int) []any {
 	columns := make([]any, width)
 	for i := range columns {
 		columns[i] = fmt.Sprintf("Column %d", i+1)
@@ -632,19 +635,25 @@ func (m *a11yMapper) table(n *ariaNode) (appspec.AppSpecBlock, bool) {
 			columns[i] = header[i]
 		}
 	}
-	props := map[string]any{"caption": n.Name, "columns": columns, "rows": rows}
-	if n.Name == "" {
-		m.warn(fmt.Sprintf("caption:%d", n.Line), "table (line %d) has no accessible name: captioned \"Table\" for screen readers only", n.Line)
-		props["caption"] = "Table"
-		props["caption_hidden"] = true
+	return columns
+}
+
+func (m *a11yMapper) tableRow(row *ariaNode, tableLine int) (cells []string, isHeader bool) {
+	isHeader = true
+	for _, c := range row.Children {
+		switch c.Role {
+		case "columnheader":
+		case "cell", "gridcell", "rowheader":
+			isHeader = false
+		default:
+			continue
+		}
+		cells = append(cells, a11yTextOf(c))
+		if len(a11yDescendants(c, "link"))+len(a11yDescendants(c, "button")) > 0 {
+			m.warn(fmt.Sprintf("cell:%d", tableLine), "table (line %d): cells holding links or buttons became plain text; add the controls by hand", tableLine)
+		}
 	}
-	caption := props["caption"].(string)
-	key := strings.ToLower(caption)
-	m.tables[key]++
-	if c := m.tables[key]; c > 1 {
-		props["id"] = fmt.Sprintf("table-%s-%d", a11ySlug(caption, '-'), c)
-	}
-	return appspec.AppSpecBlock{Kind: "data_table", Props: props}, true
+	return cells, isHeader
 }
 
 func (m *a11yMapper) section(n *ariaNode) []appspec.AppSpecBlock {

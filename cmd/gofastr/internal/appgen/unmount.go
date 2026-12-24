@@ -46,7 +46,7 @@ func InTree(p, root string) bool { return p == root || strings.HasPrefix(p, root
 // RewriteImportPrefix rewrites every import of from, or of a package under it, to the same package under to.
 func RewriteImportPrefix(src, from, to string) (string, bool, error) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "src.go", src, parser.ImportsOnly|parser.ParseComments)
+	f, err := parser.ParseFile(fset, "", src, parser.ImportsOnly|parser.ParseComments)
 	if err != nil {
 		return "", false, fmt.Errorf("parse imports: %w", err)
 	}

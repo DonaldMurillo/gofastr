@@ -76,8 +76,12 @@ type ownerUniqueFinding struct {
 func (f ownerUniqueFinding) Message() string {
 	what := fmt.Sprintf("field %q is unique: true", f.Field)
 	cols := append([]string{f.OwnerField}, f.Field)
-	if f.Index != "" {
-		what = fmt.Sprintf("unique index %q on (%s) leaves out %s", f.Index, strings.Join(f.Columns, ", "), f.OwnerField)
+	if len(f.Columns) > 0 {
+		name := ""
+		if f.Index != "" {
+			name = fmt.Sprintf("%q ", f.Index)
+		}
+		what = fmt.Sprintf("unique index %son (%s) leaves out %s", name, strings.Join(f.Columns, ", "), f.OwnerField)
 		cols = append([]string{f.OwnerField}, f.Columns...)
 	}
 	return fmt.Sprintf(
