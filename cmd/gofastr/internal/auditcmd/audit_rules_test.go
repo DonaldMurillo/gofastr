@@ -111,6 +111,43 @@ func TestA11ySitemapPartMustBeAURLSet(t *testing.T) {
 	}
 }
 
+// Chrome shows a page for an HTTP error answered with a body and an error
+// of its own for one without; neither is the page the audit was asked for.
+func TestAuditA11yURLCountsHTTPErrorsAsUnreachable(t *testing.T) {
+	if testing.Short() {
+		t.Skip("headless-Chrome axe scan skipped in -short")
+	}
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/gone":
+			w.WriteHeader(http.StatusNotFound)
+		case "/broken":
+			w.WriteHeader(http.StatusInternalServerError)
+		case "/empty":
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		fmt.Fprint(w, `<!DOCTYPE html><html lang="en"><head><title>T</title></head><body><main><h1>T</h1><p>one</p><p>two</p><p>three</p><p>four</p></main></body></html>`)
+	}))
+	defer srv.Close()
+	var code int
+	out := clitest.CovT_capOutput(t, func() {
+		code = clitest.CovT_capExit(t, func() {
+			runAuditA11y([]string{"--url", srv.URL, "--pages", "/gone,/broken,/empty,/"})
+		})
+	})
+	if code != 1 {
+		t.Errorf("a run with pages that answered 404, 500 and 502 exited %d, want 1", code)
+	}
+	for _, want := range []string{"Audited 1 of 4", "/gone (answered HTTP 404)", "/broken (answered HTTP 500)", "/empty (answered an HTTP error with no page)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report does not say %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestAuditA11yURLCountsRedirectsAsUnreachable(t *testing.T) {
 	if testing.Short() {
 		t.Skip("headless-Chrome axe scan skipped in -short")
