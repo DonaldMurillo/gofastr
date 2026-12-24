@@ -3,6 +3,7 @@ package migrate_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -398,5 +399,43 @@ func TestLiveRenameAppliesANewUnique(t *testing.T) {
 		revert(t, db, changes)
 		wantUnique(t, db, "after the Down", map[string]bool{"name": false})
 		wantIndexes(t, db, d, "after the Down", "idx_w_name")
+	})
+}
+
+// The same change can give a unique index up, which it says.
+func TestLiveRenameGivesUpAUnique(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		before, after := hinted(nil, "name"), hinted(map[string]string{"name": "label"}, "label")
+		before.Registry.(fkReg)[0].Config.Indices = []entity.Index{{Columns: []string{"name"}, Unique: true}}
+		after.Registry.(fkReg)[0].Config.Indices = []entity.Index{{Columns: []string{"label"}}}
+		bootPlan(t, db, "before", before.Registry.(fkReg)...)
+		changes, err := migrate.DiffSchema(context.Background(), db, after.Registry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var refused *migrate.DestructiveChangeError
+		if _, err := migrate.ApplySchemaDiff(context.Background(), db, changes); !errors.As(err, &refused) {
+			t.Fatalf("applying %v = %v, want it refused as destructive", changes, err)
+		}
+		wantUnique(t, db, "after the refusal", map[string]bool{"name": true})
+		fkApply(t, db, changes)
+		wantUnique(t, db, "after the rename", map[string]bool{"label": false})
+	})
+}
+
+// Hints that hand names on and have all run do nothing, however long the
+// chain: each is done only once the next one is.
+func TestFinishedRenameChainStays(t *testing.T) {
+	cols := strings.Fields("c1 c2 c3 c4 c5 c6 c7 c8")
+	hints := map[string]string{}
+	for i, c := range cols[1:] {
+		hints[cols[i]] = c
+	}
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		reg := hinted(hints, strings.Join(cols, " ")).Registry.(fkReg)
+		bootPlan(t, db, "before", hinted(nil, strings.Join(cols, " ")).Registry.(fkReg)...)
+		if changes, err := migrate.DiffSchema(context.Background(), db, reg); err != nil || len(changes) != 0 {
+			t.Errorf("diff = %v, %v; want none", changes, err)
+		}
 	})
 }

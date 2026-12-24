@@ -117,8 +117,27 @@ func (x liveIndex) differs(dialect Dialect, idx entity.Index) bool {
 	return x.unique != idx.Unique || (idx.Expression == "" && !slices.Equal(x.cols, liveNames(dialect, idx.Columns...)))
 }
 
+// keptIndexes is live without the indexes replaceIndexes gives ent.
+func keptIndexes(ent *entity.Entity, live map[string]liveIndex, dialect Dialect) map[string]liveIndex {
+	kept := maps.Clone(live)
+	for _, idx := range entityIndices(ent) {
+		if name := declaredIndexName(dialect, ent.GetTable(), idx); kept[name].differs(dialect, idx) {
+			delete(kept, name)
+		}
+	}
+	return kept
+}
+
 func (x liveIndex) enforces(dialect Dialect, idx entity.Index) bool {
 	return x.unique && (x.partial || x.hasExpression() || idx.Expression != "" || sameColumnSet(x.cols, liveNames(dialect, idx.Columns...)))
+}
+
+// givenUpBy reports whether idx in x's place lets rows repeat that x refuses:
+// a unique index on some of x's columns refuses at least as much as x.
+func (x liveIndex) givenUpBy(dialect Dialect, idx entity.Index) bool {
+	return x.unique && (!idx.Unique || slices.ContainsFunc(liveNames(dialect, idx.Columns...), func(c string) bool {
+		return !slices.Contains(x.cols, c)
+	}))
 }
 
 func declaration(idx entity.Index) string {
@@ -146,12 +165,23 @@ func uniqueness(unique bool) string {
 }
 
 func (d *entityDiff) replaceIndexes() error {
-	if d.lk == nil || len(d.rebuildReasons()) > 0 {
-		return nil
+	if len(d.rebuildReasons()) == 0 {
+		d.replaceIndexesOver("")
+	}
+	return nil
+}
+
+// replaceIndexesOver replaces the changed indexes that hold the live column
+// col, or all of them when col is empty. Postgres drops an index with its
+// column, so there each one goes before the column does, and a rollback puts
+// the column back before the index.
+func (d *entityDiff) replaceIndexesOver(col string) {
+	if d.lk == nil {
+		return
 	}
 	for _, idx := range entityIndices(d.ent) {
 		live, ok := d.lk.indexes[declaredIndexName(d.dialect, d.qtable, idx)]
-		if !ok || !live.differs(d.dialect, idx) {
+		if !ok || !live.differs(d.dialect, idx) || (col != "" && !slices.Contains(live.cols, col)) {
 			continue
 		}
 		ddl := indexDDL(d.dialect, d.qtable, idx)
@@ -159,7 +189,7 @@ func (d *entityDiff) replaceIndexes() error {
 		drop := dropIndexSQL(d.qtable, name)
 		change := SchemaChange{
 			Summary:     fmt.Sprintf("%s: replace index %s %s with %s", d.ent.GetName(), name, live, declaration(idx)),
-			Destructive: live.unique && !idx.Unique,
+			Destructive: live.givenUpBy(d.dialect, idx),
 		}
 		if !live.partial && !live.hasExpression() {
 			back := indexDDL(d.dialect, d.qtable, entity.Index{Name: name, Columns: live.cols, Unique: live.unique})
@@ -171,7 +201,6 @@ func (d *entityDiff) replaceIndexes() error {
 		change.SQL = swapIndexSQL(d.dialect, d.qtable, name, live.unique, drop, ddl)
 		d.changes = append(d.changes, change)
 	}
-	return nil
 }
 
 // swapIndexSQL renders drop, of the index name, and then create. Postgres

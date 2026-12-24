@@ -282,7 +282,7 @@ func refuseStaleUniques(ctx context.Context, q queryer, ent *entity.Entity, dial
 	}
 	return fmt.Errorf("%s is unique on its own in the database, but the entity declares it unique only within a composite unique index, "+
 		"so a value one row holds is refused for every other owner or tenant: boot does not drop a unique constraint; "+
-		"apply DiffSchema's changes with ApplySchemaDiffWithOptions (AllowDestructive on SQLite, where the table is rebuilt), "+
+		"apply DiffSchema's changes with ApplySchemaDiffWithOptions (AllowDestructive on SQLite, where the table is rebuilt, and for an index you changed under its own name), "+
 		"or drop it in a reviewed migration",
 		strings.Join(cols, ", "))
 }

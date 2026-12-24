@@ -91,6 +91,7 @@ func (d *entityDiff) moveIndexes() {
 		if d.dialect == DialectPostgres {
 			change.SQL, change.Down = renameIndexSQL(d.qtable, m.from, m.to), renameIndexSQL(d.qtable, m.to, m.from)
 		} else {
+			change.Destructive = x.givenUpBy(d.dialect, m.idx)
 			x.unique = m.idx.Unique
 		}
 		d.changes = append(d.changes, change)

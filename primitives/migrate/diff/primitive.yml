@@ -42,6 +42,7 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestRenameHintOutlivesItsRename
       - test: framework/migrate.TestRenameOntoAFreedName
+      - test: framework/migrate.TestFinishedRenameChainStays
   - id: impossible-rename-is-refused
     rule: DiffSchema and migrate generate refuse a Renames hint they cannot carry out instead of writing part of it, naming the columns. They refuse when the entity still declares the old name and no other rename fills it, and when the table still has a column of the new name as the rename runs (a merge, a swap, two hints onto one name, a chain whose old-name order is the wrong one). Boot applies no rename and does not refuse.
     enforced_by:
@@ -60,10 +61,11 @@ invariants:
       - test: framework/migrate.TestRenamesHandAnIndexNameOn
       - test: framework/migrate.TestLiveRenameKeepsANamedIndex
   - id: live-index-rename-keeps-foreign-keys
-    rule: On Postgres a live rename gives an index its new default name in place, so a foreign key that depends on the index does not stop it; when the declaration also changes whether the index is unique, the index is dropped and created, and its Down makes it as it was.
+    rule: On Postgres a live rename gives an index its new default name in place, so a foreign key that depends on the index does not stop it; when the declaration also changes whether the index is unique, the index is dropped and created, and its Down makes it as it was. One that lets rows repeat which the old index refused is Destructive on every dialect.
     enforced_by:
       - test: framework/migrate.TestLiveRenameUnderAForeignKey
       - test: framework/migrate.TestLiveRenameAppliesANewUnique
+      - test: framework/migrate.TestLiveRenameGivesUpAUnique
   - id: required-column-added-nullable
     rule: A Required field with no default is added nullable, its NOT NULL deferred, a SQLite rebuild in the same change leaves it nullable, and the snapshot records the table as applied so a later generation tightens it.
     enforced_by:
