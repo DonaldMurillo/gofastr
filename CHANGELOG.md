@@ -456,6 +456,14 @@ few lines, and link the PR or the docs page for the rest.
 - The log battery's console escapes control and invisible characters inside groups,
   lists, maps and raw JSON too. It did so for plain text values only, so text from
   a request could change what your terminal shows.
+- The refusal of a rename hint whose old name is in use again says that you can
+  remove the hint once the rename has run.
+- `gofastr validate` refuses a button link such as `/ /host`. The page that drew
+  it panicked. `ui.CheckLinkButtonHref` gives the reason a link is refused.
+- `gofastr validate` judges demo data as the app stores it. It refuses a whole
+  number in quotes below `min`, `..` in an image address and `"1.0"` beside `1`
+  in a unique decimal column. The first start on an empty database stopped at
+  each of these.
 - Search on Postgres finds email addresses, host names, file names, paths,
   version numbers and decimals, as the memory and SQLite backends do. Index
   your existing documents once more to make them findable this way; until then
@@ -564,6 +572,11 @@ few lines, and link the PR or the docs page for the rest.
 - Under `gofastr dev mcp`, `dev_output` shows only the current build's output
   when the app's last line had no line end, and two `dev_restart` calls at the
   same moment both report the restart. One of them said it had not begun.
+- `gofastr validate` refuses demo data whose relation names a row that is not
+  there, such as `plan_id: "@plans.name=Taem"`, and says which row, field and
+  value. It used to pass, and the generated app then stopped at its first start
+  with a foreign key error. The docs now describe how a
+  [seed row names another row](framework/docs/content/app-spec.md#seed-data-seed).
 - A [local entity](framework/docs/content/local-entities.md) refuses a `Pattern`
   that JavaScript cannot compile, such as `^[\w-.]+$`, and says how to write it.
   The app used to start, and the browser then refused every value.
@@ -591,6 +604,10 @@ few lines, and link the PR or the docs page for the rest.
 - WebRTC rooms: two peers that join a busy server at the same moment no longer
   wait for each other for good. A peer could be told of another that could not
   receive yet, and its first offer was lost.
+- `gofastr validate` refuses seed rows the app's first start would refuse,
+  naming the entity, row and field: a required field left out, a unique value
+  used twice, a date or decimal that is none. A seed's `count:` now makes
+  values that fit the field's `min`, `max` and `unique`.
 - `gofastr generate --no-clean`, and a run whose write fails halfway, no
   longer lose track of generated files, so the next clean run removes the
   ones whose generator is gone. A list of files (`.codegen-manifest.json`)

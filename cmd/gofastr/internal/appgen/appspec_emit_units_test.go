@@ -89,9 +89,11 @@ func TestMajorVersionImportBindsTheModuleName(t *testing.T) {
 }
 
 // A seed of an entity with states turns the audit log on even without the
-// admin: the state override it runs under needs one.
+// admin: the state override it runs under needs one. The posts have no
+// owner here, since owned rows need the admin.
 func TestStateSeedTurnsOnTheAuditLog(t *testing.T) {
 	spec := strings.Replace(wiringSpec, "  admin:\n    enabled: true\n    seed_email: admin@example.com\n    seed_password: correct-horse-battery\n", "", 1)
+	spec = strings.Replace(spec, "    owner_field: user_id\n", "", 1)
 	main := fileContent(renderSpecYAML(t, spec), "main.go")
 	if strings.Contains(main, "admin.Config") {
 		t.Fatal("premise: the admin is off")

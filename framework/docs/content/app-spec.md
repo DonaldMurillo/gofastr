@@ -256,6 +256,30 @@ By default, `gofastr generate app` writes a flat `package main` at the module ro
 - `extensions.go` — always written; holds the `entityui` extensions you add beside the generated screens
 - `stubs.go` — written when the spec declares hooks, middleware, plugins, helpers, or a seed. Endpoint handlers go in the file each endpoint names
 
+## Seed data (`seed:`)
+
+The generated app inserts a `seed:` block's rows the first time it starts with an empty table, through the same checks as a create request. One refused row stops the start, so `gofastr validate` refuses such a row first, naming the entity and the field. Each entity's rows are written in one transaction, so a start that stops partway leaves none of them and the next start tries again. A `before_create` hook of yours that reads through the app's own database does not see the rows before it in that transaction.
+
+```yaml
+seed:
+  - entity: plans
+    rows:
+      - name: Team
+        price: "29"
+  - entity: tickets
+    count: 40
+    weights:
+      status:
+        open: 3
+        closed: 1
+```
+
+- `rows:` are written by hand. Each row sets every required field that has no default. A `null` counts as no value, even where the field has a default. A unique value appears once, compared as the app stores it: the decimals `1` and `"1.0"` are one value, and so are two timestamps that name one moment. `min` and `max` hold for a whole number in quotes too. An `image` or `file` value is an `http` or `https` URL with no `..` in it, since a seed uploads nothing. On SQLite a decimal with a fraction has at most 15 significant digits.
+- A relation names a row that is seeded before it, by a value the row holds: `plan_id: "@plans.name=Team"`. The app puts that row's id in its place. A plain id works too, when the other row sets its own `id`. `gofastr validate` refuses a value that no earlier row holds, unless a hook on that entity or an `after_create` hook may supply the row.
+- `count:` generates that many rows. Text, numbers and enums stay inside the field's `min` and `max`, and a unique field gets a different value on each row. An optional field that no generated value fits (a `pattern`, or a unique field with no values left) stays blank.
+- `count:` fills no relation, date, timestamp, JSON or file field. If one is required and has no default, write `rows:` instead.
+- An entity with a `before_create` hook is not checked for missing or repeated values, since the hook may set them.
+
 ## Custom endpoints (`endpoints:`)
 
 Declare non-CRUD routes under the top-level `endpoints:` list (entity-nested `endpoints:` keys are rejected) to wire custom entity routes, OpenAPI entries, and optional MCP tools. Paths must be relative to the entity (no leading `/`), and `entity` and `handler` are required:
