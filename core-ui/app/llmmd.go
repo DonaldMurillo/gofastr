@@ -292,6 +292,17 @@ func WithExportedDocs(ctx context.Context, docs map[string][]string) context.Con
 	return context.WithValue(ctx, exportedDocsKey{}, exportedDocs{pages: docs})
 }
 
+type noAPIIndexKey struct{}
+
+// WithoutAPIIndex returns ctx for a page index whose server does not answer /api/llm.md.
+func WithoutAPIIndex(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noAPIIndexKey{}, true)
+}
+
+func servesAPIIndex(ctx context.Context) bool {
+	return ctx.Value(noAPIIndexKey{}) == nil && ctx.Value(exportedDocsKey{}) == nil
+}
+
 func rowLLMMDLink(ctx context.Context, path string) string {
 	if docs, ok := ctx.Value(exportedDocsKey{}).(exportedDocs); ok && !slices.Contains(docs.pages[path], path) {
 		return ""
@@ -324,6 +335,50 @@ func AppLLMMD(a *App) string {
 	return AppLLMMDCtx(context.Background(), a)
 }
 
+type indexRows struct{ pages, dynamic, overlays []string }
+
+func pageIndexRows(ctx context.Context, a *App) indexRows {
+	var rows indexRows
+	for _, r := range a.Routes() {
+		screen, ok := a.Router.ScreenByPattern(r.Path)
+		if r.RedirectTo != "" || !ok || screen.NoLLMMD {
+			continue // a redirect renders no page
+		}
+		d := a.PatternPolicy(ctx, screen)
+		if d.notFound() {
+			continue
+		}
+		if d.Kind != DecisionAllow {
+			r.Title, r.Description = "", ""
+		}
+		title, desc := mdTableCell(r.Title), mdTableCell(cmp.Or(r.Description, "—"))
+		switch {
+		case strings.Contains(r.Path, ":"):
+			params := mdCodeSpan(strings.Join(extractParamNames(r.Path), ", "))
+			rows.dynamic = append(rows.dynamic, fmt.Sprintf("| %s | %s | `%s` | %s |\n", dynamicPatternCell(ctx, r.Path), title, params, desc))
+		case screen.Type == ScreenPage:
+			rows.pages = append(rows.pages, fmt.Sprintf("| %s | %s | %s |\n", indexPathCell(ctx, r.Path), title, desc))
+		default:
+			rows.overlays = append(rows.overlays, fmt.Sprintf("| %s | %s | %s | %s |\n", indexPathCell(ctx, r.Path), title, screen.Type.String(), desc))
+		}
+	}
+	return rows
+}
+
+func indexPathCell(ctx context.Context, path string) string {
+	if link := rowLLMMDLink(ctx, path); link != "" {
+		return fmt.Sprintf("[%s](%s)", mdLinkText(path), mdLinkDest(link))
+	}
+	return mdTableCell(path)
+}
+
+func writeIndexTable(b *strings.Builder, heading, head string, rows []string) {
+	if len(rows) == 0 {
+		return
+	}
+	b.WriteString(heading + "\n\n" + head + "\n" + strings.Join(rows, "") + "\n")
+}
+
 // AppLLMMDCtx is AppLLMMD with each screen's policy evaluated; a refused screen is listed by path only.
 func AppLLMMDCtx(ctx context.Context, a *App) string {
 	var b strings.Builder
@@ -334,99 +389,19 @@ func AppLLMMDCtx(ctx context.Context, a *App) string {
 	}
 	fmt.Fprintf(&b, "# %s: Page Reference\n\n", mdHeadField(title))
 	b.WriteString("Auto-generated LLM-friendly documentation for all registered pages and screens.\n\n")
-	b.WriteString("For API endpoints (CRUD resources), see [/api/llm.md](/api/llm.md).\n\n")
+	if servesAPIIndex(ctx) {
+		b.WriteString("For API endpoints (CRUD resources), see [/api/llm.md](/api/llm.md).\n\n")
+	}
 
-	routes := a.Routes()
-	if len(routes) == 0 {
+	if len(a.Routes()) == 0 {
 		b.WriteString("No pages registered.\n")
 		return b.String()
 	}
 
-	pages := make([]RouteEntry, 0)
-	overlays := make([]RouteEntry, 0)
-	dynamic := make([]RouteEntry, 0)
-
-	for _, r := range routes {
-		if r.RedirectTo != "" {
-			continue // redirects render no page
-		}
-		screen, ok := a.Router.ScreenByPattern(r.Path)
-		if !ok {
-			continue
-		}
-		if screen.NoLLMMD {
-			continue
-		}
-		if d := a.PatternPolicy(ctx, screen); d.notFound() {
-			continue
-		} else if d.Kind != DecisionAllow {
-			r.Title, r.Description = "", ""
-		}
-		if strings.Contains(r.Path, ":") {
-			dynamic = append(dynamic, r)
-		} else if screen.Type == ScreenPage {
-			pages = append(pages, r)
-		} else {
-			overlays = append(overlays, r)
-		}
-	}
-
-	if len(pages) > 0 {
-		b.WriteString("## Pages\n\n")
-		b.WriteString("| Path | Title | Description |\n")
-		b.WriteString("|------|-------|-------------|\n")
-		for _, r := range pages {
-			desc := r.Description
-			if desc == "" {
-				desc = "—"
-			}
-			link := rowLLMMDLink(ctx, r.Path)
-			if link != "" {
-				fmt.Fprintf(&b, "| [%s](%s) | %s | %s |\n", mdLinkText(r.Path), mdLinkDest(link), mdTableCell(r.Title), mdTableCell(desc))
-			} else {
-				fmt.Fprintf(&b, "| %s | %s | %s |\n", mdTableCell(r.Path), mdTableCell(r.Title), mdTableCell(desc))
-			}
-		}
-		b.WriteString("\n")
-	}
-
-	if len(dynamic) > 0 {
-		b.WriteString("## Dynamic Routes\n\n")
-		b.WriteString("| Pattern | Title | Params | Description |\n")
-		b.WriteString("|---------|-------|--------|-------------|\n")
-		for _, r := range dynamic {
-			params := extractParamNames(r.Path)
-			paramStr := strings.Join(params, ", ")
-			desc := r.Description
-			if desc == "" {
-				desc = "—"
-			}
-			fmt.Fprintf(&b, "| %s | %s | `%s` | %s |\n", dynamicPatternCell(ctx, r.Path), mdTableCell(r.Title), mdCodeSpan(paramStr), mdTableCell(desc))
-		}
-		b.WriteString("\n")
-	}
-
-	if len(overlays) > 0 {
-		b.WriteString("## Overlays (Drawers / Sheets / Dialogs)\n\n")
-		b.WriteString("| Path | Title | Type | Description |\n")
-		b.WriteString("|------|-------|------|-------------|\n")
-		for _, r := range overlays {
-			screen, ok := a.Router.ScreenByPattern(r.Path)
-			if !ok {
-				continue
-			}
-			desc := r.Description
-			if desc == "" {
-				desc = "—"
-			}
-			if link := rowLLMMDLink(ctx, r.Path); link != "" {
-				fmt.Fprintf(&b, "| [%s](%s) | %s | %s | %s |\n", mdLinkText(r.Path), mdLinkDest(link), mdTableCell(r.Title), screen.Type.String(), mdTableCell(desc))
-			} else {
-				fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", mdTableCell(r.Path), mdTableCell(r.Title), screen.Type.String(), mdTableCell(desc))
-			}
-		}
-		b.WriteString("\n")
-	}
+	rows := pageIndexRows(ctx, a)
+	writeIndexTable(&b, "## Pages", "| Path | Title | Description |\n|------|-------|-------------|", rows.pages)
+	writeIndexTable(&b, "## Dynamic Routes", "| Pattern | Title | Params | Description |\n|---------|-------|--------|-------------|", rows.dynamic)
+	writeIndexTable(&b, "## Overlays (Drawers / Sheets / Dialogs)", "| Path | Title | Type | Description |\n|------|-------|------|-------------|", rows.overlays)
 
 	b.WriteString("## Architecture\n\n")
 	b.WriteString("This application uses server-side rendering (SSR) with client-side hydration:\n\n")

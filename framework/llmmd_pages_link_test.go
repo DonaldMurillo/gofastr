@@ -70,3 +70,38 @@ func pagesLinkCoreApp() *app.App {
 	core.RegisterScreen(app.NewScreen("/", &isAgenticScreen{}).WithTitle("Home"), nil)
 	return core
 }
+
+// The page index links /api/llm.md only when the app answers it: an app with
+// no entities, or one with NoLLMMD, answers 404 there.
+func TestLLMPagesAPILinkMatchesRoutes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		entity, noDocs, wantLink bool
+	}{
+		"with an entity": {entity: true, wantLink: true},
+		"no entities":    {},
+		"NoLLMMD":        {entity: true, noDocs: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fw := NewUIHostApp(uihost.New(pagesLinkCoreApp(), uihost.WithPublicLLMMD()), WithPublicOpenAPI(), WithDB(bannerTestDB(t)))
+			fw.Config.NoLLMMD = tc.noDocs
+			if tc.entity {
+				fw.Entity("posts", entity.EntityConfig{
+					Table:  "posts",
+					Fields: []schema.Field{{Name: "title", Type: schema.String}},
+				}.WithTimestamps(false))
+			}
+			a, cleanup := startApp(t, fw)
+			defer cleanup()
+			get := func(path string) *httptest.ResponseRecorder {
+				rec := httptest.NewRecorder()
+				a.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+				return rec
+			}
+			served := get("/api/llm.md").Code == http.StatusOK
+			linked := strings.Contains(get("/llm-pages.md").Body.String(), "(/api/llm.md)")
+			if linked != tc.wantLink || served != tc.wantLink {
+				t.Fatalf("the page index links /api/llm.md = %v and the app serves it = %v, want both %v", linked, served, tc.wantLink)
+			}
+		})
+	}
+}
