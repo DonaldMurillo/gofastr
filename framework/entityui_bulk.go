@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 )
 
 const (
@@ -90,7 +91,7 @@ func newSQLBulkStore(ctx context.Context, db *sql.DB) (*sqlBulkStore, error) {
 	}
 	for _, q := range stmts {
 		if _, err := db.ExecContext(ctx, q); err != nil {
-			return nil, fmt.Errorf("bulk store: ensure schema: %w", err)
+			return nil, fmt.Errorf("bulk store: ensure schema: %w", dsnredact.Error(err))
 		}
 	}
 	registerBulkTables()

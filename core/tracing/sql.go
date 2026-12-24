@@ -12,24 +12,25 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 	"github.com/DonaldMurillo/gofastr/internal/sqlredact"
 )
 
 const maxQueryText = 4096
 
 // OpenDB is sql.Open with a client span per Exec, Query, BEGIN, COMMIT and
-// ROLLBACK, named by the statement's first keyword.
+// ROLLBACK, named by the statement's first keyword, and errors that never quote dsn.
 func OpenDB(driverName, dsn string) (*sql.DB, error) {
 	probe, err := sql.Open(driverName, dsn)
 	if err != nil {
-		return nil, err
+		return nil, dsnredact.Error(err)
 	}
 	d := probe.Driver()
 	_ = probe.Close()
 	var c driver.Connector
 	if dc, ok := d.(driver.DriverContext); ok {
 		if c, err = dc.OpenConnector(dsn); err != nil {
-			return nil, err
+			return nil, dsnredact.Error(err)
 		}
 	} else {
 		c = dsnConnector{dsn: dsn, driver: d}
@@ -72,7 +73,7 @@ type connector struct {
 func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 	conn, err := c.inner.Connect(ctx)
 	if err != nil {
-		return nil, err
+		return nil, dsnredact.Error(err)
 	}
 	return &tracedConn{inner: conn, system: c.system, dialect: c.dialect}, nil
 }
