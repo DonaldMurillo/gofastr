@@ -1162,8 +1162,6 @@
 20 core-ui/runtime/runtime_security_test.go scanCookieConcat
 23 core-ui/runtime/runtime_security_test.go scanModuleURLShape
 27 core-ui/runtime/supersede_gap_e2e_test.go newGapRig
-17 core-ui/seo/seo.go scrubStruct
-19 core-ui/seo/seo.go scrubUnsafeURLs
 21 core-ui/store/bindattr_security_test.go TestSignalURLGuardMirrorsRuntimeAttrs
 19 core-ui/store/route_prefix_test.go TestStoreRefusesRoutePrefix
 32 core-ui/store/slice.go jsKeyOrder
@@ -1451,7 +1449,6 @@
 16 framework/api_method_security_test.go TestAPIWrongMethodIsProblemJSON
 21 framework/api_prefix_llmmd_test.go TestLLMIndexLinksUnderAPIPrefix
 43 framework/app.go (*App).Mount
-50 framework/app.go (*App).finalizeRoutes
 29 framework/app.go (*App).printStartupBanner
 30 framework/app.go (*App).validateEntityRegistration
 27 framework/app.go DefaultMiddleware

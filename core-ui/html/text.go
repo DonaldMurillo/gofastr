@@ -63,7 +63,7 @@ func Heading(cfg HeadingConfig, children ...render.HTML) render.HTML {
 
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
 
-	if _, ok := attrs["id"]; !ok {
+	if !hasAttr(attrs, "id") {
 		var text strings.Builder
 		for _, c := range children {
 			text.WriteString(string(c))
