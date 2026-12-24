@@ -19,6 +19,11 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestDecimalSeedIsAString
       - test: cmd/gofastr/internal/appgen.TestSeedLiteralKeysAreSorted
       - test: cmd/gofastr/internal/appgen.TestSeedWeightsAreSorted
+  - id: seed-null-stays-null
+    rule: A null in a seed row is emitted as nil whatever the column's type, a decimal included, so the column stores nothing.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSeedNullStaysNullForEveryType
+      - test: cmd/gofastr.TestAppSpecSeed_OwnerScopedRowsOnFreshDB
   - id: hook-description-stays-a-comment
     rule: A hook's description reaches its stub's doc comment through appSpecCommentSafe, so a newline in it cannot end the comment and emit code.
     enforced_by:
