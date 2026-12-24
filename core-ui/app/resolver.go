@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -101,26 +102,31 @@ type resolverCell struct {
 	failed bool
 }
 
-func (c *resolverCell) resolve(ctx context.Context, fn resolverFn, phase resolvePhase) (any, error) {
+func (c *resolverCell) start(phase resolvePhase) (first bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.done != nil {
-		ch := c.done
-		c.mu.Unlock()
-		<-ch
-		return c.val, c.err
+		return false
 	}
-	c.phase = phase
-	c.done = make(chan struct{})
-	c.mu.Unlock()
+	c.phase, c.done = phase, make(chan struct{})
+	return true
+}
 
-	val, err := c.run(ctx, fn)
+func (c *resolverCell) finished() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
+}
 
+func (c *resolverCell) finish(val any, err error) {
 	c.mu.Lock()
 	c.val, c.err = val, err
 	c.failed = err != nil
 	c.mu.Unlock()
 	close(c.done)
-	return val, err
 }
 
 func (c *resolverCell) run(ctx context.Context, fn resolverFn) (val any, err error) {
@@ -133,15 +139,46 @@ func (c *resolverCell) run(ctx context.Context, fn resolverFn) (val any, err err
 }
 
 type resolverState struct {
-	screen *Screen
-	store  *resolverStore
-	phase  resolvePhase
+	screen  *Screen
+	store   *resolverStore
+	phase   resolvePhase
+	running *resolverID // the resolver whose body holds this context, nil outside one
 }
+
+func (st *resolverState) resolve(ctx context.Context, d resolverDecl) (*resolverCell, error) {
+	c := st.store.cellFor(d.id)
+	first := c.start(st.phase)
+	if !first && c.finished() {
+		return c, c.err
+	}
+	if st.running != nil {
+		read := resolverRead{by: st.running, of: d.id}
+		if err := st.store.startRead(read); err != nil {
+			return c, err
+		}
+		defer st.store.endRead(read)
+	}
+	if first {
+		c.finish(c.run(resolverRunCtx(ctx, d.id), d.fn))
+		return c, c.err
+	}
+	select {
+	case <-c.done:
+	case <-ctx.Done():
+		if !c.finished() {
+			return c, ctx.Err()
+		}
+	}
+	return c, c.err
+}
+
+type resolverRead struct{ by, of *resolverID }
 
 type resolverStore struct {
 	mu    sync.Mutex
 	cells map[*resolverID]*resolverCell
-	order []*resolverID // first-read order, for deterministic error scans
+	order []*resolverID  // first-read order, for deterministic error scans
+	reads []resolverRead // the reads one resolver has open on another
 
 	guards        regionGuards
 	guardRedirect Decision
@@ -161,6 +198,39 @@ func (s *resolverStore) cellFor(id *resolverID) *resolverCell {
 	s.cells[id] = c
 	s.order = append(s.order, id)
 	return c
+}
+
+func (s *resolverStore) startRead(read resolverRead) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if loop := s.openReads(read.of, read.by); loop != nil {
+		return fmt.Errorf("the resolver waits for its own answer: %s -> %s", read.by.name, strings.Join(loop, " -> "))
+	}
+	s.reads = append(s.reads, read)
+	return nil
+}
+
+func (s *resolverStore) endRead(read resolverRead) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.Index(s.reads, read)
+	s.reads = slices.Delete(s.reads, i, i+1)
+}
+
+// openReads returns the names on the way from one resolver to another along the open reads, nil when there is no way.
+func (s *resolverStore) openReads(from, to *resolverID) []string {
+	if from == to {
+		return []string{from.name}
+	}
+	for _, r := range s.reads {
+		if r.by != from {
+			continue
+		}
+		if rest := s.openReads(r.of, to); rest != nil {
+			return append([]string{from.name}, rest...)
+		}
+	}
+	return nil
 }
 
 func resolverDecls(screen *Screen) []resolverDecl {
@@ -190,7 +260,9 @@ type resolverContextKey struct{}
 func withResolverState(ctx context.Context, screen *Screen) context.Context {
 	if st, ok := ctx.Value(resolverContextKey{}).(*resolverState); ok {
 		if st.screen == nil && screen != nil {
-			return context.WithValue(ctx, resolverContextKey{}, &resolverState{screen: screen, store: st.store, phase: st.phase})
+			next := *st
+			next.screen = screen
+			return context.WithValue(ctx, resolverContextKey{}, &next)
 		}
 		return ctx
 	}
@@ -211,7 +283,9 @@ func withResolvePhase(ctx context.Context, phase resolvePhase) context.Context {
 	if !ok {
 		return ctx
 	}
-	return context.WithValue(ctx, resolverContextKey{}, &resolverState{screen: st.screen, store: st.store, phase: phase})
+	next := *st
+	next.phase = phase
+	return context.WithValue(ctx, resolverContextKey{}, &next)
 }
 
 func runEagerResolvers(ctx context.Context, screen *Screen) {
@@ -220,15 +294,19 @@ func runEagerResolvers(ctx context.Context, screen *Screen) {
 		return
 	}
 	for _, d := range eagerDeclsFor(screen) {
-		cell := st.store.cellFor(d.id)
-		if cell.done != nil {
+		if st.store.cellFor(d.id).done != nil {
 			continue // a guard read it before the eager pass
 		}
-		cell.resolve(resolverRunCtx(ctx, d.id), d.fn, st.phase)
+		_, _ = st.resolve(ctx, d)
 	}
 }
 
 func resolverRunCtx(ctx context.Context, id *resolverID) context.Context {
+	if st := resolversFrom(ctx); st != nil {
+		next := *st
+		next.running = id
+		ctx = context.WithValue(ctx, resolverContextKey{}, &next)
+	}
 	scopeCtx := ctx
 	if pageCtx, ok := ctx.Value(pageIDCtxKey{}).(context.Context); ok {
 		scopeCtx = pageCtx
@@ -346,12 +424,11 @@ func (k *Key[T]) Get(ctx context.Context) (T, error) {
 	if !found {
 		return zero, fmt.Errorf("%w: %q", ErrNoResolver, k.id.name)
 	}
-	cell := st.store.cellFor(k.id)
-	val, err := cell.resolve(resolverRunCtx(ctx, k.id), decl.fn, st.phase)
+	cell, err := st.resolve(ctx, decl)
 	if err != nil {
 		return zero, &ResolverError{Name: k.id.name, Phase: cell.phase, Err: err}
 	}
-	v, ok := val.(T)
+	v, ok := cell.val.(T)
 	if !ok {
 		return zero, nil
 	}
