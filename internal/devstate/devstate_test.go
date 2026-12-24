@@ -177,6 +177,17 @@ func TestOutputCoversTheCurrentBuild(t *testing.T) {
 	}
 }
 
+func TestOutputOfABuildStartsAfterAnUnfinishedLine(t *testing.T) {
+	r, dir := newRecorder(t, "127.0.0.1:1")
+	var terminal bytes.Buffer
+	fmt.Fprint(r.Tee(&terminal), "old build says: ready")
+	r.Phase(Building, "")
+	fmt.Fprint(r.Tee(&terminal), "new build")
+	if got, _ := output(t, dir, Query{Lines: 10}); got != buildMarker+"2 ===\nnew build" {
+		t.Errorf("current build = %q", got)
+	}
+}
+
 func TestOutputIsBounded(t *testing.T) {
 	old := maxOutputFile
 	maxOutputFile = 100 << 10
