@@ -171,6 +171,10 @@ func writeBlock(w http.ResponseWriter, r *http.Request, res app.RenderResult) {
 	i18n.HTTPError(w, r, res.Status, reason, res.Params)
 }
 
+func servesAPIIndex(rt router.RegisteredRoute) bool {
+	return rt.Method == http.MethodGet && rt.Pattern == "/api/llm.md"
+}
+
 func (ds *UIHost) mountPageLLMMD(r *router.Router) {
 	coreApp := ds.App
 
@@ -180,7 +184,11 @@ func (ds *UIHost) mountPageLLMMD(r *router.Router) {
 
 	r.Get("/llm-pages.md", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		setPageMarkdownHeaders(w)
-		w.Write([]byte(app.AppLLMMDCtx(ds.requestCtx(req.Context(), req), coreApp)))
+		ctx := ds.requestCtx(req.Context(), req)
+		if !slices.ContainsFunc(r.Routes(), servesAPIIndex) {
+			ctx = app.WithoutAPIIndex(ctx)
+		}
+		w.Write([]byte(app.AppLLMMDCtx(ctx, coreApp)))
 	}))
 
 	seen := make(map[string]bool)

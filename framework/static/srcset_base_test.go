@@ -3,6 +3,8 @@ package static
 import (
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
 // A <picture>'s <source srcset> is what the browser loads; the <img src>
@@ -39,6 +41,17 @@ func TestRewriteBaseURLs_IgnoresAttrCase(t *testing.T) {
 	b := &Builder{BasePath: "/docs"}
 	out := b.rewriteBaseURLs(`<a HREF="/up">up</a><img Src="/a.png" SRCSET="/b.png 2x" alt="">`)
 	for _, want := range []string{`HREF="/docs/up"`, `Src="/docs/a.png"`, `SRCSET="/docs/b.png 2x"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("rewriteBaseURLs: want %q; got:\n%s", want, out)
+		}
+	}
+}
+
+func TestBasePrefixesVideoPosterAndFormaction(t *testing.T) {
+	b := &Builder{BasePath: "/repo"}
+	video := ui.Video(ui.VideoConfig{Sources: []ui.VideoSource{{URL: "/media/a.mp4", Type: "video/mp4"}}, Width: 640, Height: 360, Poster: "/media/a.jpg", Label: "Tour"})
+	out := b.rewriteBaseURLs(string(video) + `<button formaction="/save">Save</button><video poster="https://cdn.example.com/b.jpg"></video>`)
+	for _, want := range []string{`="/repo/media/a.mp4"`, `poster="/repo/media/a.jpg"`, `formaction="/repo/save"`, `poster="https://cdn.example.com/b.jpg"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rewriteBaseURLs: want %q; got:\n%s", want, out)
 		}

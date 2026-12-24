@@ -55,6 +55,10 @@ invariants:
       - test: core/moduleproto.TestCallReturnsWhileWriteBlocked
       - test: core/moduleproto.TestCloseEndsBlockedCall
       - test: core/moduleproto.TestPeerCloseUnblocksCalls
+  - id: answer-before-exit-is-returned
+    rule: A Call whose answer the read loop delivered before it met an EOF or a read fault returns that answer, never ErrClosed or the fault, even while its request write has not returned.
+    enforced_by:
+      - test: core/moduleproto.TestAnswerBeforeExitIsReturned
   - id: cancel-by-canonical-frame-id
     rule: module.cancel cancels every handler serving the inbound frame id its request_id names in canonical decimal, and any other spelling is a no-op.
     enforced_by:

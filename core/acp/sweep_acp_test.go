@@ -42,3 +42,27 @@ func TestSweepEnvelopeRefusesUnknownKey(t *testing.T) {
 		t.Fatalf("an envelope with an unknown key was not refused -32700: %v", f)
 	}
 }
+
+// JSON-RPC requires an id on every answer: null when none could be read.
+func TestParseErrorCarriesAnID(t *testing.T) {
+	for _, c := range []struct {
+		frame string
+		id    any
+	}{
+		{`not json`, nil},
+		{`{"jsonrpc":"2.0","id":7,"method":"initialize"`, nil},
+		{`{"jsonrpc":"2.0","id":7,"id":8,"method":"initialize"}`, nil},
+		{`{"jsonrpc":"2.0","method":"initialize","extra":true}`, nil},
+		{`{"jsonrpc":"2.0","id":7,"method":"initialize","extra":true}`, float64(7)},
+	} {
+		d := startDialog(t, &fakeAgent{}, nil)
+		if _, err := d.w.Write([]byte(c.frame + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		f := d.frame()
+		e, _ := f["error"].(map[string]any)
+		if id, ok := f["id"]; !ok || id != c.id || e["code"] != float64(acp.ErrParseError) {
+			t.Errorf("%s answered %v, want -32700 with id %v", c.frame, f, c.id)
+		}
+	}
+}

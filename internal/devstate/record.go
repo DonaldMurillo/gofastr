@@ -72,6 +72,7 @@ type Recorder struct {
 	state   State
 	out     *os.File
 	size    int
+	midLine bool
 	unsaved bool
 	closed  bool
 }
@@ -208,7 +209,11 @@ func (r *Recorder) Started(pid int) {
 func (r *Recorder) phaseLocked(phase, detail string) error {
 	if phase == Building {
 		r.state.Build++
-		r.appendLocked(fmt.Appendf(nil, "%s%d ===\n", buildMarker, r.state.Build))
+		marker := fmt.Sprintf("%s%d ===\n", buildMarker, r.state.Build)
+		if r.midLine {
+			marker = "\n" + marker
+		}
+		r.appendLocked([]byte(marker))
 	}
 	if phase != Running {
 		r.state.AppPID = 0
@@ -290,6 +295,9 @@ func (r *Recorder) copyLocked(p []byte) error {
 	}
 	n, err := r.out.Write(p)
 	r.size += n
+	if n > 0 {
+		r.midLine = p[n-1] != '\n'
+	}
 	return err
 }
 

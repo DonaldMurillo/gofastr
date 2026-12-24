@@ -169,6 +169,7 @@ invariants:
     rule: A listen stream holds one subscriber seat and one count per distinct listed URI, in counters of its own that resources/unsubscribe never touches, from open to close; closing it releases exactly those, NotifyResourceUpdated reaches a URI either kind holds, and the 1024, 4096 and per-caller 256 limits count both kinds together.
     enforced_by:
       - test: core/mcp.TestListenReleasesOnClose
+      - test: core/mcp.TestEvictedListenLeavesReplacementSubscribed
       - test: core/mcp.TestListenSurvivesLegacyUnsubscribe
       - test: core/mcp.TestListenAndLegacyShareCallerCap
   - id: listen-refusals

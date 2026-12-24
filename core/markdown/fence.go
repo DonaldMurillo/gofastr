@@ -61,3 +61,43 @@ func (d fenceDelim) closes(line string) bool {
 	}
 	return n >= d.n && strings.TrimSpace(t[n:]) == ""
 }
+
+type itemFence struct {
+	fenceDelim
+	open  bool
+	nests []itemNest
+}
+
+type itemNest struct{ need, content int }
+
+func (f *itemFence) holds(indent int) bool {
+	return f.open && (len(f.nests) == 0 || indent >= f.nests[len(f.nests)-1].need)
+}
+
+func (f *itemFence) read(line string) {
+	at, base := leadingSpaces(line), 0
+	text := line[at:]
+	if f.holds(at) {
+		f.open = !f.closes(text)
+		return
+	}
+	for n := len(f.nests); n > 0 && at < f.nests[n-1].need; n-- {
+		f.nests = f.nests[:n-1]
+	}
+	if n := len(f.nests); n > 0 {
+		base = f.nests[n-1].content
+	}
+	rule := isRule(text)
+	for !rule && len(f.nests) < maxBlockquoteDepth {
+		content, ok := nestedItem(text)
+		if !ok {
+			break
+		}
+		at = max(at, base)
+		base = at + len(text) - len(content)
+		f.nests = append(f.nests, itemNest{need: at + 2, content: base})
+		at = base + leadingSpaces(content)
+		text = content[at-base:]
+	}
+	f.fenceDelim, f.open = openFence(text)
+}

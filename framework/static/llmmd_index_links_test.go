@@ -147,6 +147,9 @@ func TestExportIndexLinksUseBasePath(t *testing.T) {
 				t.Errorf("%s does not link %s", index, link)
 			}
 		}
+		if strings.Contains(md, "/api/llm.md") {
+			t.Errorf("%s links /api/llm.md, which no export writes:\n%s", index, md)
+		}
 	}
 }
 
