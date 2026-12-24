@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
@@ -87,6 +89,160 @@ func TestBrowserZoneRedrawsAPageItNavigatesTo(t *testing.T) {
 	}
 	if err := chromedp.Do(chromedptest.Context(t), zone("Europe/Berlin"), chromedp.Navigate(srv.URL+"/"), reads("/", "13:00"),
 		zone("America/New_York"), chromedp.Evaluate[chromedp.Void](`document.getElementById('next').click()`), reads("/next", "07:00")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// choicePage writes a noon and offers the reader both time choices.
+type choicePage struct {
+	component.ContextOnly
+	def browserzone.Display
+}
+
+func (p choicePage) RenderCtx(ctx context.Context) render.HTML {
+	ctx = browserzone.With(ctx, p.def)
+	at := i18n.Time(ctx, browserzone.In(ctx, time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)), i18n.TimeShort)
+	pick := func(id string, attrs map[string]string, values ...string) render.HTML {
+		var opts []render.HTML
+		for _, v := range values {
+			opts = append(opts, render.Tag("option", map[string]string{"value": v}, render.Text(v)))
+		}
+		attrs["id"], attrs["aria-label"] = id, id
+		return render.Tag("select", attrs, opts...)
+	}
+	return render.Join(render.Tag("p", map[string]string{"id": "at"}, render.Text(at)),
+		pick("zone", browserzone.ZoneChoice(), "", "browser", "UTC", "Asia/Tokyo"),
+		render.Tag("div", browserzone.HoursChoice(), pick("hours", map[string]string{}, "auto", "24")),
+		render.Tag("button", map[string]string{"id": "other", "type": "button"}, render.Text("Other")),
+		render.Tag("form", nil, render.VoidTag("input", map[string]string{"id": "name", "aria-label": "Name", "value": "Ada"})),
+		render.HTML(strings.Repeat("<p>A line of the page.</p>", 60)),
+		browserzone.Follow(ctx))
+}
+
+// choiceSite serves choicePage at / and /report to a browser in Berlin. A page asked for with the
+// 24-hour clock and no zone chosen takes a while.
+func choiceSite(t *testing.T, def browserzone.Display) (context.Context, string) {
+	t.Helper()
+	site := app.NewApp("choice")
+	site.RegisterScreen(app.NewScreen("/", choicePage{def: def}).WithTitle("Choice"), nil)
+	site.RegisterScreen(app.NewScreen("/report", choicePage{def: def}).WithTitle("Report"), nil)
+	h := New(site)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c := r.Header.Get("Cookie"); r.URL.Path == "/" && strings.Contains(c, "gofastr_hours=24") && !strings.Contains(c, "gofastr_zone=") {
+			time.Sleep(600 * time.Millisecond)
+		}
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	ctx := chromedptest.Context(t)
+	// Without focus emulation a headless page fires no focus events.
+	if err := chromedp.Do(ctx, chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}),
+		chromedptest.Send(emulation.SetTimezoneOverride, emulation.SetTimezoneOverrideParams{TimezoneID: "Europe/Berlin"}),
+		chromedp.Navigate(srv.URL+"/")); err != nil {
+		t.Fatal(err)
+	}
+	return ctx, srv.URL
+}
+
+func until(js string) chromedp.Action[chromedp.Void] {
+	return chromedp.Poll[chromedp.Void](js, chromedp.WithPollingTimeout(5*time.Second))
+}
+
+func reads(at string) chromedp.Action[chromedp.Void] {
+	return until(`document.getElementById('at')?.textContent.replace('\u202f', ' ') === '` + at + `'`)
+}
+
+func holdsFocus(id string) chromedp.Action[chromedp.Void] {
+	return until(`document.activeElement?.id === '` + id + `'`)
+}
+
+func run(js string) chromedp.Action[chromedp.Void] {
+	return chromedp.Evaluate[chromedp.Void](`(() => {` + js + `})()`)
+}
+
+func pick(id, value string) chromedp.Action[chromedp.Void] {
+	return run(`const el = document.getElementById('` + id + `'); el.focus(); el.value = '` + value + `'; el.dispatchEvent(new Event('change', {bubbles: true}));`)
+}
+
+// Picking a zone or a clock redraws the page with it, a full load keeps it, and going back to the
+// browser's zone follows the browser again.
+func TestTimeChoiceRedrawsAndSticks(t *testing.T) {
+	ctx, url := choiceSite(t, browserzone.Display{})
+	if err := chromedp.Do(ctx, reads("1:00 PM"),
+		pick("hours", "24"), reads("13:00"), holdsFocus("hours"),
+		pick("zone", "Asia/Tokyo"), reads("21:00"), holdsFocus("zone"),
+		chromedp.Navigate(url+"/"), reads("21:00"),
+		pick("zone", "browser"), reads("13:00")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A second choice made while the page is still being redrawn for the first one shows both.
+func TestSecondTimeChoiceIsNotLost(t *testing.T) {
+	ctx, _ := choiceSite(t, browserzone.Display{})
+	if err := chromedp.Do(ctx, reads("1:00 PM"), pick("hours", "24"), pick("zone", "Asia/Tokyo"), reads("21:00"), holdsFocus("zone")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A page kept for a return visit is drawn again after a choice.
+func TestTimeChoiceReachesKeptPages(t *testing.T) {
+	ctx, _ := choiceSite(t, browserzone.Display{})
+	if err := chromedp.Do(ctx, reads("1:00 PM"),
+		run(`__gofastr.navigate('/report')`), until(`document.title.startsWith('Report')`), reads("1:00 PM"),
+		run(`__gofastr.navigate('/')`), until(`document.title.startsWith('Choice')`), reads("1:00 PM"),
+		pick("hours", "24"), reads("13:00"),
+		run(`__gofastr.navigate('/report')`), until(`document.title.startsWith('Report')`), reads("13:00")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A reader who has moved on keeps the control they went to, and the first switch to the browser's
+// zone draws the page once.
+func TestTimeChoiceFocus(t *testing.T) {
+	ctx, _ := choiceSite(t, browserzone.Display{})
+	if err := chromedp.Do(ctx, reads("1:00 PM"), pick("hours", "24"), run(`document.getElementById('other').focus()`),
+		reads("13:00"), holdsFocus("other"),
+		// The router puts the focus in the fresh page, away from what it did not replace too.
+		run(`const b = document.createElement('button'); b.id = 'bar'; b.append('Bar'); document.body.prepend(b);
+			const el = document.getElementById('hours'); el.value = 'auto'; el.dispatchEvent(new Event('change', {bubbles: true})); b.focus();`),
+		reads("1:00 PM"), holdsFocus("bar")); err != nil {
+		t.Errorf("after moving on: %v", err)
+	}
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, _ = choiceSite(t, browserzone.Display{Zone: tokyo})
+	if err := chromedp.Do(ctx, reads("9:00 PM"), run(`window.draws = 0; addEventListener('gofastr:navigate', () => window.draws++)`),
+		pick("zone", "browser"), reads("1:00 PM"), chromedp.Sleep(400*time.Millisecond), holdsFocus("zone"), until(`window.draws === 1`)); err != nil {
+		t.Errorf("first switch to the browser's zone: %v", err)
+	}
+}
+
+// A choice does not draw over a form being edited. The next page shows it, and so does this one once
+// the edit is undone.
+func TestTimeChoiceKeepsEdits(t *testing.T) {
+	ctx, _ := choiceSite(t, browserzone.Display{})
+	typed := func(v string) chromedp.Action[chromedp.Void] {
+		return run(`const el = document.getElementById('name'); el.value = '` + v + `'; el.dispatchEvent(new Event('input', {bubbles: true}));`)
+	}
+	if err := chromedp.Do(ctx, reads("1:00 PM"), typed("Grace"), pick("hours", "24"), chromedp.Sleep(900*time.Millisecond),
+		until(`document.getElementById('name').value === 'Grace'`), reads("1:00 PM"),
+		typed("Ada"), pick("zone", "Asia/Tokyo"), reads("21:00"),
+		typed("Grace"), pick("zone", "UTC"), run(`__gofastr.navigate('/report')`), until(`document.title.startsWith('Report')`), reads("12:00")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A choice made while Back is still loading leaves that page where it was scrolled to, and shows there.
+func TestTimeChoiceDuringBack(t *testing.T) {
+	ctx, _ := choiceSite(t, browserzone.Display{})
+	if err := chromedp.Do(ctx, reads("1:00 PM"), pick("hours", "24"), reads("13:00"),
+		run(`scrollTo(0, 500)`), until(`scrollY === 500`), chromedp.Sleep(200*time.Millisecond),
+		run(`__gofastr.navigate('/report')`), until(`document.title.startsWith('Report') && scrollY === 0`),
+		run(`__gofastr.invalidate('*'); history.back()`), until(`location.pathname === '/' && document.title.startsWith('Report')`),
+		pick("zone", "Asia/Tokyo"), until(`document.title.startsWith('Choice')`), reads("21:00"), until(`scrollY === 500`)); err != nil {
 		t.Fatal(err)
 	}
 }

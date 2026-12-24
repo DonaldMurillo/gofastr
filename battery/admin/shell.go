@@ -9,6 +9,7 @@ import (
 
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
+	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
@@ -165,7 +166,11 @@ func (s *adminScreen) Load(ctx context.Context) error {
 func (s *adminScreen) ScreenTitle(ctx context.Context) string { return s.loaded }
 
 func (s *adminScreen) ctx(ctx context.Context) context.Context {
-	if s.elevate && s.b.authorized(ctx) {
+	if !s.b.authorized(ctx) {
+		return ctx
+	}
+	ctx = browserzone.With(ctx, s.b.cfg.Time)
+	if s.elevate {
 		return s.b.elevate(ctx)
 	}
 	return ctx
@@ -175,7 +180,8 @@ func (s *adminScreen) RenderCtx(ctx context.Context) render.HTML {
 	if !s.b.authorized(ctx) {
 		return ""
 	}
-	return s.draw(s.ctx(ctx), s.params)
+	ctx = s.ctx(ctx)
+	return render.Join(s.draw(ctx, s.params), browserzone.Follow(ctx))
 }
 
 func (b *Battery) layout() *appui.Layout {

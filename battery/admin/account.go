@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/access"
@@ -139,11 +144,46 @@ func (b *Battery) appearanceCard(ctx context.Context) render.HTML {
 	if look := b.themePicker(ctx, false); look != "" {
 		items = append(items, ui.DetailItem{Label: i18nui.AdminLook.Text(ctx), Value: look})
 	}
+	items = append(items, b.timeItems(ctx)...)
 	return ui.Card(ui.CardConfig{
 		Heading:      i18nui.AdminAppearance.Text(ctx),
 		HeadingLevel: 2,
 		Description:  i18nui.AdminAppearanceSub.Text(ctx),
 	}, ui.DetailList(ui.DetailListConfig{Items: items}))
+}
+
+func (b *Battery) timeItems(ctx context.Context) []ui.DetailItem {
+	shown, follows := browserzone.Zone(ctx)
+	selected, browser := shown.String(), "UTC"
+	if follows {
+		selected = browserzone.BrowserZone
+	}
+	if z := browserzone.From(ctx); z != nil {
+		browser = z.String()
+	}
+	zones := []ui.SelectOption{
+		{Value: browserzone.BrowserZone, Text: i18nui.AdminTimeZoneBrowser.Text(ctx, map[string]any{"zone": browser})},
+		{Value: "UTC", Text: "UTC"},
+	}
+	for _, z := range []*time.Location{b.cfg.Time.Zone, shown} {
+		if z != nil && !(follows && z == shown) && !slices.ContainsFunc(zones, func(o ui.SelectOption) bool { return o.Value == z.String() }) {
+			zones = append(zones, ui.SelectOption{Value: z.String(), Text: z.String()})
+		}
+	}
+	clocks := []ui.SelectOption{
+		{Value: "auto", Text: i18nui.AdminClockAuto.Text(ctx)},
+		{Value: "12", Text: i18nui.AdminClock12.Text(ctx)},
+		{Value: "24", Text: i18nui.AdminClock24.Text(ctx)},
+	}
+	item := func(label, name, value string, options []ui.SelectOption, choice map[string]string) ui.DetailItem {
+		return ui.DetailItem{Label: label, Value: html.Div(html.DivConfig{ExtraAttrs: choice}, ui.Select(ui.SelectConfig{
+			Ctx: ctx, Name: name, Label: label, LabelHidden: true, Options: options, Selected: value,
+		}))}
+	}
+	return []ui.DetailItem{
+		item(i18nui.AdminTimeZone.Text(ctx), "time-zone", selected, zones, browserzone.ZoneChoice()),
+		item(i18nui.AdminClock.Text(ctx), "time-clock", clocks[i18n.HourCycleFor(ctx)].Value, clocks, browserzone.HoursChoice()),
+	}
 }
 
 func (b *Battery) passwordCard(ctx context.Context) render.HTML {

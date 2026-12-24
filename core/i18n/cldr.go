@@ -15,6 +15,7 @@ import (
 type cldrLocale struct {
 	date, time, dateTime [4]string
 	skeletons            [4]string
+	clocks               [4]string // hms, hm, Hms, Hm
 	months, monthsAbbr   [12]string
 	monthsStandalone     [12]string
 	monthsStandaloneAbbr [12]string
