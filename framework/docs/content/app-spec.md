@@ -36,13 +36,13 @@ GoFastr parses app specs with its built-in `core/yaml` parser (no third-party YA
 Supported:
 - Indentation-based maps and lists (spaces only; tabs are rejected)
 - Quoted and unquoted strings (YAML 1.2 escapes in double quotes; unknown escapes like octal `\101` are errors)
-- Inline scalar lists (`[draft, published]`; trailing commas allowed, empty items like `[a,,b]` rejected)
+- Inline scalar lists (`[draft, published]`; trailing commas allowed, empty items like `[a,,b]` and text after the closing bracket, as in `[a] [b]`, rejected; quote a pattern such as `"[A-Z][0-9]"`)
 - Booleans (`true`/`True`/`TRUE`, `false`/`False`/`FALSE`), nulls (`null`/`Null`/`NULL`/`~`), `int64` integers (including `0o` octal and `0x` hex), and 64-bit floats
 - Comments starting with `#` outside quotes
 
 Rejected with line/column errors:
 - **Inline/flow maps** (`{type: relation, to: users}` is invalid — always use indented `key: value` lines)
-- Anchors, aliases, block scalars, YAML tags (`!env`, `!!str` — quote literal `"!important"`), and invalid UTF-8 strings
+- Anchors, aliases, block scalars (`key: |`, `key: >-`; write the text on one line, in double quotes with `\n` for a line break), YAML tags (`!env`, `!!str` — quote literal `"!important"`), and invalid UTF-8 strings
 - Non-boolean constraint flags: `fields[].required`, `fields[].unique`, and `indices[].unique` accept only booleans or `"true"`/`"false"` (not `yes`, `on`, or `1`)
 
 Quote hex/octal-looking string values (for example `values: ["0x01", "0x02"]`) so YAML 1.2 does not parse them as integers.

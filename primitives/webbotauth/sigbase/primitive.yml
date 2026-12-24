@@ -19,6 +19,14 @@ invariants:
       - test: core/webbotauth.TestAuthorityKeepsIPv6Brackets
       - test: core/webbotauth.TestFieldValue_MultiValueSerializesAsList
       - test: core/webbotauth.TestHostlessAndInvertedWindowRefused
+  - id: target-uri-as-asked-for
+    rule: "@scheme and @target-uri take the scheme from clientip.Scheme with the request's trusted proxies, so a proxy that ends TLS does not turn a signed https address into http, and @request-target and @target-uri keep a ? that has nothing after it."
+    enforced_by:
+      - test: core/webbotauth.TestTargetURIIsTheAddressTheAgentAskedFor
+  - id: query-param-name-is-encoded
+    rule: "@query-param resolves only the query parameter whose name, percent-encoded, equals the component's name parameter, so name=\"a%20b\" covers \"a b\" and never a parameter sent as a%2520b, and a name that is not in that encoded form fails the base."
+    enforced_by:
+      - test: core/webbotauth.TestQueryParamNameIsEncoded
   - id: sfv-strict
     rule: Structured fields keep parameter order, overwrite duplicate dictionary keys and parameters in place (RFC 9651 last-wins), serialize decimals from their digits, and refuse truncated input without panicking.
     enforced_by:
@@ -26,3 +34,8 @@ invariants:
       - test: core/webbotauth.TestParseSFDictionary_TruncatedMemberIsRejected
       - test: core/webbotauth.TestVerifyRequest_TruncatedHeadersDoNotPanic
       - test: core/webbotauth.TestDuplicateSFKeysLastWins
+  - id: sfv-grammar-is-whole
+    rule: A token may hold ":" and "/" and start with "*", a dictionary member may carry parameters without a value, a list may hold inner lists, and a true dictionary member serializes without its value, so a covered ;sf or ;key field any RFC 9651 signer can write is resolved, while input the grammar refuses fails the base.
+    enforced_by:
+      - test: core/webbotauth.TestSignedStructuredFieldsVerify
+      - test: core/webbotauth.TestMalformedStructuredFieldsRefused
