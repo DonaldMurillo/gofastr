@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/DonaldMurillo/gofastr/internal/filelock"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
@@ -78,6 +79,7 @@ func (*Memory) Close() error { return nil }
 // JSONL is a Journal backed by an fsynced JSON-lines file on disk.
 type JSONL struct {
 	path string
+	lock *os.File
 
 	mu     sync.Mutex
 	file   *os.File
@@ -85,7 +87,7 @@ type JSONL struct {
 	broken error
 }
 
-// OpenJSONL opens or creates an owner-only JSONL journal at path and heals any torn tail.
+// OpenJSONL opens or creates an owner-only JSONL journal at path, locks it until Close and heals any torn tail.
 func OpenJSONL(path string) (*JSONL, error) {
 	if path == "" {
 		return nil, errors.New("journal: empty path")
@@ -93,30 +95,64 @@ func OpenJSONL(path string) (*JSONL, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("journal: ensure dir: %w", err)
 	}
-	f, err := fileperm.OpenOwnerOnly(path, os.O_RDWR|os.O_CREATE)
+	lock, err := lockJournal(path)
 	if err != nil {
-		return nil, fmt.Errorf("journal: open %s: %w", path, err)
+		return nil, err
 	}
-	count, end, err := countLines(f)
+	f, count, err := openHealed(path)
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return &JSONL{path: path, lock: lock, file: f, count: count}, nil
+}
+
+func lockJournal(path string) (*os.File, error) {
+	f, err := fileperm.OpenOwnerOnly(path+".lock", os.O_RDWR|os.O_CREATE)
+	if err != nil {
+		return nil, fmt.Errorf("journal: open lock: %w", err)
+	}
+	held, err := filelock.TryLock(f)
+	if err == nil && !held {
+		err = errors.New("in use by another Kiln; stop that one, or give this one its own file with --journal")
+	}
 	if err != nil {
 		f.Close()
-		return nil, fmt.Errorf("journal: count entries in %s: %w", path, err)
+		return nil, fmt.Errorf("journal: %s: %w", path, err)
+	}
+	return f, nil
+}
+
+func openHealed(path string) (*os.File, int, error) {
+	f, err := fileperm.OpenOwnerOnly(path, os.O_RDWR|os.O_CREATE)
+	if err != nil {
+		return nil, 0, fmt.Errorf("journal: open %s: %w", path, err)
+	}
+	count, err := healTail(f)
+	if err != nil {
+		f.Close()
+		return nil, 0, fmt.Errorf("journal: %s: %w", path, err)
+	}
+	return f, count, nil
+}
+
+func healTail(f *os.File) (int, error) {
+	count, end, err := countLines(f)
+	if err != nil {
+		return 0, fmt.Errorf("count entries: %w", err)
 	}
 	if fi, err := f.Stat(); err == nil && fi.Size() > end {
 		if err := f.Truncate(end); err != nil {
-			f.Close()
-			return nil, fmt.Errorf("journal: heal torn tail in %s: %w", path, err)
+			return 0, fmt.Errorf("heal torn tail: %w", err)
 		}
 		if err := f.Sync(); err != nil {
-			f.Close()
-			return nil, fmt.Errorf("journal: fsync healed %s: %w", path, err)
+			return 0, fmt.Errorf("fsync healed: %w", err)
 		}
 	}
 	if _, err := f.Seek(0, io.SeekEnd); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("journal: seek end: %w", err)
+		return 0, fmt.Errorf("seek end: %w", err)
 	}
-	return &JSONL{path: path, file: f, count: count}, nil
+	return count, nil
 }
 
 // ReadFile reads complete entries from path without modifying the file.
@@ -367,7 +403,7 @@ func (j *JSONL) Close() error {
 	if j.file == nil {
 		return nil
 	}
-	err := j.file.Close()
+	err := errors.Join(j.file.Close(), j.lock.Close())
 	j.file = nil
 	return err
 }
