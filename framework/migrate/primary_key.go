@@ -19,6 +19,8 @@ import (
 type liveKey struct {
 	cols       []string
 	constraint string
+	// indexes is read only for a live diff.
+	indexes map[string]liveIndex
 }
 
 func sameKey(a, b []string) bool {

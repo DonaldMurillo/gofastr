@@ -424,6 +424,10 @@ few lines, and link the PR or the docs page for the rest.
   foreign keys off. The open transaction is rolled back and the settings are put back.
 - A route resolver that reads its own key, or two that read each other, answers an
   error that names the keys. The page used to load for good.
+- An app with a many-to-many relation to an `Unmanaged` entity starts a second time
+  when that entity's table is named with its schema, or is longer than 63 bytes on
+  Postgres. `DiffSchema` no longer offers to drop and add foreign keys to such tables,
+  or to a table that two entities name in two ways, with and without its schema.
 - The markdown of a page (`llm.md`) keeps the texts of neighbouring blocks on separate
   lines: a legend and a label came out as `ShippingStreet`. Items of a nested list have
   their own marker and indentation, table captions are kept, an icon or picture no
@@ -463,6 +467,9 @@ few lines, and link the PR or the docs page for the rest.
 - Going back plays the mirrored slide, for the `slide` preset and for a typed
   `app.Slide`. The browser never matched the rule for it, so the page slid in
   the same direction as going forward.
+- An app logs a warning at its start for each foreign key you declared that the
+  database lacks, or holds with another target or `OnDelete`. A start adds none
+  to a table that is already there, and nothing said so.
 - Entities whose relations point at each other can be created on Postgres.
   Boot stopped with `relation "..." does not exist`. Auto-migrate,
   `DiffSchema` and `migrate generate` now create the tables first and add the
@@ -569,6 +576,13 @@ few lines, and link the PR or the docs page for the rest.
   path. Nested structs, maps, lists at the top and keys in another case were
   open too. Such a key is a 400, as it already was
   [elsewhere](framework/docs/content/core-packages.md).
+- On Postgres, a migration that changes a table's key while another table
+  renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on
+  the right column. It landed on `c` without an error.
+- A column that is both a `schema.Relation` field and an `entity.BelongsTo` gets
+  one index statement in a generated migration instead of two, and `DiffSchema`
+  can rename it: SQLite refused with "index already exists", and on Postgres the
+  change could not be undone.
 - A JSON field answers 400 naming the field for a value Postgres `jsonb` cannot
   store: a number with more than 131072 digits before the decimal point or
   16383 after it, or half of a surrogate pair (`\ud800`) in JSON sent as text.
@@ -584,9 +598,30 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr migrate up --create-db` accepts every way a Postgres address can
   name its database: a quoted or spaced `dbname`, and `?dbname=` in a URL.
   An address that names two now creates the one the driver connects to.
+- Two views with the same name, in any letter case, but different definitions
+  now stop the start of the app and `gofastr migrate generate` with an error
+  that names them. Before, one of the two was silently left out. The same view
+  declared twice is still created once.
+- A view whose `DependsOn` names another view with the default schema
+  (`public.v`, or `main.v` on SQLite) is now created after that view and
+  dropped before it. Before, the app could fail to start on Postgres.
+- An app whose many-to-many link column has a name over 63 bytes now starts
+  again on Postgres. Before, the first start created the tables and every
+  later one was refused, because Postgres had cut the name.
 - Markdown bold text that ends in italic text, such as `**a *b***`, and the
   reverse, no longer shows its asterisks. An escaped `\*` or `\_` inside
   emphasis no longer ends it.
+- On Postgres, a primary key can now change between text and a number while
+  other tables reference it, both in files from `gofastr migrate generate` and
+  in `DiffSchema`. Before, the whole migration failed with a foreign key
+  error.
+- An index you change under the same name, by making it unique or moving it to
+  other columns, is now replaced by `DiffSchema`. When the new index lets rows
+  repeat that the old one refused, that needs `AllowDestructive`. Before, boot and
+  `DiffSchema` both left the old index in place without a message, so the
+  table went on taking rows the new index should refuse. Boot still drops
+  nothing, and now logs a warning for each unique index you declared that the
+  database does not enforce.
 - The OpenAPI document now lists the `multipart/form-data` body that creating
   and updating an entity with `File` or `Image` fields accepts, the relations a
   list can filter through (`?author.name=`), and the query keys an app allows
@@ -597,6 +632,15 @@ few lines, and link the PR or the docs page for the rest.
   rename the key, or delete that parameter from the document you saved.
 - A line that holds only an HTML comment is no longer dropped from a code
   block inside a Markdown list item.
+- A view's `DependsOn` now matches the other view's name in any case, so on
+  Postgres boot and generated migrations create the two in the right order.
+- Renaming a column with `DiffSchema` now renames the indexes named after it
+  too, so a new column that takes the old name gets its own index. Before, a
+  unique one was left out without a message and duplicates got in.
+- On Postgres, a generated migration that changes a table's primary key, or
+  drops a unique index on it, no longer fails with "other objects depend on
+  it" or leaves the old foreign key behind when a table that stays references
+  it.
 - In a linked git worktree, an in-memory SQLite database written as
   `file::memory:` or with `mode=memory` or options stays in memory, instead of
   becoming a file that kept the last run's rows. Two ports or
@@ -604,9 +648,19 @@ few lines, and link the PR or the docs page for the rest.
   address without `file:` and with a slash in its options, such as
   `app.db?_timezone=America/New_York`, keeps its file name and options, so
   such a worktree starts on a new `app.db`.
+- Two tables that use the same index name in one schema are now refused when
+  only one of them names the schema, as with `main.orders` and `invoices` on
+  SQLite. Before, the second table's index was left out without a message, so
+  a unique one let duplicates in.
 - **Markdown links and images may have a title.** `[a](/x "title")` put the
   title into the address, so the link was broken. It is now the `title`
   attribute.
+- **Renaming a `Unique` column in a generated migration renames its index too.**
+  The index kept the old column's name, so a new `Unique` column given that
+  name got none and accepted duplicates, and clearing `Unique` on the renamed
+  column could do nothing on Postgres. A database that already renamed such a
+  column keeps the old index name: check it before you reuse the old column
+  name.
 - **Markdown list items may start with a code block, heading, quote, table or
   nested list.** A code block there came out as plain text followed by an
   empty box, and the others kept their markers.
@@ -633,6 +687,21 @@ few lines, and link the PR or the docs page for the rest.
   export and pick routes, the `429` and `503` of `_events`, the `403` of a
   public entity's reads and form posts, the error body of a refused `_batch`,
   `?where=` on lists and `?trashed=` on a single read.
+- **`migrate generate` handles a rename hint whose old name is in use again.**
+  A hint in `Renames` stays in the code after its rename has run. When a new
+  column took the old name, every later file repeated the rename and failed to
+  apply; the hint now does nothing once both columns exist. Renaming a column
+  and declaring a new one under its old name in the same step used to leave
+  the new column out for good. That is now refused, with the columns named,
+  and so are a swap, a merge and a chain the renames cannot run in order.
+- **On Postgres, a generated migration can drop a table and change the key of
+  a table it referenced.** The old key could not go while the dropped table's
+  foreign key still depended on it. The same holds for a unique index whose
+  name moves to another table in that file.
+- **A generated migration can change a trigger or function together with a
+  column it reads.** Rolling back a rename failed, because the old body came
+  back before the column had its old name, and dropping a column failed while
+  the old trigger still read it.
 - **`CacheMiddleware` sends `Age` on a cache hit.** Without it, a browser
   counted `max-age` from the hit and could keep a page almost twice as long
   as the handler allowed.
@@ -652,6 +721,10 @@ few lines, and link the PR or the docs page for the rest.
 - **Including a relation works for any number of rows.** `ListAll` without a
   limit, or `EagerLoad` with a long id list, failed with "too many SQL
   variables" past 32,766 rows on SQLite (65,535 on Postgres).
+- **Rolling back a generated migration that dropped a table and renamed its
+  parent's key works on Postgres.** The rollback created the dropped table
+  again before the key had its old name back, so it failed and changed
+  nothing.
 - **An upload still being received when `LocalStorage`'s base folder is moved
   or replaced is stored in the folder now at that path.** It went into the old
   folder, and `Save` reported it stored.
@@ -669,6 +742,10 @@ few lines, and link the PR or the docs page for the rest.
 - **Site search waits 30 seconds before it rebuilds after a page source
   panics,** as it already did after one returned an error. It rendered the
   whole site again on every query.
+- **`gofastr migrate generate` keeps an index whose name moves to another
+  table.** The generated file created it while the old table still held the
+  name, which was skipped without an error, so the new table could end up with
+  no index, a unique one included.
 - **`gofastr migrate up --create-db` accepts an existing database named like
   `my-app`.** It refused the name before checking that the database was
   there. `EnsureDatabase` still refuses to create such a name.
