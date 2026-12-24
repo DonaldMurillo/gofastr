@@ -20,9 +20,28 @@ func (m matrix) at(x, y float64) point {
 	return point{m.a*x + m.c*y + m.e, m.b*x + m.d*y + m.f}
 }
 
+// flattens keeps the exponents apart, so a large or small scale is not flat.
+func (m matrix) flattens() bool {
+	a, i := math.Frexp(m.a)
+	b, j := math.Frexp(m.b)
+	c, k := math.Frexp(m.c)
+	d, l := math.Frexp(m.d)
+	ad, bc := a*d, b*c
+	if ad == 0 || bc == 0 {
+		return ad == bc
+	}
+	if by := i + l - j - k; by > 0 {
+		bc = math.Ldexp(bc, -by)
+	} else {
+		ad = math.Ldexp(ad, by)
+	}
+	return !(math.Abs(ad-bc) > 1e-15*max(math.Abs(ad), math.Abs(bc)))
+}
+
 func (m matrix) inverse() (matrix, bool) {
-	det := m.a*m.d - m.b*m.c
-	if det == 0 || math.IsNaN(det) || math.IsInf(det, 0) {
+	ad, bc := m.a*m.d, m.b*m.c
+	det := ad - bc
+	if m.flattens() || !(math.Abs(det) > 0) || math.IsInf(det, 0) {
 		return matrix{}, false
 	}
 	return matrix{

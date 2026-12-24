@@ -355,6 +355,154 @@ func TestOddDrawingsFinish(t *testing.T) {
 	}
 }
 
+// A transform that flattens the drawing leaves a determinant of rounding error,
+// and which one depends on the processor.
+func TestFlattenedDrawingsAreBlank(t *testing.T) {
+	for i := range 30 {
+		long, turn := math.Pow(10, float64(i)), 0.1+float64(i)/10
+		for name, flatten := range map[string]func(*canvas.Context){
+			"both sides on one line": func(c *canvas.Context) {
+				x, y := long*math.Cos(turn), long*math.Sin(turn)
+				c.Transform(x, y, x, y, 0, 0)
+			},
+			"flat along an edge of the picture": func(c *canvas.Context) {
+				x, y := long*math.Cos(turn), long*math.Sin(turn)
+				c.Rotate(-turn)
+				c.Transform(x, y, 3*x, 3*y, 0, 0)
+			},
+			"flat between two turns": func(c *canvas.Context) {
+				c.Rotate(turn)
+				c.Scale(long, 0)
+				c.Rotate(1)
+			},
+			"flat before two turns": func(c *canvas.Context) {
+				c.Rotate(turn)
+				c.Scale(long, 0)
+				c.Rotate(math.Pi / 4)
+				c.Rotate(math.Pi / 4)
+			},
+			"too flat to tell before two turns": func(c *canvas.Context) {
+				c.Rotate(turn)
+				c.Scale(long*1e9, long*1e-9)
+				c.Rotate(math.Pi / 4)
+				c.Rotate(math.Pi / 4)
+			},
+		} {
+			img, err := canvaspng.Render(small(func(c *canvas.Context) {
+				c.MoveTo(5, 5)
+				c.LineTo(30, 15)
+				flatten(c)
+				c.SetLineJoin(canvas.RoundJoin)
+				c.Stroke()
+				c.StrokeText("a", 0, 0)
+			}), canvaspng.Options{Fonts: everythingItNeeds.Fonts, Background: "transparent"})
+			if err != nil {
+				t.Errorf("%s, turned by %v, %v long: %v", name, turn, long, err)
+			} else if got := paint(img); got != 0 {
+				t.Errorf("%s, turned by %v, %v long: %v pixels of paint", name, turn, long, got)
+			}
+			img, err = canvaspng.Render(small(func(c *canvas.Context) {
+				c.FillRect(0, 0, 40, 20)
+				flatten(c)
+				c.ClearRect(0, 0, 40, 30)
+			}), canvaspng.Options{Background: "transparent"})
+			if err != nil {
+				t.Errorf("%s, turned by %v, %v long: %v", name, turn, long, err)
+			} else if got := paint(img); got != 40*20 {
+				t.Errorf("%s, turned by %v, %v long: ClearRect leaves %v pixels of 800", name, turn, long, got)
+			}
+		}
+	}
+}
+
+func TestFlatnessEndsWithItsTransform(t *testing.T) {
+	square := func(before func(*canvas.Context)) float64 {
+		img, err := canvaspng.Render(small(func(c *canvas.Context) {
+			before(c)
+			c.FillRect(5, 5, 10, 10)
+		}), canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return paint(img)
+	}
+	want := square(func(*canvas.Context) {})
+	for name, before := range map[string]func(*canvas.Context){
+		"Restore":        func(c *canvas.Context) { c.Save(); c.Scale(1, 0); c.Restore() },
+		"ResetTransform": func(c *canvas.Context) { c.Scale(1, 0); c.ResetTransform() },
+	} {
+		if got := square(before); got != want || want == 0 {
+			t.Errorf("after %s a square leaves %v pixels of paint, want %v", name, got, want)
+		}
+	}
+}
+
+// The determinant of these overflows or underflows before the matrix does.
+func TestUndoneStretchesDraw(t *testing.T) {
+	const far = 0x1p100
+	for name, by := range map[string][2]float64{
+		"larger": {far, far}, "smaller": {1 / far, 1 / far}, "wider": {far, 1 / far},
+	} {
+		img, err := canvaspng.Render(small(func(c *canvas.Context) {
+			c.Rotate(math.Pi / 6)
+			for range 6 {
+				c.Scale(by[0], by[1])
+			}
+			for range 6 {
+				c.Scale(1/by[0], 1/by[1])
+			}
+			c.Rotate(-math.Pi / 6)
+			c.FillRect(5, 5, 10, 10)
+		}), canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if got := paint(img); math.Abs(got-100) > 0.5 {
+			t.Errorf("%s and back: a square leaves %v pixels of paint, want 100", name, got)
+		}
+	}
+}
+
+func TestHugeStretchesAreBlank(t *testing.T) {
+	for name, draw := range map[string]func(*canvas.Context){
+		"FillRect":  func(c *canvas.Context) { c.FillRect(0, 0, 1, 1) },
+		"Stroke":    func(c *canvas.Context) { c.LineTo(0, 0); c.LineTo(1, 1); c.Stroke() },
+		"ClearRect": func(c *canvas.Context) { c.ClearRect(0, 0, 1, 1) },
+	} {
+		img, err := canvaspng.Render(small(func(c *canvas.Context) {
+			c.FillRect(5, 5, 10, 10)
+			for range 6 {
+				c.Scale(1e30, 1e30)
+			}
+			draw(c)
+		}), canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if got := paint(img); got != 100 {
+			t.Errorf("%s leaves %v pixels of paint, want 100", name, got)
+		}
+	}
+}
+
+func TestNearlyFlatDrawingsAreDrawn(t *testing.T) {
+	stroke := func(high float64) float64 {
+		img, err := canvaspng.Render(small(func(c *canvas.Context) {
+			c.MoveTo(5, 5)
+			c.LineTo(30, 15)
+			c.Rotate(2)
+			c.Scale(3, high)
+			c.Rotate(1)
+			c.Stroke()
+		}), canvaspng.Options{Background: "transparent"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return paint(img)
+	}
+	if got, want := stroke(1e-12), stroke(1e-6); want < 20 || math.Abs(got-want) > 1 {
+		t.Errorf("a pen flat to 1e-12 leaves %v pixels of paint, and to 1e-6 %v", got, want)
+	}
+}
+
 func TestLongTextFinishes(t *testing.T) {
 	long, tooLong := strings.Repeat("Hamburgefonts ", 10_000/14), strings.Repeat("W", 10_001)
 	for name, draw := range map[string]func(c *canvas.Context, text string){
