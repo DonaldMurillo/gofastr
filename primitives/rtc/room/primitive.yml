@@ -39,6 +39,14 @@ invariants:
     rule: A signal event is delivered only to the peer it names.
     enforced_by:
       - test: battery/rtc.TestSignalDeliveredToTargetOnly
+  - id: listed-peers-can-receive
+    rule: Another member's snapshot, and the roster sent to other replicas, leave a peer out until its socket is connected to the room's channel. Members offer at once to a peer they are told of, an offer sent before that is lost, and then both sides wait for good. The peer's join tells them once it can receive.
+    enforced_by:
+      - test: battery/rtc.TestSnapshotListsOnlyPeersThatCanReceive
+      - test: battery/rtc.TestRosterNamesOnlyPeersThatCanReceive
+      - test: battery/rtc.TestOfferOnJoinReachesNewcomer
+    applies:
+      - battery/rtc/fanout.go
   - id: turn-credential-per-peer
     rule: Each peer's snapshot carries a TURN credential minted for it, and no peer sees another's.
     enforced_by:

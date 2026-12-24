@@ -104,7 +104,37 @@ invariants:
     rule: Each JSON-body write documents 413 and 415, and every status the routes answer appears on its operation.
     enforced_by:
       - test: framework.TestOpenAPI_DocumentsEveryRefusalTheRoutesAnswer
+  - id: refusals-outside-the-body-documented
+    rule: A delete and a move document 400, the bulk, export and pick routes the 401 they answer, a public entity's reads (when it has a relation to include) and form writes 403, _events 429 and 503, and a _batch 400 names the Error body beside the results.
+    enforced_by:
+      - test: framework.TestOpenAPI_DocumentsSiblingRefusals
+      - test: framework.TestOpenAPI_DocumentsEventStreamRefusals
+  - id: read-controls-documented
+    rule: The list operation documents where, and the single read of a soft-delete entity, and only of one, documents trashed.
+    enforced_by:
+      - test: framework.TestOpenAPI_DocumentsWhereAndTrashedReads
+  - id: file-field-writes-document-the-form
+    rule: The create and update of an entity with a writable File or Image field document a multipart/form-data body beside the JSON one, with the same fields and required list and each file field a binary string; every other entity documents JSON alone.
+    enforced_by:
+      - test: framework.TestOpenAPI_DocumentsTheFormBodyOfFileFields
+  - id: relation-reads-name-open-relations
+    rule: The list's description names each relation a <relation>.<field> filter may follow, and ?include= each it may load, leaving out one that leads to, or joins through, an entity whose CRUD routes are off or that the caller may not read.
+    enforced_by:
+      - test: framework.TestOpenAPI_DocumentsRelationFiltersAndAllowedParams
+      - test: framework/openapi.TestRequestViewHidesUnreadableRelations
+  - id: allowed-filter-params-documented
+    rule: The list operation documents each AllowedFilterParams key as a string parameter, except a dotted key, which the route reads as a relation filter, and one named after a Hidden or NoQuery field.
+    enforced_by:
+      - test: framework.TestOpenAPI_DocumentsRelationFiltersAndAllowedParams
 decisions:
+  - id: relation-filters-in-the-description
+    date: 2026-12-22
+    status: accepted
+    decision: Relation filters are described in the list operation's text, by relation, not listed as one parameter per related field.
+    rejected:
+      - option: A query parameter for every field and operator of every related entity.
+        why: gofastr generate cli --from-openapi turns author.id and author_id into the same flag and refuses the document, and every list would carry one parameter for each field and operator of every related entity.
+    upholds: [relation-reads-name-open-relations]
   - id: prefix-in-path-keys
     date: 2026-11-17
     status: accepted

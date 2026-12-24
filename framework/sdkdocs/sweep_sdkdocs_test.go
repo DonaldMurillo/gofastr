@@ -259,3 +259,13 @@ func TestAPIPrefixIsTheFrameworkMount(t *testing.T) {
 		}
 	}
 }
+
+func TestEntityExamplesKeepANonASCIIName(t *testing.T) {
+	menu := entity.Define("éclairs", entity.EntityConfig{Table: "eclairs", Exposure: &entity.ExposureConfig{Public: true},
+		Fields: []schema.Field{{Name: "title", Type: schema.String, Required: true}}})
+	srv := mountedServer(t, Config{Registry: &fakeRegistry{entities: []*entity.Entity{menu}}, BaseURL: "https://api.test"})
+	resp, body := get(t, srv, "/docs/api/entities/éclairs")
+	if text := renderedText(t, body); resp.StatusCode != 200 || !strings.Contains(text, "ListÉclairs") {
+		t.Errorf("%d: the entity page names no ListÉclairs: %q", resp.StatusCode, regexp.MustCompile(`List\S{0,12}clairs`).FindString(text))
+	}
+}
