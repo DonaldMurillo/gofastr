@@ -69,7 +69,7 @@ app := framework.NewApp(
 
 `imagefield.Config` fields: `Variants`, `BlurHashX`/`BlurHashY` (both 1..9, or both 0 for none), `Placeholder` (a `*image.PlaceholderOptions`), `RejectAnimated`, `AllowUpscale`, and `MaxPixels` (overrides the decode pixel cap, `image.DefaultMaxPixels`, 64 MP).
 
-The derived values go to sibling columns you declare on the entity. A sibling the entity does not declare is skipped:
+The derived values go to sibling columns you declare on the entity. A sibling the entity does not declare is skipped. `crud.DerivedColumns(field)` returns their names:
 
 | Column | Type | Holds |
 |---|---|---|
