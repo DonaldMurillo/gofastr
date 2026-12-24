@@ -25,8 +25,9 @@ twins:
         note: sqliteTables reads the root pages the EXPLAIN program opens and looks them up in sqlite_schema.
 invariants:
   - id: only-the-row-is-reachable
-    rule: A function can use only what its row's fields name - another capability, another column, a write through a read, a hand-built capability or another package's write set does not compile.
+    rule: A function can use only what its row's fields name - another capability, another column, a write through a read, a hand-built capability or another package's write set does not compile, and no capability converts to another.
     enforced_by:
+      - test: framework/experimental/needs.TestNoCapabilityConvertsToAnother
       - test: framework/experimental/needs.TestTheCompilerRefusesWhatARowDoesNotList
   - id: transaction-only-through-the-row
     rule: The context a function gets carries no transaction, so the row is its only way into the write it runs in.
@@ -42,13 +43,16 @@ invariants:
     enforced_by:
       - test: framework/experimental/needs.TestCheckRefuses
   - id: page-reads-as-its-caller
-    rule: A page's row holds no Set, and its Query opens only tables of entities whose every row anyone may read; any other table, one no entity owns included, is refused.
+    rule: A page's row holds no Set, and its Query opens only tables of entities whose every row anyone may read; any other table, one no entity owns included, is refused. A read hook or a masked field means not every caller sees the same rows, also when the hook arrives after Check.
     enforced_by:
+      - test: framework/experimental/needs.TestCheckRefusesAPageOnATableWhoseRows
+      - test: framework/experimental/needs.TestAReadHookAddedAfterCheckClosesTheTable
       - test: framework/experimental/needs.TestCheckRefuses
       - test: framework/experimental/needs.TestAPageReadsAsItsCaller
   - id: loan-ends-with-the-call
-    rule: A capability kept after its call returned gives ErrOver, and one no call lent gives ErrNotLent.
+    rule: A capability kept after its call returned gives ErrOver, and one no call lent gives ErrNotLent. The call does not end while one of its capabilities is at work.
     enforced_by:
+      - test: framework/experimental/needs.TestAnActionWaitsForAWriteItLeftRunning
       - test: framework/experimental/needs.TestALoanEndsWithItsCall
   - id: caller-comes-from-the-call
     rule: A capability takes the user and every other context value from the call it was lent to, never from the context the function passes, so a function cannot read as someone else.
@@ -61,6 +65,11 @@ invariants:
       - test: framework/experimental/needs.TestAWriteRollsBackWithItsHook
       - test: framework/experimental/needs.TestAJobIsOneTransaction
       - test: framework/experimental/needs.TestAHookSumsAndTheResponseShowsIt
+  - id: failed-write-fails-its-function
+    rule: A write or an enqueue that failed fails the function that asked for it, also when the function ignored the error, so half of its work never commits.
+    enforced_by:
+      - test: framework/experimental/needs.TestAnIgnoredRefusalStillFailsTheAction
+      - test: framework/experimental/needs.TestAHookThatIgnoresAFailedWriteFails
   - id: statement-is-one-select
     rule: A Query's statement is one SELECT whose columns pair with its struct's fields, on both databases, and a SQLite table that cannot be named is refused.
     enforced_by:
@@ -80,8 +89,11 @@ invariants:
     enforced_by:
       - test: framework/experimental/needs.TestWhatEachKindMayHold
   - id: action-writes-as-its-caller
-    rule: A Create or an Update asks the entity's access and owner rules about the caller before it writes, runs the entity's validation and hooks, and names no column a client could not write.
+    rule: A Create or an Update asks the entity's access and owner rules about the caller before it writes, runs the entity's validation and hooks, read hooks included, and names no column a client could not write. A token also needs the table's write scope, as a Reader needs its read scope.
     enforced_by:
+      - test: framework/experimental/needs.TestAWriteHonoursReadHooks
+      - test: framework/experimental/needs.TestATokenWritesOnlyWhatItsScopesGrant
+      - test: framework/experimental/needs.TestCheckRefusesATicketActionThat
       - test: framework/experimental/needs.TestAWriteNeedsTheCallersPermission
       - test: framework/experimental/needs.TestAnActionWritesAsItsCaller
       - test: framework/experimental/needs.TestAnUpdateReachesOnlyTheCallersRow
@@ -94,6 +106,7 @@ invariants:
   - id: action-answers-as-the-route-would
     rule: A write the entity refused leaves an action as a *handler.Error with the status, text, reason and fields the entity's own route would send, and an error the action made itself is returned as it is.
     enforced_by:
+      - test: framework/experimental/needs.TestARefusedCallerIsAnsweredAsByTheRoute
       - test: framework/experimental/needs.TestARefusedWriteAnswersAsItsRoute
       - test: framework/experimental/needs.TestAnActionThatFailsLeavesNothing
       - test: framework/experimental/needs.TestAnActionsOwnRefusalStands

@@ -25,7 +25,7 @@ type checker struct {
 	stmts    map[reflect.Type]grant
 	jobs     map[reflect.Type]string
 	writer   map[string]reflect.Type
-	open     map[string]bool // tables whose every row anyone may read
+	owners   map[string][]*entity.Entity // by table
 }
 
 // Check reads every row, asks the database what each statement opens, and
@@ -40,9 +40,9 @@ func (a *App) Check(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("needs: %w", err)
 	}
-	c := &checker{ctx: ctx, app: a, postgres: dialect == migrate.DialectPostgres, stmts: map[reflect.Type]grant{}, jobs: map[reflect.Type]string{}, writer: map[string]reflect.Type{}, open: map[string]bool{}}
+	c := &checker{ctx: ctx, app: a, postgres: dialect == migrate.DialectPostgres, stmts: map[reflect.Type]grant{}, jobs: map[reflect.Type]string{}, writer: map[string]reflect.Type{}, owners: map[string][]*entity.Entity{}}
 	for _, ent := range a.entities.AllSorted() {
-		c.open[ent.GetTable()] = openToAll(ent)
+		c.owners[ent.GetTable()] = append(c.owners[ent.GetTable()], ent)
 	}
 	plans, errs := make([][]grant, len(a.sites)), c.takers()
 	for i, s := range a.sites {
@@ -60,12 +60,15 @@ func (a *App) Check(ctx context.Context) error {
 }
 
 func (c *checker) passed(s *site, plan *[]grant) {
-	s.Effects = nil
-	for _, g := range *plan {
-		for _, e := range g.effects {
-			e.Then = c.then(&g, e)
-			s.Effects = append(s.Effects, e)
-			s.sends = s.sends || e.Verb == verbSend
+	for i := range *plan {
+		g := &(*plan)[i]
+		s.sends = s.sends || g.send != nil
+		if g.stmt != "" && (s.kind == kindPage || s.kind == kindAction) {
+			for _, e := range g.effects {
+				for _, ent := range c.owners[e.Table] {
+					g.open = append(g.open, c.app.host.HookRegistry(ent.GetName()))
+				}
+			}
 		}
 	}
 	s.plan.Store(plan)
@@ -76,7 +79,7 @@ func (c *checker) passed(s *site, plan *[]grant) {
 
 // then names what e sets off. A hook registered past needs is named by its Go
 // function, as nothing here knows what it reaches.
-func (c *checker) then(g *grant, e Effect) (out []string) {
+func (a *App) then(entity string, e Effect) (out []string) {
 	var before, after hook.HookType
 	switch e.Verb {
 	case verbEnqueue:
@@ -88,16 +91,19 @@ func (c *checker) then(g *grant, e Effect) (out []string) {
 	default:
 		return nil
 	}
-	for _, s := range c.app.sites {
-		if s.kind == kindHook && s.hook == after && s.Name == g.entity {
+	for _, s := range a.sites {
+		if s.kind == kindHook && s.hook == after && s.Name == entity {
 			out = append(out, s.Kind+" "+s.Name)
 		}
 	}
-	registry := c.app.hooks(g.entity)
+	ours, registry := len(out), a.host.HookRegistry(entity)
 	for _, fn := range append(registry.HooksFor(before), registry.HooksFor(after)...) {
-		if name := runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name(); !strings.HasPrefix(name, ourHooks) {
-			out = append(out, "hook "+name)
+		name := runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name()
+		if ours > 0 && strings.HasPrefix(name, ourHooks) {
+			ours--
+			continue
 		}
+		out = append(out, "hook "+name)
 	}
 	return out
 }
@@ -134,7 +140,7 @@ func (c *checker) site(s *site, plan *[]grant) error {
 		return fmt.Errorf("its row %s is not a struct", s.row)
 	}
 	if s.kind == kindHook {
-		if _, err := c.app.handler(s.Name); err != nil {
+		if _, err := c.app.host.CrudHandler(s.Name); err != nil {
 			return err
 		}
 	}
@@ -178,7 +184,7 @@ func (c *checker) rules(kind string, plan []grant) error {
 		switch {
 		case !ok:
 			errs = append(errs, fmt.Errorf("%s may not %s; %s may", a, e, who))
-		case e.Verb == verbRead && (kind == kindPage || kind == kindAction) && !c.open[e.Table]:
+		case e.Verb == verbRead && (kind == kindPage || kind == kindAction) && !c.openTable(e.Table):
 			errs = append(errs, fmt.Errorf("%s may not %s: not every caller may read it; use needs.Read", a, e))
 		case sends && (e.Verb == verbWrite || e.Verb == verbEnqueue):
 			errs = append(errs, fmt.Errorf("a job that sends may not %s: a failure would undo that and not what was sent", e))
@@ -215,10 +221,25 @@ func (c *checker) fields(row reflect.Type, at []int, plan *[]grant) error {
 	return errors.Join(errs...)
 }
 
-func openToAll(ent *entity.Entity) bool {
+func (c *checker) openTable(table string) bool {
+	owners := c.owners[table]
+	return len(owners) > 0 && !slices.ContainsFunc(owners, func(ent *entity.Entity) bool { return !c.app.openToAll(ent) })
+}
+
+// openToAll reports whether nothing about ent's rows depends on who reads them.
+func (a *App) openToAll(ent *entity.Entity) bool {
 	scope, shown := ent.Config.Scope, ent.Config.Exposure
-	anyRow := shown.ReadScope == nil && !scope.MultiTenant && scope.OwnerField == ""
+	if readHooked(a.host.HookRegistry(ent.GetName())) {
+		return false
+	}
+	masked := slices.ContainsFunc(ent.GetFields(), func(f schema.Field) bool { return f.Mask != nil })
+	anyRow := shown.ReadScope == nil && !scope.MultiTenant && scope.OwnerField == "" && !masked
 	return anyRow && (shown.Access.Read == entity.Anyone || shown.Public && shown.Access.Read == "")
+}
+
+func readHooked(of *hook.HookRegistry) bool {
+	return slices.ContainsFunc([]hook.HookType{hook.BeforeList, hook.AfterList, hook.BeforeGet, hook.AfterGet},
+		func(on hook.HookType) bool { return len(of.HooksFor(on)) > 0 })
 }
 
 func (*Query[R]) plan(c *checker, _ reflect.StructTag) (grant, error) {
@@ -318,16 +339,34 @@ func (*Create[T]) plan(c *checker, tag reflect.StructTag) (grant, error) {
 }
 
 func (*Update[T]) plan(c *checker, tag reflect.StructTag) (grant, error) {
-	return c.written(reflect.TypeFor[T](), verbUpdateAs, tag)
+	g, err := c.written(reflect.TypeFor[T](), verbUpdateAs, tag)
+	if err != nil {
+		return grant{}, err
+	}
+	states := g.handler.Entity.Config.States
+	for _, column := range g.columns {
+		if column == g.key || states != nil && !states.Advisory && column == states.Field {
+			return grant{}, fmt.Errorf("an update cannot change %s.%s", g.table, column)
+		}
+	}
+	return g, nil
 }
 
 func callerWrites(ent *entity.Entity, column schema.Field) bool {
-	scope := ent.Config.Scope
-	stamped := column.Name == scope.OwnerField || scope.MultiTenant && column.Name == ent.Config.TenantColumn()
-	return !column.ReadOnly && !column.Hidden && column.AutoGenerate == schema.AutoNone && !stamped
+	scope, states := ent.Config.Scope, ent.Config.States
+	set := column.Name == scope.OwnerField || scope.MultiTenant && column.Name == ent.Config.TenantColumn() ||
+		states != nil && !states.Advisory && slices.ContainsFunc(states.Transitions, func(t entity.Transition) bool { return t.Stamp == column.Name })
+	return !column.ReadOnly && !column.Hidden && column.AutoGenerate == schema.AutoNone && !set
 }
 
 func (c *checker) written(t reflect.Type, verb string, tag reflect.StructTag) (grant, error) {
+	ch, err := c.of(tag)
+	if err != nil {
+		return grant{}, err
+	}
+	if ent := ch.Entity; !c.app.host.EntityCRUDMounted(ent) || c.app.host.EntityReadOnlyMounted(ent) {
+		return grant{}, fmt.Errorf("%s has no CRUD routes that write, so nothing says which callers may", ent.GetName())
+	}
 	g, err := c.columns(t, tag, func(ent *entity.Entity, column schema.Field) error {
 		if !callerWrites(ent, column) {
 			return fmt.Errorf("%s names %s.%s, which a caller cannot write", t, ent.GetTable(), column.Name)
@@ -384,14 +423,23 @@ func (*Send[M]) plan(c *checker, _ reflect.StructTag) (grant, error) {
 }
 
 func plain(t reflect.Type, seen map[reflect.Type]bool) error {
+	names := map[string]bool{}
 	for i := range t.NumField() {
 		f := t.Field(i)
 		if f.Anonymous {
 			return fmt.Errorf("%s embeds %s; name its fields instead", t, f.Type)
 		}
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 		if !f.IsExported() || f.Tag.Get("json") == "-" {
 			return fmt.Errorf("%s.%s is not stored with the job", t, f.Name)
 		}
+		if name == "" {
+			name = f.Name
+		}
+		if names[name] {
+			return fmt.Errorf("%s has two fields stored as %q", t, name)
+		}
+		names[name] = true
 		if err := comesBack(f.Type, seen); err != nil {
 			return fmt.Errorf("%s.%s: %w", t, f.Name, err)
 		}
@@ -400,25 +448,48 @@ func plain(t reflect.Type, seen map[reflect.Type]bool) error {
 }
 
 func comesBack(t reflect.Type, seen map[reflect.Type]bool) error {
-	if seen[t] || reflect.PointerTo(t).Implements(reflect.TypeFor[json.Unmarshaler]()) || reflect.PointerTo(t).Implements(reflect.TypeFor[encoding.TextUnmarshaler]()) {
+	if seen[t] {
 		return nil
 	}
 	seen[t] = true
-	switch t.Kind() {
-	case reflect.Struct:
+	writes, reads := coded[json.Marshaler, json.Unmarshaler](t)
+	writesText, readsText := coded[encoding.TextMarshaler, encoding.TextUnmarshaler](t)
+	lost := fmt.Errorf("%s does not come back from JSON as it went in", t)
+	switch kind := t.Kind(); {
+	case writes != reads || writesText != readsText:
+		return lost
+	case writes || writesText:
+		return nil
+	case kind == reflect.Struct:
 		return plain(t, seen)
-	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+	case kind == reflect.Map && !keyComesBack(t.Key()):
+		return lost
+	case kind == reflect.Pointer || kind == reflect.Slice || kind == reflect.Array || kind == reflect.Map:
 		return comesBack(t.Elem(), seen)
-	case reflect.Interface, reflect.Func, reflect.Chan, reflect.Complex64, reflect.Complex128:
-		return fmt.Errorf("%s does not come back from JSON as it went in", t)
+	case slices.Contains([]reflect.Kind{reflect.Interface, reflect.Func, reflect.Chan, reflect.Complex64, reflect.Complex128, reflect.UnsafePointer}, kind):
+		return lost
 	}
 	return nil
+}
+
+// coded reports whether a t field writes itself through W and reads itself through R.
+func coded[W, R any](t reflect.Type) (writes, reads bool) {
+	r := reflect.TypeFor[R]()
+	return t.Implements(reflect.TypeFor[W]()), t.Implements(r) || reflect.PointerTo(t).Implements(r)
+}
+
+func keyComesBack(t reflect.Type) bool {
+	writes, reads := coded[encoding.TextMarshaler, encoding.TextUnmarshaler](t)
+	return writes == reads && (writes || t.Kind() == reflect.String || t.Kind() >= reflect.Int && t.Kind() <= reflect.Uintptr)
 }
 
 func (*Read[T]) plan(c *checker, tag reflect.StructTag) (grant, error) {
 	ch, err := c.of(tag)
 	if err != nil {
 		return grant{}, err
+	}
+	if !c.app.host.EntityCRUDMounted(ch.Entity) && !ch.Entity.Config.Exposure.Reader {
+		return grant{}, fmt.Errorf("%s has its CRUD routes off, so it needs Exposure.Reader to be read as a caller", ch.Entity.GetName())
 	}
 	with := reflect.TypeFor[T]().String()
 	g := grant{entity: ch.Entity.GetName(), handler: ch, effects: []Effect{{Verb: verbReadAs, Table: ch.Entity.GetTable(), With: with}}}
@@ -445,7 +516,7 @@ func (c *checker) of(tag reflect.StructTag) (*crud.CrudHandler, error) {
 	if name == "" {
 		return nil, errors.New(`an of:"entity" tag must name the entity`)
 	}
-	return c.app.handler(name)
+	return c.app.host.CrudHandler(name)
 }
 
 // fold makes a Go field and the column it names compare equal, as OrderID and order_id do.

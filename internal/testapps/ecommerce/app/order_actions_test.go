@@ -66,6 +66,8 @@ func TestOrderAgainCopiesTheOrderAtTodaysPrice(t *testing.T) {
 	}
 	answers(t, admin, "PATCH", headphones, `{"status":"archived"}`, http.StatusOK, "")
 	answers(t, s.client, "POST", s.base+"/orders/"+id+"/again", "", http.StatusConflict, "Wireless Headphones is no longer for sale")
+	answers(t, admin, "DELETE", headphones, "", http.StatusNoContent, "")
+	answers(t, s.client, "POST", s.base+"/orders/"+id+"/again", "", http.StatusConflict, "Wireless Headphones is no longer for sale")
 	if n := s.ordersStored(); n != 2 {
 		t.Errorf("%d orders stored, want 2: a refused copy left its order", n)
 	}
