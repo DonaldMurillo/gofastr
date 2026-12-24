@@ -21,6 +21,11 @@ invariants:
       - test: core-ui/urlsafe.TestImageSourceAcceptsRasterDataURLs
       - test: core-ui/urlsafe.TestImageSourceRejectsDangerousDataURLs
       - test: core-ui/urlsafe.TestDataURLsStillRejectedByOtherPolicies
+  - id: media-is-resource-without-dots
+    rule: Media, the rule for an Image or File column that auto-CRUD and gofastr validate both ask, admits what OK admits under Resource and refuses any reference that contains "..".
+    enforced_by:
+      - test: core-ui/urlsafe.TestMedia
+      - test: framework/crud.TestIsSafeMediaURL
 decisions:
   - id: one-allow-list
     date: 2026-11-20
