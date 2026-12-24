@@ -112,6 +112,7 @@ func launch(cfg config, key string, reap bool) (*browser, error) {
 		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("force-prefers-no-reduced-motion", true),
+		chromedp.Flag("blink-settings", "preferredColorScheme=1"), // 1 is light
 		chromedp.WSURLReadTimeout(cfg.startTimeout), chromedp.StartTimeout(cfg.startTimeout),
 		chromedp.WindowSize(defaultWindowW, defaultWindowH),
 		chromedp.UserDataDir(dir),

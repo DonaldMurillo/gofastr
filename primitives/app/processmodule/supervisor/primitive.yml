@@ -107,6 +107,14 @@ invariants:
     rule: Close kills every running child and waits for each to be reaped until its context ends, so the runner removes the child's scratch dir.
     enforced_by:
       - test: framework.TestCloseRemovesChildScratch
+  - id: stop-waits-for-a-spawn
+    rule: Close and Drain wait for a spawn still in flight, Close until its context ends and Drain for at most one more drain budget, so a host that exits next leaves neither the child nor its scratch dir.
+    enforced_by:
+      - test: framework.TestStopWaitsForASpawnInFlight
+  - id: stop-cancels-a-spawn
+    rule: Close and Drain cancel a spawn still in flight, so with a runner that watches its context the batteries and stop hooks after them keep the rest of the shutdown budget.
+    enforced_by:
+      - test: framework.TestStopCancelsASpawnInFlight
   - id: no-spawn-before-start
     rule: Enable before StartLoops records the desired state and spawns nothing; after StartLoops each slot runs exactly one supervise loop.
     enforced_by:
