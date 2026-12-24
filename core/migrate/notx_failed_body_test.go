@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/DATA-DOG/go-sqlmock"
 )
 
 // failingRebuild is a SQLite rebuild written by hand, with a statement that
@@ -49,6 +52,25 @@ func TestFailedNoTxBodyLeavesTheConnectionClean(t *testing.T) {
 				t.Errorf("second run = %v, want ErrDirty", err)
 			}
 		})
+	}
+}
+
+// Without the settings, a failed body could not be undone.
+func TestNoTxBodyNeedsTheSettingsItMayChange(t *testing.T) {
+	for _, unreadable := range []string{"foreign_keys", "legacy_alter_table"} {
+		m, mock := newTestMigratorWithDialect(t, DialectSQLite)
+		fail := errors.New("disk I/O error")
+		if unreadable == "legacy_alter_table" {
+			mock.ExpectQuery("PRAGMA foreign_keys").WillReturnRows(sqlmock.NewRows([]string{"on"}).AddRow(1))
+		}
+		mock.ExpectQuery("PRAGMA " + unreadable).WillReturnError(fail)
+		conn, err := m.db.Conn(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.execNoTx(context.Background(), conn, failingRebuild); !errors.Is(err, fail) || !strings.Contains(err.Error(), unreadable) {
+			t.Errorf("with %s unreadable = %v, want the read's error, naming it, before the body runs", unreadable, err)
+		}
 	}
 }
 

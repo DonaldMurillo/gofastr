@@ -923,3 +923,31 @@ func TestDown_GroupAwareEnsureCompositeKeyError(t *testing.T) {
 		t.Fatal("expected down ensureCompositeKey error")
 	}
 }
+
+func TestUpStopsWhenTheGroupColumnCannotBeAdded(t *testing.T) {
+	m, mock := newTestMigrator(t)
+	mustReg(t, m, Migration{Version: 1, Name: "k1", Group: "knowledge", Up: "U", Down: "D"})
+	fail := errors.New("permission denied")
+	expectLock(mock)
+	mock.ExpectExec("CREATE TABLE IF NOT EXISTS").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec("\"checksum\"").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec("\"dirty\"").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec("\"group_name\"").WillReturnError(fail)
+	expectUnlock(mock)
+	if err := m.Up(context.Background()); !errors.Is(err, fail) {
+		t.Errorf("Up = %v, want the failed ALTER's error", err)
+	}
+}
+
+func TestForceStopsWhenTheKeyCannotBeRead(t *testing.T) {
+	m, mock := newTestMigrator(t)
+	fail := errors.New("catalog down")
+	expectLock(mock)
+	expectCreateTableGA(mock)
+	expectPKComposite(mock)
+	mock.ExpectQuery("pg_index").WillReturnError(fail)
+	expectUnlock(mock)
+	if err := m.Force(context.Background(), 1, true, "knowledge"); !errors.Is(err, fail) {
+		t.Errorf("Force = %v, want the failed read's error", err)
+	}
+}
