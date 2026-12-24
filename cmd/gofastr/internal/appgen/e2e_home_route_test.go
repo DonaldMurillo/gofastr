@@ -26,3 +26,12 @@ func TestE2EHomeCheckNeedsHomeScreen(t *testing.T) {
 		t.Errorf("e2e skips GET / with a screen at /:\n%s", e2e)
 	}
 }
+
+func TestE2EHomeCheckLooksForTheEscapedBrand(t *testing.T) {
+	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: `Ben & Jerry's "Best"`, Module: "example.com/ben", DBDriver: "sqlite", DBURL: "ben.db"}}
+	bp.Screens = []appspec.AppSpecScreen{{Name: "home", Route: "/", Title: "Home", Body: []appspec.AppSpecBlock{{Type: "heading", Text: "Home"}}}}
+	const want = `strings.Contains(body, "Ben &amp; Jerry&#39;s &quot;Best&quot;")`
+	if e2e := renderAppSpecE2ETest(bp); strings.Count(e2e, want) != 2 {
+		t.Errorf("the home check does not look for the name as the page's HTML spells it, want %s in:\n%s", want, e2e)
+	}
+}

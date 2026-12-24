@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=91703ad7286fd0bb
+//gofastr:generated generator=app kind=scaffold version=dev sum=0b98853f2fab7028
 
 package main
 
@@ -203,6 +203,8 @@ func seedDemoData(ctx context.Context, fwApp *framework.App, db *sql.DB) error {
 }
 
 // seedEntityRows creates one entity's seed rows when its table is empty.
+// They share a transaction: a start skips a table that has rows, so a row
+// that fails takes the ones before it with it and the next start tries again.
 func seedEntityRows(ctx context.Context, fwApp *framework.App, s seedEntity) error {
 	ch, err := fwApp.CrudHandler(s.Entity)
 	if err != nil {
@@ -215,13 +217,15 @@ func seedEntityRows(ctx context.Context, fwApp *framework.App, s seedEntity) err
 	if n > 0 {
 		return nil
 	}
-	for i, row := range s.Rows {
-		resolveSeedRefs(ctx, fwApp, row)
-		if _, err := ch.CreateOne(ctx, row); err != nil {
-			return seedCreateError(s.Entity, i+1, err)
+	return fwApp.InTx(ctx, func(ctx context.Context, _ *sql.Tx) error {
+		for i, row := range s.Rows {
+			resolveSeedRefs(ctx, fwApp, row)
+			if _, err := ch.CreateOne(ctx, row); err != nil {
+				return seedCreateError(s.Entity, i+1, err)
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // resolveSeedRefs rewrites "@entity.field=value" reference strings in a

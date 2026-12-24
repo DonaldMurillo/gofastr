@@ -78,6 +78,13 @@ few lines, and link the PR or the docs page for the rest.
   [command's help](framework/docs/content/app-cli.md) lists those fields.
   Generate your CLI again to get this.
 
+- A generated app on SQLite finds the right rows when it compares a `date`
+  field with a `time.Time`. `Eq` and `Gte` missed the rows of that day and `Lt`
+  returned them. Generate the app again: a date field's typed column is now made
+  with [`framework.NewDateColumn`](framework/docs/content/entity-declarations.md),
+  which compares by day. On Postgres too, a time now stands for the day its own
+  clock shows, not the day in UTC.
+
 - On Postgres, a migration that changes a table's key while another table
   renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on
   the right column. It landed on `c` without an error.
@@ -86,6 +93,19 @@ few lines, and link the PR or the docs page for the rest.
   one index statement in a generated migration instead of two, and `DiffSchema`
   can rename it: SQLite refused with "index already exists", and on Postgres the
   change could not be undone.
+
+- A generated app adds an entity's demo data in one step. When a row failed on
+  the first start, the rows before it stayed, and every later start saw a table
+  with data and left out the rest.
+
+- An entity whose name ends in an operating system, a CPU type or `test`, such
+  as `user_windows`, is now part of the generated app. Go left its file out, so
+  there was no table and no route, without a message. In an app that still has
+  the old file, `gofastr generate --add` asks you to
+  [rename it](framework/docs/content/app-spec.md#additive-generation---add).
+
+- The e2e test of a generated app no longer fails when the app's name holds an
+  ampersand, an apostrophe or a quote.
 
 - `gofastr validate` refuses a field whose `min` and `max` no value fits, such
   as a negative `max` on a string. The app used to start and then refuse every
@@ -120,6 +140,11 @@ few lines, and link the PR or the docs page for the rest.
 - A view whose `DependsOn` names another view with the default schema
   (`public.v`, or `main.v` on SQLite) is now created after that view and
   dropped before it. Before, the app could fail to start on Postgres.
+
+- A `gofastr.yml` with a `postgres://` `app.db.url` and no `app.db.driver` now
+  generates a Postgres app. Before, the app opened the URL as a SQLite file
+  while `gofastr migrate generate` wrote Postgres SQL. An address written as
+  `host=... dbname=...` with no driver is now refused.
 
 - An app whose many-to-many link column has a name over 63 bytes now starts
   again on Postgres. Before, the first start created the tables and every
