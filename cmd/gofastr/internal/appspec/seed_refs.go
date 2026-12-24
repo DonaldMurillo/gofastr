@@ -69,11 +69,15 @@ func (r *seedRefs) missing(f framework.FieldDeclaration, value, from string, n i
 		return ""
 	}
 	rows := r.column(block, col)
+	want := fmt.Sprintf("a %s row with %s %q", entity, col, value)
+	if target, _ := appSpecSeedFieldKind(r.entities[entity], col); isRef && target.Hidden {
+		return want + ", since a reference finds no row by a hidden field"
+	}
 	at, held := rows.first[seedRefText(value)]
 	if rows.open || held && (entity != from || at < n) {
 		return ""
 	}
-	return fmt.Sprintf("a %s row with %s %q", entity, col, value)
+	return want
 }
 
 // hooked reports whether app code may change entity's rows or add some.
@@ -94,16 +98,13 @@ func (r *seedRefs) column(seed AppSpecSeedEntity, col string) *seedColumnRows {
 		return rows
 	}
 	for i, row := range slices.Concat(seed.Rows, AppSpecGenerateSeedRows(decl, seed.Count, seed.Weights)) {
-		rows.add(f, row, i+1)
+		rows.add(decl, f, row, i+1)
 	}
 	return rows
 }
 
-func (c *seedColumnRows) add(f framework.FieldDeclaration, row map[string]any, n int) {
-	v, set := row[f.Name]
-	if !set {
-		v, set = f.Default, f.Default != nil
-	}
+func (c *seedColumnRows) add(decl framework.EntityDeclaration, f framework.FieldDeclaration, row map[string]any, n int) {
+	v, set := seedStored(decl, f, row)
 	if !set {
 		c.open = c.open || !strings.EqualFold(strings.TrimSpace(f.Type), "uuid")
 		return
