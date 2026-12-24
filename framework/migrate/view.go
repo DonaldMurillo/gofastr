@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	fwdb "github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 // View is a declared database view: a SELECT over entity tables, created
@@ -93,36 +94,48 @@ func (v View) ToEntity() *entity.Entity {
 // applyViews runs every view's Up at boot, a view after the views it
 // depends on.
 func applyViews(ctx context.Context, tx *sql.Tx, views []View, dialect Dialect) error {
-	ordered := topoSortViews(views)
+	views, err := mergeViews(views, dialect)
+	if err != nil {
+		return err
+	}
+	ordered := orderViews(views, dialect)
 	dependents := viewDependents(ordered)
 	for _, v := range ordered {
-		if dialect == DialectPostgres {
-			stale, err := pgStaleViewKind(ctx, tx, v)
-			if err != nil {
-				return fmt.Errorf("migrate view %s: %w", v.Name, err)
-			}
-			if v.Materialized || stale != "" {
-				for _, d := range slices.Backward(dependents[v.Name]) {
-					if err := pgDropView(ctx, tx, d); err != nil {
-						return fmt.Errorf("migrate view %s: drop dependent view %s: %w", v.Name, d.Name, err)
-					}
-				}
-			}
-			if stale != "" {
-				if _, err := tx.ExecContext(ctx, stale); err != nil {
-					return fmt.Errorf("migrate view %s: drop the old kind: %w", v.Name, err)
-				}
-			}
-		}
-		if dialect == DialectPostgres && !v.Materialized {
-			if err := pgReplaceView(ctx, tx, v, dependents[v.Name]); err != nil {
-				return fmt.Errorf("migrate view %s: %w", v.Name, err)
-			}
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, v.routine(dialect).Up); err != nil {
+		if err := applyView(ctx, tx, v, dependents[v.Name], dialect); err != nil {
 			return fmt.Errorf("migrate view %s: %w", v.Name, err)
 		}
+	}
+	return nil
+}
+
+func applyView(ctx context.Context, tx *sql.Tx, v View, dependents []View, dialect Dialect) error {
+	if dialect == DialectPostgres {
+		if err := pgClearView(ctx, tx, v, dependents); err != nil {
+			return err
+		}
+		if !v.Materialized {
+			return pgReplaceView(ctx, tx, v, dependents)
+		}
+	}
+	_, err := tx.ExecContext(ctx, v.routine(dialect).Up)
+	return err
+}
+
+func pgClearView(ctx context.Context, tx *sql.Tx, v View, dependents []View) error {
+	stale, err := pgStaleViewKind(ctx, tx, v)
+	if err != nil || (stale == "" && !v.Materialized) {
+		return err
+	}
+	for _, d := range slices.Backward(dependents) {
+		if err := pgDropView(ctx, tx, d); err != nil {
+			return fmt.Errorf("drop dependent view %s: %w", d.Name, err)
+		}
+	}
+	if stale == "" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, stale); err != nil {
+		return fmt.Errorf("drop the old kind: %w", err)
 	}
 	return nil
 }
@@ -204,31 +217,81 @@ func pgDropView(ctx context.Context, exec execQueryer, v View) error {
 	return err
 }
 
-// viewDependents maps each view to the views that read it, directly or
-// through another view, in the dependency order of ordered.
+func mergeViews(views []View, dialect Dialect) ([]View, error) {
+	at := make(map[string]int, len(views))
+	out := make([]View, 0, len(views))
+	for _, v := range views {
+		key := tableKey(dialect, v.Name)
+		i, repeated := at[key]
+		if !repeated {
+			at[key] = len(out)
+			out = append(out, v)
+			continue
+		}
+		renamed := v
+		renamed.Name = out[i].Name
+		want, _ := out[i].render(dialect)
+		if got, _ := renamed.render(dialect); got != want {
+			return nil, fmt.Errorf("migrate: view %q is already declared, as %q, with another definition: the database holds one view of that name, so rename one or remove it", v.Name, out[i].Name)
+		}
+		out[i].DependsOn = slices.Concat(out[i].DependsOn, v.DependsOn)
+	}
+	return out, nil
+}
+
+func respellViews(prev map[string]RoutineDef, views []View, dialect Dialect) map[string]RoutineDef {
+	out := maps.Clone(prev)
+	for _, v := range views {
+		for _, name := range slices.Sorted(maps.Keys(prev)) {
+			if name != v.Name && tableKey(dialect, name) == tableKey(dialect, v.Name) {
+				out[v.Name] = prev[name]
+				delete(out, name)
+			}
+		}
+	}
+	return out
+}
+
+func orderViews(views []View, dialect Dialect) []View {
+	names := make(map[string]string, len(views))
+	for _, v := range views {
+		names[tableKey(dialect, v.Name)] = v.Name
+	}
+	out := slices.Clone(views)
+	for i, v := range out {
+		out[i].DependsOn = slices.Clone(v.DependsOn)
+		for j, d := range v.DependsOn {
+			if name, ok := names[tableKey(dialect, d)]; ok {
+				out[i].DependsOn[j] = name
+			}
+		}
+	}
+	return topoSortViews(out)
+}
+
 func viewDependents(ordered []View) map[string][]View {
 	pos := make(map[string]int, len(ordered))
 	for i, v := range ordered {
-		pos[v.Name] = i
+		pos[asciicase.Lower(v.Name)] = i
 	}
 	out := map[string][]View{}
 	for i, v := range ordered {
-		reads := map[string]bool{}
+		reads := map[int]bool{}
 		var walk func(View)
 		walk = func(x View) {
 			for _, d := range x.DependsOn {
-				j, ok := pos[d]
-				if !ok || reads[d] {
+				j, ok := pos[asciicase.Lower(d)]
+				if !ok || reads[j] {
 					continue
 				}
-				reads[d] = true
+				reads[j] = true
 				walk(ordered[j])
 			}
 		}
 		walk(v)
-		for _, d := range slices.Sorted(maps.Keys(reads)) {
-			if d != v.Name {
-				out[d] = append(out[d], ordered[i])
+		for _, j := range slices.Sorted(maps.Keys(reads)) {
+			if j != i {
+				out[ordered[j].Name] = append(out[ordered[j].Name], v)
 			}
 		}
 	}
@@ -241,31 +304,24 @@ func topoSortViews(views []View) []View {
 	byName := make(map[string]View, len(views))
 	names := make([]string, 0, len(views))
 	for _, v := range views {
-		byName[v.Name] = v
+		byName[asciicase.Lower(v.Name)] = v
 		names = append(names, v.Name)
 	}
 	sort.Strings(names)
 
 	visited := map[string]bool{}
-	temp := map[string]bool{}
 	out := make([]View, 0, len(views))
 	var visit func(name string)
 	visit = func(name string) {
-		if visited[name] || temp[name] {
-			return
-		}
+		name = asciicase.Lower(name)
 		v, ok := byName[name]
-		if !ok {
+		if !ok || visited[name] {
 			return
 		}
-		temp[name] = true
-		deps := append([]string(nil), v.DependsOn...)
-		sort.Strings(deps)
-		for _, d := range deps {
+		visited[name] = true
+		for _, d := range slices.Sorted(slices.Values(v.DependsOn)) {
 			visit(d)
 		}
-		temp[name] = false
-		visited[name] = true
 		out = append(out, v)
 	}
 	for _, n := range names {
