@@ -110,12 +110,13 @@ const restInput = `{"content":[{"type":"text","text":"hi"}]}`
 // TurnStarted named as its originator.
 func originatorOf(t *testing.T, eng *engine.Engine, post restPoster, sess ids.SessionID, tok string) ids.ClientID {
 	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := eng.Bus.Subscribe(ctx)
 	if rec := post(sess, tok, "input", restInput); rec.Code != http.StatusAccepted {
 		t.Fatalf("input: status %d (%s)", rec.Code, rec.Body)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	return waitOriginator(t, eng.Bus.Subscribe(ctx))
+	return waitOriginator(t, events)
 }
 
 // waitOriginator reads the bus until one turn ends and answers the ClientID
