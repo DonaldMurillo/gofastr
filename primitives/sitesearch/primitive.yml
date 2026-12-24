@@ -21,6 +21,11 @@ invariants:
     rule: A failed build answers with its error until buildRetry has passed, so queries to a broken site do not each re-render it.
     enforced_by:
       - test: battery/sitesearch.TestFailedBuildWaitsToRetry
+  - id: panicked-build-is-a-failed-build
+    rule: A build that panics records errBuildPanicked before the panic goes on to the recovery that logs it, so a first build, a background rebuild and a Refresh that panic each wait buildRetry like one that returned an error.
+    enforced_by:
+      - test: battery/sitesearch.TestPanickedBuildWaitsToRetry
+      - test: battery/sitesearch.TestPanickedRebuildWaitsToRetry
   - id: prefixes-match-whole-segments
     rule: Groups and Exclude match a prefix only on whole path segments, and Exclude also drops Source pages.
     enforced_by:

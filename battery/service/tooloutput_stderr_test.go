@@ -25,3 +25,13 @@ func TestToolOutputKeepsStderrOut(t *testing.T) {
 		t.Fatalf("failed tool: out %q, err %v; want both streams and an error", out, err)
 	}
 }
+
+func TestToolThatLeavesAProgramRunningSucceeds(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	out, err := execTools{}.output("sh", "-c", `sleep 5 & echo done`)
+	if err != nil || string(out) != "done\n" {
+		t.Fatalf("output = %q, %v", out, err)
+	}
+}

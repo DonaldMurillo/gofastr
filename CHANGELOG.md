@@ -428,6 +428,13 @@ few lines, and link the PR or the docs page for the rest.
   lines: a legend and a label came out as `ShippingStreet`. Items of a nested list have
   their own marker and indentation, table captions are kept, an icon or picture no
   longer splits its sentence, and a card link is one line.
+- The `log_filter` tool searches the log file itself, up to 32 MiB back, and says when
+  older entries were left out. It read only the last few hundred lines, so a request
+  ID from earlier was not found. `log_filter` and `log_recent` also keep entries with a
+  level of your own, such as `ERROR+4`.
+- The log battery's console escapes control and invisible characters inside groups,
+  lists, maps and raw JSON too. It did so for plain text values only, so text from
+  a request could change what your terminal shows.
 - Search on Postgres finds email addresses, host names, file names, paths,
   version numbers and decimals, as the memory and SQLite backends do. Index
   your existing documents once more to make them findable this way; until then
@@ -638,6 +645,9 @@ few lines, and link the PR or the docs page for the rest.
 - **Subscribing a webhook again under the same ID keeps its first creation
   date on the memory store too.** `Subscribe` now answers the creation date
   and creator the store holds, on every store.
+- **Site search waits 30 seconds before it rebuilds after a page source
+  panics,** as it already did after one returned an error. It rendered the
+  whole site again on every query.
 - **`gofastr migrate up --create-db` accepts an existing database named like
   `my-app`.** It refused the name before checking that the database was
   there. `EnsureDatabase` still refuses to create such a name.

@@ -61,6 +61,7 @@ site.Register("/find", sitesearch.Screen(search, sitesearch.ScreenPath("/find"))
 
 - **Extracted content:** indexes each page's `<main>` (title from `<h1>`/`<title>`, deep-linkable sections from `<h2 id>`/`<h3 id>`), skipping `<nav>`, `<aside>`, `<footer>`, `<dialog>`, `<script>`, `<style>`, form controls, hidden/inert elements, `data-search-ignore` regions, `noindex` pages, and any screen whose anonymous policy does not return `DecisionAllow` (including `Block`, `Redirect`, and `RenderAlt` prompts).
 - **Configuration:** group results by URL prefix (`Groups`), skip routes (`Exclude`), inject extra non-route pages (`Sources`), and refresh live content with `MaxAge` (background rebuild on stale query) or `(*Battery).Refresh(ctx)`.
+- **Failed builds:** when a build fails, for example because a `Source` returned an error or panicked, no query starts another for 30 seconds. Meanwhile the previous index keeps answering; if there is none, searches fail. `Refresh(ctx)` does not wait.
 - **Live vs. static:** live servers answer at `/__gofastr/search/query`; `gofastr export` emits content-hashed shards under `/__gofastr/search/` ranked client-side by the `sitesearch-static` module with identical scoring.
 - **Search page (`sitesearch.Screen`):** works without JS via GET forms and `?page=` links, and enhances progressively with live in-place filtering (`ui.SearchResults`, `data-search-page`).
 

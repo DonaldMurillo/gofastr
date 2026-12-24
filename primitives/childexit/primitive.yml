@@ -13,3 +13,4 @@ invariants:
     enforced_by:
       - test: core/cliplugin.TestProbeReadsTheManifestOfAPluginThatLeavesAProgramRunning
       - test: codegen.TestCommandExtensionThatLeavesAProgramRunningAnswers
+      - test: battery/service.TestToolThatLeavesAProgramRunningSucceeds

@@ -15,3 +15,9 @@ invariants:
       - test: battery/log.TestConsoleSinkRendersNoControlBytes
       - test: battery/log.TestConsoleSinkNeutralizesMsgKeyAndFallback
       - test: battery/log.TestConsoleMalformedEntryIsEscaped
+  - id: console-escapes-inside-nested-values
+    rule: A group, slice, map or raw JSON value keeps its JSON text on the console, with control, C1 and invisible runes inside its keys and strings written as escapes and invalid UTF-8 bytes replaced by U+FFFD.
+    enforced_by:
+      - test: battery/log.TestConsoleSinkEscapesNestedValues
+      - test: battery/log.TestConsoleSinkReplacesRawC1Bytes
+      - test: battery/log.TestConsoleSinkKeepsNestedTextAsIs
