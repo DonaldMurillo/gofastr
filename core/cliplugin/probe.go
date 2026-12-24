@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/childexit"
 )
 
 const (
@@ -303,7 +304,7 @@ func Probe(ctx context.Context, command []string, workDir string) (Manifest, err
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 
-	runErr := cmd.Run()
+	runErr := childexit.Err(cmd.Run())
 	if runErr != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return Manifest{}, fmt.Errorf("%w: manifest probe timed out after %s", ErrInvalidManifest, ProbeTimeout)

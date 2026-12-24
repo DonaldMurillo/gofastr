@@ -465,6 +465,10 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr upgrade --apply` no longer leaves a compiled program in an app
   whose only package is `main`. Delete the file named after your module if
   it left one.
+- `gofastr generate --no-clean`, and a run whose write fails halfway, no
+  longer lose track of generated files, so the next clean run removes the
+  ones whose generator is gone. A list of files (`.codegen-manifest.json`)
+  that cannot be read now stops a `--no-clean` run instead of being replaced.
 - `gofastr migrate up --create-db` accepts every way a Postgres address can
   name its database: a quoted or spaced `dbname`, and `?dbname=` in a URL.
   An address that names two now creates the one the driver connects to.
