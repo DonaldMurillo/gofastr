@@ -932,9 +932,6 @@
 17 cmd/kiln/adapters_test.go TestDashPromptIsNotAFlag
 19 cmd/kiln/adapters_test.go TestResolveAdapter
 21 cmd/kiln/agent_http.go mountAgentRoutes
-17 cmd/kiln/agent_watcher.go runAgentWatcher
-65 cmd/kiln/freeze.go printFreezeDiff
-31 cmd/kiln/main.go run
 16 cmd/kiln/pickport_test.go busyRange
 25 cmd/kiln/process_rules_test.go TestRunAgentStartsServeWithServeArgs
 16 cmd/mutate/interrupt_test.go TestInterruptMidRunRestoresTheSourceAndExits130

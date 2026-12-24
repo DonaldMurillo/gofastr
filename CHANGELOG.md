@@ -63,6 +63,15 @@ few lines, and link the PR or the docs page for the rest.
   in a unique decimal column. The first start on an empty database stopped at
   each of these.
 
+- `kiln freeze --diff` lists every kind of edit. It called the world empty when
+  only the navigation, the theme or the middleware had changed. It also names
+  the JSON names the app really serves (camelCase) and prints no control codes
+  from the journal.
+
+- `kiln serve`, `mcp`, `acp` and `freeze` stop with exit code 2 at an argument
+  they do not know. `kiln freeze myapp` wrote to `build/` without a word, and
+  flags after such an argument were not read.
+
 - Kiln says what is wrong with an entity or a field it refuses, such as an enum
   without values, a relation without a target or a `search_fields` entry that
   names no field. It answered only "internal error" before.
@@ -96,6 +105,14 @@ few lines, and link the PR or the docs page for the rest.
 
 - `gofastr validate` names the columns of a unique index that leaves out the
   entity's owner when the index has no name. It said `field "" is unique`.
+
+- `kiln serve`, `kiln mcp` and `kiln acp` refuse an `--addr` that is not
+  `host:port` with exit code 2. With `--addr 8765`, `kiln mcp` ran without its
+  HTTP server and panel, and an empty address listened on a random port of every
+  network interface.
+
+- Kiln's chat no longer ends a turn with "-2 tools" when the agent reset the
+  session during it. The line counts the tools of that turn only.
 
 - `gofastr validate` refuses demo data whose relation names a row that is not
   there, such as `plan_id: "@plans.name=Taem"`, and says which row, field and
@@ -152,6 +169,12 @@ few lines, and link the PR or the docs page for the rest.
   the first start, the rows before it stayed, and every later start saw a table
   with data and left out the rest.
 
+- `kiln serve` exits with an error when its port is taken. It said "Kiln runtime
+  ready" with no server behind it, and an `--agent` could end up editing the app
+  of the Kiln that held the port. `kiln mcp` and `kiln acp` still work over
+  stdio then, say that the HTTP server and the panel are off, and
+  [start no agent](framework/docs/content/kiln.md).
+
 - `gofastr validate` and `gofastr generate` warn when a screen's name makes Go
   leave its file out of the app, as with `smoke_test`. Its page answers 404.
 
@@ -187,6 +210,25 @@ few lines, and link the PR or the docs page for the rest.
   naming the entity, row and field: a required field left out, a unique value
   used twice, a date or decimal that is none. A seed's `count:` now makes
   values that fit the field's `min`, `max` and `unique`.
+
+- A command that worked is no longer reported as failed when it leaves a
+  program running, such as a dev server started with `&`: in the harness
+  Bash tool and hooks, in CLI plugins and in Kiln's agent turns. A command
+  that ended in time is also no longer called timed out because of that
+  program.
+
+- Kiln says which field is wrong when its type does not exist or its name
+  cannot be a column, and what is allowed, instead of "internal error". New:
+  `entity.FieldTypeNames()` lists the field types a declaration takes.
+
+- Kiln tells its agent where to read the ids of page elements, and no longer
+  says that `undo` and `reset_session` need an approved plan.
+
+- Kiln answers a field or entity name that already exists in another case
+  with a conflict that names it, instead of "internal error".
+
+- A coding tool connected to Kiln over ACP gets tool results as JSON. Before,
+  what `world_get` returned held Go memory addresses.
 
 - `gofastr.yml` refuses a number written in quotes or in words, for `min`,
   `max`, `max_list_limit`, `limit` and `level`, and names the line. Before,

@@ -1,9 +1,17 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/kiln/chat"
+	"github.com/DonaldMurillo/gofastr/kiln/journal"
+	"github.com/DonaldMurillo/gofastr/kiln/live"
+	"github.com/DonaldMurillo/gofastr/kiln/protocol"
 )
 
 // turnSummary is the one-line system note appended at the end of every
@@ -35,5 +43,33 @@ func TestTurnSummary(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The count was the difference of the session before and after the turn, so a
+// turn that reset the session ended with "-2 tools".
+func TestTurnCountsItsToolsAcrossAReset(t *testing.T) {
+	l, err := live.New(journal.NewMemory(), func() *framework.App { return framework.NewApp() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat.New(l, protocol.New(l)).Mount(l.Aux())
+	call := func(tool string) {
+		req := httptest.NewRequest(http.MethodPost, "/kiln/tool/"+tool, strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		l.Aux().ServeHTTP(httptest.NewRecorder(), req)
+	}
+	for range 5 {
+		call("add_page")
+	}
+	start := time.Now()
+	if calls, errors := countToolsAndErrors(l, start); calls != 0 || errors != 0 {
+		t.Errorf("counted %d tools and %d errors before the turn did anything", calls, errors)
+	}
+	for _, tool := range []string{"reset_session", "add_page", "add_page"} {
+		call(tool)
+	}
+	if calls, errors := countToolsAndErrors(l, start); calls != 2 || errors != 2 {
+		t.Errorf("counted %d tools and %d errors, want the 2 failed ones since the reset", calls, errors)
 	}
 }
