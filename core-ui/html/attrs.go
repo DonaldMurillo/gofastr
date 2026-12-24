@@ -148,6 +148,11 @@ func setAttr(attrs Attrs, key, value string) Attrs {
 	if attrs == nil {
 		attrs = make(Attrs, 1)
 	}
+	for k := range attrs {
+		if k != key && strings.EqualFold(k, key) {
+			delete(attrs, k)
+		}
+	}
 	attrs[key] = value
 	return attrs
 }
@@ -162,4 +167,42 @@ func setURLAttr(attrs Attrs, key, value string, policy urlsafe.Policy) Attrs {
 		return attrs
 	}
 	return setAttr(attrs, key, value)
+}
+
+func hasAttr(attrs Attrs, key string) bool {
+	for k := range attrs {
+		if strings.EqualFold(k, key) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNonEmptyAttr(attrs Attrs, key string) bool {
+	for k, v := range attrs {
+		if strings.EqualFold(k, key) && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeNonEmptyAttr(attrs Attrs, key string) {
+	if v, ok := attrs[key]; ok && strings.TrimSpace(v) != "" {
+		setAttr(attrs, key, v)
+		return
+	}
+	bestKey := ""
+	bestVal := ""
+	for k, v := range attrs {
+		if strings.EqualFold(k, key) && strings.TrimSpace(v) != "" {
+			if bestKey == "" || k < bestKey {
+				bestKey = k
+				bestVal = v
+			}
+		}
+	}
+	if bestKey != "" {
+		setAttr(attrs, key, bestVal)
+	}
 }

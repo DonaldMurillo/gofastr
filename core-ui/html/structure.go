@@ -164,7 +164,9 @@ func labelledLandmark(tag, role, elem string, cfg landmark, children ...render.H
 	if cfg.LabelledBy != "" {
 		setAttr(attrs, "aria-labelledby", cfg.LabelledBy)
 	}
-	setAttr(attrs, "role", role)
+	if !hasNonEmptyAttr(attrs, "role") {
+		setAttr(attrs, "role", role)
+	}
 	return render.Tag(tag, attrs, children...)
 }
 
@@ -199,7 +201,7 @@ func Footer(cfg FooterConfig, children ...render.HTML) render.HTML {
 	return render.Tag("footer", attrs, children...)
 }
 
-// Nav produces a <nav> element with role="navigation". Required: Label or LabelledBy.
+// Nav produces a <nav> element with role="navigation" unless ExtraAttrs sets a non-empty role. Required: Label or LabelledBy.
 func Nav(cfg NavConfig, children ...render.HTML) render.HTML {
 	return labelledLandmark("nav", RoleNavigation, "Nav", landmark(cfg), children...)
 }

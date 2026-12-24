@@ -281,9 +281,39 @@ few lines, and link the PR or the docs page for the rest.
 
 - **`gofastr primitives judge` takes paths.** `judge <path>...` lists the
   review questions for the files you name, without comparing branches.
+- **`core-ui/seo`, `framework/uihost`, `core-ui/html`, `core/middleware` and
+  `framework` additions:** typed Schema.org `BlogPosting`, `Service`,
+  `ProfessionalService`, `SoftwareApplication`, `CollectionPage`, `AboutPage`,
+  `ContactPage` and richer `Person` fields (`JobTitle`, `Email`, `Description`,
+  `Image`, `SameAs`); `uihost.OG.SiteName`, `Locale` and `Article`
+  (`OGArticle`) for `og:site_name`, `og:locale` and `article:*` tags;
+  `html.ButtonHTML` for composite buttons with accessible-name validation;
+  `middleware.SecurityHeadersConfig.ConnectSources` and `ConnectSrcDirective`
+  (live and static export); `framework.WithAPICatalog` for custom RFC 9727
+  entries at `/.well-known/api-catalog`; `framework.TestHandler` and
+  `(*TestApp).Handler()` for `httptest` suites with battery lifecycles; and
+  `gofastr init --no-git`.
 
 ### Changed
 
+- **`gofastr init` inside an existing Git repository creates neither a nested
+  `.git` repository nor a local pre-commit hook.** Run
+  `gofastr primitives install-hooks` inside the module to print the command to
+  add to the parent repository's pre-commit hook, or pass `--no-git` to opt out
+  explicitly.
+- **Explicit `role` in `ExtraAttrs` now wins on `html.Nav`, `NavNode`,
+  `Section` and `Aside`.** Passing a non-empty `role` (such as `role="menu"`)
+  is preserved instead of overwritten by the default landmark role.
+- **A page's `article:*` tags replace the site's.** `ScreenSEO` and page
+  `HeadHTML` override host-level `article:*` tags (matching `og:*` and
+  `twitter:*`), and `seo.BlogPosting` suppresses the duplicate auto-generated
+  `Article` JSON-LD block.
+- **Contract checks tightened for false positives:** `GOFASTR1821` compares
+  `(light, dark)` colour pairs against the default light+dark palette so tokens
+  with distinct dark overrides pass; `GOFASTR1822` exempts full-viewport fills
+  (`100vh`, `100svh`, `100dvh`); `GOFASTR1202` accepts `html.Button` with
+  `AriaLabel`; and `GOFASTR2006` skips Node.js CLI scripts carrying a
+  `#!/usr/bin/env node` or `#!/usr/bin/node` shebang.
 - **BREAKING: a subscriber of an entity's live events no longer gets the marks
   that the writing code put on its context**: `crud.WithServerWrites`,
   `crud.WithElevation`, `crud.WithStateOverride`, `crud.WithReadHooks`,
