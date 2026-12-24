@@ -33,7 +33,12 @@ func TestSealedRefusesAnImportOutsideTheList(t *testing.T) {
 }
 
 func TestSealedRefusesWhatReadsTheEnvironment(t *testing.T) {
-	for dir, want := range map[string][]string{"envlocale": {module + "core/i18n.EnvLocale"}, "timezone": {"time.LoadLocation", "time.Local"}} {
+	for dir, want := range map[string][]string{
+		"envlocale": {module + "core/i18n.EnvLocale"},
+		"timezone":  {"time.LoadLocation", "time.Local"},
+		"dotimport": {"time.Local"},
+		"namesake":  nil,
+	} {
 		t.Run(dir, func(t *testing.T) {
 			t.Chdir("testdata/" + dir)
 			s := &spy{TB: t}

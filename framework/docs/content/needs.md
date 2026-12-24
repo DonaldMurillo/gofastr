@@ -195,7 +195,7 @@ app.AddQueue(q)
 - a `Create` or `Update` names a column the caller cannot write, or a `Create` leaves out a required one;
 - an `Update` names the key column, or a state that only a [move](states.md) may change;
 - a `Create` or `Update` names an entity without CRUD routes that write, or a `Read` names one with neither CRUD routes nor `Exposure.Reader`;
-- a decimal column is held in anything but a string;
+- a `Set`, `Create` or `Update` holds a decimal column in anything but a string. `Check` does not look for this in a `Query` or a `Read`;
 - a function holds a field that the table above does not give to its kind, such as a page with a `Set`;
 - a page or an action runs a `Query` on a table that no entity owns, or whose rows depend on who reads them: an owner, a tenant, an access rule, a read hook or a masked field (use `Read`);
 - a payload has no job or two, a message has no `Sender` or two, or there are jobs and no queue;

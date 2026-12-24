@@ -46,6 +46,7 @@ type envScan struct {
 	fset    *token.FileSet
 	files   []envFile
 	consts  map[string]string
+	same    map[string]string // a name declared as another one, by key
 	lists   map[string]envList
 	readers map[string][]envReader // by function, one per parameter it reads
 }
@@ -110,7 +111,7 @@ func loadEnvFiles(root string) (*envScan, error) {
 	if err != nil {
 		return nil, err
 	}
-	scan := &envScan{fset: token.NewFileSet(), consts: map[string]string{}, lists: map[string]envList{}, readers: map[string][]envReader{}}
+	scan := &envScan{fset: token.NewFileSet(), consts: map[string]string{}, same: map[string]string{}, lists: map[string]envList{}, readers: map[string][]envReader{}}
 	err = filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -212,6 +213,8 @@ func (s *envScan) declare(f envFile, spec ast.Spec) {
 		key := f.dir + "." + name.Name
 		if v, ok := envLiteral(values.Values[i]); ok {
 			s.consts[key] = v
+		} else if other := f.key(values.Values[i]); other != "" {
+			s.same[key] = other
 		}
 		if lit, ok := values.Values[i].(*ast.CompositeLit); ok {
 			s.lists[key] = envList{f, lit}
@@ -278,8 +281,11 @@ type envArg struct {
 	reader string
 }
 
-// envName is a setting's name, with the package of its constant or "".
-type envName struct{ value, dir string }
+// envName is a setting's name, with the packages that declare a constant for it on the way to the literal.
+type envName struct {
+	value string
+	dirs  []string
+}
 
 type envParam struct {
 	*ast.Ident
@@ -462,7 +468,7 @@ func (s *envScan) reads() []envRead {
 			for _, arg := range s.readArgs(f, decl) {
 				for _, name := range s.names(f, arg.expr) {
 					dir := f.dir
-					if name.dir == arg.reader {
+					if slices.Contains(name.dirs, arg.reader) {
 						dir = arg.reader
 					}
 					out = append(out, envRead{name: name.value, dir: dir, file: f.rel, line: s.fset.Position(arg.call).Line})
@@ -471,6 +477,16 @@ func (s *envScan) reads() []envRead {
 		}
 	}
 	return out
+}
+
+// declared follows key through names declared as one another, and lists their packages.
+func (s *envScan) declared(key string) (last string, dirs []string) {
+	seen := map[string]bool{}
+	for ; key != "" && !seen[key]; key = s.same[key] {
+		seen[key], last = true, key
+		dirs = append(dirs, envKeyDir(key))
+	}
+	return last, dirs
 }
 
 func (s *envScan) names(f envFile, e ast.Expr) []envName {
@@ -484,9 +500,9 @@ func (s *envScan) names(f envFile, e ast.Expr) []envName {
 		}
 		return out
 	}
-	key := f.key(e)
+	key, dirs := s.declared(f.key(e))
 	if v := s.consts[key]; v != "" {
-		return []envName{{v, envKeyDir(key)}}
+		return []envName{{v, dirs}}
 	}
 	if list, ok := s.lists[key]; ok {
 		return s.names(list.file, list.lit)

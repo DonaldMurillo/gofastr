@@ -147,6 +147,10 @@ func (a *App) Sites() []Site {
 
 var errNoIntrospection = errors.New("needs: the app's introspection tools are off")
 
+// introspection are tools that framework.WithMCPIntrospection and the dev loop bring together. An app may have one of
+// its own under any of these names, so all of them have to be there.
+var introspection = []string{"app_routes", "app_config", "app_readiness"}
+
 // AddTool registers the read-only app_needs tool, which returns Sites. It is one of the app's introspection tools:
 // without framework.WithMCPIntrospection or the dev loop, no caller sees it.
 func (a *App) AddTool(server *mcp.Server) error {
@@ -156,8 +160,10 @@ func (a *App) AddTool(server *mcp.Server) error {
 		func(context.Context, map[string]any) (any, error) { return map[string]any{"sites": a.Sites()}, nil },
 		mcp.WithAnnotations(mcp.Annotations{ReadOnlyHint: mcp.Bool(true)}),
 		mcp.WithToolGate(func(context.Context) error {
-			if !server.HasTool("app_routes") {
-				return errNoIntrospection
+			for _, name := range introspection {
+				if !server.HasTool(name) {
+					return errNoIntrospection
+				}
 			}
 			return nil
 		}))
