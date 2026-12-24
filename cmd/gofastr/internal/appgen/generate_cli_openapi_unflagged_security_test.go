@@ -8,7 +8,11 @@ import (
 	"testing"
 )
 
-const unflaggedDoc = `{"openapi":"3.0.3","paths":{
+const unflaggedDoc = `{"openapi":"3.0.3",
+  "components":{"schemas":{"Stamp":{"type":"object","readOnly":true}}},"paths":{
+  "/pets":{"post":{"operationId":"createPet","requestBody":{"required":true,"content":{"application/json":{"schema":{
+      "type":"object","required":["name","id","owner","stamp"],
+      "properties":{"name":{"type":"string"},"id":{"type":"string","readOnly":true},"owner":{"type":"object","readOnly":true},"stamp":{"$ref":"#/components/schemas/Stamp"}}}}}}}},
   "/hooks":{
     "post":{"operationId":"createHook","requestBody":{"required":true,"content":{"application/json":{"schema":{
       "type":"object","required":["url","events","name"],
@@ -45,6 +49,7 @@ func TestSECURITY_CLIBodyFieldIsNotTheServer(t *testing.T) {
 		{"JSON to a named server", `create-hook --url OTHER --json {"name":"a"}`, "", `other POST {"name":"a"}`},
 		{"an optional field left out", "patch-hook --name a", "", `home PATCH {"name":"a"}`},
 		{"no body at all", "put-org --org o", "", "home PUT"},
+		{"required in answers only", "create-pet --name rex", "", `home POST {"name":"rex"}`},
 		{"help", "create-hook --help", `"events", "token", "url"`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

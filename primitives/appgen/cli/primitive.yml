@@ -72,7 +72,7 @@ invariants:
       - test: cmd/gofastr/internal/generatecmd.TestCLIUnmarkedLegacyNeedsForce
       - test: cmd/gofastr/internal/generatecmd.TestCLIRefusesSymlinkedClientDir
   - id: openapi-url-flag-is-never-a-body-field
-    rule: A --from-openapi command names in its help the body fields that only --json can set. Without --json it sends nothing when a required one is missing, or when --url is given and the body has a url field, since --url names the server the token goes to.
+    rule: A --from-openapi command names in its help the body fields that only --json can set. Without --json it sends nothing when a required one is missing, or when --url is given and the body has a url field, since --url names the server the token goes to. A field the document marks readOnly is never required.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestSECURITY_CLIBodyFieldIsNotTheServer
   - id: openapi-downloads-have-no-size-limit
