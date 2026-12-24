@@ -60,3 +60,19 @@ func TestFreezeGenerateBoundsAHeldPipe(t *testing.T) {
 		t.Fatalf("FreezeAndGenerate took %s behind a held pipe, want it bounded by WaitDelay", d)
 	}
 }
+
+func TestFreezeGenerateSucceedsWhenItLeavesAProgramRunning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake generator is a shell script")
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gofastr"), []byte("#!/bin/sh\nsleep 5 &\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	w := world.New()
+	w.App.Name = "demo"
+	if err := FreezeAndGenerate(context.Background(), w, t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+}

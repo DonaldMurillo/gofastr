@@ -61,6 +61,22 @@ exist, so that row can still be saved. The package that does this is
 not have yet. `MainName` gives a table or index name without a leading
 `main.` and refuses one the preview database cannot hold.
 
+`add_entity`, `update_entity`, `add_field` and `delete_field` check the
+entity an edit would leave before they apply it. An entity the runtime would
+refuse is answered with a `validation` error, or a `conflict` when two names
+collide, that names the part to change and says what is allowed: for example
+a field type the runtime does not have, an enum without `values`, a default
+its own field would refuse, a `pattern` that is not a regular expression, a
+table name with a space in it, a relation that names no entity, an index with
+no columns, or `search_fields`, `cursor_field` or an index naming a field the
+entity does not have, which includes a field `delete_field` is asked to
+remove. A clash with another entity or with the rows is answered the same way,
+for example an index named like a table, a `many_to_many` whose `through` is an
+entity's table without the key columns, or an `id` made an int while rows hold
+text ids.
+`EntityConfig` in `kiln/render` is what the tools read an entity with: it
+returns the `framework.EntityConfig` a world entity becomes.
+
 `add_route` rejects a numeric `respond_json` status that is not an integer
 from 200 to 999 after JSON decoding. If decoding rounds a number to an integer,
 Kiln uses that integer both when adding the route and when serving it. For
@@ -109,6 +125,7 @@ Notes on freezing:
 - `app.json_case` must be camelCase (or empty) to freeze for generated clients.
 - Freeze reports map keys with control or invisible characters or invalid UTF-8 before writing any files. Rename the key in the Kiln world and run freeze again.
 - Freeze quotes keys with YAML punctuation such as `:` or `#` so the parser reads the original key.
+- A page block keeps what `gofastr.yml` can hold, whichever name the page used for a prop (`title` or `heading` on a card, `text` or `description` on a callout). Freeze prints a warning for each part it cannot hold, such as a card's `href` or a callout's children, with the page and block it was on. `world.json` keeps those parts; add them in the generated Go.
 - Declarative hooks and entity endpoints graduate as owned Go handler stubs to implement in your generated app.
 
 ## Security boundary
