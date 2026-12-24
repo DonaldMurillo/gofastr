@@ -12,9 +12,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 	"github.com/DonaldMurillo/gofastr/kiln/internal/kid"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/live"
+	"github.com/DonaldMurillo/gofastr/kiln/render"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
@@ -322,21 +324,44 @@ func (t *Tools) AddEntity(_ context.Context, args AddEntityArgs) Result {
 			res = conflict("entity %q already exists", args.Entity.Name).withHint("use update_entity to modify")
 			return
 		}
-		res = entityPageConflict(sess.World, args.Entity)
+		res = entityConflict(sess.World, args.Entity)
 	})
 	if !res.OK && res.Error != "" {
 		return res
 	}
+	if r := entityInvalid(args.Entity); !r.OK {
+		return r
+	}
 	return t.applyEdit(journal.OpAddEntity, journal.AddEntityPayload{Entity: args.Entity})
 }
 
-func entityPageConflict(w *world.World, e *world.Entity) Result {
-	page := world.EntityCollidesWithPage(w, e)
-	if page == "" {
-		return Result{OK: true}
+func entityConflict(w *world.World, e *world.Entity) Result {
+	if page := world.EntityCollidesWithPage(w, e); page != "" {
+		return conflict("entity %q would mount its CRUD routes at %s, where a page already is", e.Name, page).
+			withHint("set a different entity table, change app.api_prefix, or delete the page first")
 	}
-	return conflict("entity %q would mount its CRUD routes at %s, where a page already is", e.Name, page).
-		withHint("set a different entity table, change app.api_prefix, or delete the page first")
+	for _, name := range slices.Sorted(maps.Keys(w.Entities)) {
+		other := w.Entities[name]
+		if name != e.Name && servesCRUD(e) && servesCRUD(other) && other.TableName() == e.TableName() {
+			return conflict("entity %q already serves table %q", name, e.TableName()).
+				withHint("set a different table, or change the existing entity instead")
+		}
+	}
+	return fieldConflict(e.Name, e.Fields)
+}
+
+func servesCRUD(e *world.Entity) bool { return e.CRUD == nil || *e.CRUD }
+
+func fieldConflict(entity string, fields []world.Field) Result {
+	for i, f := range fields {
+		for _, earlier := range fields[:i] {
+			if asciicase.EqualFold(earlier.Name, f.Name) {
+				return conflict("%s.%s already exists", entity, earlier.Name).
+					withHint("field names are compared without case")
+			}
+		}
+	}
+	return Result{OK: true}
 }
 
 func (t *Tools) snapshotEntity(name string) *world.Entity {
@@ -364,9 +389,12 @@ func (t *Tools) UpdateEntity(_ context.Context, args UpdateEntityArgs) Result {
 		return notFound("entity %q not found", args.Entity.Name)
 	}
 	var mountRes Result
-	t.live.ReadSession(func(sess *journal.Session) { mountRes = entityPageConflict(sess.World, args.Entity) })
+	t.live.ReadSession(func(sess *journal.Session) { mountRes = entityConflict(sess.World, args.Entity) })
 	if !mountRes.OK {
 		return mountRes
+	}
+	if r := entityInvalid(args.Entity); !r.OK {
+		return r
 	}
 	target := journal.PlanTarget{Op: "update_entity", Name: args.Entity.Name}
 	if r := t.requirePlan(args.PlanID, target); !r.OK {
@@ -391,43 +419,39 @@ func (t *Tools) AddField(_ context.Context, args AddFieldArgs) Result {
 	if args.Field.Name == "" {
 		return invalid("missing field.name")
 	}
-	var conflictRes Result
-	t.live.ReadSession(func(sess *journal.Session) {
-		ent, exists := sess.World.Entities[args.Entity]
-		if !exists {
-			conflictRes = notFound("entity %q not found", args.Entity)
-			return
+	ent := t.snapshotEntity(args.Entity)
+	if ent == nil {
+		return notFound("entity %q not found", args.Entity)
+	}
+	ent.Fields = append(ent.Fields, args.Field)
+	if r := fieldConflict(args.Entity, ent.Fields); !r.OK {
+		return r
+	}
+	if r := fieldsInvalid(args.Entity, []world.Field{args.Field}); !r.OK {
+		return r
+	}
+	if cfg, err := render.EntityConfig(ent); err == nil {
+		if r := columnClash(args.Entity, cfg); !r.OK {
+			return r
 		}
-		for _, f := range ent.Fields {
-			if f.Name == args.Field.Name {
-				conflictRes = conflict("%s.%s already exists", args.Entity, args.Field.Name)
-				return
-			}
-		}
-	})
-	if !conflictRes.OK && conflictRes.Error != "" {
-		return conflictRes
 	}
 	return t.applyEdit(journal.OpAddField, journal.AddFieldPayload{Entity: args.Entity, Field: args.Field})
 }
 
 func (t *Tools) DeleteField(_ context.Context, args DeleteFieldArgs) Result {
-	var prev *world.Field
-	t.live.ReadSession(func(sess *journal.Session) {
-		ent, exists := sess.World.Entities[args.Entity]
-		if !exists {
-			return
-		}
-		for i := range ent.Fields {
-			if ent.Fields[i].Name == args.Field {
-				cp := ent.Fields[i]
-				prev = &cp
-				break
-			}
-		}
-	})
-	if prev == nil {
+	ent := t.snapshotEntity(args.Entity)
+	i := -1
+	if ent != nil {
+		i = slices.IndexFunc(ent.Fields, func(f world.Field) bool { return f.Name == args.Field })
+	}
+	if i < 0 {
 		return notFound("field %s.%s not found", args.Entity, args.Field)
+	}
+	prev := &ent.Fields[i]
+	without := *ent
+	without.Fields = slices.Concat(ent.Fields[:i], ent.Fields[i+1:])
+	if r := entityInvalid(&without); !r.OK {
+		return r
 	}
 	target := journal.PlanTarget{Op: "delete_field", Name: args.Entity + "." + args.Field}
 	if r := t.requirePlan(args.PlanID, target); !r.OK {
@@ -480,7 +504,7 @@ func (t *Tools) UpdatePageElement(_ context.Context, args UpdatePageElementArgs)
 		return invalid("missing path")
 	}
 	if args.ElementID == "" {
-		return invalid("missing element_id: fetch the page from /kiln/world/pages.<path> and copy the target element's _id field")
+		return invalid("missing element_id: call world_get with path pages.<path> and copy the target element's _id field")
 	}
 	if args.Patch.Op == "" {
 		return invalid("missing patch.op: one of set_props, replace_props, replace_subtree, remove, insert_before, insert_after, append_child")
@@ -496,7 +520,7 @@ func (t *Tools) UpdatePageElement(_ context.Context, args UpdatePageElementArgs)
 		if args.IfMatch != nil && *args.IfMatch != page.Version {
 			versionRes = conflict("page %q has version %d, if_match=%d: refetch and retry",
 				args.Path, page.Version, *args.IfMatch).
-				withHint(pageRefetchHint)
+				withHint(pageRefetchHint(args.Path))
 			return
 		}
 		current = page
@@ -511,7 +535,7 @@ func (t *Tools) UpdatePageElement(_ context.Context, args UpdatePageElementArgs)
 	target, parent, idx, ok := world.FindNodeByID(&next.Tree, args.ElementID)
 	if !ok {
 		return notFound("element %q not found in page %q", args.ElementID, args.Path).
-			withHint("element ids are listed inline as _id on every node in /kiln/world/pages.<path>")
+			withHint(fmt.Sprintf("call world_get with path %q: every node in the tree it returns carries its id as _id", "pages."+args.Path))
 	}
 	if r := applyPageElementPatch(target, parent, idx, args.Patch); !r.OK {
 		return r
@@ -851,7 +875,7 @@ func (t *Tools) SetTheme(_ context.Context, args SetThemeArgs) Result {
 		next.Theme = map[string]string{}
 		for k, v := range args.Theme {
 			if !world.SafeThemeValue(v) {
-				return Result{Error: fmt.Sprintf("theme value for %q is not a safe CSS literal", k)}
+				return invalid("theme value for %q is not a safe CSS literal", k)
 			}
 			next.Theme[k] = v
 		}
@@ -904,26 +928,31 @@ func (t *Tools) applyEntry(kind journal.Kind, op journal.Op, payload any) Result
 		}
 		if errors.Is(err, journal.ErrAppConfigChanged) {
 			return conflict("the app config changed while this edit was being applied: refetch and retry").
-				withHint("GET $KILN_URL/kiln/world to read the current app config, then send the edit again")
+				withHint("call world_get without a path to read the current app config under app, then send the edit again")
+		}
+		if r, ok := rowsRefusal(op, err); ok {
+			return r
 		}
 		return internalFailure("apply entry", err)
 	}
 	return Result{OK: true, Result: map[string]any{"entry_id": entry.ID}}
 }
 
-const pageRefetchHint = "GET $KILN_URL/kiln/world to read the new tree, then re-emit the patch with the current _id and version"
+func pageRefetchHint(path string) string {
+	return fmt.Sprintf("call world_get with path %q to read the new tree, then re-emit the patch with the current _id and version", "pages."+path)
+}
 
 func pageConflict(pc *journal.PageConflictError) Result {
 	if pc.Have < 0 {
 		return conflict("page %q was deleted while the patch was being applied", pc.Path).
-			withHint("GET $KILN_URL/kiln/world to see the current pages")
+			withHint("call world_get without a path to see the current pages")
 	}
 	if pc.Replaced {
 		return conflict("page %q was deleted and added again while the patch was being applied: refetch and retry", pc.Path).
-			withHint(pageRefetchHint)
+			withHint(pageRefetchHint(pc.Path))
 	}
 	return conflict("page %q changed while the patch was being applied (now version %d, patch built from version %d): refetch and retry",
-		pc.Path, pc.Have, pc.Want).withHint(pageRefetchHint)
+		pc.Path, pc.Have, pc.Want).withHint(pageRefetchHint(pc.Path))
 }
 
 const internalErr = "internal error"

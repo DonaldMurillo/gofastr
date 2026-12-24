@@ -2,6 +2,7 @@ package protocol_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
@@ -44,5 +45,12 @@ func TestSetThemeUpdatesWorldAppTheme(t *testing.T) {
 	}
 	if got := tools.Live().Session().World.App.Theme; len(got) != 0 {
 		t.Errorf("Theme not cleared: %v", got)
+	}
+}
+
+func TestUnsafeThemeValueIsAValidationError(t *testing.T) {
+	res := newTools(t).SetTheme(t.Context(), protocol.SetThemeArgs{Theme: map[string]string{"primary": "red;}"}})
+	if res.OK || res.Kind != "validation" || !strings.Contains(res.Error, "primary") {
+		t.Errorf("refusal = %+v, want kind validation naming the key", res)
 	}
 }
