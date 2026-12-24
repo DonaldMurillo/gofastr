@@ -183,6 +183,20 @@ func TestHandrolledScript(t *testing.T) {
 	for _, name := range []string{"testdata/a.js", "app.test.js", "app.spec.js", "playwright.config.js", "chart.min.js"} {
 		assertNot(t, fixture(t, map[string]string{"main.go": "package main\n", name: "fetch('/x')\n"}), contracts.RuleHandrolledScript, name)
 	}
+	for _, tc := range []struct {
+		name, path, src string
+	}{
+		{"env node", "scripts/build.mjs", "#!/usr/bin/env node\nfetch('/x')\n"},
+		{"env -S node", "bench/run.mjs", "#!/usr/bin/env -S node --experimental-strip-types\nfetch('/x')\n"},
+		{"env -S var node", "bench/prod.mjs", "#!/usr/bin/env -S NODE_ENV=production node\nfetch('/x')\n"},
+		{"env -S unset node", "bench/clean.mjs", "#!/usr/bin/env -S --unset NODE_OPTIONS node\nfetch('/x')\n"},
+		{"direct node", "tools/cli.mjs", "#!/usr/bin/node\nfetch('/x')\n"},
+		{"bom env node", "tools/bom.mjs", "\xef\xbb\xbf#!/usr/bin/env node\nfetch('/x')\n"},
+	} {
+		assertNot(t, fixture(t, map[string]string{"main.go": "package main\n", tc.path: tc.src}), contracts.RuleHandrolledScript, tc.name)
+	}
+	assertHas(t, fixture(t, map[string]string{"main.go": "package main\n", "static/app.js": "// #!/usr/bin/env node\nfetch('/x')\n"}), contracts.RuleHandrolledScript)
+	assertHas(t, fixture(t, map[string]string{"main.go": "package main\n", "static/scripts/app.js": "fetch('/x')\n"}), contracts.RuleHandrolledScript)
 }
 
 func TestChoicesSkipTheFrameworkButNotItsExamples(t *testing.T) {

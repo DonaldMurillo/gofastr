@@ -1092,3 +1092,123 @@ func TestTHRowGroupHasRowHeaderRole(t *testing.T) {
 		t.Fatalf("rowgroup header has wrong role: %s", got)
 	}
 }
+
+func TestButtonHTML(t *testing.T) {
+	composite := ButtonHTML(ButtonHTMLConfig{
+		Content: render.Raw(`<svg aria-hidden="true"></svg><span>Search</span><kbd>⌘K</kbd>`),
+		Class:   "search-trigger",
+		ID:      "search-btn",
+	})
+	assertContains(t, composite, `<button`)
+	assertContains(t, composite, `type="button"`)
+	assertContains(t, composite, `class="search-trigger"`)
+	assertContains(t, composite, `id="search-btn"`)
+	assertContains(t, composite, `<span>Search</span><kbd>⌘K</kbd>`)
+
+	iconOnly := ButtonHTML(ButtonHTMLConfig{
+		Content:   render.Raw(`<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>`),
+		AriaLabel: "Toggle theme",
+		Type:      "submit",
+	})
+	assertContains(t, iconOnly, `type="submit"`)
+	assertContains(t, iconOnly, `aria-label="Toggle theme"`)
+
+	viaExtra := ButtonHTML(ButtonHTMLConfig{
+		Content:    render.Raw(`<svg></svg>`),
+		ExtraAttrs: Attrs{"aria-labelledby": "label-id"},
+	})
+	assertContains(t, viaExtra, `aria-labelledby="label-id"`)
+
+	dedup := ButtonHTML(ButtonHTMLConfig{
+		Content:    render.Raw(`<svg></svg>`),
+		AriaLabel:  "Search",
+		ExtraAttrs: Attrs{"ARIA-LABEL": "", "TYPE": "submit"},
+	})
+	assertContains(t, dedup, `aria-label="Search"`)
+	assertContains(t, dedup, `type="button"`)
+	assertNotContains(t, dedup, `ARIA-LABEL`)
+	assertNotContains(t, dedup, `TYPE=`)
+
+	blankPreservesExtra := ButtonHTML(ButtonHTMLConfig{
+		Content:    render.Raw(`<svg></svg>`),
+		AriaLabel:  "   ",
+		ExtraAttrs: Attrs{"aria-label": "Keep me"},
+	})
+	assertContains(t, blankPreservesExtra, `aria-label="Keep me"`)
+}
+
+func TestButtonHTMLPanicsWithoutContentOrAccessibleName(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  ButtonHTMLConfig
+	}{
+		{"empty content", ButtonHTMLConfig{AriaLabel: "Search"}},
+		{"blank aria-label without visible text", ButtonHTMLConfig{Content: render.Raw(`<svg></svg>`), AriaLabel: "   "}},
+		{"icon-only without accessible name", ButtonHTMLConfig{Content: render.Raw(`<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>`)}},
+		{"whitespace-only text without accessible name", ButtonHTMLConfig{Content: render.Raw(`<span>   </span>`)}},
+		{"aria-hidden svg text without accessible name", ButtonHTMLConfig{Content: render.Raw(`<svg aria-hidden="true"><text>Search</text></svg>`)}},
+		{"nbsp entity only without accessible name", ButtonHTMLConfig{Content: render.Raw(`<span>&nbsp;</span>`)}},
+		{"hidden attribute text without accessible name", ButtonHTMLConfig{Content: render.Raw(`<span hidden>Hidden</span>`)}},
+		{"style content only without accessible name", ButtonHTMLConfig{Content: render.Raw(`<style>.x{color:red}</style>`)}},
+		{"html comment only without accessible name", ButtonHTMLConfig{Content: render.Raw(`<!-- Search -->`)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("expected panic for %s", tc.name)
+				}
+			}()
+			ButtonHTML(tc.cfg)
+		})
+	}
+}
+
+func TestNavRespectsExplicitRoleInExtraAttrs(t *testing.T) {
+	menu := Nav(NavConfig{
+		Label:      "Mobile navigation",
+		ExtraAttrs: Attrs{"role": "menu"},
+	}, render.Text("links"))
+	assertContains(t, menu, `role="menu"`)
+	if strings.Contains(string(menu), `role="navigation"`) {
+		t.Errorf("explicit role should not be overwritten by navigation: %s", menu)
+	}
+
+	emptyRole := Nav(NavConfig{
+		Label:      "Primary",
+		ExtraAttrs: Attrs{"role": ""},
+	}, render.Text("links"))
+	assertContains(t, emptyRole, `role="navigation"`)
+
+	menuNode := render.Render(NavNode(NavConfig{
+		Label:      "Mobile navigation",
+		ExtraAttrs: Attrs{"role": "menu"},
+	}, render.TextNode("links")))
+	if menuNode != menu {
+		t.Errorf("NavNode mismatch:\ngot:  %s\nwant: %s", menuNode, menu)
+	}
+}
+
+func TestHeadingPreservesCaseVariantExtraAttrID(t *testing.T) {
+	h := Heading(HeadingConfig{
+		Level:      2,
+		ExtraAttrs: Attrs{"ID": "custom"},
+	}, render.Text("Hi"))
+	assertContains(t, h, `ID="custom"`)
+	assertNotContains(t, h, `id="heading-hi"`)
+
+	hn := render.Render(HeadingNode(HeadingConfig{
+		Level:      2,
+		ExtraAttrs: Attrs{"ID": "custom"},
+	}, "Hi"))
+	assertContains(t, hn, `ID="custom"`)
+	assertNotContains(t, hn, `id="heading-hi"`)
+}
+
+func TestButtonHTMLNormalizesDuplicateCaseExtraAttrsAriaLabel(t *testing.T) {
+	got := ButtonHTML(ButtonHTMLConfig{
+		Content:    render.Raw(`<svg></svg>`),
+		ExtraAttrs: Attrs{"ARIA-LABEL": "", "aria-label": "Search"},
+	})
+	assertContains(t, got, `aria-label="Search"`)
+	assertNotContains(t, got, `ARIA-LABEL`)
+}
