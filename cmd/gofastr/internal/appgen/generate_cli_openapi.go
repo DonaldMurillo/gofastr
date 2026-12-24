@@ -547,7 +547,7 @@ func BuildOpenAPICLISpec(doc map[string]any, opts CliOptions, clientImport strin
 	}
 	for i := range spec.Ops {
 		op := &spec.Ops[i]
-		if op.NoFlagFields, err = oaNoFlagFields(doc, *op); err != nil {
+		if err = oaCheckBodyFields(doc, op); err != nil {
 			return spec, err
 		}
 		answer, _, _, _ := oaResponse(doc, op.node)
@@ -560,28 +560,34 @@ func BuildOpenAPICLISpec(doc map[string]any, opts CliOptions, clientImport strin
 	return spec, nil
 }
 
-func oaNoFlagFields(doc map[string]any, op cliOp) ([]cliOpBodyField, error) {
+// oaCheckBodyFields sets which JSON body fields a request must hold, and
+// collects those without a flag in NoFlagFields.
+func oaCheckBodyFields(doc map[string]any, op *cliOp) error {
 	if op.BodyKind != "json" {
-		return nil, nil
+		return nil
 	}
 	schema, err := oaRequestSchema(doc, op.node)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if schema, err = oaResolve(doc, orEmpty(schema)); err != nil {
-		return nil, err
+		return err
 	}
 	props, _ := schema["properties"].(map[string]any)
-	required, _ := schema["required"].([]any)
-	var out []cliOpBodyField
+	names, _ := schema["required"].([]any)
 	for _, name := range slices.Sorted(maps.Keys(props)) {
-		if slices.ContainsFunc(op.BodyFields, func(f cliOpBodyField) bool { return f.Wire == name }) ||
-			slices.ContainsFunc(op.PathParams, func(p cliOpParam) bool { return p.Name == name }) {
-			continue
+		prop, _ := props[name].(map[string]any)
+		if prop, err = oaResolve(doc, orEmpty(prop)); err != nil {
+			return err
 		}
-		out = append(out, cliOpBodyField{Wire: name, Flag: oaKebab(name), Required: slices.Contains(required, any(name))})
+		required := prop["readOnly"] != true && slices.Contains(names, any(name))
+		if i := slices.IndexFunc(op.BodyFields, func(f cliOpBodyField) bool { return f.Wire == name }); i >= 0 {
+			op.BodyFields[i].Required = required
+		} else if !slices.ContainsFunc(op.PathParams, func(p cliOpParam) bool { return p.Name == name }) {
+			op.NoFlagFields = append(op.NoFlagFields, cliOpBodyField{Wire: name, Flag: oaKebab(name), Required: required})
+		}
 	}
-	return out, nil
+	return nil
 }
 
 type oaModelOptions struct {
