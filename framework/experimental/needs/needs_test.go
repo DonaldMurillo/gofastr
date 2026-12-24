@@ -1,0 +1,521 @@
+package needs_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/crud"
+	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/needs"
+	"github.com/DonaldMurillo/gofastr/framework/internal/testdb"
+	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/framework/owner"
+)
+
+type order struct {
+	Note  string  `json:"note"`
+	Total string  `json:"total"`
+	Lines []*line `json:"lines"`
+}
+
+type line struct {
+	OrderID string `json:"orderId"`
+	Amount  string `json:"amount"`
+}
+
+type totals struct{ Total string }
+
+type amount struct{ Amount *string }
+
+func (amount) SQL() string {
+	return `SELECT CAST(amount AS TEXT) AS amount FROM lines WHERE order_id = $1 ORDER BY id`
+}
+
+type shop struct {
+	*needs.App
+	fw *framework.App
+	t  *testing.T
+}
+
+func newShop(t *testing.T, pool *sql.DB) shop {
+	t.Helper()
+	was := owner.GetExtractor()
+	owner.SetExtractor(func(ctx context.Context) (any, bool) {
+		u, ok := handler.GetUser(ctx)
+		if !ok {
+			return nil, false
+		}
+		return string(u.(user)), true
+	})
+	t.Cleanup(func() { owner.SetExtractor(was) })
+	fw := framework.NewApp(framework.WithDB(pool), framework.WithoutDefaultMiddleware())
+	fw.Entity("orders", framework.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "user_id", Type: schema.String},
+			{Name: "note", Type: schema.String},
+			{Name: "total", Type: schema.Decimal, ReadOnly: true, Default: "0"},
+		},
+		Relations: []framework.Relation{{Type: framework.RelHasMany, Name: "lines", Entity: "lines", ForeignKey: []string{"order_id"}}},
+		Scope:     &framework.ScopeConfig{OwnerField: "user_id"},
+	})
+	fw.Entity("lines", framework.EntityConfig{
+		Fields: []schema.Field{
+			{Name: "order_id", Type: schema.Relation, To: "orders", Required: true},
+			{Name: "amount", Type: schema.Decimal, Required: true},
+		},
+		Exposure: &framework.ExposureConfig{Public: true},
+	})
+	if err := framework.AutoMigrate(pool, fw.Registry); err != nil {
+		t.Fatal(err)
+	}
+	return shop{needs.New(fw, pool, fw.Registry), fw, t}
+}
+
+func (s shop) check() {
+	s.t.Helper()
+	if err := s.Check(context.Background()); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func as(id string) context.Context {
+	return handler.SetUser(context.Background(), user(id))
+}
+
+type user string
+
+func (s shop) create(ctx context.Context, entity string, body map[string]any) (map[string]any, error) {
+	s.t.Helper()
+	ch, err := s.fw.CrudHandler(entity)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return ch.CreateOne(ctx, body)
+}
+
+func (s shop) order(ctx context.Context) string {
+	s.t.Helper()
+	row, err := s.create(ctx, "orders", map[string]any{"note": "hi"})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return row["id"].(string)
+}
+
+func (s shop) count(table string) (n int) {
+	s.t.Helper()
+	if err := s.fw.DB.QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
+		s.t.Fatal(err)
+	}
+	return n
+}
+
+type sums struct {
+	Lines  needs.Query[amount]
+	Totals needs.Set[totals] `of:"orders"`
+}
+
+func noop[N, T any](context.Context, N, needs.Change[T]) error { return nil }
+
+func TestTheCompilerRefusesWhatARowDoesNotList(t *testing.T) {
+	for name, want := range map[string]string{
+		"undeclared":    "n.Totals undefined",
+		"othercolumn":   "unknown field Status",
+		"readonly":      "n.Order.Row undefined",
+		"notastatement": "string does not satisfy needs.Statement",
+		"forged":        "cannot refer to unexported field lent",
+		"unnameable":    "undefined: shop.totals",
+	} {
+		out, err := exec.Command("go", "build", "./testdata/refused/"+name).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), want) {
+			t.Errorf("%s: want the compiler to say %q, got %v\n%s", name, want, err, out)
+		}
+	}
+	if out, err := exec.Command("go", "build", "./testdata/shop").CombinedOutput(); err != nil {
+		t.Errorf("the package they share does not build: %v\n%s", err, out)
+	}
+}
+
+type notReadOnly struct{ Note string }
+type noColumn struct{ Missing string }
+type otherTotals struct{ Total string }
+type embedded struct{ totals }
+type floatTotal struct{ Total float64 }
+type hiddenColumn struct{ total string }
+type missingField struct{ ID string }
+
+func (missingField) SQL() string { return `SELECT id, note FROM orders` }
+
+type extraField struct{ ID, Note, Total string }
+
+func (extraField) SQL() string { return `SELECT id, note FROM orders` }
+
+type badSQL struct{ ID string }
+
+func (badSQL) SQL() string { return `SELECT id FROM nowhere` }
+
+func TestCheckRefuses(t *testing.T) {
+	_ = hiddenColumn{total: ""}
+	for name, tc := range map[string]struct {
+		add  func(shop)
+		want string
+	}{
+		"a write set on a column clients may write": {func(s shop) {
+			s.AfterCreate("orders", noop[struct {
+				N needs.Set[notReadOnly] `of:"orders"`
+			}, order])
+		}, "a client can write orders.note too"},
+		"two writers of one column": {func(s shop) {
+			s.AfterCreate("orders", noop[sums, order])
+			s.AfterUpdate("orders", noop[struct {
+				N needs.Set[otherTotals] `of:"orders"`
+			}, order])
+		}, "orders.total has two writers: needs_test.totals and needs_test.otherTotals"},
+		"a write set naming no column": {func(s shop) {
+			s.AfterCreate("orders", noop[struct {
+				N needs.Set[noColumn] `of:"orders"`
+			}, order])
+		}, "needs_test.noColumn.Missing names no one column of orders"},
+		"a decimal held in a float": {func(s shop) {
+			s.AfterCreate("orders", noop[struct {
+				N needs.Set[floatTotal] `of:"orders"`
+			}, order])
+		}, "orders.total is a decimal; make needs_test.floatTotal.Total a string"},
+		"a write set with an unexported field": {func(s shop) {
+			s.AfterCreate("orders", noop[struct {
+				N needs.Set[hiddenColumn] `of:"orders"`
+			}, order])
+		}, "needs_test.hiddenColumn.total names no one column of orders"},
+		"a write set that embeds another": {func(s shop) {
+			s.AfterCreate("orders", noop[struct {
+				N needs.Set[embedded] `of:"orders"`
+			}, order])
+		}, "needs_test.embedded embeds needs_test.totals"},
+		"a write set with no entity": {func(s shop) {
+			s.AfterCreate("orders", noop[struct{ N needs.Set[totals] }, order])
+		}, `an of:"entity" tag must name the entity`},
+		"an entity nobody registered": {func(s shop) {
+			s.AfterCreate("order", noop[struct{}, order])
+		}, "order"},
+		"a field that is no capability": {func(s shop) {
+			s.AfterCreate("orders", noop[struct{ DB *sql.DB }, order])
+		}, "a *sql.DB is not something a call can be lent"},
+		"an unexported field": {func(s shop) {
+			s.AfterCreate("orders", noop[struct{ lines needs.Query[amount] }, order])
+		}, "an unexported field cannot be filled"},
+		"a row that is no struct": {func(s shop) {
+			s.AfterCreate("orders", noop[int, order])
+		}, "its row int is not a struct"},
+		"a column with no field": {func(s shop) {
+			s.AfterCreate("orders", noop[struct{ Q needs.Query[missingField] }, order])
+		}, `no field for the column "note"`},
+		"a field with no column": {func(s shop) {
+			s.AfterCreate("orders", noop[struct{ Q needs.Query[extraField] }, order])
+		}, "needs_test.extraField.Total is a field its statement does not return"},
+		"a statement the database refuses": {func(s shop) {
+			s.AfterCreate("orders", noop[struct{ Q needs.Query[badSQL] }, order])
+		}, "nowhere"},
+		"a relation the entity lacks": {func(s shop) {
+			page[struct {
+				O needs.Read[order] `of:"orders" with:"items"`
+			}](s)
+		}, `orders has no relation "items"`},
+		"a page that writes": {func(s shop) {
+			page[struct {
+				N needs.Set[totals] `of:"orders"`
+			}](s)
+		}, "a page may not write, and needs_test.totals writes orders"},
+		"a page that reads every owner's rows": {func(s shop) {
+			page[struct{ Q needs.Query[everyNote] }](s)
+		}, "needs_test.everyNote reads orders, which not every caller may read"},
+		"a page that reads a table no entity owns": {func(s shop) {
+			if _, err := s.fw.DB.Exec(`CREATE TABLE secrets (note TEXT)`); err != nil {
+				s.t.Fatal(err)
+			}
+			page[struct{ Q needs.Query[secret] }](s)
+		}, "needs_test.secret reads secrets, which not every caller may read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
+			tc.add(s)
+			err := s.Check(context.Background())
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want a refusal holding %q, got %v", tc.want, err)
+			}
+			if len(s.Sites()) != 0 {
+				t.Error("a refused app lists sites as if they were checked")
+			}
+		})
+	}
+}
+
+type everyNote struct{ Note string }
+
+func (everyNote) SQL() string { return `SELECT note FROM orders` }
+
+type secret struct{ Note string }
+
+func (secret) SQL() string { return `SELECT note FROM secrets` }
+
+func page[N any](s shop) func(context.Context, string) (string, error) {
+	return s.Page("a page", func(context.Context, N, string) (string, error) { return "", nil })
+}
+
+func TestAHookSumsAndTheResponseShowsIt(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, _ migrate.Dialect) {
+		s := newShop(t, pool)
+		var seen needs.Change[order]
+		s.AfterCreate("orders", func(ctx context.Context, n sums, c needs.Change[order]) error {
+			seen = c
+			if _, ok := db.TxFromContext(ctx); ok {
+				t.Error("the hook's context carries the transaction its row should be the only way to")
+			}
+			return n.Totals.Row(ctx, c.ID, totals{Total: "12.5000"})
+		})
+		s.check()
+		row, err := s.create(as("ann"), "orders", map[string]any{"note": "hi"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row["total"] != "12.5000" {
+			t.Errorf("the response's total = %v, want the 12.5000 the hook stored", row["total"])
+		}
+		if seen.ID != row["id"] || seen.Row.Note != "hi" || seen.Was != nil {
+			t.Errorf("change = %+v", seen)
+		}
+		var stored string
+		if err := pool.QueryRow(`SELECT CAST(total AS TEXT) FROM orders`).Scan(&stored); err != nil || !strings.HasPrefix(stored, "12.5") {
+			t.Errorf("stored total = %s, %v", stored, err)
+		}
+	})
+}
+
+func TestAMissingRowIsNotFound(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, _ migrate.Dialect) {
+		s := newShop(t, pool)
+		s.AfterCreate("orders", func(ctx context.Context, n sums, c needs.Change[order]) error {
+			for id, want := range map[string]bool{c.ID: true, "nobody": false} {
+				if found, err := n.Totals.Lock(ctx, id); err != nil || found != want {
+					t.Errorf("lock of %q = %v, %v, want %v", id, found, err, want)
+				}
+			}
+			if _, found, err := n.Lines.One(ctx, c.ID); err != nil || found {
+				t.Errorf("a line of an order with none = %v, %v", found, err)
+			}
+			if err := n.Totals.Row(ctx, "nobody", totals{Total: "1"}); err == nil {
+				t.Error("a write to a row that does not exist passed")
+			}
+			return nil
+		})
+		s.check()
+		s.order(as("ann"))
+	})
+}
+
+func TestAWriteRollsBackWithItsHook(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, _ migrate.Dialect) {
+		s := newShop(t, pool)
+		s.AfterCreate("lines", func(ctx context.Context, n sums, c needs.Change[line]) error {
+			if err := n.Totals.Row(ctx, c.Row.OrderID, totals{Total: "9"}); err != nil {
+				return err
+			}
+			lines, err := n.Lines.All(ctx, c.Row.OrderID)
+			if err != nil || len(lines) != 1 || lines[0].Amount == nil {
+				t.Errorf("the hook reads %v, %v, want the line being written", lines, err)
+			}
+			return errors.New("no")
+		})
+		s.check()
+		id := s.order(as("ann"))
+		if _, err := s.create(as("ann"), "lines", map[string]any{"orderId": id, "amount": "3"}); err == nil {
+			t.Fatal("the hook's error did not fail the write")
+		}
+		var total float64
+		if err := pool.QueryRow(`SELECT total FROM orders`).Scan(&total); err != nil || total != 0 {
+			t.Errorf("total = %v, %v, want 0: the write outlived its transaction", total, err)
+		}
+		if n := s.count("lines"); n != 0 {
+			t.Errorf("%d lines stored, want 0", n)
+		}
+	})
+}
+
+func TestUpdateAndDeleteSeeTheRowBefore(t *testing.T) {
+	s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
+	var updated, deleted needs.Change[order]
+	s.AfterUpdate("orders", func(_ context.Context, _ struct{}, c needs.Change[order]) error {
+		updated = c
+		return nil
+	})
+	s.AfterDelete("orders", func(_ context.Context, _ struct{}, c needs.Change[order]) error {
+		deleted = c
+		return nil
+	})
+	s.check()
+	id := s.order(as("ann"))
+	ch, err := s.fw.CrudHandler("orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ch.UpdateOne(as("ann"), id, map[string]any{"note": "bye"}); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Was == nil || updated.Was.Note != "hi" || updated.Row.Note != "bye" {
+		t.Errorf("update = %+v", updated)
+	}
+	if err := ch.DeleteOne(as("ann"), id); err != nil {
+		t.Fatal(err)
+	}
+	if deleted.ID != id || deleted.Was == nil || deleted.Was.Note != "bye" {
+		t.Errorf("delete = %+v", deleted)
+	}
+}
+
+func TestALoanEndsWithItsCall(t *testing.T) {
+	s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
+	var kept sums
+	s.AfterCreate("orders", func(_ context.Context, n sums, _ needs.Change[order]) error {
+		kept = n
+		return nil
+	})
+	s.check()
+	id := s.order(as("ann"))
+	ctx := context.Background()
+	if err := kept.Totals.Row(ctx, id, totals{Total: "1"}); !errors.Is(err, needs.ErrOver) {
+		t.Errorf("a write after the hook returned = %v, want ErrOver", err)
+	}
+	if _, err := kept.Lines.All(ctx, id); !errors.Is(err, needs.ErrOver) {
+		t.Errorf("a read after the hook returned = %v, want ErrOver", err)
+	}
+	var zero sums
+	_, lockErr := zero.Totals.Lock(ctx, id)
+	_, readErr := needs.Read[order]{}.One(ctx, id)
+	for name, err := range map[string]error{"write": zero.Totals.Row(ctx, id, totals{}), "lock": lockErr, "read": readErr} {
+		if !errors.Is(err, needs.ErrNotLent) {
+			t.Errorf("a %s through a zero value = %v, want ErrNotLent", name, err)
+		}
+	}
+}
+
+// The call's own user decides, whatever context the function passes on.
+func TestAPageReadsAsItsCaller(t *testing.T) {
+	s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
+	type reads struct {
+		Order needs.Read[order] `of:"orders" with:"lines"`
+	}
+	show := s.Page("order", func(ctx context.Context, n reads, id string) (order, error) {
+		return n.Order.One(handler.SetUser(ctx, user("ann")), id)
+	})
+	s.check()
+	id := s.order(as("ann"))
+	if _, err := s.create(as("ann"), "lines", map[string]any{"orderId": id, "amount": "3"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := show(as("ann"), id); err != nil || got.Note != "hi" || len(got.Lines) != 1 {
+		t.Errorf("the owner reads %+v, %v", got, err)
+	}
+	if got, err := show(as("bob"), id); !crud.IsNotFound(err) {
+		t.Errorf("another user reads %+v, %v, want not found", got, err)
+	}
+	if _, err := show(context.Background(), id); err == nil {
+		t.Error("a signed-out caller reads the order")
+	}
+}
+
+func TestAWriteNeedsATransaction(t *testing.T) {
+	s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
+	s.AfterCreate("orders", func(ctx context.Context, n sums, c needs.Change[order]) error {
+		return n.Totals.Row(ctx, c.ID, totals{Total: "1"})
+	})
+	s.check()
+	data := map[string]any{"id": "o1"}
+	if err := s.fw.HookRegistry("orders").ExecuteHooks(context.Background(), framework.AfterCreate, data); err == nil || !strings.Contains(err.Error(), "needs the transaction") {
+		t.Errorf("a hook run with no transaction wrote: %v", err)
+	}
+}
+
+func TestNothingRunsBeforeCheck(t *testing.T) {
+	s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
+	s.AfterCreate("orders", func(context.Context, sums, needs.Change[order]) error {
+		t.Error("the hook ran unchecked")
+		return nil
+	})
+	if _, err := s.create(as("ann"), "orders", map[string]any{"note": "hi"}); err == nil || !strings.Contains(err.Error(), "has not passed Check") {
+		t.Errorf("create = %v, want the unchecked hook's refusal", err)
+	}
+	if n := s.count("orders"); n != 0 {
+		t.Errorf("%d orders stored, want 0", n)
+	}
+	if _, err := page[struct{}](s)(context.Background(), ""); err == nil {
+		t.Error("the page ran unchecked")
+	}
+	if err := needs.New(s.fw, nil, s.fw.Registry).Check(context.Background()); err == nil {
+		t.Error("an app with no database passed Check")
+	}
+}
+
+func TestSQLiteRefusesADecimalItCannotStore(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, dialect migrate.Dialect) {
+		s := newShop(t, pool)
+		s.AfterCreate("orders", func(ctx context.Context, n sums, c needs.Change[order]) error {
+			return n.Totals.Row(ctx, c.ID, totals{Total: "99999999999999.9999"})
+		})
+		s.check()
+		_, err := s.create(as("ann"), "orders", map[string]any{"note": "hi"})
+		refused, ok := errors.AsType[*crud.ValidationError](err)
+		if dialect == migrate.DialectPostgres {
+			if err != nil {
+				t.Errorf("Postgres stores the value exactly, got %v", err)
+			}
+			return
+		}
+		if !ok || len(refused.Fields()["total"]) == 0 {
+			t.Errorf("create = %v, want a validation error on total", err)
+		}
+	})
+}
+
+func TestSitesListWhatEachRowReaches(t *testing.T) {
+	s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
+	s.AfterCreate("lines", noop[struct{ Parent sums }, line])
+	s.Page("order", func(context.Context, struct {
+		Order needs.Read[order] `of:"orders" with:"lines"`
+	}, string) (order, error) {
+		return order{}, nil
+	})
+	s.check()
+	s.check() // a second Check lists nothing twice
+	if err := s.AddTool(s.fw.MCP); err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.fw.MCP.CallTool(context.Background(), "app_needs", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"effects":[{"verb":"read","table":"lines","with":"needs_test.amount"},{"verb":"write","table":"orders","columns":["total"],"with":"needs_test.totals"}]`,
+		`"effects":[{"verb":"read as caller","table":"orders","with":"needs_test.order"},{"verb":"read as caller","table":"lines","with":"needs_test.order"}]`,
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("app_needs lacks %s\n%s", want, b)
+		}
+	}
+	first := s.Sites()
+	first[0].Effects[0].Table = "changed"
+	if slices.ContainsFunc(s.Sites(), func(site needs.Site) bool { return site.Effects[0].Table == "changed" }) {
+		t.Error("a caller can change what Sites lists")
+	}
+}

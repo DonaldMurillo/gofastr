@@ -50,6 +50,7 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 - [Entity declarations](entity-declarations.md): declare tables, REST CRUD, validation, OpenAPI, and MCP tools.
 - [Migrations](migrations.md): versioned SQL migrations, schema diffing, and dialect support.
 - [Hooks & transactions](hooks-and-transactions.md): lifecycle hooks, `App.InTx`, and shared transactions.
+- [Handlers that list what they need (experimental)](needs.md): hooks and pages the compiler holds to the queries and columns they name.
 - [Statement cache](statement-cache.md): prepared statement reuse for CRUD, on by default for SQLite.
 - [Custom endpoints](endpoints.md): adding hand-written routes alongside entities.
 - [Query DSL](query-dsl.md), [Includes](includes.md), and [Cursor pagination](cursor-pagination.md): filtering, eager loading, and keyset paging.
