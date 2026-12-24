@@ -3,8 +3,11 @@ package hook
 import (
 	"context"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/childexit/childexittest"
 )
 
 func skipWindows(t *testing.T) {
@@ -36,6 +39,28 @@ func TestRunNonZeroExit(t *testing.T) {
 	res := r.Run(context.Background(), EventPostToolUse, nil)
 	if res[0].ExitCode != 3 {
 		t.Errorf("exit code = %d, want 3", res[0].ExitCode)
+	}
+}
+
+// A hook that starts a daemon with & and exits has finished: its own exit
+// status is the result and the daemon stays up. A SessionStart hook's 5s
+// deadline passes while Run waits for the output the daemon still holds.
+func TestRunReportsItsOwnExitWithAProgramLeftRunning(t *testing.T) {
+	skipWindows(t)
+	for _, h := range []struct {
+		event Event
+		exit  int
+	}{{EventSessionStart, 0}, {EventSessionStart, 3}, {EventPreToolUse, 0}, {EventPreToolUse, 3}} {
+		t.Run(string(h.event)+"/"+strconv.Itoa(h.exit), func(t *testing.T) {
+			t.Parallel()
+			r := New()
+			_ = r.Register(Hook{Event: h.event, Command: "sleep 60 & echo $!; exit " + strconv.Itoa(h.exit), Source: "user"})
+			res := r.Run(context.Background(), h.event, nil)[0]
+			childexittest.WantRunning(t, res.Output)
+			if res.ExitCode != h.exit || res.TimedOut {
+				t.Errorf("exit code %d, timed out %v; the hook exited %d by itself", res.ExitCode, res.TimedOut, h.exit)
+			}
+		})
 	}
 }
 
