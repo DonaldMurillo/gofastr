@@ -19,3 +19,4 @@ invariants:
     rule: Secret returns GOFASTR_SECRET as it is set; the length check stays with framework, which refuses a short one at NewApp.
     enforced_by:
       - test: core/hostenv.TestSecretIsReturnedAsSet
+      - test: framework.TestNewAppRefusesAShortSecretFromTheEnvironment

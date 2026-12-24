@@ -63,7 +63,7 @@ unknown field Status in struct literal of type orderTotals
 |---|---|---|
 | `needs.Query[R]` | Run the one `SELECT` that `R`'s `SQL` method returns, with `One` or `All`. It runs as the server: no owner, tenant or access rule applies, and it sees soft-deleted rows and `Hidden` columns. | hooks, jobs; pages and actions on tables whose rows look the same to every caller |
 | `needs.Set[C]` with `of:"entity"` | Write the columns `C` names on one row with `Row`, or hold the row's lock with `Lock`. A nil pointer writes `NULL`. It runs no hook and publishes no event. | hooks, jobs |
-| `needs.Read[T]` with `of:"entity"` | Read one row with `One`, as `GET` would show it to the caller. `with:"items"` adds a relation. | hooks, pages, actions |
+| `needs.Read[T]` with `of:"entity"` | Read one row with `One`, as `GET` would show it to the caller. `with:"items"` adds a relation, which a second query reads. | hooks, pages, actions |
 | `needs.Create[T]` with `of:"entity"` | Add a row with `Row`, as `POST` would for the caller: the same access rules, validation, hooks and events. A nil pointer is left out. An API token also needs the `<table>:write` scope. | actions |
 | `needs.Update[T]` with `of:"entity"` | Change a row with `Row`, as `PATCH` would for the caller, with the same rules as `Create`. A nil pointer leaves its column as stored. | actions |
 | `needs.Enqueue[J]` | Queue a `J` with `Put`, in the transaction the function runs in. | hooks, actions, jobs |
@@ -227,7 +227,7 @@ A hook registered without `needs` is listed by the name of its Go function, beca
 
 ## What it does not stop
 
-- **Other code in the package.** Go lets any function use a package variable or import `os`. Put these functions in a package of their own and call `needstest.Sealed(t)` in its test. The test fails when the package imports `database/sql`, `net/http`, `os` or anything else outside a short list.
+- **Other code in the package.** Go lets any function use a package variable or import `os`. Put these functions in a package of their own and call `needstest.Sealed(t)` in its test. The test fails when the package imports `database/sql`, `net/http`, `os` or anything else outside a short list. It also fails on `time.LoadLocation` and `time.Local`, which read the server's time zone files. To allow one, name it: `needstest.Sealed(t, "time.LoadLocation")`.
 - **Stored functions.** `SELECT my_function()` shows no table that the function's body reads or writes.
 - **Code that does not use `needs`.** An ordinary hook can still write a column that a `Set` claims.
 - **What a `Sender` does.** The list says that a job sends to `email`. The function behind that name is ordinary Go.

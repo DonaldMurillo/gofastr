@@ -32,11 +32,20 @@ func TestSealedRefusesAnImportOutsideTheList(t *testing.T) {
 	}
 }
 
-func TestSealedRefusesTheEnvironmentsLocale(t *testing.T) {
-	t.Chdir("testdata/envlocale")
-	s := &spy{TB: t}
-	Sealed(s)
-	if s.failed != 1 {
-		t.Errorf("i18n.EnvLocale reads the environment: %d refusals, want 1", s.failed)
+func TestSealedRefusesWhatReadsTheEnvironment(t *testing.T) {
+	for dir, want := range map[string][]string{"envlocale": {module + "core/i18n.EnvLocale"}, "timezone": {"time.LoadLocation", "time.Local"}} {
+		t.Run(dir, func(t *testing.T) {
+			t.Chdir("testdata/" + dir)
+			s := &spy{TB: t}
+			Sealed(s)
+			if s.failed != len(want) {
+				t.Errorf("%d refusals, want %d for %v", s.failed, len(want), want)
+			}
+			s = &spy{TB: t}
+			Sealed(s, want...)
+			if s.failed != 0 {
+				t.Errorf("%v is allowed: %d refusals, want 0", want, s.failed)
+			}
+		})
 	}
 }

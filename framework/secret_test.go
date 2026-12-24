@@ -15,6 +15,16 @@ func TestWithSecretRejectsShort(t *testing.T) {
 	WithSecret("too-short")
 }
 
+func TestNewAppRefusesAShortSecretFromTheEnvironment(t *testing.T) {
+	t.Setenv("GOFASTR_SECRET", "too-short")
+	defer func() {
+		if recover() == nil {
+			t.Fatal("NewApp accepted a short GOFASTR_SECRET")
+		}
+	}()
+	NewApp(WithoutDefaultMiddleware())
+}
+
 func TestSecretEnvFallback(t *testing.T) {
 	t.Setenv("GOFASTR_SECRET", strings.Repeat("e", 32))
 	a := NewApp(WithoutDefaultMiddleware())

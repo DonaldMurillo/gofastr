@@ -36,7 +36,7 @@ func (a *App) Check(ctx context.Context) error {
 	if a.db == nil {
 		return errors.New("needs: the app has no database")
 	}
-	dialect, err := migrate.DetectDialectStrict(a.db)
+	dialect, err := migrate.DetectDialectStrictContext(ctx, a.db)
 	if err != nil {
 		return fmt.Errorf("needs: %w", err)
 	}

@@ -129,9 +129,9 @@ invariants:
       - test: framework/experimental/needs.TestAJobSendsOutsideATransaction
       - test: framework/experimental/needs.TestCheckRefusesAJobThat
   - id: sealed-package-imports
-    rule: needstest.Sealed fails for any direct import outside its list, which holds no package that opens a database, a file, a connection or the environment, but for i18n.EnvLocale, which it refuses by name.
+    rule: needstest.Sealed fails for any direct import outside its list, which holds no package that opens a database, a file, a connection or the environment, but for i18n.EnvLocale, time.LoadLocation and time.Local, which it refuses by name. A time.Time from time.Now still carries the server's zone.
     enforced_by:
-      - test: framework/experimental/needs/needstest.TestSealedRefusesTheEnvironmentsLocale
+      - test: framework/experimental/needs/needstest.TestSealedRefusesWhatReadsTheEnvironment
       - test: framework/experimental/needs/needstest.TestSealedRefusesAnImportOutsideTheList
 decisions:
   - id: rows-not-annotations
