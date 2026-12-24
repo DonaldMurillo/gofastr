@@ -50,6 +50,10 @@ few lines, and link the PR or the docs page for the rest.
   database lacks, or holds with another target or `OnDelete`. A start adds none
   to a table that is already there, and nothing said so.
 
+- `gofastr migrate` says so when `DATABASE_URL` or `--db-url` holds a Postgres
+  URL with quotes or spaces around it. It took the address for a SQLite file and
+  answered "unable to open database file".
+
 - `gofastr validate` refuses demo data whose relation names a row that is not
   there, such as `plan_id: "@plans.name=Taem"`, and says which row, field and
   value. It used to pass, and the generated app then stopped at its first start
@@ -65,13 +69,30 @@ few lines, and link the PR or the docs page for the rest.
   can rename it: SQLite refused with "index already exists", and on Postgres the
   change could not be undone.
 
+- `gofastr validate` refuses a field whose `min` and `max` no value fits, such
+  as a negative `max` on a string. The app used to start and then refuse every
+  value sent for that field.
+
 - A `null` in a decimal column of a seed row no longer stops a generated app
   from starting.
+
+- A database address that cannot be read, for example because of a `#` in its
+  password, no longer puts the password in the error that `gofastr migrate` or
+  a starting app prints or logs. The message says what to change in the
+  address.
+
+- `gofastr validate` refuses seed rows that belong to a user (`owner_field`)
+  when the app creates no admin to own them, and names the missing settings.
+  Before, such an app stopped at every start.
 
 - `gofastr validate` refuses seed rows the app's first start would refuse,
   naming the entity, row and field: a required field left out, a unique value
   used twice, a date or decimal that is none. A seed's `count:` now makes
   values that fit the field's `min`, `max` and `unique`.
+
+- `gofastr.yml` refuses a number written in quotes or in words, for `min`,
+  `max`, `max_list_limit`, `limit` and `level`, and names the line. Before,
+  it was read as 0, so `max: "200"` made an app that refused every value.
 
 - Two views with the same name, in any letter case, but different definitions
   now stop the start of the app and `gofastr migrate generate` with an error
@@ -98,6 +119,11 @@ few lines, and link the PR or the docs page for the rest.
   table went on taking rows the new index should refuse. Boot still drops
   nothing, and now logs a warning for each unique index you declared that the
   database does not enforce.
+
+- `gofastr migrate` refuses a `host=... dbname=...` database address when no
+  driver is named, instead of creating a SQLite file of that name and
+  reporting success. Write it as `postgres://...` or add `--driver=postgres`;
+  an app spec with such an `app.db.url` needs `app.db.driver`.
 
 - A view's `DependsOn` now matches the other view's name in any case, so on
   Postgres boot and generated migrations create the two in the right order.
