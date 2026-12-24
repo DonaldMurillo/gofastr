@@ -1180,6 +1180,9 @@ few lines, and link the PR or the docs page for the rest.
   end a call that had a data channel and video. A change of network
   while both sides added video could also end the call or lose a video.
   See [WebRTC](framework/docs/content/rtc.md).
+- An app that stops while a process module is still starting waits for that
+  module and stops it. An app whose port was taken could exit first and leave
+  the module's `gofastr-module-*` directory in the temp folder.
 
 ## [0.102.0] - 2026-12-20
 
