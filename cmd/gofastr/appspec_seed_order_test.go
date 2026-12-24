@@ -39,6 +39,29 @@ entities:
       - name: title
         type: string
         required: true
+  - name: gauges
+    crud: true
+    owner_field: owner_id
+    fields:
+      - name: code
+        type: string
+        required: true
+        unique: true
+        max: 3
+      - name: slot
+        type: int
+        required: true
+        unique: true
+        min: 100
+      - name: price
+        type: decimal
+        required: true
+        min: 2000
+        max: 2000.5
+      - name: day
+        type: date
+      - name: fee
+        type: decimal
 screens:
   - name: home
     route: /
@@ -51,13 +74,21 @@ seed:
   - entity: posts
     rows:
       - title: Owner-scoped seed post
+  - entity: gauges
+    count: 40
+    rows:
+      - code: N
+        slot: 1000
+        price: 2000
+        day: null
+        fee: null
 `
 
 func TestAppSpecSeed_OwnerScopedRowsOnFreshDB(t *testing.T) {
 	if testing.Short() {
 		t.Skip("boots a generated app against a fresh DB")
 	}
-	clitest.VariantBuild(t, "cmd/gofastr/internal/appgen/appspec_shell_register.go", "cmd/gofastr/internal/appgen/appspec_main.go", "cmd/gofastr/internal/appgen/appspec.go")
+	clitest.VariantBuild(t, "cmd/gofastr/internal/appgen/appspec_shell_register.go", "cmd/gofastr/internal/appgen/appspec_main.go", "cmd/gofastr/internal/appgen/appspec.go", "cmd/gofastr/internal/appspec/seed.go", "cmd/gofastr/internal/appspec/seed_values.go")
 	dir, appBin := buildSeedOrderApp(t)
 	a := &seedOrderApp{t: t, dir: dir, bin: appBin, dbFile: filepath.Join(dir, "seedorder.db")}
 	stop := a.boot()
@@ -73,6 +104,7 @@ func TestAppSpecSeed_OwnerScopedRowsOnFreshDB(t *testing.T) {
 	defer dbq.Close()
 	a.db = dbq
 	a.checkOwnedRows()
+	a.checkGeneratedRows()
 	a.checkAdminVerified()
 	if t.Failed() {
 		t.FailNow()
@@ -245,6 +277,18 @@ func (a *seedOrderApp) checkOwnedRows() {
 	}
 	if adminID != ownerID {
 		t.Errorf("seeded post owner_id %q != bootstrap admin id %q", ownerID, adminID)
+	}
+}
+
+// checkGeneratedRows checks that a seed count filled bounded and unique
+// columns with values the app took.
+func (a *seedOrderApp) checkGeneratedRows() {
+	var n int
+	if err := a.db.QueryRow("SELECT COUNT(DISTINCT slot) FROM gauges WHERE slot >= 100 AND length(code) <= 3 AND (fee IS NOT NULL OR code = 'N')").Scan(&n); err != nil {
+		a.t.Fatalf("count gauges: %v", err)
+	}
+	if n != 41 {
+		a.t.Errorf("one written row and a seed count of 40 left %d gauges inside their bounds. App output:\n%s", n, a.out.String())
 	}
 }
 

@@ -706,13 +706,8 @@ func validateCreateFormCoversRequired(screenName string, entities map[string]fra
 		return nil
 	}
 	decl, ok := entities[block.Entity]
-	if !ok {
+	if !ok || appSpecHasBeforeCreate(hooks, decl.Name) {
 		return nil
-	}
-	for _, hook := range hooks {
-		if hook.Entity == decl.Name && hook.When == "before_create" {
-			return nil
-		}
 	}
 	serverSet := map[string]bool{"id": true, "created_at": true, "updated_at": true, "deleted_at": true}
 	if decl.Scope != nil && decl.Scope.OwnerField != "" {
