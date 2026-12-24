@@ -27,6 +27,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Experimental: hooks and pages that list what they may touch.** With
+  `framework/experimental/needs`, a hook's second parameter names the queries
+  it runs and the columns it writes, and the compiler refuses anything else.
+  The app does not start when a query reads or a column is written in a way
+  the rules forbid. No existing API changes. See
+  [Handlers that list what they need](framework/docs/content/needs.md).
+
 - **`core/hostenv` reads `GOFASTR_SECRET`, `GOFASTR_SETUP` and
   `GOFASTR_WASM_HOST`.** The framework and the batteries that need these
   settings now call it, so they always agree on what a value means. What each

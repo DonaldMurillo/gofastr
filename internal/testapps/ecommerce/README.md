@@ -4,8 +4,12 @@ This is the largest example in the repo and the proof of the framework's
 thesis: a complete storefront described **once** in
 [`gofastr.yml`](gofastr.yml): 5 related entities (categories, products,
 orders, order_items, reviews), a themed 8-screen UI, seed data, middleware, and a plugin, all emitted as runnable Go by a
-single command. The owned `app/entities/order_totals_hooks.go` adds the
-transactional catalog-pricing and order-total derivations to that scaffold.
+single command. The hand-written `app/ordertotals` package adds the
+transactional catalog pricing, the order totals and an order's receipt page
+to that scaffold, and `app/entities/order_totals_hooks.go` registers it.
+Each of its hooks lists the queries it runs and the columns it writes. This is
+the one app that tries
+[handlers that list what they need](../../../framework/docs/content/needs.md).
 
 ## What it proves
 
@@ -48,8 +52,9 @@ stock count.
 Once an order ships, is cancelled or is refunded, its items, tax and shipping
 cost are settled: adding, editing, moving or deleting a line, or editing either
 charge, is refused, while other order fields stay editable.
-Keep the owned hook file when scaffolding; generated hook stubs are not its
-implementation. `TestOrderPricesComeFromProducts` exercises this through REST.
+Keep `app/ordertotals`, `app/entities/order_totals_hooks.go` and
+`app/screen_order_receipt.go` when scaffolding; generated hook stubs are not
+their implementation. `TestOrderPricesComeFromProducts` exercises this through REST.
 
 Maintainer note: read-only fields are omitted from ordinary CRUD SQL even if
 a before-hook fills them. Their zero defaults only bridge the insert; the

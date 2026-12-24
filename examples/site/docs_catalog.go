@@ -249,6 +249,7 @@ var docIntents = []docIntent{
 			{"kiln", "Kiln overview", "Experimental: live agent-driven app builder that freezes to plain Go."},
 			{"acp", "ACP server", "Experimental: Agent Client Protocol server behind kiln acp."},
 			{"webmcp", "WebMCP bridge", "Experimental: expose server tools to in-browser agents via modelContext."},
+			{"needs", "Handlers that list what they need", "Experimental: hooks and pages the compiler holds to the queries and columns they name."},
 			{"plugin-platform", "Plugin platform", "Experimental: sandboxed opaque-origin iframe host for heavy third-party JS plugins."},
 			{"process-modules", "Process modules", "Experimental: out-of-process isolated third-party modules with capability brokering."},
 		},
