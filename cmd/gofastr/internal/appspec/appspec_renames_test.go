@@ -95,6 +95,30 @@ func TestRenamesTargetMustBeDeclared(t *testing.T) {
 	}
 }
 
+// A hint outlives its rename, so a field that takes the old name again met a
+// refusal whose only advice was to remove that field. Removing the hint is
+// the way out once every database has the new column.
+func TestRenameHintAdvisesItsOwnRemoval(t *testing.T) {
+	_, err := loadBPWithEntity(t, `  - name: posts
+    table: posts
+    renames:
+      headline: title
+    fields:
+      - name: title
+        type: string
+      - name: headline
+        type: string
+`)
+	if err == nil {
+		t.Fatal("expected a rename of a declared field to be rejected")
+	}
+	for _, want := range []string{"remove the old field", "or remove the hint if the rename has already run"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal does not say %q: %v", want, err)
+		}
+	}
+}
+
 // Several bad renames are reported sorted by the old name, so the same
 // spec gives the same error text on every run (2026-10-27 M5).
 func TestRenameErrorsInSortedOrder(t *testing.T) {
