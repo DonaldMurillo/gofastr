@@ -2,7 +2,6 @@ package render
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
@@ -184,7 +183,7 @@ func withTextFallback(children []render.HTML, text string) []render.HTML {
 
 func propString(props map[string]any, key string) string {
 	if value := props[key]; value != nil {
-		return fmt.Sprint(value)
+		return world.PropText(value)
 	}
 	return ""
 }

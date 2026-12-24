@@ -81,7 +81,7 @@ func nodeLabel(kind string, n world.Node) string {
 	kind = strings.Trim(strconv.Quote(kind), `"`)
 	for _, key := range []string{"heading", "title", "label"} {
 		if v := n.Props[key]; v != nil && v != "" {
-			return fmt.Sprintf("%s %q", kind, fmt.Sprint(v))
+			return fmt.Sprintf("%s %q", kind, world.PropText(v))
 		}
 	}
 	return kind
@@ -93,7 +93,7 @@ func arrangeBlock(kind string, n *world.Node, drawn map[string]any, block map[st
 		if text := drawn["text"]; text != nil && drawn["description"] != nil {
 			delete(drawn, "text")
 			if len(n.Children) == 0 {
-				n.Children = []world.Node{{Kind: "text", Props: map[string]any{"text": fmt.Sprint(text)}}}
+				n.Children = []world.Node{{Kind: "text", Props: map[string]any{"text": world.PropText(text)}}}
 			}
 		}
 	case "stat_row":
@@ -119,7 +119,7 @@ func arrangeCallout(n *world.Node, drawn map[string]any, block map[string]any) {
 		}
 	}
 	if text := drawn["text"]; text != nil {
-		block["text"] = fmt.Sprint(text)
+		block["text"] = world.PropText(text)
 		for _, name := range world.BlockPropNames["callout"]["text"] {
 			delete(n.Props, name)
 		}
@@ -177,11 +177,11 @@ func heroButton(n world.Node) (label, href, variant string) {
 	for prop, v := range drawn {
 		switch prop {
 		case "label":
-			label = fmt.Sprint(v)
+			label = world.PropText(v)
 		case "href":
-			href = fmt.Sprint(v)
+			href = world.PropText(v)
 		case "variant":
-			variant = fmt.Sprint(v)
+			variant = world.PropText(v)
 		default:
 			return "", "", ""
 		}
@@ -200,7 +200,7 @@ func spellProps(kind string, n world.Node, drawn map[string]any, inElement bool)
 	for _, prop := range slices.Sorted(maps.Keys(drawn)) {
 		key, ok := held[prop]
 		if !ok {
-			if !slices.Contains(sameInBoth[kind+"."+prop], fmt.Sprint(drawn[prop])) {
+			if !slices.Contains(sameInBoth[kind+"."+prop], world.PropText(drawn[prop])) {
 				missing = append(missing, prop)
 			}
 			continue
@@ -217,5 +217,5 @@ func specValue(v any) any {
 	if _, ok := v.(bool); ok {
 		return v
 	}
-	return fmt.Sprint(v)
+	return world.PropText(v)
 }
