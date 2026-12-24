@@ -1,0 +1,197 @@
+primitive: needs
+summary: Experimental trial of hooks, pages, routes and jobs whose second parameter is a struct of capabilities - one query, a few columns to write, one entity read or written as the caller, one kind of job to queue, one kind of message to send - so the compiler refuses the rest and the boot check refuses a list that breaks a rule.
+code:
+  - framework/experimental/needs/
+docs:
+  - framework/docs/content/needs.md
+on_change:
+  - A new capability is a type with a plan method that names its effects and a lend method; it gets a refused program under testdata if its misuse is a compile error, a verb in the list each kind of function may hold, and a row in needs.md's table.
+  - TestAFailedWriteIsKnownWhenItsCallEnds sees a failure recorded too late only as a data race, so run the tests with -race after a change to lent.go or the scope.
+  - The trial has one user, internal/testapps/ecommerce/app, in ordertotals and orderactions. Run its tests with TEST_POSTGRES_DSN set, since the lock order is only proved on Postgres.
+imports:
+  - deny: framework
+    from: [framework/experimental/needs]
+    why: An app hands itself to New, so the root package must stay free to use this one later.
+    instead: Add the method to the Host interface.
+twins:
+  - job: Name the tables a statement opens without running it.
+    why: Each database says it in its own way, and no query asks both.
+    status: apart
+    parity:
+      - framework/experimental/needs.TestBothDatabasesNameTheSameTables
+    sites:
+      - path: framework/experimental/needs/opens.go
+        note: postgresTables prepares the statement, whose parse locks each table, and reads pg_locks.
+      - path: framework/experimental/needs/opens.go
+        note: sqliteTables reads the root pages the EXPLAIN program opens and looks them up in sqlite_schema.
+invariants:
+  - id: only-the-row-is-reachable
+    rule: A function can use only what its row's fields name - another capability, another column, a write through a read, a hand-built capability or another package's write set does not compile, and no capability converts to another.
+    enforced_by:
+      - test: framework/experimental/needs.TestNoCapabilityConvertsToAnother
+      - test: framework/experimental/needs.TestTheCompilerRefusesWhatARowDoesNotList
+  - id: transaction-only-through-the-row
+    rule: The context a function gets carries no transaction, so the row is its only way into the write it runs in.
+    enforced_by:
+      - test: framework/experimental/needs.TestAHookSumsAndTheResponseShowsIt
+  - id: nothing-runs-unchecked
+    rule: Until Check has passed, every hook and page returns an error, and one refused site keeps all of them refused.
+    enforced_by:
+      - test: framework/experimental/needs.TestNothingRunsBeforeCheck
+      - test: framework/experimental/needs.TestCheckRefuses
+  - id: one-writer-per-column
+    rule: A column a Set names is ReadOnly to clients and belongs to exactly one Set type.
+    enforced_by:
+      - test: framework/experimental/needs.TestCheckRefuses
+  - id: page-reads-as-its-caller
+    rule: A page's row holds no Set, and its Query opens only tables of entities whose every row anyone may read; any other table, one no entity owns included, is refused. A read hook or a masked field means not every caller sees the same rows, also when the hook arrives after Check.
+    enforced_by:
+      - test: framework/experimental/needs.TestCheckRefusesAPageOnATableWhoseRows
+      - test: framework/experimental/needs.TestAReadHookAddedAfterCheckClosesTheTable
+      - test: framework/experimental/needs.TestCheckRefuses
+      - test: framework/experimental/needs.TestAPageReadsAsItsCaller
+  - id: loan-ends-with-the-call
+    rule: A capability kept after its call returned gives ErrOver, and one no call lent gives ErrNotLent. The call does not end while one of its capabilities is at work.
+    enforced_by:
+      - test: framework/experimental/needs.TestAnActionWaitsForAWriteItLeftRunning
+      - test: framework/experimental/needs.TestALoanEndsWithItsCall
+  - id: caller-comes-from-the-call
+    rule: A capability takes the user and every other context value from the call it was lent to, never from the context the function passes, so a function cannot read as someone else.
+    enforced_by:
+      - test: framework/experimental/needs.TestAPageReadsAsItsCaller
+  - id: write-joins-the-hook
+    rule: A Set writes only inside the transaction of the hook or job that holds it, so it rolls back with it, and the response to a hook's own row shows what the Set stored under each column's wire name, but never a hidden column. A call's writes run one at a time, so the response shows the last one.
+    enforced_by:
+      - test: framework/experimental/needs.TestAHookFindsItsRowByTheEntitysKey
+      - test: framework/experimental/needs.TestWritesAtOnceLeaveTheResponseRight
+      - test: framework/experimental/needs.TestAnotherRowsWriteStaysOutOfTheResponse
+      - test: framework/experimental/needs.TestAWriteNeedsATransaction
+      - test: framework/experimental/needs.TestAWriteRollsBackWithItsHook
+      - test: framework/experimental/needs.TestAJobIsOneTransaction
+      - test: framework/experimental/needs.TestAHookSumsAndTheResponseShowsIt
+  - id: failed-write-fails-its-function
+    rule: A write or an enqueue that failed fails the function that asked for it, also when the function ignored the error or returned before the write did, so half of its work never commits.
+    enforced_by:
+      - test: framework/experimental/needs.TestAFailedWriteIsKnownWhenItsCallEnds
+      - test: framework/experimental/needs.TestAnActionWaitsForAWriteItLeftRunning
+      - test: framework/experimental/needs.TestAnIgnoredRefusalStillFailsTheAction
+      - test: framework/experimental/needs.TestAHookThatIgnoresAFailedWriteFails
+  - id: statement-is-one-select
+    rule: A Query's statement is one SELECT whose columns pair with its struct's fields, on both databases, and a SQLite table that cannot be named is refused.
+    enforced_by:
+      - test: framework/experimental/needs.TestBothDatabasesNameTheSameTables
+      - test: framework/experimental/needs.TestADollarQuotedStringHoldsNoPlaceholder
+      - test: framework/experimental/needs.TestSQLiteRefusesATableItCannotName
+      - test: framework/experimental/needs.TestCheckRefuses
+  - id: sites-list-is-what-runs
+    rule: Sites and the app_needs tool list the effects the running plans were made from, by table and column.
+    enforced_by:
+      - test: framework/experimental/needs.TestSitesListWhatEachRowReaches
+  - id: tool-follows-introspection
+    rule: app_needs is one of the app's introspection tools - an app without WithMCPIntrospection neither lists nor answers it outside the dev loop, and it goes when an exposed bind withdraws the tools the dev loop brought.
+    enforced_by:
+      - test: framework/experimental/needs.TestTheToolFollowsIntrospection
+  - id: list-says-what-follows
+    rule: A create or an update lists the hooks its entity runs and an enqueue lists its job, so what a request sets off can be followed from the list; a hook registered elsewhere is listed by its Go name.
+    enforced_by:
+      - test: framework/experimental/needs.TestTheListSaysWhatFollows
+  - id: each-kind-holds-only-its-verbs
+    rule: Check refuses a function whose struct holds a field its kind may not hold - a page only reads, an action reads and writes as its caller, a hook does not send, and a job has no caller to read or write as.
+    enforced_by:
+      - test: framework/experimental/needs.TestWhatEachKindMayHold
+  - id: action-writes-as-its-caller
+    rule: A Create or an Update asks the entity's access and owner rules about the caller before it writes, runs the entity's validation and hooks, read hooks included, and names no column a client could not write. A token also needs the table's write scope, as a Reader needs its read scope.
+    enforced_by:
+      - test: framework/experimental/needs.TestAWriteHonoursReadHooks
+      - test: framework/experimental/needs.TestATokenWritesOnlyWhatItsScopesGrant
+      - test: framework/experimental/needs.TestCheckRefusesATicketActionThat
+      - test: framework/experimental/needs.TestAWriteNeedsTheCallersPermission
+      - test: framework/experimental/needs.TestAnActionWritesAsItsCaller
+      - test: framework/experimental/needs.TestAnUpdateReachesOnlyTheCallersRow
+      - test: framework/experimental/needs.TestCheckRefusesAnActionThat
+  - id: action-is-one-transaction
+    rule: An action that returns an error leaves no row, no event and no queued job.
+    enforced_by:
+      - test: framework/experimental/needs.TestAnActionThatFailsLeavesNothing
+      - test: framework/experimental/needs.TestAJobIsQueuedWithTheWriteThatAsksForIt
+  - id: action-answers-as-the-route-would
+    rule: A write the entity refused leaves an action as a *handler.Error with the status, text, reason and fields the entity's own route would send, and an error the action made itself is returned as it is.
+    enforced_by:
+      - test: framework/experimental/needs.TestARefusedCallerIsAnsweredAsByTheRoute
+      - test: framework/experimental/needs.TestARefusedWriteAnswersAsItsRoute
+      - test: framework/experimental/needs.TestAnActionThatFailsLeavesNothing
+      - test: framework/experimental/needs.TestAnActionsOwnRefusalStands
+  - id: payload-has-one-job
+    rule: A payload type has exactly one job and a message type exactly one sender, and a payload that would not come back from JSON as it went in is refused.
+    enforced_by:
+      - test: framework/experimental/needs.TestAPayloadMayNest
+      - test: framework/experimental/needs.TestCheckRefusesAJobThat
+      - test: framework/experimental/needs.TestTheCompilerRefusesWhatARowDoesNotList
+  - id: message-leaves-outside-a-transaction
+    rule: A job that sends holds no transaction, and its struct holds nothing that would need one.
+    enforced_by:
+      - test: framework/experimental/needs.TestAJobSendsOutsideATransaction
+      - test: framework/experimental/needs.TestCheckRefusesAJobThat
+  - id: sealed-package-imports
+    rule: needstest.Sealed fails for any direct import outside its list, which holds no package that opens a database, a file, a connection or the environment, but for i18n.EnvLocale, time.LoadLocation and time.Local, which it refuses by name. A time.Time from time.Now still carries the server's zone.
+    enforced_by:
+      - test: framework/experimental/needs/needstest.TestSealedRefusesWhatReadsTheEnvironment
+      - test: framework/experimental/needs/needstest.TestSealedRefusesAnImportOutsideTheList
+decisions:
+  - id: rows-not-annotations
+    date: 2026-12-24
+    status: accepted
+    decision: What a function may do is the type of its parameter, so the Go compiler checks it and no analyzer has to follow calls.
+    rejected:
+      - option: A list of effects beside the function, checked by an analyzer.
+        why: The list and the body can disagree, and an analyzer cannot follow an interface or a function value.
+    revisit_if: The trial ends without a second app using it.
+    upholds: [only-the-row-is-reachable]
+  - id: tool-looks-for-the-frameworks-app-routes
+    date: 2026-12-24
+    status: accepted
+    decision: A gate shows app_needs only while the MCP server has an app_routes that the framework's App answers, since the owner counts the list as introspection. The handler's Go name tells it from an app's own tool.
+    rejected:
+      - option: Leave the tool to the app that adds it.
+        why: An app that drops WithMCPIntrospection to hide its shape would still show which tables and jobs its code uses.
+      - option: A public method on the framework's App that adds a tool to the introspection set.
+        why: One experimental package would use it, and a public method is hard to take back.
+      - option: Go by the names of the introspection tools.
+        why: An app may register tools of its own under those names, with introspection off.
+      - option: Look once, in AddTool.
+        why: Seed hooks run before the introspection tools are registered, and an exposed bind withdraws the dev loop's tools later.
+    revisit_if: The trial leaves framework/experimental, or another package outside framework adds an introspection tool.
+    upholds: [tool-follows-introspection]
+  - id: the-database-names-the-tables
+    date: 2026-12-24
+    status: accepted
+    decision: Check asks the running database which tables a statement opens.
+    rejected:
+      - option: Parse the SQL in Go.
+        why: A parser of our own would have to agree with two databases about views, quoting and scope.
+    upholds: [statement-is-one-select, page-reads-as-its-caller]
+  - id: action-has-no-server-write
+    date: 2026-12-24
+    status: accepted
+    decision: An action gets no Set and no Query on an owned table, so what a route does past its caller's rights is done by an entity's hook or by a job.
+    rejected:
+      - option: Let an action hold a Set, as a hook does.
+        why: The id comes from the request, so one missing check would write another user's row.
+    revisit_if: A second app needs a route that writes what its caller may not.
+    upholds: [action-writes-as-its-caller, each-kind-holds-only-its-verbs]
+  - id: sending-job-writes-nothing
+    date: 2026-12-24
+    status: accepted
+    decision: A job that sends may not also write or queue. It can still send twice, when the queue runs it again after a crash.
+    rejected:
+      - option: Record in the same job that the message went out.
+        why: The two cannot commit together, so the record would claim what a crash can make false.
+    upholds: [message-leaves-outside-a-transaction]
+  - id: app-hands-in-queue-and-senders
+    date: 2026-12-24
+    status: accepted
+    decision: The app gives needs a two-method Queue and one function per message type.
+    rejected:
+      - option: Import battery/queue and battery/email.
+        why: framework/ may not import battery/, and an app may use a queue or a mailer of its own.
+    upholds: [payload-has-one-job]

@@ -27,6 +27,22 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Experimental: hooks, pages, routes and jobs that list what they may
+  touch.** With `framework/experimental/needs`, a function's second parameter
+  names the queries it runs, the columns it writes, the jobs it queues and the
+  messages it sends, and the compiler refuses anything else. The app does not
+  start when the list breaks a rule, such as a route that writes past its
+  caller or a job that sends mail inside a transaction. `Sites` and the
+  `app_needs` MCP tool list what each function can reach and what that sets
+  off; the tool needs `WithMCPIntrospection`. No existing API changes. See
+  [Handlers that list what they need](framework/docs/content/needs.md).
+
+- **`core/hostenv` reads `GOFASTR_SECRET`, `GOFASTR_SETUP` and
+  `GOFASTR_WASM_HOST`.** The framework and the batteries that need these
+  settings now call it, so they always agree on what a value means. What each
+  value does has not changed. See
+  [Core packages](framework/docs/content/core-packages.md).
+
 - **`gofastr devtools` writes a browser extension for GoFastr apps.** It adds
   a GoFastr tab to DevTools in Chrome, Edge and other Chromium browsers, with
   the page's islands, polls, signals, requests, events and server pushes.
@@ -618,6 +634,10 @@ few lines, and link the PR or the docs page for the rest.
   ending in a bare `?` failed too.
 - **Local file storage answers 404 for a path under a stored file**, such as
   `/photo.jpg/x`, as memory storage does. It answered 500.
+- **`gofastr primitives check` reports a weakened import ban.** Removing an
+  `imports` entry from a `primitive.yml`, or a package from its `from` list,
+  did not appear among the rule edits, so a change could drop the ban it broke
+  without the reviewer seeing it. The agent stop hook reports it too.
 - **Web Bot Auth no longer refuses a signed request because another one hung
   up.** Requests from one agent share a fetch of its key directory. When the
   first of them left early, the others got its error and a 403.

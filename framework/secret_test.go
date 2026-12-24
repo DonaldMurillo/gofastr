@@ -2,6 +2,7 @@ package framework
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,16 @@ func TestWithSecretRejectsShort(t *testing.T) {
 		}
 	}()
 	WithSecret("too-short")
+}
+
+func TestNewAppRefusesAShortSecretFromTheEnvironment(t *testing.T) {
+	t.Setenv("GOFASTR_SECRET", "too-short")
+	defer func() {
+		if got := fmt.Sprint(recover()); !strings.Contains(got, "at least 32 characters") {
+			t.Fatalf("NewApp with a short GOFASTR_SECRET panicked with %q", got)
+		}
+	}()
+	NewApp(WithoutDefaultMiddleware())
 }
 
 func TestSecretEnvFallback(t *testing.T) {

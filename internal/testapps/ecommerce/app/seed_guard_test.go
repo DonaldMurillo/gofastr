@@ -106,6 +106,12 @@ func TestSeedAndDetailGuards(t *testing.T) {
 // with a throwaway SQLite database, returning its base URL.
 func bootSeededStorefront(t *testing.T) string {
 	t.Helper()
+	base, _ := bootStorefrontLogged(t)
+	return base
+}
+
+func bootStorefrontLogged(t *testing.T) (base, logFile string) {
+	t.Helper()
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "app")
 	if runtime.GOOS == "windows" {
@@ -132,9 +138,9 @@ func bootSeededStorefront(t *testing.T) string {
 		t.Fatalf("start: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })
-	base := "http://" + addr
+	base = "http://" + addr
 	e2eWaitReady(t, base)
-	return base
+	return base, srv.Stdout.(*os.File).Name()
 }
 
 // e2eAuthedClient registers a fresh customer and returns a client whose cookie

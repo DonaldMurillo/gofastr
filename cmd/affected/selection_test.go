@@ -12,6 +12,8 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
 	"github.com/DonaldMurillo/gofastr/internal/treetest"
+
+	"github.com/DonaldMurillo/gofastr/internal/testscope"
 )
 
 // A test-reads match selects the package that declares it, never its importers.
@@ -175,8 +177,8 @@ func TestCoverageDirFlagPrintsTheExplicitSetting(t *testing.T) {
 
 // Linux refuses an environment string over MAX_ARG_STRLEN, 128 KiB with its NUL.
 func TestChangedFilesFitOneEnvString(t *testing.T) {
-	if n := len(changedFilesEnv) + 1 + maxChangedEnv + 1; n > 128<<10 {
-		t.Fatalf("a full %s string is %d bytes, over Linux's 128 KiB limit", changedFilesEnv, n)
+	if n := len(testscope.ChangedEnv) + 1 + maxChangedEnv + 1; n > 128<<10 {
+		t.Fatalf("a full %s string is %d bytes, over Linux's 128 KiB limit", testscope.ChangedEnv, n)
 	}
 }
 

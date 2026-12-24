@@ -1,0 +1,22 @@
+primitive: hostenv
+summary: The readers of the GOFASTR_ variables that both the framework and an unmountable battery act on - GOFASTR_SECRET, GOFASTR_SETUP and GOFASTR_WASM_HOST - in core/hostenv.
+code:
+  - core/hostenv/
+docs:
+  - framework/docs/content/core-packages.md
+on_change:
+  - A variable belongs here only when the framework and an unmountable battery both read it. One package's own setting stays in that package, and packages that may import internal/ share a reader there, as internal/devmode and internal/testscope do.
+invariants:
+  - id: setup-names-three-modes
+    rule: Setup reads GOFASTR_SETUP as empty, auto, off or force in any letter case with surrounding space ignored, and returns an error that names any other value.
+    enforced_by:
+      - test: core/hostenv.TestSetup
+  - id: only-browser-builds-are-in-a-browser
+    rule: InBrowser is true only when GOFASTR_WASM_HOST is browser, so a Cloudflare build is not one.
+    enforced_by:
+      - test: core/hostenv.TestInBrowser
+  - id: secret-is-returned-unchecked
+    rule: Secret returns GOFASTR_SECRET as it is set; the length check stays with framework, which refuses a short one at NewApp.
+    enforced_by:
+      - test: core/hostenv.TestSecretIsReturnedAsSet
+      - test: framework.TestNewAppRefusesAShortSecretFromTheEnvironment

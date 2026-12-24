@@ -133,6 +133,11 @@ invariants:
     enforced_by:
       - test: internal/primitives.TestDiffRules
       - test: internal/primitives.TestDiffRulesPreservesDecisionReasons
+  - id: weakened-import-bans-are-rule-edits
+    rule: DiffRules reports an import ban as removed when no entry denies that package any more, and as edited when a source package it named is gone; a new ban, an added source, a reworded reason and one ban split over two entries are not reported. check and stop show it as a rule edit to escalate.
+    enforced_by:
+      - test: internal/primitives.TestDiffRulesReportsWeakenedImportBans
+      - test: cmd/primitives.TestCheckAndStopReportDroppedImportBans
   - id: comment-ratio-stays-under-ceiling
     rule: Non-generated Go comment ratios across the repository and each top-level tree stay at or below their locked code and test ceilings, directing rules and rationale into primitives/ instead of code comments.
     enforced_by:
