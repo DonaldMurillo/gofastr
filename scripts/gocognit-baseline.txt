@@ -295,7 +295,6 @@
 29 battery/log/invisible_security_test.go TestAccessInvisibleCharsScrubbed
 23 battery/log/log.go (*fanoutHandler).Handle
 24 battery/log/rotation_index_test.go TestRotationTreatsZeroPaddedBackupsAsForeign
-16 battery/log/tail.go readLineCapped
 23 battery/notify/notify.go (*Notifier).Send
 25 battery/notify/notify.go interpolateValues
 22 battery/print/renderlimit_security_test.go driveRenderCap
