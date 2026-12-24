@@ -125,7 +125,12 @@ func TestCommitHookRefusesALink(t *testing.T) {
 	c.commit("fix: a thing\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
 
 	write(t, filepath.Join(c.dir, "msg"), "fix: a thing\n# ------------------------ >8 ------------------------\n+"+link+"\n")
-	c.must(".githooks/commit-msg", "msg")
+	c.refused("git", "commit", "--allow-empty", "--cleanup=verbatim", "-F", "msg")
+
+	write(t, filepath.Join(c.dir, "diff.txt"), link+"\n")
+	c.must("git", "add", "diff.txt")
+	c.env = append(c.env, "GIT_EDITOR=sh -c 'grep -q session_ \"$1\" && { echo fix: a file; cat \"$1\"; } >m && mv m \"$1\"' -")
+	c.must("git", "commit", "-q", "-v")
 }
 
 func TestPushHookRefusesALink(t *testing.T) {
@@ -138,6 +143,28 @@ func TestPushHookRefusesALink(t *testing.T) {
 
 	c.commit("fix: clean, pushed by address")
 	c.must("git", "push", "-q", filepath.Join(c.dir, "..", "remote"), "main")
+
+	mirror := filepath.Join(c.dir, "..", "mirror")
+	c.must("git", "init", "-q", "--bare", mirror)
+	c.must("git", "remote", "add", "mirror", mirror)
+	c.refused("git", "push", mirror, "main") // on origin, and new to the mirror
+	c.must("git", "push", "-q", "--no-verify", "mirror", "main")
+	c.must("git", "checkout", "-q", "-b", "second")
+	c.commit("fix: a link the mirror has\n\n"+link, "--no-verify")
+	c.must("git", "push", "-q", "--no-verify", "mirror", "second:first")
+	c.must("git", "remote", "set-url", "--add", "--push", "mirror", "elsewhere")
+	c.must("git", "remote", "set-url", "--add", "--push", "mirror", mirror)
+	c.commit("fix: clean, pushed to the mirror by its second address")
+	c.must("git", "push", "-q", mirror, "second")
+	c.must("git", "checkout", "-q", "main")
+
+	c.must("git", "remote", "remove", "mirror")
+	c.must("git", "checkout", "-q", "-b", "fork")
+	c.commit("fix: a link the fork has\n\n"+link, "--no-verify")
+	c.must("git", "push", "-q", "--no-verify", mirror, "fork")
+	c.commit("fix: clean, on top of what the fork has")
+	c.must("git", "push", "-q", mirror, "fork")
+	c.must("git", "checkout", "-q", "main")
 
 	c.must("git", "checkout", "-q", "-b", "topic")
 	c.commit("fix: leak\n\nClaude-Session: "+link, "--no-verify")
@@ -157,6 +184,20 @@ func TestPushHookRefusesALink(t *testing.T) {
 	c.must("git", "push", "-q", "origin", "--delete", "topic")
 }
 
+func TestClaudeHookChecksFilesWithoutTheSessionsFolder(t *testing.T) {
+	c := newClone(t)
+	pr := filepath.Join(c.dir, "pr.md")
+	write(t, pr, link)
+	event := `{"cwd":"` + c.dir + `/gone","tool_name":"Bash","tool_input":{"command":"gh pr edit 7 --body-file ` + pr + `"}}`
+	if out, err := c.run(event, "scripts/session-links.sh", "hook"); err == nil {
+		t.Errorf("passed when the folder is gone\n%s", out)
+	}
+	write(t, filepath.Join(c.dir, "..", "bin", "jq"), "#!/bin/sh\nexit 127\n")
+	if out, err := c.run(event, "scripts/session-links.sh", "hook"); err == nil {
+		t.Errorf("passed without jq\n%s", out)
+	}
+}
+
 func TestAnUncheckedMessageIsNotPassed(t *testing.T) {
 	c := newClone(t)
 	for _, args := range [][]string{{"message", "missing"}, {"commits", "no-such-ref"}, {"commits"}, {"message"}, {}, {"other"}} {
@@ -172,6 +213,7 @@ func TestClaudeHookRefusesToPublishALink(t *testing.T) {
 	write(t, filepath.Join(c.dir, "sub", "body.md"), "By [Claude]("+link+")\n")
 	write(t, filepath.Join(c.dir, "clean.md"), "Text\n")
 	write(t, filepath.Join(c.dir, "release notes.md"), link+"\n")
+	write(t, filepath.Join(c.dir, "notes.sh"), link+"\n")
 	var long strings.Builder
 	for i := range 3000 {
 		fmt.Fprintf(&long, "a%d ", i)
@@ -190,12 +232,22 @@ func TestClaudeHookRefusesToPublishALink(t *testing.T) {
 		{"Bash", `gh pr edit 7 --body-file "release notes.md"`, true},
 		{"Bash", `gh api -X PATCH repos/o/r/pulls/7 -F "body=@release notes.md"`, true},
 		{"Bash", "echo '" + long.String() + "'; gh pr edit 7 --body-file pr.md", true},
+		{"Bash", `gh pr edit 7 --body-file=release\ notes.md`, true},
+		{"Bash", `gh pr edit 7 -Frelease\ notes.md`, true},
+		{"Bash", "gh issue comment 7 --body-file notes.sh", true},
+		{"Bash", "gh pr create -t a -Fpr.md", true},
+		{"Bash", "gh pr new -t a -F pr.md", true},
+		{"Bash", "gh pr close 7 -c " + link, true},
+		{"Bash", "gh api repos/o/r/issues/7/comments -fbody=" + link, true},
+		{"Bash", "gh api repos/o/r/issues/7/comments -iFbody=@pr.md", true},
+		{"Bash", "gh api -XPATCH repos/o/r/pulls/7 --input pr.md", true},
 		{"mcp__github__create_pull_request", "Text\n\n" + link, true},
 
 		{"Bash", "gh pr edit 7 --body-file clean.md", false},
 		{"Bash", "git commit -m 'fix: a\n\nCo-Authored-By: Claude <noreply@anthropic.com>'", false},
 		{"Bash", "grep -rn " + link + " pr.md", false},
 		{"Bash", "gh pr view 7 --json body", false},
+		{"Bash", "git add scripts/session-links.sh && git commit -m 'fix: a'", false},
 		{"mcp__github__create_pull_request", "By [Claude Code](https://claude.ai/code)", false},
 	} {
 		input := map[string]string{"command": tc.command}

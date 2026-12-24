@@ -23,6 +23,7 @@ invariants:
     rule: In a Claude Code session here, a git commit, a GitHub write through gh or curl, or a GitHub MCP call is refused before it runs when a session link is in it, or in a file the command names.
     enforced_by:
       - test: internal/sessionlinks.TestClaudeHookRefusesToPublishALink
+      - test: internal/sessionlinks.TestClaudeHookChecksFilesWithoutTheSessionsFolder
       - test: internal/sessionlinks.TestClaudeSettings
     applies:
       - .claude/settings.json

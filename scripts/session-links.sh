@@ -15,7 +15,7 @@ link='claude\.ai/code/(session_|cse_|cshk_)|^[[:space:]]*Claude-Session:'
 
 # The same inside a command, where a line can start after a quote or a \n.
 anywhere='claude\.ai/code/(session_|cse_|cshk_)[[:alnum:]]|Claude-Session:'
-publishes='(^|[^[:alnum:]])(git[^|;&]*[[:space:]](commit|tag|notes|merge)|gh[^|;&]*[[:space:]](create|edit|comment|review|merge)|gh api.*[[:space:]](-X|--method|-f|-F|--field|--raw-field|--input)|curl.*api\.github\.com)([^[:alnum:]]|$)'
+publishes='(^|[^[:alnum:]])(git[^|;&]*[[:space:]](commit|tag|notes|merge)|gh[^|;&]*[[:space:]](create|new|edit|comment|review|merge|close|reopen)|gh api.*[[:space:]](-[[:alpha:]]*[XfF][^[:space:]]*|--method|--field|--raw-field|--input)|curl.*api\.github\.com)([^[:alnum:]]|$)'
 
 # The last commit of PR #1220, published with links before this check existed.
 published=697188676c7ceb3a3bf6c5340cb7871b29958ded
@@ -46,25 +46,30 @@ text() { # text WHERE FILE
 
 hook() {
   refused=2
-  local payload call cwd="" words word dir dirs
+  local payload call mcp="" cwd="" words word dir dirs
   payload=$(cat)
   # Without jq the raw event still shows a link written in the call.
   call=$(jq -r '.tool_input | .command // tojson' <<<"$payload" 2>/dev/null) || call=$payload
   case "$payload" in
-    *'"tool_name":"mcp__'* | *'"tool_name": "mcp__'*) ;;
+    *'"tool_name":"mcp__'* | *'"tool_name": "mcp__'*) mcp=1 ;;
     *)
       grep -qE "$publishes" <<<"${call//$'\n'/ }" || return 0
       cwd=$(jq -r '.cwd // empty' <<<"$payload" 2>/dev/null)
       ;;
   esac
   found=$(grep -oiE "$anywhere" <<<"$call") && refuse "this command" "$found"
-  [ -n "$cwd" ] && cd "$cwd" 2>/dev/null || return 0
+  [ -z "$mcp" ] || return 0
+  # From a folder that is gone, files named by their full path are still read.
+  [ -z "$cwd" ] || cd "$cwd" 2>/dev/null || true
 
-  # --body-file notes.md, -F body=@notes.md, also after a cd in the command.
-  # A quoted argument is also taken whole, for a name with a space in it.
+  # --body-file notes.md, -Fnotes.md, -F body=@notes.md, also after a cd in
+  # the command.
+  # A quoted or escaped argument is also taken whole, for a name with a space.
   words=$({
-    tr -cs '[:alnum:]_./~+-' '\n' <<<"$call"
+    tr -cs '[:alnum:]_./~+-' '\n' <<<"$call" | sed -nE 'p; s/^-[A-Za-z]//p'
     grep -oE "\"[^\"]*\"|'[^']*'" <<<"$call" | sed -E "s/^.//; s/.\$//; s/^[^@]*=@?//"
+    grep -oE '([^[:space:]\]|\\.)*\\ ([^[:space:]\]|\\.)*' <<<"$call" |
+      sed -nE 's/\\(.)/\1/g; s/^[^@]*=@?//; p; s/^-[A-Za-z]//p'
   } | sort -u)
   dirs=(.)
   while read -r word; do
@@ -75,9 +80,9 @@ hook() {
     word=${word/#\~\//$HOME/}
     for dir in "${dirs[@]}"; do
       case "$word" in /*) dir="" ;; *) dir=$dir/ ;; esac
-      # Text to publish, not source that has the pattern in it.
-      case "$word" in *.go | *.sh | *.yml | *.py) continue ;; esac
       [ -f "$dir$word" ] || continue
+      # This check and its tests have the pattern in them.
+      case "$dir$word" in */session-links.sh | */sessionlinks_test.go | */claudereview_test.go) continue ;; esac
       found=$(grep -noiE "$anywhere" "$dir$word") && refuse "$dir$word" "$found"
     done
   done <<<"$words"
@@ -89,9 +94,15 @@ mode=${1:-}
 case "$mode" in
   message)
     [ $# -eq 1 ] || usage
-    # git commit -v puts the diff below the scissors line.
     [ -r "$1" ] || { echo "session-links.sh: cannot read $1" >&2; exit 2; }
-    sed '/^# -* >8 -*$/,$d' "$1" | text "the commit message" - || exit
+    # In the editor, git commit -v puts the diff below the scissors line and
+    # takes it out again. Without an editor git tells its hooks GIT_EDITOR=:
+    # and what is below that line can stay in the message.
+    if [ "${GIT_EDITOR:-}" = : ]; then
+      text "the commit message" "$1"
+    else
+      sed '/^# -* >8 -*$/,$d' "$1" | text "the commit message" - || exit
+    fi
     ;;
   body)
     [ $# -eq 0 ] || usage
