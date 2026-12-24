@@ -50,6 +50,11 @@ few lines, and link the PR or the docs page for the rest.
   database lacks, or holds with another target or `OnDelete`. A start adds none
   to a table that is already there, and nothing said so.
 
+- `list -o table` of a generated CLI no longer ends the last page of a
+  `--cursor` list with "page 0/0, 0 total". With `--fields`, the table draws
+  only the columns the server answered with, `created_at` included, and no
+  blank ones.
+
 - `gofastr migrate` says so when `DATABASE_URL` or `--db-url` holds a Postgres
   URL with quotes or spaces around it. It took the address for a SQLite file and
   answered "unable to open database file".
@@ -59,6 +64,19 @@ few lines, and link the PR or the docs page for the rest.
   value. It used to pass, and the generated app then stopped at its first start
   with a foreign key error. The docs now describe how a
   [seed row names another row](framework/docs/content/app-spec.md#seed-data-seed).
+
+- A CLI made with `gofastr generate cli --from-openapi` can
+  [download a file of any size](framework/docs/content/app-cli.md). It stopped
+  with an error at 1 MiB. The OpenAPI document must declare the answer's media
+  type, such as `text/csv`. Generate your CLI again to get this.
+
+- A CLI made with `gofastr generate cli --from-openapi` no longer sends your
+  token to the address of a webhook. On an operation whose body has a `url`
+  field, `--url https://example.com/hook` was taken as the server, and the call
+  went there. It is now refused, as is a call without a required body field that
+  has no flag of its own; the
+  [command's help](framework/docs/content/app-cli.md) lists those fields.
+  Generate your CLI again to get this.
 
 - On Postgres, a migration that changes a table's key while another table
   renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on
