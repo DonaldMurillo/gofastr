@@ -59,29 +59,26 @@ func (a *App) Job[N, J any](name string, fn func(context.Context, N, J) error) {
 }
 
 // Enqueue adds a J for the job that takes it. J is a struct of exported fields, stored as JSON.
-type Enqueue[J any] struct{ lent }
+type Enqueue[J any] struct {
+	_ [0]*Enqueue[J]
+	lent
+}
 
 // Put adds j in the call's transaction, so the job runs only if that commits.
 func (e Enqueue[J]) Put(ctx context.Context, j J) error {
-	ctx, _, err := e.use(ctx)
-	if err != nil {
-		return err
-	}
-	tx, ok := db.TxFromContext(ctx)
-	if !ok {
-		return errNoTx
-	}
-	q := Queued{Name: e.g.effects[0].To}
-	if q.Payload, err = json.Marshal(j); err != nil {
-		return err
-	}
-	if k, ok := any(j).(Keyed); ok {
-		q.Key = k.Key()
-	}
-	if id, ok := owner.Get(ctx); ok {
-		q.Caller = fmt.Sprint(id)
-	}
-	return e.s.app.queue.Put(ctx, tx, q)
+	return e.write(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
+		q := Queued{Name: e.g.effects[0].To}
+		if q.Payload, err = json.Marshal(j); err != nil {
+			return err
+		}
+		if k, ok := any(&j).(Keyed); ok {
+			q.Key = k.Key()
+		}
+		if id, ok := owner.Get(ctx); ok {
+			q.Caller = fmt.Sprint(id)
+		}
+		return e.s.app.queue.Put(ctx, tx, q)
+	})
 }
 
 type sender struct {
@@ -98,13 +95,12 @@ func (a *App) Sender[M any](to string, fn func(context.Context, M) error) {
 
 // Send hands an M to the Sender that takes it. Only a job may hold one: what
 // is sent cannot be undone with a transaction.
-type Send[M any] struct{ lent }
+type Send[M any] struct {
+	_ [0]*Send[M]
+	lent
+}
 
 // Now sends m.
 func (s Send[M]) Now(ctx context.Context, m M) error {
-	ctx, _, err := s.use(ctx)
-	if err != nil {
-		return err
-	}
-	return s.g.send(ctx, m)
+	return s.use(ctx, func(ctx context.Context, _ db.Executor) error { return s.g.send(ctx, m) })
 }

@@ -9,7 +9,9 @@ transactional catalog pricing, the order totals and an order's receipt page
 to that scaffold, and `app/orderactions` adds the receipt's two buttons:
 "Order again" places a copy of the order at today's prices, and "Email this
 receipt" queues a mail to the account that placed the order, never to the
-address typed on it. The demo prints its mail to the server's output.
+address typed on it. The demo prints its mail to the server's output. It does
+not confirm the address an account registers with, so an app that sends real
+mail should do that first.
 `app/entities/order_totals_hooks.go` registers them, with the queue and the
 mail sender in `app/entities/order_mail.go`. Every one of these hooks, routes
 and jobs lists the queries it runs, the columns it writes and what it sends.
