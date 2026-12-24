@@ -168,32 +168,27 @@ func (s *SQLStore) ensureTables() error {
 			return err
 		}
 	}
-	for _, def := range []string{
+	if err := addColumns(s.db, s.dialect, s.delTable,
 		"owner TEXT NOT NULL DEFAULT ''",
 		"response_status INTEGER NOT NULL DEFAULT 0",
-		"response_body TEXT NOT NULL DEFAULT ''",
-	} {
-		if err := addColumn(s.db, s.dialect, s.delTable, def); err != nil {
-			return err
-		}
+		"response_body TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
 	}
-	for _, def := range []string{
+	if err := addColumns(s.db, s.dialect, s.subTable,
 		"auth TEXT NOT NULL DEFAULT ''",
 		"previous_secret TEXT NOT NULL DEFAULT ''",
-		"previous_until " + ts,
+		"previous_until "+ts,
 		"consecutive_failures INTEGER NOT NULL DEFAULT 0",
-		"revision INTEGER NOT NULL DEFAULT 0",
-		"created_by TEXT NOT NULL DEFAULT ''",
-	} {
-		if err := addColumn(s.db, s.dialect, s.subTable, def); err != nil {
-			return err
-		}
+		"revision INTEGER NOT NULL DEFAULT 1",
+		"created_by TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := s.liftZeroRevisions(context.Background()); err != nil {
+		return err
 	}
 	if s.addScope {
-		for _, def := range []string{"owner TEXT NOT NULL DEFAULT ''", "tenant TEXT NOT NULL DEFAULT ''"} {
-			if err := addColumn(s.db, s.dialect, s.subTable, def); err != nil {
-				return err
-			}
+		if err := addColumns(s.db, s.dialect, s.subTable, "owner TEXT NOT NULL DEFAULT ''", "tenant TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
 		}
 		if _, err := s.db.Exec(fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (owner, tenant)",
 			query.IndexOn(s.dialect == "sqlite", s.subTable+"_scope_idx", s.subTable))); err != nil {
@@ -260,6 +255,27 @@ func rewriteSQLiteTime(db *sql.DB, table, id string, fix query.TimeFix) error {
 	return err
 }
 
+func (s *SQLStore) liftZeroRevisions(ctx context.Context) error {
+	var zeros bool
+	if err := s.db.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT EXISTS (SELECT 1 FROM %s WHERE revision = 0)", s.subTable)).Scan(&zeros); err != nil || !zeros {
+		return err
+	}
+	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET revision = 1 WHERE revision = 0", s.subTable))
+		return err
+	})
+}
+
+func addColumns(db *sql.DB, dialect, table string, defs ...string) error {
+	for _, def := range defs {
+		if err := addColumn(db, dialect, table, def); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func addColumn(db *sql.DB, dialect, table, def string) error {
 	if dialect == "postgres" {
 		_, err := db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s`, table, def))
@@ -305,13 +321,13 @@ func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
 	return err
 }
 
-func (s *SQLStore) addSubscriber(ctx context.Context, sub Subscriber) (int64, error) {
+func (s *SQLStore) addSubscriber(ctx context.Context, sub Subscriber) (Subscriber, error) {
 	if !s.scoped && !sub.Scope().IsGlobal() {
-		return 0, errScopingOff
+		return Subscriber{}, errScopingOff
 	}
 	events, err := json.Marshal(sub.Events)
 	if err != nil {
-		return 0, err
+		return Subscriber{}, err
 	}
 	active := 0
 	if sub.Active {
@@ -319,42 +335,38 @@ func (s *SQLStore) addSubscriber(ctx context.Context, sub Subscriber) (int64, er
 	}
 	encSecret, err := s.codec.Encode(sub.Secret)
 	if err != nil {
-		return 0, fmt.Errorf("webhook: encode secret: %w", err)
+		return Subscriber{}, fmt.Errorf("webhook: encode secret: %w", err)
 	}
 	encAuth, err := s.encodeAuth(sub.Auth)
 	if err != nil {
-		return 0, err
+		return Subscriber{}, err
 	}
 	encPrevious, previousUntil := "", any(nil)
 	if sub.PreviousSecret != "" {
 		if encPrevious, err = s.codec.Encode(sub.PreviousSecret); err != nil {
-			return 0, fmt.Errorf("webhook: encode previous secret: %w", err)
+			return Subscriber{}, fmt.Errorf("webhook: encode previous secret: %w", err)
 		}
 		previousUntil = sub.PreviousSecretUntil.UTC()
 	}
 	if sub.Revision != 0 {
-		if err := s.updateSubscriberAt(ctx, sub, encSecret, string(events), active, encAuth, encPrevious, previousUntil); err != nil {
-			return 0, err
-		}
-		return sub.Revision + 1, nil
+		return s.updateSubscriberAt(ctx, sub, encSecret, string(events), active, encAuth, encPrevious, previousUntil)
 	}
 	args := []any{sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth, encPrevious, previousUntil, sub.ConsecutiveFailures, 1, sub.CreatedBy}
 	if s.scoped {
 		args = append(args, sub.Owner, sub.Tenant)
 	}
-	var revision int64
-	err = s.db.QueryRowContext(ctx, s.subUpsert(), args...).Scan(&revision)
+	err = s.db.QueryRowContext(ctx, s.subUpsert(), args...).Scan(&sub.Created, &sub.CreatedBy, &sub.Revision)
 	if errors.Is(err, sql.ErrNoRows) && s.scoped {
-		return 0, ErrScopeChange
+		return Subscriber{}, ErrScopeChange
 	}
-	return revision, err
+	return sub, err
 }
 
 // updateSubscriberAt writes sub only where the stored row is still at
 // sub.Revision and in sub's scope: ErrScopeChange when another scope holds
 // the id, ErrConflict when the row moved on or is gone.
 func (s *SQLStore) updateSubscriberAt(ctx context.Context, sub Subscriber, encSecret, events string, active int,
-	encAuth, encPrevious string, previousUntil any) error {
+	encAuth, encPrevious string, previousUntil any) (Subscriber, error) {
 	where := fmt.Sprintf("id = %s AND revision = %s", s.placeholder(10), s.placeholder(11))
 	args := []any{sub.URL, encSecret, events, active, encAuth, encPrevious, previousUntil, sub.ConsecutiveFailures,
 		sub.Revision + 1, sub.ID, sub.Revision}
@@ -362,21 +374,19 @@ func (s *SQLStore) updateSubscriberAt(ctx context.Context, sub Subscriber, encSe
 		where += fmt.Sprintf(" AND owner = %s AND tenant = %s", s.placeholder(12), s.placeholder(13))
 		args = append(args, sub.Owner, sub.Tenant)
 	}
-	res, err := s.db.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET url = %s, secret = %s, events = %s, active = %s,
-		auth = %s, previous_secret = %s, previous_until = %s, consecutive_failures = %s, revision = %s WHERE %s`, s.subTable,
+	err := s.db.QueryRowContext(ctx, fmt.Sprintf(`UPDATE %s SET url = %s, secret = %s, events = %s, active = %s,
+		auth = %s, previous_secret = %s, previous_until = %s, consecutive_failures = %s, revision = %s WHERE %s
+		RETURNING created, created_by, revision`, s.subTable,
 		s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4), s.placeholder(5),
-		s.placeholder(6), s.placeholder(7), s.placeholder(8), s.placeholder(9), where), args...)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 1 {
-		return err
+		s.placeholder(6), s.placeholder(7), s.placeholder(8), s.placeholder(9), where), args...).Scan(&sub.Created, &sub.CreatedBy, &sub.Revision)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return sub, err
 	}
 	cur, err := s.GetSubscriber(ctx, sub.ID)
 	if err == nil && cur != nil && cur.Scope() != sub.Scope() {
-		return ErrScopeChange
+		return Subscriber{}, ErrScopeChange
 	}
-	return ErrConflict
+	return Subscriber{}, ErrConflict
 }
 
 func (s *SQLStore) subColumns() string {
@@ -853,7 +863,7 @@ func (s *SQLStore) subUpsert() string {
 			previous_until  = EXCLUDED.previous_until,
 			consecutive_failures = EXCLUDED.consecutive_failures,
 			revision        = t.revision + 1%s
-		RETURNING revision`, s.subTable, s.subColumns(), placeholderList(cols, s.placeholder), guard)
+		RETURNING created, created_by, revision`, s.subTable, s.subColumns(), placeholderList(cols, s.placeholder), guard)
 }
 
 func (s *SQLStore) deliveryInsert() string {

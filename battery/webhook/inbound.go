@@ -274,21 +274,24 @@ func enqueueInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestCo
 		"envelope_id": env.ID,
 		"source":      cfg.Source,
 	})
-	if qerr := cfg.Queue.Enqueue(r.Context(), queue.Job{
+	qerr := cfg.Queue.Enqueue(r.Context(), queue.Job{
 		Type:    cfg.JobType,
 		Payload: payload,
-	}); qerr != nil {
+	})
+	ctx, cancel := settle.Context(r.Context())
+	defer cancel()
+	if qerr != nil {
 		env.Status = InboundStatusFailed
-		env.LastError = "enqueue failed: " + qerr.Error()
+		env.LastError = "enqueue failed: " + textsafe.StorableText(qerr.Error())
 		env.UpdatedAt = time.Now().UTC()
-		if uerr := cfg.Store.UpdateEnvelope(r.Context(), env); uerr != nil {
+		if uerr := cfg.Store.UpdateEnvelope(ctx, env); uerr != nil {
 			logf("webhook: envelope %s: marking enqueue failure failed too (row stays received): %v", env.ID, uerr)
 		}
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 		return false
 	}
 	if dedupeKey != "" {
-		registerInboundDedupeKey(r.Context(), cfg.Store, env, dedupeKey, logf)
+		registerInboundDedupeKey(ctx, cfg.Store, env, dedupeKey, logf)
 	}
 	return true
 }
@@ -396,7 +399,7 @@ func settleInboundOutcome(settleCtx context.Context, store InboundStore, env Inb
 	if fnErr != nil {
 		failed := env
 		failed.Status = InboundStatusFailed
-		failed.LastError = fnErr.Error()
+		failed.LastError = textsafe.StorableText(fnErr.Error())
 		failed.UpdatedAt = time.Now().UTC()
 		if uerr := store.UpdateEnvelope(settleCtx, failed); uerr != nil {
 			logf("webhook: envelope %s: mark failed after handler error lost (state left stale; queue retries): %v", env.ID, uerr)
