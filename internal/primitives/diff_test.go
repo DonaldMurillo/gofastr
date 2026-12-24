@@ -455,6 +455,7 @@ func TestDiffRulesReportsWeakenedImportBans(t *testing.T) {
 		"ban added":       {before + ban("core/c", "sample"), nil},
 		"source added":    {head + "imports:\n" + ban("core/a", "sample, sample/sub, sample/new") + ban("core/b", "sample"), nil},
 		"ban split":       {head + "imports:\n" + ban("core/a", "sample") + ban("core/a", "sample/sub") + ban("core/b", "sample"), nil},
+		"slash added":     {head + "imports:\n" + ban("core/a/", "sample/, sample/sub") + ban("core/b", "sample"), nil},
 		"source dropped":  {head + "imports:\n" + ban("core/a", "sample") + ban("core/b", "sample"), []RuleEdit{edit("core/a", "edited")}},
 		"ban retargeted":  {head + "imports:\n" + ban("core/a", "sample, sample/sub") + ban("core/z", "sample"), []RuleEdit{edit("core/b", "removed")}},
 		"every ban gone":  {head, []RuleEdit{edit("core/a", "removed"), edit("core/b", "removed")}},
