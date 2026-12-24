@@ -34,7 +34,9 @@ func NavNode(cfg NavConfig, children ...render.Node) render.Node {
 		panic("html: Nav requires Label or LabelledBy")
 	}
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	setAttr(attrs, "role", RoleNavigation)
+	if !hasNonEmptyAttr(attrs, "role") {
+		setAttr(attrs, "role", RoleNavigation)
+	}
 	if cfg.Label != "" {
 		setAttr(attrs, "aria-label", cfg.Label)
 	}
@@ -65,7 +67,7 @@ func HeadingNode(cfg HeadingConfig, text string) render.Node {
 	}
 	tag := fmt.Sprintf("h%d", level)
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	if _, ok := attrs["id"]; !ok {
+	if !hasAttr(attrs, "id") {
 		if id := slugify(render.Escape(text)); id != "" {
 			setAttr(attrs, "id", "heading-"+id)
 		}

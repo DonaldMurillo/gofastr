@@ -40,7 +40,9 @@ func isOwnedStylePath(rel string) bool {
 }
 
 var ownedStyleTokens = sync.OnceValue(func() map[string]string {
-	return style.ThemeToTokens(style.DefaultTheme())
+	t := style.DefaultTheme()
+	t.DarkColors = style.DefaultDarkColors()
+	return style.ThemeToTokens(t)
 })
 
 func collectOwnedSheets(p *contracts.Pass) []*ownedSheet {

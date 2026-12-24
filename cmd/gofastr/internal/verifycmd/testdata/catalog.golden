@@ -1426,7 +1426,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "title": "One literal written in several owned styles",
       "capability": "rendering",
       "severity": "warn",
-      "summary": "The same literal value appears in two or more *.style.css files of one program — the same grouping GOFASTR1816 judges (per target platform, build constraints honoured; style files no program reaches form one group together) — for properties of one token type (a colour, a size, a spacing, …). Zeros, 100% and a z-index of -1 pass: they say none, fill or behind, not a size.",
+      "summary": "The same literal value appears in two or more *.style.css files of one program — the same grouping GOFASTR1816 judges (per target platform, build constraints honoured; style files no program reaches form one group together) — for properties of one token type (a colour, a size, a spacing, …). Zeros, 100%, 100vh, 100svh, 100dvh and a z-index of -1 pass: they say none, fill or behind, not a size.",
       "why": "A value written in two sheets is a design decision with no name. The two copies drift the first time one sheet is edited, and a theme swap reaches neither. The second copy is the moment a token was missing. Sheets are checked per program, so a literal repeated only across two binaries that never link is not a finding.",
       "fix": "Declare the value once as a token in a \u003cname\u003e.tokens.css (`@property --size-reading-width { syntax: \"\u003clength\u003e\"; inherits: true; initial-value: 37rem; }`), run `gofastr gen styles`, and read `var(--size-reading-width)` in each sheet.",
       "examples": [
@@ -2038,7 +2038,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "title": "Client JavaScript outside the runtime",
       "capability": "ai",
       "severity": "info",
-      "summary": "The app ships a `.js` file that no `registry.RegisterBehavior` call embeds. Minified files, `testdata` and test scripts are not reported.",
+      "summary": "The app ships a `.js` file that no `registry.RegisterBehavior` call embeds. Minified files, `testdata`, test scripts and Node.js CLI scripts (`#!/usr/bin/env node`) are not reported.",
       "why": "The runtime already sends requests, swaps regions, polls and keeps signals from `data-cui-*` attributes. A separate script does not know when a client navigation or an island swap replaces the markup it bound, so its handlers go missing or run twice, and it loads on every page that links it.",
       "fix": "Use the `data-cui-*` attribute that does the job (`gofastr docs runtime-contract`). For behaviour the runtime does not have, embed the file and register it: `registry.RegisterBehavior(\"name\", js, registry.Markers(\"[data-x]\"))`.",
       "examples": [
@@ -6310,8 +6310,8 @@ What
   program — the same grouping GOFASTR1816 judges (per target platform, build
   constraints honoured; style files no program reaches form one group
   together) — for properties of one token type (a colour, a size, a spacing,
-  …). Zeros, 100% and a z-index of -1 pass: they say none, fill or behind,
-  not a size.
+  …). Zeros, 100%, 100vh, 100svh, 100dvh and a z-index of -1 pass: they say
+  none, fill or behind, not a size.
 
 Why
   A value written in two sheets is a design decision with no name. The two
@@ -6354,7 +6354,7 @@ Relax project-wide
       "title": "One literal written in several owned styles",
       "capability": "rendering",
       "severity": "warn",
-      "summary": "The same literal value appears in two or more *.style.css files of one program — the same grouping GOFASTR1816 judges (per target platform, build constraints honoured; style files no program reaches form one group together) — for properties of one token type (a colour, a size, a spacing, …). Zeros, 100% and a z-index of -1 pass: they say none, fill or behind, not a size.",
+      "summary": "The same literal value appears in two or more *.style.css files of one program — the same grouping GOFASTR1816 judges (per target platform, build constraints honoured; style files no program reaches form one group together) — for properties of one token type (a colour, a size, a spacing, …). Zeros, 100%, 100vh, 100svh, 100dvh and a z-index of -1 pass: they say none, fill or behind, not a size.",
       "why": "A value written in two sheets is a design decision with no name. The two copies drift the first time one sheet is edited, and a theme swap reaches neither. The second copy is the moment a token was missing. Sheets are checked per program, so a literal repeated only across two binaries that never link is not a finding.",
       "fix": "Declare the value once as a token in a \u003cname\u003e.tokens.css (`@property --size-reading-width { syntax: \"\u003clength\u003e\"; inherits: true; initial-value: 37rem; }`), run `gofastr gen styles`, and read `var(--size-reading-width)` in each sheet.",
       "examples": [
@@ -8212,7 +8212,8 @@ ai · ai/handrolled-script · default severity: info
 
 What
   The app ships a `.js` file that no `registry.RegisterBehavior` call embeds.
-  Minified files, `testdata` and test scripts are not reported.
+  Minified files, `testdata`, test scripts and Node.js CLI scripts
+  (`#!/usr/bin/env node`) are not reported.
 
 Why
   The runtime already sends requests, swaps regions, polls and keeps signals
@@ -8256,7 +8257,7 @@ Relax project-wide
       "title": "Client JavaScript outside the runtime",
       "capability": "ai",
       "severity": "info",
-      "summary": "The app ships a `.js` file that no `registry.RegisterBehavior` call embeds. Minified files, `testdata` and test scripts are not reported.",
+      "summary": "The app ships a `.js` file that no `registry.RegisterBehavior` call embeds. Minified files, `testdata`, test scripts and Node.js CLI scripts (`#!/usr/bin/env node`) are not reported.",
       "why": "The runtime already sends requests, swaps regions, polls and keeps signals from `data-cui-*` attributes. A separate script does not know when a client navigation or an island swap replaces the markup it bound, so its handlers go missing or run twice, and it loads on every page that links it.",
       "fix": "Use the `data-cui-*` attribute that does the job (`gofastr docs runtime-contract`). For behaviour the runtime does not have, embed the file and register it: `registry.RegisterBehavior(\"name\", js, registry.Markers(\"[data-x]\"))`.",
       "examples": [
