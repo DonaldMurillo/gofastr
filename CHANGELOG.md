@@ -417,6 +417,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- When a replica's rtc fanout is stopped while the app keeps running, its own clients are
+  now told that the people on the other replicas left. They used to stay listed for good.
 - On SQLite, a hand-written `NoTransaction` migration that fails inside its own `BEGIN`
   no longer holds the migration lock for a minute, or leaves the database locked with
   foreign keys off. The open transaction is rolled back and the settings are put back.
@@ -426,6 +428,10 @@ few lines, and link the PR or the docs page for the rest.
   lines: a legend and a label came out as `ShippingStreet`. Items of a nested list have
   their own marker and indentation, table captions are kept, an icon or picture no
   longer splits its sentence, and a card link is one line.
+- Search on Postgres finds email addresses, host names, file names, paths,
+  version numbers and decimals, as the memory and SQLite backends do. Index
+  your existing documents once more to make them findable this way; until then
+  they are found by the same words as before.
 - `/llm-pages.md` links `/api/llm.md` only when the app serves it. A static
   export and an app without entities linked a page that is not there.
 - A static export under a base path keeps a video's poster and a button's
@@ -544,6 +550,9 @@ few lines, and link the PR or the docs page for the rest.
   16383 after it, or half of a surrogate pair (`\ud800`) in JSON sent as text.
   Postgres answered 500, and SQLite, which stored such values, now refuses them
   too.
+- WebRTC rooms: two peers that join a busy server at the same moment no longer
+  wait for each other for good. A peer could be told of another that could not
+  receive yet, and its first offer was lost.
 - `gofastr generate --no-clean`, and a run whose write fails halfway, no
   longer lose track of generated files, so the next clean run removes the
   ones whose generator is gone. A list of files (`.codegen-manifest.json`)
@@ -554,6 +563,14 @@ few lines, and link the PR or the docs page for the rest.
 - Markdown bold text that ends in italic text, such as `**a *b***`, and the
   reverse, no longer shows its asterisks. An escaped `\*` or `\_` inside
   emphasis no longer ends it.
+- The OpenAPI document now lists the `multipart/form-data` body that creating
+  and updating an entity with `File` or `Image` fields accepts, the relations a
+  list can filter through (`?author.name=`), and the query keys an app allows
+  with `AllowedFilterParams`. It no longer offers `?include=` for a relation
+  the route always refuses.
+  `gofastr generate cli --from-openapi` now gives each allowed key a flag, and
+  refuses the document if the CLI already uses that name, such as `url`:
+  rename the key, or delete that parameter from the document you saved.
 - A line that holds only an HTML comment is no longer dropped from a code
   block inside a Markdown list item.
 - In a linked git worktree, an in-memory SQLite database written as
@@ -581,9 +598,17 @@ few lines, and link the PR or the docs page for the rest.
   repairs owner keys on SQLite.** It panicked when a hand-written table had a
   letter such as the Turkish `ı` before `REFERENCES`, and refused a table with
   `ɐ` there.
+- **A move label or entity name that starts with an accented letter reads
+  correctly in the API docs.** `éditer` showed as two replacement characters
+  and `diter`.
 - **The page cache drops a page when the write that changed it panics.** A
   handler that saved its change and then panicked left the old page cached
   until it expired.
+- **`/openapi.json` lists the refusals and read parameters its routes have.**
+  It left out the `400` of a refused delete or move, the `401` of the bulk,
+  export and pick routes, the `429` and `503` of `_events`, the `403` of a
+  public entity's reads and form posts, the error body of a refused `_batch`,
+  `?where=` on lists and `?trashed=` on a single read.
 - **`CacheMiddleware` sends `Age` on a cache hit.** Without it, a browser
   counted `max-age` from the hit and could keep a page almost twice as long
   as the handler allowed.

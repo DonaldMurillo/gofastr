@@ -42,18 +42,81 @@ func TestSearchMatchParity(t *testing.T) {
 		{"final term is a prefix", Query{Text: "foo bar"}, []string{"4", "5"}},
 		{"repeated final term stays the prefix", Query{Text: "foo bar foo"}, []string{"4"}},
 	}
+	// Postgres kept each of these as one word, while the query is split at
+	// the punctuation, so it found none of them.
+	punctuated := []Document{
+		{ID: "mail", Type: "note", Text: "write to admin@acme.test for access"},
+		{ID: "host", Type: "note", Text: "docs are at https://example.com/start?lang=en"},
+		{ID: "file", Type: "note", Text: "the crash is in main.go:12"},
+		{ID: "version", Type: "note", Text: "upgrade to v1.2.3 first"},
+		{ID: "decimal", Type: "note", Text: "costs 3.14 euros"},
+		{ID: "path", Type: "note", Text: "see src/app/page.tsx+layout.tsx in ~/work"},
+		{ID: "markup", Type: "note", Text: "returns List<String>&error"},
+		{ID: "stemmed", Type: "note", Text: "open docs/running.md"},
+	}
+	inPunctuated := []matchCase{
+		{"email", Query{Text: "admin@acme.test"}, []string{"mail"}},
+		{"host", Query{Text: "example.com"}, []string{"host"}},
+		{"file before a line number", Query{Text: "main.go"}, []string{"file"}},
+		{"version", Query{Text: "v1.2.3"}, []string{"version"}},
+		{"decimal", Query{Text: "3.14"}, []string{"decimal"}},
+		{"path", Query{Text: "src/app/page.tsx"}, []string{"path"}},
+		{"part of an email", Query{Text: "acme"}, []string{"mail"}},
+		{"parts of a URL", Query{Text: "start lang"}, []string{"host"}},
+		{"file in a path", Query{Text: "page.tsx"}, []string{"path"}},
+		{"after a tilde", Query{Text: "~/work"}, []string{"path"}},
+		{"between angle brackets", Query{Text: "string error"}, []string{"markup"}},
+		{"prefix of a later part", Query{Text: "tsx layo"}, []string{"path"}},
+		{"prefix past the stem of a later part", Query{Text: "docs/runnin"}, []string{"stemmed"}},
+		{"prefix ending in punctuation", Query{Text: "admin@ac"}, []string{"mail"}},
+	}
 	for name, open := range backends {
 		t.Run(name, func(t *testing.T) {
 			b := open(t)
-			for _, d := range docs {
-				if err := b.Index(context.Background(), d); err != nil {
-					t.Fatal(err)
-				}
-			}
+			indexAll(t, b, docs)
 			for _, c := range cases {
 				assertMatches(t, b, c)
 			}
+			indexAll(t, b, punctuated)
+			for _, c := range inPunctuated {
+				assertMatches(t, b, c)
+			}
 		})
+	}
+}
+
+// The three backends score in their own units but agree on the order: the
+// document that holds a punctuated term more often comes first.
+func TestSearchRankParityInPunctuatedText(t *testing.T) {
+	docs := []Document{
+		{ID: "a", Text: "ask other.test or acme.test or other.test"},
+		{ID: "b", Text: "ask acme.test or acme.test or acme.test"},
+		{ID: "c", Text: "ask acme.test or other.test or acme.test"},
+	}
+	for name, b := range map[string]Backend{"memory": NewMemory(), "sqlite": newSQLiteFTS(t), "postgres": newSearchIndex(t, nil)} {
+		indexAll(t, b, docs)
+		for _, q := range []string{"acme", "acm"} {
+			res, err := b.Search(context.Background(), Query{Text: q, Limit: 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range res {
+				got = append(got, r.Document.ID)
+			}
+			if !slices.Equal(got, []string{"b", "c", "a"}) {
+				t.Errorf("%s: %q ranks %v, want [b c a]", name, q, got)
+			}
+		}
+	}
+}
+
+func indexAll(t *testing.T, b Backend, docs []Document) {
+	t.Helper()
+	for _, d := range docs {
+		if err := b.Index(context.Background(), d); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

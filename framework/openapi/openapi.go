@@ -287,8 +287,10 @@ type entityBuildMeta struct {
 	conflictRef   map[string]any
 	stateErrRef   map[string]any
 	batchRespRef  map[string]any
+	batchFailed   map[string]any
 	scopeSkip     []string
 	includeDesc   string
+	nestedDesc    string
 	fieldsDesc    string
 	jc            crud.JSONCase
 	gated         bool
@@ -401,7 +403,10 @@ func newEntityBuildMeta(registry entity.Registry, o Options, ent *entity.Entity,
 	path := entPrefix + pathPrefix + "/" + ent.GetTable()
 	recPath, keyProps, keyReq := recordKey(ent, path, o.JSONCase)
 	entityRef := map[string]any{"$ref": "#/components/schemas/" + schemaName}
+	errorRef := map[string]any{"$ref": "#/components/schemas/Error"}
+	batchRespRef := map[string]any{"$ref": "#/components/schemas/BatchResponse"}
 	st := ent.Config.States
+	relations := reachableRelations(registry, ent, filtered, emitted)
 	return entityBuildMeta{
 		ent:           ent,
 		entityName:    ent.GetName(),
@@ -415,12 +420,14 @@ func newEntityBuildMeta(registry entity.Registry, o Options, ent *entity.Entity,
 		visibleFields: visibleFields,
 		entitySchema:  entitySchema,
 		singleRef:     map[string]any{"type": "object", "required": []string{"data"}, "properties": map[string]any{"data": entityRef}},
-		errorRef:      map[string]any{"$ref": "#/components/schemas/Error"},
+		errorRef:      errorRef,
 		conflictRef:   map[string]any{"$ref": "#/components/schemas/TransitionConflict"},
 		stateErrRef:   map[string]any{"$ref": "#/components/schemas/StateError"},
-		batchRespRef:  map[string]any{"$ref": "#/components/schemas/BatchResponse"},
+		batchRespRef:  batchRespRef,
+		batchFailed:   map[string]any{"anyOf": []any{batchRespRef, errorRef}},
 		scopeSkip:     entityScopeSkip(ent),
-		includeDesc:   includeDescription(registry, ent, filtered, emitted),
+		includeDesc:   includeDescription(relations),
+		nestedDesc:    nestedFilterDescription(registry, ent, relations),
 		fieldsDesc:    fieldsDescription(visibleFields, o.JSONCase),
 		jc:            o.JSONCase,
 		gated:         isEntityGated(ent),
@@ -447,19 +454,54 @@ func isEntityGated(ent *entity.Entity) bool {
 	return !ent.Config.Exposure.Public || ent.Config.Scope.OwnerField != "" || ent.Config.Scope.MultiTenant || rbacGated
 }
 
-func includeDescription(registry entity.Registry, ent *entity.Entity, filtered bool, emitted map[*entity.Entity]string) string {
-	includeNames := make([]string, 0, len(ent.Config.Relations))
-	for _, rel := range ent.Config.Relations {
-		if ent.HidesRelation(rel) || !relationTargetVisible(registry, ent, rel.Entity, filtered, emitted) {
-			continue
-		}
-		includeNames = append(includeNames, rel.Name)
+// reachableRelations are ent's relations a read may follow; others answer 403.
+func reachableRelations(registry entity.Registry, ent *entity.Entity, filtered bool, emitted map[*entity.Entity]string) []entity.Relation {
+	closed := func(e *entity.Entity) bool {
+		return e != nil && (!isEntityCRUDExposed(e, nil) || filtered && emitted[e] == "")
 	}
+	return slices.DeleteFunc(slices.Clone(ent.Config.Relations), func(rel entity.Relation) bool {
+		if ent.HidesRelation(rel) || !relationTargetVisible(registry, ent, rel.Entity, filtered, emitted) {
+			return true
+		}
+		target, _ := entity.ResolveTarget(registry, ent, rel.Entity)
+		return closed(target) || closed(joinEntity(registry, ent, rel))
+	})
+}
+
+func joinEntity(registry entity.Registry, ent *entity.Entity, rel entity.Relation) *entity.Entity {
+	if rel.Type != entity.RelManyToMany {
+		return nil
+	}
+	pivot, _ := entity.PivotEntity(registry, ent, rel.Through)
+	return pivot
+}
+
+func includeDescription(relations []entity.Relation) string {
 	desc := "Comma-separated list of relations to eager-load."
-	if len(includeNames) > 0 {
-		desc += " Available: " + strings.Join(includeNames, ", ") + "."
+	if len(relations) > 0 {
+		names := make([]string, len(relations))
+		for i, rel := range relations {
+			names[i] = rel.Name
+		}
+		desc += " Available: " + strings.Join(names, ", ") + "."
 	}
 	return desc
+}
+
+func nestedFilterDescription(registry entity.Registry, ent *entity.Entity, relations []entity.Relation) string {
+	var names []string
+	for _, rel := range relations {
+		target, err := entity.ResolveTarget(registry, ent, rel.Entity)
+		if err != nil || target == nil || entity.CheckRelationKeys(ent, rel, target) != nil {
+			continue
+		}
+		names = append(names, fmt.Sprintf("%s (%s)", rel.Name, target.GetName()))
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "Also filters on a related record: a query key <relation>.<field>, with the operator suffixes of this entity's own filters (<relation>.<field>_like), keeps the rows whose related record matches. " +
+		"A key may follow the related record's own relations (<relation>.<relation>.<field>). Relations: " + strings.Join(names, ", ") + "."
 }
 
 func fieldsDescription(visibleFields []schema.Field, jc crud.JSONCase) string {
@@ -487,6 +529,7 @@ func addAuthResponses(op *openapi.Operation, gated bool, errorRef map[string]any
 func addListOp(s *openapi.Spec, registry entity.Registry, m entityBuildMeta, listRef, cursorRef map[string]any) {
 	listOp := openapi.NewOperation()
 	listOp.Summary = "List " + m.entityName
+	listOp.Description = m.nestedDesc
 	listOp.OperationID = "list_" + m.schemaName
 	listOp.Tags = []string{m.tagName}
 
@@ -502,19 +545,32 @@ func addListOp(s *openapi.Spec, registry entity.Registry, m entityBuildMeta, lis
 	listOp.AddParameter("direction", "query", "Cursor walk direction: forward (default) or backward.", false, map[string]any{"type": "string", "enum": []string{"forward", "backward"}, "default": "forward"})
 	listOp.AddParameter("include", "query", m.includeDesc, false, strSchema)
 	listOp.AddParameter("fields", "query", m.fieldsDesc, false, strSchema)
-	if m.ent.Config.Scope.SoftDelete {
-		listOp.AddParameter("trashed", "query", "Include soft-deleted rows (requires authentication).", false, map[string]any{"type": "boolean", "default": false})
-	}
+	listOp.AddParameter("where", "query", `A filter tree as JSON, ANDed with the other filters. A node is {"and":[…]}, {"or":[…]} or {"field":"…","op":"eq|ne|gt|gte|lt|lte|like","value":"…"}; op in takes "values":["…"]. Values are strings.`, false, strSchema)
+	addTrashedParam(listOp, m, "Include soft-deleted rows (requires authentication).")
 
 	addListFilterParams(listOp, registry, m.ent, m.visibleFields)
 	if len(m.ent.Config.SearchFields) > 0 {
 		desc := "Free-text search across: " + strings.Join(m.ent.Config.SearchFields, ", ")
 		listOp.AddParameter("q", "query", desc, false, strSchema)
 	}
+	addAllowedParams(listOp, m.ent)
 	listOp.AddResponse(200, "List of "+m.entityName, map[string]any{"oneOf": []any{listRef, cursorRef}})
 	listOp.AddResponse(400, "Invalid filters or unknown include", m.errorRef)
-	addAuthResponses(listOp, m.gated, m.errorRef)
+	addReadRefusals(listOp, m)
 	s.AddPath("GET", m.path, *listOp)
+}
+
+func addTrashedParam(op *openapi.Operation, m entityBuildMeta, desc string) {
+	if m.ent.Config.Scope.SoftDelete {
+		op.AddParameter("trashed", "query", desc, false, map[string]any{"type": "boolean", "default": false})
+	}
+}
+
+func addReadRefusals(op *openapi.Operation, m entityBuildMeta) {
+	if slices.ContainsFunc(m.ent.Config.Relations, func(rel entity.Relation) bool { return !m.ent.HidesRelation(rel) }) {
+		op.AddResponse(403, "A related entity the caller may not read", m.errorRef)
+	}
+	addAuthResponses(op, m.gated, m.errorRef)
 }
 
 func addListFilterParams(listOp *openapi.Operation, registry entity.Registry, ent *entity.Entity, visibleFields []schema.Field) {
@@ -532,6 +588,20 @@ func addListFilterParams(listOp *openapi.Operation, registry entity.Registry, en
 			f.Type = schema.Int
 		}
 		addFieldFilterOps(listOp, spell, name, f, hasSearch)
+	}
+}
+
+// addAllowedParams documents the keys the list accepts for the app's own code, less
+// a dotted key, read as a relation filter, and one that names a Hidden or NoQuery field.
+func addAllowedParams(listOp *openapi.Operation, ent *entity.Entity) {
+	for _, name := range ent.Config.AllowedFilterParams {
+		private := slices.ContainsFunc(ent.GetFields(), func(f schema.Field) bool {
+			return (f.Hidden || f.NoQuery) && (name == f.Name || name == f.WireName)
+		})
+		if name == "" || private || strings.Contains(name, ".") {
+			continue
+		}
+		listOp.AddParameter(name, "query", "Read by this app's own code; the generated filters leave it alone.", false, map[string]any{"type": "string"})
 	}
 }
 
@@ -561,9 +631,10 @@ func addGetOp(s *openapi.Spec, m entityBuildMeta) {
 	getOp.Tags = []string{m.tagName}
 	getOp.AddParameter("include", "query", m.includeDesc, false, strSchema)
 	getOp.AddParameter("fields", "query", m.fieldsDesc, false, strSchema)
+	addTrashedParam(getOp, m, "Read the record even when it is soft-deleted (requires authentication).")
 	getOp.AddResponse(200, "Single "+m.entityName, m.singleRef)
 	getOp.AddResponse(400, "Unknown include", m.errorRef)
-	addAuthResponses(getOp, m.gated, m.errorRef)
+	addReadRefusals(getOp, m)
 	getOp.AddResponse(404, m.entityName+" not found", m.errorRef)
 	s.AddPath("GET", m.recPath, *getOp)
 }
@@ -582,18 +653,20 @@ func addEventsOp(s *openapi.Spec, m entityBuildMeta) {
 		},
 	}
 	addAuthResponses(eventsOp, m.gated, m.errorRef)
+	eventsOp.AddResponse(429, "The caller already holds its limit of open streams; Retry-After says when to ask again", m.errorRef)
+	eventsOp.AddResponse(503, "The server has no event bus", m.errorRef)
 	s.AddPath("GET", m.path+"/_events", *eventsOp)
 }
 
+const crossSiteForm = "A cross-site form post"
+
 func addCRUDWriteOps(s *openapi.Spec, m entityBuildMeta) {
-	fields := m.ent.GetFields()
-	st := m.ent.Config.States
 	if m.perms.canCreate {
 		createOp := openapi.NewOperation()
 		createOp.Summary = "Create " + m.entityName
 		createOp.OperationID = "create_" + m.schemaName
 		createOp.Tags = []string{m.tagName}
-		createOp.SetRequestBody("application/json", requestSchema(m.entitySchema, fields, st, m.scopeSkip, false, m.jc), true)
+		setWriteBody(createOp, m, false, true)
 		createOp.AddResponse(201, "Created "+m.entityName, m.singleRef)
 		createOp.AddResponse(400, "Validation error", m.errorRef)
 		createOp.AddResponse(409, "A unique value is already taken, or a relation names a record that does not exist", m.errorRef)
@@ -601,6 +674,7 @@ func addCRUDWriteOps(s *openapi.Spec, m entityBuildMeta) {
 		if m.statesGuarded {
 			createOp.AddResponse(422, "Tried to set the state field to a non-initial value, or to set a stamp", m.stateErrRef)
 		}
+		createOp.AddResponse(403, crossSiteForm, m.errorRef)
 		addAuthResponses(createOp, m.gated, m.errorRef)
 		s.AddPath("POST", m.path, *createOp)
 	}
@@ -614,6 +688,7 @@ func addCRUDWriteOps(s *openapi.Spec, m entityBuildMeta) {
 		deleteOp.OperationID = "delete_" + m.schemaName
 		deleteOp.Tags = []string{m.tagName}
 		deleteOp.Responses = map[int]map[string]any{204: {"description": "Deleted"}}
+		deleteOp.AddResponse(400, "The server refused this delete, or the id is malformed", m.errorRef)
 		addAuthResponses(deleteOp, m.gated, m.errorRef)
 		deleteOp.AddResponse(404, m.entityName+" not found", m.errorRef)
 		deleteOp.AddResponse(409, "Other records still reference this one", m.errorRef)
@@ -621,12 +696,34 @@ func addCRUDWriteOps(s *openapi.Spec, m entityBuildMeta) {
 	}
 }
 
+// setWriteBody documents a write's JSON body, and the form that takes files.
+func setWriteBody(op *openapi.Operation, m entityBuildMeta, update, required bool) {
+	body := requestSchema(m.entitySchema, m.ent.GetFields(), m.ent.Config.States, m.scopeSkip, update, m.jc)
+	op.SetRequestBody("application/json", body, required)
+	props, _ := body["properties"].(map[string]any)
+	form := maps.Clone(props)
+	hasFile := false
+	for _, f := range m.ent.GetFields() {
+		key := wireKeyOf(f, m.jc)
+		if _, writable := props[key]; writable && (f.Type == schema.File || f.Type == schema.Image) {
+			form[key] = map[string]any{"type": "string", "format": "binary"}
+			hasFile = true
+		}
+	}
+	if !hasFile {
+		return
+	}
+	formBody := maps.Clone(body)
+	formBody["properties"] = form
+	(*op.RequestBody)["content"].(map[string]any)["multipart/form-data"] = map[string]any{"schema": formBody}
+}
+
 func addUpdateOp(s *openapi.Spec, m entityBuildMeta, method, summaryPrefix, idPrefix, respPrefix string, required bool) {
 	op := openapi.NewOperation()
 	op.Summary = summaryPrefix + m.entityName
 	op.OperationID = idPrefix + m.schemaName
 	op.Tags = []string{m.tagName}
-	op.SetRequestBody("application/json", requestSchema(m.entitySchema, m.ent.GetFields(), m.ent.Config.States, m.scopeSkip, true, m.jc), required)
+	setWriteBody(op, m, true, required)
 	op.AddResponse(200, respPrefix+m.entityName, m.singleRef)
 	op.AddResponse(400, "Validation error", m.errorRef)
 	op.AddResponse(409, "A unique value is already taken, or a relation names a record that does not exist", m.errorRef)
@@ -634,6 +731,7 @@ func addUpdateOp(s *openapi.Spec, m entityBuildMeta, method, summaryPrefix, idPr
 	if m.statesGuarded {
 		op.AddResponse(422, "Tried to change the state field or a stamp outside a move", m.stateErrRef)
 	}
+	op.AddResponse(403, crossSiteForm, m.errorRef)
 	addAuthResponses(op, m.gated, m.errorRef)
 	op.AddResponse(404, m.entityName+" not found", m.errorRef)
 	s.AddPath(method, m.recPath, *op)
@@ -656,7 +754,7 @@ func buildTransitionOp(m entityBuildMeta, st *entity.StatesConfig, t entity.Tran
 		label = t.Key
 	}
 	moveOp := openapi.NewOperation()
-	moveOp.Summary = strings.ToUpper(label[:1]) + label[1:] + " " + m.entityName
+	moveOp.Summary = casing.UpperFirst(label) + " " + m.entityName
 	moveOp.OperationID = t.Key + "_" + m.schemaName
 	moveOp.Tags = []string{m.tagName}
 	desc := fmt.Sprintf("Move %s from %s to %s", st.Field, strings.Join(t.From, " or "), t.To)
@@ -673,17 +771,16 @@ func buildTransitionOp(m entityBuildMeta, st *entity.StatesConfig, t entity.Tran
 	}, true)
 	moveOp.Description = desc + ". Sends no payload but requires Content-Type: application/json: POST the declared empty object, {}."
 	moveOp.AddResponse(200, "Moved "+m.entityName+" (Update's envelope)", m.singleRef)
+	moveOp.AddResponse(400, "The server refused this move", m.errorRef)
 	moveOp.AddResponse(403, "Forbidden", m.errorRef)
 	moveOp.AddResponse(404, m.entityName+" not found, or unknown move key", m.errorRef)
 	moveOp.AddResponse(409, "The record's current value is not one the move starts from", m.conflictRef)
 	moveOp.AddResponse(415, "Content-Type must be application/json", m.errorRef)
-	if m.gated {
-		moveOp.AddResponse(401, "Authentication required", m.errorRef)
-		moveOp.AddSecurity("bearerAuth", nil)
-		moveOp.AddSecurity("cookieAuth", nil)
-	}
+	addAuthResponses(moveOp, m.gated, m.errorRef)
 	return moveOp
 }
+
+const batchFailed = "Batch rolled back, see results[]; or the request itself refused, with an error body"
 
 func addBatchOps(s *openapi.Spec, m entityBuildMeta) {
 	fields := m.ent.GetFields()
@@ -719,7 +816,7 @@ func addBatchItemsOp(s *openapi.Spec, m entityBuildMeta, method, summaryPrefix, 
 	op.Tags = []string{m.tagName}
 	op.SetRequestBody("application/json", body, true)
 	op.AddResponse(200, "All items committed", m.batchRespRef)
-	op.AddResponse(400, "Batch rolled back; see results[]", m.batchRespRef)
+	op.AddResponse(400, batchFailed, m.batchFailed)
 	addBodyRefusals(op, m.errorRef)
 	addAuthResponses(op, m.gated, m.errorRef)
 	s.AddPath(method, m.path+"/_batch", *op)
@@ -764,7 +861,7 @@ func addBatchDeleteOp(s *openapi.Spec, m entityBuildMeta) {
 	batchDeleteOp.Tags = []string{m.tagName}
 	batchDeleteOp.SetRequestBody("application/json", batchDeleteBody, true)
 	batchDeleteOp.AddResponse(200, "All items committed", m.batchRespRef)
-	batchDeleteOp.AddResponse(400, "Batch rolled back; see results[]", m.batchRespRef)
+	batchDeleteOp.AddResponse(400, batchFailed, m.batchFailed)
 	addBodyRefusals(batchDeleteOp, m.errorRef)
 	addAuthResponses(batchDeleteOp, m.gated, m.errorRef)
 	s.AddPath("DELETE", m.path+"/_batch", *batchDeleteOp)
@@ -951,10 +1048,7 @@ func readSchema(reg entity.Registry, ent *entity.Entity, base map[string]any, jc
 	props = maps.Clone(props)
 	out["properties"] = props
 	wire := entityWireKeys(ent, jc)
-	for _, rel := range ent.Config.Relations {
-		if ent.HidesRelation(rel) || !relationTargetVisible(reg, ent, rel.Entity, filtered, emitted) {
-			continue
-		}
+	for _, rel := range reachableRelations(reg, ent, filtered, emitted) {
 		key, ok := wire[rel.Name]
 		if !ok {
 			key = columnKey(rel.Name, jc)
@@ -1099,7 +1193,7 @@ func buildCustomEndpointOp(ent *entity.Entity, endpoint entity.Endpoint, method,
 		customOp.AddResponse(401, "Authentication required", errorRef)
 	}
 	if !isSafeReadMethod(method) {
-		customOp.AddResponse(403, "A cross-site form post", errorRef)
+		customOp.AddResponse(403, crossSiteForm, errorRef)
 	}
 	customOp.AddResponse(200, "OK", customEndpointResult(endpoint, components))
 	return customOp
