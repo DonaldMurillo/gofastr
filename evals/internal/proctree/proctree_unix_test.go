@@ -107,7 +107,11 @@ func TestKillUnderKillsSigtermIgnorers(t *testing.T) {
 	dir := t.TempDir()
 	done := startInDir(t, dir, `trap '' TERM; : > ready; while :; do sleep 0.05; done`)
 	started := time.Now()
-	KillUnder(dir, 300*time.Millisecond)
+	returned := make(chan struct{})
+	go func() { KillUnder(dir, 300*time.Millisecond); close(returned) }()
+	defer func() { <-returned }()
+	// Timed to the kill: KillUnder then lists every process on the machine
+	// three more times, which takes seconds on a busy Mac.
 	waitStopped(t, done, "a process that ignores SIGTERM survived KillUnder")
 	if elapsed := time.Since(started); elapsed < 300*time.Millisecond || elapsed > 5*time.Second {
 		t.Errorf("KillUnder took %s to kill a SIGTERM ignorer, want 300ms to 5s", elapsed)
