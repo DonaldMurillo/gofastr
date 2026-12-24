@@ -59,10 +59,11 @@ invariants:
       - test: core-ui/browserzone.TestWithPrefersTheReadersChoice
       - test: framework/uihost.TestTimeChoiceRedrawsAndSticks
   - id: time-choice-redraw-is-fresh
-    rule: The redraw after a time choice drops every kept screen and any redraw asked for before the choice, waits for a page already on its way, and leaves the focus on the control the reader is at. A form with unsaved edits is not drawn over.
+    rule: The redraw after a time choice drops every kept screen and any redraw asked for before the choice, waits for a page already on its way to arrive or fail, keeps the scroll, and leaves the focus on the control the reader is at. A form with unsaved edits is not drawn over.
     enforced_by:
       - test: framework/uihost.TestTimeChoiceKeepsEdits
       - test: framework/uihost.TestTimeChoiceDuringBack
+      - test: framework/uihost.TestTimeChoiceDuringAFailedLoad
       - test: framework/uihost.TestSecondTimeChoiceIsNotLost
       - test: framework/uihost.TestTimeChoiceReachesKeptPages
       - test: framework/uihost.TestTimeChoiceFocus

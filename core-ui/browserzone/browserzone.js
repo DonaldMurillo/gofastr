@@ -10,8 +10,8 @@
   const NS = window.__gofastr ||= {};
   if (NS.loadedModules?.browserzone) return;
   (NS.loadedModules ||= {}).browserzone = true;
-  let tried = '', held = null, back = '', late = false;
-  const edits = new Set();
+  let tried = '', held = null, back = '', at = null;
+  const edited = new Set();
   function save(name, value) {
     const pair = encodeURIComponent(name) + '=' + encodeURIComponent(value);
     const had = document.cookie.split('; ').includes(pair);
@@ -21,21 +21,28 @@
   }
   // Every page kept for a return visit was drawn the old way. A redraw of
   // this page under way was asked for with the old cookies, so it is
-  // dropped, not joined. A page on its way is redrawn once it is here, so it
+  // dropped, not joined. A page on its way arrives first, or fails to, and
   // keeps its scroll. A form the reader has edited is not drawn over: the
   // next page they open shows the choice.
   function redraw() {
     if (!NS.refresh) return;
     NS.invalidate('*');
-    for (const c of edits) if (!c.isConnected) edits.delete(c);
-    if ([...edits].some(changed)) return;
-    late = NS._navBase != null && NS._navBase !== NS.currentPath;
-    if (late) return;
+    if (NS._navBase != null && NS._navBase !== NS.currentPath) {
+      settled.observe(document.documentElement, { attributes: true, attributeFilter: ['aria-busy'] });
+      return;
+    }
+    for (const f of edited) if (!f.isConnected) edited.delete(f);
+    if (edited.size) return;
+    at = location.hash && [scrollX, scrollY];
     NS._navEpoch++;
     NS.refresh();
   }
-  const formOf = (c) => c.form || c.closest?.('form');
-  const changed = (c) => c.defaultValue === undefined || c.value !== c.defaultValue || c.checked !== c.defaultChecked;
+  // The router clears _navBase, then aria-busy, when a navigation ends.
+  const settled = new MutationObserver(() => {
+    if (NS._navBase != null) return;
+    settled.disconnect();
+    NS._sheetsFor(document).then(() => setTimeout(redraw));
+  });
   function saveZone() {
     let tz = '';
     try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { return ''; }
@@ -57,27 +64,30 @@
     save('gofastr_' + is, held.value);
     redraw();
   });
-  document.addEventListener('input', (e) => {
-    const c = e.target;
-    if (c.closest?.('main') && !c.closest('[data-cui-time-choice]') && formOf(c)) edits.add(c);
-  }, true);
+  function edit(e) {
+    const c = e.target, f = c.form || c.closest?.('form');
+    if (f && c.closest('main') && !c.closest('[data-cui-time-choice]')) edited.add(f);
+  }
+  document.addEventListener('input', edit, true);
+  document.addEventListener('change', edit, true);
+  document.addEventListener('reset', (e) => edited.delete(e.target));
   document.addEventListener('gofastr:formresult', (e) => {
-    if (e.detail?.ok !== false) for (const c of edits) if (formOf(c) === e.target) edits.delete(c);
+    if (e.detail?.ok !== false) edited.delete(e.target);
   });
   // The redraw replaces what has the focus, the select or what the reader
-  // went on to, so its successor takes it. The router's own focus target,
-  // which no Tab reaches, is not the reader's.
+  // went on to, so its successor takes it. The router's own focus on the
+  // fresh page is not the reader's. Nor is its scroll to a #fragment.
   document.addEventListener('focusin', (e) => {
-    if (!held?.isConnected || e.target.tabIndex < 0) return;
+    if (!held?.isConnected || e.target.matches('main,[data-cui-layout-slot]')) return;
     held = e.target;
     back = held.id && '#' + CSS.escape(held.id);
   });
   window.addEventListener('gofastr:navigate', (e) => {
-    const was = held, d = e.detail;
-    held = null;
-    if (late) setTimeout(redraw);
-    if (!was || d.path !== d.prevPath) return;
-    const el = was.isConnected ? was : back && document.querySelector(back);
+    const was = held, y = at, d = e.detail;
+    held = at = null;
+    if (d.path !== d.prevPath) return;
+    if (y) NS._settleScroll(() => scrollTo(...y));
+    const el = was?.isConnected ? was : was && back && document.querySelector(back);
     (el && !el.matches('select') && el.querySelector('select') || el)?.focus({ preventScroll: true });
   });
   (NS._moduleScanners ||= {}).browserzone = sync;
