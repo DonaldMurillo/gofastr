@@ -114,18 +114,25 @@ func TestForceReplacesAnOlderEntityFile(t *testing.T) {
 // A test the app's author wrote for the notes entity has the name an older
 // release gave the notes_test entity's file, and stays.
 func TestHandWrittenTestIsNoOlderEntityFile(t *testing.T) {
-	dir, spec := generateBaseProject(t, entitiesNamed("notes", "notes_test"))
-	mine := filepath.Join(dir, "entities", "notes_test.go")
-	clitest.WriteTestFile(t, mine, "package entities\n\nimport \"testing\"\n\nfunc TestNotes(t *testing.T) {}\n")
-	generationRun(t, GenerateOptions{Spec: spec, force: true})
-	if !clitest.FileExists(dir, "entities/notes_test.go") {
-		t.Error("--force deleted a hand-written test")
-	}
-	if err := os.Remove(filepath.Join(dir, "entities", "notes_test_.go")); err != nil {
-		t.Fatal(err)
-	}
-	generationRun(t, GenerateOptions{Spec: spec, add: true})
-	if !clitest.FileExists(dir, "entities/notes_test_.go") {
-		t.Error("--add took a hand-written test for the entity's file")
+	for name, source := range map[string]string{
+		"in the package":          "package entities\n\nimport \"testing\"\n\nfunc TestNotes(t *testing.T) {}\n",
+		"outside, same type name": "package entities_test\n\nimport \"testing\"\n\ntype NotesTest struct{ title string }\n\nfunc TestNotes(t *testing.T) { _ = NotesTest{} }\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, spec := generateBaseProject(t, entitiesNamed("notes", "notes_test"))
+			mine := filepath.Join(dir, "entities", "notes_test.go")
+			clitest.WriteTestFile(t, mine, source)
+			generationRun(t, GenerateOptions{Spec: spec, force: true})
+			if !clitest.FileExists(dir, "entities/notes_test.go") {
+				t.Error("--force deleted a hand-written test")
+			}
+			if err := os.Remove(filepath.Join(dir, "entities", "notes_test_.go")); err != nil {
+				t.Fatal(err)
+			}
+			generationRun(t, GenerateOptions{Spec: spec, add: true})
+			if !clitest.FileExists(dir, "entities/notes_test_.go") {
+				t.Error("--add took a hand-written test for the entity's file")
+			}
+		})
 	}
 }
