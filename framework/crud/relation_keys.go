@@ -51,13 +51,11 @@ func keyInClause(cols, ids []string, start int) (string, []any, bool, error) {
 	return lhs + " IN (" + strings.Join(tuples, ", ") + ")", args, true, nil
 }
 
-// maxKeyBinds leaves a statement room for its scopes and filters under
-// SQLite's limit of 32766 parameters. SQLite's cost grows with the square of
-// the count, so a longer list is also slower.
+// maxKeyBinds stays well under SQLite's 32766 parameters, whose cost grows
+// with the square of the count.
 const maxKeyBinds = 1000
 
-// eachKeyChunk calls read with the distinct ids, as many at a time as one
-// statement binds; a key has width columns.
+// eachKeyChunk calls read with the distinct ids, of width columns, one statement's worth at a time.
 func eachKeyChunk(ids []string, width int, read func(ids []string) error) error {
 	seen := make(map[string]bool, len(ids))
 	distinct := make([]string, 0, len(ids))
@@ -113,8 +111,7 @@ func scannedKey(names []string, vals []any, cols []string) (string, bool) {
 	return entity.JoinKey(parts), true
 }
 
-// belongsToFKs reads each parent's foreign key, by parent record id, and
-// the keys in the order read; a key with a NULL column is left out.
+// belongsToFKs reads each parent's foreign key, by record id and in the order read.
 func belongsToFKs(ctx context.Context, db DBExecutor, table string, cols, fks []string, ids []string) (map[string]string, []string, error) {
 	safeTable, err := query.SafeIdent(table)
 	if err != nil {
@@ -142,8 +139,7 @@ func belongsToFKs(ctx context.Context, db DBExecutor, table string, cols, fks []
 }
 
 // readKeyPairs calls add with the record id in each row's first width
-// columns and the key in its next fkWidth; a key with a NULL column is
-// left out.
+// columns and the key in its next fkWidth, unless a column of that is NULL.
 func readKeyPairs(ctx context.Context, db DBExecutor, q string, args []any, width, fkWidth int, add func(id, fk string)) error {
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {

@@ -454,8 +454,7 @@ func isEntityGated(ent *entity.Entity) bool {
 	return !ent.Config.Exposure.Public || ent.Config.Scope.OwnerField != "" || ent.Config.Scope.MultiTenant || rbacGated
 }
 
-// reachableRelations are ent's relations a read may follow; the route
-// answers 403 to every other one.
+// reachableRelations are ent's relations a read may follow; others answer 403.
 func reachableRelations(registry entity.Registry, ent *entity.Entity, filtered bool, emitted map[*entity.Entity]string) []entity.Relation {
 	closed := func(e *entity.Entity) bool {
 		return e != nil && (!isEntityCRUDExposed(e, nil) || filtered && emitted[e] == "")
@@ -592,9 +591,8 @@ func addListFilterParams(listOp *openapi.Operation, registry entity.Registry, en
 	}
 }
 
-// addAllowedParams documents the keys the list accepts for the app's own
-// code. A dotted key is always read as a relation filter, and a key named
-// after a Hidden or NoQuery field would name that field.
+// addAllowedParams documents the keys the list accepts for the app's own code, less
+// a dotted key, read as a relation filter, and one that names a Hidden or NoQuery field.
 func addAllowedParams(listOp *openapi.Operation, ent *entity.Entity) {
 	for _, name := range ent.Config.AllowedFilterParams {
 		private := slices.ContainsFunc(ent.GetFields(), func(f schema.Field) bool {
@@ -698,8 +696,7 @@ func addCRUDWriteOps(s *openapi.Spec, m entityBuildMeta) {
 	}
 }
 
-// setWriteBody documents a create or update body: JSON, and for an entity
-// with a writable File or Image field a form whose part for it is the file.
+// setWriteBody documents a write's JSON body, and the form that takes files.
 func setWriteBody(op *openapi.Operation, m entityBuildMeta, update, required bool) {
 	body := requestSchema(m.entitySchema, m.ent.GetFields(), m.ent.Config.States, m.scopeSkip, update, m.jc)
 	op.SetRequestBody("application/json", body, required)

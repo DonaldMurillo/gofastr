@@ -1,5 +1,4 @@
-// Package pgtest is the real-Postgres test harness any package in the
-// module can use, from TEST_POSTGRES_DSN.
+// Package pgtest is the real-Postgres test harness any package here can use.
 package pgtest
 
 import (
@@ -30,8 +29,7 @@ var (
 // DSNEnv names the environment variable that supplies a Postgres test DSN.
 const DSNEnv = "TEST_POSTGRES_DSN"
 
-// ErrNoPostgres is the error when TEST_POSTGRES_DSN is unset; it names how
-// to supply one.
+// ErrNoPostgres says TEST_POSTGRES_DSN is unset, and how to set it.
 var ErrNoPostgres = errors.New(
 	"TEST_POSTGRES_DSN is not set — start one with `make postgres-up` (docker compose) " +
 		"or point at an existing server, e.g. " +
@@ -79,8 +77,7 @@ func BaseDSN(t *testing.T) string {
 	return dsn
 }
 
-// RewriteDBName returns the URL dsn pointed at database name, dropping any
-// dbname or database query selector.
+// RewriteDBName returns the URL dsn with name as its only database.
 func RewriteDBName(dsn, name string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
@@ -105,8 +102,7 @@ func skipOrFail(t *testing.T, format string, args ...any) {
 	t.Skipf(format, args...)
 }
 
-// DB returns a *sql.DB scoped to a fresh, uniquely-named schema on the
-// shared Postgres, dropped at cleanup.
+// DB returns a *sql.DB scoped to a fresh schema of its own, dropped at cleanup.
 func DB(t *testing.T) *sql.DB {
 	t.Helper()
 	base := BaseDSN(t)
@@ -153,8 +149,7 @@ func SideSchema(t *testing.T, db *sql.DB, suffix string) string {
 	return s
 }
 
-// Replica opens a second pool on the schema db is scoped to, closed at
-// cleanup before that schema is dropped.
+// Replica opens a second pool on db's schema, closed before the schema is dropped.
 func Replica(t *testing.T, db *sql.DB) *sql.DB {
 	t.Helper()
 	var schema string
