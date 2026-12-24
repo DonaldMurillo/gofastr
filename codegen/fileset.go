@@ -396,7 +396,12 @@ func (m manifest) wrote(root, rel, listed string) bool {
 	if !isRegular(root, rel) {
 		return false
 	}
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	data, err := dir.ReadFile(filepath.FromSlash(rel))
 	return err == nil && (len(data) == 0 || Sum(string(data)) == m.Sums[listed])
 }
 
