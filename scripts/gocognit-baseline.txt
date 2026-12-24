@@ -931,9 +931,6 @@
 17 cmd/kiln/adapters_test.go TestDashPromptIsNotAFlag
 19 cmd/kiln/adapters_test.go TestResolveAdapter
 21 cmd/kiln/agent_http.go mountAgentRoutes
-17 cmd/kiln/agent_watcher.go runAgentWatcher
-65 cmd/kiln/freeze.go printFreezeDiff
-31 cmd/kiln/main.go run
 16 cmd/kiln/pickport_test.go busyRange
 25 cmd/kiln/process_rules_test.go TestRunAgentStartsServeWithServeArgs
 16 cmd/mutate/interrupt_test.go TestInterruptMidRunRestoresTheSourceAndExits130
@@ -3141,11 +3138,9 @@
 56 kiln/journal/journal_security_test.go TestTornTailLosesOnlyInFlightEntry
 22 kiln/journal/journal_test.go TestReplayBuildsSessionFromEntries
 16 kiln/journal/readfile_test.go TestReadFileLeavesTornTail
-25 kiln/journal/replay.go pruneSeedColumns
 21 kiln/live/delete_seeded_test.go TestDeleteSeededEntityFreezes
 21 kiln/live/docs_debug_test.go TestLiveDocsDebugRoutes
 16 kiln/live/field_drop_test.go TestDeleteUniqueFieldRebuildsTable
-16 kiln/live/live.go (*Live).convergeColumns
 18 kiln/live/live_test.go TestSSEHandlerStreamsEvents
 31 kiln/live/openapi_case_test.go TestLiveOpenAPIFollowsSnakeCaseWorld
 37 kiln/live/seed_refusal_test.go TestDropFieldStripsSeedRows

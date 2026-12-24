@@ -217,3 +217,20 @@ func TestDispatchCoversNativeMetaAndScaffoldTools(t *testing.T) {
 		}
 	}
 }
+
+// The slab names a plan_id only under a tool that takes one. undo and
+// reset_session take no argument.
+func TestFrameworkSlabPlanRuleMatchesTheTool(t *testing.T) {
+	tools, _ := setupAgent(t)
+	slab := agent.BuildFrameworkSlab(tools.List())
+	for name, takesPlan := range map[string]bool{"undo": false, "reset_session": false, "delete_entity": true, "update_entity": true} {
+		_, after, _ := strings.Cut(slab, "• "+name+": ")
+		rule := strings.Split(after, "\n")[1]
+		if !strings.Contains(rule, "destructive") || strings.Contains(rule, "requires plan_id") != takesPlan {
+			t.Errorf("%s: rule %q, want one that asks for a plan_id: %v", name, rule, takesPlan)
+		}
+		if takesPlan && !strings.Contains(agent.DefaultPersona, name) {
+			t.Errorf("the persona's list of ops that need a plan leaves out %s", name)
+		}
+	}
+}

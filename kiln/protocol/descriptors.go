@@ -3,6 +3,7 @@ package protocol
 import (
 	"sort"
 
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
@@ -149,14 +150,14 @@ var descriptors = map[string]Descriptor{
 	"update_page_element": {
 		Name: "update_page_element",
 		Description: "Patch one element inside a page tree without re-sending the whole page. " +
-			"Address the element by its stable _id (read it from /kiln/world/pages.<path>). " +
+			"Address the element by its stable _id (read it with world_get, path pages.<path>). " +
 			"Non-destructive: page edits don't lose persisted data, no plan required. " +
 			"patch.op selects the operation: set_props (merge), replace_props, replace_subtree, " +
 			"remove, insert_before, insert_after, append_child. " +
 			"Pass if_match=<page.version> for optimistic concurrency; mismatch returns a conflict so you can refetch.",
 		Schema: object(map[string]any{
 			"path":       str("page path, e.g. /dashboard"),
-			"element_id": str("the _id of the target element from /kiln/world/pages.<path>"),
+			"element_id": str("the _id of the target element, as world_get lists it under path pages.<path>"),
 			"if_match":   map[string]any{"type": "integer", "description": "expected page.version; if mismatched, conflict"},
 			"patch": object(map[string]any{
 				"op": enum("set_props", "replace_props", "replace_subtree",
@@ -324,7 +325,7 @@ func entitySchema() map[string]any {
 func fieldSchema() map[string]any {
 	return object(map[string]any{
 		"name":          str(""),
-		"type":          enum("string", "text", "int", "float", "decimal", "bool", "enum", "uuid", "timestamp", "date", "json", "relation", "image", "file"),
+		"type":          enum(entity.FieldTypeNames()...),
 		"required":      boolean(),
 		"unique":        boolean(),
 		"default":       map[string]any{},
