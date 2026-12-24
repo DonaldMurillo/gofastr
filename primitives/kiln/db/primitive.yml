@@ -28,6 +28,10 @@ invariants:
     enforced_by:
       - test: kiln/db.TestRebuildRefusalPutsTableBack
       - test: kiln/live.TestDeleteUniqueFieldRebuildsTable
+  - id: rows-without-a-parent-hold-back-their-key
+    rule: A table Converge rebuilds gets no foreign key for a belongs-to relation while one of its rows names a parent that is not there. The row stays, the table's other keys are added, and the registry keeps the relation, so the next rebuild whose rows fit or a reload adds the key.
+    enforced_by:
+      - test: kiln/db.TestOrphanRowsWaitForTheirForeignKey
   - id: pragma-restore-discards-unconfirmed-conn
     rule: DropAllTables and onAlterConn read back restored foreign_keys and legacy_alter_table pragmas and poison the connection with driver.ErrBadConn if restoration cannot be confirmed.
     judge: Does this change return a pooled SQLite connection after toggling foreign_keys or legacy_alter_table without restoring, reading back, and discarding the connection on mismatch?
