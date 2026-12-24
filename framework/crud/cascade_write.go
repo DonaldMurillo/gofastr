@@ -143,8 +143,7 @@ func (ch *CrudHandler) childHandlerFor(target *entity.Entity) *CrudHandler {
 	return child
 }
 
-// linkWrite reads the pivot row a ManyToMany cascade inserts, keyed by
-// the pivot field each link column names, folded.
+// linkWrite is the pivot row a ManyToMany cascade inserts, by the field each column names, folded.
 func (ch *CrudHandler) linkWrite(cols map[string]any) fkWrite {
 	link := make(map[string]any, len(cols))
 	for c, v := range cols {
@@ -166,8 +165,7 @@ func (ch *CrudHandler) linkWrite(cols map[string]any) fkWrite {
 	}
 }
 
-// coerceLinkPK coerces a ManyToMany link id onto an Int key, refusing a
-// float that is not an exact integer.
+// coerceLinkPK binds a number as an Int key, refusing one that is no exact integer.
 func coerceLinkPK(reg entity.Registry, target *entity.Entity, targetPK string, fieldPrefix string, val any) (any, error) {
 	if target == nil || val == nil {
 		return val, nil
@@ -183,39 +181,19 @@ func coerceLinkPK(reg entity.Registry, target *entity.Entity, targetPK string, f
 		return val, nil
 	}
 
-	switch x := val.(type) {
-	case float64:
-		if i, ok := exactFloatInt64(x); ok {
-			return i, nil
-		}
-		if x == math.Trunc(x) && !math.IsNaN(x) && !math.IsInf(x, 0) {
-			return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: reasonBeyondPrecision}}}}
-		}
-		return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: schema.ReasonNotInteger}}}}
-	case float32:
-		if i, ok := exactFloatInt64(float64(x)); ok {
-			return i, nil
-		}
-		if float64(x) == math.Trunc(float64(x)) {
-			return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: reasonBeyondPrecision}}}}
-		}
-		return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: schema.ReasonNotInteger}}}}
-	case json.Number:
-		if i, err := x.Int64(); err == nil {
-			return i, nil
-		}
-		fl, err := x.Float64()
-		if err == nil {
-			if i, ok := exactFloatInt64(fl); ok {
-				return i, nil
-			}
-			if fl == math.Trunc(fl) {
-				return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: reasonBeyondPrecision}}}}
-			}
-		}
-		return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: schema.ReasonNotInteger}}}}
+	switch val.(type) {
+	case float64, float32, json.Number:
+	default:
+		return val, nil
 	}
-	return val, nil
+	c := intColumnValue(val)
+	if c.converted {
+		return c.value, nil
+	}
+	if c.refused.IsZero() {
+		c.refused = schema.ReasonNotInteger
+	}
+	return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: c.refused}}}}
 }
 
 // coercePKValue binds val as the type of ent's column colName.
@@ -267,6 +245,20 @@ func coercePKValue(reg entity.Registry, ent *entity.Entity, colName string, val 
 	return val
 }
 
+// childKey binds val as the target's key column; ok is false when no stored key can equal it.
+func (ch *CrudHandler) childKey(target *entity.Entity, targetPK string, val any) (key any, ok bool) {
+	key = coercePKValue(ch.Registry, target, targetPK, val)
+	switch key.(type) {
+	case map[string]any, []any:
+		return nil, false
+	case string, json.Number, float64, float32, bool:
+		return key, !slices.ContainsFunc(entity.ValueFields(ch.Registry, target), func(f schema.Field) bool {
+			return f.Name == targetPK && f.Type == schema.Int
+		})
+	}
+	return key, true
+}
+
 // checkChildOwnership refuses, with errNotFound, a child that is missing,
 // belongs to another parent, or is hidden from the caller.
 func (ch *CrudHandler) checkChildOwnership(ctx context.Context, r *http.Request, rel entity.Relation, target *entity.Entity, targetPK, fkCol string, childIDVal, parentID any) error {
@@ -299,7 +291,10 @@ func (ch *CrudHandler) checkChildOwnership(ctx context.Context, r *http.Request,
 	if err != nil {
 		return err
 	}
-	coercedChildID := coercePKValue(ch.Registry, target, targetPK, childIDVal)
+	coercedChildID, ok := ch.childKey(target, targetPK, childIDVal)
+	if !ok {
+		return fmt.Errorf("%w: child %s/%v names no row", errNotFound, target.GetName(), childIDVal)
+	}
 	coercedParentID := coercePKValue(ch.Registry, ch.Entity, parentPK, parentID)
 	q, allArgs := scopedTargetQuery(ctx, target, table, "1", conds, []any{coercedChildID, coercedParentID}, ch.Registry)
 	var belongs int
@@ -381,7 +376,10 @@ func (ch *CrudHandler) checkTargetRowScope(ctx context.Context, r *http.Request,
 	if err != nil {
 		return fmt.Errorf("target key %q: %w", targetPK, err)
 	}
-	coercedID := coercePKValue(ch.Registry, target, targetPK, idVal)
+	coercedID, ok := ch.childKey(target, targetPK, idVal)
+	if !ok {
+		return fmt.Errorf("%w: target %s/%v names no row", errNotFound, target.GetName(), idVal)
+	}
 	q, allArgs := scopedTargetQuery(ctx, target, table, query.QuoteKeyword(pkCol),
 		[]string{fmt.Sprintf("%s = $1", query.QuoteKeyword(pkCol))}, []any{coercedID}, ch.Registry)
 	var hit any
@@ -527,15 +525,14 @@ func (ch *CrudHandler) refuseHiddenDependents(ctx context.Context, body map[stri
 	return nil
 }
 
-// childColumns keys a cascade child's body by column, by the rule its
-// parent's body used; m is not modified.
+// childColumns keys a child's body by column as its parent's was, leaving m as it is.
 func (ch *CrudHandler) childColumns(r *http.Request, field string, m map[string]any) (map[string]any, error) {
 	if inProcess(r) {
 		out := maps.Clone(m)
 		if err := ch.bodyColumns(out); err != nil {
 			return nil, fmt.Errorf("%s: %w", field, err)
 		}
-		return out, nil
+		return ch.dropBlankGeneratedKey(out), nil
 	}
 	seen := make(map[string]string, len(m))
 	for _, k := range slices.Sorted(maps.Keys(m)) {
@@ -547,11 +544,28 @@ func (ch *CrudHandler) childColumns(r *http.Request, field string, m map[string]
 		}
 		seen[col] = k
 	}
-	return ch.unconvertMapKeys(m), nil
+	return ch.dropBlankGeneratedKey(ch.wholeKeys(ch.unconvertMapKeys(m))), nil
 }
 
-// processBelongsToCascadeWrites writes BelongsTo children before the
-// parent and sets the parent's foreign keys to them.
+func (ch *CrudHandler) dropBlankGeneratedKey(body map[string]any) map[string]any {
+	for _, col := range ch.keyCols() {
+		if v := body[col]; (v == nil || v == "") && ch.fieldByName(col).AutoGenerate != schema.AutoNone {
+			delete(body, col)
+		}
+	}
+	return body
+}
+
+func (ch *CrudHandler) wholeKeys(body map[string]any) map[string]any {
+	for _, col := range ch.keyCols() {
+		if key, err := coerceLinkPK(ch.Registry, ch.Entity, col, col, body[col]); err == nil && key != nil {
+			body[col] = key
+		}
+	}
+	return body
+}
+
+// processBelongsToCascadeWrites writes BelongsTo children first and points the parent at them.
 func (ch *CrudHandler) processBelongsToCascadeWrites(ctx context.Context, r *http.Request, body map[string]any, isUpdate bool) (map[string]any, error) {
 	if ch.Entity == nil || len(ch.Entity.Config.Relations) == 0 {
 		return nil, nil
