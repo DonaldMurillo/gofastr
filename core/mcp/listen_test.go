@@ -378,6 +378,53 @@ func TestListenGracefulClosure(t *testing.T) {
 	}
 }
 
+// slowClose holds back the write that ends a listen stream until release closes, as a client that stopped reading does.
+type slowClose struct {
+	http.ResponseWriter
+	release <-chan struct{}
+}
+
+func (w slowClose) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w slowClose) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), `"resultType":"complete"`) {
+		<-w.release
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+// A client whose stream was evicted reconnects on the same URI before the old stream finished closing. The old
+// stream's late close releases only its own holds, so the new stream still gets the URI's updates.
+func TestEvictedListenLeavesReplacementSubscribed(t *testing.T) {
+	s := modernServer(t)
+	s.SetSSESeatCap(1)
+	s.SetSSESeatOverflow(SeatOverflowEvictOldest)
+	release, closed := make(chan struct{}), make(chan struct{}, 2)
+	h := s.ServeSSE("/mcp")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(slowClose{ResponseWriter: w, release: release}, r)
+		closed <- struct{}{}
+	}))
+	t.Cleanup(srv.Close)
+
+	first := openListen(t, srv.URL, listenBody(`"a"`, `{"resourceSubscriptions":["r://a"]}`))
+	first.next(t)
+	second := openListen(t, srv.URL, listenBody(`"b"`, `{"toolsListChanged":true,"resourceSubscriptions":["r://a"]}`))
+	second.next(t)
+	close(release)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the evicted stream never closed")
+	}
+
+	s.NotifyResourceUpdated("r://a")
+	s.NotifyToolsListChanged()
+	if got := second.next(t); got["method"] != "notifications/resources/updated" {
+		t.Fatalf("the open stream listening on r://a got %v first, want its notifications/resources/updated", got["method"])
+	}
+}
+
 // A listen refused at the seat cap answers 429 with a JSON-RPC error body, like its other refusals.
 func TestListenSeatRefusalIsJSON(t *testing.T) {
 	s, srv := listenServer(t)

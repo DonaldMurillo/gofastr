@@ -60,6 +60,10 @@ invariants:
     rule: Every frame write runs under a write deadline, so a client that stops reading ends the event pump instead of blocking it.
     enforced_by:
       - test: framework/experimental/harness/control/ws.TestEventPumpLeavesStalledClient
+  - id: subscribed-before-the-101
+    rule: A socket is attached and subscribed to its session's events before the 101 answer is written, so a client that has its 101 receives every event published after it.
+    enforced_by:
+      - test: framework/experimental/harness/control/ws.TestWSSubscribesBeforeItAnswersTheUpgrade
   - id: ws-resume
     rule: A numeric lastEventId replays the events after it before going live.
     enforced_by:

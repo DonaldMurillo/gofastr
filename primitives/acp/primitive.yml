@@ -13,6 +13,10 @@ invariants:
       - test: core/acp.TestServeRejectsDuplicateEnvelopeKeys
       - test: core/acp.TestSweepEnvelopeRefusesUnknownKey
       - test: core/acp.TestEnvelopeRefusesInvalidRequest
+  - id: every-answer-has-an-id
+    rule: Every answer the server writes has an id member, and a -32700 answer to a frame whose id could not be read has a null one.
+    enforced_by:
+      - test: core/acp.TestParseErrorCarriesAnID
   - id: params-refuse-ambiguous-keys
     rule: Every params decode runs decodeParams, which refuses a duplicate or case-folded key pair at any depth and tolerates unknown fields; a refused request is answered -32602 under its id, and a session/cancel notification whose params are refused is ignored.
     enforced_by:

@@ -65,6 +65,10 @@ invariants:
     rule: A resume whose push config names a different taskId than the addressed task is refused -32602 before anything is stored.
     enforced_by:
       - test: core/a2a.TestResumeMismatchedPushTaskID32602
+  - id: resume-context-matches-task
+    rule: A SendMessage or SendStreamingMessage that names a task and a contextId other than that task's is refused -32602 before anything is stored, and one that names only the task takes the task's contextId.
+    enforced_by:
+      - test: core/a2a.TestResumeMismatchedContextID32602
   - id: run-outlives-its-request
     rule: A run's context drops the request's cancellation and ends at TaskTimeout or Shutdown, so a blocking SendMessage whose client hangs up returns at once while the run carries on, and a run CancelTask halted before it started never calls its handler.
     enforced_by:
