@@ -60,7 +60,7 @@ Key runtime guarantees:
 ## Common mistakes
 
 - **Sending `session/*` before `initialize`:** rejected with `-32600`; clients must negotiate first.
-- **Sending loose JSON-RPC envelopes:** frames missing `"jsonrpc": "2.0"` or carrying invalid IDs are rejected with `-32600`.
+- **Sending loose JSON-RPC envelopes:** frames missing `"jsonrpc": "2.0"` or carrying invalid IDs are rejected with `-32600`. A line that is not one JSON object with known, unrepeated keys is rejected with `-32700`. Its `id` is the frame's own when it could be read and `null` otherwise.
 - **Ignoring `ctx` inside `Session.Prompt`:** `session/prompt` cannot reply with `stopReason: "cancelled"` until `Prompt` returns.
 - **Treating cancellation as a JSON-RPC error:** cancellation resolves normally with `stopReason: "cancelled"`.
 - **Expecting the server to invoke client `fs/*` or `terminal/*` methods:** `core/acp` never calls them and advertises none.

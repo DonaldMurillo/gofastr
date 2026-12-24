@@ -497,6 +497,9 @@ few lines, and link the PR or the docs page for the rest.
 - **Markdown list items may start with a code block, heading, quote, table or
   nested list.** A code block there came out as plain text followed by an
   empty box, and the others kept their markers.
+- **The ACP server's answer to a line it cannot parse has an `id`.** JSON-RPC
+  requires one, `null` when the request's own could not be read, and it was
+  missing.
 - **The webhook management routes answer `400` when a request body breaks
   off.** They answered `413`, as if the body were too large.
 - **A process module that answers and exits right away has its answer
@@ -553,10 +556,17 @@ few lines, and link the PR or the docs page for the rest.
 - **Web Bot Auth no longer refuses a signed request because another one hung
   up.** Requests from one agent share a fetch of its key directory. When the
   first of them left early, the others got its error and a 403.
+- **A harness WebSocket client gets every event sent after it connects.**
+  The server answered the upgrade before it subscribed the socket to the
+  session, so an event published right after the 101 was lost.
 - **A failed queue job on Postgres is retried whatever its error says.** An
   error quoting invalid UTF-8 made Postgres refuse the update, so the job
   stayed claimed until its lease ran out. A NUL in a stored job error now
   reads as `U+FFFD`, not `%00`.
+- **The A2A server refuses a message that names one conversation's task and
+  another's `contextId`.** It used to add the message to the task and run
+  it. It now answers `-32602` and the task stays paused; leaving
+  `contextId` out still works. See [A2A](framework/docs/content/a2a.md).
 - **A failed inbound webhook on Postgres is marked failed whatever its
   error says.** An error quoting a NUL byte or invalid UTF-8 made Postgres
   refuse the whole update, so the event stayed `processing` or `received`.
@@ -569,6 +579,10 @@ few lines, and link the PR or the docs page for the rest.
   where that parameter had another value. A signature that gives the name
   unencoded is now refused. See
   [Web Bot Auth](framework/docs/content/web-bot-auth.md).
+- **An MCP client that reconnects its `subscriptions/listen` stream keeps
+  getting resource updates.** If the old stream finished closing after the
+  new one opened on the same URI, the new stream silently stopped
+  receiving `notifications/resources/updated`.
 - **An inbound webhook whose sender hangs up is still recorded.** When the
   sender closed the connection just as its event was queued,
   `webhook.IngestHandler` lost the event's dedupe key with
