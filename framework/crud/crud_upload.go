@@ -355,6 +355,23 @@ var derivedColumnSuffixes = struct {
 	variants:    "_variants",
 }
 
+// DerivedColumns names the sibling columns, declared or not, derived from f's
+// stored file: an Image's BlurHash, placeholder and variants, or a File's variants.
+func DerivedColumns(f schema.Field) []string {
+	switch f.Type {
+	case schema.Image:
+		return []string{
+			f.Name + derivedColumnSuffixes.blurHash,
+			f.Name + derivedColumnSuffixes.placeholder,
+			f.Name + derivedColumnSuffixes.variants,
+		}
+	case schema.File:
+		return []string{f.Name + derivedColumnSuffixes.variants}
+	default:
+		return nil
+	}
+}
+
 func applyDerivedColumns(ent *entity.Entity, field string, d *file.ImageDerivatives, body map[string]any) {
 	declared := make(map[string]schema.FieldType, len(ent.GetFields()))
 	for _, f := range ent.GetFields() {
@@ -419,14 +436,7 @@ func (ch *CrudHandler) validateMediaURLs(body map[string]any) error {
 	return nil
 }
 
-// isSafeMediaURL admits what urlsafe.Resource admits, minus any value
-// containing "..".
-func isSafeMediaURL(s string) bool {
-	if strings.Contains(s, "..") {
-		return false
-	}
-	return urlsafe.OK(s, urlsafe.Resource)
-}
+func isSafeMediaURL(s string) bool { return urlsafe.Media(s) }
 
 type savedKeyLedger struct {
 	upload.Storage

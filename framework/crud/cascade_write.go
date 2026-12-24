@@ -267,6 +267,20 @@ func coercePKValue(reg entity.Registry, ent *entity.Entity, colName string, val 
 	return val
 }
 
+// childKey binds val as the target's key column; ok is false when no stored key can equal it.
+func (ch *CrudHandler) childKey(target *entity.Entity, targetPK string, val any) (key any, ok bool) {
+	key = coercePKValue(ch.Registry, target, targetPK, val)
+	switch key.(type) {
+	case map[string]any, []any:
+		return nil, false
+	case string, json.Number, float64, float32, bool:
+		return key, !slices.ContainsFunc(entity.ValueFields(ch.Registry, target), func(f schema.Field) bool {
+			return f.Name == targetPK && f.Type == schema.Int
+		})
+	}
+	return key, true
+}
+
 // checkChildOwnership refuses, with errNotFound, a child that is missing,
 // belongs to another parent, or is hidden from the caller.
 func (ch *CrudHandler) checkChildOwnership(ctx context.Context, r *http.Request, rel entity.Relation, target *entity.Entity, targetPK, fkCol string, childIDVal, parentID any) error {
@@ -299,7 +313,10 @@ func (ch *CrudHandler) checkChildOwnership(ctx context.Context, r *http.Request,
 	if err != nil {
 		return err
 	}
-	coercedChildID := coercePKValue(ch.Registry, target, targetPK, childIDVal)
+	coercedChildID, ok := ch.childKey(target, targetPK, childIDVal)
+	if !ok {
+		return fmt.Errorf("%w: child %s/%v names no row", errNotFound, target.GetName(), childIDVal)
+	}
 	coercedParentID := coercePKValue(ch.Registry, ch.Entity, parentPK, parentID)
 	q, allArgs := scopedTargetQuery(ctx, target, table, "1", conds, []any{coercedChildID, coercedParentID}, ch.Registry)
 	var belongs int
@@ -381,7 +398,10 @@ func (ch *CrudHandler) checkTargetRowScope(ctx context.Context, r *http.Request,
 	if err != nil {
 		return fmt.Errorf("target key %q: %w", targetPK, err)
 	}
-	coercedID := coercePKValue(ch.Registry, target, targetPK, idVal)
+	coercedID, ok := ch.childKey(target, targetPK, idVal)
+	if !ok {
+		return fmt.Errorf("%w: target %s/%v names no row", errNotFound, target.GetName(), idVal)
+	}
 	q, allArgs := scopedTargetQuery(ctx, target, table, query.QuoteKeyword(pkCol),
 		[]string{fmt.Sprintf("%s = $1", query.QuoteKeyword(pkCol))}, []any{coercedID}, ch.Registry)
 	var hit any
@@ -535,7 +555,7 @@ func (ch *CrudHandler) childColumns(r *http.Request, field string, m map[string]
 		if err := ch.bodyColumns(out); err != nil {
 			return nil, fmt.Errorf("%s: %w", field, err)
 		}
-		return out, nil
+		return ch.dropBlankGeneratedKey(out), nil
 	}
 	seen := make(map[string]string, len(m))
 	for _, k := range slices.Sorted(maps.Keys(m)) {
@@ -547,7 +567,25 @@ func (ch *CrudHandler) childColumns(r *http.Request, field string, m map[string]
 		}
 		seen[col] = k
 	}
-	return ch.unconvertMapKeys(m), nil
+	return ch.dropBlankGeneratedKey(ch.wholeKeys(ch.unconvertMapKeys(m))), nil
+}
+
+func (ch *CrudHandler) dropBlankGeneratedKey(body map[string]any) map[string]any {
+	for _, col := range ch.keyCols() {
+		if v := body[col]; (v == nil || v == "") && ch.fieldByName(col).AutoGenerate != schema.AutoNone {
+			delete(body, col)
+		}
+	}
+	return body
+}
+
+func (ch *CrudHandler) wholeKeys(body map[string]any) map[string]any {
+	for _, col := range ch.keyCols() {
+		if key, err := coerceLinkPK(ch.Registry, ch.Entity, col, col, body[col]); err == nil && key != nil {
+			body[col] = key
+		}
+	}
+	return body
 }
 
 // processBelongsToCascadeWrites writes BelongsTo children before the

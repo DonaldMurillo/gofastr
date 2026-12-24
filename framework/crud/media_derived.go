@@ -22,16 +22,41 @@ func (ch *CrudHandler) resetImageDerived(ctx context.Context, req *http.Request,
 	if len(key) == 0 {
 		return nil, nil, nil
 	}
-	var columns []string
+	var images []schema.Field
 	fields := make(map[string]schema.Field)
 	for _, field := range ch.Entity.GetFields() {
 		fields[field.Name] = field
 		if _, sent := body[field.Name]; sent && field.Type == schema.Image && sets(field) {
-			columns = append(columns, field.Name)
+			images = append(images, field)
 		}
 	}
-	if len(columns) == 0 {
+	if len(images) == 0 {
 		return nil, nil, nil
+	}
+	previous, err := ch.storedImages(ctx, req, key, images)
+	if err != nil || previous == nil {
+		return nil, nil, err
+	}
+	cleared := make(map[string]bool)
+	sources := make([]imageSource, 0, len(images))
+	for index, image := range images {
+		var value any
+		if previous[index].Valid {
+			value = previous[index].String
+		}
+		sources = append(sources, imageSource{column: image.Name, value: value})
+		replacement, _ := body[image.Name].(string)
+		if replacement != previous[index].String {
+			ch.clearDerived(ctx, image, fields, body, sets, cleared)
+		}
+	}
+	return cleared, sources, nil
+}
+
+func (ch *CrudHandler) storedImages(ctx context.Context, req *http.Request, key []any, images []schema.Field) ([]sql.NullString, error) {
+	columns := make([]string, len(images))
+	for index, image := range images {
+		columns[index] = image.Name
 	}
 	condition, args := ch.keyCond(key)
 	selectRow := query.Select(columns...).From(ch.Entity.GetTable()).Where(condition, args...)
@@ -48,34 +73,23 @@ func (ch *CrudHandler) resetImageDerived(ctx context.Context, req *http.Request,
 	}
 	if err := ch.conn(ctx).QueryRowContext(ctx, statement, args...).Scan(destinations...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, nil
+			return nil, nil
 		}
-		return nil, nil, fmt.Errorf("read image derivatives source: %w", err)
+		return nil, fmt.Errorf("read image derivatives source: %w", err)
 	}
-	cleared := make(map[string]bool)
-	sources := make([]imageSource, 0, len(columns))
-	for index, column := range columns {
-		var value any
-		if previous[index].Valid {
-			value = previous[index].String
-		}
-		sources = append(sources, imageSource{column: column, value: value})
-		replacement, _ := body[column].(string)
-		if replacement == previous[index].String {
+	return previous, nil
+}
+
+func (ch *CrudHandler) clearDerived(ctx context.Context, image schema.Field, fields map[string]schema.Field, body map[string]any, sets func(schema.Field) bool, cleared map[string]bool) {
+	for _, name := range DerivedColumns(image) {
+		field, declared := fields[name]
+		if !declared || !ch.updateSets(WithServerWrites(ctx), field, true) || !ch.upsertSetsGuarded(ctx, name, true) {
 			continue
 		}
-		for _, suffix := range []string{derivedColumnSuffixes.blurHash, derivedColumnSuffixes.placeholder, derivedColumnSuffixes.variants} {
-			name := column + suffix
-			field, declared := fields[name]
-			if !declared || !ch.updateSets(WithServerWrites(ctx), field, true) || !ch.upsertSetsGuarded(ctx, name, true) {
-				continue
-			}
-			if _, sent := body[name]; sent && sets(field) {
-				continue
-			}
-			body[name] = nil
-			cleared[name] = true
+		if _, sent := body[name]; sent && sets(field) {
+			continue
 		}
+		body[name] = nil
+		cleared[name] = true
 	}
-	return cleared, sources, nil
 }

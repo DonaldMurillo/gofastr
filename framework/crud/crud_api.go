@@ -34,7 +34,7 @@ func syntheticRequest(ctx context.Context, method, path string) *http.Request {
 // bodyColumns renames, in place, each key of an in-process body to the
 // column it names: a wire key, or a key MarshalEntity derived, by its
 // camel then its snake form. Two keys naming one column are refused. A
-// Date column's Go midnight becomes its YYYY-MM-DD.
+// Date column's Go midnight becomes its YYYY-MM-DD, a whole-float key its integer.
 func (ch *CrudHandler) bodyColumns(body map[string]any) error {
 	snap := ch.snapshot()
 	named := make(map[string]string, len(body))
@@ -61,6 +61,7 @@ func (ch *CrudHandler) bodyColumns(body map[string]any) error {
 			body[col] = goDate(body[col])
 		}
 	}
+	ch.wholeKeys(body)
 	return nil
 }
 

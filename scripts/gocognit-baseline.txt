@@ -1670,7 +1670,6 @@
 26 framework/crud/crud.go (*CrudHandler).convertKey
 16 framework/crud/crud_api.go (*CrudHandler).BatchUpdateMany
 18 framework/crud/crud_api.go (*CrudHandler).scopedSelect
-28 framework/crud/crud_batch.go (*CrudHandler).BatchUpdate
 17 framework/crud/crud_batch.go checkEnvelopeKeys
 16 framework/crud/crud_cursor.go (*CrudHandler).cursorAnchor
 52 framework/crud/crud_cursor.go (*CrudHandler).serveCursorList
@@ -1693,8 +1692,6 @@
 38 framework/crud/decimal_sqlite_digits_test.go TestDecimalSQLiteRefusesDigitsItWouldDrop
 26 framework/crud/decimal_sum_test.go TestSQLiteDecimalSumIsExact
 18 framework/crud/dialect_cache_test.go TestDialectMemoDoesNotKeepADatabaseAlive
-25 framework/crud/eager_filtered.go loadBelongsToFiltered
-16 framework/crud/eager_filtered.go loadHasManyFiltered
 36 framework/crud/eager_filtered.go loadIncludeNode
 69 framework/crud/error_wire_keys_test.go TestCascadeErrorsUseEachTargetsWireKeys
 31 framework/crud/error_wire_keys_test.go TestWriteErrorsUseWireKeys
@@ -1742,7 +1739,6 @@
 56 framework/crud/media_cleanup_security_test.go TestImageChangeClearsDerivedColumns
 68 framework/crud/media_cleanup_security_test.go TestImageDerivedSourceRaceRefused
 30 framework/crud/media_cleanup_security_test.go TestImageSourceGuardsUsePortableSQL
-26 framework/crud/media_derived.go (*CrudHandler).resetImageDerived
 20 framework/crud/media_provenance.go (*CrudHandler).rowObjects
 25 framework/crud/multipart_blank_bool_test.go TestMultipartBlankBoolIsNotFalse
 68 framework/crud/multipart_wire_security_test.go TestMultipartWireNames
@@ -1768,7 +1764,6 @@
 44 framework/crud/readhooks.go (*CrudHandler).applyChildReadHooksUnder
 17 framework/crud/readhooks.go attachedRows
 36 framework/crud/readhooks.go reattachHookResults
-19 framework/crud/relation_keys.go belongsToFKs
 20 framework/crud/relations_sweep_test.go TestRelationsSweepReplacedChildRowsReachTheParents
 18 framework/crud/require_read_security_test.go TestRequireReadRefusesAsListRoute
 16 framework/crud/restore_purge_test.go TestRestoreOneHooksAuditOpAndEvent

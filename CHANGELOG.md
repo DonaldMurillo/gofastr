@@ -550,6 +550,9 @@ few lines, and link the PR or the docs page for the rest.
 - **`gofastr migrate force` works on a tracking table an older build left
   half upgraded.** The table had the group column but still a key on the
   version alone, so a dirty migration could not be cleared.
+- **Including a relation works for any number of rows.** `ListAll` without a
+  limit, or `EagerLoad` with a long id list, failed with "too many SQL
+  variables" past 32,766 rows on SQLite (65,535 on Postgres).
 - **An upload still being received when `LocalStorage`'s base folder is moved
   or replaced is stored in the folder now at that path.** It went into the old
   folder, and `Save` reported it stored.
@@ -558,12 +561,18 @@ few lines, and link the PR or the docs page for the rest.
   `/` or `:` or starting with `*`, a dictionary member with parameters and no
   value, and a list of inner lists, so a correct signature was answered as
   invalid.
+- **A nested child sent with an id its key cannot hold answers 404,** such as
+  text for an integer key. It answered 500 on Postgres, and an object or a
+  list as the id answered 500 on SQLite too.
 - **Subscribing a webhook again under the same ID keeps its first creation
   date on the memory store too.** `Subscribe` now answers the creation date
   and creator the store holds, on every store.
 - **`gofastr migrate up --create-db` accepts an existing database named like
   `my-app`.** It refused the name before checking that the database was
   there. `EnsureDatabase` still refuses to create such a name.
+- **A nested many-to-many child sent with an empty id is created**, as the
+  other relation types already did. The whole write answered 404, or 500 on
+  Postgres with an integer id. `null` works too.
 - **`CreateMigrationsTable` leaves an older tracking table usable.** Called
   from a runner with migration groups, it added the group column without its
   key, so `Force` from a runner without groups failed.
@@ -589,6 +598,13 @@ few lines, and link the PR or the docs page for the rest.
   writes.** Saving a copy read before its secret was rotated brought the old
   secret back. It answers `ErrConflict` now. `NewSQLStore` moves such rows
   to revision 1.
+- **`UpsertOne` finds its row by a float id when the body has a masked value
+  or a file key.** Such an id, at a million or more, was refused as another
+  owner's row when a `BeforeGet` hook checked ids. On Postgres a
+  `json.Number` like `3e6` gave a driver error.
+- **Nested and batch updates find a row whose integer id arrives as a
+  float.** An id of a million or more, from `json.Unmarshal` or written `3e6`,
+  answered not found for a row that exists.
 - **Web Bot Auth verifies `@target-uri` behind a proxy that ends TLS.** With
   the proxy in `AppConfig.TrustedProxies`, the signed address was still
   checked as `http`, so a correct `https` signature got a 403. An address
