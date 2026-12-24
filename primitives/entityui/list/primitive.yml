@@ -121,6 +121,10 @@ invariants:
     enforced_by:
       - test: framework/entityui.TestFilterRowsKeepTermsPastTheCap
       - test: framework/entityui.TestFilterRowsKeepUnrowableTerms
+  - id: a-filter-too-large-to-split-stays-in-the-box
+    rule: Where the drawn rows and the box would together post a filter past the parser's node or depth limit, the query box draws no row and holds the whole filter, so applying the page unchanged never drops it.
+    enforced_by:
+      - test: framework/entityui.TestFilterRowsKeepAFilterAtTheLimit
 decisions:
   - id: bad-url-state-warns
     date: 2026-11-17
