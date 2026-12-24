@@ -57,6 +57,14 @@ invariants:
       - test: core/yaml.TestParseSubsetRejectsUnsupportedSyntax
       - test: core/yaml.TestFlowMapValueErrMatches
       - test: core/yaml.TestCompactNestedListRefused
+  - id: block-scalars-refused
+    rule: A block-context value that is a block scalar header, | or > with an optional indentation digit and + or -, is an error at that header whether or not lines follow it, never the text of the header.
+    enforced_by:
+      - test: core/yaml.TestBlockScalarHeadersRefused
+  - id: inline-list-ends-at-its-bracket
+    rule: An inline list ends at the unquoted ] that balances its opening bracket, and text after it is an error at that text, never part of an item.
+    enforced_by:
+      - test: core/yaml.TestInlineListEndsAtItsClosingBracket
   - id: core-schema-scalars
     rule: Scalars resolve by the YAML 1.2 core schema, so true, false and null are recognised only in lower, title or upper case, yes and on stay strings, a float needs a decimal fraction or exponent with no hex or underscores, and an out-of-range float is an error.
     enforced_by:
