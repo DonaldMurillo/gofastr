@@ -443,36 +443,71 @@ type FileDiagnostic struct {
 	Diag Diagnostic
 }
 
-// DuplicateTokenValues runs GOFASTR1821 across a program.
-func DuplicateTokenValues(app []AppTokenAt, builtins map[string]string) []FileDiagnostic {
-	type slot struct{ cat, value string }
-	owners := map[slot]string{}
+type tokenPairSlot struct{ cat, light, dark string }
+type tokenLightSlot struct{ cat, light string }
+
+func indexBuiltinTokenValues(builtins map[string]string) (map[tokenPairSlot]string, map[tokenLightSlot]string) {
+	owners := map[tokenPairSlot]string{}
+	builtinLight := map[tokenLightSlot]string{}
 	for _, k := range slices.Sorted(maps.Keys(builtins)) {
 		if strings.Contains(k, ".") || style.BareKeyword(builtins[k]) {
 			continue
 		}
-		s := slot{style.TokenCategory(k), strings.ToLower(strings.TrimSpace(builtins[k]))}
-		if _, taken := owners[s]; !taken {
-			owners[s] = k
+		cat := style.TokenCategory(k)
+		light := strings.ToLower(strings.TrimSpace(builtins[k]))
+		dark := strings.ToLower(strings.TrimSpace(builtins["dark."+k]))
+		effDark := dark
+		if effDark == "" {
+			effDark = light
+		}
+		ps := tokenPairSlot{cat, light, effDark}
+		if _, taken := owners[ps]; !taken {
+			owners[ps] = k
+		}
+		ls := tokenLightSlot{cat, light}
+		if _, taken := builtinLight[ls]; !taken {
+			builtinLight[ls] = k
 		}
 	}
+	return owners, builtinLight
+}
+
+// DuplicateTokenValues runs GOFASTR1821 across a program.
+func DuplicateTokenValues(app []AppTokenAt, builtins map[string]string) []FileDiagnostic {
+	owners, builtinLight := indexBuiltinTokenValues(builtins)
 	var out []FileDiagnostic
 	for _, a := range app {
 		v := strings.TrimSpace(a.Token.Light)
 		if style.BareKeyword(v) {
 			continue
 		}
-		s := slot{style.TokenCategory(a.Token.Key), strings.ToLower(v)}
-		if prev, taken := owners[s]; taken {
+		cat := style.TokenCategory(a.Token.Key)
+		light := strings.ToLower(v)
+		dark := strings.ToLower(strings.TrimSpace(a.Token.Dark))
+		effDark := dark
+		if effDark == "" {
+			effDark = light
+		}
+		ps := tokenPairSlot{cat, light, effDark}
+		prev, taken := owners[ps]
+		fallback := false
+		if !taken && dark == "" {
+			prev, taken = builtinLight[tokenLightSlot{cat, light}]
+			fallback = taken
+		}
+		if taken {
 			out = append(out, FileDiagnostic{File: a.File, Diag: Diagnostic{
 				Rule: RuleDuplicateTokenValue, Severity: SeverityError,
 				Line: a.Token.Pos.Line, Col: a.Token.Pos.Col,
 				Message: fmt.Sprintf("--%s has the value of --%s (%s); read var(--%s), or give --%s a value of its own",
 					a.Token.Key, prev, v, prev, a.Token.Key),
 			}})
+			if fallback {
+				owners[ps] = a.Token.Key
+			}
 			continue
 		}
-		owners[s] = a.Token.Key
+		owners[ps] = a.Token.Key
 	}
 	return out
 }
