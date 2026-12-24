@@ -54,6 +54,9 @@ prepare() {
   git fetch --quiet --no-tags origin \
     "+refs/heads/$base:refs/claude-review/base" \
     "+refs/pull/$PR/head:refs/claude-review/head"
+  # The label comes after the last edit of the description, which CI may not have seen.
+  "$(dirname "$0")/session-links.sh" body <"$OUT/description.txt"
+  "$(dirname "$0")/session-links.sh" commits refs/claude-review/base..refs/claude-review/head
   : >"$OUT/files.txt"
   : >"$OUT/lines.tsv"
   git -c core.quotePath=false diff --no-color --no-ext-diff --no-textconv --find-renames \

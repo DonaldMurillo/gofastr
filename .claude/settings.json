@@ -1,4 +1,7 @@
 {
+  "attribution": {
+    "sessionUrl": false
+  },
   "permissions": {
     "deny": [
       "Bash(git push --force *)",
@@ -31,6 +34,16 @@
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/merge-gate.sh",
             "timeout": 120
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|mcp__.*(github|pull_request|issue|comment)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/session-links.sh hook",
+            "timeout": 20
           }
         ]
       }
