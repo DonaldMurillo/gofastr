@@ -29,6 +29,21 @@ invariants:
     rule: Text with no font or glyph, a script set right to left or with joined or stacked letters, an image with no source, one past 268435456 pixels or 65535 on a side, a color it cannot read, a picture past 16777216 pixels and a blur that takes in more than 134217728 are errors, never a gap in the picture.
     enforced_by:
       - test: framework/experimental/canvas/canvaspng.TestRefusals
+  - id: flat-transforms-draw-nothing
+    rule: A transform that flattens the picture to a line draws nothing on every processor. Its determinant can be a rounding error instead of 0, so one within 1e-15 of its larger product counts as 0.
+    enforced_by:
+      - test: framework/experimental/canvas/canvaspng.TestFlattenedDrawingsAreBlank
+      - test: framework/experimental/canvas/canvaspng.TestNearlyFlatDrawingsAreDrawn
+  - id: flat-stays-flat
+    rule: Once a transform has flattened the picture to a line, no later turn or stretch makes it paint again, whatever rounding leaves in the determinant. Restore and ResetTransform end it.
+    enforced_by:
+      - test: framework/experimental/canvas/canvaspng.TestFlattenedDrawingsAreBlank
+      - test: framework/experimental/canvas/canvaspng.TestFlatnessEndsWithItsTransform
+  - id: undone-stretches-draw
+    rule: A stretch whose determinant is too large or too small for a float64 does not flatten the picture for good. Nothing draws or erases under it, and undoing it draws as before.
+    enforced_by:
+      - test: framework/experimental/canvas/canvaspng.TestUndoneStretchesDraw
+      - test: framework/experimental/canvas/canvaspng.TestHugeStretchesAreBlank
   - id: odd-drawings-finish
     rule: A drawing with extreme coordinates, dashes, transforms or blurs finishes without a panic, and an image drawn again at the same size is not resized again. What a stroke holds grows with the part of it in the picture and not with the number of times it crosses a row, and one with over 4,000,000 corners in the picture is an error. Dashes too many to draw one by one are drawn longer and keep their shade to within a few percent, caps included; ones long enough to see keep their length until there are twice as many, or until the outline has over 4,000,000 corners. Of an image larger than a picture may be, only what can be seen is resized, and an image is read a row at a time. Letters outside the picture are not drawn, and a text of over 10,000 characters is an error.
     enforced_by:

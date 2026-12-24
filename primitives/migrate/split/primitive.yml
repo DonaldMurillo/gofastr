@@ -14,6 +14,11 @@ invariants:
     enforced_by:
       - test: core/migrate.TestPG_NoTxRunsEachStatement
       - test: core/migrate.TestSweepMigrateSQLiteNoTxTriggerIsOneExec
+  - id: failed-sqlite-body-leaves-a-clean-connection
+    rule: When a NoTransaction body fails on SQLite, a transaction it left open is rolled back and foreign_keys and legacy_alter_table go back to what they were, before the migration lock is released and the connection returns to the pool. A body does not run when those settings cannot be read.
+    enforced_by:
+      - test: core/migrate.TestFailedNoTxBodyLeavesTheConnectionClean
+      - test: core/migrate.TestNoTxBodyNeedsTheSettingsItMayChange
   - id: one-sql-lexer
     rule: sqllex is the one reader of quoted strings, block comments and dollar tags for both the statement splitter and internal/sqlredact.
     enforced_by:

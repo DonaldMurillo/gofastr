@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/webhook"
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
@@ -317,7 +318,8 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
-		writeFail(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
+		status, phrase := bodylimit.ReadRefusal(err)
+		writeFail(w, r, status, phrase)
 		return false
 	}
 	if err := handler.UnmarshalStrict(body, dst); err != nil {

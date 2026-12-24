@@ -37,6 +37,8 @@ if ! echo "$commit_msg" | grep -qE "$pattern"; then
   exit 1
 fi
 
+"${0%/*}/../scripts/session-links.sh" message "$commit_msg_file" || exit 1
+
 # Check for trailing period
 if echo "$commit_msg" | grep -qE "\.$"; then
   printf "  ${RED}✗${NC} Commit message should not end with a period\n"

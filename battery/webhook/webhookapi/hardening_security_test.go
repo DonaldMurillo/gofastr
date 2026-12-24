@@ -2,6 +2,8 @@ package webhookapi
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/webhook"
@@ -74,6 +77,30 @@ func TestBodyGuards(t *testing.T) {
 	}
 	if all, _ := e.store.ListSubscribers(context.Background()); len(all) != 0 {
 		t.Errorf("a refused body stored %d webhooks", len(all))
+	}
+}
+
+// A body that fails to read is 400 and stores nothing; 413 is only for one
+// past the cap.
+func TestBodyReadFailureNamesTheUnreadableBody(t *testing.T) {
+	e := newEnv(t, nil)
+	id := e.create(alice, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`)["id"].(string)
+	for _, c := range []struct{ method, path string }{
+		{http.MethodPost, "/webhooks"},
+		{http.MethodPatch, "/webhooks/" + id},
+		{http.MethodPost, "/webhooks/" + id + "/rotate-secret"},
+	} {
+		body := io.MultiReader(strings.NewReader(`{"url":`), iotest.ErrReader(errors.New("malformed chunked encoding")))
+		req := httptest.NewRequest(c.method, c.path, body)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, req.WithContext(alice.ctx(req.Context())))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"reason":"body_unreadable"`) {
+			t.Errorf("%s %s with a body that fails to read = %d %s, want 400 body_unreadable", c.method, c.path, rec.Code, rec.Body)
+		}
+	}
+	if all, _ := e.store.ListSubscribers(context.Background()); len(all) != 1 {
+		t.Errorf("a refused body left %d webhooks, want the 1 made before", len(all))
 	}
 }
 

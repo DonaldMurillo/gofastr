@@ -178,6 +178,11 @@ To commit without the review, or to overrule a block after reading
 it, commit with `GOFASTR_SKIP_COMMIT_REVIEW=1` and say why in the commit
 message. `.claude/skills/review-gate/SKILL.md` covers the rest.
 
+The hooks and CI refuse a link to a Claude Code session in a commit message
+or a PR description: this repository is public. If a hook stops you, reword
+the commit. Turn the links off for your own sessions elsewhere with
+`"attribution": {"sessionUrl": false}` in `~/.claude/settings.json`.
+
 ## Commit style
 
 Conventional-ish, matching the existing log and `CHANGELOG.md`

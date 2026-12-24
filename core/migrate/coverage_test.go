@@ -135,7 +135,7 @@ func TestEnsureDatabase_BadDSNAndName(t *testing.T) {
 }
 
 func TestPostgresAdminDSN_BadURL(t *testing.T) {
-	if _, _, err := postgresAdminDSN("postgres://%zz"); err == nil {
+	if _, _, err := postgresAdminDSN("postgres", "postgres://%zz"); err == nil {
 		t.Error("expected url.Parse error")
 	}
 }

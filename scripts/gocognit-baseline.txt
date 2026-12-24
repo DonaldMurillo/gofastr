@@ -129,8 +129,6 @@
 23 battery/cache/memory_bench_test.go BenchmarkMemoryCacheSetCapacity
 17 battery/cache/memory_expiry_test.go TestMemoryCacheExpiryHeapTracksEntryChanges
 20 battery/cache/memory_expiry_test.go TestMemoryCachePopsExpiredHeapEntriesAtCapacity
-39 battery/cache/middleware.go CacheMiddlewareWithLimit
-24 battery/cache/middleware.go originTTL
 29 battery/cache/redis_negative_ttl_security_test.go TestRedisCache_NegativeTTLNotImmortal
 23 battery/cache/ttl_rule_test.go TestSetTTLRuleIsShared
 17 battery/desktop/appstate/appstate_test.go TestFlushRacingTimerWholeFile
@@ -404,7 +402,6 @@
 25 battery/semantic/routes.go indexHandler
 26 battery/semantic/semantic.go Open
 16 battery/semantic/semantic_security_test.go TestChunkLinearTime
-27 battery/semantic/storable.go loneSurrogateEscape
 17 battery/semantic/storable_security_test.go TestAddMetadataMatchesStoredJSON
 44 battery/semantic/storable_security_test.go TestOpenKeepsLegacyTextOutOfKeywordIndex
 17 battery/semantic/store_flat.go (*FlatStore).Candidates
@@ -504,7 +501,6 @@
 17 battery/webhook/settle_claim_fence_test.go TestStaleDeadSettleKeepsReplay
 16 battery/webhook/settle_claim_fence_test.go TestStaleRetryKeepsLiveLease
 16 battery/webhook/settle_claim_fence_test.go TestStaleSettleRecreatesNoReapedRow
-19 battery/webhook/sql.go (*SQLStore).ensureTables
 36 battery/webhook/sqlite_claim_concurrency_test.go TestSQLiteClaimConcurrentNoBusy
 20 battery/webhook/sqlite_utc_test.go TestSQLiteFencesHoldWithZonedClock
 23 battery/webhook/webhook.go (*Manager).PublishScopedFunc
@@ -981,7 +977,6 @@
 17 codegen/config.go decodeGenerators
 17 codegen/config.go validateConfig
 18 codegen/fileset.go EnsureNoSymlinkPath
-47 codegen/fileset.go WriteFiles
 17 codegen/fileset_test.go TestWriteFiles_ConflictRefuse
 16 codegen/provenance.go ReadMarker
 38 codegen/runner.go (*Registry).Run
@@ -1287,7 +1282,6 @@
 24 core/fanout/subscriber_queue.go dropOldestQueue
 19 core/featureflag/sweep_featureflag_test.go TestSweepFeatureflagStoreParity
 22 core/handler/bind.go Bind
-18 core/handler/bind.go collectJSONTagsSeen
 31 core/handler/bind.go collectTagged
 17 core/handler/bind.go setField
 18 core/handler/bind_tool_parity_test.go TestBindAndToolParamsAgree
@@ -1375,7 +1369,6 @@
 37 core/migrate/migrate_security_test.go TestForceDoesNotRefreshDriftedChecksum
 16 core/migrate/pg_integration_more_test.go TestRT_LegacyTrackingTableBackfill
 16 core/migrate/pg_integration_more_test.go TestRT_PartialFailureIsAtomic
-17 core/migrate/runner.go (*Migrator).Force
 16 core/migrate/runner.go (*Migrator).Status
 21 core/migrate/sqlite_crossproc_security_test.go TestSQLiteUpStaleReadWaitsNotFails
 30 core/moduleproto/callback_log_security_test.go TestDispatchPanicsAreLogged
@@ -2029,7 +2022,6 @@
 16 framework/experimental/harness/skill/registry_symlink_security_test.go TestSkillTreeSymlinkEscapeRefused
 24 framework/experimental/harness/skill/skillmd/skillmd.go parseFrontmatter
 17 framework/experimental/harness/slash/slash.go splitArgs
-18 framework/experimental/harness/tool/builtins/bash.go (bashImpl).Run
 18 framework/experimental/harness/tool/builtins/glob.go doublestarRec
 44 framework/experimental/harness/tool/builtins/grep.go (Grep).Run
 16 framework/experimental/harness/tool/builtins/read_unix_test.go TestReadAndEditRefuseNonRegularFiles
@@ -3042,7 +3034,6 @@
 22 internal/linuxbundle/open_linux.go OpenDirectory
 35 internal/linuxbundle/open_linux_test.go TestOpenDirectoryRefusesAnUnsafeChain
 48 internal/localstoragetest/localstoragetest.go (Suite).RefusesMidResolvePlant
-50 internal/pgtest/searchpath.go splitKeywordValueDSN
 23 internal/primitives/lint.go (*linter).decisions
 32 internal/retired/scan.go Scan
 36 internal/retired/scan.go scanAttrs

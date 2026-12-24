@@ -391,6 +391,9 @@ few lines, and link the PR or the docs page for the rest.
   `imports` entry from a `primitive.yml`, or a package from its `from` list,
   did not appear among the rule edits, so a change could drop the ban it broke
   without the reviewer seeing it. The agent stop hook reports it too.
+- On SQLite, a hand-written `NoTransaction` migration that fails inside its own `BEGIN`
+  no longer holds the migration lock for a minute, or leaves the database locked with
+  foreign keys off. The open transaction is rolled back and the settings are put back.
 - Entities whose relations point at each other can be created on Postgres.
   Boot stopped with `relation "..." does not exist`. Auto-migrate,
   `DiffSchema` and `migrate generate` now create the tables first and add the
@@ -482,6 +485,73 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr upgrade --apply` no longer leaves a compiled program in an app
   whose only package is `main`. Delete the file named after your module if
   it left one.
+- A JSON body or an MCP tool param can no longer set a field that only a
+  `header`, `query` or `path` tag names. An input made only of embedded structs,
+  such as `struct { PathID; UpdateBody }`, let the body replace the id from the
+  path. Nested structs, maps, lists at the top and keys in another case were
+  open too. Such a key is a 400, as it already was
+  [elsewhere](framework/docs/content/core-packages.md).
+- A JSON field answers 400 naming the field for a value Postgres `jsonb` cannot
+  store: a number with more than 131072 digits before the decimal point or
+  16383 after it, or half of a surrogate pair (`\ud800`) in JSON sent as text.
+  Postgres answered 500, and SQLite, which stored such values, now refuses them
+  too.
+- `gofastr generate --no-clean`, and a run whose write fails halfway, no
+  longer lose track of generated files, so the next clean run removes the
+  ones whose generator is gone. A list of files (`.codegen-manifest.json`)
+  that cannot be read now stops a `--no-clean` run instead of being replaced.
+- `gofastr migrate up --create-db` accepts every way a Postgres address can
+  name its database: a quoted or spaced `dbname`, and `?dbname=` in a URL.
+  An address that names two now creates the one the driver connects to.
+- **The webhook management routes answer `400` when a request body breaks
+  off.** They answered `413`, as if the body were too large.
+- **`gofastr migrate` no longer crashes on some non-English comments while it
+  repairs owner keys on SQLite.** It panicked when a hand-written table had a
+  letter such as the Turkish `ı` before `REFERENCES`, and refused a table with
+  `ɐ` there.
+- **The page cache drops a page when the write that changed it panics.** A
+  handler that saved its change and then panicked left the old page cached
+  until it expired.
+- **`CacheMiddleware` sends `Age` on a cache hit.** Without it, a browser
+  counted `max-age` from the hit and could keep a page almost twice as long
+  as the handler allowed.
+- **`CacheMiddleware` does not store a page that was read before a write
+  evicted it.** A slow `GET` that finished after the write put the old page
+  back, and anonymous visitors got it until it expired.
+- **`gofastr migrate generate` counts hand-written files such as `0007.sql`
+  and `0007-backfill.sql`.** It gave their number out again, and
+  `gofastr migrate up` then refused the directory.
+- **`gofastr migrate force` works on a tracking table an older build left
+  half upgraded.** The table had the group column but still a key on the
+  version alone, so a dirty migration could not be cleared.
+- **Subscribing a webhook again under the same ID keeps its first creation
+  date on the memory store too.** `Subscribe` now answers the creation date
+  and creator the store holds, on every store.
+- **`gofastr migrate up --create-db` accepts an existing database named like
+  `my-app`.** It refused the name before checking that the database was
+  there. `EnsureDatabase` still refuses to create such a name.
+- **`CreateMigrationsTable` leaves an older tracking table usable.** Called
+  from a runner with migration groups, it added the group column without its
+  key, so `Force` from a runner without groups failed.
+- **A webhook subscriber stored before an upgrade is guarded against stale
+  writes.** Saving a copy read before its secret was rotated brought the old
+  secret back. It answers `ErrConflict` now. `NewSQLStore` moves such rows
+  to revision 1.
+- **A failed queue job on Postgres is retried whatever its error says.** An
+  error quoting invalid UTF-8 made Postgres refuse the update, so the job
+  stayed claimed until its lease ran out. A NUL in a stored job error now
+  reads as `U+FFFD`, not `%00`.
+- **A failed inbound webhook on Postgres is marked failed whatever its
+  error says.** An error quoting a NUL byte or invalid UTF-8 made Postgres
+  refuse the whole update, so the event stayed `processing` or `received`.
+  The new `textsafe.StorableText` rewrites such text for the outbox,
+  inbound events and stored delivery responses. A NUL in a stored delivery
+  response now reads as `U+FFFD`, not `%00`.
+- **An inbound webhook whose sender hangs up is still recorded.** When the
+  sender closed the connection just as its event was queued,
+  `webhook.IngestHandler` lost the event's dedupe key with
+  `SQLInboundStore`, so the resend ran the event twice. An event the queue
+  refused stayed `received` instead of `failed`.
 - **Fixes from three timed first-app runs** ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)):
   - Hooks no longer receive the `_csrf` form field.
   - An in-process write or a hook may set a Timestamp to a `time.Time`.
@@ -676,6 +746,9 @@ few lines, and link the PR or the docs page for the rest.
   end a call that had a data channel and video. A change of network
   while both sides added video could also end the call or lose a video.
   See [WebRTC](framework/docs/content/rtc.md).
+- An app that stops while a process module is still starting waits for that
+  module and stops it. An app whose port was taken could exit first and leave
+  the module's `gofastr-module-*` directory in the temp folder.
 
 ## [0.102.0] - 2026-12-20
 

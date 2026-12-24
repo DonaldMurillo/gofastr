@@ -204,6 +204,7 @@ type ProcessModuleSupervisor struct {
 	closed  atomic.Bool
 	closeCh chan struct{}
 	wg      sync.WaitGroup
+	spawns  sync.WaitGroup
 
 	loopsStarted atomic.Bool
 
@@ -295,11 +296,14 @@ func NewProcessModuleSupervisor(cfg SupervisorConfig) (*ProcessModuleSupervisor,
 // Closed reports whether Close or Drain has run.
 func (s *ProcessModuleSupervisor) Closed() bool { return s.closed.Load() }
 
-// Close stops the loops, kills every running child and reaps it until ctx
-// ends; reaping removes the child's scratch dir. It is idempotent and leaves
-// the store open.
+// Close stops the loops, kills every running child, one still starting
+// included, and reaps it until ctx ends; reaping removes the child's scratch
+// dir. It is idempotent and leaves the store open.
 func (s *ProcessModuleSupervisor) Close(ctx context.Context) error {
 	slots := s.stopLoops(ctx)
+	if slots == nil {
+		return nil
+	}
 	var killed []RunningChild
 	for _, sl := range slots {
 		sl.mu.Lock()
@@ -309,18 +313,25 @@ func (s *ProcessModuleSupervisor) Close(ctx context.Context) error {
 		}
 		sl.mu.Unlock()
 	}
-	reaped := make(chan struct{})
-	go func() {
+	waitUntilDone(ctx, func() {
 		for _, c := range killed {
 			_ = c.Wait()
 		}
-		close(reaped)
+		s.spawns.Wait()
+	})
+	return nil
+}
+
+func waitUntilDone(ctx context.Context, wait func()) {
+	done := make(chan struct{})
+	go func() {
+		wait()
+		close(done)
 	}()
 	select {
-	case <-reaped:
+	case <-done:
 	case <-ctx.Done():
 	}
-	return nil
 }
 
 func (s *ProcessModuleSupervisor) stopLoops(ctx context.Context) []*moduleSlot {
@@ -336,23 +347,21 @@ func (s *ProcessModuleSupervisor) stopLoops(ctx context.Context) []*moduleSlot {
 	s.mu.Unlock()
 	for _, sl := range slots {
 		close(sl.done)
+		sl.mu.Lock()
+		sl.supersedeSpawnLocked()
+		sl.mu.Unlock()
 	}
-	waitCh := make(chan struct{})
-	go func() {
-		s.wg.Wait()
-		close(waitCh)
-	}()
-	select {
-	case <-waitCh:
-	case <-ctx.Done():
-	}
+	waitUntilDone(ctx, s.wg.Wait)
 	return slots
 }
 
 // Drain closes the supervisor and drains every child at once, each within
-// min(DrainPerModule, ctx's remaining budget). Later calls do nothing.
+// min(DrainPerModule, ctx's budget), twice that if starting. It runs once.
 func (s *ProcessModuleSupervisor) Drain(ctx context.Context) error {
 	slots := s.stopLoops(ctx)
+	if slots == nil {
+		return nil
+	}
 
 	deadline, ok := ctx.Deadline()
 	remaining := s.cfg.DrainPerModule
@@ -372,6 +381,9 @@ func (s *ProcessModuleSupervisor) Drain(ctx context.Context) error {
 		})
 	}
 	wg.Wait()
+	spawnCtx, cancel := context.WithTimeout(ctx, remaining)
+	defer cancel()
+	waitUntilDone(spawnCtx, s.spawns.Wait)
 	return nil
 }
 
@@ -1040,12 +1052,19 @@ func drainReason(s ProcessState) string {
 func (sl *moduleSlot) spawnAsync(desired DesiredState) {
 	ctx, cancel := context.WithCancel(context.Background())
 	sl.mu.Lock()
+	if sl.sup.closed.Load() {
+		sl.mu.Unlock()
+		cancel()
+		return
+	}
+	sl.sup.spawns.Add(1)
 	sl.supersedeSpawnLocked()
 	seq := sl.spawnSeq
 	sl.spawnCancel = cancel
 	sl.mu.Unlock()
 	sl.setState(StateStarting)
 	go func() {
+		defer sl.sup.spawns.Done()
 		defer cancel()
 		defer func() {
 			if r := recover(); r != nil {
