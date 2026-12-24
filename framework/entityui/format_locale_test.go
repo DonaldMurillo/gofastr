@@ -49,6 +49,7 @@ func TestDecimalShowsColumnScale(t *testing.T) {
 	plain := schema.Field{Name: "amount", Type: schema.Decimal}
 	cents := schema.Field{Name: "amount", Type: schema.Decimal, RawType: "numeric(10, 2)"}
 	whole := schema.Field{Name: "amount", Type: schema.Decimal, RawType: "DECIMAL(12,0)"}
+	small := schema.Field{Name: "amount", Type: schema.Decimal, RawType: "NUMERIC(3,5)"}
 	ratio := schema.Field{Name: "ratio", Type: schema.Float}
 	for _, tc := range []struct {
 		f        schema.Field
@@ -60,6 +61,7 @@ func TestDecimalShowsColumnScale(t *testing.T) {
 		{cents, "0.0049", "0.00"},
 		{cents, "19.5", "19.50"},
 		{whole, "7.6", "8"},
+		{small, "0.00123", "0.00123"},
 		{ratio, "0.125", "0.125"},
 	} {
 		if got := decimal(en, tc.f, tc.in); got != tc.want {
