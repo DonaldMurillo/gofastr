@@ -1,5 +1,5 @@
-// Package needs is a trial in which a hook or a page lists what it may touch
-// as the fields of its second parameter, and the compiler refuses the rest.
+// Package needs is a trial in which a hook, a page, an action or a job lists what it may
+// touch as the fields of its second parameter, and the compiler refuses the rest.
 package needs
 
 import (
@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -29,57 +30,96 @@ var (
 )
 
 // Host is what New uses of an app; *framework.App satisfies it.
-type Host interface {
+type Host[O any] interface {
 	HookRegistry(entity string) *hook.HookRegistry
 	CrudHandler(entity string) (*crud.CrudHandler, error)
+	InTx(ctx context.Context, fn func(context.Context, *sql.Tx) error, opts ...O) error
 }
 
-// App registers hooks and pages whose second parameter is their row of needs.
+// App registers functions whose second parameter is their row of needs.
 type App struct {
-	host     Host
+	hooks    func(entity string) *hook.HookRegistry
+	handler  func(entity string) (*crud.CrudHandler, error)
+	inTx     func(context.Context, func(context.Context) error) error
 	db       *sql.DB
 	entities entity.Registry
 
-	mu    sync.Mutex
-	sites []*site
+	mu      sync.Mutex
+	sites   []*site
+	queue   Queue
+	senders []sender
 }
 
 // New returns an App over host, its DB and its Registry. Pass its Check to the host's WithSeed.
-func New(host Host, pool *sql.DB, entities entity.Registry) *App {
-	return &App{host: host, db: pool, entities: entities}
+func New[O any](host Host[O], pool *sql.DB, entities entity.Registry) *App {
+	return &App{hooks: host.HookRegistry, handler: host.CrudHandler, db: pool, entities: entities,
+		inTx: func(ctx context.Context, fn func(context.Context) error) error {
+			return host.InTx(ctx, func(ctx context.Context, _ *sql.Tx) error { return fn(ctx) })
+		}}
 }
+
+const (
+	kindHook   = "hook"
+	kindPage   = "page"
+	kindAction = "action"
+	kindJob    = "job"
+
+	verbRead     = "read"
+	verbReadAs   = "read as caller"
+	verbWrite    = "write"
+	verbCreateAs = "create as caller"
+	verbUpdateAs = "update as caller"
+	verbEnqueue  = "enqueue"
+	verbSend     = "send"
+)
 
 // Effect is one thing a row lets its function do.
 type Effect struct {
-	Verb    string   `json:"verb"` // "read", "read as caller" or "write"
-	Table   string   `json:"table"`
+	Verb    string   `json:"verb"` // "read", "write", "enqueue", "send", or "read", "create" or "update as caller"
+	Table   string   `json:"table,omitempty"`
 	Columns []string `json:"columns,omitempty"` // what a write may set
+	To      string   `json:"to,omitempty"`      // the job, or where a message goes
 	With    string   `json:"with"`              // the Go type that names it
+	Then    []string `json:"then,omitempty"`    // what it sets off: the job, or the entity's write hooks
 }
 
-// Site is one hook or page and everything it can reach.
+func (e Effect) String() string {
+	verb, as := strings.CutSuffix(e.Verb, " as caller")
+	text := verb + " " + e.Table + e.To
+	if as {
+		text += " as its caller"
+	}
+	return text + " through " + e.With
+}
+
+// Site is one function and everything it can reach.
 type Site struct {
-	Kind    string   `json:"kind"` // "after create", "after update", "after delete" or "page"
-	Name    string   `json:"name"` // the entity, or the page's name
+	Kind    string   `json:"kind"` // "after create", "after update", "after delete", "page", "action" or "job"
+	Name    string   `json:"name"` // the entity, or the name it was registered with
 	Func    string   `json:"func"`
 	Effects []Effect `json:"effects"`
 }
 
 type site struct {
 	Site
-	row  reflect.Type
-	plan atomic.Pointer[[]grant]
+	kind  string // of the constants above
+	row   reflect.Type
+	plan  atomic.Pointer[[]grant]
+	hook  hook.HookType
+	takes reflect.Type // the payload of a job
+	work  func(context.Context, []byte) error
+	sends bool // a job that can Send, so it runs in no transaction
 }
 
 func (a *App) add(kind, name string, row reflect.Type, fn any) *site {
-	s := &site{Site: Site{Kind: kind, Name: name, Func: runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name()}, row: row}
+	s := &site{kind: kind, Site: Site{Kind: kind, Name: name, Func: runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name()}, row: row}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sites = append(a.sites, s)
 	return s
 }
 
-// Sites lists what each hook and page can reach, once Check has passed.
+// Sites lists what each function can reach, once Check has passed.
 func (a *App) Sites() []Site {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -98,7 +138,7 @@ func (a *App) Sites() []Site {
 // AddTool registers the read-only app_needs tool, which returns Sites.
 func (a *App) AddTool(server *mcp.Server) error {
 	return server.RegisterTool("app_needs",
-		"List what each hook and page registered through needs can read and write, by table and column.",
+		"List what each hook, page, action and job registered through needs can read, write, queue and send, and what that sets off.",
 		map[string]any{"type": "object"},
 		func(context.Context, map[string]any) (any, error) { return map[string]any{"sites": a.Sites()}, nil },
 		mcp.WithAnnotations(mcp.Annotations{ReadOnlyHint: mcp.Bool(true)}))
@@ -128,8 +168,9 @@ func (a *App) AfterDelete[N, T any](entity string, fn func(context.Context, N, C
 }
 
 func (a *App) after[N, T any](on hook.HookType, kind, entity string, fn func(context.Context, N, Change[T]) error) {
-	s := a.add(kind, entity, reflect.TypeFor[N](), fn)
-	a.host.HookRegistry(entity).RegisterHook(on, func(ctx context.Context, data any) error {
+	s := a.add(kindHook, entity, reflect.TypeFor[N](), fn)
+	s.Kind, s.hook = kind, on
+	a.hooks(entity).RegisterHook(on, func(ctx context.Context, data any) error {
 		c, row, err := changeOf[T](ctx, data)
 		if err != nil {
 			return fmt.Errorf("needs: %s %s: %w", kind, entity, err)
@@ -165,16 +206,15 @@ func changeOf[T any](ctx context.Context, data any) (c Change[T], row map[string
 // Page binds fn to its row and returns what a screen's Load, a tab or an
 // http.Handler calls. A page's row may not write.
 func (a *App) Page[N, I, O any](name string, fn func(context.Context, N, I) (O, error)) func(context.Context, I) (O, error) {
-	s := a.add("page", name, reflect.TypeFor[N](), fn)
+	s := a.add(kindPage, name, reflect.TypeFor[N](), fn)
 	return func(ctx context.Context, in I) (O, error) {
 		return run(a, s, &scope{ctx: ctx}, func(ctx context.Context, n N) (O, error) { return fn(ctx, n, in) })
 	}
 }
 
-// scope is one call. Every capability in its row points at it.
 type scope struct {
 	ctx  context.Context
-	db   *sql.DB
+	app  *App
 	site *site
 	over atomic.Bool
 
@@ -189,7 +229,7 @@ func run[N, O any](a *App, s *site, sc *scope, fn func(context.Context, N) (O, e
 		var none O
 		return none, fmt.Errorf("needs: %s %s has not passed Check; give App.Check to the host's WithSeed", s.Kind, s.Name)
 	}
-	sc.db, sc.site = a.db, s
+	sc.app, sc.site = a, s
 	defer sc.over.Store(true)
 	v := reflect.ValueOf(&row).Elem()
 	for i := range *plan {
