@@ -72,7 +72,7 @@ func fractionDigits(f schema.Field) int {
 }
 
 func columnScale(f schema.Field, unbounded int) int {
-	if _, scale, bounded := schema.DecimalColumn(f); bounded {
+	if scale, ok := schema.DecimalScale(f); ok {
 		return scale
 	}
 	return unbounded

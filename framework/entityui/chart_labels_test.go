@@ -100,16 +100,18 @@ func TestChartLabelsReadLikeTheList(t *testing.T) {
 				schema.Field{Name: "ok", Type: schema.Bool},
 				schema.Field{Name: "day", Type: schema.Date},
 				schema.Field{Name: "n", Type: schema.Int},
+				schema.Field{Name: "price", Type: schema.Decimal},
 			),
 			Exposure: &entity.ExposureConfig{Public: true},
+			Display:  &entity.DisplayConfig{Fields: map[string]entity.FieldDisplay{"price": {Input: "money"}}},
 		}},
 		map[string][]map[string]any{"things": {
-			{"id": "t1", "stage": "past_due", "ok": true, "day": "2026-01-02", "n": -3},
+			{"id": "t1", "stage": "past_due", "ok": true, "day": "2026-01-02", "n": -3, "price": "-5"},
 		}})
 	ctx := x.userCtx("/dash", "", "u1")
 	list := listHTML(t, x.ui.List("things"), ctx)
 	for field, want := range map[string]string{
-		"stage": "Past due", "ok": "Yes", "day": "Jan 2, 2026", "n": "-3",
+		"stage": "Past due", "ok": "Yes", "day": "Jan 2, 2026", "n": "-3", "price": "-$5.00",
 	} {
 		if !strings.Contains(list, want) {
 			t.Fatalf("the list does not show %s as %q:\n%s", field, want, list)
