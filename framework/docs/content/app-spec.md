@@ -44,6 +44,8 @@ Rejected with line/column errors:
 - **Inline/flow maps** (`{type: relation, to: users}` is invalid — always use indented `key: value` lines)
 - Anchors, aliases, block scalars (`key: |`, `key: >-`; write the text on one line, in double quotes with `\n` for a line break), YAML tags (`!env`, `!!str` — quote literal `"!important"`), and invalid UTF-8 strings
 - Non-boolean constraint flags: `fields[].required`, `fields[].unique`, and `indices[].unique` accept only booleans or `"true"`/`"false"` (not `yes`, `on`, or `1`)
+- Numbers in quotes or in words: `fields[].min` and `fields[].max`, `max_list_limit`, a block's `level` and `limit`, and a seed's `count` and `weights` take a plain number (`200`, not `"200"`). All but `min` and `max` must be whole numbers
+- A field whose `min` and `max` no value fits, such as `min: 10` with `max: 3`, or a negative `max` on a string: they bound the length of a string or text field, and the value of a number
 
 Quote hex/octal-looking string values (for example `values: ["0x01", "0x02"]`) so YAML 1.2 does not parse them as integers.
 
@@ -274,10 +276,11 @@ seed:
         closed: 1
 ```
 
-- `rows:` are written by hand. Each row sets every required field that has no default. A `null` counts as no value, even where the field has a default. A unique value appears once, compared as the app stores it: the decimals `1` and `"1.0"` are one value, and so are two timestamps that name one moment. `min` and `max` hold for a whole number in quotes too. An `image` or `file` value is an `http` or `https` URL with no `..` in it, since a seed uploads nothing. On SQLite a decimal with a fraction has at most 15 significant digits.
+- `rows:` are written by hand. Each row sets every required field that has no default. An entity's state field that a row leaves out starts at the first of its `initial` values. A `null` counts as no value, even where the field has a default. A unique value appears once, compared as the app stores it: the decimals `1` and `"1.0"` are one value, and so are two timestamps that name one moment. `min` and `max` hold for a whole number in quotes too. An `image` or `file` value is an `http` or `https` URL with no `..` in it, since a seed uploads nothing. On SQLite a decimal with a fraction has at most 15 significant digits.
 - A relation names a row that is seeded before it, by a value the row holds: `plan_id: "@plans.name=Team"`. The app puts that row's id in its place. A read-only field holds its default there, whatever the row says, unless it is the entity's state field or a stamp of it; a hidden field finds no row. A plain id works too, when the other row sets its own `id`. `gofastr validate` refuses a value that no earlier row holds, unless a hook on that entity or an `after_create` hook may supply the row.
 - `count:` generates that many rows. Text, numbers and enums stay inside the field's `min` and `max`, and a unique field gets a different value on each row. An optional field that no generated value fits (a `pattern`, or a unique field with no values left) stays blank.
 - `count:` fills no relation, date, timestamp, JSON or file field. If one is required and has no default, write `rows:` instead.
+- Rows of an entity with an `owner_field` belong to the admin the app creates, so seeding one needs `app.auth.enabled: true`, `app.admin.seed_email` and `app.admin.seed_password`.
 - An entity with a `before_create` hook is not checked for missing or repeated values, since the hook may set them.
 
 ## Custom endpoints (`endpoints:`)

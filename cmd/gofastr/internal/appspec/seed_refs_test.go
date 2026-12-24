@@ -104,11 +104,12 @@ func TestSeedAcceptsAReferenceARowMayAnswer(t *testing.T) {
 func TestSeedReferenceReadsTheStoredValue(t *testing.T) {
 	const states = "    states:\n      field: v\n      initial: [std]\n      transitions:\n        - key: go\n          from: [std]\n          to: given\n"
 	for name, tc := range map[string]struct{ entity, field string }{
-		"plain":                 {"", "default: std"},
-		"read-only":             {"", "default: std; read_only: true"},
-		"hidden":                {"", "default: std; hidden: true"},
-		"read-only state":       {states, "default: std; read_only: true"},
-		"read-only state guide": {states + "      advisory: true\n", "default: std; read_only: true"},
+		"plain":                   {"", "default: std"},
+		"read-only":               {"", "default: std; read_only: true"},
+		"hidden":                  {"", "default: std; hidden: true"},
+		"read-only state":         {states, "default: std; read_only: true"},
+		"read-only state guide":   {states + "      advisory: true\n", "default: std; read_only: true"},
+		"state guide, no default": {states + "      advisory: true\n", "read_only: true"},
 	} {
 		for _, value := range []string{"std", "given"} {
 			t.Run(name+" "+value, func(t *testing.T) {

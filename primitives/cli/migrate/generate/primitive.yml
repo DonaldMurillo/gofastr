@@ -11,6 +11,10 @@ invariants:
       - test: cmd/gofastr/internal/migratecmd.TestMigrateGenerateFollowsTheSpecDriver
       - test: cmd/gofastr/internal/migratecmd.TestMigrateGenerateRefusesSpecDriverWithoutDialect
       - test: cmd/gofastr/internal/migratecmd.TestMigrateGenerateRefusesUnknownDriver
+  - id: spec-keyword-dsn-needs-a-driver
+    rule: An app spec whose app.db.url is a Postgres keyword string and which names no app.db.driver is refused, and no file is written, unless --db or --driver names the dialect.
+    enforced_by:
+      - test: cmd/gofastr/internal/migratecmd.TestGenerateRefusesKeywordDSNWithoutDriver
   - id: drops-are-named
     rule: After writing a file, generate warns with every DROP TABLE and DROP COLUMN in its Up section, a SQLite rebuild's dropped column included, and ignores drops inside string literals, quoted identifiers, comments, routine bodies and the Down section.
     enforced_by:
