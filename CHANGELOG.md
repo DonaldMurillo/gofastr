@@ -25,6 +25,30 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
+  whose record was that long looked as if it had never been logged.
+
+- **A chart grouped by a relation shows names, not ids.** The label is the
+  related record's title, or its id when the caller cannot read that record.
+  A number keeps its minus sign, and a date or yes/no value reads as it does
+  in the list.
+
+- **A bulk action works on more than 1,000 selected records.** It answered
+  500, and a list page of more than 1,000 rows showed none of its related
+  records' names. Both read every id in one query, past the list limit.
+
+- **A list filter with more than ten terms survives Apply.** The query box
+  drew a row for every term but read back only ten, so pressing Apply
+  without a change dropped the rest and the excluded rows came back.
+
+- **The record drawer steps in the order its list shows.** With
+  `ColumnsMenu`, a list ignores a sort on a column the reader hid, but the
+  drawer's previous and next kept using it.
+
+## [0.103.0] - 2026-12-24
+
 ### Added
 
 - **Experimental: hooks, pages, routes and jobs that list what they may
@@ -435,8 +459,6 @@ few lines, and link the PR or the docs page for the rest.
   older entries were left out. It read only the last few hundred lines, so a request
   ID from earlier was not found. `log_filter` and `log_recent` also keep entries with a
   level of your own, such as `ERROR+4`.
-- The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
-  whose record was that long looked as if it had never been logged.
 - `gofastr semantic clear <path>` stops with exit code 2. It ignored the path and
   deleted the index of the current folder. `semantic stats <path>` stops too, and
   `stats` works when `GOFASTR_URL` ends in a slash.
@@ -678,10 +700,6 @@ few lines, and link the PR or the docs page for the rest.
   `key: |` or `key: >-` with nothing under it was stored as the text `|` or
   `>-`, and `[a] [b]` read as one item. Both are now errors with the line and
   column.
-- **A chart grouped by a relation shows names, not ids.** The label is the
-  related record's title, or its id when the caller cannot read that record.
-  A number keeps its minus sign, and a date or yes/no value reads as it does
-  in the list.
 - **Web Bot Auth skips a directory key it cannot use, such as X25519.** One
   such key made the agent's whole key directory unusable, so every signed
   request from it was refused in require mode.
@@ -725,9 +743,6 @@ few lines, and link the PR or the docs page for the rest.
 - **Web Bot Auth no longer refuses a signed request because another one hung
   up.** Requests from one agent share a fetch of its key directory. When the
   first of them left early, the others got its error and a 403.
-- **A bulk action works on more than 1,000 selected records.** It answered
-  500, and a list page of more than 1,000 rows showed none of its related
-  records' names. Both read every id in one query, past the list limit.
 - **A harness WebSocket client gets every event sent after it connects.**
   The server answered the upgrade before it subscribed the socket to the
   session, so an event published right after the 101 was lost.
@@ -739,12 +754,6 @@ few lines, and link the PR or the docs page for the rest.
   another's `contextId`.** It used to add the message to the task and run
   it. It now answers `-32602` and the task stays paused; leaving
   `contextId` out still works. See [A2A](framework/docs/content/a2a.md).
-- **A list filter with more than ten terms survives Apply.** The query box
-  drew a row for every term but read back only ten, so pressing Apply
-  without a change dropped the rest and the excluded rows came back.
-- **The record drawer steps in the order its list shows.** With
-  `ColumnsMenu`, a list ignores a sort on a column the reader hid, but the
-  drawer's previous and next kept using it.
 - **A failed inbound webhook on Postgres is marked failed whatever its
   error says.** An error quoting a NUL byte or invalid UTF-8 made Postgres
   refuse the whole update, so the event stayed `processing` or `received`.
