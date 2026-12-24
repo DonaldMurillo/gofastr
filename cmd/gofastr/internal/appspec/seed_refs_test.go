@@ -1,8 +1,13 @@
 package appspec
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // seedRefSpec seeds people, then tasks; a row of either is one line, its keys
@@ -92,4 +97,54 @@ func TestSeedAcceptsAReferenceARowMayAnswer(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A create skips the value a row gives a read-only or hidden field, so the
+// framework is asked which value the row holds and whether a reference finds it.
+func TestSeedReferenceReadsTheStoredValue(t *testing.T) {
+	const states = "    states:\n      field: v\n      initial: [std]\n      transitions:\n        - key: go\n          from: [std]\n          to: given\n"
+	for name, tc := range map[string]struct{ entity, field string }{
+		"plain":                 {"", "default: std"},
+		"read-only":             {"", "default: std; read_only: true"},
+		"hidden":                {"", "default: std; hidden: true"},
+		"read-only state":       {states, "default: std; read_only: true"},
+		"read-only state guide": {states + "      advisory: true\n", "default: std; read_only: true"},
+	} {
+		for _, value := range []string{"std", "given"} {
+			t.Run(name+" "+value, func(t *testing.T) {
+				bp, refused := validateSeedSpec(t, seedBootSpec(tc.entity,
+					"      - name: v; type: enum; values: [std, given]; "+tc.field+"\n      - name: before_id; type: relation; to: tasks\n",
+					"    rows:\n      - title: One; v: given\n      - title: Two; before_id: \"@tasks.v="+value+"\"\n"))
+				if found := seedReferenceFinds(t, bp, value); (refused == nil) != found {
+					t.Errorf("validate says %v; the app finds the row: %v", refused, found)
+				}
+			})
+		}
+	}
+}
+
+// seedReferenceFinds creates bp's first seed row and looks it up by v as the generated app does.
+func seedReferenceFinds(t *testing.T, bp AppSpec, value string) bool {
+	t.Helper()
+	cfg, err := bp.Entities[0].Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := sqltest.OpenMemory(t)
+	a := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
+	a.Entity("tasks", cfg)
+	a.WithAuditLog(framework.AuditConfig{})
+	if err := framework.AutoMigrate(db, a.Registry); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := a.CrudHandler("tasks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := framework.WithStateOverride(context.Background(), "seed")
+	if _, err := ch.CreateOne(ctx, bp.Seed[0].Rows[0]); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ch.ListAll(ctx, framework.ListOptions{Filters: []filter.ParsedFilter{{Field: "v", Op: filter.OpEq, Value: value}}, Limit: 1})
+	return err == nil && len(rows) == 1
 }
