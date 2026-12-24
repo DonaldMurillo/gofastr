@@ -409,6 +409,8 @@ few lines, and link the PR or the docs page for the rest.
   older entries were left out. It read only the last few hundred lines, so a request
   ID from earlier was not found. `log_filter` and `log_recent` also keep entries with a
   level of your own, such as `ERROR+4`.
+- The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
+  whose record was that long looked as if it had never been logged.
 - `gofastr semantic clear <path>` stops with exit code 2. It ignored the path and
   deleted the index of the current folder. `semantic stats <path>` stops too, and
   `stats` works when `GOFASTR_URL` ends in a slash.
