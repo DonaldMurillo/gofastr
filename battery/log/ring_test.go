@@ -100,7 +100,7 @@ func TestLogToolsKeepBigIntegers(t *testing.T) {
 	if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := tailFile(path, 10)
+	entries, _, err := tailFile(t.Context(), path, 10, 1<<20, keepAll)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("tailFile = %v, %v", entries, err)
 	}

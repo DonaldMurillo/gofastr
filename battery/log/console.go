@@ -106,7 +106,7 @@ func (s *consoleSink) Write(entry []byte) error {
 		_, err := s.w.Write(line)
 		return err
 	}
-	_, err := io.WriteString(s.w, escapeUnsafe(string(entry))+"\n")
+	_, err := io.WriteString(s.w, escapeRaw(entry)+"\n")
 	return err
 }
 
@@ -213,20 +213,18 @@ func padLevel(level string) string {
 }
 
 func formatValue(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
+	var s string
+	if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &s) != nil {
+		return escapeRaw(raw)
 	}
-	if raw[0] == '"' {
-		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return string(raw)
-		}
-		if needsQuoting(s) {
-			return quoteTerminalSafe(s)
-		}
-		return s
+	if needsQuoting(s) {
+		return quoteTerminalSafe(s)
 	}
-	return string(raw)
+	return s
+}
+
+func escapeRaw(raw []byte) string {
+	return escapeUnsafe(strings.ToValidUTF8(string(raw), "\uFFFD"))
 }
 
 func jsonText(raw json.RawMessage) string {

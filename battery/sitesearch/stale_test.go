@@ -249,3 +249,75 @@ func TestNegativeMaxAgePanics(t *testing.T) {
 	}()
 	New(Config{MaxAge: -time.Second})
 }
+
+// panickySite is a site whose Source panics on every build past good, and
+// the count of the builds that reached it.
+func panickySite(t *testing.T, good int32) (*Battery, *atomic.Int32) {
+	t.Helper()
+	calls := &atomic.Int32{}
+	bat := New(Config{MaxAge: time.Minute, Sources: []Source{func(context.Context) ([]Page, error) {
+		if calls.Add(1) > good {
+			panic("feed blew up")
+		}
+		return []Page{{URL: "/feed", Title: "Feed", Sections: []Section{{Text: "walrus"}}}}, nil
+	}}})
+	if err := newSite(t, bat).InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	return bat, calls
+}
+
+// caught runs build and returns its error, and what it panicked with.
+func caught(build func(context.Context) error) (panicked any, err error) {
+	defer func() { panicked = recover() }()
+	return nil, build(context.Background())
+}
+
+// A build that panics is a failed build: the queries after it answer with an
+// error until buildRetry has passed, and do not render the site again.
+func TestPanickedBuildWaitsToRetry(t *testing.T) {
+	bat, calls := panickySite(t, 0)
+	query := func(ctx context.Context) error { _, err := bat.Index(ctx); return err }
+	if p, _ := caught(query); p == nil {
+		t.Fatal("the panic did not reach the recovery that logs it")
+	}
+	for range 2 {
+		if p, err := caught(query); p != nil || err == nil {
+			t.Errorf("a query after a panicked build: panic %v, error %v, want the kept failure", p, err)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("three queries ran the panicking build %d times, want 1", n)
+	}
+}
+
+// A rebuild or a Refresh that panics keeps the old index serving, and the
+// next stale query waits buildRetry.
+func TestPanickedRebuildWaitsToRetry(t *testing.T) {
+	for name, fail := range map[string]func(*testing.T, *Battery){
+		"rebuild": func(t *testing.T, bat *Battery) {
+			age(bat)
+			finds(t, bat, "walrus")
+			settle(t, bat)
+		},
+		"refresh": func(t *testing.T, bat *Battery) {
+			if p, _ := caught(bat.Refresh); p == nil {
+				t.Fatal("the panic did not reach Refresh's caller")
+			}
+			age(bat)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bat, calls := panickySite(t, 1)
+			finds(t, bat, "walrus")
+			fail(t, bat)
+			if !finds(t, bat, "walrus") {
+				t.Error("the panicked build dropped the old index")
+			}
+			settle(t, bat)
+			if n := calls.Load(); n != 2 {
+				t.Errorf("%d builds, want 2: the query after the panic must wait buildRetry", n)
+			}
+		})
+	}
+}
