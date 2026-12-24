@@ -25,6 +25,182 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Fixed
+
+- An app with a many-to-many relation to an `Unmanaged` entity starts a second time
+  when that entity's table is named with its schema, or is longer than 63 bytes on
+  Postgres. `DiffSchema` no longer offers to drop and add foreign keys to such tables,
+  or to a table that two entities name in two ways, with and without its schema.
+
+- The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
+  whose record was that long looked as if it had never been logged.
+
+- The refusal of a rename hint whose old name is in use again says that you can
+  remove the hint once the rename has run.
+
+- `gofastr validate` refuses a button link such as `/ /host`. The page that drew
+  it panicked. `ui.CheckLinkButtonHref` gives the reason a link is refused.
+
+- `gofastr validate` judges demo data as the app stores it. It refuses a whole
+  number in quotes below `min`, `..` in an image address and `"1.0"` beside `1`
+  in a unique decimal column. The first start on an empty database stopped at
+  each of these.
+
+- An app logs a warning at its start for each foreign key you declared that the
+  database lacks, or holds with another target or `OnDelete`. A start adds none
+  to a table that is already there, and nothing said so.
+
+- `gofastr validate` refuses demo data whose relation names a row that is not
+  there, such as `plan_id: "@plans.name=Taem"`, and says which row, field and
+  value. It used to pass, and the generated app then stopped at its first start
+  with a foreign key error. The docs now describe how a
+  [seed row names another row](framework/docs/content/app-spec.md#seed-data-seed).
+
+- On Postgres, a migration that changes a table's key while another table
+  renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on
+  the right column. It landed on `c` without an error.
+
+- A column that is both a `schema.Relation` field and an `entity.BelongsTo` gets
+  one index statement in a generated migration instead of two, and `DiffSchema`
+  can rename it: SQLite refused with "index already exists", and on Postgres the
+  change could not be undone.
+
+- A `null` in a decimal column of a seed row no longer stops a generated app
+  from starting.
+
+- `gofastr validate` refuses seed rows the app's first start would refuse,
+  naming the entity, row and field: a required field left out, a unique value
+  used twice, a date or decimal that is none. A seed's `count:` now makes
+  values that fit the field's `min`, `max` and `unique`.
+
+- Two views with the same name, in any letter case, but different definitions
+  now stop the start of the app and `gofastr migrate generate` with an error
+  that names them. Before, one of the two was silently left out. The same view
+  declared twice is still created once.
+
+- A view whose `DependsOn` names another view with the default schema
+  (`public.v`, or `main.v` on SQLite) is now created after that view and
+  dropped before it. Before, the app could fail to start on Postgres.
+
+- An app whose many-to-many link column has a name over 63 bytes now starts
+  again on Postgres. Before, the first start created the tables and every
+  later one was refused, because Postgres had cut the name.
+
+- On Postgres, a primary key can now change between text and a number while
+  other tables reference it, both in files from `gofastr migrate generate` and
+  in `DiffSchema`. Before, the whole migration failed with a foreign key
+  error.
+
+- An index you change under the same name, by making it unique or moving it to
+  other columns, is now replaced by `DiffSchema`. When the new index lets rows
+  repeat that the old one refused, that needs `AllowDestructive`. Before, boot and
+  `DiffSchema` both left the old index in place without a message, so the
+  table went on taking rows the new index should refuse. Boot still drops
+  nothing, and now logs a warning for each unique index you declared that the
+  database does not enforce.
+
+- A view's `DependsOn` now matches the other view's name in any case, so on
+  Postgres boot and generated migrations create the two in the right order.
+
+- Renaming a column with `DiffSchema` now renames the indexes named after it
+  too, so a new column that takes the old name gets its own index. Before, a
+  unique one was left out without a message and duplicates got in.
+
+- On Postgres, a generated migration that changes a table's primary key, or
+  drops a unique index on it, no longer fails with "other objects depend on
+  it" or leaves the old foreign key behind when a table that stays references
+  it.
+
+- Two tables that use the same index name in one schema are now refused when
+  only one of them names the schema, as with `main.orders` and `invoices` on
+  SQLite. Before, the second table's index was left out without a message, so
+  a unique one let duplicates in.
+
+- **Renaming a `Unique` column in a generated migration renames its index too.**
+  The index kept the old column's name, so a new `Unique` column given that
+  name got none and accepted duplicates, and clearing `Unique` on the renamed
+  column could do nothing on Postgres. A database that already renamed such a
+  column keeps the old index name: check it before you reuse the old column
+  name.
+
+- **`migrate generate` handles a rename hint whose old name is in use again.**
+  A hint in `Renames` stays in the code after its rename has run. When a new
+  column took the old name, every later file repeated the rename and failed to
+  apply; the hint now does nothing once both columns exist. Renaming a column
+  and declaring a new one under its old name in the same step used to leave
+  the new column out for good. That is now refused, with the columns named,
+  and so are a swap, a merge and a chain the renames cannot run in order.
+
+- **On Postgres, a generated migration can drop a table and change the key of
+  a table it referenced.** The old key could not go while the dropped table's
+  foreign key still depended on it. The same holds for a unique index whose
+  name moves to another table in that file.
+
+- **A generated migration can change a trigger or function together with a
+  column it reads.** Rolling back a rename failed, because the old body came
+  back before the column had its old name, and dropping a column failed while
+  the old trigger still read it.
+
+- **The admin's Related tab shows no "Couldn't load this section" box for an
+  entity that points at the record only through a `Hidden` or `NoQuery`
+  column.** An entity that also holds a visible key is listed by that one:
+  `ForeignKeyTo` returns a hidden key only when there is no other.
+
+- **Rolling back a generated migration that dropped a table and renamed its
+  parent's key works on Postgres.** The rollback created the dropped table
+  again before the key had its old name back, so it failed and changed
+  nothing.
+
+- **`gofastr migrate generate` keeps an index whose name moves to another
+  table.** The generated file created it while the old table still held the
+  name, which was skipped without an error, so the new table could end up with
+  no index, a unique one included.
+
+- **A record's Related tab lists only entities that hold a key to it.** With
+  `HasMany` and `BelongsTo` declared on both sides, the admin gave each child
+  record a section that could not load, and opened the parent's New form over
+  it. `entity.ForeignKeyTo` answers which columns an entity holds for another.
+
+- **A chart grouped by a relation shows names, not ids.** The label is the
+  related record's title, or its id when the caller cannot read that record.
+  A number keeps its minus sign, and a date or yes/no value reads as it does
+  in the list.
+
+- **A decimal input follows its column's scale.** Every one stepped by
+  0.0001, so the browser refused fine values a `NUMERIC(20,8)` column holds
+  and took ones a `NUMERIC(10,2)` column refuses. Lists round to that scale
+  too, so `NUMERIC(30,18)` shows all its digits.
+
+- **Duplicating a record with an image leaves out the image's previews.** The
+  copy got the original's variants, blurhash and placeholder without its
+  image, so saving it answered 400. `crud.DerivedColumns` names those columns.
+
+- **Duplicating a record asks for its uploaded image or file again.** The
+  form showed the original's, but saving the copy answered 400, or stored it
+  without the file when the field was optional.
+
+- **Duplicating a record keeps its empty text fields empty.** The copy's form
+  filled them with the field's default, so saving it stored a value the
+  original never had.
+
+- **A bulk action works on more than 1,000 selected records.** It answered
+  500, and a list page of more than 1,000 rows showed none of its related
+  records' names. Both read every id in one query, past the list limit.
+
+- **A list filter with more than ten terms survives Apply.** The query box
+  drew a row for every term but read back only ten, so pressing Apply
+  without a change dropped the rest and the excluded rows came back.
+
+- **The record drawer steps in the order its list shows.** With
+  `ColumnsMenu`, a list ignores a sort on a column the reader hid, but the
+  drawer's previous and next kept using it.
+
+- **The Replace form of a masked Decimal or Float field takes fractions.**
+  The record screen drew the input without a step, so the browser accepted
+  whole numbers only and refused `12.50`.
+
+## [0.103.0] - 2026-12-24
+
 ### Added
 
 - **Experimental: hooks, pages, routes and jobs that list what they may
@@ -424,10 +600,6 @@ few lines, and link the PR or the docs page for the rest.
   foreign keys off. The open transaction is rolled back and the settings are put back.
 - A route resolver that reads its own key, or two that read each other, answers an
   error that names the keys. The page used to load for good.
-- An app with a many-to-many relation to an `Unmanaged` entity starts a second time
-  when that entity's table is named with its schema, or is longer than 63 bytes on
-  Postgres. `DiffSchema` no longer offers to drop and add foreign keys to such tables,
-  or to a table that two entities name in two ways, with and without its schema.
 - The markdown of a page (`llm.md`) keeps the texts of neighbouring blocks on separate
   lines: a legend and a label came out as `ShippingStreet`. Items of a nested list have
   their own marker and indentation, table captions are kept, an icon or picture no
@@ -439,8 +611,6 @@ few lines, and link the PR or the docs page for the rest.
   older entries were left out. It read only the last few hundred lines, so a request
   ID from earlier was not found. `log_filter` and `log_recent` also keep entries with a
   level of your own, such as `ERROR+4`.
-- The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
-  whose record was that long looked as if it had never been logged.
 - `gofastr semantic clear <path>` stops with exit code 2. It ignored the path and
   deleted the index of the current folder. `semantic stats <path>` stops too, and
   `stats` works when `GOFASTR_URL` ends in a slash.
@@ -456,14 +626,6 @@ few lines, and link the PR or the docs page for the rest.
 - The log battery's console escapes control and invisible characters inside groups,
   lists, maps and raw JSON too. It did so for plain text values only, so text from
   a request could change what your terminal shows.
-- The refusal of a rename hint whose old name is in use again says that you can
-  remove the hint once the rename has run.
-- `gofastr validate` refuses a button link such as `/ /host`. The page that drew
-  it panicked. `ui.CheckLinkButtonHref` gives the reason a link is refused.
-- `gofastr validate` judges demo data as the app stores it. It refuses a whole
-  number in quotes below `min`, `..` in an image address and `"1.0"` beside `1`
-  in a unique decimal column. The first start on an empty database stopped at
-  each of these.
 - Search on Postgres finds email addresses, host names, file names, paths,
   version numbers and decimals, as the memory and SQLite backends do. Index
   your existing documents once more to make them findable this way; until then
@@ -475,9 +637,6 @@ few lines, and link the PR or the docs page for the rest.
 - Going back plays the mirrored slide, for the `slide` preset and for a typed
   `app.Slide`. The browser never matched the rule for it, so the page slid in
   the same direction as going forward.
-- An app logs a warning at its start for each foreign key you declared that the
-  database lacks, or holds with another target or `OnDelete`. A start adds none
-  to a table that is already there, and nothing said so.
 - Entities whose relations point at each other can be created on Postgres.
   Boot stopped with `relation "..." does not exist`. Auto-migrate,
   `DiffSchema` and `migrate generate` now create the tables first and add the
@@ -572,11 +731,6 @@ few lines, and link the PR or the docs page for the rest.
 - Under `gofastr dev mcp`, `dev_output` shows only the current build's output
   when the app's last line had no line end, and two `dev_restart` calls at the
   same moment both report the restart. One of them said it had not begun.
-- `gofastr validate` refuses demo data whose relation names a row that is not
-  there, such as `plan_id: "@plans.name=Taem"`, and says which row, field and
-  value. It used to pass, and the generated app then stopped at its first start
-  with a foreign key error. The docs now describe how a
-  [seed row names another row](framework/docs/content/app-spec.md#seed-data-seed).
 - A [local entity](framework/docs/content/local-entities.md) refuses a `Pattern`
   that JavaScript cannot compile, such as `^[\w-.]+$`, and says how to write it.
   The app used to start, and the browser then refused every value.
@@ -589,13 +743,6 @@ few lines, and link the PR or the docs page for the rest.
   path. Nested structs, maps, lists at the top and keys in another case were
   open too. Such a key is a 400, as it already was
   [elsewhere](framework/docs/content/core-packages.md).
-- On Postgres, a migration that changes a table's key while another table
-  renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on
-  the right column. It landed on `c` without an error.
-- A column that is both a `schema.Relation` field and an `entity.BelongsTo` gets
-  one index statement in a generated migration instead of two, and `DiffSchema`
-  can rename it: SQLite refused with "index already exists", and on Postgres the
-  change could not be undone.
 - A JSON field answers 400 naming the field for a value Postgres `jsonb` cannot
   store: a number with more than 131072 digits before the decimal point or
   16383 after it, or half of a surrogate pair (`\ud800`) in JSON sent as text.
@@ -604,12 +751,6 @@ few lines, and link the PR or the docs page for the rest.
 - WebRTC rooms: two peers that join a busy server at the same moment no longer
   wait for each other for good. A peer could be told of another that could not
   receive yet, and its first offer was lost.
-- A `null` in a decimal column of a seed row no longer stops a generated app
-  from starting.
-- `gofastr validate` refuses seed rows the app's first start would refuse,
-  naming the entity, row and field: a required field left out, a unique value
-  used twice, a date or decimal that is none. A seed's `count:` now makes
-  values that fit the field's `min`, `max` and `unique`.
 - `gofastr generate --no-clean`, and a run whose write fails halfway, no
   longer lose track of generated files, so the next clean run removes the
   ones whose generator is gone. A list of files (`.codegen-manifest.json`)
@@ -617,30 +758,9 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr migrate up --create-db` accepts every way a Postgres address can
   name its database: a quoted or spaced `dbname`, and `?dbname=` in a URL.
   An address that names two now creates the one the driver connects to.
-- Two views with the same name, in any letter case, but different definitions
-  now stop the start of the app and `gofastr migrate generate` with an error
-  that names them. Before, one of the two was silently left out. The same view
-  declared twice is still created once.
-- A view whose `DependsOn` names another view with the default schema
-  (`public.v`, or `main.v` on SQLite) is now created after that view and
-  dropped before it. Before, the app could fail to start on Postgres.
-- An app whose many-to-many link column has a name over 63 bytes now starts
-  again on Postgres. Before, the first start created the tables and every
-  later one was refused, because Postgres had cut the name.
 - Markdown bold text that ends in italic text, such as `**a *b***`, and the
   reverse, no longer shows its asterisks. An escaped `\*` or `\_` inside
   emphasis no longer ends it.
-- On Postgres, a primary key can now change between text and a number while
-  other tables reference it, both in files from `gofastr migrate generate` and
-  in `DiffSchema`. Before, the whole migration failed with a foreign key
-  error.
-- An index you change under the same name, by making it unique or moving it to
-  other columns, is now replaced by `DiffSchema`. When the new index lets rows
-  repeat that the old one refused, that needs `AllowDestructive`. Before, boot and
-  `DiffSchema` both left the old index in place without a message, so the
-  table went on taking rows the new index should refuse. Boot still drops
-  nothing, and now logs a warning for each unique index you declared that the
-  database does not enforce.
 - The OpenAPI document now lists the `multipart/form-data` body that creating
   and updating an entity with `File` or `Image` fields accepts, the relations a
   list can filter through (`?author.name=`), and the query keys an app allows
@@ -651,15 +771,6 @@ few lines, and link the PR or the docs page for the rest.
   rename the key, or delete that parameter from the document you saved.
 - A line that holds only an HTML comment is no longer dropped from a code
   block inside a Markdown list item.
-- A view's `DependsOn` now matches the other view's name in any case, so on
-  Postgres boot and generated migrations create the two in the right order.
-- Renaming a column with `DiffSchema` now renames the indexes named after it
-  too, so a new column that takes the old name gets its own index. Before, a
-  unique one was left out without a message and duplicates got in.
-- On Postgres, a generated migration that changes a table's primary key, or
-  drops a unique index on it, no longer fails with "other objects depend on
-  it" or leaves the old foreign key behind when a table that stays references
-  it.
 - In a linked git worktree, an in-memory SQLite database written as
   `file::memory:` or with `mode=memory` or options stays in memory, instead of
   becoming a file that kept the last run's rows. Two ports or
@@ -667,19 +778,9 @@ few lines, and link the PR or the docs page for the rest.
   address without `file:` and with a slash in its options, such as
   `app.db?_timezone=America/New_York`, keeps its file name and options, so
   such a worktree starts on a new `app.db`.
-- Two tables that use the same index name in one schema are now refused when
-  only one of them names the schema, as with `main.orders` and `invoices` on
-  SQLite. Before, the second table's index was left out without a message, so
-  a unique one let duplicates in.
 - **Markdown links and images may have a title.** `[a](/x "title")` put the
   title into the address, so the link was broken. It is now the `title`
   attribute.
-- **Renaming a `Unique` column in a generated migration renames its index too.**
-  The index kept the old column's name, so a new `Unique` column given that
-  name got none and accepted duplicates, and clearing `Unique` on the renamed
-  column could do nothing on Postgres. A database that already renamed such a
-  column keeps the old index name: check it before you reuse the old column
-  name.
 - **Markdown list items may start with a code block, heading, quote, table or
   nested list.** A code block there came out as plain text followed by an
   empty box, and the others kept their markers.
@@ -706,28 +807,9 @@ few lines, and link the PR or the docs page for the rest.
   export and pick routes, the `429` and `503` of `_events`, the `403` of a
   public entity's reads and form posts, the error body of a refused `_batch`,
   `?where=` on lists and `?trashed=` on a single read.
-- **`migrate generate` handles a rename hint whose old name is in use again.**
-  A hint in `Renames` stays in the code after its rename has run. When a new
-  column took the old name, every later file repeated the rename and failed to
-  apply; the hint now does nothing once both columns exist. Renaming a column
-  and declaring a new one under its old name in the same step used to leave
-  the new column out for good. That is now refused, with the columns named,
-  and so are a swap, a merge and a chain the renames cannot run in order.
-- **On Postgres, a generated migration can drop a table and change the key of
-  a table it referenced.** The old key could not go while the dropped table's
-  foreign key still depended on it. The same holds for a unique index whose
-  name moves to another table in that file.
-- **A generated migration can change a trigger or function together with a
-  column it reads.** Rolling back a rename failed, because the old body came
-  back before the column had its old name, and dropping a column failed while
-  the old trigger still read it.
 - **`CacheMiddleware` sends `Age` on a cache hit.** Without it, a browser
   counted `max-age` from the hit and could keep a page almost twice as long
   as the handler allowed.
-- **The admin's Related tab shows no "Couldn't load this section" box for an
-  entity that points at the record only through a `Hidden` or `NoQuery`
-  column.** An entity that also holds a visible key is listed by that one:
-  `ForeignKeyTo` returns a hidden key only when there is no other.
 - **`CacheMiddleware` does not store a page that was read before a write
   evicted it.** A slow `GET` that finished after the write put the old page
   back, and anonymous visitors got it until it expired.
@@ -740,10 +822,6 @@ few lines, and link the PR or the docs page for the rest.
 - **Including a relation works for any number of rows.** `ListAll` without a
   limit, or `EagerLoad` with a long id list, failed with "too many SQL
   variables" past 32,766 rows on SQLite (65,535 on Postgres).
-- **Rolling back a generated migration that dropped a table and renamed its
-  parent's key works on Postgres.** The rollback created the dropped table
-  again before the key had its old name back, so it failed and changed
-  nothing.
 - **An upload still being received when `LocalStorage`'s base folder is moved
   or replaced is stored in the folder now at that path.** It went into the old
   folder, and `Save` reported it stored.
@@ -761,20 +839,12 @@ few lines, and link the PR or the docs page for the rest.
 - **Site search waits 30 seconds before it rebuilds after a page source
   panics,** as it already did after one returned an error. It rendered the
   whole site again on every query.
-- **`gofastr migrate generate` keeps an index whose name moves to another
-  table.** The generated file created it while the old table still held the
-  name, which was skipped without an error, so the new table could end up with
-  no index, a unique one included.
 - **`gofastr migrate up --create-db` accepts an existing database named like
   `my-app`.** It refused the name before checking that the database was
   there. `EnsureDatabase` still refuses to create such a name.
 - **A nested many-to-many child sent with an empty id is created**, as the
   other relation types already did. The whole write answered 404, or 500 on
   Postgres with an integer id. `null` works too.
-- **A record's Related tab lists only entities that hold a key to it.** With
-  `HasMany` and `BelongsTo` declared on both sides, the admin gave each child
-  record a section that could not load, and opened the parent's New form over
-  it. `entity.ForeignKeyTo` answers which columns an entity holds for another.
 - **`CreateMigrationsTable` leaves an older tracking table usable.** Called
   from a runner with migration groups, it added the group column without its
   key, so `Force` from a runner without groups failed.
@@ -782,14 +852,6 @@ few lines, and link the PR or the docs page for the rest.
   `key: |` or `key: >-` with nothing under it was stored as the text `|` or
   `>-`, and `[a] [b]` read as one item. Both are now errors with the line and
   column.
-- **A chart grouped by a relation shows names, not ids.** The label is the
-  related record's title, or its id when the caller cannot read that record.
-  A number keeps its minus sign, and a date or yes/no value reads as it does
-  in the list.
-- **A decimal input follows its column's scale.** Every one stepped by
-  0.0001, so the browser refused fine values a `NUMERIC(20,8)` column holds
-  and took ones a `NUMERIC(10,2)` column refuses. Lists round to that scale
-  too, so `NUMERIC(30,18)` shows all its digits.
 - **Web Bot Auth skips a directory key it cannot use, such as X25519.** One
   such key made the agent's whole key directory unusable, so every signed
   request from it was refused in require mode.
@@ -807,9 +869,6 @@ few lines, and link the PR or the docs page for the rest.
 - **`LocalStorage` follows its base folder when it is replaced while the app
   runs.** After a move, new files went into the old folder. After a delete,
   every save failed until a restart. A missing folder is created again.
-- **Duplicating a record with an image leaves out the image's previews.** The
-  copy got the original's variants, blurhash and placeholder without its
-  image, so saving it answered 400. `crud.DerivedColumns` names those columns.
 - **A webhook subscriber stored before an upgrade is guarded against stale
   writes.** Saving a copy read before its secret was rotated brought the old
   secret back. It answers `ErrConflict` now. `NewSQLStore` moves such rows
@@ -827,12 +886,6 @@ few lines, and link the PR or the docs page for the rest.
   the proxy in `AppConfig.TrustedProxies`, the signed address was still
   checked as `http`, so a correct `https` signature got a 403. An address
   ending in a bare `?` failed too.
-- **Duplicating a record asks for its uploaded image or file again.** The
-  form showed the original's, but saving the copy answered 400, or stored it
-  without the file when the field was optional.
-- **Duplicating a record keeps its empty text fields empty.** The copy's form
-  filled them with the field's default, so saving it stored a value the
-  original never had.
 - **Local file storage answers 404 for a path under a stored file**, such as
   `/photo.jpg/x`, as memory storage does. It answered 500.
 - **`gofastr primitives check` reports a weakened import ban.** Removing an
@@ -842,9 +895,6 @@ few lines, and link the PR or the docs page for the rest.
 - **Web Bot Auth no longer refuses a signed request because another one hung
   up.** Requests from one agent share a fetch of its key directory. When the
   first of them left early, the others got its error and a 403.
-- **A bulk action works on more than 1,000 selected records.** It answered
-  500, and a list page of more than 1,000 rows showed none of its related
-  records' names. Both read every id in one query, past the list limit.
 - **A harness WebSocket client gets every event sent after it connects.**
   The server answered the upgrade before it subscribed the socket to the
   session, so an event published right after the 101 was lost.
@@ -856,21 +906,12 @@ few lines, and link the PR or the docs page for the rest.
   another's `contextId`.** It used to add the message to the task and run
   it. It now answers `-32602` and the task stays paused; leaving
   `contextId` out still works. See [A2A](framework/docs/content/a2a.md).
-- **A list filter with more than ten terms survives Apply.** The query box
-  drew a row for every term but read back only ten, so pressing Apply
-  without a change dropped the rest and the excluded rows came back.
-- **The record drawer steps in the order its list shows.** With
-  `ColumnsMenu`, a list ignores a sort on a column the reader hid, but the
-  drawer's previous and next kept using it.
 - **A failed inbound webhook on Postgres is marked failed whatever its
   error says.** An error quoting a NUL byte or invalid UTF-8 made Postgres
   refuse the whole update, so the event stayed `processing` or `received`.
   The new `textsafe.StorableText` rewrites such text for the outbox,
   inbound events and stored delivery responses. A NUL in a stored delivery
   response now reads as `U+FFFD`, not `%00`.
-- **The Replace form of a masked Decimal or Float field takes fractions.**
-  The record screen drew the input without a step, so the browser accepted
-  whole numbers only and refused `12.50`.
 - **Web Bot Auth matches a signed query parameter by its encoded name.**
   RFC 9421 has an agent sign `?a%20b=x` as `name="a%20b"`. Such requests
   were refused, and a captured signature could be replayed on a query
