@@ -2,12 +2,16 @@ package framework
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
 )
 
@@ -153,3 +157,126 @@ func (f *fakeErrorTB) Helper()                  {}
 func (f *fakeErrorTB) Context() context.Context { return context.Background() }
 func (f *fakeErrorTB) Cleanup(fn func())        { f.TB.Cleanup(fn) }
 func (f *fakeErrorTB) Errorf(string, ...any)    { f.errors++ }
+
+func TestTestHandlerMountsAPICatalog(t *testing.T) {
+	app := NewApp(
+		WithoutDefaultMiddleware(),
+		WithConfig(AppConfig{BaseURL: "https://example.com"}),
+		WithAPICatalog(APICatalogEntry{
+			Anchor:      "/api/custom",
+			ServiceDesc: "/api/openapi.json",
+			ServiceDoc:  "/api",
+			Status:      "/healthz",
+		}),
+	)
+
+	h := TestHandler(t, app)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/api-catalog", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /.well-known/api-catalog = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/linkset+json") {
+		t.Errorf("Content-Type = %q, want application/linkset+json", ct)
+	}
+	var doc struct {
+		Linkset []map[string]any `json:"linkset"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("invalid linkset JSON: %v", err)
+	}
+	if len(doc.Linkset) != 1 || doc.Linkset[0]["anchor"] != "https://example.com/api/custom" {
+		t.Fatalf("unexpected linkset: %+v", doc.Linkset)
+	}
+}
+
+func TestTestHandlerMountsWellKnownHealthAndMCPRoutes(t *testing.T) {
+	app := NewApp(
+		WithoutDefaultMiddleware(),
+		WithConfig(AppConfig{Name: "test-app", BaseURL: "https://example.com"}),
+		WithMCP(),
+		WithAgentSkills([]AgentSkillEntry{{
+			Name:        "hello",
+			Description: "Say hello",
+			URL:         "https://example.com/skills/hello/SKILL.md",
+		}}),
+	)
+
+	h := TestHandler(t, app)
+	paths := []string{
+		"/healthz",
+		"/readyz",
+		"/.well-known/agent-skills/index.json",
+		"/.well-known/mcp/server-card.json",
+		"/.well-known/mcp/catalog.json",
+		"/.well-known/mcp.json",
+		"/mcp/server-card",
+	}
+	for _, path := range paths {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s = %d, want 200; body=%s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestTestHandlerFinalizeRoutesIdempotent(t *testing.T) {
+	app := NewApp(
+		WithoutDefaultMiddleware(),
+		WithDB(bannerTestDB(t)),
+		WithPublicOpenAPI(),
+		WithMCP(),
+		WithAPICatalog(APICatalogEntry{
+			Anchor:      "/api/custom",
+			ServiceDesc: "/openapi.json",
+		}),
+	)
+	app.Config.DebugEndpoints = true
+	app.Entity("posts", entity.EntityConfig{
+		Table:  "posts",
+		Fields: []schema.Field{{Name: "title", Type: schema.String}},
+	}.WithTimestamps(false))
+
+	if !app.MountLLMMDAndDebugRoutes() {
+		t.Fatal("MountLLMMDAndDebugRoutes = false, want true")
+	}
+	h := TestHandler(t, app)
+	hasAPI, hasLLMMD, err := app.finalizeRoutes()
+	if err != nil {
+		t.Fatalf("second finalizeRoutes: %v", err)
+	}
+	if !hasAPI || !hasLLMMD {
+		t.Fatalf("second finalizeRoutes = (hasAPI=%v, hasLLMMD=%v), want (true, true)", hasAPI, hasLLMMD)
+	}
+	_ = TestHandler(t, app)
+
+	counts := map[string]int{}
+	for _, r := range app.router.Routes() {
+		if r.Method == http.MethodGet {
+			counts[r.Pattern]++
+		}
+	}
+	for _, p := range []string{
+		"/healthz",
+		"/readyz",
+		"/openapi.json",
+		"/api/llm.md",
+		"/.well-known/api-catalog",
+		"/.well-known/agent-skills/index.json",
+		"/.well-known/mcp/server-card.json",
+	} {
+		if counts[p] != 1 {
+			t.Errorf("GET %s registered %d times, want 1", p, counts[p])
+		}
+	}
+	if got := len(app.readinessChecks()); got != 1 {
+		t.Errorf("readinessChecks count = %d, want 1", got)
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/api-catalog", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /.well-known/api-catalog = %d, want 200", rec.Code)
+	}
+}

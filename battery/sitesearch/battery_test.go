@@ -540,3 +540,40 @@ func TestCancelledPathExpansionDoesNotCachePartialIndex(t *testing.T) {
 		t.Errorf("search after cancelled expansion = %q, want /catalog/walrus", got)
 	}
 }
+
+func TestTestHandlerWithSitesearchAndWellKnownRoutes(t *testing.T) {
+	site := coreapp.NewApp("sitesearch-handler-test")
+	site.Register("/", htmlScreen(`<main><h1>Home</h1><p>Welcome to the demo.</p></main>`), nil)
+	site.Register("/docs/forms", htmlScreen(`<main><h1>Forms</h1><p>Validation rules live here.</p></main>`), nil)
+
+	bat := New(Config{Groups: []Group{{Prefix: "/docs/", Label: "Docs"}}})
+	app := framework.NewApp(
+		framework.WithoutDefaultMiddleware(),
+		framework.WithConfig(framework.AppConfig{BaseURL: "https://example.com"}),
+		framework.WithAPICatalog(framework.APICatalogEntry{
+			Anchor:      "/api/search",
+			ServiceDesc: "/api/openapi.json",
+			Status:      "/healthz",
+		}),
+	).Mount(uihost.New(site))
+	if err := app.Batteries.Register(bat); err != nil {
+		t.Fatal(err)
+	}
+
+	h := framework.TestHandler(t, app)
+
+	catalog := get(t, h, "/.well-known/api-catalog")
+	if catalog.Code != http.StatusOK {
+		t.Fatalf("GET /.well-known/api-catalog = %d, want 200; body=%s", catalog.Code, catalog.Body.String())
+	}
+	if ct := catalog.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/linkset+json") {
+		t.Errorf("Content-Type = %q, want application/linkset+json", ct)
+	}
+	if health := get(t, h, "/healthz"); health.Code != http.StatusOK {
+		t.Fatalf("GET /healthz = %d, want 200", health.Code)
+	}
+	query := get(t, h, Root+"query?q=validation")
+	if query.Code != http.StatusOK || !strings.Contains(query.Body.String(), "/docs/forms") {
+		t.Fatalf("GET %squery = %d %s, want /docs/forms", Root, query.Code, query.Body.String())
+	}
+}
