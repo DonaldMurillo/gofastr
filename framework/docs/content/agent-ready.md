@@ -70,7 +70,7 @@ uihost.WithLLMsTxt("Acme", "A billing console.",
 
 ### Per-screen `llm.md` and Markdown content negotiation
 
-With `uihost.WithPublicLLMMD()`, every screen serves a per-URL markdown view (`/about/llm.md`, `/products/42/llm.md`) built through the same `Load`, locale, SEO metadata, and policy chain as the HTML page. Policy-blocked routes return a metadata-free withheld doc or `404` matching the HTML status, and all page-markdown responses send `Cache-Control: private, no-store` with `Vary: Cookie`.
+With `uihost.WithPublicLLMMD()`, every screen serves a per-URL markdown view (`/about/llm.md`, `/products/42/llm.md`) built through the same `Load`, locale, SEO metadata, and policy chain as the HTML page. Policy-blocked routes return a metadata-free withheld doc or `404` matching the HTML status, and all page-markdown responses send `Cache-Control: private, no-store` with `Vary: Cookie`. The index at `/llm-pages.md` links `/api/llm.md` when the app serves it.
 
 Concrete `/llm.md` URLs and negotiated Markdown use the page's error response when a screen fails. An ordinary `Load` error answers `404`. A panic in `Load` or an unhandled panic in `Render` answers `500`. Route resolver failures answer `404` for not-found and `500` for other errors.
 

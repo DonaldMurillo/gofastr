@@ -87,7 +87,7 @@ func TestTransitionCSSGeneratesSlideAndBackVariant(t *testing.T) {
 		`[data-cui-vt="vt-items-primary"] { view-transition-name: vt-items-primary; }`,
 		`::view-transition-new(vt-items-primary) { animation: vt-items-primary-in 220ms var(--easing-ease-in-out, ease) both; }`,
 		`@keyframes vt-items-primary-in { 0%, 50% { transform: translateX(var(--spacing-xl, 24px)); opacity: 0; } }`,
-		`:root:active-view-transition-type(back) ::view-transition-new(vt-items-primary) { animation-name: vt-items-primary-in-back; }`,
+		`:root:active-view-transition-type(back)::view-transition-new(vt-items-primary) { animation-name: vt-items-primary-in-back; }`,
 		`@keyframes vt-items-primary-in-back { 0%, 50% { transform: translateX(calc(-1 * var(--spacing-xl, 24px))); opacity: 0; } }`,
 		`::view-transition-old(vt-items-primary) { animation: vt-items-primary-out 220ms var(--easing-ease-in-out, ease) both; }`,
 		// S2: the legs are sequential — the old snapshot is fully faded
@@ -168,7 +168,7 @@ func TestViewTransitionPresets(t *testing.T) {
 		t.Error("a typo'd preset name must be an error, not a silent no-op")
 	}
 	css, _ := app.ViewTransitionPresetCSS("slide")
-	if !strings.Contains(css, ":active-view-transition-type(back)") {
+	if !strings.Contains(css, ":active-view-transition-type(back)::view-transition-new(root)") {
 		t.Error("slide preset must ship a :active-view-transition-type(back) variant")
 	}
 }

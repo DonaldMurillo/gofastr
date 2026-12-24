@@ -108,57 +108,37 @@ func (tr Transition) animCSS(name string) string {
 		fmt.Fprintf(&b, "[data-cui-vt=%q][data-cui-vt][aria-busy=\"true\"] { opacity: 1; transition: none; }\n", name)
 		return b.String()
 	}
-	leg := func(a Anim, newSnap bool) {
-		if a.kind == 0 {
-			return
-		}
-		suffix := map[bool]string{true: "-in", false: "-out"}[newSnap]
-		pseudo := map[bool]string{true: "::view-transition-new", false: "::view-transition-old"}[newSnap]
-		if a.kind == 'f' {
-			fmt.Fprintf(&b, "%s(%s) { animation: %s%s %s var(--easing-ease-in-out, ease) both; }\n", pseudo, name, name, suffix, cssDur(a.dur))
-			if newSnap {
-				if a.seq {
-					fmt.Fprintf(&b, "@keyframes %s%s { 0%%, 50%% { opacity: 0; } }\n", name, suffix)
-				} else {
-					fmt.Fprintf(&b, "@keyframes %s%s { from { opacity: 0; } }\n", name, suffix)
-				}
-			} else {
-				if a.seq {
-					fmt.Fprintf(&b, "@keyframes %s%s { 50%%, to { opacity: 0; } }\n", name, suffix)
-				} else {
-					fmt.Fprintf(&b, "@keyframes %s%s { to { opacity: 0; } }\n", name, suffix)
-				}
-			}
-			return
-		}
-		off := map[Side]string{Left: "calc(-1 * var(--spacing-xl, 24px))", Right: "var(--spacing-xl, 24px)"}[a.side]
-		if newSnap {
-			fmt.Fprintf(&b, "%s(%s) { animation: %s%s %s var(--easing-ease-in-out, ease) both; }\n", pseudo, name, name, suffix, cssDur(a.dur))
-			if a.seq {
-				fmt.Fprintf(&b, "@keyframes %s%s { 0%%, 50%% { transform: translateX(%s); opacity: 0; } }\n", name, suffix, off)
-			} else {
-				fmt.Fprintf(&b, "@keyframes %s%s { from { transform: translateX(%s); opacity: 0; } }\n", name, suffix, off)
-			}
-			backOff := map[Side]string{Left: "var(--spacing-xl, 24px)", Right: "calc(-1 * var(--spacing-xl, 24px))"}[a.side]
-			fmt.Fprintf(&b, ":root:active-view-transition-type(back) %s(%s) { animation-name: %s%s-back; }\n", pseudo, name, name, suffix)
-			if a.seq {
-				fmt.Fprintf(&b, "@keyframes %s%s-back { 0%%, 50%% { transform: translateX(%s); opacity: 0; } }\n", name, suffix, backOff)
-			} else {
-				fmt.Fprintf(&b, "@keyframes %s%s-back { from { transform: translateX(%s); opacity: 0; } }\n", name, suffix, backOff)
-			}
-			return
-		}
-		fmt.Fprintf(&b, "%s(%s) { animation: %s%s %s var(--easing-ease-in-out, ease) both; }\n", pseudo, name, name, suffix, cssDur(a.dur))
-		outOff := map[Side]string{Left: "var(--spacing-xl, 24px)", Right: "calc(-1 * var(--spacing-xl, 24px))"}[a.side]
-		if a.seq {
-			fmt.Fprintf(&b, "@keyframes %s%s { 50%%, to { transform: translateX(%s); opacity: 0; } }\n", name, suffix, outOff)
-		} else {
-			fmt.Fprintf(&b, "@keyframes %s%s { to { transform: translateX(%s); opacity: 0; } }\n", name, suffix, outOff)
-		}
-	}
-	leg(tr.Enter, true)
-	leg(tr.Exit, false)
+	b.WriteString(tr.Enter.legCSS(name, true))
+	b.WriteString(tr.Exit.legCSS(name, false))
 	return b.String()
+}
+
+func (a Anim) legCSS(name string, newSnap bool) string {
+	if a.kind == 0 {
+		return ""
+	}
+	pseudo, anim, at := "::view-transition-old", name+"-out", "to"
+	if newSnap {
+		pseudo, anim, at = "::view-transition-new", name+"-in", "from"
+	}
+	if a.seq {
+		at = map[string]string{"from": "0%, 50%", "to": "50%, to"}[at]
+	}
+	css := fmt.Sprintf("%s(%s) { animation: %s %s var(--easing-ease-in-out, ease) both; }\n", pseudo, name, anim, cssDur(a.dur))
+	if a.kind == 'f' {
+		return css + fmt.Sprintf("@keyframes %s { %s { opacity: 0; } }\n", anim, at)
+	}
+	slide := func(anim string, edge Side) string {
+		off := map[Side]string{Left: "calc(-1 * var(--spacing-xl, 24px))", Right: "var(--spacing-xl, 24px)"}[edge]
+		return fmt.Sprintf("@keyframes %s { %s { transform: translateX(%s); opacity: 0; } }\n", anim, at, off)
+	}
+	opposite := map[Side]Side{Left: Right, Right: Left}[a.side]
+	if !newSnap {
+		return css + slide(anim, opposite)
+	}
+	return css + slide(anim, a.side) +
+		fmt.Sprintf(":root:active-view-transition-type(back)%s(%s) { animation-name: %s-back; }\n", pseudo, name, anim) +
+		slide(anim+"-back", opposite)
 }
 
 // TransitionCSS returns the root CSS for every transition this layout declares (spec primary,
@@ -212,8 +192,8 @@ func ViewTransitionPresetCSS(preset string) (string, error) {
    from the right, back = new page from the left. */
 ::view-transition-old(root) { animation: cui-vt-slide-out var(--duration-normal, 250ms) var(--easing-ease-in-out, ease) both; }
 ::view-transition-new(root) { animation: cui-vt-slide-in var(--duration-normal, 250ms) var(--easing-ease-in-out, ease) both; }
-:root:active-view-transition-type(back) ::view-transition-old(root) { animation-name: cui-vt-slide-out-b; }
-:root:active-view-transition-type(back) ::view-transition-new(root) { animation-name: cui-vt-slide-in-b; }
+:root:active-view-transition-type(back)::view-transition-old(root) { animation-name: cui-vt-slide-out-b; }
+:root:active-view-transition-type(back)::view-transition-new(root) { animation-name: cui-vt-slide-in-b; }
 @keyframes cui-vt-slide-in { from { transform: translateX(100%); } }
 @keyframes cui-vt-slide-out { to { transform: translateX(-24%); opacity: var(--opacity-muted, 0.6); } }
 @keyframes cui-vt-slide-in-b { from { transform: translateX(-100%); } }

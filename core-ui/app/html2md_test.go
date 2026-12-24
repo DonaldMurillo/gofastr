@@ -562,6 +562,74 @@ func TestHTML2MDHiddenImpliedEndTags(t *testing.T) {
 	}
 }
 
+func checkMarkdown(t *testing.T, pages map[string]string) {
+	t.Helper()
+	for input, want := range pages {
+		if got := htmlToMarkdown(input); got != want {
+			t.Errorf("htmlToMarkdown(%q)\n got %q\nwant %q", input, got, want)
+		}
+	}
+}
+
+// Only div and p broke the line, so the texts of two other blocks read as
+// one word: "ShippingStreet", "One sectionTwo".
+func TestHTML2MDBlocksBreakTheLine(t *testing.T) {
+	checkMarkdown(t, map[string]string{
+		`<fieldset><legend>Shipping</legend><label>Street</label></fieldset>`:                               "Shipping\nStreet",
+		`<section>One</section><section>Two</section>`:                                                      "One\n\nTwo",
+		`<header>Top</header><main>Body</main><footer>End</footer>`:                                         "Top\n\nBody\n\nEnd",
+		`<figure><blockquote>Fast</blockquote><figcaption>Ann</figcaption></figure>`:                        "Fast\n\nAnn",
+		`<blockquote>Fast and small<cite>Ann</cite></blockquote><p>Read <cite>Dune</cite>, twice.</p>`:      "Fast and small Ann\n\nRead Dune, twice.",
+		`<ul><li>One</li></ul><span>After</span>`:                                                           "- One\nAfter",
+		`<section>        # Deep</section>`:                                                                 `\# Deep`,
+		`<h1>Plain Go<br>on disk</h1><p>Body</p>`:                                                           "# Plain Go on disk\n\nBody",
+		`<table><tr><td><p>a</p><p>b</p></td><td><ul><li>c</li><li>d</li></ul></td></tr></table>`:           "| a b | c d |\n| --- | --- |",
+		`<a href="/a"><h3>Auth</h3><p>Sessions</p></a><a href="/b"><article>Deploy<br>by SSH</article></a>`: "[Auth Sessions](/a)\n\n[Deploy by SSH](/b)",
+	})
+}
+
+// The pattern for p also took path, picture and progress, and split the
+// paragraph they stand in; the one for em took embed.
+func TestHTML2MDReadsWholeTagNames(t *testing.T) {
+	checkMarkdown(t, map[string]string{
+		`<p>Save<svg><path d="M0 0"></path></svg> now</p>`:                             "Save now",
+		`<p>Done <progress value="3" max="4">75%</progress> of it</p>`:                 "Done 75% of it",
+		`<p>See <picture><img src="/a.png" alt="A"></picture> here</p>`:                "See ![A](/a.png) here",
+		`<p><embed src="/x"> plain <em>loud</em></p>`:                                  "plain *loud*",
+		`<table-of-contents>Top</table-of-contents><table><tr><td>a</td></tr></table>`: "Top\n| a |\n| --- |",
+	})
+}
+
+// An item takes the marker of its own list, under the item that list is
+// in. A bullet list inside a numbered one was numbered.
+func TestHTML2MDNestedLists(t *testing.T) {
+	checkMarkdown(t, map[string]string{
+		`<ol><li>First<ul><li>a</li><li>b</li></ul></li><li>Second</li></ol>`:             "1. First\n   - a\n   - b\n1. Second",
+		`<ul><li>First<ol><li>a</li></ol>tail</li><li>Second</li></ul>`:                   "- First\n  1. a\ntail\n- Second",
+		`<ol><li>First<ol><li>a<ul><li>deep</li></ul></li></ol></li><li>Second</li></ol>`: "1. First\n   1. a\n      - deep\n1. Second",
+		`<ol><li><p>First</p></li><li><div><p>Second</p></div></li></ol>`:                 "1. First\n\n1. Second",
+		`<ul><li>&lt;ol&gt; is text</li></ul><li>loose</li>`:                              "- &lt;ol> is text\n- loose",
+	})
+}
+
+// A table's caption was dropped with every other text outside its cells.
+func TestHTML2MDDeepListsStaySmall(t *testing.T) {
+	const depth = 4000
+	h := strings.Repeat("<ul><li>x", depth) + strings.Repeat("</li></ul>", depth)
+	got := htmlToMarkdown(h)
+	if items := strings.Count(got, "- x"); items != depth || len(got) > 5*len(h) {
+		t.Errorf("%d nested lists of %d bytes gave %d items in %d bytes", depth, len(h), items, len(got))
+	}
+}
+
+func TestHTML2MDTableCaption(t *testing.T) {
+	const table, md = `<tr><th>M</th></tr><tr><td>1</td></tr></table>`, "\n\n| M |\n| --- |\n| 1 |"
+	checkMarkdown(t, map[string]string{
+		`<table><caption class="c">Sales <b>by month</b></caption>` + table: "Sales **by month**" + md,
+		`<table><caption>| # forged</caption>` + table:                      `\| # forged` + md,
+	})
+}
+
 // The run separator read entity text and pre content as words, and
 // upper-case end tags skipped it.
 func TestHTML2MDRunSeparatorEdges(t *testing.T) {
