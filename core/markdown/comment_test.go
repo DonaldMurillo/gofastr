@@ -74,3 +74,58 @@ func TestCommentInListItemRendersNothing(t *testing.T) {
 		t.Errorf("an unclosed comment in an item should stay escaped text: %s", got)
 	}
 }
+
+// Inside a fence a comment is code, in a list item as anywhere else.
+func TestCommentInAListItemsFenceStaysCode(t *testing.T) {
+	const note = "&lt;!-- note"
+	cases := map[string]struct{ src, code string }{
+		"one line":             {"- a\n  ```html\n  <!-- note -->\n  <p>\n  ```\n- b\n", note + " --&gt;\n&lt;p&gt;\n"},
+		"several lines":        {"- a\n  ```html\n  <!-- note\n  more\n  -->\n  <p>\n  ```\n- b\n", note + "\nmore\n--&gt;\n&lt;p&gt;\n"},
+		"on the first line":    {"- ```html\n  <!-- note -->\n  <p>\n  ```\n- b\n", note + " --&gt;\n&lt;p&gt;\n"},
+		"unclosed":             {"- a\n  ~~~\n  <!-- note -->\n  <p>\n- b\n", note + " --&gt;\n&lt;p&gt;\n"},
+		"after a blank line":   {"1. a\n\n   ```html\n\n   <!-- note -->\n   ```\n2. b\n", "\n" + note + " --&gt;\n"},
+		"in a nested item":     {"- a\n  - c\n    ```\n    <!-- note -->\n    ```\n- b\n", note + " --&gt;\n"},
+		"nested, first line":   {"- - ```html\n    <!-- note -->\n    ```\n- b\n", note + " --&gt;\n"},
+		"nested on one marker": {"- a\n  1. ```html\n     <!-- note -->\n     ```\n- b\n", note + " --&gt;\n"},
+		"a longer fence":       {"- a\n  ````\n  ```\n  <!-- note -->\n  ````\n- b\n", "```\n" + note + " --&gt;\n"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := string(RenderHTML(c.src))
+			if !strings.Contains(got, ">"+c.code+"</code></pre>") || !strings.Contains(got, "<li>b</li>") {
+				t.Errorf("RenderHTML(%q) = %s\nwant the code block %q", c.src, got, c.code)
+			}
+		})
+	}
+}
+
+// A fence that has ended, by its closing run or with the nested item that
+// holds it, hides comments again, also one with unindented lines.
+func TestCommentAfterAListItemsFenceRendersNothing(t *testing.T) {
+	for _, src := range []string{
+		"- a\n  ```html\n  <p>\n  ```\n  <!-- one\nnote -->\n- b\n",
+		"- a\n  - c\n    ```html\n    <p>\n  <!-- one\nnote -->\n- b\n",
+		"- - ```html\n    <p>\n  <!-- one\nnote -->\n- b\n",
+		"- a\n  - - -\n  ```\n  <p>\n  ```\n  <!-- one\nnote -->\n- b\n",
+	} {
+		got := string(RenderHTML(src))
+		if strings.Contains(got, "note") || !strings.Contains(got, "&lt;p&gt;\n</code></pre>") || !strings.Contains(got, "<li>b</li>") {
+			t.Errorf("RenderHTML(%q) = %s", src, got)
+		}
+	}
+}
+
+// The comment that ends a nested item ends the fence the item left open, so
+// the next comment is no longer code.
+func TestCommentEndingAnItemEndsItsFence(t *testing.T) {
+	for _, src := range []string{
+		"- a\n  - c\n    ```\n    <p>\n  <!-- one -->\n    <!-- note -->\n    ```\n- b\n",
+		"- a\n  - c\n    ```\n    <p>\n  <!-- one\n  two -->\n    <!-- note -->\n- b\n",
+		"- - - ```\n      <p>\n    <!-- one -->\n      <!-- note -->\n- b\n",
+	} {
+		got := string(RenderHTML(src))
+		if strings.Contains(got, "note") || !strings.Contains(got, "&lt;p&gt;\n") || !strings.Contains(got, "<li>b</li>") {
+			t.Errorf("RenderHTML(%q) = %s", src, got)
+		}
+	}
+}

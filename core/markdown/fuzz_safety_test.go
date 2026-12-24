@@ -22,7 +22,7 @@ var mdTags = map[string]bool{
 
 var mdAttrs = map[string]bool{
 	"href": true, "src": true, "alt": true, "id": true, "class": true,
-	"tabindex": true, "data-meta": true, "start": true,
+	"tabindex": true, "data-meta": true, "start": true, "title": true,
 }
 
 // checkRenderedSafe tokenizes out the way a browser does and fails on a
@@ -62,6 +62,20 @@ func checkRenderedSafe(t *testing.T, input, out string) {
 	}
 }
 
+// checkTitleTags fails on a title attribute anywhere but a link or image.
+func checkTitleTags(t *testing.T, input, out string) {
+	t.Helper()
+	z := html.NewTokenizer(strings.NewReader(out))
+	for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+		tok := z.Token()
+		for _, a := range tok.Attr {
+			if a.Key == "title" && tok.Data != "a" && tok.Data != "img" {
+				t.Fatalf("input %q produced title on <%s> in output %q", input, tok.Data, out)
+			}
+		}
+	}
+}
+
 // FuzzRenderHTMLSafe holds the renderer to its output contract, not only
 // liveness: whatever the input, the HTML a browser tokenizes from the
 // output carries no tag, attribute or URL scheme the renderer does not
@@ -75,10 +89,14 @@ func FuzzRenderHTMLSafe(f *testing.F) {
 		"| a | b |\n|:-|-:|\n| <b> | c |", "[a](/\\evil.com)",
 		"[![a](x)](javascript:1)", "[a](//evil.com)", "<!-- x -->",
 		"![a](data:image/png;base64,AAAA\" onerror=\"x)", "`<a>`", "*<i>*",
+		"[a](javascript:alert(1) \"t\")", "![a](/x '\" onerror=\"alert(1)')",
+		"[a](/x (<b title=1>))", "[a](/x \"\\\"><script>\")",
 	} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, input string) {
-		checkRenderedSafe(t, input, string(RenderHTML(input)))
+		out := string(RenderHTML(input))
+		checkRenderedSafe(t, input, out)
+		checkTitleTags(t, input, out)
 	})
 }

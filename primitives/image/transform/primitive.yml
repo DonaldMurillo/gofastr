@@ -74,6 +74,10 @@ invariants:
       - test: framework/image.TestGradientPastMaxPixels
       - test: framework/image.TestNewGradientCornersMatchStops
       - test: framework/image.TestSweepImageGradientEdges
+  - id: guide-thumbnail-is-upright
+    rule: The first thumbnail example in image.md turns the photo by its EXIF orientation and keeps its proportions, since Decode leaves the pixels as stored and Resize stretches by default.
+    enforced_by:
+      - test: framework/image.TestGuideThumbnailIsUprightAndKeepsItsProportions
 decisions:
   - id: lanczos-names-alias-catmullrom
     date: 2026-11-17

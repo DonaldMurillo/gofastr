@@ -68,6 +68,12 @@ func OK(u string, p Policy) bool {
 	return true
 }
 
+// Media reports whether an Image or File column may hold ref: what
+// Resource admits, unless it contains "..".
+func Media(ref string) bool {
+	return !strings.Contains(ref, "..") && OK(ref, Resource)
+}
+
 func schemeOK(scheme string, p Policy) bool {
 	switch scheme {
 	case "http", "https":
