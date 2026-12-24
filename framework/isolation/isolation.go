@@ -4,6 +4,7 @@
 package isolation
 
 import (
+	"cmp"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/settings"
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 	"github.com/lib/pq"
 )
@@ -59,8 +61,9 @@ type portTableKey struct {
 }
 
 type portTable struct {
-	mu sync.Mutex
-	m  map[int]int
+	assign sync.Mutex
+	mu     sync.Mutex
+	m      map[int]int
 }
 
 func portTableFor(key portTableKey) *portTable {
@@ -187,14 +190,15 @@ func (r *Runtime) Addr(addr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if mapped, ok := r.lookupPort(port); ok {
-		return joinAddr(host, mapped, shape), nil
+	return joinAddr(host, r.appPort(port, host), shape), nil
+}
+
+// appPort is portFor, except that it leaves a mapped port alone.
+func (r *Runtime) appPort(port int, host string) int {
+	if _, ok := r.lookupPort(port); !ok && r.isResolvedPort(port) {
+		return port
 	}
-	if r.isResolvedPort(port) {
-		return addr, nil
-	}
-	next := r.recordPort(port, r.portFor(port, host))
-	return joinAddr(host, next, shape), nil
+	return r.portFor(port, host)
 }
 
 // ListenAddr resolves isolation for projectDir and returns $PORT (or
@@ -221,14 +225,13 @@ func (r *Runtime) Env(env []string) []string {
 	values := envMap(env)
 	rewriteExplicit := values[envRewriteExplicit] != "0" && !strings.EqualFold(values[envRewriteExplicit], "false")
 	basePort := 8080
-	if v := values["PORT"]; v != "" {
-		if _, p, _, err := splitAddr(v); err == nil {
-			basePort = p
-		} else if p, err := strconv.Atoi(v); err == nil {
-			basePort = p
-		}
+	if _, p, _, err := splitAddr(values["PORT"]); err == nil {
+		basePort = p
 	}
-	appPort := r.portFor(basePort, "localhost")
+	appPort := r.appPort(basePort, "localhost")
+	for _, name := range slices.Sorted(maps.Keys(r.cfg.Services)) {
+		values[envPortPrefix+name] = strconv.Itoa(r.portFor(r.cfg.Services[name], "localhost"))
+	}
 	if rewriteExplicit || values["PORT"] == "" {
 		values["PORT"] = renderPortValue(values["PORT"], appPort)
 	}
@@ -238,14 +241,9 @@ func (r *Runtime) Env(env []string) []string {
 			values["DATABASE_URL"] = rewritten
 		}
 	}
-	operatorSet := make(map[string]bool, len(env))
-	for _, pair := range env {
-		if key, _, ok := strings.Cut(pair, "="); ok {
-			operatorSet[key] = true
-		}
-	}
+	operatorSet := envMap(env)
 	for key, tmpl := range r.cfg.Env {
-		if operatorSet[key] {
+		if _, set := operatorSet[key]; set {
 			continue
 		}
 		values[key] = r.expandTemplate(tmpl, basePort)
@@ -256,9 +254,6 @@ func (r *Runtime) Env(env []string) []string {
 		values[envPortPrefix+strconv.Itoa(base)] = strconv.Itoa(mapped)
 	}
 	values[envPortPrefix+strconv.Itoa(basePort)] = strconv.Itoa(appPort)
-	for name, port := range r.cfg.Services {
-		values[envPortPrefix+name] = strconv.Itoa(r.portFor(port, "localhost"))
-	}
 	return flattenEnv(env, values)
 }
 
@@ -470,12 +465,19 @@ func makeID(projectDir string) string {
 	return "wt_" + hex.EncodeToString(sum[:])[:10]
 }
 
+// portFor returns base's mapped port, choosing and recording one on first use.
 func (r *Runtime) portFor(base int, host string) int {
-	if base <= 0 {
-		return base
-	}
+	r.ports.assign.Lock()
+	defer r.ports.assign.Unlock()
 	if v, ok := r.lookupPort(base); ok {
 		return v
+	}
+	return r.recordPort(base, r.choosePort(base, host))
+}
+
+func (r *Runtime) choosePort(base int, host string) int {
+	if base <= 0 {
+		return base
 	}
 	pc := r.cfg.Port
 	switch strings.ToLower(strings.TrimSpace(pc.Strategy)) {
@@ -496,13 +498,19 @@ func (r *Runtime) portFor(base int, host string) int {
 	if pc.Scan > portScanMax {
 		pc.Scan = portScanMax
 	}
-	for i := 0; i <= pc.Scan; i++ {
+	first := 0
+	for i, probes := 0, 0; probes <= pc.Scan; i++ {
 		p := normalizePort(candidate + i)
+		if r.isResolvedPort(p) {
+			continue
+		}
 		if portAvailable(host, p) {
 			return p
 		}
+		first = cmp.Or(first, p)
+		probes++
 	}
-	return candidate
+	return first
 }
 
 func hashInt(s string, mod int) int {
@@ -579,6 +587,11 @@ func joinAddr(host string, port int, shape addrShape) string {
 func (r *Runtime) lookupPort(base int) (int, bool) {
 	if p, ok := envAppliedPort(strconv.Itoa(base)); ok {
 		return p, true
+	}
+	for name, port := range r.cfg.Services {
+		if p, ok := envAppliedPort(name); ok && port == base {
+			return p, true
+		}
 	}
 	r.ports.mu.Lock()
 	defer r.ports.mu.Unlock()
@@ -686,9 +699,13 @@ func renderPortValue(current string, port int) string {
 func (r *Runtime) expandTemplate(tmpl string, basePort int) string {
 	out := strings.ReplaceAll(tmpl, "{id}", r.id)
 	out = strings.ReplaceAll(out, "{project_dir}", r.projectDir)
-	out = strings.ReplaceAll(out, "{port}", strconv.Itoa(r.portFor(basePort, "localhost")))
-	for name, port := range r.cfg.Services {
-		out = strings.ReplaceAll(out, "{port:"+name+"}", strconv.Itoa(r.portFor(port, "localhost")))
+	if strings.Contains(out, "{port}") {
+		out = strings.ReplaceAll(out, "{port}", strconv.Itoa(r.appPort(basePort, "localhost")))
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.cfg.Services)) {
+		if marker := "{port:" + name + "}"; strings.Contains(out, marker) {
+			out = strings.ReplaceAll(out, marker, strconv.Itoa(r.portFor(r.cfg.Services[name], "localhost")))
+		}
 	}
 	return out
 }
@@ -708,19 +725,9 @@ func inferDriver(dsn string) string {
 var chmodStateDir = os.Chmod
 
 func (r *Runtime) sqliteDSN(dsn string) (string, error) {
-	if dsn == "" || dsn == ":memory:" {
+	prefix, path, query := splitSQLiteDSN(dsn)
+	if dsn == "" || sqliteInMemory(prefix, path, query) {
 		return dsn, nil
-	}
-	prefix := ""
-	path := dsn
-	query := ""
-	if strings.HasPrefix(path, "file:") {
-		prefix = "file:"
-		path = strings.TrimPrefix(path, "file:")
-		if i := strings.IndexAny(path, "?#"); i >= 0 {
-			query = path[i:]
-			path = path[:i]
-		}
 	}
 	name := filepath.Base(path)
 	if name == "." || name == string(filepath.Separator) || name == "" {
@@ -742,31 +749,45 @@ func (r *Runtime) sqliteDSN(dsn string) (string, error) {
 	return prefix + filepath.Join(dir, name) + query, nil
 }
 
+// splitSQLiteDSN cuts dsn into "file:" or nothing, the path, and the options from "?" on.
+func splitSQLiteDSN(dsn string) (prefix, path, query string) {
+	path, end := dsn, "?"
+	if rest, ok := strings.CutPrefix(dsn, "file:"); ok {
+		prefix, path, end = "file:", rest, "?#"
+	}
+	if i := strings.IndexAny(path, end); i >= 0 {
+		path, query = path[:i], path[i:]
+	}
+	return prefix, path, query
+}
+
+func sqliteInMemory(prefix, path, query string) bool {
+	if prefix == "" {
+		return path == ":memory:"
+	}
+	if name, err := url.PathUnescape(path); err == nil && name == ":memory:" {
+		return true
+	}
+	options, _, _ := strings.Cut(strings.TrimPrefix(query, "?"), "#")
+	values, _ := url.ParseQuery(options)
+	modes := values["mode"]
+	return len(modes) > 0 && modes[len(modes)-1] == "memory"
+}
+
 func (r *Runtime) postgresDSN(dsn string) (string, error) {
-	if dsn == "" {
+	if !dsnredact.IsPostgresURL(dsn) {
 		return dsn, nil
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-		return dsn, err
+	if err != nil {
+		return "", fmt.Errorf("isolation: %w", dsnredact.Error(err))
 	}
-	db := strings.TrimPrefix(u.Path, "/")
 	params := u.Query()
-	queryDB := params.Get("dbname")
-	if alias := params.Get("database"); alias != "" {
-		db = alias
-	} else if queryDB != "" {
-		if db == "" || db == queryDB {
-			db = queryDB
-		} else {
-			cfg, err := pq.NewConfig(dsn)
-			if err != nil {
-				return "", errors.New("isolation: invalid Postgres URL settings")
-			}
-			db = cfg.Database
-		}
+	db, err := postgresURLDatabase(dsn, strings.TrimPrefix(u.Path, "/"), params)
+	if err != nil {
+		return "", err
 	}
-	hasQueryDB := queryDB != "" || params.Get("database") != ""
+	hasQueryDB := params.Get("dbname") != "" || params.Get("database") != ""
 	if hasQueryDB {
 		params.Del("dbname")
 		params.Del("database")
@@ -775,6 +796,34 @@ func (r *Runtime) postgresDSN(dsn string) (string, error) {
 	if db == "" {
 		return dsn, nil
 	}
+	name := r.postgresName(db)
+	if name != db || hasQueryDB {
+		u.Path, u.RawPath = "/"+name, ""
+	}
+	return u.String(), nil
+}
+
+// postgresURLDatabase returns the database lib/pq connects to for dsn.
+func postgresURLDatabase(dsn, inPath string, params url.Values) (string, error) {
+	if alias := params.Get("database"); alias != "" {
+		return alias, nil
+	}
+	inQuery := params.Get("dbname")
+	if inQuery == "" || inQuery == inPath {
+		return inPath, nil
+	}
+	if inPath == "" {
+		return inQuery, nil
+	}
+	cfg, err := pq.NewConfig(dsn)
+	if err != nil {
+		return "", errors.New("isolation: invalid Postgres URL settings")
+	}
+	return cfg.Database, nil
+}
+
+// postgresName is db with the runtime's suffix, unless it has it already.
+func (r *Runtime) postgresName(db string) string {
 	const pgMaxIdentifier = 63
 	suffix := "_" + strings.ReplaceAll(r.id, "-", "_")
 	if len(suffix) > pgMaxIdentifier {
@@ -782,10 +831,7 @@ func (r *Runtime) postgresDSN(dsn string) (string, error) {
 		suffix = "_wt_" + hex.EncodeToString(sum[:])[:16]
 	}
 	if strings.HasSuffix(db, suffix) {
-		if hasQueryDB {
-			u.Path, u.RawPath = "/"+db, ""
-		}
-		return u.String(), nil
+		return db
 	}
 	if len(db)+len(suffix) > pgMaxIdentifier {
 		cut := pgMaxIdentifier - len(suffix)
@@ -794,8 +840,7 @@ func (r *Runtime) postgresDSN(dsn string) (string, error) {
 		}
 		db = db[:cut]
 	}
-	u.Path, u.RawPath = "/"+db+suffix, ""
-	return u.String(), nil
+	return db + suffix
 }
 
 func scalarString(node *coreyaml.Node) string {
