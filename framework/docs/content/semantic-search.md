@@ -56,6 +56,7 @@ idx, err := semantic.Open(semantic.Options{Embedder: emb, Store: store, Keyword:
 
 Run local indexing or query a remote server through `gofastr semantic`:
 - `index`, `watch`, and `clear` operate locally so concurrent writers do not fight over a local index file.
+- `stats` and `clear` take no path: they work on the index of the current directory, and an argument exits 2. `stats` always prints JSON and accepts `--json`.
 - When `GOFASTR_URL` is set, `query` and `stats` talk to the server's `/semantic/*` endpoints using `GOFASTR_SEMANTIC_TOKEN` as `Authorization: Bearer <token>`. Redirects are refused so the bearer token is never forwarded to another host.
 
 ## Metadata filtering (`Filter.MetaMatch`)
