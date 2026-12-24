@@ -612,7 +612,7 @@ func TestHTML2MDNestedLists(t *testing.T) {
 	})
 }
 
-// A table's caption was dropped with every other text outside its cells.
+// List indentation has a cap, so the markdown of deeply nested lists grows with the input and not with its square.
 func TestHTML2MDDeepListsStaySmall(t *testing.T) {
 	const depth = 4000
 	h := strings.Repeat("<ul><li>x", depth) + strings.Repeat("</li></ul>", depth)
@@ -622,6 +622,7 @@ func TestHTML2MDDeepListsStaySmall(t *testing.T) {
 	}
 }
 
+// A table's caption was dropped with every other text outside its cells.
 func TestHTML2MDTableCaption(t *testing.T) {
 	const table, md = `<tr><th>M</th></tr><tr><td>1</td></tr></table>`, "\n\n| M |\n| --- |\n| 1 |"
 	checkMarkdown(t, map[string]string{
