@@ -97,6 +97,7 @@ func (r *seedRefs) column(seed AppSpecSeedEntity, col string) *seedColumnRows {
 	if rows.open || !declared {
 		return rows
 	}
+	f = withStoredDefault(decl, f)
 	for i, row := range slices.Concat(seed.Rows, AppSpecGenerateSeedRows(decl, seed.Count, seed.Weights)) {
 		rows.add(decl, f, row, i+1)
 	}
