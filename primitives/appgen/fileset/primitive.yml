@@ -18,3 +18,4 @@ invariants:
       - test: codegen.TestNoCleanRunForgetsDeletedFiles
       - test: codegen.TestSkippedOutputIsNotClaimedByManifest
       - test: codegen.TestKilledRunLeavesAFileWrittenByHandAfterIt
+      - test: codegen.TestKilledRunForgetsDeletedFiles
