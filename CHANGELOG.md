@@ -25,6 +25,25 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **Choose how the admin shows times.** The account page has a time zone
+  (this browser, UTC or the app's) and a 12- or 24-hour clock, kept in that
+  browser. `admin.Config.Time` and `telemetryui.Config.Time` set the default.
+  `i18n.WithHourCycle` and `browserzone.With` do the same for your own pages.
+  See [Customizing the admin](framework/docs/content/admin.md#customizing-the-admin).
+
+### Changed
+
+- **Admin and telemetry pages write times in the reader's browser zone**
+  instead of UTC. For UTC as before, set
+  `Time: browserzone.Display{Zone: time.UTC}`. The audit log's From and To
+  are still UTC days.
+
+- **BREAKING:** the phrase `i18nui.TelemetryUTC` is gone. Translate
+  `i18nui.TelemetryZoned`, `{{time}} {{zone}}`, instead, and write
+  `{{zone}}` for UTC in your translation of `ui.telemetry.chartPeak`.
+
 ### Fixed
 
 - An app with a many-to-many relation to an `Unmanaged` entity starts a second time

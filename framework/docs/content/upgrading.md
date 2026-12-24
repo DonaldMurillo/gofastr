@@ -48,6 +48,18 @@ If your app needs Gregorian display, pass a locale such as
 and date-picker form values still use Gregorian `YYYY-MM-DD`. See
 [Localization](i18n.md) for calendar overrides.
 
+## Times in the admin and telemetry pages
+
+From v0.104.0 these pages write times in the reader's browser zone instead of
+UTC. Set `Time: browserzone.Display{Zone: time.UTC}` on `admin.Config` and
+`telemetryui.Config` to keep UTC.
+
+If you translate the framework's text, change two catalog keys. A catalog file
+is not scanned, so `gofastr upgrade` does not find them:
+
+- `ui.telemetry.utc` is gone. Add `ui.telemetry.zoned`, `{{time}} {{zone}}`.
+- `ui.telemetry.chartPeak` now takes `{{zone}}`. Write it where your text says UTC.
+
 ## Tests that drive Chrome
 
 GoFastr's `go.mod` pins chromedp, and Go's minimal version selection gives your module at least that version. Tests that call chromedp directly, such as a generated `axe_test.go`, must compile against it. When a release moves chromedp, `gofastr upgrade` lists every file that imports it, and a fresh `gofastr generate app` into an empty directory shows the generated tests in the current API.

@@ -37,6 +37,12 @@ var (
 	AdminAppearanceSub   = i18n.Define("ui.admin.appearanceSub", "Applies in this browser.")
 	AdminThemeLabel      = i18n.Define("ui.admin.themeLabel", "Theme")
 	AdminLook            = i18n.Define("ui.admin.look", "Look")
+	AdminTimeZone        = i18n.Define("ui.admin.timeZone", "Time zone")
+	AdminTimeZoneBrowser = i18n.Define("ui.admin.timeZoneBrowser", "This browser ({{zone}})")
+	AdminClock           = i18n.Define("ui.admin.clock", "Clock")
+	AdminClockAuto       = i18n.Define("ui.admin.clockAuto", "Automatic")
+	AdminClock12         = i18n.Define("ui.admin.clock12", "12-hour")
+	AdminClock24         = i18n.Define("ui.admin.clock24", "24-hour")
 	AdminSecurity        = i18n.Define("ui.admin.security", "Password")
 	AdminSecuritySub     = i18n.Define("ui.admin.securitySub", "Changing it signs you out everywhere else.")
 	AdminCurrentPassword = i18n.Define("ui.admin.currentPassword", "Current password") // not-a-secret: UI label

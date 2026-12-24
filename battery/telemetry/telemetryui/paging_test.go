@@ -17,6 +17,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/telemetry"
 	"github.com/DonaldMurillo/gofastr/battery/telemetry/telemetryui"
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
@@ -25,7 +27,9 @@ import (
 // longApp serves the screens over 60 requests and 60 log lines, one a
 // second, numbered so a page's rows can be named, plus 30 access lines
 // for the framework's own scripts.
-func longApp(t *testing.T) http.Handler {
+func longApp(t *testing.T) http.Handler { return longAppAt(t, browserzone.Display{}) }
+
+func longAppAt(t *testing.T, times browserzone.Display) http.Handler {
 	t.Helper()
 	dir := t.TempDir()
 	now := time.Now()
@@ -54,7 +58,7 @@ func longApp(t *testing.T) http.Handler {
 	app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "test"}))
 	app.Mount(uihost.New(appui.NewApp("test")))
 	app.RegisterPlugin(tel)
-	app.RegisterPlugin(telemetryui.New(tel, telemetryui.Config{Authorize: func(context.Context) bool { return true }}))
+	app.RegisterPlugin(telemetryui.New(tel, telemetryui.Config{Authorize: func(context.Context) bool { return true }, Time: times}))
 	if err := app.InitPlugins(); err != nil {
 		t.Fatal(err)
 	}
@@ -254,6 +258,34 @@ func TestRowsRouteRefusesAnUnadmittedCaller(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<table") || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
 			t.Errorf("%s for an admitted caller: status %d, Cache-Control %q", url, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+	}
+}
+
+// Every list and its polled rows write times in the zone and clock the reader chose, and name the zone.
+func TestTimesFollowTheReadersChoice(t *testing.T) {
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const inTokyo = `\d\d:\d\d:\d\d (?:JST|GMT\+9)<`
+	plain, set := longApp(t), longAppAt(t, browserzone.Display{Zone: tokyo, Hours: i18n.Hour24})
+	for _, path := range []string{"/telemetry/logs", "/telemetry/requests", "/telemetry/_rows/logs", "/telemetry/_rows/requests"} {
+		for _, c := range []struct {
+			h             http.Handler
+			cookies, want string
+		}{
+			{plain, "", ` UTC<`}, {plain, "gofastr_zone=Asia%2FTokyo; gofastr_hours=24", inTokyo},
+			{set, "", inTokyo}, {set, "gofastr_zone=UTC", ` UTC<`},
+		} {
+			r := httptest.NewRequest(http.MethodGet, path, nil)
+			r.Header.Set("Cookie", c.cookies)
+			rr := httptest.NewRecorder()
+			c.h.ServeHTTP(rr, r)
+			body := rr.Body.String()
+			if !regexp.MustCompile(c.want).MatchString(body) || c.want == inTokyo && strings.Contains(body, " UTC<") {
+				t.Errorf("%s with %q does not write %s", path, c.cookies, c.want)
+			}
 		}
 	}
 }

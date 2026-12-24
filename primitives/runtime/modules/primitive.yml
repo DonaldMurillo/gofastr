@@ -53,6 +53,19 @@ invariants:
       - test: framework/uihost.TestBrowserZoneRedrawsThePageOnce
       - test: framework/uihost.TestBrowserZoneRedrawsAPageItNavigatesTo
       - test: core-ui/browserzone.TestFromRequestReadsOnlyRealZones
+  - id: readers-time-choice-wins
+    rule: browserzone.With prefers the zone and clock the reader's cookies name over the page's default and ignores a cookie that names neither, and a data-cui-time-choice select saves the choice and redraws the page without a reload.
+    enforced_by:
+      - test: core-ui/browserzone.TestWithPrefersTheReadersChoice
+      - test: framework/uihost.TestTimeChoiceRedrawsAndSticks
+  - id: time-choice-redraw-is-fresh
+    rule: The redraw after a time choice drops every kept screen and any redraw asked for before the choice, waits for a page already on its way, and leaves the focus on the control the reader is at. A form with unsaved edits is not drawn over.
+    enforced_by:
+      - test: framework/uihost.TestTimeChoiceKeepsEdits
+      - test: framework/uihost.TestTimeChoiceDuringBack
+      - test: framework/uihost.TestSecondTimeChoiceIsNotLost
+      - test: framework/uihost.TestTimeChoiceReachesKeptPages
+      - test: framework/uihost.TestTimeChoiceFocus
 decisions:
   - id: requirements-checked-at-manifest-time
     date: 2026-11-20

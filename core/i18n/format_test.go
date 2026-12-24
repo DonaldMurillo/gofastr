@@ -437,3 +437,56 @@ func TestPhraseParamsFormatNumbers(t *testing.T) {
 		}
 	}
 }
+
+// A chosen clock replaces the locale's in every style, and the locale's
+// own zone and date parts stay.
+func TestHourCycle(t *testing.T) {
+	at := inHourCycle
+	for _, tc := range []struct {
+		got, want string
+	}{
+		{Time(at("en", Hour24), sample, TimeShort), "14:05"},
+		{Time(at("en", Hour24), sample, TimeLong), "14:05:09 CET"},
+		{Time(at("en", Hour24), sample, TimeFull), "14:05:09 GMT+01:00"},
+		{DateTime(at("en", Hour24), sample, DateMedium, TimeShort), "Mar 5, 2026, 14:05"},
+		{Time(at("en", Hour12), sample, TimeShort), Time(inLocale("en"), sample, TimeShort)},
+		{Time(at("en", HourLocale), sample, TimeShort), Time(inLocale("en"), sample, TimeShort)},
+		{Time(at("en", HourCycle(9)), sample, TimeShort), Time(inLocale("en"), sample, TimeShort)},
+		{Time(at("de", Hour12), sample, TimeShort), "2:05\u202fPM"},
+		{Time(at("de", Hour24), sample, TimeMedium), "14:05:09"},
+		// Catalan's full pattern is 24-hour and quotes a literal 'h'.
+		{Time(at("ca", Hour24), sample, TimeFull), Time(inLocale("ca"), sample, TimeFull)},
+		{Time(at("ko", Hour24), sample, TimeLong), "14시 5분 9초 GMT+1"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("got %q want %q", tc.got, tc.want)
+		}
+	}
+	if got := ZoneName(inLocale("en"), sample.UTC()); got != "UTC" {
+		t.Errorf("ZoneName = %q, want UTC", got)
+	}
+}
+
+func inHourCycle(tag string, h HourCycle) context.Context {
+	return WithHourCycle(inLocale(tag), h)
+}
+
+func TestHourCycleInEveryLocale(t *testing.T) {
+	for i := range cldrLocales {
+		l := &cldrLocales[i]
+		for _, h := range []HourCycle{Hour12, Hour24} {
+			for _, s := range []TimeStyle{TimeShort, TimeMedium, TimeLong, TimeFull} {
+				if p := l.timePattern(inHourCycle("en", h), s); strings.Contains(p, "H") != (h == Hour24) || strings.Contains(p, "Hh") || strings.Contains(p, "HHH") {
+					t.Errorf("locale %d: clock %d style %d is %q", i, h, s, p)
+				}
+			}
+		}
+	}
+}
+
+func TestTimeWithoutContext(t *testing.T) {
+	//lint:ignore SA1012 a nil ctx has always meant the default locale
+	if got := Time(nil, sample, TimeShort); got != Time(context.Background(), sample, TimeShort) {
+		t.Errorf("Time without a ctx = %q", got)
+	}
+}
