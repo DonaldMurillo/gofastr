@@ -1637,7 +1637,6 @@
 63 framework/crud/cascade_undeclared_security_test.go TestBelongsToNeedsDeclaredKey
 47 framework/crud/cascade_write.go (*CrudHandler).processBelongsToCascadeWrites
 216 framework/crud/cascade_write.go (*CrudHandler).processDependentCascadeWrites
-27 framework/crud/cascade_write.go coerceLinkPK
 38 framework/crud/cascade_write.go coercePKValue
 54 framework/crud/conflict_fields.go conflictColumns
 20 framework/crud/conflict_fields_test.go TestConstraintFieldCasingParity
