@@ -169,19 +169,22 @@ func (p *Plugin) history(ctx context.Context, ring []map[string]any, limit int, 
 	for _, e := range ring {
 		seen[key(e)] = true
 	}
-	older, cut, err := tailFile(ctx, p.resolvedFilePath, limit, historyByteLimit, func(e map[string]any) bool {
+	older, left, err := tailFile(ctx, p.resolvedFilePath, limit, historyByteLimit, func(e map[string]any) bool {
 		return filter.match(e) && !seen[key(e)]
 	})
-	if err != nil {
-		return nil, "", err
+	if err != nil || len(older) == limit {
+		return older, "", err
 	}
-	if cut {
-		return older, fmt.Sprintf("Only the newest %d MiB of the log file were searched; older entries may match too.", historyByteLimit>>20), nil
+	var notes []string
+	if left.overlong {
+		notes = append(notes, fmt.Sprintf("Log lines over %d MiB were skipped; they may match too.", historyLineLimit>>20))
 	}
-	if _, err := os.Lstat(p.resolvedFilePath + ".1"); err == nil && len(older) < limit {
-		return older, fmt.Sprintf("Rotated files (%s.1 and up) were not searched; older entries may match too.", filepath.Base(p.resolvedFilePath)), nil
+	if left.older {
+		notes = append(notes, fmt.Sprintf("Only the newest %d MiB of the log file were searched; older entries may match too.", historyByteLimit>>20))
+	} else if _, err := os.Lstat(p.resolvedFilePath + ".1"); err == nil {
+		notes = append(notes, fmt.Sprintf("Rotated files (%s.1 and up) were not searched; older entries may match too.", filepath.Base(p.resolvedFilePath)))
 	}
-	return older, "", nil
+	return older, strings.Join(notes, " "), nil
 }
 
 type entryFilter struct {

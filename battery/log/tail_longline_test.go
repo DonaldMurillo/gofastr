@@ -54,14 +54,19 @@ func TestTailFileSkipsOverlongLine(t *testing.T) {
 
 // A caller that hung up stops a search of the whole file.
 func TestTailFileStopsWhenTheCallerIsGone(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "server.log")
-	if err := os.WriteFile(path, []byte(`{"msg":"a"}`+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, err := tailFile(ctx, path, 1, 1<<20, keepAll); !errors.Is(err, context.Canceled) {
-		t.Errorf("tail = %v, want context.Canceled", err)
+	for name, content := range map[string]string{
+		"whole line":          `{"msg":"a"}` + "\n",
+		"one unfinished line": strings.Repeat("x", 3<<20),
+	} {
+		path := filepath.Join(t.TempDir(), "server.log")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := tailFile(ctx, path, 1, 2<<20, keepAll); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: tail = %v, want context.Canceled", name, err)
+		}
 	}
 }
 
