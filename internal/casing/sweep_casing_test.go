@@ -2,6 +2,22 @@ package casing
 
 import "testing"
 
+func TestUpperFirstTakesAnyLetter(t *testing.T) {
+	for in, want := range map[string]string{
+		"":         "",
+		"send":     "Send",
+		"Send":     "Send",
+		"éditer":   "Éditer",
+		"発送":       "発送",
+		"1st":      "1st",
+		"\xffsend": "\xffsend",
+	} {
+		if got := UpperFirst(in); got != want {
+			t.Errorf("UpperFirst(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestConversionsAndMappings(t *testing.T) {
 	for in, want := range map[string]string{
 		"":           "",

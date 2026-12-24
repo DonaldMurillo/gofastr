@@ -2160,7 +2160,6 @@
 19 framework/llmmd_test.go TestEntityLLMMD_BasicEntity
 27 framework/localapp/data_test.go TestOpenDBInAnOddlyNamedDir
 37 framework/localentity/localentity.go Define
-40 framework/localentity/localentity.go checkPattern
 56 framework/localentity/localentity.go validDefault
 17 framework/localrun_app.go (*App).registerLocalRun
 16 framework/mcp_endpoint_hidden_security_test.go TestMCPEndpointToolSchemaExcludesHidden
@@ -2188,7 +2187,6 @@
 23 framework/migrate/long_ident_fk_test.go TestLongIdentifierForeignKeysConverge
 24 framework/migrate/long_ident_test.go TestLongIdentifiersConverge
 22 framework/migrate/migrate.go generatedPivots
-32 framework/migrate/migrate.go mergeEntityConfig
 17 framework/migrate/migrate.go migratePivotTables
 34 framework/migrate/migrate.go topoSortEntities
 18 framework/migrate/migrate_security_test.go TestGenerateRefusesDirectiveInRoutines

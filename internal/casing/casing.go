@@ -1,10 +1,11 @@
-// Package casing converts column names between snake_case and camelCase JSON keys, with bounded caches.
+// Package casing converts column names between snake_case and camelCase JSON keys, with bounded caches, and capitalizes a word.
 package casing
 
 import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 )
 
 const maxCacheSize = 4096
@@ -61,6 +62,14 @@ func ToCamel(s string) string { return camelCache.get(s) }
 
 // ToSnake converts camelCase to snake_case ("authorId" to "author_id").
 func ToSnake(s string) string { return snakeCache.get(s) }
+
+func UpperFirst(s string) string {
+	r, size := utf8.DecodeRuneInString(s)
+	if r == utf8.RuneError {
+		return s
+	}
+	return string(unicode.ToTitle(r)) + s[size:]
+}
 
 func camel(s string) string {
 	parts := strings.Split(s, "_")

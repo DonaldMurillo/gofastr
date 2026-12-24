@@ -362,59 +362,112 @@ func checkPattern(p string) error {
 	if _, err := regexp.Compile(p); err != nil {
 		return fmt.Errorf("Pattern does not compile: %v", err)
 	}
-	inClass := false
-	for i := 0; i < len(p); i++ {
-		c := p[i]
+	r := patternReader{p: p}
+	for r.i < len(p) {
+		from := r.i
+		read := r.outside
 		switch {
-		case c == '\\':
-			if i+1 >= len(p) {
-				return fmt.Errorf("Pattern ends in a lone backslash")
-			}
-			n := p[i+1]
-			switch {
-			case n == 's' || n == 'S':
-				return fmt.Errorf("Pattern uses \\%c: JavaScript's \\s is Unicode whitespace, Go's is ASCII [ \\t\\n\\f\\r]; name the characters in a class instead (a space, \\t, \\r, \\n, \\f, \\v …)", n)
-			case strings.IndexByte(`dDwWnrtfv\/.^$*+?()[]{}|`, n) >= 0:
-			case (n == 'b' || n == 'B') && !inClass:
-			case n == '-' && inClass:
-			case n == 'p' || n == 'P':
-				end := strings.IndexByte(p[i:], '}')
-				if i+2 >= len(p) || p[i+2] != '{' || end < 0 || !generalCategory[p[i+3:i+end]] {
-					return fmt.Errorf("Pattern uses \\%c without a general category in braces (\\%c{L}, \\%c{Nd}, …)", n, n, n)
-				}
-				i += end - 1
-			default:
-				return fmt.Errorf("Pattern uses \\%c, which JavaScript and Go do not read the same way", n)
-			}
-			i++
-		case inClass:
-			if c == '[' && i+1 < len(p) && p[i+1] == ':' {
-				return fmt.Errorf("Pattern uses a POSIX class; JavaScript does not have them")
-			}
-			if c == ']' {
-				inClass = false
-			}
-		case c == '[':
-			inClass = true
-			if strings.HasPrefix(p[i+1:], "^") {
-				i++
-			}
-			if i+1 < len(p) && p[i+1] == ']' {
-				return fmt.Errorf("Pattern opens a class with ]; escape it as \\]")
-			}
-		case c == '.' && !inClass:
-			return fmt.Errorf("Pattern uses . outside a class: JavaScript's . skips every line terminator (\\n \\r \\u2028 \\u2029), Go's only \\n; name the characters you accept in a class instead")
-		case c == '(' && strings.HasPrefix(p[i:], "(?") && !strings.HasPrefix(p[i:], "(?:"):
-			return fmt.Errorf("Pattern uses %q; JavaScript has no inline flags or (?P<name>) groups", p[i:min(i+4, len(p))])
-		case c == '{':
-			q := quantifier.FindString(p[i:])
-			if q == "" {
-				return fmt.Errorf("Pattern has a { that is not a {n,m} quantifier; escape it as \\{")
-			}
-			i += len(q) - 1
-		case c == '}' || c == ']':
-			return fmt.Errorf("Pattern has a lone %c; escape it", c)
+		case p[r.i] == '\\':
+			read = r.escape
+		case r.inClass:
+			read = r.inside
 		}
+		if err := read(); err != nil {
+			return err
+		}
+		r.before = p[from:r.i]
+	}
+	return nil
+}
+
+// patternReader walks a pattern one token at a time; before is the last one.
+type patternReader struct {
+	p       string
+	i       int
+	inClass bool
+	before  string
+}
+
+func (r *patternReader) escape() error {
+	if r.i+1 >= len(r.p) {
+		return fmt.Errorf("Pattern ends in a lone backslash")
+	}
+	n := r.p[r.i+1]
+	switch {
+	case n == 's' || n == 'S':
+		return fmt.Errorf("Pattern uses \\%c: JavaScript's \\s is Unicode whitespace, Go's is ASCII [ \\t\\n\\f\\r]; name the characters in a class instead (a space, \\t, \\r, \\n, \\f, \\v …)", n)
+	case strings.IndexByte(`dDwWnrtfv\/.^$*+?()[]{}|`, n) >= 0:
+	case (n == 'b' || n == 'B') && !r.inClass:
+	case n == '-' && r.inClass:
+	case n == 'p' || n == 'P':
+		return r.category(n)
+	default:
+		return fmt.Errorf("Pattern uses \\%c, which JavaScript and Go do not read the same way", n)
+	}
+	r.i += 2
+	return nil
+}
+
+func (r *patternReader) category(n byte) error {
+	rest := r.p[r.i:]
+	end := strings.IndexByte(rest, '}')
+	if len(rest) < 3 || rest[2] != '{' || end < 0 || !generalCategory[rest[3:end]] {
+		return fmt.Errorf("Pattern uses \\%c without a general category in braces (\\%c{L}, \\%c{Nd}, …)", n, n, n)
+	}
+	r.i += end + 1
+	return nil
+}
+
+func (r *patternReader) inside() error {
+	rest := r.p[r.i:]
+	switch {
+	case strings.HasPrefix(rest, "[:"):
+		return fmt.Errorf("Pattern uses a POSIX class; JavaScript does not have them")
+	case rest[0] == '-' && len(r.before) > 1 && strings.IndexByte("dDwWpP", r.before[1]) >= 0 && !strings.HasPrefix(rest, "-]"):
+		return fmt.Errorf("Pattern has a - after %s in a class, which JavaScript refuses; put the - last or write \\-", r.before)
+	case rest[0] == ']':
+		r.inClass = false
+	}
+	r.i++
+	return nil
+}
+
+func (r *patternReader) outside() error {
+	rest := r.p[r.i:]
+	if strings.IndexByte("*+?{", rest[0]) >= 0 && slices.Contains([]string{"^", "$", `\b`, `\B`}, r.before) {
+		return fmt.Errorf("Pattern repeats %s, which JavaScript refuses", r.before)
+	}
+	switch rest[0] {
+	case '[':
+		return r.open()
+	case '.':
+		return fmt.Errorf("Pattern uses . outside a class: JavaScript's . skips every line terminator (\\n \\r \\u2028 \\u2029), Go's only \\n; name the characters you accept in a class instead")
+	case '(':
+		if strings.HasPrefix(rest, "(?") && !strings.HasPrefix(rest, "(?:") {
+			return fmt.Errorf("Pattern uses %q; JavaScript has no inline flags or (?P<name>) groups", rest[:min(4, len(rest))])
+		}
+	case '{':
+		q := quantifier.FindString(rest)
+		if q == "" {
+			return fmt.Errorf("Pattern has a { that is not a {n,m} quantifier; escape it as \\{")
+		}
+		r.i += len(q)
+		return nil
+	case '}', ']':
+		return fmt.Errorf("Pattern has a lone %c; escape it", rest[0])
+	}
+	r.i++
+	return nil
+}
+
+func (r *patternReader) open() error {
+	r.inClass = true
+	r.i++
+	if strings.HasPrefix(r.p[r.i:], "^") {
+		r.i++
+	}
+	if strings.HasPrefix(r.p[r.i:], "]") {
+		return fmt.Errorf("Pattern opens a class with ]; escape it as \\]")
 	}
 	return nil
 }

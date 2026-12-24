@@ -126,6 +126,7 @@ func TestFacadeEntityWrappersDelegate(t *testing.T) {
 	NewFloatColumn("f")
 	NewBoolColumn("b")
 	NewTimestampColumn("ts")
+	var _ TimestampColumn = NewDateColumn("d")
 	NewUUIDColumn("id")
 
 	reg := NewValidationRegistry()

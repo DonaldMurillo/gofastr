@@ -527,6 +527,9 @@ few lines, and link the PR or the docs page for the rest.
 - Under `gofastr dev mcp`, `dev_output` shows only the current build's output
   when the app's last line had no line end, and two `dev_restart` calls at the
   same moment both report the restart. One of them said it had not begun.
+- A [local entity](framework/docs/content/local-entities.md) refuses a `Pattern`
+  that JavaScript cannot compile, such as `^[\w-.]+$`, and says how to write it.
+  The app used to start, and the browser then refused every value.
 - The [image guide](framework/docs/content/image.md)'s first example makes an
   upright thumbnail with the photo's own proportions. It said `Decode` turns a
   photo and `Resize` keeps its proportions, which neither does by itself.
@@ -617,6 +620,13 @@ few lines, and link the PR or the docs page for the rest.
 - **Web Bot Auth skips a directory key it cannot use, such as X25519.** One
   such key made the agent's whole key directory unusable, so every signed
   request from it was refused in require mode.
+- **An entity served at several versions can have two relations that name the
+  same column.** Posts whose comments and likes both use `post_id`, or a tree
+  with children and a parent, failed at boot with "declared with incompatible
+  definitions across versions" although the versions were identical.
+- **An entity served at several versions keeps its `BelongsTo` foreign key.**
+  When a `HasMany` named the same column and came first, the new table got no
+  foreign key or index, and on Postgres a text column beside an integer id.
 - **A missing S3 object answers 404 whatever error your `S3Client` returns.**
   `S3Storage.Get` passed the client's own error through, so
   `upload.ServeHandler` answered 500. It now asks `HeadObject` when
