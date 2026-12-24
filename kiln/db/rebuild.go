@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 
@@ -93,7 +94,37 @@ func (m *tableMove) resolve() (err error) {
 	return err
 }
 
+// rebuildTables leaves out each foreign key a moved row breaks: the key waits for the next reload, and registry keeps its relation.
 func rebuildTables(d *sql.DB, registry *framework.Registry, moves []tableMove, drops []string) error {
+	for _, e := range registry.All() {
+		declared := e.Config.Relations
+		defer func() { e.Config.Relations = declared }()
+	}
+	for {
+		err := tryRebuild(d, registry, slices.Clone(moves), drops)
+		var orphan *orphanRow
+		if !errors.Is(err, ErrTableRestored) || !errors.As(err, &orphan) {
+			return err
+		}
+		log.Printf("%v; the foreign key waits for the next reload", orphan)
+		orphan.child.Config.Relations = slices.DeleteFunc(slices.Clone(orphan.child.Config.Relations), orphan.breaks)
+	}
+}
+
+type orphanRow struct {
+	child  *framework.Entity
+	column string
+}
+
+func (o *orphanRow) Error() string {
+	return fmt.Sprintf("kiln/db: a row of %s names a record in %s that is not there", o.child.GetTable(), o.column)
+}
+
+func (o *orphanRow) breaks(r framework.Relation) bool {
+	return r.Type == framework.RelManyToOne && indexFold(r.ForeignKey, o.column) >= 0
+}
+
+func tryRebuild(d *sql.DB, registry *framework.Registry, moves []tableMove, drops []string) error {
 	ctx := context.Background()
 	added, err := missingTables(ctx, d, registry)
 	if err == nil {
@@ -103,7 +134,7 @@ func rebuildTables(d *sql.DB, registry *framework.Registry, moves []tableMove, d
 		err = createTables(ctx, d, registry, moves)
 	}
 	if err == nil {
-		err = finishMoves(ctx, d, moves, drops)
+		err = finishMoves(ctx, d, registry, moves, drops)
 	}
 	if err == nil {
 		return nil
@@ -215,7 +246,7 @@ func (m *tableMove) setAside(ctx context.Context, conn *sql.Conn) error {
 	return nil
 }
 
-func finishMoves(ctx context.Context, d *sql.DB, moves []tableMove, drops []string) error {
+func finishMoves(ctx context.Context, d *sql.DB, registry *framework.Registry, moves []tableMove, drops []string) error {
 	if len(moves) == 0 && len(drops) == 0 {
 		return nil
 	}
@@ -226,6 +257,9 @@ func finishMoves(ctx context.Context, d *sql.DB, moves []tableMove, drops []stri
 		}
 		defer tx.Rollback()
 		if err := moveRows(ctx, tx, moves, drops); err != nil {
+			return err
+		}
+		if err := findOrphan(ctx, tx, registry, moves); err != nil {
 			return err
 		}
 		if err := tx.Commit(); err != nil {
@@ -242,6 +276,27 @@ func moveRows(ctx context.Context, tx *sql.Tx, moves []tableMove, drops []string
 		}
 	}
 	return dropTables(ctx, tx, drops)
+}
+
+// findOrphan returns an *orphanRow for the first belongs-to relation a moved row breaks.
+func findOrphan(ctx context.Context, tx *sql.Tx, registry *framework.Registry, moves []tableMove) error {
+	for _, e := range registry.All() {
+		t, err := MainName(e.GetTable())
+		if err != nil || !slices.ContainsFunc(moves, func(m tableMove) bool { return strings.EqualFold(m.to, t) }) {
+			continue
+		}
+		columns, err := names(ctx, tx, `SELECT k."from" FROM pragma_foreign_key_check(?1) c JOIN pragma_foreign_key_list(?1) k ON k.id = c.fkid`, t)
+		if err != nil {
+			return fmt.Errorf("kiln/db: rebuild %s: check foreign keys: %w", t, err)
+		}
+		for _, c := range columns {
+			o := &orphanRow{child: e, column: c}
+			if slices.ContainsFunc(e.Config.Relations, o.breaks) {
+				return o
+			}
+		}
+	}
+	return nil
 }
 
 func (m *tableMove) copyAcross(ctx context.Context, tx *sql.Tx) error {
@@ -328,23 +383,27 @@ type queryer interface {
 }
 
 func orderedColumns(ctx context.Context, q queryer, t string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, t)
+	cols, err := names(ctx, q, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, t)
 	if err != nil {
 		return nil, fmt.Errorf("kiln/db: columns of %s: %w", t, err)
 	}
-	defer rows.Close()
-	var cols []string
-	for rows.Next() {
-		var c string
-		if err := rows.Scan(&c); err != nil {
-			return nil, fmt.Errorf("kiln/db: columns of %s: %w", t, err)
-		}
-		cols = append(cols, c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("kiln/db: columns of %s: %w", t, err)
-	}
 	return cols, nil
+}
+
+func names(ctx context.Context, q queryer, stmt string, args ...any) (out []string, err error) {
+	rows, err := q.QueryContext(ctx, stmt, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
 }
 
 func indexFold(cols []string, name string) int {
