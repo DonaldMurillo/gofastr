@@ -1378,7 +1378,6 @@
 37 core/migrate/migrate_security_test.go TestForceDoesNotRefreshDriftedChecksum
 16 core/migrate/pg_integration_more_test.go TestRT_LegacyTrackingTableBackfill
 16 core/migrate/pg_integration_more_test.go TestRT_PartialFailureIsAtomic
-17 core/migrate/runner.go (*Migrator).Force
 16 core/migrate/runner.go (*Migrator).Status
 21 core/migrate/sqlite_crossproc_security_test.go TestSQLiteUpStaleReadWaitsNotFails
 30 core/moduleproto/callback_log_security_test.go TestDispatchPanicsAreLogged

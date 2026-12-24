@@ -65,7 +65,8 @@ func TestBridgedEventsReachOnlyTheirOwnersWebhook(t *testing.T) {
 	aliceHook, bobHook := subOf("alice"), subOf("bob")
 	t.Cleanup(webhook.BridgeWithOptions(app.Events(), mgr, nil, webhookBridgeOptions(app, finder)...))
 
-	mrr := "4242"
+	// Longer than any run of digits a record's id or timestamps hold by chance.
+	mrr := "42424242424"
 	asAlice := handler.SetUser(ctx, users["alice"])
 	if _, err := entities.NewCustomersRepo(app).Create(asAlice, entities.CustomersInput{Name: "Acme", Email: "acme@example.io", Mrr: &mrr}); err != nil {
 		t.Fatal(err)
@@ -86,7 +87,7 @@ func TestBridgedEventsReachOnlyTheirOwnersWebhook(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], `"Acme"`) {
 		t.Fatalf("alice's webhook got %v, want her new customer", got)
 	}
-	if strings.Contains(got[0], "4242") || !strings.Contains(got[0], `"hidden"`) {
+	if strings.Contains(got[0], mrr) || !strings.Contains(got[0], `"hidden"`) {
 		t.Errorf("alice's webhook got the stored mrr, not the masked one: %s", got[0])
 	}
 	if b := payloads(bobHook); len(b) != 0 {

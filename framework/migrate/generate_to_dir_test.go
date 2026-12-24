@@ -128,6 +128,28 @@ func TestGenerateMigrationFileIncremental(t *testing.T) {
 	}
 }
 
+// The runner reads every .sql file, whatever follows its number. A number the
+// generator did not see was given out again, and migrate up then refused the
+// directory over the repeated version.
+func TestGenerateMigrationFileCountsBareNumbers(t *testing.T) {
+	for _, hand := range []string{"0007.sql", "0007-backfill.sql", "7.backfill.sql"} {
+		t.Run(hand, func(t *testing.T) {
+			opts := MigrationFileOptions{MigrationsDir: t.TempDir(), Dialect: DialectSQLite}
+			content := "-- +migrate Version 7\n-- +migrate Up\nCREATE TABLE hand_written (n INTEGER);\n"
+			if err := os.WriteFile(filepath.Join(opts.MigrationsDir, hand), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			path, err := GenerateMigrationFile(Plan{Registry: blogReg(nil)}, "initial", opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := filepath.Base(path); got != "0008_initial.sql" {
+				t.Fatalf("generated %s beside %s, want 0008_initial.sql", got, hand)
+			}
+		})
+	}
+}
+
 // TestGenerateMigrationFileRename proves an EntityConfig.Renames declaration on
 // a Go-registered entity emits a non-destructive RENAME COLUMN through the new
 // entrypoint, not a data-losing drop+add.

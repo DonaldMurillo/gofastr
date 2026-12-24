@@ -328,3 +328,73 @@ func TestPG_SiblingSchemaDoesNotFalsePositive(t *testing.T) {
 		t.Fatalf("applied = %d, want 1", len(st.Applied))
 	}
 }
+
+// newTableMigration returns a migration that creates and drops one table.
+func newTableMigration(group, table string) migrate.Migration {
+	return migrate.Migration{Group: group, Version: 1, Name: table, Up: "CREATE TABLE " + table + " (id INT)", Down: "DROP TABLE " + table}
+}
+
+func must(t *testing.T, step string, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s: %v", step, err)
+	}
+}
+
+// CreateMigrationsTable takes no lock, so like Status it leaves an existing
+// plain table's group column and key to Up, Down and Force. Adding only the
+// column gave a table that Force could not write to.
+func TestRT_CreateTableLeavesPlainTableAlone(t *testing.T) {
+	forEachRealDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		ctx := context.Background()
+		plain, grouped := mig(t, db, d), mig(t, db, d)
+		must(t, "register plain", plain.Register(newTableMigration("", "cpt_core")))
+		must(t, "register grouped", grouped.Register(newTableMigration("kb", "cpt_kb")))
+
+		must(t, "plain Up", plain.Up(ctx))
+		must(t, "grouped CreateMigrationsTable", grouped.CreateMigrationsTable(ctx))
+		must(t, "plain Force after grouped CreateMigrationsTable", plain.Force(ctx, 1, true))
+		if _, err := db.Exec("SELECT group_name FROM _migrations"); err == nil {
+			t.Fatal("CreateMigrationsTable added group_name to an existing plain table")
+		}
+
+		must(t, "grouped Up", grouped.Up(ctx))
+		st, err := grouped.Status(ctx)
+		must(t, "Status", err)
+		if len(st.Applied) != 2 {
+			t.Fatalf("applied = %+v, want the core and kb version 1", st.Applied)
+		}
+	})
+}
+
+// CreateMigrationsTable on an older build, or an upgrade cut off half way,
+// left the group_name column on a table still keyed on the version alone. A
+// runner with no groups must not change that key, and its Force has to work
+// on it: it is the way out of a dirty migration.
+func TestRT_ForceOnHalfUpgradedTable(t *testing.T) {
+	forEachRealDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		ctx := context.Background()
+		plain := mig(t, db, d)
+		must(t, "register", plain.Register(newTableMigration("", "fhu_core")))
+		must(t, "Up", plain.Up(ctx))
+		for _, stmt := range []string{
+			"ALTER TABLE _migrations ADD COLUMN group_name TEXT NOT NULL DEFAULT ''",
+			"UPDATE _migrations SET dirty = TRUE",
+		} {
+			_, err := db.Exec(stmt)
+			must(t, stmt, err)
+		}
+
+		must(t, "Force of the dirty version", plain.Force(ctx, 1, true))
+		must(t, "Force of a new version", plain.Force(ctx, 2, true))
+		must(t, "Up after Force", plain.Up(ctx))
+		st, err := plain.Status(ctx)
+		must(t, "Status", err)
+		if len(st.Applied) != 2 || st.Applied[0].Dirty || st.Applied[1].Name != "forced" {
+			t.Fatalf("applied = %+v, want a clean version 1 and a forced version 2", st.Applied)
+		}
+		if _, err := db.Exec("INSERT INTO _migrations (group_name, version) VALUES ('kb', 1)"); err == nil {
+			t.Fatal("Force changed the key of the table")
+		}
+	})
+}

@@ -47,6 +47,7 @@ invariants:
       - test: internal/dsnredact.TestErrorHidesTheAddress
       - test: internal/dsnredact.TestErrorKeepsWhatIsNotTheAddress
       - test: core/tracing.TestOpenDBErrorHidesTheAddress
+      - test: core/migrate.TestEnsureDatabaseErrorHidesTheAddress
       - test: framework/fanout.TestListenerLogHidesAnUnreadableAddress
       - test: framework/testkit.TestIsolatedDBErrorHidesTheAddress
       - test: framework/testkit.TestRewriteDBNameNeverQuotesAnotherAddress
