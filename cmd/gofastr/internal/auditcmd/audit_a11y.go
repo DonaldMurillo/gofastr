@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
@@ -14,23 +15,40 @@ import (
 func runAuditA11y(args []string) {
 	opts := parseA11yArgs(args)
 	if opts.help {
-		fmt.Println("Usage: gofastr audit a11y [root] [--url <base>] [--email EMAIL --password -] [--pages /a,/b]")
-		fmt.Println("  --password - reads the secret from stdin; GOFASTR_AUDIT_PASSWORD env also works (preferred: argv is ps-visible)")
-		fmt.Println()
-		fmt.Println("Static mode (default): lints every non-test, non-generated .go file")
-		fmt.Println("under root for missing accessibility fields on core-ui/html elements (Alt on")
-		fmt.Println("images, Label on buttons/landmarks, For on labels, …) and explains")
-		fmt.Println("how to fix each finding. The same check runs in `gofastr build`.")
-		fmt.Println()
-		fmt.Println("Runtime mode (--url): runs the vendored axe-core engine via headless")
-		fmt.Println("Chrome against the running app, checking contrast, focus, landmarks, and ARIA")
-		fmt.Println("under BOTH color schemes, and reports a skip link added beside the one")
-		fmt.Println("GoFastr starts every page with. Pages come from the app's /sitemap.xml")
-		fmt.Println("(including split sitemaps) unless --pages is given. Pass --email and")
-		fmt.Println("--password - (stdin; or GOFASTR_AUDIT_PASSWORD) to submit the app's")
-		fmt.Println("/login form before discovery/auditing.")
+		printA11yHelp()
 		cli.OsExit(0)
 	}
+	refuseBadA11yArgs(opts)
+	if opts.baseURL != "" {
+		runAuditA11yURL(opts)
+		return
+	}
+	if opts.email != "" {
+		fmt.Fprintln(os.Stderr, "audit a11y: --email and --password require --url")
+		cli.OsExit(2)
+	}
+	runAuditA11ySource(opts.root)
+}
+
+func printA11yHelp() {
+	fmt.Println("Usage: gofastr audit a11y [root] [--url <base>] [--email EMAIL --password -] [--pages /a,/b]")
+	fmt.Println("  --password - reads the secret from stdin; GOFASTR_AUDIT_PASSWORD env also works (preferred: argv is ps-visible)")
+	fmt.Println()
+	fmt.Println("Static mode (default): lints every non-test, non-generated .go file")
+	fmt.Println("under root for missing accessibility fields on core-ui/html elements (Alt on")
+	fmt.Println("images, Label on buttons/landmarks, For on labels, …) and explains")
+	fmt.Println("how to fix each finding. The same check runs in `gofastr build`.")
+	fmt.Println()
+	fmt.Println("Runtime mode (--url): runs the vendored axe-core engine via headless")
+	fmt.Println("Chrome against the running app, checking contrast, focus, landmarks, and ARIA")
+	fmt.Println("under BOTH color schemes, and reports a skip link added beside the one")
+	fmt.Println("GoFastr starts every page with. Pages come from the app's /sitemap.xml")
+	fmt.Println("(including split sitemaps) unless --pages is given. Pass --email and")
+	fmt.Println("--password - (stdin; or GOFASTR_AUDIT_PASSWORD) to submit the app's")
+	fmt.Println("/login form before discovery/auditing.")
+}
+
+func refuseBadA11yArgs(opts a11yArgs) {
 	if opts.badFlag != "" {
 		cli.Fprintf(os.Stderr, "audit a11y: unknown flag %s\n", opts.badFlag)
 		cli.OsExit(2)
@@ -43,45 +61,38 @@ func runAuditA11y(args []string) {
 		fmt.Fprintln(os.Stderr, "audit a11y: --email and --password must be provided together")
 		cli.OsExit(2)
 	}
+}
 
-	if opts.baseURL != "" {
-		base, err := url.Parse(opts.baseURL)
-		if err != nil || base.Hostname() == "" || (base.Scheme != "http" && base.Scheme != "https") {
-			fmt.Fprintln(os.Stderr, "audit a11y: --url must be an absolute HTTP or HTTPS URL")
-			cli.OsExit(2)
-		}
-		var password string
-		if opts.password != "" {
-			password = resolveAuditPassword(opts.password)
-			if password == "" {
-				fmt.Fprintln(os.Stderr, "audit a11y: --password requires a non-empty secret")
-				cli.OsExit(2)
-			}
-		}
-		run, err := auditA11yURL(opts.baseURL, opts.pages, a11yCredentials{
-			Email: opts.email, Password: password,
-		})
-		if err != nil {
-			cli.Fprintf(os.Stderr, "audit a11y: %v\n", err)
-			cli.OsExit(1)
-		}
-		cli.Print(formatAxeReport(run))
-		if run.Incomplete() {
-			cli.OsExit(1)
-		}
-		for _, r := range run.Results {
-			if len(r.Violations) > 0 {
-				cli.OsExit(1)
-			}
-		}
-		return
-	}
-	if opts.email != "" {
-		fmt.Fprintln(os.Stderr, "audit a11y: --email and --password require --url")
+func runAuditA11yURL(opts a11yArgs) {
+	base, err := url.Parse(opts.baseURL)
+	if err != nil || base.Hostname() == "" || (base.Scheme != "http" && base.Scheme != "https") {
+		fmt.Fprintln(os.Stderr, "audit a11y: --url must be an absolute HTTP or HTTPS URL")
 		cli.OsExit(2)
 	}
+	var password string
+	if opts.password != "" {
+		password = resolveAuditPassword(opts.password)
+		if password == "" {
+			fmt.Fprintln(os.Stderr, "audit a11y: --password requires a non-empty secret")
+			cli.OsExit(2)
+		}
+	}
+	run, err := auditA11yURL(opts.baseURL, opts.pages, a11yCredentials{
+		Email: opts.email, Password: password,
+	})
+	if err != nil {
+		cli.Fprintf(os.Stderr, "audit a11y: %v\n", err)
+		cli.OsExit(1)
+	}
+	cli.Print(formatAxeReport(run))
+	hasViolations := func(r AxePageResult) bool { return len(r.Violations) > 0 }
+	if run.Incomplete() || slices.ContainsFunc(run.Results, hasViolations) {
+		cli.OsExit(1)
+	}
+}
 
-	findings, err := gates.AuditA11y(opts.root)
+func runAuditA11ySource(root string) {
+	findings, err := gates.AuditA11y(root)
 	if err != nil {
 		cli.Fprintf(os.Stderr, "audit a11y: %v\n", err)
 		cli.OsExit(1)
