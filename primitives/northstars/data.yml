@@ -9,6 +9,7 @@ when:
   - building keyword search, semantic search, or strict JSON and YAML parsing
 covers:
   - crud
+  - needs
   - db
   - sqlite
   - entity

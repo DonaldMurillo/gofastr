@@ -1,0 +1,66 @@
+// Package needstest checks that a package of handlers can reach nothing its rows do not name.
+package needstest
+
+import (
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+const module = "github.com/DonaldMurillo/gofastr/"
+
+// Allowed is what Sealed lets a package import. Nothing here opens a database, a file, a connection or the environment.
+var Allowed = []string{
+	"bytes", "cmp", "context", "encoding/base64", "encoding/hex", "encoding/json", "errors", "fmt", "iter", "maps",
+	"math", "math/big", "regexp", "slices", "sort", "strconv", "strings", "time", "unicode", "unicode/utf8",
+	module + "core/i18n", module + "core/schema", module + "framework/crud", module + "framework/experimental/needs",
+}
+
+// Sealed fails t for each non-test import of the package under test that is not in Allowed or extra.
+func Sealed(t testing.TB, extra ...string) {
+	t.Helper()
+	for _, refused := range imports(t, ".") {
+		if !slices.Contains(Allowed, refused) && !slices.Contains(extra, refused) {
+			t.Errorf("this package imports %s, so its functions can reach what their rows do not name", refused)
+		}
+	}
+}
+
+func imports(t testing.TB, dir string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), name, src, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, spec := range file.Imports {
+			path, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, path)
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("found no import to check")
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}

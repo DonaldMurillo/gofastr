@@ -1,0 +1,94 @@
+primitive: needs
+summary: Experimental trial of hooks and pages whose second parameter is a struct of capabilities - one query, a few columns to write, one entity read as the caller - so the compiler refuses the rest and the boot check refuses a list that breaks a rule.
+code:
+  - framework/experimental/needs/
+docs:
+  - framework/docs/content/needs.md
+on_change:
+  - A new capability is a type with a plan method that names its effects and a lend method; it gets a refused program under testdata if its misuse is a compile error, and a row in needs.md's table.
+  - The trial has one user, internal/testapps/ecommerce/app/ordertotals. Run its tests with TEST_POSTGRES_DSN set, since the lock order is only proved on Postgres.
+imports:
+  - deny: framework
+    from: [framework/experimental/needs]
+    why: An app hands itself to New, so the root package must stay free to use this one later.
+    instead: Add the method to the Host interface.
+twins:
+  - job: Name the tables a statement opens without running it.
+    why: Each database says it in its own way, and no query asks both.
+    status: apart
+    parity:
+      - framework/experimental/needs.TestBothDatabasesNameTheSameTables
+    sites:
+      - path: framework/experimental/needs/opens.go
+        note: postgresTables prepares the statement, whose parse locks each table, and reads pg_locks.
+      - path: framework/experimental/needs/opens.go
+        note: sqliteTables reads the root pages the EXPLAIN program opens and looks them up in sqlite_schema.
+invariants:
+  - id: only-the-row-is-reachable
+    rule: A function can use only what its row's fields name - another capability, another column, a write through a read, a hand-built capability or another package's write set does not compile.
+    enforced_by:
+      - test: framework/experimental/needs.TestTheCompilerRefusesWhatARowDoesNotList
+  - id: transaction-only-through-the-row
+    rule: The context a function gets carries no transaction, so the row is its only way into the write it runs in.
+    enforced_by:
+      - test: framework/experimental/needs.TestAHookSumsAndTheResponseShowsIt
+  - id: nothing-runs-unchecked
+    rule: Until Check has passed, every hook and page returns an error, and one refused site keeps all of them refused.
+    enforced_by:
+      - test: framework/experimental/needs.TestNothingRunsBeforeCheck
+      - test: framework/experimental/needs.TestCheckRefuses
+  - id: one-writer-per-column
+    rule: A column a Set names is ReadOnly to clients and belongs to exactly one Set type.
+    enforced_by:
+      - test: framework/experimental/needs.TestCheckRefuses
+  - id: page-reads-as-its-caller
+    rule: A page's row holds no Set, and its Query opens only tables of entities whose every row anyone may read; any other table, one no entity owns included, is refused.
+    enforced_by:
+      - test: framework/experimental/needs.TestCheckRefuses
+      - test: framework/experimental/needs.TestAPageReadsAsItsCaller
+  - id: loan-ends-with-the-call
+    rule: A capability kept after its call returned gives ErrOver, and one no call lent gives ErrNotLent.
+    enforced_by:
+      - test: framework/experimental/needs.TestALoanEndsWithItsCall
+  - id: caller-comes-from-the-call
+    rule: A capability takes the user and every other context value from the call it was lent to, never from the context the function passes, so a function cannot read as someone else.
+    enforced_by:
+      - test: framework/experimental/needs.TestAPageReadsAsItsCaller
+  - id: write-joins-the-hook
+    rule: A Set writes only inside the hook's transaction, so it rolls back with it, and the response to the hook's own row shows what the Set stored.
+    enforced_by:
+      - test: framework/experimental/needs.TestAWriteNeedsATransaction
+      - test: framework/experimental/needs.TestAWriteRollsBackWithItsHook
+      - test: framework/experimental/needs.TestAHookSumsAndTheResponseShowsIt
+  - id: statement-is-one-select
+    rule: A Query's statement is one SELECT whose columns pair with its struct's fields, on both databases, and a SQLite table that cannot be named is refused.
+    enforced_by:
+      - test: framework/experimental/needs.TestBothDatabasesNameTheSameTables
+      - test: framework/experimental/needs.TestSQLiteRefusesATableItCannotName
+      - test: framework/experimental/needs.TestCheckRefuses
+  - id: sites-list-is-what-runs
+    rule: Sites and the app_needs tool list the effects the running plans were made from, by table and column.
+    enforced_by:
+      - test: framework/experimental/needs.TestSitesListWhatEachRowReaches
+  - id: sealed-package-imports
+    rule: needstest.Sealed fails for any direct import outside its list, which holds no package that opens a database, a file, a connection or the environment.
+    enforced_by:
+      - test: framework/experimental/needs/needstest.TestSealedRefusesAnImportOutsideTheList
+decisions:
+  - id: rows-not-annotations
+    date: 2026-12-24
+    status: accepted
+    decision: What a function may do is the type of its parameter, so the Go compiler checks it and no analyzer has to follow calls.
+    rejected:
+      - option: A list of effects beside the function, checked by an analyzer.
+        why: The list and the body can disagree, and an analyzer cannot follow an interface or a function value.
+    revisit_if: The trial ends without a second app using it.
+    upholds: [only-the-row-is-reachable]
+  - id: the-database-names-the-tables
+    date: 2026-12-24
+    status: accepted
+    decision: Check asks the running database which tables a statement opens.
+    rejected:
+      - option: Parse the SQL in Go.
+        why: A parser of our own would have to agree with two databases about views, quoting and scope.
+    upholds: [statement-is-one-select, page-reads-as-its-caller]
