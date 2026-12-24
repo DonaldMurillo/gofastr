@@ -48,6 +48,12 @@ type (
 			Lower string `json:"role"`
 		} `json:"inner"`
 	}
+	ownedTwinLast struct {
+		Inner struct {
+			Lower string `json:"role"`
+			ownedRole
+		} `json:"inner"`
+	}
 	ownedInMap struct {
 		Inner map[string][]ownedRole `json:"inner"`
 	}
@@ -88,6 +94,7 @@ func TestBodyCannotReachSourceOwnedField(t *testing.T) {
 		{"map of lists", `{"inner":{"a":[{"Role":"admin"}]}}`, []func(string) (string, error){bindInto[ownedInMap], toolInto[ownedInMap]}},
 		{"embed option", `{"role":{"Role":"admin"}}`, []func(string) (string, error){bindInto[ownedByOption], toolInto[ownedByOption]}},
 		{"fits two fields by case", `{"inner":{"ROLE":"admin"}}`, []func(string) (string, error){bindInto[ownedTwin], toolInto[ownedTwin]}},
+		{"fits two fields by case, the owned one last", `{"inner":{"ROLE":"admin"}}`, []func(string) (string, error){bindInto[ownedTwinLast], toolInto[ownedTwinLast]}},
 		{"list at the top", `[{"Role":"admin"}]`, []func(string) (string, error){bindInto[[]ownedRole]}},
 	} {
 		for i, into := range c.into {
