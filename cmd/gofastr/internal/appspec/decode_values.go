@@ -13,20 +13,56 @@ func strictIntValue(node *coreyaml.Node, label string) (int, error) {
 	if node == nil {
 		return 0, nil
 	}
-	if node.Kind != coreyaml.Scalar {
-		return 0, fmt.Errorf("%s must be a whole number, got a %s", label, yamlKindName(node.Kind))
-	}
 	switch v := node.Value.(type) {
 	case int64:
 		return int(v), nil
 	case float64:
-		if v != math.Trunc(v) {
-			return 0, fmt.Errorf("%s must be a whole number, got %v", label, v)
+		if v == math.Trunc(v) && math.Abs(v) < 1<<63 {
+			return int(v), nil
 		}
-		return int(v), nil
-	default:
-		return 0, fmt.Errorf("%s must be a whole number, got %q", label, fmt.Sprint(node.Value))
 	}
+	return 0, notANumber(node, label, "a whole number")
+}
+
+func notANumber(node *coreyaml.Node, label, want string) error {
+	got := fmt.Sprintf("%q", fmt.Sprint(node.Value))
+	if node.Kind != coreyaml.Scalar {
+		got = "a " + yamlKindName(node.Kind)
+	} else if v, ok := node.Value.(float64); ok {
+		got = fmt.Sprint(v)
+	}
+	return fmt.Errorf("%s must be %s, got %s at line %d", label, want, got, node.Line)
+}
+
+func blankNode(node *coreyaml.Node) bool {
+	if node == nil {
+		return true
+	}
+	return node.Value == nil && (node.Kind == coreyaml.Scalar || node.Kind == coreyaml.Map && len(node.Map) == 0)
+}
+
+func intValue(m map[string]*coreyaml.Node, key, context string) (int, error) {
+	if blankNode(m[key]) {
+		return 0, nil
+	}
+	return strictIntValue(m[key], context+"."+key)
+}
+
+func floatValue(m map[string]*coreyaml.Node, key, context string) (*float64, error) {
+	node := m[key]
+	if blankNode(node) {
+		return nil, nil
+	}
+	var out float64
+	switch v := node.Value.(type) {
+	case int64:
+		out = float64(v)
+	case float64:
+		out = v
+	default:
+		return nil, notANumber(node, context+"."+key, "a number")
+	}
+	return &out, nil
 }
 
 func stringValue(node *coreyaml.Node) string {
@@ -77,34 +113,6 @@ func strictBoolValue(node *coreyaml.Node) (bool, error) {
 		line = node.Line
 	}
 	return false, fmt.Errorf("must be true or false (got %s) at line %d", got, line)
-}
-
-func intValue(node *coreyaml.Node) int {
-	if node == nil || node.Kind != coreyaml.Scalar {
-		return 0
-	}
-	switch v := node.Value.(type) {
-	case int64:
-		return int(v)
-	case float64:
-		return int(v)
-	default:
-		return 0
-	}
-}
-
-func floatValue(node *coreyaml.Node) float64 {
-	if node == nil || node.Kind != coreyaml.Scalar {
-		return 0
-	}
-	switch v := node.Value.(type) {
-	case int64:
-		return float64(v)
-	case float64:
-		return v
-	default:
-		return 0
-	}
 }
 
 func scalarValue(node *coreyaml.Node) any {
