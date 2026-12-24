@@ -1,10 +1,12 @@
 package migrate
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -152,22 +154,42 @@ func holdSQLiteSeedProcess(t *testing.T) *sql.DB {
 	return sqltest.OpenMemory(t)
 }
 
+type endedCtx struct {
+	context.Context
+	err error
+}
+
+func (c endedCtx) Err() error {
+	if c.Context.Err() == nil {
+		return nil
+	}
+	return c.err
+}
+
+// endAtSeedGate returns a context that ends with err once a RunSeeds call
+// waits at the held gate. A fixed delay ran out on a busy machine while the
+// call was still finding out its dialect.
+func endAtSeedGate(t *testing.T, err error) context.Context {
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	go func() {
+		defer cancel()
+		buf := make([]byte, 1<<20)
+		for ctx.Err() == nil && !bytes.Contains(buf[:runtime.Stack(buf, true)], []byte("core/migrate.AcquireGate(")) {
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	return endedCtx{ctx, err}
+}
+
 func TestRunSeeds_SQLiteDeadlineWhileWaiting(t *testing.T) {
 	waiter := holdSQLiteSeedProcess(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	assertSQLiteSeedWaitHonorsCtx(t, waiter, ctx, context.DeadlineExceeded)
+	assertSQLiteSeedWaitHonorsCtx(t, waiter, endAtSeedGate(t, context.DeadlineExceeded), context.DeadlineExceeded)
 }
 
 func TestRunSeeds_SQLiteCancelWhileWaiting(t *testing.T) {
 	waiter := holdSQLiteSeedProcess(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		cancel()
-	}()
-	assertSQLiteSeedWaitHonorsCtx(t, waiter, ctx, context.Canceled)
+	assertSQLiteSeedWaitHonorsCtx(t, waiter, endAtSeedGate(t, context.Canceled), context.Canceled)
 }
 
 func TestRunSQLiteSeeds_AlreadyCanceledWithFreeGate(t *testing.T) {
@@ -209,7 +231,7 @@ func assertSQLiteSeedWaitHonorsCtx(t *testing.T, waiter *sql.DB, ctx context.Con
 		if ran.Load() || !errors.Is(err, want) || err.Error() != msg {
 			t.Fatalf("RunSeeds = %v ran=%t, want %q wrapping %v", err, ran.Load(), msg, want)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("SQLite seed waiter did not return before the holder released the lock")
 	}
 }

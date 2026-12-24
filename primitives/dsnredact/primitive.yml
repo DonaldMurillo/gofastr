@@ -47,6 +47,7 @@ invariants:
       - test: internal/dsnredact.TestErrorHidesTheAddress
       - test: internal/dsnredact.TestErrorKeepsWhatIsNotTheAddress
       - test: core/tracing.TestOpenDBErrorHidesTheAddress
+      - test: core/migrate.TestEnsureDatabaseErrorHidesTheAddress
       - test: framework/fanout.TestListenerLogHidesAnUnreadableAddress
       - test: framework/testkit.TestIsolatedDBErrorHidesTheAddress
     judge: Does this change open a database from an address, or print or log such an open's error, without dsnredact.Error or an opener that applies it (tracing.OpenDB)?
