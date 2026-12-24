@@ -38,6 +38,9 @@ few lines, and link the PR or the docs page for the rest.
   its href, the same as with an empty value. The runtime read `true` as the path to
   match, so a Blog link lit up on `/blog` but on no post under it.
 
+- An app that imports `framework/experimental/webmcp` from a published version now
+  compiles. The published module left out the package's polyfill file.
+
 - `gofastr remount` and `gofastr unmount` stop and name the file when a Go file that
   imports the package does not parse. Remount used to delete the copy such a file still
   imported.
