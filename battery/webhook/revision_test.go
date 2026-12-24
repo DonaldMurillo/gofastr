@@ -301,6 +301,47 @@ func TestSubscribeReturnsTheStoredRevision(t *testing.T) {
 	})
 }
 
+// A subscriber keeps the date and the principal of its first write on every
+// store, and Subscribe answers those, whatever a later write carries.
+func TestFirstCreatedIsKeptAndAnsweredOnEveryStore(t *testing.T) {
+	eachScopedStore(t, func(t *testing.T, s ScopedStore) {
+		ctx := context.Background()
+		m := New(s, Options{Scoped: true})
+		first := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+		now := first
+		m.nowFn = func() time.Time { return now }
+		in := Scope{Tenant: "t1"}
+		check := func(step string, got Subscriber, err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatalf("%s: %v", step, err)
+			}
+			if !got.Created.Equal(first) || got.CreatedBy != "ana" {
+				t.Errorf("%s answered created %s by %q, want %s by ana", step, got.Created, got.CreatedBy, first)
+			}
+			stored, err := s.GetSubscriber(ctx, "crm")
+			if err != nil || stored == nil || !stored.Created.Equal(first) || stored.CreatedBy != "ana" {
+				t.Errorf("after %s the store holds %+v, %v, want created %s by ana", step, stored, err, first)
+			}
+		}
+		sub := Subscriber{ID: "crm", URL: "https://example.com/h", Secret: "x", CreatedBy: "ana"}
+		got, err := m.SubscribeIn(ctx, in, sub)
+		check("the first write", got, err)
+
+		now = first.Add(48 * time.Hour)
+		again, err := m.SubscribeIn(ctx, in, Subscriber{ID: "crm", URL: "https://example.com/h2", Secret: "x", CreatedBy: "bo"})
+		check("a write by hand over it", again, err)
+
+		read, err := m.SubscriberIn(ctx, in, "crm")
+		if err != nil {
+			t.Fatal(err)
+		}
+		read.Created, read.CreatedBy = now, "bo"
+		edited, err := m.SubscribeIn(ctx, in, read)
+		check("a write of an edited read", edited, err)
+	})
+}
+
 // Every store drops a previous secret whose overlap has ended by the
 // Manager's clock, the one signing reads, and keeps one that has not,
 // whatever the wall clock says.

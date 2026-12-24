@@ -49,8 +49,8 @@ type Subscriber struct {
 	Secret  string
 	Events  []string
 	Active  bool
-	Paused  bool // Paused is an explicit opt-out; Subscribe honors it.
-	Created time.Time
+	Paused  bool      // Paused is an explicit opt-out; Subscribe honors it.
+	Created time.Time // Stored on the first write and never changed.
 	// Auth is the credential each delivery sends, sealed at rest; Subscribe
 	// replaces it with the rest of the subscriber.
 	Auth Auth
@@ -479,34 +479,28 @@ func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, erro
 	} else if !s.Active {
 		s.Active = true
 	}
-	revision, err := m.addSubscriber(ctx, s)
+	stored, err := m.addSubscriber(ctx, s)
 	if err != nil {
 		return Subscriber{}, err
 	}
-	s.Revision = revision
-	return s, nil
+	return stored, nil
 }
 
-// revisionAdder is a store that answers the revision a subscriber write
-// left stored; MemoryStore and SQLStore are.
-type revisionAdder interface {
-	addSubscriber(ctx context.Context, s Subscriber) (int64, error)
+type storedAdder interface {
+	addSubscriber(ctx context.Context, s Subscriber) (Subscriber, error)
 }
 
-// addSubscriber writes s and answers the revision the store now holds. A
-// store that cannot say answers s.Revision+1 after a revisioned write and
-// zero after a blind one.
-func (m *Manager) addSubscriber(ctx context.Context, s Subscriber) (int64, error) {
-	if ra, ok := m.store.(revisionAdder); ok {
-		return ra.addSubscriber(ctx, s)
+func (m *Manager) addSubscriber(ctx context.Context, s Subscriber) (Subscriber, error) {
+	if sa, ok := m.store.(storedAdder); ok {
+		return sa.addSubscriber(ctx, s)
 	}
 	if err := m.store.AddSubscriber(ctx, s); err != nil {
-		return 0, err
+		return Subscriber{}, err
 	}
 	if s.Revision != 0 {
-		return s.Revision + 1, nil
+		s.Revision++
 	}
-	return 0, nil
+	return s, nil
 }
 
 // maxConflictRetries bounds a read-modify-write that loses to another write.
@@ -1081,7 +1075,7 @@ func (m *Manager) readResponse(body io.Reader, auth Auth) string {
 		if int64(len(buf)) > keep && int64(len(kept)) > keep {
 			kept = kept[:keep]
 		}
-		kept = textsafe.ScrubControlBytes(strings.ToValidUTF8(kept, "\uFFFD"))
+		kept = textsafe.StorableText(kept)
 	}
 	if total != 0 {
 		_, _ = io.Copy(io.Discard, body)
