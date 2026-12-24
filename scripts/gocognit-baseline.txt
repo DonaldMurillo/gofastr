@@ -1219,7 +1219,6 @@
 19 core/a2a/server.go (*Server).handleListTasks
 36 core/a2a/server.go (*Server).pollEvents
 27 core/a2a/server.go (*Server).prepareNewTask
-21 core/a2a/server.go (*Server).prepareResume
 25 core/a2a/server.go (*Server).watchRemoteCancel
 30 core/a2a/server.go DefaultRouter
 23 core/a2a/server.go NewServer
@@ -1249,8 +1248,6 @@
 30 core/acp/params_strict_security_test.go TestACPParamsRedRefuseFoldedKeys
 21 core/acp/server.go (*Server).Serve
 23 core/acp/server.go (*serverState).startPrompt
-16 core/acp/server_test.go TestHeldBytesReleased
-21 core/acp/server_test.go TestHeldFramesBounded
 20 core/acp/server_test.go TestInitializeDeclaresAbsencesExplicitly
 33 core/acp/server_test.go TestNewSessionRefusesHeldID
 18 core/acp/sessions.go (*serverState).recordSession

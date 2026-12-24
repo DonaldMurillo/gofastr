@@ -31,6 +31,21 @@ import (
 // TCP conn once the server answered 101.
 func dialWS(t *testing.T, host string, session ids.SessionID, tok string) net.Conn {
 	t.Helper()
+	conn := requestUpgrade(t, host, session, tok)
+	buf := make([]byte, 4096)
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n, err := conn.Read(buf)
+	if err != nil {
+		t.Fatalf("handshake read: %v", err)
+	}
+	if !strings.HasPrefix(string(buf[:n]), "HTTP/1.1 101") {
+		t.Fatalf("handshake refused: %q", string(buf[:n]))
+	}
+	return conn
+}
+
+func requestUpgrade(t *testing.T, host string, session ids.SessionID, tok string) net.Conn {
+	t.Helper()
 	conn, err := net.Dial("tcp", host)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -45,15 +60,6 @@ func dialWS(t *testing.T, host string, session ids.SessionID, tok string) net.Co
 	)
 	if _, err := conn.Write([]byte(req)); err != nil {
 		t.Fatalf("handshake write: %v", err)
-	}
-	buf := make([]byte, 4096)
-	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	n, err := conn.Read(buf)
-	if err != nil {
-		t.Fatalf("handshake read: %v", err)
-	}
-	if !strings.HasPrefix(string(buf[:n]), "HTTP/1.1 101") {
-		t.Fatalf("handshake refused: %q", string(buf[:n]))
 	}
 	return conn
 }

@@ -113,11 +113,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 		return
 	}
-	if err := completeHandshake(rw, r); err != nil {
-		release()
-		_ = conn.Close()
-		return
-	}
 	wsConn := &Conn{
 		netConn:     conn,
 		reader:      rw.Reader,
@@ -136,19 +131,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		resume:      resume,
 		since:       since,
 	}
-	go wsConn.run(context.Background())
+	go wsConn.run(context.Background(), wsframe.AcceptKey(r.Header.Get("Sec-WebSocket-Key")))
 }
 
-func completeHandshake(rw *bufio.ReadWriter, r *http.Request) error {
-	accept := wsframe.AcceptKey(r.Header.Get("Sec-WebSocket-Key"))
+func completeHandshake(w *bufio.Writer, accept string) error {
 	resp := "HTTP/1.1 101 Switching Protocols\r\n" +
 		"Upgrade: websocket\r\n" +
 		"Connection: Upgrade\r\n" +
 		"Sec-WebSocket-Accept: " + accept + "\r\n\r\n"
-	if _, err := rw.WriteString(resp); err != nil {
+	if _, err := w.WriteString(resp); err != nil {
 		return err
 	}
-	return rw.Flush()
+	return w.Flush()
 }
 
 // Conn is one upgraded WebSocket connection, attached to the multiplexer as a control.Client.
@@ -176,7 +170,7 @@ type Conn struct {
 	mu sync.Mutex
 }
 
-func (c *Conn) run(parentCtx context.Context) {
+func (c *Conn) run(parentCtx context.Context, accept string) {
 	defer c.netConn.Close()
 	//gofastr:allow(recovercallback) release is the closure gate.Seat returned in ServeHTTP, which only calls SeatTable.ReleaseSeat; no host code is stored there
 	defer c.release()
@@ -184,13 +178,18 @@ func (c *Conn) run(parentCtx context.Context) {
 	defer cancel()
 
 	c.watchSignal(ctx, c.seat.Done)
-	if err := c.mux.Attach(c.session, c); err != nil {
-		c.writeText(controlError("attach failed: " + err.Error()))
+	attachErr := c.mux.Attach(c.session, c)
+	defer c.mux.Detach(c.session, c.clientID)
+	events := c.subscribeEvents(ctx)
+	if err := completeHandshake(c.writer, accept); err != nil {
 		return
 	}
-	defer c.mux.Detach(c.session, c.clientID)
+	if attachErr != nil {
+		c.writeText(controlError("attach failed: " + attachErr.Error()))
+		return
+	}
 
-	go c.eventPump(ctx, c.subscribeEvents(ctx))
+	go c.eventPump(ctx, events)
 	revoked := gate.Revoked(ctx, c.recheck, func() error {
 		_, err := auth.Verify(c.encoder, c.revocations, c.token, time.Now())
 		return err
