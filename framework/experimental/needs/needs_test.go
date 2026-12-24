@@ -589,6 +589,35 @@ func TestSQLiteRefusesADecimalItCannotStore(t *testing.T) {
 	})
 }
 
+type maybeTotal struct{ Total *string }
+
+func TestASetMayHoldAPointer(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, _ migrate.Dialect) {
+		s := newShop(t, pool)
+		var next *string
+		s.AfterCreate("orders", func(ctx context.Context, n struct {
+			Total needs.Set[maybeTotal] `of:"orders"`
+		}, c needs.Change[order]) error {
+			return n.Total.Row(ctx, c.ID, maybeTotal{next})
+		})
+		s.check()
+		for _, total := range []*string{new("12.5"), nil} {
+			next = total
+			row, err := s.create(as("ann"), "orders", map[string]any{"note": "hi"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stored sql.NullString
+			if err := pool.QueryRow(`SELECT CAST(total AS TEXT) FROM orders WHERE id = '` + row["id"].(string) + `'`).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if total == nil && (row["total"] != nil || stored.Valid) || total != nil && (row["total"] != *total || !strings.HasPrefix(stored.String, *total)) {
+				t.Errorf("a total set to %v is stored as %v, and the response says %v", total, stored, row["total"])
+			}
+		}
+	})
+}
+
 func TestSitesListWhatEachRowReaches(t *testing.T) {
 	s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
 	s.AfterCreate("lines", noop[struct{ Parent sums }, line])
