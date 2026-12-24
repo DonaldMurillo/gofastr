@@ -180,6 +180,15 @@ func TestEditLeavesTheReloadedDatabase(t *testing.T) {
 		start: note(func(e *world.Entity) { e.Indices = []world.Index{{Columns: []string{"title", "count"}, Unique: true}} }),
 		edit:  func(t *testing.T, tools *protocol.Tools) { updateEntity(t, tools, note(func(e *world.Entity) {})) },
 	}, {
+		name: "unique column and pivot table dropped",
+		start: note(func(e *world.Entity) {
+			e.Fields[1].Unique = true
+			e.Relations = []world.Relation{{Name: "authors", Type: "many_to_many", Entity: "authors", Through: "note_authors", LocalKey: "note_id", ForeignKeyTarget: "author_id"}}
+		}),
+		edit: func(t *testing.T, tools *protocol.Tools) {
+			updateEntity(t, tools, note(func(e *world.Entity) { e.Fields, e.Relations = slices.Delete(e.Fields, 1, 2), nil }))
+		},
+	}, {
 		name:  "soft delete switched off",
 		start: note(func(e *world.Entity) { e.SoftDelete = true }),
 		edit:  func(t *testing.T, tools *protocol.Tools) { updateEntity(t, tools, note(func(e *world.Entity) {})) },
