@@ -316,20 +316,7 @@ func fieldValue(header http.Header, name string, p sfParams) (string, error) {
 		if k.typ != sfString {
 			return "", fmt.Errorf("key parameter on %q is not a string", name)
 		}
-		combined := combineFieldValues(values)
-		dict, err := parseSFDictionary(combined)
-		if err != nil {
-			return "", fmt.Errorf("field %q is not a parseable dictionary: %w", name, err)
-		}
-		m := dict.get(k.str)
-		if m == nil {
-			return "", fmt.Errorf("dictionary member %q not present in %q", k.str, name)
-		}
-		s, err := serializeMemberValue(m)
-		if err != nil {
-			return "", fmt.Errorf("dictionary member %q of %q: %w", k.str, name, err)
-		}
-		return s, nil
+		return dictionaryMemberValue(combineFieldValues(values), name, k.str)
 	}
 	if p.has("bs") {
 		items := make([]sfItem, 0, len(values))
@@ -341,9 +328,28 @@ func fieldValue(header http.Header, name string, p sfParams) (string, error) {
 	}
 	if p.has("sf") {
 		combined := combineFieldValues(values)
+		if bareMemberDictionaries[key] {
+			return strictSerializeDictionary(combined)
+		}
 		return strictSerializeField(combined)
 	}
 	return combineFieldValues(values), nil
+}
+
+func dictionaryMemberValue(combined, name, member string) (string, error) {
+	dict, err := parseSFDictionary(combined)
+	if err != nil {
+		return "", fmt.Errorf("field %q is not a parseable dictionary: %w", name, err)
+	}
+	m := dict.get(member)
+	if m == nil {
+		return "", fmt.Errorf("dictionary member %q not present in %q", member, name)
+	}
+	s, err := serializeMemberValue(m)
+	if err != nil {
+		return "", fmt.Errorf("dictionary member %q of %q: %w", member, name, err)
+	}
+	return s, nil
 }
 
 func combineFieldValues(values []string) string {
@@ -358,6 +364,13 @@ func strictSerializeField(s string) (string, error) {
 	if list, err := parseSFList(s); err == nil {
 		return serializeSFList(list)
 	}
+	return strictSerializeDictionary(s)
+}
+
+// bareMemberDictionaries are the Dictionary fields whose members can all stand without a value, so the text also parses as a List.
+var bareMemberDictionaries = map[string]bool{"Priority": true, "Cdn-Cache-Control": true}
+
+func strictSerializeDictionary(s string) (string, error) {
 	d, err := parseSFDictionary(s)
 	if err != nil {
 		return "", fmt.Errorf("not a parseable structured field")

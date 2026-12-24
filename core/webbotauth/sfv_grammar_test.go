@@ -31,6 +31,16 @@ func TestSignedStructuredFieldsVerify(t *testing.T) {
 	}
 }
 
+// Priority is a Dictionary (RFC 9218), so a repeated member counts once; read as a List it stayed twice and the correct
+// signature was refused.
+func TestSignedDictionaryFieldCountsARepeatedMemberOnce(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header["Priority"] = []string{"i", "i"}
+	if got := signedOver(t)(r, `"priority";sf`, "i"); got.Outcome != OutcomeVerified {
+		t.Errorf("Priority: i, i signed as i: %s (%s), want verified", got.Outcome, got.Reason)
+	}
+}
+
 // What the grammar refuses stays refused.
 func TestMalformedStructuredFieldsRefused(t *testing.T) {
 	for _, in := range []string{"a/b=1", "/a", ":a", "a ;x", "a;x=1=2", "a=1;", "a,", "a,,b", "(a b", "(a", "a=(b", "a=", "a b", "?2", "a=?"} {
