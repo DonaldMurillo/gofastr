@@ -11,6 +11,14 @@ invariants:
       - test: kiln/freeze.TestFreezeKeepsCredentialFreeDSNVerbatim
       - test: kiln/freeze.TestFreezeWorldJSONOwnerOnlyOnOverwrite
       - test: kiln/freeze.TestFreezeWorldSnapshotWindowsACLIsOwnerOnly
+  - id: freeze-names-a-replaced-urls-engine
+    rule: A postgres:// DBURL with no DBDriver freezes with driver postgres, since the ${DATABASE_URL} reference that replaces a credentialed URL no longer shows the engine.
+    enforced_by:
+      - test: kiln/freeze.TestFreezeKeepsTheEngineOfAReplacedDSN
+  - id: freeze-names-a-keyword-dsns-engine
+    rule: A Postgres keyword DBURL ("host=... dbname=...") with no DBDriver freezes with driver postgres, with or without a password in it, so the generated app opens Postgres and generate does not refuse the spec.
+    enforced_by:
+      - test: cmd/gofastr/internal/packcmd.TestKilnFreezeKeywordDSNGeneratesPostgresApp
   - id: freeze-validates-graduation-parity-with-live
     rule: validateGraduation refuses multi_tenant entities, forbidden page props, production auth without jwt_secret, seeds with missing entities or unsafe SQL identifiers, conflicting seed weights, and cross-origin PWA paths.
     enforced_by:
@@ -30,6 +38,11 @@ invariants:
       - test: kiln/freeze.TestFreezeRefusesEntitylessRoutes
       - test: kiln/freeze.TestFreezeStripsTheEntityTable
       - test: kiln/freeze.TestFreezeRefusesOneRouteTwice
+  - id: freeze-carries-or-names-every-block-part
+    rule: Each prop in world.BlockPropNames reaches the generated Go under every name the preview reads it by, or GraduationWarnings names it with its page and block, and kiln freeze prints that. The same goes for a design-system block's children and for any node's actions and bindings.
+    enforced_by:
+      - test: cmd/gofastr/internal/packcmd.TestFreezeCarriesOrNamesEveryBlockProp
+      - test: cmd/gofastr/internal/packcmd.TestFreezeCarriesOrNamesBlockParts
   - id: freeze-dedupes-screens-and-merges-seeds
     rule: screenMaps disambiguates colliding derived screen names with numeric suffixes and mergeSeeds folds multiple seeds per entity into one ordered block.
     enforced_by:

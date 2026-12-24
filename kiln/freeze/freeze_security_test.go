@@ -75,3 +75,20 @@ func TestFreezeKeepsCredentialFreeDSNVerbatim(t *testing.T) {
 		t.Errorf("credential-free DSN was substituted away:\n%s", buf)
 	}
 }
+
+// The ${DATABASE_URL} reference no longer says which engine the DSN named,
+// so freeze writes the driver the URL implied.
+func TestFreezeKeepsTheEngineOfAReplacedDSN(t *testing.T) {
+	w := world.New()
+	w.App.Name = "blog"
+	w.App.Module = "example.com/blog"
+	w.App.DBURL = "postgres://kiln:S3CRET-DB-PASSWORD@db.internal:5432/prod"
+
+	buf, err := freeze.AppSpecYAML(w)
+	if err != nil {
+		t.Fatalf("AppSpecYAML: %v", err)
+	}
+	if !strings.Contains(string(buf), "driver: postgres") {
+		t.Errorf("the spec lost its engine:\n%s", buf)
+	}
+}

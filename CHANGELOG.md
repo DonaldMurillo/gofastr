@@ -39,6 +39,12 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr generate screen --from-a11y` gives two tables with similar captions, such as
   `Users` and `Users!`, different ids, and two options with one label different values.
 
+- Kiln names what to change, with a hint, in the cases that still answered "internal
+  error": an index named like a table, a many-to-many relation with a wrong target or
+  table, text ids under an `int` id, and a file field whose name storage cannot hold.
+  It also refuses a relation without an entity, an index without columns and a
+  `pattern` that is no regular expression; it took these without a word.
+
 - The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
   whose record was that long looked as if it had never been logged.
 
@@ -57,6 +63,10 @@ few lines, and link the PR or the docs page for the rest.
   in a unique decimal column. The first start on an empty database stopped at
   each of these.
 
+- Kiln says what is wrong with an entity or a field it refuses, such as an enum
+  without values, a relation without a target or a `search_fields` entry that
+  names no field. It answered only "internal error" before.
+
 - An app logs a warning at its start for each foreign key you declared that the
   database lacks, or holds with another target or `OnDelete`. A start adds none
   to a table that is already there, and nothing said so.
@@ -66,10 +76,19 @@ few lines, and link the PR or the docs page for the rest.
   only the columns the server answered with, `created_at` included, and no
   blank ones.
 
+- `kiln freeze` writes `driver: postgres` for a database address in the form
+  `host=... dbname=...`. The generated app opened a SQLite file instead, or
+  `gofastr generate app` refused the spec that freeze had just written.
+
 - `gofastr validate` and `gofastr generate` warn about an endpoint whose handler
   file has a name that Go builds on one system only, such as
   `entities/refund_windows.go`. The app then failed to build elsewhere with
   "undefined" for a handler that was there.
+
+- A program that ends well and leaves another one running no longer counts as
+  failed when it is a CLI plugin asked for its manifest, a command extension of
+  the code generator, a tool the service battery runs, or the generate step of
+  `kiln freeze`.
 
 - `gofastr migrate` says so when `DATABASE_URL` or `--db-url` holds a Postgres
   URL with quotes or spaces around it. It took the address for a SQLite file and
@@ -109,6 +128,16 @@ few lines, and link the PR or the docs page for the rest.
   with [`framework.NewDateColumn`](framework/docs/content/entity-declarations.md),
   which compares by day. On Postgres too, a time now stands for the day its own
   clock shows, not the day in UTC.
+
+- When a page or the app settings changed under an edit, Kiln tells the agent to
+  call `world_get` with the page's path. It named a URL that an agent on
+  `kiln mcp --no-http` does not have.
+
+- `kiln freeze` carries a callout's text, a card's title and description and a
+  hero's buttons into the app, whichever name the page used for them. It dropped
+  them without a word. It now prints a warning for each part of a block that
+  `gofastr.yml` cannot hold, such as a
+  [card's link](framework/docs/content/kiln.md#graduating-to-owned-go).
 
 - On Postgres, a migration that changes a table's key while another table
   renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on

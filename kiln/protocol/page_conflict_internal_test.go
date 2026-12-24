@@ -36,7 +36,7 @@ func TestStalePatchAnswersConflict(t *testing.T) {
 	stale := world.ClonePage(v1)
 	stale.Version = 2
 	r := tools.applyEdit(journal.OpUpdatePageElement, journal.UpdatePageElementPayload{Path: "/p", Prev: v1, New: stale})
-	if r.OK || r.Kind != "conflict" || r.Hint != pageRefetchHint {
+	if r.OK || r.Kind != "conflict" || r.Hint != pageRefetchHint("/p") {
 		t.Fatalf("stale patch = %+v, want conflict with the refetch hint", r)
 	}
 	var text any

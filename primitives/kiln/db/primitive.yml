@@ -28,6 +28,27 @@ invariants:
     enforced_by:
       - test: kiln/db.TestRebuildRefusalPutsTableBack
       - test: kiln/live.TestDeleteUniqueFieldRebuildsTable
+  - id: converge-ends-in-a-fresh-migration
+    rule: Converge compares the tables the old and new registries declare and leaves the columns, foreign keys, unique keys and tables a migration of an empty database creates, rows kept, or leaves every table as it was. Two differences wait for the next reload, a field made required and a foreign key added to a table whose rows the rebuilt one refuses.
+    enforced_by:
+      - test: kiln/live.TestEditLeavesTheReloadedDatabase
+      - test: kiln/live.TestCreatesSurviveParentDelete
+      - test: kiln/live.TestLateParentGetsItsForeignKey
+      - test: kiln/live.TestPivotTableGoesWithItsRelation
+      - test: kiln/live.TestRenamedTableKeepsCRUDRows
+      - test: kiln/live.TestRefusedRenameRestoresEveryTable
+  - id: refused-edit-adds-nothing
+    rule: An edit Converge refuses leaves no table it added. A failed rebuild drops every table the new registry declares and the database lacked, keeps the ones that were there, and puts back a table the edit moved another entity's rows into without the columns and indexes the move gave it.
+    enforced_by:
+      - test: kiln/live.TestRefusedEditAddsNothing
+  - id: rows-without-a-required-value-move
+    rule: A table Converge rebuilds leaves a required column nullable while a row it moves has no value for it, and gives every other required column its NOT NULL.
+    enforced_by:
+      - test: kiln/live.TestRowsWithoutARequiredValueLockNoEdit
+  - id: column-names-compare-without-case
+    rule: Migrate matches a field to its column without regard to ASCII case and refuses an entity with two fields naming one column.
+    enforced_by:
+      - test: kiln/live.TestFieldRepeatedInAnotherCaseIsRefused
   - id: pragma-restore-discards-unconfirmed-conn
     rule: DropAllTables and onAlterConn read back restored foreign_keys and legacy_alter_table pragmas and poison the connection with driver.ErrBadConn if restoration cannot be confirmed.
     judge: Does this change return a pooled SQLite connection after toggling foreign_keys or legacy_alter_table without restoring, reading back, and discarding the connection on mismatch?

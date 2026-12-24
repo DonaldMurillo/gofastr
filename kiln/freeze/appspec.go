@@ -37,11 +37,22 @@ func AppSpecYAML(w *world.World) ([]byte, error) {
 	return []byte(out.String()), nil
 }
 
-// GraduationWarnings returns preview settings intentionally dropped by freeze.
+// GraduationWarnings returns the preview settings and page parts freeze leaves out.
 func GraduationWarnings(w *world.World) []string {
+	if w == nil {
+		return nil
+	}
 	var out []string
-	if w != nil && w.App.DebugEndpoints {
+	if w.App.DebugEndpoints {
 		out = append(out, "debug routes are not carried into the app: debug_endpoints is dev-only; set framework.AppConfig.DebugEndpoints = true in owned Go if you need them")
+	}
+	for _, path := range slices.Sorted(maps.Keys(w.Pages)) {
+		if p := w.Pages[path]; p != nil {
+			_, left := freezeNode(p.Tree, false)
+			for _, l := range left {
+				out = append(out, fmt.Sprintf("page %q: %s", path, l))
+			}
+		}
 	}
 	return out
 }
@@ -189,7 +200,11 @@ func appMap(a world.AppConfig) map[string]any {
 	putString(m, "module", a.Module)
 	if a.DBDriver != "" || a.DBURL != "" {
 		db := map[string]any{}
-		putString(db, "driver", a.DBDriver)
+		driver := a.DBDriver
+		if url := strings.TrimSpace(a.DBURL); driver == "" && (dsnredact.IsPostgresURL(url) || dsnredact.IsKeyword(url)) {
+			driver = "postgres"
+		}
+		putString(db, "driver", driver)
 		putString(db, "url", dbURLRef(a.DBURL))
 		m["db"] = db
 	}
@@ -366,25 +381,14 @@ func screenMap(path string, p *world.Page, taken map[string]bool) map[string]any
 	if route == "" {
 		route = path
 	}
+	body, _ := freezeNode(p.Tree, false)
 	m := compact(map[string]any{
 		"name": uniqueScreenName(path, p.Name, taken), "route": route, "title": p.Title,
 		"description": p.Description, "type": p.Type, "layout": layout,
-		"body": []any{nodeMap(p.Tree)},
+		"body": []any{body},
 	})
 	if p.Access.Auth || p.Access.Role != "" {
 		m["access"] = compact(map[string]any{"auth": true, "role": p.Access.Role})
-	}
-	return m
-}
-
-func nodeMap(n world.Node) map[string]any {
-	m := compact(map[string]any{"kind": n.Kind, "props": n.Props})
-	if len(n.Children) > 0 {
-		children := make([]any, 0, len(n.Children))
-		for _, child := range n.Children {
-			children = append(children, nodeMap(child))
-		}
-		m["children"] = children
 	}
 	return m
 }
