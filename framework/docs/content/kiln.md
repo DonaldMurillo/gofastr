@@ -53,11 +53,13 @@ repeat a value the edit makes unique, Kiln refuses the edit, leaves every
 table as it was, and answers with a `validation` error that names the table
 and column to change. A field made required, or a required field added while
 some row has no value for it, does not become `NOT NULL` in the preview
-database until the next reload; the API checks it at once. The
-package that does this is `kiln/db`: `Converge` compares the entities before
-and after an edit, and `DeferDanglingRelations` leaves out a relation whose
-entity the world does not have yet. `MainName` gives a table or index name
-without a leading `main.` and refuses one the preview database cannot hold.
+database until the next reload; the API checks it at once. A relation also
+gets no foreign key until then while some row names a record that does not
+exist, so that row can still be saved. The package that does this is
+`kiln/db`: `Converge` compares the entities before and after an edit, and
+`DeferDanglingRelations` leaves out a relation whose entity the world does
+not have yet. `MainName` gives a table or index name without a leading
+`main.` and refuses one the preview database cannot hold.
 
 `add_route` rejects a numeric `respond_json` status that is not an integer
 from 200 to 999 after JSON decoding. If decoding rounds a number to an integer,
