@@ -31,6 +31,21 @@ var decimalTypeRe = regexp.MustCompile(`(?i)^\s*(?:decimal|numeric)\s*\(\s*(\d{1
 // [DecimalColumnType] when RawType is empty; bounded is false when RawType is
 // not DECIMAL(p[,s]) or NUMERIC(p[,s]) with 1 <= p <= 1000 and s <= p.
 func DecimalColumn(f Field) (precision, scale int, bounded bool) {
+	p, s, ok := declaredDecimal(f)
+	if !ok || s > p {
+		return 0, 0, false
+	}
+	return p, s, true
+}
+
+// DecimalScale reports the scale a Decimal field's column declares, also one
+// past the precision, which Postgres 15 takes; ok is false when it declares none.
+func DecimalScale(f Field) (scale int, ok bool) {
+	_, scale, ok = declaredDecimal(f)
+	return scale, ok
+}
+
+func declaredDecimal(f Field) (precision, scale int, ok bool) {
 	raw := f.RawType
 	if raw == "" {
 		raw = DecimalColumnType
@@ -49,7 +64,7 @@ func DecimalColumn(f Field) (precision, scale int, bounded bool) {
 			return 0, 0, false
 		}
 	}
-	if p < 1 || p > MaxDecimalExponent || s > p {
+	if p < 1 || p > MaxDecimalExponent || s > MaxDecimalExponent {
 		return 0, 0, false
 	}
 	return p, s, true
