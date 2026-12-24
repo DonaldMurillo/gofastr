@@ -504,6 +504,11 @@ few lines, and link the PR or the docs page for the rest.
 - **`gofastr migrate force` works on a tracking table an older build left
   half upgraded.** The table had the group column but still a key on the
   version alone, so a dirty migration could not be cleared.
+- **Web Bot Auth accepts a signature over a header such as `Content-Type:
+  application/json` covered with `;sf` or `;key`.** It refused a token holding
+  `/` or `:` or starting with `*`, a dictionary member with parameters and no
+  value, and a list of inner lists, so a correct signature was answered as
+  invalid.
 - **Subscribing a webhook again under the same ID keeps its first creation
   date on the memory store too.** `Subscribe` now answers the creation date
   and creator the store holds, on every store.
@@ -513,10 +518,24 @@ few lines, and link the PR or the docs page for the rest.
 - **`CreateMigrationsTable` leaves an older tracking table usable.** Called
   from a runner with migration groups, it added the group column without its
   key, so `Force` from a runner without groups failed.
+- **App specs and settings files report block text and text after a list.**
+  `key: |` or `key: >-` with nothing under it was stored as the text `|` or
+  `>-`, and `[a] [b]` read as one item. Both are now errors with the line and
+  column.
+- **Web Bot Auth skips a directory key it cannot use, such as X25519.** One
+  such key made the agent's whole key directory unusable, so every signed
+  request from it was refused in require mode.
 - **A webhook subscriber stored before an upgrade is guarded against stale
   writes.** Saving a copy read before its secret was rotated brought the old
   secret back. It answers `ErrConflict` now. `NewSQLStore` moves such rows
   to revision 1.
+- **Web Bot Auth verifies `@target-uri` behind a proxy that ends TLS.** With
+  the proxy in `AppConfig.TrustedProxies`, the signed address was still
+  checked as `http`, so a correct `https` signature got a 403. An address
+  ending in a bare `?` failed too.
+- **Web Bot Auth no longer refuses a signed request because another one hung
+  up.** Requests from one agent share a fetch of its key directory. When the
+  first of them left early, the others got its error and a 403.
 - **A failed queue job on Postgres is retried whatever its error says.** An
   error quoting invalid UTF-8 made Postgres refuse the update, so the job
   stayed claimed until its lease ran out. A NUL in a stored job error now
@@ -527,6 +546,12 @@ few lines, and link the PR or the docs page for the rest.
   The new `textsafe.StorableText` rewrites such text for the outbox,
   inbound events and stored delivery responses. A NUL in a stored delivery
   response now reads as `U+FFFD`, not `%00`.
+- **Web Bot Auth matches a signed query parameter by its encoded name.**
+  RFC 9421 has an agent sign `?a%20b=x` as `name="a%20b"`. Such requests
+  were refused, and a captured signature could be replayed on a query
+  where that parameter had another value. A signature that gives the name
+  unencoded is now refused. See
+  [Web Bot Auth](framework/docs/content/web-bot-auth.md).
 - **An inbound webhook whose sender hangs up is still recorded.** When the
   sender closed the connection just as its event was queued,
   `webhook.IngestHandler` lost the event's dedupe key with

@@ -3,6 +3,7 @@ package yaml
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -349,6 +350,8 @@ func flowMapError(line, column int) error {
 	return fmt.Errorf(`yaml:%d:%d: flow mapping "{ ... }" is not supported; use block style (one "key: value" per indented line)`, line, column)
 }
 
+var blockScalarHeader = regexp.MustCompile(`^[|>]([1-9]?[+-]?|[+-][1-9])$`)
+
 func parseScalar(raw string, line, column, depth int) (*Node, error) {
 	if depth >= maxNestingDepth {
 		return nil, fmt.Errorf("yaml:%d:%d: nesting depth exceeds maximum of %d", line, column, maxNestingDepth)
@@ -362,6 +365,9 @@ func parseScalar(raw string, line, column, depth int) (*Node, error) {
 	}
 	if strings.HasPrefix(raw, "&") || strings.HasPrefix(raw, "*") || strings.HasPrefix(raw, "!") {
 		return nil, fmt.Errorf("yaml:%d:%d: anchors, aliases, and tags are not supported", line, column)
+	}
+	if depth == 0 && blockScalarHeader.MatchString(raw) {
+		return nil, fmt.Errorf(`yaml:%d:%d: block scalars (| and >) are not supported; write the text on one line, in double quotes with \n for a line break`, line, column)
 	}
 	if strings.HasPrefix(raw, "[") {
 		values, err := parseInlineList(raw, line, column, depth+1)
@@ -495,7 +501,29 @@ func isCoreFloat(raw string) bool {
 	return fracOrExp && i == len(raw)
 }
 
+func afterInlineList(raw string) string {
+	var q quoteScanner
+	open := 0
+	for i := 0; i < len(raw); {
+		n, unquoted := q.next(raw, i, true)
+		if unquoted && raw[i] == '[' {
+			open++
+		}
+		if unquoted && raw[i] == ']' {
+			open--
+		}
+		i += n
+		if open == 0 {
+			return strings.TrimSpace(raw[i:])
+		}
+	}
+	return ""
+}
+
 func parseInlineList(raw string, line, column, depth int) ([]*Node, error) {
+	if rest := afterInlineList(raw); rest != "" {
+		return nil, fmt.Errorf("yaml:%d:%d: unexpected text after the inline list's closing bracket", line, column+len(raw)-len(rest))
+	}
 	if !strings.HasSuffix(raw, "]") {
 		return nil, fmt.Errorf("yaml:%d:%d: unterminated inline list", line, column)
 	}
