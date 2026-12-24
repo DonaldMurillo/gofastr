@@ -19,13 +19,14 @@ func TestBothDatabasesNameTheSameTables(t *testing.T) {
 			`CREATE VIEW v AS SELECT id, x FROM a`)
 		c := &checker{ctx: context.Background(), app: &App{db: pool}, postgres: dialect == migrate.DialectPostgres}
 		for stmt, want := range map[string]struct{ columns, tables []string }{
-			`SELECT a.x, b.id AS bid FROM a JOIN b ON b.a_id = a.id WHERE a.id = $1`: {[]string{"x", "bid"}, []string{"a", "b"}},
-			`SELECT id FROM a UNION ALL SELECT id FROM b WHERE $1 = '1'`:             {[]string{"id"}, []string{"a", "b"}},
-			`SELECT id FROM a WHERE EXISTS (SELECT 1 FROM b WHERE b.a_id = a.id)`:    {[]string{"id"}, []string{"a", "b"}},
-			`SELECT a_id FROM b WHERE a_id = $1`:                                     {[]string{"a_id"}, []string{"b"}},
-			`SELECT x FROM v WHERE id = $1`:                                          {[]string{"x"}, []string{"a"}},
-			`SELECT count(*) AS n FROM b WHERE id = $2 AND a_id = $1`:                {[]string{"n"}, []string{"b"}},
-			`SELECT a_id FROM b WHERE a_id = $1 OR id = $2`:                          {[]string{"a_id"}, []string{"b"}},
+			`SELECT a.x, b.id AS bid FROM a JOIN b ON b.a_id = a.id WHERE a.id = $1`:   {[]string{"x", "bid"}, []string{"a", "b"}},
+			`SELECT id FROM a UNION ALL SELECT id FROM b WHERE $1 = '1'`:               {[]string{"id"}, []string{"a", "b"}},
+			`SELECT id FROM a WHERE EXISTS (SELECT 1 FROM b WHERE b.a_id = a.id)`:      {[]string{"id"}, []string{"a", "b"}},
+			`SELECT a_id FROM b WHERE a_id = $1`:                                       {[]string{"a_id"}, []string{"b"}},
+			`SELECT x FROM v WHERE id = $1`:                                            {[]string{"x"}, []string{"a"}},
+			`SELECT count(*) AS n FROM b WHERE id = $2 AND a_id = $1`:                  {[]string{"n"}, []string{"b"}},
+			`SELECT a_id FROM b WHERE a_id = $1 OR id = $2`:                            {[]string{"a_id"}, []string{"b"}},
+			"SELECT x, '$101' AS \"$102\" FROM a -- $103\n WHERE /* $104\n */ id = $1": {[]string{"x", "$102"}, []string{"a"}},
 			`SELECT 1 AS one`: {[]string{"one"}, nil},
 		} {
 			columns, tables, err := c.opens(stmt)

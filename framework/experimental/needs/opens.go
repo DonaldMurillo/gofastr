@@ -13,7 +13,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/db"
 )
 
-var placeholder = regexp.MustCompile(`\$(\d+)`)
+// placeholder also matches quoted text and comments whole, so that no $1 is found in them.
+var placeholder = regexp.MustCompile(`\$(\d+)|'[^']*'|"[^"]*"|--[^\n]*|(?s:/\*.*?\*/)`)
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
 
@@ -27,6 +28,9 @@ func (c *checker) opens(stmt string) (columns, tables []string, err error) {
 	defer func() { err = errors.Join(err, ignoreDone(tx.Rollback())) }()
 	args := make([]any, 0, 4)
 	for _, m := range placeholder.FindAllStringSubmatch(stmt, -1) {
+		if m[1] == "" {
+			continue
+		}
 		n, err := strconv.Atoi(m[1])
 		if err != nil || n > 100 {
 			return nil, nil, fmt.Errorf("the placeholder %s is out of range", m[0])

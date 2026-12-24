@@ -66,17 +66,19 @@ func (l lent) use(ctx context.Context, do func(context.Context, db.Executor) err
 }
 
 func (l lent) write(ctx context.Context, do func(context.Context, *sql.Tx) error) error {
-	err := l.use(ctx, func(ctx context.Context, _ db.Executor) error {
-		tx, ok := db.TxFromContext(ctx)
-		if !ok {
-			return errNoTx
+	return l.use(ctx, func(ctx context.Context, _ db.Executor) (err error) {
+		l.s.writing.Lock()
+		defer l.s.writing.Unlock()
+		if tx, ok := db.TxFromContext(ctx); ok {
+			err = do(ctx, tx)
+		} else {
+			err = errNoTx
 		}
-		return do(ctx, tx)
+		if l.s.failed == nil {
+			l.s.failed = err
+		}
+		return err
 	})
-	if err != nil && l.s != nil {
-		l.s.failed.CompareAndSwap(nil, &err)
-	}
-	return err
 }
 
 // Statement is a struct with one field per result column. SQL returns one
@@ -198,7 +200,7 @@ func (w Set[C]) set(ctx context.Context, tx *sql.Tx, id string, c C) error {
 	if !found {
 		return fmt.Errorf("needs: %s has no row %q to write", w.g.table, id)
 	}
-	w.s.stored(w.g.entity, id, w.g.columns, values)
+	w.s.stored(w.g, id, values)
 	return nil
 }
 
