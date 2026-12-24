@@ -30,6 +30,10 @@ invariants:
     rule: When no agent.Provider is attached, session.Prompt journals the user message, streams and journals noProviderNote, and returns acpcore.StopRefusal.
     enforced_by:
       - test: kiln/acp.TestPromptWithoutProviderRefusesLoudly
+  - id: tool-results-reach-the-client-as-json
+    rule: A successful tool call's result is sent to the client as its JSON encoding, or as ok when the tool has none.
+    enforced_by:
+      - test: kiln/acp.TestToolResultReachesTheClientAsJSON
 decisions:
   - id: gate-acp-tools-by-descriptor-destructive-flag
     date: 2026-12-19

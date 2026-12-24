@@ -22,6 +22,12 @@ error. Stop the first, or give the second its own file with
 runs. The lock ends with the process, also when it is killed; the empty
 `.lock` file stays and can be ignored by Git along with the journal.
 
+Kiln listens before it says it is ready. If the port is taken, `kiln serve`
+exits with code 1: pass another `--addr`. `kiln mcp` and `kiln acp` keep
+working over stdio and log that the HTTP server and the panel are off. An
+agent set with `--agent` works over HTTP, so it does not start when the port
+is taken or `--no-http` is set. An `--addr` that is not `host:port`, an empty
+one included, exits with code 2 in every mode.
 
 Default bind: `127.0.0.1:8765` (loopback-only). Important routes:
 - `GET /kiln/world` / `GET /kiln/status` — current redacted world IR and status
@@ -121,6 +127,8 @@ cd app && go test ./...
 ```
 
 Notes on freezing:
+- `--diff` lists everything the journal changed: entities, pages, navigation, theme, hooks, routes, endpoints, seeds, middleware, plugins, helpers and plans, and the names of the changed `app` settings without their values, because `db_url` and the admin settings can hold a password. Control characters from the journal print as `%xx`, so a field default cannot clear or move the terminal it is read on.
+- `--dir` names the directory to write; the default is `build`. An argument that belongs to no flag, as in `kiln freeze myapp`, ends any `kiln` command but `agent` with exit code 2 and changes nothing.
 - Credentialed database URLs are replaced with `${DATABASE_URL}` rather than written into `gofastr.yml`.
 - `app.json_case` must be camelCase (or empty) to freeze for generated clients.
 - Freeze reports map keys with control or invisible characters or invalid UTF-8 before writing any files. Rename the key in the Kiln world and run freeze again.
