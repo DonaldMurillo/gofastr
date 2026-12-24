@@ -79,12 +79,12 @@ func BaseDSN(t *testing.T) string {
 
 // RewriteDBName returns the URL dsn with name as its only database.
 func RewriteDBName(dsn, name string) (string, error) {
+	if !dsnredact.IsPostgresURL(dsn) {
+		return "", errors.New("pgtest.RewriteDBName: expected a postgres:// address")
+	}
 	u, err := url.Parse(dsn)
 	if err != nil {
 		return "", fmt.Errorf("pgtest.RewriteDBName: %w", dsnredact.Error(err))
-	}
-	if u.Scheme != "postgres" && u.Scheme != "postgresql" {
-		return "", fmt.Errorf("pgtest.RewriteDBName: expected postgres scheme, got %q", u.Scheme)
 	}
 	u.Path = "/" + name
 	q := u.Query()
