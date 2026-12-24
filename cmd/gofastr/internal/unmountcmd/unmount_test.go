@@ -590,10 +590,10 @@ func TestRemountRefusesAnImporterThatDoesNotParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clitest.WriteTestFile(t, filepath.Join(dir, "unrelated.go"), "package main\n\nimport \"fmt\n")
+	clitest.WriteTestFile(t, filepath.Join(dir, "broken.go"), "package main\n\nimport \"fmt\n")
 	clitest.WriteTestFile(t, filepath.Join(dir, "half.go"), "package main\n\nimport \"fmt\nimport \"example.com/app/unmounted/core/textsafe\"\n")
 	out, code := runUnmountCmd(t, RunRemount, "core/textsafe")
-	if code != 1 || !strings.Contains(out, "half.go") || strings.Contains(out, "unrelated.go") {
+	if code != 1 || !strings.Contains(out, "half.go") || strings.Contains(out, "broken.go") {
 		t.Errorf("remount: exit %d, want 1 and only half.go named\n%s", code, out)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "unmounted", "core", "textsafe")); err != nil {
