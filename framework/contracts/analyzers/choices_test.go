@@ -180,20 +180,19 @@ func TestHandrolledScript(t *testing.T) {
 	assertNot(t, fixture(t, map[string]string{"main.go": registersPing, "ping.js": "fetch('/x')\n"}),
 		contracts.RuleHandrolledScript, "a registered behaviour is the supported way to ship a script")
 	assertHas(t, fixture(t, map[string]string{"main.go": registersPing, "ping.js": "1\n", "other.js": "2\n"}), contracts.RuleHandrolledScript)
-	for _, name := range []string{"testdata/a.js", "app.test.js", "app.spec.js", "playwright.config.js", "chart.min.js", "bench/benchmark.mjs", "e2e/smoke.js", "scripts/build.mjs"} {
+	for _, name := range []string{"testdata/a.js", "app.test.js", "app.spec.js", "playwright.config.js", "chart.min.js"} {
 		assertNot(t, fixture(t, map[string]string{"main.go": "package main\n", name: "fetch('/x')\n"}), contracts.RuleHandrolledScript, name)
 	}
 	for _, tc := range []struct {
-		name, src string
+		name, path, src string
 	}{
-		{"env node", "#!/usr/bin/env node\nfetch('/x')\n"},
-		{"env -S node", "#!/usr/bin/env -S node --experimental-strip-types\nfetch('/x')\n"},
-		{"direct node", "#!/usr/bin/node\nfetch('/x')\n"},
-		{"bom env node", "\xef\xbb\xbf#!/usr/bin/env node\nfetch('/x')\n"},
+		{"env node", "scripts/build.mjs", "#!/usr/bin/env node\nfetch('/x')\n"},
+		{"env -S node", "bench/run.mjs", "#!/usr/bin/env -S node --experimental-strip-types\nfetch('/x')\n"},
+		{"direct node", "tools/cli.mjs", "#!/usr/bin/node\nfetch('/x')\n"},
+		{"bom env node", "tools/bom.mjs", "\xef\xbb\xbf#!/usr/bin/env node\nfetch('/x')\n"},
 	} {
-		assertNot(t, fixture(t, map[string]string{"main.go": "package main\n", "tools/cli.mjs": tc.src}), contracts.RuleHandrolledScript, tc.name)
+		assertNot(t, fixture(t, map[string]string{"main.go": "package main\n", tc.path: tc.src}), contracts.RuleHandrolledScript, tc.name)
 	}
-	// A non-node shebang or commented shebang in a browser path still fires.
 	assertHas(t, fixture(t, map[string]string{"main.go": "package main\n", "static/app.js": "// #!/usr/bin/env node\nfetch('/x')\n"}), contracts.RuleHandrolledScript)
 	assertHas(t, fixture(t, map[string]string{"main.go": "package main\n", "static/scripts/app.js": "fetch('/x')\n"}), contracts.RuleHandrolledScript)
 }

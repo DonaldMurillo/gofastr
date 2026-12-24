@@ -469,7 +469,7 @@ func runGitInit(name string) {
 	}
 	if _, err := os.Lstat(filepath.Join(name, ".git")); errors.Is(err, fs.ErrNotExist) {
 		if hasAncestorGit(name) {
-			cli.Info("Skipping git init: %s is already inside an existing Git repository.", name)
+			cli.Info("Skipping git init and pre-commit hook: %s is already inside an existing Git repository. Run `gofastr primitives install-hooks` in the parent repo to install the hook.", name)
 			return
 		}
 		gitCmd := exec.Command("git", "init", name)
@@ -494,10 +494,7 @@ func hasAncestorGit(dir string) bool {
 	if err != nil {
 		return false
 	}
-	cur := filepath.Dir(abs)
-	if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-		cur = resolved
-	}
+	cur := ancestorStartDir(abs)
 	for {
 		if _, err := os.Lstat(filepath.Join(cur, ".git")); err == nil {
 			return true
@@ -508,6 +505,17 @@ func hasAncestorGit(dir string) bool {
 		}
 		cur = parent
 	}
+}
+
+func ancestorStartDir(abs string) string {
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Dir(resolved)
+	}
+	parent := filepath.Dir(abs)
+	if resolved, err := filepath.EvalSymlinks(parent); err == nil {
+		return resolved
+	}
+	return parent
 }
 
 func printInitSummary(name, projName string, tmpl initTemplate, pinnedVersion string) {

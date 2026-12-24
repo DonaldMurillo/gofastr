@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
 )
 
 type testLifecycleBattery struct {
@@ -125,3 +127,29 @@ func TestTestAppHandlerAccessor(t *testing.T) {
 		t.Fatalf("status=%d body=%q, want 200 pong", rec.Code, rec.Body.String())
 	}
 }
+
+func TestTestHandlerAttachesRenderGuard(t *testing.T) {
+	app := NewApp(WithoutDefaultMiddleware())
+	app.Router().Get("/check-guard", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renderdiag.Report(r.Context(), "screen", nil, "boom")
+		renderdiag.ReportRetired(r.Context(), "retired")
+		w.WriteHeader(http.StatusOK)
+	}))
+	tb := &fakeErrorTB{TB: t}
+	h := TestHandler(tb, app)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/check-guard", nil))
+	if tb.errors != 2 {
+		t.Fatalf("expected TestHandler render guards to report 2 errors (panic + retired), got %d", tb.errors)
+	}
+}
+
+type fakeErrorTB struct {
+	testing.TB
+	errors int
+}
+
+func (f *fakeErrorTB) Helper()                  {}
+func (f *fakeErrorTB) Context() context.Context { return context.Background() }
+func (f *fakeErrorTB) Cleanup(fn func())        { f.TB.Cleanup(fn) }
+func (f *fakeErrorTB) Errorf(string, ...any)    { f.errors++ }

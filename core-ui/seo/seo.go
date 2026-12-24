@@ -425,14 +425,14 @@ func scrubStruct(v reflect.Value) (reflect.Value, bool) {
 			continue
 		}
 		sf := t.Field(i)
-		if sf.Anonymous {
+		name, _, _ := strings.Cut(sf.Tag.Get("json"), ",")
+		if sf.Anonymous && name == "" {
 			if scrubbed, ch := scrubUnsafeURLs(f); ch {
 				f.Set(scrubbed)
 				changed = true
 			}
 			continue
 		}
-		name, _, _ := strings.Cut(sf.Tag.Get("json"), ",")
 		if scrubField(f, name) {
 			changed = true
 		}
