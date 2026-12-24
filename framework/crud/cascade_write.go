@@ -183,39 +183,19 @@ func coerceLinkPK(reg entity.Registry, target *entity.Entity, targetPK string, f
 		return val, nil
 	}
 
-	switch x := val.(type) {
-	case float64:
-		if i, ok := exactFloatInt64(x); ok {
-			return i, nil
-		}
-		if x == math.Trunc(x) && !math.IsNaN(x) && !math.IsInf(x, 0) {
-			return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: reasonBeyondPrecision}}}}
-		}
-		return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: schema.ReasonNotInteger}}}}
-	case float32:
-		if i, ok := exactFloatInt64(float64(x)); ok {
-			return i, nil
-		}
-		if float64(x) == math.Trunc(float64(x)) {
-			return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: reasonBeyondPrecision}}}}
-		}
-		return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: schema.ReasonNotInteger}}}}
-	case json.Number:
-		if i, err := x.Int64(); err == nil {
-			return i, nil
-		}
-		fl, err := x.Float64()
-		if err == nil {
-			if i, ok := exactFloatInt64(fl); ok {
-				return i, nil
-			}
-			if fl == math.Trunc(fl) {
-				return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: reasonBeyondPrecision}}}}
-			}
-		}
-		return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: schema.ReasonNotInteger}}}}
+	switch val.(type) {
+	case float64, float32, json.Number:
+	default:
+		return val, nil
 	}
-	return val, nil
+	c := intColumnValue(val)
+	if c.converted {
+		return c.value, nil
+	}
+	if c.refused.IsZero() {
+		c.refused = schema.ReasonNotInteger
+	}
+	return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: c.refused}}}}
 }
 
 // coercePKValue binds val as the type of ent's column colName.

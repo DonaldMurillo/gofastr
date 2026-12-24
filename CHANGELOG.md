@@ -924,6 +924,8 @@ few lines, and link the PR or the docs page for the rest.
 - **Nested and batch updates find a row whose integer id arrives as a
   float.** An id of a million or more, from `json.Unmarshal` or written `3e6`,
   answered not found for a row that exists.
+- **A many-to-many child sent with an id like `1.0000000000000001` is
+  refused.** The id was rounded, so the write linked or updated row 1.
 - **An entity served at several versions keeps its `BelongsTo` foreign key.**
   When a `HasMany` named the same column and came first, the new table got no
   foreign key or index, and on Postgres a text column beside an integer id.
