@@ -465,6 +465,9 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr upgrade --apply` no longer leaves a compiled program in an app
   whose only package is `main`. Delete the file named after your module if
   it left one.
+- The [image guide](framework/docs/content/image.md)'s first example makes an
+  upright thumbnail with the photo's own proportions. It said `Decode` turns a
+  photo and `Resize` keeps its proportions, which neither does by itself.
 - A JSON body or an MCP tool param can no longer set a field that only a
   `header`, `query` or `path` tag names. An input made only of embedded structs,
   such as `struct { PathID; UpdateBody }`, let the body replace the id from the
@@ -483,8 +486,22 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr migrate up --create-db` accepts every way a Postgres address can
   name its database: a quoted or spaced `dbname`, and `?dbname=` in a URL.
   An address that names two now creates the one the driver connects to.
+- Markdown bold text that ends in italic text, such as `**a *b***`, and the
+  reverse, no longer shows its asterisks. An escaped `\*` or `\_` inside
+  emphasis no longer ends it.
+- A line that holds only an HTML comment is no longer dropped from a code
+  block inside a Markdown list item.
+- **Markdown links and images may have a title.** `[a](/x "title")` put the
+  title into the address, so the link was broken. It is now the `title`
+  attribute.
+- **Markdown list items may start with a code block, heading, quote, table or
+  nested list.** A code block there came out as plain text followed by an
+  empty box, and the others kept their markers.
 - **The webhook management routes answer `400` when a request body breaks
   off.** They answered `413`, as if the body were too large.
+- **A process module that answers and exits right away has its answer
+  delivered.** The host sometimes reported the exit instead and answered `503`
+  with `Retry-After`, which asked the client to repeat a write already made.
 - **`gofastr migrate` no longer crashes on some non-English comments while it
   repairs owner keys on SQLite.** It panicked when a hand-written table had a
   letter such as the Turkish `ı` before `REFERENCES`, and refused a table with

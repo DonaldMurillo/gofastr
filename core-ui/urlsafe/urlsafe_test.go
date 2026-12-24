@@ -167,3 +167,20 @@ func TestInlineRasterIsALeadingRasterDataURI(t *testing.T) {
 		}
 	}
 }
+
+func TestMedia(t *testing.T) {
+	for ref, want := range map[string]bool{
+		"https://example.com/a.png":    true,
+		"uploads/a.png":                true,
+		"https://example.com/../a.png": false,
+		"https://example.com/a..b.png": false,
+		`https://example.com/a\b.png`:  false,
+		"mailto:a@example.com":         false,
+		"data:image/png;base64,AAAA":   false,
+		"":                             false,
+	} {
+		if got := Media(ref); got != want {
+			t.Errorf("Media(%q) = %v, want %v", ref, got, want)
+		}
+	}
+}
