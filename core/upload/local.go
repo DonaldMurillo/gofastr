@@ -200,6 +200,9 @@ func (s *LocalStorage) repinReplacedBase() *os.Root {
 	if onDisk == nil {
 		return nil
 	}
+	if localseam.BeforeReopen != nil {
+		localseam.BeforeReopen()
+	}
 	root, err := os.OpenRoot(s.rootBase)
 	if err != nil {
 		return s.root

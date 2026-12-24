@@ -178,3 +178,28 @@ func TestSaveInProgressFollowsAReplacedBase(t *testing.T) {
 		})
 	}
 }
+
+// The folder put at the base path can itself be swapped for a symlink
+// before the store opens it.
+func TestReopenedBaseNeverFollowsAPlantedLink(t *testing.T) {
+	store, base := swapBase(t, replaceBase)
+	outside := t.TempDir()
+	planted := false
+	localseam.BeforeReopen = func() {
+		if planted {
+			return
+		}
+		planted = true
+		if err := errors.Join(os.Remove(base), os.Symlink(outside, base)); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { localseam.BeforeReopen = nil })
+	_ = store.Save(context.Background(), "new.txt", strings.NewReader("ESCAPED"))
+	if !planted {
+		t.Fatal("the swap never ran")
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("SECURITY: Save followed a link planted at the base before it was opened: %v, %v", entries, err)
+	}
+}
