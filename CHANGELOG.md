@@ -296,6 +296,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`gofastr audit a11y --url` reports a second skip link.** Every page already
+  starts with a link to the main content, so one in your layout makes keyboard
+  users tab through two. The audit names yours as `duplicate-skip-link` and exits 1.
+  Remove it, and set the words with `App.WithSkipLabel`.
+
 - **Experimental: hooks, pages, routes and jobs that list what they may
   touch.** With `framework/experimental/needs`, a function's second parameter
   names the queries it runs, the columns it writes, the jobs it queues and the
@@ -686,6 +691,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- A nav link with `data-cui-match-prefix="true"` now stays current on the pages under
+  its href, the same as with an empty value. The runtime read `true` as the path to
+  match, so a Blog link lit up on `/blog` but on no post under it.
 - When a replica's rtc fanout is stopped while the app keeps running, its own clients are
   now told that the people on the other replicas left. They used to stay listed for good.
 - On SQLite, a hand-written `NoTransaction` migration that fails inside its own `BEGIN`
