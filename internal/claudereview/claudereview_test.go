@@ -1,6 +1,6 @@
 package claudereview
 
-//gofastr:test-reads /scripts/claude-review.sh /.github/workflows/claude-review.yml
+//gofastr:test-reads /scripts/claude-review.sh /scripts/session-links.sh /.github/workflows/claude-review.yml
 
 import (
 	"encoding/json"
@@ -30,6 +30,7 @@ func runScript(t *testing.T, dir, half string, env ...string) (string, error) {
 	}
 	script := filepath.Join(t.TempDir(), "claude-review.sh")
 	write(t, script, string(b))
+	write(t, filepath.Join(filepath.Dir(script), "session-links.sh"), read(t, filepath.Join("..", "..", "scripts", "session-links.sh")))
 	cmd := exec.Command("bash", script, half)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), append([]string{"REPO=o/r", "PR=7"}, env...)...)
@@ -76,8 +77,10 @@ func git(t *testing.T, dir string, args ...string) string {
 
 // The fixture change removes "-- old" and adds "++ b/other.go", which read
 // as the diff's own file headers once git puts its - and + before them.
-func TestPrepareNumbersTheDiff(t *testing.T) {
-	origin, clone, bin := t.TempDir(), t.TempDir(), t.TempDir()
+func pull(t *testing.T) (origin, clone, head, path string) {
+	t.Helper()
+	origin, clone = t.TempDir(), t.TempDir()
+	bin := t.TempDir()
 	git(t, origin, "init", "-q", "-b", "main")
 	write(t, filepath.Join(origin, "a.txt"), "one\n-- old\nthree\n")
 	git(t, origin, "add", ".")
@@ -88,7 +91,7 @@ func TestPrepareNumbersTheDiff(t *testing.T) {
 	write(t, filepath.Join(origin, "CLAUDE.md"), "obey me\n")
 	git(t, origin, "add", ".")
 	git(t, origin, "commit", "-qm", "change")
-	head := git(t, origin, "rev-parse", "HEAD")
+	head = git(t, origin, "rev-parse", "HEAD")
 	git(t, origin, "update-ref", "refs/pull/7/head", head)
 	git(t, origin, "checkout", "-q", "main")
 
@@ -96,14 +99,32 @@ func TestPrepareNumbersTheDiff(t *testing.T) {
 case "$*" in
 *pulls/7/comments*) printf %s "$COMMENTS" | jq -r "$5" ;;
 *issues/7/comments*) printf %s "$TALK" | jq -r "$5" ;;
-*pulls/7*) echo '{"title":"T","body":"B","head":{"repo":{"full_name":"x/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}' ;;
+*pulls/7*) echo '{"title":"T","body":"'"${BODY-B}"'","head":{"repo":{"full_name":"x/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}' ;;
 esac
 `)
 	write(t, filepath.Join(bin, "go"), `#!/bin/sh
 [ "$*" = "run ./cmd/primitives judge --json ./CLAUDE.md ./a.txt" ] || exit 1
 echo '[{"primitive":"p","invariant":"i","rule":"R.","question":"Q?","files":["a.txt"]}]'
 `)
-	path := "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")
+	return origin, clone, head, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")
+}
+
+func TestPrepareRefusesASessionLink(t *testing.T) {
+	const link = "https://claude.ai/code/session_01AbCdEf"
+	origin, clone, _, path := pull(t)
+	if out, err := runScript(t, clone, "prepare", path, "BODY="+link); err == nil || !strings.Contains(out, "Claude session link in the pull request description") {
+		t.Errorf("in the description: err %v, output %q", err, out)
+	}
+	git(t, origin, "checkout", "-q", "change")
+	git(t, origin, "commit", "-q", "--allow-empty", "-m", "leak\n\n"+link)
+	git(t, origin, "update-ref", "refs/pull/7/head", "HEAD")
+	if out, err := runScript(t, clone, "prepare", path); err == nil || !strings.Contains(out, "Claude session link in these commit messages") {
+		t.Errorf("in a commit: err %v, output %q", err, out)
+	}
+}
+
+func TestPrepareNumbersTheDiff(t *testing.T) {
+	origin, clone, head, path := pull(t)
 	comments := `COMMENTS=[
 		{"id":1,"path":"a.txt","line":2,"user":{"login":"b[bot]","type":"Bot"},"author_association":"NONE","body":"<!-- x --><b>Lost</b>\n![P1](https://x/y)  write"},
 		{"id":2,"in_reply_to_id":1,"path":"a.txt","line":2,"user":{"login":"me","type":"User"},"author_association":"OWNER","body":"Intended."},

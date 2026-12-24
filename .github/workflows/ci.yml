@@ -843,10 +843,27 @@ jobs:
     name: "vulncheck · secrets · mod-verify (blocking)"
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
     env:
       CGO_ENABLED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The hooks check commits before they leave a machine, but a clone can
+      # lack them and no hook sees the description. The description is read
+      # live, so a corrected one passes on a rerun.
+      - name: No Claude session links
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          git fetch --quiet --no-tags --unshallow --filter=tree:0 origin "$GITHUB_SHA"
+          ./scripts/session-links.sh commits "$GITHUB_SHA^1..$GITHUB_SHA^2"
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.title, .body // ""' | ./scripts/session-links.sh body
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
