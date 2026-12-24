@@ -66,6 +66,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/routegroup"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
 	"github.com/DonaldMurillo/gofastr/internal/credheader"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 	"github.com/DonaldMurillo/gofastr/internal/retired"
 )
 
@@ -1309,7 +1310,7 @@ func (a *App) buildOutbox() {
 		}
 		ob, err := outbox.New(a.DB, a.outboxOpts...)
 		if err != nil {
-			panic("framework: WithOutbox: " + err.Error())
+			panic("framework: WithOutbox: " + dsnredact.Error(err).Error())
 		}
 		for _, c := range a.outboxConsumers {
 			ob.Consume(c.name, c.eventType, c.handler)
