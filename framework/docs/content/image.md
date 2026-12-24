@@ -1,18 +1,19 @@
 # Image processing (`framework/image`)
 
-`framework/image` provides pure-Go image decoding, EXIF orientation normalization, resizing, cropping, format conversion (JPEG, PNG, WebP), and placeholder generation — zero CGO and zero external binaries like ImageMagick.
+`framework/image` provides pure-Go image decoding, EXIF orientation normalization, resizing, format conversion (JPEG, PNG, WebP), and placeholder generation — zero CGO and zero external binaries like ImageMagick.
 
 ## Quickstart
 
 ```go
 import "github.com/DonaldMurillo/gofastr/framework/image"
 
-img, err := image.Decode(r) // auto-applies JPEG EXIF orientation
+img, err := image.Decode(r)
 if err != nil {
 	return err
 }
 
-thumb, err := img.Resize(400, 400).JPEG(image.JPEGOptions{Quality: 85}).Bytes()
+// AutoOrient turns a phone photo upright; FitInside keeps its proportions.
+thumb, err := img.AutoOrient().Resize(400, 400, image.WithFit(image.FitInside)).JPEG(image.JPEGOptions{Quality: 85}).Bytes()
 ```
 
 Generate a branded gradient placeholder (useful with `image.AppIcons` + `uihost.WithAppIcons` before you have a logo):
@@ -27,8 +28,8 @@ pngBytes, err := placeholder.PNG().Bytes()
 
 ## Operations
 
-- **Decode & normalize:** reads JPEG, PNG, GIF, and WebP, automatically rotating JPEG pixels according to their EXIF orientation tag and stripping EXIF metadata (including GPS coordinates) on re-encode.
-- **Resize & crop:** `Resize` (fit within bounds preserving aspect ratio), center-crop / cover thumbnails for avatars and square icons.
+- **Decode & normalize:** reads JPEG, PNG, GIF, and WebP. `Decode` reads a JPEG's EXIF orientation but leaves the pixels as stored; `AutoOrient` turns them. Call it before you resize or encode: re-encoding strips EXIF metadata (including GPS coordinates), so a viewer can no longer turn the picture itself.
+- **Resize:** `Resize(width, height)` stretches the image to exactly that size. `image.WithFit(image.FitInside)` keeps its proportions inside the box, and `image.FitOutside` keeps them and covers the box, so one side can be longer. A width or height of 0 is worked out from the other. `image.WithoutEnlargement()` leaves an image alone that would grow.
 - **Encode:** `.JPEG(image.JPEGOptions{Quality: 85})`, `.PNG()`, and WebP output to `[]byte` or an `io.Writer`.
 
 ## Safety limits (image bombs)

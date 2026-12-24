@@ -194,8 +194,8 @@ func (p *Peer) setFatal(err error) {
 func (p *Peer) FatalDone() <-chan struct{} { return p.fatalCh }
 
 // Call sends a request and returns its result, or ctx.Err(), ErrInflightCap
-// (nothing written), ErrClosed or the terminal fault, or the response's
-// *Error. params may be nil, a value or json.RawMessage.
+// (nothing written), ErrClosed or the terminal fault when no answer came
+// first, or the response's *Error. params may be nil, a value or json.RawMessage.
 func (p *Peer) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	return p.call(ctx, method, params, nil)
 }
@@ -312,12 +312,9 @@ func (p *Peer) awaitCall(ctx context.Context, c *pendingCall) (json.RawMessage, 
 		case <-p.closeCh:
 			return nil, ErrClosed
 		case <-p.fatalCh:
-			return nil, p.FatalError()
+			return p.lastAnswer(c, answer)
 		case <-p.done:
-			if ferr := p.FatalError(); ferr != nil {
-				return nil, ferr
-			}
-			return nil, ErrClosed
+			return p.lastAnswer(c, answer)
 		case f := <-c.reply:
 			if c.writing != nil {
 				answer = f
@@ -326,6 +323,20 @@ func (p *Peer) awaitCall(ctx context.Context, c *pendingCall) (json.RawMessage, 
 			return answerResult(f)
 		}
 	}
+}
+
+func (p *Peer) lastAnswer(c *pendingCall, answer *Frame) (json.RawMessage, error) {
+	if answer == nil {
+		select {
+		case answer = <-c.reply:
+		default:
+			if err := p.FatalError(); err != nil {
+				return nil, err
+			}
+			return nil, ErrClosed
+		}
+	}
+	return answerResult(answer)
 }
 
 // Requests and notifications may wait behind another write until after EOF.
