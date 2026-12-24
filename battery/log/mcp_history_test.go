@@ -142,3 +142,12 @@ func TestLogToolsKeepCustomLevels(t *testing.T) {
 		}
 	}
 }
+
+func TestLogFilterOverHistoryAnswersAnEmptyList(t *testing.T) {
+	app := newHistoryApp(t, func(*os.File) {})
+	app.Logger().Info("other")
+	res, _ := filterLogs(t, app, map[string]any{"msg": "nowhere", "historical": true})
+	if got := res["entries"].([]map[string]any); got == nil || len(got) != 0 {
+		t.Errorf("entries = %#v, want an empty list", got)
+	}
+}

@@ -128,7 +128,7 @@ func (p *Plugin) toolRecent(_ context.Context, params map[string]any) (any, erro
 
 const historyByteLimit = 32 << 20
 
-func (p *Plugin) toolFilter(_ context.Context, params map[string]any) (any, error) {
+func (p *Plugin) toolFilter(ctx context.Context, params map[string]any) (any, error) {
 	limit := p.clampLimit(intParam(params, "limit", 100))
 	filter, err := entryFilterFrom(params)
 	if err != nil {
@@ -146,11 +146,11 @@ func (p *Plugin) toolFilter(_ context.Context, params map[string]any) (any, erro
 
 	res := map[string]any{}
 	if boolParam(params, "historical", false) && p.resolvedFilePath != "" && len(out) < limit {
-		older, note, err := p.history(ring, limit-len(out), filter)
+		older, note, err := p.history(ctx, ring, limit-len(out), filter)
 		if err != nil {
 			return nil, fmt.Errorf("historical read: %w", err)
 		}
-		out = append(older, out...)
+		out = slices.Insert(out, 0, older...)
 		if note != "" {
 			res["history_truncated"] = true
 			res["note"] = note
@@ -161,7 +161,7 @@ func (p *Plugin) toolFilter(_ context.Context, params map[string]any) (any, erro
 	return res, nil
 }
 
-func (p *Plugin) history(ring []map[string]any, limit int, filter entryFilter) ([]map[string]any, string, error) {
+func (p *Plugin) history(ctx context.Context, ring []map[string]any, limit int, filter entryFilter) ([]map[string]any, string, error) {
 	key := func(e map[string]any) [3]string {
 		return [3]string{strParam(e, "time", ""), strParam(e, "msg", ""), strParam(e, "request_id", "")}
 	}
@@ -169,7 +169,7 @@ func (p *Plugin) history(ring []map[string]any, limit int, filter entryFilter) (
 	for _, e := range ring {
 		seen[key(e)] = true
 	}
-	older, cut, err := tailFile(p.resolvedFilePath, limit, historyByteLimit, func(e map[string]any) bool {
+	older, cut, err := tailFile(ctx, p.resolvedFilePath, limit, historyByteLimit, func(e map[string]any) bool {
 		return filter.match(e) && !seen[key(e)]
 	})
 	if err != nil {
