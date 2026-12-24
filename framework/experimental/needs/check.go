@@ -118,7 +118,7 @@ func (c *checker) takers() (errs []error) {
 		}
 		if s.takes.Kind() != reflect.Struct {
 			errs = append(errs, fmt.Errorf("needs: job %s: its payload %s is not a struct", s.Name, s.takes))
-		} else if err := plain(s.takes, map[reflect.Type]bool{}); err != nil {
+		} else if err := comesBack(s.takes, map[reflect.Type]bool{}); err != nil {
 			errs = append(errs, fmt.Errorf("needs: job %s: %w", s.Name, err))
 		}
 		if other, taken := c.jobs[s.takes]; taken {
@@ -456,7 +456,7 @@ func comesBack(t reflect.Type, seen map[reflect.Type]bool) error {
 	writesText, readsText := coded[encoding.TextMarshaler, encoding.TextUnmarshaler](t)
 	lost := fmt.Errorf("%s does not come back from JSON as it went in", t)
 	switch kind := t.Kind(); {
-	case writes != reads || writesText != readsText:
+	case kind == reflect.Interface || writes != reads || writesText != readsText:
 		return lost
 	case writes || writesText:
 		return nil
@@ -466,16 +466,18 @@ func comesBack(t reflect.Type, seen map[reflect.Type]bool) error {
 		return lost
 	case kind == reflect.Pointer || kind == reflect.Slice || kind == reflect.Array || kind == reflect.Map:
 		return comesBack(t.Elem(), seen)
-	case slices.Contains([]reflect.Kind{reflect.Interface, reflect.Func, reflect.Chan, reflect.Complex64, reflect.Complex128, reflect.UnsafePointer}, kind):
+	case slices.Contains([]reflect.Kind{reflect.Func, reflect.Chan, reflect.Complex64, reflect.Complex128, reflect.UnsafePointer}, kind):
 		return lost
 	}
 	return nil
 }
 
-// coded reports whether a t field writes itself through W and reads itself through R.
+// coded reports whether a t field writes itself through W and reads itself
+// through R. They differ too when only *t writes, which needs an address.
 func coded[W, R any](t reflect.Type) (writes, reads bool) {
-	r := reflect.TypeFor[R]()
-	return t.Implements(reflect.TypeFor[W]()), t.Implements(r) || reflect.PointerTo(t).Implements(r)
+	w, r, at := reflect.TypeFor[W](), reflect.TypeFor[R](), reflect.PointerTo(t)
+	writes = t.Implements(w)
+	return writes, t.Implements(r) || at.Implements(r) || !writes && at.Implements(w)
 }
 
 func keyComesBack(t reflect.Type) bool {

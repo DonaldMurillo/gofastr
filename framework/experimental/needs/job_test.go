@@ -227,6 +227,21 @@ type level int
 
 func (l level) MarshalText() ([]byte, error) { return []byte([]string{"low", "high"}[l]), nil }
 
+// half writes itself as JSON its fields do not read back.
+type half struct{ OrderID string }
+
+func (h half) MarshalJSON() ([]byte, error) { return []byte(`{"id":"` + h.OrderID + `"}`), nil }
+
+// shy does so only where Go can take its address, as in a slice.
+type shy struct{ OrderID string }
+
+func (s *shy) MarshalJSON() ([]byte, error) { return half(*s).MarshalJSON() }
+
+type both interface {
+	json.Marshaler
+	json.Unmarshaler
+}
+
 type memo struct{ OrderID string }
 
 func (m *memo) Key() string { return m.OrderID }
@@ -302,6 +317,9 @@ func TestCheckRefusesAJobThat(t *testing.T) {
 		"embeds a struct":     {jobs(job[struct{}, struct{ base }]("part")), "embeds needs_test.base; name its fields instead"},
 		"stores two as one":   {jobs(job[struct{}, twice]("part")), `needs_test.twice has two fields stored as "To"`},
 		"cannot read a field": {jobs(job[struct{}, struct{ L level }]("part")), "needs_test.level does not come back from JSON"},
+		"cannot be read":      {jobs(job[struct{}, half]("part")), "needs_test.half does not come back from JSON"},
+		"may write itself":    {jobs(job[struct{}, struct{ All []shy }]("part")), "needs_test.shy does not come back from JSON"},
+		"holds an interface":  {jobs(job[struct{}, struct{ V both }]("part")), "needs_test.both does not come back from JSON"},
 		"has an array as key": {jobs(job[struct{}, struct{ M map[[2]int]string }]("part")), "map[[2]int]string does not come back from JSON"},
 		"takes anything":      {jobs(job[struct{}, struct{ V any }]("part")), "interface {} does not come back from JSON"},
 		"takes no struct":     {jobs(job[struct{}, string]("part")), "its payload string is not a struct"},

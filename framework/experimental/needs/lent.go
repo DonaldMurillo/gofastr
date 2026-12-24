@@ -3,6 +3,7 @@ package needs
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"reflect"
@@ -175,9 +176,15 @@ func (w Set[C]) set(ctx context.Context, tx *sql.Tx, id string, c C) error {
 	values := make([]any, len(w.g.columns))
 	update := query.Update(w.g.table)
 	for i, column := range w.g.columns {
-		values[i] = v.Field(i).Interface()
-		if w.g.exact[i] {
-			if why, refused := schema.SQLiteDecimalRefusal("", v.Field(i).String()); refused {
+		f := v.Field(i)
+		if _, own := f.Interface().(driver.Valuer); f.Kind() == reflect.Pointer && !f.IsNil() && !own {
+			f = f.Elem()
+		}
+		if f.Kind() != reflect.Pointer || !f.IsNil() {
+			values[i] = f.Interface()
+		}
+		if w.g.exact[i] && values[i] != nil {
+			if why, refused := schema.SQLiteDecimalRefusal("", f.String()); refused {
 				return crud.NewValidationError(map[string][]schema.Violation{column: {why}})
 			}
 		}
