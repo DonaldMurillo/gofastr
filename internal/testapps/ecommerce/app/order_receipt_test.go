@@ -102,7 +102,7 @@ func TestWhatTheOrderCodeCanReach(t *testing.T) {
 		"action order again\n\tread as caller orders \n\tread as caller order_items \n" +
 		"\tcreate as caller orders customer_name,customer_email,customer_phone,shipping_address,billing_address\n\t\tthen after create orders\n" +
 		"\tcreate as caller order_items order_id,product_id,quantity\n\t\tthen after create order_items\n" +
-		"job mail receipt\n\tread auth_users \n\tread orders \n\tread order_items \n\tsend email \n" +
+		"job mail receipt\n\tread auth_users \n\tread order_items \n\tread orders \n\tsend email \n" +
 		"action mail receipt\n\tread as caller orders \n\tenqueue mail receipt \n\t\tthen job mail receipt\n"
 	if got.String() != want {
 		t.Errorf("the order code reaches\n%s\nwant\n%s", got.String(), want)

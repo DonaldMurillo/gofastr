@@ -38,37 +38,32 @@ func MailReceipt(n *needs.App) func(ctx context.Context, orderID string) (string
 }
 
 type mailNeeds struct {
-	Order needs.Query[mailedOrder]
 	Lines needs.Query[mailedLine]
 	Mail  needs.Send[Mail]
 }
 
-type mailedOrder struct{ Email, OrderNumber, Total string }
-
-func (mailedOrder) SQL() string {
-	return `SELECT auth_users.email, orders.order_number, CAST(orders.total AS TEXT) AS total
-		FROM orders JOIN auth_users ON auth_users.id = orders.user_id WHERE orders.id = $1`
-}
-
+// mailedLine is a line with its order. A sending job has no transaction, so
+// two queries could read the lines and the total on two sides of an edit.
 type mailedLine struct {
-	ProductName, TotalPrice string
-	Quantity                int64
+	Email, OrderNumber, Total string
+	ProductName, TotalPrice   string
+	Quantity                  int64
 }
 
 func (mailedLine) SQL() string {
-	return `SELECT COALESCE(product_name, '') AS product_name, CAST(total_price AS TEXT) AS total_price, quantity
-		FROM order_items WHERE order_id = $1 ORDER BY created_at, id`
+	return `SELECT auth_users.email, orders.order_number, CAST(orders.total AS TEXT) AS total,
+			COALESCE(order_items.product_name, '') AS product_name, CAST(order_items.total_price AS TEXT) AS total_price, order_items.quantity
+		FROM orders JOIN auth_users ON auth_users.id = orders.user_id JOIN order_items ON order_items.order_id = orders.id
+		WHERE orders.id = $1 ORDER BY order_items.created_at, order_items.id`
 }
 
+// mailReceipt mails nothing for an order that is gone or has no items, whose page has no button either.
 func mailReceipt(ctx context.Context, n mailNeeds, m receiptMail) error {
-	order, found, err := n.Order.One(ctx, m.OrderID)
-	if err != nil || !found {
-		return err
-	}
 	lines, err := n.Lines.All(ctx, m.OrderID)
-	if err != nil {
+	if err != nil || len(lines) == 0 {
 		return err
 	}
+	order := lines[0]
 	var text strings.Builder
 	for _, l := range lines {
 		fmt.Fprintf(&text, "%d x %s: %s\n", l.Quantity, l.ProductName, money(ctx, l.TotalPrice))

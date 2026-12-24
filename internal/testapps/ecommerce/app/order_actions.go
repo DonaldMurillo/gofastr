@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -19,7 +20,7 @@ import (
 
 var (
 	receiptMail   = i18n.Define("shopfront.receipt.mail", "Email this receipt")
-	receiptMailed = i18n.Define("shopfront.receipt.mailed", "The receipt is on its way to your account's address")
+	receiptMailed = i18n.Define("shopfront.receipt.mailed", "The receipt is queued for your account's address")
 	receiptAgain  = i18n.Define("shopfront.receipt.again", "Order again")
 	receiptPlaced = i18n.Define("shopfront.receipt.placed", "Your new order is placed. This is its receipt.")
 )
@@ -49,11 +50,12 @@ func placedNotice(ctx context.Context) render.HTML {
 }
 
 func mountOrderActions(r *router.Router, n *needs.App) {
-	r.Post("/orders/{id}/again", orderAction(orderactions.OrderAgain(n), func(w http.ResponseWriter, r *http.Request, made string) {
+	orders := r.Group("/orders", auth.RequireSession(auth.WithRedirectOnFail("/login")))
+	orders.Post("/{id}/again", orderAction(orderactions.OrderAgain(n), func(w http.ResponseWriter, r *http.Request, made string) {
 		http.Redirect(w, r, "/orders/"+made+"/receipt?placed=1", http.StatusSeeOther)
 	}))
 	limit := middleware.RateLimit(middleware.RateLimitConfig{Capacity: mailsPerMinute})
-	r.Post("/orders/{id}/receipt/mail", limit(orderAction(orderactions.MailReceipt(n), func(w http.ResponseWriter, _ *http.Request, _ string) {
+	orders.Post("/{id}/receipt/mail", limit(orderAction(orderactions.MailReceipt(n), func(w http.ResponseWriter, _ *http.Request, _ string) {
 		w.WriteHeader(http.StatusNoContent)
 	})))
 }
