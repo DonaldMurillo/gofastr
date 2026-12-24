@@ -275,7 +275,7 @@ curl -H "%s" %s/<entity>`, s.tokenHeaderLine("$API_TOKEN"), s.exampleOrigin())
 
 func (s *site) quickstartTabs(e *entity.Entity) render.HTML {
 	origin := s.entityOrigin(e)
-	structName := upperFirst(casing.ToCamel(e.Config.Name))
+	structName := casing.UpperFirst(casing.ToCamel(e.Config.Name))
 	prop := casing.ToCamel(e.Config.Table)
 
 	goCode := fmt.Sprintf(`c := client.NewClient(%q, nil)
@@ -655,7 +655,7 @@ func (s *site) endpointDescription(e *entity.Entity, ep entity.Endpoint) string 
 	}
 	var calls []string
 	if hasGo {
-		calls = append(calls, "Go c."+upperFirst(casing.ToCamel(ep.Name)))
+		calls = append(calls, "Go c."+casing.UpperFirst(casing.ToCamel(ep.Name)))
 	}
 	if hasJS {
 		calls = append(calls, "TypeScript api."+casing.ToCamel(e.Config.Table)+"."+casing.ToCamel(ep.Name))
@@ -696,7 +696,7 @@ func (sc *entityScreen) exampleTabs(e *entity.Entity) render.HTML {
 	s := sc.site
 	cfg := e.Config
 	origin := s.entityOrigin(e)
-	structName := upperFirst(casing.ToCamel(cfg.Name))
+	structName := casing.UpperFirst(casing.ToCamel(cfg.Name))
 	prop := casing.ToCamel(cfg.Table)
 	tabsName := "sdk-ent-" + cfg.Table
 	if e.Version != "" {
@@ -831,13 +831,6 @@ func exampleFilterValue(f schema.Field) any {
 	default:
 		return nil
 	}
-}
-
-func upperFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // Without downloads, show examples for the full API. OpenAPI manifests

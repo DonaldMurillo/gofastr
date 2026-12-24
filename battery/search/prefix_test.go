@@ -461,3 +461,45 @@ func TestPostgresPrefixFollowsOldWriters(t *testing.T) {
 		}
 	}
 }
+
+// A row an older build indexed keeps its words when this build boots, so each
+// query that found it finds it still, and it is found by its punctuated words
+// once it is indexed again. A weighted field is split like the text.
+func TestPostgresKeepsWordsOfOlderRows(t *testing.T) {
+	ctx := context.Background()
+	idx := newSearchIndex(t, map[string]byte{"file": 'B'})
+	doc := Document{ID: "1", Text: "mail admin@acme.test about load-balancer", Fields: map[string]any{"file": "src/app/pagination.tsx"}}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := idx.db.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE OR REPLACE FUNCTION search_documents_tsv_prefix() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	NEW.tsv_prefix := setweight(to_tsvector('simple'::regconfig, NEW.text), 'A')
+		|| setweight(to_tsvector('simple'::regconfig, NEW.fields->>'file'), 'B');
+	RETURN NEW;
+END $$`)
+	exec(`INSERT INTO search_documents (id, type, text, fields, tsv) VALUES ($1, '', $2, '{"file": "src/app/pagination.tsx"}',
+		setweight(to_tsvector('english', $2), 'A') || setweight(to_tsvector('english', 'src/app/pagination.tsx'), 'B'))`, doc.ID, doc.Text)
+	check := func(when string, want []string, queries ...string) {
+		t.Helper()
+		for _, q := range queries {
+			assertMatches(t, idx, matchCase{when + " " + q, Query{Text: q}, want})
+		}
+	}
+	found := []string{"mail", "admin", "adm", "src", "load-balancer", "load-bal", "balancer", "about mai"}
+	missed := []string{"admin@acme.test", "acme", "pagination.tsx", "app paginat"}
+	check("older build", []string{"1"}, found...)
+	check("older build", nil, missed...)
+	if err := idx.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check("after boot", []string{"1"}, found...)
+	check("after boot", nil, missed...)
+	if err := idx.Index(ctx, doc); err != nil {
+		t.Fatal(err)
+	}
+	check("indexed again", []string{"1"}, append(found, missed...)...)
+}

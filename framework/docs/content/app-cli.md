@@ -51,6 +51,9 @@ gofastr generate cli --from-openapi openapi.json --binary=barc
 
 Generates a self-contained CLI (with its own `internal/client`) directly from OpenAPI 3.x `operationId`s, scalar and string-array parameters, JSON/binary bodies, and bearer/header `apiKey` security schemes.
 
+Each parameter becomes a flag. A parameter named after a flag the CLI keeps for itself (`url`, `token`, `o`, `json`, `file`, `help`, `h`, `with-token`) is refused. In a GoFastr app this includes the keys you list in `AllowedFilterParams`. Rename the parameter in the API or, if other clients already use it, delete it from the saved document: the CLI is then generated without that flag.
+
+
 Operations pretty-print JSON responses even if the server capitalizes the `Content-Type` (for example, `Application/JSON` or `application/problem+JSON`). Other bodies are written as received.
 
 The standalone CLI emits the normalizer from `core/mediatype.StandaloneFold` so the generated program needs no framework import.
