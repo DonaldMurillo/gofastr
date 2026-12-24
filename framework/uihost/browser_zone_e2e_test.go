@@ -113,14 +113,14 @@ func (p choicePage) RenderCtx(ctx context.Context) render.HTML {
 	return render.Join(render.Tag("p", map[string]string{"id": "at"}, render.Text(at)),
 		pick("zone", browserzone.ZoneChoice(), "", "browser", "UTC", "Asia/Tokyo"),
 		render.Tag("div", browserzone.HoursChoice(), pick("hours", map[string]string{}, "auto", "24")),
-		render.Tag("button", map[string]string{"id": "other", "type": "button"}, render.Text("Other")),
+		render.Tag("button", map[string]string{"id": "other", "type": "button", "tabindex": "-1"}, render.Text("Other")),
 		render.Tag("form", nil, render.VoidTag("input", map[string]string{"id": "name", "aria-label": "Name", "value": "Ada"})),
 		render.HTML(strings.Repeat("<p>A line of the page.</p>", 60)),
 		browserzone.Follow(ctx))
 }
 
 // choiceSite serves choicePage at / and /report to a browser in Berlin. A page asked for with the
-// 24-hour clock and no zone chosen takes a while.
+// 24-hour clock and no zone chosen takes a while, and /broken takes a while to fail.
 func choiceSite(t *testing.T, def browserzone.Display) (context.Context, string) {
 	t.Helper()
 	site := app.NewApp("choice")
@@ -130,6 +130,11 @@ func choiceSite(t *testing.T, def browserzone.Display) (context.Context, string)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if c := r.Header.Get("Cookie"); r.URL.Path == "/" && strings.Contains(c, "gofastr_hours=24") && !strings.Contains(c, "gofastr_zone=") {
 			time.Sleep(600 * time.Millisecond)
+		}
+		if r.URL.Path == "/broken" {
+			time.Sleep(600 * time.Millisecond)
+			http.Error(w, "no", http.StatusServiceUnavailable)
+			return
 		}
 		h.ServeHTTP(w, r)
 	}))
@@ -220,29 +225,46 @@ func TestTimeChoiceFocus(t *testing.T) {
 	}
 }
 
-// A choice does not draw over a form being edited. The next page shows it, and so does this one once
-// the edit is undone.
+// typeName edits the form's field, telling the page about it with the event named.
+func typeName(event, v string) chromedp.Action[chromedp.Void] {
+	return run(`const el = document.getElementById('name'); el.value = '` + v + `'; el.dispatchEvent(new Event('` + event + `', {bubbles: true}));`)
+}
+
+// A choice does not draw over a form with edits, one that puts back what the page came with too. The
+// next page shows it, and so does this one once the edits are saved.
 func TestTimeChoiceKeepsEdits(t *testing.T) {
 	ctx, _ := choiceSite(t, browserzone.Display{})
-	typed := func(v string) chromedp.Action[chromedp.Void] {
-		return run(`const el = document.getElementById('name'); el.value = '` + v + `'; el.dispatchEvent(new Event('input', {bubbles: true}));`)
+	kept := func(name, at string) chromedp.Action[chromedp.Void] {
+		return until(`document.getElementById('name').value === '` + name + `' && document.getElementById('at').textContent.replace('\u202f', ' ') === '` + at + `'`)
 	}
-	if err := chromedp.Do(ctx, reads("1:00 PM"), typed("Grace"), pick("hours", "24"), chromedp.Sleep(900*time.Millisecond),
-		until(`document.getElementById('name').value === 'Grace'`), reads("1:00 PM"),
-		typed("Ada"), pick("zone", "Asia/Tokyo"), reads("21:00"),
-		typed("Grace"), pick("zone", "UTC"), run(`__gofastr.navigate('/report')`), until(`document.title.startsWith('Report')`), reads("12:00")); err != nil {
+	wait := chromedp.Sleep(900 * time.Millisecond)
+	if err := chromedp.Do(ctx, reads("1:00 PM"), typeName("input", "Grace"), pick("hours", "24"), wait, kept("Grace", "1:00 PM"),
+		run(`document.querySelector('form').dispatchEvent(new CustomEvent('gofastr:formresult', {bubbles: true, detail: {ok: true}}))`),
+		pick("zone", "Asia/Tokyo"), reads("21:00"),
+		typeName("change", "Ada"), pick("zone", "UTC"), wait, kept("Ada", "21:00"),
+		run(`__gofastr.navigate('/report')`), until(`document.title.startsWith('Report')`), reads("12:00")); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// A choice made while Back is still loading leaves that page where it was scrolled to, and shows there.
+// A choice made while Back is still loading shows on that page, which stays where it was scrolled to,
+// whatever was typed on the page left.
 func TestTimeChoiceDuringBack(t *testing.T) {
 	ctx, _ := choiceSite(t, browserzone.Display{})
 	if err := chromedp.Do(ctx, reads("1:00 PM"), pick("hours", "24"), reads("13:00"),
-		run(`scrollTo(0, 500)`), until(`scrollY === 500`), chromedp.Sleep(200*time.Millisecond),
-		run(`__gofastr.navigate('/report')`), until(`document.title.startsWith('Report') && scrollY === 0`),
+		run(`location.hash = 'at'; scrollTo(0, 500)`), until(`scrollY === 500`), chromedp.Sleep(200*time.Millisecond),
+		run(`__gofastr.navigate('/report')`), until(`document.title.startsWith('Report') && scrollY === 0`), typeName("input", "Grace"),
 		run(`__gofastr.invalidate('*'); history.back()`), until(`location.pathname === '/' && document.title.startsWith('Report')`),
-		pick("zone", "Asia/Tokyo"), until(`document.title.startsWith('Choice')`), reads("21:00"), until(`scrollY === 500`)); err != nil {
+		pick("zone", "Asia/Tokyo"), until(`document.title.startsWith('Choice')`), reads("21:00"), chromedp.Sleep(200*time.Millisecond),
+		until(`scrollY === 500`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A choice made while a page that fails is loading shows on the page that stays.
+func TestTimeChoiceDuringAFailedLoad(t *testing.T) {
+	ctx, _ := choiceSite(t, browserzone.Display{})
+	if err := chromedp.Do(ctx, reads("1:00 PM"), run(`__gofastr.navigate('/broken')`), pick("hours", "24"), reads("13:00")); err != nil {
 		t.Fatal(err)
 	}
 }
