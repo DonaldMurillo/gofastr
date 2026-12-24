@@ -27,28 +27,39 @@ func TestUpgradedSubscriberRefusesStaleWrite(t *testing.T) {
 	}
 	const row = `INSERT INTO webhook_subscribers (id, url, secret, events, active, created)
 		VALUES ('old', 'https://example.com/h', 'old', '["*"]', 1, '2026-01-01 00:00:00')`
+	const zeroDefaultRow = "written by an old replica to a zero default"
+	const zeroDefault = `ALTER TABLE webhook_subscribers ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`
 	for _, st := range stores {
 		for _, tc := range []struct {
 			name          string
 			before, after []string
 		}{
 			{"never upgraded", []string{table(st.timestamp), row}, nil},
-			{"column added at zero", []string{table(st.timestamp), row,
-				`ALTER TABLE webhook_subscribers ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`}, nil},
+			{"column added at zero", []string{table(st.timestamp), row, zeroDefault}, nil},
 			{"written by an old replica", []string{table(st.timestamp)}, []string{row}},
+			{zeroDefaultRow, []string{table(st.timestamp), zeroDefault}, []string{row}},
 		} {
 			t.Run(st.name+"/"+tc.name, func(t *testing.T) {
 				db := st.db(t)
 				execAll(t, db, tc.before)
-				s, err := NewSQLStore(db, WithSQLAllowPlaintext())
-				if err != nil {
-					t.Fatal(err)
-				}
+				s := openPlaintext(t, db)
 				execAll(t, db, tc.after)
+				if st.name == "sqlite" && tc.name == zeroDefaultRow {
+					s = openPlaintext(t, db) // SQLite cannot change a column's default: the next open moves the row.
+				}
 				checkStaleWriteKeepsRotation(t, s, "old")
 			})
 		}
 	}
+}
+
+func openPlaintext(t *testing.T, db *sql.DB) *SQLStore {
+	t.Helper()
+	s, err := NewSQLStore(db, WithSQLAllowPlaintext())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }
 
 func execAll(t *testing.T, db *sql.DB, stmts []string) {
