@@ -21,6 +21,9 @@ func (b *Builder) policy() string {
 	if media := middleware.MediaSrcDirective(b.MediaSources...); media != "" {
 		policy += "; " + media
 	}
+	if connect := middleware.ConnectSrcDirective(b.ConnectSources...); connect != "" {
+		policy += "; " + connect
+	}
 	if b.NoTrustedTypes {
 		return policy
 	}

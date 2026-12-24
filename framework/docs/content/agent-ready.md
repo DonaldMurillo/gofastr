@@ -191,7 +191,7 @@ framework.NewApp(
 
 | Endpoint | Option / trigger |
 |---|---|
-| `/.well-known/api-catalog` | Automatic when entities are mounted (`/openapi.json`) |
+| `/.well-known/api-catalog` | Automatic when entities are mounted (`/openapi.json`), or custom anchors via `framework.WithAPICatalog(...)` |
 | `/.well-known/mcp.json` & `/.well-known/mcp/server-card.json` | `framework.WithMCP()` |
 | `/.well-known/agent-skills/index.json` | Always served; populate via `framework.WithAgentSkills(...)` |
 | `/.well-known/oauth-protected-resource` | `framework.WithOAuthProtectedResource(cfg)` (RFC 9728; requires HTTPS URLs) |
@@ -202,6 +202,18 @@ framework.NewApp(
 | `/.well-known/ucp` / `/.well-known/acp.json` | `framework.WithUCP(cfg)` / `framework.WithACP(cfg)` |
 
 Every well-known endpoint sets `X-Content-Type-Options: nosniff` directly, even when `WithoutDefaultMiddleware()` is used.
+
+<!-- gofastr:compile
+import "github.com/DonaldMurillo/gofastr/framework"
+-->
+```go
+framework.WithAPICatalog(framework.APICatalogEntry{
+	Anchor:      "/api",
+	ServiceDesc: "/api/openapi.json",
+	ServiceDoc:  "/api/docs",
+	Status:      "/healthz",
+})
+```
 
 <!-- gofastr:compile
 import "github.com/DonaldMurillo/gofastr/framework"

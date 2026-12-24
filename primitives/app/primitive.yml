@@ -542,9 +542,12 @@ invariants:
       - test: framework.TestSetup_WorkerRoleIncompleteFails
       - test: framework.TestRunRefusesInteractiveSetupWithoutListener
   - id: api-documents-only-with-entities
-    rule: The OpenAPI, API docs, llm.md and API catalog routes mount only when the registry holds an entity.
+    rule: The OpenAPI, API docs and llm.md routes mount only when the registry holds an entity; /.well-known/api-catalog mounts when the registry holds an entity or custom anchors are registered via WithAPICatalog.
     enforced_by:
       - test: framework.TestAPICatalog_NotMountedWithoutAPI
+      - test: framework.TestAPICatalog_CustomEntriesWithoutEntities
+      - test: framework.TestAPICatalog_MixedCRUDKeepsDefaultAnchorFirst
+      - test: framework.TestAPICatalog_CustomRootAnchorOverridesDefault
   - id: public-openapi-opens-llm-index
     rule: With PublicOpenAPI the /api/llm.md index is served without the auth gate.
     enforced_by:
