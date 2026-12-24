@@ -42,7 +42,7 @@ invariants:
       - test: internal/dsnredact.TestAssignmentsRefuseWithoutQuoting
     judge: Does this change split a keyword DSN into assignments anywhere other than dsnredact.Assignments?
   - id: errors-quote-no-address
-    rule: An error for a database address that cannot be read goes through Error (Text for a string) where GoFastr opens the address, prints the error or logs it, so it says what to change in the address and holds no part of it. The rest of the line after a refused URL goes too, because net/url quotes the part it refused there, and that can be the password. errors.Is and errors.As still find every error it wraps except the *url.Error, whose URL field is the address, and an error that quotes no address is returned as it is.
+    rule: An error for a database address that cannot be read goes through Error (Text for a string) where GoFastr opens the address, prints the error or logs it, so it says what to change in the address and holds no part of it. The rest of the line after a refused URL goes too, because net/url quotes the part it refused there, and that can be the password. errors.Is and errors.As still find every error it wraps except the *url.Error, whose URL field is the address, and an error that quotes no address is returned as it is. Error knows only postgres:// and postgresql:// URLs, so code that parses an address refuses any other one first, with IsPostgresURL.
     enforced_by:
       - test: internal/dsnredact.TestErrorHidesTheAddress
       - test: internal/dsnredact.TestErrorKeepsWhatIsNotTheAddress
@@ -50,6 +50,7 @@ invariants:
       - test: core/migrate.TestEnsureDatabaseErrorHidesTheAddress
       - test: framework/fanout.TestListenerLogHidesAnUnreadableAddress
       - test: framework/testkit.TestIsolatedDBErrorHidesTheAddress
+      - test: framework/testkit.TestRewriteDBNameNeverQuotesAnotherAddress
     judge: Does this change open a database from an address, or print or log such an open's error, without dsnredact.Error or an opener that applies it (tracing.OpenDB)?
 decisions:
   - id: quote-aware-fields
