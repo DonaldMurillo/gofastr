@@ -393,6 +393,11 @@ func (w *envWalk) declares(c ast.Node, names envScope) bool {
 	case *ast.RangeStmt:
 		w.walk(c.X, names)
 		in := maps.Clone(names)
+		for _, e := range []ast.Expr{c.Key, c.Value} {
+			if e != nil {
+				w.walk(e, names)
+			}
+		}
 		in.bind(c.Key, nil)
 		in.bind(c.Value, names.value(c.X))
 		w.walk(c.Body, in)
@@ -411,7 +416,7 @@ func (w *envWalk) declares(c ast.Node, names envScope) bool {
 }
 
 func (w *envWalk) assign(left, right []ast.Expr, names envScope) {
-	for _, e := range right {
+	for _, e := range slices.Concat(right, left) {
 		w.walk(e, names)
 	}
 	names.bindAll(left, right)

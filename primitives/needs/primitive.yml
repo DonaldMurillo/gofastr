@@ -80,6 +80,7 @@ invariants:
     rule: A Query's statement is one SELECT whose columns pair with its struct's fields, on both databases, and a SQLite table that cannot be named is refused.
     enforced_by:
       - test: framework/experimental/needs.TestBothDatabasesNameTheSameTables
+      - test: framework/experimental/needs.TestADollarQuotedStringHoldsNoPlaceholder
       - test: framework/experimental/needs.TestSQLiteRefusesATableItCannotName
       - test: framework/experimental/needs.TestCheckRefuses
   - id: sites-list-is-what-runs

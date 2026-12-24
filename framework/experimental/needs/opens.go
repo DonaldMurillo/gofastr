@@ -13,8 +13,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/db"
 )
 
-// placeholder also matches quoted text and comments whole, so that no $1 is found in them.
-var placeholder = regexp.MustCompile(`\$(\d+)|'[^']*'|"[^"]*"|--[^\n]*|(?s:/\*.*?\*/|\$([A-Za-z_]\w*)?\$.*?\$([A-Za-z_]\w*)?\$)`)
+// placeholder also matches names, quoted text and comments whole, so that no $1 is found in them.
+var placeholder = regexp.MustCompile(`\$(\d+)|[A-Za-z_][\w$]*|'[^']*'|"[^"]*"|--[^\n]*|(?s:/\*.*?\*/|\$([A-Za-z_]\w*)?\$.*?\$([A-Za-z_]\w*)?\$)`)
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
 
