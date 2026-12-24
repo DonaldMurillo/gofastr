@@ -2,6 +2,7 @@
 package needstest
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
@@ -21,12 +22,12 @@ var Allowed = []string{
 	module + "core/i18n", module + "core/schema", module + "framework/crud", module + "framework/experimental/needs",
 }
 
-// Sealed fails t for each non-test import of the package under test that is not in Allowed or extra.
+// Sealed fails t for each non-test import of the package under test that is not in Allowed or extra, and for i18n.EnvLocale.
 func Sealed(t testing.TB, extra ...string) {
 	t.Helper()
 	for _, refused := range imports(t, ".") {
 		if !slices.Contains(Allowed, refused) && !slices.Contains(extra, refused) {
-			t.Errorf("this package imports %s, so its functions can reach what their rows do not name", refused)
+			t.Errorf("this package uses %s, so its functions can reach what their rows do not name", refused)
 		}
 	}
 }
@@ -39,23 +40,8 @@ func imports(t testing.TB, dir string) []string {
 	}
 	var out []string
 	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), name, src, parser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, spec := range file.Imports {
-			path, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			out = append(out, path)
+		if !strings.HasSuffix(name, "_test.go") {
+			out = append(out, importsOf(t, name)...)
 		}
 	}
 	if len(out) == 0 {
@@ -63,4 +49,35 @@ func imports(t testing.TB, dir string) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+func importsOf(t testing.TB, name string) (out []string) {
+	src, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), name, src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range file.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, path)
+		if path == module+"core/i18n" && names(file, "EnvLocale") {
+			out = append(out, path+".EnvLocale")
+		}
+	}
+	return out
+}
+
+func names(file *ast.File, name string) (found bool) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		found = found || ok && id.Name == name
+		return !found
+	})
+	return found
 }
