@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/internal/testapps/ecommerce/app/entities"
+	"github.com/DonaldMurillo/gofastr/internal/testapps/ecommerce/app/orderactions"
 	"github.com/DonaldMurillo/gofastr/internal/testapps/ecommerce/app/ordertotals"
 )
 
@@ -63,8 +65,8 @@ func TestOrderResponseCarriesTheNewTotal(t *testing.T) {
 	}
 }
 
-// What every money hook and the receipt can touch. A change to this list is
-// a change to what a customer's write or page can reach.
+// What the order code can touch, and what each write sets off. A change to
+// this list is a change to what a customer's request can reach.
 func TestWhatTheOrderCodeCanReach(t *testing.T) {
 	db, err := sql.Open("sqlite3", "file:"+t.TempDir()+"/reach.db")
 	if err != nil {
@@ -74,17 +76,19 @@ func TestWhatTheOrderCodeCanReach(t *testing.T) {
 	app := framework.NewApp(framework.WithDB(db))
 	entities.RegisterAll(app)
 	ordertotals.ReceiptPage(entities.Needs)
-	if err := framework.AutoMigrate(db, app.Registry); err != nil {
-		t.Fatal(err)
-	}
-	if err := entities.Needs.Check(context.Background()); err != nil {
+	orderactions.OrderAgain(entities.Needs)
+	orderactions.MailReceipt(entities.Needs)
+	if err := errors.Join(registerAuth(app, db), framework.AutoMigrate(db, app.Registry), entities.Needs.Check(context.Background())); err != nil {
 		t.Fatal(err)
 	}
 	var got strings.Builder
 	for _, site := range entities.Needs.Sites() {
 		fmt.Fprintf(&got, "%s %s\n", site.Kind, site.Name)
 		for _, e := range site.Effects {
-			fmt.Fprintf(&got, "\t%s %s %s\n", e.Verb, e.Table, strings.Join(e.Columns, ","))
+			fmt.Fprintf(&got, "\t%s %s %s\n", e.Verb, e.Table+e.To, strings.Join(e.Columns, ","))
+			for _, then := range e.Then {
+				fmt.Fprintf(&got, "\t\tthen %s\n", then)
+			}
 		}
 	}
 	const money = "\tread orders \n\tread order_items \n\twrite orders subtotal,total\n"
@@ -94,7 +98,12 @@ func TestWhatTheOrderCodeCanReach(t *testing.T) {
 		"after create order_items\n" + pricing + money +
 		"after update order_items\n" + pricing + money +
 		"after delete order_items\n" + money +
-		"page /orders/:id/receipt\n\tread as caller orders \n\tread as caller order_items \n"
+		"page /orders/:id/receipt\n\tread as caller orders \n\tread as caller order_items \n" +
+		"action order again\n\tread as caller orders \n\tread as caller order_items \n" +
+		"\tcreate as caller orders customer_name,customer_email,customer_phone,shipping_address,billing_address\n\t\tthen after create orders\n" +
+		"\tcreate as caller order_items order_id,product_id,quantity\n\t\tthen after create order_items\n" +
+		"job mail receipt\n\tread auth_users \n\tread orders \n\tread order_items \n\tsend email \n" +
+		"action mail receipt\n\tread as caller orders \n\tenqueue mail receipt \n\t\tthen job mail receipt\n"
 	if got.String() != want {
 		t.Errorf("the order code reaches\n%s\nwant\n%s", got.String(), want)
 	}
