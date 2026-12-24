@@ -180,6 +180,10 @@ invariants:
     rule: An Int key given in an in-process write body as an exact whole-number float is its integer before any hook, media or masked-value check reads it.
     enforced_by:
       - test: framework/crud.TestUpsertFloatIDNamesTheRow
+  - id: near-integer-key-names-no-row
+    rule: An Int key given as a JSON number whose digits are no integer names no row even when its float64 is one (1.0000000000000001), so a cascade child, a many-to-many link, a batch update item or an upsert carrying it is refused and writes nothing.
+    enforced_by:
+      - test: framework/crud.TestNearIntegerKeyNamesNoRow
   - id: blank-child-id-is-a-new-child
     rule: A cascade child whose generated key is sent as "" or null is a child sent without a key, whatever the relation type, so it is created (a has_one update still finds the parent's existing child).
     enforced_by:
