@@ -68,7 +68,8 @@ func orderAgain(ctx context.Context, n againNeeds, id string) (string, error) {
 	}
 	for _, l := range past.Items {
 		_, err := n.Line.Row(ctx, newLine{OrderID: made, ProductID: l.ProductID, Quantity: l.Quantity})
-		if ve, ok := errors.AsType[*crud.ValidationError](err); ok && ve.Fields()["product_id"] != nil {
+		ve, refused := errors.AsType[*crud.ValidationError](err)
+		if crud.IsNotFound(err) || refused && ve.Fields()["product_id"] != nil {
 			return "", needs.Refuse(conflict, reasonGone, map[string]any{"product": l.ProductName})
 		}
 		if err != nil {

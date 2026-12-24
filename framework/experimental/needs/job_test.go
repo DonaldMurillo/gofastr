@@ -218,6 +218,19 @@ type dropped struct {
 	ID string `json:"-"`
 }
 
+type twice struct {
+	From string `json:"To"`
+	To   string
+}
+
+type level int
+
+func (l level) MarshalText() ([]byte, error) { return []byte([]string{"low", "high"}[l]), nil }
+
+type memo struct{ OrderID string }
+
+func (m *memo) Key() string { return m.OrderID }
+
 type nested struct {
 	When   time.Time
 	Next   *nested
@@ -237,6 +250,23 @@ func jobs(fns ...func(shop)) func(shop) {
 
 func job[N, J any](name string) func(shop) {
 	return func(s shop) { s.Job(name, func(context.Context, N, J) error { return nil }) }
+}
+
+func TestAKeyOnThePointerCounts(t *testing.T) {
+	s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
+	s.withQueue()
+	job[struct{}, memo]("memo")(s)
+	put := s.Action("put", func(ctx context.Context, n struct{ M needs.Enqueue[memo] }, id string) (string, error) {
+		return "", n.M.Put(ctx, memo{id})
+	})
+	s.check()
+	if _, err := put(as("ann"), "o1"); err != nil {
+		t.Fatal(err)
+	}
+	var key string
+	if err := s.fw.DB.QueryRow(`SELECT unique_key FROM jobs`).Scan(&key); err != nil || key != "o1" {
+		t.Errorf("key = %q, %v", key, err)
+	}
 }
 
 func TestAPayloadMayNest(t *testing.T) {
@@ -270,6 +300,9 @@ func TestCheckRefusesAJobThat(t *testing.T) {
 		"hides a field":       {jobs(job[struct{}, dropped]("part")), "needs_test.dropped.ID is not stored with the job"},
 		"loses a field below": {jobs(job[struct{}, struct{ All []partial }]("part")), "needs_test.partial.id is not stored with the job"},
 		"embeds a struct":     {jobs(job[struct{}, struct{ base }]("part")), "embeds needs_test.base; name its fields instead"},
+		"stores two as one":   {jobs(job[struct{}, twice]("part")), `needs_test.twice has two fields stored as "To"`},
+		"cannot read a field": {jobs(job[struct{}, struct{ L level }]("part")), "needs_test.level does not come back from JSON"},
+		"has an array as key": {jobs(job[struct{}, struct{ M map[[2]int]string }]("part")), "map[[2]int]string does not come back from JSON"},
 		"takes anything":      {jobs(job[struct{}, struct{ V any }]("part")), "interface {} does not come back from JSON"},
 		"takes no struct":     {jobs(job[struct{}, string]("part")), "its payload string is not a struct"},
 		"has no sender":       {jobs(job[struct{ N needs.Send[mail] }, bill]("bill")), "0 functions deliver a needs_test.mail"},
@@ -296,8 +329,11 @@ func TestTheListSaysWhatFollows(t *testing.T) {
 	act[bills](s)
 	act[noted](s)
 	s.check()
+	const ours = "github.com/DonaldMurillo/gofastr/framework/experimental/needs"
+	s.fw.HookRegistry("orders").RegisterHook(framework.AfterCreate, elsewhere)
+	needs.New(s.fw, s.fw.DB, s.fw.Registry).AfterCreate("orders", noop[struct{}, order])
 	want := map[string][]string{
-		"create orders as its caller through needs_test.newOrder": {"after create orders", "hook github.com/DonaldMurillo/gofastr/framework/experimental/needs_test.elsewhere"},
+		"create orders as its caller through needs_test.newOrder": {"after create orders", "hook " + ours + "_test.elsewhere", "hook " + ours + "_test.elsewhere", "hook " + ours + ".(*App).after[...].func1"},
 		"update orders as its caller through needs_test.newOrder": {"after update orders"},
 		"enqueue bill through needs_test.bill":                    {"job bill"},
 	}

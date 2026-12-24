@@ -10,14 +10,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/needs"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/internal/testdb"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
@@ -161,6 +165,93 @@ func TestAnUpdateReachesOnlyTheCallersRow(t *testing.T) {
 	})
 }
 
+type adder struct {
+	Order needs.Update[newOrder] `of:"orders"`
+	Line  needs.Create[newLine]  `of:"lines"`
+}
+
+func TestAWriteHonoursReadHooks(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, _ migrate.Dialect) {
+		s := newShop(t, pool)
+		framework.OnBeforeGet(s.fw, "orders", func(_ context.Context, p *hook.GetPayload) error {
+			p.AddWhere("note <> 'locked'")
+			return nil
+		})
+		change := s.Action("change", func(ctx context.Context, n adder, id string) (string, error) {
+			return "", n.Order.Row(ctx, id, newOrder{Note: new("open")})
+		})
+		add := s.Action("add", func(ctx context.Context, n adder, id string) (string, error) {
+			return n.Line.Row(ctx, newLine{OrderID: id, Amount: "1"})
+		})
+		s.check()
+		row, err := s.create(as("ann"), "orders", map[string]any{"note": "locked"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, act := range []func(context.Context, string) (string, error){change, add} {
+			_, err := act(as("ann"), row["id"].(string))
+			s.status(err, http.StatusNotFound)
+		}
+		if n := s.count("lines"); n != 0 {
+			t.Errorf("%d lines on an order its caller cannot read", n)
+		}
+	})
+}
+
+func TestATokenWritesOnlyWhatItsScopesGrant(t *testing.T) {
+	s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
+	again := s.Action("order again", copyOrder)
+	s.check()
+	id := s.order(as("ann"))
+	for scopes, want := range map[string]int{"lines:read": 403, "orders:read lines:read": 403, "orders:read orders:write lines:read": 0} {
+		_, err := again(access.WithHeldScopes(as("ann"), strings.Fields(scopes)), id)
+		if want != 0 {
+			s.status(err, want)
+		} else if err != nil {
+			t.Errorf("a token with %s = %v", scopes, err)
+		}
+	}
+	if n := s.count("orders"); n != 2 {
+		t.Errorf("%d orders, want the first and one copy", n)
+	}
+}
+
+func TestAnIgnoredRefusalStillFailsTheAction(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, _ migrate.Dialect) {
+		s := newShop(t, pool)
+		s.fw.HookRegistry("orders").RegisterHook(framework.AfterCreate, func(context.Context, any) error { return errors.New("not this one") })
+		add := s.Action("add", func(ctx context.Context, n copies, _ string) (string, error) {
+			_, _ = n.Order.Row(ctx, newOrder{})
+			return "done", nil
+		})
+		s.check()
+		if out, err := add(as("ann"), ""); err == nil || out != "" || s.count("orders") != 0 {
+			t.Errorf("an action that ignored a refused write = %q, %v, %d orders", out, err, s.count("orders"))
+		}
+	})
+}
+
+func TestAnActionWaitsForAWriteItLeftRunning(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, _ migrate.Dialect) {
+		s := newShop(t, pool)
+		inHook := make(chan struct{})
+		s.fw.HookRegistry("orders").RegisterHook(framework.AfterCreate, func(context.Context, any) error {
+			close(inHook)
+			time.Sleep(20 * time.Millisecond)
+			return errors.New("not this one")
+		})
+		leave := s.Action("leave", func(ctx context.Context, n copies, _ string) (string, error) {
+			go func() { _, _ = n.Order.Row(ctx, newOrder{}) }()
+			<-inHook
+			return "", nil
+		})
+		s.check()
+		if _, err := leave(as("ann"), ""); err == nil || s.count("orders") != 0 {
+			t.Errorf("the action = %v, %d orders: it returned past a write still running", err, s.count("orders"))
+		}
+	})
+}
+
 func TestAWriteNeedsTheCallersPermission(t *testing.T) {
 	s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
 	type prices struct {
@@ -183,7 +274,7 @@ func TestAWriteNeedsTheCallersPermission(t *testing.T) {
 	_, err = change(as("ann"), row["id"].(string))
 	s.status(err, http.StatusForbidden)
 	_, err = add(context.Background(), label{"free"})
-	s.status(err, http.StatusUnauthorized)
+	s.status(err, http.StatusForbidden)
 	if n := s.count("prices"); n != 1 {
 		t.Errorf("%d prices stored, want the 1 the test made", n)
 	}
@@ -226,17 +317,71 @@ type coded struct {
 	Code            *string
 }
 
-func (s shop) post(url string, body any) string {
+func (s shop) send(ctx context.Context, method, url string, body any) string {
 	s.t.Helper()
 	sent, err := json.Marshal(body)
 	if err != nil {
 		s.t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest("POST", url, bytes.NewReader(sent)).WithContext(as("ann"))
+	r := httptest.NewRequest(method, url, bytes.NewReader(sent)).WithContext(ctx)
 	r.Header.Set("Content-Type", "application/json")
 	s.fw.Router().ServeHTTP(w, r)
 	return fmt.Sprintf("%d %s", w.Code, bytes.TrimSpace(w.Body.Bytes()))
+}
+
+func said(err error) string {
+	w := httptest.NewRecorder()
+	handler.WriteError(w, nil, err)
+	return fmt.Sprintf("%d %s", w.Code, bytes.TrimSpace(w.Body.Bytes()))
+}
+
+func TestARefusedCallerIsAnsweredAsByTheRoute(t *testing.T) {
+	s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
+	labelled := func(name string, tenants bool, may framework.AccessControl) {
+		s.fw.Entity(name, framework.EntityConfig{
+			Fields:   []schema.Field{{Name: "label", Type: schema.String}},
+			Scope:    &framework.ScopeConfig{MultiTenant: tenants},
+			Exposure: &framework.ExposureConfig{Access: may},
+		})
+	}
+	labelled("rooms", true, framework.AccessControl{})
+	labelled("rules", false, framework.AccessControl{Read: framework.Anyone})
+	labelled("bans", false, framework.AccessControl{Read: framework.Anyone, Create: "bans.add", Update: "bans.edit"})
+	if err := framework.AutoMigrate(s.fw.DB, s.fw.Registry); err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Room  needs.Create[label] `of:"rooms"`
+		Rule  needs.Create[label] `of:"rules"`
+		Ban   needs.Create[label] `of:"bans"`
+		Room2 needs.Update[label] `of:"rooms"`
+		Rule2 needs.Update[label] `of:"rules"`
+		Ban2  needs.Update[label] `of:"bans"`
+	}
+	add := s.Action("add", func(ctx context.Context, n row, to string) (string, error) {
+		return map[string]needs.Create[label]{"rooms": n.Room, "rules": n.Rule, "bans": n.Ban}[to].Row(ctx, label{"x"})
+	})
+	change := s.Action("change", func(ctx context.Context, n row, to string) (string, error) {
+		return "", map[string]needs.Update[label]{"rooms": n.Room2, "rules": n.Rule2, "bans": n.Ban2}[to].Row(ctx, "r1", label{"x"})
+	})
+	s.check()
+	for _, to := range []string{"rooms", "rules", "bans"} {
+		for who, ctx := range map[string]context.Context{"ann": as("ann"), "nobody": context.Background()} {
+			_, added := add(ctx, to)
+			_, changed := change(ctx, to)
+			body := map[string]any{"label": "x"}
+			if got, want := said(added), s.send(ctx, "POST", "/"+to, body); got != want {
+				t.Errorf("%s adds to %s: the action answers\n%s\nand the route\n%s", who, to, got, want)
+			}
+			if got, want := said(changed), s.send(ctx, "PATCH", "/"+to+"/r1", body); got != want {
+				t.Errorf("%s changes %s: the action answers\n%s\nand the route\n%s", who, to, got, want)
+			}
+			if !errors.Is(added, crud.ErrForbidden) {
+				t.Errorf("%s on %s = %v, want crud.ErrForbidden inside", who, to, added)
+			}
+		}
+	}
 }
 
 func TestARefusedWriteAnswersAsItsRoute(t *testing.T) {
@@ -274,11 +419,9 @@ func TestARefusedWriteAnswersAsItsRoute(t *testing.T) {
 			case "no amount":
 				l.Amount = ""
 			}
-			route := s.post("/lines", map[string]any{"orderId": l.OrderID, "amount": l.Amount, "code": code})
+			route := s.send(as("ann"), "POST", "/lines", map[string]any{"orderId": l.OrderID, "amount": l.Amount, "code": code})
 			_, err := add(as("ann"), l)
-			w := httptest.NewRecorder()
-			handler.WriteError(w, nil, err)
-			if got := fmt.Sprintf("%d %s", w.Code, bytes.TrimSpace(w.Body.Bytes())); got != route {
+			if got := said(err); got != route {
 				t.Errorf("%s: the action answers\n%s\nand the route\n%s", code, got, route)
 			}
 		}
@@ -298,6 +441,63 @@ type floatLine struct {
 
 func act[N any](s shop) {
 	s.Action("an action", func(context.Context, N, string) (string, error) { return "", nil })
+}
+
+type codeNamed struct{ Code string }
+
+type statusNamed struct{ Status string }
+
+type closedNamed struct{ ClosedAt *time.Time }
+
+// tickets are keyed by a code, move by their states, and have CRUD routes when on says so.
+func tickets(on bool, add func(shop)) func(shop) {
+	return func(s shop) {
+		s.fw.Entity("tickets", framework.EntityConfig{
+			PrimaryKey: []string{"code"},
+			Fields: []schema.Field{
+				{Name: "code", Type: schema.String, Required: true},
+				{Name: "status", Type: schema.Enum, Default: "open", Values: []string{"open", "done"}},
+				{Name: "closed_at", Type: schema.Timestamp},
+			},
+			States: &framework.StatesConfig{Field: "status", Initial: []string{"open"},
+				Transitions: []framework.Transition{{Key: "close", From: []string{"open"}, To: "done", Stamp: "closed_at"}}},
+			Exposure: &framework.ExposureConfig{Public: true, CRUD: &on},
+		})
+		if err := framework.AutoMigrate(s.fw.DB, s.fw.Registry); err != nil {
+			s.t.Fatal(err)
+		}
+		add(s)
+	}
+}
+
+func TestCheckRefusesATicketActionThat(t *testing.T) {
+	refuses(t, map[string]broken{
+		"changes the key": {tickets(true, act[struct {
+			N needs.Update[codeNamed] `of:"tickets"`
+		}]), "an update cannot change tickets.code"},
+		"changes the state": {tickets(true, act[struct {
+			N needs.Update[statusNamed] `of:"tickets"`
+		}]), "an update cannot change tickets.status"},
+		"writes a move's stamp": {tickets(true, act[struct {
+			N needs.Update[closedNamed] `of:"tickets"`
+		}]), "needs_test.closedNamed names tickets.closed_at, which a caller cannot write"},
+		"creates where no route does": {tickets(false, act[struct {
+			N needs.Create[codeNamed] `of:"tickets"`
+		}]), "tickets has no CRUD routes that write, so nothing says which callers may"},
+		"updates where no route does": {tickets(false, act[struct {
+			N needs.Update[codeNamed] `of:"tickets"`
+		}]), "tickets has no CRUD routes that write, so nothing says which callers may"},
+		"adds to a view": {func(s shop) {
+			s.fw.View(migrate.View{Name: "notes", Select: "SELECT id, note FROM orders",
+				Columns: []migrate.Column{{Name: "id", Type: schema.String, PrimaryKey: true}, {Name: "note", Type: schema.String}}})
+			act[struct {
+				N needs.Create[newOrder] `of:"notes"`
+			}](s)
+		}, "notes has no CRUD routes that write, so nothing says which callers may"},
+		"reads where no route does": {tickets(false, act[struct {
+			N needs.Read[codeNamed] `of:"tickets"`
+		}]), "tickets has its CRUD routes off, so it needs Exposure.Reader"},
+	})
 }
 
 func TestCheckRefusesAnActionThat(t *testing.T) {

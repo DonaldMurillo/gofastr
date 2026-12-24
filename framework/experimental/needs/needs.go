@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,15 +30,20 @@ var (
 
 // Host is what New uses of an app; *framework.App satisfies it.
 type Host[O any] interface {
+	entityHost
+	InTx(ctx context.Context, fn func(context.Context, *sql.Tx) error, opts ...O) error
+}
+
+type entityHost interface {
 	HookRegistry(entity string) *hook.HookRegistry
 	CrudHandler(entity string) (*crud.CrudHandler, error)
-	InTx(ctx context.Context, fn func(context.Context, *sql.Tx) error, opts ...O) error
+	EntityCRUDMounted(*entity.Entity) bool
+	EntityReadOnlyMounted(*entity.Entity) bool
 }
 
 // App registers functions whose second parameter is their row of needs.
 type App struct {
-	hooks    func(entity string) *hook.HookRegistry
-	handler  func(entity string) (*crud.CrudHandler, error)
+	host     entityHost
 	inTx     func(context.Context, func(context.Context) error) error
 	db       *sql.DB
 	entities entity.Registry
@@ -52,7 +56,7 @@ type App struct {
 
 // New returns an App over host, its DB and its Registry. Pass its Check to the host's WithSeed.
 func New[O any](host Host[O], pool *sql.DB, entities entity.Registry) *App {
-	return &App{hooks: host.HookRegistry, handler: host.CrudHandler, db: pool, entities: entities,
+	return &App{host: host, db: pool, entities: entities,
 		inTx: func(ctx context.Context, fn func(context.Context) error) error {
 			return host.InTx(ctx, func(ctx context.Context, _ *sql.Tx) error { return fn(ctx) })
 		}}
@@ -125,11 +129,17 @@ func (a *App) Sites() []Site {
 	defer a.mu.Unlock()
 	out := make([]Site, 0, len(a.sites))
 	for _, s := range a.sites {
-		if s.plan.Load() == nil {
+		plan := s.plan.Load()
+		if plan == nil {
 			continue
 		}
 		site := s.Site
-		site.Effects = slices.Clone(s.Effects)
+		for _, g := range *plan {
+			for _, e := range g.effects {
+				e.Then = a.then(g.entity, e)
+				site.Effects = append(site.Effects, e)
+			}
+		}
 		out = append(out, site)
 	}
 	return out
@@ -170,7 +180,7 @@ func (a *App) AfterDelete[N, T any](entity string, fn func(context.Context, N, C
 func (a *App) after[N, T any](on hook.HookType, kind, entity string, fn func(context.Context, N, Change[T]) error) {
 	s := a.add(kindHook, entity, reflect.TypeFor[N](), fn)
 	s.Kind, s.hook = kind, on
-	a.hooks(entity).RegisterHook(on, func(ctx context.Context, data any) error {
+	a.host.HookRegistry(entity).RegisterHook(on, func(ctx context.Context, data any) error {
 		c, row, err := changeOf[T](ctx, data)
 		if err != nil {
 			return fmt.Errorf("needs: %s %s: %w", kind, entity, err)
@@ -216,21 +226,34 @@ type scope struct {
 	ctx  context.Context
 	app  *App
 	site *site
-	over atomic.Bool
+
+	mu     sync.RWMutex
+	over   bool
+	failed atomic.Pointer[error]
 
 	entity, id string
 	row        map[string]any
 }
 
-func run[N, O any](a *App, s *site, sc *scope, fn func(context.Context, N) (O, error)) (O, error) {
+func (s *scope) end() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.over = true
+}
+
+func run[N, O any](a *App, s *site, sc *scope, fn func(context.Context, N) (O, error)) (out O, err error) {
 	var row N
 	plan := s.plan.Load()
 	if plan == nil {
-		var none O
-		return none, fmt.Errorf("needs: %s %s has not passed Check; give App.Check to the host's WithSeed", s.Kind, s.Name)
+		return out, fmt.Errorf("needs: %s %s has not passed Check; give App.Check to the host's WithSeed", s.Kind, s.Name)
 	}
 	sc.app, sc.site = a, s
-	defer sc.over.Store(true)
+	defer func() {
+		sc.end()
+		if lost := sc.failed.Load(); err == nil && lost != nil {
+			err = *lost
+		}
+	}()
 	v := reflect.ValueOf(&row).Elem()
 	for i := range *plan {
 		g := &(*plan)[i]
