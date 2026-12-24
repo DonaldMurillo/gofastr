@@ -28,6 +28,8 @@ type cachedResponse struct {
 	Body       []byte              `json:"body"`
 	Vary       []string            `json:"vary,omitempty"`
 	Generation string              `json:"generation,omitempty"`
+	// AgeZero is when the origin made the response, by its Age and Date.
+	AgeZero time.Time `json:"age_zero,omitzero"`
 }
 
 // DefaultMaxCacheableBytes caps how large a response CacheMiddleware will
@@ -44,84 +46,79 @@ func CacheMiddlewareWithLimit(cache Cache, ttl time.Duration, maxBodyBytes int) 
 	if maxBodyBytes < 0 {
 		panic(fmt.Sprintf("cache: CacheMiddlewareWithLimit: maxBodyBytes %d is negative (0 means unbounded)", maxBodyBytes))
 	}
+	pages := newPageStore(cache)
 	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet {
-				w.Header().Set("X-Cache", "BYPASS")
-				next.ServeHTTP(w, r)
-				if !safeMethod(r.Method) {
-					for _, k := range getKeys(r) {
-						//gofastr:allow(discardmutator) the handler already answered; a failed eviction leaves the entry to its TTL, as before this eviction existed
-						_ = cache.Delete(context.Background(), k)
-					}
-				}
-				return
-			}
-
-			reqCC := parseCacheControl(allValues("Cache-Control", r.Header))
-			reqNoCache := reqCC["no-cache"]
-			reqNoStore := reqCC["no-store"]
-
-			hasCreds := credheader.Carries(r.Header)
-
-			isRange := r.Header.Get("Range") != ""
-			isNavigate := r.Header.Get("X-Gofastr-Navigate") == "1"
-			if isRange || isNavigate || hasPrecondition(r.Header) {
-				w.Header().Set("X-Cache", "BYPASS")
-				next.ServeHTTP(w, r)
-				return
-			}
-
-			baseKey := getKey(r)
-
-			if !hasCreds && !reqNoCache && !reqNoStore {
-				if cached := lookupStored(r.Context(), cache, r, baseKey); cached != nil {
-					writeCached(w, cached, "HIT")
-					return
-				}
-			}
-
-			rec := &responseRecorder{
-				header:     make(http.Header),
-				body:       &bytes.Buffer{},
-				statusCode: http.StatusOK,
-				w:          w,
-				maxBytes:   maxBodyBytes,
-			}
-			next.ServeHTTP(rec, r)
-
-			if rec.overflow {
-				return
-			}
-
-			varyHeader := strings.Join(append(w.Header().Values("Vary"), rec.header.Values("Vary")...), ",")
-			responseTTL, fresh := originTTL(ttl, time.Now(), w.Header(), rec.header)
-			storeable := fresh && isStoreable(rec, w.Header(), hasCreds, reqNoStore) && !varyHasStar(varyHeader)
-
-			if storeable {
-				vary := parseVary(varyHeader)
-				headers := cloneHeader(rec.header)
-				stored := cachedResponse{
-					StatusCode: rec.statusCode,
-					Headers:    headers,
-					Body:       append([]byte(nil), rec.body.Bytes()...),
-					Vary:       captureVariant(r, vary),
-				}
-				storeResponse(cache, baseKey, vary, stored, responseTTL)
-			}
-
-			//gofastr:allow(wrapwriter) the recorder buffered the whole response; w is unwritten until here
-			w.Header().Set("X-Cache", "MISS")
-			for k, vals := range rec.header {
-				for _, v := range vals {
-					//gofastr:allow(wrapwriter) the recorder buffered the whole response; w is unwritten until here
-					w.Header().Add(k, v)
-				}
-			}
-			w.WriteHeader(rec.statusCode)
-			w.Write(rec.body.Bytes())
-		})
+		return &pageCache{next: next, pages: pages, ttl: ttl, maxBodyBytes: maxBodyBytes}
 	}
+}
+
+type pageCache struct {
+	next         http.Handler
+	pages        pageStore
+	ttl          time.Duration
+	maxBodyBytes int
+}
+
+func (c *pageCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet || isPartialOrConditional(r) {
+		w.Header().Set("X-Cache", "BYPASS")
+		if !safeMethod(r.Method) {
+			defer c.pages.evict(getKeys(r))
+		}
+		c.next.ServeHTTP(w, r)
+		return
+	}
+
+	reqCC := parseCacheControl(allValues("Cache-Control", r.Header))
+	hasCreds := credheader.Carries(r.Header)
+	baseKey := getKey(r)
+	if !hasCreds && !reqCC["no-cache"] && !reqCC["no-store"] {
+		if cached := lookupStored(r.Context(), c.pages.cache, r, baseKey); cached != nil {
+			writeCached(w, cached, "HIT")
+			return
+		}
+	}
+
+	rec := &responseRecorder{
+		header:     make(http.Header),
+		body:       &bytes.Buffer{},
+		statusCode: http.StatusOK,
+		w:          w,
+		maxBytes:   c.maxBodyBytes,
+	}
+	page := c.pages.begin(baseKey)
+	defer page.end()
+	c.next.ServeHTTP(rec, r)
+	if rec.overflow {
+		return
+	}
+
+	now := time.Now()
+	responseTTL, fresh := originTTL(c.ttl, now, w.Header(), rec.header)
+	if fresh && isStoreable(rec, w.Header(), hasCreds, reqCC["no-store"]) {
+		page.storeRecorded(r, rec, w.Header(), now, responseTTL)
+	}
+	rec.replay(w)
+}
+
+func (f pageFill) storeRecorded(r *http.Request, rec *responseRecorder, outer http.Header, now time.Time, ttl time.Duration) {
+	varyHeader := allValues("Vary", outer, rec.header)
+	if varyHasStar(varyHeader) {
+		return
+	}
+	vary := parseVary(varyHeader)
+	age, _ := originAge(now, outer, rec.header)
+	f.store(vary, cachedResponse{
+		StatusCode: rec.statusCode,
+		Headers:    cloneHeader(rec.header),
+		Body:       append([]byte(nil), rec.body.Bytes()...),
+		Vary:       captureVariant(r, vary),
+		AgeZero:    now.Add(-wholeSeconds(age)),
+	}, ttl)
+}
+
+func isPartialOrConditional(r *http.Request) bool {
+	return r.Header.Get("Range") != "" || r.Header.Get("X-Gofastr-Navigate") == "1" || hasPrecondition(r.Header)
 }
 
 // The origin evaluates preconditions against the current representation.
@@ -233,6 +230,10 @@ func writeCached(w http.ResponseWriter, cached *cachedResponse, cacheStatus stri
 		}
 	}
 	w.Header().Set("X-Cache", cacheStatus)
+	if !cached.AgeZero.IsZero() {
+		age := max(0, time.Since(cached.AgeZero))
+		w.Header().Set("Age", strconv.FormatInt(int64(age/time.Second), 10))
+	}
 	w.WriteHeader(cached.StatusCode)
 	w.Write(cached.Body)
 }
@@ -285,37 +286,44 @@ func originTTL(ttl time.Duration, now time.Time, headers ...http.Header) (time.D
 	if !explicit {
 		return ttl, allValues("Expires", headers...) == ""
 	}
-	var age uint64
-	if raw := allValues("Age", headers...); raw != "" {
-		var valid bool
-		age, valid = deltaSeconds(strings.TrimSpace(raw))
-		if !valid {
-			return 0, false
-		}
-	}
-	if raw := allValues("Date", headers...); raw != "" {
-		date, err := http.ParseTime(raw)
-		if err != nil {
-			return 0, false
-		}
-		if elapsed := now.Sub(date); elapsed > 0 {
-			apparent := uint64(elapsed / time.Second)
-			if elapsed%time.Second != 0 {
-				apparent++
-			}
-			age = max(age, apparent)
-		}
-	}
-	if age >= lifetime {
+	age, valid := originAge(now, headers...)
+	if !valid || age >= lifetime {
 		return 0, false
 	}
-	remaining := lifetime - age
-	const maxSeconds = uint64((1<<63 - 1) / time.Second)
-	bounded := time.Duration(min(remaining, maxSeconds)) * time.Second
+	bounded := wholeSeconds(lifetime - age)
 	if ttl == 0 || bounded < ttl {
 		ttl = bounded
 	}
 	return ttl, ttl > 0
+}
+
+func originAge(now time.Time, headers ...http.Header) (age uint64, valid bool) {
+	if raw := allValues("Age", headers...); raw != "" {
+		if age, valid = deltaSeconds(strings.TrimSpace(raw)); !valid {
+			return 0, false
+		}
+	}
+	raw := allValues("Date", headers...)
+	if raw == "" {
+		return age, true
+	}
+	date, err := http.ParseTime(raw)
+	if err != nil {
+		return 0, false
+	}
+	if elapsed := now.Sub(date); elapsed > 0 {
+		apparent := uint64(elapsed / time.Second)
+		if elapsed%time.Second != 0 {
+			apparent++
+		}
+		age = max(age, apparent)
+	}
+	return age, true
+}
+
+func wholeSeconds(n uint64) time.Duration {
+	const most = uint64((1<<63 - 1) / time.Second)
+	return time.Duration(min(n, most)) * time.Second
 }
 
 func deltaSeconds(raw string) (uint64, bool) {
@@ -497,6 +505,17 @@ func (r *responseRecorder) Write(b []byte) (int, error) {
 		return r.w.Write(b)
 	}
 	return r.body.Write(b)
+}
+
+func (r *responseRecorder) replay(w http.ResponseWriter) {
+	w.Header().Set("X-Cache", "MISS")
+	for k, vals := range r.header {
+		for _, v := range vals {
+			w.Header().Add(k, v)
+		}
+	}
+	w.WriteHeader(r.statusCode)
+	w.Write(r.body.Bytes())
 }
 
 func (r *responseRecorder) streamThroughLocked() {

@@ -129,8 +129,6 @@
 23 battery/cache/memory_bench_test.go BenchmarkMemoryCacheSetCapacity
 17 battery/cache/memory_expiry_test.go TestMemoryCacheExpiryHeapTracksEntryChanges
 20 battery/cache/memory_expiry_test.go TestMemoryCachePopsExpiredHeapEntriesAtCapacity
-39 battery/cache/middleware.go CacheMiddlewareWithLimit
-24 battery/cache/middleware.go originTTL
 29 battery/cache/redis_negative_ttl_security_test.go TestRedisCache_NegativeTTLNotImmortal
 23 battery/cache/ttl_rule_test.go TestSetTTLRuleIsShared
 17 battery/desktop/appstate/appstate_test.go TestFlushRacingTimerWholeFile
@@ -504,7 +502,6 @@
 17 battery/webhook/settle_claim_fence_test.go TestStaleDeadSettleKeepsReplay
 16 battery/webhook/settle_claim_fence_test.go TestStaleRetryKeepsLiveLease
 16 battery/webhook/settle_claim_fence_test.go TestStaleSettleRecreatesNoReapedRow
-19 battery/webhook/sql.go (*SQLStore).ensureTables
 36 battery/webhook/sqlite_claim_concurrency_test.go TestSQLiteClaimConcurrentNoBusy
 20 battery/webhook/sqlite_utc_test.go TestSQLiteFencesHoldWithZonedClock
 23 battery/webhook/webhook.go (*Manager).PublishScopedFunc

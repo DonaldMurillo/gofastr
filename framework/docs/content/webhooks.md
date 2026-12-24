@@ -253,7 +253,8 @@ last error, so the deliveries list never shows the address either.
 
 Every answer is `Cache-Control: no-store`. The routes read only a JSON
 body of at most 64 KiB (`415` for any other content type, `413` past the
-limit), and a forgeable cross-site write — including a sandboxed-iframe
+limit, `400` with reason `body_unreadable` when the body fails to
+arrive), and a forgeable cross-site write — including a sandboxed-iframe
 `Origin: null` post with no `Sec-Fetch-Site` header — is refused (`403`)
 before `Config.Middleware` (rate limiters) or any route runs, the
 bodyless `test`, `replay` and `rotate-secret` posts included.
@@ -352,6 +353,7 @@ Every outbound request carries a timestamped HMAC-SHA256 signature header (`t=<u
 
 - Receivers verify the signature in constant time (or with `webhook.VerifyTimestamped`) using the event name and delivery ID headers, rejecting timestamps outside their tolerance window (`webhook.DefaultTimestampTolerance`, 5 minutes) and deduplicating by delivery ID. All built-in verifiers (`VerifyRequest`, `TimestampedVerifier`, `SignatureFormat.Verify`, `HMACSHA256Verifier`) also reject repeated HTTP header lines for any header they inspect, and `VerifyRequest` / `TimestampedVerifier` reject a present `X-GoFastr-Timestamp` header that disagrees with `t=`.
 - Rotate a secret with `mgr.RotateSecret(ctx, id, newSecret, overlap)` (or `RotateSecretIn` with the caller's scope). For `overlap`, up to `webhook.MaxRotationOverlap` (30 days), deliveries keep signing `X-GoFastr-Signature` with the **old** secret, so a receiver that has not switched keeps working, and add `X-GoFastr-Signature-Next` signed with the new one. A receiver that already holds the new secret verifies with `webhook.VerifyRequest(secret, r.Header, event, deliveryID, body, tolerance)`, which accepts either header (as do `TimestampedVerifier` and `SignatureFormat.Verify`). When the overlap ends only the new secret signs. A zero overlap switches at once. A custom `SignatureFormat` gets the overlap only if it sets `NextHeader`; otherwise rotation switches at once. A credential (`Subscriber.Auth`) may not use the `NextHeader` name. An expired previous secret is dropped when the subscriber is read, by either store and by the Manager's clock (the one signing uses), and the SQL store drops it without decoding it, so a codec key retired after the overlap does not break lookups; `Subscribe` refuses a `PreviousSecretUntil` further off than `MaxRotationOverlap`. The data export carries the previous secret sealed, like the current one.
+- Subscribing again with the same `ID` replaces the subscriber, except its `Created` and `CreatedBy`, which stay as first stored. `Subscribe` answers the stored ones.
 - Concurrent changes: every store write bumps `Subscriber.Revision`. `Subscribe` of a subscriber you read from the store writes only while the stored record is still at that revision, and answers `webhook.ErrConflict` otherwise, so a stale read-modify-write cannot revert a rotation; read it again and reapply, or wrap the read-modify-write in `webhook.RetryOnConflict`. `RotateSecret`, `RotateSecretIn` and the webhookapi `PATCH` and `rotate-secret` routes retry on their own (`409` if they keep losing). A subscriber you build yourself (`Revision` zero) is written unconditionally, as before. `Subscribe` answers the subscriber with the `Revision` the store now holds, so you can write the answer again without reading it back.
 
 ## SSRF and network hardening

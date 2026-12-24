@@ -52,6 +52,10 @@ invariants:
       - test: battery/webhook/webhookapi.TestCrossSiteFormPostsAreRefused
       - test: battery/webhook/webhookapi.TestOpaqueOriginCrossSiteRefused
       - test: battery/webhook/webhookapi.TestBodyGuards
+  - id: unreadable-body-is-not-oversize
+    rule: A body that fails to read for any reason but the 64 KiB cap is refused with 400 body_unreadable through bodylimit.ReadRefusal and stores nothing, on every route that reads one.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestBodyReadFailureNamesTheUnreadableBody
   - id: answers-are-no-store
     rule: Every answer of every route, refusals included, carries Cache-Control no-store.
     enforced_by:
