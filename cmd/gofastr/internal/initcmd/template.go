@@ -51,7 +51,7 @@ func checkReinitFlags(o initOptions) error {
 	for _, f := range []struct {
 		set  bool
 		name string
-	}{{o.templateSet, "--template"}, {o.noEntity, "--no-entity"}, {o.dbSet, "--db"}, {o.modulePath != "", "--module"}} {
+	}{{o.templateSet, "--template"}, {o.noEntity, "--no-entity"}, {o.noGit, "--no-git"}, {o.dbSet, "--db"}, {o.modulePath != "", "--module"}} {
 		if f.set {
 			return errors.New(f.name + " picks what a new project scaffolds; --reinit refreshes only the onboarding files of an existing one")
 		}
