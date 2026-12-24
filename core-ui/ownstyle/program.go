@@ -166,7 +166,7 @@ var zeroLength = regexp.MustCompile(`^[+-]?0*\.?0+([a-z]+|%)?$`)
 
 func structuralLiteral(prop, lv string) bool {
 	switch lv {
-	case "100%", "1px", "100svh", "100dvh", "100vh":
+	case "100%", "100svh", "100dvh", "100vh":
 		return true
 	}
 	if prop == "z-index" && lv == "-1" {

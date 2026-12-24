@@ -83,3 +83,26 @@ func TestInitHelpDocumentsNoGit(t *testing.T) {
 		t.Errorf("printInitHelp missing --no-git:\n%s", buf.String())
 	}
 }
+
+func TestInitDotInSymlinkedDirOutsideRepoInitializesGit(t *testing.T) {
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	outside := filepath.Join(base, "outside")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(repo, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	if hasAncestorGit(link) {
+		t.Fatalf("hasAncestorGit(%q) = true for symlink targeting outside repo %q", link, outside)
+	}
+	t.Chdir(link)
+	if hasAncestorGit(".") {
+		t.Fatalf("hasAncestorGit(\".\") = true inside symlink targeting outside repo")
+	}
+}

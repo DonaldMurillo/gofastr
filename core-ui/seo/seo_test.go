@@ -360,20 +360,23 @@ func TestScrubsUnsafeURLsInNewTypesAndSameAs(t *testing.T) {
 
 func TestScrubsTypedURLSlicesAndNestedURLObjects(t *testing.T) {
 	type customURL string
+	type embeddedURL string
 	type customImageObject struct {
 		Type string `json:"@type"`
 		URL  string `json:"url"`
 	}
 	type customProfile struct {
 		Person
-		SameAs []customURL        `json:"sameAs,omitempty"`
-		Image  *customImageObject `json:"image,omitempty"`
+		embeddedURL `json:"url,omitempty"`
+		SameAs      []customURL        `json:"sameAs,omitempty"`
+		Image       *customImageObject `json:"image,omitempty"`
 	}
 
 	orig := []customURL{"https://github.com/safe", "javascript:alert(1)"}
 	schema := customProfile{
-		Person: NewPerson(),
-		SameAs: orig,
+		Person:      NewPerson(),
+		embeddedURL: "javascript:alert(3)",
+		SameAs:      orig,
 		Image: &customImageObject{
 			Type: "ImageObject",
 			URL:  "javascript:alert(2)",
@@ -383,7 +386,7 @@ func TestScrubsTypedURLSlicesAndNestedURLObjects(t *testing.T) {
 
 	out := string(Render(schema))
 	if strings.Contains(out, "javascript:") {
-		t.Errorf("SECURITY: Render leaked unsafe URL from typed slice or nested image object:\n%s", out)
+		t.Errorf("SECURITY: Render leaked unsafe URL from typed slice, embedded tagged URL, or nested image object:\n%s", out)
 	}
 	if !strings.Contains(out, `"sameAs":["https://github.com/safe"]`) {
 		t.Errorf("safe typed SameAs entry lost:\n%s", out)

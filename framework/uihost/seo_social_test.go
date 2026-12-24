@@ -119,53 +119,103 @@ func (*blogPostingArticleScreen) ScreenSchema(context.Context) []seo.Thing {
 	return []seo.Thing{bp}
 }
 
+type blogPostingPtrArticleScreen struct{}
+
+func (*blogPostingPtrArticleScreen) Render() render.HTML { return render.Raw("<p>blog</p>") }
+func (*blogPostingPtrArticleScreen) ScreenArticle() app.ArticleMeta {
+	return app.ArticleMeta{Headline: "From Meta"}
+}
+func (*blogPostingPtrArticleScreen) ScreenSchema(context.Context) []seo.Thing {
+	bp := seo.NewBlogPosting()
+	bp.Headline = "From Pointer BlogPosting"
+	return []seo.Thing{&bp}
+}
+
 func TestScreenArticleDoesNotDuplicateBlogPosting(t *testing.T) {
-	a := app.NewApp("blog")
-	a.Register("/post", &blogPostingArticleScreen{}, nil)
-	ds := New(a)
+	for _, tc := range []struct {
+		name   string
+		screen interface{ Render() render.HTML }
+	}{
+		{"value", &blogPostingArticleScreen{}},
+		{"pointer", &blogPostingPtrArticleScreen{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := app.NewApp("blog")
+			a.Register("/post", tc.screen, nil)
+			ds := New(a)
 
-	w := httptest.NewRecorder()
-	ds.ServeHTTP(w, httptest.NewRequest("GET", "/post", nil))
-	body := withoutPageMetadataMarkers(w.Body.String())
+			w := httptest.NewRecorder()
+			ds.ServeHTTP(w, httptest.NewRequest("GET", "/post", nil))
+			body := withoutPageMetadataMarkers(w.Body.String())
 
-	if !strings.Contains(body, `"@type":"BlogPosting"`) {
-		t.Errorf("expected BlogPosting JSON-LD")
-	}
-	if strings.Contains(body, `"@type":"Article"`) {
-		t.Errorf("should not emit a duplicate Article JSON-LD alongside BlogPosting")
+			if !strings.Contains(body, `"@type":"BlogPosting"`) {
+				t.Errorf("expected BlogPosting JSON-LD")
+			}
+			if strings.Contains(body, `"@type":"Article"`) {
+				t.Errorf("should not emit a duplicate Article JSON-LD alongside BlogPosting")
+			}
+		})
 	}
 }
 
 func TestWithOpenGraphSiteNameLocaleAndArticle(t *testing.T) {
-	a := app.NewApp("blog")
-	a.Register("/", &ogExtendedScreen{}, nil)
-	ds := New(a, WithOpenGraph(OG{
-		Title:    "Home",
-		SiteName: `Acme & "Co"`,
-		Locale:   "en_US",
-		Article: &OGArticle{
-			PublishedTime: "2026-12-23T00:00:00Z",
-			ModifiedTime:  "2026-12-24T00:00:00Z",
-			Author:        "Ada",
-			Tags:          []string{"go", "ssr"},
-		},
-	}))
+	t.Run("escapes site_name, locale, modified_time, author, and tags", func(t *testing.T) {
+		a := app.NewApp("blog")
+		a.Register("/", &ogExtendedScreen{}, nil)
+		ds := New(a, WithOpenGraph(OG{
+			Title:    "Home",
+			SiteName: `Acme & "Co"`,
+			Locale:   `en_US"&<>`,
+			Article: &OGArticle{
+				PublishedTime: "2026-12-23T00:00:00Z",
+				ModifiedTime:  `2026-12-24"&<>`,
+				Author:        "Ada",
+				Tags:          []string{`go&"1"`, "ssr"},
+			},
+		}))
 
-	w := httptest.NewRecorder()
-	ds.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
-	body := withoutPageMetadataMarkers(w.Body.String())
+		w := httptest.NewRecorder()
+		ds.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+		body := withoutPageMetadataMarkers(w.Body.String())
 
-	for _, want := range []string{
-		`<meta property="og:site_name" content="Acme &amp; &#34;Co&#34;">`,
-		`<meta property="og:locale" content="en_US">`,
-		`<meta property="article:published_time" content="2026-12-23T00:00:00Z">`,
-		`<meta property="article:modified_time" content="2026-12-24T00:00:00Z">`,
-		`<meta property="article:author" content="Ada">`,
-		`<meta property="article:tag" content="go">`,
-		`<meta property="article:tag" content="ssr">`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("WithOpenGraph missing %q in head", want)
+		for _, want := range []string{
+			`<meta property="og:site_name" content="Acme &amp; &#34;Co&#34;">`,
+			`<meta property="og:locale" content="en_US&#34;&amp;&lt;&gt;">`,
+			`<meta property="article:published_time" content="2026-12-23T00:00:00Z">`,
+			`<meta property="article:modified_time" content="2026-12-24&#34;&amp;&lt;&gt;">`,
+			`<meta property="article:author" content="Ada">`,
+			`<meta property="article:tag" content="go&amp;&#34;1&#34;">`,
+			`<meta property="article:tag" content="ssr">`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("WithOpenGraph missing %q in head", want)
+			}
 		}
-	}
+	})
+
+	t.Run("keeps repeated article:author and article:tag in one markup", func(t *testing.T) {
+		a := app.NewApp("blog")
+		a.Register("/", &ogExtendedScreen{}, nil)
+		ds := New(a, WithHeadHTML(
+			`<meta property="article:author" content="Ada">`+
+				`<meta property="article:author" content="Grace">`+
+				`<meta property="article:tag" content="go">`+
+				`<meta property="article:tag" content="ssr">`,
+		))
+
+		w := httptest.NewRecorder()
+		ds.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+		body := withoutPageMetadataMarkers(w.Body.String())
+
+		for _, want := range []string{
+			`<meta property="article:author" content="Ada">`,
+			`<meta property="article:author" content="Grace">`,
+			`<meta property="article:tag" content="go">`,
+			`<meta property="article:tag" content="ssr">`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("head missing repeated tag %q", want)
+			}
+		}
+	})
 }

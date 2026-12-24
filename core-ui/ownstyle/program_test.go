@@ -154,12 +154,12 @@ func TestRepeatedStructuralValuesPass(t *testing.T) {
 		msgs = append(msgs, d.Diag.Message)
 	}
 	joined := "\n" + strings.Join(msgs, "\n")
-	for _, quiet := range []string{"0 is also", "0px is also", "0 0 is also", "100% is also", "1px is also", "100svh is also", "100dvh is also", "100vh is also", "-1 is also"} {
+	for _, quiet := range []string{"0 is also", "0px is also", "0 0 is also", "100% is also", "100svh is also", "100dvh is also", "100vh is also", "-1 is also"} {
 		if strings.Contains(joined, "\n"+quiet) {
 			t.Errorf("structural value reported (%q):\n%s", quiet, joined)
 		}
 	}
-	for _, loud := range []string{"5 is also", "0 1px is also"} {
+	for _, loud := range []string{"5 is also", "0 1px is also", "1px is also"} {
 		if !strings.Contains(joined, loud) {
 			t.Errorf("missing %q in\n%s", loud, joined)
 		}
