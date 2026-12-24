@@ -71,6 +71,14 @@ invariants:
       - test: cmd/gofastr/internal/generatecmd.TestCLIRefusesEditedLegacyFile
       - test: cmd/gofastr/internal/generatecmd.TestCLIUnmarkedLegacyNeedsForce
       - test: cmd/gofastr/internal/generatecmd.TestCLIRefusesSymlinkedClientDir
+  - id: openapi-url-flag-is-never-a-body-field
+    rule: A --from-openapi command names in its help the body fields that only --json can set. Without --json it sends nothing when a required one is missing, or when --url is given and the body has a url field, since --url names the server the token goes to. A field the document marks readOnly is never required.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSECURITY_CLIBodyFieldIsNotTheServer
+  - id: openapi-downloads-have-no-size-limit
+    rule: A --from-openapi command whose document declares a 2xx answer that is not JSON writes it to stdout as it arrives, whatever its size, and exits 1 when it is cut off. Every other answer is read under the 1 MiB cap.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestOpenAPICLIWritesDownloadsOfAnySize
   - id: openapi-json-refuses-only-body-flags
     rule: A --from-openapi command refuses --json beside one of its body-field flags and accepts it beside a query flag.
     enforced_by:
@@ -87,6 +95,11 @@ invariants:
     rule: Generated CLI JSON output escapes DEL and C1 controls without changing decoded values, including watch event names and data, get records, and list JSON envelopes.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestGeneratedCLIWatchPrintsJSONLines
+  - id: table-shows-what-the-answer-holds
+    rule: "A list verb's -o table draws under --fields only the columns asked for or answered, one the table otherwise leaves out included, and ends with the page line of the envelope it got: page and total for a numbered page, the next cursor or last page for a keyset page."
+    enforced_by:
+      - test: cmd/gofastr/internal/generatecmd.TestCLITableFooterFollowsThePageKind
+      - test: cmd/gofastr/internal/generatecmd.TestCLITableShowsTheFieldsAskedFor
 decisions:
   - id: refuse-not-rename
     date: 2026-11-28
