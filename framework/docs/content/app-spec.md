@@ -308,7 +308,7 @@ endpoints:
     mcp: true
 ```
 
-Allowed keys per endpoint: `name`, `entity`, `method`, `path`, `handler`, `description`, `mcp`, `public`, and `hints`. The handler's file is one of its own: `entities/<entity>.go` belongs to the generator and is refused. See [Custom endpoints](endpoints.md) for implementing the handler, configuring `MCPGate`, and setting MCP tool hints.
+Allowed keys per endpoint: `name`, `entity`, `method`, `path`, `handler`, `description`, `mcp`, `public`, and `hints`. The handler's file is one of its own: `entities/<entity>.go` belongs to the generator and is refused. `gofastr validate` warns about a file Go builds on one system only, such as `entities/refund_windows.go`, since the app does not build on the others. See [Custom endpoints](endpoints.md) for implementing the handler, configuring `MCPGate`, and setting MCP tool hints.
 
 ## Additive generation (`--add`)
 

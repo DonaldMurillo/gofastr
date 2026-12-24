@@ -538,10 +538,8 @@
 30 cmd/gofastr/examples_appspec_test.go exerciseGeneratedApp
 19 cmd/gofastr/init_windows_regression_test.go TestInitFreshDirectory
 17 cmd/gofastr/internal/agentscmd/agents_args_test.go TestAgentsVerbsRefuseFlagsAndExtraArgs
-17 cmd/gofastr/internal/appgen/a11y_blocks.go (*a11yMapper).field
 19 cmd/gofastr/internal/appgen/a11y_blocks.go (*a11yMapper).node
 24 cmd/gofastr/internal/appgen/a11y_blocks.go (*a11yMapper).siblings
-24 cmd/gofastr/internal/appgen/a11y_blocks.go (*a11yMapper).table
 31 cmd/gofastr/internal/appgen/a11y_snapshot.go parseAriaSnapshot
 26 cmd/gofastr/internal/appgen/a11y_snapshot.go parseAriaTemplate
 17 cmd/gofastr/internal/appgen/a11y_snapshot.go splitAriaEntry
@@ -900,7 +898,6 @@
 21 cmd/gofastr/internal/themecmd/theme_symlink_security_test.go TestThemeWritesStayInsideTheProject
 20 cmd/gofastr/internal/unmountcmd/unmount.go embeddedDir
 21 cmd/gofastr/internal/unmountcmd/unmount.go parseUnmountArgs
-28 cmd/gofastr/internal/unmountcmd/unmount.go planImportRewire
 28 cmd/gofastr/internal/unmountcmd/unmount.go readUnmountTree
 35 cmd/gofastr/internal/unmountcmd/unmount.go remountPackage
 21 cmd/gofastr/internal/unmountcmd/unmount.go unmountCopyChanges

@@ -27,10 +27,17 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- `gofastr remount` and `gofastr unmount` stop and name the file when a Go file that
+  imports the package does not parse. Remount used to delete the copy such a file still
+  imported.
+
 - An app with a many-to-many relation to an `Unmanaged` entity starts a second time
   when that entity's table is named with its schema, or is longer than 63 bytes on
   Postgres. `DiffSchema` no longer offers to drop and add foreign keys to such tables,
   or to a table that two entities name in two ways, with and without its schema.
+
+- `gofastr generate screen --from-a11y` gives two tables with similar captions, such as
+  `Users` and `Users!`, different ids, and two options with one label different values.
 
 - The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
   whose record was that long looked as if it had never been logged.
@@ -55,9 +62,17 @@ few lines, and link the PR or the docs page for the rest.
   only the columns the server answered with, `created_at` included, and no
   blank ones.
 
+- `gofastr validate` and `gofastr generate` warn about an endpoint whose handler
+  file has a name that Go builds on one system only, such as
+  `entities/refund_windows.go`. The app then failed to build elsewhere with
+  "undefined" for a handler that was there.
+
 - `gofastr migrate` says so when `DATABASE_URL` or `--db-url` holds a Postgres
   URL with quotes or spaces around it. It took the address for a SQLite file and
   answered "unable to open database file".
+
+- `gofastr validate` names the columns of a unique index that leaves out the
+  entity's owner when the index has no name. It said `field "" is unique`.
 
 - `gofastr validate` refuses demo data whose relation names a row that is not
   there, such as `plan_id: "@plans.name=Taem"`, and says which row, field and
@@ -69,6 +84,12 @@ few lines, and link the PR or the docs page for the rest.
   [download a file of any size](framework/docs/content/app-cli.md). It stopped
   with an error at 1 MiB. The OpenAPI document must declare the answer's media
   type, such as `text/csv`. Generate your CLI again to get this.
+
+- A generated `client.js` no longer calls another address for an id of `".."`,
+  `"."` or `""`. Deleting the member `".."` of an org sent
+  `DELETE /orgs/a/`. Such a call now
+  [throws a `TypeError`](framework/docs/content/sdk.md#common-mistakes) and
+  nothing is sent. Generate your SDK again to get this.
 
 - A CLI made with `gofastr generate cli --from-openapi` no longer sends your
   token to the address of a webhook. On an operation whose body has a `url`
@@ -97,6 +118,9 @@ few lines, and link the PR or the docs page for the rest.
 - A generated app adds an entity's demo data in one step. When a row failed on
   the first start, the rows before it stayed, and every later start saw a table
   with data and left out the rest.
+
+- `gofastr validate` and `gofastr generate` warn when a screen's name makes Go
+  leave its file out of the app, as with `smoke_test`. Its page answers 404.
 
 - An entity whose name ends in an operating system, a CPU type or `test`, such
   as `user_windows`, is now part of the generated app. Go left its file out, so

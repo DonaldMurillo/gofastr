@@ -32,6 +32,11 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestSDKJSIdentSlotRefusesTables
       - test: cmd/gofastr/internal/appgen.TestJSClientMembersReserved
       - test: cmd/gofastr/internal/appgen.TestSDKShapesMatchCRUDResponse
+  - id: js-path-values-keep-the-address
+    rule: Every client.js, from entities or an OpenAPI document, throws a TypeError before the call when a path value would leave an empty, "." or ".." segment, which a URL drops or reads as the parent even when escaped.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestOpenAPIClientJSKeepsItsAddress
+      - test: cmd/gofastr/internal/appgen.TestEntityClientJSKeepsItsAddress
   - id: js-and-go-describe-one-wire
     rule: client.d.ts types come from the same field walk as the Go client, an integer is number | string so a value past 2^53 keeps its digits, and a nullable column is T | null exactly where the OpenAPI document says so.
     enforced_by:
