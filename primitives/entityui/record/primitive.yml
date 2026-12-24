@@ -37,6 +37,21 @@ invariants:
       - test: framework/entityui.TestDuplicateBlanksUniqueIndex
       - test: framework/entityui.TestDuplicateBlanksRelationIndex
       - test: framework/entityui.TestCompositeDuplicateBlanksKey
+  - id: duplicate-keeps-empty-text-empty
+    rule: A text field the original leaves empty, or one a duplicate blanks for being unique, starts empty on the copy instead of at its Default unless a prefill names it. A field of another type shows its Default there, because a create stores the Default for a blank one (crud.write/blank-form-value-is-not-provided).
+    enforced_by:
+      - test: framework/entityui.TestDuplicateKeepsEmptyTextEmpty
+  - id: create-shows-only-a-file-it-saves
+    rule: A create form's file input shows a file only where leaving the input empty stores it (an optional field's Default), and is required whenever the field is. A duplicate carries an Image or File value only when it is an absolute http(s) URL, since a create refuses a storage key it did not upload (crud.uploads/key-provenance).
+    enforced_by:
+      - test: framework/entityui.TestDuplicateAsksForTheFileAgain
+      - test: framework/entityui.TestDuplicateCopiesOnlyFileURLsACreateTakes
+      - test: framework/entityui.TestCreateShowsADefaultFileOnlyWhereItIsSaved
+  - id: duplicate-leaves-out-derived-image-columns
+    rule: A duplicate copies the columns crud.DerivedColumns names for an Image or File field only when the create form keeps that field's URL, so a copy with no photo starts with no previews and never posts a variant key the create refuses.
+    enforced_by:
+      - test: framework/entityui.TestDuplicateLeavesDerivedImageColumnsBlank
+      - test: framework/entityui.TestDuplicateKeepsDerivedColumnsOfACopiedURL
   - id: create-starts-at-defaults
     rule: A create form starts each field a create may set at its declared Default, and a Prefill, a ?prefill_<field> (never for Image or File fields) or a duplicate overrides it.
     enforced_by:
@@ -98,6 +113,16 @@ invariants:
     enforced_by:
       - test: framework/entityui.TestRecordFormCarriesSchemaValidation
       - test: framework/entityui.TestIntBoundClampsHugeBounds
+  - id: replace-input-steps-like-the-plain-one
+    rule: A masked Int, Float or Decimal field's Replace input carries the step numberStep gives the plain input on a blank value, so it takes the fractions the column holds and its step says nothing about the stored value.
+    enforced_by:
+      - test: framework/entityui.TestMaskedNumberReplaceTakesFractions
+  - id: decimal-input-steps-by-the-column
+    rule: "A Decimal input steps by the scale schema.DecimalColumn reads from the field's column (four digits with no RawType, nine for a column with no declared scale), and by finer only for a stored value or a Min that is finer; the money kind steps by at most two of those digits. Outside a kind, a Decimal is shown rounded to that scale, four digits where none is declared."
+    enforced_by:
+      - test: framework/entityui.TestDecimalStepIsTheColumnScale
+      - test: framework/entityui.TestDecimalStepReachesTheColumnFromMin
+      - test: framework/entityui.TestDecimalShowsEveryDigitTheColumnHolds
   - id: state-field-is-the-badge
     rule: The state field and its stamps are never appended to the form; the state shows as the header's badge, and a ShowWhen on the state field is decided on the server against the stored value.
     enforced_by:
@@ -161,6 +186,12 @@ invariants:
     rule: A record link under a base of "/" starts with one slash, never "//", which a browser reads as a host.
     enforced_by:
       - test: framework/entityui.TestRootBaseLinksOneSlash
+  - id: related-list-pins-the-key-the-entity-holds
+    rule: A Related list is pinned by the columns the related entity itself holds for this record (entity.ForeignKeyTo, its belongs_to key, or any relation's when the entity relates to itself), never by a has_many's, whose column is on the record's own table; an entity that holds none fails only its section and logs why.
+    enforced_by:
+      - test: framework/entityui.TestRelatedPinsTheBelongsToKey
+      - test: framework/entityui.TestRelatedThroughHasManyFailsOnlyItsSection
+      - test: framework/entityui.TestRelatedChildrenThroughSelfHasMany
   - id: activity-hides-what-the-read-hides
     rule: The Activity tab and Changes leave out NoQuery fields and every field the caller's AfterGet hooks rewrite on that record, found by diffing its stored and hooked reads and by probing its empty fields as the caller without elevation; a failed probe hides every probed field, and a record the caller's hooked read refuses shows no change.
     enforced_by:
@@ -228,6 +259,12 @@ invariants:
     enforced_by:
       - test: framework/entityui.TestDrawerStepsOnlyOverTheList
       - test: framework/entityui.TestPerRecordReadGateAndGetHooksHold
+  - id: steps-follow-the-order-the-list-shows
+    rule: The drawer's previous and next records are the rows above and below in the list as it draws under the query the drawer opened over, so a sort the list ignores because ?cols= hides its column is ignored by the steps too.
+    enforced_by:
+      - test: framework/entityui.TestDrawerStepsFollowTheColumnsMenu
+      - test: framework/entityui.TestDrawerStepsFollowTheList
+      - test: framework/entityui.TestDrawerStepsKeepListConfig
   - id: record-lookups-read-behind-the-gate
     rule: RecordTitle and SearchRecords read behind each record's own gate and the read hooks, and RecordHidden hides a live or trashed record that either BeforeGet or BeforeList excludes or restricts, a record whose read fails, and a purged record from a caller whose read hooks restrict.
     enforced_by:

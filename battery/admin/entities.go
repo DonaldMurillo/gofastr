@@ -154,9 +154,8 @@ func (b *Battery) singular(ctx context.Context, e *entity.Entity) string {
 func (b *Battery) relatedTo(e *entity.Entity) []string {
 	var out []string
 	for _, other := range b.ents {
-		if slices.ContainsFunc(other.Config.Relations, func(r entity.Relation) bool {
-			return r.Entity == e.GetName() && len(r.ForeignKey) > 0
-		}) {
+		key := entity.Relation{Type: entity.RelManyToOne, ForeignKey: other.ForeignKeyTo(e.GetName())}
+		if len(key.ForeignKey) > 0 && !other.HidesRelation(key) {
 			out = append(out, other.GetName())
 		}
 	}
@@ -166,9 +165,7 @@ func (b *Battery) relatedTo(e *entity.Entity) []string {
 func (b *Battery) parentRecords(e *entity.Entity) []string {
 	var out []string
 	for _, other := range b.ents {
-		if slices.ContainsFunc(e.Config.Relations, func(r entity.Relation) bool {
-			return r.Entity == other.GetName() && len(r.ForeignKey) > 0
-		}) {
+		if len(e.ForeignKeyTo(other.GetName())) > 0 {
 			out = append(out, b.entityBase(other)+recordPattern(other))
 		}
 	}

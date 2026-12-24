@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
@@ -185,6 +186,88 @@ func TestRelatedResolutionFailuresRemainVisible(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A customer has many invoices and names one of them as its latest, so the
+// customers of an invoice are the ones whose latest_id it is. The has_many
+// declared first keeps its column on the invoice, where no customer has it.
+func TestRelatedPinsTheBelongsToKey(t *testing.T) {
+	entities := invoiceEntities()
+	customers := entities["customers"]
+	customers.Fields = append(customers.Fields, schema.Field{Name: "latest_id", Type: schema.Relation, To: "invoices"})
+	customers.Relations = []entity.Relation{entity.HasMany("invoices", "invoices", "customer_id")}
+	entities["customers"] = customers
+	fixture := newTestUI(t, entities, nil)
+	insertRow(t, fixture.db, "customers", map[string]any{"id": "cus-1", "name": "Acme"})
+	insertRow(t, fixture.db, "customers", map[string]any{"id": "cus-2", "name": "Globex"})
+	insertRow(t, fixture.db, "invoices", map[string]any{"id": "inv-1", "number": "INV-1", "status": "draft", "customer_id": "cus-1"})
+	if _, err := fixture.db.Exec("UPDATE customers SET latest_id = 'inv-1' WHERE id = 'cus-1'"); err != nil {
+		t.Fatal(err)
+	}
+	body := relatedTab(fixture, "invoices", "inv-1", "customers")
+	_, section, ok := strings.Cut(body, `id="eui-related-customers"`)
+	if !ok || !strings.Contains(section, "Acme") {
+		t.Fatalf("the related customers are missing:\n%s", body)
+	}
+	if strings.Contains(section, "Globex") {
+		t.Errorf("a customer that does not name the invoice is listed:\n%s", section)
+	}
+}
+
+// An entity that points at the record twice, first through a column no list
+// can filter on, is listed by the other one, and its New prefills that one.
+func TestRelatedPinsTheKeyAListCanFilterOn(t *testing.T) {
+	entities := invoiceEntities()
+	payments := entities["payments"]
+	payments.Fields[0].NoQuery = true
+	payments.Fields = append(payments.Fields, schema.Field{Name: "refund_invoice_id", Type: schema.Relation, To: "invoices"})
+	entities["payments"] = payments
+	rows := invoiceRows()
+	rows["payments"] = []map[string]any{
+		{"id": "pay-1", "invoice_id": "inv-1", "amount": "913.27"},
+		{"id": "pay-2", "refund_invoice_id": "inv-1", "amount": "77.25"},
+	}
+	x := newTestUI(t, entities, rows, withAPI(map[string]string{"payments": "/api/payments"}))
+	_, section, ok := strings.Cut(relatedTab(x, "invoices", "inv-1", "payments"), `id="eui-related-payments"`)
+	if !ok || !strings.Contains(section, "77.25") || strings.Contains(section, "913.27") {
+		t.Errorf("the payments that refund the invoice are not the ones listed:\n%s", section)
+	}
+	if !strings.Contains(section, "?prefill_refund_invoice_id=inv-1") {
+		t.Errorf("New does not prefill the key the list is pinned by:\n%s", section)
+	}
+}
+
+func relatedTab(x *testUI, name, id, related string) string {
+	return string(x.ui.Record(name, id).Base("/rec/" + name).Related(related).
+		RenderCtx(x.userCtx("/rec/"+name+"/"+id, "?tab=related", "u1")))
+}
+
+// A has_many alone leaves the related entity no column to list by: its
+// section fails and the record still shows.
+func TestRelatedThroughHasManyFailsOnlyItsSection(t *testing.T) {
+	entities := invoiceEntities()
+	customers := entities["customers"]
+	customers.Relations = []entity.Relation{entity.HasMany("invoices", "invoices", "customer_id")}
+	entities["customers"] = customers
+	body := relatedTab(newTestUI(t, entities, invoiceRows()), "invoices", "inv-1", "customers")
+	if !strings.Contains(body, "INV-1") || !strings.Contains(body, i18nui.EntitySlotFailedBody.English()) {
+		t.Errorf("want the record with a failed related section:\n%s", body)
+	}
+}
+
+// A has_many from an entity to itself names a column of its own table.
+func TestRelatedChildrenThroughSelfHasMany(t *testing.T) {
+	x := newTestUI(t, map[string]entity.EntityConfig{"folders": entity.EntityConfig{
+		Table:     "folders",
+		Fields:    []schema.Field{{Name: "name", Type: schema.String}, {Name: "parent", Type: schema.String}},
+		Relations: []entity.Relation{entity.HasMany("children", "folders", "parent")},
+	}.WithTimestamps(false)}, map[string][]map[string]any{
+		"folders": {{"id": "f1", "name": "Top"}, {"id": "f2", "name": "Inner", "parent": "f1"}, {"id": "f3", "name": "Elsewhere"}},
+	})
+	_, section, ok := strings.Cut(relatedTab(x, "folders", "f1", "folders"), `id="eui-related-folders"`)
+	if !ok || !strings.Contains(section, "Inner") || strings.Contains(section, "Elsewhere") {
+		t.Errorf("a folder does not list its children:\n%s", section)
 	}
 }
 

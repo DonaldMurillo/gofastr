@@ -52,7 +52,7 @@ func (b *RecordBuilder) relatedListFor(ctx context.Context, m *meta, rl relatedL
 	if err != nil {
 		return nil, nil, relatedListFailed
 	}
-	_, fks := relationTo(other, m.name)
+	fks := other.ForeignKeyTo(m.name)
 	pins, ok := relatedPins(fks, b.id)
 	if !ok || len(fks) == 0 {
 		return nil, nil, relatedListFailed

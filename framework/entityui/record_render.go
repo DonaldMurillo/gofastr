@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
@@ -91,19 +92,14 @@ func (b *RecordBuilder) checkRelated(m *meta, name string) error {
 	if err != nil {
 		return fmt.Errorf("entityui: record %q: Related: %v", m.name, err)
 	}
-	if _, fks := relationTo(other, m.name); len(fks) == 0 {
+	if !slices.ContainsFunc(other.Config.Relations, func(r entity.Relation) bool { return r.Entity == m.name && len(r.ForeignKey) > 0 }) {
 		return fmt.Errorf("entityui: record %q: Related entity %q has no relation pointing at %q", m.name, name, m.name)
 	}
-	return nil
-}
-
-func relationTo(other *entity.Entity, target string) (rel entity.Relation, fks []string) {
-	for _, r := range other.Config.Relations {
-		if r.Entity == target && len(r.ForeignKey) > 0 {
-			return r, r.ForeignKey
-		}
+	if len(other.ForeignKeyTo(m.name)) == 0 {
+		slog.Warn("entityui: a related list cannot load, its entity holds no foreign key to the record",
+			"record", m.name, "related", name, "fix", "drop it from Related, or declare a belongs_to on "+name)
 	}
-	return entity.Relation{}, nil
+	return nil
 }
 
 func relatedPins(fks []string, id string) ([]filter.Predicate, bool) {
