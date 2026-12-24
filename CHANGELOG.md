@@ -25,6 +25,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+## [0.103.0] - 2026-12-24
+
 ### Added
 
 - **Experimental: hooks, pages, routes and jobs that list what they may
