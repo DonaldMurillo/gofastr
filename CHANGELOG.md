@@ -374,6 +374,19 @@ few lines, and link the PR or the docs page for the rest.
 - On SQLite, a hand-written `NoTransaction` migration that fails inside its own `BEGIN`
   no longer holds the migration lock for a minute, or leaves the database locked with
   foreign keys off. The open transaction is rolled back and the settings are put back.
+- A route resolver that reads its own key, or two that read each other, answers an
+  error that names the keys. The page used to load for good.
+- The markdown of a page (`llm.md`) keeps the texts of neighbouring blocks on separate
+  lines: a legend and a label came out as `ShippingStreet`. Items of a nested list have
+  their own marker and indentation, table captions are kept, an icon or picture no
+  longer splits its sentence, and a card link is one line.
+- `/llm-pages.md` links `/api/llm.md` only when the app serves it. A static
+  export and an app without entities linked a page that is not there.
+- A static export under a base path keeps a video's poster and a button's
+  `formaction` on that path.
+- Going back plays the mirrored slide, for the `slide` preset and for a typed
+  `app.Slide`. The browser never matched the rule for it, so the page slid in
+  the same direction as going forward.
 - Entities whose relations point at each other can be created on Postgres.
   Boot stopped with `relation "..." does not exist`. Auto-migrate,
   `DiffSchema` and `migrate generate` now create the tables first and add the

@@ -33,6 +33,26 @@ invariants:
     rule: The converter puts a space after an option, kbd, text, tspan, title, button, summary or label element when the next text would join a letter or digit to the one before it, puts one between a link and a link that opens right where it closes, and adds none before punctuation, across a block break, or between plain spans.
     enforced_by:
       - test: core-ui/app.TestHTML2MDSeparatesAdjacentRuns
+  - id: blocks-break-the-line
+    rule: The converter puts the texts of two neighbouring block elements on two lines, and in a heading, a link or a table cell, which are one line of markdown, puts a space between them; a cite gets a space on a side where its text would join a letter or digit. A link that wraps blocks stands on a line of its own.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDBlocksBreakTheLine
+  - id: whole-tag-names-match
+    rule: A tag pattern of the converter matches its element and no other whose name starts the same, so a path, picture or progress does not split the paragraph it stands in.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDReadsWholeTagNames
+  - id: list-items-take-their-own-lists-marker
+    rule: An item is numbered or bulleted by the list it is directly in, and indented under the item that holds its list.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDNestedLists
+  - id: deep-lists-stay-small
+    rule: The indentation of nested list items stops growing at 32 levels, so the markdown of deeply nested lists grows with the page and not with the square of its depth.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDDeepListsStaySmall
+  - id: table-captions-kept
+    rule: A table's caption is a paragraph above the table, escaped like other text.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDTableCaption
   - id: code-blocks-are-fenced
     rule: The converter fences every pre with a code child, every pre whose text spans more than one line, and a one-line pre holding a ui.CodeBlock fui-code-block__line span; a one-line pre without one, such as a diff viewer cell, stays flowing text.
     enforced_by:
@@ -42,6 +62,11 @@ invariants:
     rule: The llm.md handlers answer Cache-Control private, no-store.
     enforced_by:
       - test: core-ui/app.TestMarkdownHandlersArePrivate
+  - id: page-index-links-a-served-api-index
+    rule: The page index links /api/llm.md only when the server that answers it serves that route; an exported index never does, since an export writes no such file.
+    enforced_by:
+      - test: framework.TestLLMPagesAPILinkMatchesRoutes
+      - test: framework/static.TestExportIndexLinksUseBasePath
   - id: markdown-honours-guards
     rule: The llm.md index and a screen's document run its region guards and resolvers, and a failed guard read yields no page.
     enforced_by:

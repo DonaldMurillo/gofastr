@@ -3,14 +3,17 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
@@ -199,7 +202,7 @@ func TestViewTransitionMirrorE2E(t *testing.T) {
 	}
 	for _, want := range []string{
 		`[data-cui-vt="vt-items-primary"]`,
-		`:root:active-view-transition-type(back) ::view-transition-new(vt-items-primary)`,
+		`:root:active-view-transition-type(back)::view-transition-new(vt-items-primary)`,
 	} {
 		if !strings.Contains(string(css), want) {
 			t.Errorf("the page's transition sheets miss generated rule %q", want)
@@ -230,6 +233,52 @@ func TestViewTransitionMirrorE2E(t *testing.T) {
 	if name != "vt-items-primary=vt-items-primary" {
 		t.Errorf("CSSOM viewTransitionName = %q, want the marker mirrored (a style attribute would break the CSP)", name)
 	}
+}
+
+// TestBackMirrorsTheSlideE2E reads the animations Chrome runs on the
+// snapshots. A back rule whose selector matches nothing still looks right in
+// the CSS text.
+func TestBackMirrorsTheSlideE2E(t *testing.T) {
+	app := buildApp()
+	if err := app.InitPlugins(); err != nil {
+		t.Fatalf("init plugins: %v", err)
+	}
+	base := labServer(t, app.Router()).URL
+	preset, err := uiapp.ViewTransitionPresetCSS("slide")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := chromedp.NewContext(labBrowserCtx(t))
+	t.Cleanup(cancel)
+	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
+	t.Cleanup(tcancel)
+	chromedptest.MustDof(t, tctx, "navigate", chromedp.Navigate(base+"/items/1"))
+	labVTArm(t, tctx)
+	chromedptest.MustDof(t, tctx, "add the root preset", chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
+		const sheet = new CSSStyleSheet();
+		sheet.replaceSync(%q);
+		document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+	})()`, preset)))
+
+	check := func(when, screen string, want ...string) {
+		t.Helper()
+		var got string
+		chromedptest.MustDof(t, tctx, when, chromedp.WaitVisible(chromedp.CSS(screen)), chromedp.Sleep(200*time.Millisecond), chromedptest.EvalInto(
+			`document.getAnimations().map(a => (a.effect.pseudoElement || '') + ' ' + a.animationName).filter(s => /^::view-transition-(old|new)/.test(s)).sort().join('\n')`, &got))
+		for _, w := range want {
+			if !slices.Contains(strings.Split(got, "\n"), w) {
+				t.Errorf("%s: Chrome does not run %q; it runs\n%s", when, w, got)
+			}
+		}
+	}
+	labClickNav(t, tctx, "/items/2")
+	check("forward", "#lab-SCREEN-DETAIL-2",
+		"::view-transition-new(vt-items-primary) vt-items-primary-in",
+		"::view-transition-new(root) cui-vt-slide-in", "::view-transition-old(root) cui-vt-slide-out")
+	labBack(t, tctx)
+	check("back", "#lab-SCREEN-DETAIL-1",
+		"::view-transition-new(vt-items-primary) vt-items-primary-in-back",
+		"::view-transition-new(root) cui-vt-slide-in-b", "::view-transition-old(root) cui-vt-slide-out-b")
 }
 
 // TestViewTransitionReducedMotionE2E pins the default-not-animate rule:

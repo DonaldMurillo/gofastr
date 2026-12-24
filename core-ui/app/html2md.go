@@ -16,39 +16,46 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
-const tagEnd = `(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>`
+const (
+	tagEnd = `(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>`
+	// tagRest ends a tag whose quoted > are escaped, and keeps <p from matching <path>.
+	tagRest = `(?:[\s/][^>]*)?>`
+)
+
+// blockTags break the line on either side, as a browser does.
+var blockTags = []string{
+	"address", "article", "aside", "blockquote", "details", "dialog", "div", "fieldset", "figcaption", "figure",
+	"footer", "form", "header", "hgroup", "legend", "main", "nav", "search", "section",
+}
 
 // Pre-compiled regexes, compiled once, reused per request.
 var (
 	reScript   = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
 	reStyle    = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	reCode     = regexp.MustCompile(`(?is)<code[^>]*>(.*?)</code>`)
-	reStrong   = regexp.MustCompile(`(?is)<strong[^>]*>(.*?)</strong>`)
-	reB        = regexp.MustCompile(`(?is)<b(?:\s[^>]*)?>(.*?)</b>`)
-	reEm       = regexp.MustCompile(`(?is)<em[^>]*>(.*?)</em>`)
-	reI        = regexp.MustCompile(`(?is)<i(?:\s[^>]*)?>(.*?)</i>`)
+	reCode     = regexp.MustCompile(`(?is)<code` + tagRest + `(.*?)</code>`)
+	reStrong   = regexp.MustCompile(`(?is)<strong` + tagRest + `(.*?)</strong>`)
+	reB        = regexp.MustCompile(`(?is)<b` + tagRest + `(.*?)</b>`)
+	reEm       = regexp.MustCompile(`(?is)<em` + tagRest + `(.*?)</em>`)
+	reI        = regexp.MustCompile(`(?is)<i` + tagRest + `(.*?)</i>`)
 	reLink     = regexp.MustCompile(`(?is)(<a` + tagEnd + `)(.*?)</a>`)
 	reImg      = regexp.MustCompile(`(?is)<img` + tagEnd)
-	reHR       = regexp.MustCompile(`(?is)<hr[^>]*/?\s*>`)
-	reLiOpen   = regexp.MustCompile(`(?is)<li(?:\s[^>]*)?>`)
-	reLiClose  = regexp.MustCompile(`(?is)</li>`)
-	reOlBlock  = regexp.MustCompile(`(?is)(<ol[^>]*>)(.*?)(</ol>)`)
-	reOlTag    = regexp.MustCompile(`(?is)</?ol[^>]*>`)
-	reUlTag    = regexp.MustCompile(`(?is)</?ul[^>]*>`)
-	rePOpen    = regexp.MustCompile(`(?is)<p[^>]*>`)
+	reHR       = regexp.MustCompile(`(?is)<hr` + tagRest)
+	reListTag  = regexp.MustCompile(`(?is)<(/?)(?:(ol)|(ul|menu)|li)` + tagRest)
+	reItemLead = regexp.MustCompile(`(?is)^(?:\s|<(?:p|` + strings.Join(blockTags, "|") + `)` + tagRest + `)+`)
+	rePOpen    = regexp.MustCompile(`(?is)<p` + tagRest + `[ \t]*`)
 	rePClose   = regexp.MustCompile(`(?is)</p>`)
-	reDivOpen  = regexp.MustCompile(`(?is)<div[^>]*>`)
-	reDivClose = regexp.MustCompile(`(?is)</div>`)
-	reBR       = regexp.MustCompile(`(?is)<br[^>]*/?\s*>`)
+	reBlockTag = regexp.MustCompile(`(?is)</?(?:` + strings.Join(blockTags, "|") + `)` + tagRest + `[ \t]*`)
+	reBR       = regexp.MustCompile(`(?is)<br` + tagRest)
 	reAnyTag   = regexp.MustCompile(`</?[a-zA-Z!?][^>]*>`)
 	// reQuotedTag is reAnyTag that reads past a > inside a quoted attribute.
 	reQuotedTag = regexp.MustCompile(`</?[a-zA-Z!?][^\s<>"'/]*` + tagEnd + `|</?[a-zA-Z!?][^>]*>`)
 	reStripTag  = regexp.MustCompile(`<[^>]+>`)
 
-	reTable   = regexp.MustCompile(`(?is)<table[^>]*>(.*?)</table>`)
-	reRow     = regexp.MustCompile(`(?is)<tr[^>]*>(.*?)</tr>`)
-	reCell    = regexp.MustCompile(`(?is)<t[hd][^>]*>(.*?)</t[hd]>`)
-	reOlInner = regexp.MustCompile(`(?is)<li(?:\s[^>]*)?>`)
+	reTable     = regexp.MustCompile(`(?is)<table` + tagRest + `(.*?)</table>`)
+	reCaption   = regexp.MustCompile(`(?is)<caption` + tagRest + `(.*?)</caption>`)
+	reRow       = regexp.MustCompile(`(?is)<tr` + tagRest + `(.*?)</tr>`)
+	reCell      = regexp.MustCompile(`(?is)<t[hd]` + tagRest + `(.*?)</t[hd]>`)
+	reLineBreak = regexp.MustCompile(`(?is)(?:\s*</?(?:br|p|ol|ul|menu|li|dl|dt|dd|` + strings.Join(blockTags, "|") + `)` + tagRest + `)+`)
 
 	reDtDd     = regexp.MustCompile(`(?is)</dt>\s*<dd(?:\s[^>]*)?>`)
 	reDlBreak  = regexp.MustCompile(`(?is)<d[td](?:\s[^>]*)?>|</d[td]>`)
@@ -67,7 +74,8 @@ var (
 	mdLinkTextEscaper = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`)
 	mdCellEscaper     = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`, `|`, `\|`)
 
-	headingRes [7]*regexp.Regexp // index 1-6 used
+	headingRes    [7]*regexp.Regexp // index 1-6 used
+	reHeadingMark = regexp.MustCompile(`\n(?:#{1,6} )?`)
 
 	angleParker = strings.NewReplacer("<", parkedLT, ">", parkedGT)
 )
@@ -82,7 +90,10 @@ const (
 func init() {
 	for i := 1; i <= 6; i++ {
 		tag := string(rune('0' + i))
-		headingRes[i] = regexp.MustCompile(`(?is)<h` + tag + `[^>]*>(.*?)</h` + tag + `>`)
+		headingRes[i] = regexp.MustCompile(`(?is)<h` + tag + tagRest + `(.*?)</h` + tag + `>`)
+	}
+	for _, name := range blockTags {
+		blockBoundaries[name] = true
 	}
 }
 
@@ -116,7 +127,7 @@ func htmlToMarkdown(h string) string {
 		prefix := strings.Repeat("#", i)
 		res := headingRes[i]
 		s = res.ReplaceAllStringFunc(s, func(m string) string {
-			return "\n" + prefix + " " + mdInlineText(submatch(m, res, 1)) + "\n"
+			return "\n" + prefix + " " + mdInlineText(oneLine(submatch(m, res, 1))) + "\n"
 		})
 	}
 
@@ -142,7 +153,11 @@ func htmlToMarkdown(h string) string {
 		if !ok {
 			return m
 		}
-		return "[" + mdLinkText(sub[2]) + "](" + mdLinkDest(href) + ")"
+		link := func(text string) string { return "[" + mdLinkText(text) + "](" + mdLinkDest(href) + ")" }
+		if text := oneLine(reHeadingMark.ReplaceAllString(sub[2], "<br>")); text != sub[2] {
+			return "\n" + link(text) + "\n"
+		}
+		return link(sub[2])
 	})
 
 	// Images: alt text and src treated exactly like link text/dest.
@@ -156,19 +171,7 @@ func htmlToMarkdown(h string) string {
 
 	s = reHR.ReplaceAllString(s, "\n---\n")
 
-	s = reOlBlock.ReplaceAllStringFunc(s, func(match string) string {
-		inner := reOlInner.ReplaceAllStringFunc(
-			reOlTag.ReplaceAllString(match, ""),
-			func(string) string { return "\n1. " },
-		)
-		return inner
-	})
-	s = reOlTag.ReplaceAllString(s, "")
-
-	s = reLiOpen.ReplaceAllString(s, "\n- ")
-	s = reLiClose.ReplaceAllString(s, "")
-
-	s = reUlTag.ReplaceAllString(s, "")
+	s = convertLists(s)
 
 	s = reDtDd.ReplaceAllString(s, ": ")
 	s = reDlBreak.ReplaceAllString(s, "\n")
@@ -176,8 +179,7 @@ func htmlToMarkdown(h string) string {
 	s = rePOpen.ReplaceAllString(s, "\n\n")
 	s = rePClose.ReplaceAllString(s, "\n")
 
-	s = reDivOpen.ReplaceAllString(s, "\n")
-	s = reDivClose.ReplaceAllString(s, "\n")
+	s = reBlockTag.ReplaceAllString(s, "\n")
 
 	s = reBR.ReplaceAllString(s, "\n")
 
@@ -329,7 +331,7 @@ func titleDepth(tt nethtml.TokenType, inTitle int) (int, bool) {
 
 var runEnds = map[string]bool{
 	"option": true, "kbd": true, "text": true, "tspan": true, "title": true,
-	"button": true, "summary": true, "label": true,
+	"button": true, "summary": true, "label": true, "cite": true,
 }
 
 func separateAdjacentRuns(s string) string {
@@ -420,6 +422,9 @@ func (r *runSeparator) tag(z *nethtml.Tokenizer, tt nethtml.TokenType, afterLink
 	if r.pending && blockBoundaries[name] {
 		r.release(false)
 	}
+	if name == "cite" && tt == nethtml.StartTagToken {
+		r.pending = true
+	}
 	if tt != nethtml.EndTagToken || !runEnds[name] {
 		return false
 	}
@@ -462,7 +467,7 @@ func (r *runSeparator) write(raw []byte) {
 // blockBoundaries are the elements the converter turns into a line or
 // paragraph break, which already separate the text on either side.
 var blockBoundaries = map[string]bool{
-	"p": true, "div": true, "br": true, "hr": true, "li": true, "ul": true, "ol": true,
+	"p": true, "br": true, "menu": true, "hr": true, "li": true, "ul": true, "ol": true,
 	"dl": true, "dt": true, "dd": true, "table": true, "tr": true, "td": true, "th": true,
 	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "pre": true,
 }
@@ -516,33 +521,32 @@ func convertTables(h string, fences []fencedBlock) string {
 	return reTable.ReplaceAllStringFunc(h, func(table string) string {
 		var b strings.Builder
 		b.WriteString("\n")
-
-		rows := reRow.FindAllString(table, -1)
-
+		if caption := reCaption.FindStringSubmatch(table); caption != nil {
+			b.WriteString(caption[1] + "\n\n")
+		}
 		first := true
-		for _, row := range rows {
+		for _, row := range reRow.FindAllString(table, -1) {
 			cells := reCell.FindAllStringSubmatch(row, -1)
 			if len(cells) == 0 {
 				continue
 			}
-
-			b.WriteString("| ")
-			for _, cell := range cells {
-				b.WriteString(mdTableCellHTML(cell[1], fences) + " | ")
-			}
-			b.WriteString("\n")
-
+			writeTableRow(&b, cells, fences)
 			if first {
-				for range cells {
-					b.WriteString("| --- ")
-				}
-				b.WriteString("|\n")
+				b.WriteString(strings.Repeat("| --- ", len(cells)) + "|\n")
 				first = false
 			}
 		}
 		b.WriteString("\n")
 		return b.String()
 	})
+}
+
+func writeTableRow(b *strings.Builder, cells [][]string, fences []fencedBlock) {
+	b.WriteString("| ")
+	for _, cell := range cells {
+		b.WriteString(mdTableCellHTML(cell[1], fences) + " | ")
+	}
+	b.WriteString("\n")
 }
 
 func mdTableCellHTML(cellHTML string, fences []fencedBlock) string {
@@ -560,7 +564,7 @@ func mdTableCellHTML(cellHTML string, fences []fencedBlock) string {
 		return park(angleParker.Replace(mdCodeSpan(code)))
 	})
 	text := func(v string) string {
-		return strings.ReplaceAll(mdLinkText(stripTags(reBR.ReplaceAllString(v, " "))), "|", `\|`)
+		return strings.ReplaceAll(mdLinkText(stripTags(oneLine(v))), "|", `\|`)
 	}
 	dest := func(v string) string { return strings.ReplaceAll(mdLinkDest(v), "|", "%7C") }
 	image := func(alt, src string) string {
@@ -581,7 +585,7 @@ func mdTableCellHTML(cellHTML string, fences []fencedBlock) string {
 		}
 		return park("[" + strings.TrimSpace(text(sub[2])) + "](" + dest(href) + ")")
 	})
-	c = reBR.ReplaceAllString(c, " ")
+	c = oneLine(c)
 	c = mdTableCell(strings.TrimSpace(stripTags(c)))
 	return restoreCellSlots(c, parked, len(parked))
 }
@@ -594,6 +598,86 @@ func restoreCellSlots(s string, parked []string, limit int) string {
 		}
 		return restoreCellSlots(parked[idx], parked, idx)
 	})
+}
+
+const maxListIndent = 32
+
+type listWriter struct {
+	b      strings.Builder
+	open   []openList
+	closed bool
+}
+
+type openList struct {
+	marker  string
+	hasItem bool
+}
+
+// convertLists gives each item the marker of the list it is in, indented under the item that list is in.
+func convertLists(s string) string {
+	var w listWriter
+	for {
+		m := reListTag.FindStringSubmatchIndex(s)
+		if m == nil {
+			w.between(s)
+			return w.b.String()
+		}
+		w.between(s[:m[0]])
+		end, ordered, bulleted := m[2] < m[3], m[4] >= 0, m[6] >= 0
+		s = s[m[1]:]
+		switch {
+		case ordered || bulleted:
+			w.list(end, ordered)
+		case !end:
+			w.item()
+			s = s[len(reItemLead.FindString(s)):]
+		}
+	}
+}
+
+func (w *listWriter) between(s string) {
+	if w.closed && strings.TrimSpace(s) != "" {
+		w.b.WriteByte('\n')
+		w.closed = false
+	}
+	w.b.WriteString(s)
+}
+
+func (w *listWriter) list(end, ordered bool) {
+	switch {
+	case !end && ordered:
+		w.open = append(w.open, openList{marker: "1. "})
+	case !end:
+		w.open = append(w.open, openList{marker: "- "})
+	case len(w.open) > 0:
+		w.open = w.open[:len(w.open)-1]
+	}
+	w.closed = end
+}
+
+func (w *listWriter) item() {
+	w.b.WriteByte('\n')
+	w.closed = false
+	if len(w.open) == 0 {
+		w.b.WriteString("- ")
+		return
+	}
+	last := len(w.open) - 1
+	for _, outer := range w.open[:min(last, maxListIndent)] {
+		if outer.hasItem {
+			w.b.WriteString(strings.Repeat(" ", len(outer.marker)))
+		}
+	}
+	w.b.WriteString(w.open[last].marker)
+	w.open[last].hasItem = true
+}
+
+// oneLine turns the tags that break a line into spaces, for a heading, link or table cell, which markdown ends with its line.
+func oneLine(s string) string {
+	if t := reLineBreak.ReplaceAllString(s, " "); t != s {
+		return strings.TrimSpace(t)
+	}
+	return s
 }
 
 func stripTags(s string) string {
