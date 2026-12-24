@@ -89,6 +89,7 @@ type roomPeer struct {
 	recheck func(*http.Request) bool
 	sigOut  map[string]signalSeq
 	sigIn   map[string]uint64
+	joining bool // registered, and cannot receive events until its snapshot
 }
 
 type signalSeq struct {
@@ -121,10 +122,11 @@ func (src roomSource) SnapshotFor(peerID string) (roomSnapshot, uint64) {
 		return snap, 0
 	}
 	if p, self := rm.peers[peerID]; self {
+		p.joining = false
 		snap.Self = p.info
 	}
 	for _, info := range src.s.mergedPeersLocked(src.name, time.Now()) {
-		if info.ID != peerID {
+		if p := rm.peers[info.ID]; info.ID != peerID && (p == nil || !p.joining) {
 			snap.Peers = append(snap.Peers, info)
 		}
 	}
@@ -382,6 +384,7 @@ func (s *Signaler) registerPeer(join Join, p *roomPeer) (*room, []*stream.WebSoc
 		s.spliceSeatLocked(old.seat)
 		displaced = append(displaced, s.detachLocked(rm, old))
 	}
+	p.joining = true
 	rm.peers[peerID] = p
 	rm.emptySince = time.Time{}
 	displaced = append(displaced, s.admitSeatLocked(join.Room, p, join.User)...)

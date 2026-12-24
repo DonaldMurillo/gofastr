@@ -22,6 +22,10 @@ invariants:
     enforced_by:
       - test: battery/rtc.TestClosePublishesEmptyRosters
       - test: battery/rtc.TestDetachEmptyRosterLandsLast
+  - id: detach-announces-the-remote-peers-as-left
+    rule: Detaching the fanout from a running Signaler sends its local peers one leave for each peer another replica holds, as the empty rosters tell the other replicas that its own peers left.
+    enforced_by:
+      - test: battery/rtc.TestDetachTellsBothSidesTheOthersLeft
   - id: expired-replica-is-swept
     rule: A replica that stops beating is dropped after its TTL and its members announced as leaves, unless another replica still holds them.
     enforced_by:

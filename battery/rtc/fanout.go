@@ -146,6 +146,9 @@ func (s *Signaler) stopFanout(rooms map[string]*room) {
 			names = append(names, name)
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(s.remote)) {
+		s.announceRemoteDeltaLocked(name, s.remoteViewLocked(name, time.Time{}), nil)
+	}
 	s.clearFanoutLocked()
 	s.mu.Unlock()
 
@@ -242,7 +245,9 @@ func (s *Signaler) broadcastRosterLocked(roomName string) {
 	msg := fanoutMsg{Kind: evRoster, Room: roomName, Members: []PeerInfo{}}
 	if rm, ok := s.rooms[roomName]; ok {
 		for _, id := range slices.Sorted(maps.Keys(rm.peers)) {
-			msg.Members = append(msg.Members, rm.peers[id].info)
+			if p := rm.peers[id]; !p.joining {
+				msg.Members = append(msg.Members, p.info)
+			}
 		}
 	}
 	publishFanout(s.fanoutSend, s.nodeID, msg, nil)

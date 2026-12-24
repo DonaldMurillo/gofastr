@@ -180,11 +180,13 @@ var prefixBackfillBatch = 1000
 
 const prefixFilledComment = "gofastr search: tsv_prefix filled"
 
+const gluedPunctuation = `'./@+<&~', '       '`
+
 const prefixTriggerBody = `
 BEGIN
-	NEW.tsv_prefix := setweight(to_tsvector('simple'::regconfig, NEW.text), 'A');
+	NEW.tsv_prefix := setweight(to_tsvector('simple'::regconfig, translate(NEW.text, ` + gluedPunctuation + `)), 'A');
 	FOR i IN 0 .. TG_NARGS - 2 BY 2 LOOP
-		NEW.tsv_prefix := NEW.tsv_prefix || setweight(to_tsvector('simple'::regconfig, coalesce(NEW.fields->>TG_ARGV[i], '')), TG_ARGV[i + 1]::"char");
+		NEW.tsv_prefix := NEW.tsv_prefix || setweight(to_tsvector('simple'::regconfig, translate(coalesce(NEW.fields->>TG_ARGV[i], ''), ` + gluedPunctuation + `)), TG_ARGV[i + 1]::"char");
 	END LOOP;
 	RETURN NEW;
 END
@@ -313,7 +315,7 @@ func (p *PostgresSearch) Index(ctx context.Context, doc Document) error {
 	const textIdx, langIdx = 3, 5
 
 	var tsv strings.Builder
-	fmt.Fprintf(&tsv, "setweight(to_tsvector($%d::regconfig, $%d), 'A')", langIdx, textIdx)
+	fmt.Fprintf(&tsv, "setweight(to_tsvector($%d::regconfig, translate($%d, %s)), 'A')", langIdx, textIdx, gluedPunctuation)
 	for _, key := range p.weightedFieldOrder {
 		v, present := doc.Fields[key]
 		if !present {
@@ -324,8 +326,8 @@ func (p *PostgresSearch) Index(ctx context.Context, doc Document) error {
 			return fmt.Errorf("search: index %q: weighted field %q must be a string, got %T", doc.ID, key, v)
 		}
 		args = append(args, val)
-		fmt.Fprintf(&tsv, " || setweight(to_tsvector($%d::regconfig, $%d), '%c')",
-			langIdx, len(args), p.weightedFields[key])
+		fmt.Fprintf(&tsv, " || setweight(to_tsvector($%d::regconfig, translate($%d, %s)), '%c')",
+			langIdx, len(args), gluedPunctuation, p.weightedFields[key])
 	}
 
 	stmt := fmt.Sprintf(`INSERT INTO %s AS t (id, type, text, fields, owner, tsv)
