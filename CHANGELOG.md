@@ -371,6 +371,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- On SQLite, a hand-written `NoTransaction` migration that fails inside its own `BEGIN`
+  no longer holds the migration lock for a minute, or leaves the database locked with
+  foreign keys off. The open transaction is rolled back and the settings are put back.
 - Entities whose relations point at each other can be created on Postgres.
   Boot stopped with `relation "..." does not exist`. Auto-migrate,
   `DiffSchema` and `migrate generate` now create the tables first and add the
@@ -462,6 +465,25 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr upgrade --apply` no longer leaves a compiled program in an app
   whose only package is `main`. Delete the file named after your module if
   it left one.
+- `gofastr migrate up --create-db` accepts every way a Postgres address can
+  name its database: a quoted or spaced `dbname`, and `?dbname=` in a URL.
+  An address that names two now creates the one the driver connects to.
+- **`gofastr migrate` no longer crashes on some non-English comments while it
+  repairs owner keys on SQLite.** It panicked when a hand-written table had a
+  letter such as the Turkish `ı` before `REFERENCES`, and refused a table with
+  `ɐ` there.
+- **`gofastr migrate generate` counts hand-written files such as `0007.sql`
+  and `0007-backfill.sql`.** It gave their number out again, and
+  `gofastr migrate up` then refused the directory.
+- **`gofastr migrate force` works on a tracking table an older build left
+  half upgraded.** The table had the group column but still a key on the
+  version alone, so a dirty migration could not be cleared.
+- **`gofastr migrate up --create-db` accepts an existing database named like
+  `my-app`.** It refused the name before checking that the database was
+  there. `EnsureDatabase` still refuses to create such a name.
+- **`CreateMigrationsTable` leaves an older tracking table usable.** Called
+  from a runner with migration groups, it added the group column without its
+  key, so `Force` from a runner without groups failed.
 - **Fixes from three timed first-app runs** ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)):
   - Hooks no longer receive the `_csrf` form field.
   - An in-process write or a hook may set a Timestamp to a `time.Time`.
