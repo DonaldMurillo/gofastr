@@ -2,6 +2,7 @@ primitive: migrate.diff
 summary: The schema diff between the declared plan and the live database or the recorded snapshot, and the migration files generated from it.
 code:
   - framework/migrate/schema_diff.go
+  - framework/migrate/renames.go
   - framework/migrate/snapshot.go
   - framework/migrate/generate_file.go
   - framework/migrate/generate_relations.go
@@ -36,6 +37,35 @@ invariants:
       - test: framework/migrate.TestRenamesInSortedOrder
       - test: framework/migrate.TestDiffEntityFromLive_RenameAndTypeChange
       - test: framework/migrate.TestParentKeyRenameKeepsChildKey
+  - id: finished-rename-is-left-alone
+    rule: A Renames hint whose old and new names are both declared columns the table already has, or whose names differ only in case, changes nothing, and the foreign key comparison and the rebuild checks read the hints through the same renamesApplied as the diff.
+    enforced_by:
+      - test: framework/migrate.TestRenameHintOutlivesItsRename
+      - test: framework/migrate.TestRenameOntoAFreedName
+      - test: framework/migrate.TestFinishedRenameChainStays
+  - id: impossible-rename-is-refused
+    rule: DiffSchema and migrate generate refuse a Renames hint they cannot carry out instead of writing part of it, naming the columns. They refuse when the entity still declares the old name and no other rename fills it, and when the table still has a column of the new name as the rename runs (a merge, a swap, two hints onto one name, a chain whose old-name order is the wrong one). Boot applies no rename and does not refuse.
+    enforced_by:
+      - test: framework/migrate.TestImpossibleRenameRefused
+  - id: renamed-unique-column-takes-its-index-along
+    rule: A rename of a column that stays Unique also gives its unique index the name entity.UniqueKeyName builds from the new column name, so a new Unique column of the old name gets an index of its own and a later clear finds the index; when another index holds that name the migration fails.
+    enforced_by:
+      - test: framework/migrate.TestRenamedUniqueColumnTakesItsIndexAlong
+      - test: framework/migrate.TestRenamedUniqueIndexNameTaken
+      - test: framework/migrate.TestLiveRenameTakesTheUniqueIndexAlong
+  - id: renamed-column-moves-its-default-index-names
+    rule: A rename, live or generated, gives each index without a Name that covers the renamed column the default name built from the new columns, so a new column of the old name can have an index of its own, and its Down gives the old name back; an index with a Name keeps it.
+    enforced_by:
+      - test: framework/migrate.TestLiveRenameTakesDefaultIndexesAlong
+      - test: framework/migrate.TestGeneratedRenameTakesDefaultIndexesAlong
+      - test: framework/migrate.TestRenamesHandAnIndexNameOn
+      - test: framework/migrate.TestLiveRenameKeepsANamedIndex
+  - id: live-index-rename-keeps-foreign-keys
+    rule: On Postgres a live rename gives an index its new default name in place, so a foreign key that depends on the index does not stop it; when the declaration also changes whether the index is unique, the index is dropped and created, and its Down makes it as it was. One that lets rows repeat which the old index refused is Destructive on every dialect.
+    enforced_by:
+      - test: framework/migrate.TestLiveRenameUnderAForeignKey
+      - test: framework/migrate.TestLiveRenameAppliesANewUnique
+      - test: framework/migrate.TestLiveRenameGivesUpAUnique
   - id: required-column-added-nullable
     rule: A Required field with no default is added nullable, its NOT NULL deferred, a SQLite rebuild in the same change leaves it nullable, and the snapshot records the table as applied so a later generation tightens it.
     enforced_by:
@@ -103,6 +133,16 @@ invariants:
       - test: framework/migrate.TestSweepDiffColumnReadersAgree
     applies:
       - framework/migrate/bulk.go
+  - id: shared-table-is-read-once
+    rule: The key and foreign key readers get each live table once, however many entities are on it, so entities sharing a table that is in sync propose no change on either engine.
+    enforced_by:
+      - test: framework/migrate.TestEntitiesSharingATableDiffClean
+    applies:
+      - framework/migrate/primary_key.go
+  - id: live-diff-repeats-no-statement
+    rule: DiffSchema returns a statement once when several entities on one table each need it, as migrate generate does, so a column they all gain is added once and one that none of them declares any more is dropped once.
+    enforced_by:
+      - test: framework/migrate.TestEntitiesSharingATableChangeItOnce
   - id: sqlite-pragma-table-is-validated
     rule: A SQLite column read refuses a table name SafeIdent refuses before building its PRAGMA.
     enforced_by:
@@ -116,6 +156,11 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestSweepDiffForeignKeyIndexNotDoubled
       - test: framework/migrate.TestAutoMigrateSkipsOwnerFKIndex
+  - id: relation-declared-twice-has-one-index
+    rule: A column declared both as a Relation field and in a belongs_to gets one automatic index, so it is created, renamed and replaced once. Two declared indexes are never merged. A snapshot of an older release that records the index twice compares equal to one that records it once.
+    enforced_by:
+      - test: framework/migrate.TestRelationDeclaredBothWaysHasOneIndex
+      - test: framework/migrate.TestSnapshotWithARepeatedIndexGeneratesNothing
   - id: key-change-detaches-referrers
     rule: A Postgres key change detaches and re-adds the foreign keys onto the table, pivot keys and keys no relation declares included, and compares a pivot's live keys under the key they still name.
     enforced_by:
@@ -132,6 +177,10 @@ invariants:
       - test: framework/migrate.TestGeneratePlan_LegacyNilIndices_EmitsIndices
       - test: framework/migrate.TestFittedIndexNameDropsNothing
       - test: framework/migrate.TestRetainedIndexDroppedOnRemoval
+  - id: moved-index-name-is-freed-first
+    rule: When a plan gives an index name to another table, the generated file drops the old holder's index before any table change, a table being dropped included, because CREATE INDEX IF NOT EXISTS skips a name still in use; every other index drop stays with its table's changes.
+    enforced_by:
+      - test: framework/migrate.TestIndexNameMovesBetweenTables
   - id: objects-wrap-table-changes
     rule: A generated migration drops removed routines, then changed and removed views deepest first, before any table change, and creates views and routines after them.
     enforced_by:
@@ -159,6 +208,23 @@ invariants:
       - test: framework/migrate.TestDropOrderSkipsLiterals
       - test: framework/migrate.TestCascadeGuardSkipsLiterals
       - test: framework/migrate.TestQualifiedReferencesParse
+  - id: dropped-table-returns-after-the-table-changes-unwind
+    rule: A generated Up drops a table after every other table's changes, and its Down creates that table again only once those changes are undone, parents first, so its recorded foreign keys name columns their tables hold again.
+    enforced_by:
+      - test: framework/migrate.TestDownRecreatesTableUnderRenamedParent
+  - id: dropped-table-releases-its-parents-first
+    rule: On Postgres, when a table that a dropped table's recorded foreign keys reference changes in the same file, or gives an index name away, the Up drops the dropped table's foreign keys before any index drop or table change, since Postgres refuses to drop a key, column or index they depend on; re-creating the table in the Down brings them back.
+    enforced_by:
+      - test: framework/migrate.TestDroppedTableLetsGoOfItsParents
+  - id: kept-table-releases-the-key-it-sits-on
+    rule: On Postgres, when a generated file changes a table's primary key or drops a unique index or constraint on exactly the columns a recorded foreign key references, the Up first drops that foreign key of every table that stays, one whose relation is removed in the same file included, and puts the still declared ones back after the table changes; where the file has a Down it ends with the foreign keys the snapshot recorded. A foreign key the snapshot does not record is left to the key change, which refuses it.
+    enforced_by:
+      - test: framework/migrate.TestKeyChangeReleasesRemovedRelation
+      - test: framework/migrate.TestDroppedUniqueIndexKeepsForeignKeys
+  - id: released-keys-are-the-plans-own
+    rule: The foreign keys a generated file drops for kept-table-releases-the-key-it-sits-on belong to a generated pivot or to a managed entity with fields; the table of an unmanaged entity, or of one with no fields, keeps its foreign key, and Postgres refuses the parent's change.
+    enforced_by:
+      - test: framework/migrate.TestKeptKeysLeaveUnmanagedTablesAlone
   - id: down-unwinds-the-up
     rule: The Down runs the changes' inverses in reverse order, a statement repeated in the Up is written once, and a file holding an irreversible change has no Down.
     enforced_by:
@@ -172,6 +238,11 @@ invariants:
       - test: framework/migrate.TestSweepDiffRepeatedRoutineKeepsLastBody
       - test: framework/migrate.TestSweepDiffSkipsOtherDialectRoutines
       - test: framework/migrate.TestRoutineRemovalWithoutDownRefused
+  - id: changed-routine-waits-for-its-columns
+    rule: When a changed routine's recorded body names a table or column the plan drops, renames or retypes, the generated Up runs the DROP TRIGGER statements of its recorded Down before any table change, and the Down runs those of its new Down first and restores the recorded body only once every table change is undone; any other changed routine swaps bodies after the table changes on the way up and before them on the way down.
+    enforced_by:
+      - test: framework/migrate.TestChangedRoutineFollowsItsColumns
+      - test: framework/migrate.TestMovedTriggerOutlivesItsOldTable
   - id: generated-file-follows-relations
     rule: A generated file changes a kept table's foreign keys from the ones its recorded CREATE TABLE holds to the declared ones. Postgres drops the old ones before the table changes and adds the new ones after them, except those onto a table whose key changes, which the key change adds; SQLite adds a new column that has no default, in its RawType neither, with its REFERENCES and rebuilds the table for any other change, after creating every new table that it leads to. A table with no recorded CREATE TABLE is not compared, and a quoted mixed-case column keeps its foreign key.
     enforced_by:
@@ -269,6 +340,10 @@ invariants:
     rule: A new migration's number is one past the highest numeric prefix among the directory's .sql files, whatever their padding.
     enforced_by:
       - test: framework/migrate.TestSweepDiffNextVersionIsPastTheHighest
+  - id: file-number-is-its-leading-digits
+    rule: The number of a file in the migrations directory is the digits its name starts with, whatever follows them, so 0007.sql and 0007-backfill.sql count for the next version like 0007_backfill.sql.
+    enforced_by:
+      - test: framework/migrate.TestGenerateMigrationFileCountsBareNumbers
 decisions:
   - id: snapshot-records-removal-order
     date: 2026-11-16
