@@ -84,6 +84,9 @@ Declare columns with `[]schema.Field`. Core field types (`schema.FieldTypeLabel`
 | Relation | `schema.Relation` | Foreign key pointing to `To: "other_entity"` |
 | UUID | `schema.UUID` | Auto-generated or caller-supplied UUIDs |
 
+`entity.FieldTypeNames()` returns the names a JSON declaration's `type`
+(`entity.FieldDeclaration`) takes.
+
 On SQLite, send large integral decimals as plain integer strings. For
 example, a `DECIMAL(19,0)` column stores `"999999999999999000"` exactly.
 The equivalent `"999999999999999e3"` would round during SQLite's integer
@@ -115,6 +118,8 @@ Declare relationships in `Relations: []entity.Relation{...}` alongside foreign-k
 - `entity.RelManyToOne` (`belongs_to` in YAML — `ForeignKey` lives on this entity pointing at `Entity`)
 - `entity.RelHasMany` / `entity.RelHasOne` (`has_many` / `has_one` — `ForeignKey` lives on `Entity`)
 - `entity.RelManyToMany` (`many_to_many` — uses a `Through` pivot table)
+
+`(*Entity).ForeignKeyTo("customers")` returns the entity's own columns that point at `customers`: the key of its first `belongs_to` to it, or nil when it has none. Asked about the entity itself, it returns the key of its first relation to itself, whatever the type. A key that holds a `Hidden` or `NoQuery` column comes last, whatever its place in the list.
 
 For composite keys, `Relation.ForeignKey` and the target's `PrimaryKey` pair column-for-column in declaration order. Foreign keys are validated on write against the target entity's active scopes (owner, tenant, soft delete, `ReadScope`, and `Before` hooks); an inaccessible target returns `404` rather than revealing existence.
 
@@ -241,6 +246,7 @@ Code generation (`gofastr generate`) emits a typed Go repository for each entity
 - `<Entity>` struct with typed fields and JSON tags matching the wire contract
 - `<Entity>Patch` struct with pointer fields for partial updates (omitting state-managed fields when `States` owns them — see [States](states.md))
 - Typed `Create`, `Get`, `List`, `Update`, `Delete`, and relation helpers that run through the same hooks and scopes
+- One typed column per filterable field for `Query().Where(...)`, such as `InvoicesDueOn.Lt(time.Now())`. Both a `date` and a `timestamp` field get a `framework.TimestampColumn`. One made with `framework.NewDateColumn` compares by day, so a `time.Time` stands for the day its own clock shows. One made with `framework.NewTimestampColumn` compares to the microsecond in UTC
 
 See [Codegen](codegen.md) and [App specs](app-spec.md) for generating typed packages and hooks.
 

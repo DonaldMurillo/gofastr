@@ -12,6 +12,10 @@ invariants:
     enforced_by:
       - test: internal/casing.TestConversionsAndMappings
       - test: internal/casing.TestSnakeStillConverts
+  - id: first-letter-is-a-rune
+    rule: UpperFirst capitalizes the first letter whatever its width in bytes, and returns text that does not start with a valid letter unchanged.
+    enforced_by:
+      - test: internal/casing.TestUpperFirstTakesAnyLetter
   - id: one-bounded-cache
     rule: ToCamel and ToSnake are each a cache value of one type, whose get looks a conversion up under a read lock, else converts, drops one entry at maxCacheSize and stores it.
     enforced_by:

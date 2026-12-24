@@ -2166,7 +2166,6 @@
 19 framework/llmmd_test.go TestEntityLLMMD_BasicEntity
 27 framework/localapp/data_test.go TestOpenDBInAnOddlyNamedDir
 37 framework/localentity/localentity.go Define
-40 framework/localentity/localentity.go checkPattern
 56 framework/localentity/localentity.go validDefault
 17 framework/localrun_app.go (*App).registerLocalRun
 16 framework/mcp_endpoint_hidden_security_test.go TestMCPEndpointToolSchemaExcludesHidden

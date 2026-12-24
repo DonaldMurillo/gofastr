@@ -154,6 +154,10 @@ invariants:
     enforced_by:
       - test: framework/entity.TestHidesRelation
       - test: framework/entity.TestHidesRelationBehindNoQueryKey
+  - id: foreign-key-to-prefers-a-visible-key
+    rule: ForeignKeyTo returns the first key pointing at the target that holds no Hidden or NoQuery column, and a key that holds one only when the entity has no other.
+    enforced_by:
+      - test: framework/entity.TestForeignKeyToPrefersAVisibleKey
   - id: resolve-target-by-version
     rule: ResolveTarget and PivotEntity prefer the source's version, then the unversioned entity, then a sole version, and error on ambiguity or a Through spelled with a schema the table leaves off.
     enforced_by:
@@ -167,7 +171,6 @@ invariants:
       - test: framework/entity.TestTypedColumnQuotesKeyword
       - test: framework/entity.TestSweepEntityOrderKeepsRawKeywordName
       - test: framework/entity.TestConditionCombinators
-      - test: framework/crud.TestTypedTimestampMatchesStored
       - test: framework/crud.TestTypedQueryRefusesLegacyTimestamps
   - id: portable-typed-like
     rule: StringColumn Like and NotLike share likePattern, folding ASCII only and using an explicit backslash escape with a literal trailing backslash on SQLite and Postgres.

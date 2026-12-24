@@ -3,6 +3,7 @@ package entity
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -227,12 +228,19 @@ func (c BoolColumn) Eq(v bool) Condition { return Condition{sql: c.name() + " = 
 func (c BoolColumn) IsTrue() Condition   { return c.Eq(true) }
 func (c BoolColumn) IsFalse() Condition  { return c.Eq(false) }
 
-// TimestampColumn is a TIMESTAMP column. A time.Time, *time.Time or RFC 3339
-// string binds in schema.TimestampLayout; anything else binds as given.
-type TimestampColumn struct{ rawColumn }
+// TimestampColumn is a TIMESTAMP column, or a DATE one from NewDateColumn, which
+// binds a time.Time, *time.Time or RFC 3339 string as the day its own clock shows.
+type TimestampColumn struct {
+	rawColumn
+	day bool
+}
 
 func NewTimestampColumn(name string) TimestampColumn {
 	return TimestampColumn{rawColumn: rawColumn(name)}
+}
+
+func NewDateColumn(name string) TimestampColumn {
+	return TimestampColumn{rawColumn: rawColumn(name), day: true}
 }
 
 func (c TimestampColumn) Eq(v any) Condition  { return c.compare(" = $1", v) }
@@ -242,7 +250,26 @@ func (c TimestampColumn) Lt(v any) Condition  { return c.compare(" < $1", v) }
 func (c TimestampColumn) Lte(v any) Condition { return c.compare(" <= $1", v) }
 
 func (c TimestampColumn) compare(op string, v any) Condition {
+	if c.day {
+		return Condition{sql: c.name() + op, args: []any{dayArg(v)}}
+	}
 	return Condition{sql: c.name() + op, args: []any{schema.TimestampArg(v)}, timestamps: []string{string(c.rawColumn)}}
+}
+
+func dayArg(v any) any {
+	switch t := v.(type) {
+	case time.Time:
+		return t.Format(time.DateOnly)
+	case *time.Time:
+		if t != nil {
+			return t.Format(time.DateOnly)
+		}
+	case string:
+		if parsed, err := time.Parse(time.RFC3339, t); err == nil {
+			return parsed.Format(time.DateOnly)
+		}
+	}
+	return v
 }
 
 // UUIDColumn is a UUID or text identity column.
