@@ -392,39 +392,46 @@ func (fd FieldDeclaration) Field() (schema.Field, error) {
 	}, nil
 }
 
-func parseFieldType(value string) (schema.FieldType, error) {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "", "string":
-		return schema.String, nil
-	case "text":
-		return schema.Text, nil
-	case "int", "integer":
-		return schema.Int, nil
-	case "float", "number":
-		return schema.Float, nil
-	case "decimal":
-		return schema.Decimal, nil
-	case "bool", "boolean":
-		return schema.Bool, nil
-	case "enum":
-		return schema.Enum, nil
-	case "uuid":
-		return schema.UUID, nil
-	case "timestamp", "datetime":
-		return schema.Timestamp, nil
-	case "date":
-		return schema.Date, nil
-	case "json":
-		return schema.JSON, nil
-	case "relation":
-		return schema.Relation, nil
-	case "image":
-		return schema.Image, nil
-	case "file":
-		return schema.File, nil
-	default:
-		return schema.String, fmt.Errorf("unknown type %q", value)
+var fieldTypes = []struct {
+	name, alias string
+	fieldType   schema.FieldType
+}{
+	{"string", "", schema.String},
+	{"text", "", schema.Text},
+	{"int", "integer", schema.Int},
+	{"float", "number", schema.Float},
+	{"decimal", "", schema.Decimal},
+	{"bool", "boolean", schema.Bool},
+	{"enum", "", schema.Enum},
+	{"uuid", "", schema.UUID},
+	{"timestamp", "datetime", schema.Timestamp},
+	{"date", "", schema.Date},
+	{"json", "", schema.JSON},
+	{"relation", "", schema.Relation},
+	{"image", "", schema.Image},
+	{"file", "", schema.File},
+}
+
+// FieldTypeNames returns the names FieldDeclaration.Type takes.
+func FieldTypeNames() []string {
+	names := make([]string, len(fieldTypes))
+	for i, t := range fieldTypes {
+		names[i] = t.name
 	}
+	return names
+}
+
+func parseFieldType(value string) (schema.FieldType, error) {
+	name := strings.ToLower(strings.TrimSpace(value))
+	if name == "" {
+		return schema.String, nil
+	}
+	for _, t := range fieldTypes {
+		if name == t.name || name == t.alias {
+			return t.fieldType, nil
+		}
+	}
+	return schema.String, fmt.Errorf("unknown type %q", value)
 }
 
 func parseAutoGenerate(value string) (schema.AutoGenerate, error) {
