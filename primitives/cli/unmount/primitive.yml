@@ -49,6 +49,10 @@ invariants:
       - test: cmd/gofastr/internal/unmountcmd.TestApplyImportRewireReplacesWhole
       - test: cmd/gofastr/internal/unmountcmd.TestApplyImportRewireRefusesLeafSymlink
       - test: cmd/gofastr/internal/unmountcmd.TestApplyImportRewireCountsFailedFile
+  - id: rewire-misses-no-importer
+    rule: A Go file whose imports do not parse and whose text holds the import path being rewired is refused by name before unmount or remount changes anything, so remount never deletes a copy such a file still imports.
+    enforced_by:
+      - test: cmd/gofastr/internal/unmountcmd.TestRemountRefusesAnImporterThatDoesNotParse
   - id: rewire-keeps-gofmt
     rule: A file that was gofmt-clean before the import rewire is gofmt-clean after it, and any other file keeps its own formatting.
     enforced_by:
