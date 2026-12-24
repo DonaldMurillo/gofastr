@@ -116,7 +116,7 @@ type site struct {
 }
 
 func (a *App) add(kind, name string, row reflect.Type, fn any) *site {
-	s := &site{kind: kind, Site: Site{Kind: kind, Name: name, Func: runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name()}, row: row}
+	s := &site{kind: kind, Site: Site{Kind: kind, Name: name, Func: funcName(fn)}, row: row}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sites = append(a.sites, s)
@@ -147,9 +147,15 @@ func (a *App) Sites() []Site {
 
 var errNoIntrospection = errors.New("needs: the app's introspection tools are off")
 
-// introspection are tools that framework.WithMCPIntrospection and the dev loop bring together. An app may have one of
-// its own under any of these names, so all of them have to be there.
-var introspection = []string{"app_routes", "app_config", "app_readiness"}
+// introspects reports whether the framework's own app_routes is on server. An app may bring a tool of that name, so
+// the function that answers it decides.
+func introspects(server *mcp.Server) bool {
+	return slices.ContainsFunc(server.ListTools(), func(t mcp.Tool) bool {
+		return t.Name == "app_routes" && strings.HasPrefix(funcName(t.Handler), "github.com/DonaldMurillo/gofastr/framework.(*App).")
+	})
+}
+
+func funcName(fn any) string { return runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name() }
 
 // AddTool registers the read-only app_needs tool, which returns Sites. It is one of the app's introspection tools:
 // without framework.WithMCPIntrospection or the dev loop, no caller sees it.
@@ -160,10 +166,8 @@ func (a *App) AddTool(server *mcp.Server) error {
 		func(context.Context, map[string]any) (any, error) { return map[string]any{"sites": a.Sites()}, nil },
 		mcp.WithAnnotations(mcp.Annotations{ReadOnlyHint: mcp.Bool(true)}),
 		mcp.WithToolGate(func(context.Context) error {
-			for _, name := range introspection {
-				if !server.HasTool(name) {
-					return errNoIntrospection
-				}
+			if !introspects(server) {
+				return errNoIntrospection
 			}
 			return nil
 		}))

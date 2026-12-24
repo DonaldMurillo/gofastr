@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -98,7 +97,7 @@ func (a *App) then(entity string, e Effect) (out []string) {
 	}
 	ours, registry := len(out), a.host.HookRegistry(entity)
 	for _, fn := range append(registry.HooksFor(before), registry.HooksFor(after)...) {
-		name := runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name()
+		name := funcName(fn)
 		if ours > 0 && strings.HasPrefix(name, ourHooks) {
 			ours--
 			continue

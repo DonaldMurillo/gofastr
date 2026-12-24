@@ -147,17 +147,17 @@ decisions:
         why: The list and the body can disagree, and an analyzer cannot follow an interface or a function value.
     revisit_if: The trial ends without a second app using it.
     upholds: [only-the-row-is-reachable]
-  - id: tool-looks-for-the-introspection-tools
+  - id: tool-looks-for-the-frameworks-app-routes
     date: 2026-12-24
     status: accepted
-    decision: A gate shows app_needs only while the MCP server has app_routes, app_config and app_readiness, since the owner counts the list as introspection.
+    decision: A gate shows app_needs only while the MCP server has an app_routes that the framework's App answers, since the owner counts the list as introspection. The handler's Go name tells it from an app's own tool.
     rejected:
       - option: Leave the tool to the app that adds it.
         why: An app that drops WithMCPIntrospection to hide its shape would still show which tables and jobs its code uses.
       - option: A public method on the framework's App that adds a tool to the introspection set.
         why: One experimental package would use it, and a public method is hard to take back.
-      - option: Look for app_routes alone.
-        why: An app may register a tool of its own under that name, with introspection off.
+      - option: Go by the names of the introspection tools.
+        why: An app may register tools of its own under those names, with introspection off.
       - option: Look once, in AddTool.
         why: Seed hooks run before the introspection tools are registered, and an exposed bind withdraws the dev loop's tools later.
     revisit_if: The trial leaves framework/experimental, or another package outside framework adds an introspection tool.
