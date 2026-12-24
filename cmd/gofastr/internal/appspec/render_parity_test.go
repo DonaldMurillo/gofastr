@@ -96,10 +96,13 @@ func renderPanicCatalogCases(ctx context.Context) []renderPanicCase {
 		{"link_href", b("link_button", map[string]any{"label": "Go"}), linkButton, "requires Href"},
 		{"link_unsafe", b("link_button", map[string]any{"label": "Go", "href": "javascript:alert(1)"}), linkButton, "unsafe Href"},
 		{"link_relative_host", b("link_button", map[string]any{"label": "Go", "href": "//evil.example"}), linkButton, "protocol-relative"},
+		{"link_spaced_host", b("link_button", map[string]any{"label": "Go", "href": "/ /evil.example"}), linkButton, "protocol-relative"},
 		{"hero_cta", b("hero", map[string]any{"cta_text": "Go"}), hero, "requires Href"},
 		{"hero_secondary", b("hero", map[string]any{"secondary_text": "Go", "secondary_href": "javascript:bad"}), hero, "unsafe Href"},
+		{"hero_spaced_host", b("hero", map[string]any{"cta_text": "Go", "cta_href": " / /evil.example"}), hero, "protocol-relative"},
 		{"pricing_cta", b("pricing", map[string]any{"plans": []any{map[string]any{"name": "Pro", "cta_text": "Buy"}}}), pricing, "requires Href"},
 		{"pricing_unsafe", b("pricing", map[string]any{"plans": []any{map[string]any{"name": "Pro", "cta_href": "javascript:bad"}}}), pricing, "unsafe Href"},
+		{"pricing_spaced_host", b("pricing", map[string]any{"plans": []any{map[string]any{"name": "Pro", "cta_href": "/ /evil.example"}}}), pricing, "protocol-relative"},
 		{"page_title", b("page_header", nil), func(b AppSpecBlock) {
 			ui.PageHeader(ui.PageHeaderConfig{Title: AppSpecProp(b, "title"), Subtitle: AppSpecProp(b, "subtitle"), Eyebrow: AppSpecProp(b, "eyebrow")})
 		}, "PageHeader requires Title"},

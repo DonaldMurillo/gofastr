@@ -567,7 +567,6 @@
 28 cmd/gofastr/internal/appgen/appspec_screens.go writeScreenImportBlock
 23 cmd/gofastr/internal/appgen/appspec_secrets_test.go TestAppSpecNeverInlinesSecrets
 16 cmd/gofastr/internal/appgen/appspec_seed_parity_security_test.go TestSeedComplexValueEmittedNotNulled
-52 cmd/gofastr/internal/appgen/appspec_stubs.go RenderAppSpecStubs
 20 cmd/gofastr/internal/appgen/appspec_stubs_imports_test.go TestStubsImportOnlyWhatTheEmittedStubsUse
 69 cmd/gofastr/internal/appgen/appspec_type_spelled_test.go TestTypeSpelledCatalogBlockGeneratesAsKind
 48 cmd/gofastr/internal/appgen/catalog_textprops_test.go TestCatalogTextPropsCoverGenerator
@@ -697,7 +696,6 @@
 18 cmd/gofastr/internal/appspec/appspec_renames_test.go TestAuthFooterHrefRejectedAtValidate
 20 cmd/gofastr/internal/appspec/auth_screen_route_test.go TestScreenRefusesAuthMeRoute
 18 cmd/gofastr/internal/appspec/casing.go ToSnakeCase
-73 cmd/gofastr/internal/appspec/catalog_required.go validateCatalogRequired
 31 cmd/gofastr/internal/appspec/catalog_required_test.go TestCatalogTextPropRefusesNumber
 17 cmd/gofastr/internal/appspec/constraints_security_test.go TestConstraintFlagsRejectNonBools
 33 cmd/gofastr/internal/appspec/decode.go DecodeAppSpec
@@ -729,16 +727,12 @@
 18 cmd/gofastr/internal/appspec/screenroute.go screenRouteOnFrameworkRoute
 18 cmd/gofastr/internal/appspec/screenroute.go screenRouteProblem
 18 cmd/gofastr/internal/appspec/screens.go AppSpecLoginScreen
-29 cmd/gofastr/internal/appspec/seed.go AppSpecGenerateSeedRows
 64 cmd/gofastr/internal/appspec/seed.go ValidateAppSpecSeedStructure
-45 cmd/gofastr/internal/appspec/seed.go appSpecCheckSeedKeys
 33 cmd/gofastr/internal/appspec/seed.go appSpecEnumDistribution
 34 cmd/gofastr/internal/appspec/seed.go decodeAppSpecSeed
 41 cmd/gofastr/internal/appspec/seed.go seedValueRejection
-26 cmd/gofastr/internal/appspec/seed.go validateAppSpecSeedTypes
 30 cmd/gofastr/internal/appspec/sqlident.go validateAppSpecSQLNames
 19 cmd/gofastr/internal/appspec/staticdir.go staticDirProblem
-292 cmd/gofastr/internal/appspec/validate.go ValidateAppSpec
 25 cmd/gofastr/internal/appspec/validate_block.go appSpecRelationKeys
 29 cmd/gofastr/internal/appspec/validate_block.go validateAppSpecActions
 226 cmd/gofastr/internal/appspec/validate_block.go validateAppSpecBlock

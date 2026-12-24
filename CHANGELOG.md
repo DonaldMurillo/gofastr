@@ -35,9 +35,26 @@ few lines, and link the PR or the docs page for the rest.
 - The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
   whose record was that long looked as if it had never been logged.
 
+- The refusal of a rename hint whose old name is in use again says that you can
+  remove the hint once the rename has run.
+
+- `gofastr validate` refuses a button link such as `/ /host`. The page that drew
+  it panicked. `ui.CheckLinkButtonHref` gives the reason a link is refused.
+
+- `gofastr validate` judges demo data as the app stores it. It refuses a whole
+  number in quotes below `min`, `..` in an image address and `"1.0"` beside `1`
+  in a unique decimal column. The first start on an empty database stopped at
+  each of these.
+
 - An app logs a warning at its start for each foreign key you declared that the
   database lacks, or holds with another target or `OnDelete`. A start adds none
   to a table that is already there, and nothing said so.
+
+- `gofastr validate` refuses demo data whose relation names a row that is not
+  there, such as `plan_id: "@plans.name=Taem"`, and says which row, field and
+  value. It used to pass, and the generated app then stopped at its first start
+  with a foreign key error. The docs now describe how a
+  [seed row names another row](framework/docs/content/app-spec.md#seed-data-seed).
 
 - On Postgres, a migration that changes a table's key while another table
   renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on
@@ -47,6 +64,14 @@ few lines, and link the PR or the docs page for the rest.
   one index statement in a generated migration instead of two, and `DiffSchema`
   can rename it: SQLite refused with "index already exists", and on Postgres the
   change could not be undone.
+
+- A `null` in a decimal column of a seed row no longer stops a generated app
+  from starting.
+
+- `gofastr validate` refuses seed rows the app's first start would refuse,
+  naming the entity, row and field: a required field left out, a unique value
+  used twice, a date or decimal that is none. A seed's `count:` now makes
+  values that fit the field's `min`, `max` and `unique`.
 
 - Two views with the same name, in any letter case, but different definitions
   now stop the start of the app and `gofastr migrate generate` with an error
