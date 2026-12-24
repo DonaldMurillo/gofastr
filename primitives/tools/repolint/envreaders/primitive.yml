@@ -3,7 +3,7 @@ summary: The env-second-reader rule, which keeps each GOFASTR_ variable read by 
 code:
   - cmd/repolint/envreaders.go
 on_change:
-  - The scan reads syntax, not types. It resolves a string literal, a constant or list of names in this module, a loop over one, and a function that hands its own parameter to os.Getenv or os.LookupEnv. It does not see a name built at run time, a method that forwards a name, or os.Environ.
+  - The scan reads syntax, not types. It resolves a string literal, a constant or list of names in this module, a local name in its own block, a loop over a list, and a function that hands parameters of its own to os.Getenv or os.LookupEnv. It does not see a name built at run time, a method that forwards a name, or os.Environ.
 invariants:
   - id: one-package-reads-a-setting
     rule: A GOFASTR_ variable that a second package of the same program reads, through os.Getenv, os.LookupEnv or a function that forwards its name to one, is an env-second-reader finding at the read. A package that declares both the constant and the function it is handed to is the reader, whoever calls it; setting a variable or naming it without reading it is not.

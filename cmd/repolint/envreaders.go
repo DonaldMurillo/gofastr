@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -46,7 +47,7 @@ type envScan struct {
 	files   []envFile
 	consts  map[string]string
 	lists   map[string]envList
-	readers map[string]envReader
+	readers map[string][]envReader // by function, one per parameter it reads
 }
 
 func lintEnvReaders(root string) ([]finding, error) {
@@ -109,7 +110,7 @@ func loadEnvFiles(root string) (*envScan, error) {
 	if err != nil {
 		return nil, err
 	}
-	scan := &envScan{fset: token.NewFileSet(), consts: map[string]string{}, lists: map[string]envList{}, readers: map[string]envReader{}}
+	scan := &envScan{fset: token.NewFileSet(), consts: map[string]string{}, lists: map[string]envList{}, readers: map[string][]envReader{}}
 	err = filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -190,25 +191,32 @@ func envImports(f *ast.File, module string) map[string]string {
 
 func (s *envScan) add(f envFile) {
 	s.files = append(s.files, f)
-	ast.Inspect(f.syntax, func(n ast.Node) bool {
-		spec, ok := n.(*ast.ValueSpec)
-		if !ok {
-			return true
-		}
-		for i, name := range spec.Names {
-			if i >= len(spec.Values) {
-				break
-			}
-			key := f.dir + "." + name.Name
-			if v, ok := envLiteral(spec.Values[i]); ok {
-				s.consts[key] = v
-			}
-			if lit, ok := spec.Values[i].(*ast.CompositeLit); ok {
-				s.lists[key] = envList{f, lit}
+	for _, decl := range f.syntax.Decls {
+		if gen, ok := decl.(*ast.GenDecl); ok {
+			for _, spec := range gen.Specs {
+				s.declare(f, spec)
 			}
 		}
-		return true
-	})
+	}
+}
+
+func (s *envScan) declare(f envFile, spec ast.Spec) {
+	values, ok := spec.(*ast.ValueSpec)
+	if !ok {
+		return
+	}
+	for i, name := range values.Names {
+		if i >= len(values.Values) {
+			break
+		}
+		key := f.dir + "." + name.Name
+		if v, ok := envLiteral(values.Values[i]); ok {
+			s.consts[key] = v
+		}
+		if lit, ok := values.Values[i].(*ast.CompositeLit); ok {
+			s.lists[key] = envList{f, lit}
+		}
+	}
 }
 
 func envLiteral(e ast.Expr) (string, bool) {
@@ -237,43 +245,29 @@ func envKeyDir(key string) string { return key[:strings.LastIndexByte(key, '.')]
 
 // findReaders adds the functions that forward a parameter to a reader.
 func (s *envScan) findReaders() {
-	s.readers["os.Getenv"], s.readers["os.LookupEnv"] = envReader{}, envReader{}
-	for known := 0; known != len(s.readers); {
-		known = len(s.readers)
+	s.readers["os.Getenv"], s.readers["os.LookupEnv"] = []envReader{{}}, []envReader{{}}
+	for more := true; more; {
+		more = false
 		for _, f := range s.files {
-			s.findReadersIn(f)
+			more = s.findReadersIn(f) || more
 		}
 	}
 }
 
-func (s *envScan) findReadersIn(f envFile) {
+func (s *envScan) findReadersIn(f envFile) (more bool) {
 	for _, decl := range f.syntax.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil || fn.Body == nil {
+		if !ok || fn.Recv != nil {
 			continue
 		}
-		if r, ok := s.forwards(f, fn); ok {
-			s.readers[f.dir+"."+fn.Name.Name] = r
-		}
-	}
-}
-
-func (s *envScan) forwards(f envFile, fn *ast.FuncDecl) (envReader, bool) {
-	params := map[string]envReader{}
-	for _, field := range fn.Type.Params.List {
-		_, rest := field.Type.(*ast.Ellipsis)
-		for _, name := range field.Names {
-			params[name.Name] = envReader{len(params), rest}
-		}
-	}
-	for _, arg := range s.readArgs(f, fn) {
-		if id, ok := arg.expr.(*ast.Ident); ok {
-			if r, ok := params[id.Name]; ok {
-				return r, true
+		key := f.dir + "." + fn.Name.Name
+		for _, arg := range s.readArgs(f, fn) {
+			if p, ok := arg.expr.(envParam); ok && !slices.Contains(s.readers[key], p.envReader) {
+				s.readers[key], more = append(s.readers[key], p.envReader), true
 			}
 		}
 	}
-	return envReader{}, false
+	return more
 }
 
 // envArg is an expression that names what a call reads, with the package
@@ -287,40 +281,155 @@ type envArg struct {
 // envName is a setting's name, with the package of its constant or "".
 type envName struct{ value, dir string }
 
-// readArgs returns what the calls of readers in decl name. A loop variable
-// stands for the list it ranges over.
+type envParam struct {
+	*ast.Ident
+	envReader
+}
+
+// envScope holds what each local name stands for, or nil: a loop variable for its list, a parameter for an envParam.
+type envScope map[string]ast.Expr
+
+func (names envScope) value(e ast.Expr) ast.Expr {
+	switch e := e.(type) {
+	case *ast.Ident:
+		if v, local := names[e.Name]; local {
+			return v
+		}
+	case *ast.CompositeLit:
+		lit := *e
+		lit.Elts = nil
+		for _, elt := range e.Elts {
+			if v := names.value(elt); v != nil {
+				lit.Elts = append(lit.Elts, v)
+			}
+		}
+		return &lit
+	}
+	return e
+}
+
+func (names envScope) bind(name ast.Expr, value ast.Expr) {
+	if id, ok := name.(*ast.Ident); ok {
+		names[id.Name] = value
+	}
+}
+
+func (names envScope) bindAll(left, right []ast.Expr) {
+	values := make([]ast.Expr, len(left))
+	if len(left) == len(right) {
+		for i, e := range right {
+			values[i] = names.value(e)
+		}
+	}
+	for i, name := range left {
+		names.bind(name, values[i])
+	}
+}
+
+func envParams(fn *ast.FuncDecl) envScope {
+	names, at := envScope{}, 0
+	for _, field := range fn.Type.Params.List {
+		_, rest := field.Type.(*ast.Ellipsis)
+		for _, name := range field.Names {
+			names[name.Name] = envParam{name, envReader{at, rest}}
+			at++
+		}
+	}
+	return names
+}
+
+type envWalk struct {
+	scan *envScan
+	file envFile
+	args []envArg
+}
+
 func (s *envScan) readArgs(f envFile, decl ast.Decl) []envArg {
-	loops := map[string]ast.Expr{}
-	var out []envArg
-	ast.Inspect(decl, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.RangeStmt:
-			if id, ok := n.Value.(*ast.Ident); ok {
-				loops[id.Name] = n.X
-			}
-		case *ast.CallExpr:
-			callee := f.key(n.Fun)
-			for _, arg := range s.namedBy(callee, n.Args) {
-				if id, ok := arg.(*ast.Ident); ok && loops[id.Name] != nil {
-					arg = loops[id.Name]
-				}
-				out = append(out, envArg{arg, n.Pos(), envKeyDir(callee)})
-			}
+	w := &envWalk{scan: s, file: f}
+	if fn, ok := decl.(*ast.FuncDecl); !ok {
+		w.walk(decl, envScope{})
+	} else if fn.Body != nil {
+		w.walk(fn.Body, envParams(fn))
+	}
+	return w.args
+}
+
+// walk reads n, whose names are in scope until it ends.
+func (w *envWalk) walk(n ast.Node, names envScope) {
+	ast.Inspect(n, func(c ast.Node) bool {
+		if c != n && envOpensScope(c) {
+			w.walk(c, maps.Clone(names))
+			return false
+		}
+		if w.declares(c, names) {
+			return false
+		}
+		if call, ok := c.(*ast.CallExpr); ok {
+			w.call(call, names)
 		}
 		return true
 	})
-	return out
 }
 
-func (s *envScan) namedBy(callee string, args []ast.Expr) []ast.Expr {
-	r, ok := s.readers[callee]
-	if !ok || r.param >= len(args) {
-		return nil
+func envOpensScope(n ast.Node) bool {
+	switch n.(type) {
+	case *ast.BlockStmt, *ast.IfStmt, *ast.ForStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.CaseClause, *ast.CommClause:
+		return true
 	}
-	if r.rest {
-		return args[r.param:]
+	return false
+}
+
+// declares reads all of c when c declares names.
+func (w *envWalk) declares(c ast.Node, names envScope) bool {
+	switch c := c.(type) {
+	case *ast.ValueSpec:
+		left := make([]ast.Expr, len(c.Names))
+		for i, name := range c.Names {
+			left[i] = name
+		}
+		w.assign(left, c.Values, names)
+	case *ast.AssignStmt:
+		w.assign(c.Lhs, c.Rhs, names)
+	case *ast.RangeStmt:
+		w.walk(c.X, names)
+		in := maps.Clone(names)
+		in.bind(c.Key, nil)
+		in.bind(c.Value, names.value(c.X))
+		w.walk(c.Body, in)
+	case *ast.FuncLit:
+		in := maps.Clone(names)
+		for _, field := range c.Type.Params.List {
+			for _, name := range field.Names {
+				in.bind(name, nil)
+			}
+		}
+		w.walk(c.Body, in)
+	default:
+		return false
 	}
-	return args[r.param : r.param+1]
+	return true
+}
+
+func (w *envWalk) assign(left, right []ast.Expr, names envScope) {
+	for _, e := range right {
+		w.walk(e, names)
+	}
+	names.bindAll(left, right)
+}
+
+func (w *envWalk) call(n *ast.CallExpr, names envScope) {
+	callee := w.file.key(n.Fun)
+	for _, r := range w.scan.readers[callee] {
+		args := n.Args[min(r.param, len(n.Args)):]
+		if !r.rest {
+			args = args[:min(1, len(args))]
+		}
+		for _, arg := range args {
+			if e := names.value(arg); e != nil {
+				w.args = append(w.args, envArg{e, n.Pos(), envKeyDir(callee)})
+			}
+		}
+	}
 }
 
 // reads lists every read of a setting. A package that declares both the
