@@ -459,80 +459,79 @@ func ruleInsecureCookie(p *contracts.Pass, src lintSource) []contracts.Diagnosti
 	var out []contracts.Diagnostic
 	aliases := importAliases(src.file)
 	ast.Inspect(src.file, func(n ast.Node) bool {
-		lit, ok := n.(*ast.CompositeLit)
-		if !ok {
-			return true
+		if lit, alias, ok := cookieLiteral(n, aliases); ok {
+			out = append(out, insecureCookie(p, src, lit, alias)...)
 		}
-		sel, ok := lit.Type.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Cookie" {
-			return true
-		}
-		pkg, isIdent := sel.X.(*ast.Ident)
-		if !isIdent || (aliases[pkg.Name] != "net/http" && (pkg.Name != "http" || aliases["http"] != "")) {
-			return true
-		}
-		set := map[string]bool{}
-		emptyValue, negativeMaxAge := false, false
-		for _, elt := range lit.Elts {
-			kv, isKV := elt.(*ast.KeyValueExpr)
-			if !isKV {
-				continue
-			}
-			key, isIdent := kv.Key.(*ast.Ident)
-			if !isIdent {
-				continue
-			}
-			switch key.Name {
-			case "Value":
-				if s, litOK := stringLit(kv.Value); litOK && s == "" {
-					emptyValue = true
-				}
-			case "MaxAge":
-				if unary, isUnary := kv.Value.(*ast.UnaryExpr); isUnary && unary.Op == token.SUB {
-					negativeMaxAge = true
-				}
-			}
-			if val, isBool := kv.Value.(*ast.Ident); isBool && val.Name == "false" {
-				continue
-			}
-			set[key.Name] = true
-		}
-		if !set["Value"] || (emptyValue && negativeMaxAge) {
-			return true
-		}
-		var missing []string
-		for _, want := range []string{"HttpOnly", "Secure", "SameSite"} {
-			if !set[want] {
-				missing = append(missing, want)
-			}
-		}
-		if len(missing) == 0 {
-			return true
-		}
-		pos := p.Position(lit.Pos())
-		if hasLegacyAnnotation(src.lines, src.comments, pos.Line, "insecure-cookie:") {
-			return true
-		}
-		d := diag(p, contracts.RuleInsecureCookie, src.rel, lit.Pos(),
-			fmt.Sprintf("cookie is missing %s", strings.Join(missing, ", ")))
-		d.Evidence = map[string]string{"missing": strings.Join(missing, ",")}
-		d.Fix = cookieFix(p, src.rel, lit, missing, httpAlias(sel))
-		out = append(out, d)
 		return true
 	})
 	return out
 }
 
-func httpAlias(sel *ast.SelectorExpr) string {
-	if id, ok := sel.X.(*ast.Ident); ok {
-		return id.Name
+func cookieLiteral(n ast.Node, aliases map[string]string) (lit *ast.CompositeLit, alias string, ok bool) {
+	if lit, ok = n.(*ast.CompositeLit); !ok {
+		return nil, "", false
 	}
-	return "http"
+	sel, ok := lit.Type.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Cookie" {
+		return nil, "", false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || aliases[pkg.Name] != "net/http" {
+		return nil, "", false
+	}
+	return lit, pkg.Name, true
 }
 
-// cookieFix inserts the missing attributes before the closing brace; Apply gofmts the result.
-func cookieFix(p *contracts.Pass, rel string, lit *ast.CompositeLit, missing []string, alias string) *contracts.SuggestedFix {
-	if len(lit.Elts) == 0 || !lit.Rbrace.IsValid() {
+func insecureCookie(p *contracts.Pass, src lintSource, lit *ast.CompositeLit, alias string) []contracts.Diagnostic {
+	fields := cookieFields(lit)
+	var missing []string
+	for _, want := range []string{"HttpOnly", "Secure", "SameSite"} {
+		if kv := fields[want]; kv == nil || isFalse(kv.Value) {
+			missing = append(missing, want)
+		}
+	}
+	if len(missing) == 0 || fields["Value"] == nil || deletesCookie(fields) ||
+		hasLegacyAnnotation(src.lines, src.comments, p.Position(lit.Pos()).Line, "insecure-cookie:") {
+		return nil
+	}
+	d := diag(p, contracts.RuleInsecureCookie, src.rel, lit.Pos(),
+		fmt.Sprintf("cookie is missing %s", strings.Join(missing, ", ")))
+	d.Evidence = map[string]string{"missing": strings.Join(missing, ",")}
+	d.Fix = cookieFix(p, src.rel, lit, fields, missing, alias)
+	return []contracts.Diagnostic{d}
+}
+
+func cookieFields(lit *ast.CompositeLit) map[string]*ast.KeyValueExpr {
+	fields := map[string]*ast.KeyValueExpr{}
+	for _, elt := range lit.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			if key, ok := kv.Key.(*ast.Ident); ok {
+				fields[key.Name] = kv
+			}
+		}
+	}
+	return fields
+}
+
+func isFalse(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == "false"
+}
+
+func deletesCookie(fields map[string]*ast.KeyValueExpr) bool {
+	maxAge := fields["MaxAge"]
+	if maxAge == nil {
+		return false
+	}
+	value, isLit := stringLit(fields["Value"].Value)
+	unary, isUnary := maxAge.Value.(*ast.UnaryExpr)
+	return isLit && value == "" && isUnary && unary.Op == token.SUB
+}
+
+// cookieFix sets an attribute written as false in place and adds the absent ones before the closing brace; Apply gofmts the result.
+func cookieFix(p *contracts.Pass, rel string, lit *ast.CompositeLit, fields map[string]*ast.KeyValueExpr, missing []string, alias string) *contracts.SuggestedFix {
+	src, ok := p.Source(rel)
+	if !ok || !lit.Rbrace.IsValid() {
 		return nil
 	}
 	values := map[string]string{
@@ -540,45 +539,46 @@ func cookieFix(p *contracts.Pass, rel string, lit *ast.CompositeLit, missing []s
 		"Secure":   "true",
 		"SameSite": alias + ".SameSiteLaxMode",
 	}
-	var b strings.Builder
-	last := lit.Elts[len(lit.Elts)-1]
-	if !hasTrailingComma(p, rel, last.End(), lit.Rbrace) {
-		b.WriteString(",")
+	var edits []contracts.TextEdit
+	var absent strings.Builder
+	for _, name := range missing {
+		kv := fields[name]
+		if kv == nil {
+			absent.WriteString("\n" + name + ": " + values[name] + ",")
+			continue
+		}
+		start, value, end := p.Position(kv.Pos()).Offset, p.Position(kv.Value.Pos()).Offset, p.Position(kv.End()).Offset
+		edits = append(edits, contracts.TextEdit{
+			File: rel, Start: start, End: end, Old: string(src[start:end]), New: string(src[start:value]) + values[name],
+		})
 	}
-	for _, field := range missing {
-		b.WriteString("\n" + field + ": " + values[field] + ",")
+	if absent.Len() > 0 {
+		tail := cookieTailEdit(p, rel, src, lit, absent.String())
+		if tail == nil {
+			return nil
+		}
+		edits = append(edits, *tail)
 	}
-	b.WriteString("\n")
-
-	offset := p.Position(lit.Rbrace).Offset
-	if offset <= 0 {
-		return nil
-	}
-	src, ok := p.Source(rel)
-	anchorStart := p.Position(last.End()).Offset
-	if !ok || anchorStart <= 0 || anchorStart > offset || offset+1 > len(src) {
-		return nil
-	}
-	tail := string(src[anchorStart : offset+1])
 	return &contracts.SuggestedFix{
 		Description: fmt.Sprintf("add %s to the cookie", strings.Join(missing, ", ")),
-		Edits: []contracts.TextEdit{{
-			File: rel, Start: anchorStart, End: offset + 1, Old: tail,
-			New: strings.TrimSuffix(tail, "}") + b.String() + "}",
-		}},
+		Edits:       edits,
 	}
 }
 
-func hasTrailingComma(p *contracts.Pass, rel string, from, to token.Pos) bool {
-	body, ok := p.Source(rel)
-	if !ok {
-		return false
+func cookieTailEdit(p *contracts.Pass, rel string, src []byte, lit *ast.CompositeLit, fields string) *contracts.TextEdit {
+	start, end := p.Position(lit.Elts[len(lit.Elts)-1].End()).Offset, p.Position(lit.Rbrace).Offset+1
+	if start <= 0 || start >= end || end > len(src) {
+		return nil
 	}
-	start, end := p.Position(from).Offset, p.Position(to).Offset
-	if start < 0 || end > len(body) || start >= end {
-		return false
+	tail := string(src[start:end])
+	comma := ","
+	if strings.Contains(stripComments(tail), ",") {
+		comma = ""
 	}
-	return strings.Contains(string(body[start:end]), ",")
+	return &contracts.TextEdit{
+		File: rel, Start: start, End: end, Old: tail,
+		New: strings.TrimSuffix(tail, "}") + comma + fields + "\n}",
+	}
 }
 
 // GOFASTR1405: secret assigned from a literal.
