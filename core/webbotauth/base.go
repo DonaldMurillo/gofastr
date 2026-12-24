@@ -6,6 +6,8 @@ import (
 	"net/textproto"
 	"net/url"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 type requestCtx struct {
@@ -28,16 +30,13 @@ type responseCtx struct {
 func newRequestCtx(r *http.Request) *requestCtx {
 	scheme := r.URL.Scheme
 	if scheme == "" {
-		scheme = "http"
-		if r.TLS != nil {
-			scheme = "https"
-		}
+		scheme, _ = clientip.Scheme(r, clientip.TrustedFrom(r.Context()))
 	}
 	authority := normalizeAuthority(r.Host, scheme)
 	path := r.URL.EscapedPath()
 	query := r.URL.RawQuery
 	reqTarget := path
-	if query != "" {
+	if query != "" || r.URL.ForceQuery {
 		reqTarget += "?" + query
 	}
 	targetURI := scheme + "://" + authority + reqTarget
@@ -270,11 +269,15 @@ func derivedComponentValue(req *requestCtx, name string, p sfParams) (string, er
 }
 
 func queryParamValue(rawQuery, name string) (string, error) {
+	decoded, err := url.QueryUnescape(name)
+	if err != nil || urlencodedEncode(decoded) != name {
+		return "", fmt.Errorf("@query-param name %q is not a percent-encoded parameter name", name)
+	}
 	values, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		return "", fmt.Errorf("query parse: %w", err)
 	}
-	vs, ok := values[name]
+	vs, ok := values[decoded]
 	if !ok || len(vs) == 0 {
 		return "", fmt.Errorf("query parameter %q not present", name)
 	}
@@ -352,59 +355,32 @@ func combineFieldValues(values []string) string {
 }
 
 func strictSerializeField(s string) (string, error) {
-	if _, err := parseSFDictionary(s); err == nil {
-		return serializeDictionaryString(s)
+	if list, err := parseSFList(s); err == nil {
+		return serializeSFList(list)
 	}
-	if it, err := parseSFItem(s); err == nil {
-		return serializeItem(*it), nil
-	}
-	p := &sfParser{s: s}
-	var items []sfItem
-	p.skipOWS()
-	if p.eof() {
-		return "", fmt.Errorf("empty structured field")
-	}
-	for {
-		it, err := p.parseItem()
-		if err != nil {
-			return "", fmt.Errorf("not a parseable structured field")
-		}
-		items = append(items, *it)
-		p.skipOWS()
-		if p.eof() {
-			break
-		}
-		if p.peek() != ',' {
-			return "", fmt.Errorf("not a parseable structured field")
-		}
-		p.pos++
-		p.skipOWS()
-		if p.eof() {
-			return "", fmt.Errorf("trailing comma in structured field")
-		}
-	}
-	return serializeList(items), nil
-}
-
-func serializeDictionaryString(s string) (string, error) {
 	d, err := parseSFDictionary(s)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("not a parseable structured field")
 	}
+	return serializeSFDictionary(d)
+}
+
+func serializeSFDictionary(d *sfDictionary) (string, error) {
 	var b strings.Builder
 	for i, m := range d.members {
 		if i > 0 {
 			b.WriteString(", ")
 		}
 		b.WriteString(m.key)
-		if !m.bare {
-			b.WriteByte('=')
-			if m.item != nil {
-				writeItem(&b, *m.item)
-			} else if m.list != nil {
-				b.WriteString(serializeInnerList(*m.list))
-			}
+		if m.item != nil && m.item.typ == sfBool && m.item.b {
+			writeParams(&b, m.item.p)
+			continue
 		}
+		v, err := serializeMemberValue(&m)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString("=" + v)
 	}
 	return b.String(), nil
 }

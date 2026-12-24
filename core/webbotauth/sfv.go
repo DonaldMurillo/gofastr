@@ -70,7 +70,6 @@ type sfMember struct {
 	key  string
 	item *sfItem      // set when the value is an Item
 	list *sfInnerList // set when the value is an Inner List
-	bare bool
 }
 
 type sfDictionary struct{ members []sfMember }
@@ -118,32 +117,59 @@ func (p *sfParser) skipOWS() {
 	}
 }
 
-func parseSFDictionary(s string) (*sfDictionary, error) {
-	p := &sfParser{s: s}
-	d := &sfDictionary{}
+func (p *sfParser) parseMembers(one func() error) error {
 	p.skipOWS()
 	if p.eof() {
-		return d, nil
+		return nil
 	}
 	for {
-		m, err := p.parseMember()
-		if err != nil {
-			return nil, err
+		if err := one(); err != nil {
+			return err
 		}
-		d.set(*m)
 		p.skipOWS()
 		if p.eof() {
-			return d, nil
+			return nil
 		}
 		if p.peek() != ',' {
-			return nil, errSF
+			return errSF
 		}
 		p.pos++
 		p.skipOWS()
 		if p.eof() { // trailing comma
-			return nil, errSF
+			return errSF
 		}
 	}
+}
+
+func parseSFDictionary(s string) (*sfDictionary, error) {
+	p := &sfParser{s: s}
+	d := &sfDictionary{}
+	err := p.parseMembers(func() error {
+		m, err := p.parseMember()
+		if err != nil {
+			return err
+		}
+		d.set(*m)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+func parseSFList(s string) ([]sfMember, error) {
+	p := &sfParser{s: s}
+	var list []sfMember
+	err := p.parseMembers(func() error {
+		var m sfMember
+		if err := p.parseValue(&m); err != nil {
+			return err
+		}
+		list = append(list, m)
+		return nil
+	})
+	return list, err
 }
 
 func (p *sfParser) parseMember() (*sfMember, error) {
@@ -151,30 +177,27 @@ func (p *sfParser) parseMember() (*sfMember, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.skipOWS() // RFC 9651 allows SP after the key before '='
 	m := &sfMember{key: key}
-	if p.eof() || p.peek() != '=' {
-		m.bare = true
+	params, err := p.parseParams()
+	if err != nil {
+		return nil, err
+	}
+	p.skipOWS() // RFC 9651 allows SP after the key before '='
+	if p.eof() || p.peek() != '=' || !params.empty() {
+		m.item = &sfItem{typ: sfBool, b: true, p: params}
 		return m, nil
 	}
 	p.pos++
-	if p.eof() {
-		return nil, errSF
-	}
-	if p.peek() == '(' {
-		il, err := p.parseInnerList()
-		if err != nil {
-			return nil, err
-		}
-		m.list = il
+	return m, p.parseValue(m)
+}
+
+func (p *sfParser) parseValue(m *sfMember) (err error) {
+	if !p.eof() && p.peek() == '(' {
+		m.list, err = p.parseInnerList()
 	} else {
-		it, err := p.parseItem()
-		if err != nil {
-			return nil, err
-		}
-		m.item = it
+		m.item, err = p.parseItem()
 	}
-	return m, nil
+	return err
 }
 
 func parseSFItem(s string) (*sfItem, error) {
@@ -257,18 +280,14 @@ func (p *sfParser) parseBareItem() (*sfItem, error) {
 		}
 		it.bs = b
 	case c == '?':
-		it.typ = sfBool
-		p.pos++
-		if p.eof() || (p.peek() != '0' && p.peek() != '1') {
-			return nil, errSF
+		if err := p.parseBool(it); err != nil {
+			return nil, err
 		}
-		it.b = p.peek() == '1'
-		p.pos++
 	case c == '-' || (c >= '0' && c <= '9'):
 		if err := p.parseNumber(it); err != nil {
 			return nil, err
 		}
-	case isAlpha(c):
+	case isAlpha(c) || c == '*':
 		it.typ = sfToken
 		s, err := p.parseToken()
 		if err != nil {
@@ -279,6 +298,16 @@ func (p *sfParser) parseBareItem() (*sfItem, error) {
 		return nil, errSF
 	}
 	return it, nil
+}
+
+func (p *sfParser) parseBool(it *sfItem) error {
+	p.pos++
+	if p.eof() || (p.peek() != '0' && p.peek() != '1') {
+		return errSF
+	}
+	it.typ, it.b = sfBool, p.peek() == '1'
+	p.pos++
+	return nil
 }
 
 func (p *sfParser) parseNumber(it *sfItem) error {
@@ -382,7 +411,7 @@ func (p *sfParser) parseByteSeq() ([]byte, error) {
 
 func (p *sfParser) parseToken() (string, error) {
 	start := p.pos
-	for !p.eof() && isTChar(p.peek()) {
+	for !p.eof() && (isTChar(p.peek()) || p.peek() == ':' || p.peek() == '/') {
 		p.pos++
 	}
 	if p.pos == start {
@@ -514,6 +543,18 @@ func serializeList(items []sfItem) string {
 	return b.String()
 }
 
+func serializeSFList(list []sfMember) (string, error) {
+	out := make([]string, len(list))
+	for i := range list {
+		s, err := serializeMemberValue(&list[i])
+		if err != nil {
+			return "", err
+		}
+		out[i] = s
+	}
+	return strings.Join(out, ", "), nil
+}
+
 func serializeInnerList(il sfInnerList) string {
 	var b strings.Builder
 	b.WriteByte('(')
@@ -529,9 +570,6 @@ func serializeInnerList(il sfInnerList) string {
 }
 
 func serializeMemberValue(m *sfMember) (string, error) {
-	if m.bare {
-		return "?1", nil
-	}
 	if m.item != nil {
 		return serializeItem(*m.item), nil
 	}
