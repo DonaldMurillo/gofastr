@@ -82,7 +82,7 @@ func nodeWithProp(kind, prop, name string) (world.Node, string) {
 	}{
 		"gap": {"xl", "ui.GapXL"}, "align": {"center", "ui.AlignCenter"}, "justify": {"between", "ui.JustifyBetween"},
 		"no_wrap": {true, "NoWrap: true"}, "min": {"9rem", `"9rem"`}, "href": {"/marker", "/marker"},
-		"heading_level": {float64(3), "HeadingLevel: 3"}, "external": {true, "External: true"}, "value": {float64(4217), `"4217"`},
+		"heading_level": {float64(3), "HeadingLevel: 3"}, "external": {true, "External: true"}, "value": {float64(1234567), `"1234567"`},
 	}
 	v, ok := values[prop]
 	if !ok {

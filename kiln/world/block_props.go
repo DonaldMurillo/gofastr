@@ -1,6 +1,10 @@
 package world
 
-import "strings"
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
 
 // BlockPropNames maps each design-system kind to the props the preview draws and the names each answers to, the first set winning.
 var BlockPropNames = map[string]map[string][]string{
@@ -39,6 +43,14 @@ var BlockPropNames = map[string]map[string][]string{
 
 // BlockKind is the spelling of kind that BlockPropNames is keyed by.
 func BlockKind(kind string) string { return strings.ToLower(strings.TrimSpace(kind)) }
+
+// PropText is v as a block shows it: a number in digits, never as 1e+06.
+func PropText(v any) string {
+	if f, ok := v.(float64); ok {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
+}
 
 // BlockProps returns n's set props under their BlockPropNames keys; it is empty for any other kind.
 func BlockProps(n Node) map[string]any {
