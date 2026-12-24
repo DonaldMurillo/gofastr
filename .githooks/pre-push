@@ -34,14 +34,28 @@ fail() { printf "  ${RED}✗${NC} %s\n" "$1"; }
 # push that ONLY deletes remote branches ships no code, so there is
 # nothing for the gate to test, skip it. Any line with a real local
 # sha keeps the full gate.
+#
+# No commit the remote lacks may link a Claude session. This runs first and
+# has no skip: once pushed to a public repository, a link cannot be recalled.
+remote=$1
+if ! git remote get-url "$1" >/dev/null 2>&1; then
+  # Pushed by address: the remote that has it, or origin, whose commits are public.
+  remote=origin
+  for name in $(git remote); do
+    if git remote get-url --push --all "$name" | grep -qxF -- "$2"; then remote=$name; fi
+  done
+fi
 ZERO=0000000000000000000000000000000000000000
 only_deletions=""
-while read -r _local_ref local_sha _remote_ref _remote_sha; do
+while read -r _local_ref local_sha _remote_ref remote_sha; do
   [ -z "$local_sha" ] && continue
   if [ "$local_sha" = "$ZERO" ]; then
     only_deletions="${only_deletions:-yes}"
   else
     only_deletions="no"
+    # What the branch already holds there, when this clone has that commit.
+    there=$(git rev-parse -q --verify "$remote_sha^{commit}") || there=--remotes=$remote
+    "${0%/*}/../scripts/session-links.sh" commits "$local_sha" --not "--remotes=$remote" "$there" || exit 1
   fi
 done
 if [ "$only_deletions" = "yes" ]; then
