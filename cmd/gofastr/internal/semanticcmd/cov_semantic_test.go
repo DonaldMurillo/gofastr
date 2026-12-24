@@ -342,6 +342,24 @@ func TestEmbedRemoteQueryAndStats(t *testing.T) {
 	}
 }
 
+func TestRemoteURLMayEndInASlash(t *testing.T) {
+	covT_embedSandbox(t)
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Write([]byte(`{"hits":[]}`))
+	}))
+	defer srv.Close()
+	t.Setenv("GOFASTR_URL", srv.URL+"/")
+	clitest.CovT_capStdout(t, func() {
+		RunSemantic([]string{"query", "x"})
+		RunSemantic([]string{"stats"})
+	})
+	if got := strings.Join(paths, " "); got != "/semantic/query /semantic/stats" {
+		t.Errorf("requests with a trailing slash in GOFASTR_URL went to %q", got)
+	}
+}
+
 // A remote hit's metadata past 2^53 prints with its digits: decoding the
 // peer's response into map[string]any read it as a float64 and printed
 // 9007199254740992.

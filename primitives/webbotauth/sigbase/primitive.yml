@@ -39,3 +39,8 @@ invariants:
     enforced_by:
       - test: core/webbotauth.TestSignedStructuredFieldsVerify
       - test: core/webbotauth.TestMalformedStructuredFieldsRefused
+  - id: sf-text-that-reads-both-ways
+    rule: A field covered with ;sf whose text is both a valid List and a valid Dictionary is read as a List and keeps a repeated member, except Priority and CDN-Cache-Control, Dictionaries whose members can all stand without a value, where a repeated member counts once.
+    enforced_by:
+      - test: core/webbotauth.TestSignedDictionaryFieldCountsARepeatedMemberOnce
+      - test: core/webbotauth.TestSignedStructuredFieldsVerify

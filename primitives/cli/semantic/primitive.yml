@@ -29,6 +29,14 @@ invariants:
       - test: cmd/gofastr/internal/semanticcmd.TestEmbedQueryFlagParsing
       - test: cmd/gofastr/internal/semanticcmd.TestSemanticLiteralHelpQuery
       - test: cmd/gofastr/internal/semanticcmd.TestSemanticUsageErrorsExitTwoOnStderr
+  - id: stats-and-clear-take-no-arguments
+    rule: stats and clear work on the current directory's index only, so any argument after them exits 2 without reading or clearing an index, except --json after stats, whose output is JSON with or without it.
+    enforced_by:
+      - test: cmd/gofastr/internal/semanticcmd.TestClearAndStatsRefuseArguments
+  - id: gofastr-url-may-end-in-a-slash
+    rule: query and stats reach the same /semantic/* paths whether or not GOFASTR_URL ends in a slash.
+    enforced_by:
+      - test: cmd/gofastr/internal/semanticcmd.TestRemoteURLMayEndInASlash
   - id: embedder-from-env
     rule: SEMANTIC_BACKEND=ollama selects the Ollama embedder and anything else the stub; EMBED_BACKEND is read only when SEMANTIC_BACKEND is unset, with a deprecation warning.
     enforced_by:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/battery/semantic"
@@ -83,4 +84,21 @@ func TestClearKeepsLockFile(t *testing.T) {
 	if s := r.Stats(); s.Docs != 0 {
 		t.Fatalf("index after clear has %d docs, want 0", s.Docs)
 	}
+}
+
+func TestClearAndStatsRefuseArguments(t *testing.T) {
+	covT_embedSandbox(t)
+	clitest.CovT_capStdout(t, func() { RunSemantic([]string{"index", "."}) })
+	code, stderr := clitest.CovT_capUsage(t, func() { RunSemantic([]string{"clear", "../other"}) })
+	if code != 2 || !strings.Contains(stderr, "../other") {
+		t.Errorf("clear ../other: exit %d, stderr %q; want exit 2 naming the argument", code, stderr)
+	}
+	if out := clitest.CovT_capStdout(t, func() { RunSemantic([]string{"stats"}) }); !strings.Contains(out, `"docs": 1`) {
+		t.Errorf("clear ../other emptied the index of the current directory: %s", out)
+	}
+	if out := clitest.CovT_capStdout(t, func() { RunSemantic([]string{"stats", "--json"}) }); !strings.Contains(out, `"docs": 1`) {
+		t.Errorf("stats --json printed %q, want the index's numbers", out)
+	}
+	assertSemanticJSONError(t, []string{"stats", "../other"}, 2)
+	assertSemanticJSONError(t, []string{"stats", "--json", "../other"}, 2)
 }
