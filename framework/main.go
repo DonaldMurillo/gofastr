@@ -17,6 +17,7 @@ import (
 
 	coremig "github.com/DonaldMurillo/gofastr/core/migrate"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 )
 
 // WithMigrations has the app apply versioned migrations: register adds
@@ -252,7 +253,7 @@ func runMainFunc(build func() (*App, string, error), argv []string, stdout, stde
 	}
 	app, addr, stack, err := buildSafe(build)
 	if err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", cmd.name, err)
+		fmt.Fprintf(stderr, "%s: %v\n", cmd.name, dsnredact.Error(err))
 		_, _ = stderr.Write(stack)
 		return 1
 	}
@@ -322,7 +323,7 @@ var errStoppedBeforeWritten = errors.New("stopped before the migration was writt
 // setup or battery Init (e.g. admin SavedViews, auth Init) still runs.
 func runMigrateGenerate(app *App, cmd mainCommand, stdout, stderr io.Writer) (code int) {
 	fail := func(err error) int {
-		fmt.Fprintf(stderr, "%s migrate generate: %v\n", cmd.name, err)
+		fmt.Fprintf(stderr, "%s migrate generate: %v\n", cmd.name, dsnredact.Error(err))
 		return 1
 	}
 	admitted, err := app.admit(context.Background(), servicesHost{})
