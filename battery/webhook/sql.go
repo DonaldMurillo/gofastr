@@ -256,6 +256,11 @@ func rewriteSQLiteTime(db *sql.DB, table, id string, fix query.TimeFix) error {
 }
 
 func (s *SQLStore) liftZeroRevisions(ctx context.Context) error {
+	if s.dialect == "postgres" {
+		if _, err := s.db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN revision SET DEFAULT 1", s.subTable)); err != nil {
+			return err
+		}
+	}
 	var zeros bool
 	if err := s.db.QueryRowContext(ctx, fmt.Sprintf(
 		"SELECT EXISTS (SELECT 1 FROM %s WHERE revision = 0)", s.subTable)).Scan(&zeros); err != nil || !zeros {
