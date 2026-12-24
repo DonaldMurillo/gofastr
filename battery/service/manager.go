@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/childexit"
 	"io"
 	"os/exec"
 	"runtime"
@@ -73,7 +74,7 @@ func (execTools) output(name string, args ...string) ([]byte, error) {
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	if err := childexit.Err(cmd.Run()); err != nil {
 		return append(out.Bytes(), stderr.Bytes()...), err
 	}
 	return out.Bytes(), nil

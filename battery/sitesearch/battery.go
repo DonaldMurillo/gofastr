@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -168,10 +169,7 @@ func (b *Battery) Refresh(ctx context.Context) error {
 		return err
 	}
 	defer b.unlockBuild()
-	idx, files, err := b.render(ctx)
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.settle(ctx, idx, files, err)
+	_, _, err := b.renderAndSettle(ctx)
 	return err
 }
 
@@ -206,11 +204,19 @@ func (b *Battery) current(ctx context.Context) (*Index, map[string][]byte, error
 	if retry {
 		return nil, nil, failed
 	}
-	idx, files, err := b.render(ctx)
-	b.mu.Lock()
-	b.settle(ctx, idx, files, err)
-	b.mu.Unlock()
-	return idx, files, err
+	return b.renderAndSettle(ctx)
+}
+
+var errBuildPanicked = errors.New("sitesearch: index build panicked")
+
+func (b *Battery) renderAndSettle(ctx context.Context) (idx *Index, files map[string][]byte, err error) {
+	err = errBuildPanicked
+	defer func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.settle(ctx, idx, files, err)
+	}()
+	return b.render(ctx)
 }
 
 func (b *Battery) settle(ctx context.Context, idx *Index, files map[string][]byte, err error) {
@@ -253,11 +259,7 @@ func (b *Battery) rebuild() {
 			return
 		}
 		defer b.unlockBuild()
-		idx, files, err := b.render(ctx)
-		b.mu.Lock()
-		b.settle(ctx, idx, files, err)
-		b.mu.Unlock()
-		if err != nil && ctx.Err() == nil {
+		if _, _, err := b.renderAndSettle(ctx); err != nil && ctx.Err() == nil {
 			app.Logger().Warn("sitesearch: index rebuild failed; serving the old index", "err", err)
 		}
 	}()

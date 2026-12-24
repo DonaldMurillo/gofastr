@@ -17,7 +17,7 @@ func TestTailWindowStartsAtCompleteLine(t *testing.T) {
 	if err := os.WriteFile(path, []byte(first+last), 0600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := tailFileWithWindow(path, 1, int64(len(last)))
+	got, _, err := tailFileWithWindow(t.Context(), path, 1, int64(len(last)), keepAll)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("tail = %v, %v; want the complete last line", got, err)
 	}
@@ -36,7 +36,7 @@ func TestDecodedLogsSkipNullEntries(t *testing.T) {
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := tailFile(path, 2)
+	got, _, err := tailFile(t.Context(), path, 2, 1<<20, keepAll)
 	if err != nil || len(got) != 1 || got[0] == nil {
 		t.Errorf("tail = %v, %v; want only the record", got, err)
 	}
