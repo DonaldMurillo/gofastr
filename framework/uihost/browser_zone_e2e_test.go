@@ -116,6 +116,7 @@ func (p choicePage) RenderCtx(ctx context.Context) render.HTML {
 		render.Tag("button", map[string]string{"id": "other", "type": "button", "tabindex": "-1"}, render.Text("Other")),
 		render.Tag("form", nil, render.VoidTag("input", map[string]string{"id": "name", "aria-label": "Name", "value": "Ada"})),
 		render.HTML(strings.Repeat("<p>A line of the page.</p>", 60)),
+		render.Tag("p", map[string]string{"id": "end"}, render.Text("The end.")),
 		browserzone.Follow(ctx))
 }
 
@@ -239,6 +240,9 @@ func TestTimeChoiceKeepsEdits(t *testing.T) {
 	}
 	wait := chromedp.Sleep(900 * time.Millisecond)
 	if err := chromedp.Do(ctx, reads("1:00 PM"), typeName("input", "Grace"), pick("hours", "24"), wait, kept("Grace", "1:00 PM"),
+		// A reset another listener stops leaves the edits.
+		run(`const f = document.querySelector('form'); f.addEventListener('reset', (e) => e.preventDefault(), {once: true}); f.reset();`),
+		pick("zone", "UTC"), wait, kept("Grace", "1:00 PM"),
 		run(`document.querySelector('form').dispatchEvent(new CustomEvent('gofastr:formresult', {bubbles: true, detail: {ok: true}}))`),
 		pick("zone", "Asia/Tokyo"), reads("21:00"),
 		typeName("change", "Ada"), pick("zone", "UTC"), wait, kept("Ada", "21:00"),
@@ -257,6 +261,20 @@ func TestTimeChoiceDuringBack(t *testing.T) {
 		run(`__gofastr.invalidate('*'); history.back()`), until(`location.pathname === '/' && document.title.startsWith('Report')`),
 		pick("zone", "Asia/Tokyo"), until(`document.title.startsWith('Choice')`), reads("21:00"), chromedp.Sleep(200*time.Millisecond),
 		until(`scrollY === 500`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A jump to a #fragment made while the page is being redrawn stays where it went.
+func TestTimeChoiceDuringAJump(t *testing.T) {
+	ctx, _ := choiceSite(t, browserzone.Display{})
+	if err := chromedp.Do(ctx, reads("1:00 PM"), run(`location.hash = 'at'`), pick("hours", "24"),
+		run(`document.getElementById('end').scrollIntoView(); location.hash = 'end'; window.jumped = scrollY`), until(`window.jumped > 100`),
+		reads("13:00"), chromedp.Sleep(200*time.Millisecond), until(`scrollY === window.jumped`),
+		// Any other refresh, and a page opened meanwhile, scroll to their fragment as before.
+		run(`scrollTo(0, 0); __gofastr.refresh()`), until(`scrollY === window.jumped`),
+		run(`scrollTo(0, 0)`), pick("hours", "24"), run(`__gofastr.navigate('/report#end')`),
+		until(`document.title.startsWith('Report')`), chromedp.Sleep(200*time.Millisecond), until(`scrollY === window.jumped`)); err != nil {
 		t.Fatal(err)
 	}
 }

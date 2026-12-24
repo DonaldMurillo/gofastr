@@ -10,7 +10,7 @@
   const NS = window.__gofastr ||= {};
   if (NS.loadedModules?.browserzone) return;
   (NS.loadedModules ||= {}).browserzone = true;
-  let tried = '', held = null, back = '', at = null;
+  let tried = '', held = null, back = '', ours = false;
   const edited = new Set();
   function save(name, value) {
     const pair = encodeURIComponent(name) + '=' + encodeURIComponent(value);
@@ -33,7 +33,7 @@
     }
     for (const f of edited) if (!f.isConnected) edited.delete(f);
     if (edited.size) return;
-    at = location.hash && [scrollX, scrollY];
+    ours = true;
     NS._navEpoch++;
     NS.refresh();
   }
@@ -70,23 +70,25 @@
   }
   document.addEventListener('input', edit, true);
   document.addEventListener('change', edit, true);
-  document.addEventListener('reset', (e) => edited.delete(e.target));
+  window.addEventListener('reset', (e) => { if (!e.defaultPrevented) edited.delete(e.target); });
   document.addEventListener('gofastr:formresult', (e) => {
     if (e.detail?.ok !== false) edited.delete(e.target);
   });
   // The redraw replaces what has the focus, the select or what the reader
   // went on to, so its successor takes it. The router's own focus on the
-  // fresh page is not the reader's. Nor is its scroll to a #fragment.
+  // fresh page is not the reader's. Nor is its scroll to a #fragment, which
+  // it makes after this event.
   document.addEventListener('focusin', (e) => {
     if (!held?.isConnected || e.target.matches('main,[data-cui-layout-slot]')) return;
     held = e.target;
     back = held.id && '#' + CSS.escape(held.id);
   });
   window.addEventListener('gofastr:navigate', (e) => {
-    const was = held, y = at, d = e.detail;
-    held = at = null;
-    if (d.path !== d.prevPath) return;
-    if (y) NS._settleScroll(() => scrollTo(...y));
+    const was = held, redrawn = ours && e.detail.path === e.detail.prevPath, x = scrollX, y = scrollY;
+    held = null;
+    ours = false;
+    if (!redrawn) return;
+    if (location.hash) NS._settleScroll(() => scrollTo(x, y));
     const el = was?.isConnected ? was : was && back && document.querySelector(back);
     (el && !el.matches('select') && el.querySelector('select') || el)?.focus({ preventScroll: true });
   });
