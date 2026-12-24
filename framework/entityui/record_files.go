@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/file"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/fieldtext"
 )
 
 const uploadMaxMB = int(file.MaxProcessFileSize >> 20)
@@ -58,7 +59,12 @@ func (u *UI) fileValue(f schema.Field, label, val string, size ui.ThumbnailSize)
 	return ui.Link(ui.LinkConfig{Href: href, Text: name})
 }
 
+func isFile(f schema.Field) bool { return f.Type == schema.Image || f.Type == schema.File }
+
 func (fb *formBuilder) uploadInput(ctx context.Context, f schema.Field, label, help, id, val string, required bool) render.HTML {
+	if fb.create && (required || val != fieldtext.Form(f, f.Default)) {
+		val = ""
+	}
 	accept := ""
 	if f.Type == schema.Image {
 		accept = strings.Join(file.ImageTypes, ",")

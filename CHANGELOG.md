@@ -30,10 +30,37 @@ few lines, and link the PR or the docs page for the rest.
 - The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
   whose record was that long looked as if it had never been logged.
 
+- **The admin's Related tab shows no "Couldn't load this section" box for an
+  entity that points at the record only through a `Hidden` or `NoQuery`
+  column.** An entity that also holds a visible key is listed by that one:
+  `ForeignKeyTo` returns a hidden key only when there is no other.
+
+- **A record's Related tab lists only entities that hold a key to it.** With
+  `HasMany` and `BelongsTo` declared on both sides, the admin gave each child
+  record a section that could not load, and opened the parent's New form over
+  it. `entity.ForeignKeyTo` answers which columns an entity holds for another.
+
 - **A chart grouped by a relation shows names, not ids.** The label is the
   related record's title, or its id when the caller cannot read that record.
   A number keeps its minus sign, and a date or yes/no value reads as it does
   in the list.
+
+- **A decimal input follows its column's scale.** Every one stepped by
+  0.0001, so the browser refused fine values a `NUMERIC(20,8)` column holds
+  and took ones a `NUMERIC(10,2)` column refuses. Lists round to that scale
+  too, so `NUMERIC(30,18)` shows all its digits.
+
+- **Duplicating a record with an image leaves out the image's previews.** The
+  copy got the original's variants, blurhash and placeholder without its
+  image, so saving it answered 400. `crud.DerivedColumns` names those columns.
+
+- **Duplicating a record asks for its uploaded image or file again.** The
+  form showed the original's, but saving the copy answered 400, or stored it
+  without the file when the field was optional.
+
+- **Duplicating a record keeps its empty text fields empty.** The copy's form
+  filled them with the field's default, so saving it stored a value the
+  original never had.
 
 - **A bulk action works on more than 1,000 selected records.** It answered
   500, and a list page of more than 1,000 rows showed none of its related
@@ -46,6 +73,10 @@ few lines, and link the PR or the docs page for the rest.
 - **The record drawer steps in the order its list shows.** With
   `ColumnsMenu`, a list ignores a sort on a column the reader hid, but the
   drawer's previous and next kept using it.
+
+- **The Replace form of a masked Decimal or Float field takes fractions.**
+  The record screen drew the input without a step, so the browser accepted
+  whole numbers only and refused `12.50`.
 
 ## [0.103.0] - 2026-12-24
 
