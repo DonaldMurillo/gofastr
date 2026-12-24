@@ -52,6 +52,10 @@ invariants:
     rule: Every Chrome starts with force-prefers-no-reduced-motion, so a window never prefers reduced motion unless its test asks through its own flags or CDP emulation.
     enforced_by:
       - test: internal/chromedptest.TestNormalMotionBaseline
+  - id: light-scheme-baseline
+    rule: Every Chrome starts preferring the light color scheme, whatever the host's own setting, unless its test asks for dark through CDP emulation or passes its own blink-settings flag, which replaces this one.
+    enforced_by:
+      - test: internal/chromedptest.TestLightSchemeBaseline
   - id: no-sharing-on-windows
     rule: On Windows, or with no sh, every Context call gets a private Chrome.
     enforced_by:

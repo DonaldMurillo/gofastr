@@ -13,6 +13,7 @@ import (
 
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 )
@@ -311,6 +312,28 @@ func TestNormalMotionBaseline(t *testing.T) {
 	}
 	if reduce {
 		t.Error("the window prefers reduced motion")
+	}
+}
+
+// TestLightSchemeBaseline: a window prefers light on a host set to dark,
+// and still prefers dark for a test that emulates it.
+func TestLightSchemeBaseline(t *testing.T) {
+	ctx := Context(t)
+	dark := `matchMedia("(prefers-color-scheme: dark)").matches`
+	var before, asked bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(originServer(t)),
+		EvalInto(dark, &before),
+		Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "dark"}}}),
+		EvalInto(dark, &asked),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if before {
+		t.Error("the window prefers dark")
+	}
+	if !asked {
+		t.Error("the window ignores a test that emulates dark")
 	}
 }
 
