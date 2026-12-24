@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/db"
@@ -95,6 +96,9 @@ func orderLockDB(t *testing.T) (*sql.DB, func(tx *sql.Tx, id string) error) {
 	app := framework.NewApp(framework.WithDB(pool))
 	RegisterAll(app)
 	if err := framework.AutoMigrate(pool, app.Registry); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.NewEntityUserStore(pool, "auth_users").EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := Needs.Check(ctx); err != nil {

@@ -18,7 +18,6 @@ type capability interface {
 	lend(*scope, *grant)
 }
 
-// grant is what Check worked out for one field of a row.
 type grant struct {
 	field   []int
 	effects []Effect
@@ -26,13 +25,15 @@ type grant struct {
 	stmt string // Query
 	into []int  // Query: the field each result column scans into
 
-	entity   string // Set and Read
+	entity   string // Set, Read, Create and Update
 	handler  *crud.CrudHandler
 	includes []string
 
 	table, key string // Set
 	columns    []string
 	exact      []bool // Set: columns SQLite may not store exactly
+
+	send func(context.Context, any) error
 }
 
 type lent struct {
@@ -53,7 +54,7 @@ func (l lent) use(ctx context.Context) (context.Context, db.Executor, error) {
 	if tx, ok := db.TxFromContext(ctx); ok {
 		return ctx, tx, nil
 	}
-	return ctx, l.s.db, nil
+	return ctx, l.s.app.db, nil
 }
 
 // Statement is a struct with one field per result column. SQL returns one
@@ -111,7 +112,7 @@ func (q Query[R]) each(ctx context.Context, args []any, more func(R) bool) error
 // Set writes only the columns C's fields name, on the entity its `of` tag names. It runs no hook and publishes no event.
 type Set[C any] struct{ lent }
 
-var errNoTx = errors.New("needs: a write needs the transaction of a hook")
+var errNoTx = errors.New("needs: this needs the transaction of a hook, an action or a job that sends nothing")
 
 func (w Set[C]) exec(ctx context.Context, stmt string, args []any) (found bool, err error) {
 	ctx, exec, err := w.use(ctx)

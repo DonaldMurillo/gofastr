@@ -1,10 +1,10 @@
 primitive: testapps.ecommerce
-summary: "ecommerce, the app generator's flagship: a storefront of five related entities, screens, endpoints, seed data and a theme declared once in gofastr.yml and emitted into app/ (committed, and compared with the generator's output), plus hand-written files: app/ordertotals derives every order's money server-side and reads its receipt through framework/experimental/needs, app/entities/order_totals_hooks.go registers it, and app/screen_order_receipt.go shows the receipt."
+summary: "ecommerce, the app generator's flagship: a storefront of five related entities, screens, endpoints, seed data and a theme declared once in gofastr.yml and emitted into app/ (committed, and compared with the generator's output), plus hand-written files: app/ordertotals derives every order's money server-side and reads its receipt, and app/orderactions orders again and mails a receipt, both through framework/experimental/needs; app/entities/order_totals_hooks.go and order_mail.go register them, and app/screen_order_receipt.go and order_actions.go show the receipt and its buttons."
 code:
   - internal/testapps/ecommerce/
 on_change:
-  - "app/ is generator output: change gofastr.yml or the generator and regenerate (cd internal/testapps/ecommerce && go run github.com/DonaldMurillo/gofastr/cmd/gofastr generate app gofastr.yml --force); only app/ordertotals, app/entities/order_totals_hooks.go, app/screen_order_receipt.go and the tests are edited by hand."
-  - Every order-integrity test in app/ skips under -short because it boots the storefront, and the lock tests in app/entities skip without TEST_POSTGRES_DSN, so a change to app/ordertotals is tested with go test ./internal/testapps/ecommerce/app/... run without -short and with TEST_POSTGRES_DSN set.
+  - "app/ is generator output: change gofastr.yml or the generator and regenerate (cd internal/testapps/ecommerce && go run github.com/DonaldMurillo/gofastr/cmd/gofastr generate app gofastr.yml --force); only app/ordertotals, app/orderactions, app/entities/order_totals_hooks.go, app/entities/order_mail.go, app/order_actions.go, app/screen_order_receipt.go and the tests are edited by hand."
+  - Every order-integrity test in app/ skips under -short because it boots the storefront, and the lock tests in app/entities skip without TEST_POSTGRES_DSN, so a change to app/ordertotals or app/orderactions is tested with go test ./internal/testapps/ecommerce/app/... run without -short and with TEST_POSTGRES_DSN set.
 invariants:
   - id: totals-derived-server-side
     rule: Every order write and every order_items write recomputes the order's subtotal (the sum of unit_price times quantity) and total (subtotal plus tax plus shipping_cost) inside the CRUD transaction, the old parent too when an item moves or is deleted, so a recompute failure fails the write and no client value is trusted.
@@ -44,6 +44,17 @@ invariants:
       - test: internal/testapps/ecommerce/app.TestWhatTheOrderCodeCanReach
       - test: internal/testapps/ecommerce/app.TestReceiptIsTheOwnersAlone
       - test: internal/testapps/ecommerce/app/ordertotals.TestTheHandlersReachOnlyWhatTheirRowsName
+  - id: order-actions-reach-only-their-list
+    rule: The receipt's two buttons read the order and create orders and items as the caller, and only the mail job reads as the server - the order, its items and the account's address - and only it sends.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestWhatTheOrderCodeCanReach
+      - test: internal/testapps/ecommerce/app.TestOrderAgainCopiesTheOrderAtTodaysPrice
+      - test: internal/testapps/ecommerce/app.TestOnlyItsOwnerActsOnAnOrder
+      - test: internal/testapps/ecommerce/app/orderactions.TestTheActionsReachOnlyWhatTheirRowsName
+  - id: receipt-mail-goes-to-the-account
+    rule: A receipt is mailed only to the address of the account that placed the order, never to the one typed on it, one mail at a time per order and at most five requests a minute from one address, so the button cannot mail a stranger.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestTheReceiptGoesToTheAccountThatOrdered
   - id: order-response-carries-the-derived-money
     rule: The response to an order write shows the subtotal and total that write stored, not the ones from before it.
     enforced_by:
