@@ -1,6 +1,7 @@
 package primitives
 
 import (
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -12,7 +13,7 @@ import (
 type RuleEdit struct {
 	File   string `json:"file"`
 	Owner  string `json:"owner"`
-	Kind   string `json:"kind"` // "code", "invariant", "decision", or "config"
+	Kind   string `json:"kind"` // "code", "import", "invariant", "decision", or "config"
 	ID     string `json:"id"`
 	Change string `json:"change"` // "edited", "removed", or "superseded"
 }
@@ -41,14 +42,16 @@ func IsRuleFile(rel string) bool {
 }
 
 type rulesSnapshot struct {
-	owner string
-	code  []Ref
-	invs  []Invariant
-	decs  []Decision
+	owner   string
+	code    []Ref
+	imports []ImportRule
+	invs    []Invariant
+	decs    []Decision
 }
 
-// DiffRules reports removed code entries, changes to invariants and accepted
-// decisions, and changes to project checks, including disabling defaults.
+// DiffRules reports removed code entries, dropped or narrowed import bans,
+// changes to invariants and accepted decisions, and changes to project
+// checks, including disabling defaults.
 func DiffRules(rel string, before, after []byte) []RuleEdit {
 	if path.Clean(strings.ReplaceAll(rel, "\\", "/")) == ConfigFile {
 		return diffConfig(before, after)
@@ -60,6 +63,7 @@ func DiffRules(rel string, before, after []byte) []RuleEdit {
 	}
 	var edits []RuleEdit
 	edits = append(edits, diffRemovedCode(rel, prev.owner, prev.code, cur.code)...)
+	edits = append(edits, diffImports(rel, prev.owner, prev.imports, cur.imports)...)
 	edits = append(edits, diffInvariants(rel, prev.owner, prev.invs, cur.invs)...)
 	edits = append(edits, diffDecisions(rel, prev.owner, prev.decs, cur.decs)...)
 	return edits
@@ -126,6 +130,35 @@ func diffRemovedCode(rel, owner string, before, after []Ref) []RuleEdit {
 	return edits
 }
 
+func diffImports(rel, owner string, before, after []ImportRule) []RuleEdit {
+	prev, cur := bansByDeny(before), bansByDeny(after)
+	var edits []RuleEdit
+	for _, deny := range slices.Sorted(maps.Keys(prev)) {
+		change := ""
+		if _, kept := cur[deny]; !kept {
+			change = "removed"
+		} else if refRemoved(prev[deny], cur[deny]) {
+			change = "edited"
+		}
+		if change != "" {
+			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "import", ID: deny, Change: change})
+		}
+	}
+	return edits
+}
+
+func bansByDeny(rules []ImportRule) map[string][]Ref {
+	out := make(map[string][]Ref, len(rules))
+	for _, r := range rules {
+		deny := path.Clean(r.Deny)
+		for _, from := range r.From {
+			from.Value = path.Clean(from.Value)
+			out[deny] = append(out[deny], from)
+		}
+	}
+	return out
+}
+
 func parseRulesSnapshot(rel string, src []byte) (rulesSnapshot, bool) {
 	clean := path.Clean(strings.ReplaceAll(rel, "\\", "/"))
 	var findings []Finding
@@ -144,7 +177,7 @@ func parseRulesSnapshot(rel string, src []byte) (rulesSnapshot, bool) {
 	if p == nil {
 		return rulesSnapshot{}, false
 	}
-	return rulesSnapshot{owner: p.ID, code: p.Code, invs: p.Invariants, decs: p.Decisions}, true
+	return rulesSnapshot{owner: p.ID, code: p.Code, imports: p.Imports, invs: p.Invariants, decs: p.Decisions}, true
 }
 
 func northStarIDFromPath(clean string) (string, bool) {

@@ -6,12 +6,12 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core/hostenv"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
@@ -254,5 +254,6 @@ func runValidations(step Step, values map[string]string) error {
 }
 
 func isForceMode() bool {
-	return strings.EqualFold(strings.TrimSpace(os.Getenv("GOFASTR_SETUP")), "force")
+	mode, err := hostenv.Setup()
+	return err == nil && mode == hostenv.SetupForce
 }

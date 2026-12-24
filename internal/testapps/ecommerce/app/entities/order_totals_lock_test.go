@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
@@ -20,25 +22,15 @@ import (
 // order before it reads.
 func TestOrderTotalsLockBeforeRead(t *testing.T) {
 	ctx := context.Background()
-	pool := orderLockDB(t)
+	pool, afterCreate := orderLockDB(t)
 
-	addItem := func(id, price string) (*sql.Tx, context.Context) {
-		tx, err := pool.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO order_items VALUES ($1, 'o1', $2, 1)`, id, price); err != nil {
-			t.Fatal(err)
-		}
-		return tx, db.WithTx(ctx, tx)
-	}
-	txA, ctxA := addItem("i1", "10")
-	if err := recomputeOrderTotals(ctxA, "o1"); err != nil {
+	txA := addLockItem(t, pool, "i1", "p10")
+	if err := afterCreate(txA, "i1"); err != nil {
 		t.Fatal(err)
 	}
-	txB, ctxB := addItem("i2", "5")
+	txB := addLockItem(t, pool, "i2", "p5")
 	done := make(chan error, 1)
-	go func() { done <- recomputeOrderTotals(ctxB, "o1") }()
+	go func() { done <- afterCreate(txB, "i2") }()
 
 	// Commit A once B is parked on A's row lock.
 	waitForLockWaiter(t, pool)
@@ -66,7 +58,7 @@ func TestOrderTotalsLockBeforeRead(t *testing.T) {
 // the move committed and refuses the item.
 func TestOpenOrderCheckReadsTheStatusAfterTheLock(t *testing.T) {
 	ctx := context.Background()
-	pool := orderLockDB(t)
+	pool, afterCreate := orderLockDB(t)
 	move, err := pool.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -75,16 +67,10 @@ func TestOpenOrderCheckReadsTheStatusAfterTheLock(t *testing.T) {
 	if _, err := move.ExecContext(ctx, `UPDATE orders SET status = 'shipped' WHERE id = 'o1'`); err != nil {
 		t.Fatal(err)
 	}
-	item, err := pool.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	item := addLockItem(t, pool, "i1", "p10")
 	defer item.Rollback()
-	if _, err := item.ExecContext(ctx, `INSERT INTO order_items VALUES ('i1', 'o1', 10, 1)`); err != nil {
-		t.Fatal(err)
-	}
 	done := make(chan error, 1)
-	go func() { done <- recomputeOpenOrder(db.WithTx(ctx, item), "o1") }()
+	go func() { done <- afterCreate(item, "i1") }()
 
 	waitForLockWaiter(t, pool)
 	if err := move.Commit(); err != nil {
@@ -96,24 +82,51 @@ func TestOpenOrderCheckReadsTheStatusAfterTheLock(t *testing.T) {
 	}
 }
 
-func orderLockDB(t *testing.T) *sql.DB {
+// orderLockDB returns a pool holding order o1 and products p10 and p5, and
+// the order_items after-create hook the app registers.
+func orderLockDB(t *testing.T) (*sql.DB, func(tx *sql.Tx, id string) error) {
 	t.Helper()
+	ctx := context.Background()
 	// pgtest scopes the pool to a fresh schema through the DSN's options,
 	// so every pooled connection sees it, and drops it on cleanup. Two
 	// open transactions and the pg_stat_activity poll each hold a
 	// session, so the pool needs at least three.
 	pool := pgtest.DB(t)
 	pool.SetMaxOpenConns(4)
-	for _, ddl := range []string{
-		`CREATE TABLE orders (id TEXT PRIMARY KEY, status TEXT, tax NUMERIC, shipping_cost NUMERIC, subtotal NUMERIC, total NUMERIC)`,
-		`CREATE TABLE order_items (id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), unit_price NUMERIC, quantity INT)`,
-		`INSERT INTO orders VALUES ('o1', 'pending', 0, 0, 0, 0)`,
+	app := framework.NewApp(framework.WithDB(pool))
+	RegisterAll(app)
+	if err := framework.AutoMigrate(pool, app.Registry); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.NewEntityUserStore(pool, "auth_users").EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := Needs.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []string{
+		`INSERT INTO products (id, name, slug, price, stock, status) VALUES ('p10', 'Ten', 'ten', 10, 1, 'active'), ('p5', 'Five', 'five', 5, 1, 'active')`,
+		`INSERT INTO orders (id, order_number, status, customer_name, customer_email, subtotal, total) VALUES ('o1', 'n1', 'pending', 'c', 'c@shop.test', 0, 0)`,
 	} {
-		if _, err := pool.ExecContext(context.Background(), ddl); err != nil {
+		if _, err := pool.ExecContext(ctx, row); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return pool
+	return pool, func(tx *sql.Tx, id string) error {
+		return app.HookRegistry("order_items").ExecuteHooks(db.WithTx(ctx, tx), framework.AfterCreate, map[string]any{"id": id, "orderId": "o1"})
+	}
+}
+
+func addLockItem(t *testing.T, pool *sql.DB, id, product string) *sql.Tx {
+	t.Helper()
+	tx, err := pool.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`INSERT INTO order_items (id, order_id, product_id, quantity, unit_price, total_price) VALUES ($1, 'o1', $2, 1, 0, 0)`, id, product); err != nil {
+		t.Fatal(err)
+	}
+	return tx
 }
 
 func waitForLockWaiter(t *testing.T, pool *sql.DB) {

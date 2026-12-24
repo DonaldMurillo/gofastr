@@ -1,9 +1,10 @@
 package clitest
 
 import (
-	"os"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/testscope"
 )
 
 // VariantBuild skips a test that builds a generated app unless
@@ -13,16 +14,13 @@ import (
 func VariantBuild(t testing.TB, inputs ...string) {
 	t.Helper()
 	const skip = "variant app build: runs under GOFASTR_TEST_ALL=1 or when the change touches its inputs; appgen's TestUnionApp is the pull-request build"
-	if os.Getenv("GOFASTR_TEST_ALL") == "1" {
+	if testscope.All() {
 		return
 	}
 	if len(inputs) == 0 {
 		t.Skip(skip)
 	}
-	for f := range strings.SplitSeq(os.Getenv("GOFASTR_AFFECTED_FILES"), "\n") {
-		if f == "" {
-			continue
-		}
+	for f := range testscope.Changed() {
 		for _, in := range inputs {
 			if f == in || strings.HasSuffix(in, "/") && strings.HasPrefix(f, in) {
 				return

@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/hostenv"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/live"
@@ -82,7 +82,7 @@ func New(cfg Config) *Battery {
 	if cfg.MaxRows < 0 || cfg.MaxBytes < 0 {
 		panic(fmt.Sprintf("localfirst: MaxRows %d or MaxBytes %d is negative", cfg.MaxRows, cfg.MaxBytes))
 	}
-	return &Battery{cfg: cfg, inBrowser: os.Getenv("GOFASTR_WASM_HOST") == "browser"}
+	return &Battery{cfg: cfg, inBrowser: hostenv.InBrowser()}
 }
 
 func checkEntities(names []string) {

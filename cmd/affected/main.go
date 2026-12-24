@@ -42,6 +42,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
+	"github.com/DonaldMurillo/gofastr/internal/testscope"
 )
 
 var alwaysAll = []string{"go.mod", "go.sum", "go.work", "go.work.sum", "cmd/affected/", "scripts/coverage-floors.sh"}
@@ -113,47 +114,20 @@ func main() {
 		base:         *base,
 		diffBase:     *diffBase || os.Getenv("GOFASTR_AFFECTED_DIFF_BASE") == "1",
 		tags:         *tags,
-		all:          *all || os.Getenv("GOFASTR_TEST_ALL") == "1",
+		all:          *all || testscope.All(),
 		allIfChanged: allIf,
 		format:       *format,
 		stderr:       os.Stderr,
+		exclude:      regexpFlag("exclude", *exclude),
+		match:        regexpFlag("match", *match),
+		files:        filesFlag(*files),
+		differFrom:   environFlag("files-differ-from", *differ),
 	}
 	if opts.base == "" {
 		opts.base = os.Getenv("GOFASTR_AFFECTED_BASE")
 	}
-	if *exclude != "" {
-		re, err := regexp.Compile(*exclude)
-		if err != nil {
-			fatal(fmt.Errorf("-exclude: %w", err))
-		}
-		opts.exclude = re
-	}
-	if *match != "" {
-		re, err := regexp.Compile(*match)
-		if err != nil {
-			fatal(fmt.Errorf("-match: %w", err))
-		}
-		opts.match = re
-	}
-	switch *files {
-	case "":
-	case "-":
-		b, err := io.ReadAll(os.Stdin)
-		if err != nil {
-			fatal(err)
-		}
-		opts.files = splitLines(string(b))
-	default:
-		opts.files = strings.Split(*files, ",")
-	}
 	if opts.format != "import" && opts.format != "dir" {
 		fatal(fmt.Errorf("-format must be import or dir, got %q", opts.format))
-	}
-	opts.differFrom = strings.Fields(*differ)
-	for _, kv := range opts.differFrom {
-		if k, _, ok := strings.Cut(kv, "="); !ok || k == "" {
-			fatal(fmt.Errorf("-files-differ-from wants KEY=VALUE pairs, got %q", kv))
-		}
 	}
 
 	root, err := gitOutput("", "rev-parse", "--show-toplevel")
@@ -171,13 +145,52 @@ func main() {
 		fatal(err)
 	}
 
-	cmd := flag.Args()
-	if len(cmd) == 0 {
-		for _, p := range pkgs {
-			fmt.Println(p)
-		}
+	if flag.NArg() > 0 {
+		runOn(pkgs, changed, opts.root, flag.Args())
 		return
 	}
+	for _, p := range pkgs {
+		fmt.Println(p)
+	}
+}
+
+func regexpFlag(name, value string) *regexp.Regexp {
+	if value == "" {
+		return nil
+	}
+	re, err := regexp.Compile(value)
+	if err != nil {
+		fatal(fmt.Errorf("-%s: %w", name, err))
+	}
+	return re
+}
+
+func filesFlag(value string) []string {
+	switch value {
+	case "":
+		return nil
+	case "-":
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			fatal(err)
+		}
+		return splitLines(string(b))
+	}
+	return strings.Split(value, ",")
+}
+
+func environFlag(name, value string) []string {
+	pairs := strings.Fields(value)
+	for _, kv := range pairs {
+		if k, _, ok := strings.Cut(kv, "="); !ok || k == "" {
+			fatal(fmt.Errorf("-%s wants KEY=VALUE pairs, got %q", name, kv))
+		}
+	}
+	return pairs
+}
+
+// runOn runs cmd with pkgs appended and exits with its status when it fails.
+func runOn(pkgs, changed []string, root string, cmd []string) {
 	if len(pkgs) == 0 {
 		fmt.Fprintf(os.Stderr, "affected: no packages affected, skipping: %s\n", strings.Join(cmd, " "))
 		return
@@ -185,7 +198,7 @@ func main() {
 	fmt.Fprintf(os.Stderr, "affected: %d package(s)\n", len(pkgs))
 	c := exec.Command(cmd[0], append(cmd[1:], pkgs...)...) //gofastr:allow(nowaitdelay) interactive wrapper with inherited stdio; no pipes to wedge on
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-	c.Env = changeEnv(commandEnv(opts.root), changed, os.Stderr)
+	c.Env = changeEnv(commandEnv(root), changed, os.Stderr)
 	if err := c.Run(); err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -197,7 +210,7 @@ func main() {
 
 func commandEnv(root string) []string {
 	env := append(os.Environ(), "GOFLAGS="+noVCSStamp(os.Getenv("GOFLAGS")))
-	if os.Getenv(coverageroot.AxeDirEnv) != "" {
+	if coverageroot.Override(coverageroot.AxeDirEnv) != "" {
 		return env
 	}
 	if dir := coverageDir(root); dir != "" {
@@ -206,21 +219,19 @@ func commandEnv(root string) []string {
 	return env
 }
 
-const changedFilesEnv = "GOFASTR_AFFECTED_FILES"
-
 const maxChangedEnv = 64 << 10
 
 func changeEnv(env, changed []string, stderr io.Writer) []string {
-	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, changedFilesEnv+"=") })
+	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, testscope.ChangedEnv+"=") })
 	if changed == nil {
-		return append(env, "GOFASTR_TEST_ALL=1")
+		return append(env, testscope.AllEnv+"=1")
 	}
 	list := strings.Join(changed, "\n")
 	if len(list) > maxChangedEnv || slices.ContainsFunc(changed, func(path string) bool { return strings.ContainsAny(path, "\r\n") }) {
-		fmt.Fprintf(stderr, "affected: %d changed files are too many or contain line breaks for %s; it runs as GOFASTR_TEST_ALL=1\n", len(changed), changedFilesEnv)
-		return append(env, "GOFASTR_TEST_ALL=1")
+		fmt.Fprintf(stderr, "affected: %d changed files are too many or contain line breaks for %s; it runs as GOFASTR_TEST_ALL=1\n", len(changed), testscope.ChangedEnv)
+		return append(env, testscope.AllEnv+"=1")
 	}
-	return append(env, changedFilesEnv+"="+list)
+	return append(env, testscope.ChangedEnv+"="+list)
 }
 
 func noVCSStamp(goflags string) string {
@@ -234,7 +245,7 @@ func noVCSStamp(goflags string) string {
 }
 
 func coverageDir(root string) string {
-	if v := os.Getenv(coverageroot.AxeDirEnv); v != "" {
+	if v := coverageroot.Override(coverageroot.AxeDirEnv); v != "" {
 		return v
 	}
 	base, err := os.UserCacheDir()

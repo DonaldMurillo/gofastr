@@ -2,6 +2,7 @@ package primitives
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -432,5 +433,39 @@ invariants:
 	want := []RuleEdit{{File: "primitives/sample/primitive.yml", Owner: "sample", Kind: "invariant", ID: "rule-a", Change: "edited"}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("DiffRules tier rise:\ngot  %+v\nwant %+v", got, want)
+	}
+}
+
+func TestDiffRulesReportsWeakenedImportBans(t *testing.T) {
+	const rel = "primitives/sample/primitive.yml"
+	const head = "primitive: sample\nsummary: Example primitive.\ncode:\n  - sample/\n"
+	ban := func(deny, from string) string {
+		return "  - deny: " + deny + "\n    from: [" + from + "]\n    why: Reason.\n    instead: Another way.\n"
+	}
+	edit := func(id, change string) RuleEdit {
+		return RuleEdit{File: rel, Owner: "sample", Kind: "import", ID: id, Change: change}
+	}
+	before := head + "imports:\n" + ban("core/a", "sample, sample/sub") + ban("core/b", "sample")
+	for name, tc := range map[string]struct {
+		after string
+		want  []RuleEdit
+	}{
+		"unchanged":       {before, nil},
+		"reason reworded": {strings.ReplaceAll(before, "Reason.", "A better reason."), nil},
+		"ban added":       {before + ban("core/c", "sample"), nil},
+		"source added":    {head + "imports:\n" + ban("core/a", "sample, sample/sub, sample/new") + ban("core/b", "sample"), nil},
+		"ban split":       {head + "imports:\n" + ban("core/a", "sample") + ban("core/a", "sample/sub") + ban("core/b", "sample"), nil},
+		"slash added":     {head + "imports:\n" + ban("core/a/", "sample/, sample/sub") + ban("core/b", "sample"), nil},
+		"source dropped":  {head + "imports:\n" + ban("core/a", "sample") + ban("core/b", "sample"), []RuleEdit{edit("core/a", "edited")}},
+		"ban retargeted":  {head + "imports:\n" + ban("core/a", "sample, sample/sub") + ban("core/z", "sample"), []RuleEdit{edit("core/b", "removed")}},
+		"every ban gone":  {head, []RuleEdit{edit("core/a", "removed"), edit("core/b", "removed")}},
+		"file deleted":    {"", []RuleEdit{{File: rel, Owner: "sample", Kind: "code", ID: "sample/", Change: "removed"}, edit("core/a", "removed"), edit("core/b", "removed")}},
+	} {
+		if got := DiffRules(rel, []byte(before), []byte(tc.after)); !slices.Equal(got, tc.want) {
+			t.Errorf("%s:\ngot  %+v\nwant %+v", name, got, tc.want)
+		}
+	}
+	if got := DiffRules(rel, []byte(head), []byte(before)); len(got) != 0 {
+		t.Errorf("first bans: got %+v, want none", got)
 	}
 }

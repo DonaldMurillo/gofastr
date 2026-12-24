@@ -6,9 +6,9 @@ import (
 	"crypto/sha256"
 	"html/template"
 	"net/http"
-	"os"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/hostenv"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -42,17 +42,15 @@ func CSRF(opts ...CSRFOption) middleware.Middleware {
 	for _, fn := range opts {
 		fn(&cfg)
 	}
-	if inBrowser() {
+	if hostenv.InBrowser() {
 		ofBrowserBuild(&cfg)
 	}
 	return middleware.CSRF(cfg)
 }
 
-func inBrowser() bool { return os.Getenv("GOFASTR_WASM_HOST") == "browser" }
-
 func ofBrowserBuild(cfg *middleware.CSRFConfig) {
 	cfg.CookieName = BrowserCSRFPrefix + cfg.CookieName
-	if secret := os.Getenv("GOFASTR_SECRET"); len(cfg.SecretKey) == 0 && secret != "" {
+	if secret := hostenv.Secret(); len(cfg.SecretKey) == 0 && secret != "" {
 		key, err := hkdf.Key(sha256.New, []byte(secret), nil, browserCSRFPurpose, 32)
 		if err != nil {
 			panic("auth: make the CSRF key: " + err.Error())
@@ -108,7 +106,7 @@ func CSRFToken(r *http.Request) string {
 		return middleware.MaskCSRFToken(tok)
 	}
 	name := CSRFCookieName
-	if inBrowser() {
+	if hostenv.InBrowser() {
 		name = BrowserCSRFPrefix + name
 	}
 	for _, name := range []string{"__Host-" + name, name} {

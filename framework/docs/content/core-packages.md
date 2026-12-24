@@ -159,6 +159,10 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **What:** Bounded, cancellation-detached context (`Timeout`, `Context`) for post-work outcome writes (acks, nacks, delivery records, bulk job settlement) so shutdown does not drop an outcome write or hang indefinitely.
 - **Use:** Direct for post-handler outcome writes (used by `framework/entityui`, `battery/queue`, and `battery/webhook`; paired with the `settlectx` analyzer). Start at `core/settle/settle.go` (`go doc github.com/DonaldMurillo/gofastr/core/settle`).
 
+### `core/hostenv`
+- **What:** Reads the `GOFASTR_` variables that the framework and a battery both act on: `Secret` (`GOFASTR_SECRET`), `Setup` (`GOFASTR_SETUP`, as `SetupAuto`, `SetupOff` or `SetupForce`) and `InBrowser` (`GOFASTR_WASM_HOST`).
+- **Use:** Indirect (used by `framework`, `battery/auth`, `battery/localfirst`, and `battery/setup`). Start at `core/hostenv/hostenv.go` (`go doc github.com/DonaldMurillo/gofastr/core/hostenv`).
+
 ## Common mistakes
 
 - **Conflating `render.HTML` and `handler.HTML`.** `render.HTML` is the safe HTML fragment value type; `handler.HTML` is a `ResponseType` that writes `text/html` through `Respond`.

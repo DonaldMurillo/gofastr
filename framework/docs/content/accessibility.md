@@ -7,7 +7,7 @@ GoFastr enforces accessibility in three layers: accessible semantics built into 
 - **Semantic defaults:** `framework/ui` components handle landmarks, `aria-expanded`, `aria-selected`, native `<dialog>` modals, live regions, and keyboard navigation out of the box.
 - **Form validation & focus:** fields show errors only after blur or submit (`:user-invalid` mirrored to `aria-invalid` by `headless-validity`), refused submits announce once through a polite live region (`#cui-form-errors`) and move focus to the first invalid field, and hints sit between label and input.
 - **Document language & text scaling:** every page emits `<meta name="text-scale" content="scale">` and defaults `<html lang="en">` (override with `app.WithLang(...)` or `uihost.WithLang(...)`).
-- **Typed HTML requirements:** `core-ui/html` surfaces required accessibility fields directly on config structs (`html.Image` `Alt`, `html.Button` `Label`/`AriaLabel`, `html.Nav` `Label`/`LabelledBy`, `html.FieldSet` `Legend`).
+- **Typed HTML requirements:** `core-ui/html` surfaces required accessibility fields directly on config structs (`html.Image` `Alt`, `html.Button` `Label`/`AriaLabel`, `html.ButtonHTML` `Content` plus visible text or `AriaLabel`/`ExtraAttrs["aria-label"]`/`ExtraAttrs["aria-labelledby"]`, `html.Nav` `Label`/`LabelledBy`, `html.FieldSet` `Legend`). `html.ButtonHTML(html.ButtonHTMLConfig)` mirrors `html.LinkHTML` for composite `<button>` elements (such as icon + label, badges, or `<kbd>` shortcuts) with unescaped `render.HTML` `Content`, panicking at render time when `Content` is empty or lacks a visible/ARIA accessible name (hidden subtrees such as `aria-hidden="true"`, `hidden`, `<style>`, `<script>`, and whitespace-only entities do not count as visible text).
 
 ## Static lint and build gate (`gofastr audit a11y`)
 
@@ -15,7 +15,7 @@ GoFastr enforces accessibility in three layers: accessible semantics built into 
 gofastr audit a11y
 ```
 
-Scans non-test, non-generated `.go` files for missing required accessibility fields on `core-ui/html` configs (`Image`, `Button`, `Link`, `LinkHTML`, `Nav`, `Section`, `Aside`, `Group`, `Label`, `Input`, `Select`, `TextArea`, `FieldSet`, `Heading`, `Form`, `Abbr`, `Time`, `Source`), printing concrete fix hints and exiting `1` on findings.
+Scans non-test, non-generated `.go` files for missing required accessibility fields on `core-ui/html` configs (`Image`, `Button`, `ButtonHTML`, `Link`, `LinkHTML`, `Nav`, `Section`, `Aside`, `Group`, `Label`, `Input`, `Select`, `TextArea`, `FieldSet`, `Heading`, `Form`, `Abbr`, `Time`, `Source`), printing concrete fix hints and exiting `1` on findings.
 
 Both `gofastr dev` and `gofastr build` run this lint automatically and block builds on findings (`--no-a11y` is an emergency escape hatch, not a project setting).
 
