@@ -79,7 +79,8 @@ harnesses:
 - Oh My Pi (`omp`): `.omp/extensions/primitives.ts` (`tool_call` + `tool_result` + `session_stop`)
 
 The pre-tool entries run `scripts/merge-gate.sh` (`tools.mergegate`), not a
-`primitives` command.
+`primitives` command. Claude Code's also run `scripts/session-links.sh`
+(`tools.sessionlinks`).
 
 Run `primitives about <type of work>` before starting a task when you do not yet
 know which packages exist: it prints the governing north stars' decisions,

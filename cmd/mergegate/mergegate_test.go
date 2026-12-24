@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -441,21 +442,24 @@ func TestEveryHarnessRunsTheGate(t *testing.T) {
 			continue
 		}
 		var all map[string]json.RawMessage
-		var events struct {
-			PreToolUse []struct {
-				Matcher string
-				Hooks   []struct {
-					Type, Command string
-					Timeout       int
-				}
+		type entry struct {
+			Matcher string
+			Hooks   []struct {
+				Type, Command string
+				Timeout       int
 			}
 		}
+		var events struct{ PreToolUse []entry }
 		if err := errors.Join(json.Unmarshal(b, &all), json.Unmarshal(all[c.key], &events)); err != nil {
 			t.Errorf("%s: %v", c.path, err)
 			continue
 		}
+		// Another pre-tool hook may stand beside the gate, in an entry of its own.
+		events.PreToolUse = slices.DeleteFunc(events.PreToolUse, func(e entry) bool {
+			return !strings.Contains(fmt.Sprint(e.Hooks), "merge-gate.sh")
+		})
 		if len(events.PreToolUse) != 1 || len(events.PreToolUse[0].Hooks) != 1 {
-			t.Errorf("%s: want one pre-tool hook, got %+v", c.path, events)
+			t.Errorf("%s: want one merge gate hook, got %+v", c.path, events)
 			continue
 		}
 		e, h := events.PreToolUse[0], events.PreToolUse[0].Hooks[0]
