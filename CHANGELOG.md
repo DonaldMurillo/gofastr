@@ -604,6 +604,8 @@ few lines, and link the PR or the docs page for the rest.
 - WebRTC rooms: two peers that join a busy server at the same moment no longer
   wait for each other for good. A peer could be told of another that could not
   receive yet, and its first offer was lost.
+- A `null` in a decimal column of a seed row no longer stops a generated app
+  from starting.
 - `gofastr validate` refuses seed rows the app's first start would refuse,
   naming the entity, row and field: a required field left out, a unique value
   used twice, a date or decimal that is none. A seed's `count:` now makes
