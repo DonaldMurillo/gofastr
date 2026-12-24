@@ -620,7 +620,8 @@ func TestFailurePanelByKeyboard(t *testing.T) {
 	b := firstBuild()
 	s := newSwapSite(t, b)
 	s.do("open the modal", chromedp.Click(chromedp.CSS("#open")), chromedp.WaitVisible(chromedp.CSS("#quick-in")))
-	s.wait(`document.activeElement.id === 'quick-in'`)
+	// Tab in a modal needs a module the broken build cannot serve.
+	s.wait(`document.activeElement.id === 'quick-in' && window.__gofastr.loadedModules.overlay`)
 	fail := func() {
 		t.Helper()
 		s.serve(heldBuild("build-failed", strings.Repeat("boom.go:3:1: undefined: x\n", 80)))
