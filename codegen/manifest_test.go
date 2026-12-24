@@ -167,3 +167,19 @@ func TestKilledRunLeavesAFileWrittenByHandAfterIt(t *testing.T) {
 		})
 	}
 }
+
+// A killed run lists only files still there, so one deleted before it and
+// written by hand after it is not taken for generated.
+func TestKilledRunForgetsDeletedFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	mustRun(t, true, "old.txt")
+	if err := os.Remove(filepath.Join("gen", "old.txt")); err != nil {
+		t.Fatal(err)
+	}
+	runKilled(t, "first.txt", "second.txt")
+	byHand(t, "old.txt")
+	mustRun(t, true, "new.txt")
+	if got := outputs(t); !slices.Equal(got, []string{"new.txt", "old.txt"}) {
+		t.Errorf("outputs = %v, want new.txt and the file written by hand", got)
+	}
+}
