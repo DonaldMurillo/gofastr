@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/a2a"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
@@ -278,5 +279,61 @@ func TestTestHandlerFinalizeRoutesIdempotent(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/api-catalog", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /.well-known/api-catalog = %d, want 200", rec.Code)
+	}
+}
+
+func TestTestHandlerFatalsOnFinalizeRoutesErrorBeforeStartingBatteries(t *testing.T) {
+	bat := &testLifecycleBattery{name: "probe"}
+	app := NewApp(
+		WithoutDefaultMiddleware(),
+		WithA2A(A2AConfig{DisableEntitySkills: true}),
+	)
+	app.RegisterBattery(bat)
+
+	tb := &fakeFatalTB{TB: t}
+	func() {
+		defer func() { _ = recover() }()
+		TestHandler(tb, app)
+	}()
+	if !tb.fataled {
+		t.Fatal("expected TestHandler to call Fatalf when finalizeRoutes returns an error")
+	}
+	if !bat.inited.Load() {
+		t.Fatal("expected battery Init to run before finalizeRoutes")
+	}
+	if bat.started.Load() {
+		t.Fatal("expected TestHandler to abort before starting batteries when finalizeRoutes fails")
+	}
+	if len(tb.cleanups) != 0 {
+		t.Fatalf("expected no battery cleanup registered when finalizeRoutes fails, got %d", len(tb.cleanups))
+	}
+	if app.routesFinalized {
+		t.Fatal("expected routesFinalized to remain false after a finalizeRoutes error")
+	}
+}
+
+func TestFinalizeRoutesRejectsDevMCPAndA2APathCollision(t *testing.T) {
+	app := NewApp(
+		WithoutDefaultMiddleware(),
+		WithA2A(A2AConfig{
+			Path: "/mcp",
+			Skills: []a2a.Skill{{
+				ID:          "echo",
+				Name:        "Echo",
+				Description: "Echo test skill",
+				Handler:     func(context.Context, a2a.TaskContext) error { return nil },
+			}},
+		}),
+	)
+	app.mcpAutoMount = true
+	app.mcpMountDevImplied = true
+
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		_, _, _ = app.finalizeRoutes()
+	}()
+	if recovered == nil {
+		t.Fatal("expected route conflict panic when dev-implied MCP and A2A both target /mcp")
 	}
 }

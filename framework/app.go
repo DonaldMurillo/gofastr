@@ -2714,8 +2714,13 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 	if a.routesFinalized {
 		return a.routesFinalizedHasAPI, a.routesFinalizedHasLLMMD, nil
 	}
+	var (
+		a2aSrv  *a2a.Server
+		a2aPath string
+	)
 	if a.a2aCfg != nil {
-		if err := a.mountA2A(); err != nil {
+		a2aSrv, a2aPath, err = a.prepareA2A()
+		if err != nil {
 			return false, false, err
 		}
 	}
@@ -2726,6 +2731,9 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 	a.mountObservabilityRoutes()
 	hasLLMMD = a.MountLLMMDAndDebugRoutes()
 	a.mountMCPRoutes()
+	if a2aSrv != nil {
+		a.attachA2A(a2aSrv, a2aPath)
+	}
 	a.mountWellKnownRoutes(hasAPI)
 	a.installAPIMissProblems()
 	if a.DB != nil {
