@@ -42,6 +42,10 @@ few lines, and link the PR or the docs page for the rest.
 - The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
   whose record was that long looked as if it had never been logged.
 
+- Kiln: an edit that is refused because of the rows leaves nothing behind in the
+  preview. The join table of a new relation, or the columns of an entity moving
+  into another table, stayed there until the next reload.
+
 - The refusal of a rename hint whose old name is in use again says that you can
   remove the hint once the rename has run.
 
@@ -128,6 +132,9 @@ few lines, and link the PR or the docs page for the rest.
   the old file, `gofastr generate --add` asks you to
   [rename it](framework/docs/content/app-spec.md#additive-generation---add).
 
+- Two Kilns can no longer write one journal, which could leave a file neither
+  could open. The second is refused and told to use its own `--journal`.
+
 - The e2e test of a generated app no longer fails when the app's name holds an
   ampersand, an apostrophe or a quote.
 
@@ -156,6 +163,10 @@ few lines, and link the PR or the docs page for the rest.
   `max`, `max_list_limit`, `limit` and `level`, and names the line. Before,
   it was read as 0, so `max: "200"` made an app that refused every value.
 
+- A Kiln page with a card, callout or link button the design system refuses
+  now shows its other blocks. Before, one such block made the whole page
+  answer 500, although `add_page` had said ok.
+
 - Two views with the same name, in any letter case, but different definitions
   now stop the start of the app and `gofastr migrate generate` with an error
   that names them. Before, one of the two was silently left out. The same view
@@ -164,6 +175,16 @@ few lines, and link the PR or the docs page for the rest.
 - A view whose `DependsOn` names another view with the default schema
   (`public.v`, or `main.v` on SQLite) is now created after that view and
   dropped before it. Before, the app could fail to start on Postgres.
+
+- The Kiln preview's database now follows every entity edit at once and keeps
+  the rows: deleting an entity, removing a relation, renaming a table, and
+  changing a field's type, default or the case of its name. Before, it stayed
+  wrong until a restart, and creating a record could answer 500. An edit the
+  rows do not allow now says which column to change. **BREAKING** if you call
+  `kiln/db.DropTable` yourself: it is gone, use `db.Converge`.
+
+- Kiln keeps a field's seed values when `update_entity` renames it only by
+  case, such as `title` to `Title`. Before, the next restart lost them.
 
 - A `gofastr.yml` with a `postgres://` `app.db.url` and no `app.db.driver` now
   generates a Postgres app. Before, the app opened the URL as a SQLite file

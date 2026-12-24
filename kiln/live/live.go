@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"slices"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
@@ -91,8 +90,7 @@ func (l *Live) Aux() *router.Router { return l.aux }
 func (l *Live) Apply(e journal.Entry) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	dropTable := l.deleteTargetTable(e)
-	cut := l.columnCut(e)
+	before := l.app
 	e = l.stampSeed(e)
 	if err := journal.Apply(l.sess, e); err != nil {
 		l.restoreFromJournal()
@@ -102,7 +100,7 @@ func (l *Live) Apply(e journal.Entry) error {
 		l.restoreFromJournal()
 		return fmt.Errorf("kiln/live: rebuild: %w", err)
 	}
-	if err := l.applySideEffects(e, dropTable, cut); err != nil {
+	if err := l.applySideEffects(e, before); err != nil {
 		l.restoreFromJournal()
 		var dbErr error
 		if e.Op != journal.OpAddSeed && !errors.Is(err, kilndb.ErrTableRestored) {
@@ -121,22 +119,6 @@ func (l *Live) Apply(e journal.Entry) error {
 		Summary: summarizeEntry(e),
 	})
 	return nil
-}
-
-func (l *Live) deleteTargetTable(e journal.Entry) string {
-	if e.Kind != journal.KindWorldEdit || e.Op != journal.OpDeleteEntity || l.app == nil {
-		return ""
-	}
-	var p journal.DeleteEntityPayload
-	if err := e.Decode(&p); err != nil {
-		return ""
-	}
-	for _, ent := range l.app.Registry.All() {
-		if ent.GetName() == p.Name {
-			return ent.GetTable()
-		}
-	}
-	return ""
 }
 
 func (l *Live) stampSeed(e journal.Entry) journal.Entry {
@@ -172,103 +154,25 @@ func (l *Live) Notify(kind, summary string) {
 	l.bus.Send(Event{Kind: kind, Summary: summary})
 }
 
-func (l *Live) applySideEffects(e journal.Entry, dropTable string, cut *columnCut) error {
+func (l *Live) applySideEffects(e journal.Entry, before *framework.App) error {
 	if e.Kind != journal.KindWorldEdit {
 		return nil
 	}
 	if l.app == nil || l.app.DB == nil {
 		return nil
 	}
-	switch e.Op {
-	case journal.OpAddSeed:
-		var p journal.AddSeedPayload
-		if err := e.Decode(&p); err != nil {
-			return err
-		}
-		if p.Seed == nil {
-			return nil
-		}
-		w := &world.World{Entities: l.sess.World.Entities, Seeds: []*world.Seed{p.Seed}}
-		return kilnrender.ApplySeeds(l.app.DB, w)
-	case journal.OpDeleteEntity:
-		if dropTable == "" {
-			return nil
-		}
-		return kilndb.DropTable(l.app.DB, dropTable)
-	case journal.OpDeleteField, journal.OpUpdateEntity:
-		return l.convergeColumns(cut)
+	if e.Op != journal.OpAddSeed {
+		return kilndb.Converge(l.app.DB, before.Registry, l.app.Registry)
 	}
-	return nil
-}
-
-type columnCut struct {
-	entity string
-	before []world.Field
-}
-
-func (l *Live) columnCut(e journal.Entry) *columnCut {
-	if e.Kind != journal.KindWorldEdit {
+	var p journal.AddSeedPayload
+	if err := e.Decode(&p); err != nil {
+		return err
+	}
+	if p.Seed == nil {
 		return nil
 	}
-	var name string
-	switch e.Op {
-	case journal.OpDeleteField:
-		var p journal.DeleteFieldPayload
-		if e.Decode(&p) != nil {
-			return nil
-		}
-		name = p.Entity
-	case journal.OpUpdateEntity:
-		var p journal.UpdateEntityPayload
-		if e.Decode(&p) != nil || p.Entity == nil {
-			return nil
-		}
-		name = p.Entity.Name
-	default:
-		return nil
-	}
-	ent, ok := l.sess.World.Entities[name]
-	if !ok || ent == nil {
-		return nil
-	}
-	return &columnCut{entity: name, before: slices.Clone(ent.Fields)}
-}
-
-func (l *Live) convergeColumns(cut *columnCut) error {
-	if cut == nil {
-		return nil
-	}
-	after, ok := l.sess.World.Entities[cut.entity]
-	if !ok || after == nil {
-		return nil
-	}
-	table := ""
-	for _, ent := range l.app.Registry.All() {
-		if ent.GetName() == cut.entity {
-			table = ent.GetTable()
-			break
-		}
-	}
-	if table == "" {
-		return nil
-	}
-	var drop []string
-	relaxed := false
-	for _, f := range cut.before {
-		i := slices.IndexFunc(after.Fields, func(g world.Field) bool { return g.Name == f.Name })
-		if i < 0 {
-			drop = append(drop, f.Name)
-			continue
-		}
-		g := after.Fields[i]
-		if (f.Required && !g.Required) || (f.Unique && !g.Unique) {
-			relaxed = true
-		}
-	}
-	if relaxed {
-		return kilndb.RebuildTable(l.app.DB, l.app.Registry, table)
-	}
-	return kilndb.DropColumns(l.app.DB, l.app.Registry, table, drop)
+	w := &world.World{Entities: l.sess.World.Entities, Seeds: []*world.Seed{p.Seed}}
+	return kilnrender.ApplySeeds(l.app.DB, w)
 }
 
 func (l *Live) rederiveDB() error {
@@ -381,10 +285,8 @@ func (l *Live) rebuild() (err error) {
 	if err := kilnrender.Apply(app, l.sess.World); err != nil {
 		return err
 	}
-	if app.DB != nil && len(app.Registry.All()) > 0 {
-		if err := kilndb.Migrate(app.DB, app.Registry); err != nil {
-			return fmt.Errorf("auto-migrate: %w", err)
-		}
+	if app.DB != nil {
+		kilndb.DeferDanglingRelations(app.Registry)
 	}
 	if len(app.Registry.All()) > 0 {
 		appName := app.Config.Name
