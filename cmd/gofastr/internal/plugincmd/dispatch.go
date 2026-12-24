@@ -263,13 +263,16 @@ func (r *BuiltinRefusal) Report() {
 	cli.OsExit(r.Code)
 }
 
+// Bypassed reports whether GOFASTR_NO_PLUGINS turns plugins off for this process.
+func Bypassed() bool { return os.Getenv(cliplugin.EnvBypassPlugins) == "1" }
+
 // DispatchBuiltin runs a built-in command with opt-in plugin overrides and
 // pre/post hooks applied unless bypass is true, the command is protected, or
 // the user asked for help. A malformed or conflicting project settings file
 // never disables user-approved global hooks or overrides.
 func DispatchBuiltin(canonical string, args []string, bypass bool, runBuiltin func([]string)) *BuiltinRefusal {
 	if bypass ||
-		os.Getenv(cliplugin.EnvBypassPlugins) == "1" ||
+		Bypassed() ||
 		cliplugin.IsProtectedBuiltin(canonical) ||
 		cli.HasHelpFlagBeforeTerminator(args) {
 		runBuiltin(args)

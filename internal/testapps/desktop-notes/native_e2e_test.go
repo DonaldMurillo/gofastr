@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -146,15 +147,9 @@ func TestSettingsCheckboxSavesBothWays(t *testing.T) {
 	if created.Status != http.StatusCreated {
 		t.Fatalf("create note: %d %s", created.Status, created.Body)
 	}
-	found := false
-	for _, n := range h.Notifications() {
-		if n.Body == "After settings" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("notifications after re-enabling = %+v", h.Notifications())
-	}
+	h.Wait("the notification for the saved note", func() bool {
+		return slices.ContainsFunc(h.Notifications(), func(n desktop.Notification) bool { return n.Body == "After settings" })
+	})
 }
 
 // TestWidgetSubmitsAndClosesInShell is the deleted Chrome widget test

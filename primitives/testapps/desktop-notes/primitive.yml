@@ -20,6 +20,10 @@ invariants:
     enforced_by:
       - test: internal/testapps/desktop-notes.TestFailedNotificationNeverFailsTheSave
       - test: internal/testapps/desktop-notes.TestSavedNoteFiresNotification
+  - id: saved-means-committed
+    rule: The save notification follows the entity.created event, which fires after the commit, so a note that a hook rolls back is never announced.
+    enforced_by:
+      - test: internal/testapps/desktop-notes.TestRolledBackNoteIsNotAnnounced
   - id: quick-note-is-a-window
     rule: The tray's quick-note row opens the widget in its own window, never navigating the main one.
     enforced_by:

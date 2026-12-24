@@ -5,44 +5,46 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/hostenv"
 )
 
 func TestResolveSetupEnv_Off(t *testing.T) {
 	t.Setenv("GOFASTR_SETUP", "off")
-	mode, err := resolveSetupEnv()
+	mode, err := hostenv.Setup()
 	if err != nil {
-		t.Fatalf("resolveSetupEnv: %v", err)
+		t.Fatalf("hostenv.Setup: %v", err)
 	}
-	if mode != setupOff {
-		t.Fatalf("expected setupOff, got %d", mode)
+	if mode != hostenv.SetupOff {
+		t.Fatalf("expected SetupOff, got %d", mode)
 	}
 }
 
 func TestResolveSetupEnv_Force(t *testing.T) {
 	t.Setenv("GOFASTR_SETUP", "force")
-	mode, err := resolveSetupEnv()
+	mode, err := hostenv.Setup()
 	if err != nil {
-		t.Fatalf("resolveSetupEnv: %v", err)
+		t.Fatalf("hostenv.Setup: %v", err)
 	}
-	if mode != setupForce {
-		t.Fatalf("expected setupForce, got %d", mode)
+	if mode != hostenv.SetupForce {
+		t.Fatalf("expected SetupForce, got %d", mode)
 	}
 }
 
 func TestResolveSetupEnv_Auto(t *testing.T) {
 	t.Setenv("GOFASTR_SETUP", "")
-	mode, err := resolveSetupEnv()
+	mode, err := hostenv.Setup()
 	if err != nil {
-		t.Fatalf("resolveSetupEnv: %v", err)
+		t.Fatalf("hostenv.Setup: %v", err)
 	}
-	if mode != setupAuto {
-		t.Fatalf("expected setupAuto, got %d", mode)
+	if mode != hostenv.SetupAuto {
+		t.Fatalf("expected SetupAuto, got %d", mode)
 	}
 }
 
 func TestResolveSetupEnv_Invalid(t *testing.T) {
 	t.Setenv("GOFASTR_SETUP", "yes")
-	_, err := resolveSetupEnv()
+	_, err := hostenv.Setup()
 	if err == nil {
 		t.Fatal("expected error for invalid GOFASTR_SETUP")
 	}
@@ -53,12 +55,12 @@ func TestResolveSetupEnv_Invalid(t *testing.T) {
 
 func TestResolveSetupEnv_CaseInsensitive(t *testing.T) {
 	t.Setenv("GOFASTR_SETUP", "OFF")
-	mode, err := resolveSetupEnv()
+	mode, err := hostenv.Setup()
 	if err != nil {
-		t.Fatalf("resolveSetupEnv: %v", err)
+		t.Fatalf("hostenv.Setup: %v", err)
 	}
-	if mode != setupOff {
-		t.Fatalf("expected setupOff for 'OFF', got %d", mode)
+	if mode != hostenv.SetupOff {
+		t.Fatalf("expected SetupOff for 'OFF', got %d", mode)
 	}
 }
 
@@ -77,7 +79,7 @@ func TestWithSetup_StoresRunner(t *testing.T) {
 	mock := &mockSetupRunner{}
 	app := NewApp(WithSetup(mock))
 	if app.setup == nil {
-		t.Fatal("expected setup runner to be set")
+		t.Fatal("expected Setup runner to be set")
 	}
 }
 
