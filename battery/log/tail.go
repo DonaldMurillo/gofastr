@@ -40,15 +40,16 @@ func tailFileWithWindow(ctx context.Context, path string, maxLines int, window i
 	left.older = offset > 0
 	rd := bufio.NewReaderSize(f, 64*1024)
 	if offset > 0 {
-		_, err = readLineCapped(rd, 0)
+		_, _, err = readLineCapped(rd, 0)
 	}
 	for err == nil {
 		if err := ctx.Err(); err != nil {
 			return nil, unread{}, err
 		}
 		var line []byte
-		line, err = readLineCapped(rd, historyLineLimit)
-		left.overlong = left.overlong || line == nil && err == nil
+		var over bool
+		line, over, err = readLineCapped(rd, historyLineLimit)
+		left.overlong = left.overlong || over
 		if m := decodeLogEntry(line); m != nil && keep(m) {
 			if len(entries) == maxLines {
 				entries = entries[1:]
@@ -86,9 +87,8 @@ func openTail(path string, window int64) (*os.File, int64, error) {
 	return f, offset, nil
 }
 
-func readLineCapped(rd *bufio.Reader, limit int) ([]byte, error) {
-	var buf []byte
-	over := false
+// readLineCapped reads one line, or reports over in place of a line longer than limit.
+func readLineCapped(rd *bufio.Reader, limit int) (buf []byte, over bool, _ error) {
 	for {
 		chunk, err := rd.ReadSlice('\n')
 		if !over {
@@ -101,16 +101,13 @@ func readLineCapped(rd *bufio.Reader, limit int) ([]byte, error) {
 		if err == bufio.ErrBufferFull {
 			continue
 		}
-		if over {
-			return nil, err
-		}
 		buf = bytes.TrimSuffix(buf, []byte{'\n'})
-		if len(buf) > limit {
-			return nil, err
+		if over || len(buf) > limit {
+			return nil, true, err
 		}
 		if err == io.EOF && len(buf) == 0 {
-			return nil, io.EOF
+			return nil, false, io.EOF
 		}
-		return buf, err
+		return buf, false, err
 	}
 }
