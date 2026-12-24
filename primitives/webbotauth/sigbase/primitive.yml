@@ -35,8 +35,12 @@ invariants:
       - test: core/webbotauth.TestVerifyRequest_TruncatedHeadersDoNotPanic
       - test: core/webbotauth.TestDuplicateSFKeysLastWins
   - id: sfv-grammar-is-whole
-    rule: A token may hold ":" and "/" and start with "*", a dictionary member may carry parameters without a value, a list may hold inner lists, and a true dictionary member serializes without its value, so a covered ;sf or ;key field any RFC 9651 signer can write is resolved, while input the grammar refuses fails the base; a field whose text reads both ways is a List, except the Dictionaries whose members can all stand without a value, Priority and CDN-Cache-Control.
+    rule: A token may hold ":" and "/" and start with "*", a dictionary member may carry parameters without a value, a list may hold inner lists, and a true dictionary member serializes without its value, so a covered ;sf or ;key field any RFC 9651 signer can write is resolved, while input the grammar refuses fails the base.
     enforced_by:
       - test: core/webbotauth.TestSignedStructuredFieldsVerify
-      - test: core/webbotauth.TestSignedDictionaryFieldCountsARepeatedMemberOnce
       - test: core/webbotauth.TestMalformedStructuredFieldsRefused
+  - id: sf-text-that-reads-both-ways
+    rule: A field covered with ;sf whose text is both a valid List and a valid Dictionary is read as a List and keeps a repeated member, except Priority and CDN-Cache-Control, Dictionaries whose members can all stand without a value, where a repeated member counts once.
+    enforced_by:
+      - test: core/webbotauth.TestSignedDictionaryFieldCountsARepeatedMemberOnce
+      - test: core/webbotauth.TestSignedStructuredFieldsVerify

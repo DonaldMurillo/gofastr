@@ -45,9 +45,12 @@ invariants:
       - test: core/webbotauth.TestResponseTTLHugeMaxAgeClampsToCeiling
       - test: core/webbotauth.TestResponseTTLReadsEveryCacheControlLine
   - id: shared-fetch-outlives-its-leader
-    rule: A caller whose own context ends while it leads a shared fetch leaves at once when it is still waiting for a slot, and its context error reaches no other waiter; one of them leads the fetch again, the rest share that fetch or take its keys from the cache, and a caller whose context has ended starts none.
+    rule: A caller whose own context ends while it leads a shared fetch leaves at once when it is still waiting for a slot, and its context error reaches no other waiter; one of them leads the fetch again.
     enforced_by:
       - test: core/webbotauth.TestSharedFetchOutlivesItsFirstCaller
+  - id: abandoned-fetch-is-not-repeated
+    rule: A waiter whose leader gave up goes back through the caches, so it joins the fetch another waiter leads or takes the keys that one has stored, and a caller whose context has already ended starts no fetch.
+    enforced_by:
       - test: core/webbotauth.TestLateWaiterTakesTheKeysAnotherFetched
       - test: core/webbotauth.TestEndedCallerStartsNoFetch
   - id: jwks-parsing
