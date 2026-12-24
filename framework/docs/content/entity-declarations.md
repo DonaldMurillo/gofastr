@@ -79,7 +79,7 @@ Declare columns with `[]schema.Field`. Core field types (`schema.FieldTypeLabel`
 | Boolean | `schema.Bool` | `true`/`false` |
 | Time / Date | `schema.Timestamp`, `schema.Date` | RFC 3339 timestamps and calendar dates (`2006-01-02`). An in-process write (`CreateOne`, a hook's body) may also set a Timestamp to a `time.Time` or `*time.Time`; a zero `time.Time` is stored as year 1, so leave the key out for no value |
 | Enum | `schema.Enum` | Requires `Values: []string{...}` |
-| JSON | `schema.JSON` | Arbitrary JSON values; refused by filters and sorts |
+| JSON | `schema.JSON` | JSON values Postgres `jsonb` stores, on every database; refused by filters and sorts |
 | Media | `schema.File`, `schema.Image` | Stored keys / URLs (see [Uploads](uploads.md) and [Image processing](image.md)) |
 | Relation | `schema.Relation` | Foreign key pointing to `To: "other_entity"` |
 | UUID | `schema.UUID` | Auto-generated or caller-supplied UUIDs |
@@ -89,6 +89,12 @@ example, a `DECIMAL(19,0)` column stores `"999999999999999000"` exactly.
 The equivalent `"999999999999999e3"` would round during SQLite's integer
 conversion, so validation returns `decimal_rounding`
 (`schema.ReasonDecimalRounding`).
+
+A JSON field refuses on every database what Postgres `jsonb` cannot store. A
+number with more than 131072 digits before the decimal point or 16383 after
+it (`1e200000`) returns `json_number_range` (`schema.ReasonJSONNumberRange`).
+A NUL, or half of a surrogate pair written as an escape (`\ud800`) in a value
+sent as JSON text, returns `invalid_text` (`schema.ReasonInvalidText`).
 
 Useful `schema.Field` options: `Required`, `Unique`, `Default`, `Min`, `Max` (numeric bounds or string min/max length), `Pattern` (an RE2 expression the text must match), `WireName` (override JSON key; defaults to camelCase), `Hidden` (omitted from HTTP responses and queries), `NoQuery` (refused by filters, sorts, stats, charts, and activity diffs), `ReadOnly` (server-owned), and `AutoGenerate` (`schema.AutoUUID`, `schema.AutoTimestamp`, `schema.AutoIncrement`).
 

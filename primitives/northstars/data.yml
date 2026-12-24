@@ -27,6 +27,7 @@ covers:
   - localfirst
   - asciicase
   - jsonexact
+  - jsonstorable
   - jcs
   - yaml
   - deepcopy

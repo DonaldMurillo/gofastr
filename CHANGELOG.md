@@ -465,6 +465,17 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr upgrade --apply` no longer leaves a compiled program in an app
   whose only package is `main`. Delete the file named after your module if
   it left one.
+- A JSON body or an MCP tool param can no longer set a field that only a
+  `header`, `query` or `path` tag names. An input made only of embedded structs,
+  such as `struct { PathID; UpdateBody }`, let the body replace the id from the
+  path. Nested structs, maps, lists at the top and keys in another case were
+  open too. Such a key is a 400, as it already was
+  [elsewhere](framework/docs/content/core-packages.md).
+- A JSON field answers 400 naming the field for a value Postgres `jsonb` cannot
+  store: a number with more than 131072 digits before the decimal point or
+  16383 after it, or half of a surrogate pair (`\ud800`) in JSON sent as text.
+  Postgres answered 500, and SQLite, which stored such values, now refuses them
+  too.
 - `gofastr generate --no-clean`, and a run whose write fails halfway, no
   longer lose track of generated files, so the next clean run removes the
   ones whose generator is gone. A list of files (`.codegen-manifest.json`)
@@ -488,6 +499,10 @@ few lines, and link the PR or the docs page for the rest.
 - **`CreateMigrationsTable` leaves an older tracking table usable.** Called
   from a runner with migration groups, it added the group column without its
   key, so `Force` from a runner without groups failed.
+- **A failed queue job on Postgres is retried whatever its error says.** An
+  error quoting invalid UTF-8 made Postgres refuse the update, so the job
+  stayed claimed until its lease ran out. A NUL in a stored job error now
+  reads as `U+FFFD`, not `%00`.
 - **Fixes from three timed first-app runs** ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)):
   - Hooks no longer receive the `_csrf` form field.
   - An in-process write or a hook may set a Timestamp to a `time.Time`.

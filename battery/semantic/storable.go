@@ -1,15 +1,12 @@
 package semantic
 
 import (
-	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"strconv"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/jsonstorable"
 )
 
 // InvalidDocumentTextError identifies a document field holding invalid UTF-8
@@ -84,122 +81,13 @@ func validateDocumentText(document Document) error {
 }
 
 func storableMetadataJSON(encoded []byte) error {
-	invalid := &InvalidDocumentTextError{Field: "metadata"}
-	if !utf8.Valid(encoded) || loneSurrogateEscape(encoded) {
-		return invalid
+	err := jsonstorable.Check(encoded)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, jsonstorable.ErrNumber):
+		return &MetadataNumberRangeError{}
+	default:
+		return &InvalidDocumentTextError{Field: "metadata"}
 	}
-	decoder := json.NewDecoder(bytes.NewReader(encoded))
-	decoder.UseNumber()
-	for {
-		token, err := decoder.Token()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return invalid
-		}
-		switch value := token.(type) {
-		case string:
-			if !textsafe.Storable(value) {
-				return invalid
-			}
-		case json.Number:
-			if !jsonbNumberFits(string(value)) {
-				return &MetadataNumberRangeError{}
-			}
-		}
-	}
-}
-
-const (
-	jsonbMaxIntegerDigits  = 131072
-	jsonbMaxFractionDigits = 16383
-	jsonbMaxExponent       = 1<<30 - 1
-)
-
-func jsonbNumberFits(literal string) bool {
-	mantissa, exponentText, _ := strings.Cut(strings.ToLower(strings.TrimPrefix(literal, "-")), "e")
-	exponent := int64(0)
-	if exponentText != "" {
-		parsed, err := strconv.ParseInt(exponentText, 10, 32)
-		if err != nil {
-			return false
-		}
-		exponent = parsed
-	}
-	if exponent > jsonbMaxExponent {
-		return false
-	}
-	integer, fraction, _ := strings.Cut(mantissa, ".")
-	if int64(len(fraction))-exponent > jsonbMaxFractionDigits {
-		return false
-	}
-	digits := integer + fraction
-	first := strings.IndexFunc(digits, func(r rune) bool { return r != '0' })
-	if first < 0 {
-		return true
-	}
-	weight := int64(len(integer)-1-first) + exponent
-	return weight < jsonbMaxIntegerDigits
-}
-
-func loneSurrogateEscape(encoded []byte) bool {
-	pendingHigh := false
-	for i := 0; i < len(encoded); i++ {
-		if encoded[i] != '\\' || i+1 >= len(encoded) {
-			if pendingHigh {
-				return true
-			}
-			continue
-		}
-		if encoded[i+1] != 'u' {
-			if pendingHigh {
-				return true
-			}
-			i++
-			continue
-		}
-		r, ok := hexRune(encoded[i+2:])
-		if !ok {
-			return true
-		}
-		switch {
-		case r >= 0xD800 && r <= 0xDBFF:
-			if pendingHigh {
-				return true
-			}
-			pendingHigh = true
-		case r >= 0xDC00 && r <= 0xDFFF:
-			if !pendingHigh {
-				return true
-			}
-			pendingHigh = false
-		default:
-			if pendingHigh {
-				return true
-			}
-		}
-		i += 5
-	}
-	return pendingHigh
-}
-
-func hexRune(b []byte) (rune, bool) {
-	if len(b) < 4 {
-		return 0, false
-	}
-	var r rune
-	for _, c := range b[:4] {
-		switch {
-		case c >= '0' && c <= '9':
-			r = r<<4 | rune(c-'0')
-		case c >= 'a' && c <= 'f':
-			r = r<<4 | rune(c-'a'+10)
-		case c >= 'A' && c <= 'F':
-			r = r<<4 | rune(c-'A'+10)
-		default:
-			return 0, false
-		}
-	}
-	return r, true
 }
