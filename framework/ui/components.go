@@ -1223,7 +1223,8 @@ func matchWordAt(text string, at int, words []string) string {
 }
 
 // SkipLinkConfig configures a skip-navigation link, shown on keyboard
-// focus; place it first inside <body>.
+// focus. Every page an App renders already starts with one to
+// #main-content, so set Target to somewhere else.
 type SkipLinkConfig struct {
 	Target string // the id to jump to; defaults to "main-content"
 	Text   string // the label; defaults to "Skip to main content" in Ctx's language
