@@ -150,7 +150,11 @@ func diffImports(rel, owner string, before, after []ImportRule) []RuleEdit {
 func bansByDeny(rules []ImportRule) map[string][]Ref {
 	out := make(map[string][]Ref, len(rules))
 	for _, r := range rules {
-		out[r.Deny] = append(out[r.Deny], r.From...)
+		deny := path.Clean(r.Deny)
+		for _, from := range r.From {
+			from.Value = path.Clean(from.Value)
+			out[deny] = append(out[deny], from)
+		}
 	}
 	return out
 }
