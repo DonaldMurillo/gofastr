@@ -29,6 +29,7 @@ func navPrefixPage(path, js string) string {
          section while owning the whole section prefix. -->
     <a id="ov" href="/projects/billing/overview" data-cui-match-prefix="/projects/billing">Billing</a>
     <a id="other" href="/elsewhere" data-cui-match-prefix="/nope">Elsewhere</a>
+    <a id="flag" href="/guides" data-cui-match-prefix="true">Guides</a>
   </nav>
   <main><a id="deep" href="/docs/getting-started">Getting started</a> %s</main>
   <script src="/__gofastr/runtime.js"></script>
@@ -219,5 +220,30 @@ func TestMatchPrefixAttributeValueWinsOverHref(t *testing.T) {
 	}
 	if state["other"] != nil {
 		t.Errorf("link whose prefix value does not match must stay dark, got aria-current=%v", state["other"])
+	}
+}
+
+func TestMatchPrefixTrueReadsAsTheBareFlag(t *testing.T) {
+	srv := navPrefixServer(t)
+	ctx := chromedptest.Context(t)
+
+	for _, c := range []struct{ path, want string }{
+		{"/guides", "page"},
+		{"/guides/first-steps", "page"},
+		{"/guides-old", ""},
+		{"/true", ""},
+	} {
+		var flag string
+		if err := chromedp.Do(ctx,
+			chromedp.Navigate(srv.URL+c.path),
+			chromedp.WaitVisible(chromedp.ID(`flag`)),
+			chromedp.Poll[chromedp.Void](`typeof window.__gofastr?._updateActiveLink === 'function'`),
+			chromedptest.EvalInto(`document.getElementById('flag').getAttribute('aria-current') || ''`, &flag),
+		); err != nil {
+			t.Fatalf("chromedp %s: %v", c.path, err)
+		}
+		if flag != c.want {
+			t.Errorf(`href="/guides" with data-cui-match-prefix="true" on %s: aria-current=%q, want %q`, c.path, flag, c.want)
+		}
 	}
 }
