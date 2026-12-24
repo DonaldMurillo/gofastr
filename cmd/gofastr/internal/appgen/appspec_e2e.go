@@ -1,6 +1,7 @@
 package appgen
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"sort"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
 )
@@ -492,40 +494,75 @@ func isAppSpecDynamicRoute(route string) bool {
 	return strings.Contains(route, ":") || strings.Contains(route, "{")
 }
 
+type e2eTestGen struct {
+	bp            appspec.AppSpec
+	b             strings.Builder
+	public, gated []string
+	adminEmail    string
+	target        appSpecCRUDTarget
+
+	needsAuthClient, adminSeeded, crud, isPostgres bool
+}
+
 func renderAppSpecE2ETest(bp appspec.AppSpec) string {
-	appName := bp.App.Name
-	if appName == "" {
-		appName = "GoFastr"
-	}
-	public, gated := appSpecE2EScreenRoutes(bp)
-	adminEmail := bp.App.Admin.SeedEmail
-	adminPass := bp.App.Admin.SeedPassword
-	needsAuthClient := len(gated) > 0 && adminEmail != "" && adminPass != ""
-	adminSeeded := bp.App.Auth.Enabled && adminEmail != "" && adminPass != ""
-	target, hasTarget := appSpecE2EWritableTarget(bp)
-	crud := hasTarget && needsAuthClient
+	g := &e2eTestGen{bp: bp, adminEmail: bp.App.Admin.SeedEmail}
+	g.public, g.gated = appSpecE2EScreenRoutes(bp)
+	hasAdmin := g.adminEmail != "" && bp.App.Admin.SeedPassword != ""
+	g.needsAuthClient = len(g.gated) > 0 && hasAdmin
+	g.adminSeeded = bp.App.Auth.Enabled && hasAdmin
+	var hasTarget bool
+	g.target, hasTarget = appSpecE2EWritableTarget(bp)
+	g.crud = hasTarget && g.needsAuthClient
 	dbDriver := strings.ToLower(strings.TrimSpace(bp.App.DBDriver))
-	isPostgres := dbDriver == "postgres" || dbDriver == "postgresql"
+	g.isPostgres = dbDriver == "postgres" || dbDriver == "postgresql"
 
-	goSlice := func(ss []string) string {
-		q := make([]string, len(ss))
-		for i, s := range ss {
-			q[i] = fmt.Sprintf("%q", s)
-		}
-		return "[]string{" + strings.Join(q, ", ") + "}"
+	g.writeImports()
+	g.b.WriteString("func TestE2E(t *testing.T) {\n")
+	g.b.WriteString("\tif testing.Short() { t.Skip(\"builds + boots the binary\") }\n")
+	if g.adminSeeded {
+		g.writeAdminPassword()
 	}
+	g.writeServerStart()
+	g.writePublicScreens()
+	if bp.App.PWA.Enabled {
+		g.writePWA()
+	}
+	if bp.App.LLMMD {
+		g.writeLLMDocs()
+	}
+	if len(g.gated) > 0 {
+		g.writeGatedScreens()
+	}
+	if g.needsAuthClient {
+		g.writeSignedInScreens()
+	}
+	if g.crud {
+		g.writeCRUDLifecycle()
+	}
+	g.b.WriteString("}\n\n")
+	g.writeHelpers()
+	return g.b.String()
+}
 
-	var b strings.Builder
-	b.WriteString("package main\n\n")
-	b.WriteString("import (\n")
+func e2eGoSlice(ss []string) string {
+	q := make([]string, len(ss))
+	for i, s := range ss {
+		q[i] = fmt.Sprintf("%q", s)
+	}
+	return "[]string{" + strings.Join(q, ", ") + "}"
+}
+
+func (g *e2eTestGen) writeImports() {
+	g.b.WriteString("package main\n\n")
+	g.b.WriteString("import (\n")
 	imports := []string{"context", "io", "net", "net/http", "os", "os/exec", "path/filepath", "runtime", "strings", "testing", "time"}
-	if needsAuthClient {
+	if g.needsAuthClient {
 		imports = append(imports, "net/http/cookiejar", "net/url")
 	}
 	switch {
-	case crud && len(target.keys) > 0:
+	case g.crud && len(g.target.keys) > 0:
 		imports = append(imports, "encoding/json", "fmt", "net/url")
-	case crud:
+	case g.crud:
 		imports = append(imports, "regexp")
 	}
 	seen := map[string]bool{}
@@ -534,224 +571,231 @@ func renderAppSpecE2ETest(bp appspec.AppSpec) string {
 			continue
 		}
 		seen[imp] = true
-		b.WriteString("\t\"" + imp + "\"\n")
+		g.b.WriteString("\t\"" + imp + "\"\n")
 	}
-	if adminSeeded {
-		b.WriteString("\n\t\"github.com/DonaldMurillo/gofastr/core/dotenv\"\n")
-		b.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework\"\n")
+	if g.adminSeeded {
+		g.b.WriteString("\n\t\"github.com/DonaldMurillo/gofastr/core/dotenv\"\n")
+		g.b.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework\"\n")
 	}
-	if isPostgres {
-		b.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/testkit\"\n")
+	if g.isPostgres {
+		g.b.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/testkit\"\n")
 	}
-	b.WriteString(")\n\n")
-	b.WriteString("func TestE2E(t *testing.T) {\n")
-	b.WriteString("\tif testing.Short() { t.Skip(\"builds + boots the binary\") }\n")
-	if adminSeeded {
-		b.WriteString("\t// The seeded admin's password lives in the generated .env, not in\n")
-		b.WriteString("\t// committed source. Load it before the server child inherits the\n")
-		b.WriteString("\t// environment: the app refuses to boot on a fresh database when\n")
-		b.WriteString("\t// ADMIN_SEED_PASSWORD is missing, whether or not this test logs in.\n")
-		b.WriteString("\t_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)\n")
-		if needsAuthClient {
-			b.WriteString("\tadminPass := os.Getenv(\"ADMIN_SEED_PASSWORD\")\n")
-			b.WriteString("\tif adminPass == \"\" {\n")
-			b.WriteString("\t\t// Fresh checkout: the gitignored .env is absent. The child seeds\n")
-			b.WriteString("\t\t// the admin from whatever ADMIN_SEED_PASSWORD it inherits, so a\n")
-			b.WriteString("\t\t// test-local value keeps the suite self-contained.\n")
-			b.WriteString("\t\tadminPass = \"e2e-seed-admin-pw\"\n")
-			b.WriteString("\t\tt.Setenv(\"ADMIN_SEED_PASSWORD\", adminPass)\n")
-			b.WriteString("\t}\n")
-		} else {
-			b.WriteString("\tif os.Getenv(\"ADMIN_SEED_PASSWORD\") == \"\" {\n")
-			b.WriteString("\t\tt.Setenv(\"ADMIN_SEED_PASSWORD\", \"e2e-seed-admin-pw\")\n")
-			b.WriteString("\t}\n")
-		}
-	}
-	b.WriteString("\tdir := t.TempDir()\n")
-	b.WriteString("\tbin := filepath.Join(dir, \"app\")\n")
-	b.WriteString("\tif runtime.GOOS == \"windows\" {\n\t\tbin += \".exe\"\n\t}\n")
-	b.WriteString("\tbuild := exec.Command(\"go\", \"build\", \"-o\", bin, \".\")\n")
-	b.WriteString("\tbuild.Stderr = os.Stderr\n")
-	b.WriteString("\tif err := build.Run(); err != nil { t.Fatalf(\"build: %v\", err) }\n")
-	b.WriteString("\taddr := e2eFreeAddr(t)\n")
-	b.WriteString("\tsrv := exec.Command(bin)\n")
-	b.WriteString("\tsrv.Dir = dir\n")
-	if bp.App.PWA.Enabled {
-		staticDir := appSpecEffectiveStaticDir(bp)
-		b.WriteString("\t// The server serves its static directory relative to where it runs.\n")
-		b.WriteString(fmt.Sprintf("\tif err := os.CopyFS(filepath.Join(dir, %q), os.DirFS(%q)); err != nil { t.Fatalf(\"copy static dir: %%v\", err) }\n", staticDir, staticDir))
-	}
-	b.WriteString("\tsrv.Env = append(os.Environ(), \"PORT=\"+addr, \"GOFASTR_SEMANTIC_COVERAGE=1\")\n")
-	if isPostgres {
-		b.WriteString("\tdbURL := e2ePostgresDSN(t)\n")
-		b.WriteString("\tsrv.Env = append(srv.Env, \"DATABASE_URL=\"+dbURL, \"DB_DRIVER=postgres\")\n")
+	g.b.WriteString(")\n\n")
+}
+
+func (g *e2eTestGen) writeAdminPassword() {
+	g.b.WriteString("\t// The seeded admin's password lives in the generated .env, not in\n")
+	g.b.WriteString("\t// committed source. Load it before the server child inherits the\n")
+	g.b.WriteString("\t// environment: the app refuses to boot on a fresh database when\n")
+	g.b.WriteString("\t// ADMIN_SEED_PASSWORD is missing, whether or not this test logs in.\n")
+	g.b.WriteString("\t_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)\n")
+	if g.needsAuthClient {
+		g.b.WriteString("\tadminPass := os.Getenv(\"ADMIN_SEED_PASSWORD\")\n")
+		g.b.WriteString("\tif adminPass == \"\" {\n")
+		g.b.WriteString("\t\t// Fresh checkout: the gitignored .env is absent. The child seeds\n")
+		g.b.WriteString("\t\t// the admin from whatever ADMIN_SEED_PASSWORD it inherits, so a\n")
+		g.b.WriteString("\t\t// test-local value keeps the suite self-contained.\n")
+		g.b.WriteString("\t\tadminPass = \"e2e-seed-admin-pw\"\n")
+		g.b.WriteString("\t\tt.Setenv(\"ADMIN_SEED_PASSWORD\", adminPass)\n")
+		g.b.WriteString("\t}\n")
 	} else {
-		b.WriteString("\tsrv.Env = append(srv.Env, \"DATABASE_URL=file:\"+filepath.Join(dir, \"e2e.db\"))\n")
+		g.b.WriteString("\tif os.Getenv(\"ADMIN_SEED_PASSWORD\") == \"\" {\n")
+		g.b.WriteString("\t\tt.Setenv(\"ADMIN_SEED_PASSWORD\", \"e2e-seed-admin-pw\")\n")
+		g.b.WriteString("\t}\n")
 	}
-	b.WriteString("\te2eCaptureServerLog(t, srv, dir)\n")
-	b.WriteString("\tif err := srv.Start(); err != nil { t.Fatalf(\"start: %v\", err) }\n")
-	b.WriteString("\tt.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })\n")
-	b.WriteString("\tbase := \"http://\" + addr\n")
-	b.WriteString("\te2eWaitReady(t, base)\n\n")
-	if appSpecHasHomeScreen(bp) {
-		b.WriteString(fmt.Sprintf("\tif code, body := e2eDo(t, e2eClient, \"GET\", base+\"/\", \"\"); code != http.StatusOK || !strings.Contains(body, %q) {\n\t\tt.Errorf(\"home page = %%d, missing brand? %%v\", code, !strings.Contains(body, %q))\n\t}\n", appName, appName))
+}
+
+func (g *e2eTestGen) writeServerStart() {
+	g.b.WriteString("\tdir := t.TempDir()\n")
+	g.b.WriteString("\tbin := filepath.Join(dir, \"app\")\n")
+	g.b.WriteString("\tif runtime.GOOS == \"windows\" {\n\t\tbin += \".exe\"\n\t}\n")
+	g.b.WriteString("\tbuild := exec.Command(\"go\", \"build\", \"-o\", bin, \".\")\n")
+	g.b.WriteString("\tbuild.Stderr = os.Stderr\n")
+	g.b.WriteString("\tif err := build.Run(); err != nil { t.Fatalf(\"build: %v\", err) }\n")
+	g.b.WriteString("\taddr := e2eFreeAddr(t)\n")
+	g.b.WriteString("\tsrv := exec.Command(bin)\n")
+	g.b.WriteString("\tsrv.Dir = dir\n")
+	if g.bp.App.PWA.Enabled {
+		staticDir := appSpecEffectiveStaticDir(g.bp)
+		g.b.WriteString("\t// The server serves its static directory relative to where it runs.\n")
+		g.b.WriteString(fmt.Sprintf("\tif err := os.CopyFS(filepath.Join(dir, %q), os.DirFS(%q)); err != nil { t.Fatalf(\"copy static dir: %%v\", err) }\n", staticDir, staticDir))
 	}
-
-	b.WriteString("\n\t// Public screens render for anonymous visitors.\n")
-	b.WriteString(fmt.Sprintf("\tfor _, p := range %s {\n", goSlice(public)))
-	b.WriteString("\t\tif code, body := e2eDo(t, e2eClient, \"GET\", base+p, \"\"); code != http.StatusOK {\n")
-	b.WriteString("\t\t\tt.Errorf(\"public screen %s = %d, want 200\", p, code)\n")
-	b.WriteString("\t\t} else if len(body) < 120 { t.Errorf(\"public screen %s body suspiciously short (%d bytes)\", p, len(body)) }\n")
-	b.WriteString("\t}\n")
-
-	if bp.App.PWA.Enabled {
-		b.WriteString("\n\t// Installable-PWA surface (app.pwa).\n")
-		b.WriteString("\tif code, body := e2eDo(t, e2eClient, \"GET\", base+\"/manifest.webmanifest\", \"\"); code != http.StatusOK || !strings.Contains(body, `\"name\"`) {\n")
-		b.WriteString("\t\tt.Errorf(\"manifest.webmanifest = %d, want 200 with a name\", code)\n")
-		b.WriteString("\t}\n")
-		b.WriteString("\tif code, body := e2eDo(t, e2eClient, \"GET\", base+\"/service-worker.js\", \"\"); code != http.StatusOK || !strings.Contains(body, \"gofastr-pwa-\") {\n")
-		b.WriteString("\t\tt.Errorf(\"service-worker.js = %d, want 200 with a versioned cache\", code)\n")
-		b.WriteString("\t}\n")
-		b.WriteString("\tfor _, p := range []string{\"/icons/icon-192.png\", \"/icons/icon-512.png\", \"/icons/icon-maskable.png\", \"/__gofastr/pwa/register.js\", \"/__gofastr/pwa/offline\"} {\n")
-		b.WriteString("\t\tif code, _ := e2eDo(t, e2eClient, \"GET\", base+p, \"\"); code != http.StatusOK {\n")
-		b.WriteString("\t\t\tt.Errorf(\"pwa asset %s = %d, want 200\", p, code)\n")
-		b.WriteString("\t\t}\n")
-		b.WriteString("\t}\n")
+	g.b.WriteString("\tsrv.Env = append(os.Environ(), \"PORT=\"+addr, \"GOFASTR_SEMANTIC_COVERAGE=1\")\n")
+	if g.isPostgres {
+		g.b.WriteString("\tdbURL := e2ePostgresDSN(t)\n")
+		g.b.WriteString("\tsrv.Env = append(srv.Env, \"DATABASE_URL=\"+dbURL, \"DB_DRIVER=postgres\")\n")
+	} else {
+		g.b.WriteString("\tsrv.Env = append(srv.Env, \"DATABASE_URL=file:\"+filepath.Join(dir, \"e2e.db\"))\n")
 	}
+	g.b.WriteString("\te2eCaptureServerLog(t, srv, dir)\n")
+	g.b.WriteString("\tif err := srv.Start(); err != nil { t.Fatalf(\"start: %v\", err) }\n")
+	g.b.WriteString("\tt.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })\n")
+	g.b.WriteString("\tbase := \"http://\" + addr\n")
+	g.b.WriteString("\te2eWaitReady(t, base)\n\n")
+}
 
-	if bp.App.LLMMD {
-		b.WriteString("\n\t// Public LLM markdown (app.llm_md): the index and every screen document resolve.\n")
-		b.WriteString("\tif code, body := e2eDo(t, e2eClient, \"GET\", base+\"/llm-pages.md\", \"\"); code != http.StatusOK || body == \"\" {\n")
-		b.WriteString("\t\tt.Errorf(\"llm-pages.md = %d, want 200\", code)\n")
-		b.WriteString("\t}\n")
-		b.WriteString(fmt.Sprintf("\tfor _, p := range %s {\n", goSlice(public)))
-		b.WriteString("\t\tmd := strings.TrimRight(p, \"/\") + \"/llm.md\"\n")
-		b.WriteString("\t\tif code, _ := e2eDo(t, e2eClient, \"GET\", base+md, \"\"); code != http.StatusOK {\n")
-		b.WriteString("\t\t\tt.Errorf(\"llm.md for %s = %d, want 200\", p, code)\n")
-		b.WriteString("\t\t}\n")
-		b.WriteString("\t}\n")
+func (g *e2eTestGen) writePublicScreens() {
+	if appSpecHasHomeScreen(g.bp) {
+		brand := render.Escape(cmp.Or(g.bp.App.Name, "GoFastr"))
+		g.b.WriteString(fmt.Sprintf("\tif code, body := e2eDo(t, e2eClient, \"GET\", base+\"/\", \"\"); code != http.StatusOK || !strings.Contains(body, %q) {\n\t\tt.Errorf(\"home page = %%d, missing brand? %%v\", code, !strings.Contains(body, %q))\n\t}\n", brand, brand))
 	}
 
-	if len(gated) > 0 {
-		b.WriteString("\n\t// Gated screens redirect anonymous callers to the login page.\n")
-		b.WriteString("\tnoRedir := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}\n")
-		b.WriteString(fmt.Sprintf("\tfor _, p := range %s {\n", goSlice(gated)))
-		b.WriteString("\t\tif r, err := noRedir.Get(base + p); err == nil {\n")
-		b.WriteString("\t\t\tr.Body.Close()\n")
-		b.WriteString("\t\t\tif r.StatusCode != http.StatusSeeOther { t.Errorf(\"gated %s anon = %d, want 303 redirect\", p, r.StatusCode) }\n")
-		b.WriteString("\t\t}\n")
-		b.WriteString("\t}\n")
-	}
+	g.b.WriteString("\n\t// Public screens render for anonymous visitors.\n")
+	g.b.WriteString(fmt.Sprintf("\tfor _, p := range %s {\n", e2eGoSlice(g.public)))
+	g.b.WriteString("\t\tif code, body := e2eDo(t, e2eClient, \"GET\", base+p, \"\"); code != http.StatusOK {\n")
+	g.b.WriteString("\t\t\tt.Errorf(\"public screen %s = %d, want 200\", p, code)\n")
+	g.b.WriteString("\t\t} else if len(body) < 120 { t.Errorf(\"public screen %s body suspiciously short (%d bytes)\", p, len(body)) }\n")
+	g.b.WriteString("\t}\n")
+}
 
-	if needsAuthClient {
-		b.WriteString("\n\t// Sign in, then every gated screen renders. A redirect to a login\n")
-		b.WriteString("\t// page is returned, not followed: it means the session did not take.\n")
-		b.WriteString("\tjar, _ := cookiejar.New(nil)\n")
-		b.WriteString("\tclient := &http.Client{Jar: jar, Timeout: 10 * time.Second, CheckRedirect: func(req *http.Request, _ []*http.Request) error {\n")
-		b.WriteString(fmt.Sprintf("\t\tif req.URL.Path == %q { return http.ErrUseLastResponse }\n", appSpecLoginRoute(bp)))
-		b.WriteString("\t\treturn nil\n")
-		b.WriteString("\t}}\n")
-		b.WriteString(fmt.Sprintf("\tif _, err := client.PostForm(base+%q, url.Values{\"email\": {%q}, \"password\": {adminPass}}); err != nil { t.Fatalf(\"login: %%v\", err) }\n", appSpecAuthBase(bp)+"/login", adminEmail))
-		open, locked := appSpecE2ERoleSplit(bp, gated)
-		if len(open) > 0 {
-			b.WriteString(fmt.Sprintf("\tfor _, p := range %s {\n", goSlice(open)))
-			b.WriteString("\t\tif code, body := e2eDo(t, client, \"GET\", base+p, \"\"); code != http.StatusOK {\n")
-			b.WriteString("\t\t\tt.Errorf(\"authed screen %s = %d, want 200\", p, code)\n")
-			b.WriteString("\t\t} else if len(body) < 120 { t.Errorf(\"authed screen %s body suspiciously short (%d bytes)\", p, len(body)) }\n")
-			b.WriteString("\t}\n")
+func (g *e2eTestGen) writePWA() {
+	g.b.WriteString("\n\t// Installable-PWA surface (app.pwa).\n")
+	g.b.WriteString("\tif code, body := e2eDo(t, e2eClient, \"GET\", base+\"/manifest.webmanifest\", \"\"); code != http.StatusOK || !strings.Contains(body, `\"name\"`) {\n")
+	g.b.WriteString("\t\tt.Errorf(\"manifest.webmanifest = %d, want 200 with a name\", code)\n")
+	g.b.WriteString("\t}\n")
+	g.b.WriteString("\tif code, body := e2eDo(t, e2eClient, \"GET\", base+\"/service-worker.js\", \"\"); code != http.StatusOK || !strings.Contains(body, \"gofastr-pwa-\") {\n")
+	g.b.WriteString("\t\tt.Errorf(\"service-worker.js = %d, want 200 with a versioned cache\", code)\n")
+	g.b.WriteString("\t}\n")
+	g.b.WriteString("\tfor _, p := range []string{\"/icons/icon-192.png\", \"/icons/icon-512.png\", \"/icons/icon-maskable.png\", \"/__gofastr/pwa/register.js\", \"/__gofastr/pwa/offline\"} {\n")
+	g.b.WriteString("\t\tif code, _ := e2eDo(t, e2eClient, \"GET\", base+p, \"\"); code != http.StatusOK {\n")
+	g.b.WriteString("\t\t\tt.Errorf(\"pwa asset %s = %d, want 200\", p, code)\n")
+	g.b.WriteString("\t\t}\n")
+	g.b.WriteString("\t}\n")
+}
+
+func (g *e2eTestGen) writeLLMDocs() {
+	g.b.WriteString("\n\t// Public LLM markdown (app.llm_md): the index and every screen document resolve.\n")
+	g.b.WriteString("\tif code, body := e2eDo(t, e2eClient, \"GET\", base+\"/llm-pages.md\", \"\"); code != http.StatusOK || body == \"\" {\n")
+	g.b.WriteString("\t\tt.Errorf(\"llm-pages.md = %d, want 200\", code)\n")
+	g.b.WriteString("\t}\n")
+	g.b.WriteString(fmt.Sprintf("\tfor _, p := range %s {\n", e2eGoSlice(g.public)))
+	g.b.WriteString("\t\tmd := strings.TrimRight(p, \"/\") + \"/llm.md\"\n")
+	g.b.WriteString("\t\tif code, _ := e2eDo(t, e2eClient, \"GET\", base+md, \"\"); code != http.StatusOK {\n")
+	g.b.WriteString("\t\t\tt.Errorf(\"llm.md for %s = %d, want 200\", p, code)\n")
+	g.b.WriteString("\t\t}\n")
+	g.b.WriteString("\t}\n")
+}
+
+func (g *e2eTestGen) writeGatedScreens() {
+	g.b.WriteString("\n\t// Gated screens redirect anonymous callers to the login page.\n")
+	g.b.WriteString("\tnoRedir := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}\n")
+	g.b.WriteString(fmt.Sprintf("\tfor _, p := range %s {\n", e2eGoSlice(g.gated)))
+	g.b.WriteString("\t\tif r, err := noRedir.Get(base + p); err == nil {\n")
+	g.b.WriteString("\t\t\tr.Body.Close()\n")
+	g.b.WriteString("\t\t\tif r.StatusCode != http.StatusSeeOther { t.Errorf(\"gated %s anon = %d, want 303 redirect\", p, r.StatusCode) }\n")
+	g.b.WriteString("\t\t}\n")
+	g.b.WriteString("\t}\n")
+}
+
+func (g *e2eTestGen) writeSignedInScreens() {
+	g.b.WriteString("\n\t// Sign in, then every gated screen renders. A redirect to a login\n")
+	g.b.WriteString("\t// page is returned, not followed: it means the session did not take.\n")
+	g.b.WriteString("\tjar, _ := cookiejar.New(nil)\n")
+	g.b.WriteString("\tclient := &http.Client{Jar: jar, Timeout: 10 * time.Second, CheckRedirect: func(req *http.Request, _ []*http.Request) error {\n")
+	g.b.WriteString(fmt.Sprintf("\t\tif req.URL.Path == %q { return http.ErrUseLastResponse }\n", appSpecLoginRoute(g.bp)))
+	g.b.WriteString("\t\treturn nil\n")
+	g.b.WriteString("\t}}\n")
+	g.b.WriteString(fmt.Sprintf("\tif _, err := client.PostForm(base+%q, url.Values{\"email\": {%q}, \"password\": {adminPass}}); err != nil { t.Fatalf(\"login: %%v\", err) }\n", appSpecAuthBase(g.bp)+"/login", g.adminEmail))
+	open, locked := appSpecE2ERoleSplit(g.bp, g.gated)
+	if len(open) > 0 {
+		g.b.WriteString(fmt.Sprintf("\tfor _, p := range %s {\n", e2eGoSlice(open)))
+		g.b.WriteString("\t\tif code, body := e2eDo(t, client, \"GET\", base+p, \"\"); code != http.StatusOK {\n")
+		g.b.WriteString("\t\t\tt.Errorf(\"authed screen %s = %d, want 200\", p, code)\n")
+		g.b.WriteString("\t\t} else if len(body) < 120 { t.Errorf(\"authed screen %s body suspiciously short (%d bytes)\", p, len(body)) }\n")
+		g.b.WriteString("\t}\n")
+	}
+	if len(locked) > 0 {
+		g.b.WriteString("\t// These screens require a role the seeded admin does not hold.\n")
+		g.b.WriteString(fmt.Sprintf("\tfor _, p := range %s {\n", e2eGoSlice(locked)))
+		g.b.WriteString("\t\tif code, _ := e2eDo(t, client, \"GET\", base+p, \"\"); code != http.StatusForbidden {\n")
+		g.b.WriteString("\t\t\tt.Errorf(\"authed screen %s = %d, want 403: the seeded admin lacks its role\", p, code)\n")
+		g.b.WriteString("\t\t}\n")
+		g.b.WriteString("\t}\n")
+	}
+}
+
+func (g *e2eTestGen) writeCRUDLifecycle() {
+	g.b.WriteString(fmt.Sprintf("\n\t// Full CRUD lifecycle for %s through its API + form screens.\n", g.target.entity))
+	g.b.WriteString(fmt.Sprintf("\tcode, body := e2eDo(t, client, \"POST\", base+%q, %q)\n", g.target.apiPath, g.target.createJSON))
+	g.b.WriteString(fmt.Sprintf("\tif code != http.StatusCreated { t.Fatalf(\"create %s = %%d, want 201: %%s\", code, body) }\n", g.target.entity))
+	g.b.WriteString("\tid := e2eExtractID(body)\n")
+	g.b.WriteString(fmt.Sprintf("\tif id == \"\" { t.Fatalf(\"create %s: no id in response: %%s\", body) }\n", g.target.entity))
+	g.b.WriteString(fmt.Sprintf("\tif code, body := e2eDo(t, client, \"GET\", base+%q, \"\"); code != http.StatusOK || !strings.Contains(body, \"<form\") {\n", g.target.newRoute))
+	g.b.WriteString(fmt.Sprintf("\t\tt.Errorf(\"new form %s = %%d (has <form>? %%v)\", code, strings.Contains(body, \"<form\"))\n", g.target.entity))
+	g.b.WriteString("\t}\n")
+	if g.target.detailBase != "" {
+		g.b.WriteString(fmt.Sprintf("\tif code, body := e2eDo(t, client, \"GET\", base+%q+\"/\"+id, \"\"); code != http.StatusOK {\n", g.target.detailBase))
+		g.b.WriteString(fmt.Sprintf("\t\tt.Errorf(\"detail %s = %%d, want 200\", code)\n", g.target.entity))
+		if g.target.probe != "" {
+			g.b.WriteString(fmt.Sprintf("\t} else if !strings.Contains(body, %q) { t.Errorf(\"detail %s missing created value\") }\n", g.target.probe, g.target.entity))
+		} else {
+			g.b.WriteString("\t}\n")
 		}
-		if len(locked) > 0 {
-			b.WriteString("\t// These screens require a role the seeded admin does not hold.\n")
-			b.WriteString(fmt.Sprintf("\tfor _, p := range %s {\n", goSlice(locked)))
-			b.WriteString("\t\tif code, _ := e2eDo(t, client, \"GET\", base+p, \"\"); code != http.StatusForbidden {\n")
-			b.WriteString("\t\t\tt.Errorf(\"authed screen %s = %d, want 403: the seeded admin lacks its role\", p, code)\n")
-			b.WriteString("\t\t}\n")
-			b.WriteString("\t}\n")
-		}
 	}
+	g.b.WriteString(fmt.Sprintf("\tif code, body := e2eDo(t, client, \"PUT\", base+%q+\"/\"+id, %q); code/100 != 2 {\n", g.target.apiPath, g.target.updateJSON))
+	g.b.WriteString(fmt.Sprintf("\t\tt.Errorf(\"update %s = %%d: %%s\", code, body)\n", g.target.entity))
+	g.b.WriteString("\t}\n")
+	g.b.WriteString(fmt.Sprintf("\tif code, _ := e2eDo(t, client, \"DELETE\", base+%q+\"/\"+id, \"\"); code/100 != 2 {\n", g.target.apiPath))
+	g.b.WriteString(fmt.Sprintf("\t\tt.Errorf(\"delete %s = %%d, want 2xx\", code)\n", g.target.entity))
+	g.b.WriteString("\t}\n")
+	g.b.WriteString(fmt.Sprintf("\tif code, _ := e2eDo(t, client, \"GET\", base+%q+\"/\"+id, \"\"); code != http.StatusNotFound {\n", g.target.apiPath))
+	g.b.WriteString(fmt.Sprintf("\t\tt.Errorf(\"get deleted %s = %%d, want 404\", code)\n", g.target.entity))
+	g.b.WriteString("\t}\n")
+	if g.target.accessGated {
+		g.b.WriteString(fmt.Sprintf("\n\t// Scoping: an anonymous write to the access-/owner-scoped %s API is refused.\n", g.target.entity))
+		g.b.WriteString(fmt.Sprintf("\tif code, _ := e2eDo(t, e2eClient, \"POST\", base+%q, %q); code != http.StatusUnauthorized && code != http.StatusForbidden {\n", g.target.apiPath, g.target.createJSON))
+		g.b.WriteString(fmt.Sprintf("\t\tt.Errorf(\"anonymous write to %s = %%d, want 401/403\", code)\n", g.target.entity))
+		g.b.WriteString("\t}\n")
+	}
+}
 
-	if crud {
-		b.WriteString(fmt.Sprintf("\n\t// Full CRUD lifecycle for %s through its API + form screens.\n", target.entity))
-		b.WriteString(fmt.Sprintf("\tcode, body := e2eDo(t, client, \"POST\", base+%q, %q)\n", target.apiPath, target.createJSON))
-		b.WriteString(fmt.Sprintf("\tif code != http.StatusCreated { t.Fatalf(\"create %s = %%d, want 201: %%s\", code, body) }\n", target.entity))
-		b.WriteString("\tid := e2eExtractID(body)\n")
-		b.WriteString(fmt.Sprintf("\tif id == \"\" { t.Fatalf(\"create %s: no id in response: %%s\", body) }\n", target.entity))
-		b.WriteString(fmt.Sprintf("\tif code, body := e2eDo(t, client, \"GET\", base+%q, \"\"); code != http.StatusOK || !strings.Contains(body, \"<form\") {\n", target.newRoute))
-		b.WriteString(fmt.Sprintf("\t\tt.Errorf(\"new form %s = %%d (has <form>? %%v)\", code, strings.Contains(body, \"<form\"))\n", target.entity))
-		b.WriteString("\t}\n")
-		if target.detailBase != "" {
-			b.WriteString(fmt.Sprintf("\tif code, body := e2eDo(t, client, \"GET\", base+%q+\"/\"+id, \"\"); code != http.StatusOK {\n", target.detailBase))
-			b.WriteString(fmt.Sprintf("\t\tt.Errorf(\"detail %s = %%d, want 200\", code)\n", target.entity))
-			if target.probe != "" {
-				b.WriteString(fmt.Sprintf("\t} else if !strings.Contains(body, %q) { t.Errorf(\"detail %s missing created value\") }\n", target.probe, target.entity))
-			} else {
-				b.WriteString("\t}\n")
-			}
-		}
-		b.WriteString(fmt.Sprintf("\tif code, body := e2eDo(t, client, \"PUT\", base+%q+\"/\"+id, %q); code/100 != 2 {\n", target.apiPath, target.updateJSON))
-		b.WriteString(fmt.Sprintf("\t\tt.Errorf(\"update %s = %%d: %%s\", code, body)\n", target.entity))
-		b.WriteString("\t}\n")
-		b.WriteString(fmt.Sprintf("\tif code, _ := e2eDo(t, client, \"DELETE\", base+%q+\"/\"+id, \"\"); code/100 != 2 {\n", target.apiPath))
-		b.WriteString(fmt.Sprintf("\t\tt.Errorf(\"delete %s = %%d, want 2xx\", code)\n", target.entity))
-		b.WriteString("\t}\n")
-		b.WriteString(fmt.Sprintf("\tif code, _ := e2eDo(t, client, \"GET\", base+%q+\"/\"+id, \"\"); code != http.StatusNotFound {\n", target.apiPath))
-		b.WriteString(fmt.Sprintf("\t\tt.Errorf(\"get deleted %s = %%d, want 404\", code)\n", target.entity))
-		b.WriteString("\t}\n")
-		if target.accessGated {
-			b.WriteString(fmt.Sprintf("\n\t// Scoping: an anonymous write to the access-/owner-scoped %s API is refused.\n", target.entity))
-			b.WriteString(fmt.Sprintf("\tif code, _ := e2eDo(t, e2eClient, \"POST\", base+%q, %q); code != http.StatusUnauthorized && code != http.StatusForbidden {\n", target.apiPath, target.createJSON))
-			b.WriteString(fmt.Sprintf("\t\tt.Errorf(\"anonymous write to %s = %%d, want 401/403\", code)\n", target.entity))
-			b.WriteString("\t}\n")
-		}
+func (g *e2eTestGen) writeHelpers() {
+	g.b.WriteString("func e2eCaptureServerLog(t *testing.T, srv *exec.Cmd, dir string) {\n")
+	g.b.WriteString("\tt.Helper()\n")
+	g.b.WriteString("\tserverLog, err := os.CreateTemp(dir, \"server-*.log\")\n")
+	g.b.WriteString("\tif err != nil { t.Fatal(err) }\n")
+	g.b.WriteString("\tsrv.Stdout, srv.Stderr = serverLog, serverLog\n")
+	g.b.WriteString("\tt.Cleanup(func() {\n")
+	g.b.WriteString("\t\t_ = serverLog.Close()\n")
+	g.b.WriteString("\t\tdata, err := os.ReadFile(serverLog.Name())\n")
+	g.b.WriteString("\t\tif err != nil { t.Errorf(\"read server log: %v\", err); return }\n")
+	g.b.WriteString("\t\tif t.Failed() { t.Logf(\"server output:\\n%s\", data) }\n")
+	g.b.WriteString("\t\tfor _, line := range strings.Split(string(data), \"\\n\") {\n")
+	g.b.WriteString("\t\t\tif strings.Contains(line, \"component render panic:\") { t.Errorf(\"server render failure: %s\", line) }\n")
+	g.b.WriteString("\t\t}\n")
+	g.b.WriteString("\t})\n")
+	g.b.WriteString("}\n\n")
+	g.b.WriteString("// e2eClient bounds every probe this suite makes: a generated app that\n")
+	g.b.WriteString("// accepts the connection but never responds fails the attempt at the\n")
+	g.b.WriteString("// deadline instead of hanging the suite forever (the bootProbeClient\n")
+	g.b.WriteString("// shape). e2eWaitReady, the sitemap fetch in axe_test.go, and every\n")
+	g.b.WriteString("// e2eDo call site share it.\n")
+	g.b.WriteString("var e2eClient = &http.Client{Timeout: 10 * time.Second}\n\n")
+	g.b.WriteString("func e2eFreeAddr(t *testing.T) string {\n\tt.Helper()\n\tl, err := net.Listen(\"tcp\", \"127.0.0.1:0\")\n\tif err != nil { t.Fatal(err) }\n\tdefer l.Close()\n\treturn l.Addr().String()\n}\n\n")
+	g.b.WriteString("func e2eWaitReady(t *testing.T, base string) {\n\tt.Helper()\n\tctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)\n\tdefer cancel()\n\tfor ctx.Err() == nil {\n\t\treq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+\"/\", nil)\n\t\tif err != nil { t.Fatal(err) }\n\t\tif r, err := e2eClient.Do(req); err == nil { r.Body.Close(); return }\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\tcase <-time.After(100 * time.Millisecond):\n\t\t}\n\t}\n\tt.Fatal(\"server did not become ready\")\n}\n\n")
+	g.b.WriteString("// e2eDo runs one request and returns the status code + body. A non-empty\n")
+	g.b.WriteString("// body is sent as JSON. Network errors fail the test.\n")
+	g.b.WriteString("func e2eDo(t *testing.T, client *http.Client, method, u, body string) (int, string) {\n")
+	g.b.WriteString("\tt.Helper()\n")
+	g.b.WriteString("\tvar rdr io.Reader\n")
+	g.b.WriteString("\tif body != \"\" { rdr = strings.NewReader(body) }\n")
+	g.b.WriteString("\treq, err := http.NewRequest(method, u, rdr)\n")
+	g.b.WriteString("\tif err != nil { t.Fatalf(\"%s %s: %v\", method, u, err) }\n")
+	g.b.WriteString("\tif body != \"\" { req.Header.Set(\"Content-Type\", \"application/json\") }\n")
+	g.b.WriteString("\tr, err := client.Do(req)\n")
+	g.b.WriteString("\tif err != nil { t.Fatalf(\"%s %s: %v\", method, u, err) }\n")
+	g.b.WriteString("\tdefer r.Body.Close()\n")
+	g.b.WriteString("\tbb, _ := io.ReadAll(r.Body)\n")
+	g.b.WriteString("\treturn r.StatusCode, string(bb)\n}\n")
+	if g.crud && len(g.target.keys) > 0 {
+		g.b.WriteString("\nvar e2eKeyCols = " + e2eGoSlice(g.target.keys) + "\n\n")
+		g.b.WriteString("func e2eExtractID(body string) string {\n\tvar env struct{ Data map[string]any `json:\"data\"` }\n\td := json.NewDecoder(strings.NewReader(body))\n\td.UseNumber()\n\tif d.Decode(&env) != nil { return \"\" }\n\tparts := make([]string, len(e2eKeyCols))\n\tfor i, k := range e2eKeyCols {\n\t\tv, ok := env.Data[k]\n\t\tif !ok || v == nil { return \"\" }\n\t\tparts[i] = url.PathEscape(fmt.Sprint(v))\n\t}\n\treturn strings.Join(parts, \"/\")\n}\n")
+	} else if g.crud {
+		g.b.WriteString("\nvar e2eIDRe = regexp.MustCompile(`\"id\"\\s*:\\s*\"([^\"]+)\"`)\n\n")
+		g.b.WriteString("func e2eExtractID(body string) string {\n\tif m := e2eIDRe.FindStringSubmatch(body); len(m) == 2 { return m[1] }\n\treturn \"\"\n}\n")
 	}
-	b.WriteString("}\n\n")
-
-	b.WriteString("func e2eCaptureServerLog(t *testing.T, srv *exec.Cmd, dir string) {\n")
-	b.WriteString("\tt.Helper()\n")
-	b.WriteString("\tserverLog, err := os.CreateTemp(dir, \"server-*.log\")\n")
-	b.WriteString("\tif err != nil { t.Fatal(err) }\n")
-	b.WriteString("\tsrv.Stdout, srv.Stderr = serverLog, serverLog\n")
-	b.WriteString("\tt.Cleanup(func() {\n")
-	b.WriteString("\t\t_ = serverLog.Close()\n")
-	b.WriteString("\t\tdata, err := os.ReadFile(serverLog.Name())\n")
-	b.WriteString("\t\tif err != nil { t.Errorf(\"read server log: %v\", err); return }\n")
-	b.WriteString("\t\tif t.Failed() { t.Logf(\"server output:\\n%s\", data) }\n")
-	b.WriteString("\t\tfor _, line := range strings.Split(string(data), \"\\n\") {\n")
-	b.WriteString("\t\t\tif strings.Contains(line, \"component render panic:\") { t.Errorf(\"server render failure: %s\", line) }\n")
-	b.WriteString("\t\t}\n")
-	b.WriteString("\t})\n")
-	b.WriteString("}\n\n")
-	b.WriteString("// e2eClient bounds every probe this suite makes: a generated app that\n")
-	b.WriteString("// accepts the connection but never responds fails the attempt at the\n")
-	b.WriteString("// deadline instead of hanging the suite forever (the bootProbeClient\n")
-	b.WriteString("// shape). e2eWaitReady, the sitemap fetch in axe_test.go, and every\n")
-	b.WriteString("// e2eDo call site share it.\n")
-	b.WriteString("var e2eClient = &http.Client{Timeout: 10 * time.Second}\n\n")
-	b.WriteString("func e2eFreeAddr(t *testing.T) string {\n\tt.Helper()\n\tl, err := net.Listen(\"tcp\", \"127.0.0.1:0\")\n\tif err != nil { t.Fatal(err) }\n\tdefer l.Close()\n\treturn l.Addr().String()\n}\n\n")
-	b.WriteString("func e2eWaitReady(t *testing.T, base string) {\n\tt.Helper()\n\tctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)\n\tdefer cancel()\n\tfor ctx.Err() == nil {\n\t\treq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+\"/\", nil)\n\t\tif err != nil { t.Fatal(err) }\n\t\tif r, err := e2eClient.Do(req); err == nil { r.Body.Close(); return }\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\tcase <-time.After(100 * time.Millisecond):\n\t\t}\n\t}\n\tt.Fatal(\"server did not become ready\")\n}\n\n")
-	b.WriteString("// e2eDo runs one request and returns the status code + body. A non-empty\n")
-	b.WriteString("// body is sent as JSON. Network errors fail the test.\n")
-	b.WriteString("func e2eDo(t *testing.T, client *http.Client, method, u, body string) (int, string) {\n")
-	b.WriteString("\tt.Helper()\n")
-	b.WriteString("\tvar rdr io.Reader\n")
-	b.WriteString("\tif body != \"\" { rdr = strings.NewReader(body) }\n")
-	b.WriteString("\treq, err := http.NewRequest(method, u, rdr)\n")
-	b.WriteString("\tif err != nil { t.Fatalf(\"%s %s: %v\", method, u, err) }\n")
-	b.WriteString("\tif body != \"\" { req.Header.Set(\"Content-Type\", \"application/json\") }\n")
-	b.WriteString("\tr, err := client.Do(req)\n")
-	b.WriteString("\tif err != nil { t.Fatalf(\"%s %s: %v\", method, u, err) }\n")
-	b.WriteString("\tdefer r.Body.Close()\n")
-	b.WriteString("\tbb, _ := io.ReadAll(r.Body)\n")
-	b.WriteString("\treturn r.StatusCode, string(bb)\n}\n")
-	if crud && len(target.keys) > 0 {
-		b.WriteString("\nvar e2eKeyCols = " + goSlice(target.keys) + "\n\n")
-		b.WriteString("func e2eExtractID(body string) string {\n\tvar env struct{ Data map[string]any `json:\"data\"` }\n\td := json.NewDecoder(strings.NewReader(body))\n\td.UseNumber()\n\tif d.Decode(&env) != nil { return \"\" }\n\tparts := make([]string, len(e2eKeyCols))\n\tfor i, k := range e2eKeyCols {\n\t\tv, ok := env.Data[k]\n\t\tif !ok || v == nil { return \"\" }\n\t\tparts[i] = url.PathEscape(fmt.Sprint(v))\n\t}\n\treturn strings.Join(parts, \"/\")\n}\n")
-	} else if crud {
-		b.WriteString("\nvar e2eIDRe = regexp.MustCompile(`\"id\"\\s*:\\s*\"([^\"]+)\"`)\n\n")
-		b.WriteString("func e2eExtractID(body string) string {\n\tif m := e2eIDRe.FindStringSubmatch(body); len(m) == 2 { return m[1] }\n\treturn \"\"\n}\n")
-	}
-	if isPostgres {
-		fmt.Fprintf(&b, `
+	if g.isPostgres {
+		fmt.Fprintf(&g.b, `
 func e2ePostgresDSN(t *testing.T) string {
 	t.Helper()
 	adminDSN := os.Getenv(%q)
@@ -762,5 +806,4 @@ func e2ePostgresDSN(t *testing.T) string {
 }
 `, pgtest.DSNEnv)
 	}
-	return b.String()
 }

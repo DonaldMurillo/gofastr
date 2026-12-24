@@ -556,7 +556,6 @@
 26 cmd/gofastr/internal/appgen/appspec_ctx_literals_test.go uiConfigsWithCtx
 26 cmd/gofastr/internal/appgen/appspec_e2e.go appSpecE2ECreateBody
 27 cmd/gofastr/internal/appgen/appspec_e2e.go appSpecE2EWritableTarget
-44 cmd/gofastr/internal/appgen/appspec_e2e.go renderAppSpecE2ETest
 16 cmd/gofastr/internal/appgen/appspec_entityui_screens_test.go TestGeneratedListMountsNoSecondRoute
 19 cmd/gofastr/internal/appgen/appspec_forms.go appSpecEntityFormExpr
 18 cmd/gofastr/internal/appgen/appspec_layout_blocks_test.go TestHTMLImportIgnoresCopy
