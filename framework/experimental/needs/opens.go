@@ -14,7 +14,7 @@ import (
 )
 
 // placeholder also matches quoted text and comments whole, so that no $1 is found in them.
-var placeholder = regexp.MustCompile(`\$(\d+)|'[^']*'|"[^"]*"|--[^\n]*|(?s:/\*.*?\*/)`)
+var placeholder = regexp.MustCompile(`\$(\d+)|'[^']*'|"[^"]*"|--[^\n]*|(?s:/\*.*?\*/|\$([A-Za-z_]\w*)?\$.*?\$([A-Za-z_]\w*)?\$)`)
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
 

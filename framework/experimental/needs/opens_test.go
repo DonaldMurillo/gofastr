@@ -45,6 +45,16 @@ func TestBothDatabasesNameTheSameTables(t *testing.T) {
 	})
 }
 
+func TestADollarQuotedStringHoldsNoPlaceholder(t *testing.T) {
+	pool := testdb.Open(t, migrate.DialectPostgres)
+	c := &checker{ctx: context.Background(), app: &App{db: pool}, postgres: true}
+	columns, _, err := c.opens("SELECT $$cost\n$101$$ AS a, $q$it's $102$q$ AS b WHERE $1 = '1'")
+	if err != nil || !slices.Equal(columns, []string{"a", "b"}) {
+		t.Errorf("opens %v, %v, want a and b", columns, err)
+	}
+	refuses(t, c, `SELECT $$a$$ AS a WHERE $101 = '1'`)
+}
+
 func TestSQLiteRefusesATableItCannotName(t *testing.T) {
 	pool := testdb.Open(t, migrate.DialectSQLite)
 	c := &checker{ctx: context.Background(), app: &App{db: pool}}
