@@ -61,3 +61,34 @@ func TestTimeWithDatetimeIsClean(t *testing.T) {
 		assertNot(t, ds, rule, "a Time with Datetime set satisfies the a11y contract")
 	}
 }
+
+func TestIconOnlyButtonAriaLabelPassesGOFASTR1202(t *testing.T) {
+	ds := fixture(t, map[string]string{
+		"main.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core-ui/html"
+
+func page() any {
+	return html.Button(html.ButtonConfig{AriaLabel: "Highlight in yellow"})
+}
+`,
+	})
+	assertNot(t, ds, contracts.RuleMissingAccessibleName, "typed AriaLabel satisfies html.Button's accessible name")
+}
+
+func TestButtonHTMLMissingContentFiresGOFASTR1202(t *testing.T) {
+	ds := fixture(t, map[string]string{
+		"main.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core-ui/html"
+
+func page() any {
+	return html.ButtonHTML(html.ButtonHTMLConfig{AriaLabel: "Search"})
+}
+`,
+	})
+	d := assertHas(t, ds, contracts.RuleMissingAccessibleName)
+	if d.Evidence["element"] != "ButtonHTML" {
+		t.Errorf("evidence element = %q, want ButtonHTML", d.Evidence["element"])
+	}
+}

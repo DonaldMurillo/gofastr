@@ -887,55 +887,25 @@ func mergeVersions(versions []*entity.Entity) *entity.Entity {
 
 func mergeEntityConfig(base entity.EntityConfig, versions []*entity.Entity) entity.EntityConfig {
 	cfg := base
-	seenField := make(map[string]bool)
-	fields := make([]schema.Field, 0, len(base.Fields))
-	for _, v := range versions {
-		for _, f := range v.Config.Fields {
-			key := strings.ToLower(f.Name)
-			if seenField[key] {
-				continue
+	cfg.Fields = unionBy(versions,
+		func(c entity.EntityConfig) []schema.Field { return c.Fields },
+		func(_ entity.EntityConfig, f schema.Field) string { return strings.ToLower(f.Name) })
+	cfg.Indices = unionBy(versions,
+		func(c entity.EntityConfig) []entity.Index { return c.Indices },
+		func(c entity.EntityConfig, idx entity.Index) string {
+			if idx.Name == "" && len(idx.Columns) > 0 {
+				return defaultIndexName(c.Table, idx.Columns)
 			}
-			seenField[key] = true
-			fields = append(fields, f)
-		}
-	}
-	cfg.Fields = fields
-
-	seenIdx := make(map[string]bool)
-	var indices []entity.Index
-	for _, v := range versions {
-		for _, idx := range v.Config.Indices {
-			name := idx.Name
-			if name == "" && len(idx.Columns) > 0 {
-				name = defaultIndexName(v.Config.Table, idx.Columns)
+			return idx.Name
+		})
+	cfg.Relations = unionBy(versions,
+		func(c entity.EntityConfig) []entity.Relation { return c.Relations },
+		func(_ entity.EntityConfig, rel entity.Relation) string {
+			if len(rel.ForeignKey) == 0 {
+				return rel.Name
 			}
-			if name != "" && seenIdx[name] {
-				continue
-			}
-			if name != "" {
-				seenIdx[name] = true
-			}
-			indices = append(indices, idx)
-		}
-	}
-	cfg.Indices = indices
-
-	seenRel := make(map[string]bool)
-	var rels []entity.Relation
-	for _, v := range versions {
-		for _, rel := range v.Config.Relations {
-			key := strings.Join(rel.ForeignKey, ",")
-			if key == "" {
-				key = rel.Name
-			}
-			if seenRel[key] {
-				continue
-			}
-			seenRel[key] = true
-			rels = append(rels, rel)
-		}
-	}
-	cfg.Relations = rels
+			return fmt.Sprintf("%d %s %s", rel.Type, rel.Entity, strings.Join(rel.ForeignKey, ","))
+		})
 
 	for _, v := range versions {
 		if v.Config.Seed != nil {
@@ -946,6 +916,22 @@ func mergeEntityConfig(base entity.EntityConfig, versions []*entity.Entity) enti
 	}
 
 	return cfg
+}
+
+func unionBy[T any](versions []*entity.Entity, items func(entity.EntityConfig) []T, key func(entity.EntityConfig, T) string) []T {
+	seen := make(map[string]bool)
+	var out []T
+	for _, v := range versions {
+		for _, item := range items(v.Config) {
+			k := key(v.Config, item)
+			if k != "" && seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func topoSortEntities(all map[string]*entity.Entity) ([]*entity.Entity, error) {
