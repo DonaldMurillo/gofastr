@@ -478,6 +478,9 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr upgrade --apply` no longer leaves a compiled program in an app
   whose only package is `main`. Delete the file named after your module if
   it left one.
+- Under `gofastr dev mcp`, `dev_output` shows only the current build's output
+  when the app's last line had no line end, and two `dev_restart` calls at the
+  same moment both report the restart. One of them said it had not begun.
 - The [image guide](framework/docs/content/image.md)'s first example makes an
   upright thumbnail with the photo's own proportions. It said `Decode` turns a
   photo and `Resize` keeps its proportions, which neither does by itself.
@@ -504,6 +507,13 @@ few lines, and link the PR or the docs page for the rest.
   emphasis no longer ends it.
 - A line that holds only an HTML comment is no longer dropped from a code
   block inside a Markdown list item.
+- In a linked git worktree, an in-memory SQLite database written as
+  `file::memory:` or with `mode=memory` or options stays in memory, instead of
+  becoming a file that kept the last run's rows. Two ports or
+  `isolation.services` are never given the same isolated port. A SQLite
+  address without `file:` and with a slash in its options, such as
+  `app.db?_timezone=America/New_York`, keeps its file name and options, so
+  such a worktree starts on a new `app.db`.
 - **Markdown links and images may have a title.** `[a](/x "title")` put the
   title into the address, so the link was broken. It is now the `title`
   attribute.
@@ -537,6 +547,9 @@ few lines, and link the PR or the docs page for the rest.
 - **`gofastr migrate force` works on a tracking table an older build left
   half upgraded.** The table had the group column but still a key on the
   version alone, so a dirty migration could not be cleared.
+- **An upload still being received when `LocalStorage`'s base folder is moved
+  or replaced is stored in the folder now at that path.** It went into the old
+  folder, and `Save` reported it stored.
 - **Web Bot Auth accepts a signature over a header such as `Content-Type:
   application/json` covered with `;sf` or `;key`.** It refused a token holding
   `/` or `:` or starting with `*`, a dictionary member with parameters and no
@@ -558,6 +571,13 @@ few lines, and link the PR or the docs page for the rest.
 - **Web Bot Auth skips a directory key it cannot use, such as X25519.** One
   such key made the agent's whole key directory unusable, so every signed
   request from it was refused in require mode.
+- **A missing S3 object answers 404 whatever error your `S3Client` returns.**
+  `S3Storage.Get` passed the client's own error through, so
+  `upload.ServeHandler` answered 500. It now asks `HeadObject` when
+  `GetObject` fails.
+- **`LocalStorage` follows its base folder when it is replaced while the app
+  runs.** After a move, new files went into the old folder. After a delete,
+  every save failed until a restart. A missing folder is created again.
 - **A webhook subscriber stored before an upgrade is guarded against stale
   writes.** Saving a copy read before its secret was rotated brought the old
   secret back. It answers `ErrConflict` now. `NewSQLStore` moves such rows
@@ -566,6 +586,8 @@ few lines, and link the PR or the docs page for the rest.
   the proxy in `AppConfig.TrustedProxies`, the signed address was still
   checked as `http`, so a correct `https` signature got a 403. An address
   ending in a bare `?` failed too.
+- **Local file storage answers 404 for a path under a stored file**, such as
+  `/photo.jpg/x`, as memory storage does. It answered 500.
 - **Web Bot Auth no longer refuses a signed request because another one hung
   up.** Requests from one agent share a fetch of its key directory. When the
   first of them left early, the others got its error and a 403.

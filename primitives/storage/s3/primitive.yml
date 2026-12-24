@@ -15,6 +15,10 @@ invariants:
     rule: A presigned URL with a zero or negative expiry is refused.
     enforced_by:
       - test: battery/storage.TestS3PresignRefusesNonPositiveExpiry
+  - id: missing-object-is-not-found
+    rule: Get of an object the store does not hold wraps upload.ErrNotFound whatever error the client's GetObject returned, decided by one HeadObject after a failure; the client's own error stays in the chain, and is returned as it is when the object exists or the check fails.
+    enforced_by:
+      - test: battery/storage.TestS3MissingObjectIsNotFound
 decisions:
   - id: no-aws-sdk
     date: 2026-11-20

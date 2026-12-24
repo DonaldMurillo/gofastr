@@ -65,3 +65,30 @@ func TestDirectoryKeyIsNotAnObject(t *testing.T) {
 		}
 	}
 }
+
+// GET /photo.jpg/x with photo.jpg stored answered 500 from the local store
+// and 404 from the in-memory one: the path under a file fails to resolve
+// with ENOTDIR, which was not read as a missing object.
+func TestKeyUnderAFileIsNotFound(t *testing.T) {
+	ctx := context.Background()
+	s := upload.NewLocalStorage(t.TempDir())
+	t.Cleanup(func() { s.Close() })
+	if err := s.Save(ctx, "uploads/photo.jpg", strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"uploads/photo.jpg/x", "uploads/photo.jpg/thumbs/x"} {
+		if _, err := s.Get(ctx, key); !errors.Is(err, upload.ErrNotFound) {
+			t.Errorf("Get(%q) = %v, want ErrNotFound", key, err)
+		}
+		if _, err := s.GetRange(ctx, key); !errors.Is(err, upload.ErrNotFound) {
+			t.Errorf("GetRange(%q) = %v, want ErrNotFound", key, err)
+		}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/"+key, nil)
+		req.SetPathValue("key", key)
+		upload.ServeHandler(s)(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET /%s = %d, want 404", key, rec.Code)
+		}
+	}
+}

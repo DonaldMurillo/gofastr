@@ -59,12 +59,14 @@ store := storage.NewLocalStorage("./uploads",
 | `BaseDir` | The directory every key resolves under. |
 
 - `Save` refuses, with `upload.ErrInvalidKey`, a key that is not portable to Windows (a `:`, a reserved device name such as `NUL`, a component ending in a space or `.`), a control byte or a leading `\`. `Get`, `GetRange`, `Exists` and `Delete` still reach an object an earlier release stored under such a key. `upload.CheckKeySegment(s)` applies the same rule to one path segment, and every key `upload.UniqueFilename` mints passes it.
-- `Delete` of a missing key returns nil. A key naming a directory is no object: `Get` and `GetRange` return `upload.ErrNotFound`, `Exists` reports false, and `Delete` returns nil and leaves the directory.
+- `Delete` of a missing key returns nil. A key naming a directory is no object: `Get` and `GetRange` return `upload.ErrNotFound`, `Exists` reports false, and `Delete` returns nil and leaves the directory. `Get` and `GetRange` also return `upload.ErrNotFound` for a key under a stored file, such as `photo.jpg/x`.
+- A base folder that is moved away, deleted or replaced while the app runs is picked up on the next operation: reads and writes use the folder now at that path, and `Save` creates it when there is none. A `Save` in progress when that happens stores its file in the new folder too.
 - No error names the absolute storage root; errors quote the key.
 
 Key safety guarantees across local, memory, and S3 backends:
 - Strict key validation (`DefaultKeyValidator`, enforced on every `MemoryStorage` operation; `checkObjectKey` on `S3Storage`): rejects empty keys, leading `/`, `..`, control bytes, and uncleaned aliases (`a//b`, `./a`, trailing `/`) with `upload.ErrInvalidKey` (plus backslashes in `DefaultKeyValidator` and `MemoryStorage`).
 - On case-insensitive/Unicode-folding filesystems (macOS APFS), `LocalStorage` refuses keys that fold onto an existing byte-different spelling so one key cannot overwrite or delete another.
+- `S3Storage.Get` of a missing object wraps `upload.ErrNotFound`, so `upload.ServeHandler` answers 404 whatever error your `S3Client` returns: when `GetObject` fails, `Get` asks `HeadObject` whether the object exists. `GetObject` must return that error itself; some SDKs hand back a reader that only fails on the first read, so check there before you return it.
 - For large S3 uploads/downloads or video streaming, configure `WithPresigner` to mint time-limited `PresignedPutURL` / `PresignedGetURL` links (positive expiry required).
 
 ## Checksums
