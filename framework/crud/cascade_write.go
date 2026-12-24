@@ -143,8 +143,7 @@ func (ch *CrudHandler) childHandlerFor(target *entity.Entity) *CrudHandler {
 	return child
 }
 
-// linkWrite reads the pivot row a ManyToMany cascade inserts, keyed by
-// the pivot field each link column names, folded.
+// linkWrite is the pivot row a ManyToMany cascade inserts, by the field each column names, folded.
 func (ch *CrudHandler) linkWrite(cols map[string]any) fkWrite {
 	link := make(map[string]any, len(cols))
 	for c, v := range cols {
@@ -166,8 +165,7 @@ func (ch *CrudHandler) linkWrite(cols map[string]any) fkWrite {
 	}
 }
 
-// coerceLinkPK coerces a ManyToMany link id onto an Int key, refusing a
-// float that is not an exact integer.
+// coerceLinkPK binds a number as an Int key, refusing one that is no exact integer.
 func coerceLinkPK(reg entity.Registry, target *entity.Entity, targetPK string, fieldPrefix string, val any) (any, error) {
 	if target == nil || val == nil {
 		return val, nil
@@ -527,8 +525,7 @@ func (ch *CrudHandler) refuseHiddenDependents(ctx context.Context, body map[stri
 	return nil
 }
 
-// childColumns keys a cascade child's body by column, by the rule its
-// parent's body used; m is not modified.
+// childColumns keys a child's body by column as its parent's was, leaving m as it is.
 func (ch *CrudHandler) childColumns(r *http.Request, field string, m map[string]any) (map[string]any, error) {
 	if inProcess(r) {
 		out := maps.Clone(m)
@@ -568,8 +565,7 @@ func (ch *CrudHandler) wholeKeys(body map[string]any) map[string]any {
 	return body
 }
 
-// processBelongsToCascadeWrites writes BelongsTo children before the
-// parent and sets the parent's foreign keys to them.
+// processBelongsToCascadeWrites writes BelongsTo children first and points the parent at them.
 func (ch *CrudHandler) processBelongsToCascadeWrites(ctx context.Context, r *http.Request, body map[string]any, isUpdate bool) (map[string]any, error) {
 	if ch.Entity == nil || len(ch.Entity.Config.Relations) == 0 {
 		return nil, nil
