@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
@@ -711,6 +712,45 @@ func TestASetMayHoldAPointer(t *testing.T) {
 	})
 }
 
+func wantTool(t *testing.T, server *mcp.Server, when string, want bool) {
+	t.Helper()
+	tools, err := server.ListToolsFor(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.ContainsFunc(tools, func(tool mcp.Tool) bool { return tool.Name == "app_needs" }); got != want {
+		t.Errorf("%s, app_needs is listed: %v, want %v", when, got, want)
+	}
+	if _, err := server.CallTool(t.Context(), "app_needs", nil); (err == nil) != want {
+		t.Errorf("%s, a call to app_needs = %v, want it to work: %v", when, err, want)
+	}
+}
+
+func TestTheToolFollowsIntrospection(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dev  string
+		opts []framework.AppOption
+		want bool
+		// kept is whether it stays when the dev loop's own tools are withdrawn, as on an address others can reach.
+		kept bool
+	}{
+		"left out":     {},
+		"with it":      {opts: []framework.AppOption{framework.WithMCPIntrospection()}, want: true, kept: true},
+		"the dev loop": {dev: "1", want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("GOFASTR_DEV", tc.dev)
+			fw := framework.NewApp(append(tc.opts, framework.WithDB(testdb.Open(t, migrate.DialectSQLite)))...)
+			if err := errors.Join(needs.New(fw, fw.DB, fw.Registry).AddTool(fw.MCP), fw.InitPlugins()); err != nil {
+				t.Fatal(err)
+			}
+			wantTool(t, fw.MCP, "at the start", tc.want)
+			fw.MCP.UnregisterDevImpliedTools()
+			wantTool(t, fw.MCP, "without the dev loop's tools", tc.kept)
+		})
+	}
+}
+
 func TestSitesListWhatEachRowReaches(t *testing.T) {
 	s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
 	s.AfterCreate("lines", noop[struct{ Parent sums }, line])
@@ -721,7 +761,8 @@ func TestSitesListWhatEachRowReaches(t *testing.T) {
 	})
 	s.check()
 	s.check() // a second Check lists nothing twice
-	if err := s.AddTool(s.fw.MCP); err != nil {
+	framework.WithMCPIntrospection()(s.fw)
+	if err := errors.Join(s.AddTool(s.fw.MCP), s.fw.InitPlugins()); err != nil {
 		t.Fatal(err)
 	}
 	out, err := s.fw.MCP.CallTool(context.Background(), "app_needs", nil)

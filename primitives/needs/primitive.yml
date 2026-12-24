@@ -87,6 +87,10 @@ invariants:
     rule: Sites and the app_needs tool list the effects the running plans were made from, by table and column.
     enforced_by:
       - test: framework/experimental/needs.TestSitesListWhatEachRowReaches
+  - id: tool-follows-introspection
+    rule: app_needs is one of the app's introspection tools - an app without WithMCPIntrospection neither lists nor answers it outside the dev loop, and it goes when an exposed bind withdraws the tools the dev loop brought.
+    enforced_by:
+      - test: framework/experimental/needs.TestTheToolFollowsIntrospection
   - id: list-says-what-follows
     rule: A create or an update lists the hooks its entity runs and an enqueue lists its job, so what a request sets off can be followed from the list; a hook registered elsewhere is listed by its Go name.
     enforced_by:
@@ -143,6 +147,19 @@ decisions:
         why: The list and the body can disagree, and an analyzer cannot follow an interface or a function value.
     revisit_if: The trial ends without a second app using it.
     upholds: [only-the-row-is-reachable]
+  - id: tool-looks-for-app-routes
+    date: 2026-12-24
+    status: accepted
+    decision: A gate shows app_needs only while the MCP server has app_routes, since the owner counts the list as introspection.
+    rejected:
+      - option: Leave the tool to the app that adds it.
+        why: An app that drops WithMCPIntrospection to hide its shape would still show which tables and jobs its code uses.
+      - option: A public method on the framework's App that adds a tool to the introspection set.
+        why: One experimental package would use it, and a public method is hard to take back.
+      - option: Look for app_routes once, in AddTool.
+        why: Seed hooks run before the introspection tools are registered, and an exposed bind withdraws the dev loop's tools later.
+    revisit_if: Another package outside framework adds an introspection tool.
+    upholds: [tool-follows-introspection]
   - id: the-database-names-the-tables
     date: 2026-12-24
     status: accepted
