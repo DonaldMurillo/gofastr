@@ -83,7 +83,7 @@ Optional power-user controls (off by default on app screens, on in `battery/admi
 - `.TabCounts()` — row badges that count the same result as each tab's link, including filters submitted through the query box. Switching from a saved view to a built-in tab carries explicitly submitted filters.
 - `.Undo()` — 10-second Undo toast after soft-deleting (posts `<write base>/<id>/_restore`)
 
-Dashboard helpers (`StatValue`, `Count`, `CountInt`, `CountUpTo`, `GroupBars`, `GroupSlices`, `LineChart`) run under the caller's read scope and hooks, and refuse `NoQuery` fields and unreadable relation columns at runtime. A chart labels a relation's groups by the related record's title, or its id when the caller cannot read that record, and a number, date or yes/no group as the list shows it.
+Dashboard helpers (`StatValue`, `Count`, `CountInt`, `CountUpTo`, `GroupBars`, `GroupSlices`, `LineChart`) run under the caller's read scope and hooks, and refuse `NoQuery` fields and unreadable relation columns at runtime. A chart labels a relation's groups by the related record's title, or its id when the caller cannot read that record, and a number, date or yes/no group as the list shows it. A field drawn by a `Kind` of your own is labelled with its plain value.
 
 ## Record and create screens
 

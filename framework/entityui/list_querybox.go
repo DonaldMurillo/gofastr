@@ -39,7 +39,7 @@ func (b *ListBuilder) queryField(ctx context.Context, s *listState) render.HTML 
 		ui.DetailItem{Label: i18nui.EntityQueryBoxJoin.Text(ctx), Value: codeRun("and", "or", "( )")},
 		ui.DetailItem{Label: i18nui.EntityQueryBoxFields.Text(ctx), Value: codeRun(names...)},
 	)
-	rows, box := filterRowsOf(s)
+	rows, box := filterRowsOf(s, queryable)
 	return render.Join(
 		filterRowsField(ctx, s, queryable, rows),
 		ui.TextField(ui.TextFieldConfig{Ctx: ctx,
@@ -110,7 +110,7 @@ func composeFilter(terms []string, box string) string {
 	return strings.Join(terms, " and ")
 }
 
-func filterRowsOf(s *listState) (rows []ui.FilterRow, box string) {
+func filterRowsOf(s *listState, queryable []schema.Field) (rows []ui.FilterRow, box string) {
 	if s.filterPred == nil {
 		return nil, s.filterText
 	}
@@ -130,7 +130,22 @@ func filterRowsOf(s *listState) (rows []ui.FilterRow, box string) {
 	for _, t := range rest {
 		texts = append(texts, termText(t))
 	}
-	return rows, strings.Join(texts, " and ")
+	box = strings.Join(texts, " and ")
+	if !submits(rows, box, queryable) {
+		return nil, predicateText(s.filterPred)
+	}
+	return rows, box
+}
+
+// submits reports whether the parser takes the filter these rows and box
+// post: the box's own group can put one at its limit past it.
+func submits(rows []ui.FilterRow, box string, queryable []schema.Field) bool {
+	terms := make([]string, 0, len(rows)+1)
+	for _, r := range rows {
+		terms = append(terms, r.Field+" "+r.Op+" "+dsl.Quote(r.Value))
+	}
+	_, err := dsl.ParsePredicate(composeFilter(terms, box), queryable)
+	return err == nil
 }
 
 func andTerms(p *filter.Predicate) []*filter.Predicate {
