@@ -13,7 +13,7 @@
   // opt in to prefix matching via data-cui-match-prefix: the VALUE,
   // when non-empty, names the section prefix (ui.Sidebar emits its
   // MatchPath there, and it can differ from the href); an empty value
-  // falls back to the href itself, useful for primary nav entries like
+  // or "true" falls back to the href itself, useful for primary nav entries like
   // "Components" (href="/components/") that should light up on
   // /components/card, /components/modal, etc.
   // Links whose current-state another party owns are left untouched,
@@ -87,10 +87,11 @@
     // The attribute's VALUE is the prefix when non-empty — the
     // sidebar emits its MatchPath there, and the owned section can
     // differ from the href (an overview link deep in a section that
-    // still owns the section root). Empty value keeps the href as
-    // the prefix, the original opt-in spelling.
+    // still owns the section root). An empty value, or "true" as
+    // boolean attributes are often written, keeps the href as the
+    // prefix.
     const attrPrefix = (link.getAttribute('data-cui-match-prefix') || '').trim();
-    const hrefPath = (attrPrefix !== '' ? attrPrefix : href).split('?')[0].split('#')[0];
+    const hrefPath = (attrPrefix && attrPrefix !== 'true' ? attrPrefix : href).split('?')[0].split('#')[0];
     // Match on SEGMENT boundaries, and accept the canonical
     // no-trailing-slash href (/docs) as well as the trailing-slash
     // form (/docs/), apps register /docs, so requiring the slash
