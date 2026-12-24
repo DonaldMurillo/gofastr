@@ -74,7 +74,7 @@ codegen:
 Security & protocol rules for command extensions:
 - **Explicit opt-in:** auto-discovered settings files do not execute arbitrary commands automatically — pass `--config <path>` or set `GOFASTR_CODEGEN_ALLOW_COMMANDS=1`.
 - **Allowlisted env:** child processes receive only `PATH`, `HOME`, temp dir, user, shell, terminal, locale, XDG cache/config dirs, `CC`/`CXX`, and Go toolchain vars (never `GOFASTR_SECRET` or `DATABASE_URL`). `GOPROXY` is one of them, so keep credentials out of it. Pass custom values via `extension.config`.
-- **Strict JSON stdin/stdout protocol (`protocol_version: 1`):** runs phases `load` → `validate` → `render` → `finalize`; `severity: error` diagnostics fail generation; `clean: true` removes only files listed in `.codegen-manifest.json`. Each phase sends an `ExtensionRequest` on stdin and reads an `ExtensionResponse` on stdout:
+- **Strict JSON stdin/stdout protocol (`protocol_version: 1`):** runs phases `load` → `validate` → `render` → `finalize`; `severity: error` diagnostics fail generation; `clean: true` removes only files listed in `.codegen-manifest.json`. A `--no-clean` run keeps the files of earlier runs in that list, so the next clean run removes them. Each phase sends an `ExtensionRequest` on stdin and reads an `ExtensionResponse` on stdout:
 
 ```json
 // stdin (request)

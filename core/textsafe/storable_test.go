@@ -14,3 +14,18 @@ func TestStorable(t *testing.T) {
 		}
 	}
 }
+
+func TestStorableText(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                       "",
+		"plain café":             "plain café",
+		"read\x00fault\xff\xfe.": "read\uFFFDfault\uFFFD.",
+		"cut rune \xe2\x82":      "cut rune \uFFFD",
+		"line\r\nbreak":          "line%0d%0abreak",
+	} {
+		got := StorableText(in)
+		if got != want || !Storable(got) {
+			t.Errorf("StorableText(%q) = %q (storable %v), want %q", in, got, Storable(got), want)
+		}
+	}
+}

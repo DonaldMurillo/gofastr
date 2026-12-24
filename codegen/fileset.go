@@ -13,6 +13,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
 )
 
 // ManifestName is the generated-file ownership manifest written under output roots.
@@ -218,16 +220,17 @@ func WriteFiles(files *FileSet, opts WriteOptions) error {
 	if err := EnsureNoSymlinkPath(root); err != nil {
 		return err
 	}
-	all := files.All()
-	for _, file := range all {
-		for dir := path.Dir(file.Path); dir != "."; dir = path.Dir(dir) {
-			if _, exists := files.files[dir]; exists {
-				return fmt.Errorf("generated path %q requires directory %q, which is also a generated file", file.Path, dir)
-			}
+	if err := files.checkDirectories(); err != nil {
+		return err
+	}
+	var last manifest
+	if opts.Clean || !opts.SkipManifest {
+		if last, err = readManifest(root); err != nil {
+			return err
 		}
 	}
 	if opts.Clean {
-		if err := cleanManifestFiles(root); err != nil {
+		if err := cleanManifestFiles(root, last); err != nil {
 			return err
 		}
 	}
@@ -237,54 +240,105 @@ func WriteFiles(files *FileSet, opts WriteOptions) error {
 	if err := EnsureNoSymlinkPath(root); err != nil {
 		return err
 	}
-	written := make([]GeneratedFile, 0, len(all))
-	for _, file := range all {
-		path := filepath.Join(root, filepath.FromSlash(file.Path))
-		parent := filepath.Dir(path)
-		if err := EnsureNoSymlinkPath(parent); err != nil {
-			return err
-		}
-		if err := os.MkdirAll(parent, 0o755); err != nil {
-			return err
-		}
-		if err := EnsureNoSymlinkPath(parent); err != nil {
-			return err
-		}
-		if err := EnsureNoSymlinkLeaf(path); err != nil {
-			return err
-		}
-		if opts.Conflict == ConflictSkip {
-			if existing, readErr := os.ReadFile(path); readErr == nil {
-				if bytes.Equal(existing, []byte(file.Content)) {
-					written = append(written, file)
-					continue // identical — nothing to do
-				}
-				// Exists and differs: never clobber owned code.
-				if opts.OnConflict != nil {
-					opts.OnConflict(file.Path)
-				}
-				continue
+	if opts.SkipManifest {
+		_, _, err := writeAll(root, files.All(), opts)
+		return err
+	}
+	return writeRecorded(root, files.All(), opts, last)
+}
+
+func (fs *FileSet) checkDirectories() error {
+	for _, file := range fs.All() {
+		for dir := path.Dir(file.Path); dir != "."; dir = path.Dir(dir) {
+			if _, exists := fs.files[dir]; exists {
+				return fmt.Errorf("generated path %q requires directory %q, which is also a generated file", file.Path, dir)
 			}
 		}
-		if opts.Conflict == ConflictRefuse {
-			if err := writeGeneratedFileExcl(path, file); err != nil {
-				if errors.Is(err, fs.ErrExist) {
-					return fmt.Errorf("refusing to overwrite existing file %s: %w", file.Path, err)
-				}
-				return err
-			}
-			written = append(written, file)
+	}
+	return nil
+}
+
+// writeRecorded writes files and the manifest that lets a later run clean
+// them: first with the files it is about to create, so a run that dies owns
+// them, then with what it wrote. Both list the files of earlier runs that are
+// still there, and neither a file found at a path this run did not reach.
+func writeRecorded(root string, files []GeneratedFile, opts WriteOptions, last manifest) error {
+	owned, err := last.sumsOnDisk(root)
+	if err != nil {
+		return err
+	}
+	var planned []string
+	for _, file := range files {
+		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(file.Path))); os.IsNotExist(err) {
+			owned[file.Path] = Sum(file.Content)
+			planned = append(planned, file.Path)
+		}
+	}
+	if err := writeManifest(root, owned, planned); err != nil {
+		return err
+	}
+	written, skipped, writeErr := writeAll(root, files, opts)
+	maps.DeleteFunc(owned, func(rel, _ string) bool { return !isRegular(root, rel) || slices.Contains(skipped, rel) })
+	for _, file := range written {
+		owned[file.Path] = Sum(file.Content)
+	}
+	return errors.Join(writeErr, writeManifest(root, owned, nil))
+}
+
+// writeAll writes files in order up to the first failure, and names those it
+// left alone because a different file was there (ConflictSkip).
+func writeAll(root string, files []GeneratedFile, opts WriteOptions) (written []GeneratedFile, skipped []string, err error) {
+	for _, file := range files {
+		wrote, err := writeUnder(root, file, opts)
+		if err != nil {
+			return written, skipped, err
+		}
+		if !wrote {
+			skipped = append(skipped, file.Path)
 			continue
-		}
-		if err := writeGeneratedFile(path, file); err != nil {
-			return err
 		}
 		written = append(written, file)
 	}
-	if opts.SkipManifest {
-		return nil
+	return written, skipped, nil
+}
+
+// writeUnder writes one file and reports whether its path now holds its
+// content.
+func writeUnder(outputRoot string, file GeneratedFile, opts WriteOptions) (bool, error) {
+	path := filepath.Join(outputRoot, filepath.FromSlash(file.Path))
+	parent := filepath.Dir(path)
+	if err := EnsureNoSymlinkPath(parent); err != nil {
+		return false, err
 	}
-	return writeManifest(root, written)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return false, err
+	}
+	if err := EnsureNoSymlinkPath(parent); err != nil {
+		return false, err
+	}
+	if err := EnsureNoSymlinkLeaf(path); err != nil {
+		return false, err
+	}
+	switch opts.Conflict {
+	case ConflictSkip:
+		existing, err := os.ReadFile(path)
+		if err != nil {
+			break
+		}
+		same := bytes.Equal(existing, []byte(file.Content))
+		if !same && opts.OnConflict != nil {
+			opts.OnConflict(file.Path)
+		}
+		return same, nil
+	case ConflictRefuse:
+		err := writeGeneratedFileExcl(path, file)
+		if errors.Is(err, fs.ErrExist) {
+			err = fmt.Errorf("refusing to overwrite existing file %s: %w", file.Path, err)
+		}
+		return err == nil, err
+	}
+	err := writeGeneratedFile(path, file)
+	return err == nil, err
 }
 
 // SafeOutputRoot validates a root that may be cleaned. The working directory
@@ -328,6 +382,27 @@ type manifest struct {
 	// Sums maps each file to the Sum of the content this run wrote, so the
 	// next run can tell a file edited since from an untouched one.
 	Sums map[string]string `json:"sums,omitempty"`
+	// Planned lists the files a run was about to create; only a run that
+	// died leaves any here.
+	Planned []string `json:"planned,omitempty"`
+}
+
+// wrote reports whether the last run wrote the listed file at rel. One that
+// was only planned counts while it is empty or holds the planned content.
+func (m manifest) wrote(root, rel, listed string) bool {
+	if !slices.Contains(m.Planned, listed) {
+		return true
+	}
+	if !isRegular(root, rel) {
+		return false
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	data, err := dir.ReadFile(filepath.FromSlash(rel))
+	return err == nil && (len(data) == 0 || Sum(string(data)) == m.Sums[listed])
 }
 
 // readManifest loads root's manifest; a missing one is the zero manifest.
@@ -393,19 +468,40 @@ func EditedOutputs(root string) ([]string, error) {
 	return edited, nil
 }
 
-func cleanManifestFiles(root string) error {
-	m, err := readManifest(root)
-	if err != nil {
-		return err
+// sumsOnDisk maps each listed file that is still under root to its sum, ""
+// when the manifest holds none. A file the user deleted is no longer listed,
+// so one written there by hand later is not taken for generated.
+func (m manifest) sumsOnDisk(root string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, listed := range m.Files {
+		rel, err := SafeRelativePath(listed)
+		if err != nil {
+			return nil, err
+		}
+		if isRegular(root, rel) && m.wrote(root, rel, listed) {
+			out[rel] = m.Sums[listed]
+		}
 	}
-	for _, path := range m.Files {
-		rel, err := SafeRelativePath(path)
+	return out, nil
+}
+
+func isRegular(root, rel string) bool {
+	info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+	return err == nil && info.Mode().IsRegular()
+}
+
+func cleanManifestFiles(root string, m manifest) error {
+	for _, listed := range m.Files {
+		rel, err := SafeRelativePath(listed)
 		if err != nil {
 			return err
 		}
 		path := filepath.Join(root, filepath.FromSlash(rel))
 		if err := EnsureNoSymlinkPath(filepath.Dir(path)); err != nil {
 			return err
+		}
+		if !m.wrote(root, rel, listed) {
+			continue
 		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
@@ -492,27 +588,23 @@ func pruneEmptyParents(root, dir string) {
 	}
 }
 
-func writeManifest(root string, files []GeneratedFile) error {
-	paths := make([]string, 0, len(files))
-	sums := make(map[string]string, len(files))
-	for _, file := range files {
-		paths = append(paths, file.Path)
-		sums[file.Path] = Sum(file.Content)
-	}
-	sort.Strings(paths)
-	data, err := json.MarshalIndent(manifest{Version: ProtocolVersion, Files: paths, Sums: sums}, "", "  ")
+func writeManifest(outputRoot string, sums map[string]string, planned []string) error {
+	m := manifest{Version: ProtocolVersion, Files: slices.AppendSeq([]string{}, maps.Keys(sums)), Sums: maps.Clone(sums), Planned: planned}
+	slices.Sort(m.Files)
+	maps.DeleteFunc(m.Sums, func(_, sum string) bool { return sum == "" })
+	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	path := filepath.Join(root, ManifestName)
+	path := filepath.Join(outputRoot, ManifestName)
 	if err := EnsureNoSymlinkPath(filepath.Dir(path)); err != nil {
 		return err
 	}
 	if err := EnsureNoSymlinkLeaf(path); err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	return atomicfile.Rewrite(path, data, 0o644)
 }
 
 func prefixPath(prefix, path string) (string, error) {

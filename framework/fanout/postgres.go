@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 	pq "github.com/lib/pq"
 )
 
@@ -361,7 +362,7 @@ func (p *PostgresFanout) onListenerEvent(ev pq.ListenerEventType, err error) {
 	case pq.ListenerEventDisconnected:
 		if err != nil {
 			slog.Default().Warn("fanout: postgres listener disconnected; reconnecting (messages during the gap are lost)",
-				"channel", p.table, "err", err)
+				"channel", p.table, "err", dsnredact.Error(err))
 		}
 	case pq.ListenerEventReconnected:
 		p.connectFailedLogged.Store(false)
@@ -369,7 +370,7 @@ func (p *PostgresFanout) onListenerEvent(ev pq.ListenerEventType, err error) {
 	case pq.ListenerEventConnectionAttemptFailed:
 		if err != nil && p.connectFailedLogged.CompareAndSwap(false, true) {
 			slog.Default().Warn("fanout: postgres listener connection attempt failed; retrying (initial messages may be dropped until it connects)",
-				"channel", p.table, "err", err)
+				"channel", p.table, "err", dsnredact.Error(err))
 		}
 	}
 }

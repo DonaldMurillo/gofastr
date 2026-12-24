@@ -403,7 +403,7 @@ func scanOutboxRow(row interface {
 
 func truncateError(err error) string {
 	const max = 2000
-	s := textsafe.ScrubControlBytes(strings.ToValidUTF8(strings.ReplaceAll(err.Error(), "\x00", "\ufffd"), "\ufffd"))
+	s := textsafe.StorableText(err.Error())
 	if len(s) <= max {
 		return s
 	}

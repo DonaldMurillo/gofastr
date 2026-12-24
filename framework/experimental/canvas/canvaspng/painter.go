@@ -11,6 +11,7 @@ import (
 
 type state struct {
 	m            matrix
+	flat         bool
 	clip         *mask
 	fill, stroke paint
 	alpha        float32
@@ -68,11 +69,11 @@ func arg[T any](a args, i int) (v T) {
 var does = map[string]func(p *painter, a args) error{
 	"save":           plain(func(p *painter, _ args) { p.saved = append(p.saved, p.state) }),
 	"restore":        plain((*painter).restore),
-	"translate":      plain(func(p *painter, a args) { p.m = p.m.mul(matrix{1, 0, 0, 1, a.n[0], a.n[1]}) }),
-	"scale":          plain(func(p *painter, a args) { p.m = p.m.mul(matrix{a.n[0], 0, 0, a.n[1], 0, 0}) }),
+	"translate":      plain(func(p *painter, a args) { p.transform(matrix{1, 0, 0, 1, a.n[0], a.n[1]}) }),
+	"scale":          plain(func(p *painter, a args) { p.transform(matrix{a.n[0], 0, 0, a.n[1], 0, 0}) }),
 	"rotate":         plain((*painter).rotate),
-	"transform":      plain(func(p *painter, a args) { p.m = p.m.mul(matrix{a.n[0], a.n[1], a.n[2], a.n[3], a.n[4], a.n[5]}) }),
-	"resetTransform": plain(func(p *painter, _ args) { p.m = p.base }),
+	"transform":      plain(func(p *painter, a args) { p.transform(matrix{a.n[0], a.n[1], a.n[2], a.n[3], a.n[4], a.n[5]}) }),
+	"resetTransform": plain(func(p *painter, _ args) { p.m, p.flat = p.base, false }),
 
 	"fillStyle":                func(p *painter, a args) error { return p.setPaint(&p.fill, a) },
 	"strokeStyle":              func(p *painter, a args) error { return p.setPaint(&p.stroke, a) },
@@ -148,7 +149,17 @@ func (p *painter) restore(args) {
 
 func (p *painter) rotate(a args) {
 	sin, cos := math.Sincos(a.n[0])
-	p.m = p.m.mul(matrix{cos, sin, -sin, cos, 0, 0})
+	p.transform(matrix{cos, sin, -sin, cos, 0, 0})
+}
+
+func (p *painter) transform(by matrix) {
+	p.m = p.m.mul(by)
+	p.flat = p.flat || by.flattens() || p.m.flattens()
+}
+
+func (p *painter) blank() bool {
+	_, ok := p.m.inverse()
+	return p.flat || !ok
 }
 
 func (p *painter) setPaint(to *paint, a args) (err error) {
@@ -184,7 +195,7 @@ func (p *painter) ellipse(x, y, rx, ry, rotation, start, end float64, counterclo
 func (p *painter) arcTo(a args) {
 	b, c := point{a.n[0], a.n[1]}, point{a.n[2], a.n[3]}
 	back, ok := p.m.inverse()
-	if !ok {
+	if p.flat || !ok {
 		return
 	}
 	from, drawn := p.path.pen()
@@ -220,6 +231,9 @@ func (p *painter) views() []box {
 }
 
 func (p *painter) strokePath(shape path) error {
+	if p.blank() {
+		return nil
+	}
 	lines, err := shape.outline(p.m, p.pen, p.views())
 	if err == nil {
 		p.draw(lines, false, p.stroke.under(p.m))
@@ -253,6 +267,9 @@ func (p *painter) clipTo(a args) {
 }
 
 func (p *painter) clearRect(a args) {
+	if p.blank() {
+		return
+	}
 	was := p.composite
 	p.composite = canvas.DestinationOut
 	p.put(p.raster.cover(p.out.Rect, p.rect(a).polygons(), false), solid{3: 1}, 1)
@@ -283,7 +300,7 @@ func (p *painter) fillCircles(a args) {
 }
 
 func (p *painter) draw(shapes []polygon, evenOdd bool, src source) {
-	if _, ok := p.m.inverse(); !ok {
+	if p.blank() {
 		return
 	}
 	if p.hasShadow() {

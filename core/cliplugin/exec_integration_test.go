@@ -9,10 +9,37 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/childexit/childexittest"
 )
+
+// A plugin that leaves a program holding its output still ends with its own exit code.
+func TestRunReportsItsOwnExitWithAProgramLeftRunning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs /bin/sh")
+	}
+	prev := ExecGracePeriod
+	ExecGracePeriod = 300 * time.Millisecond
+	t.Cleanup(func() { ExecGracePeriod = prev })
+	for _, want := range []int{0, 3} {
+		var stdout, stderr bytes.Buffer
+		code, err := Run(context.Background(), ExecRequest{
+			PluginName: "forker",
+			Command:    []string{"/bin/sh", "-c", "sleep 60 & echo $!; exit " + strconv.Itoa(want)},
+			Stdin:      strings.NewReader(""),
+			Stdout:     &stdout,
+			Stderr:     &stderr,
+		})
+		childexittest.WantRunning(t, stdout.String())
+		if err != nil || code != want {
+			t.Errorf("Run = %d, %v; the plugin exited %d", code, err, want)
+		}
+	}
+}
 
 // buildTestPlugin compiles a small real Go binary implementing the cliplugin
 // wire contract so tests exercise real subprocess execution, argv preservation,
@@ -375,5 +402,18 @@ func TestPrepareVerifiedExecPreventsTOCTOU(t *testing.T) {
 	m, err := VerifyLiveCommand(context.Background(), execCmd, "v0.98.0", "")
 	if err != nil || m.Name != "echo" {
 		t.Fatalf("verified snapshot affected by post-verify write: m=%+v err=%v", m, err)
+	}
+}
+
+func TestProbeReadsTheManifestOfAPluginThatLeavesAProgramRunning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	prev := ProbeWaitDelay
+	ProbeWaitDelay = 300 * time.Millisecond
+	t.Cleanup(func() { ProbeWaitDelay = prev })
+	m, err := Probe(context.Background(), []string{"/bin/sh", "-c", `sleep 5 & printf '{"protocol_version":1,"name":"forker","version":"v0.1.0","summary":"Forker"}'`}, "")
+	if err != nil || m.Name != "forker" {
+		t.Fatalf("manifest %+v, %v", m, err)
 	}
 }

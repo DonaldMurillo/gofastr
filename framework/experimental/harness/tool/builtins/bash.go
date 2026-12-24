@@ -13,6 +13,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/shellword"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
+	"github.com/DonaldMurillo/gofastr/internal/childexit"
 )
 
 type bashImpl struct {
@@ -30,6 +31,8 @@ var DefaultBashBlocklist = []string{
 	"kwalletcli",
 	"systemd-ask-password",
 }
+
+var bashWaitDelay = 2 * time.Second
 
 func (bashImpl) Name() string { return "Bash" }
 func (bashImpl) Description() string {
@@ -66,17 +69,11 @@ func (b bashImpl) Run(ctx context.Context, call tool.ToolCall, sink tool.EventSi
 		return nil, errors.New("Bash: cmd is required")
 	}
 
-	blocklist := append(DefaultBashBlocklist, b.ExtraBlocklist...)
-	for _, leading := range segmentCommands(args.Cmd) {
-		base := filepath.Base(leading)
-		for _, banned := range blocklist {
-			if leading == banned || base == banned {
-				return errorResult(fmt.Sprintf(
-					"Bash: command %q is blocked by default. Override at the permission preset if intentional.",
-					banned,
-				)), nil
-			}
-		}
+	if banned := b.blockedCommand(args.Cmd); banned != "" {
+		return errorResult(fmt.Sprintf(
+			"Bash: command %q is blocked by default. Override at the permission preset if intentional.",
+			banned,
+		)), nil
 	}
 
 	const maxBashTimeout = 10 * time.Minute
@@ -102,23 +99,24 @@ func (b bashImpl) Run(ctx context.Context, call tool.ToolCall, sink tool.EventSi
 		cmd = b.SandboxFn(cmd)
 	}
 	killGroupOnCancel(cmd)
-	cmd.WaitDelay = 2 * time.Second
+	cmd.WaitDelay = bashWaitDelay
 
 	var out bytes.Buffer
 	cmd.Stdout = &cappedWriter{w: &out, max: 1 << 20}
 	cmd.Stderr = cmd.Stdout
+	exited := childexit.Watch(cmd)
 
 	start := time.Now()
-	err := cmd.Run()
+	err := childexit.Err(cmd.Run())
 	dur := time.Since(start)
 
-	if cmdCtx.Err() == context.DeadlineExceeded {
+	if !exited() && cmdCtx.Err() == context.DeadlineExceeded {
 		return errorResult(fmt.Sprintf(
 			"Bash: command exceeded timeout %s.\nPartial output:\n%s",
 			timeout, out.String(),
 		)), nil
 	}
-	if ctx.Err() != nil {
+	if !exited() && ctx.Err() != nil {
 		return errorResult(fmt.Sprintf(
 			"Bash: cancelled mid-command after %s. The command may have already modified files.\nPartial output:\n%s",
 			dur, out.String(),
@@ -134,6 +132,19 @@ func (b bashImpl) Run(ctx context.Context, call tool.ToolCall, sink tool.EventSi
 		)), nil
 	}
 	return textResult(out.String()), nil
+}
+
+func (b bashImpl) blockedCommand(cmd string) string {
+	blocklist := append(DefaultBashBlocklist, b.ExtraBlocklist...)
+	for _, leading := range segmentCommands(cmd) {
+		base := filepath.Base(leading)
+		for _, banned := range blocklist {
+			if leading == banned || base == banned {
+				return banned
+			}
+		}
+	}
+	return ""
 }
 
 func leadingCommand(cmd string) string {

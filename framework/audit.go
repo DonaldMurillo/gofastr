@@ -25,6 +25,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/internal/casing"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 )
 
 // AuditConfig configures WithAuditLog.
@@ -93,7 +94,7 @@ func EnsureAuditTable(db *sql.DB, table string) error {
 		reason      TEXT
 	)`, query.QuoteFolded(safeTable), tsType)
 	if _, err = db.Exec(stmt); err != nil {
-		return err
+		return dsnredact.Error(err)
 	}
 	live, err := migrate.ReadLiveColumns(context.Background(), db, safeTable, dialect)
 	if err != nil {
