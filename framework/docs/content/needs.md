@@ -62,7 +62,7 @@ unknown field Status in struct literal of type orderTotals
 | Field | What it lets the function do | Who may hold it |
 |---|---|---|
 | `needs.Query[R]` | Run the one `SELECT` that `R`'s `SQL` method returns, with `One` or `All`. It runs as the server: no owner, tenant or access rule applies, and it sees soft-deleted rows and `Hidden` columns. | hooks, jobs; pages and actions on tables whose rows look the same to every caller |
-| `needs.Set[C]` with `of:"entity"` | Write the columns `C` names on one row with `Row`, or hold the row's lock with `Lock`. It runs no hook and publishes no event. | hooks, jobs |
+| `needs.Set[C]` with `of:"entity"` | Write the columns `C` names on one row with `Row`, or hold the row's lock with `Lock`. A nil pointer writes `NULL`. It runs no hook and publishes no event. | hooks, jobs |
 | `needs.Read[T]` with `of:"entity"` | Read one row with `One`, as `GET` would show it to the caller. `with:"items"` adds a relation. | hooks, pages, actions |
 | `needs.Create[T]` with `of:"entity"` | Add a row with `Row`, as `POST` would for the caller: the same access rules, validation, hooks and events. A nil pointer is left out. An API token also needs the `<table>:write` scope. | actions |
 | `needs.Update[T]` with `of:"entity"` | Change a row with `Row`, as `PATCH` would for the caller, with the same rules as `Create`. A nil pointer leaves its column as stored. | actions |
