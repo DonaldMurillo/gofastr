@@ -3,8 +3,10 @@ package appspec
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/codegen"
@@ -320,14 +322,25 @@ func mergeEntityPaginationDeclaration(
 		}
 		grouped.CursorFields = flat
 	}
-	if node := root["max_list_limit"]; node != nil {
-		flat := intValue(node)
-		if groupMap["max_list_limit"] != nil && flat != grouped.MaxListLimit {
-			return nil, entityDeclarationConflict(name, "max_list_limit", "pagination.max_list_limit", flat, grouped.MaxListLimit)
-		}
-		grouped.MaxListLimit = flat
+	if err := mergeMaxListLimit(name, root, groupMap, grouped, context); err != nil {
+		return nil, err
 	}
 	return grouped, nil
+}
+
+func mergeMaxListLimit(name string, root, groupMap map[string]*coreyaml.Node, grouped *fwentity.PaginationDeclaration, context string) error {
+	if root["max_list_limit"] == nil {
+		return nil
+	}
+	flat, err := intValue(root, "max_list_limit", context)
+	if err != nil {
+		return err
+	}
+	if groupMap["max_list_limit"] != nil && flat != grouped.MaxListLimit {
+		return entityDeclarationConflict(name, "max_list_limit", "pagination.max_list_limit", flat, grouped.MaxListLimit)
+	}
+	grouped.MaxListLimit = flat
+	return nil
 }
 
 func mergeEntityExposureDeclaration(
@@ -457,9 +470,13 @@ func decodeEntityPagination(node *coreyaml.Node, context string) (*fwentity.Pagi
 	if err := rejectUnknownKeys(m, map[string]bool{"cursor_field": true, "cursor_fields": true, "max_list_limit": true}, context); err != nil {
 		return nil, err
 	}
+	maxListLimit, err := intValue(m, "max_list_limit", context)
+	if err != nil {
+		return nil, err
+	}
 	return &fwentity.PaginationDeclaration{
 		CursorField: stringValue(m["cursor_field"]), CursorFields: stringListValue(m["cursor_fields"]),
-		MaxListLimit: intValue(m["max_list_limit"]),
+		MaxListLimit: maxListLimit,
 	}, nil
 }
 
@@ -526,17 +543,11 @@ func decodeEntityAccess(node *coreyaml.Node, context string) (*fwentity.AccessDe
 }
 
 func requireScalarString(node *coreyaml.Node, context, key string) (string, error) {
-	if node == nil {
-		return "", nil
-	}
-	if node.Kind == coreyaml.Map && node.Value == nil && len(node.Map) == 0 {
+	if blankNode(node) {
 		return "", nil
 	}
 	if node.Kind != coreyaml.Scalar {
 		return "", fmt.Errorf("%s: %q must be a single value, got a %s", context, key, yamlKindName(node.Kind))
-	}
-	if node.Value == nil {
-		return "", nil
 	}
 	return fmt.Sprint(node.Value), nil
 }
@@ -674,61 +685,87 @@ func decodeFields(node *coreyaml.Node) ([]framework.FieldDeclaration, error) {
 	}
 	out := make([]framework.FieldDeclaration, 0, len(list))
 	for i, item := range list {
-		m, err := expectMap(item, fmt.Sprintf("fields[%d]", i))
+		field, err := decodeField(item, fmt.Sprintf("fields[%d]", i))
 		if err != nil {
 			return nil, err
-		}
-		allowed := map[string]bool{"name": true, "type": true, "required": true, "unique": true, "default": true, "auto_generate": true, "read_only": true, "hidden": true, "no_query": true, "max": true, "min": true, "pattern": true, "values": true, "to": true, "many": true}
-		if err := rejectUnknownKeys(m, allowed, fmt.Sprintf("fields[%d]", i)); err != nil {
-			return nil, err
-		}
-		fieldCtx := fmt.Sprintf("fields[%d]", i)
-		required, err := protectiveBool(m, "required", fieldCtx)
-		if err != nil {
-			return nil, err
-		}
-		unique, err := protectiveBool(m, "unique", fieldCtx)
-		if err != nil {
-			return nil, err
-		}
-		readOnly, err := protectiveBool(m, "read_only", fieldCtx)
-		if err != nil {
-			return nil, err
-		}
-		hidden, err := protectiveBool(m, "hidden", fieldCtx)
-		if err != nil {
-			return nil, err
-		}
-		noQuery, err := protectiveBool(m, "no_query", fieldCtx)
-		if err != nil {
-			return nil, err
-		}
-		field := framework.FieldDeclaration{
-			Name:         stringValue(m["name"]),
-			Type:         stringValue(m["type"]),
-			Required:     required,
-			Unique:       unique,
-			Default:      scalarValue(m["default"]),
-			AutoGenerate: stringValue(m["auto_generate"]),
-			ReadOnly:     readOnly,
-			Hidden:       hidden,
-			NoQuery:      noQuery,
-			Pattern:      stringValue(m["pattern"]),
-			Values:       stringListValue(m["values"]),
-			To:           stringValue(m["to"]),
-			Many:         boolValue(m["many"]),
-		}
-		if m["max"] != nil {
-			v := floatValue(m["max"])
-			field.Max = &v
-		}
-		if m["min"] != nil {
-			v := floatValue(m["min"])
-			field.Min = &v
 		}
 		out = append(out, field)
 	}
 	return out, nil
+}
+
+func decodeField(item *coreyaml.Node, context string) (framework.FieldDeclaration, error) {
+	m, err := expectMap(item, context)
+	if err != nil {
+		return framework.FieldDeclaration{}, err
+	}
+	allowed := map[string]bool{"name": true, "type": true, "required": true, "unique": true, "default": true, "auto_generate": true, "read_only": true, "hidden": true, "no_query": true, "max": true, "min": true, "pattern": true, "values": true, "to": true, "many": true}
+	if err := rejectUnknownKeys(m, allowed, context); err != nil {
+		return framework.FieldDeclaration{}, err
+	}
+	field := framework.FieldDeclaration{
+		Name:         stringValue(m["name"]),
+		Type:         stringValue(m["type"]),
+		Default:      scalarValue(m["default"]),
+		AutoGenerate: stringValue(m["auto_generate"]),
+		Pattern:      stringValue(m["pattern"]),
+		Values:       stringListValue(m["values"]),
+		To:           stringValue(m["to"]),
+		Many:         boolValue(m["many"]),
+	}
+	for _, flag := range []struct {
+		key string
+		to  *bool
+	}{
+		{"required", &field.Required},
+		{"unique", &field.Unique},
+		{"read_only", &field.ReadOnly},
+		{"hidden", &field.Hidden},
+		{"no_query", &field.NoQuery},
+	} {
+		if *flag.to, err = protectiveBool(m, flag.key, context); err != nil {
+			return framework.FieldDeclaration{}, err
+		}
+	}
+	if field.Max, err = floatValue(m, "max", context); err != nil {
+		return framework.FieldDeclaration{}, err
+	}
+	if field.Min, err = floatValue(m, "min", context); err != nil {
+		return framework.FieldDeclaration{}, err
+	}
+	if only := emptyFieldRange(field); only != "" {
+		return framework.FieldDeclaration{}, fmt.Errorf("%s %q can hold no value: its min and max ask for a %s, so the app would refuse every one, at line %d", context, field.Name, only, item.Line)
+	}
+	return field, nil
+}
+
+func emptyFieldRange(f framework.FieldDeclaration) string {
+	lo, hi, noun := math.Inf(-1), math.Inf(1), "value"
+	if f.Min != nil {
+		lo = *f.Min
+	}
+	if f.Max != nil {
+		hi = *f.Max
+	}
+	switch kind := strings.ToLower(strings.TrimSpace(f.Type)); {
+	case FieldAutoGenerated(f):
+		return ""
+	case appSpecTextType(kind):
+		noun = "length"
+		lo, hi = max(math.Ceil(lo), 0), math.Floor(hi)
+		if f.Required {
+			lo = max(lo, 1)
+		}
+	case appSpecIntType(kind):
+		lo, hi = math.Ceil(lo), math.Floor(hi)
+	case !slices.Contains([]string{"float", "number", "decimal"}, kind):
+		return ""
+	}
+	if lo <= hi {
+		return ""
+	}
+	number := func(n float64) string { return strconv.FormatFloat(n, 'f', -1, 64) }
+	return noun + " of at least " + number(lo) + " and at most " + number(hi)
 }
 
 func decodeRelations(node *coreyaml.Node) ([]framework.Relation, error) {

@@ -17,6 +17,11 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestA11yFieldNamesUnique
       - test: cmd/gofastr/internal/appgen.TestA11yDuplicateRadioValues
       - test: cmd/gofastr/internal/appgen.TestA11yTablesGetDistinctIDs
+  - id: alike-names-stay-distinct
+    rule: Two tables whose captions make the same element id, such as "Users" and "Users!", or one caption that spells another's numbered id, get distinct ids, and two options of one select with the same label get distinct values.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestA11yTablesWithAlikeCaptionsGetDistinctIDs
+      - test: cmd/gofastr/internal/appgen.TestA11yOptionsWithOneLabelGetDistinctValues
   - id: forms-do-not-nest
     rule: Controls mapped inside a form become its fields and never a second form, and help text between two fields keeps them in one form.
     enforced_by:

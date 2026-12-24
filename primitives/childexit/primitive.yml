@@ -14,3 +14,4 @@ invariants:
       - test: core/cliplugin.TestProbeReadsTheManifestOfAPluginThatLeavesAProgramRunning
       - test: codegen.TestCommandExtensionThatLeavesAProgramRunningAnswers
       - test: battery/service.TestToolThatLeavesAProgramRunningSucceeds
+      - test: kiln/freeze.TestFreezeGenerateSucceedsWhenItLeavesAProgramRunning

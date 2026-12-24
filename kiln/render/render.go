@@ -165,7 +165,7 @@ func applyEntities(app *framework.App, w *world.World) error {
 		if ent == nil {
 			continue
 		}
-		cfg, err := entityConfig(ent)
+		cfg, err := EntityConfig(ent)
 		if err != nil {
 			return fmt.Errorf("entity %q: %w", name, err)
 		}
@@ -180,7 +180,8 @@ func applyEntities(app *framework.App, w *world.World) error {
 	return nil
 }
 
-func entityConfig(e *world.Entity) (framework.EntityConfig, error) {
+// EntityConfig returns the framework entity e becomes, or an error for a field type, auto_generate or relation type the runtime does not have.
+func EntityConfig(e *world.Entity) (framework.EntityConfig, error) {
 	decl := framework.EntityDeclaration{
 		Exposure:     &framework.ExposureDeclaration{Public: true, CRUD: e.CRUD, MCP: e.MCP},
 		Name:         e.Name,
@@ -347,7 +348,7 @@ func seedColumnValue(v any, isJSON bool) (any, error) {
 }
 
 func seedFields(ent *world.Entity) (auto []schema.Field, jsonCols map[string]bool, err error) {
-	cfg, err := entityConfig(ent)
+	cfg, err := EntityConfig(ent)
 	if err != nil {
 		return nil, nil, fmt.Errorf("seed entity %q: %w", ent.Name, err)
 	}

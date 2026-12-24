@@ -430,64 +430,91 @@ func decodeBlocks(node *coreyaml.Node) ([]AppSpecBlock, error) {
 	}
 	out := make([]AppSpecBlock, 0, len(list))
 	for i, item := range list {
-		m, err := expectMap(item, fmt.Sprintf("body[%d]", i))
+		block, err := decodeBlock(item, fmt.Sprintf("body[%d]", i))
 		if err != nil {
 			return nil, err
 		}
-		kind := strings.ToLower(strings.TrimSpace(stringValue(m["kind"])))
-		if kind == "" {
-			kind = strings.ToLower(strings.TrimSpace(stringValue(m["type"])))
-		}
-		switch kind {
-		case "entity_create", "entity_edit":
-			what := "entity_detail (the record page holds the edit form)"
-			if kind == "entity_create" {
-				what = "the list's create: (a create screen is synthesized at <list>/create)"
-			}
-			return nil, fmt.Errorf("app spec: body[%d]: %s is no longer a block kind; use %s", i, kind, what)
-		}
-		if err := refuseReplacedBlockKeys(m, kind, fmt.Sprintf("body[%d]", i)); err != nil {
-			return nil, err
-		}
-		allowed := map[string]bool{"type": true, "kind": true, "text": true, "level": true, "class": true, "href": true, "entity": true, "fields": true, "limit": true, "empty_text": true, "mode": true, "create": true, "bulk": true, "filter": true, "props": true, "children": true, "actions": true, "island": true, "widget": true}
-		if err := rejectUnknownKeys(m, allowed, fmt.Sprintf("body[%d]", i)); err != nil {
-			return nil, err
-		}
-		children, err := decodeBlocks(m["children"])
-		if err != nil {
-			return nil, err
-		}
-		actions, err := decodeActions(m["actions"])
-		if err != nil {
-			return nil, err
-		}
-		blockType, blockKind := stringValue(m["type"]), stringValue(m["kind"])
-		if strings.TrimSpace(blockKind) == "" && typeNamesCatalogKind(blockType) {
-			blockType, blockKind = "", blockType
-		}
-		out = append(out, AppSpecBlock{
-			Type:      blockType,
-			Kind:      blockKind,
-			Text:      stringValue(m["text"]),
-			Level:     intValue(m["level"]),
-			Class:     stringValue(m["class"]),
-			Href:      stringValue(m["href"]),
-			Entity:    stringValue(m["entity"]),
-			Fields:    stringListValue(m["fields"]),
-			Limit:     intValue(m["limit"]),
-			EmptyText: stringValue(m["empty_text"]),
-			Mode:      stringValue(m["mode"]),
-			Create:    boolValue(m["create"]),
-			Bulk:      boolValue(m["bulk"]),
-			Filter:    stringValue(m["filter"]),
-			Props:     normalizeControlProps(kind, mapValue(m["props"])),
-			Children:  children,
-			Actions:   actions,
-			Island:    stringValue(m["island"]),
-			Widget:    stringValue(m["widget"]),
-		})
+		out = append(out, block)
 	}
 	return out, nil
+}
+
+func decodeBlock(item *coreyaml.Node, context string) (AppSpecBlock, error) {
+	m, err := expectMap(item, context)
+	if err != nil {
+		return AppSpecBlock{}, err
+	}
+	kind := strings.ToLower(strings.TrimSpace(stringValue(m["kind"])))
+	if kind == "" {
+		kind = strings.ToLower(strings.TrimSpace(stringValue(m["type"])))
+	}
+	if err := refuseReplacedBlock(m, kind, context); err != nil {
+		return AppSpecBlock{}, err
+	}
+	allowed := map[string]bool{"type": true, "kind": true, "text": true, "level": true, "class": true, "href": true, "entity": true, "fields": true, "limit": true, "empty_text": true, "mode": true, "create": true, "bulk": true, "filter": true, "props": true, "children": true, "actions": true, "island": true, "widget": true}
+	if err := rejectUnknownKeys(m, allowed, context); err != nil {
+		return AppSpecBlock{}, err
+	}
+	level, limit, err := decodeBlockNumbers(m, kind, context)
+	if err != nil {
+		return AppSpecBlock{}, err
+	}
+	children, err := decodeBlocks(m["children"])
+	if err != nil {
+		return AppSpecBlock{}, err
+	}
+	actions, err := decodeActions(m["actions"])
+	if err != nil {
+		return AppSpecBlock{}, err
+	}
+	blockType, blockKind := stringValue(m["type"]), stringValue(m["kind"])
+	if strings.TrimSpace(blockKind) == "" && typeNamesCatalogKind(blockType) {
+		blockType, blockKind = "", blockType
+	}
+	return AppSpecBlock{
+		Type:      blockType,
+		Kind:      blockKind,
+		Text:      stringValue(m["text"]),
+		Level:     level,
+		Class:     stringValue(m["class"]),
+		Href:      stringValue(m["href"]),
+		Entity:    stringValue(m["entity"]),
+		Fields:    stringListValue(m["fields"]),
+		Limit:     limit,
+		EmptyText: stringValue(m["empty_text"]),
+		Mode:      stringValue(m["mode"]),
+		Create:    boolValue(m["create"]),
+		Bulk:      boolValue(m["bulk"]),
+		Filter:    stringValue(m["filter"]),
+		Props:     normalizeControlProps(kind, mapValue(m["props"])),
+		Children:  children,
+		Actions:   actions,
+		Island:    stringValue(m["island"]),
+		Widget:    stringValue(m["widget"]),
+	}, nil
+}
+
+func decodeBlockNumbers(m map[string]*coreyaml.Node, kind, context string) (level, limit int, err error) {
+	if level, err = intValue(m, "level", context); err != nil {
+		return 0, 0, err
+	}
+	if limit, err = intValue(m, "limit", context); err != nil {
+		return 0, 0, err
+	}
+	if props := m["props"]; kind == "heading" && props != nil {
+		_, err = intValue(props.Map, "level", context+".props")
+	}
+	return level, limit, err
+}
+
+func refuseReplacedBlock(m map[string]*coreyaml.Node, kind, context string) error {
+	switch kind {
+	case "entity_create":
+		return fmt.Errorf("app spec: %s: entity_create is no longer a block kind; use the list's create: (a create screen is synthesized at <list>/create)", context)
+	case "entity_edit":
+		return fmt.Errorf("app spec: %s: entity_edit is no longer a block kind; use entity_detail (the record page holds the edit form)", context)
+	}
+	return refuseReplacedBlockKeys(m, kind, context)
 }
 
 func refuseReplacedBlockKeys(m map[string]*coreyaml.Node, kind, context string) error {

@@ -163,6 +163,62 @@ func TestCLITableCellsReadAsJSON(t *testing.T) {
 	}
 }
 
+// The last page of a --cursor list has no total and no page number, so its
+// table ended with "page 0/0, 0 total" under rows it had just printed.
+func TestCLITableFooterFollowsThePageKind(t *testing.T) {
+	bin, env := buildFixtureCLI(t, cliValuesFixtureYAML)
+	for name, tc := range map[string]struct{ body, want string }{
+		"last cursor page":  {`{"data":[{"id":"w1","title":"x"}],"cursor":"","hasMore":false}`, "1 rows, last page"},
+		"empty cursor page": {`{"data":[],"cursor":"","hasMore":false}`, "0 rows, last page"},
+		"numbered page":     {`{"data":[{"id":"w1","title":"x"}],"page":2,"perPage":1,"total":2,"totalPages":2}`, "page 2/2, 2 total"},
+		"empty list":        {`{"data":[],"page":1,"perPage":20,"total":0,"totalPages":0}`, "page 1/0, 0 total"},
+	} {
+		lines := cliTable(t, bin, env, tc.body)
+		if got := lines[len(lines)-1]; got != tc.want {
+			t.Errorf("%s: the table ends with %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// With --fields the server sends the columns asked for and the ones it
+// always adds, and the table still drew a column for every field, blank.
+// It shows what the answer holds, a column it otherwise leaves out
+// (created_at) included.
+func TestCLITableShowsTheFieldsAskedFor(t *testing.T) {
+	bin, env := buildFixtureCLI(t, cliValuesFixtureYAML)
+	row := `{"data":[{"id":"w1","title":"x","createdAt":"2026-01-02"}],"page":1,"perPage":20,"total":1,"totalPages":1}`
+	for _, tc := range []struct{ fields, body, header, cells string }{
+		{"title,created_at", row, "id title created_at", "w1 x 2026-01-02"},
+		{"title,createdAt,title", row, "id title createdAt", "w1 x 2026-01-02"},
+		{"title", `{"data":[{"id":"w1","title":null}],"page":1,"perPage":20,"total":1,"totalPages":1}`, "id title", "w1"},
+		{"title", `{"data":[],"page":1,"perPage":20,"total":0,"totalPages":0}`, "title", "page 1/0, 0 total"},
+		{"", `{"data":[{"id":"w1","title":"x"}],"page":1,"perPage":20,"total":1,"totalPages":1}`, "id title meta", "w1 x"},
+	} {
+		lines := cliTable(t, bin, env, tc.body, "--fields", tc.fields)
+		header, cells := strings.Join(strings.Fields(lines[0]), " "), strings.Join(strings.Fields(lines[1]), " ")
+		if header != tc.header || cells != tc.cells {
+			t.Errorf("--fields %q drew %q over %q, want %q over %q", tc.fields, header, cells, tc.header, tc.cells)
+		}
+	}
+}
+
+// cliTable runs widgets list -o table against a server answering body and
+// returns the lines it printed.
+func cliTable(t *testing.T, bin string, env []string, body string, args ...string) []string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	out, code := runCLICode(t, bin, env, append([]string{"widgets", "list", "--url", srv.URL, "-o", "table"}, args...)...)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || len(lines) < 2 {
+		t.Fatalf("list -o table %v exited %d:\n%s", args, code, out)
+	}
+	return lines
+}
+
 // Record text a table prints, and server text an error echoes, reach the
 // terminal without control bytes: a stored title "\x1b[2J..." cleared the
 // operator's screen on `list -o table`.

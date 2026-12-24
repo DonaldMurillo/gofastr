@@ -57,6 +57,11 @@ func RenderAppSpecCode(bp appspec.AppSpec) ([]GeneratedFile, error) {
 }
 
 func renderAppSpec(bp appspec.AppSpec, entityOrderOffset, screenOrderOffset int, fonts bool) ([]GeneratedFile, error) {
+	driver, err := bp.App.DatabaseDriver()
+	if err != nil {
+		return nil, fmt.Errorf("app spec %w", err)
+	}
+	bp.App.DBDriver = driver
 	bp = appspec.AppSpecSynthesizeCRUDScreens(bp)
 	bp = ExpandAppSpecSeed(bp)
 	files := renderAppSpecModuleFiles(bp)

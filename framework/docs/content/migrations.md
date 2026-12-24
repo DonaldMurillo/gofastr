@@ -49,8 +49,8 @@ gofastr migrate repair --from=gofastr.yml --apply         # repair legacy SQLite
 
 Key flags (valued flags use `--name=<value>`):
 - `--db-url=<dsn>`: Defaults to the `DATABASE_URL` env var, then `.env.local`, `.env.<APP_ENV>`, and `.env` in that order. Missing dotenv files are skipped; when neither `--db-url` nor `DATABASE_URL` is set, every present dotenv file is parsed, so any malformed or unreadable dotenv file fails the command even when a higher-precedence file supplies the URL.
-- `--db=<sqlite|postgres>` (or `--driver=`): Inferred from `postgres://` / `postgresql://` URLs; defaults to SQLite otherwise.
-- `--create-db` (`up` only): Creates the database first via `migrate.EnsureDatabase` if missing (Postgres role needs `CREATEDB`).
+- `--db=<sqlite|postgres>` (or `--driver=`): Inferred from `postgres://` / `postgresql://` URLs; defaults to SQLite otherwise. A Postgres keyword string (`host=... dbname=...`) without this flag is refused with exit code `2`: pass `--db=postgres` or write the URL as `postgres://...`. An app spec whose `app.db.url` is one needs `app.db.driver` for `migrate generate`.
+- `--create-db` (`up` only): Creates the database first via `migrate.EnsureDatabase` if missing (Postgres role needs `CREATEDB`). It does not create a name with a hyphen, a space or another special character, like `my-app`, but accepts such a database that already exists.
 - `--group=<name>`: Repeatable filter for `up`/`down`/`status`/`force`/`generate`.
 - `--from=<gofastr.yml>`, `--migrations=<dir>` (default `migrations`), `--snapshot=<path>` (default `migrations/schema.snapshot.json`).
 - `--by-hand=<table>[,<table>]` (`generate` only): tables that a migration you wrote makes what the app declares. See [Changes you write by hand](#changes-you-write-by-hand).

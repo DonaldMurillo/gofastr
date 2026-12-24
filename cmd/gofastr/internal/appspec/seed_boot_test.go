@@ -114,6 +114,7 @@ func TestSeedRefusesWhatTheFirstStartRefuses(t *testing.T) {
 		{"key left out", "    primary_key: [code]\n", "      - name: code; type: string\n", one, `required field "code"`},
 		{"unique value twice", "", "      - name: code; type: string; unique: true\n", "    rows:\n      - title: One; code: a\n      - title: Two; code: a\n", `rows 1 and 2 for entity "tasks" hold the same "code"`},
 		{"unique default of a read-only field", "", "      - name: code; type: string; unique: true; read_only: true; default: x\n", "    rows:\n      - title: One; code: a\n      - title: Two; code: b\n", `hold the same "code"`},
+		{"unique state left out twice", "    states:\n      field: step\n      initial: [open]\n", "      - name: step; type: enum; values: [open, done]; unique: true\n", "    rows:\n      - title: One\n      - title: Two\n", `hold the same "step"`},
 		{"key twice", "    primary_key: [code]\n", "      - name: code; type: int\n", "    rows:\n      - title: One; code: 1\n      - title: Two; code: 1\n", `hold the same "code"`},
 		{"date in words", "", "      - name: due; type: date\n", "    rows:\n      - title: One; due: tomorrow\n", "valid date"},
 		{"date and time in a date", "", "      - name: due; type: date\n", "    rows:\n      - title: One; due: \"2026-01-15T12:00:00Z\"\n", "valid date"},
@@ -136,7 +137,11 @@ func TestSeedRefusesWhatTheFirstStartRefuses(t *testing.T) {
 func TestSeedAcceptsWhatTheFirstStartAccepts(t *testing.T) {
 	const one = "    rows:\n      - title: One\n"
 	hook := "hooks:\n  - id: fill-task; entity: tasks; when: before_create; handler: fillTaskHook\n"
+	const states, status = "    states:\n      field: status\n      initial: [open]\n", "      - name: status; type: enum; values: [open, done]; required: true"
 	cases := []struct{ name, entity, fields, seed string }{
+		{"state that starts at initial", states, status + "\n", one},
+		{"read-only state with count", states, status + "; read_only: true\n", "    count: 3\n"},
+		{"hidden state with count", states, status + "; hidden: true\n", "    count: 3\n"},
 		{"default", "", "      - name: level; type: string; required: true; default: low\n", one},
 		{"read-only default", "", "      - name: level; type: string; required: true; read_only: true; default: low\n", one},
 		{"auto_generate", "", "      - name: code; type: uuid; required: true; auto_generate: uuid\n", one},
@@ -161,7 +166,7 @@ func TestSeedAcceptsWhatTheFirstStartAccepts(t *testing.T) {
 // The generated seed runs as the admin the app creates, so rows that belong
 // to a user need that admin.
 func TestSeedOfOwnedRowsNeedsAnAdmin(t *testing.T) {
-	const auth, email, password = "  auth:\n    enabled: true\n", "    seed_email: a@example.com\n", "    seed_password: seed-pw-123\n"
+	const auth, email, password = "  auth:\n    enabled: true\n", "    seed_email: a@example.com\n", "    seed_password: seed-pw-123\n" // not-a-secret: test fixture
 	cases := []struct {
 		name, app string
 		missing   []string

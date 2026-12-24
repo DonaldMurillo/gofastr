@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
@@ -296,8 +297,15 @@ func applyUpdateEntity(s *Session, e Entry) error {
 		return err
 	}
 	w.Entities[p.Entity.Name] = p.Entity
-	pruneSeedColumns(w, p.Entity.Name, func(col string) bool {
-		return col == "id" || slices.ContainsFunc(p.Entity.Fields, func(f world.Field) bool { return f.Name == col })
+	pruneSeedColumns(w, p.Entity.Name, func(col string) string {
+		if asciicase.EqualFold(col, "id") {
+			return col
+		}
+		i := slices.IndexFunc(p.Entity.Fields, func(f world.Field) bool { return asciicase.EqualFold(f.Name, col) })
+		if i < 0 {
+			return ""
+		}
+		return p.Entity.Fields[i].Name
 	})
 	return nil
 }
@@ -364,7 +372,12 @@ func applyDeleteField(s *Session, e Entry) error {
 		return err
 	}
 	ent.Fields = append(ent.Fields[:i], ent.Fields[i+1:]...)
-	pruneSeedColumns(w, p.Entity, func(col string) bool { return col != p.Field })
+	pruneSeedColumns(w, p.Entity, func(col string) string {
+		if asciicase.EqualFold(col, p.Field) {
+			return ""
+		}
+		return col
+	})
 	return nil
 }
 
@@ -624,7 +637,7 @@ func deleteSpendingPlan[V any](s *Session, planID, op, name string, m map[string
 	return nil
 }
 
-func pruneSeedColumns(w *world.World, entity string, keep func(col string) bool) {
+func pruneSeedColumns(w *world.World, entity string, nameOf func(col string) string) {
 	seeds := slices.Clone(w.Seeds)
 	for i, sd := range seeds {
 		if sd == nil || sd.Entity != entity {
@@ -633,25 +646,24 @@ func pruneSeedColumns(w *world.World, entity string, keep func(col string) bool)
 		cp := *sd
 		cp.Rows = nil
 		for _, row := range sd.Rows {
-			kept := map[string]any{}
-			for col, v := range row {
-				if keep(col) {
-					kept[col] = v
-				}
-			}
-			if len(kept) > 0 {
+			if kept := renameColumns(row, nameOf); len(kept) > 0 {
 				cp.Rows = append(cp.Rows, kept)
 			}
 		}
 		if sd.Weights != nil {
-			cp.Weights = map[string]map[string]int{}
-			for col, wt := range sd.Weights {
-				if keep(col) {
-					cp.Weights[col] = wt
-				}
-			}
+			cp.Weights = renameColumns(sd.Weights, nameOf)
 		}
 		seeds[i] = &cp
 	}
 	w.Seeds = seeds
+}
+
+func renameColumns[V any](byColumn map[string]V, nameOf func(col string) string) map[string]V {
+	out := map[string]V{}
+	for col, v := range byColumn {
+		if name := nameOf(col); name != "" {
+			out[name] = v
+		}
+	}
+	return out
 }
