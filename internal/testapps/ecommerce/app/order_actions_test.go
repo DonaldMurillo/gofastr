@@ -1,12 +1,21 @@
 package main
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/testapps/ecommerce/app/entities"
+	"github.com/DonaldMurillo/gofastr/internal/testapps/ecommerce/app/orderactions"
 )
 
 func (s *shop) filledOrder(quantity string) string {
@@ -79,10 +88,10 @@ func TestOnlyItsOwnerActsOnAnOrder(t *testing.T) {
 	}
 	s := newShop(t)
 	id := s.filledOrder("2")
-	for _, client := range []*http.Client{otherCustomer(t, s.base), {}} {
-		for _, path := range []string{"/again", "/receipt/mail"} {
-			answers(t, client, "POST", s.base+"/orders/"+id+path, "", http.StatusNotFound, "")
-		}
+	other := otherCustomer(t, s.base)
+	for _, path := range []string{"/again", "/receipt/mail"} {
+		answers(t, other, "POST", s.base+"/orders/"+id+path, "", http.StatusNotFound, "")
+		answers(t, &http.Client{}, "POST", s.base+"/orders/"+id+path, "", http.StatusUnauthorized, "")
 	}
 }
 
@@ -109,17 +118,49 @@ func TestTheReceiptGoesToTheAccountThatOrdered(t *testing.T) {
 			t.Errorf("the mail lacks %q:\n%s", want, mail)
 		}
 	}
-	refused := 0
+	accepted := 1
 	for range 2 * mailsPerMinute {
 		switch code, body := e2eDo(t, s.client, "POST", base+"/orders/"+id+"/receipt/mail", ""); code {
 		case http.StatusTooManyRequests:
-			refused++
 		case http.StatusNoContent:
+			accepted++
 		default:
 			t.Errorf("asking again while the mail waits = %d: %.200s", code, body)
 		}
 	}
-	if refused == 0 {
-		t.Error("a customer can ask for mail without end")
+	if accepted != mailsPerMinute {
+		t.Errorf("%d requests for mail were accepted at once, want %d", accepted, mailsPerMinute)
+	}
+}
+
+func TestAReceiptWaitsInTheQueueOnce(t *testing.T) {
+	db, err := sql.Open("sqlite3", "file:"+t.TempDir()+"/once.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	app := framework.NewApp(framework.WithDB(db))
+	entities.RegisterAll(app)
+	mail := orderactions.MailReceipt(entities.Needs)
+	if err := errors.Join(registerAuth(app, db), framework.AutoMigrate(db, app.Registry), entities.Needs.Check(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	orders, err := app.CrudHandler("orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := handler.SetUser(context.Background(), &auth.BasicUser{ID: "ann", Roles: []string{"user"}})
+	row, err := orders.CreateOne(ctx, map[string]any{"customer_name": "Ann", "customer_email": "ann@shop.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := mail(ctx, row["id"].(string)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var waiting int
+	if err := db.QueryRow(`SELECT count(*) FROM queue_jobs`).Scan(&waiting); err != nil || waiting != 1 {
+		t.Errorf("%d mails wait for one order (%v), want 1", waiting, err)
 	}
 }
