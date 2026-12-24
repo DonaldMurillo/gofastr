@@ -52,6 +52,10 @@ func TestADollarQuotedStringHoldsNoPlaceholder(t *testing.T) {
 	if err != nil || !slices.Equal(columns, []string{"a", "b"}) {
 		t.Errorf("opens %v, %v, want a and b", columns, err)
 	}
+	execAll(t, pool, `CREATE TABLE p (part$tag$ TEXT)`)
+	if _, _, err := c.opens(`SELECT part$tag$ AS a FROM p WHERE '' = $1 AND '' <> '$other$'`); err != nil {
+		t.Errorf("a name with dollar signs hides the placeholder: %v", err)
+	}
 	refuses(t, c, `SELECT $$a$$ AS a WHERE $101 = '1'`)
 }
 

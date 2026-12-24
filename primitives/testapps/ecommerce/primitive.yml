@@ -56,6 +56,7 @@ invariants:
     enforced_by:
       - test: internal/testapps/ecommerce/app.TestTheReceiptGoesToTheAccountThatOrdered
       - test: internal/testapps/ecommerce/app.TestAReceiptWaitsInTheQueueOnce
+      - test: internal/testapps/ecommerce/app.TestAnOrderWithoutItemsGetsNoMail
   - id: order-response-carries-the-derived-money
     rule: The response to an order write shows the subtotal and total that write stored, not the ones from before it.
     enforced_by:

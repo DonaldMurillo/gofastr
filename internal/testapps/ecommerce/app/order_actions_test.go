@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/needs"
 	"github.com/DonaldMurillo/gofastr/internal/testapps/ecommerce/app/entities"
 	"github.com/DonaldMurillo/gofastr/internal/testapps/ecommerce/app/orderactions"
 )
@@ -134,28 +135,11 @@ func TestTheReceiptGoesToTheAccountThatOrdered(t *testing.T) {
 }
 
 func TestAReceiptWaitsInTheQueueOnce(t *testing.T) {
-	db, err := sql.Open("sqlite3", "file:"+t.TempDir()+"/once.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	app := framework.NewApp(framework.WithDB(db))
-	entities.RegisterAll(app)
+	app, db := entitiesOnly(t)
 	mail := orderactions.MailReceipt(entities.Needs)
-	if err := errors.Join(registerAuth(app, db), framework.AutoMigrate(db, app.Registry), entities.Needs.Check(context.Background())); err != nil {
-		t.Fatal(err)
-	}
-	orders, err := app.CrudHandler("orders")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := handler.SetUser(context.Background(), &auth.BasicUser{ID: "ann", Roles: []string{"user"}})
-	row, err := orders.CreateOne(ctx, map[string]any{"customer_name": "Ann", "customer_email": "ann@shop.test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	ctx, id := emptyOrder(t, app)
 	for range 3 {
-		if _, err := mail(ctx, row["id"].(string)); err != nil {
+		if _, err := mail(ctx, id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -163,4 +147,64 @@ func TestAReceiptWaitsInTheQueueOnce(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM queue_jobs`).Scan(&waiting); err != nil || waiting != 1 {
 		t.Errorf("%d mails wait for one order (%v), want 1", waiting, err)
 	}
+}
+
+func TestAnOrderWithoutItemsGetsNoMail(t *testing.T) {
+	app, _ := entitiesOnly(t)
+	n, q, sent := needs.New(app, app.DB, app.Registry), &oneJob{}, 0
+	n.UseQueue(q)
+	n.Sender("email", func(context.Context, orderactions.Mail) error { sent++; return nil })
+	mail := orderactions.MailReceipt(n)
+	ctx, id := emptyOrder(t, app)
+	if err := n.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mail(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.run(context.Background(), q.payload); err != nil || sent != 0 {
+		t.Errorf("the job sent %d mails (%v), want none and no error", sent, err)
+	}
+}
+
+// oneJob keeps the last job put in it.
+type oneJob struct {
+	payload []byte
+	run     func(context.Context, []byte) error
+}
+
+func (q *oneJob) Put(_ context.Context, _ *sql.Tx, j needs.Queued) error {
+	q.payload = j.Payload
+	return nil
+}
+
+func (q *oneJob) Run(_ string, run func(context.Context, []byte) error) { q.run = run }
+
+func entitiesOnly(t *testing.T) (*framework.App, *sql.DB) {
+	t.Helper()
+	db, err := sql.Open("sqlite3", "file:"+t.TempDir()+"/shop.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	app := framework.NewApp(framework.WithDB(db))
+	entities.RegisterAll(app)
+	return app, db
+}
+
+func emptyOrder(t *testing.T, app *framework.App) (ctx context.Context, id string) {
+	t.Helper()
+	if err := errors.Join(registerAuth(app, app.DB), framework.AutoMigrate(app.DB, app.Registry), entities.Needs.Check(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	orders, err := app.CrudHandler("orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = handler.SetUser(context.Background(), &auth.BasicUser{ID: "ann", Roles: []string{"user"}})
+	row, err := orders.CreateOne(ctx, map[string]any{"customer_name": "Ann", "customer_email": "ann@shop.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctx, row["id"].(string)
 }

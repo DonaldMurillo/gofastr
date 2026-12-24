@@ -62,6 +62,8 @@ func TestSecondEnvReader(t *testing.T) {
 		"a closure in a name":     {"package b\n\nimport \"os\"\n\nconst key = \"GOFASTR_X\"\n\nfunc f() any {\n\tread := func(key string) string { return os.Getenv(key) }\n\treturn read\n}\n", nil},
 		"into its own name":       {"package b\n\nimport \"os\"\n\nconst key = \"GOFASTR_X\"\n\nfunc f() string {\n\tkey := os.Getenv(key)\n\treturn key\n}\n", []string{"b/b.go:8"}},
 		"helper's second":         {"package b\n\nimport \"example.test/m/names\"\n\nvar x = names.Both(\"GOFASTR_Z\", \"GOFASTR_X\")\n", []string{"b/b.go:5"}},
+		"an index assigned to":    {"package b\n\nimport \"os\"\n\nvar m = map[string]int{}\n\nfunc f() { m[os.Getenv(\"GOFASTR_X\")] = 1 }\n", []string{"b/b.go:7"}},
+		"an index ranged into":    {"package b\n\nimport \"os\"\n\nvar m = map[string]int{}\n\nfunc f() {\n\tfor m[os.Getenv(\"GOFASTR_X\")] = range 3 {\n\t}\n}\n", []string{"b/b.go:8"}},
 		"only a name":             {"package b\n\nvar secrets = map[string]bool{\"GOFASTR_X\": true}\n", nil},
 	} {
 		got := envFindings(t, map[string]string{
