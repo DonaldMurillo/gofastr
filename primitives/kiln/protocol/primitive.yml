@@ -50,6 +50,43 @@ invariants:
     enforced_by:
       - test: kiln/live.TestSeedUnknownColumnIsValidation
       - test: kiln/protocol.TestLiveEditGapsAnswerValidation
+  - id: rows-refusal-names-the-column
+    rule: An edit the database's rows refuse answers kind validation with the table and column to change and a hint, never a row's value.
+    enforced_by:
+      - test: kiln/live.TestRowsRefusalTellsTheAgentWhatToChange
+  - id: repeated-names-answer-conflict
+    rule: AddEntity, UpdateEntity and AddField compare field names without case, and AddEntity and UpdateEntity refuse a table another entity already serves over CRUD; each answers kind conflict naming what exists, as does a column the database reports twice, such as the runtime's own id.
+    enforced_by:
+      - test: kiln/live.TestRepeatedNamesAnswerConflict
+  - id: unusable-field-answers-validation
+    rule: AddEntity, UpdateEntity and AddField answer kind validation for a field type entity.FieldDeclaration.Field refuses and for a name that is not one safe SQL identifier, naming the field and hinting entity.FieldTypeNames or the name form, before the edit is applied.
+    enforced_by:
+      - test: kiln/live.TestUnusableFieldAnswersValidation
+  - id: wrong-entity-names-what-to-change
+    rule: AddEntity, UpdateEntity, AddField and DeleteField check the entity an edit would leave, and answer kind validation, or conflict for two names that collide, in Kiln's own words and with a hint, for an entity the runtime would refuse because of an enum without values, a relation without a target or of an unknown type, an unknown auto_generate, a default its field refuses, a table, owner_field or index name SQLite cannot hold, or a foreign key, search_fields, cursor_field, cursor_fields or index naming a field the entity does not have. The change the hint names is accepted.
+    enforced_by:
+      - test: kiln/live.TestWrongEntityNamesWhatToChange
+      - test: kiln/live.TestWrongFieldNamesWhatToChange
+      - test: kiln/live.TestDeleteFieldNamesWhatStillUsesIt
+  - id: dead-parts-are-refused
+    rule: The entity checks also refuse, with a hint, a part the runtime would take and never use or never satisfy - an index with no columns or with one column twice, a relation of any type naming no entity, a pattern that is not a regular expression - and a file or image field whose own or entity name file storage cannot hold, and an index or many_to_many table name starting with sqlite_.
+    enforced_by:
+      - test: kiln/live.TestWrongEntityNamesWhatToChange
+      - test: kiln/live.TestWrongFieldNamesWhatToChange
+      - test: kiln/live.TestEditClashNamesWhatToChange
+  - id: clash-refusal-names-both-sides
+    rule: An edit the database or another entity refuses by name - an index and a table with one name, a many_to_many whose entity is missing or whose join entity lacks a key column or spells its table otherwise, a text id under an int id - answers validation or conflict in Kiln's own words with the names involved and a hint, never the runtime's text or a row's value.
+    enforced_by:
+      - test: kiln/live.TestWrongEntityNamesWhatToChange
+      - test: kiln/live.TestEditClashNamesWhatToChange
+  - id: element-id-directions-name-a-read-that-answers
+    rule: Every text that tells an agent where element ids are read names world_get with the page's path, which answers the tree with each node's _id.
+    enforced_by:
+      - test: kiln/protocol.TestElementIDsAreReadWhereTheToolsSay
+  - id: conflict-hints-name-a-tool
+    rule: A conflict hint that sends an agent to read the world again names world_get, with the page's path when the page still exists, and no URL, because an agent on kiln mcp --no-http has the tools and no address.
+    enforced_by:
+      - test: kiln/protocol.TestConflictHintsNameAReadThatAnswers
 decisions:
   - id: preserve-element-id-on-replace-subtree
     date: 2026-12-19

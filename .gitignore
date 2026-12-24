@@ -181,6 +181,7 @@ pi-agent/plugins/*
 # kiln per-session journal (write-time state, not source)
 .kiln.session.jsonl
 .kiln.session.jsonl.bak
+.kiln.session.jsonl.lock
 
 # Harness TUI snapshot drift artifacts — the snapshot test writes
 # *.txt.new alongside any drifted *.txt for diff inspection. They're

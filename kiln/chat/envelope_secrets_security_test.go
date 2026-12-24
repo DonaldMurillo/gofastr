@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/kiln/db"
@@ -195,5 +196,15 @@ func TestPanelEditRowKeepsBigIntegers(t *testing.T) {
 	l.ReadSession(func(sess *journal.Session) { rows = pe.logHTMLForCurrentLocked(sess) })
 	if strings.Contains(rows, rounded) || !strings.Contains(rows, exact) {
 		t.Errorf("add_field row previews the default as %s, want %s: %.600s", rounded, exact, rows)
+	}
+}
+
+// A summary cut to fit the row ends between characters.
+func TestPanelSummaryCutsBetweenCharacters(t *testing.T) {
+	for pad := range 4 {
+		got := summarizeArgs(map[string]any{"text": strings.Repeat("a", pad) + strings.Repeat("日", 60)})
+		if !utf8.ValidString(got) || !strings.Contains(got, "日") || len(got) > 100 {
+			t.Errorf("pad %d: summary %q is not whole characters within the row", pad, got)
+		}
 	}
 }

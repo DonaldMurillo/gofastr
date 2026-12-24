@@ -50,8 +50,18 @@ few lines, and link the PR or the docs page for the rest.
 - `gofastr generate screen --from-a11y` gives two tables with similar captions, such as
   `Users` and `Users!`, different ids, and two options with one label different values.
 
+- Kiln names what to change, with a hint, in the cases that still answered "internal
+  error": an index named like a table, a many-to-many relation with a wrong target or
+  table, text ids under an `int` id, and a file field whose name storage cannot hold.
+  It also refuses a relation without an entity, an index without columns and a
+  `pattern` that is no regular expression; it took these without a word.
+
 - The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
   whose record was that long looked as if it had never been logged.
+
+- Kiln: an edit that is refused because of the rows leaves nothing behind in the
+  preview. The join table of a new relation, or the columns of an entity moving
+  into another table, stayed there until the next reload.
 
 - The refusal of a rename hint whose old name is in use again says that you can
   remove the hint once the rename has run.
@@ -64,6 +74,19 @@ few lines, and link the PR or the docs page for the rest.
   in a unique decimal column. The first start on an empty database stopped at
   each of these.
 
+- `kiln freeze --diff` lists every kind of edit. It called the world empty when
+  only the navigation, the theme or the middleware had changed. It also names
+  the JSON names the app really serves (camelCase) and prints no control codes
+  from the journal.
+
+- `kiln serve`, `mcp`, `acp` and `freeze` stop with exit code 2 at an argument
+  they do not know. `kiln freeze myapp` wrote to `build/` without a word, and
+  flags after such an argument were not read.
+
+- Kiln says what is wrong with an entity or a field it refuses, such as an enum
+  without values, a relation without a target or a `search_fields` entry that
+  names no field. It answered only "internal error" before.
+
 - An app logs a warning at its start for each foreign key you declared that the
   database lacks, or holds with another target or `OnDelete`. A start adds none
   to a table that is already there, and nothing said so.
@@ -73,10 +96,19 @@ few lines, and link the PR or the docs page for the rest.
   only the columns the server answered with, `created_at` included, and no
   blank ones.
 
+- `kiln freeze` writes `driver: postgres` for a database address in the form
+  `host=... dbname=...`. The generated app opened a SQLite file instead, or
+  `gofastr generate app` refused the spec that freeze had just written.
+
 - `gofastr validate` and `gofastr generate` warn about an endpoint whose handler
   file has a name that Go builds on one system only, such as
   `entities/refund_windows.go`. The app then failed to build elsewhere with
   "undefined" for a handler that was there.
+
+- A program that ends well and leaves another one running no longer counts as
+  failed when it is a CLI plugin asked for its manifest, a command extension of
+  the code generator, a tool the service battery runs, or the generate step of
+  `kiln freeze`.
 
 - `gofastr migrate` says so when `DATABASE_URL` or `--db-url` holds a Postgres
   URL with quotes or spaces around it. It took the address for a SQLite file and
@@ -84,6 +116,14 @@ few lines, and link the PR or the docs page for the rest.
 
 - `gofastr validate` names the columns of a unique index that leaves out the
   entity's owner when the index has no name. It said `field "" is unique`.
+
+- `kiln serve`, `kiln mcp` and `kiln acp` refuse an `--addr` that is not
+  `host:port` with exit code 2. With `--addr 8765`, `kiln mcp` ran without its
+  HTTP server and panel, and an empty address listened on a random port of every
+  network interface.
+
+- Kiln's chat no longer ends a turn with "-2 tools" when the agent reset the
+  session during it. The line counts the tools of that turn only.
 
 - `gofastr validate` refuses demo data whose relation names a row that is not
   there, such as `plan_id: "@plans.name=Taem"`, and says which row, field and
@@ -117,6 +157,16 @@ few lines, and link the PR or the docs page for the rest.
   which compares by day. On Postgres too, a time now stands for the day its own
   clock shows, not the day in UTC.
 
+- When a page or the app settings changed under an edit, Kiln tells the agent to
+  call `world_get` with the page's path. It named a URL that an agent on
+  `kiln mcp --no-http` does not have.
+
+- `kiln freeze` carries a callout's text, a card's title and description and a
+  hero's buttons into the app, whichever name the page used for them. It dropped
+  them without a word. It now prints a warning for each part of a block that
+  `gofastr.yml` cannot hold, such as a
+  [card's link](framework/docs/content/kiln.md#graduating-to-owned-go).
+
 - On Postgres, a migration that changes a table's key while another table
   renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on
   the right column. It landed on `c` without an error.
@@ -130,6 +180,12 @@ few lines, and link the PR or the docs page for the rest.
   the first start, the rows before it stayed, and every later start saw a table
   with data and left out the rest.
 
+- `kiln serve` exits with an error when its port is taken. It said "Kiln runtime
+  ready" with no server behind it, and an `--agent` could end up editing the app
+  of the Kiln that held the port. `kiln mcp` and `kiln acp` still work over
+  stdio then, say that the HTTP server and the panel are off, and
+  [start no agent](framework/docs/content/kiln.md).
+
 - `gofastr validate` and `gofastr generate` warn when a screen's name makes Go
   leave its file out of the app, as with `smoke_test`. Its page answers 404.
 
@@ -138,6 +194,9 @@ few lines, and link the PR or the docs page for the rest.
   there was no table and no route, without a message. In an app that still has
   the old file, `gofastr generate --add` asks you to
   [rename it](framework/docs/content/app-spec.md#additive-generation---add).
+
+- Two Kilns can no longer write one journal, which could leave a file neither
+  could open. The second is refused and told to use its own `--journal`.
 
 - The e2e test of a generated app no longer fails when the app's name holds an
   ampersand, an apostrophe or a quote.
@@ -163,9 +222,32 @@ few lines, and link the PR or the docs page for the rest.
   used twice, a date or decimal that is none. A seed's `count:` now makes
   values that fit the field's `min`, `max` and `unique`.
 
+- A command that worked is no longer reported as failed when it leaves a
+  program running, such as a dev server started with `&`: in the harness
+  Bash tool and hooks, in CLI plugins and in Kiln's agent turns. A command
+  that ended in time is also no longer called timed out because of that
+  program.
+
+- Kiln says which field is wrong when its type does not exist or its name
+  cannot be a column, and what is allowed, instead of "internal error". New:
+  `entity.FieldTypeNames()` lists the field types a declaration takes.
+
+- Kiln tells its agent where to read the ids of page elements, and no longer
+  says that `undo` and `reset_session` need an approved plan.
+
+- Kiln answers a field or entity name that already exists in another case
+  with a conflict that names it, instead of "internal error".
+
+- A coding tool connected to Kiln over ACP gets tool results as JSON. Before,
+  what `world_get` returned held Go memory addresses.
+
 - `gofastr.yml` refuses a number written in quotes or in words, for `min`,
   `max`, `max_list_limit`, `limit` and `level`, and names the line. Before,
   it was read as 0, so `max: "200"` made an app that refused every value.
+
+- A Kiln page with a card, callout or link button the design system refuses
+  now shows its other blocks. Before, one such block made the whole page
+  answer 500, although `add_page` had said ok.
 
 - Two views with the same name, in any letter case, but different definitions
   now stop the start of the app and `gofastr migrate generate` with an error
@@ -175,6 +257,16 @@ few lines, and link the PR or the docs page for the rest.
 - A view whose `DependsOn` names another view with the default schema
   (`public.v`, or `main.v` on SQLite) is now created after that view and
   dropped before it. Before, the app could fail to start on Postgres.
+
+- The Kiln preview's database now follows every entity edit at once and keeps
+  the rows: deleting an entity, removing a relation, renaming a table, and
+  changing a field's type, default or the case of its name. Before, it stayed
+  wrong until a restart, and creating a record could answer 500. An edit the
+  rows do not allow now says which column to change. **BREAKING** if you call
+  `kiln/db.DropTable` yourself: it is gone, use `db.Converge`.
+
+- Kiln keeps a field's seed values when `update_entity` renames it only by
+  case, such as `title` to `Title`. Before, the next restart lost them.
 
 - A `gofastr.yml` with a `postgres://` `app.db.url` and no `app.db.driver` now
   generates a Postgres app. Before, the app opened the URL as a SQLite file
