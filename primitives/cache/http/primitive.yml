@@ -55,6 +55,7 @@ invariants:
     rule: A GET still being answered when an unsafe request evicts its page is not stored, whichever middleware over the same cache served either one. This holds within one process; a cache shared by several leaves the page to its TTL.
     enforced_by:
       - test: battery/cache.TestUnsafeRequestKeepsRunningGETOut
+      - test: battery/cache.TestUnsafeRequestDuringTheStoreEvictsIt
   - id: key-has-host-and-escaped-path
     rule: The key includes the request Host and the escaped path, so two hosts or /a%2Fb and /a/b never share an entry.
     enforced_by:

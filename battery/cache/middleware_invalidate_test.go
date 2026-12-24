@@ -1,6 +1,7 @@
 package cache_test
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -171,6 +172,47 @@ func TestUnsafeRequestKeepsRunningGETOut(t *testing.T) {
 				if got, xc := doCache(pages, http.MethodGet, "/items/1"); got != "v2" || xc != want {
 					t.Errorf("GET after the POST = %q %s, want a v2 %s", got, xc, want)
 				}
+			}
+		})
+	}
+}
+
+// writeBeforeSet runs write once, right before the first Set stores.
+type writeBeforeSet struct {
+	*cache.MemoryCache
+	write func()
+}
+
+func (c *writeBeforeSet) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
+	if write := c.write; write != nil {
+		c.write = nil
+		write()
+	}
+	return c.MemoryCache.Set(ctx, key, value, ttl)
+}
+
+// A write that lands while the page is being stored finds no page to evict,
+// so the GET takes back what it stored.
+func TestUnsafeRequestDuringTheStoreEvictsIt(t *testing.T) {
+	for _, vary := range []string{"", "Accept-Language"} {
+		t.Run("Vary "+vary, func(t *testing.T) {
+			c := &writeBeforeSet{MemoryCache: cache.NewMemoryCache()}
+			t.Cleanup(func() { c.Close() })
+			body := "v1"
+			h := cache.CacheMiddleware(c, time.Minute)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					body = "v2"
+					return
+				}
+				if vary != "" {
+					w.Header().Set("Vary", vary)
+				}
+				io.WriteString(w, body)
+			}))
+			c.write = func() { doCache(h, http.MethodPost, "/items/1") }
+			doCache(h, http.MethodGet, "/items/1")
+			if got, xc := doCache(h, http.MethodGet, "/items/1"); got != "v2" || xc != "MISS" {
+				t.Errorf("GET after the POST = %q %s, want a v2 MISS", got, xc)
 			}
 		})
 	}
