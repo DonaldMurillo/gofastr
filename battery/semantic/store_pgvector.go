@@ -392,32 +392,37 @@ func (s *PgVectorStore) ChunkByID(id string) (Chunk, bool) {
 	return c, true
 }
 
-func (s *PgVectorStore) chunksByIDMatching(ctx context.Context, ids []string, filter Filter) map[string]Chunk {
-	ctx, cancel := context.WithTimeout(ctx, statsTimeout)
-	defer cancel()
+func (s *PgVectorStore) chunkCount(ctx context.Context) (n int, err error) {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+s.quotedTable).Scan(&n); err != nil {
+		return 0, fmt.Errorf("semantic: count chunks: %w", err)
+	}
+	return n, nil
+}
+
+func (s *PgVectorStore) chunksByIDMatching(ctx context.Context, ids []string, filter Filter) (map[string]Chunk, error) {
 	var where strings.Builder
 	where.WriteString("WHERE id = ANY($1)")
 	args, err := appendPgFilter(&where, []any{pq.Array(ids)}, filter)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, s.selectAll(where.String()), args...)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("semantic: read chunks by id: %w", err)
 	}
 	defer rows.Close()
 	out := make(map[string]Chunk, len(ids))
 	for rows.Next() {
 		c, err := scanChunkRow(rows, nil)
 		if err != nil {
-			return nil
+			return nil, fmt.Errorf("semantic: read chunks by id: %w", err)
 		}
 		out[c.ID] = c
 	}
-	if rows.Err() != nil {
-		return nil
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("semantic: read chunks by id: %w", err)
 	}
-	return out
+	return out, nil
 }
 
 func appendPgFilter(where *strings.Builder, args []any, filter Filter) ([]any, error) {

@@ -382,10 +382,25 @@ few lines, and link the PR or the docs page for the rest.
   lines: a legend and a label came out as `ShippingStreet`. Items of a nested list have
   their own marker and indentation, table captions are kept, an icon or picture no
   longer splits its sentence, and a card link is one line.
+- A hybrid search over `PgVectorStore` returns an error when Postgres fails while its
+  word matches are read. It answered from the vector search alone, or with nothing, as
+  if no document held the words.
 - The `log_filter` tool searches the log file itself, up to 32 MiB back, and says when
   older entries were left out. It read only the last few hundred lines, so a request
   ID from earlier was not found. `log_filter` and `log_recent` also keep entries with a
   level of your own, such as `ERROR+4`.
+- `gofastr semantic clear <path>` stops with exit code 2. It ignored the path and
+  deleted the index of the current folder. `semantic stats <path>` stops too, and
+  `stats` works when `GOFASTR_URL` ends in a slash.
+- `gofastr harness --prompt` exits 1 when the model request fails, the model answers
+  nothing or the turn reaches its limit of rounds; it exited 0. With piped input, the
+  prompt after a failed one prints its answer again.
+- `gofastr harness` prints the answer a model gives after a tool call that failed; with
+  `--prompt` it stopped at the failure.
+- `gofastr harness creds add` refuses an empty secret, which replaced a good key when a
+  shell variable was not set. `creds delete` fails for a credential that is not stored.
+- `gofastr harness`, `harness mcp` and `harness creds` stop with exit code 2 at an
+  argument they do not know, and no longer ignore it.
 - The log battery's console escapes control and invisible characters inside groups,
   lists, maps and raw JSON too. It did so for plain text values only, so text from
   a request could change what your terminal shows.
