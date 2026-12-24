@@ -1,6 +1,8 @@
 package migrate
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -132,6 +134,54 @@ func TestUnionEntities_PrefersUnversionedAsBase(t *testing.T) {
 	if !hasSummary {
 		t.Error("unversioned-base merge should still include versioned-only 'summary' in the union")
 	}
+}
+
+// A tree's has_many children and belongs_to parent both name parent_id. The
+// union kept only the first, so a has_many written first cost the table its
+// foreign key, and on Postgres typed the column TEXT beside a BIGINT id.
+func TestUnionKeepsBelongsToBesideHasMany(t *testing.T) {
+	version := func(v string, rels ...entity.Relation) *entity.Entity {
+		e := entity.Define("categories", entity.EntityConfig{
+			Fields: []schema.Field{
+				{Name: "id", Type: schema.Int, AutoGenerate: schema.AutoIncrement, ReadOnly: true},
+				{Name: "parent_id", Type: schema.Relation, To: "categories"},
+			},
+			Relations: rels,
+		}.WithTimestamps(false))
+		e.Version = v
+		return e
+	}
+	children := entity.HasMany("children", "categories", "parent_id")
+	parent := entity.BelongsTo("parent", "categories", "parent_id")
+	reg := multiVersionRegistry{version("/api/v1", children, parent), version("/api/v2", parent)}
+
+	check := func(t *testing.T, db *sql.DB) {
+		if err := AutoMigrate(db, reg); err != nil {
+			t.Fatal(err)
+		}
+		sweepExec(t, db, "INSERT INTO categories (id, parent_id) VALUES (1, NULL), (2, 1)")
+		var n int
+		if err := db.QueryRow("SELECT COUNT(*) FROM categories c JOIN categories p ON c.parent_id = p.id").Scan(&n); err != nil || n != 1 {
+			t.Errorf("rows joined to their parent = %d, %v; want 1", n, err)
+		}
+		if _, err := db.Exec("INSERT INTO categories (id, parent_id) VALUES (3, 99)"); err == nil {
+			t.Error("a parent_id naming no category was stored; the foreign key is missing")
+		}
+		single := multiVersionRegistry{version("", children, parent)}
+		if changes, err := DiffSchema(context.Background(), db, single); err != nil || len(changes) != 0 {
+			t.Errorf("the two versions made a different table from one declaration: %v, %v", changes, err)
+		}
+	}
+	t.Run("sqlite", func(t *testing.T) {
+		db := sweepDB(t)
+		db.SetMaxOpenConns(1)
+		sweepExec(t, db, "PRAGMA foreign_keys = ON")
+		check(t, db)
+	})
+	t.Run("postgres", func(t *testing.T) {
+		db, _ := sweepPG(t)
+		check(t, db)
+	})
 }
 
 // multiVersionRegistry is a minimal entity.Registry whose AllSorted returns
