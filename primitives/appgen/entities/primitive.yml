@@ -22,6 +22,13 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestRenderRegisterSeamIdenticalForAnyEntityCount
       - test: cmd/gofastr/internal/appgen.TestRenderEventHelpersSeamIdenticalForAnyEntityCount
       - test: cmd/gofastr/internal/appgen.TestPackRoundTripPerEntityFiles
+  - id: entity-file-is-in-every-build
+    rule: An entity's file has a name project.BuiltOnEverySystem accepts, <name>_.go when go/build would read <name>.go as a file for one operating system or CPU type or as a test, and a project's file under the older name is kept by --add with a warning and replaced by --force, never left beside the new one.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestEveryEntityFileIsBuilt
+      - test: cmd/gofastr/internal/appgen.TestAddKeepsAnOlderEntityFile
+      - test: cmd/gofastr/internal/appgen.TestForceReplacesAnOlderEntityFile
+      - test: cmd/gofastr/internal/appgen.TestHandWrittenTestIsNoOlderEntityFile
   - id: model-types-follow-the-wire
     rule: A JSON field is any in every generated Go shape, an entity keyed on a declared integer id types its id int throughout, and an enum's value type gets one constant per value whose name is a Go identifier no other name in the file shares.
     enforced_by:
@@ -33,6 +40,10 @@ invariants:
     rule: The typed columns leave out the generated id's duplicate and every NoQuery field, so TypedQuery cannot filter on what the HTTP surface refuses.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestTypedColumnRendererOmitsNoQueryFields
+  - id: date-field-gets-a-date-column
+    rule: A date field's typed column is made with framework.NewDateColumn and a timestamp field's with framework.NewTimestampColumn. Both are a framework.TimestampColumn, so code that names the type compiles after generating again.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestColumnConstructorAll
   - id: key-params-are-free-names
     rule: A composite key's parameter that is a keyword, an imported package, a local of the generated method or an earlier key's parameter gains a Key suffix until it is free.
     enforced_by:

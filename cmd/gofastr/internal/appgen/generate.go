@@ -2,6 +2,7 @@ package appgen
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -664,7 +665,7 @@ type appSpecGeneration struct {
 	options                       GenerateOptions
 	outDir, writeRoot, displayDir string
 	files, written                []GeneratedFile
-	skipNames, updated            []string
+	skipNames, updated, unbuilt   []string
 	addsEndpoints, hasNewEntities bool
 	entityOffset, screenOffset    int
 }
@@ -883,6 +884,9 @@ func (g *appSpecGeneration) partitionAddition() {
 	for _, file := range g.files {
 		if fileExistsUnder(g.writeRoot, file.Name) {
 			skipped = append(skipped, file)
+		} else if older, ok := olderFileOf(g.writeRoot, file); ok {
+			skipped = append(skipped, GeneratedFile{Name: older})
+			g.unbuilt = append(g.unbuilt, older)
 		} else {
 			g.written = append(g.written, file)
 		}
@@ -1018,6 +1022,9 @@ func (g *appSpecGeneration) refreshAddition() {
 }
 
 func (g *appSpecGeneration) warnAdditionWiring() {
+	for _, name := range g.unbuilt {
+		cli.Warn("%s is not in every build of the app: Go reads the end of its name as an operating system, a CPU type or a test, and leaves the file out elsewhere. Rename it to %s", name, strings.TrimSuffix(name, ".go")+safeEnding)
+	}
 	hasNewScreens := false
 	for _, f := range g.written {
 		if strings.HasPrefix(filepath.ToSlash(f.Name), "screen_") {
@@ -1066,6 +1073,7 @@ func (g *appSpecGeneration) previewScaffold() {
 }
 
 func (g *appSpecGeneration) checkScaffoldConflicts(toWrite []GeneratedFile, writesEndpoints bool) {
+	toWrite = append(olderFiles(g.writeRoot, toWrite), toWrite...)
 	if g.options.force {
 		if !g.options.json {
 			warnForceOverwrite(editedTargets(toWrite, g.writeRoot, g.outDir))
@@ -1102,6 +1110,7 @@ func (g *appSpecGeneration) writeScaffold() {
 		cli.OsExit(1)
 	}
 	g.checkScaffoldConflicts(toWrite, writesEndpoints)
+	older := olderFiles(g.writeRoot, toWrite)
 
 	writeOpts := codegen.WriteOptions{
 		OutputRoot:   g.writeRoot,
@@ -1119,7 +1128,7 @@ func (g *appSpecGeneration) writeScaffold() {
 		}
 	}
 	if g.options.force {
-		if err := removeRetiredAppSpecFiles(g.writeRoot); err != nil {
+		if err := errors.Join(removeOlderFiles(g.writeRoot, older), removeRetiredAppSpecFiles(g.writeRoot)); err != nil {
 			failGenerate(g.options.json, fmt.Errorf("Failed to remove retired generated files: %v", err))
 			cli.OsExit(1)
 		}
@@ -1222,6 +1231,20 @@ type GeneratedFile struct {
 	Content string
 	// Mode, when non-zero, is the permission the file is written with (a .env, say).
 	Mode os.FileMode
+}
+
+func removeOlderFiles(writeRoot string, older []GeneratedFile) error {
+	root, err := os.OpenRoot(writeRoot)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, file := range older {
+		if err := root.Remove(file.Name); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 func removeRetiredAppSpecFiles(writeRoot string) error {
@@ -1379,7 +1402,41 @@ func entityFileName(name string) string {
 	case "register", "events", "shared", "doc":
 		return "entity_" + snake + ".go"
 	}
-	return snake + ".go"
+	if file := snake + ".go"; project.BuiltOnEverySystem(file) {
+		return file
+	}
+	return snake + safeEnding
+}
+
+const safeEnding = "_.go"
+
+func olderFileOf(writeRoot string, file GeneratedFile) (string, bool) {
+	base, safe := strings.CutSuffix(file.Name, safeEnding)
+	if !safe {
+		return "", false
+	}
+	older := base + ".go"
+	src, err := readFileUnder(writeRoot, older)
+	if err != nil {
+		return "", false
+	}
+	have, haveErr := parser.ParseFile(token.NewFileSet(), older, src, parser.SkipObjectResolution)
+	want, wantErr := parser.ParseFile(token.NewFileSet(), file.Name, file.Content, parser.SkipObjectResolution)
+	if haveErr != nil || wantErr != nil {
+		return "", false
+	}
+	names := topLevelNames(have)
+	return older, slices.ContainsFunc(topLevelNames(want), func(name string) bool { return slices.Contains(names, name) })
+}
+
+func olderFiles(writeRoot string, files []GeneratedFile) []GeneratedFile {
+	var older []GeneratedFile
+	for _, file := range files {
+		if name, ok := olderFileOf(writeRoot, file); ok {
+			older = append(older, GeneratedFile{Name: name, Content: file.Content})
+		}
+	}
+	return older
 }
 
 func fileExistsUnder(writeRoot, rel string) bool {
