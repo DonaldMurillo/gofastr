@@ -431,12 +431,16 @@ func (u *UI) groupLabels(ctx context.Context, m *meta, field string, counts []gr
 	}
 	out := make([]string, len(counts))
 	for i, g := range counts {
-		out[i] = cmp.Or(titles[g.key], m.groupText(ctx, f, g.key), "—")
+		out[i] = cmp.Or(titles[g.key], u.groupText(ctx, m, f, g.key), "—")
 	}
 	return out
 }
 
-func (m *meta) groupText(ctx context.Context, f schema.Field, key string) string {
+func (u *UI) groupText(ctx context.Context, m *meta, f schema.Field, key string) string {
+	in := m.hint(f.Name).Input
+	if _, own := u.ext.Kinds[in]; key != "" && !own && builtinKind(in).Text != nil {
+		return builtinKind(in).Text(CellContext{Ctx: ctx, Entity: m.name, Field: f, Value: key})
+	}
 	switch f.Type {
 	case schema.Relation, schema.Bool, schema.Int, schema.Float, schema.Decimal, schema.Date, schema.Timestamp:
 		return m.fieldText(ctx, f, key)
