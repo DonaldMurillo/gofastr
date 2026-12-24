@@ -83,7 +83,7 @@ func simpleColor(s string) bool {
 func moneyInput(ic InputContext) render.HTML {
 	step := map[schema.FieldType]string{schema.Int: "1", schema.Float: "any"}[ic.Field.Type]
 	if step == "" {
-		step = strconv.FormatFloat(fractionStep(ic.Value, 2), 'f', -1, 64)
+		step = strconv.FormatFloat(decimalStep(ic.Field, ic.Value, min(2, columnScale(ic.Field, 2))), 'f', -1, 64)
 	}
 	return ui.FormField(ui.FormFieldConfig{
 		Label: ic.Label, For: ic.Control.ID, Help: ic.Help, Required: ic.Control.Required,

@@ -10,41 +10,47 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 type generation struct {
 	plan     Plan
 	prev     SchemaSnapshot
+	next     SchemaSnapshot
 	dialect  Dialect
 	all      map[string]*entity.Entity
 	ordered  []*entity.Entity
 	env      *fkDiffEnv
-	declared map[string]bool // the plan's tables, by tableKey
+	declared map[string]bool   // the plan's tables, by tableKey
+	owners   map[string]string // the table each of the plan's index names is on
 
 	relations map[*entity.Entity][]declaredFK
 	recorded  *fkDiffEnv // what the snapshot's CREATE TABLEs hold
 }
 
 func newGeneration(plan Plan, prev SchemaSnapshot, dialect Dialect) (*generation, error) {
-	g := &generation{plan: plan, dialect: dialect, all: map[string]*entity.Entity{}, declared: map[string]bool{}}
-	if plan.Registry != nil {
-		var err error
-		g.all = tableEntities(plan.Registry)
-		if g.ordered, err = topoSortEntities(g.all); err != nil {
-			return nil, err
-		}
-		if err := checkIndexNames(g.ordered, g.all); err != nil {
-			return nil, err
-		}
-		if err := checkGeneratedPivotDeclarations(g.ordered, g.all, dialect); err != nil {
-			return nil, err
-		}
+	ordered, all, err := planEntities(plan.Registry)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkIndexNames(ordered, all, defaultSchema(dialect)); err != nil {
+		return nil, err
+	}
+	if err := checkGeneratedPivotDeclarations(ordered, all, dialect); err != nil {
+		return nil, err
+	}
+	g := &generation{plan: plan, dialect: dialect, ordered: ordered, all: all, declared: map[string]bool{}}
+	if g.plan.Views, err = mergeViews(plan.Views, dialect); err != nil {
+		return nil, err
 	}
 	names := declaredTableNames(g.all)
 	for _, t := range names {
 		g.declared[tableKey(dialect, t)] = true
 	}
 	g.prev = respellTables(prev, names, dialect)
+	g.prev.Views = respellViews(prev.Views, g.plan.Views, dialect)
+	g.next = snapshotFromPlan(g.plan, dialect, &g.prev)
+	g.owners = indexOwners(g.next.Indices, dialect)
 	g.env = &fkDiffEnv{tables: g.prev.Tables, uniques: snapshotUniques(g.prev), tableDDL: g.prev.TableDDL}
 	if err := g.readRelations(); err != nil {
 		return nil, err
@@ -59,17 +65,19 @@ func newGeneration(plan Plan, prev SchemaSnapshot, dialect Dialect) (*generation
 func (g *generation) declares(table string) bool { return g.declared[tableKey(g.dialect, table)] }
 
 func (g *generation) changes() ([]SchemaChange, error) {
-	views := topoSortViews(g.plan.Views)
+	views := orderViews(g.plan.Views, g.dialect)
 	viewRoutines := make([]Routine, 0, len(views))
 	for _, v := range views {
 		viewRoutines = append(viewRoutines, v.routine(g.dialect))
 	}
 	routines, _ := partitionRoutinesByDialect(g.plan.Routines, g.dialect)
-	_, viewDrops, err := routineChanges(viewRoutines, g.prev.Views, viewRemovalOrder)
+	_, viewDrops, err := routineChanges(viewRoutines, g.prev.Views, nil, func(removed []string, prev map[string]RoutineDef) []string {
+		return viewRemovalOrder(g.dialect, removed, prev)
+	})
 	if err != nil {
 		return nil, err
 	}
-	routineUpserts, routineDrops, err := routineChanges(routines, g.prev.Routines, routineRemovalOrder)
+	routineUpserts, routineDrops, err := routineChanges(routines, g.prev.Routines, g.goneNames(), routineRemovalOrder)
 	if err != nil {
 		return nil, err
 	}
@@ -83,26 +91,30 @@ func (g *generation) changes() ([]SchemaChange, error) {
 		return nil, err
 	}
 	if rebuilds {
-		routineUpserts, _, _ = routineChanges(routines, nil, routineRemovalOrder)
+		routineUpserts, _, _ = routineChanges(routines, nil, nil, routineRemovalOrder)
 	}
 	return withoutRepeats(slices.Concat(routineDrops, viewRedrops, viewDrops, tables, viewUpserts, routineUpserts)), nil
 }
 
 func (g *generation) tableChanges() ([]SchemaChange, error) {
-	changes, keys := g.relationChanges()
-	var rest []SchemaChange
+	moved := g.releasedIndexNames()
+	var first, rest []SchemaChange
 	for _, ent := range g.creationOrder() {
 		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
 			continue
 		}
-		c, err := g.entityChanges(ent)
+		gone, c, err := g.entityChanges(ent)
 		if err != nil {
 			return nil, err
 		}
 		n := g.untilKeyRenamed(ent, c)
-		changes, rest = append(changes, c[:n]...), append(rest, c[n:]...)
+		moved, first, rest = append(moved, gone...), append(first, c[:n]...), append(rest, c[n:]...)
 	}
-	changes = slices.Concat(changes, rest, g.env.deferred, keys)
+	released, keys, err := g.relationChanges(slices.Concat(moved, rest))
+	if err != nil {
+		return nil, err
+	}
+	changes := slices.Concat(released, moved, first, rest, g.env.deferred, keys)
 	if err := g.checkPivots(); err != nil {
 		return nil, err
 	}
@@ -131,55 +143,94 @@ func (g *generation) untilKeyRenamed(ent *entity.Entity, changes []SchemaChange)
 	return 0
 }
 
-func (g *generation) entityChanges(ent *entity.Entity) ([]SchemaChange, error) {
+func (g *generation) entityChanges(ent *entity.Entity) (moved, changes []SchemaChange, err error) {
 	prevCols := lookupTableCols(g.prev.Tables, ent.GetTable())
 	var lk *liveKey
 	if cols, ok := lookupKeyCase(g.prev.PrimaryKeys, ent.GetTable()); ok && len(prevCols) > 0 {
 		lk = &liveKey{cols: cols, constraint: defaultPKName(ent.GetTable())}
 	}
-	changes, err := diffEntity(ent, g.all, g.dialect, prevCols, lk, g.env)
-	if err != nil {
-		return nil, fmt.Errorf("generate %s: %w", ent.GetName(), err)
+	if changes, err = diffEntity(ent, g.all, g.dialect, prevCols, lk, g.env); err != nil {
+		return nil, nil, fmt.Errorf("generate %s: %w", ent.GetName(), err)
 	}
 	if len(prevCols) == 0 {
-		return changes, nil
+		return nil, changes, nil
 	}
 	g.addReferences(ent, changes)
-	drops, adds := g.indexChanges(ent)
-	return slices.Concat(drops, changes, adds), nil
+	moved, drops, adds := g.indexChanges(ent)
+	return moved, slices.Concat(drops, changes, adds), nil
 }
 
-func (g *generation) indexChanges(ent *entity.Entity) (drops, adds []SchemaChange) {
+func (g *generation) indexChanges(ent *entity.Entity) (moved, drops, adds []SchemaChange) {
 	safeTable, err := query.SafeIdent(ent.GetTable())
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var desired []string
 	for _, idx := range entityIndices(ent) {
 		desired = append(desired, indexDDL(g.dialect, safeTable, idx))
 	}
-	if g.prev.Indices == nil {
-		for _, ddl := range desired {
-			name, err := query.SafeIdent(parseIndexName(ddl))
-			if err != nil {
-				continue
-			}
-			adds = append(adds, SchemaChange{
-				Summary: fmt.Sprintf("%s: index %s", ent.GetName(), name),
-				SQL:     ddl,
-				Down:    dropIndexSQL(safeTable, name),
-			})
-		}
-		return nil, adds
-	}
 	for _, c := range diffTableIndices(ent.GetName(), safeTable, desired, lookupIndicesCase(g.prev.Indices, ent.GetTable())) {
-		if isIndexDrop(c.SQL) {
-			drops = append(drops, c)
-		} else {
+		switch {
+		case !isIndexDrop(c.SQL):
 			adds = append(adds, c)
+		case g.nameMoves(safeTable, parseIndexName(c.SQL)):
+			moved = append(moved, c)
+		default:
+			drops = append(drops, c)
 		}
 	}
-	return drops, adds
+	return moved, drops, adds
+}
+
+func (g *generation) nameMoves(table, index string) bool {
+	owner, ok := g.owners[indexKey(g.dialect, table, index)]
+	return ok && owner != tableKey(g.dialect, table)
+}
+
+func indexOwners(indices map[string][]string, dialect Dialect) map[string]string {
+	out := map[string]string{}
+	for table, ddls := range indices {
+		for _, ddl := range ddls {
+			out[indexKey(dialect, table, parseIndexName(ddl))] = tableKey(dialect, table)
+		}
+	}
+	return out
+}
+
+func indexKey(dialect Dialect, table, name string) string {
+	schema, _ := splitTable(tableKey(dialect, table))
+	return schema + "." + asciicase.Lower(name)
+}
+
+// releasedIndexNames drops the indexes of tables that go whose names the
+// plan puts on another table: that table comes first.
+func (g *generation) releasedIndexNames() []SchemaChange {
+	var out []SchemaChange
+	for _, table := range g.goingTables() {
+		out = append(out, g.releasedIndexes(table)...)
+	}
+	return out
+}
+
+func (g *generation) releasedIndexes(table string) []SchemaChange {
+	var out []SchemaChange
+	for _, ddl := range lookupIndicesCase(g.prev.Indices, table) {
+		name, err := query.SafeIdent(parseIndexName(ddl))
+		if err != nil || !g.nameMoves(table, name) {
+			continue
+		}
+		out = append(out, SchemaChange{
+			Summary:     fmt.Sprintf("%s: release index name %s", table, name),
+			SQL:         dropIndexSQL(table, name),
+			Down:        ddl,
+			Destructive: true,
+		})
+	}
+	return out
+}
+
+func (g *generation) goingTables() []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(g.prev.Tables)), g.declares)
 }
 
 func retypedTables(changes []SchemaChange, dialect Dialect) map[string]bool {
@@ -277,13 +328,7 @@ func (g *generation) thenByHand(err error, table string) error {
 }
 
 func (g *generation) tableDrops() ([]SchemaChange, error) {
-	var dropped []string
-	for table := range g.prev.Tables {
-		if !g.declares(table) {
-			dropped = append(dropped, table)
-		}
-	}
-	dropped = sortDroppedTables(g.dialect, dropped, g.prev.TableDDL)
+	dropped := sortDroppedTables(g.dialect, g.goingTables(), g.prev.TableDDL)
 	for _, table := range dropped {
 		if kept := slices.DeleteFunc(g.referrers(table), func(r string) bool { return !g.declares(r) }); len(kept) > 0 {
 			return nil, fmt.Errorf("%s: cannot drop table while kept tables %s reference it; remove their foreign keys in a separate migration first", table, strings.Join(kept, ", "))
@@ -315,7 +360,7 @@ func (g *generation) referrers(table string) []string {
 func (g *generation) recordedTable(table string) string {
 	if ddl := lookupStringCase(g.prev.TableDDL, table); ddl != "" {
 		if g.dialect == DialectPostgres {
-			ddl, _ = withoutForeignKeysOnto(ddl, table, g.keyMoves)
+			ddl, _ = withoutForeignKeysOnto(ddl, table, g.changesFirst)
 		}
 		return ddl
 	}

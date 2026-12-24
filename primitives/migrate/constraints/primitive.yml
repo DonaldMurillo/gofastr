@@ -78,6 +78,15 @@ invariants:
       - test: framework/migrate.TestSweepConstraintsPivotKeyNeedsItsColumns
       - test: framework/migrate.TestSweepConstraintsKeyChangedParentKeepsChildKeys
       - test: framework/migrate.TestSweepPGPivotKeyNeedsItsColumns
+  - id: retyped-key-releases-its-foreign-keys
+    rule: On Postgres, when a column a recorded or live foreign key references changes to a type Postgres does not compare with the old one, such as text to a number, a generated file and DiffSchema drop that foreign key, a join table's too, before the table changes and add it back as declared after them; a key change adds a foreign key whose own column changes that way only after the child's changes. A key that changes type in place under a join table is refused, since the join table's column would have to change too.
+    enforced_by:
+      - test: framework/migrate.TestRetypedKeyTakesItsRelationsAlong
+      - test: framework/migrate.TestRetypedKeyInPlaceIsRefusedUnderAJoinTable
+  - id: finished-long-rename-is-not-pending
+    rule: On Postgres, a rename hint left in place after its rename has run counts as done in a key change even when the new name is past 63 bytes and the old name is declared again, so the parent's key still changes at boot.
+    enforced_by:
+      - test: framework/migrate.TestBootKeyChangeWithFinishedRenameToLongName
   - id: foreign-key-is-its-pairs
     rule: A foreign key is its referenced table, its column to key-column pairs and its ON DELETE action, so a composite key paired the other way round or with another action is a different constraint.
     enforced_by:
@@ -93,10 +102,18 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestSweepConstraintsChildRenameKeepsKey
       - test: framework/migrate.TestParentKeyRenameKeepsChildKey
+  - id: key-change-follows-renames
+    rule: When a table that references a key changes its own columns' names in the same file or diff as the key, a foreign key whose column name belongs to another column until the renames have run is added after them, and DiffSchema's key change lets go of a live foreign key under its old and its new column name.
+    enforced_by:
+      - test: framework/migrate.TestKeyChangeAwaitsRenameChain
   - id: postgres-reference-matches-schema
     rule: On Postgres a live foreign key references an entity table only when its schema matches too, the search-path schema for a bare table.
     enforced_by:
       - test: framework/migrate.TestSweepConstraintsPostgresRefNamesItsSchema
+  - id: unmanaged-table-can-be-referenced
+    rule: A live foreign key onto an unmanaged entity's table matches a declared one by the table it is, not by its spelling, so a relation or a generated pivot onto that entity is in sync after boot and boots again when its Table names the schema, runs past 63 bytes or is spelled another way by a second entity.
+    enforced_by:
+      - test: framework/migrate.TestForeignKeyOntoAnUnmanagedTableConverges
   - id: bare-reference-reads-the-parent-key
     rule: A SQLite REFERENCES naming no columns is read as referencing the parent's primary key columns.
     enforced_by:

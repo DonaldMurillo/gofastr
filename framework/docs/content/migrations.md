@@ -2,7 +2,7 @@
 
 GoFastr supports two complementary migration paths that share the same DDL type mapping:
 
-1. **Boot auto-migrate (`framework.AutoMigrate`):** Runs on `App.Start` to create missing tables (with their foreign keys), indexes, and columns (`ALTER TABLE ADD COLUMN`). A relation added to a table that already exists gets its column at boot but no foreign key; `gofastr migrate generate` writes one, and `migrate.DiffSchema`, which reads the live database, adds it. Strictly additive—boot never drops, renames, or retypes columns. Best for development and entity-driven apps.
+1. **Boot auto-migrate (`framework.AutoMigrate`):** Runs on `App.Start` to create missing tables (with their foreign keys), indexes, and columns (`ALTER TABLE ADD COLUMN`). A relation added to a table that already exists gets its column at boot but no foreign key; `gofastr migrate generate` writes one, and `migrate.DiffSchema`, which reads the live database, adds it. Each boot logs one warning for every foreign key you declared that the database lacks or holds with another target or `OnDelete`. If `migrate generate` writes nothing for such a key, because the snapshot already records it, apply `DiffSchema`'s changes or add the key in a migration by hand. Strictly additive—boot never drops, renames, or retypes columns. It never drops an index either: an index you change under the same name (made unique, or moved to other columns) stays as it was, and boot logs a warning when that leaves a unique index you declared out of force. See [Changed indexes](#changed-indexes). Best for development and entity-driven apps.
 2. **Versioned SQL migrations (`core/migrate`):** Runs numbered `.sql` files with checksums, locks, dirty-state tracking, and `Down` rollbacks. Best for data backfills, renames, destructive changes, and controlled production rollouts.
 
 Neither path migrates rows from another database; see [Data export & import](data-export.md#what-this-does-not-do) for one-off copy jobs.
@@ -157,10 +157,18 @@ If your project starts from an optional `gofastr.yml` app spec, `gofastr migrate
 - **Relations:** A `BelongsTo`, or a foreign key of a raw table, that you add, remove, point at another table or give another `OnDelete` on a table that already exists changes its foreign key. Postgres drops the old one before the other changes and adds the new one after them, which fails if existing rows violate it. The new one takes the place of any foreign key the table already has on the same columns onto the same key. SQLite adds a new column together with its foreign key when the column has no default, and rebuilds the table for every other change; there too the file fails and is rolled back if existing rows violate the new foreign key. A `ManyToMany` whose generated pivot would point at another table, or whose table has no foreign keys yet, is refused; [change that pivot by hand](#changes-you-write-by-hand).
 - **Two entities on one table:** The table has the `BelongsTo` foreign keys and the indexes of all of them. If two declare a relation on one column, or an index of one name, the entity whose name sorts first counts. A column that is the `Scope.OwnerField` of one of them has no foreign key. Declare the same `Fields` in all of them: a column that one of them lacks is dropped or added again by the next file.
 - **A relation's column that becomes the owner:** The owner column has no foreign key. Postgres drops the old one. On SQLite the file leaves it in the database, and the app names it in a warning when it starts. Take it out with [`gofastr migrate repair`](#cli-reference) before you drop the column, because SQLite does not drop a column that a foreign key uses.
-- **Renames:** Undeclared renames look like drop + add and print a warning. Declare renames explicitly (`EntityConfig.Renames: {"old": "new"}` or `renames:` in `gofastr.yml`) to emit a non-destructive `RENAME COLUMN`.
-- **Type changes:** Treated as destructive (refused by `ApplySchemaDiff` unless `AllowDestructive` is set). Type-change detection catches type classes (e.g., `TEXT → INTEGER`) and compares character widths on Postgres (`VARCHAR(50) → VARCHAR(100)` emits `ALTER COLUMN ... TYPE`; SQLite ignores widths). Decimal precision/scale changes (`DECIMAL(10,2) → DECIMAL(19,4)`) are normalized away and should be hand-written; `RawType` columns are skipped.
+- **Renames:** Undeclared renames look like drop + add and print a warning. Declare renames explicitly (`EntityConfig.Renames: {"old": "new"}` or `renames:` in `gofastr.yml`) to emit a non-destructive `RENAME COLUMN`; the index of a `Unique` column and an index in `Indices` without a `Name` get the name that goes with the new column, while an index you named keeps its name. A hint may stay after its rename has run: it does nothing once both columns exist. To give the old name to a new column, generate the rename first, then declare the new column and generate again; doing both at once is refused. In `gofastr.yml`, remove the hint in the same edit that declares the new column, since a spec may not rename a field it declares. So is a rename onto a name the table still uses, such as a swap or a merge of two columns: split it over several migrations, or write that migration by hand and remove the hint.
+- **Type changes:** Treated as destructive (refused by `ApplySchemaDiff` unless `AllowDestructive` is set). Type-change detection catches type classes (e.g., `TEXT → INTEGER`) and compares character widths on Postgres (`VARCHAR(50) → VARCHAR(100)` emits `ALTER COLUMN ... TYPE`; SQLite ignores widths). Decimal precision/scale changes (`DECIMAL(10,2) → DECIMAL(19,4)`) are normalized away and should be hand-written; `RawType` columns are skipped. On Postgres, a key that changes from text to a number takes its foreign keys along: they are dropped first and added back once both sides have the new type.
 - **SQLite table rebuilds:** Because SQLite cannot alter column types, constraints, or drop unique/indexed/FK columns in place, `migrate generate` emits a full table rebuild (`CREATE` + `INSERT ... SELECT` + `DROP` + `RENAME`) with no `Down`. Rebuilds on tables referenced by foreign keys, the table's own included unless the same file removes it and it is not `ON DELETE RESTRICT`, are refused by `generate` ([write that migration by hand](#changes-you-write-by-hand)). A rebuild drops the indexes and triggers of the old table and creates the ones the app declares. If you added others by hand, create them again at the end of the file.
 - **Identifiers:** Reserved SQL keywords (`order`, `user`, `group`, etc.) are quoted automatically (`core/query`). Index names past Postgres's 63-byte limit are deterministically truncated with an 8-hex hash (`query.FitIdent`); duplicate index names across tables are rejected.
+
+### Changed indexes
+
+An index is found by its name, and the default name comes from the table and the columns, so adding `Unique: true` to an index keeps its name. Each path treats a changed index its own way:
+
+- **Boot:** Leaves the index in the database as it is and starts. When a declared unique index is not unique in the database, covers other columns, or is missing because another table's index has its name, each boot logs one warning with the table and the index, because rows the index should refuse are accepted. A partial or expression index in the database counts as deliberate and is not reported.
+- **`DiffSchema`:** Returns a change that drops the index and creates the declared one, for `ApplySchemaDiff` to run. When the new index lets rows repeat that the old one refused, the change is destructive and needs `AllowDestructive`: it is no longer unique, or it is unique on other columns. If rows repeat a value of the new unique index, the whole change set is rolled back. On Postgres, a foreign key that depends on the index is dropped and put back in the same statement. A partial index in the database stays unless the declared index is unique and it is not. A changed `Expression` under the same name is not detected: give the index a new name.
+- **`migrate generate`:** Compares with the recorded snapshot and writes the drop and the create.
 
 ### Changes you write by hand
 
@@ -206,7 +214,7 @@ The snapshot now has `posts` as the app declares it, and later runs need no flag
 
 Changing an entity's `PrimaryKey` (for example moving a join table from `id` to `(student_id, course_id)`) is flagged as destructive:
 
-- **Postgres:** Drops dependent declared foreign keys, drops the old primary key, clears old implicit `NOT NULL` flags (unless `Required`), adds the new `PRIMARY KEY`, and re-adds declared foreign keys. A foreign key that no relation declares blocks the change until you drop it. `DiffSchema`'s changes, run with `AllowDestructive`, drop one that an entity's table holds.
+- **Postgres:** Drops dependent declared foreign keys, drops the old primary key, clears old implicit `NOT NULL` flags (unless `Required`), adds the new `PRIMARY KEY`, and re-adds declared foreign keys. A foreign key whose relation you remove in the same migration goes too. Any other foreign key that no relation declares blocks the change until you drop it. `DiffSchema`'s changes, run with `AllowDestructive`, drop one that an entity's table holds.
 - **SQLite:** Rebuilds the table (forward-only, no `Down`). Refused by boot and `migrate generate` if other tables reference the old key.
 - **Boot safety:** Auto-migrate only applies a primary-key change to an empty table; a populated table fails boot and directs you to `gofastr migrate generate`. On SQLite, a boot runs with foreign keys off when it changes the key of a table that references itself, references an `Unmanaged` table or is in a circle of relations. It turns them on again when it ends. If the plan has routines to run, that boot fails and rolls back when a row newly references nothing, and an `ON DELETE` action does not run for a row a routine deletes. Every other boot keeps foreign keys on.
 
@@ -318,6 +326,8 @@ For multi-line SQL, embed a directory with `app.RoutinesFS(routinesFS, "db/routi
 - `<name>.pg.sql` / `<name>.pg.down.sql` — Postgres only (`DialectPostgres`)
 - `<name>.sqlite.sql` / `<name>.sqlite.down.sql` — SQLite only (`DialectSQLite`)
 
+When one generated migration changes a routine and also drops, renames or retypes a table or column that its old body names, the file drops the routine's triggers before it changes the tables, and its `Down` restores the old body after the tables have changed back. The generator takes those triggers from the `DROP TRIGGER` statements in the routine's `Down`, so give every routine that creates a trigger one.
+
 `migrate.DialectLabel(d)` renders a routine's dialect the way the `app_routines` tool and the migrate logs show it: the dialect name, or `all` for a routine with no dialect.
 
 ### Views (`app.View`)
@@ -335,6 +345,8 @@ app.View(migrate.View{
     },
 })
 ```
+
+Two views with the same name, in any letter case, and different definitions stop the boot and `migrate generate` with an error that names them. The same view declared twice is created once.
 
 ## Auto-migrate, programmatic runner & placeholders
 

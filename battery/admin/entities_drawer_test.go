@@ -11,6 +11,7 @@ import (
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 )
 
 // A record and the create form both open as a drawer over their list;
@@ -139,5 +140,51 @@ func TestRelatedRecordStacksAsDrawer(t *testing.T) {
 	}
 	if drawer(base("posts")+"/p1", "/admin/") {
 		t.Error("a post opened as a drawer over the dashboard")
+	}
+}
+
+// With both sides declared, a post lists its comments and a comment lists no
+// posts: the has_many on posts names a column of comments. The post's create
+// form opens over no comment, and each record still stacks over the other.
+func TestHasManyIsNoParentOrRelatedList(t *testing.T) {
+	posts := postsConfig()
+	posts.Relations = []entity.Relation{entity.HasMany("comments", "comments", "post_id")}
+	comments := entity.EntityConfig{
+		Table: "comments",
+		Fields: []schema.Field{
+			{Name: "body", Type: schema.String, Required: true},
+			{Name: "post_id", Type: schema.Relation, To: "posts"},
+		},
+	}.WithTimestamps(false)
+	x := setup(t, map[string]entity.EntityConfig{"posts": posts, "comments": comments},
+		Config{Entities: []string{"posts", "comments"}}, nil)
+	x.insert("posts", map[string]any{"id": "p1", "title": "Alpha", "status": "draft"})
+	x.insert("comments", map[string]any{"id": "c1", "body": "First words", "post_id": "p1"})
+
+	related := func(path string) string {
+		return serve(x.as(theAdmin), httptest.NewRequest(http.MethodGet, path+"?tab=related", nil)).Body.String()
+	}
+	if body := related("/admin/entities/comments/c1"); strings.Contains(body, i18nui.EntitySlotFailedBody.English()) || strings.Contains(body, "?tab=related") {
+		t.Error("a comment's record offers a Related tab of posts it cannot load")
+	}
+	if body := related("/admin/entities/posts/p1"); !strings.Contains(body, `id="eui-related-comments"`) || !strings.Contains(body, "First words") {
+		t.Errorf("a post's Related tab does not list its comments:\n%s", body)
+	}
+
+	also := map[string][]string{}
+	for _, r := range x.site.Routes() {
+		if r.Intercept != nil {
+			also[r.Path] = r.Intercept.AlsoFrom
+		}
+	}
+	for path, want := range map[string][]string{
+		"/admin/entities/posts/create":    nil,
+		"/admin/entities/comments/create": {"/admin/entities/posts/:id"},
+		"/admin/entities/posts/:id":       {"/admin/entities/comments/:id"},
+		"/admin/entities/comments/:id":    {"/admin/entities/posts/:id"},
+	} {
+		if got := also[path]; !slices.Equal(got, want) {
+			t.Errorf("%s opens over %v, want %v", path, got, want)
+		}
 	}
 }
