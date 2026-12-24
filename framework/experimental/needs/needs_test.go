@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/needs"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/internal/testdb"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 	"github.com/DonaldMurillo/gofastr/framework/owner"
@@ -129,6 +131,25 @@ type sums struct {
 	Totals needs.Set[totals] `of:"orders"`
 }
 
+func TestNoCapabilityConvertsToAnother(t *testing.T) {
+	types := []reflect.Type{
+		reflect.TypeFor[needs.Query[amount]](), reflect.TypeFor[needs.Query[secret]](),
+		reflect.TypeFor[needs.Set[totals]](), reflect.TypeFor[needs.Set[label]](),
+		reflect.TypeFor[needs.Read[totals]](), reflect.TypeFor[needs.Read[label]](),
+		reflect.TypeFor[needs.Create[totals]](), reflect.TypeFor[needs.Create[label]](),
+		reflect.TypeFor[needs.Update[totals]](), reflect.TypeFor[needs.Update[label]](),
+		reflect.TypeFor[needs.Enqueue[totals]](), reflect.TypeFor[needs.Enqueue[label]](),
+		reflect.TypeFor[needs.Send[totals]](), reflect.TypeFor[needs.Send[label]](),
+	}
+	for _, from := range types {
+		for _, to := range types {
+			if from != to && from.ConvertibleTo(to) {
+				t.Errorf("%s converts to %s, which its row does not name", from, to)
+			}
+		}
+	}
+}
+
 func noop[N, T any](context.Context, N, needs.Change[T]) error { return nil }
 
 func TestTheCompilerRefusesWhatARowDoesNotList(t *testing.T) {
@@ -140,6 +161,7 @@ func TestTheCompilerRefusesWhatARowDoesNotList(t *testing.T) {
 		"forged":        "cannot refer to unexported field lent",
 		"unnameable":    "undefined: shop.totals",
 		"otherjob":      "cannot use shop.Order{} (value of struct type shop.Order) as shop.Bill value",
+		"converted":     "cannot convert n.Order (variable of struct type needs.Read[shop.Order]) to type needs.Set[shop.Order]",
 	} {
 		out, err := exec.Command("go", "build", "./testdata/refused/"+name).CombinedOutput()
 		if err == nil || !strings.Contains(string(out), want) {
@@ -254,6 +276,64 @@ func TestCheckRefuses(t *testing.T) {
 	})
 }
 
+type everyTip struct{ Body string }
+
+func (everyTip) SQL() string { return `SELECT body FROM tips` }
+
+type tipNeeds struct{ Q needs.Query[everyTip] }
+
+func (s shop) tips(mask func(context.Context, any) any) {
+	s.t.Helper()
+	s.fw.Entity("tips", framework.EntityConfig{
+		Fields:   []schema.Field{{Name: "body", Type: schema.String, Mask: mask}},
+		Exposure: &framework.ExposureConfig{Public: true},
+	})
+	if err := framework.AutoMigrate(s.fw.DB, s.fw.Registry); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func TestCheckRefusesAPageOnATableWhoseRows(t *testing.T) {
+	hooked := func(on hook.HookType) func(shop) {
+		return func(s shop) {
+			s.tips(nil)
+			s.fw.HookRegistry("tips").RegisterHook(on, func(context.Context, any) error { return nil })
+			page[tipNeeds](s)
+		}
+	}
+	const want = "a page may not read tips through needs_test.everyTip: not every caller may read it"
+	refuses(t, map[string]broken{
+		"a list hook picks":   {hooked(hook.BeforeList), want},
+		"a list hook changes": {hooked(hook.AfterList), want},
+		"a get hook picks":    {hooked(hook.BeforeGet), want},
+		"a get hook changes":  {hooked(hook.AfterGet), want},
+		"are masked": {func(s shop) {
+			s.tips(func(context.Context, any) any { return "***" })
+			page[tipNeeds](s)
+		}, want},
+	})
+}
+
+func TestAReadHookAddedAfterCheckClosesTheTable(t *testing.T) {
+	s := newShop(t, testdb.Open(t, migrate.DialectSQLite))
+	s.tips(nil)
+	tips := s.Page("tips", func(ctx context.Context, n tipNeeds, _ string) ([]everyTip, error) { return n.Q.All(ctx) })
+	s.check()
+	if _, err := s.create(as("ann"), "tips", map[string]any{"body": "secret"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := tips(as("ann"), ""); err != nil || len(got) != 1 {
+		t.Errorf("tips = %v, %v", got, err)
+	}
+	framework.OnBeforeList(s.fw, "tips", func(_ context.Context, p *hook.ListPayload) error {
+		p.AddWhere("1 = 0")
+		return nil
+	})
+	if got, err := tips(as("ann"), ""); err == nil || got != nil {
+		t.Errorf("tips behind a hook that hides them = %v, %v, want a refusal", got, err)
+	}
+}
+
 func refuses(t *testing.T, cases map[string]broken) {
 	t.Helper()
 	for name, tc := range cases {
@@ -324,13 +404,25 @@ func TestAMissingRowIsNotFound(t *testing.T) {
 			if _, found, err := n.Lines.One(ctx, c.ID); err != nil || found {
 				t.Errorf("a line of an order with none = %v, %v", found, err)
 			}
-			if err := n.Totals.Row(ctx, "nobody", totals{Total: "1"}); err == nil {
-				t.Error("a write to a row that does not exist passed")
-			}
 			return nil
 		})
 		s.check()
 		s.order(as("ann"))
+	})
+}
+
+func TestAHookThatIgnoresAFailedWriteFails(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, pool *sql.DB, _ migrate.Dialect) {
+		s := newShop(t, pool)
+		s.AfterCreate("orders", func(ctx context.Context, n sums, _ needs.Change[order]) error {
+			_ = n.Totals.Row(ctx, "nobody", totals{Total: "1"})
+			return nil
+		})
+		s.check()
+		_, err := s.create(as("ann"), "orders", map[string]any{"note": "hi"})
+		if err == nil || !strings.Contains(err.Error(), `orders has no row "nobody" to write`) || s.count("orders") != 0 {
+			t.Errorf("a hook that ignored its write to a missing row = %v, %d orders", err, s.count("orders"))
+		}
 	})
 }
 

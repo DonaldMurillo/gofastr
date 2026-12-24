@@ -2,14 +2,17 @@ package needs
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 )
 
 // capability is sealed: only this package's types can sit in a row.
@@ -22,8 +25,9 @@ type grant struct {
 	field   []int
 	effects []Effect
 
-	stmt string // Query
-	into []int  // Query: the field each result column scans into
+	stmt string               // Query
+	into []int                // Query: the field each result column scans into
+	open []*hook.HookRegistry // Query of a page or an action: of the entities it opens
 
 	entity   string // Set, Read, Create and Update
 	handler  *crud.CrudHandler
@@ -43,18 +47,35 @@ type lent struct {
 
 func (l *lent) lend(s *scope, g *grant) { l.s, l.g = s, g }
 
-func (l lent) use(ctx context.Context) (context.Context, db.Executor, error) {
+// use runs do for the call l was lent to, which does not end before do has.
+func (l lent) use(ctx context.Context, do func(context.Context, db.Executor) error) error {
 	if l.s == nil {
-		return nil, nil, ErrNotLent
+		return ErrNotLent
 	}
-	if l.s.over.Load() {
-		return nil, nil, fmt.Errorf("%w: %s %s", ErrOver, l.s.site.Kind, l.s.site.Name)
+	l.s.mu.RLock()
+	defer l.s.mu.RUnlock()
+	if l.s.over {
+		return fmt.Errorf("%w: %s %s", ErrOver, l.s.site.Kind, l.s.site.Name)
 	}
 	ctx = callContext{ctx, l.s.ctx}
 	if tx, ok := db.TxFromContext(ctx); ok {
-		return ctx, tx, nil
+		return do(ctx, tx)
 	}
-	return ctx, l.s.app.db, nil
+	return do(ctx, l.s.app.db)
+}
+
+func (l lent) write(ctx context.Context, do func(context.Context, *sql.Tx) error) error {
+	err := l.use(ctx, func(ctx context.Context, _ db.Executor) error {
+		tx, ok := db.TxFromContext(ctx)
+		if !ok {
+			return errNoTx
+		}
+		return do(ctx, tx)
+	})
+	if err != nil && l.s != nil {
+		l.s.failed.CompareAndSwap(nil, &err)
+	}
+	return err
 }
 
 // Statement is a struct with one field per result column. SQL returns one
@@ -62,7 +83,10 @@ func (l lent) use(ctx context.Context) (context.Context, db.Executor, error) {
 type Statement interface{ SQL() string }
 
 // Query runs R's statement as the server: no owner, tenant or access rule applies.
-type Query[R Statement] struct{ lent }
+type Query[R Statement] struct {
+	_ [0]*Query[R]
+	lent
+}
 
 // All returns every row.
 func (q Query[R]) All(ctx context.Context, args ...any) (rows []R, err error) {
@@ -83,9 +107,12 @@ func (q Query[R]) One(ctx context.Context, args ...any) (row R, found bool, err 
 }
 
 func (q Query[R]) each(ctx context.Context, args []any, more func(R) bool) error {
-	ctx, exec, err := q.use(ctx)
-	if err != nil {
-		return err
+	return q.use(ctx, func(ctx context.Context, exec db.Executor) error { return q.read(ctx, exec, args, more) })
+}
+
+func (q Query[R]) read(ctx context.Context, exec db.Executor, args []any, more func(R) bool) error {
+	if slices.ContainsFunc(q.g.open, readHooked) {
+		return fmt.Errorf("needs: %s: a read hook added since Check decides who sees its rows; use needs.Read", reflect.TypeFor[R]())
 	}
 	rows, err := exec.QueryContext(ctx, q.g.stmt, args...)
 	if err != nil {
@@ -110,21 +137,17 @@ func (q Query[R]) each(ctx context.Context, args []any, more func(R) bool) error
 }
 
 // Set writes only the columns C's fields name, on the entity its `of` tag names. It runs no hook and publishes no event.
-type Set[C any] struct{ lent }
+type Set[C any] struct {
+	_ [0]*Set[C]
+	lent
+}
 
 var errNoTx = errors.New("needs: this needs the transaction of a hook, an action or a job that sends nothing")
 
-func (w Set[C]) exec(ctx context.Context, stmt string, args []any) (found bool, err error) {
-	ctx, exec, err := w.use(ctx)
+func (g *grant) exec(ctx context.Context, tx *sql.Tx, stmt string, args []any) (found bool, err error) {
+	res, err := tx.ExecContext(ctx, stmt, args...)
 	if err != nil {
-		return false, err
-	}
-	if _, ok := db.TxFromContext(ctx); !ok {
-		return false, errNoTx
-	}
-	res, err := exec.ExecContext(ctx, stmt, args...)
-	if err != nil {
-		return false, fmt.Errorf("needs: write %s: %w", w.g.table, err)
+		return false, fmt.Errorf("needs: write %s: %w", g.table, err)
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
@@ -132,20 +155,22 @@ func (w Set[C]) exec(ctx context.Context, stmt string, args []any) (found bool, 
 
 // Lock holds the row until the transaction ends; found is false when there is none.
 func (w Set[C]) Lock(ctx context.Context, id string) (found bool, err error) {
-	if w.g == nil {
-		return false, ErrNotLent
-	}
-	column := query.QuoteFolded(w.g.columns[0])
-	return w.exec(ctx, "UPDATE "+query.QuoteFolded(w.g.table)+" SET "+column+" = "+column+
-		" WHERE "+query.QuoteFolded(w.g.key)+" = $1", []any{id})
+	err = w.write(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
+		column := query.QuoteFolded(w.g.columns[0])
+		found, err = w.g.exec(ctx, tx, "UPDATE "+query.QuoteFolded(w.g.table)+" SET "+column+" = "+column+
+			" WHERE "+query.QuoteFolded(w.g.key)+" = $1", []any{id})
+		return err
+	})
+	return found, err
 }
 
 // Row writes c to the row id names. A decimal the database cannot store
 // exactly is a *crud.ValidationError, and a missing row is an error.
 func (w Set[C]) Row(ctx context.Context, id string, c C) error {
-	if w.g == nil {
-		return ErrNotLent
-	}
+	return w.write(ctx, func(ctx context.Context, tx *sql.Tx) error { return w.set(ctx, tx, id, c) })
+}
+
+func (w Set[C]) set(ctx context.Context, tx *sql.Tx, id string, c C) error {
 	v := reflect.ValueOf(c)
 	values := make([]any, len(w.g.columns))
 	update := query.Update(w.g.table)
@@ -159,7 +184,7 @@ func (w Set[C]) Row(ctx context.Context, id string, c C) error {
 		update.Set(column, values[i])
 	}
 	stmt, args := update.Where(query.QuoteFolded(w.g.key)+" = $1", id).Build()
-	found, err := w.exec(ctx, stmt, args)
+	found, err := w.g.exec(ctx, tx, stmt, args)
 	if err != nil {
 		return err
 	}
@@ -172,17 +197,19 @@ func (w Set[C]) Row(ctx context.Context, id string, c C) error {
 
 // Read reads the entity its `of` tag names as GET shows it to the caller,
 // with the relations its `with` tag lists, decoded into T by its json tags.
-type Read[T any] struct{ lent }
+type Read[T any] struct {
+	_ [0]*Read[T]
+	lent
+}
 
 // One returns the row id names; crud.IsNotFound reports one the caller cannot see.
 func (r Read[T]) One(ctx context.Context, id string) (row T, err error) {
-	ctx, _, err = r.use(ctx)
-	if err != nil {
-		return row, err
-	}
-	m, err := r.g.handler.Reader(ctx).Get(id, r.g.includes...)
-	if err != nil {
-		return row, err
-	}
-	return row, crud.UnmarshalEntity(m, &row)
+	err = r.use(ctx, func(ctx context.Context, _ db.Executor) error {
+		m, err := r.g.handler.Reader(ctx).Get(id, r.g.includes...)
+		if err != nil {
+			return err
+		}
+		return crud.UnmarshalEntity(m, &row)
+	})
+	return row, err
 }

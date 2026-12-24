@@ -61,11 +61,11 @@ unknown field Status in struct literal of type orderTotals
 
 | Field | What it lets the function do | Who may hold it |
 |---|---|---|
-| `needs.Query[R]` | Run the one `SELECT` that `R`'s `SQL` method returns, with `One` or `All`. It runs as the server: no owner, tenant or access rule applies, and it sees soft-deleted rows and `Hidden` columns. | hooks, jobs; pages and actions on tables every caller may read |
+| `needs.Query[R]` | Run the one `SELECT` that `R`'s `SQL` method returns, with `One` or `All`. It runs as the server: no owner, tenant or access rule applies, and it sees soft-deleted rows and `Hidden` columns. | hooks, jobs; pages and actions on tables whose rows look the same to every caller |
 | `needs.Set[C]` with `of:"entity"` | Write the columns `C` names on one row with `Row`, or hold the row's lock with `Lock`. It runs no hook and publishes no event. | hooks, jobs |
 | `needs.Read[T]` with `of:"entity"` | Read one row with `One`, as `GET` would show it to the caller. `with:"items"` adds a relation. | hooks, pages, actions |
-| `needs.Create[T]` with `of:"entity"` | Add a row with `Row`, as `POST` would for the caller: the same access rules, validation, hooks and events. A nil pointer is left out. | actions |
-| `needs.Update[T]` with `of:"entity"` | Change a row with `Row`, as `PATCH` would for the caller. A nil pointer leaves its column as stored. | actions |
+| `needs.Create[T]` with `of:"entity"` | Add a row with `Row`, as `POST` would for the caller: the same access rules, validation, hooks and events. A nil pointer is left out. An API token also needs the `<table>:write` scope. | actions |
+| `needs.Update[T]` with `of:"entity"` | Change a row with `Row`, as `PATCH` would for the caller, with the same rules as `Create`. A nil pointer leaves its column as stored. | actions |
 | `needs.Enqueue[J]` | Queue a `J` with `Put`, in the transaction the function runs in. | hooks, actions, jobs |
 | `needs.Send[M]` | Hand an `M` to the function that delivers it, with `Now`. | jobs |
 | a struct of these | Share a list of needs between functions. | all |
@@ -125,11 +125,11 @@ again := n.Action("order again", func(ctx context.Context, n againNeeds, id stri
 })
 ```
 
-Everything the function does is one transaction. If it returns an error, no row, no event and no job is left behind.
+Everything the function does is one transaction. If it returns an error, no row, no event and no job is left behind. A write that failed fails the whole action, even when the function ignores the error. The same holds for a hook and for a job.
 
 An action writes only as its caller. The id in a request is the caller's to choose, so an action has no field that writes past what the caller may write. Columns that only the server sets stay the job of a hook, and `Create` runs the entity's hooks.
 
-Call `again` from your own handler, or give it to `handler.HandlerAdapter` when its third parameter is a request struct. A refused write comes back as a `*handler.Error` with the status, text, reason and fields that the entity's own route would send, and a row the caller may not see is a 404. Return `needs.Refuse(409, why)` to answer in your own words.
+Call `again` from your own handler, or give it to `handler.HandlerAdapter` when its third parameter is a request struct. A refused write comes back as a `*handler.Error` with the status, text, reason and fields that the entity's own route would send. A row the caller may not see is a 404, and a token without the scope for a read or a write is a 403. Return `needs.Refuse(409, why)` to answer in your own words.
 
 An action does not check where a form post comes from. Wrap its handler in `handler.RefuseCrossSite`, or mount `auth.CSRF`.
 
@@ -193,17 +193,19 @@ app.AddQueue(q)
 - a `Set` names a column that clients can write too (declare it `ReadOnly`);
 - two `Set` types write the same column;
 - a `Create` or `Update` names a column the caller cannot write, or a `Create` leaves out a required one;
+- an `Update` names the key column, or a state that only a [move](states.md) may change;
+- a `Create` or `Update` names an entity without CRUD routes that write, or a `Read` names one with neither CRUD routes nor `Exposure.Reader`;
 - a decimal column is held in anything but a string;
 - a function holds a field that the table above does not give to its kind, such as a page with a `Set`;
-- a page or an action runs a `Query` on a table that not every caller may read, or that no entity owns (use `Read`);
+- a page or an action runs a `Query` on a table that no entity owns, or whose rows depend on who reads them: an owner, a tenant, an access rule, a read hook or a masked field (use `Read`);
 - a payload has no job or two, a message has no `Sender` or two, or there are jobs and no queue;
-- a payload holds something that would not come back from JSON as it went in, such as an unexported field or an `any`;
+- a payload holds something that would not come back from JSON as it went in, such as an unexported field, an `any` or two fields with one name;
 - a job holds a `Send` next to a `Set` or an `Enqueue`;
 - a field is anything else, such as a `*sql.DB`.
 
-Until `Check` passes, every function registered here returns an error.
+Until `Check` passes, every function registered here returns an error. A read hook that a plugin adds after `Check` closes the table to a page's or an action's `Query`, which then returns an error.
 
-What a function was given stops working when the function returns, so a goroutine it leaves behind gets `needs.ErrOver`.
+What a function was given stops working when the function returns, so a goroutine it leaves behind gets `needs.ErrOver`. If the goroutine is in the middle of a read or a write, the function waits for it.
 
 ## See what each function can reach
 
@@ -221,7 +223,7 @@ job mail receipt
 	send email
 ```
 
-A hook registered without `needs` is listed by the name of its Go function, because nothing says what it reaches. What listens to the entity's events is not listed.
+A hook registered without `needs` is listed by the name of its Go function, because nothing says what it reaches. One registered with `framework.OnAfterCreate` or its siblings shows as `framework.registerEntityHook[...]`, the wrapper around it. What listens to the entity's events is not listed.
 
 ## What it does not stop
 

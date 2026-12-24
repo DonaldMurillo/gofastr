@@ -1,7 +1,9 @@
 package needs
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,7 +12,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
+	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
 // Action binds fn to its row and returns what a route that writes calls,
@@ -33,6 +37,12 @@ func (a *App) Action[N, I, O any](name string, fn func(context.Context, N, I) (O
 	}
 }
 
+// The reasons package crud gives and does not export.
+var (
+	reasonTenantRequired = i18n.Define("error.tenant_required", "tenant context required for multi-tenant entity")
+	reasonOpRefused      = i18n.Define("error.operation_refused", "access denied: this entity declares no permission for the operation")
+)
+
 type refused struct {
 	error
 	by   *crud.CrudHandler
@@ -52,6 +62,8 @@ func answer(ctx context.Context, err error) error {
 		return r.answer(ctx)
 	case invalid:
 		return &handler.Error{Code: http.StatusBadRequest, Reason: handler.ReasonValidationFailed, Violations: ve.Fields(), Err: err}
+	case errors.Is(err, crud.ErrForbidden):
+		return denied(ctx)
 	case crud.IsNotFound(err):
 		return handler.WrapError(http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound), err)
 	}
@@ -60,15 +72,7 @@ func answer(ctx context.Context, err error) error {
 
 func (r *refused) answer(ctx context.Context) error {
 	status, text, fields := r.by.Refusal(ctx, r.error, r.sent)
-	out := &handler.Error{Code: status, Err: r}
-	for _, why := range []schema.Violation{phrased(r.error), {Reason: handler.ReasonValidationFailed}, {Reason: i18n.StatusPhrase(status)}} {
-		if out.Reason.IsZero() && why.Text(ctx) == text {
-			out.Reason, out.Params = why.Reason, why.Params
-		}
-	}
-	if out.Reason.IsZero() {
-		out.Message = text //gofastr:allow(rawtext) the entity's own route sends this text, and Refusal gives no phrase for it
-	}
+	out := says(ctx, status, text, r, phrased(r.error), schema.Violation{Reason: handler.ReasonValidationFailed})
 	named := r.violations()
 	for key, texts := range fields {
 		if named[key] == nil {
@@ -77,6 +81,20 @@ func (r *refused) answer(ctx context.Context) error {
 	}
 	if len(fields) > 0 {
 		out.Violations = named
+	}
+	return out
+}
+
+// says rebuilds what a route answered from its text, so the caller can still send it in another language.
+func says(ctx context.Context, status int, text string, err error, reasons ...schema.Violation) *handler.Error {
+	out := &handler.Error{Code: status, Err: err}
+	for _, why := range append(reasons, schema.Violation{Reason: i18n.StatusPhrase(status)}) {
+		if out.Reason.IsZero() && why.Text(ctx) == text {
+			out.Reason, out.Params = why.Reason, why.Params
+		}
+	}
+	if out.Reason.IsZero() {
+		out.Message = text //gofastr:allow(rawtext) the entity's own route sends this text, and nothing gives a phrase for it
 	}
 	return out
 }
@@ -127,54 +145,94 @@ func denied(ctx context.Context) error {
 	return handler.WrapError(http.StatusForbidden, i18n.StatusPhrase(http.StatusForbidden), crud.ErrForbidden)
 }
 
+type recorder struct {
+	bytes.Buffer
+	header http.Header
+	status int
+}
+
+func (r *recorder) Header() http.Header    { return r.header }
+func (r *recorder) WriteHeader(status int) { r.status = status }
+
+// gate returns nil when the caller may create, or update id, and otherwise what
+// the entity's own route says. A route's gate runs before anything reads the
+// request, and one that has opened since finds no body to write.
+func (g *grant) gate(ctx context.Context, id string) error {
+	by, set := g.handler, g.handler.Entity.Config.Exposure.Access
+	may, route, permission := by.CanCreateScoped, by.Create, set.Create
+	if g.effects[0].Verb == verbUpdateAs {
+		may = func(ctx context.Context) bool { return by.CanUpdateRecordScoped(ctx, id) }
+		route, permission = by.Update, set.Update
+	}
+	if !access.ScopeAllows(ctx, access.Permission(g.table+":write")) {
+		return denied(ctx)
+	}
+	if may(ctx) {
+		return nil
+	}
+	r := (&http.Request{Body: http.NoBody}).WithContext(ctx)
+	r.SetPathValue("id", id)
+	w := &recorder{header: http.Header{}}
+	route()(w, r)
+	var said struct{ Error string }
+	if err := jsonexact.Unmarshal(w.Bytes(), &said); err != nil {
+		return errors.Join(err, denied(ctx))
+	}
+	return says(ctx, w.status, said.Error, crud.ErrForbidden, schema.Violation{Reason: handler.ReasonAuthenticationRequired},
+		schema.Violation{Reason: reasonTenantRequired}, schema.Violation{Reason: reasonOpRefused},
+		schema.Violation{Reason: handler.ReasonMissingPermission, Params: map[string]any{"permission": permission}})
+}
+
+// asCaller runs do past the gate and under the read hooks a request meets.
+func (l lent) asCaller(ctx context.Context, id string, t any, do func(context.Context, map[string]any) error) error {
+	return l.write(ctx, func(ctx context.Context, _ *sql.Tx) error {
+		if err := l.g.gate(ctx, id); err != nil {
+			return err
+		}
+		body, err := l.g.body(t)
+		if err != nil {
+			return err
+		}
+		if err := do(crud.WithReadHooks(ctx), body); err != nil {
+			return &refused{err, l.g.handler, body}
+		}
+		return nil
+	})
+}
+
 // Create adds rows to the entity its `of` tag names as POST does for the
 // caller: the same access rules, validation, hooks and events. T has one
 // field per column; a nil pointer is left out.
-type Create[T any] struct{ lent }
+type Create[T any] struct {
+	_ [0]*Create[T]
+	lent
+}
 
 // Row adds t and returns its id.
 func (c Create[T]) Row(ctx context.Context, t T) (id string, err error) {
-	ctx, _, err = c.use(ctx)
-	if err != nil {
-		return "", err
-	}
-	by := c.g.handler
-	if !by.CanCreateScoped(ctx) {
-		return "", denied(ctx)
-	}
-	body, err := c.g.body(t)
-	if err != nil {
-		return "", err
-	}
-	row, err := by.CreateOne(ctx, body)
-	if err != nil {
-		return "", &refused{err, by, body}
-	}
-	return fmt.Sprint(row[by.WireKey(c.g.key)]), nil
+	err = c.asCaller(ctx, "", t, func(ctx context.Context, body map[string]any) error {
+		row, err := c.g.handler.CreateOne(ctx, body)
+		if err == nil {
+			id = fmt.Sprint(row[c.g.handler.WireKey(c.g.key)])
+		}
+		return err
+	})
+	return id, err
 }
 
 // Update changes rows of the entity its `of` tag names as PATCH does for the
 // caller. T has one field per column; a nil pointer leaves its column as stored.
-type Update[T any] struct{ lent }
+type Update[T any] struct {
+	_ [0]*Update[T]
+	lent
+}
 
 // Row writes t to the row id names.
 func (u Update[T]) Row(ctx context.Context, id string, t T) error {
-	ctx, _, err := u.use(ctx)
-	if err != nil {
+	return u.asCaller(ctx, id, t, func(ctx context.Context, body map[string]any) error {
+		_, err := u.g.handler.UpdateOne(ctx, id, body)
 		return err
-	}
-	by := u.g.handler
-	if !by.CanUpdateRecordScoped(ctx, id) {
-		return denied(ctx)
-	}
-	body, err := u.g.body(t)
-	if err != nil {
-		return err
-	}
-	if _, err := by.UpdateOne(ctx, id, body); err != nil {
-		return &refused{err, by, body}
-	}
-	return nil
+	})
 }
 
 func (g *grant) body(t any) (map[string]any, error) {

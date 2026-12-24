@@ -52,7 +52,7 @@ invariants:
       - test: internal/testapps/ecommerce/app.TestOnlyItsOwnerActsOnAnOrder
       - test: internal/testapps/ecommerce/app/orderactions.TestTheActionsReachOnlyWhatTheirRowsName
   - id: receipt-mail-goes-to-the-account
-    rule: A receipt is mailed only to the address of the account that placed the order, never to the one typed on it, one mail at a time per order and at most five requests a minute from one address, so the button cannot mail a stranger.
+    rule: A receipt is mailed only to the address of the account that placed the order, never to the one typed on it, one mail at a time per order and at most five requests a minute from one client address. The demo does not confirm the address an account registers with, so that address can still belong to someone else.
     enforced_by:
       - test: internal/testapps/ecommerce/app.TestTheReceiptGoesToTheAccountThatOrdered
   - id: order-response-carries-the-derived-money
