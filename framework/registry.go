@@ -638,8 +638,7 @@ func conflictingRelations(a, b *entity.Entity) error {
 	return nil
 }
 
-// relationsMustAgree reports whether two declarations on one table describe one
-// relation: they share its name and columns, or both keep the key in those columns.
+// relationsMustAgree reports whether two declarations on one table describe one relation.
 func relationsMustAgree(a, b entity.Relation) bool {
 	named := a.Name != "" && a.Name == b.Name
 	ownsKey := a.Type == entity.RelManyToOne && b.Type == entity.RelManyToOne

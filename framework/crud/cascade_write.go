@@ -267,8 +267,7 @@ func coercePKValue(reg entity.Registry, ent *entity.Entity, colName string, val 
 	return val
 }
 
-// childKey binds val as the target's key column; ok is false for a value
-// that can equal no stored key, which the database or its driver refuses.
+// childKey binds val as the target's key column; ok is false when no stored key can equal it.
 func (ch *CrudHandler) childKey(target *entity.Entity, targetPK string, val any) (key any, ok bool) {
 	key = coercePKValue(ch.Registry, target, targetPK, val)
 	switch key.(type) {
@@ -549,8 +548,7 @@ func (ch *CrudHandler) refuseHiddenDependents(ctx context.Context, body map[stri
 }
 
 // childColumns keys a cascade child's body by column, by the rule its
-// parent's body used, a whole-number float key as an integer and a blank
-// generated key dropped; m is not modified.
+// parent's body used; m is not modified.
 func (ch *CrudHandler) childColumns(r *http.Request, field string, m map[string]any) (map[string]any, error) {
 	if inProcess(r) {
 		out := maps.Clone(m)

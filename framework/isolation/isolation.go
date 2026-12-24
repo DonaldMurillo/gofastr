@@ -193,8 +193,7 @@ func (r *Runtime) Addr(addr string) (string, error) {
 	return joinAddr(host, r.appPort(port, host), shape), nil
 }
 
-// appPort is portFor for a port that may already be a mapped one, which it
-// leaves alone.
+// appPort is portFor, except that it leaves a mapped port alone.
 func (r *Runtime) appPort(port int, host string) int {
 	if _, ok := r.lookupPort(port); !ok && r.isResolvedPort(port) {
 		return port
@@ -750,8 +749,7 @@ func (r *Runtime) sqliteDSN(dsn string) (string, error) {
 	return prefix + filepath.Join(dir, name) + query, nil
 }
 
-// splitSQLiteDSN cuts dsn into "file:" (or nothing), the path, and the rest
-// from "?" on, which the driver reads as options in both forms.
+// splitSQLiteDSN cuts dsn into "file:" or nothing, the path, and the options from "?" on.
 func splitSQLiteDSN(dsn string) (prefix, path, query string) {
 	path, end := dsn, "?"
 	if rest, ok := strings.CutPrefix(dsn, "file:"); ok {

@@ -81,8 +81,7 @@ func WithTable(name string) DBQueueOption {
 	return func(q *DBQueue) { q.table = name }
 }
 
-// WithDBLaneWorkers adds n workers that claim only jobs of lane, on top of the
-// shared workers.
+// WithDBLaneWorkers adds n workers that claim only jobs of lane.
 func WithDBLaneWorkers(lane string, n int) DBQueueOption {
 	if n <= 0 {
 		panic(fmt.Sprintf("queue.WithDBLaneWorkers: n must be > 0, got %d", n))
@@ -109,8 +108,7 @@ func WithDBHandlerTimeout(d time.Duration) DBQueueOption {
 	return func(q *DBQueue) { q.handlerTimeout = d }
 }
 
-// WithDBLogger sets the logger for the worker loop's handler-failure and
-// dead-letter records.
+// WithDBLogger sets the logger for handler failures and dead letters.
 func WithDBLogger(l *slog.Logger) DBQueueOption {
 	return func(q *DBQueue) {
 		if l == nil {
@@ -147,8 +145,7 @@ func WithRetrySchedule(steps ...time.Duration) DBQueueOption {
 	}
 }
 
-// WithRetryJitter spreads each retry delay across plus or minus fraction of
-// itself.
+// WithRetryJitter spreads each retry delay by plus or minus fraction of itself.
 func WithRetryJitter(fraction float64) DBQueueOption {
 	return func(q *DBQueue) { q.jitter = fraction }
 }
@@ -190,8 +187,7 @@ func (q *DBQueue) retryDelay(attempts int) time.Duration {
 	return d
 }
 
-// WithDoneRetention keeps an acked job as status "done" for d instead of
-// deleting it.
+// WithDoneRetention keeps an acked job for d, as status "done".
 func WithDoneRetention(d time.Duration) DBQueueOption {
 	return func(q *DBQueue) { q.doneRetention = max(d, 0) }
 }

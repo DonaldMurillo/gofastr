@@ -228,9 +228,8 @@ func (c BoolColumn) Eq(v bool) Condition { return Condition{sql: c.name() + " = 
 func (c BoolColumn) IsTrue() Condition   { return c.Eq(true) }
 func (c BoolColumn) IsFalse() Condition  { return c.Eq(false) }
 
-// TimestampColumn is a TIMESTAMP column, or a DATE one from NewDateColumn. A
-// time.Time, *time.Time or RFC 3339 string binds in schema.TimestampLayout, or
-// as the day its own clock shows; anything else binds as given.
+// TimestampColumn is a TIMESTAMP column, or a DATE one from NewDateColumn, which
+// binds a time.Time, *time.Time or RFC 3339 string as the day its own clock shows.
 type TimestampColumn struct {
 	rawColumn
 	day bool

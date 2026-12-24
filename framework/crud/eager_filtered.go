@@ -181,8 +181,7 @@ func (h hookScope) also(o hookScope) hookScope {
 	return hookScope{sql: where, args: args}
 }
 
-// targetRead reads a relation target's rows by key, under the relation's
-// filters and scopes.
+// targetRead reads a relation target's rows by key, filtered and scoped.
 type targetRead struct {
 	table               string
 	key                 []string
