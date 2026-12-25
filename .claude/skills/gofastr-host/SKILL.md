@@ -21,7 +21,8 @@ Before building anything a battery might ship:
    (`battery/queue`, `framework/ui`, `framework/headless`, …)
 3. Copy the shape from the scaffold's own files (`main.go`; in `fullstack`
    also `entities/` and `screens_auth.go`) or `gofastr new component <slug>`.
-4. Finish with `gofastr verify` and a look at desktop and phone renders.
+4. Finish with `gofastr verify`, `gofastr audit ui --dir .` (or MCP
+   `browser_audit_ui`) until 0 findings, and a look at desktop and phone renders.
 
 Run the app with `gofastr dev` only. It is the one command that sets
 `GOFASTR_DEV=1` and reloads on save. Never `go run .` for development.

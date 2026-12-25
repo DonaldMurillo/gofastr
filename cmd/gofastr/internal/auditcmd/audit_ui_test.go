@@ -1,0 +1,60 @@
+package auditcmd
+
+import (
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+)
+
+func TestParseUIArgsSpaceAndEqualsForms(t *testing.T) {
+	opts := parseUIArgs([]string{
+		"--url", "http://127.0.0.1:8080",
+		"--pages=/,/dashboard",
+		"--viewports", "desktop,mobile",
+		"--schemes=light,dark",
+		"--a11y",
+		"--json",
+		"--model=local",
+		"--rules", "ui-rules.yml",
+		"--llm-url", "http://127.0.0.1:11434/v1/chat/completions",
+		"--llm-model=qwen2.5",
+	})
+	if opts.badFlag != "" || opts.missingValue != "" {
+		t.Fatalf("unexpected arg error: bad=%q missing=%q", opts.badFlag, opts.missingValue)
+	}
+	if opts.baseURL != "http://127.0.0.1:8080" || len(opts.pages) != 2 || len(opts.viewports) != 2 || len(opts.schemes) != 2 {
+		t.Fatalf("unexpected parsed opts: %+v", opts)
+	}
+	if !opts.a11y || !opts.jsonOut || opts.model != "local" || opts.rules != "ui-rules.yml" || opts.llmModel != "qwen2.5" {
+		t.Fatalf("unexpected flags: %+v", opts)
+	}
+}
+
+func TestUIArgsRefusesMissingValueAndBadFlag(t *testing.T) {
+	opts := parseUIArgs([]string{"--url", "--json"})
+	if opts.missingValue != "--url" {
+		t.Fatalf("expected missingValue --url, got %+v", opts)
+	}
+	opts2 := parseUIArgs([]string{"--nope"})
+	if opts2.badFlag != "--nope" {
+		t.Fatalf("expected badFlag --nope, got %+v", opts2)
+	}
+}
+
+func TestRunAuditUIHelpAndValidationExits(t *testing.T) {
+	if code := clitest.CovT_capExit(t, func() { RunAudit([]string{"ui", "--help"}) }); code != 0 {
+		t.Fatalf("audit ui --help exit = %d, want 0", code)
+	}
+	if code := clitest.CovT_capExit(t, func() { RunAudit([]string{"ui"}) }); code != 2 {
+		t.Fatalf("bare audit ui exit = %d, want 2", code)
+	}
+	if code := clitest.CovT_capExit(t, func() { RunAudit([]string{"ui", "--url", "ftp://bad"}) }); code != 2 {
+		t.Fatalf("non-http audit ui --url exit = %d, want 2", code)
+	}
+	if code := clitest.CovT_capExit(t, func() { RunAudit([]string{"model", "--help"}) }); code != 0 {
+		t.Fatalf("audit model --help exit = %d, want 0", code)
+	}
+	if code := clitest.CovT_capExit(t, func() { RunAudit([]string{"model"}) }); code != 2 {
+		t.Fatalf("bare audit model exit = %d, want 2", code)
+	}
+}

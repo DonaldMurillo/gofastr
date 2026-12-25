@@ -131,7 +131,7 @@ func segmentedLinksCSS(_ style.Theme) string {
   color: var(--color-text-muted);
   text-decoration: none;
   font-size: var(--text-sm, 0.875rem);
-  flex: none;
+  flex: 1 0 auto;
   white-space: nowrap;
 }
 @media (hover: hover) {

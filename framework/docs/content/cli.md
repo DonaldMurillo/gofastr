@@ -102,6 +102,9 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
   - `--json` / `--sarif <file>`: machine-readable output (each JSON finding includes its full rule text).
   - `--analyzer <name>`, `--config <file>`, `--no-vet`.
 - **`gofastr audit a11y --url <base>`**: run a live axe-core accessibility scan in light and dark mode (`--email`, `--password -` reads from `GOFASTR_AUDIT_PASSWORD` or stdin).
+- **`gofastr audit ui --url <base>`**: run the 3-tier UI/UX layout, interaction, and advisory taste auditor (horizontal overflow, feedback layout shifts, sidebar scroll-out, visual hierarchy, Taste Profiles, offline local S1 + optional BYO-LLM contact-sheet escalation; [UI audit](audit-ui.md)).
+- **`gofastr audit taste profile|label|train`**: inspect active Taste Profiles, record pairwise UI preferences, and fit local Bradley-Terry taste weights in pure Go ([UI audit](audit-ui.md)).
+- **`gofastr audit model status|install|verify`**: manage the optional pure-Go GGUF local S1 model used by `gofastr audit ui` ([UI audit](audit-ui.md)).
 - **`gofastr audit deps`**: list the calls to global registration APIs in a source tree, and any [unmounted](unmount.md) packages.
 
 ## Generators & packages

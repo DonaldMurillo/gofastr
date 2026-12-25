@@ -239,6 +239,9 @@ func cardCSS(t style.Theme) string {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
 }
+[data-cui-comp="ui-card"]:not(.fui-card--row) {
+  container: fui-card / inline-size;
+}
 [data-cui-comp="ui-card"] .fui-card__inner {
   display: flex;
   flex-direction: column;
@@ -269,6 +272,18 @@ func cardCSS(t style.Theme) string {
   display: flex;
   align-items: center;
   gap: var(--spacing-sm, 4px);
+}
+@container fui-card (inline-size <= 24rem) {
+  [data-cui-comp="ui-card"]:not(.fui-card--row) .fui-card__header:has(> .fui-card__action) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--spacing-sm, 4px);
+  }
+  [data-cui-comp="ui-card"]:not(.fui-card--row) .fui-card__header:has(> .fui-card__action) > .fui-card__action {
+    grid-column: 1;
+    grid-row: auto;
+    flex-wrap: wrap;
+    margin-block-start: var(--spacing-xs, 2px);
+  }
 }
 [data-cui-comp="ui-card"] .fui-card__heading {
   margin: 0;
@@ -310,12 +325,14 @@ func cardCSS(t style.Theme) string {
 [data-cui-comp="ui-card"].fui-card--row.fui-card--interactive:hover { transform: none; translate: none; box-shadow: none; background: var(--color-surface-soft); }
 [data-cui-comp="ui-card"].fui-card--row.fui-card--interactive:active { translate: none; box-shadow: none; }
 [data-cui-comp="ui-card"].fui-card--row.fui-card--interactive[aria-current="page"] { border-color: var(--color-border-strong); }
-[data-cui-comp="ui-card"].fui-card--row .fui-card__inner { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--spacing-xs); padding: var(--spacing-xs) var(--spacing-sm); }
-:where([data-cui-comp="ui-card"]:not(:has(> .fui-card__inner))).fui-card--row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--spacing-xs, 2px) var(--spacing-sm, 4px); padding: var(--spacing-md, 8px) var(--spacing-md, 8px); }
+[data-cui-comp="ui-card"].fui-card--row .fui-card__inner { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(45%); align-items: center; gap: var(--spacing-xs) var(--spacing-sm); padding: var(--spacing-xs) var(--spacing-sm); }
+:where([data-cui-comp="ui-card"]:not(:has(> .fui-card__inner))).fui-card--row { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(45%); align-items: center; gap: var(--spacing-xs, 2px) var(--spacing-sm, 4px); padding: var(--spacing-md, 8px) var(--spacing-md, 8px); }
 [data-cui-comp="ui-card"].fui-card--row .fui-card__header { display: contents; }
 [data-cui-comp="ui-card"].fui-card--row .fui-card__heading { grid-column: 1; grid-row: 1; font-size: var(--text-xs); font-weight: var(--font-weight-normal); color: var(--color-text-muted); }
+[data-cui-comp="ui-card"].fui-card--row .fui-card__action { grid-column: 2; grid-row: 1; align-self: center; }
 [data-cui-comp="ui-card"].fui-card--row .fui-card__description { grid-column: 1 / -1; grid-row: 2; color: var(--color-text); line-height: calc(var(--leading-snug, 1.4) - 0.1); }
 [data-cui-comp="ui-card"].fui-card--row .fui-card__body { grid-column: 2; grid-row: 1; padding: 0; }
+[data-cui-comp="ui-card"].fui-card--row:has(.fui-card__action) .fui-card__body { grid-column: 1 / -1; grid-row: 3; }
 [data-cui-comp="ui-card"].fui-card--row .fui-card__footer { grid-column: 1 / -1; padding: 0; border-top: 0; font-size: var(--text-xs, 0.75rem); gap: var(--spacing-sm, 4px); }` +
 		customModsCSS(cardMods, "ui-card", "fui-card", t)
 }
@@ -324,6 +341,8 @@ func imageCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-image"] {
   display: inline-block;
   position: relative;
+  max-inline-size: 100%;
+  overflow: hidden;
   line-height: 0;
   /* contain ensures the aspect-ratio rules below don't bleed out. */
   contain: layout style;

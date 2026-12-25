@@ -1859,12 +1859,17 @@ func dataTableCSS(_ style.Theme) string {
     color: var(--color-text-muted);
     font-size: var(--text-sm, 0.875rem);
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-meta { grid-area: meta; justify-self: end; }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-meta { grid-area: meta; justify-self: end; text-align: end; }
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-detail {
     grid-area: detail;
     justify-self: end;
+    text-align: end;
     color: var(--color-text-muted);
     font-size: var(--text-sm, 0.875rem);
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])):is(.is-phone-meta, .is-phone-detail) > [data-cui-comp="ui-layout"] {
+    align-items: flex-end;
+    justify-items: end;
   }
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-end {
     grid-area: end;
@@ -1906,7 +1911,11 @@ func dataTableCSS(_ style.Theme) string {
     grid-template-areas: "title end" "subtitle end" "meta end" "detail end";
   }
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-detail,
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-meta { justify-self: start; }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-meta { justify-self: start; text-align: start; }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])):is(.is-phone-meta, .is-phone-detail) > [data-cui-comp="ui-layout"] {
+    align-items: flex-start;
+    justify-items: start;
+  }
 }
 @container (17rem <= width <= 21rem) {
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-end)) {
@@ -1919,6 +1928,36 @@ func dataTableCSS(_ style.Theme) string {
   }
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-end)) > :is(.is-phone-meta, .is-phone-detail) {
     justify-self: end;
+    text-align: end;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-end)) > :is(.is-phone-meta, .is-phone-detail) > [data-cui-comp="ui-layout"] {
+    align-items: flex-end;
+    justify-items: end;
+  }
+}
+/* When a phone row places a full button or action form in PhoneEnd, keep it
+   on its own trailing row below the content on phones (<= 26rem) so the
+   title column is never crushed to a few characters beside lead + meta +
+   button. Compact icon menus without .fui-button/form stay inline on the right. */
+@container (max-width: 26rem) {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> .is-phone-end :is(.fui-button, form)) {
+    grid-template-columns: auto minmax(0, 1fr) fit-content(35%);
+    grid-template-areas: "lead title meta" "lead subtitle detail" "end end end";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> .is-phone-end :is(.fui-button, form)):not(:has(> .is-phone-lead)) {
+    grid-template-columns: minmax(0, 1fr) fit-content(35%);
+    grid-template-areas: "title meta" "subtitle detail" "end end";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> .is-phone-end :is(.fui-button, form)) > .is-phone-end {
+    justify-self: start;
+    padding-block-start: var(--spacing-xs, 2px);
+  }
+}
+/* Small row-action buttons stay compact on fine-pointer desktops but restore
+   the touch-target floor on coarse-pointer phones (WCAG 2.5.5). */
+@media (pointer: coarse) {
+  [data-cui-comp="ui-data-table"] .fui-button--small {
+    min-block-size: var(--spacing-touch-target, 44px);
   }
 }` + inlineScrollEdgesCSS(`[data-cui-comp="ui-data-table"] .fui-data-table__scroll`)
 }

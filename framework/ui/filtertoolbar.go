@@ -98,10 +98,15 @@ type FilterToolbarConfig struct {
 	ApplyLabel string
 	ResetLabel string
 	HideReset  bool
-	// Compact keeps search and actions on one row in a narrow list.
+	// Compact keeps search and actions on one row in a narrow list, while
+	// keeping a 10rem floor on the search input so trailing Tools wrap cleanly.
 	Compact bool
 	// Dropdown moves the facets, sort, Extra and Apply/Reset into a
 	// Filters dropdown whose badge counts the facets set plus Applied.
+	// Set Dropdown: true (with Compact: true when Search is present)
+	// whenever a list has 2 or more facets or a sort control so mobile
+	// viewports do not stack a tall vertical tower of filter controls
+	// above the data.
 	Dropdown bool
 	// Extra are more controls of the form, drawn after the facets.
 	Extra []render.HTML
@@ -628,7 +633,10 @@ func filterToolbarCSS(_ style.Theme) string {
   }
 }
 @container (min-width: 18rem) {
-  [data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--compact .fui-filter-toolbar__search { flex: 1 1 0; }
+  [data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--compact .fui-filter-toolbar__search {
+    flex: 1 1 8rem;
+    min-inline-size: min(100%, 8rem);
+  }
   [data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--compact .fui-filter-toolbar__actions { flex: 0 0 auto; }
   [data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--compact .fui-filter-toolbar__actions .fui-filter-toolbar__apply { flex: 0 0 auto; }
 }
@@ -641,10 +649,12 @@ func filterToolbarCSS(_ style.Theme) string {
 [data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--dropdown .fui-filter-toolbar__search {
   flex: 0 1 var(--ui-filter-toolbar-search-width, 22.5rem);
 }
-/* A compact dropdown toolbar spends its one row on search and controls.
-   Keep the search flexible even in a phone-width containing block. */
+/* A compact dropdown toolbar spends its one row on search and controls,
+   keeping a 9.5rem readable floor on the search input so trailing Tools
+   wrap onto a second row instead of crushing the input to a few letters. */
 [data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--dropdown.fui-filter-toolbar--compact .fui-filter-toolbar__search {
-  flex: 1 1 0;
+  flex: 1 1 9.5rem;
+  min-inline-size: min(100%, 9.5rem);
 }
 [data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__filters,
 [data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__tools {
