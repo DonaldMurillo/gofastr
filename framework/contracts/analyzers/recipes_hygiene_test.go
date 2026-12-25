@@ -263,3 +263,72 @@ func TestMain(t *testing.T) {}
 		}
 	}
 }
+
+func TestCodeAuditPromoteDemoteAppliesToContractsVerify(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod": "module example.com/lanemove\n\ngo 1.26\n",
+		"gofastr.settings.yml": `version: 1
+code_audit:
+  promote:
+    - GOFASTR2007
+  demote:
+    - GOFASTR1905
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func wire(app *framework.App) {
+	app.Entity("invoices", entity.EntityConfig{
+		Scope: &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+
+func rawPage(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprint(w, "<!doctype html><html><body>raw</body></html>")
+}
+`,
+		"main_test.go": "package main\nimport \"testing\"\nfunc TestWire(t *testing.T) {}\n",
+	}
+	for rel, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cfg, err := contracts.LoadConfig(dir, "")
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	r2007, _ := contracts.LookupRule(contracts.RuleHandrolledHTMLPage)
+	if cfg.SeverityFor(r2007) != contracts.SeverityError {
+		t.Fatalf("expected GOFASTR2007 promoted to error via code_audit.promote, got %s", cfg.SeverityFor(r2007))
+	}
+	r1905, _ := contracts.LookupRule(contracts.RuleTenantMisconfigured)
+	if cfg.SeverityFor(r1905) != contracts.SeverityInfo {
+		t.Fatalf("expected GOFASTR1905 demoted to info via code_audit.demote, got %s", cfg.SeverityFor(r1905))
+	}
+
+	pass, err := contracts.NewPass(dir, cfg)
+	if err != nil {
+		t.Fatalf("NewPass: %v", err)
+	}
+	rep, err := contracts.Run(pass, contracts.RunOptions{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if rep.Passed() {
+		t.Fatalf("expected verify report to fail because GOFASTR2007 was promoted to error")
+	}
+	for _, d := range rep.Diagnostics {
+		if d.RuleID == contracts.RuleTenantMisconfigured && d.Severity >= contracts.SeverityError {
+			t.Fatalf("expected demoted GOFASTR1905 to be non-blocking info, got %s", d.Severity)
+		}
+	}
+}

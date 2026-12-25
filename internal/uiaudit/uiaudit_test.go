@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
@@ -623,5 +624,48 @@ func TestLiveBrowserProbesTabletHeaderMediaAndBrokenAssets(t *testing.T) {
 	}
 	if !hasRule("/broken-img", uiaudit.RuleBrokenMedia) {
 		t.Errorf("missed broken_media on /broken-img; findings=%+v", graph.Findings)
+	}
+}
+
+func TestProbeMutationsDefaultDoesNotSubmitPostForms(t *testing.T) {
+	if _, ok := browserpath.Find(); !ok {
+		t.Skip("no Chrome/Chromium binary installed")
+	}
+
+	var postHits atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/delete-item", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			postHits.Add(1)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("mutated"))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><main>
+			<h1>Danger Zone</h1>
+			<form method="post" action="/delete-item">
+				<select name="target" required><option value="prod" selected>Production</option></select>
+				<button type="submit">Delete Forever</button>
+			</form>
+		</main></body></html>`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	_, err := uiaudit.Run(context.Background(), uiaudit.RunConfig{
+		Introspection: uiaudit.IntrospectionOptions{
+			BaseURL: srv.URL,
+			Pages:   []string{"/delete-item"},
+		},
+		Viewports: []uiaudit.ViewportSpec{{Name: "desktop", Width: 1280, Height: 900}},
+		Schemes:   []string{"light"},
+		// ProbeMutations defaults to false.
+	})
+	if err != nil {
+		t.Fatalf("uiaudit.Run: %v", err)
+	}
+	if got := postHits.Load(); got != 0 {
+		t.Fatalf("ProbeMutations=false submitted POST form %d time(s); read-only audit must never mutate data", got)
 	}
 }

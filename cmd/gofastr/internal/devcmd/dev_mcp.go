@@ -213,10 +213,14 @@ func (b *devBridge) ownTools() []bridgeTool {
 }
 
 func (b *devBridge) projectRoot() string {
-	if filepath.Base(b.dir) == ".gofastr" {
-		return filepath.Dir(b.dir)
+	clean := filepath.Clean(b.dir)
+	if filepath.Base(clean) == "dev" && filepath.Base(filepath.Dir(clean)) == ".gofastr" {
+		return filepath.Dir(filepath.Dir(clean))
 	}
-	return b.dir
+	if filepath.Base(clean) == ".gofastr" {
+		return filepath.Dir(clean)
+	}
+	return clean
 }
 
 func (b *devBridge) recipes(_ context.Context, params map[string]any) (any, error) {

@@ -1389,8 +1389,10 @@ func jsProbeFeedbackShift(allowMutations bool) string {
     const method = (form.getAttribute('method') || 'get').toLowerCase();
     const submitBtn = form.querySelector('button[type="submit"], input[type="submit"], button:not([type="button"]):not([type="reset"])');
     if (!submitBtn) continue;
+    // Never submit non-GET (POST/PUT/PATCH/DELETE) forms unless the caller
+    // explicitly opted into mutation probing (--probe-mutations / ProbeMutations=true).
+    if (method !== 'get' && !allowMutations) continue;
     const requiredInputs = Array.from(form.querySelectorAll('input[required], textarea[required], select[required]'));
-    if (method !== 'get' && requiredInputs.length === 0 && !allowMutations) continue;
 
     let clsTotal = 0;
     let obs = null;
@@ -1414,11 +1416,11 @@ func jsProbeFeedbackShift(allowMutations bool) string {
         inp.value = '';
       }
     }
-    // Temporarily bypass native HTML5 constraint tooltips on POST forms with
-    // required inputs so GoFastr's server-side 422 ValidationSummary / inline
-    // field errors are actually exercised and measured for layout shift.
+    // When ProbeMutations is explicitly enabled, temporarily bypass native HTML5
+    // constraint tooltips on GoFastr POST forms so server-side 422 validation
+    // feedback layout shifts are exercised and measured.
     const prevNoValidate = form.noValidate;
-    const bypassNative = method === 'post' && requiredInputs.length > 0 && (form.hasAttribute('data-cui-action') || form.hasAttribute('data-cui-island') || form.hasAttribute('data-cui-nav'));
+    const bypassNative = allowMutations && method === 'post' && requiredInputs.length > 0 && (form.hasAttribute('data-cui-action') || form.hasAttribute('data-cui-island') || form.hasAttribute('data-cui-nav'));
     if (bypassNative) form.noValidate = true;
     submitBtn.click();
     await new Promise(r => setTimeout(r, 320));
