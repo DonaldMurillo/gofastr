@@ -69,7 +69,6 @@ func webhookCreated(t *testing.T, who, body string) (secret, id string) {
 }
 
 func TestWebhooksScreen(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}

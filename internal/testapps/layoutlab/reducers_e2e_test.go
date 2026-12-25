@@ -11,7 +11,6 @@ import (
 // The JS reducers recompute what crumbsFor and mixFor paint on the
 // server; one table runs through both.
 func TestReducersMatchTheirFirstPaint(t *testing.T) {
-	t.Parallel()
 	ctx := labBrowserCtx(t)
 	cases := []struct {
 		Path string `json:"path"`

@@ -49,7 +49,6 @@ func ownerUniqueCount(t *testing.T, client *http.Client, base, path string) int 
 }
 
 func TestOwnersShareUniqueValues(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}

@@ -30,7 +30,6 @@ func (f fakeUsers) FindByID(_ context.Context, id string) (auth.User, error) {
 }
 
 func TestBridgedEventsReachOnlyTheirOwnersWebhook(t *testing.T) {
-	t.Parallel()
 	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	entities.RegisterAll(app)
@@ -107,7 +106,6 @@ func TestBridgedEventsReachOnlyTheirOwnersWebhook(t *testing.T) {
 // A tenant webhook has no owner: it is re-checked against the account
 // that made it.
 func TestTenantWebhookIsRecheckedByItsCreator(t *testing.T) {
-	t.Parallel()
 	users := fakeUsers{"carol": &auth.BasicUser{ID: "carol"}}
 	live := webhookAccountLive(func() userFinder { return users })
 	ctx := context.Background()
@@ -124,7 +122,6 @@ func TestTenantWebhookIsRecheckedByItsCreator(t *testing.T) {
 // A script-off create refused for no one field (a store failure) shows the
 // refusal as the form's summary; one about a field shows it on the field.
 func TestRefusedCreateFormShowsEveryRefusal(t *testing.T) {
-	t.Parallel()
 	ctx := context.Background()
 	general := string(refusedCreateForm("https://example.com/h", nil, "", "STORE-DOWN-MESSAGE").RenderCtx(ctx))
 	if !strings.Contains(general, "STORE-DOWN-MESSAGE") {

@@ -16,7 +16,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sync"
 	"testing"
 	"time"
 
@@ -27,55 +26,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
-
-var (
-	meridianBinOnce sync.Once
-	meridianBinDir  string
-	meridianBinPath string
-	meridianBinErr  error
-)
-
-func TestMain(m *testing.M) {
-	// Load .env and default ADMIN_SEED_PASSWORD once so parallel e2e tests do
-	// not call t.Setenv concurrently.
-	_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)
-	if os.Getenv("ADMIN_SEED_PASSWORD") == "" {
-		_ = os.Setenv("ADMIN_SEED_PASSWORD", "e2e-seed-admin-pw")
-	}
-	code := m.Run()
-	if meridianBinDir != "" {
-		_ = os.RemoveAll(meridianBinDir)
-	}
-	os.Exit(code)
-}
-
-func meridianTestBinary(t *testing.T) string {
-	t.Helper()
-	meridianBinOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "meridian-e2e-bin-*")
-		if err != nil {
-			meridianBinErr = err
-			return
-		}
-		meridianBinDir = dir
-		binName := "app"
-		if runtime.GOOS == "windows" {
-			binName += ".exe"
-		}
-		bin := filepath.Join(dir, binName)
-		build := exec.Command("go", "build", "-o", bin, ".")
-		build.Stderr = os.Stderr
-		if err := build.Run(); err != nil {
-			meridianBinErr = err
-			return
-		}
-		meridianBinPath = bin
-	})
-	if meridianBinErr != nil {
-		t.Fatalf("build: %v", meridianBinErr)
-	}
-	return meridianBinPath
-}
 
 // e2eBootApp builds and boots the app on a free port with a throwaway
 // database, mirroring TestE2E's boot, and returns the base URL.
@@ -88,19 +38,28 @@ func e2eBootApp(t *testing.T) string {
 // directory before it starts, to put files there it reads at boot.
 func e2eBootAppIn(t *testing.T, prepare func(dir string)) string {
 	t.Helper()
+	_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)
+	if os.Getenv("ADMIN_SEED_PASSWORD") == "" {
+		t.Setenv("ADMIN_SEED_PASSWORD", "e2e-seed-admin-pw")
+	}
 	dir := t.TempDir()
-	bin := meridianTestBinary(t)
+	binName := "app"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	bin := filepath.Join(dir, binName)
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Stderr = os.Stderr
+	if err := build.Run(); err != nil {
+		t.Fatalf("build: %v", err)
+	}
 	if prepare != nil {
 		prepare(dir)
 	}
 	addr := e2eFreeAddr(t)
 	srv := exec.Command(bin)
 	srv.Dir = dir
-	env := append(os.Environ(), "PORT="+addr, "DATABASE_URL=file:"+filepath.Join(dir, "e2e.db"))
-	if os.Getenv("ADMIN_SEED_PASSWORD") == "" {
-		env = append(env, "ADMIN_SEED_PASSWORD=e2e-seed-admin-pw")
-	}
-	srv.Env = env
+	srv.Env = append(os.Environ(), "PORT="+addr, "DATABASE_URL=file:"+filepath.Join(dir, "e2e.db"))
 	serverLog, err := os.CreateTemp(dir, "server-*.log")
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +102,6 @@ func e2eLogin(t *testing.T, ctx context.Context, base string) {
 }
 
 func TestE2E_QuickAddModal(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}
@@ -206,7 +164,6 @@ func TestE2E_QuickAddModal(t *testing.T) {
 }
 
 func TestE2E_CustomersSortQueryNav(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}
@@ -248,7 +205,6 @@ func TestE2E_CustomersSortQueryNav(t *testing.T) {
 }
 
 func TestE2E_CustomersPageQueryNav(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}

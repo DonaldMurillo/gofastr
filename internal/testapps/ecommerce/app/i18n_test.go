@@ -17,7 +17,6 @@ import (
 // leaves them alone. Pass i18n.Require("<app>.") to also fail on a
 // phrase a locale does not translate yet.
 func TestCatalogsMatchPhrases(t *testing.T) {
-	t.Parallel()
 	c, err := i18n.LoadJSONCatalog(localeFS, "locales")
 	if err != nil {
 		t.Fatal(err)

@@ -59,7 +59,6 @@ func answers(t *testing.T, client *http.Client, method, url, body string, status
 }
 
 func TestOrderAgainCopiesTheOrderAtTodaysPrice(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and boots the storefront")
 	}
@@ -85,7 +84,6 @@ func TestOrderAgainCopiesTheOrderAtTodaysPrice(t *testing.T) {
 }
 
 func TestOnlyItsOwnerActsOnAnOrder(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and boots the storefront")
 	}
@@ -99,7 +97,6 @@ func TestOnlyItsOwnerActsOnAnOrder(t *testing.T) {
 }
 
 func TestTheReceiptGoesToTheAccountThatOrdered(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and boots the storefront")
 	}
@@ -138,7 +135,6 @@ func TestTheReceiptGoesToTheAccountThatOrdered(t *testing.T) {
 }
 
 func TestAReceiptWaitsInTheQueueOnce(t *testing.T) {
-	t.Parallel()
 	app, db := entitiesOnly(t)
 	mail := orderactions.MailReceipt(entities.Needs)
 	ctx, id := emptyOrder(t, app)
@@ -154,7 +150,6 @@ func TestAReceiptWaitsInTheQueueOnce(t *testing.T) {
 }
 
 func TestAnOrderWithoutItemsGetsNoMail(t *testing.T) {
-	t.Parallel()
 	app, _ := entitiesOnly(t)
 	n, q, sent := needs.New(app, app.DB, app.Registry), &oneJob{}, 0
 	n.UseQueue(q)

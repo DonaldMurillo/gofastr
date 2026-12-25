@@ -258,7 +258,6 @@ func labBack(t *testing.T, ctx context.Context) {
 // its fills from the capture, not from whatever the outlets held when
 // Back returns to it.
 func TestTreeLayoutBootCaptureE2E(t *testing.T) {
-	t.Parallel()
 	app := buildApp()
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("init plugins: %v", err)
@@ -311,7 +310,6 @@ func TestTreeLayoutBootCaptureE2E(t *testing.T) {
 // aria-busy on <html> (the progress strip's CSS hook); no outlet,
 // area, or slot element is marked, and the flag clears on apply.
 func TestNavBusyPageWideE2E(t *testing.T) {
-	t.Parallel()
 	app := buildApp()
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("init plugins: %v", err)
@@ -407,7 +405,6 @@ func TestNavBusyPageWideE2E(t *testing.T) {
 // fully server-rendered, so plain HTTP GETs carry the markers, and no
 // served markup ships an aria-busy (busy state is runtime-only).
 func TestLayoutlabWithoutJS(t *testing.T) {
-	t.Parallel()
 	app := buildApp()
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("init plugins: %v", err)
@@ -470,7 +467,6 @@ func TestLayoutlabWithoutJS(t *testing.T) {
 // paints for a slow response, a fast (<100ms) response paints ZERO
 // dimmed frames, and every mark clears on apply.
 func TestNavBusyPerRegionE2E(t *testing.T) {
-	t.Parallel()
 	app := buildApp()
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("init plugins: %v", err)
@@ -630,7 +626,6 @@ func labRoute(t *testing.T, ctx context.Context) (title, param, crumbs, mix stri
 // Also pins C's first-render rule: a param slice declared by the very
 // render that first carries its value stamps it (B stamped ”).
 func TestRouteSignalsAtomicMergeE2E(t *testing.T) {
-	t.Parallel()
 	base := labServe(t).URL
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)
@@ -857,7 +852,6 @@ func labListState(t *testing.T, ctx context.Context) (filter, count, rowProbe, t
 // scroll-to-top on every click navigation (same under both variants;
 // scroll-per-outlet is deferred until P8 settles).
 func TestListDetailNestedLayerE2E(t *testing.T) {
-	t.Parallel()
 	base := labServe(t).URL
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)

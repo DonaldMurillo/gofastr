@@ -496,7 +496,6 @@ func kbgatePage(t *testing.T, ctx context.Context, base, path string, settle tim
 }
 
 func TestKeyboardWalkHome(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -506,7 +505,6 @@ func TestKeyboardWalkHome(t *testing.T) {
 }
 
 func TestKeyboardWalkLogin(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -516,7 +514,6 @@ func TestKeyboardWalkLogin(t *testing.T) {
 }
 
 func TestKeyboardWalkCustomers(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -551,7 +548,6 @@ type modalFocus struct {
 // closes it, and focus returns to the trigger. The modal's own focusables
 // also pass the visibility + focus-indicator gates.
 func TestModalFocusTrap(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

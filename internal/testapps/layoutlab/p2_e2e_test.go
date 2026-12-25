@@ -19,7 +19,6 @@ import (
 )
 
 func TestFillErrorContainedToOutlet(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

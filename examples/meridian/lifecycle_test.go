@@ -57,7 +57,6 @@ func lifecycleFixturesFrom(ctx context.Context) fixtures {
 // issued or past-due invoice — paying a draft was the workflow hole the
 // enforced from-lists close (issue #669, Meridian).
 func TestInvoiceLifecycleIsEnforced(t *testing.T) {
-	t.Parallel()
 	ctx, app := lifecycleApp(t)
 	f := lifecycleFixturesFrom(ctx)
 	invoices := entities.NewInvoicesRepo(app)
@@ -93,7 +92,6 @@ func TestInvoiceLifecycleIsEnforced(t *testing.T) {
 // no move runs from it — and `mark_past_due` takes an active one to
 // past_due, the dunning loop the advisory block never named.
 func TestSubscriptionLifecycleIsEnforced(t *testing.T) {
-	t.Parallel()
 	ctx, app := lifecycleApp(t)
 	f := lifecycleFixturesFrom(ctx)
 	subs := entities.NewSubscriptionsRepo(app)
@@ -135,7 +133,6 @@ func TestSubscriptionLifecycleIsEnforced(t *testing.T) {
 // every seeded issued invoice carries issued_on, and an invoice a user
 // issued showed a blank "Issued On" column forever.
 func TestIssueStampsIssuedOn(t *testing.T) {
-	t.Parallel()
 	ctx, app := lifecycleApp(t)
 	f := lifecycleFixturesFrom(ctx)
 	invoices := entities.NewInvoicesRepo(app)

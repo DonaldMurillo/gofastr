@@ -90,7 +90,6 @@ func plansGatePro(t *testing.T, client *http.Client, base string) map[string]any
 }
 
 func TestPlansGateSessionWriteRefused(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}
@@ -153,7 +152,6 @@ func TestPlansGateSessionWriteRefused(t *testing.T) {
 }
 
 func TestPlansGateMCPWriteRefused(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}
