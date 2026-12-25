@@ -20,7 +20,6 @@ import (
 )
 
 func TestCompactLayoutGeometry(t *testing.T) {
-	t.Parallel()
 	site := app.NewApp("Layout checks")
 	navcfg := ui.SidebarConfig{NavLabel: "Projects", NativeMobile: true, SuppressDrawerTrigger: true, Items: []ui.SidebarItem{{Label: "Project", Href: "/workspace"}}}
 	nav, _ := component.SafeRenderCtx(context.Background(), ui.Sidebar(navcfg))

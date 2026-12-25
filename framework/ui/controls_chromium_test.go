@@ -20,7 +20,6 @@ import (
 // track (caught in review). The checked thumb takes the primary's
 // foreground, so it reads on the track in either mode.
 func TestToggleThumbShowsOnDarkTrack(t *testing.T) {
-	t.Parallel()
 	dark := `*{transition:none!important}:root{--color-primary:#FAFAFA;--color-primary-fg:#18181B}`
 	m := geometryOf(t, dark+signalToggleStyle.Entry().CSSFor(theme.Default()),
 		SignalToggle(SignalToggleConfig{SignalName: "on", Label: "On"}), `(() => {
@@ -44,7 +43,6 @@ func TestToggleThumbShowsOnDarkTrack(t *testing.T) {
 // and scrolled the page sideways (caught in review). The minimum gives
 // way to the column.
 func TestSegmentedFitsPhoneColumn(t *testing.T) {
-	t.Parallel()
 	page := render.HTML(`<div style="width:300px">`) + SegmentedControl(SegmentedControlConfig{Name: "p", Options: []SegmentedOption{
 		{Label: "Day", Value: "d"}, {Label: "Week", Value: "w"}, {Label: "Month", Value: "m"}}}) + render.HTML(`</div>`)
 	m := geometryOf(t, segmentedStyle.Entry().CSSFor(theme.Default()), page,
@@ -60,7 +58,6 @@ func TestSegmentedFitsPhoneColumn(t *testing.T) {
 // label (caught on a neo-brutalist theme, semibold 800 over 500). The
 // control holds one width in every state.
 func TestSegmentedWidthHoldsOnSelect(t *testing.T) {
-	t.Parallel()
 	heavy := `*{transition:none!important}:root{--font-weight-semibold:800}body{font-weight:400;font-size:16px}`
 	page := SegmentedControl(SegmentedControlConfig{Name: "billing", Selected: "m", Options: []SegmentedOption{
 		{Label: "Monthly", Value: "m"}, {Label: "Annual billing (save 20 percent)", Value: "y"}}})
@@ -81,7 +78,6 @@ func TestSegmentedWidthHoldsOnSelect(t *testing.T) {
 // pill, held to its row, scrolls its track so the last one shows in
 // full at the end.
 func TestThemePillKeepsLabelsInNarrowRow(t *testing.T) {
-	t.Parallel()
 	th := theme.Default()
 	page := render.HTML(`<div style="display:flex;width:90px">`) +
 		ThemeToggle(ThemeToggleConfig{Variant: ThemeTogglePill}) + render.HTML(`</div>`)
@@ -113,7 +109,6 @@ func TestThemePillKeepsLabelsInNarrowRow(t *testing.T) {
 // the browser's blue box around the whole track beside it (caught in
 // review). Slider clears it; RangeSlider does too.
 func TestRangeSliderDropsInputOutline(t *testing.T) {
-	t.Parallel()
 	page := RangeSlider(RangeSliderConfig{Name: "price", Label: "Price"})
 	css := rangeSliderStyle.Entry().CSSFor(theme.Default())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +140,6 @@ func TestRangeSliderDropsInputOutline(t *testing.T) {
 // slide's own child draws inside its edge. The card sheet loads last
 // here, the order in which it wins a tie.
 func TestCarouselCardFocusRingShows(t *testing.T) {
-	t.Parallel()
 	slide := Card(CardConfig{Heading: "Plan", Href: "/plan"})
 	page := Carousel(CarouselConfig{Label: "Plans", Slides: []CarouselSlide{{Content: slide}, {Content: slide}}, NoArrows: true, NoDots: true})
 	css := carouselStyle.Entry().CSSFor(theme.Default()) + cardStyle.Entry().CSSFor(theme.Default())
@@ -187,7 +181,6 @@ func TestCarouselCardFocusRingShows(t *testing.T) {
 // vertical wheel could not move it (caught in review). Without dots the
 // arrows stay.
 func TestNarrowNoDotsCarouselKeepsArrows(t *testing.T) {
-	t.Parallel()
 	slides := []CarouselSlide{{Content: render.Text("One")}, {Content: render.Text("Two")}}
 	page := render.HTML(`<div style="width:300px">`) + Carousel(CarouselConfig{Label: "Tips", Slides: slides, NoDots: true}) + render.HTML(`</div>`)
 	m := geometryOf(t, carouselStyle.Entry().CSSFor(theme.Default()), page,
@@ -202,7 +195,6 @@ func TestNarrowNoDotsCarouselKeepsArrows(t *testing.T) {
 // could outrank the knob. The same chain as the display: the knob from
 // any ancestor, else the shape's colour, else amber.
 func TestRatingInputColorFromAncestor(t *testing.T) {
-	t.Parallel()
 	css := ratingStyle.Entry().CSSFor(theme.Default())
 	probe := `(() => {
 		const [r, g, b] = getComputedStyle(document.querySelector('.fui-rating__input:checked + .fui-rating__choice')).color.match(/\d+/g).map(Number);

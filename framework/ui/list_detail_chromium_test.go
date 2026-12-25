@@ -20,7 +20,6 @@ import (
 // with a selected detail. The placeholder screen shows the list, and a
 // desktop shows both panes, so neither needs a way back.
 func TestListDetailBackLinkOnlyOnPhoneDetail(t *testing.T) {
-	t.Parallel()
 	site := app.NewApp("List detail back")
 	page := func(detail render.HTML) render.HTML {
 		return ui.ListDetail(ui.ListDetailConfig{

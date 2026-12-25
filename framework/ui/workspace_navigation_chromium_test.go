@@ -35,7 +35,6 @@ func (*workspaceContext) Render() render.HTML {
 }
 
 func TestWorkspaceKeptListAndEmptyAside(t *testing.T) {
-	t.Parallel()
 	site := app.NewApp("Workspace")
 	aside := app.NewOutlet("context")
 	shell := app.NewLayout("workspace", app.LayoutSpec{Outlets: []*app.Outlet{aside}}, func(_ context.Context, l *app.LayoutTree) render.HTML {

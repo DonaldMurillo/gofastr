@@ -12,7 +12,6 @@ import (
 // the shell, and keeps the same inline width between "Show" and "Hide"
 // so toggling does not jitter the input. Light and dark.
 func TestPasswordRevealRestTransparentAndStableWidth(t *testing.T) {
-	t.Parallel()
 	th := theme.Default()
 	for _, scheme := range []string{"light", "dark"} {
 		css := th.CSSCustomProperties() + passwordInputStyle.Entry().CSSFor(th)
@@ -41,7 +40,6 @@ func TestPasswordRevealRestTransparentAndStableWidth(t *testing.T) {
 // The typed text takes --color-text in both schemes, as .fui-input's
 // does.
 func TestPasswordInputTextFollowsTheScheme(t *testing.T) {
-	t.Parallel()
 	th := theme.Default()
 	css := th.CSSCustomProperties() + passwordInputStyle.Entry().CSSFor(th)
 	for _, scheme := range []string{"light", "dark"} {

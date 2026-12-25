@@ -23,7 +23,6 @@ import (
 // 12px past the column, the column clipped it, and a long article
 // title was cut mid-letter instead of wrapping.
 func TestCompactSidebarFitsNarrowColumn(t *testing.T) {
-	t.Parallel()
 	nav, err := component.SafeRenderCtx(context.Background(), Sidebar(SidebarConfig{
 		NavLabel: "Help", Compact: true, CurrentPath: "/help/long",
 		Items: []SidebarItem{

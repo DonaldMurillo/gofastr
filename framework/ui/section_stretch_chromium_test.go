@@ -28,7 +28,6 @@ import (
 // align-content:start is the guard; this renders a real Grid in Chrome and
 // measures the gap between the short section's description and its first body line.
 func TestSectionHeadStaysOnBodyWhenStretched(t *testing.T) {
-	t.Parallel()
 	tall := html.Paragraph(html.TextConfig{}, render.Text(strings.Repeat(
 		"Long body copy that wraps onto many lines so this section sets the row height. ", 12)))
 	short := func(id string) render.HTML {
@@ -98,7 +97,6 @@ func TestSectionHeadStaysOnBodyWhenStretched(t *testing.T) {
 // screenshotting a long landing page). The section must hold its
 // column's width and let the scroller scroll.
 func TestSectionHoldsWidthAroundScroller(t *testing.T) {
-	t.Parallel()
 	// The scroller sits inside a plain wrapper, as a Carousel's track sits
 	// inside its root: the grid item itself does not clip.
 	strip := `<div><div style="overflow-x:auto"><div style="display:flex;gap:16px">` +
