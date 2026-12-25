@@ -116,21 +116,22 @@ type winShell struct {
 	tray       *trayState
 	appearance desktop.Appearance
 
-	windowsByID map[string]*winWindow
-	windowsHWND map[uintptr]*winWindow
-	menuActions map[uint16]menuAction
-	actionIDs   []string
-	onMenu      func(string)
-	onSettings  func(context.Context)
-	onClosed    func(string)
-	allowNav    func(string) bool
-	onFrame     func(desktop.Window, desktop.Frame)
-	onFocus     func(string)
-	onBlur      func(string)
-	onDeepLink  func(string)
-	deepLinks   deepLinkLine
-	ready       func(desktop.Window)
-	runErr      error
+	windowsByID         map[string]*winWindow
+	windowsHWND         map[uintptr]*winWindow
+	menuActions         map[uint16]menuAction
+	actionIDs           []string
+	onMenu              func(string)
+	onSettings          func(context.Context)
+	onClosed            func(string)
+	allowNav            func(string) bool
+	onFrame             func(desktop.Window, desktop.Frame)
+	onFocus             func(string)
+	onBlur              func(string)
+	onDeepLink          func(string)
+	onNotificationClick func(desktop.Notification)
+	deepLinks           deepLinkLine
+	ready               func(desktop.Window)
+	runErr              error
 
 	promptMu    sync.Mutex
 	promptQueue []desktop.Decision
@@ -210,19 +211,12 @@ func (s *winShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready func
 	s.running = true
 	s.title = cfg.Title
 	s.ready = ready
-	s.onMenu = cfg.OnMenu
-	s.onSettings = cfg.OnSettings
-	s.onClosed = cfg.OnWindowClosed
-	s.allowNav = cfg.AllowNavigation
-	s.onFrame = cfg.WindowFrameReporter()
-	s.onFocus = cfg.OnWindowFocus
-	s.onBlur = cfg.OnWindowBlur
-	s.onDeepLink = cfg.OnDeepLink
 	s.windowsByID = make(map[string]*winWindow)
 	s.windowsHWND = make(map[uintptr]*winWindow)
 	s.menuActions = make(map[uint16]menuAction)
 	s.work = make(map[uintptr]mainWork)
 	s.mu.Unlock()
+	s.keepCallbacks(cfg)
 
 	if err := win32.RegisterWindowClass(win32.WindowClass{
 		WndProc:   windowProc,
@@ -233,29 +227,9 @@ func (s *winShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready func
 	}); err != nil {
 		return err
 	}
-	width, height := cfg.Width, cfg.Height
-	if width <= 0 {
-		width = 1024
-	}
-	if height <= 0 {
-		height = 768
-	}
-	style := windowStyleBits(cfg.Style)
-	main, err := s.createNativeWindow(desktop.MainWindowID, cfg.Title, width, height, cfg.Style, cfg.Frame, cfg.SidebarWidth, style)
+	main, err := s.openMainWindow(cfg)
 	if err != nil {
 		return err
-	}
-	s.mu.Lock()
-	s.windowsByID[main.id] = main
-	s.windowsHWND[main.hwnd] = main
-	s.hwnd = main.hwnd
-	// A Quit that ran after the check at the top of Run found no window
-	// to post to and left the flag. Read it under the same lock Quit
-	// holds, so it either sees this hwnd or its flag is seen here.
-	quitEarly := s.quitBeforeRun.Swap(false)
-	s.mu.Unlock()
-	if quitEarly {
-		_ = win32.PostMessage(main.hwnd, wmQuitApp, 0, 0)
 	}
 	activeWindows.Store(main.hwnd, main)
 	activeShells.Store(main.hwnd, s)
@@ -269,48 +243,12 @@ func (s *winShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready func
 		// reserve the native caption and menu bands above the WebView.
 		win32.FrameChanged(main.hwnd)
 	}
-	if cfg.Tray != nil {
-		s.mu.Lock()
-		if s.trayTitle == "" {
-			s.trayTitle = cfg.Tray.Title
-		}
-		s.mu.Unlock()
-		s.installTray(cfg.Tray)
-	}
+	s.startTray(cfg.Tray)
 	showNativeWindow(main)
 	win32.UpdateWindow(main.hwnd)
 
-	loader, err := findWebView2Loader()
-	if err != nil {
+	if err := s.startWebView(main, cfg); err != nil {
 		s.closeRunError(err)
-	} else {
-		s.loader = loader
-		userData := webviewUserDataDir(cfg.AppID, cfg.Title)
-		if err := os.MkdirAll(userData, 0o700); err != nil {
-			s.closeRunError(fmt.Errorf("desktop/windows: create WebView2 data folder: %w", err))
-		} else {
-			h, e := win32.NewCOMHandler(iidCreateEnvironmentHandler, func(hr, env uintptr) uintptr {
-				if int32(hr) < 0 || env == 0 {
-					s.closeRunError(win32.HRESULTError(int32(hr)))
-					return 0
-				}
-				_, _ = win32.COMCall(env, 1) // AddRef: keep the environment for secondary windows.
-				s.mu.Lock()
-				s.environment = env
-				s.mu.Unlock()
-				s.createController(main, env)
-				return 0
-			})
-			if e != nil {
-				s.closeRunError(e)
-			} else {
-				e = win32.CreateCoreWebView2EnvironmentWithOptions(loader, userData, h)
-				win32.Release(h)
-				if e != nil {
-					s.closeRunError(e)
-				}
-			}
-		}
 	}
 
 	go func() {
@@ -320,15 +258,108 @@ func (s *winShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready func
 		case <-s.runEnded():
 		}
 	}()
+	s.pumpMessages()
+	s.stop()
+	s.mu.RLock()
+	err = s.runErr
+	s.mu.RUnlock()
+	return err
+}
+
+func (s *winShell) keepCallbacks(cfg desktop.WindowConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onMenu = cfg.OnMenu
+	s.onSettings = cfg.OnSettings
+	s.onClosed = cfg.OnWindowClosed
+	s.allowNav = cfg.AllowNavigation
+	s.onFrame = cfg.WindowFrameReporter()
+	s.onFocus = cfg.OnWindowFocus
+	s.onBlur = cfg.OnWindowBlur
+	s.onDeepLink = cfg.OnDeepLink
+	s.onNotificationClick = cfg.OnNotificationClick
+}
+
+func (s *winShell) openMainWindow(cfg desktop.WindowConfig) (*winWindow, error) {
+	width, height := cfg.Width, cfg.Height
+	if width <= 0 {
+		width = 1024
+	}
+	if height <= 0 {
+		height = 768
+	}
+	style := windowStyleBits(cfg.Style)
+	main, err := s.createNativeWindow(desktop.MainWindowID, cfg.Title, width, height, cfg.Style, cfg.Frame, cfg.SidebarWidth, style)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.windowsByID[main.id] = main
+	s.windowsHWND[main.hwnd] = main
+	s.hwnd = main.hwnd
+	// A Quit that ran after the check at the top of Run found no window
+	// to post to and left the flag. Read it under the same lock Quit
+	// holds, so it either sees this hwnd or its flag is seen here.
+	quitEarly := s.quitBeforeRun.Swap(false)
+	s.mu.Unlock()
+	if quitEarly {
+		_ = win32.PostMessage(main.hwnd, wmQuitApp, 0, 0)
+	}
+	return main, nil
+}
+
+func (s *winShell) startTray(tray *desktop.Tray) {
+	if tray == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.trayTitle == "" {
+		s.trayTitle = tray.Title
+	}
+	s.mu.Unlock()
+	s.installTray(tray)
+}
+
+func (s *winShell) startWebView(main *winWindow, cfg desktop.WindowConfig) error {
+	loader, err := findWebView2Loader()
+	if err != nil {
+		return err
+	}
+	s.loader = loader
+	userData := webviewUserDataDir(cfg.AppID, cfg.Title)
+	if err := os.MkdirAll(userData, 0o700); err != nil {
+		return fmt.Errorf("desktop/windows: create WebView2 data folder: %w", err)
+	}
+	h, err := win32.NewCOMHandler(iidCreateEnvironmentHandler, func(hr, env uintptr) uintptr {
+		if int32(hr) < 0 || env == 0 {
+			s.closeRunError(win32.HRESULTError(int32(hr)))
+			return 0
+		}
+		_, _ = win32.COMCall(env, 1) // AddRef: keep the environment for secondary windows.
+		s.mu.Lock()
+		s.environment = env
+		s.mu.Unlock()
+		s.createController(main, env)
+		return 0
+	})
+	if err != nil {
+		return err
+	}
+	err = win32.CreateCoreWebView2EnvironmentWithOptions(loader, userData, h)
+	win32.Release(h)
+	return err
+}
+
+func (s *winShell) pumpMessages() {
 	var msg win32.Message
 	for {
 		ok, e := win32.GetMessage(&msg)
 		if e != nil {
 			s.closeRunError(e)
-			break
+			return
 		}
 		if !ok {
-			break
+			return
 		}
 		if s.handleAccelerator(&msg) {
 			continue
@@ -338,9 +369,12 @@ func (s *winShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready func
 		runErr := s.runErr
 		s.mu.RUnlock()
 		if runErr != nil {
-			break
+			return
 		}
 	}
+}
+
+func (s *winShell) stop() {
 	s.mu.Lock()
 	s.running = false
 	mainHwnd := s.hwnd
@@ -365,10 +399,6 @@ func (s *winShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready func
 		activeWindows.Delete(mainHwnd)
 		activeShells.Delete(mainHwnd)
 	}
-	s.mu.RLock()
-	err = s.runErr
-	s.mu.RUnlock()
-	return err
 }
 
 func (s *winShell) runEnded() <-chan struct{} {

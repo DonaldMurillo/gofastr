@@ -60,6 +60,7 @@ type trayState struct {
 	data     notifyIconData
 	menu     uintptr
 	actions  map[string]menuAction
+	balloons balloonLine
 }
 
 // Layout follows NOTIFYICONDATAW for Windows 7 and later (976 bytes on amd64).
@@ -160,6 +161,7 @@ func (s *winShell) installTray(cfg *desktop.Tray) {
 }
 
 func (tray *trayState) register() bool {
+	tray.balloons = balloonLine{} // a new icon has no balloon up
 	tray.data.Flags = nifMessage | nifIcon | nifTip
 	added, _, _ := win32.Call(capShell, "Shell_NotifyIconW", nimAdd, uintptr(unsafe.Pointer(&tray.data)))
 	return added != 0
@@ -206,6 +208,26 @@ func (s *winShell) onTrayMessage(event uintptr) {
 		if cmd != 0 {
 			s.handleMenuCommand(uint16(cmd))
 		}
+	default:
+		if tray != nil {
+			s.onBalloonEvent(tray, uint32(event))
+		}
+	}
+}
+
+func (s *winShell) onBalloonEvent(tray *trayState, event uint32) {
+	n, clicked := tray.balloons.handle(event)
+	if !clicked {
+		return
+	}
+	s.mu.RLock()
+	onClick, main := s.onNotificationClick, s.windowsByID[desktop.MainWindowID]
+	s.mu.RUnlock()
+	switch {
+	case n != nil && onClick != nil:
+		onClick(*n)
+	case n == nil && main != nil:
+		_ = main.Focus()
 	}
 }
 
@@ -235,7 +257,11 @@ func (s *winShell) Show(ctx context.Context, n desktop.Notification) error {
 		}
 		setWideBuffer(tray.data.Info[:], body)
 		tray.data.InfoFlags = 0
-		_, _, _ = win32.Call(capShell, "Shell_NotifyIconW", nimModify, uintptr(unsafe.Pointer(&tray.data)))
+		tray.balloons.send(n, time.Now())
+		sent, _, _ := win32.Call(capShell, "Shell_NotifyIconW", nimModify, uintptr(unsafe.Pointer(&tray.data)))
+		if sent == 0 {
+			tray.balloons.refused()
+		}
 	})
 }
 

@@ -39,6 +39,8 @@ type notificationTestDaemon struct {
 	reject            atomic.Bool
 	markup            atomic.Bool
 	capabilitiesError atomic.Bool
+	actions           atomic.Bool
+	id                atomic.Uint32 // 0 answers 42
 	pause             atomic.Pointer[notificationTestPause]
 }
 
@@ -48,49 +50,65 @@ func (*notificationTestDaemon) property(_, _ string) uintptr { return 0 }
 func (d *notificationTestDaemon) method(_, name string, args uintptr) (uintptr, error) {
 	switch name {
 	case "GetCapabilities":
-		if d.capabilitiesError.Load() {
-			return 0, errors.New("fixture capability query failure")
-		}
-		if d.markup.Load() {
-			return trayTuple(trayArray("s", trayString("body"), trayString("body-markup"))), nil
-		}
-		return trayTuple(trayArray("s", trayString("body"))), nil
+		return d.capabilities()
 	case "GetServerInformation":
 		return trayTuple(trayString("GoFastr test daemon"), trayString("GoFastr"), trayString("1"), trayString("1.2")), nil
 	case "Notify":
-		m := notificationTestMessage{}
-		for index, target := range map[int]*string{0: &m.app, 2: &m.icon, 3: &m.title, 4: &m.body} {
-			value, ok := trayArgString(args, index)
-			if !ok {
-				return 0, errors.New("invalid notification text")
-			}
-			*target = value
-		}
-		replacement, actions := trayChild(args, 1), trayChild(args, 5)
-		defer trayUnref(replacement)
-		defer trayUnref(actions)
-		m.replacement = trayCall("g_variant_get_uint32", replacement)
-		m.actions = trayCall("g_variant_n_children", actions)
-		m.timeout = trayArgInt(args, 7)
-		select {
-		case d.messages <- m:
-		default:
-			return 0, errors.New("unexpected notification flood")
-		}
-		if pause := d.pause.Load(); pause != nil {
-			close(pause.entered)
-			select {
-			case <-pause.release:
-			case <-time.After(5 * time.Second):
-				return 0, errors.New("fixture reply hold expired")
-			}
-		}
-		if d.reject.Load() {
-			return 0, errors.New("fixture refusal")
-		}
-		return trayTuple(trayCall("g_variant_new_uint32", 42)), nil
+		return d.notify(args)
 	}
 	return 0, errors.New("unexpected notification method")
+}
+
+func (d *notificationTestDaemon) capabilities() (uintptr, error) {
+	if d.capabilitiesError.Load() {
+		return 0, errors.New("fixture capability query failure")
+	}
+	caps := []uintptr{trayString("body")}
+	if d.markup.Load() {
+		caps = append(caps, trayString("body-markup"))
+	}
+	if d.actions.Load() {
+		caps = append(caps, trayString("actions"))
+	}
+	return trayTuple(trayArray("s", caps...)), nil
+}
+
+func (d *notificationTestDaemon) notify(args uintptr) (uintptr, error) {
+	m := notificationTestMessage{}
+	for index, target := range map[int]*string{0: &m.app, 2: &m.icon, 3: &m.title, 4: &m.body} {
+		value, ok := trayArgString(args, index)
+		if !ok {
+			return 0, errors.New("invalid notification text")
+		}
+		*target = value
+	}
+	replacement, actions := trayChild(args, 1), trayChild(args, 5)
+	defer trayUnref(replacement)
+	defer trayUnref(actions)
+	m.replacement = trayCall("g_variant_get_uint32", replacement)
+	m.actions = trayCall("g_variant_n_children", actions)
+	m.timeout = trayArgInt(args, 7)
+	select {
+	case d.messages <- m:
+	default:
+		return 0, errors.New("unexpected notification flood")
+	}
+	if pause := d.pause.Load(); pause != nil {
+		close(pause.entered)
+		select {
+		case <-pause.release:
+		case <-time.After(5 * time.Second):
+			return 0, errors.New("fixture reply hold expired")
+		}
+	}
+	if d.reject.Load() {
+		return 0, errors.New("fixture refusal")
+	}
+	id := uintptr(d.id.Load())
+	if id == 0 {
+		id = 42
+	}
+	return trayTuple(trayCall("g_variant_new_uint32", id)), nil
 }
 
 func startNotificationTestDaemon() (*trayBroker, *notificationTestDaemon, error) {
