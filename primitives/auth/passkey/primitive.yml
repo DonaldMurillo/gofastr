@@ -2,6 +2,7 @@ primitive: auth.passkey
 summary: Passkey sign-in, step-up and management, the WebAuthn verifier and the browser module that runs the ceremonies.
 code:
   - battery/auth/passkey.go
+  - battery/auth/passkey_required.go
   - battery/auth/passkey_sql.go
   - battery/auth/passkey_client.go
   - battery/auth/passkey.js
@@ -151,19 +152,49 @@ invariants:
     enforced_by:
       - test: battery/auth.TestPasskeyModuleRules
   - id: plugin-config
-    rule: Init refuses an RP ID or origin set that cannot work (an origin with a path, a default port, a host outside the RP ID), in-memory stores in production, and a missing TwoFactorURL next to a 2FA plugin.
+    rule: Init refuses an RP ID or origin set that cannot work (an origin with a path, a default port, a host outside the RP ID), in-memory stores in production, and a missing TwoFactorURL next to a 2FA plugin or with RequiredFor.
     enforced_by:
       - test: battery/auth.TestPasskeyBadOriginFailsInit
       - test: battery/auth.TestPasskeyDefaultPortFailsInit
       - test: battery/auth.TestPasskeyProdRefusesMemoryStores
       - test: battery/auth.TestPasskeyTwoFactorNeedsURL
+      - test: battery/auth.TestPasskeyRequiredInit
   - id: management-needs-the-second-factor
-    rule: Passkey management routes refuse API tokens, embed grants and missing or soft-deleted users (401, or 500 on lookup errors), and require a session that is not pending and, on an account with a second factor, passed it; a user id longer than 64 bytes cannot register.
+    rule: Passkey management routes refuse API tokens, embed grants and missing or soft-deleted users (401, or 500 on lookup errors), and require a session that is not pending and, on an account with a second factor, passed it, except to add the first passkey of an account RequiredFor names (required-first-passkey); a user id longer than 64 bytes cannot register.
     enforced_by:
       - test: battery/auth.TestPasskeyRegisterNeedsSecondFactor
       - test: battery/auth.TestPasskeyLongUserIDRefused
       - test: battery/auth.TestDelegatedCallersRefusedOnAuth
       - test: battery/auth.TestSoftDeletedUserFailsSessionRoutes
+  - id: required-holds-every-sign-in
+    rule: While RequiredFor names an account, every sign-in that did not verify a passkey mints a pending session, a verified passkey mints one marked verified and ends the pending ones that browser holds, and an error from RequiredFor refuses the sign-in.
+    enforced_by:
+      - test: battery/auth.TestPasskeyRequiredHoldsEverySignIn
+      - test: battery/auth.TestPasskeyRequiredFailsClosed
+  - id: required-first-passkey
+    rule: A held session of an account RequiredFor names may register one passkey, never through a conditional create, only while the account has none, checked at the options, at the registration and again in the insert; that registration swaps the held session for a verified one, and any other management call from a held session answers 403.
+    enforced_by:
+      - test: battery/auth.TestPasskeyRequiredHoldsEverySignIn
+      - test: battery/auth.TestPasskeyRequiredMailboxCannotAddAnother
+      - test: battery/auth.TestPasskeyRequiredFirstIsOne
+      - test: battery/auth.TestPasskeyRequiredFirstIsOneAtTheWrite
+      - test: battery/auth.TestPasskeyRequiredSilentCreateReleasesNothing
+      - test: battery/auth.TestPasskeyWaiting
+  - id: required-keeps-the-last
+    rule: An account RequiredFor names cannot delete its last passkey (409 passkey_last), and a password reset keeps its passkeys, since either would leave a mailbox enough to open it.
+    enforced_by:
+      - test: battery/auth.TestPasskeyRequiredKeepsTheLast
+      - test: battery/auth.TestPasskeyRequiredSurvivesAReset
+  - id: required-alone-in-its-app
+    rule: Init refuses RequiredFor beside another plugin that holds sign-ins, since a session records that a second factor passed and not which, and on a session store that cannot mark a session pending and verified.
+    enforced_by:
+      - test: battery/auth.TestPasskeyRequiredInit
+  - id: next-survives-the-second-step
+    rule: A magic link or emailed code sent to TwoFactorURL carries the request's next when it is a path of this origin, and a passkey sign-in or first registration goes to such a next, else to OnSuccessURL.
+    enforced_by:
+      - test: battery/auth.TestPasskeyRequiredCarriesNext
+      - test: battery/auth.TestPasskeyRequiredHoldsEverySignIn
+      - test: battery/auth.TestPasskeyModuleRules
   - id: routes-guarded
     rule: Every passkey route is rate limited per IP and the options routes need a JSON content type.
     enforced_by:
