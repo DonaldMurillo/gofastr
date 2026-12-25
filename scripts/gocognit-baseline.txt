@@ -149,7 +149,6 @@
 16 battery/desktop/clipboard_limit_security_test.go TestClipboardReadByteLimit
 17 battery/desktop/deeplink_test.go TestDeepLinksQueueUntilWindow
 20 battery/desktop/desktop.go (*Battery).OpenWindow
-59 battery/desktop/desktop.go (*Battery).Run
 37 battery/desktop/desktop.go New
 20 battery/desktop/desktop_test.go TestRunEndToEndWithFakeShell
 19 battery/desktop/desktoptest/harness_test.go TestEventsAndNavigationsParse
@@ -193,7 +192,6 @@
 16 battery/desktop/linux/activation_native_linux_test.go startActivationChildAtBus
 36 battery/desktop/linux/activation_pointer_contract_linux_test.go TestActivationPointerEscapeContract
 21 battery/desktop/linux/bridge_linux_test.go exerciseBridge
-19 battery/desktop/linux/caps_linux.go (*linuxShell).Show
 23 battery/desktop/linux/caps_linux.go (*linuxShell).chooseFiles
 19 battery/desktop/linux/caps_linux.go (*linuxShell).launchCaps
 16 battery/desktop/linux/caps_linux.go (*linuxShell).waitCaps
@@ -201,7 +199,6 @@
 18 battery/desktop/linux/lifetimes_linux_test.go TestNativeGTKLifetimes
 46 battery/desktop/linux/menu_linux.go (*linuxWindow).menuRows
 34 battery/desktop/linux/notifications_graphical_linux_test.go exerciseNotificationGraphical
-19 battery/desktop/linux/notifications_native_linux_test.go (*notificationTestDaemon).method
 17 battery/desktop/linux/notifications_native_linux_test.go TestNativeNotifications
 37 battery/desktop/linux/notifications_native_linux_test.go exerciseNativeNotifications
 19 battery/desktop/linux/notifications_native_linux_test.go exerciseNotificationStall
@@ -235,8 +232,6 @@
 43 battery/desktop/linux/tray_recovery_model_linux_test.go TestTrayModelHasOneRecoveryShow
 60 battery/desktop/macos/frame_scope_darwin_security_test.go frameScopeCheck
 18 battery/desktop/macos/modal_wait_test.go TestModalsWaitForThePerson
-27 battery/desktop/macos/shell_darwin.go (*darwinShell).Run
-30 battery/desktop/macos/shell_darwin_caps.go (*darwinShell).Show
 18 battery/desktop/macos/shell_darwin_menu.go (*darwinShell).buildMenu
 18 battery/desktop/macos/shell_darwin_native.go (*darwinShell).ActivateMenu
 18 battery/desktop/menu.go (*Battery).dispatchMenuMode
@@ -265,7 +260,6 @@
 18 battery/desktop/windows/menu_windows.go (*winShell).WindowState
 26 battery/desktop/windows/menu_windows.go (*winShell).appendRows
 27 battery/desktop/windows/menu_windows.go (*winShell).findAction
-48 battery/desktop/windows/shell_windows.go (*winShell).Run
 37 battery/desktop/windows/shell_windows.go (*winShell).createController
 19 battery/desktop/windows/shell_windows.go (*winShell).enableWebViewChrome
 18 battery/desktop/windows/shell_windows.go (*winShell).installBootstrap

@@ -116,6 +116,47 @@ Both take an absolute path that exists. They answer `invalid_input` for a relati
 
 On Linux the shell asks the file manager over the session bus (`org.freedesktop.FileManager1`: GNOME Files, Dolphin, Nemo, Caja and others). When none answers, both calls open the folder in the default folder app, without selecting the file, and answer `unsupported` when there is no such app.
 
+### Notifications and what a click opens
+
+Give a notification a `Path` and a click opens it in the main window:
+
+```go
+err := d.Notify(ctx, desktop.Notification{
+	Title: "Report ready",
+	Body:  "Click to read it",
+	Path:  "/reports/42",
+})
+```
+
+A page does the same with `__gofastr.desktop.notifications.show({title, body, path})`.
+
+- A click shows the main window if it is hidden or minimised, brings it to the front and opens the path once. Without a path it only brings the window to the front.
+- `Path` follows the rules for deep links: a path inside the app, at most 2048 bytes. Another origin, a script address or a `..` segment answers `invalid_input`.
+- Clicks wait until the page has loaded, in order with deep links. At most 16 wait; past that the oldest is dropped.
+
+To decide yourself, set `Config.OnNotificationClick`. Return a path to open, `""` to only show the window, or `false` to leave the window alone. Return quickly: later clicks and deep links wait.
+
+```go
+OnNotificationClick: func(n desktop.Notification) (string, bool) {
+	if n.Title == "Sync finished" {
+		return "/activity", true
+	}
+	return n.Path, true
+},
+```
+
+| System | Needs | A click after the app has quit |
+| --- | --- | --- |
+| macOS | An app bundle with at least an ad-hoc signature | macOS starts the app, which then opens the path |
+| Windows | `Config.Tray` | Nothing: the notification belongs to the running app |
+| Linux | libnotify, and a notification service that supports actions | Nothing: the notification belongs to the running app |
+
+Windows does not say which notification was clicked. The app takes the one Windows last put on screen. If that is not clear, for example for an older one in the notification centre, a click only shows the window. A Linux notification service without actions still shows notifications, but a click does nothing.
+
+> **Not tested yet:** clicking a notification on a real Mac or Windows computer. Linux is tested on X11. On Wayland the desktop decides whether the window may come to the front.
+
+A shell of your own reports a click by calling `WindowConfig.OnNotificationClick` with the notification it showed. One that never calls it keeps working as before.
+
 Register custom Go capabilities before `Run` with `Register(Capability)` (the registry freezes when the window opens). A plugin does it from its `Init`: `desktop.FromApp(app)` returns the battery (and an error when none is registered), then call `Register` on it.
 
 Every call goes through one POST route (`/__gofastr/desktop/call/{cap}/{method}`) and fails with one of a closed set of error codes: `denied` (`desktop.CodeDenied`), `unsupported`, `invalid_input`, `cancelled`, `not_found`, or `internal`. A 5xx body never carries internal error text.
@@ -126,6 +167,7 @@ Every call goes through one POST route (`/__gofastr/desktop/call/{cap}/{method}`
 
 - **Native chrome & `desktopui`:** set `WindowStyle.Chrome` (`ChromeUnified`, `ChromeHiddenTitle`, `ChromeNone`) and `Material` (`MaterialSidebar`, `MaterialWindow`, `MaterialGlass` on macOS/Windows 11). Mark borderless drag regions with `data-cui-window-drag` (and clickable controls inside them with `data-cui-window-no-drag`). Pair with `battery/desktop/ui` (`desktopui.ThemeFor`, `desktopui.Layout`, `WindowLayout`, `WidgetLayout`).
 - **Menus & tray:** declare native menu bars and tray menus in `Config`. Use `Role: "quit"` for Quit rather than writing a custom quit handler.
+- **Dock icon (macOS):** a click on the Dock icon shows a hidden main window and restores a minimised one. It changes nothing while the main window or another window is visible; floating widgets (`Style.Panel`) do not count. An app with `Tray.HideDock` has no icon to click.
 - **Cross-window events:** `Battery.Emit(name, payload)` broadcasts to every open window (guarded to the app's own origin); `Battery.EmitTo(id, name, payload)` targets one window. Pages listen with `__gofastr.desktop.on(name, fn)` and know their own ID via `__gofastr.desktop.windowID`.
 - **Deep links:** set `Config.DeepLink` (`Scheme: "my-app"`, optional `OnDeepLink`) and pass `--scheme=my-app` to `gofastr desktop build` to route custom URL schemes into client-side navigation and `deep_link` events. A link waits until the page's runtime and desktop module have loaded, then navigates and emits `deep_link` once; the event is not replayed, so register `__gofastr.desktop.on('deep_link', ...)` as soon as the page loads.
 - **App state & preferences:** `Battery.State()` (`battery/desktop/appstate`) stores debounced JSON key-value data in `state.json` (`0600`). Declare typed settings in `Config.Preferences`, read them via `d.Preferences()`, and mount `desktop.PreferencesScreen` at `/settings`.
@@ -187,7 +229,7 @@ Use `battery/desktop/desktoptest` (`desktoptest.Run(t, app, d)` with `desktop.Co
 The harness plays three roles:
 
 - the page: `h.Get`, `h.Post`, `h.Call(cap, method, input)` (then `AssertOK(t)` or `AssertCode(t, desktop.CodeDenied)`), and `h.Stranger()` for a local caller with no window cookie;
-- the user: `h.ClickMenu`, `h.ClickTray`, `h.PressKey`, `h.OpenSettings`, `h.CloseWindow`, and `h.Answer` for the next permission prompts;
+- the user: `h.ClickMenu`, `h.ClickTray`, `h.PressKey`, `h.OpenSettings`, `h.CloseWindow`, `h.MinimizeWindow`, `h.ClickNotification(title)`, `h.ClickDock`, and `h.Answer` for the next permission prompts;
 - the record: `h.Shell.Notifications()`, `h.Shell.FileManagerCalls()`, `h.Events()`, `h.Navigations()`.
 
 For full WebView e2e runs on macOS, use `desktoptest.NativeMain` and `desktoptest.Native(t)` with `-tags desktop_e2e`; the native shell exposes a `desktop.NativeDriver` that fires menus and tray rows by title.

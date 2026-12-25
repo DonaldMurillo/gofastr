@@ -18,6 +18,18 @@ invariants:
     enforced_by:
       - test: battery/desktop.TestNotificationsCapabilityValidation
       - test: battery/desktop.TestNotificationGateAsThePageSeesIt
+  - id: notification-path-follows-deep-link-rules
+    rule: A notification's path passes the navigate grammar and the 2048-byte bound of a deep link when it is shown, from Go or from a page, and again when it is clicked, whether it came back from the OS or from Config.OnNotificationClick; a path that fails is refused with invalid_input or, at the click, logged and not opened.
+    enforced_by:
+      - test: battery/desktop.TestNotificationPathRefusesWhatDeepLinksRefuse
+      - test: battery/desktop.TestOnNotificationClickDecides
+  - id: notification-click-opens-once
+    rule: One click brings the main window forward, hidden or minimised, and opens the notification's path in it once; without a path it only brings the window forward, and an OnNotificationClick that answers ok=false or panics leaves the window alone.
+    enforced_by:
+      - test: battery/desktop.TestNotificationClickOpensItsPathOnce
+      - test: battery/desktop.TestNotificationClickRestoresAMinimisedWindow
+      - test: battery/desktop.TestNotificationClickWithoutPathOnlyShowsTheWindow
+      - test: battery/desktop.TestOnNotificationClickDecides
   - id: page-state-confined
     rule: The state capability reaches only keys under page., so the battery's own windows and settings entries are out of the page's reach.
     enforced_by:
@@ -26,3 +38,14 @@ invariants:
     rule: Every successful state set and delete emits state_changed with the key to every open window.
     enforced_by:
       - test: battery/desktop.TestStateChangedReachesSecondWindow
+decisions:
+  - id: click-comes-back-through-window-config
+    date: 2026-12-25
+    status: accepted
+    decision: A shell reports a click through WindowConfig.OnNotificationClick with the Notification that Show received, and the battery does the rest.
+    rejected:
+      - option: A new method on Shell or Notifier.
+        why: Every shell written outside this repository would stop compiling; one that ignores the new callback keeps showing notifications.
+      - option: Keep the notifications in the battery and pass the shell an id.
+        why: macOS starts the app again for a click after it quit, and the new process holds no such id.
+    upholds: [notification-click-opens-once]

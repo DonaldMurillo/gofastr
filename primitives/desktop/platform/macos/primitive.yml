@@ -2,6 +2,7 @@ primitive: desktop.platform.macos
 summary: The darwin shell, AppKit and WKWebView windows, menus, tray, dialogs, notifications, deep links and the native chrome, driven through the pure-Go Objective-C bridge; the unsupported shell on every other platform.
 code:
   - battery/desktop/macos/
+  - battery/desktop/internal/dockclick/
 docs:
   - framework/docs/content/desktop.md
 on_change:
@@ -42,6 +43,15 @@ invariants:
     rule: GetURL Apple Events are queued raw and delivered to the battery by one drain in arrival order, never blocking the event handler, with a recover around the host callback.
     enforced_by:
       - test: battery/desktop/macos.TestDeepLinkLineKeepsArrivalOrder
+  - id: notification-response-always-completes
+    rule: Each notification response runs its completion handler exactly once, also when it is a dismissal, when no shell runs or when the host callback panics, reports only the default action as a click, reads the path from the notification's own userInfo, and may arrive on any thread, so it only queues; the delegate is set before the run loop starts, or macOS drops the click that launched the app.
+    enforced_by:
+      - test: battery/desktop/macos.TestNotificationResponseReportsOneClick
+  - id: dock-click-shows-an-absent-main-window
+    rule: A Dock click shows a hidden main window and restores a minimised one, changes nothing while the main window or any other window but a panel is visible, and is left to AppKit for a HideDock app.
+    enforced_by:
+      - test: battery/desktop/internal/dockclick.TestDockClickShowsOnlyAnAbsentMainWindow
+      - test: battery/desktop/macos.TestDockClickBringsTheMainWindowBack
 decisions:
   - id: one-package-per-platform
     date: 2026-11-20
@@ -59,3 +69,11 @@ decisions:
       - option: Main's ten-second default.
         why: It gave up while the alert or panel was still open, so the bridge answered internal, persisted no decision and lost the user's pick.
     upholds: [modals-wait-for-the-person]
+  - id: panels-do-not-count-as-visible
+    date: 2026-12-25
+    status: accepted
+    decision: A Dock click reads the app's own windows and leaves panels out, instead of trusting AppKit's hasVisibleWindows.
+    rejected:
+      - option: Do nothing whenever hasVisibleWindows is set.
+        why: It does not say which window is visible, and an app with a floating widget could not get its main window back from the Dock.
+    upholds: [dock-click-shows-an-absent-main-window]

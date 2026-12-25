@@ -206,41 +206,42 @@ func applyRememberedFrame(win objc.ID, f *desktop.Frame) {
 var activeShell atomic.Pointer[darwinShell]
 
 type darwinShell struct {
-	notifyMu           sync.Mutex
-	notifyOnce         sync.Once
-	notifyDelegateOnce sync.Once
-	authBlock          uintptr
-	addBlock           uintptr
-	authRes            chan notifyResult
-	addRes             chan notifyResult
+	notifyMu   sync.Mutex
+	notifyOnce sync.Once
+	authBlock  uintptr
+	addBlock   uintptr
+	authRes    chan notifyResult
+	addRes     chan notifyResult
 
 	logger *slog.Logger
 
-	mu                 sync.Mutex
-	nsApp              objc.ID
-	bridge             objc.ID
-	window             objc.ID
-	webView            objc.ID
-	wkConfig           objc.ID
-	title              string
-	actionIDs          []string
-	onMenu             func(id string)
-	onSettings         func(context.Context)
-	textCtx            context.Context
-	menuNames          map[objc.ID]menuName
-	onWindowClosed     func(id string)
-	allowNavigation    func(url string) bool
-	onWindowFrame      func(desktop.Window, desktop.Frame)
-	onWindowFocus      func(id string)
-	onWindowBlur       func(id string)
-	onAppearance       func(desktop.Appearance)
-	reduceTransparency atomic.Bool
-	running            bool
+	mu                  sync.Mutex
+	nsApp               objc.ID
+	bridge              objc.ID
+	window              objc.ID
+	webView             objc.ID
+	wkConfig            objc.ID
+	title               string
+	actionIDs           []string
+	onMenu              func(id string)
+	onSettings          func(context.Context)
+	textCtx             context.Context
+	menuNames           map[objc.ID]menuName
+	onWindowClosed      func(id string)
+	allowNavigation     func(url string) bool
+	onWindowFrame       func(desktop.Window, desktop.Frame)
+	onWindowFocus       func(id string)
+	onWindowBlur        func(id string)
+	onAppearance        func(desktop.Appearance)
+	onNotificationClick func(desktop.Notification)
+	reduceTransparency  atomic.Bool
+	running             bool
 
 	windows      map[objc.ID]*darwinWindow
 	windowsByID  map[string]*darwinWindow
 	windowsByUCC map[objc.ID]*darwinWindow
 	closeHides   bool
+	hideDock     bool
 
 	statusItem  objc.ID
 	trayTitle   string
@@ -312,24 +313,15 @@ func (s *darwinShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready f
 	textCtx := desktop.ShellContext(ctx, preferredLanguages())
 	plans, actionIDs := desktop.PlanMenuBar(textCtx, cfg.Title, cfg.Menu, hasSettings)
 	trayRows := desktop.PlanTrayMenu(textCtx, cfg.Tray, cfg.Title, &actionIDs)
+	s.keepConfig(cfg)
 	evalBlock := objc.NewBlock(ffi.NewCallback(s.onEvalCompletion))
 	snapBlock := objc.NewBlock(ffi.NewCallback(s.onSnapshotCompletion))
 	asyncBlock := objc.NewBlock(ffi.NewCallback(s.onAsyncEvalCompletion))
 	s.mu.Lock()
 	s.nsApp = nsApp
 	s.bridge = bridge
-	s.title = cfg.Title
-	s.onMenu = cfg.OnMenu
-	s.onSettings = cfg.OnSettings
 	s.textCtx = textCtx
-	s.onWindowClosed = cfg.OnWindowClosed
-	s.allowNavigation = cfg.AllowNavigation
-	s.onWindowFrame = cfg.WindowFrameReporter()
-	s.onWindowFocus = cfg.OnWindowFocus
-	s.onWindowBlur = cfg.OnWindowBlur
-	s.onAppearance = cfg.OnAppearance
 	s.actionIDs = actionIDs
-	s.closeHides = cfg.Tray != nil && cfg.Tray.CloseHidesWindow
 	s.windows = make(map[objc.ID]*darwinWindow)
 	s.windowsByID = make(map[string]*darwinWindow)
 	s.windowsByUCC = make(map[objc.ID]*darwinWindow)
@@ -351,6 +343,7 @@ func (s *darwinShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready f
 		}
 	}()
 	activeShell.Store(s)
+	s.watchNotificationClicks(bridge)
 
 	s.buildMenuBar(plans)
 
@@ -382,10 +375,7 @@ func (s *darwinShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready f
 	objc.Send(webView, objc.Sel("setNavigationDelegate:"), uintptr(bridge))
 	applyWindowStyle(window, webView, cfg.Style, cfg.Height, nativeStylePlacement())
 	mainChrome := applyWindowMaterial(window, webView, cfg.Style, cfg.SidebarWidth, s.reduceTransparency.Load(), s.logger)
-	framePlaced := cfg.Frame != nil
-	if framePlaced {
-		applyRememberedFrame(window, cfg.Frame)
-	}
+	applyRememberedFrame(window, cfg.Frame)
 	main := &darwinWindow{shell: s, id: desktop.MainWindowID, window: window, webView: webView, ucc: ucc, title: cfg.Title, chrome: mainChrome}
 	s.mu.Lock()
 	s.window = window
@@ -396,18 +386,57 @@ func (s *darwinShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready f
 	s.windowsByUCC[ucc] = main
 	s.mu.Unlock()
 
+	s.showLaunchedWindow(main, cfg)
+
+	if cfg.Tray != nil {
+		s.installTray(cfg.Tray, trayRows)
+	}
+
+	ready(main)
+
+	s.runLoop(ctx)
+	s.mu.Lock()
+	//gofastr:allow(deferreset) the reset follows the process-lifetime AppKit run loop on the main thread; any panic between the set and this reset is an unrecovered crash that ends the process, so no later caller can observe the stale flag
+	s.running = false
+	s.mu.Unlock()
+
+	s.closeAllWindows()
+	activeShell.Store(nil)
+	return nil
+}
+
+func (s *darwinShell) keepConfig(cfg desktop.WindowConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.title = cfg.Title
+	if cfg.Tray != nil {
+		s.closeHides, s.hideDock = cfg.Tray.CloseHidesWindow, cfg.Tray.HideDock
+	}
+	s.onMenu = cfg.OnMenu
+	s.onSettings = cfg.OnSettings
+	s.onWindowClosed = cfg.OnWindowClosed
+	s.allowNavigation = cfg.AllowNavigation
+	s.onWindowFrame = cfg.WindowFrameReporter()
+	s.onWindowFocus = cfg.OnWindowFocus
+	s.onWindowBlur = cfg.OnWindowBlur
+	s.onAppearance = cfg.OnAppearance
+	s.onNotificationClick = cfg.OnNotificationClick
+}
+
+func (s *darwinShell) showLaunchedWindow(main *darwinWindow, cfg desktop.WindowConfig) {
+	window, _ := main.ids()
 	order, activate := windowLaunchOrder(cfg.Style)
 	front := func() {
 		if win, _ := main.ids(); win == 0 {
 			return
 		}
 		objc.Send(window, objc.Sel(order), 0)
-		if !framePlaced && (cfg.Style.X == nil || cfg.Style.Y == nil) {
+		if cfg.Frame == nil && (cfg.Style.X == nil || cfg.Style.Y == nil) {
 			objc.Send(window, objc.Sel("center"))
 		}
 		applyTrafficLightInset(window, cfg.Style.TrafficLightInset)
 		if activate {
-			objc.Send(nsApp, objc.Sel("activateIgnoringOtherApps:"), 1)
+			objc.Send(s.appID(), objc.Sel("activateIgnoringOtherApps:"), 1)
 		}
 	}
 	if cfg.Style.Panel {
@@ -419,13 +448,9 @@ func (s *darwinShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready f
 	} else {
 		front()
 	}
+}
 
-	if cfg.Tray != nil {
-		s.installTray(cfg.Tray, trayRows)
-	}
-
-	ready(main)
-
+func (s *darwinShell) runLoop(ctx context.Context) {
 	loopStopped := make(chan struct{})
 	go func() {
 		select {
@@ -435,14 +460,11 @@ func (s *darwinShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready f
 		}
 	}()
 
-	objc.Send(nsApp, objc.Sel("run")) // blocks until stopLoop fires
-
+	objc.Send(s.appID(), objc.Sel("run"))
 	close(loopStopped)
-	s.mu.Lock()
-	//gofastr:allow(deferreset) the reset follows the process-lifetime AppKit run loop on the main thread; any panic between the set and this reset is an unrecovered crash that ends the process, so no later caller can observe the stale flag
-	s.running = false
-	s.mu.Unlock()
+}
 
+func (s *darwinShell) closeAllWindows() {
 	s.mu.Lock()
 	wins := make([]*darwinWindow, 0, len(s.windows))
 	for _, dw := range s.windows {
@@ -456,8 +478,6 @@ func (s *darwinShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready f
 			objc.Send(win, objc.Sel("close"))
 		}
 	}
-	activeShell.Store(nil)
-	return nil
 }
 
 func windowLaunchOrder(style desktop.WindowStyle) (selector string, activate bool) {
@@ -876,8 +896,7 @@ func (w *darwinWindow) withLiveWindow(fn func(objc.ID)) error {
 
 func (w *darwinWindow) Focus() error {
 	return w.withLiveWindow(func(win objc.ID) {
-		objc.Send(win, objc.Sel("makeKeyAndOrderFront:"), 0)
-		objc.Send(w.shell.appID(), objc.Sel("activateIgnoringOtherApps:"), 1)
+		w.shell.bringForward(win)
 	})
 }
 
