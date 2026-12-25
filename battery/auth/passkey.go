@@ -107,6 +107,8 @@ var (
 	ErrPasskeyExists = errors.New("auth: passkey already registered")
 	// ErrPasskeyLimit means the user already holds the most passkeys allowed.
 	ErrPasskeyLimit = errors.New("auth: passkey limit reached")
+	// ErrPasskeyLast means the passkey is the user's only one and has to stay.
+	ErrPasskeyLast = errors.New("auth: the last passkey has to stay")
 )
 
 // PasskeyStore stores passkeys; AddPasskey refuses duplicates and RecordPasskeyUse is a compare-and-swap.
@@ -123,6 +125,12 @@ type PasskeyStore interface {
 	DeletePasskey(ctx context.Context, userID string, id []byte) (bool, error)
 	// DeletePasskeysForUser removes every passkey the user has.
 	DeletePasskeysForUser(ctx context.Context, userID string) (int, error)
+}
+
+// PasskeyLastKeeper is a PasskeyStore that PasskeyConfig.RequiredFor can run on.
+type PasskeyLastKeeper interface {
+	// DeletePasskeyButLast is DeletePasskey, except that it returns ErrPasskeyLast for the user's only passkey, counting and deleting atomically.
+	DeletePasskeyButLast(ctx context.Context, userID string, id []byte) (bool, error)
 }
 
 // MemoryPasskeyStore is an in-memory PasskeyStore for development and tests.
@@ -225,6 +233,23 @@ func (m *MemoryPasskeyStore) DeletePasskey(_ context.Context, userID string, id 
 	}
 	delete(m.creds, string(id))
 	return true, nil
+}
+
+// DeletePasskeyButLast implements PasskeyLastKeeper.
+func (m *MemoryPasskeyStore) DeletePasskeyButLast(_ context.Context, userID string, id []byte) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.creds[string(id)]
+	if !ok || c.UserID != userID {
+		return false, nil
+	}
+	for _, have := range m.creds {
+		if have.UserID == userID && string(have.ID) != string(id) {
+			delete(m.creds, string(id))
+			return true, nil
+		}
+	}
+	return false, ErrPasskeyLast
 }
 
 // DeletePasskeysForUser implements PasskeyStore.
@@ -1089,26 +1114,30 @@ func (p *PasskeyPlugin) deleteHandler(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, http.StatusNotFound, reasonPasskeyNotFound)
 		return
 	}
-	if len(existing) == 1 {
-		required, err := p.HasTwoFactorEnabled(r.Context(), sess.UserID)
-		if err != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reason2faLookupFailed)
-			return
-		}
-		if required {
-			writeAuthError(w, r, http.StatusConflict, reasonPasskeyLast)
-			return
-		}
+	required, err := p.HasTwoFactorEnabled(r.Context(), sess.UserID)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reason2faLookupFailed)
+		return
+	}
+	if required && len(existing) == 1 {
+		writeAuthError(w, r, http.StatusConflict, reasonPasskeyLast)
+		return
 	}
 	if !p.steppedUp(w, r, sess, existing, body.Proof) {
 		return
 	}
-	deleted, err := p.store.DeletePasskey(r.Context(), sess.UserID, f["id"])
-	if err != nil {
+	drop := p.store.DeletePasskey
+	if keeper, ok := p.store.(PasskeyLastKeeper); ok && required {
+		drop = keeper.DeletePasskeyButLast
+	}
+	switch deleted, err := drop(r.Context(), sess.UserID, f["id"]); {
+	case errors.Is(err, ErrPasskeyLast):
+		writeAuthError(w, r, http.StatusConflict, reasonPasskeyLast)
+		return
+	case err != nil:
 		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyDeleteFailed)
 		return
-	}
-	if !deleted {
+	case !deleted:
 		writeAuthError(w, r, http.StatusNotFound, reasonPasskeyNotFound)
 		return
 	}

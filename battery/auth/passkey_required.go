@@ -43,6 +43,9 @@ func (p *PasskeyPlugin) checkSecondStep(mgr *AuthManager) error {
 			return fmt.Errorf("auth: passkey plugin: PasskeyConfig.RequiredFor cannot run next to %q: a session records that a second factor passed, not which one, so either would stand in for the other; use one of them", name)
 		}
 	}
+	if _, keeps := p.store.(PasskeyLastKeeper); !keeps {
+		return fmt.Errorf("auth: passkey plugin: PasskeyConfig.RequiredFor needs a passkey store that implements auth.PasskeyLastKeeper, and %T does not", p.store)
+	}
 	store := mgr.SessionStore()
 	_, holds := store.(SessionPendingMarker)
 	_, releases := store.(SessionTwoFAMarker)

@@ -503,6 +503,7 @@ TwoFactorURL: "/sign-in/passkey",
 - The last passkey cannot be removed (`409`, `passkey_last`), and a password reset keeps them. For a lost device, let an administrator call `DeletePasskeysForUser` and end that person's sessions.
 - Sessions from before `RequiredFor` named the account keep working. End them, or refuse them with `auth.SessionManager(ctx)`, whose second result says whether the session passed its second step.
 - It cannot run beside `TwoFAPlugin`: a session records that a second step passed, not which. An error from `RequiredFor` refuses the sign-in.
+- A passkey store of your own also needs `PasskeyLastKeeper`: a delete that counts and refuses the last one.
 
 ## OAuth 2.0, OIDC & Sign in with Apple
 
