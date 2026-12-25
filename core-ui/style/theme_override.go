@@ -145,23 +145,17 @@ func writeScopeLines(b *strings.Builder, indent string, lines []string) {
 }
 
 // AllThemeOverridesCSS emits every registered override as a concatenated CSS
-// block.
+// block, themes with similar tokens next to each other.
 func AllThemeOverridesCSS() string {
 	all := AllThemeOverrides()
-	if len(all) == 0 {
-		return ""
+	blocks := make([]string, 0, len(all))
+	for h, t := range all {
+		blocks = append(blocks, ThemeOverrideCSS(h, t))
 	}
-	hashes := make([]string, 0, len(all))
-	for h := range all {
-		hashes = append(hashes, h)
-	}
-	sort.Strings(hashes)
-	var b strings.Builder
-	for i, h := range hashes {
-		if i > 0 {
-			b.WriteString("\n")
-		}
-		b.WriteString(ThemeOverrideCSS(h, all[h]))
-	}
-	return b.String()
+	slices.SortFunc(blocks, func(a, b string) int {
+		_, a, _ = strings.Cut(a, "{")
+		_, b, _ = strings.Cut(b, "{")
+		return strings.Compare(a, b)
+	})
+	return strings.Join(blocks, "\n")
 }

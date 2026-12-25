@@ -91,6 +91,11 @@ invariants:
     rule: A theme override with a dark palette paints the scheme of the nearest data-color-scheme ancestor however deep the schemes nest, and the page's own, forced or from the OS, when no ancestor below the root pins one.
     enforced_by:
       - test: framework/ui.TestThemedFollowsTheNearestScheme
+  - id: overrides-line-up-for-gzip
+    rule: AllThemeOverridesCSS orders overrides by their CSS, not their hash, and a light block lists its tokens in the base block's order, so repeats stay inside gzip's 32 KB window and the inlined head within its budget.
+    enforced_by:
+      - test: core-ui/style.TestThemeOverridesLineUpForGzip
+      - test: examples/site.TestLandingPagesFitFirstRoundTrip
   - id: motion-uses-theme-duration-and-easing-tokens
     rule: Component CSS reads animation durations and easings from Theme.Durations and Theme.Easings via var(--duration-*) and var(--easing-*) tokens rather than hard-coding literal transition timings or easing curves.
     enforced_by:
