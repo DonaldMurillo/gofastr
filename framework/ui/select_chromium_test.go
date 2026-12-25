@@ -23,7 +23,6 @@ import (
 // and a TextField in one page and compares the computed
 // background-color (and border colour) in both schemes.
 func TestSelectSharesTheFieldSurface(t *testing.T) {
-	t.Parallel()
 	page := Select(SelectConfig{
 		Name: "theme", Label: "Theme",
 		Options: []SelectOption{{Value: "system", Text: "Match this device", Selected: true}},

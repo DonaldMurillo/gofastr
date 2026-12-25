@@ -31,7 +31,6 @@ const dotsState = `(id) => {
 // testimonial carousel: scrolled to the third card, the first dot
 // still lit). Settling the scroll marks the slide at the track's start.
 func TestE2E_CarouselScrollMovesTheDots(t *testing.T) {
-	t.Parallel()
 	b := startBehaviorServer(t, carouselLayout+string(carouselHTML("swipe", 5, false)))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -56,7 +55,6 @@ func TestE2E_CarouselScrollMovesTheDots(t *testing.T) {
 // reach. The dots count positions, Next stops at the last one, and a
 // wider slide (one in view) brings every dot back.
 func TestE2E_CarouselDotsCountPositions(t *testing.T) {
-	t.Parallel()
 	b := startBehaviorServer(t, carouselLayout+`<div id="wrap" style="--w:200px">`+string(carouselHTML("pos", 6, false))+`</div>`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -89,7 +87,6 @@ func TestE2E_CarouselDotsCountPositions(t *testing.T) {
 // stay put: stepping on marked a slide whose dot is hidden. Rapid
 // clicks cannot show it, because the settle handler re-marks the end.
 func TestE2E_CarouselNextStopsAtLast(t *testing.T) {
-	t.Parallel()
 	b := startBehaviorServer(t, carouselLayout+`<div style="--w:200px">`+string(carouselHTML("last", 6, false))+`</div>`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -128,7 +125,6 @@ func TestE2E_CarouselNextStopsAtLast(t *testing.T) {
 // reached the last position and kept stepping onto hidden dots instead
 // of starting over. It wraps to the first position after the last.
 func TestE2E_CarouselRotationWraps(t *testing.T) {
-	t.Parallel()
 	slides := make([]CarouselSlide, 6)
 	for i := range slides {
 		slides[i] = CarouselSlide{Content: render.Text("Slide")}
@@ -161,7 +157,6 @@ func TestE2E_CarouselRotationWraps(t *testing.T) {
 // positions stopped one short and the last slide stayed half clipped
 // with no control left to reveal it. Only whole slides count as in view.
 func TestE2E_CarouselPeekReachesLastSlide(t *testing.T) {
-	t.Parallel()
 	b := startBehaviorServer(t, carouselLayout+`<div style="--w:240px">`+string(carouselHTML("peek", 6, false))+`</div>`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -190,7 +185,6 @@ func TestE2E_CarouselPeekReachesLastSlide(t *testing.T) {
 // also scrolls every ancestor: an auto-rotating carousel below the fold
 // pulled the page down to it (caught in review). Only the track moves.
 func TestE2E_CarouselRotationKeepsPage(t *testing.T) {
-	t.Parallel()
 	slides := make([]CarouselSlide, 3)
 	for i := range slides {
 		slides[i] = CarouselSlide{Content: render.Text("Slide")}
@@ -218,7 +212,6 @@ func TestE2E_CarouselRotationKeepsPage(t *testing.T) {
 // setActive clamp held it at the end. Next at the last position wraps
 // to the first.
 func TestE2E_CarouselLoopWrapsPositions(t *testing.T) {
-	t.Parallel()
 	b := startBehaviorServer(t, carouselLayout+`<div style="--w:200px">`+string(carouselHTML("lw", 6, true))+`</div>`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -245,7 +238,6 @@ func TestE2E_CarouselLoopWrapsPositions(t *testing.T) {
 // End jumped to the last slide, whose dot is hidden when several slides
 // are in view. It jumps to the last position.
 func TestE2E_CarouselEndKeyStopsAtLast(t *testing.T) {
-	t.Parallel()
 	b := startBehaviorServer(t, carouselLayout+`<div style="--w:200px">`+string(carouselHTML("end", 6, false))+`</div>`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -281,7 +273,6 @@ func TestE2E_CarouselEndKeyStopsAtLast(t *testing.T) {
 // 190px slides with a 20px gap fit two in 600px, not three, so six
 // slides have five positions.
 func TestE2E_CarouselCountsSlideGaps(t *testing.T) {
-	t.Parallel()
 	layout := `<style>[data-hui-carousel-track]{display:flex;gap:20px;width:600px;overflow-x:auto;scroll-snap-type:x mandatory}
 [data-hui-carousel-track]>*{flex:0 0 190px;scroll-snap-align:start}</style>`
 	b := startBehaviorServer(t, layout+string(carouselHTML("gap", 6, false)))
@@ -300,7 +291,6 @@ func TestE2E_CarouselCountsSlideGaps(t *testing.T) {
 // slide's start is nearer the offset: with 220px slides the end (720px)
 // sits nearer slide 3's start (660px) than slide 4's (880px).
 func TestE2E_CarouselScrollEndMarksLast(t *testing.T) {
-	t.Parallel()
 	b := startBehaviorServer(t, carouselLayout+`<div style="--w:220px">`+string(carouselHTML("tail", 6, false))+`</div>`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -324,7 +314,6 @@ func TestE2E_CarouselScrollEndMarksLast(t *testing.T) {
 // leading edge is its right one: scrolled two slides in with three in
 // view, the left edge would name slide 4.
 func TestE2E_CarouselRTLScrollMovesDots(t *testing.T) {
-	t.Parallel()
 	b := startBehaviorServer(t, carouselLayout+`<div dir="rtl" style="--w:200px">`+string(carouselHTML("rtl", 6, false))+`</div>`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -345,7 +334,6 @@ func TestE2E_CarouselRTLScrollMovesDots(t *testing.T) {
 // into fewer positions, would leave no dot lit. The mark moves back to
 // the last position.
 func TestE2E_CarouselResizeKeepsADotLit(t *testing.T) {
-	t.Parallel()
 	b := startBehaviorServer(t, carouselLayout+`<div id="rw">`+string(carouselHTML("rs", 6, false))+`</div>`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -371,7 +359,6 @@ func TestE2E_CarouselResizeKeepsADotLit(t *testing.T) {
 // and scrollLeft runs negative. Measured from the left edge, as in LTR,
 // Next moved the dot while the track never scrolled (caught in review).
 func TestE2E_CarouselRTLNextScrollsTrack(t *testing.T) {
-	t.Parallel()
 	b := startBehaviorServer(t, carouselLayout+`<div dir="rtl" style="--w:200px">`+string(carouselHTML("rtln", 6, false))+`</div>`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -395,7 +382,6 @@ func TestE2E_CarouselRTLNextScrollsTrack(t *testing.T) {
 // slides in view came out wrong: half scale showed two dots of four
 // and Next never reached the last slides (caught in review).
 func TestE2E_CarouselScaledCountsPositions(t *testing.T) {
-	t.Parallel()
 	b := startBehaviorServer(t, carouselLayout+`<div style="--w:200px;transform:scale(.5);transform-origin:0 0">`+
 		string(carouselHTML("half", 6, false))+`</div>`)
 	ctx := behaviorPage(t, b)
@@ -425,7 +411,6 @@ func TestE2E_CarouselScaledCountsPositions(t *testing.T) {
 // one's slides and dots as its own, so its Next marked an inner slide
 // and left its own track where it was (caught in review).
 func TestE2E_CarouselNestedStaysOwn(t *testing.T) {
-	t.Parallel()
 	slides := []CarouselSlide{{Content: carouselHTML("inner", 3, false)}}
 	for range 4 {
 		slides = append(slides, CarouselSlide{Content: render.Text("Outer")})

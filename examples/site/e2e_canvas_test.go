@@ -173,7 +173,6 @@ func TestCanvasDemoSaysWhatItCounted(t *testing.T) {
 }
 
 func TestCanvasDemoRoutes(t *testing.T) {
-	t.Parallel()
 	r := router.New()
 	mountCanvasDemo(r)
 	for path, want := range map[string]string{
