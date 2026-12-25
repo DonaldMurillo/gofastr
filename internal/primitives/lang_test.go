@@ -477,3 +477,59 @@ func TestLanguageAdapterAdversarialCases(t *testing.T) {
 		t.Fatalf("Rust enum variant or multiline pub fn change missed:\nbase=%s\nenum=%s\nfn=%s", ra, rb, rc)
 	}
 }
+
+func TestLanguageAdapterAdversarialRound2(t *testing.T) {
+	js := JSAdapter()
+	tsArrow := []byte("export const parseToken = <T>(\r\n  raw: string,\r\n): T => {\r\n  return JSON.parse(raw);\r\n};\r\nexport const formatDate = (d: Date): string => {\r\n  return d.toISOString();\r\n};\r\nexport const double = (n: number): number => n * 2;\r\nexport function afterArrow() {\r\n  return 1;\r\n}\r\n")
+	tsSpans := js.FuncSpans("a.ts", tsArrow)
+	wantTS := []FuncSpan{
+		{Name: "parseToken", Start: 1, End: 5},
+		{Name: "formatDate", Start: 6, End: 8},
+		{Name: "double", Start: 9, End: 9},
+		{Name: "afterArrow", Start: 10, End: 12},
+	}
+	if !slices.Equal(tsSpans, wantTS) {
+		t.Fatalf("TS arrow FuncSpans = %+v, want %+v", tsSpans, wantTS)
+	}
+
+	py := PythonAdapter()
+	pySrc := []byte("def verify_token(\r\n    raw: str,\r\n    strict: bool = True,\r\n) -> bool:\r\n    return raw.startswith('ok')\r\n\r\nclass AuthService(\r\n    BaseService,\r\n):\r\n    issuer: str\r\n    def check(self, raw: str) -> bool:\r\n        return True\r\n")
+	pySpans := py.FuncSpans("a.py", pySrc)
+	wantPy := []FuncSpan{
+		{Name: "verify_token", Start: 1, End: 5},
+		{Name: "AuthService", Start: 7, End: 12},
+		{Name: "AuthService.check", Start: 11, End: 12},
+	}
+	if !slices.Equal(pySpans, wantPy) {
+		t.Fatalf("Python multiline FuncSpans = %+v, want %+v", pySpans, wantPy)
+	}
+	pyFields, _ := py.APISurface(TriggerStructField, pySrc)
+	if !strings.Contains(pyFields, "AuthService.issuer:str") {
+		t.Fatalf("Python multiline class fields missing: %q", pyFields)
+	}
+	pyAPI, _ := py.APISurface(TriggerExportedAPI, pySrc)
+	if !strings.Contains(pyAPI, "AuthService.def check(self, raw: str) -> bool:") {
+		t.Fatalf("Python multiline class method missing from API surface: %q", pyAPI)
+	}
+
+	rs := RustAdapter()
+	rsImpl := []byte("impl<T> CacheStore<T>\r\nwhere\r\n    T: std::fmt::Debug,\r\n{\r\n    pub fn evict(&mut self) {\r\n        let _ = 1;\r\n    }\r\n}\r\n")
+	if spans := rs.FuncSpans("lib.rs", rsImpl); len(spans) != 1 || spans[0].Name != "CacheStore.evict" || spans[0].End != 7 {
+		t.Fatalf("Rust impl multiline where span mismatch: %+v", spans)
+	}
+	rsStructA := []byte("pub struct Cache<T>\r\nwhere\r\n    T: Eq,\r\n{\r\n    pub cap: usize,\r\n}\r\n")
+	rsStructB := []byte("pub struct Cache<T>\r\nwhere\r\n    T: Eq,\r\n{\r\n    pub cap: usize,\r\n    pub ttl: u64,\r\n}\r\n")
+	sa, _ := rs.APISurface(TriggerStructField, rsStructA)
+	sb, _ := rs.APISurface(TriggerStructField, rsStructB)
+	if sa == "" || sa == sb || strings.Contains(sa, "T: Eq") {
+		t.Fatalf("Rust struct multiline where fields mismatch: A=%q B=%q", sa, sb)
+	}
+	rsTraitA := []byte("pub trait Store {\n    fn get(&self, key: &str) -> Option<String>;\n}\n")
+	rsTraitB := []byte("pub trait Store {\n    fn get(&self, key: &str) -> Option<String>;\n    fn del(&mut self, key: &str);\n}\n")
+	ta, _ := rs.APISurface(TriggerExportedAPI, rsTraitA)
+	tb, _ := rs.APISurface(TriggerExportedAPI, rsTraitB)
+	tf, _ := rs.APISurface(TriggerStructField, rsTraitA)
+	if ta == tb || tf != "" {
+		t.Fatalf("Rust pub trait surface mismatch: apiA=%q apiB=%q fields=%q", ta, tb, tf)
+	}
+}

@@ -210,7 +210,7 @@ func TestProjectRules(t *testing.T) {
 }
 ```
 
-For project-specific tests, inspect `reg.Primitives`, `reg.NorthStars`, `reg.NorthStarsOf(id)`, and `reg.Languages()` directly. `primitives.EnforcerKinds()` lists the supported `enforced_by` keys. `primitives.FindRoot()` locates the nearest `primitives/` beside either `go.mod` or `primitives.yml` and returns `primitives.ErrNoRegistry` when none exists.
+For project-specific tests, inspect `reg.Primitives`, `reg.NorthStars`, `reg.NorthStarsOf(id)`, `reg.Languages()`, and `reg.PlanWork` directly (using the re-exported `GraphVersion`, `Status*`, `Node*`, and `Edge*` constants). `primitives.EnforcerKinds()` lists the supported `enforced_by` keys. `primitives.FindRoot()` locates the nearest `primitives/` beside either `go.mod` or `primitives.yml` and returns `primitives.ErrNoRegistry` when none exists.
 
 ## Reviewing the change
 

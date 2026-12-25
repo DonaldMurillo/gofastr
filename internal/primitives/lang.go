@@ -471,6 +471,36 @@ func skipTripleQuoted(b []byte, start int, quote byte) int {
 	return len(b)
 }
 
+func splitLines(src []byte) []string {
+	return strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
+}
+
+func findBraceOpen(lines []string, start int, opts cCommentOpts) (int, bool) {
+	for i := start; i < len(lines); i++ {
+		if open, stop := scanLineBraceOpen([]byte(lines[i]), opts); open || stop {
+			return i, open
+		}
+	}
+	return -1, false
+}
+
+func scanLineBraceOpen(b []byte, opts cCommentOpts) (open, stop bool) {
+	for j := 0; j < len(b); {
+		if next, ok := skipCodeString(b, j, opts); ok {
+			j = next
+			continue
+		}
+		if b[j] == '{' {
+			return true, false
+		}
+		if b[j] == ';' {
+			return false, true
+		}
+		j++
+	}
+	return false, false
+}
+
 func braceBlockEnd(lines []string, startIdx int, opts cCommentOpts) int {
 	depth := 0
 	opened := false
@@ -565,15 +595,16 @@ func scanHeaderLine(b []byte, stopChar byte, opts cCommentOpts, paren *int) (str
 }
 
 var (
-	reJSFunc     = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
-	reJSArrow    = regexp.MustCompile(`^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>`)
-	reJSClass    = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
-	reJSMethod   = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|get|set)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
-	reJSPrivate  = regexp.MustCompile(`^\s*(?:private\b|#)`)
-	reJSType     = regexp.MustCompile(`^\s*(?:export\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
-	reJSExport   = regexp.MustCompile(`^\s*export\s+`)
-	reJSTest     = regexp.MustCompile(`(?:\.(?:test|spec)\.(?:[cm]?js|tsx?|jsx)$)`)
-	jsMethodSkip = []string{"if", "for", "while", "switch", "catch", "return", "new", "super", "function"}
+	reJSFunc       = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
+	reJSVarStart   = regexp.MustCompile(`^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?(.*)$`)
+	reJSIdentArrow = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*\s*=>`)
+	reJSClass      = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
+	reJSMethod     = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|get|set)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
+	reJSPrivate    = regexp.MustCompile(`^\s*(?:private\b|#)`)
+	reJSType       = regexp.MustCompile(`^\s*(?:export\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
+	reJSExport     = regexp.MustCompile(`^\s*export\s+`)
+	reJSTest       = regexp.MustCompile(`(?:\.(?:test|spec)\.(?:[cm]?js|tsx?|jsx)$)`)
+	jsMethodSkip   = []string{"if", "for", "while", "switch", "catch", "return", "new", "super", "function"}
 )
 
 type jsAdapter struct{}
@@ -595,42 +626,85 @@ func (jsAdapter) BlankComments(_ string, src []byte) []byte {
 }
 
 func (a jsAdapter) FuncSpans(_ string, src []byte) []FuncSpan {
-	lines := strings.Split(string(a.BlankComments("", src)), "\n")
+	lines := splitLines(a.BlankComments("", src))
 	var out []FuncSpan
 	curClass := ""
 	classEnd, methodEnd := 0, 0
-	for i, line := range lines {
+	for i := 0; i < len(lines); i++ {
 		lineNo := i + 1
 		if lineNo > classEnd {
 			curClass = ""
 		}
-		if m := reJSClass.FindStringSubmatch(line); m != nil {
+		if m := reJSClass.FindStringSubmatch(lines[i]); m != nil {
 			curClass = m[1]
-			classEnd = braceBlockEnd(lines, i, jsCommentOpts)
+			classEnd = jsDeclBlockEnd(lines, i)
 			methodEnd = 0
 			out = append(out, FuncSpan{Name: curClass, Start: lineNo, End: classEnd})
 			continue
 		}
-		classForMethod := ""
-		if curClass != "" && lineNo > methodEnd {
-			classForMethod = curClass
-		}
-		if nm := jsSpanName(line, classForMethod); nm != "" {
-			end := braceBlockEnd(lines, i, jsCommentOpts)
-			out = append(out, FuncSpan{Name: nm, Start: lineNo, End: end})
-			if classForMethod != "" && strings.HasPrefix(nm, curClass+".") {
-				methodEnd = end
-			}
+		if sp, ok := jsNonClassSpan(lines, i, curClass, &methodEnd); ok {
+			out = append(out, sp)
 		}
 	}
 	return out
 }
 
+func jsNonClassSpan(lines []string, i int, curClass string, methodEnd *int) (FuncSpan, bool) {
+	lineNo := i + 1
+	if nm, end, ok := jsArrowSpan(lines, i); ok {
+		return FuncSpan{Name: nm, Start: lineNo, End: end}, true
+	}
+	classForMethod := ""
+	if curClass != "" && lineNo > *methodEnd {
+		classForMethod = curClass
+	}
+	nm := jsSpanName(lines[i], classForMethod)
+	if nm == "" {
+		return FuncSpan{}, false
+	}
+	end := jsDeclBlockEnd(lines, i)
+	if classForMethod != "" && strings.HasPrefix(nm, curClass+".") {
+		*methodEnd = end
+	}
+	return FuncSpan{Name: nm, Start: lineNo, End: end}, true
+}
+
+func jsDeclBlockEnd(lines []string, i int) int {
+	if openIdx, ok := findBraceOpen(lines, i, jsCommentOpts); ok {
+		return braceBlockEnd(lines, openIdx, jsCommentOpts)
+	}
+	return i + 1
+}
+
+func jsArrowSpan(lines []string, i int) (string, int, bool) {
+	m := reJSVarStart.FindStringSubmatch(lines[i])
+	if m == nil {
+		return "", 0, false
+	}
+	rhs := stripLeadingAngleGroup(strings.TrimSpace(m[2]))
+	if reJSIdentArrow.MatchString(rhs) {
+		return m[1], jsArrowEnd(lines, i), true
+	}
+	if !strings.HasPrefix(rhs, "(") {
+		return "", 0, false
+	}
+	header, endIdx := collectSigHeader(lines, i, '{', jsCommentOpts)
+	if !strings.Contains(header, "=>") {
+		return "", 0, false
+	}
+	return m[1], jsArrowEnd(lines, endIdx), true
+}
+
+func jsArrowEnd(lines []string, headerEnd int) int {
+	if openIdx, ok := findBraceOpen(lines, headerEnd, jsCommentOpts); ok {
+		return braceBlockEnd(lines, openIdx, jsCommentOpts)
+	}
+	return headerEnd + 1
+}
+
 func jsSpanName(line, curClass string) string {
-	for _, re := range []*regexp.Regexp{reJSFunc, reJSArrow} {
-		if m := re.FindStringSubmatch(line); m != nil {
-			return m[1]
-		}
+	if m := reJSFunc.FindStringSubmatch(line); m != nil {
+		return m[1]
 	}
 	if curClass != "" {
 		if nm := jsClassMethodName(line); nm != "" {
@@ -653,7 +727,7 @@ func (a jsAdapter) IndexSymbols(rel string, src []byte) []IndexedSymbol {
 }
 
 func (a jsAdapter) APISurface(trigger string, src []byte) (string, bool) {
-	lines := strings.Split(string(a.BlankComments("", src)), "\n")
+	lines := splitLines(a.BlankComments("", src))
 	switch trigger {
 	case TriggerExportedAPI:
 		return jsExportedSurface(lines), true
@@ -670,17 +744,21 @@ func jsExportedSurface(lines []string) string {
 		if !reJSExport.MatchString(lines[i]) {
 			continue
 		}
-		if m := reJSClass.FindStringSubmatch(lines[i]); m != nil && strings.Contains(lines[i], "{") {
-			items, end := jsExportedClassSurface(lines, i, m[1])
-			out = append(out, items...)
-			i = end - 1
-			continue
+		if m := reJSClass.FindStringSubmatch(lines[i]); m != nil {
+			if openIdx, ok := findBraceOpen(lines, i, jsCommentOpts); ok {
+				items, end := jsExportedClassSurface(lines, i, openIdx, m[1])
+				out = append(out, items...)
+				i = end - 1
+				continue
+			}
 		}
-		if reJSType.MatchString(lines[i]) && strings.Contains(lines[i], "{") {
-			end := braceBlockEnd(lines, i, jsCommentOpts)
-			out = append(out, normalizeBlockLines(lines[i:end]))
-			i = end - 1
-			continue
+		if reJSType.MatchString(lines[i]) {
+			if openIdx, ok := findBraceOpen(lines, i, jsCommentOpts); ok {
+				end := braceBlockEnd(lines, openIdx, jsCommentOpts)
+				out = append(out, normalizeBlockLines(lines[i:end]))
+				i = end - 1
+				continue
+			}
 		}
 		header, endIdx := collectSigHeader(lines, i, '{', jsCommentOpts)
 		out = append(out, header)
@@ -690,11 +768,11 @@ func jsExportedSurface(lines []string) string {
 	return strings.Join(out, "\n")
 }
 
-func jsExportedClassSurface(lines []string, start int, className string) ([]string, int) {
-	end := braceBlockEnd(lines, start, jsCommentOpts)
+func jsExportedClassSurface(lines []string, start, openIdx int, className string) ([]string, int) {
+	end := braceBlockEnd(lines, openIdx, jsCommentOpts)
 	header, _ := collectSigHeader(lines, start, '{', jsCommentOpts)
 	out := []string{header}
-	for j := start + 1; j < end-1; j++ {
+	for j := openIdx + 1; j < end-1; j++ {
 		if jsClassMethodName(lines[j]) == "" {
 			continue
 		}
@@ -702,7 +780,7 @@ func jsExportedClassSurface(lines []string, start int, className string) ([]stri
 		if !reJSPrivate.MatchString(lines[j]) {
 			out = append(out, className+"."+mHeader)
 		}
-		if bodyEnd := braceBlockEnd(lines, j, jsCommentOpts); bodyEnd > endIdx+1 {
+		if bodyEnd := jsDeclBlockEnd(lines, j); bodyEnd > endIdx+1 {
 			j = bodyEnd - 1
 		} else {
 			j = endIdx
@@ -735,12 +813,18 @@ func (pyAdapter) BlankComments(_ string, src []byte) []byte {
 	return blankHashComments(src)
 }
 
+func pyHeaderAndEnd(lines []string, start, baseIndent int) (string, int, int) {
+	header, headerEnd := collectSigHeader(lines, start, ':', cCommentOpts{})
+	return header, headerEnd, pyBlockEnd(lines, headerEnd, baseIndent)
+}
+
 func (a pyAdapter) FuncSpans(_ string, src []byte) []FuncSpan {
-	lines := strings.Split(string(a.BlankComments("", src)), "\n")
+	lines := splitLines(a.BlankComments("", src))
 	var out []FuncSpan
 	curClass := ""
 	classIndent := -1
-	for i, line := range lines {
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
 		indent := leadingSpaces(line)
 		if strings.TrimSpace(line) != "" && indent <= classIndent {
 			curClass = ""
@@ -749,7 +833,9 @@ func (a pyAdapter) FuncSpans(_ string, src []byte) []FuncSpan {
 		if m := rePyClass.FindStringSubmatch(line); m != nil {
 			curClass = m[2]
 			classIndent = len(m[1])
-			out = append(out, FuncSpan{Name: curClass, Start: i + 1, End: pyBlockEnd(lines, i, classIndent)})
+			_, headerEnd, end := pyHeaderAndEnd(lines, i, classIndent)
+			out = append(out, FuncSpan{Name: curClass, Start: i + 1, End: end})
+			i = headerEnd
 			continue
 		}
 		if m := rePyDef.FindStringSubmatch(line); m != nil {
@@ -757,7 +843,9 @@ func (a pyAdapter) FuncSpans(_ string, src []byte) []FuncSpan {
 			if curClass != "" && len(m[1]) > classIndent {
 				nm = curClass + "." + nm
 			}
-			out = append(out, FuncSpan{Name: nm, Start: i + 1, End: pyBlockEnd(lines, i, len(m[1]))})
+			_, headerEnd, end := pyHeaderAndEnd(lines, i, len(m[1]))
+			out = append(out, FuncSpan{Name: nm, Start: i + 1, End: end})
+			i = headerEnd
 		}
 	}
 	return out
@@ -780,7 +868,7 @@ func (a pyAdapter) IndexSymbols(rel string, src []byte) []IndexedSymbol {
 }
 
 func (a pyAdapter) APISurface(trigger string, src []byte) (string, bool) {
-	lines := strings.Split(string(a.BlankComments("", src)), "\n")
+	lines := splitLines(a.BlankComments("", src))
 	switch trigger {
 	case TriggerExportedAPI:
 		return pyExportedSurface(lines), true
@@ -803,9 +891,10 @@ func pyExportedSurface(lines []string) string {
 			out = append(out, header)
 			i = endIdx
 		} else if m := rePyClass.FindStringSubmatch(line); m != nil && !strings.HasPrefix(m[2], "_") {
-			out = append(out, strings.Join(strings.Fields(line), " "))
-			end := pyBlockEnd(lines, i, 0)
-			out = append(out, pyClassPublicMethods(m[2], lines[i+1:end])...)
+			header, headerEnd, end := pyHeaderAndEnd(lines, i, 0)
+			out = append(out, header)
+			out = append(out, pyClassPublicMethods(m[2], lines[headerEnd+1:end])...)
+			i = headerEnd
 		} else if rePyConst.MatchString(line) {
 			out = append(out, strings.Join(strings.Fields(line), " "))
 		}
@@ -844,12 +933,14 @@ func isPyPublicMethod(name string) bool {
 
 func pyClassFieldsSurface(lines []string) string {
 	var out []string
-	for i, line := range lines {
-		m := rePyClass.FindStringSubmatch(line)
+	for i := 0; i < len(lines); i++ {
+		m := rePyClass.FindStringSubmatch(lines[i])
 		if m == nil {
 			continue
 		}
-		out = append(out, pyBodyFields(m[2], lines[i+1:pyBlockEnd(lines, i, len(m[1]))])...)
+		_, headerEnd, end := pyHeaderAndEnd(lines, i, len(m[1]))
+		out = append(out, pyBodyFields(m[2], lines[headerEnd+1:end])...)
+		i = headerEnd
 	}
 	slices.Sort(out)
 	return strings.Join(out, "\n")
@@ -900,11 +991,12 @@ func pyBlockEnd(lines []string, startIdx, baseIndent int) int {
 }
 
 var (
-	reRsFn        = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsType      = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|type|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsFullBlock = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsIdent     = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)`)
-	reRsPub       = regexp.MustCompile(`^\s*pub\b`)
+	reRsFn         = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsType       = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|type|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsAPIBlock   = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsFieldBlock = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsIdent      = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)`)
+	reRsPub        = regexp.MustCompile(`^\s*pub\b`)
 )
 
 type rustAdapter struct{}
@@ -924,29 +1016,47 @@ func (rustAdapter) BlankComments(_ string, src []byte) []byte {
 }
 
 func (a rustAdapter) FuncSpans(_ string, src []byte) []FuncSpan {
-	lines := strings.Split(string(a.BlankComments("", src)), "\n")
+	lines := splitLines(a.BlankComments("", src))
 	var out []FuncSpan
 	curImpl := ""
 	implEnd := 0
-	for i, line := range lines {
+	for i := 0; i < len(lines); i++ {
 		lineNo := i + 1
 		if lineNo > implEnd {
 			curImpl = ""
 		}
-		if target := rustImplTarget(line); target != "" && strings.Contains(line, "{") {
+		if target, openIdx, ok := rustImplHeader(lines, i); ok {
 			curImpl = target
-			implEnd = braceBlockEnd(lines, i, rustCommentOpts)
+			implEnd = braceBlockEnd(lines, openIdx, rustCommentOpts)
+			i = openIdx
 			continue
 		}
-		if m := reRsFn.FindStringSubmatch(line); m != nil {
+		if m := reRsFn.FindStringSubmatch(lines[i]); m != nil {
 			nm := m[1]
 			if curImpl != "" {
 				nm = curImpl + "." + nm
 			}
-			out = append(out, FuncSpan{Name: nm, Start: lineNo, End: braceBlockEnd(lines, i, rustCommentOpts)})
+			end := lineNo
+			if openIdx, ok := findBraceOpen(lines, i, rustCommentOpts); ok {
+				end = braceBlockEnd(lines, openIdx, rustCommentOpts)
+			}
+			out = append(out, FuncSpan{Name: nm, Start: lineNo, End: end})
 		}
 	}
 	return out
+}
+
+func rustImplHeader(lines []string, i int) (string, int, bool) {
+	s := strings.TrimSpace(lines[i])
+	if !strings.HasPrefix(s, "impl") || (len(s) > 4 && isIdentByte(s[4])) {
+		return "", 0, false
+	}
+	openIdx, ok := findBraceOpen(lines, i, rustCommentOpts)
+	if !ok {
+		return "", 0, false
+	}
+	target := rustImplTarget(normalizeBlockLines(lines[i : openIdx+1]))
+	return target, openIdx, target != ""
 }
 
 func rustImplTarget(line string) string {
@@ -955,6 +1065,9 @@ func rustImplTarget(line string) string {
 		return ""
 	}
 	if idx := strings.IndexByte(s, '{'); idx >= 0 {
+		s = s[:idx]
+	}
+	if idx := strings.Index(s, " where "); idx >= 0 {
 		s = s[:idx]
 	}
 	s = strings.TrimSpace(strings.TrimPrefix(s, "impl"))
@@ -1011,7 +1124,7 @@ func indexSpanAndTypeSymbols(a LanguageAdapter, rel string, src []byte, typeRe *
 	if a.IsTestFile(rel) {
 		return nil
 	}
-	lines := strings.Split(string(a.BlankComments(rel, src)), "\n")
+	lines := splitLines(a.BlankComments(rel, src))
 	var out []IndexedSymbol
 	for _, sp := range a.FuncSpans(rel, src) {
 		out = append(out, IndexedSymbol{Name: sp.Name})
@@ -1025,12 +1138,12 @@ func indexSpanAndTypeSymbols(a LanguageAdapter, rel string, src []byte, typeRe *
 }
 
 func (a rustAdapter) APISurface(trigger string, src []byte) (string, bool) {
-	lines := strings.Split(string(a.BlankComments("", src)), "\n")
+	lines := splitLines(a.BlankComments("", src))
 	switch trigger {
 	case TriggerExportedAPI:
-		return braceExportedSurface(lines, reRsPub, reRsFullBlock, rustCommentOpts), true
+		return braceExportedSurface(lines, reRsPub, reRsAPIBlock, rustCommentOpts), true
 	case TriggerStructField:
-		return braceFieldsSurface(lines, reRsFullBlock, rustCommentOpts), true
+		return braceFieldsSurface(lines, reRsFieldBlock, rustCommentOpts), true
 	default:
 		return "", false
 	}
@@ -1042,11 +1155,13 @@ func braceExportedSurface(lines []string, exportRe, fullBlockRe *regexp.Regexp, 
 		if !exportRe.MatchString(lines[i]) {
 			continue
 		}
-		if fullBlockRe.MatchString(lines[i]) && strings.Contains(lines[i], "{") {
-			end := braceBlockEnd(lines, i, opts)
-			out = append(out, normalizeBlockLines(lines[i:end]))
-			i = end - 1
-			continue
+		if fullBlockRe.MatchString(lines[i]) {
+			if openIdx, ok := findBraceOpen(lines, i, opts); ok {
+				end := braceBlockEnd(lines, openIdx, opts)
+				out = append(out, normalizeBlockLines(lines[i:end]))
+				i = end - 1
+				continue
+			}
 		}
 		header, endIdx := collectSigHeader(lines, i, '{', opts)
 		out = append(out, header)
@@ -1060,11 +1175,15 @@ func braceFieldsSurface(lines []string, headRe *regexp.Regexp, opts cCommentOpts
 	var out []string
 	for i := 0; i < len(lines); i++ {
 		m := headRe.FindStringSubmatch(lines[i])
-		if m == nil || !strings.Contains(lines[i], "{") {
+		if m == nil {
 			continue
 		}
-		end := braceBlockEnd(lines, i, opts)
-		for _, bodyLine := range lines[i+1 : max(i+1, end-1)] {
+		openIdx, ok := findBraceOpen(lines, i, opts)
+		if !ok {
+			continue
+		}
+		end := braceBlockEnd(lines, openIdx, opts)
+		for _, bodyLine := range lines[openIdx+1 : max(openIdx+1, end-1)] {
 			if fld := strings.Join(strings.Fields(bodyLine), " "); fld != "" {
 				out = append(out, m[1]+"."+fld)
 			}

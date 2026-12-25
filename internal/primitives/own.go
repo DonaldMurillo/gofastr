@@ -182,7 +182,7 @@ func (c *Registry) matchWhereSites(file, pattern string) []MatchedSite {
 	scanLines := strings.Split(string(scan), "\n")
 	var out []MatchedSite
 	for idx, line := range scanLines {
-		if !re.MatchString(line) {
+		if !re.MatchString(strings.TrimSuffix(line, "\r")) {
 			continue
 		}
 		lineNo := idx + 1
