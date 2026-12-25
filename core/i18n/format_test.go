@@ -438,3 +438,92 @@ func TestPhraseParamsFormatNumbers(t *testing.T) {
 		}
 	}
 }
+
+// A chosen clock replaces the locale's in every style, and the locale's
+// own zone and date parts stay.
+func TestHourCycle(t *testing.T) {
+	at := inHourCycle
+	for _, tc := range []struct {
+		got, want string
+	}{
+		{Time(at("en", Hour24), sample, TimeShort), "14:05"},
+		{Time(at("en", Hour24), sample, TimeLong), "14:05:09 CET"},
+		{Time(at("en", Hour24), sample, TimeFull), "14:05:09 GMT+01:00"},
+		{DateTime(at("en", Hour24), sample, DateMedium, TimeShort), "Mar 5, 2026, 14:05"},
+		{Time(at("en", Hour12), sample, TimeShort), Time(inLocale("en"), sample, TimeShort)},
+		{Time(at("en", HourLocale), sample, TimeShort), Time(inLocale("en"), sample, TimeShort)},
+		{Time(at("en", HourCycle(9)), sample, TimeShort), Time(inLocale("en"), sample, TimeShort)},
+		{Time(at("de", Hour12), sample, TimeShort), "2:05\u202fPM"},
+		{Time(at("de", Hour24), sample, TimeMedium), "14:05:09"},
+		// Catalan's full pattern is 24-hour and quotes a literal 'h'.
+		{Time(at("ca", Hour24), sample, TimeFull), Time(inLocale("ca"), sample, TimeFull)},
+		{Time(at("ko", Hour24), sample, TimeLong), "14시 5분 9초 GMT+1"},
+		// CLDR's own 12-hour clock for Cameroon has no day period.
+		{Time(at("fr-CM", Hour12), sample, TimeShort), "2:05\u202fsoir"},
+		{Time(at("fr-CM", Hour12), sample, TimeMedium), "2:05:09\u202fsoir"},
+		// Bulgarian's 12-hour clock brings the unit its long pattern ends with.
+		{Time(at("bg", Hour12), sample, TimeMedium), "2:05:09 ч. pm"},
+		{Time(at("bg", Hour12), sample, TimeLong), "2:05:09 ч. pm Гринуич+1"},
+		{Time(at("bg", Hour12), sample, TimeFull), "2:05:09 ч. pm Гринуич+01:00"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("got %q want %q", tc.got, tc.want)
+		}
+	}
+	if got := ZoneName(inLocale("en"), sample.UTC()); got != "UTC" {
+		t.Errorf("ZoneName = %q, want UTC", got)
+	}
+}
+
+func inHourCycle(tag string, h HourCycle) context.Context {
+	return WithHourCycle(inLocale(tag), h)
+}
+
+func TestHourCycleInEveryLocale(t *testing.T) {
+	tables := loadCLDRTables()
+	for id, i := range tables.localeIndex {
+		if _, ok := tables.clockIndex[id]; !ok {
+			t.Errorf("%s has no clock patterns", id)
+		}
+		m := cldrMatch{loc: &tables.locales[i], id: id}
+		for _, h := range []HourCycle{Hour12, Hour24} {
+			for _, s := range []TimeStyle{TimeShort, TimeMedium, TimeLong, TimeFull} {
+				if p := m.timePattern(inHourCycle("en", h), s); !onClock(p, h) || twiceQuoted(p) {
+					t.Errorf("%s: clock %d style %d is %q", id, h, s, p)
+				}
+			}
+		}
+	}
+}
+
+// onClock reports whether p's hour is on h's clock, a 12-hour one with its day period.
+func onClock(p string, h HourCycle) bool {
+	fields := ""
+	for i, part := range strings.Split(p, "'") {
+		if i%2 == 0 {
+			fields += part
+		}
+	}
+	return strings.Contains(fields, "H") == (h == Hour24) && strings.ContainsAny(fields, "abB") == (h == Hour12) &&
+		!strings.Contains(p, "Hh") && !strings.Contains(p, "HHH")
+}
+
+// twiceQuoted reports whether p writes a quoted unit twice.
+func twiceQuoted(p string) bool {
+	parts := strings.Split(p, "'")
+	for i := 1; i < len(parts); i += 2 {
+		for j := i + 2; j < len(parts); j += 2 {
+			if parts[i] == parts[j] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestTimeWithoutContext(t *testing.T) {
+	//lint:ignore SA1012 a nil ctx has always meant the default locale
+	if got := Time(nil, sample, TimeShort); got != Time(context.Background(), sample, TimeShort) {
+		t.Errorf("Time without a ctx = %q", got)
+	}
+}

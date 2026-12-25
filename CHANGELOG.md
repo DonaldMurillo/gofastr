@@ -27,10 +27,27 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Choose how the admin shows times.** The account page has a time zone
+  (this browser, UTC or the app's) and a 12- or 24-hour clock, kept in that
+  browser. `admin.Config.Time` and `telemetryui.Config.Time` set the default.
+  `i18n.WithHourCycle` and `browserzone.With` do the same for your own pages.
+  See [Customizing the admin](framework/docs/content/admin.md#customizing-the-admin).
+
 - **`gofastr audit a11y --url` reports a second skip link.** Every page already
   starts with a link to the main content, so one in your layout makes keyboard
   users tab through two. The audit names yours as `duplicate-skip-link` and exits 1.
   Remove it, and set the words with `App.WithSkipLabel`.
+
+### Changed
+
+- **Admin and telemetry pages write times in the reader's browser zone**
+  instead of UTC. To keep UTC as the default, set
+  `Time: browserzone.Display{Zone: time.UTC}`; a reader can still choose
+  another zone. The audit log's From and To are still UTC days.
+
+- **BREAKING:** the phrase `i18nui.TelemetryUTC` is gone. Translate
+  `i18nui.TelemetryZoned`, `{{time}} {{zone}}`, instead, and write
+  `{{zone}}` for UTC in your translation of `ui.telemetry.chartPeak`.
 
 ### Fixed
 

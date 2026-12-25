@@ -15,6 +15,8 @@ type cldrTablesData struct {
 	pluralOnly     map[string][5]string
 	currencyDigits map[string]int
 	firstDay       map[string]time.Weekday
+	clockIndex     map[string]uint8
+	clocks         [][4]string
 }
 
 type japaneseEraStart struct {
@@ -146,6 +148,19 @@ func decodeCLDRTables(gz []byte) cldrTablesData {
 	for range nFD {
 		k := r.str()
 		out.firstDay[k] = time.Weekday(r.uvarint())
+	}
+
+	nCI := int(r.uvarint())
+	out.clockIndex = make(map[string]uint8, nCI)
+	for range nCI {
+		k := r.str()
+		out.clockIndex[k] = uint8(r.uvarint())
+	}
+
+	nClk := int(r.uvarint())
+	out.clocks = make([][4]string, nClk)
+	for i := range nClk {
+		r.strs(out.clocks[i][:])
 	}
 	return out
 }

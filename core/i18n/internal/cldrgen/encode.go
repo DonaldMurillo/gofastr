@@ -128,7 +128,32 @@ func encodeTablesBin(locales []string, records []record, sup *supplemental, mode
 		w.str(region)
 		w.uvarint(uint64(sup.firstDay[region]))
 	}
+
+	w.writeClocks(locales, records)
 	return w.finishGzip()
+}
+
+func (w *cldrBinWriter) writeClocks(locales []string, records []record) {
+	var uniqClocks [][4]string
+	clockIndex := make(map[string]uint64, len(locales))
+	for i, loc := range locales {
+		n := slices.Index(uniqClocks, records[i].clocks)
+		if n < 0 {
+			n = len(uniqClocks)
+			uniqClocks = append(uniqClocks, records[i].clocks)
+		}
+		clockIndex[strings.ToLower(loc)] = uint64(n)
+	}
+	clockKeys := slices.Sorted(maps.Keys(clockIndex))
+	w.uvarint(uint64(len(clockKeys)))
+	for _, k := range clockKeys {
+		w.str(k)
+		w.uvarint(clockIndex[k])
+	}
+	w.uvarint(uint64(len(uniqClocks)))
+	for i := range uniqClocks {
+		w.strs(uniqClocks[i][:])
+	}
 }
 
 func (w *cldrBinWriter) writeRecord(r *record) {

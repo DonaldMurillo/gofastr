@@ -57,6 +57,11 @@ invariants:
       - test: core/i18n.TestWeekdayNames
       - test: core/i18n.TestFirstWeekday
       - test: core/i18n.TestFirstWeekdayCLDR47
+  - id: chosen-clock-keeps-the-pattern
+    rule: Under WithHourCycle, Time and DateTime write every locale's times on the chosen 12- or 24-hour clock from CLDR's own patterns, and a pattern already on that clock is left as it is.
+    enforced_by:
+      - test: core/i18n.TestHourCycle
+      - test: core/i18n.TestHourCycleInEveryLocale
   - id: lists-and-names
     rule: List and ListOr join with the locale's CLDR list patterns, and LanguageName is the tag's endonym, adding the region where CLDR names a regional variant no differently.
     enforced_by:
