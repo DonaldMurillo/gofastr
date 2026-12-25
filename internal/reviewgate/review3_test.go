@@ -444,3 +444,35 @@ func TestPromptIncludesPrimitivesCheckPacket(t *testing.T) {
 		t.Fatalf("literal {primitives} inside diff was corrupted:\n%s", prompt)
 	}
 }
+
+// A long packet of rules is not cut short: the reviewer gets a file with all of it.
+func TestALongPacketIsSavedWhole(t *testing.T) {
+	script, _, _ := setup(t, [3]string{approve, approve, approve})
+	repo, save := t.TempDir(), t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod":                     "module example.test/m\n\ngo 1.24\n",
+		"primitives/x/primitive.yml": "primitive: x\n",
+		"cmd/primitives/main.go":     "package main\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n)\n\nfunc main() { fmt.Println(\"first\" + strings.Repeat(\" rule\", 10000) + \" last\") }\n",
+	} {
+		p := filepath.Join(repo, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("python3", "-c", "import sys, review3; print(review3.primitives_context(sys.argv[1], '', 'staged', sys.argv[2]))", repo, save)
+	cmd.Dir = filepath.Dir(script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	file := filepath.Join(save, "primitives.txt")
+	if !strings.Contains(string(out), "read the rest in the file "+file) || len(out) > 30000 {
+		t.Errorf("the prompt has %d characters and does not name %s", len(out), file)
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "first"+strings.Repeat(" rule", 10000)+" last" {
+		t.Errorf("the file holds %d characters: %v", len(b), err)
+	}
+}

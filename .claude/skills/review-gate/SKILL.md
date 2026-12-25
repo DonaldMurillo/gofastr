@@ -90,7 +90,10 @@ commit message which finding you rejected and why. Never use
    `git log --format='%h %s%n%n%b' <A>..<B>`, and `{diff}` the output of
    `git diff <range>` inside a diff fence. If the diff is over about
    120,000 characters, put `git diff --stat <range>` there instead, with
-   a line telling the reviewer to read the full diff with git.
+   a line telling the reviewer to read the full diff with git. `{primitives}`
+   is the output of `go run ./cmd/primitives check` with `--staged`,
+   `--base HEAD` or `--range <range>`. If that is over about 24,000
+   characters, save it to a file and name the file. Never cut it short.
 2. Start three reviewers. Give each one the filled prompt and nothing
    else: no conversation history, no summary of the change, no hint of
    what you suspect. Each must be able to read the repository and run
