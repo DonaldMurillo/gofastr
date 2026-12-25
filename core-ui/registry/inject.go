@@ -124,13 +124,19 @@ func commentEnd(html string, at int) int {
 	case strings.HasPrefix(html[body:], "->"):
 		return body + 2
 	}
-	end := -1
-	for _, closer := range []string{"-->", "--!>"} {
-		if i := strings.Index(html[body:], closer); i >= 0 && (end < 0 || body+i+len(closer) < end) {
-			end = body + i + len(closer)
+	for i := body; ; i++ {
+		dashes := strings.Index(html[i:], "--")
+		if dashes < 0 {
+			return -1
+		}
+		i += dashes
+		switch rest := html[i+2:]; {
+		case strings.HasPrefix(rest, ">"):
+			return i + 3
+		case strings.HasPrefix(rest, "!>"):
+			return i + 4
 		}
 	}
-	return end
 }
 
 // attrSpan is one attribute of a start tag, as offsets into the html it

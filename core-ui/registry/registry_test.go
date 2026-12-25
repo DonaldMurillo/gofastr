@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
@@ -521,5 +522,20 @@ func TestIsolateForTestHidesAndRestoresDataBlocks(t *testing.T) {
 	})
 	if got := DataBlocksHTML(); !strings.Contains(got, "gofastr-outer") || strings.Contains(got, "gofastr-inner") {
 		t.Fatalf("after restore: %s", got)
+	}
+}
+
+func TestTemplateScanIsLinearInComments(t *testing.T) {
+	for name, comment := range map[string]string{
+		"closed":     "<!-- a -->",
+		"closed --!": "<!-- a --!>",
+		"dashes":     "<!-- a - - -- b -->",
+	} {
+		page := "<template></template>" + strings.Repeat(comment+"<p>text</p>", 60000)
+		start := time.Now()
+		ScanSplit(page)
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("%s: 60000 comments took %v, want well under 2s", name, took)
+		}
 	}
 }
