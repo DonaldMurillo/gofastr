@@ -20,7 +20,7 @@ func Acquire(file string) (*os.File, error) {
 		return nil, err
 	}
 	name := filepath.Join(".gofastr", filepath.Base(file)+".lock")
-	lock, err := root.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := filelock.Create(root, name)
 	if err != nil {
 		return nil, err
 	}
