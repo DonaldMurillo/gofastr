@@ -110,6 +110,7 @@ invariants:
       - test: core/mcp.TestRequestMetaRefusals
   - id: request-meta-never-logged
     rule: "Values from a tools/call `_meta` are never logged, echoed in an error or used as an identity by core/mcp."
+    where: "RequestMeta|_meta|requestMeta"
     judge: "Does this change log, echo in an error message, persist, or authorize on a value read from a tools/call `_meta`?"
 decisions:
   - id: minimal-schema-validator

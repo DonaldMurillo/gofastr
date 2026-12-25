@@ -1,0 +1,393 @@
+package primitives
+
+import (
+	"bytes"
+	"fmt"
+	"go/ast"
+	"go/format"
+	"go/parser"
+	"go/token"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+)
+
+const (
+	ObligExtraTests = "extra_tests"
+	ObligCoChange   = "co_change"
+	ObligRunGen     = "run_gen"
+	ObligManualGate = "manual_gate"
+
+	TriggerAnyCode     = "any_code_changed"
+	TriggerExportedAPI = "exported_api_changed"
+	TriggerStructField = "struct_field_changed"
+
+	SurfaceVisualBrowser = "visual_browser"
+	SurfaceCrossOS       = "cross_os"
+	SurfaceHardware      = "hardware"
+)
+
+// Obligation is a typed, executable on-change obligation declared on a primitive.
+type Obligation struct {
+	Kind        string
+	When        string
+	Targets     []Ref
+	Command     string
+	VerifiedBy  Ref
+	Surface     string
+	Instruction string
+	Why         string
+	Line        int
+}
+
+// ObligationViolation reports a co_change obligation whose trigger fired while
+// none of its targets changed in the diff.
+type ObligationViolation struct {
+	Primitive string   `json:"primitive"`
+	Kind      string   `json:"kind"`
+	When      string   `json:"when"`
+	Targets   []string `json:"targets"`
+	Why       string   `json:"why"`
+	TriggerBy []string `json:"triggered_by"`
+}
+
+// ManualGateNotice reports a subjective manual/visual/cross-OS gate for a
+// changed primitive.
+type ManualGateNotice struct {
+	Primitive   string `json:"primitive"`
+	Surface     string `json:"surface"`
+	Instruction string `json:"instruction"`
+}
+
+func (l *linter) lintObligations(p *Primitive) {
+	for _, ob := range p.Obligations {
+		switch ob.Kind {
+		case ObligExtraTests:
+			l.lintExtraTestsOblig(ob)
+		case ObligCoChange:
+			l.lintCoChangeOblig(ob)
+		case ObligRunGen:
+			l.lintRunGenOblig(ob)
+		case ObligManualGate:
+			l.lintManualGateOblig(ob)
+		default:
+			l.errf(ob.Line, "obligation kind %q must be extra_tests, co_change, run_gen, or manual_gate", ob.Kind)
+		}
+	}
+}
+
+func (l *linter) lintExtraTestsOblig(ob Obligation) {
+	if len(ob.Targets) == 0 {
+		l.errf(ob.Line, "extra_tests obligation requires at least one target directory")
+	}
+	for _, ref := range ob.Targets {
+		if _, _, err := resolveGoPackage(l.c.fsys, strings.TrimSuffix(ref.Value, "/")); err != nil {
+			l.errf(ref.Line, "extra_tests target %v", err)
+		}
+	}
+}
+
+func (l *linter) lintCoChangeOblig(ob Obligation) {
+	if !slices.Contains([]string{TriggerAnyCode, TriggerExportedAPI, TriggerStructField}, ob.When) {
+		l.errf(ob.Line, "co_change when %q must be any_code_changed, exported_api_changed, or struct_field_changed", ob.When)
+	}
+	if len(ob.Targets) == 0 {
+		l.errf(ob.Line, "co_change obligation requires at least one target path")
+	}
+	for _, ref := range ob.Targets {
+		files, err := l.expand(ref.Value)
+		if err != nil {
+			l.errf(ref.Line, "co_change target %q could not be read: %v", ref.Value, err)
+		} else if len(files) == 0 {
+			l.errf(ref.Line, "co_change target %q matches no file", ref.Value)
+		}
+	}
+}
+
+func (l *linter) lintRunGenOblig(ob Obligation) {
+	if ob.Command == "" {
+		l.errf(ob.Line, "run_gen obligation requires command")
+	}
+	if ob.VerifiedBy.Value == "" {
+		l.errf(ob.Line, "run_gen obligation requires verified_by (<package dir>.<TestName>)")
+		return
+	}
+	l.checkGoTestRef(Enforcer{Kind: KindTest, Ref: ob.VerifiedBy.Value, Line: ob.VerifiedBy.Line}, false)
+}
+
+func (l *linter) lintManualGateOblig(ob Obligation) {
+	if !slices.Contains([]string{SurfaceVisualBrowser, SurfaceCrossOS, SurfaceHardware}, ob.Surface) {
+		l.errf(ob.Line, "manual_gate surface %q must be visual_browser, cross_os, or hardware", ob.Surface)
+	}
+	if ob.Instruction == "" {
+		l.errf(ob.Line, "manual_gate obligation requires instruction")
+	}
+}
+
+// ExtraTestPackages returns repo-relative Go package directories that must be
+// vetted and tested in addition to the directly changed packages, collected from
+// extra_tests and run_gen.verified_by obligations of changed primitives.
+func (c *Registry) ExtraTestPackages(changed []string) []string {
+	dirs := map[string]bool{}
+	for _, p := range c.changedCodePrimitives(changed) {
+		for _, ob := range p.Obligations {
+			collectObligTestDirs(ob, dirs)
+		}
+	}
+	return slices.Sorted(maps.Keys(dirs))
+}
+
+func collectObligTestDirs(ob Obligation, dirs map[string]bool) {
+	if ob.Kind == ObligExtraTests {
+		for _, ref := range ob.Targets {
+			dirs[path.Clean(strings.TrimSuffix(ref.Value, "/"))] = true
+		}
+		return
+	}
+	if ob.Kind == ObligRunGen && ob.VerifiedBy.Value != "" {
+		if i := strings.LastIndex(ob.VerifiedBy.Value, "."); i > 0 {
+			dirs[path.Clean(ob.VerifiedBy.Value[:i])] = true
+		}
+	}
+}
+
+// ManualGates returns the subjective manual_gate obligations whose owning
+// primitive had non-test code changed.
+func (c *Registry) ManualGates(changed []string) []ManualGateNotice {
+	var out []ManualGateNotice
+	for _, p := range c.changedCodePrimitives(changed) {
+		for _, ob := range p.Obligations {
+			if ob.Kind == ObligManualGate {
+				out = append(out, ManualGateNotice{
+					Primitive:   p.ID,
+					Surface:     ob.Surface,
+					Instruction: ob.Instruction,
+				})
+			}
+		}
+	}
+	return out
+}
+
+// EvaluateCoChange checks every co_change obligation whose owning primitive has
+// changed code files, using AST diff inspection for exported_api_changed and
+// struct_field_changed triggers.
+func (c *Registry) EvaluateCoChange(changed []string, readBefore, readAfter func(string) ([]byte, error)) []ObligationViolation {
+	var violations []ObligationViolation
+	for _, p := range c.changedCodePrimitives(changed) {
+		owned := ownedChangedCode(p, changed)
+		for _, ob := range p.Obligations {
+			if ob.Kind != ObligCoChange || coChangeSatisfied(ob.Targets, changed) {
+				continue
+			}
+			triggers := matchingTriggerFiles(ob.When, owned, readBefore, readAfter)
+			if len(triggers) == 0 {
+				continue
+			}
+			violations = append(violations, ObligationViolation{
+				Primitive: p.ID,
+				Kind:      ob.Kind,
+				When:      ob.When,
+				Targets:   refValues(ob.Targets),
+				Why:       ob.Why,
+				TriggerBy: triggers,
+			})
+		}
+	}
+	return violations
+}
+
+func (c *Registry) changedCodePrimitives(changed []string) []*Primitive {
+	seen := map[string]bool{}
+	var out []*Primitive
+	for _, f := range changed {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		for _, p := range c.Chain(f) {
+			if !seen[p.ID] {
+				seen[p.ID] = true
+				out = append(out, p)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b *Primitive) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+func ownedChangedCode(p *Primitive, changed []string) []string {
+	var out []string
+	for _, f := range changed {
+		if !strings.HasSuffix(f, "_test.go") && p.Owns(f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func coChangeSatisfied(targets []Ref, changed []string) bool {
+	for _, f := range changed {
+		if matchAny(targets, f) {
+			return true
+		}
+	}
+	return false
+}
+
+func refValues(refs []Ref) []string {
+	out := make([]string, len(refs))
+	for i, r := range refs {
+		out[i] = r.Value
+	}
+	return out
+}
+
+func matchingTriggerFiles(when string, files []string, readBefore, readAfter func(string) ([]byte, error)) []string {
+	if when == TriggerAnyCode {
+		return files
+	}
+	var out []string
+	for _, f := range files {
+		if !strings.HasSuffix(f, ".go") {
+			continue
+		}
+		before, _ := readBefore(f)
+		after, _ := readAfter(f)
+		if astSurfaceChanged(when, before, after) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func astSurfaceChanged(when string, before, after []byte) bool {
+	switch when {
+	case TriggerExportedAPI:
+		return exportedAPISignature(before) != exportedAPISignature(after)
+	case TriggerStructField:
+		return structFieldsSignature(before) != structFieldsSignature(after)
+	default:
+		return true
+	}
+}
+
+func exportedAPISignature(src []byte) string {
+	if len(src) == 0 {
+		return ""
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "", src, parser.SkipObjectResolution)
+	if err != nil {
+		return string(src)
+	}
+	var items []string
+	for _, decl := range f.Decls {
+		items = append(items, exportedDeclLines(fset, decl)...)
+	}
+	slices.Sort(items)
+	return strings.Join(items, "\n")
+}
+
+func exportedDeclLines(fset *token.FileSet, decl ast.Decl) []string {
+	switch d := decl.(type) {
+	case *ast.FuncDecl:
+		if !d.Name.IsExported() {
+			return nil
+		}
+		stub := &ast.FuncDecl{Recv: d.Recv, Name: d.Name, Type: d.Type}
+		return []string{"func:" + formatASTNode(fset, stub)}
+	case *ast.GenDecl:
+		return exportedGenDeclLines(fset, d)
+	}
+	return nil
+}
+
+func exportedGenDeclLines(fset *token.FileSet, d *ast.GenDecl) []string {
+	var out []string
+	for _, sp := range d.Specs {
+		switch s := sp.(type) {
+		case *ast.TypeSpec:
+			if s.Name.IsExported() {
+				out = append(out, "type:"+s.Name.Name+"="+formatASTNode(fset, s.Type))
+			}
+		case *ast.ValueSpec:
+			out = append(out, exportedValueSpecLines(fset, d.Tok, s)...)
+		}
+	}
+	return out
+}
+
+func exportedValueSpecLines(fset *token.FileSet, tok token.Token, s *ast.ValueSpec) []string {
+	var out []string
+	for i, nm := range s.Names {
+		if !nm.IsExported() {
+			continue
+		}
+		val := ""
+		if tok == token.CONST && i < len(s.Values) {
+			val = "=" + formatASTNode(fset, s.Values[i])
+		}
+		out = append(out, fmt.Sprintf("%s:%s:%s%s", tok, nm.Name, formatASTNode(fset, s.Type), val))
+	}
+	return out
+}
+
+func structFieldsSignature(src []byte) string {
+	if len(src) == 0 {
+		return ""
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "", src, parser.SkipObjectResolution)
+	if err != nil {
+		return string(src)
+	}
+	var items []string
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.TYPE {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			ts, ok := sp.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok || st.Fields == nil {
+				continue
+			}
+			items = append(items, structFieldLines(fset, ts.Name.Name, st)...)
+		}
+	}
+	slices.Sort(items)
+	return strings.Join(items, "\n")
+}
+
+func structFieldLines(fset *token.FileSet, typeName string, st *ast.StructType) []string {
+	var out []string
+	for _, fld := range st.Fields.List {
+		tstr := formatASTNode(fset, fld.Type)
+		tag := ""
+		if fld.Tag != nil {
+			tag = fld.Tag.Value
+		}
+		if len(fld.Names) == 0 {
+			out = append(out, fmt.Sprintf("%s.<embed>:%s:%s", typeName, tstr, tag))
+			continue
+		}
+		for _, nm := range fld.Names {
+			out = append(out, fmt.Sprintf("%s.%s:%s:%s", typeName, nm.Name, tstr, tag))
+		}
+	}
+	return out
+}
+
+func formatASTNode(fset *token.FileSet, n ast.Node) string {
+	if n == nil {
+		return ""
+	}
+	var buf bytes.Buffer
+	_ = format.Node(&buf, fset, n)
+	return buf.String()
+}

@@ -6,11 +6,13 @@ code:
   - cmd/primitives/assurance.go
   - cmd/primitives/check.go
   - cmd/primitives/index.go
+  - cmd/primitives/plan.go
   - cmd/primitives/enforcement_test.go
   - cmd/primitives/main_test.go
   - cmd/primitives/about_test.go
   - cmd/primitives/assurance_test.go
   - cmd/primitives/check_test.go
+  - cmd/primitives/plan_test.go
   - cmd/primitives/project_test.go
 docs:
   - primitives/README.md
@@ -131,3 +133,9 @@ invariants:
     rule: assurance reports the verification tier breakdown (formal, property, example, judged) for the whole registry, a north star, or a primitive subtree, as text or JSON, and exits 2 on unknown targets or flags.
     enforced_by:
       - test: cmd/primitives.TestAssuranceCommand
+  - id: plan-compile-rule-and-obligations-cli
+    rule: plan and compile-rule emit WorkPlan and CompiledRule text or JSON (plan exiting 1 when blocked), check --staged enforces check DSL and co_change obligations from index blobs, judge prints matched where sites, and stop runs extra_tests packages from changed primitives.
+    enforced_by:
+      - test: cmd/primitives.TestPlanAndCompileRuleCLI
+      - test: cmd/primitives.TestCheckStagedBlocksCheckDSLAndCoChange
+      - test: cmd/primitives.TestStopRunsExtraTestsAndJudgePrintsWhereSites

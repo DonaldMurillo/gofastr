@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -67,6 +68,7 @@ func (l *linter) lintPrimitive(p *Primitive, owners map[string][]*Primitive) {
 			l.errf(ref.Line, "docs %q is not a file", ref.Value)
 		}
 	}
+	l.lintObligations(p)
 	l.imports(p)
 	for _, twin := range p.Twins {
 		l.twin(twin)
@@ -243,8 +245,25 @@ func (l *linter) checkInvariantBase(inv Invariant, seen map[string]bool) {
 	if inv.Judge != "" && !strings.HasSuffix(inv.Judge, "?") {
 		l.errf(inv.Line, "judge for %q must be a yes/no question where yes means a violation", inv.ID)
 	}
+	if inv.Where != "" {
+		l.checkInvariantWhere(inv)
+	}
 	for _, e := range inv.EnforcedBy {
+		if e.Kind == KindCheck {
+			l.lintCheckEnforcer(e, l.p, inv)
+			continue
+		}
 		l.enforcer(e)
+	}
+}
+
+func (l *linter) checkInvariantWhere(inv Invariant) {
+	if inv.Judge == "" {
+		l.errf(inv.Line, "where for %q requires a judge question", inv.ID)
+		return
+	}
+	if _, err := regexp.Compile(inv.Where); err != nil {
+		l.errf(inv.Line, "where for %q is not a valid regular expression: %v", inv.ID, err)
 	}
 }
 

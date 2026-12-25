@@ -45,13 +45,14 @@ type rulesSnapshot struct {
 	owner   string
 	code    []Ref
 	imports []ImportRule
+	obligs  []Obligation
 	invs    []Invariant
 	decs    []Decision
 }
 
 // DiffRules reports removed code entries, dropped or narrowed import bans,
-// changes to invariants and accepted decisions, and changes to project
-// checks, including disabling defaults.
+// dropped or narrowed obligations, changes to invariants and accepted
+// decisions, and changes to project checks, including disabling defaults.
 func DiffRules(rel string, before, after []byte) []RuleEdit {
 	if path.Clean(strings.ReplaceAll(rel, "\\", "/")) == ConfigFile {
 		return diffConfig(before, after)
@@ -64,6 +65,7 @@ func DiffRules(rel string, before, after []byte) []RuleEdit {
 	var edits []RuleEdit
 	edits = append(edits, diffRemovedCode(rel, prev.owner, prev.code, cur.code)...)
 	edits = append(edits, diffImports(rel, prev.owner, prev.imports, cur.imports)...)
+	edits = append(edits, diffObligations(rel, prev.owner, prev.obligs, cur.obligs)...)
 	edits = append(edits, diffInvariants(rel, prev.owner, prev.invs, cur.invs)...)
 	edits = append(edits, diffDecisions(rel, prev.owner, prev.decs, cur.decs)...)
 	return edits
@@ -177,7 +179,28 @@ func parseRulesSnapshot(rel string, src []byte) (rulesSnapshot, bool) {
 	if p == nil {
 		return rulesSnapshot{}, false
 	}
-	return rulesSnapshot{owner: p.ID, code: p.Code, imports: p.Imports, invs: p.Invariants, decs: p.Decisions}, true
+	return rulesSnapshot{owner: p.ID, code: p.Code, imports: p.Imports, obligs: p.Obligations, invs: p.Invariants, decs: p.Decisions}, true
+}
+
+func diffObligations(rel, owner string, before, after []Obligation) []RuleEdit {
+	cur := map[string]bool{}
+	for _, ob := range after {
+		cur[obligationKey(ob)] = true
+	}
+	var edits []RuleEdit
+	for _, ob := range before {
+		key := obligationKey(ob)
+		if !cur[key] {
+			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "obligation", ID: key, Change: "removed"})
+		}
+	}
+	return edits
+}
+
+func obligationKey(ob Obligation) string {
+	targets := refValues(ob.Targets)
+	slices.Sort(targets)
+	return strings.Join([]string{ob.Kind, ob.When, strings.Join(targets, ","), ob.Command, ob.VerifiedBy.Value, ob.Surface}, "|")
 }
 
 func northStarIDFromPath(clean string) (string, bool) {
@@ -202,7 +225,7 @@ func diffInvariants(rel, owner string, before, after []Invariant) []RuleEdit {
 			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "invariant", ID: prev.ID, Change: "removed"})
 			continue
 		}
-		if cur.Rule != prev.Rule || (prev.Judge != "" && cur.Judge != prev.Judge) || enforcerRemoved(prev.EnforcedBy, cur.EnforcedBy) || tierRank(cur.Tier()) > tierRank(prev.Tier()) || refRemoved(prev.Applies, cur.Applies) {
+		if cur.Rule != prev.Rule || (prev.Judge != "" && cur.Judge != prev.Judge) || (cur.Where != "" && cur.Where != prev.Where) || enforcerRemoved(prev.EnforcedBy, cur.EnforcedBy) || tierRank(cur.Tier()) > tierRank(prev.Tier()) || refRemoved(prev.Applies, cur.Applies) {
 			edits = append(edits, RuleEdit{File: rel, Owner: owner, Kind: "invariant", ID: prev.ID, Change: "edited"})
 		}
 	}

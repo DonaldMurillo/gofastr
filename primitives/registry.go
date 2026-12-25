@@ -2,7 +2,11 @@
 // The Go API and gofastr primitives use the same parser and checks.
 package primitives
 
-import registry "github.com/DonaldMurillo/gofastr/internal/primitives"
+import (
+	"io/fs"
+
+	registry "github.com/DonaldMurillo/gofastr/internal/primitives"
+)
 
 // ErrNoRegistry means no module in this checkout has a registry above the caller.
 var ErrNoRegistry = registry.ErrNoRegistry
@@ -13,6 +17,17 @@ func FindRoot() (string, error) { return registry.FindRoot() }
 // EnforcerKinds names the checks a registry can declare under enforced_by.
 func EnforcerKinds() []string { return registry.EnforcerKinds() }
 
+// ParseCheckSpec parses one canonical `check:` expression into a CheckSpec.
+func ParseCheckSpec(raw string) (CheckSpec, error) { return registry.ParseCheckSpec(raw) }
+
+// EvaluateCheck runs a parsed CheckSpec against files in fsys.
+func EvaluateCheck(fsys fs.FS, spec CheckSpec, defaultScope []string) []string {
+	return registry.EvaluateCheck(fsys, spec, defaultScope)
+}
+
+// BuildSymbolIndex indexes files, Go declarations, and Test* names in fsys.
+func BuildSymbolIndex(fsys fs.FS) *SymbolIndex { return registry.BuildSymbolIndex(fsys) }
+
 // Load opens the registry in root/primitives. Check both the returned parse
 // findings and reg.Lint() or reg.LintStrict(). On success defer reg.Close().
 func Load(root string) (*Registry, []Finding, error) {
@@ -20,25 +35,44 @@ func Load(root string) (*Registry, []Finding, error) {
 }
 
 type (
-	Registry        = registry.Registry
-	Finding         = registry.Finding
-	NorthStar       = registry.NorthStar
-	Primitive       = registry.Primitive
-	Ref             = registry.Ref
-	Decision        = registry.Decision
-	Rejected        = registry.Rejected
-	Invariant       = registry.Invariant
-	Enforcer        = registry.Enforcer
-	ImportRule      = registry.ImportRule
-	Twin            = registry.Twin
-	Site            = registry.Site
-	Applied         = registry.Applied
-	Check           = registry.Check
-	AboutResult     = registry.AboutResult
-	AboutNorthStar  = registry.AboutNorthStar
-	AboutPrimitive  = registry.AboutPrimitive
-	AboutDecision   = registry.AboutDecision
-	AssuranceReport = registry.AssuranceReport
+	Registry            = registry.Registry
+	Finding             = registry.Finding
+	NorthStar           = registry.NorthStar
+	Primitive           = registry.Primitive
+	Ref                 = registry.Ref
+	Decision            = registry.Decision
+	Rejected            = registry.Rejected
+	Invariant           = registry.Invariant
+	Enforcer            = registry.Enforcer
+	ImportRule          = registry.ImportRule
+	Obligation          = registry.Obligation
+	ObligationViolation = registry.ObligationViolation
+	ManualGateNotice    = registry.ManualGateNotice
+	Twin                = registry.Twin
+	Site                = registry.Site
+	Applied             = registry.Applied
+	Check               = registry.Check
+	MatchedSite         = registry.MatchedSite
+	CheckSpec           = registry.CheckSpec
+	AboutResult         = registry.AboutResult
+	AboutNorthStar      = registry.AboutNorthStar
+	AboutPrimitive      = registry.AboutPrimitive
+	AboutDecision       = registry.AboutDecision
+	AssuranceReport     = registry.AssuranceReport
+	IntentGraph         = registry.IntentGraph
+	GraphNode           = registry.GraphNode
+	GraphEdge           = registry.GraphEdge
+	NodeKind            = registry.NodeKind
+	NodeStatus          = registry.NodeStatus
+	EdgeKind            = registry.EdgeKind
+	EnvelopeTraits      = registry.EnvelopeTraits
+	SymbolIndex         = registry.SymbolIndex
+	WorkPlan            = registry.WorkPlan
+	WorkConflict        = registry.WorkConflict
+	SiblingHint         = registry.SiblingHint
+	SplitNudge          = registry.SplitNudge
+	PlanQuestion        = registry.PlanQuestion
+	CompiledRule        = registry.CompiledRule
 )
 
 const (
@@ -56,6 +90,7 @@ const (
 	KindModel                     = registry.KindModel
 	KindAnalyzer                  = registry.KindAnalyzer
 	KindContract                  = registry.KindContract
+	KindCheck                     = registry.KindCheck
 	KindMaxMarkdownFiles          = registry.KindMaxMarkdownFiles
 	KindMaxGoCommentPercent       = registry.KindMaxGoCommentPercent
 	KindMaxAgentsLines            = registry.KindMaxAgentsLines
@@ -66,4 +101,14 @@ const (
 	TierExample                   = registry.TierExample
 	TierProperty                  = registry.TierProperty
 	TierFormal                    = registry.TierFormal
+	ObligExtraTests               = registry.ObligExtraTests
+	ObligCoChange                 = registry.ObligCoChange
+	ObligRunGen                   = registry.ObligRunGen
+	ObligManualGate               = registry.ObligManualGate
+	TriggerAnyCode                = registry.TriggerAnyCode
+	TriggerExportedAPI            = registry.TriggerExportedAPI
+	TriggerStructField            = registry.TriggerStructField
+	SurfaceVisualBrowser          = registry.SurfaceVisualBrowser
+	SurfaceCrossOS                = registry.SurfaceCrossOS
+	SurfaceHardware               = registry.SurfaceHardware
 )

@@ -70,6 +70,8 @@ invariants:
       - test: framework/access.TestSweepAccessTransitionsSerialize
   - id: lock-order
     rule: transitionMu is always taken before fanoutMu or dirtyMu, never while holding either.
+    enforced_by:
+      - check: "lock_order(transitionMu < fanoutMu, dirtyMu) in framework/access/store.go"
     judge: Does this change acquire transitionMu while fanoutMu or dirtyMu is held?
   - id: delivery-only-marks-dirty
     rule: The fanout delivery callback only marks the role dirty and never reloads inline.

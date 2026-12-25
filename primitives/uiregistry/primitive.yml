@@ -72,9 +72,13 @@ invariants:
     judge: Does this change add a package-level registry to core-ui/registry without saving and restoring it in IsolateForTest?
   - id: one-theme-hash
     rule: Component CSS in core-ui/registry is keyed on style.ThemeHash, and the registry calls it rather than hashing a theme itself (served app.css theme variants are fingerprinted separately over the composed sheet in uihost.assets/variant-key-is-the-sheet).
+    enforced_by:
+      - check: "require_call(style.ThemeHash) in core-ui/registry/registry.go func=themeHash"
     judge: Does this change hash a theme in core-ui/registry some other way than style.ThemeHash?
   - id: package-lock-before-entry-lock
     rule: Where both are held, the package mutex is taken before an entry's mutex, and no entry method takes the package mutex.
+    enforced_by:
+      - check: "lock_order(mu < e.mu) in core-ui/registry/registry.go"
     judge: Does this change take core-ui/registry's package mutex while holding an Entry's mutex, or call a package-level registry function from an Entry method?
 decisions:
   - id: handle-based-registration

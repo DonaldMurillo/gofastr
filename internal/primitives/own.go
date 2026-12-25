@@ -1,7 +1,12 @@
 package primitives
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -96,43 +101,162 @@ func (c *Registry) TwinsOf(file string) []Twin {
 	return out
 }
 
+// MatchedSite is one concrete source line matching a judged invariant's where selector.
+type MatchedSite struct {
+	File    string `json:"file"`
+	Line    int    `json:"line"`
+	Func    string `json:"func,omitempty"`
+	Snippet string `json:"snippet"`
+}
+
 // Check is one judged question and the changed files it applies to.
 type Check struct {
-	Primitive string   `json:"primitive"`
-	Invariant string   `json:"invariant"`
-	Rule      string   `json:"rule"`
-	Question  string   `json:"question"`
-	Files     []string `json:"files"`
+	Primitive string        `json:"primitive"`
+	Invariant string        `json:"invariant"`
+	Rule      string        `json:"rule"`
+	Question  string        `json:"question"`
+	Where     string        `json:"where,omitempty"`
+	Files     []string      `json:"files"`
+	Sites     []MatchedSite `json:"sites,omitempty"`
 }
 
 // Checks lists the judge questions that apply to the changed files:
 // one per invariant on each file's owner chain or whose applies covers
-// the file, with its files grouped.
+// the file, with its files grouped. When an invariant sets where, only
+// files with at least one matching site are included.
 func (c *Registry) Checks(changed []string) []Check {
 	index := map[string]int{}
 	var out []Check
-	addID := func(ownerID string, inv Invariant, file string) {
-		if inv.Judge == "" {
-			return
-		}
-		key := ownerID + "/" + inv.ID
-		i, ok := index[key]
-		if !ok {
-			i = len(out)
-			index[key] = i
-			out = append(out, Check{Primitive: ownerID, Invariant: inv.ID, Rule: inv.Rule, Question: inv.Judge})
-		}
-		out[i].Files = append(out[i].Files, file)
-	}
 	for _, file := range changed {
 		for _, p := range c.Chain(file) {
 			for _, inv := range p.Invariants {
-				addID(p.ID, inv, file)
+				c.addCheckSite(p.ID, inv, file, index, &out)
 			}
 		}
 		for _, a := range c.AppliedTo(file) {
-			addID(a.OwnerID(), a.Invariant, file)
+			c.addCheckSite(a.OwnerID(), a.Invariant, file, index, &out)
 		}
 	}
 	return out
+}
+
+func (c *Registry) addCheckSite(ownerID string, inv Invariant, file string, index map[string]int, out *[]Check) {
+	if inv.Judge == "" {
+		return
+	}
+	var sites []MatchedSite
+	if inv.Where != "" {
+		sites = c.matchWhereSites(file, inv.Where)
+		if len(sites) == 0 {
+			return
+		}
+	}
+	key := ownerID + "/" + inv.ID
+	i, ok := index[key]
+	if !ok {
+		i = len(*out)
+		index[key] = i
+		*out = append(*out, Check{Primitive: ownerID, Invariant: inv.ID, Rule: inv.Rule, Question: inv.Judge, Where: inv.Where})
+	}
+	(*out)[i].Files = append((*out)[i].Files, file)
+	(*out)[i].Sites = append((*out)[i].Sites, sites...)
+}
+
+func (c *Registry) matchWhereSites(file, pattern string) []MatchedSite {
+	re, err := regexp.Compile(pattern)
+	if err != nil || c.fsys == nil {
+		return nil
+	}
+	src, err := fs.ReadFile(c.fsys, file)
+	if err != nil {
+		return nil
+	}
+	scan := src
+	if strings.HasSuffix(file, ".go") && !strings.Contains(pattern, "//") && !strings.Contains(pattern, "/*") {
+		scan = blankGoComments(file, src)
+	}
+	enclosing := goFuncLines(file, src)
+	origLines := strings.Split(string(src), "\n")
+	scanLines := strings.Split(string(scan), "\n")
+	var out []MatchedSite
+	for idx, line := range scanLines {
+		if !re.MatchString(line) {
+			continue
+		}
+		lineNo := idx + 1
+		snippet := strings.TrimSpace(line)
+		if idx < len(origLines) {
+			snippet = strings.TrimSpace(origLines[idx])
+		}
+		out = append(out, MatchedSite{
+			File:    file,
+			Line:    lineNo,
+			Func:    enclosingFuncAt(enclosing, lineNo),
+			Snippet: snippet,
+		})
+	}
+	return out
+}
+
+func blankGoComments(file string, src []byte) []byte {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, file, src, parser.ParseComments|parser.SkipObjectResolution)
+	if err != nil || len(f.Comments) == 0 {
+		return src
+	}
+	out := slices.Clone(src)
+	for _, cg := range f.Comments {
+		for _, c := range cg.List {
+			start := fset.Position(c.Pos()).Offset
+			end := fset.Position(c.End()).Offset
+			for i := max(0, start); i < min(end, len(out)); i++ {
+				if out[i] != '\n' {
+					out[i] = ' '
+				}
+			}
+		}
+	}
+	return out
+}
+
+type funcSpan struct {
+	name       string
+	start, end int
+}
+
+func goFuncLines(file string, src []byte) []funcSpan {
+	if !strings.HasSuffix(file, ".go") {
+		return nil
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, file, src, parser.SkipObjectResolution)
+	if err != nil {
+		return nil
+	}
+	var out []funcSpan
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		name := fn.Name.Name
+		if recv := recvTypeName(fn); recv != "" {
+			name = recv + "." + name
+		}
+		out = append(out, funcSpan{
+			name:  name,
+			start: fset.Position(fn.Pos()).Line,
+			end:   fset.Position(fn.End()).Line,
+		})
+	}
+	return out
+}
+
+func enclosingFuncAt(spans []funcSpan, line int) string {
+	for _, sp := range spans {
+		if line >= sp.start && line <= sp.end {
+			return sp.name
+		}
+	}
+	return ""
 }
