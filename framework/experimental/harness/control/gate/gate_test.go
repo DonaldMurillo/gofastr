@@ -18,16 +18,11 @@ func TestCheckHostOrigin(t *testing.T) {
 		hosts        []string
 		want         error
 	}{
-		{"127.0.0.1:9", "", hosts, nil},
-		{"127.0.0.1:9", "http://127.0.0.1:9", hosts, nil},
-		{"LOCALHOST:9", "HTTP://LOCALHOST:9", hosts, nil},
-		{"localho\u017ft:9", "", hosts, ErrHostRefused},
-		{"localhost:9", "http://localho\u017ft:9", hosts, ErrOriginRefused},
-		{"evil.example:9", "", hosts, ErrHostRefused},
-		{"127.0.0.1:9", "http://evil.example", hosts, ErrOriginRefused},
-		{"127.0.0.1:9", "null", hosts, ErrOriginRefused},
-		{"anything", "", nil, nil},
-		{"anything", "http://127.0.0.1:9", nil, nil},
+		{"127.0.0.1:9", "", hosts, nil}, {"127.0.0.1:9", "http://127.0.0.1:9", hosts, nil},
+		{"LOCALHOST:9", "HTTP://LOCALHOST:9", hosts, nil}, {"localho\u017ft:9", "", hosts, ErrHostRefused},
+		{"localhost:9", "http://localho\u017ft:9", hosts, ErrOriginRefused}, {"evil.example:9", "", hosts, ErrHostRefused},
+		{"127.0.0.1:9", "http://evil.example", hosts, ErrOriginRefused}, {"127.0.0.1:9", "null", hosts, ErrOriginRefused},
+		{"anything", "", nil, nil}, {"anything", "http://127.0.0.1:9", nil, nil},
 	} {
 		r := httptest.NewRequest("GET", "/", nil)
 		r.Host = tc.host
@@ -41,7 +36,7 @@ func TestCheckHostOrigin(t *testing.T) {
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Header.Set("Origin", "http://127.0.0.1:9")
 	if CheckHostOrigin(r, nil, nil) == nil {
-		t.Error("an empty AllowedOrigins admitted a browser Origin")
+		t.Error("empty AllowedOrigins admitted a browser Origin")
 	}
 }
 
@@ -52,7 +47,7 @@ func TestTokenSourceOrder(t *testing.T) {
 	}
 	r.Header.Set("Authorization", "Bearer b")
 	if Token(r) != "b" {
-		t.Error("Bearer does not win over the query")
+		t.Error("Bearer does not win over query")
 	}
 	r.Header.Set("X-Harness-Token", "x")
 	if Token(r) != "x" {
@@ -61,15 +56,13 @@ func TestTokenSourceOrder(t *testing.T) {
 	r = httptest.NewRequest("GET", "/", nil)
 	r.Header.Set("Authorization", "Basic abc")
 	if Token(r) != "" {
-		t.Error("a non-Bearer Authorization was read as a token")
+		t.Error("non-Bearer Authorization read as token")
 	}
 }
 
 func TestRevokedClosesOnFirstFailure(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	fail := make(chan struct{})
-	ch := Revoked(ctx, time.Millisecond, func() error {
+	ch := Revoked(t.Context(), time.Millisecond, func() error {
 		select {
 		case <-fail:
 			return errors.New("revoked")
@@ -79,32 +72,30 @@ func TestRevokedClosesOnFirstFailure(t *testing.T) {
 	})
 	select {
 	case <-ch:
-		t.Fatal("closed while the token still verifies")
+		t.Fatal("closed while token still verifies")
 	case <-time.After(20 * time.Millisecond):
 	}
 	close(fail)
 	select {
 	case <-ch:
 	case <-time.After(2 * time.Second):
-		t.Fatal("did not close once the token stopped verifying")
+		t.Fatal("did not close once token stopped verifying")
 	}
 }
 
 func TestRevokedNegativeIntervalIsAlreadyClosed(t *testing.T) {
-	ch := Revoked(context.Background(), -time.Second, func() error { return nil })
 	select {
-	case <-ch:
+	case <-Revoked(context.Background(), -time.Second, func() error { return nil }):
 	case <-time.After(50 * time.Millisecond):
-		t.Fatal("a negative recheck interval was read as the default instead of refused")
+		t.Fatal("negative recheck interval did not return closed channel")
 	}
 }
 
 func TestStreamEventsWithoutASeatOpensNothing(t *testing.T) {
-	rec := httptest.NewRecorder()
-	ch := make(chan control.EventEnvelope)
+	rec, ch := httptest.NewRecorder(), make(chan control.EventEnvelope)
 	close(ch)
 	StreamEvents(context.Background(), rec, rec, nil, ch, nil)
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" || rec.Header().Get("Content-Type") == "text/event-stream" {
-		t.Fatalf("a seatless stream answered %d with Content-Type %q", rec.Code, rec.Header().Get("Content-Type"))
+		t.Fatalf("seatless stream answered %d Content-Type %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 }

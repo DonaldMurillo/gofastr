@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -18,226 +17,137 @@ import (
 
 // Engine runs the agent loop for one session.
 type Engine struct {
-	Session  ids.SessionID
-	Bus      *Bus
-	Provider provider.Provider
-	Model    string
-
-	Dispatcher *Dispatcher
-	Middleware []RequestMiddleware
-
-	// History is the conversation so far, in provider message form.
-	History []provider.Message
-
-	// Tools is the tool catalog sent with every Request.
-	Tools []provider.ToolSchema
-
-	// Tree is the root cancellation node every turn's context derives from.
-	Tree *CancelTree
-
-	// OnTurnEnd, when set, runs just before TurnEnded is published.
-	OnTurnEnd func()
-
-	// MaxStreamBytesPerTurn caps one provider turn's buffered bytes; zero means DefaultMaxStreamBytesPerTurn.
-	MaxStreamBytesPerTurn int
+	Session               ids.SessionID
+	Bus                   *Bus
+	Provider              provider.Provider
+	Model                 string
+	Dispatcher            *Dispatcher
+	Middleware            []RequestMiddleware
+	History               []provider.Message
+	Tools                 []provider.ToolSchema
+	Tree                  *CancelTree
+	OnTurnEnd             func()
+	MaxStreamBytesPerTurn int // zero means DefaultMaxStreamBytesPerTurn
 }
 
 // NewEngine returns an Engine with a fresh root CancelTree.
 func NewEngine(session ids.SessionID, bus *Bus, p provider.Provider, model string, d *Dispatcher) *Engine {
-	return &Engine{
-		Session:    session,
-		Bus:        bus,
-		Provider:   p,
-		Model:      model,
-		Dispatcher: d,
-		Tree:       NewCancelTree(context.Background()),
-	}
+	return &Engine{Session: session, Bus: bus, Provider: p, Model: model, Dispatcher: d, Tree: NewCancelTree(context.Background())}
 }
 
 // RunTurn sends input to the provider and dispatches tool calls until the model stops calling tools, publishing every step to the bus.
 func (e *Engine) RunTurn(ctx context.Context, originator ids.ClientID, input []control.ContentBlock) error {
 	turnNo := countTurns(e.History) + 1
-	if _, err := e.Bus.Publish(control.TurnStarted{
-		Turn:       turnNo,
-		Originator: originator,
-		Content:    input,
-	}, originator); err != nil {
+	if _, err := e.Bus.Publish(control.TurnStarted{Turn: turnNo, Originator: originator, Content: input}, originator); err != nil {
 		return err
 	}
-	componentTimings := map[string]time.Duration{}
-	var toolTimings []control.ToolTimingEntry
-
+	timings, toolTimings, reason := map[string]time.Duration{}, []control.ToolTimingEntry(nil), "complete"
+	defer func() { e.publishTurnEnd(turnNo, reason, originator, timings, toolTimings) }()
 	e.History = append(e.History, provider.Message{Role: provider.RoleUser, Content: input})
-
-	innerIter := 0
-	cap := maxInnerLoopIterations
-	if isSubAgentCtx(ctx) {
-		cap = SubAgentMaxIterations
+	iterCap := maxInnerLoopIterations
+	if isSub, _ := ctx.Value(subAgentCtxKey{}).(bool); isSub {
+		iterCap = SubAgentMaxIterations
 	}
-	for {
-		innerIter++
-		if innerIter > cap {
-			_, _ = e.Bus.Publish(control.Error{
-				Reason: "IterationLimit",
-				Message: fmt.Sprintf("inner loop exceeded %d provider rounds: turn aborted to avoid runaway tool calls",
-					cap),
-			}, originator)
-			e.publishTurnEnd(turnNo, "iteration_limit", originator, componentTimings, toolTimings)
+	for iter := 1; ; iter++ {
+		if iter > iterCap {
+			publishErr(e.Bus, originator, "IterationLimit", fmt.Sprintf("inner loop exceeded %d provider rounds: turn aborted to avoid runaway tool calls", iterCap))
+			reason = "iteration_limit"
 			return nil
 		}
 		if err := ctx.Err(); err != nil {
-			e.publishTurnEnd(turnNo, "cancelled", originator, componentTimings, toolTimings)
+			reason = "cancelled"
 			return err
 		}
-
-		req := &provider.Request{
-			Model:    e.Model,
-			Messages: append([]provider.Message{}, e.History...),
-			Tools:    e.Tools,
-		}
-
-		base := func(ctx context.Context, r *provider.Request) (<-chan provider.StreamEvent, error) {
-			return e.Provider.Chat(ctx, r)
-		}
-		handler := ChainRequest(base, e.Middleware...)
-
-		providerStart := time.Now()
-		stream, err := handler(ctx, req)
+		summary, elapsed, err := e.runRound(ctx, originator)
+		timings["provider.chat"] += elapsed
 		if err != nil {
-			if ctx.Err() != nil {
-				e.publishTurnEnd(turnNo, "cancelled", originator, componentTimings, toolTimings)
-				return err
-			}
-			_, _ = e.Bus.Publish(control.Error{
-				Reason:  control.ReasonInvalidCommand,
-				Message: err.Error(),
-			}, originator)
-			e.publishTurnEnd(turnNo, "error", originator, componentTimings, toolTimings)
-			return err
-		}
-
-		summary, err := CollectStreamWithCap(ctx, e.Bus, originator, stream, e.MaxStreamBytesPerTurn)
-		componentTimings["provider.chat"] += time.Since(providerStart)
-		if err != nil {
-			reason := "error"
+			reason = "error"
 			if ctx.Err() != nil {
 				reason = "cancelled"
 			}
-			e.publishTurnEnd(turnNo, reason, originator, componentTimings, toolTimings)
 			return err
 		}
-
-		if summary.Usage.InputTokens > 0 || summary.Usage.OutputTokens > 0 {
-			usd := 0.0
-			if p, ok := provider.PricingForModel(e.Provider.Name(), e.Model); ok {
-				usd = provider.USDForUsage(p, summary.Usage)
-			}
-			_, _ = e.Bus.Publish(control.CostIncremented{
-				Provider:     e.Provider.Name(),
-				Model:        e.Model,
-				InputTokens:  summary.Usage.InputTokens,
-				OutputTokens: summary.Usage.OutputTokens,
-				CacheTokens:  summary.Usage.CacheReadTokens,
-				USD:          usd,
-			}, originator)
-		}
-
-		assistantContent := assistantContentFromSummary(summary)
-		e.History = append(e.History, provider.Message{
-			Role:    provider.RoleAssistant,
-			Content: assistantContent,
-		})
-
+		e.emitUsage(originator, summary.Usage)
+		e.History = append(e.History, provider.Message{Role: provider.RoleAssistant, Content: assistantContentFromSummary(summary)})
 		if len(summary.ToolUses) == 0 {
-			reason := "complete"
-			if summary.FinishReason == "length" {
-				reason = "length"
-			} else if summary.FinishReason == "yield" {
-				reason = "yield"
-			}
-			if summary.Text == "" && len(summary.Thinking) == 0 {
-				_, _ = e.Bus.Publish(control.Error{
-					Reason:  "EmptyResponse",
-					Message: "model returned no content (finish_reason=" + summary.FinishReason + ")",
-				}, originator)
-				reason = "empty"
-			}
-			e.publishTurnEnd(turnNo, reason, originator, componentTimings, toolTimings)
+			reason = e.finishReason(originator, summary)
 			return nil
 		}
-
-		results := make([]control.ContentBlock, len(summary.ToolUses))
-		timings := make([]control.ToolTimingEntry, len(summary.ToolUses))
-		callCtx := tool.WithSession(ctx, e.Session)
-		callCtx = tool.WithSpawner(callCtx, e)
-		callCtx = tool.WithRegistry(callCtx, e.Dispatcher.Registry())
-		var wg sync.WaitGroup
-		for i, tu := range summary.ToolUses {
-			wg.Add(1)
-			go func(i int, tu control.ToolUse) {
-				defer wg.Done()
-				callID, err := callIDFromToolUseID(tu.ID)
-				if err != nil {
-					callID = ids.NewCallID()
-				}
-				tStart := time.Now()
-				tr, dErr := e.Dispatcher.Dispatch(callCtx, originator, tool.ToolCall{
-					ID:    callID,
-					Name:  tu.Name,
-					Input: tu.Input,
-				})
-				timings[i] = control.ToolTimingEntry{
-					CallID:   callID,
-					Tool:     tu.Name,
-					Duration: time.Since(tStart),
-				}
-				if dErr != nil {
-					_, _ = e.Bus.Publish(control.Error{
-						Reason:  control.ReasonInvalidCommand,
-						Message: dErr.Error(),
-					}, originator)
-					results[i] = control.ContentBlock{
-						Type: "tool_result",
-						ToolResult: &control.ToolResultBlk{
-							ToolUseID: tu.ID,
-							Content:   []control.ContentBlock{{Type: "text", Text: dErr.Error()}},
-							IsError:   true,
-						},
-					}
-					return
-				}
-				results[i] = control.ContentBlock{
-					Type: "tool_result",
-					ToolResult: &control.ToolResultBlk{
-						ToolUseID: tu.ID,
-						Content:   capToolResultContent(tr.Content),
-						IsError:   tr.IsError,
-					},
-				}
-			}(i, tu)
-		}
-		wg.Wait()
-		toolTimings = append(toolTimings, timings...)
-		e.History = append(e.History, provider.Message{
-			Role:    provider.RoleUser,
-			Content: results,
-		})
+		results, rt := e.dispatchTools(ctx, originator, summary.ToolUses)
+		toolTimings = append(toolTimings, rt...)
+		e.History = append(e.History, provider.Message{Role: provider.RoleUser, Content: results})
 	}
 }
 
-func (e *Engine) publishTurnEnd(
-	turn int, reason string, originator ids.ClientID,
-	components map[string]time.Duration, toolTimings []control.ToolTimingEntry,
-) {
+func (e *Engine) runRound(ctx context.Context, originator ids.ClientID) (StreamSummary, time.Duration, error) {
+	req, start := &provider.Request{Model: e.Model, Messages: slices.Clone(e.History), Tools: e.Tools}, time.Now()
+	stream, err := ChainRequest(e.Provider.Chat, e.Middleware...)(ctx, req)
+	if err != nil {
+		if ctx.Err() == nil {
+			publishErr(e.Bus, originator, control.ReasonInvalidCommand, err.Error())
+		}
+		return StreamSummary{}, 0, err
+	}
+	summary, err := CollectStreamWithCap(ctx, e.Bus, originator, stream, e.MaxStreamBytesPerTurn)
+	return summary, time.Since(start), err
+}
+
+func (e *Engine) emitUsage(originator ids.ClientID, u provider.Usage) {
+	if u.InputTokens == 0 && u.OutputTokens == 0 {
+		return
+	}
+	var usd float64
+	if p, ok := provider.PricingForModel(e.Provider.Name(), e.Model); ok {
+		usd = provider.USDForUsage(p, u)
+	}
+	_, _ = e.Bus.Publish(control.CostIncremented{Provider: e.Provider.Name(), Model: e.Model, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CacheTokens: u.CacheReadTokens, USD: usd}, originator)
+}
+
+func (e *Engine) finishReason(originator ids.ClientID, s StreamSummary) string {
+	if s.Text == "" && len(s.Thinking) == 0 {
+		publishErr(e.Bus, originator, "EmptyResponse", "model returned no content (finish_reason="+s.FinishReason+")")
+		return "empty"
+	}
+	if s.FinishReason == "length" || s.FinishReason == "yield" {
+		return s.FinishReason
+	}
+	return "complete"
+}
+
+func (e *Engine) dispatchTools(ctx context.Context, originator ids.ClientID, uses []control.ToolUse) ([]control.ContentBlock, []control.ToolTimingEntry) {
+	results, timings := make([]control.ContentBlock, len(uses)), make([]control.ToolTimingEntry, len(uses))
+	callCtx := tool.WithRegistry(tool.WithSpawner(tool.WithSession(ctx, e.Session), e), e.Dispatcher.Registry())
+	var wg sync.WaitGroup
+	for i, tu := range uses {
+		wg.Go(func() { results[i], timings[i] = e.runOneTool(callCtx, originator, tu) })
+	}
+	wg.Wait()
+	return results, timings
+}
+
+func (e *Engine) runOneTool(ctx context.Context, originator ids.ClientID, tu control.ToolUse) (control.ContentBlock, control.ToolTimingEntry) {
+	callID, err := ids.ParseCall(tu.ID)
+	if err != nil {
+		callID = ids.NewCallID()
+	}
+	start := time.Now()
+	tr, dErr := e.Dispatcher.Dispatch(ctx, originator, tool.ToolCall{ID: callID, Name: tu.Name, Input: tu.Input})
+	timing, blk := control.ToolTimingEntry{CallID: callID, Tool: tu.Name, Duration: time.Since(start)}, control.ToolResultBlk{ToolUseID: tu.ID}
+	if dErr != nil {
+		publishErr(e.Bus, originator, control.ReasonInvalidCommand, dErr.Error())
+		blk.Content, blk.IsError = SimpleInput(dErr.Error()), true
+	} else {
+		blk.Content, blk.IsError = CapToolResultContent(tr.Content), tr.IsError
+	}
+	return control.ContentBlock{Type: "tool_result", ToolResult: &blk}, timing
+}
+
+func (e *Engine) publishTurnEnd(turn int, reason string, originator ids.ClientID, components map[string]time.Duration, toolTimings []control.ToolTimingEntry) {
 	if e.OnTurnEnd != nil {
 		e.OnTurnEnd()
 	}
 	_, _ = e.Bus.Publish(control.TurnEnded{Turn: turn, Reason: reason}, originator)
-	_, _ = e.Bus.Publish(control.TurnTiming{
-		Turn:       turn,
-		Components: components,
-		ToolCalls:  toolTimings,
-	}, originator)
+	_, _ = e.Bus.Publish(control.TurnTiming{Turn: turn, Components: components, ToolCalls: toolTimings}, originator)
 }
 
 func assistantContentFromSummary(s StreamSummary) []control.ContentBlock {
@@ -246,8 +156,7 @@ func assistantContentFromSummary(s StreamSummary) []control.ContentBlock {
 		out = append(out, control.ContentBlock{Type: "text", Text: s.Text})
 	}
 	for _, tu := range s.ToolUses {
-		c := tu // copy
-		out = append(out, control.ContentBlock{Type: "tool_use", ToolUse: &c})
+		out = append(out, control.ContentBlock{Type: "tool_use", ToolUse: &tu})
 	}
 	for _, th := range s.Thinking {
 		out = append(out, control.ContentBlock{Type: "thinking", Thinking: th})
@@ -259,39 +168,26 @@ func assistantContentFromSummary(s StreamSummary) []control.ContentBlock {
 func (e *Engine) Spawn(ctx context.Context, systemHint, userPrompt string) (string, error) {
 	originator := ids.NewClientID()
 	subBus := NewSubBus(e.Bus, string(originator))
+	defer subBus.Close()
 	subDisp := NewDispatcher(subBus, e.Dispatcher.Registry(), e.Dispatcher.mws...)
 	subDisp.refused = metaToolNames
 	sub := &Engine{
-		Session:    e.Session,
-		Bus:        subBus,
-		Provider:   e.Provider,
-		Model:      e.Model,
-		Dispatcher: subDisp,
-		Middleware: e.Middleware,
-		Tools:      stripMetaTools(e.Tools),
-		Tree:       NewCancelTree(ctx),
-		History:    nil, // fresh
+		Session: e.Session, Bus: subBus, Provider: e.Provider, Model: e.Model, Dispatcher: subDisp, Middleware: e.Middleware, Tree: NewCancelTree(ctx),
+		Tools:   slices.DeleteFunc(slices.Clone(e.Tools), func(t provider.ToolSchema) bool { return metaToolNames[t.Name] }),
+		History: []provider.Message{{Role: provider.RoleSystem, Content: SimpleInput(subAgentFocusHint)}},
 	}
-	defer subBus.Close()
-	sub.History = append(sub.History, provider.Message{
-		Role:    provider.RoleSystem,
-		Content: []control.ContentBlock{{Type: "text", Text: subAgentFocusHint}},
-	})
 	if systemHint != "" {
-		sub.History = append(sub.History, provider.Message{
-			Role:    provider.RoleSystem,
-			Content: []control.ContentBlock{{Type: "text", Text: systemHint}},
-		})
+		sub.History = append(sub.History, provider.Message{Role: provider.RoleSystem, Content: SimpleInput(systemHint)})
 	}
-	subCtx := tool.WithSpawnDepth(ctx, tool.SpawnDepthFromContext(ctx)+1)
-	subCtx = withSubAgentMark(subCtx)
-	if err := sub.RunTurn(subCtx, originator, []control.ContentBlock{
-		{Type: "text", Text: userPrompt},
-	}); err != nil {
+	subCtx := context.WithValue(tool.WithSpawnDepth(ctx, tool.SpawnDepthFromContext(ctx)+1), subAgentCtxKey{}, true)
+	if err := sub.RunTurn(subCtx, originator, SimpleInput(userPrompt)); err != nil {
 		return "", err
 	}
-	for _, m := range slices.Backward(sub.History) {
+	return lastAssistantText(sub.History), nil
+}
 
+func lastAssistantText(h []provider.Message) string {
+	for _, m := range slices.Backward(h) {
 		if m.Role != provider.RoleAssistant {
 			continue
 		}
@@ -302,61 +198,30 @@ func (e *Engine) Spawn(ctx context.Context, systemHint, userPrompt string) (stri
 			}
 		}
 		if b.Len() > 0 {
-			return b.String(), nil
+			return b.String()
 		}
 	}
-	return "", nil
+	return ""
 }
 
 type subAgentCtxKey struct{}
 
-func withSubAgentMark(ctx context.Context) context.Context {
-	return context.WithValue(ctx, subAgentCtxKey{}, true)
-}
+var metaToolNames = map[string]bool{"TaskList": true, "Agent": true}
 
-func isSubAgentCtx(ctx context.Context) bool {
-	v, _ := ctx.Value(subAgentCtxKey{}).(bool)
-	return v
-}
-
-var metaToolNames = map[string]bool{
-	"TaskList": true,
-	"Agent":    true,
-}
-
-func stripMetaTools(in []provider.ToolSchema) []provider.ToolSchema {
-	out := make([]provider.ToolSchema, 0, len(in))
-	for _, t := range in {
-		if metaToolNames[t.Name] {
-			continue
-		}
-		out = append(out, t)
-	}
-	return out
-}
-
-const maxInnerLoopIterations = 25
-
-// SubAgentMaxIterations caps the provider rounds of one sub-agent turn.
-const SubAgentMaxIterations = 8
-
-const subAgentFocusHint = "You are a focused sub-agent. Complete ONLY the specific task the parent asked for and return a concise summary (1-3 short paragraphs). Use at most 3-4 tool calls. Don't over-explore, don't re-plan, don't ask for clarification."
-
-const maxToolResultBytesPerBlock = 64 << 10 // 64 KiB
+const (
+	maxInnerLoopIterations = 25
+	// SubAgentMaxIterations caps the provider rounds of one sub-agent turn.
+	SubAgentMaxIterations      = 8
+	subAgentFocusHint          = "You are a focused sub-agent. Complete ONLY the specific task the parent asked for and return a concise summary (1-3 short paragraphs). Use at most 3-4 tool calls. Don't over-explore, don't re-plan, don't ask for clarification."
+	maxToolResultBytesPerBlock = 64 << 10
+)
 
 // CapToolResultContent cuts every text block over 64 KiB and appends a notice saying so.
 func CapToolResultContent(blocks []control.ContentBlock) []control.ContentBlock {
-	return capToolResultContent(blocks)
-}
-
-func capToolResultContent(blocks []control.ContentBlock) []control.ContentBlock {
-	out := make([]control.ContentBlock, len(blocks))
-	for i, b := range blocks {
-		out[i] = b
+	out := slices.Clone(blocks)
+	for i, b := range out {
 		if b.Type == "text" && len(b.Text) > maxToolResultBytesPerBlock {
-			out[i].Text = b.Text[:maxToolResultBytesPerBlock] +
-				fmt.Sprintf("\n\n[... engine-capped at %d bytes; tool returned %d total ...]",
-					maxToolResultBytesPerBlock, len(b.Text))
+			out[i].Text = b.Text[:maxToolResultBytesPerBlock] + fmt.Sprintf("\n\n[... engine-capped at %d bytes; tool returned %d total ...]", maxToolResultBytesPerBlock, len(b.Text))
 		}
 	}
 	return out
@@ -365,22 +230,11 @@ func capToolResultContent(blocks []control.ContentBlock) []control.ContentBlock 
 func countTurns(h []provider.Message) int {
 	n := 0
 	for _, m := range h {
-		if m.Role != provider.RoleUser {
-			continue
+		if m.Role == provider.RoleUser && (len(m.Content) == 0 || m.Content[0].Type != "tool_result") {
+			n++
 		}
-		if len(m.Content) > 0 && m.Content[0].Type == "tool_result" {
-			continue
-		}
-		n++
 	}
 	return n
-}
-
-func callIDFromToolUseID(s string) (ids.CallID, error) {
-	if id, err := ids.ParseCall(s); err == nil {
-		return id, nil
-	}
-	return "", errors.New("not a CallID")
 }
 
 // SimpleInput wraps text as one text content block.
@@ -390,21 +244,18 @@ func SimpleInput(text string) []control.ContentBlock {
 
 // FormatMessages renders history one message per line, for debugging.
 func FormatMessages(h []provider.Message) string {
-	b := make([]byte, 0, 256)
+	var b strings.Builder
 	for _, m := range h {
-		b = append(b, []byte(string(m.Role)+": ")...)
-		blob, err := json.Marshal(m.Content)
-		if err != nil {
-			blob = []byte("<unencodable: " + err.Error() + ">")
+		if blob, err := json.Marshal(m.Content); err != nil {
+			fmt.Fprintf(&b, "%s: <unencodable: %s>\n", m.Role, err)
+		} else {
+			fmt.Fprintf(&b, "%s: %s\n", m.Role, blob)
 		}
-		b = append(b, blob...)
-		b = append(b, '\n')
 	}
-	return string(b)
+	return b.String()
 }
 
 // String returns a short description of the Engine.
 func (e *Engine) String() string {
-	return fmt.Sprintf("Engine{session=%s, provider=%s, model=%s, turns=%d}",
-		e.Session, e.Provider.Name(), e.Model, countTurns(e.History))
+	return fmt.Sprintf("Engine{session=%s, provider=%s, model=%s, turns=%d}", e.Session, e.Provider.Name(), e.Model, countTurns(e.History))
 }

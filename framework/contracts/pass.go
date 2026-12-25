@@ -68,34 +68,17 @@ type Pass struct {
 // are recorded by [Pass.Unparsed]. Empty and incomplete passes remain
 // inspectable, but [Run] refuses to analyze them.
 func NewPass(root string, cfg *Config) (*Pass, error) {
-	abs, err := filepath.Abs(root)
+	abs, err := resolvePassRoot(root)
 	if err != nil {
-		return nil, fmt.Errorf("resolve root %q: %w", root, err)
-	}
-	info, err := os.Stat(abs)
-	if err != nil {
-		return nil, fmt.Errorf("read root %q: %w", root, err)
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("root %q is not a directory", root)
-	}
-	abs, err = filepath.EvalSymlinks(abs)
-	if err != nil {
-		return nil, fmt.Errorf("resolve root %q: %w", root, err)
+		return nil, err
 	}
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
 	p := &Pass{
-		Root:          abs,
-		ModulePath:    ReadModulePath(abs),
-		Config:        cfg,
-		fset:          token.NewFileSet(),
-		sources:       map[string][]byte{},
-		asts:          map[string]*ast.File{},
-		readFailures:  map[string]string{},
-		parseFailures: map[string]string{},
-		memo:          map[string]any{},
+		Root: abs, ModulePath: ReadModulePath(abs), Config: cfg,
+		fset: token.NewFileSet(), sources: map[string][]byte{}, asts: map[string]*ast.File{},
+		readFailures: map[string]string{}, parseFailures: map[string]string{}, memo: map[string]any{},
 	}
 	if err := p.discover(); err != nil {
 		return nil, err
@@ -103,145 +86,148 @@ func NewPass(root string, cfg *Config) (*Pass, error) {
 	return p, nil
 }
 
-func (p *Pass) discover() error {
-	err := sourcewalk.Walk(p.Root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if path == p.Root {
-				return fmt.Errorf("read root %q: %w", p.Root, err)
-			}
-			if d != nil && d.IsDir() {
-				if rel, relErr := filepath.Rel(p.Root, path); relErr == nil {
-					p.readFailures[filepath.ToSlash(rel)] = err.Error()
-				}
-				return fs.SkipDir
-			}
-			if strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".css") || IsScriptPath(path) {
-				if rel, relErr := filepath.Rel(p.Root, path); relErr == nil {
-					p.readFailures[filepath.ToSlash(rel)] = err.Error()
-				}
-			}
-			return nil
-		}
-		if d.IsDir() {
-			if path == p.Root {
-				return nil
-			}
-			if buildoutput.StaticExport(os.DirFS(path), ".") {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		isGo := strings.HasSuffix(path, ".go")
-		isCSS := strings.HasSuffix(path, ".css")
-		isScript := IsScriptPath(path)
-		if !isGo && !isCSS && !isScript {
-			return nil
-		}
-		rel, relErr := filepath.Rel(p.Root, path)
-		if relErr != nil {
-			return nil
-		}
-		rel = filepath.ToSlash(rel)
-		body, readErr := os.ReadFile(path)
-		if readErr != nil {
-			p.readFailures[rel] = readErr.Error()
-			return nil
-		}
-		p.sources[rel] = body
-		pkg := ""
-		if isGo {
-			pkg = ImportPathFor(p.ModulePath, p.Root, filepath.Dir(path))
-		}
-		p.files = append(p.files, SourceFile{
-			Rel:         rel,
-			Abs:         path,
-			IsTest:      isGo && strings.HasSuffix(rel, "_test.go"),
-			IsCSS:       isCSS,
-			IsScript:    isScript,
-			IsGenerated: IsGeneratedSource(body),
-			Package:     pkg,
-		})
-		return nil
-	})
+func resolvePassRoot(root string) (string, error) {
+	abs, err := filepath.Abs(root)
 	if err != nil {
+		return "", fmt.Errorf("resolve root %q: %w", root, err)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", fmt.Errorf("read root %q: %w", root, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("root %q is not a directory", root)
+	}
+	abs, err = filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", fmt.Errorf("resolve root %q: %w", root, err)
+	}
+	return abs, nil
+}
+
+func isAnalysablePath(path string) bool {
+	return strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".css") || IsScriptPath(path)
+}
+
+func (p *Pass) discover() error {
+	if err := sourcewalk.Walk(p.Root, p.discoverEntry); err != nil {
 		return err
 	}
 	sort.Slice(p.files, func(i, j int) bool { return p.files[i].Rel < p.files[j].Rel })
 	return nil
 }
 
-// Files returns every discovered Go file, in path order.
-func (p *Pass) Files() []SourceFile {
+func (p *Pass) discoverEntry(path string, d fs.DirEntry, err error) error {
+	if err != nil {
+		return p.handleWalkErr(path, d, err)
+	}
+	if d.IsDir() {
+		if path != p.Root && buildoutput.StaticExport(os.DirFS(path), ".") {
+			return fs.SkipDir
+		}
+		return nil
+	}
+	if !isAnalysablePath(path) {
+		return nil
+	}
+	return p.recordSourceFile(path)
+}
+
+func (p *Pass) handleWalkErr(path string, d fs.DirEntry, err error) error {
+	if path == p.Root {
+		return fmt.Errorf("read root %q: %w", p.Root, err)
+	}
+	if d != nil && d.IsDir() {
+		if rel, relErr := filepath.Rel(p.Root, path); relErr == nil {
+			p.readFailures[filepath.ToSlash(rel)] = err.Error()
+		}
+		return fs.SkipDir
+	}
+	if isAnalysablePath(path) {
+		if rel, relErr := filepath.Rel(p.Root, path); relErr == nil {
+			p.readFailures[filepath.ToSlash(rel)] = err.Error()
+		}
+	}
+	return nil
+}
+
+func (p *Pass) recordSourceFile(path string) error {
+	rel, relErr := filepath.Rel(p.Root, path)
+	if relErr != nil {
+		return nil
+	}
+	rel = filepath.ToSlash(rel)
+	body, readErr := os.ReadFile(path)
+	if readErr != nil {
+		p.readFailures[rel] = readErr.Error()
+		return nil
+	}
+	p.sources[rel] = body
+	isGo, isCSS, isScript := strings.HasSuffix(path, ".go"), strings.HasSuffix(path, ".css"), IsScriptPath(path)
+	pkg := ""
+	if isGo {
+		pkg = ImportPathFor(p.ModulePath, p.Root, filepath.Dir(path))
+	}
+	p.files = append(p.files, SourceFile{
+		Rel: rel, Abs: path, IsTest: isGo && strings.HasSuffix(rel, "_test.go"),
+		IsCSS: isCSS, IsScript: isScript, IsGenerated: IsGeneratedSource(body), Package: pkg,
+	})
+	return nil
+}
+
+func (p *Pass) filterFiles(keep func(SourceFile) bool) []SourceFile {
 	var out []SourceFile
 	for _, f := range p.files {
-		if f.IsCSS || f.IsScript {
-			continue
+		if keep(f) {
+			out = append(out, f)
 		}
-		out = append(out, f)
 	}
 	return out
+}
+
+// Files returns every discovered Go file, in path order.
+func (p *Pass) Files() []SourceFile {
+	return p.filterFiles(func(f SourceFile) bool { return !f.IsCSS && !f.IsScript })
 }
 
 // AppFiles returns the files analyzers care about by default: non-test,
 // non-generated Go source that configuration has not exempted.
 func (p *Pass) AppFiles() []SourceFile {
-	var out []SourceFile
-	for _, f := range p.files {
-		if f.IsCSS || f.IsScript || f.IsTest || f.IsGenerated || p.Config.ExemptPath(f.Rel) {
-			continue
-		}
-		out = append(out, f)
-	}
-	return out
+	return p.filterFiles(func(f SourceFile) bool {
+		return !f.IsCSS && !f.IsScript && !f.IsTest && !f.IsGenerated && !p.Config.ExemptPath(f.Rel)
+	})
 }
 
 // TestFiles returns non-generated _test.go files that configuration has
 // not exempted.
 func (p *Pass) TestFiles() []SourceFile {
-	var out []SourceFile
-	for _, f := range p.files {
-		if f.IsCSS || f.IsScript || !f.IsTest || f.IsGenerated || p.Config.ExemptPath(f.Rel) {
-			continue
-		}
-		out = append(out, f)
-	}
-	return out
+	return p.filterFiles(func(f SourceFile) bool {
+		return !f.IsCSS && !f.IsScript && f.IsTest && !f.IsGenerated && !p.Config.ExemptPath(f.Rel)
+	})
 }
 
 // StyleFiles returns the non-generated .css files configuration has not
 // exempted.
 func (p *Pass) StyleFiles() []SourceFile {
-	return p.styleFiles(false)
+	return p.filterFiles(func(f SourceFile) bool {
+		return f.IsCSS && !f.IsGenerated && !p.Config.ExemptPath(f.Rel)
+	})
 }
 
 // ExemptStyleFiles returns non-generated CSS covered by global path exemptions.
 func (p *Pass) ExemptStyleFiles() []SourceFile {
-	return p.styleFiles(true)
-}
-
-func (p *Pass) styleFiles(exempt bool) []SourceFile {
-	var out []SourceFile
-	for _, f := range p.files {
-		if !f.IsCSS || f.IsGenerated || p.Config.ExemptPath(f.Rel) != exempt {
-			continue
-		}
-		out = append(out, f)
-	}
-	return out
+	return p.filterFiles(func(f SourceFile) bool {
+		return f.IsCSS && !f.IsGenerated && p.Config.ExemptPath(f.Rel)
+	})
 }
 
 // ScriptFiles returns the JavaScript files configuration has not
 // exempted, minus generated and minified ones (a .min.* name, or a line
 // longer than 1000 bytes).
 func (p *Pass) ScriptFiles() []SourceFile {
-	var out []SourceFile
-	for _, f := range p.files {
-		if !f.IsScript || f.IsGenerated || p.Config.ExemptPath(f.Rel) || isMinifiedScript(f.Rel, p.sources[f.Rel]) {
-			continue
-		}
-		out = append(out, f)
-	}
-	return out
+	return p.filterFiles(func(f SourceFile) bool {
+		return f.IsScript && !f.IsGenerated && !p.Config.ExemptPath(f.Rel) && !isMinifiedScript(f.Rel, p.sources[f.Rel])
+	})
 }
 
 // IsScriptPath reports whether a path names a JavaScript source file.

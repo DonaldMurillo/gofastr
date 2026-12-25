@@ -1,6 +1,7 @@
 package framework
 
 import (
+	"cmp"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -20,16 +21,13 @@ func (a *App) resolveWellKnownBase(r *http.Request) string {
 	return strings.TrimRight(scheme+"://"+r.Host, "/")
 }
 
-func (a *App) wellKnownVaries() bool {
-	return strings.TrimRight(a.Config.BaseURL, "/") == ""
-}
+func (a *App) wellKnownVaries() bool { return strings.TrimRight(a.Config.BaseURL, "/") == "" }
 
 func (a *App) varyWellKnown(w http.ResponseWriter) {
-	if !a.wellKnownVaries() {
-		return
+	if a.wellKnownVaries() {
+		w.Header().Add("Vary", "Host")
+		w.Header().Add("Vary", "X-Forwarded-Proto")
 	}
-	w.Header().Add("Vary", "Host")
-	w.Header().Add("Vary", "X-Forwarded-Proto")
 }
 
 func (a *App) writeWellKnownJSON(w http.ResponseWriter, r *http.Request, doc any) {
@@ -72,15 +70,14 @@ func WithAPICatalog(entries ...APICatalogEntry) AppOption {
 		if e.ServiceDesc == "" && e.ServiceDoc == "" && e.Status == "" && e.Service == "" {
 			panic("framework.WithAPICatalog: at least one link target (ServiceDesc, ServiceDoc, Status, or Service) is required")
 		}
-		validateCatalogURL("Anchor", e.Anchor)
-		validateCatalogURL("ServiceDesc", e.ServiceDesc)
-		validateCatalogURL("ServiceDoc", e.ServiceDoc)
-		validateCatalogURL("Status", e.Status)
-		validateCatalogURL("Service", e.Service)
+		for _, f := range [][2]string{
+			{"Anchor", e.Anchor}, {"ServiceDesc", e.ServiceDesc}, {"ServiceDoc", e.ServiceDoc},
+			{"Status", e.Status}, {"Service", e.Service},
+		} {
+			validateCatalogURL(f[0], f[1])
+		}
 	}
-	return func(a *App) {
-		a.apiCatalog = append(a.apiCatalog, cloned...)
-	}
+	return func(a *App) { a.apiCatalog = append(a.apiCatalog, cloned...) }
 }
 
 func validateCatalogURL(field, raw string) {
@@ -113,30 +110,20 @@ func resolveCatalogURL(base, raw string) string {
 }
 
 func catalogLink(href, mediaType, fallbackType string) []map[string]any {
-	if mediaType == "" {
-		mediaType = fallbackType
-	}
-	return []map[string]any{{
-		"href": href,
-		"type": mediaType,
-	}}
+	return []map[string]any{{"href": href, "type": cmp.Or(mediaType, fallbackType)}}
 }
 
 func buildCatalogEntry(base string, e APICatalogEntry) map[string]any {
-	item := map[string]any{
-		"anchor": resolveCatalogURL(base, e.Anchor),
-	}
-	if e.ServiceDesc != "" {
-		item["service-desc"] = catalogLink(resolveCatalogURL(base, e.ServiceDesc), e.DescType, "application/vnd.oai.openapi+json;version=3.0")
-	}
-	if e.ServiceDoc != "" {
-		item["service-doc"] = catalogLink(resolveCatalogURL(base, e.ServiceDoc), e.DocType, "text/html")
-	}
-	if e.Status != "" {
-		item["status"] = catalogLink(resolveCatalogURL(base, e.Status), e.StatusType, "application/json")
-	}
-	if e.Service != "" {
-		item["service"] = catalogLink(resolveCatalogURL(base, e.Service), e.ServiceType, "application/json")
+	item := map[string]any{"anchor": resolveCatalogURL(base, e.Anchor)}
+	for _, spec := range []struct{ key, val, mt, fallback string }{
+		{"service-desc", e.ServiceDesc, e.DescType, "application/vnd.oai.openapi+json;version=3.0"},
+		{"service-doc", e.ServiceDoc, e.DocType, "text/html"},
+		{"status", e.Status, e.StatusType, "application/json"},
+		{"service", e.Service, e.ServiceType, "application/json"},
+	} {
+		if spec.val != "" {
+			item[spec.key] = catalogLink(resolveCatalogURL(base, spec.val), spec.mt, spec.fallback)
+		}
 	}
 	return item
 }
@@ -145,13 +132,9 @@ func (a *App) handleAPICatalog(w http.ResponseWriter, r *http.Request) {
 	base := a.resolveWellKnownBase(r)
 	var linkset []map[string]any
 	defaultAnchor := base + "/"
-	customOverridesDefault := false
-	for _, e := range a.apiCatalog {
-		if resolveCatalogURL(base, e.Anchor) == defaultAnchor {
-			customOverridesDefault = true
-			break
-		}
-	}
+	customOverridesDefault := slices.ContainsFunc(a.apiCatalog, func(e APICatalogEntry) bool {
+		return resolveCatalogURL(base, e.Anchor) == defaultAnchor
+	})
 	if len(a.Registry.All()) > 0 && !customOverridesDefault {
 		prefix := a.apiPrefix() // "" or "/api"
 		linkset = append(linkset, map[string]any{
@@ -165,24 +148,12 @@ func (a *App) handleAPICatalog(w http.ResponseWriter, r *http.Request) {
 		linkset = append(linkset, buildCatalogEntry(base, e))
 	}
 	w.Header().Set("Content-Type", "application/linkset+json")
-	a.writeWellKnownJSON(w, r, map[string]any{
-		"linkset": linkset,
-	})
+	a.writeWellKnownJSON(w, r, map[string]any{"linkset": linkset})
 }
 
 func (a *App) handleMCPServerCard(w http.ResponseWriter, r *http.Request) {
-	a.varyWellKnown(w)
-	b, err := json.MarshalIndent(a.buildMCPServerCard(r), "", "  ")
-	if err != nil {
-		slog.Warn("well-known: encode MCP server card", "error", err)
-		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-		return
-	}
 	w.Header().Set("Content-Type", "application/mcp-server-card+json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Write(b)
-	w.Write([]byte("\n"))
+	a.writeWellKnownJSON(w, r, a.buildMCPServerCard(r))
 }
 
 func (a *App) handleMCPCatalog(w http.ResponseWriter, r *http.Request) {
@@ -206,18 +177,12 @@ func (a *App) buildMCPServerCard(r *http.Request) map[string]any {
 		"name":        a.mcpCardName(),
 		"version":     version,
 		"description": a.mcpCardDescription(),
-		"remotes": []map[string]any{{
-			"type": "streamable-http",
-			"url":  base + "/mcp",
-		}},
+		"remotes":     []map[string]any{{"type": "streamable-http", "url": base + "/mcp"}},
 	}
 }
 
 func (a *App) mcpCardName() string {
-	app := strings.ToLower(a.Config.Name)
-	if app == "" {
-		app = "app"
-	}
+	app := cmp.Or(strings.ToLower(a.Config.Name), "app")
 	var b strings.Builder
 	for _, c := range app {
 		switch {
@@ -227,26 +192,11 @@ func (a *App) mcpCardName() string {
 			b.WriteRune('-')
 		}
 	}
-	s := b.String()
-	if s == "" {
-		s = "app"
-	}
-	return "io.gofastr/" + s
+	return "io.gofastr/" + cmp.Or(b.String(), "app")
 }
 
-func (a *App) mcpDisplayName() string {
-	if a.Config.Name != "" {
-		return a.Config.Name
-	}
-	return "GoFastr MCP"
-}
-
-func (a *App) mcpCardDescription() string {
-	if a.Config.Name != "" {
-		return a.Config.Name + " MCP server"
-	}
-	return "GoFastr MCP server"
-}
+func (a *App) mcpDisplayName() string     { return cmp.Or(a.Config.Name, "GoFastr MCP") }
+func (a *App) mcpCardDescription() string { return cmp.Or(a.Config.Name, "GoFastr") + " MCP server" }
 
 // AgentSkillEntry is one skill in /.well-known/agent-skills/index.json.
 type AgentSkillEntry struct {
@@ -268,9 +218,7 @@ func (a *App) handleAgentSkillsIndex(w http.ResponseWriter, r *http.Request) {
 	skills := make([]AgentSkillEntry, len(a.agentSkills))
 	copy(skills, a.agentSkills)
 	for i := range skills {
-		if skills[i].Type == "" {
-			skills[i].Type = "skill-md"
-		}
+		skills[i].Type = cmp.Or(skills[i].Type, "skill-md")
 	}
 	a.writeWellKnownJSON(w, r, map[string]any{
 		"$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
@@ -310,27 +258,23 @@ func (a *App) handleOAuthAuthorizationServer(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	doc := map[string]any{"issuer": cfg.Issuer}
-	set := func(k string, v string) {
-		if v != "" {
-			doc[k] = v
+	put(doc, "authorization_endpoint", cfg.AuthorizationEndpoint)
+	put(doc, "token_endpoint", cfg.TokenEndpoint)
+	put(doc, "introspection_endpoint", cfg.IntrospectionEndpoint)
+	put(doc, "userinfo_endpoint", cfg.UserinfoEndpoint)
+	put(doc, "jwks_uri", cfg.JwksURI)
+	for _, s := range []struct {
+		k string
+		v []string
+	}{
+		{"scopes_supported", cfg.ScopesSupported},
+		{"response_types_supported", cfg.ResponseTypesSupported},
+		{"grant_types_supported", cfg.GrantTypesSupported},
+		{"token_endpoint_auth_methods_supported", cfg.TokenEndpointAuthMethodsSupported},
+	} {
+		if len(s.v) > 0 {
+			doc[s.k] = s.v
 		}
-	}
-	set("authorization_endpoint", cfg.AuthorizationEndpoint)
-	set("token_endpoint", cfg.TokenEndpoint)
-	set("introspection_endpoint", cfg.IntrospectionEndpoint)
-	set("userinfo_endpoint", cfg.UserinfoEndpoint)
-	set("jwks_uri", cfg.JwksURI)
-	if len(cfg.ScopesSupported) > 0 {
-		doc["scopes_supported"] = cfg.ScopesSupported
-	}
-	if len(cfg.ResponseTypesSupported) > 0 {
-		doc["response_types_supported"] = cfg.ResponseTypesSupported
-	}
-	if len(cfg.GrantTypesSupported) > 0 {
-		doc["grant_types_supported"] = cfg.GrantTypesSupported
-	}
-	if len(cfg.TokenEndpointAuthMethodsSupported) > 0 {
-		doc["token_endpoint_auth_methods_supported"] = cfg.TokenEndpointAuthMethodsSupported
 	}
 	if ab := a.agentAuthBlock(r); ab != nil {
 		doc["agent_auth"] = ab

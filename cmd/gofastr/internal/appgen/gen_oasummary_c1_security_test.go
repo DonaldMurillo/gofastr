@@ -1,10 +1,9 @@
 package appgen
 
 import (
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"strings"
 	"testing"
-
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 )
 
 // Pins the 8-bit C1 hole in the OpenAPI→CLI summary guard, found by the

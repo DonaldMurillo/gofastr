@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,349 +33,131 @@ func TestHeadlessCatalogCoversEverySpec(t *testing.T) {
 			t.Errorf("headless spec %q appears %d times in headlessGroups, want 1", spec.Name, seen[spec.Name])
 		}
 	}
-
 	app := newTestApp(t)
 	for _, spec := range all {
 		path := headlessPath(spec.Name)
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.Host = "localhost:8083"
-		app.Router().ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s: got %d, want 200", path, rec.Code)
-		}
-		page := rec.Body.String()
+		page := appBody(t, app, path)
 		if strings.Count(page, "<h1") != 1 {
 			t.Errorf("%s: expected exactly 1 <h1>", path)
 		}
-		for _, anchor := range []string{"usage", "reference"} {
-			if !strings.Contains(page, `id="`+anchor+`"`) {
-				t.Errorf("%s: missing section #%s", path, anchor)
-			}
-		}
+		mustContain(t, path, page, `id="usage"`, `id="reference"`)
 	}
 }
 
 func TestHeadlessIndexFilters(t *testing.T) {
-	index := body(t, "/headless/")
-	for _, want := range []string{"Headless primitives", "Forms and inputs", "Search, lists and tables", "/headless/?group=data"} {
-		if !strings.Contains(index, want) {
-			t.Errorf("/headless/: missing %q", want)
-		}
-	}
-	filtered := body(t, "/headless/?group=data")
-	for _, want := range []string{"headless.Selection", "headless.SelectionItem", "headless.Table", "/headless/selection"} {
-		if !strings.Contains(filtered, want) {
-			t.Errorf("/headless/?group=data: missing %q", want)
-		}
-	}
-	searched := body(t, "/headless/?q=selection-signal")
-	if !strings.Contains(searched, "/headless/selection") {
-		t.Errorf("/headless/?q=selection-signal: expected Selection primitive match by hook")
-	}
-	empty := body(t, "/headless/?q=zzzznotaprimitive")
-	if !strings.Contains(empty, "No matching primitives") {
-		t.Errorf("/headless/?q=zzzznotaprimitive: expected empty state")
-	}
+	app := newTestApp(t)
+	mustContain(t, "/headless/", appBody(t, app, "/headless/"), "Headless primitives", "Forms and inputs", "Search, lists and tables", "/headless/?group=data")
+	mustContain(t, "/headless/?group=data", appBody(t, app, "/headless/?group=data"), "headless.Selection", "headless.SelectionItem", "headless.Table", "/headless/selection")
+	mustContain(t, "/headless/?q=selection-signal", appBody(t, app, "/headless/?q=selection-signal"), "/headless/selection")
+	mustContain(t, "/headless/?q=zzzznotaprimitive", appBody(t, app, "/headless/?q=zzzznotaprimitive"), "No matching primitives")
 }
 
 func TestHeadlessAndComponentCrossLinks(t *testing.T) {
-	btn := headlessButtonExample(`<svg viewBox="0 0 16 16"></svg>`)
-	if !strings.Contains(string(btn), `type="button"`) || !strings.Contains(string(btn), `target="_blank"`) || !strings.Contains(string(btn), `rel="noopener noreferrer"`) {
-		t.Fatalf("compiled headlessButtonExample missing expected button/external anchor markup:\n%s", btn)
-	}
-	cp := headlessCopyButtonExample()
-	if !strings.Contains(string(cp), `data-hui-copy-target="install-cmd"`) || !strings.Contains(string(cp), `data-hui-copy-label=""`) {
-		t.Fatalf("compiled headlessCopyButtonExample missing expected hooks:\n%s", cp)
-	}
-	fld := headlessFieldExample()
-	if !strings.Contains(string(fld), `aria-describedby="custom-domain-error custom-domain-hint"`) || !strings.Contains(string(fld), `data-hui-field-error=""`) {
-		t.Fatalf("compiled headlessFieldExample missing expected wiring:\n%s", fld)
-	}
-	inp := headlessInputExample()
-	if !strings.Contains(string(inp), `name="workspace_slug"`) || !strings.Contains(string(inp), `min="1"`) {
-		t.Fatalf("compiled headlessInputExample missing expected attributes:\n%s", inp)
-	}
-	tx := headlessTextareaExample()
-	if !strings.Contains(string(tx), `data-cui-autogrow=""`) || !strings.Contains(string(tx), `data-hui-json="Enter valid JSON"`) {
-		t.Fatalf("compiled headlessTextareaExample missing expected hooks:\n%s", tx)
-	}
-	pw := headlessPasswordExample()
-	if !strings.Contains(string(pw), `data-hui-reveal=""`) || !strings.Contains(string(pw), `data-hui-password=""`) {
-		t.Fatalf("compiled headlessPasswordExample missing expected hooks:\n%s", pw)
-	}
-	otp := headlessOneTimeCodeExample()
-	if !strings.Contains(string(otp), `data-hui-otp=""`) || !strings.Contains(string(otp), `data-hui-otp-cell="0"`) || !strings.Contains(string(otp), `data-hui-otp-input=""`) {
-		t.Fatalf("compiled headlessOneTimeCodeExample missing expected hooks:\n%s", otp)
-	}
-	ni := headlessNumberInputExample()
-	if !strings.Contains(string(ni), `data-hui-number-input-decrement=""`) || !strings.Contains(string(ni), `data-hui-number-input-for="worker-replicas"`) {
-		t.Fatalf("compiled headlessNumberInputExample missing expected hooks:\n%s", ni)
-	}
-	ig := headlessInputGroupExample()
-	if !strings.Contains(string(ig), `class="my-input-group"`) || !strings.Contains(string(ig), `aria-hidden="true"`) {
-		t.Fatalf("compiled headlessInputGroupExample missing expected structure:\n%s", ig)
-	}
-	ctr := headlessCounterExample()
-	if !strings.Contains(string(ctr), `data-hui-counter-value="4"`) || !strings.Contains(string(ctr), `data-hui-counter-animate=""`) {
-		t.Fatalf("compiled headlessCounterExample missing expected hooks:\n%s", ctr)
-	}
-	ch := headlessChoiceExample()
-	if !strings.Contains(string(ch), `data-hui-choice=""`) || !strings.Contains(string(ch), `name="weekly_digest"`) || !strings.Contains(string(ch), `type="radio"`) {
-		t.Fatalf("compiled headlessChoiceExample missing expected hooks:\n%s", ch)
-	}
-	grp := headlessGroupExample()
-	if !strings.Contains(string(grp), `<fieldset`) || !strings.Contains(string(grp), `data-required=""`) {
-		t.Fatalf("compiled headlessGroupExample missing expected structure:\n%s", grp)
-	}
-	sw := headlessSwitchExample()
-	if !strings.Contains(string(sw), `role="switch"`) || !strings.Contains(string(sw), `data-hui-choice=""`) {
-		t.Fatalf("compiled headlessSwitchExample missing expected hooks:\n%s", sw)
-	}
-	sl := headlessSelectExample()
-	if !strings.Contains(string(sl), `<select`) || !strings.Contains(string(sl), `name="role"`) {
-		t.Fatalf("compiled headlessSelectExample missing expected markup:\n%s", sl)
-	}
-	ms := headlessMultiSelectExample()
-	if !strings.Contains(string(ms), `data-hui-multiselect=""`) || !strings.Contains(string(ms), `data-hui-multiselect-chips=""`) {
-		t.Fatalf("compiled headlessMultiSelectExample missing expected hooks:\n%s", ms)
-	}
-	ti := headlessTagInputExample()
-	if !strings.Contains(string(ti), `data-hui-tag-input="keywords"`) || !strings.Contains(string(ti), `data-hui-tag-input-maxlength="24"`) {
-		t.Fatalf("compiled headlessTagInputExample missing expected hooks:\n%s", ti)
-	}
-	sld := headlessSliderExample()
-	if !strings.Contains(string(sld), `data-hui-slider=""`) || !strings.Contains(string(sld), `data-hui-slider-output=""`) {
-		t.Fatalf("compiled headlessSliderExample missing expected hooks:\n%s", sld)
-	}
-	rng := headlessRangeSliderExample()
-	if !strings.Contains(string(rng), `data-hui-range-slider=""`) || !strings.Contains(string(rng), `data-hui-range-slider-low=""`) {
-		t.Fatalf("compiled headlessRangeSliderExample missing expected hooks:\n%s", rng)
-	}
-	rt := headlessRatingExample()
-	if !strings.Contains(string(rt), `role="radiogroup"`) || !strings.Contains(string(rt), `name="score"`) {
-		t.Fatalf("compiled headlessRatingExample missing expected structure:\n%s", rt)
-	}
-	clr := headlessColorExample()
-	if !strings.Contains(string(clr), `data-hui-color=""`) || !strings.Contains(string(clr), `data-hui-affix-swatch=""`) {
-		t.Fatalf("compiled headlessColorExample missing expected hooks:\n%s", clr)
-	}
-	dp := headlessDatePickerExample()
-	if !strings.Contains(string(dp), `data-hui-datepicker=""`) || !strings.Contains(string(dp), `data-hui-datepicker-range-mode=""`) {
-		t.Fatalf("compiled headlessDatePickerExample missing expected hooks:\n%s", dp)
-	}
-	dpm := headlessDatePickerMonthExample("2026-12")
-	if !strings.Contains(string(dpm), `data-hui-datepicker-grid="2026-12"`) || !strings.Contains(string(dpm), `2026-12-01`) {
-		t.Fatalf("compiled headlessDatePickerMonthExample missing expected markup:\n%s", dpm)
-	}
-	frm := headlessFormExample(headlessValidationSummaryExample(), headlessFieldsetExample(`<input name="x">`), `<button type="submit">Save</button>`)
-	if !strings.Contains(string(frm), `data-hui-form-errors=""`) || !strings.Contains(string(frm), `data-hui-leave-guard=""`) || !strings.Contains(string(frm), `role="alert"`) {
-		t.Fatalf("compiled headlessForm/Fieldset/ValidationSummary examples missing expected hooks:\n%s", frm)
-	}
-	cf := headlessConditionalFieldExample(`<input name="host">`)
-	if !strings.Contains(string(cf), `data-hui-when="deploy_target"`) || !strings.Contains(string(cf), `data-hui-when-in=`) {
-		t.Fatalf("compiled headlessConditionalFieldExample missing expected hooks:\n%s", cf)
-	}
-	rep := headlessRepeaterExample([]headless.RepeaterItem{{Fields: []render.HTML{`<input name="h[0]">`}}})
-	if !strings.Contains(string(rep), `data-hui-repeater="headers"`) || !strings.Contains(string(rep), `data-cui-rpc="/island/headers?op=add"`) {
-		t.Fatalf("compiled headlessRepeaterExample missing expected hooks:\n%s", rep)
-	}
-	fu := headlessFileUploadExample()
-	if !strings.Contains(string(fu), `data-hui-drop-input="release-logs"`) || !strings.Contains(string(fu), `data-hui-drop-list=""`) {
-		t.Fatalf("compiled headlessFileUploadExample missing expected hooks:\n%s", fu)
-	}
-	swz := headlessStepWizardExample(`<input name="slug">`, `<div role="alert">err</div>`)
-	if !strings.Contains(string(swz), `data-hui-step-wizard=""`) || !strings.Contains(string(swz), `data-hui-form-errors=""`) {
-		t.Fatalf("compiled headlessStepWizardExample missing expected hooks:\n%s", swz)
-	}
-	stp := headlessStepsExample()
-	if !strings.Contains(string(stp), `aria-current="step"`) || !strings.Contains(string(stp), `data-state="done"`) {
-		t.Fatalf("compiled headlessStepsExample missing expected markup:\n%s", stp)
-	}
-	if s := string(headlessContainerExample(`<p>hi</p>`)); !strings.Contains(s, `my-container--sm`) || !strings.Contains(s, `<section`) {
-		t.Fatalf("compiled headlessContainerExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessStackExample(`<p>a</p>`, `<p>b</p>`)); !strings.Contains(s, `my-stack--gap-lg`) || !strings.Contains(s, `my-stack--align-start`) {
-		t.Fatalf("compiled headlessStackExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessClusterExample(`<span>a</span>`, `<span>b</span>`, `<span>c</span>`)); !strings.Contains(s, `my-cluster--between`) {
-		t.Fatalf("compiled headlessClusterExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessGridExample(`<div>a</div>`, `<div>b</div>`)); !strings.Contains(s, `my-grid--min-md`) || !strings.Contains(s, `my-grid--gap-lg`) {
-		t.Fatalf("compiled headlessGridExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessSectionExample(`<p>body</p>`, `<button>Add</button>`)); !strings.Contains(s, `aria-labelledby="webhooks-title"`) {
-		t.Fatalf("compiled headlessSectionExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessDividerExample()); !strings.Contains(s, `role="separator"`) || !strings.Contains(s, `aria-orientation="vertical"`) {
-		t.Fatalf("compiled headlessDividerExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessSpacerExample()); !strings.Contains(s, `data-hui-grow="1"`) || !strings.Contains(s, `my-spacer--leader`) {
-		t.Fatalf("compiled headlessSpacerExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessCardExample(`<span>v2</span>`, `<a href="/a">A</a>`, `<p>body</p>`)); !strings.Contains(s, `<article`) || !strings.Contains(s, `my-card__title-link`) {
-		t.Fatalf("compiled headlessCardExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessPageHeaderExample(`<span>Active</span>`, `<button>Edit</button>`)); !strings.Contains(s, `<header`) || !strings.Contains(s, `my-page-header__title-row`) {
-		t.Fatalf("compiled headlessPageHeaderExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessPaneHostExample(`<p>main</p>`, `<p>sec</p>`, `<p>ter</p>`)); !strings.Contains(s, `data-hui-panehost=""`) || !strings.Contains(s, `data-hui-pane-deeplink="pane"`) {
-		t.Fatalf("compiled headlessPaneHostExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessBreadcrumbsExample()); !strings.Contains(s, `aria-current="page"`) || !strings.Contains(s, `my-crumbs__sep`) {
-		t.Fatalf("compiled headlessBreadcrumbsExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessTabsExample(`<p>a</p>`, `<p>b</p>`)); !strings.Contains(s, `role="tablist"`) || !strings.Contains(s, `data-state="active"`) {
-		t.Fatalf("compiled headlessTabsExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessTreeExample()); !strings.Contains(s, `role="tree"`) || !strings.Contains(s, `data-hui-tree=""`) {
-		t.Fatalf("compiled headlessTreeExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessRailExample()); !strings.Contains(s, `data-hui-rail=""`) || !strings.Contains(s, `data-hui-rail-observe="#release-sections"`) {
-		t.Fatalf("compiled headlessRailExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessTableOfContentsExample()); !strings.Contains(s, `data-hui-toc=""`) || !strings.Contains(s, `my-toc__item--nested`) {
-		t.Fatalf("compiled headlessTableOfContentsExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessSidebarExample()); !strings.Contains(s, `data-hui-sidebar=""`) || !strings.Contains(s, `data-hui-sidebar-storage="app.sidebar.collapsed"`) {
-		t.Fatalf("compiled headlessSidebarExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessSidebarRegionExample()); !strings.Contains(s, `my-sidebar-region`) || !strings.Contains(s, `aria-current="page"`) {
-		t.Fatalf("compiled headlessSidebarRegionExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessSidebarDrawerTriggerExample()); !strings.Contains(s, `data-cui-open="app-nav-drawer"`) {
-		t.Fatalf("compiled headlessSidebarDrawerTriggerExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessBackToTopExample()); !strings.Contains(s, `data-hui-back-to-top=""`) || !strings.Contains(s, `data-hui-back-to-top-target="main-content"`) {
-		t.Fatalf("compiled headlessBackToTopExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessMenuExample()); !strings.Contains(s, `role="menu"`) || !strings.Contains(s, `my-menu__submenu`) {
-		t.Fatalf("compiled headlessMenuExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessDisclosureExample(`<p>opts</p>`)); !strings.Contains(s, `data-hui-disclosure=""`) || !strings.Contains(s, `data-hui-disclosure-dismiss=""`) {
-		t.Fatalf("compiled headlessDisclosureExample missing expected markup:\n%s", s)
-	}
-	if s := string(headlessTooltipExample(`<button type="button">Share</button>`)); !strings.Contains(s, `aria-describedby="copy-hint"`) || !strings.Contains(s, `role="tooltip"`) {
-		t.Fatalf("compiled headlessTooltipExample missing expected markup:\n%s", s)
-	}
-	oa := headlessOptimisticActionExample(`<svg></svg>`, `<svg></svg>`)
-	if !strings.Contains(string(oa), `data-hui-action-endpoint="/api/invoices/42/approve"`) || !strings.Contains(string(oa), `class="sr-only"`) {
-		t.Fatalf("compiled headlessOptimisticActionExample missing expected hooks/classes:\n%s", oa)
-	}
-	ta := headlessToggleActionExample(`<svg></svg>`, `<svg></svg>`)
-	if !strings.Contains(string(ta), `data-hui-action-untoggle="/api/items/42/unbookmark"`) || !strings.Contains(string(ta), `data-hui-action-group="billing-plan"`) || !strings.Contains(string(ta), `class="sr-only"`) {
-		t.Fatalf("compiled headlessToggleActionExample missing expected hooks/classes:\n%s", ta)
-	}
-	sel := headlessSelectionExample(headlessSelectionItemExample("<span>AL</span>"), "<button>Invite</button>")
-	if !strings.Contains(string(sel), `data-hui-selection-signal="selected-reviewers"`) || !strings.Contains(string(sel), `class="avatar-pick"`) {
-		t.Fatalf("compiled headless examples did not render expected hooks/classes")
-	}
-	tb := headlessToolbarExample(`<input type="search">`, `<button>Sort</button>`, `<button>New</button>`)
-	if !strings.Contains(string(tb), `id="records-toolbar"`) || !strings.Contains(string(tb), `data-cui-rpc="/island/records"`) || !strings.Contains(string(tb), `class="my-toolbar__spacer"`) {
-		t.Fatalf("compiled headlessToolbarExample missing expected structure:\n%s", tb)
-	}
-	if got := string(headlessToolbarGroupExample(`<button>Name</button>`, `<button>Date</button>`)); !strings.Contains(got, `class="my-toolbar__label"`) {
-		t.Fatalf("compiled headlessToolbarGroupExample missing label part:\n%s", got)
-	}
-	if got := string(headlessToolbarSpacerExample(`<span>A</span>`, `<span>B</span>`)); !strings.Contains(got, `class="my-toolbar__spacer"`) {
-		t.Fatalf("compiled headlessToolbarSpacerExample missing spacer part:\n%s", got)
-	}
-	if got := string(headlessToolbarSearchExample(`<input type="search">`)); !strings.Contains(got, `data-cui-rpc-signal="records"`) {
-		t.Fatalf("compiled headlessToolbarSearchExample missing signal:\n%s", got)
-	}
-	if got := string(headlessAlertExample(`<svg></svg>`, `<a href="/logs">Logs</a>`)); !strings.Contains(got, `role="alert"`) || !strings.Contains(got, `my-alert--danger`) {
-		t.Fatalf("compiled headlessAlertExample missing role/variant:\n%s", got)
-	}
-	if got := string(headlessSystemBannerExample(`<a href="/status">Status</a>`)); !strings.Contains(got, `data-hui-system-offline=""`) || !strings.Contains(got, `data-hui-system-id="maint-2026-12"`) {
-		t.Fatalf("compiled headlessSystemBannerExample missing hooks:\n%s", got)
-	}
-	if got := string(headlessToastExample()); !strings.Contains(got, `data-hui-toast=""`) || !strings.Contains(got, `data-hui-toast-ttl-ms="4000"`) {
-		t.Fatalf("compiled headlessToastExample missing hooks:\n%s", got)
-	}
-	if got := string(headlessToastStackExample()); !strings.Contains(got, `data-cui-toast-stack="Notifications"`) || !strings.Contains(got, `data-hui-toast-max="4"`) {
-		t.Fatalf("compiled headlessToastStackExample missing hooks:\n%s", got)
-	}
-	if got := string(headlessToastTemplateExample()); !strings.Contains(got, `data-hui-toast-template=""`) || !strings.Contains(got, `data-cui-comp="my-toast"`) {
-		t.Fatalf("compiled headlessToastTemplateExample missing hooks:\n%s", got)
-	}
-	if got := string(headlessNotificationBellExample(`<svg></svg>`)); !strings.Contains(got, `data-hui-notification-bell=""`) || !strings.Contains(got, `data-cui-open="inbox-popover"`) {
-		t.Fatalf("compiled headlessNotificationBellExample missing hooks:\n%s", got)
-	}
-	if got := string(headlessProgressExample()); !strings.Contains(got, `aria-labelledby="media-upload-label"`) || !strings.Contains(got, `aria-label="Rebuilding search index"`) {
-		t.Fatalf("compiled headlessProgressExample missing progress markup:\n%s", got)
-	}
-	if got := string(headlessSpinnerExample()); !strings.Contains(got, `role="status"`) || !strings.Contains(got, `my-spinner__dots`) {
-		t.Fatalf("compiled headlessSpinnerExample missing spinner markup:\n%s", got)
-	}
-	if got := string(headlessSkeletonExample()); !strings.Contains(got, `data-hui-lines="3"`) || !strings.Contains(got, `data-hui-skeleton-last=""`) {
-		t.Fatalf("compiled headlessSkeletonExample missing hooks:\n%s", got)
-	}
-	if got := string(headlessEmptyStateExample(`<a href="/new">New</a>`)); !strings.Contains(got, `role="region"`) || !strings.Contains(got, `aria-labelledby="empty-webhooks-title"`) {
-		t.Fatalf("compiled headlessEmptyStateExample missing region wiring:\n%s", got)
-	}
-	if got := string(headlessDetailListExample(`<span>Healthy</span>`)); !strings.Contains(got, `<dl`) || !strings.Contains(got, `my-details__term`) {
-		t.Fatalf("compiled headlessDetailListExample missing dl markup:\n%s", got)
-	}
-	if got := string(headlessBadgeExample(`<svg></svg>`)); !strings.Contains(got, `id="status-healthy"`) || !strings.Contains(got, `aria-hidden="true"`) {
-		t.Fatalf("compiled headlessBadgeExample missing badge markup:\n%s", got)
-	}
-	if got := string(headlessTagExample()); !strings.Contains(got, `data-cui-rpc="/islands/tags?dismiss=beta"`) || !strings.Contains(got, `my-tag__dismiss`) {
-		t.Fatalf("compiled headlessTagExample missing dismiss wiring:\n%s", got)
-	}
-	if got := string(headlessTimelineExample(`<svg></svg>`)); !strings.Contains(got, `<ol`) || !strings.Contains(got, `datetime="2026-12-13T14:32:00Z"`) {
-		t.Fatalf("compiled headlessTimelineExample missing timeline markup:\n%s", got)
-	}
-	if got := string(headlessJSONTreeExample()); !strings.Contains(got, `<details`) || !strings.Contains(got, `my-json__key`) {
-		t.Fatalf("compiled headlessJSONTreeExample missing details tree markup:\n%s", got)
-	}
-	if got := string(headlessStatCardExample(`<svg></svg>`, `<button>Details</button>`)); !strings.Contains(got, `data-direction="up"`) || !strings.Contains(got, `my-stat__trend--up`) {
-		t.Fatalf("compiled headlessStatCardExample missing trend variant:\n%s", got)
-	}
-	if got := string(headlessGalleryExample()); !strings.Contains(got, `data-cui-open="asset-viewer"`) || !strings.Contains(got, `data-fui-lightbox-group="release-shots"`) {
-		t.Fatalf("compiled headlessGalleryExample missing lightbox wiring:\n%s", got)
-	}
-	if got := string(headlessLightboxViewerExample(`<svg></svg>`, `<svg></svg>`, `<svg></svg>`)); !strings.Contains(got, `data-hui-lightbox="asset-viewer"`) || !strings.Contains(got, `data-hui-lightbox-next="asset-viewer"`) {
-		t.Fatalf("compiled headlessLightboxViewerExample missing viewer hooks:\n%s", got)
-	}
-	if got := string(headlessCarouselExample(`<p>1</p>`, `<p>2</p>`, `<p>3</p>`)); !strings.Contains(got, `data-hui-carousel=""`) || !strings.Contains(got, `data-hui-carousel-rotate-ms="6000"`) {
-		t.Fatalf("compiled headlessCarouselExample missing carousel hooks:\n%s", got)
-	}
-	if got := string(headlessFieldRowExample(`<div>A</div>`, `<div>B</div>`)); !strings.Contains(got, `class="my-field-row"`) {
-		t.Fatalf("compiled headlessFieldRowExample missing class:\n%s", got)
-	}
-	if got := string(headlessComboboxExample()); !strings.Contains(got, `data-hui-combobox=""`) || !strings.Contains(got, `action="/search"`) {
-		t.Fatalf("compiled headlessComboboxExample missing combobox hooks:\n%s", got)
-	}
-	if got := string(headlessComboboxRowsExample()); !strings.Contains(got, `role="option"`) || !strings.Contains(got, `my-combobox__meta`) {
-		t.Fatalf("compiled headlessComboboxRowsExample missing option rows:\n%s", got)
-	}
-	if got := string(headlessTableExample()); !strings.Contains(got, `data-hui-table=""`) || !strings.Contains(got, `data-hui-table-select-all="invoice_id"`) {
-		t.Fatalf("compiled headlessTableExample missing table hooks:\n%s", got)
-	}
-	if got := string(headlessPaginationExample()); !strings.Contains(got, `aria-current="page"`) || !strings.Contains(got, `my-pagination__gap`) {
-		t.Fatalf("compiled headlessPaginationExample missing pagination markup:\n%s", got)
-	}
-	if got := string(headlessSortableListExample()); !strings.Contains(got, `data-hui-sortable=""`) || !strings.Contains(got, `data-hui-sortable-conflict="/api/backlog/rows"`) {
-		t.Fatalf("compiled headlessSortableListExample missing sortable hooks:\n%s", got)
-	}
-	if got := string(headlessSortableItemsExample()); !strings.Contains(got, `data-hui-sort-key="task-2"`) || !strings.Contains(got, `my-sortable__grip`) {
-		t.Fatalf("compiled headlessSortableItemsExample missing sortable fragment markup:\n%s", got)
+	for _, ex := range []struct {
+		name string
+		got  render.HTML
+		want []string
+	}{
+		{"Button", headlessButtonExample(`<svg viewBox="0 0 16 16"></svg>`), []string{`type="button"`, `target="_blank"`, `rel="noopener noreferrer"`}},
+		{"CopyButton", headlessCopyButtonExample(), []string{`data-hui-copy-target="install-cmd"`, `data-hui-copy-label=""`}},
+		{"Field", headlessFieldExample(), []string{`aria-describedby="custom-domain-error custom-domain-hint"`, `data-hui-field-error=""`}},
+		{"Input", headlessInputExample(), []string{`name="workspace_slug"`, `min="1"`}},
+		{"Textarea", headlessTextareaExample(), []string{`data-cui-autogrow=""`, `data-hui-json="Enter valid JSON"`}},
+		{"Password", headlessPasswordExample(), []string{`data-hui-reveal=""`, `data-hui-password=""`}},
+		{"OneTimeCode", headlessOneTimeCodeExample(), []string{`data-hui-otp=""`, `data-hui-otp-cell="0"`, `data-hui-otp-input=""`}},
+		{"NumberInput", headlessNumberInputExample(), []string{`data-hui-number-input-decrement=""`, `data-hui-number-input-for="worker-replicas"`}},
+		{"InputGroup", headlessInputGroupExample(), []string{`class="my-input-group"`, `aria-hidden="true"`}},
+		{"Counter", headlessCounterExample(), []string{`data-hui-counter-value="4"`, `data-hui-counter-animate=""`}},
+		{"Choice", headlessChoiceExample(), []string{`data-hui-choice=""`, `name="weekly_digest"`, `type="radio"`}},
+		{"Group", headlessGroupExample(), []string{`<fieldset`, `data-required=""`}},
+		{"Switch", headlessSwitchExample(), []string{`role="switch"`, `data-hui-choice=""`}},
+		{"Select", headlessSelectExample(), []string{`<select`, `name="role"`}},
+		{"MultiSelect", headlessMultiSelectExample(), []string{`data-hui-multiselect=""`, `data-hui-multiselect-chips=""`}},
+		{"TagInput", headlessTagInputExample(), []string{`data-hui-tag-input="keywords"`, `data-hui-tag-input-maxlength="24"`}},
+		{"Slider", headlessSliderExample(), []string{`data-hui-slider=""`, `data-hui-slider-output=""`}},
+		{"RangeSlider", headlessRangeSliderExample(), []string{`data-hui-range-slider=""`, `data-hui-range-slider-low=""`}},
+		{"Rating", headlessRatingExample(), []string{`role="radiogroup"`, `name="score"`}},
+		{"Color", headlessColorExample(), []string{`data-hui-color=""`, `data-hui-affix-swatch=""`}},
+		{"DatePicker", headlessDatePickerExample(), []string{`data-hui-datepicker=""`, `data-hui-datepicker-range-mode=""`}},
+		{"DatePickerMonth", headlessDatePickerMonthExample("2026-12"), []string{`data-hui-datepicker-grid="2026-12"`, `2026-12-01`}},
+		{"Form", headlessFormExample(headlessValidationSummaryExample(), headlessFieldsetExample(`<input name="x">`), `<button type="submit">Save</button>`), []string{`data-hui-form-errors=""`, `data-hui-leave-guard=""`, `role="alert"`}},
+		{"ConditionalField", headlessConditionalFieldExample(`<input name="host">`), []string{`data-hui-when="deploy_target"`, `data-hui-when-in=`}},
+		{"Repeater", headlessRepeaterExample([]headless.RepeaterItem{{Fields: []render.HTML{`<input name="h[0]">`}}}), []string{`data-hui-repeater="headers"`, `data-cui-rpc="/island/headers?op=add"`}},
+		{"FileUpload", headlessFileUploadExample(), []string{`data-hui-drop-input="release-logs"`, `data-hui-drop-list=""`}},
+		{"StepWizard", headlessStepWizardExample(`<input name="slug">`, `<div role="alert">err</div>`), []string{`data-hui-step-wizard=""`, `data-hui-form-errors=""`}},
+		{"Steps", headlessStepsExample(), []string{`aria-current="step"`, `data-state="done"`}},
+		{"Container", headlessContainerExample(`<p>hi</p>`), []string{`my-container--sm`, `<section`}},
+		{"Stack", headlessStackExample(`<p>a</p>`, `<p>b</p>`), []string{`my-stack--gap-lg`, `my-stack--align-start`}},
+		{"Cluster", headlessClusterExample(`<span>a</span>`, `<span>b</span>`, `<span>c</span>`), []string{`my-cluster--between`}},
+		{"Grid", headlessGridExample(`<div>a</div>`, `<div>b</div>`), []string{`my-grid--min-md`, `my-grid--gap-lg`}},
+		{"Section", headlessSectionExample(`<p>body</p>`, `<button>Add</button>`), []string{`aria-labelledby="webhooks-title"`}},
+		{"Divider", headlessDividerExample(), []string{`role="separator"`, `aria-orientation="vertical"`}},
+		{"Spacer", headlessSpacerExample(), []string{`data-hui-grow="1"`, `my-spacer--leader`}},
+		{"Card", headlessCardExample(`<span>v2</span>`, `<a href="/a">A</a>`, `<p>body</p>`), []string{`<article`, `my-card__title-link`}},
+		{"PageHeader", headlessPageHeaderExample(`<span>Active</span>`, `<button>Edit</button>`), []string{`<header`, `my-page-header__title-row`}},
+		{"PaneHost", headlessPaneHostExample(`<p>main</p>`, `<p>sec</p>`, `<p>ter</p>`), []string{`data-hui-panehost=""`, `data-hui-pane-deeplink="pane"`}},
+		{"Breadcrumbs", headlessBreadcrumbsExample(), []string{`aria-current="page"`, `my-crumbs__sep`}},
+		{"Tabs", headlessTabsExample(`<p>a</p>`, `<p>b</p>`), []string{`role="tablist"`, `data-state="active"`}},
+		{"Tree", headlessTreeExample(), []string{`role="tree"`, `data-hui-tree=""`}},
+		{"Rail", headlessRailExample(), []string{`data-hui-rail=""`, `data-hui-rail-observe="#release-sections"`}},
+		{"TableOfContents", headlessTableOfContentsExample(), []string{`data-hui-toc=""`, `my-toc__item--nested`}},
+		{"Sidebar", headlessSidebarExample(), []string{`data-hui-sidebar=""`, `data-hui-sidebar-storage="app.sidebar.collapsed"`}},
+		{"SidebarRegion", headlessSidebarRegionExample(), []string{`my-sidebar-region`, `aria-current="page"`}},
+		{"SidebarDrawerTrigger", headlessSidebarDrawerTriggerExample(), []string{`data-cui-open="app-nav-drawer"`}},
+		{"BackToTop", headlessBackToTopExample(), []string{`data-hui-back-to-top=""`, `data-hui-back-to-top-target="main-content"`}},
+		{"Menu", headlessMenuExample(), []string{`role="menu"`, `my-menu__submenu`}},
+		{"Disclosure", headlessDisclosureExample(`<p>opts</p>`), []string{`data-hui-disclosure=""`, `data-hui-disclosure-dismiss=""`}},
+		{"Tooltip", headlessTooltipExample(`<button type="button">Share</button>`), []string{`aria-describedby="copy-hint"`, `role="tooltip"`}},
+		{"OptimisticAction", headlessOptimisticActionExample(`<svg></svg>`, `<svg></svg>`), []string{`data-hui-action-endpoint="/api/invoices/42/approve"`, `class="sr-only"`}},
+		{"ToggleAction", headlessToggleActionExample(`<svg></svg>`, `<svg></svg>`), []string{`data-hui-action-untoggle="/api/items/42/unbookmark"`, `data-hui-action-group="billing-plan"`, `class="sr-only"`}},
+		{"Selection", headlessSelectionExample(headlessSelectionItemExample("<span>AL</span>"), "<button>Invite</button>"), []string{`data-hui-selection-signal="selected-reviewers"`, `class="avatar-pick"`}},
+		{"Toolbar", headlessToolbarExample(`<input type="search">`, `<button>Sort</button>`, `<button>New</button>`), []string{`id="records-toolbar"`, `data-cui-rpc="/island/records"`, `class="my-toolbar__spacer"`}},
+		{"ToolbarGroup", headlessToolbarGroupExample(`<button>Name</button>`, `<button>Date</button>`), []string{`class="my-toolbar__label"`}},
+		{"ToolbarSpacer", headlessToolbarSpacerExample(`<span>A</span>`, `<span>B</span>`), []string{`class="my-toolbar__spacer"`}},
+		{"ToolbarSearch", headlessToolbarSearchExample(`<input type="search">`), []string{`data-cui-rpc-signal="records"`}},
+		{"Alert", headlessAlertExample(`<svg></svg>`, `<a href="/logs">Logs</a>`), []string{`role="alert"`, `my-alert--danger`}},
+		{"SystemBanner", headlessSystemBannerExample(`<a href="/status">Status</a>`), []string{`data-hui-system-offline=""`, `data-hui-system-id="maint-2026-12"`}},
+		{"Toast", headlessToastExample(), []string{`data-hui-toast=""`, `data-hui-toast-ttl-ms="4000"`}},
+		{"ToastStack", headlessToastStackExample(), []string{`data-cui-toast-stack="Notifications"`, `data-hui-toast-max="4"`}},
+		{"ToastTemplate", headlessToastTemplateExample(), []string{`data-hui-toast-template=""`, `data-cui-comp="my-toast"`}},
+		{"NotificationBell", headlessNotificationBellExample(`<svg></svg>`), []string{`data-hui-notification-bell=""`, `data-cui-open="inbox-popover"`}},
+		{"Progress", headlessProgressExample(), []string{`aria-labelledby="media-upload-label"`, `aria-label="Rebuilding search index"`}},
+		{"Spinner", headlessSpinnerExample(), []string{`role="status"`, `my-spinner__dots`}},
+		{"Skeleton", headlessSkeletonExample(), []string{`data-hui-lines="3"`, `data-hui-skeleton-last=""`}},
+		{"EmptyState", headlessEmptyStateExample(`<a href="/new">New</a>`), []string{`role="region"`, `aria-labelledby="empty-webhooks-title"`}},
+		{"DetailList", headlessDetailListExample(`<span>Healthy</span>`), []string{`<dl`, `my-details__term`}},
+		{"Badge", headlessBadgeExample(`<svg></svg>`), []string{`id="status-healthy"`, `aria-hidden="true"`}},
+		{"Tag", headlessTagExample(), []string{`data-cui-rpc="/islands/tags?dismiss=beta"`, `my-tag__dismiss`}},
+		{"Timeline", headlessTimelineExample(`<svg></svg>`), []string{`<ol`, `datetime="2026-12-13T14:32:00Z"`}},
+		{"JSONTree", headlessJSONTreeExample(), []string{`<details`, `my-json__key`}},
+		{"StatCard", headlessStatCardExample(`<svg></svg>`, `<button>Details</button>`), []string{`data-direction="up"`, `my-stat__trend--up`}},
+		{"Gallery", headlessGalleryExample(), []string{`data-cui-open="asset-viewer"`, `data-fui-lightbox-group="release-shots"`}},
+		{"LightboxViewer", headlessLightboxViewerExample(`<svg></svg>`, `<svg></svg>`, `<svg></svg>`), []string{`data-hui-lightbox="asset-viewer"`, `data-hui-lightbox-next="asset-viewer"`}},
+		{"Carousel", headlessCarouselExample(`<p>1</p>`, `<p>2</p>`, `<p>3</p>`), []string{`data-hui-carousel=""`, `data-hui-carousel-rotate-ms="6000"`}},
+		{"FieldRow", headlessFieldRowExample(`<div>A</div>`, `<div>B</div>`), []string{`class="my-field-row"`}},
+		{"Combobox", headlessComboboxExample(), []string{`data-hui-combobox=""`, `action="/search"`}},
+		{"ComboboxRows", headlessComboboxRowsExample(), []string{`role="option"`, `my-combobox__meta`}},
+		{"Table", headlessTableExample(), []string{`data-hui-table=""`, `data-hui-table-select-all="invoice_id"`}},
+		{"Pagination", headlessPaginationExample(), []string{`aria-current="page"`, `my-pagination__gap`}},
+		{"SortableList", headlessSortableListExample(), []string{`data-hui-sortable=""`, `data-hui-sortable-conflict="/api/backlog/rows"`}},
+		{"SortableItems", headlessSortableItemsExample(), []string{`data-hui-sort-key="task-2"`, `my-sortable__grip`}},
+	} {
+		mustContain(t, "compiled headless"+ex.name+"Example", string(ex.got), ex.want...)
 	}
 	for _, spec := range headless.Specs() {
 		if guide, ok := headlessGuides[spec.Name]; !ok || len(guide.Source) == 0 {
 			t.Errorf("headless spec %q missing compiled headlessGuides entry", spec.Name)
 		}
 	}
-	pretty := formatHeadlessHTML(`<div><div><form id="bulk"></form></div><div><p>rows</p></div></div>`)
 	wantHTML := "<div>\n  <div>\n    <form id=\"bulk\"></form>\n  </div>\n  <div>\n    <p>rows</p>\n  </div>\n</div>"
-	if pretty != wantHTML {
+	if pretty := formatHeadlessHTML(`<div><div><form id="bulk"></form></div><div><p>rows</p></div></div>`); pretty != wantHTML {
 		t.Fatalf("formatHeadlessHTML:\ngot:\n%s\nwant:\n%s", pretty, wantHTML)
 	}
 	spec, _ := headless.SpecOf("Combobox")
-	starter := starterClassesCode(spec)
-	if !strings.Contains(starter, "headless.PartRoot:  ") {
+	if starter := starterClassesCode(spec); !strings.Contains(starter, "headless.PartRoot:  ") {
 		t.Fatalf("starterClassesCode not gofmt-aligned:\n%s", starter)
 	}
+	app := newTestApp(t)
 	for specName, want := range map[string][]string{
 		"Button":               {"headlessButtonExample", `href="/components/button"`, `href="/components/link"`},
 		"CopyButton":           {"headlessCopyButtonExample", `href="/components/copybutton"`, "data-hui-copy-target"},
@@ -461,126 +247,210 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 		"SortableItems":        {"headlessSortableItemsExample", `href="/components/sortablelist"`, "my-sortable__grip"},
 	} {
 		path := headlessPath(specName)
-		page := body(t, path)
-		for _, fragment := range want {
-			if !strings.Contains(page, fragment) {
-				t.Errorf("%s: missing %q", path, fragment)
-			}
-		}
+		mustContain(t, path, appBody(t, app, path), want...)
 	}
-	assertNoDeadHeadlessProps(t)
-}
-
-func assertNoDeadHeadlessProps(t *testing.T) {
-	t.Helper()
-	for _, bad := range []struct {
-		path   string
-		absent string
-	}{
-		{"/headless/toolbargroup", "ToolbarGroupProps"},
-		{"/headless/toolbarspacer", "ToolbarSpacerProps"},
-		{"/headless/sidebarregion", "SidebarRegionProps"},
-		{"/headless/sidebardrawertrigger", "SidebarDrawerTriggerProps"},
-		{"/headless/fieldrow", "FieldRowProps"},
-		{"/headless/comboboxrows", "ComboboxRowsProps"},
-		{"/headless/sortableitems", "SortableItemsProps"},
-	} {
-		if strings.Contains(body(t, bad.path), bad.absent) {
-			t.Errorf("%s: unexpected dead props symbol %q", bad.path, bad.absent)
-		}
+	for _, name := range []string{"ToolbarGroup", "ToolbarSpacer", "SidebarRegion", "SidebarDrawerTrigger", "FieldRow", "ComboboxRows", "SortableItems"} {
+		mustNotContain(t, headlessPath(name), appBody(t, app, headlessPath(name)), name+"Props")
 	}
 }
 
 func TestE2E_HeadlessLivePreviews(t *testing.T) {
-	if testing.Short() {
-		t.Skip("e2e: -short")
-	}
+	skipShort(t)
 	base := siteE2EServer(t)
-	run := func(name string, w, h int64, actions ...chromedp.Action[chromedp.Void]) {
-		t.Run(name, func(t *testing.T) {
-			ctx := siteBrowserCtx(t)
-			all := append([]chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(w, h)}, actions...)
-			if err := chromedp.Do(ctx, all...); err != nil {
-				t.Fatalf("%s e2e: %v", name, err)
-			}
-		})
-	}
-
-	run("overlay-placements-and-handle", 390, 844,
-		chromedp.Navigate(base+"/headless/overlay"), pageReady(),
-		waitModule(`!!(window.__gofastr?.loadedModules?.['headless-overlay'] && window.__gofastr?.loadedModules?.['overlay'])`),
-		// End drawer docks on the right edge
-		chromedp.Click(chromedp.CSS(`#headless-demo-drawer [data-hui-overlay-trigger]`)),
-		waitFor(`(() => { const p = document.querySelector('#headless-demo-drawer [data-hui-overlay-panel]'); const d = document.querySelector('#headless-demo-drawer dialog'); return d?.open && p && Math.abs(p.getBoundingClientRect().right - window.innerWidth) <= 2; })()`),
-		chromedp.KeyEvent(kb.Escape),
-		waitFor(`!document.querySelector('#headless-demo-drawer dialog')?.open`),
-		// Bottom sheet docks at the bottom edge with a grabbable drag handle
-		chromedp.Click(chromedp.CSS(`#headless-demo-sheet [data-hui-overlay-trigger]`)),
-		waitFor(`(() => { const p = document.querySelector('#headless-demo-sheet [data-hui-overlay-panel]'); const h = document.querySelector('#headless-demo-sheet [data-cui-drag-handle]'); const d = document.querySelector('#headless-demo-sheet dialog'); return d?.open && p && Math.abs(p.getBoundingClientRect().bottom - window.innerHeight) <= 2 && h && h.getBoundingClientRect().height >= 20; })()`),
-		chromedp.Click(chromedp.CSS(`#headless-demo-sheet [data-hui-overlay-close]`)),
-		waitFor(`!document.querySelector('#headless-demo-sheet dialog')?.open`),
-		// Center modal opens centered
-		chromedp.Click(chromedp.CSS(`#headless-demo-modal [data-hui-overlay-trigger]`)),
-		waitFor(`(() => { const p = document.querySelector('#headless-demo-modal [data-hui-overlay-panel]'); const d = document.querySelector('#headless-demo-modal dialog'); if (!d?.open || !p) return false; const r = p.getBoundingClientRect(); return r.top > 40 && r.bottom < window.innerHeight - 40; })()`),
-		chromedp.KeyEvent(kb.Escape),
-		waitFor(`!document.querySelector('#headless-demo-modal dialog')?.open`),
-	)
-
-	run("tabs-switch", 1280, 900,
-		chromedp.Navigate(base+"/headless/tabs"), pageReady(),
-		waitModule(`!!window.__gofastr?.loadedModules?.['headless-tabs']`),
-		chromedp.Click(chromedp.CSS(`#preview [role="tab"]:nth-of-type(2)`)),
-		waitFor(`document.querySelector('#preview [role="tab"]:nth-of-type(2)')?.getAttribute('aria-selected') === 'true' && !document.querySelector('#preview [role="tabpanel"]:nth-of-type(2)')?.hidden`),
-	)
-
-	run("resizable-preset", 1280, 900,
-		chromedp.Navigate(base+"/headless/resizable"), pageReady(),
-		waitModule(`!!window.__gofastr?.loadedModules?.['headless-resizable']`),
-		chromedp.Click(chromedp.CSS(`#headless-demo-resizable [data-hui-resizable-preset="320"]`)),
-		waitFor(`(() => { const p = document.querySelector('#headless-demo-resizable [data-hui-resizable-pane]'); return p && Math.abs(p.getBoundingClientRect().width - 320) <= 4; })()`),
-	)
-
-	run("panehost-open-swap-close", 1280, 900,
-		chromedp.Navigate(base+"/headless/panehost"), pageReady(),
-		waitModule(`!!window.__gofastr?.loadedModules?.['headless-panehost']`),
-		chromedp.Click(chromedp.CSS(`#headless-demo-panehost [data-hui-pane-open-control="secondary"]`)),
-		waitFor(`!document.querySelector('#headless-demo-panehost [data-hui-pane="secondary"]')?.hidden`),
-		chromedp.Click(chromedp.CSS(`#headless-demo-panehost [data-hui-pane-swap="tertiary"]`)),
-		waitFor(`document.querySelector('#headless-demo-panehost [data-hui-pane="secondary"]')?.hidden && !document.querySelector('#headless-demo-panehost [data-hui-pane="tertiary"]')?.hidden`),
-		chromedp.Click(chromedp.CSS(`#headless-demo-panehost [data-hui-pane="tertiary"] [data-hui-pane-close]`)),
-		waitFor(`document.querySelector('#headless-demo-panehost [data-hui-pane="tertiary"]')?.hidden`),
-	)
-
-	run("fullscreen-open-close", 1280, 900,
-		chromedp.Navigate(base+"/headless/fullscreen"), pageReady(),
-		waitModule(`!!window.__gofastr?.loadedModules?.['headless-fullscreen']`),
-		chromedp.Click(chromedp.CSS(`#headless-demo-fullscreen [data-hui-fullscreen-trigger]`)),
-		waitFor(`document.querySelector('#headless-demo-fullscreen [data-hui-fullscreen-dialog]')?.open === true`),
-		chromedp.Click(chromedp.CSS(`#headless-demo-fullscreen [data-hui-fullscreen-close]`)),
-		waitFor(`document.querySelector('#headless-demo-fullscreen [data-hui-fullscreen-dialog]')?.open === false`),
-	)
+	t.Run("overlay-placements-and-handle", func(t *testing.T) {
+		e2eRunVP(t, base, 390, 844, "/headless/overlay", waitMod("headless-overlay", "overlay"),
+			chromedp.Click(chromedp.CSS(`#headless-demo-drawer [data-hui-overlay-trigger]`)),
+			waitFor(`(() => { const p = document.querySelector('#headless-demo-drawer [data-hui-overlay-panel]'); const d = document.querySelector('#headless-demo-drawer dialog'); return d?.open && p && Math.abs(p.getBoundingClientRect().right - window.innerWidth) <= 2; })()`),
+			chromedp.KeyEvent(kb.Escape), waitFor(`!document.querySelector('#headless-demo-drawer dialog')?.open`),
+			chromedp.Click(chromedp.CSS(`#headless-demo-sheet [data-hui-overlay-trigger]`)),
+			waitFor(`(() => { const p = document.querySelector('#headless-demo-sheet [data-hui-overlay-panel]'); const h = document.querySelector('#headless-demo-sheet [data-cui-drag-handle]'); const d = document.querySelector('#headless-demo-sheet dialog'); return d?.open && p && Math.abs(p.getBoundingClientRect().bottom - window.innerHeight) <= 2 && h && h.getBoundingClientRect().height >= 20; })()`),
+			chromedp.Click(chromedp.CSS(`#headless-demo-sheet [data-hui-overlay-close]`)), waitFor(`!document.querySelector('#headless-demo-sheet dialog')?.open`),
+			chromedp.Click(chromedp.CSS(`#headless-demo-modal [data-hui-overlay-trigger]`)),
+			waitFor(`(() => { const p = document.querySelector('#headless-demo-modal [data-hui-overlay-panel]'); const d = document.querySelector('#headless-demo-modal dialog'); if (!d?.open || !p) return false; const r = p.getBoundingClientRect(); return r.top > 40 && r.bottom < window.innerHeight - 40; })()`),
+			chromedp.KeyEvent(kb.Escape), waitFor(`!document.querySelector('#headless-demo-modal dialog')?.open`),
+		)
+	})
+	t.Run("tabs-switch", func(t *testing.T) {
+		e2eRunVP(t, base, 1280, 900, "/headless/tabs", waitMod("headless-tabs"),
+			chromedp.Click(chromedp.CSS(`#preview [role="tab"]:nth-of-type(2)`)),
+			waitFor(`document.querySelector('#preview [role="tab"]:nth-of-type(2)')?.getAttribute('aria-selected') === 'true' && !document.querySelector('#preview [role="tabpanel"]:nth-of-type(2)')?.hidden`),
+		)
+	})
+	t.Run("resizable-preset", func(t *testing.T) {
+		e2eRunVP(t, base, 1280, 900, "/headless/resizable", waitMod("headless-resizable"),
+			chromedp.Click(chromedp.CSS(`#headless-demo-resizable [data-hui-resizable-preset="320"]`)),
+			waitFor(`(() => { const p = document.querySelector('#headless-demo-resizable [data-hui-resizable-pane]'); return p && Math.abs(p.getBoundingClientRect().width - 320) <= 4; })()`),
+		)
+	})
+	t.Run("panehost-open-swap-close", func(t *testing.T) {
+		e2eRunVP(t, base, 1280, 900, "/headless/panehost", waitMod("headless-panehost"),
+			chromedp.Click(chromedp.CSS(`#headless-demo-panehost [data-hui-pane-open-control="secondary"]`)),
+			waitFor(`!document.querySelector('#headless-demo-panehost [data-hui-pane="secondary"]')?.hidden`),
+			chromedp.Click(chromedp.CSS(`#headless-demo-panehost [data-hui-pane-swap="tertiary"]`)),
+			waitFor(`document.querySelector('#headless-demo-panehost [data-hui-pane="secondary"]')?.hidden && !document.querySelector('#headless-demo-panehost [data-hui-pane="tertiary"]')?.hidden`),
+			chromedp.Click(chromedp.CSS(`#headless-demo-panehost [data-hui-pane="tertiary"] [data-hui-pane-close]`)),
+			waitFor(`document.querySelector('#headless-demo-panehost [data-hui-pane="tertiary"]')?.hidden`),
+		)
+	})
+	t.Run("fullscreen-open-close", func(t *testing.T) {
+		e2eRunVP(t, base, 1280, 900, "/headless/fullscreen", waitMod("headless-fullscreen"),
+			chromedp.Click(chromedp.CSS(`#headless-demo-fullscreen [data-hui-fullscreen-trigger]`)),
+			waitFor(`document.querySelector('#headless-demo-fullscreen [data-hui-fullscreen-dialog]')?.open === true`),
+			chromedp.Click(chromedp.CSS(`#headless-demo-fullscreen [data-hui-fullscreen-close]`)),
+			waitFor(`document.querySelector('#headless-demo-fullscreen [data-hui-fullscreen-dialog]')?.open === false`),
+		)
+	})
 }
 
 func TestHeadlessPagesLinkALiveThemeDemo(t *testing.T) {
 	app := newTestApp(t)
-	get := func(path string) *httptest.ResponseRecorder {
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.Host = "localhost:8083"
-		app.Router().ServeHTTP(rec, req)
-		return rec
-	}
 	const demo = "/examples/headless/default/dashboard"
 	for _, path := range []string{"/headless/", headlessPath("button")} {
-		page := get(path).Body.String()
-		if !strings.Contains(page, `href="`+demo+`"`) {
-			t.Errorf("%s does not link the theme demo %s", path, demo)
-		}
-		if strings.Contains(page, "/minimal/dashboard") {
-			t.Errorf("%s still links the missing minimal theme", path)
-		}
+		page := appBody(t, app, path)
+		mustContain(t, path, page, `href="`+demo+`"`)
+		mustNotContain(t, path, page, "/minimal/dashboard")
 	}
-	if rec := get(demo); rec.Code != http.StatusOK {
+	if rec := appServe(app, http.MethodGet, demo); rec.Code != http.StatusOK {
 		t.Errorf("GET %s = %d, want 200", demo, rec.Code)
 	}
+}
+
+func serveSubscribe(t *testing.T, contentType, raw string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, landingSubscribePath, strings.NewReader(raw))
+	req.Header.Set("Content-Type", contentType)
+	req.Host = "localhost:8083"
+	newTestApp(t).Router().ServeHTTP(rec, req)
+	return rec
+}
+
+func TestHeadlessSubscribeRouterGuards(t *testing.T) {
+	big := `{"email":"` + strings.Repeat("a", 5<<10) + `@example.com","theme":"default"}`
+	bigForm := url.Values{"email": {strings.Repeat("a", 5<<10)}, "theme": {"default"}}.Encode()
+	for _, c := range []struct {
+		name, ct, raw, want, notBody string
+		code                         int
+	}{
+		{"oversized JSON body", "application/json", big, "request body too large", "", http.StatusRequestEntityTooLarge},
+		{"malformed JSON body", "application/json", `{"email":"a@example.com","theme":"default","evil_extra":"x"}`, "invalid JSON body", "evil_extra", http.StatusBadRequest},
+		{"oversized form body", "application/x-www-form-urlencoded", bigForm, "request body too large", "", http.StatusRequestEntityTooLarge},
+		{"malformed form body", "application/x-www-form-urlencoded", "email=%zz&theme=default", "invalid form body", "%zz", http.StatusBadRequest},
+		{"unknown theme carry (JSON)", "application/json", `{"email":"a@example.com","theme":"retro"}`, "unknown theme", "", http.StatusBadRequest},
+		{"unknown theme carry (form)", "application/x-www-form-urlencoded", "email=a%40example.com&theme=retro", "unknown theme", "", http.StatusBadRequest},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := serveSubscribe(t, c.ct, c.raw)
+			if rec.Code != c.code {
+				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, c.code, rec.Body.String())
+			}
+			mustContain(t, c.name, rec.Body.String(), c.want)
+			if c.notBody != "" {
+				mustNotContain(t, c.name, rec.Body.String(), c.notBody)
+			}
+		})
+	}
+}
+
+func TestHeadlessSubscribeIslandAnswersRegion(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{`{"email":"","theme":"default"}`, "hl-subscribe-errors"},
+		{`{"email":"reader@example.com","theme":"default"}`, "hl-subscribe-done"},
+	} {
+		rec := serveSubscribe(t, "application/json", tc.raw)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+		}
+		mustContain(t, tc.raw, rec.Body.String(), tc.want)
+	}
+}
+
+func TestHeadlessSubscribeNoScriptRedirects(t *testing.T) {
+	for _, tc := range []struct{ form, wantLoc, notInLoc string }{
+		{"email=not-an-address&theme=default", landingRoutePath("default") + "?subscribe=invalid", "not-an-address"},
+		{"email=&theme=default", landingRoutePath("default") + "?subscribe=blank", ""},
+		{"email=reader%40example.com&theme=dense", landingRoutePath("dense") + "?subscribe=ok", ""},
+	} {
+		rec := serveSubscribe(t, "application/x-www-form-urlencoded", tc.form)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("%s: status = %d, want 303", tc.form, rec.Code)
+		}
+		if loc := rec.Header().Get("Location"); loc != tc.wantLoc {
+			t.Errorf("%s: Location = %q, want %q", tc.form, loc, tc.wantLoc)
+		} else if tc.notInLoc != "" && strings.Contains(loc, tc.notInLoc) {
+			t.Errorf("Location %q leaks submitted address", loc)
+		}
+	}
+}
+
+func TestHeadlessLandingRendersSubscribeQuery(t *testing.T) {
+	app := newTestApp(t)
+	mustContain(t, "invalid", appBody(t, app, landingRoutePath("default")+"?subscribe=invalid"), `data-hui-form-errors`, "hl-subscribe-errors", "does not parse as an email")
+	mustContain(t, "blank", appBody(t, app, landingRoutePath("default")+"?subscribe=blank"), "Enter an email address.")
+	mustContain(t, "ok", appBody(t, app, landingRoutePath("default")+"?subscribe=ok"), "hl-subscribe-done")
+	mustNotContain(t, "plain", appBody(t, app, landingRoutePath("default")), "hl-subscribe-errors", "hl-subscribe-done")
+}
+
+func TestStaticExportWritesHeadlessLanding(t *testing.T) {
+	dir := t.TempDir()
+	if err := newTestApp(t).ExportStatic(context.Background(), dir, "/gofastr"); err != nil {
+		t.Fatalf("ExportStatic: %v", err)
+	}
+	for _, r := range landingRoutes {
+		t.Run(r.Segment, func(t *testing.T) {
+			page, err := os.ReadFile(filepath.Join(dir, "examples", "headless", r.Segment, "landing", "index.html"))
+			if err != nil {
+				t.Fatalf("exported page missing: %v", err)
+			}
+			mustContain(t, r.Segment, string(page), r.Ref.Class(), `data-cui-static`, landingSubscribePath, `data-cui-rpc`, "/gofastr/__gofastr/app.css")
+		})
+	}
+	css, err := os.ReadFile(filepath.Join(dir, "__gofastr", "app.css"))
+	if err != nil {
+		t.Fatalf("exported app.css missing: %v", err)
+	}
+	sheet := string(css)
+	mustContain(t, "app.css", sheet, "--fui-button-radius", "--fui-density-control-h")
+	denseBlock := scopedCSSBlock(sheet, landingRefDense.Class())
+	if denseBlock == "" {
+		t.Fatalf("no scope block for dense theme in app.css")
+	}
+	mustContain(t, "dense scope", denseBlock, "--fui-density-control-h", "--fui-button-radius")
+	for _, r := range landingRoutes {
+		mustContain(t, "app.css", sheet, "."+r.Ref.Class())
+		routeTokens := withoutOptionLines(scopedCSSBlock(sheet, r.Ref.Class()))
+		twinTokens := withoutOptionLines(scopedCSSBlock(sheet, r.Twin.Class()))
+		if routeTokens == "" || twinTokens == "" {
+			t.Fatalf("%s: missing scope block for route or twin", r.Segment)
+		}
+		if routeTokens != twinTokens {
+			t.Errorf("%s: option-only twin palette drifted:\nroute: %s\ntwin: %s", r.Segment, routeTokens, twinTokens)
+		}
+	}
+}
+
+func withoutOptionLines(block string) string {
+	var keep []string
+	for _, decl := range strings.Split(block, ";") {
+		if decl = strings.TrimSpace(decl); decl != "" && !strings.HasPrefix(decl, "--fui-") {
+			keep = append(keep, decl)
+		}
+	}
+	return strings.Join(keep, ";")
+}
+
+func scopedCSSBlock(sheet, ref string) string {
+	_, rest, ok := strings.Cut(sheet, "."+ref)
+	if !ok {
+		return ""
+	}
+	_, inner, ok := strings.Cut(rest, "{")
+	if !ok {
+		return ""
+	}
+	block, _, ok := strings.Cut(inner, "}")
+	if !ok {
+		return ""
+	}
+	return block
 }

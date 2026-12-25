@@ -22,7 +22,6 @@ var Allowed = []string{
 	module + "core/i18n", module + "core/schema", module + "framework/crud", module + "framework/experimental/needs",
 }
 
-// environment names what an allowed package still reads from the server's environment or files.
 var environment = map[string][]string{
 	module + "core/i18n": {"EnvLocale"},
 	"time":               {"LoadLocation", "Local"},
@@ -39,13 +38,12 @@ func Sealed(t testing.TB, extra ...string) {
 	}
 }
 
-func imports(t testing.TB, dir string) []string {
+func imports(t testing.TB, dir string) (out []string) {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out []string
 	for _, name := range files {
 		if !strings.HasSuffix(name, "_test.go") {
 			out = append(out, importsOf(t, name)...)
@@ -73,23 +71,19 @@ func importsOf(t testing.TB, name string) (out []string) {
 			t.Fatal(err)
 		}
 		out = append(out, path)
-		for _, name := range environment[path] {
-			if uses(file, localName(spec, path), name) {
-				out = append(out, path+"."+name)
+		pkg := path[strings.LastIndexByte(path, '/')+1:]
+		if spec.Name != nil {
+			pkg = spec.Name.Name
+		}
+		for _, sym := range environment[path] {
+			if uses(file, pkg, sym) {
+				out = append(out, path+"."+sym)
 			}
 		}
 	}
 	return out
 }
 
-func localName(spec *ast.ImportSpec, path string) string {
-	if spec.Name != nil {
-		return spec.Name.Name
-	}
-	return path[strings.LastIndexByte(path, '/')+1:]
-}
-
-// uses reports whether file names pkg.name. After a dot import any name like it counts.
 func uses(file *ast.File, pkg, name string) (found bool) {
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch n := n.(type) {

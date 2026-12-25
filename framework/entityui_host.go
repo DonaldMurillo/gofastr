@@ -29,19 +29,7 @@ func (a *App) EntityUI(ext entityui.Extensions) *entityui.UI {
 	if a.entityUI != nil {
 		panic("framework: EntityUI was already called on this app; its bulk and export routes belong to that UI, so pass the *entityui.UI it returned instead of building a second")
 	}
-	held := newMuxReplay(a.router.Routes())
-	for _, ent := range a.Registry.AllSorted() {
-		if !a.entityUIOwns(ent) {
-			continue
-		}
-		if mount, ok := a.crudMounts[ent]; ok {
-			for _, pattern := range entityUIRoutePatterns(mount.full) {
-				if conflict, refused := held.add(pattern, "an EntityUI route"); refused {
-					panic(fmt.Sprintf("framework: EntityUI route %s overlaps %s, %s", pattern, conflict.pattern, conflict.owner))
-				}
-			}
-		}
-	}
+	a.checkEntityUIRouteConflicts()
 	host := entityUIHost{a: a}
 	if ext.Jobs != nil {
 		if a.DB == nil {
@@ -62,12 +50,27 @@ func (a *App) EntityUI(ext entityui.Extensions) *entityui.UI {
 		a.mountEntityUIRoutes(e)
 	}
 	if ext.Jobs != nil {
-		a.OnStart(func(ctx context.Context) error {
-			resumeAndPruneBulkJobs(ctx, u)
-			return nil
-		})
+		a.OnStart(func(ctx context.Context) error { resumeAndPruneBulkJobs(ctx, u); return nil })
 	}
 	return u
+}
+
+func (a *App) checkEntityUIRouteConflicts() {
+	held := newMuxReplay(a.router.Routes())
+	for _, ent := range a.Registry.AllSorted() {
+		if !a.entityUIOwns(ent) {
+			continue
+		}
+		mount, ok := a.crudMounts[ent]
+		if !ok {
+			continue
+		}
+		for _, pattern := range entityUIRoutePatterns(mount.full) {
+			if conflict, refused := held.add(pattern, "an EntityUI route"); refused {
+				panic(fmt.Sprintf("framework: EntityUI route %s overlaps %s, %s", pattern, conflict.pattern, conflict.owner))
+			}
+		}
+	}
 }
 
 func resumeAndPruneBulkJobs(ctx context.Context, u *entityui.UI) {

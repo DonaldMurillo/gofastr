@@ -21,9 +21,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/fieldtext"
 )
 
-const statRowCap = 100000
-
-const statGroupCap = 100
+const (
+	statRowCap   = 100000
+	statGroupCap = 100
+)
 
 // StatValue computes one metric over an entity for a stat card: agg
 // "count" (or ""), or "sum" of a numeric field, over the rows matching where
@@ -40,25 +41,23 @@ func (u *UI) StatValue(ctx context.Context, entityName, agg, field, where, forma
 	if !ok {
 		return "—"
 	}
-	switch agg {
-	case "sum":
-		total, ok := u.statSum(ctx, m, field, opts)
-		if !ok {
-			return "—"
-		}
-		if format == "money" {
-			return money(ctx, total.FloatString(2))
-		}
-		places := 2
-		if total.IsInt() {
-			places = 0
-		}
-		s, _ := i18n.Decimal(ctx, total.FloatString(places), i18n.MinFraction(places), i18n.MaxFraction(places))
-		return s
-	default:
+	if agg != "sum" {
 		slog.WarnContext(ctx, "entityui: stat agg is not count or sum", "entity", entityName, "agg", agg)
 		return "—"
 	}
+	total, ok := u.statSum(ctx, m, field, opts)
+	if !ok {
+		return "—"
+	}
+	if format == "money" {
+		return money(ctx, total.FloatString(2))
+	}
+	places := 2
+	if total.IsInt() {
+		places = 0
+	}
+	s, _ := i18n.Decimal(ctx, total.FloatString(places), i18n.MinFraction(places), i18n.MaxFraction(places))
+	return s
 }
 
 // CheckStat reports why StatValue could never compute this spec: an
@@ -75,6 +74,20 @@ func (u *UI) CheckStat(entityName, agg, field, where, format string) error {
 // CheckStatFields is CheckStat's rule over a field list, for a caller that
 // judges a stat before any app exists; Hidden fields are skipped.
 func CheckStatFields(entityName string, fields []schema.Field, agg, field, where, format string) error {
+	if err := checkStatAgg(entityName, fields, agg, field, format); err != nil {
+		return err
+	}
+	p, err := dsl.ParsePredicate(where, fields)
+	if err != nil {
+		return fmt.Errorf("entityui: stat filter on %s: %w", entityName, err)
+	}
+	if err := checkEnumValues(p, fields); err != nil {
+		return fmt.Errorf("entityui: stat filter on %s: %w", entityName, err)
+	}
+	return nil
+}
+
+func checkStatAgg(entityName string, fields []schema.Field, agg, field, format string) error {
 	switch agg {
 	case "", "count":
 		if field != "" {
@@ -88,7 +101,7 @@ func CheckStatFields(entityName string, fields []schema.Field, agg, field, where
 		if !ok || f.NoQuery {
 			return fmt.Errorf("entityui: sum over %s needs a visible, queryable field (got %q)", entityName, field)
 		}
-		if f.Type != schema.Int && f.Type != schema.Float && f.Type != schema.Decimal {
+		if !numericField(f) {
 			return fmt.Errorf("entityui: sum over %s.%s needs an Int, Float or Decimal field", entityName, field)
 		}
 		if format != "" && format != "money" {
@@ -96,13 +109,6 @@ func CheckStatFields(entityName string, fields []schema.Field, agg, field, where
 		}
 	default:
 		return fmt.Errorf("entityui: stat agg %q is not count or sum", agg)
-	}
-	p, err := dsl.ParsePredicate(where, fields)
-	if err != nil {
-		return fmt.Errorf("entityui: stat filter on %s: %w", entityName, err)
-	}
-	if err := checkEnumValues(p, fields); err != nil {
-		return fmt.Errorf("entityui: stat filter on %s: %w", entityName, err)
 	}
 	return nil
 }
@@ -206,16 +212,11 @@ func (u *UI) CountView(ctx context.Context, entityName, view string) (n int, ok 
 	if !ok || view == "" || !declaredAndViewable(ctx, m, view) {
 		return 0, false, nil
 	}
-	p, err := viewPredicate(ctx, m, view)
-	if err != nil {
+	if opts.Where, err = viewPredicate(ctx, m, view); err != nil {
 		return 0, false, err
 	}
-	opts.Where = p
 	n, err = m.countRows(ctx, opts)
-	if err != nil {
-		return 0, false, err
-	}
-	return n, true, nil
+	return n, err == nil, err
 }
 
 // CountUpTo counts the records the caller can read that match where, up
@@ -228,8 +229,7 @@ func (u *UI) CountUpTo(ctx context.Context, entityName, where string, limit int)
 	if !ok {
 		return 0, false, false
 	}
-	opts.Fields = m.keys
-	opts.Limit = limit + 1
+	opts.Fields, opts.Limit = m.keys, limit+1
 	rows, err := m.listRows(ctx, opts)
 	if err != nil {
 		slog.WarnContext(ctx, "entityui: bounded count", "entity", entityName, "error", err)
@@ -254,9 +254,7 @@ func (u *UI) LastUpdated(ctx context.Context, entityName string) (time.Time, boo
 	if !ok {
 		return time.Time{}, false
 	}
-	opts.Fields = []string{"updated_at"}
-	opts.Sorts = []filter.ParsedSort{{Field: "updated_at", Desc: true}}
-	opts.Limit = 1
+	opts.Fields, opts.Sorts, opts.Limit = []string{"updated_at"}, []filter.ParsedSort{{Field: "updated_at", Desc: true}}, 1
 	rows, err := m.listRows(ctx, opts)
 	if err != nil {
 		slog.WarnContext(ctx, "entityui: last updated", "entity", entityName, "error", err)
@@ -311,8 +309,7 @@ func (u *UI) statSum(ctx context.Context, m *meta, field string, opts crud.ListO
 }
 
 func (u *UI) statRows(ctx context.Context, m *meta, field string, opts crud.ListOptions) ([]map[string]any, bool) {
-	opts.Fields = []string{field}
-	opts.Limit = statRowCap + 1
+	opts.Fields, opts.Limit = []string{field}, statRowCap+1
 	rows, err := m.listRows(ctx, opts)
 	if err != nil {
 		slog.WarnContext(ctx, "entityui: stat", "entity", m.name, "error", err)
@@ -374,9 +371,9 @@ func (u *UI) readGroupCounts(ctx context.Context, m *meta, entityName, groupBy s
 	groups, err := m.groupRows(ctx, groupBy, opts, statGroupCap+1)
 	switch {
 	case err == nil:
-		out := make([]groupCount, 0, len(groups))
-		for _, g := range groups {
-			out = append(out, groupCount{key: fieldtext.Cell(g.Value), n: g.Count})
+		out := make([]groupCount, len(groups))
+		for i, g := range groups {
+			out[i] = groupCount{key: fieldtext.Cell(g.Value), n: g.Count}
 		}
 		return out, true
 	case errors.Is(err, crud.ErrAggregateMasked):
@@ -452,12 +449,10 @@ func (u *UI) groupText(ctx context.Context, m *meta, f schema.Field, key string)
 	}
 }
 
-// groupSeries maps the grouped counts to the label/value pairs a chart
-// takes, sharing one loop over groupCounts between the chart shapes.
 func groupSeries[T any](labels []string, counts []groupCount, pair func(label string, value float64) T) []T {
-	out := make([]T, 0, len(counts))
+	out := make([]T, len(counts))
 	for i, g := range counts {
-		out = append(out, pair(labels[i], float64(g.n)))
+		out[i] = pair(labels[i], float64(g.n))
 	}
 	return out
 }
@@ -481,14 +476,15 @@ func (u *UI) GroupSlices(ctx context.Context, entityName, groupBy string) []ui.P
 // LineChart draws the grouped counts as a single-series line chart.
 func (u *UI) LineChart(ctx context.Context, entityName, groupBy string) render.HTML {
 	m, counts := u.groupCounts(ctx, entityName, groupBy)
-	values := make([]float64, 0, len(counts))
-	for _, g := range counts {
-		values = append(values, float64(g.n))
+	values := make([]float64, len(counts))
+	for i, g := range counts {
+		values[i] = float64(g.n)
 	}
 	name := groupBy
 	if m != nil {
 		name = m.label(ctx, groupBy)
 	}
-	labels := u.groupLabels(ctx, m, groupBy, counts)
-	return ui.LineChart(ui.LineChartConfig{Ctx: ctx, Series: []ui.LineSeries{{Name: name, Values: values}}, Labels: labels})
+	return ui.LineChart(ui.LineChartConfig{
+		Ctx: ctx, Series: []ui.LineSeries{{Name: name, Values: values}}, Labels: u.groupLabels(ctx, m, groupBy, counts),
+	})
 }

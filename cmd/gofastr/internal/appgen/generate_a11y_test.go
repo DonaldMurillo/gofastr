@@ -2,16 +2,14 @@ package appgen
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
-	"reflect"
-	"strings"
-	"testing"
-
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 func TestAriaParseEntryShapes(t *testing.T) {
@@ -27,9 +25,7 @@ func TestAriaParseEntryShapes(t *testing.T) {
   - listitem: Coffee
 `
 	nodes, err := parseAriaSnapshot(src)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	type row struct{ Role, Name, Text string }
 	var got []row
 	for _, n := range nodes {
@@ -60,9 +56,7 @@ func TestAriaParseEntryShapes(t *testing.T) {
 
 func TestAriaParseStripsControlBytes(t *testing.T) {
 	nodes, err := parseAriaSnapshot("- button \"Pay\\u202enow\\u001b[2J\"")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if got := nodes[0].Name; got != "Paynow[2J" {
 		t.Fatalf("name = %q, want bidi and ESC stripped", got)
 	}
@@ -104,9 +98,7 @@ func TestA11yMapsSignupToForm(t *testing.T) {
   - checkbox "Remember me" [checked]
   - button "Sign up"
 `)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	blocks, warnings := mapA11yToBlocks(nodes, "/signup")
 	if len(blocks) != 2 {
 		t.Fatalf("want page_header + form, got %+v", blocks)
@@ -160,9 +152,7 @@ func TestA11yMapsTableListNav(t *testing.T) {
   - radio "Free" [checked]
   - radio "Pro"
 `)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	blocks, warnings := mapA11yToBlocks(nodes, "/x")
 	var kinds []string
 	for _, b := range blocks {
@@ -190,11 +180,7 @@ func TestA11yMapsTableListNav(t *testing.T) {
 		t.Errorf("radio group = %+v", radio)
 	}
 	joined := strings.Join(warnings, "\n")
-	for _, want := range []string{"unsafe href", "img"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("warnings missing %q:\n%s", want, joined)
-		}
-	}
+	assertContains(t, joined, "unsafe href", "img")
 }
 
 func TestA11yFieldNamesUnique(t *testing.T) {
@@ -210,9 +196,7 @@ func TestA11yFieldNamesUnique(t *testing.T) {
 func a11yMap(t *testing.T, src string) ([]appspec.AppSpecBlock, string) {
 	t.Helper()
 	nodes, err := parseAriaSnapshot(src)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	blocks, warnings := mapA11yToBlocks(nodes, "/x")
 	return blocks, strings.Join(warnings, "\n")
 }
@@ -287,12 +271,8 @@ func TestA11yFormsNeverNest(t *testing.T) {
 	if len(radios) != 1 || radios[0].Props["legend"] != "Shipping" {
 		t.Errorf("radio group = %+v, want the fieldset's name as legend", radios)
 	}
-	if strings.Contains(warnings, "Choose one") {
-		t.Errorf("legend fallback used: %s", warnings)
-	}
-	if !strings.Contains(warnings, "inside another form") {
-		t.Errorf("nested form not reported: %s", warnings)
-	}
+	assertNotContains(t, warnings, "Choose one")
+	assertContains(t, warnings, "inside another form")
 }
 
 func TestA11yFieldsetJoinsImplicitForm(t *testing.T) {
@@ -318,9 +298,7 @@ func TestA11yUnnamedRadiosSkipGroup(t *testing.T) {
 	if n := len(a11yFind(blocks, "radio_group")); n != 0 {
 		t.Errorf("emitted %d radio groups with no options", n)
 	}
-	if !strings.Contains(warnings, "no named radios") {
-		t.Errorf("warnings = %s", warnings)
-	}
+	assertContains(t, warnings, "no named radios")
 }
 
 func TestA11yDuplicateRadioValues(t *testing.T) {
@@ -382,9 +360,7 @@ func TestA11yTablesGetDistinctIDs(t *testing.T) {
 		}
 		ids[id] = true
 	}
-	if !strings.Contains(warnings, "no accessible name") {
-		t.Errorf("unnamed table not reported: %s", warnings)
-	}
+	assertContains(t, warnings, "no accessible name")
 }
 
 func TestA11yTablesWithAlikeCaptionsGetDistinctIDs(t *testing.T) {
@@ -445,11 +421,7 @@ func TestA11yLossyMappingsWarn(t *testing.T) {
   - radio "S"
   - text: Pick one
 `)
-	for _, want := range []string{"Previous page", "Page 2 of 9", "links or buttons", "ada@example.com", "Pick one"} {
-		if !strings.Contains(warnings, want) {
-			t.Errorf("warnings miss %q:\n%s", want, warnings)
-		}
-	}
+	assertContains(t, warnings, "Previous page", "Page 2 of 9", "links or buttons", "ada@example.com", "Pick one")
 }
 
 func TestA11yHeadingLevels(t *testing.T) {
@@ -521,9 +493,7 @@ func TestAriaParseNodeCap(t *testing.T) {
 func TestA11ySnapshotSizeCap(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "big.yml")
 	big := strings.Repeat("- text: x\n", a11ySnapshotMaxBytes/10+1)
-	if err := os.WriteFile(path, []byte(big), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteFile(t, path, big)
 	if _, err := a11yScreenBody(path, "/x", true); err == nil || !strings.Contains(err.Error(), "larger") {
 		t.Errorf("err = %v, want the size cap", err)
 	}
@@ -531,9 +501,7 @@ func TestA11ySnapshotSizeCap(t *testing.T) {
 
 func TestA11yJSONModeKeepsWarningsOffStdout(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "snap.yml")
-	if err := os.WriteFile(path, []byte("- heading \"Hi\" [level=1]\n- textbox \"Email\": ada@example.com\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteFile(t, path, "- heading \"Hi\" [level=1]\n- textbox \"Email\": ada@example.com\n")
 	for _, jsonMode := range []bool{false, true} {
 		out := clitest.CovT_capStdout(t, func() {
 			if _, err := a11yScreenBody(path, "/x", jsonMode); err != nil {

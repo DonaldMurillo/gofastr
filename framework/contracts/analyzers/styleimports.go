@@ -104,22 +104,24 @@ func styleBuildExpr(src string) (constraint.Expr, bool) {
 		}
 		if constraint.IsGoBuild(line) {
 			expr, err := constraint.Parse(line)
-			if err != nil {
-				return nil, true
-			}
-			return expr, false
+			return expr, err != nil
 		}
 		if constraint.IsPlusBuild(line) {
-			if expr, err := constraint.Parse(line); err == nil {
-				if plus == nil {
-					plus = expr
-				} else {
-					plus = &constraint.AndExpr{X: plus, Y: expr}
-				}
-			}
+			plus = appendPlusBuild(plus, line)
 		}
 	}
 	return plus, false
+}
+
+func appendPlusBuild(plus constraint.Expr, line string) constraint.Expr {
+	expr, err := constraint.Parse(line)
+	if err != nil {
+		return plus
+	}
+	if plus == nil {
+		return expr
+	}
+	return &constraint.AndExpr{X: plus, Y: expr}
 }
 
 func styleFileSuffix(name string) (goos, goarch string) {

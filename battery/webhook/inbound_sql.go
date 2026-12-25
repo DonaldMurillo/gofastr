@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/db/sqlbusy"
 )
@@ -58,10 +57,7 @@ func NewSQLInboundStore(db *sql.DB, opts ...InboundSQLOption) (*SQLInboundStore,
 }
 
 func (s *SQLInboundStore) ensureTable() error {
-	ts, blob := "DATETIME", "BLOB"
-	if s.dialect == "postgres" {
-		ts, blob = "TIMESTAMPTZ", "BYTEA"
-	}
+	ts, blob := sqlDialectTypes(s.dialect)
 	stmts := []string{
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 			id          TEXT PRIMARY KEY NOT NULL,
@@ -96,14 +92,7 @@ func (s *SQLInboundStore) ensureTable() error {
 }
 
 func (s *SQLInboundStore) registerData() {
-	datexport.Register(datexport.DataExporter{
-		Name: datexport.ScopedName("webhook_inbound", s.table), Source: "webhook", Table: s.table, PrimaryKey: "id",
-		Columns: strings.Split(strings.ReplaceAll(inboundColumns, " ", ""), ","),
-	})
-	datexport.RegisterEraser(datexport.DataEraser{
-		Name: datexport.ScopedName("webhook_inbound", s.table), Source: "webhook", Table: s.table, Column: "owner",
-		Mode: datexport.EraseDelete,
-	})
+	registerDataTable("webhook_inbound", s.table, strings.Split(inboundColumns, ", "))
 }
 
 // AddEnvelope inserts e.
@@ -266,12 +255,7 @@ func (s *SQLInboundStore) update() string {
 		s.placeholder(6))
 }
 
-func (s *SQLInboundStore) placeholder(n int) string {
-	if s.dialect == "postgres" {
-		return fmt.Sprintf("$%d", n)
-	}
-	return "?"
-}
+func (s *SQLInboundStore) placeholder(n int) string { return sqlPlaceholder(s.dialect, n) }
 
 func encodeHeaders(h map[string]string) (string, error) {
 	if len(h) == 0 {

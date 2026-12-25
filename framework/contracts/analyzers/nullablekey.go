@@ -16,27 +16,28 @@ func ruleNullableKey(p *contracts.Pass, rel string, file *ast.File) []contracts.
 	var out []contracts.Diagnostic
 	for _, d := range file.Decls {
 		ecEachSQLString(d, func(root ast.Expr, text string, holes, args []ast.Expr) {
-			for _, m := range reCreateTableINE.FindAllStringIndex(text, -1) {
-				name, open, ok := nkTableName(text, m[1])
-				if !ok {
-					continue
-				}
-				body, ok := ecColumnList(text, open)
-				if !ok {
-					continue
-				}
-				if reNotNullableTable.MatchString(text[open+len(body)+2:]) {
-					continue
-				}
-				bad := nkNullableKeys(text, open+1, body, holes, args)
-				if len(bad) == 0 {
-					continue
-				}
-				out = append(out, diag(p, contracts.RuleNullableKey, rel, ecPosIn(root, m[0]), fmt.Sprintf(
-					"table %s declares primary key column %s without NOT NULL: SQLite stores a NULL there, any number of times, where Postgres refuses the row — write NOT NULL on every key column, or annotate //gofastr:allow(GOFASTR1418) <why>",
-					name, strings.Join(bad, ", "))))
-			}
+			out = append(out, nkScanSQL(p, rel, root, text, holes, args)...)
 		})
+	}
+	return out
+}
+
+func nkScanSQL(p *contracts.Pass, rel string, root ast.Expr, text string, holes, args []ast.Expr) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	for _, m := range reCreateTableINE.FindAllStringIndex(text, -1) {
+		name, open, ok := nkTableName(text, m[1])
+		if !ok {
+			continue
+		}
+		body, ok := ecColumnList(text, open)
+		if !ok || reNotNullableTable.MatchString(text[open+len(body)+2:]) {
+			continue
+		}
+		if bad := nkNullableKeys(text, open+1, body, holes, args); len(bad) > 0 {
+			out = append(out, diag(p, contracts.RuleNullableKey, rel, ecPosIn(root, m[0]), fmt.Sprintf(
+				"table %s declares primary key column %s without NOT NULL: SQLite stores a NULL there, any number of times, where Postgres refuses the row — write NOT NULL on every key column, or annotate //gofastr:allow(GOFASTR1418) <why>",
+				name, strings.Join(bad, ", "))))
+		}
 	}
 	return out
 }
@@ -73,17 +74,31 @@ func nkTableName(text string, at int) (string, int, bool) {
 	return name, open, true
 }
 
+func nkInlineKeyNullable(def string) bool {
+	m := reInlineKey.FindStringIndex(def)
+	if m == nil || reNotNull.MatchString(def) {
+		return false
+	}
+	switch nkColumnType(def) {
+	case "INTEGER":
+		return reDescendingKey.MatchString(def[m[1]:])
+	case "SERIAL", "SMALLSERIAL", "BIGSERIAL":
+		return false
+	}
+	return true
+}
+
+type nkColDef struct{ shown, def string }
+
 // nkNullableKeys names the key columns of a column list that lack NOT NULL; base is the list's offset in text.
 func nkNullableKeys(text string, base int, body string, holes, args []ast.Expr) []string {
-	type column struct{ shown, def string }
-	defs := map[string]column{}
-	var tableKey []string
-	var bad []string
+	defs := map[string]nkColDef{}
+	var tableKey, bad []string
 	start := 0
-	for _, item := range dcSplitTop(body) {
-		at := base + start + len(item) - len(strings.TrimLeft(item, " \t\r\n"))
-		start += len(item) + 1
-		item = strings.TrimSpace(item)
+	for _, raw := range sqlSplitTop(body) {
+		at := base + start + len(raw) - len(strings.TrimLeft(raw, " \t\r\n"))
+		start += len(raw) + 1
+		item := strings.TrimSpace(raw)
 		if sm := reTableKey.FindStringSubmatchIndex(item); sm != nil {
 			for _, c := range nkSplitOffsets(item[sm[2]:sm[3]]) {
 				id, _ := nkIdent(text, at+sm[2]+c.off, c.tok, holes, args)
@@ -92,35 +107,26 @@ func nkNullableKeys(text string, base int, body string, holes, args []ast.Expr) 
 			continue
 		}
 		fs := strings.Fields(item)
-		if len(fs) == 0 {
-			continue
-		}
-		switch strings.ToLower(fs[0]) {
-		case "constraint", "primary", "check", "exclude", "unique", "foreign":
+		if len(fs) == 0 || isSQLTableConstraint(fs[0]) {
 			continue
 		}
 		id, shown := nkIdent(text, at, fs[0], holes, args)
 		def := item[len(fs[0]):]
-		defs[id] = column{shown, def}
-		if m := reInlineKey.FindStringIndex(def); m != nil && !reNotNull.MatchString(def) {
-			switch nkColumnType(def) {
-			case "INTEGER":
-				if reDescendingKey.MatchString(def[m[1]:]) {
-					bad = append(bad, shown)
-				}
-			case "SERIAL", "SMALLSERIAL", "BIGSERIAL":
-			default:
-				bad = append(bad, shown)
-			}
+		defs[id] = nkColDef{shown, def}
+		if nkInlineKeyNullable(def) {
+			bad = append(bad, shown)
 		}
 	}
+	return append(bad, nkCheckTableKeys(tableKey, defs)...)
+}
+
+func nkCheckTableKeys(tableKey []string, defs map[string]nkColDef) []string {
+	var bad []string
 	for _, id := range tableKey {
 		c, ok := defs[id]
-		switch {
-		case !ok:
+		if !ok {
 			bad = append(bad, strings.TrimPrefix(id, "name:")+" (no column of that name is declared in the statement)")
-		case len(tableKey) == 1 && nkColumnType(c.def) == "INTEGER":
-		case !reNotNull.MatchString(c.def):
+		} else if !(len(tableKey) == 1 && nkColumnType(c.def) == "INTEGER") && !reNotNull.MatchString(c.def) {
 			bad = append(bad, c.shown)
 		}
 	}
@@ -144,7 +150,6 @@ func nkSplitOffsets(list string) []nkTok {
 	return out
 }
 
-// nkIdent gives a column token one identity: its folded name, or the source behind a verb or hole.
 func nkIdent(text string, at int, tok string, holes, args []ast.Expr) (id, shown string) {
 	switch {
 	case strings.HasPrefix(tok, "%"):
@@ -153,11 +158,9 @@ func nkIdent(text string, at int, tok string, holes, args []ast.Expr) (id, shown
 			return "expr:" + src, src
 		}
 	case strings.HasPrefix(tok, ecHole):
-		if end := strings.Index(tok[1:], ecHole); end >= 0 {
-			if n, err := strconv.Atoi(tok[1 : 1+end]); err == nil && n < len(holes) {
-				src := types.ExprString(holes[n])
-				return "expr:" + src, src
-			}
+		if n, _, ok := ecHoleIndex(tok); ok && n < len(holes) {
+			src := types.ExprString(holes[n])
+			return "expr:" + src, src
 		}
 	default:
 		name := strings.ToLower(strings.Trim(tok, "\"`[]"))

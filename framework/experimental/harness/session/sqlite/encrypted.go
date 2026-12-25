@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
@@ -17,11 +16,8 @@ import (
 type EncryptionMode int
 
 const (
-	// EncryptionNone stores a plaintext SQLite file.
-	EncryptionNone EncryptionMode = iota
-
-	// EncryptionAtRest keeps the file AES-GCM encrypted as <path>.enc while the store is closed.
-	EncryptionAtRest
+	EncryptionNone   EncryptionMode = iota // plaintext SQLite file
+	EncryptionAtRest                       // AES-GCM encrypted as <path>.enc while closed
 )
 
 // OpenEncrypted opens the log like Open; with EncryptionAtRest and a 32-byte key it first decrypts <path>.enc to an owner-only path.
@@ -33,18 +29,21 @@ func OpenEncrypted(path string, mode EncryptionMode, key []byte) (*Store, error)
 		if len(key) != 32 {
 			return nil, fmt.Errorf("sqlite: encryption key must be 32 bytes (got %d)", len(key))
 		}
-		encPath := path + ".enc"
-		if _, err := os.Stat(encPath); err == nil {
-			if err := decryptFile(encPath, path, key); err != nil {
-				return nil, fmt.Errorf("sqlite: decrypt %s: %w", encPath, err)
+		if _, err := os.Stat(path + ".enc"); err == nil {
+			if err := transformFile(path+".enc", path, func(ct []byte) ([]byte, error) {
+				if len(ct) < 12 {
+					return nil, errors.New("sqlite: encrypted file too short")
+				}
+				return openGCM(key, ct[:12], ct[12:])
+			}); err != nil {
+				return nil, fmt.Errorf("sqlite: decrypt %s.enc: %w", path, err)
 			}
 		}
 		s, err := Open(path)
 		if err != nil {
 			return nil, err
 		}
-		s.encMode = mode
-		s.encKey = append([]byte(nil), key...)
+		s.encMode, s.encKey = mode, append([]byte(nil), key...)
 		return s, nil
 	}
 	return nil, fmt.Errorf("sqlite: unknown encryption mode %d", mode)
@@ -52,80 +51,69 @@ func OpenEncrypted(path string, mode EncryptionMode, key []byte) (*Store, error)
 
 // CloseEncrypted closes the store and, under EncryptionAtRest, writes <path>.enc and removes the plaintext file.
 func (s *Store) CloseEncrypted() error {
-	if s.encMode != EncryptionAtRest {
-		return s.Close()
-	}
-	if err := s.Close(); err != nil {
+	if err := s.Close(); err != nil || s.encMode != EncryptionAtRest {
 		return err
 	}
-	encPath := s.path + ".enc"
-	if err := encryptFile(s.path, encPath, s.encKey); err != nil {
+	if err := transformFile(s.path, s.path+".enc", func(plain []byte) ([]byte, error) {
+		nonce, ct, err := sealGCM(s.encKey, plain)
+		return append(nonce, ct...), err
+	}); err != nil {
 		return err
 	}
 	if err := os.Remove(s.path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	for i := range s.encKey {
-		s.encKey[i] = 0
-	}
+	clear(s.encKey)
 	return nil
 }
 
-func encryptFile(inPath, outPath string, key []byte) error {
-	plain, err := os.ReadFile(inPath)
-	if err != nil {
-		return err
+func newAESGCM(key []byte) (cipher.AEAD, error) {
+	if len(key) != 32 {
+		return nil, errors.New("sqlite: key must be 32 bytes")
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return err
-	}
-	ct := gcm.Seal(nonce, nonce, plain, nil)
-	tmp := outPath + ".tmp"
-	if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
-		return err
-	}
-	if err := fileperm.WriteOwnerOnly(tmp, ct); err != nil {
-		return err
-	}
-	return os.Rename(tmp, outPath)
+	return cipher.NewGCM(block)
 }
 
-func decryptFile(encPath, outPath string, key []byte) error {
-	ct, err := os.ReadFile(encPath)
+func sealGCM(key, plain []byte) ([]byte, []byte, error) {
+	gcm, err := newAESGCM(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	_, _ = rand.Read(nonce)
+	return nonce, gcm.Seal(nil, nonce, plain, nil), nil
+}
+
+func openGCM(key, nonce, ct []byte) ([]byte, error) {
+	gcm, err := newAESGCM(key)
+	if err != nil {
+		return nil, err
+	}
+	return gcm.Open(nil, nonce, ct, nil)
+}
+
+func writeOwnerAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if err := fileperm.WriteOwnerOnly(path+".tmp", data); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
+func transformFile(inPath, outPath string, fn func([]byte) ([]byte, error)) error {
+	raw, err := os.ReadFile(inPath)
 	if err != nil {
 		return err
 	}
-	block, err := aes.NewCipher(key)
+	out, err := fn(raw)
 	if err != nil {
 		return err
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return err
-	}
-	if len(ct) < gcm.NonceSize() {
-		return errors.New("sqlite: encrypted file too short")
-	}
-	nonce, body := ct[:gcm.NonceSize()], ct[gcm.NonceSize():]
-	plain, err := gcm.Open(nil, nonce, body, nil)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
-		return err
-	}
-	tmp := outPath + ".tmp"
-	if err := fileperm.WriteOwnerOnly(tmp, plain); err != nil {
-		return err
-	}
-	return os.Rename(tmp, outPath)
+	return writeOwnerAtomic(outPath, out)
 }

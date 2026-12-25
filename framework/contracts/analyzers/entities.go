@@ -89,61 +89,66 @@ var typedHookFuncs = map[string]string{
 	"OnBeforeGet": "beforeget", "OnAfterGet": "afterget",
 }
 
-const hookKey = "analyzers.hooks"
+const (
+	hookKey       = "analyzers.hooks"
+	eventSubKey   = "analyzers.eventsubs"
+	roleKey       = "analyzers.roles"
+	entityKey     = "analyzers.entities"
+	authWiringKey = "analyzers.authwiring"
+)
 
 // Hooks returns every statically readable lifecycle-hook registration.
 func Hooks(p *contracts.Pass) []HookDecl {
-	return p.Memo(hookKey, func() any { return collectHooks(p) }).([]HookDecl)
+	return memoVal(p, hookKey, func() []HookDecl { return collectHooks(p) })
 }
 
 func collectHooks(p *contracts.Pass) []HookDecl {
 	var out []HookDecl
 	for _, f := range p.AppFiles() {
 		file, ok := p.AST(f.Rel)
-		if !ok {
-			continue
-		}
-		if !importsAny(file, "framework", "framework/hook") {
+		if !ok || !importsAny(file, "framework", "framework/hook") {
 			continue
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
-			call, isCall := n.(*ast.CallExpr)
-			if !isCall {
-				return true
+			if h, ok := hookDeclFromCall(p, f.Rel, n); ok {
+				out = append(out, h)
 			}
-			fn := call.Fun
-			if idx, isIndex := fn.(*ast.IndexExpr); isIndex {
-				fn = idx.X
-			}
-			if idx, isIndexList := fn.(*ast.IndexListExpr); isIndexList {
-				fn = idx.X
-			}
-			var name string
-			switch v := fn.(type) {
-			case *ast.SelectorExpr:
-				name = v.Sel.Name
-			case *ast.Ident:
-				name = v.Name
-			default:
-				return true
-			}
-			hookType, known := typedHookFuncs[name]
-			if !known || len(call.Args) < 2 {
-				return true
-			}
-			entity, litOK := stringLit(call.Args[1])
-			if !litOK || entity == "" {
-				return true
-			}
-			pos := p.Position(call.Pos())
-			out = append(out, HookDecl{
-				Entity: entity, Type: hookType,
-				File: f.Rel, Line: pos.Line, Pos: call.Pos(),
-			})
 			return true
 		})
 	}
 	return out
+}
+
+func hookDeclFromCall(p *contracts.Pass, rel string, n ast.Node) (HookDecl, bool) {
+	call, ok := n.(*ast.CallExpr)
+	if !ok || len(call.Args) < 2 {
+		return HookDecl{}, false
+	}
+	hookType, known := typedHookFuncs[unindexedFuncName(call.Fun)]
+	if !known {
+		return HookDecl{}, false
+	}
+	entity, litOK := stringLit(call.Args[1])
+	if !litOK || entity == "" {
+		return HookDecl{}, false
+	}
+	return HookDecl{Entity: entity, Type: hookType, File: rel, Line: p.Position(call.Pos()).Line, Pos: call.Pos()}, true
+}
+
+func unindexedFuncName(fn ast.Expr) string {
+	switch idx := fn.(type) {
+	case *ast.IndexExpr:
+		fn = idx.X
+	case *ast.IndexListExpr:
+		fn = idx.X
+	}
+	switch v := fn.(type) {
+	case *ast.SelectorExpr:
+		return v.Sel.Name
+	case *ast.Ident:
+		return v.Name
+	}
+	return ""
 }
 
 // EventSub is one statically discovered event subscription.
@@ -157,11 +162,9 @@ type EventSub struct {
 
 var subscribeMethods = map[string]bool{"On": true, "Subscribe": true}
 
-const eventSubKey = "analyzers.eventsubs"
-
 // EventSubs returns every statically readable event subscription.
 func EventSubs(p *contracts.Pass) []EventSub {
-	return p.Memo(eventSubKey, func() any { return collectEventSubs(p) }).([]EventSub)
+	return memoVal(p, eventSubKey, func() []EventSub { return collectEventSubs(p) })
 }
 
 func collectEventSubs(p *contracts.Pass) []EventSub {
@@ -169,10 +172,7 @@ func collectEventSubs(p *contracts.Pass) []EventSub {
 	seen := map[string]bool{}
 	for _, f := range p.AppFiles() {
 		file, ok := p.AST(f.Rel)
-		if !ok {
-			continue
-		}
-		if !importsAny(file, "framework/event") {
+		if !ok || !importsAny(file, "framework/event") {
 			continue
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
@@ -180,15 +180,10 @@ func collectEventSubs(p *contracts.Pass) []EventSub {
 			if !isCall || !subscribeMethods[method] || len(call.Args) != 2 {
 				return true
 			}
-			eventType, litOK := stringLit(call.Args[0])
-			if !litOK || eventType == "" || seen[eventType] {
-				return true
+			if eventType, ok := stringLit(call.Args[0]); ok && eventType != "" && !seen[eventType] {
+				seen[eventType] = true
+				out = append(out, EventSub{Type: eventType, File: f.Rel, Line: p.Position(call.Pos()).Line, Pos: call.Pos()})
 			}
-			seen[eventType] = true
-			pos := p.Position(call.Pos())
-			out = append(out, EventSub{
-				Type: eventType, File: f.Rel, Line: pos.Line, Pos: call.Pos(),
-			})
 			return true
 		})
 	}
@@ -204,11 +199,9 @@ type RoleGrant struct {
 	Pos  token.Pos
 }
 
-const roleKey = "analyzers.roles"
-
 // Roles returns every role named in a `policy.Grant("role", …)` call.
 func Roles(p *contracts.Pass) []RoleGrant {
-	return p.Memo(roleKey, func() any { return collectRoles(p) }).([]RoleGrant)
+	return memoVal(p, roleKey, func() []RoleGrant { return collectRoles(p) })
 }
 
 func collectRoles(p *contracts.Pass) []RoleGrant {
@@ -216,47 +209,44 @@ func collectRoles(p *contracts.Pass) []RoleGrant {
 	seen := map[string]bool{}
 	for _, f := range p.AppFiles() {
 		file, ok := p.AST(f.Rel)
-		if !ok {
-			continue
-		}
-		if !importsAny(file, "framework/access", "framework") {
+		if !ok || !importsAny(file, "framework/access", "framework") {
 			continue
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
-			_, method, call, isCall := selectorCall(n)
-			if !isCall || method != "Grant" || len(call.Args) < 2 {
-				return true
+			if rg, ok := roleGrantFromCall(p, f.Rel, n, seen); ok {
+				out = append(out, rg)
 			}
-			role, litOK := stringLit(call.Args[0])
-			if !litOK || role == "" || seen[role] {
-				return true
-			}
-			permissionish := false
-			for _, arg := range call.Args[1:] {
-				if s, ok := stringLit(arg); ok && strings.Contains(s, ":") {
-					permissionish = true
-					break
-				}
-			}
-			if !permissionish {
-				return true
-			}
-			seen[role] = true
-			pos := p.Position(call.Pos())
-			out = append(out, RoleGrant{
-				Role: role, File: f.Rel, Line: pos.Line, Pos: call.Pos(),
-			})
 			return true
 		})
 	}
 	return out
 }
 
-const entityKey = "analyzers.entities"
+func roleGrantFromCall(p *contracts.Pass, rel string, n ast.Node, seen map[string]bool) (RoleGrant, bool) {
+	_, method, call, isCall := selectorCall(n)
+	if !isCall || method != "Grant" || len(call.Args) < 2 {
+		return RoleGrant{}, false
+	}
+	role, litOK := stringLit(call.Args[0])
+	if !litOK || role == "" || seen[role] || !hasColonStringArg(call.Args[1:]) {
+		return RoleGrant{}, false
+	}
+	seen[role] = true
+	return RoleGrant{Role: role, File: rel, Line: p.Position(call.Pos()).Line, Pos: call.Pos()}, true
+}
+
+func hasColonStringArg(args []ast.Expr) bool {
+	for _, arg := range args {
+		if s, ok := stringLit(arg); ok && strings.Contains(s, ":") {
+			return true
+		}
+	}
+	return false
+}
 
 // Entities returns every statically readable entity registration.
 func Entities(p *contracts.Pass) []EntityInfo {
-	return p.Memo(entityKey, func() any { return collectEntities(p) }).([]EntityInfo)
+	return memoVal(p, entityKey, func() []EntityInfo { return collectEntities(p) })
 }
 
 func collectEntities(p *contracts.Pass) []EntityInfo {
@@ -308,16 +298,8 @@ func entityCall(n ast.Node) (call *ast.CallExpr, name, config ast.Expr) {
 }
 
 func readEntityConfig(lit *ast.CompositeLit, info *EntityInfo, site configSite) {
-	for _, elt := range lit.Elts {
-		kv, ok := elt.(*ast.KeyValueExpr)
-		if !ok {
-			continue
-		}
-		key, ok := kv.Key.(*ast.Ident)
-		if !ok {
-			continue
-		}
-		switch key.Name {
+	eachKeyValue(lit, func(k string, kv *ast.KeyValueExpr) {
+		switch k {
 		case "Fields":
 			info.Fields, info.FieldsResolved = readFieldNames(kv.Value)
 		case "Table":
@@ -327,7 +309,7 @@ func readEntityConfig(lit *ast.CompositeLit, info *EntityInfo, site configSite) 
 		case "Exposure":
 			readExposure(kv.Value, info, site)
 		}
-	}
+	})
 }
 
 func readScope(e ast.Expr, info *EntityInfo) {
@@ -335,24 +317,16 @@ func readScope(e ast.Expr, info *EntityInfo) {
 	if lit == nil {
 		return
 	}
-	for _, elt := range lit.Elts {
-		kv, ok := elt.(*ast.KeyValueExpr)
-		if !ok {
-			continue
-		}
-		key, ok := kv.Key.(*ast.Ident)
-		if !ok {
-			continue
-		}
-		switch key.Name {
+	eachKeyValue(lit, func(k string, kv *ast.KeyValueExpr) {
+		switch k {
 		case "OwnerField":
-			if s, litOK := stringLit(kv.Value); litOK {
+			if s, ok := stringLit(kv.Value); ok {
 				info.OwnerField = s
 			}
 		case "MultiTenant":
 			info.MultiTenant = isTrue(kv.Value)
 		}
-	}
+	})
 }
 
 func readExposure(e ast.Expr, info *EntityInfo, site configSite) {
@@ -361,28 +335,19 @@ func readExposure(e ast.Expr, info *EntityInfo, site configSite) {
 		info.CRUDUnread = !isNil(e)
 		return
 	}
-	for _, elt := range lit.Elts {
-		kv, ok := elt.(*ast.KeyValueExpr)
-		if !ok {
-			continue
-		}
-		key, ok := kv.Key.(*ast.Ident)
-		if !ok {
-			continue
-		}
-		switch key.Name {
+	eachKeyValue(lit, func(k string, kv *ast.KeyValueExpr) {
+		switch k {
 		case "MCP":
 			info.MCP = isTrue(kv.Value)
 		case "Public":
 			info.Public = isTrue(kv.Value)
 		case "CRUD":
 			on, known := site.crud(kv.Value)
-			info.CRUDDisabled = known && !on
-			info.CRUDUnread = !known
+			info.CRUDDisabled, info.CRUDUnread = known && !on, !known
 		case "Access":
 			info.AccessPermissions, info.readGated = readAccess(kv.Value, site.aliases)
 		}
-	}
+	})
 }
 
 func readAccess(e ast.Expr, aliases map[string]string) (permissions []string, readGated bool) {
@@ -473,24 +438,14 @@ func readFieldNames(e ast.Expr) ([]string, bool) {
 			continue
 		}
 		var name, fieldType string
-		for _, fe := range fl.Elts {
-			kv, isKV := fe.(*ast.KeyValueExpr)
-			if !isKV {
-				continue
-			}
-			key, isIdent := kv.Key.(*ast.Ident)
-			if !isIdent {
-				continue
-			}
-			switch key.Name {
-			case "Name":
+		eachKeyValue(fl, func(k string, kv *ast.KeyValueExpr) {
+			if k == "Name" {
 				name, _ = stringLit(kv.Value)
-			case "Type":
+			} else if k == "Type" {
 				fieldType = exprText(kv.Value)
 			}
-		}
-		if name != "" && !strings.EqualFold(fieldType, "relation") &&
-			!strings.HasSuffix(fieldType, ".Relation") {
+		})
+		if name != "" && !strings.EqualFold(fieldType, "relation") && !strings.HasSuffix(fieldType, ".Relation") {
 			names = append(names, name)
 		}
 	}
@@ -502,31 +457,38 @@ func runEntities(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 	auth := AuthWiring(p)
 	noAuth := len(auth.Configured) == 0 && len(auth.Mounted) == 0
 	for _, e := range Entities(p) {
-		if e.MCP && e.CRUDDisabled {
-			d := diag(p, contracts.RuleMCPWithoutCRUD, e.File, e.Pos,
-				fmt.Sprintf("entity %q sets MCP with CRUD disabled: its tools dispatch to routes that do not exist", e.Name))
-			d.Evidence = map[string]string{"entity": e.Name}
-			out = append(out, d)
-		}
-		if e.Public {
-			d := diag(p, contracts.RulePublicEntity, e.File, e.Pos, fmt.Sprintf(
-				"entity %q is Public: anonymous callers can create, update, and delete rows, not only read them", e.Name))
-			d.Evidence = map[string]string{"entity": e.Name}
-			out = append(out, d)
-		}
-		if noAuth && !e.CRUDDisabled && !e.CRUDUnread && !e.Public {
-			d := diag(p, contracts.RuleCrudWithoutAuth, e.File, e.Pos, fmt.Sprintf(
-				"entity %q mounts auto-CRUD routes but the app wires no auth: every operation 401s for every caller; wire battery/auth or mark the entity Public", e.Name))
-			d.Evidence = map[string]string{"entity": e.Name}
-			out = append(out, d)
-		}
-		if pii := unscopedPII(e); len(pii) > 0 {
-			d := diag(p, contracts.RuleUnscopedPII, e.File, e.Pos, unscopedPIIMessage(e, pii))
-			d.Evidence = map[string]string{"entity": e.Name, "fields": strings.Join(pii, ",")}
-			out = append(out, d)
-		}
+		out = append(out, entityDiags(p, e, noAuth)...)
 	}
 	return out, nil
+}
+
+func entityDiags(p *contracts.Pass, e EntityInfo, noAuth bool) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	add := func(ruleID, msg string, ev map[string]string) {
+		d := diag(p, ruleID, e.File, e.Pos, msg)
+		d.Evidence = ev
+		out = append(out, d)
+	}
+	if e.MCP && e.CRUDDisabled {
+		add(contracts.RuleMCPWithoutCRUD,
+			fmt.Sprintf("entity %q sets MCP with CRUD disabled: its tools dispatch to routes that do not exist", e.Name),
+			map[string]string{"entity": e.Name})
+	}
+	if e.Public {
+		add(contracts.RulePublicEntity,
+			fmt.Sprintf("entity %q is Public: anonymous callers can create, update, and delete rows, not only read them", e.Name),
+			map[string]string{"entity": e.Name})
+	}
+	if noAuth && !e.CRUDDisabled && !e.CRUDUnread && !e.Public {
+		add(contracts.RuleCrudWithoutAuth,
+			fmt.Sprintf("entity %q mounts auto-CRUD routes but the app wires no auth: every operation 401s for every caller; wire battery/auth or mark the entity Public", e.Name),
+			map[string]string{"entity": e.Name})
+	}
+	if pii := unscopedPII(e); len(pii) > 0 {
+		add(contracts.RuleUnscopedPII, unscopedPIIMessage(e, pii),
+			map[string]string{"entity": e.Name, "fields": strings.Join(pii, ",")})
+	}
+	return out
 }
 
 func unscopedPII(e EntityInfo) []string {
@@ -557,7 +519,6 @@ func runPermissions(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 		return out, err
 	}
 	out = append(out, runUnregisteredPermissions(p)...)
-
 	table := Routes(p)
 	if !table.Registered {
 		return out, nil
@@ -568,9 +529,7 @@ func runPermissions(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 		}
 		d := diag(p, contracts.RuleUnguardedMutation, r.File, r.Pos, fmt.Sprintf(
 			"%s %s: verify found no guard on its group or directly around its handler", r.Method, r.Pattern))
-		d.Evidence = map[string]string{
-			"method": r.Method, "pattern": r.Pattern, "handler": r.Handler,
-		}
+		d.Evidence = map[string]string{"method": r.Method, "pattern": r.Pattern, "handler": r.Handler}
 		out = append(out, d)
 	}
 	return out, nil
@@ -592,25 +551,16 @@ type authConfigureSite struct {
 	Pos     token.Pos
 }
 
-var authReaders = map[string]bool{
-	"SessionMiddleware": true,
-	"RequireAuth":       true,
-	"BFF":               true,
-}
-
-const authWiringKey = "analyzers.authwiring"
+var authReaders = map[string]bool{"SessionMiddleware": true, "RequireAuth": true, "BFF": true}
 
 // AuthWiring reports whether the module configures auth and whether
 // anything reads it.
 func AuthWiring(p *contracts.Pass) authWiring {
-	return p.Memo(authWiringKey, func() any { return collectAuthWiring(p) }).(authWiring)
+	return memoVal(p, authWiringKey, func() authWiring { return collectAuthWiring(p) })
 }
 
 func collectAuthWiring(p *contracts.Pass) authWiring {
-	out := authWiring{
-		Mounted: map[string]bool{},
-		Imports: map[string]map[string]bool{},
-	}
+	out := authWiring{Mounted: map[string]bool{}, Imports: map[string]map[string]bool{}}
 	configured := map[string]bool{}
 	for _, f := range p.AppFiles() {
 		file, ok := p.AST(f.Rel)
@@ -621,98 +571,119 @@ func collectAuthWiring(p *contracts.Pass) authWiring {
 		if p.ModulePath == "" {
 			pkg = ""
 		}
-		for _, imp := range file.Imports {
-			path := strings.Trim(imp.Path.Value, `"`)
-			if target, internal := modulePackage(p.ModulePath, path); internal {
-				if out.Imports[pkg] == nil {
-					out.Imports[pkg] = map[string]bool{}
-				}
-				out.Imports[pkg][target] = true
-			}
-		}
+		recordModuleImports(p.ModulePath, pkg, file, out.Imports)
 		if !importsAny(file, "battery/auth") {
 			continue
 		}
-		if dotImportsAuth(file) {
-			shadowed := map[string]bool{}
-			skip := map[*ast.Ident]bool{}
-			ast.Inspect(file, func(n ast.Node) bool {
-				switch v := n.(type) {
-				case *ast.FuncDecl:
-					shadowed[v.Name.Name] = true
-				case *ast.TypeSpec:
-					shadowed[v.Name.Name] = true
-				case *ast.Field:
-					for _, id := range v.Names {
-						shadowed[id.Name] = true
-					}
-				case *ast.ValueSpec:
-					for _, id := range v.Names {
-						shadowed[id.Name] = true
-					}
-				case *ast.AssignStmt:
-					if v.Tok == token.DEFINE {
-						for _, lhs := range v.Lhs {
-							if id, ok := lhs.(*ast.Ident); ok {
-								shadowed[id.Name] = true
-							}
-						}
-					}
-				case *ast.KeyValueExpr:
-					if id, ok := v.Key.(*ast.Ident); ok {
-						skip[id] = true
-					}
-				case *ast.SelectorExpr:
-					skip[v.Sel] = true
-				}
-				return true
-			})
-			ast.Inspect(file, func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok && authReaders[id.Name] && !skip[id] && !shadowed[id.Name] {
-					out.Mounted[pkg] = true
-				}
-				return true
-			})
+		if dotImportsAuth(file) && usesDotAuthReader(file) {
+			out.Mounted[pkg] = true
 		}
-		aliases := importAliases(file)
-		calledSelectors := map[*ast.SelectorExpr]bool{}
-		ast.Inspect(file, func(n ast.Node) bool {
-			if call, ok := n.(*ast.CallExpr); ok {
-				if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-					calledSelectors[sel] = true
-				}
-			}
-			return true
-		})
-		ast.Inspect(file, func(n ast.Node) bool {
-			sel, isSel := n.(*ast.SelectorExpr)
-			if !isSel {
-				return true
-			}
-			ident, isIdent := sel.X.(*ast.Ident)
-			if !isIdent {
-				return true
-			}
-			path, known := aliases[ident.Name]
-			if !known || !strings.HasSuffix(path, "battery/auth") {
-				return true
-			}
-			method := sel.Sel.Name
-			if authReaders[method] {
-				out.Mounted[pkg] = true
-				return true
-			}
-			if method == "New" && !configured[pkg] && calledSelectors[sel] {
-				pos := p.Position(sel.Pos())
-				configured[pkg] = true
-				out.Configured = append(out.Configured, authConfigureSite{
-					Package: pkg, File: f.Rel, Line: pos.Line, Pos: sel.Pos(),
-				})
-			}
-			return true
-		})
+		scanAuthSelectors(p, f.Rel, pkg, file, &out, configured)
 	}
 	return out
+}
+
+func recordModuleImports(modulePath, pkg string, file *ast.File, graph map[string]map[string]bool) {
+	for _, imp := range file.Imports {
+		if target, internal := modulePackage(modulePath, strings.Trim(imp.Path.Value, `"`)); internal {
+			if graph[pkg] == nil {
+				graph[pkg] = map[string]bool{}
+			}
+			graph[pkg][target] = true
+		}
+	}
+}
+
+func usesDotAuthReader(file *ast.File) bool {
+	shadowed, skip := collectDotAuthShadows(file)
+	found := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && authReaders[id.Name] && !skip[id] && !shadowed[id.Name] {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+func collectDotAuthShadows(file *ast.File) (map[string]bool, map[*ast.Ident]bool) {
+	shadowed, skip := map[string]bool{}, map[*ast.Ident]bool{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.FuncDecl:
+			shadowed[v.Name.Name] = true
+		case *ast.TypeSpec:
+			shadowed[v.Name.Name] = true
+		case *ast.Field:
+			markIdents(shadowed, v.Names)
+		case *ast.ValueSpec:
+			markIdents(shadowed, v.Names)
+		case *ast.AssignStmt:
+			markDefineLHS(shadowed, v)
+		case *ast.KeyValueExpr:
+			if id, ok := v.Key.(*ast.Ident); ok {
+				skip[id] = true
+			}
+		case *ast.SelectorExpr:
+			skip[v.Sel] = true
+		}
+		return true
+	})
+	return shadowed, skip
+}
+
+func markIdents(dst map[string]bool, ids []*ast.Ident) {
+	for _, id := range ids {
+		dst[id.Name] = true
+	}
+}
+
+func markDefineLHS(dst map[string]bool, v *ast.AssignStmt) {
+	if v.Tok != token.DEFINE {
+		return
+	}
+	for _, lhs := range v.Lhs {
+		if id, ok := lhs.(*ast.Ident); ok {
+			dst[id.Name] = true
+		}
+	}
+}
+
+func scanAuthSelectors(p *contracts.Pass, rel, pkg string, file *ast.File, out *authWiring, configured map[string]bool) {
+	aliases := importAliases(file)
+	calledSelectors := collectCalledSelectors(file)
+	ast.Inspect(file, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		ident, ok := sel.X.(*ast.Ident)
+		if !ok || !strings.HasSuffix(aliases[ident.Name], "battery/auth") {
+			return true
+		}
+		if authReaders[sel.Sel.Name] {
+			out.Mounted[pkg] = true
+		} else if sel.Sel.Name == "New" && !configured[pkg] && calledSelectors[sel] {
+			configured[pkg] = true
+			out.Configured = append(out.Configured, authConfigureSite{
+				Package: pkg, File: rel, Line: p.Position(sel.Pos()).Line, Pos: sel.Pos(),
+			})
+		}
+		return true
+	})
+}
+
+func collectCalledSelectors(file *ast.File) map[*ast.SelectorExpr]bool {
+	called := map[*ast.SelectorExpr]bool{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+				called[sel] = true
+			}
+		}
+		return true
+	})
+	return called
 }
 
 func dotImportsAuth(f *ast.File) bool {
@@ -729,10 +700,7 @@ func dotImportsAuth(f *ast.File) bool {
 }
 
 func modulePackage(module, imp string) (string, bool) {
-	if module == "" {
-		return "", false
-	}
-	if imp == module || strings.HasPrefix(imp, module+"/") {
+	if module != "" && (imp == module || strings.HasPrefix(imp, module+"/")) {
 		return imp, true
 	}
 	return "", false
@@ -783,8 +751,7 @@ func reverseGraph(edges map[string]map[string]bool) map[string]map[string]bool {
 
 func closure(start string, edges map[string]map[string]bool) map[string]bool {
 	seen := map[string]bool{start: true}
-	queue := []string{start}
-	for len(queue) > 0 {
+	for queue := []string{start}; len(queue) > 0; {
 		q := queue[0]
 		queue = queue[1:]
 		for next := range edges[q] {

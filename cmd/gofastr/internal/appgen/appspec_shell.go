@@ -138,53 +138,41 @@ func appSpecHasAuthScreen(bp appspec.AppSpec) bool {
 
 func (g *shellGen) tx(s string) string { return appSpecTx(g.bp, s) }
 
-type shellImport struct {
-	on   bool
-	line string
-}
-
 func (g *shellGen) writeImports() {
 	g.sb.WriteString("package main\n\n")
-	g.sb.WriteString("import (\n")
-	for _, imp := range g.imports() {
-		if imp.on {
-			g.sb.WriteString(imp.line)
-		}
-	}
-	g.sb.WriteString(")\n\n")
-}
-
-func (g *shellGen) imports() []shellImport {
 	chrome := ""
 	if g.hasMarketing {
 		chrome = appSpecImportBase(g.bp)
 	}
-	return []shellImport{
-		{g.adminSeed || g.hasAccess || g.authHeader || g.guestRedirect || g.authSidebar || g.hasShell, "\t\"context\"\n"},
-		{true, "\t\"database/sql\"\n"},
-		{g.adminSeed, "\t\"fmt\"\n"},
-		{g.auth, "\t\"os\"\n"},
-		{g.adminSeed, "\t\"slices\"\n"},
-		{true, "\n"},
-		{true, "\t\"github.com/DonaldMurillo/gofastr/core-ui/app\"\n"},
-		{g.guestRedirect, "\t\"github.com/DonaldMurillo/gofastr/core-ui/app/decide\"\n"},
-		{g.hasShell, "\t\"github.com/DonaldMurillo/gofastr/core-ui/component\"\n"},
-		{g.hasMarketing, fmt.Sprintf("\t%q\n", chrome+"/siteheader")},
-		{g.hasMarketing, fmt.Sprintf("\t%q\n", chrome+"/sitefooter")},
-		{g.hasShell || g.authSidebar, "\t\"github.com/DonaldMurillo/gofastr/core/render\"\n"},
-		{true, "\t\"github.com/DonaldMurillo/gofastr/core-ui/style\"\n"},
-		{len(g.bp.App.Theme) == 0 && g.hasMarketing, "\t\"github.com/DonaldMurillo/gofastr/framework/ui/theme\"\n"},
-		{g.needWidget, "\t\"github.com/DonaldMurillo/gofastr/core-ui/widget\"\n"},
-		{appSpecNeedsToasts(g.bp), "\t\"github.com/DonaldMurillo/gofastr/core-ui/widget/preset\"\n"},
-		{len(g.bp.Nav) > 0, "\t\"github.com/DonaldMurillo/gofastr/core/router\"\n"},
-		{g.authHeader || g.guestRedirect || g.authSidebar, "\t\"github.com/DonaldMurillo/gofastr/core/handler\"\n"},
-		{g.hasShell, "\t\"github.com/DonaldMurillo/gofastr/framework/ui\"\n"},
-		{len(g.bp.App.ThemeDark) > 0, "\tuitheme \"github.com/DonaldMurillo/gofastr/framework/ui/theme\"\n"},
-		{g.rbac || g.roleNav, "\t\"github.com/DonaldMurillo/gofastr/framework/access\"\n"},
-		{g.auth || g.hasAccess, "\t\"github.com/DonaldMurillo/gofastr/battery/auth\"\n"},
-		{true, "\t\"github.com/DonaldMurillo/gofastr/framework\"\n"},
-		{true, "\t\"github.com/DonaldMurillo/gofastr/framework/entityui\"\n"},
-	}
+	writeImportGroups(&g.sb,
+		[]importSpec{
+			impIf(g.adminSeed || g.hasAccess || g.authHeader || g.guestRedirect || g.authSidebar || g.hasShell, "context"),
+			imp("database/sql"),
+			impIf(g.adminSeed, "fmt"),
+			impIf(g.auth, "os"),
+			impIf(g.adminSeed, "slices"),
+		},
+		[]importSpec{
+			imp("github.com/DonaldMurillo/gofastr/core-ui/app"),
+			impIf(g.guestRedirect, "github.com/DonaldMurillo/gofastr/core-ui/app/decide"),
+			impIf(g.hasShell, "github.com/DonaldMurillo/gofastr/core-ui/component"),
+			impIf(g.hasMarketing, chrome+"/siteheader"),
+			impIf(g.hasMarketing, chrome+"/sitefooter"),
+			impIf(g.hasShell || g.authSidebar, "github.com/DonaldMurillo/gofastr/core/render"),
+			imp("github.com/DonaldMurillo/gofastr/core-ui/style"),
+			impIf(len(g.bp.App.Theme) == 0 && g.hasMarketing, "github.com/DonaldMurillo/gofastr/framework/ui/theme"),
+			impIf(g.needWidget, "github.com/DonaldMurillo/gofastr/core-ui/widget"),
+			impIf(appSpecNeedsToasts(g.bp), "github.com/DonaldMurillo/gofastr/core-ui/widget/preset"),
+			impIf(len(g.bp.Nav) > 0, "github.com/DonaldMurillo/gofastr/core/router"),
+			impIf(g.authHeader || g.guestRedirect || g.authSidebar, "github.com/DonaldMurillo/gofastr/core/handler"),
+			impIf(g.hasShell, "github.com/DonaldMurillo/gofastr/framework/ui"),
+			impAs(len(g.bp.App.ThemeDark) > 0, "uitheme", "github.com/DonaldMurillo/gofastr/framework/ui/theme"),
+			impIf(g.rbac || g.roleNav, "github.com/DonaldMurillo/gofastr/framework/access"),
+			impIf(g.auth || g.hasAccess, "github.com/DonaldMurillo/gofastr/battery/auth"),
+			imp("github.com/DonaldMurillo/gofastr/framework"),
+			imp("github.com/DonaldMurillo/gofastr/framework/entityui"),
+		},
+	)
 }
 
 func (g *shellGen) writeConsts() {

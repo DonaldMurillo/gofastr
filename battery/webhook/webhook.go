@@ -531,17 +531,15 @@ func (r refusal) Unwrap() error        { return r.err }
 func (r refusal) Is(target error) bool { return target == ErrRefused }
 
 func (m *Manager) checkSubscriber(s Subscriber) error {
-	if !textsafe.Storable(s.Secret) {
-		return errors.New("webhook: subscriber Secret must be valid UTF-8 without NUL")
-	}
-	if !textsafe.Storable(s.ID) {
-		return errors.New("webhook: subscriber ID must be valid UTF-8 without NUL")
+	for _, f := range []struct{ name, val string }{
+		{"Secret", s.Secret}, {"ID", s.ID}, {"PreviousSecret", s.PreviousSecret}, {"CreatedBy", s.CreatedBy},
+	} {
+		if !textsafe.Storable(f.val) {
+			return fmt.Errorf("webhook: subscriber %s must be valid UTF-8 without NUL", f.name)
+		}
 	}
 	if s.Secret == "" {
 		return errors.New("webhook: subscriber Secret required")
-	}
-	if !textsafe.Storable(s.PreviousSecret) {
-		return errors.New("webhook: subscriber PreviousSecret must be valid UTF-8 without NUL")
 	}
 	if s.PreviousSecret != "" && s.PreviousSecretUntil.After(m.nowFn().Add(MaxRotationOverlap)) {
 		return errors.New("webhook: subscriber PreviousSecretUntil is further off than MaxRotationOverlap")
@@ -552,9 +550,10 @@ func (m *Manager) checkSubscriber(s Subscriber) error {
 	if s.ConsecutiveFailures < 0 {
 		return errors.New("webhook: subscriber ConsecutiveFailures must not be negative")
 	}
-	if !textsafe.Storable(s.CreatedBy) {
-		return errors.New("webhook: subscriber CreatedBy must be valid UTF-8 without NUL")
-	}
+	return m.checkSubscriberPolicy(s)
+}
+
+func (m *Manager) checkSubscriberPolicy(s Subscriber) error {
 	if err := s.Scope().validate(); err != nil {
 		return err
 	}
@@ -613,6 +612,39 @@ func (m *Manager) PublishScoped(ctx context.Context, ev Scope, event string, pay
 	return m.PublishScopedFunc(ctx, ev, event, payload, func(Subscriber) ([]byte, bool) { return payload, true })
 }
 
+type queuedDelivery struct {
+	sub     Subscriber
+	payload []byte
+}
+
+func (m *Manager) planDeliveries(ctx context.Context, subs []Subscriber, event string, appPayload []byte, scoped func(Subscriber) ([]byte, bool)) []queuedDelivery {
+	var plan []queuedDelivery
+	for _, s := range subs {
+		if !s.Active || !matchesAny(event, s.Events) || !m.authorized(ctx, s, event) {
+			continue
+		}
+		payload, ok := resolveDeliveryPayload(s, appPayload, scoped)
+		if ok {
+			plan = append(plan, queuedDelivery{s, payload})
+		}
+	}
+	return plan
+}
+
+func resolveDeliveryPayload(s Subscriber, appPayload []byte, scoped func(Subscriber) ([]byte, bool)) ([]byte, bool) {
+	if s.Scope().IsGlobal() {
+		return appPayload, true
+	}
+	if scoped == nil {
+		return nil, false
+	}
+	payload, ok := scoped(s)
+	if !ok || checkPayload(payload) != nil {
+		return nil, false
+	}
+	return payload, true
+}
+
 // PublishScopedFunc is PublishScoped with appPayload for global subscribers
 // and, for each owner or tenant subscriber the event reaches, the payload
 // scoped returns for it. A nil scoped, a false answer, or a payload that is
@@ -633,48 +665,12 @@ func (m *Manager) PublishScopedFunc(ctx context.Context, ev Scope, event string,
 	if err != nil {
 		return 0, err
 	}
-	type queuedFor struct {
-		sub     Subscriber
-		payload []byte
-	}
-	var plan []queuedFor
-	for _, s := range subs {
-		if !s.Active {
-			continue
-		}
-		if !matchesAny(event, s.Events) {
-			continue
-		}
-		if !m.authorized(ctx, s, event) {
-			continue
-		}
-		payload := appPayload
-		if !s.Scope().IsGlobal() {
-			var ok bool
-			if scoped == nil {
-				continue
-			}
-			if payload, ok = scoped(s); !ok || checkPayload(payload) != nil {
-				continue
-			}
-		}
-		plan = append(plan, queuedFor{s, payload})
-	}
 	now := m.nowFn()
 	queued := 0
-	for _, p := range plan {
-		s, payload := p.sub, p.payload
+	for _, p := range m.planDeliveries(ctx, subs, event, appPayload, scoped) {
 		d := Delivery{
-			ID:            newID(),
-			SubscriberID:  s.ID,
-			Event:         event,
-			Payload:       cloneBytes(payload),
-			Attempts:      0,
-			Status:        StatusPending,
-			NextAttemptAt: now,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-			Owner:         ev.Owner,
+			ID: newID(), SubscriberID: p.sub.ID, Event: event, Payload: cloneBytes(p.payload),
+			Status: StatusPending, NextAttemptAt: now, CreatedAt: now, UpdatedAt: now, Owner: ev.Owner,
 		}
 		if err := m.store.AddDelivery(ctx, d); err != nil {
 			return queued, err
@@ -739,6 +735,26 @@ func (m *Manager) runWorker() {
 	}
 }
 
+func (m *Manager) fetchDueDeliveries(ctx context.Context, now time.Time) ([]Delivery, error) {
+	if ls, ok := m.store.(LeasedStore); ok {
+		return ls.ClaimDueDeliveries(ctx, now, 32, m.opts.LeasePeriod)
+	}
+	due, err := m.store.DueDeliveries(ctx, now, 32)
+	for i := range due {
+		due[i].Attempts++
+		due[i].unclaimedAttempt = true
+	}
+	return due, err
+}
+
+func (m *Manager) releaseRemaining(ctx context.Context, ds []Delivery) bool {
+	r, ok := m.store.(claimReleaser)
+	if ok {
+		m.releaseClaims(ctx, r, ds)
+	}
+	return ok
+}
+
 func (m *Manager) tick(ctx context.Context) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -748,34 +764,18 @@ func (m *Manager) tick(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	now := m.nowFn()
-	var due []Delivery
-	var err error
-	if ls, ok := m.store.(LeasedStore); ok {
-		due, err = ls.ClaimDueDeliveries(ctx, now, 32, m.opts.LeasePeriod)
-	} else {
-		due, err = m.store.DueDeliveries(ctx, now, 32)
-		for i := range due {
-			due[i].Attempts++
-			due[i].unclaimedAttempt = true
-		}
-	}
+	due, err := m.fetchDueDeliveries(ctx, m.nowFn())
 	if err != nil {
 		m.logf("webhook: read due deliveries failed: %v", err)
 		return
 	}
 	for i, d := range due {
 		if ctx.Err() != nil {
-			if r, ok := m.store.(claimReleaser); ok {
-				m.releaseClaims(ctx, r, due[i:])
-			}
+			m.releaseRemaining(ctx, due[i:])
 			return
 		}
-		if m.leaseTooShort(d) {
-			if r, ok := m.store.(claimReleaser); ok {
-				m.releaseClaims(ctx, r, due[i:])
-				break
-			}
+		if m.leaseTooShort(d) && m.releaseRemaining(ctx, due[i:]) {
+			break
 		}
 		m.attempt(ctx, d)
 	}

@@ -1,3 +1,4 @@
+// Package openai implements the shared OpenAI Chat Completions streaming wire client.
 package openai
 
 import (
@@ -16,67 +17,48 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
-
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider"
 )
 
 // Client speaks the OpenAI Chat Completions wire format with SSE streaming.
-// A nil HTTP uses a client that refuses redirects; Name prefixes its errors; Headers go on every request.
 type Client struct {
-	BaseURL string
-	APIKey  string
-	HTTP    *http.Client
-	Headers map[string]string
-	Name    string
+	BaseURL, APIKey, Name string
+	HTTP                  *http.Client
+	Headers               map[string]string
 }
 
-// Chat issues a Chat Completions request and streams events.
+var (
+	// ErrStreamTruncated is sent when the SSE body ends without [DONE] or a finish_reason.
+	ErrStreamTruncated = errors.New("openai: stream ended without a terminal event")
+	// ErrNoBody is returned when an HTTP response had no body to parse.
+	ErrNoBody = errors.New("openai: empty response body")
+)
+
+// SetBearer sets the Authorization header a provider request carries its API key in.
+func SetBearer(h http.Header, key string) { h.Set("Authorization", "Bearer "+key) }
+
+// Chat / GetJSON issue streaming Chat Completions or strict-decoded GET JSON requests.
 func (c *Client) Chat(ctx context.Context, req *provider.Request) (<-chan provider.StreamEvent, error) {
 	body, err := buildBody(req)
 	if err != nil {
 		return nil, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/chat/completions", bytes.NewReader(body))
+	resp, err := c.open(ctx, http.MethodPost, "/chat/completions", bytes.NewReader(body), 5*time.Minute, c.Name, "Content-Type", "application/json", "Accept", "text/event-stream")
 	if err != nil {
 		return nil, err
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "text/event-stream")
-	resp, err := c.do(httpReq, chatTimeout)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
-		return nil, statusError(c.Name, resp)
-	}
-
 	ch := make(chan provider.StreamEvent, 32)
 	go parseSSEStream(ctx, resp.Body, ch)
 	return ch, nil
 }
-
-const (
-	chatTimeout = 5 * time.Minute
-	getTimeout  = 30 * time.Second
-)
-
-// GetJSON fetches BaseURL+path and decodes at most maxBody bytes of a 200 answer into v, refusing duplicate or case-folded keys.
 func (c *Client) GetJSON(ctx context.Context, path string, maxBody int64, v any) error {
 	what := c.Name + " " + path
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := c.do(req, getTimeout)
+	resp, err := c.open(ctx, http.MethodGet, path, nil, 30*time.Second, what)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return statusError(what, resp)
-	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
 		return fmt.Errorf("%s: read: %w", what, err)
@@ -86,32 +68,29 @@ func (c *Client) GetJSON(ctx context.Context, path string, maxBody int64, v any)
 	}
 	return nil
 }
-
-// SetBearer sets the Authorization header a provider request carries its API key in.
-func SetBearer(h http.Header, key string) { h.Set("Authorization", "Bearer "+key) }
-
-func (c *Client) do(req *http.Request, timeout time.Duration) (*http.Response, error) {
+func (c *Client) open(ctx context.Context, method, path string, body io.Reader, timeout time.Duration, errPrefix string, hdrs ...string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, body)
+	if err != nil {
+		return nil, err
+	}
+	for i := 0; i+1 < len(hdrs); i += 2 {
+		req.Header.Set(hdrs[i], hdrs[i+1])
+	}
 	SetBearer(req.Header, c.APIKey)
 	for k, v := range c.Headers {
 		req.Header.Set(k, v)
 	}
-	client := c.HTTP
-	if client == nil {
-		client = &http.Client{
-			Timeout: timeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
+	resp, err := cmp.Or(c.HTTP, &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+	if err != nil {
+		return nil, err
 	}
-	return client.Do(req)
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
+		resp.Body.Close()
+		return nil, fmt.Errorf("%s: HTTP %d: %s", errPrefix, resp.StatusCode, textsafe.StripUnsafe(string(raw)))
+	}
+	return resp, nil
 }
-
-func statusError(what string, resp *http.Response) error {
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
-	return fmt.Errorf("%s: HTTP %d: %s", what, resp.StatusCode, textsafe.StripUnsafe(string(raw)))
-}
-
 func decodeStrict(data []byte, v any) error {
 	if err := handler.CheckObjectKeys(data, handler.FoldJSONKey); err != nil {
 		return err
@@ -119,148 +98,129 @@ func decodeStrict(data []byte, v any) error {
 	return json.Unmarshal(data, v)
 }
 
-type requestBody struct {
-	Model       string          `json:"model"`
-	Messages    []openaiMessage `json:"messages"`
-	Stream      bool            `json:"stream"`
-	Temperature *float64        `json:"temperature,omitempty"`
-	MaxTokens   *int            `json:"max_tokens,omitempty"`
-	Tools       []openaiTool    `json:"tools,omitempty"`
-}
-
-type openaiMessage struct {
-	Role       string           `json:"role"`
-	Content    any              `json:"content,omitempty"`
-	ToolCalls  []openaiToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string           `json:"tool_call_id,omitempty"`
-}
-
-type openaiToolCall struct {
-	ID       string           `json:"id"`
-	Type     string           `json:"type"`
-	Function openaiToolCallFn `json:"function"`
-}
-
-type openaiToolCallFn struct {
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
-}
-
-type openaiTool struct {
-	Type     string             `json:"type"`
-	Function openaiToolFunction `json:"function"`
-}
-
-type openaiToolFunction struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Parameters  json.RawMessage `json:"parameters,omitempty"`
-}
+type (
+	openaiMessage struct {
+		Role       string           `json:"role"`
+		Content    any              `json:"content,omitempty"`
+		ToolCalls  []openaiToolCall `json:"tool_calls,omitempty"`
+		ToolCallID string           `json:"tool_call_id,omitempty"`
+	}
+	openaiToolFn struct {
+		Name      string `json:"name,omitempty"`
+		Arguments string `json:"arguments,omitempty"`
+	}
+	openaiToolCall struct {
+		ID       string       `json:"id"`
+		Type     string       `json:"type"`
+		Function openaiToolFn `json:"function"`
+	}
+	deltaToolCall struct {
+		Index    int
+		ID       string
+		Function *openaiToolFn
+	}
+	streamChoice struct {
+		Delta struct {
+			Content, Reasoning string
+			ToolCalls          []deltaToolCall `json:"tool_calls"`
+			ReasoningContent   string          `json:"reasoning_content"`
+		}
+		FinishReason *string `json:"finish_reason"`
+	}
+	streamChunk struct {
+		Choices []streamChoice
+		Usage   *struct {
+			PromptTokens             int `json:"prompt_tokens"`
+			CompletionTokens         int `json:"completion_tokens"`
+			PromptCacheHit           int `json:"prompt_cache_hit_tokens"`
+			CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+			PromptTokensDetails      *struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+		}
+	}
+	streamPump struct {
+		ctx          context.Context
+		ch           chan<- provider.StreamEvent
+		calls        map[int]*control.ToolUse
+		started      []int
+		finished     bool
+		finishReason string
+	}
+)
 
 func buildBody(req *provider.Request) ([]byte, error) {
-	out := requestBody{
-		Model:  req.Model,
-		Stream: true,
+	type toolFn struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description,omitempty"`
+		Parameters  json.RawMessage `json:"parameters,omitempty"`
 	}
-	if req.Temperature > 0 {
-		t := req.Temperature
-		out.Temperature = &t
+	type wireTool struct {
+		Type     string `json:"type"`
+		Function toolFn `json:"function"`
 	}
-	if req.MaxTokens > 0 {
-		out.MaxTokens = &req.MaxTokens
-	}
-	if system := systemPrompt(req); system != "" {
-		out.Messages = append(out.Messages, openaiMessage{Role: "system", Content: system})
-	}
+	out := struct {
+		Model       string          `json:"model"`
+		Messages    []openaiMessage `json:"messages"`
+		Stream      bool            `json:"stream"`
+		Temperature float64         `json:"temperature,omitempty"`
+		MaxTokens   int             `json:"max_tokens,omitempty"`
+		Tools       []wireTool      `json:"tools,omitempty"`
+	}{Model: req.Model, Stream: true, Temperature: max(req.Temperature, 0), MaxTokens: max(req.MaxTokens, 0)}
+	sys := []string{req.System}
+	var body []openaiMessage
 	for _, m := range req.Messages {
-		out.Messages = append(out.Messages, translateOutbound(m)...)
+		switch m.Role {
+		case provider.RoleSystem:
+			sys = append(sys, flattenText(m.Content))
+		case provider.RoleAssistant:
+			body = append(body, translateAssistant(m.Content))
+		case provider.RoleUser:
+			body = append(body, translateUser(m.Content)...)
+		}
 	}
+	if s := strings.Join(slices.DeleteFunc(sys, func(x string) bool { return x == "" }), "\n\n"); s != "" {
+		out.Messages = append(out.Messages, openaiMessage{Role: "system", Content: s})
+	}
+	out.Messages = append(out.Messages, body...)
 	for _, t := range req.Tools {
-		out.Tools = append(out.Tools, openaiTool{
-			Type: "function",
-			Function: openaiToolFunction{
-				Name:        t.Name,
-				Description: t.Description,
-				Parameters:  t.InputSchema,
-			},
-		})
+		out.Tools = append(out.Tools, wireTool{"function", toolFn{t.Name, t.Description, t.InputSchema}})
 	}
 	return json.Marshal(out)
 }
-
-func systemPrompt(req *provider.Request) string {
-	parts := []string{req.System}
-	for _, m := range req.Messages {
-		if m.Role == provider.RoleSystem {
-			parts = append(parts, flattenToolResultContent(m.Content))
+func translateAssistant(blocks []control.ContentBlock) openaiMessage {
+	var text strings.Builder
+	var calls []openaiToolCall
+	for _, b := range blocks {
+		if b.Type == "text" {
+			text.WriteString(b.Text)
+		} else if b.Type == "tool_use" && b.ToolUse != nil {
+			calls = append(calls, openaiToolCall{b.ToolUse.ID, "function", openaiToolFn{b.ToolUse.Name, string(b.ToolUse.Input)}})
 		}
 	}
-	parts = slices.DeleteFunc(parts, func(text string) bool { return text == "" })
-	return strings.Join(parts, "\n\n")
-}
-
-func translateOutbound(m provider.Message) []openaiMessage {
-	switch m.Role {
-	case provider.RoleAssistant:
-		var text strings.Builder
-		var toolCalls []openaiToolCall
-		for _, b := range m.Content {
-			switch b.Type {
-			case "text":
-				text.WriteString(b.Text)
-			case "tool_use":
-				if b.ToolUse != nil {
-					toolCalls = append(toolCalls, openaiToolCall{
-						ID:   b.ToolUse.ID,
-						Type: "function",
-						Function: openaiToolCallFn{
-							Name:      b.ToolUse.Name,
-							Arguments: string(b.ToolUse.Input),
-						},
-					})
-				}
-			}
-		}
-		var contentField any
-		if t := text.String(); t != "" {
-			contentField = t
-		} else if len(toolCalls) == 0 {
-			contentField = ""
-		}
-		return []openaiMessage{{
-			Role:      "assistant",
-			Content:   contentField,
-			ToolCalls: toolCalls,
-		}}
-	case provider.RoleUser:
-		var out []openaiMessage
-		var text strings.Builder
-		for _, b := range m.Content {
-			switch b.Type {
-			case "tool_result":
-				if b.ToolResult != nil {
-					content := flattenToolResultContent(b.ToolResult.Content)
-					out = append(out, openaiMessage{
-						Role:       "tool",
-						Content:    content,
-						ToolCallID: b.ToolResult.ToolUseID,
-					})
-				}
-			case "text":
-				text.WriteString(b.Text)
-			}
-		}
-		if text.Len() > 0 {
-			out = append(out, openaiMessage{Role: "user", Content: text.String()})
-		}
-		return out
-	case provider.RoleSystem:
-		return nil
+	var content any = text.String()
+	if content == "" && len(calls) > 0 {
+		content = nil
 	}
-	return nil
+	return openaiMessage{Role: "assistant", Content: content, ToolCalls: calls}
 }
-
-func flattenToolResultContent(blocks []control.ContentBlock) string {
+func translateUser(blocks []control.ContentBlock) []openaiMessage {
+	var out []openaiMessage
+	var text strings.Builder
+	for _, b := range blocks {
+		if b.Type == "tool_result" && b.ToolResult != nil {
+			out = append(out, openaiMessage{Role: "tool", Content: flattenText(b.ToolResult.Content), ToolCallID: b.ToolResult.ToolUseID})
+		} else if b.Type == "text" {
+			text.WriteString(b.Text)
+		}
+	}
+	if text.Len() > 0 {
+		out = append(out, openaiMessage{Role: "user", Content: text.String()})
+	}
+	return out
+}
+func flattenText(blocks []control.ContentBlock) string {
 	var b strings.Builder
 	for _, c := range blocks {
 		if c.Type == "text" {
@@ -269,50 +229,14 @@ func flattenToolResultContent(blocks []control.ContentBlock) string {
 	}
 	return b.String()
 }
-
-type streamChunk struct {
-	Choices []streamChoice `json:"choices"`
-	Usage   *struct {
-		PromptTokens             int `json:"prompt_tokens"`
-		CompletionTokens         int `json:"completion_tokens"`
-		PromptCacheHit           int `json:"prompt_cache_hit_tokens,omitempty"`
-		CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
-		CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
-		PromptTokensDetails      *struct {
-			CachedTokens int `json:"cached_tokens,omitempty"`
-		} `json:"prompt_tokens_details,omitempty"`
-	} `json:"usage,omitempty"`
-}
-
-type streamChoice struct {
-	Delta struct {
-		Content          string          `json:"content,omitempty"`
-		ToolCalls        []deltaToolCall `json:"tool_calls,omitempty"`
-		ReasoningContent string          `json:"reasoning_content,omitempty"`
-		Reasoning        string          `json:"reasoning,omitempty"`
-	} `json:"delta"`
-	FinishReason *string `json:"finish_reason,omitempty"`
-}
-
-type deltaToolCall struct {
-	Index    int                `json:"index"`
-	ID       string             `json:"id,omitempty"`
-	Function *deltaToolCallFunc `json:"function,omitempty"`
-}
-
-type deltaToolCallFunc struct {
-	Name      string `json:"name,omitempty"`
-	Arguments string `json:"arguments,omitempty"`
-}
-
 func parseSSEStream(ctx context.Context, body io.ReadCloser, ch chan<- provider.StreamEvent) {
 	defer body.Close()
 	defer close(ch)
 	p := &streamPump{ctx: ctx, ch: ch, calls: map[int]*control.ToolUse{}}
-	scanner := bufio.NewScanner(body)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		payload, ok := strings.CutPrefix(scanner.Text(), "data: ")
+	sc := bufio.NewScanner(body)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		payload, ok := strings.CutPrefix(sc.Text(), "data: ")
 		if !ok {
 			continue
 		}
@@ -329,22 +253,10 @@ func parseSSEStream(ctx context.Context, body io.ReadCloser, ch chan<- provider.
 			return
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		p.send(provider.StreamEvent{Kind: provider.KindError, Err: err})
-	} else if !p.finished {
-		p.send(provider.StreamEvent{Kind: provider.KindError, Err: ErrStreamTruncated})
+	if err := sc.Err(); err != nil || !p.finished {
+		p.send(provider.StreamEvent{Kind: provider.KindError, Err: cmp.Or(err, ErrStreamTruncated)})
 	}
 }
-
-type streamPump struct {
-	ctx          context.Context
-	ch           chan<- provider.StreamEvent
-	calls        map[int]*control.ToolUse
-	started      []int
-	finished     bool
-	finishReason string
-}
-
 func (p *streamPump) send(ev provider.StreamEvent) bool {
 	select {
 	case p.ch <- ev:
@@ -358,31 +270,27 @@ func (p *streamPump) send(ev provider.StreamEvent) bool {
 		return false
 	}
 }
-
-func (p *streamPump) chunk(chunk *streamChunk) bool {
-	for i := range chunk.Choices {
-		if !p.choice(&chunk.Choices[i]) {
+func (p *streamPump) chunk(c *streamChunk) bool {
+	for i := range c.Choices {
+		if !p.choice(&c.Choices[i]) {
 			return false
 		}
 	}
-	if chunk.Usage == nil {
+	if c.Usage == nil {
 		return true
 	}
-	cacheRead := max(chunk.Usage.CacheReadInputTokens, chunk.Usage.PromptCacheHit)
-	if chunk.Usage.PromptTokensDetails != nil {
-		cacheRead = max(cacheRead, chunk.Usage.PromptTokensDetails.CachedTokens)
+	cacheRead := max(c.Usage.CacheReadInputTokens, c.Usage.PromptCacheHit)
+	if c.Usage.PromptTokensDetails != nil {
+		cacheRead = max(cacheRead, c.Usage.PromptTokensDetails.CachedTokens)
 	}
 	return p.send(provider.StreamEvent{Kind: provider.KindUsage, Usage: &provider.Usage{
-		InputTokens:      chunk.Usage.PromptTokens,
-		OutputTokens:     chunk.Usage.CompletionTokens,
-		CacheReadTokens:  cacheRead,
-		CacheWriteTokens: chunk.Usage.CacheCreationInputTokens,
+		InputTokens: c.Usage.PromptTokens, OutputTokens: c.Usage.CompletionTokens,
+		CacheReadTokens: cacheRead, CacheWriteTokens: c.Usage.CacheCreationInputTokens,
 	}})
 }
-
 func (p *streamPump) choice(c *streamChoice) bool {
-	if reasoning := c.Delta.ReasoningContent + c.Delta.Reasoning; reasoning != "" {
-		if quoted, err := json.Marshal(reasoning); err == nil && !p.send(provider.StreamEvent{Kind: provider.KindThinkingDelta, Thinking: quoted}) {
+	if r := c.Delta.ReasoningContent + c.Delta.Reasoning; r != "" {
+		if q, err := json.Marshal(r); err == nil && !p.send(provider.StreamEvent{Kind: provider.KindThinkingDelta, Thinking: q}) {
 			return false
 		}
 	}
@@ -396,42 +304,31 @@ func (p *streamPump) choice(c *streamChoice) bool {
 	}
 	return c.FinishReason == nil || p.finish(*c.FinishReason)
 }
-
 func (p *streamPump) toolCall(tc deltaToolCall) bool {
-	fn := cmp.Or(tc.Function, &deltaToolCallFunc{})
 	call := p.calls[tc.Index]
 	if call == nil {
 		call = &control.ToolUse{}
 		p.calls[tc.Index] = call
 	}
 	call.ID = cmp.Or(tc.ID, call.ID)
-	call.Name = cmp.Or(call.Name, fn.Name)
+	var args string
+	if tc.Function != nil {
+		call.Name, args = cmp.Or(call.Name, tc.Function.Name), tc.Function.Arguments
+	}
 	if call.Name != "" && !slices.Contains(p.started, tc.Index) {
 		if !p.send(provider.StreamEvent{Kind: provider.KindToolUseStart, ToolUse: &control.ToolUse{ID: call.ID, Name: call.Name}}) {
 			return false
 		}
 		p.started = append(p.started, tc.Index)
 	}
-	return fn.Arguments == "" || p.send(provider.StreamEvent{
-		Kind:       provider.KindToolUseDelta,
-		ToolUseID:  call.ID,
-		InputDelta: fn.Arguments,
-	})
+	return args == "" || p.send(provider.StreamEvent{Kind: provider.KindToolUseDelta, ToolUseID: call.ID, InputDelta: args})
 }
-
 func (p *streamPump) finish(reason string) bool {
 	for _, idx := range p.started {
 		if !p.send(provider.StreamEvent{Kind: provider.KindToolUseStop, ToolUseID: p.calls[idx].ID}) {
 			return false
 		}
 	}
-	p.finished = true
-	p.finishReason = cmp.Or(reason, p.finishReason)
+	p.finished, p.finishReason = true, cmp.Or(reason, p.finishReason)
 	return p.send(provider.StreamEvent{Kind: provider.KindStop, FinishReason: reason})
 }
-
-// ErrStreamTruncated is the error event sent when the SSE body ends without [DONE] or a finish_reason.
-var ErrStreamTruncated = errors.New("openai: stream ended without a terminal event")
-
-// ErrNoBody is returned when an HTTP response had no body to parse.
-var ErrNoBody = errors.New("openai: empty response body")

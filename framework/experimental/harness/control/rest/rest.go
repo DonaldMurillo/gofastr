@@ -1,3 +1,4 @@
+// Package rest serves the HTTP+SSE control transport.
 package rest
 
 import (
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
-
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
@@ -25,22 +25,21 @@ import (
 
 // Server is the HTTP+SSE control transport.
 type Server struct {
-	Mux         *multiplex.Mux
-	Catalog     *resources.Catalog
-	Encoder     *auth.Encoder
-	Revocations *auth.RevocationList
-	Features    []string
-	// AllowedHosts are the exact Host headers admitted; empty admits any.
-	AllowedHosts []string
-	// AllowedOrigins are the exact browser Origins admitted; empty admits none.
-	AllowedOrigins []string
-	// Seats caps the /events streams per token; nil uses control.DefaultSeatTable.
-	Seats *control.SeatTable
-	// SessionStore, when set, serves GET /v1/sessions?past=true.
-	SessionStore session.Store
+	Mux                                    *multiplex.Mux
+	Catalog                                *resources.Catalog
+	Encoder                                *auth.Encoder
+	Revocations                            *auth.RevocationList
+	Features, AllowedHosts, AllowedOrigins []string
+	Seats                                  *control.SeatTable
+	SessionStore                           session.Store
+	handler                                http.Handler
+	recheck                                time.Duration
+}
+type claimsKey struct{}
 
-	handler http.Handler
-	recheck time.Duration
+func claimsFrom(r *http.Request) (auth.Claims, bool) {
+	c, ok := r.Context().Value(claimsKey{}).(auth.Claims)
+	return c, ok
 }
 
 // Handler returns the routes behind the control gate, built on first call.
@@ -49,35 +48,34 @@ func (s *Server) Handler() http.Handler {
 		return s.handler
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/handshake", s.handleHandshake)
-	mux.HandleFunc("/v1/health", s.handleHealth)
+	for path, fn := range map[string]func(*http.Request) any{
+		"/v1/handshake":      func(*http.Request) any { return s.Catalog.Handshake(s.Features) },
+		"/v1/health":         func(*http.Request) any { return map[string]any{"status": "ok", "version": control.ProtocolVersion} },
+		"/v1/profiles":       func(*http.Request) any { return s.Catalog.ListProfiles() },
+		"/v1/providers":      func(r *http.Request) any { return s.Catalog.ListProviders(r.Context()) },
+		"/v1/tools":          func(*http.Request) any { return s.Catalog.ListTools() },
+		"/v1/skills":         func(*http.Request) any { return s.Catalog.ListSkills() },
+		"/v1/slash-commands": func(*http.Request) any { return s.Catalog.ListSlashCommands() },
+	} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, fn(r)) })
+	}
 	mux.HandleFunc("/v1/sessions", s.handleSessions)
 	mux.HandleFunc("/v1/sessions/", s.handleSessionItem)
-	mux.HandleFunc("/v1/profiles", s.handleProfiles)
-	mux.HandleFunc("/v1/providers", s.handleProviders)
-	mux.HandleFunc("/v1/tools", s.handleTools)
-	mux.HandleFunc("/v1/skills", s.handleSkills)
-	mux.HandleFunc("/v1/slash-commands", s.handleSlashCommands)
 	s.handler = s.gateMiddleware(mux)
 	return s.handler
 }
-
-func isPublicRoute(path string) bool {
-	return path == "/v1/handshake" || path == "/v1/health"
-}
-
 func (s *Server) gateMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", gate.NoStore)
-		switch err := gate.CheckHostOrigin(r, s.AllowedHosts, s.AllowedOrigins); {
-		case errors.Is(err, gate.ErrHostRefused):
-			writeError(w, http.StatusForbidden, "InvalidHost", "Host header not in allowlist")
-			return
-		case err != nil:
-			writeError(w, http.StatusForbidden, "InvalidOrigin", "Origin header not in allowlist")
+		if err := gate.CheckHostOrigin(r, s.AllowedHosts, s.AllowedOrigins); err != nil {
+			reason, msg := "InvalidOrigin", "Origin header not in allowlist"
+			if errors.Is(err, gate.ErrHostRefused) {
+				reason, msg = "InvalidHost", "Host header not in allowlist"
+			}
+			writeError(w, http.StatusForbidden, reason, msg)
 			return
 		}
-		if !isPublicRoute(r.URL.Path) {
+		if r.URL.Path != "/v1/handshake" && r.URL.Path != "/v1/health" {
 			claims, err := gate.Verify(r, s.Encoder, s.Revocations)
 			if err != nil {
 				writeError(w, http.StatusUnauthorized, control.ReasonTokenExpired, err.Error())
@@ -88,25 +86,6 @@ func (s *Server) gateMiddleware(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
-
-type claimsKey struct{}
-
-func claimsFrom(r *http.Request) (auth.Claims, bool) {
-	c, ok := r.Context().Value(claimsKey{}).(auth.Claims)
-	return c, ok
-}
-
-func (s *Server) handleHandshake(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.Catalog.Handshake(s.Features))
-}
-
-func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "ok",
-		"version": control.ProtocolVersion,
-	})
-}
-
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "MethodNotAllowed", "")
@@ -124,132 +103,118 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "StoreError", "store operation failed")
 			return
 		}
-		writeJSON(w, http.StatusOK, slices.DeleteFunc(past, func(p session.PastSession) bool {
-			return !claims.AllowsSession(p.SessionID)
-		}))
+		writeJSON(w, http.StatusOK, slices.DeleteFunc(past, func(p session.PastSession) bool { return !claims.AllowsSession(p.SessionID) }))
 		return
 	}
 	writeJSON(w, http.StatusOK, resources.SessionsAllowed(s.Catalog.ListSessions(), claims))
 }
-
-func (s *Server) handleSessionItem(w http.ResponseWriter, r *http.Request) {
-	rest := strings.TrimPrefix(r.URL.Path, "/v1/sessions/")
-	parts := strings.SplitN(rest, "/", 2)
-	if len(parts) == 0 || parts[0] == "" {
+func (s *Server) parseSessionRequest(w http.ResponseWriter, r *http.Request) (ids.SessionID, string, bool) {
+	rawID, verb, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/sessions/"), "/")
+	if rawID == "" {
 		writeError(w, http.StatusBadRequest, "InvalidPath", "missing session ID")
-		return
+		return "", "", false
 	}
-	sessID, err := ids.ParseSession(parts[0])
+	sessID, err := ids.ParseSession(rawID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "InvalidSessionID", err.Error())
-		return
+		return "", "", false
 	}
-	claims, ok := claimsFrom(r)
-	if !ok || claims.Authorize("", sessID) != nil {
+	if claims, ok := claimsFrom(r); !ok || claims.Authorize("", sessID) != nil {
 		writeError(w, http.StatusForbidden, "Forbidden", "token not bound to session")
-		return
+		return "", "", false
 	}
-	verb := ""
-	if len(parts) > 1 {
-		verb = parts[1]
-	}
-	switch {
-	case verb == "" && r.Method == http.MethodGet:
-		for _, si := range s.Catalog.ListSessions() {
-			if si.SessionID == sessID {
-				writeJSON(w, http.StatusOK, si)
-				return
-			}
+	return sessID, verb, true
+}
+
+func strictVerb[T control.Command](bind func(*T, ids.SessionID)) func([]byte, ids.SessionID) (control.Command, error) {
+	return func(raw []byte, id ids.SessionID) (control.Command, error) {
+		var c T
+		if err := handler.UnmarshalStrict(raw, &c); err != nil {
+			return nil, err
 		}
-		writeError(w, http.StatusNotFound, "UnknownSession", "")
-	case verb == "events" && r.Method == http.MethodGet:
-		s.handleSSE(w, r, sessID)
-	case verb == "input" && r.Method == http.MethodPost:
-		s.handlePOST(w, r, sessID, control.SendInput{})
-	case verb == "cancel" && r.Method == http.MethodPost:
-		s.handlePOST(w, r, sessID, control.CancelTurn{})
-	case verb == "permission" && r.Method == http.MethodPost:
-		s.handlePOST(w, r, sessID, control.AnswerPermission{})
-	case verb == "model" && r.Method == http.MethodPost:
-		s.handlePOST(w, r, sessID, control.SetModel{})
-	case verb == "tasks" && r.Method == http.MethodGet:
-		s.handleTasks(w, r, sessID)
-	default:
-		writeError(w, http.StatusNotFound, "UnknownRoute", r.Method+" "+r.URL.Path)
+		bind(&c, id)
+		return c, nil
 	}
 }
 
-func (s *Server) handlePOST(w http.ResponseWriter, r *http.Request, sessID ids.SessionID, cmdSeed control.Command) {
-	defer r.Body.Close()
-	if claims, ok := claimsFrom(r); !ok || claims.Authorize(cmdSeed.CommandKind(), sessID) != nil {
-		writeError(w, http.StatusForbidden, "Forbidden", "token not permitted for command "+cmdSeed.CommandKind())
+type postVerb struct {
+	kind   string
+	decode func([]byte, ids.SessionID) (control.Command, error)
+}
+
+var postVerbs = map[string]postVerb{
+	"input": {"SendInput", strictVerb(func(c *control.SendInput, id ids.SessionID) { c.SessionID = id })},
+	"cancel": {"CancelTurn", func(_ []byte, id ids.SessionID) (control.Command, error) {
+		return control.CancelTurn{SessionID: id}, nil
+	}},
+	"permission": {"AnswerPermission", strictVerb(func(c *control.AnswerPermission, id ids.SessionID) { c.SessionID = id })},
+	"model":      {"SetModel", strictVerb(func(c *control.SetModel, id ids.SessionID) { c.SessionID = id })},
+}
+
+func (s *Server) handleSessionItem(w http.ResponseWriter, r *http.Request) {
+	sessID, verb, ok := s.parseSessionRequest(w, r)
+	if !ok {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, gate.MaxCommandBytes)
-	raw, err := io.ReadAll(r.Body)
-	if err != nil {
-		var mbe *http.MaxBytesError
-		if errors.As(err, &mbe) {
-			writeError(w, http.StatusRequestEntityTooLarge, "BodyTooLarge", "request body exceeds maximum size")
+	if pv, ok := postVerbs[verb]; r.Method == http.MethodPost && ok {
+		s.handlePOST(w, r, sessID, pv)
+		return
+	}
+	if r.Method == http.MethodGet {
+		switch verb {
+		case "":
+			sessions := s.Catalog.ListSessions()
+			if idx := slices.IndexFunc(sessions, func(si resources.SessionInfo) bool { return si.SessionID == sessID }); idx >= 0 {
+				writeJSON(w, http.StatusOK, sessions[idx])
+				return
+			}
+			writeError(w, http.StatusNotFound, "UnknownSession", "")
+			return
+		case "events":
+			s.handleSSE(w, r, sessID)
+			return
+		case "tasks":
+			items, updated := builtins.TaskListSnapshot(sessID)
+			if items == nil {
+				items = []builtins.TaskItem{}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"tasks": items, "updated": updated})
 			return
 		}
+	}
+	writeError(w, http.StatusNotFound, "UnknownRoute", r.Method+" "+r.URL.Path)
+}
+func (s *Server) handlePOST(w http.ResponseWriter, r *http.Request, sessID ids.SessionID, pv postVerb) {
+	defer r.Body.Close()
+	claims, ok := claimsFrom(r)
+	if !ok || claims.Authorize(pv.kind, sessID) != nil {
+		writeError(w, http.StatusForbidden, "Forbidden", "token not permitted for command "+pv.kind)
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, gate.MaxCommandBytes))
+	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+		writeError(w, http.StatusRequestEntityTooLarge, "BodyTooLarge", "request body exceeds maximum size")
+		return
+	}
+	var cmd control.Command
+	if err == nil {
+		cmd, err = pv.decode(raw, sessID)
+	}
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "InvalidBody", err.Error())
 		return
 	}
-
-	var cmd control.Command
-	switch cmdSeed.(type) {
-	case control.SendInput:
-		var c control.SendInput
-		if err := handler.UnmarshalStrict(raw, &c); err != nil {
-			writeError(w, http.StatusBadRequest, "InvalidBody", err.Error())
-			return
-		}
-		c.SessionID = sessID
-		cmd = c
-	case control.CancelTurn:
-		cmd = control.CancelTurn{SessionID: sessID}
-	case control.AnswerPermission:
-		var c control.AnswerPermission
-		if err := handler.UnmarshalStrict(raw, &c); err != nil {
-			writeError(w, http.StatusBadRequest, "InvalidBody", err.Error())
-			return
-		}
-		c.SessionID = sessID
-		cmd = c
-	case control.SetModel:
-		var c control.SetModel
-		if err := handler.UnmarshalStrict(raw, &c); err != nil {
-			writeError(w, http.StatusBadRequest, "InvalidBody", err.Error())
-			return
-		}
-		c.SessionID = sessID
-		cmd = c
-	default:
-		writeError(w, http.StatusInternalServerError, "InternalError", "unknown command seed")
-		return
-	}
-
-	claims, _ := claimsFrom(r)
-	c := &restClient{id: ids.NewClientID(), principal: ids.Principal(claims.JTI), class: claims.IdentityClass}
+	c := &restClient{ids.NewClientID(), ids.Principal(claims.JTI), claims.IdentityClass}
 	if err := s.Mux.Dispatch(r.Context(), c, cmd); err != nil {
-		writeError(w, http.StatusConflict, classifyMuxError(err), err.Error())
+		reason := control.ReasonInvalidCommand
+		if _, busy := errors.AsType[*multiplex.TurnInProgressError](err); busy {
+			reason = control.ReasonTurnInProgress
+		}
+		writeError(w, http.StatusConflict, reason, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
 }
-
-func (s *Server) handleTasks(w http.ResponseWriter, _ *http.Request, sessID ids.SessionID) {
-	items, updated := builtins.TaskListSnapshot(sessID)
-	if items == nil {
-		items = []builtins.TaskItem{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"tasks":   items,
-		"updated": updated,
-	})
-}
-
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, sessID ids.SessionID) {
 	eng := s.Mux.EngineFor(sessID)
 	if eng == nil {
@@ -269,8 +234,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, sessID ids.Se
 	claims, _ := claimsFrom(r)
 	seat, release, ok := gate.Seat(w, s.Seats, string(claims.JTI))
 	if !ok {
-		writeError(w, http.StatusTooManyRequests, "TooManyStreams",
-			"token already holds the maximum number of concurrent event streams")
+		writeError(w, http.StatusTooManyRequests, "TooManyStreams", "token already holds the maximum number of concurrent event streams")
 		return
 	}
 	defer release()
@@ -283,30 +247,8 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, sessID ids.Se
 		ch = eng.Bus.Subscribe(ctx)
 	}
 	verify := func() error { _, err := gate.Verify(r, s.Encoder, s.Revocations); return err }
-	gate.StreamEvents(ctx, w, flusher, seat, ch, func() bool { return verify() == nil },
-		gate.Revoked(ctx, s.recheck, verify))
+	gate.StreamEvents(ctx, w, flusher, seat, ch, func() bool { return verify() == nil }, gate.Revoked(ctx, s.recheck, verify))
 }
-
-func (s *Server) handleProfiles(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.Catalog.ListProfiles())
-}
-
-func (s *Server) handleProviders(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.Catalog.ListProviders(r.Context()))
-}
-
-func (s *Server) handleTools(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.Catalog.ListTools())
-}
-
-func (s *Server) handleSkills(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.Catalog.ListSkills())
-}
-
-func (s *Server) handleSlashCommands(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.Catalog.ListSlashCommands())
-}
-
 func writeJSON(w http.ResponseWriter, code int, body any) {
 	w.Header().Set("Cache-Control", gate.NoStore)
 	w.Header().Set("Content-Type", "application/json")
@@ -327,12 +269,7 @@ func writeError(w http.ResponseWriter, code int, reason, msg string) {
 	writeJSON(w, code, control.Error{Reason: reason, Message: msg})
 }
 
-func classifyMuxError(err error) string {
-	if _, ok := err.(*multiplex.TurnInProgressError); ok {
-		return control.ReasonTurnInProgress
-	}
-	return control.ReasonInvalidCommand
-}
+var closedEvents = func() chan control.EventEnvelope { ch := make(chan control.EventEnvelope); close(ch); return ch }()
 
 type restClient struct {
 	id        ids.ClientID
@@ -340,15 +277,9 @@ type restClient struct {
 	class     control.IdentityClass
 }
 
-func (c *restClient) ID() ids.ClientID                     { return c.id }
-func (c *restClient) Principal() ids.Principal             { return c.principal }
-func (c *restClient) IdentityClass() control.IdentityClass { return c.class }
-func (c *restClient) Subscribe(_ context.Context) <-chan control.EventEnvelope {
-	ch := make(chan control.EventEnvelope)
-	close(ch)
-	return ch
-}
-func (c *restClient) Send(_ context.Context, _ control.Command) error { return nil }
-func (c *restClient) Close() error                                    { return nil }
-
-var _ control.Client = (*restClient)(nil)
+func (c *restClient) ID() ids.ClientID                                     { return c.id }
+func (c *restClient) Principal() ids.Principal                             { return c.principal }
+func (c *restClient) IdentityClass() control.IdentityClass                 { return c.class }
+func (*restClient) Subscribe(context.Context) <-chan control.EventEnvelope { return closedEvents }
+func (*restClient) Send(context.Context, control.Command) error            { return nil }
+func (*restClient) Close() error                                           { return nil }

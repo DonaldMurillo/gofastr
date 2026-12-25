@@ -25,7 +25,7 @@ func TestCSSWeightSite(t *testing.T) {
 	if testing.Short() {
 		t.Skip("boots the site")
 	}
-	base := startE2EServer(t)
+	base := siteE2EServer(t)
 	heaviest, at := 0, ""
 	for _, p := range axePages(t) {
 		w, err := cssweight.Measure(http.DefaultClient, base+p)

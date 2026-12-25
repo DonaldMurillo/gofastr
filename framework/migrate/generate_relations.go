@@ -12,6 +12,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
+var (
+	reInlineKey     = regexp.MustCompile(`(?i)^(\S+) .*\bPRIMARY KEY\b`)
+	reUniqueIndexOn = regexp.MustCompile(`(?i)\bUNIQUE INDEX (?:IF NOT EXISTS )?\S+ ON (\S+) \(([^()]*)\)`)
+	reDefault       = regexp.MustCompile(`(?i)\bDEFAULT\b`)
+)
+
 // recordedKeys has an empty list for a table without foreign keys, and nothing
 // for one whose CREATE TABLE an older snapshot lacks.
 func recordedKeys(tableDDL map[string]string, all map[string]*entity.Entity, dialect Dialect) map[string][]liveFK {
@@ -38,13 +44,11 @@ func recordedKeys(tableDDL map[string]string, all map[string]*entity.Entity, dia
 	return out
 }
 
-var reInlineKey = regexp.MustCompile(`(?i)^(\S+) .*\bPRIMARY KEY\b`)
-
 func (g *generation) recordedKey(table string) (key []string, listed bool) {
-	if key, listed = lookupKeyCase(g.prev.PrimaryKeys, table); listed {
+	if key, listed = lookupFold(g.prev.PrimaryKeys, table); listed {
 		return key, true
 	}
-	_, defs, _ := recordedDefs(lookupStringCase(g.prev.TableDDL, table))
+	_, defs, _ := recordedDefs(lookupFoldVal(g.prev.TableDDL, table))
 	for _, def := range defs {
 		if list, ok := strings.CutPrefix(def, "PRIMARY KEY ("); ok {
 			return ddlColumns(strings.TrimSuffix(list, ")")), false
@@ -61,7 +65,7 @@ func ddlColumns(list string) []string { return strings.Split(unquoteDDLIdent(lis
 func (g *generation) readRelations() error {
 	g.relations = map[*entity.Entity][]declaredFK{}
 	for _, ent := range g.ordered {
-		if ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
+		if !isManagedEntity(ent) {
 			continue
 		}
 		fks, err := declaredForeignKeys(ent, g.all)
@@ -88,8 +92,9 @@ func (g *generation) rekeyed(table string) bool {
 }
 
 func (g *generation) keyDiffers(table string) bool {
+	want := tableKey(g.dialect, table)
 	for changed := range g.recorded.keyChanged {
-		if tableKey(g.dialect, changed) == tableKey(g.dialect, table) {
+		if tableKey(g.dialect, changed) == want {
 			return true
 		}
 	}
@@ -108,11 +113,11 @@ func (g *generation) existing() []*entity.Entity {
 }
 
 func (g *generation) exists(ent *entity.Entity) bool {
-	return !ent.Config.Unmanaged && len(ent.GetFields()) > 0 && len(lookupTableCols(g.prev.Tables, ent.GetTable())) > 0
+	return isManagedEntity(ent) && len(lookupFoldVal(g.prev.Tables, ent.GetTable())) > 0
 }
 
 func (g *generation) renames(ent *entity.Entity) map[string]string {
-	return renamesApplied(ent, lookupTableCols(g.prev.Tables, ent.GetTable()))
+	return renamesApplied(ent, lookupFoldVal(g.prev.Tables, ent.GetTable()))
 }
 
 func (g *generation) relationChanges(changes []SchemaChange) (drops, adds []SchemaChange, err error) {
@@ -124,11 +129,11 @@ func (g *generation) relationChanges(changes []SchemaChange) (drops, adds []Sche
 		drops, adds = append(drops, out...), append(adds, in...)
 	}
 	for _, ent := range g.existing() {
-		if lookupFKsCase(g.recorded.fks, ent.GetTable()) == nil {
+		if lookupFoldVal(g.recorded.fks, ent.GetTable()) == nil {
 			continue
 		}
-		declared := g.relations[ent]
-		missing, stale := foreignKeyDifference(declared, liveForeignKeys(ent, g.all, g.recorded, declared, g.renames(ent), g.dialect))
+		declared, renames := g.relations[ent], g.renames(ent)
+		missing, stale := foreignKeyDifference(declared, liveForeignKeys(ent, g.all, g.recorded, declared, renames, g.dialect))
 		table := query.MustIdent(ent.GetTable())
 		for _, l := range stale {
 			drops = append(drops, g.dropRecordedKey(ent.GetName(), table, g.asRecorded(ent, l)))
@@ -136,7 +141,7 @@ func (g *generation) relationChanges(changes []SchemaChange) (drops, adds []Sche
 		for _, d := range missing {
 			adds = append(adds, g.addDeclaredKey(ent.GetName(), table, d))
 		}
-		hold(ent.GetName(), table, declared, g.renames(ent))
+		hold(ent.GetName(), table, declared, renames)
 	}
 	for ent, rel := range generatedPivots(g.ordered, g.all) {
 		spec, err := buildPivotSpec(ent, rel, g.all, g.dialect)
@@ -163,7 +168,7 @@ func (g *generation) addDeclaredKey(name, table string, d declaredFK) SchemaChan
 // way of changes, and puts back the declared ones, but for those onto a
 // table whose key changes: that change adds them.
 func (g *generation) heldKeys(name, table string, declared []declaredFK, renames map[string]string, changes []SchemaChange) (drops, adds []SchemaChange) {
-	for _, l := range lookupFKsCase(g.recorded.fks, table) {
+	for _, l := range lookupFoldVal(g.recorded.fks, table) {
 		rekeyed := g.rekeyed(l.refTable)
 		if !rekeyed && !g.standsInTheWay(l, changes) {
 			continue
@@ -180,10 +185,8 @@ func (g *generation) heldKeys(name, table string, declared []declaredFK, renames
 func (g *generation) standsInTheWay(l liveFK, changes []SchemaChange) bool {
 	parent := entityForTable(g.all, l.refTable)
 	return parent != nil && (g.dropsUniqueUnder(changes, parent, l.refCols) ||
-		retypesUnder(parent, g.all, lookupTableCols(g.prev.Tables, parent.GetTable()), l.refCols))
+		retypesUnder(parent, g.all, lookupFoldVal(g.prev.Tables, parent.GetTable()), l.refCols))
 }
-
-var reUniqueIndexOn = regexp.MustCompile(`(?i)\bUNIQUE INDEX (?:IF NOT EXISTS )?\S+ ON (\S+) \(([^()]*)\)`)
 
 func (g *generation) dropsUniqueUnder(changes []SchemaChange, ent *entity.Entity, cols []string) bool {
 	renamed := renamedColumns(cols, g.renames(ent))
@@ -204,9 +207,9 @@ func (g *generation) changesFirst(table string) bool {
 		return len(g.releasedIndexes(table)) > 0
 	}
 	indexes := func(snap SchemaSnapshot) []string {
-		return slices.Compact(slices.Sorted(slices.Values(lookupIndicesCase(snap.Indices, table))))
+		return slices.Compact(slices.Sorted(slices.Values(lookupFoldVal(snap.Indices, table))))
 	}
-	return g.keyMoves(table) || lookupStringCase(g.prev.TableDDL, table) != lookupStringCase(g.next.TableDDL, table) ||
+	return g.keyMoves(table) || lookupFoldVal(g.prev.TableDDL, table) != lookupFoldVal(g.next.TableDDL, table) ||
 		!slices.Equal(indexes(g.prev), indexes(g.next))
 }
 
@@ -250,7 +253,7 @@ func (g *generation) asRecorded(ent *entity.Entity, l liveFK) declaredFK {
 func (g *generation) rebuildKeys() map[string][]liveFK {
 	fks := recordedKeys(g.prev.TableDDL, g.all, g.dialect)
 	for _, ent := range g.existing() {
-		recorded := lookupFKsCase(fks, ent.GetTable())
+		recorded := lookupFoldVal(fks, ent.GetTable())
 		compared := slices.DeleteFunc(slices.Clone(recorded), func(l liveFK) bool {
 			return ownsColumn(ent, renamedColumns(l.cols, g.renames(ent)))
 		})
@@ -299,7 +302,7 @@ func (g *generation) creationOrder() []*entity.Entity {
 func (g *generation) missingParents() []*entity.Entity {
 	var out []*entity.Entity
 	for _, ent := range g.existing() {
-		for _, fk := range lookupFKsCase(g.recorded.fks, ent.GetTable()) {
+		for _, fk := range lookupFoldVal(g.recorded.fks, ent.GetTable()) {
 			if to := entityForTable(g.all, fk.refTable); to != nil && !g.exists(to) {
 				out = append(out, to)
 			}
@@ -308,10 +311,8 @@ func (g *generation) missingParents() []*entity.Entity {
 	return out
 }
 
-var reDefault = regexp.MustCompile(`(?i)\bDEFAULT\b`)
-
 func (g *generation) comesWithColumn(ent *entity.Entity, fk declaredFK) bool {
-	if g.dialect != DialectSQLite || len(fk.cols) != 1 || !g.exists(ent) || hasColumns(lookupTableCols(g.prev.Tables, ent.GetTable()), fk.cols) {
+	if g.dialect != DialectSQLite || len(fk.cols) != 1 || !g.exists(ent) || hasColumns(lookupFoldVal(g.prev.Tables, ent.GetTable()), fk.cols) {
 		return false
 	}
 	f, ok := declaredField(ent, fk.cols[0])
@@ -349,12 +350,12 @@ func (g *generation) checkPivots() error {
 }
 
 func (g *generation) checkPivot(spec pivotSpec) error {
-	if cols := lookupTableCols(g.prev.Tables, spec.Safe); len(cols) > 0 {
+	if cols := lookupFoldVal(g.prev.Tables, spec.Safe); len(cols) > 0 {
 		if err := checkPivotColumns(spec, cols, g.dialect); err != nil {
 			return err
 		}
 	}
-	recorded := lookupFKsCase(g.recorded.fks, spec.Safe)
+	recorded := lookupFoldVal(g.recorded.fks, spec.Safe)
 	if recorded == nil {
 		return nil
 	}

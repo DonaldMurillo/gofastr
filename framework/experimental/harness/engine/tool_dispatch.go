@@ -28,54 +28,23 @@ func (d *Dispatcher) Registry() *tool.Registry { return d.registry }
 // Dispatch runs call for originator; a middleware error comes back as an error result, and only an unknown tool returns an error.
 func (d *Dispatcher) Dispatch(ctx context.Context, originator ids.ClientID, call tool.ToolCall) (*tool.ToolResult, error) {
 	if d.refused[call.Name] {
-		return &tool.ToolResult{
-			IsError: true,
-			Content: []control.ContentBlock{{Type: "text", Text: call.Name + " is not available here: a sub-agent cannot call it"}},
-		}, nil
+		return errResult(call.Name + " is not available here: a sub-agent cannot call it"), nil
 	}
 	t, err := d.registry.Lookup(call.Name)
 	if err != nil {
 		return nil, err
 	}
-	_, _ = d.bus.Publish(control.ToolCallStarted{
-		CallID:   call.ID,
-		Tool:     call.Name,
-		Args:     call.Input,
-		Mutating: t.Mutating(),
-	}, originator)
-
+	_, _ = d.bus.Publish(control.ToolCallStarted{CallID: call.ID, Tool: call.Name, Args: call.Input, Mutating: t.Mutating()}, originator)
 	sink := &busSink{bus: d.bus, callID: call.ID, originator: originator}
-	base := func(ctx context.Context, c tool.ToolCall, s tool.EventSink) (*tool.ToolResult, error) {
-		return t.Run(ctx, c, s)
-	}
-	handler := tool.Chain(base, d.mws...)
-
-	ctx = WithOriginator(ctx, originator)
-	ctx = WithMutatingFlag(ctx, t.Mutating())
-
-	res, err := handler(ctx, call, sink)
-
+	res, err := tool.Chain(t.Run, d.mws...)(WithMutatingFlag(WithOriginator(ctx, originator), t.Mutating()), call, sink)
 	if err != nil {
-		_, _ = d.bus.Publish(control.Error{
-			Reason:  control.ReasonInvalidCommand,
-			Message: err.Error(),
-		}, originator)
-		return &tool.ToolResult{
-			IsError: true,
-			Content: []control.ContentBlock{{Type: "text", Text: err.Error()}},
-		}, nil
+		publishErr(d.bus, originator, control.ReasonInvalidCommand, err.Error())
+		return errResult(err.Error()), nil
 	}
 	if res == nil {
-		res = &tool.ToolResult{
-			IsError: true,
-			Content: []control.ContentBlock{{Type: "text", Text: "tool returned nil result"}},
-		}
+		res = errResult("tool returned nil result")
 	}
-	_, _ = d.bus.Publish(control.ToolResult{
-		CallID:  call.ID,
-		Content: res.Content,
-		IsError: res.IsError,
-	}, originator)
+	_, _ = d.bus.Publish(control.ToolResult{CallID: call.ID, Content: res.Content, IsError: res.IsError}, originator)
 	return res, nil
 }
 
@@ -86,15 +55,10 @@ type busSink struct {
 }
 
 func (s *busSink) EmitProgress(partial string) {
-	_, _ = s.bus.Publish(control.ToolCallProgress{
-		CallID:  s.callID,
-		Partial: partial,
-	}, s.originator)
+	_, _ = s.bus.Publish(control.ToolCallProgress{CallID: s.callID, Partial: partial}, s.originator)
 }
 
-func (s *busSink) EmitEvent(e control.Event) {
-	_, _ = s.bus.Publish(e, s.originator)
-}
+func (s *busSink) EmitEvent(e control.Event) { _, _ = s.bus.Publish(e, s.originator) }
 
 // ErrDispatcherNotReady names a dispatch before any tool source is registered.
 var ErrDispatcherNotReady = errors.New("engine: dispatcher not ready (empty registry)")

@@ -3,7 +3,6 @@ package analyzers
 import (
 	"fmt"
 	"go/ast"
-	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/codegen"
@@ -24,11 +23,44 @@ func init() {
 }
 
 func runGuidance(p *contracts.Pass) ([]contracts.Diagnostic, error) {
-	var out []contracts.Diagnostic
-	out = append(out, handrolledCRUD(p)...)
+	out := handrolledCRUD(p)
 	out = append(out, handrolledBattery(p)...)
 	out = append(out, rawSQLOverRepo(p)...)
 	return out, nil
+}
+
+type routeResource struct {
+	verbs map[string]bool
+	first Route
+}
+
+func collectRouteResources(routes []Route) (map[string]*routeResource, []string) {
+	byResource := map[string]*routeResource{}
+	var order []string
+	for _, r := range routes {
+		collection := collectionPath(r.Pattern)
+		if collection == "" {
+			continue
+		}
+		res, ok := byResource[collection]
+		if !ok {
+			res = &routeResource{verbs: map[string]bool{}, first: r}
+			byResource[collection] = res
+			order = append(order, collection)
+		}
+		res.verbs[strings.ToUpper(r.Method)] = true
+	}
+	return byResource, order
+}
+
+func countCRUDVerbs(verbs map[string]bool) int {
+	n := 0
+	for _, v := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+		if verbs[v] {
+			n++
+		}
+	}
+	return n
 }
 
 func handrolledCRUD(p *contracts.Pass) []contracts.Diagnostic {
@@ -40,37 +72,11 @@ func handrolledCRUD(p *contracts.Pass) []contracts.Diagnostic {
 	for _, e := range Entities(p) {
 		declared[strings.ToLower(e.Name)] = true
 	}
-
-	type resource struct {
-		verbs map[string]bool
-		first Route
-	}
-	byResource := map[string]*resource{}
-	var order []string
-	for _, r := range table.Routes {
-		collection := collectionPath(r.Pattern)
-		if collection == "" {
-			continue
-		}
-		res, ok := byResource[collection]
-		if !ok {
-			res = &resource{verbs: map[string]bool{}, first: r}
-			byResource[collection] = res
-			order = append(order, collection)
-		}
-		res.verbs[strings.ToUpper(r.Method)] = true
-	}
-
+	byResource, order := collectRouteResources(table.Routes)
 	var out []contracts.Diagnostic
 	for _, collection := range order {
 		res := byResource[collection]
-		crud := 0
-		for _, verb := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
-			if res.verbs[verb] {
-				crud++
-			}
-		}
-		if crud < 3 {
+		if countCRUDVerbs(res.verbs) < 3 {
 			continue
 		}
 		name := strings.Trim(collection, "/")
@@ -80,11 +86,7 @@ func handrolledCRUD(p *contracts.Pass) []contracts.Diagnostic {
 		if declared[strings.ToLower(name)] {
 			continue
 		}
-		verbs := make([]string, 0, len(res.verbs))
-		for v := range res.verbs {
-			verbs = append(verbs, v)
-		}
-		sort.Strings(verbs)
+		verbs := sortedKeys(res.verbs)
 		d := diag(p, contracts.RuleHandrolledCRUD, res.first.File, res.first.Pos, fmt.Sprintf(
 			"%s has hand-written %s handlers and no declared entity", collection, strings.Join(verbs, "/")))
 		d.Suggestion = fmt.Sprintf(
@@ -100,13 +102,8 @@ func collectionPath(pattern string) string {
 	if len(segments) == 0 || segments[0] == "" {
 		return ""
 	}
-	for len(segments) > 0 {
-		last := segments[len(segments)-1]
-		if strings.HasPrefix(last, "{") || strings.HasPrefix(last, ":") {
-			segments = segments[:len(segments)-1]
-			continue
-		}
-		break
+	for len(segments) > 0 && (strings.HasPrefix(segments[len(segments)-1], "{") || strings.HasPrefix(segments[len(segments)-1], ":")) {
+		segments = segments[:len(segments)-1]
 	}
 	if len(segments) == 0 {
 		return ""
@@ -126,12 +123,9 @@ var batterySignals = []struct {
 	What    string
 }{
 	{[]string{"net/smtp"}, "battery/email", "transactional email"},
-	{[]string{"golang.org/x/crypto/bcrypt", "golang.org/x/crypto/argon2", "golang.org/x/crypto/scrypt"},
-		"battery/auth", "password hashing and session management"},
-	{[]string{"github.com/aws/aws-sdk-go-v2/service/s3", "github.com/minio/minio-go/v7"},
-		"battery/storage", "file storage with signed URLs"},
-	{[]string{"github.com/robfig/cron", "github.com/robfig/cron/v3", "github.com/go-co-op/gocron"},
-		"framework/cron", "scheduled jobs"},
+	{[]string{"golang.org/x/crypto/bcrypt", "golang.org/x/crypto/argon2", "golang.org/x/crypto/scrypt"}, "battery/auth", "password hashing and session management"},
+	{[]string{"github.com/aws/aws-sdk-go-v2/service/s3", "github.com/minio/minio-go/v7"}, "battery/storage", "file storage with signed URLs"},
+	{[]string{"github.com/robfig/cron", "github.com/robfig/cron/v3", "github.com/go-co-op/gocron"}, "framework/cron", "scheduled jobs"},
 }
 
 func handrolledBattery(p *contracts.Pass) []contracts.Diagnostic {
@@ -145,13 +139,7 @@ func handrolledBattery(p *contracts.Pass) []contracts.Diagnostic {
 			continue
 		}
 		for _, signal := range batterySignals {
-			if !importsAny(file, signal.Imports...) {
-				continue
-			}
-			if importsAny(file, signal.Battery) {
-				continue
-			}
-			if unmountedCopyOf(p, f.Rel, signal.Battery) {
+			if !importsAny(file, signal.Imports...) || importsAny(file, signal.Battery) || unmountedCopyOf(p, f.Rel, signal.Battery) {
 				continue
 			}
 			d := diag(p, contracts.RuleHandrolledBattery, f.Rel, file.Pos(), fmt.Sprintf(
@@ -183,44 +171,51 @@ func rawSQLOverRepo(p *contracts.Pass) []contracts.Diagnostic {
 	for _, e := range entities {
 		tables[strings.ToLower(e.Name)] = e.Name
 	}
-
 	var out []contracts.Diagnostic
 	for _, f := range p.AppFiles() {
-		file, ok := p.AST(f.Rel)
-		if !ok {
-			continue
+		if file, ok := p.AST(f.Rel); ok {
+			out = append(out, rawSQLOverRepoFile(p, f.Rel, file, tables)...)
 		}
-		lines := p.Lines(f.Rel)
-		comments := legacyCommentLines(p.FileSet(), file)
-		ast.Inspect(file, func(n ast.Node) bool {
-			recv, method, call, isCall := selectorCall(n)
-			if !isCall || !queryMethods[method] || len(call.Args) == 0 {
-				return true
-			}
-			for _, arg := range call.Args {
-				sql, litOK := stringLit(arg)
-				if !litOK {
-					continue
-				}
-				table := tableInStatement(sql, tables)
-				if table == "" {
-					continue
-				}
-				pos := p.Position(call.Pos())
-				if hasLegacyAnnotation(lines, comments, pos.Line, "safe-sql:", "reporting-query:") {
-					return true
-				}
-				d := diag(p, contracts.RuleRawSQLOverRepo, f.Rel, call.Pos(), fmt.Sprintf(
-					"raw %s against %q, which is a declared entity: the entity's scoping does not apply here",
-					method, table))
-				d.Evidence = map[string]string{"table": table, "receiver": exprText(recv)}
-				out = append(out, d)
-				return true
-			}
-			return true
-		})
 	}
 	return out
+}
+
+func rawSQLOverRepoFile(p *contracts.Pass, rel string, file *ast.File, tables map[string]string) []contracts.Diagnostic {
+	lines := p.Lines(rel)
+	comments := legacyCommentLines(p.FileSet(), file)
+	var out []contracts.Diagnostic
+	ast.Inspect(file, func(n ast.Node) bool {
+		if d, ok := rawSQLCallDiag(p, rel, n, lines, comments, tables); ok {
+			out = append(out, d)
+		}
+		return true
+	})
+	return out
+}
+
+func rawSQLCallDiag(p *contracts.Pass, rel string, n ast.Node, lines []string, comments map[int][]string, tables map[string]string) (contracts.Diagnostic, bool) {
+	recv, method, call, ok := selectorCall(n)
+	if !ok || !queryMethods[method] || len(call.Args) == 0 {
+		return contracts.Diagnostic{}, false
+	}
+	for _, arg := range call.Args {
+		sql, litOK := stringLit(arg)
+		if !litOK {
+			continue
+		}
+		table := tableInStatement(sql, tables)
+		if table == "" {
+			continue
+		}
+		if hasLegacyAnnotation(lines, comments, p.Position(call.Pos()).Line, "safe-sql:", "reporting-query:") {
+			return contracts.Diagnostic{}, false
+		}
+		d := diag(p, contracts.RuleRawSQLOverRepo, rel, call.Pos(), fmt.Sprintf(
+			"raw %s against %q, which is a declared entity: the entity's scoping does not apply here", method, table))
+		d.Evidence = map[string]string{"table": table, "receiver": exprText(recv)}
+		return d, true
+	}
+	return contracts.Diagnostic{}, false
 }
 
 func tableInStatement(sql string, tables map[string]string) string {
@@ -231,8 +226,7 @@ func tableInStatement(sql string, tables map[string]string) string {
 		switch word {
 		case "from", "into", "update", "join":
 			if i+1 < len(fields) {
-				candidate := strings.Trim(fields[i+1], `"'`+"`")
-				if name, ok := tables[candidate]; ok {
+				if name, ok := tables[strings.Trim(fields[i+1], `"'`+"`")]; ok {
 					return name
 				}
 			}

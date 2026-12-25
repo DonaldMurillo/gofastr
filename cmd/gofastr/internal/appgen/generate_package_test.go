@@ -2,6 +2,11 @@ package appgen
 
 import (
 	"errors"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/codegen"
+	"github.com/DonaldMurillo/gofastr/core-ui/ownstyle"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core/settings"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -9,12 +14,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
-	"github.com/DonaldMurillo/gofastr/codegen"
-	"github.com/DonaldMurillo/gofastr/core-ui/ownstyle"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
-	"github.com/DonaldMurillo/gofastr/core/settings"
 )
 
 // The list-mode output comes from the embedded package doc comments,
@@ -36,9 +35,7 @@ func TestGeneratePackageListsAllPackages(t *testing.T) {
 		"help/docs page",
 		"gofastr generate package <name>",
 	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("list output missing %q:\n%s", want, out)
-		}
+		assertContains(t, out, want)
 	}
 	for _, name := range []string{"docpage", "sitefooter", "siteheader"} {
 		var summary string
@@ -70,9 +67,7 @@ func TestFirstDocSentenceStopsAtTheFirstSentence(t *testing.T) {
 
 func TestCanonicalPackageInfosSkipRootFiles(t *testing.T) {
 	entries, err := fs.ReadDir(canonicalPackages, ".")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var dirs, files []string
 	for _, e := range entries {
 		if e.IsDir() {
@@ -109,11 +104,7 @@ func TestGeneratePackageUnknownNameRefused(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2", code)
 	}
-	for _, want := range []string{"unknown package", "banner", "siteheader", "sitefooter", "docpage"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("refusal missing %q:\n%s", want, out)
-		}
-	}
+	assertContains(t, out, "unknown package", "banner", "siteheader", "sitefooter", "docpage")
 }
 
 // The copied code imports itself by module path, so the command refuses
@@ -130,12 +121,8 @@ func TestGeneratePackageNeedsGoMod(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1", code)
 	}
-	if !strings.Contains(out, "no enclosing go.mod") {
-		t.Errorf("refusal does not name the missing go.mod:\n%s", out)
-	}
-	if _, err := os.Stat("siteheader"); !os.IsNotExist(err) {
-		t.Errorf("refused run still wrote the target: %v", err)
-	}
+	assertContains(t, out, "no enclosing go.mod")
+	assertPathNotExists(t, "siteheader")
 }
 
 // One-shot copy: an existing non-empty target is someone's code, so the
@@ -143,12 +130,8 @@ func TestGeneratePackageNeedsGoMod(t *testing.T) {
 func TestGeneratePackageRefusesNonEmptyTarget(t *testing.T) {
 	dir := t.TempDir()
 	clitest.WriteTestModule(t, dir)
-	if err := os.MkdirAll(filepath.Join(dir, "taken"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	clitest.WriteTestFile(t, filepath.Join(dir, "taken", "mine.go"), "package taken\n")
+	mustWriteFile(t, filepath.Join(dir, "taken", "mine.go"), "package taken\n")
 	clitest.CovT_chdir(t, dir)
-
 	var out string
 	code := -1
 	out = clitest.CovT_capOutput(t, func() {
@@ -159,9 +142,7 @@ func TestGeneratePackageRefusesNonEmptyTarget(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1", code)
 	}
-	if !strings.Contains(out, "already exists and is not empty") {
-		t.Errorf("refusal does not say the target is occupied:\n%s", out)
-	}
+	assertContains(t, out, "already exists and is not empty")
 	kept, err := os.ReadFile(filepath.Join(dir, "taken", "mine.go"))
 	if err != nil || string(kept) != "package taken\n" {
 		t.Errorf("occupied target was touched: %q %v", kept, err)
@@ -195,21 +176,14 @@ func TestGeneratePackageDryRunWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	clitest.WriteTestModule(t, dir)
 	clitest.CovT_chdir(t, dir)
-
 	out := clitest.CovT_capStdout(t, func() {
 		runGeneratePackage([]string{"docpage", "--dry-run"})
 	})
-	for _, want := range []string{"docpage.go", "docpage.style.css", "docpage_test.go", "Would write:"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("dry run missing %q:\n%s", want, out)
-		}
-	}
+	assertContains(t, out, "docpage.go", "docpage.style.css", "docpage_test.go", "Would write:")
 	if entries, err := os.ReadDir(filepath.Join(dir, "docpage")); err == nil && len(entries) > 0 {
 		t.Errorf("dry run wrote %d file(s)", len(entries))
 	}
-	if _, err := os.Stat(filepath.Join(dir, "docpage")); !os.IsNotExist(err) {
-		t.Errorf("dry run created the target directory: %v", err)
-	}
+	assertPathNotExists(t, filepath.Join(dir, "docpage"))
 }
 
 // --dry-run must judge exactly the targets the real copy can write: a
@@ -221,14 +195,10 @@ func TestGeneratePackageSubdirOutWorks(t *testing.T) {
 	dir := t.TempDir()
 	clitest.WriteTestModule(t, dir)
 	sub := filepath.Join(dir, "web")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.MkdirAll(sub, 0o755))
 	clitest.CovT_chdir(t, sub)
 	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// The absolute case spells the target the way a shell would (from the
 	// resolved working directory), not through a symlinked alias of it.
 	// Both cases copy the same package: one copy per binary that owns it
@@ -240,9 +210,7 @@ func TestGeneratePackageSubdirOutWorks(t *testing.T) {
 		dry := clitest.CovT_capStdout(t, func() {
 			runGeneratePackage([]string{tc.pkg, "--out=" + tc.out, "--dry-run"})
 		})
-		if !strings.Contains(dry, "Would write:") || !strings.Contains(dry, filepath.ToSlash(tc.out)+"/"+tc.pkg+".go") {
-			t.Errorf("%s: dry run did not approve the in-module target:\n%s", tc.name, dry)
-		}
+		assertContains(t, dry, "Would write:", filepath.ToSlash(tc.out)+"/"+tc.pkg+".go")
 		var code int
 		out := clitest.CovT_capOutput(t, func() {
 			code = clitest.CovT_capExit(t, func() {
@@ -258,9 +226,7 @@ func TestGeneratePackageSubdirOutWorks(t *testing.T) {
 	}
 	// Each copy is recorded at its path from the module root.
 	f, err := settings.Load(filepath.Join(dir, settings.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	entries, err := f.Unmounted()
 	if err != nil || len(entries) != 2 || entries[0].Source != CanonicalPackageImport+"docpage" ||
 		entries[1].Source != CanonicalPackageImport+"docpage" ||
@@ -276,11 +242,8 @@ func TestGeneratePackageDryRunRefusesOutside(t *testing.T) {
 	dir := t.TempDir()
 	clitest.WriteTestModule(t, dir)
 	sub := filepath.Join(dir, "web")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.MkdirAll(sub, 0o755))
 	clitest.CovT_chdir(t, sub)
-
 	for _, args := range [][]string{
 		{"siteheader", "--out=../.."},
 		{"siteheader", "--out=../..", "--dry-run"},
@@ -294,12 +257,8 @@ func TestGeneratePackageDryRunRefusesOutside(t *testing.T) {
 		if code != 1 {
 			t.Errorf("%v: exit = %d, want 1\n%s", args, code, out)
 		}
-		if !strings.Contains(out, "sits outside the module") {
-			t.Errorf("%v: refusal does not name the module fence:\n%s", args, out)
-		}
-		if strings.Contains(out, "Would write:") {
-			t.Errorf("%v: dry run approved an out-of-module target:\n%s", args, out)
-		}
+		assertContains(t, out, "sits outside the module")
+		assertNotContains(t, out, "Would write:")
 	}
 }
 
@@ -310,37 +269,24 @@ func TestGeneratePackageNestedModuleImport(t *testing.T) {
 	dir := t.TempDir()
 	clitest.WriteTestModule(t, dir)
 	tools := filepath.Join(dir, "tools")
-	if err := os.MkdirAll(tools, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.MkdirAll(tools, 0o755))
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	version, err := clitest.RepoGoVersion(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	clitest.WriteTestFile(t, filepath.Join(tools, "go.mod"), "module example.com/tools\n\ngo "+version+"\n")
+	mustNoErr(t, err)
+	mustWriteFile(t, filepath.Join(tools, "go.mod"), "module example.com/tools\n\ngo "+version+"\n")
 	clitest.CovT_chdir(t, dir)
-
 	out := clitest.CovT_capStdout(t, func() {
 		runGeneratePackage([]string{"sitefooter", "--out=tools/ftr"})
 	})
-	if !strings.Contains(out, "Copied sitefooter into tools/ftr") {
-		t.Fatalf("copy into the nested module failed:\n%s", out)
-	}
+	assertContains(t, out, "Copied sitefooter into tools/ftr")
 	test, err := os.ReadFile(filepath.Join(dir, "tools", "ftr", "sitefooter_test.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(string(test), `"example.com/tools/ftr"`) {
 		t.Errorf("self-import not derived from the nested go.mod:\n%s", test)
 	}
 	for _, f := range packageCopyFiles(t, filepath.Join(dir, "tools", "ftr")) {
-		if strings.Contains(f.content, "pkgcopy/tools") {
-			t.Errorf("%s imports through the outer module", f.path)
-		}
+		assertNotContains(t, f.content, "pkgcopy/tools")
 	}
 }
 
@@ -370,7 +316,6 @@ func TestGeneratePackageRacerRolledBack(t *testing.T) {
 		return codegen.WriteFiles(files, opts)
 	}
 	t.Cleanup(func() { packageWriteFiles = codegen.WriteFiles })
-
 	var code int
 	out := clitest.CovT_capOutput(t, func() {
 		code = clitest.CovT_capExit(t, func() {
@@ -380,22 +325,13 @@ func TestGeneratePackageRacerRolledBack(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("a racing file must fail the copy, exit = %d:\n%s", code, out)
 	}
-	if !strings.Contains(out, "write the copy") {
-		t.Errorf("failure does not name the write:\n%s", out)
-	}
-	if !strings.Contains(out, "Rolled back the partial copy") {
-		t.Errorf("failure does not say the partial copy was removed:\n%s", out)
-	}
+	assertContains(t, out, "write the copy", "Rolled back the partial copy")
 	entries, err := os.ReadDir(filepath.Join(dir, "sitefooter"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(entries) != 1 || entries[0].Name() != raced {
 		t.Fatalf("target holds %d entries, want only the racing file %s", len(entries), raced)
 	}
-	if _, err := os.Stat(filepath.Join(dir, settings.FileName)); !os.IsNotExist(err) {
-		t.Errorf("a failed copy was recorded in the settings file: %v", err)
-	}
+	assertPathNotExists(t, filepath.Join(dir, settings.FileName))
 	kept, err := os.ReadFile(filepath.Join(dir, "sitefooter", raced))
 	if err != nil || string(kept) != string(sentinel) {
 		t.Errorf("the racing file was overwritten: %q %v", kept, err)
@@ -420,7 +356,6 @@ func TestGeneratePackageFailureCleansDirs(t *testing.T) {
 		return errors.New("injected failure after the first file")
 	}
 	t.Cleanup(func() { packageWriteFiles = codegen.WriteFiles })
-
 	var code int
 	out := clitest.CovT_capOutput(t, func() {
 		code = clitest.CovT_capExit(t, func() {
@@ -430,19 +365,10 @@ func TestGeneratePackageFailureCleansDirs(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("injected write failure must fail the copy, exit = %d:\n%s", code, out)
 	}
-	if !strings.Contains(out, "Rolled back the partial copy") {
-		t.Errorf("failure does not say the partial copy was removed:\n%s", out)
-	}
-	if !strings.Contains(out, "removed 1 file(s)") {
-		t.Errorf("rollback does not report what it removed:\n%s", out)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "deep")); !os.IsNotExist(err) {
-		t.Errorf("directories the copy created were left behind: %v", err)
-	}
+	assertContains(t, out, "Rolled back the partial copy", "removed 1 file(s)")
+	assertPathNotExists(t, filepath.Join(dir, "deep"))
 	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(entries) != 1 || entries[0].Name() != "go.mod" {
 		t.Errorf("module dir holds leftovers: %v", entries)
 	}
@@ -458,51 +384,15 @@ func TestGeneratePackageCopyBuilds(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go mod tidy, build, vet and test in the copied module")
 	}
-	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
+	repoRoot, _ := repoRootAndGoVersion(t)
 	dir := t.TempDir()
 	clitest.WriteTestModule(t, dir)
-	if err := clitest.CopyGoSum(repoRoot, dir); err != nil {
-		t.Fatalf("copy go.sum: %v", err)
-	}
+	mustNoErr(t, clitest.CopyGoSum(repoRoot, dir), "copy go.sum")
 	clitest.CovT_chdir(t, dir)
-
-	out := clitest.CovT_capStdout(t, func() {
-		runGeneratePackage([]string{"siteheader", "--out=web/siteheader"})
-	})
-	if !strings.Contains(out, "Copied siteheader into web/siteheader") {
-		t.Fatalf("copy did not report success:\n%s", out)
-	}
-	if !strings.Contains(out, "theme.Default().Extend(siteheader.Tokens)") {
-		t.Errorf("next steps do not name the theme Extend step:\n%s", out)
-	}
-
-	// The import was rewritten to the temp module's path, and no copied
-	// file still names the canonical package location outside its
-	// marker, whose source= names it on purpose, and the hook that
-	// registers the copy under that source.
-	test, err := os.ReadFile(filepath.Join(dir, "web", "siteheader", "siteheader_test.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(test), `"example.com/pkgcopy/web/siteheader"`) {
-		t.Errorf("self-import not rewritten:\n%s", test)
-	}
-	for _, f := range packageCopyFiles(t, filepath.Join(dir, "web", "siteheader")) {
-		_, body, _ := codegen.ReadMarker(f.path, f.content)
-		if filepath.Base(f.path) != UnmountHookFile && strings.Contains(body, "cmd/gofastr/packages") {
-			t.Errorf("%s still references the canonical location", f.path)
-		}
-	}
-	// The copied package is gofmt-clean whatever the import sort did.
-	fmtCmd := exec.Command("gofmt", "-l", "web/siteheader")
-	fmtCmd.Dir = dir
-	if fmtOut, ferr := fmtCmd.CombinedOutput(); ferr != nil || len(fmtOut) > 0 {
-		t.Errorf("copied package is not gofmt-clean:\n%s", fmtOut)
-	}
-
+	out := clitest.CovT_capStdout(t, func() { runGeneratePackage([]string{"siteheader", "--out=web/siteheader"}) })
+	assertContains(t, out, "Copied siteheader into web/siteheader", "theme.Default().Extend(siteheader.Tokens)")
+	assertPathContains(t, filepath.Join(dir, "web", "siteheader", "siteheader_test.go"), `"example.com/pkgcopy/web/siteheader"`)
+	assertCopiedPackageClean(t, dir, "web/siteheader")
 	clitest.VariantBuild(t, "cmd/gofastr/packages/")
 	env := append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "GOWORK=off")
 	for _, tc := range []struct {
@@ -518,70 +408,86 @@ func TestGeneratePackageCopyBuilds(t *testing.T) {
 		cmd.Dir = dir
 		cmd.Env = env
 		if out, cerr := cmd.CombinedOutput(); cerr != nil {
-			t.Fatalf("%s failed in the copied module (every failure is a defect in the copy):\n%s", tc.name, out)
+			t.Fatalf("%s failed in the copied module:\n%s", tc.name, out)
 		}
+	}
+}
+
+func assertCopiedPackageClean(t *testing.T, dir, rel string) {
+	t.Helper()
+	for _, f := range packageCopyFiles(t, filepath.Join(dir, filepath.FromSlash(rel))) {
+		_, body, _ := codegen.ReadMarker(f.path, f.content)
+		if filepath.Base(f.path) != UnmountHookFile && strings.Contains(body, "cmd/gofastr/packages") {
+			t.Errorf("%s still references the canonical location", f.path)
+		}
+	}
+	fmtCmd := exec.Command("gofmt", "-l", rel)
+	fmtCmd.Dir = dir
+	if fmtOut, ferr := fmtCmd.CombinedOutput(); ferr != nil || len(fmtOut) > 0 {
+		t.Errorf("copied package is not gofmt-clean:\n%s", fmtOut)
 	}
 }
 
 func TestCanonicalPackageGenFilesCurrent(t *testing.T) {
 	infos, err := canonicalPackageInfos()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(infos) < 3 {
 		t.Fatalf("canonical packages = %v, want siteheader, sitefooter and docpage", infos)
 	}
 	builtins := style.ThemeToTokens(style.DefaultTheme())
 	for _, p := range infos {
-		files, err := readEmbeddedPackage(p.Name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		byName := map[string]string{}
-		for _, f := range files {
-			byName[f.Name] = f.Content
-		}
-		// The copy path's own gate: a dirty sheet fails every copy and
-		// the app spec, so it fails here first.
-		if err := checkCanonicalPackageSheets(p.Name, byName); err != nil {
-			t.Errorf("%s: %v", p.Name, err)
-		}
+		verifyCanonicalPackageCurrent(t, p.Name, builtins)
+	}
+}
 
-		if tokensSrc, ok := byName[p.Name+".tokens.css"]; ok {
-			src := ownstyle.SheetSource{File: p.Name + "/" + p.Name + ".tokens.css", Src: tokensSrc}
-			parsed, _, _ := ownstyle.CheckTokenFiles([]ownstyle.SheetSource{src}, builtins)
-			want, err := ownstyle.GenerateTokensFile(p.Name, src.Src, parsed[src.File], p.Name, false)
-			if err == nil {
-				want, err = stampFile("styles", ownstyle.GeneratedTokensFileName(p.Name), want)
-			}
-			if err != nil {
-				t.Fatalf("%s: %v", p.Name, err)
-			}
-			if got := byName[ownstyle.GeneratedTokensFileName(p.Name)]; got != want {
-				t.Errorf("%s is not what gen styles produces from %s.tokens.css (edit the sheet, run `gofastr gen styles`, commit both)", ownstyle.GeneratedTokensFileName(p.Name), p.Name)
-			}
-		}
+func verifyCanonicalPackageCurrent(t *testing.T, name string, builtins map[string]string) {
+	t.Helper()
+	files, err := readEmbeddedPackage(name)
+	mustNoErr(t, err)
+	byName := map[string]string{}
+	for _, f := range files {
+		byName[f.Name] = f.Content
+	}
+	if err := checkCanonicalPackageSheets(name, byName); err != nil {
+		t.Errorf("%s: %v", name, err)
+	}
+	if tokensSrc, ok := byName[name+".tokens.css"]; ok {
+		verifyCanonicalTokensCurrent(t, name, tokensSrc, byName, builtins)
+	}
+	css, ok := byName[name+".style.css"]
+	if !ok {
+		t.Errorf("%s has no .style.css", name)
+		return
+	}
+	var model *ownstyle.SheetModel
+	if sheet, _ := ownstyle.Parse(css); sheet != nil {
+		model, _ = ownstyle.Model(sheet)
+	}
+	want, err := ownstyle.GenerateFile(name, ownstyle.KindScoped, css, model, name, false)
+	if err == nil {
+		want, err = stampFile("styles", ownstyle.GeneratedFileName(name), want)
+	}
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if got := byName[ownstyle.GeneratedFileName(name)]; got != want {
+		t.Errorf("%s is not what gen styles produces from %s.style.css", ownstyle.GeneratedFileName(name), name)
+	}
+}
 
-		css, ok := byName[p.Name+".style.css"]
-		if !ok {
-			t.Errorf("%s has no .style.css", p.Name)
-			continue
-		}
-		var model *ownstyle.SheetModel
-		sheet, _ := ownstyle.Parse(css)
-		if sheet != nil {
-			model, _ = ownstyle.Model(sheet)
-		}
-		want, err := ownstyle.GenerateFile(p.Name, ownstyle.KindScoped, css, model, p.Name, false)
-		if err == nil {
-			want, err = stampFile("styles", ownstyle.GeneratedFileName(p.Name), want)
-		}
-		if err != nil {
-			t.Fatalf("%s: %v", p.Name, err)
-		}
-		if got := byName[ownstyle.GeneratedFileName(p.Name)]; got != want {
-			t.Errorf("%s is not what gen styles produces from %s.style.css (edit the sheet, run `gofastr gen styles`, commit both)", ownstyle.GeneratedFileName(p.Name), p.Name)
-		}
+func verifyCanonicalTokensCurrent(t *testing.T, name, tokensSrc string, byName, builtins map[string]string) {
+	t.Helper()
+	src := ownstyle.SheetSource{File: name + "/" + name + ".tokens.css", Src: tokensSrc}
+	parsed, _, _ := ownstyle.CheckTokenFiles([]ownstyle.SheetSource{src}, builtins)
+	want, err := ownstyle.GenerateTokensFile(name, src.Src, parsed[src.File], name, false)
+	if err == nil {
+		want, err = stampFile("styles", ownstyle.GeneratedTokensFileName(name), want)
+	}
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if got := byName[ownstyle.GeneratedTokensFileName(name)]; got != want {
+		t.Errorf("%s is not what gen styles produces from %s.tokens.css", ownstyle.GeneratedTokensFileName(name), name)
 	}
 }
 
@@ -605,19 +511,15 @@ func packageCopyFiles(t *testing.T, dir string) []copiedFile {
 		out = append(out, copiedFile{path: path, content: string(body)})
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return out
 }
 
 func TestGeneratePackageRefusesASiblingModule(t *testing.T) {
 	dir := t.TempDir()
-	if err := errors.Join(os.MkdirAll(filepath.Join(dir, "a"), 0o755), os.MkdirAll(filepath.Join(dir, "b"), 0o755)); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, errors.Join(os.MkdirAll(filepath.Join(dir, "a"), 0o755), os.MkdirAll(filepath.Join(dir, "b"), 0o755)))
 	clitest.WriteTestModule(t, filepath.Join(dir, "a"))
-	clitest.WriteTestFile(t, filepath.Join(dir, "b", "go.mod"), "module example.com/other\n")
+	mustWriteFile(t, filepath.Join(dir, "b", "go.mod"), "module example.com/other\n")
 	if _, err := ResolvePackageTarget("siteheader", "../b/hdr", filepath.Join(dir, "a")); err == nil || !strings.Contains(err.Error(), "sits outside the module") {
 		t.Fatalf("a target in another module must be refused, got %v", err)
 	}
@@ -643,13 +545,9 @@ func TestCheckCanonicalPackageSheetsComparesDarkColors(t *testing.T) {
 	builtins := style.ThemeToTokens(theme)
 	bgLight := builtins["color-background"]
 	bgDark := builtins["dark.color-background"]
-
 	distinctDark := "@property --color-card-custom { syntax: \"<color>\"; inherits: true; initial-value: " + bgLight + "; }\n" +
 		"@media (--dark) { :root { --color-card-custom: #292524; } }\n"
-	if err := checkCanonicalPackageSheets("demo", map[string]string{"demo.tokens.css": distinctDark}); err != nil {
-		t.Fatalf("distinct dark override should pass checkCanonicalPackageSheets, got: %v", err)
-	}
-
+	mustNoErr(t, checkCanonicalPackageSheets("demo", map[string]string{"demo.tokens.css": distinctDark}), "distinct dark override should pass checkCanonicalPackageSheets, got")
 	matchingPair := "@property --color-card-copy { syntax: \"<color>\"; inherits: true; initial-value: " + bgLight + "; }\n" +
 		"@media (--dark) { :root { --color-card-copy: " + bgDark + "; } }\n"
 	if err := checkCanonicalPackageSheets("demo", map[string]string{"demo.tokens.css": matchingPair}); err == nil || !strings.Contains(err.Error(), ownstyle.RuleDuplicateTokenValue) {

@@ -1,9 +1,8 @@
 package appgen
 
 import (
-	"testing"
-
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"testing"
 )
 
 // TestMain runs the package under clitest.Main's temp root, which also

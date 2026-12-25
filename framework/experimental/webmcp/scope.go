@@ -19,47 +19,32 @@ type mountConfig struct {
 	docScope    func(path string) bool
 }
 
-// WithPolyfill includes the standalone WebMCP polyfill for secure contexts
-// without native WebMCP. Built-in browser agents require native support.
-func WithPolyfill() MountOption {
-	return func(c *mountConfig) { c.polyfill = true }
-}
+// WithPolyfill includes the standalone WebMCP polyfill for secure contexts without native WebMCP.
+func WithPolyfill() MountOption { return func(c *mountConfig) { c.polyfill = true } }
 
-// WithBridgeDebug exposes window.__gofastrWebMCP with registration counts
-// and the last call status, never inputs, headers or URLs.
-func WithBridgeDebug() MountOption {
-	return func(c *mountConfig) { c.bridgeDebug = true }
-}
+// WithBridgeDebug exposes window.__gofastrWebMCP with registration counts and last call status.
+func WithBridgeDebug() MountOption { return func(c *mountConfig) { c.bridgeDebug = true } }
 
-// WithAssetAuthorization wraps the script, manifest and instructions routes
-// with mw, outermost first, and makes them private.
+// WithAssetAuthorization wraps the script, manifest and instructions routes with mw and makes them private.
 func WithAssetAuthorization(mw ...router.Middleware) MountOption {
 	return func(c *mountConfig) { c.assetMW = append(c.assetMW, mw...) }
 }
 
 // WithPrivateAssets serves the assets under Cache-Control: private, no-store.
-func WithPrivateAssets() MountOption {
-	return func(c *mountConfig) { c.private = true }
+func WithPrivateAssets() MountOption { return func(c *mountConfig) { c.private = true } }
+
+// WithPageScope serves an empty asset to requests include rejects, and makes the assets private.
+func WithPageScope(include func(*http.Request) bool) MountOption {
+	return func(c *mountConfig) { c.pageScope = include }
 }
 
-// WithPageScope serves an empty asset to requests include rejects, and makes
-// the assets private.
-func WithPageScope(include func(*http.Request) bool) MountOption {
-	return func(c *mountConfig) {
-		c.pageScope = include
-	}
+// WithDocumentScope ships the bridge only on pages whose route pattern include accepts.
+func WithDocumentScope(include func(path string) bool) MountOption {
+	return func(c *mountConfig) { c.docScope = include }
 }
 
 func (c *mountConfig) requesterDependent() bool {
 	return c.private || c.pageScope != nil || len(c.assetMW) > 0
-}
-
-// WithDocumentScope ships the bridge only on pages whose route pattern
-// include accepts, with a full document load across that edge.
-func WithDocumentScope(include func(path string) bool) MountOption {
-	return func(c *mountConfig) {
-		c.docScope = include
-	}
 }
 
 func (c *mountConfig) wrap(h http.Handler, emptyContentType, emptyBody string) http.Handler {
@@ -81,7 +66,7 @@ func scopedAsset(include func(*http.Request) bool, emptyContentType, emptyBody s
 		h := w.Header()
 		h.Set("Content-Type", emptyContentType)
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Cache-Control", "private, no-store")
+		h.Set("Cache-Control", privateCache)
 		h.Set("Content-Length", strconv.Itoa(len(emptyBody)))
 		w.WriteHeader(http.StatusOK)
 		if r.Method != http.MethodHead {

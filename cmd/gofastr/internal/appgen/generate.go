@@ -115,47 +115,20 @@ func scaffoldUsage(kind string) string {
 	return "Usage: gofastr generate " + kind + " <name> [--out=DIR] [--dry-run] [--json]"
 }
 
+func nextFlagValue(args []string, i *int, flag string) (string, error) {
+	if *i+1 < len(args) && !cli.IsFlagToken(args[*i+1]) {
+		*i++
+		return args[*i], nil
+	}
+	return "", cli.NeedsValue(flag)
+}
+
 func ParseScaffoldArgs(args []string, kind string) (name string, opts GenerateOptions, ok bool) {
 	var positionals []string
 	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "--dry-run":
-			opts.dryRun = true
-		case arg == "--json":
-			opts.json = true
-		case strings.HasPrefix(arg, "--out="):
-			opts.outputDir = strings.TrimPrefix(arg, "--out=")
-			opts.outputSet = true
-		case arg == "--out":
-			if i+1 >= len(args) || cli.IsFlagToken(args[i+1]) {
-				failGenerateArgs(args, cli.NeedsValue("--out"), scaffoldUsage(kind))
-				return "", opts, false
-			}
-			i++
-			opts.outputDir = args[i]
-			opts.outputSet = true
-		case kind == "screen" && strings.HasPrefix(arg, "--from-a11y="):
-			opts.fromA11y = strings.TrimPrefix(arg, "--from-a11y=")
-			if opts.fromA11y == "" {
-				failGenerateArgs(args, fmt.Errorf("--from-a11y requires a snapshot file (or - for stdin)"), scaffoldUsage(kind))
-				return "", opts, false
-			}
-		case kind == "screen" && arg == "--from-a11y":
-			if i+1 >= len(args) || (strings.HasPrefix(args[i+1], "-") && args[i+1] != "-") {
-				failGenerateArgs(args, fmt.Errorf("--from-a11y requires a snapshot file (or - for stdin); use --from-a11y=<file> for a path starting with -"), scaffoldUsage(kind))
-				return "", opts, false
-			}
-			i++
-			opts.fromA11y = args[i]
-		case arg == "--force", arg == "--add":
-			failGenerateArgs(args, fmt.Errorf("%q is not supported on `gofastr generate %s`: scaffolding is additive (it never overwrites existing files)", arg, kind), scaffoldUsage(kind))
+		if err := parseScaffoldArg(args, &i, kind, &opts, &positionals); err != nil {
+			failGenerateArgs(args, err, scaffoldUsage(kind))
 			return "", opts, false
-		case strings.HasPrefix(arg, "--"):
-			failGenerateArgs(args, fmt.Errorf("Unknown flag %q for `gofastr generate %s`", arg, kind), scaffoldUsage(kind))
-			return "", opts, false
-		default:
-			positionals = append(positionals, arg)
 		}
 	}
 	if len(positionals) != 1 {
@@ -163,6 +136,50 @@ func ParseScaffoldArgs(args []string, kind string) (name string, opts GenerateOp
 		return "", opts, false
 	}
 	return positionals[0], opts, true
+}
+
+func parseScaffoldArg(args []string, i *int, kind string, opts *GenerateOptions, positionals *[]string) error {
+	arg := args[*i]
+	switch {
+	case arg == "--dry-run":
+		opts.dryRun = true
+	case arg == "--json":
+		opts.json = true
+	case strings.HasPrefix(arg, "--out="):
+		opts.outputDir, opts.outputSet = strings.TrimPrefix(arg, "--out="), true
+	case arg == "--out":
+		v, err := nextFlagValue(args, i, "--out")
+		if err != nil {
+			return err
+		}
+		opts.outputDir, opts.outputSet = v, true
+	case kind == "screen" && (arg == "--from-a11y" || strings.HasPrefix(arg, "--from-a11y=")):
+		return parseFromA11yArg(args, i, opts)
+	case arg == "--force", arg == "--add":
+		return fmt.Errorf("%q is not supported on `gofastr generate %s`: scaffolding is additive (it never overwrites existing files)", arg, kind)
+	case strings.HasPrefix(arg, "--"):
+		return fmt.Errorf("Unknown flag %q for `gofastr generate %s`", arg, kind)
+	default:
+		*positionals = append(*positionals, arg)
+	}
+	return nil
+}
+
+func parseFromA11yArg(args []string, i *int, opts *GenerateOptions) error {
+	arg := args[*i]
+	if val, ok := strings.CutPrefix(arg, "--from-a11y="); ok {
+		if val == "" {
+			return fmt.Errorf("--from-a11y requires a snapshot file (or - for stdin)")
+		}
+		opts.fromA11y = val
+		return nil
+	}
+	if *i+1 >= len(args) || (strings.HasPrefix(args[*i+1], "-") && args[*i+1] != "-") {
+		return fmt.Errorf("--from-a11y requires a snapshot file (or - for stdin); use --from-a11y=<file> for a path starting with -")
+	}
+	*i++
+	opts.fromA11y = args[*i]
+	return nil
 }
 
 // GenerateProject runs plain `gofastr generate` for derived generators and
@@ -180,8 +197,7 @@ func GenerateProject(args []string) {
 	}
 	plan, err := PlanGenerate(options)
 	if err != nil {
-		failGenerate(options.json, fmt.Errorf("Failed to load codegen config: %v", err))
-		cli.OsExit(1)
+		exitFail(options.json, fmt.Errorf("Failed to load codegen config: %v", err))
 		return
 	}
 	if !plan.HasWork() {
@@ -211,9 +227,7 @@ func PlanGenerate(options GenerateOptions) (GeneratePlan, error) {
 }
 
 // HasWork reports whether a successfully resolved plan has generation work.
-func (p GeneratePlan) HasWork() bool {
-	return p.hasWork
-}
+func (p GeneratePlan) HasWork() bool { return p.hasWork }
 
 // Run executes a successfully resolved plan with generation work.
 func (p GeneratePlan) Run() {
@@ -221,22 +235,21 @@ func (p GeneratePlan) Run() {
 		return
 	}
 	discovered, options := p.Discovery, p.options
-	if discovered.Found {
-		files := generateFromCodegenConfig(options, discovered)
-		restore, err := enterCodegenProjectDir(discovered)
-		if err != nil {
-			failGenerate(options.json, fmt.Errorf("Failed to enter codegen project: %v", err))
-			cli.OsExit(1)
-			return
-		}
-		defer restore()
-		files = append(files, rebuildAppClient(options, false)...)
-		if options.json {
-			printGeneratedFilesJSON(files)
-		}
+	if !discovered.Found {
+		rebuildAppClient(options, true)
 		return
 	}
-	rebuildAppClient(options, true)
+	files := generateFromCodegenConfig(options, discovered)
+	restore, err := enterCodegenProjectDir(discovered)
+	if err != nil {
+		exitFail(options.json, fmt.Errorf("Failed to enter codegen project: %v", err))
+		return
+	}
+	defer restore()
+	files = append(files, rebuildAppClient(options, false)...)
+	if options.json {
+		printGeneratedFilesJSON(files)
+	}
 }
 
 func rebuildAppClient(options GenerateOptions, report bool) []GeneratedFile {
@@ -247,12 +260,7 @@ func rebuildAppClient(options GenerateOptions, report bool) []GeneratedFile {
 		files = append(files, client...)
 	}
 	if err != nil {
-		if options.json {
-			printGeneratedErrorsJSON(err)
-		} else {
-			failGenerate(options.json, err)
-		}
-		cli.OsExit(1)
+		failCLI(options.json, err)
 		return nil
 	}
 	if report && options.json {
@@ -280,43 +288,30 @@ func ParseGenerateOptions(args []string) (GenerateOptions, error) {
 	options := GenerateOptions{outputDir: filepath.Join("gen", "entities"), clean: true}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		nextValue := func() (string, error) {
-			if i+1 < len(args) && !cli.IsFlagToken(args[i+1]) {
-				i++
-				return args[i], nil
-			}
-			return "", cli.NeedsValue(arg)
-		}
 		switch {
 		case arg == "--dry-run":
 			options.dryRun = true
 		case arg == "--json":
 			options.json = true
 		case arg == "--watch":
-		case arg == "--clean":
-			options.clean = true
-			options.cleanSet = true
-		case arg == "--no-clean":
-			options.clean = false
-			options.cleanSet = true
+		case arg == "--clean", arg == "--no-clean":
+			options.clean, options.cleanSet = arg == "--clean", true
 		case strings.HasPrefix(arg, "--config="):
 			options.ConfigPath = strings.TrimPrefix(arg, "--config=")
 		case arg == "--config":
-			v, err := nextValue()
+			v, err := nextFlagValue(args, &i, arg)
 			if err != nil {
 				return options, err
 			}
 			options.ConfigPath = v
 		case strings.HasPrefix(arg, "--out="):
-			options.outputDir = strings.TrimPrefix(arg, "--out=")
-			options.outputSet = true
+			options.outputDir, options.outputSet = strings.TrimPrefix(arg, "--out="), true
 		case arg == "--out":
-			v, err := nextValue()
+			v, err := nextFlagValue(args, &i, arg)
 			if err != nil {
 				return options, err
 			}
-			options.outputDir = v
-			options.outputSet = true
+			options.outputDir, options.outputSet = v, true
 		default:
 			return options, fmt.Errorf("unknown argument %q for `gofastr generate`", arg)
 		}
@@ -360,15 +355,13 @@ func parseAppGenerateArgs(args []string) (GenerateOptions, error) {
 		case arg == "--add":
 			options.add = true
 		case strings.HasPrefix(arg, "--out="):
-			options.outputDir = strings.TrimPrefix(arg, "--out=")
-			options.outputSet = true
+			options.outputDir, options.outputSet = strings.TrimPrefix(arg, "--out="), true
 		case arg == "--out":
-			if i+1 >= len(args) || cli.IsFlagToken(args[i+1]) {
-				return options, cli.NeedsValue("--out")
+			v, err := nextFlagValue(args, &i, "--out")
+			if err != nil {
+				return options, err
 			}
-			i++
-			options.outputDir = args[i]
-			options.outputSet = true
+			options.outputDir, options.outputSet = v, true
 		case strings.HasPrefix(arg, "-"):
 			return options, fmt.Errorf("unknown flag %q for `gofastr generate app`", arg)
 		default:
@@ -420,42 +413,14 @@ func applyGenerateOverrides(cfg *codegen.Config, options GenerateOptions) {
 func generateFromCodegenConfig(options GenerateOptions, discovery codegen.Discovery) []GeneratedFile {
 	restore, err := enterCodegenProjectDir(discovery)
 	if err != nil {
-		failGenerate(options.json, fmt.Errorf("Failed to enter codegen project: %v", err))
-		cli.OsExit(1)
+		exitFail(options.json, fmt.Errorf("Failed to enter codegen project: %v", err))
 		return nil
 	}
 	defer restore()
 	cfg := discovery.Config
 	applyGenerateOverrides(&cfg, options)
-	failConfig := func(err error) {
-		failGenerate(options.json, err)
-		cli.OsExit(1)
-	}
-	if err := checkConfigGenerators(cfg.Codegen); err != nil {
-		failConfig(err)
-		return nil
-	}
-	engineGens, stylePatterns, err := splitStylesEntries(cfg.Codegen.Generators)
-	if err != nil {
-		failConfig(err)
-		return nil
-	}
-	if stylePatterns != nil && options.json {
-		failGenerate(true, fmt.Errorf("the styles generator has no dry run or JSON report; run a config without it, or drop --json"))
-		cli.OsExit(1)
-		return nil
-	}
-	_, cliRuns, err := splitCLIEntries(cfg.Codegen.Generators)
-	if err != nil {
-		failConfig(err)
-		return nil
-	}
-	engineGens = slices.DeleteFunc(engineGens, func(gen codegen.GeneratorConfig) bool {
-		return gen.Extension == "" && gen.Name == "cli"
-	})
-	if len(cliRuns) > 0 && options.json {
-		err := fmt.Errorf("a cli entry writes its own --json document, so the codegen config cannot report it in one; run `gofastr generate cli --json` for it, or drop --json")
-		failConfig(err)
+	engineGens, cliRuns, stylePatterns, err := partitionCodegenEntries(cfg.Codegen, options.json)
+	if exitOnErr(options.json, err) {
 		return nil
 	}
 	cfg.Codegen.Generators = engineGens
@@ -464,8 +429,7 @@ func generateFromCodegenConfig(options GenerateOptions, discovery codegen.Discov
 		files = runCodegenEngine(options, cfg, discovery)
 	}
 	for _, cliOpts := range cliRuns {
-		cliOpts.dryRun = options.dryRun
-		cliOpts.fromSettings = true
+		cliOpts.dryRun, cliOpts.fromSettings = options.dryRun, true
 		generateCLI(cliOpts)
 	}
 	if stylePatterns == nil {
@@ -481,29 +445,33 @@ func generateFromCodegenConfig(options GenerateOptions, discovery codegen.Discov
 	return files
 }
 
-func runCodegenEngine(options GenerateOptions, cfg codegen.Config, discovery codegen.Discovery) []GeneratedFile {
-	if err := validateOutputDir(cfg.Codegen.Output); err != nil {
-		failGenerate(options.json, err)
-		cli.OsExit(1)
-		return nil
+func partitionCodegenEntries(cfg codegen.CodegenConfig, jsonMode bool) ([]codegen.GeneratorConfig, []CliOptions, [][]string, error) {
+	if err := checkConfigGenerators(cfg); err != nil {
+		return nil, nil, nil, err
 	}
-	reg := codegen.NewRegistry()
-	if err := reg.RegisterGenerator(sdkGenerator{}); err != nil {
-		failGenerate(options.json, fmt.Errorf("Code generation setup failed: %v", err))
-		cli.OsExit(1)
-		return nil
-	}
-	if err := reg.RegisterCommandExtensions(cfg.Codegen, os.Stderr); err != nil {
-		failGenerate(options.json, fmt.Errorf("Code generation setup failed: %v", err))
-		cli.OsExit(1)
-		return nil
-	}
-	runCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSignals()
-	genCtx, err := reg.Run(runCtx, ".", cfg)
+	engineGens, stylePatterns, err := splitStylesEntries(cfg.Generators)
 	if err != nil {
-		failGenerate(options.json, fmt.Errorf("Code generation failed: %v", err))
-		cli.OsExit(1)
+		return nil, nil, nil, err
+	}
+	if stylePatterns != nil && jsonMode {
+		return nil, nil, nil, fmt.Errorf("the styles generator has no dry run or JSON report; run a config without it, or drop --json")
+	}
+	_, cliRuns, err := splitCLIEntries(cfg.Generators)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	engineGens = slices.DeleteFunc(engineGens, func(gen codegen.GeneratorConfig) bool {
+		return gen.Extension == "" && gen.Name == "cli"
+	})
+	if len(cliRuns) > 0 && jsonMode {
+		return nil, nil, nil, fmt.Errorf("a cli entry writes its own --json document, so the codegen config cannot report it in one; run `gofastr generate cli --json` for it, or drop --json")
+	}
+	return engineGens, cliRuns, stylePatterns, nil
+}
+
+func runCodegenEngine(options GenerateOptions, cfg codegen.Config, discovery codegen.Discovery) []GeneratedFile {
+	genCtx, err := executeCodegenRegistry(cfg)
+	if exitOnErr(options.json, err) {
 		return nil
 	}
 	if reportCodegenDiagnostics(genCtx.Diagnostics, options.json) {
@@ -519,35 +487,58 @@ func runCodegenEngine(options GenerateOptions, cfg codegen.Config, discovery cod
 		reported = append(reported, GeneratedFile{Name: filepath.Join(cfg.Codegen.Output, file.Path), Content: file.Content})
 	}
 	if options.dryRun {
-		if options.json {
-			return reported
-		}
-		cli.Info("Would generate %d files in %s:", len(files), cfg.Codegen.Output)
-		for _, file := range files {
-			cli.Printf("    %s\n", filepath.Join(cfg.Codegen.Output, file.Path))
+		if !options.json {
+			cli.Info("Would generate %d files in %s:", len(files), cfg.Codegen.Output)
+			for _, file := range files {
+				cli.Printf("    %s\n", filepath.Join(cfg.Codegen.Output, file.Path))
+			}
 		}
 		return reported
 	}
+	if err := writeCodegenEngineOutput(options, cfg, discovery, genCtx, files); exitOnErr(options.json, err) {
+		return nil
+	}
+	if !options.json {
+		cli.Success("Generated %d file(s) in %s", len(files), cfg.Codegen.Output)
+	}
+	return reported
+}
+
+func executeCodegenRegistry(cfg codegen.Config) (*codegen.Context, error) {
+	if err := validateOutputDir(cfg.Codegen.Output); err != nil {
+		return nil, err
+	}
+	reg := codegen.NewRegistry()
+	if err := reg.RegisterGenerator(sdkGenerator{}); err != nil {
+		return nil, fmt.Errorf("Code generation setup failed: %v", err)
+	}
+	if err := reg.RegisterCommandExtensions(cfg.Codegen, os.Stderr); err != nil {
+		return nil, fmt.Errorf("Code generation setup failed: %v", err)
+	}
+	runCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	genCtx, err := reg.Run(runCtx, ".", cfg)
+	if err != nil {
+		return nil, fmt.Errorf("Code generation failed: %v", err)
+	}
+	return genCtx, nil
+}
+
+func writeCodegenEngineOutput(options GenerateOptions, cfg codegen.Config, discovery codegen.Discovery, genCtx *codegen.Context, files []codegen.GeneratedFile) error {
 	if !options.json {
 		warnEditedOutputs(cfg.Codegen, files)
 	}
 	if discovery.Path == "" && codegen.CleanEnabled(cfg.Codegen) {
 		if err := safeCleanOutputDir(cfg.Codegen.Output); err != nil {
-			failGenerate(options.json, fmt.Errorf("Failed to clean %s: %v", cfg.Codegen.Output, err))
-			cli.OsExit(1)
-			return nil
+			return fmt.Errorf("Failed to clean %s: %v", cfg.Codegen.Output, err)
 		}
 	}
-	if err := codegen.WriteFiles(genCtx.Files, codegen.WriteOptions{OutputRoot: cfg.Codegen.Output, Clean: discovery.Path != "" && codegen.CleanEnabled(cfg.Codegen), SkipManifest: discovery.Path == ""}); err != nil {
-		failGenerate(options.json, fmt.Errorf("Failed to write generated files: %v", err))
-		cli.OsExit(1)
-		return nil
+	if err := codegen.WriteFiles(genCtx.Files, codegen.WriteOptions{
+		OutputRoot: cfg.Codegen.Output, Clean: discovery.Path != "" && codegen.CleanEnabled(cfg.Codegen), SkipManifest: discovery.Path == "",
+	}); err != nil {
+		return fmt.Errorf("Failed to write generated files: %v", err)
 	}
-	if options.json {
-		return reported
-	}
-	cli.Success("Generated %d file(s) in %s", len(files), cfg.Codegen.Output)
-	return reported
+	return nil
 }
 
 func splitStylesEntries(gens []codegen.GeneratorConfig) (engine []codegen.GeneratorConfig, stylePatterns [][]string, err error) {
@@ -556,30 +547,37 @@ func splitStylesEntries(gens []codegen.GeneratorConfig) (engine []codegen.Genera
 			engine = append(engine, gen)
 			continue
 		}
-		if gen.Output != "" || gen.Source.Type != "" {
-			return nil, nil, fmt.Errorf("codegen.generators[%d] (styles): output and source do not apply; styles writes beside each sheet under config.patterns", i)
-		}
-		patterns := []string{}
-		for _, key := range slices.Sorted(maps.Keys(gen.Config)) {
-			raw := gen.Config[key]
-			if key != "patterns" {
-				return nil, nil, fmt.Errorf("codegen.generators[%d] (styles): unknown config key %q (only patterns)", i, key)
-			}
-			list, ok := raw.([]any)
-			if !ok {
-				return nil, nil, fmt.Errorf("codegen.generators[%d] (styles): config.patterns must be a list of package patterns", i)
-			}
-			for _, item := range list {
-				p, ok := item.(string)
-				if !ok || strings.TrimSpace(p) == "" || strings.HasPrefix(p, "-") {
-					return nil, nil, fmt.Errorf("codegen.generators[%d] (styles): config.patterns entries must be package patterns such as ./...", i)
-				}
-				patterns = append(patterns, p)
-			}
+		patterns, err := decodeStylesEntry(i, gen)
+		if err != nil {
+			return nil, nil, err
 		}
 		stylePatterns = append(stylePatterns, patterns)
 	}
 	return engine, stylePatterns, nil
+}
+
+func decodeStylesEntry(i int, gen codegen.GeneratorConfig) ([]string, error) {
+	if gen.Output != "" || gen.Source.Type != "" {
+		return nil, fmt.Errorf("codegen.generators[%d] (styles): output and source do not apply; styles writes beside each sheet under config.patterns", i)
+	}
+	patterns := []string{}
+	for _, key := range slices.Sorted(maps.Keys(gen.Config)) {
+		if key != "patterns" {
+			return nil, fmt.Errorf("codegen.generators[%d] (styles): unknown config key %q (only patterns)", i, key)
+		}
+		list, ok := gen.Config[key].([]any)
+		if !ok {
+			return nil, fmt.Errorf("codegen.generators[%d] (styles): config.patterns must be a list of package patterns", i)
+		}
+		for _, item := range list {
+			p, ok := item.(string)
+			if !ok || strings.TrimSpace(p) == "" || strings.HasPrefix(p, "-") {
+				return nil, fmt.Errorf("codegen.generators[%d] (styles): config.patterns entries must be package patterns such as ./...", i)
+			}
+			patterns = append(patterns, p)
+		}
+	}
+	return patterns, nil
 }
 
 func splitCLIEntries(gens []codegen.GeneratorConfig) (engine []codegen.GeneratorConfig, runs []CliOptions, err error) {
@@ -700,10 +698,15 @@ func (g *appSpecGeneration) prepare() {
 	}
 }
 
+func (g *appSpecGeneration) fail(err error) { exitFail(g.options.json, err) }
+
+func (g *appSpecGeneration) failf(format string, args ...any) {
+	exitFail(g.options.json, fmt.Errorf(format, args...))
+}
+
 func (g *appSpecGeneration) prepareDestination() {
 	if err := ResolveAppSpecModule(&g.bp, "."); err != nil {
-		failGenerate(g.options.json, err)
-		cli.OsExit(1)
+		g.fail(err)
 	}
 	g.outDir = ""
 	switch {
@@ -712,8 +715,7 @@ func (g *appSpecGeneration) prepareDestination() {
 	case g.bp.App.OutputDir != "":
 		g.outDir = g.bp.App.OutputDir
 	}
-	g.outDir = strings.TrimPrefix(filepath.ToSlash(g.outDir), "./")
-	g.outDir = strings.TrimSuffix(g.outDir, "/")
+	g.outDir = strings.TrimSuffix(strings.TrimPrefix(filepath.ToSlash(g.outDir), "./"), "/")
 	if g.outDir == "." {
 		g.outDir = ""
 	}
@@ -751,8 +753,7 @@ func (g *appSpecGeneration) warnSpecFindings() {
 func (g *appSpecGeneration) validateDestination() {
 	if g.outDir != "" {
 		if err := validateOutputDir(g.outDir); err != nil {
-			failGenerate(g.options.json, err)
-			cli.OsExit(1)
+			g.fail(err)
 		}
 	}
 }
@@ -765,42 +766,35 @@ func (g *appSpecGeneration) prepareAddition() {
 	g.bp.MarkFragment()
 	g.bp.SetPhraseApp(projectPhraseApp(g.writeRoot))
 	if verr := appspec.ValidateAppSpec(g.bp); verr != nil {
-		failGenerate(g.options.json, fmt.Errorf("Failed to load app spec: %v", verr))
-		cli.OsExit(1)
+		g.failf("Failed to load app spec: %v", verr)
 	}
 	g.entityOffset = max(0, maxExistingEntityOrder(g.writeRoot)-len(recovered))
 	g.screenOffset = maxExistingScreenOrder(g.writeRoot)
 }
 
 func (g *appSpecGeneration) refuseLegacyLayout() {
-	legacy, lerr := readLegacyRegisterUnder(g.writeRoot)
-	if lerr == nil && len(legacy) > 0 {
-		lerr = fmt.Errorf("entities/ uses the pre-0.15 aggregated layout, which --add cannot extend. Add the new pieces directly to the owned Go code, or generate the new pieces, with the existing entities they reference, into a scratch directory and copy only the new Go declarations and registration calls")
-		failGenerate(g.options.json, lerr)
-		cli.OsExit(1)
+	if legacy, lerr := readLegacyRegisterUnder(g.writeRoot); lerr == nil && len(legacy) > 0 {
+		g.failf("entities/ uses the pre-0.15 aggregated layout, which --add cannot extend. Add the new pieces directly to the owned Go code, or generate the new pieces, with the existing entities they reference, into a scratch directory and copy only the new Go declarations and registration calls")
 	}
 	if packHasAggregatedScreens(g.writeRoot) {
-		serr := fmt.Errorf("screens use the pre-per-screen aggregated layout (screens.go), which --add cannot extend. Add the new pieces directly to the owned Go code, or generate the new pieces, with the existing entities they reference, into a scratch directory and copy only the new Go declarations and registration calls")
 		if !fileExistsUnder(g.writeRoot, "app.go") {
-			serr = fmt.Errorf("this project uses the `gofastr init` layout (screens.go, main.go, entities/entities.go), which --add and `generate entity|screen` cannot extend; they extend apps made by `gofastr generate app <spec.yml>`. Add an entity with another app.Entity call in entities/entities.go's RegisterAll, and a screen with a type in screens.go plus a site.Register call in main.go")
+			g.failf("this project uses the `gofastr init` layout (screens.go, main.go, entities/entities.go), which --add and `generate entity|screen` cannot extend; they extend apps made by `gofastr generate app <spec.yml>`. Add an entity with another app.Entity call in entities/entities.go's RegisterAll, and a screen with a type in screens.go plus a site.Register call in main.go")
+		} else {
+			g.failf("screens use the pre-per-screen aggregated layout (screens.go), which --add cannot extend. Add the new pieces directly to the owned Go code, or generate the new pieces, with the existing entities they reference, into a scratch directory and copy only the new Go declarations and registration calls")
 		}
-		failGenerate(g.options.json, serr)
-		cli.OsExit(1)
 	}
 }
 
 func (g *appSpecGeneration) mergeProjectEntities() []framework.EntityDeclaration {
 	recovered, err := PackReadEntities(g.writeRoot)
 	if err != nil {
-		failGenerate(g.options.json, fmt.Errorf("--add cannot read an existing entity back from entities/ (%v), and extending the project without it would drop it. Fix that declaration, or generate the new pieces, with the existing entities they reference, into a scratch directory and copy only the new Go declarations and registration calls", err))
-		cli.OsExit(1)
+		g.failf("--add cannot read an existing entity back from entities/ (%v), and extending the project without it would drop it. Fix that declaration, or generate the new pieces, with the existing entities they reference, into a scratch directory and copy only the new Go declarations and registration calls", err)
 	}
 	have := make(map[string]bool, len(recovered))
 	for _, d := range recovered {
 		have[entityFileName(d.Name)] = true
 	}
-	merged := make([]framework.EntityDeclaration, 0, len(recovered)+len(g.bp.Entities))
-	merged = append(merged, recovered...)
+	merged := append(make([]framework.EntityDeclaration, 0, len(recovered)+len(g.bp.Entities)), recovered...)
 	for _, d := range g.bp.Entities {
 		if !have[entityFileName(d.Name)] {
 			merged = append(merged, d)
@@ -813,11 +807,10 @@ func (g *appSpecGeneration) mergeProjectEntities() []framework.EntityDeclaration
 func (g *appSpecGeneration) mergeProjectEndpoints() {
 	projectEndpoints, _, eerr := ExistingEndpoints(g.writeRoot)
 	if eerr != nil {
-		failGenerate(g.options.json, fmt.Errorf("Failed to load app spec: %v", eerr))
-		cli.OsExit(1)
+		g.failf("Failed to load app spec: %v", eerr)
 	}
-	g.addsEndpoints = len(mergeEndpoints(projectEndpoints, g.bp.Endpoints)) > len(projectEndpoints)
-	g.bp.Endpoints = mergeEndpoints(projectEndpoints, g.bp.Endpoints)
+	merged := mergeEndpoints(projectEndpoints, g.bp.Endpoints)
+	g.addsEndpoints, g.bp.Endpoints = len(merged) > len(projectEndpoints), merged
 }
 
 func (g *appSpecGeneration) refuseScreenCollisions() {
@@ -826,16 +819,11 @@ func (g *appSpecGeneration) refuseScreenCollisions() {
 		file, declared, dropped := addScreenTarget(g.writeRoot, s)
 		shape := appspec.RouteShape(appSpecScreenPattern(g.bp, s))
 		if dropped && !taken[shape] {
-			cerr := fmt.Errorf("screen %q would be written to %s, which the project already has and which does not hold it. --add writes only new files and never edits one, so the screen would be left out. Write the screen into %s by hand (a type, a mount func and its line in init), or generate the fragment, with the entities it references, into a scratch directory and copy only the new Go declarations and registration calls", s.Name, file, file)
-			failGenerate(g.options.json, fmt.Errorf("Failed to load app spec: %v", cerr))
-			cli.OsExit(1)
+			g.failf("Failed to load app spec: screen %q would be written to %s, which the project already has and which does not hold it. --add writes only new files and never edits one, so the screen would be left out. Write the screen into %s by hand (a type, a mount func and its line in init), or generate the fragment, with the entities it references, into a scratch directory and copy only the new Go declarations and registration calls", s.Name, file, file)
 		}
-		if !taken[shape] || declared {
-			continue
+		if taken[shape] && !declared {
+			g.failf("Failed to load app spec: screen %q route %q collides with a route already mounted in the project. Pick a different route, or edit the owned Go screen and its registration directly (--add cannot replace an owned screen)", s.Name, s.Route)
 		}
-		cerr := fmt.Errorf("screen %q route %q collides with a route already mounted in the project. Pick a different route, or edit the owned Go screen and its registration directly (--add cannot replace an owned screen)", s.Name, s.Route)
-		failGenerate(g.options.json, fmt.Errorf("Failed to load app spec: %v", cerr))
-		cli.OsExit(1)
 	}
 }
 
@@ -846,8 +834,7 @@ func (g *appSpecGeneration) render() {
 		g.files, err = StampGeneratedFiles("app", g.files)
 	}
 	if err != nil {
-		failGenerate(g.options.json, fmt.Errorf("App spec code generation failed: %v", err))
-		cli.OsExit(1)
+		g.failf("App spec code generation failed: %v", err)
 	}
 	if !g.options.json {
 		if missing := appSpecMissingFontSlugs(g.bp, g.files); len(missing) > 0 {
@@ -900,17 +887,14 @@ func (g *appSpecGeneration) partitionAddition() {
 
 func (g *appSpecGeneration) validateAddition() {
 	if err := checkAddScreenInvalidation(g.writeRoot, g.written, g.skipNames); err != nil {
-		failGenerate(g.options.json, err)
-		cli.OsExit(1)
+		g.fail(err)
 	}
 	if err := checkAddScreenShell(g.writeRoot, g.written); err != nil {
-		failGenerate(g.options.json, err)
-		cli.OsExit(1)
+		g.fail(err)
 	}
 	if g.addsEndpoints {
 		if err := checkAddEndpoints(g.writeRoot, g.bp, g.written); err != nil {
-			failGenerate(g.options.json, err)
-			cli.OsExit(1)
+			g.fail(err)
 		}
 	}
 }
@@ -973,23 +957,15 @@ func (g *appSpecGeneration) reportAdditionPreview() {
 			cli.Printf("    %s\n", filepath.Join(g.outDir, name))
 		}
 	}
-	return
 }
 
 func (g *appSpecGeneration) writeAddedFiles() {
-	fileSet, werr := FileSetFromGeneratedFiles(g.written, "app")
-	if werr != nil {
-		failGenerate(g.options.json, fmt.Errorf("App spec code generation failed: %v", werr))
-		cli.OsExit(1)
+	fileSet, err := FileSetFromGeneratedFiles(g.written, "app")
+	if err != nil {
+		g.failf("App spec code generation failed: %v", err)
 	}
-	writeOpts := codegen.WriteOptions{
-		OutputRoot:   g.writeRoot,
-		SkipManifest: true,
-		Conflict:     codegen.ConflictOverwrite,
-	}
-	if werr := codegen.WriteFiles(fileSet, writeOpts); werr != nil {
-		failGenerate(g.options.json, fmt.Errorf("Failed to write generated files: %v", werr))
-		cli.OsExit(1)
+	if err := codegen.WriteFiles(fileSet, codegen.WriteOptions{OutputRoot: g.writeRoot, SkipManifest: true, Conflict: codegen.ConflictOverwrite}); err != nil {
+		g.failf("Failed to write generated files: %v", err)
 	}
 }
 
@@ -997,25 +973,24 @@ func (g *appSpecGeneration) refreshAddition() {
 	g.updated = nil
 	if g.addsEndpoints {
 		if err := settings.SetEndpoints(filepath.Join(g.writeRoot, settings.FileName), g.bp.Endpoints); err != nil {
-			failGenerate(g.options.json, fmt.Errorf("Failed to write the endpoints: %v", err))
-			cli.OsExit(1)
+			g.failf("Failed to write the endpoints: %v", err)
 		}
 		g.updated = append(g.updated, settings.FileName)
 		rebuilt, err := RefreshAppEndpoints(g.writeRoot, false, g.options.json)
 		if err != nil {
-			failGenerate(g.options.json, fmt.Errorf("Failed to rebuild %s: %v", AppEndpointsPath, err))
-			cli.OsExit(1)
+			g.failf("Failed to rebuild %s: %v", AppEndpointsPath, err)
 		}
 		if len(rebuilt) > 0 {
 			g.updated = append(g.updated, filepath.FromSlash(AppEndpointsPath))
 		}
 	}
 	if g.hasNewEntities {
-		if rebuilt, err := RefreshAppClient(g.writeRoot, false, g.options.json); err != nil {
-			failGenerate(g.options.json, fmt.Errorf("Failed to rebuild %s: %v", appClientPath, err))
-			cli.OsExit(1)
+		rebuilt, err := RefreshAppClient(g.writeRoot, false, g.options.json)
+		if err != nil {
+			g.failf("Failed to rebuild %s: %v", appClientPath, err)
 			return
-		} else if len(rebuilt) > 0 {
+		}
+		if len(rebuilt) > 0 {
 			g.updated = append(g.updated, filepath.FromSlash(appClientPath))
 		}
 	}
@@ -1025,13 +1000,9 @@ func (g *appSpecGeneration) warnAdditionWiring() {
 	for _, name := range g.unbuilt {
 		cli.Warn("%s is not in every build of the app: Go reads the end of its name as an operating system, a CPU type or a test, and leaves the file out elsewhere. Rename it to %s", name, strings.TrimSuffix(name, ".go")+safeEnding)
 	}
-	hasNewScreens := false
-	for _, f := range g.written {
-		if strings.HasPrefix(filepath.ToSlash(f.Name), "screen_") {
-			hasNewScreens = true
-			break
-		}
-	}
+	hasNewScreens := slices.ContainsFunc(g.written, func(f GeneratedFile) bool {
+		return strings.HasPrefix(filepath.ToSlash(f.Name), "screen_")
+	})
 	if g.hasNewEntities && missingCallSite(g.writeRoot, "main.go", "entities.RegisterAll(") {
 		cli.Warn("main.go never calls entities.RegisterAll: the added entities will not register. Add `entities.RegisterAll(fwApp)` (importing your module's entities package) to main.go.")
 	}
@@ -1057,7 +1028,6 @@ func (g *appSpecGeneration) reportAddition() {
 	} else {
 		cli.Success("Added %d file(s) in %s", len(g.written), g.displayDir)
 	}
-	return
 }
 
 func (g *appSpecGeneration) previewScaffold() {
@@ -1069,7 +1039,6 @@ func (g *appSpecGeneration) previewScaffold() {
 	for _, file := range g.files {
 		cli.Printf("    %s\n", filepath.Join(g.outDir, file.Name))
 	}
-	return
 }
 
 func (g *appSpecGeneration) checkScaffoldConflicts(toWrite []GeneratedFile, writesEndpoints bool) {
@@ -1106,31 +1075,21 @@ func (g *appSpecGeneration) writeScaffold() {
 	toWrite, writesEndpoints := splitSettingsFile(g.files)
 	fileSet, err := FileSetFromGeneratedFiles(toWrite, "app")
 	if err != nil {
-		failGenerate(g.options.json, fmt.Errorf("App spec code generation failed: %v", err))
-		cli.OsExit(1)
+		g.failf("App spec code generation failed: %v", err)
 	}
 	g.checkScaffoldConflicts(toWrite, writesEndpoints)
 	older := olderFiles(g.writeRoot, toWrite)
-
-	writeOpts := codegen.WriteOptions{
-		OutputRoot:   g.writeRoot,
-		SkipManifest: true,
-		Conflict:     codegen.ConflictOverwrite,
-	}
-	if err := codegen.WriteFiles(fileSet, writeOpts); err != nil {
-		failGenerate(g.options.json, fmt.Errorf("Failed to write generated files: %v", err))
-		cli.OsExit(1)
+	if err := codegen.WriteFiles(fileSet, codegen.WriteOptions{OutputRoot: g.writeRoot, SkipManifest: true, Conflict: codegen.ConflictOverwrite}); err != nil {
+		g.failf("Failed to write generated files: %v", err)
 	}
 	if writesEndpoints {
 		if err := settings.SetEndpoints(filepath.Join(g.writeRoot, settings.FileName), g.bp.Endpoints); err != nil {
-			failGenerate(g.options.json, fmt.Errorf("Failed to write the endpoints: %v", err))
-			cli.OsExit(1)
+			g.failf("Failed to write the endpoints: %v", err)
 		}
 	}
 	if g.options.force {
 		if err := errors.Join(removeOlderFiles(g.writeRoot, older), removeRetiredAppSpecFiles(g.writeRoot)); err != nil {
-			failGenerate(g.options.json, fmt.Errorf("Failed to remove retired generated files: %v", err))
-			cli.OsExit(1)
+			g.failf("Failed to remove retired generated files: %v", err)
 		}
 	}
 }
@@ -1533,53 +1492,79 @@ func projectPhraseApp(writeRoot string) string {
 	appName := ""
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+		if entry.IsDir() || !IsProductionGoSource(name) {
 			continue
 		}
-		src, rerr := root.ReadFile(name)
-		if rerr != nil {
+		file := parseRootGoFile(root, name, false)
+		if file == nil {
 			continue
 		}
-		file, perr := parser.ParseFile(token.NewFileSet(), name, src, 0)
-		if perr != nil {
-			continue
-		}
-		ns := ""
-		ast.Inspect(file, func(n ast.Node) bool {
-			if ns != "" {
-				return false
-			}
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) != 2 {
-				return true
-			}
-			if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "Define" || IdentName(sel.X) != "i18n" {
-				return true
-			}
-			parts := strings.SplitN(appspec.AstString(call.Args[0]), ".", 3)
-			if len(parts) == 3 && parts[0] != "" && (parts[1] == "screens" || parts[1] == "chrome") {
-				ns = parts[0]
-			}
-			return ns == ""
-		})
-		if ns != "" {
+		if ns := scanPhraseNamespace(file); ns != "" {
 			return ns
 		}
 		if name == "app.go" {
-			for _, d := range file.Decls {
-				gd, ok := d.(*ast.GenDecl)
-				if !ok || gd.Tok != token.CONST {
-					continue
-				}
-				for _, spec := range gd.Specs {
-					if vs, ok := spec.(*ast.ValueSpec); ok && len(vs.Names) == 1 && vs.Names[0].Name == "appName" && len(vs.Values) == 1 {
-						appName = appspec.AstString(vs.Values[0])
-					}
-				}
-			}
+			appName = readConstString(file, "appName")
 		}
 	}
 	return appName
+}
+
+func parseRootGoFile(root *os.Root, rel string, regularOnly bool) *ast.File {
+	var (
+		src []byte
+		err error
+	)
+	if regularOnly {
+		src, err = ReadRegularSource(root, rel)
+	} else {
+		src, err = root.ReadFile(rel)
+	}
+	if err != nil {
+		return nil
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Base(rel), src, 0)
+	if err != nil {
+		return nil
+	}
+	return file
+}
+
+func scanPhraseNamespace(file *ast.File) string {
+	ns := ""
+	ast.Inspect(file, func(n ast.Node) bool {
+		if ns != "" {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) != 2 {
+			return true
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "Define" || IdentName(sel.X) != "i18n" {
+			return true
+		}
+		parts := strings.SplitN(appspec.AstString(call.Args[0]), ".", 3)
+		if len(parts) == 3 && parts[0] != "" && (parts[1] == "screens" || parts[1] == "chrome") {
+			ns = parts[0]
+		}
+		return ns == ""
+	})
+	return ns
+}
+
+func readConstString(file *ast.File, target string) string {
+	val := ""
+	for _, d := range file.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			if vs, ok := spec.(*ast.ValueSpec); ok && len(vs.Names) == 1 && vs.Names[0].Name == target && len(vs.Values) == 1 {
+				val = appspec.AstString(vs.Values[0])
+			}
+		}
+	}
+	return val
 }
 
 func readLegacyRegisterUnder(writeRoot string) ([]framework.EntityDeclaration, error) {
@@ -1614,13 +1599,8 @@ func inspectScreenRoutes(root *os.Root) (map[string]bool, bool) {
 		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		src, rerr := ReadRegularSource(root, name)
-		if rerr != nil {
-			uncertain = true
-			continue
-		}
-		file, perr := parser.ParseFile(token.NewFileSet(), name, src, 0)
-		if perr != nil {
+		file := parseRootGoFile(root, name, true)
+		if file == nil {
 			uncertain = true
 			continue
 		}
@@ -1669,34 +1649,31 @@ func missingCallSite(writeRoot, rel, call string) bool {
 	return !strings.Contains(string(data), call)
 }
 
-func maxExistingEntityOrder(writeRoot string) int {
+func maxExistingOrder(writeRoot, dir string, accept func(string) bool, maxInFile func(*ast.File) int) int {
 	root, err := os.OpenRoot(writeRoot)
 	if err != nil {
 		return 0
 	}
 	defer root.Close()
-	entries, err := RootReadDirEntries(root, "entities")
+	entries, err := RootReadDirEntries(root, dir)
 	if err != nil {
 		return 0
 	}
-	skip := map[string]bool{"register.go": true, "events.go": true, "shared.go": true, "doc.go": true}
 	maxOrder := -1
 	for _, entry := range entries {
-		if entry.IsDir() || !IsProductionGoSource(entry.Name()) || skip[entry.Name()] {
+		name := entry.Name()
+		if entry.IsDir() || !accept(name) {
 			continue
 		}
-		src, rerr := ReadRegularSource(root, "entities/"+entry.Name())
-		if rerr != nil {
+		rel := name
+		if dir != "." {
+			rel = dir + "/" + name
+		}
+		file := parseRootGoFile(root, rel, true)
+		if file == nil {
 			continue
 		}
-		file, perr := parser.ParseFile(token.NewFileSet(), entry.Name(), src, 0)
-		if perr != nil {
-			continue
-		}
-		if _, ok := packFindEntityCall(file); !ok {
-			continue
-		}
-		if order := packEntityOrder(file); order > maxOrder {
+		if order := maxInFile(file); order > maxOrder {
 			maxOrder = order
 		}
 	}
@@ -1706,38 +1683,28 @@ func maxExistingEntityOrder(writeRoot string) int {
 	return maxOrder + 1
 }
 
+var entitySkipFiles = map[string]bool{"register.go": true, "events.go": true, "shared.go": true, "doc.go": true}
+
+func maxExistingEntityOrder(writeRoot string) int {
+	return maxExistingOrder(writeRoot, "entities",
+		func(name string) bool { return IsProductionGoSource(name) && !entitySkipFiles[name] },
+		func(file *ast.File) int {
+			if _, ok := packFindEntityCall(file); !ok {
+				return -1
+			}
+			return packEntityOrder(file)
+		},
+	)
+}
+
 func maxExistingScreenOrder(writeRoot string) int {
-	root, err := os.OpenRoot(writeRoot)
-	if err != nil {
-		return 0
-	}
-	defer root.Close()
-	entries, err := RootReadDirEntries(root, ".")
-	if err != nil {
-		return 0
-	}
-	maxOrder := -1
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !IsPerScreenSource(name) {
-			continue
-		}
-		src, rerr := ReadRegularSource(root, name)
-		if rerr != nil {
-			continue
-		}
-		file, perr := parser.ParseFile(token.NewFileSet(), name, src, 0)
-		if perr != nil {
-			continue
-		}
+	return maxExistingOrder(writeRoot, ".", IsPerScreenSource, func(file *ast.File) int {
+		best := -1
 		for _, reg := range ScreenRegistrars(file) {
-			if reg.HasOrder && reg.Order > maxOrder {
-				maxOrder = reg.Order
+			if reg.HasOrder && reg.Order > best {
+				best = reg.Order
 			}
 		}
-	}
-	if maxOrder < 0 {
-		return 0
-	}
-	return maxOrder + 1
+		return best
+	})
 }

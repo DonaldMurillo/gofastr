@@ -55,22 +55,20 @@ type RouteTable struct {
 	Registered bool
 }
 
-var routeVerbs = map[string]string{
-	"Get": "GET", "Post": "POST", "Put": "PUT",
-	"Patch": "PATCH", "Delete": "DELETE",
-	"GetFunc": "GET", "PostFunc": "POST", "PutFunc": "PUT",
-	"PatchFunc": "PATCH", "DeleteFunc": "DELETE",
-}
-
-var mutatingMethods = map[string]bool{
-	"POST": true, "PUT": true, "PATCH": true, "DELETE": true,
-}
+var (
+	routeVerbs = map[string]string{
+		"Get": "GET", "Post": "POST", "Put": "PUT", "Patch": "PATCH", "Delete": "DELETE",
+		"GetFunc": "GET", "PostFunc": "POST", "PutFunc": "PUT", "PatchFunc": "PATCH", "DeleteFunc": "DELETE",
+	}
+	mutatingMethods = map[string]bool{"POST": true, "PUT": true, "PATCH": true, "DELETE": true}
+	routerTypeNames = map[string]bool{"Router": true, "RouteGroup": true}
+)
 
 const routeTableKey = "analyzers.routetable"
 
 // Routes returns the pass's route table, computing it at most once.
 func Routes(p *contracts.Pass) *RouteTable {
-	return p.Memo(routeTableKey, func() any { return buildRouteTable(p) }).(*RouteTable)
+	return memoVal(p, routeTableKey, func() *RouteTable { return buildRouteTable(p) })
 }
 
 type routerScope struct {
@@ -80,21 +78,14 @@ type routerScope struct {
 }
 
 func newRouterScope() *routerScope {
-	return &routerScope{
-		prefix:  map[string]string{},
-		guarded: map[string]bool{},
-		known:   map[string]bool{},
-	}
+	return &routerScope{prefix: map[string]string{}, guarded: map[string]bool{}, known: map[string]bool{}}
 }
 
 func buildRouteTable(p *contracts.Pass) *RouteTable {
 	table := &RouteTable{}
 	for _, f := range p.AppFiles() {
 		file, ok := p.AST(f.Rel)
-		if !ok {
-			continue
-		}
-		if !importsAny(file, "core/router", "framework/routegroup", "framework", "core-ui/app", "net/http") {
+		if !ok || !importsAny(file, "core/router", "framework/routegroup", "framework", "core-ui/app", "net/http") {
 			continue
 		}
 		scope := newRouterScope()
@@ -119,72 +110,51 @@ func buildRouteTable(p *contracts.Pass) *RouteTable {
 
 func collectRouterIdents(file *ast.File, aliases map[string]string, scope *routerScope) {
 	ast.Inspect(file, func(n ast.Node) bool {
-		var params *ast.FieldList
-		switch v := n.(type) {
-		case *ast.FuncDecl:
-			params = v.Type.Params
-		case *ast.FuncLit:
-			params = v.Type.Params
-		default:
-			return true
-		}
-		if params == nil {
-			return true
-		}
-		for _, field := range params.List {
-			if !isRouterType(field.Type) {
-				continue
-			}
-			for _, name := range field.Names {
-				if name.Name != "_" {
-					scope.known[name.Name] = true
+		if ft := funcTypeOf(n); ft != nil {
+			eachParam(ft.Params, func(_ int, name string, typ ast.Expr) {
+				if name != "_" && isRouterType(typ) {
+					scope.known[name] = true
 				}
-			}
+			})
 		}
 		return true
 	})
-
 	ast.Inspect(file, func(n ast.Node) bool {
-		assign, ok := n.(*ast.AssignStmt)
-		if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
-			return true
-		}
-		name, ok := assign.Lhs[0].(*ast.Ident)
-		if !ok || name.Name == "_" {
-			return true
-		}
-		for _, ctor := range []string{"New", "NewRouter"} {
-			if _, isCtor := qualifiedCall(assign.Rhs[0], aliases, "core/router", ctor); isCtor {
-				scope.known[name.Name] = true
-				return true
-			}
-		}
-		recv, method, call, ok := selectorCall(assign.Rhs[0])
-		if !ok {
-			return true
-		}
-		switch method {
-		case "Router":
-			scope.known[name.Name] = true
-			scope.prefix[name.Name] = inheritedPrefix(scope, recv)
-			scope.guarded[name.Name] = inheritedGuard(scope, recv)
-		case "Group":
-			if len(call.Args) == 0 {
-				return true
-			}
-			prefix, litOK := stringLit(call.Args[0])
-			if !litOK {
-				prefix = ""
-			}
-			scope.known[name.Name] = true
-			scope.prefix[name.Name] = joinPath(inheritedPrefix(scope, recv), prefix)
-			scope.guarded[name.Name] = inheritedGuard(scope, recv) || len(call.Args) > 1
+		if assign, ok := n.(*ast.AssignStmt); ok {
+			recordRouterAssign(assign, aliases, scope)
 		}
 		return true
 	})
 }
 
-var routerTypeNames = map[string]bool{"Router": true, "RouteGroup": true}
+func recordRouterAssign(assign *ast.AssignStmt, aliases map[string]string, scope *routerScope) {
+	if len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+		return
+	}
+	name, ok := assign.Lhs[0].(*ast.Ident)
+	if !ok || name.Name == "_" {
+		return
+	}
+	for _, ctor := range []string{"New", "NewRouter"} {
+		if _, isCtor := qualifiedCall(assign.Rhs[0], aliases, "core/router", ctor); isCtor {
+			scope.known[name.Name] = true
+			return
+		}
+	}
+	recv, method, call, ok := selectorCall(assign.Rhs[0])
+	if !ok {
+		return
+	}
+	if method == "Router" {
+		scope.known[name.Name] = true
+		scope.prefix[name.Name], scope.guarded[name.Name] = inheritedPrefix(scope, recv), inheritedGuard(scope, recv)
+	} else if method == "Group" && len(call.Args) > 0 {
+		prefix, _ := stringLit(call.Args[0])
+		scope.known[name.Name] = true
+		scope.prefix[name.Name] = joinPath(inheritedPrefix(scope, recv), prefix)
+		scope.guarded[name.Name] = inheritedGuard(scope, recv) || len(call.Args) > 1
+	}
+}
 
 func isRouterType(e ast.Expr) bool {
 	switch v := e.(type) {
@@ -223,17 +193,15 @@ func routerish(scope *routerScope, recv ast.Expr) (name string, prefix string, g
 		if !isSel {
 			return "", "", false, false
 		}
-		switch method {
-		case "Router":
+		if method == "Router" {
 			return exprText(recv), inheritedPrefix(scope, inner), inheritedGuard(scope, inner), true
-		case "Group":
+		}
+		if method == "Group" {
 			pre := ""
 			if len(call.Args) > 0 {
 				pre, _ = stringLit(call.Args[0])
 			}
-			return exprText(recv),
-				joinPath(inheritedPrefix(scope, inner), pre),
-				inheritedGuard(scope, inner) || len(call.Args) > 1, true
+			return exprText(recv), joinPath(inheritedPrefix(scope, inner), pre), inheritedGuard(scope, inner) || len(call.Args) > 1, true
 		}
 	}
 	return "", "", false, false
@@ -293,9 +261,7 @@ func appendScreen(p *contracts.Pass, table *RouteTable, src contracts.SourceFile
 		Method: "GET", Pattern: pattern, RawPattern: pattern,
 		Handler: exprText(call.Args[len(call.Args)-1]),
 		File:    src.Rel, Line: pos.Line, Col: pos.Column, Pos: call.Pos(),
-		Package: src.Package,
-		Screen:  true,
-		Guarded: true, // screens run through the host's policy chain
+		Package: src.Package, Screen: true, Guarded: true, // screens run through the host's policy chain
 	})
 	table.Registered = true
 }
@@ -408,17 +374,9 @@ func handlerText(afterPattern []ast.Expr) string {
 func appendRoute(p *contracts.Pass, table *RouteTable, rel, pkg string, call *ast.CallExpr, group, verb, pattern, prefix string, guarded bool, handler string) {
 	pos := p.Position(call.Pos())
 	table.Routes = append(table.Routes, Route{
-		Method:     verb,
-		Pattern:    joinPath(prefix, pattern),
-		RawPattern: pattern,
-		Group:      group,
-		Guarded:    guarded,
-		Handler:    handler,
-		Package:    pkg,
-		File:       rel,
-		Line:       pos.Line,
-		Col:        pos.Column,
-		Pos:        call.Pos(),
+		Method: verb, Pattern: joinPath(prefix, pattern), RawPattern: pattern,
+		Group: group, Guarded: guarded, Handler: handler,
+		Package: pkg, File: rel, Line: pos.Line, Col: pos.Column, Pos: call.Pos(),
 	})
 	table.Registered = true
 }

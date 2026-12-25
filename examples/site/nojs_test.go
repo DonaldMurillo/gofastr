@@ -14,7 +14,7 @@ func TestNoJS_AllPagesWork(t *testing.T) {
 	if testing.Short() {
 		t.Skip("no-JS e2e: -short")
 	}
-	base := startE2EServer(t)
+	base := siteE2EServer(t)
 	pages := axePages(t)
 	browser := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(10*60e9))
 	tab, cancel := nojstest.NewTab(t, browser)

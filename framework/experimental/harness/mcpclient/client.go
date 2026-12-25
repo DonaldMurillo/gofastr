@@ -1,3 +1,4 @@
+// Package mcpclient spawns stdio MCP servers and adapts their tools as a tool.ToolSource.
 package mcpclient
 
 import (
@@ -18,34 +19,37 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 )
 
 // Client speaks MCP (newline-delimited JSON-RPC 2.0) over stdio to a child process; safe for concurrent use.
 type Client struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	stderr io.ReadCloser
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	stdout  io.ReadCloser
+	mu      sync.Mutex
+	nextID  atomic.Uint64
+	pending map[uint64]chan response
+	closed  atomic.Bool
+}
+type SpawnConfig struct{ Env, InheritEnv []string }
+type ToolDescriptor struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
+}
+type SHA256MismatchError struct{ Path, Expected, Actual string }
 
-	mu          sync.Mutex
-	nextID      atomic.Uint64
-	pending     map[uint64]chan response
-	closed      atomic.Bool
-	initialized atomic.Bool
+func (e *SHA256MismatchError) Error() string {
+	return fmt.Sprintf("mcpclient: sha256 mismatch on %s: expected %s, got %s", e.Path, e.Expected, e.Actual)
 }
 
-// Spawn starts the server with an allowlisted environment, refuses a binary whose hash differs from a non-empty expectedSHA256, and runs the initialize handshake.
+var ErrClosed = errors.New("mcpclient: closed")
+
 func Spawn(ctx context.Context, cmd string, args []string, expectedSHA256 string) (*Client, error) {
 	return SpawnWithConfig(ctx, cmd, args, expectedSHA256, SpawnConfig{})
 }
-
-// SpawnConfig adds child environment beyond the allowlist: Env entries ("KEY=VALUE") win on a name collision, InheritEnv names host vars to copy.
-type SpawnConfig struct {
-	Env        []string
-	InheritEnv []string
-}
-
-// SpawnWithConfig is Spawn with extra child environment from cfg.
 func SpawnWithConfig(ctx context.Context, cmd string, args []string, expectedSHA256 string, cfg SpawnConfig) (*Client, error) {
 	if expectedSHA256 != "" {
 		got, err := sha256OfBinary(cmd)
@@ -53,12 +57,11 @@ func SpawnWithConfig(ctx context.Context, cmd string, args []string, expectedSHA
 			return nil, fmt.Errorf("mcpclient: hash %s: %w", cmd, err)
 		}
 		if got != expectedSHA256 {
-			return nil, &SHA256MismatchError{Path: cmd, Expected: expectedSHA256, Actual: got}
+			return nil, &SHA256MismatchError{cmd, expectedSHA256, got}
 		}
 	}
 	c := exec.CommandContext(ctx, cmd, args...)
-	c.Env = buildChildEnv(cfg)
-	c.WaitDelay = 5 * time.Second
+	c.Env, c.Stderr, c.WaitDelay = buildChildEnv(cfg), io.Discard, 5*time.Second
 	stdin, err := c.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -67,108 +70,58 @@ func SpawnWithConfig(ctx context.Context, cmd string, args []string, expectedSHA
 	if err != nil {
 		return nil, err
 	}
-	stderr, err := c.StderrPipe()
-	if err != nil {
-		return nil, err
-	}
 	if err := c.Start(); err != nil {
 		return nil, err
 	}
-	cl := &Client{
-		cmd:     c,
-		stdin:   stdin,
-		stdout:  stdout,
-		stderr:  stderr,
-		pending: make(map[uint64]chan response),
-	}
+	cl := &Client{cmd: c, stdin: stdin, stdout: stdout, pending: map[uint64]chan response{}}
 	go cl.readLoop()
-	go cl.drainStderr()
 	if err := cl.initialize(ctx); err != nil {
 		_ = cl.Close()
 		return nil, err
 	}
 	return cl, nil
 }
-
-func defaultEnvAllowlist() []string {
-	base := []string{"LANG", "LC_ALL", "LC_CTYPE", "PATH", "HOME", "TMPDIR", "USER", "LOGNAME"}
-	if runtime.GOOS == "windows" {
-		return []string{"LANG", "LC_ALL", "PATH", "SYSTEMROOT", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE"}
-	}
-	return base
-}
-
 func buildChildEnv(cfg SpawnConfig) []string {
-	want := defaultEnvAllowlist()
-	want = append(want, cfg.InheritEnv...)
-	env := make([]string, 0, len(cfg.Env)+len(want))
-	seen := make(map[string]bool, len(cfg.Env)+len(want))
-	for _, kv := range cfg.Env {
-		name, _, ok := strings.Cut(kv, "=")
-		if !ok || name == "" || seen[name] {
-			continue
-		}
-		seen[name] = true
-		env = append(env, kv)
+	want := []string{"LANG", "LC_ALL", "LC_CTYPE", "PATH", "HOME", "TMPDIR", "USER", "LOGNAME"}
+	if runtime.GOOS == "windows" {
+		want = []string{"LANG", "LC_ALL", "PATH", "SYSTEMROOT", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE"}
 	}
-	for _, name := range want {
-		if seen[name] {
-			continue
+	env, seen := make([]string, 0, len(cfg.Env)+len(want)+len(cfg.InheritEnv)), map[string]bool{}
+	for _, kv := range cfg.Env {
+		if name, _, ok := strings.Cut(kv, "="); ok && name != "" && !seen[name] {
+			seen[name], env = true, append(env, kv)
 		}
-		seen[name] = true
-		if v, ok := os.LookupEnv(name); ok {
-			env = append(env, name+"="+v)
+	}
+	for _, name := range append(want, cfg.InheritEnv...) {
+		if v, ok := os.LookupEnv(name); !seen[name] && ok {
+			seen[name], env = true, append(env, name+"="+v)
 		}
 	}
 	return env
 }
-
 func (c *Client) initialize(ctx context.Context) error {
-	params := map[string]any{
-		"protocolVersion": "2025-11-25",
-		"capabilities":    map[string]any{},
-		"clientInfo": map[string]any{
-			"name":    "gofastr-harness",
-			"version": "0.1.0",
-		},
-	}
-	if _, err := c.Call(ctx, "initialize", params); err != nil {
+	if _, err := c.Call(ctx, "initialize", map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "gofastr-harness", "version": "0.1.0"}}); err != nil {
 		return fmt.Errorf("mcpclient: initialize: %w", err)
 	}
-	c.initialized.Store(true)
 	return c.Notify(ctx, "notifications/initialized", nil)
 }
-
-// ToolDescriptor is one entry of a server's tools/list.
-type ToolDescriptor struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
-}
-
-// ListTools returns the server's tools/list.
 func (c *Client) ListTools(ctx context.Context) ([]ToolDescriptor, error) {
 	resp, err := c.Call(ctx, "tools/list", nil)
 	if err != nil {
 		return nil, err
 	}
-	var parsed struct {
-		Tools []ToolDescriptor `json:"tools"`
-	}
+	var parsed struct{ Tools []ToolDescriptor }
 	//gofastr:allow(GOFASTR1407) readLoop's CheckObjectKeys walk refused duplicate and case-folded keys at every depth of the line this result came in
 	if err := json.Unmarshal(resp, &parsed); err != nil {
 		return nil, err
 	}
 	return parsed.Tools, nil
 }
-
-// CallTool sends tools/call for name with args and returns the raw result.
 func (c *Client) CallTool(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
-	params := map[string]any{
-		"name":      name,
-		"arguments": args,
-	}
-	return c.Call(ctx, "tools/call", params)
+	return c.Call(ctx, "tools/call", map[string]any{"name": name, "arguments": args})
+}
+func (c *Client) Notify(_ context.Context, method string, params any) error {
+	return c.writeMsg(request{JSONRPC: "2.0", Method: method, Params: params})
 }
 
 type request struct {
@@ -177,40 +130,27 @@ type request struct {
 	Method  string `json:"method"`
 	Params  any    `json:"params,omitempty"`
 }
-
 type response struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      uint64          `json:"id,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *rpcError       `json:"error,omitempty"`
 }
-
 type rpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 }
 
-// Call sends a JSON-RPC request and waits for its response, ctx, or a scanner error that stops the read loop while the call is pending.
 func (c *Client) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	if c.closed.Load() {
 		return nil, ErrClosed
 	}
-	id := c.nextID.Add(1)
-	respCh := make(chan response, 1)
+	id, respCh := c.nextID.Add(1), make(chan response, 1)
 	c.mu.Lock()
 	c.pending[id] = respCh
 	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		delete(c.pending, id)
-		c.mu.Unlock()
-	}()
-
-	body, err := json.Marshal(request{JSONRPC: "2.0", ID: id, Method: method, Params: params})
-	if err != nil {
-		return nil, err
-	}
-	if err := c.write(body); err != nil {
+	defer func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }()
+	if err := c.writeMsg(request{JSONRPC: "2.0", ID: id, Method: method, Params: params}); err != nil {
 		return nil, err
 	}
 	select {
@@ -223,29 +163,26 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 		return r.Result, nil
 	}
 }
-
-// Notify sends a JSON-RPC notification.
-func (c *Client) Notify(_ context.Context, method string, params any) error {
-	body, err := json.Marshal(map[string]any{
-		"jsonrpc": "2.0",
-		"method":  method,
-		"params":  params,
-	})
+func (c *Client) writeMsg(req request) error {
+	body, err := json.Marshal(req)
 	if err != nil {
 		return err
 	}
-	return c.write(body)
-}
-
-func (c *Client) write(line []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, err := c.stdin.Write(append(line, '\n')); err != nil {
-		return err
-	}
-	return nil
+	_, err = c.stdin.Write(append(body, '\n'))
+	return err
 }
-
+func (c *Client) failPending(err error) {
+	c.mu.Lock()
+	for id, ch := range c.pending {
+		select {
+		case ch <- response{ID: id, Error: &rpcError{Message: "read: " + err.Error()}}:
+		default:
+		}
+	}
+	c.mu.Unlock()
+}
 func (c *Client) readLoop() {
 	scanner := bufio.NewScanner(c.stdout)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
@@ -256,14 +193,12 @@ func (c *Client) readLoop() {
 	}()
 	for scanner.Scan() {
 		var r response
-		if err := handler.CheckObjectKeys(scanner.Bytes(), handler.FoldJSONKey); err != nil {
+		line := scanner.Bytes()
+		if handler.CheckObjectKeys(line, handler.FoldJSONKey) != nil {
 			continue
 		}
 		//gofastr:allow(GOFASTR1407) the CheckObjectKeys walk above already refused duplicate and case-folded keys at every depth; this Unmarshal only decodes a vetted line
-		if err := json.Unmarshal(scanner.Bytes(), &r); err != nil {
-			continue
-		}
-		if r.ID == 0 {
+		if json.Unmarshal(line, &r) != nil || r.ID == 0 {
 			continue
 		}
 		c.mu.Lock()
@@ -277,23 +212,6 @@ func (c *Client) readLoop() {
 		}
 	}
 }
-
-func (c *Client) failPending(err error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for id, ch := range c.pending {
-		select {
-		case ch <- response{ID: id, Error: &rpcError{Message: "read: " + err.Error()}}:
-		default:
-		}
-	}
-}
-
-func (c *Client) drainStderr() {
-	_, _ = io.Copy(io.Discard, c.stderr)
-}
-
-// Close kills the child process and waits for it; later calls return nil.
 func (c *Client) Close() error {
 	if !c.closed.CompareAndSwap(false, true) {
 		return nil
@@ -304,7 +222,6 @@ func (c *Client) Close() error {
 	}
 	return c.cmd.Wait()
 }
-
 func sha256OfBinary(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -318,16 +235,59 @@ func sha256OfBinary(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// SHA256MismatchError reports a server binary whose hash is not the configured one.
-type SHA256MismatchError struct {
-	Path     string
-	Expected string
-	Actual   string
+// Source is a tool.ToolSource exposing a server's tools as "<name>.<tool>".
+type Source struct {
+	client          *Client
+	name, discovery string
+	tools           []ToolDescriptor
 }
 
-func (e *SHA256MismatchError) Error() string {
-	return fmt.Sprintf("mcpclient: sha256 mismatch on %s: expected %s, got %s", e.Path, e.Expected, e.Actual)
+func NewSource(name, discovery string, c *Client) *Source {
+	return &Source{client: c, name: name, discovery: discovery}
+}
+func (s *Source) Name() string { return "mcp:" + s.name }
+func (s *Source) Tools(ctx context.Context) ([]tool.Tool, error) {
+	descs, err := s.client.ListTools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.tools = descs
+	out := make([]tool.Tool, 0, len(descs))
+	for _, d := range descs {
+		name := d.Name
+		if !strings.HasPrefix(name, s.name+".") {
+			name = s.name + "." + name
+		}
+		out = append(out, &mcpTool{s, name, d.Description, d.InputSchema})
+	}
+	return out, nil
 }
 
-// ErrClosed is returned by Call after Close.
-var ErrClosed = errors.New("mcpclient: closed")
+type mcpTool struct {
+	source            *Source
+	name, description string
+	schema            json.RawMessage
+}
+
+func (t *mcpTool) Name() string        { return t.name }
+func (t *mcpTool) Description() string { return t.description }
+func (t *mcpTool) InputSchema() []byte { return t.schema }
+func (*mcpTool) Mutating() bool        { return true }
+func mcpErrResult(msg string) *tool.ToolResult {
+	return &tool.ToolResult{IsError: true, Content: []control.ContentBlock{{Type: "text", Text: msg}}}
+}
+func (t *mcpTool) Run(ctx context.Context, call tool.ToolCall, _ tool.EventSink) (*tool.ToolResult, error) {
+	result, err := t.source.client.CallTool(ctx, strings.TrimPrefix(call.Name, t.source.name+"."), call.Input)
+	if err != nil {
+		return mcpErrResult(err.Error()), nil
+	}
+	var parsed struct {
+		Content []control.ContentBlock
+		IsError bool
+	}
+	//gofastr:allow(GOFASTR1407) readLoop's CheckObjectKeys walk refused duplicate and case-folded keys at every depth of the line this result came in
+	if err := json.Unmarshal(result, &parsed); err != nil {
+		return mcpErrResult(fmt.Sprintf("mcp result parse error: %v", err)), nil
+	}
+	return &tool.ToolResult{IsError: parsed.IsError, Content: parsed.Content}, nil
+}

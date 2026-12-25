@@ -9,7 +9,7 @@ import (
 var ErrBadEventID = errors.New("control: resume cursor must be a decimal event id")
 
 // ParseEventID reads a client's resume cursor: "" means no resume, a decimal id resumes after it, anything else is ErrBadEventID.
-func ParseEventID(raw string) (since uint64, resume bool, err error) {
+func ParseEventID(raw string) (uint64, bool, error) {
 	if raw == "" {
 		return 0, false, nil
 	}

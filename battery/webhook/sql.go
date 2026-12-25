@@ -130,11 +130,32 @@ func undefinedColumn(err error) bool {
 // ScopingEnabled implements ScopedStore.
 func (s *SQLStore) ScopingEnabled() bool { return s.scoped }
 
-func (s *SQLStore) ensureTables() error {
-	ts, blob := "DATETIME", "BLOB"
-	if s.dialect == "postgres" {
-		ts, blob = "TIMESTAMPTZ", "BYTEA"
+func sqlDialectTypes(dialect string) (ts, blob string) {
+	if dialect == "postgres" {
+		return "TIMESTAMPTZ", "BYTEA"
 	}
+	return "DATETIME", "BLOB"
+}
+
+func sqlPlaceholder(dialect string, n int) string {
+	if dialect == "postgres" {
+		return fmt.Sprintf("$%d", n)
+	}
+	return "?"
+}
+
+func registerDataTable(baseName, table string, cols []string) {
+	name := datexport.ScopedName(baseName, table)
+	datexport.Register(datexport.DataExporter{
+		Name: name, Source: "webhook", Table: table, PrimaryKey: "id", Columns: cols,
+	})
+	datexport.RegisterEraser(datexport.DataEraser{
+		Name: name, Source: "webhook", Table: table, Column: "owner", Mode: datexport.EraseDelete,
+	})
+}
+
+func (s *SQLStore) ensureTables() error {
+	ts, blob := sqlDialectTypes(s.dialect)
 	stmts := []string{
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 			id      TEXT PRIMARY KEY NOT NULL,
@@ -294,29 +315,13 @@ func addColumn(db *sql.DB, dialect, table, def string) error {
 }
 
 func registerDeliveries(table string) {
-	datexport.Register(datexport.DataExporter{
-		Name: datexport.ScopedName("webhook_deliveries", table), Source: "webhook", Table: table, PrimaryKey: "id",
-		Columns: []string{"id", "subscriber_id", "event", "payload", "attempts", "status",
-			"last_error", "next_attempt_at", "created_at", "updated_at", "owner", "response_status", "response_body"},
-	})
-	datexport.RegisterEraser(datexport.DataEraser{
-		Name: datexport.ScopedName("webhook_deliveries", table), Source: "webhook", Table: table, Column: "owner",
-		Mode: datexport.EraseDelete,
-	})
+	registerDataTable("webhook_deliveries", table, strings.Split(deliveryColumns, ", "))
 }
 
 // registerSubscribers exports every subscriber column, the secret and the
 // credential as the codec sealed them, so ImportData restores a working row.
 func (s *SQLStore) registerSubscribers() {
-	table := s.subTable
-	datexport.Register(datexport.DataExporter{
-		Name: datexport.ScopedName("webhook_subscribers", table), Source: "webhook", Table: table, PrimaryKey: "id",
-		Columns: strings.Split(s.subColumns(), ", "),
-	})
-	datexport.RegisterEraser(datexport.DataEraser{
-		Name: datexport.ScopedName("webhook_subscribers", table), Source: "webhook", Table: table, Column: "owner",
-		Mode: datexport.EraseDelete,
-	})
+	registerDataTable("webhook_subscribers", s.subTable, strings.Split(s.subColumns(), ", "))
 }
 
 // AddSubscriber upserts sub; on a scoped table an id another scope holds is
@@ -576,6 +581,15 @@ func (s *SQLStore) UpdateDeliveryApplied(ctx context.Context, d Delivery) (bool,
 	return applied, err
 }
 
+func (s *SQLStore) queryDeliveries(ctx context.Context, q string, args ...any) ([]Delivery, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanDeliveries(rows)
+}
+
 func (s *SQLStore) ListDeliveries(ctx context.Context, subscriberID string, limit int) ([]Delivery, error) {
 	q := fmt.Sprintf("SELECT %s FROM %s", deliveryColumns, s.delTable)
 	var args []any
@@ -587,12 +601,7 @@ func (s *SQLStore) ListDeliveries(ctx context.Context, subscriberID string, limi
 	if limit > 0 {
 		q += fmt.Sprintf(" LIMIT %d", limit)
 	}
-	rows, err := s.db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanDeliveries(rows)
+	return s.queryDeliveries(ctx, q, args...)
 }
 
 // ListDeadDeliveries implements ReplayableStore.
@@ -602,12 +611,7 @@ func (s *SQLStore) ListDeadDeliveries(ctx context.Context, limit int) ([]Deliver
 	if limit > 0 {
 		q += fmt.Sprintf(" LIMIT %d", limit)
 	}
-	rows, err := s.db.QueryContext(ctx, q, string(StatusDead))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanDeliveries(rows)
+	return s.queryDeliveries(ctx, q, string(StatusDead))
 }
 
 // ResetDelivery implements ReplayableStore; only a dead row changes.
@@ -628,25 +632,15 @@ func (s *SQLStore) DueDeliveries(ctx context.Context, now time.Time, limit int) 
 	if limit > 0 {
 		q += fmt.Sprintf(" LIMIT %d", limit)
 	}
-	rows, err := s.db.QueryContext(ctx, q, string(StatusPending), now.UTC())
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanDeliveries(rows)
+	return s.queryDeliveries(ctx, q, string(StatusPending), now.UTC())
 }
 
 // ClaimDueDeliveries implements LeasedStore. A zero leasePeriod keeps the 30s
 // default; a negative one is an error.
 func (s *SQLStore) ClaimDueDeliveries(ctx context.Context, now time.Time, limit int, leasePeriod time.Duration) ([]Delivery, error) {
-	if leasePeriod < 0 {
-		return nil, fmt.Errorf("webhook: SQLStore.ClaimDueDeliveries: leasePeriod must be >= 0 (got %v)", leasePeriod)
-	}
-	if leasePeriod == 0 {
-		leasePeriod = 30 * time.Second
-	}
-	if limit <= 0 {
-		limit = 32
+	leasePeriod, limit, err := normalizeClaimArgs("SQLStore", limit, leasePeriod)
+	if err != nil {
+		return nil, err
 	}
 	// text, so every bind is UTC (see normalizeSQLiteTimes); the lease written here
 	now = now.UTC()
@@ -700,12 +694,7 @@ func (s *SQLStore) claimPostgres(ctx context.Context, now time.Time, limit int, 
 	)
 	SELECT claimed.* FROM claimed JOIN due AS d USING (id) ORDER BY %s`,
 		s.delTable, order, limit, s.delTable, deliveryColumns, order)
-	rows, err := s.db.QueryContext(ctx, q, now.Add(leasePeriod), string(StatusPending), now)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	claimed, err := scanDeliveries(rows)
+	claimed, err := s.queryDeliveries(ctx, q, now.Add(leasePeriod), string(StatusPending), now)
 	for i := range claimed {
 		claimed[i].claimedUntil = claimed[i].NextAttemptAt
 	}
@@ -752,22 +741,22 @@ func (s *SQLStore) claimSqlite(ctx context.Context, now time.Time, limit int, le
 		return nil, commit()
 	}
 	placeholders := make([]string, len(claimed))
-	args := []any{now.Add(leasePeriod)}
+	leaseUntil := now.Add(leasePeriod)
+	args := []any{leaseUntil, leaseUntil}
 	for i, d := range claimed {
 		placeholders[i] = "?"
 		args = append(args, d.ID)
 	}
 	updQ := fmt.Sprintf("UPDATE %s SET next_attempt_at = ?, updated_at = ?, attempts = attempts + 1 WHERE id IN (%s)",
 		s.delTable, strings.Join(placeholders, ","))
-	args = append([]any{args[0], now.Add(leasePeriod)}, args[1:]...)
 	if _, err := conn.ExecContext(ctx, updQ, args...); err != nil {
 		return nil, err
 	}
 	for i := range claimed {
 		claimed[i].Attempts++
-		claimed[i].NextAttemptAt = now.Add(leasePeriod)
-		claimed[i].UpdatedAt = now.Add(leasePeriod)
-		claimed[i].claimedUntil = now.Add(leasePeriod)
+		claimed[i].NextAttemptAt = leaseUntil
+		claimed[i].UpdatedAt = leaseUntil
+		claimed[i].claimedUntil = leaseUntil
 	}
 	if err := commit(); err != nil {
 		return nil, err
@@ -889,12 +878,7 @@ func (s *SQLStore) deliveryUpdate(unclaimed bool) string {
 		s.placeholder(5), s.placeholder(6), bump, s.placeholder(7))
 }
 
-func (s *SQLStore) placeholder(n int) string {
-	if s.dialect == "postgres" {
-		return fmt.Sprintf("$%d", n)
-	}
-	return "?"
-}
+func (s *SQLStore) placeholder(n int) string { return sqlPlaceholder(s.dialect, n) }
 
 // RecordOutcome implements FailureCounter: a success zeroes the run, and a
 // dead delivery extends an active subscriber's run and pauses it at pauseAt

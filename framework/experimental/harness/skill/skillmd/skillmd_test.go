@@ -8,95 +8,69 @@ import (
 )
 
 func TestParseBytesMinimal(t *testing.T) {
-	src := `---
-name: read-files
-description: Reads files for the agent
----
-
-This is the skill body.
-`
-	s, err := ParseBytes([]byte(src))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.Name != "read-files" {
-		t.Errorf("name = %q", s.Name)
-	}
-	if s.Description != "Reads files for the agent" {
-		t.Errorf("desc = %q", s.Description)
-	}
-	if !strings.Contains(s.Body, "skill body") {
-		t.Errorf("body = %q", s.Body)
+	if s, err := ParseBytes([]byte("---\nname: read-files\ndescription: Reads files for the agent\n---\n\nThis is the skill body.\n")); err != nil || s.Name != "read-files" || s.Description != "Reads files for the agent" || !strings.Contains(s.Body, "skill body") {
+		t.Fatalf("s=%+v err=%v", s, err)
 	}
 }
-
 func TestParseTriggers(t *testing.T) {
-	src := `---
-name: gofastr-ui
-description: GoFastr UI architecture guidance
-triggers:
-  - "*.tsx"
-  - "core-ui/**"
-  - SSR
----
-
-body
-`
-	s, err := ParseBytes([]byte(src))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(s.Triggers) != 3 {
-		t.Fatalf("triggers = %v", s.Triggers)
-	}
-	if s.Triggers[0] != "*.tsx" || s.Triggers[2] != "SSR" {
-		t.Errorf("triggers[0]=%q triggers[2]=%q", s.Triggers[0], s.Triggers[2])
+	if s, err := ParseBytes([]byte("---\nname: gofastr-ui\ndescription: GoFastr UI\ntriggers:\n  - \"*.tsx\"\n  - \"core-ui/**\"\n  - SSR\n---\n\nbody\n")); err != nil || len(s.Triggers) != 3 || s.Triggers[0] != "*.tsx" || s.Triggers[2] != "SSR" {
+		t.Fatalf("triggers=%v err=%v", s.Triggers, err)
 	}
 }
-
 func TestValidateRejectsBadName(t *testing.T) {
-	src := `---
-name: BadName_With_Underscores
-description: x
----
-
-body
-`
-	if _, err := ParseBytes([]byte(src)); err == nil {
+	if _, err := ParseBytes([]byte("---\nname: BadName_With_Underscores\ndescription: x\n---\n\nbody\n")); err == nil {
 		t.Fatal("expected error for invalid chars")
 	}
 }
-
 func TestValidateRequiresName(t *testing.T) {
-	src := `---
-description: x
----
-
-body
-`
-	if _, err := ParseBytes([]byte(src)); err == nil {
+	if _, err := ParseBytes([]byte("---\ndescription: x\n---\n\nbody\n")); err == nil {
 		t.Fatal("expected error for missing name")
 	}
 }
-
 func TestParseFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "SKILL.md")
-	_ = os.WriteFile(path, []byte(`---
-name: x
-description: y
----
-
-body
-`), 0o644)
-	s, err := Parse(path)
-	if err != nil {
-		t.Fatal(err)
+	_ = os.WriteFile(path, []byte("---\nname: x\ndescription: y\n---\n\nbody\n"), 0o644)
+	if s, err := Parse(path); err != nil || s.SHA256 == "" || s.Dir != dir {
+		t.Fatalf("s=%+v err=%v", s, err)
 	}
-	if s.SHA256 == "" {
-		t.Error("missing sha256")
+}
+func TestParseRefusesSymlinkedSKILLmd(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	target := filepath.Join(outside, "SKILL.md")
+	_ = os.WriteFile(target, []byte("---\nname: x\ndescription: outside\n---\n\nOUTSIDE"), 0o644)
+	path := filepath.Join(dir, "SKILL.md")
+	if err := os.Symlink(target, path); err != nil {
+		t.Skip(err)
 	}
-	if s.Dir != dir {
-		t.Errorf("Dir = %q, want %q", s.Dir, dir)
+	if s, err := Parse(path); err == nil {
+		t.Fatalf("Parse escaped via symlink: %q", s.Body)
+	}
+}
+func TestParseFollowsALinkInsideTheDirectory(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "other.md"), []byte("---\nname: x\ndescription: inside\n---\n\nINSIDE"), 0o644)
+	path := filepath.Join(dir, "SKILL.md")
+	if err := os.Symlink("other.md", path); err != nil {
+		t.Skip(err)
+	}
+	if s, err := Parse(path); err != nil || (s.Body != "\nINSIDE" && s.Body != "INSIDE") {
+		t.Fatalf("s=%+v err=%v", s, err)
+	}
+}
+func TestParseBytesEnforcesSpecLimits(t *testing.T) {
+	doc := func(name, desc string) []byte {
+		return []byte("---\nname: " + name + "\ndescription: " + desc + "\n---\nbody")
+	}
+	for label, src := range map[string][]byte{
+		"name over 64": doc(strings.Repeat("a", 65), "d"), "description missing": doc("ok", ""),
+		"description over 1024": doc("ok", strings.Repeat("d", 1025)), "no frontmatter": []byte("xxxname: ok\ndescription: d\n---\nbody"),
+	} {
+		if _, err := ParseBytes(src); err == nil {
+			t.Errorf("%s: ParseBytes accepted it", label)
+		}
+	}
+	if _, err := ParseBytes(doc(strings.Repeat("a", 64), strings.Repeat("d", 1024))); err != nil {
+		t.Errorf("limits inclusive: %v", err)
 	}
 }

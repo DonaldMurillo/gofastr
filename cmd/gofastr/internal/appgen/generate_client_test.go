@@ -1,14 +1,17 @@
 package appgen
 
 import (
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"go/format"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
-
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
-	"github.com/DonaldMurillo/gofastr/framework"
 )
 
 // renderClient emits a self-contained Go file for the "client" package.
@@ -24,7 +27,6 @@ func TestRenderClient_StructsAndMethods(t *testing.T) {
 			{Name: "published", Type: "bool"},
 		},
 	}})
-
 	wants := []string{
 		"package client",
 		"type Client struct",
@@ -45,9 +47,7 @@ func TestRenderClient_StructsAndMethods(t *testing.T) {
 		`/posts`, // route path
 	}
 	for _, w := range wants {
-		if !strings.Contains(out, w) {
-			t.Errorf("renderClient missing %q\n--- output:\n%s", w, out)
-		}
+		assertContains(t, out, w)
 	}
 }
 
@@ -92,15 +92,11 @@ func TestRenderClient_PatchStructUsesPointers(t *testing.T) {
 		"func (c *Client) PatchPosts(ctx context.Context, id string, body PostsPatch)",
 	}
 	for _, w := range wants {
-		if !strings.Contains(out, w) {
-			t.Errorf("renderClient missing %q\n--- output:\n%s", w, out)
-		}
+		assertContains(t, out, w)
 	}
 	// The create/update Input keeps the required field as a value; the
 	// optional one is a pointer there too (omitted takes the default).
-	if !strings.Contains(out, "Title string ") || !strings.Contains(out, "Views *int ") {
-		t.Errorf("PostsInput should keep value-typed fields:\n%s", out)
-	}
+	assertContains(t, out, "Title string ", "Views *int ")
 }
 
 // A CLI or script authenticates with a scoped API token (battery/auth PAT),
@@ -121,13 +117,9 @@ func TestRenderClient_TokenBearerHeader(t *testing.T) {
 		`req.Header.Set("Authorization", "Bearer "+c.Token)`,
 	}
 	for _, w := range wants {
-		if !strings.Contains(out, w) {
-			t.Errorf("renderClient missing %q\n--- output:\n%s", w, out)
-		}
+		assertContains(t, out, w)
 	}
-	if !strings.Contains(out, "func NewClient(baseURL string, httpClient *http.Client)") {
-		t.Errorf("NewClient signature must stay unchanged:\n%s", out)
-	}
+	assertContains(t, out, "func NewClient(baseURL string, httpClient *http.Client)")
 }
 
 // Do is the exported raw escape hatch: custom endpoints and presence-faithful
@@ -141,9 +133,7 @@ func TestRenderClient_ExportedDoEscapeHatch(t *testing.T) {
 		Timestamps: &tsOff,
 		Fields:     []framework.FieldDeclaration{{Name: "title", Type: "string"}},
 	}})
-	if !strings.Contains(out, "func (c *Client) Do(ctx context.Context, method, path string, body, out any) error") {
-		t.Errorf("renderClient missing exported Do method:\n%s", out)
-	}
+	assertContains(t, out, "func (c *Client) Do(ctx context.Context, method, path string, body, out any) error")
 }
 
 // The _batch endpoints are part of the CRUD surface, so the generated client
@@ -172,9 +162,7 @@ func TestRenderClient_BatchMethods(t *testing.T) {
 		`"/posts/_batch"`,
 	}
 	for _, w := range wants {
-		if !strings.Contains(out, w) {
-			t.Errorf("renderClient missing %q", w)
-		}
+		assertContains(t, out, w)
 	}
 }
 
@@ -197,9 +185,7 @@ func TestRenderClient_WatchSSE(t *testing.T) {
 		`"text/event-stream"`,
 	}
 	for _, w := range wants {
-		if !strings.Contains(out, w) {
-			t.Errorf("renderClient missing %q", w)
-		}
+		assertContains(t, out, w)
 	}
 }
 
@@ -523,21 +509,13 @@ func TestGenerateClient_RoundTripAgainstLiveServer(t *testing.T) {
 	clitest.VariantBuild(t, "cmd/gofastr/internal/appgen/generate_client.go",
 		"cmd/gofastr/internal/appgen/generate_client_test.go")
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	dir := t.TempDir()
 	goVersion, err := clitest.RepoGoVersion(repoRoot)
-	if err != nil {
-		t.Fatalf("repoGoVersion: %v", err)
-	}
+	mustNoErr(t, err, "repoGoVersion")
 	goMod := "module example.com/cli\n\ngo " + goVersion + "\n\nrequire github.com/DonaldMurillo/gofastr v0.0.0\n\nreplace github.com/DonaldMurillo/gofastr => " + repoRoot + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := clitest.CopyGoSum(repoRoot, dir); err != nil {
-		t.Fatalf("copy go.sum: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644))
+	mustNoErr(t, clitest.CopyGoSum(repoRoot, dir), "copy go.sum")
 	if err := os.WriteFile(filepath.Join(dir, "gofastr.yml"), []byte(`app:
   name: cli
 entities:
@@ -573,31 +551,22 @@ entities:
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
 	oldWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer os.Chdir(oldWD)
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chdir(dir))
 	RunGenerateApp([]string{"gofastr.yml", "--out=gen"})
 
 	// Drop the integration test file into its own package directory.
 	itDir := filepath.Join(dir, "integration")
-	if err := os.MkdirAll(itDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.MkdirAll(itDir, 0o755))
 	if err := os.WriteFile(filepath.Join(itDir, "client_integration_test.go"),
 		[]byte(integrationTestSource), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
 	cmd := exec.Command("go", "test", "-mod=mod", "-count=1", "./integration/...")
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("generated client integration failed: %v\n%s", err, out)
 	}
 }
@@ -606,21 +575,13 @@ entities:
 // generated client/ subpackage compiles against the framework stdlib.
 func TestGenerateClient_E2EBuildsCleanly(t *testing.T) {
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	dir := t.TempDir()
 	goVersion, err := clitest.RepoGoVersion(repoRoot)
-	if err != nil {
-		t.Fatalf("repoGoVersion: %v", err)
-	}
+	mustNoErr(t, err, "repoGoVersion")
 	goMod := "module example.com/cli\n\ngo " + goVersion + "\n\nrequire github.com/DonaldMurillo/gofastr v0.0.0\n\nreplace github.com/DonaldMurillo/gofastr => " + repoRoot + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := clitest.CopyGoSum(repoRoot, dir); err != nil {
-		t.Fatalf("copy go.sum: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644))
+	mustNoErr(t, clitest.CopyGoSum(repoRoot, dir), "copy go.sum")
 	if err := os.WriteFile(filepath.Join(dir, "gofastr.yml"), []byte(`app:
   name: cli
 entities:
@@ -636,28 +597,19 @@ entities:
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
 	oldWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer os.Chdir(oldWD)
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chdir(dir))
 	RunGenerateApp([]string{"gofastr.yml", "--out=gen"})
-
 	clientPath := filepath.Join(dir, "gen", "entities", "client", "client.go")
-	if _, err := os.Stat(clientPath); err != nil {
-		t.Fatalf("client file not written: %v", err)
-	}
+	assertPathExists(t, clientPath)
 
 	// Client only uses the stdlib so no go mod tidy needed, but the parent
 	// module needs a clean go.sum for the build resolver.
 	cmd := exec.Command("go", "build", "./gen/entities/client")
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("generated client did not build: %v\n%s", err, out)
 	}
 }
@@ -756,13 +708,346 @@ func runGeneratedClientTest(t *testing.T, decls []framework.EntityDeclaration, n
 		env = os.Environ()
 	}
 	dir := t.TempDir()
-	clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/client\n\ngo 1.21\n")
-	clitest.WriteTestFile(t, filepath.Join(dir, "client.go"), renderClient(decls))
-	clitest.WriteTestFile(t, filepath.Join(dir, name), src)
+	mustWriteFile(t, filepath.Join(dir, "go.mod"), "module example.com/client\n\ngo 1.21\n")
+	mustWriteFile(t, filepath.Join(dir, "client.go"), renderClient(decls))
+	mustWriteFile(t, filepath.Join(dir, name), src)
 	cmd := exec.Command("go", "test", "-count=1", ".")
 	cmd.Dir = dir
 	cmd.Env = append(env, "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("generated client: %v\n%s", err, out)
 	}
+}
+
+func TestClientCoreDefaults(t *testing.T) {
+	sdk, cli := sdkClientCore.render(), cliSelfClientCore.render()
+	assertNotContains(t, sdk, "Timeout:")
+	assertContains(t, sdk, "//gofastr:allow(clienttimeout)")
+	assertContains(t, cli, "Timeout: 30 * time.Second,")
+	assertNotContains(t, cli, "gofastr:allow")
+	for _, src := range map[string]string{"sdk": sdk, "cli": cli} {
+		assertContains(t, src, "return http.ErrUseLastResponse")
+	}
+}
+
+const clientNumberTest = `package client
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+const big = "9007199254740993"
+
+func TestClientKeepsBigIntegers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		row := ` + "`" + `{"id":"p1","authorId":"a1","meta":{"n":` + "`" + ` + big + ` + "`" + `}}` + "`" + `
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/_batch"):
+			w.Write([]byte(` + "`" + `{"committed":true,"results":[{"index":0,"data":` + "`" + ` + row + ` + "`" + `}]}` + "`" + `))
+		case strings.HasSuffix(r.URL.Path, "/p1"):
+			w.Write([]byte(` + "`" + `{"data":` + "`" + ` + row + ` + "`" + `}` + "`" + `))
+		default:
+			w.Write([]byte(` + "`" + `{"data":[` + "`" + ` + row + ` + "`" + `],"total":1}` + "`" + `))
+		}
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, nil)
+	ctx := context.Background()
+	check := func(what string, v any) {
+		t.Helper()
+		out, err := json.Marshal(v)
+		if err != nil || !strings.Contains(string(out), big) {
+			t.Errorf("%s re-marshals to %s, %v; want %s kept", what, out, err, big)
+		}
+	}
+	got, err := c.GetPosts(ctx, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("GetPosts", got)
+	list, err := c.ListPosts(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("ListPosts", list)
+	note, err := c.GetNotes(ctx, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("GetNotes", note)
+	batch, err := c.BatchDeleteNotes(ctx, []string{"p1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("BatchDeleteNotes", batch)
+}
+`
+
+func TestClientKeepsBigIntegers(t *testing.T) {
+	decls := []framework.EntityDeclaration{
+		{Name: "authors", Fields: []framework.FieldDeclaration{{Name: "email", Type: "string"}}},
+		{Name: "posts", Fields: []framework.FieldDeclaration{{Name: "meta", Type: "json"}}},
+		{Name: "notes", Fields: []framework.FieldDeclaration{
+			{Name: "meta", Type: "json"},
+			{Name: "author_id", Type: "relation", To: "authors"},
+		}},
+	}
+	runGeneratedClientTest(t, decls, "number_test.go", clientNumberTest)
+}
+
+func TestCommentSafeFlattensLineTerminators(t *testing.T) {
+	for _, in := range []string{"a\nb", "a\rb", "a\u2028b", "a\u2029b", "a\x00b"} {
+		if got := goCommentSafe(in); got != "a b" {
+			t.Errorf("goCommentSafe(%q) = %q, want %q", in, got, "a b")
+		}
+	}
+	if got := tsCommentSafe("a*/b\u2028"); strings.Contains(got, "*/") || strings.ContainsRune(got, '\u2028') {
+		t.Errorf("tsCommentSafe left a comment end or line terminator: %q", got)
+	}
+}
+
+func TestCreateInputSendsOnlyRequiredFieldsWithoutDefault(t *testing.T) {
+	for _, tc := range []struct {
+		f    framework.FieldDeclaration
+		want bool
+	}{
+		{framework.FieldDeclaration{Name: "a", Type: "string", Required: true}, true},
+		{framework.FieldDeclaration{Name: "b", Type: "string", Required: true, Default: "draft"}, false},
+		{framework.FieldDeclaration{Name: "c", Type: "bool"}, false},
+	} {
+		if got := inputTakesValue(tc.f); got != tc.want {
+			t.Errorf("inputTakesValue(%+v) = %v, want %v", tc.f, got, tc.want)
+		}
+	}
+}
+
+func uploadDecl() framework.EntityDeclaration {
+	tsOff := false
+	return framework.EntityDeclaration{
+		Name: "customers", Table: "customers", Timestamps: &tsOff,
+		Fields: []framework.FieldDeclaration{
+			{Name: "name", Type: "string", Required: true},
+			{Name: "plan_tier", Type: "string"},
+			{Name: "logo", Type: "image"},
+			{Name: "contract", Type: "file", Required: true},
+			{Name: "meta", Type: "json"},
+			{Name: "preview", Type: "image", ReadOnly: true},
+			{Name: "secret_scan", Type: "file", Hidden: true},
+		},
+	}
+}
+
+func TestClientUploadCalls(t *testing.T) {
+	src := renderClient([]framework.EntityDeclaration{uploadDecl()})
+	formatted, err := format.Source([]byte(src))
+	mustNoErr(t, err, "client does not parse")
+	out := string(formatted)
+	assertContains(t, out,
+		"type FilePart struct",
+		"func (c *Client) DoMultipart(",
+		"type CustomersFiles struct",
+		"\tLogo     *FilePart",
+		"\tContract *FilePart",
+		`"planTier": "plan_tier"`,
+		"func (c *Client) CreateCustomersWithFiles(ctx context.Context, body CustomersInput, files CustomersFiles) (Customers, error)",
+		"func (c *Client) UpdateCustomersWithFiles(ctx context.Context, id string, body CustomersInput, files CustomersFiles) (Customers, error)",
+		"func (c *Client) PatchCustomersWithFiles(ctx context.Context, id string, body CustomersPatch, files CustomersFiles) (Customers, error)",
+	)
+	for _, slot := range []string{"SecretScan", "Preview"} {
+		if regexp.MustCompile(`\b` + slot + `\s+\*FilePart`).MatchString(out) {
+			t.Errorf("a hidden or read-only file field must not get an upload slot: %s", slot)
+		}
+	}
+}
+
+func TestClientWithoutUploadsHasNoMultipart(t *testing.T) {
+	decl := uploadDecl()
+	decl.Fields = slices.DeleteFunc(decl.Fields, func(f framework.FieldDeclaration) bool { return f.Type == "image" || f.Type == "file" })
+	assertNotContains(t, renderClient([]framework.EntityDeclaration{decl}), "mime/multipart", "FilePart", "WithFiles")
+}
+
+func TestClientUploadGuards(t *testing.T) {
+	if testing.Short() {
+		t.Skip("compiles the generated client")
+	}
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
+	mustNoErr(t, err)
+	goVersion, err := clitest.RepoGoVersion(repoRoot)
+	mustNoErr(t, err)
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "client")
+	clitest.WriteFileAll(t, filepath.Join(dir, "go.mod"), "module example.com/up\n\ngo "+goVersion+"\n")
+	clitest.WriteFileAll(t, filepath.Join(pkg, "client.go"), renderClient([]framework.EntityDeclaration{uploadDecl()}))
+	clitest.WriteFileAll(t, filepath.Join(pkg, "guard_test.go"), uploadGuardSource)
+	cmd := exec.Command("go", "test", "-count=1", "./client/")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generated client guards: %v\n%s", err, out)
+	}
+}
+
+const uploadGuardSource = `package client
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func png(n int64) *FilePart {
+	return &FilePart{Name: "logo.png", Body: io.LimitReader(zeros{}, n)}
+}
+
+func TestGuards(t *testing.T) {
+	var hits atomic.Int32
+	parts := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		mr, err := r.MultipartReader()
+		if err != nil {
+			t.Errorf("not multipart: %v", err)
+			return
+		}
+		for {
+			p, err := mr.NextPart()
+			if err != nil {
+				break
+			}
+			body, _ := io.ReadAll(p)
+			parts[p.FormName()] = string(body)
+			if len(body) > 64 {
+				parts[p.FormName()] = fmt.Sprintf("<%d bytes>", len(body))
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, ` + "`" + `{"data":{"id":"c1","name":"Acme"}}` + "`" + `)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, nil)
+	ctx := context.Background()
+
+	for name, tc := range map[string]struct {
+		body  CustomersInput
+		files CustomersFiles
+		want  string
+	}{
+		"set and sent": {CustomersInput{Name: "a", Logo: new("old.png")}, CustomersFiles{Logo: png(3)}, "not both"},
+		"file too big": {CustomersInput{Name: "a"}, CustomersFiles{Logo: png(maxFileBytes + 1)}, "per file"},
+		"body too big": {CustomersInput{Name: "a"}, CustomersFiles{Logo: png(maxFileBytes), Contract: png(maxFileBytes)}, "request is over"},
+		"control name": {CustomersInput{Name: "a"}, CustomersFiles{Logo: &FilePart{Name: "a\r\nb.png", Body: strings.NewReader("x")}}, "control character"},
+		"no body":      {CustomersInput{Name: "a"}, CustomersFiles{Logo: &FilePart{Name: "a.png"}}, "has no Body"},
+	} {
+		_, err := c.CreateCustomersWithFiles(ctx, tc.body, tc.files)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+	if err := c.DoMultipart(ctx, "POST", "/customers", map[string]any{"na\nme": "x"}, nil, nil); err == nil || !strings.Contains(err.Error(), "control character") {
+		t.Errorf("control key: err = %v", err)
+	}
+	if err := c.DoMultipart(ctx, "PATCH", "/customers/c1", map[string]any{"meta": nil}, map[string]FilePart{"logo": *png(3)}, nil); err == nil || !strings.Contains(err.Error(), "null") {
+		t.Errorf("null value: err = %v", err)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("%d refused writes reached the server", n)
+	}
+
+	got, err := c.CreateCustomersWithFiles(ctx, CustomersInput{Name: "Acme", PlanTier: new("pro")}, CustomersFiles{
+		Logo:     &FilePart{Name: "a.png", Body: strings.NewReader("PNG")},
+		Contract: &FilePart{Name: "c.pdf", Body: strings.NewReader("PDF")},
+	})
+	if err != nil || got.ID != "c1" {
+		t.Fatalf("create = %+v, %v", got, err)
+	}
+	want := map[string]string{"name": "Acme", "plan_tier": "pro", "logo": "PNG", "contract": "PDF"}
+	if len(parts) != len(want) {
+		t.Errorf("parts = %v, want %v", parts, want)
+	}
+	for k, v := range want {
+		if parts[k] != v {
+			t.Errorf("part %s = %q, want %q", k, parts[k], v)
+		}
+	}
+}
+`
+
+const clientZeroTest = `package client
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestFailedDecodeReturnsZero(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/feature"):
+			w.Write([]byte(` + "`" + `{"id":"p1","title":5}` + "`" + `))
+		case r.Method == http.MethodGet && r.URL.Path == "/posts":
+			w.Write([]byte(` + "`" + `{"data":[{"id":"p1"}],"total":"x"}` + "`" + `))
+		default:
+			w.Write([]byte(` + "`" + `{"data":{"id":"p1","title":5}}` + "`" + `))
+		}
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, nil)
+	ctx := context.Background()
+	records := map[string]func() (Posts, error){
+		"GetPosts":     func() (Posts, error) { return c.GetPosts(ctx, "p1") },
+		"PublishPosts": func() (Posts, error) { return c.PublishPosts(ctx, "p1") },
+		"CreatePostsWithFiles": func() (Posts, error) {
+			return c.CreatePostsWithFiles(ctx, PostsInput{Title: "t"}, PostsFiles{Cover: &FilePart{Name: "a.txt", Body: strings.NewReader("a")}})
+		},
+		"Feature": func() (Posts, error) { return c.Feature(ctx, "p1") },
+	}
+	for name, call := range records {
+		if got, err := call(); err == nil || got != (Posts{}) {
+			t.Errorf("%s = %+v, %v; want the zero Posts and a decode error", name, got, err)
+		}
+	}
+	list, err := c.ListPosts(ctx, nil)
+	if err == nil || list.Data != nil || list.Total != 0 {
+		t.Errorf("ListPosts = %+v, %v; want the zero page and a decode error", list, err)
+	}
+}
+`
+
+func TestClientFailedDecodeReturnsZero(t *testing.T) {
+	runGeneratedClientTest(t, clientZeroDecls(), "zero_test.go", clientZeroTest)
+}
+
+func clientZeroDecls() []framework.EntityDeclaration {
+	return []framework.EntityDeclaration{{
+		Name: "posts", Table: "posts",
+		Fields: []framework.FieldDeclaration{
+			{Name: "title", Type: "string", Required: true},
+			{Name: "cover", Type: "file"},
+			{Name: "status", Type: "enum", Values: []string{"draft", "live"}, Default: "draft"},
+		},
+		States: &framework.StatesConfig{Field: "status", Initial: []string{"draft"}, Transitions: []framework.Transition{{Key: "publish", From: []string{"draft"}, To: "live"}}},
+		Endpoints: []framework.Endpoint{{Name: "feature", Method: "POST", Path: "{id}/feature", SDK: true, Returns: "posts",
+			InputSchema: []schema.Field{{Name: "id", Type: schema.String, Required: true}}}},
+	}}
 }

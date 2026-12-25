@@ -2,6 +2,8 @@ package analyzers
 
 import (
 	"fmt"
+	"go/ast"
+	"go/token"
 	"path"
 	"regexp"
 	"slices"
@@ -76,7 +78,11 @@ var (
 	cssValueShape = `(?:-?[0-9.]+(?:px|rem|em|%|vh|vw|vmin|vmax|ch|fr|deg|ms|s)\b|#[0-9a-fA-F]{3,8}\b|var\(--)`
 )
 
-const notPropChar = `(?:^|[^-\w])`
+const (
+	notPropChar  = `(?:^|[^-\w])`
+	navLead      = `(?:^|[^.\w$])`
+	navQualChain = `(?:(?:window|document|self|top|parent|frames)\.)`
+)
 
 var (
 	reCSSHyphenRule = regexp.MustCompile(`(?i)` + notPropChar + `(?:` + cssHyphenProps + `)\s*:\s*[^;{}]+[;}]`)
@@ -89,6 +95,8 @@ var (
 		`|\blocation\s*=\s*["'\x60]|\blocation\.(?:reload|assign|replace)\s*\(`)
 	reHardNavBare = regexp.MustCompile(navLead + `location\s*[+]?=(?:[^=]|$)`)
 	reEventSource = regexp.MustCompile(`\bnew\s+EventSource\s*\(`)
+	reDeclCSS     = regexp.MustCompile(`(?:^|[\s{;"` + "`" + `])(-{0,2}[A-Za-z][A-Za-z-]*)\s*:\s*([^;{}"` + "`" + `]+)`)
+	reDeclPair    = regexp.MustCompile(`"([A-Za-z][A-Za-z-]*)",\s*"([^"]+)"`)
 )
 
 // looksLikeCSS returns the text that matched, or "" when nothing did.
@@ -114,22 +122,10 @@ func clipTrigger(m string) string {
 	return m
 }
 
-var designSystemPrefixes = []string{
-	"core-ui/", "framework/ui/", "framework/uihost/", "framework/sdkdocs/",
-	"framework/pluginhost/", "framework/dev/", "battery/",
-}
-
-var devOnlyPrefixes = []string{"framework/dev/", "kiln/"}
-
-var navOwnerScriptPrefixes = []string{"core-ui/runtime/", "framework/headless/"}
-
-const navLead = `(?:^|[^.\w$])`
-
-const navQualChain = `(?:(?:window|document|self|top|parent|frames)\.)`
-
 var (
-	reDeclCSS  = regexp.MustCompile(`(?:^|[\s{;"` + "`" + `])(-{0,2}[A-Za-z][A-Za-z-]*)\s*:\s*([^;{}"` + "`" + `]+)`)
-	reDeclPair = regexp.MustCompile(`"([A-Za-z][A-Za-z-]*)",\s*"([^"]+)"`)
+	designSystemPrefixes   = []string{"core-ui/", "framework/ui/", "framework/uihost/", "framework/sdkdocs/", "framework/pluginhost/", "framework/dev/", "battery/"}
+	devOnlyPrefixes        = []string{"framework/dev/", "kiln/"}
+	navOwnerScriptPrefixes = []string{"core-ui/runtime/", "framework/headless/"}
 )
 
 type cssDeclaration struct {
@@ -154,78 +150,110 @@ func scanCSSDeclarations(source string) []cssDeclaration {
 func runRendering(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 	var out []contracts.Diagnostic
 	for _, f := range p.AppFiles() {
-		body, ok := p.Source(f.Rel)
-		if !ok {
-			continue
-		}
-		lines := strings.Split(string(body), "\n")
-		scan := strings.Split(stripComments(string(body)), "\n")
-		ownsStyling := hasPrefixAny(f.Rel, designSystemPrefixes)
-		devSurface := hasPrefixAny(f.Rel, devOnlyPrefixes)
-		ownTheme := hasPrefixAny(f.Rel, ownThemePrefixes)
-		var dark darkScheme
-		if ownsStyling && !devSurface {
-			out = append(out, checkGoPhysicalSides(p, f.Rel, body, lines)...)
-		}
-
-		for i, line := range scan {
-			lineNo := i + 1
-
-			if ownsStyling && (strings.Contains(line, ":") || strings.Contains(line, `",`)) {
-				out = append(out, checkHardcodedTokenValues(f.Rel, lineNo, line, lines[i])...)
-			}
-			if ownsStyling {
-				inDark := dark.line(line)
-				if strings.Contains(line, "var(") {
-					out = append(out, checkFallbackDrift(f.Rel, lineNo, line, lines[i], ownTheme, inDark)...)
-				}
-			}
-			if ownsStyling {
-				decls := scanCSSDeclarations(line)
-				out = append(out, checkBareThemeLiterals(f.Rel, lineNo, decls, lines[i], devSurface)...)
-				if !devSurface {
-					out = append(out, checkFlexReverse(f.Rel, lineNo, decls, lines[i])...)
-				}
-			}
-
-			if !strings.ContainsAny(line, ":@<") &&
-				!strings.Contains(line, "location") &&
-				!strings.Contains(line, "EventSource") {
-				continue
-			}
-
-			if !ownsStyling {
-				if trigger := looksLikeCSS(line); trigger != "" || reStyleTag.MatchString(line) {
-					what := "a CSS rule"
-					detail := fmt.Sprintf(": matched `%s`", clipTrigger(trigger))
-					if reStyleTag.MatchString(line) {
-						what = "a <style> block"
-						detail = ""
-					}
-					out = append(out, contracts.Diagnostic{
-						RuleID: contracts.RuleBespokeCSS, File: f.Rel, Line: lineNo,
-						Message: fmt.Sprintf("%s is defined outside the design system%s", what, detail),
-						Snippet: strings.TrimSpace(lines[i]),
-					})
-				}
-			}
-			if !devSurface && reHardNav.MatchString(line) {
-				out = append(out, contracts.Diagnostic{
-					RuleID: contracts.RuleHardNavigation, File: f.Rel, Line: lineNo,
-					Message: "full page load used to navigate: scroll position, focus, and every open island are discarded",
-					Snippet: strings.TrimSpace(lines[i]),
-				})
-			}
-
-			if !devSurface && reEventSource.MatchString(line) {
-				out = append(out, contracts.Diagnostic{
-					RuleID: contracts.RuleBespokeEventSource, File: f.Rel, Line: lineNo,
-					Message: "bespoke EventSource: server pushes belong on the shared /__gofastr/sse bus",
-					Snippet: strings.TrimSpace(lines[i]),
-				})
-			}
+		if body, ok := p.Source(f.Rel); ok {
+			out = append(out, scanRenderingAppFile(p, f.Rel, body)...)
 		}
 	}
+	out = append(out, scanRenderingScripts(p)...)
+	out = append(out, scanRenderingStyles(p)...)
+	out = append(out, checkStyleGenFreshness(p)...)
+	out = append(out, checkOwnedStyles(p)...)
+	out = append(out, checkInlineScripts(p)...)
+	out = append(out, checkInlineStyles(p)...)
+	out = append(out, checkStyleTokens(p)...)
+	return out, nil
+}
+
+func scanRenderingAppFile(p *contracts.Pass, rel string, body []byte) []contracts.Diagnostic {
+	lines := strings.Split(string(body), "\n")
+	scan := strings.Split(stripComments(string(body)), "\n")
+	ownsStyling := hasPrefixAny(rel, designSystemPrefixes)
+	devSurface := hasPrefixAny(rel, devOnlyPrefixes)
+	ownTheme := hasPrefixAny(rel, ownThemePrefixes)
+	var out []contracts.Diagnostic
+	var dark darkScheme
+	if ownsStyling && !devSurface {
+		out = append(out, checkGoPhysicalSides(p, rel, body, lines)...)
+	}
+	for i, line := range scan {
+		lineNo := i + 1
+		if ownsStyling {
+			out = append(out, checkDesignSystemLine(rel, lineNo, line, lines[i], devSurface, ownTheme, dark.line(line))...)
+		}
+		if strings.ContainsAny(line, ":@<") || strings.Contains(line, "location") || strings.Contains(line, "EventSource") {
+			out = append(out, checkAppSurfaceLine(rel, lineNo, line, lines[i], ownsStyling, devSurface)...)
+		}
+	}
+	return out
+}
+
+func checkDesignSystemLine(rel string, lineNo int, line, orig string, devSurface, ownTheme bool, inDark []bool) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	if strings.Contains(line, ":") || strings.Contains(line, `",`) {
+		out = append(out, checkHardcodedTokenValues(rel, lineNo, line, orig)...)
+	}
+	if strings.Contains(line, "var(") {
+		out = append(out, checkFallbackDrift(rel, lineNo, line, orig, ownTheme, inDark)...)
+	}
+	decls := scanCSSDeclarations(line)
+	out = append(out, checkBareThemeLiterals(rel, lineNo, decls, orig, devSurface)...)
+	if !devSurface {
+		out = append(out, checkFlexReverse(rel, lineNo, decls, orig)...)
+	}
+	return out
+}
+
+func checkAppSurfaceLine(rel string, lineNo int, line, orig string, ownsStyling, devSurface bool) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	if !ownsStyling {
+		if d, ok := bespokeCSSDiag(rel, lineNo, line, orig); ok {
+			out = append(out, d)
+		}
+	}
+	if !devSurface && reHardNav.MatchString(line) {
+		out = append(out, hardNavDiag(rel, lineNo, orig))
+	}
+	if !devSurface && reEventSource.MatchString(line) {
+		out = append(out, eventSourceDiag(rel, lineNo, orig))
+	}
+	return out
+}
+
+func bespokeCSSDiag(rel string, lineNo int, line, orig string) (contracts.Diagnostic, bool) {
+	trigger := looksLikeCSS(line)
+	isStyle := reStyleTag.MatchString(line)
+	if trigger == "" && !isStyle {
+		return contracts.Diagnostic{}, false
+	}
+	what, detail := "a CSS rule", fmt.Sprintf(": matched `%s`", clipTrigger(trigger))
+	if isStyle {
+		what, detail = "a <style> block", ""
+	}
+	return contracts.Diagnostic{
+		RuleID: contracts.RuleBespokeCSS, File: rel, Line: lineNo,
+		Message: fmt.Sprintf("%s is defined outside the design system%s", what, detail),
+		Snippet: strings.TrimSpace(orig),
+	}, true
+}
+
+func hardNavDiag(rel string, lineNo int, orig string) contracts.Diagnostic {
+	return contracts.Diagnostic{
+		RuleID: contracts.RuleHardNavigation, File: rel, Line: lineNo,
+		Message: "full page load used to navigate: scroll position, focus, and every open island are discarded",
+		Snippet: strings.TrimSpace(orig),
+	}
+}
+
+func eventSourceDiag(rel string, lineNo int, orig string) contracts.Diagnostic {
+	return contracts.Diagnostic{
+		RuleID: contracts.RuleBespokeEventSource, File: rel, Line: lineNo,
+		Message: "bespoke EventSource: server pushes belong on the shared /__gofastr/sse bus",
+		Snippet: strings.TrimSpace(orig),
+	}
+}
+
+func scanRenderingScripts(p *contracts.Pass) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
 	for _, f := range p.ScriptFiles() {
 		if hasPrefixAny(f.Rel, devOnlyPrefixes) || hasPrefixAny(f.Rel, navOwnerScriptPrefixes) {
 			continue
@@ -237,23 +265,20 @@ func runRendering(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 		lines := strings.Split(string(body), "\n")
 		for i, line := range strings.Split(stripScriptComments(string(body)), "\n") {
 			if reHardNav.MatchString(line) || reHardNavBare.MatchString(line) {
-				out = append(out, contracts.Diagnostic{
-					RuleID: contracts.RuleHardNavigation, File: f.Rel, Line: i + 1,
-					Message: "full page load used to navigate: scroll position, focus, and every open island are discarded",
-					Snippet: strings.TrimSpace(lines[i]),
-				})
+				out = append(out, hardNavDiag(f.Rel, i+1, lines[i]))
 			}
 			if reEventSource.MatchString(line) {
-				out = append(out, contracts.Diagnostic{
-					RuleID: contracts.RuleBespokeEventSource, File: f.Rel, Line: i + 1,
-					Message: "bespoke EventSource: server pushes belong on the shared /__gofastr/sse bus",
-					Snippet: strings.TrimSpace(lines[i]),
-				})
+				out = append(out, eventSourceDiag(f.Rel, i+1, lines[i]))
 			}
 		}
 	}
+	return out
+}
+
+func scanRenderingStyles(p *contracts.Pass) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
 	for _, f := range p.StyleFiles() {
-		if slices.Contains(strings.Split(f.Rel, "/"), "testdata") {
+		if inTestdataPath(f.Rel) {
 			continue
 		}
 		ownsStyling := hasPrefixAny(f.Rel, designSystemPrefixes)
@@ -264,76 +289,72 @@ func runRendering(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 		if !ok {
 			continue
 		}
-		clean := blankCSSCommentsAndStrings(string(body))
-		if ownsStyling {
-			if !hasPrefixAny(f.Rel, devOnlyPrefixes) {
-				out = append(out, scanPhysicalSides(f.Rel, clean, strings.Split(string(body), "\n"), nil, nil)...)
-			}
-			continue
+		out = append(out, scanOneStyleFile(f.Rel, string(body), ownsStyling)...)
+	}
+	return out
+}
+
+func scanOneStyleFile(rel, body string, ownsStyling bool) []contracts.Diagnostic {
+	clean := blankCSSCommentsAndStrings(body)
+	if ownsStyling {
+		if hasPrefixAny(rel, devOnlyPrefixes) {
+			return nil
 		}
-		if stylesheetOnlyCustomProperties(clean) {
-			continue
-		}
-		for i, line := range strings.Split(clean, "\n") {
-			if strings.TrimSpace(line) == "" {
-				continue
-			}
-			out = append(out, contracts.Diagnostic{
-				RuleID: contracts.RuleOwnerlessStylesheet, File: f.Rel, Line: i + 1,
+		return scanPhysicalSides(rel, clean, strings.Split(body, "\n"), nil, nil)
+	}
+	if stylesheetOnlyCustomProperties(clean) {
+		return nil
+	}
+	for i, line := range strings.Split(clean, "\n") {
+		if strings.TrimSpace(line) != "" {
+			return []contracts.Diagnostic{{
+				RuleID: contracts.RuleOwnerlessStylesheet, File: rel, Line: i + 1,
 				Message: fmt.Sprintf("%s has no owner; rename it to <name>.style.css beside the layout, screen or component it styles (app.style.css for page-wide classes) and run gofastr gen styles",
-					path.Base(f.Rel)),
-			})
-			break
+					path.Base(rel)),
+			}}
 		}
 	}
-	out = append(out, checkStyleGenFreshness(p)...)
-	out = append(out, checkOwnedStyles(p)...)
-	out = append(out, checkInlineScripts(p)...)
-	out = append(out, checkInlineStyles(p)...)
-	out = append(out, checkStyleTokens(p)...)
-	return out, nil
+	return nil
+}
+
+func generatedStyleSibling(base string) (string, bool) {
+	if stem, ok := strings.CutSuffix(base, ".style.css"); ok {
+		return ownstyle.GeneratedFileName(stem), true
+	}
+	if stem, ok := strings.CutSuffix(base, ".tokens.css"); ok {
+		return ownstyle.GeneratedTokensFileName(stem), true
+	}
+	return "", false
 }
 
 func checkStyleGenFreshness(p *contracts.Pass) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	for _, f := range p.StyleFiles() {
-		base := path.Base(f.Rel)
-		if slices.Contains(strings.Split(f.Rel, "/"), "testdata") {
+		if inTestdataPath(f.Rel) {
 			continue
 		}
-		var genName string
-		switch {
-		case strings.HasSuffix(base, ".style.css"):
-			genName = ownstyle.GeneratedFileName(strings.TrimSuffix(base, ".style.css"))
-		case strings.HasSuffix(base, ".tokens.css"):
-			genName = ownstyle.GeneratedTokensFileName(strings.TrimSuffix(base, ".tokens.css"))
-		default:
+		base := path.Base(f.Rel)
+		genName, ok := generatedStyleSibling(base)
+		if !ok {
 			continue
 		}
 		css, ok := p.Source(f.Rel)
 		if !ok {
 			continue
 		}
-		genRel := path.Join(path.Dir(f.Rel), genName)
-		gen, hasGen := p.Source(genRel)
+		gen, hasGen := p.Source(path.Join(path.Dir(f.Rel), genName))
 		if !hasGen {
 			out = append(out, contracts.Diagnostic{
-				RuleID: contracts.RuleStaleStyleSource,
-				File:   f.Rel,
-				Line:   1,
-				Message: fmt.Sprintf("%s has no generated sibling %s; run gofastr gen styles",
-					base, genName),
+				RuleID: contracts.RuleStaleStyleSource, File: f.Rel, Line: 1,
+				Message: fmt.Sprintf("%s has no generated sibling %s; run gofastr gen styles", base, genName),
 			})
 			continue
 		}
 		cssBody := bom.Trim(codegen.StripMarker(f.Rel, string(css)))
 		if got, hasHash := generatedSourceHash(gen); !hasHash || got != ownstyle.SourceHash(cssBody) {
 			out = append(out, contracts.Diagnostic{
-				RuleID: contracts.RuleStaleStyleSource,
-				File:   f.Rel,
-				Line:   1,
-				Message: fmt.Sprintf("%s changed since its Go was generated; run gofastr gen styles",
-					base),
+				RuleID: contracts.RuleStaleStyleSource, File: f.Rel, Line: 1,
+				Message: fmt.Sprintf("%s changed since its Go was generated; run gofastr gen styles", base),
 			})
 		}
 	}
@@ -349,49 +370,70 @@ func generatedSourceHash(gen []byte) (hash string, ok bool) {
 	return "", false
 }
 
+type cssCustomPropScan struct {
+	start, parens, brackets, valueBraces int
+	custom                               bool
+}
+
+func (s *cssCustomPropScan) step(clean string, i int) bool {
+	c := clean[i]
+	s.parens, s.brackets = stepCSSBrackets(c, s.parens, s.brackets)
+	if s.parens != 0 || s.brackets != 0 {
+		return true
+	}
+	switch c {
+	case ':':
+		if strings.HasPrefix(strings.TrimSpace(clean[s.start:i]), "--") {
+			s.custom = true
+		}
+	case '{':
+		if s.custom {
+			s.valueBraces++
+		} else {
+			s.start = i + 1
+		}
+	case ';', '}':
+		return s.endDecl(clean, i, c)
+	}
+	return true
+}
+
+func (s *cssCustomPropScan) endDecl(clean string, i int, c byte) bool {
+	if s.valueBraces > 0 {
+		if c == '}' {
+			s.valueBraces--
+		}
+		return true
+	}
+	if strings.TrimSpace(clean[s.start:i]) != "" && !s.custom {
+		return false
+	}
+	s.start, s.custom = i+1, false
+	return true
+}
+
 func stylesheetOnlyCustomProperties(clean string) bool {
-	start, parens, brackets, valueBraces := 0, 0, 0, 0
-	custom := false
+	var s cssCustomPropScan
 	for i := range len(clean) {
-		c := clean[i]
-		switch c {
-		case '(':
-			parens++
-		case ')':
-			parens--
-		case '[':
-			brackets++
-		case ']':
-			brackets--
-		}
-		if parens != 0 || brackets != 0 {
-			continue
-		}
-		switch c {
-		case ':':
-			if strings.HasPrefix(strings.TrimSpace(clean[start:i]), "--") {
-				custom = true
-			}
-		case '{':
-			if custom {
-				valueBraces++
-			} else {
-				start = i + 1
-			}
-		case ';', '}':
-			if valueBraces > 0 {
-				if c == '}' {
-					valueBraces--
-				}
-				continue
-			}
-			if strings.TrimSpace(clean[start:i]) != "" && !custom {
-				return false
-			}
-			start, custom = i+1, false
+		if !s.step(clean, i) {
+			return false
 		}
 	}
-	return strings.TrimSpace(clean[start:]) == ""
+	return strings.TrimSpace(clean[s.start:]) == ""
+}
+
+func stepCSSBrackets(c byte, parens, brackets int) (int, int) {
+	switch c {
+	case '(':
+		parens++
+	case ')':
+		parens--
+	case '[':
+		brackets++
+	case ']':
+		brackets--
+	}
+	return parens, brackets
 }
 
 func checkStyleTokens(p *contracts.Pass) []contracts.Diagnostic {
@@ -399,49 +441,49 @@ func checkStyleTokens(p *contracts.Pass) []contracts.Diagnostic {
 	if len(files) == 0 {
 		return nil
 	}
-	declared := map[string]bool{}
-	cleaned := make(map[string]string, len(files))
-	for _, f := range files {
-		body, ok := p.Source(f.Rel)
-		if !ok {
-			continue
-		}
-		clean := blankCSSCommentsAndStrings(string(body))
-		cleaned[f.Rel] = clean
-		collectDeclared(clean, declared)
-	}
-	known := make(map[string]bool)
+	declared, cleaned := collectStyleFileTokens(p, files)
 	names := style.TokenNames()
+	known := make(map[string]bool, len(names))
 	for _, n := range names {
 		known[n] = true
 	}
-
 	var out []contracts.Diagnostic
 	for _, f := range files {
-		if isOwnedStylePath(f.Rel) {
+		if !isOwnedStylePath(f.Rel) {
+			out = append(out, checkFileStyleTokens(p, f.Rel, cleaned[f.Rel], declared, known, names)...)
+		}
+	}
+	return out
+}
+
+func collectStyleFileTokens(p *contracts.Pass, files []contracts.SourceFile) (map[string]bool, map[string]string) {
+	declared := map[string]bool{}
+	cleaned := make(map[string]string, len(files))
+	for _, f := range files {
+		if body, ok := p.Source(f.Rel); ok {
+			clean := blankCSSCommentsAndStrings(string(body))
+			cleaned[f.Rel] = clean
+			collectDeclared(clean, declared)
+		}
+	}
+	return declared, cleaned
+}
+
+func checkFileStyleTokens(p *contracts.Pass, rel, clean string, declared, known map[string]bool, names []string) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	for _, loc := range reVarRef.FindAllStringSubmatchIndex(clean, -1) {
+		name := clean[loc[2]:loc[3]]
+		if varRefHasFallback(clean, loc[3]) || declared[name] || runtimeOwnedPrefix(name) || known[name] {
 			continue
 		}
-		clean := cleaned[f.Rel]
-		for _, loc := range reVarRef.FindAllStringSubmatchIndex(clean, -1) {
-			name := clean[loc[2]:loc[3]]
-			if varRefHasFallback(clean, loc[3]) ||
-				declared[name] ||
-				runtimeOwnedPrefix(name) ||
-				known[name] {
-				continue
-			}
-			msg := fmt.Sprintf("theme emits no `--%s`", name)
-			if fix, ok := closestToken(name, names); ok {
-				msg += fmt.Sprintf("; did you mean `--%s`?", fix)
-			}
-			out = append(out, contracts.Diagnostic{
-				RuleID:  contracts.RuleUnknownThemeToken,
-				File:    f.Rel,
-				Line:    1 + strings.Count(clean[:loc[0]], "\n"),
-				Message: msg,
-				Snippet: p.Line(f.Rel, 1+strings.Count(clean[:loc[0]], "\n")),
-			})
+		msg := fmt.Sprintf("theme emits no `--%s`", name)
+		if fix, ok := closestToken(name, names); ok {
+			msg += fmt.Sprintf("; did you mean `--%s`?", fix)
 		}
+		line := 1 + strings.Count(clean[:loc[0]], "\n")
+		out = append(out, contracts.Diagnostic{
+			RuleID: contracts.RuleUnknownThemeToken, File: rel, Line: line, Message: msg, Snippet: p.Line(rel, line),
+		})
 	}
 	return out
 }
@@ -452,9 +494,11 @@ func runtimeOwnedPrefix(name string) bool {
 		strings.HasPrefix(name, "cui-") || strings.HasPrefix(name, "hui-")
 }
 
-var reCSSCustomProp = regexp.MustCompile(`--([A-Za-z0-9_-]+)\s*:`)
-
-var reAtProperty = regexp.MustCompile(`(?i)@property\s+--([A-Za-z0-9_-]+)`)
+var (
+	reCSSCustomProp = regexp.MustCompile(`--([A-Za-z0-9_-]+)\s*:`)
+	reAtProperty    = regexp.MustCompile(`(?i)@property\s+--([A-Za-z0-9_-]+)`)
+	reVarRef        = regexp.MustCompile(`(?i)var\(\s*--([A-Za-z0-9_-]+)`)
+)
 
 func collectDeclared(clean string, into map[string]bool) {
 	for _, m := range reAtProperty.FindAllStringSubmatch(clean, -1) {
@@ -462,29 +506,28 @@ func collectDeclared(clean string, into map[string]bool) {
 	}
 	var brace, paren, pos int
 	for _, m := range reCSSCustomProp.FindAllStringSubmatchIndex(clean, -1) {
-		for ; pos < m[0]; pos++ {
-			switch clean[pos] {
-			case '{':
-				brace++
-			case '}':
-				if brace > 0 {
-					brace--
-				}
-			case '(':
-				paren++
-			case ')':
-				if paren > 0 {
-					paren--
-				}
-			}
-		}
+		brace, paren, pos = advanceCSSDepth(clean, pos, m[0], brace, paren)
 		if brace > 0 && paren == 0 {
 			into[clean[m[2]:m[3]]] = true
 		}
 	}
 }
 
-var reVarRef = regexp.MustCompile(`(?i)var\(\s*--([A-Za-z0-9_-]+)`)
+func advanceCSSDepth(clean string, pos, limit, brace, paren int) (int, int, int) {
+	for ; pos < limit; pos++ {
+		switch clean[pos] {
+		case '{':
+			brace++
+		case '}':
+			brace = max(brace-1, 0)
+		case '(':
+			paren++
+		case ')':
+			paren = max(paren-1, 0)
+		}
+	}
+	return brace, paren, pos
+}
 
 func varRefHasFallback(s string, i int) bool {
 	depth := 1 // already inside the var( the name belongs to
@@ -508,63 +551,58 @@ func varRefHasFallback(s string, i int) bool {
 func blankCSSCommentsAndStrings(src string) string {
 	var b strings.Builder
 	b.Grow(len(src))
-	const (
-		stText = iota
-		stComment
-		stSingle
-		stDouble
-	)
-	state := stText
 	for i := 0; i < len(src); i++ {
+		switch c := src[i]; {
+		case c == '/' && i+1 < len(src) && src[i+1] == '*':
+			i = blankCSSComment(&b, src, i)
+		case c == '"' || c == '\'':
+			i = blankCSSQuoted(&b, src, i, c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+func blankCSSComment(b *strings.Builder, src string, i int) int {
+	b.WriteString("  ")
+	for i += 2; i < len(src); i++ {
+		if src[i] == '*' && i+1 < len(src) && src[i+1] == '/' {
+			b.WriteString("  ")
+			return i + 1
+		}
+		if src[i] == '\n' {
+			b.WriteByte('\n')
+		} else {
+			b.WriteByte(' ')
+		}
+	}
+	return len(src) - 1
+}
+
+func blankCSSQuoted(b *strings.Builder, src string, i int, quote byte) int {
+	b.WriteByte(' ')
+	for i++; i < len(src); i++ {
 		c := src[i]
-		switch state {
-		case stText:
-			switch {
-			case c == '/' && i+1 < len(src) && src[i+1] == '*':
-				b.WriteString("  ")
-				i++
-				state = stComment
-			case c == '"':
-				b.WriteByte(' ')
-				state = stDouble
-			case c == '\'':
-				b.WriteByte(' ')
-				state = stSingle
-			default:
-				b.WriteByte(c)
-			}
-		case stComment:
-			if c == '*' && i+1 < len(src) && src[i+1] == '/' {
-				b.WriteString("  ")
-				i++
-				state = stText
-			} else if c == '\n' {
+		if c == '\\' && i+1 < len(src) {
+			b.WriteByte(' ')
+			if src[i+1] == '\n' {
 				b.WriteByte('\n')
 			} else {
 				b.WriteByte(' ')
 			}
-		default: // stSingle / stDouble
-			switch {
-			case c == '\\' && i+1 < len(src):
-				b.WriteByte(' ')
-				if src[i+1] == '\n' {
-					b.WriteByte('\n')
-				} else {
-					b.WriteByte(' ')
-				}
-				i++
-			case state == stDouble && c == '"', state == stSingle && c == '\'':
-				b.WriteByte(' ')
-				state = stText
-			case c == '\n': // unescaped newline: bad-string recovery
-				b.WriteByte('\n')
-				state = stText
-			default:
-				b.WriteByte(' ')
-			}
+			i++
+		} else if c == quote {
+			b.WriteByte(' ')
+			return i
+		} else if c == '\n' { // unescaped newline: bad-string recovery
+			b.WriteByte('\n')
+			return i
+		} else {
+			b.WriteByte(' ')
 		}
 	}
-	return b.String()
+	return len(src) - 1
 }
 
 func closestToken(name string, names []string) (string, bool) {
@@ -577,20 +615,13 @@ func closestToken(name string, names []string) (string, bool) {
 	return best, best != ""
 }
 
-var propTokenCategories = ownstyle.PropTokenCategories
-
-var tokenPropAlternation = func() string {
-	props := make([]string, 0, len(propTokenCategories))
-	for p := range propTokenCategories {
-		props = append(props, p)
-	}
-	slices.Sort(props)
-	return strings.Join(props, "|")
-}()
-
 var (
-	reTokenValueCSS = regexp.MustCompile(
-		notPropChar + `(` + tokenPropAlternation + `)\s*:\s*([^;{}"'` + "`" + `\n]*)`)
+	propTokenCategories  = ownstyle.PropTokenCategories
+	tokenPropAlternation = func() string {
+		props := sortedKeys(propTokenCategories)
+		return strings.Join(props, "|")
+	}()
+	reTokenValueCSS  = regexp.MustCompile(notPropChar + `(` + tokenPropAlternation + `)\s*:\s*([^;{}"'` + "`" + `\n]*)`)
 	reTokenValuePair = regexp.MustCompile(`"(` + tokenPropAlternation + `)"\s*,\s*"([^"]*)"`)
 )
 
@@ -608,56 +639,57 @@ var tokenValueIndex = sync.OnceValue(func() map[string][]string {
 
 func checkHardcodedTokenValues(rel string, lineNo int, scan, orig string) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
-	report := func(prop, raw string) {
-		val := strings.TrimSpace(raw)
-		if rest, ok := strings.CutSuffix(val, "!important"); ok {
-			val = strings.TrimSpace(rest)
-		}
-		if val == "" || strings.Contains(val, "{") ||
-			strings.Contains(strings.ToLower(val), "var(") {
-			return
-		}
-		cats := propTokenCategories[prop]
-		allowed := map[string]bool{}
-		for _, c := range cats {
-			allowed[c] = true
-		}
-		var toks []string
-		for _, k := range tokenValueIndex()[strings.ToLower(val)] {
-			if allowed[style.TokenCategory(k)] {
-				toks = append(toks, k)
-			}
-		}
-		if len(toks) == 0 {
-			return
-		}
-		slices.Sort(toks)
-		dashed := make([]string, len(toks))
-		for i, k := range toks {
-			dashed[i] = "--" + k
-		}
-		first := toks[0]
-		ref := "{" + style.TokenCategory(first) + "." + strings.TrimPrefix(first, style.TokenCategory(first)+"-") + "}"
-		out = append(out, contracts.Diagnostic{
-			RuleID: contracts.RuleHardcodedTokenValue,
-			File:   rel,
-			Line:   lineNo,
-			Message: fmt.Sprintf("%s: %s is the declared value of %s; write var(--%s) (or the %s builder reference) so a token change reaches it",
-				prop, val, strings.Join(dashed, " / "), first, ref),
-			Snippet: strings.TrimSpace(orig),
-		})
-	}
 	if strings.Contains(scan, ":") {
 		for _, m := range reTokenValueCSS.FindAllStringSubmatch(scan, -1) {
-			report(m[1], m[2])
+			if d, ok := hardcodedTokenDiag(rel, lineNo, m[1], m[2], orig); ok {
+				out = append(out, d)
+			}
 		}
 	}
 	if strings.Contains(scan, `",`) {
 		for _, m := range reTokenValuePair.FindAllStringSubmatch(scan, -1) {
-			report(m[1], m[2])
+			if d, ok := hardcodedTokenDiag(rel, lineNo, m[1], m[2], orig); ok {
+				out = append(out, d)
+			}
 		}
 	}
 	return out
+}
+
+func hardcodedTokenDiag(rel string, lineNo int, prop, raw, orig string) (contracts.Diagnostic, bool) {
+	val := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), "!important"))
+	if val == "" || strings.Contains(val, "{") || strings.Contains(strings.ToLower(val), "var(") {
+		return contracts.Diagnostic{}, false
+	}
+	toks := matchingTokensForProp(prop, val)
+	if len(toks) == 0 {
+		return contracts.Diagnostic{}, false
+	}
+	slices.Sort(toks)
+	dashed := make([]string, len(toks))
+	for i, k := range toks {
+		dashed[i] = "--" + k
+	}
+	first := toks[0]
+	cat := style.TokenCategory(first)
+	ref := "{" + cat + "." + strings.TrimPrefix(first, cat+"-") + "}"
+	return contracts.Diagnostic{
+		RuleID: contracts.RuleHardcodedTokenValue, File: rel, Line: lineNo,
+		Message: fmt.Sprintf("%s: %s is the declared value of %s; write var(--%s) (or the %s builder reference) so a token change reaches it",
+			prop, val, strings.Join(dashed, " / "), first, ref),
+		Snippet: strings.TrimSpace(orig),
+	}, true
+}
+
+func matchingTokensForProp(prop, val string) []string {
+	cats := propTokenCategories[prop]
+	var toks []string
+	for _, k := range tokenValueIndex()[strings.ToLower(val)] {
+		if slices.Contains(cats, style.TokenCategory(k)) {
+			toks = append(toks, k)
+		}
+	}
+	return toks
 }
 
 func hasPrefixAny(rel string, prefixes []string) bool {
@@ -669,7 +701,7 @@ func hasPrefixAny(rel string, prefixes []string) bool {
 	return false
 }
 
-func checkInlineScripts(p *contracts.Pass) []contracts.Diagnostic {
+func checkInlineCSP(p *contracts.Pass, scan func(*token.FileSet, *ast.File, string, []byte) *check.Result, emit func(rel string, line int) contracts.Diagnostic) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	for _, f := range p.AppFiles() {
 		if !strings.HasSuffix(f.Rel, ".go") {
@@ -683,60 +715,40 @@ func checkInlineScripts(p *contracts.Pass) []contracts.Diagnostic {
 		if !ok {
 			continue
 		}
-		res := check.ScanInlineScriptsIn(p.FileSet(), file, f.Abs, raw)
-		if res == nil {
-			continue // file opted out with //check-csp:ignore-file
-		}
-		for _, v := range res.Violations {
-			out = append(out, contracts.Diagnostic{
-				RuleID:  contracts.RuleInlineScript,
-				File:    f.Rel,
-				Line:    v.Line,
-				Message: "script element with an inline body: a strict CSP refuses to execute it, so the page ships and the script silently never runs",
-				Snippet: p.Line(f.Rel, v.Line),
-			})
+		if res := scan(p.FileSet(), file, f.Abs, raw); res != nil {
+			for _, v := range res.Violations {
+				out = append(out, emit(f.Rel, v.Line))
+			}
 		}
 	}
 	return out
+}
+
+func checkInlineScripts(p *contracts.Pass) []contracts.Diagnostic {
+	return checkInlineCSP(p, check.ScanInlineScriptsIn, func(rel string, line int) contracts.Diagnostic {
+		return contracts.Diagnostic{
+			RuleID: contracts.RuleInlineScript, File: rel, Line: line,
+			Message: "script element with an inline body: a strict CSP refuses to execute it, so the page ships and the script silently never runs",
+			Snippet: p.Line(rel, line),
+		}
+	})
 }
 
 func checkInlineStyles(p *contracts.Pass) []contracts.Diagnostic {
-	var out []contracts.Diagnostic
-	for _, f := range p.AppFiles() {
-		if !strings.HasSuffix(f.Rel, ".go") {
-			continue
+	return checkInlineCSP(p, check.ScanInlineStylesIn, func(rel string, line int) contracts.Diagnostic {
+		return contracts.Diagnostic{
+			RuleID: contracts.RuleInlineStyle, File: rel, Line: line,
+			Message: "inline style attribute: it outranks every stylesheet rule and is blocked under a strict CSP",
 		}
-		file, ok := p.AST(f.Rel)
-		if !ok {
-			continue
-		}
-		raw, ok := p.Source(f.Rel)
-		if !ok {
-			continue
-		}
-		res := check.ScanInlineStylesIn(p.FileSet(), file, f.Abs, raw)
-		if res == nil {
-			continue // file opted out with //check-csp:ignore-file
-		}
-		for _, v := range res.Violations {
-			out = append(out, contracts.Diagnostic{
-				RuleID:  contracts.RuleInlineStyle,
-				File:    f.Rel,
-				Line:    v.Line,
-				Message: "inline style attribute: it outranks every stylesheet rule and is blocked under a strict CSP",
-			})
-		}
-	}
-	return out
+	})
 }
 
-var driftCategories = map[string]bool{"spacing": true, "radii": true, "stroke": true, "leading": true, "tracking": true, "opacity": true, "text": true, "duration": true}
-
-var colourCategories = map[string]bool{"color": true, "tk": true}
-
-var ownThemePrefixes = []string{"battery/desktop/ui/"}
-
-var colourKeywords = map[string]bool{"currentcolor": true, "transparent": true, "inherit": true, "initial": true, "unset": true, "revert": true, "revert-layer": true}
+var (
+	driftCategories  = map[string]bool{"spacing": true, "radii": true, "stroke": true, "leading": true, "tracking": true, "opacity": true, "text": true, "duration": true}
+	colourCategories = map[string]bool{"color": true, "tk": true}
+	ownThemePrefixes = []string{"battery/desktop/ui/"}
+	colourKeywords   = map[string]bool{"currentcolor": true, "transparent": true, "inherit": true, "initial": true, "unset": true, "revert": true, "revert-layer": true}
+)
 
 type schemeTokens struct{ light, dark map[string]string }
 
@@ -764,11 +776,7 @@ func normHex(v string) string {
 	}
 	v = strings.ToUpper(v)
 	if len(v) == 4 {
-		long := []byte{'#'}
-		for _, c := range []byte(v[1:]) {
-			long = append(long, c, c)
-		}
-		v = string(long)
+		return string([]byte{'#', v[1], v[1], v[2], v[2], v[3], v[3]})
 	}
 	return v
 }
@@ -821,39 +829,42 @@ func (d *darkScheme) line(s string) []bool {
 	return dark
 }
 
-var reVarFallback = regexp.MustCompile(`var\(\s*--([A-Za-z0-9_-]+)\s*,\s*([^(),]+?)\s*\)`)
+var (
+	reVarFallback    = regexp.MustCompile(`var\(\s*--([A-Za-z0-9_-]+)\s*,\s*([^(),]+?)\s*\)`)
+	reColourFallback = regexp.MustCompile(`var\(\s*--((?:color|tk)-[A-Za-z0-9_-]+)\s*,\s*([^()]*?(?:\([^()]*\))?)\s*\)`)
+)
 
-var reColourFallback = regexp.MustCompile(`var\(\s*--((?:color|tk)-[A-Za-z0-9_-]+)\s*,\s*([^()]*?(?:\([^()]*\))?)\s*\)`)
+func fallbackDriftDiag(rel string, lineNo int, orig, name, fallback, declared, scheme string) contracts.Diagnostic {
+	return contracts.Diagnostic{
+		RuleID: contracts.RuleFallbackDrift, File: rel, Line: lineNo,
+		Message: fmt.Sprintf("var(--%s, %s): the theme declares --%s as %s%s, so a themed page renders %s and the fallback teaches a value that does not exist; write var(--%s, %s)",
+			name, fallback, name, declared, scheme, declared, name, declared),
+		Snippet: strings.TrimSpace(orig),
+	}
+}
 
 func checkFallbackDrift(rel string, lineNo int, scan, orig string, ownTheme bool, dark []bool) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
-	report := func(name, fallback, declared, scheme string) {
-		out = append(out, contracts.Diagnostic{
-			RuleID: contracts.RuleFallbackDrift,
-			File:   rel,
-			Line:   lineNo,
-			Message: fmt.Sprintf("var(--%s, %s): the theme declares --%s as %s%s, so a themed page renders %s and the fallback teaches a value that does not exist; write var(--%s, %s)",
-				name, fallback, name, declared, scheme, declared, name, declared),
-			Snippet: strings.TrimSpace(orig),
-		})
-	}
 	for _, m := range reVarFallback.FindAllStringSubmatch(scan, -1) {
 		name, fallback := m[1], strings.TrimSpace(m[2])
-		declared, ok := declaredTokenValues()[name]
-		if !driftCategories[style.TokenCategory(name)] || !ok || ownstyle.SameScaleValue(fallback, declared) {
-			continue
+		if declared, ok := declaredTokenValues()[name]; driftCategories[style.TokenCategory(name)] && ok && !ownstyle.SameScaleValue(fallback, declared) {
+			out = append(out, fallbackDriftDiag(rel, lineNo, orig, name, fallback, declared, ""))
 		}
-		report(name, fallback, declared, "")
 	}
 	if ownTheme {
 		return out
 	}
+	return append(out, checkColourFallbacks(rel, lineNo, scan, orig, dark)...)
+}
+
+func checkColourFallbacks(rel string, lineNo int, scan, orig string, dark []bool) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
 	for _, ix := range reColourFallback.FindAllStringSubmatchIndex(scan, -1) {
 		name, fallback := scan[ix[2]:ix[3]], strings.TrimSpace(scan[ix[4]:ix[5]])
-		inDark := ix[0] < len(dark) && dark[ix[0]]
 		if !colourCategories[style.TokenCategory(name)] || strings.HasPrefix(fallback, "var(") || strings.Contains(fallback, `"`) {
 			continue
 		}
+		inDark := ix[0] < len(dark) && dark[ix[0]]
 		want, fine := colourFallback(name, fallback, inDark)
 		if fine {
 			continue
@@ -862,7 +873,7 @@ func checkFallbackDrift(rel string, lineNo int, scan, orig string, ownTheme bool
 		if inDark {
 			scheme = " in this dark-scheme block"
 		}
-		report(name, fallback, want, scheme)
+		out = append(out, fallbackDriftDiag(rel, lineNo, orig, name, fallback, want, scheme))
 	}
 	return out
 }

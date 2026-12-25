@@ -122,51 +122,36 @@ func RenderAppSpecMain(bp appspec.AppSpec) string {
 
 func writeAppSpecMainImports(sb *strings.Builder, bp appspec.AppSpec, p appSpecMainPlan) {
 	sb.WriteString("package main\n\n")
-	sb.WriteString("import (\n")
-	if p.hasSeed {
-		sb.WriteString("\t\"context\"\n")
+	hasDB := p.driver != "" || p.dbURL != ""
+	std := []importSpec{
+		impIf(p.hasSeed, "context"),
+		imp("database/sql"),
+		imp("fmt"),
+		impIf(len(appSpecConfiguredFontFamilies(bp.App.Theme)) > 0, "log"),
+		imp("os"),
+		impIf(p.hasSeed, "strings"),
 	}
-	sb.WriteString("\t\"database/sql\"\n")
-	sb.WriteString("\t\"fmt\"\n")
-	if len(appSpecConfiguredFontFamilies(bp.App.Theme)) > 0 {
-		sb.WriteString("\t\"log\"\n")
+	third := []importSpec{
+		impAs(true, "uiapp", "github.com/DonaldMurillo/gofastr/core-ui/app"),
+		impIf(p.ownerSeed, "github.com/DonaldMurillo/gofastr/battery/auth"),
+		impIf(bp.App.Admin.Enabled, "github.com/DonaldMurillo/gofastr/battery/admin"),
+		impAs(true, "gflog", "github.com/DonaldMurillo/gofastr/battery/log"),
+		imp("github.com/DonaldMurillo/gofastr/core/dotenv"),
+		impIf(p.ownerSeed, "github.com/DonaldMurillo/gofastr/core/handler"),
+		impIf(hasDB, "github.com/DonaldMurillo/gofastr/core/tracing"),
+		imp("github.com/DonaldMurillo/gofastr/framework"),
+		impIf(p.hasSeed, "github.com/DonaldMurillo/gofastr/framework/filter"),
+		imp("github.com/DonaldMurillo/gofastr/framework/docs/mcptools"),
+		impAs(true, "fwimage", "github.com/DonaldMurillo/gofastr/framework/image"),
+		imp("github.com/DonaldMurillo/gofastr/framework/isolation"),
+		imp("github.com/DonaldMurillo/gofastr/framework/uihost"),
 	}
-	sb.WriteString("\t\"os\"\n")
-	if p.hasSeed {
-		sb.WriteString("\t\"strings\"\n")
-	}
-	sb.WriteString("\n")
-	sb.WriteString("\tuiapp \"github.com/DonaldMurillo/gofastr/core-ui/app\"\n")
-	if p.ownerSeed {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/battery/auth\"\n")
-	}
-	if bp.App.Admin.Enabled {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/battery/admin\"\n")
-	}
-	sb.WriteString("\tgflog \"github.com/DonaldMurillo/gofastr/battery/log\"\n")
-	sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core/dotenv\"\n")
-	if p.ownerSeed {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core/handler\"\n")
-	}
-	if p.driver != "" || p.dbURL != "" {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core/tracing\"\n")
-	}
-	sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework\"\n")
-	if p.hasSeed {
-		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/filter\"\n")
-	}
-	sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/docs/mcptools\"\n")
-	sb.WriteString("\tfwimage \"github.com/DonaldMurillo/gofastr/framework/image\"\n")
-	sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/isolation\"\n")
-	sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/uihost\"\n")
-	if p.driver != "" || p.dbURL != "" {
-		for _, imp := range appSpecDriverImports(p.driver) {
-			sb.WriteString(fmt.Sprintf("\t_ %q\n", imp))
+	if hasDB {
+		for _, d := range appSpecDriverImports(p.driver) {
+			third = append(third, impAs(true, "_", d))
 		}
 	}
-	sb.WriteString("\n")
-	sb.WriteString(fmt.Sprintf("\t%q\n", p.baseImport+"/entities"))
-	sb.WriteString(")\n\n")
+	writeImportGroups(sb, std, third, []importSpec{imp(p.baseImport + "/entities")})
 }
 
 func writeAppSpecMainFunc(sb *strings.Builder, bp appspec.AppSpec, p appSpecMainPlan) {

@@ -18,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/core/unmounted"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
@@ -115,51 +116,15 @@ type liveIntrospectionSection struct {
 
 func (a *App) liveIntrospectionSections() []liveIntrospectionSection {
 	return []liveIntrospectionSection{
-		{
-			name:        "runtime",
-			description: "Process runtime summary: Go version, uptime, CPU cores, goroutine and leak counts (no stacks), memory stats, and registered surface counts.",
-			collect:     a.liveSectionRuntime,
-		},
-		{
-			name:        "readiness",
-			description: "Run registered readiness checks with error details redacted.",
-			collect:     a.liveSectionReadiness,
-		},
-		{
-			name:        "config",
-			description: "Non-secret operational configuration snapshot (app name, role, timeouts, and wiring flags).",
-			collect:     a.liveSectionConfig,
-		},
-		{
-			name:        "routes",
-			description: "Registered HTTP route methods and patterns.",
-			collect:     a.liveSectionRoutes,
-		},
-		{
-			name:        "modules",
-			description: "Registered modules, manifest metadata, enabled state, and surface counts (read-only).",
-			collect:     a.liveSectionModules,
-		},
-		{
-			name:        "plugins",
-			description: "Registered plugin names.",
-			collect:     a.liveSectionPlugins,
-		},
-		{
-			name:        "batteries",
-			description: "Registered batteries, declared dependencies, and initialization state.",
-			collect:     a.liveSectionBatteries,
-		},
-		{
-			name:        "routines",
-			description: "Registered stored routines with dialect, checksum, ledger state, and liveness (no SQL bodies).",
-			collect:     a.liveSectionRoutines,
-		},
-		{
-			name:        "unmounted",
-			description: "Unmounted framework package copies compiled into this binary.",
-			collect:     a.liveSectionUnmounted,
-		},
+		{"runtime", "Process runtime summary: Go version, uptime, CPU cores, goroutine and leak counts (no stacks), memory stats, and registered surface counts.", noCtxSection(a.liveSectionRuntime)},
+		{"readiness", "Run registered readiness checks with error details redacted.", a.readinessSnapshot},
+		{"config", "Non-secret operational configuration snapshot (app name, role, timeouts, and wiring flags).", noCtxSection(a.liveSectionConfig)},
+		{"routes", "Registered HTTP route methods and patterns.", noCtxSection(a.routesSnapshot)},
+		{"modules", "Registered modules, manifest metadata, enabled state, and surface counts (read-only).", noCtxSection(a.modulesSnapshot)},
+		{"plugins", "Registered plugin names.", noCtxSection(a.pluginsSnapshot)},
+		{"batteries", "Registered batteries, declared dependencies, and initialization state.", noCtxSection(a.batteriesSnapshot)},
+		{"routines", "Registered stored routines with dialect, checksum, ledger state, and liveness (no SQL bodies).", a.routinesSnapshot},
+		{"unmounted", "Unmounted framework package copies compiled into this binary.", noCtxSection(a.unmountedSnapshot)},
 	}
 }
 
@@ -198,32 +163,17 @@ func (a *App) registerLiveAdminIntrospection() error {
 }
 
 func (a *App) liveAdminMCPInputSchema() map[string]any {
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"section": map[string]any{
-				"type":        "string",
-				"description": "Diagnostic section to inspect; omit to list available read-only sections.",
-				"enum":        a.liveIntrospectionSectionNames(),
-			},
-		},
-		"additionalProperties": false,
-	}
+	sec := prop("string", "Diagnostic section to inspect; omit to list available read-only sections.")
+	sec["enum"] = a.liveIntrospectionSectionNames()
+	return toolSchema(nil, map[string]any{"section": sec})
 }
 
 func (a *App) registerLiveAdminMCPTool() error {
-	desc := "Read-only, redacted, audited diagnostics for live servers. " +
+	const desc = "Read-only, redacted, audited diagnostics for live servers. " +
 		"Requires an authenticated system administrator. Omit section to discover available sections, " +
 		"or pass a section name to read that diagnostic snapshot."
-	if err := a.MCP.RegisterTool(
-		LiveAdminIntrospectionToolName,
-		desc,
-		a.liveAdminMCPInputSchema(),
-		a.toolLiveAdminIntrospect,
-		readOnlyToolHints(),
-		mcp.WithLaxArgs(),
-		mcp.WithToolGate(a.liveAdminMCPGate),
-	); err != nil {
+	if err := a.MCP.RegisterTool(LiveAdminIntrospectionToolName, desc, a.liveAdminMCPInputSchema(), a.toolLiveAdminIntrospect,
+		readOnlyToolHints(), mcp.WithLaxArgs(), mcp.WithToolGate(a.liveAdminMCPGate)); err != nil {
 		return fmt.Errorf("framework: register MCP live admin introspection tool %q: %w", LiveAdminIntrospectionToolName, err)
 	}
 	return nil
@@ -233,6 +183,11 @@ var (
 	reasonLiveIntrospectForbidden = i18n.Define("error.live_introspection.forbidden", "forbidden")
 	reasonLiveIntrospectNotFound  = i18n.Define("error.live_introspection.not_found", "not found")
 	reasonLiveIntrospectInternal  = i18n.Define("error.live_introspection.internal", "internal server error")
+	liveIntrospectReasons         = map[int]i18n.Phrase{
+		http.StatusUnauthorized: handler.ReasonAuthenticationRequired,
+		http.StatusForbidden:    reasonLiveIntrospectForbidden,
+		http.StatusNotFound:     reasonLiveIntrospectNotFound,
+	}
 )
 
 func (a *App) liveAdminMCPGate(ctx context.Context) error {
@@ -274,8 +229,7 @@ func (a *App) registerLiveAdminHTTPRoutes() {
 
 func (a *App) handleLiveAdminDiscover(w http.ResponseWriter, r *http.Request) {
 	setLiveAdminSecurityHeaders(w)
-	status, reason := a.authorizeLiveAdmin(r.Context())
-	if status != http.StatusOK {
+	if status, reason := a.authorizeLiveAdmin(r.Context()); status != http.StatusOK {
 		a.auditLiveAdminIntrospection(r.Context(), "http", "discover", false, reason)
 		writeLiveAdminHTTPError(w, r, status)
 		return
@@ -286,14 +240,12 @@ func (a *App) handleLiveAdminDiscover(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleLiveAdminSection(w http.ResponseWriter, r *http.Request) {
 	setLiveAdminSecurityHeaders(w)
-	status, reason := a.authorizeLiveAdmin(r.Context())
-	if status != http.StatusOK {
+	if status, reason := a.authorizeLiveAdmin(r.Context()); status != http.StatusOK {
 		a.auditLiveAdminIntrospection(r.Context(), "http", "read", false, reason)
 		writeLiveAdminHTTPError(w, r, status)
 		return
 	}
-	sectionName := strings.TrimSpace(r.PathValue("section"))
-	sec, ok := a.lookupLiveIntrospectionSection(sectionName)
+	sec, ok := a.lookupLiveIntrospectionSection(strings.TrimSpace(r.PathValue("section")))
 	if !ok {
 		a.auditLiveAdminIntrospection(r.Context(), "http", "unknown_section", true, "unknown_section")
 		writeLiveAdminHTTPError(w, r, http.StatusNotFound)
@@ -305,16 +257,11 @@ func (a *App) handleLiveAdminSection(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeLiveAdminHTTPError(w http.ResponseWriter, r *http.Request, status int) {
-	switch status {
-	case http.StatusUnauthorized:
-		handler.WriteError(w, r, handler.Fail(http.StatusUnauthorized, handler.ReasonAuthenticationRequired))
-	case http.StatusForbidden:
-		handler.WriteError(w, r, handler.Fail(http.StatusForbidden, reasonLiveIntrospectForbidden))
-	case http.StatusNotFound:
-		handler.WriteError(w, r, handler.Fail(http.StatusNotFound, reasonLiveIntrospectNotFound))
-	default:
-		handler.WriteError(w, r, handler.Fail(http.StatusInternalServerError, reasonLiveIntrospectInternal))
+	reason, ok := liveIntrospectReasons[status]
+	if !ok {
+		status, reason = http.StatusInternalServerError, reasonLiveIntrospectInternal
 	}
+	handler.WriteError(w, r, handler.Fail(status, reason))
 }
 
 func setLiveAdminSecurityHeaders(w http.ResponseWriter) {
@@ -325,23 +272,19 @@ func setLiveAdminSecurityHeaders(w http.ResponseWriter) {
 func (a *App) writeLiveAdminJSON(w http.ResponseWriter, r *http.Request, payload any) {
 	b, err := json.Marshal(payload)
 	if err != nil {
-		a.Logger().ErrorContext(r.Context(), "live admin introspection encode failed",
-			"error", textsafe.ScrubControlBytes(err.Error()))
+		a.Logger().ErrorContext(r.Context(), "live admin introspection encode failed", "error", textsafe.ScrubControlBytes(err.Error()))
 		writeLiveAdminHTTPError(w, r, http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(b)
-	_, _ = w.Write([]byte("\n"))
+	_, _ = w.Write(append(b, '\n'))
 }
 
 func (a *App) authorizeLiveAdmin(ctx context.Context) (status int, reason string) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			a.Logger().ErrorContext(ctx, "live admin introspection authorization panicked; denying access",
-				"panic", textsafe.Recovered(rec))
-			status = http.StatusForbidden
-			reason = "authorization_unavailable"
+			a.Logger().ErrorContext(ctx, "live admin introspection authorization panicked; denying access", "panic", textsafe.Recovered(rec))
+			status, reason = http.StatusForbidden, "authorization_unavailable"
 		}
 	}()
 	cfg := a.liveAdminIntrospection
@@ -357,13 +300,8 @@ func (a *App) authorizeLiveAdmin(ctx context.Context) (status int, reason string
 	if deciderDenies(ctx) {
 		return http.StatusForbidden, "decider_denied"
 	}
-	if !liveAdminRolesOrScopeAllowed(ctx, cfg) {
+	if !liveAdminRolesOrScopeAllowed(ctx, cfg) || (cfg.Authorize != nil && cfg.Authorize(ctx) != nil) {
 		return http.StatusForbidden, "forbidden"
-	}
-	if cfg.Authorize != nil {
-		if err := cfg.Authorize(ctx); err != nil {
-			return http.StatusForbidden, "forbidden"
-		}
 	}
 	return http.StatusOK, ""
 }
@@ -380,32 +318,20 @@ func liveAdminRolesOrScopeAllowed(ctx context.Context, cfg *LiveAdminIntrospecti
 
 func callerHoldsAnyRole(ctx context.Context, roles []string) bool {
 	held := callerRoles(ctx)
-	for _, r := range roles {
-		if r != "" && slices.Contains(held, r) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(roles, func(r string) bool { return r != "" && slices.Contains(held, r) })
 }
 
 func (a *App) liveIntrospectionDiscoveryPayload(includeHTTPPaths bool) map[string]any {
 	sections := a.liveIntrospectionSections()
 	out := make([]map[string]any, 0, len(sections))
 	for _, s := range sections {
-		entry := map[string]any{
-			"name":        s.name,
-			"description": s.description,
-		}
+		entry := map[string]any{"name": s.name, "description": s.description}
 		if includeHTTPPaths {
 			entry["path"] = DefaultLiveAdminIntrospectionPath + "/" + s.name
 		}
 		out = append(out, entry)
 	}
-	return map[string]any{
-		"surface":   "live_admin_introspection",
-		"read_only": true,
-		"sections":  out,
-	}
+	return map[string]any{"surface": "live_admin_introspection", "read_only": true, "sections": out}
 }
 
 func (a *App) collectRedactedLiveSection(ctx context.Context, sec liveIntrospectionSection) map[string]any {
@@ -416,23 +342,15 @@ func (a *App) collectRedactedLiveSection(ctx context.Context, sec liveIntrospect
 	return redacted
 }
 
-func (a *App) applyCustomLiveRedact(
-	ctx context.Context,
-	section string,
-	payload map[string]any,
-	fn func(string, map[string]any) map[string]any,
-) (out map[string]any) {
-	failClosed := map[string]any{
-		"section":  section,
-		"redacted": true,
-		"status":   "redaction_failed",
+func (a *App) applyCustomLiveRedact(ctx context.Context, section string, payload map[string]any, fn func(string, map[string]any) map[string]any) (out map[string]any) {
+	failClosed := map[string]any{"section": section, "redacted": true, "status": "redaction_failed"}
+	copied := maps.Clone(payload)
+	if copied == nil {
+		copied = map[string]any{}
 	}
-	copied := make(map[string]any, len(payload))
-	maps.Copy(copied, payload)
 	defer func() {
 		if rec := recover(); rec != nil {
-			a.Logger().ErrorContext(ctx, "live admin introspection redactor panicked; failing closed",
-				"section", section, "panic", textsafe.Recovered(rec))
+			a.Logger().ErrorContext(ctx, "live admin introspection redactor panicked; failing closed", "section", section, "panic", textsafe.Recovered(rec))
 			out = failClosed
 		}
 	}()
@@ -446,89 +364,46 @@ func (a *App) applyCustomLiveRedact(
 	return res
 }
 
-func (a *App) liveSectionRuntime(_ context.Context) map[string]any {
+type runtimeMetrics struct {
+	mem               runtime.MemStats
+	uptime            time.Duration
+	goroutines, leaks int
+	lastPauseMs       float64
+}
+
+func readRuntimeMetrics() runtimeMetrics {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
+	return runtimeMetrics{
+		mem: m, uptime: time.Since(startTime), goroutines: runtime.NumGoroutine(),
+		leaks: goroutineLeakCount(), lastPauseMs: float64(m.PauseNs[(m.NumGC+255)%256]) / 1e6,
+	}
+}
+
+func (a *App) liveSectionRuntime() map[string]any {
+	rt := readRuntimeMetrics()
 	return map[string]any{
-		"app":             a.Config.Name,
-		"go_version":      runtime.Version(),
-		"cpu_cores":       runtime.NumCPU(),
-		"uptime_ms":       time.Since(startTime).Milliseconds(),
-		"goroutines":      runtime.NumGoroutine(),
-		"goroutine_leaks": goroutineLeakCount(),
+		"app": a.Config.Name, "go_version": runtime.Version(), "cpu_cores": runtime.NumCPU(),
+		"uptime_ms": rt.uptime.Milliseconds(), "goroutines": rt.goroutines, "goroutine_leaks": rt.leaks,
 		"memory": map[string]any{
-			"alloc_bytes":      m.Alloc,
-			"heap_alloc_bytes": m.HeapAlloc,
-			"heap_inuse_bytes": m.HeapInuse,
-			"sys_bytes":        m.Sys,
-			"gc_cycles":        m.NumGC,
-			"last_gc_pause_ms": float64(m.PauseNs[(m.NumGC+255)%256]) / 1e6,
+			"alloc_bytes": rt.mem.Alloc, "heap_alloc_bytes": rt.mem.HeapAlloc, "heap_inuse_bytes": rt.mem.HeapInuse,
+			"sys_bytes": rt.mem.Sys, "gc_cycles": rt.mem.NumGC, "last_gc_pause_ms": rt.lastPauseMs,
 		},
 		"counts": map[string]any{
-			"entities":  len(a.Registry.All()),
-			"routes":    len(a.router.Routes()),
-			"plugins":   len(a.Plugins.Names()),
-			"batteries": len(a.Batteries.Names()),
-			"modules":   len(a.Modules().List()),
+			"entities": len(a.Registry.All()), "routes": len(a.router.Routes()),
+			"plugins": len(a.Plugins.Names()), "batteries": len(a.Batteries.Names()), "modules": len(a.Modules().List()),
 		},
 	}
 }
 
-func (a *App) liveSectionReadiness(ctx context.Context) map[string]any {
-	return a.readinessSnapshot(ctx)
-}
-
-func (a *App) liveSectionConfig(_ context.Context) map[string]any {
-	return map[string]any{
-		"name":                    a.Config.Name,
-		"role":                    string(a.Role()),
-		"json_case":               string(a.Config.JSONCase),
-		"debug_endpoints":         a.Config.DebugEndpoints,
-		"no_llmmd":                a.Config.NoLLMMD,
-		"request_timeout_ms":      a.Config.RequestTimeout.Milliseconds(),
-		"disable_request_timeout": a.Config.DisableRequestTimeout,
-		"http_server_timeouts_ms": a.effectiveServerTimeoutsMs(),
-		"readiness_timeout_ms":    a.readinessTimeout().Milliseconds(),
-		"db_wired":                a.DB != nil,
-		"audit_log_wired":         a.auditTable != "" && a.DB != nil,
-		"mcp_mounted":             a.mcpAutoMount || a.routerHasMCPRoute(),
-	}
-}
-
-func (a *App) liveSectionRoutes(_ context.Context) map[string]any {
-	return a.routesSnapshot()
-}
-
-func (a *App) liveSectionModules(_ context.Context) map[string]any {
-	return a.modulesSnapshot()
-}
-
-func (a *App) liveSectionPlugins(_ context.Context) map[string]any {
-	return a.pluginsSnapshot()
-}
-
-func (a *App) liveSectionBatteries(_ context.Context) map[string]any {
-	return a.batteriesSnapshot()
-}
-
-func (a *App) liveSectionRoutines(ctx context.Context) map[string]any {
-	return a.routinesSnapshot(ctx)
-}
-
-func (a *App) liveSectionUnmounted(_ context.Context) map[string]any {
-	copies := a.Unmounted()
-	out := make([]map[string]any, 0, len(copies))
-	for _, c := range copies {
-		out = append(out, map[string]any{
-			"source":  c.Source,
-			"version": c.Version,
-			"path":    c.Path,
-		})
-	}
-	return map[string]any{
-		"unmounted": out,
-		"count":     len(out),
-	}
+func (a *App) liveSectionConfig() map[string]any {
+	cfg := a.configSnapshot()
+	cfg["role"] = string(a.Role())
+	cfg["readiness_timeout_ms"] = a.readinessTimeout().Milliseconds()
+	cfg["db_wired"] = a.DB != nil
+	cfg["audit_log_wired"] = a.auditTable != "" && a.DB != nil
+	cfg["mcp_mounted"] = a.mcpAutoMount || a.routerHasMCPRoute()
+	return cfg
 }
 
 const redactedPlaceholder = "[REDACTED]"
@@ -546,8 +421,7 @@ func redactDiagnosticString(s string) string {
 	s = reCookieHeader.ReplaceAllString(s, "${1}"+redactedPlaceholder)
 	s = reAuthSchemeSecret.ReplaceAllString(s, "$1 "+redactedPlaceholder)
 	s = reInlineKeySecret.ReplaceAllString(s, "${1}"+redactedPlaceholder)
-	s = dsnredact.Redact(s)
-	return s
+	return dsnredact.Redact(s)
 }
 
 func redactDiagnosticMap(in map[string]any) map[string]any {
@@ -555,9 +429,9 @@ func redactDiagnosticMap(in map[string]any) map[string]any {
 	for k, v := range in {
 		if isDefaultSensitiveField(k) {
 			out[k] = redactedPlaceholder
-			continue
+		} else {
+			out[k] = redactDiagnosticValue(v)
 		}
-		out[k] = redactDiagnosticValue(v)
 	}
 	return out
 }
@@ -572,6 +446,12 @@ func redactDiagnosticValue(v any) any {
 		out := make([]map[string]any, len(x))
 		for i, item := range x {
 			out[i] = redactDiagnosticMap(item)
+		}
+		return out
+	case []unmounted.Copy:
+		out := make([]map[string]any, len(x))
+		for i, c := range x {
+			out[i] = map[string]any{"source": redactDiagnosticString(c.Source), "version": redactDiagnosticString(c.Version), "path": redactDiagnosticString(c.Path)}
 		}
 		return out
 	case []string:
@@ -592,22 +472,17 @@ func redactDiagnosticValue(v any) any {
 }
 
 func (a *App) liveAdminActorID(ctx context.Context) string {
-	var id string
+	id := access.UserID(ctx)
 	if a.auditActor != nil {
 		id = a.auditActor(ctx)
-	} else {
-		id = access.UserID(ctx)
 	}
 	return textsafe.ScrubControlBytes(sanitizeAuditField(id))
 }
 
 func (a *App) auditLiveAdminIntrospection(ctx context.Context, surface, action string, allowed bool, reason string) {
 	event := LiveAdminIntrospectionAuditEvent{
-		Surface: textsafe.ScrubControlBytes(surface),
-		Action:  textsafe.ScrubControlBytes(action),
-		ActorID: a.liveAdminActorID(ctx),
-		Allowed: allowed,
-		Reason:  textsafe.ScrubControlBytes(reason),
+		Surface: textsafe.ScrubControlBytes(surface), Action: textsafe.ScrubControlBytes(action),
+		ActorID: a.liveAdminActorID(ctx), Allowed: allowed, Reason: textsafe.ScrubControlBytes(reason),
 	}
 	a.logLiveAdminAudit(ctx, event)
 	a.persistLiveAdminAudit(ctx, event)
@@ -618,10 +493,8 @@ func (a *App) auditLiveAdminIntrospection(ctx context.Context, surface, action s
 
 func (a *App) logLiveAdminAudit(ctx context.Context, event LiveAdminIntrospectionAuditEvent) {
 	attrs := []any{
-		slog.String("surface", event.Surface),
-		slog.String("action", event.Action),
-		slog.String("actor_id", event.ActorID),
-		slog.Bool("allowed", event.Allowed),
+		slog.String("surface", event.Surface), slog.String("action", event.Action),
+		slog.String("actor_id", event.ActorID), slog.Bool("allowed", event.Allowed),
 	}
 	if event.Reason != "" {
 		attrs = append(attrs, slog.String("reason", event.Reason))
@@ -637,36 +510,22 @@ func (a *App) persistLiveAdminAudit(ctx context.Context, event LiveAdminIntrospe
 	if a.auditTable == "" || a.DB == nil {
 		return
 	}
-	op := "introspect_deny"
-	if event.Allowed {
-		op = "introspect_allow"
-	}
-	diff := map[string]any{
-		"surface": event.Surface,
-		"action":  event.Action,
-		"allowed": event.Allowed,
-	}
-	if event.Reason != "" {
-		diff["reason"] = event.Reason
-	}
+	diff := map[string]any{"surface": event.Surface, "action": event.Action, "allowed": event.Allowed}
+	put(diff, "reason", event.Reason)
 	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	recordID := event.Surface + ":" + event.Action
-	if err := AppendAuditEvent(auditCtx, a.DB, a.auditTable, "live_introspection", op, recordID, event.ActorID, diff); err != nil {
+	if err := AppendAuditEvent(auditCtx, a.DB, a.auditTable, "live_introspection",
+		boolLabel(event.Allowed, "introspect_allow", "introspect_deny"),
+		event.Surface+":"+event.Action, event.ActorID, diff); err != nil {
 		a.Logger().ErrorContext(ctx, "live admin introspection audit write failed",
 			"surface", event.Surface, "action", event.Action, "error", textsafe.ScrubControlBytes(err.Error()))
 	}
 }
 
-func (a *App) invokeLiveAdminAuditHook(
-	ctx context.Context,
-	event LiveAdminIntrospectionAuditEvent,
-	hook func(context.Context, LiveAdminIntrospectionAuditEvent),
-) {
+func (a *App) invokeLiveAdminAuditHook(ctx context.Context, event LiveAdminIntrospectionAuditEvent, hook func(context.Context, LiveAdminIntrospectionAuditEvent)) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			a.Logger().ErrorContext(ctx, "live admin introspection audit hook panicked",
-				"panic", textsafe.Recovered(rec))
+			a.Logger().ErrorContext(ctx, "live admin introspection audit hook panicked", "panic", textsafe.Recovered(rec))
 		}
 	}()
 	hook(ctx, event)

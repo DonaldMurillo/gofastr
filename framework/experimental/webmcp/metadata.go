@@ -7,17 +7,21 @@ import (
 	"math"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
 )
 
+const (
+	// InstructionsRoute serves the instructions JSON when WithInstructions is set.
+	InstructionsRoute = "/__gofastr/webmcp/instructions.json"
+	// InstructionsToolName names the orientation tool Mount generates for WithInstructions.
+	InstructionsToolName = "get_app_instructions"
+)
+
 // Example is one usage example for a tool.
 type Example struct {
-	// Summary says what the example demonstrates.
-	Summary string `json:"summary,omitempty"`
-	// Input is the example input object; empty skips validation.
-	Input json.RawMessage `json:"input,omitempty"`
+	Summary string          `json:"summary,omitempty"`
+	Input   json.RawMessage `json:"input,omitempty"`
 }
 
 // GroupOption configures one tool group.
@@ -29,14 +33,16 @@ type groupConfig struct {
 }
 
 // WithDescription documents what the group's tools do together.
-func WithDescription(desc string) GroupOption {
-	return func(g *groupConfig) { g.description = desc }
-}
+func WithDescription(desc string) GroupOption { return func(g *groupConfig) { g.description = desc } }
 
 // WithPreferredFirst names the group's tool an agent should call first.
 func WithPreferredFirst(toolName string) GroupOption {
 	return func(g *groupConfig) { g.preferredFirst = toolName }
 }
+
+// WithInstructions sets developer-authored instructions for the whole tool
+// set, served in the manifest and through the get_app_instructions tool.
+func WithInstructions(text string) HostOption { return func(h *Host) { h.instructions = text } }
 
 type groupMeta struct {
 	name string
@@ -66,23 +72,15 @@ func (h *Host) declareGroupLocked(name string, cfg groupConfig) error {
 	var err error
 	if !toolNameRe.MatchString(name) {
 		err = fmt.Errorf("webmcp: Group: name %q must match the tool-name grammar [A-Za-z0-9_.-]{1,128}", name)
-	}
-	for _, g := range h.groups {
-		if err == nil && g.name == name {
-			err = fmt.Errorf("webmcp: Group: duplicate group name %q", name)
-		}
+	} else if h.groupDeclaredLocked(name) {
+		err = fmt.Errorf("webmcp: Group: duplicate group name %q", name)
 	}
 	h.groups = append(h.groups, &groupMeta{name: name, cfg: cfg, err: err})
 	return err
 }
 
 func (h *Host) groupDeclaredLocked(name string) bool {
-	for _, g := range h.groups {
-		if g.name == name {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(h.groups, func(g *groupMeta) bool { return g.name == name })
 }
 
 // Group is a declared tool group.
@@ -111,18 +109,6 @@ func (g *Group) Handle(rt *router.Router, t Tool, handler http.Handler, opts ...
 	return g.host.Handle(rt, t, handler, opts...)
 }
 
-// WithInstructions sets developer-authored instructions for the whole tool
-// set, served in the manifest and through the get_app_instructions tool.
-func WithInstructions(text string) HostOption {
-	return func(h *Host) { h.instructions = text }
-}
-
-// InstructionsRoute serves the instructions JSON when WithInstructions is set.
-const InstructionsRoute = "/__gofastr/webmcp/instructions.json"
-
-// InstructionsToolName names the orientation tool Mount generates for WithInstructions.
-const InstructionsToolName = "get_app_instructions"
-
 func orientationTool(prefix string) Tool {
 	return Tool{
 		Name:         InstructionsToolName,
@@ -138,7 +124,7 @@ func orientationTool(prefix string) Tool {
 func validateMetadata(t *Tool) (string, error) {
 	if len(t.OutputSchema) > 0 {
 		t.OutputSchema = append(json.RawMessage(nil), t.OutputSchema...)
-		if !json.Valid(t.OutputSchema) || !strings.HasPrefix(strings.TrimSpace(string(t.OutputSchema)), "{") {
+		if !isJSONObject(t.OutputSchema) {
 			return "output_schema", fmt.Errorf("webmcp: Register(%q): OutputSchema must be a JSON object", t.Name)
 		}
 	}
@@ -188,11 +174,7 @@ func checkExample(toolName string, idx int, sk *exampleSchema, ex Example) error
 		}
 	}
 	for _, prop := range slices.Sorted(maps.Keys(sk.Properties)) {
-		v, ok := in[prop]
-		if !ok {
-			continue
-		}
-		if !typeMatches(sk.Properties[prop].Type, v) {
+		if v, ok := in[prop]; ok && !typeMatches(sk.Properties[prop].Type, v) {
 			return fmt.Errorf("webmcp: Register(%q): example %d key %q has type %s, schema declares %v", toolName, idx, prop, jsonTypeName(v), sk.Properties[prop].Type)
 		}
 	}
@@ -218,30 +200,22 @@ func jsonTypeName(v any) string {
 	}
 }
 
-func typeMatches(declared any, v any) bool {
+func typeMatches(declared, v any) bool {
 	switch d := declared.(type) {
 	case nil:
 		return true
 	case string:
-		n := jsonTypeName(v)
 		switch d {
 		case "integer":
 			f, ok := v.(float64)
 			return ok && f == math.Trunc(f)
-		case "number":
-			return n == "number"
-		case "null", "boolean", "string", "array", "object":
-			return d == n
+		case "number", "null", "boolean", "string", "array", "object":
+			return d == jsonTypeName(v)
 		default:
 			return true
 		}
 	case []any:
-		for _, one := range d {
-			if typeMatches(one, v) {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(d, func(one any) bool { return typeMatches(one, v) })
 	default:
 		return true
 	}
@@ -256,25 +230,12 @@ func (h *Host) validateGroupsLocked(tools []Tool) error {
 		declared[g.name] = true
 	}
 	for _, t := range tools {
-		if t.Group == "" {
-			continue
-		}
-		if !declared[t.Group] {
+		if t.Group != "" && !declared[t.Group] {
 			return fmt.Errorf("webmcp: Mount: tool %q references group %q, which was never declared with Host.Group", t.Name, t.Group)
 		}
 	}
 	for _, g := range h.groups {
-		if g.cfg.preferredFirst == "" {
-			continue
-		}
-		found := false
-		for _, t := range tools {
-			if t.Group == g.name && t.Name == g.cfg.preferredFirst {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if g.cfg.preferredFirst != "" && !slices.ContainsFunc(tools, func(t Tool) bool { return t.Group == g.name && t.Name == g.cfg.preferredFirst }) {
 			return fmt.Errorf("webmcp: Mount: group %q prefers %q first, but no tool of that name is registered into the group", g.name, g.cfg.preferredFirst)
 		}
 	}
@@ -291,9 +252,9 @@ func (h *Host) groupInfos() []groupInfo {
 	if len(h.groups) == 0 {
 		return nil
 	}
-	out := make([]groupInfo, 0, len(h.groups))
-	for _, g := range h.groups {
-		out = append(out, groupInfo{Name: g.name, Description: g.cfg.description, PreferredFirst: g.cfg.preferredFirst})
+	out := make([]groupInfo, len(h.groups))
+	for i, g := range h.groups {
+		out[i] = groupInfo{g.name, g.cfg.description, g.cfg.preferredFirst}
 	}
 	return out
 }
