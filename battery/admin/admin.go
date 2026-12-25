@@ -14,6 +14,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/battery/queue"
+	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -56,6 +57,11 @@ type Config struct {
 	// Themes are the looks the account page's Appearance card offers beside
 	// the light and dark toggle.
 	Themes []ui.ThemeChoice
+
+	// Time is how the admin's pages write times for a reader who chose
+	// nothing on the account page's Appearance card. The zero value is their
+	// browser's zone and their locale's clock.
+	Time browserzone.Display
 
 	// Queue is the job queue the Jobs page and the dashboard's failed jobs
 	// card read. Nil leaves both out.

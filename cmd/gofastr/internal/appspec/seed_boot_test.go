@@ -166,7 +166,7 @@ func TestSeedAcceptsWhatTheFirstStartAccepts(t *testing.T) {
 // The generated seed runs as the admin the app creates, so rows that belong
 // to a user need that admin.
 func TestSeedOfOwnedRowsNeedsAnAdmin(t *testing.T) {
-	const auth, email, password = "  auth:\n    enabled: true\n", "    seed_email: a@example.com\n", "    seed_password: seed-pw-123\n"
+	const auth, email, password = "  auth:\n    enabled: true\n", "    seed_email: a@example.com\n", "    seed_password: seed-pw-123\n" // not-a-secret: test fixture
 	cases := []struct {
 		name, app string
 		missing   []string

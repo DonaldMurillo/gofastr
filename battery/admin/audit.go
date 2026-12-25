@@ -13,6 +13,7 @@ import (
 	"time"
 
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/query"
@@ -486,8 +487,7 @@ func agoCell(ctx context.Context, now, t time.Time) render.HTML {
 	if t.IsZero() {
 		return ui.EmptyValue()
 	}
-	u := t.UTC()
-	return html.Time(html.TimeConfig{Datetime: u.Format(time.RFC3339), ExtraAttrs: html.Attrs{"title": i18n.DateTime(ctx, u, i18n.DateMedium, i18n.TimeLong)}},
+	return html.Time(html.TimeConfig{Datetime: t.UTC().Format(time.RFC3339), ExtraAttrs: html.Attrs{"title": i18n.DateTime(ctx, browserzone.In(ctx, t), i18n.DateMedium, i18n.TimeLong)}},
 		render.Text(ui.Ago(ctx, now, t)))
 }
 
