@@ -429,7 +429,12 @@
             if (!r.ok || s) _res(src, r.ok);
             if (s) {
               await NS._carry?.(r);
-              _gone(0, tok.e) || location.assign(r.url);
+              // Back on the page it left, the save redraws it under the
+              // reader: the entry takes the address and keeps their place.
+              // Another page, or an address the browser refused, loads as
+              // a document from its top.
+              const u = r.url;
+              _gone(0, tok.e) || (u.split('?')[0] === location.origin + location.pathname && !NS._pane?.() && NS.replaceURL?.(u) ? location.reload() : location.assign(u));
             }
             return;
           }
