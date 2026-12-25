@@ -1,11 +1,12 @@
 package framework
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 
@@ -31,11 +32,7 @@ type Registry struct {
 }
 
 // NewRegistry creates a new empty entity registry.
-func NewRegistry() *Registry {
-	return &Registry{
-		entities: make(map[entityKey]*entity.Entity),
-	}
-}
+func NewRegistry() *Registry { return &Registry{entities: make(map[entityKey]*entity.Entity)} }
 
 // Register adds an entity under (Config.Name, Version). It errors on a nil
 // or unnamed entity, a config Validate refuses, a (name, version) already
@@ -73,7 +70,6 @@ func (r *Registry) Register(ent *entity.Entity) error {
 	if ent.DB == nil && r.db != nil {
 		ent.DB = r.db
 	}
-
 	if r.entities == nil {
 		r.entities = make(map[entityKey]*entity.Entity)
 	}
@@ -113,7 +109,7 @@ func (r *Registry) Get(name string) (*entity.Entity, error) {
 		for _, e := range matches {
 			versions = append(versions, e.Version)
 		}
-		sort.Strings(versions)
+		slices.Sort(versions)
 		return nil, fmt.Errorf("registry: entity %q has %d versions (%s); use Registry.GetVersioned to pick one", name, len(matches), strings.Join(versions, ", "))
 	}
 }
@@ -156,10 +152,7 @@ func pickRepresentative(group []*entity.Entity) *entity.Entity {
 			return e
 		}
 	}
-	sort.Slice(group, func(i, j int) bool {
-		return group[i].Version < group[j].Version
-	})
-	return group[0]
+	return slices.MinFunc(group, func(a, b *entity.Entity) int { return cmp.Compare(a.Version, b.Version) })
 }
 
 // AllSorted returns every registered entity, every version included,
@@ -167,16 +160,9 @@ func pickRepresentative(group []*entity.Entity) *entity.Entity {
 func (r *Registry) AllSorted() []*entity.Entity {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-
-	out := make([]*entity.Entity, 0, len(r.entities))
-	for _, e := range r.entities {
-		out = append(out, e)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Config.Name != out[j].Config.Name {
-			return out[i].Config.Name < out[j].Config.Name
-		}
-		return out[i].Version < out[j].Version
+	out := slices.Collect(maps.Values(r.entities))
+	slices.SortFunc(out, func(a, b *entity.Entity) int {
+		return cmp.Or(cmp.Compare(a.Config.Name, b.Config.Name), cmp.Compare(a.Version, b.Version))
 	})
 	return out
 }
@@ -264,28 +250,11 @@ func conflictingColumns(a, b *entity.Entity) error {
 }
 
 func columnSchemaEqual(a schema.Field, aKey bool, b schema.Field, bKey bool) bool {
-	if migrate.SQLType(a, migrate.DialectPostgres) != migrate.SQLType(b, migrate.DialectPostgres) {
-		return false
-	}
-	if migrate.SQLType(a, migrate.DialectSQLite) != migrate.SQLType(b, migrate.DialectSQLite) {
-		return false
-	}
-	if a.Unique != b.Unique {
-		return false
-	}
-	if a.Required != b.Required {
-		return false
-	}
-	if a.AutoGenerate != b.AutoGenerate {
-		return false
-	}
-	if aKey != bKey {
-		return false
-	}
-	if !reflect.DeepEqual(a.Default, b.Default) {
-		return false
-	}
-	return true
+	return migrate.SQLType(a, migrate.DialectPostgres) == migrate.SQLType(b, migrate.DialectPostgres) &&
+		migrate.SQLType(a, migrate.DialectSQLite) == migrate.SQLType(b, migrate.DialectSQLite) &&
+		a.Unique == b.Unique && a.Required == b.Required &&
+		a.AutoGenerate == b.AutoGenerate && aKey == bKey &&
+		reflect.DeepEqual(a.Default, b.Default)
 }
 
 func describeColumnSchema(f schema.Field, isPK bool) string {
@@ -316,23 +285,23 @@ func versionLabel(v string) string {
 	return fmt.Sprintf("version %q", v)
 }
 
-func managedLabel(unmanaged bool) string {
-	if unmanaged {
-		return "unmanaged (framework emits no DDL)"
+func boolLabel(on bool, yes, no string) string {
+	if on {
+		return yes
 	}
-	return "managed (framework emits DDL)"
+	return no
+}
+
+var autoGenNames = map[schema.AutoGenerate]string{
+	schema.AutoNone:      "none",
+	schema.AutoUUID:      "uuid",
+	schema.AutoTimestamp: "timestamp",
+	schema.AutoIncrement: "increment",
 }
 
 func autoGenName(a schema.AutoGenerate) string {
-	switch a {
-	case schema.AutoNone:
-		return "none"
-	case schema.AutoUUID:
-		return "uuid"
-	case schema.AutoTimestamp:
-		return "timestamp"
-	case schema.AutoIncrement:
-		return "increment"
+	if name, ok := autoGenNames[a]; ok {
+		return name
 	}
 	return fmt.Sprintf("AutoGenerate(%d)", int(a))
 }
@@ -357,8 +326,8 @@ func (r *Registry) checkVersionCompat(newKey entityKey, newEnt *entity.Entity) e
 				"registry: entity %q (table %q) mixes managed and unmanaged versions: "+
 					"%s is %s, %s is %s; versions of one entity must agree on who owns the DDL",
 				newEnt.Config.Name, newEnt.GetTable(),
-				versionLabel(existing.Version), managedLabel(existing.Config.Unmanaged),
-				versionLabel(newEnt.Version), managedLabel(newEnt.Config.Unmanaged))
+				versionLabel(existing.Version), boolLabel(existing.Config.Unmanaged, "unmanaged (framework emits no DDL)", "managed (framework emits DDL)"),
+				versionLabel(newEnt.Version), boolLabel(newEnt.Config.Unmanaged, "unmanaged (framework emits no DDL)", "managed (framework emits DDL)"))
 		}
 		if err := checkRowIsolationCompat(existing, newEnt); err != nil {
 			return err
@@ -414,60 +383,43 @@ func checkTransitionForeignKeys(rels, moves *entity.Entity) error {
 }
 
 func checkRowIsolationCompat(existing, newEnt *entity.Entity) error {
-	mismatch := func(setting, existingVal, newVal string) error {
-		return fmt.Errorf(
-			"registry: entity %q (table %q) mixes %s across versions: "+
-				"%s is %s, %s is %s; versions of one entity share one table, so they must agree "+
-				"on which rows a request may see. Use distinct entity names if the versions really "+
-				"need different row scoping",
-			newEnt.Config.Name, newEnt.GetTable(), setting,
-			versionLabel(existing.Version), existingVal,
-			versionLabel(newEnt.Version), newVal)
+	es, ns := existing.Config.Scope, newEnt.Config.Scope
+	ee, ne := existing.Config.Exposure, newEnt.Config.Exposure
+	checks := []struct {
+		diff                bool
+		setting, aVal, bVal string
+	}{
+		{es.MultiTenant != ns.MultiTenant, "tenant scoping",
+			boolLabel(es.MultiTenant, "MultiTenant (rows scoped to the request's tenant)", "not MultiTenant (rows unscoped)"),
+			boolLabel(ns.MultiTenant, "MultiTenant (rows scoped to the request's tenant)", "not MultiTenant (rows unscoped)")},
+		{es.MultiTenant && existing.Config.TenantColumn() != newEnt.Config.TenantColumn(), "tenant column",
+			existing.Config.TenantColumn(), newEnt.Config.TenantColumn()},
+		{es.OwnerField != ns.OwnerField, "owner scoping",
+			ownerFieldLabel(es.OwnerField), ownerFieldLabel(ns.OwnerField)},
+		{es.SoftDelete != ns.SoftDelete, "delete semantics",
+			boolLabel(es.SoftDelete, "SoftDelete (deletes stamp deleted_at)", "not SoftDelete (deletes remove the row)"),
+			boolLabel(ns.SoftDelete, "SoftDelete (deletes stamp deleted_at)", "not SoftDelete (deletes remove the row)")},
+		{ee.Public != ne.Public, "public access",
+			boolLabel(ee.Public, "public (no session required)", "session-required"),
+			boolLabel(ne.Public, "public (no session required)", "session-required")},
+		{ee.Access != ne.Access, "access control",
+			accessLabel(ee.Access), accessLabel(ne.Access)},
+		{es.CrossOwnerRead != ns.CrossOwnerRead, "cross-owner read",
+			crossOwnerReadLabel(es.CrossOwnerRead), crossOwnerReadLabel(ns.CrossOwnerRead)},
 	}
-	if existing.Config.Scope.MultiTenant != newEnt.Config.Scope.MultiTenant {
-		return mismatch("tenant scoping",
-			multiTenantLabel(existing.Config.Scope.MultiTenant),
-			multiTenantLabel(newEnt.Config.Scope.MultiTenant))
-	}
-	if existing.Config.Scope.MultiTenant &&
-		existing.Config.TenantColumn() != newEnt.Config.TenantColumn() {
-		return mismatch("tenant column",
-			existing.Config.TenantColumn(),
-			newEnt.Config.TenantColumn())
-	}
-	if existing.Config.Scope.OwnerField != newEnt.Config.Scope.OwnerField {
-		return mismatch("owner scoping",
-			ownerFieldLabel(existing.Config.Scope.OwnerField),
-			ownerFieldLabel(newEnt.Config.Scope.OwnerField))
-	}
-	if existing.Config.Scope.SoftDelete != newEnt.Config.Scope.SoftDelete {
-		return mismatch("delete semantics",
-			softDeleteLabel(existing.Config.Scope.SoftDelete),
-			softDeleteLabel(newEnt.Config.Scope.SoftDelete))
-	}
-	if existing.Config.Exposure.Public != newEnt.Config.Exposure.Public {
-		return mismatch("public access",
-			publicLabel(existing.Config.Exposure.Public),
-			publicLabel(newEnt.Config.Exposure.Public))
-	}
-	if existing.Config.Exposure.Access != newEnt.Config.Exposure.Access {
-		return mismatch("access control",
-			accessLabel(existing.Config.Exposure.Access),
-			accessLabel(newEnt.Config.Exposure.Access))
-	}
-	if existing.Config.Scope.CrossOwnerRead != newEnt.Config.Scope.CrossOwnerRead {
-		return mismatch("cross-owner read",
-			crossOwnerReadLabel(existing.Config.Scope.CrossOwnerRead),
-			crossOwnerReadLabel(newEnt.Config.Scope.CrossOwnerRead))
+	for _, c := range checks {
+		if c.diff {
+			return fmt.Errorf(
+				"registry: entity %q (table %q) mixes %s across versions: "+
+					"%s is %s, %s is %s; versions of one entity share one table, so they must agree "+
+					"on which rows a request may see. Use distinct entity names if the versions really "+
+					"need different row scoping",
+				newEnt.Config.Name, newEnt.GetTable(), c.setting,
+				versionLabel(existing.Version), c.aVal,
+				versionLabel(newEnt.Version), c.bVal)
+		}
 	}
 	return nil
-}
-
-func publicLabel(public bool) string {
-	if public {
-		return "public (no session required)"
-	}
-	return "session-required"
 }
 
 func accessLabel(a entity.AccessControl) string {
@@ -476,8 +428,7 @@ func accessLabel(a entity.AccessControl) string {
 	}
 	parts := make([]string, 0, 4)
 	for _, p := range []struct{ op, perm string }{
-		{"read", a.Read}, {"create", a.Create},
-		{"update", a.Update}, {"delete", a.Delete},
+		{"read", a.Read}, {"create", a.Create}, {"update", a.Update}, {"delete", a.Delete},
 	} {
 		if p.perm != "" {
 			parts = append(parts, p.op+"="+p.perm)
@@ -493,25 +444,11 @@ func crossOwnerReadLabel(perm string) string {
 	return "lifted by " + perm
 }
 
-func multiTenantLabel(on bool) string {
-	if on {
-		return "MultiTenant (rows scoped to the request's tenant)"
-	}
-	return "not MultiTenant (rows unscoped)"
-}
-
 func ownerFieldLabel(field string) string {
 	if field == "" {
 		return "no OwnerField (rows unscoped)"
 	}
 	return fmt.Sprintf("OwnerField %q (rows scoped to their owner)", field)
-}
-
-func softDeleteLabel(on bool) string {
-	if on {
-		return "SoftDelete (deletes stamp deleted_at)"
-	}
-	return "not SoftDelete (deletes remove the row)"
 }
 
 func conflictingMandatoryFields(a, b *entity.Entity) error {
@@ -527,10 +464,7 @@ func findExclusiveMandatory(have, lack *entity.Entity) error {
 		lackNames[strings.ToLower(f.Name)] = true
 	}
 	for _, f := range have.Config.Fields {
-		if !isMandatoryColumn(f) {
-			continue
-		}
-		if lackNames[strings.ToLower(f.Name)] {
+		if !isMandatoryColumn(f) || lackNames[strings.ToLower(f.Name)] {
 			continue
 		}
 		return fmt.Errorf(
@@ -557,22 +491,17 @@ func conflictingIndices(a, b *entity.Entity) error {
 	}
 	for _, idx := range b.Config.Indices {
 		n := indexDedupName(idx, b.Config.Table)
-		if n == "" {
-			continue
-		}
 		prev, ok := byName[n]
-		if !ok {
+		if n == "" || !ok || indexSchemaEqual(prev, idx) {
 			continue
 		}
-		if !indexSchemaEqual(prev, idx) {
-			return fmt.Errorf(
-				"registry: entity %q (table %q): index %q is declared with incompatible definitions across versions: "+
-					"%s declares %s, %s declares %s; a named index on a shared table must be identical "+
-					"(columns, expression, uniqueness, ordering)",
-				b.Config.Name, b.Config.Table, n,
-				versionLabel(a.Version), describeIndex(prev),
-				versionLabel(b.Version), describeIndex(idx))
-		}
+		return fmt.Errorf(
+			"registry: entity %q (table %q): index %q is declared with incompatible definitions across versions: "+
+				"%s declares %s, %s declares %s; a named index on a shared table must be identical "+
+				"(columns, expression, uniqueness, ordering)",
+			b.Config.Name, b.Config.Table, n,
+			versionLabel(a.Version), describeIndex(prev),
+			versionLabel(b.Version), describeIndex(idx))
 	}
 	return nil
 }
@@ -588,36 +517,12 @@ func indexDedupName(idx entity.Index, table string) string {
 }
 
 func indexSchemaEqual(a, b entity.Index) bool {
-	if a.Unique != b.Unique {
-		return false
-	}
-	if a.Expression != b.Expression {
-		return false
-	}
-	if len(a.Columns) != len(b.Columns) {
-		return false
-	}
-	for i := range a.Columns {
-		if a.Columns[i] != b.Columns[i] {
-			return false
-		}
-	}
-	return true
+	return a.Unique == b.Unique && a.Expression == b.Expression && slices.Equal(a.Columns, b.Columns)
 }
 
 func describeIndex(idx entity.Index) string {
-	if idx.Expression != "" {
-		unique := ""
-		if idx.Unique {
-			unique = "UNIQUE "
-		}
-		return fmt.Sprintf("%sINDEX(%s)", unique, idx.Expression)
-	}
-	unique := ""
-	if idx.Unique {
-		unique = "UNIQUE "
-	}
-	return fmt.Sprintf("%sINDEX(%s)", unique, strings.Join(idx.Columns, ", "))
+	body := cmp.Or(idx.Expression, strings.Join(idx.Columns, ", "))
+	return fmt.Sprintf("%sINDEX(%s)", boolLabel(idx.Unique, "UNIQUE ", ""), body)
 }
 
 func conflictingRelations(a, b *entity.Entity) error {
@@ -646,18 +551,15 @@ func relationsMustAgree(a, b entity.Relation) bool {
 }
 
 func relationDisplayColumn(rel entity.Relation) string {
-	if fks := rel.ForeignKey; len(fks) > 0 {
-		return strings.Join(fks, ", ")
+	if len(rel.ForeignKey) > 0 {
+		return strings.Join(rel.ForeignKey, ", ")
 	}
 	return rel.Name
 }
 
 func relationSchemaEqual(a, b entity.Relation) bool {
-	return a.Type == b.Type &&
-		a.Entity == b.Entity &&
-		a.ForeignKeyTarget == b.ForeignKeyTarget &&
-		a.Through == b.Through &&
-		a.LocalKey == b.LocalKey
+	return a.Type == b.Type && a.Entity == b.Entity &&
+		a.ForeignKeyTarget == b.ForeignKeyTarget && a.Through == b.Through && a.LocalKey == b.LocalKey
 }
 
 func describeRelation(rel entity.Relation) string {
@@ -665,20 +567,19 @@ func describeRelation(rel entity.Relation) string {
 	if rel.ForeignKeyTarget != "" {
 		target = fmt.Sprintf("%s(%s)", rel.Entity, rel.ForeignKeyTarget)
 	}
-	col := relationDisplayColumn(rel)
-	return fmt.Sprintf("%s %s→%s", relTypeLabel(rel.Type), col, target)
+	return fmt.Sprintf("%s %s→%s", relTypeLabel(rel.Type), relationDisplayColumn(rel), target)
+}
+
+var relTypeLabels = map[entity.RelationType]string{
+	entity.RelHasOne:     "HasOne",
+	entity.RelHasMany:    "HasMany",
+	entity.RelManyToOne:  "BelongsTo",
+	entity.RelManyToMany: "ManyToMany",
 }
 
 func relTypeLabel(t entity.RelationType) string {
-	switch t {
-	case entity.RelHasOne:
-		return "HasOne"
-	case entity.RelHasMany:
-		return "HasMany"
-	case entity.RelManyToOne:
-		return "BelongsTo"
-	case entity.RelManyToMany:
-		return "ManyToMany"
+	if s, ok := relTypeLabels[t]; ok {
+		return s
 	}
 	return fmt.Sprintf("RelationType(%d)", int(t))
 }

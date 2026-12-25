@@ -86,20 +86,13 @@ const erasedAuditDiff = `{"erased":true}`
 // TotalErased returns the sum of every RowsAffected across all planes.
 func (r EraseReport) TotalErased() int {
 	n := 0
-	for i := range r.Entities {
-		n += r.Entities[i].RowsAffected
-	}
-	for i := range r.Cascaded {
-		n += r.Cascaded[i].RowsAffected
-	}
-	for i := range r.Batteries {
-		n += r.Batteries[i].RowsAffected
+	for _, group := range [][]EraseTableResult{r.Entities, r.Cascaded, r.Batteries, r.Stores} {
+		for i := range group {
+			n += group[i].RowsAffected
+		}
 	}
 	if r.Audit != nil {
 		n += r.Audit.RowsAffected
-	}
-	for i := range r.Stores {
-		n += r.Stores[i].RowsAffected
 	}
 	return n
 }
@@ -217,6 +210,8 @@ func spelledValue(e datexport.DataEraser, identity string) string {
 	return e.ValuePrefix + identity
 }
 
+func qident(s string) string { return query.QuoteFolded(query.MustIdent(s)) }
+
 func (a *App) resolveIdentityValue(ctx context.Context, dialect migrate.Dialect, userID string, r datexport.DataIdentityResolver) (string, bool, error) {
 	phys, exists, err := physicalTable(ctx, a.DB, r.Table, dialect, false)
 	if err != nil {
@@ -225,12 +220,9 @@ func (a *App) resolveIdentityValue(ctx context.Context, dialect migrate.Dialect,
 	if !exists {
 		return "", false, nil
 	}
-	qt := quotePhysical(phys)
-	qID := query.QuoteFolded(query.MustIdent(r.IDColumn))
-	qVal := query.QuoteFolded(query.MustIdent(r.ValueColumn))
 	var val sql.NullString
 	err = a.DB.QueryRowContext(ctx,
-		fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1", qVal, qt, qID), userID).Scan(&val)
+		fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1", qident(r.ValueColumn), quotePhysical(phys), qident(r.IDColumn)), userID).Scan(&val)
 	if err == sql.ErrNoRows {
 		return "", false, nil
 	}
@@ -671,7 +663,7 @@ func (pt *erasePlanTable) label() string {
 func quotedCols(prefix string, cols []string) string {
 	out := make([]string, len(cols))
 	for i, c := range cols {
-		out[i] = query.QuoteFolded(query.MustIdent(c))
+		out[i] = qident(c)
 		if prefix != "" {
 			out[i] = prefix + "." + out[i]
 		}
@@ -682,8 +674,7 @@ func quotedCols(prefix string, cols []string) string {
 func colsEqual(l string, lcols []string, r string, rcols []string) string {
 	out := make([]string, len(lcols))
 	for i := range lcols {
-		out[i] = l + "." + query.QuoteFolded(query.MustIdent(lcols[i])) + " = " +
-			r + "." + query.QuoteFolded(query.MustIdent(rcols[i]))
+		out[i] = l + "." + qident(lcols[i]) + " = " + r + "." + qident(rcols[i])
 	}
 	return strings.Join(out, " AND ")
 }
@@ -691,7 +682,7 @@ func colsEqual(l string, lcols []string, r string, rcols []string) string {
 func (p *erasePlan) rowMatch(pt *erasePlanTable, alias string) string {
 	if pt.tmp != "" {
 		return fmt.Sprintf("EXISTS (SELECT 1 FROM %s d WHERE %s)",
-			query.QuoteFolded(query.MustIdent(pt.tmp)), colsEqual("d", pt.dt.key, alias, pt.dt.key))
+			qident(pt.tmp), colsEqual("d", pt.dt.key, alias, pt.dt.key))
 	}
 	by := p.byTable()
 	var ors []string
@@ -700,7 +691,7 @@ func (p *erasePlan) rowMatch(pt *erasePlanTable, alias string) string {
 			continue
 		}
 		ors = append(ors, fmt.Sprintf("EXISTS (SELECT 1 FROM %s d WHERE %s)",
-			query.QuoteFolded(query.MustIdent(by[e.parent].tmp)), colsEqual("d", e.key, alias, e.cols)))
+			qident(by[e.parent].tmp), colsEqual("d", e.key, alias, e.cols)))
 	}
 	return "(" + strings.Join(ors, " OR ") + ")"
 }
@@ -718,21 +709,39 @@ func execCount(ctx context.Context, tx *sql.Tx, stmt string, args ...any) (int, 
 }
 
 func (p *erasePlan) stage(ctx context.Context, tx *sql.Tx, dialect migrate.Dialect, userID string) error {
+	if err := p.createStagingTables(ctx, tx, dialect); err != nil {
+		return err
+	}
+	if err := p.stageOwnedRows(ctx, tx, userID); err != nil {
+		return err
+	}
+	if err := p.stageSeededRows(ctx, tx); err != nil {
+		return err
+	}
+	if err := p.stageCascadedRows(ctx, tx); err != nil {
+		return err
+	}
+	if err := p.checkNullKeys(ctx, tx, userID); err != nil {
+		return err
+	}
+	if err := p.countKeylessStaged(ctx, tx); err != nil {
+		return err
+	}
+	return p.checkBlockers(ctx, tx)
+}
+
+func (p *erasePlan) createStagingTables(ctx context.Context, tx *sql.Tx, dialect migrate.Dialect) error {
 	for _, pt := range p.tables {
 		if pt.tmp == "" {
 			continue
 		}
-		qtmp := query.QuoteFolded(query.MustIdent(pt.tmp))
-		qt := query.QuoteFolded(query.MustIdent(pt.dt.table))
-		var stmts []string
+		qtmp, qt, cols := qident(pt.tmp), qident(pt.dt.table), quotedCols("", pt.dt.key)
+		stmts := []string{
+			"DROP TABLE IF EXISTS temp." + qtmp,
+			fmt.Sprintf("CREATE TEMP TABLE %s AS SELECT %s FROM %s LIMIT 0", qtmp, cols, qt),
+		}
 		if dialect == migrate.DialectPostgres {
-			stmts = []string{fmt.Sprintf("CREATE TEMP TABLE %s ON COMMIT DROP AS SELECT %s FROM %s WITH NO DATA",
-				qtmp, quotedCols("", pt.dt.key), qt)}
-		} else {
-			stmts = []string{
-				"DROP TABLE IF EXISTS temp." + qtmp,
-				fmt.Sprintf("CREATE TEMP TABLE %s AS SELECT %s FROM %s LIMIT 0", qtmp, quotedCols("", pt.dt.key), qt),
-			}
+			stmts = []string{fmt.Sprintf("CREATE TEMP TABLE %s ON COMMIT DROP AS SELECT %s FROM %s WITH NO DATA", qtmp, cols, qt)}
 		}
 		for _, s := range stmts {
 			if _, err := tx.ExecContext(ctx, s); err != nil {
@@ -740,26 +749,34 @@ func (p *erasePlan) stage(ctx context.Context, tx *sql.Tx, dialect migrate.Diale
 			}
 		}
 	}
+	return nil
+}
+
+func (p *erasePlan) stageOwnedRows(ctx context.Context, tx *sql.Tx, userID string) error {
 	for _, pt := range p.tables {
 		if pt.owner == "" {
 			continue
 		}
 		stmt := fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM %s t WHERE t.%s = $1",
-			query.QuoteFolded(query.MustIdent(pt.tmp)), quotedCols("", pt.dt.key), quotedCols("t", pt.dt.key),
-			query.QuoteFolded(query.MustIdent(pt.dt.table)), query.QuoteFolded(query.MustIdent(pt.owner)))
+			qident(pt.tmp), quotedCols("", pt.dt.key), quotedCols("t", pt.dt.key),
+			qident(pt.dt.table), qident(pt.owner))
 		n, err := execCount(ctx, tx, stmt, userID)
 		if err != nil {
 			return fmt.Errorf("framework: erase entity %q: %w", pt.label(), err)
 		}
 		pt.owned = n
 	}
+	return nil
+}
+
+func (p *erasePlan) stageSeededRows(ctx context.Context, tx *sql.Tx) error {
 	for _, pt := range p.tables {
 		for _, e := range pt.seeds {
-			qtmp := query.QuoteFolded(query.MustIdent(pt.tmp))
+			qtmp := qident(pt.tmp)
 			match, args := eraserMatch(e, 1)
 			stmt := fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM %s t WHERE %s AND NOT %s AND NOT EXISTS (SELECT 1 FROM %s x WHERE %s)",
 				qtmp, quotedCols("", pt.dt.key), quotedCols("t", pt.dt.key),
-				query.QuoteFolded(query.MustIdent(pt.dt.table)), match, anyNull("t", pt.dt.key),
+				qident(pt.dt.table), match, anyNull("t", pt.dt.key),
 				qtmp, colsEqual("x", pt.dt.key, "t", pt.dt.key))
 			n, err := execCount(ctx, tx, stmt, args...)
 			if err != nil {
@@ -769,6 +786,10 @@ func (p *erasePlan) stage(ctx context.Context, tx *sql.Tx, dialect migrate.Diale
 			p.seededBy[e.eraser.Name] = n
 		}
 	}
+	return nil
+}
+
+func (p *erasePlan) stageCascadedRows(ctx context.Context, tx *sql.Tx) error {
 	by := p.byTable()
 	for {
 		added := 0
@@ -777,11 +798,11 @@ func (p *erasePlan) stage(ctx context.Context, tx *sql.Tx, dialect migrate.Diale
 			if c.tmp == "" {
 				continue
 			}
-			qtmp := query.QuoteFolded(query.MustIdent(c.tmp))
+			qtmp := qident(c.tmp)
 			stmt := fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM %s c WHERE NOT %s AND EXISTS (SELECT 1 FROM %s p WHERE %s) AND NOT EXISTS (SELECT 1 FROM %s x WHERE %s)",
 				qtmp, quotedCols("", c.dt.key), quotedCols("c", c.dt.key),
-				query.QuoteFolded(query.MustIdent(c.dt.table)), anyNull("c", c.dt.key),
-				query.QuoteFolded(query.MustIdent(par.tmp)), colsEqual("p", e.key, "c", e.cols),
+				qident(c.dt.table), anyNull("c", c.dt.key),
+				qident(par.tmp), colsEqual("p", e.key, "c", e.cols),
 				qtmp, colsEqual("x", c.dt.key, "c", c.dt.key))
 			n, err := execCount(ctx, tx, stmt)
 			if err != nil {
@@ -791,23 +812,22 @@ func (p *erasePlan) stage(ctx context.Context, tx *sql.Tx, dialect migrate.Diale
 			added += n
 		}
 		if added == 0 {
-			break
+			return nil
 		}
 	}
-	if err := p.checkNullKeys(ctx, tx, userID); err != nil {
-		return err
-	}
+}
+
+func (p *erasePlan) countKeylessStaged(ctx context.Context, tx *sql.Tx) error {
 	for _, pt := range p.tables {
 		if pt.tmp != "" {
 			continue
 		}
-		stmt := fmt.Sprintf("SELECT COUNT(*) FROM %s t WHERE %s",
-			query.QuoteFolded(query.MustIdent(pt.dt.table)), p.rowMatch(pt, "t"))
+		stmt := fmt.Sprintf("SELECT COUNT(*) FROM %s t WHERE %s", qident(pt.dt.table), p.rowMatch(pt, "t"))
 		if err := tx.QueryRowContext(ctx, stmt).Scan(&pt.cascaded); err != nil {
 			return fmt.Errorf("framework: erase entity %q: count: %w", pt.label(), err)
 		}
 	}
-	return p.checkBlockers(ctx, tx)
+	return nil
 }
 
 func (p *erasePlan) checkBlockers(ctx context.Context, tx *sql.Tx) error {
@@ -815,8 +835,7 @@ func (p *erasePlan) checkBlockers(ctx context.Context, tx *sql.Tx) error {
 	for _, e := range p.blockers {
 		par := by[e.parent]
 		stmt := fmt.Sprintf("SELECT COUNT(*) FROM %s c WHERE EXISTS (SELECT 1 FROM %s p WHERE %s)",
-			query.QuoteFolded(query.MustIdent(e.child)),
-			query.QuoteFolded(query.MustIdent(par.tmp)), colsEqual("p", e.key, "c", e.cols))
+			qident(e.child), qident(par.tmp), colsEqual("p", e.key, "c", e.cols))
 		if c := by[e.child]; c != nil {
 			stmt += " AND NOT " + p.rowMatch(c, "c")
 		}
@@ -835,9 +854,25 @@ func (p *erasePlan) checkBlockers(ctx context.Context, tx *sql.Tx) error {
 func anyNull(alias string, cols []string) string {
 	out := make([]string, len(cols))
 	for i, c := range cols {
-		out[i] = alias + "." + query.QuoteFolded(query.MustIdent(c)) + " IS NULL"
+		out[i] = alias + "." + qident(c) + " IS NULL"
 	}
 	return "(" + strings.Join(out, " OR ") + ")"
+}
+
+func (p *erasePlan) nullKeyPredicates(by map[string]*erasePlanTable, pt *erasePlanTable, userID string) ([]string, []any) {
+	var ors []string
+	var args []any
+	if pt.owner != "" {
+		ors = append(ors, "c."+qident(pt.owner)+" = $1")
+		args = append(args, userID)
+	}
+	for _, e := range p.edges {
+		if e.child == pt.dt.table {
+			ors = append(ors, fmt.Sprintf("EXISTS (SELECT 1 FROM %s p WHERE %s)",
+				qident(by[e.parent].tmp), colsEqual("p", e.key, "c", e.cols)))
+		}
+	}
+	return ors, args
 }
 
 func (p *erasePlan) checkNullKeys(ctx context.Context, tx *sql.Tx, userID string) error {
@@ -846,24 +881,13 @@ func (p *erasePlan) checkNullKeys(ctx context.Context, tx *sql.Tx, userID string
 		if pt.tmp == "" {
 			continue
 		}
-		var ors []string
-		var args []any
-		if pt.owner != "" {
-			ors = append(ors, "c."+query.QuoteFolded(query.MustIdent(pt.owner))+" = $1")
-			args = append(args, userID)
-		}
-		for _, e := range p.edges {
-			if e.child == pt.dt.table {
-				ors = append(ors, fmt.Sprintf("EXISTS (SELECT 1 FROM %s p WHERE %s)",
-					query.QuoteFolded(query.MustIdent(by[e.parent].tmp)), colsEqual("p", e.key, "c", e.cols)))
-			}
-		}
+		ors, args := p.nullKeyPredicates(by, pt, userID)
 		if len(ors) == 0 {
 			continue
 		}
 		var n int
 		stmt := fmt.Sprintf("SELECT COUNT(*) FROM %s c WHERE %s AND (%s)",
-			query.QuoteFolded(query.MustIdent(pt.dt.table)), anyNull("c", pt.dt.key), strings.Join(ors, " OR "))
+			qident(pt.dt.table), anyNull("c", pt.dt.key), strings.Join(ors, " OR "))
 		if err := tx.QueryRowContext(ctx, stmt, args...).Scan(&n); err != nil {
 			return fmt.Errorf("framework: erase entity %q: check keys: %w", pt.label(), err)
 		}
@@ -881,11 +905,11 @@ func (p *erasePlan) cutReferences(ctx context.Context, tx *sql.Tx) error {
 		c := by[e.child]
 		sets := make([]string, len(e.cols))
 		for i, col := range e.cols {
-			sets[i] = query.QuoteFolded(query.MustIdent(col)) + " = NULL"
+			sets[i] = qident(col) + " = NULL"
 		}
 		stmt := fmt.Sprintf("UPDATE %s AS t SET %s WHERE %s AND EXISTS (SELECT 1 FROM %s p WHERE %s)",
-			query.QuoteFolded(query.MustIdent(e.child)), strings.Join(sets, ", "), p.rowMatch(c, "t"),
-			query.QuoteFolded(query.MustIdent(by[e.parent].tmp)), colsEqual("p", e.key, "t", e.cols))
+			qident(e.child), strings.Join(sets, ", "), p.rowMatch(c, "t"),
+			qident(by[e.parent].tmp), colsEqual("p", e.key, "t", e.cols))
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("framework: erase relation %q: erased rows reference each other in a cycle and the reference cannot be emptied before the delete: %w", e.label, err)
 		}
@@ -898,8 +922,7 @@ func (p *erasePlan) deleteStaged(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	for _, pt := range p.tables {
-		stmt := fmt.Sprintf("DELETE FROM %s AS t WHERE %s",
-			query.QuoteFolded(query.MustIdent(pt.dt.table)), p.rowMatch(pt, "t"))
+		stmt := fmt.Sprintf("DELETE FROM %s AS t WHERE %s", qident(pt.dt.table), p.rowMatch(pt, "t"))
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("framework: erase entity %q: %w", pt.label(), err)
 		}
@@ -916,7 +939,7 @@ func (p *erasePlan) dropStaged(ctx context.Context, tx *sql.Tx, dialect migrate.
 		if pt.tmp == "" {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+schemaName+query.QuoteFolded(query.MustIdent(pt.tmp))); err != nil {
+		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+schemaName+qident(pt.tmp)); err != nil {
 			return fmt.Errorf("framework: erase: drop staging table: %w", err)
 		}
 	}
@@ -966,7 +989,7 @@ func (p *erasePlan) auditRecords(ctx context.Context, tx *sql.Tx) ([]auditRecord
 			continue
 		}
 		ids, err := readRecordIDs(ctx, tx, fmt.Sprintf("SELECT %s FROM %s",
-			quotedCols("", pt.dt.key), query.QuoteFolded(query.MustIdent(pt.tmp))), nil, len(pt.dt.key))
+			quotedCols("", pt.dt.key), qident(pt.tmp)), nil, len(pt.dt.key))
 		if err != nil {
 			return nil, fmt.Errorf("framework: erase entity %q: read keys: %w", pt.label(), err)
 		}
@@ -1032,7 +1055,7 @@ func (a *App) storedObjectKeys(ctx context.Context, tx *sql.Tx, dialect migrate.
 			continue
 		}
 		stmt := fmt.Sprintf("SELECT %s FROM %s t WHERE %s%s",
-			quotedCols("t", cols), query.QuoteFolded(query.MustIdent(pt.dt.table)), p.rowMatch(pt, "t"), lockRead(dialect))
+			quotedCols("t", cols), qident(pt.dt.table), p.rowMatch(pt, "t"), lockRead(dialect))
 		if err := readObjectKeys(ctx, tx, stmt, nil, cols, pt.dt.variantCols, into); err != nil {
 			return fmt.Errorf("framework: erase %q: read file columns: %w", pt.label(), err)
 		}
@@ -1078,7 +1101,7 @@ type auditShape struct {
 	records bool
 }
 
-func (at auditShape) quoted() string { return query.QuoteFolded(query.MustIdent(at.table)) }
+func (at auditShape) quoted() string { return qident(at.table) }
 
 const auditRecordChunk = 500
 
@@ -1302,8 +1325,7 @@ func eraseDelete(ctx context.Context, tx *sql.Tx, e resolvedEraser) (int, error)
 }
 
 func eraseRemoveMember(ctx context.Context, tx *sql.Tx, dialect migrate.Dialect, e resolvedEraser) (int, error) {
-	qt := quotePhysical(e.table)
-	qc := query.QuoteFolded(query.MustIdent(e.eraser.Column))
+	qt, qc := quotePhysical(e.table), qident(e.eraser.Column)
 	args := []any{e.value}
 	matches := func(v string) string { return fmt.Sprintf("%s = $1", v) }
 	if sep := e.eraser.MemberSeparator; sep != "" && e.tenant != "" {
@@ -1345,7 +1367,7 @@ func memberQualifier(tenantID, sep string) string {
 }
 
 func eraserMatch(e resolvedEraser, first int) (string, []any) {
-	match := fmt.Sprintf("%s = $%d", query.QuoteFolded(query.MustIdent(e.eraser.Column)), first)
+	match := fmt.Sprintf("%s = $%d", qident(e.eraser.Column), first)
 	conds, args := whereConds(e.eraser, first+1)
 	if conds != "" {
 		match += " AND " + conds
@@ -1357,7 +1379,7 @@ func whereConds(e datexport.DataEraser, first int) (string, []any) {
 	conds := make([]string, len(e.Where))
 	args := make([]any, len(e.Where))
 	for i, w := range e.Where {
-		conds[i] = fmt.Sprintf("%s = $%d", query.QuoteFolded(query.MustIdent(w.Column)), first+i)
+		conds[i] = fmt.Sprintf("%s = $%d", qident(w.Column), first+i)
 		args[i] = w.Value
 	}
 	return strings.Join(conds, " AND "), args
@@ -1460,18 +1482,35 @@ func (p *erasePlan) eraseBatteries(ctx context.Context, tx *sql.Tx, dialect migr
 	return recs, results, nil
 }
 
+type scrubbedCol struct {
+	name string
+	by   []int
+}
+
+func addScrubbedCols(cols []*scrubbedCol, byName map[string]*scrubbedCol, idx int, names []string) []*scrubbedCol {
+	for _, c := range names {
+		key := strings.ToLower(c)
+		s := byName[key]
+		if s == nil {
+			s = &scrubbedCol{name: c}
+			byName[key] = s
+			cols = append(cols, s)
+		}
+		if !slices.Contains(s.by, idx) {
+			s.by = append(s.by, idx)
+		}
+	}
+	return cols
+}
+
 func eraseAnonymizeTable(ctx context.Context, tx *sql.Tx, es []resolvedEraser) ([]int, error) {
 	qt := quotePhysical(es[0].table)
 	counts := make([]int, len(es))
-	var args []any
 	matches := make([]string, len(es))
 	tombstones := make([]int, len(es))
-	type scrubbed struct {
-		name string
-		by   []int
-	}
-	var cols []*scrubbed
-	byName := map[string]*scrubbed{}
+	var args []any
+	var cols []*scrubbedCol
+	byName := map[string]*scrubbedCol{}
 	for i, e := range es {
 		own, ownArgs := eraserMatch(e, 1)
 		if err := tx.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s", qt, own), ownArgs...).Scan(&counts[i]); err != nil {
@@ -1485,21 +1524,11 @@ func eraseAnonymizeTable(ctx context.Context, tx *sql.Tx, es []resolvedEraser) (
 		matches[i] = "(" + match + ")"
 		args = append(append(args, margs...), ts)
 		tombstones[i] = len(args)
-		for _, c := range append(slices.Clone(e.eraser.ScrubColumns), e.eraser.Column) {
-			s := byName[strings.ToLower(c)]
-			if s == nil {
-				s = &scrubbed{name: c}
-				byName[strings.ToLower(c)] = s
-				cols = append(cols, s)
-			}
-			if !slices.Contains(s.by, i) {
-				s.by = append(s.by, i)
-			}
-		}
+		cols = addScrubbedCols(cols, byName, i, append(slices.Clone(e.eraser.ScrubColumns), e.eraser.Column))
 	}
 	sets := make([]string, len(cols))
 	for k, s := range cols {
-		qc := query.QuoteFolded(query.MustIdent(s.name))
+		qc := qident(s.name)
 		whens := make([]string, len(s.by))
 		for j, i := range s.by {
 			whens[j] = fmt.Sprintf("WHEN %s THEN $%d", matches[i], tombstones[i])
@@ -1518,13 +1547,11 @@ func eraseAnonymizeTable(ctx context.Context, tx *sql.Tx, es []resolvedEraser) (
 }
 
 func eraseAnonymizeRaw(ctx context.Context, tx *sql.Tx, qt, matchCol, userID, tombstone string, scrubCols ...string) (int, error) {
-	qMatch := query.QuoteFolded(query.MustIdent(matchCol))
 	sets := make([]string, len(scrubCols))
 	for i, c := range scrubCols {
-		sets[i] = query.QuoteFolded(query.MustIdent(c)) + " = $1"
+		sets[i] = qident(c) + " = $1"
 	}
-	stmt := fmt.Sprintf("UPDATE %s SET %s WHERE %s = $2",
-		qt, strings.Join(sets, ", "), qMatch)
+	stmt := fmt.Sprintf("UPDATE %s SET %s WHERE %s = $2", qt, strings.Join(sets, ", "), qident(matchCol))
 	return execCount(ctx, tx, stmt, tombstone, userID)
 }
 

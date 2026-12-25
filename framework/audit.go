@@ -1,6 +1,7 @@
 package framework
 
 import (
+	"cmp"
 	"context"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
@@ -10,7 +11,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-
 	"slices"
 	"strings"
 	"time"
@@ -62,15 +62,9 @@ const (
 // EnsureAuditTable creates the audit table ("audit_log" when table is
 // empty) or adds the columns an older one lacks. It is idempotent.
 func EnsureAuditTable(db *sql.DB, table string) error {
-	if table == "" {
-		table = "audit_log"
-	}
+	table = cmp.Or(table, "audit_log")
 	dialect := migrate.DetectDialect(db)
-
-	tsType := "DATETIME"
-	if dialect == migrate.DialectPostgres {
-		tsType = "TIMESTAMPTZ"
-	}
+	tsType := boolLabel(dialect == migrate.DialectPostgres, "TIMESTAMPTZ", "DATETIME")
 	safeTable, err := query.SafeIdent(table)
 	if err != nil {
 		return fmt.Errorf("audit: invalid table name %q: %w", table, err)
@@ -115,13 +109,10 @@ func registerAuditExport(table string) {
 }
 
 func addAuditColumns(db *sql.DB, safeTable string, dialect migrate.Dialect, live map[string]string) error {
+	clause := boolLabel(dialect == migrate.DialectPostgres, "ADD COLUMN IF NOT EXISTS", "ADD COLUMN")
 	for _, col := range []string{"tenant_id", "reason"} {
 		if _, ok := live[col]; ok {
 			continue
-		}
-		clause := "ADD COLUMN"
-		if dialect == migrate.DialectPostgres {
-			clause = "ADD COLUMN IF NOT EXISTS"
 		}
 		alter := fmt.Sprintf("ALTER TABLE %s %s %s TEXT", query.QuoteFolded(safeTable), clause, col)
 		if _, err := db.Exec(alter); err != nil {
@@ -142,21 +133,33 @@ func (a *App) WithAuditLog(cfg AuditConfig) *App {
 	if a.DB == nil {
 		panic("framework: WithAuditLog requires a database (use WithDB)")
 	}
-	table := cfg.Table
-	if table == "" {
-		table = "audit_log"
-	}
+	table := cmp.Or(cfg.Table, "audit_log")
 	if err := EnsureAuditTable(a.DB, table); err != nil {
 		panic(fmt.Sprintf("framework: EnsureAuditTable: %v", err))
 	}
-	a.auditTable = table
-	a.auditActor = cfg.actor
-	a.auditCfg = &cfg
-	a.modules.auditToggle = func(ctx context.Context, name string, enabled bool) {
-		op := "module_disable"
-		if enabled {
-			op = "module_enable"
+	a.auditTable, a.auditActor, a.auditCfg = table, cfg.actor, &cfg
+	a.modules.auditToggle = a.moduleToggleAuditor(table, cfg)
+
+	want := make(map[string]bool, len(cfg.Entities))
+	for _, name := range cfg.Entities {
+		want[name] = true
+	}
+	for _, ent := range a.Registry.AllSorted() {
+		if len(want) == 0 || want[ent.GetName()] {
+			ent.MarkAudited()
 		}
+	}
+	for name, ent := range a.Registry.All() {
+		if len(want) == 0 || want[name] {
+			a.registerEntityAuditHooks(ent, auditKeyOf(a.Registry, name), table, cfg)
+		}
+	}
+	return a
+}
+
+func (a *App) moduleToggleAuditor(table string, cfg AuditConfig) func(context.Context, string, bool) {
+	return func(ctx context.Context, name string, enabled bool) {
+		op := boolLabel(enabled, "module_enable", "module_disable")
 		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := AppendAuditEvent(auditCtx, a.DB, table, "module", op, name, cfg.actor(ctx), nil); err != nil {
@@ -164,89 +167,78 @@ func (a *App) WithAuditLog(cfg AuditConfig) *App {
 				"op", op, "module", textsafe.ScrubControlBytes(name), "error", textsafe.ScrubControlBytes(err.Error()))
 		}
 	}
+}
 
-	want := map[string]bool{}
-	for _, name := range cfg.Entities {
-		want[name] = true
+func resolveAuditOp(ctx context.Context, entName, id string, fallback auditOp) auditOp {
+	if o := crud.AuditOperationFor(ctx, entName, id); o != "" {
+		return auditOp(sanitizeAuditField(o))
 	}
+	return fallback
+}
 
-	for _, ent := range a.Registry.AllSorted() {
-		if len(want) == 0 || want[ent.GetName()] {
-			ent.MarkAudited()
+func (a *App) registerEntityAuditHooks(ent *entity.Entity, key auditKey, table string, cfg AuditConfig) {
+	name := ent.GetName()
+	hr := a.HookRegistry(name)
+	hr.RegisterHook(hook.AfterCreate, func(ctx context.Context, data any) error {
+		row, ok := data.(map[string]any)
+		if !ok {
+			return fmt.Errorf("audit: AfterCreate payload type = %T, want map[string]any (framework contract drift?)", data)
+		}
+		id := recordIDOf(ctx, name, row, key)
+		redacted, _ := cfg.applyRedact(name, row)
+		diff := buildAuditCreateDiff(redacted, row, auditMeta(ctx))
+		return writeAuditRow(ctx, a.DB, table, name, resolveAuditOp(ctx, name, id, auditOpCreate), cfg.keyID(key, id), cfg.actor(ctx), diff)
+	})
+	hr.RegisterHook(hook.AfterUpdate, func(ctx context.Context, data any) error {
+		row, ok := data.(map[string]any)
+		if !ok {
+			return fmt.Errorf("audit: AfterUpdate payload type = %T, want map[string]any (framework contract drift?)", data)
+		}
+		id := recordIDOf(ctx, name, row, key)
+		redactedNew, _ := cfg.applyRedact(name, row)
+		var redactedOld, originalOld map[string]any
+		if pre := crud.AuditPreImageFromContext(ctx); pre != nil {
+			originalOld = pre
+			redactedOld, _ = cfg.applyRedact(name, pre)
+		}
+		diff := buildAuditUpdateDiff(redactedOld, redactedNew, originalOld, row, auditMeta(ctx))
+		return writeAuditRow(ctx, a.DB, table, name, resolveAuditOp(ctx, name, id, auditOpUpdate), cfg.keyID(key, id), cfg.actor(ctx), diff)
+	})
+	hr.RegisterHook(hook.AfterDelete, func(ctx context.Context, data any) error {
+		originalID, ok := data.(string)
+		if !ok {
+			return fmt.Errorf("audit: AfterDelete payload type = %T, want string (framework contract drift?)", data)
+		}
+		recordID := cfg.deleteRecordID(name, key, originalID)
+		diff := cfg.deleteAuditDiff(ctx, name)
+		return writeAuditRow(ctx, a.DB, table, name, resolveAuditOp(ctx, name, originalID, auditOpDelete), sanitizeAuditField(recordID), cfg.actor(ctx), diff)
+	})
+}
+
+func (c AuditConfig) deleteRecordID(entName string, key auditKey, originalID string) string {
+	recordID := c.keyID(key, originalID)
+	if c.Redact == nil {
+		return recordID
+	}
+	if redacted, failed := c.applyRedact(entName, map[string]any{"id": originalID}); !failed {
+		if v, ok := redacted["id"]; ok {
+			return sanitizeAuditField(fmt.Sprintf("%v", v))
 		}
 	}
+	return recordID
+}
 
-	for name, ent := range a.Registry.All() {
-		if len(want) > 0 && !want[name] {
-			continue
-		}
-		ent := ent
-		key := auditKeyOf(a.Registry, name)
-		hr := a.HookRegistry(name)
-
-		hr.RegisterHook(hook.AfterCreate, func(ctx context.Context, data any) error {
-			row, ok := data.(map[string]any)
-			if !ok {
-				return fmt.Errorf("audit: AfterCreate payload type = %T, want map[string]any (framework contract drift?)", data)
-			}
-			id := recordIDOf(ctx, ent.GetName(), row, key)
-			redacted, _ := cfg.applyRedact(ent.GetName(), row)
-			diff := buildAuditCreateDiff(redacted, row, auditMeta(ctx))
-			op := auditOpCreate
-			if o := crud.AuditOperationFor(ctx, ent.GetName(), id); o != "" {
-				op = auditOp(sanitizeAuditField(o))
-			}
-			return writeAuditRow(ctx, a.DB, table, ent.GetName(), op, cfg.keyID(key, id), cfg.actor(ctx), diff)
-		})
-		hr.RegisterHook(hook.AfterUpdate, func(ctx context.Context, data any) error {
-			row, ok := data.(map[string]any)
-			if !ok {
-				return fmt.Errorf("audit: AfterUpdate payload type = %T, want map[string]any (framework contract drift?)", data)
-			}
-			id := recordIDOf(ctx, ent.GetName(), row, key)
-			redactedNew, _ := cfg.applyRedact(ent.GetName(), row)
-			var redactedOld map[string]any
-			var originalOld map[string]any
-			if pre := crud.AuditPreImageFromContext(ctx); pre != nil {
-				originalOld = pre
-				redactedOld, _ = cfg.applyRedact(ent.GetName(), pre)
-			}
-			diff := buildAuditUpdateDiff(redactedOld, redactedNew, originalOld, row, auditMeta(ctx))
-			op := auditOpUpdate
-			if o := crud.AuditOperationFor(ctx, ent.GetName(), id); o != "" {
-				op = auditOp(sanitizeAuditField(o))
-			}
-			return writeAuditRow(ctx, a.DB, table, ent.GetName(), op, cfg.keyID(key, id), cfg.actor(ctx), diff)
-		})
-		hr.RegisterHook(hook.AfterDelete, func(ctx context.Context, data any) error {
-			originalID, ok := data.(string)
-			if !ok {
-				return fmt.Errorf("audit: AfterDelete payload type = %T, want string (framework contract drift?)", data)
-			}
-			recordID := cfg.keyID(key, originalID)
-			if cfg.Redact != nil {
-				redacted, failed := cfg.applyRedact(ent.GetName(), map[string]any{"id": originalID})
-				if v, ok := redacted["id"]; ok && !failed {
-					recordID = sanitizeAuditField(fmt.Sprintf("%v", v))
-				}
-			}
-			var diff []byte
-			pre := crud.AuditPreImageFromContext(ctx)
-			meta := auditMeta(ctx)
-			if pre != nil {
-				redactedOld, _ := cfg.applyRedact(ent.GetName(), pre)
-				diff = buildAuditDeleteDiff(redactedOld, pre, meta)
-			} else if meta != nil {
-				diff = buildAuditDeleteDiff(nil, nil, meta)
-			}
-			op := auditOpDelete
-			if o := crud.AuditOperationFor(ctx, ent.GetName(), originalID); o != "" {
-				op = auditOp(sanitizeAuditField(o))
-			}
-			return writeAuditRow(ctx, a.DB, table, ent.GetName(), op, sanitizeAuditField(recordID), cfg.actor(ctx), diff)
-		})
+func (c AuditConfig) deleteAuditDiff(ctx context.Context, entName string) []byte {
+	pre := crud.AuditPreImageFromContext(ctx)
+	meta := auditMeta(ctx)
+	if pre != nil {
+		redactedOld, _ := c.applyRedact(entName, pre)
+		return buildAuditDeleteDiff(redactedOld, pre, meta)
 	}
-	return a
+	if meta != nil {
+		return buildAuditDeleteDiff(nil, nil, meta)
+	}
+	return nil
 }
 
 type auditKey struct {
@@ -261,7 +253,7 @@ func versionKey(ent *entity.Entity) auditKey {
 	for i, c := range cols {
 		names[i] = wireKeyOf(ent, c)
 	}
-	fields := map[string]bool{}
+	fields := make(map[string]bool, len(ent.GetFields()))
 	for _, f := range ent.GetFields() {
 		fields[wireKeyOf(ent, f.Name)] = true
 	}
@@ -330,7 +322,7 @@ func (c AuditConfig) actor(ctx context.Context) string {
 	var out string
 	func() {
 		defer func() {
-			if r := recover(); r != nil {
+			if recover() != nil {
 				out = ""
 			}
 		}()
@@ -341,41 +333,23 @@ func (c AuditConfig) actor(ctx context.Context) string {
 
 func sanitizeAuditField(s string) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
-	if s == "" {
-		return s
-	}
 	if !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return s
 	}
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			continue
+		if r >= 0x20 && r != 0x7f {
+			b.WriteRune(r)
 		}
-		b.WriteRune(r)
 	}
 	return b.String()
 }
 
 var defaultSensitiveSuffixes = []string{
-	"password",
-	"password_hash",
-	"passwordhash",
-	"secret",
-	"token",
-	"api_key",
-	"apikey",
-	"auth_key",
-	"authkey",
-	"private_key",
-	"privatekey",
-	"access_token",
-	"accesstoken",
-	"refresh_token",
-	"refreshtoken",
-	"session_key",
-	"sessionkey",
+	"password", "password_hash", "passwordhash", "secret", "token",
+	"api_key", "apikey", "auth_key", "authkey", "private_key", "privatekey",
+	"access_token", "accesstoken", "refresh_token", "refreshtoken", "session_key", "sessionkey",
 }
 
 func defaultRedact(row map[string]any) map[string]any {
@@ -384,10 +358,9 @@ func defaultRedact(row map[string]any) map[string]any {
 	}
 	out := make(map[string]any, len(row))
 	for k, v := range row {
-		if isDefaultSensitiveField(k) {
-			continue
+		if !isDefaultSensitiveField(k) {
+			out[k] = v
 		}
-		out[k] = v
 	}
 	return out
 }
@@ -415,12 +388,8 @@ func auditMeta(ctx context.Context) map[string]any {
 		return nil
 	}
 	meta := map[string]any{}
-	if ip := clientIP(r); ip != "" {
-		meta["client_ip"] = ip
-	}
-	if ua := r.UserAgent(); ua != "" {
-		meta["user_agent"] = ua
-	}
+	put(meta, "client_ip", clientIP(r))
+	put(meta, "user_agent", r.UserAgent())
 	if len(meta) == 0 {
 		return nil
 	}
@@ -428,14 +397,10 @@ func auditMeta(ctx context.Context) map[string]any {
 }
 
 func clientIP(r *http.Request) string {
-	addr := r.RemoteAddr
-	if addr == "" {
-		return ""
-	}
-	if host, _, ok := strings.CutLast(addr, ":"); ok {
+	if host, _, ok := strings.CutLast(r.RemoteAddr, ":"); ok {
 		return host
 	}
-	return addr
+	return r.RemoteAddr
 }
 
 func buildAuditCreateDiff(redacted, original map[string]any, meta map[string]any) []byte {
@@ -455,11 +420,10 @@ func buildAuditCreateDiff(redacted, original map[string]any, meta map[string]any
 
 // Encode each image once. A custom marshaler may behave differently on a retry.
 func auditUpdateImage(redacted, original map[string]any) any {
-	data, err := json.Marshal(redacted)
-	if err != nil {
-		return maskAuditRow(original)
+	if data, err := json.Marshal(redacted); err == nil {
+		return json.RawMessage(data)
 	}
-	return json.RawMessage(data)
+	return maskAuditRow(original)
 }
 
 func buildAuditUpdateDiff(redactedOld, redactedNew, originalOld, originalNew map[string]any, meta map[string]any) []byte {
@@ -516,13 +480,12 @@ func (c AuditConfig) applyRedact(entity string, row map[string]any) (map[string]
 	if c.Redact == nil {
 		return defaultRedact(row), false
 	}
-	copied := make(map[string]any, len(row))
-	maps.Copy(copied, row)
+	copied := maps.Clone(row)
 	var out map[string]any
 	panicked := false
 	func() {
 		defer func() {
-			if r := recover(); r != nil {
+			if recover() != nil {
 				panicked = true
 			}
 		}()
@@ -544,10 +507,7 @@ func recordIDOf(ctx context.Context, entity string, row map[string]any, k auditK
 	return stringifyPK(row, k)
 }
 
-func stringifyPK(row map[string]any, k auditKey) string {
-	if row == nil {
-		return ""
-	}
+func scoredWireOrder(row map[string]any, k auditKey) []int {
 	order := make([]int, len(k.wires))
 	score := make([]int, len(k.wires))
 	for v := range k.wires {
@@ -561,15 +521,25 @@ func stringifyPK(row map[string]any, k auditKey) string {
 		}
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return score[b] - score[a] })
-	for _, v := range order {
-		names := k.wires[v]
-		wire := map[string]string{}
-		for i, c := range k.cols {
-			if i < len(names) {
-				wire[c] = names[i]
-			}
+	return order
+}
+
+func rowKeyWithWires(row map[string]any, cols, names []string) (string, bool) {
+	wire := make(map[string]string, len(cols))
+	for i, c := range cols {
+		if i < len(names) {
+			wire[c] = names[i]
 		}
-		if id, ok := entity.RowKey(row, k.cols, func(c string) string { return wire[c] }); ok {
+	}
+	return entity.RowKey(row, cols, func(c string) string { return wire[c] })
+}
+
+func stringifyPK(row map[string]any, k auditKey) string {
+	if row == nil {
+		return ""
+	}
+	for _, v := range scoredWireOrder(row, k) {
+		if id, ok := rowKeyWithWires(row, k.cols, k.wires[v]); ok {
 			return id
 		}
 	}
@@ -619,14 +589,12 @@ func writeAuditRow(ctx context.Context, db *sql.DB, table, ent string, op auditO
 	if reason := sanitizeAuditField(crud.StateOverrideReason(ctx)); reason != "" {
 		_, err = exec.ExecContext(ctx,
 			fmt.Sprintf("INSERT INTO %s (id, entity, op, record_id, actor_id, tenant_id, created_at, diff, reason) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)", query.QuoteFolded(safeTable)),
-			id, ent, string(op), recordID, nullIfEmpty(actor), nullIfEmpty(tenantID), time.Now().UTC(), diffArg, reason,
-		)
+			id, ent, string(op), recordID, nullIfEmpty(actor), nullIfEmpty(tenantID), time.Now().UTC(), diffArg, reason)
 		return err
 	}
 	_, err = exec.ExecContext(ctx,
 		fmt.Sprintf("INSERT INTO %s (id, entity, op, record_id, actor_id, tenant_id, created_at, diff) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", query.QuoteFolded(safeTable)),
-		id, ent, string(op), recordID, nullIfEmpty(actor), nullIfEmpty(tenantID), time.Now().UTC(), diffArg,
-	)
+		id, ent, string(op), recordID, nullIfEmpty(actor), nullIfEmpty(tenantID), time.Now().UTC(), diffArg)
 	return err
 }
 
@@ -641,9 +609,6 @@ func nullIfEmpty(s string) any {
 // with the hooks' row writer. An empty diff is stored as NULL. It writes in
 // the transaction on ctx if there is one, else through db.
 func AppendAuditEvent(ctx context.Context, db *sql.DB, table, entity, op, recordID, actorID string, diff map[string]any) error {
-	if table == "" {
-		table = "audit_log"
-	}
 	var diffBytes []byte
 	if len(diff) > 0 {
 		b, err := json.Marshal(diff)
@@ -652,11 +617,7 @@ func AppendAuditEvent(ctx context.Context, db *sql.DB, table, entity, op, record
 		}
 		diffBytes = b
 	}
-	return writeAuditRow(ctx, db, table,
-		sanitizeAuditField(entity),
-		auditOp(sanitizeAuditField(op)),
-		sanitizeAuditField(recordID),
-		sanitizeAuditField(actorID),
-		diffBytes,
-	)
+	return writeAuditRow(ctx, db, cmp.Or(table, "audit_log"),
+		sanitizeAuditField(entity), auditOp(sanitizeAuditField(op)),
+		sanitizeAuditField(recordID), sanitizeAuditField(actorID), diffBytes)
 }

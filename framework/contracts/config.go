@@ -59,9 +59,7 @@ type ArchitectureConfig struct {
 
 // Configured reports whether the project described a dependency shape;
 // without one the architecture analyzer reports nothing.
-func (a ArchitectureConfig) Configured() bool {
-	return len(a.Layers) > 0 || len(a.Forbid) > 0
-}
+func (a ArchitectureConfig) Configured() bool { return len(a.Layers) > 0 || len(a.Forbid) > 0 }
 
 // Config is the resolved configuration for a verify run. [DefaultConfig]
 // enforces every rule at its declared severity; config may move a
@@ -88,10 +86,8 @@ type Config struct {
 // coverage demand on.
 func DefaultConfig() *Config {
 	return &Config{
-		FailOn: SeverityError,
-		Coverage: CoverageConfig{
-			Routes: true, Permissions: true, Entities: true,
-		},
+		FailOn:       SeverityError,
+		Coverage:     CoverageConfig{Routes: true, Permissions: true, Entities: true},
 		capSeverity:  map[Capability]Severity{},
 		capExempt:    map[Capability][]string{},
 		ruleSeverity: map[string]Severity{},
@@ -138,43 +134,56 @@ func LoadConfig(root, explicit string) (*Config, error) {
 
 func (c *Config) applyNode(path string, root *coreyaml.Node) error {
 	for _, key := range slices.Sorted(maps.Keys(root.Map)) {
-		node := root.Map[key]
-		var err error
-		switch key {
-		case "exempt", "exclude":
-			c.Exempt, err = stringList(path, node)
-		case "strict":
-			var on bool
-			if on, err = boolValue(path, node); err == nil && on {
-				c.FailOn = SeverityWarn
-			}
-		case "fail-on", "fail_on":
-			var s string
-			if s, err = stringValue(path, node); err == nil {
-				c.FailOn, err = ParseSeverity(s)
-				if err == nil && c.FailOn == SeverityOff {
-					err = fmt.Errorf("fail-on: off would make every run pass: remove the key or set rules to off individually")
-				}
-			}
-		case "coverage":
-			err = c.applyCoverage(path, node)
-		case "architecture", "layers":
-			err = c.applyArchitecture(path, node)
-		case "capabilities":
-			err = c.applyCapabilities(path, node)
-		case "rules":
-			err = c.applyRules(path, node)
-		default:
-			cap, capErr := ParseCapability(key)
-			if capErr != nil {
-				return fmt.Errorf("%s:%d: unknown contracts key %q", path, node.Line, key)
-			}
-			err = c.applyCapability(path, cap, node)
-		}
-		if err != nil {
+		if err := c.applyRootKey(path, key, root.Map[key]); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+func (c *Config) applyRootKey(path, key string, node *coreyaml.Node) error {
+	switch key {
+	case "exempt", "exclude":
+		list, err := stringList(path, node)
+		c.Exempt = list
+		return err
+	case "strict":
+		on, err := boolValue(path, node)
+		if err == nil && on {
+			c.FailOn = SeverityWarn
+		}
+		return err
+	case "fail-on", "fail_on":
+		return c.applyFailOn(path, node)
+	case "coverage":
+		return c.applyCoverage(path, node)
+	case "architecture", "layers":
+		return c.applyArchitecture(path, node)
+	case "capabilities":
+		return c.applyCapabilities(path, node)
+	case "rules":
+		return c.applyRules(path, node)
+	}
+	cap, err := ParseCapability(key)
+	if err != nil {
+		return fmt.Errorf("%s:%d: unknown contracts key %q", path, node.Line, key)
+	}
+	return c.applyCapability(path, cap, node)
+}
+
+func (c *Config) applyFailOn(path string, node *coreyaml.Node) error {
+	s, err := stringValue(path, node)
+	if err != nil {
+		return err
+	}
+	sev, err := ParseSeverity(s)
+	if err != nil {
+		return err
+	}
+	if sev == SeverityOff {
+		return fmt.Errorf("fail-on: off would make every run pass: remove the key or set rules to off individually")
+	}
+	c.FailOn = sev
 	return nil
 }
 
@@ -194,58 +203,95 @@ func (c *Config) applyCapabilities(path string, node *coreyaml.Node) error {
 	return nil
 }
 
-func (c *Config) applyCapability(path string, cap Capability, node *coreyaml.Node) error {
+type scopeOverrideSpec struct {
+	targetLabel string
+	sevPrefix   string
+	setSeverity func(Severity)
+	setExempt   func([]string)
+	extraKey    func(key string, child *coreyaml.Node) error
+}
+
+func applyScopeOverride(path string, node *coreyaml.Node, spec scopeOverrideSpec) error {
 	switch node.Kind {
 	case coreyaml.Scalar:
 		sev, err := severityFromScalar(path, node)
 		if err != nil {
 			return err
 		}
-		c.capSeverity[cap] = sev
+		spec.setSeverity(sev)
 		return nil
 	case coreyaml.Map:
-		disabled := false
-		for _, key := range slices.Sorted(maps.Keys(node.Map)) {
-			child := node.Map[key]
-			switch key {
-			case "enabled":
-				on, err := boolValue(path, child)
-				if err != nil {
-					return err
-				}
-				disabled = !on
-			case "severity":
-				s, err := stringValue(path, child)
-				if err != nil {
-					return err
-				}
-				sev, err := ParseSeverity(s)
-				if err != nil {
-					return fmt.Errorf("%s:%d: %s: %w", path, child.Line, cap, err)
-				}
-				c.capSeverity[cap] = sev
-			case "exempt", "exclude":
-				list, err := stringList(path, child)
-				if err != nil {
-					return err
-				}
-				c.capExempt[cap] = list
-			default:
-				if cap == CapTesting {
-					if err := c.applyCoverageKey(path, key, child); err == nil {
-						continue
-					}
-				}
-				return fmt.Errorf("%s:%d: unknown key %q under capability %q", path, child.Line, key, cap)
-			}
-		}
-		if disabled {
-			c.capSeverity[cap] = SeverityOff
-		}
-		return nil
+		return applyScopeOverrideMap(path, node, spec)
 	default:
-		return fmt.Errorf("%s:%d: capability %q must be a severity or a map", path, node.Line, cap)
+		return fmt.Errorf("%s:%d: %s must be a severity or a map", path, node.Line, spec.targetLabel)
 	}
+}
+
+func applyScopeOverrideMap(path string, node *coreyaml.Node, spec scopeOverrideSpec) error {
+	disabled := false
+	for _, key := range slices.Sorted(maps.Keys(node.Map)) {
+		if err := applyScopeOverrideKey(path, key, node.Map[key], spec, &disabled); err != nil {
+			return err
+		}
+	}
+	if disabled {
+		spec.setSeverity(SeverityOff)
+	}
+	return nil
+}
+
+func applyScopeOverrideKey(path, key string, child *coreyaml.Node, spec scopeOverrideSpec, disabled *bool) error {
+	switch key {
+	case "enabled":
+		on, err := boolValue(path, child)
+		if err != nil {
+			return err
+		}
+		*disabled = !on
+	case "severity":
+		sev, err := parseSeverityNode(path, child, spec.sevPrefix)
+		if err != nil {
+			return err
+		}
+		spec.setSeverity(sev)
+	case "exempt", "exclude":
+		list, err := stringList(path, child)
+		if err != nil {
+			return err
+		}
+		spec.setExempt(list)
+	default:
+		if spec.extraKey == nil || spec.extraKey(key, child) != nil {
+			return fmt.Errorf("%s:%d: unknown key %q under %s", path, child.Line, key, spec.targetLabel)
+		}
+	}
+	return nil
+}
+
+func parseSeverityNode(path string, child *coreyaml.Node, prefix string) (Severity, error) {
+	s, err := stringValue(path, child)
+	if err != nil {
+		return SeverityError, err
+	}
+	sev, err := ParseSeverity(s)
+	if err != nil {
+		return SeverityError, fmt.Errorf("%s:%d: %s: %w", path, child.Line, prefix, err)
+	}
+	return sev, nil
+}
+
+func (c *Config) applyCapability(path string, cap Capability, node *coreyaml.Node) error {
+	var extra func(string, *coreyaml.Node) error
+	if cap == CapTesting {
+		extra = func(key string, child *coreyaml.Node) error { return c.applyCoverageKey(path, key, child) }
+	}
+	return applyScopeOverride(path, node, scopeOverrideSpec{
+		targetLabel: fmt.Sprintf("capability %q", cap),
+		sevPrefix:   string(cap),
+		setSeverity: func(sev Severity) { c.capSeverity[cap] = sev },
+		setExempt:   func(list []string) { c.capExempt[cap] = list },
+		extraKey:    extra,
+	})
 }
 
 func (c *Config) applyRules(path string, node *coreyaml.Node) error {
@@ -256,58 +302,27 @@ func (c *Config) applyRules(path string, node *coreyaml.Node) error {
 		child := node.Map[key]
 		rule, ok := LookupRule(key)
 		if !ok {
-			msg := fmt.Sprintf("%s:%d: unknown rule %q", path, child.Line, key)
-			if near := SuggestRules(key); len(near) > 0 {
-				msg += ": did you mean " + strings.Join(near, ", ") + "?"
-			}
-			return fmt.Errorf("%s\nRun `gofastr verify --list` for the full catalog.", msg)
+			return unknownRuleConfigErr(path, child.Line, key)
 		}
-		switch child.Kind {
-		case coreyaml.Scalar:
-			sev, err := severityFromScalar(path, child)
-			if err != nil {
-				return err
-			}
-			c.ruleSeverity[rule.ID] = sev
-		case coreyaml.Map:
-			disabled := false
-			for _, sub := range slices.Sorted(maps.Keys(child.Map)) {
-				val := child.Map[sub]
-				switch sub {
-				case "severity":
-					s, err := stringValue(path, val)
-					if err != nil {
-						return err
-					}
-					sev, err := ParseSeverity(s)
-					if err != nil {
-						return fmt.Errorf("%s:%d: rule %s: %w", path, val.Line, rule.ID, err)
-					}
-					c.ruleSeverity[rule.ID] = sev
-				case "enabled":
-					on, err := boolValue(path, val)
-					if err != nil {
-						return err
-					}
-					disabled = !on
-				case "exempt", "exclude":
-					list, err := stringList(path, val)
-					if err != nil {
-						return err
-					}
-					c.ruleExempt[rule.ID] = list
-				default:
-					return fmt.Errorf("%s:%d: unknown key %q under rule %s", path, val.Line, sub, rule.ID)
-				}
-			}
-			if disabled {
-				c.ruleSeverity[rule.ID] = SeverityOff
-			}
-		default:
-			return fmt.Errorf("%s:%d: rule %s must be a severity or a map", path, child.Line, rule.ID)
+		err := applyScopeOverride(path, child, scopeOverrideSpec{
+			targetLabel: "rule " + rule.ID,
+			sevPrefix:   "rule " + rule.ID,
+			setSeverity: func(sev Severity) { c.ruleSeverity[rule.ID] = sev },
+			setExempt:   func(list []string) { c.ruleExempt[rule.ID] = list },
+		})
+		if err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func unknownRuleConfigErr(path string, line int, key string) error {
+	msg := fmt.Sprintf("%s:%d: unknown rule %q", path, line, key)
+	if near := SuggestRules(key); len(near) > 0 {
+		msg += ": did you mean " + strings.Join(near, ", ") + "?"
+	}
+	return fmt.Errorf("%s\nRun `gofastr verify --list` for the full catalog.", msg)
 }
 
 func (c *Config) applyCoverage(path string, node *coreyaml.Node) error {
@@ -339,24 +354,19 @@ func (c *Config) applyCoverageKey(path, key string, node *coreyaml.Node) error {
 			return err
 		}
 		c.Coverage.Profile = v
-	case "routes":
+	case "routes", "permissions", "entities":
 		v, err := boolValue(path, node)
 		if err != nil {
 			return err
 		}
-		c.Coverage.Routes = v
-	case "permissions":
-		v, err := boolValue(path, node)
-		if err != nil {
-			return err
+		switch key {
+		case "routes":
+			c.Coverage.Routes = v
+		case "permissions":
+			c.Coverage.Permissions = v
+		case "entities":
+			c.Coverage.Entities = v
 		}
-		c.Coverage.Permissions = v
-	case "entities":
-		v, err := boolValue(path, node)
-		if err != nil {
-			return err
-		}
-		c.Coverage.Entities = v
 	default:
 		return fmt.Errorf("%s:%d: unknown coverage key %q", path, node.Line, key)
 	}
@@ -366,11 +376,8 @@ func (c *Config) applyCoverageKey(path, key string, node *coreyaml.Node) error {
 func (c *Config) applyArchitecture(path string, node *coreyaml.Node) error {
 	if node.Kind == coreyaml.List {
 		layers, err := parseLayers(path, node)
-		if err != nil {
-			return err
-		}
 		c.Architecture.Layers = layers
-		return nil
+		return err
 	}
 	if node.Kind != coreyaml.Map {
 		return fmt.Errorf("%s:%d: architecture must be a map", path, node.Line)
@@ -385,29 +392,39 @@ func (c *Config) applyArchitecture(path string, node *coreyaml.Node) error {
 			}
 			c.Architecture.Layers = layers
 		case "forbid":
-			if child.Kind != coreyaml.List {
-				return fmt.Errorf("%s:%d: architecture.forbid must be a list", path, child.Line)
+			forbid, err := parseForbidRules(path, child)
+			if err != nil {
+				return err
 			}
-			for _, item := range child.List {
-				if item.Kind != coreyaml.Map {
-					return fmt.Errorf("%s:%d: each forbid entry must be a map with from/to", path, item.Line)
-				}
-				var f ForbidRule
-				var err error
-				if f.From, err = mapString(path, item, "from"); err != nil {
-					return err
-				}
-				if f.To, err = mapString(path, item, "to"); err != nil {
-					return err
-				}
-				f.Reason, _ = mapString(path, item, "reason")
-				c.Architecture.Forbid = append(c.Architecture.Forbid, f)
-			}
+			c.Architecture.Forbid = append(c.Architecture.Forbid, forbid...)
 		default:
 			return fmt.Errorf("%s:%d: unknown architecture key %q", path, child.Line, key)
 		}
 	}
 	return nil
+}
+
+func parseForbidRules(path string, node *coreyaml.Node) ([]ForbidRule, error) {
+	if node.Kind != coreyaml.List {
+		return nil, fmt.Errorf("%s:%d: architecture.forbid must be a list", path, node.Line)
+	}
+	var out []ForbidRule
+	for _, item := range node.List {
+		if item.Kind != coreyaml.Map {
+			return nil, fmt.Errorf("%s:%d: each forbid entry must be a map with from/to", path, item.Line)
+		}
+		from, err := mapString(path, item, "from")
+		if err != nil {
+			return nil, err
+		}
+		to, err := mapString(path, item, "to")
+		if err != nil {
+			return nil, err
+		}
+		reason, _ := mapString(path, item, "reason")
+		out = append(out, ForbidRule{From: from, To: to, Reason: reason})
+	}
+	return out, nil
 }
 
 func parseLayers(path string, node *coreyaml.Node) ([]LayerRule, error) {
@@ -456,10 +473,7 @@ func (c *Config) Enabled(r Rule) bool { return c.SeverityFor(r) != SeverityOff }
 
 // ExemptPath reports whether a path is globally exempt.
 func (c *Config) ExemptPath(rel string) bool {
-	if c == nil {
-		return false
-	}
-	return matchAnyGlob(c.Exempt, rel)
+	return c != nil && matchAnyGlob(c.Exempt, rel)
 }
 
 // ExemptFor reports whether a specific rule is exempt at a path, taking
@@ -591,11 +605,8 @@ func stringList(path string, node *coreyaml.Node) ([]string, error) {
 	switch node.Kind {
 	case coreyaml.Scalar:
 		s, err := stringValue(path, node)
-		if err != nil {
+		if err != nil || strings.TrimSpace(s) == "" {
 			return nil, err
-		}
-		if strings.TrimSpace(s) == "" {
-			return nil, nil
 		}
 		return []string{s}, nil
 	case coreyaml.List:

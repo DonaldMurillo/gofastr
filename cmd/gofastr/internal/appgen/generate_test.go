@@ -2,15 +2,14 @@ package appgen
 
 import (
 	"errors"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/codegen"
+	"github.com/DonaldMurillo/gofastr/framework"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
-	"github.com/DonaldMurillo/gofastr/codegen"
-	"github.com/DonaldMurillo/gofastr/framework"
 )
 
 func TestDiscoverGenerateConfigKeepsRefusedConfig(t *testing.T) {
@@ -45,9 +44,7 @@ func TestRenderGeneratedProjectFromDeclarations(t *testing.T) {
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("renderGeneratedProject: %v", err)
-	}
+	mustNoErr(t, err, "renderGeneratedProject")
 	// register.go (seam) + events.go (event-helper seam) + client/client.go
 	// + one file per entity.
 	if len(files) != 4 {
@@ -63,15 +60,7 @@ func TestRenderGeneratedProjectFromDeclarations(t *testing.T) {
 	// edits it. Owned scaffold carries no "DO NOT EDIT" header (it's yours to
 	// edit). See framework/ARCHITECTURE.md.
 	register := byName["register.go"]
-	for _, want := range []string{
-		"func RegisterAll(app *framework.App)",
-		"var registrars []registrar",
-		"type registrar struct {",
-	} {
-		if !strings.Contains(register, want) {
-			t.Fatalf("register.go missing %q:\n%s", want, register)
-		}
-	}
+	assertContains(t, register, "func RegisterAll(app *framework.App)", "var registrars []registrar", "type registrar struct {")
 	if strings.Contains(register, `app.Entity(`) {
 		t.Fatalf("register.go must hold no app.Entity call (it's the seam):\n%s", register)
 	}
@@ -102,17 +91,15 @@ func TestRenderGeneratedProjectFromDeclarations(t *testing.T) {
 		`func init() {`,
 		`registrar{order: 0, fn: registerPosts}`,
 	} {
-		if !strings.Contains(posts, want) {
-			t.Fatalf("posts.go missing %q:\n%s", want, posts)
-		}
+		assertContains(t, posts, want)
 	}
 }
 
 func TestGenerateProjectWithExternalCodegenExtension(t *testing.T) {
 	dir := t.TempDir()
 	extCommand := clitest.WriteReportExtension(t, dir, "")
-	clitest.WriteTestFile(t, filepath.Join(dir, "reports.codegen.json"), `{"name":"reports"}`)
-	clitest.WriteTestFile(t, filepath.Join(dir, "gofastr.settings.yml"), `
+	mustWriteFile(t, filepath.Join(dir, "reports.codegen.json"), `{"name":"reports"}`)
+	mustWriteFile(t, filepath.Join(dir, "gofastr.settings.yml"), `
 version: 1
 codegen:
   output: generated
@@ -129,18 +116,12 @@ codegen:
 `)
 
 	oldWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer os.Chdir(oldWD)
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chdir(dir))
 	GenerateProject([]string{"--config=gofastr.settings.yml"})
 	data, err := os.ReadFile(filepath.Join("generated", "reports", "report.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if string(data) != "package reports\n" {
 		t.Fatalf("report.go = %q", data)
 	}
@@ -149,12 +130,8 @@ codegen:
 func TestSafeCleanOutputDirRejectsSymlinkRoot(t *testing.T) {
 	dir := t.TempDir()
 	outside := filepath.Join(dir, "outside")
-	if err := os.Mkdir(outside, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(outside, "register.go"), []byte("do not delete"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Mkdir(outside, 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(outside, "register.go"), []byte("do not delete"), 0o644))
 	link := filepath.Join(dir, "out")
 	if err := os.Symlink(outside, link); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
@@ -163,9 +140,7 @@ func TestSafeCleanOutputDirRejectsSymlinkRoot(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "refusing to write through symlink") {
 		t.Fatalf("safeCleanOutputDir err = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(outside, "register.go")); err != nil {
-		t.Fatalf("outside file was removed: %v", err)
-	}
+	assertPathExists(t, filepath.Join(outside, "register.go"))
 }
 
 func TestAppSpecGenerateRejectsSymlinkOutput(t *testing.T) {
@@ -175,14 +150,12 @@ func TestAppSpecGenerateRejectsSymlinkOutput(t *testing.T) {
 	}
 	dir := t.TempDir()
 	outside := filepath.Join(dir, "outside")
-	if err := os.Mkdir(outside, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Mkdir(outside, 0o755))
 	outLink := filepath.Join(dir, "out")
 	if err := os.Symlink(outside, outLink); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	clitest.WriteTestFile(t, filepath.Join(dir, "gofastr.yml"), `
+	mustWriteFile(t, filepath.Join(dir, "gofastr.yml"), `
 app:
   name: Demo
 entities:
@@ -206,9 +179,7 @@ entities:
 	if err == nil {
 		t.Fatalf("expected symlink output to fail\n%s", output)
 	}
-	if !strings.Contains(string(output), "refusing to write through symlink") {
-		t.Fatalf("unexpected output (err=%v):\n%s", err, output)
-	}
+	assertContains(t, string(output), "refusing to write through symlink")
 	if entries, err := os.ReadDir(outside); err != nil {
 		t.Fatal(err)
 	} else if len(entries) != 0 {

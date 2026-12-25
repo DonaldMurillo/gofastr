@@ -1,3 +1,4 @@
+// Package credstore stores provider credentials in an AES-GCM encrypted file.
 package credstore
 
 import (
@@ -12,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -19,56 +21,61 @@ import (
 	"golang.org/x/crypto/pbkdf2"
 )
 
-// Store holds secrets addressed by a (provider, account) pair.
-type Store interface {
-	Get(provider, account string) (string, error)
-	Put(provider, account, secret string) error
-	Delete(provider, account string) error
-	List() ([]Entry, error)
-}
+type (
+	// Store holds secrets addressed by a (provider, account) pair.
+	Store interface {
+		Get(provider, account string) (string, error)
+		Put(provider, account, secret string) error
+		Delete(provider, account string) error
+		List() ([]Entry, error)
+	}
+	// Entry describes a stored credential without its secret value.
+	Entry struct{ Provider, Account string }
+	// EncryptedFileStore is a Store kept as an AES-GCM encrypted JSON file.
+	EncryptedFileStore struct {
+		path   string
+		key    []byte
+		mu     sync.Mutex
+		loaded bool
+		data   struct {
+			Entries map[string]string `json:"entries"`
+		}
+	}
+)
 
-// Entry describes a stored credential without its secret value.
-type Entry struct {
-	Provider string
-	Account  string
-}
+var (
+	// ErrNoKey is DirKey's refusal when neither a 32-byte machine key nor a passphrase is set.
+	ErrNoKey = errors.New("credstore: need a passphrase or a 32-byte machine key")
+	// ErrNotFound is returned by Get when the (provider, account) pair has no entry.
+	ErrNotFound = errors.New("credstore: not found")
+	// ErrAmbiguousLegacyKey is returned by Get when the pair's only entry is a legacy key with several possible splits.
+	ErrAmbiguousLegacyKey = errors.New("credstore: ambiguous legacy credential key; re-enter the credential")
+)
 
-// EncryptedFileStore is a Store kept as an AES-GCM encrypted JSON file.
-type EncryptedFileStore struct {
-	path string
-	key  []byte
-
-	mu     sync.Mutex
-	loaded bool
-	data   storeData
-}
-
-type storeData struct {
-	Entries map[string]string `json:"entries"`
-}
-
-// NewEncryptedFileStore returns a store at path sealed with key, which must be 32 bytes (see DeriveKey and MachineKey).
+// NewEncryptedFileStore returns a store at path sealed with a 32-byte key.
 func NewEncryptedFileStore(path string, key []byte) (*EncryptedFileStore, error) {
 	if len(key) != 32 {
 		return nil, fmt.Errorf("credstore: key must be 32 bytes (got %d)", len(key))
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := fileperm.MkdirPrivate(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
-	cp := make([]byte, 32)
-	copy(cp, key)
-	return &EncryptedFileStore{path: path, key: cp}, nil
+	return &EncryptedFileStore{path: path, key: slices.Clone(key)}, nil
 }
 
-// DeriveKey returns a 32-byte key from a passphrase and a stable per-install salt using PBKDF2-SHA256.
+// DeriveKey / OpenDir / MachineKey derive keys and open the store file.
 func DeriveKey(passphrase, salt []byte) []byte {
 	return pbkdf2.Key(passphrase, salt, 200_000, 32, sha256.New)
 }
+func OpenDir(dir string, key []byte) (*EncryptedFileStore, error) {
+	return NewEncryptedFileStore(filepath.Join(dir, "creds.enc"), key)
+}
+func MachineKey(hostname string, extra []byte) []byte {
+	sum := sha256.Sum256(append([]byte("gofastr-harness-machine-key-v1\x00"+hostname+"\x00"), extra...))
+	return sum[:]
+}
 
-// ErrNoKey is DirKey's refusal when neither a 32-byte machine key nor a passphrase is set.
-var ErrNoKey = errors.New("credstore: need a passphrase or a 32-byte machine key")
-
-// DirKey returns machineKey when it is 32 bytes, else the DeriveKey of pass with the salt file in dir, which it creates owner-only with 32 random bytes unless one of 16 bytes or more is there; with neither it returns ErrNoKey and writes nothing.
+// DirKey returns machineKey when it is 32 bytes, else DeriveKey(pass, salt) from dir/salt.
 func DirKey(dir string, machineKey []byte, pass string) ([]byte, error) {
 	if len(machineKey) == 32 {
 		return machineKey, nil
@@ -76,7 +83,7 @@ func DirKey(dir string, machineKey []byte, pass string) ([]byte, error) {
 	if pass == "" {
 		return nil, ErrNoKey
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := fileperm.MkdirPrivate(dir); err != nil {
 		return nil, err
 	}
 	salt, err := readOrCreateSalt(filepath.Join(dir, "salt"))
@@ -86,17 +93,10 @@ func DirKey(dir string, machineKey []byte, pass string) ([]byte, error) {
 	return DeriveKey([]byte(pass), salt), nil
 }
 
-// OpenDir opens the store file creds.enc in dir, sealed with key.
-func OpenDir(dir string, key []byte) (*EncryptedFileStore, error) {
-	return NewEncryptedFileStore(filepath.Join(dir, "creds.enc"), key)
-}
-
 func readOrCreateSalt(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
-	if err == nil && len(data) >= 16 {
+	if data, err := os.ReadFile(path); err == nil && len(data) >= 16 {
 		return data, nil
-	}
-	if err != nil && !os.IsNotExist(err) {
+	} else if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
 	salt := make([]byte, 32)
@@ -108,181 +108,128 @@ func readOrCreateSalt(path string) ([]byte, error) {
 	}
 	return salt, nil
 }
-
-// MachineKey derives a 32-byte key from machine-stable inputs, for runs with no passphrase.
-func MachineKey(hostname string, extra []byte) []byte {
-	h := sha256.New()
-	h.Write([]byte("gofastr-harness-machine-key-v1\x00"))
-	h.Write([]byte(hostname))
-	h.Write([]byte{0})
-	h.Write(extra)
-	return h.Sum(nil)
-}
-
-func (s *EncryptedFileStore) Get(provider, account string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.loadLocked(); err != nil {
-		return "", err
-	}
-	if v, ok := s.data.Entries[credentialKey(provider, account)]; ok {
-		return v, nil
-	}
-	key := legacyCredentialKey(provider, account)
-	v, ok := s.data.Entries[key]
-	if !ok {
-		return "", ErrNotFound
-	}
-	if legacyKeyAmbiguous(key) {
-		return "", fmt.Errorf("%w: %q", ErrAmbiguousLegacyKey, key)
-	}
-	return v, nil
-}
-
-func (s *EncryptedFileStore) Put(provider, account, secret string) error {
+func (s *EncryptedFileStore) run(fn func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadLocked(); err != nil {
 		return err
 	}
-	if s.data.Entries == nil {
-		s.data.Entries = make(map[string]string)
-	}
-	s.data.Entries[credentialKey(provider, account)] = secret
-	delete(s.data.Entries, legacyCredentialKey(provider, account))
-	return s.saveLocked()
+	return fn()
 }
-
-func (s *EncryptedFileStore) Delete(provider, account string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.loadLocked(); err != nil {
-		return err
-	}
-	delete(s.data.Entries, credentialKey(provider, account))
-	delete(s.data.Entries, legacyCredentialKey(provider, account))
-	return s.saveLocked()
-}
-
-func (s *EncryptedFileStore) List() ([]Entry, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.loadLocked(); err != nil {
-		return nil, err
-	}
-	out := make([]Entry, 0, len(s.data.Entries))
-	for k := range s.data.Entries {
-		if entry, ok := parseCredentialKey(k); ok {
-			out = append(out, entry)
-		} else if legacyKeyAmbiguous(k) {
-			out = append(out, legacyCandidates(k)...)
+func (s *EncryptedFileStore) Get(provider, account string) (val string, err error) {
+	err = s.run(func() error {
+		if v, ok := s.data.Entries[credentialKey(provider, account)]; ok {
+			val = v
+			return nil
 		}
-	}
-	return out, nil
+		key := provider + "|" + account
+		v, ok := s.data.Entries[key]
+		if !ok {
+			return ErrNotFound
+		}
+		if strings.Count(key, "|") > 1 {
+			return fmt.Errorf("%w: %q", ErrAmbiguousLegacyKey, key)
+		}
+		val = v
+		return nil
+	})
+	return
 }
-
+func (s *EncryptedFileStore) Put(provider, account, secret string) error {
+	return s.run(func() error {
+		s.data.Entries[credentialKey(provider, account)] = secret
+		delete(s.data.Entries, provider+"|"+account)
+		return s.saveLocked()
+	})
+}
+func (s *EncryptedFileStore) Delete(provider, account string) error {
+	return s.run(func() error {
+		delete(s.data.Entries, credentialKey(provider, account))
+		delete(s.data.Entries, provider+"|"+account)
+		return s.saveLocked()
+	})
+}
+func (s *EncryptedFileStore) List() (out []Entry, err error) {
+	err = s.run(func() error {
+		out = make([]Entry, 0, len(s.data.Entries))
+		for k := range s.data.Entries {
+			if entry, ok := parseCredentialKey(k); ok {
+				out = append(out, entry)
+			} else if strings.Count(k, "|") > 1 {
+				for i := range len(k) {
+					if k[i] == '|' {
+						out = append(out, Entry{k[:i], k[i+1:]})
+					}
+				}
+			}
+		}
+		return nil
+	})
+	return
+}
 func credentialKey(provider, account string) string {
-	enc := base64.RawURLEncoding
-	return "v1:" + enc.EncodeToString([]byte(provider)) + ":" + enc.EncodeToString([]byte(account))
+	return "v1:" + base64.RawURLEncoding.EncodeToString([]byte(provider)) + ":" + base64.RawURLEncoding.EncodeToString([]byte(account))
 }
-
-func legacyCredentialKey(provider, account string) string {
-	return provider + "|" + account
-}
-
 func parseCredentialKey(key string) (Entry, bool) {
-	if strings.HasPrefix(key, "v1:") {
-		rest := strings.TrimPrefix(key, "v1:")
-		provider, account, ok := strings.Cut(rest, ":")
-		if ok {
-			enc := base64.RawURLEncoding
-			providerBytes, providerErr := enc.DecodeString(provider)
-			accountBytes, accountErr := enc.DecodeString(account)
-			if providerErr == nil && accountErr == nil {
-				return Entry{Provider: string(providerBytes), Account: string(accountBytes)}, true
+	if rest, ok := strings.CutPrefix(key, "v1:"); ok {
+		if p, a, ok := strings.Cut(rest, ":"); ok {
+			pb, pe := base64.RawURLEncoding.DecodeString(p)
+			ab, ae := base64.RawURLEncoding.DecodeString(a)
+			if pe == nil && ae == nil {
+				return Entry{string(pb), string(ab)}, true
 			}
 		}
 	}
-	return parseLegacyCredentialKey(key)
+	p, a, ok := strings.Cut(key, "|")
+	return Entry{p, a}, ok && strings.Count(key, "|") == 1
 }
-
-func parseLegacyCredentialKey(key string) (Entry, bool) {
-	provider, account, ok := strings.Cut(key, "|")
-	if !ok || legacyKeyAmbiguous(key) {
-		return Entry{}, false
-	}
-	return Entry{Provider: provider, Account: account}, true
-}
-
-func legacyKeyAmbiguous(key string) bool {
-	return strings.Count(key, "|") > 1
-}
-
-func legacyCandidates(key string) []Entry {
-	var out []Entry
-	for i := 0; i < len(key); i++ {
-		if key[i] == '|' {
-			out = append(out, Entry{Provider: key[:i], Account: key[i+1:]})
-		}
-	}
-	return out
-}
-
 func (s *EncryptedFileStore) loadLocked() error {
 	if s.loaded {
 		return nil
 	}
 	raw, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		s.data = storeData{Entries: make(map[string]string)}
-		s.loaded = true
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("credstore: read %s: %w", s.path, err)
 	}
-	plain, err := decrypt(s.key, raw)
-	if err != nil {
-		return fmt.Errorf("credstore: decrypt: %w", err)
+	s.data.Entries = nil
+	if err == nil {
+		plain, err := decrypt(s.key, raw)
+		if err != nil {
+			return fmt.Errorf("credstore: decrypt: %w", err)
+		}
+		if len(plain) > 0 {
+			if err := json.Unmarshal(plain, &s.data); err != nil {
+				return fmt.Errorf("credstore: parse: %w", err)
+			}
+		}
 	}
-	if len(plain) == 0 {
-		s.data = storeData{Entries: make(map[string]string)}
-		s.loaded = true
-		return nil
+	if s.data.Entries == nil {
+		s.data.Entries = map[string]string{}
 	}
-	var data storeData
-	if err := json.Unmarshal(plain, &data); err != nil {
-		return fmt.Errorf("credstore: parse: %w", err)
-	}
-	if data.Entries == nil {
-		data.Entries = make(map[string]string)
-	}
-	s.data = data
 	s.loaded = true
 	return nil
 }
-
 func (s *EncryptedFileStore) saveLocked() error {
 	plain, err := json.Marshal(&s.data)
-	if err != nil {
-		return err
+	if err == nil {
+		var enc []byte
+		if enc, err = encrypt(s.key, plain); err == nil {
+			if err = fileperm.ReplaceOwnerOnly(s.path, enc); err != nil {
+				return fmt.Errorf("credstore: write: %w", err)
+			}
+		}
 	}
-	enc, err := encrypt(s.key, plain)
-	if err != nil {
-		return err
-	}
-	if err := fileperm.ReplaceOwnerOnly(s.path, enc); err != nil {
-		return fmt.Errorf("credstore: write: %w", err)
-	}
-	return nil
+	return err
 }
-
-func encrypt(key, plain []byte) ([]byte, error) {
+func newGCM(key []byte) (cipher.AEAD, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
-	gcm, err := cipher.NewGCM(block)
+	return cipher.NewGCM(block)
+}
+func encrypt(key, plain []byte) ([]byte, error) {
+	gcm, err := newGCM(key)
 	if err != nil {
 		return nil, err
 	}
@@ -290,33 +237,19 @@ func encrypt(key, plain []byte) ([]byte, error) {
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return nil, err
 	}
-	ct := gcm.Seal(nonce, nonce, plain, nil)
-	encoded := base64.StdEncoding.EncodeToString(ct)
-	return []byte(encoded), nil
+	return []byte(base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, plain, nil))), nil
 }
-
 func decrypt(key, b64 []byte) ([]byte, error) {
 	raw, err := base64.StdEncoding.DecodeString(string(b64))
 	if err != nil {
 		return nil, err
 	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	gcm, err := cipher.NewGCM(block)
+	gcm, err := newGCM(key)
 	if err != nil {
 		return nil, err
 	}
 	if len(raw) < gcm.NonceSize() {
 		return nil, errors.New("credstore: ciphertext too short")
 	}
-	nonce, ct := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
-	return gcm.Open(nil, nonce, ct, nil)
+	return gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], nil)
 }
-
-// ErrNotFound is returned by Get when the (provider, account) pair has no entry.
-var ErrNotFound = errors.New("credstore: not found")
-
-// ErrAmbiguousLegacyKey is returned by Get when the pair's only entry is a legacy key with several possible splits; Put or Delete on the right pair clears it.
-var ErrAmbiguousLegacyKey = errors.New("credstore: ambiguous legacy credential key; re-enter the credential")

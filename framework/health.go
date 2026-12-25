@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,6 +35,13 @@ type healthState struct {
 	drain   *time.Duration
 }
 
+func (a *App) ensureHealth() *healthState {
+	if a.health == nil {
+		a.health = &healthState{}
+	}
+	return a.health
+}
+
 const productionReadinessDrain = 5 * time.Second
 
 // WithReadinessDrain sets how long Shutdown keeps serving after /readyz
@@ -43,12 +51,7 @@ const productionReadinessDrain = 5 * time.Second
 // half of what Shutdown's context has left. A negative d is zero.
 func WithReadinessDrain(d time.Duration) AppOption {
 	d = max(d, 0)
-	return func(a *App) {
-		if a.health == nil {
-			a.health = &healthState{}
-		}
-		a.health.drain = &d
-	}
+	return func(a *App) { a.ensureHealth().drain = &d }
 }
 
 func (a *App) readinessDrain() time.Duration {
@@ -113,34 +116,22 @@ const defaultReadinessTimeout = 5 * time.Second
 // WithReadinessTimeout sets the /readyz deadline, 5s by default. A check
 // still running at it reports status "timeout".
 func WithReadinessTimeout(d time.Duration) AppOption {
-	return func(a *App) {
-		if a.health == nil {
-			a.health = &healthState{}
-		}
-		a.health.timeout = d
-	}
+	return func(a *App) { a.ensureHealth().timeout = d }
 }
 
 // WithVerboseReadiness includes each failed check's error text in the
 // /readyz response, which is otherwise "check failed". Use it only where
 // /readyz is not public.
 func WithVerboseReadiness() AppOption {
-	return func(a *App) {
-		if a.health == nil {
-			a.health = &healthState{}
-		}
-		a.health.verbose = true
-	}
+	return func(a *App) { a.ensureHealth().verbose = true }
 }
 
 // RegisterReadiness adds a readiness check. Names need not be unique.
 func (a *App) RegisterReadiness(name string, check func(ctx context.Context) error) *App {
-	if a.health == nil {
-		a.health = &healthState{}
-	}
-	a.health.mu.Lock()
-	a.health.checks = append(a.health.checks, ReadinessCheck{Name: name, Check: check})
-	a.health.mu.Unlock()
+	h := a.ensureHealth()
+	h.mu.Lock()
+	h.checks = append(h.checks, ReadinessCheck{Name: name, Check: check})
+	h.mu.Unlock()
 	return a
 }
 
@@ -150,9 +141,7 @@ func (a *App) readinessChecks() []ReadinessCheck {
 	}
 	a.health.mu.RLock()
 	defer a.health.mu.RUnlock()
-	cp := make([]ReadinessCheck, len(a.health.checks))
-	copy(cp, a.health.checks)
-	return cp
+	return slices.Clone(a.health.checks)
 }
 
 func (a *App) readinessTimeout() time.Duration {
@@ -162,9 +151,7 @@ func (a *App) readinessTimeout() time.Duration {
 	return a.health.timeout
 }
 
-func (a *App) readinessVerbose() bool {
-	return a.health != nil && a.health.verbose
-}
+func (a *App) readinessVerbose() bool { return a.health != nil && a.health.verbose }
 
 func (a *App) probeReadinessRegistrars() {
 	if a.Plugins != nil {
@@ -206,12 +193,10 @@ func (a *App) healthHandlers() (liveness, readiness http.HandlerFunc) {
 	}
 	readiness = func(w http.ResponseWriter, r *http.Request) {
 		results := a.probeReadiness(r.Context(), a.readinessVerbose())
-
 		status := http.StatusOK
 		if results.Status != "ready" {
 			status = http.StatusServiceUnavailable
 		}
-
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -241,6 +226,32 @@ type ReadinessResult struct {
 	DurMS  int64  `json:"durationMs"`
 }
 
+func runSingleReadinessCheck(ctx context.Context, c ReadinessCheck, verbose bool) (res ReadinessResult) {
+	res = ReadinessResult{Name: c.Name}
+	defer func() {
+		if r := recover(); r != nil {
+			res = ReadinessResult{
+				Name:   c.Name,
+				Status: "error",
+				Error:  redactError(fmt.Sprintf("panic: %v", textsafe.Recovered(r)), verbose),
+			}
+		}
+	}()
+	if c.Check == nil {
+		res.Status, res.Error = "error", redactError("nil check function", verbose)
+		return res
+	}
+	start := time.Now()
+	err := c.Check(ctx)
+	res.DurMS = time.Since(start).Milliseconds()
+	if err != nil {
+		res.Status, res.Error = "error", redactError(err.Error(), verbose)
+		return res
+	}
+	res.Status = "ok"
+	return res
+}
+
 func runReadinessChecks(ctx context.Context, checks []ReadinessCheck, verbose bool) ReadinessResponse {
 	if len(checks) == 0 {
 		return ReadinessResponse{Status: "ready", Checks: []ReadinessResult{}}
@@ -254,58 +265,33 @@ func runReadinessChecks(ctx context.Context, checks []ReadinessCheck, verbose bo
 	resultCh := make(chan indexed, len(checks))
 	for i, c := range checks {
 		go func(i int, c ReadinessCheck) {
-			res := ReadinessResult{Name: c.Name, DurMS: 0}
-			defer func() {
-				if r := recover(); r != nil {
-					res = ReadinessResult{
-						Name:   c.Name,
-						Status: "error",
-						Error:  redactError(fmt.Sprintf("panic: %v", textsafe.Recovered(r)), verbose),
-					}
-				}
-				resultCh <- indexed{i: i, res: res}
-			}()
-			start := time.Now()
-			if c.Check == nil {
-				res.Status = "error"
-				res.Error = redactError("nil check function", verbose)
-				return
-			}
-			err := c.Check(ctx)
-			res.DurMS = time.Since(start).Milliseconds()
-			if err != nil {
-				res.Status = "error"
-				res.Error = redactError(err.Error(), verbose)
-			} else {
-				res.Status = "ok"
-			}
+			resultCh <- indexed{i: i, res: runSingleReadinessCheck(ctx, c, verbose)}
 		}(i, c)
 	}
 	status := "ready"
 	// Race the wait against the deadline so a check that ignores ctx
 	// can't keep /readyz waiting longer than the request timeout.
-	for completed := 0; completed < len(checks); completed++ {
+	for range checks {
 		select {
 		case r := <-resultCh:
-			out[r.i] = r.res
-			done[r.i] = true
+			out[r.i], done[r.i] = r.res, true
 			if r.res.Status != "ok" {
 				status = "not_ready"
 			}
 		case <-ctx.Done():
-			for i, c := range checks {
-				if !done[i] {
-					out[i] = ReadinessResult{
-						Name:   c.Name,
-						Status: "timeout",
-						Error:  redactError("deadline exceeded", verbose),
-					}
-				}
-			}
+			markTimedOutChecks(checks, done, out, verbose)
 			return ReadinessResponse{Status: "not_ready", Checks: out}
 		}
 	}
 	return ReadinessResponse{Status: status, Checks: out}
+}
+
+func markTimedOutChecks(checks []ReadinessCheck, done []bool, out []ReadinessResult, verbose bool) {
+	for i, c := range checks {
+		if !done[i] {
+			out[i] = ReadinessResult{Name: c.Name, Status: "timeout", Error: redactError("deadline exceeded", verbose)}
+		}
+	}
 }
 
 // RunReadinessChecks runs the checks /readyz runs and returns its body.
@@ -313,18 +299,8 @@ func (a *App) RunReadinessChecks(ctx context.Context) ReadinessResponse {
 	return runReadinessChecks(ctx, a.readinessChecks(), a.readinessVerbose())
 }
 
-func redactError(msg string, verbose bool) string {
-	if verbose {
-		return msg
-	}
-	return "check failed"
-}
+func redactError(msg string, verbose bool) string { return boolLabel(verbose, msg, "check failed") }
 
 func dbReadinessCheck(a *App) ReadinessCheck {
-	return ReadinessCheck{
-		Name: "db",
-		Check: func(ctx context.Context) error {
-			return a.DB.PingContext(ctx)
-		},
-	}
+	return ReadinessCheck{Name: "db", Check: a.DB.PingContext}
 }

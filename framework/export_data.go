@@ -565,11 +565,11 @@ func applyDeferredRefs(ctx context.Context, tx *sql.Tx, table string, key []stri
 	for _, ref := range refs {
 		sets := make([]string, len(ref.cols))
 		for i, c := range ref.cols {
-			sets[i] = fmt.Sprintf("%s = $%d", query.QuoteFolded(query.MustIdent(c)), i+1)
+			sets[i] = fmt.Sprintf("%s = $%d", qident(c), i+1)
 		}
 		where := make([]string, len(key))
 		for i, c := range key {
-			where[i] = fmt.Sprintf("%s = $%d", query.QuoteFolded(query.MustIdent(c)), len(ref.cols)+i+1)
+			where[i] = fmt.Sprintf("%s = $%d", qident(c), len(ref.cols)+i+1)
 		}
 		stmt := fmt.Sprintf("UPDATE %s SET %s WHERE %s", quotePhysical(table),
 			strings.Join(sets, ", "), strings.Join(where, " AND "))
@@ -596,10 +596,9 @@ func resetSerialSequences(ctx context.Context, ex sqlExecer, dialect migrate.Dia
 	}
 	qt := quotePhysical(table)
 	for _, c := range cols {
-		qc := query.QuoteFolded(query.MustIdent(c))
 		stmt := fmt.Sprintf("SELECT setval(s.seqrelid, GREATEST(COALESCE(m.v, s.seqmin), s.seqmin), m.v IS NOT NULL AND m.v >= s.seqmin) "+
 			"FROM pg_sequence s CROSS JOIN (SELECT MAX(%s) AS v FROM %s) m "+
-			"WHERE s.seqrelid = pg_get_serial_sequence($1, $2)::regclass", qc, qt)
+			"WHERE s.seqrelid = pg_get_serial_sequence($1, $2)::regclass", qident(c), qt)
 		if _, err := ex.ExecContext(ctx, stmt, qt, strings.ToLower(c)); err != nil {
 			return fmt.Errorf("advance the sequence of %s.%s: %w", table, c, err)
 		}
@@ -633,27 +632,26 @@ func (a *App) registryView() entity.Registry {
 	return a.Registry
 }
 
-func rawReadEach(ctx context.Context, db exportReader, dialect migrate.Dialect, table string, columns []string, keys []string, pageSize int, emit func(map[string]any) error, pageDone func() error) error {
-	qt := quotePhysical(table)
-	if len(keys) == 0 {
-		return rawReadUnkeyed(ctx, db, dialect, qt, columns, emit)
-	}
+type exportKeyset struct {
+	readCols []string
+	keyIdx   []int
+	orderBy  string
+	after    string
+}
+
+func buildExportKeyset(columns, keys []string) exportKeyset {
 	readCols := append([]string(nil), columns...)
 	for _, k := range keys {
 		if !slices.Contains(readCols, k) {
 			readCols = append(readCols, k)
 		}
 	}
-	colList, err := exportSelectList(ctx, db, dialect, qt, readCols)
-	if err != nil {
-		return err
-	}
 	keyIdx := make([]int, len(keys))
 	quotedKeys := make([]string, len(keys))
 	marks := make([]string, len(keys))
 	for i, k := range keys {
-		keyIdx[i] = indexOf(readCols, k)
-		quotedKeys[i] = query.QuoteFolded(query.MustIdent(k))
+		keyIdx[i] = slices.Index(readCols, k)
+		quotedKeys[i] = qident(k)
 		marks[i] = "$" + strconv.Itoa(i+1)
 	}
 	orderBy := strings.Join(quotedKeys, ", ")
@@ -661,24 +659,33 @@ func rawReadEach(ctx context.Context, db exportReader, dialect migrate.Dialect, 
 	if len(keys) > 1 {
 		after = "(" + orderBy + ") > (" + strings.Join(marks, ", ") + ")"
 	}
+	return exportKeyset{readCols: readCols, keyIdx: keyIdx, orderBy: orderBy, after: after}
+}
 
+func (ks exportKeyset) pageQuery(colList, qt string, pageSize int, lastVals []any, first bool) (string, []any) {
+	if first {
+		return fmt.Sprintf("SELECT %s FROM %s ORDER BY %s LIMIT $1", colList, qt, ks.orderBy), []any{pageSize}
+	}
+	return fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT $%d", colList, qt, ks.after, ks.orderBy, len(ks.keyIdx)+1),
+		append(slices.Clone(lastVals), pageSize)
+}
+
+func rawReadEach(ctx context.Context, db exportReader, dialect migrate.Dialect, table string, columns []string, keys []string, pageSize int, emit func(map[string]any) error, pageDone func() error) error {
+	qt := quotePhysical(table)
+	if len(keys) == 0 {
+		return rawReadUnkeyed(ctx, db, dialect, qt, columns, emit)
+	}
+	ks := buildExportKeyset(columns, keys)
+	colList, err := exportSelectList(ctx, db, dialect, qt, ks.readCols)
+	if err != nil {
+		return err
+	}
 	lastVals := make([]any, len(keys))
-	first := true
-	for {
-		var q string
-		var args []any
-		if first {
-			q = fmt.Sprintf("SELECT %s FROM %s ORDER BY %s LIMIT $1",
-				colList, qt, orderBy)
-			args = []any{pageSize}
-		} else {
-			q = fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT $%d",
-				colList, qt, after, orderBy, len(keys)+1)
-			args = append(slices.Clone(lastVals), pageSize)
-		}
+	for first := true; ; first = false {
+		q, args := ks.pageQuery(colList, qt, pageSize, lastVals, first)
 		nullKey := false
-		n, err := scanExportRows(ctx, db, dialect, q, args, len(readCols), columns, emit, func(vals []any) {
-			for i, ki := range keyIdx {
+		n, err := scanExportRows(ctx, db, dialect, q, args, len(ks.readCols), columns, emit, func(vals []any) {
+			for i, ki := range ks.keyIdx {
 				lastVals[i] = vals[ki]
 				nullKey = nullKey || vals[ki] == nil
 			}
@@ -692,7 +699,6 @@ func rawReadEach(ctx context.Context, db exportReader, dialect migrate.Dialect, 
 		if err := pageDone(); err != nil {
 			return err
 		}
-		first = false
 		if n < pageSize {
 			return nil
 		}
@@ -715,7 +721,7 @@ func rawReadUnkeyed(ctx context.Context, db exportReader, dialect migrate.Dialec
 func exportSelectList(ctx context.Context, db exportReader, dialect migrate.Dialect, qt string, cols []string) (string, error) {
 	list := make([]string, len(cols))
 	for i, c := range cols {
-		list[i] = query.QuoteFolded(query.MustIdent(c))
+		list[i] = qident(c)
 	}
 	if dialect == migrate.DialectPostgres {
 		return strings.Join(list, ", "), nil
@@ -806,17 +812,12 @@ func rawWriteAll(ctx context.Context, tx *sql.Tx, table string, columns []string
 	if len(columns) == 0 {
 		return fmt.Errorf("no columns to write for table %q", table)
 	}
-	qt := quotePhysical(table)
-	quotedCols := make([]string, len(columns))
-	for i, c := range columns {
-		quotedCols[i] = query.QuoteFolded(query.MustIdent(c))
-	}
 	phs := make([]string, len(columns))
 	for i := range columns {
-		phs[i] = fmt.Sprintf("$%d", i+1)
+		phs[i] = "$" + strconv.Itoa(i+1)
 	}
 	stmt := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)",
-		qt, strings.Join(quotedCols, ", "), strings.Join(phs, ", "))
+		quotePhysical(table), quotedCols("", columns), strings.Join(phs, ", "))
 	for _, row := range rows {
 		args := make([]any, len(columns))
 		for i, c := range columns {
@@ -862,15 +863,6 @@ func canonicalTimes(rows []map[string]any, timestamps, dates []string) {
 			}
 		}
 	}
-}
-
-func indexOf(ss []string, s string) int {
-	for i, v := range ss {
-		if v == s {
-			return i
-		}
-	}
-	return -1
 }
 
 func tableExists(ctx context.Context, db *sql.DB, table string, dialect migrate.Dialect) (bool, error) {

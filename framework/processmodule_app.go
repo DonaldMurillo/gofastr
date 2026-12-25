@@ -15,60 +15,20 @@ func (a *App) RegisterProcessModule(desc ProcessModuleDescriptor, approved Appro
 	if a.initialized.Load() {
 		panic(fmt.Sprintf("framework: RegisterProcessModule(%q) called after InitPlugins; register before App.Start", desc.Name))
 	}
-	if a.processModules == nil {
-		if a.DB == nil {
-			panic("framework: RegisterProcessModule requires WithDB: the ProcessModuleStore is SQL-backed (design §8)")
-		}
-		store, err := NewSQLProcessModuleStore(a.DB)
-		if err != nil {
-			panic(fmt.Sprintf("framework: RegisterProcessModule: %v", err))
-		}
-		if err := store.EnsureSchema(context.Background()); err != nil {
-			panic(fmt.Sprintf("framework: RegisterProcessModule ensure schema: %v", err))
-		}
-		broker := NewBroker(a.router, a.registryView(), a.Events(), a.apiPrefix())
-		tools := NewModuleToolRegistry(a.MCP, nil)
-		sup, err := NewProcessModuleSupervisor(SupervisorConfig{
-			Store:         store,
-			Broker:        broker,
-			ToolRegistrar: tools,
-			Logf: func(format string, args ...any) {
-				a.Logger().Warn(textsafe.ScrubControlBytes(fmt.Sprintf(format, args...)))
-			},
-		})
-		if err != nil {
-			panic(fmt.Sprintf("framework: RegisterProcessModule supervisor: %v", err))
-		}
-		tools.sup = sup
-		a.processModules = sup
-		a.moduleTools = tools
-		inProcessToolGate := a.modules.toolAllowed
-		a.MCP.SetCallGate(func(toolName string) error {
-			if mod, ok := tools.ModuleFor(toolName); ok {
-				return tools.GateForModule(mod)
-			}
-			return inProcessToolGate(toolName)
-		})
-		a.modules.SetProcessCoordinator(processCoordinatorAdapter{sup: sup})
-	}
+	a.ensureProcessModuleSupervisor()
 	if desc.TrustTier == TrustUntrusted {
 		a.installSandboxFor(desc, approved)
 	}
-	ctx := context.Background()
-	reg, err := a.processModules.Register(ctx, desc, approved)
+	reg, err := a.processModules.Register(context.Background(), desc, approved)
 	if err != nil {
 		panic(fmt.Sprintf("framework: RegisterProcessModule(%q): %v", desc.Name, err))
 	}
 	if reg.Outcome == InstallGrantsChanged {
 		a.Logger().Warn("process module grants changed; disabled until an operator re-enables it",
-			"module", desc.Name,
-			"previous_grants", grantsAsStrings(reg.PreviousGrants),
-			"grants", grantsAsStrings(reg.EffectiveGrants))
+			"module", desc.Name, "previous_grants", grantsAsStrings(reg.PreviousGrants), "grants", grantsAsStrings(reg.EffectiveGrants))
 	}
 	a.modules.register(desc.Name, ModuleManifest{
-		Version:        desc.Version,
-		Description:    "process module: " + desc.Name,
-		MigrationGroup: desc.MigrationGroup,
+		Version: desc.Version, Description: "process module: " + desc.Name, MigrationGroup: desc.MigrationGroup,
 	})
 	for _, route := range desc.Routes {
 		a.modules.setCurrent(desc.Name)
@@ -77,6 +37,42 @@ func (a *App) RegisterProcessModule(desc ProcessModuleDescriptor, approved Appro
 	}
 	a.modules.markProcess(desc.Name)
 	return a
+}
+
+func (a *App) ensureProcessModuleSupervisor() {
+	if a.processModules != nil {
+		return
+	}
+	if a.DB == nil {
+		panic("framework: RegisterProcessModule requires WithDB: the ProcessModuleStore is SQL-backed (design §8)")
+	}
+	store, err := NewSQLProcessModuleStore(a.DB)
+	if err != nil {
+		panic(fmt.Sprintf("framework: RegisterProcessModule: %v", err))
+	}
+	if err := store.EnsureSchema(context.Background()); err != nil {
+		panic(fmt.Sprintf("framework: RegisterProcessModule ensure schema: %v", err))
+	}
+	broker := NewBroker(a.router, a.registryView(), a.Events(), a.apiPrefix())
+	tools := NewModuleToolRegistry(a.MCP, nil)
+	sup, err := NewProcessModuleSupervisor(SupervisorConfig{
+		Store: store, Broker: broker, ToolRegistrar: tools,
+		Logf: func(format string, args ...any) {
+			a.Logger().Warn(textsafe.ScrubControlBytes(fmt.Sprintf(format, args...)))
+		},
+	})
+	if err != nil {
+		panic(fmt.Sprintf("framework: RegisterProcessModule supervisor: %v", err))
+	}
+	tools.sup, a.processModules, a.moduleTools = sup, sup, tools
+	inProcessToolGate := a.modules.toolAllowed
+	a.MCP.SetCallGate(func(toolName string) error {
+		if mod, ok := tools.ModuleFor(toolName); ok {
+			return tools.GateForModule(mod)
+		}
+		return inProcessToolGate(toolName)
+	})
+	a.modules.SetProcessCoordinator(processCoordinatorAdapter{sup: sup})
 }
 
 func (a *App) installSandboxFor(desc ProcessModuleDescriptor, approved ApprovedGrants) {

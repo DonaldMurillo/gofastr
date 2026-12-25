@@ -1,21 +1,68 @@
 package credstore
 
 import (
+	"bytes"
+	"encoding/hex"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 )
 
-func newStore(t *testing.T) *EncryptedFileStore {
+var (
+	testKey      = DeriveKey([]byte("test-passphrase"), []byte("test-salt-stable"))
+	testWrongKey = DeriveKey([]byte("wrong-passphrase"), []byte("test-salt-stable"))
+)
+
+func openStore(t *testing.T, path string, key []byte) *EncryptedFileStore {
 	t.Helper()
-	dir := t.TempDir()
-	key := DeriveKey([]byte("test-passphrase"), []byte("test-salt-stable"))
-	s, err := NewEncryptedFileStore(filepath.Join(dir, "creds.enc"), key)
+	s, err := NewEncryptedFileStore(path, key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s
+}
+func newStore(t *testing.T) *EncryptedFileStore {
+	return openStore(t, filepath.Join(t.TempDir(), "creds.enc"), testKey)
+}
+func seedLegacy(t *testing.T, s *EncryptedFileStore, entries map[string]string) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loaded, s.data.Entries = true, entries
+	if err := s.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	s.loaded, s.data.Entries = false, nil
+}
+func assertGet(t *testing.T, s *EncryptedFileStore, prov, acct, want string) {
+	t.Helper()
+	if got, err := s.Get(prov, acct); err != nil || got != want {
+		t.Fatalf("Get(%q,%q) = %q, %v; want %q", prov, acct, got, err, want)
+	}
+}
+func assertListSet(t *testing.T, s *EncryptedFileStore, want ...Entry) {
+	t.Helper()
+	entries, err := s.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[Entry]bool{}
+	for _, e := range entries {
+		seen[e] = true
+	}
+	if len(entries) != len(want) || len(seen) != len(want) {
+		t.Fatalf("List() = %#v, want %#v", entries, want)
+	}
+	for _, w := range want {
+		if !seen[w] {
+			t.Fatalf("List() = %#v missing %#v", entries, w)
+		}
+	}
 }
 
 func TestPutGet(t *testing.T) {
@@ -23,294 +70,172 @@ func TestPutGet(t *testing.T) {
 	if err := s.Put("openrouter", "default", "sk-12345"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Get("openrouter", "default")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != "sk-12345" {
-		t.Errorf("got %q, want sk-12345", got)
-	}
+	assertGet(t, s, "openrouter", "default", "sk-12345")
 }
-
 func TestGetMissing(t *testing.T) {
-	s := newStore(t)
-	if _, err := s.Get("nope", "default"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("err = %v, want ErrNotFound", err)
+	if _, err := newStore(t).Get("nope", "default"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v", err)
 	}
 }
-
 func TestRoundTripAcrossInstances(t *testing.T) {
-	dir := t.TempDir()
-	key := DeriveKey([]byte("test-passphrase"), []byte("test-salt-stable"))
-	path := filepath.Join(dir, "creds.enc")
-
-	s1, err := NewEncryptedFileStore(path, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s1.Put("zai", "default", "z-secret"); err != nil {
-		t.Fatal(err)
-	}
-
-	// New instance, same path + key: read back.
-	s2, err := NewEncryptedFileStore(path, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := s2.Get("zai", "default")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != "z-secret" {
-		t.Errorf("got %q", got)
-	}
+	path := filepath.Join(t.TempDir(), "creds.enc")
+	_ = openStore(t, path, testKey).Put("zai", "default", "z-secret")
+	assertGet(t, openStore(t, path, testKey), "zai", "default", "z-secret")
 }
-
 func TestWrongKeyFailsDecrypt(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "creds.enc")
-	key := DeriveKey([]byte("right"), []byte("salt"))
-	s, _ := NewEncryptedFileStore(path, key)
-	_ = s.Put("zai", "default", "secret")
-
-	wrongKey := DeriveKey([]byte("wrong"), []byte("salt"))
-	bad, _ := NewEncryptedFileStore(path, wrongKey)
-	if _, err := bad.Get("zai", "default"); err == nil {
-		t.Fatal("expected error decrypting with wrong key")
+	path := filepath.Join(t.TempDir(), "creds.enc")
+	_ = openStore(t, path, testKey).Put("zai", "default", "secret")
+	if _, err := openStore(t, path, testWrongKey).Get("zai", "default"); err == nil {
+		t.Fatal("wrong key decrypted")
 	}
 }
-
 func TestDelete(t *testing.T) {
 	s := newStore(t)
 	_ = s.Put("zai", "default", "x")
 	_ = s.Delete("zai", "default")
 	if _, err := s.Get("zai", "default"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("entry not deleted: err=%v", err)
+		t.Fatalf("err = %v", err)
 	}
 }
-
 func TestList(t *testing.T) {
 	s := newStore(t)
 	_ = s.Put("openrouter", "default", "a")
 	_ = s.Put("zai", "default", "b")
-	entries, err := s.List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 2 {
-		t.Fatalf("list len = %d, want 2", len(entries))
-	}
+	assertListSet(t, s, Entry{"openrouter", "default"}, Entry{"zai", "default"})
 }
-
 func TestDelimiterComponentsDoNotCollide(t *testing.T) {
-	s := newStore(t)
-	first := Entry{Provider: "provider|account", Account: "tail"}
-	second := Entry{Provider: "provider", Account: "account|tail"}
-	if err := s.Put(first.Provider, first.Account, "first-secret"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Put(second.Provider, second.Account, "second-secret"); err != nil {
-		t.Fatal(err)
-	}
-	for entry, want := range map[Entry]string{first: "first-secret", second: "second-secret"} {
-		got, err := s.Get(entry.Provider, entry.Account)
-		if err != nil || got != want {
-			t.Fatalf("Get(%q, %q) = (%q, %v), want %q", entry.Provider, entry.Account, got, err, want)
-		}
-	}
-
-	entries, err := s.List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	seen := map[Entry]bool{}
-	for _, entry := range entries {
-		seen[entry] = true
-	}
-	if len(seen) != 2 || !seen[first] || !seen[second] {
-		t.Fatalf("List() = %#v, want both distinct provider/account pairs", entries)
-	}
-
-	if err := s.Delete(first.Provider, first.Account); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := s.Get(second.Provider, second.Account); err != nil || got != "second-secret" {
-		t.Fatalf("deleting one pair affected the other: Get = (%q, %v)", got, err)
-	}
+	s, first, second := newStore(t), Entry{"provider|account", "tail"}, Entry{"provider", "account|tail"}
+	_ = s.Put(first.Provider, first.Account, "first-secret")
+	_ = s.Put(second.Provider, second.Account, "second-secret")
+	assertGet(t, s, first.Provider, first.Account, "first-secret")
+	assertGet(t, s, second.Provider, second.Account, "second-secret")
+	assertListSet(t, s, first, second)
+	_ = s.Delete(first.Provider, first.Account)
+	assertGet(t, s, second.Provider, second.Account, "second-secret")
 }
-
 func TestLegacyCredentialKeysRemainReadableAndMigrateOnWrite(t *testing.T) {
 	s := newStore(t)
 	seedLegacy(t, s, map[string]string{"openrouter|default": "legacy-secret"})
-
-	if got, err := s.Get("openrouter", "default"); err != nil || got != "legacy-secret" {
-		t.Fatalf("legacy Get = (%q, %v), want legacy-secret", got, err)
-	}
-	if err := s.Put("openrouter", "default", "new-secret"); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := s.Get("openrouter", "default"); err != nil || got != "new-secret" {
-		t.Fatalf("Get after migration = (%q, %v), want new-secret", got, err)
-	}
+	assertGet(t, s, "openrouter", "default", "legacy-secret")
+	_ = s.Put("openrouter", "default", "new-secret")
+	assertGet(t, s, "openrouter", "default", "new-secret")
 	if _, exists := s.data.Entries["openrouter|default"]; exists {
-		t.Fatal("legacy key remained after the pair was updated")
+		t.Fatal("legacy key remained")
 	}
 }
-
-// seedLegacy writes entries in the pre-v1 "provider|account" layout.
-func seedLegacy(t *testing.T, s *EncryptedFileStore, entries map[string]string) {
-	t.Helper()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.loaded = true
-	s.data = storeData{Entries: entries}
-	if err := s.saveLocked(); err != nil {
-		t.Fatal(err)
-	}
-	s.loaded = false
-	s.data = storeData{}
-}
-
-// A legacy key with two '|' could have been written by either split, so
-// neither pair reads it; each is told to re-enter, and re-entering on the
-// right pair replaces it.
 func TestAmbiguousLegacyKeyNeedsReentry(t *testing.T) {
 	s := newStore(t)
 	seedLegacy(t, s, map[string]string{"p|a|b": "legacy-secret"})
-
 	for _, pair := range []Entry{{"p|a", "b"}, {"p", "a|b"}} {
-		got, err := s.Get(pair.Provider, pair.Account)
-		if !errors.Is(err, ErrAmbiguousLegacyKey) {
-			t.Fatalf("Get(%q, %q) = (%q, %v), want ErrAmbiguousLegacyKey", pair.Provider, pair.Account, got, err)
+		if _, err := s.Get(pair.Provider, pair.Account); !errors.Is(err, ErrAmbiguousLegacyKey) {
+			t.Fatalf("Get(%+v) = %v", pair, err)
 		}
 	}
-	entries, err := s.List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	seen := map[Entry]bool{}
-	for _, e := range entries {
-		seen[e] = true
-	}
-	if len(entries) != 2 || !seen[Entry{"p|a", "b"}] || !seen[Entry{"p", "a|b"}] {
-		t.Fatalf("List() = %#v, want both candidate pairs of the ambiguous key", entries)
-	}
-
-	if err := s.Put("p|a", "b", "reentered"); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := s.Get("p|a", "b"); err != nil || got != "reentered" {
-		t.Fatalf("Get after re-entry = (%q, %v), want reentered", got, err)
-	}
+	assertListSet(t, s, Entry{"p|a", "b"}, Entry{"p", "a|b"})
+	_ = s.Put("p|a", "b", "reentered")
+	assertGet(t, s, "p|a", "b", "reentered")
 	if _, err := s.Get("p", "a|b"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("other candidate after re-entry: err = %v, want ErrNotFound", err)
+		t.Fatalf("other err = %v", err)
 	}
 	if _, exists := s.data.Entries["p|a|b"]; exists {
-		t.Fatal("ambiguous legacy key remained after re-entry")
+		t.Fatal("legacy key remained")
 	}
 }
-
-// A legacy provider spelled "v1:..." is not an encoded key (encoded keys
-// hold no '|'), so an ambiguous one still lists its candidate pairs.
 func TestListShowsAmbiguousLegacyKeyWithV1Prefix(t *testing.T) {
 	s := newStore(t)
 	seedLegacy(t, s, map[string]string{"v1:x|a|b": "legacy-secret"})
-	entries, err := s.List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	seen := map[Entry]bool{}
-	for _, e := range entries {
-		seen[e] = true
-	}
-	if len(entries) != 2 || !seen[Entry{"v1:x|a", "b"}] || !seen[Entry{"v1:x", "a|b"}] {
-		t.Fatalf("List() = %#v, want both candidate pairs of the v1:-prefixed legacy key", entries)
-	}
+	assertListSet(t, s, Entry{"v1:x|a", "b"}, Entry{"v1:x", "a|b"})
 	if _, err := s.Get("v1:x|a", "b"); !errors.Is(err, ErrAmbiguousLegacyKey) {
-		t.Fatalf("Get on a candidate pair: err = %v, want ErrAmbiguousLegacyKey", err)
+		t.Fatalf("err = %v", err)
 	}
 }
-
-// Delete on a candidate pair removes the ambiguous legacy entry too.
 func TestDeleteRemovesAmbiguousLegacyKey(t *testing.T) {
 	s := newStore(t)
 	seedLegacy(t, s, map[string]string{"p|a|b": "legacy-secret"})
-	if err := s.Delete("p|a", "b"); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := s.List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("List() after Delete = %#v, want empty", entries)
-	}
+	_ = s.Delete("p|a", "b")
+	assertListSet(t, s)
 }
-
 func TestMachineKey(t *testing.T) {
 	k1 := MachineKey("host-a", []byte("aux"))
-	k2 := MachineKey("host-a", []byte("aux"))
-	if string(k1) != string(k2) {
-		t.Error("MachineKey not deterministic")
-	}
-	k3 := MachineKey("host-b", []byte("aux"))
-	if string(k1) == string(k3) {
-		t.Error("MachineKey same across hostnames")
+	if !bytes.Equal(k1, MachineKey("host-a", []byte("aux"))) || bytes.Equal(k1, MachineKey("host-b", []byte("aux"))) {
+		t.Error("MachineKey mismatch")
 	}
 }
-
-// TestLoadFailureNotLatched pins that a failed unlock keeps failing
-// loudly instead of degrading into "no credentials stored".
-//
-// loadLocked sets s.loaded = true BEFORE attempting decrypt, so after
-// one wrong-key (or corrupt-file) error every later Get takes the
-// loaded fast path against zeroed data and returns ErrNotFound. Code
-// that treats ErrNotFound as "no key configured, fall back to env"
-// then silently downgrades the operator onto a different credential
-// path after a single transient report.
-//
-// The latch is worse than a misreport: Put also takes the loaded fast
-// path, so a write after a failed load silently re-encrypts the ENTIRE
-// store under the wrong key (saveLocked overwrites creds.enc),
-// destroying the original ciphertext for every correct-key reader.
-// Pass-2 recon believed Put propagated the load error; the assertion
-// below disproves that — observed: Put returns nil and the right-key
-// instance can no longer decrypt the file. Fix: latch loaded only on
-// success, so both Get and Put keep surfacing the decrypt error.
 func TestLoadFailureNotLatched(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "creds.enc")
+	_ = openStore(t, path, testKey).Put("zai", "default", "secret")
+	bad := openStore(t, path, testWrongKey)
+	if _, err := bad.Get("zai", "default"); err == nil {
+		t.Fatal("first Get succeeded")
+	}
+	if _, err := bad.Get("zai", "default"); err == nil || !strings.Contains(err.Error(), "decrypt") {
+		t.Errorf("second Get = %v", err)
+	}
+	if bad.Put("zai", "default", "hijack") == nil {
+		t.Error("Put overwrote after failed load")
+	}
+	assertGet(t, openStore(t, path, testKey), "zai", "default", "secret")
+}
+func TestDirKeyPrefersTheMachineKeyAndRefusesNone(t *testing.T) {
+	dir, mk := t.TempDir(), bytes.Repeat([]byte{7}, 32)
+	if key, err := DirKey(dir, mk, "pass"); err != nil || !bytes.Equal(key, mk) {
+		t.Fatalf("machine key = %x, %v", key, err)
+	}
+	if _, err := DirKey(dir, mk[:31], ""); !errors.Is(err, ErrNoKey) {
+		t.Fatalf("empty = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "salt")); !os.IsNotExist(err) {
+		t.Fatalf("salt written: %v", err)
+	}
+	sub := filepath.Join(dir, "sub")
+	a, err := DirKey(sub, nil, "pass")
+	b, _ := DirKey(sub, nil, "pass")
+	salt, _ := os.ReadFile(filepath.Join(sub, "salt"))
+	if err != nil || !bytes.Equal(a, b) || len(salt) != 32 || !bytes.Equal(a, DeriveKey([]byte("pass"), salt)) {
+		t.Fatalf("DirKey mismatch err=%v", err)
+	}
+}
+func TestDirKeySaltIsOwnerOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX modes")
+	}
 	dir := t.TempDir()
-	path := filepath.Join(dir, "creds.enc")
-	key := DeriveKey([]byte("right"), []byte("salt"))
-	s, _ := NewEncryptedFileStore(path, key)
-	if err := s.Put("zai", "default", "secret"); err != nil {
+	_ = os.WriteFile(filepath.Join(dir, "salt"), []byte("short"), 0o644)
+	if _, err := DirKey(dir, nil, "pass"); err != nil {
 		t.Fatal(err)
 	}
-
-	wrong := DeriveKey([]byte("wrong"), []byte("salt"))
-	bad, _ := NewEncryptedFileStore(path, wrong)
-	if _, err := bad.Get("zai", "default"); err == nil {
-		t.Fatal("expected first wrong-key Get to fail")
-	}
-
-	// The pin: the decrypt failure must repeat, not latch into a
-	// masquerading empty store.
-	if _, err := bad.Get("zai", "default"); err == nil {
-		t.Errorf("SECURITY: second wrong-key Get succeeded; store latched as loaded after a decrypt failure")
-	} else if !containsDecrypt(err) {
-		t.Errorf("second wrong-key Get = %v, want the decrypt error again (not %v)", err, ErrNotFound)
-	}
-	// Writes must stay fail-closed: no silent overwrite under the
-	// wrong key.
-	if err := bad.Put("zai", "default", "hijack"); err == nil {
-		t.Errorf("SECURITY: Put after a failed load silently re-encrypted the store under the wrong key")
-	}
-	// The file itself is untouched: a correct-key instance still loads.
-	good, _ := NewEncryptedFileStore(path, key)
-	if v, err := good.Get("zai", "default"); err != nil || v != "secret" {
-		t.Errorf("right-key instance should still load: got (%q, %v)", v, err)
+	if info, err := os.Stat(filepath.Join(dir, "salt")); err != nil || info.Mode().Perm() != 0o600 || info.Size() != 32 {
+		t.Fatalf("salt stat = %v, %v", info, err)
 	}
 }
-
-func containsDecrypt(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "decrypt")
+func TestStoreFileIsReplacedWhole(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "creds.enc")
+	s := openStore(t, path, testKey)
+	_ = s.Put("zai", "default", "one")
+	filepermtest.AssertReplacesWhole(t, path, func() error { return s.Put("zai", "default", "two") })
+	filepermtest.AssertOwnerOnly(t, path, 0o600)
+}
+func TestSweepStoreFileIsOwnerOnlyCiphertext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "creds.enc")
+	if _, err := NewEncryptedFileStore(path, make([]byte, 31)); err == nil {
+		t.Fatal("31-byte key accepted")
+	}
+	_ = openStore(t, path, testKey).Put("zai", "default", "plain-secret")
+	filepermtest.AssertOwnerOnly(t, path, 0o600)
+	if raw, err := os.ReadFile(path); err != nil || strings.Contains(string(raw), "plain-secret") {
+		t.Fatalf("plaintext leak: %v", err)
+	}
+	assertGet(t, openStore(t, path, testKey), "zai", "default", "plain-secret")
+	if got, err := openStore(t, path, testWrongKey).Get("zai", "default"); err == nil {
+		t.Fatalf("wrong key decrypted %q", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".creds.enc.tmp-*")); len(left) > 0 {
+		t.Fatalf("temp left: %v", left)
+	}
+}
+func TestSweepKeyDerivationIsStable(t *testing.T) {
+	if hex.EncodeToString(MachineKey("host-a", []byte("aux"))) != "b1439339fd4d73c280e309e67004cf301f2fed9e69fedd6ea380e65e441a26ab" ||
+		hex.EncodeToString(DeriveKey([]byte("pass"), []byte("salt"))) != "bda23529b56a51a4289dd0fae622d6dcbd4c15316dd3f4b12846dbb57f7c9b1b" {
+		t.Error("key derivation drifted")
+	}
 }

@@ -5,12 +5,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/DonaldMurillo/gofastr/framework/dsl"
-	"github.com/DonaldMurillo/gofastr/framework/filter"
-
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/dsl"
+	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
@@ -20,14 +19,11 @@ func (b *ListBuilder) queryField(ctx context.Context, s *listState) render.HTML 
 		return ""
 	}
 	m := s.m
-	queryable := make([]schema.Field, 0, len(m.fields))
-	names := make([]string, 0, len(m.fields))
+	queryable, names := make([]schema.Field, 0, len(m.fields)), make([]string, 0, len(m.fields))
 	for _, f := range m.fields {
-		if f.NoQuery || s.refusedRel[f.Name] {
-			continue
+		if !f.NoQuery && !s.refusedRel[f.Name] {
+			queryable, names = append(queryable, f), append(names, f.Name)
 		}
-		queryable = append(queryable, f)
-		names = append(names, f.Name)
 	}
 	example := queryExample(queryable)
 	var ref []ui.DetailItem
@@ -42,22 +38,20 @@ func (b *ListBuilder) queryField(ctx context.Context, s *listState) render.HTML 
 	rows, box := filterRowsOf(s, queryable)
 	return render.Join(
 		filterRowsField(ctx, s, queryable, rows),
-		ui.TextField(ui.TextFieldConfig{Ctx: ctx,
-			Name:        s.p.filter,
-			ID:          "eui-" + listIDSafe(s.key, m.name) + "-filter",
-			Label:       i18nui.EntityQueryBoxField.Text(ctx),
-			Value:       box,
-			Placeholder: example,
-			Help:        i18nui.EntityQueryBoxHelp.Text(ctx),
+		ui.TextField(ui.TextFieldConfig{
+			Ctx: ctx, Name: s.p.filter, ID: "eui-" + listIDSafe(s.key, m.name) + "-filter",
+			Label: i18nui.EntityQueryBoxField.Text(ctx), Value: box, Placeholder: example, Help: i18nui.EntityQueryBoxHelp.Text(ctx),
 		}),
 		ui.DetailList(ui.DetailListConfig{Items: ref}),
 	)
 }
 
-var rowOps = []struct {
+type rowOpSpec struct {
 	op  string
 	key i18n.Phrase
-}{
+}
+
+var rowOps = []rowOpSpec{
 	{"=", i18nui.EntityFilterOpEq},
 	{"!=", i18nui.EntityFilterOpNe},
 	{"contains", i18nui.EntityFilterOpLike},
@@ -67,9 +61,10 @@ var rowOps = []struct {
 	{"<=", i18nui.EntityFilterOpLte},
 }
 
-const maxFilterRows = 10
-
-const maxFilterRowValue = 200
+const (
+	maxFilterRows     = 10
+	maxFilterRowValue = 200
+)
 
 func rowValue(v string) bool {
 	return v != "" && v == strings.TrimSpace(v) && len([]rune(v)) <= maxFilterRowValue
@@ -87,12 +82,7 @@ func rowTermsFor(m *meta, refused map[string]bool, fields, ops, values []string)
 			continue
 		}
 		v := strings.TrimSpace(values[i])
-		if !rowValue(v) || !slices.ContainsFunc(rowOps, func(o struct {
-			op  string
-			key i18n.Phrase
-		}) bool {
-			return o.op == ops[i]
-		}) {
+		if !rowValue(v) || !slices.ContainsFunc(rowOps, func(o rowOpSpec) bool { return o.op == ops[i] }) {
 			continue
 		}
 		out = append(out, f.Name+" "+ops[i]+" "+dsl.Quote(v))
@@ -126,9 +116,9 @@ func filterRowsOf(s *listState, queryable []schema.Field) (rows []ui.FilterRow, 
 	if len(rest) == 1 {
 		return rows, predicateText(rest[0])
 	}
-	texts := make([]string, 0, len(rest))
-	for _, t := range rest {
-		texts = append(texts, termText(t))
+	texts := make([]string, len(rest))
+	for i, t := range rest {
+		texts[i] = termText(t)
 	}
 	box = strings.Join(texts, " and ")
 	if !submits(rows, box, queryable) {
@@ -140,9 +130,9 @@ func filterRowsOf(s *listState, queryable []schema.Field) (rows []ui.FilterRow, 
 // submits reports whether the parser takes the filter these rows and box
 // post: the box's own group can put one at its limit past it.
 func submits(rows []ui.FilterRow, box string, queryable []schema.Field) bool {
-	terms := make([]string, 0, len(rows)+1)
-	for _, r := range rows {
-		terms = append(terms, r.Field+" "+r.Op+" "+dsl.Quote(r.Value))
+	terms := make([]string, len(rows))
+	for i, r := range rows {
+		terms[i] = r.Field + " " + r.Op + " " + dsl.Quote(r.Value)
 	}
 	_, err := dsl.ParsePredicate(composeFilter(terms, box), queryable)
 	return err == nil
@@ -152,9 +142,9 @@ func andTerms(p *filter.Predicate) []*filter.Predicate {
 	if len(p.Children) == 0 || p.Or {
 		return []*filter.Predicate{p}
 	}
-	terms := make([]*filter.Predicate, 0, len(p.Children))
+	terms := make([]*filter.Predicate, len(p.Children))
 	for i := range p.Children {
-		terms = append(terms, &p.Children[i])
+		terms[i] = &p.Children[i]
 	}
 	return terms
 }
@@ -163,10 +153,7 @@ func rowOp(p *filter.Predicate) (string, bool) {
 	if len(p.Children) > 0 {
 		return "", false
 	}
-	op, ok := map[filter.FilterOp]string{
-		filter.OpEq: "=", filter.OpNe: "!=", filter.OpLike: "contains",
-		filter.OpGt: ">", filter.OpLt: "<", filter.OpGte: ">=", filter.OpLte: "<=",
-	}[p.Op]
+	op, ok := filterOpSymbols[p.Op]
 	return op, ok
 }
 
@@ -177,28 +164,20 @@ func filterRowsField(ctx context.Context, s *listState, queryable []schema.Field
 		o := ui.SelectOption{Value: f.Name, Text: s.m.label(ctx, f.Name)}
 		if s.m.system(f) {
 			system = append(system, o)
-			continue
+		} else {
+			fields = append(fields, o)
 		}
-		fields = append(fields, o)
 	}
-	fields = append(fields, system...)
-	ops := make([]ui.SelectOption, 0, len(rowOps))
-	for _, o := range rowOps {
-		ops = append(ops, ui.SelectOption{Value: o.op, Text: o.key.Text(ctx)})
+	ops := make([]ui.SelectOption, len(rowOps))
+	for i, o := range rowOps {
+		ops[i] = ui.SelectOption{Value: o.op, Text: o.key.Text(ctx)}
 	}
 	return ui.FilterRows(ui.FilterRowsConfig{
-		ID:         "eui-" + listIDSafe(s.key, s.m.name) + "-rows",
-		FieldName:  s.p.rowF,
-		OpName:     s.p.rowO,
-		ValueName:  s.p.rowV,
-		Fields:     fields,
-		Operators:  ops,
-		Rows:       rows,
-		Legend:     i18nui.EntityFilterRows.Text(ctx),
-		FieldLabel: i18nui.EntityFilterRowField.Text(ctx),
-		OpLabel:    i18nui.EntityFilterRowOp.Text(ctx),
-		ValueLabel: i18nui.EntityFilterRowValue.Text(ctx),
-		Ctx:        ctx,
+		ID:        "eui-" + listIDSafe(s.key, s.m.name) + "-rows",
+		FieldName: s.p.rowF, OpName: s.p.rowO, ValueName: s.p.rowV,
+		Fields: append(fields, system...), Operators: ops, Rows: rows,
+		Legend: i18nui.EntityFilterRows.Text(ctx), FieldLabel: i18nui.EntityFilterRowField.Text(ctx),
+		OpLabel: i18nui.EntityFilterRowOp.Text(ctx), ValueLabel: i18nui.EntityFilterRowValue.Text(ctx), Ctx: ctx,
 	})
 }
 
@@ -216,33 +195,38 @@ func codeRun(texts ...string) render.HTML {
 }
 
 func queryExample(fields []schema.Field) string {
-	var enum, number, text, flag string
+	var slots [4]string // enum, number, text, flag
 	for _, f := range fields {
-		switch {
-		case f.Name == "id":
-		case f.Type == schema.Enum:
-			if enum == "" && len(f.Values) > 0 && !strings.ContainsAny(f.Values[0], `"\`) {
-				enum = f.Name + ` = "` + f.Values[0] + `"`
-			}
-		case f.Type == schema.Int, f.Type == schema.Float, f.Type == schema.Decimal:
-			if number == "" {
-				number = f.Name + " > 100"
-			}
-		case f.Type == schema.String, f.Type == schema.Text:
-			if text == "" {
-				text = f.Name + ` contains "a"`
-			}
-		case f.Type == schema.Bool:
-			if flag == "" {
-				flag = f.Name + " = true"
-			}
+		if idx, ex := fieldExample(f); idx >= 0 && slots[idx] == "" {
+			slots[idx] = ex
 		}
 	}
 	parts := make([]string, 0, 2)
-	for _, p := range []string{enum, number, text, flag} {
+	for _, p := range slots {
 		if p != "" && len(parts) < 2 {
 			parts = append(parts, p)
 		}
 	}
 	return strings.Join(parts, " and ")
+}
+
+func fieldExample(f schema.Field) (int, string) {
+	if f.Name == "id" {
+		return -1, ""
+	}
+	switch f.Type {
+	case schema.Enum:
+		if len(f.Values) > 0 && !strings.ContainsAny(f.Values[0], `"\`) {
+			return 0, f.Name + ` = "` + f.Values[0] + `"`
+		}
+	case schema.Int, schema.Float, schema.Decimal:
+		return 1, f.Name + " > 100"
+	case schema.String, schema.Text:
+		return 2, f.Name + ` contains "a"`
+	case schema.Bool:
+		return 3, f.Name + " = true"
+	default:
+		return -1, ""
+	}
+	return -1, ""
 }

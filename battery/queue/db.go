@@ -9,11 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"runtime/debug"
 	"slices"
-	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,32 +39,21 @@ type DBQueue struct {
 	workers        int
 	lease          time.Duration
 	handlerTimeout time.Duration
-	stop           chan struct{}
-	stopped        chan struct{}
+	stop, stopped  chan struct{}
+	started        bool
+	mu             sync.RWMutex
+	gate           func(jobType string) bool
+	laneWorkers    map[string]int
 
-	started bool
-
-	mu sync.RWMutex
-
-	gate func(jobType string) bool
-
-	laneWorkers map[string]int
-
-	backoffBase   time.Duration
-	doneRetention time.Duration
-	lastPrune     time.Time
-	backoffMax    time.Duration
-
-	retrySchedule []time.Duration
-	scheduleSet   bool
-	jitter        float64
-	jitterRand    func() float64
-
-	claimFailing atomic.Bool
-
-	now func() time.Time
-
-	afterClaim func(Job)
+	backoffBase, backoffMax, doneRetention time.Duration
+	lastPrune                              time.Time
+	retrySchedule                          []time.Duration
+	scheduleSet                            bool
+	jitter                                 float64
+	jitterRand                             func() float64
+	claimFailing                           atomic.Bool
+	now                                    func() time.Time
+	afterClaim                             func(Job)
 }
 
 type dbDialect int
@@ -73,13 +63,20 @@ const (
 	dialectPostgres
 )
 
+const (
+	maxLastError   = 500
+	donePruneEvery = time.Minute
+	maxIdentLen    = 63
+	liveUniqueKey  = "unique_key <> '' AND status IN ('pending', 'claimed')"
+	gateDeferDelay = 100 * time.Millisecond
+	claimRetries   = 3
+)
+
 // DBQueueOption configures DBQueue construction.
 type DBQueueOption func(*DBQueue)
 
 // WithTable overrides the default "queue_jobs" table name.
-func WithTable(name string) DBQueueOption {
-	return func(q *DBQueue) { q.table = name }
-}
+func WithTable(name string) DBQueueOption { return func(q *DBQueue) { q.table = name } }
 
 // WithDBLaneWorkers adds n workers that claim only jobs of lane.
 func WithDBLaneWorkers(lane string, n int) DBQueueOption {
@@ -89,9 +86,7 @@ func WithDBLaneWorkers(lane string, n int) DBQueueOption {
 	if lane == "" {
 		panic("queue.WithDBLaneWorkers: lane must be non-empty (use WithWorkers for the default/shared pool)")
 	}
-	return func(q *DBQueue) {
-		q.laneWorkers[lane] += n
-	}
+	return func(q *DBQueue) { q.laneWorkers[lane] += n }
 }
 
 // WithWorkers sets the number of shared worker goroutines Start launches.
@@ -130,24 +125,23 @@ func WithLeaseTimeout(d time.Duration) DBQueueOption {
 
 // WithBackoff enables exponential retry backoff from base, capped at max.
 func WithBackoff(base, max time.Duration) DBQueueOption {
-	return func(q *DBQueue) {
-		q.backoffBase = base
-		q.backoffMax = max
-	}
+	return func(q *DBQueue) { q.backoffBase, q.backoffMax = base, max }
 }
 
 // WithRetrySchedule sets the wait after each failed attempt from a fixed list
 // instead of doubling, the last value reused.
 func WithRetrySchedule(steps ...time.Duration) DBQueueOption {
-	return func(q *DBQueue) {
-		q.retrySchedule = append([]time.Duration(nil), steps...)
-		q.scheduleSet = true
-	}
+	return func(q *DBQueue) { q.retrySchedule, q.scheduleSet = slices.Clone(steps), true }
 }
 
 // WithRetryJitter spreads each retry delay by plus or minus fraction of itself.
 func WithRetryJitter(fraction float64) DBQueueOption {
 	return func(q *DBQueue) { q.jitter = fraction }
+}
+
+// WithDoneRetention keeps an acked job for d, as status "done".
+func WithDoneRetention(d time.Duration) DBQueueOption {
+	return func(q *DBQueue) { q.doneRetention = max(d, 0) }
 }
 
 func (q *DBQueue) validateRetryPolicy() error {
@@ -187,29 +181,14 @@ func (q *DBQueue) retryDelay(attempts int) time.Duration {
 	return d
 }
 
-// WithDoneRetention keeps an acked job for d, as status "done".
-func WithDoneRetention(d time.Duration) DBQueueOption {
-	return func(q *DBQueue) { q.doneRetention = max(d, 0) }
-}
-
-const maxLastError = 500
-
-const donePruneEvery = time.Minute
-
 // NewDBQueue constructs a DBQueue and ensures its backing table exists.
 func NewDBQueue(db *sql.DB, opts ...DBQueueOption) (*DBQueue, error) {
 	q := &DBQueue{
-		db:          db,
-		table:       "queue_jobs",
-		logger:      slog.Default(),
-		handlers:    map[string]Handler{},
-		laneWorkers: map[string]int{},
-		workers:     1,
-		lease:       5 * time.Minute,
-		stop:        make(chan struct{}),
-		stopped:     make(chan struct{}),
-		now:         time.Now,
-		jitterRand:  rand.Float64,
+		db: db, table: "queue_jobs", logger: slog.Default(),
+		handlers: map[string]Handler{}, laneWorkers: map[string]int{},
+		workers: 1, lease: 5 * time.Minute,
+		stop: make(chan struct{}), stopped: make(chan struct{}),
+		now: time.Now, jitterRand: rand.Float64,
 	}
 	for _, opt := range opts {
 		opt(q)
@@ -239,20 +218,34 @@ func detectDBDialect(db *sql.DB) dbDialect {
 	return dialectSQLite
 }
 
-func (q *DBQueue) qt() string {
-	return query.QuoteFolded(q.table)
+func (q *DBQueue) qt() string { return query.QuoteFolded(q.table) }
+
+func (q *DBQueue) tsType() string {
+	if q.dialect == dialectPostgres {
+		return "TIMESTAMPTZ"
+	}
+	return "DATETIME"
+}
+
+// intType is the dialect's 64-bit integer column type: Postgres INTEGER
+// is 32 bits, too narrow for a Go int on 64-bit hosts or a nanosecond duration.
+func (q *DBQueue) intType() string {
+	if q.dialect == dialectPostgres {
+		return "BIGINT"
+	}
+	return "INTEGER"
 }
 
 func (q *DBQueue) ensureTable() error {
-	tsType := "DATETIME"
+	tsType := q.tsType()
 	if q.dialect == dialectPostgres {
-		tsType = "TIMESTAMPTZ"
 		if err := query.RefuseCaseKeptTables(context.Background(), q.db, q.table,
 			q.schedulerName("_scheduler_schedules"), q.schedulerName("_scheduler_occurrences"),
 			q.schedulerName("_scheduler_leases")); err != nil {
 			return fmt.Errorf("queue: %w", err)
 		}
 	}
+	it := q.intType()
 	stmt := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 		id            TEXT PRIMARY KEY NOT NULL,
 		occurrence_id TEXT NOT NULL DEFAULT '',
@@ -274,7 +267,7 @@ func (q *DBQueue) ensureTable() error {
 		max_age_ns    %s NOT NULL DEFAULT 0,
 		sequence_key  TEXT NOT NULL DEFAULT '',
 		trace_parent  TEXT NOT NULL DEFAULT ''
-	)`, q.qt(), q.intType(), q.intType(), q.intType(), tsType, tsType, tsType, tsType, q.intType())
+	)`, q.qt(), it, it, it, tsType, tsType, tsType, tsType, it)
 	if _, err := q.db.Exec(stmt); err != nil {
 		return err
 	}
@@ -290,24 +283,19 @@ func (q *DBQueue) ensureColumns(tsType string) error {
 	}
 	// best-effort: the column already existing is the only expected failure.
 	_, _ = q.db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN claimed_at %s", q.qt(), tsType))
-	// best-effort: the column already existing is the only expected failure.
 	_, _ = q.db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN updated_at %s", q.qt(), tsType))
-	for _, col := range []string{
-		"lane", "occurrence_id", "claim_token", "user_id",
-		"last_error", "unique_key", "sequence_key", "trace_parent",
-	} {
-		if err := q.addTextColumn(col); err != nil {
+	for _, col := range []string{"lane", "occurrence_id", "claim_token", "user_id", "last_error", "unique_key", "sequence_key", "trace_parent"} {
+		if err := q.addTableColumn(q.qt(), col, "TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
 	}
-	return q.addColumn("max_age_ns", q.intType()+" NOT NULL DEFAULT 0")
+	return q.addTableColumn(q.qt(), "max_age_ns", q.intType()+" NOT NULL DEFAULT 0")
 }
 
 func (q *DBQueue) ensureIndexes() error {
 	specs := []struct {
-		suffix string
-		cols   string
-		unique bool
+		suffix, cols string
+		unique       bool
 	}{
 		{"_dequeue_idx", "(status, scheduled_at, priority)", false},
 		{"_lane_idx", "(lane, status, scheduled_at, priority)", false},
@@ -334,8 +322,6 @@ func (q *DBQueue) ensureIndexes() error {
 	return nil
 }
 
-const maxIdentLen = 63
-
 func (q *DBQueue) indexName(suffix string) string {
 	name := q.table + suffix
 	if len(name) <= maxIdentLen {
@@ -346,45 +332,24 @@ func (q *DBQueue) indexName(suffix string) string {
 	return q.table[:maxIdentLen-len(suffix)-len(tag)] + tag + suffix
 }
 
-const liveUniqueKey = "unique_key <> '' AND status IN ('pending', 'claimed')"
-
 func isUniqueViolation(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "UNIQUE constraint failed") || strings.Contains(msg, "duplicate key value")
+	return err != nil && (strings.Contains(err.Error(), "UNIQUE constraint failed") || strings.Contains(err.Error(), "duplicate key value"))
 }
 
-func (q *DBQueue) addTextColumn(column string) error {
-	return q.addColumn(column, "TEXT NOT NULL DEFAULT ''")
-}
-
-func (q *DBQueue) addColumn(column, def string) error {
+func (q *DBQueue) addTableColumn(quotedTable, column, def string) error {
 	ident, err := query.SafeIdent(column)
 	if err != nil {
 		return fmt.Errorf("queue: add column %q: %w", column, err)
 	}
 	if q.dialect == dialectPostgres {
-		_, err := q.db.Exec(fmt.Sprintf(
-			"ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s %s", q.qt(), ident, def))
+		_, err = q.db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s %s", quotedTable, ident, def))
 		return err
 	}
-	_, err = q.db.Exec(fmt.Sprintf(
-		"ALTER TABLE %s ADD COLUMN %s %s", q.qt(), ident, def))
+	_, err = q.db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", quotedTable, ident, def))
 	if err != nil && isDuplicateColumnErr(err) {
 		return nil
 	}
 	return err
-}
-
-// intType is the dialect's 64-bit integer column type: Postgres INTEGER
-// is 32 bits, too narrow for a Go int on 64-bit hosts or a nanosecond duration.
-func (q *DBQueue) intType() string {
-	if q.dialect == dialectPostgres {
-		return "BIGINT"
-	}
-	return "INTEGER"
 }
 
 func (q *DBQueue) widenPostgresInts(table string, columns ...string) error {
@@ -411,11 +376,8 @@ func (q *DBQueue) widenPostgresInts(table string, columns ...string) error {
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	if err := rows.Err(); err != nil {
+	if err := rows.Err(); err != nil || len(alters) == 0 {
 		return err
-	}
-	if len(alters) == 0 {
-		return nil
 	}
 	if _, err := q.db.Exec("ALTER TABLE " + table + " " + strings.Join(alters, ", ")); err != nil {
 		return fmt.Errorf("widen queue columns in %s: %w", table, err)
@@ -434,8 +396,8 @@ func isDuplicateColumnErr(err error) bool {
 // RegisterHandler binds a job type to a handler.
 func (q *DBQueue) RegisterHandler(jobType string, h Handler) {
 	q.mu.Lock()
-	defer q.mu.Unlock()
 	q.handlers[jobType] = h
+	q.mu.Unlock()
 }
 
 // SetLeaseTimeout adjusts the in-flight lease after construction.
@@ -448,8 +410,8 @@ func (q *DBQueue) SetLeaseTimeout(d time.Duration) {
 		return
 	}
 	q.mu.Lock()
-	defer q.mu.Unlock()
 	q.lease = d
+	q.mu.Unlock()
 }
 
 func leaseCoversBudget(lease, handlerTimeout time.Duration) error {
@@ -464,23 +426,22 @@ func leaseCoversBudget(lease, handlerTimeout time.Duration) error {
 // SetGate installs a gate the worker loop checks after it resolves a handler.
 func (q *DBQueue) SetGate(gate func(jobType string) bool) {
 	q.mu.Lock()
-	defer q.mu.Unlock()
 	q.gate = gate
+	q.mu.Unlock()
 }
 
 func (q *DBQueue) release(ctx context.Context, job Job) error {
 	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		now := q.now().UTC()
 		_, err := q.db.ExecContext(ctx,
 			fmt.Sprintf(`UPDATE %s SET status='pending',
 				attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END,
 				scheduled_at = $1, updated_at = $2
 				WHERE id = $3 AND status='claimed' AND claim_token = $4`, q.qt()),
-			q.now().UTC().Add(gateDeferDelay), q.now().UTC(), job.ID, job.ClaimToken)
+			now.Add(gateDeferDelay), now, job.ID, job.ClaimToken)
 		return err
 	})
 }
-
-const gateDeferDelay = 100 * time.Millisecond
 
 func (q *DBQueue) leaseTimeout() time.Duration {
 	q.mu.RLock()
@@ -497,7 +458,7 @@ func (q *DBQueue) handlerFor(jobType string) (Handler, bool) {
 
 func (q *DBQueue) eligibleTypes() []string {
 	q.mu.RLock()
-	types := keys(q.handlers)
+	types := slices.Collect(maps.Keys(q.handlers))
 	gate := q.gate
 	q.mu.RUnlock()
 	if gate == nil {
@@ -526,9 +487,7 @@ func gateAllows(logger *slog.Logger, gate func(jobType string) bool, jobType, jo
 }
 
 // Enqueue inserts a job.
-func (q *DBQueue) Enqueue(ctx context.Context, job Job) error {
-	return q.enqueueWith(ctx, q.db, job)
-}
+func (q *DBQueue) Enqueue(ctx context.Context, job Job) error { return q.enqueueWith(ctx, q.db, job) }
 
 // EnqueueTx inserts a job in tx, on the queue's own database; no worker sees it before tx commits.
 func (q *DBQueue) EnqueueTx(ctx context.Context, tx *sql.Tx, job Job) error {
@@ -553,10 +512,9 @@ func (q *DBQueue) dequeue(ctx context.Context, lane string, types []string) (Job
 	for range claimRetries {
 		var job Job
 		var err error
-		switch q.dialect {
-		case dialectPostgres:
+		if q.dialect == dialectPostgres {
 			job, err = q.dequeuePostgres(ctx, lane, types, cutoff)
-		default:
+		} else {
 			job, err = q.dequeueSQLite(ctx, lane, types, cutoff)
 		}
 		if !isUniqueViolation(err) {
@@ -565,8 +523,6 @@ func (q *DBQueue) dequeue(ctx context.Context, lane string, types []string) (Job
 	}
 	return Job{}, ErrNoJob
 }
-
-const claimRetries = 3
 
 type expiredClaim struct {
 	id, jobType           string
@@ -600,14 +556,9 @@ func (q *DBQueue) deadLetterExpiredFinalClaims(ctx context.Context, now, cutoff 
 	if err != nil {
 		return err
 	}
-	finalStmt := fmt.Sprintf(
-		`UPDATE %s SET status='failed', updated_at=$1, last_error=$2
-		WHERE id=$3 AND status='claimed' AND claimed_at IS NOT NULL AND claimed_at <= $4
-		AND attempts >= max_attempts`, q.qt())
-	agedStmt := fmt.Sprintf(
-		`UPDATE %s SET status='failed', updated_at=$1, last_error=$2
-		WHERE id=$3 AND status='claimed' AND claimed_at IS NOT NULL AND claimed_at <= $4
-		AND max_age_ns > 0`, q.qt())
+	base := fmt.Sprintf(`UPDATE %s SET status='failed', updated_at=$1, last_error=$2
+		WHERE id=$3 AND status='claimed' AND claimed_at IS NOT NULL AND claimed_at <= $4 AND `, q.qt())
+	finalStmt, agedStmt := base+"attempts >= max_attempts", base+"max_age_ns > 0"
 	for _, s := range found {
 		stmt, reason, logMsg := finalStmt, leaseExpiredError, "queue: lease expired on final attempt; job dead-lettered"
 		if s.attempts < s.maxAttempts {
@@ -622,19 +573,17 @@ func (q *DBQueue) deadLetterExpiredFinalClaims(ctx context.Context, now, cutoff 
 			return err
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
-			q.logger.Error(logMsg,
-				"job_id", textsafe.ScrubControlBytes(s.id),
-				"job_type", textsafe.ScrubControlBytes(s.jobType),
-				"attempt", s.attempts,
-				"max_attempts", s.maxAttempts)
+			q.logger.Error(logMsg, "job_id", textsafe.ScrubControlBytes(s.id),
+				"job_type", textsafe.ScrubControlBytes(s.jobType), "attempt", s.attempts, "max_attempts", s.maxAttempts)
 		}
 	}
 	return nil
 }
 
-const leaseExpiredError = "lease expired on the final attempt: the worker stopped (crash, kill, or a handler that outran the lease) before it settled the job"
-
-const leaseExpiredPastMaxAgeError = "lease expired past MaxAge: the worker stopped (crash, kill, or a handler that outran the lease) before it settled the job, and the job is too old to retry"
+const (
+	leaseExpiredError           = "lease expired on the final attempt: the worker stopped (crash, kill, or a handler that outran the lease) before it settled the job"
+	leaseExpiredPastMaxAgeError = "lease expired past MaxAge: the worker stopped (crash, kill, or a handler that outran the lease) before it settled the job, and the job is too old to retry"
+)
 
 func (q *DBQueue) pruneDone(ctx context.Context) error {
 	if q.doneRetention <= 0 {
@@ -650,15 +599,13 @@ func (q *DBQueue) pruneDone(ctx context.Context) error {
 	if !due {
 		return nil
 	}
-	_, err := q.db.ExecContext(ctx, fmt.Sprintf(
-		`DELETE FROM %s WHERE status='done' AND updated_at <= $1`, q.qt()), now.Add(-q.doneRetention))
+	_, err := q.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE status='done' AND updated_at <= $1`, q.qt()), now.Add(-q.doneRetention))
 	return err
 }
 
 func (q *DBQueue) dequeuePostgres(ctx context.Context, lane string, types []string, cutoff time.Time) (Job, error) {
 	where, args := q.eligibleWhere(types, 3, lane, cutoff)
 	token := randomID()
-	claimArgs := append([]any{q.now().UTC(), token}, args...)
 	sqlStr := fmt.Sprintf(`UPDATE %s SET status='claimed', claimed_at=$1, updated_at=$1, claim_token=$2, attempts = attempts + 1
 		WHERE id = (
 			SELECT id FROM %s AS cand
@@ -667,10 +614,8 @@ func (q *DBQueue) dequeuePostgres(ctx context.Context, lane string, types []stri
 			LIMIT 1
 			FOR UPDATE SKIP LOCKED
 		)
-		RETURNING `+jobColumns,
-		q.qt(), q.qt(), where)
-	row := q.db.QueryRowContext(ctx, sqlStr, claimArgs...)
-	job, err := scanJob(row)
+		RETURNING `+jobColumns, q.qt(), q.qt(), where)
+	job, err := scanJob(q.db.QueryRowContext(ctx, sqlStr, append([]any{q.now().UTC(), token}, args...)...))
 	if err != nil {
 		return Job{}, err
 	}
@@ -691,31 +636,25 @@ func (q *DBQueue) dequeueSQLite(ctx context.Context, lane string, types []string
 	defer func() {
 		if !committed {
 			//gofastr:allow(poisonedconn) SQLite BEGIN IMMEDIATE claim: since SQLite 3.7.11 ROLLBACK aborts pending reads instead of failing, so its error here means no transaction is left active, and retiring the conn would only drop a :memory: database
-			if _, err := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); err != nil {
-				if q.logger != nil {
-					q.logger.Warn("queue: rolling back an abandoned claim", "err", err)
-				}
+			if _, err := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); err != nil && q.logger != nil {
+				q.logger.Warn("queue: rolling back an abandoned claim", "err", err)
 			}
 		}
 	}()
-	tx := sqliteConnTx{conn: conn}
-
 	where, args := q.eligibleWhere(types, 1, lane, cutoff)
-	pickSQL := fmt.Sprintf(`SELECT `+jobColumns+`
-		FROM %s AS cand WHERE %s ORDER BY priority DESC, created_at ASC LIMIT 1`, q.qt(), where)
-	row := tx.QueryRowContext(ctx, pickSQL, args...)
-	job, err := scanJob(row)
+	pickSQL := fmt.Sprintf(`SELECT `+jobColumns+` FROM %s AS cand WHERE %s ORDER BY priority DESC, created_at ASC LIMIT 1`, q.qt(), where)
+	job, err := scanJob(conn.QueryRowContext(ctx, pickSQL, args...))
 	if err != nil {
 		return Job{}, err
 	}
 	token := randomID()
-	if _, err := tx.ExecContext(ctx,
+	if _, err := conn.ExecContext(ctx,
 		fmt.Sprintf(`UPDATE %s SET status='claimed', claimed_at=$1, updated_at=$1, claim_token=$2, attempts = attempts + 1 WHERE id = $3`, q.qt()),
 		q.now().UTC(), token, job.ID,
 	); err != nil {
 		return Job{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return Job{}, err
 	}
 	committed = true
@@ -724,52 +663,20 @@ func (q *DBQueue) dequeueSQLite(ctx context.Context, lane string, types []string
 	return job, nil
 }
 
-type sqliteConnTx struct{ conn *sql.Conn }
-
-func (t sqliteConnTx) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
-	return t.conn.QueryRowContext(ctx, q, args...)
-}
-
-func (t sqliteConnTx) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
-	return t.conn.ExecContext(ctx, q, args...)
-}
-
-func (t sqliteConnTx) Commit(ctx context.Context) error {
-	_, err := t.conn.ExecContext(ctx, "COMMIT")
-	return err
-}
-
 func (q *DBQueue) eligibleWhere(types []string, startIdx int, lane string, cutoff time.Time) (string, []any) {
-	var args []any
-	now := q.now().UTC()
-	idx := startIdx
-	leaseIdx := idx
-	args = append(args, cutoff)
-	idx++
-	schedIdx := idx
-	args = append(args, now)
-	idx++
-
-	status := fmt.Sprintf(
-		"(status='pending' OR (status='claimed' AND claimed_at IS NOT NULL AND claimed_at <= $%d AND attempts < max_attempts))",
-		leaseIdx,
-	)
-	parts := []string{status, "scheduled_at <= $" + itoa(schedIdx), q.sequenceClear()}
-
+	args := []any{cutoff, q.now().UTC()}
+	leaseIdx, schedIdx, idx := startIdx, startIdx+1, startIdx+2
+	status := fmt.Sprintf("(status='pending' OR (status='claimed' AND claimed_at IS NOT NULL AND claimed_at <= $%d AND attempts < max_attempts))", leaseIdx)
+	parts := []string{status, "scheduled_at <= $" + strconv.Itoa(schedIdx), q.sequenceClear()}
 	if lane != "" {
-		parts = append(parts, "lane = $"+itoa(idx))
-		args = append(args, lane)
-		idx++
+		parts, args, idx = append(parts, "lane = $"+strconv.Itoa(idx)), append(args, lane), idx+1
 	}
-
 	if len(types) > 0 {
-		placeholders := make([]string, len(types))
+		ph := make([]string, len(types))
 		for i, t := range types {
-			placeholders[i] = "$" + itoa(idx)
-			args = append(args, t)
-			idx++
+			ph[i], args, idx = "$"+strconv.Itoa(idx), append(args, t), idx+1
 		}
-		parts = append(parts, "type IN ("+strings.Join(placeholders, ", ")+")")
+		parts = append(parts, "type IN ("+strings.Join(ph, ", ")+")")
 	}
 	return strings.Join(parts, " AND "), args
 }
@@ -811,21 +718,19 @@ func lastErrorText(reason error) string {
 	}
 	msg := textsafe.StorableText(reason.Error())
 	if r := []rune(msg); len(r) > maxLastError {
-		msg = string(r[:maxLastError-1]) + "…"
+		return string(r[:maxLastError-1]) + "…"
 	}
 	return msg
 }
 
 func (q *DBQueue) settleFailure(ctx context.Context, job Job, reason error) (dead bool, err error) {
-	now := q.now().UTC()
-	lastError := lastErrorText(reason)
+	now, lastError := q.now().UTC(), lastErrorText(reason)
 	var stored Job
 	var createdAt any
 	err = sqlbusy.Retry(ctx, func(ctx context.Context) error {
-		row := q.db.QueryRowContext(ctx,
+		return q.db.QueryRowContext(ctx,
 			fmt.Sprintf("SELECT attempts, max_attempts, max_age_ns, created_at FROM %s WHERE id = $1 AND status='claimed' AND claim_token = $2", q.qt()),
-			job.ID, job.ClaimToken)
-		return row.Scan(&stored.Attempts, &stored.MaxAttempts, &stored.MaxAge, &createdAt)
+			job.ID, job.ClaimToken).Scan(&stored.Attempts, &stored.MaxAttempts, &stored.MaxAge, &createdAt)
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -833,8 +738,8 @@ func (q *DBQueue) settleFailure(ctx context.Context, job Job, reason error) (dea
 		}
 		return false, err
 	}
-	if stored.CreatedAt, err = query.ParseDBTime(createdAt); err != nil {
-		return false, fmt.Errorf("queue: decode job %q created_at: %w", job.ID, err)
+	if stored.CreatedAt, err = parseJobTime(job.ID, "created_at", createdAt); err != nil {
+		return false, err
 	}
 	next, dead := retryAt(stored, reason, now, q.retryDelay(stored.Attempts))
 	if dead {
@@ -848,10 +753,7 @@ func (q *DBQueue) settleFailure(ctx context.Context, job Job, reason error) (dea
 			}
 			return res.RowsAffected()
 		})
-		if err != nil {
-			return false, err
-		}
-		return n > 0, nil
+		return n > 0 && err == nil, err
 	}
 	stmt := fmt.Sprintf(`UPDATE %s SET status='pending', scheduled_at=$1, updated_at = $2,
 		last_error = CASE WHEN $3 = '' THEN last_error ELSE $3 END
@@ -888,15 +790,13 @@ func (q *DBQueue) ListJobs(ctx context.Context, status string, limit, offset int
 	if limit <= 0 {
 		limit = 100
 	}
-	offset = max(offset, 0)
 	base := fmt.Sprintf(`SELECT id, occurrence_id, type, payload, priority, lane, attempts,
 		max_attempts, created_at, scheduled_at, status, updated_at, last_error, unique_key, max_age_ns, sequence_key, user_id, trace_parent FROM %s`, q.qt())
-	args := []any{}
+	var args []any
 	if status != "" && status != "all" {
-		base += " WHERE status = $1"
-		args = append(args, status)
+		base, args = base+" WHERE status = $1", append(args, status)
 	}
-	base += fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT %d OFFSET %d", limit, offset)
+	base += fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT %d OFFSET %d", limit, max(offset, 0))
 	rows, err := q.db.QueryContext(ctx, base, args...)
 	if err != nil {
 		return nil, err
@@ -913,6 +813,14 @@ func (q *DBQueue) ListJobs(ctx context.Context, status string, limit, offset int
 	return out, rows.Err()
 }
 
+func parseJobTime(id, field string, raw any) (time.Time, error) {
+	t, err := query.ParseDBTime(raw)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("queue: decode job %q %s: %w", id, field, err)
+	}
+	return t, nil
+}
+
 func scanListedJob(rows *sql.Rows) (Job, error) {
 	var j Job
 	var payload sql.NullString
@@ -923,16 +831,16 @@ func scanListedJob(rows *sql.Rows) (Job, error) {
 		return Job{}, err
 	}
 	var err error
-	if j.CreatedAt, err = query.ParseDBTime(createdAt); err != nil {
-		return Job{}, fmt.Errorf("queue: decode job %q created_at: %w", j.ID, err)
+	if j.CreatedAt, err = parseJobTime(j.ID, "created_at", createdAt); err != nil {
+		return Job{}, err
 	}
-	if j.ScheduledAt, err = query.ParseDBTime(scheduledAt); err != nil {
-		return Job{}, fmt.Errorf("queue: decode job %q scheduled_at: %w", j.ID, err)
+	if j.ScheduledAt, err = parseJobTime(j.ID, "scheduled_at", scheduledAt); err != nil {
+		return Job{}, err
 	}
 	j.UpdatedAt = j.CreatedAt
 	if updatedAt != nil {
-		if j.UpdatedAt, err = query.ParseDBTime(updatedAt); err != nil {
-			return Job{}, fmt.Errorf("queue: decode job %q updated_at: %w", j.ID, err)
+		if j.UpdatedAt, err = parseJobTime(j.ID, "updated_at", updatedAt); err != nil {
+			return Job{}, err
 		}
 	}
 	if payload.Valid {
@@ -943,9 +851,7 @@ func scanListedJob(rows *sql.Rows) (Job, error) {
 
 // Stats implements Browsable.
 func (q *DBQueue) Stats(ctx context.Context) (JobStats, error) {
-	rows, err := q.db.QueryContext(ctx,
-		fmt.Sprintf("SELECT status, COUNT(*) FROM %s GROUP BY status", q.qt()),
-	)
+	rows, err := q.db.QueryContext(ctx, fmt.Sprintf("SELECT status, COUNT(*) FROM %s GROUP BY status", q.qt()))
 	if err != nil {
 		return nil, err
 	}
@@ -963,10 +869,9 @@ func (q *DBQueue) Stats(ctx context.Context) (JobStats, error) {
 }
 
 var (
-	_ Queue      = (*DBQueue)(nil)
-	_ Browsable  = (*DBQueue)(nil)
-	_ Replayable = (*DBQueue)(nil)
-
+	_ Queue          = (*DBQueue)(nil)
+	_ Browsable      = (*DBQueue)(nil)
+	_ Replayable     = (*DBQueue)(nil)
 	_ ReplayReporter = (*DBQueue)(nil)
 )
 
@@ -982,10 +887,9 @@ func (q *DBQueue) Close() error {
 	}
 	started := q.started
 	q.mu.Unlock()
-	if !started {
-		return nil
+	if started {
+		<-q.stopped
 	}
-	<-q.stopped
 	return nil
 }
 
@@ -1005,66 +909,43 @@ func (q *DBQueue) Start(ctx context.Context) {
 	q.started = true
 	q.mu.Unlock()
 
-	laneCount := 0
+	total := q.workers
 	for _, n := range q.laneWorkers {
-		laneCount += n
+		total += n
 	}
-	total := q.workers + laneCount
 	go func() {
 		defer close(q.stopped)
 		done := make(chan struct{}, total)
-		for i := 0; i < q.workers; i++ {
+		for range q.workers {
 			go q.superviseWorker(ctx, "", done)
 		}
-		for _, lane := range q.sortedLanes() {
-			for i := 0; i < q.laneWorkers[lane]; i++ {
+		for _, lane := range slices.Sorted(maps.Keys(q.laneWorkers)) {
+			for range q.laneWorkers[lane] {
 				go q.superviseWorker(ctx, lane, done)
 			}
 		}
-		remaining := total
-		for remaining > 0 {
+		for range total {
 			<-done
-			remaining--
 		}
 	}()
 }
 
-func (q *DBQueue) sortedLanes() []string {
-	lanes := make([]string, 0, len(q.laneWorkers))
-	for lane := range q.laneWorkers {
-		lanes = append(lanes, lane)
+func (q *DBQueue) stoppedOrCancelled(ctx context.Context) bool {
+	select {
+	case <-q.stop:
+		return true
+	case <-ctx.Done():
+		return true
+	default:
+		return false
 	}
-	sort.Strings(lanes)
-	return lanes
 }
 
 func (q *DBQueue) superviseWorker(ctx context.Context, lane string, done chan<- struct{}) {
-	for {
-		select {
-		case <-q.stop:
-			done <- struct{}{}
+	defer func() { done <- struct{}{} }()
+	for !q.stoppedOrCancelled(ctx) {
+		if q.runWorker(ctx, lane) || q.waitPoll(ctx, 100*time.Millisecond) {
 			return
-		case <-ctx.Done():
-			done <- struct{}{}
-			return
-		default:
-		}
-		clean := q.runWorker(ctx, lane)
-		if clean {
-			done <- struct{}{}
-			return
-		}
-		timer := time.NewTimer(100 * time.Millisecond)
-		select {
-		case <-q.stop:
-			timer.Stop()
-			done <- struct{}{}
-			return
-		case <-ctx.Done():
-			timer.Stop()
-			done <- struct{}{}
-			return
-		case <-timer.C:
 		}
 	}
 }
@@ -1096,14 +977,7 @@ func (q *DBQueue) waitPoll(ctx context.Context, d time.Duration) bool {
 
 func (q *DBQueue) workerLoop(ctx context.Context, lane string) {
 	const pollInterval = 100 * time.Millisecond
-	for {
-		select {
-		case <-q.stop:
-			return
-		case <-ctx.Done():
-			return
-		default:
-		}
+	for !q.stoppedOrCancelled(ctx) {
 		types := q.eligibleTypes()
 		if len(types) == 0 {
 			if q.waitPoll(ctx, pollInterval) {
@@ -1129,9 +1003,7 @@ func (q *DBQueue) workerLoop(ctx context.Context, lane string) {
 func (q *DBQueue) recordDequeueError(ctx context.Context, err error) {
 	if errors.Is(err, ErrNoJob) {
 		q.noteClaimOK()
-		return
-	}
-	if ctx.Err() == nil {
+	} else if ctx.Err() == nil {
 		q.noteClaimErr(err)
 	}
 }
@@ -1188,20 +1060,14 @@ func (q *DBQueue) settleMissingHandler(ctx context.Context, job Job) {
 }
 
 func (q *DBQueue) handleJobFailure(ctx context.Context, job Job, err error) bool {
-	jobID := textsafe.ScrubControlBytes(job.ID)
-	jobType := textsafe.ScrubControlBytes(job.Type)
+	jobID, jobType := textsafe.ScrubControlBytes(job.ID), textsafe.ScrubControlBytes(job.Type)
 	if ctx.Err() != nil && !errors.Is(err, ErrPermanent) {
-		q.logger.Info("queue: shutdown interrupted a handler; job handed back",
-			"job_id", jobID, "job_type", jobType, "err", scrubErr(err))
+		q.logger.Info("queue: shutdown interrupted a handler; job handed back", "job_id", jobID, "job_type", jobType, "err", scrubErr(err))
 		q.handBack(ctx, job)
 		return true
 	}
-	q.logger.Warn("queue: handler failed",
-		"job_id", jobID,
-		"job_type", jobType,
-		"attempt", job.Attempts,
-		"max_attempts", job.MaxAttempts,
-		"err", scrubErr(err))
+	q.logger.Warn("queue: handler failed", "job_id", jobID, "job_type", jobType,
+		"attempt", job.Attempts, "max_attempts", job.MaxAttempts, "err", scrubErr(err))
 	settleCtx, cancel := settle.Context(ctx)
 	dead, serr := q.settleFailure(settleCtx, job, err)
 	cancel()
@@ -1210,12 +1076,8 @@ func (q *DBQueue) handleJobFailure(ctx context.Context, job Job, err error) bool
 		return false
 	}
 	if dead {
-		q.logger.Error("queue: job dead-lettered",
-			"job_id", jobID,
-			"job_type", jobType,
-			"attempt", job.Attempts,
-			"max_attempts", job.MaxAttempts,
-			"err", scrubErr(err))
+		q.logger.Error("queue: job dead-lettered", "job_id", jobID, "job_type", jobType,
+			"attempt", job.Attempts, "max_attempts", job.MaxAttempts, "err", scrubErr(err))
 	}
 	return false
 }
@@ -1242,7 +1104,7 @@ func (q *DBQueue) noteClaimOK() {
 	}
 }
 
-func (q *DBQueue) runHandler(ctx context.Context, h Handler, job Job) (err error) {
+func (q *DBQueue) runHandler(ctx context.Context, h Handler, job Job) error {
 	q.mu.RLock()
 	timeout := q.handlerTimeout
 	q.mu.RUnlock()
@@ -1251,45 +1113,15 @@ func (q *DBQueue) runHandler(ctx context.Context, h Handler, job Job) (err error
 	}
 	hctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	type outcome struct{ err error }
-	done := make(chan outcome, 1)
-	go func() { done <- outcome{invokeRecovering(hctx, q.logger, h, job)} }()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case r := <-done:
-		return r.err
-	case <-timer.C:
-		return fmt.Errorf("queue: handler for %q exceeded its %s budget (context cancelled; job nacked and retried)",
-			job.Type, timeout)
-	}
-}
-
-func keys(m map[string]Handler) []string {
-	if len(m) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	return out
-}
-
-func itoa(n int) string {
-	return fmt.Sprintf("%d", n)
+	return invokeWithTimeout(hctx, q.logger, h, job, timeout,
+		"queue: handler for %q exceeded its %s budget (context cancelled; job nacked and retried)")
 }
 
 const jobColumns = "id, occurrence_id, type, payload, priority, lane, attempts, max_attempts, created_at, scheduled_at, user_id, unique_key, max_age_ns, sequence_key, trace_parent"
 
-func scanJob(row interface {
-	Scan(dest ...any) error
-}) (Job, error) {
+func scanJob(row interface{ Scan(dest ...any) error }) (Job, error) {
 	var job Job
-	var payload sql.NullString
-	var lane sql.NullString
-	var userID sql.NullString
-	var traceParent sql.NullString
+	var payload, lane, userID, traceParent sql.NullString
 	var createdAt, scheduledAt any
 	if err := row.Scan(
 		&job.ID, &job.OccurrenceID, &job.Type, &payload,
@@ -1303,26 +1135,16 @@ func scanJob(row interface {
 		return Job{}, err
 	}
 	var err error
-	job.CreatedAt, err = query.ParseDBTime(createdAt)
-	if err != nil {
-		return Job{}, fmt.Errorf("queue: decode job %q created_at: %w", job.ID, err)
+	if job.CreatedAt, err = parseJobTime(job.ID, "created_at", createdAt); err != nil {
+		return Job{}, err
 	}
-	job.ScheduledAt, err = query.ParseDBTime(scheduledAt)
-	if err != nil {
-		return Job{}, fmt.Errorf("queue: decode job %q scheduled_at: %w", job.ID, err)
+	if job.ScheduledAt, err = parseJobTime(job.ID, "scheduled_at", scheduledAt); err != nil {
+		return Job{}, err
 	}
 	if payload.Valid && payload.String != "" {
 		job.Payload = json.RawMessage(payload.String)
 	}
-	if lane.Valid {
-		job.Lane = lane.String
-	}
-	if userID.Valid {
-		job.UserID = userID.String
-	}
-	if traceParent.Valid {
-		job.TraceParent = traceParent.String
-	}
+	job.Lane, job.UserID, job.TraceParent = lane.String, userID.String, traceParent.String
 	return job, nil
 }
 

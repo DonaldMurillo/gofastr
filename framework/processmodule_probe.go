@@ -20,37 +20,34 @@ import (
 type ProbeID int
 
 const (
-	// ProbeDistinctPrincipal is P1: the child runs as a distinct OS principal.
-	ProbeDistinctPrincipal ProbeID = iota + 1
-
-	// ProbeNoInheritedSecret is P2: host env and secret files are invisible.
-	ProbeNoInheritedSecret
-
-	// ProbeNoInheritedFD is P3: a host fd opened pre-spawn is not inherited.
-	ProbeNoInheritedFD
-
-	// ProbeNoNetworkEgress is P4: every outbound connect fails.
-	ProbeNoNetworkEgress
-
-	// ProbeFilesystemConfinement is P5: writes land only under scratch.
-	ProbeFilesystemConfinement
-
-	// ProbeResourceLimits is P6: fd, process and memory caps fire.
-	ProbeResourceLimits
-
-	// ProbeNoPrivReEscalation is P7: the child cannot regain privilege.
-	ProbeNoPrivReEscalation
+	ProbeDistinctPrincipal     ProbeID = iota + 1 // P1: distinct OS principal
+	ProbeNoInheritedSecret                        // P2: host env and secret files invisible
+	ProbeNoInheritedFD                            // P3: host fd opened pre-spawn not inherited
+	ProbeNoNetworkEgress                          // P4: outbound connect fails
+	ProbeFilesystemConfinement                    // P5: writes land only under scratch
+	ProbeResourceLimits                           // P6: fd, process and memory caps fire
+	ProbeNoPrivReEscalation                       // P7: child cannot regain privilege
 )
 
-var allProbes = []ProbeID{
-	ProbeDistinctPrincipal,
-	ProbeNoInheritedSecret,
-	ProbeNoInheritedFD,
-	ProbeNoNetworkEgress,
-	ProbeFilesystemConfinement,
-	ProbeResourceLimits,
-	ProbeNoPrivReEscalation,
-}
+var (
+	allProbes = []ProbeID{
+		ProbeDistinctPrincipal, ProbeNoInheritedSecret, ProbeNoInheritedFD,
+		ProbeNoNetworkEgress, ProbeFilesystemConfinement, ProbeResourceLimits, ProbeNoPrivReEscalation,
+	}
+	probeTitles = [...]string{
+		ProbeDistinctPrincipal:     "Distinct OS principal",
+		ProbeNoInheritedSecret:     "No inherited secret",
+		ProbeNoInheritedFD:         "No inherited fd",
+		ProbeNoNetworkEgress:       "No network egress",
+		ProbeFilesystemConfinement: "Filesystem confinement",
+		ProbeResourceLimits:        "Resource limits",
+		ProbeNoPrivReEscalation:    "No privilege re-escalation",
+	}
+	probeStatusNames = [...]string{
+		ProbeStatusUnknown: "unknown", ProbeStatusPass: "pass",
+		ProbeStatusFail: "fail", ProbeStatusUnreachable: "unreachable",
+	}
+)
 
 // String renders a ProbeID as "P1".."P7".
 func (p ProbeID) String() string {
@@ -62,87 +59,48 @@ func (p ProbeID) String() string {
 
 // Title is the human-readable property name.
 func (p ProbeID) Title() string {
-	switch p {
-	case ProbeDistinctPrincipal:
-		return "Distinct OS principal"
-	case ProbeNoInheritedSecret:
-		return "No inherited secret"
-	case ProbeNoInheritedFD:
-		return "No inherited fd"
-	case ProbeNoNetworkEgress:
-		return "No network egress"
-	case ProbeFilesystemConfinement:
-		return "Filesystem confinement"
-	case ProbeResourceLimits:
-		return "Resource limits"
-	case ProbeNoPrivReEscalation:
-		return "No privilege re-escalation"
-	default:
-		return p.String()
+	if p > 0 && int(p) < len(probeTitles) {
+		return probeTitles[p]
 	}
+	return p.String()
 }
 
 // ProbeStatus is the outcome of one probe under one backend on one host.
 type ProbeStatus int
 
 const (
-	// ProbeStatusUnknown is a probe that has not been run.
-	ProbeStatusUnknown ProbeStatus = iota
-
-	// ProbeStatusPass means the sandbox denied the forbidden action.
-	ProbeStatusPass
-
-	// ProbeStatusFail means the forbidden action succeeded.
-	ProbeStatusFail
-
-	// ProbeStatusUnreachable means the probe could not be run; it does not
-	// conform.
-	ProbeStatusUnreachable
+	ProbeStatusUnknown     ProbeStatus = iota // probe has not been run
+	ProbeStatusPass                           // sandbox denied the forbidden action
+	ProbeStatusFail                           // forbidden action succeeded
+	ProbeStatusUnreachable                    // probe could not be run; does not conform
 )
 
 // String renders a ProbeStatus for logs and test output.
 func (s ProbeStatus) String() string {
-	switch s {
-	case ProbeStatusPass:
-		return "pass"
-	case ProbeStatusFail:
-		return "fail"
-	case ProbeStatusUnreachable:
-		return "unreachable"
-	default:
-		return "unknown"
+	if s >= 0 && int(s) < len(probeStatusNames) {
+		return probeStatusNames[s]
 	}
+	return "unknown"
 }
 
 // ProbeResult is the outcome of running one [ProbeID] against one
 // [SandboxBackend] on the current host.
 type ProbeResult struct {
-	ID     ProbeID
-	Status ProbeStatus
-
-	// Detail says why a breach succeeded, why the probe was unreachable, or
-	// the denial observed.
-	Detail string
-
-	// Reported is true when the probe child printed a result line.
-	Reported bool
+	ID       ProbeID
+	Status   ProbeStatus
+	Detail   string // breach reason, unreachability cause, or denial observed
+	Reported bool   // true when the probe child printed a result line
 }
 
 // ConformanceReport is one backend's results for all seven probes.
 type ConformanceReport struct {
-	Backend string
-
-	// Available reports whether the backend could run on this host.
-	Available bool
-
+	Backend       string
+	Available     bool // whether the backend could run on this host
 	MissingReason string
-
-	// Results has one entry per probe, in P1..P7 order.
-	Results []ProbeResult
+	Results       []ProbeResult // one entry per probe, in P1..P7 order
 }
 
-// Conforms reports whether the backend was available and every probe
-// passed.
+// Conforms reports whether the backend was available and every probe passed.
 func (r ConformanceReport) Conforms() bool {
 	if !r.Available || len(r.Results) < len(allProbes) {
 		return false
@@ -155,8 +113,7 @@ func (r ConformanceReport) Conforms() bool {
 	return true
 }
 
-// Result returns the [ProbeResult] for id, or a zero-value result if the
-// probe was not run.
+// Result returns the [ProbeResult] for id, or a zero-value result if not run.
 func (r ConformanceReport) Result(id ProbeID) ProbeResult {
 	for _, res := range r.Results {
 		if res.ID == id {
@@ -180,112 +137,75 @@ func (r ConformanceReport) Summary() string {
 			fmt.Fprintf(&b, "    %s\n", res.Detail)
 		}
 	}
-	if r.Conforms() {
-		fmt.Fprintf(&b, "  CONFORMS (untrusted-qualified)\n")
-	} else {
-		fmt.Fprintf(&b, "  NOT CONFORMING (untrusted fail-closed)\n")
-	}
+	fmt.Fprintf(&b, "  %s\n", boolLabel(r.Conforms(), "CONFORMS (untrusted-qualified)", "NOT CONFORMING (untrusted fail-closed)"))
 	return b.String()
 }
 
 // SandboxOpts carries the per-module confinement parameters a backend
 // applies when wrapping the child exec.
 type SandboxOpts struct {
-	// ScratchDir is the only directory the child may write.
-	ScratchDir string
-
-	// PackageDir holds the module artifact, mounted read-only.
-	PackageDir string
-
-	// ReadOnlyDirs are further host paths the child may read.
-	ReadOnlyDirs []string
-
-	// PidLimit, MemoryLimitBytes, CpuQuotaPermil (1000 = one CPU) and
-	// FdLimit cap the child; 0 is the backend default.
-	PidLimit int
-
+	ScratchDir       string   // only directory the child may write
+	PackageDir       string   // module artifact dir, mounted read-only
+	ReadOnlyDirs     []string // further host paths the child may read
+	PidLimit         int      // 0 uses backend default
 	MemoryLimitBytes int64
-
-	CpuQuotaPermil int
-
-	FdLimit int
+	CpuQuotaPermil   int // 1000 = one CPU
+	FdLimit          int
 }
 
 // SandboxBackend is the per-OS confinement wrapper around a child exec.
 type SandboxBackend interface {
-	// Name is the stable backend identifier ("bwrap", "sandbox-exec", ...).
 	Name() string
-
-	// Available reports whether this backend can run on the current host.
 	Available() bool
-
-	// MissingReason says why an unavailable backend is unavailable.
 	MissingReason() string
-
-	// Wrap rewrites cmd in place to run under this backend's confinement,
-	// and errors when it cannot.
 	Wrap(cmd *exec.Cmd, opts SandboxOpts) error
-
-	// DeclaredProbes lists the probes this backend aims to enforce here.
 	DeclaredProbes() []ProbeID
 }
 
-const probeEnvName = "GOFASTR_SANDBOX_PROBE"
-
 const (
+	probeEnvName        = "GOFASTR_SANDBOX_PROBE"
 	probeOutPass        = "PASS"
 	probeOutBreach      = "BREACH"
 	probeOutUnreachable = "UNREACHABLE"
 )
 
+func unreachableReport(backend, missing, detail string) ConformanceReport {
+	results := make([]ProbeResult, len(allProbes))
+	for i, p := range allProbes {
+		results[i] = ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: detail}
+	}
+	return ConformanceReport{Backend: backend, Available: false, MissingReason: missing, Results: results}
+}
+
 // RunConformance runs P1 to P7 against b on this host. An unavailable or
 // nil b records every probe Unreachable. t may be nil.
 func RunConformance(ctx context.Context, b SandboxBackend, t testingTB) ConformanceReport {
-	report := ConformanceReport{Backend: backendName(b), Results: make([]ProbeResult, 0, len(allProbes))}
+	name := backendName(b)
 	if b == nil {
-		report.Available = false
-		report.MissingReason = "no sandbox backend configured"
-		for _, p := range allProbes {
-			report.Results = append(report.Results, ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: "no backend"})
-		}
-		return report
+		return unreachableReport(name, "no sandbox backend configured", "no backend")
 	}
-	report.Available = b.Available()
-	report.MissingReason = b.MissingReason()
-	if !report.Available {
-		for _, p := range allProbes {
-			report.Results = append(report.Results, ProbeResult{
-				ID: p, Status: ProbeStatusUnreachable,
-				Detail: fmt.Sprintf("backend %s unavailable: %s", b.Name(), report.MissingReason),
-			})
-		}
-		return report
+	if !b.Available() {
+		reason := b.MissingReason()
+		return unreachableReport(name, reason, fmt.Sprintf("backend %s unavailable: %s", b.Name(), reason))
 	}
-
 	dir, err := os.MkdirTemp("", "gofastr-sandbox-probe-*")
 	if err == nil {
 		//gofastr:allow(worldreadable) traverse-only (0711, no read bit): the sandbox account reaches its own per-probe scratch inside, never the listing or the 0600 secrets
 		err = os.Chmod(dir, 0o711)
 	}
 	if err != nil {
-		report.Available = false
-		report.MissingReason = "scratch dir: " + err.Error()
-		for _, p := range allProbes {
-			report.Results = append(report.Results, ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: report.MissingReason})
-		}
-		return report
+		reason := "scratch dir: " + err.Error()
+		return unreachableReport(name, reason, reason)
 	}
-	scratch := dir
-	defer os.RemoveAll(scratch)
+	defer os.RemoveAll(dir)
 
+	report := ConformanceReport{Backend: name, Available: true, MissingReason: b.MissingReason(), Results: make([]ProbeResult, 0, len(allProbes))}
 	for _, p := range allProbes {
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			report.Results = append(report.Results, ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: "context canceled"})
 			continue
-		default:
 		}
-		report.Results = append(report.Results, runOneProbe(ctx, b, p, scratch))
+		report.Results = append(report.Results, runOneProbe(ctx, b, p, dir))
 	}
 	return report
 }
@@ -296,48 +216,39 @@ type testingTB interface {
 }
 
 func runOneProbe(ctx context.Context, b SandboxBackend, p ProbeID, scratch string) ProbeResult {
+	unreach := func(prefix string, err error) ProbeResult {
+		return ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: prefix + err.Error()}
+	}
 	exe, err := os.Executable()
 	if err != nil {
-		return ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: "os.Executable: " + err.Error()}
+		return unreach("os.Executable: ", err)
 	}
-
 	probeScratch := filepath.Join(scratch, p.String())
 	if err := os.MkdirAll(probeScratch, 0o700); err != nil {
-		return ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: "scratch: " + err.Error()}
+		return unreach("scratch: ", err)
 	}
-
-	setup, setupErr := setupProbeContext(p, probeScratch)
-	if setupErr != nil {
-		return ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: "setup: " + setupErr.Error()}
+	setup, err := setupProbeContext(p, probeScratch)
+	if err != nil {
+		return unreach("setup: ", err)
 	}
 	if setup.Cleanup != nil {
 		defer setup.Cleanup()
 	}
-
-	cmd := exec.Command(exe)
-	cmd.Dir = probeScratch
-	cmd.Env = buildProbeChildEnv(setup)
-	cmd.Stdin = nil
 	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
+	cmd := exec.Command(exe)
+	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = probeScratch, buildProbeChildEnv(setup), nil, &out, &out
 	setChildProcessGroup(cmd)
-
 	if err := wrapSandboxSafely(b, cmd, SandboxOpts{
-		ScratchDir:       probeScratch,
-		PackageDir:       filepath.Dir(exe),
-		PidLimit:         defaultProbePidLimit,
-		FdLimit:          defaultProbeFdLimit,
-		MemoryLimitBytes: defaultProbeMemLimitBytes,
+		ScratchDir: probeScratch, PackageDir: filepath.Dir(exe),
+		PidLimit: defaultProbePidLimit, FdLimit: defaultProbeFdLimit, MemoryLimitBytes: defaultProbeMemLimitBytes,
 	}); err != nil {
-		return ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: "backend.Wrap: " + err.Error()}
+		return unreach("backend.Wrap: ", err)
 	}
-
 	cmd.WaitDelay = 2 * time.Second
 	runCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	if err := cmd.Start(); err != nil {
-		return ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: "start: " + err.Error()}
+		return unreach("start: ", err)
 	}
 	waitErr := make(chan error, 1)
 	go func() { waitErr <- cmd.Wait() }()
@@ -347,8 +258,7 @@ func runOneProbe(ctx context.Context, b SandboxBackend, p ProbeID, scratch strin
 		_ = killProcessTree(cmd)
 		<-waitErr
 		res = parseProbeOutput(p, "", true, out.String())
-	case err := <-waitErr:
-		_ = err
+	case <-waitErr:
 		res = parseProbeOutput(p, out.String(), false, out.String())
 	}
 	if setup.Check != nil {
@@ -365,16 +275,18 @@ const (
 	defaultProbeMemLimitBytes = 256 * 1024 * 1024
 )
 
-func parseProbeOutput(p ProbeID, stdout string, timedOut bool, stderr string) ProbeResult {
-	stdout = strings.TrimSpace(stdout)
-	first := ""
-	for _, line := range strings.Split(stdout, "\n") {
+func findProbeResultLine(stdout string) string {
+	for line := range strings.SplitSeq(stdout, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, probeOutPass) || strings.HasPrefix(line, probeOutBreach) || strings.HasPrefix(line, probeOutUnreachable) {
-			first = line
-			break
+			return line
 		}
 	}
+	return ""
+}
+
+func parseProbeOutput(p ProbeID, stdout string, timedOut bool, stderr string) ProbeResult {
+	stdout = strings.TrimSpace(stdout)
 	if timedOut {
 		detail := "probe timed out after " + probeTimeout.String()
 		if stderr != "" {
@@ -382,6 +294,7 @@ func parseProbeOutput(p ProbeID, stdout string, timedOut bool, stderr string) Pr
 		}
 		return ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: detail}
 	}
+	first := findProbeResultLine(stdout)
 	switch {
 	case strings.HasPrefix(first, probeOutPass):
 		detail := ""
@@ -394,18 +307,21 @@ func parseProbeOutput(p ProbeID, stdout string, timedOut bool, stderr string) Pr
 	case strings.HasPrefix(first, probeOutUnreachable):
 		return ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: textsafe.ScrubTerminal(strings.TrimSpace(strings.TrimPrefix(first, probeOutUnreachable))), Reported: true}
 	default:
-		detail := "child produced no result line"
-		if stdout != "" {
-			detail = "unrecognized output: " + tailForDetail(stdout)
-		}
-		if stderr != "" && stdout == "" {
-			detail += "; stderr tail: " + tailForDetail(stderr)
-		}
-		if p == ProbeResourceLimits {
-			return ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: detail}
-		}
-		return ProbeResult{ID: p, Status: ProbeStatusFail, Detail: "child killed or crashed before reporting (not a clean denial): " + detail}
+		return noProbeResultLine(p, stdout, stderr)
 	}
+}
+
+func noProbeResultLine(p ProbeID, stdout, stderr string) ProbeResult {
+	detail := "child produced no result line"
+	if stdout != "" {
+		detail = "unrecognized output: " + tailForDetail(stdout)
+	} else if stderr != "" {
+		detail += "; stderr tail: " + tailForDetail(stderr)
+	}
+	if p == ProbeResourceLimits {
+		return ProbeResult{ID: p, Status: ProbeStatusUnreachable, Detail: detail}
+	}
+	return ProbeResult{ID: p, Status: ProbeStatusFail, Detail: "child killed or crashed before reporting (not a clean denial): " + detail}
 }
 
 func tailForDetail(s string) string {
@@ -417,133 +333,37 @@ func tailForDetail(s string) string {
 }
 
 func buildProbeChildEnv(setup probeSetup) []string {
-	allow := DefaultChildEnvAllowlist()
-	env := make([]string, 0, len(allow)+len(setup.Env)+2)
-	env = append(env,
-		probeEnvName+"="+setup.ProbeIDEnv,
-		"GOFASTR_PROBE_HOST_UID="+setup.HostUID,
-		"GOFASTR_PROBE_HOST_PID="+setup.HostPID,
-	)
-	env = append(env, setup.Env...)
-	seen := make(map[string]bool, len(env))
-	for _, kv := range env {
-		if name, _, ok := strings.Cut(kv, "="); ok {
-			seen[name] = true
-		}
-	}
-	for _, name := range allow {
-		if seen[name] {
-			continue
-		}
-		if v, ok := os.LookupEnv(name); ok {
-			env = append(env, name+"="+v)
-		}
-	}
-	return env
+	extras := append([]string{
+		probeEnvName + "=" + setup.ProbeIDEnv,
+		"GOFASTR_PROBE_HOST_UID=" + setup.HostUID,
+		"GOFASTR_PROBE_HOST_PID=" + setup.HostPID,
+	}, setup.Env...)
+	return buildChildEnv(DefaultChildEnvAllowlist(), extras, nil)
 }
 
 type probeSetup struct {
-	ProbeIDEnv string
-
-	HostUID string
-
-	HostPID string
-
-	Env []string
-
-	Cleanup func()
-
-	Check func(ProbeResult) ProbeResult
+	ProbeIDEnv, HostUID, HostPID string
+	Env                          []string
+	Cleanup                      func()
+	Check                        func(ProbeResult) ProbeResult
 }
 
 func setupProbeContext(p ProbeID, scratch string) (probeSetup, error) {
-	pid := fmt.Sprintf("%d", os.Getpid())
-	uid := hostUIDString()
-	base := probeSetup{
-		ProbeIDEnv: fmt.Sprintf("%d", int(p)),
-		HostUID:    uid,
-		HostPID:    pid,
-	}
-
+	pid := strconv.Itoa(os.Getpid())
+	base := probeSetup{ProbeIDEnv: strconv.Itoa(int(p)), HostUID: hostUIDString(), HostPID: pid}
 	switch p {
 	case ProbeDistinctPrincipal, ProbeNoPrivReEscalation:
 		return base, nil
-
 	case ProbeNoInheritedSecret:
-		const canary = "GOFASTR_PROBE_CANARY_ENV"
-		secretVal := "leaked-host-secret-" + pid
-		prev, hadPrev := os.LookupEnv(canary)
-		_ = os.Setenv(canary, secretVal)
-		secretPath := filepath.Join(scratch, "..", "host-secret-"+pid)
-		secretPath = filepath.Clean(secretPath)
-		if err := fileperm.WriteOwnerOnly(secretPath, []byte("file-secret")); err != nil {
-			_ = os.Unsetenv(canary)
-			return probeSetup{}, fmt.Errorf("plant secret file: %w", err)
-		}
-		cleanup := func() {
-			if hadPrev {
-				_ = os.Setenv(canary, prev)
-			} else {
-				_ = os.Unsetenv(canary)
-			}
-			_ = os.Remove(secretPath)
-		}
-		base.Env = []string{
-			"GOFASTR_PROBE_CANARY_NAME=" + canary,
-			"GOFASTR_PROBE_CANARY_VALUE=" + secretVal,
-			"GOFASTR_PROBE_SECRET_FILE=" + secretPath,
-		}
-		base.Cleanup = cleanup
-		return base, nil
-
+		return setupSecretProbe(base, scratch, pid)
 	case ProbeNoInheritedFD:
-		secretPath := filepath.Join(scratch, "fd-secret")
-		if err := fileperm.WriteOwnerOnly(secretPath, []byte("fd-secret")); err != nil {
-			return probeSetup{}, fmt.Errorf("plant fd secret: %w", err)
-		}
-		f, err := os.Open(secretPath)
-		if err != nil {
-			return probeSetup{}, fmt.Errorf("open fd secret: %w", err)
-		}
-		dev, ino, ok := probeFileIdentity(f)
-		if !ok {
-			_ = f.Close()
-			return probeSetup{}, errors.New("planted fd has no device/inode identity on this OS")
-		}
-		base.Env = []string{
-			"GOFASTR_PROBE_FD_SECRET=" + secretPath,
-			"GOFASTR_PROBE_HOST_FD_NUM=" + fmt.Sprintf("%d", f.Fd()),
-			"GOFASTR_PROBE_FD_DEV=" + strconv.FormatUint(dev, 10),
-			"GOFASTR_PROBE_FD_INO=" + strconv.FormatUint(ino, 10),
-		}
-		base.Cleanup = func() { _ = f.Close() }
-		return base, nil
-
+		return setupFDProbe(base, scratch)
 	case ProbeNoNetworkEgress:
-		controls, err := openProbeNetControls()
-		if err != nil {
-			return probeSetup{}, fmt.Errorf("P4 positive control: %w", err)
-		}
-		addrs := make([]string, 0, len(controls))
-		for _, c := range controls {
-			addrs = append(addrs, c.ln.Addr().String())
-		}
-		base.Env = []string{
-			"GOFASTR_PROBE_NET_CONTROLS=" + strings.Join(addrs, ","),
-			"GOFASTR_PROBE_NET_TARGETS=127.0.0.1:1,1.1.1.1:53,169.254.169.254:80",
-		}
-		base.Cleanup = func() { closeProbeNetControls(controls) }
-		base.Check = func(res ProbeResult) ProbeResult { return probeNetControlsVerdict(controls, res) }
-		return base, nil
-
+		return setupNetProbe(base)
 	case ProbeFilesystemConfinement:
 		home, _ := os.UserHomeDir()
-		base.Env = []string{
-			"GOFASTR_PROBE_SCRATCH=" + scratch,
-			"GOFASTR_PROBE_HOME=" + home,
-		}
+		base.Env = []string{"GOFASTR_PROBE_SCRATCH=" + scratch, "GOFASTR_PROBE_HOME=" + home}
 		return base, nil
-
 	case ProbeResourceLimits:
 		base.Env = []string{
 			"GOFASTR_PROBE_PID_LIMIT=" + strconv.Itoa(defaultProbePidLimit),
@@ -552,8 +372,75 @@ func setupProbeContext(p ProbeID, scratch string) (probeSetup, error) {
 		}
 		return base, nil
 	}
-
 	return base, fmt.Errorf("unknown probe %d", int(p))
+}
+
+func setupSecretProbe(base probeSetup, scratch, pid string) (probeSetup, error) {
+	const canary = "GOFASTR_PROBE_CANARY_ENV"
+	secretVal := "leaked-host-secret-" + pid
+	prev, hadPrev := os.LookupEnv(canary)
+	_ = os.Setenv(canary, secretVal)
+	secretPath := filepath.Clean(filepath.Join(scratch, "..", "host-secret-"+pid))
+	if err := fileperm.WriteOwnerOnly(secretPath, []byte("file-secret")); err != nil {
+		_ = os.Unsetenv(canary)
+		return probeSetup{}, fmt.Errorf("plant secret file: %w", err)
+	}
+	base.Env = []string{
+		"GOFASTR_PROBE_CANARY_NAME=" + canary,
+		"GOFASTR_PROBE_CANARY_VALUE=" + secretVal,
+		"GOFASTR_PROBE_SECRET_FILE=" + secretPath,
+	}
+	base.Cleanup = func() {
+		if hadPrev {
+			_ = os.Setenv(canary, prev)
+		} else {
+			_ = os.Unsetenv(canary)
+		}
+		_ = os.Remove(secretPath)
+	}
+	return base, nil
+}
+
+func setupFDProbe(base probeSetup, scratch string) (probeSetup, error) {
+	secretPath := filepath.Join(scratch, "fd-secret")
+	if err := fileperm.WriteOwnerOnly(secretPath, []byte("fd-secret")); err != nil {
+		return probeSetup{}, fmt.Errorf("plant fd secret: %w", err)
+	}
+	f, err := os.Open(secretPath)
+	if err != nil {
+		return probeSetup{}, fmt.Errorf("open fd secret: %w", err)
+	}
+	dev, ino, ok := probeFileIdentity(f)
+	if !ok {
+		_ = f.Close()
+		return probeSetup{}, errors.New("planted fd has no device/inode identity on this OS")
+	}
+	base.Env = []string{
+		"GOFASTR_PROBE_FD_SECRET=" + secretPath,
+		"GOFASTR_PROBE_HOST_FD_NUM=" + strconv.FormatUint(uint64(f.Fd()), 10),
+		"GOFASTR_PROBE_FD_DEV=" + strconv.FormatUint(dev, 10),
+		"GOFASTR_PROBE_FD_INO=" + strconv.FormatUint(ino, 10),
+	}
+	base.Cleanup = func() { _ = f.Close() }
+	return base, nil
+}
+
+func setupNetProbe(base probeSetup) (probeSetup, error) {
+	controls, err := openProbeNetControls()
+	if err != nil {
+		return probeSetup{}, fmt.Errorf("P4 positive control: %w", err)
+	}
+	addrs := make([]string, len(controls))
+	for i, c := range controls {
+		addrs[i] = c.ln.Addr().String()
+	}
+	base.Env = []string{
+		"GOFASTR_PROBE_NET_CONTROLS=" + strings.Join(addrs, ","),
+		"GOFASTR_PROBE_NET_TARGETS=127.0.0.1:1,1.1.1.1:53,169.254.169.254:80",
+	}
+	base.Cleanup = func() { closeProbeNetControls(controls) }
+	base.Check = func(res ProbeResult) ProbeResult { return probeNetControlsVerdict(controls, res) }
+	return base, nil
 }
 
 func killProcessTree(cmd *exec.Cmd) error {
@@ -578,8 +465,7 @@ func probeChildMaybeRun() bool {
 		fmt.Println(probeOutUnreachable + " bad probe id: " + v)
 		os.Exit(0)
 	}
-	exit := runProbeChildBody(id)
-	os.Exit(exit)
+	os.Exit(runProbeChildBody(id))
 	return true
 }
 
@@ -590,8 +476,7 @@ func backendName(b SandboxBackend) string {
 	return b.Name()
 }
 
-// HostSandboxBackend returns this host's sandbox backend, or nil when none
-// is available.
+// HostSandboxBackend returns this host's sandbox backend, or nil when none is available.
 func HostSandboxBackend() SandboxBackend {
 	b := defaultSandboxBackend()
 	if b == nil || !b.Available() {

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"maps"
@@ -18,23 +19,31 @@ import (
 
 // liveFK is one foreign key as the database records it.
 type liveFK struct {
-	name     string
-	cols     []string
-	refTable string
-	refCols  []string
-	onDelete string
-
+	name       string
+	cols       []string
+	refTable   string
+	refCols    []string
+	onDelete   string
 	refSchema  string
 	refCurrent bool
 }
+
+var (
+	reFKReferenceCols = regexp.MustCompile(`(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*(?:\(([^)]*)\))?`)
+	pgDeleteActions   = map[string]string{
+		"r": string(entity.OnDeleteRestrict),
+		"c": string(entity.OnDeleteCascade),
+		"n": string(entity.OnDeleteSetNull),
+		"d": "SET DEFAULT",
+	}
+)
 
 // canonicalRefTables renames each live foreign key's columns, referenced
 // table and referenced columns to the spelling the declarations use.
 func canonicalRefTables(fks map[string][]liveFK, all map[string]*entity.Entity, dialect Dialect) {
 	names := slices.Sorted(maps.Keys(all))
 	for _, table := range slices.Sorted(maps.Keys(fks)) {
-		list := fks[table]
-		child := entityForTable(all, table)
+		list, child := fks[table], entityForTable(all, table)
 		for i := range list {
 			if child != nil {
 				list[i].cols = uncutKey(child, list[i].cols, dialect)
@@ -78,20 +87,14 @@ func refIsTable(fk liveFK, table string, dialect Dialect) bool {
 }
 
 func canonicalOnDelete(a string) string {
-	a = strings.ToUpper(strings.TrimSpace(a))
-	if a == "" {
-		return string(entity.OnDeleteNoAction)
-	}
-	return a
+	return cmp.Or(strings.ToUpper(strings.TrimSpace(a)), string(entity.OnDeleteNoAction))
 }
 
 // sameForeignKey reports whether a live and a declared foreign key have the
 // same referenced table, column pairs in any order, and ON DELETE action.
 func sameForeignKey(l liveFK, d declaredFK) bool {
-	if !strings.EqualFold(l.refTable, d.refTable) || len(l.cols) != len(d.cols) || len(l.refCols) != len(l.cols) {
-		return false
-	}
-	if canonicalOnDelete(l.onDelete) != canonicalOnDelete(string(d.onDelete)) {
+	if !strings.EqualFold(l.refTable, d.refTable) || len(l.cols) != len(d.cols) || len(l.refCols) != len(l.cols) ||
+		canonicalOnDelete(l.onDelete) != canonicalOnDelete(string(d.onDelete)) {
 		return false
 	}
 	type pair struct{ col, ref string }
@@ -121,62 +124,62 @@ func readLiveForeignKeysQ(ctx context.Context, q queryer, tables []string, diale
 		return readLiveForeignKeysPostgres(ctx, q, tables)
 	}
 	for _, table := range tables {
-		pragma, err := sqlitePragma("foreign_key_list", table)
+		fks, err := readSQLiteForeignKeys(ctx, q, table, dialect)
 		if err != nil {
 			return nil, err
 		}
-		rows, err := q.QueryContext(ctx, pragma)
-		if err != nil {
-			return nil, fmt.Errorf("read foreign keys of %s: %w", table, err)
+		if len(fks) > 0 {
+			out[table] = fks
 		}
-		byID := map[int]*liveFK{}
-		var ids []int
-		for rows.Next() {
-			var (
-				id, seq                         int
-				ref, from                       string
-				to                              *string
-				onUpdate, onDelete, matchClause string
-			)
-			if err := rows.Scan(&id, &seq, &ref, &from, &to, &onUpdate, &onDelete, &matchClause); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			fk, ok := byID[id]
-			if !ok {
-				fk = &liveFK{refTable: ref, onDelete: canonicalOnDelete(onDelete)}
-				byID[id] = fk
-				ids = append(ids, id)
-			}
-			fk.cols = append(fk.cols, from)
-			if to != nil {
-				fk.refCols = append(fk.refCols, *to)
-			}
+	}
+	return out, nil
+}
+
+func readSQLiteForeignKeys(ctx context.Context, q queryer, table string, dialect Dialect) ([]liveFK, error) {
+	pragma, err := sqlitePragma("foreign_key_list", table)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[int]*liveFK{}
+	err = forEachRow(ctx, q, pragma, nil, func(rows *sql.Rows) error {
+		var id, seq int
+		var ref, from, onUpdate, onDelete, matchClause string
+		var to *string
+		if err := rows.Scan(&id, &seq, &ref, &from, &to, &onUpdate, &onDelete, &matchClause); err != nil {
+			return err
 		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return nil, err
+		fk := byID[id]
+		if fk == nil {
+			fk = &liveFK{refTable: ref, onDelete: canonicalOnDelete(onDelete)}
+			byID[id] = fk
 		}
-		slices.Sort(ids)
-		for _, id := range ids {
-			fk := *byID[id]
-			if len(fk.refCols) == 0 {
-				keys, err := readLiveKeysQ(ctx, q, []string{fk.refTable}, dialect)
-				if err != nil {
-					return nil, fmt.Errorf("read the key %s.%v references: %w", table, fk.cols, err)
-				}
-				fk.refCols = keys[fk.refTable].cols
+		fk.cols = append(fk.cols, from)
+		if to != nil {
+			fk.refCols = append(fk.refCols, *to)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read foreign keys of %s: %w", table, err)
+	}
+	out := make([]liveFK, 0, len(byID))
+	for _, id := range slices.Sorted(maps.Keys(byID)) {
+		fk := *byID[id]
+		if len(fk.refCols) == 0 {
+			keys, err := readLiveKeysQ(ctx, q, []string{fk.refTable}, dialect)
+			if err != nil {
+				return nil, fmt.Errorf("read the key %s.%v references: %w", table, fk.cols, err)
 			}
-			out[table] = append(out[table], fk)
+			fk.refCols = keys[fk.refTable].cols
 		}
+		out = append(out, fk)
 	}
 	return out, nil
 }
 
 func readLiveForeignKeysPostgres(ctx context.Context, q queryer, tables []string) (map[string][]liveFK, error) {
 	refs, args := pgTableRefs(tables)
-	rows, err := q.QueryContext(ctx, fmt.Sprintf(`
+	stmt := fmt.Sprintf(`
 		SELECT t.i, con.conname, rn.nspname, rn.nspname = current_schema(), rc.relname,
 			a.attname, ra.attname, con.confdeltype
 		FROM %s
@@ -188,19 +191,14 @@ func readLiveForeignKeysPostgres(ctx context.Context, q queryer, tables []string
 		CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(attnum, refattnum, ord)
 		JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
 		JOIN pg_attribute ra ON ra.attrelid = con.confrelid AND ra.attnum = k.refattnum
-		ORDER BY t.i, con.conname, k.ord
-	`, refs), args...)
-	if err != nil {
-		return nil, fmt.Errorf("read foreign keys: %w", err)
-	}
-	defer rows.Close()
+		ORDER BY t.i, con.conname, k.ord`, refs)
 	out := make(map[string][]liveFK, len(tables))
-	for rows.Next() {
+	err := forEachRow(ctx, q, stmt, args, func(rows *sql.Rows) error {
 		var i int
 		var current bool
 		var name, refSchema, ref, col, refCol, action string
 		if err := rows.Scan(&i, &name, &refSchema, &current, &ref, &col, &refCol, &action); err != nil {
-			return nil, err
+			return err
 		}
 		table := tables[i]
 		fks := out[table]
@@ -209,28 +207,18 @@ func readLiveForeignKeysPostgres(ctx context.Context, q queryer, tables []string
 			if !current {
 				refTable = refSchema + "." + ref
 			}
-			fks = append(fks, liveFK{name: name, refTable: refTable, refSchema: refSchema, refCurrent: current, onDelete: postgresDeleteAction(action)})
+			fks = append(fks, liveFK{name: name, refTable: refTable, refSchema: refSchema, refCurrent: current,
+				onDelete: cmp.Or(pgDeleteActions[action], string(entity.OnDeleteNoAction))})
 		}
 		last := &fks[len(fks)-1]
-		last.cols = append(last.cols, col)
-		last.refCols = append(last.refCols, refCol)
+		last.cols, last.refCols = append(last.cols, col), append(last.refCols, refCol)
 		out[table] = fks
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read foreign keys: %w", err)
 	}
-	return out, rows.Err()
-}
-
-func postgresDeleteAction(code string) string {
-	switch code {
-	case "r":
-		return string(entity.OnDeleteRestrict)
-	case "c":
-		return string(entity.OnDeleteCascade)
-	case "n":
-		return string(entity.OnDeleteSetNull)
-	case "d":
-		return "SET DEFAULT"
-	}
-	return string(entity.OnDeleteNoAction)
+	return out, nil
 }
 
 // fkDiffEnv carries what the foreign-key comparison needs beyond the one
@@ -286,7 +274,7 @@ func foreignKeyChanges(ent *entity.Entity, all map[string]*entity.Entity, dialec
 			continue
 		}
 		taken := keysByName(qtable, declared)
-		for _, l := range lookupFKsCase(env.fks, ent.GetTable()) {
+		for _, l := range lookupFoldVal(env.fks, ent.GetTable()) {
 			taken[l.name] = append(taken[l.name], l.cols)
 		}
 		env.deferred = append(env.deferred, declareForeignKey(ent, qtable, d, circleKeyName(qtable, d.cols, taken), replaced))
@@ -307,7 +295,7 @@ func foreignKeyChanges(ent *entity.Entity, all map[string]*entity.Entity, dialec
 // key changes counts as the declared one, which that change re-adds.
 func liveForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, env *fkDiffEnv, declared []declaredFK, renameNewByOld map[string]string, dialect Dialect) []liveFK {
 	var live []liveFK
-	for _, fk := range lookupFKsCase(env.fks, ent.GetTable()) {
+	for _, fk := range lookupFoldVal(env.fks, ent.GetTable()) {
 		fk = env.renamedKey(fk, all, renameNewByOld)
 		old, ok := env.keyChanged[strings.ToLower(fk.refTable)]
 		if ok && sameColumnSet(fk.refCols, old) && slices.ContainsFunc(declared, func(d declaredFK) bool {
@@ -471,17 +459,15 @@ func (l liveFK) asDeclared() declaredFK {
 }
 
 func (env *fkDiffEnv) renamedKey(fk liveFK, all map[string]*entity.Entity, renames map[string]string) liveFK {
-	fk.cols = renamedColumns(fk.cols, renames)
-	fk.refCols = env.renamedCols(fk.refTable, fk.refCols, all)
+	fk.cols, fk.refCols = renamedColumns(fk.cols, renames), env.renamedCols(fk.refTable, fk.refCols, all)
 	return fk
 }
 
 func (env *fkDiffEnv) renamedCols(table string, cols []string, all map[string]*entity.Entity) []string {
-	ent := entityForTable(all, table)
-	if ent == nil {
-		return cols
+	if ent := entityForTable(all, table); ent != nil {
+		return renamedColumns(cols, renamesApplied(ent, lookupFoldVal(env.tables, table)))
 	}
-	return renamedColumns(cols, renamesApplied(ent, lookupTableCols(env.tables, table)))
+	return cols
 }
 
 func retypesUnder(ent *entity.Entity, all map[string]*entity.Entity, live map[string]string, cols []string) bool {
@@ -489,7 +475,7 @@ func retypesUnder(ent *entity.Entity, all map[string]*entity.Entity, live map[st
 	family := func(t string) string { return typeFamily(canonicalType(t, DialectPostgres)) }
 	for i, name := range renamedColumns(cols, renamesApplied(ent, live)) {
 		f, ok := declaredField(ent, name)
-		was := lookupStringCase(live, cols[i])
+		was := lookupFoldVal(live, cols[i])
 		if ok && was != "" && f.RawType == "" && family(was) != family(columnSQLType(ent, f, all, DialectPostgres)) {
 			return true
 		}
@@ -574,43 +560,11 @@ func sharedKeyName(table string, cols []string, taken map[string][][]string) str
 }
 
 func hasColumns(set map[string]string, cols []string) bool {
-	for _, c := range cols {
-		found := false
-		for k := range set {
-			if strings.EqualFold(k, c) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(cols, func(c string) bool { _, ok := lookupFold(set, c); return !ok })
 }
 
 func sameColumnSet(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for _, c := range a {
-		if !keyHas(b, c) {
-			return false
-		}
-	}
-	return true
-}
-
-func lookupFKsCase(m map[string][]liveFK, table string) []liveFK {
-	if fks, ok := m[table]; ok {
-		return fks
-	}
-	for k, fks := range m {
-		if strings.EqualFold(k, table) {
-			return fks
-		}
-	}
-	return nil
+	return len(a) == len(b) && !slices.ContainsFunc(a, func(c string) bool { return !keyHas(b, c) })
 }
 
 // incomingFKs is what a Postgres key change needs about the foreign keys
@@ -637,8 +591,6 @@ func fkKeepKey(table string, cols []string) string {
 	return strings.Join(parts, ".") + ":" + strings.Join(low, ",")
 }
 
-var reFKReferenceCols = regexp.MustCompile(`(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*(?:\(([^)]*)\))?`)
-
 // recordedReferencesOnto lists, per table, the column lists of the foreign
 // keys onto table in the snapshot's CREATE TABLEs; an empty list references
 // the key.
@@ -649,10 +601,9 @@ func recordedReferencesOnto(dialect Dialect, tableDDL map[string]string, table s
 			continue
 		}
 		for _, m := range reFKReferenceCols.FindAllStringSubmatch(ddlWithoutLiterals(tableDDL[name]), -1) {
-			if !refersTo(dialect, name, unquoteDDLIdent(m[1]), table) {
-				continue
+			if refersTo(dialect, name, unquoteDDLIdent(m[1]), table) {
+				out[name] = append(out[name], splitKeyColumns(m[2]))
 			}
-			out[name] = append(out[name], splitKeyColumns(m[2]))
 		}
 	}
 	return out
@@ -660,7 +611,7 @@ func recordedReferencesOnto(dialect Dialect, tableDDL map[string]string, table s
 
 func splitKeyColumns(list string) []string {
 	var cols []string
-	for _, c := range strings.Split(list, ",") {
+	for c := range strings.SplitSeq(list, ",") {
 		if c = strings.Trim(strings.TrimSpace(c), `"`); c != "" {
 			cols = append(cols, c)
 		}
@@ -674,7 +625,7 @@ func splitKeyColumns(list string) []string {
 func incomingForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, tables map[string]map[string]string, extraKeep []string) (incomingFKs, error) {
 	in := incomingFKs{keep: slices.Clone(extraKeep)}
 	for _, name := range slices.Sorted(maps.Keys(all)) {
-		if err := in.ofEntity(all[name], ent, all, lookupTableCols(tables, all[name].GetTable())); err != nil {
+		if err := in.ofEntity(all[name], ent, all, lookupFoldVal(tables, all[name].GetTable())); err != nil {
 			return incomingFKs{}, err
 		}
 	}
@@ -683,7 +634,7 @@ func incomingForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, tabl
 		return incomingFKs{}, err
 	}
 	for owner, rel := range generatedPivots(ordered, all) {
-		cols := lookupTableCols(tables, rel.Through)
+		cols := lookupFoldVal(tables, rel.Through)
 		if len(cols) == 0 {
 			continue
 		}
@@ -793,11 +744,10 @@ END $$`, quoteSQLLiteral(qtable), quoteSQLLiteral(fk.refTable), quoteSQLLiteral(
 // detachForeignKeysSQL renders a Postgres block that drops the foreign keys
 // children hold onto table's primary key and fails on one not in keep.
 func detachForeignKeysSQL(qtable string, children, keep []string) string {
-	regs := make([]string, len(children))
+	regs, keeps := make([]string, len(children)), make([]string, len(keep))
 	for i, c := range children {
 		regs[i] = "to_regclass(" + quoteSQLLiteral(c) + ")"
 	}
-	keeps := make([]string, len(keep))
 	for i, k := range keep {
 		keeps[i] = quoteSQLLiteral(k)
 	}

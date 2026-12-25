@@ -1,6 +1,7 @@
 package entityui
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"slices"
@@ -22,20 +23,14 @@ type RecordBuilder struct {
 	entity string
 	id     string // "" for create
 
-	base     string
-	form     *entity.EntityForm
-	omit     []string
-	tabs     []Tab
-	related  []relatedList
-	activity bool
-	apiTab   bool
-	override bool
-	delete   bool
-	undo     bool
-	dup      bool
-	steps    *ListBuilder
-	panel    bool
-	prefill  map[string]string
+	base                                                 string
+	form                                                 *entity.EntityForm
+	omit                                                 []string
+	tabs                                                 []Tab
+	related                                              []relatedList
+	activity, apiTab, override, delete, undo, dup, panel bool
+	steps                                                *ListBuilder
+	prefill                                              map[string]string
 }
 
 // Record starts the record screen for one id.
@@ -45,9 +40,7 @@ func (u *UI) Record(entity, id string) *RecordBuilder {
 
 // Create starts the create screen: the record form, empty, posting a create.
 // Mount it at <base>/create, or configure UI.WithCreatePath with its route.
-func (u *UI) Create(entity string) *RecordBuilder {
-	return &RecordBuilder{ui: u, entity: entity}
-}
+func (u *UI) Create(entity string) *RecordBuilder { return &RecordBuilder{ui: u, entity: entity} }
 
 // RecordTitle names one record the way its record screen's heading
 // does, read behind the record's own gate and the read hooks. It answers
@@ -98,10 +91,10 @@ func (m *meta) lookupRecord(ctx context.Context, id string, listed map[string]an
 		slog.WarnContext(ctx, "entityui: lookup record hidden", "entity", m.name, "error", err)
 		return nil
 	}
-	if row == nil {
-		return nil
-	}
-	if !hasAfter {
+	if row == nil || !hasAfter {
+		if row == nil {
+			return nil
+		}
 		return listed
 	}
 	return row
@@ -187,9 +180,10 @@ type RecordMatch struct {
 	Title string
 }
 
-const maxRecordMatches = 20
-
-const searchPages = 5
+const (
+	maxRecordMatches = 20
+	searchPages      = 5
+)
 
 // SearchRecords finds up to limit records (at most 20) the caller may
 // open whose SearchFields match q, titled as RecordTitle titles them, in
@@ -206,36 +200,36 @@ func (u *UI) SearchRecords(ctx context.Context, entityName, q string, limit int)
 	out := make([]RecordMatch, 0, limit)
 	var found []map[string]any
 	for page := range searchPages {
-		rows, err := m.listRows(ctx, crud.ListOptions{
-			Search: q, Limit: limit, Offset: page * limit, Sorts: m.keySorts(),
-		})
+		rows, err := m.listRows(ctx, crud.ListOptions{Search: q, Limit: limit, Offset: page * limit, Sorts: m.keySorts()})
 		if err != nil {
 			slog.WarnContext(ctx, "entityui: search records", "entity", entityName, "error", err)
 			return nil
 		}
-		for _, row := range rows {
-			id := m.rowID(row)
-			record := m.lookupRecord(ctx, id, row)
-			if record == nil {
-				continue
-			}
-			out = append(out, RecordMatch{ID: id})
-			found = append(found, record)
-			if len(out) == limit {
-				break
-			}
-		}
+		out, found = appendSearchMatches(ctx, m, rows, limit, out, found)
 		if len(out) == limit || len(rows) < limit {
 			break
 		}
 	}
 	for i, t := range u.rowTitles(ctx, m, found, 0) {
-		if t == "" {
-			t = m.singular(ctx)
-		}
-		out[i].Title = t
+		out[i].Title = cmp.Or(t, m.singular(ctx))
 	}
 	return out
+}
+
+func appendSearchMatches(ctx context.Context, m *meta, rows []map[string]any, limit int, out []RecordMatch, found []map[string]any) ([]RecordMatch, []map[string]any) {
+	for _, row := range rows {
+		id := m.rowID(row)
+		record := m.lookupRecord(ctx, id, row)
+		if record == nil {
+			continue
+		}
+		out = append(out, RecordMatch{ID: id})
+		found = append(found, record)
+		if len(out) == limit {
+			break
+		}
+	}
+	return out, found
 }
 
 // Base is the entity's list path on this app; Back, Cancel and the
@@ -288,9 +282,8 @@ func (b *RecordBuilder) addRelated(rl relatedList) {
 }
 
 type relatedList struct {
-	name  string
-	base  string
-	fixed bool
+	name, base string
+	fixed      bool
 }
 
 // Activity turns on the Activity tab: this record's audit rows. Off by
@@ -326,7 +319,5 @@ func (b *RecordBuilder) Prefill(values map[string]string) *RecordBuilder {
 
 // RenderCtx draws the record or create screen for the request in ctx.
 func (b *RecordBuilder) RenderCtx(ctx context.Context) render.HTML {
-	return contain(ctx, b.entity, "record", func() (render.HTML, error) {
-		return b.render(ctx)
-	})
+	return contain(ctx, b.entity, "record", func() (render.HTML, error) { return b.render(ctx) })
 }

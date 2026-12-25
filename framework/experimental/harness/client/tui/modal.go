@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 type modalPanel struct {
@@ -16,28 +17,18 @@ func (t *TUI) openModal(title string, lines []string) {
 		clean[i] = sanitizeModalText(ln)
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.modal = &modalPanel{title: sanitizeModalText(title), lines: clean}
-}
-
-func (t *TUI) closeModal() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.modal = nil
+	t.mu.Unlock()
 }
 
 func (t *TUI) modalKey(bs []byte) bool {
 	if len(bs) == 0 {
 		return false
 	}
-	if bs[0] == 0x1b && len(bs) == 1 {
-		t.closeModal()
-		return true
-	}
-	switch bs[0] {
-	case 0x0d, 0x0a, 'q', 'Q':
-		t.closeModal()
-		return true
+	if (bs[0] == 0x1b && len(bs) == 1) || bs[0] == 0x0d || bs[0] == 0x0a || bs[0] == 'q' || bs[0] == 'Q' {
+		t.mu.Lock()
+		t.modal = nil
+		t.mu.Unlock()
 	}
 	return true
 }
@@ -47,50 +38,26 @@ func (t *TUI) drawModal() {
 		return
 	}
 	maxW := min(max(t.width-8, 20), 80)
-	innerW := max(maxW-4, 10)
-	var bodyVisual []string
+	var body []string
 	for _, ln := range t.modal.lines {
-		if ln == "" {
-			bodyVisual = append(bodyVisual, "")
-			continue
-		}
-		bodyVisual = append(bodyVisual, wrapLine(ln, innerW)...)
+		body = append(body, wrapLine(ln, max(maxW-4, 10))...)
 	}
-	bodyH := len(bodyVisual)
-	totalH := bodyH + 4
-	maxH := t.height - 6
-	if totalH > maxH {
-		totalH = maxH
-		bodyH = max(totalH-4, 0)
-		bodyVisual = bodyVisual[:bodyH]
+	totalH := min(len(body)+4, t.height-6)
+	bodyH := max(totalH-4, 0)
+	body = body[:min(len(body), bodyH)]
+	startRow, startCol := 1+(t.height-totalH)/2, 1+(t.width-maxW)/2
+	put := func(row int, parts ...any) {
+		_, _ = fmt.Fprintf(t.out, "\x1b[%d;%dH", startRow+row, startCol)
+		_, _ = fmt.Fprint(t.out, parts...)
 	}
-	startRow := 1 + (t.height-totalH)/2
-	startCol := 1 + (t.width-maxW)/2
-	move := func(r, c int) string { return fmt.Sprintf("\x1b[%d;%dH", r, c) }
-	pad := func(s string, w int) string {
-		l := runeLen(s)
-		if l >= w {
-			return s
-		}
-		return s + strings.Repeat(" ", w-l)
+	pad := func(s string) string { return s + strings.Repeat(" ", max(maxW-4-utf8.RuneCountInString(s), 0)) }
+	title, blank := " "+t.modal.title+" ", "│"+strings.Repeat(" ", maxW-2)+"│"
+	put(0, ansiBold, "╭─"+title+strings.Repeat("─", max(maxW-3-utf8.RuneCountInString(title), 0))+"╮", ansiReset)
+	put(1, blank)
+	for i, ln := range body {
+		put(2+i, "│ "+pad(ln)+" │")
 	}
-	titlePart := " " + t.modal.title + " "
-	dashLen := max(maxW-2-runeLen(titlePart)-1, 0)
-	top := "╭─" + titlePart + strings.Repeat("─", dashLen) + "╮"
-	_, _ = fmt.Fprint(t.out, move(startRow, startCol), ansiBold, top, ansiReset)
-	_, _ = fmt.Fprint(t.out, move(startRow+1, startCol),
-		"│"+strings.Repeat(" ", maxW-2)+"│")
-	for i, ln := range bodyVisual {
-		_, _ = fmt.Fprint(t.out, move(startRow+2+i, startCol),
-			"│ "+pad(ln, maxW-4)+" │")
-	}
-	_, _ = fmt.Fprint(t.out, move(startRow+2+bodyH, startCol),
-		"│"+strings.Repeat(" ", maxW-2)+"│")
-	hint := "Press Esc or Enter to close"
-	_, _ = fmt.Fprint(t.out,
-		move(startRow+3+bodyH, startCol),
-		"│ ", ansiDim, pad(hint, maxW-4), ansiReset, " │")
-	_, _ = fmt.Fprint(t.out,
-		move(startRow+4+bodyH, startCol),
-		ansiBold, "╰"+strings.Repeat("─", maxW-2)+"╯", ansiReset)
+	put(2+bodyH, blank)
+	put(3+bodyH, "│ ", ansiDim, pad("Press Esc or Enter to close"), ansiReset, " │")
+	put(4+bodyH, ansiBold, "╰"+strings.Repeat("─", maxW-2)+"╯", ansiReset)
 }

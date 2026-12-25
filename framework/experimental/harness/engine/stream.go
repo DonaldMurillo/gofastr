@@ -22,29 +22,22 @@ type StreamSummary struct {
 }
 
 // DefaultMaxStreamBytesPerTurn caps the text, thinking and tool-argument bytes one provider round may buffer.
-const DefaultMaxStreamBytesPerTurn = 8 << 20 // 8 MiB
+const DefaultMaxStreamBytesPerTurn = 8 << 20
 
-// ErrStreamCapExceeded is returned, with the partial summary, when a round passes its byte cap.
-var ErrStreamCapExceeded = errors.New("engine: provider turn exceeded the stream buffer cap")
+var (
+	// ErrStreamCapExceeded is returned, with the partial summary, when a round passes its byte cap.
+	ErrStreamCapExceeded = errors.New("engine: provider turn exceeded the stream buffer cap")
+	// ErrStreamClosed is returned when the provider stream closed without a stop event.
+	ErrStreamClosed = errors.New("engine: provider stream closed unexpectedly")
+)
 
 // CollectStream is CollectStreamWithCap with DefaultMaxStreamBytesPerTurn.
-func CollectStream(
-	ctx context.Context,
-	bus *Bus,
-	originator ids.ClientID,
-	stream <-chan provider.StreamEvent,
-) (StreamSummary, error) {
+func CollectStream(ctx context.Context, bus *Bus, originator ids.ClientID, stream <-chan provider.StreamEvent) (StreamSummary, error) {
 	return CollectStreamWithCap(ctx, bus, originator, stream, DefaultMaxStreamBytesPerTurn)
 }
 
 // CollectStreamWithCap publishes a provider stream to bus and returns its summary; maxBytes <= 0 means DefaultMaxStreamBytesPerTurn.
-func CollectStreamWithCap(
-	ctx context.Context,
-	bus *Bus,
-	originator ids.ClientID,
-	stream <-chan provider.StreamEvent,
-	maxBytes int,
-) (StreamSummary, error) {
+func CollectStreamWithCap(ctx context.Context, bus *Bus, originator ids.ClientID, stream <-chan provider.StreamEvent, maxBytes int) (StreamSummary, error) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxStreamBytesPerTurn
 	}
@@ -56,9 +49,14 @@ func CollectStreamWithCap(
 			return c.summary, ctx.Err()
 		case ev, ok := <-stream:
 			if !ok {
-				return c.finishClosed()
+				c.flushTool()
+				c.summary.Text = c.textBuf.String()
+				if !c.sawTerminal {
+					return c.summary, ErrStreamClosed
+				}
+				return c.summary, nil
 			}
-			if done, err := c.handleEvent(ev); done {
+			if err := c.handleEvent(ev); err != nil || c.stopped {
 				return c.summary, err
 			}
 		}
@@ -66,15 +64,13 @@ func CollectStreamWithCap(
 }
 
 type streamCollector struct {
-	bus         *Bus
-	originator  ids.ClientID
-	maxBytes    int
-	summary     StreamSummary
-	textBuf     strings.Builder
-	curTool     *control.ToolUse
-	curToolJSON strings.Builder
-	buffered    int
-	sawTerminal bool
+	bus                  *Bus
+	originator           ids.ClientID
+	maxBytes, buffered   int
+	summary              StreamSummary
+	textBuf, curToolJSON strings.Builder
+	curTool              *control.ToolUse
+	sawTerminal, stopped bool
 }
 
 func (c *streamCollector) flushTool() {
@@ -91,133 +87,96 @@ func (c *streamCollector) flushTool() {
 	c.curToolJSON.Reset()
 }
 
-func (c *streamCollector) finishClosed() (StreamSummary, error) {
+func (c *streamCollector) fail(msg string, err error) error {
+	publishErr(c.bus, c.originator, control.ReasonInvalidCommand, msg)
 	c.flushTool()
-	c.summary.Text = c.textBuf.String()
-	if !c.sawTerminal {
-		return c.summary, ErrStreamClosed
-	}
-	return c.summary, nil
+	c.summary.Text, c.stopped = c.textBuf.String(), true
+	return err
 }
 
-func (c *streamCollector) capExceeded() (bool, error) {
+func (c *streamCollector) charge(n int) error {
+	if c.buffered+n <= c.maxBytes {
+		c.buffered += n
+		return nil
+	}
 	msg := fmt.Sprintf("provider turn exceeded the per-turn stream buffer cap of %d bytes; failing the turn to bound memory (partial output kept)", c.maxBytes)
-	_, _ = c.bus.Publish(control.Error{
-		Reason:  control.ReasonInvalidCommand,
-		Message: msg,
-	}, c.originator)
-	c.flushTool()
-	c.summary.Text = c.textBuf.String()
-	return true, fmt.Errorf("%w: %d bytes cap", ErrStreamCapExceeded, c.maxBytes)
+	return c.fail(msg, fmt.Errorf("%w: %d bytes cap", ErrStreamCapExceeded, c.maxBytes))
 }
 
-func (c *streamCollector) charge(n int) bool {
-	if c.buffered+n > c.maxBytes {
-		return false
-	}
-	c.buffered += n
-	return true
-}
-
-func (c *streamCollector) handleEvent(ev provider.StreamEvent) (done bool, err error) {
+func (c *streamCollector) handleEvent(ev provider.StreamEvent) error {
 	switch ev.Kind {
-	case provider.KindTextDelta:
-		return c.handleText(ev.Text)
-	case provider.KindThinkingDelta:
-		return c.handleThinking(ev.Thinking)
-	case provider.KindToolUseStart:
-		return c.handleToolStart(ev.ToolUse)
-	case provider.KindToolUseDelta:
-		return c.handleToolDelta(ev.InputDelta)
-	case provider.KindToolUseStop:
-		c.flushTool()
+	case provider.KindTextDelta, provider.KindThinkingDelta:
+		return c.handleContent(ev)
+	case provider.KindToolUseStart, provider.KindToolUseDelta, provider.KindToolUseStop:
+		return c.handleTool(ev)
 	case provider.KindUsage:
 		if ev.Usage != nil {
 			c.summary.Usage = *ev.Usage
 		}
 	case provider.KindStop:
-		c.summary.FinishReason = ev.FinishReason
-		c.sawTerminal = true
+		c.summary.FinishReason, c.sawTerminal = ev.FinishReason, true
 	case provider.KindError:
-		_, _ = c.bus.Publish(control.Error{
-			Reason:  control.ReasonInvalidCommand,
-			Message: errOrEmpty(ev.Err),
-		}, c.originator)
-		c.flushTool()
-		c.summary.Text = c.textBuf.String()
-		return true, ev.Err
+		return c.fail(fmt.Sprint(ev.Err), ev.Err)
 	}
-	return false, nil
+	return nil
 }
 
-func (c *streamCollector) handleText(text string) (bool, error) {
-	if text == "" {
-		return false, nil
+func (c *streamCollector) handleContent(ev provider.StreamEvent) error {
+	if ev.Kind == provider.KindTextDelta {
+		if ev.Text == "" {
+			return nil
+		}
+		if err := c.charge(len(ev.Text)); err != nil {
+			return err
+		}
+		c.textBuf.WriteString(ev.Text)
+		_, _ = c.bus.Publish(control.TextDelta{Text: ev.Text}, c.originator)
+		return nil
 	}
-	if !c.charge(len(text)) {
-		return c.capExceeded()
+	if len(ev.Thinking) == 0 {
+		return nil
 	}
-	c.textBuf.WriteString(text)
-	_, _ = c.bus.Publish(control.TextDelta{Text: text}, c.originator)
-	return false, nil
-}
-
-func (c *streamCollector) handleThinking(raw []byte) (bool, error) {
-	if len(raw) == 0 {
-		return false, nil
-	}
-	block := validJSONOrWrapped(raw)
-	if !c.charge(len(block)) {
-		return c.capExceeded()
+	block := validJSONOrWrapped(ev.Thinking)
+	if err := c.charge(len(block)); err != nil {
+		return err
 	}
 	c.summary.Thinking = append(c.summary.Thinking, block)
 	_, _ = c.bus.Publish(control.ThinkingDelta{Block: block}, c.originator)
-	return false, nil
+	return nil
 }
 
-func (c *streamCollector) handleToolStart(tu *control.ToolUse) (bool, error) {
-	c.flushTool()
-	if tu == nil {
-		return false, nil
+func (c *streamCollector) handleTool(ev provider.StreamEvent) error {
+	switch ev.Kind {
+	case provider.KindToolUseStart:
+		c.flushTool()
+		if ev.ToolUse == nil {
+			return nil
+		}
+		if err := c.charge(len(ev.ToolUse.ID) + len(ev.ToolUse.Name) + 2); err != nil {
+			return err
+		}
+		cp := *ev.ToolUse
+		c.curTool = &cp
+	case provider.KindToolUseDelta:
+		if c.curTool == nil {
+			return nil
+		}
+		if err := c.charge(len(ev.InputDelta)); err != nil {
+			return err
+		}
+		c.curToolJSON.WriteString(ev.InputDelta)
+	case provider.KindToolUseStop:
+		c.flushTool()
 	}
-	if !c.charge(len(tu.ID) + len(tu.Name) + 2) {
-		return c.capExceeded()
-	}
-	cp := *tu
-	c.curTool = &cp
-	return false, nil
-}
-
-func (c *streamCollector) handleToolDelta(delta string) (bool, error) {
-	if c.curTool == nil {
-		return false, nil
-	}
-	if !c.charge(len(delta)) {
-		return c.capExceeded()
-	}
-	c.curToolJSON.WriteString(delta)
-	return false, nil
+	return nil
 }
 
 func validJSONOrWrapped(raw []byte) json.RawMessage {
 	if json.Valid(raw) {
 		return json.RawMessage(raw)
 	}
-	wrapped, err := json.Marshal(map[string]string{truncatedInputKey: string(raw)})
-	if err != nil {
-		return json.RawMessage("{}")
+	if wrapped, err := json.Marshal(map[string]string{"__gofastr_truncated_input": string(raw)}); err == nil {
+		return json.RawMessage(wrapped)
 	}
-	return json.RawMessage(wrapped)
+	return json.RawMessage("{}")
 }
-
-func errOrEmpty(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
-}
-
-const truncatedInputKey = "__gofastr_truncated_input"
-
-// ErrStreamClosed is returned when the provider stream closed without a stop event.
-var ErrStreamClosed = errors.New("engine: provider stream closed unexpectedly")

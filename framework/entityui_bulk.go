@@ -19,11 +19,10 @@ import (
 )
 
 const (
-	bulkJobsTable  = "gofastr_bulk_jobs"
-	bulkItemsTable = "gofastr_bulk_items"
+	bulkJobsTable   = "gofastr_bulk_jobs"
+	bulkItemsTable  = "gofastr_bulk_items"
+	bulkInsertBatch = 500
 )
-
-const bulkInsertBatch = 500
 
 // AuditEvent writes a bulk run's summary row to the audit log, if any.
 func (h entityUIHost) AuditEvent(ctx context.Context, ent, op, recordID string, detail map[string]any) error {
@@ -50,13 +49,27 @@ type sqlBulkStore struct {
 	dialect migrate.Dialect
 }
 
+func (s *sqlBulkStore) withTx(ctx context.Context, fn func(*sql.Tx) error) (err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	if err = fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func newSQLBulkStore(ctx context.Context, db *sql.DB) (*sqlBulkStore, error) {
 	s := &sqlBulkStore{db: db, dialect: migrate.DetectDialect(db)}
-	ts := "DATETIME"
-	if s.dialect == migrate.DialectPostgres {
-		ts = "TIMESTAMPTZ"
-	}
-	jobs := query.QuoteFolded(bulkJobsTable)
+	ts := boolLabel(s.dialect == migrate.DialectPostgres, "TIMESTAMPTZ", "DATETIME")
+	jobs, items := query.QuoteFolded(bulkJobsTable), query.QuoteFolded(bulkItemsTable)
+	isSQLite := s.dialect == migrate.DialectSQLite
 	stmts := []string{
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 			id          TEXT PRIMARY KEY NOT NULL,
@@ -78,16 +91,16 @@ func newSQLBulkStore(ctx context.Context, db *sql.DB) (*sqlBulkStore, error) {
 			finished_at %[2]s
 		)`, jobs, ts),
 		fmt.Sprintf(`CREATE UNIQUE INDEX IF NOT EXISTS %s (run_key) WHERE status = 'queued'`,
-			query.IndexOn(s.dialect == migrate.DialectSQLite, query.QuoteIndexName(bulkJobsTable+"_run_key"), jobs)),
+			query.IndexOn(isSQLite, query.QuoteIndexName(bulkJobsTable+"_run_key"), jobs)),
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 			job_id    TEXT NOT NULL,
 			record_id TEXT NOT NULL,
 			seq       INTEGER NOT NULL,
 			outcome   TEXT,
 			PRIMARY KEY (job_id, record_id)
-		)`, query.QuoteFolded(bulkItemsTable)),
+		)`, items),
 		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s (job_id, seq)`,
-			query.IndexOn(s.dialect == migrate.DialectSQLite, query.QuoteIndexName(bulkItemsTable+"_seq"), query.QuoteFolded(bulkItemsTable))),
+			query.IndexOn(isSQLite, query.QuoteIndexName(bulkItemsTable+"_seq"), items)),
 	}
 	for _, q := range stmts {
 		if _, err := db.ExecContext(ctx, q); err != nil {
@@ -146,23 +159,26 @@ func (s *sqlBulkStore) Create(ctx context.Context, job entityui.BulkJob, ids []s
 	return entityui.BulkJob{}, err
 }
 
-func (s *sqlBulkStore) create(ctx context.Context, job entityui.BulkJob, ids []string) (_ entityui.BulkJob, err error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s *sqlBulkStore) create(ctx context.Context, job entityui.BulkJob, ids []string) (entityui.BulkJob, error) {
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			`INSERT INTO %s (id, entity, action, count, creator, tenant, filter_hash, run_key, status, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			query.QuoteFolded(bulkJobsTable)),
+			job.ID, job.Entity, job.Action, job.Count, job.Creator, job.Tenant, job.FilterHash, job.Key, entityui.BulkQueued, time.Now().UTC(),
+		); err != nil {
+			return err
+		}
+		return insertBulkItems(ctx, tx, job.ID, ids)
+	})
 	if err != nil {
 		return entityui.BulkJob{}, err
 	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
-	if _, err = tx.ExecContext(ctx, fmt.Sprintf(
-		`INSERT INTO %s (id, entity, action, count, creator, tenant, filter_hash, run_key, status, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		query.QuoteFolded(bulkJobsTable)),
-		job.ID, job.Entity, job.Action, job.Count, job.Creator, job.Tenant, job.FilterHash, job.Key, entityui.BulkQueued, time.Now().UTC(),
-	); err != nil {
-		return entityui.BulkJob{}, err
-	}
+	job.Status = entityui.BulkQueued
+	return job, nil
+}
+
+func insertBulkItems(ctx context.Context, tx *sql.Tx, jobID string, ids []string) error {
+	prefix := fmt.Sprintf(`INSERT INTO %s (job_id, record_id, seq) VALUES `, query.QuoteFolded(bulkItemsTable))
 	for start := 0; start < len(ids); start += bulkInsertBatch {
 		end := min(start+bulkInsertBatch, len(ids))
 		var sb strings.Builder
@@ -173,14 +189,13 @@ func (s *sqlBulkStore) create(ctx context.Context, job entityui.BulkJob, ids []s
 			}
 			n := len(args)
 			sb.WriteString("($" + strconv.Itoa(n+1) + ", $" + strconv.Itoa(n+2) + ", $" + strconv.Itoa(n+3) + ")")
-			args = append(args, job.ID, id, start+i)
+			args = append(args, jobID, id, start+i)
 		}
-		if _, err = tx.ExecContext(ctx, fmt.Sprintf(`INSERT INTO %s (job_id, record_id, seq) VALUES `, query.QuoteFolded(bulkItemsTable))+sb.String(), args...); err != nil {
-			return entityui.BulkJob{}, err
+		if _, err := tx.ExecContext(ctx, prefix+sb.String(), args...); err != nil {
+			return err
 		}
 	}
-	job.Status = entityui.BulkQueued
-	return job, tx.Commit()
+	return nil
 }
 
 func (s *sqlBulkStore) Enqueued(ctx context.Context, id string) error {
@@ -258,33 +273,27 @@ func (s *sqlBulkStore) holdLease(ctx context.Context, tx *sql.Tx, id, runner str
 	return nil
 }
 
-func (s *sqlBulkStore) Settle(ctx context.Context, id, runner string, outcomes map[string]string) (err error) {
-	for _, rid := range slices.Sorted(maps.Keys(outcomes)) {
+func (s *sqlBulkStore) Settle(ctx context.Context, id, runner string, outcomes map[string]string) error {
+	rids := slices.Sorted(maps.Keys(outcomes))
+	for _, rid := range rids {
 		switch outcomes[rid] {
 		case entityui.BulkRowDone, entityui.BulkRowSkipped, entityui.BulkRowFailed:
 		default:
 			return fmt.Errorf("bulk store: outcome %q is not done, skipped or failed", outcomes[rid])
 		}
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
-	if err = s.holdLease(ctx, tx, id, runner); err != nil {
-		return err
-	}
-	q := fmt.Sprintf(`UPDATE %s SET outcome = $1 WHERE job_id = $2 AND record_id = $3 AND outcome IS NULL`, query.QuoteFolded(bulkItemsTable))
-	for _, rid := range slices.Sorted(maps.Keys(outcomes)) {
-		if _, err = tx.ExecContext(ctx, q, outcomes[rid], id, rid); err != nil {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if err := s.holdLease(ctx, tx, id, runner); err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		q := fmt.Sprintf(`UPDATE %s SET outcome = $1 WHERE job_id = $2 AND record_id = $3 AND outcome IS NULL`, query.QuoteFolded(bulkItemsTable))
+		for _, rid := range rids {
+			if _, err := tx.ExecContext(ctx, q, outcomes[rid], id, rid); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *sqlBulkStore) Tally(ctx context.Context, id string) (map[string]int, error) {
@@ -307,47 +316,36 @@ func (s *sqlBulkStore) Tally(ctx context.Context, id string) (map[string]int, er
 	return out, rows.Err()
 }
 
-func (s *sqlBulkStore) Finish(ctx context.Context, id, runner, status string, at time.Time) (err error) {
-	switch status {
-	case entityui.BulkDone, entityui.BulkStopped:
-	default:
+func (s *sqlBulkStore) Finish(ctx context.Context, id, runner, status string, at time.Time) error {
+	if status != entityui.BulkDone && status != entityui.BulkStopped {
 		return fmt.Errorf("bulk store: status %q is not done or stopped", status)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		if err := s.holdLease(ctx, tx, id, runner); err != nil {
+			return err
 		}
-	}()
-	if err = s.holdLease(ctx, tx, id, runner); err != nil {
-		if errors.Is(err, entityui.ErrBulkLeaseLost) {
-			_ = tx.Rollback()
-			if _, jerr := s.Job(ctx, id); errors.Is(jerr, errBulkJobUnknown) {
-				return errBulkJobUnknown
-			}
+		items := query.QuoteFolded(bulkItemsTable)
+		count := func(n int) string {
+			return fmt.Sprintf(`(SELECT COUNT(*) FROM %s WHERE job_id = $%d AND outcome = $%d)`, items, n, n+1)
 		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			`UPDATE %s SET status = $1, finished_at = $2, claim_token = '', lease_until = NULL, done = %s, skipped = %s, failed = %s
+			 WHERE id = $3 AND claim_token = $4 AND status = $5`,
+			query.QuoteFolded(bulkJobsTable), count(6), count(8), count(10)),
+			status, at.UTC(), id, runner, entityui.BulkQueued,
+			id, entityui.BulkRowDone, id, entityui.BulkRowSkipped, id, entityui.BulkRowFailed,
+		); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE job_id = $1`, items), id)
 		return err
+	})
+	if errors.Is(err, entityui.ErrBulkLeaseLost) {
+		if _, jerr := s.Job(ctx, id); errors.Is(jerr, errBulkJobUnknown) {
+			return errBulkJobUnknown
+		}
 	}
-	items := query.QuoteFolded(bulkItemsTable)
-	count := func(n int) string {
-		return fmt.Sprintf(`(SELECT COUNT(*) FROM %s WHERE job_id = $%d AND outcome = $%d)`, items, n, n+1)
-	}
-	if _, err = tx.ExecContext(ctx, fmt.Sprintf(
-		`UPDATE %s SET status = $1, finished_at = $2, claim_token = '', lease_until = NULL, done = %s, skipped = %s, failed = %s
-		 WHERE id = $3 AND claim_token = $4 AND status = $5`,
-		query.QuoteFolded(bulkJobsTable), count(6), count(8), count(10)),
-		status, at.UTC(), id, runner, entityui.BulkQueued,
-		id, entityui.BulkRowDone, id, entityui.BulkRowSkipped, id, entityui.BulkRowFailed,
-	); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE job_id = $1`, items), id); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return err
 }
 
 func (s *sqlBulkStore) Unenqueued(ctx context.Context, before time.Time) ([]entityui.BulkJob, error) {
@@ -369,29 +367,22 @@ func (s *sqlBulkStore) Unenqueued(ctx context.Context, before time.Time) ([]enti
 	return out, rows.Err()
 }
 
-func (s *sqlBulkStore) Prune(ctx context.Context, before time.Time) (_ int, err error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
+func (s *sqlBulkStore) Prune(ctx context.Context, before time.Time) (int, error) {
+	var pruned int
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		jobs := query.QuoteFolded(bulkJobsTable)
+		const finished = `status <> $1 AND finished_at < $2`
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE job_id IN (SELECT id FROM %s WHERE %s)`,
+			query.QuoteFolded(bulkItemsTable), jobs, finished), entityui.BulkQueued, before.UTC()); err != nil {
+			return err
 		}
-	}()
-	jobs := query.QuoteFolded(bulkJobsTable)
-	finished := `status <> $1 AND finished_at < $2`
-	if _, err = tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE job_id IN (SELECT id FROM %s WHERE %s)`,
-		query.QuoteFolded(bulkItemsTable), jobs, finished), entityui.BulkQueued, before.UTC()); err != nil {
-		return 0, err
-	}
-	res, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s`, jobs, finished), entityui.BulkQueued, before.UTC())
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	return int(n), tx.Commit()
+		res, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s`, jobs, finished), entityui.BulkQueued, before.UTC())
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		pruned = int(n)
+		return err
+	})
+	return pruned, err
 }

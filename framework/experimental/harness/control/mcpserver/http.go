@@ -24,43 +24,35 @@ import (
 
 // HTTPHandler serves Server over MCP streamable HTTP: POST for requests, GET for a keepalive stream, DELETE to end a session.
 type HTTPHandler struct {
-	Server *Server
-
-	// Encoder verifies bearer tokens; nil refuses every request with 503.
-	Encoder     *auth.Encoder
-	Revocations *auth.RevocationList
-
-	// AllowedHosts are the exact Host headers admitted; empty admits any.
-	AllowedHosts []string
-	// AllowedOrigins are the exact browser Origins admitted; empty admits none.
-	AllowedOrigins []string
-	// Seats caps the GET streams per token; nil uses control.DefaultSeatTable.
-	Seats *control.SeatTable
-
-	recheck time.Duration
-
-	inflight *inflightTable
+	Server                       *Server
+	Encoder                      *auth.Encoder
+	Revocations                  *auth.RevocationList
+	AllowedHosts, AllowedOrigins []string
+	Seats                        *control.SeatTable
+	recheck                      time.Duration
+	inflight                     *inflightTable
 }
 
-// NewHTTPHandler returns an HTTPHandler; with a nil enc it refuses every request with 503.
+const sseWriteTimeout = 10 * time.Second
+
+var keepaliveTicker = realKeepaliveTicker
+
 func NewHTTPHandler(s *Server, enc *auth.Encoder, rl *auth.RevocationList) *HTTPHandler {
-	return &HTTPHandler{
-		Server:      s,
-		Encoder:     enc,
-		Revocations: rl,
-		inflight:    newInflightTable(),
-	}
+	return &HTTPHandler{Server: s, Encoder: enc, Revocations: rl, inflight: newInflightTable()}
+}
+func httpStatusErr(w http.ResponseWriter, r *http.Request, code int) {
+	i18n.HTTPError(w, r, code, i18n.StatusPhrase(code))
 }
 
 // ServeHTTP checks Host and Origin, verifies the token and serves POST, GET and DELETE on the MCP endpoint.
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", gate.NoStore)
-	switch err := gate.CheckHostOrigin(r, h.AllowedHosts, h.AllowedOrigins); {
-	case errors.Is(err, gate.ErrHostRefused):
-		i18n.HTTPError(w, r, http.StatusForbidden, i18n.ReasonCrossOriginHost)
-		return
-	case err != nil:
-		i18n.HTTPError(w, r, http.StatusForbidden, i18n.ReasonOriginRefused)
+	if err := gate.CheckHostOrigin(r, h.AllowedHosts, h.AllowedOrigins); err != nil {
+		phrase := i18n.ReasonOriginRefused
+		if errors.Is(err, gate.ErrHostRefused) {
+			phrase = i18n.ReasonCrossOriginHost
+		}
+		i18n.HTTPError(w, r, http.StatusForbidden, phrase)
 		return
 	}
 	if h.Encoder == nil {
@@ -69,26 +61,24 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := gate.Verify(r, h.Encoder, h.Revocations)
 	if err != nil {
-		i18n.HTTPError(w, r, http.StatusUnauthorized, i18n.StatusPhrase(http.StatusUnauthorized))
+		httpStatusErr(w, r, http.StatusUnauthorized)
 		return
 	}
-	claims := &c
 	sessID := sanitizeSessionID(r.Header.Get("Mcp-Session-Id"))
 	if sessID == "" {
 		sessID = string(ids.NewSessionID())
 	}
 	switch r.Method {
 	case http.MethodPost:
-		h.handlePOST(w, r, sessID, claims)
+		h.handlePOST(w, r, sessID, &c)
 	case http.MethodGet:
-		h.handleGET(w, r, sessID, claims)
+		h.handleGET(w, r, sessID, &c)
 	case http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		i18n.HTTPError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
+		httpStatusErr(w, r, http.StatusMethodNotAllowed)
 	}
 }
-
 func sanitizeSessionID(s string) string {
 	for i := range len(s) {
 		if textsafe.IsControlByte(s[i]) {
@@ -97,28 +87,22 @@ func sanitizeSessionID(s string) string {
 	}
 	return s
 }
-
-func (h *HTTPHandler) runPOSTWithRevocation(r *http.Request, s *Server) (revoked bool, err error) {
-	postCtx, postCancel := context.WithCancelCause(r.Context())
-	defer postCancel(nil)
+func (h *HTTPHandler) runPOSTWithRevocation(r *http.Request, s *Server) (bool, error) {
+	ctx, cancel := context.WithCancelCause(r.Context())
+	defer cancel(nil)
 	verify := func() error { _, err := gate.Verify(r, h.Encoder, h.Revocations); return err }
-	var didRevoke atomic.Bool
-	revCh := gate.Revoked(postCtx, h.recheck, verify)
+	var revoked atomic.Bool
 	go func() {
 		select {
-		case <-revCh:
-			didRevoke.Store(true)
-			postCancel(errTokenRevoked)
-		case <-postCtx.Done():
+		case <-gate.Revoked(ctx, h.recheck, verify):
+			revoked.Store(true)
+			cancel(errTokenRevoked)
+		case <-ctx.Done():
 		}
 	}()
-	err = s.Serve(postCtx)
-	if didRevoke.Load() || verify() != nil {
-		return true, nil
-	}
-	return false, err
+	err := s.Serve(ctx)
+	return revoked.Load() || verify() != nil, err
 }
-
 func (h *HTTPHandler) handlePOST(w http.ResponseWriter, r *http.Request, sessID string, claims *auth.Claims) {
 	defer r.Body.Close()
 	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
@@ -126,35 +110,28 @@ func (h *HTTPHandler) handlePOST(w http.ResponseWriter, r *http.Request, sessID 
 		return
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, gate.MaxCommandBytes))
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		i18n.HTTPError(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
+	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+		httpStatusErr(w, r, http.StatusRequestEntityTooLarge)
 		return
 	}
 	if err != nil {
 		i18n.HTTPError(w, r, http.StatusBadRequest, i18n.ReasonBodyUnreadable)
 		return
 	}
-	in := bytes.NewReader(bytes.TrimSpace(raw))
 	var out bytes.Buffer
-	s := New(h.Server.Mux, h.Server.Catalog)
-	s.IdentityClass = claims.IdentityClass
-	s.RequiredToken = h.Server.RequiredToken
-	s.Claims = claims
-	s.principal = ids.Principal(claims.JTI)
-	s.inflight = h.inflight
-	s.owner = inflightOwner{principal: string(s.principal), session: sessID}
-	s.httpHeader = r.Header
-	s.oneMessage = true
-	s.WithIO(in, &out)
-	revoked, serveErr := h.runPOSTWithRevocation(r, s)
-	if revoked {
-		i18n.HTTPError(w, r, http.StatusUnauthorized, i18n.StatusPhrase(http.StatusUnauthorized))
-		return
+	principal := ids.Principal(claims.JTI)
+	s := &Server{
+		Mux: h.Server.Mux, Catalog: h.Server.Catalog, IdentityClass: claims.IdentityClass,
+		RequiredToken: h.Server.RequiredToken, Claims: claims, principal: principal,
+		inflight: h.inflight, owner: [2]string{string(principal), sessID}, httpHeader: r.Header,
+		oneMessage: true, in: bytes.NewReader(bytes.TrimSpace(raw)), out: &out,
 	}
-	if serveErr != nil && !errors.Is(serveErr, context.Canceled) && serveErr != io.EOF {
+	if revoked, serveErr := h.runPOSTWithRevocation(r, s); revoked {
+		httpStatusErr(w, r, http.StatusUnauthorized)
+		return
+	} else if serveErr != nil && !errors.Is(serveErr, context.Canceled) && serveErr != io.EOF {
 		log.Printf("mcpserver: serve: %v", serveErr)
-		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		httpStatusErr(w, r, http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -164,17 +141,16 @@ func (h *HTTPHandler) handlePOST(w http.ResponseWriter, r *http.Request, sessID 
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
+	status := http.StatusOK
 	if s.envelopeRefused.Load() {
-		w.WriteHeader(http.StatusBadRequest)
-	} else {
-		w.WriteHeader(http.StatusOK)
+		status = http.StatusBadRequest
 	}
+	w.WriteHeader(status)
 	_, _ = w.Write(resp)
 }
-
 func (h *HTTPHandler) handleGET(w http.ResponseWriter, r *http.Request, sessID string, claims *auth.Claims) {
 	if rpcErr := mcp.VersionHeaderError(r.Header.Values(mcp.ProtocolVersionHeader), ""); rpcErr != nil {
-		body, _ := json.Marshal(rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: rpcErr.Code, Message: rpcErr.Message, Data: rpcErr.Data}}) //gofastr:allow(discardeddecode) a fixed code and message, the header's trimmed value and a string list hold nothing that can fail to encode
+		body, _ := json.Marshal(mcp.Response{JSONRPC: "2.0", Error: rpcErr}) //gofastr:allow(discardeddecode) a fixed code and message, the header's trimmed value and a string list hold nothing that can fail to encode
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write(append(body, '\n'))
@@ -182,10 +158,10 @@ func (h *HTTPHandler) handleGET(w http.ResponseWriter, r *http.Request, sessID s
 	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		httpStatusErr(w, r, http.StatusInternalServerError)
 		return
 	}
-	var principal string
+	principal := ""
 	if claims != nil {
 		principal = string(claims.JTI)
 	}
@@ -195,20 +171,16 @@ func (h *HTTPHandler) handleGET(w http.ResponseWriter, r *http.Request, sessID s
 		return
 	}
 	defer release()
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", gate.NoStore)
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Mcp-Session-Id", sessID)
+	hdr := w.Header()
+	hdr.Set("Content-Type", "text/event-stream")
+	hdr.Set("Cache-Control", gate.NoStore)
+	hdr.Set("Connection", "keep-alive")
+	hdr.Set("Mcp-Session-Id", sessID)
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
-
-	rc := http.NewResponseController(w)
-	revoked := gate.Revoked(r.Context(), h.recheck, func() error {
-		_, err := gate.Verify(r, h.Encoder, h.Revocations)
-		return err
-	})
-	ticker := keepaliveTicker()
+	rc, ticker := http.NewResponseController(w), keepaliveTicker()
 	defer ticker.Stop()
+	revoked := gate.Revoked(r.Context(), h.recheck, func() error { _, err := gate.Verify(r, h.Encoder, h.Revocations); return err })
 	for {
 		select {
 		case <-r.Context().Done():
@@ -227,7 +199,3 @@ func (h *HTTPHandler) handleGET(w http.ResponseWriter, r *http.Request, sessID s
 		}
 	}
 }
-
-const sseWriteTimeout = 10 * time.Second
-
-var keepaliveTicker = realKeepaliveTicker

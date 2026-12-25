@@ -1,6 +1,7 @@
 package entityui
 
 import (
+	"cmp"
 	"context"
 	"encoding/csv"
 	"log/slog"
@@ -20,9 +21,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/fieldtext"
 )
 
-const exportKeyParam = "_list"
-
-const exportIDParam = "_id"
+const (
+	exportKeyParam = "_list"
+	exportIDParam  = "_id"
+)
 
 // ExportHandler serves GET <api>/_export.csv: every row the list's query
 // matches (at most EveryMatchCap), or the rows named by _id, as CSV read
@@ -32,15 +34,12 @@ const exportIDParam = "_id"
 func (u *UI) ExportHandler(entityName string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		ctx := r.Context()
 		m, err := u.meta(entityName)
 		if err != nil || !bulkOn(m) {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+			writeStatusError(w, r, http.StatusNotFound)
 			return
 		}
-		if m.tr != nil {
-			ctx = i18n.WithTranslator(ctx, m.tr)
-		}
+		ctx := m.withTranslator(r.Context())
 		if !requireRead(w, r, ctx, m) {
 			return
 		}
@@ -139,10 +138,9 @@ func (s *listState) exportParam(name string) bool {
 func exportColumns(m *meta) []string {
 	var out []string
 	for _, f := range m.fields {
-		if m.isKey(f.Name) || f.NoQuery || m.omitted(f.Name) || f.Type == schema.JSON {
-			continue
+		if !m.isKey(f.Name) && !f.NoQuery && !m.omitted(f.Name) && f.Type != schema.JSON {
+			out = append(out, f.Name)
 		}
-		out = append(out, f.Name)
 	}
 	return out
 }
@@ -159,7 +157,7 @@ func csvSafe(v string) string {
 }
 
 func csvCell(m *meta, name, v string) string {
-	if f, ok := m.field(name); ok && (f.Type == schema.Int || f.Type == schema.Float || f.Type == schema.Decimal) && plainNumber(v) {
+	if f, ok := m.field(name); ok && numericField(f) && plainNumber(v) {
 		return v
 	}
 	return csvSafe(v)
@@ -169,7 +167,7 @@ func plainNumber(v string) bool {
 	v = strings.TrimPrefix(v, "-")
 	mant, exp, hasExp := strings.Cut(strings.ToLower(v), "e")
 	whole, frac, _ := strings.Cut(mant, ".")
-	if whole == "" && frac == "" || !allDigits(whole) || !allDigits(frac) {
+	if (whole == "" && frac == "") || !allDigits(whole) || !allDigits(frac) {
 		return false
 	}
 	if !hasExp {
@@ -197,21 +195,14 @@ func exportFilename(table string) string {
 			b.WriteRune(r)
 		}
 	}
-	if b.Len() == 0 {
-		return "export"
-	}
-	return b.String()
+	return cmp.Or(b.String(), "export")
 }
 
 func (u *UI) namedRows(ctx context.Context, m *meta, named, fields []string) ([]map[string]any, error) {
 	if len(named) > InRequestCap {
 		return nil, refuse(http.StatusUnprocessableEntity, reasonBulkOverCap, map[string]any{"cap": InRequestCap})
 	}
-	ids := dedupeIDs(named)
-	rows, err := m.listByIDs(ctx, ids, crud.ListOptions{
-		Fields: fields,
-		Sorts:  m.keySorts(),
-	})
+	rows, err := m.listByIDs(ctx, dedupeIDs(named), crud.ListOptions{Fields: fields, Sorts: m.keySorts()})
 	if err != nil {
 		return nil, err
 	}

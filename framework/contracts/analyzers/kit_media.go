@@ -111,8 +111,7 @@ func kitMediaSource(expr ast.Expr) (string, bool) {
 }
 
 func kitBuilderMedia(p *contracts.Pass, path string, call *ast.CallExpr) []contracts.Diagnostic {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Media" || len(call.Args) != 2 {
+	if _, method, _, ok := selectorCall(call); !ok || method != "Media" || len(call.Args) != 2 {
 		return nil
 	}
 	query, ok := kitMediaSource(call.Args[0])

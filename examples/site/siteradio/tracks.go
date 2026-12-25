@@ -7,7 +7,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -22,11 +21,6 @@ import (
 //go:embed tracks/*.mp3
 var embeddedTracks embed.FS
 
-// Track describes one song in the GoFastr FM playlist.
-//
-// File is either a filename inside tracks/ (e.g. "01-one-binary-blues.mp3"),
-// served at /radio/<File> and included in static exports, or an absolute
-// https:// URL for externally hosted audio.
 type Track struct {
 	ID       string `json:"id"`
 	Title    string `json:"title"`
@@ -35,60 +29,30 @@ type Track struct {
 	File     string `json:"-"`
 }
 
-// Catalog returns the ordered list of GoFastr FM tracks.
-// Replace the placeholder demo tracks in tracks/ with your own AI-generated
-// MP3s and update this slice.
 func Catalog() []Track {
 	return []Track{
-		{
-			ID:       "one-binary-blues",
-			Title:    "One Binary Blues",
-			Vibe:     "synth-lo-fi",
-			Duration: "0:12",
-			File:     "01-one-binary-blues.mp3",
-		},
-		{
-			ID:       "hydrate-in-place",
-			Title:    "Hydrate In Place",
-			Vibe:     "retrowave",
-			Duration: "0:12",
-			File:     "02-hydrate-in-place.mp3",
-		},
-		{
-			ID:       "zero-build-midnight",
-			Title:    "Zero Build Midnight",
-			Vibe:     "chillhop",
-			Duration: "0:12",
-			File:     "03-zero-build-midnight.mp3",
-		},
+		{ID: "one-binary-blues", Title: "One Binary Blues", Vibe: "synth-lo-fi", Duration: "0:12", File: "01-one-binary-blues.mp3"},
+		{ID: "hydrate-in-place", Title: "Hydrate In Place", Vibe: "retrowave", Duration: "0:12", File: "02-hydrate-in-place.mp3"},
+		{ID: "zero-build-midnight", Title: "Zero Build Midnight", Vibe: "chillhop", Duration: "0:12", File: "03-zero-build-midnight.mp3"},
 	}
 }
 
-// TrackURL resolves the site-relative (or external) URL for a track.
-// Root-relative /radio/... URLs are emitted on inert <source src="..."> tags so
-// GoFastr's static exporter automatically prefixes them with --export-base.
+func isHTTPURL(s string) bool {
+	return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")
+}
+
 func TrackURL(t Track) string {
-	if strings.HasPrefix(t.File, "https://") || strings.HasPrefix(t.File, "http://") {
+	if isHTTPURL(t.File) {
 		return t.File
 	}
 	return "/radio/" + path.Clean("/" + t.File)[1:]
 }
 
-var radioIconKeys = []struct {
-	key  string
-	icon string
-}{
-	{"radio", icons.Radio},
-	{"play", icons.Play},
-	{"pause", icons.Pause},
-	{"prev", icons.SkipBack},
-	{"next", icons.SkipForward},
-	{"vol", icons.Volume2},
-	{"mute", icons.VolumeX},
-	{"list", icons.List},
-	{"min", icons.Minimize2},
-	{"max", icons.Maximize2},
-	{"close", icons.X},
+var radioIconKeys = [][2]string{
+	{"radio", icons.Radio}, {"play", icons.Play}, {"pause", icons.Pause},
+	{"prev", icons.SkipBack}, {"next", icons.SkipForward}, {"vol", icons.Volume2},
+	{"mute", icons.VolumeX}, {"list", icons.List}, {"min", icons.Minimize2},
+	{"max", icons.Maximize2}, {"close", icons.X},
 }
 
 type manifestTrack struct {
@@ -116,9 +80,6 @@ func parseIconShapes(body string) []svgShape {
 	var shapes []svgShape
 	for {
 		tok, err := dec.Token()
-		if err == io.EOF {
-			break
-		}
 		if err != nil {
 			return shapes
 		}
@@ -132,49 +93,38 @@ func parseIconShapes(body string) []svgShape {
 		}
 		shapes = append(shapes, svgShape{Tag: start.Name.Local, Attrs: attrs})
 	}
-	return shapes
 }
 
-// ManifestJSON returns the lazy-loaded JSON catalog served at /radio/manifest.json.
-// Bundled track URLs are emitted relative to manifest.json so both root and
-// subpath (--export-base /gofastr) deployments resolve them without rewriting.
-// Vendored framework/ui/icons geometry is included as structured SVG shapes so
-// site-radio.js renders icons via createElementNS (100% Trusted Types safe).
-func ManifestJSON() []byte {
-	return manifestJSON(Catalog())
-}
+func ManifestJSON() []byte { return manifestJSON(Catalog()) }
 
 func manifestJSON(tracks []Track) []byte {
 	items := make([]manifestTrack, len(tracks))
 	for i, t := range tracks {
 		src := t.File
-		if !strings.HasPrefix(src, "https://") && !strings.HasPrefix(src, "http://") {
+		if !isHTTPURL(src) {
 			src = path.Clean("/" + src)[1:]
 		}
-		items[i] = manifestTrack{
-			ID:       t.ID,
-			Title:    t.Title,
-			Vibe:     t.Vibe,
-			Duration: t.Duration,
-			Src:      src,
-		}
+		items[i] = manifestTrack{ID: t.ID, Title: t.Title, Vibe: t.Vibe, Duration: t.Duration, Src: src}
 	}
 	iconShapes := make(map[string][]svgShape, len(radioIconKeys))
 	for _, item := range radioIconKeys {
-		if body, ok := icons.Lookup(item.icon); ok {
-			iconShapes[item.key] = parseIconShapes(body)
+		if body, ok := icons.Lookup(item[1]); ok {
+			iconShapes[item[0]] = parseIconShapes(body)
 		}
 	}
-	raw, err := json.Marshal(radioManifest{
-		Station: "GoFastr FM",
-		Scope:   Style.Name(),
-		Icons:   iconShapes,
-		Tracks:  items,
-	})
+	raw, err := json.Marshal(radioManifest{Station: "GoFastr FM", Scope: Style.Name(), Icons: iconShapes, Tracks: items})
 	if err != nil {
 		panic("siteradio: marshal manifest: " + err.Error())
 	}
 	return raw
+}
+
+func mustEnvCache() *Cache {
+	cache, err := NewCache(ConfigFromEnv())
+	if err != nil {
+		panic(fmt.Sprintf("siteradio: radio cache config: %v", err))
+	}
+	return cache
 }
 
 func mountManifest(r *router.Router, manifest []byte) {
@@ -185,20 +135,8 @@ func mountManifest(r *router.Router, manifest []byte) {
 	}))
 }
 
-// Mount serves GoFastr FM audio at /radio/{file} with HTTP Range support plus
-// the lazy JSON manifest at /radio/manifest.json. When GOFASTR_RADIO_BASE_URL
-// is set, tracks are fetched once from upstream (e.g. a GitHub Release) and
-// cached on local disk; otherwise the embedded demo tracks in tracks/ are used.
-func Mount(r *router.Router) {
-	cache, err := NewCache(ConfigFromEnv())
-	if err != nil {
-		panic(fmt.Sprintf("siteradio: radio cache config: %v", err))
-	}
-	MountWithCache(r, cache)
-}
+func Mount(r *router.Router) { MountWithCache(r, mustEnvCache()) }
 
-// MountWithCache mounts /radio/manifest.json and /radio/{file}, serving from
-// cache when non-nil or falling back to embedded demo tracks when nil.
 func MountWithCache(r *router.Router, cache *Cache) {
 	mountManifest(r, ManifestJSON())
 	mountTracks(r, cache)
@@ -215,52 +153,31 @@ func mountTracks(r *router.Router, cache *Cache) {
 			http.NotFound(w, req)
 			return
 		}
+		source := sub
 		if cache != nil {
 			if err := cache.Ensure(req.Context(), name); err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					http.NotFound(w, req)
-					return
+				} else {
+					http.Error(w, "radio track unavailable", http.StatusBadGateway)
 				}
-				http.Error(w, "radio track unavailable", http.StatusBadGateway)
 				return
 			}
-			w.Header().Set("Content-Type", "audio/mpeg")
-			w.Header().Set("Cache-Control", "public, max-age=3600")
-			http.ServeFileFS(w, req, cache.FS(), name)
-			return
-		}
-		if _, err := fs.Stat(sub, name); err != nil {
+			source = cache.FS()
+		} else if _, err := fs.Stat(sub, name); err != nil {
 			http.NotFound(w, req)
 			return
 		}
 		w.Header().Set("Content-Type", "audio/mpeg")
 		w.Header().Set("Cache-Control", "public, max-age=3600")
-		http.ServeFileFS(w, req, sub, name)
+		http.ServeFileFS(w, req, source, name)
 	}))
 }
 
-// StaticExport returns a static.Contributor battery that writes /radio/manifest.json
-// and the catalog MP3 tracks into /radio/<file> during `site --export`. When
-// GOFASTR_RADIO_BASE_URL is set, tracks are fetched through the disk cache at
-// export time instead of reading embedded demo audio.
-func StaticExport() *ExportContributor {
-	cache, err := NewCache(ConfigFromEnv())
-	if err != nil {
-		panic(fmt.Sprintf("siteradio: radio cache config: %v", err))
-	}
-	return StaticExportWithCache(cache)
-}
+func StaticExport() *ExportContributor                  { return StaticExportWithCache(mustEnvCache()) }
+func StaticExportWithCache(c *Cache) *ExportContributor { return &ExportContributor{cache: c} }
 
-// StaticExportWithCache builds an ExportContributor backed by cache (or
-// embedded tracks when cache is nil).
-func StaticExportWithCache(cache *Cache) *ExportContributor {
-	return &ExportContributor{cache: cache}
-}
-
-// ExportContributor implements framework.Battery and static.Contributor.
-type ExportContributor struct {
-	cache *Cache
-}
+type ExportContributor struct{ cache *Cache }
 
 func (*ExportContributor) Name() string                      { return "site-radio-export" }
 func (*ExportContributor) Init(*framework.App) error         { return nil }
@@ -271,26 +188,21 @@ func (e *ExportContributor) ExportFiles(ctx context.Context) (map[string][]byte,
 	tracks := Catalog()
 	files := make(map[string][]byte, len(tracks)+1)
 	files["/radio/manifest.json"] = ManifestJSON()
-	if e.cache != nil {
-		for _, tr := range tracks {
-			if strings.HasPrefix(tr.File, "https://") || strings.HasPrefix(tr.File, "http://") {
-				continue
-			}
-			data, err := e.cache.ReadFile(ctx, tr.File)
-			if err != nil {
-				return nil, fmt.Errorf("siteradio: export %s: %w", tr.File, err)
-			}
-			files["/radio/"+tr.File] = data
-		}
-		return files, nil
-	}
 	for _, tr := range tracks {
-		if strings.HasPrefix(tr.File, "https://") || strings.HasPrefix(tr.File, "http://") {
+		if isHTTPURL(tr.File) {
 			continue
 		}
-		data, err := fs.ReadFile(embeddedTracks, "tracks/"+tr.File)
+		var (
+			data []byte
+			err  error
+		)
+		if e.cache != nil {
+			data, err = e.cache.ReadFile(ctx, tr.File)
+		} else {
+			data, err = fs.ReadFile(embeddedTracks, "tracks/"+tr.File)
+		}
 		if err != nil {
-			return nil, fmt.Errorf("siteradio: read %s: %w", tr.File, err)
+			return nil, fmt.Errorf("siteradio: export %s: %w", tr.File, err)
 		}
 		files["/radio/"+tr.File] = data
 	}

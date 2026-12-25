@@ -2,17 +2,39 @@
 
 package appgen
 
-import "testing"
+import (
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
 
-// The generated record methods build the path with url.PathEscape per key
-// column, which leaves "." and ".." as they are. The server reads them as
-// dot segments (404 for "..", a redirect to the list for "."), so a row
-// whose key is "." or ".." can be created through the typed repository and
-// is served by the REST API at /tags/%2E%2E, but Get, Update, Patch and
-// Delete on the Local and the Remote repository can never reach it.
-//
-// The fixture below runs inside the generated module, as TestSDKRepoParity's
-// does, against one app over both adapters.
+func bughuntRunSDKFixture(t *testing.T, fixture, run string) ([]byte, error) {
+	t.Helper()
+	timestamps := false
+	declarations := []framework.EntityDeclaration{{
+		Name: "tags", PrimaryKey: []string{"slug"}, Timestamps: &timestamps,
+		Fields: []framework.FieldDeclaration{{Name: "slug", Type: "string", Required: true}, {Name: "label", Type: "string"}},
+	}}
+	spec, err := buildSDKSpec(declarations, &SdkOptions{module: "example.com/repo", apiPrefix: "api"})
+	mustNoErr(t, err)
+	files, err := renderSDKGoFiles(spec)
+	mustNoErr(t, err)
+	directory := t.TempDir()
+	for _, file := range files {
+		mustWriteFile(t, filepath.Join(directory, file.Name), file.Content)
+	}
+	mustWriteFile(t, filepath.Join(directory, "bughunt_fixture_test.go"), fixture)
+	repoRoot := initLocalGoMod(t, directory, "example.com/repo")
+	mustNoErr(t, clitest.CopyGoSum(repoRoot, directory))
+	command := exec.Command("go", "test", "-count=1", "-run", "^"+run+"$", ".")
+	command.Dir = directory
+	command.Env = append(os.Environ(), "GOPROXY=off", "GOFLAGS=-mod=mod")
+	return command.CombinedOutput()
+}
+
 const bughuntDotKeyFixture = `package client_test
 
 import (
@@ -52,7 +74,6 @@ func TestDotKeysRoundTrip(t *testing.T) {
 		"Local":  local.NewTagsLocal(application.InProcessHandler()),
 		"Remote": client.NewTagsRemote(api),
 	} {
-		// Control: keys holding every other path-shaping byte round-trip.
 		for _, slug := range []string{"a/b", "a b", "a%2Fb", "x?y", "h#i", "a/../b", name + "-plain"} {
 			if _, err := repo.Create(context.Background(), client.TagsInput{Slug: slug}); err != nil {
 				t.Fatalf("%s control create %q: %v", name, slug, err)
@@ -69,7 +90,6 @@ func TestDotKeysRoundTrip(t *testing.T) {
 			if err != nil || created.Slug != slug {
 				t.Fatalf("%s create %q: %+v, %v", name, slug, created, err)
 			}
-			// The REST API serves the row at its escaped path.
 			var raw struct {
 				Data client.Tags ` + "`json:\"data\"`" + `
 			}
@@ -89,14 +109,6 @@ func TestDotKeysRoundTrip(t *testing.T) {
 }
 `
 
-// Open finding from the 2026-11-10 bug hunt, kept as a red probe: it
-// asserts the correct behaviour and fails until the fix lands. A typed
-// repository or generated client cannot address a row keyed "." or "..":
-// url.PathEscape leaves a dot segment bare and the router resolves it
-// away. The generators cannot fix it alone: entity.JoinKey and SplitKey
-// own the key spelling (SplitKey refuses a part that is not exactly its
-// PathEscape), so the rule has to change there first, then in the Go
-// client, the JS SDK and both generated CLIs together.
 func TestRedSDKDotKeys(t *testing.T) {
 	if output, err := bughuntRunSDKFixture(t, bughuntDotKeyFixture, "TestDotKeysRoundTrip"); err != nil {
 		t.Fatalf("generated SDK cannot address a row keyed \".\" or \"..\": %v\n%s", err, output)

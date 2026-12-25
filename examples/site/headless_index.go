@@ -44,13 +44,8 @@ func newHeadlessGroup(id, name, icon, names string) headlessGroup {
 	return group
 }
 
-func headlessSlug(name string) string {
-	return strings.ToLower(name)
-}
-
-func headlessPath(name string) string {
-	return "/headless/" + headlessSlug(name)
-}
+func headlessSlug(name string) string { return strings.ToLower(name) }
+func headlessPath(name string) string { return "/headless/" + headlessSlug(name) }
 
 func groupForHeadless(name string) headlessGroup {
 	for _, group := range headlessGroups {
@@ -67,30 +62,16 @@ func headlessBranch() interactive.SectionGroup {
 	branch := interactive.SectionGroup{Label: "Headless", Href: "/headless/", Collapsed: true}
 	for _, group := range headlessGroups {
 		for _, spec := range group.Specs {
-			branch.Items = append(branch.Items, interactive.SectionItem{
-				Label:    spec.Name,
-				Href:     headlessPath(spec.Name),
-				Subgroup: group.Name,
-			})
+			branch.Items = append(branch.Items, interactive.SectionItem{Label: spec.Name, Href: headlessPath(spec.Name), Subgroup: group.Name})
 		}
 	}
 	return branch
 }
 
-// headlessFamilyBranch is the compact Headless group used on landing hubs
-// that must fit the RFC 6928 first TCP round trip (14.6 KB): one link per
-// family while keeping the group header and mobile drawer intact.
 func headlessFamilyBranch() interactive.SectionGroup {
-	branch := interactive.SectionGroup{
-		Label:     "Headless",
-		Collapsed: true,
-		Items:     []interactive.SectionItem{{Label: "All primitives", Href: "/headless/"}},
-	}
+	branch := interactive.SectionGroup{Label: "Headless", Collapsed: true, Items: []interactive.SectionItem{{Label: "All primitives", Href: "/headless/"}}}
 	for _, group := range headlessGroups {
-		branch.Items = append(branch.Items, interactive.SectionItem{
-			Label: group.Name,
-			Href:  "/headless/?group=" + group.ID,
-		})
+		branch.Items = append(branch.Items, interactive.SectionItem{Label: group.Name, Href: "/headless/?group=" + group.ID})
 	}
 	return branch
 }
@@ -102,14 +83,10 @@ func (*HeadlessIndexScreen) ScreenDescription(context.Context) string {
 	return "Unstyled GoFastr primitives with semantic HTML, ARIA roles, keyboard handling, and data-hui-* behavior hooks."
 }
 func (*HeadlessIndexScreen) ScreenType() app.ScreenType { return app.ScreenPage }
-
-func (screen *HeadlessIndexScreen) Render() render.HTML {
-	return screen.RenderCtx(context.Background())
-}
-
+func (s *HeadlessIndexScreen) Render() render.HTML      { return s.RenderCtx(context.Background()) }
 func (*HeadlessIndexScreen) RenderCtx(ctx context.Context) render.HTML {
-	query := app.QueryFromContext(ctx)
-	return headlessIndex(strings.TrimSpace(query.Get("q")), query.Get("group"))
+	q := app.QueryFromContext(ctx)
+	return headlessIndex(strings.TrimSpace(q.Get("q")), q.Get("group"))
 }
 
 func headlessIndex(search, selected string) render.HTML {
@@ -127,74 +104,51 @@ func headlessIndex(search, selected string) render.HTML {
 			continue
 		}
 		for _, spec := range group.Specs {
-			if !matchesHeadless(spec, group.Name, term) {
-				continue
+			if matchesHeadless(spec, group.Name, term) {
+				cards = append(cards, ui.Card(ui.CardConfig{
+					Heading: "headless." + spec.Name, HeadingLevel: 2, Variant: ui.CardOutlined,
+					Description: headlessSpecSummary(spec), Href: headlessPath(spec.Name),
+				}))
 			}
-			cards = append(cards, ui.Card(ui.CardConfig{
-				Heading:      "headless." + spec.Name,
-				HeadingLevel: 2,
-				Variant:      ui.CardOutlined,
-				Description:  headlessSpecSummary(spec),
-				Href:         headlessPath(spec.Name),
-			}))
 		}
 	}
 	results := ui.Grid(ui.GridConfig{Min: "17rem", Gap: ui.GapMD, Fill: true}, cards...)
 	if len(cards) == 0 {
-		results = ui.EmptyState(ui.EmptyStateConfig{
-			Title:       "No matching primitives",
-			Description: "Try another name, hook, or reset the family filter to All families.",
-		})
+		results = ui.EmptyState(ui.EmptyStateConfig{Title: "No matching primitives", Description: "Try another name, hook, or reset the family filter to All families."})
 	}
 	header := ui.PageHeader(ui.PageHeaderConfig{
-		Eyebrow:  "framework/headless",
-		Title:    "Headless primitives",
+		Eyebrow: "framework/headless", Title: "Headless primitives",
 		Subtitle: "Unstyled structure, ARIA wiring, and data-hui-* behavior hooks for custom design systems.",
-		Actions: ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
-			tourLink("Headless guide", "/docs/ui-headless"),
-			tourLink("Live theme demo", dashboardRoutePath("default")),
-		),
+		Actions:  ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, tourLink("Headless guide", "/docs/ui-headless"), tourLink("Live theme demo", dashboardRoutePath("default"))),
 	})
 	return ui.Stack(ui.StackConfig{Gap: ui.GapXL, Class: docpage.Style.Catalog()},
 		header,
 		ui.FilterToolbar(ui.FilterToolbarConfig{
-			ID:               "headless-filters",
-			Label:            "Find a headless primitive",
-			ClientNavigation: true,
-			Action:           "/headless/",
-			Search:           &ui.FilterSearch{Name: "q", Label: "Search headless primitives", Placeholder: "Search primitives or hooks", Value: search},
-			Facets:           []ui.Facet{{Name: "group", Label: "Family", Options: options, Value: selected}},
-			ApplyLabel:       "Search",
-			ResetLabel:       "Reset",
-			HideReset:        browse,
-		}),
-		results,
-		headlessDirectory(browse),
-	)
+			ID: "headless-filters", Label: "Find a headless primitive", ClientNavigation: true, Action: "/headless/",
+			Search:     &ui.FilterSearch{Name: "q", Label: "Search headless primitives", Placeholder: "Search primitives or hooks", Value: search},
+			Facets:     []ui.Facet{{Name: "group", Label: "Family", Options: options, Value: selected}},
+			ApplyLabel: "Search", ResetLabel: "Reset", HideReset: browse,
+		}), results, headlessDirectory(browse))
 }
 
-// headlessDirectory is componentDirectory for the headless primitives.
 func headlessDirectory(browse bool) render.HTML {
 	if !browse {
 		return ""
 	}
-	var groups []render.HTML
-	for _, group := range headlessGroups {
-		var links []render.HTML
-		for _, spec := range group.Specs {
-			links = append(links, ui.Link(ui.LinkConfig{Href: headlessPath(spec.Name), Text: spec.Name}))
+	groups := make([]render.HTML, len(headlessGroups))
+	for i, group := range headlessGroups {
+		links := make([]render.HTML, len(group.Specs))
+		for j, spec := range group.Specs {
+			links[j] = ui.Link(ui.LinkConfig{Href: headlessPath(spec.Name), Text: spec.Name})
 		}
-		groups = append(groups, ui.Collapsible(ui.CollapsibleConfig{Summary: group.Name + " (" + itoa(len(group.Specs)) + ")"},
-			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, links...)))
+		groups[i] = ui.Collapsible(ui.CollapsibleConfig{Summary: group.Name + " (" + itoa(len(group.Specs)) + ")"},
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, links...))
 	}
 	return ui.Section(ui.SectionConfig{Heading: "All primitives", Description: directoryDescription, Compact: true}, groups...)
 }
 
 func matchesHeadless(spec headless.Spec, group, term string) bool {
-	if term == "" {
-		return true
-	}
-	if strings.Contains(componentSearchTerm(spec.Name), term) || strings.Contains(componentSearchTerm(group), term) {
+	if term == "" || strings.Contains(componentSearchTerm(spec.Name), term) || strings.Contains(componentSearchTerm(group), term) {
 		return true
 	}
 	for _, hook := range spec.Hooks {
@@ -211,38 +165,33 @@ func matchesHeadless(spec headless.Spec, group, term string) bool {
 }
 
 func headlessGroupTile(group headlessGroup) render.HTML {
-	var names []string
-	for _, spec := range group.Specs[:min(3, len(group.Specs))] {
-		names = append(names, spec.Name)
+	names := make([]string, min(3, len(group.Specs)))
+	for i := range names {
+		names[i] = group.Specs[i].Name
 	}
 	return ui.Card(ui.CardConfig{
-		ID:      "headless-" + group.ID,
-		Variant: ui.CardOutlined,
-		Href:    "/headless/?group=" + group.ID,
+		ID: "headless-" + group.ID, Variant: ui.CardOutlined, Href: "/headless/?group=" + group.ID,
 		Header: ui.Cluster(ui.ClusterConfig{Align: ui.AlignCenter, Justify: ui.JustifyBetween},
-			ui.Icon(group.Icon, ui.IconConfig{Size: "26"}),
-			ui.Muted(render.Text(itoa(len(group.Specs)))),
-		),
+			ui.Icon(group.Icon, ui.IconConfig{Size: "26"}), ui.Muted(render.Text(itoa(len(group.Specs))))),
 	}, ui.Stack(ui.StackConfig{Gap: ui.GapXS, TrimMargins: true},
 		html.Heading(html.HeadingConfig{Level: 2}, render.Text(group.Name)),
-		ui.Muted(render.Text(strings.Join(names, ", "))),
-	))
+		ui.Muted(render.Text(strings.Join(names, ", ")))))
+}
+
+func pluralCount(n int, singular, plural string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+	return fmt.Sprintf("%d %s", n, plural)
 }
 
 func headlessSpecSummary(spec headless.Spec) string {
 	if guide, ok := headlessGuides[spec.Name]; ok && guide.Summary != "" {
 		return guide.Summary
 	}
-	parts := fmt.Sprintf("%d parts", len(spec.Anatomy))
-	if len(spec.Anatomy) == 1 {
-		parts = "1 part"
-	}
+	parts := pluralCount(len(spec.Anatomy), "part", "parts")
 	if len(spec.Hooks) == 0 {
 		return parts + " · pure semantic markup"
 	}
-	hooks := fmt.Sprintf("%d behavior hooks", len(spec.Hooks))
-	if len(spec.Hooks) == 1 {
-		hooks = "1 behavior hook"
-	}
-	return parts + " · " + hooks
+	return parts + " · " + pluralCount(len(spec.Hooks), "behavior hook", "behavior hooks")
 }

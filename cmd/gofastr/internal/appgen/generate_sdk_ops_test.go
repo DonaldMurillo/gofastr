@@ -1,10 +1,9 @@
 package appgen
 
 import (
+	"github.com/DonaldMurillo/gofastr/framework"
 	"strings"
 	"testing"
-
-	"github.com/DonaldMurillo/gofastr/framework"
 )
 
 // sdkReadmeFixture builds a one-entity SDK spec whose only field f is

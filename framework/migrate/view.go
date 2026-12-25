@@ -35,18 +35,15 @@ func (v View) render(dialect Dialect) (up, down string) {
 		panic(fmt.Sprintf("migrate: view name %q is not a valid SQL identifier: %v", v.Name, err))
 	}
 	name = ddlIdent(name)
-	kind := "VIEW"
-	materialized := v.Materialized && dialect == DialectPostgres
+	kind, materialized := "VIEW", v.Materialized && dialect == DialectPostgres
 	if materialized {
 		kind = "MATERIALIZED VIEW"
 	}
 	down = fmt.Sprintf("DROP %s IF EXISTS %s", kind, name)
 	if dialect == DialectPostgres && !materialized {
-		up = fmt.Sprintf("CREATE OR REPLACE VIEW %s AS %s", name, v.Select)
-		return up, down
+		return fmt.Sprintf("CREATE OR REPLACE VIEW %s AS %s", name, v.Select), down
 	}
-	up = fmt.Sprintf("%s;\nCREATE %s %s AS %s", down, kind, name, v.Select)
-	return up, down
+	return fmt.Sprintf("%s;\nCREATE %s %s AS %s", down, kind, name, v.Select), down
 }
 
 func (v View) routine(dialect Dialect) Routine {
@@ -61,14 +58,10 @@ func (v View) ToEntity() *entity.Entity {
 	if len(v.Columns) == 0 {
 		return nil
 	}
-	fields := make([]schema.Field, 0, len(v.Columns))
+	fields := make([]schema.Field, len(v.Columns))
 	var pk []string
-	for _, c := range v.Columns {
-		fields = append(fields, schema.Field{
-			Name:    c.Name,
-			Type:    c.Type,
-			RawType: c.RawType,
-		})
+	for i, c := range v.Columns {
+		fields[i] = schema.Field{Name: c.Name, Type: c.Type, RawType: c.RawType}
 		if c.PrimaryKey {
 			pk = append(pk, c.Name)
 		}
@@ -77,18 +70,10 @@ func (v View) ToEntity() *entity.Entity {
 		panic(fmt.Sprintf("migrate: view %q declares Columns but no PrimaryKey column: mark its key columns PrimaryKey: true (the id the ORM reads), or drop Columns to keep the view migration-only", v.Name))
 	}
 	timestamps := false
-	ent := &entity.Entity{Config: entity.EntityConfig{
-		Name:       v.Name,
-		Table:      v.Name,
-		Fields:     fields,
-		PrimaryKey: pk,
-		Unmanaged:  true,
-		Timestamps: &timestamps,
-		Scope:      &entity.ScopeConfig{},
-		Pagination: &entity.PaginationConfig{},
-		Exposure:   &entity.ExposureConfig{},
+	return &entity.Entity{Config: entity.EntityConfig{
+		Name: v.Name, Table: v.Name, Fields: fields, PrimaryKey: pk, Unmanaged: true,
+		Timestamps: &timestamps, Scope: &entity.ScopeConfig{}, Pagination: &entity.PaginationConfig{}, Exposure: &entity.ExposureConfig{},
 	}}
-	return ent
 }
 
 // applyViews runs every view's Up at boot, a view after the views it
@@ -140,6 +125,19 @@ func pgClearView(ctx context.Context, tx *sql.Tx, v View, dependents []View) err
 	return nil
 }
 
+func pgRecreateView(ctx context.Context, tx *sql.Tx, dependents []View, up, down string) error {
+	for _, d := range slices.Backward(dependents) {
+		if err := pgDropView(ctx, tx, d); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, down); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, strings.Replace(up, "CREATE OR REPLACE VIEW", "CREATE VIEW", 1))
+	return err
+}
+
 // pgReplaceView runs a plain Postgres view's CREATE OR REPLACE VIEW and, when
 // Postgres refuses it, drops the view and creates it again.
 func pgReplaceView(ctx context.Context, tx *sql.Tx, v View, dependents []View) error {
@@ -156,64 +154,46 @@ func pgReplaceView(ctx context.Context, tx *sql.Tx, v View, dependents []View) e
 		return err
 	}
 	return fwdb.InSavepoint(ctx, tx, func(ctx context.Context, tx *sql.Tx) error {
-		recreate := func() error {
-			for _, d := range slices.Backward(dependents) {
-				if err := pgDropView(ctx, tx, d); err != nil {
-					return err
-				}
-			}
-			if _, err := tx.ExecContext(ctx, down); err != nil {
-				return err
-			}
-			_, err := tx.ExecContext(ctx, strings.Replace(up, "CREATE OR REPLACE VIEW", "CREATE VIEW", 1))
-			return err
-		}
-		if err := recreate(); err != nil {
+		if err := pgRecreateView(ctx, tx, dependents, up, down); err != nil {
 			return fmt.Errorf("%w (dropping the view to recreate it also failed: %v)", replaceErr, err)
 		}
 		return nil
 	})
 }
 
-// pgLiveViewKind returns "v", "m", or "" for the live relation named like v.
-func pgLiveViewKind(ctx context.Context, q execQueryer, v View) (string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT relkind::text FROM pg_class WHERE oid = to_regclass($1) AND relkind IN ('v', 'm')`, ddlIdent(v.Name))
-	if err != nil {
-		return "", fmt.Errorf("read the live kind: %w", err)
-	}
-	defer rows.Close()
+// pgLiveViewDrop returns the Postgres DROP statement for the live relation named
+// like v (empty if none exists) and whether the live relation is materialized.
+func pgLiveViewDrop(ctx context.Context, q execQueryer, v View) (dropSQL string, liveMat bool, err error) {
 	kind := ""
-	if rows.Next() {
-		if err := rows.Scan(&kind); err != nil {
-			return "", fmt.Errorf("read the live kind: %w", err)
-		}
+	err = forEachRow(ctx, q, `SELECT relkind::text FROM pg_class WHERE oid = to_regclass($1) AND relkind IN ('v', 'm')`, []any{ddlIdent(v.Name)}, func(rows *sql.Rows) error {
+		return rows.Scan(&kind)
+	})
+	if err != nil {
+		return "", false, fmt.Errorf("read the live kind: %w", err)
 	}
-	return kind, rows.Err()
+	if kind == "" {
+		return "", false, nil
+	}
+	as := v
+	as.Materialized = kind == "m"
+	_, down := as.render(DialectPostgres)
+	return down, as.Materialized, nil
 }
 
 func pgStaleViewKind(ctx context.Context, q execQueryer, v View) (string, error) {
-	live, err := pgLiveViewKind(ctx, q, v)
-	if err != nil || live == "" {
+	dropSQL, liveMat, err := pgLiveViewDrop(ctx, q, v)
+	if err != nil || dropSQL == "" || liveMat == v.Materialized {
 		return "", err
 	}
-	other := v
-	other.Materialized = live == "m"
-	if other.Materialized == v.Materialized {
-		return "", nil
-	}
-	_, down := other.render(DialectPostgres)
-	return down, nil
+	return dropSQL, nil
 }
 
 func pgDropView(ctx context.Context, exec execQueryer, v View) error {
-	live, err := pgLiveViewKind(ctx, exec, v)
-	if err != nil || live == "" {
+	dropSQL, _, err := pgLiveViewDrop(ctx, exec, v)
+	if err != nil || dropSQL == "" {
 		return err
 	}
-	as := v
-	as.Materialized = live == "m"
-	_, down := as.render(DialectPostgres)
-	_, err = exec.ExecContext(ctx, down)
+	_, err = exec.ExecContext(ctx, dropSQL)
 	return err
 }
 
@@ -280,12 +260,10 @@ func viewDependents(ordered []View) map[string][]View {
 		var walk func(View)
 		walk = func(x View) {
 			for _, d := range x.DependsOn {
-				j, ok := pos[asciicase.Lower(d)]
-				if !ok || reads[j] {
-					continue
+				if j, ok := pos[asciicase.Lower(d)]; ok && !reads[j] {
+					reads[j] = true
+					walk(ordered[j])
 				}
-				reads[j] = true
-				walk(ordered[j])
 			}
 		}
 		walk(v)
@@ -301,16 +279,12 @@ func viewDependents(ordered []View) map[string][]View {
 // topoSortViews orders views so a view comes after the views it depends on;
 // table dependencies are ignored and cycles fall back to name order.
 func topoSortViews(views []View) []View {
-	byName := make(map[string]View, len(views))
-	names := make([]string, 0, len(views))
-	for _, v := range views {
-		byName[asciicase.Lower(v.Name)] = v
-		names = append(names, v.Name)
+	byName, names := make(map[string]View, len(views)), make([]string, len(views))
+	for i, v := range views {
+		byName[asciicase.Lower(v.Name)], names[i] = v, v.Name
 	}
 	sort.Strings(names)
-
-	visited := map[string]bool{}
-	out := make([]View, 0, len(views))
+	visited, out := map[string]bool{}, make([]View, 0, len(views))
 	var visit func(name string)
 	visit = func(name string) {
 		name = asciicase.Lower(name)

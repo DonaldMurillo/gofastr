@@ -42,36 +42,44 @@ func topLevelNames(f *ast.File) []string {
 	for _, d := range f.Decls {
 		switch d := d.(type) {
 		case *ast.FuncDecl:
-			if d.Recv == nil {
-				if d.Name.Name != "init" {
-					out = append(out, d.Name.Name)
-				}
-				continue
+			if d.Recv != nil {
+				out = append(out, astbase.RecvBaseName(d)+"."+d.Name.Name)
+			} else if d.Name.Name != "init" {
+				out = append(out, d.Name.Name)
 			}
-			out = append(out, astbase.RecvBaseName(d)+"."+d.Name.Name)
 		case *ast.GenDecl:
-			for _, s := range d.Specs {
-				switch s := s.(type) {
-				case *ast.TypeSpec:
-					out = append(out, s.Name.Name)
-					if st, ok := s.Type.(*ast.StructType); ok {
-						for _, fld := range st.Fields.List {
-							for _, n := range fieldNames(fld) {
-								out = append(out, s.Name.Name+"."+n)
-							}
-						}
-					}
-				case *ast.ValueSpec:
-					for _, n := range s.Names {
-						if n.Name != "_" {
-							out = append(out, n.Name)
-						}
-					}
+			out = appendGenDeclNames(out, d)
+		}
+	}
+	return slices.Clip(out)
+}
+
+func appendGenDeclNames(out []string, d *ast.GenDecl) []string {
+	for _, s := range d.Specs {
+		switch s := s.(type) {
+		case *ast.TypeSpec:
+			out = append(out, s.Name.Name)
+			if st, ok := s.Type.(*ast.StructType); ok {
+				out = appendStructMemberNames(out, s.Name.Name, st)
+			}
+		case *ast.ValueSpec:
+			for _, n := range s.Names {
+				if n.Name != "_" {
+					out = append(out, n.Name)
 				}
 			}
 		}
 	}
-	return slices.Clip(out)
+	return out
+}
+
+func appendStructMemberNames(out []string, typeName string, st *ast.StructType) []string {
+	for _, fld := range st.Fields.List {
+		for _, n := range fieldNames(fld) {
+			out = append(out, typeName+"."+n)
+		}
+	}
+	return out
 }
 
 func fieldNames(f *ast.Field) []string {

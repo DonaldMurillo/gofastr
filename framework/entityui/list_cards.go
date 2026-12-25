@@ -1,6 +1,7 @@
 package entityui
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
@@ -16,110 +17,113 @@ func (b *ListBuilder) cards(ctx context.Context, s *listState, rows []map[string
 		return ui.EmptyState(b.emptyState(ctx, s))
 	}
 	card := cardFieldsOf(s)
-	allCols := append([]string{card.title, card.subtitle, card.badge}, card.meta...)
-	labels := b.ui.resolveRowLabels(ctx, s, rows, allCols)
-
-	cards := make([]render.HTML, 0, len(rows))
+	labels := b.ui.resolveRowLabels(ctx, s, rows, append([]string{card.title, card.subtitle, card.badge}, card.meta...))
+	cards := make([]render.HTML, len(rows))
 	noLinks := b.noLinks || s.deletedView
 	for i, row := range rows {
-		id := s.m.rowID(row)
-		title := ""
-		if f, ok := s.m.field(card.title); ok {
-			title = b.ui.plainText(ctx, s, labels, f, row, card.title)
-		}
-		if title == "" {
-			title = id
-		}
-		header := []render.HTML{ui.Link(ui.LinkConfig{Href: s.recordHref(id), Text: title, Variant: ui.LinkTitle})}
-		if noLinks {
-			header[0] = render.Text(title)
-		}
-		if card.badge != "" {
-			if f, ok := s.m.field(card.badge); ok && f.Type == schema.Enum {
-				if v := fieldtext.Cell(s.m.rowValue(row, card.badge)); v != "" {
-					header = append(header, ui.StatusBadge(ui.StatusBadgeConfig{
-						Label:   s.m.valueLabel(ctx, card.badge, v),
-						Variant: enumVariant(v),
-					}))
-				}
-			}
-		}
-		var meta []string
-		for _, name := range card.meta {
-			f, ok := s.m.field(name)
-			if !ok {
-				continue
-			}
-			if v := b.ui.plainText(ctx, s, labels, f, row, name); v != "" {
-				meta = append(meta, s.m.label(ctx, name)+": "+v)
-			}
-		}
-		body := render.Text(strings.Join(meta, " · "))
-		desc := ""
-		if card.subtitle != "" {
-			if f, ok := s.m.field(card.subtitle); ok {
-				desc = b.ui.plainText(ctx, s, labels, f, row, card.subtitle)
-			}
-		}
-		var footer render.HTML
-		if s.deletedView {
-			footer = b.deletedActions(ctx, s, row)
-		} else if !noLinks && !b.top {
-			footer = b.rowActions(ctx, s, row, i)
-		}
-		head := ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter}, header...)
-		if desc != "" {
-			head = ui.Stack(ui.StackConfig{Gap: ui.GapXS}, head, ui.Muted(render.Text(desc)))
-		}
-		cards = append(cards, ui.Card(ui.CardConfig{
-			Header: head,
-			Footer: footer,
-		}, html.Span(html.TextConfig{ExtraAttrs: html.Attrs{"data-cui-internal": ""}}, body)))
+		cards[i] = b.renderCard(ctx, s, card, labels, row, i, noLinks)
 	}
 	out := ui.Grid(ui.GridConfig{Min: "20rem", Gap: ui.GapMD}, cards...)
-	if known && pagesFor(total, s.limit) > 1 && !b.top {
-		out = render.Join(out, ui.Pagination(ui.PaginationConfig{
-			Pages:     pagesFor(total, s.limit),
-			Page:      page,
-			Path:      s.path,
-			Query:     s.pagerQuery(),
-			PageParam: s.p.page,
-			Ctx:       ctx,
-		}))
+	if pg := b.paginationConfig(ctx, s, total, known, page); pg != nil {
+		out = render.Join(out, ui.Pagination(*pg))
 	}
 	return out
 }
 
-func cardFieldsOf(s *listState) (out cardFieldSet) {
-	if s.m.d.Card != nil {
-		out.title = s.m.d.Card.Title
-		out.subtitle = s.m.d.Card.Subtitle
-		out.badge = s.m.d.Card.Badge
-		out.meta = s.m.d.Card.Meta
+func (b *ListBuilder) renderCard(ctx context.Context, s *listState, card cardFieldSet, labels labelResolver, row map[string]any, i int, noLinks bool) render.HTML {
+	id := s.m.rowID(row)
+	title := cmp.Or(b.cardPlain(ctx, s, labels, row, card.title), id)
+	titleNode := render.Text(title)
+	if !noLinks {
+		titleNode = ui.Link(ui.LinkConfig{Href: s.recordHref(id), Text: title, Variant: ui.LinkTitle})
 	}
-	if out.title == "" {
-		out.title = s.m.titleField()
+	header := []render.HTML{titleNode}
+	if badge := cardBadge(ctx, s, row, card.badge); badge != "" {
+		header = append(header, badge)
 	}
-	if s.m.d.Card == nil {
-		for _, c := range s.columns {
-			if f, ok := s.m.field(c); ok && f.Type == schema.Enum && c != out.title {
-				out.badge = c
-				break
-			}
+	head := ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter}, header...)
+	if desc := b.cardPlain(ctx, s, labels, row, card.subtitle); desc != "" {
+		head = ui.Stack(ui.StackConfig{Gap: ui.GapXS}, head, ui.Muted(render.Text(desc)))
+	}
+	var footer render.HTML
+	if s.deletedView {
+		footer = b.deletedActions(ctx, s, row)
+	} else if !noLinks && !b.top {
+		footer = b.rowActions(ctx, s, row, i)
+	}
+	body := render.Text(b.cardMetaLine(ctx, s, labels, row, card.meta))
+	return ui.Card(ui.CardConfig{Header: head, Footer: footer}, html.Span(html.TextConfig{ExtraAttrs: html.Attrs{"data-cui-internal": ""}}, body))
+}
+
+func (b *ListBuilder) cardPlain(ctx context.Context, s *listState, labels labelResolver, row map[string]any, field string) string {
+	if field == "" {
+		return ""
+	}
+	if f, ok := s.m.field(field); ok {
+		return b.ui.plainText(ctx, s, labels, f, row, field)
+	}
+	return ""
+}
+
+func cardBadge(ctx context.Context, s *listState, row map[string]any, field string) render.HTML {
+	if field == "" {
+		return ""
+	}
+	f, ok := s.m.field(field)
+	if !ok || f.Type != schema.Enum {
+		return ""
+	}
+	if v := fieldtext.Cell(s.m.rowValue(row, field)); v != "" {
+		return ui.StatusBadge(ui.StatusBadgeConfig{Label: s.m.valueLabel(ctx, field, v), Variant: enumVariant(v)})
+	}
+	return ""
+}
+
+func (b *ListBuilder) cardMetaLine(ctx context.Context, s *listState, labels labelResolver, row map[string]any, fields []string) string {
+	var parts []string
+	for _, name := range fields {
+		if v := b.cardPlain(ctx, s, labels, row, name); v != "" {
+			parts = append(parts, s.m.label(ctx, name)+": "+v)
 		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func cardFieldsOf(s *listState) (out cardFieldSet) {
+	if c := s.m.d.Card; c != nil {
+		out = cardFieldSet{title: c.Title, subtitle: c.Subtitle, badge: c.Badge, meta: c.Meta}
+	}
+	out.title = cmp.Or(out.title, s.m.titleField())
+	if s.m.d.Card == nil {
+		out.badge = defaultCardBadge(s, out.title)
 	}
 	if len(out.meta) == 0 {
-		for _, c := range s.columns {
-			if c == out.title || c == out.subtitle || c == out.badge {
-				continue
-			}
-			out.meta = append(out.meta, c)
-			if len(out.meta) == 3 {
-				break
-			}
-		}
+		out.meta = defaultCardMeta(s, out)
 	}
 	return out
+}
+
+func defaultCardBadge(s *listState, title string) string {
+	for _, c := range s.columns {
+		if f, ok := s.m.field(c); ok && f.Type == schema.Enum && c != title {
+			return c
+		}
+	}
+	return ""
+}
+
+func defaultCardMeta(s *listState, out cardFieldSet) []string {
+	var meta []string
+	for _, c := range s.columns {
+		if c == out.title || c == out.subtitle || c == out.badge {
+			continue
+		}
+		meta = append(meta, c)
+		if len(meta) == 3 {
+			break
+		}
+	}
+	return meta
 }
 
 type cardFieldSet struct {

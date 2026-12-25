@@ -13,18 +13,19 @@ type spy struct {
 func (*spy) Helper()                 {}
 func (s *spy) Errorf(string, ...any) { s.failed++ }
 
-// This package reads files, so it is not sealed itself.
-func TestSealedRefusesAnImportOutsideTheList(t *testing.T) {
+func checkSealed(t *testing.T, want int, extra ...string) {
+	t.Helper()
 	s := &spy{TB: t}
-	Sealed(s, "go/ast", "go/parser", "go/token", "path/filepath", "testing")
-	if s.failed != 1 {
-		t.Errorf("os is imported and not allowed: %d refusals, want 1", s.failed)
+	Sealed(s, extra...)
+	if s.failed != want {
+		t.Errorf("got %d refusals, want %d (extra=%v)", s.failed, want, extra)
 	}
-	s = &spy{TB: t}
-	Sealed(s, "go/ast", "go/parser", "go/token", "os", "path/filepath", "testing")
-	if s.failed != 0 {
-		t.Errorf("every import is allowed: %d refusals, want 0", s.failed)
-	}
+}
+
+func TestSealedRefusesAnImportOutsideTheList(t *testing.T) {
+	base := []string{"go/ast", "go/parser", "go/token", "path/filepath", "testing"}
+	checkSealed(t, 1, base...)
+	checkSealed(t, 0, append(base, "os")...)
 	for _, reach := range []string{"database/sql", "net/http", "os", module + "framework", module + "framework/db"} {
 		if slices.Contains(Allowed, reach) {
 			t.Errorf("Allowed holds %s", reach)
@@ -41,16 +42,8 @@ func TestSealedRefusesWhatReadsTheEnvironment(t *testing.T) {
 	} {
 		t.Run(dir, func(t *testing.T) {
 			t.Chdir("testdata/" + dir)
-			s := &spy{TB: t}
-			Sealed(s)
-			if s.failed != len(want) {
-				t.Errorf("%d refusals, want %d for %v", s.failed, len(want), want)
-			}
-			s = &spy{TB: t}
-			Sealed(s, want...)
-			if s.failed != 0 {
-				t.Errorf("%v is allowed: %d refusals, want 0", want, s.failed)
-			}
+			checkSealed(t, len(want))
+			checkSealed(t, 0, want...)
 		})
 	}
 }

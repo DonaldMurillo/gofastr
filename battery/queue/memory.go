@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"sort"
 	"sync"
 	"time"
 
@@ -16,7 +15,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
-const defaultHandlerTimeout = 30 * time.Second
+const (
+	defaultHandlerTimeout = 30 * time.Second
+	maxDeadJobs           = 1000
+)
 
 // MemoryQueueOption is a functional option for NewMemoryQueue.
 type MemoryQueueOption func(*MemoryQueue)
@@ -67,28 +69,22 @@ type MemoryQueue struct {
 	handlers       map[string]Handler
 	wg             sync.WaitGroup
 	mu             sync.RWMutex
-
-	gate func(jobType string) bool
-
-	moveMu sync.RWMutex
+	gate           func(jobType string) bool
+	moveMu         sync.RWMutex
 
 	pmu     sync.Mutex
 	cond    *sync.Cond
 	pending pendingHeap
 	seq     uint64
 	closed  bool
-
-	now func() time.Time
-
-	wake   *time.Timer
-	wakeAt time.Time
-
-	held map[uniqueSlot]struct{}
+	now     func() time.Time
+	wake    *time.Timer
+	wakeAt  time.Time
+	held    map[uniqueSlot]struct{}
 
 	inflightMu sync.Mutex
 	inflight   map[string]Job
-
-	running []*runningJob
+	running    []*runningJob
 
 	deadMu  sync.Mutex
 	dead    []deadJob
@@ -96,10 +92,8 @@ type MemoryQueue struct {
 
 	eraseName       string
 	unregisterErase func()
-
-	replayEnqueued func()
-
-	eraseScanned func()
+	replayEnqueued  func()
+	eraseScanned    func()
 }
 
 type runningJob struct {
@@ -115,16 +109,12 @@ type deadJob struct {
 
 type uniqueSlot struct{ jobType, key string }
 
-const maxDeadJobs = 1000
-
 type pendingJob struct {
 	job Job
 	seq uint64
 }
 
-type pendingHeap struct {
-	items []pendingJob
-}
+type pendingHeap struct{ items []pendingJob }
 
 func (h pendingHeap) Len() int { return len(h.items) }
 func (h pendingHeap) Less(i, j int) bool {
@@ -136,10 +126,10 @@ func (h pendingHeap) Less(i, j int) bool {
 func (h pendingHeap) Swap(i, j int) { h.items[i], h.items[j] = h.items[j], h.items[i] }
 func (h *pendingHeap) Push(x any)   { h.items = append(h.items, x.(pendingJob)) }
 func (h *pendingHeap) Pop() any {
-	n := len(h.items)
-	x := h.items[n-1]
-	h.items[n-1] = pendingJob{}
-	h.items = h.items[:n-1]
+	n := len(h.items) - 1
+	x := h.items[n]
+	h.items[n] = pendingJob{}
+	h.items = h.items[:n]
 	return x
 }
 
@@ -182,9 +172,7 @@ func NewMemoryQueue(workers int, opts ...MemoryQueueOption) *MemoryQueue {
 		opt(q)
 	}
 	q.eraseName, q.unregisterErase = datexport.RegisterStoreEraser(datexport.StoreEraser{
-		Name:   "queue_memory",
-		Source: "queue",
-		Erase:  q.eraseUser,
+		Name: "queue_memory", Source: "queue", Erase: q.eraseUser,
 	})
 	return q
 }
@@ -201,6 +189,23 @@ func (q *MemoryQueue) eraseUser(_ context.Context, userID string, dryRun bool) (
 	q.deadMu.Lock()
 	defer q.deadMu.Unlock()
 
+	gone := q.erasePendingLocked(userID, dryRun)
+	if q.eraseScanned != nil {
+		q.eraseScanned()
+	}
+	gone = append(gone, q.eraseActiveLocked(userID, dryRun)...)
+	n := len(gone) + q.eraseDeadLocked(userID, dryRun)
+	if !dryRun {
+		for _, job := range gone {
+			if job.UniqueKey != "" {
+				delete(q.held, uniqueSlot{job.Type, job.UniqueKey})
+			}
+		}
+	}
+	return n, nil
+}
+
+func (q *MemoryQueue) erasePendingLocked(userID string, dryRun bool) []Job {
 	var gone []Job
 	kept := make([]pendingJob, 0, len(q.pending.items))
 	for _, pj := range q.pending.items {
@@ -214,10 +219,11 @@ func (q *MemoryQueue) eraseUser(_ context.Context, userID string, dryRun bool) (
 		q.pending.items = kept
 		heap.Init(&q.pending)
 	}
-	if q.eraseScanned != nil {
-		q.eraseScanned()
-	}
+	return gone
+}
 
+func (q *MemoryQueue) eraseActiveLocked(userID string, dryRun bool) []Job {
+	var gone []Job
 	for _, id := range slices.Sorted(maps.Keys(q.inflight)) {
 		if job := q.inflight[id]; job.UserID == userID {
 			gone = append(gone, job)
@@ -234,62 +240,51 @@ func (q *MemoryQueue) eraseUser(_ context.Context, userID string, dryRun bool) (
 			}
 		}
 	}
+	return gone
+}
 
-	n := len(gone)
-	keptDead := make([]deadJob, 0, len(q.dead))
+func (q *MemoryQueue) eraseDeadLocked(userID string, dryRun bool) int {
+	n := 0
+	kept := make([]deadJob, 0, len(q.dead))
 	for _, d := range q.dead {
 		if d.job.UserID == userID {
 			n++
 		} else {
-			keptDead = append(keptDead, d)
+			kept = append(kept, d)
 		}
 	}
 	if !dryRun {
-		q.dead = keptDead
-		for _, job := range gone {
-			if job.UniqueKey != "" {
-				delete(q.held, uniqueSlot{job.Type, job.UniqueKey})
-			}
-		}
+		q.dead = kept
 	}
-	return n, nil
+	return n
 }
 
 // RegisterHandler registers a handler function for a given job type.
 func (q *MemoryQueue) RegisterHandler(jobType string, handler Handler) {
 	q.mu.Lock()
-	defer q.mu.Unlock()
 	q.handlers[jobType] = handler
+	q.mu.Unlock()
 }
 
 // SetGate installs a gate checked before each job runs.
 func (q *MemoryQueue) SetGate(gate func(jobType string) bool) {
 	q.mu.Lock()
-	defer q.mu.Unlock()
 	q.gate = gate
+	q.mu.Unlock()
 }
 
 // Start launches the shared workers and one goroutine per lane worker.
 func (q *MemoryQueue) Start() {
-	for i := 0; i < q.workers; i++ {
+	for range q.workers {
 		q.wg.Add(1)
 		go q.worker("")
 	}
-	for _, lane := range q.sortedLanes() {
-		for i := 0; i < q.laneWorkers[lane]; i++ {
+	for _, lane := range slices.Sorted(maps.Keys(q.laneWorkers)) {
+		for range q.laneWorkers[lane] {
 			q.wg.Add(1)
 			go q.worker(lane)
 		}
 	}
-}
-
-func (q *MemoryQueue) sortedLanes() []string {
-	lanes := make([]string, 0, len(q.laneWorkers))
-	for lane := range q.laneWorkers {
-		lanes = append(lanes, lane)
-	}
-	sort.Strings(lanes)
-	return lanes
 }
 
 func (q *MemoryQueue) worker(lane string) {
@@ -307,18 +302,15 @@ func (q *MemoryQueue) waitAndPop(lane string) (*runningJob, bool) {
 	q.pmu.Lock()
 	defer q.pmu.Unlock()
 	for {
-		pj, nextDue, ok := q.pending.removeMatching(matchLane(lane), q.now())
-		if ok {
+		if pj, nextDue, ok := q.pending.removeMatching(matchLane(lane), q.now()); ok {
 			rj := &runningJob{job: pj.job}
 			q.inflightMu.Lock()
 			q.running = append(q.running, rj)
 			q.inflightMu.Unlock()
 			return rj, true
-		}
-		if q.closed {
+		} else if q.closed {
 			return nil, false
-		}
-		if !nextDue.IsZero() {
+		} else if !nextDue.IsZero() {
 			q.armWakeLocked(nextDue)
 		}
 		q.cond.Wait()
@@ -360,10 +352,7 @@ func matchTypes(types []string) func(Job) bool {
 	for _, t := range types {
 		set[t] = struct{}{}
 	}
-	return func(j Job) bool {
-		_, ok := set[j.Type]
-		return ok
-	}
+	return func(j Job) bool { _, ok := set[j.Type]; return ok }
 }
 
 func (q *MemoryQueue) settleRunning(rj *runningJob, settle func()) {
@@ -380,28 +369,33 @@ func (q *MemoryQueue) settleRunning(rj *runningJob, settle func()) {
 	}
 }
 
+func (q *MemoryQueue) logDeadLetter(job Job, err error) {
+	q.logger.Error("queue: job dead-lettered",
+		"job_id", textsafe.ScrubControlBytes(job.ID),
+		"job_type", textsafe.ScrubControlBytes(job.Type),
+		"attempt", job.Attempts,
+		"max_attempts", job.MaxAttempts,
+		"err", scrubErr(err))
+}
+
 func (q *MemoryQueue) processJob(rj *runningJob) {
 	job := rj.job
 	q.mu.RLock()
 	handler, ok := q.handlers[job.Type]
 	gate := q.gate
 	q.mu.RUnlock()
-
 	if !ok {
 		q.settleRunning(rj, func() {
 			q.logger.Error("queue: no handler registered; job dead-lettered",
-				"job_id", textsafe.ScrubControlBytes(job.ID),
-				"job_type", textsafe.ScrubControlBytes(job.Type))
+				"job_id", textsafe.ScrubControlBytes(job.ID), "job_type", textsafe.ScrubControlBytes(job.Type))
 			q.retainDead(job)
 		})
 		return
 	}
-
 	if gate != nil && !gateAllows(q.logger, gate, job.Type, job.ID) {
 		q.settleRunning(rj, func() { q.deferGated(job) })
 		return
 	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), q.handlerTimeout)
 	defer cancel()
 	err := q.awaitHandler(ctx, handler, job)
@@ -409,67 +403,40 @@ func (q *MemoryQueue) processJob(rj *runningJob) {
 		q.settleRunning(rj, func() { q.release(job) })
 		return
 	}
-	q.settleRunning(rj, func() {
-		job.Attempts++
-		jobID := textsafe.ScrubControlBytes(job.ID)
-		jobType := textsafe.ScrubControlBytes(job.Type)
-		q.logger.Warn("queue: handler failed",
-			"job_id", jobID,
-			"job_type", jobType,
-			"attempt", job.Attempts,
-			"max_attempts", job.MaxAttempts,
-			"err", scrubErr(err))
-		now := q.now()
-		next, dead := retryAt(job, err, now, 0)
-		if !dead && next.After(now) {
-			job.ScheduledAt = next
-		}
-		if !dead {
-			if enqErr := q.requeue(context.Background(), job); enqErr != nil {
-				q.logger.Error("queue: job dead-lettered",
-					"job_id", jobID,
-					"job_type", jobType,
-					"attempt", job.Attempts,
-					"max_attempts", job.MaxAttempts,
-					"err", scrubErr(enqErr))
-				q.retainDead(job)
-			}
-		} else {
-			q.logger.Error("queue: job dead-lettered",
-				"job_id", jobID,
-				"job_type", jobType,
-				"attempt", job.Attempts,
-				"max_attempts", job.MaxAttempts,
-				"err", scrubErr(err))
-			q.retainDead(job)
-		}
-	})
+	q.settleRunning(rj, func() { q.settleMemoryFailure(job, err) })
 }
 
 func (q *MemoryQueue) awaitHandler(ctx context.Context, handler Handler, job Job) error {
-	type outcome struct{ err error }
-	done := make(chan outcome, 1)
 	job.Payload = slices.Clone(job.Payload)
-	go func() { done <- outcome{invokeRecovering(ctx, q.logger, handler, job)} }()
-	timer := time.NewTimer(q.handlerTimeout)
-	defer timer.Stop()
-	select {
-	case r := <-done:
-		return r.err
-	case <-timer.C:
-		return fmt.Errorf("queue: handler for %q exceeded its %s budget (context cancelled; job retried)",
-			job.Type, q.handlerTimeout)
+	return invokeWithTimeout(ctx, q.logger, handler, job, q.handlerTimeout,
+		"queue: handler for %q exceeded its %s budget (context cancelled; job retried)")
+}
+
+func (q *MemoryQueue) settleMemoryFailure(job Job, err error) {
+	job.Attempts++
+	q.logger.Warn("queue: handler failed",
+		"job_id", textsafe.ScrubControlBytes(job.ID), "job_type", textsafe.ScrubControlBytes(job.Type),
+		"attempt", job.Attempts, "max_attempts", job.MaxAttempts, "err", scrubErr(err))
+	now := q.now()
+	next, dead := retryAt(job, err, now, 0)
+	if !dead && next.After(now) {
+		job.ScheduledAt = next
 	}
+	if !dead {
+		if enqErr := q.requeue(context.Background(), job); enqErr != nil {
+			q.logDeadLetter(job, enqErr)
+			q.retainDead(job)
+		}
+		return
+	}
+	q.logDeadLetter(job, err)
+	q.retainDead(job)
 }
 
 // Enqueue adds a job to the priority-ordered pending store.
-func (q *MemoryQueue) Enqueue(ctx context.Context, job Job) error {
-	return q.enqueue(ctx, job, true)
-}
+func (q *MemoryQueue) Enqueue(ctx context.Context, job Job) error { return q.enqueue(ctx, job, true) }
 
-func (q *MemoryQueue) requeue(ctx context.Context, job Job) error {
-	return q.enqueue(ctx, job, false)
-}
+func (q *MemoryQueue) requeue(ctx context.Context, job Job) error { return q.enqueue(ctx, job, false) }
 
 func (q *MemoryQueue) enqueue(ctx context.Context, job Job, acquire bool) error {
 	select {
@@ -580,8 +547,9 @@ func (q *MemoryQueue) Ack(_ context.Context, job Job) error {
 	return nil
 }
 
-// counter and re-enqueues the job when retries remain, otherwise retains it
-// as terminally failed in the dead-letter set.
+// Nack records a failed attempt for a manually dequeued job: it increments the
+// attempt counter and re-enqueues the job when retries remain, otherwise
+// retains it as terminally failed in the dead-letter set.
 func (q *MemoryQueue) Nack(ctx context.Context, job Job) error {
 	q.moveMu.RLock()
 	defer q.moveMu.RUnlock()
@@ -595,12 +563,7 @@ func (q *MemoryQueue) Nack(ctx context.Context, job Job) error {
 		return nil
 	}
 	if err := q.requeue(ctx, stored); err != nil {
-		q.logger.Error("queue: job dead-lettered",
-			"job_id", textsafe.ScrubControlBytes(stored.ID),
-			"job_type", textsafe.ScrubControlBytes(stored.Type),
-			"attempt", stored.Attempts,
-			"max_attempts", stored.MaxAttempts,
-			"err", scrubErr(err))
+		q.logDeadLetter(stored, err)
 		q.retainDead(stored)
 		return err
 	}
@@ -625,9 +588,8 @@ func (q *MemoryQueue) retainDead(job Job) {
 	}
 	q.dead = append(q.dead, entry)
 	if len(q.dead) > maxDeadJobs {
-		drop := len(q.dead) - maxDeadJobs
 		kept := make([]deadJob, maxDeadJobs)
-		copy(kept, q.dead[drop:])
+		copy(kept, q.dead[len(q.dead)-maxDeadJobs:])
 		q.dead = kept
 	}
 }
@@ -690,16 +652,13 @@ func (q *MemoryQueue) ReplayJob(ctx context.Context, jobID string) (bool, error)
 			q.unclaimDeadForReplay(gen)
 		}
 	}()
-
-	job.Attempts = 0
-	job.ScheduledAt = q.now()
+	job.Attempts, job.ScheduledAt = 0, q.now()
 	if err := q.Enqueue(ctx, job); err != nil {
 		return false, err
 	}
 	if q.replayEnqueued != nil {
 		q.replayEnqueued()
 	}
-
 	q.retireDeadGen(gen)
 	retired = true
 	return true, nil
@@ -740,10 +699,9 @@ func (q *MemoryQueue) retireDeadGen(gen uint64) {
 }
 
 var (
-	_ Queue      = (*MemoryQueue)(nil)
-	_ Browsable  = (*MemoryQueue)(nil)
-	_ Replayable = (*MemoryQueue)(nil)
-
+	_ Queue          = (*MemoryQueue)(nil)
+	_ Browsable      = (*MemoryQueue)(nil)
+	_ Replayable     = (*MemoryQueue)(nil)
 	_ ReplayReporter = (*MemoryQueue)(nil)
 )
 

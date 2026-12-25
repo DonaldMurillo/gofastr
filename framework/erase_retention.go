@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
-	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
@@ -123,33 +122,31 @@ func (a *App) identityHeldByOther(ctx context.Context, dialect migrate.Dialect, 
 		return true, errors.New("no resolver")
 	}
 	phys, exists, err := physicalTable(ctx, a.DB, r.Table, dialect, false)
-	if err != nil {
-		return true, err
+	if err != nil || !exists {
+		return err != nil, err
 	}
-	if !exists {
-		return false, nil
-	}
-	qID := query.QuoteFolded(query.MustIdent(r.IDColumn))
-	qVal := query.QuoteFolded(query.MustIdent(r.ValueColumn))
 	// Identifiers are validated and quoted; no value enters the text.
-	rows, err := a.DB.QueryContext(ctx, fmt.Sprintf(`SELECT %s, %s FROM %s`, qID, qVal, quotePhysical(phys)))
+	rows, err := a.DB.QueryContext(ctx, fmt.Sprintf(`SELECT %s, %s FROM %s`, qident(r.IDColumn), qident(r.ValueColumn), quotePhysical(phys)))
 	if err != nil {
 		return true, err
 	}
 	defer rows.Close()
+	return scanOtherIdentityHolder(rows, r.Canonicalize, val, userID)
+}
+
+func scanOtherIdentityHolder(rows *sql.Rows, canonicalize func(string) string, val, userID string) (bool, error) {
 	for rows.Next() {
 		var id, v sql.NullString
 		if err := rows.Scan(&id, &v); err != nil {
 			return true, err
 		}
-		// Resolution skips a NULL or empty value; so does this.
 		if id.String == userID || !v.Valid || v.String == "" {
 			continue
 		}
 		if strings.EqualFold(v.String, val) {
 			return true, nil
 		}
-		match, panicked := foldsTo(r.Canonicalize, v.String, val)
+		match, panicked := foldsTo(canonicalize, v.String, val)
 		if panicked {
 			return true, errors.New("the resolver's Canonicalize panicked")
 		}
@@ -318,6 +315,32 @@ func (a *App) retainedPlans(ctx context.Context, dialect migrate.Dialect, tenant
 	}
 }
 
+func runStorePlan(ctx context.Context, s datexport.StoreEraser, plan storePlan, dryRun bool) (int, error) {
+	total := 0
+	for i, run := range plan.runs {
+		u, ok := run.current(i > 0)
+		if !ok {
+			continue
+		}
+		n, err := runStoreEraser(ctx, s, u, dryRun)
+		if err != nil {
+			return 0, err
+		}
+		if s.EraseResolved == nil {
+			return total + n, nil // an id-keyed store needs one run
+		}
+		if dryRun && i > 0 {
+			idOnly, err := runStoreEraser(ctx, s, datexport.ErasedUser{ID: u.ID}, true)
+			if err != nil {
+				return 0, err
+			}
+			n = max(n-idOnly, 0)
+		}
+		total += n
+	}
+	return total, nil
+}
+
 // eraseStores runs every store eraser by its plan and reports each
 // store's error. A dry run counts what is keyed by the user id once: a
 // further run's count is less the id-only count.
@@ -325,32 +348,7 @@ func (a *App) eraseStores(ctx context.Context, dryRun bool, rep *EraseReport, pl
 	var failed []string
 	for _, s := range datexport.AllStoreErasers() {
 		plan := planFor(s)
-		total := 0
-		var err error
-		for i, run := range plan.runs {
-			u, ok := run.current(i > 0)
-			if !ok {
-				continue
-			}
-			n, uerr := runStoreEraser(ctx, s, u, dryRun)
-			if uerr != nil {
-				err = uerr
-				break
-			}
-			if s.EraseResolved == nil {
-				total += n
-				break // an id-keyed store needs one run
-			}
-			if dryRun && i > 0 {
-				idOnly, ierr := runStoreEraser(ctx, s, datexport.ErasedUser{ID: u.ID}, true)
-				if ierr != nil {
-					err = ierr
-					break
-				}
-				n = max(n-idOnly, 0)
-			}
-			total += n
-		}
+		total, err := runStorePlan(ctx, s, plan, dryRun)
 		done(s, err, plan)
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("%s (%v)", s.Name, err))
@@ -377,12 +375,7 @@ func (a *App) eraseStores(ctx context.Context, dryRun bool, rep *EraseReport, pl
 // never written back, so a row a concurrent retry removed stays removed.
 // Expired rows go first.
 func (a *App) updateRetention(ctx context.Context, dialect migrate.Dialect, tenant string, user datexport.ErasedUser, outcome map[string]storeOutcome) error {
-	var failed []string
-	for name, o := range outcome {
-		if o.err != nil && len(user.Identities) > 0 {
-			failed = append(failed, name)
-		}
-	}
+	failed := failedRetentionStores(outcome, user.Identities)
 	_, exists, err := physicalTable(ctx, a.DB, eraseIdentitiesTable, dialect, false)
 	if err != nil {
 		return err
@@ -404,6 +397,30 @@ func (a *App) updateRetention(ctx context.Context, dialect migrate.Dialect, tena
 	if _, err := tx.ExecContext(ctx, `DELETE FROM `+eraseIdentitiesTable+` WHERE expires_at < $1`, now.Unix()); err != nil {
 		return err
 	}
+	if err := deleteClearedRetention(ctx, tx, tenant, user.ID, outcome); err != nil {
+		return err
+	}
+	if err := insertFailedRetention(ctx, tx, tenant, user, failed, now.Add(keptIdentitiesFor).Unix()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func failedRetentionStores(outcome map[string]storeOutcome, identities map[datexport.IdentityKind]string) []string {
+	if len(identities) == 0 {
+		return nil
+	}
+	var failed []string
+	for name, o := range outcome {
+		if o.err != nil {
+			failed = append(failed, name)
+		}
+	}
+	slices.Sort(failed)
+	return failed
+}
+
+func deleteClearedRetention(ctx context.Context, tx *sql.Tx, tenant, userID string, outcome map[string]storeOutcome) error {
 	for _, name := range slices.Sorted(maps.Keys(outcome)) {
 		o := outcome[name]
 		if o.err != nil || o.incomplete {
@@ -411,23 +428,27 @@ func (a *App) updateRetention(ctx context.Context, dialect migrate.Dialect, tena
 		}
 		for _, r := range o.read {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+eraseIdentitiesTable+` WHERE tenant = $1 AND user_id = $2 AND store = $3 AND kind = $4 AND value = $5`,
-				tenant, user.ID, name, int64(r.kind), r.value); err != nil {
+				tenant, userID, name, int64(r.kind), r.value); err != nil {
 				return err
 			}
 		}
 	}
-	slices.Sort(failed)
+	return nil
+}
+
+func insertFailedRetention(ctx context.Context, tx *sql.Tx, tenant string, user datexport.ErasedUser, failed []string, expiresAt int64) error {
+	kinds := slices.Sorted(maps.Keys(user.Identities))
 	for _, name := range failed {
-		for _, kind := range slices.Sorted(maps.Keys(user.Identities)) {
+		for _, kind := range kinds {
 			if v := user.Identities[kind]; v != "" {
 				if _, err := tx.ExecContext(ctx, `INSERT INTO `+eraseIdentitiesTable+` (tenant, user_id, store, kind, value, expires_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
-					tenant, user.ID, name, int64(kind), v, now.Add(keptIdentitiesFor).Unix()); err != nil {
+					tenant, user.ID, name, int64(kind), v, expiresAt); err != nil {
 					return err
 				}
 			}
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // SweepErasureRetention deletes every kept erasure identity past its

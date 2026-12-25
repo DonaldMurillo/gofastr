@@ -131,6 +131,15 @@ func newAnalyzer(pass *analysis.Pass) *analyzer {
 }
 
 func (a *analyzer) resolveFamily(fun ast.Expr) *family {
+	if sel, ok := ast.Unparen(fun).(*ast.SelectorExpr); ok {
+		if _, ok := sel.X.(*ast.Ident); !ok {
+			return nil
+		}
+	}
+	return a.resolveAnyFamily(fun)
+}
+
+func (a *analyzer) resolveAnyFamily(fun ast.Expr) *family {
 	fn := astx.Callee(a.pass, fun)
 	if fn == nil {
 		return nil
@@ -1097,9 +1106,9 @@ func (a *analyzer) handlerFamilyOf(e ast.Expr) *family {
 	}
 	expr := ast.Unparen(e)
 	if call, ok := expr.(*ast.CallExpr); ok {
-		return a.resolveFamily(call.Fun)
+		return a.resolveAnyFamily(call.Fun)
 	}
-	return a.resolveFamily(expr)
+	return a.resolveAnyFamily(expr)
 }
 
 func quietBit(quiet uint64, idx int) bool { return idx >= 0 && idx < 64 && quiet&(1<<idx) != 0 }

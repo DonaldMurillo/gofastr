@@ -1,18 +1,12 @@
 package main
 
 import (
+	"strings"
+
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
-
-var headlessSpecByLower = func() map[string]headless.Spec {
-	specs := make(map[string]headless.Spec)
-	for _, spec := range headless.Specs() {
-		specs[asciiLower(spec.Name)] = spec
-	}
-	return specs
-}()
 
 func asciiLower(s string) string {
 	b := []byte(s)
@@ -24,73 +18,41 @@ func asciiLower(s string) string {
 	return string(b)
 }
 
-// headlessSlugSpecs maps component gallery slugs whose styled name differs from
-// (or pairs with multiple) framework/headless Specs. Slugs not listed here fall
-// back to matching entry.Name against headless.Specs().
-var headlessSlugSpecs = map[string][]string{
-	"anchoredrail":       {"Rail"},
-	"animatedcounter":    {"Counter"},
-	"banner":             {"SystemBanner", "Alert"},
-	"bottomsheet":        {"Overlay"},
-	"callout":            {"Alert"},
-	"checkbox":           {"Choice"},
-	"checkboxgroup":      {"Group", "Choice"},
-	"cluster":            {"Cluster", "Spacer"},
-	"codetabs":           {"Tabs"},
-	"collapsible":        {"Disclosure"},
-	"colorfield":         {"Field", "Color"},
-	"combobox":           {"Combobox", "ComboboxRows"},
-	"commandpalette":     {"Combobox", "ComboboxRows"},
-	"datatable":          {"Table"},
-	"datefield":          {"Field", "Input"},
-	"datepicker":         {"DatePicker", "DatePickerMonth"},
-	"datetimefield":      {"Field", "Input"},
-	"drawer":             {"Overlay"},
-	"dropdown":           {"Disclosure"},
-	"dropzone":           {"FileUpload"},
-	"filtertoolbar":      {"Toolbar", "ToolbarSearch"},
-	"formfield":          {"Field", "FieldRow"},
-	"formrepeater":       {"Repeater", "RepeaterAdd", "RepeaterRemove"},
-	"formsection":        {"Fieldset"},
-	"fullscreen":         {"Fullscreen"},
-	"globalsearch":       {"Combobox", "ComboboxRows"},
-	"jsonviewer":         {"JSONTree"},
-	"lightbox":           {"LightboxViewer"},
-	"link":               {"Button"},
-	"modal":              {"Overlay"},
-	"networkretrybanner": {"SystemBanner"},
-	"notification":       {"Alert", "Toast"},
-	"numberfield":        {"Field", "Input"},
-	"onetimecode":        {"Field", "OneTimeCode"},
-	"passwordinput":      {"Field", "Password"},
-	"progresssteps":      {"Steps"},
-	"radio":              {"Group", "Choice"},
-	"rating":             {"Rating"},
-	"repeater":           {"Repeater", "RepeaterAdd", "RepeaterRemove"},
-	"resizable":          {"Resizable"},
-	"searchinput":        {"Field", "Input"},
-	"select":             {"Field", "Select"},
-	"selection":          {"Selection", "SelectionItem"},
-	"sidebar":            {"Sidebar", "SidebarRegion"},
-	"skeleton":           {"Skeleton"},
-	"skeletonline":       {"Skeleton"},
-	"skeletontimeline":   {"Skeleton"},
-	"sortablelist":       {"SortableList", "SortableItems"},
-	"statusbadge":        {"Badge"},
-	"steprail":           {"Rail", "Steps"},
-	"textarea":           {"Field", "Textarea"},
-	"textfield":          {"Field", "Input"},
-	"timepicker":         {"Field", "Input"},
-	"toast":              {"Toast", "ToastStack", "ToastTemplate"},
-	"toolbar":            {"Toolbar", "ToolbarGroup", "ToolbarSpacer", "ToolbarSearch"},
+var headlessSpecByLower = func() map[string]headless.Spec {
+	specs := make(map[string]headless.Spec)
+	for _, spec := range headless.Specs() {
+		specs[asciiLower(spec.Name)] = spec
+	}
+	return specs
+}()
+
+var headlessSlugSpecs = map[string]string{
+	"anchoredrail": "Rail", "animatedcounter": "Counter", "banner": "SystemBanner Alert",
+	"bottomsheet": "Overlay", "callout": "Alert", "checkbox": "Choice", "checkboxgroup": "Group Choice",
+	"cluster": "Cluster Spacer", "codetabs": "Tabs", "collapsible": "Disclosure",
+	"colorfield": "Field Color", "combobox": "Combobox ComboboxRows", "commandpalette": "Combobox ComboboxRows",
+	"datatable": "Table", "datefield": "Field Input", "datepicker": "DatePicker DatePickerMonth",
+	"datetimefield": "Field Input", "drawer": "Overlay", "dropdown": "Disclosure", "dropzone": "FileUpload",
+	"filtertoolbar": "Toolbar ToolbarSearch", "formfield": "Field FieldRow",
+	"formrepeater": "Repeater RepeaterAdd RepeaterRemove", "formsection": "Fieldset", "fullscreen": "Fullscreen",
+	"globalsearch": "Combobox ComboboxRows", "jsonviewer": "JSONTree", "lightbox": "LightboxViewer",
+	"link": "Button", "modal": "Overlay", "networkretrybanner": "SystemBanner", "notification": "Alert Toast",
+	"numberfield": "Field Input", "onetimecode": "Field OneTimeCode", "passwordinput": "Field Password",
+	"progresssteps": "Steps", "radio": "Group Choice", "rating": "Rating",
+	"repeater": "Repeater RepeaterAdd RepeaterRemove", "resizable": "Resizable", "searchinput": "Field Input",
+	"select": "Field Select", "selection": "Selection SelectionItem", "sidebar": "Sidebar SidebarRegion",
+	"skeleton": "Skeleton", "skeletonline": "Skeleton", "skeletontimeline": "Skeleton",
+	"sortablelist": "SortableList SortableItems", "statusbadge": "Badge", "steprail": "Rail Steps",
+	"textarea": "Field Textarea", "textfield": "Field Input", "timepicker": "Field Input",
+	"toast": "Toast ToastStack ToastTemplate", "toolbar": "Toolbar ToolbarGroup ToolbarSpacer ToolbarSearch",
 }
 
-var headlessNoPropsStruct = []string{"ComboboxRows", "DatePickerMonth", "FieldRow", "SidebarDrawerTrigger", "SidebarRegion", "SortableItems", "ToolbarGroup", "ToolbarSpacer"}
+var headlessNoPropsStruct = strings.Fields("ComboboxRows DatePickerMonth FieldRow SidebarDrawerTrigger SidebarRegion SortableItems ToolbarGroup ToolbarSpacer")
 
 func headlessSpecsFor(slug, name string) []headless.Spec {
-	if names, ok := headlessSlugSpecs[slug]; ok {
-		out := make([]headless.Spec, 0, len(names))
-		for _, specName := range names {
+	if raw, ok := headlessSlugSpecs[slug]; ok {
+		var out []headless.Spec
+		for _, specName := range strings.Fields(raw) {
 			if spec, found := headless.SpecOf(specName); found {
 				out = append(out, spec)
 			}
@@ -114,10 +76,8 @@ func headlessSection(slug, name string) render.HTML {
 	}
 	links = append(links, tourLink("Headless components guide", "/docs/ui-headless"))
 	return ui.Section(ui.SectionConfig{
-		ID:          "headless",
-		Heading:     "Headless primitive",
+		ID: "headless", Heading: "Headless primitive", Compact: true,
 		Description: "Need your own stylesheet while keeping GoFastr's roles, keyboard handling, and behavior hooks? Inspect the dedicated headless primitive docs for parts, slots, and rendered HTML.",
-		Compact:     true,
 	}, ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, links...))
 }
 
@@ -130,9 +90,9 @@ func partNames(parts []headless.Part) []string {
 }
 
 func codeList(items []string) render.HTML {
-	nodes := make([]render.HTML, 0, len(items))
-	for _, item := range items {
-		nodes = append(nodes, ui.Tag(ui.TagConfig{Label: item}))
+	nodes := make([]render.HTML, len(items))
+	for i, item := range items {
+		nodes[i] = ui.Tag(ui.TagConfig{Label: item})
 	}
 	return ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM}, nodes...)
 }

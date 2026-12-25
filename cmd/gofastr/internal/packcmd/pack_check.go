@@ -32,21 +32,9 @@ type packFileNote struct {
 
 func checkPack(dir string, bp appspec.AppSpec) (packCheck, error) {
 	var c packCheck
-	rendered, err := appgen.RenderAppSpecCode(bp)
-	if err == nil {
-		rendered, err = appgen.StampGeneratedFiles("app", rendered)
-	}
+	want, handlers, err := expectedPackFiles(bp)
 	if err != nil {
-		return c, fmt.Errorf("regenerate from the packed spec: %w", err)
-	}
-	want := map[string]string{}
-	handlers := endpointHandlerFiles(bp)
-	for _, f := range rendered {
-		name := filepath.ToSlash(f.Name)
-		if !appgen.IsProductionGoSource(name) || !slices.Contains(packCheckDirs, path.Dir(name)) || handlers[name] {
-			continue
-		}
-		want[name] = codegen.StripMarker(name, f.Content)
+		return c, err
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -61,44 +49,7 @@ func checkPack(dir string, bp appspec.AppSpec) (packCheck, error) {
 	}
 	for _, rel := range files {
 		seen[rel] = true
-		if handlers[rel] {
-			c.HandWritten = append(c.HandWritten, rel)
-			continue
-		}
-		_, generated := want[rel]
-		content, err := readPackCheckFile(root, rel, generated)
-		if err != nil {
-			c.Unread = append(c.Unread, packFileNote{Path: rel, Note: err.Error()})
-			continue
-		}
-		m, body, marked := codegen.ReadMarker(rel, content)
-		if !marked {
-			body = content
-		} else if m.Generator != "app" {
-			continue
-		}
-		if !generated && !marked {
-			c.HandWritten = append(c.HandWritten, rel)
-			continue
-		}
-		edited := marked && codegen.Sum(body) != m.Sum
-		var note string
-		switch wantBody := want[rel]; {
-		case !generated:
-			note = "generated, but the packed spec no longer produces it"
-			if edited {
-				note += "; edited since it was generated"
-			}
-		case wantBody == body:
-			continue
-		case edited:
-			note = "edited since it was generated, and differs from what the packed spec generates"
-		case marked:
-			note = untouchedNote(m.Version)
-		default:
-			note = "has no gofastr marker and differs from what the packed spec generates"
-		}
-		c.Unrecovered = append(c.Unrecovered, packFileNote{Path: rel, Note: withSection(rel, note)})
+		checkPackFile(root, rel, want, handlers, &c)
 	}
 	for _, rel := range slices.Sorted(maps.Keys(want)) {
 		if !seen[rel] {
@@ -106,6 +57,69 @@ func checkPack(dir string, bp appspec.AppSpec) (packCheck, error) {
 		}
 	}
 	return c, nil
+}
+
+func expectedPackFiles(bp appspec.AppSpec) (map[string]string, map[string]bool, error) {
+	rendered, err := appgen.RenderAppSpecCode(bp)
+	if err == nil {
+		rendered, err = appgen.StampGeneratedFiles("app", rendered)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("regenerate from the packed spec: %w", err)
+	}
+	want, handlers := map[string]string{}, endpointHandlerFiles(bp)
+	for _, f := range rendered {
+		name := filepath.ToSlash(f.Name)
+		if appgen.IsProductionGoSource(name) && slices.Contains(packCheckDirs, path.Dir(name)) && !handlers[name] {
+			want[name] = codegen.StripMarker(name, f.Content)
+		}
+	}
+	return want, handlers, nil
+}
+
+func checkPackFile(root *os.Root, rel string, want map[string]string, handlers map[string]bool, c *packCheck) {
+	if handlers[rel] {
+		c.HandWritten = append(c.HandWritten, rel)
+		return
+	}
+	wantBody, generated := want[rel]
+	content, err := readPackCheckFile(root, rel, generated)
+	if err != nil {
+		c.Unread = append(c.Unread, packFileNote{Path: rel, Note: err.Error()})
+		return
+	}
+	m, body, marked := codegen.ReadMarker(rel, content)
+	if !marked {
+		body = content
+	} else if m.Generator != "app" {
+		return
+	}
+	if !generated && !marked {
+		c.HandWritten = append(c.HandWritten, rel)
+		return
+	}
+	if note := unrecoveredNote(generated, marked, m, body, wantBody); note != "" {
+		c.Unrecovered = append(c.Unrecovered, packFileNote{Path: rel, Note: withSection(rel, note)})
+	}
+}
+
+func unrecoveredNote(generated, marked bool, m codegen.Marker, body, wantBody string) string {
+	edited := marked && codegen.Sum(body) != m.Sum
+	switch {
+	case !generated:
+		if edited {
+			return "generated, but the packed spec no longer produces it; edited since it was generated"
+		}
+		return "generated, but the packed spec no longer produces it"
+	case wantBody == body:
+		return ""
+	case edited:
+		return "edited since it was generated, and differs from what the packed spec generates"
+	case marked:
+		return untouchedNote(m.Version)
+	default:
+		return "has no gofastr marker and differs from what the packed spec generates"
+	}
 }
 
 func untouchedNote(version string) string {

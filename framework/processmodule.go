@@ -130,105 +130,129 @@ const hexSHA256Len = 64
 // grants: the requested grants that approved matches. It returns a
 // *[DescriptorValidationError] for the first failing check and never mutates d.
 func ValidateProcessModuleDescriptor(d ProcessModuleDescriptor, approved ApprovedGrants) ([]access.Permission, error) {
-	if d.Name == "" {
-		return nil, descErr("name", "empty", "descriptor: name is required")
-	}
-	if !matchIdent(d.Name) {
-		return nil, descErr("name", "pattern", fmt.Sprintf("descriptor: name %q must match %s", d.Name, moduleIdentPattern))
-	}
-	if d.Version == "" {
-		return nil, descErr("version", "empty", "descriptor: version is required")
-	}
-
-	if d.ArtifactPath == "" {
-		return nil, descErr("artifact_path", "empty", "descriptor: artifact_path is required")
-	}
-	if err := validateHexSHA256("artifact_sha256", d.ArtifactSHA256); err != nil {
+	if err := validateDescriptorIdentity(d); err != nil {
 		return nil, err
 	}
-	if err := validateHexSHA256("surface_sha256", d.SurfaceSHA256); err != nil {
+	if err := validateDescriptorRoutes(d.Name, d.Routes); err != nil {
 		return nil, err
 	}
-
-	seenRoute := make(map[string]string, len(d.Routes))
-	for i, r := range d.Routes {
-		prefix := fmt.Sprintf("routes[%d]", i)
-		if !matchIdent(r.ID) {
-			return nil, descErr(prefix+".id", "pattern", fmt.Sprintf("descriptor: route id %q must match %s", r.ID, moduleIdentPattern))
-		}
-		if _, dup := seenRoute[r.ID]; dup {
-			return nil, descErr(prefix+".id", "duplicate", fmt.Sprintf("descriptor: duplicate route id %q", r.ID))
-		}
-		seenRoute[r.ID] = r.Method + " " + r.Path
-		if r.Method == "" || strings.ToUpper(r.Method) != r.Method {
-			return nil, descErr(prefix+".method", "pattern", fmt.Sprintf("descriptor: route %q method %q must be an upper-case HTTP verb", r.ID, r.Method))
-		}
-		if r.Path == "" || !strings.HasPrefix(r.Path, "/") {
-			return nil, descErr(prefix+".path", "pattern", fmt.Sprintf("descriptor: module %q route %q path %q must begin with '/'", d.Name, r.ID, r.Path))
-		}
-		if len(r.Path) >= 2 && r.Path[0] == '/' && (r.Path[1] == '/' || r.Path[1] == '\\') {
-			return nil, descErr(prefix+".path", "origin", fmt.Sprintf("descriptor: module %q route %q path %q is protocol-relative — name a root-relative path (/prefix/route), not an origin", d.Name, r.ID, r.Path))
-		}
+	if err := validateDescriptorTools(d.Tools); err != nil {
+		return nil, err
 	}
-
-	seenTool := make(map[string]struct{}, len(d.Tools))
-	for i, t := range d.Tools {
-		prefix := fmt.Sprintf("tools[%d]", i)
-		if !matchIdent(t.ID) {
-			return nil, descErr(prefix+".id", "pattern", fmt.Sprintf("descriptor: tool id %q must match %s", t.ID, moduleIdentPattern))
-		}
-		if _, dup := seenTool[t.ID]; dup {
-			return nil, descErr(prefix+".id", "duplicate", fmt.Sprintf("descriptor: duplicate tool id %q", t.ID))
-		}
-		seenTool[t.ID] = struct{}{}
-		if err := validateHexSHA256(prefix+".sha256", t.SHA256); err != nil {
-			return nil, err
-		}
+	if err := validateDescriptorGrants(d.RequestedGrants); err != nil {
+		return nil, err
 	}
-
-	if len(d.RequestedGrants) > maxModuleGrants {
-		return nil, descErr("requested_grants", "cap", fmt.Sprintf("descriptor: %d requested grants exceeds cap %d", len(d.RequestedGrants), maxModuleGrants))
+	if err := validateDescriptorLimits(d.Limits); err != nil {
+		return nil, err
 	}
-	for i, g := range d.RequestedGrants {
-		prefix := fmt.Sprintf("requested_grants[%d]", i)
-		gs := string(g)
-		if gs == "" {
-			return nil, descErr(prefix, "empty", "descriptor: empty grant")
-		}
-		if reason := nonGrantableReason(g); reason != "" {
-			return nil, descErr(prefix, "non_grantable", fmt.Sprintf("descriptor: grant %q is %s (design §5 carve-out: a module cannot escape owner/tenant scoping)", gs, reason))
-		}
-		if !access.ValidScope(gs) {
-			return nil, descErr(prefix, "scope", fmt.Sprintf("descriptor: grant %q is not a valid resource:verb scope", gs))
-		}
-	}
-
-	effective := intersectGrants(d.RequestedGrants, approved)
-
-	if d.Limits.Deadline < 0 {
-		return nil, descErr("limits.deadline", "negative", "descriptor: limits.deadline must be >= 0")
-	}
-	if d.Limits.Deadline > maxModuleCallDeadline {
-		return nil, descErr("limits.deadline", "ceiling", fmt.Sprintf("descriptor: limits.deadline %s exceeds host ceiling %s", d.Limits.Deadline, maxModuleCallDeadline))
-	}
-	if d.Limits.FrameBytes < 0 {
-		return nil, descErr("limits.frame_bytes", "negative", "descriptor: limits.frame_bytes must be >= 0")
-	}
-	if d.Limits.FrameBytes > moduleproto.DefaultMaxFrameBytes {
-		return nil, descErr("limits.frame_bytes", "ceiling", fmt.Sprintf("descriptor: limits.frame_bytes %d exceeds host default %d", d.Limits.FrameBytes, moduleproto.DefaultMaxFrameBytes))
-	}
-	if d.Limits.Inflight < 0 {
-		return nil, descErr("limits.inflight", "negative", "descriptor: limits.inflight must be >= 0")
-	}
-	if d.Limits.Inflight > moduleproto.DefaultMaxInflight {
-		return nil, descErr("limits.inflight", "ceiling", fmt.Sprintf("descriptor: limits.inflight %d exceeds host default %d", d.Limits.Inflight, moduleproto.DefaultMaxInflight))
-	}
-
 	if d.MigrationGroup != "" && !matchIdent(d.MigrationGroup) {
 		return nil, descErr("migration_group", "pattern", fmt.Sprintf("descriptor: migration_group %q must match %s", d.MigrationGroup, moduleIdentPattern))
 	}
+	return intersectGrants(d.RequestedGrants, approved), nil
+}
 
-	return effective, nil
+func validateDescriptorIdentity(d ProcessModuleDescriptor) error {
+	if d.Name == "" {
+		return descErr("name", "empty", "descriptor: name is required")
+	}
+	if !matchIdent(d.Name) {
+		return descErr("name", "pattern", fmt.Sprintf("descriptor: name %q must match %s", d.Name, moduleIdentPattern))
+	}
+	if d.Version == "" {
+		return descErr("version", "empty", "descriptor: version is required")
+	}
+	if d.ArtifactPath == "" {
+		return descErr("artifact_path", "empty", "descriptor: artifact_path is required")
+	}
+	if err := validateHexSHA256("artifact_sha256", d.ArtifactSHA256); err != nil {
+		return err
+	}
+	return validateHexSHA256("surface_sha256", d.SurfaceSHA256)
+}
+
+func validateDescriptorRoutes(modName string, routes []RouteDeclaration) error {
+	seen := make(map[string]struct{}, len(routes))
+	for i, r := range routes {
+		prefix := fmt.Sprintf("routes[%d]", i)
+		if !matchIdent(r.ID) {
+			return descErr(prefix+".id", "pattern", fmt.Sprintf("descriptor: route id %q must match %s", r.ID, moduleIdentPattern))
+		}
+		if _, dup := seen[r.ID]; dup {
+			return descErr(prefix+".id", "duplicate", fmt.Sprintf("descriptor: duplicate route id %q", r.ID))
+		}
+		seen[r.ID] = struct{}{}
+		if r.Method == "" || strings.ToUpper(r.Method) != r.Method {
+			return descErr(prefix+".method", "pattern", fmt.Sprintf("descriptor: route %q method %q must be an upper-case HTTP verb", r.ID, r.Method))
+		}
+		if r.Path == "" || !strings.HasPrefix(r.Path, "/") {
+			return descErr(prefix+".path", "pattern", fmt.Sprintf("descriptor: module %q route %q path %q must begin with '/'", modName, r.ID, r.Path))
+		}
+		if len(r.Path) >= 2 && (r.Path[1] == '/' || r.Path[1] == '\\') {
+			return descErr(prefix+".path", "origin", fmt.Sprintf("descriptor: module %q route %q path %q is protocol-relative — name a root-relative path (/prefix/route), not an origin", modName, r.ID, r.Path))
+		}
+	}
+	return nil
+}
+
+func validateDescriptorTools(tools []ToolDigest) error {
+	seen := make(map[string]struct{}, len(tools))
+	for i, t := range tools {
+		prefix := fmt.Sprintf("tools[%d]", i)
+		if !matchIdent(t.ID) {
+			return descErr(prefix+".id", "pattern", fmt.Sprintf("descriptor: tool id %q must match %s", t.ID, moduleIdentPattern))
+		}
+		if _, dup := seen[t.ID]; dup {
+			return descErr(prefix+".id", "duplicate", fmt.Sprintf("descriptor: duplicate tool id %q", t.ID))
+		}
+		seen[t.ID] = struct{}{}
+		if err := validateHexSHA256(prefix+".sha256", t.SHA256); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateDescriptorGrants(grants []access.Permission) error {
+	if len(grants) > maxModuleGrants {
+		return descErr("requested_grants", "cap", fmt.Sprintf("descriptor: %d requested grants exceeds cap %d", len(grants), maxModuleGrants))
+	}
+	for i, g := range grants {
+		prefix, gs := fmt.Sprintf("requested_grants[%d]", i), string(g)
+		if gs == "" {
+			return descErr(prefix, "empty", "descriptor: empty grant")
+		}
+		if reason := nonGrantableReason(g); reason != "" {
+			return descErr(prefix, "non_grantable", fmt.Sprintf("descriptor: grant %q is %s (design §5 carve-out: a module cannot escape owner/tenant scoping)", gs, reason))
+		}
+		if !access.ValidScope(gs) {
+			return descErr(prefix, "scope", fmt.Sprintf("descriptor: grant %q is not a valid resource:verb scope", gs))
+		}
+	}
+	return nil
+}
+
+func validateDescriptorLimits(l ModuleLimits) error {
+	if l.Deadline < 0 {
+		return descErr("limits.deadline", "negative", "descriptor: limits.deadline must be >= 0")
+	}
+	if l.Deadline > maxModuleCallDeadline {
+		return descErr("limits.deadline", "ceiling", fmt.Sprintf("descriptor: limits.deadline %s exceeds host ceiling %s", l.Deadline, maxModuleCallDeadline))
+	}
+	for _, c := range []struct {
+		field     string
+		val, ceil int
+	}{
+		{"limits.frame_bytes", l.FrameBytes, moduleproto.DefaultMaxFrameBytes},
+		{"limits.inflight", l.Inflight, moduleproto.DefaultMaxInflight},
+	} {
+		if c.val < 0 {
+			return descErr(c.field, "negative", "descriptor: "+c.field+" must be >= 0")
+		}
+		if c.val > c.ceil {
+			return descErr(c.field, "ceiling", fmt.Sprintf("descriptor: %s %d exceeds host default %d", c.field, c.val, c.ceil))
+		}
+	}
+	return nil
 }
 
 func validateHexSHA256(field, s string) error {

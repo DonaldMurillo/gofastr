@@ -10,36 +10,50 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
+func checkSharedPivotMatch(ent *entity.Entity, rel entity.Relation, spec, previous pivotSpec, dialect Dialect) error {
+	if len(spec.Cols) != len(previous.Cols) {
+		return fmt.Errorf("entity %q relation %q: inconsistent link columns for shared pivot table %q", ent.GetName(), rel.Name, spec.Safe)
+	}
+	if err := checkPivotColumns(spec, previous.Cols, dialect); err != nil {
+		return fmt.Errorf("entity %q relation %q: inconsistent shared declaration: %w", ent.GetName(), rel.Name, err)
+	}
+	for _, expected := range spec.fks {
+		if !slices.ContainsFunc(previous.fks, func(c declaredFK) bool {
+			return sameForeignKey(liveFK{cols: c.cols, refTable: c.refTable, refCols: c.refCols, onDelete: string(c.onDelete)}, expected)
+		}) {
+			return fmt.Errorf("entity %q relation %q: inconsistent referenced table or key for shared pivot table %q", ent.GetName(), rel.Name, spec.Safe)
+		}
+	}
+	return nil
+}
+
 func checkGeneratedPivotDeclarations(ordered []*entity.Entity, all map[string]*entity.Entity, dialect Dialect) error {
-	canonical := make(map[string]pivotSpec)
+	canonical := map[string]pivotSpec{}
 	for _, ent := range ordered {
-		for _, rel := range ent.Config.Relations {
-			if rel.Type != entity.RelManyToMany || rel.Through == "" || pivotHasEntity(rel.Through, all) {
-				continue
-			}
-			spec, err := buildPivotSpec(ent, rel, all, dialect)
-			if err != nil {
-				return err
-			}
-			key := asciicase.Lower(spec.Safe)
-			previous, exists := canonical[key]
-			if !exists {
-				canonical[key] = spec
-				continue
-			}
-			if len(spec.Cols) != len(previous.Cols) {
-				return fmt.Errorf("entity %q relation %q: inconsistent link columns for shared pivot table %q", ent.GetName(), rel.Name, spec.Safe)
-			}
-			if err := checkPivotColumns(spec, previous.Cols, dialect); err != nil {
-				return fmt.Errorf("entity %q relation %q: inconsistent shared declaration: %w", ent.GetName(), rel.Name, err)
-			}
-			for _, expected := range spec.fks {
-				if !slices.ContainsFunc(previous.fks, func(candidate declaredFK) bool {
-					return sameForeignKey(liveFK{cols: candidate.cols, refTable: candidate.refTable, refCols: candidate.refCols, onDelete: string(candidate.onDelete)}, expected)
-				}) {
-					return fmt.Errorf("entity %q relation %q: inconsistent referenced table or key for shared pivot table %q", ent.GetName(), rel.Name, spec.Safe)
-				}
-			}
+		if err := checkEntityPivots(ent, all, dialect, canonical); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkEntityPivots(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, canonical map[string]pivotSpec) error {
+	for _, rel := range ent.Config.Relations {
+		if rel.Type != entity.RelManyToMany || rel.Through == "" || pivotHasEntity(rel.Through, all) {
+			continue
+		}
+		spec, err := buildPivotSpec(ent, rel, all, dialect)
+		if err != nil {
+			return err
+		}
+		key := asciicase.Lower(spec.Safe)
+		previous, exists := canonical[key]
+		if !exists {
+			canonical[key] = spec
+			continue
+		}
+		if err := checkSharedPivotMatch(ent, rel, spec, previous, dialect); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -90,35 +104,20 @@ func GeneratedPivotTables(reg entity.Registry) []PivotTable {
 		return nil
 	}
 	all := UnionEntities(reg)
-	ordered, err := topoSortEntities(all)
-	if err != nil {
-		ordered = ordered[:0]
-		for _, n := range slices.Sorted(maps.Keys(all)) {
-			ordered = append(ordered, all[n])
-		}
-	}
 	var out []PivotTable
-	for ent, rel := range generatedPivots(ordered, all) {
+	for ent, rel := range generatedPivots(pivotOrder(all), all) {
 		target := all[rel.Entity]
 		if target == nil {
 			continue
 		}
-		sourceKey, err := ent.KeyColumn()
-		if err != nil {
-			continue
-		}
-		targetKey, err := target.KeyColumn()
-		if err != nil {
+		sourceKey, serr := ent.KeyColumn()
+		targetKey, terr := target.KeyColumn()
+		if serr != nil || terr != nil {
 			continue
 		}
 		out = append(out, PivotTable{
-			Table:       rel.Through,
-			LocalKey:    rel.LocalKey,
-			SourceTable: ent.GetTable(),
-			SourceKey:   sourceKey,
-			TargetFK:    rel.ForeignKeyTarget,
-			TargetTable: target.GetTable(),
-			TargetKey:   targetKey,
+			Table: rel.Through, LocalKey: rel.LocalKey, SourceTable: ent.GetTable(), SourceKey: sourceKey,
+			TargetFK: rel.ForeignKeyTarget, TargetTable: target.GetTable(), TargetKey: targetKey,
 		})
 	}
 	return out

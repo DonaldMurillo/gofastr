@@ -18,7 +18,7 @@ func warnMissingForeignKeys(ctx context.Context, db *sql.DB, ordered []*entity.E
 	warned := map[string]bool{}
 	for _, ent := range ordered {
 		declared, err := declaredForeignKeys(ent, all)
-		if err != nil || ent.Config.Unmanaged || len(ent.GetFields()) == 0 {
+		if err != nil || !isManagedEntity(ent) {
 			continue
 		}
 		table := ent.GetTable()

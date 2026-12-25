@@ -408,13 +408,19 @@ func (e *passEnv) recordCarryingLit(t *taint, lit *ast.CompositeLit, carrying ma
 	if _, isStruct := named.Underlying().(*types.Struct); !isStruct {
 		return
 	}
-	for field, val := range astx.StructLitFields(e.pass, lit) {
-		if t.source(val) {
-			if carrying[named] == nil {
-				carrying[named] = map[string]bool{}
-			}
-			carrying[named][field.Name()] = true
+	for _, elt := range lit.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			continue
 		}
+		key, ok := kv.Key.(*ast.Ident)
+		if !ok || !t.source(kv.Value) {
+			continue
+		}
+		if carrying[named] == nil {
+			carrying[named] = map[string]bool{}
+		}
+		carrying[named][key.Name] = true
 	}
 }
 

@@ -16,12 +16,7 @@ func tableKey(dialect Dialect, table string) string {
 	return strings.TrimPrefix(asciicase.Lower(table), defaultSchema(dialect)+".")
 }
 
-func defaultSchema(dialect Dialect) string {
-	if dialect == DialectPostgres {
-		return "public"
-	}
-	return "main"
-}
+func defaultSchema(dialect Dialect) string { return pgOr(dialect, "public", "main") }
 
 // refersTo reports whether ref, the parent a REFERENCES clause in child's
 // CREATE TABLE names, is table.
@@ -48,18 +43,14 @@ func declaredTableNames(all map[string]*entity.Entity) []string {
 	return out
 }
 
-// respellTables re-keys prev's per-table records to the spelling the plan
-// declares when the two differ by the default schema. prev's maps are not
-// modified.
-func respellTables(prev SchemaSnapshot, declared []string, dialect Dialect) SchemaSnapshot {
-	named := map[string]bool{}
+func respellRenames(keys, declared []string, dialect Dialect) map[string]string {
+	named := make(map[string]bool, len(declared))
 	for _, want := range declared {
 		named[strings.ToLower(want)] = true
 	}
-	keys := slices.Sorted(maps.Keys(prev.Tables))
 	renames := map[string]string{}
 	for _, want := range declared {
-		if slices.ContainsFunc(keys, func(k string) bool { return strings.EqualFold(k, want) }) {
+		if keyHas(keys, want) {
 			continue
 		}
 		for _, k := range keys {
@@ -69,6 +60,14 @@ func respellTables(prev SchemaSnapshot, declared []string, dialect Dialect) Sche
 			}
 		}
 	}
+	return renames
+}
+
+// respellTables re-keys prev's per-table records to the spelling the plan
+// declares when the two differ by the default schema. prev's maps are not
+// modified.
+func respellTables(prev SchemaSnapshot, declared []string, dialect Dialect) SchemaSnapshot {
+	renames := respellRenames(slices.Sorted(maps.Keys(prev.Tables)), declared, dialect)
 	if len(renames) == 0 {
 		return prev
 	}

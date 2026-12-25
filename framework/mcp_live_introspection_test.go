@@ -10,101 +10,25 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
-	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
-type liveAdminUser struct {
-	id    string
-	roles []string
-}
-
-func (u liveAdminUser) GetID() string      { return u.id }
-func (u liveAdminUser) GetRoles() []string { return u.roles }
-
-type liveTestPlugin struct{ name string }
-
-func (p liveTestPlugin) Name() string    { return p.name }
-func (p liveTestPlugin) Init(*App) error { return nil }
-
-type liveTestBattery struct{ name string }
-
-func (b liveTestBattery) Name() string    { return b.name }
-func (b liveTestBattery) Init(*App) error { return nil }
-
-type liveAuditLogRecord struct {
-	level slog.Level
-	msg   string
-	attrs map[string]any
-}
-
-type liveAuditLogRecorder struct {
-	mu      sync.Mutex
-	records []liveAuditLogRecord
-}
-
-func (r *liveAuditLogRecorder) Enabled(context.Context, slog.Level) bool { return true }
-func (r *liveAuditLogRecorder) WithAttrs([]slog.Attr) slog.Handler       { return r }
-func (r *liveAuditLogRecorder) WithGroup(string) slog.Handler            { return r }
-func (r *liveAuditLogRecorder) Handle(_ context.Context, rec slog.Record) error {
-	attrs := map[string]any{}
-	rec.Attrs(func(a slog.Attr) bool {
-		attrs[a.Key] = a.Value.Any()
-		return true
-	})
-	r.mu.Lock()
-	r.records = append(r.records, liveAuditLogRecord{level: rec.Level, msg: rec.Message, attrs: attrs})
-	r.mu.Unlock()
-	return nil
-}
-
-func (r *liveAuditLogRecorder) snapshot() []liveAuditLogRecord {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Clone(r.records)
-}
-
-func mustInitLiveApp(t *testing.T, opts ...AppOption) *App {
-	t.Helper()
-	app := NewApp(opts...)
-	if err := app.InitPlugins(); err != nil {
-		t.Fatalf("InitPlugins: %v", err)
-	}
-	return app
-}
-
-func doLiveIntrospectHTTP(app *App, method, path string, ctx context.Context) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, nil)
-	if ctx != nil {
-		req = req.WithContext(ctx)
-	}
-	rec := httptest.NewRecorder()
-	app.router.ServeHTTP(rec, req)
-	return rec
-}
-
 func TestLiveAdminIntrospectionOffByDefault(t *testing.T) {
 	t.Setenv("GOFASTR_DEV", "")
 	t.Setenv("GOFASTR_ENV", "production")
-
-	app := mustInitLiveApp(t, WithMCP())
-	if app.MCP.HasTool(LiveAdminIntrospectionToolName) {
-		t.Fatalf("SECURITY: %s registered without WithLiveAdminIntrospection", LiveAdminIntrospectionToolName)
-	}
-	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-1", roles: []string{"admin"}})
-	if status, reason := app.authorizeLiveAdmin(admin); status != http.StatusNotFound || reason != "disabled" {
-		t.Fatalf("authorizeLiveAdmin without opt-in = (%d, %q), want (404, disabled)", status, reason)
-	}
+	app := mcpInitApp(t, WithMCP())
+	wantFalsef(t, app.MCP.HasTool(LiveAdminIntrospectionToolName), "SECURITY: %s registered without opt-in", LiveAdminIntrospectionToolName)
+	admin := liveAdminCtx()
+	status, reason := app.authorizeLiveAdmin(admin)
+	wantEq(t, status, http.StatusNotFound)
+	wantEq(t, reason, "disabled")
 	for _, path := range []string{DefaultLiveAdminIntrospectionPath, DefaultLiveAdminIntrospectionPath + "/readiness"} {
-		if rec := doLiveIntrospectHTTP(app, http.MethodGet, path, admin); rec.Code != http.StatusNotFound {
-			t.Errorf("GET %s without opt-in = %d, want 404", path, rec.Code)
-		}
+		checkStatus(t, getLive(app, path, admin), http.StatusNotFound)
 	}
 }
 
@@ -112,300 +36,128 @@ func TestLiveAdminIntrospectionDevSettingsNeverOptLiveServerIn(t *testing.T) {
 	t.Setenv("GOFASTR_DEV", "1")
 	t.Setenv("GOFASTR_DEV_MCP", "1")
 	t.Setenv("GOFASTR_DEV_MCP_EXPOSE", "1")
-
-	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-1", roles: []string{"admin"}})
+	admin := liveAdminCtx()
 	for _, env := range []string{"production", "prod", "live", "staging"} {
 		t.Run(env, func(t *testing.T) {
-			assertDevSettingsIgnoredInLiveEnv(t, env, admin)
+			t.Setenv("GOFASTR_ENV", env)
+			app := mcpInitApp(t, WithConfig(AppConfig{Name: "live-app", DebugEndpoints: true}))
+			wantTruef(t, app.liveAdminIntrospection == nil, "SECURITY: dev env opted %s into live admin introspection", env)
+			wantFalsef(t, app.MCP.HasTool(LiveAdminIntrospectionToolName), "SECURITY: %s registered in %s", LiveAdminIntrospectionToolName, env)
+			wantEq(t, len(app.MCP.ListTools()), 0, "live server tools in "+env)
+			wantLiveGET(t, app, DefaultLiveAdminIntrospectionPath, admin, http.StatusNotFound)
 		})
 	}
 	t.Run("development-does-not-imply-live-admin", func(t *testing.T) {
 		t.Setenv("GOFASTR_ENV", "development")
-		app := mustInitLiveApp(t)
-		if app.MCP.HasTool(LiveAdminIntrospectionToolName) {
-			t.Fatalf("dev mode must not imply %s", LiveAdminIntrospectionToolName)
-		}
-		if rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath, admin); rec.Code != http.StatusNotFound {
-			t.Fatalf("GET %s in dev without opt-in = %d, want 404", DefaultLiveAdminIntrospectionPath, rec.Code)
-		}
+		app := mcpInitApp(t)
+		wantFalsef(t, app.MCP.HasTool(LiveAdminIntrospectionToolName), "dev mode must not imply %s", LiveAdminIntrospectionToolName)
+		wantLiveGET(t, app, DefaultLiveAdminIntrospectionPath, admin, http.StatusNotFound)
 	})
 }
 
-func assertDevSettingsIgnoredInLiveEnv(t *testing.T, env string, admin context.Context) {
-	t.Helper()
-	t.Setenv("GOFASTR_ENV", env)
-	app := mustInitLiveApp(t, WithConfig(AppConfig{Name: "live-app", DebugEndpoints: true}))
-	if app.liveAdminIntrospection != nil {
-		t.Fatalf("SECURITY: dev env vars opted live server (%s) into live admin introspection", env)
-	}
-	if app.MCP.HasTool(LiveAdminIntrospectionToolName) {
-		t.Fatalf("SECURITY: %s registered in %s via dev settings", LiveAdminIntrospectionToolName, env)
-	}
-	if got := len(app.MCP.ListTools()); got != 0 {
-		t.Fatalf("SECURITY: live server (%s) registered %d MCP tools via dev settings", env, got)
-	}
-	if rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath, admin); rec.Code != http.StatusNotFound {
-		t.Fatalf("GET %s in %s without opt-in = %d, want 404", DefaultLiveAdminIntrospectionPath, env, rec.Code)
-	}
-}
-
-type liveUnauthorizedCase struct {
-	name       string
-	ctx        context.Context
-	wantStatus int
-	wantReason string
-}
-
 func TestLiveAdminIntrospectionUnauthorizedFailClosed(t *testing.T) {
-	t.Setenv("GOFASTR_ENV", "production")
-
-	var mu sync.Mutex
-	var events []LiveAdminIntrospectionAuditEvent
-	record := func(_ context.Context, ev LiveAdminIntrospectionAuditEvent) {
-		mu.Lock()
-		events = append(events, ev)
-		mu.Unlock()
-	}
-
-	app := mustInitLiveApp(t,
-		WithMCP(),
-		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{Audit: record}),
-	)
-
-	bg := context.Background()
-	admin := handler.SetUser(bg, liveAdminUser{id: "admin-1", roles: []string{"admin"}})
-	cases := []liveUnauthorizedCase{
-		{"anonymous", bg, http.StatusUnauthorized, "unauthenticated"},
-		{"no roles", handler.SetUser(bg, liveAdminUser{id: "u-norole"}), http.StatusForbidden, "forbidden"},
-		{"member role", handler.SetUser(bg, liveAdminUser{id: "u-member", roles: []string{"member"}}), http.StatusForbidden, "forbidden"},
+	var sink liveAuditSink
+	app := prodLiveApp(t, LiveAdminIntrospectionConfig{Audit: sink.record}, WithMCP())
+	admin := liveAdminCtx()
+	for _, tc := range []struct {
+		name       string
+		ctx        context.Context
+		wantStatus int
+		wantReason string
+	}{
+		{"anonymous", context.Background(), http.StatusUnauthorized, "unauthenticated"},
+		{"no roles", liveUserCtx("u-norole"), http.StatusForbidden, "forbidden"},
+		{"member role", liveUserCtx("u-member", "member"), http.StatusForbidden, "forbidden"},
 		{"embed grant admin", fembed.WithGrant(admin, fembed.Grant{}), http.StatusForbidden, "embed_grant"},
 		{"decider denied admin", access.WithDecider(admin, denyAll), http.StatusForbidden, "decider_denied"},
 		{"narrow scoped token", access.WithHeldScopes(admin, []string{"customers:read"}), http.StatusForbidden, "forbidden"},
 		{"empty scoped token", access.WithHeldScopes(admin, nil), http.StatusForbidden, "forbidden"},
-	}
-
-	for _, tc := range cases {
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mu.Lock()
-			events = nil
-			mu.Unlock()
-			assertUnauthorizedCallerDenied(t, app, tc, &mu, &events)
+			sink.reset()
+			checkFalsef(t, toolListedFor(app, tc.ctx, LiveAdminIntrospectionToolName), "SECURITY: %s discovered %s", tc.name, LiveAdminIntrospectionToolName)
+			checkEq(t, len(sink.snapshot()), 0, "tools/list audit events")
+			checkErrf(t, callLiveErr(app, tc.ctx, "readiness"), "SECURITY: %s called %s", tc.name, LiveAdminIntrospectionToolName)
+			for _, path := range []string{DefaultLiveAdminIntrospectionPath, DefaultLiveAdminIntrospectionPath + "/readiness", DefaultLiveAdminIntrospectionPath + "/does-not-exist"} {
+				rec := getLive(app, path, tc.ctx)
+				checkStatus(t, rec, tc.wantStatus)
+				checkEq(t, rec.Header().Get("Cache-Control"), "no-store")
+				checkEq(t, rec.Header().Get("X-Content-Type-Options"), "nosniff")
+				assertLiveJSONErrorEnvelope(t, path, rec, tc.wantStatus)
+			}
+			got := sink.snapshot()
+			wantEq(t, len(got), 4, "audit events")
+			for _, ev := range got {
+				checkFalsef(t, ev.Allowed, "audit event unexpectedly allowed: %+v", ev)
+				checkEq(t, ev.Reason, tc.wantReason)
+			}
 		})
 	}
 }
 
-func assertUnauthorizedCallerDenied(
-	t *testing.T,
-	app *App,
-	tc liveUnauthorizedCase,
-	mu *sync.Mutex,
-	events *[]LiveAdminIntrospectionAuditEvent,
-) {
-	t.Helper()
-	if toolListedFor(app, tc.ctx, LiveAdminIntrospectionToolName) {
-		t.Errorf("SECURITY: %s discovered %s in tools/list", tc.name, LiveAdminIntrospectionToolName)
-	}
-	mu.Lock()
-	listCount := len(*events)
-	mu.Unlock()
-	if listCount != 0 {
-		t.Errorf("tools/list by unauthorized caller emitted %d audit events, want 0", listCount)
-	}
-	if _, err := app.MCP.CallTool(tc.ctx, LiveAdminIntrospectionToolName, map[string]any{"section": "readiness"}); err == nil {
-		t.Errorf("SECURITY: %s called %s", tc.name, LiveAdminIntrospectionToolName)
-	}
-	assertUnauthorizedHTTPPaths(t, app, tc)
-	mu.Lock()
-	gotEvents := slices.Clone(*events)
-	mu.Unlock()
-	assertDeniedAuditEvents(t, gotEvents, tc.wantReason)
-}
-
-func assertUnauthorizedHTTPPaths(t *testing.T, app *App, tc liveUnauthorizedCase) {
-	t.Helper()
-	paths := []string{
-		DefaultLiveAdminIntrospectionPath,
-		DefaultLiveAdminIntrospectionPath + "/readiness",
-		DefaultLiveAdminIntrospectionPath + "/does-not-exist",
-	}
-	for _, path := range paths {
-		rec := doLiveIntrospectHTTP(app, http.MethodGet, path, tc.ctx)
-		if rec.Code != tc.wantStatus {
-			t.Errorf("SECURITY: GET %s as %s = %d, want %d", path, tc.name, rec.Code, tc.wantStatus)
-		}
-		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
-			t.Errorf("GET %s Cache-Control = %q, want no-store", path, cc)
-		}
-		if nosniff := rec.Header().Get("X-Content-Type-Options"); nosniff != "nosniff" {
-			t.Errorf("GET %s X-Content-Type-Options = %q, want nosniff", path, nosniff)
-		}
-		assertLiveJSONErrorEnvelope(t, path, rec, tc.wantStatus)
-	}
-}
-
-func assertLiveJSONErrorEnvelope(t *testing.T, label string, rec *httptest.ResponseRecorder, wantCode int) {
-	t.Helper()
-	var env struct {
-		Success bool   `json:"success"`
-		Code    int    `json:"code"`
-		Error   string `json:"error"`
-		Reason  string `json:"reason"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
-		t.Fatalf("%s: expected JSON error envelope, got %q (%v)", label, rec.Body.String(), err)
-	}
-	if env.Success || env.Code != wantCode || env.Error == "" || env.Reason == "" {
-		t.Errorf("%s: unexpected error envelope %+v (want code=%d)", label, env, wantCode)
-	}
-}
-
-func assertDeniedAuditEvents(t *testing.T, got []LiveAdminIntrospectionAuditEvent, wantReason string) {
-	t.Helper()
-	if len(got) != 4 {
-		t.Fatalf("got %d audit events, want 4 (1 MCP call + 3 HTTP requests)", len(got))
-	}
-	for _, ev := range got {
-		if ev.Allowed {
-			t.Errorf("audit event unexpectedly allowed: %+v", ev)
-		}
-		if ev.Reason != wantReason {
-			t.Errorf("audit reason = %q, want %q (%+v)", ev.Reason, wantReason, ev)
-		}
-	}
-}
-
 func TestLiveAdminIntrospectionCustomAuthorizerFailClosed(t *testing.T) {
-	t.Setenv("GOFASTR_ENV", "production")
-	t.Run("error hides internal message", testLiveAdminAuthzErrorHidden)
-	t.Run("panic fails closed and audits authorization_unavailable", testLiveAdminAuthzPanic)
-	t.Run("permissive authorizer still checks identity, embed, decider, and admin scope", testLiveAdminPermissiveAuthz)
-}
-
-func testLiveAdminAuthzErrorHidden(t *testing.T) {
-	app := mustInitLiveApp(t, WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
-		Authorize: func(context.Context) error {
-			return errors.New("internal policy backend timeout: db=secret")
-		},
-	}))
-	admin := handler.SetUser(context.Background(), liveAdminUser{id: "a-1", roles: []string{"admin"}})
-	rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath, admin)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", rec.Code)
-	}
-	if strings.Contains(rec.Body.String(), "secret") || strings.Contains(rec.Body.String(), "policy backend") {
-		t.Fatalf("SECURITY: raw authorizer error leaked in body: %q", rec.Body.String())
-	}
-	if toolListedFor(app, admin, LiveAdminIntrospectionToolName) {
-		t.Fatal("SECURITY: tool listed despite failing authorizer")
-	}
-}
-
-func testLiveAdminAuthzPanic(t *testing.T) {
-	var got LiveAdminIntrospectionAuditEvent
-	app := mustInitLiveApp(t, WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
-		Authorize: func(context.Context) error { panic("idp unavailable") },
-		Audit:     func(_ context.Context, ev LiveAdminIntrospectionAuditEvent) { got = ev },
-	}))
-	admin := handler.SetUser(context.Background(), liveAdminUser{id: "a-1", roles: []string{"admin"}})
-	rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath, admin)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", rec.Code)
-	}
-	if got.Allowed || got.Reason != "authorization_unavailable" {
-		t.Fatalf("audit = %+v, want allowed=false reason=authorization_unavailable", got)
-	}
-	if toolListedFor(app, admin, LiveAdminIntrospectionToolName) {
-		t.Fatal("SECURITY: tool listed despite panicking authorizer")
-	}
-}
-
-func testLiveAdminPermissiveAuthz(t *testing.T) {
-	app := mustInitLiveApp(t, WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
-		Authorize: func(context.Context) error { return nil },
-	}))
-	bg := context.Background()
-	u := handler.SetUser(bg, liveAdminUser{id: "u-1"})
-	checks := []struct {
-		label string
-		ctx   context.Context
-		want  int
-	}{
-		{"anonymous", bg, http.StatusUnauthorized},
-		{"embed", fembed.WithGrant(u, fembed.Grant{}), http.StatusForbidden},
-		{"decider denied", access.WithDecider(u, denyAll), http.StatusForbidden},
-		{"narrow token", access.WithHeldScopes(u, []string{"orders:read"}), http.StatusForbidden},
-		{"role:admin token", access.WithHeldScopes(u, []string{"role:admin"}), http.StatusOK},
-	}
-	for _, tc := range checks {
-		if rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath, tc.ctx); rec.Code != tc.want {
-			t.Errorf("%s status = %d, want %d", tc.label, rec.Code, tc.want)
+	t.Run("error hides internal message", func(t *testing.T) {
+		app := prodLiveApp(t, LiveAdminIntrospectionConfig{Authorize: func(context.Context) error { return errors.New("internal policy backend timeout: db=secret") }})
+		admin := liveUserCtx("a-1", "admin")
+		rec := wantLiveGET(t, app, DefaultLiveAdminIntrospectionPath, admin, http.StatusForbidden)
+		wantNotContains(t, rec.Body.String(), "secret")
+		wantNotContains(t, rec.Body.String(), "policy backend")
+		wantFalse(t, toolListedFor(app, admin, LiveAdminIntrospectionToolName), "SECURITY: tool listed despite failing authorizer")
+	})
+	t.Run("panic fails closed and audits authorization_unavailable", func(t *testing.T) {
+		var got LiveAdminIntrospectionAuditEvent
+		app := prodLiveApp(t, LiveAdminIntrospectionConfig{
+			Authorize: func(context.Context) error { panic("idp unavailable") },
+			Audit:     func(_ context.Context, ev LiveAdminIntrospectionAuditEvent) { got = ev },
+		})
+		admin := liveUserCtx("a-1", "admin")
+		wantLiveGET(t, app, DefaultLiveAdminIntrospectionPath, admin, http.StatusForbidden)
+		wantFalsef(t, got.Allowed || got.Reason != "authorization_unavailable", "audit = %+v", got)
+		wantFalse(t, toolListedFor(app, admin, LiveAdminIntrospectionToolName), "SECURITY: tool listed despite panicking authorizer")
+	})
+	t.Run("permissive authorizer still checks identity, embed, decider, and admin scope", func(t *testing.T) {
+		app := prodLiveApp(t, LiveAdminIntrospectionConfig{Authorize: func(context.Context) error { return nil }})
+		u := liveUserCtx("u-1")
+		for _, tc := range []struct {
+			ctx  context.Context
+			want int
+		}{
+			{context.Background(), http.StatusUnauthorized},
+			{fembed.WithGrant(u, fembed.Grant{}), http.StatusForbidden},
+			{access.WithDecider(u, denyAll), http.StatusForbidden},
+			{access.WithHeldScopes(u, []string{"orders:read"}), http.StatusForbidden},
+			{access.WithHeldScopes(u, []string{"role:admin"}), http.StatusOK},
+		} {
+			checkStatus(t, getLive(app, DefaultLiveAdminIntrospectionPath, tc.ctx), tc.want)
 		}
-	}
-}
-
-type liveDiscoveryDoc struct {
-	Surface  string `json:"surface"`
-	ReadOnly bool   `json:"read_only"`
-	Sections []struct {
-		Name string `json:"name"`
-		Path string `json:"path"`
-	} `json:"sections"`
+	})
 }
 
 func TestLiveAdminIntrospectionAuthorizedDiscoveryAndUse(t *testing.T) {
 	t.Setenv("GOFASTR_ENV", "production")
-
-	app := NewApp(
-		WithConfig(AppConfig{Name: "acme-live"}),
-		WithMCP(),
-		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}),
-	)
-	app.RegisterPlugin(liveTestPlugin{name: "metrics-plug"})
-	app.RegisterBattery(liveTestBattery{name: "cache-bat"})
+	app := NewApp(WithConfig(AppConfig{Name: "acme-live"}), WithMCP(), WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}))
+	app.RegisterPlugin(&stubPlugin{name: "metrics-plug"})
+	app.RegisterBattery(&stubBattery{name: "cache-bat"})
 	app.RegisterModule(&modStub{name: "billing", manifest: ModuleManifest{Version: "1.2.0", Description: "Billing module"}, init: noopInit})
 	app.RegisterReadiness("db", func(context.Context) error { return nil })
-	app.Router().Get("/ping", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
-	if err := app.InitPlugins(); err != nil {
-		t.Fatalf("InitPlugins: %v", err)
-	}
-
-	admin := handler.SetUser(context.Background(), liveAdminUser{id: "sysadmin-1", roles: []string{"admin"}})
-	scopedAdmin := access.WithHeldScopes(
-		access.WithRoles(handler.SetUser(context.Background(), liveAdminUser{id: "sysadmin-2"}), []string{"admin"}),
-		[]string{"role:admin"},
-	)
-
-	disc := assertLiveHTTPDiscovery(t, app, admin)
+	app.Router().Get("/ping", noopHTTP)
+	mustInit(t, app)
+	admin := liveUserCtx("sysadmin-1", "admin")
+	scopedAdmin := access.WithHeldScopes(access.WithRoles(liveUserCtx("sysadmin-2"), []string{"admin"}), []string{"role:admin"})
+	rec := wantLiveGET(t, app, DefaultLiveAdminIntrospectionPath, admin, http.StatusOK)
+	wantEq(t, rec.Header().Get("Cache-Control"), "no-store")
+	wantEq(t, rec.Header().Get("X-Content-Type-Options"), "nosniff")
+	disc := decodeJSON[liveDiscoveryDoc](t, rec)
+	wantFalsef(t, disc.Surface != "live_admin_introspection" || !disc.ReadOnly || len(disc.Sections) == 0, "unexpected discovery payload: %+v", disc)
+	wantFalsef(t, disc.Sections[0].Path == "", "HTTP discovery missing section path: %+v", disc.Sections[0])
 	assertLiveHTTPSections(t, app, disc, scopedAdmin, admin)
 	assertLiveMCPDiscoveryAndUse(t, app, admin, scopedAdmin)
-}
-
-func assertLiveHTTPDiscovery(t *testing.T, app *App, admin context.Context) liveDiscoveryDoc {
-	t.Helper()
-	rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath, admin)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET discovery = %d (%s), want 200", rec.Code, rec.Body.String())
-	}
-	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
-		t.Fatalf("missing security headers: %v", rec.Header())
-	}
-	var disc liveDiscoveryDoc
-	if err := json.Unmarshal(rec.Body.Bytes(), &disc); err != nil {
-		t.Fatalf("decode discovery: %v", err)
-	}
-	if disc.Surface != "live_admin_introspection" || !disc.ReadOnly || len(disc.Sections) == 0 {
-		t.Fatalf("unexpected discovery payload: %+v", disc)
-	}
-	if disc.Sections[0].Path == "" {
-		t.Fatalf("HTTP discovery missing section path: %+v", disc.Sections[0])
-	}
-	return disc
 }
 
 func assertLiveHTTPSections(t *testing.T, app *App, disc liveDiscoveryDoc, scopedAdmin, admin context.Context) {
 	t.Helper()
 	for _, s := range disc.Sections {
-		secRec := doLiveIntrospectHTTP(app, http.MethodGet, s.Path, scopedAdmin)
+		secRec := getLive(app, s.Path, scopedAdmin)
 		if secRec.Code != http.StatusOK {
 			t.Errorf("GET %s = %d (%s), want 200", s.Path, secRec.Code, secRec.Body.String())
 			continue
@@ -416,79 +168,43 @@ func assertLiveHTTPSections(t *testing.T, app *App, disc liveDiscoveryDoc, scope
 			continue
 		}
 		if s.Name == "runtime" {
-			assertRuntimeNoStacks(t, body)
+			checkNoMapKey(t, body, "stacks")
+			checkMapKey(t, body, "goroutine_leaks")
 		}
 	}
-	if rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath+"/unknown", admin); rec.Code != http.StatusNotFound {
-		t.Errorf("unknown section status = %d, want 404", rec.Code)
-	} else {
-		assertLiveJSONErrorEnvelope(t, "unknown section", rec, http.StatusNotFound)
+	unknown := getLive(app, DefaultLiveAdminIntrospectionPath+"/unknown", admin)
+	checkStatus(t, unknown, http.StatusNotFound)
+	if unknown.Code == http.StatusNotFound {
+		assertLiveJSONErrorEnvelope(t, "unknown section", unknown, http.StatusNotFound)
 	}
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
-		if rec := doLiveIntrospectHTTP(app, method, DefaultLiveAdminIntrospectionPath+"/modules", admin); rec.Code == http.StatusOK {
-			t.Errorf("SECURITY: %s %s/modules succeeded on read-only surface", method, DefaultLiveAdminIntrospectionPath)
-		}
-	}
-}
-
-func assertRuntimeNoStacks(t *testing.T, body map[string]any) {
-	t.Helper()
-	if _, hasStacks := body["stacks"]; hasStacks {
-		t.Error("SECURITY: runtime section must never include raw goroutine stacks")
-	}
-	if _, hasLeaks := body["goroutine_leaks"]; !hasLeaks {
-		t.Error("runtime section missing goroutine_leaks count")
+		checkFalsef(t, doLiveIntrospectHTTP(app, method, DefaultLiveAdminIntrospectionPath+"/modules", admin).Code == http.StatusOK, "SECURITY: %s succeeded on read-only surface", method)
 	}
 }
 
 func assertLiveMCPDiscoveryAndUse(t *testing.T, app *App, admin, scopedAdmin context.Context) {
 	t.Helper()
-	if !toolListedFor(app, admin, LiveAdminIntrospectionToolName) {
-		t.Fatalf("authorized admin did not see %s in tools/list", LiveAdminIntrospectionToolName)
-	}
-	mcpDisc, err := app.MCP.CallTool(admin, LiveAdminIntrospectionToolName, map[string]any{})
-	if err != nil {
-		t.Fatalf("MCP discovery call: %v", err)
-	}
-	mcpDiscMap := mcpDisc.(map[string]any)
-	if mcpDiscMap["read_only"] != true {
-		t.Fatalf("unexpected MCP discovery payload: %#v", mcpDisc)
-	}
-	mcpSections := mcpDiscMap["sections"].([]map[string]any)
-	if _, hasPath := mcpSections[0]["path"]; hasPath {
-		t.Fatalf("MCP discovery should not advertise HTTP path: %#v", mcpSections[0])
-	}
-	if _, err := app.toolLiveAdminIntrospect(admin, map[string]any{"section": "bogus"}); err == nil {
-		t.Fatal("unknown section in toolLiveAdminIntrospect must return error")
-	}
-	mcpReadiness, err := app.MCP.CallTool(scopedAdmin, LiveAdminIntrospectionToolName, map[string]any{"section": "readiness"})
-	if err != nil || mcpReadiness.(map[string]any)["ready"] != true {
-		t.Fatalf("MCP readiness = (%#v, %v), want ready=true", mcpReadiness, err)
-	}
+	wantTruef(t, toolListedFor(app, admin, LiveAdminIntrospectionToolName), "authorized admin did not see %s", LiveAdminIntrospectionToolName)
+	mcpDisc := callToolMap(t, app, admin, LiveAdminIntrospectionToolName, map[string]any{})
+	wantAnyEq(t, mcpDisc["read_only"], true)
+	wantNoMapKey(t, mcpDisc["sections"].([]map[string]any)[0], "path")
+	wantErr(t, err2(app.toolLiveAdminIntrospect(admin, map[string]any{"section": "bogus"})), "unknown section must error")
+	wantAnyEq(t, callLiveSection(t, app, scopedAdmin, "readiness")["ready"], true)
 }
 
 func TestLiveAdminIntrospectionCustomRoles(t *testing.T) {
-	t.Setenv("GOFASTR_ENV", "production")
-
-	app := mustInitLiveApp(t, WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
-		Roles: []string{"", "sysadmin"},
-	}))
-	bg := context.Background()
-	sysadmin := handler.SetUser(bg, liveAdminUser{id: "s-1", roles: []string{"sysadmin"}})
-	checks := []struct {
-		label string
-		ctx   context.Context
-		want  int
+	app := prodLiveApp(t, LiveAdminIntrospectionConfig{Roles: []string{"", "sysadmin"}})
+	sysadmin := liveUserCtx("s-1", "sysadmin")
+	for _, tc := range []struct {
+		ctx  context.Context
+		want int
 	}{
-		{"empty role", handler.SetUser(bg, liveAdminUser{id: "e-1", roles: []string{""}}), http.StatusForbidden},
-		{"admin role", handler.SetUser(bg, liveAdminUser{id: "a-1", roles: []string{"admin"}}), http.StatusForbidden},
-		{"role:admin token", access.WithHeldScopes(sysadmin, []string{"role:admin"}), http.StatusForbidden},
-		{"role:sysadmin token", access.WithHeldScopes(sysadmin, []string{"role:sysadmin"}), http.StatusOK},
-	}
-	for _, tc := range checks {
-		if rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath, tc.ctx); rec.Code != tc.want {
-			t.Errorf("%s status = %d, want %d", tc.label, rec.Code, tc.want)
-		}
+		{liveUserCtx("e-1", ""), http.StatusForbidden},
+		{liveUserCtx("a-1", "admin"), http.StatusForbidden},
+		{access.WithHeldScopes(sysadmin, []string{"role:admin"}), http.StatusForbidden},
+		{access.WithHeldScopes(sysadmin, []string{"role:sysadmin"}), http.StatusOK},
+	} {
+		checkStatus(t, getLive(app, DefaultLiveAdminIntrospectionPath, tc.ctx), tc.want)
 	}
 }
 
@@ -496,187 +212,64 @@ func TestLiveAdminIntrospectionExcludesDevAndMutatingControls(t *testing.T) {
 	t.Setenv("GOFASTR_DEV", "1")
 	t.Setenv("GOFASTR_DEV_MCP", "1")
 	t.Setenv("GOFASTR_DEV_MCP_EXPOSE", "1")
-	t.Setenv("GOFASTR_ENV", "production")
-
-	app := mustInitLiveApp(t, WithMCP(), WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}))
-	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-1", roles: []string{"admin"}})
-	listed := toolNames(t, app, admin)
-	if !slices.Equal(listed, []string{LiveAdminIntrospectionToolName}) {
-		t.Fatalf("SECURITY: live admin introspection exposed unexpected tools: %v, want [%s]", listed, LiveAdminIntrospectionToolName)
-	}
-	forbidden := []string{
-		"contracts_verify", "contracts_fix", "contracts_list", "contracts_explain", "contracts_capabilities",
-		"app_module_enable", "app_module_disable", "app_goroutine_leaks", "app_routes",
-	}
-	for _, name := range forbidden {
-		if app.MCP.HasTool(name) {
-			t.Errorf("SECURITY: dev or mutating tool %q registered under WithLiveAdminIntrospection", name)
-		}
+	app := prodLiveApp(t, LiveAdminIntrospectionConfig{}, WithMCP())
+	listed := toolNames(t, app, liveAdminCtx())
+	wantTruef(t, slices.Equal(listed, []string{LiveAdminIntrospectionToolName}), "SECURITY: exposed unexpected tools: %v", listed)
+	for _, name := range []string{"contracts_verify", "contracts_fix", "contracts_list", "contracts_explain", "contracts_capabilities", "app_module_enable", "app_module_disable", "app_goroutine_leaks", "app_routes"} {
+		checkFalsef(t, app.MCP.HasTool(name), "SECURITY: dev or mutating tool %q registered", name)
 	}
 }
 
 func TestLiveAdminIntrospectionRedactsSensitiveData(t *testing.T) {
 	t.Setenv("GOFASTR_ENV", "production")
-
-	app := NewApp(
-		WithConfig(AppConfig{Name: "acme postgres://dbuser:s3cr3tPass@db.internal:5432/app?token=tok_live_999\r\ninjected"}),
-		WithVerboseReadiness(),
-		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}),
-	)
-	app.RegisterModule(&modStub{
-		name: "billing",
-		manifest: ModuleManifest{
-			Version:     "1.0",
-			Description: "sync Authorization: Bearer eyJhbGci.secret.sig api_key=sk_live_12345",
-		},
-		init: noopInit,
-	})
-	app.RegisterReadiness("primary-db", func(context.Context) error {
-		return errors.New("dial tcp: password=supersecret_db_pwd")
-	})
-	if err := app.InitPlugins(); err != nil {
-		t.Fatalf("InitPlugins: %v", err)
-	}
-
-	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-1", roles: []string{"admin"}})
+	app := NewApp(WithConfig(AppConfig{Name: "acme postgres://dbuser:s3cr3tPass@db.internal:5432/app?token=tok_live_999\r\ninjected"}), WithVerboseReadiness(), WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}))
+	app.RegisterModule(&modStub{name: "billing", manifest: ModuleManifest{Version: "1.0", Description: "sync Authorization: Bearer eyJhbGci.secret.sig api_key=sk_live_12345"}, init: noopInit})
+	app.RegisterReadiness("primary-db", func(context.Context) error { return errors.New("dial tcp: password=supersecret_db_pwd") })
+	mustInit(t, app)
+	admin := liveAdminCtx()
 	leaks := []string{"s3cr3tPass", "tok_live_999", "eyJhbGci.secret.sig", "sk_live_12345", "supersecret_db_pwd", "\r\n"}
 	for _, section := range []string{"runtime", "config", "modules", "readiness"} {
-		assertSectionRedacted(t, app, admin, section, leaks)
+		rec := wantLiveGET(t, app, DefaultLiveAdminIntrospectionPath+"/"+section, admin, http.StatusOK)
+		assertNoLeaks(t, "HTTP "+section, rec.Body.String(), leaks)
+		assertNoLeaks(t, "MCP "+section, string(mustMarshalJSON(t, callLiveSection(t, app, admin, section))), leaks)
 	}
 	assertCustomLiveRedactors(t, admin)
 }
 
-func assertSectionRedacted(t *testing.T, app *App, admin context.Context, section string, leaks []string) {
-	t.Helper()
-	rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath+"/"+section, admin)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET %s = %d", section, rec.Code)
-	}
-	assertNoLeaks(t, "HTTP "+section, rec.Body.String(), leaks)
-
-	res, err := app.MCP.CallTool(admin, LiveAdminIntrospectionToolName, map[string]any{"section": section})
-	if err != nil {
-		t.Fatalf("MCP %s: %v", section, err)
-	}
-	raw, _ := json.Marshal(res)
-	assertNoLeaks(t, "MCP "+section, string(raw), leaks)
-}
-
-func assertNoLeaks(t *testing.T, label, payload string, leaks []string) {
-	t.Helper()
-	for _, secret := range leaks {
-		if strings.Contains(payload, secret) {
-			t.Errorf("SECURITY: %s leaked sensitive value %q in %s", label, secret, payload)
-		}
-	}
-}
-
 func assertCustomLiveRedactors(t *testing.T, admin context.Context) {
 	t.Helper()
-	panicApp := mustInitLiveApp(t,
-		WithConfig(AppConfig{Name: "acme-sensitive"}),
-		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
-			Redact: func(string, map[string]any) map[string]any { panic("redactor boom") },
-		}),
-	)
-	res, err := panicApp.MCP.CallTool(admin, LiveAdminIntrospectionToolName, map[string]any{"section": "config"})
-	if err != nil {
-		t.Fatalf("panicking redactor err: %v", err)
+	call := func(cfg LiveAdminIntrospectionConfig, opts ...AppOption) map[string]any {
+		return callLiveSection(t, prodLiveApp(t, cfg, opts...), admin, "config")
 	}
-	m := res.(map[string]any)
-	if m["redacted"] != true || m["status"] != "redaction_failed" {
-		t.Fatalf("panicking redactor did not fail closed: %#v", m)
-	}
-	if _, leaked := m["name"]; leaked {
-		t.Fatalf("SECURITY: panicking redactor leaked raw payload: %#v", m)
-	}
-
-	customApp := mustInitLiveApp(t,
-		WithConfig(AppConfig{Name: "acme-custom"}),
-		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
-			Redact: func(_ string, p map[string]any) map[string]any {
-				p["name"] = "masked"
-				return p
-			},
-		}),
-	)
-	customRes, err := customApp.MCP.CallTool(admin, LiveAdminIntrospectionToolName, map[string]any{"section": "config"})
-	if err != nil || customRes.(map[string]any)["name"] != "masked" {
-		t.Fatalf("custom redactor = (%#v, %v), want name=masked", customRes, err)
-	}
-
-	nilApp := mustInitLiveApp(t, WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
-		Redact: func(string, map[string]any) map[string]any { return nil },
-	}))
-	nilRes, err := nilApp.MCP.CallTool(admin, LiveAdminIntrospectionToolName, map[string]any{"section": "config"})
-	if err != nil {
-		t.Fatalf("nil redactor err: %v", err)
-	}
-	nilMap := nilRes.(map[string]any)
-	if nilMap == nil || len(nilMap) != 0 {
-		t.Fatalf("nil redactor = %#v, want non-nil empty map", nilMap)
-	}
-
-	badJSONApp := mustInitLiveApp(t, WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
-		Redact: func(string, map[string]any) map[string]any { return map[string]any{"bad": make(chan int)} },
-	}))
-	badRes, err := badJSONApp.MCP.CallTool(admin, LiveAdminIntrospectionToolName, map[string]any{"section": "config"})
-	if err != nil || badRes.(map[string]any)["status"] != "redaction_failed" {
-		t.Fatalf("unmarshalable redactor = (%#v, %v), want status=redaction_failed", badRes, err)
-	}
+	m := call(LiveAdminIntrospectionConfig{Redact: func(string, map[string]any) map[string]any { panic("redactor boom") }}, WithConfig(AppConfig{Name: "acme-sensitive"}))
+	wantFalsef(t, m["redacted"] != true || m["status"] != "redaction_failed", "panicking redactor: %#v", m)
+	wantNoMapKey(t, m, "name")
+	wantAnyEq(t, call(LiveAdminIntrospectionConfig{Redact: func(_ string, p map[string]any) map[string]any { p["name"] = "masked"; return p }}, WithConfig(AppConfig{Name: "acme-custom"}))["name"], "masked")
+	nilMap := call(LiveAdminIntrospectionConfig{Redact: func(string, map[string]any) map[string]any { return nil }})
+	wantFalsef(t, nilMap == nil || len(nilMap) != 0, "nil redactor = %#v", nilMap)
+	wantAnyEq(t, call(LiveAdminIntrospectionConfig{Redact: func(string, map[string]any) map[string]any { return map[string]any{"bad": make(chan int)} }})["status"], "redaction_failed")
 }
 
 func TestLiveAdminIntrospectionAuditsToLogDBAndHook(t *testing.T) {
 	t.Setenv("GOFASTR_ENV", "production")
-
-	recLog := &liveAuditLogRecorder{}
-	db := sqltest.OpenMemory(t)
-	var mu sync.Mutex
-	var hooked []LiveAdminIntrospectionAuditEvent
-
-	app := NewApp(
-		WithDB(db),
-		WithLogger(slog.New(recLog)),
-		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
-			Audit: func(_ context.Context, ev LiveAdminIntrospectionAuditEvent) {
-				mu.Lock()
-				hooked = append(hooked, ev)
-				mu.Unlock()
-			},
-		}),
-	)
-	app.WithAuditLog(AuditConfig{
-		Actor: func(ctx context.Context) string {
-			if id := access.UserID(ctx); id != "" {
-				return "audit:" + id
-			}
-			return ""
-		},
-	})
-	if err := app.InitPlugins(); err != nil {
-		t.Fatalf("InitPlugins: %v", err)
-	}
-
-	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-42", roles: []string{"admin"}})
-	member := handler.SetUser(context.Background(), liveAdminUser{id: "member-7", roles: []string{"member"}})
-
-	doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath, context.Background())
-	doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath+"/config", admin)
-	_, _ = app.MCP.CallTool(member, LiveAdminIntrospectionToolName, map[string]any{"section": "config"})
-	if !toolListedFor(app, admin, LiveAdminIntrospectionToolName) {
-		t.Fatalf("admin did not discover %s in tools/list", LiveAdminIntrospectionToolName)
-	}
-	if _, err := app.MCP.CallTool(admin, LiveAdminIntrospectionToolName, map[string]any{"section": "runtime"}); err != nil {
-		t.Fatalf("MCP runtime: %v", err)
-	}
-	if _, err := app.MCP.CallTool(admin, LiveAdminIntrospectionToolName, map[string]any{"section": "bogus"}); err == nil {
-		t.Fatal("MCP bogus section must fail")
-	}
-
-	mu.Lock()
-	gotHooked := slices.Clone(hooked)
-	mu.Unlock()
-	assertHookedLiveAuditEvents(t, gotHooked)
+	recLog, db := &liveAuditLogRecorder{}, sqltest.OpenMemory(t)
+	var sink liveAuditSink
+	app := NewApp(WithDB(db), WithLogger(slog.New(recLog)), WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{Audit: sink.record}))
+	app.WithAuditLog(AuditConfig{Actor: func(ctx context.Context) string {
+		if id := access.UserID(ctx); id != "" {
+			return "audit:" + id
+		}
+		return ""
+	}})
+	mustInit(t, app)
+	admin, member := liveUserCtx("admin-42", "admin"), liveUserCtx("member-7", "member")
+	getLive(app, DefaultLiveAdminIntrospectionPath, context.Background())
+	getLive(app, DefaultLiveAdminIntrospectionPath+"/config", admin)
+	_ = callLiveErr(app, member, "config")
+	wantTruef(t, toolListedFor(app, admin, LiveAdminIntrospectionToolName), "admin did not discover %s", LiveAdminIntrospectionToolName)
+	mustf(t, callLiveErr(app, admin, "runtime"), "MCP runtime")
+	wantErr(t, callLiveErr(app, admin, "bogus"), "MCP bogus section must fail")
+	assertHookedLiveAuditEvents(t, sink.snapshot())
 	assertLiveAuditDBRows(t, db)
 	assertLiveAuditStructuredLogs(t, recLog.snapshot())
 	assertLiveAuditEdgeHooks(t, admin, member)
@@ -684,9 +277,6 @@ func TestLiveAdminIntrospectionAuditsToLogDBAndHook(t *testing.T) {
 
 func assertHookedLiveAuditEvents(t *testing.T, got []LiveAdminIntrospectionAuditEvent) {
 	t.Helper()
-	if len(got) != 6 {
-		t.Fatalf("audit hook received %d events, want 6: %+v", len(got), got)
-	}
 	want := []LiveAdminIntrospectionAuditEvent{
 		{Surface: "http", Action: "discover", ActorID: "", Allowed: false, Reason: "unauthenticated"},
 		{Surface: "http", Action: "config", ActorID: "audit:admin-42", Allowed: true},
@@ -695,35 +285,17 @@ func assertHookedLiveAuditEvents(t *testing.T, got []LiveAdminIntrospectionAudit
 		{Surface: "mcp", Action: "runtime", ActorID: "audit:admin-42", Allowed: true},
 		{Surface: "mcp", Action: "invalid_args", ActorID: "audit:admin-42", Allowed: true, Reason: "invalid_args"},
 	}
+	wantEq(t, len(got), len(want))
 	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("event[%d] = %+v, want %+v", i, got[i], want[i])
-		}
+		checkEq(t, got[i], want[i])
 	}
 }
 
 func assertLiveAuditDBRows(t *testing.T, db *sql.DB) {
 	t.Helper()
-	var count int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE entity = 'live_introspection'`).Scan(&count); err != nil {
-		t.Fatalf("query audit_log: %v", err)
-	}
-	if count != 6 {
-		t.Fatalf("audit_log rows for live_introspection = %d, want 6", count)
-	}
-	var allowDiff, denyDiff string
-	if err := db.QueryRow(`SELECT diff FROM audit_log WHERE entity = 'live_introspection' AND op = 'introspect_allow' LIMIT 1`).Scan(&allowDiff); err != nil {
-		t.Fatalf("query allow diff: %v", err)
-	}
-	if strings.Contains(allowDiff, `"reason"`) {
-		t.Errorf("allowed audit diff unexpectedly carries reason: %s", allowDiff)
-	}
-	if err := db.QueryRow(`SELECT diff FROM audit_log WHERE entity = 'live_introspection' AND op = 'introspect_deny' LIMIT 1`).Scan(&denyDiff); err != nil {
-		t.Fatalf("query deny diff: %v", err)
-	}
-	if !strings.Contains(denyDiff, `"reason"`) {
-		t.Errorf("denied audit diff missing reason: %s", denyDiff)
-	}
+	wantEq(t, queryInt(t, db, `SELECT COUNT(*) FROM audit_log WHERE entity = 'live_introspection'`), 6)
+	checkNotContains(t, privStr(t, db, `SELECT diff FROM audit_log WHERE entity = 'live_introspection' AND op = 'introspect_allow' LIMIT 1`), `"reason"`)
+	checkContains(t, privStr(t, db, `SELECT diff FROM audit_log WHERE entity = 'live_introspection' AND op = 'introspect_deny' LIMIT 1`), `"reason"`)
 }
 
 func assertLiveAuditStructuredLogs(t *testing.T, logs []liveAuditLogRecord) {
@@ -734,117 +306,44 @@ func assertLiveAuditStructuredLogs(t *testing.T, logs []liveAuditLogRecord) {
 		case "live admin introspection audit hook panicked":
 			t.Fatalf("unexpected audit hook panic log: %+v", entry)
 		case "live admin introspection access":
-			assertLiveAllowLog(t, entry)
+			checkEq(t, entry.level, slog.LevelInfo)
+			if _, hasReason := entry.attrs["reason"]; hasReason && entry.attrs["action"] != "invalid_args" {
+				t.Errorf("allow log unexpectedly carries reason: %+v", entry.attrs)
+			}
 			sawAllow = true
 		case "live admin introspection denied":
-			assertLiveDenyLog(t, entry)
+			checkEq(t, entry.level, slog.LevelWarn)
+			checkFalsef(t, entry.attrs["reason"] == "" || entry.attrs["reason"] == nil, "deny log missing reason: %+v", entry.attrs)
 			sawDeny = true
 		}
 	}
-	if !sawAllow || !sawDeny {
-		t.Fatalf("expected both allow and deny audit logs, got sawAllow=%v sawDeny=%v", sawAllow, sawDeny)
-	}
-}
-
-func assertLiveAllowLog(t *testing.T, entry liveAuditLogRecord) {
-	t.Helper()
-	if entry.level != slog.LevelInfo {
-		t.Errorf("allow log level = %v, want INFO", entry.level)
-	}
-	if _, hasReason := entry.attrs["reason"]; hasReason && entry.attrs["action"] != "invalid_args" {
-		t.Errorf("allow log unexpectedly carries reason: %+v", entry.attrs)
-	}
-}
-
-func assertLiveDenyLog(t *testing.T, entry liveAuditLogRecord) {
-	t.Helper()
-	if entry.level != slog.LevelWarn {
-		t.Errorf("deny log level = %v, want WARN", entry.level)
-	}
-	if entry.attrs["reason"] == "" || entry.attrs["reason"] == nil {
-		t.Errorf("deny log missing reason: %+v", entry.attrs)
-	}
+	wantTruef(t, sawAllow && sawDeny, "expected both allow and deny audit logs, got sawAllow=%v sawDeny=%v", sawAllow, sawDeny)
 }
 
 func assertLiveAuditEdgeHooks(t *testing.T, admin, member context.Context) {
 	t.Helper()
-	nilHookLog := &liveAuditLogRecorder{}
-	nilHookApp := mustInitLiveApp(t,
-		WithLogger(slog.New(nilHookLog)),
-		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}),
-	)
-	if rec := doLiveIntrospectHTTP(nilHookApp, http.MethodGet, DefaultLiveAdminIntrospectionPath, admin); rec.Code != http.StatusOK {
-		t.Fatalf("nil audit hook status = %d, want 200", rec.Code)
-	}
+	nilHookLog, panicLog := &liveAuditLogRecorder{}, &liveAuditLogRecorder{}
+	wantLiveGET(t, prodLiveApp(t, LiveAdminIntrospectionConfig{}, WithLogger(slog.New(nilHookLog))), DefaultLiveAdminIntrospectionPath, admin, http.StatusOK)
 	for _, entry := range nilHookLog.snapshot() {
-		if entry.msg == "live admin introspection audit hook panicked" {
-			t.Fatalf("nil audit hook logged a panic: %+v", entry)
-		}
+		wantFalsef(t, entry.msg == "live admin introspection audit hook panicked", "nil audit hook logged a panic: %+v", entry)
 	}
-
-	panicLog := &liveAuditLogRecorder{}
-	panicAuditApp := mustInitLiveApp(t,
-		WithLogger(slog.New(panicLog)),
-		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
-			Audit: func(context.Context, LiveAdminIntrospectionAuditEvent) { panic("audit sink down") },
-		}),
-	)
-	if rec := doLiveIntrospectHTTP(panicAuditApp, http.MethodGet, DefaultLiveAdminIntrospectionPath, member); rec.Code != http.StatusForbidden {
-		t.Fatalf("panicking audit hook status = %d, want 403", rec.Code)
-	}
-	if rec := doLiveIntrospectHTTP(panicAuditApp, http.MethodGet, DefaultLiveAdminIntrospectionPath, admin); rec.Code != http.StatusOK {
-		t.Fatalf("panicking audit hook admin status = %d, want 200", rec.Code)
-	}
-	if !hasAuditHookPanicLog(panicLog.snapshot(), "audit sink down") {
-		t.Fatalf("expected panicking audit hook log, got %+v", panicLog.snapshot())
-	}
-}
-
-func hasAuditHookPanicLog(logs []liveAuditLogRecord, wantPanic string) bool {
-	for _, entry := range logs {
-		if entry.msg == "live admin introspection audit hook panicked" && entry.attrs["panic"] == wantPanic {
-			return true
-		}
-	}
-	return false
+	panicAuditApp := prodLiveApp(t, LiveAdminIntrospectionConfig{Audit: func(context.Context, LiveAdminIntrospectionAuditEvent) { panic("audit sink down") }}, WithLogger(slog.New(panicLog)))
+	wantLiveGET(t, panicAuditApp, DefaultLiveAdminIntrospectionPath, member, http.StatusForbidden)
+	wantLiveGET(t, panicAuditApp, DefaultLiveAdminIntrospectionPath, admin, http.StatusOK)
+	wantTruef(t, slices.ContainsFunc(panicLog.snapshot(), func(e liveAuditLogRecord) bool {
+		return e.msg == "live admin introspection audit hook panicked" && e.attrs["panic"] == "audit sink down"
+	}), "expected panicking audit hook log, got %+v", panicLog.snapshot())
 }
 
 func TestLiveAdminIntrospectionDisableHTTPAndListingHints(t *testing.T) {
-	t.Setenv("GOFASTR_ENV", "production")
-
 	warnLog := &liveAuditLogRecorder{}
-	app := mustInitLiveApp(t,
-		WithLogger(slog.New(warnLog)),
-		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{DisableHTTP: true}),
-	)
-	if !hasLogContaining(warnLog.snapshot(), "DisableHTTP") {
-		t.Fatalf("expected startup warning when DisableHTTP=true without WithMCP(), got %+v", warnLog.snapshot())
-	}
-	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-1", roles: []string{"admin"}})
-	if rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath, admin); rec.Code != http.StatusNotFound {
-		t.Fatalf("DisableHTTP: GET %s = %d, want 404", DefaultLiveAdminIntrospectionPath, rec.Code)
-	}
-
-	tools, err := app.MCP.ListToolsFor(admin)
-	if err != nil {
-		t.Fatalf("ListToolsFor: %v", err)
-	}
-	if len(tools) != 1 || tools[0].Name != LiveAdminIntrospectionToolName {
-		t.Fatalf("tools = %v, want [%s]", tools, LiveAdminIntrospectionToolName)
-	}
-	const wantHints = "readOnly=true destructive=false idempotent=true openWorld=false"
-	if got := hintString(tools[0].Annotations); got != wantHints {
-		t.Fatalf("%s hints = %q, want %q", LiveAdminIntrospectionToolName, got, wantHints)
-	}
-}
-
-func hasLogContaining(logs []liveAuditLogRecord, substr string) bool {
-	for _, entry := range logs {
-		if strings.Contains(entry.msg, substr) {
-			return true
-		}
-	}
-	return false
+	app := prodLiveApp(t, LiveAdminIntrospectionConfig{DisableHTTP: true}, WithLogger(slog.New(warnLog)))
+	wantTruef(t, slices.ContainsFunc(warnLog.snapshot(), func(e liveAuditLogRecord) bool { return strings.Contains(e.msg, "DisableHTTP") }), "expected DisableHTTP startup warning")
+	admin := liveAdminCtx()
+	wantLiveGET(t, app, DefaultLiveAdminIntrospectionPath, admin, http.StatusNotFound)
+	tools := mustVal(app.MCP.ListToolsFor(admin))(t)
+	wantFalsef(t, len(tools) != 1 || tools[0].Name != LiveAdminIntrospectionToolName, "tools = %v", tools)
+	wantEq(t, hintString(tools[0].Annotations), "readOnly=true destructive=false idempotent=true openWorld=false")
 }
 
 func TestLiveAdminIntrospectionRedactionHelpers(t *testing.T) {
@@ -868,16 +367,9 @@ func TestLiveAdminIntrospectionRedactionHelpers(t *testing.T) {
 		},
 	}
 	out := redactDiagnosticMap(in)
-	items := out["items"].([]any)
-	scrubbed := items[7].(string)
-	if strings.ContainsAny(scrubbed, "\r\n") {
-		t.Fatalf("control bytes survived in decoded string: %q", scrubbed)
-	}
-	raw, err := json.Marshal(out)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	assertNoLeaks(t, "redactDiagnosticMap", string(raw), []string{
+	scrubbed := out["items"].([]any)[7].(string)
+	wantFalsef(t, strings.ContainsAny(scrubbed, "\r\n"), "control bytes survived: %q", scrubbed)
+	assertNoLeaks(t, "redactDiagnosticMap", string(mustMarshalJSON(t, out)), []string{
 		"hunter2", "cs_999", "ak_secret", "tok_abc", "dXNlcjpwYXNz", "secret123", "MIIE",
 		"mysecret", "json_secret", "json_key", "quoted_tok", "spaced_val", "secret_tail", "single_val", "pass_tail",
 		"rt_live_111", "ph_live_222", "tail_secret", "only_one", "sess_live_123", "set_live_456", "sess_123",
@@ -886,197 +378,69 @@ func TestLiveAdminIntrospectionRedactionHelpers(t *testing.T) {
 
 func TestLiveAdminIntrospectionDecodedControlBytesAndMultiCookie(t *testing.T) {
 	t.Setenv("GOFASTR_ENV", "production")
-
-	app := NewApp(
-		WithConfig(AppConfig{Name: "before\r\nafter"}),
-		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}),
-	)
+	app := NewApp(WithConfig(AppConfig{Name: "before\r\nafter"}), WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}))
 	app.RegisterModule(&modStub{
-		name: "web",
-		manifest: ModuleManifest{
-			Version:     "1.0",
-			Description: "Cookie: theme=dark; session=sess_live_987 password=\"spaced pass\"", // not-a-secret: synthetic redaction test fixture
-		},
-		init: noopInit,
+		name:     "web",
+		manifest: ModuleManifest{Version: "1.0", Description: "Cookie: theme=dark; session=sess_live_987 password=\"spaced pass\""}, // not-a-secret: synthetic redaction test fixture
+		init:     noopInit,
 	})
-	if err := app.InitPlugins(); err != nil {
-		t.Fatalf("InitPlugins: %v", err)
+	mustInit(t, app)
+	admin := liveAdminCtx()
+	cfgRec := wantLiveGET(t, app, DefaultLiveAdminIntrospectionPath+"/config", admin, http.StatusOK)
+	checkFalsef(t, strings.ContainsAny(decodeJSON[struct{ Name string }](t, cfgRec).Name, "\r\n"), "HTTP config retained control bytes")
+	checkFalsef(t, strings.ContainsAny(callLiveSection(t, app, admin, "config")["name"].(string), "\r\n"), "MCP config retained control bytes")
+	rec := wantLiveGET(t, app, DefaultLiveAdminIntrospectionPath+"/modules", admin, http.StatusOK)
+	httpDesc := decodeJSON[struct {
+		Modules []struct{ Description string }
+	}](t, rec).Modules[0].Description
+	mcpDesc := callLiveSection(t, app, admin, "modules")["modules"].([]map[string]any)[0]["description"].(string)
+	for label, desc := range map[string]string{"HTTP": httpDesc, "MCP": mcpDesc} {
+		checkFalsef(t, strings.ContainsAny(desc, "\r\n"), "SECURITY: %s description retained control bytes: %q", label, desc)
+		assertNoLeaks(t, label, desc, []string{"sess_live_987", "spaced", "pass"})
 	}
-	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-1", roles: []string{"admin"}})
-
-	assertConfigControlBytesScrubbed(t, app, admin)
-
-	// Inspect decoded HTTP JSON and raw MCP values for multi-cookie + quoted-password redaction.
-	rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath+"/modules", admin)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET modules = %d", rec.Code)
-	}
-	var decoded struct {
-		Modules []struct {
-			Description string `json:"description"`
-		} `json:"modules"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
-		t.Fatalf("decode modules: %v", err)
-	}
-	httpDesc := decoded.Modules[0].Description
-	assertDecodedDescriptionRedacted(t, "HTTP", httpDesc)
-
-	// Inspect raw MCP map before JSON serialization.
-	mcpRes, err := app.MCP.CallTool(admin, LiveAdminIntrospectionToolName, map[string]any{"section": "modules"})
-	if err != nil {
-		t.Fatalf("MCP modules: %v", err)
-	}
-	mcpMods := mcpRes.(map[string]any)["modules"].([]map[string]any)
-	assertDecodedDescriptionRedacted(t, "MCP", mcpMods[0]["description"].(string))
-}
-
-func assertConfigControlBytesScrubbed(t *testing.T, app *App, admin context.Context) {
-	t.Helper()
-	cfgRec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath+"/config", admin)
-	if cfgRec.Code != http.StatusOK {
-		t.Fatalf("GET config = %d", cfgRec.Code)
-	}
-	var cfgDecoded struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(cfgRec.Body.Bytes(), &cfgDecoded); err != nil {
-		t.Fatalf("decode config: %v", err)
-	}
-	if strings.ContainsAny(cfgDecoded.Name, "\r\n") {
-		t.Errorf("SECURITY: HTTP decoded config name retained control bytes: %q", cfgDecoded.Name)
-	}
-	mcpCfgRes, err := app.MCP.CallTool(admin, LiveAdminIntrospectionToolName, map[string]any{"section": "config"})
-	if err != nil {
-		t.Fatalf("MCP config: %v", err)
-	}
-	mcpName := mcpCfgRes.(map[string]any)["name"].(string)
-	if strings.ContainsAny(mcpName, "\r\n") {
-		t.Errorf("SECURITY: MCP raw config name retained control bytes: %q", mcpName)
-	}
-}
-
-func assertDecodedDescriptionRedacted(t *testing.T, label, desc string) {
-	t.Helper()
-	if strings.ContainsAny(desc, "\r\n") {
-		t.Errorf("SECURITY: %s decoded description retained control bytes: %q", label, desc)
-	}
-	assertNoLeaks(t, label, desc, []string{"sess_live_987", "spaced", "pass"})
 }
 
 func TestLiveAdminIntrospectionDeciderPanicAuditsAuthorizationUnavailable(t *testing.T) {
-	t.Setenv("GOFASTR_ENV", "production")
-
-	var mu sync.Mutex
-	var events []LiveAdminIntrospectionAuditEvent
-	app := mustInitLiveApp(t, WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
-		Audit: func(_ context.Context, ev LiveAdminIntrospectionAuditEvent) {
-			mu.Lock()
-			events = append(events, ev)
-			mu.Unlock()
-		},
-	}))
-
-	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-1", roles: []string{"admin"}})
-	panicking := access.WithDecider(admin, func(context.Context, []string, access.Permission, access.Ref) access.Decision {
+	var sink liveAuditSink
+	app := prodLiveApp(t, LiveAdminIntrospectionConfig{Audit: sink.record})
+	panicking := access.WithDecider(liveAdminCtx(), func(context.Context, []string, access.Permission, access.Ref) access.Decision {
 		panic("decider store down")
 	})
-
-	if rec := doLiveIntrospectHTTP(app, http.MethodGet, DefaultLiveAdminIntrospectionPath, panicking); rec.Code != http.StatusForbidden {
-		t.Fatalf("HTTP panicking decider status = %d, want 403", rec.Code)
-	}
-	if _, err := app.MCP.CallTool(panicking, LiveAdminIntrospectionToolName, map[string]any{"section": "config"}); err == nil {
-		t.Fatal("MCP panicking decider must be refused")
-	}
-
-	mu.Lock()
-	got := slices.Clone(events)
-	mu.Unlock()
-	if len(got) != 2 {
-		t.Fatalf("got %d audit events, want 2: %+v", len(got), got)
-	}
+	wantLiveGET(t, app, DefaultLiveAdminIntrospectionPath, panicking, http.StatusForbidden)
+	wantErr(t, callLiveErr(app, panicking, "config"), "MCP panicking decider must be refused")
+	got := sink.snapshot()
+	wantEq(t, len(got), 2)
 	for _, ev := range got {
-		if ev.Allowed || ev.Reason != "authorization_unavailable" {
-			t.Errorf("event = %+v, want allowed=false reason=authorization_unavailable", ev)
-		}
+		checkFalsef(t, ev.Allowed || ev.Reason != "authorization_unavailable", "event = %+v", ev)
 	}
 }
 
 func TestLiveAdminIntrospectionCollisionAndInitRetry(t *testing.T) {
 	t.Run("dev entity collision fails InitPlugins instead of silently skipping", func(t *testing.T) {
-		t.Setenv("GOFASTR_ENV", "development")
-		t.Setenv("GOFASTR_DEV", "1")
+		setDevEnv(t)
 		app := NewApp(WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}))
 		app.devEntityMCPTools.Store(LiveAdminIntrospectionToolName, struct{}{})
-		if err := app.MCP.RegisterTool(LiveAdminIntrospectionToolName, "entity tool", nil, func(context.Context, map[string]any) (any, error) {
-			return nil, nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if err := app.InitPlugins(); err == nil || !strings.Contains(err.Error(), "already registered") {
-			t.Fatalf("InitPlugins with dev entity collision = %v, want already registered error", err)
-		}
+		must(t, app.MCP.RegisterTool(LiveAdminIntrospectionToolName, "entity tool", nil, answerWith(nil, nil)))
+		wantErrContains(t, app.InitPlugins(), "already registered")
 	})
-
 	t.Run("retry succeeds after earlier RegisterApp failure", func(t *testing.T) {
 		t.Setenv("GOFASTR_ENV", "production")
 		app := NewApp(
 			WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}),
-			WithMCPApp(mcp.AppConfig{
-				Name:        "widget",
-				Description: "Widget",
-				ResourceURI: "ui://widget/app",
-				HTML:        "<p>hi</p>",
-				Handler:     func(context.Context, map[string]any) (any, error) { return "ok", nil },
-			}),
+			WithMCPApp(mcp.AppConfig{Name: "widget", Description: "Widget", ResourceURI: "ui://widget/app", HTML: "<p>hi</p>", Handler: noopTool}),
 		)
-		if err := app.MCP.RegisterTool("widget", "conflict", nil, func(context.Context, map[string]any) (any, error) {
-			return nil, nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if err := app.InitPlugins(); err == nil {
-			t.Fatal("first InitPlugins must fail on widget collision")
-		}
+		must(t, app.MCP.RegisterTool("widget", "conflict", nil, answerWith(nil, nil)))
+		wantErr(t, app.InitPlugins(), "first InitPlugins must fail on widget collision")
 		app.MCP.UnregisterTool("widget")
-		if err := app.InitPlugins(); err != nil {
-			t.Fatalf("retry InitPlugins after clearing conflict failed: %v", err)
-		}
-		if !app.MCP.HasTool(LiveAdminIntrospectionToolName) {
-			t.Fatalf("%s missing after InitPlugins retry", LiveAdminIntrospectionToolName)
-		}
+		mustInit(t, app)
+		wantTruef(t, app.MCP.HasTool(LiveAdminIntrospectionToolName), "%s missing after InitPlugins retry", LiveAdminIntrospectionToolName)
 	})
 }
 
-type sseReadyRecorder struct {
-	*httptest.ResponseRecorder
-	once  sync.Once
-	ready chan struct{}
-}
-
-func (r *sseReadyRecorder) Flush() {
-	r.ResponseRecorder.Flush()
-	r.once.Do(func() { close(r.ready) })
-}
-
 func TestLiveAdminIntrospectionUnregisterNotificationNotAuditedAsDiscover(t *testing.T) {
-	t.Setenv("GOFASTR_ENV", "production")
-
-	var mu sync.Mutex
-	var events []LiveAdminIntrospectionAuditEvent
-	app := mustInitLiveApp(t,
-		WithMCP(),
-		WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{
-			Audit: func(_ context.Context, ev LiveAdminIntrospectionAuditEvent) {
-				mu.Lock()
-				events = append(events, ev)
-				mu.Unlock()
-			},
-		}),
-	)
-
-	admin := handler.SetUser(context.Background(), liveAdminUser{id: "admin-1", roles: []string{"admin"}})
-	streamCtx, cancel := context.WithCancel(admin)
+	var sink liveAuditSink
+	app := prodLiveApp(t, LiveAdminIntrospectionConfig{Audit: sink.record}, WithMCP())
+	streamCtx, cancel := context.WithCancel(liveAdminCtx())
 	defer cancel()
 	req := httptest.NewRequest(http.MethodGet, "/mcp", nil).WithContext(streamCtx)
 	req.Header.Set("Accept", "text/event-stream")
@@ -1086,16 +450,9 @@ func TestLiveAdminIntrospectionUnregisterNotificationNotAuditedAsDiscover(t *tes
 		defer close(done)
 		app.MCP.ServeSSE("/mcp").ServeHTTP(rec, req)
 	}()
-
 	<-rec.ready
 	app.MCP.UnregisterTool(LiveAdminIntrospectionToolName)
 	cancel()
 	<-done
-
-	mu.Lock()
-	got := slices.Clone(events)
-	mu.Unlock()
-	if len(got) != 0 {
-		t.Fatalf("UnregisterTool notification unexpectedly emitted audit events: %+v", got)
-	}
+	wantEq(t, len(sink.snapshot()), 0, "UnregisterTool notification audit events")
 }

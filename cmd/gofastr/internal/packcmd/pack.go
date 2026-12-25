@@ -52,261 +52,107 @@ func appSpecToMap(bp appspec.AppSpec) map[string]any {
 	if app := appToMap(bp.App); len(app) > 0 && !bp.IsFragment() {
 		m["app"] = app
 	}
-	if len(bp.Entities) > 0 {
-		ents := make([]any, len(bp.Entities))
-		for i, e := range bp.Entities {
-			ents[i] = entityToMap(e)
-		}
-		m["entities"] = ents
-	}
-	if len(bp.Screens) > 0 {
-		scr := make([]any, len(bp.Screens))
-		for i, s := range bp.Screens {
-			scr[i] = screenToMap(s)
-		}
-		m["screens"] = scr
-	}
-	if len(bp.Nav) > 0 {
-		m["nav"] = navItemsToAny(bp.Nav)
-	}
-	if len(bp.Seed) > 0 {
-		seed := make([]any, len(bp.Seed))
-		for i, s := range bp.Seed {
-			sm := map[string]any{"entity": s.Entity}
-			putInt(sm, "count", s.Count)
-			if len(s.Weights) > 0 {
-				w := make(map[string]any, len(s.Weights))
-				for col, vals := range s.Weights {
-					vw := make(map[string]any, len(vals))
-					for val, weight := range vals {
-						vw[val] = weight
-					}
-					w[col] = vw
-				}
-				sm["weights"] = w
-			}
-			if len(s.Rows) > 0 {
-				rows := make([]any, len(s.Rows))
-				for j, r := range s.Rows {
-					rows[j] = anyMap(r)
-				}
-				sm["rows"] = rows
-			}
-			seed[i] = sm
-		}
-		m["seed"] = seed
-	}
-	if len(bp.Endpoints) > 0 {
-		eps := make([]any, len(bp.Endpoints))
-		for i, e := range bp.Endpoints {
-			eps[i] = endpointToMap(e)
-		}
-		m["endpoints"] = eps
-	}
-	if len(bp.Hooks) > 0 {
-		hooks := make([]any, len(bp.Hooks))
-		for i, h := range bp.Hooks {
-			hm := map[string]any{}
-			putStr(hm, "id", h.ID)
-			putStr(hm, "entity", h.Entity)
-			putStr(hm, "when", h.When)
-			putStr(hm, "handler", h.Handler)
-			putStr(hm, "description", h.Description)
-			hooks[i] = hm
-		}
-		m["hooks"] = hooks
-	}
-	if len(bp.Middleware) > 0 {
-		m["middleware"] = stubsToAny(bp.Middleware)
-	}
-	if len(bp.Plugins) > 0 {
-		m["plugins"] = stubsToAny(bp.Plugins)
-	}
-	if len(bp.Helpers) > 0 {
-		m["helpers"] = stubsToAny(bp.Helpers)
-	}
+	putSlice(m, "entities", bp.Entities, func(e framework.EntityDeclaration) any { return entityToMap(e) })
+	putSlice(m, "screens", bp.Screens, func(s appspec.AppSpecScreen) any { return screenToMap(s) })
+	putSlice(m, "nav", bp.Nav, navItemToAny)
+	putSlice(m, "seed", bp.Seed, seedEntityToAny)
+	putSlice(m, "endpoints", bp.Endpoints, func(e settings.Endpoint) any { return endpointToMap(e) })
+	putFieldSlice(m, "hooks", bp.Hooks, "ID", "Entity", "When", "Handler", "Description")
+	putSlice(m, "middleware", bp.Middleware, stubToAny)
+	putSlice(m, "plugins", bp.Plugins, stubToAny)
+	putSlice(m, "helpers", bp.Helpers, stubToAny)
 	return m
 }
 
-func stubsToAny(stubs []appspec.AppSpecNamedStub) []any {
-	out := make([]any, len(stubs))
-	for i, s := range stubs {
-		if s.Description == "" {
-			out[i] = s.Name
-			continue
+func seedEntityToAny(s appspec.AppSpecSeedEntity) any {
+	sm := map[string]any{"entity": s.Entity}
+	putInt(sm, "count", s.Count)
+	if len(s.Weights) > 0 {
+		w := make(map[string]any, len(s.Weights))
+		for col, vals := range s.Weights {
+			vw := make(map[string]any, len(vals))
+			for val, weight := range vals {
+				vw[val] = weight
+			}
+			w[col] = vw
 		}
-		sm := map[string]any{"name": s.Name}
-		putStr(sm, "description", s.Description)
-		out[i] = sm
+		sm["weights"] = w
 	}
-	return out
+	putSlice(sm, "rows", s.Rows, func(r map[string]any) any { return anyMap(r) })
+	return sm
+}
+
+func stubToAny(s appspec.AppSpecNamedStub) any {
+	if s.Description == "" {
+		return s.Name
+	}
+	return map[string]any{"name": s.Name, "description": s.Description}
 }
 
 func appToMap(a appspec.AppSpecApp) map[string]any {
-	m := map[string]any{}
-	putStr(m, "name", a.Name)
-	putStr(m, "description", a.Description)
-	putStr(m, "base_url", a.BaseURL)
-	putStr(m, "module", a.Module)
+	m := packFields(nil, a,
+		"Name", "Description", "BaseURL", "Module", "StaticDir", "OutputDir",
+		"PublicOpenAPI:public_openapi", "LLMMD:llm_md", "EntityLLMMD:entity_llm_md", "LocalePrefixes",
+	)
 	if a.DBDriver != "" || a.DBURL != "" {
-		db := map[string]any{}
-		putStr(db, "driver", a.DBDriver)
-		putStr(db, "url", a.DBURL)
-		m["db"] = db
+		m["db"] = packFields(nil, a, "DBDriver:driver", "DBURL:url")
 	}
-	putStr(m, "static_dir", a.StaticDir)
-	putStr(m, "output_dir", a.OutputDir)
 	if a.APIPrefix != "api" {
 		m["api_prefix"] = a.APIPrefix
 	}
-	putBool(m, "public_openapi", a.PublicOpenAPI)
 	if len(a.Theme) > 0 || len(a.ThemeDark) > 0 {
 		m["theme"] = freeze.ThemeMap(a.Theme, a.ThemeDark)
 	}
 	if a.Auth.Enabled || a.Auth.BasePath != "" || a.Auth.JWTSecret != "" || !a.Auth.DevMode {
-		auth := map[string]any{}
-		putBool(auth, "enabled", a.Auth.Enabled)
+		auth := packFields(nil, a.Auth, "Enabled", "BasePath", "JWTSecret")
 		auth["dev_mode"] = a.Auth.DevMode
-		putStr(auth, "base_path", a.Auth.BasePath)
-		putStr(auth, "jwt_secret", a.Auth.JWTSecret)
 		m["auth"] = auth
 	}
-	if a.Admin.Enabled || a.Admin.Path != "" || a.Admin.Role != "" || a.Admin.LoginPath != "" || a.Admin.SeedEmail != "" || a.Admin.SeedPassword != "" {
-		admin := map[string]any{}
-		putBool(admin, "enabled", a.Admin.Enabled)
-		putStr(admin, "path", a.Admin.Path)
-		putStr(admin, "role", a.Admin.Role)
-		putStr(admin, "login_path", a.Admin.LoginPath)
-		putStr(admin, "seed_email", a.Admin.SeedEmail)
-		putStr(admin, "seed_password", a.Admin.SeedPassword)
-		m["admin"] = admin
+	if a.Admin != (appspec.AppSpecAdmin{}) {
+		m["admin"] = packFields(nil, a.Admin, "Enabled", "Path", "Role", "LoginPath", "SeedEmail", "SeedPassword")
 	}
 	if a.PWA.Enabled {
-		pwa := map[string]any{}
-		putBool(pwa, "enabled", a.PWA.Enabled)
-		putStr(pwa, "name", a.PWA.Name)
-		putStr(pwa, "short_name", a.PWA.ShortName)
-		putStr(pwa, "description", a.PWA.Description)
-		putStr(pwa, "start_url", a.PWA.StartURL)
-		putStr(pwa, "scope", a.PWA.Scope)
-		putStr(pwa, "display", a.PWA.Display)
-		putStr(pwa, "theme_color", a.PWA.ThemeColor)
-		putStr(pwa, "background_color", a.PWA.BackgroundColor)
-		m["pwa"] = pwa
-	}
-	if a.LLMMD {
-		m["llm_md"] = true
-	}
-	if a.EntityLLMMD != nil {
-		m["entity_llm_md"] = *a.EntityLLMMD
-	}
-	if a.LocalePrefixes {
-		m["locale_prefixes"] = true
+		m["pwa"] = packFields(nil, a.PWA, "Enabled", "Name", "ShortName", "Description", "StartURL", "Scope", "Display", "ThemeColor", "BackgroundColor")
 	}
 	return m
 }
 
 func entityToMap(e framework.EntityDeclaration) map[string]any {
-	m := map[string]any{}
-	putStr(m, "name", e.Name)
-	putStr(m, "table", e.Table)
-	putStrs(m, "primary_key", e.PrimaryKey)
+	m := packFields(nil, e, "Name", "Table", "PrimaryKey", "SearchFields", "Timestamps", "Properties", "Renames")
 	if e.Scope != nil {
-		m["scope"] = scopeToMap(e.Scope)
+		m["scope"] = packFields(nil, e.Scope, "SoftDelete", "MultiTenant", "TenantField", "OwnerField", "CrossOwnerRead")
 	}
 	if e.Exposure != nil {
 		m["exposure"] = exposureToMap(e.Exposure)
 	}
-	putStrs(m, "search_fields", e.SearchFields)
 	if e.Display != nil {
 		m["display"] = displayToMap(e.Display)
 	}
 	if e.States != nil {
 		m["states"] = statesToMap(e.States)
 	}
-	if e.Timestamps != nil {
-		m["timestamps"] = *e.Timestamps
-	}
 	if e.Pagination != nil {
-		m["pagination"] = paginationToMap(e.Pagination)
+		m["pagination"] = packFields(nil, e.Pagination, "CursorField", "CursorFields", "MaxListLimit")
 	}
-	if len(e.Properties) > 0 {
-		m["properties"] = anyMap(e.Properties)
-	}
-	if len(e.Renames) > 0 {
-		m["renames"] = renamesToMap(e.Renames)
-	}
-	if len(e.Indices) > 0 {
-		m["indices"] = indicesToList(e.Indices)
-	}
+	putFieldSlice(m, "indices", e.Indices, "Name", "Columns", "Unique")
 	if fields := packedFields(e); len(fields) > 0 {
 		m["fields"] = fields
 	}
-	if len(e.Relations) > 0 {
-		m["relations"] = relationsToList(e.Relations)
-	}
+	putSlice(m, "relations", e.Relations, relationToAny)
 	return m
 }
 
-func scopeToMap(sc *framework.ScopeDeclaration) map[string]any {
-	scope := map[string]any{}
-	putBool(scope, "soft_delete", sc.SoftDelete)
-	putBool(scope, "multi_tenant", sc.MultiTenant)
-	putStr(scope, "tenant_field", sc.TenantField)
-	putStr(scope, "owner_field", sc.OwnerField)
-	putStr(scope, "cross_owner_read", sc.CrossOwnerRead)
-	return scope
-}
-
 func exposureToMap(x *framework.ExposureDeclaration) map[string]any {
-	exposure := map[string]any{}
-	if x.CRUD != nil {
-		exposure["crud"] = *x.CRUD
-	}
-	putBool(exposure, "mcp", x.MCP)
-	putBool(exposure, "public", x.Public)
-	putBool(exposure, "reader", x.Reader)
+	exposure := packFields(nil, x, "CRUD", "MCP", "Public", "Reader")
 	if x.Access != nil {
-		acc := map[string]any{}
-		putStr(acc, "read", x.Access.Read)
-		putStr(acc, "create", x.Access.Create)
-		putStr(acc, "update", x.Access.Update)
-		putStr(acc, "delete", x.Access.Delete)
-		exposure["access"] = acc
+		exposure["access"] = packFields(nil, x.Access, "Read", "Create", "Update", "Delete")
 	}
 	if x.ReadScope != nil {
-		exposure["read_scope"] = readScopeToMap(x.ReadScope)
+		rs := packFields(nil, x.ReadScope, "Unrestricted")
+		putFieldSlice(rs, "filter", x.ReadScope.Filter, "Field", "Op", "Value", "Values")
+		exposure["read_scope"] = rs
 	}
 	return exposure
-}
-
-func readScopeToMap(r *framework.ReadScopeDeclaration) map[string]any {
-	rs := map[string]any{}
-	putStr(rs, "unrestricted", r.Unrestricted)
-	if len(r.Filter) == 0 {
-		return rs
-	}
-	preds := make([]any, len(r.Filter))
-	for i, p := range r.Filter {
-		pm := map[string]any{}
-		putStr(pm, "field", p.Field)
-		putStr(pm, "op", p.Op)
-		putStr(pm, "value", p.Value)
-		putStrs(pm, "values", p.Values)
-		preds[i] = pm
-	}
-	rs["filter"] = preds
-	return rs
-}
-
-func paginationToMap(p *framework.PaginationDeclaration) map[string]any {
-	pagination := map[string]any{}
-	putStr(pagination, "cursor_field", p.CursorField)
-	putStrs(pagination, "cursor_fields", p.CursorFields)
-	if p.MaxListLimit != 0 {
-		pagination["max_list_limit"] = p.MaxListLimit
-	}
-	return pagination
 }
 
 func renamesToMap(renames map[string]string) map[string]any {
@@ -315,18 +161,6 @@ func renamesToMap(renames map[string]string) map[string]any {
 		rn[k] = v
 	}
 	return rn
-}
-
-func indicesToList(indices []framework.Index) []any {
-	idx := make([]any, len(indices))
-	for i, ix := range indices {
-		im := map[string]any{}
-		putStr(im, "name", ix.Name)
-		putStrs(im, "columns", ix.Columns)
-		putBool(im, "unique", ix.Unique)
-		idx[i] = im
-	}
-	return idx
 }
 
 func packedFields(e framework.EntityDeclaration) []any {
@@ -340,264 +174,95 @@ func packedFields(e framework.EntityDeclaration) []any {
 	return fields
 }
 
-func relationsToList(relations []framework.Relation) []any {
-	rels := make([]any, len(relations))
-	for i, r := range relations {
-		rm := map[string]any{}
-		putStr(rm, "type", relationTypeToString(r.Type))
-		putStr(rm, "name", r.Name)
-		putStr(rm, "entity", r.Entity)
-		if len(r.ForeignKey) == 1 {
-			putStr(rm, "foreign_key", r.ForeignKey[0])
-		} else {
-			putStrs(rm, "foreign_key", r.ForeignKey)
-		}
-		putStr(rm, "through", r.Through)
-		putStr(rm, "local_key", r.LocalKey)
-		putStr(rm, "foreign_key_target", r.ForeignKeyTarget)
-		putStr(rm, "on_delete", string(r.OnDelete))
-		putBool(rm, "cascade_write", r.CascadeWrite)
-		putBool(rm, "hidden", r.Hidden)
-		rels[i] = rm
+func relationToAny(r framework.Relation) any {
+	rm := packFields(nil, r, "Name", "Entity", "Through", "LocalKey", "ForeignKeyTarget", "OnDelete", "CascadeWrite", "Hidden")
+	putStr(rm, "type", appgen.RelationKindFor(r.Type).Yaml)
+	if len(r.ForeignKey) == 1 {
+		putStr(rm, "foreign_key", r.ForeignKey[0])
+	} else {
+		putStrs(rm, "foreign_key", r.ForeignKey)
 	}
-	return rels
+	return rm
 }
 
 func fieldToMap(f framework.FieldDeclaration) map[string]any {
-	m := map[string]any{}
-	putStr(m, "name", f.Name)
-	putStr(m, "type", f.Type)
-	putBool(m, "required", f.Required)
-	putBool(m, "unique", f.Unique)
-	if f.Default != nil {
-		m["default"] = f.Default
-	}
-	if f.Max != nil {
-		m["max"] = *f.Max
-	}
-	if f.Min != nil {
-		m["min"] = *f.Min
-	}
-	putStr(m, "pattern", f.Pattern)
-	putStrs(m, "values", f.Values)
-	putStr(m, "to", f.To)
-	putBool(m, "many", f.Many)
-	putStr(m, "auto_generate", f.AutoGenerate)
-	putBool(m, "read_only", f.ReadOnly)
-	putBool(m, "hidden", f.Hidden)
-	putBool(m, "no_query", f.NoQuery)
-	return m
+	return packFields(nil, f,
+		"Name", "Type", "Required", "Unique", "Default", "Max", "Min",
+		"Pattern", "Values", "To", "Many", "AutoGenerate", "ReadOnly", "Hidden", "NoQuery",
+	)
 }
 
 func screenToMap(s appspec.AppSpecScreen) map[string]any {
-	m := map[string]any{}
-	putStr(m, "name", s.Name)
-	putStr(m, "route", s.Route)
-	putStr(m, "title", s.Title)
-	putStr(m, "description", s.Description)
-	putStr(m, "type", s.Type)
-	putStr(m, "layout", s.Layout)
+	m := packFields(nil, s, "Name", "Route", "Title", "Description", "Type", "Layout")
 	if s.Access.Auth || s.Access.Role != "" {
-		acc := map[string]any{}
-		putBool(acc, "auth", s.Access.Auth)
-		putStr(acc, "role", s.Access.Role)
-		m["access"] = acc
+		m["access"] = packFields(nil, s.Access, "Auth", "Role")
 	}
-	if len(s.Body) > 0 {
-		m["body"] = blocksToAny(s.Body)
-	}
+	putSlice(m, "body", s.Body, func(b appspec.AppSpecBlock) any { return blockToMap(b) })
 	return m
-}
-
-func blocksToAny(blocks []appspec.AppSpecBlock) []any {
-	out := make([]any, len(blocks))
-	for i, b := range blocks {
-		out[i] = blockToMap(b)
-	}
-	return out
 }
 
 func blockToMap(b appspec.AppSpecBlock) map[string]any {
-	m := map[string]any{}
-	putStr(m, "kind", b.Kind)
-	putStr(m, "type", b.Type)
-	putStr(m, "text", b.Text)
-	putInt(m, "level", b.Level)
-	putStr(m, "entity", b.Entity)
-	putStrs(m, "fields", b.Fields)
-	putInt(m, "limit", b.Limit)
-	putBool(m, "create", b.Create)
-	putBool(m, "bulk", b.Bulk)
-	putStr(m, "filter", b.Filter)
-	putStr(m, "empty_text", b.EmptyText)
-	putStr(m, "class", b.Class)
-	putStr(m, "href", b.Href)
-	putStr(m, "mode", b.Mode)
-	putStr(m, "island", b.Island)
-	putStr(m, "widget", b.Widget)
-	if len(b.Props) > 0 {
-		m["props"] = anyMap(b.Props)
-	}
-	if len(b.Children) > 0 {
-		m["children"] = blocksToAny(b.Children)
-	}
-	if len(b.Actions) > 0 {
-		acts := make([]any, len(b.Actions))
-		for i, a := range b.Actions {
-			acts[i] = actionToMap(a)
-		}
-		m["actions"] = acts
-	}
+	m := packFields(nil, b,
+		"Kind", "Type", "Text", "Level", "Entity", "Fields", "Limit",
+		"Create", "Bulk", "Filter", "EmptyText", "Class", "Href", "Mode", "Island", "Widget", "Props",
+	)
+	putSlice(m, "children", b.Children, func(c appspec.AppSpecBlock) any { return blockToMap(c) })
+	putFieldSlice(m, "actions", b.Actions, "Name", "Event", "ClientJS")
 	return m
 }
 
-func navItemsToAny(items []appspec.AppSpecNavItem) []any {
-	out := make([]any, len(items))
-	for i, n := range items {
-		nm := map[string]any{}
-		putStr(nm, "label", n.Label)
-		putStr(nm, "href", n.Href)
-		putStr(nm, "icon", n.Icon)
-		putStr(nm, "role", n.Role)
-		if len(n.Items) > 0 {
-			nm["items"] = navItemsToAny(n.Items)
-		}
-		out[i] = nm
-	}
-	return out
-}
-
-func actionToMap(a appspec.AppSpecAction) map[string]any {
-	m := map[string]any{}
-	putStr(m, "name", a.Name)
-	putStr(m, "event", a.Event)
-	putStr(m, "client_js", a.ClientJS)
-	return m
-}
-
-func relationTypeToString(t framework.RelationType) string {
-	return appgen.RelationKindFor(t).Yaml
+func navItemToAny(n appspec.AppSpecNavItem) any {
+	nm := packFields(nil, n, "Label", "Href", "Icon", "Role")
+	putSlice(nm, "items", n.Items, navItemToAny)
+	return nm
 }
 
 func displayToMap(d *fwentity.DisplayConfig) map[string]any {
-	m := map[string]any{}
-	putStr(m, "singular", d.Singular)
-	putStr(m, "plural", d.Plural)
-	putStrs(m, "title_fields", d.TitleFields)
-	putStr(m, "description", d.Description)
-	putStrs(m, "columns", d.Columns)
+	m := packFields(nil, d, "Singular", "Plural", "TitleFields", "Description", "Columns", "Facets", "PageSizes", "NoDuplicate", "NoBulk")
 	if d.Nav != nil {
-		nav := map[string]any{}
-		putStr(nav, "group", d.Nav.Group)
-		putStr(nav, "icon", d.Nav.Icon)
-		putInt(nav, "order", d.Nav.Order)
-		putBool(nav, "hide", d.Nav.Hide)
-		putBool(nav, "hide_count", d.Nav.HideCount)
-		m["nav"] = nav
+		m["nav"] = packFields(nil, d.Nav, "Group", "Icon", "Order", "Hide", "HideCount")
 	}
-	if len(d.Views) > 0 {
-		views := make([]any, len(d.Views))
-		for i, v := range d.Views {
-			vm := map[string]any{}
-			putStr(vm, "key", v.Key)
-			putStr(vm, "label", v.Label)
-			putStr(vm, "where", v.Where)
-			putStr(vm, "sort", v.Sort)
-			putStr(vm, "as", v.As)
-			putBool(vm, "default", v.Default)
-			views[i] = vm
-		}
-		m["views"] = views
-	}
-	putStrs(m, "facets", d.Facets)
+	putFieldSlice(m, "views", d.Views, "Key", "Label", "Where", "Sort", "As", "Default")
 	if d.Form != nil && (len(d.Form.Main) > 0 || len(d.Form.Side) > 0) {
 		form := map[string]any{}
-		if len(d.Form.Main) > 0 {
-			form["main"] = formItemsToAny(d.Form.Main)
-		}
-		if len(d.Form.Side) > 0 {
-			form["side"] = formItemsToAny(d.Form.Side)
-		}
+		putSlice(form, "main", d.Form.Main, formItemToAny)
+		putSlice(form, "side", d.Form.Side, formItemToAny)
 		m["form"] = form
 	}
 	if d.Card != nil {
-		card := map[string]any{}
-		putStr(card, "title", d.Card.Title)
-		putStr(card, "subtitle", d.Card.Subtitle)
-		putStr(card, "badge", d.Card.Badge)
-		putStrs(card, "meta", d.Card.Meta)
-		m["card"] = card
+		m["card"] = packFields(nil, d.Card, "Title", "Subtitle", "Badge", "Meta")
 	}
 	if len(d.Fields) > 0 {
 		fields := make(map[string]any, len(d.Fields))
 		for name, h := range d.Fields {
-			hm := map[string]any{}
-			putStr(hm, "label", h.Label)
-			putStr(hm, "help", h.Help)
-			putStr(hm, "placeholder", h.Placeholder)
-			putBool(hm, "locked", h.Locked)
-			putBool(hm, "omit", h.Omit)
-			putStr(hm, "show_when", h.ShowWhen)
-			putStr(hm, "input", h.Input)
-			fields[name] = hm
+			fields[name] = packFields(nil, h, "Label", "Help", "Placeholder", "Locked", "Omit", "ShowWhen", "Input")
 		}
 		m["fields"] = fields
 	}
-	if len(d.PageSizes) > 0 {
-		sizes := make([]any, len(d.PageSizes))
-		for i, n := range d.PageSizes {
-			sizes[i] = n
-		}
-		m["page_sizes"] = sizes
-	}
-	putBool(m, "no_duplicate", d.NoDuplicate)
-	putBool(m, "no_bulk", d.NoBulk)
 	return m
 }
 
-func formItemsToAny(items []fwentity.FormItem) []any {
-	out := make([]any, len(items))
-	for i, it := range items {
-		switch {
-		case it.Field != "":
-			out[i] = it.Field
-		case len(it.Row) > 0:
-			out[i] = map[string]any{"row": strsToAny(it.Row)}
-		default:
-			im := map[string]any{}
-			putStr(im, "section", it.Section)
-			putStr(im, "help", it.Help)
-			putBool(im, "collapsed", it.Collapsed)
-			if len(it.Items) > 0 {
-				im["items"] = formItemsToAny(it.Items)
-			}
-			out[i] = im
-		}
+func formItemToAny(it fwentity.FormItem) any {
+	switch {
+	case it.Field != "":
+		return it.Field
+	case len(it.Row) > 0:
+		return map[string]any{"row": strsToAny(it.Row)}
+	default:
+		im := packFields(nil, it, "Section", "Help", "Collapsed")
+		putSlice(im, "items", it.Items, formItemToAny)
+		return im
 	}
-	return out
 }
 
 func strsToAny(values []string) []any {
-	out := make([]any, len(values))
-	for i, v := range values {
-		out[i] = v
-	}
-	return out
+	return mapSlice(values, func(v string) any { return v })
 }
 
 func endpointToMap(e settings.Endpoint) map[string]any {
-	m := map[string]any{}
-	putStr(m, "name", e.Name)
-	putStr(m, "entity", e.Entity)
-	putStr(m, "method", e.Method)
-	putStr(m, "path", e.Path)
-	putStr(m, "handler", e.Handler)
-	putStr(m, "description", e.Description)
-	putBool(m, "mcp", e.MCP)
-	putBool(m, "public", e.Public)
+	m := packFields(nil, e, "Name", "Entity", "Method", "Path", "Handler", "Description", "MCP", "Public")
 	if h := e.Hints; h != (settings.EndpointHints{}) {
-		hm := map[string]any{}
-		putStr(hm, "title", h.Title)
+		hm := packFields(nil, h, "Title")
 		for _, hint := range []struct {
 			key string
 			v   settings.Hint
@@ -612,27 +277,90 @@ func endpointToMap(e settings.Endpoint) map[string]any {
 }
 
 func statesToMap(st *fwentity.StatesConfig) map[string]any {
-	m := map[string]any{}
-	putStr(m, "field", st.Field)
-	putStrs(m, "initial", st.Initial)
-	if len(st.Transitions) > 0 {
-		moves := make([]any, len(st.Transitions))
-		for i, tr := range st.Transitions {
-			tm := map[string]any{}
-			putStr(tm, "key", tr.Key)
-			putStr(tm, "label", tr.Label)
-			putStrs(tm, "from", tr.From)
-			putStr(tm, "to", tr.To)
-			putStr(tm, "stamp", tr.Stamp)
-			putStr(tm, "variant", tr.Variant)
-			putStr(tm, "permission", tr.Permission)
-			putBool(tm, "system", tr.System)
-			moves[i] = tm
-		}
-		m["transitions"] = moves
-	}
-	putBool(m, "advisory", st.Advisory)
+	m := packFields(nil, st, "Field", "Initial", "Advisory")
+	putFieldSlice(m, "transitions", st.Transitions, "Key", "Label", "From", "To", "Stamp", "Variant", "Permission", "System")
 	return m
+}
+
+func packFields(m map[string]any, s any, fields ...string) map[string]any {
+	if m == nil {
+		m = map[string]any{}
+	}
+	rv := reflect.ValueOf(s)
+	if rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return m
+		}
+		rv = rv.Elem()
+	}
+	for _, spec := range fields {
+		goName, key, hasAlias := strings.Cut(spec, ":")
+		if !hasAlias {
+			key = appspec.ToSnakeCase(goName)
+		}
+		if v, ok := packedValue(rv.FieldByName(goName)); ok {
+			m[key] = v
+		}
+	}
+	return m
+}
+
+func packedValue(fv reflect.Value) (any, bool) {
+	switch fv.Kind() {
+	case reflect.String:
+		return fv.String(), fv.String() != ""
+	case reflect.Bool:
+		return true, fv.Bool()
+	case reflect.Int, reflect.Int64:
+		return fv.Int(), fv.Int() != 0
+	case reflect.Pointer:
+		if fv.IsNil() {
+			return nil, false
+		}
+		return fv.Elem().Interface(), true
+	case reflect.Interface:
+		return fv.Interface(), !fv.IsNil()
+	case reflect.Slice, reflect.Map:
+		return packCollection(fv)
+	}
+	return nil, false
+}
+
+func packCollection(fv reflect.Value) (any, bool) {
+	if fv.Len() == 0 {
+		return nil, false
+	}
+	switch v := fv.Interface().(type) {
+	case []string:
+		return strsToAny(v), true
+	case []int:
+		return mapSlice(v, func(n int) any { return n }), true
+	case map[string]any:
+		return anyMap(v), true
+	case map[string]string:
+		return renamesToMap(v), true
+	}
+	return nil, false
+}
+
+func mapSlice[T any](items []T, fn func(T) any) []any {
+	out := make([]any, len(items))
+	for i, item := range items {
+		out[i] = fn(item)
+	}
+	return out
+}
+
+func putSlice[T any](m map[string]any, key string, items []T, fn func(T) any) {
+	if len(items) > 0 {
+		m[key] = mapSlice(items, fn)
+	}
+}
+
+func putFieldSlice[T any](m map[string]any, key string, items []T, fields ...string) {
+	if len(items) > 0 {
+		m[key] = mapSlice(items, func(item T) any { return packFields(nil, item, fields...) })
+	}
 }
 
 func anyMap(in map[string]any) map[string]any {
@@ -663,11 +391,7 @@ func putInt(m map[string]any, k string, v int) {
 
 func putStrs(m map[string]any, k string, v []string) {
 	if len(v) > 0 {
-		s := make([]any, len(v))
-		for i, x := range v {
-			s[i] = x
-		}
-		m[k] = s
+		m[k] = strsToAny(v)
 	}
 }
 
@@ -728,26 +452,26 @@ func packResolveOmits(bp appspec.AppSpec) {
 	for _, d := range bp.Entities {
 		fieldsOf[d.Name] = d.Fields
 	}
-	var walk func([]appspec.AppSpecBlock)
-	walk = func(blocks []appspec.AppSpecBlock) {
-		for i := range blocks {
-			b := &blocks[i]
-			if omit, ok := b.Props[packOmitProp].([]string); ok {
-				delete(b.Props, packOmitProp)
-				if len(b.Props) == 0 {
-					b.Props = nil
-				}
-				for _, f := range fieldsOf[b.Entity] {
-					if !slices.Contains(omit, f.Name) {
-						b.Fields = append(b.Fields, f.Name)
-					}
+	for i := range bp.Screens {
+		resolveBlockOmits(bp.Screens[i].Body, fieldsOf)
+	}
+}
+
+func resolveBlockOmits(blocks []appspec.AppSpecBlock, fieldsOf map[string][]framework.FieldDeclaration) {
+	for i := range blocks {
+		b := &blocks[i]
+		if omit, ok := b.Props[packOmitProp].([]string); ok {
+			delete(b.Props, packOmitProp)
+			if len(b.Props) == 0 {
+				b.Props = nil
+			}
+			for _, f := range fieldsOf[b.Entity] {
+				if !slices.Contains(omit, f.Name) {
+					b.Fields = append(b.Fields, f.Name)
 				}
 			}
-			walk(b.Children)
 		}
-	}
-	for i := range bp.Screens {
-		walk(bp.Screens[i].Body)
+		resolveBlockOmits(b.Children, fieldsOf)
 	}
 }
 
@@ -782,39 +506,48 @@ func AppDir(args []string) (string, error) {
 func parsePackArgs(args []string) (packArgs, error) {
 	var opts packArgs
 	for i := 0; i < len(args); i++ {
-		switch arg := args[i]; arg {
-		case "-o", "--out":
-			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
-				return packArgs{}, fmt.Errorf("%s needs a file name", arg)
-			}
-			i++
-			opts.out = args[i]
-		case "-h", "--help":
+		if args[i] == "-h" || args[i] == "--help" {
 			return packArgs{help: true}, nil
-		default:
-			if name, value, ok := strings.Cut(arg, "="); ok && (name == "-o" || name == "--out") {
-				if value == "" {
-					return packArgs{}, fmt.Errorf("%s needs a file name", name)
-				}
-				opts.out = value
-				continue
-			}
-			if strings.HasPrefix(arg, "-") {
-				return packArgs{}, fmt.Errorf("unknown flag %s (%s)", arg, packUsage)
-			}
-			if opts.dir != "" {
-				return packArgs{}, fmt.Errorf("expected at most one app directory (%s)", packUsage)
-			}
-			if arg == "" {
-				return packArgs{}, fmt.Errorf("app directory must not be empty (%s)", packUsage)
-			}
-			opts.dir = arg
 		}
+		consumed, err := applyPackArg(&opts, args, i)
+		if err != nil {
+			return packArgs{}, err
+		}
+		i += consumed
 	}
 	if opts.dir == "" {
 		opts.dir = "."
 	}
 	return opts, nil
+}
+
+func applyPackArg(opts *packArgs, args []string, i int) (int, error) {
+	arg := args[i]
+	if arg == "-o" || arg == "--out" {
+		if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
+			return 0, fmt.Errorf("%s needs a file name", arg)
+		}
+		opts.out = args[i+1]
+		return 1, nil
+	}
+	if name, value, ok := strings.Cut(arg, "="); ok && (name == "-o" || name == "--out") {
+		if value == "" {
+			return 0, fmt.Errorf("%s needs a file name", name)
+		}
+		opts.out = value
+		return 0, nil
+	}
+	if strings.HasPrefix(arg, "-") {
+		return 0, fmt.Errorf("unknown flag %s (%s)", arg, packUsage)
+	}
+	if opts.dir != "" {
+		return 0, fmt.Errorf("expected at most one app directory (%s)", packUsage)
+	}
+	if arg == "" {
+		return 0, fmt.Errorf("app directory must not be empty (%s)", packUsage)
+	}
+	opts.dir = arg
+	return 0, nil
 }
 
 // RunPack reconstructs a best-effort app spec from a generated app's Go source.
@@ -890,28 +623,43 @@ func invalidUTF8At(v reflect.Value, path string) string {
 			return invalidUTF8At(v.Elem(), path)
 		}
 	case reflect.Slice, reflect.Array:
-		for i := range v.Len() {
-			if at := invalidUTF8At(v.Index(i), fmt.Sprintf("%s[%d]", path, i)); at != "" {
-				return at
-			}
-		}
+		return invalidUTF8Slice(v, path)
 	case reflect.Map:
-		keys := v.MapKeys()
-		slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
-		for _, k := range keys {
-			kp := fmt.Sprintf("%s.%v", path, k)
-			if at := invalidUTF8At(k, kp); at != "" {
-				return at
-			}
-			if at := invalidUTF8At(v.MapIndex(k), kp); at != "" {
-				return at
-			}
-		}
+		return invalidUTF8Map(v, path)
 	case reflect.Struct:
-		for i := range v.NumField() {
-			if at := invalidUTF8At(v.Field(i), path+"."+v.Type().Field(i).Name); at != "" {
-				return at
-			}
+		return invalidUTF8Struct(v, path)
+	}
+	return ""
+}
+
+func invalidUTF8Slice(v reflect.Value, path string) string {
+	for i := range v.Len() {
+		if at := invalidUTF8At(v.Index(i), fmt.Sprintf("%s[%d]", path, i)); at != "" {
+			return at
+		}
+	}
+	return ""
+}
+
+func invalidUTF8Map(v reflect.Value, path string) string {
+	keys := v.MapKeys()
+	slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
+	for _, k := range keys {
+		kp := fmt.Sprintf("%s.%v", path, k)
+		if at := invalidUTF8At(k, kp); at != "" {
+			return at
+		}
+		if at := invalidUTF8At(v.MapIndex(k), kp); at != "" {
+			return at
+		}
+	}
+	return ""
+}
+
+func invalidUTF8Struct(v reflect.Value, path string) string {
+	for i := range v.NumField() {
+		if at := invalidUTF8At(v.Field(i), path+"."+v.Type().Field(i).Name); at != "" {
+			return at
 		}
 	}
 	return ""
