@@ -17,6 +17,7 @@ import (
 // end: session login → mint a scoped API token via TokensPlugin → hit the
 // owner-scoped customers API with the bearer token and no cookies.
 func TestMeridianTokenAuth(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}

@@ -23,6 +23,7 @@ import (
 // on the old width. This renders both postures in Chrome and measures
 // which of the inline column and the hamburger trigger is visible.
 func TestDrawerBreakpointLGMovesTheSwitch(t *testing.T) {
+	t.Parallel()
 	rendered := renderSidebarPerBreakpoint(t)
 	css := sidebarStyle.Entry().CSSFor(theme.Default())
 

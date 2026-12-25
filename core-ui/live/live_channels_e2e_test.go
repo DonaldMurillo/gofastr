@@ -38,6 +38,7 @@ func (f *fakeLive) streams() int {
 // The stream joins every address the page's content follows, in
 // document order, each once.
 func TestLiveStreamJoinsWhatThePageFollows(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return f.region("list", "list") + f.region("c42", "card-42") + f.region("again", "count-a")
 	})
@@ -51,6 +52,7 @@ func TestLiveStreamJoinsWhatThePageFollows(t *testing.T) {
 // read is in flight, still shows: ready rereads everything, and a bump
 // during a read starts another.
 func TestLiveWritesAroundAdmissionAndTheFirstRead(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	admit := make(chan struct{})
 	f.admitHook = func(i int) chan struct{} {
@@ -84,6 +86,7 @@ func TestLiveWritesAroundAdmissionAndTheFirstRead(t *testing.T) {
 // A clear empties what follows the address at once, a region holding an
 // edit included, and a read in flight when it came never refills it.
 func TestLiveClearEmptiesAtOnceAndStaysEmpty(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") })
 	a := open(t, f)
 	chromedptest.MustDo(t, a, chromedp.Click(chromedp.ID(`note`)))
@@ -118,6 +121,7 @@ func TestLiveClearEmptiesAtOnceAndStaysEmpty(t *testing.T) {
 // The page says that its viewer lost everything it follows, not one part of
 // it, and takes the words back once an address is granted again.
 func TestLiveLostWordsShowWhileEveryAddressIsDenied(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return `<p id="lost" data-cui-live-lost hidden>Sign in again</p>` + f.region("list", "list") + f.region("c42", "card-42")
 	})
@@ -140,6 +144,7 @@ func TestLiveLostWordsShowWhileEveryAddressIsDenied(t *testing.T) {
 // A recheck frame rereads what the page shows and joins again the
 // addresses it was refused, on a new stream.
 func TestLiveRecheckJoinsDeniedAddressesAgain(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") + f.region("c42", "card-42") })
 	f.deny = func(_, a string) bool { return a == "card/42" }
 	a := open(t, f)
@@ -160,6 +165,7 @@ func TestLiveRecheckJoinsDeniedAddressesAgain(t *testing.T) {
 // A region whose address the page newly follows joins on a new stream;
 // a write to it reaches the page.
 func TestLiveNewAddressRejoins(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") })
 	a := open(t, f)
 	f.mu.Lock()
@@ -182,6 +188,7 @@ func receiptFor(x string) string {
 // One commit applies once, whether its receipt or its stream frame comes
 // first.
 func TestLiveCommitAppliesOnceInEitherOrder(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	settle := func() int {
@@ -210,6 +217,7 @@ func TestLiveCommitAppliesOnceInEitherOrder(t *testing.T) {
 // A writer whose stream misses its own commit still sees it, through the
 // receipt.
 func TestLiveReceiptAloneUpdatesTheWriter(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("sum", "sum") + f.option("42", "priority", "urgent") })
 	f.quiet = true
 	a := open(t, f)
@@ -247,6 +255,7 @@ func openValues(t *testing.T) (*fakeLive, context.Context) {
 // another revision reads the value again; a snapshot older than what the
 // page holds never applies; a patch reaching a prototype is refused.
 func TestLiveValuesPatchInOrder(t *testing.T) {
+	t.Parallel()
 	f, c := openValues(t)
 	title := `String(window.__gofastr.getSignal('bench.title'))`
 
@@ -301,6 +310,7 @@ func TestLiveValuesPatchInOrder(t *testing.T) {
 // A bare bump counts on the bump counter; a clear drops the value at
 // once and the next read leaves it denied.
 func TestLiveValuesCountBumpsAndClear(t *testing.T) {
+	t.Parallel()
 	f, c := openValues(t)
 	f.bump("doc/1")
 	f.bump("doc/1")
@@ -334,6 +344,7 @@ func boardFake(t *testing.T, n int) *fakeLive {
 // rereads that card only: the bump names its record, and each card
 // shows one record.
 func TestLiveBoardOf500CardsRereadsOneCard(t *testing.T) {
+	t.Parallel()
 	f := boardFake(t, 500)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
@@ -358,6 +369,7 @@ func TestLiveBoardOf500CardsRereadsOneCard(t *testing.T) {
 // Both tabs use the same server. Keep the public viewer's refusal in
 // force even when its first read arrives after the staff write.
 func TestLiveStaffAndPublicSeeOnlyTheirOwn(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	f.deny = func(viewer, addr string) bool { return viewer == "public" && addr == issues }
 	staff := open(t, f)
@@ -395,6 +407,7 @@ func TestLiveStaffAndPublicSeeOnlyTheirOwn(t *testing.T) {
 // A bump that reaches nothing the page reads (a feed's bump counter
 // alone) counts and posts no sync.
 func TestLiveBumpWithNothingToReadPostsNoSync(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.feed(issues, "", "bench.n") })
 	c := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 	chromedptest.MustDo(t, c, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
@@ -413,6 +426,7 @@ func TestLiveBumpWithNothingToReadPostsNoSync(t *testing.T) {
 // frame reads what it holds again: the reconcile that frame started
 // went out without it, or waited for it.
 func TestLiveModuleLoadedAfterReadyReconciles(t *testing.T) {
+	t.Parallel()
 	for _, mod := range []string{"live-region", "live-field", "live-value"} {
 		t.Run(mod, func(t *testing.T) {
 			f := newFake(t, func(f *fakeLive) string {

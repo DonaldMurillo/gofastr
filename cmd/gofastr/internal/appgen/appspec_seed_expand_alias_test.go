@@ -17,6 +17,7 @@ import (
 // carried Authored 8 over 14 rows for a recipe of 6 over 2, and pack
 // read the duplicates back as authored data.
 func TestRenderLeavesSeedRecipeAlone(t *testing.T) {
+	t.Parallel()
 	spec, err := appspec.LoadAppSpec(filepath.Join("testdata", "union", "gofastr.yml"))
 	if err != nil {
 		t.Fatal(err)

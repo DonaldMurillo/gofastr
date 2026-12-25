@@ -22,6 +22,7 @@ import (
 // sides, and the lookup must not throw on it: /things has no document
 // scripts, so a lookup that throws turns its partial swap into a load.
 func TestRouteLookupDecodesSegment(t *testing.T) {
+	t.Parallel()
 	s := newRouteDecodeSite(t)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))

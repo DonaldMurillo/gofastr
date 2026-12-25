@@ -13,6 +13,7 @@ import (
 // chars are accepted, so an attacker-supplied cookie can't become an oversized
 // store key.
 func TestIsValidDemoID(t *testing.T) {
+	t.Parallel()
 	valid := []string{
 		"0123456789abcdef0123456789abcdef",
 		strings.Repeat("a", 32),
@@ -43,6 +44,7 @@ func TestIsValidDemoID(t *testing.T) {
 // TestReadDemoCookieRejectsOversized: an over-long cookie is treated as absent,
 // so it never reaches the store as a key.
 func TestReadDemoCookieRejectsOversized(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest(http.MethodPost, "/__site/interactive/counter", nil)
 	req.AddCookie(&http.Cookie{Name: demoCookieName, Value: strings.Repeat("a", 100000)})
 	if got := readDemoCookie(req); got != "" {
@@ -53,6 +55,7 @@ func TestReadDemoCookieRejectsOversized(t *testing.T) {
 // TestSortableMoveDedupsCards: a move whose order repeats a card id many times
 // must not inflate the persisted column, each known card lands at most once.
 func TestSortableMoveDedupsCards(t *testing.T) {
+	t.Parallel()
 	app := setupServer()
 
 	// Move within "todo" (seed cards k1,k2) with a wildly duplicated order.
@@ -104,6 +107,7 @@ func TestSortableMoveDedupsCards(t *testing.T) {
 // produce content, not the empty ContextOnly stub, for both a stateless demo
 // and a ctx-dispatched stateful one.
 func TestComponentShowcaseRenderNonEmpty(t *testing.T) {
+	t.Parallel()
 	find := func(slug string) componentEntry {
 		for _, e := range componentCatalog {
 			if e.Slug == slug {
@@ -124,6 +128,7 @@ func TestComponentShowcaseRenderNonEmpty(t *testing.T) {
 // The demo cookie is Secure over direct TLS or behind a proxy the App lists,
 // and an X-Forwarded-Proto: https from any other peer does not turn it on.
 func TestDemoCookieSecureOnlyBehindListedProxy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		trusted []string

@@ -8,6 +8,7 @@ import (
 )
 
 func TestRenderedEndpointsCarryMCPHints(t *testing.T) {
+	t.Parallel()
 	ep := func(name, method string, mcp bool, hints settings.EndpointHints) AppEndpoint {
 		return AppEndpoint{
 			Endpoint: settings.Endpoint{Name: name, Entity: "posts", Method: method, Path: name, Handler: "entities/posts.go#" + strings.ToUpper(name[:1]) + name[1:], MCP: mcp, Hints: hints},

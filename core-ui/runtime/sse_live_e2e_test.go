@@ -112,6 +112,7 @@ window.__gofastr._live = (e, es) => { if (!window.__es.has(es)) window.__es.set(
 // stream, island frames included, reaches the module with its stream,
 // so the module can tell a gap per stream.
 func TestLiveGetsFramesWithTheirStream(t *testing.T) {
+	t.Parallel()
 	srv, ls := liveHookServer(t, `<div data-island="i" data-cui-push></div>`)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
@@ -141,6 +142,7 @@ func TestLiveGetsFramesWithTheirStream(t *testing.T) {
 // stream's first live frame; then the old one closes and its frames stop
 // reaching the module.
 func TestLiveSetChangeIsMakeBeforeBreak(t *testing.T) {
+	t.Parallel()
 	srv, ls := liveHookServer(t, `<div data-island="i" data-cui-push></div>`)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
@@ -185,6 +187,7 @@ func TestLiveSetChangeIsMakeBeforeBreak(t *testing.T) {
 // first live frame, nothing throws, the status reads connected again, and
 // no reconnect opens another stream beside it.
 func TestLiveRejoinTakesOverWhenTheOldStreamFails(t *testing.T) {
+	t.Parallel()
 	srv, ls := liveHookServer(t, `<div data-island="i" data-cui-push></div>`)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
@@ -229,6 +232,7 @@ func TestLiveRejoinTakesOverWhenTheOldStreamFails(t *testing.T) {
 // name what it joins, and that the stream closes when the last such
 // element leaves.
 func TestLiveChannelsArePushTargetsOnceLiveCanJoin(t *testing.T) {
+	t.Parallel()
 	srv, ls := liveHookServer(t, `<div id="r" data-cui-live="d" data-cui-live-ch="a/1"></div><template id="f" data-cui-live-ch="b/2"></template>`)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")),
@@ -262,6 +266,7 @@ func TestLiveChannelsArePushTargetsOnceLiveCanJoin(t *testing.T) {
 // does: after the retry delay the page opens the rejoin again for what it
 // now follows, and nothing throws.
 func TestLiveFailedRejoinTriesTheRejoinAgain(t *testing.T) {
+	t.Parallel()
 	srv, ls := liveHookServer(t, `<div data-island="i" data-cui-push></div>`)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))

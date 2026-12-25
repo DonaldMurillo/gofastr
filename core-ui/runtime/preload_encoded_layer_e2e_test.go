@@ -19,6 +19,7 @@ import (
 // click fetched the page again. Run for the plain navigator and the
 // envelope one (an outlet in the document hands navigation to it).
 func TestPrefetchDecodesEncodedSwapKey(t *testing.T) {
+	t.Parallel()
 	for _, outlet := range []bool{false, true} {
 		name := "plain"
 		if outlet {

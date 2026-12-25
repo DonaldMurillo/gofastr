@@ -6,6 +6,7 @@ import (
 )
 
 func TestAvatarNoStatusByDefault(t *testing.T) {
+	t.Parallel()
 	out := string(Avatar(AvatarConfig{Name: "Ada Lovelace"}))
 	if classTokenPresent(out, "fui-avatar__status") {
 		t.Errorf("expected no status dot by default, got: %s", out)
@@ -16,6 +17,7 @@ func TestAvatarNoStatusByDefault(t *testing.T) {
 }
 
 func TestAvatarStatusRendersDot(t *testing.T) {
+	t.Parallel()
 	out := string(Avatar(AvatarConfig{Name: "Ada Lovelace", Status: AvatarOnline}))
 	if !strings.Contains(out, "fui-avatar__status fui-avatar__status--online") {
 		t.Errorf("expected online status dot, got: %s", out)
@@ -30,6 +32,7 @@ func TestAvatarStatusRendersDot(t *testing.T) {
 }
 
 func TestAvatarStatusVariants(t *testing.T) {
+	t.Parallel()
 	for _, s := range []AvatarStatus{AvatarOnline, AvatarAway, AvatarBusy, AvatarOffline} {
 		out := string(Avatar(AvatarConfig{Name: "X", Status: s}))
 		want := "fui-avatar__status--" + string(s)
@@ -40,6 +43,7 @@ func TestAvatarStatusVariants(t *testing.T) {
 }
 
 func TestAvatarStatusLabelOverride(t *testing.T) {
+	t.Parallel()
 	out := string(Avatar(AvatarConfig{
 		Name: "Ada", Status: AvatarBusy, StatusLabel: "In a meeting",
 	}))
@@ -49,6 +53,7 @@ func TestAvatarStatusLabelOverride(t *testing.T) {
 }
 
 func TestAvatarStatusWithImage(t *testing.T) {
+	t.Parallel()
 	out := string(Avatar(AvatarConfig{
 		Name: "Ada", Src: "/a.png", Status: AvatarAway,
 	}))

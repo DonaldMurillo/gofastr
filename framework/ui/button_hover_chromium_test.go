@@ -26,6 +26,7 @@ import (
 // barely moved (caught in review). Every treatment answers the pointer:
 // the pixel inside the button's padding changes on hover.
 func TestButtonHoverShowsUnderTreatments(t *testing.T) {
+	t.Parallel()
 	for _, tr := range []theme.ButtonTreatment{theme.Filled, theme.Outline, theme.Soft} {
 		for _, v := range []ButtonVariant{ButtonPrimary, ButtonDanger} {
 			t.Run(fmt.Sprintf("%v/%v", tr, v), func(t *testing.T) {

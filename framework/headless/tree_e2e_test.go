@@ -39,6 +39,7 @@ func treeKey(key string) chromedp.Action[chromedp.Void] {
 // type-ahead moves to the next row whose label starts with the typed
 // prefix.
 func TestE2E_TreeKeyboardContract(t *testing.T) {
+	t.Parallel()
 	tree := Tree(TreeProps{ID: "kt", Label: "Keyboard tree", Nodes: []TreeNode{
 		{ID: "alpha", Label: "alpha", Expanded: true, Children: []TreeNode{
 			{ID: "alpha-one", Label: "beta leaf"},
@@ -138,6 +139,7 @@ func TestE2E_TreeKeyboardContract(t *testing.T) {
 // clicking a toggle flips aria-expanded and the group's visibility,
 // and clicking a row moves the roving tabindex onto it.
 func TestE2E_TreeToggleClickAndRovingTabindex(t *testing.T) {
+	t.Parallel()
 	tree := Tree(TreeProps{ID: "ct", Label: "Click tree", Nodes: []TreeNode{
 		{ID: "one", Label: "one", Children: []TreeNode{
 			{ID: "one-a", Label: "one-a"},
@@ -230,6 +232,7 @@ func TestE2E_TreeToggleClickAndRovingTabindex(t *testing.T) {
 // drives the toggle button) fires the kernel's rpc wiring on the
 // toggle, and the response HTML lands inside the signal-bound group.
 func TestE2E_TreeLazyLoadFiresTheRpc(t *testing.T) {
+	t.Parallel()
 	tree := Tree(TreeProps{ID: "lz", Label: "Lazy tree", LazySignalPrefix: "lz-tree", Nodes: []TreeNode{
 		{ID: "vendor", Label: "vendor", LazyPath: "/tree/vendor"},
 	}}, nil)
@@ -275,6 +278,7 @@ func TestE2E_TreeLazyLoadFiresTheRpc(t *testing.T) {
 // The tree module moves focus and state without injecting English
 // loading or expansion announcements into server-rendered labels.
 func TestE2E_TreeSaysNothingInEnglishInTheDOM(t *testing.T) {
+	t.Parallel()
 	tree := Tree(TreeProps{ID: "quiet", Label: strings.Repeat(" ", 0) + "Quiet", Nodes: []TreeNode{
 		{ID: "a", Label: "a"},
 	}}, nil)

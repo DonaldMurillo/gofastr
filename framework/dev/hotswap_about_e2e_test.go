@@ -20,6 +20,7 @@ func zoned(v string) func(*swapBuild) { return markup(`<div id="zone">` + v + `<
 
 // Every way a page can name the record that an edit lands beside.
 func TestHotSwapReadsWhoAPartIsAbout(t *testing.T) {
+	t.Parallel()
 	const acts = `<div id="acts" data-island="acts"><button>Follow</button>%</div>`
 	const again = `document.querySelector('#acts').innerHTML = '<button>Follow</button>';`
 	seeded := func(who, more string) string {
@@ -74,6 +75,7 @@ func TestHotSwapReadsWhoAPartIsAbout(t *testing.T) {
 // A record may change on the server between the page's load and the tab's own
 // first look, and a region or a readout may be what names it.
 func TestHotSwapSeesDataThatChangedAfterTheLoad(t *testing.T) {
+	t.Parallel()
 	var cases []swapCase
 	for name, el := range map[string]string{
 		"a polled region": `<div id="who" data-cui-poll="60s" data-cui-poll-src="/who">%</div>`,
@@ -115,6 +117,7 @@ func TestHotSwapSeesDataThatChangedAfterTheLoad(t *testing.T) {
 
 // An address or a text that reads like an id the page counts is not one.
 func TestHotSwapHidesNoCountInWhatThePageSays(t *testing.T) {
+	t.Parallel()
 	pages := func() func(more string) func(*swapBuild) {
 		var renders atomic.Int64
 		return func(more string) func(*swapBuild) {
@@ -163,6 +166,7 @@ func TestHotSwapHidesNoCountInWhatThePageSays(t *testing.T) {
 
 // What the browser or a component read once, when the page loaded.
 func TestHotSwapReloadsForWhatIsReadOnce(t *testing.T) {
+	t.Parallel()
 	plan := func(more string) func(*swapBuild) {
 		return zoned(`<select name="plan"><option>free</option><option` + more + `>team</option></select>` + string(ui.ConditionalField(ui.ConditionalFieldConfig{WhenName: "plan", WhenValue: "team", Children: []render.HTML{render.Text("Seats")}})))
 	}
@@ -198,6 +202,7 @@ func TestHotSwapReloadsForWhatIsReadOnce(t *testing.T) {
 // One reload a build is for each address: Back may bring a page of an older
 // build out of the browser's cache.
 func TestReloadsEachAddressOnce(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.header = http.Header{"Cache-Control": {"private, max-age=60"}}
 	s := newSwapSite(t, b)
@@ -211,6 +216,7 @@ func TestReloadsEachAddressOnce(t *testing.T) {
 }
 
 func TestLiveReloadWaitsForItsOwnReload(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	s := newSwapSite(t, b)
 	b.greeting, b.js = "edited", "window.__extra = 2;"

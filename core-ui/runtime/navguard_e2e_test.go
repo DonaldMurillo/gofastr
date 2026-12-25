@@ -513,6 +513,7 @@ func TestNavGuardCheckpointBeforeLeaving(t *testing.T) {
 // why on gofastr:navigateblocked, leaves the input editable, and the
 // same move made again once allowed goes where it always would.
 func TestNavGuardDenialKeepsTheEditor(t *testing.T) {
+	t.Parallel()
 	cases := []ngDenialCase{
 		{name: "link-denied", mode: "deny", act: `document.getElementById('toC').click()`, reason: "denied"},
 		{name: "navigate-throws", mode: "throw", act: `__gofastr.navigate('/c')`, reason: "error", err: "guard broke"},
@@ -600,6 +601,7 @@ func ngCheckDenialLeftNoTrace(t *testing.T, ctx context.Context, r *ngRig, tc ng
 // a pending one; the old decision's signal aborts, and its late allow
 // moves nothing (a link and a traversal alike).
 func TestNavGuardSupersededDecisionCannotAuthorize(t *testing.T) {
+	t.Parallel()
 	t.Run("link", func(t *testing.T) {
 		r := newNGRig(t, false)
 		ctx := ngOpen(t, r, "hold")
@@ -675,6 +677,7 @@ func ngCoherent(t *testing.T, ctx context.Context, entries []string) ngState {
 // apart) end on a page that matches its URL and entry, with the
 // entries unchanged and no reload.
 func TestNavGuardRapidTraversals(t *testing.T) {
+	t.Parallel()
 	r := newNGRig(t, false)
 	ctx := ngOpen(t, r, "allow")
 	for _, p := range []string{"/b", "/c", "/d"} {
@@ -740,6 +743,7 @@ true`, nil)
 // returns to the exact entry the page shows (not an earlier one with
 // the same URL), and an allow lands on the exact entry chosen.
 func TestNavGuardRepeatedURLsAreDistinctEntries(t *testing.T) {
+	t.Parallel()
 	r := newNGRig(t, false)
 	ctx := ngOpen(t, r, "allow")
 	ngGo(t, ctx, "/b")
@@ -779,6 +783,7 @@ func TestNavGuardRepeatedURLsAreDistinctEntries(t *testing.T) {
 // move in the same tick; disposal is idempotent; disposing the guard a
 // move waits on cancels the move.
 func TestNavGuardCompositionAndDisposal(t *testing.T) {
+	t.Parallel()
 	r := newNGRig(t, false)
 	ctx := ngOpen(t, r, "allow")
 	var order string
@@ -847,6 +852,7 @@ func TestNavGuardCompositionAndDisposal(t *testing.T) {
 // another origin before asking; a fragment-only move is not a
 // departure.
 func TestNavGuardNoGuardCompatibility(t *testing.T) {
+	t.Parallel()
 	r := newNGRig(t, false)
 	ctx := ngOpen(t, r, "allow")
 	var got string
@@ -891,6 +897,7 @@ func TestNavGuardNoGuardCompatibility(t *testing.T) {
 // answer redirects is a document load after the write, which the
 // guards do not see (the documented limit: beforeunload only).
 func TestNavGuardFormsAndRedirects(t *testing.T) {
+	t.Parallel()
 	r := newNGRig(t, false)
 	ctx := ngOpen(t, r, "later")
 	ngRun(t, ctx, chromedp.Click(chromedp.ID(`find-go`)))
@@ -928,6 +935,7 @@ func TestNavGuardFormsAndRedirects(t *testing.T) {
 // is not asked about; moving onto its entry later is an ordinary
 // traversal that is.
 func TestNavGuardLimits(t *testing.T) {
+	t.Parallel()
 	r := newNGRig(t, false)
 	ctx := ngOpen(t, r, "allow")
 	ngGo(t, ctx, "/b")
@@ -996,6 +1004,7 @@ func TestNavGuardLimits(t *testing.T) {
 // undo and replay are invisible to it), and reduced motion still
 // animates nothing.
 func TestNavGuardTransitionAndScroll(t *testing.T) {
+	t.Parallel()
 	for _, reduce := range []bool{false, true} {
 		t.Run(map[bool]string{false: "motion", true: "reduced"}[reduce], func(t *testing.T) { ngTransitionAndScroll(t, reduce) })
 	}
@@ -1143,6 +1152,7 @@ func ngReadLayer(t *testing.T, ctx context.Context) ngLayer {
 // the undo lands is not asked again; a page link out of the stack asks
 // once.
 func TestNavGuardOverlayDepartures(t *testing.T) {
+	t.Parallel()
 	t.Run("esc", ngOverlayEsc)
 	t.Run("back-denied", ngOverlayBackDenied)
 	t.Run("back-allowed-before-undo-lands", ngOverlayBackAllowedEarly)

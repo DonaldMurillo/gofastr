@@ -31,6 +31,7 @@ func serveSubscribe(t *testing.T, contentType, body string) *httptest.ResponseRe
 }
 
 func TestHeadlessSubscribeRouterGuards(t *testing.T) {
+	t.Parallel()
 	big := `{"email":"` + strings.Repeat("a", 5<<10) + `@example.com","theme":"default"}`
 	bigForm := url.Values{"email": {strings.Repeat("a", 5<<10)}, "theme": {"default"}}.Encode()
 
@@ -114,6 +115,7 @@ func TestHeadlessSubscribeRouterGuards(t *testing.T) {
 // ARE the answer, so an invalid address comes back as the form carrying
 // the summary, a valid one as the success callout.
 func TestHeadlessSubscribeIslandAnswersRegion(t *testing.T) {
+	t.Parallel()
 	rec := serveSubscribe(t, "application/json", `{"email":"","theme":"default"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("empty-email island submit: status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
@@ -136,6 +138,7 @@ func TestHeadlessSubscribeIslandAnswersRegion(t *testing.T) {
 // own and never the submitted address, which would land in the reader's
 // history and in any referrer a later click sends.
 func TestHeadlessSubscribeNoScriptRedirects(t *testing.T) {
+	t.Parallel()
 	rec := serveSubscribe(t, "application/x-www-form-urlencoded",
 		"email=not-an-address&theme=default")
 	if rec.Code != http.StatusSeeOther {
@@ -172,6 +175,7 @@ func TestHeadlessSubscribeNoScriptRedirects(t *testing.T) {
 // outcome's own message, and the success callout — through the site's
 // own chrome, not a standalone document.
 func TestHeadlessLandingRendersSubscribeQuery(t *testing.T) {
+	t.Parallel()
 	page := body(t, landingRoutePath("default")+"?subscribe=invalid")
 	for _, want := range []string{
 		`data-hui-form-errors`,

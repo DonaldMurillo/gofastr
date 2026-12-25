@@ -8,6 +8,7 @@ import (
 )
 
 func TestSelectOptionMetadata(t *testing.T) {
+	t.Parallel()
 	out := string(Select(SelectConfig{Name: "locale", Label: "Language", Options: []SelectOption{
 		{Value: "/es", Text: "Español", Selected: true, ExtraAttrs: html.Attrs{
 			"lang": "es", "data-short-label": "ES", "VALUE": "/forged", "selected": "false", "data-cui-open": "forged",

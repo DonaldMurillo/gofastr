@@ -11,6 +11,7 @@ import (
 // execution off: the server's HTML alone must carry the content, the
 // links and the forms.
 func TestNoJS_AllPagesWork(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("no-JS e2e: -short")
 	}

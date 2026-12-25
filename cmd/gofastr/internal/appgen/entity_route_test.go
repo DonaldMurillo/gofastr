@@ -24,6 +24,7 @@ func camelEntityDecls() []framework.EntityDeclaration {
 // raw entity name: the CLI, the typed Go client, the SDK model and the
 // endpoint calls.
 func TestCamelEntityUsesSnakeRoute(t *testing.T) {
+	t.Parallel()
 	decls := camelEntityDecls()
 
 	if got := buildEntityModel(decls[0], nil).Table; got != "blog_post" {

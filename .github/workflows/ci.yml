@@ -263,19 +263,17 @@ jobs:
           fi
           node --version
 
-      - name: Install bubblewrap (linux sandbox backend + P1-P7 probes)
+      - name: Install bubblewrap and Linux desktop runtime
         # The process-module SandboxRunner (framework) shells to `bwrap` for
         # the linux confinement backend; without it the conformance-probe
         # tests skip (fail-closed "backend unavailable") and that backend's
         # code goes uncovered in the coverage-floors gate. Installing it lets
         # the probes actually run. If unprivileged user namespaces are
         # restricted on the runner the probes still skip cleanly, never fail.
-        run: scripts/apt-install.sh bubblewrap
-
-      - name: Install Linux desktop runtime and virtual display
         # The desktop steps moved to the lint job (2026-11); the libraries
         # stay here so the suites below see the runner they always did.
-        run: scripts/apt-install.sh libwebkit2gtk-4.1-0 libnotify4 dbus xvfb xauth dunst xdotool xcompmgr
+        # Installed in one apt-install invocation so apt-get update runs once.
+        run: scripts/apt-install.sh bubblewrap libwebkit2gtk-4.1-0 libnotify4 dbus xvfb xauth dunst xdotool xcompmgr
 
       - name: Install the gofastr binary
         # cmd/gofastr e2e tests (migrate diff/generate, app spec) skip
@@ -379,34 +377,6 @@ jobs:
           scripts/test-cache-replay.sh "$RUNNER_TEMP/replay.log" "$RUNNER_TEMP/test-start" \
             "$RUNNER_TEMP/testcache-1.log" "$RUNNER_TEMP/testcache-2.log"
 
-      - name: Benchmarks run once (affected packages)
-        # `go test` never runs benchmarks, so a broken one fails nobody's
-        # build; 56 framework benchmarks sat broken until 2026-10. This runs
-        # each benchmark in the affected packages once (-benchtime=1x,
-        # SQLite only) to prove it still works. It measures nothing.
-        run: make bench-smoke
-
-      - name: Nested module (battery/print/chromepdf)
-        # battery/print/chromepdf is its own go module: a nested module that
-        # isolates the chromedp/cdproto dependency surface from the print
-        # battery's core. A nested module is invisible to the root `./...`
-        # glob, so the build/vet/test steps above no longer cover it, this
-        # step keeps its build + vet + the non-chromium unit tests (the SSRF
-        # resolver-rules gate in ssrf_security_test.go) inside the blocking
-        # job. The chromium-tagged integration tests are intentionally not run
-        # here, matching the pre-split coverage: they build only under
-        # `-tags chromium`, which no root step passes.
-        run: cd battery/print/chromepdf && go build ./... && go vet ./... && go test ./...
-
-      - name: Coverage floors (claimed packages)
-        # Measures every floor-gated package from the Test step's merged
-        # profile and fails if any drops below its floor (~2 points under
-        # the recorded value). No second test run: that cost four to five
-        # minutes of this job (2026-10). On main every floor must appear in
-        # the profile; on a pull request a floor outside the affected set
-        # is skipped. Floor table + exclusions live in the script.
-        run: COVERPROFILE="$RUNNER_TEMP/cover.out" bash scripts/coverage-floors.sh
-
       - name: Upload coverage artifact (main only)
         # Hands the full-suite main coverprofile to the isolated `codecov` job
         # below so `id-token: write` never sits on a job that runs PR code.
@@ -421,31 +391,42 @@ jobs:
           retention-days: 1
           if-no-files-found: ignore
 
-      - name: Contracts (gofastr verify)
-        # The framework held to its own contract. Runs AFTER the test step
-        # so the semantic-coverage manifest those tests write is on disk,
-        # without it the testing rules report "no manifest" and check
-        # nothing, which would look like a pass.
-        #
-        # --no-vet because this job's Vet step and the lint job's Vet (repo
-        # analyzers) step already run it; a third pass adds no signal.
-        #
-        # --strict makes WARNINGS fail too, which is only tractable because
-        # of the baseline: .gofastr-contracts-baseline.json records the debt
-        # that existed when the gate went in, so this run fails on findings
-        # ADDED after that point and not on the ones already there.
-        #
-        # Without it the gate could only fail on errors, and a change adding
-        # fifty unguarded mutations would pass, which is the same as having
-        # no gate for two thirds of the catalog.
-        #
-        # Pay the debt down and re-record with `gofastr verify --strict
-        # --baseline-write`; the run tells you when an entry is
-        # over-accepting. Relaxations live in gofastr.settings.yml, in the
-        # repository, in review, not in this file as CI-only flags nobody
-        # reads.
+      - name: Post-test gates (benchmarks, chromepdf, coverage floors, contracts)
+        # These four checks all read the tree, the merged cover.out, or the
+        # semantic-coverage manifest written by Test above and touch no shared
+        # output, so running them concurrently cuts serial tail latency while
+        # preserving every gate identically.
+        shell: bash
         run: |
-          go run ./cmd/gofastr verify --no-vet --strict
+          set -u
+          logdir="$RUNNER_TEMP/post-test-logs"
+          mkdir -p "$logdir"
+          gofastr_bin="$(go env GOPATH)/bin/gofastr"
+
+          make bench-smoke >"$logdir/bench-smoke.log" 2>&1 &
+          p_bench=$!
+          (cd battery/print/chromepdf && go build ./... && go vet ./... && go test ./...) >"$logdir/chromepdf.log" 2>&1 &
+          p_pdf=$!
+          COVERPROFILE="$RUNNER_TEMP/cover.out" bash scripts/coverage-floors.sh >"$logdir/coverage-floors.log" 2>&1 &
+          p_cov=$!
+          "$gofastr_bin" verify --no-vet --strict >"$logdir/contracts.log" 2>&1 &
+          p_ver=$!
+
+          fail=0
+          for pair in "bench-smoke:$p_bench" "chromepdf:$p_pdf" "coverage-floors:$p_cov" "contracts:$p_ver"; do
+            name="${pair%%:*}"
+            pid="${pair##*:}"
+            if wait "$pid"; then
+              echo "=== PASS $name ==="
+              cat "$logdir/$name.log"
+            else
+              rc=$?
+              echo "::error::post-test gate $name failed (exit $rc)"
+              cat "$logdir/$name.log"
+              fail=1
+            fi
+          done
+          exit "$fail"
 
       - name: Prune the Go cache to what this run used (main only)
         if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
@@ -524,14 +505,49 @@ jobs:
       # still merged green. Each is a `go run` of a cmd/ gate binary over the
       # checkout: seconds, no services, no Chrome (verified 3-5s each,
       # 2026-08-16).
-      - name: csp-check (no inline <script> / style emission)
-        run: make csp-check
+      - name: Static checks (csp, embed, repo-lint, gofmt, dupl, gocognit)
+        # All six static gates are read-only scans of the tree; running them
+        # concurrently collapses their serial wall time while preserving every
+        # gate's exact command and failure output.
+        shell: bash
+        run: |
+          set -u
+          logdir="$RUNNER_TEMP/lint-static-logs"
+          mkdir -p "$logdir"
 
-      - name: embed-check (no server actions in embeddable surfaces)
-        run: make embed-check
+          make csp-check >"$logdir/csp-check.log" 2>&1 &
+          p_csp=$!
+          make embed-check >"$logdir/embed-check.log" 2>&1 &
+          p_embed=$!
+          make repo-lint >"$logdir/repo-lint.log" 2>&1 &
+          p_repo=$!
+          (
+            drift=$(git ls-files '*.go' | xargs gofmt -l)
+            if [ -n "$drift" ]; then
+              echo "gofmt drift in:"; echo "$drift"; exit 1
+            fi
+          ) >"$logdir/gofmt.log" 2>&1 &
+          p_fmt=$!
+          make dupl >"$logdir/dupl.log" 2>&1 &
+          p_dupl=$!
+          make gocognit >"$logdir/gocognit.log" 2>&1 &
+          p_cognit=$!
 
-      - name: repo-lint
-        run: make repo-lint
+          fail=0
+          for pair in "csp-check:$p_csp" "embed-check:$p_embed" "repo-lint:$p_repo" "gofmt:$p_fmt" "dupl:$p_dupl" "gocognit:$p_cognit"; do
+            name="${pair%%:*}"
+            pid="${pair##*:}"
+            if wait "$pid"; then
+              echo "=== PASS $name ==="
+              cat "$logdir/$name.log"
+            else
+              rc=$?
+              echo "::error::static check $name failed (exit $rc)"
+              cat "$logdir/$name.log"
+              fail=1
+            fi
+          done
+          exit "$fail"
 
       - name: Cross-compile smoke (windows, darwin, linux/386, js/wasm)
         # The runner is ubuntu-only, so windows-tagged files never compile
@@ -545,18 +561,35 @@ jobs:
         # battery included.
         env:
           CGO_ENABLED: "0"
+        shell: bash
         run: |
-          GOOS=windows go build ./...
-          GOOS=darwin go build ./...
-          GOOS=linux GOARCH=386 go build ./...
-          GOOS=js GOARCH=wasm go build ./framework ./framework/ui/... ./battery/... ./sqlite/... ./examples/teamwork ./examples/localfirst
+          set -u
+          logdir="$RUNNER_TEMP/xcompile-logs"
+          mkdir -p "$logdir"
 
-      - name: gofmt (tracked files must be clean)
-        run: |
-          drift=$(git ls-files '*.go' | xargs gofmt -l)
-          if [ -n "$drift" ]; then
-            echo "gofmt drift in:"; echo "$drift"; exit 1
-          fi
+          GOOS=windows go build ./... >"$logdir/windows.log" 2>&1 &
+          p_win=$!
+          GOOS=darwin go build ./... >"$logdir/darwin.log" 2>&1 &
+          p_dar=$!
+          GOOS=linux GOARCH=386 go build ./... >"$logdir/linux-386.log" 2>&1 &
+          p_386=$!
+          GOOS=js GOARCH=wasm go build ./framework ./framework/ui/... ./battery/... ./sqlite/... ./examples/teamwork ./examples/localfirst >"$logdir/js-wasm.log" 2>&1 &
+          p_wasm=$!
+
+          fail=0
+          for pair in "windows:$p_win" "darwin:$p_dar" "linux-386:$p_386" "js-wasm:$p_wasm"; do
+            name="${pair%%:*}"
+            pid="${pair##*:}"
+            if wait "$pid"; then
+              echo "=== PASS cross-compile $name ==="
+            else
+              rc=$?
+              echo "::error::cross-compile $name failed (exit $rc)"
+              cat "$logdir/$name.log"
+              fail=1
+            fi
+          done
+          exit "$fail"
 
       - name: Vet (repo analyzers)
         # AGENTS.md hard rules as machine checks: no Go-emitted hard
@@ -585,36 +618,45 @@ jobs:
         # binary's hash, and a stamped commit changed that hash on every
         # run, so nothing ever replayed (3.7 minutes a run, 2026-11).
         # repolint's vettool-buildvcs rule holds every build to it.
+        shell: bash
         run: |
-          go build -buildvcs=false -o /tmp/gofastr-vettool ./cmd/vettool
-          go build -o /tmp/gofastr-affected ./cmd/affected
+          set -euo pipefail
+          go build -buildvcs=false -o /tmp/gofastr-vettool ./cmd/vettool &
+          p_vt=$!
+          go build -o /tmp/gofastr-affected ./cmd/affected &
+          p_af=$!
+          wait "$p_vt"
+          wait "$p_af"
           vet_flags="-all-if-changed internal/analyzers/ -all-if-changed cmd/vettool/"
           /tmp/gofastr-affected $vet_flags -- go vet -vettool=/tmp/gofastr-vettool
           first="GOOS=$(go env GOOS) GOARCH=$(go env GOARCH) CGO_ENABLED=$(go env CGO_ENABLED)"
-          for os in windows darwin; do
-            echo "vettool, GOOS=$os, packages whose files differ from $first"
-            CGO_ENABLED=0 GOOS=$os /tmp/gofastr-affected $vet_flags -files-differ-from "$first" -- go vet -vettool=/tmp/gofastr-vettool
-          done
+
+          logdir="$RUNNER_TEMP/vet-narrowed-logs"
+          mkdir -p "$logdir"
+          set +e
+          CGO_ENABLED=0 GOOS=windows /tmp/gofastr-affected $vet_flags -files-differ-from "$first" -- go vet -vettool=/tmp/gofastr-vettool >"$logdir/windows.log" 2>&1 &
+          p_win=$!
+          CGO_ENABLED=0 GOOS=darwin /tmp/gofastr-affected $vet_flags -files-differ-from "$first" -- go vet -vettool=/tmp/gofastr-vettool >"$logdir/darwin.log" 2>&1 &
+          p_dar=$!
           # The rest of the tree has tests that do not compile for js/wasm.
-          echo "vettool, GOOS=js GOARCH=wasm, the packages written for it"
-          CGO_ENABLED=0 GOOS=js GOARCH=wasm /tmp/gofastr-affected $vet_flags -files-differ-from "$first" -match '/sqlite/|/internal/(jspromise|jshost)$' -- go vet -vettool=/tmp/gofastr-vettool
+          CGO_ENABLED=0 GOOS=js GOARCH=wasm /tmp/gofastr-affected $vet_flags -files-differ-from "$first" -match '/sqlite/|/internal/(jspromise|jshost)$' -- go vet -vettool=/tmp/gofastr-vettool >"$logdir/wasm.log" 2>&1 &
+          p_wasm=$!
 
-      - name: Duplicate code (dupl, baseline-gated)
-        # make dupl runs dupl (scripts/dupl.sh sets the threshold) over the
-        # repo's Go files and fails unless its clone groups are exactly the
-        # ones scripts/dupl-baseline.txt lists with a reason. Pinned to an exact dupl
-        # version in scripts/dupl.sh so its tree matching cannot drift;
-        # ~7s on an M-series laptop, dominated by parsing, no services.
-        run: make dupl
-
-      - name: Cognitive complexity (gocognit, baseline-gated)
-        # make gocognit fails when a function crosses the threshold
-        # (scripts/gocognit.sh sets it) without a line in
-        # scripts/gocognit-baseline.txt, when a listed function's score
-        # changes (a lower one needs --rebaseline), or when the pull request
-        # edits a listed function without bringing it under. The base is
-        # GOFASTR_AFFECTED_BASE, fetched above. ~2s, no services.
-        run: make gocognit
+          fail=0
+          for pair in "windows:$p_win" "darwin:$p_dar" "wasm:$p_wasm"; do
+            name="${pair%%:*}"
+            pid="${pair##*:}"
+            if wait "$pid"; then
+              echo "=== PASS vettool ($name, diff from $first) ==="
+              cat "$logdir/$name.log"
+            else
+              rc=$?
+              echo "::error::vettool ($name) failed (exit $rc)"
+              cat "$logdir/$name.log"
+              fail=1
+            fi
+          done
+          exit "$fail"
 
       - name: Linux desktop (CGO-free runtime and CLI)
         # The normal job uses runtime/cgo. Exercise the assembly runtime
@@ -628,14 +670,37 @@ jobs:
         # affected for arm64.
         env:
           CGO_ENABLED: "0"
+        shell: bash
         run: |
+          set -u
           desktop='gofastr/battery/desktop(/.*)?$'
-          /tmp/gofastr-affected -match "$desktop" -- go test -count=1
+          logdir="$RUNNER_TEMP/desktop-cgo0-logs"
+          mkdir -p "$logdir" dist/ci/linux-arm64
+
+          /tmp/gofastr-affected -match "$desktop" -- go test -count=1 >"$logdir/desktop.log" 2>&1 &
+          p_desk=$!
           # Cross-link test executables: archive-only builds miss unresolved
           # ARM64 FFI/GTK assembly symbols. These binaries are not executed.
-          mkdir -p dist/ci/linux-arm64
-          GOOS=linux GOARCH=arm64 /tmp/gofastr-affected -match "$desktop" -- go test -c -o dist/ci/linux-arm64/
-          /tmp/gofastr-affected -match 'gofastr/cmd/gofastr(/internal/(desktopcmd|devcmd))?$' -- go test -count=1 -run 'Test(Desktop|LinuxDesktop)'
+          GOOS=linux GOARCH=arm64 /tmp/gofastr-affected -match "$desktop" -- go test -c -o dist/ci/linux-arm64/ >"$logdir/arm64.log" 2>&1 &
+          p_arm=$!
+          /tmp/gofastr-affected -match 'gofastr/cmd/gofastr(/internal/(desktopcmd|devcmd))?$' -- go test -count=1 -run 'Test(Desktop|LinuxDesktop)' >"$logdir/desktopcmd.log" 2>&1 &
+          p_cmd=$!
+
+          fail=0
+          for pair in "desktop:$p_desk" "arm64:$p_arm" "desktopcmd:$p_cmd"; do
+            name="${pair%%:*}"
+            pid="${pair##*:}"
+            if wait "$pid"; then
+              echo "=== PASS linux-desktop $name ==="
+              cat "$logdir/$name.log"
+            else
+              rc=$?
+              echo "::error::linux-desktop $name failed (exit $rc)"
+              cat "$logdir/$name.log"
+              fail=1
+            fi
+          done
+          exit "$fail"
 
       - name: Linux desktop graphical tests (CGO-free GTK and WebKit)
         timeout-minutes: 20
@@ -752,9 +817,6 @@ jobs:
 
       - name: Install bubblewrap (the framework's sandbox probes)
         run: scripts/apt-install.sh bubblewrap
-
-      - name: Install the gofastr binary
-        run: go install ./cmd/gofastr
 
       - name: Content-derived mtimes (test cache keys)
         # See the test job: without it no raced package replays.
@@ -1010,14 +1072,21 @@ jobs:
         # One import path per line, untagged and under the chromium tag
         # (the chromium-ui row's buildtags). A selector error fails the
         # step, and every row then fails rather than skipping.
+        shell: bash
         run: |
           if [ "$GOFASTR_TEST_ALL" = 1 ]; then
             echo "all=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           go build -o "$RUNNER_TEMP/affected" ./cmd/affected
-          untagged=$("$RUNNER_TEMP/affected")
-          chromium=$("$RUNNER_TEMP/affected" -tags chromium)
+          "$RUNNER_TEMP/affected" >"$RUNNER_TEMP/affected-untagged.txt" &
+          p_untagged=$!
+          "$RUNNER_TEMP/affected" -tags chromium >"$RUNNER_TEMP/affected-chromium.txt" &
+          p_chromium=$!
+          wait "$p_untagged"
+          wait "$p_chromium"
+          untagged=$(cat "$RUNNER_TEMP/affected-untagged.txt")
+          chromium=$(cat "$RUNNER_TEMP/affected-chromium.txt")
           {
             echo "all=false"
             printf 'untagged<<GOFASTR_PKGS\n%s\nGOFASTR_PKGS\n' "$untagged"
@@ -1086,9 +1155,11 @@ jobs:
             run: go test -count=1 -timeout=10m ./internal/testapps/layoutlab/
           - suite: kiln-integration
             pkg: kiln/integration$
+            install_cli: "true"
             run: go test -count=1 -timeout=15m ./kiln/integration/
           - suite: gofastr-cli
             pkg: cmd/gofastr(/internal/devcmd)?$
+            install_cli: "true"
             # Every cmd/gofastr test that drives a real Chrome, the
             # app spec app E2E plus the two dev livereload browser tests
             # (all three in the main package; the app spec E2E is a
@@ -1265,7 +1336,7 @@ jobs:
           install-dependencies: true
 
       - name: Install the gofastr binary
-        if: steps.scope.outputs.run == 'true'
+        if: steps.scope.outputs.run == 'true' && matrix.install_cli == 'true'
         run: go install ./cmd/gofastr
 
       - name: Run suite

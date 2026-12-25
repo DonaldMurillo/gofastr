@@ -16,6 +16,7 @@ import (
 // secondary for the add — and every fui-button token they carry is
 // one the ui-button sheet actually draws.
 func TestFormRepeaterControlsWearKitButtonClasses(t *testing.T) {
+	t.Parallel()
 	h := string(FormRepeater(FormRepeaterConfig{
 		Name:  "links",
 		Items: [][]render.HTML{{render.Text("a")}, {render.Text("b")}},
@@ -33,6 +34,7 @@ func TestFormRepeaterControlsWearKitButtonClasses(t *testing.T) {
 // one thing it may still say about a control. The items list drops
 // its UA bullets and indent.
 func TestFormRepeaterSheetCarriesNoButtonRules(t *testing.T) {
+	t.Parallel()
 	css := formRepeaterCSS(style.DefaultTheme())
 	rule := regexp.MustCompile(`(?s)([^{}]+)\{([^{}]*)\}`)
 	drawing := regexp.MustCompile(`(?m)^\s*(border|background|color|padding|font|cursor|min-block-size|min-height|outline|opacity|display)\b`)

@@ -57,6 +57,7 @@ func cognitSource(fn, body string) string { return "package p\n\nfunc " + fn + b
 
 //gofastr:test-reads /scripts/gocognit.sh
 func TestCognitGateOnlyLetsScoresFall(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds gocognit through go install")
 	}
@@ -163,6 +164,7 @@ func cognitUnparsableAndInit(g *gateRepo) {
 
 //gofastr:test-reads /scripts/gocognit.sh
 func TestCognitGateReadsUntrackedFiles(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds gocognit through go install")
 	}
@@ -174,6 +176,7 @@ func TestCognitGateReadsUntrackedFiles(t *testing.T) {
 
 //gofastr:test-reads /scripts/gocognit.sh
 func TestCognitGateRefusesMissingTrackedFile(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds gocognit through go install")
 	}
@@ -194,6 +197,7 @@ func TestCognitGateRefusesMissingTrackedFile(t *testing.T) {
 
 //gofastr:test-reads /scripts/gocognit.sh
 func TestCognitGateMakesAnEditedFunctionSimpler(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds gocognit through go install")
 	}
@@ -341,6 +345,7 @@ func cognitInit(body string) string {
 }
 
 func TestCognitThresholdOnlyGoesDown(t *testing.T) {
+	t.Parallel()
 	const highest = 15 // Lower this with the script's THRESHOLD; never raise it.
 	checkThresholdOnlyGoesDown(t, "gocognit.sh", "gocognit", "-over", regexp.MustCompile(`(^|\s)-{1,2}(over|top)(\s|=|$)`), highest)
 }
@@ -353,6 +358,7 @@ func TestCognitThresholdOnlyGoesDown(t *testing.T) {
 //gofastr:test-reads /.githooks/pre-commit
 //gofastr:test-reads /internal/hookenv/strip-git-path.sh
 func TestPreCommitHookRunsTheCognitGate(t *testing.T) {
+	t.Parallel()
 	body, err := os.ReadFile("../../.githooks/pre-commit")
 	if err != nil {
 		t.Fatal(err)
@@ -368,6 +374,7 @@ func TestPreCommitHookRunsTheCognitGate(t *testing.T) {
 //gofastr:test-reads /.githooks/pre-commit
 //gofastr:test-reads /internal/hookenv/strip-git-path.sh
 func TestHookStopsAtGateSeesWrappers(t *testing.T) {
+	t.Parallel()
 	body, err := os.ReadFile("../../.githooks/pre-commit")
 	if err != nil {
 		t.Fatal(err)
@@ -598,6 +605,7 @@ func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) 
 //
 //gofastr:test-reads /scripts/gocognit.sh
 func TestCognitGateKeepsChecksumsOn(t *testing.T) {
+	t.Parallel()
 	body, err := os.ReadFile("../../scripts/gocognit.sh")
 	if err != nil {
 		t.Fatal(err)

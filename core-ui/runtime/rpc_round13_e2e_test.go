@@ -13,6 +13,7 @@ import (
 // form still disables itself while its RPC POST is in flight so a double-click
 // sends one POST, not two.
 func TestNamedButtonInputDisabledInFlight(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `<div data-hui-field="">`,
 		`<input id="act" type="button" name="save" value="Run" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, false, false)
@@ -69,6 +70,7 @@ func assertSignalNonEditableDoesNotCountAsEdit(t *testing.T, markup string) {
 }
 
 func TestSignalInsertingButtonDoesNotCountAsEdit(t *testing.T) {
+	t.Parallel()
 	assertSignalNonEditableDoesNotCountAsEdit(t, `<button type="button">Done</button>`)
 }
 
@@ -76,6 +78,7 @@ func TestSignalInsertingButtonDoesNotCountAsEdit(t *testing.T) {
 // upload and removing the <input type="file"> before the first save settles
 // still sends multipart FormData carrying the queued file, not JSON.
 func TestQueuedUploadKeepsFileContentsAfterInputRemoved(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `<div data-hui-field="">`,
 		`<input id="photo" type="file" name="photo"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, false, false)
@@ -121,6 +124,7 @@ func TestQueuedUploadKeepsFileContentsAfterInputRemoved(t *testing.T) {
 // a new edit (suppressing reset and navigation) and is not dropped as a
 // duplicate POST.
 func TestDistinctFilesWithSameMetadataCompareDistinct(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(withAttrs(`data-cui-rpc-reset data-cui-rpc-navigate="/b"`), `<div data-hui-field="">`,
 		`<input id="photo" type="file" name="photo"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, false, false)
@@ -154,6 +158,7 @@ func TestDistinctFilesWithSameMetadataCompareDistinct(t *testing.T) {
 // input's debounce timer expires cancels that child timer so only the form's
 // Save runs and completes its reset and navigation.
 func TestFormSubmitCancelsPendingChildDebounce(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(withAttrs(`data-cui-rpc-reset data-cui-rpc-navigate="/b"`), `<div data-hui-field="">`,
 		`<input id="q" name="q" value="alpha" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="80"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, false, false)
@@ -183,6 +188,7 @@ func TestFormSubmitCancelsPendingChildDebounce(t *testing.T) {
 // SPA form while rpc.js is still downloading sends the value at submit time
 // and withholds formresult(true) when the reader types more before rpc.js arrives.
 func TestColdSubmitSendsConfirmedPayloadAndKeepsLaterEdits(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("plain"), true, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var sentBody, val, results string
@@ -214,6 +220,7 @@ func TestColdSubmitSendsConfirmedPayloadAndKeepsLaterEdits(t *testing.T) {
 // queueing a second fixed-body save must still send the queued body, not the
 // newer unsubmitted attribute value.
 func TestQueuedFixedBodyKeepsConfirmedAttribute(t *testing.T) {
+	t.Parallel()
 	form := withAttrs(`data-cui-rpc-body='{"v":1}'`)
 	srv := commitSite(t, form, false, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))

@@ -12,6 +12,7 @@ import (
 )
 
 func TestDesktopStartDragUsesWebView2Channel(t *testing.T) {
+	t.Parallel()
 	module, ok := Module("desktop")
 	if !ok {
 		t.Fatal("desktop module not embedded")
@@ -45,6 +46,7 @@ func TestDesktopStartDragUsesWebView2Channel(t *testing.T) {
 // its click, and so does a right or middle press, because the native
 // host takes the mouse the moment a drag starts.
 func TestWindowDragSkipsControlsAndRightClick(t *testing.T) {
+	t.Parallel()
 	module, ok := Module("desktop")
 	if !ok {
 		t.Fatal("desktop module not embedded")

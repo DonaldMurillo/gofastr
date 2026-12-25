@@ -8,6 +8,7 @@ import (
 )
 
 func TestComboboxIMEKeepsEscape(t *testing.T) {
+	t.Parallel()
 	server := startBehaviorServer(t, string(Combobox(ComboboxProps{
 		ID: "ime", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Cedar"}},
 	}, nil)))

@@ -223,6 +223,7 @@ func nhDeniedBack(t *testing.T, noAPI bool) []string {
 }
 
 func TestNavGuardHistoryDeniedBackKeepsForward(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) { nhReport(t, nhDeniedBack(t, noAPI)) })
 }
 
@@ -230,6 +231,7 @@ func TestNavGuardHistoryDeniedBackKeepsForward(t *testing.T) {
 // on both sides, so Back from the page still reaches /a, and an
 // allowed traversal lands on the entry the reader chose.
 func TestNavGuardHistoryDeniedForward(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) {
 		r := newNGRig(t, false)
 		ctx := nhOpenRig(t, r, noAPI, "allow")
@@ -307,6 +309,7 @@ func nhSecondBack(t *testing.T, noAPI bool) []string {
 }
 
 func TestNavGuardHistorySecondBackWhilePending(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) { nhReport(t, nhSecondBack(t, noAPI)) })
 }
 
@@ -345,6 +348,7 @@ func nhTwoBacks(t *testing.T, noAPI bool) []string {
 }
 
 func TestNavGuardHistoryTwoBacksInOneTask(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) { nhReport(t, nhTwoBacks(t, noAPI)) })
 }
 
@@ -392,6 +396,7 @@ func TestNavGuardHistoryRepeatedURLs(t *testing.T) {
 // survive a reload; Back from the reloaded page is undone and replayed
 // by them like any other.
 func TestNavGuardHistoryReload(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) {
 		r := newNGRig(t, false)
 		ctx := nhOpenRig(t, r, noAPI, "allow")
@@ -485,6 +490,7 @@ func TestNavGuardHistoryReplaceAndBranch(t *testing.T) {
 // before any module exists, so a guard module loaded late still knows
 // the entries the router wrote earlier.
 func TestNavGuardHistoryLateModule(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) {
 		r := newNGRig(t, false)
 		ctx := nhOpenRig(t, r, noAPI, "")
@@ -557,6 +563,7 @@ func nhForeign(t *testing.T) []string {
 // With the API its entries have keys, and the undo is exact. Without
 // it, see nhForeign; an allow sends the landing on to the router.
 func TestNavGuardHistoryForeignEntries(t *testing.T) {
+	t.Parallel()
 	t.Run("no-api", func(t *testing.T) {
 		nhReport(t, nhForeign(t))
 		r := newNGRig(t, false)
@@ -777,6 +784,7 @@ func TestNavGuardHistoryLeaveGuard(t *testing.T) {
 // makes the move again, which the public guard is asked about once
 // more (two calls for one Back, one dialog), and lands on /a.
 func TestNavGuardHistoryThemedDiscard(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) {
 		r := newNHLeaveRig(t, true)
 		ctx := nhOpenRig(t, r.ngRig, noAPI, "allow")
@@ -806,6 +814,7 @@ func TestNavGuardHistoryThemedDiscard(t *testing.T) {
 // the page under the stack is not asked about when a layer closes; one
 // inside the layer is, and its Cancel keeps the layer on its entry.
 func TestNavGuardHistoryOverlayLeaveScope(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) {
 		srv := ngStackServer(t)
 		ctx := nhCtx(t, noAPI)
@@ -870,6 +879,7 @@ func nhStack(t *testing.T, noAPI bool, mode string) context.Context {
 // undo by the tags), denied and allowed, keep the layer on its entry
 // and the history whole.
 func TestNavGuardHistoryStack(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) {
 		t.Run("pop", func(t *testing.T) { nhStackPop(t, noAPI) })
 		t.Run("afield", func(t *testing.T) { nhStackAfield(t, noAPI) })
@@ -1016,6 +1026,7 @@ func nhThenGetter(t *testing.T, noAPI bool, act string) []string {
 }
 
 func TestNavGuardHistoryThrowingThenGetter(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) {
 		for _, act := range []string{`document.getElementById('toB').click()`, `history.back()`} {
 			t.Run(strings.Fields(act)[0], func(t *testing.T) { nhReport(t, nhThenGetter(t, noAPI, act)) })
@@ -1125,6 +1136,7 @@ func TestNavGuardHistorySupersedeAndDispose(t *testing.T) {
 // traversals end coherent: the page, its outlet and the URL agree, and
 // the entries are the ones there were.
 func TestNavGuardHistoryEnvelope(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) {
 		r := newNGRig(t, true)
 		ctx := nhOpenRig(t, r, noAPI, "allow")
@@ -1187,6 +1199,7 @@ func nhPageLoads(events []string) []string {
 // page move (affects() is true for every node). Denied, the deep link
 // comes back; with no guard it still loads nothing.
 func TestNavGuardHistoryStatefulOnlyBack(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) {
 		r := newNGRig(t, false)
 		ctx := nhOpenRig(t, r, noAPI, "allow")
@@ -1221,6 +1234,7 @@ func TestNavGuardHistoryStatefulOnlyBack(t *testing.T) {
 // not sent again; a form's own formresult has already cleared the
 // leave guard, so the leave guard does not ask.
 func TestNavGuardHistoryRPCNavigation(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) {
 		r := newNHLeaveRig(t, false)
 		ctx := nhOpenRig(t, r.ngRig, noAPI, "allow")
@@ -1291,6 +1305,7 @@ func nhCheckDeniedWrite(t *testing.T, ctx context.Context, h0, what string, writ
 // outside the app's base, and, while a guarded traversal is unresolved,
 // anything at all.
 func TestNavGuardHistoryReplaceURL(t *testing.T) {
+	t.Parallel()
 	nhModes(t, nhReplaceURL)
 }
 
@@ -1436,6 +1451,7 @@ func nhReplaceInLayer(t *testing.T, noAPI bool) []string {
 }
 
 func TestNavGuardHistoryReplaceURLInLayer(t *testing.T) {
+	t.Parallel()
 	nhModes(t, func(t *testing.T, noAPI bool) { nhReport(t, nhReplaceInLayer(t, noAPI)) })
 }
 
@@ -1467,6 +1483,7 @@ func nhMutate(t *testing.T, module, from, to string) {
 // TestNavGuardHistoryMutationsAreCaught: each check the contract rests
 // on, taken out alone, breaks a scenario above.
 func TestNavGuardHistoryMutationsAreCaught(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, module, from, to string
 		run                    func(t *testing.T) []string

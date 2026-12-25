@@ -44,6 +44,7 @@ func islandDrawerPage(t *testing.T) context.Context {
 // The island's new markup has no host in it: the page scrolls again
 // at once, not at the next navigation (none comes).
 func TestE2E_PaneDrawerIslandSwapReleasesScrollLock(t *testing.T) {
+	t.Parallel()
 	ctx := islandDrawerPage(t)
 	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
 		`window.__stay = 1; document.getElementById('isl').innerHTML = '<p id="swapped">fresh island</p>'`)); err != nil {
@@ -57,6 +58,7 @@ func TestE2E_PaneDrawerIslandSwapReleasesScrollLock(t *testing.T) {
 // A swap that re-renders the host with its drawer still open keeps the
 // page locked: the old host's lock goes, the new host's takes over.
 func TestE2E_PaneDrawerIslandSwapWithTheHostKeepsTheLock(t *testing.T) {
+	t.Parallel()
 	ctx := islandDrawerPage(t)
 	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
 		`window.__old = document.getElementById('ph'); document.getElementById('isl').innerHTML = document.getElementById('next').innerHTML`)); err != nil {

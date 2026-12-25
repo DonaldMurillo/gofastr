@@ -8,6 +8,7 @@ import (
 )
 
 func TestPickerRendersAFieldAroundAPickCombobox(t *testing.T) {
+	t.Parallel()
 	h := string(Picker(PickerConfig{
 		Name: "customer_id", Label: "Customer", Help: "Who pays.", Required: true,
 		Value: "c1", ValueLabel: "Ada", Endpoint: "/api/invoices/_options/customer_id",
@@ -38,6 +39,7 @@ func TestPickerRendersAFieldAroundAPickCombobox(t *testing.T) {
 }
 
 func TestPickerRowsUseThePickerIDs(t *testing.T) {
+	t.Parallel()
 	h := string(PickerRows("pick-customer_id", []PickerOption{{Value: "c2", Label: "Grace"}}, ""))
 	if !strings.Contains(h, `id="pick-customer_id-listbox-opt-0"`) || !strings.Contains(h, `data-value="c2"`) {
 		t.Errorf("rows: %s", h)

@@ -14,6 +14,7 @@ import (
 // other frame's class instead styles nothing — the group layer's content
 // cell keeps the padding the pane is supposed to own.
 func TestListDetailViewportResetKeysContentRow(t *testing.T) {
+	t.Parallel()
 	css := listDetailCSS(style.Theme{})
 	if !strings.Contains(css, ".fui-content-row--viewport .fui-list-detail__detail > .layout-content") {
 		t.Fatalf("the viewport detail-cell reset must key on .fui-content-row--viewport:\n%s", css)
@@ -27,6 +28,7 @@ func TestListDetailViewportResetKeysContentRow(t *testing.T) {
 }
 
 func TestListDetailBackLinkInDetailPane(t *testing.T) {
+	t.Parallel()
 	out := string(ListDetail(ListDetailConfig{
 		ListLabel: "Issues", MobileSinglePane: true,
 		BackHref: "/projects/core", BackLabel: "Back to issues",
@@ -48,6 +50,7 @@ func TestListDetailBackLinkInDetailPane(t *testing.T) {
 }
 
 func TestListDetailBackLabelDefaultsToBack(t *testing.T) {
+	t.Parallel()
 	out := string(ListDetail(ListDetailConfig{
 		ListLabel: "Issues", MobileSinglePane: true, BackHref: "/issues",
 	}))
@@ -57,6 +60,7 @@ func TestListDetailBackLabelDefaultsToBack(t *testing.T) {
 }
 
 func TestListDetailNoBackHrefNoLink(t *testing.T) {
+	t.Parallel()
 	out := string(ListDetail(ListDetailConfig{ListLabel: "Issues", MobileSinglePane: true}))
 	if strings.Contains(out, "fui-list-detail__back") {
 		t.Errorf("back link rendered without BackHref:\n%s", out)
@@ -64,6 +68,7 @@ func TestListDetailNoBackHrefNoLink(t *testing.T) {
 }
 
 func TestListDetailBackHrefNeedsSinglePane(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {

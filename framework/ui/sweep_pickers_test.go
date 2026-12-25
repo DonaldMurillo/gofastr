@@ -10,6 +10,7 @@ import (
 )
 
 func TestSweepPickersDatePickerSignalIsPerPicker(t *testing.T) {
+	t.Parallel()
 	sig := regexp.MustCompile(`data-cui(?:-rpc)?-signal="([^"]*)"`)
 	for _, id := range []string{"arrive", "leave"} {
 		h := string(DatePicker(DatePickerConfig{ID: id, Label: "When", Name: id, Endpoint: "/cal", Today: "2026-01-05"}))
@@ -26,6 +27,7 @@ func TestSweepPickersDatePickerSignalIsPerPicker(t *testing.T) {
 }
 
 func TestSweepPickersDatePickerSheetKeysStatesOnAttributes(t *testing.T) {
+	t.Parallel()
 	css := datePickerCSS(style.Theme{})
 	if m := regexp.MustCompile(`\.is-[a-z-]+`).FindString(css); m != "" {
 		t.Errorf("the datepicker sheet keys a state on the class %s; states come from the attributes the headless layer writes", m)
@@ -38,6 +40,7 @@ func TestSweepPickersDatePickerSheetKeysStatesOnAttributes(t *testing.T) {
 }
 
 func TestSweepPickersRuntimeChipsKeyOnHooks(t *testing.T) {
+	t.Parallel()
 	sheets := map[string][]string{
 		multiselectCSS(style.Theme{}): {`[data-cui-comp="ui-multiselect"] [data-hui-multiselect-chip] {`, `[data-cui-comp="ui-multiselect"] [data-hui-multiselect-remove] {`},
 		tagInputCSS(style.Theme{}):    {`[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove] {`, `[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove] > button {`},
@@ -52,6 +55,7 @@ func TestSweepPickersRuntimeChipsKeyOnHooks(t *testing.T) {
 }
 
 func TestSweepPickersDropRootsShareTheHooks(t *testing.T) {
+	t.Parallel()
 	hook := regexp.MustCompile(`(data-hui-drop(?:-[a-z]+)?)="([^"]*)"`)
 	hooks := func(h string) map[string]string {
 		out := map[string]string{}
@@ -78,6 +82,7 @@ func TestSweepPickersDropRootsShareTheHooks(t *testing.T) {
 }
 
 func TestSweepPickersSegmentedLabelReservesBoldWidth(t *testing.T) {
+	t.Parallel()
 	h := string(SegmentedControl(SegmentedControlConfig{Name: "v", Options: []SegmentedOption{{Label: "Grid", Value: "g"}, {Label: "List view", Value: "l"}}}))
 	for _, label := range []string{"Grid", "List view"} {
 		if !strings.Contains(h, `<span class="fui-segmented__label" data-label="`+label+`">`+label+`</span>`) {
@@ -90,6 +95,7 @@ func TestSweepPickersSegmentedLabelReservesBoldWidth(t *testing.T) {
 }
 
 func TestSweepPickersDropzoneDropsEveryHuiKey(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{Name: "docs", Label: "Docs", ExtraAttrs: map[string]string{"data-hui-drop-list": "", "data-HUI-drop-status": "", "data-testid": "zone"}}))
 	root := h[:strings.Index(h, ">")]
 	if strings.Contains(strings.ToLower(root), "data-hui-drop-list") || strings.Contains(strings.ToLower(root), "data-hui-drop-status") {
@@ -101,6 +107,7 @@ func TestSweepPickersDropzoneDropsEveryHuiKey(t *testing.T) {
 }
 
 func TestSweepPickersComboboxSheetRidesTheWrapper(t *testing.T) {
+	t.Parallel()
 	if !strings.Contains(comboboxCSS(style.Theme{}), `:where([data-cui-comp="ui-combobox"]).fui-combobox {`) {
 		t.Error("the combobox root rule is not compound on the wrapper that carries the marker")
 	}
@@ -114,6 +121,7 @@ func TestSweepPickersComboboxSheetRidesTheWrapper(t *testing.T) {
 }
 
 func TestSweepPickersRatingSizeKeepsTheTapTarget(t *testing.T) {
+	t.Parallel()
 	css := ratingCSS(style.Theme{})
 	for _, size := range []string{"small", "large"} {
 		rule := regexp.MustCompile(`\.fui-rating--` + size + ` \{([^}]*)\}`).FindStringSubmatch(css)
@@ -130,6 +138,7 @@ func TestSweepPickersRatingSizeKeepsTheTapTarget(t *testing.T) {
 }
 
 func TestSweepPickersInlineEditSavesAndRefusesForeignPaths(t *testing.T) {
+	t.Parallel()
 	cfg := InlineEditConfig{Display: "Open", Label: "Edit status", Control: `<input name="s">`, Action: "/api/x", Return: "/x", Method: "PATCH"}
 	h := string(InlineEdit(cfg))
 	for _, want := range []string{`data-cui-rpc-method="PATCH"`, `data-cui-rpc-success-toast="Saved"`, `data-cui-rpc-navigate="/x"`} {

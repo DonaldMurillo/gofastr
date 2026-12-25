@@ -15,6 +15,7 @@ import (
 // The rule was previously only a comment on HeaderInfo in pipeline_image.go.
 // A comment does not survive a refactor; this does.
 func TestUIDoesNotImportImagePipeline(t *testing.T) {
+	t.Parallel()
 	out, err := exec.Command("go", "list", "-deps", ".").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list -deps .: %v\n%s", err, out)

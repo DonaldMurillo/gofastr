@@ -146,6 +146,7 @@ func TestThemeValueCannotInjectCSS(t *testing.T) {
 // grammar (exported from core-ui/style for this caller rather than copied into
 // the generator), and these are the shapes real app specs use.
 func TestThemeAcceptsRealColorValues(t *testing.T) {
+	t.Parallel()
 	for _, v := range []string{"#2563EB", "#fff", "oklch(0.82 0.155 78)", "rgba(0, 0, 0, 0.5)", "var(--color-primary)"} {
 		bp := bpTheme(map[string]string{"primary": v}, map[string]string{"primary": v})
 		if err := appspec.ValidateAppSpec(bp); err != nil {
@@ -163,6 +164,7 @@ func TestThemeAcceptsRealColorValues(t *testing.T) {
 // carries the property on its own, and its generated comment must not itself
 // become an escape.
 func TestEmitterDropsUnsafeThemeColor(t *testing.T) {
+	t.Parallel()
 	note := appSpecUnsafeColorNote("primary", "#fff; } body{display:none} /* */")
 	if note == "" {
 		t.Fatal("emitter kept a declaration-breaking color value")
@@ -304,6 +306,7 @@ func TestAuthFormHrefRejectsBadScheme(t *testing.T) {
 // reachability, is the bug. `For:` stays raw on purpose: ui.FormField's
 // renderer escapes it, and pre-escaping would double-escape.
 func TestFormFieldIDIsEscaped(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name:   "tickets",
 		Fields: []framework.FieldDeclaration{{Name: `x" onfocus=PWN() z`, Type: "string"}},
@@ -326,6 +329,7 @@ func TestFormFieldIDIsEscaped(t *testing.T) {
 // shell. Access gating is `access:`, so this is wrong chrome rather than a gate
 // bypass, but it is a setting the author believes they set.
 func TestScreenLayoutMustBeKnown(t *testing.T) {
+	t.Parallel()
 	for _, layout := range []string{"markting", "App", "admin", " marketing"} {
 		bp := bpTheme(nil, nil)
 		bp.Screens[0].Layout = layout
@@ -357,6 +361,7 @@ func TestScreenLayoutMustBeKnown(t *testing.T) {
 // no identifier check), so this is hardening, not a privilege boundary; anyone
 // who can edit that file can already run code in the project.
 func TestClientJSQuotesEmittedNames(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name:  "posts",
 		Table: `posts"]=1;PWN();x["y`,
@@ -403,6 +408,7 @@ func TestClientJSQuotesEmittedNames(t *testing.T) {
 // code only looked for ".woff2" anywhere in the string. No app spec reaches it
 // (the family param is reduced to [A-Za-z0-9 _-]), so this pins the contract.
 func TestFontFetchOnlyTrustsGstatic(t *testing.T) {
+	t.Parallel()
 	bad := []string{
 		"https://attacker.test/x.woff2",
 		"https://fonts.gstatic.com.attacker.test/x.woff2", // suffix confusion

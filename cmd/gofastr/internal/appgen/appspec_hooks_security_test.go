@@ -51,6 +51,7 @@ var validHook = appspec.AppSpecHook{
 // deleted as a duplicate of this family, which also pins handler
 // identifier and entity/when validation below.)
 func TestAppSpecHooksReachGeneratedApp(t *testing.T) {
+	t.Parallel()
 	bp := hookBp(validHook)
 	if err := appspec.ValidateAppSpec(bp); err != nil {
 		t.Fatalf("fixture must validate: %v", err)
@@ -78,6 +79,7 @@ func TestAppSpecHooksReachGeneratedApp(t *testing.T) {
 // emitter carries it or the decoder refuses it; silent loss is the
 // disallowed outcome, exactly as for hooks above.
 func TestNavItemIconReachesGeneratedApp(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "IconApp", Module: "example.com/icon", DBDriver: "sqlite", DBURL: "file:icon.db"},
 		Nav: []appspec.AppSpecNavItem{{Label: "Home", Href: "/", Icon: "home"}},

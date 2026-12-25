@@ -30,6 +30,7 @@ func (swapScreen) Render() render.HTML {
 // had frozen its catalog, so a soft navigation to the first page using
 // Responsive showed both variants.
 func TestResponsiveSheetLoadsAfterSoftNav(t *testing.T) {
+	t.Parallel()
 	site := app.NewApp("Responsive nav")
 	site.RegisterScreen(app.NewScreen("/", app.NewStaticComponent(
 		ui.Link(ui.LinkConfig{Text: "Go", Href: "/swap", ID: "go"}))), nil)

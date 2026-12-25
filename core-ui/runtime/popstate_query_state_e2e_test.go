@@ -65,6 +65,7 @@ func stateSite(t *testing.T) (*httptest.Server, *atomic.Int64) {
 // refetch the screen, refetching is what discarded the mounted widget
 // and made Forward unusable (the v0.44.0 known issue).
 func TestStatefulQueryBackForwardZeroFetch(t *testing.T) {
+	t.Parallel()
 	srv, count := stateSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -105,6 +106,7 @@ func TestStatefulQueryBackForwardZeroFetch(t *testing.T) {
 // A non-stateful query diff (?p=2, pagination pushed via push-state) IS
 // screen identity: back must refetch (or cache-replay) as before.
 func TestIdentityQueryBackRefetches(t *testing.T) {
+	t.Parallel()
 	srv, count := stateSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -138,6 +140,7 @@ func TestIdentityQueryBackRefetches(t *testing.T) {
 // key, called the move stateful-only, and left the a,c screen under the
 // a,b URL.
 func TestRepeatedQueryBackRefetches(t *testing.T) {
+	t.Parallel()
 	srv, _ := stateSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -162,6 +165,7 @@ func TestRepeatedQueryBackRefetches(t *testing.T) {
 // direction: Back from ?tag= to the bare path, and Forward again, each
 // read both sides as "" and kept the screen they left.
 func TestEmptyQueryValueBackRefetches(t *testing.T) {
+	t.Parallel()
 	srv, _ := stateSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 

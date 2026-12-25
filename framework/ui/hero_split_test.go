@@ -9,6 +9,7 @@ import (
 )
 
 func TestHeroSplitRendersBothColumns(t *testing.T) {
+	t.Parallel()
 	h := string(HeroSplit(HeroSplitConfig{
 		Copy:      render.Raw(`<h1>Hello</h1>`),
 		Media:     render.Raw(`<pre>code</pre>`),
@@ -29,6 +30,7 @@ func TestHeroSplitRendersBothColumns(t *testing.T) {
 }
 
 func TestHeroSplitEqualRatioOmitsModifier(t *testing.T) {
+	t.Parallel()
 	h := string(HeroSplit(HeroSplitConfig{Copy: render.Raw("a"), Media: render.Raw("b"), AriaLabel: "x"}))
 	if classTokenPrefixPresent(h, "fui-hero-split--") {
 		t.Errorf("equal ratio should not emit a modifier class:\n%s", h)
@@ -36,6 +38,7 @@ func TestHeroSplitEqualRatioOmitsModifier(t *testing.T) {
 }
 
 func TestHeroSplitCopyWideEmitsModifier(t *testing.T) {
+	t.Parallel()
 	h := string(HeroSplit(HeroSplitConfig{
 		Copy: render.Raw("a"), Media: render.Raw("b"),
 		Ratio: HeroSplitCopyWide, AriaLabel: "x",
@@ -46,6 +49,7 @@ func TestHeroSplitCopyWideEmitsModifier(t *testing.T) {
 }
 
 func TestHeroSplitMediaWideEmitsModifier(t *testing.T) {
+	t.Parallel()
 	h := string(HeroSplit(HeroSplitConfig{
 		Copy: render.Raw("a"), Media: render.Raw("b"),
 		Ratio: HeroSplitMediaWide, AriaLabel: "x",
@@ -56,6 +60,7 @@ func TestHeroSplitMediaWideEmitsModifier(t *testing.T) {
 }
 
 func TestHeroSplitCSSCollapsesInNarrowContainers(t *testing.T) {
+	t.Parallel()
 	css := heroSplitCSS(style.Theme{})
 	if !strings.Contains(css, "@container fui-hero-split (inline-size <= 980px)") {
 		t.Fatalf("HeroSplit must collapse to a single column in narrow containers (≤980px):\n%s", css)
@@ -73,6 +78,7 @@ func TestHeroSplitCSSCollapsesInNarrowContainers(t *testing.T) {
 }
 
 func TestHeroSplitGridChildrenSetMinInlineSizeZero(t *testing.T) {
+	t.Parallel()
 	// Load-bearing: without min-inline-size:0 on grid items, intrinsic
 	// content size (long code blocks, wide images) forces the grid
 	// past the viewport. See the home hero: heroCodeBlock would
@@ -85,6 +91,7 @@ func TestHeroSplitGridChildrenSetMinInlineSizeZero(t *testing.T) {
 }
 
 func TestHeroSplitRejectsUnknownRatio(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("expected panic for unknown Ratio")
@@ -94,6 +101,7 @@ func TestHeroSplitRejectsUnknownRatio(t *testing.T) {
 }
 
 func TestHeroSplitExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := HeroSplit(HeroSplitConfig{
 		Copy:       render.Raw("c"),
 		Media:      render.Raw("m"),

@@ -10,6 +10,7 @@ import (
 // no other field (the gallery tile) nothing else would fetch it, and the
 // input drew as bare text.
 func TestFilterRowsValueInputLoadsFieldSheet(t *testing.T) {
+	t.Parallel()
 	out := string(FilterRows(FilterRowsConfig{
 		ID: "f", FieldName: "f", OpName: "op", ValueName: "v",
 		Legend: "Filters", FieldLabel: "Field", OpLabel: "Operator", ValueLabel: "Value",
@@ -32,6 +33,7 @@ func TestFilterRowsValueInputLoadsFieldSheet(t *testing.T) {
 // selected nothing, so the browser showed the first choice and Apply
 // rewrote the filter. Each draws as its own chosen option.
 func TestFilterRowsKeepUnlistedChoices(t *testing.T) {
+	t.Parallel()
 	out := string(FilterRows(FilterRowsConfig{
 		ID: "f", FieldName: "f", OpName: "op", ValueName: "v",
 		Legend: "Filters", FieldLabel: "Field", OpLabel: "Operator", ValueLabel: "Value",

@@ -12,6 +12,7 @@ import (
 // A chart's ticks, values and point titles are text a reader reads, so
 // they follow the request's locale like any other number on the page.
 func TestChartsFollowLocale(t *testing.T) {
+	t.Parallel()
 	fr := i18n.WithContext(context.Background(), i18n.Locale{Tag: "fr"})
 	for name, tc := range map[string]struct {
 		got  string
@@ -40,6 +41,7 @@ func TestChartsFollowLocale(t *testing.T) {
 // Past a month Ago writes the date the reader's way, and a rating's
 // accessible name writes its digits the reader's way.
 func TestAgoAndRatingFollowLocale(t *testing.T) {
+	t.Parallel()
 	fr := i18n.WithContext(context.Background(), i18n.Locale{Tag: "fr"})
 	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	if got := Ago(fr, now, time.Date(2026, 3, 5, 9, 0, 0, 0, time.UTC)); got != "5 mars 2026" {

@@ -9,6 +9,7 @@ import (
 )
 
 func TestInvoiceGuideQueries(t *testing.T) {
+	t.Parallel()
 	for query, want := range map[string]string{
 		"":                     "invoice-bulk--selected--row--1048",
 		"?q=north&status=Paid": "invoice-bulk--selected--row--1039",
@@ -23,6 +24,7 @@ func TestInvoiceGuideQueries(t *testing.T) {
 }
 
 func TestE2E_InvoiceGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

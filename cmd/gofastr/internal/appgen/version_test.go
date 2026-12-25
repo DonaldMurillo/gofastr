@@ -18,6 +18,7 @@ func stubBuildInfo(t *testing.T, info *debug.BuildInfo) {
 
 // #503: a `go install …/cmd/gofastr@v0.87.0` binary printed "GoFastr dev".
 func TestVersionReadsGoInstallBuildInfo(t *testing.T) {
+	t.Parallel()
 	stubBuildInfo(t, &debug.BuildInfo{
 		Path: project.GofastrModule + "/cmd/gofastr",
 		Main: debug.Module{Path: project.GofastrModule, Version: "v0.87.0"},
@@ -28,6 +29,7 @@ func TestVersionReadsGoInstallBuildInfo(t *testing.T) {
 }
 
 func TestVersionLdflagsWinOverBuildInfo(t *testing.T) {
+	t.Parallel()
 	stubBuildInfo(t, &debug.BuildInfo{Main: debug.Module{Path: project.GofastrModule, Version: "v0.1.0"}})
 	old := cli.Version
 	cli.Version = "v0.87.2"
@@ -38,6 +40,7 @@ func TestVersionLdflagsWinOverBuildInfo(t *testing.T) {
 }
 
 func TestVersionCheckoutBuildShowsCommit(t *testing.T) {
+	t.Parallel()
 	stubBuildInfo(t, &debug.BuildInfo{
 		Main: debug.Module{Path: project.GofastrModule, Version: "(devel)"},
 		Settings: []debug.BuildSetting{
@@ -59,6 +62,7 @@ func TestVersionCheckoutBuildShowsCommit(t *testing.T) {
 
 // Another module's main package must not lend its version to this CLI.
 func TestVersionIgnoresForeignModule(t *testing.T) {
+	t.Parallel()
 	stubBuildInfo(t, &debug.BuildInfo{Main: debug.Module{Path: "example.com/app", Version: "v3.0.0"}})
 	if got := project.CliVersion(); got != "dev" {
 		t.Fatalf("cliVersion() = %q, want dev", got)

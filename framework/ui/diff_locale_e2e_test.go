@@ -13,6 +13,7 @@ import (
 )
 
 func TestDiffLabelsFollowReader(t *testing.T) {
+	t.Parallel()
 	catalog := i18n.NewMapCatalog()
 	catalog.Set("fr", "ui.diff.old", i18n.Message{Text: "Ancien"})
 	catalog.Set("fr", "ui.diff.new", i18n.Message{Text: "Nouveau"})

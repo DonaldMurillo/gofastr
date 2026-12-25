@@ -11,6 +11,7 @@ import (
 )
 
 func TestTextFieldWiresLabelHelpAndTypedAttributes(t *testing.T) {
+	t.Parallel()
 	h := string(TextField(TextFieldConfig{
 		Name: "email", Label: "Email", Value: "a@example.com",
 		Placeholder: "you@example.com", AutoComplete: "email",
@@ -29,6 +30,7 @@ func TestTextFieldWiresLabelHelpAndTypedAttributes(t *testing.T) {
 }
 
 func TestTextFieldDictateAddsMarker(t *testing.T) {
+	t.Parallel()
 	on := string(TextField(TextFieldConfig{Name: "note", Label: "Note", Dictate: true}))
 	if !strings.Contains(on, "data-cui-dictate") {
 		t.Errorf("Dictate=true should emit data-cui-dictate: %s", on)
@@ -50,6 +52,7 @@ func TestTextFieldDictateAddsMarker(t *testing.T) {
 }
 
 func TestNumberFieldWiresBoundsAndError(t *testing.T) {
+	t.Parallel()
 	min, max, step := -10.5, 25.0, 0.5
 	h := string(NumberField(NumberFieldConfig{
 		Name: "temperature", Label: "Temperature", Value: "3.5",
@@ -69,6 +72,7 @@ func TestNumberFieldWiresBoundsAndError(t *testing.T) {
 }
 
 func TestNumberFieldInputMode(t *testing.T) {
+	t.Parallel()
 	zero, max, dec, whole := 0.0, 100.0, 0.5, 1.0
 	if h := string(NumberField(NumberFieldConfig{Name: "pct", Label: "Discount", Min: &zero, Max: &max, Step: &dec})); !strings.Contains(h, `inputmode="decimal"`) {
 		t.Errorf("non-negative fractional NumberField should emit inputmode=decimal: %s", h)
@@ -82,6 +86,7 @@ func TestNumberFieldInputMode(t *testing.T) {
 }
 
 func TestDateFieldWiresDateBounds(t *testing.T) {
+	t.Parallel()
 	h := string(DateField(DateFieldConfig{
 		Name: "starts_on", Label: "Starts on", Value: "2026-07-22",
 		Min: "2026-01-01", Max: "2026-12-31", Disabled: true,
@@ -99,6 +104,7 @@ func TestDateFieldWiresDateBounds(t *testing.T) {
 // A DateTimeField is a native datetime-local input; Step is in seconds
 // and a zero Step leaves the browser's minute default.
 func TestDateTimeFieldWiresBoundsAndStep(t *testing.T) {
+	t.Parallel()
 	h := string(DateTimeField(DateTimeFieldConfig{
 		Name: "paid_at", Label: "Paid at", Value: "2026-07-22T09:30",
 		Min: "2026-01-01T00:00", Max: "2026-12-31T23:59", Step: 1,
@@ -124,6 +130,7 @@ func TestDateTimeFieldWiresBoundsAndStep(t *testing.T) {
 // A fractional Step admits milliseconds: a value with them at a whole
 // second step is one the browser refuses to submit.
 func TestDateTimeFieldFractionalStep(t *testing.T) {
+	t.Parallel()
 	h := string(DateTimeField(DateTimeFieldConfig{
 		Name: "at", Label: "At", Value: "2026-10-27T10:00:00.531", Step: 0.001,
 	}))
@@ -133,6 +140,7 @@ func TestDateTimeFieldFractionalStep(t *testing.T) {
 }
 
 func TestTypedFieldsRequireNameAndLabel(t *testing.T) {
+	t.Parallel()
 	for name, render := range map[string]func(){
 		"text":   func() { TextField(TextFieldConfig{Label: "Label"}) },
 		"number": func() { NumberField(NumberFieldConfig{Name: "n"}) },
@@ -163,6 +171,7 @@ func inputOpenTag(t *testing.T, h string) string {
 // A typed field's ExtraAttrs land on its input, beside the owned
 // attributes they may not displace.
 func TestTypedFieldExtraAttrsOnInput(t *testing.T) {
+	t.Parallel()
 	hook := map[string]string{"data-test": "hook"}
 	for _, c := range []struct {
 		name string
@@ -187,6 +196,7 @@ func TestTypedFieldExtraAttrsOnInput(t *testing.T) {
 
 // A JSON text area carries the check's hook with its sentence.
 func TestTextAreaJSONCheck(t *testing.T) {
+	t.Parallel()
 	h := string(TextArea(TextAreaConfig{Name: "meta", Label: "Meta", JSON: true}))
 	if !strings.Contains(h, `data-hui-json="Enter valid JSON"`) {
 		t.Errorf("no JSON hook: %s", h)
@@ -199,6 +209,7 @@ func TestTextAreaJSONCheck(t *testing.T) {
 // Each typed field takes LabelHidden: the label stays for assistive
 // tech, the root carries the modifier the field sheet hides it by.
 func TestTypedFieldsLabelHidden(t *testing.T) {
+	t.Parallel()
 	for name, h := range map[string]render.HTML{
 		"text":     TextField(TextFieldConfig{Name: "a", Label: "A", LabelHidden: true}),
 		"number":   NumberField(NumberFieldConfig{Name: "a", Label: "A", LabelHidden: true}),
@@ -215,6 +226,7 @@ func TestTypedFieldsLabelHidden(t *testing.T) {
 }
 
 func TestFormFieldCSSStylesDisabledInput(t *testing.T) {
+	t.Parallel()
 	css := formFieldCSS(style.DefaultTheme())
 	for _, want := range []string{".fui-input:disabled", "cursor: not-allowed;", "var(--opacity-muted, 0.6)"} {
 		if !strings.Contains(css, want) {
@@ -224,6 +236,7 @@ func TestFormFieldCSSStylesDisabledInput(t *testing.T) {
 }
 
 func TestTemporalInputsResetAppearanceAndBoundWidth(t *testing.T) {
+	t.Parallel()
 	fieldCSS := formFieldCSS(style.DefaultTheme())
 	for _, want := range []string{
 		"max-width: 100%;",
@@ -254,6 +267,7 @@ func TestTemporalInputsResetAppearanceAndBoundWidth(t *testing.T) {
 }
 
 func TestNumberFieldFractionalMinimum(t *testing.T) {
+	t.Parallel()
 	minimum, step := 0.25, 1.0
 	cfg := NumberFieldConfig{Name: "qty", Label: "Quantity", Min: &minimum, Step: &step}
 	if h := string(NumberField(cfg)); !strings.Contains(h, `inputmode="decimal"`) {

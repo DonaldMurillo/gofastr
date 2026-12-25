@@ -19,6 +19,7 @@ const controlBorder = "var(--ui-control-border, var(--color-text-subtle))"
 // control boundary reads controlBorder, and the default theme's
 // text-subtle clears 3:1 over surface in both schemes.
 func TestControlBordersMeetNonTextContrast(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	for _, c := range []struct {
 		style    *registry.Style

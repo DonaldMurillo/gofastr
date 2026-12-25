@@ -17,6 +17,7 @@ import (
 // size, an Overline section its own as a small label; a plain section
 // nested in either's body keeps the in-app size.
 func TestBandHeadingSkipsNestedSection(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

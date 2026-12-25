@@ -52,6 +52,7 @@ func buildSkipLinkTestPage(dir string) string {
 // TestSkipLinkKeyboardAndScreenReaderContract exercises WCAG 2.4.1, 2.4.7,
 // and 2.4.11 for ui.SkipLink in a real browser with zero JavaScript loaded.
 func TestSkipLinkKeyboardAndScreenReaderContract(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

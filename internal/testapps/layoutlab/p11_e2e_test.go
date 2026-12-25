@@ -84,6 +84,7 @@ func labVTEvents(t *testing.T, ctx context.Context) []map[string]any {
 // preventDefault on gofastr:transition commits the swap with NO
 // transition.
 func TestViewTransitionWrapperE2E(t *testing.T) {
+	t.Parallel()
 	app := buildApp()
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("init plugins: %v", err)
@@ -167,6 +168,7 @@ func TestViewTransitionWrapperE2E(t *testing.T) {
 // carries the CSSOM view-transition-name, the marker itself is in the
 // SSR bytes, and the generated rules ship in app.css.
 func TestViewTransitionMirrorE2E(t *testing.T) {
+	t.Parallel()
 	app := buildApp()
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("init plugins: %v", err)
@@ -239,6 +241,7 @@ func TestViewTransitionMirrorE2E(t *testing.T) {
 // snapshots. A back rule whose selector matches nothing still looks right in
 // the CSS text.
 func TestBackMirrorsTheSlideE2E(t *testing.T) {
+	t.Parallel()
 	app := buildApp()
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("init plugins: %v", err)
@@ -285,6 +288,7 @@ func TestBackMirrorsTheSlideE2E(t *testing.T) {
 // under prefers-reduced-motion: reduce no transition starts (and the
 // gofastr:transition event does not fire), navigation still works.
 func TestViewTransitionReducedMotionE2E(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

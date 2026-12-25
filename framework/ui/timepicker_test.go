@@ -8,6 +8,7 @@ import (
 )
 
 func TestTimePickerRequiresName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("TimePicker without Name should panic")
@@ -17,6 +18,7 @@ func TestTimePickerRequiresName(t *testing.T) {
 }
 
 func TestTimePickerRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("TimePicker without Label should panic")
@@ -26,6 +28,7 @@ func TestTimePickerRequiresLabel(t *testing.T) {
 }
 
 func TestTimePickerEmitsTimeInput(t *testing.T) {
+	t.Parallel()
 	h := string(TimePicker(TimePickerConfig{
 		Name: "wake", Label: "Wake at", Value: "07:30",
 	}))
@@ -38,6 +41,7 @@ func TestTimePickerEmitsTimeInput(t *testing.T) {
 }
 
 func TestTimePickerMinMaxStep(t *testing.T) {
+	t.Parallel()
 	h := string(TimePicker(TimePickerConfig{
 		Name: "x", Label: "x", Min: "09:00", Max: "17:00", Step: 900,
 	}))
@@ -53,6 +57,7 @@ func TestTimePickerMinMaxStep(t *testing.T) {
 }
 
 func TestTimePickerLabelAssociation(t *testing.T) {
+	t.Parallel()
 	h := string(TimePicker(TimePickerConfig{Name: "wake", Label: "Wake at"}))
 	if !strings.Contains(h, `for="wake"`) {
 		t.Errorf("label[for] should match Name:\n%s", h)
@@ -63,6 +68,7 @@ func TestTimePickerLabelAssociation(t *testing.T) {
 }
 
 func TestTimePickerErrorState(t *testing.T) {
+	t.Parallel()
 	h := string(TimePicker(TimePickerConfig{
 		Name: "x", Label: "x", Error: "Too late",
 	}))
@@ -75,6 +81,7 @@ func TestTimePickerErrorState(t *testing.T) {
 }
 
 func TestTimePickerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := TimePicker(TimePickerConfig{
 		Name: "at", Label: "At", ExtraAttrs: map[string]string{"data-test": "hook"},
 	})
@@ -82,6 +89,7 @@ func TestTimePickerExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestTimePickerCSSInvalidAndDisabled(t *testing.T) {
+	t.Parallel()
 	css := timePickerCSS(style.Theme{})
 	for _, want := range []string{
 		`.fui-time-picker__input:is(:user-invalid, [aria-invalid="true"])`,

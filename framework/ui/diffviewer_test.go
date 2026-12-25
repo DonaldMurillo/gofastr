@@ -16,6 +16,7 @@ const samplePatch = `--- a/foo.go
 `
 
 func TestDiffViewerRequiresPatch(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("DiffViewer without Patch should panic")
@@ -25,6 +26,7 @@ func TestDiffViewerRequiresPatch(t *testing.T) {
 }
 
 func TestDiffViewerRejectsUnknownMode(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("DiffViewer with unknown Mode should panic")
@@ -34,6 +36,7 @@ func TestDiffViewerRejectsUnknownMode(t *testing.T) {
 }
 
 func TestDiffViewerUnifiedHasAddAndRemoveLines(t *testing.T) {
+	t.Parallel()
 	h := string(DiffViewer(DiffViewerConfig{Patch: samplePatch}))
 	if !classTokenPresent(h, "fui-diff-viewer__line--add") {
 		t.Errorf("unified diff should emit add lines:\n%s", h)
@@ -47,6 +50,7 @@ func TestDiffViewerUnifiedHasAddAndRemoveLines(t *testing.T) {
 }
 
 func TestDiffViewerSplitEmitsHeaderRow(t *testing.T) {
+	t.Parallel()
 	h := string(DiffViewer(DiffViewerConfig{
 		Patch: samplePatch, Mode: DiffSplit,
 		LeftLabel: "Before", RightLabel: "After",
@@ -60,6 +64,7 @@ func TestDiffViewerSplitEmitsHeaderRow(t *testing.T) {
 }
 
 func TestDiffViewerSplitEmitsRowsWithBothCells(t *testing.T) {
+	t.Parallel()
 	h := string(DiffViewer(DiffViewerConfig{Patch: samplePatch, Mode: DiffSplit}))
 	if !classTokenPresent(h, "fui-diff-viewer__row") {
 		t.Errorf("split diff should emit rows:\n%s", h)
@@ -73,6 +78,7 @@ func TestDiffViewerSplitEmitsRowsWithBothCells(t *testing.T) {
 }
 
 func TestDiffViewerHunkHeaderRendersAsHunk(t *testing.T) {
+	t.Parallel()
 	h := string(DiffViewer(DiffViewerConfig{Patch: samplePatch}))
 	if !classTokenPresent(h, "fui-diff-viewer__hunk") {
 		t.Errorf("@@ hunk header should render as .fui-diff-viewer__hunk:\n%s", h)
@@ -80,6 +86,7 @@ func TestDiffViewerHunkHeaderRendersAsHunk(t *testing.T) {
 }
 
 func TestDiffViewerFileHeaderRenders(t *testing.T) {
+	t.Parallel()
 	h := string(DiffViewer(DiffViewerConfig{Patch: samplePatch}))
 	if !classTokenPresent(h, "fui-diff-viewer__file") {
 		t.Errorf("--- / +++ headers should render as .fui-diff-viewer__file:\n%s", h)
@@ -87,6 +94,7 @@ func TestDiffViewerFileHeaderRenders(t *testing.T) {
 }
 
 func TestDiffViewerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := DiffViewer(DiffViewerConfig{
 		Patch:      "+hello",
 		ExtraAttrs: map[string]string{"data-test": "hook", "ROLE": "none", "TabIndex": "-1", "ARIA-LABEL": "Other"},

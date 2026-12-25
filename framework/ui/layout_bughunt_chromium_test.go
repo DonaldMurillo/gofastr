@@ -31,6 +31,7 @@ func layoutHuntCSS() string {
 // sticks to the top of the viewport once scrolled past — and its
 // bottom distance stays 0, never the offset asked for.
 func TestLayoutStickyBottomOffset(t *testing.T) {
+	t.Parallel()
 	page := render.HTML(`<div style="height:1500px"></div>`) +
 		Sticky(StickyConfig{Edge: StickyBottom, Offset: StickyOffsetLg, ID: "bar"}, render.HTML("<p>toolbar</p>")) +
 		render.HTML(`<div style="height:1500px"></div>`)
@@ -47,6 +48,7 @@ func TestLayoutStickyBottomOffset(t *testing.T) {
 // on a 900px frame the lone side column takes the 1fr track (900 - 16rem
 // - gap) instead of the full width.
 func TestLayoutFormFrameSideOnlyFullWidth(t *testing.T) {
+	t.Parallel()
 	page := FormFrame(FormFrameConfig{ID: "ff", Side: []render.HTML{render.HTML(`<p>status</p>`)}})
 	m := geometryOf(t, layoutHuntCSS(), page, `(() => ({
 		frame: document.getElementById('ff').getBoundingClientRect().width,
@@ -63,6 +65,7 @@ func TestLayoutFormFrameSideOnlyFullWidth(t *testing.T) {
 // arm zeroes `.layout-content .layout-content` inside a workspace, so
 // a nested cell is meant to carry no padding of its own.
 func TestLayoutContentRowNestedLayerNotPaddedTwice(t *testing.T) {
+	t.Parallel()
 	page := ContentRow(ContentRowConfig{Sidebar: render.HTML(`<p>nav</p>`)},
 		render.HTML(`<main id="outer"><div class="layout-content" id="inner"><p>x</p></div></main>`))
 	m := geometryOf(t, layoutHuntCSS(), page, `(() => ({
@@ -86,6 +89,7 @@ func TestLayoutContentRowNestedLayerNotPaddedTwice(t *testing.T) {
 // (menu.go's submenu arrow) and GOFASTR1824 is the reading-direction
 // contract.
 func TestLayoutSidebarRTLMirrors(t *testing.T) {
+	t.Parallel()
 	compact := Sidebar(SidebarConfig{Compact: true, CurrentPath: "/a/1", Items: []SidebarItem{
 		{Label: "Group", Children: []SidebarItem{{Label: "One", Href: "/a/1"}}},
 	}}).Render()
@@ -119,6 +123,7 @@ func TestLayoutSidebarRTLMirrors(t *testing.T) {
 // { opacity: 1 }`: any top Sticky that is not its parent's first child
 // draws the line at rest, unscrolled, mid-page.
 func TestLayoutStickyHairlineOnlyWhenStuck(t *testing.T) {
+	t.Parallel()
 	page := render.HTML(`<div><p>intro</p>`) +
 		Sticky(StickyConfig{ID: "st"}, render.HTML("<p>bar</p>")) +
 		render.HTML(`<div style="height:3000px"></div></div>`)
@@ -137,6 +142,7 @@ func TestLayoutStickyHairlineOnlyWhenStuck(t *testing.T) {
 // The has-nav rule zeroes --ui-layout-gutter for exactly this reason;
 // Start does not.
 func TestLayoutContainerStartPageKeepsMeasure(t *testing.T) {
+	t.Parallel()
 	page := render.HTML(`<div style="width:1600px">`) +
 		Container(ContainerConfig{Width: ContainerPage, Start: true, ID: "c"}, render.HTML("<p>x</p>")) +
 		render.HTML(`</div>`)

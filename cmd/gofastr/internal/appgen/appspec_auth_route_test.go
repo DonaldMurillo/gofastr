@@ -20,6 +20,7 @@ import (
 // survived: meridian routes /login, "which is luck, not design" (the comment
 // already in appspec.go).
 func TestAuthGateRedirectsToTheAppSpecsLoginRoute(t *testing.T) {
+	t.Parallel()
 	const fixture = `
 app:
   name: Chroma
@@ -122,6 +123,7 @@ screens:
 // guest policy, so signed-in users were shown a sign-in form they're past.
 // Same class as #312: a literal standing in for a route the app spec knows.
 func TestAuthGateSeesNestedAuthForms(t *testing.T) {
+	t.Parallel()
 	const fixture = `
 app:
   name: Chroma

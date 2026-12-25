@@ -27,6 +27,7 @@ import (
 // =============================================================================
 
 func TestE2E_NewComponents_KbdPrimitive(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var n int
@@ -44,6 +45,7 @@ func TestE2E_NewComponents_KbdPrimitive(t *testing.T) {
 }
 
 func TestE2E_NewComponents_AvatarGroupOverflow(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var overflow string
@@ -67,6 +69,7 @@ func TestE2E_NewComponents_AvatarGroupOverflow(t *testing.T) {
 }
 
 func TestE2E_NewComponents_ShortcutHintRendersChips(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var kbdCount int
@@ -84,6 +87,7 @@ func TestE2E_NewComponents_ShortcutHintRendersChips(t *testing.T) {
 }
 
 func TestE2E_NewComponents_SegmentedControlRole(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var role string
@@ -102,6 +106,7 @@ func TestE2E_NewComponents_SegmentedControlRole(t *testing.T) {
 
 // confirmaction is note-only in site, just assert page loads.
 func TestE2E_NewComponents_ConfirmActionPageLoads(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
@@ -119,6 +124,7 @@ func TestE2E_NewComponents_ConfirmActionPageLoads(t *testing.T) {
 }
 
 func TestE2E_NewComponents_FilterChipBarToolbarRole(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var chipCount int
@@ -138,6 +144,7 @@ func TestE2E_NewComponents_FilterChipBarToolbarRole(t *testing.T) {
 
 // combobox is note-only, just page loads.
 func TestE2E_NewComponents_ComboboxPageLoads(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
@@ -155,6 +162,7 @@ func TestE2E_NewComponents_ComboboxPageLoads(t *testing.T) {
 }
 
 func TestE2E_NewComponents_TreeViewARIA(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var role, expandedSrc string
@@ -181,6 +189,7 @@ func TestE2E_NewComponents_TreeViewARIA(t *testing.T) {
 }
 
 func TestE2E_NewComponents_BannerVariantsAndRoles(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var banners int
@@ -198,6 +207,7 @@ func TestE2E_NewComponents_BannerVariantsAndRoles(t *testing.T) {
 }
 
 func TestE2E_NewComponents_TimelineItems(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var items int
@@ -215,6 +225,7 @@ func TestE2E_NewComponents_TimelineItems(t *testing.T) {
 }
 
 func TestE2E_NewComponents_RatingRadioGroup(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var role string
@@ -237,6 +248,7 @@ func TestE2E_NewComponents_RatingRadioGroup(t *testing.T) {
 }
 
 func TestE2E_NewComponents_ColorPickerNativeInput(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var inputs int
@@ -260,6 +272,7 @@ func TestE2E_NewComponents_ColorPickerNativeInput(t *testing.T) {
 
 // commandpalette is note-only, just page loads.
 func TestE2E_NewComponents_CommandPalettePageLoads(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
@@ -277,6 +290,7 @@ func TestE2E_NewComponents_CommandPalettePageLoads(t *testing.T) {
 }
 
 func TestE2E_Container_RendersDivWithMaxWidth(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var count int
@@ -294,6 +308,7 @@ func TestE2E_Container_RendersDivWithMaxWidth(t *testing.T) {
 }
 
 func TestE2E_Disclosure_OpenAndKeyboard(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var openBefore, openAfter bool
@@ -314,6 +329,7 @@ func TestE2E_Disclosure_OpenAndKeyboard(t *testing.T) {
 }
 
 func TestE2E_TimePicker_NativeInputAndLabel(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var inputs int
@@ -336,6 +352,7 @@ func TestE2E_TimePicker_NativeInputAndLabel(t *testing.T) {
 }
 
 func TestE2E_Toolbar_RoleAndGroups(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var role string
@@ -353,6 +370,7 @@ func TestE2E_Toolbar_RoleAndGroups(t *testing.T) {
 }
 
 func TestE2E_Sparkline_RendersSVGPath(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var sparks, paths int
@@ -374,6 +392,7 @@ func TestE2E_Sparkline_RendersSVGPath(t *testing.T) {
 }
 
 func TestE2E_PieChart_RendersSlices(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var pies int
@@ -391,6 +410,7 @@ func TestE2E_PieChart_RendersSlices(t *testing.T) {
 }
 
 func TestE2E_BarChart_RendersBars(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var bars int
@@ -408,6 +428,7 @@ func TestE2E_BarChart_RendersBars(t *testing.T) {
 }
 
 func TestE2E_LineChart_SeriesAndLegend(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var lines int
@@ -425,6 +446,7 @@ func TestE2E_LineChart_SeriesAndLegend(t *testing.T) {
 }
 
 func TestE2E_JSONViewer_DetailsNodes(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var nodes int
@@ -442,6 +464,7 @@ func TestE2E_JSONViewer_DetailsNodes(t *testing.T) {
 }
 
 func TestE2E_DiffViewer_UnifiedPresent(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var unified int
@@ -459,6 +482,7 @@ func TestE2E_DiffViewer_UnifiedPresent(t *testing.T) {
 }
 
 func TestE2E_Markdown_RendersHeadings(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var headings int
@@ -476,6 +500,7 @@ func TestE2E_Markdown_RendersHeadings(t *testing.T) {
 }
 
 func TestE2E_TOC_PageLoads(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var navCount int
@@ -494,6 +519,7 @@ func TestE2E_TOC_PageLoads(t *testing.T) {
 
 // gallery is note-only, page loads assertion.
 func TestE2E_Gallery_PageLoads(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
@@ -512,6 +538,7 @@ func TestE2E_Gallery_PageLoads(t *testing.T) {
 
 // lightbox is note-only, page loads assertion.
 func TestE2E_Lightbox_PageLoads(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
@@ -530,6 +557,7 @@ func TestE2E_Lightbox_PageLoads(t *testing.T) {
 
 // notificationbell is note-only, page loads assertion.
 func TestE2E_NotificationBell_PageLoads(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
@@ -548,6 +576,7 @@ func TestE2E_NotificationBell_PageLoads(t *testing.T) {
 
 // sortablelist is note-only, page loads assertion.
 func TestE2E_SortableList_PageLoads(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
@@ -566,6 +595,7 @@ func TestE2E_SortableList_PageLoads(t *testing.T) {
 
 // globalsearch is note-only, page loads assertion.
 func TestE2E_GlobalSearch_PageLoads(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var h1 string
@@ -583,6 +613,7 @@ func TestE2E_GlobalSearch_PageLoads(t *testing.T) {
 }
 
 func TestE2E_Carousel_PrevNextScrollsTrack(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var x1, x2 float64

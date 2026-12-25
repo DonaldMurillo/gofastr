@@ -21,6 +21,7 @@ func attrOf(t *testing.T, h, name string) string {
 // TestGaugeIsANamedMeter: the gauge is a meter with a name and a range
 // assistive tech reads, not an unlabeled picture.
 func TestGaugeIsANamedMeter(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Gauge(ui.GaugeConfig{Label: "CPU", Value: 42, ValueText: "42%"}))
 	for name, want := range map[string]string{
 		"role": "meter", "aria-label": "CPU", "aria-valuemin": "0",
@@ -38,6 +39,7 @@ func TestGaugeIsANamedMeter(t *testing.T) {
 // TestGaugeClampsValue: a reading past the range pins the arc and
 // aria-valuenow to the end, while the text still says what was read.
 func TestGaugeClampsValue(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Gauge(ui.GaugeConfig{Label: "Load", Value: 150, ValueText: "150%"}))
 	if got := attrOf(t, h, "aria-valuenow"); got != "100" {
 		t.Errorf("aria-valuenow = %q, want 100", got)
@@ -57,6 +59,7 @@ func TestGaugeClampsValue(t *testing.T) {
 // TestGaugeArcEndsAtValue: half the range ends the arc at the top of the
 // semicircle, the whole range at its right end.
 func TestGaugeArcEndsAtValue(t *testing.T) {
+	t.Parallel()
 	end := func(v float64) string {
 		h := string(ui.Gauge(ui.GaugeConfig{Label: "x", Value: v, Size: 200}))
 		m := regexp.MustCompile(`class="fui-gauge__value[^"]*" d="M[^A]+A[0-9.]+,[0-9.]+ 0 0 1 ([0-9.]+,[0-9.]+)"`).FindStringSubmatch(h)
@@ -77,6 +80,7 @@ func TestGaugeArcEndsAtValue(t *testing.T) {
 // TestGaugeBandPicksTone: the arc takes the tone of the highest band the
 // value has reached, whatever order the bands come in.
 func TestGaugeBandPicksTone(t *testing.T) {
+	t.Parallel()
 	bands := []ui.GaugeBand{
 		{From: 90, Tone: ui.GaugeDanger},
 		{From: 0, Tone: ui.GaugeSuccess},
@@ -97,6 +101,7 @@ func TestGaugeBandPicksTone(t *testing.T) {
 // TestGaugeNonFiniteIsEmpty: NaN or Inf is a reading that never arrived,
 // so the gauge shows the calm empty state instead of a broken arc.
 func TestGaugeNonFiniteIsEmpty(t *testing.T) {
+	t.Parallel()
 	for _, v := range []float64{math.NaN(), math.Inf(1)} {
 		h := string(ui.Gauge(ui.GaugeConfig{Label: "CPU", Value: v}))
 		if !strings.Contains(h, `data-cui-comp="ui-chart-empty"`) {
@@ -108,6 +113,7 @@ func TestGaugeNonFiniteIsEmpty(t *testing.T) {
 // TestGaugeRefusesBadConfig: an inverted range, an unknown tone or a
 // missing label is a programmer error, and panics like the other charts.
 func TestGaugeRefusesBadConfig(t *testing.T) {
+	t.Parallel()
 	for name, cfg := range map[string]ui.GaugeConfig{
 		"inverted":  {Label: "x", Min: 10, Max: 5},
 		"tone":      {Label: "x", Bands: []ui.GaugeBand{{From: 0, Tone: "chartreuse"}}},
@@ -128,6 +134,7 @@ func TestGaugeRefusesBadConfig(t *testing.T) {
 // TestGaugeRefusesOverflowingRange: a finite range whose span overflows
 // to Inf can't place a reading, so it panics like an inverted range.
 func TestGaugeRefusesOverflowingRange(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("no panic for a span past MaxFloat64")
@@ -139,6 +146,7 @@ func TestGaugeRefusesOverflowingRange(t *testing.T) {
 // TestGaugeDefaultTextIsRounded: a computed reading with float noise
 // reads as people would write it, in the dial and to a screen reader.
 func TestGaugeDefaultTextIsRounded(t *testing.T) {
+	t.Parallel()
 	a, b := 0.1, 0.2 // variables: a constant 0.1 + 0.2 folds to exactly 0.3
 	h := string(ui.Gauge(ui.GaugeConfig{Label: "Load", Value: a + b}))
 	if got := attrOf(t, h, "aria-valuetext"); got != "0.3" {
@@ -149,6 +157,7 @@ func TestGaugeDefaultTextIsRounded(t *testing.T) {
 // TestGaugeTextScalesWithSize: the reading's size follows the dial, so a
 // small gauge's text stays inside the arc.
 func TestGaugeTextScalesWithSize(t *testing.T) {
+	t.Parallel()
 	for size, want := range map[int]string{64: "8", 160: "20", 320: "40"} {
 		h := string(ui.Gauge(ui.GaugeConfig{Label: "x", Value: 1, Size: size}))
 		m := regexp.MustCompile(`<text class="fui-gauge__text"[^>]* font-size="([0-9.]+)"`).FindStringSubmatch(h)
@@ -161,6 +170,7 @@ func TestGaugeTextScalesWithSize(t *testing.T) {
 // TestChartEmptyKeepsID: every chart's empty state keeps the host's ID,
 // so a link or test selector aimed at it still finds it with no data.
 func TestChartEmptyKeepsID(t *testing.T) {
+	t.Parallel()
 	for name, h := range map[string]string{
 		"gauge": string(ui.Gauge(ui.GaugeConfig{Label: "CPU", Value: math.NaN(), ID: "c1"})),
 		"bar":   string(ui.BarChart(ui.BarChartConfig{ID: "c1"})),

@@ -11,6 +11,7 @@ import (
 type testRoleKey struct{}
 
 func TestSidebarRolesFilterEveryRenderPath(t *testing.T) {
+	t.Parallel()
 	prev := rolesExtractor
 	SetRolesExtractor(func(ctx context.Context) []string {
 		roles, _ := ctx.Value(testRoleKey{}).([]string)

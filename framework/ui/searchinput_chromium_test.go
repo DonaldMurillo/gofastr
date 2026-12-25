@@ -24,6 +24,7 @@ import (
 // that should carry the ring. This renders a SearchInput, clicks into
 // the field with a real pointer event, and reads the computed styles.
 func TestSearchFocusRingOnTheInput(t *testing.T) {
+	t.Parallel()
 	page := SearchInput(SearchInputConfig{
 		Name: "q", ID: "find", Placeholder: "Filter",
 	})

@@ -12,6 +12,7 @@ import (
 // ArrowRight → Space) moves a card to the adjacent column, the RPC
 // persists it, and a fresh page load reflects the new position.
 func TestE2E_SortableKanbanDragPersist(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -83,6 +84,7 @@ func TestE2E_SortableKanbanDragPersist(t *testing.T) {
 // the board's token on every column, so each move saves and a reload
 // shows all three.
 func TestE2E_SortableKanbanThreeMoves(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

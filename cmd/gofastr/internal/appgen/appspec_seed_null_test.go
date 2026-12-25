@@ -11,6 +11,7 @@ import (
 // A null in a seed row stores nothing. Written as text it is a value the
 // column refuses, and the app never starts.
 func TestSeedNullStaysNullForEveryType(t *testing.T) {
+	t.Parallel()
 	for _, typ := range []string{"string", "text", "int", "float", "decimal", "bool", "enum", "uuid", "timestamp", "date", "json", "image", "file", "relation"} {
 		bp := seedBp(
 			[]framework.FieldDeclaration{{Name: "blank", Type: typ, Values: []string{"a"}, To: "posts"}},

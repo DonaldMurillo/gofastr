@@ -27,6 +27,7 @@ import (
 // grid). The footer's margin-top:auto is the guard; this renders a real
 // Grid in Chrome and measures it.
 func TestCardFooterPinsToBottomInGrid(t *testing.T) {
+	t.Parallel()
 	page := Grid(GridConfig{Min: "12rem"},
 		Card(CardConfig{Heading: "Tall", Footer: render.Text("footer")},
 			html.Paragraph(html.TextConfig{}, render.Text(

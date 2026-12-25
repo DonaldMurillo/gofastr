@@ -21,6 +21,7 @@ import (
 // a plain (unlinkable) record was clickable. The tint belongs to
 // .fui-card--interactive, the class linked rows carry.
 func TestCardRowHoverTintsOnlyInteractiveRows(t *testing.T) {
+	t.Parallel()
 	linked := Card(CardConfig{Variant: CardRow, Href: "/x", Heading: "LINK"}, render.Text("badge"))
 	plain := Card(CardConfig{Variant: CardRow, Heading: "PLAIN"}, render.Text("badge"))
 	css := cardStyle.Entry().CSSFor(theme.Default())

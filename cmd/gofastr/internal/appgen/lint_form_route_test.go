@@ -12,6 +12,7 @@ import (
 // the union fixture's /contact form did exactly that, with or without
 // JavaScript. validate and generate warn, naming the screen and route.
 func TestPostFormToScreenRouteWarns(t *testing.T) {
+	t.Parallel()
 	form := func(action, method string) appspec.AppSpecBlock {
 		props := map[string]any{"action": action}
 		if method != "" {

@@ -11,6 +11,7 @@ import (
 )
 
 func TestSelectKeepsRetiredValue(t *testing.T) {
+	t.Parallel()
 	for _, placeholder := range []string{"", "Choose a plan"} {
 		t.Run(placeholder, func(t *testing.T) {
 			selectHTML := ui.Select(ui.SelectConfig{

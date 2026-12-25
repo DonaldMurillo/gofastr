@@ -12,6 +12,7 @@ import (
 
 //gofastr:test-reads /scripts/test-linux-desktop.sh
 func TestLinuxDesktopRunner(t *testing.T) {
+	t.Parallel()
 	bash := bashBinary(t)
 	src, err := os.ReadFile(filepath.Join("..", "..", "scripts", "test-linux-desktop.sh"))
 	if err != nil {
@@ -36,6 +37,7 @@ func TestLinuxDesktopRunner(t *testing.T) {
 	}
 	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			runLinuxDesktopMode(t, bash, string(src), mode)
 		})
 	}

@@ -13,6 +13,7 @@ import (
 // the last-child push), or a short page's footer rides up under the
 // content instead of anchoring to the screen bottom.
 func TestStackScreenOption(t *testing.T) {
+	t.Parallel()
 	out := string(Stack(StackConfig{Screen: true}, render.Text("a"), render.Text("b")))
 	if !strings.Contains(out, "fui-stack--screen") {
 		t.Errorf("Screen should carry its class on the stack root:\n%s", out)

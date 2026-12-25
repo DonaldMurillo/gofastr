@@ -31,6 +31,7 @@ import (
 //
 //gofastr:test-reads /cmd/gofastr/
 func TestUploadRoundTrip(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}

@@ -10,7 +10,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
 
@@ -95,33 +97,6 @@ func axeScanOptsFor(path string) []axetest.ScanOption {
 // axe can't measure (focus traps move the active element). Empty by default.
 var axePageAllowlist = map[string]string{}
 
-// runAxeIn opens a FRESH tab (so the previous page's SSE socket is torn
-// down), emulates the viewport when one is given (0×0 keeps the shared
-// browser's 1280×800 desktop window), loads the page ONCE, waits for it to
-// settle, then scans it under every axetest.Schemes entry by flipping the
-// scheme in place (axetest.ScanSchemes). The freeze/force + scan details
-// live in framework/testkit/axetest; this wrapper owns only the per-page
-// navigation + error tagging the gate's failure output depends on.
-func runAxeIn(t *testing.T, browser context.Context, base, path, viewport string, w, h int64) []axetest.Violation {
-	t.Helper()
-	ctx, cancel := axetest.NewTab(t, browser)
-	defer cancel()
-	var actions []chromedp.Action[chromedp.Void]
-	if w > 0 {
-		actions = append(actions, chromedp.EmulateViewport(w, h))
-	}
-	actions = append(actions, chromedp.Navigate(base+path), axetest.WaitReady())
-	if err := chromedp.Do(ctx, actions...); err != nil {
-		t.Errorf("axe setup on %s (%s): %v", path, viewport, err)
-		return nil
-	}
-	vs, err := axetest.ScanSchemes(ctx, axetest.Schemes, axeAllowlistFor(path), axeScanOptsFor(path)...)
-	if err != nil {
-		t.Errorf("axe on %s (%s): %v", path, viewport, err)
-	}
-	return vs
-}
-
 // axePages returns every /components/<slug> route (from the catalog) plus the
 // key static surfaces and EVERY registered /docs/<slug> page. Docs routes are
 // generated from flatDocs() in docs_catalog.go, the same source registerScreens
@@ -184,6 +159,55 @@ type pageResult struct {
 	path       string
 	viewport   string // "desktop" (1280) or "mobile" (390)
 	violations []axetest.Violation
+	err        string
+}
+
+func scanAxeItems(t *testing.T, browser context.Context, base string, selected []pageResult) []pageResult {
+	t.Helper()
+	results := make([]pageResult, len(selected))
+	const workers = 2
+	jobs := make(chan int, len(selected))
+	for i := range selected {
+		jobs <- i
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	for range min(workers, len(selected)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				it := selected[idx]
+				var w, h int64
+				if it.viewport != "desktop" {
+					w, h = 390, 844
+				}
+				it.violations, it.err = runAxeItem(t, browser, base, it.path, it.viewport, w, h)
+				results[idx] = it
+			}
+		}()
+	}
+	wg.Wait()
+	return results
+}
+
+func runAxeItem(t *testing.T, browser context.Context, base, path, viewport string, w, h int64) ([]axetest.Violation, string) {
+	t.Helper()
+	ctx, cancel := axetest.NewTabContext(browser, 60*time.Second)
+	defer cancel()
+	var actions []chromedp.Action[chromedp.Void]
+	if w > 0 {
+		actions = append(actions, chromedp.EmulateViewport(w, h))
+	}
+	actions = append(actions, chromedp.Navigate(base+path), axetest.WaitReady())
+	if err := chromedp.Do(ctx, actions...); err != nil {
+		return nil, fmt.Sprintf("axe setup on %s (%s): %v", path, viewport, err)
+	}
+	vs, err := axetest.ScanSchemes(ctx, axetest.Schemes, axeAllowlistFor(path), axeScanOptsFor(path)...)
+	if err != nil {
+		return vs, fmt.Sprintf("axe on %s (%s): %v", path, viewport, err)
+	}
+	return vs, ""
 }
 
 // shardItems returns the items shard k of n scans: every index with
@@ -279,18 +303,13 @@ func TestAxe_AllPagesAreClean(t *testing.T) {
 	if err != nil {
 		t.Fatalf("axe: %v", err)
 	}
-	var results []pageResult
-	for _, it := range selected {
-		if it.viewport == "desktop" {
-			it.violations = runAxeIn(t, browser, base, it.path, it.viewport, 0, 0)
-		} else {
-			it.violations = runAxeIn(t, browser, base, it.path, it.viewport, 390, 844)
-		}
-		results = append(results, it)
-	}
+	results := scanAxeItems(t, browser, base, selected)
 	t.Logf("axe: shard %d/%d scanned %d of %d items", shard, shards, len(results), len(items))
 	any := false
 	for _, r := range results {
+		if r.err != "" {
+			t.Errorf("%s", r.err)
+		}
 		if len(r.violations) == 0 {
 			continue
 		}

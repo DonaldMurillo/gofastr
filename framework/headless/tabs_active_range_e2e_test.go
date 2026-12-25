@@ -18,6 +18,7 @@ import (
 // store kept 5: a text binding read 5 beside tab 0 selected. An
 // in-range seed and an unset signal are left as they are.
 func TestE2E_TabsOutOfRangeSeedSettlesToPaintedTab(t *testing.T) {
+	t.Parallel()
 	strip := func(name string, active int) string {
 		return string(Tabs(TabsProps{Name: name, Active: active, Tabs: []Tab{
 			{Label: "One", Panel: render.Text("One panel")},
@@ -79,6 +80,7 @@ func TestE2E_TabsOutOfRangeSeedSettlesToPaintedTab(t *testing.T) {
 }
 
 func TestE2E_TabsLiveIndexSettlesToExistingTab(t *testing.T) {
+	t.Parallel()
 	strip := Tabs(TabsProps{Name: "live", Active: 2, VacateHidden: true, Tabs: []Tab{
 		{Label: "One", Panel: render.Text("One panel")},
 		{Label: "Two", Panel: render.Text("Two panel"), Disabled: true},

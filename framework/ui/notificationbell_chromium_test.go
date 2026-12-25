@@ -18,6 +18,7 @@ import (
 )
 
 func TestBellBadgeCoversAtMostAQuarterOfTheGlyph(t *testing.T) {
+	t.Parallel()
 	// Two badge widths: a single digit and a two-digit count (the
 	// widest everyday shape; formatBellCount caps the spoken/wide forms).
 	trigger3, _ := NotificationBell(NotificationBellConfig{Name: "bell", Href: "/inbox", Label: "Notifications", UnreadCount: 3})
@@ -110,6 +111,7 @@ func checkBellBadges(t *testing.T, scheme string, vp [2]int, rows []map[string]a
 // stylesheet orders are checked, since the widget sheet and the
 // component bundle can land either way round.
 func TestBellOpenUnderPointerKeepsGlyphContrast(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{Name: "bell", Href: "/inbox", Label: "Notifications", UnreadCount: 3})
 	css := notificationBellStyle.Entry().CSSFor(theme.Default())
 	const active = `.is-popover-trigger-active{background:var(--color-primary);color:var(--color-primary-fg);border-color:var(--color-primary)}`

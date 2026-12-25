@@ -18,6 +18,7 @@ import (
 // widget nothing referenced any more, so the trigger stayed in its
 // open state and the listeners ran for the page's lifetime.
 func TestPopoverClosedDuringStyleLoadLeavesTriggerIdle(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

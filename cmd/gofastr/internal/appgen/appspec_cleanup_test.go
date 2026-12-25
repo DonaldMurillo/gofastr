@@ -15,6 +15,7 @@ import (
 )
 
 func TestGeneratedCatchAllMountMatchesRouter(t *testing.T) {
+	t.Parallel()
 	screen := appspec.AppSpecScreen{Name: "docs", Route: "/docs/{path...}"}
 	router := app.NewRouter()
 	mounted := &app.Screen{Path: screen.Route, Component: screenRouteProbe{}}
@@ -60,6 +61,7 @@ func TestAddEquivalentScreenRoutesRefused(t *testing.T) {
 }
 
 func TestNavHrefRequiresGET(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:       appspec.AppSpecApp{Auth: appspec.AppSpecAuth{Enabled: true, BasePath: "/session"}},
 		Entities:  []framework.EntityDeclaration{{Name: "posts"}},
@@ -73,6 +75,7 @@ func TestNavHrefRequiresGET(t *testing.T) {
 }
 
 func TestPostFormFollowsMountedScreenPatterns(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, route, action string
 		want                bool
@@ -112,6 +115,7 @@ func TestPostFormFollowsMountedScreenPatterns(t *testing.T) {
 }
 
 func TestCreateFormsOwnMountActionsAndControlIDs(t *testing.T) {
+	t.Parallel()
 	form := appspec.AppSpecBlock{Kind: "entity_form", Entity: "posts"}
 	screen := appspec.AppSpecScreen{Name: "forms", Body: []appspec.AppSpecBlock{
 		form, {Kind: "stack", Children: []appspec.AppSpecBlock{form}},
@@ -145,6 +149,7 @@ func TestCreateFormsOwnMountActionsAndControlIDs(t *testing.T) {
 }
 
 func TestMarkdownH1LowersFollowingListHeading(t *testing.T) {
+	t.Parallel()
 	list := appspec.AppSpecBlock{Kind: "entity_list", Entity: "posts", Text: "Posts"}
 	screen := appspec.AppSpecScreen{Name: "home", Body: []appspec.AppSpecBlock{
 		{Kind: "stack", Children: []appspec.AppSpecBlock{{Type: "markdown", Text: "# Overview"}}}, list,
@@ -158,6 +163,7 @@ func TestMarkdownH1LowersFollowingListHeading(t *testing.T) {
 }
 
 func TestScaffoldCSSUsesOwnedSheets(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:     appspec.AppSpecApp{Name: "Styles", Module: "example.com/styles", StaticDir: "static"},
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/", Title: "Home"}},

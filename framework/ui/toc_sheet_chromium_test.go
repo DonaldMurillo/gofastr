@@ -24,6 +24,7 @@ import (
 // section in view, and the open sheet holds the list unpinned and
 // without its own label.
 func TestTOCPhoneSheetInAside(t *testing.T) {
+	t.Parallel()
 	items, sections := tocSections(6)
 	toc := ui.TableOfContents(ui.TOCConfig{Items: items, Target: "main", Sticky: true, PhoneSheet: true})
 	page := ui.Stack(ui.StackConfig{Screen: true, Gap: ui.GapNone},
@@ -84,6 +85,7 @@ func tocSections(n int) ([]ui.TOCItem, []render.HTML) {
 // its stickiness inside any other open popover: the sheet overrides
 // belong to the phone sheet alone.
 func TestTOCInOtherPopoverKeepsLabel(t *testing.T) {
+	t.Parallel()
 	items := []ui.TOCItem{{ID: "a", Label: "A"}, {ID: "b", Label: "B"}}
 	toc := ui.TableOfContents(ui.TOCConfig{Label: "In this file", Items: items, Sticky: true})
 	page := render.Raw(`<div popover="manual" id="tools">`) + toc + render.Raw(`</div>`)
@@ -100,6 +102,7 @@ if(getComputedStyle(nav).position!=='sticky')return 'the list lost its stickines
 // pill names the section in view by its text alone, and the open sheet
 // holds the rail unpinned, without its own label under the sheet title.
 func TestAnchoredRailFoldsOnPhone(t *testing.T) {
+	t.Parallel()
 	items := make([]ui.RailItem, 4)
 	sections := make([]render.HTML, 4)
 	for i := range items {
@@ -130,6 +133,7 @@ if(getComputedStyle(q('.fui-anchored-rail__label')).display!=='none')return 'the
 // it, and the bar names that section, not the one whose tail is left
 // behind the bar.
 func TestAnchoredRailBarClearsSections(t *testing.T) {
+	t.Parallel()
 	items := make([]ui.RailItem, 4)
 	sections := make([]render.HTML, 4)
 	for i := range items {
@@ -159,6 +163,7 @@ if(label!=='Intent 2')return 'the bar names '+JSON.stringify(label)+', not the s
 // below the content above it, the sheet hangs from where the bar is
 // drawn, not from where it would pin, and the dim starts there too.
 func TestBarSheetHangsBeforeScroll(t *testing.T) {
+	t.Parallel()
 	items := []ui.RailItem{{Text: "Intent 0", Anchor: "i0"}, {Text: "Intent 1", Anchor: "i1"}}
 	sections := []render.HTML{
 		ui.Section(ui.SectionConfig{ID: "i0", Heading: "Intent 0"}, html.Paragraph(html.TextConfig{}, render.Text("Body"))),
@@ -189,6 +194,7 @@ if(Math.abs(dim-b.bottom)>1)return 'the dim starts at '+dim+', the bar ends at '
 // pins at the top through the whole page instead of trailing the
 // article, and the sheet hangs from it.
 func TestTOCBarInAsidePinsOnPhone(t *testing.T) {
+	t.Parallel()
 	items, sections := tocSections(4)
 	toc := ui.TableOfContents(ui.TOCConfig{Items: items, Target: "main", Sticky: true, PhoneSheet: true, PhoneSheetTop: true})
 	page := ui.Stack(ui.StackConfig{Screen: true, Gap: ui.GapNone},

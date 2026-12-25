@@ -15,6 +15,7 @@ import (
 )
 
 func TestHomeMarkupUsesOnlyKitClasses(t *testing.T) {
+	t.Parallel()
 	out := string((&HomeScreen{}).Render()) + string(tourDemo((&TourScreen{}).Render())) + string(tourDemo((&TourScreen{showLayout: true}).Render()))
 	classRe := regexp.MustCompile(`class="([^"]*)"`)
 	for _, m := range classRe.FindAllStringSubmatch(out, -1) {
@@ -31,6 +32,7 @@ func TestHomeMarkupUsesOnlyKitClasses(t *testing.T) {
 }
 
 func TestHomeKeepsCopyAndLinks(t *testing.T) {
+	t.Parallel()
 	out := body(t, "/")
 	if got := strings.Count(between(out, "<body", "</body>"), "fui-code-block--scroll"); got != 3 {
 		t.Errorf("want all three example bodies to scroll independently, got %d", got)
@@ -59,6 +61,7 @@ func TestHomeKeepsCopyAndLinks(t *testing.T) {
 }
 
 func TestHomeLinksToGuides(t *testing.T) {
+	t.Parallel()
 	home := body(t, "/")
 	for _, link := range []struct{ path, label string }{
 		{"/components/", fmt.Sprintf("Browse %d components →", len(gallery.Catalog))},
@@ -79,6 +82,7 @@ func TestHomeLinksToGuides(t *testing.T) {
 // TestHomeLLMMDCarriesHomepage pins that /llm.md converts the whole
 // homepage, since the HomeScreen renders all of it rather than a layout.
 func TestHomeLLMMDCarriesHomepage(t *testing.T) {
+	t.Parallel()
 	md := body(t, "/llm.md")
 	for _, want := range []string{
 		homeTitle, "one developer working with coding agents",
@@ -93,6 +97,7 @@ func TestHomeLLMMDCarriesHomepage(t *testing.T) {
 }
 
 func TestTourPagesShareTheCounter(t *testing.T) {
+	t.Parallel()
 	for path, sample := range map[string]string{tourCounterPath: "SignalName", tourLayoutPath: "NewLayout"} {
 		page := body(t, path)
 		for _, want := range []string{"fui-counter", sample, `href="/"`, `href="/tour/counter/#tour-navigation"`, `href="/tour/layout/#tour-navigation"`, `href="/docs/layouts"`} {
@@ -104,6 +109,7 @@ func TestTourPagesShareTheCounter(t *testing.T) {
 }
 
 func TestHomeTourDelta(t *testing.T) {
+	t.Parallel()
 	site := newTestApp(t).Router()
 	for _, step := range []struct{ from, to, sample string }{
 		{"/tour/counter/", "/tour/layout/", "NewLayout"},
@@ -127,6 +133,7 @@ func TestHomeTourDelta(t *testing.T) {
 }
 
 func TestHomeDeltaNavigationBetweenDocs(t *testing.T) {
+	t.Parallel()
 	request := httptest.NewRequest(http.MethodGet, "/components/datepicker", nil)
 	request.Host = "localhost:8083"
 	request.Header.Set("X-Gofastr-Navigate", "1")
@@ -143,6 +150,7 @@ func TestHomeDeltaNavigationBetweenDocs(t *testing.T) {
 }
 
 func TestE2EHomeReadingOrder(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -183,6 +191,7 @@ func TestE2EHomeReadingOrder(t *testing.T) {
 }
 
 func TestE2EHomeTourPreservesCounter(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -211,6 +220,7 @@ func TestE2EHomeTourPreservesCounter(t *testing.T) {
 }
 
 func TestE2EHomeRuntimeDemo(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

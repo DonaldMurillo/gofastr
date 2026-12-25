@@ -511,6 +511,7 @@ func TestGenStylesRefusesSymlinkEscape(t *testing.T) {
 // is refused, single or recursive (#665): it used to pass an
 // EvalSymlinks existence check and be walked wherever it led.
 func TestStylePatternLinkedDirRefused(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	outside := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(outside, "pkg"), 0o755); err != nil {

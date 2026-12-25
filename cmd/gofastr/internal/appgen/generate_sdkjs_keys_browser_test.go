@@ -23,6 +23,7 @@ import (
 // A second entity keyed on one int column takes a number key, which
 // batchDelete must send as the string the server reads.
 func TestJSSDKCompositeKeys(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("boots Chrome")
 	}

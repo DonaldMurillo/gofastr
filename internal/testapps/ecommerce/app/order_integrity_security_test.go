@@ -113,6 +113,7 @@ func (s *shop) money(v any) *big.Rat {
 // a SUM past that used to store a drifted total (39990000000000008 for
 // 39990000000000005.01) that the API then served.
 func TestOrderTotalIsExactOrRefused(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and boots the storefront")
 	}
@@ -175,6 +176,7 @@ func TestOrderTotalIsExactOrRefused(t *testing.T) {
 // or a deleted product is refused on create and on a product switch,
 // and the order keeps no trace of the refused line.
 func TestOnlyActiveProductsCanBeOrdered(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and boots the storefront")
 	}
@@ -228,6 +230,7 @@ func TestOnlyActiveProductsCanBeOrdered(t *testing.T) {
 // editing, deleting or moving a line, or editing a charge, is refused
 // and changes nothing; a non-money edit and an open order still work.
 func TestClosedOrderRefusesChanges(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and boots the storefront")
 	}
@@ -294,6 +297,7 @@ func TestClosedOrderRefusesChanges(t *testing.T) {
 // TestOrderCreateNeedsNoTotals: subtotal and total are derived, so a
 // create need not send them, and a value sent is not stored.
 func TestOrderCreateNeedsNoTotals(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and boots the storefront")
 	}
@@ -338,6 +342,7 @@ func (s *shop) readOnlyInOpenAPI(entity string, fields ...string) {
 // name of the product it names, like its price: a create need not send
 // it, a sent name is not stored, and a product switch renames the line.
 func TestLineNameComesFromProduct(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and boots the storefront")
 	}

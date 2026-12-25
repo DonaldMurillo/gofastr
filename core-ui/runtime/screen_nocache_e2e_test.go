@@ -13,6 +13,7 @@ import (
 )
 
 func TestNoCacheRouteAlwaysRefetches(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -77,10 +78,12 @@ func TestNoCacheRouteAlwaysRefetches(t *testing.T) {
 }
 
 func TestPollSwapEvictsScreenCache(t *testing.T) {
+	t.Parallel()
 	runPollSwapEvictionTest(t, "", "", `<script type="application/json" id="gofastr-routes">[{"path":"/live"},{"path":"/other"}]</script>`)
 }
 
 func TestPollSwapEvictsLocalizedScreenCache(t *testing.T) {
+	t.Parallel()
 	runPollSwapEvictionTest(t, "/es", ` lang="es"`, `<script type="application/json" id="gofastr-routes">[{"path":"/live"},{"path":"/other"}]</script><script type="application/json" id="gofastr-locales">{"default":"en","prefixes":["es"],"base":""}</script>`)
 }
 
@@ -149,6 +152,7 @@ func runPollSwapEvictionTest(t *testing.T, prefix, htmlLang, routesJSON string) 
 }
 
 func TestEnvelopeNoCacheRouteAlwaysRefetches(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -215,6 +219,7 @@ func TestEnvelopeNoCacheRouteAlwaysRefetches(t *testing.T) {
 }
 
 func TestPreloadSkipsNoCacheRoute(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -281,6 +286,7 @@ func TestPreloadSkipsNoCacheRoute(t *testing.T) {
 }
 
 func TestLayoutOwnedPollEvictsActiveRoute(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -377,6 +383,7 @@ func registerPollListMux(t *testing.T, mux *http.ServeMux, routesJSON, extraLink
 }
 
 func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
+	t.Parallel()
 	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/list"},{"path":"/items/1","intercept":{"from":"/list","as":"drawer"}},{"path":"/other"}]</script>`
 	mux := http.NewServeMux()
 	registerPollListMux(t, mux, routesJSON, `<a id="open-drawer" href="/items/1">open</a><a id="to-other" href="/other">other</a>`)
@@ -415,6 +422,7 @@ func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
 }
 
 func TestHeatmapForeignObjectAnchorNavigatesClientSide(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -464,6 +472,7 @@ func TestHeatmapForeignObjectAnchorNavigatesClientSide(t *testing.T) {
 }
 
 func TestPollSwapEvictsNavBaseDuringInFlightNavigation(t *testing.T) {
+	t.Parallel()
 	slowStarted := make(chan struct{}, 1)
 	releaseSlow := make(chan struct{})
 	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/list"},{"path":"/slow"}]</script>`

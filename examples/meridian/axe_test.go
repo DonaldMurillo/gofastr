@@ -218,6 +218,7 @@ func axeScanPage(t *testing.T, browser context.Context, base, path string) []axe
 // pages under both color schemes, plus the open Quick-add modal, the first
 // open-widget axe coverage in the repo. Prints every violation before failing.
 func TestAxeMeridianClean(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("axe e2e: builds + boots the binary")
 	}

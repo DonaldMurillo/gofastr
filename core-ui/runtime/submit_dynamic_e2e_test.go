@@ -9,6 +9,7 @@ import (
 )
 
 func TestEnterSubmitsInsertedTextareas(t *testing.T) {
+	t.Parallel()
 	base := startPollServer(t, `<!doctype html><html><head><title>Dynamic form</title></head><body>
 <form id="compose" data-cui-submit-on-enter><div id="part"><textarea id="initial"></textarea></div><input id="other"></form>
 <form id="peer" data-cui-submit-on-enter><textarea id="peer-text"></textarea></form>

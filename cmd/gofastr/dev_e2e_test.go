@@ -159,6 +159,7 @@ func shouldSkip(t *testing.T) {
 //  2. Modifying a .go file triggers a rebuild
 //  3. Server restarts and serves updated content
 func TestE2E_HotReload_GoFileChange(t *testing.T) {
+	t.Parallel()
 	shouldSkip(t)
 
 	h := newDevHarness(t)
@@ -197,6 +198,7 @@ func TestE2E_HotReload_GoFileChange(t *testing.T) {
 // TestE2E_HotReload_ServerStartsQuickly proves the dev server responds
 // within a reasonable time after startup.
 func TestE2E_HotReload_ServerStartsQuickly(t *testing.T) {
+	t.Parallel()
 	shouldSkip(t)
 
 	h := newDevHarness(t)
@@ -213,6 +215,7 @@ func TestE2E_HotReload_ServerStartsQuickly(t *testing.T) {
 // TestE2E_HotReload_LivereloadEndpointSSE proves /__livereload SSE
 // emits a ready event.
 func TestE2E_HotReload_LivereloadEndpointSSE(t *testing.T) {
+	t.Parallel()
 	shouldSkip(t)
 
 	h := newDevHarness(t)
@@ -245,6 +248,7 @@ func TestE2E_HotReload_LivereloadEndpointSSE(t *testing.T) {
 // TestE2E_HotReload_LivereloadScriptServed proves /__livereload.js
 // is served with correct content type and no-store caching.
 func TestE2E_HotReload_LivereloadScriptServed(t *testing.T) {
+	t.Parallel()
 	shouldSkip(t)
 
 	h := newDevHarness(t)
@@ -272,6 +276,7 @@ func TestE2E_HotReload_LivereloadScriptServed(t *testing.T) {
 // edit, a build that breaks and its fix all reach one open tab, which keeps
 // its document the whole time.
 func TestE2E_HotReload_BrowserAutoRefreshes(t *testing.T) {
+	t.Parallel()
 	shouldSkip(t)
 
 	h := newDevHarness(t)

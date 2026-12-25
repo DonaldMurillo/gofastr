@@ -13,6 +13,7 @@ import (
 // goes on. The arrows kept their left-to-right meaning and moved
 // against the buttons (found by core-ui/check's keyguard lint).
 func TestE2E_LightboxArrowsFlipInRTL(t *testing.T) {
+	t.Parallel()
 	ctx := moduleTestCtx(t, `<div dir="rtl"><div data-cui-widget="lb">
   <div data-cui-comp="ui-lightbox" data-fui-lightbox="lb" data-fui-lightbox-nav="true">
     <button data-fui-lightbox-prev>prev</button><button data-fui-lightbox-next>next</button>

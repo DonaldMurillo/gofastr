@@ -18,6 +18,7 @@ import (
 //
 //gofastr:test-reads /scripts/go-cache-prune.sh
 func TestGoCachePruneKeepsWhatARunUsed(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds a temp module on a cold cache")
 	}

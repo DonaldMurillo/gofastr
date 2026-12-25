@@ -35,6 +35,7 @@ func countStepsJS(id string) string {
 }
 
 func TestE2E_CarouselPauseButtonHolds(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, rotatingCarousel("pz"))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -78,6 +79,7 @@ func TestE2E_CarouselPauseButtonHolds(t *testing.T) {
 }
 
 func TestE2E_CarouselReducedMotionStartsHeld(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, rotatingCarousel("rm"))
 	ctx := behaviorBrowserCtx(t)
 	if err := chromedp.Do(ctx,
@@ -114,6 +116,7 @@ func TestE2E_CarouselReducedMotionStartsHeld(t *testing.T) {
 }
 
 func TestE2E_CarouselArrowsDisableAtTheEnds(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, string(carouselHTML("ends", 3, false)))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -135,6 +138,7 @@ func TestE2E_CarouselArrowsDisableAtTheEnds(t *testing.T) {
 // go, and a narrower slide width (a container query on a phone) opens
 // Next again, and the reverse closes it.
 func TestE2E_CarouselEndsFollowTheLayout(t *testing.T) {
+	t.Parallel()
 	style := `<style id="w">[data-hui-carousel-track]{display:flex;overflow-x:auto;inline-size:900px}[data-hui-carousel-track]>*{flex:0 0 300px}</style>`
 	b := startBehaviorServer(t, style+string(carouselHTML("lay", 3, false)))
 	ctx := behaviorPage(t, b)

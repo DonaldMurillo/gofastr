@@ -10,6 +10,7 @@ import (
 // crumbsFor and mixFor and through the lab.crumbs and lab.mix reducers
 // under Node, and requires the same strings from each.
 func TestRouteSlicesMatchReducers(t *testing.T) {
+	t.Parallel()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("running the lab reducers requires Node.js")

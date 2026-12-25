@@ -92,6 +92,7 @@ func TestCLIModeSwitchKeepsOldBackup(t *testing.T) {
 // staleCustomClient names the other mode's client in either direction and
 // stays quiet on a custom.go importing this mode's client or neither.
 func TestStaleCustomClientBothModes(t *testing.T) {
+	t.Parallel()
 	entity := cliSpec{ClientImport: "example.com/app/entities/client"}
 	openapi := cliSpec{ClientImport: "example.com/app/cmd/app/internal/client", SelfClient: true}
 	cases := []struct {

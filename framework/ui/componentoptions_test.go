@@ -19,6 +19,7 @@ func rootOptionCSS(o theme.ComponentOptions) string {
 }
 
 func TestCompilerEmitsDensityVariables(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		density  theme.Density
 		controlH string
@@ -38,6 +39,7 @@ func TestCompilerEmitsDensityVariables(t *testing.T) {
 }
 
 func TestCompilerEmitsRadiusVariables(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		radius theme.ButtonRadius
 		value  string
@@ -54,6 +56,7 @@ func TestCompilerEmitsRadiusVariables(t *testing.T) {
 }
 
 func TestCompilerEmitsFieldVariables(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		layout  theme.FieldLayout
 		columns string
@@ -83,6 +86,7 @@ func TestCompilerEmitsFieldVariables(t *testing.T) {
 }
 
 func TestCompilerEmitsFieldRadiusVariables(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		radius theme.FieldRadius
 		value  string
@@ -151,6 +155,7 @@ func TestCompilerEmitsTreatmentVariables(t *testing.T) {
 // vocabulary the component stylesheets will consume, all of it, in one
 // block.
 func TestCompilerEmitsTheCompleteSetAtRoot(t *testing.T) {
+	t.Parallel()
 	css := rootOptionCSS(theme.DefaultOptions)
 	for _, name := range []string{
 		"--fui-density-control-h", "--fui-density-gap",
@@ -173,6 +178,7 @@ func TestCompilerEmitsTheCompleteSetAtRoot(t *testing.T) {
 // var(--fui-button-primary-bg) and kin resolve to nothing and a primary
 // CTA renders as an unstyled text label (review finding 1).
 func TestOptionlessThemeCarriesTheRootFloor(t *testing.T) {
+	t.Parallel()
 	css := style.DefaultTheme().CSSCustomProperties()
 	for _, want := range []string{
 		"--fui-density-control-h: var(--spacing-touch-target);",
@@ -208,6 +214,7 @@ func TestOptionlessThemeCarriesTheRootFloor(t *testing.T) {
 // --fui-field-*, so primary and danger buttons drew with no fill and
 // Validate still returned nil.
 func TestPartialRootThemeKeepsDefaultFloor(t *testing.T) {
+	t.Parallel()
 	th := style.DefaultTheme()
 	th.Components = map[string]string{"density": "compact"}
 	css := th.CSSCustomProperties()
@@ -238,6 +245,7 @@ func TestPartialRootThemeKeepsDefaultFloor(t *testing.T) {
 // enclosing scope's choice, which is what theme.Default themes already
 // did.
 func TestOptionlessScopeDeclaresDefaults(t *testing.T) {
+	t.Parallel()
 	css := style.ThemeOverrideCSS("probe", style.Theme{})
 	for _, want := range []string{
 		"--fui-density-control-h: var(--spacing-touch-target);",
@@ -268,6 +276,7 @@ func paletteOnlyTheme() style.Theme {
 // a primary button inside ui.Themed(inkBand, …) drew the ROOT's primary
 // (indigo, white ink) instead of the scope's.
 func TestPaletteOnlyScopeRebindsOptions(t *testing.T) {
+	t.Parallel()
 	css := style.ThemeOverrideCSS("h", paletteOnlyTheme())
 	for _, probe := range []struct{ block, opener string }{
 		{"light", ".cui-theme-h {\n"},
@@ -296,6 +305,7 @@ func TestPaletteOnlyScopeRebindsOptions(t *testing.T) {
 }
 
 func TestCompilerEmitsOptionsInsideScopeBlocks(t *testing.T) {
+	t.Parallel()
 	th := theme.Default(theme.Overrides{Components: theme.ComponentOptions{
 		Density: theme.Compact,
 		Button:  theme.ButtonOptions{Treatment: theme.Outline, Radius: theme.Square},
@@ -336,6 +346,7 @@ func TestCompilerEmitsOptionsInsideScopeBlocks(t *testing.T) {
 // Unknown option keys and values panic at emit, not silently drop:
 // the map is data that crossed a boundary.
 func TestCompilerPanicsOnNonMemberValue(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("a non-member option value emitted without a panic")
@@ -349,6 +360,7 @@ func TestCompilerPanicsOnNonMemberValue(t *testing.T) {
 // Unknown option KEYS panic at emit too, not silently drop: the map
 // is data that crossed a boundary.
 func TestCompilerPanicsOnUnknownOption(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("an unknown option key emitted without a panic")
@@ -365,6 +377,7 @@ func TestCompilerPanicsOnUnknownOption(t *testing.T) {
 // grammar-clean — "cozy" is one lowercase word — so only the
 // vocabulary check can catch it.
 func TestValidateCatchesUnknownVocabularyAtBoot(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	th.Components["density"] = "cozy"
 	err := th.Validate()
@@ -377,6 +390,7 @@ func TestValidateCatchesUnknownVocabularyAtBoot(t *testing.T) {
 // so a per-theme cache or URL keyed on ThemeHash never serves one
 // option set's CSS under another's key.
 func TestThemeHashSeparatesOptionsUnderRealCompiler(t *testing.T) {
+	t.Parallel()
 	filled := theme.Default()
 	outline := theme.Default(theme.Overrides{Components: theme.ComponentOptions{
 		Button: theme.ButtonOptions{Treatment: theme.Outline},
@@ -390,6 +404,7 @@ func TestThemeHashSeparatesOptionsUnderRealCompiler(t *testing.T) {
 // density height, or comfortable and compact would draw the same
 // button. Pinned here because the compiler tests never read the sheet.
 func TestButtonSheetConsumesTheDensityHeight(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(theme.Default())
 	if !strings.Contains(css, "min-height: var(--fui-density-control-h)") {
 		t.Fatal("the button base rule does not read --fui-density-control-h: density cannot change the control height")

@@ -64,6 +64,7 @@ func waitRejectSeen(sink *consoleErrSink, path string) chromedp.Action[chromedp.
 // (sink.errorsExcludingExpectedReject) AND asserts the 422 actually
 // fired (sink.rejectSeen), an unrelated 404/500 still fails the test.
 func TestE2E_Optimistic_InlineEdit_SuccessAndRollback(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -144,6 +145,7 @@ func TestE2E_Optimistic_InlineEdit_SuccessAndRollback(t *testing.T) {
 // the authoritative HTML, and the new row appears with a real server-
 // assigned id. A fresh page load reflects the persisted append.
 func TestE2E_Optimistic_Create_AppendsAndPersists(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -221,6 +223,7 @@ func TestE2E_Optimistic_Create_AppendsAndPersists(t *testing.T) {
 // fires the delete RPC and the list region swaps to the shorter
 // authoritative list.
 func TestE2E_Optimistic_Delete_RemovesOnConfirm(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -282,6 +285,7 @@ func TestE2E_Optimistic_Delete_RemovesOnConfirm(t *testing.T) {
 // Recipe 7: the Save (slow) button enters pending (aria-busy + disabled)
 // while the 500ms RPC is in flight, then commits when the 2xx lands.
 func TestE2E_Optimistic_Slow_PendingThenCommit(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -349,6 +353,7 @@ func TestE2E_Optimistic_Slow_PendingThenCommit(t *testing.T) {
 // demo's reject endpoint). The 422 MUST have fired (rejectSeen), and
 // any other console/CSP/network error still fails the test.
 func TestE2E_Optimistic_Fail_RollsBack(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -407,6 +412,7 @@ func TestE2E_Optimistic_Fail_RollsBack(t *testing.T) {
 // non-string value = no DOM write) and defends against regressions
 // that would corrupt the list with the auto-built error object.
 func TestE2E_Optimistic_Delete_Fail_LeavesListUnchanged(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

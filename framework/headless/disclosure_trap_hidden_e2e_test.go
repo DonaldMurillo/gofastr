@@ -25,6 +25,7 @@ import (
 // a menu hidden while open swallowed every Tab on the page and left
 // those regions inert, with no control on screen that closed it.
 func TestE2E_TrapHiddenByBreakpointLetsGo(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// observer: the browser has ResizeObserver, so the trap lets go
@@ -120,6 +121,7 @@ func trapHiddenByBreakpointLetsGo(t *testing.T, observer bool) {
 // an undrawn one lets go. (The observer fires on every size change of
 // the open drawer, and on its first observation.)
 func TestE2E_TrapDrawnSurvivesResize(t *testing.T) {
+	t.Parallel()
 	menu := Disclosure(DisclosureProps{ID: "menu", Summary: render.Text("Menu"), Trap: true,
 		Content: render.Raw(`<a id="in-menu" href="#x">Pricing</a>`)}, nil)
 	b := startBehaviorServer(t, string(menu)+`<button id="outside" type="button">Save</button>`)

@@ -72,6 +72,7 @@ func TestEndpointGenerationRefusals(t *testing.T) {
 // A path value named like a reserved word gets the Arg suffix in both
 // clients, where the bare name would not compile or would shadow.
 func TestEndpointArgsAvoidReservedNames(t *testing.T) {
+	t.Parallel()
 	ep := framework.Endpoint{Name: "retype", Method: "POST", Path: "{type}/{input}/{class}/{ctx}/{encode_u_r_i_component}/{undefined}", InputSchema: []schema.Field{
 		{Name: "type", Type: schema.String, Required: true}, {Name: "input", Type: schema.String, Required: true},
 		{Name: "class", Type: schema.String, Required: true}, {Name: "ctx", Type: schema.String, Required: true},

@@ -46,6 +46,7 @@ func copiedFrom(t *testing.T, field, edit string) string {
 // failed label, and the status says the failure sentence. A write that
 // resolves says Copied.
 func TestE2E_CopySaysWhatTheClipboardAnswered(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, clipboard, want string }{
 		{"refused", `{writeText: () => Promise.reject(new DOMException('denied', 'NotAllowedError'))}`, "Not copied|failed|Could not copy the command"},
 		{"missing", `undefined`, "Not copied|failed|Could not copy the command"},
@@ -72,6 +73,7 @@ func TestE2E_CopySaysWhatTheClipboardAnswered(t *testing.T) {
 // A form field is copied by its current value, which an edit changes
 // after the page rendered, not by its (empty) text content.
 func TestE2E_CopyReadsAFieldsValue(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, field string }{
 		{"input", `<input id="code" value="as rendered">`},
 		{"textarea", `<textarea id="code">as rendered</textarea>`},
@@ -98,6 +100,7 @@ const copyToastWrapper = `<pre id="code">npm i gofastr</pre>` +
 // none (only the copy wrapper's marker loads either module) it lands
 // in the kernel's fallback region rather than vanishing.
 func TestE2E_CopyToastCrossesTheModuleSplit(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, body, row string
 	}{
@@ -124,6 +127,7 @@ func TestE2E_CopyToastCrossesTheModuleSplit(t *testing.T) {
 // A password field is never copied: its value would land in the
 // clipboard history. The click writes nothing.
 func TestE2E_CopyNeverReadsAPasswordField(t *testing.T) {
+	t.Parallel()
 	if got := copiedFrom(t, `<input id="code" type="password" value="hunter2">`, ``); got != "null" {
 		t.Fatalf("a password field was copied: %s", got)
 	}
@@ -131,12 +135,14 @@ func TestE2E_CopyNeverReadsAPasswordField(t *testing.T) {
 
 // A field's value is copied exactly, including leading spaces and a trailing newline.
 func TestE2E_CopyKeepsAFieldsWhitespace(t *testing.T) {
+	t.Parallel()
 	if got := copiedFrom(t, `<textarea id="code"></textarea>`, `document.getElementById('code').value = '  indented\n'`); got != `"  indented\n"` {
 		t.Fatalf("copied %s, want the field's value with its whitespace", got)
 	}
 }
 
 func TestCopyPreservesPreformattedText(t *testing.T) {
+	t.Parallel()
 	const source = "  line 1\n  line 2\n"
 	for _, tc := range []struct{ name, target, want string }{
 		{"pre", `<pre id="code">` + source + `</pre>`, source},
@@ -167,6 +173,7 @@ func TestCopyPreservesPreformattedText(t *testing.T) {
 // restore timer, so it restores the label itself, even on a wrapper
 // with no failed label of its own.
 func TestE2E_CopyFailureAfterSuccessRestoresTheLabel(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, `<pre id="code">npm i gofastr</pre>`+plainCopy)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, controlsLoadedExpr(CopyBehaviorName)) {

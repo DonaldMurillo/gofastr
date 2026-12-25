@@ -8,6 +8,7 @@ import (
 )
 
 func TestContentRowAsideLandmarkAfterMain(t *testing.T) {
+	t.Parallel()
 	h := string(ContentRow(ContentRowConfig{Aside: render.Text("Events"), AsideLabel: "Activity", Toolbar: Toolbar(ToolbarConfig{Label: "Actions", Groups: []ToolbarGroup{{Children: []render.HTML{render.Text("Create")}}}})}, render.Tag("main", nil, render.Text("Detail"))))
 	if !strings.Contains(h, `aria-label="Activity"`) || strings.Index(h, "</main>") > strings.Index(h, "<aside") {
 		t.Fatalf("aside must be labelled and follow main: %s", h)
@@ -18,6 +19,7 @@ func TestContentRowAsideLandmarkAfterMain(t *testing.T) {
 }
 
 func TestListDetailAccessibleScrollRegion(t *testing.T) {
+	t.Parallel()
 	h := string(ListDetail(ListDetailConfig{ListLabel: "Issues", List: render.Text("List"), Detail: render.Text("Detail")}))
 	if !strings.Contains(h, `aria-label="Issues"`) || !strings.Contains(h, `tabindex="0"`) {
 		t.Fatalf("list must be a labelled keyboard-reachable region: %s", h)
@@ -28,6 +30,7 @@ func TestListDetailAccessibleScrollRegion(t *testing.T) {
 }
 
 func TestListDetailOnlyCarriesLayoutTransitionWiring(t *testing.T) {
+	t.Parallel()
 	h := string(ListDetail(ListDetailConfig{ListLabel: "Issues", ExtraAttrs: map[string]string{
 		"data-cui-vt": "detail-region", "data-cui-vt-when": "(max-width: 767px)",
 		"data-cui-comp": "spoof", "data-cui-open": "spoof", "DATA-CUI-RUN": "spoof",

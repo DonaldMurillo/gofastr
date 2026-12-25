@@ -52,6 +52,7 @@ func startSeedE2EServer(t *testing.T, seedJSON string) string {
 // gap-#1 proof: with a seed island present, getSignal returns the
 // server value on boot, no interaction required.
 func TestSeed_GetSignalReturnsSeededValueBeforeInteraction(t *testing.T) {
+	t.Parallel()
 	base := startSeedE2EServer(t, `{"greeting":"hello","count":5,"open":true}`)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -81,6 +82,7 @@ func TestSeed_GetSignalReturnsSeededValueBeforeInteraction(t *testing.T) {
 // TestSeed_NoBlockLeavesSignalsEmpty ensures the seeding is additive and
 // safe: a page with no seed island behaves exactly as before (undefined).
 func TestSeed_NoBlockLeavesSignalsEmpty(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -115,6 +117,7 @@ func TestSeed_NoBlockLeavesSignalsEmpty(t *testing.T) {
 // TestSeed_MalformedBlockIsIgnored ensures a corrupt seed island never
 // breaks boot, the runtime swallows the parse error and continues.
 func TestSeed_MalformedBlockIsIgnored(t *testing.T) {
+	t.Parallel()
 	base := startSeedE2EServer(t, `{not valid json`)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 

@@ -58,6 +58,7 @@ func openPhoneDrawer(t *testing.T, path string, extra ...chromedp.Action[chromed
 // column renders it from the request's session, and the drawer used to
 // render the footer of a config built once at startup, anonymous forever.
 func TestE2E_PhoneDrawerOffersSignOut(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}
@@ -71,6 +72,7 @@ func TestE2E_PhoneDrawerOffersSignOut(t *testing.T) {
 // current path, so only the runtime's active-link sweep can mark the
 // entry for the page the drawer opened over, as the desktop column is.
 func TestE2E_PhoneDrawerMarksCurrent(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}
@@ -88,6 +90,7 @@ func TestE2E_PhoneDrawerMarksCurrent(t *testing.T) {
 // font: inherit; the drawer's close button and the footer's theme
 // toggle rendered in Arial beside rows set in the app's font.
 func TestE2E_PhoneDrawerButtonsUseAppFont(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}

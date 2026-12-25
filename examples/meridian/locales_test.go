@@ -49,6 +49,7 @@ func flatCatalog(t *testing.T, name string) map[string]string {
 // phrase (the next test holds those), and ui.json.* are JSON literals
 // that stay as written.
 func TestSpanishCatalogMatchesPhrases(t *testing.T) {
+	t.Parallel()
 	c, err := i18n.LoadJSONCatalog(localeFS, "locales")
 	if err != nil {
 		t.Fatal(err)
@@ -62,6 +63,7 @@ func TestSpanishCatalogMatchesPhrases(t *testing.T) {
 // transitions gofastr.yml declares, so a rename cannot strand a
 // translation.
 func TestSpanishCatalogNamesDeclaredEntities(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("gofastr.yml")
 	if err != nil {
 		t.Fatal(err)

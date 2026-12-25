@@ -299,6 +299,7 @@ func (p *logPipe) Write(b []byte) (int, error) {
 
 // TestLive_BuildSimplePage: simplest end-to-end agent flow.
 func TestLive_BuildSimplePage(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -336,6 +337,7 @@ func TestLive_BuildSimplePage(t *testing.T) {
 // TestLive_BuildEntityWithFieldTypes: verify the agent can add an
 // entity with multiple field types and the CRUD endpoint works.
 func TestLive_BuildEntityWithFieldTypes(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -374,6 +376,7 @@ func TestLive_BuildEntityWithFieldTypes(t *testing.T) {
 // TestLive_BuildHookFires: verify a declarative validate hook the
 // agent registers actually rejects bad input.
 func TestLive_BuildHookFires(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -414,6 +417,7 @@ func TestLive_BuildHookFires(t *testing.T) {
 // TestLive_RouteRespondsJSON: verify the agent can register a custom
 // JSON route via add_route + respond_json action.
 func TestLive_RouteRespondsJSON(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -443,6 +447,7 @@ func TestLive_RouteRespondsJSON(t *testing.T) {
 // TestLive_PageWithForm: verify the agent can build a working form
 // that posts to an entity CRUD endpoint.
 func TestLive_PageWithForm(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -529,6 +534,7 @@ func TestLive_FullStackBlog(t *testing.T) {
 // TestLive_AllFieldTypes: agent registers an entity with every framework
 // field type and we verify CRUD round-trips a row covering each.
 func TestLive_AllFieldTypes(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -597,6 +603,7 @@ func TestLive_AllFieldTypes(t *testing.T) {
 // TestLive_HookLifecycleEvents: agent registers hooks at multiple
 // lifecycle events with different action kinds; verify each one fires.
 func TestLive_HookLifecycleEvents(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -647,6 +654,7 @@ Do exactly these three calls and stop.`,
 // auto-served by Live includes them. Distinguishes "the agent didn't follow"
 // from "openapi mount broken" so failures point at the right thing.
 func TestLive_OpenAPIFromAgent(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -688,6 +696,7 @@ Make EXACTLY these two add_entity calls. Stop after the second.`,
 // auto-generated MCP tools (entity_list, entity_create, etc.) appear
 // in the MCP tools/list response.
 func TestLive_MCPToolsFromAgent(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -737,6 +746,7 @@ Use add_entity exactly once with mcp:true set. Stop after.`,
 // entity. Verify the framework adds the deleted_at column behavior:
 // DELETE doesn't actually remove the row from a SELECT-ALL query.
 func TestLive_SoftDeleteFromAgent(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -764,6 +774,7 @@ func TestLive_SoftDeleteFromAgent(t *testing.T) {
 // disk and verify the frozen entity files. The frozen JSON IS the
 // canonical source the agent's session graduates to.
 func TestLive_FreezeRoundTrip(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -989,6 +1000,7 @@ func TestLive_MultiTurnConversation(t *testing.T) {
 // TestLive_SeedRowsVisible: agent adds an entity then seeds it; the
 // seed rows are queryable via the auto-CRUD list endpoint.
 func TestLive_SeedRowsVisible(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -1019,6 +1031,7 @@ func TestLive_SeedRowsVisible(t *testing.T) {
 // memory), so we verify the row still posts cleanly, the hook
 // firing means it didn't error out.
 func TestLive_AfterCreateAuditFires(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -1052,6 +1065,7 @@ func TestLive_AfterCreateAuditFires(t *testing.T) {
 // entities. Verify both schemas exist and rows can reference each
 // other through the foreign key.
 func TestLive_RelationField(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -1105,6 +1119,7 @@ func TestLive_RelationField(t *testing.T) {
 // range of element kinds: nav, list, table, image. Verify each
 // shows up in the rendered HTML.
 func TestLive_PageElementsVariety(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -1148,6 +1163,7 @@ func TestLive_PageElementsVariety(t *testing.T) {
 // to /kiln/tool/<name>) should trigger the named tool and journal
 // the effect.
 func TestLive_ButtonToolDispatch(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 
@@ -1187,6 +1203,7 @@ func TestLive_ButtonToolDispatch(t *testing.T) {
 // the current CLI validates and generates it, and the complete owned-Go app
 // compiles against this worktree.
 func TestLive_FreezeAndGenerateGo(t *testing.T) {
+	t.Parallel()
 	liveCheck(t)
 	srv := startLiveKiln(t)
 

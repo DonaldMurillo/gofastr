@@ -22,6 +22,7 @@ func TestUITemplateGuidanceFitsTheApp(t *testing.T) {
 // entities.go points at the app's own migrate generate, which needs no
 // gofastr.yml, never at the gofastr CLI's.
 func TestEntitiesPointAtOwnedMigrateGenerate(t *testing.T) {
+	t.Parallel()
 	src := entitiesGoTemplate
 	if !strings.Contains(src, "go run . migrate generate <name>") {
 		t.Errorf("entities.go does not name go run . migrate generate:\n%s", src)

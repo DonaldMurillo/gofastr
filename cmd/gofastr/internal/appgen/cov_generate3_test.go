@@ -23,6 +23,7 @@ func TestGenerateProjectDryRunJSONDiscoverError(t *testing.T) {
 }
 
 func TestParseGenerateOptionsFlags(t *testing.T) {
+	t.Parallel()
 	opts, err := ParseGenerateOptions([]string{"--dry-run", "--json", "--no-clean", "--config=c.yml", "--out=o"})
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +44,7 @@ func TestParseGenerateOptionsFlags(t *testing.T) {
 // not know is an error, never dropped. A dropped `--from x` used to turn
 // into a misleading "Nothing to generate".
 func TestGenerateRejectsUnknownArgs(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"--from=f.yml"}, {"--force"}, {"--add"}, {"--config"}, {"--out", "--json"}} {
 		if _, err := ParseGenerateOptions(args); err == nil {
 			t.Errorf("parseGenerateOptions(%q) accepted it", args)
@@ -51,6 +53,7 @@ func TestGenerateRejectsUnknownArgs(t *testing.T) {
 }
 
 func TestGenerateAppArgs(t *testing.T) {
+	t.Parallel()
 	opts, err := parseAppGenerateArgs(nil)
 	if err != nil || opts.Spec != "gofastr.yml" {
 		t.Fatalf("default spec: opts = %#v, err = %v", opts, err)

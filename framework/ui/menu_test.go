@@ -9,6 +9,7 @@ import (
 )
 
 func TestMenuRendersTriggerAndItems(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		Label: "Actions",
 		Items: []ui.MenuItem{
@@ -37,6 +38,7 @@ func TestMenuRendersTriggerAndItems(t *testing.T) {
 }
 
 func TestMenuHrefRendersAnchor(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		Label: "Go",
 		Items: []ui.MenuItem{{Label: "Home", Href: "/"}},
@@ -47,6 +49,7 @@ func TestMenuHrefRendersAnchor(t *testing.T) {
 }
 
 func TestMenuPositionClass(t *testing.T) {
+	t.Parallel()
 	cases := map[ui.MenuPosition]string{
 		ui.MenuBottomEnd: "fui-menu--bottom-end",
 		ui.MenuTopStart:  "fui-menu--top-start",
@@ -65,6 +68,7 @@ func TestMenuPositionClass(t *testing.T) {
 }
 
 func TestMenuCustomTriggerHTML(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		TriggerHTML: render.HTML(`<svg class="icon"></svg>`),
 		Items:       []ui.MenuItem{{Label: "Settings"}},
@@ -78,6 +82,7 @@ func TestMenuCustomTriggerHTML(t *testing.T) {
 }
 
 func TestMenuBlocksSmuggledAttrKeys(t *testing.T) {
+	t.Parallel()
 	// ExtraAttrs values are escaped, but render.Escape does not touch spaces
 	// so a key like `x onclick` must not render a live onclick attribute.
 	// Keys go through the same allow-list as every other ExtraAttrs
@@ -103,6 +108,7 @@ func TestMenuBlocksSmuggledAttrKeys(t *testing.T) {
 }
 
 func TestMenuPanicsOnEmpty(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Error("expected panic on empty Items")
@@ -118,6 +124,7 @@ func TestMenuPanicsOnEmpty(t *testing.T) {
 // as a real attribute-breakout XSS, so an apostrophe must come out
 // entity-escaped everywhere, and the raw value must never survive.
 func TestMenuEscapesApostrophes(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		Label:        `it's here`,
 		PanelClass:   `pan'el`,
@@ -145,6 +152,7 @@ func TestMenuEscapesApostrophes(t *testing.T) {
 }
 
 func TestMenuExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		Label:      "Actions",
 		Items:      []ui.MenuItem{{Label: "Edit"}},
@@ -157,6 +165,7 @@ func TestMenuExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestMenuItemConfirmEmitsOnRPCItems(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		Label: "Actions",
 		Items: []ui.MenuItem{
@@ -174,6 +183,7 @@ func TestMenuItemConfirmEmitsOnRPCItems(t *testing.T) {
 }
 
 func TestMenuItemExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		Label: "Actions",
 		Items: []ui.MenuItem{
@@ -214,6 +224,7 @@ func TestMenuItemExtraAttrsCannotOverrideOwned(t *testing.T) {
 // parsed only by HTML5 error recovery). Every other entry's bytes are
 // unchanged from the main capture.
 func TestMenuItemZeroValueByteIdentical(t *testing.T) {
+	t.Parallel()
 	for _, g := range goldenMenus {
 		t.Run(g.name, func(t *testing.T) {
 			if got := string(ui.Menu(g.cfg)); got != g.want {
@@ -345,6 +356,7 @@ var goldenMenus = []struct {
 // order), on every row dialect — button, anchor, RPC button — and
 // leaves the framework-owned contract untouched.
 func TestMenuItemIDEmittedOnRows(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "Account", Items: []ui.MenuItem{
 		{Label: "Help mode", ID: "help-toggle"},
 		{Label: "Profile", ID: "profile-link", Href: "/me"},
@@ -371,6 +383,7 @@ func TestMenuItemIDEmittedOnRows(t *testing.T) {
 // other interpolated value, so quotes/angles cannot break out of the
 // attribute.
 func TestMenuItemIDEscaped(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "x", Items: []ui.MenuItem{
 		{Label: "Evil", ID: `a'b<c>"d" id="x`},
 	}}))
@@ -386,6 +399,7 @@ func TestMenuItemIDEscaped(t *testing.T) {
 // field is the only way to an id on a row; SafeExtraAttrs keeps
 // dropping every case-variant of the key.
 func TestMenuItemExtraAttrsIDStillDropped(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "Actions", Items: []ui.MenuItem{{
 		Label: "Edit", ID: "real-id",
 		ExtraAttrs: map[string]string{"id": "smuggled", "ID": "smuggled2", "Id": "smuggled3"},
@@ -407,6 +421,7 @@ func TestMenuItemExtraAttrsIDStillDropped(t *testing.T) {
 // data-hui-menu-panel — and aria-controls names a panel id that exists
 // at every depth.
 func TestMenuSubmenuMarkup(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{ID: "acct", Label: "Account", Items: []ui.MenuItem{
 		{Label: "Profile"},
 		{Label: "Palette", ID: "palette-row", Children: []ui.MenuItem{
@@ -437,6 +452,7 @@ func TestMenuSubmenuMarkup(t *testing.T) {
 // holds on the submenu summary dialect too — an id smuggled through
 // ExtraAttrs is dropped at every depth, the ID field is the only way.
 func TestMenuSubmenuExtraAttrsDropsIDAtDepth(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "A", Items: []ui.MenuItem{
 		{Label: "Sub", ID: "real-sub", Children: []ui.MenuItem{
 			{Label: "Inner", ID: "real-inner", ExtraAttrs: map[string]string{"id": "smuggled"}},
@@ -459,6 +475,7 @@ func TestMenuSubmenuExtraAttrsDropsIDAtDepth(t *testing.T) {
 // and the children still render so re-enabling is a data flip, not a
 // rebuild. A <summary> has no native disabled attribute to emit.
 func TestMenuDisabledParentRendersInertChildrenPresent(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "A", Items: []ui.MenuItem{
 		{Label: "Locked", Disabled: true, Children: []ui.MenuItem{{Label: "Inner"}}},
 	}}))
@@ -481,6 +498,7 @@ func TestMenuDisabledParentRendersInertChildrenPresent(t *testing.T) {
 // ArrowRight do?) and is refused loudly at render time like every
 // other MenuItem config error.
 func TestMenuItemRadioWithChildrenPanics(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Error("expected panic on Radio + Children")
@@ -495,6 +513,7 @@ func TestMenuItemRadioWithChildrenPanics(t *testing.T) {
 // disclosure. An Href or RPC on it makes Enter ambiguous (navigate or
 // open?), so both combos panic.
 func TestMenuItemChildrenWithActionPanics(t *testing.T) {
+	t.Parallel()
 	for name, it := range map[string]ui.MenuItem{
 		"href": {Label: "Bad", Href: "/x", Children: []ui.MenuItem{{Label: "Inner"}}},
 		"rpc":  {Label: "Bad", RPC: "/api/x", Children: []ui.MenuItem{{Label: "Inner"}}},
@@ -516,6 +535,7 @@ func TestMenuItemChildrenWithActionPanics(t *testing.T) {
 // on it, and the ✓ indicator is a CSS pseudo-element so it never
 // pollutes the name).
 func TestMenuRadioRows(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "Theme", Items: []ui.MenuItem{
 		{Label: "Light", Radio: "theme"},
 		{Label: "Dark", Radio: "theme", Checked: true, Icon: render.HTML("◐")},
@@ -545,6 +565,7 @@ func TestMenuRadioRows(t *testing.T) {
 // data-hui-menu-radio group key are component-owned; smuggled
 // case-variants of either are dropped.
 func TestMenuRadioExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "Theme", Items: []ui.MenuItem{
 		{Label: "Light", Radio: "theme", ExtraAttrs: map[string]string{
 			"aria-checked": "true", "data-hui-menu-radio": "evil", "data-test": "ok",
@@ -568,6 +589,7 @@ func TestMenuRadioExtraAttrsCannotOverrideOwned(t *testing.T) {
 // plain menuitem carrying aria-checked is an ARIA conformance bug the
 // component refuses to emit, whatever the caller wires.
 func TestMenuPlainRowExtraAttrsCannotSmuggleAriaChecked(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "Actions", Items: []ui.MenuItem{{
 		Label: "Edit", Checked: true, // inert without Radio, like Confirm without RPC
 		ExtraAttrs: map[string]string{"aria-checked": "true", "data-test": "ok"},
@@ -585,6 +607,7 @@ func TestMenuPlainRowExtraAttrsCannotSmuggleAriaChecked(t *testing.T) {
 // the separator variant is documented ignore (Separator's own doc:
 // "Label and other fields are ignored when true").
 func TestMenuItemIDIgnoredOnSeparator(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "Actions", Items: []ui.MenuItem{
 		{Separator: true, ID: "sep-id", Label: "also ignored"},
 	}}))
@@ -597,6 +620,7 @@ func TestMenuItemIDIgnoredOnSeparator(t *testing.T) {
 }
 
 func TestMenuActionRowMarkup(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		ID:    "acts",
 		Label: "Acts",
@@ -622,6 +646,7 @@ func TestMenuActionRowMarkup(t *testing.T) {
 }
 
 func TestMenuActionWithoutFieldsPanics(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -638,6 +663,7 @@ func TestMenuActionWithoutFieldsPanics(t *testing.T) {
 }
 
 func TestMenuActionUnsafeExplicit(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "m", Items: []ui.MenuItem{{
 		Label:  "x",
 		Action: &ui.MenuAction{Path: "/go", Unsafe: true},
@@ -648,6 +674,7 @@ func TestMenuActionUnsafeExplicit(t *testing.T) {
 }
 
 func TestMenuActionWithHrefPanics(t *testing.T) {
+	t.Parallel()
 	defer func() { _ = recover() }()
 	_ = ui.Menu(ui.MenuConfig{Label: "m", Items: []ui.MenuItem{{
 		Label: "x", Href: "/a",

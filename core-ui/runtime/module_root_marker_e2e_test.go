@@ -20,6 +20,7 @@ import (
 // descendants, otherwise root-marker modules (dragdismiss) never load
 // and the sheet's drag handle is dead DOM.
 func TestModuleLoadsForRootMarkerNode(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

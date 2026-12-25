@@ -79,6 +79,7 @@ func countStaticProbeLinks(t *testing.T, srv *httptest.Server) int {
 // component stylesheet twice, the second copy after app.css, which reversed
 // the cascade against the host's own overrides.
 func TestStaticPage_MarkedSSRLinkIsNotLoadedTwice(t *testing.T) {
+	t.Parallel()
 	srv, cssHits := serveStaticCompCSSPage(t, true)
 	if links := countStaticProbeLinks(t, srv); links != 1 {
 		t.Fatalf("a marked SSR link was loaded %d times, want 1: the runtime's data-cui-style dedup did not see it", links)
@@ -94,6 +95,7 @@ func TestStaticPage_MarkedSSRLinkIsNotLoadedTwice(t *testing.T) {
 // static page did before the host marked its links, and it is why the host
 // must keep marking them.
 func TestStaticPage_UnmarkedSSRLinkIsLoadedAgain(t *testing.T) {
+	t.Parallel()
 	srv, _ := serveStaticCompCSSPage(t, false)
 	if links := countStaticProbeLinks(t, srv); links != 2 {
 		t.Fatalf("an unmarked SSR link was loaded %d times, want 2: the runtime dedupes on data-cui-style, and this page has none", links)
@@ -105,6 +107,7 @@ func TestStaticPage_UnmarkedSSRLinkIsLoadedAgain(t *testing.T) {
 // boot scan seeds its dedup from that element exactly as it does from a
 // bundle <link>, or every component on the page loads a second time.
 func TestInlineBundleLoadsNoLink(t *testing.T) {
+	t.Parallel()
 	const script = `<script src="/__gofastr/runtime.js"></script>`
 	t.Run("body", func(t *testing.T) { checkInlineBundle(t, "", script) })
 	t.Run("synchronous head", func(t *testing.T) { checkInlineBundle(t, script, "") })

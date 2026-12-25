@@ -51,6 +51,7 @@ func collectRuntimeModuleURLs(ctx context.Context) (*sync.Map, func()) {
 }
 
 func TestE2E_BrowserGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -106,6 +107,7 @@ func TestE2E_BrowserGuide(t *testing.T) {
 // pushes — an island or the offline banner — and the home page has
 // neither, meta or no meta.)
 func TestE2E_RuntimeSplit_NoMarkersNoFetch(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -153,6 +155,7 @@ func TestE2E_RuntimeSplit_NoMarkersNoFetch(t *testing.T) {
 // marker; the behaviours block the kernel reads MUST trigger a fetch for
 // the headless module.
 func TestE2E_RuntimeSplit_FileuploadLoadsOnMarker(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -188,6 +191,7 @@ func TestE2E_RuntimeSplit_FileuploadLoadsOnMarker(t *testing.T) {
 // /components/drawer has a drawer widget mounted, so the drawer
 // module must load when the page is visited.
 func TestE2E_RuntimeSplit_DrawerLoadsOnMarker(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -223,6 +227,7 @@ func TestE2E_RuntimeSplit_DrawerLoadsOnMarker(t *testing.T) {
 // /components/toast has a toast stack widget mounted, so the
 // headless-feedback module must load.
 func TestE2E_RuntimeSplit_ToastsLoadOnMarker(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -257,6 +262,7 @@ func TestE2E_RuntimeSplit_ToastsLoadOnMarker(t *testing.T) {
 // name to its content-hash. Loader uses it to construct ?v=<hash>
 // URLs so a deploy auto-busts the cache.
 func TestE2E_RuntimeSplit_ManifestIsContentAddressed(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -303,6 +309,7 @@ func TestE2E_RuntimeSplit_ManifestIsContentAddressed(t *testing.T) {
 // catalog fetch. The handler awaits loadModule('widgets') itself, so
 // state-on-namespace + the openWidget stub bridge the gap.
 func TestE2E_RuntimeSplit_ClickBeforeCatalogStillOpens(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -356,6 +363,7 @@ func TestE2E_RuntimeSplit_ClickBeforeCatalogStillOpens(t *testing.T) {
 // vanished. Core must show a fallback notice, visibly, even when the
 // module cannot load.
 func TestE2E_RuntimeSplit_ToastModuleFailureShowsFallback(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -466,6 +474,7 @@ func TestE2E_RuntimeSplit_ToastModuleFailureShowsFallback(t *testing.T) {
 // TestE2E_RuntimeSplit_Toast500NotMaskedByStalePortCache primes an immutable 200
 // and rebinds the same origin to a 500 server in a separate browser context (#278).
 func TestE2E_RuntimeSplit_Toast500NotMaskedByStalePortCache(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -631,6 +640,7 @@ func TestE2E_RuntimeSplit_Toast500NotMaskedByStalePortCache(t *testing.T) {
 // inserted nodes; it MUST also kick the module scanner so newly-
 // inserted markers cause the corresponding module to load.
 func TestE2E_RuntimeSplit_MutationObserverLoadsNewMarker(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -689,6 +699,7 @@ func TestE2E_RuntimeSplit_MutationObserverLoadsNewMarker(t *testing.T) {
 // item's auto-dismiss timer arms inside the rescan and the item is
 // removed within ~500ms. If not, the item lingers forever.
 func TestE2E_RuntimeSplit_SPANavRescansLoadedModules(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -755,6 +766,7 @@ func TestE2E_RuntimeSplit_SPANavRescansLoadedModules(t *testing.T) {
 // dispatch a synthetic pointerover (no actual mouse needed) and
 // verify the module URL appears in the request log.
 func TestE2E_RuntimeSplit_HoverPrefetch(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

@@ -15,6 +15,7 @@ import (
 // net.Listen("tcp", "") binds every interface. It arrives as
 // `--addr=$THEME_ADDR` with the variable unset.
 func TestThemeEditBindAddrFailsClosed(t *testing.T) {
+	t.Parallel()
 	refused := []struct{ name, addr string }{
 		{"empty — net.Listen would bind every interface", ""},
 		{"whitespace only", "   "},
@@ -41,6 +42,7 @@ func TestThemeEditBindAddrFailsClosed(t *testing.T) {
 // resolve to loopback rather than being refused outright; ":8090" means "port
 // 8090 on this machine", which is what they want.
 func TestThemeEditBindAddrAcceptsLoopbackForms(t *testing.T) {
+	t.Parallel()
 	accepted := []struct{ addr, wantHost string }{
 		{"127.0.0.1:0", "127.0.0.1"},
 		{"127.0.0.1:8090", "127.0.0.1"},
@@ -70,6 +72,7 @@ func TestThemeEditBindAddrAcceptsLoopbackForms(t *testing.T) {
 // Whatever the guard returns must be something net.Listen actually confines to
 // loopback; the assertion that matters is the socket, not the string.
 func TestThemeEditBindAddrResolvesToALoopbackSocket(t *testing.T) {
+	t.Parallel()
 	for _, addr := range []string{":0", "0.0.0.0:0", "127.0.0.1:0"} {
 		resolved, err := themeEditBindAddr(addr)
 		if err != nil {
