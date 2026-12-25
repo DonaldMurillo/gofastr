@@ -8,14 +8,13 @@ import (
 	"unicode/utf8"
 )
 
-// Tokenizer implements GPT-2 / SmolLM2 byte-level BPE encoding and decoding
-// directly from GGUF tokenizer metadata.
+// Tokenizer implements GPT-2 / SmolLM2 byte-level BPE encoding and decoding from GGUF metadata.
 type Tokenizer struct {
 	tokens     []string
 	tokenToID  map[string]int
 	tokenTypes []int32
 	mergeRanks map[string]int
-	specials   []specialToken // sorted longest-first for greedy special matching
+	specials   []specialToken
 	preType    string
 	BOSID      int
 	EOSID      int
@@ -53,6 +52,16 @@ func LoadTokenizer(f *GGUFFile) (*Tokenizer, error) {
 		EOTID:      0,
 		bpeCache:   make(map[string][]int, 2048),
 	}
+	applyTokenizerKV(f, tok)
+	indexTokenizerVocab(tok, rawTokens, rawTypes)
+	for rank, m := range rawMerges {
+		tok.mergeRanks[m] = rank
+	}
+	tok.byteToRune, tok.runeToByte = buildGPT2ByteTables()
+	return tok, nil
+}
+
+func applyTokenizerKV(f *GGUFFile, tok *Tokenizer) {
 	if p, ok := f.kvString("tokenizer.ggml.pre"); ok && p != "" {
 		tok.preType = p
 	}
@@ -65,7 +74,9 @@ func LoadTokenizer(f *GGUFFile) (*Tokenizer, error) {
 	if id, ok := f.kvInt("tokenizer.ggml.unknown_token_id"); ok {
 		tok.EOTID = id
 	}
+}
 
+func indexTokenizerVocab(tok *Tokenizer, rawTokens []string, rawTypes []int32) {
 	for i, s := range rawTokens {
 		tok.tokenToID[s] = i
 		if i < len(rawTypes) && rawTypes[i] == 3 {
@@ -81,16 +92,8 @@ func LoadTokenizer(f *GGUFFile) (*Tokenizer, error) {
 		}
 		return tok.specials[i].id < tok.specials[j].id
 	})
-
-	for rank, m := range rawMerges {
-		tok.mergeRanks[m] = rank
-	}
-
-	tok.byteToRune, tok.runeToByte = buildGPT2ByteTables()
-	return tok, nil
 }
 
-// buildGPT2ByteTables creates the canonical GPT-2 bytes_to_unicode bijection.
 func buildGPT2ByteTables() ([256]rune, map[rune]byte) {
 	var b2r [256]rune
 	r2b := make(map[rune]byte, 256)
@@ -123,8 +126,7 @@ func buildGPT2ByteTables() ([256]rune, map[rune]byte) {
 	return b2r, r2b
 }
 
-// Encode tokenizes text (including ChatML control tokens such as <|im_start|>)
-// into token IDs.
+// Encode tokenizes text (including ChatML control tokens) into token IDs.
 func (t *Tokenizer) Encode(text string) []int {
 	if text == "" {
 		return nil
@@ -132,44 +134,39 @@ func (t *Tokenizer) Encode(text string) []int {
 	var ids []int
 	pos := 0
 	for pos < len(text) {
-		// Check for any control/special token starting at pos.
-		if text[pos] == '<' {
-			matched := false
-			for _, sp := range t.specials {
-				if strings.HasPrefix(text[pos:], sp.text) {
-					ids = append(ids, sp.id)
-					pos += len(sp.text)
-					matched = true
-					break
-				}
-			}
-			if matched {
-				continue
-			}
+		if sp, ok := t.matchSpecialAt(text, pos); ok {
+			ids = append(ids, sp.id)
+			pos += len(sp.text)
+			continue
 		}
-		// Find next potential special token boundary.
-		nextSpecial := len(text)
-		for search := pos + 1; search < len(text); search++ {
-			if text[search] != '<' {
-				continue
-			}
-			for _, sp := range t.specials {
-				if strings.HasPrefix(text[search:], sp.text) {
-					nextSpecial = search
-					break
-				}
-			}
-			if nextSpecial != len(text) {
-				break
-			}
-		}
-		segment := text[pos:nextSpecial]
-		for _, piece := range preTokenizeSmolLM(segment, t.preType == "smollm") {
+		nextSpecial := t.nextSpecialIndex(text, pos+1)
+		for _, piece := range preTokenizeSmolLM(text[pos:nextSpecial], t.preType == "smollm") {
 			ids = append(ids, t.encodePiece(piece)...)
 		}
 		pos = nextSpecial
 	}
 	return ids
+}
+
+func (t *Tokenizer) matchSpecialAt(text string, pos int) (specialToken, bool) {
+	if text[pos] != '<' {
+		return specialToken{}, false
+	}
+	for _, sp := range t.specials {
+		if strings.HasPrefix(text[pos:], sp.text) {
+			return sp, true
+		}
+	}
+	return specialToken{}, false
+}
+
+func (t *Tokenizer) nextSpecialIndex(text string, from int) int {
+	for search := from; search < len(text); search++ {
+		if _, ok := t.matchSpecialAt(text, search); ok {
+			return search
+		}
+	}
+	return len(text)
 }
 
 // Decode converts token IDs back into a UTF-8 string.
@@ -179,89 +176,97 @@ func (t *Tokenizer) Decode(ids []int, skipSpecial bool) string {
 		if id < 0 || id >= len(t.tokens) {
 			continue
 		}
-		if skipSpecial && id < len(t.tokenTypes) && t.tokenTypes[id] == 3 {
+		isSpecial := id < len(t.tokenTypes) && t.tokenTypes[id] == 3
+		if skipSpecial && isSpecial {
 			continue
 		}
-		tokStr := t.tokens[id]
-		if id < len(t.tokenTypes) && t.tokenTypes[id] == 3 {
-			raw = append(raw, tokStr...)
+		if isSpecial {
+			raw = append(raw, t.tokens[id]...)
 			continue
 		}
-		for _, r := range tokStr {
-			if b, ok := t.runeToByte[r]; ok {
-				raw = append(raw, b)
-			} else {
-				var tmp [4]byte
-				n := utf8.EncodeRune(tmp[:], r)
-				raw = append(raw, tmp[:n]...)
-			}
-		}
+		raw = t.appendTokenBytes(raw, t.tokens[id])
 	}
 	return string(raw)
+}
+
+func (t *Tokenizer) appendTokenBytes(raw []byte, tokStr string) []byte {
+	for _, r := range tokStr {
+		if b, ok := t.runeToByte[r]; ok {
+			raw = append(raw, b)
+		} else {
+			var tmp [4]byte
+			n := utf8.EncodeRune(tmp[:], r)
+			raw = append(raw, tmp[:n]...)
+		}
+	}
+	return raw
 }
 
 func (t *Tokenizer) encodePiece(piece string) []int {
 	if cached, ok := t.bpeCache[piece]; ok {
 		return cached
 	}
-	// Convert raw UTF-8 bytes into GPT-2 unicode symbols.
 	symbols := make([]string, len(piece))
 	for i := 0; i < len(piece); i++ {
 		symbols[i] = string(t.byteToRune[piece[i]])
 	}
-	if len(symbols) > 1 {
-		for {
-			bestRank := int(^uint(0) >> 1)
-			bestIdx := -1
-			for i := 0; i < len(symbols)-1; i++ {
-				if rank, ok := t.mergeRanks[symbols[i]+" "+symbols[i+1]]; ok && rank < bestRank {
-					bestRank = rank
-					bestIdx = i
-				}
-			}
-			if bestIdx < 0 {
-				break
-			}
-			merged := symbols[bestIdx] + symbols[bestIdx+1]
-			next := make([]string, 0, len(symbols)-1)
-			for i := 0; i < len(symbols); {
-				if i < len(symbols)-1 && symbols[i] == symbols[bestIdx] && symbols[i+1] == symbols[bestIdx+1] {
-					next = append(next, merged)
-					i += 2
-				} else {
-					next = append(next, symbols[i])
-					i++
-				}
-			}
-			symbols = next
-			if len(symbols) == 1 {
-				break
-			}
+	for len(symbols) > 1 {
+		bestIdx := t.findBestMerge(symbols)
+		if bestIdx < 0 {
+			break
 		}
+		symbols = mergeSymbolPair(symbols, symbols[bestIdx], symbols[bestIdx+1])
 	}
-	ids := make([]int, 0, len(symbols))
-	for _, sym := range symbols {
-		if id, ok := t.tokenToID[sym]; ok {
-			ids = append(ids, id)
-		} else {
-			// Fallback byte-by-byte if an unknown symbol ever appears.
-			for i := 0; i < len(sym); i++ {
-				if id, ok := t.tokenToID[string(t.byteToRune[sym[i]])]; ok {
-					ids = append(ids, id)
-				}
-			}
-		}
-	}
+	ids := t.symbolsToIDs(symbols)
 	if len(t.bpeCache) < 16384 {
 		t.bpeCache[piece] = ids
 	}
 	return ids
 }
 
-// preTokenizeSmolLM implements the exact SmolLM2 / StarCoder2 pre-tokenizer:
-//  1. When splitDigits is true (smollm): isolate every Unicode digit (\p{N}).
-//  2. On each remaining span, split using the GPT-2 regex:
-//     's|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+
+func (t *Tokenizer) findBestMerge(symbols []string) int {
+	bestRank := int(^uint(0) >> 1)
+	bestIdx := -1
+	for i := 0; i < len(symbols)-1; i++ {
+		if rank, ok := t.mergeRanks[symbols[i]+" "+symbols[i+1]]; ok && rank < bestRank {
+			bestRank = rank
+			bestIdx = i
+		}
+	}
+	return bestIdx
+}
+
+func mergeSymbolPair(symbols []string, first, second string) []string {
+	merged := first + second
+	next := make([]string, 0, len(symbols)-1)
+	for i := 0; i < len(symbols); {
+		if i < len(symbols)-1 && symbols[i] == first && symbols[i+1] == second {
+			next = append(next, merged)
+			i += 2
+		} else {
+			next = append(next, symbols[i])
+			i++
+		}
+	}
+	return next
+}
+
+func (t *Tokenizer) symbolsToIDs(symbols []string) []int {
+	ids := make([]int, 0, len(symbols))
+	for _, sym := range symbols {
+		if id, ok := t.tokenToID[sym]; ok {
+			ids = append(ids, id)
+			continue
+		}
+		for i := 0; i < len(sym); i++ {
+			if id, ok := t.tokenToID[string(t.byteToRune[sym[i]])]; ok {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
 func preTokenizeSmolLM(text string, splitDigits bool) []string {
 	if text == "" {
 		return nil
@@ -270,7 +275,6 @@ func preTokenizeSmolLM(text string, splitDigits bool) []string {
 	if !splitDigits {
 		return appendGPT2Pieces(out, text)
 	}
-	// Stage 1: isolate each \p{N} digit rune.
 	start := 0
 	for i := 0; i < len(text); {
 		r, sz := utf8.DecodeRuneInString(text[i:])
@@ -294,129 +298,80 @@ func preTokenizeSmolLM(text string, splitDigits bool) []string {
 func appendGPT2Pieces(out []string, s string) []string {
 	n := len(s)
 	for i := 0; i < n; {
-		// 1. Contractions: 's|'t|'re|'ve|'m|'ll|'d
-		if s[i] == '\'' {
-			if clen := matchGPT2Contraction(s[i:]); clen > 0 {
-				out = append(out, s[i:i+clen])
-				i += clen
-				continue
-			}
-		}
-
-		r, sz := utf8.DecodeRuneInString(s[i:])
-
-		// 2. Optional single ASCII space followed by letters, numbers, or punctuation.
-		if r == ' ' && i+1 < n {
-			nextR, nextSz := utf8.DecodeRuneInString(s[i+1:])
-			if unicode.IsLetter(nextR) {
-				j := i + 1 + nextSz
-				for j < n {
-					rr, rsz := utf8.DecodeRuneInString(s[j:])
-					if !unicode.IsLetter(rr) {
-						break
-					}
-					j += rsz
-				}
-				out = append(out, s[i:j])
-				i = j
-				continue
-			}
-			if unicode.IsNumber(nextR) {
-				j := i + 1 + nextSz
-				for j < n {
-					rr, rsz := utf8.DecodeRuneInString(s[j:])
-					if !unicode.IsNumber(rr) {
-						break
-					}
-					j += rsz
-				}
-				out = append(out, s[i:j])
-				i = j
-				continue
-			}
-			if !unicode.IsSpace(nextR) {
-				j := i + 1 + nextSz
-				for j < n {
-					rr, rsz := utf8.DecodeRuneInString(s[j:])
-					if unicode.IsSpace(rr) || unicode.IsLetter(rr) || unicode.IsNumber(rr) {
-						break
-					}
-					j += rsz
-				}
-				out = append(out, s[i:j])
-				i = j
-				continue
-			}
-		}
-
-		// 3. Letters without leading space: \p{L}+
-		if unicode.IsLetter(r) {
-			j := i + sz
-			for j < n {
-				rr, rsz := utf8.DecodeRuneInString(s[j:])
-				if !unicode.IsLetter(rr) {
-					break
-				}
-				j += rsz
-			}
-			out = append(out, s[i:j])
-			i = j
+		if clen := matchGPT2Contraction(s[i:]); clen > 0 {
+			out = append(out, s[i:i+clen])
+			i += clen
 			continue
 		}
-
-		// 4. Numbers without leading space: \p{N}+
-		if unicode.IsNumber(r) {
-			j := i + sz
-			for j < n {
-				rr, rsz := utf8.DecodeRuneInString(s[j:])
-				if !unicode.IsNumber(rr) {
-					break
-				}
-				j += rsz
-			}
-			out = append(out, s[i:j])
-			i = j
+		if end, ok := matchGPT2SpacePrefixed(s, i); ok {
+			out = append(out, s[i:end])
+			i = end
 			continue
 		}
-
-		// 5. Punctuation/symbols without leading space: [^\s\p{L}\p{N}]+
-		if !unicode.IsSpace(r) {
-			j := i + sz
-			for j < n {
-				rr, rsz := utf8.DecodeRuneInString(s[j:])
-				if unicode.IsSpace(rr) || unicode.IsLetter(rr) || unicode.IsNumber(rr) {
-					break
-				}
-				j += rsz
-			}
-			out = append(out, s[i:j])
-			i = j
+		if end, ok := matchGPT2ClassSpan(s, i); ok {
+			out = append(out, s[i:end])
+			i = end
 			continue
 		}
-
-		// 6. Whitespace: \s+(?!\S) | \s+
-		j := i + sz
-		lastStart := i
-		for j < n {
-			rr, rsz := utf8.DecodeRuneInString(s[j:])
-			if !unicode.IsSpace(rr) {
-				break
-			}
-			lastStart = j
-			j += rsz
-		}
-		if j < n && lastStart > i {
-			// Followed by non-whitespace and we have >=2 whitespace runes:
-			// \s+(?!\S) stops before the last whitespace rune so a single space
-			// can attach to the next word/punctuation token.
-			out = append(out, s[i:lastStart])
-			i = lastStart
-		} else {
-			out = append(out, s[i:j])
-			i = j
-		}
+		end := scanGPT2Whitespace(s, i)
+		out = append(out, s[i:end])
+		i = end
 	}
 	return out
+}
+
+func matchGPT2SpacePrefixed(s string, i int) (int, bool) {
+	if s[i] != ' ' || i+1 >= len(s) {
+		return i, false
+	}
+	return matchGPT2ClassSpan(s, i+1)
+}
+
+func matchGPT2ClassSpan(s string, start int) (int, bool) {
+	r, sz := utf8.DecodeRuneInString(s[start:])
+	switch {
+	case unicode.IsLetter(r):
+		return scanRunesWhile(s, start+sz, unicode.IsLetter), true
+	case unicode.IsNumber(r):
+		return scanRunesWhile(s, start+sz, unicode.IsNumber), true
+	case !unicode.IsSpace(r):
+		return scanRunesWhile(s, start+sz, isGPT2Punct), true
+	default:
+		return start, false
+	}
+}
+
+func scanRunesWhile(s string, j int, pred func(rune) bool) int {
+	for j < len(s) {
+		rr, rsz := utf8.DecodeRuneInString(s[j:])
+		if !pred(rr) {
+			break
+		}
+		j += rsz
+	}
+	return j
+}
+
+func isGPT2Punct(r rune) bool {
+	return !unicode.IsSpace(r) && !unicode.IsLetter(r) && !unicode.IsNumber(r)
+}
+
+func scanGPT2Whitespace(s string, i int) int {
+	_, sz := utf8.DecodeRuneInString(s[i:])
+	j := i + sz
+	lastStart := i
+	for j < len(s) {
+		rr, rsz := utf8.DecodeRuneInString(s[j:])
+		if !unicode.IsSpace(rr) {
+			break
+		}
+		lastStart = j
+		j += rsz
+	}
+	if j < len(s) && lastStart > i {
+		return lastStart
+	}
+	return j
 }
 
 func matchGPT2Contraction(s string) int {

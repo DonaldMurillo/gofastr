@@ -106,37 +106,17 @@ func DefaultConfig() *Config {
 // neither section is present. A malformed file, an unknown key or an unknown
 // rule is an error.
 func LoadConfig(root, explicit string) (*Config, error) {
-	var f settings.File
-	if explicit != "" {
-		var err error
-		if f, err = settings.Load(explicit); err != nil {
-			return nil, fmt.Errorf("read contracts config: %w", err)
-		}
-	} else {
-		found, ok, err := settings.Find(root, "contracts")
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			found, ok, err = settings.Find(root, "code_audit")
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				return DefaultConfig(), nil
-			}
-		}
-		f = found
+	f, ok, err := findConfigFile(root, explicit)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return DefaultConfig(), nil
 	}
 	cfg := DefaultConfig()
 	cfg.Path = f.Path
-	if section := f.Section("contracts"); section != nil {
-		if section.Kind != coreyaml.Map {
-			return nil, fmt.Errorf("%s:%d: contracts must be a map", f.Path, section.Line)
-		}
-		if err := cfg.applyNode(f.Path, section); err != nil {
-			return nil, err
-		}
+	if err := cfg.applyContractsSection(f); err != nil {
+		return nil, err
 	}
 	if codeAuditSec := f.Section("code_audit"); codeAuditSec != nil {
 		if err := cfg.applyCodeAuditLanes(f.Path, codeAuditSec); err != nil {
@@ -144,6 +124,34 @@ func LoadConfig(root, explicit string) (*Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func findConfigFile(root, explicit string) (settings.File, bool, error) {
+	if explicit != "" {
+		f, err := settings.Load(explicit)
+		if err != nil {
+			return settings.File{}, false, fmt.Errorf("read contracts config: %w", err)
+		}
+		return f, true, nil
+	}
+	for _, section := range []string{"contracts", "code_audit"} {
+		found, ok, err := settings.Find(root, section)
+		if err != nil || ok {
+			return found, ok, err
+		}
+	}
+	return settings.File{}, false, nil
+}
+
+func (c *Config) applyContractsSection(f settings.File) error {
+	section := f.Section("contracts")
+	if section == nil {
+		return nil
+	}
+	if section.Kind != coreyaml.Map {
+		return fmt.Errorf("%s:%d: contracts must be a map", f.Path, section.Line)
+	}
+	return c.applyNode(f.Path, section)
 }
 
 // applyCodeAuditLanes applies `code_audit.promote` (-> SeverityError) and

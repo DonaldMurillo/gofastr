@@ -14,35 +14,29 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 )
 
-// CodeAuditConfig is decoded from the `code_audit:` section of gofastr.settings.yml
-// or an explicit `--rules <file>` YAML document.
+// CodeAuditConfig holds settings decoded from `code_audit:` YAML.
 type CodeAuditConfig struct {
-	// Promote moves rules from the advisory `audit code` lane into blocking `verify` errors.
-	Promote []string `json:"promote,omitempty"`
-	// Demote moves rules from blocking `verify` errors into the advisory `audit code` lane.
-	Demote []string `json:"demote,omitempty"`
-	// ProtectedRoutePrefixes adds team-specific sensitive GET route prefixes requiring auth guards.
-	ProtectedRoutePrefixes []string `json:"protected_route_prefixes,omitempty"`
-	// RequireTestsFor lists path prefixes (e.g. "handlers/", "screens/") whose packages must have *_test.go files.
-	RequireTestsFor []string `json:"require_tests_for,omitempty"`
-	// Rules defines custom team recipe or hygiene rules evaluated deterministically over AST/source.
-	Rules []CustomCodeRule `json:"rules,omitempty"`
+	Promote                []string         `json:"promote,omitempty"`
+	Demote                 []string         `json:"demote,omitempty"`
+	ProtectedRoutePrefixes []string         `json:"protected_route_prefixes,omitempty"`
+	RequireTestsFor        []string         `json:"require_tests_for,omitempty"`
+	Rules                  []CustomCodeRule `json:"rules,omitempty"`
 }
 
-// CustomCodeRule defines one team-authored static hygiene or recipe rule in YAML.
+// CustomCodeRule defines one team-authored static hygiene or recipe rule.
 type CustomCodeRule struct {
 	ID            string   `json:"id"`
-	Kind          string   `json:"kind,omitempty"`     // recipe (default) | hygiene | security
-	Blocking      *bool    `json:"blocking,omitempty"` // default: false for recipe, true for security/hygiene
-	Files         []string `json:"files,omitempty"`    // optional path globs
+	Kind          string   `json:"kind,omitempty"`
+	Blocking      *bool    `json:"blocking,omitempty"`
+	Files         []string `json:"files,omitempty"`
 	ForbidImport  string   `json:"forbid_import,omitempty"`
 	ForbidPattern string   `json:"forbid_pattern,omitempty"`
-	Recipe        string   `json:"recipe,omitempty"` // canonical GoFastr recipe ID or package hint
+	Recipe        string   `json:"recipe,omitempty"`
 	Summary       string   `json:"summary,omitempty"`
 	Fix           string   `json:"fix,omitempty"`
 }
 
-// IsAdvisory reports whether findings from this custom rule stay in the advisory audit lane.
+// IsAdvisory reports whether findings from this custom rule stay in the advisory lane.
 func (r CustomCodeRule) IsAdvisory() bool {
 	if r.Blocking != nil {
 		return !*r.Blocking
@@ -60,11 +54,8 @@ func LoadConfigFromProject(startDir string) (*CodeAuditConfig, string, error) {
 		}
 	}
 	f, ok, err := settings.Find(startDir, "code_audit")
-	if err != nil {
+	if err != nil || !ok {
 		return nil, "", err
-	}
-	if !ok {
-		return nil, "", nil
 	}
 	sec := f.Section("code_audit")
 	if sec == nil {
@@ -86,22 +77,30 @@ func LoadConfigFile(path string) (*CodeAuditConfig, error) {
 	return ParseConfigYAML(path, raw)
 }
 
-// ParseConfigYAML parses and strictly validates a code_audit YAML document.
+// ParseConfigYAML parses and validates a code_audit YAML document.
 func ParseConfigYAML(name string, data []byte) (*CodeAuditConfig, error) {
-	root, err := coreyaml.Parse(string(data))
+	doc, err := coreyaml.Parse(string(data))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	if root == nil || root.Kind != coreyaml.Map {
-		return nil, fmt.Errorf("%s: code_audit document must be a YAML map", name)
+	section, label, err := unwrapCodeAuditRoot(doc, name)
+	if err != nil {
+		return nil, err
 	}
-	if sec, ok := root.Map["code_audit"]; ok {
-		if sec == nil {
-			return &CodeAuditConfig{}, nil
-		}
-		return decodeCodeAuditNode(sec, name+": code_audit")
+	if section == nil {
+		return &CodeAuditConfig{}, nil
 	}
-	return decodeCodeAuditNode(root, name)
+	return decodeCodeAuditNode(section, label)
+}
+
+func unwrapCodeAuditRoot(doc *coreyaml.Node, name string) (*coreyaml.Node, string, error) {
+	if doc == nil || doc.Kind != coreyaml.Map {
+		return nil, "", fmt.Errorf("%s: code_audit document must be a YAML map", name)
+	}
+	if sec, ok := doc.Map["code_audit"]; ok {
+		return sec, name + ": code_audit", nil
+	}
+	return doc, name, nil
 }
 
 var (
@@ -116,73 +115,83 @@ var (
 	}
 )
 
+func validateAllowedKeys(m map[string]*coreyaml.Node, allowed map[string]bool, ctx string) error {
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		if !allowed[k] {
+			return fmt.Errorf("%s: unknown key %q", ctx, k)
+		}
+	}
+	return nil
+}
+
 func decodeCodeAuditNode(node *coreyaml.Node, ctx string) (*CodeAuditConfig, error) {
 	m, err := coreyaml.ExpectMap(node, ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, k := range slices.Sorted(maps.Keys(m)) {
-		if !codeAuditKeys[k] {
-			return nil, fmt.Errorf("%s: unknown key %q", ctx, k)
-		}
+	if err := validateAllowedKeys(m, codeAuditKeys, ctx); err != nil {
+		return nil, err
 	}
 	out := &CodeAuditConfig{}
-	if v := m["promote"]; v != nil {
-		list, err := yamlStrings(v, ctx+".promote")
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range list {
-			if _, ok := contracts.LookupRule(id); !ok {
-				return nil, fmt.Errorf("%s.promote: unknown contract rule %q", ctx, id)
-			}
-		}
-		out.Promote = list
+	if out.Promote, err = decodeContractRuleList(m["promote"], ctx+".promote"); err != nil {
+		return nil, err
 	}
-	if v := m["demote"]; v != nil {
-		list, err := yamlStrings(v, ctx+".demote")
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range list {
-			if _, ok := contracts.LookupRule(id); !ok {
-				return nil, fmt.Errorf("%s.demote: unknown contract rule %q", ctx, id)
-			}
-		}
-		out.Demote = list
+	if out.Demote, err = decodeContractRuleList(m["demote"], ctx+".demote"); err != nil {
+		return nil, err
 	}
-	if v := m["protected_route_prefixes"]; v != nil {
-		list, err := yamlStrings(v, ctx+".protected_route_prefixes")
-		if err != nil {
-			return nil, err
-		}
-		out.ProtectedRoutePrefixes = list
+	if out.ProtectedRoutePrefixes, err = decodeOptionalStringList(m["protected_route_prefixes"], ctx+".protected_route_prefixes"); err != nil {
+		return nil, err
 	}
-	if v := m["require_tests_for"]; v != nil {
-		list, err := yamlStrings(v, ctx+".require_tests_for")
-		if err != nil {
-			return nil, err
-		}
-		out.RequireTestsFor = list
+	if out.RequireTestsFor, err = decodeOptionalStringList(m["require_tests_for"], ctx+".require_tests_for"); err != nil {
+		return nil, err
 	}
-	if rn := m["rules"]; rn != nil {
-		if rn.Kind != coreyaml.List {
-			return nil, fmt.Errorf("%s.rules must be a list", ctx)
-		}
-		seen := map[string]bool{}
-		for i, item := range rn.List {
-			r, err := decodeCustomCodeRule(item, fmt.Sprintf("%s.rules[%d]", ctx, i))
-			if err != nil {
-				return nil, err
-			}
-			if seen[r.ID] {
-				return nil, fmt.Errorf("%s.rules[%d]: duplicate rule id %q", ctx, i, r.ID)
-			}
-			seen[r.ID] = true
-			out.Rules = append(out.Rules, r)
-		}
+	if out.Rules, err = decodeCustomCodeRules(m["rules"], ctx); err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+func decodeContractRuleList(n *coreyaml.Node, label string) ([]string, error) {
+	list, err := decodeOptionalStringList(n, label)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range list {
+		if _, ok := contracts.LookupRule(id); !ok {
+			return nil, fmt.Errorf("%s: unknown contract rule %q", label, id)
+		}
+	}
+	return list, nil
+}
+
+func decodeOptionalStringList(n *coreyaml.Node, label string) ([]string, error) {
+	if n == nil {
+		return nil, nil
+	}
+	return decodeStringList(n, label)
+}
+
+func decodeCustomCodeRules(rn *coreyaml.Node, ctx string) ([]CustomCodeRule, error) {
+	if rn == nil {
+		return nil, nil
+	}
+	if rn.Kind != coreyaml.List {
+		return nil, fmt.Errorf("%s.rules must be a list", ctx)
+	}
+	seen := make(map[string]bool, len(rn.List))
+	rules := make([]CustomCodeRule, 0, len(rn.List))
+	for i, item := range rn.List {
+		r, err := decodeCustomCodeRule(item, fmt.Sprintf("%s.rules[%d]", ctx, i))
+		if err != nil {
+			return nil, err
+		}
+		if seen[r.ID] {
+			return nil, fmt.Errorf("%s.rules[%d]: duplicate rule id %q", ctx, i, r.ID)
+		}
+		seen[r.ID] = true
+		rules = append(rules, r)
+	}
+	return rules, nil
 }
 
 func decodeCustomCodeRule(node *coreyaml.Node, ctx string) (CustomCodeRule, error) {
@@ -190,44 +199,60 @@ func decodeCustomCodeRule(node *coreyaml.Node, ctx string) (CustomCodeRule, erro
 	if err != nil {
 		return CustomCodeRule{}, err
 	}
-	for _, k := range slices.Sorted(maps.Keys(m)) {
-		if !customCodeRuleKeys[k] {
-			return CustomCodeRule{}, fmt.Errorf("%s: unknown key %q", ctx, k)
-		}
-	}
-	r := CustomCodeRule{Kind: "recipe"}
-	id, err := yamlStr(m["id"], ctx+".id", true)
-	if err != nil {
+	if err := validateAllowedKeys(m, customCodeRuleKeys, ctx); err != nil {
 		return CustomCodeRule{}, err
 	}
-	r.ID = id
-	if m["kind"] != nil {
-		k, err := yamlStr(m["kind"], ctx+".kind", true)
-		if err != nil {
-			return CustomCodeRule{}, err
-		}
-		switch k {
-		case "recipe", "hygiene", "security":
-			r.Kind = k
-		default:
-			return CustomCodeRule{}, fmt.Errorf("%s.kind must be recipe, hygiene, or security", ctx)
-		}
+	r := CustomCodeRule{Kind: "recipe"}
+	if r.ID, err = decodeRequiredString(m["id"], ctx+".id"); err != nil {
+		return CustomCodeRule{}, err
 	}
-	if m["blocking"] != nil {
-		b, err := coreyaml.BoolValue(m["blocking"], ctx+".blocking")
-		if err != nil {
-			return CustomCodeRule{}, err
-		}
-		r.Blocking = &b
+	if r.Kind, err = decodeCustomRuleKind(m["kind"], ctx); err != nil {
+		return CustomCodeRule{}, err
 	}
-	if m["files"] != nil {
-		list, err := yamlStrings(m["files"], ctx+".files")
-		if err != nil {
-			return CustomCodeRule{}, err
-		}
-		r.Files = list
+	if r.Blocking, err = decodeOptionalBool(m["blocking"], ctx+".blocking"); err != nil {
+		return CustomCodeRule{}, err
 	}
-	for _, pair := range []struct {
+	if r.Files, err = decodeOptionalStringList(m["files"], ctx+".files"); err != nil {
+		return CustomCodeRule{}, err
+	}
+	if err := decodeRuleTextFields(m, ctx, &r); err != nil {
+		return CustomCodeRule{}, err
+	}
+	if err := validateCustomCodeRule(r, ctx); err != nil {
+		return CustomCodeRule{}, err
+	}
+	return r, nil
+}
+
+func decodeCustomRuleKind(n *coreyaml.Node, ctx string) (string, error) {
+	if n == nil {
+		return "recipe", nil
+	}
+	k, err := decodeRequiredString(n, ctx+".kind")
+	if err != nil {
+		return "", err
+	}
+	switch k {
+	case "recipe", "hygiene", "security":
+		return k, nil
+	default:
+		return "", fmt.Errorf("%s.kind must be recipe, hygiene, or security", ctx)
+	}
+}
+
+func decodeOptionalBool(n *coreyaml.Node, label string) (*bool, error) {
+	if n == nil {
+		return nil, nil
+	}
+	b, err := coreyaml.BoolValue(n, label)
+	if err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
+func decodeRuleTextFields(m map[string]*coreyaml.Node, ctx string, r *CustomCodeRule) error {
+	fields := []struct {
 		key string
 		dst *string
 	}{
@@ -236,57 +261,65 @@ func decodeCustomCodeRule(node *coreyaml.Node, ctx string) (CustomCodeRule, erro
 		{"recipe", &r.Recipe},
 		{"summary", &r.Summary},
 		{"fix", &r.Fix},
-	} {
-		if m[pair.key] != nil {
-			s, err := yamlStr(m[pair.key], ctx+"."+pair.key, false)
-			if err != nil {
-				return CustomCodeRule{}, err
-			}
-			*pair.dst = strings.TrimSpace(s)
-		}
 	}
+	for _, f := range fields {
+		s, err := decodeOptionalString(m[f.key], ctx+"."+f.key)
+		if err != nil {
+			return err
+		}
+		*f.dst = strings.TrimSpace(s)
+	}
+	return nil
+}
+
+func validateCustomCodeRule(r CustomCodeRule, ctx string) error {
 	if r.ForbidImport == "" && r.ForbidPattern == "" {
-		return CustomCodeRule{}, fmt.Errorf("%s: custom rule must set forbid_import or forbid_pattern", ctx)
+		return fmt.Errorf("%s: custom rule must set forbid_import or forbid_pattern", ctx)
 	}
 	if r.ForbidPattern != "" {
 		if _, err := regexp.Compile(r.ForbidPattern); err != nil {
-			return CustomCodeRule{}, fmt.Errorf("%s.forbid_pattern: invalid regex: %w", ctx, err)
+			return fmt.Errorf("%s.forbid_pattern: invalid regex: %w", ctx, err)
 		}
 	}
-	return r, nil
+	return nil
 }
 
-func yamlStr(n *coreyaml.Node, label string, required bool) (string, error) {
+func decodeRequiredString(n *coreyaml.Node, label string) (string, error) {
 	if n == nil {
-		if required {
-			return "", fmt.Errorf("%s is required", label)
-		}
-		return "", nil
+		return "", fmt.Errorf("%s is required", label)
 	}
-	if n.Kind != coreyaml.Scalar {
-		return "", fmt.Errorf("%s must be a string", label)
+	s, err := decodeOptionalString(n, label)
+	if err != nil {
+		return "", err
 	}
-	s, ok := n.Value.(string)
-	if !ok {
-		return "", fmt.Errorf("%s must be a string", label)
-	}
-	if required && strings.TrimSpace(s) == "" {
+	if strings.TrimSpace(s) == "" {
 		return "", fmt.Errorf("%s must not be empty", label)
 	}
 	return s, nil
 }
 
-func yamlStrings(n *coreyaml.Node, label string) ([]string, error) {
+func decodeOptionalString(n *coreyaml.Node, label string) (string, error) {
+	if n == nil {
+		return "", nil
+	}
+	s, ok := n.Value.(string)
+	if n.Kind != coreyaml.Scalar || !ok {
+		return "", fmt.Errorf("%s must be a string", label)
+	}
+	return s, nil
+}
+
+func decodeStringList(n *coreyaml.Node, label string) ([]string, error) {
 	if n == nil || n.Kind != coreyaml.List {
 		return nil, fmt.Errorf("%s must be a list of strings", label)
 	}
-	out := make([]string, 0, len(n.List))
+	out := make([]string, len(n.List))
 	for i, item := range n.List {
-		s, err := yamlStr(item, fmt.Sprintf("%s[%d]", label, i), true)
+		s, err := decodeRequiredString(item, fmt.Sprintf("%s[%d]", label, i))
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, strings.TrimSpace(s))
+		out[i] = strings.TrimSpace(s)
 	}
 	return out, nil
 }

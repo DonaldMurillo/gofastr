@@ -8,15 +8,13 @@ import (
 	"strings"
 )
 
-// AuditPromptVersion identifies the canonical wire format shared across Go serving,
-// synthetic data generation, and Colab evaluation (single source of truth).
+// AuditPromptVersion identifies the canonical wire format shared across serving and training.
 const AuditPromptVersion = "audit-prompt-v1"
 
 // AuditOutputVersion identifies the strict 4-tag local neural output format.
 const AuditOutputVersion = "audit-output-v1"
 
-// SystemPrompt is the constant system instruction used for KV-cache prefix warmup
-// during local GGUF inference and identical in Colab LoRA training.
+// SystemPrompt is the constant system instruction used for KV-cache prefix warmup.
 const SystemPrompt = "Audit the masked GoFastr UI layout snapshot in audit-prompt-v1 and reply in strict audit-output-v1 format (PASS:, ISSUE:, PROBE:, or ESCALATE:) citing only provided $NODEk slots and measured metrics."
 
 // NodeMask maps deterministic indexed slots ($NODE0, $ROUTE0) back to live DOM metadata.
@@ -40,12 +38,7 @@ func (m *NodeMask) LookupNode(slot string) (LayoutNode, int, bool) {
 	return m.Nodes[idx], idx, true
 }
 
-// MaskLayoutSnapshot deterministically masks a PageSnapshot into a compact
-// audit-prompt-v1 string and returns the unmasking table.
-//
-// Only structurally salient nodes (up to maxNodes=24, prioritizing offenders,
-// sidebar, header, filter/search controls, forms, and primary content) are
-// serialized so prompts stay within ~120-280 tokens for fast 360M CPU inference.
+// MaskLayoutSnapshot deterministically masks a PageSnapshot into audit-prompt-v1 text and a NodeMask.
 func MaskLayoutSnapshot(snap *PageSnapshot) (string, *NodeMask) {
 	mask := &NodeMask{
 		RouteSlot:   "$ROUTE0",
@@ -63,114 +56,85 @@ func MaskLayoutSnapshot(snap *PageSnapshot) (string, *NodeMask) {
 	}
 
 	var b strings.Builder
-	pageKind := snap.Context.PageKind
-	if pageKind == "" {
-		pageKind = "custom"
-	}
-	fmt.Fprintf(&b, "ROUTE: %s kind=%s", mask.RouteSlot, pageKind)
+	writeMaskHeader(&b, snap, mask)
+	writeMaskTelemetry(&b, snap, mask)
+	writeMaskShifts(&b, snap.Shifts, mask)
+	writeMaskNodes(&b, snap.Nodes, selected)
+	return strings.TrimRight(b.String(), "\n"), mask
+}
+
+func writeMaskHeader(b *strings.Builder, snap *PageSnapshot, mask *NodeMask) {
+	pageKind := nonEmpty(snap.Context.PageKind, "custom")
+	fmt.Fprintf(b, "ROUTE: %s kind=%s", mask.RouteSlot, pageKind)
 	if snap.Context.EntityName != "" {
-		fmt.Fprintf(&b, " entity=yes")
+		b.WriteString(" entity=yes")
 	}
 	b.WriteByte('\n')
-
-	fmt.Fprintf(&b, "VIEWPORT: %s %dx%d mobile=%t scheme=%s\n",
+	fmt.Fprintf(b, "VIEWPORT: %s %dx%d mobile=%t scheme=%s\n",
 		snap.Viewport.Name, snap.Viewport.Width, snap.Viewport.Height, snap.Viewport.Mobile, snap.Scheme)
+}
 
-	// Overflow telemetry line
-	offSlot := "none"
-	if s, ok := mask.IndexToSlot[snap.Overflow.OffenderIdx]; ok {
-		offSlot = s
-	}
-	fmt.Fprintf(&b, "OVERFLOW: doc_px=%.0f offender=%s\n", math.Round(snap.Overflow.OverflowPx), offSlot)
+func writeMaskTelemetry(b *strings.Builder, snap *PageSnapshot, mask *NodeMask) {
+	fmt.Fprintf(b, "OVERFLOW: doc_px=%.0f offender=%s\n",
+		math.Round(snap.Overflow.OverflowPx), lookupFirstSlot(mask, snap.Overflow.OffenderIdx))
 
-	// Sidebar telemetry line
 	if snap.Sidebar.Present {
-		sbSlot := "none"
-		if s, ok := mask.IndexToSlot[snap.Sidebar.NodeIdx]; ok {
-			sbSlot = s
-		}
-		fmt.Fprintf(&b, "SIDEBAR: node=%s pos=%s scroll_dy=%.0f vis_after=%.2f lost=%t indep=%t\n",
-			sbSlot, nonEmpty(snap.Sidebar.Position, "static"), snap.Sidebar.ScrollDeltaY,
+		fmt.Fprintf(b, "SIDEBAR: node=%s pos=%s scroll_dy=%.0f vis_after=%.2f lost=%t indep=%t\n",
+			lookupFirstSlot(mask, snap.Sidebar.NodeIdx), nonEmpty(snap.Sidebar.Position, "static"), snap.Sidebar.ScrollDeltaY,
 			snap.Sidebar.VisibleRatioAfter, snap.Sidebar.ScrolledOutOfView, snap.Sidebar.IndependentScroller)
 	} else {
 		b.WriteString("SIDEBAR: none\n")
 	}
 
-	// Hierarchy telemetry line
-	primarySlot := "none"
-	if s, ok := mask.IndexToSlot[snap.Hierarchy.PrimaryContentIdx]; ok {
-		primarySlot = s
-	}
-	filterSlot := "none"
-	if s, ok := mask.IndexToSlot[snap.Hierarchy.FilterContainerIdx]; ok {
-		filterSlot = s
-	}
-	fmt.Fprintf(&b, "HIERARCHY: bands=%d fold=%.2f ctrl_h=%.0f primary=%s primary_y=%.0f filter=%s search=%d filters=%d forms=%d data=%t orphans=%d tiny_touch=%d ios_zoom=%d\n",
-		snap.Hierarchy.ControlBandsAbove,
-		snap.Hierarchy.ControlsFoldRatio,
-		snap.Hierarchy.ControlsHeightPx,
-		primarySlot,
-		snap.Hierarchy.PrimaryContentTop,
-		filterSlot,
-		snap.Hierarchy.SearchControlCount,
-		snap.Hierarchy.FilterControlCount,
-		snap.Hierarchy.FormControlCount,
-		snap.Hierarchy.HasDataDisplay,
-		snap.Hierarchy.OrphanWrapCount,
-		snap.Hierarchy.TinyTouchTargetCount,
-		snap.Hierarchy.IOSZoomInputCount,
+	h := snap.Hierarchy
+	fmt.Fprintf(b, "HIERARCHY: bands=%d fold=%.2f ctrl_h=%.0f primary=%s primary_y=%.0f filter=%s search=%d filters=%d forms=%d data=%t orphans=%d tiny_touch=%d ios_zoom=%d\n",
+		h.ControlBandsAbove, h.ControlsFoldRatio, h.ControlsHeightPx,
+		lookupFirstSlot(mask, h.PrimaryContentIdx), h.PrimaryContentTop,
+		lookupFirstSlot(mask, h.FilterContainerIdx),
+		h.SearchControlCount, h.FilterControlCount, h.FormControlCount,
+		h.HasDataDisplay, h.OrphanWrapCount, h.TinyTouchTargetCount, h.IOSZoomInputCount,
 	)
 
-	fmt.Fprintf(&b, "GEOMETRY: crushed=%d occlusions=%d overlay=%.2f squeezed_in=%d desk_clip=%.0f desk_clip_act=%t text_clip=%d\n",
-		snap.Hierarchy.CrushedTextCount,
-		snap.Hierarchy.OcclusionCount,
-		snap.Hierarchy.OverlayCoverageRatio,
-		snap.Hierarchy.SqueezedInputCount,
-		math.Round(snap.Hierarchy.DesktopTableClipPx),
-		snap.Hierarchy.DesktopTableClipActs,
-		snap.Hierarchy.TextClipCount,
+	fmt.Fprintf(b, "GEOMETRY: crushed=%d occlusions=%d overlay=%.2f squeezed_in=%d desk_clip=%.0f desk_clip_act=%t text_clip=%d\n",
+		h.CrushedTextCount, h.OcclusionCount, h.OverlayCoverageRatio,
+		h.SqueezedInputCount, math.Round(h.DesktopTableClipPx), h.DesktopTableClipActs, h.TextClipCount,
 	)
+}
 
-	// Shift telemetry lines (sorted deterministically)
-	if len(snap.Shifts) > 0 {
-		for _, sh := range snap.Shifts {
-			trigSlot := "none"
-			if s, ok := mask.IndexToSlot[sh.TriggerNodeIdx]; ok {
-				trigSlot = s
-			}
-			shSlot := "none"
-			if s, ok := mask.IndexToSlot[sh.ShiftedNodeIdx]; ok {
-				shSlot = s
-			}
-			fmt.Fprintf(&b, "SHIFT: action=%s trigger=%s shifted=%s cls=%.3f max_px=%.0f feedback=%t\n",
-				sh.ActionKind, trigSlot, shSlot, sh.CLSScore, sh.MaxShiftPx, sh.FeedbackAppeared)
-		}
-	} else {
+func writeMaskShifts(b *strings.Builder, shifts []ShiftMeasurement, mask *NodeMask) {
+	if len(shifts) == 0 {
 		b.WriteString("SHIFT: none\n")
+		return
 	}
+	for _, sh := range shifts {
+		fmt.Fprintf(b, "SHIFT: action=%s trigger=%s shifted=%s cls=%.3f max_px=%.0f feedback=%t\n",
+			sh.ActionKind, lookupFirstSlot(mask, sh.TriggerNodeIdx), lookupFirstSlot(mask, sh.ShiftedNodeIdx),
+			sh.CLSScore, sh.MaxShiftPx, sh.FeedbackAppeared)
+	}
+}
 
-	// Masked structural layout nodes
+func writeMaskNodes(b *strings.Builder, nodes []LayoutNode, selected []int) {
 	b.WriteString("NODES:\n")
 	for slotNum, idx := range selected {
-		n := snap.Nodes[idx]
-		slot := fmt.Sprintf("$NODE%d", slotNum)
-		kind := nonEmpty(n.Kind, n.Tag)
-		fmt.Fprintf(&b, "  %s tag=%s kind=%s box=%.0f,%.0f,%.0f,%.0f",
-			slot, n.Tag, kind,
+		n := nodes[idx]
+		fmt.Fprintf(b, "  $NODE%d tag=%s kind=%s box=%.0f,%.0f,%.0f,%.0f",
+			slotNum, n.Tag, nonEmpty(n.Kind, n.Tag),
 			math.Round(n.Rect.X), math.Round(n.Rect.Y), math.Round(n.Rect.Width), math.Round(n.Rect.Height))
 		if n.Position != "" && n.Position != "static" {
-			fmt.Fprintf(&b, " pos=%s", n.Position)
+			fmt.Fprintf(b, " pos=%s", n.Position)
 		}
 		if n.InScrollStrip {
 			b.WriteString(" scroll_strip=true")
 		}
-		if n.FontSize > 0 && (n.Tag == "input" || n.Tag == "select" || n.Tag == "textarea") {
-			fmt.Fprintf(&b, " font=%.0f", n.FontSize)
+		if n.FontSize > 0 && isFormFieldTag(n.Tag) {
+			fmt.Fprintf(b, " font=%.0f", n.FontSize)
 		}
 		b.WriteByte('\n')
 	}
+}
 
-	return strings.TrimRight(b.String(), "\n"), mask
+func isFormFieldTag(tag string) bool {
+	return tag == "input" || tag == "select" || tag == "textarea"
 }
 
 // FormatAuditPrompt wraps MaskLayoutSnapshot and returns the canonical prompt text.
@@ -183,72 +147,89 @@ func selectSalientNodes(snap *PageSnapshot, maxNodes int) []int {
 	if len(snap.Nodes) == 0 {
 		return nil
 	}
+	priority := scoreSalientNodePriorities(snap)
+	indices := make([]int, len(snap.Nodes))
+	for i := range snap.Nodes {
+		indices[i] = i
+	}
+	sortIndicesByPriority(indices, priority, snap.Nodes)
+	if len(indices) > maxNodes {
+		indices = indices[:maxNodes]
+	}
+	sortIndicesByReadingOrder(indices, snap.Nodes)
+	return indices
+}
+
+func scoreSalientNodePriorities(snap *PageSnapshot) map[int]int {
 	priority := make(map[int]int)
 	bump := func(idx, score int) {
 		if idx >= 0 && idx < len(snap.Nodes) && score > priority[idx] {
 			priority[idx] = score
 		}
 	}
-	bump(snap.Overflow.OffenderIdx, 100)
-	if snap.Hierarchy.CrushedTextCount > 0 {
-		bump(snap.Hierarchy.FirstCrushedTextIdx, 97)
-	}
-	if snap.Hierarchy.OcclusionCount > 0 || snap.Hierarchy.OverlayCoverageRatio >= 0.12 {
-		bump(snap.Hierarchy.FirstOcclusionIdx, 96)
-	}
-	bump(snap.Sidebar.NodeIdx, 95)
-	bump(snap.Hierarchy.PrimaryContentIdx, 90)
-	bump(snap.Hierarchy.FilterContainerIdx, 88)
-	if snap.Hierarchy.SqueezedInputCount > 0 {
-		bump(snap.Hierarchy.FirstSqueezedInputIdx, 87)
-	}
-	bump(snap.Hierarchy.FirstOrphanIdx, 86)
-	if snap.Hierarchy.DesktopTableClipPx >= 24 {
-		bump(snap.Hierarchy.DesktopTableClipIdx, 85)
-	}
-	bump(snap.Hierarchy.FirstTinyTargetIdx, 84)
-	bump(snap.Hierarchy.FirstIOSZoomIdx, 82)
-	if snap.Hierarchy.TextClipCount > 0 {
-		bump(snap.Hierarchy.FirstTextClipIdx, 80)
-	}
+	bumpHierarchyPriorities(snap, bump)
 	for _, sh := range snap.Shifts {
 		bump(sh.TriggerNodeIdx, 92)
 		bump(sh.ShiftedNodeIdx, 94)
 	}
 	for i, n := range snap.Nodes {
-		switch n.Kind {
-		case "sidebar", "main", "table", "list", "filter", "search":
-			bump(i, 70)
-		case "header", "nav", "form", "banner":
-			bump(i, 60)
-		case "button", "input", "select":
-			bump(i, 45)
-		default:
-			bump(i, 20)
-		}
+		bump(i, baseKindPriority(n.Kind))
 	}
+	return priority
+}
 
-	indices := make([]int, len(snap.Nodes))
-	for i := range snap.Nodes {
-		indices[i] = i
+func bumpHierarchyPriorities(snap *PageSnapshot, bump func(idx, score int)) {
+	h := snap.Hierarchy
+	bump(snap.Overflow.OffenderIdx, 100)
+	bumpIf(h.CrushedTextCount > 0, h.FirstCrushedTextIdx, 97, bump)
+	bumpIf(h.OcclusionCount > 0 || h.OverlayCoverageRatio >= 0.12, h.FirstOcclusionIdx, 96, bump)
+	bump(snap.Sidebar.NodeIdx, 95)
+	bump(h.PrimaryContentIdx, 90)
+	bump(h.FilterContainerIdx, 88)
+	bumpIf(h.SqueezedInputCount > 0, h.FirstSqueezedInputIdx, 87, bump)
+	bump(h.FirstOrphanIdx, 86)
+	bumpIf(h.DesktopTableClipPx >= 24, h.DesktopTableClipIdx, 85, bump)
+	bump(h.FirstTinyTargetIdx, 84)
+	bump(h.FirstIOSZoomIdx, 82)
+	bumpIf(h.TextClipCount > 0, h.FirstTextClipIdx, 80, bump)
+}
+
+func bumpIf(cond bool, idx, score int, bump func(idx, score int)) {
+	if cond {
+		bump(idx, score)
 	}
+}
+
+func baseKindPriority(kind string) int {
+	switch kind {
+	case "sidebar", "main", "table", "list", "filter", "search":
+		return 70
+	case "header", "nav", "form", "banner":
+		return 60
+	case "button", "input", "select":
+		return 45
+	default:
+		return 20
+	}
+}
+
+func sortIndicesByPriority(indices []int, priority map[int]int, nodes []LayoutNode) {
 	sort.SliceStable(indices, func(a, b int) bool {
 		pa, pb := priority[indices[a]], priority[indices[b]]
 		if pa != pb {
 			return pa > pb
 		}
-		na, nb := snap.Nodes[indices[a]], snap.Nodes[indices[b]]
+		na, nb := nodes[indices[a]], nodes[indices[b]]
 		if na.Rect.Y != nb.Rect.Y {
 			return na.Rect.Y < nb.Rect.Y
 		}
 		return na.Rect.X < nb.Rect.X
 	})
-	if len(indices) > maxNodes {
-		indices = indices[:maxNodes]
-	}
-	// Re-sort selected slice in top-to-bottom reading order for stable prompt positions.
+}
+
+func sortIndicesByReadingOrder(indices []int, nodes []LayoutNode) {
 	sort.SliceStable(indices, func(a, b int) bool {
-		na, nb := snap.Nodes[indices[a]], snap.Nodes[indices[b]]
+		na, nb := nodes[indices[a]], nodes[indices[b]]
 		if math.Abs(na.Rect.Y-nb.Rect.Y) > 4 {
 			return na.Rect.Y < nb.Rect.Y
 		}
@@ -257,7 +238,6 @@ func selectSalientNodes(snap *PageSnapshot, maxNodes int) []int {
 		}
 		return indices[a] < indices[b]
 	})
-	return indices
 }
 
 // OutputTag is the strict 4-tag protocol for audit-output-v1.
@@ -280,7 +260,7 @@ type ParsedIssue struct {
 
 // ParsedProbe is one constrained browser action emitted under PROBE:.
 type ParsedProbe struct {
-	Op       string // CLICK | FILL | SUBMIT | SCROLL | TOGGLE
+	Op       string
 	NodeSlot string
 	Arg      string
 }
@@ -293,19 +273,7 @@ type ParsedAuditOutput struct {
 	Probes []ParsedProbe
 }
 
-// ParseAuditOutput parses strict audit-output-v1 responses.
-//
-// Supported forms:
-//
-//	PASS: <reason>
-//
-//	ISSUE:
-//	rule=<rule_id> node=<$NODEk|none> severity=<high|medium|low> reason=<short text>
-//
-//	PROBE:
-//	<FILL|SUBMIT|CLICK|SCROLL|TOGGLE> <$NODEk> [arg]
-//
-//	ESCALATE: <reason>
+// ParseAuditOutput parses strict audit-output-v1 responses (PASS, ISSUE, PROBE, ESCALATE).
 func ParseAuditOutput(raw string) (ParsedAuditOutput, error) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
@@ -320,81 +288,70 @@ func ParseAuditOutput(raw string) (ParsedAuditOutput, error) {
 			Tag:    TagPass,
 			Reason: strings.TrimSpace(strings.TrimPrefix(head, "PASS:")),
 		}, nil
-
 	case strings.HasPrefix(head, "ESCALATE:"):
-		reason := strings.TrimSpace(strings.TrimPrefix(head, "ESCALATE:"))
-		if reason == "" && len(lines) > 1 {
-			reason = strings.TrimSpace(lines[1])
-		}
-		if reason == "" {
-			return ParsedAuditOutput{}, fmt.Errorf("ESCALATE requires a reason")
-		}
-		return ParsedAuditOutput{
-			Tag:    TagEscalate,
-			Reason: reason,
-		}, nil
-
+		return parseEscalateOutput(head, lines[1:])
 	case strings.HasPrefix(head, "ISSUE:"):
-		var issues []ParsedIssue
-		inline := strings.TrimSpace(strings.TrimPrefix(head, "ISSUE:"))
-		if inline != "" {
-			iss, err := parseIssueLine(inline)
-			if err != nil {
-				return ParsedAuditOutput{}, err
-			}
-			issues = append(issues, iss)
-		}
-		for _, ln := range lines[1:] {
-			ln = strings.TrimSpace(ln)
-			if ln == "" {
-				continue
-			}
-			ln = strings.TrimPrefix(ln, "ISSUE:")
-			ln = strings.TrimSpace(ln)
-			iss, err := parseIssueLine(ln)
-			if err != nil {
-				return ParsedAuditOutput{}, err
-			}
-			issues = append(issues, iss)
-		}
-		if len(issues) == 0 {
-			return ParsedAuditOutput{}, fmt.Errorf("ISSUE block contained no issue lines")
+		issues, err := parseAuditBlock(head, "ISSUE:", "ISSUE:", "ISSUE block contained no issue lines", lines[1:], parseIssueLine)
+		if err != nil {
+			return ParsedAuditOutput{}, err
 		}
 		return ParsedAuditOutput{Tag: TagIssue, Issues: issues}, nil
-
 	case strings.HasPrefix(head, "PROBE:"):
-		var probes []ParsedProbe
-		inline := strings.TrimSpace(strings.TrimPrefix(head, "PROBE:"))
-		if inline != "" {
-			p, err := parseProbeLine(inline)
-			if err != nil {
-				return ParsedAuditOutput{}, err
-			}
-			probes = append(probes, p)
-		}
-		for _, ln := range lines[1:] {
-			ln = strings.TrimSpace(ln)
-			if ln == "" {
-				continue
-			}
-			p, err := parseProbeLine(ln)
-			if err != nil {
-				return ParsedAuditOutput{}, err
-			}
-			probes = append(probes, p)
-		}
-		if len(probes) == 0 {
-			return ParsedAuditOutput{}, fmt.Errorf("PROBE block contained no action lines")
+		probes, err := parseAuditBlock(head, "PROBE:", "", "PROBE block contained no action lines", lines[1:], parseProbeLine)
+		if err != nil {
+			return ParsedAuditOutput{}, err
 		}
 		return ParsedAuditOutput{Tag: TagProbe, Probes: probes}, nil
-
 	default:
 		return ParsedAuditOutput{}, fmt.Errorf("unexpected audit-output-v1 header %q", head)
 	}
 }
 
+func parseEscalateOutput(head string, rest []string) (ParsedAuditOutput, error) {
+	reason := strings.TrimSpace(strings.TrimPrefix(head, "ESCALATE:"))
+	if reason == "" && len(rest) > 0 {
+		reason = strings.TrimSpace(rest[0])
+	}
+	if reason == "" {
+		return ParsedAuditOutput{}, fmt.Errorf("ESCALATE requires a reason")
+	}
+	return ParsedAuditOutput{Tag: TagEscalate, Reason: reason}, nil
+}
+
+func parseAuditBlock[T any](head, prefix, stripPrefix, emptyErr string, rest []string, parse func(string) (T, error)) ([]T, error) {
+	var out []T
+	for _, ln := range collectBlockLines(strings.TrimPrefix(head, prefix), rest, stripPrefix) {
+		item, err := parse(ln)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s", emptyErr)
+	}
+	return out, nil
+}
+
+func collectBlockLines(inline string, rest []string, stripPrefix string) []string {
+	var out []string
+	if s := strings.TrimSpace(inline); s != "" {
+		out = append(out, s)
+	}
+	for _, ln := range rest {
+		ln = strings.TrimSpace(ln)
+		if ln == "" {
+			continue
+		}
+		if stripPrefix != "" {
+			ln = strings.TrimSpace(strings.TrimPrefix(ln, stripPrefix))
+		}
+		out = append(out, ln)
+	}
+	return out
+}
+
 func parseIssueLine(line string) (ParsedIssue, error) {
-	// Format: rule=<id> node=<$NODEk|none> severity=<high|medium|low> reason=<rest>
 	var out ParsedIssue
 	reasonIdx := strings.Index(line, "reason=")
 	head := line

@@ -211,3 +211,24 @@ Coding agents connected to `gofastr dev mcp` can call:
   automatically applying `ui_audit:` rules and Taste Profile settings from
   `gofastr.settings.yml`.
 
+## Common mistakes
+
+- **Skipping `--dir` when running against a local dev server**: passing only `--url`
+  disables GoFastr MCP introspection (`app_pages`, `app_entities`, `dev_session`),
+  falling back to `/sitemap.xml` and `/` instead of auditing authenticated routes.
+  Pass `--dir .` (or both `--dir . --url ...`) when auditing a GoFastr app.
+- **Treating advisory `audit code` or taste findings as hard CI blockers**:
+  optional best-practice recipes (`GOFASTR2007`–`2013`) and taste scores default to
+  advisory (exit `0`). Promote individual rules to blocking errors explicitly via
+  `contracts.rules` or `code_audit.promote` in `gofastr.settings.yml` rather than
+  turning every suggestion into a build break.
+- **Hand-rolling HTML/CSS or auth instead of checking recipes first**: run
+  `gofastr audit code recipes [topic]` (or MCP `dev_recipes`) before adding a new
+  feature so screens, auth, tenant isolation, and middleware stay on GoFastr's
+  first-class surfaces.
+- **Supplying `--vision-url` without `--vision-head`**: image embeddings require a
+  trained linear probe JSON (`--vision-head` or `GOFASTR_AUDIT_VISION_HEAD`) to
+  produce calibrated visual taste scores; omitting it exits with status `2` instead
+  of silently ignoring the flag.
+
+

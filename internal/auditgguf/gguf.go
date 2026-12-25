@@ -1,9 +1,4 @@
-// Package auditgguf implements a zero-dependency, pure-Go GGUF v3 Q8_0 inference
-// engine for the local GoFastr local S1 UI layout auditor.
-//
-// It supports Llama-family transformer weights stored in F32 (type 0) and Q8_0
-// (type 8) with GPT-2 / SmolLM byte-level BPE tokenization loaded directly
-// from GGUF metadata, with no CGo or external runtime dependencies.
+// Package auditgguf implements a pure-Go GGUF v2/v3 inference engine for local GoFastr S1 auditing.
 package auditgguf
 
 import (
@@ -20,20 +15,16 @@ const (
 	ggufMagic      = "GGUF"
 	ggufDefaultAln = uint64(32)
 
-	// GGML tensor element types supported by this runner.
 	GGMLTypeF32  uint32 = 0
 	GGMLTypeQ4_0 uint32 = 2
 	GGMLTypeQ8_0 uint32 = 8
 
-	// Q8_0 block layout: 2-byte IEEE-754 float16 scale + 32 int8 quants = 34 bytes.
 	q8BlockSize  = 32
 	q8BlockBytes = 34
-	// Q4_0 block layout: 2-byte IEEE-754 float16 scale + 16 packed uint4 bytes = 18 bytes.
 	q4BlockSize  = 32
 	q4BlockBytes = 18
 )
 
-// GGUF value type tags defined by the GGUF v2/v3 specification.
 const (
 	ggufValUint8   uint32 = 0
 	ggufValInt8    uint32 = 1
@@ -55,12 +46,11 @@ type TensorInfo struct {
 	Name   string
 	Dims   []uint64
 	Type   uint32
-	Offset uint64 // byte offset relative to DataOffset
-	Data   []byte // slice into GGUFFile.raw
+	Offset uint64
+	Data   []byte
 }
 
-// GGUFFile holds parsed GGUF v2/v3 metadata and tensor slices backed by a single
-// in-memory byte buffer.
+// GGUFFile holds parsed GGUF v2/v3 metadata and tensor slices backed by one byte buffer.
 type GGUFFile struct {
 	Version    uint32
 	KV         map[string]any
@@ -80,32 +70,74 @@ func ReadGGUFFile(path string) (*GGUFFile, error) {
 
 // ParseGGUF parses an in-memory GGUF v2/v3 byte buffer.
 func ParseGGUF(raw []byte) (*GGUFFile, error) {
+	r, version, nTensors, nKV, err := parseGGUFHeader(raw)
+	if err != nil {
+		return nil, err
+	}
+	kv, err := readGGUFKVMap(r, nKV)
+	if err != nil {
+		return nil, err
+	}
+	infos, err := readGGUFTensorInfos(r, nTensors)
+	if err != nil {
+		return nil, err
+	}
+
+	alignment := ggufDefaultAln
+	if v, ok := kv["general.alignment"]; ok {
+		if a, ok := asUint64(v); ok && a > 0 {
+			alignment = a
+		}
+	}
+	headerEnd := uint64(len(raw)) - uint64(r.Len())
+	dataOffset := alignUp(headerEnd, alignment)
+	if dataOffset > uint64(len(raw)) {
+		return nil, fmt.Errorf("gguf: data offset %d exceeds file size %d", dataOffset, len(raw))
+	}
+
+	tensors, err := bindGGUFTensorData(raw, dataOffset, infos)
+	if err != nil {
+		return nil, err
+	}
+	return &GGUFFile{
+		Version:    version,
+		KV:         kv,
+		Tensors:    tensors,
+		DataOffset: dataOffset,
+		raw:        raw,
+	}, nil
+}
+
+func parseGGUFHeader(raw []byte) (*bytes.Reader, uint32, uint64, uint64, error) {
 	if len(raw) < 24 {
-		return nil, errors.New("gguf: file too short")
+		return nil, 0, 0, 0, errors.New("gguf: file too short")
 	}
 	if string(raw[:4]) != ggufMagic {
-		return nil, fmt.Errorf("gguf: invalid magic %q", string(raw[:4]))
+		return nil, 0, 0, 0, fmt.Errorf("gguf: invalid magic %q", string(raw[:4]))
 	}
 	r := bytes.NewReader(raw[4:])
 
 	var version uint32
 	var nTensors, nKV uint64
 	if err := binary.Read(r, binary.LittleEndian, &version); err != nil {
-		return nil, fmt.Errorf("gguf: read version: %w", err)
+		return nil, 0, 0, 0, fmt.Errorf("gguf: read version: %w", err)
 	}
 	if version != 2 && version != 3 {
-		return nil, fmt.Errorf("gguf: unsupported version %d (want 2 or 3)", version)
+		return nil, 0, 0, 0, fmt.Errorf("gguf: unsupported version %d (want 2 or 3)", version)
 	}
 	if err := binary.Read(r, binary.LittleEndian, &nTensors); err != nil {
-		return nil, fmt.Errorf("gguf: read tensor count: %w", err)
+		return nil, 0, 0, 0, fmt.Errorf("gguf: read tensor count: %w", err)
 	}
 	if err := binary.Read(r, binary.LittleEndian, &nKV); err != nil {
-		return nil, fmt.Errorf("gguf: read kv count: %w", err)
+		return nil, 0, 0, 0, fmt.Errorf("gguf: read kv count: %w", err)
 	}
 	if nKV > 1<<20 || nTensors > 1<<20 {
-		return nil, fmt.Errorf("gguf: implausible header counts (tensors=%d kv=%d)", nTensors, nKV)
+		return nil, 0, 0, 0, fmt.Errorf("gguf: implausible header counts (tensors=%d kv=%d)", nTensors, nKV)
 	}
+	return r, version, nTensors, nKV, nil
+}
 
+func readGGUFKVMap(r *bytes.Reader, nKV uint64) (map[string]any, error) {
 	kv := make(map[string]any, nKV)
 	for i := uint64(0); i < nKV; i++ {
 		k, err := readGGUFString(r)
@@ -122,54 +154,51 @@ func ParseGGUF(raw []byte) (*GGUFFile, error) {
 		}
 		kv[k] = val
 	}
+	return kv, nil
+}
 
+func readGGUFTensorInfos(r *bytes.Reader, nTensors uint64) ([]TensorInfo, error) {
 	infos := make([]TensorInfo, nTensors)
 	for i := uint64(0); i < nTensors; i++ {
-		name, err := readGGUFString(r)
+		info, err := readGGUFTensorInfo(r, i)
 		if err != nil {
-			return nil, fmt.Errorf("gguf: read tensor name %d: %w", i, err)
+			return nil, err
 		}
-		var ndims uint32
-		if err := binary.Read(r, binary.LittleEndian, &ndims); err != nil {
-			return nil, fmt.Errorf("gguf: read tensor ndims %q: %w", name, err)
-		}
-		if ndims == 0 || ndims > 4 {
-			return nil, fmt.Errorf("gguf: tensor %q has invalid ndims %d", name, ndims)
-		}
-		dims := make([]uint64, ndims)
-		for d := uint32(0); d < ndims; d++ {
-			if err := binary.Read(r, binary.LittleEndian, &dims[d]); err != nil {
-				return nil, fmt.Errorf("gguf: read tensor dim %q[%d]: %w", name, d, err)
-			}
-		}
-		var ttype uint32
-		var offset uint64
-		if err := binary.Read(r, binary.LittleEndian, &ttype); err != nil {
-			return nil, fmt.Errorf("gguf: read tensor type %q: %w", name, err)
-		}
-		if err := binary.Read(r, binary.LittleEndian, &offset); err != nil {
-			return nil, fmt.Errorf("gguf: read tensor offset %q: %w", name, err)
-		}
-		infos[i] = TensorInfo{
-			Name:   name,
-			Dims:   dims,
-			Type:   ttype,
-			Offset: offset,
-		}
+		infos[i] = info
 	}
+	return infos, nil
+}
 
-	alignment := ggufDefaultAln
-	if v, ok := kv["general.alignment"]; ok {
-		if a, ok := asUint64(v); ok && a > 0 {
-			alignment = a
+func readGGUFTensorInfo(r *bytes.Reader, idx uint64) (TensorInfo, error) {
+	name, err := readGGUFString(r)
+	if err != nil {
+		return TensorInfo{}, fmt.Errorf("gguf: read tensor name %d: %w", idx, err)
+	}
+	var ndims uint32
+	if err := binary.Read(r, binary.LittleEndian, &ndims); err != nil {
+		return TensorInfo{}, fmt.Errorf("gguf: read tensor ndims %q: %w", name, err)
+	}
+	if ndims == 0 || ndims > 4 {
+		return TensorInfo{}, fmt.Errorf("gguf: tensor %q has invalid ndims %d", name, ndims)
+	}
+	dims := make([]uint64, ndims)
+	for d := uint32(0); d < ndims; d++ {
+		if err := binary.Read(r, binary.LittleEndian, &dims[d]); err != nil {
+			return TensorInfo{}, fmt.Errorf("gguf: read tensor dim %q[%d]: %w", name, d, err)
 		}
 	}
-	headerEnd := uint64(len(raw)) - uint64(r.Len())
-	dataOffset := alignUp(headerEnd, alignment)
-	if dataOffset > uint64(len(raw)) {
-		return nil, fmt.Errorf("gguf: data offset %d exceeds file size %d", dataOffset, len(raw))
+	var ttype uint32
+	var offset uint64
+	if err := binary.Read(r, binary.LittleEndian, &ttype); err != nil {
+		return TensorInfo{}, fmt.Errorf("gguf: read tensor type %q: %w", name, err)
 	}
+	if err := binary.Read(r, binary.LittleEndian, &offset); err != nil {
+		return TensorInfo{}, fmt.Errorf("gguf: read tensor offset %q: %w", name, err)
+	}
+	return TensorInfo{Name: name, Dims: dims, Type: ttype, Offset: offset}, nil
+}
 
+func bindGGUFTensorData(raw []byte, dataOffset uint64, infos []TensorInfo) (map[string]TensorInfo, error) {
 	tensors := make(map[string]TensorInfo, len(infos))
 	for _, info := range infos {
 		byteLen, err := tensorByteSize(info.Dims, info.Type)
@@ -184,14 +213,7 @@ func ParseGGUF(raw []byte) (*GGUFFile, error) {
 		info.Data = raw[start:end]
 		tensors[info.Name] = info
 	}
-
-	return &GGUFFile{
-		Version:    version,
-		KV:         kv,
-		Tensors:    tensors,
-		DataOffset: dataOffset,
-		raw:        raw,
-	}, nil
+	return tensors, nil
 }
 
 func alignUp(v, align uint64) uint64 {
@@ -293,54 +315,60 @@ func readGGUFValue(r *bytes.Reader, vtype uint32) (any, error) {
 		var v float64
 		return v, binary.Read(r, binary.LittleEndian, &v)
 	case ggufValArray:
-		var elemType uint32
-		var count uint64
-		if err := binary.Read(r, binary.LittleEndian, &elemType); err != nil {
-			return nil, err
-		}
-		if err := binary.Read(r, binary.LittleEndian, &count); err != nil {
-			return nil, err
-		}
-		if count > 1<<24 {
-			return nil, fmt.Errorf("array length %d too large", count)
-		}
-		switch elemType {
-		case ggufValString:
-			out := make([]string, count)
-			for i := uint64(0); i < count; i++ {
-				s, err := readGGUFString(r)
-				if err != nil {
-					return nil, err
-				}
-				out[i] = s
-			}
-			return out, nil
-		case ggufValInt32:
-			out := make([]int32, count)
-			if err := binary.Read(r, binary.LittleEndian, out); err != nil {
-				return nil, err
-			}
-			return out, nil
-		case ggufValFloat32:
-			out := make([]float32, count)
-			if err := binary.Read(r, binary.LittleEndian, out); err != nil {
-				return nil, err
-			}
-			return out, nil
-		default:
-			out := make([]any, count)
-			for i := uint64(0); i < count; i++ {
-				v, err := readGGUFValue(r, elemType)
-				if err != nil {
-					return nil, err
-				}
-				out[i] = v
-			}
-			return out, nil
-		}
+		return readGGUFArray(r)
 	default:
 		return nil, fmt.Errorf("unknown gguf value type %d", vtype)
 	}
+}
+
+func readGGUFArray(r *bytes.Reader) (any, error) {
+	var elemType uint32
+	var count uint64
+	if err := binary.Read(r, binary.LittleEndian, &elemType); err != nil {
+		return nil, err
+	}
+	if err := binary.Read(r, binary.LittleEndian, &count); err != nil {
+		return nil, err
+	}
+	if count > 1<<24 {
+		return nil, fmt.Errorf("array length %d too large", count)
+	}
+	switch elemType {
+	case ggufValString:
+		return readGGUFStringArray(r, count)
+	case ggufValInt32:
+		out := make([]int32, count)
+		return out, binary.Read(r, binary.LittleEndian, out)
+	case ggufValFloat32:
+		out := make([]float32, count)
+		return out, binary.Read(r, binary.LittleEndian, out)
+	default:
+		return readGGUFAnyArray(r, elemType, count)
+	}
+}
+
+func readGGUFStringArray(r *bytes.Reader, count uint64) ([]string, error) {
+	out := make([]string, count)
+	for i := uint64(0); i < count; i++ {
+		s, err := readGGUFString(r)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = s
+	}
+	return out, nil
+}
+
+func readGGUFAnyArray(r *bytes.Reader, elemType uint32, count uint64) ([]any, error) {
+	out := make([]any, count)
+	for i := uint64(0); i < count; i++ {
+		v, err := readGGUFValue(r, elemType)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = v
+	}
+	return out, nil
 }
 
 func (f *GGUFFile) kvString(key string) (string, bool) {
@@ -409,8 +437,6 @@ func asUint64(v any) (uint64, bool) {
 	return 0, false
 }
 
-// f16ToF32Table caches IEEE-754 binary16 -> float32 conversions for fast Q8_0
-// block scale decoding without branches or per-block bit math.
 var f16ToF32Table [65536]float32
 
 func init() {
@@ -429,7 +455,6 @@ func float16BitsToFloat32(h uint16) float32 {
 		if frac == 0 {
 			return math.Float32frombits(sign << 31)
 		}
-		// Subnormal float16.
 		val := float32(frac) * float32(math.Pow(2, -24))
 		if sign != 0 {
 			return -val

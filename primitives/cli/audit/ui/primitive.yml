@@ -9,6 +9,7 @@ code:
   - internal/codeaudit/
   - internal/auditgguf/
   - cmd/auditdatagen/
+  - cmd/codeauditdatagen/
   - cmd/auditeval/
 docs:
   - framework/docs/content/audit-ui.md

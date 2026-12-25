@@ -370,7 +370,7 @@ func (v *verifyRun) print() (int, error) {
 		printVerifyOutcome(v.report, v.opts.fix)
 		if v.codeAudit != nil {
 			fmt.Println()
-			fmt.Print(codeaudit.FormatReport(v.codeAudit))
+			cli.Print(codeaudit.FormatReport(v.codeAudit))
 		}
 	}
 	return v.report.ExitCode(), nil

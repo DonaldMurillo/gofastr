@@ -18,12 +18,9 @@ import (
 )
 
 const (
-	// DefaultQ4Filename is the compact hybrid Q4_0 layers + Q8_0 embeddings GGUF artifact (~219 MB).
 	DefaultQ4Filename = "gofastr-audit-s1-q4_0.gguf"
-	// DefaultQ8Filename is the full Q8_0 GGUF artifact (~369 MB).
 	DefaultQ8Filename = "gofastr-audit-s1-q8_0.gguf"
-	// EnvModelPath overrides automatic model discovery. Set to "off" or "none" to disable GGUF.
-	EnvModelPath = "GOFASTR_AUDIT_MODEL"
+	EnvModelPath      = "GOFASTR_AUDIT_MODEL"
 )
 
 // DefaultModelFilenames lists model filenames searched in precedence order.
@@ -41,9 +38,7 @@ type ReleaseModelSpec struct {
 	Description string
 }
 
-// DefaultReleaseModel holds the coordinates for `gofastr audit model install`.
-// Callers may also pass --url and --sha256 (or --file) to install a locally trained
-// or self-hosted model artifact.
+// DefaultReleaseModel holds the default coordinates for `gofastr audit model install`.
 var DefaultReleaseModel = ReleaseModelSpec{
 	Name:        "smollm2-360m-gofastr-audit-s1-q4_0",
 	Filename:    DefaultQ4Filename,
@@ -60,9 +55,7 @@ type Auditor struct {
 	maxNewTokens int
 }
 
-// LazyAuditor defers GGUF weight loading and system-prompt KV prefix warmup via
-// sync.Once until AuditLayout is actually invoked (0 ms startup and 0 MB model RAM
-// whenever Tier 0 geometry invariants settle the page deterministically).
+// LazyAuditor defers GGUF weight loading and KV prefix warmup until AuditLayout is called.
 type LazyAuditor struct {
 	path string
 	name string
@@ -100,8 +93,7 @@ func (l *LazyAuditor) AuditLayout(ctx context.Context, prompt string, snap *uiau
 	return l.aud.AuditLayout(ctx, prompt, snap)
 }
 
-// OpenAuditor loads a Q4_0/Q8_0/F32 GGUF model and pre-warms the constant ChatML
-// system prompt into the KV cache so per-page audits skip system-prompt prefill.
+// OpenAuditor loads a GGUF model and pre-warms the ChatML system prompt into the KV cache.
 func OpenAuditor(path string) (*Auditor, error) {
 	m, err := LoadModel(path)
 	if err != nil {
@@ -166,14 +158,15 @@ func DefaultModelPath() (string, error) {
 	return filepath.Join(dir, DefaultQ4Filename), nil
 }
 
-// ResolveModelPath finds a usable local GGUF model path using:
-//  1. explicit flag value (or "off"/"none" to disable)
-//  2. GOFASTR_AUDIT_MODEL env var
-//  3. cached models under ~/.cache/gofastr/models/
+// ResolveModelPath finds a usable local UI-audit GGUF model path from flag, env, or cache.
 func ResolveModelPath(flagVal string) string {
-	v := strings.TrimSpace(flagVal)
+	return resolveModelPath(flagVal, EnvModelPath, DefaultModelFilenames)
+}
+
+func resolveModelPath(explicit, envVar string, filenames []string) string {
+	v := strings.TrimSpace(explicit)
 	if v == "" {
-		v = strings.TrimSpace(os.Getenv(EnvModelPath))
+		v = strings.TrimSpace(os.Getenv(envVar))
 	}
 	switch strings.ToLower(v) {
 	case "", "auto", "off", "none", "false", "0":
@@ -183,7 +176,7 @@ func ResolveModelPath(flagVal string) string {
 		if err != nil {
 			return ""
 		}
-		for _, fname := range DefaultModelFilenames {
+		for _, fname := range filenames {
 			p := filepath.Join(dir, fname)
 			if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Size() > 0 {
 				return p
@@ -212,8 +205,7 @@ func FileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// InstallFromFile copies a locally built GGUF artifact into the model cache with
-// optional SHA-256 verification and atomic rename.
+// InstallFromFile copies a local GGUF artifact into destPath with optional SHA-256 verification.
 func InstallFromFile(srcPath, destPath, wantSHA256 string) (string, error) {
 	if destPath == "" {
 		var err error
@@ -271,7 +263,8 @@ func InstallFromURL(ctx context.Context, urlStr, destPath, wantSHA256 string) (s
 	if err != nil {
 		return "", err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Timeout: 10 * time.Minute}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -303,8 +296,7 @@ func InstallFromURL(ctx context.Context, urlStr, destPath, wantSHA256 string) (s
 	return got, nil
 }
 
-// VerifyGGUF checks that path is a readable GGUF v2/v3 file with valid metadata and
-// returns its SHA-256 digest and model config summary.
+// VerifyGGUF checks that path is a readable GGUF v2/v3 file and returns its digest and config.
 func VerifyGGUF(path, wantSHA256 string) (string, *ModelConfig, error) {
 	digest, err := FileSHA256(path)
 	if err != nil {

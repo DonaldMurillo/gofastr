@@ -14,44 +14,31 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
+	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
 // IntrospectionOptions configures how GoFastr app metadata and routes are discovered.
 type IntrospectionOptions struct {
 	BaseURL    string
-	ProjectDir string   // optional: reads .gofastr/dev for dev MCP key & addr
-	MCPURL     string   // optional: explicit /mcp endpoint override
-	MCPKey     string   // optional: explicit X-Gofastr-Dev-Key override
-	AsUser     string   // optional: email or id to mint a dev_session cookie
-	Pages      []string // optional: explicit route override
+	ProjectDir string
+	MCPURL     string
+	MCPKey     string
+	AsUser     string
+	Pages      []string
 	Client     *http.Client
 }
 
 // DiscoveryResult holds grounded routes, entity schemas, and optional dev auth cookie.
 type DiscoveryResult struct {
-	Source  string // mcp_introspection | sitemap | explicit
+	Source  string
 	Pages   []PageContext
 	Cookie  *devstate.Session
 	BaseURL string
 }
 
-// DiscoverApp grounds the audit against a live GoFastr app via MCP introspection
-// (`app_pages`, `app_entities`, `dev_users`, `dev_session`) with graceful fallback
-// to `/sitemap.xml` and `/` when MCP introspection is not mounted.
+// DiscoverApp discovers routes and schemas via MCP introspection with fallback to sitemap.xml and "/".
 func DiscoverApp(ctx context.Context, opts IntrospectionOptions) (DiscoveryResult, error) {
-	baseURL := strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/")
-	mcpKey := opts.MCPKey
-	if opts.ProjectDir != "" {
-		dir := devstate.Dir(opts.ProjectDir)
-		if st, err := devstate.Read(dir); err == nil {
-			if baseURL == "" && st.Addr != "" {
-				baseURL = devstate.URL(st.Addr)
-			}
-			if mcpKey == "" && st.AppPID > 0 {
-				mcpKey = devstate.Proof(dir, st.AppPID)
-			}
-		}
-	}
+	baseURL, mcpKey := resolveDiscoveryEndpoint(opts)
 	if baseURL == "" {
 		return DiscoveryResult{}, errors.New("audit ui: --url or a running --dir project is required")
 	}
@@ -60,71 +47,91 @@ func DiscoverApp(ctx context.Context, opts IntrospectionOptions) (DiscoveryResul
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 8 * time.Second}
 	}
-
-	mcpURL := opts.MCPURL
-	if mcpURL == "" {
-		mcpURL = baseURL + "/mcp"
-	}
+	mcpURL := nonEmpty(opts.MCPURL, baseURL+"/mcp")
 
 	res := DiscoveryResult{BaseURL: baseURL}
+	mcpPages := discoverMCPMetadata(ctx, httpClient, mcpURL, mcpKey, opts.AsUser, &res)
 
-	// Best-effort MCP introspection (app_pages + app_entities + dev_session).
-	var entities map[string][]FieldSchema
-	var mcpPages []PageContext
-	if entMap, err := fetchMCPEntities(ctx, httpClient, mcpURL, mcpKey); err == nil {
-		entities = entMap
-	}
-	if pages, err := fetchMCPPages(ctx, httpClient, mcpURL, mcpKey, entities); err == nil && len(pages) > 0 {
-		mcpPages = pages
-	}
-	if opts.AsUser != "" && mcpKey != "" {
-		if sess, err := mintDevSession(ctx, httpClient, mcpURL, mcpKey, opts.AsUser); err == nil && sess != nil {
-			res.Cookie = sess
-		}
-	}
-
-	// Explicit --pages wins over discovery, still enriched with MCP metadata when available.
 	if len(opts.Pages) > 0 {
 		res.Source = "explicit"
-		byPath := make(map[string]PageContext, len(mcpPages))
-		for _, p := range mcpPages {
-			byPath[p.Path] = p
-		}
-		for _, p := range opts.Pages {
-			norm := normalizeRoutePath(p)
-			if existing, ok := byPath[norm]; ok {
-				res.Pages = append(res.Pages, existing)
-			} else {
-				res.Pages = append(res.Pages, PageContext{
-					Path:     norm,
-					PageKind: inferPageKind(norm, "", nil),
-				})
-			}
-		}
+		res.Pages = buildExplicitPages(opts.Pages, mcpPages)
 		return res, nil
 	}
-
 	if len(mcpPages) > 0 {
 		res.Source = "mcp_introspection"
 		res.Pages = mcpPages
 		return res, nil
 	}
 
-	// Fallback: /sitemap.xml -> ["/"]
-	sitemapPages, err := fetchSitemapPages(ctx, httpClient, baseURL)
-	if err != nil {
-		res.Source = "sitemap"
-		res.Pages = []PageContext{{Path: "/", PageKind: "custom"}}
-		return res, nil
-	}
 	res.Source = "sitemap"
+	res.Pages = discoverSitemapPages(ctx, httpClient, baseURL)
+	return res, nil
+}
+
+func resolveDiscoveryEndpoint(opts IntrospectionOptions) (string, string) {
+	baseURL := strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/")
+	mcpKey := opts.MCPKey
+	if opts.ProjectDir == "" {
+		return baseURL, mcpKey
+	}
+	dir := devstate.Dir(opts.ProjectDir)
+	st, err := devstate.Read(dir)
+	if err != nil {
+		return baseURL, mcpKey
+	}
+	if baseURL == "" && st.Addr != "" {
+		baseURL = devstate.URL(st.Addr)
+	}
+	if mcpKey == "" && st.AppPID > 0 {
+		mcpKey = devstate.Proof(dir, st.AppPID)
+	}
+	return baseURL, mcpKey
+}
+
+func discoverMCPMetadata(ctx context.Context, client *http.Client, mcpURL, mcpKey, asUser string, res *DiscoveryResult) []PageContext {
+	entities, _ := fetchMCPEntities(ctx, client, mcpURL, mcpKey)
+	mcpPages, _ := fetchMCPPages(ctx, client, mcpURL, mcpKey, entities)
+	if asUser != "" && mcpKey != "" {
+		if sess, err := mintDevSession(ctx, client, mcpURL, mcpKey, asUser); err == nil && sess != nil {
+			res.Cookie = sess
+		}
+	}
+	return mcpPages
+}
+
+func buildExplicitPages(paths []string, mcpPages []PageContext) []PageContext {
+	byPath := make(map[string]PageContext, len(mcpPages))
+	for _, p := range mcpPages {
+		byPath[p.Path] = p
+	}
+	out := make([]PageContext, 0, len(paths))
+	for _, p := range paths {
+		norm := normalizeRoutePath(p)
+		if existing, ok := byPath[norm]; ok {
+			out = append(out, existing)
+			continue
+		}
+		out = append(out, PageContext{
+			Path:     norm,
+			PageKind: inferPageKind(norm, "", nil),
+		})
+	}
+	return out
+}
+
+func discoverSitemapPages(ctx context.Context, client *http.Client, baseURL string) []PageContext {
+	sitemapPages, err := fetchSitemapPages(ctx, client, baseURL)
+	if err != nil {
+		return []PageContext{{Path: "/", PageKind: "custom"}}
+	}
+	out := make([]PageContext, 0, len(sitemapPages))
 	for _, p := range sitemapPages {
-		res.Pages = append(res.Pages, PageContext{
+		out = append(out, PageContext{
 			Path:     p,
 			PageKind: inferPageKind(p, "", nil),
 		})
 	}
-	return res, nil
+	return out
 }
 
 func callMCPTool(ctx context.Context, client *http.Client, mcpURL, devKey, tool string, args map[string]any) (map[string]any, error) {
@@ -164,6 +171,10 @@ func callMCPTool(ctx context.Context, client *http.Client, mcpURL, devKey, tool 
 	if err != nil {
 		return nil, err
 	}
+	return decodeMCPRPCResponse(tool, body)
+}
+
+func decodeMCPRPCResponse(tool string, body []byte) (map[string]any, error) {
 	var rpc struct {
 		Result struct {
 			StructuredContent map[string]any `json:"structuredContent"`
@@ -177,7 +188,7 @@ func callMCPTool(ctx context.Context, client *http.Client, mcpURL, devKey, tool 
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if err := json.Unmarshal(body, &rpc); err != nil {
+	if err := jsonexact.Unmarshal(body, &rpc); err != nil {
 		return nil, err
 	}
 	if rpc.Error != nil {
@@ -190,11 +201,12 @@ func callMCPTool(ctx context.Context, client *http.Client, mcpURL, devKey, tool 
 		return rpc.Result.StructuredContent, nil
 	}
 	for _, c := range rpc.Result.Content {
-		if c.Type == "text" && strings.HasPrefix(strings.TrimSpace(c.Text), "{") {
-			var parsed map[string]any
-			if err := json.Unmarshal([]byte(c.Text), &parsed); err == nil {
-				return parsed, nil
-			}
+		if c.Type != "text" || !strings.HasPrefix(strings.TrimSpace(c.Text), "{") {
+			continue
+		}
+		var parsed map[string]any
+		if err := jsonexact.Unmarshal([]byte(c.Text), &parsed); err == nil {
+			return parsed, nil
 		}
 	}
 	return nil, fmt.Errorf("mcp tool %s returned no structured content", tool)
@@ -212,47 +224,59 @@ func fetchMCPPages(ctx context.Context, client *http.Client, mcpURL, devKey stri
 	var out []PageContext
 	seen := map[string]bool{}
 	for _, item := range rawPages {
-		m, ok := item.(map[string]any)
-		if !ok {
-			continue
+		if pageCtx, ok := parseMCPPageItem(item, seen, entities); ok {
+			out = append(out, pageCtx)
 		}
-		p, _ := m["path"].(string)
-		if p == "" || strings.Contains(p, "{") || strings.Contains(p, ":") {
-			// Skip parameterized routes without concrete IDs; list/dashboard/form roots stay covered.
-			continue
-		}
-		if redir, _ := m["redirect_to"].(string); redir != "" {
-			continue
-		}
-		p = normalizeRoutePath(p)
-		if seen[p] {
-			continue
-		}
-		seen[p] = true
-		title, _ := m["title"].(string)
-		src, _ := m["source"].(string)
-		policies, _ := m["policies"].(float64)
-		var layouts []string
-		if rawLayouts, ok := m["layouts"].([]any); ok {
-			for _, l := range rawLayouts {
-				if s, ok := l.(string); ok {
-					layouts = append(layouts, s)
-				}
-			}
-		}
-		entName, schema := matchEntityForRoute(p, entities)
-		out = append(out, PageContext{
-			Path:       p,
-			Title:      title,
-			PageKind:   inferPageKind(p, title, layouts),
-			EntityName: entName,
-			SourceFile: src,
-			AuthScoped: policies > 0,
-			Schema:     schema,
-			Layouts:    layouts,
-		})
 	}
 	return out, nil
+}
+
+func parseMCPPageItem(item any, seen map[string]bool, entities map[string][]FieldSchema) (PageContext, bool) {
+	m, ok := item.(map[string]any)
+	if !ok {
+		return PageContext{}, false
+	}
+	p, _ := m["path"].(string)
+	if p == "" || strings.Contains(p, "{") || strings.Contains(p, ":") {
+		return PageContext{}, false
+	}
+	if redir, _ := m["redirect_to"].(string); redir != "" {
+		return PageContext{}, false
+	}
+	p = normalizeRoutePath(p)
+	if seen[p] {
+		return PageContext{}, false
+	}
+	seen[p] = true
+	title, _ := m["title"].(string)
+	src, _ := m["source"].(string)
+	policies, _ := m["policies"].(float64)
+	layouts := extractStringSlice(m["layouts"])
+	entName, schema := matchEntityForRoute(p, entities)
+	return PageContext{
+		Path:       p,
+		Title:      title,
+		PageKind:   inferPageKind(p, title, layouts),
+		EntityName: entName,
+		SourceFile: src,
+		AuthScoped: policies > 0,
+		Schema:     schema,
+		Layouts:    layouts,
+	}, true
+}
+
+func extractStringSlice(raw any) []string {
+	list, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, item := range list {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func fetchMCPEntities(ctx context.Context, client *http.Client, mcpURL, devKey string) (map[string][]FieldSchema, error) {
@@ -260,43 +284,58 @@ func fetchMCPEntities(ctx context.Context, client *http.Client, mcpURL, devKey s
 	if err != nil {
 		return nil, err
 	}
-	rawEntities, ok := data["entities"].([]any)
-	if !ok {
+	raw, present := data["entities"]
+	if !present || raw == nil {
 		return nil, nil
+	}
+	rawEntities, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("app_entities returned unexpected entities type %T", raw)
 	}
 	out := make(map[string][]FieldSchema)
 	for _, item := range rawEntities {
-		m, ok := item.(map[string]any)
+		fetchMCPEntityDetail(ctx, client, mcpURL, devKey, item, out)
+	}
+	return out, nil
+}
+
+func fetchMCPEntityDetail(ctx context.Context, client *http.Client, mcpURL, devKey string, item any, out map[string][]FieldSchema) {
+	m, ok := item.(map[string]any)
+	if !ok {
+		return
+	}
+	name, _ := m["name"].(string)
+	if name == "" {
+		return
+	}
+	detail, err := callMCPTool(ctx, client, mcpURL, devKey, "app_entities", map[string]any{"name": name})
+	if err != nil {
+		out[strings.ToLower(name)] = nil
+		return
+	}
+	out[strings.ToLower(name)] = parseMCPFieldSchemas(detail["fields"])
+}
+
+func parseMCPFieldSchemas(raw any) []FieldSchema {
+	rawFields, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	var fields []FieldSchema
+	for _, rf := range rawFields {
+		fm, ok := rf.(map[string]any)
 		if !ok {
 			continue
 		}
-		name, _ := m["name"].(string)
-		if name == "" {
+		fn, _ := fm["name"].(string)
+		if fn == "" {
 			continue
 		}
-		detail, err := callMCPTool(ctx, client, mcpURL, devKey, "app_entities", map[string]any{"name": name})
-		if err != nil {
-			out[strings.ToLower(name)] = nil
-			continue
-		}
-		var fields []FieldSchema
-		if rawFields, ok := detail["fields"].([]any); ok {
-			for _, rf := range rawFields {
-				fm, ok := rf.(map[string]any)
-				if !ok {
-					continue
-				}
-				fn, _ := fm["name"].(string)
-				ft, _ := fm["type"].(string)
-				req, _ := fm["required"].(bool)
-				if fn != "" {
-					fields = append(fields, FieldSchema{Name: fn, Type: ft, Required: req})
-				}
-			}
-		}
-		out[strings.ToLower(name)] = fields
+		ft, _ := fm["type"].(string)
+		req, _ := fm["required"].(bool)
+		fields = append(fields, FieldSchema{Name: fn, Type: ft, Required: req})
 	}
-	return out, nil
+	return fields
 }
 
 func mintDevSession(ctx context.Context, client *http.Client, mcpURL, devKey, asUser string) (*devstate.Session, error) {

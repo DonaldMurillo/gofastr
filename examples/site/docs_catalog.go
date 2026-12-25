@@ -95,6 +95,7 @@ var docIntents = []docIntent{
 			{"seo", "SEO", "Meta tags, Open Graph, JSON-LD, sitemaps, robots, and app icons."},
 			{"pwa", "PWA", "Installable web manifest, versioned offline shell, and service worker."},
 			{"accessibility", "Accessibility", "Built-in ARIA guarantees, live axe audits, and static a11y checks."},
+			{"audit-ui", "UI, taste & code audits", "3-tier layout and taste auditor (gofastr audit ui, audit taste) plus recipe and hygiene auditor (gofastr audit code, verify --audit)."},
 			{"static-export", "Static-site export", "Render every route in-process to static HTML and assets."},
 			{"site-search", "Site search", "Full-text search over rendered pages, live or in static exports."},
 			{"consent", "Cookie consent", "A cookie notice or opt-in banner, and scripts that load only after consent."},

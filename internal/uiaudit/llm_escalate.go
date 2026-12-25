@@ -14,14 +14,13 @@ import (
 	"time"
 )
 
-// LLMConfig configures optional Tier 2 BYO-LLM ("System 2") escalation.
-// Only pages flagged as ESCALATE (or when AlwaysEscalate is set) are sent.
+// LLMConfig configures optional Tier 2 BYO-LLM escalation.
 type LLMConfig struct {
-	Endpoint     string // e.g. https://api.openai.com/v1/chat/completions or http://127.0.0.1:11434/v1/chat/completions
-	Model        string // e.g. gpt-4o-mini, claude-3-5-sonnet-latest, qwen2.5-vl
-	APIKey       string // resolved from env (never written to reports)
-	Provider     string // "openai" (default, OpenAI-compatible) or "anthropic"
-	IncludeImage bool   // attach viewport PNG screenshot as vision input when available
+	Endpoint     string
+	Model        string
+	APIKey       string
+	Provider     string
+	IncludeImage bool
 	Timeout      time.Duration
 	Client       *http.Client
 }
@@ -52,11 +51,10 @@ func ResolveLLMConfig(endpoint, model, provider, keyEnv string, includeImage boo
 	if keyEnv == "" {
 		keyEnv = "GOFASTR_AUDIT_LLM_API_KEY"
 	}
-	apiKey := os.Getenv(keyEnv)
 	return LLMConfig{
 		Endpoint:     strings.TrimSpace(endpoint),
 		Model:        strings.TrimSpace(model),
-		APIKey:       strings.TrimSpace(apiKey),
+		APIKey:       strings.TrimSpace(os.Getenv(keyEnv)),
 		Provider:     strings.ToLower(strings.TrimSpace(provider)),
 		IncludeImage: includeImage,
 		Timeout:      30 * time.Second,
@@ -74,13 +72,12 @@ func NewBYOLLMAuditor(cfg LLMConfig) *BYOLLMAuditor {
 		cfg.Timeout = 30 * time.Second
 	}
 	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: cfg.Timeout}
+		cfg.Client = newNoRedirectHTTPClient(cfg.Timeout)
 	}
 	return &BYOLLMAuditor{cfg: cfg}
 }
 
-// AuditLayout sends the masked layout prompt (and optional PNG screenshot) to the user's LLM
-// and demands strict audit-output-v1 output so the deterministic Go verifier still gates it.
+// AuditLayout sends the masked layout prompt to the configured LLM for strict audit-output-v1 output.
 func (a *BYOLLMAuditor) AuditLayout(ctx context.Context, prompt string, snap *PageSnapshot) (NeuralAuditResult, error) {
 	if !a.cfg.Enabled() {
 		return NeuralAuditResult{}, errors.New("byo-llm not configured")
@@ -93,14 +90,7 @@ func (a *BYOLLMAuditor) AuditLayout(ctx context.Context, prompt string, snap *Pa
 		"  rule=<" + strings.Join(CanonicalRuleIDs(), "|") + "> node=<$NODEk|none> severity=<high|medium|low> reason=<short reason>\n\n" +
 		prompt
 
-	var text string
-	var err error
-	switch a.cfg.Provider {
-	case "anthropic":
-		text, err = a.callAnthropic(ctx, userPrompt, snap)
-	default:
-		text, err = a.callOpenAICompat(ctx, userPrompt, snap)
-	}
+	text, err := a.callProvider(ctx, SystemPrompt, userPrompt, 220, a.cfg.IncludeImage, snap)
 	if err != nil {
 		return NeuralAuditResult{}, err
 	}
@@ -112,9 +102,46 @@ func (a *BYOLLMAuditor) AuditLayout(ctx context.Context, prompt string, snap *Pa
 	}, nil
 }
 
-func (a *BYOLLMAuditor) callOpenAICompat(ctx context.Context, userPrompt string, snap *PageSnapshot) (string, error) {
+func (a *BYOLLMAuditor) callProvider(ctx context.Context, systemPrompt, userPrompt string, maxTokens int, includeImage bool, snap *PageSnapshot) (string, error) {
+	switch a.cfg.Provider {
+	case "anthropic":
+		return a.callAnthropic(ctx, systemPrompt, userPrompt, maxTokens, includeImage, snap)
+	default:
+		return a.callOpenAICompat(ctx, systemPrompt, userPrompt, maxTokens, includeImage, snap)
+	}
+}
+
+func (a *BYOLLMAuditor) postLLMJSON(ctx context.Context, payload any, headers map[string]string, errPrefix string) ([]byte, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.cfg.Endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := a.cfg.Client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("%s status %d: %s", errPrefix, resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return raw, nil
+}
+
+func (a *BYOLLMAuditor) callOpenAICompat(ctx context.Context, systemPrompt, userPrompt string, maxTokens int, includeImage bool, snap *PageSnapshot) (string, error) {
 	var userContent any = userPrompt
-	if a.cfg.IncludeImage && snap != nil && len(snap.ScreenshotPNG) > 0 {
+	if includeImage && snap != nil && len(snap.ScreenshotPNG) > 0 {
 		b64 := base64.StdEncoding.EncodeToString(snap.ScreenshotPNG)
 		userContent = []map[string]any{
 			{"type": "text", "text": userPrompt},
@@ -124,35 +151,19 @@ func (a *BYOLLMAuditor) callOpenAICompat(ctx context.Context, userPrompt string,
 	payload := map[string]any{
 		"model":       a.cfg.Model,
 		"temperature": 0.0,
-		"max_tokens":  220,
+		"max_tokens":  maxTokens,
 		"messages": []map[string]any{
-			{"role": "system", "content": SystemPrompt},
+			{"role": "system", "content": systemPrompt},
 			{"role": "user", "content": userContent},
 		},
 	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.cfg.Endpoint, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
+	headers := map[string]string{}
 	if a.cfg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+a.cfg.APIKey)
+		headers["Authorization"] = "Bearer " + a.cfg.APIKey
 	}
-	resp, err := a.cfg.Client.Do(req)
+	raw, err := a.postLLMJSON(ctx, payload, headers, "byo-llm")
 	if err != nil {
 		return "", err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("byo-llm status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	var out struct {
 		Choices []struct {
@@ -170,11 +181,11 @@ func (a *BYOLLMAuditor) callOpenAICompat(ctx context.Context, userPrompt string,
 	return out.Choices[0].Message.Content, nil
 }
 
-func (a *BYOLLMAuditor) callAnthropic(ctx context.Context, userPrompt string, snap *PageSnapshot) (string, error) {
+func (a *BYOLLMAuditor) callAnthropic(ctx context.Context, systemPrompt, userPrompt string, maxTokens int, includeImage bool, snap *PageSnapshot) (string, error) {
 	content := []map[string]any{
 		{"type": "text", "text": userPrompt},
 	}
-	if a.cfg.IncludeImage && snap != nil && len(snap.ScreenshotPNG) > 0 {
+	if includeImage && snap != nil && len(snap.ScreenshotPNG) > 0 {
 		content = append(content, map[string]any{
 			"type": "image",
 			"source": map[string]any{
@@ -186,37 +197,20 @@ func (a *BYOLLMAuditor) callAnthropic(ctx context.Context, userPrompt string, sn
 	}
 	payload := map[string]any{
 		"model":       a.cfg.Model,
-		"max_tokens":  220,
+		"max_tokens":  maxTokens,
 		"temperature": 0.0,
-		"system":      SystemPrompt,
+		"system":      systemPrompt,
 		"messages": []map[string]any{
 			{"role": "user", "content": content},
 		},
 	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.cfg.Endpoint, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("anthropic-version", "2023-06-01")
+	headers := map[string]string{"anthropic-version": "2023-06-01"}
 	if a.cfg.APIKey != "" {
-		req.Header.Set("x-api-key", a.cfg.APIKey)
+		headers["x-api-key"] = a.cfg.APIKey
 	}
-	resp, err := a.cfg.Client.Do(req)
+	raw, err := a.postLLMJSON(ctx, payload, headers, "byo-llm anthropic")
 	if err != nil {
 		return "", err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("byo-llm anthropic status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	var out struct {
 		Content []struct {
@@ -239,8 +233,7 @@ func (a *BYOLLMAuditor) callAnthropic(ctx context.Context, userPrompt string, sn
 	return sb.String(), nil
 }
 
-// TasteContactSheetCritic is an optional interface implemented by BYOLLMAuditor
-// to run relative pairwise top-3 visual taste critique over a composite contact sheet.
+// TasteContactSheetCritic runs relative pairwise visual taste critique over a composite contact sheet.
 type TasteContactSheetCritic interface {
 	AuditTasteContactSheet(ctx context.Context, sheetPNG []byte, tileLabels []string, profile *TasteProfile, snap *PageSnapshot, mask *NodeMask) ([]AuditFinding, []CritiqueNote, AuditTrace, error)
 }
@@ -253,8 +246,7 @@ NEVER assign numeric 1-10 scores. Surface at most the TOP 3 weakest visible deci
 If the page is visually cohesive and meets the profile, reply:
   PASS: <one concise sentence>`
 
-// AuditTasteContactSheet sends a single composite contact-sheet PNG to the configured BYO-LLM
-// and strictly splits verifier-grounded measurable TASTE findings from qualitative CritiqueNotes.
+// AuditTasteContactSheet sends a composite contact-sheet PNG to the BYO-LLM and splits verified TASTE findings from qualitative CritiqueNotes.
 func (a *BYOLLMAuditor) AuditTasteContactSheet(ctx context.Context, sheetPNG []byte, tileLabels []string, profile *TasteProfile, snap *PageSnapshot, mask *NodeMask) ([]AuditFinding, []CritiqueNote, AuditTrace, error) {
 	if !a.cfg.Enabled() {
 		return nil, nil, AuditTrace{}, errors.New("byo-llm not configured")
@@ -263,33 +255,8 @@ func (a *BYOLLMAuditor) AuditTasteContactSheet(ctx context.Context, sheetPNG []b
 		profile, _ = BuiltinTasteProfile("default-product")
 	}
 	t0 := time.Now()
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "Active Taste Profile: %s (density=%s)\n", profile.Name, profile.Density)
-	if profile.Description != "" {
-		fmt.Fprintf(&sb, "Profile intent: %s\n", profile.Description)
-	}
-	if len(profile.AvoidPatterns) > 0 {
-		fmt.Fprintf(&sb, "Avoid patterns: %s\n", strings.Join(profile.AvoidPatterns, "; "))
-	}
-	fmt.Fprintf(&sb, "Contact sheet panels (left-to-right): %s\n", strings.Join(tileLabels, " | "))
-	if snap != nil {
-		fmt.Fprintf(&sb, "Route: %s (page_kind=%s, viewport=%s, scheme=%s)\n", snap.Context.Path, snap.Context.PageKind, snap.Viewport.Name, snap.Scheme)
-	}
-	sb.WriteString("Identify at most the top 3 weakest visible decisions relative to the profile and anchors (never use 1-10 ratings).\n")
-
-	// Reuse the existing OpenAI/Anthropic transport with the composite contact-sheet PNG.
-	sheetSnap := &PageSnapshot{ScreenshotPNG: sheetPNG}
-	origInclude := a.cfg.IncludeImage
-	a.cfg.IncludeImage = true
-	var raw string
-	var err error
-	switch a.cfg.Provider {
-	case "anthropic":
-		raw, err = a.callAnthropicWithSystem(ctx, tasteCriticSystemPrompt, sb.String(), sheetSnap)
-	default:
-		raw, err = a.callOpenAICompatWithSystem(ctx, tasteCriticSystemPrompt, sb.String(), sheetSnap)
-	}
-	a.cfg.IncludeImage = origInclude
+	userPrompt := formatTasteContactSheetPrompt(profile, tileLabels, snap)
+	raw, err := a.callProvider(ctx, tasteCriticSystemPrompt, userPrompt, 320, true, &PageSnapshot{ScreenshotPNG: sheetPNG})
 	if err != nil {
 		return nil, nil, AuditTrace{
 			Stage:     StageBYOLLM,
@@ -312,136 +279,23 @@ func (a *BYOLLMAuditor) AuditTasteContactSheet(ctx context.Context, sheetPNG []b
 	return findings, notes, trace, nil
 }
 
-func (a *BYOLLMAuditor) callOpenAICompatWithSystem(ctx context.Context, systemPrompt, userPrompt string, snap *PageSnapshot) (string, error) {
-	var userContent any = userPrompt
-	if a.cfg.IncludeImage && snap != nil && len(snap.ScreenshotPNG) > 0 {
-		b64 := base64.StdEncoding.EncodeToString(snap.ScreenshotPNG)
-		userContent = []map[string]any{
-			{"type": "text", "text": userPrompt},
-			{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + b64}},
-		}
-	}
-	payload := map[string]any{
-		"model":       a.cfg.Model,
-		"temperature": 0.0,
-		"max_tokens":  320,
-		"messages": []map[string]any{
-			{"role": "system", "content": systemPrompt},
-			{"role": "user", "content": userContent},
-		},
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.cfg.Endpoint, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if a.cfg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+a.cfg.APIKey)
-	}
-	resp, err := a.cfg.Client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("byo-llm status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-	var out struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", err
-	}
-	if len(out.Choices) == 0 {
-		return "", errors.New("byo-llm returned no choices")
-	}
-	return out.Choices[0].Message.Content, nil
-}
-
-func (a *BYOLLMAuditor) callAnthropicWithSystem(ctx context.Context, systemPrompt, userPrompt string, snap *PageSnapshot) (string, error) {
-	content := []map[string]any{
-		{"type": "text", "text": userPrompt},
-	}
-	if a.cfg.IncludeImage && snap != nil && len(snap.ScreenshotPNG) > 0 {
-		content = append(content, map[string]any{
-			"type": "image",
-			"source": map[string]any{
-				"type":       "base64",
-				"media_type": "image/png",
-				"data":       base64.StdEncoding.EncodeToString(snap.ScreenshotPNG),
-			},
-		})
-	}
-	payload := map[string]any{
-		"model":       a.cfg.Model,
-		"max_tokens":  320,
-		"temperature": 0.0,
-		"system":      systemPrompt,
-		"messages": []map[string]any{
-			{"role": "user", "content": content},
-		},
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.cfg.Endpoint, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("anthropic-version", "2023-06-01")
-	if a.cfg.APIKey != "" {
-		req.Header.Set("x-api-key", a.cfg.APIKey)
-	}
-	resp, err := a.cfg.Client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("byo-llm anthropic status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-	var out struct {
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", err
-	}
+func formatTasteContactSheetPrompt(profile *TasteProfile, tileLabels []string, snap *PageSnapshot) string {
 	var sb strings.Builder
-	for _, c := range out.Content {
-		if c.Type == "text" {
-			sb.WriteString(c.Text)
-		}
+	fmt.Fprintf(&sb, "Active Taste Profile: %s (density=%s)\n", profile.Name, profile.Density)
+	if profile.Description != "" {
+		fmt.Fprintf(&sb, "Profile intent: %s\n", profile.Description)
 	}
-	if sb.Len() == 0 {
-		return "", errors.New("byo-llm anthropic returned empty content")
+	if len(profile.AvoidPatterns) > 0 {
+		fmt.Fprintf(&sb, "Avoid patterns: %s\n", strings.Join(profile.AvoidPatterns, "; "))
 	}
-	return sb.String(), nil
+	fmt.Fprintf(&sb, "Contact sheet panels (left-to-right): %s\n", strings.Join(tileLabels, " | "))
+	if snap != nil {
+		fmt.Fprintf(&sb, "Route: %s (page_kind=%s, viewport=%s, scheme=%s)\n", snap.Context.Path, snap.Context.PageKind, snap.Viewport.Name, snap.Scheme)
+	}
+	sb.WriteString("Identify at most the top 3 weakest visible decisions relative to the profile and anchors (never use 1-10 ratings).\n")
+	return sb.String()
 }
 
-// parseAndVerifyTasteCritique enforces the verifier split:
-//   - TASTE: lines MUST be grounded against measured TasteVector telemetry (+ valid $NODEk if given).
-//   - NOTE: lines land in non-blocking CritiqueNotes tagged stage=byo_llm_unverified.
 func parseAndVerifyTasteCritique(raw string, profile *TasteProfile, snap *PageSnapshot, mask *NodeMask) ([]AuditFinding, []CritiqueNote, int) {
 	var findings []AuditFinding
 	var notes []CritiqueNote
@@ -452,169 +306,204 @@ func parseAndVerifyTasteCritique(raw string, profile *TasteProfile, snap *PageSn
 	}
 
 	for _, line := range strings.Split(raw, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(strings.ToUpper(line), "PASS:") {
-			continue
-		}
-		if strings.HasPrefix(line, "TASTE:") {
-			kv := parseLooseKeyValues(strings.TrimSpace(strings.TrimPrefix(line, "TASTE:")))
-			metric := strings.ToLower(strings.TrimSpace(kv["metric"]))
-			nodeSlot := strings.TrimSpace(kv["node"])
-			reason := strings.TrimSpace(kv["reason"])
-			fix := strings.TrimSpace(kv["fix"])
-			selector := ""
-			if nodeSlot != "" && nodeSlot != "none" && mask != nil {
-				node, _, ok := mask.LookupNode(nodeSlot)
-				if !ok {
-					rejected++
-					continue
-				}
-				selector = node.Selector
-			}
-			evidence, ok := VerifyTasteClaim(metric, snap, profile)
-			if !ok {
-				rejected++
-				continue
-			}
-			if len(findings) >= 3 {
-				continue
-			}
-			findings = append(findings, AuditFinding{
-				RuleID:         "taste." + metric,
-				Kind:           "taste",
-				Advisory:       profile == nil || !profile.Blocking,
-				Severity:       SeverityMedium,
-				Route:          snap.Context.Path,
-				Viewport:       snap.Viewport.Name,
-				Scheme:         snap.Scheme,
-				NodeSlot:       nodeSlot,
-				Selector:       selector,
-				SourceFile:     snap.Context.SourceFile,
-				Summary:        nonEmpty(reason, "Contact-sheet critic flagged "+metric),
-				Evidence:       evidence,
-				FixHint:        nonEmpty(fix, "Refine this element to match the active Taste Profile."),
-				Stage:          StageBYOLLM,
-				Confidence:     0.85,
-				LayoutHash:     hash,
-				ScreenshotPath: snap.ScreenshotPath,
-			})
-			continue
-		}
-		if strings.HasPrefix(line, "NOTE:") {
-			kv := parseLooseKeyValues(strings.TrimSpace(strings.TrimPrefix(line, "NOTE:")))
-			reason := strings.TrimSpace(kv["reason"])
-			if reason == "" {
-				continue
-			}
-			if len(notes) >= 3 {
-				continue
-			}
-			notes = append(notes, CritiqueNote{
-				Stage:    StageBYOLLMUnverified,
-				Category: nonEmpty(strings.TrimSpace(kv["category"]), "craft"),
-				Summary:  reason,
-				FixHint:  strings.TrimSpace(kv["fix"]),
-			})
-		}
+		processCritiqueLine(strings.TrimSpace(line), profile, snap, mask, hash, &findings, &notes, &rejected)
 	}
 	return findings, notes, rejected
 }
 
-// VerifyTasteClaim checks whether a Tier 2 LLM measurable TASTE claim is corroborated
-// by measured Tier 0.5 TasteVector telemetry. Rejects hallucinated claims.
-func VerifyTasteClaim(metric string, snap *PageSnapshot, profile *TasteProfile) (string, bool) {
-	if snap == nil || snap.Taste == nil {
+func processCritiqueLine(line string, profile *TasteProfile, snap *PageSnapshot, mask *NodeMask, hash string, findings *[]AuditFinding, notes *[]CritiqueNote, rejected *int) {
+	if line == "" || strings.HasPrefix(strings.ToUpper(line), "PASS:") {
+		return
+	}
+	if body, ok := strings.CutPrefix(line, "TASTE:"); ok {
+		f, ok, rej := parseVerifiedTasteLine(strings.TrimSpace(body), profile, snap, mask, hash)
+		if rej {
+			*rejected++
+		} else if ok && len(*findings) < 3 {
+			*findings = append(*findings, f)
+		}
+		return
+	}
+	if body, ok := strings.CutPrefix(line, "NOTE:"); ok && len(*notes) < 3 {
+		if note, ok := parseCritiqueNoteLine(strings.TrimSpace(body)); ok {
+			*notes = append(*notes, note)
+		}
+	}
+}
+
+func parseVerifiedTasteLine(body string, profile *TasteProfile, snap *PageSnapshot, mask *NodeMask, hash string) (AuditFinding, bool, bool) {
+	kv := parseLooseKeyValues(body)
+	metric := strings.ToLower(strings.TrimSpace(kv["metric"]))
+	nodeSlot := strings.TrimSpace(kv["node"])
+	selector, ok := lookupOptionalNodeSlot(nodeSlot, mask)
+	if !ok {
+		return AuditFinding{}, false, true
+	}
+	evidence, ok := VerifyTasteClaim(metric, snap, profile)
+	if !ok {
+		return AuditFinding{}, false, true
+	}
+	return AuditFinding{
+		RuleID:         "taste." + metric,
+		Kind:           "taste",
+		Advisory:       profile == nil || !profile.Blocking,
+		Severity:       SeverityMedium,
+		Route:          snap.Context.Path,
+		Viewport:       snap.Viewport.Name,
+		Scheme:         snap.Scheme,
+		NodeSlot:       nodeSlot,
+		Selector:       selector,
+		SourceFile:     snap.Context.SourceFile,
+		Summary:        nonEmpty(strings.TrimSpace(kv["reason"]), "Contact-sheet critic flagged "+metric),
+		Evidence:       evidence,
+		FixHint:        nonEmpty(strings.TrimSpace(kv["fix"]), "Refine this element to match the active Taste Profile."),
+		Stage:          StageBYOLLM,
+		Confidence:     0.85,
+		LayoutHash:     hash,
+		ScreenshotPath: snap.ScreenshotPath,
+	}, true, false
+}
+
+func lookupOptionalNodeSlot(nodeSlot string, mask *NodeMask) (string, bool) {
+	if nodeSlot == "" || nodeSlot == "none" || mask == nil {
+		return "", true
+	}
+	node, _, ok := mask.LookupNode(nodeSlot)
+	if !ok {
 		return "", false
 	}
-	tv := snap.Taste
-	if profile == nil {
-		profile, _ = BuiltinTasteProfile("default-product")
+	return node.Selector, true
+}
+
+func parseCritiqueNoteLine(body string) (CritiqueNote, bool) {
+	kv := parseLooseKeyValues(body)
+	reason := strings.TrimSpace(kv["reason"])
+	if reason == "" {
+		return CritiqueNote{}, false
 	}
-	m := profile.Metrics
-	switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(metric)), "taste.") {
-	case "cta_competition":
-		if tv.AboveFoldPrimaryCTACount <= m.MaxPrimaryCTAsAboveFold {
+	return CritiqueNote{
+		Stage:    StageBYOLLMUnverified,
+		Category: nonEmpty(strings.TrimSpace(kv["category"]), "craft"),
+		Summary:  reason,
+		FixHint:  strings.TrimSpace(kv["fix"]),
+	}, true
+}
+
+type tasteClaimVerifier func(tv *TasteVector, profile *TasteProfile, scheme string) (string, bool)
+
+var tasteClaimVerifiers = map[string]tasteClaimVerifier{
+	"cta_competition": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
+		if tv.AboveFoldPrimaryCTACount <= p.Metrics.MaxPrimaryCTAsAboveFold {
 			return "", false
 		}
-		return fmt.Sprintf("verified: %d primary CTAs above fold (max=%d)", tv.AboveFoldPrimaryCTACount, m.MaxPrimaryCTAsAboveFold), true
-	case "dark_bright_island":
-		if !strings.EqualFold(snap.Scheme, "dark") || tv.DarkBrightIslandRatio <= m.MaxDarkBrightIslandRatio {
+		return fmt.Sprintf("verified: %d primary CTAs above fold (max=%d)", tv.AboveFoldPrimaryCTACount, p.Metrics.MaxPrimaryCTAsAboveFold), true
+	},
+	"dark_bright_island": func(tv *TasteVector, p *TasteProfile, scheme string) (string, bool) {
+		if !strings.EqualFold(scheme, "dark") || tv.DarkBrightIslandRatio <= p.Metrics.MaxDarkBrightIslandRatio {
 			return "", false
 		}
-		return fmt.Sprintf("verified: dark_bright_island_ratio=%.3f (> %.3f)", tv.DarkBrightIslandRatio, m.MaxDarkBrightIslandRatio), true
-	case "pill_spam":
-		if tv.MaxPillsPerCard <= m.MaxPillsPerCard {
+		return fmt.Sprintf("verified: dark_bright_island_ratio=%.3f (> %.3f)", tv.DarkBrightIslandRatio, p.Metrics.MaxDarkBrightIslandRatio), true
+	},
+	"pill_spam": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
+		if tv.MaxPillsPerCard <= p.Metrics.MaxPillsPerCard {
 			return "", false
 		}
-		return fmt.Sprintf("verified: max_pills_per_card=%d (> %d)", tv.MaxPillsPerCard, m.MaxPillsPerCard), true
-	case "nested_cards":
-		if tv.MaxNestedCardDepth <= m.MaxNestedCardDepth {
+		return fmt.Sprintf("verified: max_pills_per_card=%d (> %d)", tv.MaxPillsPerCard, p.Metrics.MaxPillsPerCard), true
+	},
+	"nested_cards": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
+		if tv.MaxNestedCardDepth <= p.Metrics.MaxNestedCardDepth {
 			return "", false
 		}
-		return fmt.Sprintf("verified: max_nested_card_depth=%d (> %d)", tv.MaxNestedCardDepth, m.MaxNestedCardDepth), true
-	case "flat_type_hierarchy":
-		if tv.HeadingBodyRatio <= 0 || tv.HeadingBodyRatio >= m.HeadingBodyRatio.Min {
+		return fmt.Sprintf("verified: max_nested_card_depth=%d (> %d)", tv.MaxNestedCardDepth, p.Metrics.MaxNestedCardDepth), true
+	},
+	"flat_type_hierarchy": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
+		if tv.HeadingBodyRatio <= 0 || tv.HeadingBodyRatio >= p.Metrics.HeadingBodyRatio.Min {
 			return "", false
 		}
-		return fmt.Sprintf("verified: heading_body_ratio=%.2f (< %.2f)", tv.HeadingBodyRatio, m.HeadingBodyRatio.Min), true
-	case "merged_surface_elevation":
-		if tv.WeakSurfaceSepCount == 0 && tv.MinEffectiveSurfaceSep >= m.MinEffectiveSurfaceSep {
+		return fmt.Sprintf("verified: heading_body_ratio=%.2f (< %.2f)", tv.HeadingBodyRatio, p.Metrics.HeadingBodyRatio.Min), true
+	},
+	"merged_surface_elevation": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
+		if tv.WeakSurfaceSepCount == 0 && tv.MinEffectiveSurfaceSep >= p.Metrics.MinEffectiveSurfaceSep {
 			return "", false
 		}
-		return fmt.Sprintf("verified: min_effective_surface_sep=%.3f (< %.3f)", tv.MinEffectiveSurfaceSep, m.MinEffectiveSurfaceSep), true
-	case "near_miss_alignment":
-		if tv.NearMissXAlignCount <= m.MaxNearMissXAlign {
+		return fmt.Sprintf("verified: min_effective_surface_sep=%.3f (< %.3f)", tv.MinEffectiveSurfaceSep, p.Metrics.MinEffectiveSurfaceSep), true
+	},
+	"near_miss_alignment": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
+		if tv.NearMissXAlignCount <= p.Metrics.MaxNearMissXAlign {
 			return "", false
 		}
-		return fmt.Sprintf("verified: near_miss_x_align_count=%d (> %d)", tv.NearMissXAlignCount, m.MaxNearMissXAlign), true
-	case "template_saas_trifecta":
+		return fmt.Sprintf("verified: near_miss_x_align_count=%d (> %d)", tv.NearMissXAlignCount, p.Metrics.MaxNearMissXAlign), true
+	},
+	"template_saas_trifecta": func(tv *TasteVector, _ *TasteProfile, _ string) (string, bool) {
 		if !tv.TemplateTrifecta {
 			return "", false
 		}
 		return "verified: centered hero + equal cards + flat stat-card row trifecta", true
-	case "decorative_gradient_hero":
+	},
+	"decorative_gradient_hero": func(tv *TasteVector, _ *TasteProfile, _ string) (string, bool) {
 		if !tv.GradientHeroNoArtifact {
 			return "", false
 		}
 		return "verified: tall gradient hero with zero concrete artifact", true
-	case "uniform_card_monotony":
+	},
+	"uniform_card_monotony": func(tv *TasteVector, _ *TasteProfile, _ string) (string, bool) {
 		if !tv.UniformCardMonotony {
 			return "", false
 		}
 		return "verified: uniform text-only card wall covering >55% of main", true
-	case "excessive_chrome_chroma":
-		if tv.ChromeChromaShare <= m.MaxChromeChromaShare {
+	},
+	"excessive_chrome_chroma": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
+		if tv.ChromeChromaShare <= p.Metrics.MaxChromeChromaShare {
 			return "", false
 		}
-		return fmt.Sprintf("verified: chrome_chroma_share=%.3f (> %.3f)", tv.ChromeChromaShare, m.MaxChromeChromaShare), true
-	case "rainbow_chrome_palette":
-		if tv.ChromeHueClusters <= m.MaxAccentHues {
+		return fmt.Sprintf("verified: chrome_chroma_share=%.3f (> %.3f)", tv.ChromeChromaShare, p.Metrics.MaxChromeChromaShare), true
+	},
+	"rainbow_chrome_palette": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
+		if tv.ChromeHueClusters <= p.Metrics.MaxAccentHues {
 			return "", false
 		}
-		return fmt.Sprintf("verified: chrome_hue_clusters=%d (> %d)", tv.ChromeHueClusters, m.MaxAccentHues), true
-	case "asymmetric_right_void":
-		if tv.RightEmptyRailRatio <= m.MaxRightEmptyRailRatio {
+		return fmt.Sprintf("verified: chrome_hue_clusters=%d (> %d)", tv.ChromeHueClusters, p.Metrics.MaxAccentHues), true
+	},
+	"asymmetric_right_void": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
+		if tv.RightEmptyRailRatio <= p.Metrics.MaxRightEmptyRailRatio {
 			return "", false
 		}
-		return fmt.Sprintf("verified: right_empty_rail_ratio=%.3f (> %.3f)", tv.RightEmptyRailRatio, m.MaxRightEmptyRailRatio), true
-	case "low_apca_contrast":
+		return fmt.Sprintf("verified: right_empty_rail_ratio=%.3f (> %.3f)", tv.RightEmptyRailRatio, p.Metrics.MaxRightEmptyRailRatio), true
+	},
+	"low_apca_contrast": func(tv *TasteVector, _ *TasteProfile, _ string) (string, bool) {
 		if tv.LowContrastTextCount == 0 {
 			return "", false
 		}
 		return fmt.Sprintf("verified: %d low-contrast text element(s) (body_lc=%.1f, muted_lc=%.1f)", tv.LowContrastTextCount, tv.MinBodyAPCALc, tv.MinMutedAPCALc), true
-	case "wide_prose_measure":
-		if tv.MaxProseCharsPerLine <= m.MaxProseCharsPerLine {
+	},
+	"wide_prose_measure": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
+		if tv.MaxProseCharsPerLine <= p.Metrics.MaxProseCharsPerLine {
 			return "", false
 		}
-		return fmt.Sprintf("verified: max_prose_chars_per_line=%.0f (> %.0f)", tv.MaxProseCharsPerLine, m.MaxProseCharsPerLine), true
-	case "card_footer_stagger":
+		return fmt.Sprintf("verified: max_prose_chars_per_line=%.0f (> %.0f)", tv.MaxProseCharsPerLine, p.Metrics.MaxProseCharsPerLine), true
+	},
+	"card_footer_stagger": func(tv *TasteVector, _ *TasteProfile, _ string) (string, bool) {
 		if tv.CardFooterStaggerCount == 0 {
 			return "", false
 		}
 		return fmt.Sprintf("verified: %d card row(s) with staggered footer baselines", tv.CardFooterStaggerCount), true
-	default:
+	},
+}
+
+// VerifyTasteClaim checks whether a Tier 2 TASTE claim is corroborated by TasteVector telemetry.
+func VerifyTasteClaim(metric string, snap *PageSnapshot, profile *TasteProfile) (string, bool) {
+	if snap == nil || snap.Taste == nil {
 		return "", false
 	}
+	if profile == nil {
+		profile, _ = BuiltinTasteProfile("default-product")
+	}
+	key := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(metric)), "taste.")
+	fn, ok := tasteClaimVerifiers[key]
+	if !ok {
+		return "", false
+	}
+	return fn(snap.Taste, profile, snap.Scheme)
 }
 
 func parseLooseKeyValues(s string) map[string]string {
@@ -630,7 +519,6 @@ func parseLooseKeyValues(s string) map[string]string {
 			found = append(found, pos{idx: i, key: strings.TrimSuffix(k, "=")})
 		}
 	}
-	// Sort by position in string.
 	for i := 0; i < len(found); i++ {
 		for j := i + 1; j < len(found); j++ {
 			if found[j].idx < found[i].idx {

@@ -70,8 +70,116 @@ func TestSyntheticGGUFFullForwardPassAndInstallVerify(t *testing.T) {
 	}
 }
 
-// writeSyntheticGGUF writes a valid minimal 1-layer Llama GGUF v3 file with F32 tensors
-// to verify end-to-end pure-Go binary parsing, BPE tokenization, KV prefix warmup, and generation.
+type syntheticTensorSpec struct {
+	name  string
+	dims  []uint64
+	ttype uint32
+	raw   []byte
+}
+
+type ggufTestWriter struct {
+	buf bytes.Buffer
+}
+
+func (w *ggufTestWriter) writeStr(s string) {
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint64(len(s)))
+	w.buf.WriteString(s)
+}
+
+func (w *ggufTestWriter) writeKVStr(k, v string) {
+	w.writeStr(k)
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint32(8))
+	w.writeStr(v)
+}
+
+func (w *ggufTestWriter) writeKVU32(k string, v uint32) {
+	w.writeStr(k)
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint32(4))
+	_ = binary.Write(&w.buf, binary.LittleEndian, v)
+}
+
+func (w *ggufTestWriter) writeKVF32(k string, v float32) {
+	w.writeStr(k)
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint32(6))
+	_ = binary.Write(&w.buf, binary.LittleEndian, math.Float32bits(v))
+}
+
+func (w *ggufTestWriter) writeKVStrArr(k string, arr []string) {
+	w.writeStr(k)
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint32(9))
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint32(8))
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint64(len(arr)))
+	for _, s := range arr {
+		w.writeStr(s)
+	}
+}
+
+func (w *ggufTestWriter) writeKVI32Arr(k string, arr []int32) {
+	w.writeStr(k)
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint32(9))
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint32(5))
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint64(len(arr)))
+	for _, v := range arr {
+		_ = binary.Write(&w.buf, binary.LittleEndian, v)
+	}
+}
+
+func (w *ggufTestWriter) writeTensors(tensors []syntheticTensorSpec) {
+	var dataBuf bytes.Buffer
+	for _, ts := range tensors {
+		for dataBuf.Len()%32 != 0 {
+			dataBuf.WriteByte(0)
+		}
+		offset := uint64(dataBuf.Len())
+		w.writeStr(ts.name)
+		_ = binary.Write(&w.buf, binary.LittleEndian, uint32(len(ts.dims)))
+		for _, d := range ts.dims {
+			_ = binary.Write(&w.buf, binary.LittleEndian, d)
+		}
+		_ = binary.Write(&w.buf, binary.LittleEndian, ts.ttype)
+		_ = binary.Write(&w.buf, binary.LittleEndian, offset)
+		dataBuf.Write(ts.raw)
+	}
+	for w.buf.Len()%32 != 0 {
+		w.buf.WriteByte(0)
+	}
+	w.buf.Write(dataBuf.Bytes())
+}
+
+func syntheticF32Bytes(n int, v float32) []byte {
+	var b bytes.Buffer
+	for range n {
+		_ = binary.Write(&b, binary.LittleEndian, math.Float32bits(v))
+	}
+	return b.Bytes()
+}
+
+func syntheticQ8Bytes(rows, cols int) []byte {
+	nBlocks := (rows * cols) / 32
+	out := make([]byte, nBlocks*34)
+	for blk := range nBlocks {
+		off := blk * 34
+		binary.LittleEndian.PutUint16(out[off:off+2], 0x2c00)
+		for j := range 32 {
+			out[off+2+j] = byte(int8((j % 5) - 2))
+		}
+	}
+	return out
+}
+
+func syntheticQ4Bytes(rows, cols int) []byte {
+	nBlocks := (rows * cols) / 32
+	out := make([]byte, nBlocks*18)
+	for blk := range nBlocks {
+		off := blk * 18
+		binary.LittleEndian.PutUint16(out[off:off+2], 0x2c00)
+		for j := range 16 {
+			out[off+2+j] = 0x88
+		}
+	}
+	return out
+}
+
 func writeSyntheticGGUF(t *testing.T, path string) {
 	t.Helper()
 	const (
@@ -86,145 +194,45 @@ func writeSyntheticGGUF(t *testing.T, path string) {
 		"t", "s", "r", "n", "d", "l", "c", "p", "m", "f", "g", "h", "k", "0", "1",
 	}
 	vocabSize := len(vocab)
-
-	type tensorSpec struct {
-		name  string
-		dims  []uint64
-		ttype uint32
-		raw   []byte
-	}
-	f32Bytes := func(n int, v float32) []byte {
-		var b bytes.Buffer
-		for range n {
-			_ = binary.Write(&b, binary.LittleEndian, math.Float32bits(v))
-		}
-		return b.Bytes()
-	}
-	q8Bytes := func(rows, cols int) []byte {
-		// Q8_0: each 32-element block = 2-byte fp16 scale (0x3800 = 0.5) + 32 int8s.
-		nBlocks := (rows * cols) / 32
-		out := make([]byte, nBlocks*34)
-		for blk := range nBlocks {
-			off := blk * 34
-			binary.LittleEndian.PutUint16(out[off:off+2], 0x2c00) // ~0.0625 fp16
-			for j := range 32 {
-				out[off+2+j] = byte(int8((j % 5) - 2))
-			}
-		}
-		return out
-	}
-	q4Bytes := func(rows, cols int) []byte {
-		// Q4_0: each 32-element block = 2-byte fp16 scale + 16 packed uint4 bytes.
-		nBlocks := (rows * cols) / 32
-		out := make([]byte, nBlocks*18)
-		for blk := range nBlocks {
-			off := blk * 18
-			binary.LittleEndian.PutUint16(out[off:off+2], 0x2c00)
-			for j := range 16 {
-				out[off+2+j] = 0x88 // nibble 8 -> (8 - 8) = 0
-			}
-		}
-		return out
-	}
-	tensors := []tensorSpec{
-		{"token_embd.weight", []uint64{dim, uint64(vocabSize)}, GGMLTypeQ8_0, q8Bytes(vocabSize, dim)},
-		{"blk.0.attn_norm.weight", []uint64{dim}, GGMLTypeF32, f32Bytes(dim, 1.0)},
-		{"blk.0.attn_q.weight", []uint64{dim, dim}, GGMLTypeQ4_0, q4Bytes(dim, dim)},
-		{"blk.0.attn_k.weight", []uint64{dim, dim}, GGMLTypeQ4_0, q4Bytes(dim, dim)},
-		{"blk.0.attn_v.weight", []uint64{dim, dim}, GGMLTypeQ4_0, q4Bytes(dim, dim)},
-		{"blk.0.attn_output.weight", []uint64{dim, dim}, GGMLTypeQ4_0, q4Bytes(dim, dim)},
-		{"blk.0.ffn_norm.weight", []uint64{dim}, GGMLTypeF32, f32Bytes(dim, 1.0)},
-		{"blk.0.ffn_gate.weight", []uint64{dim, hidden}, GGMLTypeQ4_0, q4Bytes(hidden, dim)},
-		{"blk.0.ffn_up.weight", []uint64{dim, hidden}, GGMLTypeQ4_0, q4Bytes(hidden, dim)},
-		{"blk.0.ffn_down.weight", []uint64{hidden, dim}, GGMLTypeQ4_0, q4Bytes(dim, hidden)},
-		{"output_norm.weight", []uint64{dim}, GGMLTypeF32, f32Bytes(dim, 1.0)},
+	tensors := []syntheticTensorSpec{
+		{"token_embd.weight", []uint64{dim, uint64(vocabSize)}, GGMLTypeQ8_0, syntheticQ8Bytes(vocabSize, dim)},
+		{"blk.0.attn_norm.weight", []uint64{dim}, GGMLTypeF32, syntheticF32Bytes(dim, 1.0)},
+		{"blk.0.attn_q.weight", []uint64{dim, dim}, GGMLTypeQ4_0, syntheticQ4Bytes(dim, dim)},
+		{"blk.0.attn_k.weight", []uint64{dim, dim}, GGMLTypeQ4_0, syntheticQ4Bytes(dim, dim)},
+		{"blk.0.attn_v.weight", []uint64{dim, dim}, GGMLTypeQ4_0, syntheticQ4Bytes(dim, dim)},
+		{"blk.0.attn_output.weight", []uint64{dim, dim}, GGMLTypeQ4_0, syntheticQ4Bytes(dim, dim)},
+		{"blk.0.ffn_norm.weight", []uint64{dim}, GGMLTypeF32, syntheticF32Bytes(dim, 1.0)},
+		{"blk.0.ffn_gate.weight", []uint64{dim, hidden}, GGMLTypeQ4_0, syntheticQ4Bytes(hidden, dim)},
+		{"blk.0.ffn_up.weight", []uint64{dim, hidden}, GGMLTypeQ4_0, syntheticQ4Bytes(hidden, dim)},
+		{"blk.0.ffn_down.weight", []uint64{hidden, dim}, GGMLTypeQ4_0, syntheticQ4Bytes(dim, hidden)},
+		{"output_norm.weight", []uint64{dim}, GGMLTypeF32, syntheticF32Bytes(dim, 1.0)},
 	}
 
-	var buf bytes.Buffer
-	writeStr := func(s string) {
-		_ = binary.Write(&buf, binary.LittleEndian, uint64(len(s)))
-		buf.WriteString(s)
-	}
-	writeKVStr := func(k, v string) {
-		writeStr(k)
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(8)) // GGUF string
-		writeStr(v)
-	}
-	writeKVU32 := func(k string, v uint32) {
-		writeStr(k)
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(4)) // uint32
-		_ = binary.Write(&buf, binary.LittleEndian, v)
-	}
-	writeKVF32 := func(k string, v float32) {
-		writeStr(k)
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(6)) // float32
-		_ = binary.Write(&buf, binary.LittleEndian, math.Float32bits(v))
-	}
-	writeKVStrArr := func(k string, arr []string) {
-		writeStr(k)
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(9)) // array
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(8)) // elem string
-		_ = binary.Write(&buf, binary.LittleEndian, uint64(len(arr)))
-		for _, s := range arr {
-			writeStr(s)
-		}
-	}
-	writeKVI32Arr := func(k string, arr []int32) {
-		writeStr(k)
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(9)) // array
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(5)) // int32
-		_ = binary.Write(&buf, binary.LittleEndian, uint64(len(arr)))
-		for _, v := range arr {
-			_ = binary.Write(&buf, binary.LittleEndian, v)
-		}
-	}
+	var w ggufTestWriter
+	w.buf.WriteString("GGUF")
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint32(3))
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint64(len(tensors)))
+	_ = binary.Write(&w.buf, binary.LittleEndian, uint64(14))
 
-	// Header: magic, version=3, n_tensors, n_kv
-	buf.WriteString("GGUF")
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(3))
-	_ = binary.Write(&buf, binary.LittleEndian, uint64(len(tensors)))
-	_ = binary.Write(&buf, binary.LittleEndian, uint64(14)) // 14 KV entries
-
-	writeKVStr("general.architecture", "llama")
-	writeKVStr("general.name", "tiny-audit-s1")
-	writeKVU32("llama.embedding_length", dim)
-	writeKVU32("llama.feed_forward_length", hidden)
-	writeKVU32("llama.block_count", 1)
-	writeKVU32("llama.attention.head_count", nHeads)
-	writeKVU32("llama.attention.head_count_kv", nKV)
-	writeKVU32("llama.context_length", 256)
-	writeKVF32("llama.rope.freq_base", 10000.0)
-	writeKVF32("llama.attention.layer_norm_rms_epsilon", 1e-5)
-	writeKVU32("tokenizer.ggml.eos_token_id", 1)
-	writeKVStrArr("tokenizer.ggml.tokens", vocab)
-	writeKVStrArr("tokenizer.ggml.merges", []string{"a e"})
+	w.writeKVStr("general.architecture", "llama")
+	w.writeKVStr("general.name", "tiny-audit-s1")
+	w.writeKVU32("llama.embedding_length", dim)
+	w.writeKVU32("llama.feed_forward_length", hidden)
+	w.writeKVU32("llama.block_count", 1)
+	w.writeKVU32("llama.attention.head_count", nHeads)
+	w.writeKVU32("llama.attention.head_count_kv", nKV)
+	w.writeKVU32("llama.context_length", 256)
+	w.writeKVF32("llama.rope.freq_base", 10000.0)
+	w.writeKVF32("llama.attention.layer_norm_rms_epsilon", 1e-5)
+	w.writeKVU32("tokenizer.ggml.eos_token_id", 1)
+	w.writeKVStrArr("tokenizer.ggml.tokens", vocab)
+	w.writeKVStrArr("tokenizer.ggml.merges", []string{"a e"})
 	tokTypes := make([]int32, len(vocab))
-	tokTypes[0], tokTypes[1] = 3, 3 // control tokens
-	writeKVI32Arr("tokenizer.ggml.token_type", tokTypes)
+	tokTypes[0], tokTypes[1] = 3, 3
+	w.writeKVI32Arr("tokenizer.ggml.token_type", tokTypes)
+	w.writeTensors(tensors)
 
-	// Tensor info headers with 32-byte aligned offsets.
-	var dataBuf bytes.Buffer
-	for _, ts := range tensors {
-		for dataBuf.Len()%32 != 0 {
-			dataBuf.WriteByte(0)
-		}
-		offset := uint64(dataBuf.Len())
-		writeStr(ts.name)
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(len(ts.dims)))
-		for _, d := range ts.dims {
-			_ = binary.Write(&buf, binary.LittleEndian, d)
-		}
-		_ = binary.Write(&buf, binary.LittleEndian, ts.ttype)
-		_ = binary.Write(&buf, binary.LittleEndian, offset)
-		dataBuf.Write(ts.raw)
-	}
-
-	for buf.Len()%32 != 0 {
-		buf.WriteByte(0)
-	}
-	buf.Write(dataBuf.Bytes())
-
-	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+	if err := os.WriteFile(path, w.buf.Bytes(), 0o644); err != nil {
 		t.Fatalf("write synthetic gguf: %v", err)
 	}
 }

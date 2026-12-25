@@ -26,30 +26,12 @@ func runAuditCode(args []string) {
 		return
 	}
 	opts := parseCodeArgs(args)
-	if opts.help {
-		printAuditCodeHelp()
-		cli.OsExit(0)
-	}
-	if opts.badFlag != "" {
-		cli.Fprintf(os.Stderr, "audit code: unknown flag %s\n", opts.badFlag)
-		cli.OsExit(2)
-	}
-	if opts.missingValue != "" {
-		cli.Fprintf(os.Stderr, "audit code: %v\n", cli.NeedsValue(opts.missingValue))
-		cli.OsExit(2)
-	}
+	validateCodeArgs(opts)
+
 	dir := opts.dir
 	if dir == "" {
 		dir = "."
 	}
-
-	var neuralAud codeaudit.NeuralCodeAuditor
-	if !opts.noS1 {
-		if modelPath := auditgguf.ResolveCodeModelPath(opts.model); modelPath != "" {
-			neuralAud = auditgguf.NewLazyCodeAuditor(modelPath)
-		}
-	}
-
 	graph, err := codeaudit.Run(context.Background(), codeaudit.RunConfig{
 		Root:          dir,
 		Strict:        opts.strict,
@@ -57,12 +39,11 @@ func runAuditCode(args []string) {
 		RulesFile:     opts.rules,
 		Promote:       opts.promote,
 		Demote:        opts.demote,
-		NeuralAuditor: neuralAud,
+		NeuralAuditor: resolveCodeNeuralAuditor(opts),
 		BYOLLM:        codeaudit.ResolveBYOLLMConfig(opts.llmURL, opts.llmModel, opts.llmKeyEnv),
 	})
 	if err != nil {
-		cli.Fprintf(os.Stderr, "audit code: %v\n", err)
-		cli.OsExit(1)
+		auditFail(1, "audit code: %v", err)
 	}
 
 	if opts.jsonOut {
@@ -70,51 +51,79 @@ func runAuditCode(args []string) {
 	} else {
 		cli.Print(codeaudit.FormatReport(graph))
 	}
-
 	if (opts.failOnVerify || opts.strict) && graph.HasBlockingFailures() {
 		cli.OsExit(1)
 	}
 }
 
-func runAuditCodeRecipes(args []string) {
-	var query string
-	var jsonOut, help bool
-	var badFlag string
-	for _, arg := range args {
-		switch arg {
-		case "--help", "-h":
-			help = true
-		case "--json":
-			jsonOut = true
-		default:
-			if strings.HasPrefix(arg, "-") {
-				if badFlag == "" {
-					badFlag = arg
-				}
-			} else if query == "" {
-				query = arg
-			} else {
-				query += " " + arg
-			}
-		}
+func validateCodeArgs(opts codeArgs) {
+	if opts.help {
+		printAuditCodeHelp()
+		cli.OsExit(0)
 	}
+	if opts.badFlag != "" {
+		auditFail(2, "audit code: unknown flag %s", opts.badFlag)
+	}
+	if opts.missingValue != "" {
+		auditFail(2, "audit code: %v", cli.NeedsValue(opts.missingValue))
+	}
+}
+
+func resolveCodeNeuralAuditor(opts codeArgs) codeaudit.NeuralCodeAuditor {
+	if opts.noS1 {
+		return nil
+	}
+	if modelPath := auditgguf.ResolveCodeModelPath(opts.model); modelPath != "" {
+		return auditgguf.NewLazyCodeAuditor(modelPath)
+	}
+	return nil
+}
+
+func runAuditCodeRecipes(args []string) {
+	query, jsonOut, help, badFlag := parseCodeRecipesArgs(args)
 	if help {
-		fmt.Println("Usage: gofastr audit code recipes [topic] [--json]")
-		fmt.Println()
-		fmt.Println("Lists canonical GoFastr recipes (screens-layout, auth, multi-tenant, entities-crud,")
-		fmt.Println("middleware, ui-components, testing-hygiene, batteries) so you pick the right")
-		fmt.Println("framework primitive BEFORE writing code.")
+		printAuditCodeRecipesHelp()
 		cli.OsExit(0)
 	}
 	if badFlag != "" {
-		cli.Fprintf(os.Stderr, "audit code recipes: unknown flag %s\n", badFlag)
-		cli.OsExit(2)
+		auditFail(2, "audit code recipes: unknown flag %s", badFlag)
 	}
 	recipes := codeaudit.MatchRecipes(query)
 	if jsonOut {
 		encodeJSONStdout(recipes)
 		return
 	}
+	printCodeRecipes(recipes)
+}
+
+func parseCodeRecipesArgs(args []string) (query string, jsonOut, help bool, badFlag string) {
+	var parts []string
+	for _, arg := range args {
+		switch {
+		case arg == "--help" || arg == "-h":
+			help = true
+		case arg == "--json":
+			jsonOut = true
+		case strings.HasPrefix(arg, "-"):
+			if badFlag == "" {
+				badFlag = arg
+			}
+		default:
+			parts = append(parts, arg)
+		}
+	}
+	return strings.Join(parts, " "), jsonOut, help, badFlag
+}
+
+func printAuditCodeRecipesHelp() {
+	fmt.Println("Usage: gofastr audit code recipes [topic] [--json]")
+	fmt.Println()
+	fmt.Println("Lists canonical GoFastr recipes (screens-layout, auth, multi-tenant, entities-crud,")
+	fmt.Println("middleware, ui-components, testing-hygiene, batteries) so you pick the right")
+	fmt.Println("framework primitive BEFORE writing code.")
+}
+
+func printCodeRecipes(recipes []codeaudit.Recipe) {
 	for _, r := range recipes {
 		cli.Printf("=== %s (%s) ===\n", r.Title, r.ID)
 		cli.Printf("  Packages: %s\n", strings.Join(r.Packages, ", "))
@@ -144,64 +153,20 @@ type auditHookPayload struct {
 // It inspects only edited non-test .go files and emits compact non-blocking recipe/hygiene
 // nudges (always exiting 0 with zero noise when the edited file is clean).
 func runAuditCodeHook(stdin io.Reader, stdout io.Writer, fallbackRoot string) {
-	raw, err := io.ReadAll(io.LimitReader(stdin, 1<<20))
-	if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
+	payload, ok := readAuditHookPayload(stdin)
+	if !ok {
 		return
 	}
-	var payload auditHookPayload
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return
-	}
-	edited := strings.TrimSpace(payload.ToolInput.FilePath)
-	if edited == "" {
-		edited = strings.TrimSpace(payload.ToolInput.TargetFile)
-	}
-	if edited == "" {
-		edited = strings.TrimSpace(payload.ToolInput.Path)
-	}
-	if edited == "" || !strings.HasSuffix(edited, ".go") || strings.HasSuffix(edited, "_test.go") {
+	absRoot, relEdited, ok := resolveHookTarget(payload, fallbackRoot)
+	if !ok {
 		_ = primitives.WriteHookOutput(stdout, payload.HookEvent, "")
 		return
 	}
-	root := fallbackRoot
-	if root == "" {
-		root = "."
-	}
-	absRoot, err := filepath.Abs(root)
-	if err != nil {
-		return
-	}
-	absEdited := edited
-	if !filepath.IsAbs(absEdited) {
-		absEdited = filepath.Join(absRoot, absEdited)
-	}
-	relEdited, err := filepath.Rel(absRoot, absEdited)
-	if err != nil || strings.HasPrefix(relEdited, "..") {
-		_ = primitives.WriteHookOutput(stdout, payload.HookEvent, "")
-		return
-	}
-	relEdited = filepath.ToSlash(relEdited)
-
 	graph, err := codeaudit.Run(context.Background(), codeaudit.RunConfig{Root: absRoot})
 	if err != nil {
 		return
 	}
-	var notes []string
-	collect := func(list []codeaudit.CodeFinding, label string) {
-		for _, f := range list {
-			if filepath.ToSlash(f.File) != relEdited {
-				continue
-			}
-			line := fmt.Sprintf("- [%s %s] %s:%d: %s", label, f.RuleID, f.File, f.Line, f.Summary)
-			if f.RecipeID != "" {
-				line += fmt.Sprintf(" (recipe: %s — run `gofastr audit code recipes %s`)", f.RecipeID, f.RecipeID)
-			}
-			notes = append(notes, line)
-		}
-	}
-	collect(graph.VerifyFindings, "verify")
-	collect(graph.AuditFindings, "audit")
-
+	notes := collectHookNotes(graph, relEdited)
 	if len(notes) == 0 {
 		_ = primitives.WriteHookOutput(stdout, payload.HookEvent, "")
 		return
@@ -211,6 +176,72 @@ func runAuditCodeHook(stdin io.Reader, stdout io.Writer, fallbackRoot string) {
 	}
 	msg := "GoFastr recipe & hygiene check on " + relEdited + ":\n" + strings.Join(notes, "\n")
 	_ = primitives.WriteHookOutput(stdout, payload.HookEvent, msg)
+}
+
+func readAuditHookPayload(stdin io.Reader) (auditHookPayload, bool) {
+	var payload auditHookPayload
+	raw, err := io.ReadAll(io.LimitReader(stdin, 1<<20))
+	if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
+		return payload, false
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return payload, false
+	}
+	return payload, true
+}
+
+func resolveHookTarget(payload auditHookPayload, fallbackRoot string) (string, string, bool) {
+	edited := firstNonEmptyTrimmed(payload.ToolInput.FilePath, payload.ToolInput.TargetFile, payload.ToolInput.Path)
+	if edited == "" || !strings.HasSuffix(edited, ".go") || strings.HasSuffix(edited, "_test.go") {
+		return "", "", false
+	}
+	root := fallbackRoot
+	if root == "" {
+		root = "."
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", "", false
+	}
+	absEdited := edited
+	if !filepath.IsAbs(absEdited) {
+		absEdited = filepath.Join(absRoot, absEdited)
+	}
+	relEdited, err := filepath.Rel(absRoot, absEdited)
+	if err != nil || strings.HasPrefix(relEdited, "..") {
+		return "", "", false
+	}
+	return absRoot, filepath.ToSlash(relEdited), true
+}
+
+func firstNonEmptyTrimmed(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func collectHookNotes(graph *codeaudit.CodeGraph, relEdited string) []string {
+	var notes []string
+	notes = appendHookLaneNotes(notes, graph.VerifyFindings, "verify", relEdited)
+	notes = appendHookLaneNotes(notes, graph.AuditFindings, "audit", relEdited)
+	return notes
+}
+
+func appendHookLaneNotes(notes []string, list []codeaudit.CodeFinding, label, relEdited string) []string {
+	for _, f := range list {
+		if filepath.ToSlash(f.File) != relEdited {
+			continue
+		}
+		line := fmt.Sprintf("- [%s %s] %s:%d: %s", label, f.RuleID, f.File, f.Line, f.Summary)
+		if f.RecipeID != "" {
+			line += fmt.Sprintf(" (recipe: %s — run `gofastr audit code recipes %s`)", f.RecipeID, f.RecipeID)
+		}
+		notes = append(notes, line)
+	}
+	return notes
 }
 
 func printAuditCodeHelp() {
@@ -251,77 +282,29 @@ type codeArgs struct {
 
 func parseCodeArgs(args []string) codeArgs {
 	out := codeArgs{}
-	firstErr := func() bool { return out.badFlag == "" && out.missingValue == "" }
-	missing := func(flag string) {
-		if firstErr() {
-			out.missingValue = flag
-		}
-	}
-	strFlags := map[string]*string{
-		"--dir":         &out.dir,
-		"--rules":       &out.rules,
-		"--model":       &out.model,
-		"--llm-url":     &out.llmURL,
-		"--llm-model":   &out.llmModel,
-		"--llm-key-env": &out.llmKeyEnv,
-	}
-	listFlags := map[string]*[]string{
-		"--promote": &out.promote,
-		"--demote":  &out.demote,
-	}
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if _, ok := strFlags[arg]; ok {
-			if i+1 >= len(args) || cli.IsFlagToken(args[i+1]) {
-				missing(arg)
-				continue
-			}
-			arg = arg + "=" + args[i+1]
-			i++
-		} else if _, ok := listFlags[arg]; ok {
-			if i+1 >= len(args) || cli.IsFlagToken(args[i+1]) {
-				missing(arg)
-				continue
-			}
-			arg = arg + "=" + args[i+1]
-			i++
-		}
-		if name, val, ok := strings.Cut(arg, "="); ok {
-			if dst := strFlags[name]; dst != nil {
-				if *dst = val; val == "" {
-					missing(name)
-				}
-				continue
-			}
-			if dst := listFlags[name]; dst != nil {
-				before := len(*dst)
-				for _, item := range strings.Split(val, ",") {
-					if item = strings.TrimSpace(item); item != "" {
-						*dst = append(*dst, item)
-					}
-				}
-				if len(*dst) == before {
-					missing(name)
-				}
-				continue
-			}
-		}
-		switch arg {
-		case "--help", "-h":
-			out.help = true
-		case "--strict":
-			out.strict = true
-		case "--fail-on-verify":
-			out.failOnVerify = true
-		case "--no-s1":
-			out.noS1 = true
-		case "--json":
-			out.jsonOut = true
-		default:
-			if firstErr() {
-				out.badFlag = arg
-			}
-		}
-	}
+	res := parseAuditFlags(args, flagParseSpec{
+		strings: map[string]*string{
+			"--dir":         &out.dir,
+			"--rules":       &out.rules,
+			"--model":       &out.model,
+			"--llm-url":     &out.llmURL,
+			"--llm-model":   &out.llmModel,
+			"--llm-key-env": &out.llmKeyEnv,
+		},
+		lists: map[string]*[]string{
+			"--promote": &out.promote,
+			"--demote":  &out.demote,
+		},
+		bools: map[string]*bool{
+			"--help":           &out.help,
+			"-h":               &out.help,
+			"--strict":         &out.strict,
+			"--fail-on-verify": &out.failOnVerify,
+			"--no-s1":          &out.noS1,
+			"--json":           &out.jsonOut,
+		},
+	})
+	out.badFlag = res.badFlag
+	out.missingValue = res.missingValue
 	return out
 }

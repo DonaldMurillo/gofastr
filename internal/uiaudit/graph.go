@@ -302,7 +302,7 @@ func (s *PageSnapshot) LayoutHash() string {
 		s.Context.Path, s.Context.PageKind, s.Viewport.Width, s.Viewport.Height, s.Scheme,
 		s.Overflow.OverflowPx, s.Hierarchy.ControlBandsAbove, s.Hierarchy.ControlsFoldRatio, s.Sidebar.ScrolledOutOfView)
 	for _, n := range s.Nodes {
-		fmt.Fprintf(h, "%s:%s:%s:%.0f,%.0f,%.0f,%.0f;", n.Tag, n.Kind, n.Selector, n.Rect.X, n.Rect.Y, n.Rect.Width, n.Rect.Height)
+		fmt.Fprintf(h, "%s|%s|%s|%.0f,%.0f,%.0f,%.0f;", n.Tag, n.Kind, n.Selector, n.Rect.X, n.Rect.Y, n.Rect.Width, n.Rect.Height)
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }

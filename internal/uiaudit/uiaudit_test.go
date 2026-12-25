@@ -318,31 +318,38 @@ func TestLiveBrowserProbesCatchAllFourDefectClassesAndPassCleanPages(t *testing.
 		t.Fatalf("uiaudit.Run: %v", err)
 	}
 
-	hasRule := func(route, rule string) bool {
-		for _, f := range graph.Findings {
-			if f.Route == route && f.RuleID == rule {
-				return true
-			}
-		}
-		return false
-	}
+	assertNoBlockingFindingsOnRoute(t, graph.Findings, "/clean")
+	assertHasFindingRule(t, graph.Findings, "/overflow", uiaudit.RuleHorizontalOverflow, "missed horizontal_overflow on /overflow")
+	assertHasFindingRule(t, graph.Findings, "/stacked-filters", uiaudit.RuleFilterChromeBloat, "missed filter_chrome_bloat on /stacked-filters")
+	assertHasFindingRule(t, graph.Findings, "/shift-on-error", uiaudit.RuleLayoutShiftFeedback, "missed layout_shift_on_feedback on /shift-on-error")
+	assertHasFindingRule(t, graph.Findings, "/scrolling-sidebar", uiaudit.RuleSidebarScrollOut, "missed sidebar_scroll_out on /scrolling-sidebar")
+}
 
-	for _, f := range graph.Findings {
-		if f.Route == "/clean" && !f.Advisory {
-			t.Errorf("false positive blocking defect on /clean: %+v", f)
+func assertHasFindingRule(t *testing.T, findings []uiaudit.AuditFinding, route, rule, msg string) {
+	t.Helper()
+	for _, f := range findings {
+		if f.Route == route && f.RuleID == rule {
+			return
 		}
 	}
-	if !hasRule("/overflow", uiaudit.RuleHorizontalOverflow) {
-		t.Errorf("missed horizontal_overflow on /overflow; findings=%+v", graph.Findings)
+	t.Errorf("%s; findings=%+v", msg, findings)
+}
+
+func assertNoBlockingFindingsOnRoute(t *testing.T, findings []uiaudit.AuditFinding, route string) {
+	t.Helper()
+	for _, f := range findings {
+		if f.Route == route && !f.Advisory {
+			t.Errorf("false positive blocking defect on %s: %+v", route, f)
+		}
 	}
-	if !hasRule("/stacked-filters", uiaudit.RuleFilterChromeBloat) {
-		t.Errorf("missed filter_chrome_bloat on /stacked-filters; findings=%+v", graph.Findings)
-	}
-	if !hasRule("/shift-on-error", uiaudit.RuleLayoutShiftFeedback) {
-		t.Errorf("missed layout_shift_on_feedback on /shift-on-error; findings=%+v", graph.Findings)
-	}
-	if !hasRule("/scrolling-sidebar", uiaudit.RuleSidebarScrollOut) {
-		t.Errorf("missed sidebar_scroll_out on /scrolling-sidebar; findings=%+v", graph.Findings)
+}
+
+func assertNoFindingRuleOnRoute(t *testing.T, findings []uiaudit.AuditFinding, route, rule, msg string) {
+	t.Helper()
+	for _, f := range findings {
+		if f.Route == route && f.RuleID == rule {
+			t.Errorf("%s: %+v", msg, f)
+		}
 	}
 }
 
@@ -489,38 +496,13 @@ func TestLiveBrowserProbesEdgeCaseDefectsAndFormExemption(t *testing.T) {
 		t.Fatalf("uiaudit.Run: %v", err)
 	}
 
-	hasRule := func(route, rule string) bool {
-		for _, f := range graph.Findings {
-			if f.Route == route && f.RuleID == rule {
-				return true
-			}
-		}
-		return false
-	}
-
-	if !hasRule("/crushed", uiaudit.RuleCrushedTextColumn) {
-		t.Errorf("missed crushed_text_column on /crushed; findings=%+v", graph.Findings)
-	}
-	if !hasRule("/occluded", uiaudit.RuleElementOcclusion) {
-		t.Errorf("missed element_occlusion on /occluded; findings=%+v", graph.Findings)
-	}
-	if !hasRule("/squeezed", uiaudit.RuleSqueezedInput) {
-		t.Errorf("missed squeezed_input_control on /squeezed; findings=%+v", graph.Findings)
-	}
-	if !hasRule("/desk-clip", uiaudit.RuleDesktopTableClip) {
-		t.Errorf("missed desktop_table_clip on /desk-clip; findings=%+v", graph.Findings)
-	}
-	if !hasRule("/card-catalog", uiaudit.RuleFilterChromeBloat) {
-		t.Errorf("missed filter_chrome_bloat on /card-catalog (card-grid + stacked aside); findings=%+v", graph.Findings)
-	}
-	if !hasRule("/kpi-stacked-filters", uiaudit.RuleFilterChromeBloat) {
-		t.Errorf("missed filter_chrome_bloat on /kpi-stacked-filters (KPI StatStrip must not steal primaryTop); findings=%+v", graph.Findings)
-	}
-	for _, f := range graph.Findings {
-		if f.Route == "/jobs/new" && f.RuleID == uiaudit.RuleFilterChromeBloat {
-			t.Errorf("false positive filter_chrome_bloat on POST creation form /jobs/new: %+v", f)
-		}
-	}
+	assertHasFindingRule(t, graph.Findings, "/crushed", uiaudit.RuleCrushedTextColumn, "missed crushed_text_column on /crushed")
+	assertHasFindingRule(t, graph.Findings, "/occluded", uiaudit.RuleElementOcclusion, "missed element_occlusion on /occluded")
+	assertHasFindingRule(t, graph.Findings, "/squeezed", uiaudit.RuleSqueezedInput, "missed squeezed_input_control on /squeezed")
+	assertHasFindingRule(t, graph.Findings, "/desk-clip", uiaudit.RuleDesktopTableClip, "missed desktop_table_clip on /desk-clip")
+	assertHasFindingRule(t, graph.Findings, "/card-catalog", uiaudit.RuleFilterChromeBloat, "missed filter_chrome_bloat on /card-catalog (card-grid + stacked aside)")
+	assertHasFindingRule(t, graph.Findings, "/kpi-stacked-filters", uiaudit.RuleFilterChromeBloat, "missed filter_chrome_bloat on /kpi-stacked-filters (KPI StatStrip must not steal primaryTop)")
+	assertNoFindingRuleOnRoute(t, graph.Findings, "/jobs/new", uiaudit.RuleFilterChromeBloat, "false positive filter_chrome_bloat on POST creation form /jobs/new")
 }
 
 func TestLiveBrowserProbesTabletHeaderMediaAndBrokenAssets(t *testing.T) {

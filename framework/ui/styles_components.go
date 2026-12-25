@@ -1956,7 +1956,7 @@ func dataTableCSS(_ style.Theme) string {
 /* Small row-action buttons stay compact on fine-pointer desktops but restore
    the touch-target floor on coarse-pointer phones (WCAG 2.5.5). */
 @media (pointer: coarse) {
-  [data-cui-comp="ui-data-table"] .fui-button--small {
+  :where([data-cui-comp="ui-data-table"]) .fui-button--small {
     min-block-size: var(--spacing-touch-target, 44px);
   }
 }` + inlineScrollEdgesCSS(`[data-cui-comp="ui-data-table"] .fui-data-table__scroll`)
