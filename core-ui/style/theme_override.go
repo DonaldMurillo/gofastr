@@ -153,9 +153,9 @@ func AllThemeOverridesCSS() string {
 		blocks = append(blocks, ThemeOverrideCSS(h, t))
 	}
 	slices.SortFunc(blocks, func(a, b string) int {
-		_, a, _ = strings.Cut(a, "{")
-		_, b, _ = strings.Cut(b, "{")
-		return strings.Compare(a, b)
+		_, x, _ := strings.Cut(a, "{")
+		_, y, _ := strings.Cut(b, "{")
+		return cmp.Or(strings.Compare(x, y), strings.Compare(a, b))
 	})
 	return strings.Join(blocks, "\n")
 }
