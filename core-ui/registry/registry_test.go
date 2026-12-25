@@ -429,6 +429,12 @@ func TestScanSkipsInertTemplates(t *testing.T) {
 		{"template in a textarea", `<TEXTAREA><template></TEXTAREA><i data-cui-comp="c"></i>`, "c", ""},
 		{"end tag in a held comment", `<template><!-- </template> --><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i>`, "c", "a"},
 		{"unterminated comment", `<i data-cui-comp="c"></i><!-- <template>`, "c", ""},
+		{"empty comment", `<!--><template><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"held empty comment", `<template><!--><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"empty comment with a dash", `<!---><template><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"held empty comment with a dash", `<template><!---><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"comment closed by --!>", `<!-- x --!><template><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"held comment closed by --!>", `<template><!-- x --!><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := strings.Join(Scan(c.html), ","); got != c.want {

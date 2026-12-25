@@ -57,6 +57,10 @@ few lines, and link the PR or the docs page for the rest.
   slowly, such as a pager. Parts were missing with exit code 0, or the command never
   ended.
 
+- A page with an HTML comment written `<!-->` or `<!--->`, or one that ends in `--!>`,
+  loads the stylesheets of all its components. Next to a `<template>`, such a comment
+  could leave some out.
+
 - An app that imports `framework/experimental/webmcp` from a published version now
   compiles. The published module left out the package's polyfill file.
 
