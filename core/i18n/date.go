@@ -126,7 +126,7 @@ func Date(ctx context.Context, t time.Time, style DateStyle) string {
 // Time writes t's time of day in ctx's locale and t's zone.
 func Time(ctx context.Context, t time.Time, style TimeStyle) string {
 	m := cldrFor(ctx)
-	return m.formatDate(m.loc.timePattern(ctx, style), t)
+	return m.formatDate(m.timePattern(ctx, style), t)
 }
 
 // ZoneName is the short name of t's zone in ctx's locale, as TimeLong ends:
@@ -135,22 +135,23 @@ func ZoneName(ctx context.Context, t time.Time) string {
 	return cldrFor(ctx).shortZone(t)
 }
 
-func (l *cldrLocale) timePattern(ctx context.Context, style TimeStyle) string {
-	p := l.time[style.lengthIndex()]
+func (m cldrMatch) timePattern(ctx context.Context, style TimeStyle) string {
+	p := m.loc.time[style.lengthIndex()]
 	want := HourCycleFor(ctx)
 	// Patterns quote a literal 'h' or 'kl', so only H tells a 24-hour one.
 	if want == HourLocale || !strings.Contains(p, "H") == (want == Hour12) {
 		return p
 	}
-	clocks := l.clocks[:2]
+	all := &cldrClocks[cldrClockIndex[m.id]]
+	clocks := all[:2]
 	if want == Hour24 {
-		clocks = l.clocks[2:]
+		clocks = all[2:]
 	}
 	if style == TimeShort {
 		return clocks[1]
 	}
 	// "H:mm:ss" is also inside "HH:mm:ss", where it is not the whole clock.
-	own := l.time[TimeMedium.lengthIndex()]
+	own := m.loc.time[TimeMedium.lengthIndex()]
 	if i := strings.Index(p, own); i == 0 || i > 0 && p[i-1] != own[0] {
 		return p[:i] + clocks[0] + p[i+len(own):]
 	}
@@ -164,7 +165,7 @@ func (l *cldrLocale) timePattern(ctx context.Context, style TimeStyle) string {
 func DateTime(ctx context.Context, t time.Time, date DateStyle, tm TimeStyle) string {
 	m := cldrFor(ctx)
 	d, join := m.calendarDate(CalendarFor(ctx), date, t)
-	c := m.formatDate(m.loc.timePattern(ctx, tm), t)
+	c := m.formatDate(m.timePattern(ctx, tm), t)
 	return joinPattern(join, c, d, true)
 }
 

@@ -472,12 +472,15 @@ func inHourCycle(tag string, h HourCycle) context.Context {
 }
 
 func TestHourCycleInEveryLocale(t *testing.T) {
-	for i := range cldrLocales {
-		l := &cldrLocales[i]
+	for id, i := range cldrLocaleIndex {
+		if _, ok := cldrClockIndex[id]; !ok {
+			t.Errorf("%s has no clock patterns", id)
+		}
+		m := cldrMatch{loc: &cldrLocales[i], id: id}
 		for _, h := range []HourCycle{Hour12, Hour24} {
 			for _, s := range []TimeStyle{TimeShort, TimeMedium, TimeLong, TimeFull} {
-				if p := l.timePattern(inHourCycle("en", h), s); strings.Contains(p, "H") != (h == Hour24) || strings.Contains(p, "Hh") || strings.Contains(p, "HHH") {
-					t.Errorf("locale %d: clock %d style %d is %q", i, h, s, p)
+				if p := m.timePattern(inHourCycle("en", h), s); strings.Contains(p, "H") != (h == Hour24) || strings.Contains(p, "Hh") || strings.Contains(p, "HHH") {
+					t.Errorf("%s: clock %d style %d is %q", id, h, s, p)
 				}
 			}
 		}
