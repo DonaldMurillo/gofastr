@@ -11,7 +11,54 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
+
+// TestTestJobFailsClosedOnShardFailure pins the branch-protection invariant for
+// sharded deterministic tests: because GitHub treats a skipped required check
+// as passing, `test` (build · vet · test (blocking)) must run under
+// `!cancelled()` and fail closed in its first step whenever `test-shards` did
+// not succeed.
+//
+//gofastr:test-reads /.github/workflows/ci.yml
+func TestTestJobFailsClosedOnShardFailure(t *testing.T) {
+	t.Parallel()
+	var wf struct {
+		Jobs map[string]struct {
+			Needs any    `yaml:"needs"`
+			If    string `yaml:"if"`
+			Steps []struct {
+				Name string            `yaml:"name"`
+				Env  map[string]string `yaml:"env"`
+				Run  string            `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(workflowSource(t, "ci.yml")), &wf); err != nil {
+		t.Fatalf("parse ci.yml: %v", err)
+	}
+	job, ok := wf.Jobs["test"]
+	if !ok {
+		t.Fatal("ci.yml has no test job")
+	}
+	if !strings.Contains(job.If, "!cancelled()") {
+		t.Fatalf("test job if = %q; must include !cancelled() so a failed shard does not skip build · vet · test (blocking)", job.If)
+	}
+	if len(job.Steps) == 0 {
+		t.Fatal("test job has no steps")
+	}
+	first := job.Steps[0]
+	hasResultEnv := false
+	for _, v := range first.Env {
+		if strings.Contains(v, "needs.test-shards.result") {
+			hasResultEnv = true
+		}
+	}
+	if !hasResultEnv || !strings.Contains(first.Run, "exit 1") {
+		t.Fatalf("test job first step %q must check needs.test-shards.result and exit 1 on non-success (env=%v)", first.Name, first.Env)
+	}
+}
 
 //gofastr:test-reads scripts/go-pkg-shard.sh scripts/merge-test-shards.sh
 func TestGoPkgShardPartitionAndFastPath(t *testing.T) {
