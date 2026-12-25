@@ -35,6 +35,7 @@ invariants:
       - test: battery/desktop/internal/ffi.TestCallbackFromForeignThread
   - id: any-thread-callbacks-stay-off-the-ui
     rule: A function registered with NewCallbackAnyThread runs on whatever thread the native side picks, so it signals a channel, starts a goroutine or makes thread-safe GLib and GIO calls, and reaches AppKit, WebKit or GTK widgets only through a Main hop.
+    where: "NewCallbackAnyThread"
     judge: Does a function passed to NewCallbackAnyThread call AppKit, WebKit or a GTK widget directly, or touch state that is safe only on the UI thread?
     applies:
       - battery/desktop/linux/*.go
@@ -45,6 +46,7 @@ invariants:
       - test: battery/desktop/internal/ffi.TestCallbackRoundTrip
   - id: callers-keep-go-memory-alive
     rule: A caller that passes the address of Go memory to Call keeps that value alive with runtime.KeepAlive across the call, as cgo requires.
+    where: "ffi\\.Call|KeepAlive"
     judge: Does this change pass a pointer to Go memory into ffi.Call or a callback without a runtime.KeepAlive after the call?
     applies:
       - battery/desktop/internal/gtk/*.go

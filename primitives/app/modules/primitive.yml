@@ -93,6 +93,10 @@ invariants:
       - test: framework.TestDisableRefusesIfDependentEnabled
   - id: toggles-serialized
     rule: Enable and Disable hold toggleMu across the dependency check, the store write and the cache flip, so two concurrent toggles cannot reach a state either check forbids.
+    enforced_by:
+      - check: "lock_order(toggleMu < mu) in framework/module.go"
+      - check: "call_order(toggleMu.Lock < .setEnabled) in framework/module.go func=Enable"
+      - check: "call_order(toggleMu.Lock < .setEnabled) in framework/module.go func=Disable"
     judge: Does this change let an Enable or Disable read the dependency state and write the new state without holding toggleMu throughout?
   - id: toggle-audit-only-committed
     rule: The toggle audit callback runs only for an Enable or Disable that returned nil, after toggleMu is released.

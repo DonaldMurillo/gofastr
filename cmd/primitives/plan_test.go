@@ -249,6 +249,68 @@ func TestStopRunsExtraTestsAndJudgePrintsWhereSites(t *testing.T) {
 	}
 }
 
+func TestStopManualGateNoticeOnceAndPlanDecisions(t *testing.T) {
+	root := initIntentGraphFixture(t)
+	primBytes, err := os.ReadFile(filepath.Join(root, "primitives/a/primitive.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	withDec := string(primBytes) + `decisions:
+  - id: keep-helper-local
+    date: 2026-12-20
+    status: accepted
+    decision: Keep helper local inside package A.
+    rejected:
+      - option: Reuse helper across packages with global state.
+        why: Global state breaks parallel tests.
+`
+	if err := os.WriteFile(filepath.Join(root, "primitives/a/primitive.yml"), []byte(withDec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "primitives/a/primitive.yml")
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "add decision")
+
+	var out, errBuf bytes.Buffer
+	if code := run(root, []string{"plan", "Reuse helper across packages with global state in pkg/a/a.go"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("guarded plan exit = %d: %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "WORK PLAN [guarded]") || !strings.Contains(out.String(), "WHAT (matched decisions):") || !strings.Contains(out.String(), "rejected_decision") {
+		t.Fatalf("expected matched decision and rejected_decision guard in plan:\n%s", out.String())
+	}
+
+	if err := os.Remove(filepath.Join(root, "pkg/a/primitives_imports_test.go")); err != nil {
+		t.Fatal(err)
+	}
+	noImports := strings.Replace(withDec, "imports:\n  - deny: pkg/b\n    from: [pkg/a]\n    why: A stays independent of B.\n    instead: Use an interface.\n", "", 1)
+	if err := os.WriteFile(filepath.Join(root, "primitives/a/primitive.yml"), []byte(noImports), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "-A")
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "drop imports for vet")
+
+	if err := os.WriteFile(filepath.Join(root, "pkg/a/a.go"), []byte("package a\nfunc A() int { return 1 }\nfunc helper() int { return 3 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stopIn := `{"cwd":` + jsonString(root) + `,"session_id":"session-one"}`
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"stop"}, strings.NewReader(stopIn), &out, &errBuf); code != 0 {
+		t.Fatalf("first stop exit = %d: %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "Manual verification gates") || !strings.Contains(out.String(), "Inspect A visually.") {
+		t.Fatalf("first stop missed manual_gate reminder:\n%s", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"stop"}, strings.NewReader(stopIn), &out, &errBuf); code != 0 {
+		t.Fatalf("second stop exit = %d: %s", code, errBuf.String())
+	}
+	if strings.Contains(out.String(), "Manual verification gates") {
+		t.Fatalf("second stop repeated manual_gate reminder in same session:\n%s", out.String())
+	}
+}
+
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)

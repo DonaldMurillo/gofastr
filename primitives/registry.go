@@ -69,6 +69,7 @@ type (
 	SymbolIndex         = registry.SymbolIndex
 	WorkPlan            = registry.WorkPlan
 	WorkConflict        = registry.WorkConflict
+	DecisionHint        = registry.DecisionHint
 	SiblingHint         = registry.SiblingHint
 	SplitNudge          = registry.SplitNudge
 	PlanQuestion        = registry.PlanQuestion
@@ -111,4 +112,6 @@ const (
 	SurfaceVisualBrowser          = registry.SurfaceVisualBrowser
 	SurfaceCrossOS                = registry.SurfaceCrossOS
 	SurfaceHardware               = registry.SurfaceHardware
+	NodeDecision                  = registry.NodeDecision
+	EdgeDecidedBy                 = registry.EdgeDecidedBy
 )

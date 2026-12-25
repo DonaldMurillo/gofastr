@@ -14,6 +14,7 @@ invariants:
       - test: framework/pagination.TestParsePagination_OffsetDoesNotOverflowNegative
   - id: offset-math-goes-through-offsetforpage
     rule: A caller turning a client page number into a row offset calls OffsetForPage, or bounds the page first (admin's maxUsersPage, sitesearch's maxPage, the audit page count).
+    where: "OffsetForPage|OFFSET"
     judge: Does this change multiply a client-supplied page number by a page size without bounding the page or calling pagination.OffsetForPage?
     applies:
       - framework/crud/

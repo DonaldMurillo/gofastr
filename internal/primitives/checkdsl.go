@@ -615,8 +615,23 @@ func isExcludedPath(file string, exclude []string) bool {
 
 // --- Callee resolution with import-alias & dot-import support ---
 
+func unwrapCallFun(e ast.Expr) ast.Expr {
+	for {
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.IndexListExpr:
+			e = x.X
+		default:
+			return e
+		}
+	}
+}
+
 func resolveCallNames(call *ast.CallExpr, imp importAliases) (raw string, canonical string, sel string) {
-	switch fn := call.Fun.(type) {
+	switch fn := unwrapCallFun(call.Fun).(type) {
 	case *ast.Ident:
 		if len(imp.dotPkgs) == 1 {
 			return fn.Name, imp.dotPkgs[0] + "." + fn.Name, fn.Name
@@ -624,11 +639,15 @@ func resolveCallNames(call *ast.CallExpr, imp importAliases) (raw string, canoni
 		return fn.Name, fn.Name, fn.Name
 	case *ast.SelectorExpr:
 		sel = "." + fn.Sel.Name
-		if id, ok := fn.X.(*ast.Ident); ok {
+		if id, ok := unwrapCallFun(fn.X).(*ast.Ident); ok {
 			raw = id.Name + "." + fn.Sel.Name
 			if full, isImp := imp.byAlias[id.Name]; isImp {
 				return raw, full + "." + fn.Sel.Name, sel
 			}
+			return raw, raw, sel
+		}
+		if inner, ok := unwrapCallFun(fn.X).(*ast.SelectorExpr); ok {
+			raw = inner.Sel.Name + "." + fn.Sel.Name
 			return raw, raw, sel
 		}
 		return sel, sel, sel
@@ -704,7 +723,7 @@ func matchingTargetFuncs(pkg *checkGoPkg, targetFiles []string, name string) []*
 }
 
 func (p *checkGoPkg) samePkgCallees(dir string, call *ast.CallExpr, imp importAliases) []*checkFuncInfo {
-	switch fn := call.Fun.(type) {
+	switch fn := unwrapCallFun(call.Fun).(type) {
 	case *ast.Ident:
 		return p.funcsByDir[dir][fn.Name]
 	case *ast.SelectorExpr:
@@ -1111,7 +1130,10 @@ func evalCallOrder(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []stri
 			violations = append(violations, fmt.Sprintf("%s: %s never calls %s", fn.file, fn.name, spec.Second[0]))
 			continue
 		}
-		if firstPos > secondPos {
+		if firstPos == secondPos {
+			l2 := pkg.fset.Position(secondPos).Line
+			violations = append(violations, fmt.Sprintf("%s: %s only reaches %s inside %s (line %d), not before it", fn.file, fn.name, spec.First, spec.Second[0], l2))
+		} else if firstPos > secondPos {
 			l1 := pkg.fset.Position(firstPos).Line
 			l2 := pkg.fset.Position(secondPos).Line
 			violations = append(violations, fmt.Sprintf("%s: %s calls %s (line %d) after %s (line %d)", fn.file, fn.name, spec.First, l1, spec.Second[0], l2))
@@ -1230,6 +1252,7 @@ type lockWalker struct {
 	orderAfter  []string
 	heldLock    string
 	forbidCalls []string
+	localFns    map[string]*ast.FuncLit
 	violations  []string
 }
 
@@ -1254,6 +1277,8 @@ func (w *lockWalker) walkStmt(stmt ast.Stmt, held, deferred map[string]bool, sta
 		w.inspectExprCalls(s.Call, held, deferred, stack)
 	case *ast.GoStmt:
 		w.walkGoStmt(s, held, deferred, stack)
+	case *ast.AssignStmt:
+		w.walkAssignStmt(s, held, deferred, stack)
 	case *ast.ExprStmt:
 		w.handleCallEffects(s.X, held, deferred, stack)
 	case *ast.IfStmt:
@@ -1280,11 +1305,30 @@ func (w *lockWalker) walkStmt(stmt ast.Stmt, held, deferred map[string]bool, sta
 	}
 }
 
+func (w *lockWalker) walkAssignStmt(s *ast.AssignStmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {
+	if len(s.Lhs) == len(s.Rhs) {
+		for i := range s.Lhs {
+			id, okID := s.Lhs[i].(*ast.Ident)
+			fl, okFL := s.Rhs[i].(*ast.FuncLit)
+			if okID && okFL {
+				if w.localFns == nil {
+					w.localFns = map[string]*ast.FuncLit{}
+				}
+				w.localFns[id.Name] = fl
+				continue
+			}
+			w.inspectExprCalls(s.Rhs[i], held, deferred, stack)
+		}
+		return
+	}
+	w.inspectExprCalls(s, held, deferred, stack)
+}
+
 func (w *lockWalker) walkGoStmt(s *ast.GoStmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {
 	for _, arg := range s.Call.Args {
 		w.inspectExprCalls(arg, held, deferred, stack)
 	}
-	if fl, ok := s.Call.Fun.(*ast.FuncLit); ok {
+	if fl, ok := unwrapCallFun(s.Call.Fun).(*ast.FuncLit); ok {
 		w.walkBlock(fl.Body, map[string]bool{}, map[string]bool{}, stack)
 	}
 }
@@ -1399,9 +1443,15 @@ func (w *lockWalker) handleCallEffects(expr ast.Expr, held, deferred map[string]
 		w.inspectExprCalls(expr, held, deferred, stack)
 		return
 	}
-	if fl, ok := call.Fun.(*ast.FuncLit); ok {
+	if fl, ok := unwrapCallFun(call.Fun).(*ast.FuncLit); ok {
 		w.walkBlock(fl.Body, held, map[string]bool{}, stack)
 		return
+	}
+	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok && w.localFns != nil {
+		if fl := w.localFns[id.Name]; fl != nil {
+			w.walkBlock(fl.Body, held, map[string]bool{}, stack)
+			return
+		}
 	}
 	if name, kind := lockOpName(call); name != "" {
 		w.applyLockOp(call, name, kind, held)
@@ -1437,17 +1487,41 @@ func (w *lockWalker) inspectExprCalls(node ast.Node, held, deferred map[string]b
 	if node == nil || len(held) == 0 {
 		return
 	}
-	w.pkg.walkLiveCalls(node, w.fn.file, w.fn.imports, func(h callHit) {
-		if fl, ok := h.call.Fun.(*ast.FuncLit); ok {
+	iife := map[ast.Node]bool{}
+	ast.Inspect(node, func(n ast.Node) bool {
+		if isDeadFalseIf(n) {
+			return false
+		}
+		if fl, ok := n.(*ast.FuncLit); ok && !iife[fl] {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if fl, ok := unwrapCallFun(call.Fun).(*ast.FuncLit); ok {
+			iife[fl] = true
+			w.walkBlock(fl.Body, held, map[string]bool{}, stack)
+			return false
+		}
+		w.visitExprCall(call, held, stack)
+		return true
+	})
+}
+
+func (w *lockWalker) visitExprCall(call *ast.CallExpr, held map[string]bool, stack map[*checkFuncInfo]bool) {
+	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok && w.localFns != nil {
+		if fl := w.localFns[id.Name]; fl != nil {
 			w.walkBlock(fl.Body, held, map[string]bool{}, stack)
 			return
 		}
-		if name, isUnlock := lockOpName(h.call); name != "" && !isUnlock {
-			w.applyLockOp(h.call, name, false, cloneStringBoolMap(held))
-			return
-		}
-		w.checkCallWhileHeld(h, held, stack)
-	})
+	}
+	if name, isUnlock := lockOpName(call); name != "" && !isUnlock {
+		w.applyLockOp(call, name, false, cloneStringBoolMap(held))
+		return
+	}
+	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(call.Pos()).Line, call: call, imp: w.fn.imports}
+	w.checkCallWhileHeld(h, held, stack)
 }
 
 func (w *lockWalker) checkCallWhileHeld(h callHit, held map[string]bool, stack map[*checkFuncInfo]bool) {
@@ -1478,7 +1552,7 @@ func (w *lockWalker) checkCallWhileHeld(h callHit, held map[string]bool, stack m
 }
 
 func lockOpName(call *ast.CallExpr) (lockName string, isUnlock bool) {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
+	sel, ok := unwrapCallFun(call.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return "", false
 	}
@@ -1492,7 +1566,7 @@ func lockOpName(call *ast.CallExpr) (lockName string, isUnlock bool) {
 }
 
 func lockExprName(e ast.Expr) string {
-	switch x := e.(type) {
+	switch x := unwrapCallFun(e).(type) {
 	case *ast.Ident:
 		return x.Name
 	case *ast.SelectorExpr:

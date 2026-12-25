@@ -50,6 +50,9 @@ invariants:
       - test: framework/uihost.TestPWAOfflineScreenPanicContained
   - id: offline-page-not-personalized
     rule: The offline page renders under context.Background, outside the app layout, so it holds nothing specific to a reader.
+    enforced_by:
+      - check: "call_order(context.Background < .documentShellLang) in framework/uihost/pwa.go func=PWAOfflineHTML"
+      - check: "forbid_call(.Context) in framework/uihost/pwa.go func=handlePWAOffline"
     judge: Does this change render the offline page with a request, a session or the app layout, or feed it reader-specific data?
   - id: version-tracks-served-bytes
     rule: The cache version changes when a precached static file's served bytes change at the same path, reading the static dir before the embedded FS.

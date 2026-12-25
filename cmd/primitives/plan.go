@@ -64,6 +64,7 @@ func writeWorkPlan(w io.Writer, plan primitives.WorkPlan) {
 	writePlanList(w, "HOW (extra tests)", plan.ExtraTests)
 	writePlanManualGates(w, plan.ManualGates)
 	writePlanList(w, "WHAT (matched rules)", plan.RelevantRules)
+	writePlanDecisions(w, plan.RelevantDecisions)
 	writePlanList(w, "HOW (on_change)", plan.OnChange)
 	if plan.SplitNudge != nil && plan.SplitNudge.Triggered {
 		fmt.Fprintf(w, "\nSPLIT NUDGE: %s\n", plan.SplitNudge.Reason)
@@ -78,6 +79,22 @@ func writePlanList(w io.Writer, title string, items []string) {
 	fmt.Fprintf(w, "\n%s:\n", title)
 	for _, it := range items {
 		fmt.Fprintf(w, "  - %s\n", it)
+	}
+}
+
+func writePlanDecisions(w io.Writer, decs []primitives.DecisionHint) {
+	if len(decs) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "\nWHAT (matched decisions):")
+	for _, d := range decs {
+		fmt.Fprintf(w, "  - %s/%s: %s\n", d.Owner, d.ID, d.Decision)
+		for _, r := range d.Rejected {
+			fmt.Fprintf(w, "      rejected: %s\n", r)
+		}
+		if d.RevisitIf != "" {
+			fmt.Fprintf(w, "      revisit_if: %s\n", d.RevisitIf)
+		}
 	}
 }
 

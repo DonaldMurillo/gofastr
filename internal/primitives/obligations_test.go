@@ -66,6 +66,10 @@ func TestEvaluateCoChangeTriggers(t *testing.T) {
 
 	beforeSrc := `package store
 const Version = "v1"
+type Box[T any] struct {
+	V T
+}
+type Alias = int
 type Row struct {
 	ID string
 }
@@ -92,6 +96,18 @@ func helper() int { return 1 }
 		{
 			name:     "exported-func-sig-triggers-exported-api",
 			afterSrc: strings.Replace(beforeSrc, "func Open() error", "func Open(path string) error", 1),
+			changed:  []string{"pkg/store/store.go"},
+			wantWhen: []string{TriggerExportedAPI},
+		},
+		{
+			name:     "generic-type-param-constraint-change-triggers-exported-api",
+			afterSrc: strings.Replace(beforeSrc, "type Box[T any]", "type Box[T comparable]", 1),
+			changed:  []string{"pkg/store/store.go"},
+			wantWhen: []string{TriggerExportedAPI},
+		},
+		{
+			name:     "type-alias-to-defined-type-triggers-exported-api",
+			afterSrc: strings.Replace(beforeSrc, "type Alias = int", "type Alias int", 1),
 			changed:  []string{"pkg/store/store.go"},
 			wantWhen: []string{TriggerExportedAPI},
 		},

@@ -13,6 +13,7 @@ invariants:
       - test: core/upload.TestLocalStorageRefusesMidResolvePlant
   - id: seam-is-test-only
     rule: localseam.AfterResolve is nil in production; only a test sets it, the suite clears it on cleanup, and no test that touches the store runs in parallel while it is set.
+    where: "AfterResolve"
     judge: Does this change assign localseam.AfterResolve outside a _test.go file, leave it set after a test, or call t.Parallel in a test of a package whose suite installs it?
     applies:
       - core/upload/local.go

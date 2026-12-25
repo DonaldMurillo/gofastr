@@ -192,8 +192,9 @@ read; a rule or a reason is one sentence on one line.
   - `kind: extra_tests` with `targets: [<pkg dir>...]` — `primitives stop` automatically vets and tests those downstream packages whenever the primitive's non-test code changes.
   - `kind: co_change` with `when: any_code_changed | exported_api_changed | struct_field_changed` and `targets: [<path>...]` — `primitives check` and `primitives stop` block if the AST-diff trigger fires and none of `targets` changed in the diff.
   - `kind: run_gen` with `command:` and `verified_by: <pkg>.<TestName>` — `lint` verifies the test exists and `stop` includes its package.
-  - `kind: manual_gate` with `surface: visual_browser | cross_os | hardware` and `instruction:` — surfaced under `MANUAL GATES` in `check` and `plan`.
+  - `kind: manual_gate` with `surface: visual_browser | cross_os | hardware` and `instruction:` — surfaced under `MANUAL GATES` in `check` and `plan`, and reminded once per session by `stop`.
 - **`where: "<re2>"`** on a judged invariant narrows `judge` and `check` to changed files with at least one non-comment match and attaches exact `file:line (Func): snippet` sites.
+- **`plan`** grounds mentioned paths, primitive IDs, and Go symbols, blocks on import bans or hard rules, surfaces top matched accepted decisions and invariants (guarding when a task proposes a previously rejected option), and lists sibling symbols, twins, extra test packages, and manual gates.
 
 A file has one owner chain, but a rule can govern files of other
 primitives. `applies` names them, in the same form as `code`, and the
