@@ -1,17 +1,20 @@
 package claudereview
 
-//gofastr:test-reads /scripts/claude-review.sh /scripts/session-links.sh /.github/workflows/claude-review.yml
+//gofastr:test-reads /scripts/claude-review.sh /scripts/session-links.sh /.github/workflows/claude-review.yml /.github/workflows/claude-review-run.yml
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -137,8 +140,8 @@ func TestPrepareNumbersTheDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare: %v\n%s", err, out)
 	}
-	if out != "head="+head+"\nfork=true\n" {
-		t.Errorf("printed %q, want the head %s, from a fork", out, head)
+	if want := "head=" + head + "\nfork=true\nparts=[{\"part\":1,\"from\":1,\"to\":16}]\n"; out != want {
+		t.Errorf("printed %q, want %q", out, want)
 	}
 	dir := filepath.Join(clone, "pr-review")
 	if got, want := read(t, filepath.Join(dir, "lines.tsv")), "CLAUDE.md\t1\na.txt\t1\na.txt\t2\na.txt\t3\n"; got != want {
@@ -172,6 +175,88 @@ func TestPrepareNumbersTheDiff(t *testing.T) {
 	}
 }
 
+type part struct{ Part, From, To int }
+
+// prepareFiles runs prepare on a change that adds these files, whose names come
+// after a.txt, and returns the directory it wrote and the parts it printed.
+func prepareFiles(t *testing.T, files map[string]string, env ...string) (dir string, parts []part) {
+	t.Helper()
+	origin, clone, _, path := pull(t)
+	git(t, origin, "checkout", "-q", "change")
+	asked := "run ./cmd/primitives judge --json ./CLAUDE.md ./a.txt"
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		write(t, filepath.Join(origin, name), files[name])
+		asked += " ./" + name
+	}
+	git(t, origin, "add", ".")
+	git(t, origin, "commit", "-qm", "files")
+	git(t, origin, "update-ref", "refs/pull/7/head", "HEAD")
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "go"), "#!/bin/sh\n[ \"$*\" = \""+asked+"\" ] && echo '[]'\n")
+	path = strings.Replace(path, "PATH=", "PATH="+bin+string(os.PathListSeparator), 1)
+	out, err := runScript(t, clone, "prepare", append(env, path)...)
+	if err != nil {
+		t.Fatalf("prepare: %v\n%s", err, out)
+	}
+	_, printed, _ := strings.Cut(strings.TrimSpace(out), "\nparts=")
+	if err := json.Unmarshal([]byte(printed), &parts); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return filepath.Join(clone, "pr-review"), parts
+}
+
+// A long diff is split, never cut short: the parts follow on from each other to
+// the last line, and none is longer than one session is given.
+func TestPartsCoverTheWholeDiff(t *testing.T) {
+	files := map[string]string{"one.txt": strings.Repeat("long\n", 3000), "wide.txt": strings.Repeat("w", 9000)}
+	for i := range 300 {
+		files[fmt.Sprintf("many/%03d.txt", i)] = strings.Repeat("line\n", 5)
+	}
+	const size = 4000
+	dir, parts := prepareFiles(t, files, fmt.Sprintf("PART_SIZE=%d", size))
+	lines := slices.Collect(strings.Lines(read(t, filepath.Join(dir, "diff.patch"))))
+	next, atFile := 1, 0
+	for i, p := range parts {
+		if p.Part != i+1 || p.From != next || p.To < p.From || p.To > len(lines) {
+			t.Fatalf("part %d is %+v, want it to start at line %d", i+1, p, next)
+		}
+		if got := len(strings.Join(lines[p.From-1:p.To], "")); got > size {
+			t.Errorf("part %d has %d characters, want at most %d", p.Part, got, size)
+		}
+		if strings.HasPrefix(lines[p.From-1], "diff --git ") {
+			atFile++
+		}
+		next = p.To + 1
+	}
+	if next != len(lines)+1 {
+		t.Errorf("the parts end at line %d of %d", next-1, len(lines))
+	}
+	if atFile < 10 || atFile == len(parts) {
+		t.Errorf("%d of %d parts start at a file, want the small files kept whole and the long one split", atFile, len(parts))
+	}
+}
+
+func TestLongLinesAreWrapped(t *testing.T) {
+	wide := strings.Repeat("é", 5000)
+	dir, _ := prepareFiles(t, map[string]string{"wide.txt": wide + "\nnext\n", "z.txt": "z\n"})
+	diff := read(t, filepath.Join(dir, "diff.patch"))
+	if !strings.Contains(strings.ReplaceAll(diff, "\n     ~ ", ""), "\n     1 +"+wide+"\n     2 +next\n") {
+		t.Error("the long line does not read as it was written")
+	}
+	lines := slices.Collect(strings.Lines(diff))
+	for i, line := range lines {
+		if len(line) > 2000 || !utf8.ValidString(line) {
+			t.Errorf("line %d has %d characters, or half of one", i+1, len(line))
+		}
+	}
+	for line := range strings.Lines(read(t, filepath.Join(dir, "files.txt"))) {
+		at, name, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		if n, err := strconv.Atoi(at); err != nil || lines[n-1] != "diff --git "+name+"\n" {
+			t.Errorf("files.txt puts %s on line %s", name, at)
+		}
+	}
+}
+
 // request is one call the script made that changes something on GitHub.
 type request struct {
 	Method, Path string
@@ -195,17 +280,36 @@ type request struct {
 // post posts a review with these findings and unread files.
 func post(t *testing.T, findings, unread, fork string, github map[string]string) []request {
 	t.Helper()
-	return send(t, "post", github, "HEAD_SHA=abc", "FORK="+fork, "BOT=app[bot]", `REVIEW={"event":"APPROVE",
-		"risk":"medium","risk_why":"R.","confidence":5,"confidence_why":"C.","summary":"S.",
-		"findings":[`+findings+`],"unread":[`+unread+`]}`)
+	return send(t, "post", github, []string{answer("medium", 5, "S.", findings, unread)}, "HEAD_SHA=abc", "FORK="+fork, "BOT=app[bot]")
+}
+
+// answer is what the session that read one part returns.
+func answer(risk string, confidence int, summary, findings, unread string) string {
+	return fmt.Sprintf(`{"event":"APPROVE","risk":%q,"risk_why":"R.","confidence":%d,"confidence_why":"C.",
+		"summary":%q,"findings":[%s],"unread":[%s]}`, risk, confidence, summary, findings, unread)
+}
+
+// writeAnswers leaves what the script finds when these answers came back.
+func writeAnswers(t *testing.T, dir string, answers []string) {
+	t.Helper()
+	parts := make([]struct{}, len(answers))
+	b, err := json.Marshal(parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "pr-review", "parts.json"), string(b))
+	for i, a := range answers {
+		write(t, filepath.Join(dir, "pr-review", fmt.Sprintf("review-%d.json", i+1)), a)
+	}
 }
 
 // send runs half of the script against a fake gh that answers reads from
 // github, keyed by path. A path answered with "fail" fails, and what is under
 // path+".next" is its answer once the script has written there.
-func send(t *testing.T, half string, github map[string]string, env ...string) (calls []request) {
+func send(t *testing.T, half string, github map[string]string, parts []string, env ...string) (calls []request) {
 	t.Helper()
 	dir, bin := t.TempDir(), t.TempDir()
+	writeAnswers(t, dir, parts)
 	write(t, filepath.Join(dir, "pr-review", "lines.tsv"), "a.go\t3\n")
 	write(t, filepath.Join(dir, "pr-review", "earlier.txt"), "88 a.go:3 b[bot]: seen\n")
 	answers := map[string]string{
@@ -424,7 +528,7 @@ func TestNoTextHidesTheRest(t *testing.T) {
 func TestAFailedRunFailsTheCheck(t *testing.T) {
 	const notice = "> The latest review did not finish: [the run](https://run).\n"
 	failed := func(head string, github map[string]string) []request {
-		return send(t, "failed", github, "HEAD_SHA="+head, "BOT=app[bot]", "RUN=https://run")
+		return send(t, "failed", github, nil, "HEAD_SHA="+head, "BOT=app[bot]", "RUN=https://run")
 	}
 	calls := failed("abc", nil)
 	if got := methods(calls); !slices.Equal(got, []string{check, summary}) {
@@ -517,9 +621,132 @@ func TestTwoFirstNitsShareTheOlderIssue(t *testing.T) {
 	}
 }
 
+// GitHub refuses a comment over 65536 characters, and Linux an argument over
+// 128 KB. What must be fixed comes first, so it is never what gets dropped.
+func TestALongReviewStillPosts(t *testing.T) {
+	small := strings.Replace(nit, "small", strings.Repeat("é", 700), 1)
+	nits := strings.Repeat(small+",", 400) + small
+	var unread []string
+	for i := range 3000 {
+		unread = append(unread, fmt.Sprintf(`"some/long/directory/name/file%04d.go"`, i))
+	}
+	for fork, want := range map[string][]string{
+		"true":  {reviews, summary, check},
+		"false": {"POST issues", "POST issues/12/comments", reviews, summary, check, label},
+	} {
+		calls := send(t, "post", nil, []string{
+			answer("low", 5, strings.Repeat("s", 70000), nits, strings.Join(unread, ",")),
+			answer("low", 5, "S.", faraway, ""),
+		}, "HEAD_SHA=abc", "FORK="+fork, "BOT=app[bot]")
+		if got := methods(calls); !slices.Equal(got, want) {
+			t.Fatalf("calls = %v, want %v", got, want)
+		}
+		for _, c := range calls {
+			if n := len([]rune(c.Body.Body)); n > 65536 {
+				t.Errorf("%s has %d characters", c.Path, n)
+			}
+		}
+		got := calls[slices.Index(want, summary)].Body.Body
+		for _, part := range []string{"1. **Off**: `a.go:9`", "The rest does not fit in one comment.\n\n<sub>Review 1, of commit abc: "} {
+			if !strings.Contains(got, part) {
+				t.Errorf("fork=%s: the summary lacks %q", fork, part)
+			}
+		}
+	}
+}
+
 func TestPostRefusesAnEmptyReview(t *testing.T) {
-	if out, err := runScript(t, t.TempDir(), "post", "HEAD_SHA=abc", "FORK=false", "BOT=b", "REVIEW="); err == nil || !strings.Contains(out, "came back empty") {
-		t.Errorf("err %v, output %q", err, out)
+	fine := answer("low", 5, "S.", "", "")
+	for name, tc := range map[string]struct {
+		answers []string
+		remove  string
+		want    string
+	}{
+		"empty":            {[]string{""}, "", "part 1 of 1 is missing or came back empty"},
+		"one part empty":   {[]string{fine, "", fine}, "", "part 2 of 3 is missing or came back empty"},
+		"one part missing": {[]string{fine, fine}, "review-2.json", "part 2 of 2 is missing or came back empty"},
+		"no parts":         {nil, "", "the diff has no parts"},
+		"not prepared":     {[]string{fine}, "parts.json", "parts.json"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, bin := t.TempDir(), t.TempDir()
+			writeAnswers(t, dir, tc.answers)
+			if tc.remove != "" {
+				if err := os.Remove(filepath.Join(dir, "pr-review", tc.remove)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(t, filepath.Join(bin, "gh"), "#!/bin/sh\necho called gh >&2\nexit 1\n")
+			out, err := runScript(t, dir, "post", "HEAD_SHA=abc", "FORK=false", "BOT=b", "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if err == nil || !strings.Contains(out, tc.want) || strings.Contains(out, "called gh") {
+				t.Errorf("err %v, output %q, want %q and nothing sent", err, out, tc.want)
+			}
+		})
+	}
+}
+
+// One part with a finding or an unread file decides for the whole pull request.
+func TestThePartsMakeOneReview(t *testing.T) {
+	calls := send(t, "post", nil, []string{
+		answer("low", 4, "First.", nit, ""),
+		answer("high", 5, "Second\nthing.", mustFix, `"b.go"`),
+		answer("medium", 2, "Third.", faraway, `"b.go","c.go"`),
+	}, "HEAD_SHA=abc", "FORK=true", "BOT=app[bot]")
+	if got, want := methods(calls), []string{reviews, summary, check}; !slices.Equal(got, want) {
+		t.Fatalf("calls = %v, want %v", got, want)
+	}
+	if got := calls[0].Body.Comments; len(got) != 1 || got[0].Line != 3 {
+		t.Errorf("comments = %+v, want the one on a.go:3", got)
+	}
+	want := marker + `### Risk: high
+
+R.
+
+### Confidence: 2/5
+
+C.
+
+### Summary
+
+- First.
+- Second thing.
+- Third.
+
+### Must be fixed
+
+1. **On**: [` + "`a.go:3`" + `](https://thread)
+2. **Off**: ` + "`a.go:9`" + `
+
+   off
+
+   Fix: it.
+
+### Nits
+
+- **Small**: ` + "`a.go:3`" + ` small thing
+
+### Not read
+
+- ` + "`b.go`" + `
+- ` + "`c.go`" + `
+
+<sub>Review 1, of commit abc: A fork's pull request is not approved</sub>`
+	if got := calls[1].Body.Body; got != want {
+		t.Errorf("summary:\n%s\n\nwant:\n%s", got, want)
+	}
+
+	for name, tc := range map[string]struct {
+		last, event string
+	}{
+		"all fine":        {answer("low", 5, "S.", "", ""), "APPROVE"},
+		"a late must-fix": {answer("low", 5, "S.", mustFix, ""), "REQUEST_CHANGES"},
+		"a late unread":   {answer("low", 5, "S.", "", `"b.go"`), "COMMENT"},
+	} {
+		fine := answer("low", 5, "S.", "", "")
+		calls := send(t, "post", nil, []string{fine, fine, tc.last}, "HEAD_SHA=abc", "FORK=false", "BOT=app[bot]")
+		if got := calls[0].Body.Event; got != tc.event {
+			t.Errorf("%s: %s, want %s", name, got, tc.event)
+		}
 	}
 }
 
@@ -534,36 +761,58 @@ type step struct {
 
 type job struct {
 	If          string
+	Uses        string
+	Needs       any
 	Permissions map[string]string
 	Concurrency map[string]string
+	Secrets     map[string]string
+	Outputs     map[string]string
 	Env         map[string]string
-	Steps       []step
+	Strategy    struct {
+		FailFast *bool `yaml:"fail-fast"`
+		Matrix   map[string]string
+	}
+	Steps []step
 }
 
-func workflow(t *testing.T) (on map[string]any, review job) {
+// workflow returns the triggers and jobs of a file in .github/workflows.
+func workflow(t *testing.T, name string) (on map[string]any, jobs map[string]job) {
 	t.Helper()
 	var w struct {
 		On          map[string]any
 		Permissions map[string]string
 		Jobs        map[string]job
 	}
-	if err := yaml.Unmarshal([]byte(read(t, filepath.Join("..", "..", ".github", "workflows", "claude-review.yml"))), &w); err != nil {
+	if err := yaml.Unmarshal([]byte(read(t, filepath.Join("..", "..", ".github", "workflows", name))), &w); err != nil {
 		t.Fatal(err)
 	}
-	if len(w.Jobs) != 1 || len(w.Permissions) != 0 {
-		t.Fatalf("%d jobs and workflow permissions %v, want one job and none", len(w.Jobs), w.Permissions)
+	if len(w.Permissions) != 0 {
+		t.Fatalf("%s gives every job %v, want nothing", name, w.Permissions)
 	}
-	return w.On, w.Jobs["review"]
+	return w.On, w.Jobs
+}
+
+// run returns the jobs that make up one review.
+func run(t *testing.T) (prepare, reader, post job) {
+	t.Helper()
+	_, jobs := workflow(t, "claude-review-run.yml")
+	if got := slices.Sorted(maps.Keys(jobs)); !slices.Equal(got, []string{"post", "prepare", "read"}) {
+		t.Fatalf("jobs = %v", got)
+	}
+	return jobs["prepare"], jobs["read"], jobs["post"]
 }
 
 func TestOnlyAMaintainerStartsIt(t *testing.T) {
-	on, review := workflow(t)
+	on, jobs := workflow(t, "claude-review.yml")
 	want := map[string]any{
 		"pull_request":  map[string]any{"types": []any{"labeled"}},
 		"issue_comment": map[string]any{"types": []any{"created"}},
 	}
 	if !reflect.DeepEqual(on, want) {
 		t.Errorf("triggers = %v, want %v", on, want)
+	}
+	if len(jobs) != 1 {
+		t.Fatalf("%d jobs, want one", len(jobs))
 	}
 	// Any other condition, or another way to join these, has to be read again here.
 	const label = `(github.event_name == 'pull_request' && ` +
@@ -573,52 +822,132 @@ func TestOnlyAMaintainerStartsIt(t *testing.T) {
 		`github.event.issue.pull_request && ` +
 		`startsWith(github.event.comment.body, '@gofastr-agent-review review') && ` +
 		`contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))`
-	if got := strings.Join(strings.Fields(review.If), " "); got != label+" || "+comment {
+	if got := strings.Join(strings.Fields(jobs["review"].If), " "); got != label+" || "+comment {
 		t.Errorf("the job runs if %s", got)
+	}
+	// Nothing else starts the workflow that holds the steps.
+	if on, _ := workflow(t, "claude-review-run.yml"); !slices.Equal(slices.Collect(maps.Keys(on)), []string{"workflow_call"}) {
+		t.Errorf("the called workflow's triggers = %v", on)
+	}
+}
+
+const number = "${{ github.event.issue.number || github.event.pull_request.number }}"
+
+func TestTheTriggerCallsTheRun(t *testing.T) {
+	_, jobs := workflow(t, "claude-review.yml")
+	review := jobs["review"]
+	if review.Uses != "./.github/workflows/claude-review-run.yml" || len(review.Steps) != 0 {
+		t.Errorf("the job uses %q with %d steps", review.Uses, len(review.Steps))
+	}
+	// Two reviews of one pull request would both rewrite its summary.
+	if got, want := review.Concurrency, (map[string]string{"group": "claude-review-" + number}); !reflect.DeepEqual(got, want) {
+		t.Errorf("reviews queue by %v, want %v", got, want)
+	}
+	if want := map[string]string{"contents": "read", "pull-requests": "read"}; !reflect.DeepEqual(review.Permissions, want) {
+		t.Errorf("job permissions = %v", review.Permissions)
+	}
+	secrets := map[string]string{
+		"CLAUDE_CODE_OAUTH_TOKEN": "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
+		"REVIEW_APP_PRIVATE_KEY":  "${{ secrets.REVIEW_APP_PRIVATE_KEY }}",
+	}
+	if !reflect.DeepEqual(review.Secrets, secrets) {
+		t.Errorf("secrets = %v", review.Secrets)
 	}
 }
 
 // The script reads all of this from the workflow. A run that lacks any of it
 // leaves the commit without a check, or takes a reported problem for a new one.
 func TestTheWorkflowFeedsTheScript(t *testing.T) {
-	_, review := workflow(t)
-	const token, head, bot = "${{ steps.app.outputs.token }}", "${{ steps.pr.outputs.head }}", "${{ steps.app.outputs.app-slug }}[bot]"
+	prepare, reader, post := run(t)
+	const token, head, bot = "${{ steps.app.outputs.token }}", "${{ needs.prepare.outputs.head }}", "${{ steps.app.outputs.app-slug }}[bot]"
 	for half, want := range map[string]step{
 		"post": {Env: map[string]string{
-			"GH_TOKEN": token, "HEAD_SHA": head, "FORK": "${{ steps.pr.outputs.fork }}",
-			"BOT": bot, "REVIEW": "${{ steps.review.outputs.structured_output }}",
+			"GH_TOKEN": token, "HEAD_SHA": head, "FORK": "${{ needs.prepare.outputs.fork }}", "BOT": bot,
 		}},
 		"failed": {If: "${{ (failure() || cancelled()) && steps.app.outcome == 'success' }}", Env: map[string]string{
 			"GH_TOKEN": token, "HEAD_SHA": head, "BOT": bot,
 			"RUN": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
 		}},
 	} {
-		i := slices.IndexFunc(review.Steps, func(s step) bool { return s.Run == "./scripts/claude-review.sh "+half })
+		i := slices.IndexFunc(post.Steps, func(s step) bool { return s.Run == "./scripts/claude-review.sh "+half })
 		if i < 0 {
 			t.Errorf("no step runs %s", half)
-		} else if got := review.Steps[i]; got.If != want.If || !reflect.DeepEqual(got.Env, want.Env) {
+		} else if got := post.Steps[i]; got.If != want.If || !reflect.DeepEqual(got.Env, want.Env) {
 			t.Errorf("%s runs if %q with %v", half, got.If, got.Env)
 		}
 	}
-	const number = "${{ github.event.issue.number || github.event.pull_request.number }}"
-	if got, want := review.Env, (map[string]string{"REPO": "${{ github.repository }}", "PR": number}); !reflect.DeepEqual(got, want) {
-		t.Errorf("the job runs with %v, want %v", got, want)
-	}
-	// Two reviews of one pull request would both rewrite its summary.
-	if got, want := review.Concurrency, (map[string]string{"group": "claude-review-" + number}); !reflect.DeepEqual(got, want) {
-		t.Errorf("reviews queue by %v, want %v", got, want)
+	for name, j := range map[string]job{"prepare": prepare, "read": reader, "post": post} {
+		if want := (map[string]string{"REPO": "${{ github.repository }}", "PR": number}); !reflect.DeepEqual(j.Env, want) {
+			t.Errorf("%s runs with %v, want %v", name, j.Env, want)
+		}
 	}
 	// A cancelled run still gets the token, or a check that passed before stands.
-	if _, app := review.uses(t, "actions/create-github-app-token"); app.If != "${{ always() }}" {
-		t.Errorf("the app's token is made if %q", app.If)
+	if _, app := post.uses(t, "actions/create-github-app-token"); app.If != "${{ always() }}" || post.If != "${{ always() }}" {
+		t.Errorf("the job runs if %q and makes the app's token if %q", post.If, app.If)
 	}
-	at := slices.IndexFunc(review.Steps, func(s step) bool { return s.ID == "review" })
+	_, claude := reader.uses(t, "anthropics/claude-code-action")
 	for _, fields := range []string{
 		`"required":["risk","risk_why","confidence","confidence_why","summary","findings","unread"]`,
 		`"required":["path","line","severity","title","body","earlier"]`,
 	} {
-		if !strings.Contains(review.Steps[at].With["claude_args"], fields) {
+		if !strings.Contains(claude.With["claude_args"], fields) {
 			t.Errorf("the reviewer may leave a field out of %s", fields)
+		}
+	}
+}
+
+// Each part of the diff gets a session of its own, which hands on its answer.
+func TestEveryPartIsRead(t *testing.T) {
+	prepare, reader, post := run(t)
+	outputs := map[string]string{"attempt": "${{ github.run_attempt }}"}
+	for _, name := range []string{"head", "fork", "parts"} {
+		outputs[name] = "${{ steps.pr.outputs." + name + " }}"
+	}
+	if !reflect.DeepEqual(prepare.Outputs, outputs) {
+		t.Errorf("prepare's outputs = %v, want %v", prepare.Outputs, outputs)
+	}
+	at := slices.IndexFunc(prepare.Steps, func(s step) bool { return s.ID == "pr" })
+	if at < 0 || prepare.Steps[at].Run != `./scripts/claude-review.sh prepare >> "$GITHUB_OUTPUT"` {
+		t.Error("prepare's outputs do not come from the script")
+	}
+	if got := reader.Strategy; got.Matrix["include"] != "${{ fromJSON(needs.prepare.outputs.parts) }}" || len(got.Matrix) != 1 || got.FailFast == nil || *got.FailFast {
+		t.Errorf("strategy = %+v, want one job for each part, all of them run", got)
+	}
+	if reader.Needs != "prepare" || !reflect.DeepEqual(post.Needs, []any{"prepare", "read"}) {
+		t.Errorf("read needs %v and post needs %v", reader.Needs, post.Needs)
+	}
+	_, claude := reader.uses(t, "anthropics/claude-code-action")
+	if want := "part ${{ matrix.part }} of ${{ strategy.job-total }}: lines ${{ matrix.from }} to ${{ matrix.to }} of diff.patch."; !strings.Contains(claude.With["prompt"], want) {
+		t.Errorf("the prompt lacks %q", want)
+	}
+	for _, s := range reader.Steps {
+		if s.If != "" {
+			t.Errorf("a step of read runs if %s", s.If)
+		}
+	}
+	keep := reader.Steps[len(reader.Steps)-2]
+	if want := `printf '%s' "${REVIEW:?the review came back empty}" >"review-$PART.json"`; keep.Run != want ||
+		!reflect.DeepEqual(keep.Env, map[string]string{"PART": "${{ matrix.part }}", "REVIEW": "${{ steps.review.outputs.structured_output }}"}) {
+		t.Errorf("the answer is kept by %q with %v", keep.Run, keep.Env)
+	}
+}
+
+// The jobs share nothing but artifacts, and post takes in only this run's.
+func TestAnswersReachThePost(t *testing.T) {
+	prepare, reader, post := run(t)
+	const attempt = "-${{ needs.prepare.outputs.attempt }}"
+	for name, tc := range map[string]struct {
+		job    job
+		action string
+		with   map[string]string
+	}{
+		"the diff is kept":    {prepare, "actions/upload-artifact", map[string]string{"name": "pr-review-${{ github.run_attempt }}", "path": "pr-review", "if-no-files-found": "error"}},
+		"the reader gets it":  {reader, "actions/download-artifact", map[string]string{"name": "pr-review" + attempt, "path": "pr-review"}},
+		"the answer is kept":  {reader, "actions/upload-artifact", map[string]string{"name": "answer-${{ matrix.part }}" + attempt, "path": "review-${{ matrix.part }}.json", "if-no-files-found": "error"}},
+		"post gets all of it": {post, "actions/download-artifact", map[string]string{"pattern": "*" + attempt, "path": "pr-review", "merge-multiple": "true"}},
+	} {
+		if _, s := tc.job.uses(t, tc.action); !reflect.DeepEqual(s.With, tc.with) {
+			t.Errorf("%s with %v, want %v", name, s.With, tc.with)
 		}
 	}
 }
@@ -634,22 +963,28 @@ func (j job) uses(t *testing.T, action string) (int, step) {
 }
 
 func TestTheJobNeverTakesInThePullRequest(t *testing.T) {
-	_, review := workflow(t)
-	_, checkout := review.uses(t, "actions/checkout")
-	if with := checkout.With; with["ref"] != "${{ github.event.repository.default_branch }}" || with["repository"] != "" || with["persist-credentials"] != "false" {
-		t.Errorf("checkout with %v, want the default branch and no saved token", with)
-	}
-	if slices.ContainsFunc(review.Steps, func(s step) bool { return strings.Contains(s.Run, "${{") }) {
-		t.Error("a run script takes an expression, which pull request text could fill")
+	prepare, reader, post := run(t)
+	for name, j := range map[string]job{"prepare": prepare, "read": reader, "post": post} {
+		_, checkout := j.uses(t, "actions/checkout")
+		if with := checkout.With; with["ref"] != "${{ github.event.repository.default_branch }}" || with["repository"] != "" || with["persist-credentials"] != "false" {
+			t.Errorf("%s: checkout with %v, want the default branch and no saved token", name, with)
+		}
+		if slices.ContainsFunc(j.Steps, func(s step) bool { return strings.Contains(s.Run, "${{") }) {
+			t.Errorf("%s: a run script takes an expression, which pull request text could fill", name)
+		}
 	}
 }
 
 func TestTheReviewerCanOnlyRead(t *testing.T) {
-	_, review := workflow(t)
-	if want := map[string]string{"contents": "read", "pull-requests": "read"}; !reflect.DeepEqual(review.Permissions, want) {
-		t.Errorf("job permissions = %v", review.Permissions)
+	prepare, reader, post := run(t)
+	want := map[string]string{"contents": "read", "pull-requests": "read"}
+	if !reflect.DeepEqual(prepare.Permissions, want) || !reflect.DeepEqual(reader.Permissions, want) {
+		t.Errorf("job permissions = %v and %v", prepare.Permissions, reader.Permissions)
 	}
-	_, claude := review.uses(t, "anthropics/claude-code-action")
+	if want := map[string]string{"contents": "read"}; !reflect.DeepEqual(post.Permissions, want) {
+		t.Errorf("post's permissions = %v", post.Permissions)
+	}
+	_, claude := reader.uses(t, "anthropics/claude-code-action")
 	if got := claude.With["github_token"]; got != "${{ github.token }}" {
 		t.Errorf("the reviewer holds %s", got)
 	}
@@ -659,17 +994,23 @@ func TestTheReviewerCanOnlyRead(t *testing.T) {
 		t.Errorf("the action takes %v, want %v", got, inputs)
 	}
 	args, schema, _ := strings.Cut(strings.TrimSpace(claude.With["claude_args"]), "\n--json-schema '")
-	const want = "--model opus\n--restricted\n--strict-mcp-config\n--permission-mode dontAsk\n--tools \"Read,Grep,Glob\""
-	if args != want || strings.IndexByte(schema, '\'') != len(schema)-1 {
-		t.Errorf("claude_args start with\n%s\nwant\n%s\nand one schema after them", args, want)
+	const flags = "--model opus\n--restricted\n--strict-mcp-config\n--permission-mode dontAsk\n--tools \"Read,Grep,Glob\""
+	if args != flags || strings.IndexByte(schema, '\'') != len(schema)-1 {
+		t.Errorf("claude_args start with\n%s\nwant\n%s\nand one schema after them", args, flags)
 	}
 }
 
 func TestTheAppsTokenComesAfterTheReview(t *testing.T) {
-	_, review := workflow(t)
-	claude, _ := review.uses(t, "anthropics/claude-code-action")
-	at, app := review.uses(t, "actions/create-github-app-token")
-	if at < claude {
+	prepare, reader, post := run(t)
+	_, app := post.uses(t, "actions/create-github-app-token")
+	for name, j := range map[string]job{"prepare": prepare, "read": reader} {
+		if slices.ContainsFunc(j.Steps, func(s step) bool {
+			return strings.HasPrefix(s.Uses, "actions/create-github-app-token@") || strings.Contains(fmt.Sprint(s.With, s.Env), "REVIEW_APP")
+		}) {
+			t.Errorf("%s holds the app's key while the reviewer runs", name)
+		}
+	}
+	if !slices.Contains(post.Needs.([]any), any("read")) || slices.ContainsFunc(post.Steps, func(s step) bool { return strings.HasPrefix(s.Uses, "anthropics/") }) {
 		t.Error("the app's token exists while the reviewer runs")
 	}
 	may := map[string]string{}

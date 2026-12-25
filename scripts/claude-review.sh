@@ -1,23 +1,27 @@
 #!/usr/bin/env bash
 # claude-review.sh prepare|post|failed
 #
-# The steps of .github/workflows/claude-review.yml around the review itself.
+# The steps of .github/workflows/claude-review-run.yml around the review itself.
 # Rules: primitives/tools/claudereview.
 #
 # prepare writes the pull request into $OUT as text for the reviewer to read:
 #   description.txt  the title and description
-#   diff.patch       the diff, each line that can take a comment numbered
+#   diff.patch       the diff, each line that can take a comment numbered, and
+#                    the rest of a long line on lines of its own that start with ~
 #   files.txt        where each file starts in diff.patch
 #   earlier.txt      line comments by bots and maintainers, each after the ID of
 #                    the comment that opened its thread
 #   previous.txt     the summary comment of the last review
 #   rules.txt        the registry's review questions for the changed files
 #   lines.tsv        path and number of every line that can take a comment
-# It prints head=<sha>, the commit the diff was taken from, and fork=<bool>.
+#   parts.json       the line ranges of diff.patch that one session each reads
+# It prints head=<sha>, the commit the diff was taken from, fork=<bool> and
+# parts=<parts.json>.
 #
-# post reads the review as JSON in $REVIEW and posts it on commit $HEAD_SHA: a
-# review that opens a thread for each new must-fix finding, the pull request's
-# one summary comment, which every review rewrites, and the commit's check.
+# post joins the sessions' answers, $OUT/review-<part>.json, into one review and
+# posts it on commit $HEAD_SHA: a review that opens a thread for each new must-fix
+# finding, the pull request's one summary comment, which every review rewrites,
+# and the commit's check.
 # FORK is prepare's, BOT is the login that posts.
 #
 # failed says in the summary comment and in the check that the run at $RUN did
@@ -27,6 +31,13 @@ set -euo pipefail
 
 : "${REPO:?set REPO to owner/name}" "${PR:?set PR to the pull request number}"
 OUT="${OUT:-pr-review}"
+# The most of diff.patch one session gets, in characters.
+PART_SIZE="${PART_SIZE:-150000}"
+# GitHub refuses a comment over 65536 characters. A long review loses the end of
+# its nits or its list of unread files, not the whole comment.
+COMMENT_SIZE=60000
+# shellcheck disable=SC2016
+CLIP='def clip($max): if length > $max then .[:$max] + "\n\nThe rest does not fit in one comment." else . end;'
 SUMMARY="<!-- gofastr-agent-review summary -->"
 # Keeps the reviewer's text from opening something that hides what follows it.
 TEXT='def text: gsub("<(?=[!?]|/?(details|summary)\\b)"; "&lt;"; "i");'
@@ -61,18 +72,39 @@ prepare() {
   : >"$OUT/lines.tsv"
   git -c core.quotePath=false diff --no-color --no-ext-diff --no-textconv --find-renames \
     refs/claude-review/base...refs/claude-review/head |
-    awk -v files="$OUT/files.txt" -v lines="$OUT/lines.tsv" '
-      /^diff --git / { hunk = 0; path = ""; print NR "\t" substr($0, 12) > files; print; next }
-      /^@@ / { hunk = 1; split($3, start, ","); n = substr(start[1], 2) + 0; print; next }
+    LC_ALL=C awk -v files="$OUT/files.txt" -v lines="$OUT/lines.tsv" -v width=1500 '
+      # Wraps between characters: a byte from \200 to \277 is inside one.
+      function show(prefix, at, end, size) {
+        size = length($0)
+        for (at = 1; size - at >= width; at = end) {
+          for (end = at + width; substr($0, end, 1) ~ /[\200-\277]/; end--);
+          print prefix substr($0, at, end - at)
+          prefix = "     ~ "
+          out++
+        }
+        print prefix substr($0, at)
+        out++
+      }
+      /^diff --git / { hunk = 0; path = ""; print out + 1 "\t" substr($0, 12) > files; print; out++; next }
+      /^@@ / { hunk = 1; split($3, start, ","); n = substr(start[1], 2) + 0; print; out++; next }
       !hunk && /^\+\+\+ b\// { path = substr($0, 7); sub(/\t$/, "", path) }
-      !hunk { print; next }
-      /^[-\\]/ { printf "%6s %s\n", "", $0; next }
-      { printf "%6d %s\n", n, $0; if (path != "") print path "\t" n > lines; n++ }
+      !hunk { print; out++; next }
+      /^[-\\]/ { show("       "); next }
+      { show(sprintf("%6d ", n)); if (path != "") print path "\t" n > lines; n++ }
     ' >"$OUT/diff.patch"
   if [ ! -s "$OUT/files.txt" ]; then
     echo "pull request $PR changes nothing against $base, so there is nothing to review" >&2
     exit 1
   fi
+
+  # A part ends where a file does if it is nearly full there, else at any line.
+  LC_ALL=C awk -v max="$PART_SIZE" '
+    size && (size + length($0) >= max || (size > max * 3 / 4 && /^diff --git /)) { print from + 1, NR - 1; from = NR - 1; size = 0 }
+    { size += length($0) + 1 }
+    END { print from + 1, NR }
+  ' "$OUT/diff.patch" |
+    jq -Rnc '[inputs | split(" ") | map(tonumber)] | to_entries | map({part: (.key + 1), from: .value[0], to: .value[1]})' \
+      >"$OUT/parts.json"
 
   # This checkout's tool and registry, asked about the changed paths by name.
   git diff --name-only -z --no-renames refs/claude-review/base...refs/claude-review/head |
@@ -83,6 +115,31 @@ prepare() {
 
   echo "head=$(git rev-parse refs/claude-review/head)"
   echo "fork=$fork"
+  echo "parts=$(cat "$OUT/parts.json")"
+}
+
+# joined prints the answers of all parts as one review. It fails without an
+# answer for each part, so that nothing unread is approved.
+joined() {
+  local parts part answers=()
+  parts=$(jq length "$OUT/parts.json")
+  for ((part = 1; part <= parts; part++)); do
+    if [ ! -s "$OUT/review-$part.json" ]; then
+      echo "the review of part $part of $parts is missing or came back empty" >&2
+      return 1
+    fi
+    answers+=("$OUT/review-$part.json")
+  done
+  jq -s '
+    max_by({low: 0, medium: 1, high: 2}[.risk]) as $riskiest
+    | min_by(.confidence) as $weakest
+    | {
+        risk: $riskiest.risk, risk_why: $riskiest.risk_why,
+        confidence: $weakest.confidence, confidence_why: $weakest.confidence_why,
+        summary: (if length == 1 then .[0].summary else map("- " + (.summary | gsub("\\s+"; " "))) | join("\n") end),
+        findings: map(.findings[]),
+        unread: (map(.unread[]) | unique)
+      }' "${answers[@]:?the diff has no parts}"
 }
 
 # send METHOD PATH [gh api flags] sends the JSON on stdin.
@@ -105,7 +162,8 @@ save() {
   if [ -n "$2" ]; then
     path="repos/$REPO/issues/comments/$(jq .id <<<"$2")" method=PATCH
   fi
-  jq -n --arg body "$3" '{$body}' | send "$method" "$path" --jq .html_url
+  # Not as an argument: Linux takes at most 128 KB in one.
+  printf '%s' "$3" | jq -Rs '{body: .}' | send "$method" "$path" --jq .html_url
 }
 
 # nits_issue prints the number of the oldest open "Review nits" issue, if any.
@@ -115,10 +173,11 @@ nits_issue() {
 }
 
 # file_nits keeps this pull request's comment on the open "Review nits" issue
-# in step with $1, its checklist, and prints the issue's number. One comment
+# in step with the checklist on stdin, and prints the issue's number. One comment
 # per pull request: two reviews that end together never edit the same text.
 file_nits() {
-  local list="$1" marker="<!-- nits of pull request $PR -->" issue made comment=""
+  local list marker="<!-- nits of pull request $PR -->" issue made comment=""
+  list=$(jq -Rrs --argjson max "$COMMENT_SIZE" "$CLIP"' clip($max)')
   issue=$(nits_issue)
   if [ -n "$issue" ]; then
     comment=$(own "$issue" "$marker")
@@ -151,14 +210,15 @@ check() {
 }
 
 post() {
-  : "${REVIEW:?the review came back empty}" "${HEAD_SHA:?set HEAD_SHA to the reviewed commit}"
+  : "${HEAD_SHA:?set HEAD_SHA to the reviewed commit}"
   : "${FORK:?set FORK to true or false}" "${BOT:?set BOT to the login that posts}"
-  local nits nits_issue="" now verdict event review threads old body url state=failure
+  local answer nits nits_issue="" now verdict event review threads old body url state=failure
+  answer=$(joined)
   nits=$(jq -r "$TEXT"' .findings[] | select(.severity == "nit")
-    | "- [ ] **\(.title)**: `\(.path):\(.line)` \(.body)" | gsub("\\s+"; " ") | text' <<<"$REVIEW")
+    | "- [ ] **\(.title)**: `\(.path):\(.line)` \(.body)" | gsub("\\s+"; " ") | text' <<<"$answer")
   if [ "$FORK" = false ]; then
     # A second process, so that a failure stops it there and the nits go in the summary.
-    nits_issue=$(NITS="$nits" bash "$0" file-nits) || nits_issue=""
+    nits_issue=$(printf '%s' "$nits" | bash "$0" file-nits) || nits_issue=""
   fi
   now=$(head_now)
 
@@ -175,7 +235,7 @@ post() {
        elif $now != $head then ["COMMENT", "New commits arrived during the review"]
        else ["APPROVE", "Approved"] end) as [$event, $why]
     | . + {$event, $why}
-    | if .must != [] or .unread != [] then .confidence = ([.confidence, 3] | min) else . end' <<<"$REVIEW")
+    | if .must != [] or .unread != [] then .confidence = ([.confidence, 3] | min) else . end' <<<"$answer")
   event=$(jq -r .event <<<"$verdict")
 
   review=$(jq --arg head "$HEAD_SHA" '{
@@ -187,15 +247,16 @@ post() {
   # Without them the summary names the lines and does not link to the threads.
   # The review's own list of its comments has no line numbers.
   threads=$(gh api --paginate "repos/$REPO/pulls/$PR/comments?per_page=100" --jq \
-    '.[] | select(.pull_request_review_id == '"$review"') | {path, line: .original_line, body, html_url}' |
+    '.[] | select(.pull_request_review_id == '"$review"') | {path, line: .original_line, body: .body[:500], html_url}' |
     jq -s .) || threads="[]"
 
   old=$(own "$PR" "$SUMMARY")
-  body=$(jq -r --argjson threads "$threads" --arg marker "$SUMMARY" --arg old "$old" --arg nits "$nits" \
-    --arg nits_issue "$nits_issue" --arg head "$HEAD_SHA" --arg pull "https://github.com/$REPO/pull/$PR" "$TEXT"'
+  body=$(jq -r --slurpfile threads <(printf '%s' "$threads") --rawfile old <(printf '%s' "$old") \
+    --rawfile nits <(printf '%s' "$nits") --arg marker "$SUMMARY" --argjson max "$COMMENT_SIZE" \
+    --arg nits_issue "$nits_issue" --arg head "$HEAD_SHA" --arg pull "https://github.com/$REPO/pull/$PR" "$TEXT$CLIP"'
     def item: . as $f
       | "`\(.path):\(.line)`" as $at
-      | ($threads | map(select(.path == $f.path and .line == $f.line and (.body | startswith("**\($f.title)**"))))[0].html_url) as $thread
+      | ($threads[0] | map(select(.path == $f.path and .line == $f.line and (.body | startswith("**\($f.title)**"))))[0].html_url) as $thread
       | "**\(.title)**: " + (
           if .known then "[\($at)](\($pull)#discussion_r\(.earlier)), reported before"
           elif .inline | not then "\($at)\n\n\(.body)" | gsub("\n(?=[^\n])"; "\n   ")
@@ -205,15 +266,15 @@ post() {
     | [
         "### Risk: \(.risk)", .risk_why,
         "### Confidence: \(.confidence)/5", .confidence_why,
-        "### Summary", .summary,
+        "### Summary", (.summary | clip($max / 3)),
         (if .must != [] then "### Must be fixed", (.must | to_entries | map("\(.key + 1). \(.value | item)") | join("\n")) else empty end),
         (if $nits == "" then empty
          elif $nits_issue != "" then "### Nits", "\(.findings | map(select(.severity == "nit")) | length), listed in #\($nits_issue). They do not hold up this pull request."
          else "### Nits", ($nits | gsub("(?m)^- \\[ \\] "; "- ")) end),
-        (if .unread != [] then "### Not read", (.unread | map("- `\(.)`") | join("\n")) else empty end),
-        "<sub>Review \($before + 1), of commit \($head): \(.why)</sub>"
-      ]
-    | "\($marker)\n" + (join("\n\n") | text)' <<<"$verdict")
+        (if .unread != [] then "### Not read", (.unread | map("- `\(.)`") | join("\n")) else empty end)
+      ] as $sections
+    | "\($marker)\n" + ($sections | join("\n\n") | text | clip($max))
+      + "\n\n<sub>Review \($before + 1), of commit \($head): \(.why)</sub>"' <<<"$verdict")
   url=$(save "$PR" "$old" "$body")
   echo "$url"
 
@@ -240,7 +301,7 @@ failed() {
 
 case "${1:-}" in
 prepare | post | failed) "$1" ;;
-file-nits) file_nits "${NITS-}" ;;
+file-nits) file_nits ;;
 *)
   echo "usage: claude-review.sh prepare|post|failed" >&2
   exit 2

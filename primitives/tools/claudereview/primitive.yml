@@ -1,5 +1,5 @@
 primitive: tools.claudereview
-summary: The pull request review that starts when a pull request is labeled ready-to-merge or a maintainer comments "@gofastr-agent-review review", run by .github/workflows/claude-review.yml on the owner's Claude subscription and posted by the GoFastr Agent Review app; its tests are in internal/claudereview.
+summary: The pull request review that starts when a pull request is labeled ready-to-merge or a maintainer comments "@gofastr-agent-review review", run by .github/workflows/claude-review.yml and the claude-review-run.yml it calls on the owner's Claude subscription and posted by the GoFastr Agent Review app; its tests are in internal/claudereview.
 code:
   - internal/claudereview/
 invariants:
@@ -9,6 +9,7 @@ invariants:
       - test: internal/claudereview.TestOnlyAMaintainerStartsIt
     applies:
       - .github/workflows/claude-review.yml
+      - .github/workflows/claude-review-run.yml
   - id: the-reviewer-only-reads
     rule: The reviewer holds a read-only token and the Read, Grep and Glob tools, confined to the default branch's checkout. The app's token is made after its step ends and writes pull requests, issues and commit statuses alone, never the code. No run script takes a workflow expression.
     enforced_by:
@@ -17,6 +18,7 @@ invariants:
       - test: internal/claudereview.TestTheJobNeverTakesInThePullRequest
     applies:
       - .github/workflows/claude-review.yml
+      - .github/workflows/claude-review-run.yml
   - id: the-change-is-text
     rule: The pull request reaches the reviewer as text files whose line numbers are the new file's, with the default branch's registry questions for the changed paths; none of its files are checked out or run. An empty diff fails the run.
     enforced_by:
@@ -25,6 +27,20 @@ invariants:
     applies:
       - scripts/claude-review.sh
       - .github/workflows/claude-review.yml
+      - .github/workflows/claude-review-run.yml
+  - id: every-part-is-read
+    rule: However large the pull request, prepare splits the numbered diff into parts that together hold every line once, none longer than one session is given. A long line is wrapped, since the Read tool cuts it off. One session reads each part, their answers become one review, and a part without an answer fails the run. A review too long for a GitHub comment is still posted, with what must be fixed first and a note that the rest did not fit.
+    enforced_by:
+      - test: internal/claudereview.TestPartsCoverTheWholeDiff
+      - test: internal/claudereview.TestLongLinesAreWrapped
+      - test: internal/claudereview.TestEveryPartIsRead
+      - test: internal/claudereview.TestAnswersReachThePost
+      - test: internal/claudereview.TestThePartsMakeOneReview
+      - test: internal/claudereview.TestPostRefusesAnEmptyReview
+      - test: internal/claudereview.TestALongReviewStillPosts
+    applies:
+      - scripts/claude-review.sh
+      - .github/workflows/claude-review-run.yml
   - id: findings-decide-the-verdict
     rule: The script approves only a pull request from this repository's own branch with no must-fix finding, no unread file and no commit newer than the one reviewed. A must-fix finding requests changes and adds changes-needed, anything else is a comment, a fork only ever gets a comment, and an empty review fails the run.
     enforced_by:
@@ -56,10 +72,12 @@ invariants:
       - test: internal/claudereview.TestFindingsDecideTheVerdict
       - test: internal/claudereview.TestAFailedRunFailsTheCheck
       - test: internal/claudereview.TestTheWorkflowFeedsTheScript
+      - test: internal/claudereview.TestTheTriggerCallsTheRun
       - test: internal/claudereview.TestOnlyAMaintainerStartsIt
     applies:
       - scripts/claude-review.sh
       - .github/workflows/claude-review.yml
+      - .github/workflows/claude-review-run.yml
   - id: a-reported-problem-still-counts
     rule: The reviewer reads its last summary and the earlier line comments of bots and maintainers, replies included. A must-fix problem in them that is still in the code requests changes again, and only the ID of a real thread keeps it from opening a new one.
     enforced_by:
@@ -69,6 +87,7 @@ invariants:
     applies:
       - scripts/claude-review.sh
       - .github/workflows/claude-review.yml
+      - .github/workflows/claude-review-run.yml
 decisions:
   - id: started-by-ready-to-merge
     date: 2026-12-23
@@ -122,3 +141,15 @@ decisions:
       - option: One checklist in the issue's body.
         why: Two reviews that end together would overwrite each other's edit.
     upholds: [every-finding-is-posted]
+  - id: one-session-per-part
+    date: 2026-12-25
+    status: accepted
+    decision: The size of a pull request never keeps it from being read in full or approved. Sessions read every diff up to 154,000 characters to the end but left files out from about 290,000 on, so a part holds at most 150,000 characters of the numbered diff, and five are read at a time. A larger pull request costs more of the owner's subscription, not a worse review. GitHub starts at most 256 jobs from one matrix, about 38 MB of diff, and a larger one fails the run.
+    rejected:
+      - option: One session for the whole diff.
+        why: It left most of a pull request with 1,094 files unread, and an unread file never gets an approval.
+      - option: Let the reviewer start subagents for the rest.
+        why: It would need another tool, and the reviewer, not the script, would decide what gets read.
+      - option: Leave out tests or generated files.
+        why: A bug in them would then be approved unread.
+    upholds: [every-part-is-read]
