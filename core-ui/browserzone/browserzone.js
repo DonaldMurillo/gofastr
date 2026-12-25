@@ -32,7 +32,7 @@
       return;
     }
     for (const f of edited) if (!f.isConnected) edited.delete(f);
-    if (edited.size) return;
+    if (edited.size || NS._leaveGuard?.dirtyIn(document)) return;
     ours = true;
     NS._navEpoch++;
     NS.refresh();
@@ -66,8 +66,20 @@
   });
   function edit(e) {
     const c = e.target, f = c.form || c.closest?.('form');
-    if (f && c.closest('main') && !c.closest('[data-cui-time-choice]')) edited.add(f);
+    if (f && (c.closest('main') || f.closest('main')) && !c.closest('[data-cui-time-choice]')) edited.add(f);
   }
+  // Whether c holds something else than the page came with. A hidden field
+  // is a script's, and a colour or a range with no value makes one up.
+  function changed(c) {
+    if (c.options) {
+      const all = [...c.options], one = all.findLast((o) => o.defaultSelected) || all.find((o) => !o.disabled);
+      return all.some((o) => o.selected !== (c.multiple ? o.defaultSelected : o === one));
+    }
+    if (/^(checkbox|radio)$/.test(c.type)) return c.checked !== c.defaultChecked;
+    return !/^(hidden|color|range)$/.test(c.type) && c.value !== c.defaultValue;
+  }
+  // The reader may have been at a form before this script arrived.
+  for (const c of document.querySelectorAll('input,select,textarea')) if (changed(c)) edit({ target: c });
   document.addEventListener('input', edit, true);
   document.addEventListener('change', edit, true);
   window.addEventListener('reset', (e) => { if (!e.defaultPrevented) edited.delete(e.target); });

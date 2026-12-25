@@ -289,3 +289,16 @@ func TestTimesFollowTheReadersChoice(t *testing.T) {
 		}
 	}
 }
+
+// Polled rows ask for the browser's zone once they hold a time: the page may have been opened empty.
+func TestPolledRowsAskForTheZone(t *testing.T) {
+	h := longApp(t)
+	for path, want := range map[string]bool{
+		"/telemetry/_rows/logs": true, "/telemetry/_rows/requests": true, "/telemetry/_rows/logs?q=nothing-says-this": false,
+	} {
+		_, body := get(t, h, path, true)
+		if got := strings.Contains(body, "data-cui-browser-zone"); got != want {
+			t.Errorf("%s asks for the zone: %v, want %v", path, got, want)
+		}
+	}
+}

@@ -153,12 +153,22 @@ func (m cldrMatch) timePattern(ctx context.Context, style TimeStyle) string {
 	// "H:mm:ss" is also inside "HH:mm:ss", where it is not the whole clock.
 	own := m.loc.time[TimeMedium.lengthIndex()]
 	if i := strings.Index(p, own); i == 0 || i > 0 && p[i-1] != own[0] {
-		return p[:i] + clocks[0] + p[i+len(own):]
+		return p[:i] + clocks[0] + dropUnit(p[i+len(own):], clocks[0])
 	}
 	if style == TimeFull {
 		return clocks[0] + " zzzz"
 	}
 	return clocks[0] + " z"
+}
+
+// dropUnit is rest without the quoted unit it starts with, when clock already
+// writes that unit: Bulgarian's "H:mm:ss 'ч'. z" on "h:mm:ss 'ч'. a".
+func dropUnit(rest, clock string) string {
+	unit, _, _ := strings.Cut(rest, "z")
+	if u := strings.TrimSpace(unit); u != "" && strings.Contains(clock, u) {
+		return " " + rest[len(unit):]
+	}
+	return rest
 }
 
 // DateTime writes t's date and time joined the locale's way.

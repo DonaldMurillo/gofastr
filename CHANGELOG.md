@@ -41,9 +41,9 @@ few lines, and link the PR or the docs page for the rest.
 ### Changed
 
 - **Admin and telemetry pages write times in the reader's browser zone**
-  instead of UTC. For UTC as before, set
-  `Time: browserzone.Display{Zone: time.UTC}`. The audit log's From and To
-  are still UTC days.
+  instead of UTC. To keep UTC as the default, set
+  `Time: browserzone.Display{Zone: time.UTC}`; a reader can still choose
+  another zone. The audit log's From and To are still UTC days.
 
 - **BREAKING:** the phrase `i18nui.TelemetryUTC` is gone. Translate
   `i18nui.TelemetryZoned`, `{{time}} {{zone}}`, instead, and write

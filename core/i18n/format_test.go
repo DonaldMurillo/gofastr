@@ -457,6 +457,10 @@ func TestHourCycle(t *testing.T) {
 		// Catalan's full pattern is 24-hour and quotes a literal 'h'.
 		{Time(at("ca", Hour24), sample, TimeFull), Time(inLocale("ca"), sample, TimeFull)},
 		{Time(at("ko", Hour24), sample, TimeLong), "14시 5분 9초 GMT+1"},
+		// Bulgarian's 12-hour clock brings the unit its long pattern ends with.
+		{Time(at("bg", Hour12), sample, TimeMedium), "2:05:09 ч. pm"},
+		{Time(at("bg", Hour12), sample, TimeLong), "2:05:09 ч. pm Гринуич+1"},
+		{Time(at("bg", Hour12), sample, TimeFull), "2:05:09 ч. pm Гринуич+01:00"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("got %q want %q", tc.got, tc.want)
@@ -479,12 +483,29 @@ func TestHourCycleInEveryLocale(t *testing.T) {
 		m := cldrMatch{loc: &cldrLocales[i], id: id}
 		for _, h := range []HourCycle{Hour12, Hour24} {
 			for _, s := range []TimeStyle{TimeShort, TimeMedium, TimeLong, TimeFull} {
-				if p := m.timePattern(inHourCycle("en", h), s); strings.Contains(p, "H") != (h == Hour24) || strings.Contains(p, "Hh") || strings.Contains(p, "HHH") {
+				if p := m.timePattern(inHourCycle("en", h), s); !onClock(p, h) || twiceQuoted(p) {
 					t.Errorf("%s: clock %d style %d is %q", id, h, s, p)
 				}
 			}
 		}
 	}
+}
+
+func onClock(p string, h HourCycle) bool {
+	return strings.Contains(p, "H") == (h == Hour24) && !strings.Contains(p, "Hh") && !strings.Contains(p, "HHH")
+}
+
+// twiceQuoted reports whether p writes a quoted unit twice.
+func twiceQuoted(p string) bool {
+	parts := strings.Split(p, "'")
+	for i := 1; i < len(parts); i += 2 {
+		for j := i + 2; j < len(parts); j += 2 {
+			if parts[i] == parts[j] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func TestTimeWithoutContext(t *testing.T) {

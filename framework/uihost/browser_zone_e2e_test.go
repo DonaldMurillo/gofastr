@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -285,4 +286,121 @@ func TestTimeChoiceDuringAFailedLoad(t *testing.T) {
 	if err := chromedp.Do(ctx, reads("1:00 PM"), run(`__gofastr.navigate('/broken')`), pick("hours", "24"), reads("13:00")); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// keepsForm fails when a choice made after edit draws the page again.
+func keepsForm(t *testing.T, ctx context.Context, name string, edit chromedp.Action[chromedp.Void]) {
+	t.Helper()
+	if err := chromedp.Do(ctx, reads("1:00 PM"), edit, pick("hours", "24"), chromedp.Sleep(900*time.Millisecond), reads("1:00 PM")); err != nil {
+		t.Errorf("%s: %v", name, err)
+	}
+}
+
+// The edits a choice keeps include those in a field outside <main> whose form is inside it, and those
+// the leave guard knows of.
+func TestTimeChoiceKeepsEditsElsewhere(t *testing.T) {
+	ctx, _ := choiceSite(t, browserzone.Display{})
+	keepsForm(t, ctx, "field in the header", run(`document.querySelector('main form').id = 'f';
+		const el = document.createElement('input'); el.setAttribute('form', 'f'); document.body.prepend(el);
+		el.value = 'Grace'; el.dispatchEvent(new Event('input', {bubbles: true}));`))
+	ctx, _ = choiceSite(t, browserzone.Display{})
+	keepsForm(t, ctx, "leave guard", run(`__gofastr._leaveGuard = {dirtyIn: () => document.body}`))
+}
+
+// What was typed or picked before the behaviour arrived is an edit too, and what the page came with is not.
+func TestTimeChoiceKeepsEarlyEdits(t *testing.T) {
+	const fields = `<form><input id="text" value="Ada"><input id="tick" type="checkbox"><textarea id="area">x</textarea>
+		<input type="color"><input type="range"><input type="hidden" id="hid" value="1">
+		<select id="one"><option disabled>-</option><option>a</option><option>b</option></select>
+		<select id="set"><option>a</option><option selected>b</option></select>
+		<select id="many" multiple><option selected>a</option><option>b</option><option selected>c</option></select></form>`
+	for _, c := range []struct {
+		name, edit string
+		kept       bool
+	}{
+		{"nothing", ``, false}, {"hidden", `$('hid').value = '2'`, false},
+		{"text", `$('text').value = 'Grace'`, true}, {"tick", `$('tick').checked = true`, true}, {"area", `$('area').value = 'y'`, true},
+		{"one", `$('one').value = 'b'`, true}, {"set", `$('set').value = 'a'`, true}, {"many", `$('many').options[1].selected = true`, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := earlyEdit(t, fields, c.edit)
+			want := "13:00"
+			if c.kept {
+				want = "1:00 PM"
+			}
+			if err := chromedp.Do(ctx, until(`!!__gofastr.loadedModules.browserzone`), pick("hours", "24"),
+				chromedp.Sleep(700*time.Millisecond), reads(want)); err != nil {
+				t.Errorf("want the page at %s: %v", want, err)
+			}
+		})
+	}
+}
+
+// earlyEdit opens a page with fields that makes the edit, then says so, and only then gets the behaviour.
+func earlyEdit(t *testing.T, fields, edit string) context.Context {
+	t.Helper()
+	edited := make(chan struct{})
+	site := app.NewApp("early")
+	site.RegisterScreen(app.NewScreen("/", earlyPage{fields: fields}).WithTitle("Early"), nil)
+	h := New(site)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/edited" {
+			close(edited)
+			return
+		}
+		if strings.Contains(r.URL.Path, "browserzone") {
+			select {
+			case <-edited:
+			case <-r.Context().Done():
+			}
+		}
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	ctx := chromedptest.Context(t)
+	if err := chromedp.Do(ctx, chromedptest.Send(page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{
+		Source: `document.addEventListener('DOMContentLoaded', () => { const $ = (id) => document.getElementById(id); ` + edit + `; fetch('/edited'); })`,
+	}), chromedp.Navigate(srv.URL+"/")); err != nil {
+		t.Fatal(err)
+	}
+	return ctx
+}
+
+type earlyPage struct {
+	component.ContextOnly
+	fields string
+}
+
+func (p earlyPage) RenderCtx(ctx context.Context) render.HTML {
+	return render.Join(choicePage{def: browserzone.Display{Zone: time.FixedZone("CET", 3600)}}.RenderCtx(ctx), render.HTML(p.fields))
+}
+
+// A page opened without a time learns the browser's zone when a poll brings the first one.
+func TestPolledTimeLearnsTheZone(t *testing.T) {
+	site := app.NewApp("polled")
+	site.RegisterScreen(app.NewScreen("/", polledPage{}).WithTitle("Polled"), nil)
+	h := New(site)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rows" {
+			h.ServeHTTP(w, r)
+			return
+		}
+		ctx := browserzone.With(app.WithRequest(r.Context(), r), browserzone.Display{Hours: i18n.Hour24})
+		at := i18n.Time(ctx, browserzone.In(ctx, time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)), i18n.TimeShort)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(render.Join(render.Tag("p", map[string]string{"id": "at"}, render.Text(at)), browserzone.Follow(ctx))))
+	}))
+	t.Cleanup(srv.Close)
+	if err := chromedp.Do(chromedptest.Context(t), chromedptest.Send(emulation.SetTimezoneOverride, emulation.SetTimezoneOverrideParams{TimezoneID: "Europe/Berlin"}),
+		chromedp.Navigate(srv.URL+"/"),
+		// Polls run five seconds apart at the least.
+		chromedp.Poll[chromedp.Void](`document.getElementById('at')?.textContent === '13:00'`, chromedp.WithPollingTimeout(20*time.Second))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type polledPage struct{}
+
+func (polledPage) Render() render.HTML {
+	return render.Tag("div", map[string]string{"data-cui-poll": "5s", "data-cui-poll-src": "/rows"}, render.Text("Nothing yet."))
 }
