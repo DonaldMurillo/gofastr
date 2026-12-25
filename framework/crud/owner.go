@@ -88,7 +88,7 @@ func (ch *CrudHandler) canCascadeWrite(ctx context.Context, r *http.Request, op 
 	if (r == nil || !inProcess(r)) && !ch.relationReachable(ctx, "write") {
 		return false
 	}
-	if ch.requireOwnerContext(ctx) != nil || ch.requireTenantContext(ctx) != nil {
+	if ch.checkInProcessScope(ctx) != nil {
 		return false
 	}
 	if ch.sessionGated() && (r == nil || !inProcess(r)) {
@@ -302,6 +302,13 @@ func (ch *CrudHandler) requireTenantContext(ctx context.Context) error {
 		return errTenantRequired
 	}
 	return nil
+}
+
+func (ch *CrudHandler) checkInProcessScope(ctx context.Context) error {
+	if err := ch.requireOwnerContext(ctx); err != nil {
+		return err
+	}
+	return ch.requireTenantContext(ctx)
 }
 
 // InjectOwner sets the OwnerField of a create payload to ctx's owner id.

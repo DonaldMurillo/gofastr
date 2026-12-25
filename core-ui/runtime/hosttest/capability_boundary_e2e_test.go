@@ -1,34 +1,10 @@
 package hosttest
 
-// End-to-end proof for document-lifetime scripts (#372): a script the
-// host registers with a page scope installs capabilities INTO the
-// document, and removing the tag does not uninstall them — WebMCP's
-// navigator.modelContext tools are the case that made this a security
-// boundary. The SPA router must therefore refuse to soft-navigate
-// across a docScripts change and let the browser load a real document,
-// while same-set navigation stays a partial swap.
-//
-// Two fixtures live here:
-//
-//   - a hand-rolled HTML site (like nested_layout_chain_e2e_test.go)
-//     pinning the generic runtime mechanism: same-scope partial, edge
-//     hard-load, back/forward restoration, navigate() hard-load;
-//   - a real uihost + webmcp mount driving navigator.modelContext
-//     across the boundary in a Chromium launched with
-//     --enable-blink-features=WebMCP.
+// End-to-end proof for document-lifetime scripts (#372): a script the host registers with a page scope installs.
 
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"sync"
-	"testing"
-	"time"
-
-	"github.com/chromedp/chromedp"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
@@ -37,13 +13,16 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/webmcp"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/chromedp"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
 )
 
-// boundaryBrowserCtx opens this test's window in the test binary's shared
-// WebMCP Chrome. The extra blink feature makes it a different allocator
-// option set, so chromedptest keeps it apart from the package's plain
-// Chrome, starts it once for the file, and gives every call its own
-// BrowserContext.
+// boundaryBrowserCtx opens this test's window in the test binary's shared WebMCP Chrome.
 func boundaryBrowserCtx(t *testing.T) context.Context {
 	t.Helper()
 	execPath := chromedptest.BrowserPath(t)
@@ -51,16 +30,12 @@ func boundaryBrowserCtx(t *testing.T) context.Context {
 		chromedptest.Timeout(120*time.Second),
 		chromedptest.AllocatorOptions(
 			chromedp.ExecPath(execPath),
-			// WebMCP is a flagged experimental feature; this exposes
-			// navigator.modelContext on Chromium 146+ (same flag as
-			// webmcp/browser_test.go).
+			// WebMCP is a flagged experimental feature; this exposes navigator.modelContext on Chromium 146+ (same flag as.
 			chromedp.Flag("enable-blink-features", "WebMCP"),
 		))
 }
 
-// ---------------------------------------------------------------------------
 // Generic mechanism: hand-rolled fixture
-// ---------------------------------------------------------------------------
 
 // boundaryRoutes: /a and /b carry one document script; /c carries none.
 const boundaryRoutes = `<script type="application/json" id="gofastr-routes">[` +
@@ -212,20 +187,10 @@ func TestSameScopeNavigationStaysPartial(t *testing.T) {
 	site := newBoundarySite(t)
 	ctx := boundaryBrowserCtx(t)
 
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(site.srv.URL+"/a"),
-		chromedp.WaitVisible(chromedp.CSS("#screen-a")),
-	); err != nil {
-		t.Fatalf("navigate /a: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "navigate /a", chromedp.Navigate(site.srv.URL+"/a"), chromedp.WaitVisible(chromedp.CSS("#screen-a")))
 	waitFor(t, ctx, `typeof window.__fuiCap === 'number'`, 10*time.Second)
 
-	if err := chromedp.Do(ctx,
-		chromedp.Evaluate[chromedp.Void](sameDocTag+`; true`),
-		chromedp.Click(chromedp.CSS("#to-b")),
-	); err != nil {
-		t.Fatalf("click to /b: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "click to /b", chromedp.Evaluate[chromedp.Void](sameDocTag+`; true`), chromedp.Click(chromedp.CSS("#to-b")))
 	waitForURL(t, ctx, "/b")
 	waitFor(t, ctx, `!!document.getElementById('screen-b')`, 10*time.Second)
 
@@ -250,20 +215,11 @@ func TestScopeEdgeLoadsNewDocument(t *testing.T) {
 	site := newBoundarySite(t)
 	ctx := boundaryBrowserCtx(t)
 
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(site.srv.URL+"/a"),
-		chromedp.WaitVisible(chromedp.CSS("#screen-a")),
-	); err != nil {
-		t.Fatalf("navigate /a: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "navigate /a", chromedp.Navigate(site.srv.URL+"/a"), chromedp.WaitVisible(chromedp.CSS("#screen-a")))
 	waitFor(t, ctx, `typeof window.__fuiCap === 'number'`, 10*time.Second)
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](sameDocTag+`; true`)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](sameDocTag+`; true`))
 
-	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS("#to-c"))); err != nil {
-		t.Fatalf("click to /c: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "click to /c", chromedp.Click(chromedp.CSS("#to-c")))
 	waitForURL(t, ctx, "/c")
 	waitFor(t, ctx, `!!document.getElementById('screen-c')`, 10*time.Second)
 
@@ -281,30 +237,17 @@ func TestScopeEdgeLoadsNewDocument(t *testing.T) {
 	}
 }
 
-// Back/forward across the edge restores exactly the destination's
-// capabilities: back to the scoped page re-runs its script, forward to
-// the unscoped page has none.
+// Back/forward across the edge restores exactly the destination's capabilities: back to the scoped page re-runs its.
 func TestBackForwardRestoresDocCapabilities(t *testing.T) {
 	site := newBoundarySite(t)
 	ctx := boundaryBrowserCtx(t)
 
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(site.srv.URL+"/a"),
-		chromedp.WaitVisible(chromedp.CSS("#screen-a")),
-		chromedp.Click(chromedp.CSS("#to-c")),
-	); err != nil {
-		t.Fatalf("navigate + click: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "navigate + click", chromedp.Navigate(site.srv.URL+"/a"), chromedp.WaitVisible(chromedp.CSS("#screen-a")), chromedp.Click(chromedp.CSS("#to-c")))
 	waitForURL(t, ctx, "/c")
 	waitFor(t, ctx, `!!document.getElementById('screen-c')`, 10*time.Second)
 
 	// Back: the scoped page's document again, capability re-installed.
-	// history.back() via Evaluate, not chromedp.NavigateBack: a bfcache
-	// restore fires no load event, which is exactly what NavigateBack
-	// waits for (the repo's other back/forward tests do the same).
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back(); true`)); err != nil {
-		t.Fatalf("back: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "back", chromedp.Evaluate[chromedp.Void](`history.back(); true`))
 	waitForURL(t, ctx, "/a")
 	waitFor(t, ctx, `typeof window.__fuiCap === 'number'`, 10*time.Second)
 	if ok, _ := evalBool(ctx, `!!document.querySelector('script[data-cui-doc]')`); !ok {
@@ -312,9 +255,7 @@ func TestBackForwardRestoresDocCapabilities(t *testing.T) {
 	}
 
 	// Forward: out of scope again, no capability.
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.forward(); true`)); err != nil {
-		t.Fatalf("forward: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "forward", chromedp.Evaluate[chromedp.Void](`history.forward(); true`))
 	waitForURL(t, ctx, "/c")
 	waitFor(t, ctx, `!!document.getElementById('screen-c')`, 10*time.Second)
 	if ok, _ := evalBool(ctx, `typeof window.__fuiCap !== 'undefined'`); ok {
@@ -328,20 +269,11 @@ func TestNavigateAPIHardLoadsAcrossScope(t *testing.T) {
 	site := newBoundarySite(t)
 	ctx := boundaryBrowserCtx(t)
 
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(site.srv.URL+"/a"),
-		chromedp.WaitVisible(chromedp.CSS("#screen-a")),
-	); err != nil {
-		t.Fatalf("navigate /a: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "navigate /a", chromedp.Navigate(site.srv.URL+"/a"), chromedp.WaitVisible(chromedp.CSS("#screen-a")))
 	waitFor(t, ctx, `!!window.__gofastr && typeof window.__gofastr.navigate === 'function'`, 10*time.Second)
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](sameDocTag+`; true`)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](sameDocTag+`; true`))
 
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/c'); true`)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/c'); true`))
 	waitForURL(t, ctx, "/c")
 	waitFor(t, ctx, `!!document.getElementById('screen-c')`, 10*time.Second)
 	if sameDoc, _ := evalBool(ctx, `window.__sameDoc === true`); sameDoc {
@@ -352,9 +284,7 @@ func TestNavigateAPIHardLoadsAcrossScope(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // WebMCP: getTools() across the boundary on a real uihost mount
-// ---------------------------------------------------------------------------
 
 // boundaryScreen is a uihost screen whose content is one link.
 type boundaryScreen struct {
@@ -367,9 +297,7 @@ func (s boundaryScreen) Render() render.HTML {
 
 func (boundaryScreen) SetParams(map[string]string) {}
 
-// newWebmcpBoundarySite mounts a real uihost app with a support scope:
-// /support and /support/deep carry the WebMCP bridge document-scoped,
-// /public carries nothing. One tool ("support_ping") is declared.
+// newWebmcpBoundarySite mounts a real uihost app with a support scope: /support and /support/deep carry the WebMCP.
 func newWebmcpBoundarySite(t *testing.T) *httptest.Server {
 	t.Helper()
 	application := app.NewApp("webmcp boundary")
@@ -414,10 +342,8 @@ func waitForToolNames(t *testing.T, ctx context.Context, want string) {
 	var names string
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		if err := chromedp.Do(ctx, chromedptest.EvalInto(toolNamesExpr(), &names,
-			chromedp.EvalAwaitPromise)); err != nil {
-			t.Fatalf("getTools: %v", err)
-		}
+		chromedptest.MustDof(t, ctx, "getTools", chromedptest.EvalInto(toolNamesExpr(), &names,
+			chromedp.EvalAwaitPromise))
 		if names == want {
 			return
 		}
@@ -428,34 +354,18 @@ func waitForToolNames(t *testing.T, ctx context.Context, want string) {
 	}
 }
 
-// The #372 acceptance flow on the real mount: tools registered on the
-// support page survive NOTHING but their own scope. A same-scope
-// partial navigation keeps them (same document), leaving the scope is
-// a real navigation that leaves them behind, and Back restores them
-// for the destination document only.
+// The #372 acceptance flow on the real mount: tools registered on the support page survive NOTHING but their own scope.
 func TestWebMCPToolsAcrossDocumentBoundary(t *testing.T) {
 	srv := newWebmcpBoundarySite(t)
 	ctx := boundaryBrowserCtx(t)
 
 	// Page A: tools registered.
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(srv.URL+"/support"),
-		chromedp.WaitVisible(chromedp.CSS("#to-public")),
-	); err != nil {
-		t.Fatalf("navigate /support: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "navigate /support", chromedp.Navigate(srv.URL+"/support"), chromedp.WaitVisible(chromedp.CSS("#to-public")))
 	waitForToolNames(t, ctx, "support_ping")
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](sameDocTag+`; true`)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](sameDocTag+`; true`))
 
-	// Same-scope partial navigation (/support → /support/deep by URL
-	// bar push, as an island link would): same document, tools intact.
-	// Reached through the runtime's own navigate() so no full load is
-	// involved; the scope sets are equal, so this must be a soft nav.
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__boundaryNavDone = false; window.addEventListener('gofastr:navigate', () => { window.__boundaryNavDone = true; }, {once: true}); window.__gofastr.navigate('/support/deep'); true`)); err != nil {
-		t.Fatal(err)
-	}
+	// Same-scope partial navigation (/support → /support/deep by URL bar push, as an island link would): same document, tools intact.
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__boundaryNavDone = false; window.addEventListener('gofastr:navigate', () => { window.__boundaryNavDone = true; }, {once: true}); window.__gofastr.navigate('/support/deep'); true`))
 	waitForURL(t, ctx, "/support/deep")
 	// The URL changes before the partial replaces its links. Wait for the
 	// swap before querying a node that the completed navigation will replace.
@@ -465,19 +375,13 @@ func TestWebMCPToolsAcrossDocumentBoundary(t *testing.T) {
 
 	// Leaving the scope through an ordinary link: real navigation, the
 	// public document starts with zero tools.
-	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS("#to-public"))); err != nil {
-		t.Fatalf("click to /public: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "click to /public", chromedp.Click(chromedp.CSS("#to-public")))
 	waitForURL(t, ctx, "/public")
 	waitFor(t, ctx, `!!document.getElementById('to-support')`, 10*time.Second)
 	waitForToolNames(t, ctx, "")
 
 	// Back: the support document again — its tools, and only its tools.
-	// (Evaluate, not NavigateBack: a bfcache restore fires no load
-	// event for NavigateBack to wait on.)
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back(); true`)); err != nil {
-		t.Fatalf("back: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "back", chromedp.Evaluate[chromedp.Void](`history.back(); true`))
 	waitForURL(t, ctx, "/support/deep")
 	waitFor(t, ctx, `!!document.getElementById('to-public')`, 10*time.Second)
 	waitForToolNames(t, ctx, "support_ping")

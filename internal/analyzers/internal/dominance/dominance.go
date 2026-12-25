@@ -33,28 +33,13 @@ func Parents(body ast.Node) map[ast.Node]ast.Node {
 // up to body, the statements before the one on the path.
 func Prefix(node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) [][]ast.Stmt {
 	var out [][]ast.Stmt
-	cur := node
-	for {
-		p, ok := parents[cur]
-		if !ok || p == nil {
+	for cur := node; cur != nil; {
+		p := parents[cur]
+		if p == nil {
 			break
 		}
-		var stmts []ast.Stmt
-		switch b := p.(type) {
-		case *ast.BlockStmt:
-			stmts = b.List
-		case *ast.CaseClause:
-			stmts = b.Body
-		case *ast.CommClause:
-			stmts = b.Body
-		}
-		if stmts != nil {
-			for i, st := range stmts {
-				if st == cur || containsPath(st, node, parents) {
-					out = append(out, stmts[:i])
-					break
-				}
-			}
+		if before := stmtsBefore(blockStmts(p), cur, node, parents); before != nil {
+			out = append(out, before)
 		}
 		if p == body {
 			break
@@ -64,15 +49,35 @@ func Prefix(node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) [][]ast
 	return out
 }
 
+func blockStmts(n ast.Node) []ast.Stmt {
+	switch b := n.(type) {
+	case *ast.BlockStmt:
+		return b.List
+	case *ast.CaseClause:
+		return b.Body
+	case *ast.CommClause:
+		return b.Body
+	}
+	return nil
+}
+
+func stmtsBefore(stmts []ast.Stmt, cur, node ast.Node, parents map[ast.Node]ast.Node) []ast.Stmt {
+	for i, st := range stmts {
+		if st == cur || containsPath(st, node, parents) {
+			return stmts[:i]
+		}
+	}
+	return nil
+}
+
 // EnclosingIfConds returns the conditions of the enclosing if statements
 // whose then-branch holds node: node executes only when each such
 // condition held, so a bound in one of them dominates.
 func EnclosingIfConds(node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) []ast.Expr {
 	var out []ast.Expr
-	cur := node
-	for {
-		p, ok := parents[cur]
-		if !ok || p == nil {
+	for cur := node; cur != nil; {
+		p := parents[cur]
+		if p == nil {
 			break
 		}
 		if iff, ok := p.(*ast.IfStmt); ok && cur == iff.Body && p != body && iff.Cond != nil {
@@ -92,97 +97,98 @@ func EnclosingIfConds(node ast.Node, parents map[ast.Node]ast.Node, body ast.Nod
 // bodies of nested conditionals, select clauses, or function literals.
 func Spine(n ast.Node) []ast.Node {
 	var out []ast.Node
-	var expr func(ast.Node)
-	var stmt func(ast.Stmt)
-
-	expr = func(e ast.Node) {
-		if e == nil {
-			return
-		}
-		ast.Inspect(e, func(c ast.Node) bool {
-			if c == nil {
-				return true
-			}
-			if _, ok := c.(*ast.FuncLit); ok {
-				return false
-			}
-			out = append(out, c)
-			return true
-		})
-	}
-
-	stmt = func(s ast.Stmt) {
-		switch x := s.(type) {
-		case *ast.IfStmt:
-			out = append(out, x)
-			stmt(x.Init)
-			expr(x.Cond)
-		case *ast.ForStmt:
-			out = append(out, x)
-			stmt(x.Init)
-			expr(x.Cond)
-		case *ast.RangeStmt:
-			out = append(out, x)
-			expr(x.X)
-		case *ast.SwitchStmt:
-			out = append(out, x)
-			stmt(x.Init)
-			expr(x.Tag)
-		case *ast.TypeSwitchStmt:
-			out = append(out, x)
-			stmt(x.Init)
-			stmt(x.Assign)
-		case *ast.BlockStmt:
-			out = append(out, x)
-			for _, inner := range x.List {
-				stmt(inner)
-			}
-		case *ast.AssignStmt:
-			out = append(out, x)
-			for _, e := range x.Lhs {
-				expr(e)
-			}
-			for _, e := range x.Rhs {
-				expr(e)
-			}
-		case *ast.ExprStmt:
-			out = append(out, x)
-			expr(x.X)
-		case *ast.ReturnStmt:
-			out = append(out, x)
-			for _, e := range x.Results {
-				expr(e)
-			}
-		case *ast.DeferStmt:
-			out = append(out, x)
-			expr(x.Call)
-		case *ast.GoStmt:
-			out = append(out, x)
-			expr(x.Call)
-		case *ast.SendStmt:
-			out = append(out, x)
-			expr(x.Chan)
-			expr(x.Value)
-		case *ast.IncDecStmt:
-			out = append(out, x)
-			expr(x.X)
-		case *ast.DeclStmt:
-			out = append(out, x)
-			expr(x.Decl)
-		case *ast.LabeledStmt:
-			stmt(x.Stmt)
-		case nil:
-		default:
-			out = append(out, s)
-		}
-	}
-
 	if st, ok := n.(ast.Stmt); ok {
-		stmt(st)
+		collectStmtSpine(st, &out)
 	} else {
-		expr(n)
+		collectExprSpine(n, &out)
 	}
 	return out
+}
+
+func collectExprSpine(e ast.Node, out *[]ast.Node) {
+	if e == nil {
+		return
+	}
+	ast.Inspect(e, func(c ast.Node) bool {
+		if c == nil {
+			return true
+		}
+		if _, ok := c.(*ast.FuncLit); ok {
+			return false
+		}
+		*out = append(*out, c)
+		return true
+	})
+}
+
+func collectExprListSpine(exprs []ast.Expr, out *[]ast.Node) {
+	for _, e := range exprs {
+		collectExprSpine(e, out)
+	}
+}
+
+func collectStmtSpine(s ast.Stmt, out *[]ast.Node) {
+	if s == nil {
+		return
+	}
+	if ls, ok := s.(*ast.LabeledStmt); ok {
+		collectStmtSpine(ls.Stmt, out)
+		return
+	}
+	*out = append(*out, s)
+	if collectControlSpine(s, out) {
+		return
+	}
+	collectSimpleSpine(s, out)
+}
+
+func collectControlSpine(s ast.Stmt, out *[]ast.Node) bool {
+	switch x := s.(type) {
+	case *ast.IfStmt:
+		collectStmtSpine(x.Init, out)
+		collectExprSpine(x.Cond, out)
+	case *ast.ForStmt:
+		collectStmtSpine(x.Init, out)
+		collectExprSpine(x.Cond, out)
+	case *ast.RangeStmt:
+		collectExprSpine(x.X, out)
+	case *ast.SwitchStmt:
+		collectStmtSpine(x.Init, out)
+		collectExprSpine(x.Tag, out)
+	case *ast.TypeSwitchStmt:
+		collectStmtSpine(x.Init, out)
+		collectStmtSpine(x.Assign, out)
+	case *ast.BlockStmt:
+		for _, inner := range x.List {
+			collectStmtSpine(inner, out)
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func collectSimpleSpine(s ast.Stmt, out *[]ast.Node) {
+	switch x := s.(type) {
+	case *ast.AssignStmt:
+		collectExprListSpine(x.Lhs, out)
+		collectExprListSpine(x.Rhs, out)
+	case *ast.ExprStmt:
+		collectExprSpine(x.X, out)
+	case *ast.ReturnStmt:
+		collectExprListSpine(x.Results, out)
+	case *ast.DeferStmt:
+		collectExprSpine(x.Call, out)
+	case *ast.GoStmt:
+		collectExprSpine(x.Call, out)
+	case *ast.SendStmt:
+		collectExprSpine(x.Chan, out)
+		collectExprSpine(x.Value, out)
+	case *ast.IncDecStmt:
+		collectExprSpine(x.X, out)
+	case *ast.DeclStmt:
+		collectExprSpine(x.Decl, out)
+	}
 }
 
 // IfStmtOf returns the if statement st carries: st itself when it is an

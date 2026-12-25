@@ -1,20 +1,22 @@
 package headless
 
-// Browser coverage for headless-combobox and the shortcut half of
-// headless-navigation: the input owns focus through every interaction,
-// ArrowDown/ArrowUp move aria-activedescendant with wrap, Home/End
-// jump, Enter commits the active option, Escape closes and a second
-// Escape clears, Tab closes and lets focus move; the static list
-// filters client-side and announces through the count sentence; a
-// chord focuses or clicks its target with the composing guard. Same
-// harness as behavior_e2e_test.go.
-
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
@@ -24,611 +26,210 @@ import (
 
 const comboboxLoaded = `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-combobox'])`
 
-// The keyboard contract: active descendant movement, Enter commits,
-// Escape twice.
+// --- Combobox Keyboard, Filter, Shortcuts, IME, Empty, Island, Pick ---
+
 func TestE2E_ComboboxKeyboardContract(t *testing.T) {
-	box := Combobox(ComboboxProps{ID: "kb", Name: "q", Label: "Search", Options: []ComboboxOption{
-		{Label: "Alpha"},
-		{Label: "Beta"},
-		{Label: "Gamma"},
-	}}, nil)
-	b := startBehaviorServer(t, string(box))
-	ctx := behaviorPage(t, b)
-	if !pollTrue(ctx, comboboxLoaded) {
-		t.Fatal("the input marker never loaded headless-combobox")
+	box := Combobox(ComboboxProps{ID: "kb", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Alpha"}, {Label: "Beta"}, {Label: "Gamma"}}}, nil)
+	ctx := openBehavior(t, string(box), ComboboxBehaviorName)
+	active := func() string {
+		return evalString(t, ctx, `document.getElementById('kb').getAttribute('aria-activedescendant') || ''`)
 	}
-	var active string
-	readActive := func() {
-		t.Helper()
-		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(
-			`document.getElementById('kb').getAttribute('aria-activedescendant')`, &active))
+	mustClick(t, ctx, `#kb`)
+	mustPoll(t, ctx, `document.getElementById('kb').getAttribute('aria-expanded') === 'true'`, "focus did not open listbox")
+	if got := active(); got != "" {
+		t.Fatalf("auto-open pre-highlighted %q", got)
 	}
-	key := func(k string) {
-		t.Helper()
-		chromedptest.MustDo(t, ctx,
-			chromedp.Evaluate[chromedp.Void](`document.getElementById('kb').dispatchEvent(new KeyboardEvent('keydown',{key:'`+k+`',bubbles:true,cancelable:true}))`),
-		)
-	}
-	// Focusing the input auto-opens the populated listbox and
-	// highlights the first option; ArrowDown then moves to the second.
-	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#kb`)))
-	if !pollTrue(ctx, `document.getElementById('kb').getAttribute('aria-expanded') === 'true'`) {
-		t.Fatal("focus did not auto-open the populated listbox")
-	}
-	readActive()
-	if active != "" {
-		t.Fatalf("the auto-open pre-highlighted %q — the highlight is the reader's first move, not the focus", active)
-	}
-	key("ArrowDown")
-	readActive()
-	if active != "kb-listbox-opt-0" {
-		t.Fatalf("ArrowDown highlighted %q, want the first option", active)
-	}
-	key("ArrowDown")
-	readActive()
-	if active != "kb-listbox-opt-1" {
-		t.Fatalf("the second ArrowDown highlighted %q, want the second option", active)
-	}
-	// Wrap: ArrowUp from the second moves to the first; from the
-	// first, to the last.
-	key("ArrowUp")
-	readActive()
-	if active != "kb-listbox-opt-0" {
-		t.Fatalf("ArrowUp moved to %q, want the first", active)
-	}
-	key("ArrowUp")
-	readActive()
-	if active != "kb-listbox-opt-2" {
-		t.Fatalf("ArrowUp from the first highlighted %q, want the last (wrap)", active)
-	}
-	// Home jumps to the first, End to the last.
-	key("Home")
-	readActive()
-	if active != "kb-listbox-opt-0" {
-		t.Fatalf("Home highlighted %q, want the first", active)
-	}
-	key("End")
-	readActive()
-	if active != "kb-listbox-opt-2" {
-		t.Fatalf("End highlighted %q, want the last", active)
-	}
-	// Enter commits: the input takes the option's value, the listbox
-	// closes, and focus never left the input.
-	key("Enter")
-	var value, expanded, focused string
-	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`JSON.stringify([
-		document.getElementById('kb').value,
-		document.getElementById('kb').getAttribute('aria-expanded'),
-		document.activeElement.id])`, &focused))
-	if err := jsonUnmarshalStrings(focused, &value, &expanded, &active); err != nil {
-		t.Fatal(err)
-	}
-	if value != "Gamma" || expanded != "false" || active != "kb" {
-		t.Fatalf("Enter committed value=%q expanded=%q focus=%q, want Gamma/false/kb", value, expanded, active)
-	}
-	// Escape closes an open listbox; a second Escape clears the query.
-	key("ArrowDown")
-	if !pollTrue(ctx, `document.getElementById('kb').getAttribute('aria-expanded') === 'true'`) {
-		t.Fatal("ArrowDown did not reopen the listbox")
-	}
-	key("Escape")
-	if !pollTrue(ctx, `document.getElementById('kb').getAttribute('aria-expanded') === 'false' &&
-		document.getElementById('kb').value === 'Gamma'`) {
-		t.Fatal("the first Escape did not close the listbox and keep the query")
-	}
-	key("Escape")
-	if !pollTrue(ctx, `document.getElementById('kb').value === ''`) {
-		t.Fatal("the second Escape did not clear the query")
-	}
-}
-
-// The static list filters client-side, skips hidden rows in the
-// rotation, and announces through the count sentence.
-func TestE2E_ComboboxStaticFilterAndAnnouncement(t *testing.T) {
-	box := Combobox(ComboboxProps{ID: "st", Name: "q", Label: "Search", Options: []ComboboxOption{
-		{Label: "Deployment"},
-		{Label: "Docs"},
-		{Label: "Domain"},
-	}}, nil)
-	b := startBehaviorServer(t, string(box))
-	ctx := behaviorPage(t, b)
-	if !pollTrue(ctx, comboboxLoaded) {
-		t.Fatal("the module never loaded")
-	}
-	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#st`)))
-	if !pollTrue(ctx, `document.getElementById('st').getAttribute('aria-expanded') === 'true'`) {
-		t.Fatal("focus did not auto-open the populated listbox")
-	}
-	chromedptest.MustDo(t, ctx,
-		chromedp.Evaluate[chromedp.Void](`(() => {
-			const i = document.getElementById('st');
-			i.value = 'do';
-			i.dispatchEvent(new Event('input', {bubbles: true}));
-		})()`),
-		chromedp.Sleep(100*1e6),
-	)
-	if !pollTrue(ctx, `document.getElementById('st-listbox-opt-0').hidden === true &&
-		document.getElementById('st-listbox-opt-1').hidden === false &&
-		document.getElementById('st-listbox-opt-2').hidden === false`) {
-		t.Fatal("the static filter did not hide the non-matching row (Deployment must hide; Docs and Domain stay)")
-	}
-	// The rotation skips the hidden row: End highlights the last
-	// VISIBLE option (Domain), never the hidden Deployment.
-	chromedptest.MustDo(t, ctx,
-		chromedp.Evaluate[chromedp.Void](`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}))`),
-	)
-	if !pollTrue(ctx, `document.getElementById('st').getAttribute('aria-activedescendant') === 'st-listbox-opt-2'`) {
-		t.Fatal("End highlighted a filtered-out row")
-	}
-	// Clearing the query shows all and announces the count through the
-	// server's sentence.
-	chromedptest.MustDo(t, ctx,
-		chromedp.Evaluate[chromedp.Void](`const i=document.getElementById('st'); i.value=''; i.dispatchEvent(new Event('input',{bubbles:true}))`),
-	)
-	if !pollTrue(ctx, `document.querySelector('[data-hui-combobox-status]').textContent === '3 results'`) {
-		t.Fatal("the count sentence never arrived in the status region")
-	}
-}
-
-// A shortcut chord focuses its target: the wrapper carries the chord
-// and the selector, the module resolves the first connected match.
-func TestE2E_ShortcutChordFocusesTarget(t *testing.T) {
-	box := Combobox(ComboboxProps{ID: "sc", Name: "q", Label: "Search", Options: []ComboboxOption{
-		{Label: "Docs"},
-	}}, nil)
-	page := `<div data-hui-shortcut-focus="/" data-hui-shortcut-target="#sc">` + string(box) + `</div>`
-	b := startBehaviorServer(t, page)
-	ctx := behaviorPage(t, b)
-	if !pollTrue(ctx, `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-navigation'])`) {
-		t.Fatal("the chord marker never loaded headless-navigation")
-	}
-	// Focus something else, press the chord: the input receives focus.
-	if err := chromedp.Do(ctx,
-		chromedp.Evaluate[chromedp.Void](`document.body.focus ? document.body.focus() : true`),
-		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'/',bubbles:true,cancelable:true}))`),
-	); err != nil {
-		t.Fatal(err)
-	}
-	if !pollTrue(ctx, `document.activeElement === document.getElementById('sc')`) {
-		t.Fatal("the chord did not focus its target")
-	}
-}
-
-// A chord declared on a wrapper clicks the element its selector names
-// (ShortcutHint's BindTarget contract), and a composing keydown is
-// ignored — an IME confirmation is not a hotkey.
-func TestE2E_ShortcutChordClicksTargetAndSkipsComposing(t *testing.T) {
-	page := `<span data-hui-shortcut-hint="#go" data-hui-shortcut-click="?" data-hui-shortcut-target="#go">?</span>` +
-		`<button type="button" id="go" onclick="window.__went=true">Go</button>`
-	b := startBehaviorServer(t, page)
-	ctx := behaviorPage(t, b)
-	if !pollTrue(ctx, `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-navigation'])`) {
-		t.Fatal("the module never loaded")
-	}
-	// A composing keydown must not fire the chord.
-	if err := chromedp.Do(ctx,
-		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'?',bubbles:true,cancelable:true,isComposing:true}))`),
-		chromedp.Sleep(100*1e6),
-	); err != nil {
-		t.Fatal(err)
-	}
-	var went bool
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__went === true`, &went)); err != nil {
-		t.Fatal(err)
-	}
-	if went {
-		t.Fatal("a composing keydown fired the chord — an IME confirmation is not a hotkey")
-	}
-	// The real chord clicks the selector's match.
-	if err := chromedp.Do(ctx,
-		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'?',bubbles:true,cancelable:true}))`),
-	); err != nil {
-		t.Fatal(err)
-	}
-	if !pollTrue(ctx, `window.__went === true`) {
-		t.Fatal("the chord did not click its target")
-	}
-}
-
-// jsonUnmarshalStrings decodes a JSON array of strings into vars.
-func jsonUnmarshalStrings(src string, out ...*string) error {
-	var arr []string
-	if err := json.Unmarshal([]byte(src), &arr); err != nil {
-		return err
-	}
-	for i, v := range arr {
-		if i < len(out) {
-			*out[i] = v
+	for _, step := range []struct{ key, want string }{
+		{"ArrowDown", "kb-listbox-opt-0"}, {"ArrowDown", "kb-listbox-opt-1"},
+		{"ArrowUp", "kb-listbox-opt-0"}, {"ArrowUp", "kb-listbox-opt-2"},
+		{"Home", "kb-listbox-opt-0"}, {"End", "kb-listbox-opt-2"},
+	} {
+		dispatchKey(t, ctx, `#kb`, step.key)
+		if got := active(); got != step.want {
+			t.Fatalf("%s highlighted %q, want %q", step.key, got, step.want)
 		}
 	}
-	return nil
+	dispatchKey(t, ctx, `#kb`, "Enter")
+	st := evalInto[[]string](t, ctx, `[document.getElementById('kb').value, document.getElementById('kb').getAttribute('aria-expanded'), document.activeElement.id]`)
+	if st[0] != "Gamma" || st[1] != "false" || st[2] != "kb" {
+		t.Fatalf("Enter state = %v, want [Gamma false kb]", st)
+	}
+	dispatchKey(t, ctx, `#kb`, "ArrowDown")
+	mustPoll(t, ctx, `document.getElementById('kb').getAttribute('aria-expanded') === 'true'`, "ArrowDown did not reopen")
+	dispatchKey(t, ctx, `#kb`, "Escape")
+	mustPoll(t, ctx, `document.getElementById('kb').getAttribute('aria-expanded') === 'false' && document.getElementById('kb').value === 'Gamma'`, "first Escape failed")
+	dispatchKey(t, ctx, `#kb`, "Escape")
+	mustPoll(t, ctx, `document.getElementById('kb').value === ''`, "second Escape did not clear")
 }
 
-var _ = render.Text
+func TestE2E_ComboboxStaticFilterAndAnnouncement(t *testing.T) {
+	box := Combobox(ComboboxProps{ID: "st", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Deployment"}, {Label: "Docs"}, {Label: "Domain"}}}, nil)
+	ctx := openBehavior(t, string(box), ComboboxBehaviorName)
+	mustClick(t, ctx, `#st`)
+	mustPoll(t, ctx, `document.getElementById('st').getAttribute('aria-expanded') === 'true'`, "focus did not open listbox")
+	mustEval(t, ctx, `(() => { const i = document.getElementById('st'); i.value = 'do'; i.dispatchEvent(new Event('input', {bubbles: true})); })()`)
+	mustPoll(t, ctx, `document.getElementById('st-listbox-opt-0').hidden && !document.getElementById('st-listbox-opt-1').hidden && !document.getElementById('st-listbox-opt-2').hidden`, "filter did not hide Deployment")
+	dispatchKey(t, ctx, "", "End")
+	mustPoll(t, ctx, `document.getElementById('st').getAttribute('aria-activedescendant') === 'st-listbox-opt-2'`, "End highlighted hidden row")
+	mustEval(t, ctx, `(() => { const i = document.getElementById('st'); i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); })()`)
+	mustPoll(t, ctx, `document.querySelector('[data-hui-combobox-status]').textContent === '3 results'`, "count sentence missing")
+}
 
-// Keyboard navigation only walks options the static filter left
-// visible (#302): with one option on screen, ArrowDown twice wraps
-// back to it, never lands on a hidden row, and Enter picks the visible
-// option — not one the user filtered away. Moved from the retired
-// core-ui combobox module's filter-nav e2e, rendered here from the real
-// primitive.
+func TestE2E_ShortcutChordFocusesTarget(t *testing.T) {
+	box := Combobox(ComboboxProps{ID: "sc", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Docs"}}}, nil)
+	ctx := openBehavior(t, `<div data-hui-shortcut-focus="/" data-hui-shortcut-target="#sc">`+string(box)+`</div>`, NavigationBehaviorName)
+	mustEval(t, ctx, `document.body.focus && document.body.focus(); document.dispatchEvent(new KeyboardEvent('keydown', {key:'/', bubbles:true, cancelable:true}))`)
+	mustPoll(t, ctx, `document.activeElement === document.getElementById('sc')`, "chord did not focus target")
+}
+
+func TestE2E_ShortcutChordClicksTargetAndSkipsComposing(t *testing.T) {
+	page := `<span data-hui-shortcut-hint="#go" data-hui-shortcut-click="?" data-hui-shortcut-target="#go">?</span><button type="button" id="go" onclick="window.__went=true">Go</button>`
+	ctx := openBehavior(t, page, NavigationBehaviorName)
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown', {key:'?', bubbles:true, cancelable:true, isComposing:true}))`), chromedp.Sleep(100*time.Millisecond))
+	if evalBool(t, ctx, `window.__went === true`) {
+		t.Fatal("composing keydown fired chord")
+	}
+	mustEval(t, ctx, `document.dispatchEvent(new KeyboardEvent('keydown', {key:'?', bubbles:true, cancelable:true}))`)
+	mustPoll(t, ctx, `window.__went === true`, "chord did not click target")
+}
+
 func TestE2E_ComboboxKeyboardSkipsFilteredOutRows(t *testing.T) {
 	box := Combobox(ComboboxProps{ID: "pick", Name: "pick", Label: "Pick a word", Options: []ComboboxOption{
-		{Label: "Alpha", Value: "alpha"},
-		{Label: "Bravo", Value: "bravo"},
-		{Label: "Charlie", Value: "charlie"},
-		{Label: "Delta", Value: "delta"},
+		{Label: "Alpha", Value: "alpha"}, {Label: "Bravo", Value: "bravo"}, {Label: "Charlie", Value: "charlie"}, {Label: "Delta", Value: "delta"},
 	}}, nil)
-	b := startBehaviorServer(t, string(box))
-	ctx := behaviorPage(t, b)
-	if !pollTrue(ctx, comboboxLoaded) {
-		t.Fatal("the module never loaded")
+	ctx := openBehavior(t, string(box), ComboboxBehaviorName)
+	mustEval(t, ctx, `const el = document.getElementById('pick'); el.focus(); el.value = 'cha'; el.dispatchEvent(new Event('input', {bubbles: true}));`)
+	mustPoll(t, ctx, `!document.getElementById('pick-listbox-opt-2').hidden && document.getElementById('pick-listbox-opt-0').hidden`, "filter did not reduce to Charlie")
+	if got := evalString(t, ctx, `document.getElementById('pick').getAttribute('aria-activedescendant')`); got != "pick-listbox-opt-2" {
+		t.Fatalf("after filter active = %q", got)
 	}
-	var afterFilterActive, afterDownActive, afterDownHidden, afterEnterValue, afterEnterExpanded string
-	if err := chromedp.Do(ctx,
-		// Type "cha": Alpha/Bravo/Delta hide, only Charlie matches.
-		chromedp.Evaluate[chromedp.Void](`(() => {
-			const el = document.getElementById('pick');
-			el.focus();
-			el.value = 'cha';
-			el.dispatchEvent(new Event('input', { bubbles: true }));
-		})()`),
-	); err != nil {
-		t.Fatal(err)
+	dispatchKey(t, ctx, "", "ArrowDown")
+	dispatchKey(t, ctx, "", "ArrowDown")
+	if evalString(t, ctx, `document.getElementById('pick').getAttribute('aria-activedescendant')`) != "pick-listbox-opt-2" || evalBool(t, ctx, `document.getElementById('pick-listbox-opt-2').hidden`) {
+		t.Fatal("ArrowDown x2 walked onto hidden row")
 	}
-	if !pollTrue(ctx, `!document.getElementById('pick-listbox-opt-2').hidden &&
-		document.getElementById('pick-listbox-opt-0').hidden`) {
-		t.Fatal("the filter did not reduce the list to Charlie")
-	}
-	press := func(k string) {
-		t.Helper()
-		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
-			`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'`+k+`',bubbles:true,cancelable:true}))`)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	read := func(expr string, dst *string) {
-		t.Helper()
-		if err := chromedp.Do(ctx, chromedptest.EvalInto(expr, dst)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	read(`document.getElementById('pick').getAttribute('aria-activedescendant')`, &afterFilterActive)
-	// ArrowDown twice with one visible option: both presses wrap back
-	// to Charlie.
-	press("ArrowDown")
-	press("ArrowDown")
-	read(`document.getElementById('pick').getAttribute('aria-activedescendant')`, &afterDownActive)
-	read(`String(document.getElementById('pick-listbox-opt-2').hidden)`, &afterDownHidden)
-	// Enter picks Charlie.
-	press("Enter")
-	read(`document.getElementById('pick').value`, &afterEnterValue)
-	read(`document.getElementById('pick').getAttribute('aria-expanded')`, &afterEnterExpanded)
-	if afterFilterActive != "pick-listbox-opt-2" {
-		t.Fatalf("filter: aria-activedescendant = %q, want Charlie", afterFilterActive)
-	}
-	if afterDownActive != "pick-listbox-opt-2" {
-		t.Fatalf("ArrowDown x2: aria-activedescendant = %q, want Charlie (keyboard nav walked a hidden filtered-out row)", afterDownActive)
-	}
-	if afterDownHidden != "false" {
-		t.Fatalf("ArrowDown x2: highlighted option hidden = %s, want false", afterDownHidden)
-	}
-	if afterEnterValue != "charlie" {
-		t.Fatalf("Enter: input value = %q, want charlie (Enter selected a filtered-away option)", afterEnterValue)
-	}
-	if afterEnterExpanded != "false" {
-		t.Fatalf("Enter: aria-expanded = %q, want false", afterEnterExpanded)
+	dispatchKey(t, ctx, "", "Enter")
+	if evalString(t, ctx, `document.getElementById('pick').value`) != "charlie" || evalString(t, ctx, `document.getElementById('pick').getAttribute('aria-expanded')`) != "false" {
+		t.Fatal("Enter did not pick Charlie and collapse")
 	}
 }
 
-// The Enter that confirms an IME candidate (CJK input) belongs to the
-// candidate window: it must not pick the highlighted option, and the
-// arrows mid-composition must not move the highlight. A plain Enter
-// after the composition still picks.
 func TestE2E_ComboboxSkipsComposingKeys(t *testing.T) {
-	box := Combobox(ComboboxProps{ID: "ime", Name: "city", Label: "City", Options: []ComboboxOption{
-		{Label: "Tokyo"},
-		{Label: "Kyoto"},
-	}}, nil)
-	b := startBehaviorServer(t, string(box))
-	ctx := behaviorPage(t, b)
-	if !pollTrue(ctx, comboboxLoaded) {
-		t.Fatal("the input marker never loaded headless-combobox")
+	box := Combobox(ComboboxProps{ID: "ime", Name: "city", Label: "City", Options: []ComboboxOption{{Label: "Tokyo"}, {Label: "Kyoto"}}}, nil)
+	ctx := openBehavior(t, string(box), ComboboxBehaviorName)
+	mustClick(t, ctx, `#ime`)
+	mustPoll(t, ctx, `document.getElementById('ime').getAttribute('aria-expanded') === 'true'`, "focus did not open listbox")
+	dispatchKey(t, ctx, `#ime`, "ArrowDown")
+	mustPoll(t, ctx, `document.getElementById('ime').getAttribute('aria-activedescendant') === 'ime-listbox-opt-0'`, "ArrowDown did not highlight opt-0")
+	if echo := evalString(t, ctx, `(() => { var seen = null, i = document.getElementById('ime'), f = e => { seen = e.isComposing; }; i.addEventListener('keydown', f); i.dispatchEvent(new KeyboardEvent('keydown', {key:'Shift', bubbles:true, isComposing:true})); i.removeEventListener('keydown', f); return String(seen); })()`); echo != "true" {
+		t.Skipf("browser drops isComposing (%q)", echo)
 	}
-	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#ime`))); err != nil {
-		t.Fatal(err)
-	}
-	// Focus opens the list with no highlight; a plain ArrowDown puts it
-	// on the first option, the state the composing keys must not move.
-	if !pollTrue(ctx, `document.getElementById('ime').getAttribute('aria-expanded') === 'true'`) {
-		t.Fatal("focus did not open the listbox")
-	}
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
-		`document.getElementById('ime').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))`)); err != nil {
-		t.Fatal(err)
-	}
-	if !pollTrue(ctx, `document.getElementById('ime').getAttribute('aria-activedescendant') === 'ime-listbox-opt-0'`) {
-		t.Fatal("ArrowDown did not highlight the first option")
-	}
-	var composingEcho string
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(function(){
-		var seen = null, i = document.getElementById('ime');
-		var f = function(e){ seen = e.isComposing; };
-		i.addEventListener('keydown', f);
-		i.dispatchEvent(new KeyboardEvent('keydown', {key:'Shift', bubbles:true, isComposing:true}));
-		i.removeEventListener('keydown', f);
-		return String(seen);
-	})()`, &composingEcho)); err != nil {
-		t.Fatal(err)
-	}
-	if composingEcho != "true" {
-		t.Skipf("this browser drops isComposing from the init dict (%q), so the fixture cannot prove the guard", composingEcho)
-	}
-	var got struct {
+	got := evalInto[struct {
 		Value, Active string
 		Prevented     bool
-	}
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(function(){
-		var i = document.getElementById('ime');
-		i.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
-		i.value = 'きょうと';
-		var down = new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true, isComposing:true});
-		i.dispatchEvent(down);
-		var enter = new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true, isComposing:true});
-		i.dispatchEvent(enter);
-		return {Value: i.value, Active: i.getAttribute('aria-activedescendant'), Prevented: down.defaultPrevented || enter.defaultPrevented};
-	})()`, &got)); err != nil {
-		t.Fatal(err)
-	}
+	}](t, ctx, `(() => { var i = document.getElementById('ime'); i.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true})); i.value = 'きょうと'; var down = new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true, isComposing:true}); i.dispatchEvent(down); var enter = new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true, isComposing:true}); i.dispatchEvent(enter); return {Value: i.value, Active: i.getAttribute('aria-activedescendant'), Prevented: down.defaultPrevented || enter.defaultPrevented}; })()`)
 	if got.Value != "きょうと" || got.Active != "ime-listbox-opt-0" || got.Prevented {
-		t.Fatalf("keys mid-composition drove the combobox: value %q, active %q, prevented %v", got.Value, got.Active, got.Prevented)
+		t.Fatalf("composing keys drove combobox: %+v", got)
 	}
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
-		`document.getElementById('ime').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`)); err != nil {
-		t.Fatal(err)
-	}
-	if !pollTrue(ctx, `document.getElementById('ime').value === 'Tokyo'`) {
-		t.Fatal("a plain Enter after the composition did not pick the active option")
-	}
+	dispatchKey(t, ctx, `#ime`, "Enter")
+	mustPoll(t, ctx, `document.getElementById('ime').value === 'Tokyo'`, "plain Enter did not pick active option")
 }
 
-// Escape on an open listbox closes the listbox and nothing else: the
-// disclosure, modal or intercept overlay around the combobox stays
-// open, because those close on a document-level Escape that would
-// otherwise see the same key. A second Escape (listbox closed) still
-// reaches them.
 func TestE2E_ComboboxEscapeStaysInListbox(t *testing.T) {
-	box := Combobox(ComboboxProps{ID: "esc", Name: "q", Label: "Search", Options: []ComboboxOption{
-		{Label: "Alpha"},
-		{Label: "Beta"},
-	}}, nil)
-	page := string(Disclosure(DisclosureProps{ID: "wrap", Summary: "Filters", Content: box, Open: true}, nil))
-	b := startBehaviorServer(t, page)
-	ctx := behaviorPage(t, b)
-	if !pollTrue(ctx, comboboxLoaded) || !pollTrue(ctx, controlsLoadedExpr(DisclosureBehaviorName)) {
-		t.Fatal("the combobox or disclosure module never loaded")
+	box := Combobox(ComboboxProps{ID: "esc", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Alpha"}, {Label: "Beta"}}}, nil)
+	ctx := openBehavior(t, string(Disclosure(DisclosureProps{ID: "wrap", Summary: "Filters", Content: box, Open: true}, nil)), ComboboxBehaviorName, DisclosureBehaviorName)
+	mustClick(t, ctx, `#esc`)
+	mustPoll(t, ctx, `document.getElementById('esc').getAttribute('aria-expanded') === 'true'`, "focus did not open listbox")
+	dispatchKey(t, ctx, `#esc`, "Escape")
+	if st := evalInto[struct {
+		Expanded string
+		Open     bool
+	}](t, ctx, `({expanded: document.getElementById('esc').getAttribute('aria-expanded'), open: document.getElementById('wrap').open})`); st.Expanded != "false" || !st.Open {
+		t.Fatalf("first Escape state = %+v, want false/true", st)
 	}
-	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#esc`))); err != nil {
-		t.Fatal(err)
-	}
-	if !pollTrue(ctx, `document.getElementById('esc').getAttribute('aria-expanded') === 'true'`) {
-		t.Fatal("focus did not open the listbox")
-	}
-	escape := chromedp.Evaluate[chromedp.Void](`document.getElementById('esc').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`)
-	var st struct {
-		Expanded string `json:"expanded"`
-		Open     bool   `json:"open"`
-	}
-	read := chromedptest.EvalInto(`({expanded: document.getElementById('esc').getAttribute('aria-expanded'), open: document.getElementById('wrap').open})`, &st)
-	if err := chromedp.Do(ctx, escape, read); err != nil {
-		t.Fatal(err)
-	}
-	if st.Expanded != "false" {
-		t.Fatalf("Escape left the listbox expanded=%q", st.Expanded)
-	}
-	if !st.Open {
-		t.Fatal("Escape on the open listbox also closed the disclosure around it")
-	}
-	if err := chromedp.Do(ctx, escape, read); err != nil {
-		t.Fatal(err)
-	}
-	if st.Open {
-		t.Fatal("a second Escape, listbox closed, did not reach the disclosure")
+	dispatchKey(t, ctx, `#esc`, "Escape")
+	if evalBool(t, ctx, `document.getElementById('wrap').open`) {
+		t.Fatal("second Escape did not reach disclosure")
 	}
 }
 
-// Typing a query that matches zero static options hides the empty
-// listbox, shows the non-clickable empty message with the custom text,
-// announces it through the status region, ignores clicks on the empty
-// message, dismisses it on Escape, and restores options when cleared.
 func TestE2E_ComboboxEmptyMessageOnNoMatches(t *testing.T) {
-	box := Combobox(ComboboxProps{
-		ID:        "emp",
-		Name:      "q",
-		Label:     "Search",
-		EmptyText: "No matching items",
-		Options: []ComboboxOption{
-			{Label: "Select"},
-			{Label: "Switch"},
-		},
-	}, nil)
-	b := startBehaviorServer(t, string(box))
-	ctx := behaviorPage(t, b)
-	if !pollTrue(ctx, comboboxLoaded) {
-		t.Fatal("the module never loaded")
-	}
-	chromedptest.MustDo(t, ctx,
-		chromedp.Click(chromedp.CSS(`#emp`)),
-		chromedp.Evaluate[chromedp.Void](`(() => {
-			const i = document.getElementById('emp');
-			i.value = 'zzz';
-			i.dispatchEvent(new Event('input', {bubbles: true}));
-		})()`),
-	)
-	if !pollTrue(ctx, `(() => {
-		const i = document.getElementById('emp');
-		const lb = document.getElementById('emp-listbox');
-		const empty = document.querySelector('[data-hui-combobox-empty]');
-		const st = document.querySelector('[data-hui-combobox-status]');
-		return lb.hidden === true && empty && empty.hidden === false &&
-			empty.textContent === 'No matching items' &&
-			i.getAttribute('aria-expanded') === 'false' &&
-			st && st.textContent === 'No matching items';
-	})()`) {
-		t.Fatalf("zero-match query did not hide the listbox and reveal the custom empty message: %s", evalString(t, ctx, `document.querySelector('[data-hui-combobox]').outerHTML`))
-	}
-	// Clicking the empty message must neither pick anything nor dismiss it.
-	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-combobox-empty]`)))
-	if !pollTrue(ctx, `document.getElementById('emp').value === 'zzz' &&
-		document.querySelector('[data-hui-combobox-empty]').hidden === false &&
-		document.activeElement === document.getElementById('emp')`) {
-		t.Fatal("clicking the empty message altered the input or dismissed the panel")
-	}
-	// Escape closes the empty message while keeping the typed query.
-	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](
-		`document.getElementById('emp').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`))
-	if !pollTrue(ctx, `document.querySelector('[data-hui-combobox-empty]').hidden === true &&
-		document.getElementById('emp').getAttribute('aria-expanded') === 'false' &&
-		document.getElementById('emp').value === 'zzz'`) {
-		t.Fatal("Escape did not dismiss the empty panel while keeping the query")
-	}
-	// Clearing the query hides the empty panel and reopens the options.
-	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`(() => {
-		const i = document.getElementById('emp');
-		i.value = '';
-		i.dispatchEvent(new Event('input', {bubbles: true}));
-	})()`))
-	if !pollTrue(ctx, `document.querySelector('[data-hui-combobox-empty]').hidden === true &&
-		document.getElementById('emp-listbox').hidden === false`) {
-		t.Fatal("clearing the query did not hide the empty panel and reopen the listbox")
-	}
+	box := Combobox(ComboboxProps{ID: "emp", Name: "q", Label: "Search", EmptyText: "No matching items", Options: []ComboboxOption{{Label: "Select"}, {Label: "Switch"}}}, nil)
+	ctx := openBehavior(t, string(box), ComboboxBehaviorName)
+	mustClick(t, ctx, `#emp`)
+	mustEval(t, ctx, `(() => { const i = document.getElementById('emp'); i.value = 'zzz'; i.dispatchEvent(new Event('input', {bubbles: true})); })()`)
+	mustPoll(t, ctx, `(() => { const i = document.getElementById('emp'), lb = document.getElementById('emp-listbox'), empty = document.querySelector('[data-hui-combobox-empty]'), st = document.querySelector('[data-hui-combobox-status]'); return lb.hidden && empty && !empty.hidden && empty.textContent === 'No matching items' && i.getAttribute('aria-expanded') === 'false' && st && st.textContent === 'No matching items'; })()`, "zero-match empty message wrong")
+	mustClick(t, ctx, `[data-hui-combobox-empty]`)
+	mustPoll(t, ctx, `document.getElementById('emp').value === 'zzz' && !document.querySelector('[data-hui-combobox-empty]').hidden && document.activeElement === document.getElementById('emp')`, "clicking empty message broke state")
+	dispatchKey(t, ctx, `#emp`, "Escape")
+	mustPoll(t, ctx, `document.querySelector('[data-hui-combobox-empty]').hidden && document.getElementById('emp').getAttribute('aria-expanded') === 'false' && document.getElementById('emp').value === 'zzz'`, "Escape did not hide empty panel")
+	mustEval(t, ctx, `(() => { const i = document.getElementById('emp'); i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); })()`)
+	mustPoll(t, ctx, `document.querySelector('[data-hui-combobox-empty]').hidden && !document.getElementById('emp-listbox').hidden`, "clearing query did not reopen listbox")
 }
 
-// An inline island combobox with SSR initial Options shows them on
-// focus without fetching the endpoint, then swaps in RPC rows on input.
 func TestE2E_ComboboxIslandInitialOptionsThenRPC(t *testing.T) {
-	box := Combobox(ComboboxProps{
-		ID:             "hub",
-		Name:           "q",
-		Label:          "Jump",
-		Island:         &Island{Endpoint: "/hub/search", Signal: "hub-res"},
-		NoScriptAction: "/search",
-		DebounceMS:     10,
-		Inline:         true,
-		Options:        []ComboboxOption{{Label: "Recent invoice"}, {Label: "Settings"}},
-	}, nil)
+	box := Combobox(ComboboxProps{ID: "hub", Name: "q", Label: "Jump", Island: &Island{Endpoint: "/hub/search", Signal: "hub-res"},
+		NoScriptAction: "/search", DebounceMS: 10, Inline: true, Options: []ComboboxOption{{Label: "Recent invoice"}, {Label: "Settings"}}}, nil)
 	var hits atomic.Int32
-	b := startBehaviorServer(t, string(box), func(mux *http.ServeMux) {
+	_, ctx := openBehaviorMux(t, string(box), func(mux *http.ServeMux) {
 		mux.HandleFunc("/hub/search", func(w http.ResponseWriter, r *http.Request) {
 			hits.Add(1)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(ComboboxRows("hub-listbox", []ComboboxOption{{Label: "Invoice #42"}}, nil)))
 		})
-	})
-	ctx := behaviorPage(t, b)
-	if !pollTrue(ctx, comboboxLoaded) {
-		t.Fatal("headless-combobox never loaded")
+	}, ComboboxBehaviorName)
+	mustClick(t, ctx, `#hub`)
+	mustPoll(t, ctx, `document.getElementById('hub').getAttribute('aria-expanded') === 'true' && !document.getElementById('hub-listbox').hidden`, "focus did not reveal SSR options")
+	if hits.Load() != 0 {
+		t.Fatalf("hits before typing = %d", hits.Load())
 	}
-	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#hub`)))
-	if !pollTrue(ctx, `document.getElementById('hub').getAttribute('aria-expanded') === 'true' && !document.getElementById('hub-listbox').hidden`) {
-		t.Fatal("focus did not reveal the SSR initial options")
-	}
-	if n := hits.Load(); n != 0 {
-		t.Fatalf("endpoint received %d requests before the first keystroke, want 0", n)
-	}
-	// Highlight the initial opt-0 row, then type to swap in a different
-	// opt-0 row from the endpoint: the stale active ID must clear so
-	// Enter does not commit an unhighlighted replacement.
-	chromedptest.MustDo(t, ctx,
-		chromedp.Evaluate[chromedp.Void](`document.getElementById('hub').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))`),
-	)
-	if !pollTrue(ctx, `document.getElementById('hub').getAttribute('aria-activedescendant') === 'hub-listbox-opt-0'`) {
-		t.Fatal("ArrowDown did not highlight the initial SSR option")
-	}
-	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.CSS(`#hub`), "42"))
-	if !pollTrue(ctx, `document.querySelector('#hub-listbox [data-value="Invoice #42"]') !== null && document.querySelector('#hub-listbox [data-value="Settings"]') === null`) {
-		t.Fatal("typing did not swap in the RPC results")
-	}
-	if !pollTrue(ctx, `document.getElementById('hub').getAttribute('aria-activedescendant') === ''`) {
-		t.Fatal("island swap left stale aria-activedescendant pointing at an unhighlighted row")
-	}
-	chromedptest.MustDo(t, ctx,
-		chromedp.Evaluate[chromedp.Void](`document.getElementById('hub').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`),
-	)
-	var afterEnter string
-	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.getElementById('hub').value`, &afterEnter))
-	if afterEnter != "42" {
-		t.Fatalf("Enter committed unhighlighted replacement row: input value = %q, want 42", afterEnter)
-	}
-	if hits.Load() == 0 {
-		t.Fatal("endpoint was never called after typing")
+	dispatchKey(t, ctx, `#hub`, "ArrowDown")
+	mustPoll(t, ctx, `document.getElementById('hub').getAttribute('aria-activedescendant') === 'hub-listbox-opt-0'`, "ArrowDown failed")
+	mustSendKeys(t, ctx, `#hub`, "42")
+	mustPoll(t, ctx, `document.querySelector('#hub-listbox [data-value="Invoice #42"]') !== null && document.querySelector('#hub-listbox [data-value="Settings"]') === null`, "RPC results did not swap in")
+	mustPoll(t, ctx, `document.getElementById('hub').getAttribute('aria-activedescendant') === ''`, "stale active descendant remained")
+	dispatchKey(t, ctx, `#hub`, "Enter")
+	if got := evalString(t, ctx, `document.getElementById('hub').value`); got != "42" || hits.Load() == 0 {
+		t.Fatalf("after Enter value=%q hits=%d", got, hits.Load())
 	}
 }
 
-// An inline island combobox with EmptyHTML shows that fallback before
-// the first keystroke and swaps in RPC rows once the reader types.
 func TestE2E_ComboboxIslandEmptyHTMLThenRPC(t *testing.T) {
-	box := Combobox(ComboboxProps{
-		ID:             "emp",
-		Name:           "q",
-		Label:          "Search",
-		Island:         &Island{Endpoint: "/emp/search", Signal: "emp-res"},
-		NoScriptAction: "/search",
-		DebounceMS:     10,
-		Inline:         true,
-		EmptyHTML:      render.HTML(`<li role="option" aria-disabled="true" id="emp-empty">Type to search…</li>`),
-	}, nil)
+	box := Combobox(ComboboxProps{ID: "emp", Name: "q", Label: "Search", Island: &Island{Endpoint: "/emp/search", Signal: "emp-res"},
+		NoScriptAction: "/search", DebounceMS: 10, Inline: true, EmptyHTML: render.HTML(`<li role="option" aria-disabled="true" id="emp-empty">Type to search…</li>`)}, nil)
 	var hits atomic.Int32
-	b := startBehaviorServer(t, string(box), func(mux *http.ServeMux) {
+	_, ctx := openBehaviorMux(t, string(box), func(mux *http.ServeMux) {
 		mux.HandleFunc("/emp/search", func(w http.ResponseWriter, r *http.Request) {
 			hits.Add(1)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(ComboboxRows("emp-listbox", []ComboboxOption{{Label: "Billing"}}, nil)))
 		})
-	})
-	ctx := behaviorPage(t, b)
-	if !pollTrue(ctx, comboboxLoaded) {
-		t.Fatal("headless-combobox never loaded")
+	}, ComboboxBehaviorName)
+	mustClick(t, ctx, `#emp`)
+	mustPoll(t, ctx, `!document.getElementById('emp-listbox').hidden && document.getElementById('emp-empty') !== null`, "EmptyHTML not shown")
+	if evalString(t, ctx, `document.querySelector('[data-hui-combobox-status]').textContent`) != "" || hits.Load() != 0 {
+		t.Fatal("EmptyHTML announced or fetched prematurely")
 	}
-	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#emp`)))
-	if !pollTrue(ctx, `!document.getElementById('emp-listbox').hidden && document.getElementById('emp-empty') !== null`) {
-		t.Fatal("focus did not reveal EmptyHTML before the first keystroke")
-	}
-	var statusText string
-	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.querySelector('[data-hui-combobox-status]').textContent`, &statusText))
-	if statusText != "" {
-		t.Fatalf("disabled EmptyHTML fallback was announced as %q, want empty status", statusText)
-	}
-	if n := hits.Load(); n != 0 {
-		t.Fatalf("endpoint received %d requests before the first keystroke, want 0", n)
-	}
-	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.CSS(`#emp`), "bi"))
-	if !pollTrue(ctx, `document.querySelector('#emp-listbox [data-value="Billing"]') !== null && document.getElementById('emp-empty') === null`) {
-		t.Fatal("typing did not replace EmptyHTML with RPC results")
-	}
+	mustSendKeys(t, ctx, `#emp`, "bi")
+	mustPoll(t, ctx, `document.querySelector('#emp-listbox [data-value="Billing"]') !== null && document.getElementById('emp-empty') === null`, "RPC did not replace EmptyHTML")
 }
 
 func TestE2E_ComboboxRepeatedEmptyIslandResults(t *testing.T) {
 	box := Combobox(ComboboxProps{ID: "lookup", Name: "q", Label: "Search", EmptyText: "Nothing here",
 		Island: &Island{Endpoint: "/lookup", Signal: "lookup-result"}, NoScriptAction: "/search", DebounceMS: 10}, nil)
 	var hits atomic.Int32
-	server := startBehaviorServer(t, string(box), func(mux *http.ServeMux) {
+	_, ctx := openBehaviorMux(t, string(box), func(mux *http.ServeMux) {
 		mux.HandleFunc("/lookup", func(w http.ResponseWriter, r *http.Request) {
 			hits.Add(1)
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write([]byte(ComboboxRows("lookup-listbox", nil, nil)))
 		})
-	})
-	ctx := behaviorPage(t, server)
-	if !pollTrue(ctx, comboboxLoaded) {
-		t.Fatal("combobox not loaded")
-	}
+	}, ComboboxBehaviorName)
 	for n, key := range []string{"x", "y"} {
-		chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.ID("lookup"), key))
-		if !pollTrue(ctx, `document.querySelector('[data-hui-combobox-status]').textContent==='Nothing here' &&
-			!document.querySelector('[data-hui-combobox-empty]').hidden && document.getElementById('lookup-listbox').hidden &&
-			document.getElementById('lookup').getAttribute('aria-expanded')==='false'`) || hits.Load() != int32(n+1) {
-			t.Fatalf("empty response %d didn't replace loading with a collapsed, announced empty state (%d requests)", n+1, hits.Load())
+		mustSendKeys(t, ctx, `#lookup`, key)
+		mustPollf(t, ctx, `document.querySelector('[data-hui-combobox-status]').textContent==='Nothing here' && !document.querySelector('[data-hui-combobox-empty]').hidden && document.getElementById('lookup-listbox').hidden && document.getElementById('lookup').getAttribute('aria-expanded')==='false'`, "empty response %d failed", n+1)
+		if hits.Load() != int32(n+1) {
+			t.Fatalf("hits = %d, want %d", hits.Load(), n+1)
 		}
 	}
 }
@@ -637,31 +238,352 @@ func TestE2E_ComboboxDismissedIslandResults(t *testing.T) {
 	box := Combobox(ComboboxProps{ID: "lookup", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Recent"}},
 		Island: &Island{Endpoint: "/lookup", Signal: "lookup-result"}, NoScriptAction: "/search", DebounceMS: 10}, nil)
 	release := make(chan struct{})
-	server := startBehaviorServer(t, string(box), func(mux *http.ServeMux) {
+	_, ctx := openBehaviorMux(t, string(box), func(mux *http.ServeMux) {
 		mux.HandleFunc("/lookup", func(w http.ResponseWriter, r *http.Request) {
-			select {
-			case <-release:
-			case <-r.Context().Done():
+			if !awaitRelease(r, release) {
 				return
 			}
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write([]byte(ComboboxRows("lookup-listbox", []ComboboxOption{{Label: "Late"}}, nil)))
 		})
-	})
-	ctx := behaviorPage(t, server)
-	if !pollTrue(ctx, comboboxLoaded) {
-		t.Fatal("combobox not loaded")
-	}
+	}, ComboboxBehaviorName)
 	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.ID("lookup"), "a"), chromedp.KeyEvent(kb.Escape))
 	close(release)
-	if !pollTrue(ctx, `document.querySelector('#lookup-listbox [data-value="Late"]')!==null`) {
-		t.Fatal("late rows didn't arrive")
-	}
+	mustPoll(t, ctx, `document.querySelector('#lookup-listbox [data-value="Late"]') !== null`, "late rows never arrived")
 	if got := evalString(t, ctx, `[document.activeElement.value,document.activeElement.getAttribute('aria-expanded'),document.getElementById('lookup-listbox').hidden].join(',')`); got != "a,false,true" {
 		t.Errorf("late response after Escape: %q", got)
 	}
-	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.ID("lookup"), "b"))
-	if !pollTrue(ctx, `document.activeElement.getAttribute('aria-expanded')==='true'`) {
-		t.Fatal("new query did not reopen")
+	mustSendKeys(t, ctx, `#lookup`, "b")
+	mustPoll(t, ctx, `document.activeElement.getAttribute('aria-expanded') === 'true'`, "new query did not reopen")
+}
+
+func TestComboboxUpStartsAtLast(t *testing.T) {
+	for _, n := range []int{1, 2, 4} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			opts := make([]ComboboxOption, n)
+			for i := range opts {
+				opts[i].Label = fmt.Sprintf("Choice %d", i)
+			}
+			ctx := openBehavior(t, string(Combobox(ComboboxProps{ID: "up", Name: "q", Label: "Search", Options: opts}, nil)), ComboboxBehaviorName)
+			mustClick(t, ctx, `#up`)
+			dispatchKey(t, ctx, `#up`, "ArrowUp")
+			if got, want := evalString(t, ctx, `document.getElementById('up').getAttribute('aria-activedescendant')`), fmt.Sprintf("up-listbox-opt-%d", n-1); got != want {
+				t.Fatalf("ArrowUp selected %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestComboboxEnterNeverSubmits(t *testing.T) {
+	box := Combobox(ComboboxProps{ID: "search", Name: "q", Label: "Search", Island: &Island{Endpoint: "/results", Signal: "results"}, NoScriptAction: "/search"}, nil)
+	_, ctx := openBehaviorMux(t, string(box), func(mux *http.ServeMux) {
+		mux.HandleFunc("/results", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(ComboboxRows("search-listbox", []ComboboxOption{{Label: "Docs", Href: "/docs"}}, nil)))
+		})
+	}, ComboboxBehaviorName)
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__submits = 0; document.querySelector('form').addEventListener('submit', e => { e.preventDefault(); window.__submits++; });`),
+		chromedp.Click(chromedp.ID(`search`)), chromedp.SendKeys(chromedp.ID(`search`), "docs"),
+	)
+	mustPoll(t, ctx, `!!document.querySelector('#search-listbox [role="option"]')`, "island results never arrived")
+	for _, state := range []string{"open", "closed", "empty"} {
+		t.Run(state, func(t *testing.T) {
+			chromedptest.MustDo(t, ctx,
+				chromedp.Evaluate[chromedp.Void](`(() => { const input = document.getElementById('search'); input.removeAttribute('aria-activedescendant'); input.setAttribute('aria-expanded', '`+state+`' === 'closed' ? 'false' : 'true'); if ('`+state+`' === 'empty') document.getElementById('search-listbox').replaceChildren(); })()`),
+				chromedptest.PressEnter(),
+			)
+			if n := evalInt(t, ctx, `window.__submits`); n != 0 {
+				t.Fatalf("Enter submitted no-script form %d times", n)
+			}
+		})
+	}
+}
+
+func TestComboboxClearStaysClosed(t *testing.T) {
+	ctx := openBehavior(t, string(Combobox(ComboboxProps{ID: "clear", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Juniper"}, {Label: "Maple"}}}, nil)), ComboboxBehaviorName)
+	for _, q := range []string{"jun", "map"} {
+		chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID(`clear`)), chromedp.SendKeys(chromedp.ID(`clear`), q),
+			chromedp.Evaluate[chromedp.Void](`(() => { const i = document.getElementById('clear'); window.clears = 0; i.addEventListener('input', () => window.clears++, {once: true}); for (const _ of [1, 2]) i.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true})); })()`))
+		if !evalBool(t, ctx, `document.getElementById('clear').value === '' && document.getElementById('clear').getAttribute('aria-expanded') === 'false' && !document.getElementById('clear').getAttribute('aria-activedescendant') && document.getElementById('clear-listbox').hidden && window.clears === 1`) {
+			t.Fatalf("second Escape for %q reopened list", q)
+		}
+	}
+}
+
+func TestComboboxRetainedDismissedStaysClosedOnRescan(t *testing.T) {
+	ctx := openBehavior(t, string(Combobox(ComboboxProps{ID: "retained", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Juniper"}, {Label: "Maple"}}}, nil)), ComboboxBehaviorName)
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID(`retained`)), chromedp.SendKeys(chromedp.ID(`retained`), "jun"),
+		chromedp.Evaluate[chromedp.Void](`(() => { const i = document.getElementById('retained'); i.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true})); window.replayed = 0; i.addEventListener('input', () => window.replayed++); window.__gofastr._moduleScanners['headless-combobox'](document); })()`))
+	if !evalBool(t, ctx, `document.getElementById('retained').value === 'jun' && document.getElementById('retained').getAttribute('aria-expanded') === 'false' && document.getElementById('retained-listbox').hidden && window.replayed === 0`) {
+		t.Fatal("rescan reopened dismissed combobox")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID(`retained`)), chromedp.SendKeys(chromedp.ID(`retained`), "zzz"),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners['headless-combobox'](document)`))
+	if !evalBool(t, ctx, `document.getElementById('retained').getAttribute('aria-expanded') === 'false' && document.getElementById('retained-listbox').hidden && document.querySelector('[data-hui-combobox-empty]')?.hidden === false`) {
+		t.Fatal("rescan broke zero-match empty state")
+	}
+}
+
+func TestE2E_ComboboxEnterDuringCompositionDoesNotPick(t *testing.T) {
+	for _, c := range []struct{ name, init string }{
+		{"isComposing", `{key: 'Enter', isComposing: true, bubbles: true, cancelable: true}`},
+		{"keyCode 229", `{key: 'Enter', keyCode: 229, bubbles: true, cancelable: true}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := openBehavior(t, string(Combobox(ComboboxProps{ID: "ime", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Tokyo"}, {Label: "Kyoto"}}}, nil)), ComboboxBehaviorName)
+			mustClick(t, ctx, `#ime`)
+			if got := evalString(t, ctx, `(() => { const i = document.getElementById('ime'); i.value = 'to'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true})); const picked = !!i.getAttribute('aria-activedescendant'); i.dispatchEvent(new KeyboardEvent('keydown', `+c.init+`)); return picked + '|' + i.value; })()`); got != "true|to" {
+				t.Fatalf("got %q, want true|to", got)
+			}
+		})
+	}
+}
+
+func TestComboboxIMEKeepsEscape(t *testing.T) {
+	ctx := openBehavior(t, string(Combobox(ComboboxProps{ID: "ime", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Cedar"}}}, nil)), ComboboxBehaviorName)
+	for _, comp := range []string{`isComposing: true`, `isComposing: false, keyCode: 229`} {
+		mustClick(t, ctx, `#ime`)
+		if !evalBool(t, ctx, `(() => { const i = document.getElementById('ime'), e = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true, `+comp+`}); i.dispatchEvent(e); return !e.defaultPrevented && i.getAttribute('aria-expanded') === 'true' && !document.getElementById('ime-listbox').hidden; })()`) {
+			t.Errorf("Escape consumed IME key (%s)", comp)
+		}
+	}
+}
+
+func TestComboboxIMEKeepsSurfaces(t *testing.T) {
+	for _, surface := range []string{"disclosure", "drawer"} {
+		for _, comp := range []string{`isComposing: true`, `isComposing: false, keyCode: 229`} {
+			for _, expanded := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/%s/open=%t", surface, comp, expanded), func(t *testing.T) {
+					comboboxIMEKeepsSurface(t, surface, comp, expanded)
+				})
+			}
+		}
+	}
+}
+
+func comboboxIMEKeepsSurface(t *testing.T, surface, comp string, expanded bool) {
+	combo := Combobox(ComboboxProps{ID: "ime", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Birch"}}}, nil)
+	body := string(Disclosure(DisclosureProps{ID: "surface", Open: true, Summary: render.Text("Options"), Content: combo}, nil))
+	if surface == "drawer" {
+		body = `<script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/editor","intercept":{"from":"/","as":"drawer"}}]</script><a id="open-drawer" href="/editor">Edit</a>`
+	}
+	b := startBehaviorServer(t, body, func(mux *http.ServeMux) {
+		mux.HandleFunc("/editor", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("X-Gofastr-Overlay", "drawer")
+			fmt.Fprint(w, render.Tag("section", map[string]string{"id": "surface"}, combo))
+		})
+	})
+	ctx := behaviorPage(t, b)
+	if surface == "drawer" {
+		chromedptest.MustDo(t, ctx, chromedp.Click(`#open-drawer`), chromedp.WaitVisible(`#surface`))
+	}
+	mustPoll(t, ctx, modLoadedExpr(ComboboxBehaviorName), "combobox did not load")
+	if surface == "disclosure" {
+		mustPoll(t, ctx, modLoadedExpr(DisclosureBehaviorName), "disclosure did not load")
+	}
+	mustFocus(t, ctx, `#ime`)
+	if !evalBool(t, ctx, fmt.Sprintf(`(() => { const i = document.getElementById('ime'), l = document.getElementById('ime-listbox'); i.value = 'しらかば'; i.setAttribute('aria-expanded', '%t'); l.hidden = !%t; const e = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true, %s}); i.dispatchEvent(e); const s = document.getElementById('surface'); return !e.defaultPrevented && i.isConnected && document.activeElement === i && i.value === 'しらかば' && i.getAttribute('aria-expanded') === '%t' && l.hidden === !%t && !!s && (s.tagName !== 'DETAILS' || s.open); })()`, expanded, expanded, comp, expanded, expanded)) {
+		t.Fatal("IME Escape disturbed surface or combobox")
+	}
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('ime').value = ''; document.getElementById('ime').focus();`),
+		chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.Escape),
+		chromedp.Poll[chromedp.Void](`document.getElementById('ime').getAttribute('aria-expanded') === 'false' && !!document.getElementById('surface')`),
+		chromedp.KeyEvent(kb.Escape),
+		chromedp.Poll[chromedp.Void](`!document.getElementById('surface') || document.getElementById('surface').open === false`),
+	)
+}
+
+func TestComboboxMiddleClickOpensTab(t *testing.T) {
+	b, ctx := openBehaviorMux(t, string(Combobox(ComboboxProps{ID: "links", Name: "q", Label: "Search",
+		Options: []ComboboxOption{{Label: "Birch", Href: "/birch?view=tree#leaves", Meta: "Tree"}}}, nil)), nil, ComboboxBehaviorName)
+	mustClick(t, ctx, `#links`)
+	mustEval(t, ctx, `window.picks = 0; window.__gofastr.navigate = () => window.picks++;`)
+	pt := evalInto[struct{ X, Y float64 }](t, ctx, `(() => { const box = document.querySelector('#links-listbox [role="option"] span').getBoundingClientRect(); return {X: box.x + box.width / 2, Y: box.y + box.height / 2}; })()`)
+	if dir := os.Getenv("GOFASTR_SCREENSHOT_DIR"); dir != "" {
+		var img []byte
+		chromedptest.MustDo(t, ctx, chromedptest.Into(&img, chromedp.FullScreenshot(90)))
+		if err := os.WriteFile(filepath.Join(dir, "combobox-links.png"), img, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	opened := watchOpenedTarget(waitCtx, b.srv.URL+"/birch?view=tree#leaves")
+	chromedptest.MustDo(t, ctx,
+		chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMousePressed, X: pt.X, Y: pt.Y, Button: input.MouseButtonMiddle, ClickCount: 1}),
+		chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseReleased, X: pt.X, Y: pt.Y, Button: input.MouseButtonMiddle, ClickCount: 1}),
+	)
+	select {
+	case tid := <-opened:
+		if tid == "" {
+			t.Fatal("middle-click did not open destination")
+		}
+		defer chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			_, err := chromedp.CallBrowser(ctx, target.CloseTarget, target.CloseTargetParams{TargetID: tid})
+			return err
+		}))
+	case <-waitCtx.Done():
+		t.Fatal("middle-click did not open destination")
+	}
+	if !evalBool(t, ctx, `window.picks === 0 && document.getElementById('links').value === '' && document.activeElement.id === 'links' && document.querySelector('#links-listbox a[role="option"]').tabIndex === -1`) {
+		t.Fatal("native navigation changed combobox state")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.ArrowDown), chromedptest.PressEnter(), chromedp.Poll[chromedp.Void](`window.picks === 1 && document.getElementById('links').value === 'Birch'`))
+}
+
+func watchOpenedTarget(ctx context.Context, u string) <-chan target.ID {
+	opened := make(chan target.ID, 1)
+	chromedp.ListenBrowser(ctx, func(ev any) {
+		var info *target.Info
+		switch e := ev.(type) {
+		case *target.EventTargetCreated:
+			info = e.TargetInfo
+		case *target.EventTargetInfoChanged:
+			info = e.TargetInfo
+		}
+		if info != nil && info.URL == u {
+			select {
+			case opened <- info.TargetID:
+			default:
+			}
+		}
+	})
+	return opened
+}
+
+func TestComboboxKeepsModifiedLinks(t *testing.T) {
+	ctx := openBehavior(t, string(Combobox(ComboboxProps{ID: "links", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Cedar", Href: "/cedar"}}}, nil)), ComboboxBehaviorName)
+	mustEval(t, ctx, `window.picks = 0; window.__gofastr.navigate = () => window.picks++;`)
+	for _, mods := range []string{`metaKey: true`, `ctrlKey: true`, `shiftKey: true`, `altKey: true`, `button: 1`, `button: 2`} {
+		if !evalBool(t, ctx, `(() => { const e = new MouseEvent('click', {bubbles: true, cancelable: true, `+mods+`}); let p; window.addEventListener('click', ev => { p = ev.defaultPrevented; ev.preventDefault(); }, {once: true}); document.querySelector('#links-listbox [role="option"] span').dispatchEvent(e); return !p && window.picks === 0 && document.getElementById('links').value === ''; })()`) {
+			t.Errorf("combobox consumed modified link (%s)", mods)
+		}
+	}
+	if !evalBool(t, ctx, `(() => { const e = new MouseEvent('click', {bubbles: true, cancelable: true}); document.querySelector('#links-listbox [role="option"]').dispatchEvent(e); return e.defaultPrevented && window.picks === 1 && document.getElementById('links').value === 'Cedar'; })()`) {
+		t.Error("primary click did not pick option")
+	}
+}
+
+func TestE2E_ComboboxPickInsideAForm(t *testing.T) {
+	box := Combobox(ComboboxProps{ID: "pc", Name: "q", Label: "Customer", Island: &Island{Endpoint: "/opts", Signal: "pick-pc"},
+		Pick: &ComboboxPick{Name: "customer_id", Value: "c1", Label: "Ada"}, Options: []ComboboxOption{{Value: "c1", Label: "Ada"}}}, nil)
+	_, ctx := openBehaviorMux(t, `<form id="host">`+string(box)+`</form>`, func(mux *http.ServeMux) {
+		mux.HandleFunc("/opts", func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			opts := []ComboboxOption{{Value: "c1", Label: "Ada"}, {Value: "c2", Label: "Grace"}}
+			if q := strings.ToLower(body["q"]); q != "" {
+				var keep []ComboboxOption
+				for _, o := range opts {
+					if strings.Contains(strings.ToLower(o.Label), q) {
+						keep = append(keep, o)
+					}
+				}
+				opts = keep
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write([]byte(ComboboxRows("pc-listbox", opts, nil)))
+		})
+	}, ComboboxBehaviorName)
+	if got := evalString(t, ctx, `JSON.stringify(Object.fromEntries(new FormData(document.getElementById('host'))))`); got != `{"customer_id":"c1"}` {
+		t.Fatalf("host form submits %s", got)
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#pc`)), chromedp.SendKeys(chromedp.CSS(`#pc`), "gr"))
+	mustPoll(t, ctx, `document.querySelector('#pc-listbox [data-value="c2"]') !== null && document.querySelector('#pc-listbox [data-value="c1"]') === null`, "search rows never swapped in")
+	mustClick(t, ctx, `#pc-listbox [data-value="c2"]`)
+	mustPoll(t, ctx, `document.querySelector('[data-hui-combobox-value]').value === 'c2' && document.getElementById('pc').value === 'Grace'`, "click did not pick Grace")
+	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.CSS(`#pc`), "zz"), chromedp.Evaluate[chromedp.Void](`document.getElementById('pc').blur()`))
+	mustPoll(t, ctx, `document.getElementById('pc').value === 'Grace' && document.querySelector('[data-hui-combobox-value]').value === 'c2'`, "unpicked typing did not revert")
+	mustEval(t, ctx, `const i = document.getElementById('pc'); i.focus(); i.value = ''; i.blur();`)
+	mustPoll(t, ctx, `document.querySelector('[data-hui-combobox-value]').value === ''`, "emptied picker kept value")
+}
+
+// --- MultiSelect ---
+
+func multiSelectBody() string {
+	return `<form id="f" method="post" action="/submit">` + string(MultiSelect(MultiSelectProps{
+		ID: "ms", Name: "langs", Label: "Pick languages", Placeholder: "No languages selected",
+		Options: []MultiSelectOption{{Value: "go", Label: "Go", Selected: true}, {Value: "cpp", Label: "C++"}, {Value: "csharp", Label: "C Sharp"}},
+	}, nil)) + `</form>`
+}
+
+func TestE2E_MultiSelectChipsFollowCheckboxes(t *testing.T) {
+	ctx := openBehavior(t, multiSelectBody(), MultiSelectBehaviorName, DisclosureBehaviorName)
+	mustPoll(t, ctx, `document.querySelectorAll('#ms [data-hui-multiselect-chip]').length === 1`, "initial chip missing")
+	readChips := `Array.from(document.querySelectorAll('#ms [data-hui-multiselect-chip-text]')).map(s => s.textContent)`
+	if chips := evalInto[[]string](t, ctx, readChips); len(chips) != 1 || chips[0] != "Go" {
+		t.Fatalf("initial chips = %v", chips)
+	}
+	mustEval(t, ctx, `document.getElementById('ms-opt-1').click()`)
+	if chips := evalInto[[]string](t, ctx, readChips); len(chips) != 2 || chips[1] != "C++" {
+		t.Fatalf("chips after C++ = %v", chips)
+	}
+	mustEval(t, ctx, `document.querySelector('#ms [data-hui-multiselect-remove]').click()`)
+	mustPoll(t, ctx, `document.querySelectorAll('#ms [data-hui-multiselect-chip]').length === 1`, "chip remove failed")
+	if evalBool(t, ctx, `document.getElementById('ms-opt-0').checked`) {
+		t.Fatal("removed chip option still checked")
+	}
+}
+
+func TestE2E_MultiSelectSubmitsAsAPlainForm(t *testing.T) {
+	var mu sync.Mutex
+	var forms []url.Values
+	mux := http.NewServeMux()
+	mux.HandleFunc("/submit", func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "bad", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		forms = append(forms, r.PostForm)
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<!doctype html><html><body><main><span id="ready">ready</span>%s</main></body></html>`, multiSelectBody())
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	ctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('ms-opt-1').checked = true; document.getElementById('f').submit()`))
+	for range 20 {
+		mu.Lock()
+		n := len(forms)
+		mu.Unlock()
+		if n > 0 {
+			break
+		}
+		mustEval(t, ctx, `1`)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(forms) != 1 || len(forms[0]["langs"]) != 2 || forms[0]["langs"][0] != "go" || forms[0]["langs"][1] != "cpp" {
+		t.Fatalf("submitted forms = %v", forms)
+	}
+}
+
+func TestE2E_MultiSelectChipRemovesItsOwnOption(t *testing.T) {
+	field := func() string {
+		return string(MultiSelect(MultiSelectProps{Name: "langs", Label: "Pick languages",
+			Options: []MultiSelectOption{{Value: "go", Label: "Go", Selected: true}, {Value: "cpp", Label: "C++", Selected: true}}}, nil))
+	}
+	ctx := openBehavior(t, `<form id="f1">`+field()+`</form><form id="f2">`+field()+`</form>`, MultiSelectBehaviorName)
+	mustPoll(t, ctx, `document.querySelectorAll('#f2 [data-hui-multiselect-remove]').length === 2`, "f2 chips missing")
+	mustEval(t, ctx, `document.querySelectorAll('#f2 [data-hui-multiselect-remove]')[1].click()`)
+	mustPoll(t, ctx, `[...document.querySelectorAll('input[type=checkbox]')].map(c => c.checked ? '1' : '0').join('') === '1110'`, "f2 chip unchecked wrong form")
+}
+
+func TestE2E_MultiSelectChipRemoveKeepsFocus(t *testing.T) {
+	ctx := openBehavior(t, string(MultiSelect(MultiSelectProps{ID: "ms", Name: "langs", Label: "Pick languages",
+		Options: []MultiSelectOption{{Value: "go", Label: "Go", Selected: true}, {Value: "rust", Label: "Rust", Selected: true}}}, nil)), MultiSelectBehaviorName)
+	mustPoll(t, ctx, `document.querySelectorAll('#ms [data-hui-multiselect-remove]').length === 2`, "chips missing")
+	press := `(() => { var b = document.querySelector('#ms [data-hui-multiselect-remove]'); b.focus(); b.click(); var a = document.activeElement; return a.getAttribute('data-hui-multiselect-remove') || a.tagName; })()`
+	if first, second := evalString(t, ctx, press), evalString(t, ctx, press); first != "ms-opt-1" || second != "SUMMARY" {
+		t.Errorf("chip remove focus = (%q, %q), want (ms-opt-1, SUMMARY)", first, second)
 	}
 }

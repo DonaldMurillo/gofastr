@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -24,23 +23,14 @@ const MaxBatchSize = 100
 // decodeBatchEnvelope decodes a _batch body into v once its top-level
 // object carries exactly the allowed keys, each once, spelled exactly.
 func decodeBatchEnvelope(r *http.Request, v any, allowed ...string) error {
-	raw, err := io.ReadAll(r.Body)
+	raw, err := readCappedBody(r)
 	if err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			return errBodyTooLarge
-		}
-		if strings.Contains(err.Error(), "request body too large") {
-			return errBodyTooLarge
-		}
-		return bodyReadError(err)
+		return err
 	}
 	if err := checkEnvelopeKeys(raw, allowed); err != nil {
 		return err
 	}
-	if err := handler.UnmarshalStrict(raw, v, handler.UseNumber()); err != nil {
-		return err
-	}
-	return nil
+	return handler.UnmarshalStrict(raw, v, handler.UseNumber())
 }
 
 func checkEnvelopeKeys(raw []byte, allowed []string) error {
@@ -54,29 +44,36 @@ func checkEnvelopeKeys(raw []byte, allowed []string) error {
 	}
 	seen := map[string]bool{}
 	for dec.More() {
-		kt, err := dec.Token()
-		if err != nil {
-			return bodyDecodeError(err)
+		if err := readEnvelopeKey(dec, seen, allowed); err != nil {
+			return err
 		}
-		key, ok := kt.(string)
-		if !ok {
-			return envelopeError(reasonEnvelopeBadKey, nil)
+	}
+	return nil
+}
+
+func readEnvelopeKey(dec *json.Decoder, seen map[string]bool, allowed []string) error {
+	kt, err := dec.Token()
+	if err != nil {
+		return bodyDecodeError(err)
+	}
+	key, ok := kt.(string)
+	if !ok {
+		return envelopeError(reasonEnvelopeBadKey, nil)
+	}
+	if seen[key] {
+		return envelopeError(reasonEnvelopeDuplicateKey, map[string]any{"key": strconv.Quote(key)})
+	}
+	seen[key] = true
+	if !slices.Contains(allowed, key) {
+		quoted := make([]string, len(allowed))
+		for i, a := range allowed {
+			quoted[i] = strconv.Quote(a)
 		}
-		if seen[key] {
-			return envelopeError(reasonEnvelopeDuplicateKey, map[string]any{"key": strconv.Quote(key)})
-		}
-		seen[key] = true
-		if !slices.Contains(allowed, key) {
-			quoted := make([]string, len(allowed))
-			for i, a := range allowed {
-				quoted[i] = strconv.Quote(a)
-			}
-			return envelopeError(reasonEnvelopeUnknownKey, map[string]any{"key": strconv.Quote(key), "expected": strings.Join(quoted, ", ")})
-		}
-		var skip json.RawMessage
-		if err := dec.Decode(&skip); err != nil {
-			return bodyDecodeError(err)
-		}
+		return envelopeError(reasonEnvelopeUnknownKey, map[string]any{"key": strconv.Quote(key), "expected": strings.Join(quoted, ", ")})
+	}
+	var skip json.RawMessage
+	if err := dec.Decode(&skip); err != nil {
+		return bodyDecodeError(err)
 	}
 	return nil
 }
@@ -123,16 +120,12 @@ func initSkipped(n int) []batchResult {
 func writeBatchResponse(w http.ResponseWriter, r *http.Request, resp BatchResponse) {
 	status := http.StatusOK
 	if !resp.Committed {
-		scrubRolledBackData(resp.Results)
+		for i := range resp.Results {
+			resp.Results[i].Data = nil
+		}
 		status = http.StatusBadRequest
 	}
 	writeJSONStatus(w, r, status, resp)
-}
-
-func scrubRolledBackData(results []batchResult) {
-	for i := range results {
-		results[i].Data = nil
-	}
 }
 
 // shapeBatchResults runs each committed item's body through the response
@@ -185,10 +178,7 @@ func (ch *CrudHandler) runBatch(w http.ResponseWriter, r *http.Request, spec bat
 		return
 	}
 	n, ok := admitBatch(w, r, spec)
-	if !ok {
-		return
-	}
-	if spec.checkItems != nil && !spec.checkItems(r) {
+	if !ok || (spec.checkItems != nil && !spec.checkItems(r)) {
 		return
 	}
 	results := initSkipped(n)
@@ -205,7 +195,7 @@ func (ch *CrudHandler) runBatch(w http.ResponseWriter, r *http.Request, spec bat
 // admitBatch reads the _batch envelope after the gates and answers a
 // refused one itself: a body past the cap, an invalid envelope, an empty
 // list or one past MaxBatchSize. n is the item count once admitted.
-func admitBatch(w http.ResponseWriter, r *http.Request, spec batchSpec) (n int, ok bool) {
+func admitBatch(w http.ResponseWriter, r *http.Request, spec batchSpec) (int, bool) {
 	limitJSONBody(w, r)
 	if err := decodeBatchEnvelope(r, spec.envelope, spec.key); err != nil {
 		writeBatchDecodeError(w, r, err)
@@ -214,7 +204,7 @@ func admitBatch(w http.ResponseWriter, r *http.Request, spec batchSpec) (n int, 
 	if spec.normalize != nil {
 		spec.normalize()
 	}
-	n = spec.count()
+	n := spec.count()
 	if n == 0 {
 		writeJSONError(w, r, http.StatusBadRequest, spec.empty)
 		return 0, false
@@ -243,8 +233,7 @@ func writeBatchDecodeError(w http.ResponseWriter, r *http.Request, err error) {
 // hooks.
 func (ch *CrudHandler) settleBatch(w http.ResponseWriter, r *http.Request, spec batchSpec, results []batchResult, hidden []bool, txErr error) {
 	if txErr != nil && !errors.Is(txErr, errBatchAborted) {
-		logf("crud: batch tx failed: %v", txErr)
-		writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		writeInternalError(w, r, "crud: batch tx failed: %v", txErr)
 		return
 	}
 	if txErr == nil {
@@ -260,7 +249,7 @@ func (ch *CrudHandler) settleBatch(w http.ResponseWriter, r *http.Request, spec 
 	writeBatchResponse(w, r, BatchResponse{Committed: txErr == nil, Results: results})
 }
 
-type batchCreateRequest struct {
+type batchItemsRequest struct {
 	Items []map[string]any `json:"items"`
 }
 
@@ -280,67 +269,52 @@ func (ch *CrudHandler) checkBatchItems(w http.ResponseWriter, r *http.Request, i
 	return true
 }
 
+func (ch *CrudHandler) runItemBatch(w http.ResponseWriter, r *http.Request, op crudOp, eventType string, perItem func(ctx context.Context, r *http.Request, ch *CrudHandler, i int, item map[string]any) (batchResult, bool, bool)) {
+	var req batchItemsRequest
+	ch.runBatch(w, r, batchSpec{
+		op: op, envelope: &req, key: "items", empty: reasonItemsEmpty,
+		count:      func() int { return len(req.Items) },
+		normalize:  func() { normalizeItemNumbers(req.Items) },
+		checkItems: func(r *http.Request) bool { return ch.checkBatchItems(w, r, req.Items) },
+		event:      eventType,
+		shape:      true,
+		tx: func(ctx context.Context, r *http.Request, ch *CrudHandler, results []batchResult, hidden []bool) error {
+			for i, item := range req.Items {
+				var ok bool
+				if results[i], hidden[i], ok = perItem(ctx, r, ch, i, item); !ok {
+					return errBatchAborted
+				}
+			}
+			return nil
+		},
+	})
+}
+
 // BatchCreate handles POST /{table}/_batch with {items:[...]}: every item
 // in one transaction, the first error rolling all back, and results in
 // input order.
 func (ch *CrudHandler) BatchCreate() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var req batchCreateRequest
-		ch.runBatch(w, r, batchSpec{
-			op: opCreate, envelope: &req, key: "items", empty: reasonItemsEmpty,
-			count:     func() int { return len(req.Items) },
-			normalize: func() { normalizeItemNumbers(req.Items) },
-			checkItems: func(r *http.Request) bool {
-				return ch.checkBatchItems(w, r, req.Items)
-			},
-			event: event.EntityCreated,
-			shape: true,
-			tx: func(ctx context.Context, r *http.Request, ch *CrudHandler, results []batchResult, hidden []bool) error {
-				for i, item := range req.Items {
-					body := ch.unconvertMapKeys(item)
-					res, err := ch.doCreate(ctx, r, body)
-					if err == nil {
-						hidden[i], err = ch.readScopeHidesRow(ctx, res)
-					}
-					if err != nil {
-						results[i] = classifyDoErr(ctx, i, err, ch.convertKey)
-						return errBatchAborted
-					}
-					results[i] = batchResult{Index: i, Data: res}
-				}
-				return nil
-			},
+		ch.runItemBatch(w, r, opCreate, event.EntityCreated, func(ctx context.Context, r *http.Request, ch *CrudHandler, i int, item map[string]any) (batchResult, bool, bool) {
+			res, err := ch.doCreate(ctx, r, ch.unconvertMapKeys(item))
+			var hidden bool
+			if err == nil {
+				hidden, err = ch.readScopeHidesRow(ctx, res)
+			}
+			if err != nil {
+				return classifyDoErr(ctx, i, err, ch.convertKey), hidden, false
+			}
+			return batchResult{Index: i, Data: res}, hidden, true
 		})
 	}
-}
-
-type batchUpdateRequest struct {
-	Items []map[string]any `json:"items"`
 }
 
 // BatchUpdate handles PATCH /{table}/_batch with {items:[...]}, each item
 // naming its record by key, as BatchCreate.
 func (ch *CrudHandler) BatchUpdate() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var req batchUpdateRequest
-		ch.runBatch(w, r, batchSpec{
-			op: opUpdate, envelope: &req, key: "items", empty: reasonItemsEmpty,
-			count:     func() int { return len(req.Items) },
-			normalize: func() { normalizeItemNumbers(req.Items) },
-			checkItems: func(r *http.Request) bool {
-				return ch.checkBatchItems(w, r, req.Items)
-			},
-			event: event.EntityUpdated,
-			shape: true,
-			tx: func(ctx context.Context, r *http.Request, ch *CrudHandler, results []batchResult, hidden []bool) error {
-				for i, item := range req.Items {
-					var ok bool
-					if results[i], hidden[i], ok = ch.updateBatchItem(ctx, r, i, item); !ok {
-						return errBatchAborted
-					}
-				}
-				return nil
-			},
+		ch.runItemBatch(w, r, opUpdate, event.EntityUpdated, func(ctx context.Context, r *http.Request, ch *CrudHandler, i int, item map[string]any) (batchResult, bool, bool) {
+			return ch.updateBatchItem(ctx, r, i, item)
 		})
 	}
 }
@@ -387,22 +361,28 @@ func (ch *CrudHandler) BatchDelete() http.HandlerFunc {
 			event: event.EntityDeleted,
 			tx: func(ctx context.Context, r *http.Request, ch *CrudHandler, results []batchResult, _ []bool) error {
 				for i, id := range req.IDs {
-					if id == "" {
-						results[i] = batchResult{Index: i, Error: reasonMissingID.Text(ctx), Reason: reasonMissingID.Code()}
+					if res, ok := ch.deleteBatchItem(ctx, r, i, id); !ok {
+						results[i] = res
 						return errBatchAborted
+					} else {
+						results[i] = res
 					}
-					if !ch.itemPermitted(ctx, opDelete, id) {
-						results[i] = batchResult{Index: i, Error: reasonAccessDenied.Text(ctx), Reason: reasonAccessDenied.Code()}
-						return errBatchAborted
-					}
-					if err := ch.doDelete(ctx, r, id); err != nil {
-						results[i] = classifyDoErr(ctx, i, err, ch.convertKey)
-						return errBatchAborted
-					}
-					results[i] = batchResult{Index: i, Data: ch.keyPayload(id)}
 				}
 				return nil
 			},
 		})
 	}
+}
+
+func (ch *CrudHandler) deleteBatchItem(ctx context.Context, r *http.Request, i int, id string) (batchResult, bool) {
+	if id == "" {
+		return batchResult{Index: i, Error: reasonMissingID.Text(ctx), Reason: reasonMissingID.Code()}, false
+	}
+	if !ch.itemPermitted(ctx, opDelete, id) {
+		return batchResult{Index: i, Error: reasonAccessDenied.Text(ctx), Reason: reasonAccessDenied.Code()}, false
+	}
+	if err := ch.doDelete(ctx, r, id); err != nil {
+		return classifyDoErr(ctx, i, err, ch.convertKey), false
+	}
+	return batchResult{Index: i, Data: ch.keyPayload(id)}, true
 }

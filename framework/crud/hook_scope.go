@@ -24,9 +24,7 @@ func beforeScopeHidesKey(ctx context.Context, conn DBExecutor, table string, key
 }
 
 func clausesFindNothing(ctx context.Context, conn DBExecutor, qb *query.QueryBuilder, clauses []hook.WhereClause) bool {
-	for _, c := range clauses {
-		qb.Where(c.SQL, c.Args...)
-	}
+	applyWhereClauses(qb, clauses)
 	sqlStr, args := qb.Build()
 	var hit any
 	return conn.QueryRowContext(ctx, sqlStr, args...).Scan(&hit) != nil
@@ -39,26 +37,25 @@ const (
 	targetTrashed = true
 )
 
+func (ch *CrudHandler) hasAnyHook(types ...hook.HookType) bool {
+	for _, ht := range types {
+		if len(ch.Hooks.HooksFor(ht)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // refuseHiddenTarget answers errNotFound when the caller's BeforeGet hooks
 // hide record id or, with a guarded hook registered, the write's scope does.
 func (ch *CrudHandler) refuseHiddenTarget(ctx context.Context, r *http.Request, id string, trashed bool, guarded ...hook.HookType) error {
 	if ch.Hooks == nil {
 		return nil
 	}
-	probe := false
-	for _, ht := range guarded {
-		if len(ch.Hooks.HooksFor(ht)) > 0 {
-			probe = true
-		}
-	}
-	var clauses []hook.WhereClause
-	if len(ch.Hooks.HooksFor(hook.BeforeGet)) > 0 && !serverWrites(ctx) {
-		if hr, apply := scopeRequest(ctx, r); apply {
-			var err error
-			if clauses, err = ch.ownBeforeScopes(ctx, hr, id, false); err != nil {
-				return errNotFound
-			}
-		}
+	probe := ch.hasAnyHook(guarded...)
+	clauses, err := ch.beforeGetTargetClauses(ctx, r, id)
+	if err != nil {
+		return errNotFound
 	}
 	if len(clauses) == 0 && !probe {
 		return nil
@@ -69,8 +66,7 @@ func (ch *CrudHandler) refuseHiddenTarget(ctx context.Context, r *http.Request, 
 	}
 	kc, ka := ch.keyWhere(id)
 	qb := query.Select(key[0]).From(table).Where(kc, ka...)
-	ch.ApplyTenantScope(qb, r)
-	applyOwnerScope(ch, qb, r, false)
+	applyWriteScopes(ch, qb, r)
 	if ch.Entity.Config.Scope.SoftDelete && !trashed {
 		qb.Where("deleted_at IS NULL")
 	}
@@ -78,6 +74,17 @@ func (ch *CrudHandler) refuseHiddenTarget(ctx context.Context, r *http.Request, 
 		return errNotFound
 	}
 	return nil
+}
+
+func (ch *CrudHandler) beforeGetTargetClauses(ctx context.Context, r *http.Request, id string) ([]hook.WhereClause, error) {
+	if len(ch.Hooks.HooksFor(hook.BeforeGet)) == 0 || serverWrites(ctx) {
+		return nil, nil
+	}
+	hr, apply := scopeRequest(ctx, r)
+	if !apply {
+		return nil, nil
+	}
+	return ch.ownBeforeScopes(ctx, hr, id, false)
 }
 
 func (ch *CrudHandler) upsertTargetHidden(ctx context.Context, r *http.Request, body map[string]any) bool {

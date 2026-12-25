@@ -228,14 +228,7 @@ func (m *MemoryPasskeyStore) DeletePasskey(_ context.Context, userID string, id 
 func (m *MemoryPasskeyStore) DeletePasskeysForUser(_ context.Context, userID string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n := 0
-	for _, k := range slices.Sorted(maps.Keys(m.creds)) {
-		if m.creds[k].UserID == userID {
-			delete(m.creds, k)
-			n++
-		}
-	}
-	return n, nil
+	return purgeMatching(m.creds, func(c PasskeyCredential) bool { return c.UserID == userID }), nil
 }
 
 // PasskeyPlugin adds passkey sign-in and per-account passkey management:
@@ -274,9 +267,7 @@ func NewPasskeyPlugin(cfg PasskeyConfig) *PasskeyPlugin {
 	case cfg.ReauthMinAge < 0:
 		cfg.ReauthMinAge = 0
 	}
-	if cfg.RateLimit == nil {
-		cfg.RateLimit = &RateLimiterConfig{MaxAttempts: 30, Window: time.Minute, BlockDuration: 5 * time.Minute}
-	}
+	defaultRateLimit(&cfg.RateLimit, 30, time.Minute, 5*time.Minute)
 	return &PasskeyPlugin{
 		config:        cfg,
 		rp:            webauthnRP{ID: cfg.RPID, Origins: slices.Clone(cfg.Origins)},
@@ -303,37 +294,50 @@ func (p *PasskeyPlugin) Init(mgr *AuthManager) error {
 		return fmt.Errorf("auth: passkey plugin: %w", err)
 	}
 	p.mgr = mgr
-	cfg := mgr.Config()
-	memoryOK := cfg.DevMode || cfg.AllowInMemoryStores
-	p.store, p.challenges = p.config.Store, p.config.ChallengeStore
-	if p.store == nil || p.challenges == nil {
-		if !memoryOK {
-			return errors.New("auth: passkey plugin: production mode refuses in-memory stores: a restart forgets every passkey and replicas cannot share challenges; set PasskeyConfig.Store (auth.NewSQLPasskeyStore(db, \"auth_passkeys\")) and PasskeyConfig.ChallengeStore (auth.NewSQLMagicLinkTokenStore(db)), or AuthConfig.AllowInMemoryStores: true for a deliberate single-node deployment")
-		}
-		if p.store == nil {
-			p.store = NewMemoryPasskeyStore()
-		}
-		if p.challenges == nil {
-			p.challenges = NewMemoryMagicLinkTokenStore()
-		}
-	}
-	if p.config.NoticeSender == nil && !p.config.NoAddedNotice && !cfg.DevMode {
-		return errors.New("auth: passkey plugin: set PasskeyConfig.NoticeSender so the account owner is emailed when a passkey is added, or PasskeyConfig.NoAddedNotice: true if the app tells them another way")
-	}
-	if p.config.NoticeSender != nil && !p.config.NoAddedNotice {
-		if _, ok := mgr.UserStore().(EmailVerifiedChecker); !ok {
-			return errors.New("auth: passkey plugin: the added-passkey notice goes only to a verified address, and the user store cannot say which are (it does not implement auth.EmailVerifiedChecker); implement it, or set PasskeyConfig.NoAddedNotice: true and tell the owner another way")
-		}
-	}
-	if err := checkTwoFactorURL("passkey", "PasskeyConfig.TwoFactorURL", p.config.TwoFactorURL); err != nil {
+	if err := p.initStores(mgr.Config()); err != nil {
 		return err
 	}
-	if err := requireTwoFactorURL(mgr, "passkey", "PasskeyConfig.TwoFactorURL", p.config.TwoFactorURL, "a passkey sign-in", "OnSuccessURL"); err != nil {
+	if err := p.initNotices(mgr); err != nil {
+		return err
+	}
+	if err := initTwoFactorRedirect(mgr, "passkey", "PasskeyConfig.TwoFactorURL", "PasskeyConfig.TwoFactorURL", p.config.TwoFactorURL, "a passkey sign-in", "OnSuccessURL"); err != nil {
 		return err
 	}
 	if se, ok := p.store.(interface{ EnsureSchema(context.Context) error }); ok {
 		if err := se.EnsureSchema(context.Background()); err != nil {
 			return fmt.Errorf("auth: passkey store EnsureSchema: %w", err)
+		}
+	}
+	return nil
+}
+
+func (p *PasskeyPlugin) initStores(cfg AuthConfig) error {
+	p.store, p.challenges = p.config.Store, p.config.ChallengeStore
+	if p.store != nil && p.challenges != nil {
+		return nil
+	}
+	if !cfg.DevMode && !cfg.AllowInMemoryStores {
+		return errors.New("auth: passkey plugin: production mode refuses in-memory stores: a restart forgets every passkey and replicas cannot share challenges; set PasskeyConfig.Store (auth.NewSQLPasskeyStore(db, \"auth_passkeys\")) and PasskeyConfig.ChallengeStore (auth.NewSQLMagicLinkTokenStore(db)), or AuthConfig.AllowInMemoryStores: true for a deliberate single-node deployment")
+	}
+	if p.store == nil {
+		p.store = NewMemoryPasskeyStore()
+	}
+	if p.challenges == nil {
+		p.challenges = NewMemoryMagicLinkTokenStore()
+	}
+	return nil
+}
+
+func (p *PasskeyPlugin) initNotices(mgr *AuthManager) error {
+	if p.config.NoAddedNotice {
+		return nil
+	}
+	if p.config.NoticeSender == nil && !mgr.Config().DevMode {
+		return errors.New("auth: passkey plugin: set PasskeyConfig.NoticeSender so the account owner is emailed when a passkey is added, or PasskeyConfig.NoAddedNotice: true if the app tells them another way")
+	}
+	if p.config.NoticeSender != nil {
+		if _, ok := mgr.UserStore().(EmailVerifiedChecker); !ok {
+			return errors.New("auth: passkey plugin: the added-passkey notice goes only to a verified address, and the user store cannot say which are (it does not implement auth.EmailVerifiedChecker); implement it, or set PasskeyConfig.NoAddedNotice: true and tell the owner another way")
 		}
 	}
 	return nil
@@ -360,38 +364,11 @@ const maxUserHandleLen = 64
 var b64url = base64.RawURLEncoding
 
 func (p *PasskeyPlugin) requireFullSession(w http.ResponseWriter, r *http.Request) (*Session, bool) {
-	if rejectInProcessAccountOperation(w, r) || rejectDelegatedCaller(w, r) {
-		return nil, false
-	}
-	sess, status, reason := p.fullSession(r)
-	if sess == nil {
-		writeAuthError(w, r, status, reason)
-		return nil, false
-	}
-	return sess, true
+	return p.mgr.requireInteractiveSession(w, r, reasonNotAuthenticated)
 }
 
 func (p *PasskeyPlugin) fullSession(r *http.Request) (*Session, int, i18n.Phrase) {
-	sess, err := p.mgr.requestSession(r, false)
-	if err != nil {
-		return nil, http.StatusUnauthorized, reasonNotAuthenticated
-	}
-	if status, reason, ok := p.mgr.checkSessionUser(r.Context(), sess.UserID); !ok {
-		return nil, status, reason
-	}
-	if sess.PendingTwoFactor {
-		return nil, http.StatusForbidden, reason2faRequired
-	}
-	if !sess.TwoFactorVerified {
-		on, err := p.mgr.twoFactorEnabled(r.Context(), sess.UserID)
-		if err != nil {
-			return nil, http.StatusInternalServerError, reason2faLookupFailed
-		}
-		if on {
-			return nil, http.StatusForbidden, reason2faRequired
-		}
-	}
-	return sess, 0, i18n.Phrase{}
+	return p.mgr.checkInteractiveSession(r, reasonNotAuthenticated)
 }
 
 func decodeB64Fields(fields map[string]string) (map[string][]byte, error) {
@@ -725,6 +702,16 @@ func passkeyAddedNoticeBody(cred PasskeyCredential) string {
 		"from your passkeys, and change your password."
 }
 
+func (p *PasskeyPlugin) writeAssertionOptions(w http.ResponseWriter, r *http.Request, challenge string, allow any) {
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"publicKey": map[string]any{
+		"challenge":        b64url.EncodeToString([]byte(challenge)),
+		"rpId":             p.rp.ID,
+		"timeout":          p.config.ChallengeTTL.Milliseconds(),
+		"userVerification": "required",
+		"allowCredentials": allow,
+	}})
+}
+
 func (p *PasskeyPlugin) loginOptionsHandler(w http.ResponseWriter, r *http.Request) {
 	if !requireJSON(w, r) {
 		return
@@ -741,13 +728,7 @@ func (p *PasskeyPlugin) loginOptionsHandler(w http.ResponseWriter, r *http.Reque
 		writeAuthError(w, r, http.StatusInternalServerError, reasonChallengeCreateFailed)
 		return
 	}
-	writeAuthJSON(w, r, http.StatusOK, map[string]any{"publicKey": map[string]any{
-		"challenge":        b64url.EncodeToString([]byte(challenge)),
-		"rpId":             p.rp.ID,
-		"timeout":          p.config.ChallengeTTL.Milliseconds(),
-		"userVerification": "required",
-		"allowCredentials": []any{},
-	}})
+	p.writeAssertionOptions(w, r, challenge, []any{})
 }
 
 func (p *PasskeyPlugin) loginHandler(w http.ResponseWriter, r *http.Request) {
@@ -770,17 +751,8 @@ func (p *PasskeyPlugin) loginHandler(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sess, pending, err := p.mgr.MintSession(r.Context(), user.GetID(), p.mgr.Config().SessionTTL)
-	if errors.Is(err, ErrTwoFactorEnforcement) {
-		p.mgr.emitSecurity(r.Context(), SecurityEvent{
-			Kind: "login.failed", UserID: user.GetID(), Email: user.GetEmail(), Remote: remoteHost(r),
-			Meta: map[string]string{"reason": "twofa_failclosed", "via": "passkey"},
-		})
-		writeAuthError(w, r, http.StatusInternalServerError, reasonTwoFactorUnavailable)
-		return
-	}
-	if err != nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reasonSessionCreateFailed)
+	sess, pending, ok := p.mgr.mintSessionOrRefuse(w, r, user.GetID(), user.GetEmail(), map[string]string{"reason": "twofa_failclosed", "via": "passkey"})
+	if !ok {
 		return
 	}
 	if !p.passkeyStillHeld(w, r, cred, user, sess) {
@@ -1101,13 +1073,7 @@ func (p *PasskeyPlugin) reauthOptionsHandler(w http.ResponseWriter, r *http.Requ
 		writeAuthError(w, r, http.StatusInternalServerError, reasonChallengeCreateFailed)
 		return
 	}
-	writeAuthJSON(w, r, http.StatusOK, map[string]any{"publicKey": map[string]any{
-		"challenge":        b64url.EncodeToString([]byte(challenge)),
-		"rpId":             p.rp.ID,
-		"timeout":          p.config.ChallengeTTL.Milliseconds(),
-		"userVerification": "required",
-		"allowCredentials": credentialDescriptors(creds),
-	}})
+	p.writeAssertionOptions(w, r, challenge, credentialDescriptors(creds))
 }
 
 func (p *PasskeyPlugin) reauthHandler(w http.ResponseWriter, r *http.Request) {

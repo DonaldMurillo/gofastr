@@ -368,60 +368,85 @@ func rootClassParts(class string) headless.Parts {
 	}}
 }
 
-func splitButtonAttrs(extra html.Attrs) (action, plain html.Attrs) {
+func bgCtx(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
+func rootAttrs(safe html.Attrs, id, class string) html.Attrs {
+	if safe == nil {
+		safe = html.Attrs{}
+	}
+	if class != "" {
+		safe["class"] = class
+	}
+	if id != "" {
+		safe["id"] = id
+	}
+	return safe
+}
+
+const (
+	attrPlain   = 0
+	attrSpecial = 1
+	attrDrop    = 2
+)
+
+func splitPrefixedAttrs(extra html.Attrs, classify func(lk string) int) (special, plain html.Attrs) {
 	if len(extra) == 0 {
 		return nil, nil
 	}
-	action, plain = make(html.Attrs, len(extra)), make(html.Attrs, len(extra))
+	special, plain = make(html.Attrs, len(extra)), make(html.Attrs, len(extra))
 	for k, v := range extra {
 		lk := strings.ToLower(k)
-		if _, dup := action[lk]; dup {
+		if _, dup := special[lk]; dup {
 			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
 		}
 		if _, dup := plain[lk]; dup {
 			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
 		}
+		switch classify(lk) {
+		case attrSpecial:
+			special[lk] = v
+		case attrPlain:
+			plain[lk] = v
+		}
+	}
+	return special, plain
+}
+
+func splitButtonAttrs(extra html.Attrs) (action, plain html.Attrs) {
+	return splitPrefixedAttrs(extra, func(lk string) int {
 		switch {
 		case lk == "disabled":
 			panic("ui: Button ExtraAttrs carries disabled — use ButtonConfig.Disabled, the field owns the state")
 		case lk == "aria-label":
-		case strings.HasPrefix(lk, "data-cui-"), strings.HasPrefix(lk, "data-fui-"):
-			action[lk] = v
-		case strings.HasPrefix(lk, "data-hui-pane-"):
-			action[lk] = v
+			return attrDrop
+		case strings.HasPrefix(lk, "data-cui-"), strings.HasPrefix(lk, "data-fui-"), strings.HasPrefix(lk, "data-hui-pane-"):
+			return attrSpecial
 		default:
-			plain[lk] = v
+			return attrPlain
 		}
-	}
-	return action, plain
+	})
 }
 
 func splitLinkAttrs(extra html.Attrs) (action, plain html.Attrs) {
-	if len(extra) == 0 {
-		return nil, nil
-	}
-	action, plain = make(html.Attrs, len(extra)), make(html.Attrs, len(extra))
-	for k, v := range extra {
-		lk := strings.ToLower(k)
-		if _, dup := action[lk]; dup {
-			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
-		}
-		if _, dup := plain[lk]; dup {
-			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
-		}
+	return splitPrefixedAttrs(extra, func(lk string) int {
 		switch {
 		case lk == "data-cui-push-state", lk == "data-cui-prefetch",
 			lk == "data-cui-open", lk == "data-cui-ctx",
 			lk == "data-cui-popover-anchor", lk == "data-cui-deeplink",
 			lk == "data-cui-intercept-page", lk == "data-cui-intercept-swap",
 			lk == "data-cui-intercept-panel", lk == "data-cui-nav":
-			action[lk] = v
+			return attrSpecial
 		case strings.HasPrefix(lk, "data-cui-"), strings.HasPrefix(lk, "data-fui-"):
+			return attrDrop
 		default:
-			plain[lk] = v
+			return attrPlain
 		}
-	}
-	return action, plain
+	})
 }
 
 func stripURLControls(href string) string {
@@ -497,29 +522,7 @@ type StatusBadgeConfig struct {
 
 // StatusBadge renders a small inline pill whose label carries the state.
 func StatusBadge(cfg StatusBadgeConfig) render.HTML {
-	if cfg.Label == "" {
-		panic("ui: StatusBadge requires Label")
-	}
-	v := cfg.Variant
-	if v == "" {
-		v = StatusNeutral
-	}
-	checkStatusVariant("StatusBadge", v)
-	cls := "fui-badge--" + string(v)
-	if cfg.Dot {
-		cls += " fui-badge--dot"
-	}
-	cls = joinNonEmpty(cls, cfg.Class)
-	return statusBadgeStyle.WrapHTML(headless.Badge(headless.BadgeProps{
-		Label:      cfg.Label,
-		ID:         cfg.ID,
-		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
-		Parts:      rootClassParts(cls),
-	}, badgeClasses))
-}
-
-var badgeClasses = headless.Classes{
-	headless.PartRoot: "fui-badge",
+	return render.Render(StatusBadgeNode(cfg))
 }
 
 // EmptyStateConfig configures an empty-state surface.

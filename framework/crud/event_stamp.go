@@ -71,6 +71,18 @@ func (ch *CrudHandler) stampRow(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("read event owner: %w", err)
 	}
+	s, rowKey, hasKey := parseStampedRow(keys, oc, tc, vals)
+	table := ch.Entity.GetTable()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.rows[stampKey{table, id}] = s
+	if hasKey {
+		st.rows[stampKey{table, rowKey}] = s
+	}
+	return nil
+}
+
+func parseStampedRow(keys []string, oc, tc string, vals []sql.NullString) (rowStamp, string, bool) {
 	stored := make(map[string]any, len(keys))
 	for i, c := range keys {
 		if vals[i].Valid {
@@ -88,14 +100,8 @@ func (ch *CrudHandler) stampRow(ctx context.Context, id string) error {
 	if tc != "" && vals[i].Valid {
 		s.tenant = vals[i].String
 	}
-	table := ch.Entity.GetTable()
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.rows[stampKey{table, id}] = s
-	if key, ok := entity.RowKey(stored, keys, nil); ok {
-		st.rows[stampKey{table, key}] = s
-	}
-	return nil
+	key, ok := entity.RowKey(stored, keys, nil)
+	return s, key, ok
 }
 
 func (ch *CrudHandler) rowStampFor(ctx context.Context, record any) (rowStamp, bool) {

@@ -7,8 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/internal/nicenum"
@@ -58,21 +56,39 @@ const (
 	axisPhoneScale = 16.0 / 12.0
 )
 
+type barLayout struct {
+	w, h                                int
+	axisGutter, plotH, baseY            float64
+	barW, drawW, slotW, lineH, labelGap float64
+	wrapped                             [][]string
+}
+
 // BarChart renders a categorical bar chart.
 func BarChart(cfg BarChartConfig) render.HTML {
 	if len(cfg.Bars) == 0 {
 		return chartEmpty(cfg.Ctx, cfg.ID, cfg.LabelledBy, cfg.Class, "", cfg.ExtraAttrs)
 	}
-	w := cfg.Width
-	if w == 0 {
-		w = 320
-	}
-	h := cfg.Height
-	if h == 0 {
-		h = 200
-	}
+	dataMax, valueMax := barChartMax(cfg)
+	lay := computeBarLayout(cfg, dataMax, valueMax)
 
-	var dataMax float64
+	var sb strings.Builder
+	chartRoot{
+		w: lay.w, h: lay.h, class: cls("fui-bar-chart", cfg.Class),
+		id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-bar-chart",
+		extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...),
+	}.write(&sb)
+	if cfg.ShowAxis {
+		writeBarAxis(&sb, cfg, lay, valueMax)
+	}
+	writeChartLine(&sb, lay.axisGutter, lay.baseY, float64(lay.w), lay.baseY, "fui-bar-chart__baseline")
+	for i, b := range cfg.Bars {
+		writeBarItem(&sb, cfg, lay, valueMax, i, b)
+	}
+	sb.WriteString(`</svg>`)
+	return barChartStyle.WrapHTML(render.HTML(sb.String()))
+}
+
+func barChartMax(cfg BarChartConfig) (dataMax, valueMax float64) {
 	for _, b := range cfg.Bars {
 		if !finite(b.Value) {
 			continue
@@ -80,11 +96,9 @@ func BarChart(cfg BarChartConfig) render.HTML {
 		if b.Value < 0 {
 			panic("ui: BarChart Bar.Value must be ≥0")
 		}
-		if b.Value > dataMax {
-			dataMax = b.Value
-		}
+		dataMax = max(dataMax, b.Value)
 	}
-	valueMax := niceCeil(dataMax / 0.85)
+	valueMax = niceCeil(dataMax / 0.85)
 	if !finite(valueMax) || valueMax <= 0 {
 		valueMax = dataMax
 	}
@@ -94,199 +108,127 @@ func BarChart(cfg BarChartConfig) render.HTML {
 	if valueMax == 0 {
 		valueMax = 1
 	}
+	return dataMax, valueMax
+}
 
-	showValues := !cfg.HideValues
-
-	n := len(cfg.Bars)
-
-	axisGutter := 0.0
-	if cfg.ShowAxis {
-		axisGutter = 30
-		for _, tv := range niceTicks(valueMax) {
-			need := float64(utf8.RuneCountInString(chartNumber(cfg.Ctx, tv)))*7*axisPhoneScale + 8
-			axisGutter = math.Max(axisGutter, math.Ceil(need))
-		}
-	}
+func computeBarLayout(cfg BarChartConfig, dataMax, valueMax float64) barLayout {
+	w, h := defaultSize(cfg.Width, 320), defaultSize(cfg.Height, 200)
+	axisGutter := barAxisGutter(cfg, valueMax)
 	topGutter := 0.0
-	if showValues {
+	if !cfg.HideValues {
 		topGutter = 15
 	}
-
-	provPlotW := float64(w) - axisGutter
-	provBarW, barGap := barSlots(provPlotW, n)
+	provBarW, barGap := barSlots(float64(w)-axisGutter, len(cfg.Bars))
 	slotChars := int(math.Floor((provBarW + barGap - 4) / 7))
-	var wrapped [][]string
-	maxLines := 1
-	if cfg.ShowLabels {
-		wrapped = make([][]string, n)
-		for i, b := range cfg.Bars {
-			lines := wrapChartLabel(b.Label, slotChars)
-			wrapped[i] = lines
-			if len(lines) > maxLines {
-				maxLines = len(lines)
-			}
-		}
-	}
-	lineH := 12.0
-	const labelGap = 6.0
+	wrapped, maxLines := wrapBarLabels(cfg, slotChars)
+
+	const lineH, labelGap, maxBarW = 12.0, 6.0, 56.0
 	bottomGutter := 0.0
 	if cfg.ShowLabels {
 		bottomGutter = float64(maxLines)*lineH + labelGap + 4
 	}
-
 	if cfg.ShowAxis {
-		topGutter = math.Max(topGutter, axisLabelHalf)
-		bottomGutter = math.Max(bottomGutter, axisLabelHalf)
+		topGutter = max(topGutter, axisLabelHalf)
+		bottomGutter = max(bottomGutter, axisLabelHalf)
 	}
-
 	plotH := float64(h) - topGutter - bottomGutter
 	if cfg.FitHeight && cfg.Height == 0 {
-		const fitTallestBar = 96.0
-		if dataMax > 0 {
-			plotH = fitTallestBar * (valueMax / dataMax)
-		} else {
-			plotH = fitTallestBar
-		}
+		plotH = fitBarPlotH(dataMax, valueMax)
 		h = int(math.Round(topGutter + plotH + bottomGutter))
 	}
-	if plotH < 8 {
-		plotH = 8
+	plotH = max(plotH, 8)
+	return barLayout{
+		w: w, h: h, axisGutter: axisGutter, plotH: plotH, baseY: topGutter + plotH,
+		barW: provBarW, drawW: min(provBarW, maxBarW), slotW: provBarW + barGap,
+		lineH: lineH, labelGap: labelGap, wrapped: wrapped,
 	}
-	baseY := topGutter + plotH
-
-	barW := provBarW
-	const maxBarW = 56.0
-	slotW := barW + barGap
-	drawW := barW
-	if drawW > maxBarW {
-		drawW = maxBarW
-	}
-
-	cls := "fui-bar-chart"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
-
-	var sb strings.Builder
-	chartRoot{w: w, h: h, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-bar-chart", extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...)}.write(&sb)
-
-	if cfg.ShowAxis {
-		ticks := niceTicks(valueMax)
-		for _, tv := range ticks {
-			ty := baseY - (tv/valueMax)*plotH
-			sb.WriteString(`<line x1="`)
-			sb.WriteString(ftoa(axisGutter))
-			sb.WriteString(`" y1="`)
-			sb.WriteString(ftoa(ty))
-			sb.WriteString(`" x2="`)
-			sb.WriteString(ftoa(float64(w)))
-			sb.WriteString(`" y2="`)
-			sb.WriteString(ftoa(ty))
-			sb.WriteString(`" class="fui-bar-chart__grid" data-cui-internal=""/>`)
-			sb.WriteString(`<text x="`)
-			sb.WriteString(ftoa(axisGutter - 5))
-			sb.WriteString(`" y="`)
-			sb.WriteString(ftoa(ty + 3))
-			sb.WriteString(`" class="fui-bar-chart__axis-label" data-cui-internal="" text-anchor="end">`)
-			sb.WriteString(chartNumber(cfg.Ctx, tv))
-			sb.WriteString(`</text>`)
-		}
-	}
-
-	sb.WriteString(`<line x1="`)
-	sb.WriteString(ftoa(axisGutter))
-	sb.WriteString(`" y1="`)
-	sb.WriteString(ftoa(baseY))
-	sb.WriteString(`" x2="`)
-	sb.WriteString(ftoa(float64(w)))
-	sb.WriteString(`" y2="`)
-	sb.WriteString(ftoa(baseY))
-	sb.WriteString(`" class="fui-bar-chart__baseline" data-cui-internal=""/>`)
-
-	for i, b := range cfg.Bars {
-		slotX := axisGutter + float64(i)*slotW
-		x := slotX + (barW-drawW)/2
-		cx := x + drawW/2
-		barH := (b.Value / valueMax) * plotH
-		if b.Value > 0 && barH < 2 {
-			barH = 2
-		}
-		y := baseY - barH
-
-		if finite(b.Value) {
-			barCls := "fui-bar-chart__bar"
-			tone := seriesTone(b.Color, 0)
-			fill := tone.fill
-			if tone.palette != "" {
-				barCls += " fui-bar-chart__bar--" + tone.palette
-			}
-
-			sb.WriteString(`<rect x="`)
-			sb.WriteString(ftoa(x))
-			sb.WriteString(`" y="`)
-			sb.WriteString(ftoa(y))
-			sb.WriteString(`" width="`)
-			sb.WriteString(ftoa(drawW))
-			sb.WriteString(`" height="`)
-			sb.WriteString(ftoa(barH))
-			sb.WriteString(`" rx="4" class="`)
-			sb.WriteString(barCls)
-			sb.WriteString(`" data-cui-internal=""`)
-			if fill != "" {
-				sb.WriteString(` fill="`)
-				sb.WriteString(render.Escape(fill))
-				sb.WriteString(`"`)
-			}
-			if b.Label != "" {
-				sb.WriteString(`><title>`)
-				sb.WriteString(render.Escape(i18nui.ChartValue.Text(cfg.Ctx, map[string]any{"label": b.Label, "value": chartNumber(cfg.Ctx, b.Value)})))
-				sb.WriteString(`</title></rect>`)
-			} else {
-				sb.WriteString(`/>`)
-			}
-
-			if showValues {
-				sb.WriteString(`<text x="`)
-				sb.WriteString(ftoa(cx))
-				sb.WriteString(`" y="`)
-				sb.WriteString(ftoa(y - 4))
-				sb.WriteString(`" class="fui-bar-chart__value" data-cui-internal="" text-anchor="middle">`)
-				sb.WriteString(render.Escape(chartNumber(cfg.Ctx, b.Value)))
-				sb.WriteString(`</text>`)
-			}
-		}
-
-		if cfg.ShowLabels && b.Label != "" {
-			lines := wrapped[i]
-			ly := baseY + lineH + labelGap
-			sb.WriteString(`<text x="`)
-			sb.WriteString(ftoa(cx))
-			sb.WriteString(`" y="`)
-			sb.WriteString(ftoa(ly))
-			sb.WriteString(`" class="fui-bar-chart__label" data-cui-internal="" text-anchor="middle">`)
-			for li, ln := range lines {
-				sb.WriteString(`<tspan x="`)
-				sb.WriteString(ftoa(cx))
-				if li == 0 {
-					sb.WriteString(`" dy="0">`)
-				} else {
-					sb.WriteString(`" dy="`)
-					sb.WriteString(ftoa(lineH))
-					sb.WriteString(`">`)
-				}
-				sb.WriteString(render.Escape(ln))
-				sb.WriteString(`</tspan>`)
-			}
-			sb.WriteString(`</text>`)
-		}
-	}
-
-	sb.WriteString(`</svg>`)
-	return barChartStyle.WrapHTML(render.HTML(sb.String()))
 }
 
-// barSlots divides plotW among n bars: each bar's width and the gap
-// between two.
+func barAxisGutter(cfg BarChartConfig, valueMax float64) float64 {
+	if !cfg.ShowAxis {
+		return 0
+	}
+	gutter := 30.0
+	for _, tv := range niceTicks(valueMax) {
+		need := float64(utf8.RuneCountInString(chartNumber(cfg.Ctx, tv)))*7*axisPhoneScale + 8
+		gutter = max(gutter, math.Ceil(need))
+	}
+	return gutter
+}
+
+func wrapBarLabels(cfg BarChartConfig, slotChars int) ([][]string, int) {
+	if !cfg.ShowLabels {
+		return nil, 1
+	}
+	wrapped := make([][]string, len(cfg.Bars))
+	maxLines := 1
+	for i, b := range cfg.Bars {
+		lines := wrapChartLabel(b.Label, slotChars)
+		wrapped[i] = lines
+		maxLines = max(maxLines, len(lines))
+	}
+	return wrapped, maxLines
+}
+
+func fitBarPlotH(dataMax, valueMax float64) float64 {
+	const fitTallestBar = 96.0
+	if dataMax > 0 {
+		return fitTallestBar * (valueMax / dataMax)
+	}
+	return fitTallestBar
+}
+
+func writeBarAxis(sb *strings.Builder, cfg BarChartConfig, lay barLayout, valueMax float64) {
+	for _, tv := range niceTicks(valueMax) {
+		ty := lay.baseY - (tv/valueMax)*lay.plotH
+		writeChartLine(sb, lay.axisGutter, ty, float64(lay.w), ty, "fui-bar-chart__grid")
+		writeChartText(sb, lay.axisGutter-5, ty+3, "end", "fui-bar-chart__axis-label", chartNumber(cfg.Ctx, tv))
+	}
+}
+
+func writeBarItem(sb *strings.Builder, cfg BarChartConfig, lay barLayout, valueMax float64, i int, b BarChartBar) {
+	slotX := lay.axisGutter + float64(i)*lay.slotW
+	x := slotX + (lay.barW-lay.drawW)/2
+	cx := x + lay.drawW/2
+	barH := (b.Value / valueMax) * lay.plotH
+	if b.Value > 0 && barH < 2 {
+		barH = 2
+	}
+	y := lay.baseY - barH
+
+	if finite(b.Value) {
+		tone := seriesTone(b.Color, 0)
+		title := ""
+		if b.Label != "" {
+			title = i18nui.ChartValue.Text(cfg.Ctx, map[string]any{"label": b.Label, "value": chartNumber(cfg.Ctx, b.Value)})
+		}
+		writeChartRect(sb, x, y, lay.drawW, barH, 4, tone.class("fui-bar-chart__bar"), tone.fill, title)
+		if !cfg.HideValues {
+			writeChartText(sb, cx, y-4, "middle", "fui-bar-chart__value", chartNumber(cfg.Ctx, b.Value))
+		}
+	}
+	if cfg.ShowLabels && b.Label != "" {
+		writeBarLabel(sb, cx, lay.baseY+lay.lineH+lay.labelGap, lay.lineH, lay.wrapped[i])
+	}
+}
+
+func writeBarLabel(sb *strings.Builder, cx, ly, lineH float64, lines []string) {
+	openChartShape(sb, "text", svgNum{"x", cx}, svgNum{"y", ly})
+	sb.WriteString(` class="fui-bar-chart__label" data-cui-internal="" text-anchor="middle">`)
+	for li, ln := range lines {
+		dy := 0.0
+		if li > 0 {
+			dy = lineH
+		}
+		openChartShape(sb, "tspan", svgNum{"x", cx}, svgNum{"dy", dy})
+		sb.WriteByte('>')
+		sb.WriteString(render.Escape(ln))
+		sb.WriteString(`</tspan>`)
+	}
+	sb.WriteString(`</text>`)
+}
+
+// barSlots divides plotW among n bars: each bar's width and the gap between two.
 func barSlots(plotW float64, n int) (barW, gap float64) {
 	const fullGap, minBar = 8.0, 3.0
 	gap = fullGap
@@ -307,44 +249,29 @@ func barSlots(plotW float64, n int) (barW, gap float64) {
 // chartLog10 is math.Log10 that holds for subnormals too.
 func chartLog10(v float64) float64 { return nicenum.Log10(v) }
 
+var niceCeilSteps = [...]float64{1, 1.5, 2, 2.5, 3, 4, 5, 6, 8}
+
 // niceCeil rounds v up to 1, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 times a power of ten.
 func niceCeil(v float64) float64 {
 	if v <= 0 {
 		return 1
 	}
-	exp := math.Floor(chartLog10(v))
-	base := math.Pow(10, exp)
+	base := math.Pow(10, math.Floor(chartLog10(v)))
 	f := v / base
-	var nf float64
-	switch {
-	case f <= 1:
-		nf = 1
-	case f <= 1.5:
-		nf = 1.5
-	case f <= 2:
-		nf = 2
-	case f <= 2.5:
-		nf = 2.5
-	case f <= 3:
-		nf = 3
-	case f <= 4:
-		nf = 4
-	case f <= 5:
-		nf = 5
-	case f <= 6:
-		nf = 6
-	case f <= 8:
-		nf = 8
-	default:
-		nf = 10
+	for _, s := range niceCeilSteps {
+		if f <= s {
+			return s * base
+		}
 	}
-	return nf * base
+	return 10 * base
 }
 
 // niceTicks returns 0, max/2 and max.
 func niceTicks(max float64) []float64 {
 	return []float64{0, max / 2, max}
 }
+
+var cssColorPrefixes = [...]string{"var(--", "rgb(", "rgba(", "hsl(", "hsla(", "oklch(", "color("}
 
 // plausibleCSSColor reports whether s is shaped like a hex color, a color
 // function or var(--…); a bare word is not.
@@ -353,31 +280,13 @@ func plausibleCSSColor(s string) bool {
 		return false
 	}
 	if s[0] == '#' {
-		hex := s[1:]
-		switch len(hex) {
-		case 3, 4, 6, 8:
-		default:
-			return false
-		}
-		for i := 0; i < len(hex); i++ {
-			c := hex[i]
-			isHex := c >= '0' && c <= '9' ||
-				c >= 'a' && c <= 'f' ||
-				c >= 'A' && c <= 'F'
-			if !isHex {
-				return false
-			}
-		}
-		return true
+		return isHexColor(s[1:])
 	}
-	low := strings.ToLower(s)
 	if !strings.HasSuffix(s, ")") {
 		return false
 	}
-	if strings.HasPrefix(low, "var(--") {
-		return true
-	}
-	for _, p := range []string{"rgb(", "rgba(", "hsl(", "hsla(", "oklch(", "color("} {
+	low := strings.ToLower(s)
+	for _, p := range cssColorPrefixes {
 		if strings.HasPrefix(low, p) {
 			return true
 		}
@@ -385,12 +294,25 @@ func plausibleCSSColor(s string) bool {
 	return false
 }
 
+func isHexColor(hex string) bool {
+	switch len(hex) {
+	case 3, 4, 6, 8:
+	default:
+		return false
+	}
+	for i := range len(hex) {
+		c := hex[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 // wrapChartLabel word-wraps label to at most two lines of maxChars runes,
 // ellipsizing what does not fit.
 func wrapChartLabel(label string, maxChars int) []string {
-	if maxChars < 1 {
-		maxChars = 1
-	}
+	maxChars = max(maxChars, 1)
 	if len([]rune(label)) <= maxChars {
 		return []string{label}
 	}
@@ -398,6 +320,21 @@ func wrapChartLabel(label string, maxChars int) []string {
 	if len(words) == 0 {
 		words = []string{label}
 	}
+	lines := wrapWords(words, maxChars)
+	for i := range lines {
+		lines[i] = clampChartLine(lines[i], maxChars)
+	}
+	if len(lines) > 2 {
+		second := []rune(lines[1])
+		if len(second) > maxChars-1 {
+			second = second[:maxChars-1]
+		}
+		return []string{lines[0], string(second) + "…"}
+	}
+	return lines
+}
+
+func wrapWords(words []string, maxChars int) []string {
 	var lines []string
 	cur := ""
 	for _, wd := range words {
@@ -417,72 +354,25 @@ func wrapChartLabel(label string, maxChars int) []string {
 	if cur != "" {
 		lines = append(lines, cur)
 	}
-	for i := range lines {
-		r := []rune(lines[i])
-		if len(r) > maxChars {
-			lines[i] = string(r[:maxChars-1]) + "…"
-		}
-	}
-	if len(lines) > 2 {
-		second := []rune(lines[1])
-		if len(second) > maxChars-1 {
-			second = second[:maxChars-1]
-		}
-		lines = []string{lines[0], string(second) + "…"}
-	}
 	return lines
 }
 
-var barChartStyle = registry.RegisterStyle("ui-bar-chart", barChartCSS)
+func clampChartLine(s string, maxChars int) string {
+	r := []rune(s)
+	if len(r) > maxChars {
+		return string(r[:maxChars-1]) + "…"
+	}
+	return s
+}
 
-func barChartCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-bar-chart"] {
-  display: block;
-  max-inline-size: 100%;
-  block-size: auto;
-}
-[data-cui-comp="ui-bar-chart"] .fui-bar-chart__bar {
-  transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
-}
-[data-cui-comp="ui-bar-chart"] .fui-bar-chart__bar:hover {
-  opacity: var(--ui-bar-chart-bar-hover-opacity, 0.85);
-}
-.fui-bar-chart__bar--primary { fill: var(--color-primary, #18181B); }
-.fui-bar-chart__bar--info    { fill: var(--color-info, #1D4ED8); }
-.fui-bar-chart__bar--success { fill: var(--color-success, #166534); }
-.fui-bar-chart__bar--warning { fill: var(--color-warning, #854D0E); }
-.fui-bar-chart__bar--danger  { fill: var(--color-danger, #B91C1C); }
-
-[data-cui-comp="ui-bar-chart"] .fui-bar-chart__baseline {
-  stroke: var(--color-border, #E4E4E7);
-  stroke-width: 1;
-}
-[data-cui-comp="ui-bar-chart"] .fui-bar-chart__grid {
-  stroke: var(--color-border, #E4E4E7);
-  stroke-width: 1;
-  opacity: var(--opacity-muted, 0.6);
-}
-[data-cui-comp="ui-bar-chart"] .fui-bar-chart__value {
-  font-size: var(--text-xs, 0.75rem);
-  font-weight: var(--font-weight-medium);
-  fill: var(--color-text-muted, #52525B);
-  font-variant-numeric: tabular-nums;
-}
-[data-cui-comp="ui-bar-chart"] .fui-bar-chart__label {
-  font-size: var(--text-xs, 0.75rem);
-  fill: var(--color-text-muted, #52525B);
-}
-[data-cui-comp="ui-bar-chart"] .fui-bar-chart__axis-label {
-  font-size: var(--text-xs, 0.75rem);
-  fill: var(--color-text-subtle, #71717A);
-  font-variant-numeric: tabular-nums;
-}
-/* On a phone the drawing is scaled down to its card, and its text with
-   it. The axis labels are drawn larger to stay readable; the gutter
-   already has the room (axisPhoneScale). */
+var barChartStyle = registerStaticStyle("ui-bar-chart", `[data-cui-comp="ui-bar-chart"] { display: block; max-inline-size: 100%; block-size: auto; }
+[data-cui-comp="ui-bar-chart"] .fui-bar-chart__bar { transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease); }
+[data-cui-comp="ui-bar-chart"] .fui-bar-chart__bar:hover { opacity: var(--ui-bar-chart-bar-hover-opacity, 0.85); }
+`+cssChartPalette(`.fui-bar-chart__bar--%s`, "fill")+`[data-cui-comp="ui-bar-chart"] .fui-bar-chart__baseline { stroke: var(--color-border, #E4E4E7); stroke-width: 1; }
+[data-cui-comp="ui-bar-chart"] .fui-bar-chart__grid { stroke: var(--color-border, #E4E4E7); stroke-width: 1; opacity: var(--opacity-muted, 0.6); }
+[data-cui-comp="ui-bar-chart"] .fui-bar-chart__value { font-size: var(--text-xs, 0.75rem); font-weight: var(--font-weight-medium); fill: var(--color-text-muted, #52525B); font-variant-numeric: tabular-nums; }
+[data-cui-comp="ui-bar-chart"] .fui-bar-chart__label { font-size: var(--text-xs, 0.75rem); fill: var(--color-text-muted, #52525B); }
+[data-cui-comp="ui-bar-chart"] .fui-bar-chart__axis-label { font-size: var(--text-xs, 0.75rem); fill: var(--color-text-subtle, #71717A); font-variant-numeric: tabular-nums; }
 @media (max-width: 480px) {
-  [data-cui-comp="ui-bar-chart"] .fui-bar-chart__axis-label {
-    font-size: var(--text-base, 1rem);
-  }
-}`
-}
+  [data-cui-comp="ui-bar-chart"] .fui-bar-chart__axis-label { font-size: var(--text-base, 1rem); }
+}`)

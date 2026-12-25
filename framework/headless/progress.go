@@ -40,36 +40,23 @@ func Progress(p ProgressProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
 
 	label := scrubControlBytes(p.Label)
-	barAttrs := Attrs(map[string]string{
-		"max": strconv.FormatFloat(max, 'f', -1, 64),
-	})
+	barAttrs := kv("max", strconv.FormatFloat(max, 'f', -1, 64))
 	if determinate {
 		barAttrs["value"] = strconv.FormatFloat(value, 'f', -1, 64)
 	}
+	var parts []render.HTML
 	if p.LabelVisible {
-		labelID := p.ID
-		if labelID == "" {
-			labelID = "hui-progress-" + menuShortHash(label+"\x00"+p.Description)
-		}
-		labelID += "-label"
+		labelID := orDefault(p.ID, "hui-progress-"+menuShortHash(label+"\x00"+p.Description)) + "-label"
 		barAttrs["aria-labelledby"] = labelID
-		parts := []render.HTML{
-			b.El("span", PartLabel, Internal(Attrs(map[string]string{"id": labelID})), render.Text(label)),
-			b.El("progress", PartProgressValue, Internal(barAttrs)),
-		}
-		if d := scrubControlBytes(p.Description); d != "" {
-			parts = append(parts, b.El("span", PartDesc, Internal(nil), render.Text(d)))
-		}
-		return b.El("div", PartRoot,
-			Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID})), parts...)
+		parts = append(parts, b.El("span", PartLabel, internalKV("id", labelID), render.Text(label)))
+	} else {
+		barAttrs["aria-label"] = label
 	}
-	barAttrs["aria-label"] = label
-	parts := []render.HTML{b.El("progress", PartProgressValue, Internal(barAttrs))}
+	parts = append(parts, b.El("progress", PartProgressValue, Internal(barAttrs)))
 	if d := scrubControlBytes(p.Description); d != "" {
 		parts = append(parts, b.El("span", PartDesc, Internal(nil), render.Text(d)))
 	}
-	return b.El("div", PartRoot,
-		Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID})), parts...)
+	return b.El("div", PartRoot, rootAttrs(p.ExtraAttrs, p.ID), parts...)
 }
 
 func clampMax(max float64) float64 {
@@ -91,29 +78,20 @@ func progressValue(value, max float64) (float64, bool) {
 
 func init() {
 	Register(Spec{
-		Name:    "Progress",
-		Anatomy: []Part{PartRoot, PartLabel, PartProgressValue, PartDesc},
+		Name: "Progress", Anatomy: []Part{PartRoot, PartLabel, PartProgressValue, PartDesc},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return Progress(ProgressProps{
-				Value: 73, Max: 100, Label: "Upload progress",
-				Description: "73 of 100", Parts: parts,
-			}, s)
+			return Progress(ProgressProps{Value: 73, Max: 100, Label: "Upload progress", Description: "73 of 100", Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "a determinate bar",
-				Why:  "the native element carries the value and the maximum; the component's whole job is the name and the clamp that keeps the fraction honest",
-				HTML: Progress(ProgressProps{Value: 73, Max: 100, Label: "Upload progress", Description: "73 of 100"}, s),
-			}, {
-				Name: "an indeterminate bar",
-				Why:  "a negative value is the documented posture for work whose fraction is not known: no value attribute, the browser animates, the label alone names it",
-				HTML: Progress(ProgressProps{Value: -1, Label: "Working"}, s),
-			}, {
-				Name: "a visible label",
-				Why:  "a label a reader can see as well as hear: the same name rendered as text and wired through aria-labelledby, for a bar whose purpose deserves the space",
-				HTML: Progress(ProgressProps{Value: 18, Max: 100, Label: "Storage used", LabelVisible: true, Description: "18% of 1 TB"}, s),
-			}}
+			return []Case{
+				specCase("a determinate bar", "the native element carries the value and the maximum; the component's whole job is the name and the clamp that keeps the fraction honest",
+					Progress(ProgressProps{Value: 73, Max: 100, Label: "Upload progress", Description: "73 of 100"}, s)),
+				specCase("an indeterminate bar", "a negative value is the documented posture for work whose fraction is not known: no value attribute, the browser animates, the label alone names it",
+					Progress(ProgressProps{Value: -1, Label: "Working"}, s)),
+				specCase("a visible label", "a label a reader can see as well as hear: the same name rendered as text and wired through aria-labelledby, for a bar whose purpose deserves the space",
+					Progress(ProgressProps{Value: 18, Max: 100, Label: "Storage used", LabelVisible: true, Description: "18% of 1 TB"}, s)),
+			}
 		},
 	})
 }

@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"time"
 
@@ -97,41 +96,11 @@ func (p *AccountsPlugin) RegisterRoutes(r *router.Router, basePath string) {
 }
 
 func (p *AccountsPlugin) requireUserID(w http.ResponseWriter, r *http.Request) (string, bool) {
-	if rejectInProcessAccountOperation(w, r) || rejectDelegatedCaller(w, r) {
-		return "", false
-	}
-	sess, err := p.mgr.requestSession(r, false)
-	if err != nil {
-		writeAuthError(w, r, http.StatusUnauthorized, reasonNoSession)
-		return "", false
-	}
-	if !p.mgr.requireSessionUser(w, r, sess.UserID) {
-		return "", false
-	}
-	if !p.sessionPassedSecondFactor(w, r, sess) {
+	sess, ok := p.mgr.requireInteractiveSession(w, r, reasonNoSession)
+	if !ok {
 		return "", false
 	}
 	return sess.UserID, true
-}
-
-func (p *AccountsPlugin) sessionPassedSecondFactor(w http.ResponseWriter, r *http.Request, sess *Session) bool {
-	if sess.PendingTwoFactor {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
-		return false
-	}
-	if sess.TwoFactorVerified {
-		return true
-	}
-	on, err := p.mgr.twoFactorEnabled(r.Context(), sess.UserID)
-	if err != nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reason2faLookupFailed)
-		return false
-	}
-	if on {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
-		return false
-	}
-	return true
 }
 
 func (p *AccountsPlugin) listHandler(w http.ResponseWriter, r *http.Request) {
@@ -149,9 +118,7 @@ func (p *AccountsPlugin) listHandler(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, http.StatusInternalServerError, reasonListAccountsFailed)
 		return
 	}
-	writeCredentialHeaders(w)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"accounts": accts})
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"accounts": accts})
 }
 
 func (p *AccountsPlugin) unlinkHandler(w http.ResponseWriter, r *http.Request) {

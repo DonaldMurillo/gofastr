@@ -72,105 +72,123 @@ type topTag struct {
 func scanTop(s string) (tags []topTag, text bool) {
 	depth := 0
 	for i := 0; i < len(s); {
-		switch {
-		case s[i] != '<' || i+1 >= len(s):
-			if depth == 0 && !isSpaceByte(s[i]) {
-				text = true
-			}
+		if s[i] != '<' || i+1 >= len(s) {
+			text = text || (depth == 0 && !isSpaceByte(s[i]))
 			i++
-		case strings.HasPrefix(s[i:], "<!--"):
-			end := strings.Index(s[i+4:], "-->")
-			if end < 0 {
-				return tags, text
-			}
-			i += 4 + end + 3
-		case s[i+1] == '/':
-			end := strings.IndexByte(s[i:], '>')
-			if end < 0 {
-				return tags, text
-			}
-			depth--
-			i += end + 1
-		case isTagStart(s[i+1]):
-			name, attrs, end, selfClose := scanStartTag(s, i)
-			if end < 0 {
-				return tags, text
-			}
-			if depth == 0 {
-				at := end
-				if selfClose {
-					at = end - 1
-				}
-				tags = append(tags, topTag{end: at, marked: attrs["data-cui-internal"]})
-			}
-			i = end + 1
-			if selfClose || isVoid(name) {
-				continue
-			}
-			if rawText(name) {
-				close := strings.Index(strings.ToLower(s[i:]), "</"+name)
-				if close < 0 {
-					return tags, text
-				}
-				i += close
-			}
-			depth++
-		default:
-			if depth == 0 {
-				text = true
-			}
-			i++
+			continue
 		}
+		next, stop := scanTagAt(s, i, &depth, &tags, &text)
+		if stop {
+			return tags, text
+		}
+		i = next
 	}
 	return tags, text
 }
 
-func scanStartTag(s string, i int) (name string, attrs map[string]bool, end int, selfClose bool) {
-	j := i + 1
-	for j < len(s) && !isSpaceByte(s[j]) && s[j] != '>' && s[j] != '/' {
-		j++
+func scanTagAt(s string, i int, depth *int, tags *[]topTag, text *bool) (int, bool) {
+	if strings.HasPrefix(s[i:], "<!--") {
+		end := strings.Index(s[i+4:], "-->")
+		return i + 4 + end + 3, end < 0
 	}
+	if s[i+1] == '/' {
+		end := strings.IndexByte(s[i:], '>')
+		*depth--
+		return i + end + 1, end < 0
+	}
+	if !isTagStart(s[i+1]) {
+		*text = *text || *depth == 0
+		return i + 1, false
+	}
+	return scanOpenTag(s, i, depth, tags)
+}
+
+func scanOpenTag(s string, i int, depth *int, tags *[]topTag) (int, bool) {
+	name, attrs, end, selfClose := scanStartTag(s, i)
+	if end < 0 {
+		return 0, true
+	}
+	if *depth == 0 {
+		at := end
+		if selfClose {
+			at = end - 1
+		}
+		*tags = append(*tags, topTag{end: at, marked: attrs["data-cui-internal"]})
+	}
+	next := end + 1
+	if selfClose || isVoid(name) {
+		return next, false
+	}
+	if rawText(name) {
+		close := strings.Index(strings.ToLower(s[next:]), "</"+name)
+		if close < 0 {
+			return 0, true
+		}
+		next += close
+	}
+	*depth++
+	return next, false
+}
+
+func scanStartTag(s string, i int) (name string, attrs map[string]bool, end int, selfClose bool) {
+	j := scanWord(s, i+1, false)
 	name = strings.ToLower(s[i+1 : j])
 	attrs = map[string]bool{}
 	for j < len(s) {
-		for j < len(s) && isSpaceByte(s[j]) {
-			j++
-		}
+		j = skipSpaceBytes(s, j)
 		if j >= len(s) {
 			return name, attrs, -1, false
 		}
-		switch s[j] {
-		case '>':
+		if s[j] == '>' {
 			return name, attrs, j, false
-		case '/':
+		}
+		if s[j] == '/' {
 			if j+1 < len(s) && s[j+1] == '>' {
 				return name, attrs, j + 1, true
 			}
 			j++
 			continue
 		}
-		k := j
-		for k < len(s) && !isSpaceByte(s[k]) && s[k] != '=' && s[k] != '>' && s[k] != '/' {
-			k++
-		}
+		k := scanWord(s, j, true)
 		attrs[strings.ToLower(s[j:k])] = true
-		j = k
-		if j < len(s) && s[j] == '=' {
-			j++
-			if j < len(s) && (s[j] == '"' || s[j] == '\'') {
-				close := strings.IndexByte(s[j+1:], s[j])
-				if close < 0 {
-					return name, attrs, -1, false
-				}
-				j += close + 2
-			} else {
-				for j < len(s) && !isSpaceByte(s[j]) && s[j] != '>' {
-					j++
-				}
-			}
+		j = scanAttrValue(s, k)
+		if j < 0 {
+			return name, attrs, -1, false
 		}
 	}
 	return name, attrs, -1, false
+}
+
+func skipSpaceBytes(s string, j int) int {
+	for j < len(s) && isSpaceByte(s[j]) {
+		j++
+	}
+	return j
+}
+
+func scanWord(s string, j int, stopOnEq bool) int {
+	for j < len(s) && !isSpaceByte(s[j]) && s[j] != '>' && s[j] != '/' && (!stopOnEq || s[j] != '=') {
+		j++
+	}
+	return j
+}
+
+func scanAttrValue(s string, j int) int {
+	if j >= len(s) || s[j] != '=' {
+		return j
+	}
+	j++
+	if j < len(s) && (s[j] == '"' || s[j] == '\'') {
+		close := strings.IndexByte(s[j+1:], s[j])
+		if close < 0 {
+			return -1
+		}
+		return j + close + 2
+	}
+	for j < len(s) && !isSpaceByte(s[j]) && s[j] != '>' {
+		j++
+	}
+	return j
 }
 
 func isTagStart(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }

@@ -19,10 +19,8 @@ import (
 
 const (
 	maxIncludeDepth = 4
-
 	maxIncludePaths = 32
-
-	maxIncludeRows = 20000
+	maxIncludeRows  = 20000
 )
 
 var errIncludeBudget = i18n.NewError(reasonIncludeBudget)
@@ -80,11 +78,7 @@ type IncludeNode struct {
 func scopedClauseKey(parsed []filter.ParsedFilter) string {
 	var b strings.Builder
 	for _, f := range parsed {
-		b.WriteString(f.Field)
-		b.WriteByte(' ')
-		b.WriteString(string(f.Op))
-		b.WriteByte(' ')
-		b.WriteString(strconv.Quote(f.Value))
+		fmt.Fprintf(&b, "%s %s %s", f.Field, f.Op, strconv.Quote(f.Value))
 		if f.Op == filter.OpIn {
 			b.WriteByte(' ')
 			b.WriteString(strconv.Quote(f.Key()))
@@ -104,93 +98,104 @@ func parseIncludeTreeQ(q url.Values, ent *entity.Entity, registry entity.Registr
 	if registry == nil {
 		return nil, i18n.NewError(reasonIncludeNoRegistry, map[string]any{"include": strconv.Quote(raw)})
 	}
-
-	var roots []*IncludeNode
-	rootMap := map[string]*IncludeNode{}
-
 	paths := splitIncludeDelim(raw, ',')
 	if len(paths) > maxIncludePaths {
 		return nil, i18n.NewError(reasonIncludeTooManyPaths, map[string]any{"count": len(paths), "max": maxIncludePaths})
 	}
-
+	var roots []*IncludeNode
+	rootMap := map[string]*IncludeNode{}
 	for _, path := range paths {
-		segments := splitIncludeDelim(path, '.')
-		if len(segments) == 0 {
-			continue
-		}
-		if len(segments) > maxIncludeDepth {
-			return nil, i18n.NewError(reasonIncludeTooDeep, map[string]any{"include": strconv.Quote(path), "depth": len(segments), "max": maxIncludeDepth})
-		}
-
-		siblings := &roots
-		siblingMap := rootMap
-		currentEntity := ent
-
-		for _, segRaw := range segments {
-			seg, filterClause := splitSegmentFilter(segRaw)
-			rel, ok := relationByName(currentEntity, seg)
-			if !ok {
-				if near := includeNearMiss(currentEntity, seg); near != "" {
-					return nil, i18n.NewError(reasonUnknownIncludeHint, map[string]any{"include": strconv.Quote(path), "segment": strconv.Quote(seg), "entity": strconv.Quote(currentEntity.GetName()), "suggestion": strconv.Quote(near)})
-				}
-				return nil, i18n.NewError(reasonUnknownInclude, map[string]any{"include": strconv.Quote(path), "segment": strconv.Quote(seg), "entity": strconv.Quote(currentEntity.GetName())})
-			}
-			target, err := entity.ResolveTarget(registry, ent, rel.Entity)
-			if err != nil {
-				return nil, i18n.Wrap(reasonIncludeUnregistered, err, map[string]any{"include": strconv.Quote(path), "relation": strconv.Quote(seg), "entity": strconv.Quote(rel.Entity)})
-			}
-			if err := entity.CheckRelationKeys(currentEntity, rel, target); err != nil {
-				return nil, i18n.Wrap(reasonIncludeCompositeKey, err, map[string]any{"include": strconv.Quote(path)})
-			}
-			node, exists := siblingMap[seg]
-			if !exists {
-				node = &IncludeNode{
-					Name:        seg,
-					Relation:    rel,
-					Target:      target,
-					childMap:    map[string]*IncludeNode{},
-					scopedNodes: map[string]*IncludeNode{},
-				}
-				if rel.Type == entity.RelManyToMany {
-					pivot, err := entity.PivotEntity(registry, currentEntity, rel.Through)
-					if err != nil {
-						return nil, i18n.Wrap(reasonIncludePivot, err, map[string]any{"include": strconv.Quote(path)})
-					}
-					node.Pivot = pivot
-				}
-				siblingMap[seg] = node
-				*siblings = append(*siblings, node)
-			}
-			var parsed []filter.ParsedFilter
-			if filterClause != "" {
-				parsed, err = parseScopedFilters(filterClause, entity.ValueFields(registry, target), path)
-				if err != nil {
-					return nil, err
-				}
-			}
-			key := scopedClauseKey(parsed)
-			next, seen := node.scopedNodes[key]
-			if !seen {
-				next = node
-				if exists {
-					next = &IncludeNode{
-						Name:     seg,
-						Relation: rel,
-						Target:   target,
-						Pivot:    node.Pivot,
-						childMap: map[string]*IncludeNode{},
-					}
-					*siblings = append(*siblings, next)
-				}
-				next.Filters = parsed
-				node.scopedNodes[key] = next
-			}
-			siblings = &next.Children
-			siblingMap = next.childMap
-			currentEntity = target
+		if err := parseIncludePath(path, ent, registry, &roots, rootMap); err != nil {
+			return nil, err
 		}
 	}
 	return roots, nil
+}
+
+func parseIncludePath(path string, ent *entity.Entity, registry entity.Registry, roots *[]*IncludeNode, rootMap map[string]*IncludeNode) error {
+	segments := splitIncludeDelim(path, '.')
+	if len(segments) == 0 {
+		return nil
+	}
+	if len(segments) > maxIncludeDepth {
+		return i18n.NewError(reasonIncludeTooDeep, map[string]any{"include": strconv.Quote(path), "depth": len(segments), "max": maxIncludeDepth})
+	}
+	siblings, siblingMap, cur := roots, rootMap, ent
+	for _, segRaw := range segments {
+		next, err := resolveIncludeSegment(path, ent, cur, registry, segRaw, siblings, siblingMap)
+		if err != nil {
+			return err
+		}
+		siblings, siblingMap, cur = &next.Children, next.childMap, next.Target
+	}
+	return nil
+}
+
+func resolveIncludeSegment(path string, root, cur *entity.Entity, registry entity.Registry, segRaw string, siblings *[]*IncludeNode, siblingMap map[string]*IncludeNode) (*IncludeNode, error) {
+	seg, filterClause := splitSegmentFilter(segRaw)
+	rel, target, err := resolveIncludeRelation(path, root, cur, registry, seg)
+	if err != nil {
+		return nil, err
+	}
+	node, exists, err := ensureIncludeNode(path, cur, registry, seg, rel, target, siblings, siblingMap)
+	if err != nil {
+		return nil, err
+	}
+	var parsed []filter.ParsedFilter
+	if filterClause != "" {
+		if parsed, err = parseScopedFilters(filterClause, entity.ValueFields(registry, target), path); err != nil {
+			return nil, err
+		}
+	}
+	key := scopedClauseKey(parsed)
+	if next, seen := node.scopedNodes[key]; seen {
+		return next, nil
+	}
+	next := node
+	if exists {
+		next = &IncludeNode{Name: seg, Relation: rel, Target: target, Pivot: node.Pivot, childMap: map[string]*IncludeNode{}}
+		*siblings = append(*siblings, next)
+	}
+	next.Filters = parsed
+	node.scopedNodes[key] = next
+	return next, nil
+}
+
+func resolveIncludeRelation(path string, root, cur *entity.Entity, registry entity.Registry, seg string) (entity.Relation, *entity.Entity, error) {
+	rel, ok := relationByName(cur, seg)
+	if !ok {
+		params := map[string]any{"include": strconv.Quote(path), "segment": strconv.Quote(seg), "entity": strconv.Quote(cur.GetName())}
+		if near := includeNearMiss(cur, seg); near != "" {
+			params["suggestion"] = strconv.Quote(near)
+			return entity.Relation{}, nil, i18n.NewError(reasonUnknownIncludeHint, params)
+		}
+		return entity.Relation{}, nil, i18n.NewError(reasonUnknownInclude, params)
+	}
+	target, err := entity.ResolveTarget(registry, root, rel.Entity)
+	if err != nil {
+		return entity.Relation{}, nil, i18n.Wrap(reasonIncludeUnregistered, err, map[string]any{"include": strconv.Quote(path), "relation": strconv.Quote(seg), "entity": strconv.Quote(rel.Entity)})
+	}
+	if err := entity.CheckRelationKeys(cur, rel, target); err != nil {
+		return entity.Relation{}, nil, i18n.Wrap(reasonIncludeCompositeKey, err, map[string]any{"include": strconv.Quote(path)})
+	}
+	return rel, target, nil
+}
+
+func ensureIncludeNode(path string, cur *entity.Entity, registry entity.Registry, seg string, rel entity.Relation, target *entity.Entity, siblings *[]*IncludeNode, siblingMap map[string]*IncludeNode) (*IncludeNode, bool, error) {
+	if node, exists := siblingMap[seg]; exists {
+		return node, true, nil
+	}
+	node := &IncludeNode{Name: seg, Relation: rel, Target: target, childMap: map[string]*IncludeNode{}, scopedNodes: map[string]*IncludeNode{}}
+	if rel.Type == entity.RelManyToMany {
+		pivot, err := entity.PivotEntity(registry, cur, rel.Through)
+		if err != nil {
+			return nil, false, i18n.Wrap(reasonIncludePivot, err, map[string]any{"include": strconv.Quote(path)})
+		}
+		node.Pivot = pivot
+	}
+	siblingMap[seg] = node
+	*siblings = append(*siblings, node)
+	return node, false, nil
 }
 
 // splitSegmentFilter splits "rel(filter=val)" into ("rel", "filter=val").
@@ -209,8 +214,7 @@ func splitSegmentFilter(seg string) (name, filter string) {
 // splitIncludeDelim splits s on sep outside parentheses.
 func splitIncludeDelim(s string, sep byte) []string {
 	var out []string
-	depth := 0
-	start := 0
+	depth, start := 0, 0
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
 		case '(':
@@ -234,86 +238,111 @@ func splitIncludeDelim(s string, sep byte) []string {
 	return out
 }
 
-// parseScopedFilters parses "status=published,body_like=foo" with the
-// top-level suffix operators; nil fields accepts every name.
-func parseScopedFilters(raw string, fields []schema.Field, pathForErrors string) ([]filter.ParsedFilter, error) {
-	knownField := map[string]bool{}
-	colType := map[string]schema.FieldType{}
-	var noQueryField map[string]bool
-	wireAlias := map[string]string{}
+type scopedFieldIndex struct {
+	hasFields bool
+	known     map[string]bool
+	noQuery   map[string]bool
+	colType   map[string]schema.FieldType
+	wireAlias map[string]string
+}
+
+func buildScopedFieldIndex(fields []schema.Field) scopedFieldIndex {
+	idx := scopedFieldIndex{
+		hasFields: fields != nil,
+		known:     map[string]bool{},
+		noQuery:   map[string]bool{},
+		colType:   map[string]schema.FieldType{},
+		wireAlias: map[string]string{},
+	}
 	for _, f := range fields {
-		if f.NoQuery && !f.Hidden {
-			if noQueryField == nil {
-				noQueryField = map[string]bool{}
-			}
-			noQueryField[f.Name] = true
+		if f.Hidden {
+			continue
+		}
+		if f.NoQuery {
+			idx.noQuery[f.Name] = true
 			if f.WireName != "" && f.WireName != f.Name {
-				noQueryField[f.WireName] = true
+				idx.noQuery[f.WireName] = true
 			}
 			continue
 		}
-		if !f.Hidden {
-			knownField[f.Name] = true
-			colType[f.Name] = f.Type
-			if f.WireName != "" && f.WireName != f.Name {
-				knownField[f.WireName] = true
-				wireAlias[f.WireName] = f.Name
-			}
+		idx.known[f.Name] = true
+		idx.colType[f.Name] = f.Type
+		if f.WireName != "" && f.WireName != f.Name {
+			idx.known[f.WireName] = true
+			idx.wireAlias[f.WireName] = f.Name
 		}
 	}
+	return idx
+}
+
+// parseScopedFilters parses "status=published,body_like=foo" with the
+// top-level suffix operators; nil fields accepts every name.
+func parseScopedFilters(raw string, fields []schema.Field, pathForErrors string) ([]filter.ParsedFilter, error) {
+	idx := buildScopedFieldIndex(fields)
 	var out []filter.ParsedFilter
 	for kv := range strings.SplitSeq(raw, ",") {
 		kv = strings.TrimSpace(kv)
 		if kv == "" {
 			continue
 		}
-		eq := strings.IndexByte(kv, '=')
-		if eq < 0 {
-			return nil, i18n.NewError(reasonScopedMissingEq, map[string]any{"include": strconv.Quote(pathForErrors), "filter": strconv.Quote(kv)})
-		}
-		key, value := kv[:eq], kv[eq+1:]
-		named := func(n string) bool { return knownField[n] || noQueryField[n] }
-		if fields == nil {
-			named = func(n string) bool { return n != key }
-		}
-		field, op, _, err := filter.ReadKey(key, named)
+		parsed, err := parseScopedFilterTerm(kv, idx, pathForErrors)
 		if err != nil {
+			return nil, err
+		}
+		out = append(out, parsed...)
+	}
+	return out, nil
+}
+
+func parseScopedFilterTerm(kv string, idx scopedFieldIndex, pathForErrors string) ([]filter.ParsedFilter, error) {
+	key, value, ok := strings.Cut(kv, "=")
+	if !ok {
+		return nil, i18n.NewError(reasonScopedMissingEq, map[string]any{"include": strconv.Quote(pathForErrors), "filter": strconv.Quote(kv)})
+	}
+	named := func(n string) bool { return idx.known[n] || idx.noQuery[n] }
+	if !idx.hasFields {
+		named = func(n string) bool { return n != key }
+	}
+	field, op, _, err := filter.ReadKey(key, named)
+	if err != nil {
+		return nil, i18n.Wrap(reasonScopedFilter, err, map[string]any{"include": strconv.Quote(pathForErrors)})
+	}
+	if idx.noQuery[field] {
+		return nil, i18n.NewError(reasonScopedNotFilterable, map[string]any{"include": strconv.Quote(pathForErrors), "field": strconv.Quote(field)})
+	}
+	if idx.hasFields && !idx.known[field] {
+		return nil, i18n.NewError(reasonScopedUnknownField, map[string]any{"include": strconv.Quote(pathForErrors), "field": strconv.Quote(field)})
+	}
+	sent := field
+	if col, ok := idx.wireAlias[field]; ok {
+		field = col
+	}
+	if idx.hasFields {
+		if err := filter.CheckOpType(sent, op, idx.colType[field]); err != nil {
 			return nil, i18n.Wrap(reasonScopedFilter, err, map[string]any{"include": strconv.Quote(pathForErrors)})
 		}
-		if noQueryField[field] {
-			return nil, i18n.NewError(reasonScopedNotFilterable, map[string]any{"include": strconv.Quote(pathForErrors), "field": strconv.Quote(field)})
+	}
+	return buildScopedFilterValues(key, sent, field, op, value, idx.colType[field], pathForErrors)
+}
+
+func buildScopedFilterValues(key, sent, field string, op filter.FilterOp, value string, colType schema.FieldType, pathForErrors string) ([]filter.ParsedFilter, error) {
+	if op != filter.OpIn {
+		pf, err := scopedTyped(filter.ParsedFilter{Field: sent, Op: op, Value: value}, field, colType, pathForErrors)
+		if err != nil {
+			return nil, err
 		}
-		if fields != nil && !knownField[field] {
-			return nil, i18n.NewError(reasonScopedUnknownField, map[string]any{"include": strconv.Quote(pathForErrors), "field": strconv.Quote(field)})
+		return []filter.ParsedFilter{pf}, nil
+	}
+	if n := strings.Count(value, "|") + 1; n > maxScopedINEntries {
+		return nil, i18n.NewError(reasonScopedInListOverCap, map[string]any{"include": strconv.Quote(pathForErrors), "field": strconv.Quote(field), "count": n, "max": maxScopedINEntries})
+	}
+	var out []filter.ParsedFilter
+	for v := range strings.SplitSeq(value, "|") {
+		pf, err := scopedTyped(filter.ParsedFilter{Field: sent, Op: filter.OpIn, Value: v}, field, colType, pathForErrors)
+		if err != nil {
+			return nil, err
 		}
-		sent := field
-		if col, ok := wireAlias[field]; ok {
-			field = col
-		}
-		if fields != nil {
-			if err := filter.CheckOpType(sent, op, colType[field]); err != nil {
-				return nil, i18n.Wrap(reasonScopedFilter, err, map[string]any{"include": strconv.Quote(pathForErrors)})
-			}
-		}
-		if op == filter.OpIn {
-			if n := strings.Count(value, "|") + 1; n > maxScopedINEntries {
-				return nil, i18n.NewError(reasonScopedInListOverCap, map[string]any{"include": strconv.Quote(pathForErrors), "field": strconv.Quote(field), "count": n, "max": maxScopedINEntries})
-			}
-			vals := strings.SplitSeq(value, "|")
-			for v := range vals {
-				pf, err := scopedTyped(filter.ParsedFilter{Field: sent, Op: filter.OpIn, Value: v}, field, colType[field], pathForErrors)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, pf.InList(key))
-			}
-		} else {
-			pf, err := scopedTyped(filter.ParsedFilter{Field: sent, Op: op, Value: value}, field, colType[field], pathForErrors)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, pf)
-		}
+		out = append(out, pf.InList(key))
 	}
 	return out, nil
 }
@@ -362,7 +391,7 @@ func includeNearMiss(ent *entity.Entity, seg string) string {
 // or a child hook's refusal, 403 for an unreadable target, else 500.
 func writeIncludeError(w http.ResponseWriter, r *http.Request, surface string, err error) {
 	if errors.Is(err, errIncludeBudget) {
-		writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
+		writeBadQuery(w, r, err)
 		return
 	}
 	if forbidden, ok := errors.AsType[*includeForbiddenError](err); ok {
@@ -373,8 +402,7 @@ func writeIncludeError(w http.ResponseWriter, r *http.Request, surface string, e
 		writeErrJSON(w, r, http.StatusBadRequest, refused.err, i18n.Phrase{})
 		return
 	}
-	logf("crud: %s include failed: %v", surface, err)
-	writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+	writeInternalError(w, r, "crud: %s include failed: %v", surface, err)
 }
 
 // applyIncludeTree loads the include forest onto rows, which carry wire
@@ -442,13 +470,12 @@ func (ch *CrudHandler) attachIncludeNodes(rows []map[string]any, parentKey []str
 		}
 		bucket := loaded[id]
 		for _, node := range nodes {
-			outKey := ch.convertKey(node.Relation.Name)
 			val, present := bucket[node.Relation.Name]
 			out, err := ch.formatRelationValueDeep(node.Relation, trees[node.Relation.Name], val, present, converted, budget)
 			if err != nil {
 				return err
 			}
-			row[outKey] = out
+			row[ch.convertKey(node.Relation.Name)] = out
 		}
 	}
 	return nil
@@ -494,28 +521,32 @@ func dedupeRepeatedRelations(nodes []*IncludeNode, loaded map[string]map[string]
 			continue
 		}
 		done[name] = true
-		key := node.Target.KeyColumns()
-		for _, bucket := range loaded {
-			var children []map[string]any
-			switch v := bucket[name].(type) {
-			case []map[string]any:
-				children = v
-			default:
-				continue
-			}
-			seen := make(map[string]bool, len(children))
-			kept := make([]map[string]any, 0, len(children))
-			for _, child := range children {
-				if id, ok := rawRowKey(child, key); ok {
-					if seen[id] {
-						continue
-					}
-					seen[id] = true
-				}
-				kept = append(kept, child)
-			}
-			bucket[name] = kept
+		dedupeLoadedRelation(loaded, name, node.Target.KeyColumns())
+	}
+}
+
+func dedupeLoadedRelation(loaded map[string]map[string]any, name string, key []string) {
+	for _, bucket := range loaded {
+		raw, present := bucket[name]
+		if !present {
+			continue
 		}
+		children, ok := raw.([]map[string]any)
+		if !ok {
+			continue
+		}
+		seen := make(map[string]bool, len(children))
+		kept := make([]map[string]any, 0, len(children))
+		for _, child := range children {
+			if id, ok := rawRowKey(child, key); ok {
+				if seen[id] {
+					continue
+				}
+				seen[id] = true
+			}
+			kept = append(kept, child)
+		}
+		bucket[name] = kept
 	}
 }
 
@@ -525,41 +556,49 @@ func (ch *CrudHandler) recurseIncludeChildren(ctx context.Context, nodes []*Incl
 		if len(node.Children) == 0 || node.Target == nil {
 			continue
 		}
-		nestedRows := gatherLoadedRows(loaded, node.Relation.Name)
-		if len(nestedRows) == 0 {
-			continue
-		}
-		if err := ch.recurseLoadOnRawRows(ctx, node.Target, node.Children, nestedRows, budget); err != nil {
-			return err
+		if nestedRows := gatherLoadedRows(loaded, node.Relation.Name); len(nestedRows) > 0 {
+			if err := ch.recurseLoadOnRawRows(ctx, node.Target, node.Children, nestedRows, budget); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+func appendUniqueMaps(v any, seen map[uintptr]bool, out []map[string]any) []map[string]any {
+	add := func(m map[string]any) {
+		if m == nil {
+			return
+		}
+		if p := reflect.ValueOf(m).Pointer(); !seen[p] {
+			seen[p] = true
+			out = append(out, m)
+		}
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		add(x)
+	case []map[string]any:
+		for _, m := range x {
+			add(m)
+		}
+	case []any:
+		for _, e := range x {
+			if m, ok := e.(map[string]any); ok {
+				add(m)
+			}
+		}
+	}
+	return out
 }
 
 // gatherLoadedRows flattens the rows loaded under relName, each map once.
 func gatherLoadedRows(loaded map[string]map[string]any, relName string) []map[string]any {
 	var out []map[string]any
 	seen := map[uintptr]bool{}
-	add := func(m map[string]any) {
-		id := reflect.ValueOf(m).Pointer()
-		if seen[id] {
-			return
-		}
-		seen[id] = true
-		out = append(out, m)
-	}
 	for _, bucket := range loaded {
-		v, ok := bucket[relName]
-		if !ok {
-			continue
-		}
-		switch x := v.(type) {
-		case map[string]any:
-			add(x)
-		case []map[string]any:
-			for _, m := range x {
-				add(m)
-			}
+		if v, ok := bucket[relName]; ok {
+			out = appendUniqueMaps(v, seen, out)
 		}
 	}
 	return out
@@ -569,13 +608,14 @@ func gatherLoadedRows(loaded map[string]map[string]any, relName string) []map[st
 func collectRowKeys(rows []map[string]any, cols []string, names func(string) string) []string {
 	out := make([]string, 0, len(rows))
 	for _, row := range rows {
+		var id string
+		var ok bool
 		if names == nil {
-			if id, ok := rawRowKey(row, cols); ok {
-				out = append(out, id)
-			}
-			continue
+			id, ok = rawRowKey(row, cols)
+		} else {
+			id, ok = entity.RowKey(row, cols, names)
 		}
-		if id, ok := entity.RowKey(row, cols, names); ok {
+		if ok {
 			out = append(out, id)
 		}
 	}
@@ -598,26 +638,16 @@ func rawRowKey(row map[string]any, cols []string) (string, bool) {
 }
 
 func rawRelationValue(rel entity.Relation, val any, present bool) any {
-	switch rel.Type {
-	case entity.RelHasMany, entity.RelManyToMany:
-		if !present {
-			return []map[string]any{}
+	if rel.Type == entity.RelHasMany || rel.Type == entity.RelManyToMany {
+		if slice, ok := val.([]map[string]any); present && ok {
+			return slice
 		}
-		slice, ok := val.([]map[string]any)
-		if !ok {
-			return []map[string]any{}
-		}
-		return slice
-	default:
-		if !present {
-			return nil
-		}
-		m, ok := val.(map[string]any)
-		if !ok {
-			return nil
-		}
+		return []map[string]any{}
+	}
+	if m, ok := val.(map[string]any); present && ok {
 		return m
 	}
+	return nil
 }
 
 // convTree converts one include hop's keys, with the trees of the hops
@@ -648,10 +678,8 @@ func (ch *CrudHandler) hopTree(target *entity.Entity) *convTree {
 func (ch *CrudHandler) includeConvTrees(nodes []*IncludeNode) map[string]*convTree {
 	out := map[string]*convTree{}
 	for _, node := range nodes {
-		var t *convTree
-		if node.Target != nil {
-			t = ch.hopTree(node.Target)
-		} else {
+		t := ch.hopTree(node.Target)
+		if node.Target == nil {
 			t = ch.hopTreeFor(node.Relation.Entity)
 		}
 		t.children = ch.includeConvTrees(node.Children)
@@ -668,9 +696,9 @@ func mergeConvTree(dst, src *convTree) {
 	for k, v := range src.children {
 		if d, ok := dst.children[k]; ok {
 			mergeConvTree(d, v)
-			continue
+		} else {
+			dst.children[k] = v
 		}
-		dst.children[k] = v
 	}
 }
 
@@ -680,38 +708,12 @@ func (ch *CrudHandler) formatRelationValueDeep(rel entity.Relation, tree *convTr
 	if tree == nil {
 		tree = ch.hopTreeFor(rel.Entity)
 	}
-	switch rel.Type {
-	case entity.RelHasMany, entity.RelManyToMany:
-		if !present {
-			return []map[string]any{}, nil
-		}
-		slice, ok := val.([]map[string]any)
-		if !ok {
-			return []map[string]any{}, nil
-		}
-		out := make([]map[string]any, len(slice))
-		for i, m := range slice {
-			c, _, err := ch.deepConvertMap(m, tree, converted, budget)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = c.(map[string]any)
-		}
-		return out, nil
-	default:
-		if !present {
-			return nil, nil
-		}
-		m, ok := val.(map[string]any)
-		if !ok {
-			return nil, nil
-		}
-		c, _, err := ch.deepConvertMap(m, tree, converted, budget)
-		if err != nil {
-			return nil, err
-		}
-		return c.(map[string]any), nil
+	raw := rawRelationValue(rel, val, present)
+	if raw == nil {
+		return nil, nil
 	}
+	c, _, err := ch.deepConvertMap(raw, tree, converted, budget)
+	return c, err
 }
 
 // deepConvertMap converts every map key under v with tree, memoised by map
@@ -723,38 +725,7 @@ func (ch *CrudHandler) deepConvertMap(v any, tree *convTree, converted map[uintp
 	}
 	switch x := v.(type) {
 	case map[string]any:
-		id := reflect.ValueOf(x).Pointer()
-		if prev, ok := converted[id]; ok {
-			if err := budget.spend(prev.nodes); err != nil {
-				return nil, 0, err
-			}
-			return prev.out, prev.nodes, nil
-		}
-		if err := budget.spend(1); err != nil {
-			return nil, 0, err
-		}
-		out := make(map[string]any, len(x))
-		entry := &convertedSubtree{out: out, nodes: 1}
-		converted[id] = entry
-		total := 1
-		for k, val := range x {
-			if tree.documents[k] {
-				out[tree.conv(k)] = val
-				continue
-			}
-			sub := tree
-			if child, ok := tree.children[k]; ok {
-				sub = child
-			}
-			c, n, err := ch.deepConvertMap(val, sub, converted, budget)
-			if err != nil {
-				return nil, 0, err
-			}
-			total += n
-			out[tree.conv(k)] = c
-		}
-		entry.nodes = total
-		return out, total, nil
+		return ch.deepConvertObject(x, tree, converted, budget)
 	case []map[string]any:
 		out := make([]map[string]any, len(x))
 		total := 0
@@ -770,8 +741,8 @@ func (ch *CrudHandler) deepConvertMap(v any, tree *convTree, converted map[uintp
 	case []any:
 		out := make([]any, len(x))
 		total := 0
-		for i, v := range x {
-			c, n, err := ch.deepConvertMap(v, tree, converted, budget)
+		for i, item := range x {
+			c, n, err := ch.deepConvertMap(item, tree, converted, budget)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -784,27 +755,59 @@ func (ch *CrudHandler) deepConvertMap(v any, tree *convTree, converted map[uintp
 	}
 }
 
+func (ch *CrudHandler) deepConvertObject(x map[string]any, tree *convTree, converted map[uintptr]*convertedSubtree, budget *includeBudget) (any, int, error) {
+	id := reflect.ValueOf(x).Pointer()
+	if prev, ok := converted[id]; ok {
+		if err := budget.spend(prev.nodes); err != nil {
+			return nil, 0, err
+		}
+		return prev.out, prev.nodes, nil
+	}
+	if err := budget.spend(1); err != nil {
+		return nil, 0, err
+	}
+	out := make(map[string]any, len(x))
+	entry := &convertedSubtree{out: out, nodes: 1}
+	converted[id] = entry
+	total := 1
+	for k, val := range x {
+		if tree.documents[k] {
+			out[tree.conv(k)] = val
+			continue
+		}
+		sub := tree
+		if child, ok := tree.children[k]; ok {
+			sub = child
+		}
+		c, n, err := ch.deepConvertMap(val, sub, converted, budget)
+		if err != nil {
+			return nil, 0, err
+		}
+		total += n
+		out[tree.conv(k)] = c
+	}
+	entry.nodes = total
+	return out, total, nil
+}
+
 // applyRelatedScope prepends the target's owner and tenant predicates to
 // node.Filters.
 func applyRelatedScope(ctx context.Context, node *IncludeNode) {
-	if node == nil || node.Target == nil {
-		return
+	if node != nil && node.Target != nil {
+		node.Filters = append(eagerScopeFilters(ctx, node.Target), node.Filters...)
 	}
-	node.Filters = append(eagerScopeFilters(ctx, node.Target), node.Filters...)
 }
 
 func applyPivotScope(ctx context.Context, node *IncludeNode, reg entity.Registry) {
-	if node == nil || node.Pivot == nil {
-		return
+	if node != nil && node.Pivot != nil {
+		node.PivotScopes = pivotScopes(ctx, node.Pivot, reg)
 	}
-	node.PivotScopes = pivotScopes(ctx, node.Pivot, reg)
 }
 
 func applyRelatedReadScope(ctx context.Context, node *IncludeNode, reg entity.Registry) {
-	if node == nil || node.Target == nil {
-		return
+	if node != nil && node.Target != nil {
+		node.ReadScopes = readScopeFilters(ctx, node.Target, reg)
 	}
-	node.ReadScopes = readScopeFilters(ctx, node.Target, reg)
 }
 
 // hopTreeFor is the converter tree of the entity targetName resolves to
@@ -862,9 +865,8 @@ func (ch *CrudHandler) checkIncludeReadable(ctx context.Context, nodes []*Includ
 		if node == nil || node.Target == nil {
 			continue
 		}
-		target := ch.forEntity(node.Target)
-		if !target.relationReachable(ctx, "read") || !target.canReadEntityGate(ctx) {
-			return &includeForbiddenError{Entity: node.Target.GetName()}
+		if err := ch.checkPivotReadable(ctx, node.Target); err != nil {
+			return err
 		}
 		if err := ch.checkPivotReadable(ctx, node.Pivot); err != nil {
 			return err
@@ -878,13 +880,13 @@ func (ch *CrudHandler) checkIncludeReadable(ctx context.Context, nodes []*Includ
 
 // checkPivotReadable refuses a registered join entity the caller may not
 // read; nil passes.
-func (ch *CrudHandler) checkPivotReadable(ctx context.Context, pivot *entity.Entity) error {
-	if pivot == nil {
+func (ch *CrudHandler) checkPivotReadable(ctx context.Context, ent *entity.Entity) error {
+	if ent == nil {
 		return nil
 	}
-	probe := ch.forEntity(pivot)
+	probe := ch.forEntity(ent)
 	if !probe.relationReachable(ctx, "read") || !probe.canReadEntityGate(ctx) {
-		return &includeForbiddenError{Entity: pivot.GetName()}
+		return &includeForbiddenError{Entity: ent.GetName()}
 	}
 	return nil
 }

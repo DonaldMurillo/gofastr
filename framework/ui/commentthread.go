@@ -2,8 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -42,10 +40,7 @@ func CommentThread(cfg CommentThreadConfig) render.HTML {
 	if attrs == nil {
 		attrs = html.Attrs{}
 	}
-	cls := "fui-comment-thread"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-comment-thread", cfg.Class)
 	attrs["class"] = cls
 	attrs["aria-label"] = cfg.Label
 	if _, set := attrs["role"]; !set {
@@ -100,68 +95,18 @@ func commentItems(cs []Comment) (out []render.HTML, held bool) {
 	return out, held
 }
 
-var commentThreadStyle = registry.RegisterStyle("ui-comment-thread", commentThreadCSS)
-
-func commentThreadCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-comment-thread"] {
-  container-type: inline-size;
-  display: grid;
-  gap: var(--ui-comment-thread-gap, var(--spacing-lg, 16px));
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  min-width: 0;
-}
-[data-cui-comp="ui-comment-thread"] .fui-comment-thread__item {
-  min-width: 0;
-}
-[data-cui-comp="ui-comment-thread"] .fui-comment-thread__comment {
-  display: grid;
-  gap: var(--spacing-xs, 2px);
-  min-width: 0;
-}
-[data-cui-comp="ui-comment-thread"] .fui-comment-thread__byline {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm, 0.875rem);
-  line-height: var(--leading-snug, 1.4);
-}
-[data-cui-comp="ui-comment-thread"] .fui-comment-thread__byline a {
-  color: inherit;
-  text-decoration: none;
-}
-[data-cui-comp="ui-comment-thread"] .fui-comment-thread__byline a:hover {
-  color: var(--color-text);
-  text-decoration: underline;
-}
-[data-cui-comp="ui-comment-thread"] .fui-comment-thread__body {
-  color: var(--color-text);
-  line-height: var(--leading-normal, 1.5);
-  overflow-wrap: anywhere;
-}
-[data-cui-comp="ui-comment-thread"] .fui-comment-thread__body p {
-  margin: 0;
-}
-[data-cui-comp="ui-comment-thread"] .fui-comment-thread__body p + p {
-  margin-block-start: var(--spacing-sm, 4px);
-}
-[data-cui-comp="ui-comment-thread"] .fui-comment-thread__body a {
-  color: var(--color-primary);
-}
-[data-cui-comp="ui-comment-thread"] .fui-comment-thread__replies {
-  display: grid;
-  gap: var(--ui-comment-thread-gap, var(--spacing-lg, 16px));
-  margin: 0;
-  margin-block-start: var(--ui-comment-thread-gap, var(--spacing-lg, 16px));
-  padding: 0;
-  padding-inline-start: var(--ui-comment-thread-indent, var(--spacing-lg, 16px));
-  border-inline-start: var(--stroke-thin, 1px) solid var(--color-border);
-  list-style: none;
-  min-width: 0;
-}
+var commentThreadStyle = registerStaticStyle("ui-comment-thread", `[data-cui-comp="ui-comment-thread"] { container-type: inline-size; display: grid; gap: var(--ui-comment-thread-gap, var(--spacing-lg, 16px)); margin: 0; padding: 0; list-style: none; min-width: 0; }
+[data-cui-comp="ui-comment-thread"] .fui-comment-thread__item { min-width: 0; }
+[data-cui-comp="ui-comment-thread"] .fui-comment-thread__comment { display: grid; gap: var(--spacing-xs, 2px); min-width: 0; }
+[data-cui-comp="ui-comment-thread"] .fui-comment-thread__byline { color: var(--color-text-muted); font-size: var(--text-sm, 0.875rem); line-height: var(--leading-snug, 1.4); }
+[data-cui-comp="ui-comment-thread"] .fui-comment-thread__byline a { color: inherit; text-decoration: none; }
+[data-cui-comp="ui-comment-thread"] .fui-comment-thread__byline a:hover { color: var(--color-text); text-decoration: underline; }
+[data-cui-comp="ui-comment-thread"] .fui-comment-thread__body { color: var(--color-text); line-height: var(--leading-normal, 1.5); overflow-wrap: anywhere; }
+[data-cui-comp="ui-comment-thread"] .fui-comment-thread__body p { margin: 0; }
+[data-cui-comp="ui-comment-thread"] .fui-comment-thread__body p + p { margin-block-start: var(--spacing-sm, 4px); }
+[data-cui-comp="ui-comment-thread"] .fui-comment-thread__body a { color: var(--color-primary); }
+[data-cui-comp="ui-comment-thread"] .fui-comment-thread__replies { display: grid; gap: var(--ui-comment-thread-gap, var(--spacing-lg, 16px)); margin: 0; margin-block-start: var(--ui-comment-thread-gap, var(--spacing-lg, 16px)); padding: 0; padding-inline-start: var(--ui-comment-thread-indent, var(--spacing-lg, 16px)); border-inline-start: var(--stroke-thin, 1px) solid var(--color-border); list-style: none; min-width: 0; }
 @container (max-width: 30rem) {
-  [data-cui-comp="ui-comment-thread"] .fui-comment-thread__replies {
-    padding-inline-start: var(--ui-comment-thread-indent-compact, var(--spacing-sm, 4px));
-  }
+  [data-cui-comp="ui-comment-thread"] .fui-comment-thread__replies { padding-inline-start: var(--ui-comment-thread-indent-compact, var(--spacing-sm, 4px)); }
 }
-`
-}
+`)

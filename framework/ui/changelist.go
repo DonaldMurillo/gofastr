@@ -4,8 +4,6 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -36,10 +34,7 @@ func ChangeList(cfg ChangeListConfig) render.HTML {
 	if len(cfg.Changes) == 0 {
 		panic("ui: ChangeList requires at least one Change")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	from := i18nui.ChangeFrom.Text(ctx)
 	to := i18nui.ChangeTo.Text(ctx)
 	own := func(tag, class string, kids ...render.HTML) render.HTML {
@@ -70,10 +65,7 @@ func ChangeList(cfg ChangeListConfig) render.HTML {
 	if attrs == nil {
 		attrs = html.Attrs{}
 	}
-	cls := "fui-change-list"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-change-list", cfg.Class)
 	attrs["class"] = cls
 	if cfg.ID != "" {
 		attrs["id"] = cfg.ID
@@ -81,44 +73,10 @@ func ChangeList(cfg ChangeListConfig) render.HTML {
 	return changeListStyle.WrapHTML(render.Tag("ul", attrs, items...))
 }
 
-var changeListStyle = registry.RegisterStyle("ui-change-list", changeListCSS)
-
-func changeListCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-change-list"] {
-  display: grid;
-  gap: var(--spacing-xs, 2px);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  /* In a table cell that scrolls, min-content would wrap every word
-     onto its own line; hold a readable width instead. */
-  min-width: var(--ui-change-list-min-width, 14rem);
-  font-size: var(--text-sm, 0.875rem);
-  line-height: var(--leading-normal, 1.5);
-}
-[data-cui-comp="ui-change-list"] .fui-change-list__item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--spacing-xs, 2px) var(--spacing-sm, 4px);
-  min-width: 0;
-}
-[data-cui-comp="ui-change-list"] .fui-change-list__label {
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text);
-}
-[data-cui-comp="ui-change-list"] .fui-change-list__from {
-  color: var(--color-text-muted);
-  text-decoration: line-through;
-  overflow-wrap: anywhere;
-}
-[data-cui-comp="ui-change-list"] .fui-change-list__arrow {
-  color: var(--color-text-subtle, var(--color-text-muted));
-}
-[data-cui-comp="ui-change-list"] .fui-change-list__to {
-  color: var(--color-text);
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-`
-}
+var changeListStyle = registerStaticStyle("ui-change-list", `[data-cui-comp="ui-change-list"] { display: grid; gap: var(--spacing-xs, 2px); margin: 0; padding: 0; list-style: none; min-width: var(--ui-change-list-min-width, 14rem); font-size: var(--text-sm, 0.875rem); line-height: var(--leading-normal, 1.5); }
+[data-cui-comp="ui-change-list"] .fui-change-list__item { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--spacing-xs, 2px) var(--spacing-sm, 4px); min-width: 0; }
+[data-cui-comp="ui-change-list"] .fui-change-list__label { font-weight: var(--font-weight-medium); color: var(--color-text); }
+[data-cui-comp="ui-change-list"] .fui-change-list__from { color: var(--color-text-muted); text-decoration: line-through; overflow-wrap: anywhere; }
+[data-cui-comp="ui-change-list"] .fui-change-list__arrow { color: var(--color-text-subtle, var(--color-text-muted)); }
+[data-cui-comp="ui-change-list"] .fui-change-list__to { color: var(--color-text); text-decoration: none; overflow-wrap: anywhere; }
+`)

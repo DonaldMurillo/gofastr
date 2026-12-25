@@ -2,8 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -51,18 +49,5 @@ func ConditionalField(cfg ConditionalFieldConfig) render.HTML {
 		cfg.Children...))
 }
 
-var conditionalFieldStyle = registry.RegisterStyle("ui-conditional-field", conditionalFieldCSS)
-
-func conditionalFieldCSS(_ style.Theme) string {
-	return `.fui-when {
-  display: grid;
-  gap: var(--spacing-md, 8px);
-}
-/* The platform's hidden attribute already means display:none; this
-   restates it on the class so a sheet that re-displayed the region
-   for layout could not un-hide what the module hid — the hiding is
-   the strongest fact on the element. */
-.fui-when[hidden] {
-  display: none;
-}`
-}
+var conditionalFieldStyle = registerStaticStyle("ui-conditional-field", `.fui-when { display: grid; gap: var(--spacing-md, 8px); }
+.fui-when[hidden] { display: none; }`)

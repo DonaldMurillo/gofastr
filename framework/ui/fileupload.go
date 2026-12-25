@@ -5,8 +5,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -48,10 +46,7 @@ func FileUpload(cfg FileUploadConfig) render.HTML {
 	if id == "" {
 		id = cfg.Name
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	prompt := i18nui.FileUploadDrop.Text(ctx)
 	if !cfg.Multiple {
 		prompt = i18nui.FileUploadDropSingle.Text(ctx)
@@ -88,10 +83,7 @@ func FileUpload(cfg FileUploadConfig) render.HTML {
 		}, render.Text(cfg.Error)))
 	}
 
-	cls := "fui-upload-field"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-upload-field", cfg.Class)
 	attrs := map[string]string{}
 	for k, v := range html.SafeExtraAttrs(cfg.ExtraAttrs) {
 		if strings.HasPrefix(strings.ToLower(k), "data-hui-") {
@@ -106,10 +98,7 @@ func FileUpload(cfg FileUploadConfig) render.HTML {
 
 // uploadHelpText joins the caller's Help with the localized size hint.
 func uploadHelpText(cfg FileUploadConfig) string {
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	bits := []string{}
 	if cfg.Help != "" {
 		bits = append(bits, cfg.Help)
@@ -120,124 +109,20 @@ func uploadHelpText(cfg FileUploadConfig) string {
 	return strings.Join(bits, " · ")
 }
 
-var fileUploadStyle = registry.RegisterStyle("ui-fileupload", fileUploadCSS)
-
-func fileUploadCSS(_ style.Theme) string {
-	return `.fui-upload-field {
-  display: grid;
-  gap: var(--spacing-xs, 2px);
-}
-.fui-upload-field:has(.fui-upload__input:disabled) {
-  opacity: var(--opacity-muted, 0.6);
-}
-.fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone {
-  cursor: not-allowed;
-}
-.fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone:hover {
-  border-color: var(--color-border, #E4E4E7);
-}
-.fui-upload {
-  position: relative;
-  display: grid;
-  gap: var(--spacing-xs, 2px);
-}
-.fui-upload__zone {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-xs, 2px);
-  padding: var(--spacing-xl, 24px);
-  border: var(--stroke-thick, 2px) dashed var(--color-border, #E4E4E7);
-  border-radius: var(--radii-lg, 10px);
-  background: var(--color-surface, #FFFFFF);
-  color: var(--color-text-muted, #52525B);
-  text-align: center;
-  cursor: pointer;
-  transition: border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease),
-              background var(--duration-fast, 150ms) ease;
-  min-block-size: calc(var(--spacing-touch-target, 44px) * 2);
-}
-.fui-upload__zone:hover,
-.fui-upload[data-hui-drop-over] .fui-upload__zone {
-  border-color: var(--color-primary, #18181B);
-}
-.fui-upload[data-hui-drop-over] .fui-upload__zone {
-  background: color-mix(in oklab, var(--color-primary, #18181B) 10%, var(--color-surface, #FFFFFF) 90%);
-}
-.fui-upload-field:has(.fui-upload__input:is(:user-invalid, [aria-invalid="true"])) .fui-upload__zone {
-  border-color: var(--color-danger, #B91C1C);
-}
-.fui-upload__label {
-  font-weight: var(--font-weight-semibold);
-  font-size: var(--text-base, 1rem);
-  color: var(--color-text, #09090B);
-}
-.fui-upload__cta,
-.fui-upload__hint {
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-text-muted, #52525B);
-}
-/* The input is fully present and focusable, only unseen: it must stay
-   in the accessibility tree, so it is clipped, never display:none. */
-.fui-upload__input {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
-/* The zone is the visual control, so it is what the focus ring drawn
-   for the input's focus has to sit on. */
-.fui-upload:has(.fui-upload__input:focus-visible) .fui-upload__zone {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: calc(2 * var(--stroke-focus-offset, 2px));
-}
-.fui-upload__list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 1px;
-  font-size: var(--text-sm, 0.875rem);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text, #09090B);
-  justify-items: start;
-}
+var fileUploadStyle = registerStaticStyle("ui-fileupload", `.fui-upload-field { display: grid; gap: var(--spacing-xs, 2px); }
+.fui-upload-field:has(.fui-upload__input:disabled) { opacity: var(--opacity-muted, 0.6); }
+.fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone { cursor: not-allowed; }
+.fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone:hover { border-color: var(--color-border, #E4E4E7); }
+.fui-upload { position: relative; display: grid; gap: var(--spacing-xs, 2px); }
+.fui-upload__zone { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--spacing-xs, 2px); padding: var(--spacing-xl, 24px); border: var(--stroke-thick, 2px) dashed var(--color-border, #E4E4E7); border-radius: var(--radii-lg, 10px); background: var(--color-surface, #FFFFFF); color: var(--color-text-muted, #52525B); text-align: center; cursor: pointer; transition: border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), background var(--duration-fast, 150ms) var(--easing-ease-in-out, ease); min-block-size: calc(var(--spacing-touch-target, 44px) * 2); }
+.fui-upload__zone:hover, .fui-upload[data-hui-drop-over] .fui-upload__zone { border-color: var(--color-primary, #18181B); }
+.fui-upload[data-hui-drop-over] .fui-upload__zone { background: color-mix(in oklab, var(--color-primary, #18181B) 10%, var(--color-surface, #FFFFFF) 90%); }
+.fui-upload-field:has(.fui-upload__input:is(:user-invalid, [aria-invalid="true"])) .fui-upload__zone { border-color: var(--color-danger, #B91C1C); }
+.fui-upload__label { font-weight: var(--font-weight-semibold); font-size: var(--text-base, 1rem); color: var(--color-text, #09090B); }
+.fui-upload__cta, .fui-upload__hint { font-size: var(--text-sm, 0.875rem); color: var(--color-text-muted, #52525B); }
+`+cssVisuallyHiddenNoBorder(`.fui-upload__input`)+`.fui-upload:has(.fui-upload__input:focus-visible) .fui-upload__zone { outline: var(--stroke-focus, 2px) solid var(--color-text-subtle); outline-offset: calc(2 * var(--stroke-focus-offset, 2px)); }
+.fui-upload__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; font-size: var(--text-sm, 0.875rem); font-weight: var(--font-weight-semibold); color: var(--color-text, #09090B); justify-items: start; }
 .fui-upload__list:empty { display: none; }
-.fui-upload__clear {
-  justify-self: start;
-  min-block-size: var(--spacing-touch-target, 44px);
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-  color: var(--color-text, #09090B);
-  cursor: pointer;
-}
+.fui-upload__clear { justify-self: start; min-block-size: var(--spacing-touch-target, 44px); padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-sm, 0.875rem); text-decoration: underline; text-underline-offset: 0.2em; color: var(--color-text, #09090B); cursor: pointer; }
 .fui-upload__clear[hidden] { display: none; }
-.fui-upload__status {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-.fui-upload__error,
-.fui-upload-field > [data-hui-field-error] {
-  margin: 0;
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-danger, #B91C1C);
-}`
-}
+`+cssVisuallyHidden(`.fui-upload__status`)+`.fui-upload__error, .fui-upload-field > [data-hui-field-error] { margin: 0; font-size: var(--text-sm, 0.875rem); color: var(--color-danger, #B91C1C); }`)

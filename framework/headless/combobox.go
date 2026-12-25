@@ -95,20 +95,14 @@ type ComboboxProps struct {
 }
 
 func checkComboboxProps(p ComboboxProps) {
-	if p.ID == "" {
-		panic("headless: Combobox requires ID — the listbox is paired to the input by it")
-	}
-	if p.Name == "" {
-		panic("headless: Combobox requires Name — the no-script form submits the query under it")
-	}
+	requireNonEmpty("Combobox", "ID", p.ID, "the listbox is paired to the input by it")
+	requireNonEmpty("Combobox", "Name", p.Name, "the no-script form submits the query under it")
 	checkLabel("Combobox", "Label", p.Label)
 	checkComboboxSources(p)
 	if p.NoScriptAction != "" {
 		checkSameOrigin("Combobox", "NoScriptAction", p.NoScriptAction)
 	}
-	if p.DebounceMS < 0 {
-		panic("headless: Combobox DebounceMS " + strconv.Itoa(p.DebounceMS) + " is negative — a negative debounce fires before the keystroke")
-	}
+	checkNonNegative("Combobox", "DebounceMS", p.DebounceMS, "a negative debounce fires before the keystroke")
 }
 
 func checkComboboxSources(p ComboboxProps) {
@@ -119,9 +113,7 @@ func checkComboboxSources(p ComboboxProps) {
 		if p.NoScriptAction != "" {
 			panic("headless: Combobox Pick refuses NoScriptAction — its form would nest inside the host form the picker submits with")
 		}
-		if p.Pick.Name == "" {
-			panic("headless: Combobox Pick requires Name — the hidden input submits the picked value under it")
-		}
+		requireNonEmpty("Combobox Pick", "Name", p.Pick.Name, "the hidden input submits the picked value under it")
 	}
 	if p.Island == nil && len(p.Options) == 0 {
 		panic("headless: Combobox requires Island or Options — a combobox whose results come from nowhere is a text field")
@@ -135,24 +127,12 @@ func checkComboboxSources(p ComboboxProps) {
 }
 
 func comboboxInputAttrs(p ComboboxProps, listboxID string) html.Attrs {
-	attrs := Attrs(map[string]string{
-		"type":              "text",
-		"id":                p.ID,
-		"name":              p.Name,
-		"role":              "combobox",
-		"aria-autocomplete": "list",
-		"aria-controls":     listboxID,
-		"aria-expanded":     "false",
-		"autocomplete":      "off",
-		"spellcheck":        "false",
-	})
-	Mark(attrs, "data-hui-combobox-input")
-	if p.Inline {
-		Mark(attrs, "data-hui-combobox-inline")
-	}
-	if p.Placeholder != "" {
-		attrs["placeholder"] = scrubControlBytes(p.Placeholder)
-	}
+	attrs := Flag(Mark(kv(
+		"type", "text", "id", p.ID, "name", p.Name, "role", "combobox",
+		"aria-autocomplete", "list", "aria-controls", listboxID, "aria-expanded", "false",
+		"autocomplete", "off", "spellcheck", "false",
+		"placeholder", scrubControlBytes(p.Placeholder),
+	), "data-hui-combobox-input"), "data-hui-combobox-inline", p.Inline)
 	applyComboboxControl(attrs, p.ID, p.Control)
 	if p.Pick != nil {
 		attrs["form"] = p.ID + "-search"
@@ -168,9 +148,7 @@ func applyComboboxControl(attrs html.Attrs, id string, c *FieldControl) {
 	if c.ID != id {
 		panic("headless: Combobox Control.ID " + c.ID + " is not the input's ID " + id + " — the field's label would name nothing")
 	}
-	if c.DescribedBy != "" {
-		attrs["aria-describedby"] = c.DescribedBy
-	}
+	putKV(attrs, "aria-describedby", c.DescribedBy)
 	if c.Invalid {
 		attrs["aria-invalid"] = "true"
 	}
@@ -180,32 +158,24 @@ func applyComboboxControl(attrs html.Attrs, id string, c *FieldControl) {
 }
 
 func comboboxCarrierAttrs(p ComboboxProps, w *Strings, debounce int) html.Attrs {
-	attrs := Attrs(map[string]string{})
 	if p.Island == nil {
-		return attrs
+		return html.Attrs{}
 	}
-	attrs["data-cui-rpc"] = p.Island.Endpoint
-	attrs["data-cui-rpc-method"] = "POST"
-	attrs["data-cui-rpc-trigger"] = "input"
-	attrs["data-cui-rpc-debounce-ms"] = strconv.Itoa(debounce)
-	attrs["data-cui-rpc-signal"] = p.Island.Signal
-	attrs["data-hui-combobox-loading"] = w.ComboboxLoading
-	Mark(attrs, "data-hui-combobox-loader")
-	return attrs
+	return Mark(kv(
+		"data-cui-rpc", p.Island.Endpoint, "data-cui-rpc-method", "POST",
+		"data-cui-rpc-trigger", "input", "data-cui-rpc-debounce-ms", strconv.Itoa(debounce),
+		"data-cui-rpc-signal", p.Island.Signal, "data-hui-combobox-loading", w.ComboboxLoading,
+	), "data-hui-combobox-loader")
 }
 
 func comboboxListbox(b Box, p ComboboxProps, w *Strings, listboxID string) (html.Attrs, []render.HTML) {
-	attrs := Attrs(map[string]string{
-		"id":         listboxID,
-		"role":       "listbox",
-		"aria-label": scrubControlBytes(p.Label) + " " + w.ComboboxResultsLabel,
-	})
-	Mark(attrs, "data-hui-combobox-listbox")
-	attrs["data-hui-combobox-count"] = w.ComboboxResultCount
-	Mark(attrs, "hidden")
+	attrs := Mark(kv(
+		"id", listboxID, "role", "listbox",
+		"aria-label", scrubControlBytes(p.Label)+" "+w.ComboboxResultsLabel,
+		"data-hui-combobox-count", w.ComboboxResultCount,
+	), "data-hui-combobox-listbox", "hidden")
 	if p.Island != nil {
-		attrs["data-cui-signal"] = p.Island.Signal
-		attrs["data-cui-signal-mode"] = "html"
+		putKV(attrs, "data-cui-signal", p.Island.Signal, "data-cui-signal-mode", "html")
 	} else {
 		Mark(attrs, "data-hui-combobox-static")
 	}
@@ -220,12 +190,7 @@ func comboboxListbox(b Box, p ComboboxProps, w *Strings, listboxID string) (html
 }
 
 func comboboxPickInput(pick *ComboboxPick) render.HTML {
-	value := Attrs(map[string]string{"type": "hidden", "name": pick.Name, "value": pick.Value})
-	if pick.Form != "" {
-		value["form"] = pick.Form
-	}
-	Mark(value, "data-hui-combobox-value")
-	return render.VoidTag("input", Internal(value))
+	return render.VoidTag("input", Internal(Mark(kv("type", "hidden", "name", pick.Name, "value", pick.Value, "form", pick.Form), "data-hui-combobox-value")))
 }
 
 // Combobox renders the search input with its listbox.
@@ -241,60 +206,32 @@ func Combobox(p ComboboxProps, s Classes) render.HTML {
 	checkNoDuplicateIDs("Combobox", deriveOptionIDs(listboxID, p.Options))
 
 	b := p.Parts.Box(s)
-	inputAttrs := comboboxInputAttrs(p, listboxID)
-	carrierAttrs := comboboxCarrierAttrs(p, w, debounce)
-	listboxAttrs, rows := comboboxListbox(b, p, w, listboxID)
-
-	noResults := w.ComboboxNoResults
-	if p.EmptyText != "" {
-		noResults = scrubControlBytes(p.EmptyText)
-	}
-	statusAttrs := Attrs(map[string]string{"role": "status", "data-hui-combobox-no-results": noResults})
-	Mark(statusAttrs, "data-hui-combobox-status")
-	emptyAttrs := Attrs(map[string]string{"aria-hidden": "true"})
-	Mark(emptyAttrs, "data-hui-combobox-empty", "hidden")
-
 	wrapped := p.NoScriptAction != ""
-	labelAttrs := Attrs(map[string]string{"for": p.ID})
-	if !wrapped {
-		labelAttrs = Internal(labelAttrs)
-		carrierAttrs = Internal(carrierAttrs)
-		listboxAttrs = Internal(listboxAttrs)
-		emptyAttrs = Internal(emptyAttrs)
-		statusAttrs = Internal(statusAttrs)
-	}
+	noResults := orDefault(scrubControlBytes(p.EmptyText), w.ComboboxNoResults)
+	carrierAttrs := internalIf(!wrapped, comboboxCarrierAttrs(p, w, debounce))
+	listboxAttrs, rows := comboboxListbox(b, p, w, listboxID)
+	listboxAttrs = internalIf(!wrapped, listboxAttrs)
+	statusAttrs := internalIf(!wrapped, Mark(kv("role", "status", "data-hui-combobox-no-results", noResults), "data-hui-combobox-status"))
+	emptyAttrs := internalIf(!wrapped, Mark(kv("aria-hidden", "true"), "data-hui-combobox-empty", "hidden"))
 
 	var body []render.HTML
 	if p.Control == nil {
-		body = append(body, b.El("label", PartLabel, labelAttrs,
-			render.Text(scrubControlBytes(p.Label))))
+		body = append(body, b.El("label", PartLabel, internalIf(!wrapped, kv("for", p.ID)), render.Text(scrubControlBytes(p.Label))))
 	}
 	if p.Pick != nil {
 		body = append(body, comboboxPickInput(p.Pick))
 	}
 	body = append(body,
-		b.El("div", PartComboboxForm, carrierAttrs,
-			b.El("input", PartComboboxInput, inputAttrs)),
+		b.El("div", PartComboboxForm, carrierAttrs, b.El("input", PartComboboxInput, comboboxInputAttrs(p, listboxID))),
 		b.El("ul", PartComboboxListbox, listboxAttrs, rows...),
 		b.El("p", PartComboboxEmpty, emptyAttrs, render.Text(noResults)),
 		b.El("span", PartComboboxStatus, statusAttrs, render.HTML("")),
 	)
 
-	rootAttrs := Merge(Safe(p.ExtraAttrs, "role"), nil)
-	Mark(rootAttrs, "data-hui-combobox")
-	if p.Pick != nil {
-		Mark(rootAttrs, "data-hui-combobox-pick")
-	}
+	root := internalIf(wrapped, Flag(Mark(Safe(p.ExtraAttrs, "role"), "data-hui-combobox"), "data-hui-combobox-pick", p.Pick != nil))
+	inner := b.El("div", PartRoot, root, body...)
 	if wrapped {
-		rootAttrs = Internal(rootAttrs)
-	}
-	inner := b.El("div", PartRoot, rootAttrs, body...)
-	if wrapped {
-		return b.El("form", PartComboboxForm, Attrs(map[string]string{
-			"action": p.NoScriptAction,
-			"method": "GET",
-			"role":   "none",
-		}), inner)
+		return b.El("form", PartComboboxForm, kv("action", p.NoScriptAction, "method", "GET", "role", "none"), inner)
 	}
 	return inner
 }
@@ -328,14 +265,7 @@ func deriveOptionIDs(listboxID string, opts []ComboboxOption) []string {
 }
 
 func comboboxOptionEl(b Box, o ComboboxOption, labelled, root bool) render.HTML {
-	attrs := Attrs(map[string]string{
-		"id": o.ID,
-	})
-	attrs["role"] = "option"
-	if o.Value == "" {
-		o.Value = o.Label
-	}
-	attrs["data-value"] = scrubControlBytes(o.Value)
+	attrs := kv("id", o.ID, "role", "option", "data-value", scrubControlBytes(orDefault(o.Value, o.Label)))
 	if labelled {
 		attrs["data-label"] = scrubControlBytes(o.Label)
 	}
@@ -345,27 +275,15 @@ func comboboxOptionEl(b Box, o ComboboxOption, labelled, root bool) render.HTML 
 	href := urlsafe.Clean(o.Href, urlsafe.Anchor)
 	linked := href != "" && !o.Disabled
 	if linked {
-		attrs["data-cui-push-state"] = href
-		attrs["href"] = href
-		attrs["tabindex"] = "-1"
+		putKV(attrs, "data-cui-push-state", href, "href", href, "tabindex", "-1")
 	}
-	var own html.Attrs
-	if root && !linked {
-		own = Internal(Attrs(map[string]string{}))
-	}
+	own := internalIf(root && !linked, nil)
 	kids := []render.HTML{b.El("span", PartText, own, render.Text(scrubControlBytes(o.Label)))}
 	if o.Meta != "" {
 		kids = append(kids, b.El("span", PartComboboxMeta, own, render.Text(scrubControlBytes(o.Meta))))
 	}
 	if linked {
-		wrapperAttrs := Attrs(map[string]string{"role": "none"})
-		if root {
-			attrs = Internal(attrs)
-		} else {
-			wrapperAttrs = Internal(wrapperAttrs)
-		}
-		return render.Tag("li", wrapperAttrs,
-			b.El("a", PartComboboxOption, attrs, kids...))
+		return render.Tag("li", internalIf(!root, kv("role", "none")), b.El("a", PartComboboxOption, internalIf(root, attrs), kids...))
 	}
 	return b.El("li", PartComboboxOption, attrs, kids...)
 }
@@ -382,50 +300,30 @@ func init() {
 			"data-hui-combobox-loading", "data-hui-combobox-pick",
 			"data-hui-combobox-value", "data-hui-combobox-inline"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return Combobox(ComboboxProps{ID: "q", Name: "q", Label: "Search",
-				Options: []ComboboxOption{{Label: "Docs"}, {Label: "Examples"}}, Parts: parts}, s)
+			return Combobox(ComboboxProps{ID: "q", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Docs"}, {Label: "Examples"}}, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "a static combobox",
-				Why:  "the options are real content the server rendered, the input owns the keyboard, and no script is needed to read the list",
-				HTML: Combobox(ComboboxProps{ID: "q", Name: "q", Label: "Search",
-					Options: []ComboboxOption{
-						{Label: "Docs", Meta: "/docs"},
-						{Label: "Examples", Href: "/examples"},
-					}}, s),
-			}, {
-				Name: "an island combobox",
-				Why:  "the results region is bound to the island's signal, and the no-script path is the same-origin GET form wrapping the whole combobox",
-				HTML: Combobox(ComboboxProps{ID: "site-q", Name: "q", Label: "Search",
-					Island:         &Island{Endpoint: "/island/search", Signal: "search"},
-					NoScriptAction: "/search"}, s),
-			}, {
-				Name: "a picker",
-				Why:  "the search input is detached from the host form and a hidden input submits the picked value, so a picker sits inside a record form",
-				HTML: Combobox(ComboboxProps{ID: "f-customer", Name: "q", Label: "Customer",
-					Island:  &Island{Endpoint: "/api/invoices/_options/customer_id", Signal: "pick-customer"},
-					Pick:    &ComboboxPick{Name: "customer_id", Value: "c1", Label: "Ada"},
-					Options: []ComboboxOption{{Value: "c1", Label: "Ada"}}}, s),
-			}, {
-				Name: "an inline combobox",
-				Why:  "the listbox is the surface's own content, a command palette's result list, so Escape goes on to close the dialog instead of stopping at the list",
-				HTML: Combobox(ComboboxProps{ID: "cmd", Name: "q", Label: "Commands", Inline: true,
-					Options: []ComboboxOption{{Label: "New invoice"}}}, s),
-			}}
+			return []Case{
+				specCase("a static combobox", "the options are real content the server rendered, the input owns the keyboard, and no script is needed to read the list",
+					Combobox(ComboboxProps{ID: "q", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Docs", Meta: "/docs"}, {Label: "Examples", Href: "/examples"}}}, s)),
+				specCase("an island combobox", "the results region is bound to the island's signal, and the no-script path is the same-origin GET form wrapping the whole combobox",
+					Combobox(ComboboxProps{ID: "site-q", Name: "q", Label: "Search", Island: &Island{Endpoint: "/island/search", Signal: "search"}, NoScriptAction: "/search"}, s)),
+				specCase("a picker", "the search input is detached from the host form and a hidden input submits the picked value, so a picker sits inside a record form",
+					Combobox(ComboboxProps{ID: "f-customer", Name: "q", Label: "Customer", Island: &Island{Endpoint: "/api/invoices/_options/customer_id", Signal: "pick-customer"}, Pick: &ComboboxPick{Name: "customer_id", Value: "c1", Label: "Ada"}, Options: []ComboboxOption{{Value: "c1", Label: "Ada"}}}, s)),
+				specCase("an inline combobox", "the listbox is the surface's own content, a command palette's result list, so Escape goes on to close the dialog instead of stopping at the list",
+					Combobox(ComboboxProps{ID: "cmd", Name: "q", Label: "Commands", Inline: true, Options: []ComboboxOption{{Label: "New invoice"}}}, s)),
+			}
 		},
 	})
 	Register(Spec{
 		Name:    "ComboboxRows",
 		Anatomy: []Part{PartComboboxOption, PartText, PartComboboxMeta},
 		Cases: func(k Kit) []Case {
-			return []Case{{
-				Name: "an island answer",
-				Why:  "the rows an endpoint swaps into a listbox carry the listbox's ids and each label a picker writes back",
-				HTML: render.Tag("ul", map[string]string{"role": "listbox", "id": "f-listbox", "aria-label": "Customers"},
-					ComboboxRows("f-listbox", []ComboboxOption{{Value: "c1", Label: "Ada", Meta: "ada@example.com"}}, k.Classes)),
-			}}
+			return []Case{specCase("an island answer",
+				"the rows an endpoint swaps into a listbox carry the listbox's ids and each label a picker writes back",
+				render.Tag("ul", map[string]string{"role": "listbox", "id": "f-listbox", "aria-label": "Customers"},
+					ComboboxRows("f-listbox", []ComboboxOption{{Value: "c1", Label: "Ada", Meta: "ada@example.com"}}, k.Classes)))}
 		},
 	})
 }

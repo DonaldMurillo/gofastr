@@ -11,9 +11,10 @@ import (
 	"go/types"
 	"strings"
 
-	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
-	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 	"golang.org/x/tools/go/analysis"
+
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/localflow"
 )
 
 var Analyzer = &analysis.Analyzer{
@@ -31,36 +32,10 @@ var writeFuncs = map[string]bool{
 }
 
 func run(pass *analysis.Pass) (any, error) {
-	for _, f := range pass.Files {
-		if pathflow.IsTestFile(pass, f) {
-			continue
-		}
+	for _, f := range astx.ProdFiles(pass) {
 		guarded := singleEntryGuards(pass, f)
-		bound := boundExprs(pass, f)
-		ast.Inspect(f, func(n ast.Node) bool {
-			rng, ok := n.(*ast.RangeStmt)
-			if !ok {
-				return true
-			}
-			if !rangesInMapOrder(pass, rng.X, bound, 0) {
-				return true
-			}
-			if singleEntryRange(pass, rng, guarded) {
-				return true
-			}
-			ast.Inspect(rng.Body, func(inner ast.Node) bool {
-				call, ok := inner.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				if isOutputSink(pass, call.Fun, bound) {
-					pass.Reportf(call.Pos(),
-						"writing to output while ranging a map: iteration order is random per render; iterate slices.Sorted(maps.Keys(m)) instead")
-				}
-				return true
-			})
-			return true
-		})
+		bound := localflow.LastBindings(pass, f)
+		checkDirectWrites(pass, f, bound, guarded)
 		for _, d := range f.Decls {
 			if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
 				checkJoined(pass, fn.Body, bound, guarded)
@@ -71,44 +46,56 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
+func checkDirectWrites(pass *analysis.Pass, f *ast.File, bound map[types.Object]ast.Expr, guarded []guardRange) {
+	ast.Inspect(f, func(n ast.Node) bool {
+		rng, ok := n.(*ast.RangeStmt)
+		if !ok || !rangesInMapOrder(pass, rng.X, bound, 0) || singleEntryRange(pass, rng, guarded) {
+			return true
+		}
+		reportSinkWrites(pass, rng.Body, bound)
+		return true
+	})
+}
+
+func reportSinkWrites(pass *analysis.Pass, body *ast.BlockStmt, bound map[types.Object]ast.Expr) {
+	ast.Inspect(body, func(inner ast.Node) bool {
+		if call, ok := inner.(*ast.CallExpr); ok && isOutputSink(pass, call.Fun, bound) {
+			pass.Reportf(call.Pos(),
+				"writing to output while ranging a map: iteration order is random per render; iterate slices.Sorted(maps.Keys(m)) instead")
+		}
+		return true
+	})
+}
+
 func checkJoined(pass *analysis.Pass, body *ast.BlockStmt, bound map[types.Object]ast.Expr, guarded []guardRange) {
 	ast.Inspect(body, func(n ast.Node) bool {
 		rng, ok := n.(*ast.RangeStmt)
-		if !ok || !rangesInMapOrder(pass, rng.X, bound, 0) {
+		if !ok || !rangesInMapOrder(pass, rng.X, bound, 0) || singleEntryRange(pass, rng, guarded) {
 			return true
 		}
-		if singleEntryRange(pass, rng, guarded) {
+		checkRangeAppends(pass, body, rng, bound)
+		return true
+	})
+}
+
+func checkRangeAppends(pass *analysis.Pass, body *ast.BlockStmt, rng *ast.RangeStmt, bound map[types.Object]ast.Expr) {
+	reported := map[types.Object]bool{}
+	ast.Inspect(rng.Body, func(inner ast.Node) bool {
+		obj, at := appendedLocal(pass, inner)
+		if obj == nil || reported[obj] || sortsSlice(pass, body, obj) || !reachesOutput(pass, body, obj, rng.End(), bound) {
 			return true
 		}
-		reported := map[types.Object]bool{}
-		ast.Inspect(rng.Body, func(inner ast.Node) bool {
-			obj, at := appendedLocal(pass, inner)
-			if obj == nil || reported[obj] || sortsSlice(pass, body, obj) || !reachesOutput(pass, body, obj, rng.End(), bound) {
-				return true
-			}
-			reported[obj] = true
-			pass.Reportf(at,
-				"%s collects a map range in iteration order and is joined or written unsorted: the output order is random per render; sort it first (slices.Sort) or range slices.Sorted(maps.Keys(m))",
-				obj.Name())
-			return true
-		})
+		reported[obj] = true
+		pass.Reportf(at,
+			"%s collects a map range in iteration order and is joined or written unsorted: the output order is random per render; sort it first (slices.Sort) or range slices.Sorted(maps.Keys(m))",
+			obj.Name())
 		return true
 	})
 }
 
 func appendedLocal(pass *analysis.Pass, n ast.Node) (types.Object, token.Pos) {
 	as, ok := n.(*ast.AssignStmt)
-	if !ok || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
-		return nil, token.NoPos
-	}
-	call, ok := as.Rhs[0].(*ast.CallExpr)
-	if !ok {
-		return nil, token.NoPos
-	}
-	if fn, ok := call.Fun.(*ast.Ident); !ok || fn.Name != "append" {
-		return nil, token.NoPos
-	}
-	if _, isBuiltin := pass.TypesInfo.Uses[call.Fun.(*ast.Ident)].(*types.Builtin); !isBuiltin {
+	if !ok || len(as.Lhs) != 1 || len(as.Rhs) != 1 || !astx.IsBuiltin(pass, as.Rhs[0], "append") {
 		return nil, token.NoPos
 	}
 	id, ok := as.Lhs[0].(*ast.Ident)
@@ -120,17 +107,6 @@ func appendedLocal(pass *analysis.Pass, n ast.Node) (types.Object, token.Pos) {
 		return nil, token.NoPos
 	}
 	return obj, as.Pos()
-}
-
-func mentions(pass *analysis.Pass, n ast.Node, obj types.Object) bool {
-	hit := false
-	ast.Inspect(n, func(x ast.Node) bool {
-		if id, ok := x.(*ast.Ident); ok && pass.TypesInfo.ObjectOf(id) == obj {
-			hit = true
-		}
-		return !hit
-	})
-	return hit
 }
 
 func sortsSlice(pass *analysis.Pass, body *ast.BlockStmt, obj types.Object) bool {
@@ -145,7 +121,7 @@ func sortsSlice(pass *analysis.Pass, body *ast.BlockStmt, obj types.Object) bool
 			return true
 		}
 		for _, a := range call.Args {
-			if mentions(pass, a, obj) {
+			if astx.MentionsObj(pass, a, obj) {
 				found = true
 			}
 		}
@@ -160,20 +136,27 @@ func reachesOutput(pass *analysis.Pass, body *ast.BlockStmt, obj types.Object, p
 		if found || n == nil || n.End() <= pos {
 			return !found
 		}
-		switch x := n.(type) {
-		case *ast.CallExpr:
-			if astx.QualifiedCallee(pass, x.Fun) == "strings.Join" && len(x.Args) > 0 && mentions(pass, x.Args[0], obj) {
-				found = true
-			}
-		case *ast.RangeStmt:
-			if x.Pos() > pos && mentions(pass, x.X, obj) {
-				ast.Inspect(x.Body, func(y ast.Node) bool {
-					if c, ok := y.(*ast.CallExpr); ok && isOutputSink(pass, c.Fun, bound) {
-						found = true
-					}
-					return !found
-				})
-			}
+		found = nodeOutputsSlice(pass, n, obj, pos, bound)
+		return !found
+	})
+	return found
+}
+
+func nodeOutputsSlice(pass *analysis.Pass, n ast.Node, obj types.Object, pos token.Pos, bound map[types.Object]ast.Expr) bool {
+	switch x := n.(type) {
+	case *ast.CallExpr:
+		return astx.QualifiedCallee(pass, x.Fun) == "strings.Join" && len(x.Args) > 0 && astx.MentionsObj(pass, x.Args[0], obj)
+	case *ast.RangeStmt:
+		return x.Pos() > pos && astx.MentionsObj(pass, x.X, obj) && bodyHasOutputSink(pass, x.Body, bound)
+	}
+	return false
+}
+
+func bodyHasOutputSink(pass *analysis.Pass, body *ast.BlockStmt, bound map[types.Object]ast.Expr) bool {
+	found := false
+	ast.Inspect(body, func(y ast.Node) bool {
+		if c, ok := y.(*ast.CallExpr); ok && isOutputSink(pass, c.Fun, bound) {
+			found = true
 		}
 		return !found
 	})
@@ -184,85 +167,48 @@ func rangesInMapOrder(pass *analysis.Pass, x ast.Expr, bound map[types.Object]as
 	if depth > 8 {
 		return false
 	}
-	if tv, ok := pass.TypesInfo.Types[x]; ok {
-		if _, isMap := tv.Type.Underlying().(*types.Map); isMap {
-			return true
-		}
+	if _, isMap := astx.MapUnderlying(pass, x); isMap {
+		return true
 	}
-	switch e := x.(type) {
-	case *ast.ParenExpr:
-		return rangesInMapOrder(pass, e.X, bound, depth+1)
+	switch e := ast.Unparen(x).(type) {
 	case *ast.Ident:
-		if src, ok := bound[pass.TypesInfo.ObjectOf(e)]; ok {
-			return rangesInMapOrder(pass, src, bound, depth+1)
-		}
-		return false
+		src, ok := bound[pass.TypesInfo.ObjectOf(e)]
+		return ok && rangesInMapOrder(pass, src, bound, depth+1)
 	case *ast.CallExpr:
-		switch astx.QualifiedCallee(pass, e.Fun) {
-		case "maps.Keys", "maps.Values", "maps.All":
-			return true
-		case "slices.Collect", "slices.Values", "slices.All":
-			if len(e.Args) == 1 {
-				return rangesInMapOrder(pass, e.Args[0], bound, depth+1)
-			}
-		}
+		return mapIterCall(pass, e, bound, depth)
+	}
+	return false
+}
+
+func mapIterCall(pass *analysis.Pass, call *ast.CallExpr, bound map[types.Object]ast.Expr, depth int) bool {
+	switch astx.QualifiedCallee(pass, call.Fun) {
+	case "maps.Keys", "maps.Values", "maps.All":
+		return true
+	case "slices.Collect", "slices.Values", "slices.All":
+		return len(call.Args) == 1 && rangesInMapOrder(pass, call.Args[0], bound, depth+1)
 	}
 	return false
 }
 
 func isOutputSink(pass *analysis.Pass, fun ast.Expr, bound map[types.Object]ast.Expr) bool {
-	switch f := fun.(type) {
-	case *ast.ParenExpr:
-		return isOutputSink(pass, f.X, bound)
+	switch f := ast.Unparen(fun).(type) {
 	case *ast.SelectorExpr:
-		if writeMethods[f.Sel.Name] && isWriterish(pass, f.X) {
-			return true
-		}
-		return writeFuncs[astx.PkgFuncName(pass, f)]
+		return (writeMethods[f.Sel.Name] && isWriterish(pass, f.X)) || writeFuncs[astx.PkgFuncName(pass, f)]
 	case *ast.Ident:
-		switch obj := pass.TypesInfo.Uses[f].(type) {
-		case *types.Func:
-			if obj.Pkg() != nil && writeFuncs[obj.Pkg().Name()+"."+obj.Name()] {
-				return true
-			}
-		case *types.Var:
-			if src, ok := bound[obj]; ok {
-				return isOutputSink(pass, src, bound)
-			}
-		}
+		return identOutputSink(pass, f, bound)
 	}
 	return false
 }
 
-func boundExprs(pass *analysis.Pass, f *ast.File) map[types.Object]ast.Expr {
-	out := map[types.Object]ast.Expr{}
-	bind := func(lhs ast.Expr, rhs ast.Expr) {
-		id, ok := lhs.(*ast.Ident)
-		if !ok {
-			return
-		}
-		if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
-			out[obj] = rhs
-		}
+func identOutputSink(pass *analysis.Pass, f *ast.Ident, bound map[types.Object]ast.Expr) bool {
+	switch obj := pass.TypesInfo.Uses[f].(type) {
+	case *types.Func:
+		return obj.Pkg() != nil && writeFuncs[obj.Pkg().Name()+"."+obj.Name()]
+	case *types.Var:
+		src, ok := bound[obj]
+		return ok && isOutputSink(pass, src, bound)
 	}
-	ast.Inspect(f, func(n ast.Node) bool {
-		switch st := n.(type) {
-		case *ast.AssignStmt:
-			if len(st.Lhs) == len(st.Rhs) {
-				for i := range st.Lhs {
-					bind(st.Lhs[i], st.Rhs[i])
-				}
-			}
-		case *ast.ValueSpec:
-			if len(st.Names) == len(st.Values) {
-				for i := range st.Names {
-					bind(st.Names[i], st.Values[i])
-				}
-			}
-		}
-		return true
-	})
-	return out
+	return false
 }
 
 type guardRange struct {
@@ -291,60 +237,49 @@ func (g guardRange) matches(pass *analysis.Pass, x ast.Expr) bool {
 func singleEntryGuards(pass *analysis.Pass, f *ast.File) []guardRange {
 	var out []guardRange
 	ast.Inspect(f, func(n ast.Node) bool {
-		ifStmt, ok := n.(*ast.IfStmt)
-		if !ok {
-			return true
+		if iff, ok := n.(*ast.IfStmt); ok {
+			if g, ok := lenOneGuard(pass, iff); ok {
+				out = append(out, g)
+			}
 		}
-		bin, ok := ifStmt.Cond.(*ast.BinaryExpr)
-		if !ok || bin.Op != token.EQL {
-			return true
-		}
-		lenCall, lit := bin.X, bin.Y
-		if _, ok := lit.(*ast.BasicLit); !ok {
-			lenCall, lit = bin.Y, bin.X
-		}
-		basic, ok := lit.(*ast.BasicLit)
-		if !ok || basic.Value != "1" {
-			return true
-		}
-		call, ok := lenCall.(*ast.CallExpr)
-		if !ok || len(call.Args) != 1 {
-			return true
-		}
-		if fn, ok := call.Fun.(*ast.Ident); !ok || fn.Name != "len" {
-			return true
-		}
-		g := guardRange{
-			from: ifStmt.Body.Pos(),
-			to:   ifStmt.Body.End(),
-			expr: types.ExprString(call.Args[0]),
-		}
-		if id, ok := call.Args[0].(*ast.Ident); ok {
-			g.obj = pass.TypesInfo.ObjectOf(id)
-		}
-		out = append(out, g)
 		return true
 	})
 	return out
 }
 
-func isWriterish(pass *analysis.Pass, recv ast.Expr) bool {
-	tv, ok := pass.TypesInfo.Types[recv]
-	if !ok {
-		return false
+func lenOneGuard(pass *analysis.Pass, iff *ast.IfStmt) (guardRange, bool) {
+	bin, ok := iff.Cond.(*ast.BinaryExpr)
+	if !ok || bin.Op != token.EQL {
+		return guardRange{}, false
 	}
-	t := tv.Type
-	for {
-		ptr, ok := t.(*types.Pointer)
-		if !ok {
-			break
-		}
-		t = ptr.Elem()
+	lenCall, lit := bin.X, bin.Y
+	if _, ok := lit.(*ast.BasicLit); !ok {
+		lenCall, lit = bin.Y, bin.X
+	}
+	basic, ok := lit.(*ast.BasicLit)
+	if !ok || basic.Value != "1" {
+		return guardRange{}, false
+	}
+	call, ok := lenCall.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 || astx.CalleeName(call.Fun) != "len" {
+		return guardRange{}, false
+	}
+	g := guardRange{from: iff.Body.Pos(), to: iff.Body.End(), expr: types.ExprString(call.Args[0])}
+	if id, ok := call.Args[0].(*ast.Ident); ok {
+		g.obj = pass.TypesInfo.ObjectOf(id)
+	}
+	return g, true
+}
+
+func isWriterish(pass *analysis.Pass, recv ast.Expr) bool {
+	t := astx.DerefAll(pass.TypesInfo.TypeOf(recv))
+	if t == nil {
+		return false
 	}
 	name := t.String()
 	return strings.HasSuffix(name, "strings.Builder") ||
 		strings.HasSuffix(name, "bytes.Buffer") ||
-		implementsWriter(t) || implementsWriter(types.NewPointer(t)) ||
+		types.Implements(t, writerIface) || types.Implements(types.NewPointer(t), writerIface) ||
 		hasStringWriter(t) || hasStringWriter(types.NewPointer(t))
 }
 
@@ -354,12 +289,8 @@ func hasStringWriter(t types.Type) bool {
 	if !ok {
 		return false
 	}
-	sig, ok := fn.Type().(*types.Signature)
-	if !ok || sig.Params().Len() < 1 {
-		return false
-	}
-	basic, ok := sig.Params().At(0).Type().Underlying().(*types.Basic)
-	return ok && basic.Kind() == types.String
+	sig := fn.Signature()
+	return sig.Params().Len() >= 1 && astx.IsString(sig.Params().At(0).Type())
 }
 
 var writerIface = func() *types.Interface {
@@ -369,99 +300,60 @@ var writerIface = func() *types.Interface {
 			types.NewVar(0, nil, "n", types.Typ[types.Int]),
 			types.NewVar(0, nil, "err", types.Universe.Lookup("error").Type()),
 		), false)
-	m := types.NewFunc(0, nil, "Write", sig)
-	return types.NewInterfaceType([]*types.Func{m}, nil).Complete()
+	return types.NewInterfaceType([]*types.Func{types.NewFunc(0, nil, "Write", sig)}, nil).Complete()
 }()
-
-func implementsWriter(t types.Type) bool {
-	return types.Implements(t, writerIface)
-}
 
 func checkReturned(pass *analysis.Pass, f *ast.File, bound map[types.Object]ast.Expr, guarded []guardRange) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		rng, ok := n.(*ast.RangeStmt)
-		if !ok || !rangesInMapOrder(pass, rng.X, bound, 0) || !wireShaped(pass, rng.X, bound, 0) && !mapLiteral(rng.X, bound, pass, f, rng.Pos()) {
+		if !ok || !rangesInMapOrder(pass, rng.X, bound, 0) || singleEntryRange(pass, rng, guarded) {
 			return true
 		}
-		if singleEntryRange(pass, rng, guarded) {
+		if !wireShaped(pass, rng.X, bound, 0) && !mapLiteral(rng.X, bound, pass, f, rng.Pos()) {
 			return true
 		}
-		tainted := entryLocals(pass, rng)
-		if len(tainted) == 0 {
-			return true
-		}
-		ast.Inspect(rng.Body, func(inner ast.Node) bool {
-			switch x := inner.(type) {
-			case *ast.FuncLit:
-				return false
-			case *ast.ReturnStmt:
-				for _, res := range x.Results {
-					if builtErrorFrom(pass, res, tainted) {
-						pass.Reportf(res.Pos(),
-							"returning an error built from a map range's entry: it names whichever entry the iteration reached first, so one input answers different text per call; range slices.Sorted(maps.Keys(m)) instead")
-						break
-					}
+		reportReturnedEntries(pass, rng)
+		return true
+	})
+}
+
+func reportReturnedEntries(pass *analysis.Pass, rng *ast.RangeStmt) {
+	tainted := entryLocals(pass, rng)
+	if len(tainted) == 0 {
+		return
+	}
+	ast.Inspect(rng.Body, func(inner ast.Node) bool {
+		switch x := inner.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			for _, res := range x.Results {
+				if builtErrorFrom(pass, res, tainted) {
+					pass.Reportf(res.Pos(),
+						"returning an error built from a map range's entry: it names whichever entry the iteration reached first, so one input answers different text per call; range slices.Sorted(maps.Keys(m)) instead")
+					break
 				}
 			}
-			return true
-		})
+		}
 		return true
 	})
 }
 
 func entryLocals(pass *analysis.Pass, rng *ast.RangeStmt) map[types.Object]bool {
-	out := map[types.Object]bool{}
+	seeds := map[types.Object]bool{}
 	for _, e := range []ast.Expr{rng.Key, rng.Value} {
 		if id, ok := e.(*ast.Ident); ok && id.Name != "_" {
 			if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
-				out[obj] = true
+				seeds[obj] = true
 			}
 		}
 	}
-	if len(out) == 0 {
-		return out
+	if len(seeds) == 0 {
+		return seeds
 	}
-	mentionsAny := func(e ast.Expr) bool {
-		hit := false
-		ast.Inspect(e, func(x ast.Node) bool {
-			if id, ok := x.(*ast.Ident); ok && out[pass.TypesInfo.ObjectOf(id)] {
-				hit = true
-			}
-			return !hit
-		})
-		return hit
-	}
-	for changed := true; changed; {
-		changed = false
-		ast.Inspect(rng.Body, func(n ast.Node) bool {
-			as, ok := n.(*ast.AssignStmt)
-			if !ok {
-				return true
-			}
-			for i, lhs := range as.Lhs {
-				id, ok := lhs.(*ast.Ident)
-				if !ok || id.Name == "_" {
-					continue
-				}
-				obj := pass.TypesInfo.ObjectOf(id)
-				if obj == nil || out[obj] {
-					continue
-				}
-				var rhs ast.Expr
-				if len(as.Rhs) == len(as.Lhs) {
-					rhs = as.Rhs[i]
-				} else if len(as.Rhs) == 1 {
-					rhs = as.Rhs[0]
-				}
-				if rhs != nil && !isErrorType(obj.Type()) && mentionsAny(rhs) {
-					out[obj] = true
-					changed = true
-				}
-			}
-			return true
-		})
-	}
-	return out
+	return localflow.TaintFixpoint(pass, rng.Body, seeds, func(obj types.Object, rhs ast.Expr, tainted map[types.Object]bool) bool {
+		return !astx.IsErrorType(obj.Type()) && astx.MentionsAny(pass, rhs, tainted)
+	})
 }
 
 func builtErrorFrom(pass *analysis.Pass, e ast.Expr, tainted map[types.Object]bool) bool {
@@ -478,28 +370,16 @@ func builtErrorFrom(pass *analysis.Pass, e ast.Expr, tainted map[types.Object]bo
 	default:
 		return false
 	}
-	if t := pass.TypesInfo.TypeOf(ast.Unparen(e)); t == nil || !isErrorType(t) && !isErrorType(types.NewPointer(t)) {
+	t := pass.TypesInfo.TypeOf(e)
+	if t == nil || (!astx.IsErrorType(t) && !astx.IsErrorType(types.NewPointer(t))) {
 		return false
 	}
 	for _, op := range operands {
-		hit := false
-		ast.Inspect(op, func(x ast.Node) bool {
-			if id, ok := x.(*ast.Ident); ok && tainted[pass.TypesInfo.ObjectOf(id)] {
-				hit = true
-			}
-			return !hit
-		})
-		if hit {
+		if astx.MentionsAny(pass, op, tainted) {
 			return true
 		}
 	}
 	return false
-}
-
-var errorIface = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
-
-func isErrorType(t types.Type) bool {
-	return types.Implements(t, errorIface)
 }
 
 func wireShaped(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr, depth int) bool {
@@ -507,20 +387,15 @@ func wireShaped(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr
 		return false
 	}
 	x = ast.Unparen(x)
-	if tv, ok := pass.TypesInfo.Types[x]; ok {
-		if m, isMap := tv.Type.Underlying().(*types.Map); isMap {
-			return wireValue(m.Elem())
-		}
+	if m, isMap := astx.MapUnderlying(pass, x); isMap {
+		return wireValue(m.Elem())
 	}
 	switch e := x.(type) {
 	case *ast.Ident:
-		if src, ok := bound[pass.TypesInfo.ObjectOf(e)]; ok {
-			return wireShaped(pass, src, bound, depth+1)
-		}
+		src, ok := bound[pass.TypesInfo.ObjectOf(e)]
+		return ok && wireShaped(pass, src, bound, depth+1)
 	case *ast.CallExpr:
-		if len(e.Args) == 1 {
-			return wireShaped(pass, e.Args[0], bound, depth+1)
-		}
+		return len(e.Args) == 1 && wireShaped(pass, e.Args[0], bound, depth+1)
 	}
 	return false
 }
@@ -537,61 +412,67 @@ func mapLiteral(x ast.Expr, bound map[types.Object]ast.Expr, pass *analysis.Pass
 	if !ok {
 		return true
 	}
-	key := pass.TypesInfo.Types[entry.Key].Value
+	return mapLiteralMutated(pass, file, literal, pass.TypesInfo.Types[entry.Key].Value, bound, at)
+}
+
+func mapLiteralMutated(pass *analysis.Pass, file *ast.File, literal *ast.CompositeLit, key any, bound map[types.Object]ast.Expr, at token.Pos) bool {
 	changed := false
 	ast.Inspect(file, func(node ast.Node) bool {
-		if node == nil || changed || node.Pos() >= at {
+		if node == nil || changed || node.Pos() >= at || node.End() <= literal.Pos() {
 			return false
 		}
-		if node.End() <= literal.Pos() {
-			return false
-		}
-		switch operation := node.(type) {
+		switch op := node.(type) {
 		case *ast.AssignStmt:
-			for _, left := range operation.Lhs {
-				indexed, ok := ast.Unparen(left).(*ast.IndexExpr)
-				if !ok || resolveMapLiteral(indexed.X, bound, pass) != literal {
-					continue
-				}
-				assignedKey := pass.TypesInfo.Types[indexed.Index].Value
-				if key == nil || assignedKey == nil || key.ExactString() != assignedKey.ExactString() {
-					changed = true
-				}
-			}
+			changed = assignMutatesMapLit(pass, op, literal, key, bound)
 		case *ast.CallExpr:
-			if identifier, ok := ast.Unparen(operation.Fun).(*ast.Ident); ok {
-				if _, builtin := pass.TypesInfo.ObjectOf(identifier).(*types.Builtin); builtin {
-					switch identifier.Name {
-					case "len", "delete", "clear":
-						return true
-					}
-				}
-			}
-			for _, argument := range operation.Args {
-				if resolveMapLiteral(argument, bound, pass) == literal {
-					changed = true
-				}
-			}
+			changed = callMutatesMapLit(pass, op, literal, bound)
 		}
 		return !changed
 	})
 	return changed
 }
 
+func assignMutatesMapLit(pass *analysis.Pass, op *ast.AssignStmt, literal *ast.CompositeLit, key any, bound map[types.Object]ast.Expr) bool {
+	keyVal, _ := key.(interface{ ExactString() string })
+	for _, left := range op.Lhs {
+		indexed, ok := ast.Unparen(left).(*ast.IndexExpr)
+		if !ok || resolveMapLiteral(indexed.X, bound, pass) != literal {
+			continue
+		}
+		assignedKey := pass.TypesInfo.Types[indexed.Index].Value
+		if keyVal == nil || assignedKey == nil || keyVal.ExactString() != assignedKey.ExactString() {
+			return true
+		}
+	}
+	return false
+}
+
+func callMutatesMapLit(pass *analysis.Pass, op *ast.CallExpr, literal *ast.CompositeLit, bound map[types.Object]ast.Expr) bool {
+	if astx.IsBuiltin(pass, op, "len") || astx.IsBuiltin(pass, op, "delete") || astx.IsBuiltin(pass, op, "clear") {
+		return false
+	}
+	for _, arg := range op.Args {
+		if resolveMapLiteral(arg, bound, pass) == literal {
+			return true
+		}
+	}
+	return false
+}
+
 func resolveMapLiteral(x ast.Expr, bound map[types.Object]ast.Expr, pass *analysis.Pass) *ast.CompositeLit {
 	x = ast.Unparen(x)
 	seen := map[types.Object]bool{}
 	for {
-		identifier, ok := x.(*ast.Ident)
+		id, ok := x.(*ast.Ident)
 		if !ok {
 			break
 		}
-		object := pass.TypesInfo.ObjectOf(identifier)
-		if seen[object] {
+		obj := pass.TypesInfo.ObjectOf(id)
+		if seen[obj] {
 			return nil
 		}
-		seen[object] = true
-		src, found := bound[object]
+		seen[obj] = true
+		src, found := bound[obj]
 		if !found {
 			return nil
 		}
@@ -601,7 +482,7 @@ func resolveMapLiteral(x ast.Expr, bound map[types.Object]ast.Expr, pass *analys
 	if !ok {
 		return nil
 	}
-	if _, isMap := pass.TypesInfo.TypeOf(lit).Underlying().(*types.Map); isMap {
+	if _, isMap := astx.MapUnderlying(pass, lit); isMap {
 		return lit
 	}
 	return nil
@@ -615,14 +496,11 @@ func wireValue(t types.Type) bool {
 	if astx.IsNamed(t, "encoding/json", "RawMessage") || astx.IsNamed(t, "encoding/json/jsontext", "Value") {
 		return true
 	}
-	switch u := t.Underlying().(type) {
-	case *types.Interface:
-		return u.Empty()
-	case *types.Slice:
-		if b, ok := u.Elem().Underlying().(*types.Basic); ok && b.Kind() == types.String {
-			return true
-		}
-		return astx.IsNamed(astx.Deref(u.Elem()), "mime/multipart", "FileHeader")
+	if astx.IsEmptyInterface(t) {
+		return true
+	}
+	if sl, ok := t.Underlying().(*types.Slice); ok {
+		return astx.IsString(sl.Elem()) || astx.IsNamed(astx.Deref(sl.Elem()), "mime/multipart", "FileHeader")
 	}
 	return false
 }

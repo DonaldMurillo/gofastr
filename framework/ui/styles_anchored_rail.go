@@ -80,10 +80,7 @@ const anchoredRailSheetCSS = `
   [data-cui-comp="ui-anchored-rail"] .fui-anchored-rail__list a:hover { color: var(--color-text, #09090B); }
 }
 @media (pointer: coarse) {
-  [data-cui-comp="ui-anchored-rail"] .fui-anchored-rail__list a {
-    min-block-size: var(--spacing-touch-target, 44px);
-    align-items: center;
-  }
+  [data-cui-comp="ui-anchored-rail"] .fui-anchored-rail__list a { min-block-size: var(--spacing-touch-target, 44px); align-items: center; }
 }
 :where(.cui-phone-sheet__sheet:popover-open) [data-cui-comp="ui-anchored-rail"] { position: static; }
 .cui-phone-sheet__sheet:popover-open [data-cui-comp="ui-anchored-rail"] .fui-anchored-rail__label { display: none; }

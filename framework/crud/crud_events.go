@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -694,37 +693,22 @@ func landed(ctx context.Context, base *sql.DB, eventType, table string, pk []str
 	if err != nil {
 		return false, err
 	}
-	var where []string
-	var args []any
+	cb := query.Count(query.QuoteFolded(safeTable))
 	for i, col := range pk {
 		safePK, err := query.SafeIdent(col)
 		if err != nil {
 			return false, err
 		}
-		where = append(where, fmt.Sprintf("%s = $%d", query.QuoteFolded(safePK), i+1))
-		args = append(args, id[i])
+		cb.Where(query.QuoteFolded(safePK)+" = $1", id[i])
 	}
 	if eventType == event.EntityUpdated {
-		for _, col := range slices.Sorted(maps.Keys(match)) {
-			safeCol, err := query.SafeIdent(col)
-			if err != nil {
-				continue
-			}
-			if match[col] == nil {
-				where = append(where, query.QuoteFolded(safeCol)+" IS NULL")
-				continue
-			}
-			where = append(where, fmt.Sprintf("%s = $%d",
-				query.QuoteFolded(safeCol), len(args)+1))
-			args = append(args, match[col])
-		}
+		applyLandedMatch(cb, match)
 	}
-	var n int
 	if eventType == event.EntityDeleted && softDelete {
-		where = append(where, "deleted_at IS NOT NULL")
+		cb.Where("deleted_at IS NOT NULL")
 	}
-	stmt := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s",
-		query.QuoteFolded(safeTable), strings.Join(where, " AND "))
+	stmt, args := cb.Build()
+	var n int
 	if err := base.QueryRowContext(ctx, stmt, args...).Scan(&n); err != nil {
 		return false, err
 	}
@@ -732,6 +716,20 @@ func landed(ctx context.Context, base *sql.DB, eventType, table string, pk []str
 		return n == 0, nil
 	}
 	return n > 0, nil
+}
+
+func applyLandedMatch(cb *query.CountBuilder, match map[string]any) {
+	for _, col := range slices.Sorted(maps.Keys(match)) {
+		safeCol, err := query.SafeIdent(col)
+		if err != nil {
+			continue
+		}
+		if match[col] == nil {
+			cb.Where(query.QuoteFolded(safeCol) + " IS NULL")
+		} else {
+			cb.Where(query.QuoteFolded(safeCol)+" = $1", match[col])
+		}
+	}
 }
 
 // comparableColumns maps a record's non-key scalar values, NULL included,

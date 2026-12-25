@@ -6,8 +6,6 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -64,10 +62,7 @@ func ShortID(cfg ShortIDConfig) render.HTML {
 	if attrs == nil {
 		attrs = html.Attrs{}
 	}
-	cls := "fui-short-id"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-short-id", cfg.Class)
 	attrs["class"] = cls
 	if cfg.ID != "" {
 		attrs["id"] = cfg.ID
@@ -75,37 +70,7 @@ func ShortID(cfg ShortIDConfig) render.HTML {
 	return shortIDStyle.WrapHTML(render.Tag("span", attrs, append(shown, copyBtn)...))
 }
 
-var shortIDStyle = registry.RegisterStyle("ui-short-id", shortIDCSS)
-
-func shortIDCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-short-id"] {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs, 2px);
-  white-space: nowrap;
-  min-inline-size: 0;
-  max-inline-size: 100%;
-}
-/* In a box narrower than the id (a phone row's cell) the code gives
-   way and the copy button stays whole. */
-[data-cui-comp="ui-short-id"] .fui-short-id__code {
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--text-sm, 0.875rem);
-}
-:where([data-cui-comp="ui-short-id"] .fui-copy-btn-wrap) {
-  flex: none;
-}
-[data-cui-comp="ui-short-id"] .fui-visually-hidden {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-`
-}
+var shortIDStyle = registerStaticStyle("ui-short-id", `[data-cui-comp="ui-short-id"] { display: inline-flex; align-items: center; gap: var(--spacing-xs, 2px); white-space: nowrap; min-inline-size: 0; max-inline-size: 100%; }
+[data-cui-comp="ui-short-id"] .fui-short-id__code { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-sm, 0.875rem); }
+:where([data-cui-comp="ui-short-id"] .fui-copy-btn-wrap) { flex: none; }
+`+cssVisuallyHidden(`[data-cui-comp="ui-short-id"] .fui-visually-hidden`))

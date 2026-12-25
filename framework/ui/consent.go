@@ -105,9 +105,7 @@ func consentCheck(fn string, cfg *ConsentBannerConfig) context.Context {
 	case cfg.Notice && len(cfg.Categories) > 0:
 		panic("ui: " + fn + " with Notice takes no Categories; a notice offers no choice")
 	}
-	if cfg.Ctx == nil {
-		cfg.Ctx = context.Background()
-	}
+	cfg.Ctx = bgCtx(cfg.Ctx)
 	return cfg.Ctx
 }
 

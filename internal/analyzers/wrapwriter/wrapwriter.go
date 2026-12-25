@@ -15,12 +15,13 @@ import (
 	"go/token"
 	"go/types"
 	"iter"
+	"slices"
 
 	"golang.org/x/tools/go/analysis"
 
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/dominance"
-	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/httpshape"
 )
 
 var Analyzer = &analysis.Analyzer{
@@ -30,7 +31,7 @@ var Analyzer = &analysis.Analyzer{
 }
 
 func run(pass *analysis.Pass) (any, error) {
-	rw := responseWriterType(pass)
+	rw := httpshape.ResponseWriterIface(pass)
 	if rw == nil {
 		return nil, nil
 	}
@@ -47,71 +48,43 @@ func run(pass *analysis.Pass) (any, error) {
 				"wrapwriter: %s exposes Flush() without FlushError() error on the dispatched writer. http.ResponseController.Flush returns nil before trying Unwrap. Implement FlushError() error on that receiver and return the underlying flush error", name.Name)
 		}
 	}
-	for _, f := range pass.Files {
-		if pathflow.IsTestFile(pass, f) {
-			continue
-		}
-		for _, fn := range astx.AllFuncs(f) {
-			checkBody(pass, astx.BodyOf(fn), rw)
-		}
+	for _, body := range astx.AllBodies(astx.ProdFiles(pass)...) {
+		checkBody(pass, body)
 	}
 	return nil, nil
 }
 
-func responseWriterType(pass *analysis.Pass) *types.Interface {
-	var find func(p *types.Package, seen map[*types.Package]bool) *types.Interface
-	find = func(p *types.Package, seen map[*types.Package]bool) *types.Interface {
-		if seen[p] {
-			return nil
-		}
-		seen[p] = true
-		if p.Path() == "net/http" {
-			if obj, ok := p.Scope().Lookup("ResponseWriter").(*types.TypeName); ok {
-				if it, ok := obj.Type().Underlying().(*types.Interface); ok {
-					return it
-				}
-			}
-			return nil
-		}
-		for _, imp := range p.Imports() {
-			if it := find(imp, seen); it != nil {
-				return it
-			}
-		}
-		return nil
-	}
-	return find(pass.Pkg, map[*types.Package]bool{})
-}
-
 func dispatchedWrappers(pass *analysis.Pass, rw *types.Interface, dispatched map[*types.Named]bool) iter.Seq2[*ast.Ident, *types.Named] {
 	return func(yield func(*ast.Ident, *types.Named) bool) {
-		for _, f := range pass.Files {
-			if pathflow.IsTestFile(pass, f) {
-				continue
-			}
+		for _, f := range astx.ProdFiles(pass) {
 			for node := range ast.Preorder(f) {
-				ts, ok := node.(*ast.TypeSpec)
-				if !ok {
-					continue
-				}
-				tn, ok := pass.TypesInfo.Defs[ts.Name].(*types.TypeName)
-				if !ok || tn.IsAlias() {
-					continue
-				}
-				named, ok := tn.Type().(*types.Named)
-				if !ok || !dispatched[named] {
-					continue
-				}
-				st, ok := named.Underlying().(*types.Struct)
-				if !ok || !wrapsWriter(st, rw) {
-					continue
-				}
-				if types.Implements(types.NewPointer(named), rw) && !yield(ts.Name, named) {
+				name, named := wrapperTypeSpec(pass, node, rw, dispatched)
+				if name != nil && !yield(name, named) {
 					return
 				}
 			}
 		}
 	}
+}
+
+func wrapperTypeSpec(pass *analysis.Pass, node ast.Node, rw *types.Interface, dispatched map[*types.Named]bool) (*ast.Ident, *types.Named) {
+	ts, ok := node.(*ast.TypeSpec)
+	if !ok {
+		return nil, nil
+	}
+	tn, ok := pass.TypesInfo.Defs[ts.Name].(*types.TypeName)
+	if !ok || tn.IsAlias() {
+		return nil, nil
+	}
+	named, ok := tn.Type().(*types.Named)
+	if !ok || !dispatched[named] {
+		return nil, nil
+	}
+	st, ok := named.Underlying().(*types.Struct)
+	if !ok || !wrapsWriter(st, rw) || !types.Implements(types.NewPointer(named), rw) {
+		return nil, nil
+	}
+	return ts.Name, named
 }
 
 func checkUnwrap(pass *analysis.Pass, name *ast.Ident, named *types.Named, mset *types.MethodSet) {
@@ -132,19 +105,23 @@ func dispatchedTypes(pass *analysis.Pass) dispatchIndex {
 	decls := astx.FuncDecls(pass)
 	out := dispatchIndex{named: map[*types.Named]bool{}, flushOnly: map[*types.Named]bool{}}
 	for _, arg := range args {
-		out.record(pass.TypesInfo.TypeOf(arg))
-		switch x := ast.Unparen(arg).(type) {
-		case *ast.Ident:
-			for _, t := range assigned[pass.TypesInfo.ObjectOf(x)] {
-				out.record(t)
-			}
-		case *ast.CallExpr:
-			if fn, ok := astx.CalleeFunc(pass, x.Fun); ok {
-				out.recordReturns(pass, decls[fn.Origin()])
-			}
-		}
+		out.recordArg(pass, arg, assigned, decls)
 	}
 	return out
+}
+
+func (d dispatchIndex) recordArg(pass *analysis.Pass, arg ast.Expr, assigned map[types.Object][]types.Type, decls map[*types.Func]*ast.FuncDecl) {
+	d.record(pass.TypesInfo.TypeOf(arg))
+	switch x := ast.Unparen(arg).(type) {
+	case *ast.Ident:
+		for _, t := range assigned[pass.TypesInfo.ObjectOf(x)] {
+			d.record(t)
+		}
+	case *ast.CallExpr:
+		if fn := astx.Callee(pass, x.Fun); fn != nil {
+			d.recordReturns(pass, decls[fn.Origin()])
+		}
+	}
 }
 
 func (d dispatchIndex) recordReturns(pass *analysis.Pass, fd *ast.FuncDecl) {
@@ -166,7 +143,7 @@ func (d dispatchIndex) recordReturns(pass *analysis.Pass, fd *ast.FuncDecl) {
 
 func (d dispatchIndex) record(t types.Type) {
 	t = types.Unalias(t)
-	if n, ok := types.Unalias(astx.Deref(t)).(*types.Named); ok {
+	if n, ok := types.Unalias(astx.DerefAll(t)).(*types.Named); ok {
 		name := n.Origin()
 		d.named[name] = true
 		d.flushOnly[name] = d.flushOnly[name] || dropsFlushError(t)
@@ -192,10 +169,7 @@ func dropsFlushError(t types.Type) bool {
 func dispatchInputs(pass *analysis.Pass) ([]ast.Expr, map[types.Object][]types.Type) {
 	assigned := map[types.Object][]types.Type{}
 	var args []ast.Expr
-	for _, f := range pass.Files {
-		if pathflow.IsTestFile(pass, f) {
-			continue
-		}
+	for _, f := range astx.ProdFiles(pass) {
 		for node := range ast.Preorder(f) {
 			switch n := node.(type) {
 			case *ast.AssignStmt:
@@ -234,25 +208,25 @@ func wrapsWriterSeen(st *types.Struct, rw *types.Interface, seen map[*types.Stru
 	}
 	seen[st] = true
 	for i := range st.NumFields() {
-		ft := st.Field(i).Type()
-		if _, ok := ft.Underlying().(*types.Interface); ok {
-			if types.Implements(ft, rw) {
-				return true
-			}
-			continue
-		}
-		inner, ok := astx.Deref(ft).Underlying().(*types.Struct)
-		if ok && types.Implements(types.NewPointer(astx.Deref(ft)), rw) && wrapsWriterSeen(inner, rw, seen) {
+		if fieldWrapsWriter(st.Field(i).Type(), rw, seen) {
 			return true
 		}
 	}
 	return false
 }
 
+func fieldWrapsWriter(ft types.Type, rw *types.Interface, seen map[*types.Struct]bool) bool {
+	if _, ok := ft.Underlying().(*types.Interface); ok {
+		return types.Implements(ft, rw)
+	}
+	deref := astx.Deref(ft)
+	inner, ok := deref.Underlying().(*types.Struct)
+	return ok && types.Implements(types.NewPointer(deref), rw) && wrapsWriterSeen(inner, rw, seen)
+}
+
 func declaresIntercept(named *types.Named) bool {
 	for i := range named.NumMethods() {
-		switch named.Method(i).Name() {
-		case "Write", "WriteHeader":
+		if name := named.Method(i).Name(); name == "Write" || name == "WriteHeader" {
 			return true
 		}
 	}
@@ -260,18 +234,17 @@ func declaresIntercept(named *types.Named) bool {
 }
 
 func hasUnwrap(mset *types.MethodSet) bool {
-	for i := range mset.Len() {
-		fn, ok := mset.At(i).Obj().(*types.Func)
-		if !ok || fn.Name() != "Unwrap" {
-			continue
-		}
-		sig := fn.Type().(*types.Signature)
-		if sig.Params().Len() == 0 && sig.Results().Len() == 1 &&
-			astx.IsNamed(sig.Results().At(0).Type(), "net/http", "ResponseWriter") {
-			return true
-		}
+	sel := mset.Lookup(nil, "Unwrap")
+	if sel == nil {
+		return false
 	}
-	return false
+	fn, ok := sel.Obj().(*types.Func)
+	if !ok {
+		return false
+	}
+	sig := fn.Signature()
+	return sig.Params().Len() == 0 && sig.Results().Len() == 1 &&
+		astx.IsNamed(sig.Results().At(0).Type(), "net/http", "ResponseWriter")
 }
 
 type dispatch struct {
@@ -281,13 +254,40 @@ type dispatch struct {
 	alias  types.Object
 }
 
-func checkBody(pass *analysis.Pass, body *ast.BlockStmt, rw *types.Interface) {
+func checkBody(pass *analysis.Pass, body *ast.BlockStmt) {
 	if body == nil {
 		return
 	}
 	parents := dominance.Parents(body)
+	dispatches := collectDispatches(pass, body, parents)
+	if len(dispatches) == 0 {
+		return
+	}
+	reported := map[token.Pos]bool{}
+	report := func(at ast.Node) {
+		if !reported[at.Pos()] {
+			reported[at.Pos()] = true
+			pass.Reportf(at.Pos(),
+				"wrapwriter: response header changed after the next handler ran; once the handler writes, the header is already sent and this change never reaches the client (set it before calling the handler, or in the wrapper's WriteHeader)")
+		}
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.DeferStmt:
+			checkDeferredMutations(pass, x, dispatches, parents, report)
+			return false
+		case *ast.CallExpr:
+			checkCallMutations(pass, x, dispatches, parents, body, report)
+		}
+		return true
+	})
+}
+
+func collectDispatches(pass *analysis.Pass, body *ast.BlockStmt, parents map[ast.Node]ast.Node) []dispatch {
 	passThrough := passThroughBindings(pass, body)
-	var dispatches []dispatch
+	var out []dispatch
 	ast.Inspect(body, func(n ast.Node) bool {
 		if _, ok := n.(*ast.FuncLit); ok {
 			return false
@@ -296,65 +296,57 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt, rw *types.Interface) {
 		if !ok || !isDispatch(pass, call) {
 			return true
 		}
-		id, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
-		if !ok {
-			return true
+		if d, ok := makeDispatch(pass, call, parents, passThrough); ok {
+			out = append(out, d)
 		}
-		obj, ok := pass.TypesInfo.ObjectOf(id).(*types.Var)
-		if !ok {
-			return true
-		}
-		st, ok := parents[call].(ast.Stmt)
-		if !ok {
-			return true
-		}
-		dispatches = append(dispatches, dispatch{call: call, stmt: st, writer: obj, alias: passThrough[obj]})
 		return true
 	})
-	if len(dispatches) == 0 {
+	return out
+}
+
+func makeDispatch(pass *analysis.Pass, call *ast.CallExpr, parents map[ast.Node]ast.Node, passThrough map[types.Object]types.Object) (dispatch, bool) {
+	id, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
+	if !ok {
+		return dispatch{}, false
+	}
+	obj, ok := pass.TypesInfo.ObjectOf(id).(*types.Var)
+	if !ok {
+		return dispatch{}, false
+	}
+	st, ok := parents[call].(ast.Stmt)
+	if !ok {
+		return dispatch{}, false
+	}
+	return dispatch{call: call, stmt: st, writer: obj, alias: passThrough[obj]}, true
+}
+
+func checkDeferredMutations(pass *analysis.Pass, ds *ast.DeferStmt, dispatches []dispatch, parents map[ast.Node]ast.Node, report func(ast.Node)) {
+	lit, ok := ast.Unparen(ds.Call.Fun).(*ast.FuncLit)
+	if !ok {
 		return
 	}
-	reported := map[token.Pos]bool{}
-	report := func(at ast.Node) {
-		if reported[at.Pos()] {
-			return
+	muts := headerMutations(pass, lit.Body)
+	for _, d := range dispatches {
+		if parents[d.stmt] != parents[ds] || d.stmt.Pos() < ds.Pos() {
+			continue
 		}
-		reported[at.Pos()] = true
-		pass.Reportf(at.Pos(),
-			"wrapwriter: response header changed after the next handler ran; once the handler writes, the header is already sent and this change never reaches the client (set it before calling the handler, or in the wrapper's WriteHeader)")
+		for _, m := range muts {
+			if matchesWriter(pass, m, d) {
+				report(m)
+			}
+		}
 	}
-	ast.Inspect(body, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.FuncLit:
-			return false
-		case *ast.DeferStmt:
-			lit, ok := ast.Unparen(n.Call.Fun).(*ast.FuncLit)
-			if !ok {
-				return true
-			}
-			for _, d := range dispatches {
-				if parents[d.stmt] != parents[n] || d.stmt.Pos() < n.Pos() {
-					continue
-				}
-				for _, m := range headerMutations(pass, lit.Body) {
-					if matchesWriter(pass, m, d) {
-						report(m)
-					}
-				}
-			}
-			return false
-		case *ast.CallExpr:
-			if !isHeaderCall(pass, n) || !mutates(pass, n, parents) {
-				return true
-			}
-			for _, d := range dispatches {
-				if matchesWriter(pass, n, d) && dominates(d.stmt, n, parents, body) {
-					report(n)
-				}
-			}
+}
+
+func checkCallMutations(pass *analysis.Pass, call *ast.CallExpr, dispatches []dispatch, parents map[ast.Node]ast.Node, body *ast.BlockStmt, report func(ast.Node)) {
+	if !isHeaderCall(pass, call) || !mutates(pass, call, parents) {
+		return
+	}
+	for _, d := range dispatches {
+		if matchesWriter(pass, call, d) && stmtPrecedes(d.stmt, call, parents, body) {
+			report(call)
 		}
-		return true
-	})
+	}
 }
 
 func isDispatch(pass *analysis.Pass, call *ast.CallExpr) bool {
@@ -364,26 +356,28 @@ func isDispatch(pass *analysis.Pass, call *ast.CallExpr) bool {
 	fun := ast.Unparen(call.Fun)
 	if sel, ok := fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "ServeHTTP" {
 		fn, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Func)
-		return ok && handlerSig(fn.Type())
+		return ok && exactHandlerSig(fn.Type())
 	}
-	var obj types.Object
-	switch f := fun.(type) {
-	case *ast.Ident:
-		obj = pass.TypesInfo.Uses[f]
-	case *ast.SelectorExpr:
-		obj = pass.TypesInfo.Uses[f.Sel]
-	}
-	v, ok := obj.(*types.Var)
-	return ok && handlerSig(v.Type())
+	v, ok := calleeObj(pass, fun).(*types.Var)
+	return ok && exactHandlerSig(v.Type())
 }
 
-func handlerSig(t types.Type) bool {
+func calleeObj(pass *analysis.Pass, fun ast.Expr) types.Object {
+	switch f := fun.(type) {
+	case *ast.Ident:
+		return pass.TypesInfo.Uses[f]
+	case *ast.SelectorExpr:
+		return pass.TypesInfo.Uses[f.Sel]
+	}
+	return nil
+}
+
+func exactHandlerSig(t types.Type) bool {
 	sig, ok := t.Underlying().(*types.Signature)
 	if !ok || sig.Params().Len() != 2 || sig.Results().Len() != 0 {
 		return false
 	}
-	p1 := sig.Params().At(1).Type()
-	ptr, ok := p1.(*types.Pointer)
+	ptr, ok := sig.Params().At(1).Type().(*types.Pointer)
 	return ok && astx.IsNamed(sig.Params().At(0).Type(), "net/http", "ResponseWriter") &&
 		astx.IsNamed(ptr.Elem(), "net/http", "Request")
 }
@@ -396,40 +390,43 @@ func passThroughBindings(pass *analysis.Pass, body *ast.BlockStmt) map[types.Obj
 			return true
 		}
 		for i, rhs := range as.Rhs {
-			id, ok := as.Lhs[i].(*ast.Ident)
-			if !ok {
-				continue
-			}
-			lhs := pass.TypesInfo.ObjectOf(id)
-			e := ast.Unparen(rhs)
-			if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
-				e = ast.Unparen(u.X)
-			}
-			lit, ok := e.(*ast.CompositeLit)
-			if !ok || lhs == nil {
-				continue
-			}
-			t := pass.TypesInfo.TypeOf(lit)
-			if t == nil || !hasUnwrap(types.NewMethodSet(types.NewPointer(t))) {
-				continue
-			}
-			for _, elt := range lit.Elts {
-				v := elt
-				if kv, ok := elt.(*ast.KeyValueExpr); ok {
-					v = kv.Value
-				}
-				vid, ok := ast.Unparen(v).(*ast.Ident)
-				if !ok {
-					continue
-				}
-				if obj, ok := pass.TypesInfo.ObjectOf(vid).(*types.Var); ok && astx.IsNamed(obj.Type(), "net/http", "ResponseWriter") {
-					out[lhs] = obj
-				}
-			}
+			recordPassThrough(pass, as.Lhs[i], rhs, out)
 		}
 		return true
 	})
 	return out
+}
+
+func recordPassThrough(pass *analysis.Pass, lhsExpr, rhs ast.Expr, out map[types.Object]types.Object) {
+	id, ok := lhsExpr.(*ast.Ident)
+	if !ok {
+		return
+	}
+	lhs := pass.TypesInfo.ObjectOf(id)
+	lit := unwrapCompositeLit(rhs)
+	if lit == nil || lhs == nil {
+		return
+	}
+	t := pass.TypesInfo.TypeOf(lit)
+	if t == nil || !hasUnwrap(types.NewMethodSet(types.NewPointer(t))) {
+		return
+	}
+	for _, val := range astx.StructLitFields(pass, lit) {
+		if vid, ok := ast.Unparen(val).(*ast.Ident); ok {
+			if obj, ok := pass.TypesInfo.ObjectOf(vid).(*types.Var); ok && astx.IsNamed(obj.Type(), "net/http", "ResponseWriter") {
+				out[lhs] = obj
+			}
+		}
+	}
+}
+
+func unwrapCompositeLit(e ast.Expr) *ast.CompositeLit {
+	e = ast.Unparen(e)
+	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+		e = ast.Unparen(u.X)
+	}
+	lit, _ := e.(*ast.CompositeLit)
+	return lit
 }
 
 func isHeaderCall(pass *analysis.Pass, call *ast.CallExpr) bool {
@@ -441,7 +438,7 @@ func isHeaderCall(pass *analysis.Pass, call *ast.CallExpr) bool {
 	if !ok {
 		return false
 	}
-	sig := fn.Type().(*types.Signature)
+	sig := fn.Signature()
 	return sig.Recv() != nil && sig.Results().Len() == 1 &&
 		astx.IsNamed(sig.Results().At(0).Type(), "net/http", "Header")
 }
@@ -461,33 +458,21 @@ func headerMutations(pass *analysis.Pass, body *ast.BlockStmt) []*ast.CallExpr {
 func mutates(pass *analysis.Pass, hc *ast.CallExpr, parents map[ast.Node]ast.Node) bool {
 	p := parents[hc]
 	for {
-		if pe, ok := p.(*ast.ParenExpr); ok {
-			p = parents[pe]
-			continue
+		pe, ok := p.(*ast.ParenExpr)
+		if !ok {
+			break
 		}
-		break
+		p = parents[pe]
 	}
 	switch p := p.(type) {
 	case *ast.SelectorExpr:
-		switch p.Sel.Name {
-		case "Set", "Add", "Del":
-			_, ok := parents[p].(*ast.CallExpr)
-			return ok
-		}
+		_, isCall := parents[p].(*ast.CallExpr)
+		return isCall && (p.Sel.Name == "Set" || p.Sel.Name == "Add" || p.Sel.Name == "Del")
 	case *ast.IndexExpr:
 		as, ok := parents[p].(*ast.AssignStmt)
-		if !ok {
-			return false
-		}
-		for _, lhs := range as.Lhs {
-			if lhs == p {
-				return true
-			}
-		}
+		return ok && slices.Contains(as.Lhs, ast.Expr(p))
 	case *ast.CallExpr:
-		if tv, ok := pass.TypesInfo.Types[p.Fun]; ok && tv.IsType() {
-			return true
-		}
+		return pass.TypesInfo.Types[p.Fun].IsType()
 	}
 	return false
 }
@@ -502,12 +487,10 @@ func matchesWriter(pass *analysis.Pass, hc *ast.CallExpr, d dispatch) bool {
 	return obj != nil && (obj == d.writer || (d.alias != nil && obj == d.alias))
 }
 
-func dominates(st ast.Stmt, node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) bool {
+func stmtPrecedes(st ast.Stmt, node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) bool {
 	for _, list := range dominance.Prefix(node, parents, body) {
-		for _, s := range list {
-			if s == st {
-				return true
-			}
+		if slices.Contains(list, st) {
+			return true
 		}
 	}
 	return false

@@ -1,30 +1,11 @@
 package headless
 
 import (
-	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
-
-// A named Counter's input carried data-cui-signal and
-// data-cui-signal-attr="value" but no data-cui-signal-mode. The kernel
-// reads `mode = getAttribute('data-cui-signal-mode') || 'text'`
-// (core-ui/runtime/frag/signals.js), so the input was a TEXT binding:
-// each step set the void input's textContent, its value never moved,
-// and the form submitted the server's number. The package's own
-// binding spelling (Bind.attrs) always writes the mode.
-func TestNamedCounterBindsTheValueAttribute(t *testing.T) {
-	h := string(Counter(CounterProps{Signal: "seats", Label: "Seats", Name: "seats", Value: 4}, nil))
-	input := regexp.MustCompile(`<input[^>]*>`).FindString(h)
-	for k, v := range (Bind{Signal: "seats", Mode: "attr", Attr: "value"}).attrs() {
-		if !strings.Contains(input, k+`="`+v+`"`) {
-			t.Errorf("the named counter's input lacks %s=%q, so the runtime binds it as text: %s", k, v, input)
-		}
-	}
-}
 
 // The browser proof: a step moves the input's value (what the form
 // submits), and the input keeps its spinbutton role.

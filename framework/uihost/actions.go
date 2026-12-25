@@ -83,8 +83,7 @@ func pathToActionID(path string) string {
 	if path == "" {
 		return "home"
 	}
-	name := strings.NewReplacer("/", "-", ":", "").Replace(path)
-	return name
+	return strings.NewReplacer("/", "-", ":", "").Replace(path)
 }
 
 // GetActionJS returns all compiled action JS concatenated, sorted by
@@ -92,12 +91,11 @@ func pathToActionID(path string) string {
 func (ds *UIHost) GetActionJS() string {
 	ds.mu.RLock()
 	defer ds.mu.RUnlock()
-
 	sb := borrowBuilder()
 	defer returnBuilder(sb)
 	for _, name := range slices.Sorted(maps.Keys(ds.actionJS)) {
 		sb.WriteString(ds.actionJS[name])
-		sb.WriteString("\n")
+		sb.WriteByte('\n')
 	}
 	return sb.String()
 }
@@ -118,8 +116,7 @@ func (ds *UIHost) actionScriptTags(page string) []string {
 	}
 	ids := make([]string, 0, len(ds.actionJS))
 	for id := range ds.actionJS {
-		if strings.Contains(page, `data-component="`+id+`"`) ||
-			strings.Contains(page, `data-widget="`+id+`"`) {
+		if strings.Contains(page, `data-component="`+id+`"`) || strings.Contains(page, `data-widget="`+id+`"`) {
 			ids = append(ids, id)
 		}
 	}
@@ -181,13 +178,12 @@ func (ds *UIHost) handleServerAction(w http.ResponseWriter, r *http.Request) {
 // compiledAction is the action event a compiled component registered.
 func (ds *UIHost) compiledAction(componentID, actionName string) (component.ActionDef, bool) {
 	ds.mu.RLock()
-	reg, ok := ds.actionHandlers[componentID]
+	reg := ds.actionHandlers[componentID]
 	ds.mu.RUnlock()
-	if !ok || reg == nil {
+	if reg == nil {
 		return component.ActionDef{}, false
 	}
-	actionDef, found := reg.Get(actionName)
-	return actionDef, found
+	return reg.Get(actionName)
 }
 
 // actionAllowedOnPage runs the owning screen's policy, judged on the page the
@@ -257,25 +253,18 @@ func runServerAction(w http.ResponseWriter, r *http.Request, actionName string, 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	json.NewEncoder(w).Encode(map[string]any{
-		"status":  "ok",
-		"action":  actionName,
-		"message": message.Text(r.Context()),
-	})
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "action": actionName, "message": message.Text(r.Context())})
 }
 
 func (ds *UIHost) handleWidgetJS(w http.ResponseWriter, r *http.Request) {
 	if !ds.requireSessionOrEmbedGrant(w, r) {
 		return
 	}
-	widgetID := strings.TrimPrefix(r.URL.Path, "/__gofastr/widget/")
-	widgetID = strings.TrimSuffix(widgetID, ".js")
-
+	widgetID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/widget/"), ".js")
 	ds.mu.RLock()
 	js, ok := ds.actionJS[widgetID]
 	hash := ds.actionHash[widgetID]
 	ds.mu.RUnlock()
-
 	if !ok {
 		i18n.HTTPError(w, r, http.StatusNotFound, reasonWidgetNotFound, map[string]any{"id": widgetID})
 		return
@@ -287,35 +276,21 @@ func actionsToJS(componentID string, reg *component.ActionRegistry) string {
 	if !reg.HasActions() {
 		return ""
 	}
-
 	sb := borrowBuilder()
 	defer returnBuilder(sb)
-	sb.WriteString(fmt.Sprintf("// Component: %s\n", componentID))
-	sb.WriteString("(() => {\n")
-	sb.WriteString(fmt.Sprintf("  const id = %q;\n", componentID))
-	sb.WriteString("  const G = window.__gofastr;\n")
-	sb.WriteString("  const handlers = {\n")
-
-	first := true
-	for _, action := range reg.All() {
-		if !first {
+	fmt.Fprintf(sb, "// Component: %s\n(() => {\n  const id = %q;\n  const G = window.__gofastr;\n  const handlers = {\n", componentID, componentID)
+	serverPrefix := fmt.Sprintf("G._serverActionFor(%q, ", componentID)
+	for i, action := range reg.All() {
+		if i > 0 {
 			sb.WriteString(",\n")
 		}
-		first = false
-
 		body := strings.TrimSpace(action.ClientJS)
 		if body == "" {
 			body = fmt.Sprintf("// no client handler for %q", action.Event)
 		}
-
-		body = strings.ReplaceAll(body, "G.serverAction(", fmt.Sprintf("G._serverActionFor(%q, ", componentID))
-
-		sb.WriteString(fmt.Sprintf("    %q: (params) => {\n      %s\n    }", action.Event, body))
+		body = strings.ReplaceAll(body, "G.serverAction(", serverPrefix)
+		fmt.Fprintf(sb, "    %q: (params) => {\n      %s\n    }", action.Event, body)
 	}
-
-	sb.WriteString("\n  };\n")
-	sb.WriteString("  G.register(id, handlers);\n")
-	sb.WriteString("})();\n")
-
+	sb.WriteString("\n  };\n  G.register(id, handlers);\n})();\n")
 	return sb.String()
 }

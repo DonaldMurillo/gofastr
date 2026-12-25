@@ -3,7 +3,6 @@ package auth
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -17,22 +16,11 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 )
 
-type codeSender struct {
-	email, code string
-	sent        int
-}
-
-func (s *codeSender) SendSignInCode(_ context.Context, email, code string) error {
-	s.email, s.code = email, code
-	s.sent++
-	return nil
-}
-
 type emailCodeFixture struct {
 	mgr    *AuthManager
 	users  *memoryUserStore
 	plugin *EmailCodePlugin
-	sender *codeSender
+	sender *recordingMailer
 	twofa  *TwoFAPlugin
 	r      *router.Router
 }
@@ -55,71 +43,42 @@ func newEmailCodeFixture(t *testing.T, o emailCodeOpts) *emailCodeFixture {
 	if o.mail == nil {
 		o.mail = &RateLimiterConfig{MaxAttempts: 1000, Window: time.Minute, BlockDuration: time.Minute}
 	}
-	users := newMemoryUserStore()
-	mgr := New(AuthConfig{
-		JWTSecret:            o.secret,
-		SessionTTL:           time.Hour,
-		SessionCookie:        "session_id",
-		UserStore:            users,
-		AllowInMemoryStores:  true,
-		MailAddressRateLimit: o.mail,
-	})
-	f := &emailCodeFixture{mgr: mgr, users: users, sender: &codeSender{}}
-	cfg := EmailCodeConfig{
-		EmailSender:  f.sender,
-		TokenStore:   o.store,
-		OnSuccessURL: "/app",
-	}
+	sender := &recordingMailer{}
+	cfg := EmailCodeConfig{EmailSender: sender, TokenStore: o.store, OnSuccessURL: "/app"}
+	var plugins []AuthPlugin
+	var twofa *TwoFAPlugin
 	if o.twofa {
-		f.twofa = NewTwoFAPlugin(TwoFAConfig{})
-		mgr.Use(f.twofa)
+		twofa = NewTwoFAPlugin(TwoFAConfig{})
+		plugins = append(plugins, twofa)
 		cfg.TwoFactorURL = "/login/2fa"
 	}
-	f.plugin = NewEmailCodePlugin(cfg)
-	mgr.Use(f.plugin)
-	if err := mgr.Init(nil); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
-	f.r = router.New()
-	mgr.RegisterRoutes(f.r)
-	return f
+	plugin := NewEmailCodePlugin(cfg)
+	plugins = append(plugins, plugin)
+	rig := newAuthRig(t, rigProd(), rigConfig(func(c *AuthConfig) {
+		c.JWTSecret, c.SessionTTL, c.SessionCookie, c.MailAddressRateLimit = o.secret, time.Hour, "session_id", o.mail
+	}), rigPlugins(plugins...))
+	return &emailCodeFixture{mgr: rig.mgr, users: rig.users, plugin: plugin, sender: sender, twofa: twofa, r: rig.router}
 }
 
 func (f *emailCodeFixture) post(t *testing.T, path string, body map[string]string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
-	b, _ := json.Marshal(body)
-	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
-	req.Header.Set("Content-Type", "application/json")
-	for _, c := range cookies {
-		req.AddCookie(c)
-	}
-	w := httptest.NewRecorder()
-	f.r.ServeHTTP(w, req)
-	return w
+	return serveJSON(f.r, http.MethodPost, path, body, withCookies(cookies...))
 }
 
 // send asks for a code and returns the challenge cookie and the code mailed.
 func (f *emailCodeFixture) send(t *testing.T, email string) (*http.Cookie, string) {
 	t.Helper()
 	w := f.post(t, "/auth/email-code/send", map[string]string{"email": email})
-	if w.Code != http.StatusOK {
-		t.Fatalf("send: %d %s", w.Code, w.Body)
+	wantCode(t, w, http.StatusOK)
+	c := mustCookie(t, w, f.plugin.cookieName())
+	if c.Value == "" || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("challenge cookie must be non-empty HttpOnly SameSite=Strict: %+v", c)
 	}
-	c := cookieNamed(w.Result().Cookies(), f.plugin.cookieName())
-	if c == nil || c.Value == "" {
-		t.Fatal("send set no challenge cookie")
-	}
-	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
-		t.Fatalf("challenge cookie must be HttpOnly and SameSite=Strict: %+v", c)
-	}
-	return c, f.sender.code
+	return c, f.sender.last().Body
 }
 
 func (f *emailCodeFixture) verify(t *testing.T, code string, c *http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
-	if c == nil {
-		return f.post(t, "/auth/email-code/verify", map[string]string{"code": code})
-	}
 	return f.post(t, "/auth/email-code/verify", map[string]string{"code": code}, c)
 }
 
@@ -134,27 +93,20 @@ func wrong(want string) string {
 func TestEmailCode_SendThenVerify_SignsInNewVerifiedAccount(t *testing.T) {
 	f := newEmailCodeFixture(t, emailCodeOpts{})
 	c, code := f.send(t, "New@Example.com")
-	if f.sender.email != "new@example.com" {
-		t.Fatalf("code mailed to %q, want the canonical address", f.sender.email)
+	if got := f.sender.last().To; got != "new@example.com" {
+		t.Fatalf("code mailed to %q, want canonical address", got)
 	}
 	if !regexp.MustCompile(`^\d{8}$`).MatchString(code) {
 		t.Fatalf("code %q is not eight digits", code)
 	}
 
-	// Typed with a space in the middle, as people do.
 	w := f.verify(t, code[:4]+" "+code[4:], c)
-	if w.Code != http.StatusOK {
-		t.Fatalf("verify: %d %s", w.Code, w.Body)
-	}
-	var resp map[string]any
-	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	wantCode(t, w, http.StatusOK)
+	resp := decodeJSONMap(t, w)
 	if resp["redirect"] != "/app" || resp["two_factor_required"] != nil {
 		t.Fatalf("response: %v", resp)
 	}
-	sc := cookieNamed(w.Result().Cookies(), "session_id")
-	if sc == nil {
-		t.Fatal("no session cookie")
-	}
+	sc := mustCookie(t, w, "session_id")
 	sess, err := f.mgr.SessionStore().Get(context.Background(), sc.Value)
 	if err != nil || sess.PendingTwoFactor {
 		t.Fatalf("session: %+v %v", sess, err)
@@ -166,32 +118,19 @@ func TestEmailCode_SendThenVerify_SignsInNewVerifiedAccount(t *testing.T) {
 	if ok, _ := f.users.IsEmailVerified(context.Background(), u.GetID()); !ok {
 		t.Fatal("the code proved the mailbox, so the new account is verified")
 	}
-	if cl := cookieNamed(w.Result().Cookies(), f.plugin.cookieName()); cl == nil || cl.MaxAge >= 0 {
+	if cl := findCookie(w, f.plugin.cookieName()); cl == nil || cl.MaxAge >= 0 {
 		t.Fatal("verify must clear the challenge cookie")
 	}
-
-	// Spent: the same code and cookie sign in nobody a second time.
-	if w := f.verify(t, code, c); w.Code != http.StatusUnauthorized {
-		t.Fatalf("replay: %d", w.Code)
-	}
+	wantCode(t, f.verify(t, code, c), http.StatusUnauthorized)
 }
 
-// The code alone is not a credential: it works only next to the challenge
-// cookie of the browser that asked for it.
 func TestEmailCode_CodeIsBoundToTheRequestingBrowser(t *testing.T) {
 	f := newEmailCodeFixture(t, emailCodeOpts{})
 	_, victimCode := f.send(t, "victim@example.com")
 	attackerCookie, _ := f.send(t, "attacker@example.com")
-
-	if w := f.verify(t, victimCode, nil); w.Code != http.StatusUnauthorized {
-		t.Fatalf("no cookie: %d", w.Code)
-	}
-	if w := f.verify(t, victimCode, attackerCookie); w.Code != http.StatusUnauthorized {
-		t.Fatalf("another challenge's cookie: %d", w.Code)
-	}
 	forged := &http.Cookie{Name: f.plugin.cookieName(), Value: strings.Repeat("ab", 32)}
-	if w := f.verify(t, victimCode, forged); w.Code != http.StatusUnauthorized {
-		t.Fatalf("made-up cookie: %d", w.Code)
+	for _, c := range []*http.Cookie{nil, attackerCookie, forged} {
+		wantCode(t, f.verify(t, victimCode, c), http.StatusUnauthorized)
 	}
 }
 
@@ -199,24 +138,17 @@ func TestEmailCode_ChallengeDroppedAfterFiveGuesses(t *testing.T) {
 	f := newEmailCodeFixture(t, emailCodeOpts{})
 	c, code := f.send(t, "alice@example.com")
 	for i := 0; i < emailCodeChallengeGuesses-1; i++ {
-		if w := f.verify(t, wrong(code), c); w.Code != http.StatusUnauthorized {
-			t.Fatalf("guess %d: %d", i, w.Code)
-		}
+		wantCode(t, f.verify(t, wrong(code), c), http.StatusUnauthorized)
 	}
-	// The fifth guess is still allowed, and the right code works.
-	if w := f.verify(t, code, c); w.Code != http.StatusOK {
-		t.Fatalf("right code on the last guess: %d %s", w.Code, w.Body)
-	}
+	wantCode(t, f.verify(t, code, c), http.StatusOK)
 
-	c, code = f.send(t, "alan@example.com") // a fresh address budget: only the challenge limits
+	c, code = f.send(t, "alan@example.com")
 	for i := 0; i < emailCodeChallengeGuesses; i++ {
 		f.verify(t, wrong(code), c)
 	}
 	w := f.verify(t, code, c)
-	if w.Code != http.StatusTooManyRequests {
-		t.Fatalf("sixth guess: %d %s", w.Code, w.Body)
-	}
-	if cookieNamed(w.Result().Cookies(), "session_id") != nil {
+	wantCode(t, w, http.StatusTooManyRequests)
+	if findCookie(w, "session_id") != nil {
 		t.Fatal("a spent challenge must sign in nobody")
 	}
 	if _, err := f.plugin.peeker.PeekToken(context.Background(), c.Value); err == nil {
@@ -224,12 +156,10 @@ func TestEmailCode_ChallengeDroppedAfterFiveGuesses(t *testing.T) {
 	}
 }
 
-// New challenges do not reset the guess budget: it is per address too.
 func TestEmailCode_AddressGuessBudgetSpansChallenges(t *testing.T) {
 	f := newEmailCodeFixture(t, emailCodeOpts{})
 	budget := f.plugin.config.AddressGuessLimit.MaxAttempts
-	spent := 0
-	for spent < budget {
+	for spent := 0; spent < budget; {
 		c, code := f.send(t, "bob@example.com")
 		for i := 0; i < emailCodeChallengeGuesses-1 && spent < budget; i++ {
 			f.verify(t, wrong(code), c)
@@ -237,96 +167,70 @@ func TestEmailCode_AddressGuessBudgetSpansChallenges(t *testing.T) {
 		}
 	}
 	c, code := f.send(t, "bob@example.com")
-	if w := f.verify(t, code, c); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("past the address budget: %d %s", w.Code, w.Body)
-	}
-	// Another address is untouched.
+	wantCode(t, f.verify(t, code, c), http.StatusTooManyRequests)
 	c, code = f.send(t, "carol@example.com")
-	if w := f.verify(t, code, c); w.Code != http.StatusOK {
-		t.Fatalf("other address: %d", w.Code)
-	}
+	wantCode(t, f.verify(t, code, c), http.StatusOK)
 }
 
-// In the per-address mail cooldown, send answers exactly as it does when
-// it mails, cookie included, and the decoy cookie signs in nobody.
 func TestEmailCode_AddressCooldownLooksLikeASend(t *testing.T) {
 	f := newEmailCodeFixture(t, emailCodeOpts{mail: &RateLimiterConfig{MaxAttempts: 1, Window: time.Hour, BlockDuration: time.Hour}})
-	f.send(t, "dana@example.com")
-	firstCode := f.sender.code
+	_, firstCode := f.send(t, "dana@example.com")
 	decoy, _ := f.send(t, "dana@example.com")
-	if f.sender.sent != 1 {
-		t.Fatalf("the cooldown must hold back the mail: sent %d", f.sender.sent)
+	if f.sender.count() != 1 {
+		t.Fatalf("cooldown must hold back mail: sent %d", f.sender.count())
 	}
-	if w := f.verify(t, firstCode, decoy); w.Code != http.StatusUnauthorized {
-		t.Fatalf("decoy cookie: %d", w.Code)
-	}
+	wantCode(t, f.verify(t, firstCode, decoy), http.StatusUnauthorized)
 }
 
-// Nothing a client can try tells a cooldown challenge from a mailed one:
-// replaying either cookie on a second send gets the same answer, and
-// both lock after the same number of wrong guesses.
 func TestEmailCode_CooldownChallengeIsIndistinguishable(t *testing.T) {
 	cooldown := &RateLimiterConfig{MaxAttempts: 1, Window: time.Hour, BlockDuration: time.Hour}
 	resend := func(f *emailCodeFixture, c *http.Cookie) (int, bool, string) {
 		w := f.post(t, "/auth/email-code/send", map[string]string{"email": "hal@example.com"}, c)
-		return w.Code, cookieNamed(w.Result().Cookies(), f.plugin.cookieName()) != nil, w.Body.String()
+		return w.Code, findCookie(w, f.plugin.cookieName()) != nil, w.Body.String()
 	}
-
 	mailed := newEmailCodeFixture(t, emailCodeOpts{mail: cooldown})
-	real, _ := mailed.send(t, "hal@example.com")
+	realC, _ := mailed.send(t, "hal@example.com")
 
 	held := newEmailCodeFixture(t, emailCodeOpts{mail: cooldown})
-	held.send(t, "hal@example.com") // another browser spends the cooldown
+	held.send(t, "hal@example.com")
 	decoy, _ := held.send(t, "hal@example.com")
-	if held.sender.sent != 1 {
-		t.Fatalf("the cooldown challenge's code must be mailed to no one: sent %d", held.sender.sent)
+	if held.sender.count() != 1 {
+		t.Fatalf("cooldown challenge code must not be mailed: sent %d", held.sender.count())
 	}
 
-	aCode, aCookie, aBody := resend(mailed, real)
+	aCode, aCookie, aBody := resend(mailed, realC)
 	bCode, bCookie, bBody := resend(held, decoy)
 	if aCode != bCode || aCookie != bCookie || aBody != bBody {
-		t.Fatalf("resend answers differ: mailed (%d, cookie %v, %q) vs cooldown (%d, cookie %v, %q)",
-			aCode, aCookie, aBody, bCode, bCookie, bBody)
+		t.Fatalf("resend answers differ: mailed (%d, %v, %q) vs cooldown (%d, %v, %q)", aCode, aCookie, aBody, bCode, bCookie, bBody)
 	}
-
-	for name, c := range map[string]*http.Cookie{"mailed": real, "cooldown": decoy} {
-		f := mailed
-		if name == "cooldown" {
-			f = held
-		}
+	for _, pair := range []struct {
+		f *emailCodeFixture
+		c *http.Cookie
+	}{{mailed, realC}, {held, decoy}} {
 		for i := 0; i < emailCodeChallengeGuesses; i++ {
-			f.verify(t, "00000000", c)
+			pair.f.verify(t, "00000000", pair.c)
 		}
-		if w := f.verify(t, "00000000", c); w.Code != http.StatusTooManyRequests {
-			t.Fatalf("%s challenge past its guesses: %d", name, w.Code)
-		}
+		wantCode(t, pair.f.verify(t, "00000000", pair.c), http.StatusTooManyRequests)
 	}
 }
 
-// A resend inside the cooldown from the browser holding the live
-// challenge keeps it: the code already mailed still signs in.
 func TestEmailCode_ResendInCooldownKeepsLiveChallenge(t *testing.T) {
 	f := newEmailCodeFixture(t, emailCodeOpts{mail: &RateLimiterConfig{MaxAttempts: 1, Window: time.Hour, BlockDuration: time.Hour}})
 	c, code := f.send(t, "ed@example.com")
 	w := f.post(t, "/auth/email-code/send", map[string]string{"email": "ed@example.com"}, c)
-	if w.Code != http.StatusOK || f.sender.sent != 1 {
-		t.Fatalf("resend: %d, sent %d", w.Code, f.sender.sent)
+	wantCode(t, w, http.StatusOK)
+	if f.sender.count() != 1 || findCookie(w, f.plugin.cookieName()) != nil {
+		t.Fatalf("resend must keep live challenge without remailing (sent=%d)", f.sender.count())
 	}
-	if got := cookieNamed(w.Result().Cookies(), f.plugin.cookieName()); got != nil {
-		t.Fatal("the resend must not replace the live challenge cookie")
-	}
-	if w := f.verify(t, code, c); w.Code != http.StatusOK {
-		t.Fatalf("the first code after a resend: %d %s", w.Code, w.Body)
-	}
+	wantCode(t, f.verify(t, code, c), http.StatusOK)
 }
 
 func TestEmailCode_ResendInCooldownForAnotherAddressGetsDecoy(t *testing.T) {
 	f := newEmailCodeFixture(t, emailCodeOpts{mail: &RateLimiterConfig{MaxAttempts: 1, Window: time.Hour, BlockDuration: time.Hour}})
 	c, _ := f.send(t, "fran@example.com")
-	f.send(t, "gus@example.com") // spends gus's cooldown from another browser
+	f.send(t, "gus@example.com")
 	w := f.post(t, "/auth/email-code/send", map[string]string{"email": "gus@example.com"}, c)
-	got := cookieNamed(w.Result().Cookies(), f.plugin.cookieName())
-	if got == nil || got.Value == c.Value {
+	if got := findCookie(w, f.plugin.cookieName()); got == nil || got.Value == c.Value {
 		t.Fatal("a cooldown send for another address must answer with a decoy cookie")
 	}
 }
@@ -338,47 +242,26 @@ func TestEmailCode_CrossSiteFormsRefused(t *testing.T) {
 		{"/auth/email-code/send", "email", "erin@example.com"},
 		{"/auth/email-code/verify", "code", code},
 	} {
-		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(url.Values{tc.field: {tc.value}}.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Sec-Fetch-Site", "cross-site")
-		req.AddCookie(c)
-		w := httptest.NewRecorder()
-		f.r.ServeHTTP(w, req)
-		if w.Code != http.StatusForbidden {
-			t.Fatalf("%s cross-site: %d", tc.path, w.Code)
-		}
+		w := serveForm(f.r, tc.path, url.Values{tc.field: {tc.value}}, withReqHeader("Sec-Fetch-Site", "cross-site"), withCookie(c))
+		wantCode(t, w, http.StatusForbidden)
 	}
-	// The refused verify spent nothing: the code still works.
-	if w := f.verify(t, code, c); w.Code != http.StatusOK {
-		t.Fatalf("after the refused forms: %d", w.Code)
-	}
+	wantCode(t, f.verify(t, code, c), http.StatusOK)
 }
 
 func TestEmailCode_FormFlowRedirects(t *testing.T) {
 	f := newEmailCodeFixture(t, emailCodeOpts{})
-	form := func(path string, v url.Values, cookies ...*http.Cookie) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(v.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Sec-Fetch-Site", "same-origin")
-		for _, c := range cookies {
-			req.AddCookie(c)
-		}
-		w := httptest.NewRecorder()
-		f.r.ServeHTTP(w, req)
-		return w
+	w := serveForm(f.r, "/auth/email-code/send", url.Values{"email": {"fay@example.com"}, "next": {"/login/code"}}, withReqHeader("Sec-Fetch-Site", "same-origin"))
+	wantCode(t, w, http.StatusSeeOther)
+	if loc := w.Header().Get("Location"); loc != "/login/code" {
+		t.Fatalf("send Location = %q, want /login/code", loc)
 	}
-	w := form("/auth/email-code/send", url.Values{"email": {"fay@example.com"}, "next": {"/login/code"}})
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login/code" {
-		t.Fatalf("send: %d %q", w.Code, w.Header().Get("Location"))
+	c := mustCookie(t, w, f.plugin.cookieName())
+	w = serveForm(f.r, "/auth/email-code/verify", url.Values{"code": {f.sender.last().Body}}, withReqHeader("Sec-Fetch-Site", "same-origin"), withCookie(c))
+	wantCode(t, w, http.StatusSeeOther)
+	if loc := w.Header().Get("Location"); loc != "/app" {
+		t.Fatalf("verify Location = %q, want /app", loc)
 	}
-	c := cookieNamed(w.Result().Cookies(), f.plugin.cookieName())
-	w = form("/auth/email-code/verify", url.Values{"code": {f.sender.code}}, c)
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/app" {
-		t.Fatalf("verify: %d %q", w.Code, w.Header().Get("Location"))
-	}
-	if cookieNamed(w.Result().Cookies(), "session_id") == nil {
-		t.Fatal("no session cookie")
-	}
+	mustCookie(t, w, "session_id")
 }
 
 func TestEmailCode_TwoFactorAccountStaysPending(t *testing.T) {
@@ -390,45 +273,29 @@ func TestEmailCode_TwoFactorAccountStaysPending(t *testing.T) {
 	}
 	c, code := f.send(t, "gail@example.com")
 	w := f.verify(t, code, c)
-	var resp map[string]any
-	_ = json.Unmarshal(w.Body.Bytes(), &resp)
-	if w.Code != http.StatusOK || resp["two_factor_required"] != true || resp["redirect"] != "/login/2fa" {
-		t.Fatalf("verify: %d %v", w.Code, resp)
+	wantCode(t, w, http.StatusOK)
+	resp := decodeJSONMap(t, w)
+	if resp["two_factor_required"] != true || resp["redirect"] != "/login/2fa" {
+		t.Fatalf("verify: %v", resp)
 	}
-	sess, _ := f.mgr.SessionStore().Get(context.Background(), cookieNamed(w.Result().Cookies(), "session_id").Value)
+	sess, _ := f.mgr.SessionStore().Get(context.Background(), mustCookie(t, w, "session_id").Value)
 	if !sess.PendingTwoFactor {
 		t.Fatal("a code alone must not pass the second factor")
 	}
 }
 
 func TestEmailCode_InitNeedsTwoFactorURLNextToTwoFA(t *testing.T) {
-	mgr := New(AuthConfig{JWTSecret: "s", UserStore: newMemoryUserStore(), AllowInMemoryStores: true})
-	mgr.Use(NewTwoFAPlugin(TwoFAConfig{}))
-	mgr.Use(NewEmailCodePlugin(EmailCodeConfig{EmailSender: &codeSender{}}))
-	if err := mgr.Init(nil); err == nil || !strings.Contains(err.Error(), "TwoFactorURL") {
+	rig := newAuthRig(t, rigProd(), rigNoInit(), rigPlugins(NewTwoFAPlugin(TwoFAConfig{}), NewEmailCodePlugin(EmailCodeConfig{EmailSender: &recordingMailer{}})))
+	if err := rig.mgr.Init(nil); err == nil || !strings.Contains(err.Error(), "TwoFactorURL") {
 		t.Fatalf("Init: %v", err)
 	}
 }
 
 func TestEmailCode_NoSenderFailsClosed(t *testing.T) {
-	mgr := New(AuthConfig{JWTSecret: "s", UserStore: newMemoryUserStore(), AllowInMemoryStores: true})
-	mgr.Use(NewEmailCodePlugin(EmailCodeConfig{}))
-	if err := mgr.Init(nil); err != nil {
-		t.Fatal(err)
-	}
-	r := router.New()
-	mgr.RegisterRoutes(r)
-	req := httptest.NewRequest(http.MethodPost, "/auth/email-code/send", strings.NewReader(`{"email":"a@example.com"}`))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("send without a sender: %d", w.Code)
-	}
+	rig := newAuthRig(t, rigProd(), rigPlugins(NewEmailCodePlugin(EmailCodeConfig{})))
+	wantCode(t, rig.postJSON("/auth/email-code/send", map[string]string{"email": "a@example.com"}), http.StatusServiceUnavailable)
 }
 
-// Two replicas sharing the token store and JWTSecret check each other's
-// codes; a replica with another secret does not.
 func TestEmailCode_ReplicasShareCodes(t *testing.T) {
 	store := NewMemoryMagicLinkTokenStore()
 	a := newEmailCodeFixture(t, emailCodeOpts{store: store})
@@ -436,16 +303,10 @@ func TestEmailCode_ReplicasShareCodes(t *testing.T) {
 	other := newEmailCodeFixture(t, emailCodeOpts{store: store, secret: "a-different-secret-entirely"})
 
 	c, code := a.send(t, "hal@example.com")
-	if w := other.verify(t, code, c); w.Code != http.StatusUnauthorized {
-		t.Fatalf("another secret: %d", w.Code)
-	}
-	if w := b.verify(t, code, c); w.Code != http.StatusOK {
-		t.Fatalf("replica b: %d %s", w.Code, w.Body)
-	}
+	wantCode(t, other.verify(t, code, c), http.StatusUnauthorized)
+	wantCode(t, b.verify(t, code, c), http.StatusOK)
 }
 
-// A password reset or change drops outstanding codes, as it drops magic
-// links: the code an attacker read from the mailbox stops working.
 func TestEmailCode_PasswordResetDropsOutstandingCodes(t *testing.T) {
 	f := newEmailCodeFixture(t, emailCodeOpts{})
 	u := seedUser(t, f.users, "ivy@example.com", "pw-irrelevant-2")
@@ -454,118 +315,77 @@ func TestEmailCode_PasswordResetDropsOutstandingCodes(t *testing.T) {
 	if err := f.mgr.dropMagicLinks(context.Background(), u.GetID(), "password_reset", ""); err != nil {
 		t.Fatal(err)
 	}
-	if w := f.verify(t, code, c); w.Code != http.StatusUnauthorized {
-		t.Fatalf("after the reset: %d", w.Code)
-	}
+	wantCode(t, f.verify(t, code, c), http.StatusUnauthorized)
 }
 
-// A magic-link token is not an email-code challenge, and the reverse.
 func TestEmailCode_TokensDoNotCrossFlows(t *testing.T) {
 	f := newEmailCodeFixture(t, emailCodeOpts{})
 	link, _ := createPurposeToken(context.Background(), f.plugin.tokenStore, purposeMagicLink, "jo@example.com", time.Minute)
-	if w := f.verify(t, f.plugin.codeFor(link), &http.Cookie{Name: f.plugin.cookieName(), Value: link}); w.Code != http.StatusUnauthorized {
-		t.Fatalf("magic-link token as a challenge: %d", w.Code)
-	}
+	c := &http.Cookie{Name: f.plugin.cookieName(), Value: link}
+	wantCode(t, f.verify(t, f.plugin.codeFor(link), c), http.StatusUnauthorized)
 	if _, err := f.plugin.peeker.PeekToken(context.Background(), link); err != nil {
 		t.Fatal("the refused attempt must not burn the magic link")
 	}
-	// Refused before any guess is spent: past a challenge's budget it
-	// still reads as an unknown challenge, never as a locked one.
 	for i := 0; i < emailCodeChallengeGuesses; i++ {
-		if w := f.verify(t, f.plugin.codeFor(link), &http.Cookie{Name: f.plugin.cookieName(), Value: link}); w.Code != http.StatusUnauthorized {
-			t.Fatalf("attempt %d with a magic-link token: %d", i+2, w.Code)
-		}
+		wantCode(t, f.verify(t, f.plugin.codeFor(link), c), http.StatusUnauthorized)
 	}
 }
 
-// DevMode logs hashes of the address and code, never the code: the code
-// is a credential, and anyone reading the log could sign in with it.
 func TestEmailCode_DevModeLogsNoCode(t *testing.T) {
 	var buf bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
-	mgr := New(AuthConfig{JWTSecret: "s", UserStore: newMemoryUserStore(), AllowInMemoryStores: true})
+
 	p := NewEmailCodePlugin(EmailCodeConfig{DevMode: true})
-	mgr.Use(p)
-	if err := mgr.Init(nil); err != nil {
-		t.Fatal(err)
-	}
-	r := router.New()
-	mgr.RegisterRoutes(r)
-	req := httptest.NewRequest(http.MethodPost, "/auth/email-code/send", strings.NewReader(`{"email":"dev@example.com"}`))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("send: %d", w.Code)
-	}
-	c := cookieNamed(w.Result().Cookies(), p.cookieName())
-	code := p.codeFor(c.Value)
+	rig := newAuthRig(t, rigProd(), rigPlugins(p))
+	w := rig.postJSON("/auth/email-code/send", map[string]string{"email": "dev@example.com"})
+	wantCode(t, w, http.StatusOK)
+	code := p.codeFor(mustCookie(t, w, p.cookieName()).Value)
 	if strings.Contains(buf.String(), code) || strings.Contains(buf.String(), "dev@example.com") {
-		t.Fatalf("the dev log carries the code or the address: %s", buf.String())
+		t.Fatalf("dev log carries code or address: %s", buf.String())
 	}
 	if !strings.Contains(buf.String(), hashedIdentifier(code)) {
-		t.Fatalf("the dev log should carry the code's hash: %s", buf.String())
+		t.Fatalf("dev log missing code hash: %s", buf.String())
 	}
 }
 
-// failingLimitStore is a guess-budget store that is down.
 type failingLimitStore struct{}
 
 func (failingLimitStore) Allow(context.Context, string, RateLimiterConfig) (bool, time.Duration, error) {
 	return false, time.Second, errors.New("limiter store unreachable")
 }
 
-// A guess-budget store error refuses the guess with 503 and leaves the
-// challenge alone: an outage is neither a spent budget nor an unmetered one.
 func TestEmailCode_GuessBudgetStoreErrorRefuses(t *testing.T) {
 	f := newEmailCodeFixture(t, emailCodeOpts{})
 	c, code := f.send(t, "eve@example.com")
 	healthy := f.plugin.address
 	f.plugin.address = newScopedRateLimiter(RateLimiterConfig{MaxAttempts: 10, Window: time.Hour, BlockDuration: time.Hour, Store: failingLimitStore{}}, "emailcode_address")
-	// More failed attempts than the challenge has guesses: none may spend one.
 	for i := 0; i <= emailCodeChallengeGuesses; i++ {
-		if w := f.verify(t, code, c); w.Code != http.StatusServiceUnavailable {
-			t.Fatalf("verify %d with the budget store down: %d, want 503", i, w.Code)
-		}
+		wantCode(t, f.verify(t, code, c), http.StatusServiceUnavailable)
 	}
 	if _, err := f.plugin.peeker.PeekToken(context.Background(), c.Value); err != nil {
 		t.Fatal("a store error must not drop the challenge")
 	}
 	f.plugin.address = healthy
-	if w := f.verify(t, code, c); w.Code != http.StatusOK {
-		t.Fatalf("the code once the store is back: %d %s", w.Code, w.Body)
-	}
+	wantCode(t, f.verify(t, code, c), http.StatusOK)
 }
 
-// noCheckerUsers is a user store that cannot say whether an address was
-// proven.
 type noCheckerUsers struct{ UserStore }
 
-// A mailbox sign-in to an existing account on a store that cannot say
-// whether the address was proven is refused, not guessed at: "verified"
-// would sign the owner into a squatter's account, "unverified" would wipe
-// a real owner's password on every sign-in.
 func TestMailboxSignInRefusesStoreWithoutVerifiedChecker(t *testing.T) {
 	users := newMemoryUserStore()
 	seedUser(t, users, "ida@example.com", "pw-irrelevant-3")
-	mgr := New(AuthConfig{JWTSecret: "s", SessionCookie: "session_id", UserStore: noCheckerUsers{users}, AllowInMemoryStores: true})
-	sender := &codeSender{}
+	sender := &recordingMailer{}
 	p := NewEmailCodePlugin(EmailCodeConfig{EmailSender: sender})
-	mgr.Use(p)
-	if err := mgr.Init(nil); err != nil {
-		t.Fatal(err)
-	}
-	r := router.New()
-	mgr.RegisterRoutes(r)
-	f := &emailCodeFixture{mgr: mgr, plugin: p, sender: sender, r: r}
+	rig := newAuthRig(t, rigProd(), rigUserStore(noCheckerUsers{users}), rigConfig(func(c *AuthConfig) {
+		c.SessionCookie = "session_id"
+	}), rigPlugins(p))
+	f := &emailCodeFixture{mgr: rig.mgr, plugin: p, sender: sender, r: rig.router}
 	c, code := f.send(t, "ida@example.com")
 	w := f.verify(t, code, c)
-	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), reasonStoreNoVerifiedChecker.Code()) {
-		t.Fatalf("verify on a store without EmailVerifiedChecker: %d %s", w.Code, w.Body)
-	}
-	if cookieNamed(w.Result().Cookies(), "session_id") != nil {
+	wantErrReason(t, w, http.StatusInternalServerError, reasonStoreNoVerifiedChecker.Code())
+	if findCookie(w, "session_id") != nil {
 		t.Fatal("no session for a sign-in the store cannot judge")
 	}
 }
@@ -575,27 +395,241 @@ func TestEmailCode_SentToNamesTheBrowsersAddress(t *testing.T) {
 	c, code := f.send(t, "ada@example.com")
 	ask := func(cookies ...*http.Cookie) string {
 		r := httptest.NewRequest(http.MethodGet, "/sign-in/code", nil)
-		for _, c := range cookies {
-			r.AddCookie(c)
+		for _, ck := range cookies {
+			r.AddCookie(ck)
 		}
 		return f.plugin.SentTo(r)
 	}
 	if got := ask(c); got != "ada@example.com" {
-		t.Errorf("SentTo = %q, want the address the code went to", got)
+		t.Errorf("SentTo = %q, want ada@example.com", got)
 	}
-	forged := *c
+	forged, foreign := *c, *c
 	forged.Value = "not-a-challenge"
-	foreign := *c
 	link, err := createPurposeToken(context.Background(), f.plugin.tokenStore, purposeMagicLink, "ada@example.com", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
 	foreign.Value = link
 	if got := ask() + ask(&forged) + ask(&foreign); got != "" {
-		t.Errorf("SentTo = %q for a browser that asked for nothing", got)
+		t.Errorf("SentTo = %q for non-challenge browser", got)
 	}
 	f.verify(t, code, c)
 	if got := ask(c); got != "" {
-		t.Errorf("SentTo = %q after the code was used", got)
+		t.Errorf("SentTo = %q after code was used", got)
+	}
+}
+
+// ─── cross-flow token purpose binding ───────────────────────────────────────
+
+type tokenPurposeHarness struct {
+	t            *testing.T
+	rig          *authRig
+	store        *hookPasswordUserStore
+	resetSender  *recordingMailer
+	verifySender *recordingMailer
+	magicSender  *recordingMailer
+	victimEmail  string
+	victimID     string
+}
+
+func newTokenPurposeHarnessOn(t *testing.T, tokenStore MagicLinkTokenStore) *tokenPurposeHarness {
+	t.Helper()
+	store := newHookPasswordUserStore()
+	resetSender, verifySender, magicSender := &recordingMailer{}, &recordingMailer{}, &recordingMailer{}
+	rig := newAuthRig(t,
+		rigUserStore(store),
+		rigConfig(func(c *AuthConfig) {
+			c.SessionTTL, c.SessionCookie = time.Hour, "session_id"
+			c.MailAddressRateLimit = &RateLimiterConfig{MaxAttempts: 100, Window: time.Minute}
+		}),
+		rigCore(),
+		rigPlugins(
+			NewPasswordResetPlugin(PasswordResetConfig{BaseURL: "http://localhost", TokenTTL: time.Hour, EmailSender: resetSender, TokenStore: tokenStore}),
+			NewEmailVerificationPlugin(EmailVerificationConfig{BaseURL: "http://localhost", EmailSender: verifySender, TokenStore: tokenStore}),
+			NewMagicLinkPlugin(MagicLinkConfig{BaseURL: "http://localhost", EmailSender: magicSender, TokenStore: tokenStore}),
+		),
+	)
+	u := rig.seedUser("v@example.com", "oldpw123")
+	return &tokenPurposeHarness{
+		t: t, rig: rig, store: store,
+		resetSender: resetSender, verifySender: verifySender, magicSender: magicSender,
+		victimEmail: "v@example.com", victimID: u.GetID(),
+	}
+}
+
+func (h *tokenPurposeHarness) mintToken(path string, payload any, sender *recordingMailer, opts ...reqOption) string {
+	h.t.Helper()
+	got := make(chan string, 1)
+	sender.onSend = func(_ context.Context, _, body string) error {
+		select {
+		case got <- body:
+		default:
+		}
+		return nil
+	}
+	wantCode(h.t, h.rig.postJSON(path, payload, opts...), http.StatusOK)
+	var body string
+	select {
+	case body = <-got:
+	case <-time.After(5 * time.Second):
+		h.t.Fatalf("timed out waiting for email from %s", path)
+	}
+	tok := extractTokenFromBody(body)
+	if tok == "" {
+		h.t.Fatalf("no token in email body for %s: %q", path, body)
+	}
+	return tok
+}
+
+func (h *tokenPurposeHarness) mintResetToken() string {
+	return h.mintToken("/auth/forgot-password", map[string]string{"email": h.victimEmail}, h.resetSender)
+}
+
+func (h *tokenPurposeHarness) mintVerificationToken() string {
+	_, c := h.rig.mintSession(h.victimID)
+	return h.mintToken("/auth/send-verification", map[string]string{}, h.verifySender, withCookie(c))
+}
+
+func (h *tokenPurposeHarness) mintMagicLinkToken() string {
+	return h.mintToken("/auth/magic-link/send", map[string]string{"email": h.victimEmail}, h.magicSender)
+}
+
+func (h *tokenPurposeHarness) attemptReset(tok string) int {
+	return h.rig.postJSON("/auth/reset-password", map[string]string{"token": tok, "password": "attackerpw1"}).Code
+}
+
+func (h *tokenPurposeHarness) attemptVerifyEmail(tok string) int {
+	_, c := h.rig.mintSession(h.victimID)
+	return h.rig.get("/auth/verify-email?token="+tok, withCookie(c)).Code
+}
+
+func (h *tokenPurposeHarness) attemptMagicVerify(tok string) int {
+	return h.rig.postForm("/auth/magic-link/verify", url.Values{"token": {tok}}, withReqHeader("Sec-Fetch-Site", "same-origin")).Code
+}
+
+func (h *tokenPurposeHarness) passwordHash() string {
+	h.t.Helper()
+	_, hash, err := h.store.FindByEmail(context.Background(), h.victimEmail)
+	if err != nil {
+		h.t.Fatalf("FindByEmail: %v", err)
+	}
+	return hash
+}
+
+func (h *tokenPurposeHarness) assertTokenRefusedAtReset(tok, label, where string) {
+	h.t.Helper()
+	before := h.passwordHash()
+	if code := h.attemptReset(tok); code != http.StatusUnauthorized {
+		h.t.Errorf("SECURITY: [token-purpose] %s at /auth/reset-password%s: got %d, want 401", label, where, code)
+	}
+	if after := h.passwordHash(); after != before {
+		h.t.Errorf("SECURITY: [token-purpose] %s changed victim's password hash%s", label, where)
+	}
+}
+
+func (h *tokenPurposeHarness) assertResetTokenRefusedElsewhere(where string) {
+	h.t.Helper()
+	if code := h.attemptVerifyEmail(h.mintResetToken()); code != http.StatusUnauthorized {
+		h.t.Errorf("SECURITY: [token-purpose] reset token at /auth/verify-email%s: got %d, want 401", where, code)
+	}
+	if ok, _ := h.store.IsEmailVerified(context.Background(), h.victimID); ok {
+		h.t.Error("SECURITY: [token-purpose] reset token marked victim's email verified" + where)
+	}
+	if code := h.attemptMagicVerify(h.mintResetToken()); code != http.StatusUnauthorized {
+		h.t.Errorf("SECURITY: [token-purpose] reset token at /auth/magic-link/verify%s: got %d, want 401", where, code)
+	}
+	if _, _, err := h.store.FindByEmail(context.Background(), h.victimID); err == nil {
+		h.t.Error("SECURITY: [token-purpose] reset token auto-created an account keyed by userID")
+	}
+}
+
+func (h *tokenPurposeHarness) assertEachFlowServesOwnToken() {
+	if code := h.attemptReset(h.mintResetToken()); code != http.StatusOK {
+		h.t.Errorf("reset token at /auth/reset-password: got %d, want 200", code)
+	}
+	if code := h.attemptVerifyEmail(h.mintVerificationToken()); code != http.StatusOK {
+		h.t.Errorf("verification token at /auth/verify-email: got %d, want 200", code)
+	}
+	if code := h.attemptMagicVerify(h.mintMagicLinkToken()); code != http.StatusFound {
+		h.t.Errorf("magic-link token at /auth/magic-link/verify: got %d, want 302", code)
+	}
+}
+
+func TestSharedStoreStillServesOwnFlows(t *testing.T) {
+	newTokenPurposeHarnessOn(t, newSQLStore(t)).assertEachFlowServesOwnToken()
+}
+
+func TestVerificationTokenCannotResetPassword(t *testing.T) {
+	h := newTokenPurposeHarnessOn(t, newSQLStore(t))
+	h.assertTokenRefusedAtReset(h.mintVerificationToken(), "verification token", "")
+}
+
+func TestResetTokenCannotDriveOtherFlows(t *testing.T) {
+	newTokenPurposeHarnessOn(t, newSQLStore(t)).assertResetTokenRefusedElsewhere("")
+}
+
+func TestMagicLinkTokenCannotResetPassword(t *testing.T) {
+	h := newTokenPurposeHarnessOn(t, newSQLStore(t))
+	tok := h.mintMagicLinkToken()
+	if code := h.attemptReset(tok); code != http.StatusUnauthorized {
+		t.Errorf("SECURITY: [token-purpose] magic-link token at /auth/reset-password: got %d, want 401", code)
+	}
+	if code := h.attemptMagicVerify(tok); code != http.StatusFound {
+		t.Errorf("SECURITY: [token-purpose] magic-link token was consumed by reset endpoint; got %d, want 302", code)
+	}
+}
+
+// nonPeekingTokenStore exposes only the bare MagicLinkTokenStore methods
+// (no PeekToken, no DeleteTokensForPayload) so the post-redeem purpose check runs.
+type nonPeekingTokenStore struct{ inner *SQLMagicLinkTokenStore }
+
+func (s *nonPeekingTokenStore) CreateToken(ctx context.Context, payload string, ttl time.Duration) (string, error) {
+	return s.inner.CreateToken(ctx, payload, ttl)
+}
+func (s *nonPeekingTokenStore) RedeemToken(ctx context.Context, token string) (string, error) {
+	return s.inner.RedeemToken(ctx, token)
+}
+func (s *nonPeekingTokenStore) Cleanup(ctx context.Context) (int, error) {
+	return s.inner.Cleanup(ctx)
+}
+
+func newNonPeekingHarness(t *testing.T) *tokenPurposeHarness {
+	t.Helper()
+	s := &nonPeekingTokenStore{inner: newSQLStore(t)}
+	if _, ok := any(s).(MagicLinkTokenPeeker); ok {
+		t.Fatal("nonPeekingTokenStore must not implement MagicLinkTokenPeeker")
+	}
+	if _, ok := any(s).(MagicLinkTokenPurger); ok {
+		t.Fatal("nonPeekingTokenStore must not implement MagicLinkTokenPurger")
+	}
+	return newTokenPurposeHarnessOn(t, s)
+}
+
+func TestNonPeekingStoreStillServesOwnFlows(t *testing.T) {
+	newNonPeekingHarness(t).assertEachFlowServesOwnToken()
+}
+
+func TestNonPeekingStoreRefusesVerificationTokenAtReset(t *testing.T) {
+	h := newNonPeekingHarness(t)
+	h.assertTokenRefusedAtReset(h.mintVerificationToken(), "verification token", " on a non-peeking store")
+}
+
+func TestNonPeekingStoreRefusesResetTokenElsewhere(t *testing.T) {
+	newNonPeekingHarness(t).assertResetTokenRefusedElsewhere(" on a non-peeking store")
+}
+
+func TestNonPeekingStoreRefusesMagicLinkTokenAtReset(t *testing.T) {
+	h := newNonPeekingHarness(t)
+	h.assertTokenRefusedAtReset(h.mintMagicLinkToken(), "magic-link token", " on a non-peeking store")
+}
+
+func TestNonPeekingStoreBurnsMisdirectedToken(t *testing.T) {
+	h := newNonPeekingHarness(t)
+	tok := h.mintMagicLinkToken()
+	if code := h.attemptReset(tok); code != http.StatusUnauthorized {
+		t.Fatalf("magic-link token at /auth/reset-password: got %d, want 401", code)
+	}
+	if code := h.attemptMagicVerify(tok); code != http.StatusUnauthorized {
+		t.Errorf("misdirected token on non-peeking store: got %d, want 401 (consumed)", code)
 	}
 }

@@ -53,6 +53,37 @@ func exactFloatInt64(f float64) (int64, bool) {
 	return int64(f), true
 }
 
+// coerceInt64 converts val to int64 when it represents a whole number in int64 range.
+func coerceInt64(val any) (int64, bool) {
+	switch v := val.(type) {
+	case int:
+		return int64(v), true
+	case int32:
+		return int64(v), true
+	case int64:
+		return v, true
+	case uint:
+		if uint64(v) <= math.MaxInt64 {
+			return int64(v), true
+		}
+	case uint64:
+		if v <= math.MaxInt64 {
+			return int64(v), true
+		}
+	case float64:
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v == math.Trunc(v) && v >= -9.223372036854775808e18 && v < 9.223372036854776e18 {
+			return int64(v), true
+		}
+	case json.Number:
+		i, err := v.Int64()
+		return i, err == nil
+	case string:
+		i, err := strconv.ParseInt(v, 10, 64)
+		return i, err == nil
+	}
+	return 0, false
+}
+
 // normalizeJSONNumbers turns each json.Number into int64 or float64 in place,
 // keeping the json.Number when neither holds it exactly.
 func normalizeJSONNumbers(v any) any {
@@ -133,7 +164,6 @@ func decodeStrictUseNumber(data []byte) (map[string]any, error) {
 	if err := handler.CheckObjectKeys(data, handler.FoldJSONKey); err != nil {
 		return nil, err
 	}
-	//gofastr:allow(GOFASTR1407) CheckObjectKeys already verified key uniqueness and casing (see doc comment); this decode only preserves integer precision via UseNumber.
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var body map[string]any

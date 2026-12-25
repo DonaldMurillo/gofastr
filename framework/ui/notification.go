@@ -62,10 +62,7 @@ func Notification(cfg NotificationConfig) render.HTML {
 	if cfg.Title == "" {
 		panic("ui: Notification requires Title")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	v := cfg.Variant
 	if v == "" {
 		v = StatusInfo

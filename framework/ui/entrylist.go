@@ -4,8 +4,6 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -91,68 +89,17 @@ func EntryList(cfg EntryListConfig) render.HTML {
 	return entryListStyle.WrapHTML(render.Tag(tag, attrs, items...))
 }
 
-var entryListStyle = registry.RegisterStyle("ui-entry-list", entryListCSS)
-
-func entryListCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-entry-list"] {
-  display: grid;
-  gap: var(--ui-entry-list-gap, var(--spacing-md, 8px));
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  min-width: 0;
-}
-[data-cui-comp="ui-entry-list"].fui-entry-list--ranked {
-  padding-inline-start: var(--ui-entry-list-rank-width, 4.5ch);
-  list-style: decimal;
-}
-[data-cui-comp="ui-entry-list"] .fui-entry-list__item {
-  min-width: 0;
-}
-[data-cui-comp="ui-entry-list"] .fui-entry-list__meta {
-  margin-block-start: var(--spacing-xs, 2px);
-}
-[data-cui-comp="ui-entry-list"] .fui-entry-list__item::marker {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm, 0.875rem);
-  font-variant-numeric: tabular-nums;
-}
-[data-cui-comp="ui-entry-list"] .fui-entry-list__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--spacing-sm, 4px);
-  min-width: 0;
-}
-[data-cui-comp="ui-entry-list"] .fui-entry-list__title {
-  color: var(--color-text);
-  font-weight: var(--font-weight-medium, 500);
-  line-height: var(--leading-snug, 1.4);
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-[data-cui-comp="ui-entry-list"] .fui-entry-list__title:visited {
-  color: var(--color-text-muted);
-}
-[data-cui-comp="ui-entry-list"] .fui-entry-list__title:hover {
-  text-decoration: underline;
-}
-[data-cui-comp="ui-entry-list"] .fui-entry-list__source,
-[data-cui-comp="ui-entry-list"] .fui-entry-list__meta {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm, 0.875rem);
-  line-height: var(--leading-snug, 1.4);
-}
-[data-cui-comp="ui-entry-list"] .fui-entry-list__source {
-  overflow-wrap: anywhere;
-}
-[data-cui-comp="ui-entry-list"] .fui-entry-list__meta a {
-  color: inherit;
-  text-decoration: none;
-}
-[data-cui-comp="ui-entry-list"] .fui-entry-list__meta a:hover {
-  color: var(--color-text);
-  text-decoration: underline;
-}
-`
-}
+var entryListStyle = registerStaticStyle("ui-entry-list", `[data-cui-comp="ui-entry-list"] { display: grid; gap: var(--ui-entry-list-gap, var(--spacing-md, 8px)); margin: 0; padding: 0; list-style: none; min-width: 0; }
+[data-cui-comp="ui-entry-list"].fui-entry-list--ranked { padding-inline-start: var(--ui-entry-list-rank-width, 4.5ch); list-style: decimal; }
+[data-cui-comp="ui-entry-list"] .fui-entry-list__item { min-width: 0; }
+[data-cui-comp="ui-entry-list"] .fui-entry-list__meta { margin-block-start: var(--spacing-xs, 2px); }
+[data-cui-comp="ui-entry-list"] .fui-entry-list__item::marker { color: var(--color-text-muted); font-size: var(--text-sm, 0.875rem); font-variant-numeric: tabular-nums; }
+[data-cui-comp="ui-entry-list"] .fui-entry-list__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--spacing-sm, 4px); min-width: 0; }
+[data-cui-comp="ui-entry-list"] .fui-entry-list__title { color: var(--color-text); font-weight: var(--font-weight-medium, 500); line-height: var(--leading-snug, 1.4); text-decoration: none; overflow-wrap: anywhere; }
+[data-cui-comp="ui-entry-list"] .fui-entry-list__title:visited { color: var(--color-text-muted); }
+[data-cui-comp="ui-entry-list"] .fui-entry-list__title:hover { text-decoration: underline; }
+[data-cui-comp="ui-entry-list"] .fui-entry-list__source, [data-cui-comp="ui-entry-list"] .fui-entry-list__meta { color: var(--color-text-muted); font-size: var(--text-sm, 0.875rem); line-height: var(--leading-snug, 1.4); }
+[data-cui-comp="ui-entry-list"] .fui-entry-list__source { overflow-wrap: anywhere; }
+[data-cui-comp="ui-entry-list"] .fui-entry-list__meta a { color: inherit; text-decoration: none; }
+[data-cui-comp="ui-entry-list"] .fui-entry-list__meta a:hover { color: var(--color-text); text-decoration: underline; }
+`)

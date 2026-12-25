@@ -14,8 +14,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DonaldMurillo/gofastr/framework/filter"
-
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
@@ -23,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/internal/mcpname"
 	"github.com/DonaldMurillo/gofastr/internal/credheader"
 )
@@ -42,23 +41,18 @@ func RegisterEntityMCPTools(server *mcp.Server, crud *CrudHandler, router http.H
 		return fmt.Errorf("entity mcp: router is nil: MCP CRUD tools must dispatch through the app router so middleware applies")
 	}
 	ent := crud.Entity.GetName()
-	toolName := func(action string) string {
-		return mcpname.EntityTool(crud.MCPNamespace, ent, action)
-	}
+	toolName := func(action string) string { return mcpname.EntityTool(crud.MCPNamespace, ent, action) }
 	devImplied := crud.Entity.Config.Exposure == nil || !crud.Entity.Config.Exposure.MCP
 	type toolDef struct {
-		name        string
-		description string
-		schema      map[string]any
-		handler     mcp.ToolHandler
-		op          crudOp
-		item        bool
-		write       bool
-		permission  access.Permission
-		hints       mcp.Annotations
+		name, description string
+		schema            map[string]any
+		handler           mcp.ToolHandler
+		op                crudOp
+		item, write       bool
+		permission        access.Permission
+		hints             mcp.Annotations
 	}
-	keyArgs := crud.toolKeyArgs()
-	reg := crud.Registry
+	keyArgs, reg := crud.toolKeyArgs(), crud.Registry
 	defs := []toolDef{
 		{toolName("list"), "List " + ent + " records", listToolSchema(crud.Entity, reg), crud.listTool(router), opRead, false, false, "", readHints},
 		{toolName("get"), "Get one " + ent + " record by id", idToolSchema(crud.Entity, reg, keyArgs), crud.getTool(router), opRead, true, false, "", readHints},
@@ -70,10 +64,7 @@ func RegisterEntityMCPTools(server *mcp.Server, crud *CrudHandler, router http.H
 		defs = append(defs, toolDef{toolName(t.Key), transitionToolDescription(ent, crud.Entity.Config.States.Field, t), idToolSchema(crud.Entity, reg, keyArgs), crud.transitionTool(router, t.Key), opUpdate, true, true, access.Permission(t.Permission), transitionHints})
 	}
 	for _, def := range defs {
-		opts := []mcp.ToolOption{
-			mcp.WithToolGate(crud.mcpToolGate(def.op, def.item, def.permission)),
-			mcp.WithAnnotations(def.hints),
-		}
+		opts := []mcp.ToolOption{mcp.WithToolGate(crud.mcpToolGate(def.op, def.item, def.permission)), mcp.WithAnnotations(def.hints)}
 		if devImplied && def.write {
 			opts = append(opts, mcp.WithDevImplied())
 		}
@@ -107,38 +98,35 @@ var errMCPToolForbidden = fmt.Errorf("entity mcp: not permitted")
 // where the MCP request's own context can tell; otherwise it lists the tool
 // and leaves the call to the route.
 func (ch *CrudHandler) mcpToolGate(op crudOp, item bool, permission access.Permission) func(ctx context.Context) error {
-	return func(ctx context.Context) error {
-		if ch.MCPRouteScoped {
-			return nil
-		}
-		if ch.permissionForOp(op) == permRefused && !ch.accessAllows(ctx, permRefused, "") {
-			return errMCPToolForbidden
-		}
-		if _, ok := handler.GetUser(ctx); !ok && carriesRedispatchCredential(ctx) {
-			return nil
-		}
-		decider := access.GetDecider(ctx)
-		if access.PolicyFromContext(ctx) == nil && decider == nil {
-			return nil
-		}
-		if item && decider != nil {
-			return nil
-		}
-		perm := ch.permissionForOp(op)
-		if perm != "" && !ch.accessAllows(ctx, perm, "") {
-			return errMCPToolForbidden
-		}
-		if permission != "" && !access.CanResourceExact(ctx, permission, access.Ref{Type: ch.Entity.GetName()}) {
-			return errMCPToolForbidden
-		}
+	return func(ctx context.Context) error { return ch.checkMCPToolGate(ctx, op, item, permission) }
+}
+
+func (ch *CrudHandler) checkMCPToolGate(ctx context.Context, op crudOp, item bool, permission access.Permission) error {
+	if ch.MCPRouteScoped {
 		return nil
 	}
+	perm := ch.permissionForOp(op)
+	if perm == permRefused && !ch.accessAllows(ctx, permRefused, "") {
+		return errMCPToolForbidden
+	}
+	if _, ok := handler.GetUser(ctx); !ok && carriesRedispatchCredential(ctx) {
+		return nil
+	}
+	decider := access.GetDecider(ctx)
+	if (access.PolicyFromContext(ctx) == nil && decider == nil) || (item && decider != nil) {
+		return nil
+	}
+	if perm != "" && !ch.accessAllows(ctx, perm, "") {
+		return errMCPToolForbidden
+	}
+	if permission != "" && !access.CanResourceExact(ctx, permission, access.Ref{Type: ch.Entity.GetName()}) {
+		return errMCPToolForbidden
+	}
+	return nil
 }
 
 // mcpBase is the path the entity's HTTP routes are mounted at, BasePath included.
-func (ch *CrudHandler) mcpBase() string {
-	return ch.BasePath + "/" + ch.Entity.GetTable()
-}
+func (ch *CrudHandler) mcpBase() string { return ch.BasePath + "/" + ch.Entity.GetTable() }
 
 func (ch *CrudHandler) listTool(router http.Handler) mcp.ToolHandler {
 	return func(ctx context.Context, params map[string]any) (any, error) {
@@ -190,27 +178,28 @@ func (ch *CrudHandler) addListFieldFilters(values url.Values, params map[string]
 }
 
 func addListFieldFilter(values url.Values, params map[string]any, spell filter.KeySpeller, field schema.Field) error {
-	if filter.OpSuitsType(filter.OpEq, field.Type) {
-		eqKey := spell.Key(mcpFieldKey(field), filter.OpEq)
-		if v, ok := params[eqKey]; ok {
-			vs, err := toolFilterValues(eqKey, false, v)
-			if err != nil {
-				return err
-			}
-			values[eqKey] = vs
+	addOp := func(op filter.FilterOp) error {
+		if !filter.OpSuitsType(op, field.Type) {
+			return nil
 		}
+		key := spell.Key(mcpFieldKey(field), op)
+		v, ok := params[key]
+		if !ok {
+			return nil
+		}
+		vs, err := toolFilterValues(key, op == filter.OpIn, v)
+		if err != nil {
+			return err
+		}
+		values[key] = vs
+		return nil
+	}
+	if err := addOp(filter.OpEq); err != nil {
+		return err
 	}
 	for _, s := range filter.FilterSuffixes {
-		if !filter.OpSuitsType(s.Op, field.Type) {
-			continue
-		}
-		key := spell.Key(mcpFieldKey(field), s.Op)
-		if v, ok := params[key]; ok {
-			vs, err := toolFilterValues(key, s.Op == filter.OpIn, v)
-			if err != nil {
-				return err
-			}
-			values[key] = vs
+		if err := addOp(s.Op); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -232,9 +221,9 @@ var listToolControls = [...]string{"page", "limit", "per_page", "offset", "sort"
 // element of a JSON array.
 func toolParamValues(v any) []string {
 	if arr, ok := v.([]any); ok {
-		out := make([]string, 0, len(arr))
-		for _, e := range arr {
-			out = append(out, toolParamString(e))
+		out := make([]string, len(arr))
+		for i, e := range arr {
+			out[i] = toolParamString(e)
 		}
 		return out
 	}
@@ -330,8 +319,7 @@ func (ch *CrudHandler) transitionTool(router http.Handler, key string) mcp.ToolH
 		if err != nil {
 			return nil, err
 		}
-		path += "/transitions/" + url.PathEscape(key)
-		return unwrapToolData(runToolRequest(ctx, router, http.MethodPost, path, map[string]any{}))
+		return unwrapToolData(runToolRequest(ctx, router, http.MethodPost, path+"/transitions/"+url.PathEscape(key), map[string]any{}))
 	}
 }
 
@@ -351,15 +339,12 @@ func unwrapToolData(result any, err error) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	envelope, ok := result.(map[string]any)
-	if !ok {
-		return result, nil
+	if envelope, ok := result.(map[string]any); ok {
+		if data, ok := envelope["data"]; ok {
+			return data, nil
+		}
 	}
-	data, ok := envelope["data"]
-	if !ok {
-		return result, nil
-	}
-	return data, nil
+	return result, nil
 }
 
 func (ch *CrudHandler) deleteTool(router http.Handler) mcp.ToolHandler {
@@ -381,53 +366,54 @@ func (ch *CrudHandler) deleteTool(router http.Handler) mcp.ToolHandler {
 
 func carriesRedispatchCredential(ctx context.Context) bool {
 	orig, ok := mcp.RequestFromContext(ctx)
-	if !ok || orig == nil {
-		return false
-	}
-	return credheader.Carries(orig.Header)
+	return ok && orig != nil && credheader.Carries(orig.Header)
 }
 
 func runToolRequest(ctx context.Context, router http.Handler, method, path string, body any) (any, error) {
-	var reader *bytes.Reader
+	var data []byte
 	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
+		var err error
+		if data, err = json.Marshal(body); err != nil {
 			return nil, err
 		}
-		reader = bytes.NewReader(data)
-	} else {
-		reader = bytes.NewReader(nil)
 	}
-	req := httptest.NewRequest(method, path, reader).WithContext(ctx)
-	if body != nil {
+	req := buildMCPRequest(ctx, method, path, data, body != nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return decodeMCPResponse(rec)
+}
+
+func buildMCPRequest(ctx context.Context, method, path string, data []byte, hasBody bool) *http.Request {
+	req := httptest.NewRequest(method, path, bytes.NewReader(data)).WithContext(ctx)
+	if hasBody {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if orig, ok := mcp.RequestFromContext(ctx); ok && orig != nil {
-		req.RemoteAddr = orig.RemoteAddr
-		req.Host = orig.Host
-		for _, name := range append(credheader.Names(), "X-Forwarded-For", "X-Real-IP") {
-			for _, v := range orig.Header.Values(name) {
-				if v == "" {
-					continue
-				}
+	orig, ok := mcp.RequestFromContext(ctx)
+	if !ok || orig == nil {
+		return req
+	}
+	req.RemoteAddr, req.Host = orig.RemoteAddr, orig.Host
+	for _, name := range append(credheader.Names(), "X-Forwarded-For", "X-Real-IP") {
+		for _, v := range orig.Header.Values(name) {
+			if v != "" {
 				req.Header.Add(name, v)
 			}
 		}
-		if name, token, ok := middleware.VerifiedCSRFSubmission(orig.Context()); ok {
-			req.Header.Set(name, token)
-		}
 	}
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	if name, token, ok := middleware.VerifiedCSRFSubmission(orig.Context()); ok {
+		req.Header.Set(name, token)
+	}
+	return req
+}
 
-	status := rec.Code
-	if status >= 400 {
+func decodeMCPResponse(rec *httptest.ResponseRecorder) (any, error) {
+	if rec.Code >= 400 {
 		return nil, &mcp.RPCError{
 			Code:    mcp.ErrInternalError,
-			Message: fmt.Sprintf("entity mcp request failed: status %d: %s", status, strings.TrimSpace(rec.Body.String())),
+			Message: fmt.Sprintf("entity mcp request failed: status %d: %s", rec.Code, strings.TrimSpace(rec.Body.String())),
 		}
 	}
-	if status == http.StatusNoContent || rec.Body.Len() == 0 {
+	if rec.Code == http.StatusNoContent || rec.Body.Len() == 0 {
 		return nil, nil
 	}
 	var out any
@@ -479,12 +465,9 @@ func (ch *CrudHandler) idNamesOtherField(cols []string) bool {
 	if len(cols) != 1 {
 		return false
 	}
-	for _, f := range ch.Entity.GetFields() {
-		if f.Name != cols[0] && mcpFieldKey(f) == "id" {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(ch.Entity.GetFields(), func(f schema.Field) bool {
+		return f.Name != cols[0] && mcpFieldKey(f) == "id"
+	})
 }
 
 func (ch *CrudHandler) toolRecordPath(params map[string]any) (string, map[string]string, error) {
@@ -508,27 +491,18 @@ func idToolSchema(ent *entity.Entity, reg entity.Registry, args []string) map[st
 	for _, a := range args {
 		props[a] = keyArgSchema(ent, tf, a)
 	}
-	return map[string]any{
-		"type":       "object",
-		"required":   slices.Clone(args),
-		"properties": props,
-	}
+	return map[string]any{"type": "object", "required": slices.Clone(args), "properties": props}
 }
 
 // keyArgSchema types a key argument by its key column's field; "id" names
 // the single key column whatever it is called.
 func keyArgSchema(ent *entity.Entity, tf toolFields, arg string) map[string]any {
+	target := arg
 	if arg == "id" && len(ent.KeyColumns()) == 1 {
-		col := ent.KeyColumns()[0]
-		for _, f := range tf.fields {
-			if f.Name == col || mcpFieldKey(f) == col {
-				return tf.schema(f)
-			}
-		}
-		return map[string]any{"type": "string"}
+		target = ent.KeyColumns()[0]
 	}
 	for _, f := range tf.fields {
-		if f.Name == arg || mcpFieldKey(f) == arg {
+		if f.Name == target || mcpFieldKey(f) == target {
 			return tf.schema(f)
 		}
 	}
@@ -547,13 +521,11 @@ func listToolSchema(ent *entity.Entity, reg entity.Registry) map[string]any {
 	if len(ent.Config.SearchFields) > 0 {
 		props["q"] = map[string]any{"type": "string", "description": "Free-text search across: " + strings.Join(ent.Config.SearchFields, ", ")}
 	}
-	spell := filter.SpellerFor(ent.GetFields())
-	tf := toolFieldsOf(reg, ent)
+	spell, tf := filter.SpellerFor(ent.GetFields()), toolFieldsOf(reg, ent)
 	for _, field := range tf.fields {
-		if field.Hidden || field.NoQuery {
-			continue
+		if !field.Hidden && !field.NoQuery {
+			addListFieldFilterSchemas(props, ent, tf, spell, field)
 		}
-		addListFieldFilterSchemas(props, ent, tf, spell, field)
 	}
 	return map[string]any{"type": "object", "properties": props, "additionalProperties": false}
 }
@@ -568,10 +540,9 @@ func addListFieldFilterSchemas(props map[string]any, ent *entity.Entity, tf tool
 		props[spell.Key(mcpFieldKey(field), filter.OpEq)] = ps
 	}
 	for _, s := range filter.FilterSuffixes {
-		if !filter.OpSuitsType(s.Op, field.Type) {
-			continue
+		if filter.OpSuitsType(s.Op, field.Type) {
+			props[spell.Key(mcpFieldKey(field), s.Op)] = filterSuffixSchema(tf, field, s.Op)
 		}
-		props[spell.Key(mcpFieldKey(field), s.Op)] = filterSuffixSchema(tf, field, s.Op)
 	}
 }
 
@@ -587,26 +558,22 @@ func filterSuffixSchema(tf toolFields, field schema.Field, op filter.FilterOp) m
 	return ps
 }
 
+var filterOpLabels = map[filter.FilterOp]string{
+	filter.OpEq:   "equals",
+	filter.OpNe:   "not equal",
+	filter.OpGt:   "greater than",
+	filter.OpGte:  "greater than or equal",
+	filter.OpLt:   "less than",
+	filter.OpLte:  "less than or equal",
+	filter.OpLike: "contains the substring",
+	filter.OpIn:   "is one of",
+}
+
 // filterOpLabel names a filter operator in plain English, for the agent
 // surfaces (MCP tool schemas and llm.md) that describe it.
 func filterOpLabel(op filter.FilterOp) string {
-	switch op {
-	case filter.OpEq:
-		return "equals"
-	case filter.OpNe:
-		return "not equal"
-	case filter.OpGt:
-		return "greater than"
-	case filter.OpGte:
-		return "greater than or equal"
-	case filter.OpLt:
-		return "less than"
-	case filter.OpLte:
-		return "less than or equal"
-	case filter.OpLike:
-		return "contains the substring"
-	case filter.OpIn:
-		return "is one of"
+	if s, ok := filterOpLabels[op]; ok {
+		return s
 	}
 	return "matches"
 }
@@ -626,54 +593,49 @@ func updateToolSchema(ent *entity.Entity, reg entity.Registry, args []string) ma
 	return out
 }
 
+func guardedStateKeys(ent *entity.Entity) (stateKey string, stamps map[string]bool) {
+	st := ent.Config.States
+	stamps = map[string]bool{}
+	if st == nil || st.Advisory {
+		return "", stamps
+	}
+	for _, f := range ent.GetFields() {
+		if f.Name == st.Field {
+			stateKey = mcpFieldKey(f)
+		}
+		if slices.ContainsFunc(st.Transitions, func(t entity.Transition) bool { return t.Stamp == f.Name }) {
+			stamps[mcpFieldKey(f)] = true
+		}
+	}
+	return stateKey, stamps
+}
+
+func serverStampedFields(ent *entity.Entity) map[string]bool {
+	out := map[string]bool{}
+	if f := ent.Config.Scope.OwnerField; f != "" {
+		out[f] = true
+	}
+	if ent.Config.Scope.MultiTenant {
+		out[ent.Config.TenantColumn()] = true
+	}
+	return out
+}
+
 // bodyToolSchema is the create (update=false) or update tool body: every
 // field a client may write, under enforced states.
 func bodyToolSchema(ent *entity.Entity, reg entity.Registry, update bool) map[string]any {
-	st := ent.Config.States
-	guarded := st != nil && !st.Advisory
-	stamps := map[string]bool{}
-	stateKey := ""
-	if guarded {
-		for _, f := range ent.GetFields() {
-			if f.Name == st.Field {
-				stateKey = mcpFieldKey(f)
-			}
-			for _, t := range st.Transitions {
-				if t.Stamp == f.Name {
-					stamps[mcpFieldKey(f)] = true
-				}
-			}
-		}
-	}
-	serverStamped := map[string]bool{}
-	if f := ent.Config.Scope.OwnerField; f != "" {
-		serverStamped[f] = true
-	}
-	if ent.Config.Scope.MultiTenant {
-		serverStamped[ent.Config.TenantColumn()] = true
-	}
+	stateKey, stamps := guardedStateKeys(ent)
+	serverStamped := serverStampedFields(ent)
 	props := make(map[string]any)
 	var required []string
 	tf := toolFieldsOf(reg, ent)
 	for _, field := range tf.fields {
-		if field.AutoGenerate != schema.AutoNone || field.ReadOnly || field.Hidden || serverStamped[field.Name] {
+		key, fs, req, ok := bodyToolProp(ent, tf, field, update, stateKey, stamps, serverStamped)
+		if !ok {
 			continue
 		}
-		key := mcpFieldKey(field)
-		if stamps[key] {
-			continue
-		}
-		if update && key == stateKey {
-			continue
-		}
-		fs := tf.schema(field)
-		if !update && key == stateKey {
-			fs["enum"] = st.InitialValues(ent.GetFields())
-		}
-		if field.Required && field.Default == nil && !serverStamped[field.Name] {
+		if req {
 			required = append(required, key)
-		} else if !field.Required && key != stateKey {
-			nullableToolProp(fs)
 		}
 		props[key] = fs
 	}
@@ -682,6 +644,27 @@ func bodyToolSchema(ent *entity.Entity, reg entity.Registry, update bool) map[st
 		out["required"] = required
 	}
 	return out
+}
+
+func bodyToolProp(ent *entity.Entity, tf toolFields, field schema.Field, update bool, stateKey string, stamps, serverStamped map[string]bool) (string, map[string]any, bool, bool) {
+	if field.AutoGenerate != schema.AutoNone || field.ReadOnly || field.Hidden || serverStamped[field.Name] {
+		return "", nil, false, false
+	}
+	key := mcpFieldKey(field)
+	if stamps[key] || (update && key == stateKey) {
+		return "", nil, false, false
+	}
+	fs := tf.schema(field)
+	if !update && key == stateKey {
+		fs["enum"] = ent.Config.States.InitialValues(ent.GetFields())
+	}
+	if field.Required && field.Default == nil {
+		return key, fs, true, true
+	}
+	if !field.Required && key != stateKey {
+		nullableToolProp(fs)
+	}
+	return key, fs, false, true
 }
 
 // mcpFieldKey is a field's tool parameter name: WireName, else Name.
@@ -710,16 +693,20 @@ func toolFieldsOf(reg entity.Registry, ent *entity.Entity) toolFields {
 		if target, err := entity.ResolveTarget(reg, ent, rel.Entity); err == nil && target != nil {
 			continue
 		}
-		for _, f := range tf.fields {
-			if f.Type == schema.Relation && f.RawType == "" && strings.EqualFold(f.Name, rel.ForeignKey[0]) {
-				if tf.pending == nil {
-					tf.pending = map[string]bool{}
-				}
-				tf.pending[f.Name] = true
-			}
-		}
+		tf.markPendingFK(rel.ForeignKey[0])
 	}
 	return tf
+}
+
+func (tf *toolFields) markPendingFK(fk string) {
+	for _, f := range tf.fields {
+		if f.Type == schema.Relation && f.RawType == "" && strings.EqualFold(f.Name, fk) {
+			if tf.pending == nil {
+				tf.pending = map[string]bool{}
+			}
+			tf.pending[f.Name] = true
+		}
+	}
 }
 
 // schema types a field's tool argument; a pending reference takes an integer or a string.

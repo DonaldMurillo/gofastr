@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
-	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
@@ -104,85 +103,75 @@ type AgentSecurityScheme map[string]any
 // WithMarkdownNegotiation, WithAgentLinkHeaders) in either order; a field
 // the bundle sets wins.
 func WithAgentReady(cfg AgentReadyConfig) Option {
-	ar := &agentReadyConfig{baseURL: cfg.BaseURL}
-
-	if cfg.Title != "" || cfg.Summary != "" || cfg.Sections != nil || cfg.WhenToUse != "" || cfg.CLI != nil {
-		ar.llms = &llmsCfg{
-			title:     cfg.Title,
-			summary:   cfg.Summary,
-			sections:  cfg.Sections,
-			whenToUse: cfg.WhenToUse,
-			cli:       cfg.CLI,
+	ar := buildAgentReadyConfig(cfg)
+	return func(ds *UIHost) {
+		if ar.isEmpty() {
+			return
 		}
+		mergeAgentReady(ds.ensureAgentReady(), ar, cfg)
 	}
+}
 
-	switch {
-	case cfg.AgentCard != nil:
+func buildAgentReadyConfig(cfg AgentReadyConfig) *agentReadyConfig {
+	ar := &agentReadyConfig{
+		baseURL:        cfg.BaseURL,
+		openAPI:        cfg.OpenAPIEndpoint,
+		fullTxt:        cfg.FullText,
+		contentSignals: cfg.ContentSignals,
+		linkHeaders:    cfg.LinkHeaders == nil || *cfg.LinkHeaders,
+	}
+	if cfg.Title != "" || cfg.Summary != "" || cfg.Sections != nil || cfg.WhenToUse != "" || cfg.CLI != nil {
+		ar.llms = &llmsCfg{title: cfg.Title, summary: cfg.Summary, sections: cfg.Sections, whenToUse: cfg.WhenToUse, cli: cfg.CLI}
+	}
+	if cfg.AgentCard != nil {
 		ar.card = cfg.AgentCard
-	case cfg.Title != "":
+	} else if cfg.Title != "" {
 		ar.card = &AgentCardConfig{Name: cfg.Title, Description: cfg.Summary}
 	}
-
 	if cfg.AllowAIBots != nil {
 		b := *cfg.AllowAIBots
 		ar.allowAIBots = &b
 	}
-
-	lh := true
-	if cfg.LinkHeaders != nil {
-		lh = *cfg.LinkHeaders
-	}
-	ar.linkHeaders = lh
-
 	if cfg.ContentNegotiation != nil {
 		ar.contentNeg = *cfg.ContentNegotiation
 	}
+	return ar
+}
 
-	ar.openAPI = cfg.OpenAPIEndpoint
-	ar.fullTxt = cfg.FullText
-	ar.contentSignals = cfg.ContentSignals
+func (ar *agentReadyConfig) isEmpty() bool {
+	return ar.llms == nil && ar.card == nil && ar.allowAIBots == nil &&
+		ar.baseURL == "" && !ar.contentNeg && ar.openAPI == "" && ar.contentSignals == "" && ar.fullTxt == ""
+}
 
-	return func(ds *UIHost) {
-		if ar.llms == nil && ar.card == nil && ar.allowAIBots == nil &&
-			ar.baseURL == "" && !ar.contentNeg && ar.openAPI == "" && ar.contentSignals == "" &&
-			ar.fullTxt == "" {
-			return
-		}
-		cur := ds.agentReady
-		if cur == nil {
-			cur = &agentReadyConfig{}
-		}
-		if ar.baseURL != "" {
-			cur.baseURL = ar.baseURL
-		}
-		if ar.llms != nil {
-			cur.llms = mergeLLMsCfg(cur.llms, ar.llms)
-		}
-		if ar.card != nil {
-			cur.card = mergeAgentCardCfg(cur.card, ar.card)
-		}
-		if ar.allowAIBots != nil {
-			cur.allowAIBots = ar.allowAIBots
-		}
-		if cfg.LinkHeaders != nil {
-			cur.linkHeaders = *cfg.LinkHeaders
-		} else {
-			cur.linkHeaders = cur.linkHeaders || ar.linkHeaders
-		}
-		if cfg.ContentNegotiation != nil {
-			cur.contentNeg = *cfg.ContentNegotiation
-		}
-		if ar.openAPI != "" {
-			cur.openAPI = ar.openAPI
-		}
-		if ar.contentSignals != "" {
-			cur.contentSignals = ar.contentSignals
-		}
-		if ar.fullTxt != "" {
-			cur.fullTxt = ar.fullTxt
-		}
-		ds.agentReady = cur
+func mergeAgentReady(cur, ar *agentReadyConfig, cfg AgentReadyConfig) {
+	cur.baseURL = cmp.Or(ar.baseURL, cur.baseURL)
+	cur.openAPI = cmp.Or(ar.openAPI, cur.openAPI)
+	cur.contentSignals = cmp.Or(ar.contentSignals, cur.contentSignals)
+	cur.fullTxt = cmp.Or(ar.fullTxt, cur.fullTxt)
+	if ar.llms != nil {
+		cur.llms = mergeLLMsCfg(cur.llms, ar.llms)
 	}
+	if ar.card != nil {
+		cur.card = mergeAgentCardCfg(cur.card, ar.card)
+	}
+	if ar.allowAIBots != nil {
+		cur.allowAIBots = ar.allowAIBots
+	}
+	if cfg.LinkHeaders != nil {
+		cur.linkHeaders = *cfg.LinkHeaders
+	} else {
+		cur.linkHeaders = cur.linkHeaders || ar.linkHeaders
+	}
+	if cfg.ContentNegotiation != nil {
+		cur.contentNeg = *cfg.ContentNegotiation
+	}
+}
+
+func (ds *UIHost) ensureAgentReady() *agentReadyConfig {
+	if ds.agentReady == nil {
+		ds.agentReady = &agentReadyConfig{}
+	}
+	return ds.agentReady
 }
 
 func mergeLLMsCfg(previous, next *llmsCfg) *llmsCfg {
@@ -234,61 +223,35 @@ func mergeAgentCardCfg(previous, next *AgentCardConfig) *AgentCardConfig {
 // WithLLMsTxt serves /llms.txt from the given title, summary, and sections.
 func WithLLMsTxt(title, summary string, sections []LLMsTxtSection) Option {
 	return func(ds *UIHost) {
-		if ds.agentReady == nil {
-			ds.agentReady = &agentReadyConfig{}
-		}
-		ds.agentReady.llms = &llmsCfg{title: title, summary: summary, sections: sections}
+		ds.ensureAgentReady().llms = &llmsCfg{title: title, summary: summary, sections: sections}
 	}
 }
 
 // WithLLMsFullTxt serves the given markdown verbatim at /llms-full.txt.
 func WithLLMsFullTxt(content string) Option {
-	return func(ds *UIHost) {
-		if ds.agentReady == nil {
-			ds.agentReady = &agentReadyConfig{}
-		}
-		ds.agentReady.fullTxt = content
-	}
+	return func(ds *UIHost) { ds.ensureAgentReady().fullTxt = content }
 }
 
 // WithAgentCard serves /.well-known/agent-card.json.
 func WithAgentCard(cfg AgentCardConfig) Option {
-	return func(ds *UIHost) {
-		if ds.agentReady == nil {
-			ds.agentReady = &agentReadyConfig{}
-		}
-		cc := cfg
-		ds.agentReady.card = &cc
-	}
+	return func(ds *UIHost) { cc := cfg; ds.ensureAgentReady().card = &cc }
 }
 
 // WithMarkdownNegotiation serves a page's markdown if explicitly accepted
 // with at least as much weight as HTML; it needs WithPublicLLMMD.
 func WithMarkdownNegotiation() Option {
-	return func(ds *UIHost) {
-		if ds.agentReady == nil {
-			ds.agentReady = &agentReadyConfig{}
-		}
-		ds.agentReady.contentNeg = true
-	}
+	return func(ds *UIHost) { ds.ensureAgentReady().contentNeg = true }
 }
 
 // WithAgentLinkHeaders adds Link headers naming the configured discovery
 // documents to HTML pages.
 func WithAgentLinkHeaders() Option {
-	return func(ds *UIHost) {
-		if ds.agentReady == nil {
-			ds.agentReady = &agentReadyConfig{}
-		}
-		ds.agentReady.linkHeaders = true
-	}
+	return func(ds *UIHost) { ds.ensureAgentReady().linkHeaders = true }
 }
 
 // SetMCPManifestPath names the served MCP manifest for the discovery
 // links; an empty path omits the link.
-func (ds *UIHost) SetMCPManifestPath(path string) {
-	ds.mcpManifestPath = path
-}
+func (ds *UIHost) SetMCPManifestPath(path string) { ds.mcpManifestPath = path }
 
 type agentReadyConfig struct {
 	baseURL        string
@@ -335,10 +298,7 @@ func (ds *UIHost) mountAgentReady(r *router.Router) {
 					"attacker a validly-signed card pointing at their own host. Pin the " +
 					"origin, or drop SigningKeys to serve an unsigned card.")
 			}
-			ds.agentReady.signing = &agentCardSigning{
-				keys:    keys,
-				jwksURL: base + jwksPath,
-			}
+			ds.agentReady.signing = &agentCardSigning{keys: keys, jwksURL: base + jwksPath}
 			r.Get(jwksPath, http.HandlerFunc(ds.handleJWKS))
 		}
 		r.Get("/.well-known/agent-card.json", http.HandlerFunc(ds.handleAgentCard))
@@ -351,9 +311,7 @@ func (ds *UIHost) handleLLMsTxt(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Write([]byte(renderLLMsTxt(cfg, ds)))
+	writeText(w, "text/plain; charset=utf-8", "no-cache", renderLLMsTxt(cfg, ds))
 }
 
 func (ds *UIHost) handleLLMsFullTxt(w http.ResponseWriter, req *http.Request) {
@@ -362,9 +320,7 @@ func (ds *UIHost) handleLLMsFullTxt(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Write([]byte(full))
+	writeText(w, "text/plain; charset=utf-8", "no-cache", full)
 }
 
 func renderLLMsTxt(cfg *llmsCfg, ds *UIHost) string {
@@ -447,13 +403,12 @@ func (ds *UIHost) handleAgentCard(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	base := ds.resolveBaseURL(req)
-	doc := buildAgentCard(cfg, base)
+	doc := buildAgentCard(cfg, ds.resolveBaseURL(req))
 	if ds.agentReady.signing != nil {
 		sigs, err := signAgentCard(doc, ds.agentReady.signing)
 		if err != nil {
 			log.Printf("uihost: agent card signing failed: %v", err)
-			i18n.HTTPError(w, req, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+			writeInternalErr(w, req)
 			return
 		}
 		doc["signatures"] = sigs
@@ -465,39 +420,21 @@ func (ds *UIHost) handleAgentCard(w http.ResponseWriter, req *http.Request) {
 	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		slog.Warn("uihost: encode agent card", "error", err)
-		i18n.HTTPError(w, req, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		writeInternalErr(w, req)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Write(b)
-	w.Write([]byte("\n"))
+	writeBytes(w, "application/json; charset=utf-8", "no-cache", append(b, '\n'))
 }
 
 func buildAgentCard(cfg *AgentCardConfig, baseURL string) map[string]any {
-	name := cfg.Name
-	if name == "" {
-		name = "GoFastr Agent"
-	}
-	version := cfg.Version
-	if version == "" {
-		version = "1.0.0"
-	}
-	serviceURL := cfg.URL
-	if serviceURL == "" {
-		serviceURL = baseURL
-	}
-
-	in := []string{"text/plain"}
+	in, out := []string{"text/plain"}, []string{"text/plain"}
 	if len(cfg.DefaultInputModes) > 0 {
 		in = cfg.DefaultInputModes
 	}
-	out := []string{"text/plain"}
 	if len(cfg.DefaultOutputModes) > 0 {
 		out = cfg.DefaultOutputModes
 	}
-
 	skills := cfg.Skills
 	if len(skills) == 0 && cfg.MCPEndpoint != "" {
 		skills = []AgentSkill{{
@@ -507,38 +444,26 @@ func buildAgentCard(cfg *AgentCardConfig, baseURL string) map[string]any {
 			Tags:        []string{"mcp", "tools"},
 		}}
 	}
-
-	streaming, push := cfg.Streaming, cfg.PushNotifications
-	if cfg.A2AEndpoint != "" {
-		streaming, push = true, true
+	if skills == nil {
+		skills = []AgentSkill{}
+	}
+	streaming, push := cfg.Streaming || cfg.A2AEndpoint != "", cfg.PushNotifications || cfg.A2AEndpoint != ""
+	ifaceURL := cmp.Or(cfg.URL, baseURL)
+	if ep := cmp.Or(cfg.A2AEndpoint, cfg.MCPEndpoint); ep != "" {
+		ifaceURL = strings.TrimRight(baseURL, "/") + ep
 	}
 	doc := map[string]any{
-		"name":        name,
-		"description": cfg.Description,
-		"version":     version,
-		"capabilities": map[string]bool{
-			"streaming":         streaming,
-			"pushNotifications": push,
-		},
+		"name":               cmp.Or(cfg.Name, "GoFastr Agent"),
+		"description":        cfg.Description,
+		"version":            cmp.Or(cfg.Version, "1.0.0"),
+		"capabilities":       map[string]bool{"streaming": streaming, "pushNotifications": push},
 		"skills":             skills,
 		"defaultInputModes":  in,
 		"defaultOutputModes": out,
+		"supportedInterfaces": []map[string]any{{
+			"url": ifaceURL, "protocolBinding": "JSONRPC", "protocolVersion": "1.0",
+		}},
 	}
-	if len(skills) == 0 {
-		doc["skills"] = []AgentSkill{}
-	}
-	ifaceURL := serviceURL
-	switch {
-	case cfg.A2AEndpoint != "":
-		ifaceURL = strings.TrimRight(baseURL, "/") + cfg.A2AEndpoint
-	case cfg.MCPEndpoint != "":
-		ifaceURL = strings.TrimRight(baseURL, "/") + cfg.MCPEndpoint
-	}
-	doc["supportedInterfaces"] = []map[string]any{{
-		"url":             ifaceURL,
-		"protocolBinding": "JSONRPC",
-		"protocolVersion": "1.0",
-	}}
 	if len(cfg.SecuritySchemes) > 0 {
 		doc["securitySchemes"] = cfg.SecuritySchemes
 	}
@@ -570,9 +495,7 @@ func (ds *UIHost) requestCtx(ctx context.Context, req *http.Request) context.Con
 	return app.WithRequest(ctx, req)
 }
 
-func (ds *UIHost) baseURLPinned() bool {
-	return ds.pinnedBaseURL() != ""
-}
+func (ds *UIHost) baseURLPinned() bool { return ds.pinnedBaseURL() != "" }
 
 type acceptPreference struct {
 	quality     float64

@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
-	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
 func (s *EntityUserStore) oauthLinksTable() string {
@@ -16,40 +15,29 @@ func (s *EntityUserStore) oauthLinksTable() string {
 
 // EnsureOAuthLinksSchema creates the provider-link table and its user_id index.
 func (s *EntityUserStore) EnsureOAuthLinksSchema(ctx context.Context) error {
-	if err := refuseCaseKeptTable(ctx, s.db, s.dialect.of(s.db), s.oauthLinksTable()); err != nil {
+	links := s.oauthLinksTable()
+	if err := refuseCaseKeptTable(ctx, s.db, s.sqlDialect(), links); err != nil {
 		return err
 	}
 	tsType := "DATETIME"
-	if s.dialect.of(s.db) == migrate.DialectPostgres {
+	if s.isPostgres() {
 		tsType = "TIMESTAMPTZ"
 	}
-	stmt := fmt.Sprintf(
-		"CREATE TABLE IF NOT EXISTS %s ("+
-			"provider TEXT NOT NULL,"+
-			"provider_id TEXT NOT NULL,"+
-			"user_id TEXT NOT NULL,"+
-			"email TEXT,"+
-			"name TEXT,"+
-			"avatar_url TEXT,"+
-			"created_at %s NOT NULL DEFAULT CURRENT_TIMESTAMP,"+
-			"PRIMARY KEY (provider, provider_id)"+
-			")",
-		query.QuoteFolded(s.oauthLinksTable()),
-		tsType,
+	qLinks := query.QuoteFolded(links)
+	return s.execAll(ctx,
+		fmt.Sprintf(
+			"CREATE TABLE IF NOT EXISTS %s ("+
+				"provider TEXT NOT NULL, provider_id TEXT NOT NULL, user_id TEXT NOT NULL, "+
+				"email TEXT, name TEXT, avatar_url TEXT, created_at %s NOT NULL DEFAULT CURRENT_TIMESTAMP, "+
+				"PRIMARY KEY (provider, provider_id))",
+			qLinks, tsType,
+		),
+		fmt.Sprintf(
+			"CREATE INDEX IF NOT EXISTS %s (%s)",
+			query.IndexOn(s.isSQLite(), indexName("", links, "_user_idx"), qLinks),
+			query.QuoteFolded("user_id"),
+		),
 	)
-	if _, err := s.db.ExecContext(ctx, stmt); err != nil {
-		return err
-	}
-	idx := fmt.Sprintf(
-		"CREATE INDEX IF NOT EXISTS %s (%s)",
-		query.IndexOn(s.dialect.of(s.db) == migrate.DialectSQLite,
-			indexName("", s.oauthLinksTable(), "_user_idx"), query.QuoteFolded(s.oauthLinksTable())),
-		query.QuoteFolded("user_id"),
-	)
-	if _, err := s.db.ExecContext(ctx, idx); err != nil {
-		return err
-	}
-	return nil
 }
 
 // FindByOAuth returns the user linked to (provider, providerID), or ErrUserNotFound. Implements OAuthLinker.
@@ -121,18 +109,14 @@ func (s *EntityUserStore) ListAccounts(ctx context.Context, userID string) ([]Ac
 	out := make([]Account, 0)
 	for rows.Next() {
 		var (
-			a         Account
-			emailName sql.NullString
-			name      sql.NullString
-			avatar    sql.NullString
-			createdAt sql.NullTime
+			a                       Account
+			emailName, name, avatar sql.NullString
+			createdAt               sql.NullTime
 		)
 		if err := rows.Scan(&a.Provider, &a.ProviderID, &emailName, &name, &avatar, &createdAt); err != nil {
 			return nil, err
 		}
-		a.Email = emailName.String
-		a.Name = name.String
-		a.AvatarURL = avatar.String
+		a.Email, a.Name, a.AvatarURL = emailName.String, name.String, avatar.String
 		if createdAt.Valid {
 			t := createdAt.Time
 			a.LinkedAt = &t
@@ -154,11 +138,28 @@ func (s *EntityUserStore) UnlinkOAuth(ctx context.Context, userID, provider stri
 // UnlinkOAuthGuarded removes the link unless it is the user's last login method, atomically. Implements AtomicUnlinker.
 func (s *EntityUserStore) UnlinkOAuthGuarded(ctx context.Context, userID, provider string) (UnlinkOutcome, error) {
 	links := query.QuoteFolded(s.oauthLinksTable())
-	users := query.QuoteFolded(s.table)
-	if s.dialect.of(s.db) == migrate.DialectPostgres {
+	users := s.quoted()
+	if s.isPostgres() {
 		return s.unlinkGuardedPostgres(ctx, userID, provider, links, users)
 	}
 	return s.unlinkGuardedSingleStatement(ctx, userID, provider, links, users)
+}
+
+func lockedUserProviders(ctx context.Context, tx *sql.Tx, links, userID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf("SELECT provider FROM %s WHERE user_id = $1 FOR UPDATE", links), userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var providers []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		providers = append(providers, p)
+	}
+	return providers, rows.Err()
 }
 
 func (s *EntityUserStore) unlinkGuardedPostgres(ctx context.Context, userID, provider, links, users string) (UnlinkOutcome, error) {
@@ -168,29 +169,11 @@ func (s *EntityUserStore) unlinkGuardedPostgres(ctx context.Context, userID, pro
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(
-		"SELECT provider FROM %s WHERE user_id = $1 FOR UPDATE", links,
-	), userID)
+	providers, err := lockedUserProviders(ctx, tx, links, userID)
 	if err != nil {
 		return UnlinkNotLinked, err
 	}
-	var providers []string
-	for rows.Next() {
-		var p string
-		if err := rows.Scan(&p); err != nil {
-			rows.Close()
-			return UnlinkNotLinked, err
-		}
-		providers = append(providers, p)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return UnlinkNotLinked, err
-	}
-	rows.Close()
-
-	linked := false
-	otherRemains := false
+	linked, otherRemains := false, false
 	for _, p := range providers {
 		if p == provider {
 			linked = true
@@ -210,9 +193,7 @@ func (s *EntityUserStore) unlinkGuardedPostgres(ctx context.Context, userID, pro
 			return UnlinkRefusedLast, nil
 		}
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
-		"DELETE FROM %s WHERE user_id = $1 AND provider = $2", links,
-	), userID, provider); err != nil {
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE user_id = $1 AND provider = $2", links), userID, provider); err != nil {
 		return UnlinkNotLinked, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -222,7 +203,7 @@ func (s *EntityUserStore) unlinkGuardedPostgres(ctx context.Context, userID, pro
 }
 
 func (s *EntityUserStore) unlinkGuardedSingleStatement(ctx context.Context, userID, provider, links, users string) (UnlinkOutcome, error) {
-	res, err := s.db.ExecContext(ctx, fmt.Sprintf(
+	n, err := s.execCount(ctx, fmt.Sprintf(
 		"DELETE FROM %s WHERE user_id = $1 AND provider = $2 AND (EXISTS (SELECT 1 FROM %s l WHERE l.user_id = $1 AND l.provider <> $2) OR EXISTS (SELECT 1 FROM %s u WHERE u.%s = $1 AND u.%s = 1))",
 		links, links, users,
 		query.QuoteFolded(s.fieldMap.ID),
@@ -231,7 +212,7 @@ func (s *EntityUserStore) unlinkGuardedSingleStatement(ctx context.Context, user
 	if err != nil {
 		return UnlinkNotLinked, err
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
+	if n > 0 {
 		return UnlinkRemoved, nil
 	}
 	var linked bool

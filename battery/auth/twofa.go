@@ -8,7 +8,6 @@ import (
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 	"log/slog"
@@ -65,13 +64,7 @@ func (c *TwoFAConfig) defaults() {
 	if c.BackupCodeCount == 0 {
 		c.BackupCodeCount = 10
 	}
-	if c.RateLimit == nil {
-		c.RateLimit = &RateLimiterConfig{
-			MaxAttempts:   10,
-			Window:        time.Minute,
-			BlockDuration: 15 * time.Minute,
-		}
-	}
+	defaultRateLimit(&c.RateLimit, 10, time.Minute, 15*time.Minute)
 	if c.ChallengeAttemptsPerSession <= 0 {
 		c.ChallengeAttemptsPerSession = 10
 	}
@@ -160,16 +153,11 @@ func (m *MemoryTwoFAStore) ConsumeBackupCode(_ context.Context, userID string, c
 	hashes := append([]string(nil), state.BackupCodes...) // copy
 	m.mu.RUnlock()
 
-	matchedHash := ""
-	for _, hashed := range hashes {
-		if bcrypt.CompareHashAndPassword([]byte(hashed), []byte(code)) == nil {
-			matchedHash = hashed
-			break
-		}
-	}
-	if matchedHash == "" {
+	idx := matchBackupCodeIndex(hashes, code)
+	if idx == -1 {
 		return false, nil
 	}
+	matchedHash := hashes[idx]
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -177,12 +165,10 @@ func (m *MemoryTwoFAStore) ConsumeBackupCode(_ context.Context, userID string, c
 	if !ok {
 		return false, nil
 	}
-	for i, h := range cur.BackupCodes {
-		if h == matchedHash {
-			cur.BackupCodes = append(cur.BackupCodes[:i], cur.BackupCodes[i+1:]...)
-			m.states[userID] = cur
-			return true, nil
-		}
+	if i := slices.Index(cur.BackupCodes, matchedHash); i >= 0 {
+		cur.BackupCodes = append(cur.BackupCodes[:i], cur.BackupCodes[i+1:]...)
+		m.states[userID] = cur
+		return true, nil
 	}
 	return false, nil
 }
@@ -386,12 +372,7 @@ func (p *TwoFAPlugin) enrollHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	otpauthURL := buildOTPAuthURL(p.config.Issuer, email, secret, p.config.Period)
 
-	writeCredentialHeaders(w)
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
-		"secret": secret,
-		"url":    otpauthURL,
-	})
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"secret": secret, "url": otpauthURL})
 }
 
 func (p *TwoFAPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) {
@@ -462,12 +443,7 @@ func (p *TwoFAPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) {
 		Remote: remoteHost(r),
 	})
 
-	writeCredentialHeaders(w)
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
-		"enabled":      true,
-		"backup_codes": plainCodes,
-	})
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"enabled": true, "backup_codes": plainCodes})
 }
 
 func (p *TwoFAPlugin) challengeSession(w http.ResponseWriter, r *http.Request, isForm bool) (*Session, bool) {
@@ -629,12 +605,11 @@ func (p *TwoFAPlugin) answerVerified(w http.ResponseWriter, r *http.Request, isF
 		http.Redirect(w, r, successRedirect(w, r, "/"), http.StatusSeeOther)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
+	body := map[string]any{"verified": true}
 	if backupCode {
-		json.NewEncoder(w).Encode(map[string]any{"verified": true, "backup_code": true})
-		return
+		body["backup_code"] = true
 	}
-	json.NewEncoder(w).Encode(map[string]any{"verified": true})
+	writeAuthJSON(w, r, http.StatusOK, body)
 }
 
 // HasTwoFactorEnabled reports whether userID has an enabled factor. Implements TwoFactorChecker.
@@ -762,8 +737,7 @@ func (p *TwoFAPlugin) disableHandler(w http.ResponseWriter, r *http.Request) {
 		Remote: remoteHost(r),
 	})
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"disabled": true})
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"disabled": true}, skipCredentialHeaders)
 }
 
 func (p *TwoFAPlugin) backupCodesHandler(w http.ResponseWriter, r *http.Request) {
@@ -797,11 +771,7 @@ func (p *TwoFAPlugin) backupCodesHandler(w http.ResponseWriter, r *http.Request)
 		Remote: remoteHost(r),
 	})
 
-	writeCredentialHeaders(w)
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
-		"backup_codes": plainCodes,
-	})
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"backup_codes": plainCodes})
 }
 
 const regenSwapAttempts = 4

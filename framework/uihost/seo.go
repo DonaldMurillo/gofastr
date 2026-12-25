@@ -55,11 +55,7 @@ type RobotsConfig struct {
 }
 
 // WithRobots registers /robots.txt; the zero RobotsConfig allows everything.
-func WithRobots(cfg RobotsConfig) Option {
-	return func(ds *UIHost) {
-		ds.robotsConfig = &cfg
-	}
-}
+func WithRobots(cfg RobotsConfig) Option { return func(ds *UIHost) { ds.robotsConfig = &cfg } }
 
 func (ds *UIHost) handleSitemap(w http.ResponseWriter, r *http.Request) {
 	files, ok := ds.liveSitemap()
@@ -124,11 +120,8 @@ func serveSeoDoc(w http.ResponseWriter, r *http.Request, contentType string, not
 }
 
 const (
-	sitemapMaxURLs  = 50000
-	sitemapMaxBytes = 50 << 20
-)
-
-const (
+	sitemapMaxURLs     = 50000
+	sitemapMaxBytes    = 50 << 20
 	sitemapXMLHead     = `<?xml version="1.0" encoding="UTF-8"?>` + "\n"
 	sitemapURLSetClose = "</urlset>\n"
 )
@@ -144,11 +137,10 @@ type SitemapFile struct {
 // basePath is a static deploy's mount path, "" for the live server; ok is
 // false without WithSitemap.
 func (ds *UIHost) SitemapXML(basePath string) (string, bool) {
-	files, ok := ds.SitemapFiles(basePath, nil)
-	if !ok {
-		return "", false
+	if files, ok := ds.SitemapFiles(basePath, nil); ok {
+		return files[0].Body, true
 	}
-	return files[0].Body, true
+	return "", false
 }
 
 // SitemapFiles returns every sitemap file, for the live handlers and the

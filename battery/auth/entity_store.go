@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,10 +22,8 @@ import (
 
 // EntityUserStore is a UserStore over a SQLite or PostgreSQL users table, with raw SQL.
 type EntityUserStore struct {
-	db           *sql.DB
-	table        string
+	sqlTable
 	fieldMap     UserFieldMap
-	dialect      storeDialect
 	hidesDeleted atomic.Bool
 	// probedDeleted is when the users table was last read for deleted_at.
 	probedDeleted atomic.Int64
@@ -68,11 +65,41 @@ func (s *EntityUserStore) liveRows(ctx context.Context) (string, error) {
 	return query.QuoteFolded(softDeleteColumn) + " IS NULL", nil
 }
 
+func (s *EntityUserStore) appendLive(ctx context.Context, q string) (string, error) {
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return "", err
+	}
+	if live != "" {
+		q += " AND " + live
+	}
+	return q, nil
+}
+
+func (s *EntityUserStore) execLiveUserUpdate(ctx context.Context, userID, setSQL string, args ...any) error {
+	if !textsafe.Storable(userID) {
+		return ErrUserNotFound
+	}
+	q := fmt.Sprintf("UPDATE %s SET %s WHERE %s = $%d", s.quoted(), setSQL, query.QuoteFolded(s.fieldMap.ID), len(args)+1)
+	q, err := s.appendLive(ctx, q)
+	if err != nil {
+		return err
+	}
+	n, err := s.execCount(ctx, q, append(args, userID)...)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrUserNotFound
+	}
+	return nil
+}
+
 func (s *EntityUserStore) reprobeDeleted(ctx context.Context) error {
 	if time.Since(time.Unix(0, s.probedDeleted.Load())) < s.reprobeEvery {
 		return nil
 	}
-	hides, err := tableHasColumn(ctx, s.db, s.dialect.of(s.db), s.table, softDeleteColumn)
+	hides, err := tableHasColumn(ctx, s.db, s.sqlDialect(), s.table, softDeleteColumn)
 	if err != nil {
 		return err
 	}
@@ -87,7 +114,7 @@ func (s *EntityUserStore) liveRowsTx(ctx context.Context, tx *sql.Tx) (string, e
 	if s.hidesDeleted.Load() {
 		return live, nil
 	}
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf("SELECT * FROM %s WHERE 1 = 0", query.QuoteFolded(s.table)))
+	rows, err := tx.QueryContext(ctx, s.qTable("SELECT * FROM %s WHERE 1 = 0"))
 	if err != nil {
 		return "", err
 	}
@@ -152,17 +179,11 @@ func NewEntityUserStore(db *sql.DB, table string, fieldMap ...UserFieldMap) *Ent
 	if fm.Name == "" {
 		fm.Name = "name"
 	}
-	query.MustIdent(table)
-	query.MustIdent(fm.ID)
-	query.MustIdent(fm.Email)
-	query.MustIdent(fm.PasswordHash)
-	query.MustIdent(fm.Roles)
-	query.MustIdent(fm.PasswordSet)
-	query.MustIdent(fm.EmailVerified)
-	query.MustIdent(fm.Name)
+	for _, id := range []string{table, fm.ID, fm.Email, fm.PasswordHash, fm.Roles, fm.PasswordSet, fm.EmailVerified, fm.Name} {
+		query.MustIdent(id)
+	}
 	return &EntityUserStore{
-		db:           db,
-		table:        table,
+		sqlTable:     sqlTable{db: db, table: table},
 		fieldMap:     fm,
 		reprobeEvery: time.Second,
 	}
@@ -171,39 +192,34 @@ func NewEntityUserStore(db *sql.DB, table string, fieldMap ...UserFieldMap) *Ent
 // EnsureSchema creates the users table, adds missing columns and the OAuth link table, and refuses a case-kept legacy table.
 func (s *EntityUserStore) EnsureSchema(ctx context.Context) error {
 	fm := s.fieldMap
-	if err := refuseCaseKeptTable(ctx, s.db, s.dialect.of(s.db), s.table,
-		fm.ID, fm.Email, fm.PasswordHash, fm.Roles, fm.PasswordSet, fm.EmailVerified, fm.Name); err != nil {
+	if err := s.refuseCaseKept(ctx, fm.ID, fm.Email, fm.PasswordHash, fm.Roles, fm.PasswordSet, fm.EmailVerified, fm.Name); err != nil {
 		return err
 	}
-	boolType, boolFalse := "INTEGER", "0"
-	if s.dialect.of(s.db) == migrate.DialectPostgres {
-		boolType, boolFalse = "BOOLEAN", "FALSE"
-	}
+	boolType, boolFalse := s.boolColumnSQL()
 	stmt := fmt.Sprintf(
 		"CREATE TABLE IF NOT EXISTS %s (%s TEXT PRIMARY KEY NOT NULL, %s TEXT UNIQUE NOT NULL, %s TEXT NOT NULL DEFAULT '', %s TEXT NOT NULL DEFAULT '[]', %s %s NOT NULL DEFAULT %s)",
-		query.QuoteFolded(s.table),
-		query.QuoteFolded(s.fieldMap.ID),
-		query.QuoteFolded(s.fieldMap.Email),
-		query.QuoteFolded(s.fieldMap.PasswordHash),
-		query.QuoteFolded(s.fieldMap.Roles),
-		query.QuoteFolded(s.fieldMap.PasswordSet),
+		s.quoted(),
+		query.QuoteFolded(fm.ID),
+		query.QuoteFolded(fm.Email),
+		query.QuoteFolded(fm.PasswordHash),
+		query.QuoteFolded(fm.Roles),
+		query.QuoteFolded(fm.PasswordSet),
 		boolType,
 		boolFalse,
 	)
-	_, err := s.db.ExecContext(ctx, stmt)
-	if err != nil {
+	if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 		return err
 	}
-	if err := s.ensureEmailVerifiedColumn(ctx, boolType, boolFalse); err != nil {
+	if err := s.addColumnIfMissing(ctx, fm.EmailVerified, boolType+" NOT NULL DEFAULT "+boolFalse); err != nil {
 		return err
 	}
-	if err := s.ensureNameColumn(ctx); err != nil {
+	if err := s.addColumnIfMissing(ctx, fm.Name, "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := ensurePostgresBoolColumns(ctx, s.db, s.dialect.of(s.db), s.table, s.fieldMap.PasswordSet, s.fieldMap.EmailVerified); err != nil {
+	if err := ensurePostgresBoolColumns(ctx, s.db, s.sqlDialect(), s.table, fm.PasswordSet, fm.EmailVerified); err != nil {
 		return err
 	}
-	hides, err := tableHasColumn(ctx, s.db, s.dialect.of(s.db), s.table, softDeleteColumn)
+	hides, err := tableHasColumn(ctx, s.db, s.sqlDialect(), s.table, softDeleteColumn)
 	if err != nil {
 		return err
 	}
@@ -397,13 +413,9 @@ func (s *EntityUserStore) qByID(stmt string) string {
 
 // FindByEmail returns the user and hash, ErrUserNotFound, or the store's error.
 func (s *EntityUserStore) FindByEmail(ctx context.Context, email string) (User, string, error) {
-	q := s.q("SELECT %s, %s, %s, %s FROM %s WHERE %s = $1")
-	live, err := s.liveRows(ctx)
+	q, err := s.appendLive(ctx, s.q("SELECT %s, %s, %s, %s FROM %s WHERE %s = $1"))
 	if err != nil {
 		return nil, "", err
-	}
-	if live != "" {
-		q += " AND " + live
 	}
 	var id, emailOut, hash, rolesStr string
 	err = s.db.QueryRowContext(ctx, q, email).Scan(&id, &emailOut, &hash, &rolesStr)
@@ -413,11 +425,7 @@ func (s *EntityUserStore) FindByEmail(ctx context.Context, email string) (User, 
 	if err != nil {
 		return nil, "", err
 	}
-	return &BasicUser{
-		ID:    id,
-		Email: emailOut,
-		Roles: parseRoles(rolesStr),
-	}, hash, nil
+	return &BasicUser{ID: id, Email: emailOut, Roles: parseRoles(rolesStr)}, hash, nil
 }
 
 // FindByID returns the user, ErrUserNotFound, or the store's error.
@@ -425,13 +433,9 @@ func (s *EntityUserStore) FindByID(ctx context.Context, id string) (User, error)
 	if !textsafe.Storable(id) {
 		return nil, ErrUserNotFound
 	}
-	q := s.qByID("SELECT %s, %s, %s FROM %s WHERE %s = $1")
-	live, err := s.liveRows(ctx)
+	q, err := s.appendLive(ctx, s.qByID("SELECT %s, %s, %s FROM %s WHERE %s = $1"))
 	if err != nil {
 		return nil, err
-	}
-	if live != "" {
-		q += " AND " + live
 	}
 	var idOut, email, rolesStr string
 	err = s.db.QueryRowContext(ctx, q, id).Scan(&idOut, &email, &rolesStr)
@@ -441,11 +445,7 @@ func (s *EntityUserStore) FindByID(ctx context.Context, id string) (User, error)
 	if err != nil {
 		return nil, err
 	}
-	return &BasicUser{
-		ID:    idOut,
-		Email: email,
-		Roles: parseRoles(rolesStr),
-	}, nil
+	return &BasicUser{ID: idOut, Email: email, Roles: parseRoles(rolesStr)}, nil
 }
 
 // ListUsers returns one page of accounts ordered by email, and the total, without password material. Implements UserLister.
@@ -460,12 +460,8 @@ func (s *EntityUserStore) ListUsers(ctx context.Context, opts ListUsersOptions) 
 	}
 	listQ := fmt.Sprintf(
 		"SELECT %s, %s, %s FROM %s%s ORDER BY %s LIMIT $1 OFFSET $2",
-		query.QuoteFolded(s.fieldMap.ID),
-		query.QuoteFolded(s.fieldMap.Email),
-		query.QuoteFolded(s.fieldMap.Roles),
-		query.QuoteFolded(s.table),
-		where,
-		query.QuoteFolded(s.fieldMap.Email),
+		query.QuoteFolded(s.fieldMap.ID), query.QuoteFolded(s.fieldMap.Email), query.QuoteFolded(s.fieldMap.Roles),
+		s.quoted(), where, query.QuoteFolded(s.fieldMap.Email),
 	)
 	rows, err := s.db.QueryContext(ctx, listQ, opts.Limit, opts.Offset)
 	if err != nil {
@@ -479,19 +475,14 @@ func (s *EntityUserStore) ListUsers(ctx context.Context, opts ListUsersOptions) 
 		if err := rows.Scan(&id, &email, &rolesStr); err != nil {
 			return nil, 0, err
 		}
-		users = append(users, &BasicUser{
-			ID:    id,
-			Email: email,
-			Roles: parseRoles(rolesStr),
-		})
+		users = append(users, &BasicUser{ID: id, Email: email, Roles: parseRoles(rolesStr)})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
 
 	var total int
-	countQ := fmt.Sprintf("SELECT COUNT(*) FROM %s%s", query.QuoteFolded(s.table), where)
-	if err := s.db.QueryRowContext(ctx, countQ).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s%s", s.quoted(), where)).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	return users, total, nil
@@ -531,7 +522,7 @@ func (s *EntityUserStore) DeleteUserTx(ctx context.Context, tx *sql.Tx, userID s
 	if _, err := tx.ExecContext(ctx, links, userID); err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = $1", query.QuoteFolded(s.table), query.QuoteFolded(s.fieldMap.ID)), userID)
+	res, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = $1", s.quoted(), query.QuoteFolded(s.fieldMap.ID)), userID)
 	if err != nil {
 		return err
 	}
@@ -551,7 +542,7 @@ func (s *EntityUserStore) ChangeEmailTx(ctx context.Context, tx *sql.Tx, userID,
 	if err != nil {
 		return err
 	}
-	q := fmt.Sprintf("UPDATE %s SET %s = $1, %s = TRUE WHERE %s = $2", query.QuoteFolded(s.table),
+	q := fmt.Sprintf("UPDATE %s SET %s = $1, %s = TRUE WHERE %s = $2", s.quoted(),
 		query.QuoteFolded(s.fieldMap.Email), query.QuoteFolded(s.fieldMap.EmailVerified), query.QuoteFolded(s.fieldMap.ID))
 	live, err := s.liveRowsTx(ctx, tx)
 	if err != nil {
@@ -582,58 +573,26 @@ func (s *EntityUserStore) create(ctx context.Context, to userInserter, email, ha
 	if err != nil {
 		return nil, err
 	}
-	rolesJSON := formatRoles(roles)
 	q := fmt.Sprintf(
 		"INSERT INTO %s (%s, %s, %s, %s, %s) VALUES ($1, $2, $3, $4, $5)",
-		query.QuoteFolded(s.table),
-		query.QuoteFolded(s.fieldMap.ID),
-		query.QuoteFolded(s.fieldMap.Email),
-		query.QuoteFolded(s.fieldMap.PasswordHash),
-		query.QuoteFolded(s.fieldMap.Roles),
+		s.quoted(),
+		query.QuoteFolded(s.fieldMap.ID), query.QuoteFolded(s.fieldMap.Email),
+		query.QuoteFolded(s.fieldMap.PasswordHash), query.QuoteFolded(s.fieldMap.Roles),
 		query.QuoteFolded(s.fieldMap.PasswordSet),
 	)
-	_, err = to.ExecContext(ctx, q, id, email, hashedPassword, rolesJSON, passwordSet)
-	if err != nil {
+	if _, err = to.ExecContext(ctx, q, id, email, hashedPassword, formatRoles(roles), passwordSet); err != nil {
 		if isUniqueViolation(err) {
 			return nil, ErrEmailTaken
 		}
 		return nil, err
 	}
-	return &BasicUser{
-		ID:    id,
-		Email: email,
-		Roles: roles,
-	}, nil
+	return &BasicUser{ID: id, Email: email, Roles: roles}, nil
 }
 
 // SetPassword updates a user's password hash and marks password_set=true.
 func (s *EntityUserStore) SetPassword(ctx context.Context, userID, hashedPassword string) error {
-	if !textsafe.Storable(userID) {
-		return ErrUserNotFound
-	}
-	q := fmt.Sprintf(
-		"UPDATE %s SET %s = $1, %s = TRUE WHERE %s = $2",
-		query.QuoteFolded(s.table),
-		query.QuoteFolded(s.fieldMap.PasswordHash),
-		query.QuoteFolded(s.fieldMap.PasswordSet),
-		query.QuoteFolded(s.fieldMap.ID),
-	)
-	live, err := s.liveRows(ctx)
-	if err != nil {
-		return err
-	}
-	if live != "" {
-		q += " AND " + live
-	}
-	res, err := s.db.ExecContext(ctx, q, hashedPassword, userID)
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return ErrUserNotFound
-	}
-	return nil
+	set := fmt.Sprintf("%s = $1, %s = TRUE", query.QuoteFolded(s.fieldMap.PasswordHash), query.QuoteFolded(s.fieldMap.PasswordSet))
+	return s.execLiveUserUpdate(ctx, userID, set, hashedPassword)
 }
 
 // SwapPassword sets the hash only while the stored one is still oldHash.
@@ -641,48 +600,24 @@ func (s *EntityUserStore) SwapPassword(ctx context.Context, userID, oldHash, new
 	if !textsafe.Storable(userID) {
 		return false, ErrUserNotFound
 	}
-	q := fmt.Sprintf(
-		"UPDATE %s SET %s = $1, %s = TRUE WHERE %s = $2 AND %s = $3",
-		query.QuoteFolded(s.table),
-		query.QuoteFolded(s.fieldMap.PasswordHash),
-		query.QuoteFolded(s.fieldMap.PasswordSet),
-		query.QuoteFolded(s.fieldMap.ID),
-		query.QuoteFolded(s.fieldMap.PasswordHash),
-	)
-	live, err := s.liveRows(ctx)
+	pwCol := query.QuoteFolded(s.fieldMap.PasswordHash)
+	q, err := s.appendLive(ctx, fmt.Sprintf("UPDATE %s SET %s = $1, %s = TRUE WHERE %s = $2 AND %s = $3",
+		s.quoted(), pwCol, query.QuoteFolded(s.fieldMap.PasswordSet), query.QuoteFolded(s.fieldMap.ID), pwCol))
 	if err != nil {
 		return false, err
 	}
-	if live != "" {
-		q += " AND " + live
-	}
-	res, err := s.db.ExecContext(ctx, q, newHash, userID, oldHash)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return n > 0, nil
+	n, err := s.execCount(ctx, q, newHash, userID, oldHash)
+	return n > 0, err
 }
 
 func (s *EntityUserStore) userBoolFlag(ctx context.Context, userID, column string) (bool, error) {
 	if !textsafe.Storable(userID) {
 		return false, ErrUserNotFound
 	}
-	q := fmt.Sprintf(
-		"SELECT %s FROM %s WHERE %s = $1",
-		query.QuoteFolded(column),
-		query.QuoteFolded(s.table),
-		query.QuoteFolded(s.fieldMap.ID),
-	)
-	live, err := s.liveRows(ctx)
+	q, err := s.appendLive(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1",
+		query.QuoteFolded(column), s.quoted(), query.QuoteFolded(s.fieldMap.ID)))
 	if err != nil {
 		return false, err
-	}
-	if live != "" {
-		q += " AND " + live
 	}
 	var v bool
 	err = s.db.QueryRowContext(ctx, q, userID).Scan(&v)
@@ -697,35 +632,9 @@ func (s *EntityUserStore) HasPassword(ctx context.Context, userID string) (bool,
 	return s.userBoolFlag(ctx, userID, s.fieldMap.PasswordSet)
 }
 
-func (s *EntityUserStore) ensureEmailVerifiedColumn(ctx context.Context, boolType, boolFalse string) error {
-	return addColumnIfMissing(ctx, s.db, s.dialect.of(s.db), s.table, s.fieldMap.EmailVerified, boolType+" NOT NULL DEFAULT "+boolFalse)
-}
-
 // MarkEmailVerified records the address as proven. Implements EmailVerifier.
 func (s *EntityUserStore) MarkEmailVerified(ctx context.Context, userID string) error {
-	if !textsafe.Storable(userID) {
-		return ErrUserNotFound
-	}
-	q := fmt.Sprintf("UPDATE %s SET %s = TRUE WHERE %s = $1",
-		query.QuoteFolded(s.table),
-		query.QuoteFolded(s.fieldMap.EmailVerified),
-		query.QuoteFolded(s.fieldMap.ID),
-	)
-	live, err := s.liveRows(ctx)
-	if err != nil {
-		return err
-	}
-	if live != "" {
-		q += " AND " + live
-	}
-	res, err := s.db.ExecContext(ctx, q, userID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrUserNotFound
-	}
-	return nil
+	return s.execLiveUserUpdate(ctx, userID, query.QuoteFolded(s.fieldMap.EmailVerified)+" = TRUE")
 }
 
 // IsEmailVerified reports whether the address is proven. Implements EmailVerifiedChecker.
@@ -742,38 +651,14 @@ func (s *EntityUserStore) ClearPassword(ctx context.Context, userID string) erro
 	if err != nil {
 		return err
 	}
-	q := fmt.Sprintf("UPDATE %s SET %s = $1, %s = FALSE WHERE %s = $2",
-		query.QuoteFolded(s.table),
-		query.QuoteFolded(s.fieldMap.PasswordHash),
-		query.QuoteFolded(s.fieldMap.PasswordSet),
-		query.QuoteFolded(s.fieldMap.ID),
-	)
-	live, err := s.liveRows(ctx)
-	if err != nil {
-		return err
-	}
-	if live != "" {
-		q += " AND " + live
-	}
-	res, err := s.db.ExecContext(ctx, q, placeholder, userID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrUserNotFound
-	}
-	return nil
+	set := fmt.Sprintf("%s = $1, %s = FALSE", query.QuoteFolded(s.fieldMap.PasswordHash), query.QuoteFolded(s.fieldMap.PasswordSet))
+	return s.execLiveUserUpdate(ctx, userID, set, placeholder)
 }
 
 func isUniqueViolation(err error) bool {
 	msg := err.Error()
-	if strings.Contains(msg, "UNIQUE constraint failed") {
-		return true
-	}
-	if strings.Contains(msg, "23505") || strings.Contains(msg, "duplicate key value") {
-		return true
-	}
-	return false
+	return strings.Contains(msg, "UNIQUE constraint failed") ||
+		strings.Contains(msg, "23505") || strings.Contains(msg, "duplicate key value")
 }
 
 // UserEntityConfig returns the users entity with CRUD and MCP off.
@@ -812,61 +697,41 @@ func (uf UserFields) With(extra ...schema.Field) UserFields {
 
 // EntitySessionStore adapts a database table to the SessionStore interface.
 type EntitySessionStore struct {
-	db      *sql.DB
-	table   string
-	dialect storeDialect
-
-	sweepMu   sync.Mutex
-	lastSweep time.Time
+	sqlTable
+	periodicSweep
 }
 
 // NewEntitySessionStore creates a SessionStore backed by a database table.
 func NewEntitySessionStore(db *sql.DB, table string) *EntitySessionStore {
 	query.MustIdent(table)
-	return &EntitySessionStore{
-		db:    db,
-		table: table,
-	}
+	return &EntitySessionStore{sqlTable: sqlTable{db: db, table: table}}
 }
 
 // EnsureSchema creates the sessions table and its indexes.
 func (s *EntitySessionStore) EnsureSchema(ctx context.Context) error {
-	if err := refuseCaseKeptTable(ctx, s.db, s.dialect.of(s.db), s.table); err != nil {
+	if err := s.refuseCaseKept(ctx); err != nil {
 		return err
 	}
-	tsType, boolType, boolFalse := "DATETIME", "INTEGER", "0"
-	if s.dialect.of(s.db) == migrate.DialectPostgres {
-		tsType, boolType, boolFalse = "TIMESTAMP", "BOOLEAN", "FALSE"
-	}
+	tsType := s.tsColumnSQL()
+	boolType, boolFalse := s.boolColumnSQL()
 	stmt := fmt.Sprintf(
 		"CREATE TABLE IF NOT EXISTS %s (id TEXT NOT NULL, token TEXT NOT NULL, user_id TEXT NOT NULL, created_at %s NOT NULL, expires_at %s NOT NULL, two_factor_verified %s NOT NULL DEFAULT %s, pending_two_factor %s NOT NULL DEFAULT %s)",
 		query.QuoteFolded(s.table), tsType, tsType, boolType, boolFalse, boolType, boolFalse,
 	)
-	_, err := s.db.ExecContext(ctx, stmt)
-	if err != nil {
+	if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 		return err
 	}
-	if err := ensurePostgresBoolColumns(ctx, s.db, s.dialect.of(s.db), s.table, "two_factor_verified", "pending_two_factor"); err != nil {
+	if err := ensurePostgresBoolColumns(ctx, s.db, s.sqlDialect(), s.table, "two_factor_verified", "pending_two_factor"); err != nil {
 		return err
 	}
-	sqlite := s.dialect.of(s.db) == migrate.DialectSQLite
 	on := func(suffix string) string {
-		return query.IndexOn(sqlite, indexName("idx_", s.table, suffix), query.QuoteFolded(s.table))
+		return query.IndexOn(s.isSQLite(), indexName("idx_", s.table, suffix), s.quoted())
 	}
-	for _, idx := range []string{
+	return s.execAll(ctx,
 		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (expires_at)", on("_expires")),
 		fmt.Sprintf("CREATE UNIQUE INDEX IF NOT EXISTS %s (token)", on("_token")),
 		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (user_id)", on("_user")),
-	} {
-		if _, err := s.db.ExecContext(ctx, idx); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *EntitySessionStore) qTable(stmt string) string {
-	return fmt.Sprintf(stmt, query.QuoteFolded(s.table))
+	)
 }
 
 // Create generates a random token, inserts a session row, and returns it.
@@ -880,41 +745,26 @@ func (s *EntitySessionStore) Create(ctx context.Context, userID string, ttl time
 	}
 	now := time.Now().UTC()
 	expiresAt := now.Add(ttl)
-
 	sessionID, err := generateUserID()
 	if err != nil {
 		return nil, err
 	}
 	q := s.qTable("INSERT INTO %s (id, token, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4, $5)")
-	_, err = s.db.ExecContext(ctx, q, sessionID, sha256hex(tok), userID, now, expiresAt)
-	if err != nil {
+	if _, err = s.db.ExecContext(ctx, q, sessionID, sha256hex(tok), userID, now, expiresAt); err != nil {
 		return nil, err
 	}
 	s.sweepExpiredOnCreate(ctx, now)
-	return &Session{
-		Token:     tok,
-		UserID:    userID,
-		CreatedAt: now,
-		ExpiresAt: expiresAt,
-	}, nil
+	return &Session{Token: tok, UserID: userID, CreatedAt: now, ExpiresAt: expiresAt}, nil
 }
 
 func (s *EntitySessionStore) sweepExpiredOnCreate(ctx context.Context, now time.Time) {
-	s.sweepMu.Lock()
-	if now.Sub(s.lastSweep) < sessionSweepInterval {
-		s.sweepMu.Unlock()
-		return
-	}
-	s.lastSweep = now
-	s.sweepMu.Unlock()
-	if _, err := s.db.ExecContext(ctx, s.qTable("DELETE FROM %s WHERE expires_at < $1"), now); err != nil {
-		slog.Warn("auth: expired session sweep failed", "err", err)
-		s.sweepMu.Lock()
-		if s.lastSweep.Equal(now) {
-			s.lastSweep = now.Add(sessionSweepRetry - sessionSweepInterval)
-		}
-		s.sweepMu.Unlock()
-	}
+	s.periodicSweep.run(now, sessionSweepInterval, sessionSweepRetry,
+		func() error {
+			_, err := s.db.ExecContext(ctx, s.qTable("DELETE FROM %s WHERE expires_at < $1"), now)
+			return err
+		},
+		func(err error) { slog.Warn("auth: expired session sweep failed", "err", err) },
+	)
 }
 
 const sessionSweepRetry = time.Minute
@@ -932,7 +782,6 @@ func (s *EntitySessionStore) Get(ctx context.Context, token string) (*Session, e
 	if err != nil {
 		return nil, err
 	}
-
 	sess := &Session{
 		Token:             token,
 		UserID:            uid,
@@ -971,32 +820,17 @@ func (s *EntitySessionStore) Delete(ctx context.Context, token string) error {
 
 // DeleteByUser deletes every session of userID. Implements SessionUserPurger.
 func (s *EntitySessionStore) DeleteByUser(ctx context.Context, userID string) (int, error) {
-	result, err := s.db.ExecContext(ctx, s.qTable("DELETE FROM %s WHERE user_id = $1"), userID)
-	if err != nil {
-		return 0, err
-	}
-	n, _ := result.RowsAffected()
-	return int(n), nil
+	return s.execCount(ctx, s.qTable("DELETE FROM %s WHERE user_id = $1"), userID)
 }
 
 // DeletePendingByUser deletes userID's pending sessions. Implements SessionPendingPurger.
 func (s *EntitySessionStore) DeletePendingByUser(ctx context.Context, userID string) (int, error) {
-	result, err := s.db.ExecContext(ctx, s.qTable("DELETE FROM %s WHERE user_id = $1 AND pending_two_factor = TRUE"), userID)
-	if err != nil {
-		return 0, err
-	}
-	n, _ := result.RowsAffected()
-	return int(n), nil
+	return s.execCount(ctx, s.qTable("DELETE FROM %s WHERE user_id = $1 AND pending_two_factor = TRUE"), userID)
 }
 
 // Cleanup removes all expired sessions and returns the count purged.
 func (s *EntitySessionStore) Cleanup(ctx context.Context) (int, error) {
-	result, err := s.db.ExecContext(ctx, s.qTable("DELETE FROM %s WHERE expires_at < $1"), time.Now().UTC())
-	if err != nil {
-		return 0, err
-	}
-	n, _ := result.RowsAffected()
-	return int(n), nil
+	return s.execCount(ctx, s.qTable("DELETE FROM %s WHERE expires_at < $1"), time.Now().UTC())
 }
 
 // SessionEntityFields returns the standard field definitions for a session entity.

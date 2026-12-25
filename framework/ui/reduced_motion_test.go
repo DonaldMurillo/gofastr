@@ -95,7 +95,7 @@ func TestCollapsibleChevronTurnsOnlyWithoutReducedMotion(t *testing.T) {
 // Reduced motion stops the spinner: every part swaps its spin, pulse or
 // ripple for a keyframe that only changes opacity.
 func TestSpinnerHoldsStillUnderReducedMotion(t *testing.T) {
-	css := spinnerCSS(style.DefaultTheme())
+	css := sheetCSS(spinnerStyle)
 	inside, _ := mediaBlocks(css, "prefers-reduced-motion: reduce")
 	if len(inside) != 1 {
 		t.Fatalf("want one reduced-motion block in the spinner sheet, got %d", len(inside))
@@ -117,7 +117,7 @@ func TestSpinnerHoldsStillUnderReducedMotion(t *testing.T) {
 // An indeterminate bar animates a sweep, and under reduced motion the
 // sweep becomes a still band whose keyframe touches only opacity.
 func TestProgressIndeterminateSweepsAndHoldsStillUnderReducedMotion(t *testing.T) {
-	css := progressCSS(style.DefaultTheme())
+	css := sheetCSS(progressStyle)
 	_, outside := mediaBlocks(css, "prefers-reduced-motion: reduce")
 	if !strings.Contains(outside, ".fui-progress__bar:indeterminate {") ||
 		!strings.Contains(outside, "animation: fui-progress-sweep") {

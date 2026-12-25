@@ -51,10 +51,7 @@ func Tag(cfg TagConfig) render.HTML {
 		v = StatusNeutral
 	}
 	checkStatusVariant("Tag", v)
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 
 	var mods []string
 	mods = append(mods, "fui-tag--"+string(v))
@@ -99,10 +96,8 @@ func Tag(cfg TagConfig) render.HTML {
 }
 
 var tagClasses = headless.Classes{
-	headless.PartRoot:         "fui-tag",
-	headless.PartIcon:         "fui-tag__icon",
-	headless.PartLabel:        "fui-tag__label",
-	headless.PartBadgeDismiss: "fui-tag__dismiss",
+	headless.PartRoot: "fui-tag", headless.PartIcon: "fui-tag__icon",
+	headless.PartLabel: "fui-tag__label", headless.PartBadgeDismiss: "fui-tag__dismiss",
 }
 
 func flattenAttrs(in html.Attrs) map[string]string {

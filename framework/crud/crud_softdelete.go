@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -58,6 +59,19 @@ func AuditOperationFor(ctx context.Context, entity, id string) string {
 	return o.op
 }
 
+func (ch *CrudHandler) checkSoftDeleteOp(ctx context.Context, op crudOp, id string) error {
+	if !ch.Entity.Config.Scope.SoftDelete {
+		return ErrNoSoftDelete
+	}
+	if err := ch.checkInProcessScope(ctx); err != nil {
+		return err
+	}
+	if !serverWrites(ctx) && !ch.itemPermitted(ctx, op, id) {
+		return ch.errForbiddenOp(op)
+	}
+	return nil
+}
+
 // RestoreOne clears the soft-delete marker on one record, in-process
 // only. It runs as an update: the update permission (wrapped in
 // ErrForbidden when refused; skipped under WithServerWrites), the update
@@ -67,29 +81,16 @@ func AuditOperationFor(ctx context.Context, entity, id string) string {
 // Scope.SoftDelete answers ErrNoSoftDelete.
 func (ch *CrudHandler) RestoreOne(ctx context.Context, id string) error {
 	ctx = withEventStamps(ctx)
-	if !ch.Entity.Config.Scope.SoftDelete {
-		return ErrNoSoftDelete
-	}
-	if err := ch.requireOwnerContext(ctx); err != nil {
+	if err := ch.checkSoftDeleteOp(ctx, opUpdate, id); err != nil {
 		return err
-	}
-	if err := ch.requireTenantContext(ctx); err != nil {
-		return err
-	}
-	if !serverWrites(ctx) && !ch.itemPermitted(ctx, opUpdate, id) {
-		return ch.errForbiddenOp(opUpdate)
 	}
 	req := syntheticRequest(ctx, http.MethodPatch, "/")
 	var result map[string]any
-	err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
-		res, err := ch.doRestore(ctx, req, id)
-		if err != nil {
-			return err
-		}
-		result = res
-		return nil
-	})
-	if err != nil {
+	if err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
+		var err error
+		result, err = ch.doRestore(ctx, req, id)
+		return err
+	}); err != nil {
 		return err
 	}
 	ch.EmitEvent(ctx, event.EntityUpdated, result)
@@ -103,23 +104,13 @@ func (ch *CrudHandler) RestoreOne(ctx context.Context, id string) error {
 // RestoreOne.
 func (ch *CrudHandler) PurgeOne(ctx context.Context, id string) error {
 	ctx = withEventStamps(ctx)
-	if !ch.Entity.Config.Scope.SoftDelete {
-		return ErrNoSoftDelete
-	}
-	if err := ch.requireOwnerContext(ctx); err != nil {
+	if err := ch.checkSoftDeleteOp(ctx, opDelete, id); err != nil {
 		return err
-	}
-	if err := ch.requireTenantContext(ctx); err != nil {
-		return err
-	}
-	if !serverWrites(ctx) && !ch.itemPermitted(ctx, opDelete, id) {
-		return ch.errForbiddenOp(opDelete)
 	}
 	req := syntheticRequest(ctx, http.MethodDelete, "/")
-	err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
+	if err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
 		return ch.doPurge(ctx, req, id)
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
 	ch.EmitEvent(withAuditOperation(ctx, ch.Entity.GetName(), id, "purge"), event.EntityDeleted, ch.keyPayload(id))
@@ -131,117 +122,93 @@ func (ch *CrudHandler) PurgeOne(ctx context.Context, id string) error {
 func (ch *CrudHandler) selectTrashedRow(ctx context.Context, r *http.Request, id string) (map[string]any, error) {
 	cols := withDeletedAtColumn(ch.visibleFields())
 	kc, ka := ch.keyWhere(id)
-	qb := query.Select(ch.keyedCols(cols)...).
-		From(ch.Entity.GetTable()).
-		Where(kc, ka...)
-	ch.ApplyTenantScope(qb, r)
-	applyOwnerScope(ch, qb, r, false)
+	qb := query.Select(ch.keyedCols(cols)...).From(ch.Entity.GetTable()).Where(kc, ka...)
+	applyWriteScopes(ch, qb, r)
 	sqlStr, args := qb.Build()
 	return ch.scanOwn(ctx, id, cols, sqlStr, args)
 }
 
 func withDeletedAtColumn(cols []string) []string {
-	for _, c := range cols {
-		if c == "deleted_at" {
-			return cols
-		}
+	if slices.Contains(cols, "deleted_at") {
+		return cols
 	}
-	return append(append([]string(nil), cols...), "deleted_at")
+	return append(slices.Clone(cols), "deleted_at")
 }
 
-func (ch *CrudHandler) doRestore(ctx context.Context, r *http.Request, id string) (map[string]any, error) {
+func (ch *CrudHandler) prepareTrashedOp(ctx context.Context, r *http.Request, id, op string) (context.Context, error) {
 	if err := ch.refuseHiddenTarget(ctx, r, id, targetTrashed); err != nil {
-		return nil, err
+		return ctx, err
 	}
 	pre, err := ch.selectTrashedRow(ctx, r, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, errNotFound
+			return ctx, errNotFound
 		}
-		return nil, fmt.Errorf("restore %s: %w", ch.Entity.GetName(), err)
+		return ctx, fmt.Errorf("%s %s: %w", op, ch.Entity.GetName(), err)
 	}
 	if pre[ch.convertKey("deleted_at")] == nil {
-		return nil, ErrNotSoftDeleted
+		return ctx, ErrNotSoftDeleted
 	}
-	ctx = WithAuditPreImage(ctx, pre)
-	ctx = withAuditOperation(ctx, ch.Entity.GetName(), id, "restore")
+	return withAuditOperation(WithAuditPreImage(ctx, pre), ch.Entity.GetName(), id, op), nil
+}
 
+func (ch *CrudHandler) doRestore(ctx context.Context, r *http.Request, id string) (map[string]any, error) {
+	ctx, err := ch.prepareTrashedOp(ctx, r, id, "restore")
+	if err != nil {
+		return nil, err
+	}
 	if ch.Hooks != nil {
 		if err := runHooks(ch.Hooks, ctx, hook.BeforeUpdate, map[string]any{}); err != nil {
 			return nil, &beforeHookError{err: err}
 		}
 	}
-
 	if err := ch.stampRow(ctx, id); err != nil {
 		return nil, err
 	}
 	kc, ka := ch.keyWhere(id)
-	ub := query.Update(ch.Entity.GetTable()).
-		Set("deleted_at", nil).
-		Where(kc, ka...)
-	ch.ApplyTenantScopeUpdate(ub, r)
-	ch.ApplyOwnerScopeUpdate(ub, r)
+	ub := query.Update(ch.Entity.GetTable()).Set("deleted_at", nil).Where(kc, ka...)
+	applyWriteScopes(ch, ub, r)
 	ub.Where("deleted_at IS NOT NULL")
 	if col := autoUpdatedAtColumn(ch.Entity); col != "" {
 		ub.Set(col, generateFieldValue(schema.AutoTimestamp))
 	}
-	ub.Returning(ch.keyedCols(ch.visibleFields())...)
+	visFields := ch.visibleFields()
+	ub.Returning(ch.keyedCols(visFields)...)
 	sqlStr, args := ub.Build()
-	result, err := ch.writeOwn(ctx, id, ch.visibleFields(), sqlStr, args)
+	result, err := ch.writeOwn(ctx, id, visFields, sqlStr, args)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errNotFound
 		}
 		return nil, fmt.Errorf("restore: %w", err)
 	}
-
-	if ch.Hooks != nil {
-		if err := ch.afterRow(ctx, hook.AfterUpdate, result); err != nil {
-			return nil, fmt.Errorf("after-update hook: %w", err)
-		}
-	}
-	if err := ch.StageEvent(ctx, event.EntityUpdated, result); err != nil {
-		return nil, fmt.Errorf("stage event: %w", err)
+	if err := ch.finishRowWrite(ctx, hook.AfterUpdate, "after-update hook", event.EntityUpdated, result); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
 
 func (ch *CrudHandler) doPurge(ctx context.Context, r *http.Request, id string) error {
-	if err := ch.refuseHiddenTarget(ctx, r, id, targetTrashed); err != nil {
+	ctx, err := ch.prepareTrashedOp(ctx, r, id, "purge")
+	if err != nil {
 		return err
 	}
-	pre, err := ch.selectTrashedRow(ctx, r, id)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return errNotFound
-		}
-		return fmt.Errorf("purge %s: %w", ch.Entity.GetName(), err)
-	}
-	if pre[ch.convertKey("deleted_at")] == nil {
-		return ErrNotSoftDeleted
-	}
-	ctx = WithAuditPreImage(ctx, pre)
-	ctx = withAuditOperation(ctx, ch.Entity.GetName(), id, "purge")
 	if err := ch.stampRow(ctx, id); err != nil {
 		return err
 	}
-
 	if ch.Hooks != nil {
 		if err := runHooks(ch.Hooks, ctx, hook.BeforeDelete, id); err != nil {
 			return &beforeHookError{err: err}
 		}
 	}
-
 	idKey, _ := ch.idVals(id)
 	objs, err := ch.objectsBefore(ctx, r, id, idKey, nil, true)
 	if err != nil {
 		return fmt.Errorf("purge: %w", err)
 	}
 	kc, ka := ch.keyWhere(id)
-	db := query.Delete(ch.Entity.GetTable()).
-		Where(kc, ka...)
-	ch.ApplyTenantScopeDelete(db, r)
-	ch.ApplyOwnerScopeDelete(db, r)
+	db := query.Delete(ch.Entity.GetTable()).Where(kc, ka...)
+	applyWriteScopes(ch, db, r)
 	db.Where("deleted_at IS NOT NULL")
 	affected, err := ch.execOwn(ctx, id, db.Matching, func(returning []string) (string, []any) {
 		return db.Returning(returning...).Build()
@@ -255,16 +222,7 @@ func (ch *CrudHandler) doPurge(ctx context.Context, r *http.Request, id string) 
 	if err := ch.releaseObjects(ctx, r, id, idKey, objs, true); err != nil {
 		return fmt.Errorf("purge: %w", err)
 	}
-
-	if ch.Hooks != nil {
-		if err := runHooks(ch.Hooks, ctx, hook.AfterDelete, id); err != nil {
-			return fmt.Errorf("after-delete hook: %w", err)
-		}
-	}
-	if err := ch.StageEvent(ctx, event.EntityDeleted, ch.keyPayload(id)); err != nil {
-		return fmt.Errorf("stage event: %w", err)
-	}
-	return nil
+	return ch.finishDeleteWrite(ctx, id)
 }
 
 func (ch *CrudHandler) errForbiddenOp(op crudOp) error {

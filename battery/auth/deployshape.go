@@ -7,7 +7,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/framework"
-	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
 var _ framework.DeployShapeChecker = (*AuthManager)(nil)
@@ -184,7 +183,7 @@ func (p *OAuth2Plugin) CheckDeployShape(s framework.DeployShape) []framework.Dep
 
 // CheckDeployShape checks the replay database even when it differs from the app database.
 func (store *SQLOAuthStateStore) CheckDeployShape(s framework.DeployShape) []framework.DeployFinding {
-	if store.dialect != migrate.DialectSQLite {
+	if !store.isSQLite() {
 		return nil
 	}
 	var out []framework.DeployFinding
@@ -229,30 +228,25 @@ func (p *PasskeyPlugin) memoryStores() []string {
 	return out
 }
 
-func (p *MagicLinkPlugin) memoryStores() []string {
-	if isMemoryTokenStore(p.tokenStore) {
-		return []string{"magic-link tokens"}
+func memoryTokenStoreName(s MagicLinkTokenStore, label string) []string {
+	if isMemoryTokenStore(s) {
+		return []string{label}
 	}
 	return nil
+}
+
+func (p *MagicLinkPlugin) memoryStores() []string {
+	return memoryTokenStoreName(p.tokenStore, "magic-link tokens")
 }
 
 func (p *EmailCodePlugin) memoryStores() []string {
-	if isMemoryTokenStore(p.tokenStore) {
-		return []string{"email sign-in codes"}
-	}
-	return nil
+	return memoryTokenStoreName(p.tokenStore, "email sign-in codes")
 }
 
 func (p *EmailVerificationPlugin) memoryStores() []string {
-	if isMemoryTokenStore(p.store) {
-		return []string{"email verification tokens"}
-	}
-	return nil
+	return memoryTokenStoreName(p.store, "email verification tokens")
 }
 
 func (p *PasswordResetPlugin) memoryStores() []string {
-	if isMemoryTokenStore(p.store) {
-		return []string{"password reset tokens"}
-	}
-	return nil
+	return memoryTokenStoreName(p.store, "password reset tokens")
 }

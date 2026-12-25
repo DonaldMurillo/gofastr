@@ -77,24 +77,40 @@ func buildLayoutClass(classes headless.Classes, gap Gap, align Align, justify Ju
 	return b.String()
 }
 
-func writeSimpleRootOpen(w *render.Buf, tag, class, id, comp string, safe html.Attrs) {
+func htmlNodes(children []render.HTML) []render.Node {
+	if len(children) == 0 {
+		return nil
+	}
+	nodes := make([]render.Node, len(children))
+	for i, c := range children {
+		nodes[i] = c
+	}
+	return nodes
+}
+
+func writeRootOpen(w *render.Buf, tag, comp string, safe html.Attrs, fixed ...attrKV) {
 	w.PutByte('<')
 	w.WriteString(tag)
 	if len(safe) == 0 {
-		w.WriteAttr("class", class)
-		if id != "" {
-			w.WriteAttr("id", id)
+		for _, kv := range fixed {
+			w.WriteAttr(kv.k, kv.v)
 		}
 	} else {
-		var stack [16]attrKV
+		var stack [24]attrKV
 		kvs := appendSafeMap(stack[:0], safe)
-		kvs = append(kvs, attrKV{k: "class", v: class})
-		kvs = appendAttrKV(kvs, "id", id)
+		kvs = append(kvs, fixed...)
 		writeSortedAttrs(w, kvs)
 	}
 	w.WriteString(` data-cui-comp="`)
 	w.WriteString(comp)
 	w.WriteString(`">`)
+}
+
+func writeSimpleRootOpen(w *render.Buf, tag, class, id, comp string, safe html.Attrs) {
+	var fixed [2]attrKV
+	kvs := append(fixed[:0], attrKV{k: "class", v: class})
+	kvs = appendAttrKV(kvs, "id", id)
+	writeRootOpen(w, tag, comp, safe, kvs...)
 }
 
 type containerNode struct {
@@ -211,22 +227,10 @@ func (n gridNode) RenderTo(w *render.Buf) {
 		extraClass = strings.TrimSpace("fui-grid--fill " + extraClass)
 	}
 	class := buildLayoutClass(gridClasses, n.cfg.Gap, "", "", extraClass)
-	safe := headless.Safe(n.cfg.ExtraAttrs, "class", "id", "data-min")
-	w.WriteString("<div")
-	if len(safe) == 0 {
-		w.WriteAttr("class", class)
-		w.WriteAttr("data-min", min)
-		if n.cfg.ID != "" {
-			w.WriteAttr("id", n.cfg.ID)
-		}
-	} else {
-		var stack [16]attrKV
-		kvs := appendSafeMap(stack[:0], safe)
-		kvs = append(kvs, attrKV{k: "class", v: class}, attrKV{k: "data-min", v: min})
-		kvs = appendAttrKV(kvs, "id", n.cfg.ID)
-		writeSortedAttrs(w, kvs)
-	}
-	w.WriteString(` data-cui-comp="ui-layout">`)
+	var fixed [3]attrKV
+	kvs := append(fixed[:0], attrKV{k: "class", v: class}, attrKV{k: "data-min", v: min})
+	kvs = appendAttrKV(kvs, "id", n.cfg.ID)
+	writeRootOpen(w, "div", "ui-layout", headless.Safe(n.cfg.ExtraAttrs, "class", "id", "data-min"), kvs...)
 	renderNodes(w, n.children)
 	w.WriteString("</div>")
 }
@@ -291,10 +295,7 @@ func (n toggleActionNode) RenderTo(w *render.Buf) {
 	}
 	failed := n.cfg.FailedText
 	if failed == "" {
-		ctx := n.cfg.Ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
+		ctx := bgCtx(n.cfg.Ctx)
 		failed = stringsForReadOnly(ctx).ActionFailed
 	}
 	class := "fui-button " + strings.TrimSpace(buttonClassTokens(n.tv, n.cfg.Size)+" fui-toggle-action "+n.cfg.Class)
@@ -623,10 +624,7 @@ func (n dataTableNode) RenderTo(w *render.Buf) {
 		w.WriteHTML(DataTableRows(cfg.toTableConfig(), cfg.Columns, nil))
 		return
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	baseCfg := cfg.toTableConfig()
 	hCols := dataTableColumns(cfg.Columns, cfg.Responsive, false)
 	headless.TableProps{Columns: hCols, Path: cfg.Path}.ValidateStructure()
@@ -761,26 +759,11 @@ func writeDataTableOpen(w *render.Buf, ctx context.Context, cfg DataTableNodeCon
 			Strings: stringsForReadOnly(ctx),
 		})
 	}
-	safe := headless.Safe(cfg.ExtraAttrs, "class", "id")
-	w.WriteString("<div")
-	if len(safe) == 0 {
-		w.WriteAttr("class", class)
-		w.WriteString(` data-hui-table=""`)
-		if ann != "" {
-			w.WriteAttr("data-hui-table-announcement", ann)
-		}
-		if cfg.ID != "" {
-			w.WriteAttr("id", cfg.ID)
-		}
-	} else {
-		var stack [16]attrKV
-		kvs := appendSafeMap(stack[:0], safe)
-		kvs = append(kvs, attrKV{k: "class", v: class}, attrKV{k: "data-hui-table", v: ""})
-		kvs = appendAttrKV(kvs, "data-hui-table-announcement", ann)
-		kvs = appendAttrKV(kvs, "id", cfg.ID)
-		writeSortedAttrs(w, kvs)
-	}
-	w.WriteString(` data-cui-comp="ui-data-table">`)
+	var fixed [4]attrKV
+	kvs := append(fixed[:0], attrKV{k: "class", v: class}, attrKV{k: "data-hui-table", v: ""})
+	kvs = appendAttrKV(kvs, "data-hui-table-announcement", ann)
+	kvs = appendAttrKV(kvs, "id", cfg.ID)
+	writeRootOpen(w, "div", "ui-data-table", headless.Safe(cfg.ExtraAttrs, "class", "id"), kvs...)
 }
 
 func writeDataTableCaptionAndHead(w *render.Buf, ctx context.Context, cfg DataTableNodeConfig, hCols []headless.Column) {

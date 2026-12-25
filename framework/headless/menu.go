@@ -125,83 +125,43 @@ func Menu(p MenuProps, s Classes) render.HTML {
 	if len(p.Items) == 0 {
 		panic("headless: Menu requires at least one item — an empty menu is a bug, not a runtime state")
 	}
-	pos := p.Position
-	if pos == "" {
-		pos = "bottom-start"
-	}
-	id := p.ID
+	pos, id := orDefault(p.Position, "bottom-start"), p.ID
 	if id == "" {
-		hashIn := p.Label
-		if p.TriggerElement != "" {
-			hashIn += string(p.TriggerElement)
-		}
-		id = "hui-menu-" + menuShortHash(hashIn+menuPositionsForHash(p.Items))
+		id = "hui-menu-" + menuShortHash(p.Label+string(p.TriggerElement)+menuPositionsForHash(p.Items))
 	}
 	panelID := id + "-panel"
 	menuItemIDs(p.Items, &[]string{})
 
 	b := p.Parts.Box(s)
-	rootAttrs := Merge(Safe(p.ExtraAttrs), nil)
-	if v := s.Variant(PartRoot, pos); v != "" {
-		rootAttrs["class"] = joinClasses(rootAttrs["class"], v)
-	}
-
+	own := Safe(p.ExtraAttrs)
+	attrsSet(own, "class", joinClasses(own["class"], s.Variant(PartRoot, pos)))
 	if p.TriggerElement != "" {
-		return b.El("div", PartRoot, rootAttrs,
-			b.El("div", PartMenuTrigger, Attrs(map[string]string{
-				"data-hui-menu-trigger": id,
-				"role":                  "presentation",
-			}), p.TriggerElement),
+		return b.El("div", PartRoot, own,
+			b.El("div", PartMenuTrigger, kv("data-hui-menu-trigger", id, "role", "presentation"), p.TriggerElement),
 			menuDetails(b, id, panelID, p.Items, p.LazyPanel, PartMenuToggle, "", html.Attrs{}),
 		)
 	}
-	summaryOwn := Attrs(map[string]string{
-		"aria-haspopup": "menu",
-		"aria-controls": panelID,
-	})
-	if p.TriggerHTML == "" || ownedSlot(p.TriggerHTML) {
-		summaryOwn = Internal(summaryOwn)
-	}
-	summary := b.El("summary", PartSummary, summaryOwn, menuTriggerContent(b, p))
-	return menuDetails(b, id, panelID, p.Items, p.LazyPanel, PartRoot, summary, rootAttrs)
+	summaryOwn := internalIf(p.TriggerHTML == "" || ownedSlot(p.TriggerHTML), kv("aria-haspopup", "menu", "aria-controls", panelID))
+	return menuDetails(b, id, panelID, p.Items, p.LazyPanel, PartRoot, b.El("summary", PartSummary, summaryOwn, menuTriggerContent(b, p)), own)
 }
 
 func menuTriggerContent(b Box, p MenuProps) render.HTML {
 	if p.TriggerHTML != "" {
 		return p.TriggerHTML
 	}
-	return render.Join(
-		render.Text(p.Label),
-		b.El("span", PartMenuCaret, Attrs(map[string]string{"aria-hidden": "true"}), render.Text("▾")),
-	)
+	return render.Join(render.Text(p.Label), b.El("span", PartMenuCaret, kv("aria-hidden", "true"), render.Text("▾")))
 }
 
 func menuDetails(b Box, id, panelID string, items []MenuItem, lazy bool, root Part, summary render.HTML, rootAttrs html.Attrs) render.HTML {
-	own := Merge(rootAttrs, html.Attrs{
-		"data-hui-disclosure":         "",
-		"data-hui-disclosure-dismiss": "",
-		"data-hui-menu":               id,
-	})
+	own := Merge(rootAttrs, html.Attrs{"data-hui-disclosure": "", "data-hui-disclosure-dismiss": "", "data-hui-menu": id})
 	hasContent := menuItemsHaveOwnContent(items)
 	rows := menuRows(b, items, panelID, hasContent)
 	if lazy {
-		tplAttrs := html.Attrs{}
-		Mark(tplAttrs, "data-hui-menu-lazy")
-		rows = render.Tag("template", tplAttrs, rows)
+		rows = render.Tag("template", Mark(nil, "data-hui-menu-lazy"), rows)
 	}
-	panelAttrs := Attrs(map[string]string{
-		"id":   panelID,
-		"role": "menu",
-	})
-	Mark(panelAttrs, "data-hui-menu-panel")
-	if !hasContent {
-		panelAttrs = Internal(panelAttrs)
-	}
+	panelAttrs := internalIf(!hasContent, Mark(kv("id", panelID, "role", "menu"), "data-hui-menu-panel"))
 	panel := b.El("div", PartPanel, panelAttrs, rows)
-	if summary != "" {
-		return b.El("details", root, own, summary, panel)
-	}
-	return b.El("details", root, own, panel)
+	return b.El("details", root, own, summary, panel)
 }
 
 func menuItemsHaveOwnContent(items []MenuItem) bool {
@@ -214,145 +174,104 @@ func menuItemsHaveOwnContent(items []MenuItem) bool {
 }
 
 func menuRows(b Box, items []MenuItem, parentPanelID string, mark bool) render.HTML {
-	var out []render.HTML
+	out := make([]render.HTML, len(items))
 	for i, it := range items {
-		out = append(out, menuItemEl(b, it, parentPanelID, i, mark))
-	}
-	if out == nil {
-		return ""
+		out[i] = menuItemEl(b, it, parentPanelID, i, mark)
 	}
 	return render.Join(out...)
 }
 
+func menuItemVariants(b Box, own html.Attrs, hasSub, danger, disabled bool) {
+	cls := own["class"]
+	if hasSub {
+		cls = joinClasses(cls, b.Classes.Variant(PartMenuItem, "hassub"))
+	}
+	if danger {
+		cls = joinClasses(cls, b.Classes.Variant(PartMenuItem, "danger"))
+	}
+	if disabled {
+		cls = joinClasses(cls, b.Classes.Variant(PartMenuItem, "disabled"))
+	}
+	attrsSet(own, "class", cls)
+}
+
 func menuItemEl(b Box, it MenuItem, parentPanelID string, idx int, mark bool) render.HTML {
 	if it.Separator {
-		hrOwn := html.Attrs{"role": "separator"}
-		if mark {
-			hrOwn = Internal(hrOwn)
-		}
-		return b.El("hr", PartDividerLine, hrOwn)
+		return b.El("hr", PartDividerLine, internalIf(mark, html.Attrs{"role": "separator"}))
 	}
-	if strings.TrimSpace(it.Label) == "" {
-		panic("headless: MenuItem requires Label (or Separator: true) — a row of nothing but whitespace is a command nobody can read")
-	}
+	requireTrimmed("MenuItem", "Label (or Separator: true)", it.Label, "a row of nothing but whitespace is a command nobody can read")
 	checkMenuItemCoherence(it)
 	if len(it.Children) > 0 {
 		return menuSubmenu(b, it, parentPanelID, idx, mark)
 	}
 
-	own := Safe(it.ExtraAttrs, "type", "href", "tabindex", "role",
-		"aria-disabled", "disabled", "aria-checked")
-	if it.Danger {
-		if v := b.Classes.Variant(PartMenuItem, "danger"); v != "" {
-			own["class"] = joinClasses(own["class"], v)
+	own := menuLeafAttrs(b, it)
+	kids, rowMark, hiddenMark := menuLeafKids(b, it, mark)
+	if it.Action != nil {
+		return menuActionEl(b, it, own, rowMark, hiddenMark, kids)
+	}
+	if it.Href != "" {
+		if !it.Disabled {
+			own["href"] = orDefault(urlsafe.CleanAnchor(it.Href), "#")
 		}
+		return b.El("a", PartMenuItem, Merge(own, rowMark), kids...)
 	}
-	if it.Disabled {
-		if v := b.Classes.Variant(PartMenuItem, "disabled"); v != "" {
-			own["class"] = joinClasses(own["class"], v)
-		}
-	}
-	if it.ID != "" {
-		own["id"] = it.ID
-	}
-	own["tabindex"] = "-1"
-	own["role"] = menuRowRole(it)
+	return menuButtonEl(b, it, own, rowMark, kids)
+}
+
+func menuLeafAttrs(b Box, it MenuItem) html.Attrs {
+	own := putKV(Safe(it.ExtraAttrs, "type", "href", "tabindex", "role", "aria-disabled", "disabled", "aria-checked"),
+		"id", it.ID, "tabindex", "-1", "role", menuRowRole(it), "data-hui-menu-radio", it.Radio)
+	menuItemVariants(b, own, false, it.Danger, it.Disabled)
 	if it.Radio != "" || it.Check {
-		checked := "false"
-		if it.Checked {
-			checked = "true"
-		}
-		own["aria-checked"] = checked
-	}
-	if it.Radio != "" {
-		own["data-hui-menu-radio"] = it.Radio
+		own["aria-checked"] = boolWord(it.Checked)
 	}
 	if it.Disabled {
 		own["aria-disabled"] = "true"
 	}
+	return own
+}
+
+func menuLeafKids(b Box, it MenuItem, mark bool) (kids []render.HTML, rowMark, hiddenMark html.Attrs) {
 	var icon render.HTML
-	textOwn, rowMark, hiddenMark := html.Attrs(nil), html.Attrs(nil), html.Attrs(nil)
+	tOwn := html.Attrs(nil)
 	if it.Icon != "" {
-		icon = b.El("span", PartIcon, Attrs(map[string]string{"aria-hidden": "true"}), it.Icon)
-		textOwn = Internal(nil)
-		if mark {
-			hiddenMark = Internal(nil)
-		}
-	} else if mark {
-		rowMark = Internal(nil)
+		icon = b.El("span", PartIcon, kv("aria-hidden", "true"), it.Icon)
+		tOwn = Internal(nil)
+		hiddenMark = internalIf(mark, nil)
+	} else {
+		rowMark = internalIf(mark, nil)
 	}
-	kids := []render.HTML{icon, b.El("span", PartText, textOwn, render.Text(scrubControlBytes(it.Label)))}
+	return []render.HTML{icon, b.El("span", PartText, tOwn, render.Text(scrubControlBytes(it.Label)))}, rowMark, hiddenMark
+}
 
-	if it.Action != nil {
-		method := it.Action.Method
-		if method == "" {
-			method = "POST"
-		}
-		action := urlsafe.CleanAnchor(it.Action.Path)
-		if action == "" {
-			action = "#"
-		}
-		var hidden []render.HTML
-		for _, k := range slices.Sorted(maps.Keys(it.Action.Fields)) {
-			hidden = append(hidden, render.VoidTag("input", Merge(html.Attrs{
-				"type":  "hidden",
-				"name":  k,
-				"value": it.Action.Fields[k],
-			}, hiddenMark)))
-		}
-		rowOwn := own
-		if it.Confirm != "" {
-			rowOwn = Merge(own, Attrs(map[string]string{"data-cui-confirm": it.Confirm}))
-		}
-		if it.Disabled {
-			rowOwn = Mark(Merge(rowOwn, nil), "disabled")
-		}
-		return b.El("form", PartMenuForm, Merge(Attrs(map[string]string{
-			"role":   "none",
-			"method": method,
-			"action": action,
-		}), rowMark), append(hidden,
-			b.El("button", PartMenuItem, Merge(rowOwn, Attrs(map[string]string{"type": "submit"})), kids...))...)
+func menuActionEl(b Box, it MenuItem, own, rowMark, hiddenMark html.Attrs, kids []render.HTML) render.HTML {
+	method := orDefault(it.Action.Method, "POST")
+	action := orDefault(urlsafe.CleanAnchor(it.Action.Path), "#")
+	hidden := make([]render.HTML, 0, len(it.Action.Fields)+1)
+	for _, k := range slices.Sorted(maps.Keys(it.Action.Fields)) {
+		hidden = append(hidden, render.VoidTag("input", Merge(html.Attrs{"type": "hidden", "name": k, "value": it.Action.Fields[k]}, hiddenMark)))
 	}
+	btnOwn := Flag(putKV(Merge(own, nil), "type", "submit", "data-cui-confirm", it.Confirm), "disabled", it.Disabled)
+	formOwn := Merge(kv("role", "none", "method", method, "action", action), rowMark)
+	return b.El("form", PartMenuForm, formOwn, append(hidden, b.El("button", PartMenuItem, btnOwn, kids...))...)
+}
 
-	if it.Href != "" {
-		if it.Disabled {
-			return b.El("a", PartMenuItem, Merge(own, rowMark), kids...)
-		}
-		href := urlsafe.CleanAnchor(it.Href)
-		if href == "" {
-			href = "#"
-		}
-		own["href"] = href
-		return b.El("a", PartMenuItem, Merge(own, rowMark), kids...)
-	}
-
+func menuButtonEl(b Box, it MenuItem, own, rowMark html.Attrs, kids []render.HTML) render.HTML {
 	if it.RPC != "" {
-		method := it.RPCMethod
-		if method == "" {
-			method = "POST"
-		}
-		own["data-cui-rpc"] = it.RPC
-		own["data-cui-rpc-method"] = method
-		if it.Confirm != "" {
-			own["data-cui-confirm"] = it.Confirm
-		}
+		putKV(own, "data-cui-rpc", it.RPC, "data-cui-rpc-method", orDefault(it.RPCMethod, "POST"), "data-cui-confirm", it.Confirm)
 	}
-	for k, v := range it.RPCAttrs {
-		own[k] = v
-	}
+	mergeAttrsInto(own, it.RPCAttrs)
 	if it.Copy != nil {
 		own["data-hui-copy"] = ""
 		own["data-hui-copy-target"] = strings.TrimPrefix(it.Copy.Target, "#")
 		if it.Copy.Toast != "" {
-			b, _ := json.Marshal(map[string]any{"variant": "success", "title": it.Copy.Toast, "ttl": 3000})
-			own["data-hui-copy-toast"] = string(b)
+			raw, _ := json.Marshal(map[string]any{"variant": "success", "title": it.Copy.Toast, "ttl": 3000})
+			own["data-hui-copy-toast"] = string(raw)
 		}
 	}
-	if it.Disabled {
-		Mark(own, "disabled")
-	}
-	return b.El("button", PartMenuItem, Merge(Merge(own, rowMark), Attrs(map[string]string{"type": "button"})), kids...)
+	Flag(own, "disabled", it.Disabled)
+	return b.El("button", PartMenuItem, Merge(Merge(own, rowMark), kv("type", "button")), kids...)
 }
 
 func menuRowRole(it MenuItem) string {
@@ -368,63 +287,34 @@ func menuRowRole(it MenuItem) string {
 func menuSubmenu(b Box, it MenuItem, parentPanelID string, idx int, mark bool) render.HTML {
 	subID := parentPanelID + "-sub-" + strconv.Itoa(idx)
 	subPanelID := subID + "-panel"
-	rowAttrs := Merge(Safe(it.ExtraAttrs, "type", "href", "tabindex", "role",
-		"aria-disabled", "disabled", "aria-haspopup", "aria-controls", "aria-checked"), Attrs(map[string]string{
-		"aria-haspopup": "menu",
-		"aria-controls": subPanelID,
-		"role":          "menuitem",
-		"tabindex":      "-1",
-	}))
-	for _, variant := range []struct {
-		on bool
-		v  string
-	}{{true, "hassub"}, {it.Danger, "danger"}, {it.Disabled, "disabled"}} {
-		if variant.on {
-			if v := b.Classes.Variant(PartMenuItem, variant.v); v != "" {
-				rowAttrs["class"] = joinClasses(rowAttrs["class"], v)
-			}
-		}
-	}
-	if it.ID != "" {
-		rowAttrs["id"] = it.ID
-	}
+	rowAttrs := putKV(Safe(it.ExtraAttrs, "type", "href", "tabindex", "role",
+		"aria-disabled", "disabled", "aria-haspopup", "aria-controls", "aria-checked"),
+		"aria-haspopup", "menu", "aria-controls", subPanelID, "role", "menuitem", "tabindex", "-1", "id", it.ID)
+	menuItemVariants(b, rowAttrs, true, it.Danger, it.Disabled)
 	if it.Disabled {
 		rowAttrs["aria-disabled"] = "true"
 	}
+	var icon render.HTML
 	textOwn := html.Attrs(nil)
 	if it.Icon != "" {
+		icon = b.El("span", PartIcon, kv("aria-hidden", "true"), it.Icon)
 		textOwn = Internal(nil)
-	} else if mark {
-		rowAttrs = Internal(rowAttrs)
+	} else {
+		rowAttrs = internalIf(mark, rowAttrs)
 	}
-	return b.El("details", PartMenuSubmenu, html.Attrs{
-		"data-hui-disclosure": "",
-		"data-hui-menu":       subID,
-	},
-		b.El("summary", PartMenuItem, rowAttrs,
-			func() render.HTML {
-				if it.Icon == "" {
-					return ""
-				}
-				return b.El("span", PartIcon, Attrs(map[string]string{"aria-hidden": "true"}), it.Icon)
-			}(),
-			b.El("span", PartText, textOwn, render.Text(scrubControlBytes(it.Label)))),
-		func() render.HTML {
-			subAttrs := Attrs(map[string]string{
-				"id":   subPanelID,
-				"role": "menu",
-			})
-			Mark(subAttrs, "data-hui-menu-panel")
-			childHasContent := menuItemsHaveOwnContent(it.Children)
-			if !mark {
-				return b.El("div", PartPanel, subAttrs, menuRows(b, it.Children, subPanelID, false))
-			}
-			if !childHasContent {
-				subAttrs = Internal(subAttrs)
-			}
-			return b.El("div", PartPanel, subAttrs, menuRows(b, it.Children, subPanelID, childHasContent))
-		}(),
+	return b.El("details", PartMenuSubmenu, html.Attrs{"data-hui-disclosure": "", "data-hui-menu": subID},
+		b.El("summary", PartMenuItem, rowAttrs, icon, b.El("span", PartText, textOwn, render.Text(scrubControlBytes(it.Label)))),
+		menuSubmenuPanel(b, it.Children, subPanelID, mark),
 	)
+}
+
+func menuSubmenuPanel(b Box, children []MenuItem, subPanelID string, mark bool) render.HTML {
+	subAttrs := Mark(kv("id", subPanelID, "role", "menu"), "data-hui-menu-panel")
+	childHasContent := mark && menuItemsHaveOwnContent(children)
+	if mark && !childHasContent {
+		subAttrs = Internal(subAttrs)
+	}
+	return b.El("div", PartPanel, subAttrs, menuRows(b, children, subPanelID, childHasContent))
 }
 
 func checkMenuItemCoherence(it MenuItem) {
@@ -436,24 +326,33 @@ func checkMenuItemCoherence(it MenuItem) {
 		panic("headless: MenuItem cannot be both Check and Radio — a row is one kind of option")
 	}
 	if len(it.Children) > 0 {
-		if it.Check {
-			panic("headless: MenuItem with Check cannot have Children — a checkbox row is a leaf option, a submenu parent is a disclosure")
-		}
-		if it.Radio != "" {
-			panic("headless: MenuItem with Radio cannot have Children — a radio row is a leaf command, a submenu parent is a disclosure")
-		}
-		if it.Href != "" || it.RPC != "" || it.Action != nil {
-			panic("headless: MenuItem with Children cannot also set Href, RPC, or Action — a submenu parent is purely a disclosure")
-		}
+		checkMenuSubmenuCoherence(it)
 		return
 	}
-	if it.Action != nil {
-		if it.Href != "" || it.RPC != "" || it.Radio != "" {
-			panic("headless: MenuItem with Action cannot also set Href, RPC, or Radio — a form row is a leaf command")
-		}
-		if len(it.Action.Fields) == 0 && !it.Action.Unsafe {
-			panic("headless: MenuAction has no Fields (no CSRF token?) — pass the token in Fields or set Unsafe: true to acknowledge the endpoint protects itself")
-		}
+	checkMenuActionCoherence(it)
+}
+
+func checkMenuSubmenuCoherence(it MenuItem) {
+	if it.Check {
+		panic("headless: MenuItem with Check cannot have Children — a checkbox row is a leaf option, a submenu parent is a disclosure")
+	}
+	if it.Radio != "" {
+		panic("headless: MenuItem with Radio cannot have Children — a radio row is a leaf command, a submenu parent is a disclosure")
+	}
+	if it.Href != "" || it.RPC != "" || it.Action != nil {
+		panic("headless: MenuItem with Children cannot also set Href, RPC, or Action — a submenu parent is purely a disclosure")
+	}
+}
+
+func checkMenuActionCoherence(it MenuItem) {
+	if it.Action == nil {
+		return
+	}
+	if it.Href != "" || it.RPC != "" || it.Radio != "" {
+		panic("headless: MenuItem with Action cannot also set Href, RPC, or Radio — a form row is a leaf command")
+	}
+	if len(it.Action.Fields) == 0 && !it.Action.Unsafe {
+		panic("headless: MenuAction has no Fields (no CSRF token?) — pass the token in Fields or set Unsafe: true to acknowledge the endpoint protects itself")
 	}
 }
 
@@ -496,10 +395,8 @@ func menuItemIDs(items []MenuItem, seen *[]string) {
 			continue
 		}
 		if it.ID != "" {
-			for _, s := range *seen {
-				if s == it.ID {
-					panic("headless: Menu renders the row id " + it.ID + " twice — every reference to it now points at the first one")
-				}
+			if slices.Contains(*seen, it.ID) {
+				panic("headless: Menu renders the row id " + it.ID + " twice — every reference to it now points at the first one")
 			}
 			*seen = append(*seen, it.ID)
 		}
@@ -536,63 +433,25 @@ func menuPositionsForHash(items []MenuItem) string {
 
 func init() {
 	Register(Spec{
-		Name: "Menu",
-		Anatomy: []Part{PartRoot, PartSummary, PartMenuCaret, PartPanel, PartMenuItem,
-			PartIcon, PartText, PartDividerLine, PartMenuSubmenu, PartMenuTrigger, PartMenuToggle, PartMenuForm},
-		Hooks: []string{"data-hui-menu", "data-hui-menu-trigger", "data-hui-menu-panel",
-			"data-hui-menu-radio", "data-hui-menu-lazy", "data-hui-disclosure", "data-hui-disclosure-dismiss"},
+		Name: "Menu", Anatomy: []Part{PartRoot, PartSummary, PartMenuCaret, PartPanel, PartMenuItem, PartIcon, PartText, PartDividerLine, PartMenuSubmenu, PartMenuTrigger, PartMenuToggle, PartMenuForm},
+		Hooks: []string{"data-hui-menu", "data-hui-menu-trigger", "data-hui-menu-panel", "data-hui-menu-radio", "data-hui-menu-lazy", "data-hui-disclosure", "data-hui-disclosure-dismiss"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return Menu(MenuProps{Label: "Options", Items: []MenuItem{
-				{Label: "Profile", Href: "/profile"},
-				{Label: "Preferences"},
-			}, Parts: parts}, s)
+			return Menu(MenuProps{Label: "Options", Items: []MenuItem{{Label: "Profile", Href: "/profile"}, {Label: "Preferences"}}, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "a summary menu",
-				Why:  "the summary is a real controller and every row is a real command with no script; the module adds the keyboard contract on top",
-				HTML: Menu(MenuProps{Label: "Account", Items: []MenuItem{
-					{Label: "Profile", Href: "/me"},
-					{Separator: true},
-					{Label: "Delete", RPC: "/api/del", RPCMethod: "DELETE", Danger: true},
-				}}, s),
-			}, {
-				Name: "a submenu",
-				Why:  "the nested panel is the same disclosure machinery at depth, so Escape walks back one level and the parent row is the controller",
-				HTML: Menu(MenuProps{Label: "Theme", Items: []MenuItem{
-					{Label: "Palette", Children: []MenuItem{
-						{Label: "Light", Radio: "theme"},
-						{Label: "Dark", Radio: "theme", Checked: true},
-					}},
-					{Label: "Reset"},
-				}}, s),
-			}, {
-				Name: "a caller-owned trigger",
-				Why:  "the caller's element sits beside a summary-less disclosure it controls — an interactive element inside a summary is axe nested-interactive",
-				HTML: Menu(MenuProps{TriggerElement: Button(ButtonProps{Label: "Open user menu"}, k.For("Button")), Items: []MenuItem{
-					{Label: "Profile", Href: "/me"},
-				}}, s),
-			}, {
-				Name: "a disabled row and a separator",
-				Why:  "the disabled row keeps its place in the panel and leaves the keyboard rotation; the separator divides groups without joining them",
-				HTML: Menu(MenuProps{Label: "View", Items: []MenuItem{
-					{Label: "Compact"},
-					{Separator: true},
-					{Label: "Experimental", Disabled: true},
-				}}, s),
-			}, {
-				Name: "rows with an icon and a form action, lazy-mounted",
-				Why:  "an icon row and a form-POST row are commands like any other, and a lazy panel's rows travel inside a template the module mounts on first open — page-scoped queries cannot see them while the menu is closed",
-				HTML: Menu(MenuProps{Label: "Account", LazyPanel: true, Items: []MenuItem{
-					{Label: "Open workspace", Href: "/w", Icon: SpecimenGlyph},
-					{Separator: true},
-					{Label: "Stop impersonation", Action: &MenuAction{
-						Path:   "/admin/stop-impersonation",
-						Fields: map[string]string{"csrf": "tok"},
-					}},
-				}}, s),
-			}}
+			return []Case{
+				specCase("a summary menu", "the summary is a real controller and every row is a real command with no script; the module adds the keyboard contract on top",
+					Menu(MenuProps{Label: "Account", Items: []MenuItem{{Label: "Profile", Href: "/me"}, {Separator: true}, {Label: "Delete", RPC: "/api/del", RPCMethod: "DELETE", Danger: true}}}, s)),
+				specCase("a submenu", "the nested panel is the same disclosure machinery at depth, so Escape walks back one level and the parent row is the controller",
+					Menu(MenuProps{Label: "Theme", Items: []MenuItem{{Label: "Palette", Children: []MenuItem{{Label: "Light", Radio: "theme"}, {Label: "Dark", Radio: "theme", Checked: true}}}, {Label: "Reset"}}}, s)),
+				specCase("a caller-owned trigger", "the caller's element sits beside a summary-less disclosure it controls — an interactive element inside a summary is axe nested-interactive",
+					Menu(MenuProps{TriggerElement: Button(ButtonProps{Label: "Open user menu"}, k.For("Button")), Items: []MenuItem{{Label: "Profile", Href: "/me"}}}, s)),
+				specCase("a disabled row and a separator", "the disabled row keeps its place in the panel and leaves the keyboard rotation; the separator divides groups without joining them",
+					Menu(MenuProps{Label: "View", Items: []MenuItem{{Label: "Compact"}, {Separator: true}, {Label: "Experimental", Disabled: true}}}, s)),
+				specCase("rows with an icon and a form action, lazy-mounted", "an icon row and a form-POST row are commands like any other, and a lazy panel's rows travel inside a template the module mounts on first open — page-scoped queries cannot see them while the menu is closed",
+					Menu(MenuProps{Label: "Account", LazyPanel: true, Items: []MenuItem{{Label: "Open workspace", Href: "/w", Icon: SpecimenGlyph}, {Separator: true}, {Label: "Stop impersonation", Action: &MenuAction{Path: "/admin/stop-impersonation", Fields: map[string]string{"csrf": "tok"}}}}}, s)),
+			}
 		},
 	})
 }

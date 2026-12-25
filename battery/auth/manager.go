@@ -95,30 +95,10 @@ func (c *AuthConfig) defaults() {
 	if c.SessionTTL == 0 {
 		c.SessionTTL = 7 * 24 * time.Hour
 	}
-	if c.LoginRateLimit == nil {
-		c.LoginRateLimit = &RateLimiterConfig{
-			MaxAttempts:   30, // ~ generous per-IP burst
-			Window:        time.Minute,
-			BlockDuration: 5 * time.Minute,
-		}
-	}
-	if c.LoginRateLimitPerAccount == nil {
-		c.LoginRateLimitPerAccount = &RateLimiterConfig{
-			MaxAttempts:   10, // ~ tight per-account budget
-			Window:        time.Minute,
-			BlockDuration: 15 * time.Minute,
-		}
-	}
-	if c.RegisterRateLimit == nil {
-		c.RegisterRateLimit = &RateLimiterConfig{
-			MaxAttempts:   10, // account creation is rare; 10/min/IP is generous
-			Window:        time.Minute,
-			BlockDuration: 15 * time.Minute,
-		}
-	}
-	if c.MailAddressRateLimit == nil {
-		c.MailAddressRateLimit = defaultMailAddressRateLimit()
-	}
+	defaultRateLimit(&c.LoginRateLimit, 30, time.Minute, 5*time.Minute)
+	defaultRateLimit(&c.LoginRateLimitPerAccount, 10, time.Minute, 15*time.Minute)
+	defaultRateLimit(&c.RegisterRateLimit, 10, time.Minute, 15*time.Minute)
+	defaultRateLimit(&c.MailAddressRateLimit, 1, 2*time.Minute, 2*time.Minute)
 	if c.DevMode {
 		if c.SessionCookie == "" {
 			c.SessionCookie = "session_id"
@@ -148,11 +128,7 @@ func randomDevJWTSecret() (string, error) {
 }
 
 func defaultMailAddressRateLimit() *RateLimiterConfig {
-	return &RateLimiterConfig{
-		MaxAttempts:   1,
-		Window:        2 * time.Minute,
-		BlockDuration: 2 * time.Minute,
-	}
+	return &RateLimiterConfig{MaxAttempts: 1, Window: 2 * time.Minute, BlockDuration: 2 * time.Minute}
 }
 
 // UserStore is the interface auth needs to look up and manage users.
@@ -297,6 +273,16 @@ func PluginAs[T AuthPlugin](m *AuthManager, name string) (T, error) {
 
 func (m *AuthManager) allowMailAddress(ctx context.Context, email string) bool {
 	return allowAddress(ctx, m.mailAddressLimit, email)
+}
+
+func (m *AuthManager) emailSecurityEvent(ctx context.Context, kind, email, remote string) SecurityEvent {
+	ev := SecurityEvent{Kind: kind, Email: email, Remote: remote}
+	if store := m.UserStore(); store != nil {
+		if u, _, err := store.FindByEmail(ctx, email); err == nil && u != nil {
+			ev.UserID = u.GetID()
+		}
+	}
+	return ev
 }
 
 // CanonicalEmail is email under this manager's canonical rule, the form host code should key addresses by.

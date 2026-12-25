@@ -8,8 +8,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -70,10 +68,7 @@ func SearchResults(cfg SearchResultsConfig) render.HTML {
 	if cfg.Action == "" {
 		panic("ui: SearchResults requires Action")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	id := cfg.ID
 	if id == "" {
 		id = "search"
@@ -113,10 +108,7 @@ func SearchResults(cfg SearchResultsConfig) render.HTML {
 			Query: url.Values{searchQueryParam: {cfg.Query}}, Ctx: ctx,
 		}))))
 	}
-	cls := "fui-search-results"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-search-results", cfg.Class)
 	attrs := headless.Safe(cfg.ExtraAttrs, "class")
 	if attrs == nil {
 		attrs = html.Attrs{}
@@ -187,83 +179,18 @@ func searchExcerpt(segs []SearchSegment) render.HTML {
 	return render.Tag("p", map[string]string{"class": "fui-search-results__excerpt"}, runs...)
 }
 
-var searchResultsStyle = registry.RegisterStyle("ui-search-results", searchResultsCSS)
-
-func searchResultsCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-search-results"] {
-  display: grid;
-  gap: var(--spacing-lg, 16px);
-  min-width: 0;
-}
-[data-cui-comp="ui-search-results"] .fui-search {
-  inline-size: 100%;
-}
-[data-cui-comp="ui-search-results"] .fui-search-results__status {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm, 0.875rem);
-}
-[data-cui-comp="ui-search-results"] .fui-search-results__status:empty {
-  display: none;
-}
-[data-cui-comp="ui-search-results"] .fui-search-results__list {
-  display: grid;
-  gap: var(--ui-search-results-gap, var(--spacing-xl, 24px));
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-[data-cui-comp="ui-search-results"] .fui-search-results__item {
-  display: grid;
-  gap: var(--spacing-xs, 2px);
-  min-width: 0;
-}
-[data-cui-comp="ui-search-results"] .fui-search-results__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--spacing-xs, 2px) var(--spacing-md, 8px);
-}
-[data-cui-comp="ui-search-results"] .fui-search-results__title {
-  font-size: var(--text-lg, 1.125rem);
-  font-weight: var(--font-weight-semibold, 600);
-  color: var(--color-primary);
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-[data-cui-comp="ui-search-results"] .fui-search-results__title:hover,
-[data-cui-comp="ui-search-results"] .fui-search-results__section:hover {
-  text-decoration: underline;
-}
-[data-cui-comp="ui-search-results"] .fui-search-results__group {
-  color: var(--color-text-subtle, #71717A);
-  font-size: var(--text-xs, 0.75rem);
-}
-[data-cui-comp="ui-search-results"] .fui-search-results__excerpt {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm, 0.875rem);
-  line-height: var(--leading-normal, 1.5);
-  overflow-wrap: anywhere;
-}
-[data-cui-comp="ui-search-results"] .fui-search-results__excerpt mark {
-  background: transparent;
-  color: var(--color-text);
-  font-weight: var(--font-weight-medium);
-}
-[data-cui-comp="ui-search-results"] .fui-search-results__sections {
-  display: grid;
-  gap: var(--spacing-sm, 4px);
-  margin: var(--spacing-xs, 2px) 0 0;
-  padding-inline-start: var(--spacing-md, 8px);
-  border-inline-start: var(--stroke-thin, 1px) solid var(--color-border);
-  list-style: none;
-}
-[data-cui-comp="ui-search-results"] .fui-search-results__section {
-  color: var(--color-text);
-  font-weight: var(--font-weight-medium);
-  font-size: var(--text-sm, 0.875rem);
-  text-decoration: none;
-}
-`
-}
+var searchResultsStyle = registerStaticStyle("ui-search-results", `[data-cui-comp="ui-search-results"] { display: grid; gap: var(--spacing-lg, 16px); min-width: 0; }
+[data-cui-comp="ui-search-results"] .fui-search { inline-size: 100%; }
+[data-cui-comp="ui-search-results"] .fui-search-results__status { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm, 0.875rem); }
+[data-cui-comp="ui-search-results"] .fui-search-results__status:empty { display: none; }
+[data-cui-comp="ui-search-results"] .fui-search-results__list { display: grid; gap: var(--ui-search-results-gap, var(--spacing-xl, 24px)); margin: 0; padding: 0; list-style: none; }
+[data-cui-comp="ui-search-results"] .fui-search-results__item { display: grid; gap: var(--spacing-xs, 2px); min-width: 0; }
+[data-cui-comp="ui-search-results"] .fui-search-results__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--spacing-xs, 2px) var(--spacing-md, 8px); }
+[data-cui-comp="ui-search-results"] .fui-search-results__title { font-size: var(--text-lg, 1.125rem); font-weight: var(--font-weight-semibold, 600); color: var(--color-primary); text-decoration: none; overflow-wrap: anywhere; }
+[data-cui-comp="ui-search-results"] .fui-search-results__title:hover, [data-cui-comp="ui-search-results"] .fui-search-results__section:hover { text-decoration: underline; }
+[data-cui-comp="ui-search-results"] .fui-search-results__group { color: var(--color-text-subtle, #71717A); font-size: var(--text-xs, 0.75rem); }
+[data-cui-comp="ui-search-results"] .fui-search-results__excerpt { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm, 0.875rem); line-height: var(--leading-normal, 1.5); overflow-wrap: anywhere; }
+[data-cui-comp="ui-search-results"] .fui-search-results__excerpt mark { background: transparent; color: var(--color-text); font-weight: var(--font-weight-medium); }
+[data-cui-comp="ui-search-results"] .fui-search-results__sections { display: grid; gap: var(--spacing-sm, 4px); margin: var(--spacing-xs, 2px) 0 0; padding-inline-start: var(--spacing-md, 8px); border-inline-start: var(--stroke-thin, 1px) solid var(--color-border); list-style: none; }
+[data-cui-comp="ui-search-results"] .fui-search-results__section { color: var(--color-text); font-weight: var(--font-weight-medium); font-size: var(--text-sm, 0.875rem); text-decoration: none; }
+`)

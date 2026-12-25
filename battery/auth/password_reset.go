@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -75,20 +74,12 @@ func NewPasswordResetPlugin(cfg PasswordResetConfig) *PasswordResetPlugin {
 	if store == nil {
 		store = NewMemoryMagicLinkTokenStore()
 	}
-	if cfg.RateLimit == nil {
-		cfg.RateLimit = &RateLimiterConfig{
-			MaxAttempts:   10,
-			Window:        time.Minute,
-			BlockDuration: 15 * time.Minute,
-		}
-	}
-	p := &PasswordResetPlugin{
+	return &PasswordResetPlugin{
 		cfg:      cfg,
 		store:    store,
-		limit:    newScopedRateLimiter(*cfg.RateLimit, "password_reset"),
+		limit:    defaultScopedLimiter(cfg.RateLimit, "password_reset", 10, time.Minute, 15*time.Minute),
 		delivery: newMailQueue("password-reset"),
 	}
-	return p
 }
 
 func (p *PasswordResetPlugin) Name() string { return "password-reset" }
@@ -123,47 +114,18 @@ func (p *PasswordResetPlugin) burnUnknownBranchWork(r *http.Request) {
 }
 
 func (p *PasswordResetPlugin) forgotHandler(w http.ResponseWriter, r *http.Request) {
-	if rejectCrossSiteForm(w, r) {
-		return
-	}
-	if refuseUndecodedMediaType(w, r, true) {
+	if rejectCrossSiteForm(w, r) || refuseUndecodedMediaType(w, r, true) {
 		return
 	}
 	if !guardAuthLimit(p.limit, w, r) {
 		return
 	}
-	email, ok := p.decodeForgotAddress(w, r)
+	email, ok := decodeCanonicalEmail(w, r, p.mgr.canonicalizeEmail)
 	if !ok {
 		return
 	}
 	defer p.answerForgot(w, r, isFormRequest(r))
 	p.mailResetLink(r, email)
-}
-
-// decodeForgotAddress reads and canonicalizes the address, answering a
-// malformed body or address itself. ok is false once answered.
-func (p *PasswordResetPlugin) decodeForgotAddress(w http.ResponseWriter, r *http.Request) (email string, ok bool) {
-	var body struct {
-		Email string `json:"email"`
-	}
-	if isFormRequest(r) {
-		v, ok := decodeFormFields(w, r, "email")
-		if !ok {
-			return "", false
-		}
-		body.Email = v["email"]
-	} else if !decodeJSONLimited(w, r, &body) {
-		return "", false
-	}
-	email, err := p.mgr.canonicalizeEmail(body.Email)
-	if err != nil {
-		writeAuthErrorFor(w, r, http.StatusBadRequest, err, reasonComposedEmail)
-		return "", false
-	}
-	if !emailWithinLimit(w, r, email) {
-		return "", false
-	}
-	return email, true
 }
 
 // answerForgot writes every address the same answer: a form gets the 303, JSON the 200.
@@ -172,8 +134,7 @@ func (p *PasswordResetPlugin) answerForgot(w http.ResponseWriter, r *http.Reques
 		http.Redirect(w, r, successRedirect(w, r, "/"), http.StatusSeeOther)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"sent": true})
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"sent": true}, skipCredentialHeaders)
 }
 
 // mailResetLink queues the account's reset link, burning the same work for an address with no account.
@@ -241,16 +202,12 @@ func (p *PasswordResetPlugin) deliverResetLink(r *http.Request, to, tok string) 
 			"plugin", "password-reset",
 			"email_hash", hashedIdentifier(to),
 			"token_hash", hashedIdentifier(tok))
-	default:
 	}
 }
 
 func (p *PasswordResetPlugin) queueResetEmail(requestCtx context.Context, to, resetURL string) {
 	p.delivery.enqueue(requestCtx, to, func(ctx context.Context) {
-		body := resetURL
-		if p.cfg.BodyTemplate != nil {
-			body = p.cfg.BodyTemplate(ctx, resetURL)
-		}
+		body := renderMailBody(ctx, resetURL, p.cfg.BodyTemplate)
 		if err := p.cfg.EmailSender.Send(ctx, to, body); err != nil {
 			slog.Warn("password-reset email send failed",
 				"plugin", "password-reset",

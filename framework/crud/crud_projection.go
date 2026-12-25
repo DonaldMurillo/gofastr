@@ -14,34 +14,8 @@ func (ch *CrudHandler) projectFromRequestQ(q url.Values) ([]string, error) {
 	if raw == "" {
 		return ch.visibleFields(), nil
 	}
-
-	visible := ch.visibleFields()
-	visibleSet := make(map[string]struct{}, len(visible))
-	jsonToDB := make(map[string]string, len(visible))
-	for _, c := range visible {
-		visibleSet[c] = struct{}{}
-		jsonToDB[ch.convertKey(c)] = c
-	}
-
-	out := append([]string{}, ch.keyCols()...)
-	seen := map[string]struct{}{}
-	for _, k := range out {
-		seen[k] = struct{}{}
-	}
-	for _, f := range ch.snapshotFields() {
-		if !f.Required || f.Hidden {
-			continue
-		}
-		if _, vis := visibleSet[f.Name]; !vis {
-			continue
-		}
-		if _, dup := seen[f.Name]; dup {
-			continue
-		}
-		out = append(out, f.Name)
-		seen[f.Name] = struct{}{}
-	}
-
+	visibleSet, jsonToDB := ch.visibleProjectionMaps()
+	out, seen := ch.mandatoryProjectionCols(visibleSet)
 	for p := range strings.SplitSeq(raw, ",") {
 		name := strings.TrimSpace(p)
 		if name == "" {
@@ -54,11 +28,41 @@ func (ch *CrudHandler) projectFromRequestQ(q url.Values) ([]string, error) {
 		if _, ok := visibleSet[col]; !ok {
 			return nil, i18n.NewError(reasonUnknownProjection)
 		}
-		if _, dup := seen[col]; dup {
-			continue
+		if _, dup := seen[col]; !dup {
+			out = append(out, col)
+			seen[col] = struct{}{}
 		}
-		out = append(out, col)
-		seen[col] = struct{}{}
 	}
 	return out, nil
+}
+
+func (ch *CrudHandler) visibleProjectionMaps() (map[string]struct{}, map[string]string) {
+	visible := ch.visibleFields()
+	visibleSet := make(map[string]struct{}, len(visible))
+	jsonToDB := make(map[string]string, len(visible))
+	for _, c := range visible {
+		visibleSet[c] = struct{}{}
+		jsonToDB[ch.convertKey(c)] = c
+	}
+	return visibleSet, jsonToDB
+}
+
+func (ch *CrudHandler) mandatoryProjectionCols(visibleSet map[string]struct{}) ([]string, map[string]struct{}) {
+	out := append([]string{}, ch.keyCols()...)
+	seen := make(map[string]struct{}, len(out))
+	for _, k := range out {
+		seen[k] = struct{}{}
+	}
+	for _, f := range ch.snapshotFields() {
+		if !f.Required || f.Hidden {
+			continue
+		}
+		if _, vis := visibleSet[f.Name]; vis {
+			if _, dup := seen[f.Name]; !dup {
+				out = append(out, f.Name)
+				seen[f.Name] = struct{}{}
+			}
+		}
+	}
+	return out, seen
 }

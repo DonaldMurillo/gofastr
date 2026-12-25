@@ -5,8 +5,6 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -54,10 +52,7 @@ func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
 	if cfg.ClearAllPath != "" {
 		checkRPCPath("FilterChipBar", "ClearAllPath", cfg.ClearAllPath)
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	label := cfg.Label
 	if label == "" {
 		label = i18nui.FilterChipBarLabel.Text(ctx)
@@ -67,10 +62,7 @@ func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
 		clearLabel = i18nui.FilterClearAll.Text(ctx)
 	}
 
-	cls := "fui-filter-bar"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-filter-bar", cfg.Class)
 
 	wrapAttrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "role", "aria-label")
 	if wrapAttrs == nil {
@@ -123,41 +115,8 @@ func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
 	return filterChipBarStyle.WrapHTML(render.Tag("div", flattenAttrs(wrapAttrs), items...))
 }
 
-var filterChipBarStyle = registry.RegisterStyle("ui-filter-bar", filterChipBarCSS)
-
-func filterChipBarCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-filter-bar"] {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-sm, 4px);
-  padding: var(--spacing-sm, 4px) 0;
-}
+var filterChipBarStyle = registerStaticStyle("ui-filter-bar", `[data-cui-comp="ui-filter-bar"] { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm, 4px); padding: var(--spacing-sm, 4px) 0; }
 [data-cui-comp="ui-filter-bar"]:empty { display: none; }
-[data-cui-comp="ui-filter-bar"] .fui-filter-bar__clear {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--spacing-touch-target, 44px);
-  padding: 0 var(--spacing-md, 8px);
-  margin-inline-start: var(--spacing-sm, 4px);
-  /* A ghost button: the chips carry the state, Clear all stays quiet. */
-  border: 0;
-  border-radius: var(--radii-md, 8px);
-  background: transparent;
-  color: var(--color-text-muted, #52525B);
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
-  font-weight: var(--font-weight-medium);
-  text-decoration: none;
-  cursor: pointer;
-}
-[data-cui-comp="ui-filter-bar"] .fui-filter-bar__clear:hover {
-  color: var(--color-text, #09090B);
-  background: var(--color-surface-soft, #F4F4F5);
-}
-[data-cui-comp="ui-filter-bar"] .fui-filter-bar__clear:focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: var(--stroke-focus-offset, 2px);
-}
-`
-}
+[data-cui-comp="ui-filter-bar"] .fui-filter-bar__clear { display: inline-flex; align-items: center; min-height: var(--spacing-touch-target, 44px); padding: 0 var(--spacing-md, 8px); margin-inline-start: var(--spacing-sm, 4px); border: 0; border-radius: var(--radii-md, 8px); background: transparent; color: var(--color-text-muted, #52525B); font: inherit; font-size: var(--text-sm, 0.875rem); font-weight: var(--font-weight-medium); text-decoration: none; cursor: pointer; }
+[data-cui-comp="ui-filter-bar"] .fui-filter-bar__clear:hover { color: var(--color-text, #09090B); background: var(--color-surface-soft, #F4F4F5); }
+`+cssFocusRing(`[data-cui-comp="ui-filter-bar"] .fui-filter-bar__clear:focus-visible`))

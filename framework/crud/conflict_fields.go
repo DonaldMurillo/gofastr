@@ -150,69 +150,82 @@ func mysqlKeyIs(msg, table, n string) bool {
 func conflictColumns(e *entity.Entity, msg string) []string {
 	table := tableBase(e.Config.Table)
 	if i := strings.Index(msg, sqliteUniqueLead); i >= 0 {
-		rest := msg[i+len(sqliteUniqueLead):]
-		if j := strings.Index(rest, " ("); j >= 0 {
-			rest = rest[:j]
-		}
-		var cols []string
-		for c := range strings.SplitSeq(rest, ", ") {
-			col := sqliteConstraintColumn(table, c)
-			if col == "" {
-				return nil
-			}
-			cols = append(cols, col)
-		}
-		for _, g := range uniqueGroups(e) {
-			folded := make([]string, len(g.cols))
-			for i, col := range g.cols {
-				folded[i] = foldIdent(col)
-			}
-			if sameSet(folded, cols) {
-				return g.cols
-			}
-		}
-		return nil
+		return sqliteUniqueColumns(e, table, msg[i+len(sqliteUniqueLead):])
 	}
 	if isUniqueViolation(errString(msg)) {
-		for _, g := range uniqueGroups(e) {
-			for _, n := range g.names {
-				if strings.Contains(msg, `constraint "`+n+`"`) || mysqlKeyIs(msg, table, n) {
-					return g.cols
-				}
-			}
-			for _, n := range g.keys {
-				if mysqlKeyIs(msg, table, n) {
-					return g.cols
-				}
-			}
-		}
-		return nil
+		return namedUniqueColumns(e, table, msg)
 	}
+	return foreignKeyColumns(e, table, msg)
+}
+
+func sqliteUniqueColumns(e *entity.Entity, table, rest string) []string {
+	if j := strings.Index(rest, " ("); j >= 0 {
+		rest = rest[:j]
+	}
+	var cols []string
+	for c := range strings.SplitSeq(rest, ", ") {
+		col := sqliteConstraintColumn(table, c)
+		if col == "" {
+			return nil
+		}
+		cols = append(cols, col)
+	}
+	for _, g := range uniqueGroups(e) {
+		folded := make([]string, len(g.cols))
+		for i, col := range g.cols {
+			folded[i] = foldIdent(col)
+		}
+		if sameSet(folded, cols) {
+			return g.cols
+		}
+	}
+	return nil
+}
+
+func namedUniqueColumns(e *entity.Entity, table, msg string) []string {
+	for _, g := range uniqueGroups(e) {
+		if slices.ContainsFunc(g.names, func(n string) bool {
+			return strings.Contains(msg, `constraint "`+n+`"`) || mysqlKeyIs(msg, table, n)
+		}) || slices.ContainsFunc(g.keys, func(n string) bool {
+			return mysqlKeyIs(msg, table, n)
+		}) {
+			return g.cols
+		}
+	}
+	return nil
+}
+
+func foreignKeyColumns(e *entity.Entity, table, msg string) []string {
 	pg := strings.Contains(msg, pgForeignKeyLead+`"`+table+`"`) || strings.Contains(msg, pgForeignKeyLead+`"`+foldIdent(table)+`"`)
 	my := strings.Contains(msg, mysqlForeignChild) && strings.Contains(msg, "`"+table+"`")
 	if !pg && !my {
 		return nil
 	}
+	fkeys := pgFKeyCounts(e, table)
+	for _, f := range e.Config.Fields {
+		if f.Type != schema.Relation || f.Many {
+			continue
+		}
+		if (pg && pgFKeyMatches(msg, table, f.Name, fkeys)) || (my && strings.Contains(msg, "FOREIGN KEY (`"+f.Name+"`)")) {
+			return []string{f.Name}
+		}
+	}
+	return nil
+}
+
+func pgFKeyCounts(e *entity.Entity, table string) map[string]int {
 	fkeys := map[string]int{}
 	for _, f := range e.Config.Fields {
 		if f.Type == schema.Relation && !f.Many {
 			fkeys[foldIdent(query.ObjectName(table, f.Name, "fkey"))]++
 		}
 	}
-	for _, f := range e.Config.Fields {
-		if f.Type != schema.Relation || f.Many {
-			continue
-		}
-		fkey := query.ObjectName(table, f.Name, "fkey")
-		if pg && fkeys[foldIdent(fkey)] > 1 {
-			continue
-		}
-		if (pg && (strings.Contains(msg, `"`+fkey+`"`) || strings.Contains(msg, `"`+foldIdent(fkey)+`"`))) ||
-			(my && strings.Contains(msg, "FOREIGN KEY (`"+f.Name+"`)")) {
-			return []string{f.Name}
-		}
-	}
-	return nil
+	return fkeys
+}
+
+func pgFKeyMatches(msg, table, field string, fkeys map[string]int) bool {
+	fkey := query.ObjectName(table, field, "fkey")
+	return fkeys[foldIdent(fkey)] == 1 && (strings.Contains(msg, `"`+fkey+`"`) || strings.Contains(msg, `"`+foldIdent(fkey)+`"`))
 }
 
 // tableBase drops the schema: app.inv is inv.
@@ -221,9 +234,7 @@ func tableBase(table string) string {
 }
 
 func isNotNullViolation(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, sqliteNotNullLead) || strings.Contains(msg, "violates not-null constraint") ||
-		strings.Contains(msg, "Error 1048")
+	return errContainsAny(err, sqliteNotNullLead, "violates not-null constraint", "Error 1048")
 }
 
 // notNullColumn returns the column a NOT NULL refusal on table names, or

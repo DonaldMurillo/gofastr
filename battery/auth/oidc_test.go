@@ -10,6 +10,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"math/big"
 	"net/http"
@@ -22,294 +24,182 @@ import (
 	"time"
 )
 
-// ─── shared test helpers (used by oidc_test.go and oidc_security_test.go) ────
-//
-// A configurable in-process IdP: it serves OIDC discovery, JWKS, the token
-// endpoint (minting real RS256/ES256 id_tokens) and userinfo. Tests mutate the
-// exported fields before driving a flow so each case can stage a different
-// failure mode without forking the server.
+// ─── shared OIDC test fixture ───────────────────────────────────────────────
 
-func b64u(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+func b64u(b []byte) string   { return base64.RawURLEncoding.EncodeToString(b) }
+func ctxBg() context.Context { return context.Background() }
 
-func mustJSONMarshal(t *testing.T, v any) []byte {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	return b
-}
-
+func mustJSONMarshal(t *testing.T, v any) []byte { t.Helper(); return oauthVal(json.Marshal(v))(t) }
 func mustRSAKey(t *testing.T, bits int) *rsa.PrivateKey {
 	t.Helper()
-	k, err := rsa.GenerateKey(rand.Reader, bits)
-	if err != nil {
-		t.Fatalf("rsa generate: %v", err)
-	}
-	return k
+	return oauthVal(rsa.GenerateKey(rand.Reader, bits))(t)
 }
-
 func mustECKey(t *testing.T) *ecdsa.PrivateKey {
 	t.Helper()
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("ecdsa generate: %v", err)
-	}
-	return k
+	return oauthVal(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 }
 
-// rsaJWKMap builds the JWK JSON object for an RSA public key.
 func rsaJWKMap(kid string, key *rsa.PublicKey) map[string]any {
 	return map[string]any{
 		"kty": "RSA", "use": "sig", "alg": "RS256", "kid": kid,
-		"n": b64u(key.N.Bytes()),
-		"e": b64u(big.NewInt(int64(key.E)).Bytes()),
+		"n": b64u(key.N.Bytes()), "e": b64u(big.NewInt(int64(key.E)).Bytes()),
 	}
 }
 
-// ecJWKMap builds the JWK JSON object for an EC P-256 public key.
 func ecJWKMap(kid string, key *ecdsa.PublicKey) map[string]any {
 	return map[string]any{
 		"kty": "EC", "use": "sig", "alg": "ES256", "kid": kid, "crv": "P-256",
-		"x": b64u(key.X.FillBytes(make([]byte, 32))),
-		"y": b64u(key.Y.FillBytes(make([]byte, 32))),
+		"x": b64u(key.X.FillBytes(make([]byte, 32))), "y": b64u(key.Y.FillBytes(make([]byte, 32))),
 	}
 }
 
 func signRS256(t *testing.T, key *rsa.PrivateKey, signingInput []byte) []byte {
 	t.Helper()
 	h := sha256.Sum256(signingInput)
-	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, h[:])
-	if err != nil {
-		t.Fatalf("rsa sign: %v", err)
-	}
-	return sig
+	return oauthVal(rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, h[:]))(t)
 }
 
-// signES256Raw produces the JOSE raw R||S (64-byte) EC signature.
 func signES256Raw(t *testing.T, key *ecdsa.PrivateKey, signingInput []byte) []byte {
 	t.Helper()
 	h := sha256.Sum256(signingInput)
 	r, s, err := ecdsa.Sign(rand.Reader, key, h[:])
-	if err != nil {
-		t.Fatalf("ecdsa sign: %v", err)
-	}
+	oauthOK(t, err)
 	out := make([]byte, 64)
 	r.FillBytes(out[:32])
 	s.FillBytes(out[32:])
 	return out
 }
 
-// signES256DER produces an ASN.1/DER EC signature (the WRONG encoding for JOSE.
-// Used only by the negative suite).
 func signES256DER(t *testing.T, key *ecdsa.PrivateKey, signingInput []byte) []byte {
 	t.Helper()
 	h := sha256.Sum256(signingInput)
-	r, s, err := ecdsa.Sign(rand.Reader, key, h[:])
-	if err != nil {
-		t.Fatalf("ecdsa sign: %v", err)
-	}
-	der, err := encodeECSignatureDER(r, s)
-	if err != nil {
-		t.Fatalf("der encode: %v", err)
-	}
-	return der
+	return oauthVal(ecdsa.SignASN1(rand.Reader, key, h[:]))(t)
 }
 
-// encodeECSignatureDER builds the ASN.1 SEQUENCE{ INTEGER(r), INTEGER(s) } used
-// by X.509, hand-rolled to avoid pulling crypto/x509 + ecdsa-specific helpers.
-func encodeECSignatureDER(r, s *big.Int) ([]byte, error) {
-	mkInt := func(v *big.Int) []byte {
-		b := v.Bytes()
-		if len(b) == 0 {
-			b = []byte{0}
-		}
-		if b[0]&0x80 != 0 {
-			b = append([]byte{0x00}, b...)
-		}
-		out := []byte{0x02, byte(len(b))}
-		return append(out, b...)
-	}
-	body := append(append([]byte{}, mkInt(r)...), mkInt(s)...)
-	out := []byte{0x30, byte(len(body))}
-	return append(out, body...), nil
-}
-
-// buildCompact assembles header.payload.sig from already-marshalled pieces.
-func buildCompact(headerJSON, payloadJSON []byte, sig []byte) string {
-	return b64u(headerJSON) + "." + b64u(payloadJSON) + "." + b64u(sig)
-}
-
-// idClaims is the claim set this fixture's id_token actually carries:
-// whatever a test assigned, else the standard set.
-func (f *fakeIdP) idClaims() map[string]any {
-	if f.claims != nil {
-		return f.claims
-	}
-	return standardIDClaims(f.issuer, f.clientID)
-}
-
-// standardIDClaims returns a valid claim set for the given issuer/client.
 func standardIDClaims(issuer, clientID string) map[string]any {
 	return map[string]any{
-		"iss":     issuer,
-		"sub":     "user-123",
-		"aud":     clientID,
-		"exp":     time.Now().Add(time.Hour).Unix(),
-		"iat":     time.Now().Unix(),
-		"email":   "alice@example.com",
-		"name":    "Alice Example",
-		"picture": "https://example.com/alice.png",
+		"iss": issuer, "sub": "user-123", "aud": clientID,
+		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
+		"email": "alice@example.com", "name": "Alice Example", "picture": "https://example.com/alice.png",
 	}
 }
 
-// fakeIdP is a configurable OIDC identity provider backed by httptest.
 type fakeIdP struct {
-	server *httptest.Server
-	issuer string
-
-	clientID     string
-	clientSecret string
-
-	rsaKey *rsa.PrivateKey
-	rsaKID string
-	ecKey  *ecdsa.PrivateKey
-	ecKID  string
-
-	// jwksFn returns the key set to serve on the Nth JWKS hit (0-indexed). If
-	// nil, the default set (the signing key(s)) is served every time.
-	jwksFn  func(hit int) []map[string]any
-	jwksHit atomic.Int32 // atomic
-
-	// id-token minting knobs.
-	header    map[string]any                   // overrides the default header
-	claims    map[string]any                   // claim set
-	signAlg   string                           // "RS256" (default) or "ES256"
-	sign      func(signingInput []byte) []byte // overrides alg-based signing
-	idMissing bool                             // omit id_token from the token response
-	idToken   string                           // if set, returned verbatim instead of minting
-	transform func(idToken string) string      // post-process the minted token
-
-	// userinfo.
-	userinfo    map[string]any
-	userinfoSub string // if set, used as userinfo "sub"
-	// omitUserinfoSub models a provider that returns no sub at all.
-	// OIDC §5.3.2 makes it REQUIRED, so this is the non-compliant case a
-	// verifier must refuse — not the fixture default it used to be.
-	omitUserinfoSub bool
-	omitUserinfoEp  bool
-
-	// discovery.
-	discoveryIssuer string // overrides the doc's "issuer" field (mismatch test)
-
-	// endpointsOverride replaces individual discovery endpoint fields
-	// (token_endpoint, jwks_uri, userinfo_endpoint) — the downgrade tests.
+	server            *httptest.Server
+	issuer            string
+	clientID          string
+	clientSecret      string
+	rsaKey            *rsa.PrivateKey
+	rsaKID            string
+	ecKey             *ecdsa.PrivateKey
+	ecKID             string
+	jwksFn            func(hit int) []map[string]any
+	jwksHit           atomic.Int32
+	header            map[string]any
+	claims            map[string]any
+	signAlg           string
+	sign              func(signingInput []byte) []byte
+	idMissing         bool
+	idToken           string
+	transform         func(idToken string) string
+	userinfo          map[string]any
+	userinfoSub       string
+	omitUserinfoSub   bool
+	omitUserinfoEp    bool
+	discoveryIssuer   string
 	endpointsOverride map[string]string
-	// authMethods, when set, is the discovery document's
-	// token_endpoint_auth_methods_supported.
-	authMethods []string
-
-	// tokenMu guards what the last /token request carried.
-	tokenMu     sync.Mutex
-	tokenForm   url.Values
-	tokenBasic  [2]string // client id and secret from an Authorization header
-	tokenHasHdr bool
+	authMethods       []string
+	tokenMu           sync.Mutex
+	tokenForm         url.Values
+	tokenBasic        [2]string
+	tokenHasHdr       bool
 }
 
 func newFakeIdP(t *testing.T) *fakeIdP {
 	t.Helper()
 	f := &fakeIdP{
-		clientID:     "test-client",
-		clientSecret: "test-secret",
-		rsaKey:       mustRSAKey(t, 2048),
-		rsaKID:       "rsa-1",
-		ecKey:        mustECKey(t),
-		ecKID:        "ec-1",
-		signAlg:      "RS256",
+		clientID: "test-client", clientSecret: "test-secret",
+		rsaKey: mustRSAKey(t, 2048), rsaKID: "rsa-1",
+		ecKey: mustECKey(t), ecKID: "ec-1", signAlg: "RS256",
 	}
 	mux := http.NewServeMux()
-
-	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
-		issuer := f.issuer
-		ui := issuer + "/userinfo"
-		doc := map[string]any{
-			"issuer":                 f.discoveryIssuer,
-			"authorization_endpoint": issuer + "/authorize",
-			"token_endpoint":         issuer + "/token",
-			"jwks_uri":               issuer + "/jwks",
-		}
-		if f.discoveryIssuer == "" {
-			doc["issuer"] = issuer
-		}
-		if !f.omitUserinfoEp {
-			doc["userinfo_endpoint"] = ui
-		}
-		for k, v := range f.endpointsOverride {
-			doc[k] = v
-		}
-		if f.authMethods != nil {
-			doc["token_endpoint_auth_methods_supported"] = f.authMethods
-		}
-		writeJSON(t, w, doc)
-	})
-
-	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) {
-		hit := f.jwksHit.Add(1) - 1
-		var keys []map[string]any
-		if f.jwksFn != nil {
-			keys = f.jwksFn(int(hit))
-		} else {
-			keys = f.defaultJWKS()
-		}
-		writeJSON(t, w, map[string]any{"keys": keys})
-	})
-
-	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
-		user, pass, hasBasic := r.BasicAuth()
-		f.tokenMu.Lock()
-		f.tokenForm = r.PostForm
-		f.tokenHasHdr = hasBasic
-		f.tokenBasic = [2]string{user, pass}
-		f.tokenMu.Unlock()
-		resp := map[string]any{
-			"access_token":  "test-access-token",
-			"token_type":    "Bearer",
-			"expires_in":    3600,
-			"refresh_token": "test-refresh",
-		}
-		if !f.idMissing {
-			if f.idToken != "" {
-				resp["id_token"] = f.idToken
-			} else {
-				resp["id_token"] = f.mintIDToken(t)
-			}
-		}
-		writeJSON(t, w, resp)
-	})
-
-	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
-		ui := map[string]any{}
-		maps.Copy(ui, f.userinfo)
-		// A spec-compliant provider always returns sub, and it always
-		// equals the id_token's. Mirror whatever this fixture's claims
-		// carry so the stub models one, and let a test opt out.
-		sub := f.userinfoSub
-		if sub == "" && !f.omitUserinfoSub {
-			if v, ok := f.idClaims()["sub"].(string); ok {
-				sub = v
-			}
-		}
-		if sub != "" {
-			ui["sub"] = sub
-		}
-		writeJSON(t, w, ui)
-	})
-
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) { f.serveDiscovery(t, w) })
+	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) { f.serveJWKS(t, w) })
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) { f.serveToken(t, w, r) })
+	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, _ *http.Request) { f.serveUserinfo(t, w) })
 	f.server = httptest.NewServer(mux)
 	f.issuer = f.server.URL
 	t.Cleanup(f.server.Close)
 	return f
+}
+
+func (f *fakeIdP) serveDiscovery(t *testing.T, w http.ResponseWriter) {
+	iss := f.discoveryIssuer
+	if iss == "" {
+		iss = f.issuer
+	}
+	doc := map[string]any{
+		"issuer": iss, "authorization_endpoint": f.issuer + "/authorize",
+		"token_endpoint": f.issuer + "/token", "jwks_uri": f.issuer + "/jwks",
+	}
+	if !f.omitUserinfoEp {
+		doc["userinfo_endpoint"] = f.issuer + "/userinfo"
+	}
+	for k, v := range f.endpointsOverride {
+		doc[k] = v
+	}
+	if f.authMethods != nil {
+		doc["token_endpoint_auth_methods_supported"] = f.authMethods
+	}
+	writeJSON(t, w, doc)
+}
+
+func (f *fakeIdP) serveJWKS(t *testing.T, w http.ResponseWriter) {
+	hit := f.jwksHit.Add(1) - 1
+	keys := f.defaultJWKS()
+	if f.jwksFn != nil {
+		keys = f.jwksFn(int(hit))
+	}
+	writeJSON(t, w, map[string]any{"keys": keys})
+}
+
+func (f *fakeIdP) serveToken(t *testing.T, w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	user, pass, hasBasic := r.BasicAuth()
+	f.tokenMu.Lock()
+	f.tokenForm, f.tokenHasHdr, f.tokenBasic = r.PostForm, hasBasic, [2]string{user, pass}
+	f.tokenMu.Unlock()
+	resp := map[string]any{
+		"access_token": "test-access-token", "token_type": "Bearer", "expires_in": 3600, "refresh_token": "test-refresh",
+	}
+	if !f.idMissing {
+		if f.idToken != "" {
+			resp["id_token"] = f.idToken
+		} else {
+			resp["id_token"] = f.mintIDToken(t)
+		}
+	}
+	writeJSON(t, w, resp)
+}
+
+func (f *fakeIdP) serveUserinfo(t *testing.T, w http.ResponseWriter) {
+	ui := map[string]any{}
+	maps.Copy(ui, f.userinfo)
+	sub := f.userinfoSub
+	if sub == "" && !f.omitUserinfoSub {
+		sub, _ = f.idClaims()["sub"].(string)
+	}
+	if sub != "" {
+		ui["sub"] = sub
+	}
+	writeJSON(t, w, ui)
+}
+
+func (f *fakeIdP) idClaims() map[string]any {
+	if f.claims != nil {
+		return f.claims
+	}
+	return standardIDClaims(f.issuer, f.clientID)
 }
 
 func (f *fakeIdP) defaultJWKS() []map[string]any {
@@ -320,7 +210,6 @@ func (f *fakeIdP) defaultJWKS() []map[string]any {
 	return out
 }
 
-// defaultHeader returns the header implied by signAlg/kid.
 func (f *fakeIdP) defaultHeader() map[string]any {
 	if f.signAlg == "ES256" {
 		return map[string]any{"alg": "ES256", "kid": f.ecKID, "typ": "JWT"}
@@ -332,19 +221,15 @@ func (f *fakeIdP) mintIDToken(t *testing.T) string {
 	t.Helper()
 	header := f.defaultHeader()
 	maps.Copy(header, f.header)
-	claims := f.claims
-	if claims == nil {
-		claims = standardIDClaims(f.issuer, f.clientID)
-	}
-	headerJSON := mustJSONMarshal(t, header)
-	claimsJSON := mustJSONMarshal(t, claims)
+	headerJSON, claimsJSON := mustJSONMarshal(t, header), mustJSONMarshal(t, f.idClaims())
 	signingInput := []byte(b64u(headerJSON) + "." + b64u(claimsJSON))
 	var sig []byte
-	if f.sign != nil {
+	switch {
+	case f.sign != nil:
 		sig = f.sign(signingInput)
-	} else if f.signAlg == "ES256" {
+	case f.signAlg == "ES256":
 		sig = signES256Raw(t, f.ecKey, signingInput)
-	} else {
+	default:
 		sig = signRS256(t, f.rsaKey, signingInput)
 	}
 	tok := b64u(headerJSON) + "." + b64u(claimsJSON) + "." + b64u(sig)
@@ -360,27 +245,6 @@ func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// newTestProvider builds an OIDCProvider pointing at the fake.
-func newTestProvider(t *testing.T, f *fakeIdP) *OIDCProvider {
-	t.Helper()
-	p, err := NewOIDCProvider(OIDCConfig{
-		Issuer:       f.issuer,
-		ClientID:     f.clientID,
-		ClientSecret: f.clientSecret,
-		RedirectURL:  "https://app.example.com/cb",
-		ProviderName: "testoidc",
-		HTTPClient:   newOIDCTestHTTPClient(t),
-	})
-	if err != nil {
-		t.Fatalf("NewOIDCProvider: %v", err)
-	}
-	return p
-}
-
-// newOIDCTestHTTPClient avoids sharing the package-global production client
-// across the many in-process IdPs in the full suite. The shared transport can
-// retain a large number of loopback connections when packages run in parallel,
-// which is especially easy to exhaust on Windows.
 func newOIDCTestHTTPClient(t *testing.T) *http.Client {
 	t.Helper()
 	tr := &http.Transport{}
@@ -388,277 +252,132 @@ func newOIDCTestHTTPClient(t *testing.T) *http.Client {
 	return &http.Client{Timeout: 10 * time.Second, Transport: tr}
 }
 
-func ctxBg() context.Context { return context.Background() }
+func newTestProvider(t *testing.T, f *fakeIdP, mods ...func(*OIDCConfig)) *OIDCProvider {
+	t.Helper()
+	cfg := OIDCConfig{
+		Issuer: f.issuer, ClientID: f.clientID, ClientSecret: f.clientSecret,
+		RedirectURL: "https://app.example.com/cb", ProviderName: "testoidc", HTTPClient: newOIDCTestHTTPClient(t),
+	}
+	for _, m := range mods {
+		m(&cfg)
+	}
+	return oauthVal(NewOIDCProvider(cfg))(t)
+}
 
-// ─── positive tests ──────────────────────────────────────────────────────────
+func mustExchangeInfo(t *testing.T, p *OIDCProvider) (*OAuth2Token, *OAuth2UserInfo) {
+	t.Helper()
+	tok := oauthVal(p.ExchangeCode(ctxBg(), "any-code"))(t)
+	return tok, oauthVal(p.FetchUserInfo(ctxBg(), tok.AccessToken))(t)
+}
 
-// TestOIDC_RS256_FullFlow: ExchangeCode verifies an RS256 id_token, caches
-// claims, and FetchUserInfo maps them.
+// ─── core OIDC flows ────────────────────────────────────────────────────────
+
 func TestOIDC_RS256_FullFlow(t *testing.T) {
-	f := newFakeIdP(t)
-	p := newTestProvider(t, f)
-
-	tok, err := p.ExchangeCode(ctxBg(), "any-code")
-	if err != nil {
-		t.Fatalf("ExchangeCode: %v", err)
+	tok, info := mustExchangeInfo(t, newTestProvider(t, newFakeIdP(t)))
+	if tok.AccessToken != "test-access-token" || tok.RefreshToken != "test-refresh" || tok.Expiry.IsZero() {
+		t.Fatalf("unexpected token: %+v", tok)
 	}
-	if tok.AccessToken != "test-access-token" {
-		t.Fatalf("access_token = %q", tok.AccessToken)
-	}
-	if tok.RefreshToken != "test-refresh" {
-		t.Fatalf("refresh_token = %q", tok.RefreshToken)
-	}
-	if time.Since(tok.Expiry) > 0 && tok.Expiry.IsZero() {
-		t.Fatalf("expiry not set")
-	}
-
-	info, err := p.FetchUserInfo(ctxBg(), tok.AccessToken)
-	if err != nil {
-		t.Fatalf("FetchUserInfo: %v", err)
-	}
-	if info.ID != "user-123" {
-		t.Errorf("ID = %q want user-123", info.ID)
-	}
-	if info.Email != "alice@example.com" {
-		t.Errorf("Email = %q", info.Email)
-	}
-	if info.Name != "Alice Example" {
-		t.Errorf("Name = %q", info.Name)
-	}
-	if info.AvatarURL != "https://example.com/alice.png" {
-		t.Errorf("AvatarURL = %q", info.AvatarURL)
-	}
-	if info.Provider != "testoidc" {
-		t.Errorf("Provider = %q", info.Provider)
+	if info.ID != "user-123" || info.Email != "alice@example.com" || info.Name != "Alice Example" ||
+		info.AvatarURL != "https://example.com/alice.png" || info.Provider != "testoidc" {
+		t.Fatalf("unexpected info: %+v", info)
 	}
 }
 
-// TestOIDC_ES256_Flow: the EC (P-256, ES256) path verifies end-to-end.
 func TestOIDC_ES256_Flow(t *testing.T) {
 	f := newFakeIdP(t)
 	f.signAlg = "ES256"
-	f.jwksFn = func(hit int) []map[string]any {
-		return []map[string]any{ecJWKMap(f.ecKID, &f.ecKey.PublicKey)}
-	}
-	p := newTestProvider(t, f)
-
-	tok, err := p.ExchangeCode(ctxBg(), "any-code")
-	if err != nil {
-		t.Fatalf("ExchangeCode: %v", err)
-	}
-	info, err := p.FetchUserInfo(ctxBg(), tok.AccessToken)
-	if err != nil {
-		t.Fatalf("FetchUserInfo: %v", err)
-	}
-	if info.ID != "user-123" {
+	f.jwksFn = func(int) []map[string]any { return []map[string]any{ecJWKMap(f.ecKID, &f.ecKey.PublicKey)} }
+	if _, info := mustExchangeInfo(t, newTestProvider(t, f)); info.ID != "user-123" {
 		t.Errorf("ID = %q", info.ID)
 	}
 }
 
-// TestOIDC_ClaimsMappingOverride: custom claim names are honored.
 func TestOIDC_ClaimsMappingOverride(t *testing.T) {
 	f := newFakeIdP(t)
 	f.claims = map[string]any{
 		"iss": f.issuer, "sub": "u-9", "aud": f.clientID,
 		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
-		"upn":         "bob@corp.example",
-		"displayname": "Bob",
-		"thumbnail":   "https://example.com/bob.png",
+		"upn": "bob@corp.example", "displayname": "Bob", "thumbnail": "https://example.com/bob.png",
 	}
-	p, err := NewOIDCProvider(OIDCConfig{
-		Issuer: f.issuer, ClientID: f.clientID, ClientSecret: f.clientSecret,
-		RedirectURL: "https://app.example.com/cb", ProviderName: "kc",
-		HTTPClient: newOIDCTestHTTPClient(t),
-		Claims: OIDCClaimsMapping{
-			EmailClaim:  "upn",
-			NameClaim:   "displayname",
-			AvatarClaim: "thumbnail",
-		},
+	p := newTestProvider(t, f, func(c *OIDCConfig) {
+		c.ProviderName = "kc"
+		c.Claims = OIDCClaimsMapping{EmailClaim: "upn", NameClaim: "displayname", AvatarClaim: "thumbnail"}
 	})
-	if err != nil {
-		t.Fatalf("NewOIDCProvider: %v", err)
-	}
-	tok, err := p.ExchangeCode(ctxBg(), "any-code")
-	if err != nil {
-		t.Fatalf("ExchangeCode: %v", err)
-	}
-	info, err := p.FetchUserInfo(ctxBg(), tok.AccessToken)
-	if err != nil {
-		t.Fatalf("FetchUserInfo: %v", err)
-	}
-	if info.ID != "u-9" {
-		t.Errorf("ID = %q", info.ID)
-	}
-	if info.Email != "bob@corp.example" {
-		t.Errorf("Email = %q", info.Email)
-	}
-	if info.Name != "Bob" {
-		t.Errorf("Name = %q", info.Name)
-	}
-	if info.AvatarURL != "https://example.com/bob.png" {
-		t.Errorf("AvatarURL = %q", info.AvatarURL)
-	}
-	if info.Provider != "kc" {
-		t.Errorf("Provider = %q", info.Provider)
+	if _, info := mustExchangeInfo(t, p); info.ID != "u-9" || info.Email != "bob@corp.example" || info.Name != "Bob" ||
+		info.AvatarURL != "https://example.com/bob.png" || info.Provider != "kc" {
+		t.Fatalf("unexpected mapped info: %+v", info)
 	}
 }
 
-// TestOIDC_UserinfoFallback: id_token lacks email → userinfo supplies it; the
-// userinfo sub matches the id_token sub.
 func TestOIDC_UserinfoFallback(t *testing.T) {
 	f := newFakeIdP(t)
 	f.claims = map[string]any{
 		"iss": f.issuer, "sub": "user-123", "aud": f.clientID,
-		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
-		"name": "Alice", // no email, no picture
+		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(), "name": "Alice",
 	}
-	f.userinfo = map[string]any{
-		"email":   "from-userinfo@example.com",
-		"picture": "https://example.com/ui.png",
-	}
-	f.userinfoSub = "user-123"
-	p := newTestProvider(t, f)
-
-	tok, err := p.ExchangeCode(ctxBg(), "any-code")
-	if err != nil {
-		t.Fatalf("ExchangeCode: %v", err)
-	}
-	info, err := p.FetchUserInfo(ctxBg(), tok.AccessToken)
-	if err != nil {
-		t.Fatalf("FetchUserInfo: %v", err)
-	}
-	if info.Email != "from-userinfo@example.com" {
-		t.Errorf("Email = %q (want from userinfo)", info.Email)
-	}
-	if info.AvatarURL != "https://example.com/ui.png" {
-		t.Errorf("AvatarURL = %q", info.AvatarURL)
-	}
-	if info.Name != "Alice" {
-		t.Errorf("Name = %q (want from id_token)", info.Name)
+	f.userinfo, f.userinfoSub = map[string]any{"email": "from-userinfo@example.com", "picture": "https://example.com/ui.png"}, "user-123"
+	if _, info := mustExchangeInfo(t, newTestProvider(t, f)); info.Email != "from-userinfo@example.com" || info.AvatarURL != "https://example.com/ui.png" || info.Name != "Alice" {
+		t.Fatalf("unexpected fallback info: %+v", info)
 	}
 }
 
-// TestOIDC_UserinfoOnlyStaleToken: no cached claims (stale token) → built purely
-// from userinfo, ID from userinfo sub.
 func TestOIDC_UserinfoOnlyStaleToken(t *testing.T) {
 	f := newFakeIdP(t)
-	f.userinfo = map[string]any{
-		"email": "stale@example.com", "name": "Stale",
-	}
-	f.userinfoSub = "sub-from-ui"
-	p := newTestProvider(t, f)
-
-	info, err := p.FetchUserInfo(ctxBg(), "a-token-not-in-cache")
-	if err != nil {
-		t.Fatalf("FetchUserInfo: %v", err)
-	}
-	if info.ID != "sub-from-ui" {
-		t.Errorf("ID = %q", info.ID)
-	}
-	if info.Email != "stale@example.com" {
-		t.Errorf("Email = %q", info.Email)
+	f.userinfo, f.userinfoSub = map[string]any{"email": "stale@example.com", "name": "Stale"}, "sub-from-ui"
+	if info := oauthVal(newTestProvider(t, f).FetchUserInfo(ctxBg(), "a-token-not-in-cache"))(t); info.ID != "sub-from-ui" || info.Email != "stale@example.com" {
+		t.Fatalf("unexpected stale info: %+v", info)
 	}
 }
 
-// TestOIDC_JWKSRotation: token kid unknown to a stale cache → forced refetch
-// surfaces the new key → success.
 func TestOIDC_JWKSRotation(t *testing.T) {
-	f := newFakeIdP(t)
-	// Token is signed with rsaKey (kid rsa-1). Hit 0 serves only a different
-	// key; hit >=1 serves the real one (rotation publishes it).
-	oldKey := mustRSAKey(t, 2048)
+	f, oldKey := newFakeIdP(t), mustRSAKey(t, 2048)
 	f.jwksFn = func(hit int) []map[string]any {
 		if hit == 0 {
 			return []map[string]any{rsaJWKMap("old", &oldKey.PublicKey)}
 		}
-		return []map[string]any{
-			rsaJWKMap("old", &oldKey.PublicKey),
-			rsaJWKMap(f.rsaKID, &f.rsaKey.PublicKey),
-		}
+		return []map[string]any{rsaJWKMap("old", &oldKey.PublicKey), rsaJWKMap(f.rsaKID, &f.rsaKey.PublicKey)}
 	}
-	p := newTestProvider(t, f)
-
-	tok, err := p.ExchangeCode(ctxBg(), "any-code")
-	if err != nil {
-		t.Fatalf("ExchangeCode: %v", err)
-	}
-	if hits := f.jwksHit.Load(); hits != 2 {
-		t.Fatalf("jwks hits = %d, want 2 (initial + one rotation refetch)", hits)
-	}
-	if info, err := p.FetchUserInfo(ctxBg(), tok.AccessToken); err != nil || info.ID != "user-123" {
-		t.Fatalf("FetchUserInfo after rotation: %v (id=%v)", err, info)
+	if _, info := mustExchangeInfo(t, newTestProvider(t, f)); f.jwksHit.Load() != 2 || info.ID != "user-123" {
+		t.Fatalf("hits=%d info=%+v", f.jwksHit.Load(), info)
 	}
 }
 
-// TestOIDC_AudArrayWithAzp: multi-audience token with a matching azp passes.
 func TestOIDC_AudArrayWithAzp(t *testing.T) {
 	f := newFakeIdP(t)
-	f.claims = map[string]any{
-		"iss": f.issuer, "sub": "user-123",
-		"aud": []string{f.clientID, "other-audience"},
-		"azp": f.clientID,
-		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
-		"email": "alice@example.com",
-	}
-	p := newTestProvider(t, f)
-	tok, err := p.ExchangeCode(ctxBg(), "any-code")
-	if err != nil {
-		t.Fatalf("ExchangeCode: %v", err)
-	}
-	if tok.AccessToken == "" {
+	f.claims = standardIDClaims(f.issuer, f.clientID)
+	f.claims["aud"], f.claims["azp"] = []string{f.clientID, "other-audience"}, f.clientID
+	if tok := oauthVal(newTestProvider(t, f).ExchangeCode(ctxBg(), "any-code"))(t); tok.AccessToken == "" {
 		t.Fatal("no access token")
 	}
 }
 
-// TestOIDC_AuthURLParams: AuthURL contains the required params and no nonce.
 func TestOIDC_AuthURLParams(t *testing.T) {
 	f := newFakeIdP(t)
-	p := newTestProvider(t, f)
-
-	got := p.AuthURL("state-xyz")
+	got := newTestProvider(t, f).AuthURL("state-xyz")
 	if !strings.HasPrefix(got, f.issuer+"/authorize") {
-		t.Fatalf("AuthURL = %q, want %s/authorize prefix", got, f.issuer)
+		t.Fatalf("AuthURL = %q", got)
 	}
-	for _, want := range []string{
-		"response_type=code",
-		"client_id=test-client",
-		"redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb",
-		"scope=openid+email+profile",
-		"state=state-xyz",
-	} {
+	for _, want := range []string{"response_type=code", "client_id=test-client", "redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb", "scope=openid+email+profile", "state=state-xyz"} {
 		if !strings.Contains(got, want) {
-			t.Errorf("AuthURL missing %q\nfull: %s", want, got)
+			t.Errorf("AuthURL missing %q: %s", want, got)
 		}
 	}
-	if strings.Contains(got, "nonce") {
-		t.Errorf("AuthURL must not send a nonce (confidential code flow): %s", got)
-	}
-	// The confidential code flow relies on the HMAC state token + client
-	// secret; it deliberately does not send a PKCE code_challenge.
-	if strings.Contains(got, "code_challenge") {
-		t.Errorf("AuthURL must not send a PKCE code_challenge (confidential code flow): %s", got)
+	for _, forbid := range []string{"nonce", "code_challenge"} {
+		if strings.Contains(got, forbid) {
+			t.Errorf("AuthURL must not send %s: %s", forbid, got)
+		}
 	}
 }
 
-// TestOIDC_AuthURLFallbackOnDiscoveryFailure: when discovery is unreachable,
-// AuthURL falls back to <issuer>/authorize rather than erroring.
 func TestOIDC_AuthURLFallbackOnDiscoveryFailure(t *testing.T) {
-	p, err := NewOIDCProvider(OIDCConfig{
-		Issuer:   "http://127.0.0.1:1", // nothing listening
-		ClientID: "c", ClientSecret: "s", RedirectURL: "https://app.example.com/cb",
-	})
-	if err != nil {
-		t.Fatalf("NewOIDCProvider: %v", err)
-	}
-	got := p.AuthURL("st")
-	if !strings.HasPrefix(got, "http://127.0.0.1:1/authorize") {
+	p := oauthVal(NewOIDCProvider(OIDCConfig{Issuer: "http://127.0.0.1:1", ClientID: "c", ClientSecret: "s", RedirectURL: "https://app.example.com/cb"}))(t)
+	if got := p.AuthURL("st"); !strings.HasPrefix(got, "http://127.0.0.1:1/authorize") {
 		t.Fatalf("AuthURL fallback = %q", got)
 	}
 }
 
-// TestOIDC_NewProviderValidation: required fields + http(s) scheme rules.
 func TestOIDC_NewProviderValidation(t *testing.T) {
-	cases := []struct {
+	for _, tc := range []struct {
 		name string
 		cfg  OIDCConfig
 	}{
@@ -668,36 +387,353 @@ func TestOIDC_NewProviderValidation(t *testing.T) {
 		{"missing redirect", OIDCConfig{Issuer: "https://a.com", ClientID: "c", ClientSecret: "s"}},
 		{"plain http remote", OIDCConfig{Issuer: "http://keycloak.example", ClientID: "c", ClientSecret: "s", RedirectURL: "r"}},
 		{"ftp scheme", OIDCConfig{Issuer: "ftp://localhost", ClientID: "c", ClientSecret: "s", RedirectURL: "r"}},
-	}
-	for _, tc := range cases {
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := NewOIDCProvider(tc.cfg); err == nil {
-				t.Fatalf("expected error, got nil")
+				t.Fatal("expected error")
 			}
 		})
 	}
-	// localhost http is accepted.
 	for _, iss := range []string{"http://localhost:8080", "http://127.0.0.1:8080"} {
-		if _, err := NewOIDCProvider(OIDCConfig{Issuer: iss, ClientID: "c", ClientSecret: "s", RedirectURL: "r"}); err != nil {
-			t.Fatalf("expected %s accepted, got %v", iss, err)
+		_ = oauthVal(NewOIDCProvider(OIDCConfig{Issuer: iss, ClientID: "c", ClientSecret: "s", RedirectURL: "r"}))(t)
+	}
+}
+
+func TestOIDC_NoKidSingleKey(t *testing.T) {
+	f := newFakeIdP(t)
+	f.header = map[string]any{"alg": "RS256", "kid": "", "typ": "JWT"}
+	f.jwksFn = func(int) []map[string]any { return []map[string]any{rsaJWKMap("", &f.rsaKey.PublicKey)} }
+	if tok := oauthVal(newTestProvider(t, f).ExchangeCode(ctxBg(), "any-code"))(t); tok.AccessToken == "" {
+		t.Fatal("no access token")
+	}
+}
+
+// ─── token auth methods ─────────────────────────────────────────────────────
+
+func assertTokenPostAuth(t *testing.T, f *fakeIdP) {
+	t.Helper()
+	f.tokenMu.Lock()
+	form, hasHdr := f.tokenForm, f.tokenHasHdr
+	f.tokenMu.Unlock()
+	if hasHdr || form.Get("client_secret") != f.clientSecret || form.Get("client_id") != f.clientID {
+		t.Fatalf("want client_secret_post; header=%v form=%v", hasHdr, form)
+	}
+}
+
+func assertTokenBasicAuth(t *testing.T, f *fakeIdP) {
+	t.Helper()
+	f.tokenMu.Lock()
+	form, hasHdr, basic := f.tokenForm, f.tokenHasHdr, f.tokenBasic
+	f.tokenMu.Unlock()
+	if form.Has("client_secret") {
+		t.Fatalf("client_secret_basic also sent secret in body: %v", form)
+	}
+	id, _ := url.QueryUnescape(basic[0])
+	secret, _ := url.QueryUnescape(basic[1])
+	if !hasHdr || id != f.clientID || secret != f.clientSecret {
+		t.Fatalf("Authorization %q:%q (decoded %q:%q), want %q:%q", basic[0], basic[1], id, secret, f.clientID, f.clientSecret)
+	}
+}
+
+func TestOIDCTokenAuthMethod(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		methods  []string
+		override string
+		check    func(*testing.T, *fakeIdP)
+	}{
+		{"absent list posts", nil, "", assertTokenPostAuth},
+		{"post listed posts", []string{"client_secret_basic", "client_secret_post"}, "", assertTokenPostAuth},
+		{"basic only uses basic", []string{"client_secret_basic"}, "", assertTokenBasicAuth},
+		{"override forces basic", nil, OIDCAuthClientSecretBasic, assertTokenBasicAuth},
+		{"override forces post", []string{"client_secret_basic"}, OIDCAuthClientSecretPost, assertTokenPostAuth},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeIdP(t)
+			f.clientID, f.clientSecret, f.authMethods = "app client", "s3:cr/et+%", tc.methods
+			_ = oauthVal(newTestProvider(t, f, func(c *OIDCConfig) { c.TokenAuthMethod = tc.override }).ExchangeCode(ctxBg(), "the-code"))(t)
+			tc.check(t, f)
+		})
+	}
+}
+
+func TestOIDCTokenAuthMethodRefusals(t *testing.T) {
+	f := newFakeIdP(t)
+	if _, err := NewOIDCProvider(OIDCConfig{Issuer: f.issuer, ClientID: f.clientID, ClientSecret: f.clientSecret, RedirectURL: "https://app.example.com/cb", TokenAuthMethod: "private_key_jwt"}); err == nil {
+		t.Fatal("accepted TokenAuthMethod private_key_jwt")
+	}
+	f.authMethods = []string{"private_key_jwt"}
+	if _, err := newTestProvider(t, f).ExchangeCode(ctxBg(), "the-code"); err == nil || !strings.Contains(err.Error(), "token_endpoint_auth_methods_supported") {
+		t.Fatalf("ExchangeCode = %v", err)
+	}
+	f.tokenMu.Lock()
+	defer f.tokenMu.Unlock()
+	if f.tokenForm != nil {
+		t.Fatal("token endpoint called with unsupported method")
+	}
+}
+
+// ─── JWKS cache & claims cache bounds ───────────────────────────────────────
+
+func newJWKSTestServer(t *testing.T, keysFn func(hit int32) []map[string]any) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(t, w, map[string]any{"keys": keysFn(hits.Add(1))})
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &hits
+}
+
+func TestJWKSCache_PerKidRefetchNotWedged(t *testing.T) {
+	keyA, keyB := mustRSAKey(t, 2048), mustRSAKey(t, 2048)
+	srv, hits := newJWKSTestServer(t, func(n int32) []map[string]any {
+		keys := []map[string]any{rsaJWKMap("kid-a", &keyA.PublicKey)}
+		if n >= 3 {
+			keys = append(keys, rsaJWKMap("kid-b", &keyB.PublicKey))
+		}
+		return keys
+	})
+	c := &jwksCache{httpClient: srv.Client(), ttl: time.Hour}
+	_ = oauthVal(c.getKey(ctxBg(), srv.URL, "kid-a"))(t)
+	if _, err := c.getKey(ctxBg(), srv.URL, "bogus"); err == nil {
+		t.Fatal("bogus kid resolved")
+	}
+	_ = oauthVal(c.getKey(ctxBg(), srv.URL, "kid-b"))(t)
+	if got := hits.Load(); got != 3 {
+		t.Fatalf("jwks hits = %d, want 3", got)
+	}
+}
+
+func TestJWKSCache_SameKidRateLimited(t *testing.T) {
+	keyA := mustRSAKey(t, 2048)
+	srv, hits := newJWKSTestServer(t, func(int32) []map[string]any { return []map[string]any{rsaJWKMap("kid-a", &keyA.PublicKey)} })
+	c := &jwksCache{httpClient: srv.Client(), ttl: time.Hour}
+	_ = oauthVal(c.getKey(ctxBg(), srv.URL, "kid-a"))(t)
+	for range 5 {
+		_, _ = c.getKey(ctxBg(), srv.URL, "same-bogus")
+	}
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("jwks hits = %d, want 2", got)
+	}
+}
+
+func TestJWKSForcedKidsBounded(t *testing.T) {
+	keyA := mustRSAKey(t, 2048)
+	srv, _ := newJWKSTestServer(t, func(int32) []map[string]any { return []map[string]any{rsaJWKMap("kid-a", &keyA.PublicKey)} })
+	c := &jwksCache{httpClient: srv.Client(), ttl: time.Hour}
+	for i := range 2*maxForcedKids + 1 {
+		_, _ = c.getKey(ctxBg(), srv.URL, fmt.Sprintf("bogus-%d", i))
+	}
+	if n := len(c.forcedByKid); n > maxForcedKids {
+		t.Fatalf("forcedByKid holds %d kids, want <= %d", n, maxForcedKids)
+	}
+}
+
+func TestOIDCClaimsCacheBounded(t *testing.T) {
+	p := oauthVal(NewOIDCProvider(OIDCConfig{Issuer: "https://idp.example", ClientID: "c", ClientSecret: "s", RedirectURL: "https://app.example/cb"}))(t) // not-a-secret: fixture
+	for i := range 1025 {
+		p.claims.put(fmt.Sprintf("tok-%d", i), map[string]any{"sub": "u"})
+	}
+	if len(p.claims.m) != 1024 {
+		t.Errorf("claims cache holds %d, want 1024", len(p.claims.m))
+	}
+	if _, ok := p.claims.get("tok-0"); ok {
+		t.Error("oldest entry survived past cap")
+	}
+}
+
+// ─── multi-tenant OIDC issuers ──────────────────────────────────────────────
+
+func multiTenantIdP(t *testing.T) (f *fakeIdP, issuer, base string) {
+	t.Helper()
+	f = newFakeIdP(t)
+	inner := f.server.Config.Handler
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/common/v2.0")
+		inner.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	f.discoveryIssuer = srv.URL + "/{tenantid}/v2.0"
+	return f, srv.URL + "/common/v2.0", srv.URL
+}
+
+func tenantProvider(t *testing.T, f *fakeIdP, issuer string, tenants ...string) *OIDCProvider {
+	t.Helper()
+	return newTestProvider(t, f, func(c *OIDCConfig) { c.Issuer, c.ProviderName, c.Tenants = issuer, "", tenants })
+}
+
+func setTenantClaims(f *fakeIdP, iss, tid string, extra map[string]any) {
+	c := standardIDClaims(iss, f.clientID)
+	if tid != "" {
+		c["tid"] = tid
+	}
+	maps.Copy(c, extra)
+	f.claims = c
+}
+
+func TestOIDCMultiTenantIssuer(t *testing.T) {
+	f, issuer, base := multiTenantIdP(t)
+	setTenantClaims(f, base+"/t-111/v2.0", "t-111", nil)
+	if _, err := tenantProvider(t, f, issuer).ExchangeCode(ctxBg(), "code"); err == nil || !strings.Contains(err.Error(), "discovery issuer") {
+		t.Fatalf("without Tenants: %v", err)
+	}
+	_ = oauthVal(tenantProvider(t, f, issuer, "t-111").ExchangeCode(ctxBg(), "code"))(t)
+	_ = oauthVal(tenantProvider(t, f, issuer, "*").ExchangeCode(ctxBg(), "code"))(t)
+	if _, err := tenantProvider(t, f, issuer, "t-222").ExchangeCode(ctxBg(), "code"); err == nil || !strings.Contains(err.Error(), "not admitted") {
+		t.Fatalf("unlisted tenant: %v", err)
+	}
+	for name, c := range map[string][2]string{
+		"tid differs":      {base + "/t-111/v2.0", "t-999"},
+		"no tid":           {base + "/t-111/v2.0", ""},
+		"another host":     {"https://evil.example/t-111/v2.0", "t-111"},
+		"slash in tid":     {base + "/t-1/x/v2.0", "t-1/x"},
+		"query in tid":     {base + "/t-1?x/v2.0", "t-1?x"},
+		"fragment in tid":  {base + "/t-1#x/v2.0", "t-1#x"},
+		"open brace tid":   {base + "/t-1{x/v2.0", "t-1{x"},
+		"close brace tid":  {base + "/t-1}x/v2.0", "t-1}x"},
+		"the alias itself": {issuer, ""},
+		"empty slot":       {base + "//v2.0", ""},
+	} {
+		setTenantClaims(f, c[0], c[1], nil)
+		if _, err := tenantProvider(t, f, issuer, "*").ExchangeCode(ctxBg(), "code"); err == nil {
+			t.Errorf("%s: token accepted", name)
 		}
 	}
 }
 
-// TestOIDC_NoKidSingleKey: a header without kid is resolved against a JWKS
-// that advertises exactly one signing key.
-func TestOIDC_NoKidSingleKey(t *testing.T) {
+func TestOIDCTenantTemplateMustFitTheIssuer(t *testing.T) {
+	const common = "https://login.example/common/v2.0"
+	for _, tc := range []struct {
+		tpl, iss string
+		want     bool
+	}{
+		{"https://login.example/{tenantid}/v2.0", common, true},
+		{"https://login.example/{tenantid}/v2.0/", common, true},
+		{"https://evil.example/{tenantid}/v2.0", common, false},
+		{"https://login.example/{tenantid}/v1.0", common, false},
+		{"https://login.example/{tenantid}/{tenantid}/v2.0", common, false},
+		{"https://login.example/common/v2.0", common, false},
+		{"https://login.example/org-{tenantid}/v2.0", common, false},
+		{"https://login.example/{tenantid}v2.0", common, false},
+		{"https://{tenantid}/v2.0", common, false},
+		{"https://login.example/{tenantid}/v2.0", "https://login.example/a/b/v2.0", false},
+		{"https://login.example/org-{tenantid}/v2.0", "https://login.example/org-common/v2.0", false},
+		{"https://login.example/{tenantid}-x/v2.0", "https://login.example/common-x/v2.0", false},
+		{"https://{tenantid}/v2.0", "https://common/v2.0", false},
+		{"https://{tenantid}.example/v2.0", "https://common.example/v2.0", false},
+	} {
+		if got := tenantTemplateFits(tc.tpl, tc.iss); got != tc.want {
+			t.Errorf("tenantTemplateFits(%q, %q) = %v, want %v", tc.tpl, tc.iss, got, tc.want)
+		}
+	}
+}
+
+func TestOIDCTenantsRefuseAnExactIssuer(t *testing.T) {
 	f := newFakeIdP(t)
-	f.header = map[string]any{"alg": "RS256", "kid": "", "typ": "JWT"} // kid absent/empty
-	f.jwksFn = func(int) []map[string]any {
-		return []map[string]any{rsaJWKMap("", &f.rsaKey.PublicKey)}
+	setTenantClaims(f, f.issuer, "t-111", nil)
+	if _, err := tenantProvider(t, f, f.issuer, "t-222").ExchangeCode(ctxBg(), "code"); err == nil || !strings.Contains(err.Error(), "{tenantid} template") {
+		t.Fatalf("exact issuer with Tenants: %v", err)
 	}
-	p := newTestProvider(t, f)
-	tok, err := p.ExchangeCode(ctxBg(), "any-code")
-	if err != nil {
-		t.Fatalf("ExchangeCode: %v", err)
+}
+
+func TestOIDCTenantsAreCopied(t *testing.T) {
+	f, issuer, base := multiTenantIdP(t)
+	tenants := []string{"t-111"}
+	p := tenantProvider(t, f, issuer, tenants...)
+	tenants[0] = "t-222"
+	setTenantClaims(f, base+"/t-222/v2.0", "t-222", nil)
+	if _, err := p.ExchangeCode(ctxBg(), "code"); err == nil {
+		t.Fatal("mutated caller slice admitted another tenant")
 	}
-	if tok.AccessToken == "" {
-		t.Fatal("no access token")
+}
+
+func TestOIDCTenantKeyIssuerScope(t *testing.T) {
+	f, issuer, base := multiTenantIdP(t)
+	for name, c := range map[string]struct {
+		keyIssuer string
+		ok        bool
+	}{
+		"no issuer member":          {"", true},
+		"template issuer":           {base + "/{tenantid}/v2.0", true},
+		"this tenant":               {base + "/t-111/v2.0", true},
+		"another tenant":            {base + "/t-999/v2.0", false},
+		"another issuer's template": {"https://evil.example/{tenantid}/v2.0", false},
+	} {
+		f.jwksFn = func(int) []map[string]any {
+			k := rsaJWKMap(f.rsaKID, &f.rsaKey.PublicKey)
+			if c.keyIssuer != "" {
+				k["issuer"] = c.keyIssuer
+			}
+			return []map[string]any{k}
+		}
+		setTenantClaims(f, base+"/t-111/v2.0", "t-111", nil)
+		if _, err := tenantProvider(t, f, issuer, "*").ExchangeCode(ctxBg(), "code"); (err == nil) != c.ok {
+			t.Errorf("%s: err=%v, want ok=%v", name, err, c.ok)
+		}
+	}
+}
+
+func TestOIDCMultiTenantIdentityCarriesTheTenant(t *testing.T) {
+	f, issuer, base := multiTenantIdP(t)
+	ids := map[string]string{}
+	for _, tid := range []string{"t-111", "t-222"} {
+		setTenantClaims(f, base+"/"+tid+"/v2.0", tid, nil)
+		_, info := mustExchangeInfo(t, tenantProvider(t, f, issuer, "*"))
+		ids[tid] = info.ID
+	}
+	if ids["t-111"] != "t-111/user-123" || ids["t-222"] != "t-222/user-123" {
+		t.Fatalf("multi-tenant ids = %v", ids)
+	}
+	p := tenantProvider(t, f, issuer, "*")
+	_ = oauthVal(p.ensureDiscovery(ctxBg()))(t)
+	if _, err := p.FetchUserInfo(ctxBg(), "unknown-token"); err == nil {
+		t.Fatal("multi-tenant sign-in from userinfo alone accepted")
+	}
+	if _, info := mustExchangeInfo(t, newTestProvider(t, newFakeIdP(t))); info.ID != "user-123" {
+		t.Fatalf("exact issuer id: %+v", info)
+	}
+}
+
+func TestOIDCMultiTenantEmailNeedsDomainProof(t *testing.T) {
+	f, issuer, base := multiTenantIdP(t)
+	for name, c := range map[string]struct {
+		claims map[string]any
+		want   bool
+	}{
+		"email_verified alone":        {map[string]any{"email_verified": true}, false},
+		"xms_edov false":              {map[string]any{"email_verified": true, "xms_edov": false}, false},
+		"xms_edov as a string":        {map[string]any{"email_verified": true, "xms_edov": "true"}, false},
+		"xms_edov true":               {map[string]any{"email_verified": true, "xms_edov": true}, true},
+		"signed email_verified false": {map[string]any{"email_verified": false, "xms_edov": true}, false},
+		"userinfo flag only":          {map[string]any{"xms_edov": true}, false},
+		"neither signed":              {map[string]any{}, false},
+	} {
+		setTenantClaims(f, base+"/t-111/v2.0", "t-111", c.claims)
+		f.userinfo = map[string]any{"email_verified": true, "email": "alice@example.com"}
+		if _, info := mustExchangeInfo(t, tenantProvider(t, f, issuer, "*")); info.EmailVerified != c.want {
+			t.Errorf("%s: EmailVerified = %v, want %v", name, info.EmailVerified, c.want)
+		}
+	}
+}
+
+func TestOIDCTenantIdentityNeverEmailLinks(t *testing.T) {
+	f, issuer, base := multiTenantIdP(t)
+	setTenantClaims(f, base+"/t-111/v2.0", "t-111", map[string]any{"email_verified": true, "xms_edov": true})
+	_, info := mustExchangeInfo(t, tenantProvider(t, f, issuer, "*"))
+	if !info.EmailVerified {
+		t.Fatalf("fixture: %+v, want verified", info)
+	}
+	store := newMemoryUserStore()
+	owner := oauthVal(store.CreateUserNoPassword(ctxBg(), "alice@example.com", []string{"user"}))(t)
+	oauthOK(t, store.MarkEmailVerified(ctxBg(), owner.GetID()))
+	plugin, _ := newResolveManager(t, store)
+	var collision *oauthEmailCollision
+	if _, _, err := plugin.resolveOAuthUser(ctxBg(), store, info); !errors.As(err, &collision) || collision.userID != owner.GetID() {
+		t.Fatalf("unlinked tenant identity: %v, want email collision", err)
+	}
+	oauthOK(t, store.LinkOAuth(ctxBg(), owner.GetID(), info.Provider, info.ID))
+	if got, _, err := plugin.resolveOAuthUser(ctxBg(), store, info); err != nil || got.GetID() != owner.GetID() {
+		t.Fatalf("linked tenant identity: %v %v", got, err)
 	}
 }

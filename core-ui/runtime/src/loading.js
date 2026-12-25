@@ -1,30 +1,5 @@
 // GoFastr runtime module, loading
-//
-// Loading content (spike/layout-loading, P9-A/P9-ANIM/P9-B). The
-// server renders each configured Loading once, as an inert
-// <template data-cui-loading="<addr>" data-cui-after data-cui-min>
-// BESIDE its outlet, area, or slot cell, so the browser holds the
-// bytes before any fetch starts. Loaded when the document carries
-// such a template: the envelope navigator warms it at evaluation and
-// checks again before scheduling a later navigation, so templates
-// introduced by a layout swap also work without a full reload.
-//
-// Before it loads the busy dim alone shows: the navigator marks the
-// regions it will change (aria-busy, core) and no clone parks.
-//
-// The client knows the regions a navigation will change (the busy
-// marks), so after `after` ms of in-flight wait the region's old nodes
-// move into an in-document hidden park (they stay connected:
-// listeners, input values and poll timers all survive) and the
-// template clones in, marked data-cui-loadstate="shown". On apply the
-// response replaces the clone (a Min hold keeps it from flashing); on
-// failure or a superseded navigation the old nodes come back exactly.
-//
-// _liveLoading tracks every SHOWN entry across navigations: a fast
-// navigation that supersedes a slow one applies over regions still
-// carrying the slow one's clone (its fetch has not settled, so its
-// finally has not run yet), and the apply sweeps the set so no
-// loadstate mark or park outlives its navigation.
+// Attributes: data-cui-loading, data-cui-after, data-cui-min, data-cui-loadstate.
 (() => {
   'use strict';
   window.__gofastr = window.__gofastr || {};
@@ -42,8 +17,6 @@
     if (!e.el.isConnected) return;
     // A superseded navigation's entry can still show on this region (its
     // fetch has not settled). Its park holds the region's original nodes
-    // and the region holds only its clone, so take the park over rather
-    // than parking the clone.
     const prev = _liveLoading.find((p) => p.el === e.el && p.shown);
     if (prev) {
       e.park = prev.park;
@@ -93,9 +66,6 @@
   };
   // P9-ANIM helpers shared by the loading apply paths: claimEntry
   // retires a region's PENDING entry (its After timer never fired
-  // because the content beat it) so the timer cannot park freshly
-  // applied content a beat later; holdExit runs a shown region's Min
-  // hold and exit animation before its content is replaced.
   const claimEntry = (e) => {
     if (!e) return;
     if (e.timer) { clearTimeout(e.timer); e.timer = 0; }
@@ -103,9 +73,6 @@
   };
   // P9-ANIM: set the exit state and wait for its animation. The cap
   // (400ms) covers author CSS with no exit animation (animationend
-  // never fires) and a hung one; bubbling animationend events from
-  // CHILDREN (a skeleton's shimmer) are ignored — only the region's
-  // own animation completes the wait.
   const _exitLoading = (e) => new Promise((res) => {
     if (!e.el.isConnected) { res(); return; }
     let done = false;
@@ -139,18 +106,6 @@
 
     // Seam (frag/nav.js busy block): schedule every marked region's
     // loading content. Outlets (by outlet address), areas (by area
-    // address, 2026-09-26 "Areas take loading content"), and the swap
-    // slot (by its bare layer key) can each carry a loading template;
-    // a region that declares none keeps the busy dim only, as before.
-    // P9-B: the swap slot can instead carry PER-ROUTE
-    // loading content from the route manifest (the target screen's
-    // WithLoading declaration); a server template for the same slot
-    // wins. A deferred region's entry belongs to its PART fetch
-    // (spike/layout-parts), not to loadPage's finish: the part
-    // restores it on abort/failure and exits it on land. The After
-    // timer arms here like every other region's.
-    // Returns the navigation's loading state ({ wait, sweep, finish })
-    // the navigator threads through its apply paths.
     schedule(o) {
       const { marks, path, epoch, parts } = o;
       const P = NS._navHooks.parts;
@@ -195,19 +150,9 @@
         shows,
         // The regions this navigation's apply REPLACED (the slot and
         // the fill targets it wrote). A commit may apply
-        // synchronously (no view-transition module: the swap runs
-        // directly, not a frame later inside startViewTransition), so
-        // the sweep cannot assume the apply replaced every marked
-        // region: a shown entry whose region was NOT replaced must
-        // still restore its park at finish, not settle it away.
         applied: new Set(),
         // P9-A/P9-ANIM: honor Min across every shown loading region —
         // ONE hold for the whole apply transaction (the seed merge is
-        // global; piecemeal application would break its atomicity) —
-        // then run the exit animation on every shown region and wait
-        // for it (animationend, capped) before the content goes in. A
-        // fast response that beat every After timer has nothing shown
-        // and skips both.
         async wait() {
           let hold = 0;
           for (const e of shows) {
@@ -222,9 +167,6 @@
         },
         // The apply sweep: a shown entry settles when the apply
         // REPLACED its region and restores otherwise. A region the
-        // apply left alone still holds a clone, this navigation's or a
-        // superseded one's (a part's too), and settling would drop the
-        // original nodes with the park.
         sweep() {
           for (const e of _liveLoading.slice()) {
             if (st.applied.has(e.el)) _settleLoading(e);
@@ -233,11 +175,6 @@
         },
         // Every entry still shown restores: failure, abort, and a
         // superseded navigation, whose region still holds its clone
-        // (dropping the park would lose the original nodes; the newer
-        // navigation parks them again when its After timer fires, or
-        // has already taken the park over in show). An entry on a
-        // region the apply replaced was settled by the sweep, which
-        // every commit runs right after recording what it applied.
         finish() {
           for (const e of shows) _restoreLoading(e);
         },

@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
 	"net/http"
 	"strings"
@@ -211,24 +210,16 @@ func (c *jwksCache) refresh(ctx context.Context, jwksURI string, wait, reuse boo
 }
 
 func (c *jwksCache) fetch(ctx context.Context, jwksURI string) (*jwksSet, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, jwksURI, nil)
+	var doc struct {
+		Keys []rawJWK `json:"keys"`
+	}
+	err := getProviderJSON(ctx, c.httpClient, jwksURI, jwksMaxBody, acceptTokenJSON, func(code int) error {
+		return fmt.Errorf("oidc: jwks returned %d", code)
+	}, &doc)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("oidc: jwks returned %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, jwksMaxBody))
-	if err != nil {
-		return nil, err
-	}
-	return parseJWKS(body)
+	return buildJWKSSet(doc.Keys)
 }
 
 type rawJWK struct {
@@ -244,15 +235,9 @@ type rawJWK struct {
 	Issuer string `json:"issuer"`
 }
 
-func parseJWKS(body []byte) (*jwksSet, error) {
-	var doc struct {
-		Keys []rawJWK `json:"keys"`
-	}
-	if err := json.Unmarshal(body, &doc); err != nil {
-		return nil, err
-	}
+func buildJWKSSet(keys []rawJWK) (*jwksSet, error) {
 	set := &jwksSet{byKid: map[string]oidcKey{}}
-	for _, k := range doc.Keys {
+	for _, k := range keys {
 		pk, ok := parseJWK(k)
 		if !ok {
 			continue
