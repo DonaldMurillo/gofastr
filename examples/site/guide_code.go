@@ -11,6 +11,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/gzembed"
 )
 
+//go:generate go run ./internal/guidesgen/cmd
+
 //go:embed guide_sources.json.gz
 var guideSourcesGZ []byte
 

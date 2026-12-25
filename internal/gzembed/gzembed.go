@@ -38,9 +38,6 @@ func String(gz []byte) string {
 }
 
 // TarFS is a lazy, read-only fs.FS backed by an embedded .tar.gz archive.
-// Prefer &gzembed.TarFS{DataPtr: &embeddedBytes} so package init does not
-// copy the embedded slice header and Go's linker dead-code-eliminates the
-// archive when unused.
 type TarFS struct {
 	Data    []byte
 	DataPtr *[]byte

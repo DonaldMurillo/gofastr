@@ -303,6 +303,7 @@ func runNativePhase(h *desktoptest.NativeHarness) bool {
 		{"SnapshotDecodesAtWindowScale", phaseSnapshot},
 		{"SnapshotAfterCancelIsFresh", phaseSnapshotAfterCancel},
 		{"ForeignNavigationIsCancelled", phaseForeignNavigation},
+		{"DockClick", phaseDockClick},
 		{"ShellScenario", phaseShellScenario},
 	}
 	for _, step := range steps {
