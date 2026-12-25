@@ -32,7 +32,17 @@ few lines, and link the PR or the docs page for the rest.
   users tab through two. The audit names yours as `duplicate-skip-link` and exits 1.
   Remove it, and set the words with `App.WithSkipLabel`.
 
+- **Desktop notifications can open a page.** Set `Path` on `desktop.Notification`, or pass
+  `path` to `notifications.show`, and a click shows the main window, hidden or minimised,
+  and opens that path. `Config.OnNotificationClick` lets the app decide instead. In tests,
+  `desktoptest` can click a notification and the Dock icon. See
+  [desktop](framework/docs/content/desktop.md#notifications-and-what-a-click-opens).
+
 ### Fixed
+
+- On macOS, a click on the Dock icon shows a desktop app's hidden main window or restores a
+  minimised one. It did nothing while the window was hidden, which is where
+  `Tray.CloseHidesWindow` puts it.
 
 - A nav link with `data-cui-match-prefix="true"` now stays current on the pages under
   its href, the same as with an empty value. The runtime read `true` as the path to

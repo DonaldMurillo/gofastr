@@ -165,6 +165,7 @@ type linuxShell struct {
 	inLoop        bool // UI thread only
 	capGate       chan struct{}
 	promptQueue   []desktop.Decision
+	notifications map[uintptr]shownNotification // UI thread only
 }
 
 type linuxWindow struct {
