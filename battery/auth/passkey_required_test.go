@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -246,11 +247,32 @@ func TestPasskeyRequiredKeepsTheLast(t *testing.T) {
 	if w := f.do(t, "POST", "/passkey/delete", full, id(a)); w.Code != http.StatusNoContent {
 		t.Errorf("removing one of two: %d %s", w.Code, w.Body)
 	}
+	// Another request removes a passkey between this one's look and its delete.
+	third, _ := f.add(t, full, "")
+	f.pk.store = &racedPasskeys{f.pk.store.(*MemoryPasskeyStore), third.credID}
+	left, _ := f.pk.store.ListPasskeys(context.Background(), "u-alice")
+	other := slices.IndexFunc(left, func(c PasskeyCredential) bool { return string(c.ID) != string(third.credID) })
+	if w := f.do(t, "POST", "/passkey/delete", full, map[string]string{"id": PasskeyID(left[other].ID)}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"reason":"passkey_last"`) {
+		t.Errorf("removing the last of two at once: %d %s", w.Code, w.Body)
+	}
 	// An account RequiredFor does not name may go without.
 	b := f.enrol(t, "u-bob")
 	if w := f.do(t, "POST", "/passkey/delete", f.session(t, "u-bob"), id(b)); w.Code != http.StatusNoContent {
 		t.Errorf("bob removing his only passkey: %d %s", w.Code, w.Body)
 	}
+}
+
+// racedPasskeys loses gone to another request just before a delete.
+type racedPasskeys struct {
+	*MemoryPasskeyStore
+	gone []byte
+}
+
+func (s *racedPasskeys) DeletePasskeyButLast(ctx context.Context, userID string, id []byte) (bool, error) {
+	if _, err := s.MemoryPasskeyStore.DeletePasskeyButLast(ctx, userID, s.gone); err != nil {
+		return false, err
+	}
+	return s.MemoryPasskeyStore.DeletePasskeyButLast(ctx, userID, id)
 }
 
 // A reset proves the mailbox, which is what the passkey is there to outlast.
@@ -297,6 +319,9 @@ func TestPasskeyRequiredFailsClosed(t *testing.T) {
 // plainSessions is a session store that cannot hold a sign-in back.
 type plainSessions struct{ SessionStore }
 
+// plainPasskeys is a passkey store that cannot keep a last one.
+type plainPasskeys struct{ PasskeyStore }
+
 func TestPasskeyRequiredInit(t *testing.T) {
 	who := func(context.Context, string) (bool, error) { return true, nil }
 	boot := func(cfg PasskeyConfig, store SessionStore, more ...AuthPlugin) error {
@@ -318,6 +343,7 @@ func TestPasskeyRequiredInit(t *testing.T) {
 		"no page of its own":      {boot(PasskeyConfig{RequiredFor: who}, nil), "PasskeyConfig.TwoFactorURL"},
 		"no page for a code":      {boot(PasskeyConfig{RequiredFor: who, TwoFactorURL: "/step"}, nil, mail("")), "EmailCodeConfig.TwoFactorURL"},
 		"beside a 2FA plugin":     {boot(PasskeyConfig{RequiredFor: who, TwoFactorURL: "/step"}, nil, NewTwoFAPlugin(TwoFAConfig{})), "cannot run next to"},
+		"passkeys it can empty":   {boot(PasskeyConfig{RequiredFor: who, TwoFactorURL: "/step", Store: plainPasskeys{NewMemoryPasskeyStore()}}, nil), "PasskeyLastKeeper"},
 		"a store that holds none": {boot(PasskeyConfig{RequiredFor: who, TwoFactorURL: "/step"}, plainSessions{NewMemorySessionStore()}), "SessionPendingMarker"},
 	} {
 		if c.err == nil || !strings.Contains(c.err.Error(), c.says) {

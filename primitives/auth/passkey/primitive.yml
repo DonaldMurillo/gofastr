@@ -181,12 +181,13 @@ invariants:
       - test: battery/auth.TestPasskeyRequiredSilentCreateReleasesNothing
       - test: battery/auth.TestPasskeyWaiting
   - id: required-keeps-the-last
-    rule: An account RequiredFor names cannot delete its last passkey (409 passkey_last), and a password reset keeps its passkeys, since either would leave a mailbox enough to open it.
+    rule: An account RequiredFor names cannot delete its last passkey (409 passkey_last), counted in the delete itself so that two at once leave one, and a password reset keeps its passkeys, since either would leave a mailbox enough to open it.
     enforced_by:
       - test: battery/auth.TestPasskeyRequiredKeepsTheLast
+      - test: battery/auth.TestPostgresPasskeyCapUnderRace
       - test: battery/auth.TestPasskeyRequiredSurvivesAReset
   - id: required-alone-in-its-app
-    rule: Init refuses RequiredFor beside another plugin that holds sign-ins, since a session records that a second factor passed and not which, and on a session store that cannot mark a session pending and verified.
+    rule: Init refuses RequiredFor beside another plugin that holds sign-ins, since a session records that a second factor passed and not which, and on a session store that cannot mark a session pending and verified, and on a passkey store that cannot keep the last one (PasskeyLastKeeper).
     enforced_by:
       - test: battery/auth.TestPasskeyRequiredInit
   - id: next-survives-the-second-step
