@@ -3,6 +3,7 @@ package control
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -296,6 +297,11 @@ type TurnStarted struct {
 type TurnEnded struct {
 	Turn   int    `json:"turn"`
 	Reason string `json:"reason"`
+}
+
+// Failed reports whether the turn ended without the model's answer: as error, cancelled, empty or iteration_limit.
+func (e TurnEnded) Failed() bool {
+	return slices.Contains([]string{"error", "cancelled", "empty", "iteration_limit"}, e.Reason)
 }
 
 // TurnTiming carries per-component durations for a finished turn.

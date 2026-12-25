@@ -1462,6 +1462,11 @@ synchronous (`wait: "turn"` blocks until the next `TurnEnded` and
 returns the final assistant message + tool-call summary) and async
 (`wait: "none"` returns immediately; the client reads the events
 resource with `?since=` to follow the turn).
+A tool call that fails inside a `wait: "turn"` call does not end it: the
+model reads the error and goes on, and the answer after it is returned.
+When the turn itself fails (`TurnEnded.Failed()`: reason `error`,
+`cancelled`, `empty` or `iteration_limit`) the call gets a JSON-RPC error
+with that reason and the last error of the turn.
 
 #### Resources exposed (URI-addressable, subscribable per MCP)
 
