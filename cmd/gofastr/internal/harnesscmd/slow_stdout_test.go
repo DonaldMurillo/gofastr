@@ -56,7 +56,13 @@ func TestPromptPrintsAllOfALongAnswerToASlowReader(t *testing.T) {
 		_ = w.Close()
 		exited <- code
 	}()
-	<-answered
+	select {
+	case <-answered:
+	case code := <-exited:
+		t.Fatalf("exit %d before the model answered", code)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the model was not asked within 30s")
+	}
 	printed := make(chan string, 1)
 	go func() {
 		out, _ := io.ReadAll(r)
