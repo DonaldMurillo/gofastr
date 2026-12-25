@@ -22,7 +22,6 @@ func sortKeysOf(id string) string {
 // column on its LEFT, which is the next column in document order, and
 // ArrowRight brings it back.
 func TestE2E_SortableCrossColumnArrowsFlipInRTL(t *testing.T) {
-	t.Parallel()
 	col := func(id, key string) string {
 		return string(SortableList(SortableListProps{ID: id, Label: id, Group: "board", Container: id,
 			Items: []SortableItem{{Key: key, Label: key}}}, nil))
@@ -57,7 +56,6 @@ func TestE2E_SortableCrossColumnArrowsFlipInRTL(t *testing.T) {
 // back, as Escape does. The moves themselves, which re-insert the
 // focused row, keep the grab.
 func TestE2E_SortableGrabEndsWhenFocusLeaves(t *testing.T) {
-	t.Parallel()
 	list := SortableList(SortableListProps{ID: "sl", Label: "Order", Items: []SortableItem{
 		{Key: "a", Label: "A"}, {Key: "b", Label: "B"}, {Key: "c", Label: "C"},
 	}}, nil)
@@ -91,7 +89,6 @@ func TestE2E_SortableGrabEndsWhenFocusLeaves(t *testing.T) {
 // already includes the first move); the first failure's rollback must
 // not then paint an order older than the one the server holds.
 func TestE2E_SortableLateFailureDoesNotRevertALaterSave(t *testing.T) {
-	t.Parallel()
 	var n atomic.Int32
 	var saved atomic.Value
 	saved.Store("")
@@ -142,7 +139,6 @@ func TestE2E_SortableLateFailureDoesNotRevertALaterSave(t *testing.T) {
 // instead of flashing back to the last confirmed order until the newer
 // commit lands.
 func TestE2E_SortableSupersededFailureLeavesTheNewerMoveShown(t *testing.T) {
-	t.Parallel()
 	list := SortableList(SortableListProps{ID: "ol", Label: "Order", RPCPath: "/__hui/order", Items: []SortableItem{
 		{Key: "a", Label: "A"}, {Key: "b", Label: "B"}, {Key: "c", Label: "C"},
 	}}, nil)
