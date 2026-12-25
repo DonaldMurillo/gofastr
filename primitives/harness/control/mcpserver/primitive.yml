@@ -40,6 +40,13 @@ invariants:
     rule: A wait=turn call withdrawn by notifications/cancelled cancels its turn, while a call whose context ends for any other reason leaves the turn running.
     enforced_by:
       - test: framework/experimental/harness/control/mcpserver.TestCancelledNotificationEndsTurn
+  - id: turn-answer-is-the-turns-outcome
+    rule: A wait=turn call reads the events of its own turn up to its TurnEnded, an Error event on the way included, and returns the text, or an error with the reason and the turn's last error when TurnEnded.Failed says so or the session closes first.
+    enforced_by:
+      - test: framework/experimental/harness/control/mcpserver.TestWaitTurnReturnsTheAnswerAfterAToolError
+      - test: framework/experimental/harness/control/mcpserver.TestWaitTurnAnswersAnErrorWhenTheTurnFails
+      - test: framework/experimental/harness/control/mcpserver.TestWaitTurnAnswersAnErrorWhenTheSessionCloses
+      - test: framework/experimental/harness/control/mcpserver.TestWaitTurnSkipsTheEndOfTheTurnBefore
   - id: inflight-ids-and-cap
     rule: A request id the same owner already has running is refused, and one owner holds at most 32 running requests across connections.
     enforced_by:

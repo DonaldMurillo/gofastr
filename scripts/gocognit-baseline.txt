@@ -1928,7 +1928,6 @@
 22 framework/experimental/harness/control/gate/transports_test.go TestTransportsGateRequestsAlike
 26 framework/experimental/harness/control/mcpserver/protocol_parity_test.go TestMCPProtocolParity
 17 framework/experimental/harness/control/mcpserver/server.go (*Server).Serve
-22 framework/experimental/harness/control/mcpserver/server.go (*Server).runAgentWithShellAccess
 19 framework/experimental/harness/control/rest/rest.go (*Server).handleSessionItem
 25 framework/experimental/harness/control/rest/seat_cap_security_test.go TestSSEStreamsRedCappedPerToken
 17 framework/experimental/harness/control/sweep_control_test.go TestSeatTableCapAndEviction

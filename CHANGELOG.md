@@ -38,6 +38,11 @@ few lines, and link the PR or the docs page for the rest.
   its href, the same as with an empty value. The runtime read `true` as the path to
   match, so a Blog link lit up on `/blog` but on no post under it.
 
+- An agent that calls the harness over MCP with `wait: "turn"` gets the answer that
+  follows a failed tool call. The call used to end at the first error while the turn
+  went on. A turn that fails, is cancelled or loses its session now answers with an
+  error and the reason; it could come back as a finished answer with half the text.
+
 - An app that imports `framework/experimental/webmcp` from a published version now
   compiles. The published module left out the package's polyfill file.
 
