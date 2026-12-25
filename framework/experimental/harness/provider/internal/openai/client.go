@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -167,8 +168,8 @@ func buildBody(req *provider.Request) ([]byte, error) {
 	if req.MaxTokens > 0 {
 		out.MaxTokens = &req.MaxTokens
 	}
-	if req.System != "" {
-		out.Messages = append(out.Messages, openaiMessage{Role: "system", Content: req.System})
+	if system := systemPrompt(req); system != "" {
+		out.Messages = append(out.Messages, openaiMessage{Role: "system", Content: system})
 	}
 	for _, m := range req.Messages {
 		out.Messages = append(out.Messages, translateOutbound(m)...)
@@ -184,6 +185,17 @@ func buildBody(req *provider.Request) ([]byte, error) {
 		})
 	}
 	return json.Marshal(out)
+}
+
+func systemPrompt(req *provider.Request) string {
+	parts := []string{req.System}
+	for _, m := range req.Messages {
+		if m.Role == provider.RoleSystem {
+			parts = append(parts, flattenToolResultContent(m.Content))
+		}
+	}
+	parts = slices.DeleteFunc(parts, func(text string) bool { return text == "" })
+	return strings.Join(parts, "\n\n")
 }
 
 func translateOutbound(m provider.Message) []openaiMessage {

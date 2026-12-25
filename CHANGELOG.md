@@ -47,6 +47,9 @@ few lines, and link the PR or the docs page for the rest.
   expression, such as one with a look-ahead, and names the field. The app used to start
   and then refuse every value of that field.
 
+- A sub-agent in the harness follows the `system` instructions that the calling model
+  gives it. OpenRouter and ZAI models were never sent them.
+
 - An app that imports `framework/experimental/webmcp` from a published version now
   compiles. The published module left out the package's polyfill file.
 
