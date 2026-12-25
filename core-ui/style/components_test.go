@@ -128,6 +128,7 @@ func TestComponentOptionsScopedEmission(t *testing.T) {
 		{"light", ".cui-theme-" + ref.Hash() + " {\n"},
 		{"explicit dark", "\n[data-color-scheme=\"dark\"] .cui-theme-" + ref.Hash() + " {\n"},
 		{"media dark", "  :root:not([data-color-scheme=\"light\"]) .cui-theme-" + ref.Hash() + " {\n"},
+		{"nearest light", "  :root :scope .cui-theme-" + ref.Hash() + " {\n"},
 	} {
 		i := strings.Index(css, probe.opener)
 		if i < 0 {

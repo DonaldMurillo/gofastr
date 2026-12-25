@@ -15,13 +15,8 @@ func schemeCSS(t Theme, opts []string) string {
 		}
 		return css
 	}
-	var tokens []tokenField
-	walkTokens(reflect.ValueOf(t), "", &tokens)
-	light := make(map[string]string, len(tokens))
-	for _, kv := range tokens {
-		light[kv.Key] = kv.Value
-	}
-	darkLines, lightLines := paletteLines(dark, code, light)
+	tokens := tokensOf(t)
+	darkLines, lightLines := paletteLines(dark, code, lightValues(tokens))
 	var rebind []string
 	for _, kv := range tokens {
 		if name, ok := strings.CutPrefix(kv.Key, "color-"); ok && dark[name] != "" {
@@ -58,6 +53,20 @@ func schemeCSS(t Theme, opts []string) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
+func tokensOf(t Theme) []tokenField {
+	var tokens []tokenField
+	walkTokens(reflect.ValueOf(t), "", &tokens)
+	return tokens
+}
+
+func lightValues(tokens []tokenField) map[string]string {
+	light := make(map[string]string, len(tokens))
+	for _, kv := range tokens {
+		light[kv.Key] = kv.Value
+	}
+	return light
+}
+
 func paletteLines(colors, code, light map[string]string) (darkLines, lightLines []string) {
 	darkLines = make([]string, 0, len(colors)+len(code))
 	for _, palette := range []struct {
@@ -78,6 +87,7 @@ func paletteLines(colors, code, light map[string]string) (darkLines, lightLines 
 	}
 	return darkLines, lightLines
 }
+
 func darkCodeCSS(code map[string]string) string {
 	lines, _ := paletteLines(nil, code, nil)
 	var b strings.Builder

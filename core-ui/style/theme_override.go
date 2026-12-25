@@ -1,6 +1,7 @@
 package style
 
 import (
+	"cmp"
 	"fmt"
 	"reflect"
 	"slices"
@@ -95,6 +96,11 @@ func ThemeOverrideCSS(hash string, t Theme) string {
 	b.WriteString("  :root.cui-theme-" + hash + ":not([data-color-scheme=\"light\"]),\n  :root:not([data-color-scheme=\"light\"]) .cui-theme-" + hash + " {\n")
 	writeScopeLines(&b, "    ", darkLines)
 	b.WriteString("  }\n")
+	b.WriteString("}\n")
+	b.WriteString("@scope ([data-color-scheme=\"light\"]) to ([data-color-scheme=\"dark\"]) {\n")
+	b.WriteString("  :root :scope .cui-theme-" + hash + " {\n")
+	writeScopeLines(&b, "    ", lightScopeLines(t, opts))
+	b.WriteString("  }\n")
 	b.WriteString("}")
 	return b.String()
 }
@@ -106,6 +112,19 @@ func darkScopeLines(t Theme, opts []string) []string {
 		lines = append(lines, "color-scheme: dark;")
 	}
 	return lines
+}
+
+func lightScopeLines(t Theme, opts []string) []string {
+	light := lightValues(tokensOf(t))
+	for name := range t.DarkColors {
+		light["color-"+name] = cmp.Or(light["color-"+name], "inherit")
+	}
+	for name := range t.DarkCode {
+		light["tk-"+name] = cmp.Or(light["tk-"+name], "inherit")
+	}
+	_, lines := paletteLines(t.DarkColors, t.DarkCode, light)
+	lines = append(lines, opts...)
+	return append(lines, "color-scheme: light;")
 }
 
 func sortedMapKeys(m map[string]string) []string {
