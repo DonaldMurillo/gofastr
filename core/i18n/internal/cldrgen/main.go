@@ -36,6 +36,8 @@ const (
 
 var skeletons = []string{"yMMM", "MMMd", "MMMEd", "yMMMM"}
 
+var clocks = []string{"hms", "hm", "Hms", "Hm"}
+
 var weekdays = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 
 var pluralCategories = []string{"zero", "one", "two", "few", "many"}
@@ -105,6 +107,9 @@ func loadRecords(cache string, locales []string) ([]record, error) {
 }
 
 func addSupplementalRecords(records []record, locales []string, sup *supplemental) (map[string]bool, error) {
+	if err := inheritDayPeriods(records, locales, sup); err != nil {
+		return nil, err
+	}
 	modern := map[string]bool{}
 	for i, loc := range locales {
 		modern[strings.ToLower(loc)] = true
@@ -154,6 +159,7 @@ func writeTables(cache string, locales []string, records []record, sup *suppleme
 type record struct {
 	date, time, dateTime [4]string // full, long, medium, short
 	skeletons            [4]string // yMMM, MMMd, MMMEd, yMMMM
+	clocks               [4]string // hms, hm, Hms, Hm
 	months, monthsAbbr   [12]string
 	monthsStandalone     [12]string
 	monthsStandaloneAbbr [12]string
@@ -182,7 +188,13 @@ type period struct {
 
 func load(cache, loc string) (record, error) {
 	var r record
+	if err := errors.Join(r.loadDates(cache, loc), r.loadZones(cache, loc), r.loadLists(cache, loc), r.loadNumbers(cache, loc)); err != nil {
+		return r, err
+	}
+	return r, r.checkComplete(loc)
+}
 
+func (r *record) loadDates(cache, loc string) error {
 	var dates map[string]map[string]struct {
 		Dates struct {
 			Calendars struct {
@@ -191,7 +203,7 @@ func load(cache, loc string) (record, error) {
 		} `json:"dates"`
 	}
 	if err := fetchJSON(cache, "cldr-dates-full/main/"+loc+"/ca-gregorian.json", &dates); err != nil {
-		return r, err
+		return err
 	}
 	g := dates["main"][loc].Dates.Calendars.Gregorian
 	for i, l := range []string{"full", "long", "medium", "short"} {
@@ -202,6 +214,9 @@ func load(cache, loc string) (record, error) {
 	avail := g.DateTimeFormats.available()
 	for i, s := range skeletons {
 		r.skeletons[i] = avail[s]
+	}
+	for i, s := range clocks {
+		r.clocks[i] = avail[s]
 	}
 	for m := range 12 {
 		k := strconv.Itoa(m + 1)
@@ -218,7 +233,10 @@ func load(cache, loc string) (record, error) {
 	r.pm = g.DayPeriods.Format.Abbreviated["pm"]
 	r.periodNames = g.DayPeriods.Format.Abbreviated
 	r.eras = [2]string{g.Eras.EraAbbr["0"], g.Eras.EraAbbr["1"]}
+	return nil
+}
 
+func (r *record) loadZones(cache, loc string) error {
 	var zones map[string]map[string]struct {
 		Dates struct {
 			TimeZoneNames struct {
@@ -229,38 +247,44 @@ func load(cache, loc string) (record, error) {
 		} `json:"dates"`
 	}
 	if err := fetchJSON(cache, "cldr-dates-full/main/"+loc+"/timeZoneNames.json", &zones); err != nil {
-		return r, err
+		return err
 	}
 	tz := zones["main"][loc].Dates.TimeZoneNames
 	r.gmt, r.gmtZero, r.hour = tz.GMTFormat, tz.GMTZeroFormat, tz.HourFormat
+	return nil
+}
 
+func (r *record) loadLists(cache, loc string) error {
 	var lists map[string]map[string]struct {
 		ListPatterns map[string]map[string]string `json:"listPatterns"`
 	}
 	if err := fetchJSON(cache, "cldr-misc-full/main/"+loc+"/listPatterns.json", &lists); err != nil {
-		return r, err
+		return err
 	}
 	lp := lists["main"][loc].ListPatterns
 	r.and = listParts(lp["listPattern-type-standard"])
 	r.or = listParts(lp["listPattern-type-or"])
+	return nil
+}
 
+func (r *record) loadNumbers(cache, loc string) error {
 	var nums map[string]map[string]struct {
 		Numbers map[string]json.RawMessage `json:"numbers"`
 	}
 	if err := fetchJSON(cache, "cldr-numbers-full/main/"+loc+"/numbers.json", &nums); err != nil {
-		return r, err
+		return err
 	}
 	n := nums["main"][loc].Numbers
 	if err := json.Unmarshal(n["defaultNumberingSystem"], &r.numbering); err != nil {
-		return r, fmt.Errorf("%s: numbering system: %w", loc, err)
+		return fmt.Errorf("%s: numbering system: %w", loc, err)
 	}
 	var minGrouping string
 	if err := json.Unmarshal(n["minimumGroupingDigits"], &minGrouping); err != nil {
-		return r, fmt.Errorf("%s: minimum grouping digits: %w", loc, err)
+		return fmt.Errorf("%s: minimum grouping digits: %w", loc, err)
 	}
 	mg, err := strconv.Atoi(minGrouping)
 	if err != nil || mg < 1 || mg > 4 {
-		return r, fmt.Errorf("%s: minimum grouping digits %q", loc, minGrouping)
+		return fmt.Errorf("%s: minimum grouping digits %q", loc, minGrouping)
 	}
 	r.minGrouping = mg
 	var sym struct {
@@ -271,7 +295,7 @@ func load(cache, loc string) (record, error) {
 		NaN         string `json:"nan"`
 	}
 	if err := json.Unmarshal(n["symbols-numberSystem-"+r.numbering], &sym); err != nil {
-		return r, fmt.Errorf("%s: symbols: %w", loc, err)
+		return fmt.Errorf("%s: symbols: %w", loc, err)
 	}
 	r.decimal, r.group, r.minus, r.percentSign = sym.Decimal, sym.Group, sym.MinusSign, sym.PercentSign
 	r.nan = sym.NaN
@@ -288,23 +312,29 @@ func load(cache, loc string) (record, error) {
 	} {
 		standard.Standard = ""
 		if err := json.Unmarshal(n[f.key+"-numberSystem-"+r.numbering], &standard); err != nil {
-			return r, fmt.Errorf("%s: %s: %w", loc, f.key, err)
+			return fmt.Errorf("%s: %s: %w", loc, f.key, err)
 		}
 		*f.dst = standard.Standard
 	}
+	return nil
+}
 
+func (r *record) checkComplete(loc string) error {
+	if slices.Contains(r.clocks[:], "") {
+		return fmt.Errorf("%s: CLDR has an empty entry in clocks", loc)
+	}
 	for _, f := range r.fields() {
 		if f.name == "plural" {
 			continue // generated after load; an unused category is empty
 		}
 		if s, ok := f.value.(string); ok && s == "" {
-			return r, fmt.Errorf("%s: CLDR has no %s", loc, f.name)
+			return fmt.Errorf("%s: CLDR has no %s", loc, f.name)
 		}
 		if a, ok := f.value.([]string); ok && slices.Contains(a, "") {
-			return r, fmt.Errorf("%s: CLDR has an empty entry in %s", loc, f.name)
+			return fmt.Errorf("%s: CLDR has an empty entry in %s", loc, f.name)
 		}
 	}
-	return r, nil
+	return nil
 }
 
 type field struct {
@@ -628,19 +658,42 @@ func minutes(hm string) (int, error) {
 }
 
 func usesFlexiblePeriod(r *record) bool {
-	pats := append(append(append([]string{}, r.time[:]...), r.dateTime[:]...), r.skeletons[:]...)
-	for _, p := range pats {
-		quoted := false
-		for _, c := range p {
-			switch {
-			case c == '\'':
-				quoted = !quoted
-			case c == 'B' && !quoted:
-				return true
-			}
+	pats := slices.Concat(r.time[:], r.dateTime[:], r.skeletons[:], r.clocks[:])
+	return slices.ContainsFunc(pats, func(p string) bool { return hasField(p, "B") })
+}
+
+// hasField reports whether pattern p has one of the field letters outside its quotes.
+func hasField(p, letters string) bool {
+	quoted := false
+	for _, c := range p {
+		if c == '\'' {
+			quoted = !quoted
+		} else if !quoted && strings.ContainsRune(letters, c) {
+			return true
 		}
 	}
 	return false
+}
+
+// inheritDayPeriods takes a 12-hour pattern that names no day period, as CLDR
+// has for fr-CM, from the nearest parent whose pattern does.
+func inheritDayPeriods(records []record, locales []string, sup *supplemental) error {
+	byID := map[string]*record{}
+	for i, loc := range locales {
+		byID[strings.ToLower(loc)] = &records[i]
+	}
+	for _, loc := range locales {
+		r := byID[strings.ToLower(loc)]
+		for i := range r.clocks[:2] {
+			named := func(id string) bool { return byID[id] != nil && hasField(byID[id].clocks[i], "abB") }
+			at := slices.IndexFunc(sup.chain(loc), named)
+			if at < 0 {
+				return fmt.Errorf("%s: no day period in %q or a parent's", loc, r.clocks[i])
+			}
+			r.clocks[i] = byID[sup.chain(loc)[at]].clocks[i]
+		}
+	}
+	return nil
 }
 
 type gregorian struct {
@@ -757,6 +810,59 @@ func download(url string) ([]byte, error) {
 	return b, nil
 }
 
+// write writes r as an entry of cldrLocales.
+func (r *record) write(b *bytes.Buffer) error {
+	b.WriteString("\t{\n")
+	for _, f := range r.fields() {
+		if !token.IsIdentifier(f.name) {
+			return fmt.Errorf("field name %q is not an identifier", f.name)
+		}
+		switch v := f.value.(type) {
+		case string:
+			fmt.Fprintf(b, "\t\t%s: %q,\n", f.name, v)
+		case int:
+			fmt.Fprintf(b, "\t\t%s: %d,\n", f.name, v)
+		case []string:
+			fmt.Fprintf(b, "\t\t%s: %s,\n", f.name, strs(v))
+		case []period:
+			writePeriods(b, f.name, v)
+		}
+	}
+	b.WriteString("\t},\n")
+	return nil
+}
+
+func writePeriods(b *bytes.Buffer, name string, periods []period) {
+	if len(periods) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\t\t%s: []dayPeriod{\n", name)
+	for _, p := range periods {
+		fmt.Fprintf(b, "\t\t\t{%d, %d, %q},\n", p.from, p.before, p.name)
+	}
+	b.WriteString("\t\t},\n")
+}
+
+// renderClocks writes the clock patterns apart from the locale records: a few
+// patterns serve every locale.
+func renderClocks(b *bytes.Buffer, locales []string, records []record) {
+	var uniq [][4]string
+	b.WriteString("// cldrClockIndex maps a lower-cased CLDR locale id to its entry in\n// cldrClocks.\nvar cldrClockIndex = map[string]uint8{\n")
+	for i, loc := range locales {
+		n := slices.Index(uniq, records[i].clocks)
+		if n < 0 {
+			n = len(uniq)
+			uniq = append(uniq, records[i].clocks)
+		}
+		fmt.Fprintf(b, "\t%q: %d,\n", strings.ToLower(loc), n)
+	}
+	b.WriteString("}\n\n// cldrClocks holds each distinct set of hms, hm, Hms and Hm patterns once.\nvar cldrClocks = [...][4]string{\n")
+	for _, c := range uniq {
+		fmt.Fprintf(b, "\t%s,\n", strings.TrimPrefix(strs(c[:]), "[4]string"))
+	}
+	b.WriteString("}\n\n")
+}
+
 func render(locales []string, records []record, sup *supplemental, modern map[string]bool) ([]byte, error) {
 	var uniq []record
 	index := map[string]int{}
@@ -776,32 +882,12 @@ func render(locales []string, records []record, sup *supplemental, modern map[st
 	}
 	b.WriteString("}\n\n// cldrLocales holds each distinct locale record once.\nvar cldrLocales = [...]cldrLocale{\n")
 	for _, r := range uniq {
-		b.WriteString("\t{\n")
-		for _, f := range r.fields() {
-			if !token.IsIdentifier(f.name) {
-				return nil, fmt.Errorf("field name %q is not an identifier", f.name)
-			}
-			switch v := f.value.(type) {
-			case string:
-				fmt.Fprintf(&b, "\t\t%s: %q,\n", f.name, v)
-			case int:
-				fmt.Fprintf(&b, "\t\t%s: %d,\n", f.name, v)
-			case []string:
-				fmt.Fprintf(&b, "\t\t%s: %s,\n", f.name, strs(v))
-			case []period:
-				if len(v) == 0 {
-					continue
-				}
-				fmt.Fprintf(&b, "\t\t%s: []dayPeriod{\n", f.name)
-				for _, p := range v {
-					fmt.Fprintf(&b, "\t\t\t{%d, %d, %q},\n", p.from, p.before, p.name)
-				}
-				b.WriteString("\t\t},\n")
-			}
+		if err := r.write(&b); err != nil {
+			return nil, err
 		}
-		b.WriteString("\t},\n")
 	}
 	b.WriteString("}\n\n")
+	renderClocks(&b, locales, records)
 	b.WriteString("// cldrPluralOnly holds the cardinal plural rules of the languages CLDR\n" +
 		"// has rules for but no modern locale, keyed by lower-cased id.\n" +
 		"var cldrPluralOnly = map[string][5]string{\n")
