@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -565,10 +566,7 @@ func (s *Screens) machine(ctx context.Context, sp span, host itel.HostSeries, no
 	if len(cards) > 0 {
 		charts = ui.Grid(ui.GridConfig{Min: "22rem", Gap: ui.GapLG, Fill: true}, cards...)
 	}
-	read := i18nui.TelemetryUTC.Text(ctx, map[string]any{"time": i18n.Time(ctx, l.Time.UTC(), i18n.TimeShort)})
-	if n := now.UTC(); l.Time.UTC().Year() != n.Year() || l.Time.UTC().YearDay() != n.YearDay() {
-		read = i18nui.TelemetryUTC.Text(ctx, map[string]any{"time": i18n.DateTime(ctx, l.Time.UTC(), i18n.DateShort, i18n.TimeShort)})
-	}
+	read := zoned(ctx, l.Time, barTime(ctx, l.Time, now))
 	return ui.Section(ui.SectionConfig{Heading: i18nui.TelemetryMachine.Text(ctx), Description: i18nui.TelemetryMachineSub.Text(ctx, map[string]any{"time": read}), Compact: true, Ctx: ctx},
 		page(strip, charts))
 }
@@ -583,10 +581,7 @@ func (s *Screens) lineOrBarPercentCard(ctx context.Context, sp span, id string, 
 	if finiteCount < 2 {
 		return s.chartCard(ctx, sp, id, title, bars, 100, first, now, percentOf100, 3)
 	}
-	about := sp.bar.Text(ctx)
-	if p := peak(ctx, bars, percentOf100); p != "" {
-		about += " " + p
-	}
+	about := chartAbout(ctx, sp, bars, first, percentOf100)
 	chart := ui.LineChart(ui.LineChartConfig{
 		Ctx:        ctx,
 		Width:      chartWidth,
@@ -646,9 +641,9 @@ func (s *Screens) charts(ctx context.Context, sp span, points, prevPoints []itel
 	return ui.Grid(ui.GridConfig{Min: "26rem", Gap: ui.GapLG}, cards...)
 }
 
-func chartAbout(ctx context.Context, sp span, bars []ui.BarChartBar, fig func(context.Context, float64) string) string {
+func chartAbout(ctx context.Context, sp span, bars []ui.BarChartBar, first time.Time, fig func(context.Context, float64) string) string {
 	about := sp.bar.Text(ctx)
-	if pk := peak(ctx, bars, fig); pk != "" {
+	if pk := peak(ctx, sp, bars, first, fig); pk != "" {
 		about += " " + pk
 	}
 	return about
@@ -673,7 +668,7 @@ func (s *Screens) requestsChartCard(ctx context.Context, sp span, d chartSeriesD
 		Ctx: ctx, Width: chartWidth, Height: chartHeight, FullWidth: true, ShowAxis: true, ShowLegend: len(series) > 1,
 		Markers: markers, LabelledBy: "telemetry-chart-requests-title", Series: series,
 	})
-	return s.wrapChartCard(ctx, "telemetry-chart-requests", i18nui.TelemetryChartRequests, chartAbout(ctx, sp, d.reqBars, wholeCount), chart, first, now, 2)
+	return s.wrapChartCard(ctx, "telemetry-chart-requests", i18nui.TelemetryChartRequests, chartAbout(ctx, sp, d.reqBars, first, wholeCount), chart, first, now, 2)
 }
 
 func (s *Screens) failedChartCard(ctx context.Context, sp span, d chartSeriesData, markers []ui.ChartMarker, first, now time.Time) render.HTML {
@@ -685,7 +680,7 @@ func (s *Screens) failedChartCard(ctx context.Context, sp span, d chartSeriesDat
 		Ctx: ctx, Width: chartWidth, Height: chartHeight, FullWidth: true, ShowAxis: true, ShowLegend: len(series) > 1,
 		Markers: markers, LabelledBy: "telemetry-chart-failed-title", Series: series,
 	})
-	return s.wrapChartCard(ctx, "telemetry-chart-failed", i18nui.TelemetryChartFailed, chartAbout(ctx, sp, d.failBars, wholeCount), chart, first, now, 2)
+	return s.wrapChartCard(ctx, "telemetry-chart-failed", i18nui.TelemetryChartFailed, chartAbout(ctx, sp, d.failBars, first, wholeCount), chart, first, now, 2)
 }
 
 func (s *Screens) latencyChartCard(ctx context.Context, sp span, d chartSeriesData, markers []ui.ChartMarker, first, now time.Time) render.HTML {
@@ -703,7 +698,7 @@ func (s *Screens) latencyChartCard(ctx context.Context, sp span, d chartSeriesDa
 		Markers: markers, Reference: slowRef, LabelledBy: "telemetry-chart-p95-title", Series: series,
 		FormatY: func(v float64) string { return millisText(ctx, v) },
 	})
-	return s.wrapChartCard(ctx, "telemetry-chart-p95", i18nui.TelemetryChartP95, chartAbout(ctx, sp, d.p95Bars, millisText), chart, first, now, 2)
+	return s.wrapChartCard(ctx, "telemetry-chart-p95", i18nui.TelemetryChartP95, chartAbout(ctx, sp, d.p95Bars, first, millisText), chart, first, now, 2)
 }
 
 func (s *Screens) usersChartCard(ctx context.Context, sp span, releases []itel.ReleaseMarker, vis itel.VisitorSummary, visPoints []itel.VisitorPoint, now time.Time) render.HTML {
@@ -729,7 +724,7 @@ func (s *Screens) usersChartCard(ctx context.Context, sp span, releases []itel.R
 		uParts = append(uParts, prog)
 	}
 	return ui.Card(ui.CardConfig{
-		Heading: i18nui.TelemetryChartUsers.Text(ctx), Description: chartAbout(ctx, sp, uBars, wholeCount),
+		Heading: i18nui.TelemetryChartUsers.Text(ctx), Description: chartAbout(ctx, sp, uBars, uFirst, wholeCount),
 		ID: "telemetry-chart-users", HeadingLevel: 2,
 	}, ui.Stack(ui.StackConfig{Gap: ui.GapSM}, uParts...))
 }
@@ -972,16 +967,30 @@ func failedShareBadge(ctx context.Context, n, of int64) render.HTML {
 }
 
 func barTime(ctx context.Context, t, now time.Time) string {
-	u, n := t.UTC(), now.UTC()
-	if u.Year() == n.Year() && u.YearDay() == n.YearDay() {
-		return i18n.Time(ctx, u, i18n.TimeShort)
+	if sameDay(ctx, t, now) {
+		return i18n.Time(ctx, browserzone.In(ctx, t), i18n.TimeShort)
 	}
-	return i18n.DateTime(ctx, u, i18n.DateShort, i18n.TimeShort)
+	return i18n.DateTime(ctx, browserzone.In(ctx, t), i18n.DateShort, i18n.TimeShort)
+}
+
+// sameDay reports whether a and b fall on one day where the reader sees times.
+func sameDay(ctx context.Context, a, b time.Time) bool {
+	a, b = browserzone.In(ctx, a), browserzone.In(ctx, b)
+	return a.Year() == b.Year() && a.YearDay() == b.YearDay()
+}
+
+// zoned adds the zone the reader sees t in to text.
+func zoned(ctx context.Context, t time.Time, text string) string {
+	return i18nui.TelemetryZoned.Text(ctx, map[string]any{"time": text, "zone": zoneName(ctx, t)})
+}
+
+func zoneName(ctx context.Context, t time.Time) string {
+	return i18n.ZoneName(ctx, browserzone.In(ctx, t))
 }
 
 func percentOf100(ctx context.Context, v float64) string { return i18n.Percent(ctx, v/100) }
 
-func peak(ctx context.Context, bars []ui.BarChartBar, figure func(context.Context, float64) string) string {
+func peak(ctx context.Context, sp span, bars []ui.BarChartBar, first time.Time, figure func(context.Context, float64) string) string {
 	at := -1
 	for i, b := range bars {
 		if b.Value > 0 && (at < 0 || b.Value >= bars[at].Value) {
@@ -991,14 +1000,11 @@ func peak(ctx context.Context, bars []ui.BarChartBar, figure func(context.Contex
 	if at < 0 {
 		return ""
 	}
-	return i18nui.TelemetryChartPeak.Text(ctx, map[string]any{"value": figure(ctx, bars[at].Value), "time": bars[at].Label})
+	return i18nui.TelemetryChartPeak.Text(ctx, map[string]any{"value": figure(ctx, bars[at].Value), "time": bars[at].Label, "zone": zoneName(ctx, first.Add(time.Duration(at)*sp.step))})
 }
 
 func (s *Screens) chartCard(ctx context.Context, sp span, id string, title i18n.Phrase, bars []ui.BarChartBar, top float64, first, now time.Time, figure func(context.Context, float64) string, level int) render.HTML {
-	about := sp.bar.Text(ctx)
-	if p := peak(ctx, bars, figure); p != "" {
-		about += " " + p
-	}
+	about := chartAbout(ctx, sp, bars, first, figure)
 	chart := ui.BarChart(ui.BarChartConfig{Ctx: ctx, Bars: bars, Width: chartWidth, Height: chartHeight, ShowAxis: true, HideValues: true, Max: top, LabelledBy: id + "-title"})
 	return s.wrapChartCard(ctx, id, title, about, chart, first, now, level)
 }
@@ -1010,15 +1016,15 @@ func (s *Screens) wrapChartCard(ctx context.Context, id string, title i18n.Phras
 
 func (s *Screens) chartTimeRange(ctx context.Context, first, now time.Time) render.HTML {
 	end := func(t time.Time, zone bool) render.HTML {
-		u := t.UTC()
-		text := i18n.Time(ctx, u, i18n.TimeShort)
-		if f, n := first.UTC(), now.UTC(); !zone && (f.Year() != n.Year() || f.YearDay() != n.YearDay()) {
-			text = i18n.DateTime(ctx, u, i18n.DateShort, i18n.TimeShort)
+		at := browserzone.In(ctx, t)
+		text := i18n.Time(ctx, at, i18n.TimeShort)
+		if !zone && !sameDay(ctx, first, now) {
+			text = i18n.DateTime(ctx, at, i18n.DateShort, i18n.TimeShort)
 		}
-		if zone {
-			text = i18nui.TelemetryUTC.Text(ctx, map[string]any{"time": text})
+		if zone || zoneName(ctx, first) != zoneName(ctx, now) {
+			text = zoned(ctx, t, text)
 		}
-		return ui.Muted(html.Time(html.TimeConfig{Datetime: u.Format(time.RFC3339)}, render.Text(text)))
+		return ui.Muted(html.Time(html.TimeConfig{Datetime: t.UTC().Format(time.RFC3339)}, render.Text(text)))
 	}
 	return ui.Cluster(ui.ClusterConfig{Justify: ui.JustifyBetween, NoWrap: true}, end(first, false), end(now, true))
 }

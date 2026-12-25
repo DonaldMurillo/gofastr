@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/telemetry"
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
+	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -25,6 +26,9 @@ type Config struct {
 	Path string
 	// Authorize admits a caller to the screens.
 	Authorize func(ctx context.Context) bool
+	// Time is how the screens write times for a reader who chose nothing. The zero value is their
+	// browser's zone and their locale's clock.
+	Time browserzone.Display
 }
 
 // Plugin mounts the screens on the app's UI host.
@@ -49,8 +53,8 @@ func (p *Plugin) Init(app *framework.App) error {
 	screens.Live = func(list string) string { return path + "/_rows/" + list }
 	screens.TriageURL = path + "/_triage"
 	allowed := func(ctx context.Context) bool { return p.cfg.Authorize(ctx) }
-	host.App.Router.ScreenGroup(buildScreenGroup(path, screens, allowed))
-	mountTelemetryRoutes(app, path, screens, allowed)
+	host.App.Router.ScreenGroup(buildScreenGroup(path, screens, allowed, p.cfg.Time))
+	mountTelemetryRoutes(app, path, screens, allowed, p.cfg.Time)
 	return nil
 }
 
@@ -76,7 +80,7 @@ func (p *Plugin) validateInit(app *framework.App) (string, *uihost.UIHost, error
 	return "", nil, errors.New("telemetryui: the screens render through the app's UI host; mount one first (framework.NewUIHostApp or uihost.New)")
 }
 
-func buildScreenGroup(path string, screens *Screens, allowed func(context.Context) bool) *appui.ScreenGroup {
+func buildScreenGroup(path string, screens *Screens, allowed func(context.Context) bool, times browserzone.Display) *appui.ScreenGroup {
 	policy := appui.PolicyFunc(func(ctx context.Context) appui.Decision {
 		if allowed(ctx) {
 			return decide.Allow()
@@ -96,7 +100,7 @@ func buildScreenGroup(path string, screens *Screens, allowed func(context.Contex
 		if name == nil {
 			name = func(ctx context.Context) string { return title.Text(ctx) }
 		}
-		group.Screen(appui.NewScreen(at, &screen{allowed: allowed, name: name, draw: draw}).
+		group.Screen(appui.NewScreen(at, &screen{allowed: allowed, name: name, draw: draw, times: times}).
 			WithTitle(title.Text(context.Background())).
 			WithNoScreenCache(), nil)
 	}
@@ -107,7 +111,7 @@ func buildScreenGroup(path string, screens *Screens, allowed func(context.Contex
 	return group
 }
 
-func mountTelemetryRoutes(app *framework.App, path string, screens *Screens, allowed func(context.Context) bool) {
+func mountTelemetryRoutes(app *framework.App, path string, screens *Screens, allowed func(context.Context) bool, times browserzone.Display) {
 	rows := func(draw func(context.Context) render.HTML) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := appui.WithRequest(r.Context(), r)
@@ -117,7 +121,8 @@ func mountTelemetryRoutes(app *framework.App, path string, screens *Screens, all
 				return
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(draw(ctx)))
+			ctx = browserzone.With(ctx, times)
+			_, _ = w.Write([]byte(render.Join(draw(ctx), browserzone.Follow(ctx))))
 		})
 	}
 	app.Router().Get(path+"/_rows/overview", rows(screens.OverviewRows))
@@ -148,6 +153,7 @@ type screen struct {
 	allowed func(context.Context) bool
 	name    func(context.Context) string
 	draw    func(context.Context) render.HTML
+	times   browserzone.Display
 }
 
 // ScreenTitle names the page in the caller's language.
@@ -158,5 +164,6 @@ func (s *screen) RenderCtx(ctx context.Context) render.HTML {
 	if !s.allowed(ctx) {
 		return ""
 	}
-	return s.draw(ctx)
+	ctx = browserzone.With(ctx, s.times)
+	return render.Join(s.draw(ctx), browserzone.Follow(ctx))
 }

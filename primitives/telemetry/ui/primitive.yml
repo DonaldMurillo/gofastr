@@ -19,3 +19,8 @@ invariants:
     rule: Only the newest page of a range no wider than a day, with nothing narrowing it, refetches its rows on a timer.
     enforced_by:
       - test: battery/telemetry/telemetryui.TestOnlyAShortReadRefreshesItself
+  - id: times-in-the-readers-zone
+    rule: The request and log screens and their rows routes write times in the zone and clock browserzone.With settles from the reader's choice and Config.Time, and name the zone, both ends of a range when the clocks changed in between.
+    enforced_by:
+      - test: battery/telemetry/telemetryui.TestTimesFollowTheReadersChoice
+      - test: battery/telemetry/telemetryui.TestTimesAcrossAClockChange

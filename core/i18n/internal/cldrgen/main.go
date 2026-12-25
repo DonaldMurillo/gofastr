@@ -36,6 +36,8 @@ const (
 
 var skeletons = []string{"yMMM", "MMMd", "MMMEd", "yMMMM"}
 
+var clocks = []string{"hms", "hm", "Hms", "Hm"}
+
 var weekdays = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 
 var pluralCategories = []string{"zero", "one", "two", "few", "many"}
@@ -105,6 +107,9 @@ func loadRecords(cache string, locales []string) ([]record, error) {
 }
 
 func addSupplementalRecords(records []record, locales []string, sup *supplemental) (map[string]bool, error) {
+	if err := inheritDayPeriods(records, locales, sup); err != nil {
+		return nil, err
+	}
 	modern := map[string]bool{}
 	for i, loc := range locales {
 		modern[strings.ToLower(loc)] = true
@@ -165,6 +170,7 @@ func writeTables(cache string, locales []string, records []record, sup *suppleme
 type record struct {
 	date, time, dateTime [4]string // full, long, medium, short
 	skeletons            [4]string // yMMM, MMMd, MMMEd, yMMMM
+	clocks               [4]string // hms, hm, Hms, Hm
 	months, monthsAbbr   [12]string
 	monthsStandalone     [12]string
 	monthsStandaloneAbbr [12]string
@@ -193,7 +199,13 @@ type period struct {
 
 func load(cache, loc string) (record, error) {
 	var r record
+	if err := errors.Join(r.loadDates(cache, loc), r.loadZones(cache, loc), r.loadLists(cache, loc), r.loadNumbers(cache, loc)); err != nil {
+		return r, err
+	}
+	return r, r.checkComplete(loc)
+}
 
+func (r *record) loadDates(cache, loc string) error {
 	var dates map[string]map[string]struct {
 		Dates struct {
 			Calendars struct {
@@ -202,7 +214,7 @@ func load(cache, loc string) (record, error) {
 		} `json:"dates"`
 	}
 	if err := fetchJSON(cache, "cldr-dates-full/main/"+loc+"/ca-gregorian.json", &dates); err != nil {
-		return r, err
+		return err
 	}
 	g := dates["main"][loc].Dates.Calendars.Gregorian
 	for i, l := range []string{"full", "long", "medium", "short"} {
@@ -213,6 +225,9 @@ func load(cache, loc string) (record, error) {
 	avail := g.DateTimeFormats.available()
 	for i, s := range skeletons {
 		r.skeletons[i] = avail[s]
+	}
+	for i, s := range clocks {
+		r.clocks[i] = avail[s]
 	}
 	for m := range 12 {
 		k := strconv.Itoa(m + 1)
@@ -229,7 +244,10 @@ func load(cache, loc string) (record, error) {
 	r.pm = g.DayPeriods.Format.Abbreviated["pm"]
 	r.periodNames = g.DayPeriods.Format.Abbreviated
 	r.eras = [2]string{g.Eras.EraAbbr["0"], g.Eras.EraAbbr["1"]}
+	return nil
+}
 
+func (r *record) loadZones(cache, loc string) error {
 	var zones map[string]map[string]struct {
 		Dates struct {
 			TimeZoneNames struct {
@@ -240,38 +258,44 @@ func load(cache, loc string) (record, error) {
 		} `json:"dates"`
 	}
 	if err := fetchJSON(cache, "cldr-dates-full/main/"+loc+"/timeZoneNames.json", &zones); err != nil {
-		return r, err
+		return err
 	}
 	tz := zones["main"][loc].Dates.TimeZoneNames
 	r.gmt, r.gmtZero, r.hour = tz.GMTFormat, tz.GMTZeroFormat, tz.HourFormat
+	return nil
+}
 
+func (r *record) loadLists(cache, loc string) error {
 	var lists map[string]map[string]struct {
 		ListPatterns map[string]map[string]string `json:"listPatterns"`
 	}
 	if err := fetchJSON(cache, "cldr-misc-full/main/"+loc+"/listPatterns.json", &lists); err != nil {
-		return r, err
+		return err
 	}
 	lp := lists["main"][loc].ListPatterns
 	r.and = listParts(lp["listPattern-type-standard"])
 	r.or = listParts(lp["listPattern-type-or"])
+	return nil
+}
 
+func (r *record) loadNumbers(cache, loc string) error {
 	var nums map[string]map[string]struct {
 		Numbers map[string]json.RawMessage `json:"numbers"`
 	}
 	if err := fetchJSON(cache, "cldr-numbers-full/main/"+loc+"/numbers.json", &nums); err != nil {
-		return r, err
+		return err
 	}
 	n := nums["main"][loc].Numbers
 	if err := json.Unmarshal(n["defaultNumberingSystem"], &r.numbering); err != nil {
-		return r, fmt.Errorf("%s: numbering system: %w", loc, err)
+		return fmt.Errorf("%s: numbering system: %w", loc, err)
 	}
 	var minGrouping string
 	if err := json.Unmarshal(n["minimumGroupingDigits"], &minGrouping); err != nil {
-		return r, fmt.Errorf("%s: minimum grouping digits: %w", loc, err)
+		return fmt.Errorf("%s: minimum grouping digits: %w", loc, err)
 	}
 	mg, err := strconv.Atoi(minGrouping)
 	if err != nil || mg < 1 || mg > 4 {
-		return r, fmt.Errorf("%s: minimum grouping digits %q", loc, minGrouping)
+		return fmt.Errorf("%s: minimum grouping digits %q", loc, minGrouping)
 	}
 	r.minGrouping = mg
 	var sym struct {
@@ -282,7 +306,7 @@ func load(cache, loc string) (record, error) {
 		NaN         string `json:"nan"`
 	}
 	if err := json.Unmarshal(n["symbols-numberSystem-"+r.numbering], &sym); err != nil {
-		return r, fmt.Errorf("%s: symbols: %w", loc, err)
+		return fmt.Errorf("%s: symbols: %w", loc, err)
 	}
 	r.decimal, r.group, r.minus, r.percentSign = sym.Decimal, sym.Group, sym.MinusSign, sym.PercentSign
 	r.nan = sym.NaN
@@ -299,23 +323,29 @@ func load(cache, loc string) (record, error) {
 	} {
 		standard.Standard = ""
 		if err := json.Unmarshal(n[f.key+"-numberSystem-"+r.numbering], &standard); err != nil {
-			return r, fmt.Errorf("%s: %s: %w", loc, f.key, err)
+			return fmt.Errorf("%s: %s: %w", loc, f.key, err)
 		}
 		*f.dst = standard.Standard
 	}
+	return nil
+}
 
+func (r *record) checkComplete(loc string) error {
+	if slices.Contains(r.clocks[:], "") {
+		return fmt.Errorf("%s: CLDR has an empty entry in clocks", loc)
+	}
 	for _, f := range r.fields() {
 		if f.name == "plural" {
 			continue // generated after load; an unused category is empty
 		}
 		if s, ok := f.value.(string); ok && s == "" {
-			return r, fmt.Errorf("%s: CLDR has no %s", loc, f.name)
+			return fmt.Errorf("%s: CLDR has no %s", loc, f.name)
 		}
 		if a, ok := f.value.([]string); ok && slices.Contains(a, "") {
-			return r, fmt.Errorf("%s: CLDR has an empty entry in %s", loc, f.name)
+			return fmt.Errorf("%s: CLDR has an empty entry in %s", loc, f.name)
 		}
 	}
-	return r, nil
+	return nil
 }
 
 type field struct {
@@ -639,19 +669,42 @@ func minutes(hm string) (int, error) {
 }
 
 func usesFlexiblePeriod(r *record) bool {
-	pats := append(append(append([]string{}, r.time[:]...), r.dateTime[:]...), r.skeletons[:]...)
-	for _, p := range pats {
-		quoted := false
-		for _, c := range p {
-			switch {
-			case c == '\'':
-				quoted = !quoted
-			case c == 'B' && !quoted:
-				return true
-			}
+	pats := slices.Concat(r.time[:], r.dateTime[:], r.skeletons[:], r.clocks[:])
+	return slices.ContainsFunc(pats, func(p string) bool { return hasField(p, "B") })
+}
+
+// hasField reports whether pattern p has one of the field letters outside its quotes.
+func hasField(p, letters string) bool {
+	quoted := false
+	for _, c := range p {
+		if c == '\'' {
+			quoted = !quoted
+		} else if !quoted && strings.ContainsRune(letters, c) {
+			return true
 		}
 	}
 	return false
+}
+
+// inheritDayPeriods takes a 12-hour pattern that names no day period, as CLDR
+// has for fr-CM, from the nearest parent whose pattern does.
+func inheritDayPeriods(records []record, locales []string, sup *supplemental) error {
+	byID := map[string]*record{}
+	for i, loc := range locales {
+		byID[strings.ToLower(loc)] = &records[i]
+	}
+	for _, loc := range locales {
+		r := byID[strings.ToLower(loc)]
+		for i := range r.clocks[:2] {
+			named := func(id string) bool { return byID[id] != nil && hasField(byID[id].clocks[i], "abB") }
+			at := slices.IndexFunc(sup.chain(loc), named)
+			if at < 0 {
+				return fmt.Errorf("%s: no day period in %q or a parent's", loc, r.clocks[i])
+			}
+			r.clocks[i] = byID[sup.chain(loc)[at]].clocks[i]
+		}
+	}
+	return nil
 }
 
 type gregorian struct {
