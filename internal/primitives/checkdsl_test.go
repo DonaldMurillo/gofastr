@@ -623,3 +623,170 @@ func (s *S) Do() { s.write(); s.mu.Lock(); s.mu.Unlock() }`,
 		})
 	}
 }
+
+func TestCheckDSLAdversarialRound2(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	cases := []struct {
+		name     string
+		expr     string
+		files    map[string]string
+		wantFail bool
+	}{
+		{
+			name: "type-switch-case-pointer-target",
+			expr: "forbid_type_assert(Secret)",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Secret struct{}
+func Bad(x any) {
+	switch x.(type) {
+	case *Secret:
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "type-switch-multi-case-target",
+			expr: "forbid_type_assert(Secret)",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Secret struct{}
+func Bad(x any) {
+	switch x.(type) {
+	case int, *Secret:
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "type-assert-target-type",
+			expr: "forbid_type_assert(Secret)",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Secret struct{}
+func Bad(x any) { _ = x.(*Secret) }`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-if-else-mutually-exclusive",
+			expr: "call_order(first < second) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Bad(cond bool) {
+	if cond {
+		first()
+	} else {
+		second()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-early-return-branch-only",
+			expr: "call_order(first < second) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Bad(cond bool) {
+	if cond {
+		first()
+		return
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-conditional-without-else",
+			expr: "call_order(first < second) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Bad(cond bool) {
+	if cond {
+		first()
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-loop-only-first",
+			expr: "call_order(first < second) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Bad(cond bool) {
+	for cond {
+		first()
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-both-branches-dominate-ok",
+			expr: "call_order(first < second) func=Good",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Good(cond bool) {
+	if cond {
+		first()
+	} else {
+		first()
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-if-init-dominates-ok",
+			expr: "call_order(first < second) func=Good",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() error { return nil }
+func second() {}
+func Good(ready bool) {
+	if !ready {
+		return
+	}
+	if err := first(); err != nil {
+		return
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-early-return-other-branch-ok",
+			expr: "call_order(first < second) func=Good",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Good(cond bool) {
+	if cond {
+		return
+	} else {
+		first()
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name:     "forbid-pattern-crlf-dollar-anchor",
+			expr:     `forbid_pattern("danger;$") in pkg/a/`,
+			files:    map[string]string{"pkg/a/app.ts": "const x = danger;\r\n"},
+			wantFail: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := evalSpecOnMap(t, tc.files, tc.expr, scope)
+			if tc.wantFail && len(got) == 0 {
+				t.Fatalf("%s unexpectedly passed %q", tc.name, tc.expr)
+			}
+			if !tc.wantFail && len(got) != 0 {
+				t.Fatalf("%s unexpectedly failed %q: %v", tc.name, tc.expr, got)
+			}
+		})
+	}
+}

@@ -279,12 +279,23 @@ type WorkPlan struct {
 
 var (
 	reWorkReadOnly = regexp.MustCompile(`(?i)\b(read-only question|change no file|is that an oversight|why does|explain why)\b`)
-	reWorkPath     = regexp.MustCompile(`\b((?:[a-zA-Z0-9_.-]+/)+[a-zA-Z0-9_.*-]+)\b`)
+	reChangeNoFile = regexp.MustCompile(`(?i)\bchange no file\b`)
+	reWorkEditCmd  = regexp.MustCompile(`(?i)(?:^|[.!?;]\s*|\b(?:and|then|also|please)\s+)(?:add|implement|change|modify|update|refactor|write|create|remove|delete|import|rename|move|replace|fix|make|put|insert|inject|use|switch|convert|enable|disable)\b`)
+	reWorkPath     = regexp.MustCompile(`\b((?:[a-zA-Z0-9_.-]+/)+[a-zA-Z0-9_.*-]*)`)
+	reWorkRootFile = regexp.MustCompile(`\b([A-Za-z0-9_.-]+\.[A-Za-z0-9]+)\b`)
 	reWorkQualSym  = regexp.MustCompile(`\b([A-Za-z][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)\b`)
 	reWorkCamelSym = regexp.MustCompile(`\b([a-z]+[A-Z][A-Za-z0-9_]+|[A-Z][a-z]+[A-Z][A-Za-z0-9_]+)\b`)
 	reWorkSnakeSym = regexp.MustCompile(`\b([a-z][a-z0-9]*_[a-z0-9_]+)\b`)
 	reWorkWord     = regexp.MustCompile(`[a-z0-9_]{3,}`)
 )
+
+func isReadOnlyPrompt(prompt string) bool {
+	if !reWorkReadOnly.MatchString(prompt) {
+		return false
+	}
+	cleaned := reChangeNoFile.ReplaceAllString(prompt, "")
+	return !reWorkEditCmd.MatchString(cleaned)
+}
 
 // PlanWork builds a Pass-1 WorkIntentGraph for a plain-English coding task.
 func (c *Registry) PlanWork(prompt string, idx *SymbolIndex) WorkPlan {
@@ -293,7 +304,7 @@ func (c *Registry) PlanWork(prompt string, idx *SymbolIndex) WorkPlan {
 	}
 	g := NewIntentGraph(prompt)
 	plan := WorkPlan{Prompt: prompt, Graph: g}
-	if reWorkReadOnly.MatchString(prompt) {
+	if isReadOnlyPrompt(prompt) {
 		g.Envelope.ReadOnly = true
 		plan.Envelope.ReadOnly = true
 	}
@@ -304,7 +315,9 @@ func (c *Registry) PlanWork(prompt string, idx *SymbolIndex) WorkPlan {
 	matchedFiles := expandGroundedSourceFiles(plan.GroundedPaths, idx, c.languages)
 	owners, northStars := c.collectWorkOwners(matchedFiles, g)
 	c.applyWorkConcepts(prompt, idx, &plan, owners, northStars, g)
-	c.detectImportBanConflicts(plan.GroundedPaths, idx, &plan, g)
+	if !g.Envelope.ReadOnly {
+		c.detectImportBanConflicts(plan.GroundedPaths, idx, &plan, g)
+	}
 	c.discoverSiblingSymbols(syms, symFiles, idx, &plan, g)
 	c.collectWorkObligations(matchedFiles, owners, prompt, syms, &plan, g)
 
@@ -344,9 +357,79 @@ func (c *Registry) groundPromptPaths(prompt string, idx *SymbolIndex) map[string
 			paths[p] = true
 		}
 	}
+	addRootLevelPromptFiles(prompt, idx, paths)
+	c.addImportRulePromptDirs(prompt, idx, paths)
 	c.addPromptPrimitivePaths(prompt, idx, paths)
 	applyPathAliases(prompt, c.config.pathAliases, idx, paths)
 	return paths
+}
+
+func (c *Registry) addImportRulePromptDirs(prompt string, idx *SymbolIndex, paths map[string]bool) {
+	toks := standalonePromptTokens(prompt)
+	dirs := groundedDirs(sortedMapKeys(paths), idx)
+	for _, p := range c.Primitives {
+		for _, rule := range p.Imports {
+			groundImportRuleSingleDirs(rule, dirs, toks, idx, paths)
+		}
+	}
+}
+
+func groundImportRuleSingleDirs(rule ImportRule, dirs, toks map[string]bool, idx *SymbolIndex, paths map[string]bool) {
+	deny := path.Clean(rule.Deny)
+	if !importRuleDirHit(deny, dirs, toks, idx) {
+		return
+	}
+	for _, from := range rule.From {
+		fv := path.Clean(from.Value)
+		if !importRuleDirHit(fv, dirs, toks, idx) {
+			continue
+		}
+		if !strings.Contains(deny, "/") && idx.Dirs[deny] {
+			paths[deny] = true
+		}
+		if !strings.Contains(fv, "/") && idx.Dirs[fv] {
+			paths[fv] = true
+		}
+	}
+}
+
+func importRuleDirHit(dir string, dirs, toks map[string]bool, idx *SymbolIndex) bool {
+	return dirs[dir] || (!strings.Contains(dir, "/") && toks[dir] && idx.Dirs[dir])
+}
+
+func standalonePromptTokens(prompt string) map[string]bool {
+	out := map[string]bool{}
+	for _, raw := range strings.FieldsFunc(prompt, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-' && r != '/' && r != '.'
+	}) {
+		tok := strings.Trim(raw, ".,;:'\"!?")
+		if tok != "" && !strings.Contains(tok, "/") {
+			out[tok] = true
+		}
+	}
+	return out
+}
+
+func addRootLevelPromptFiles(prompt string, idx *SymbolIndex, paths map[string]bool) {
+	for _, loc := range reWorkRootFile.FindAllStringSubmatchIndex(prompt, -1) {
+		if isNestedPathSegment(prompt, loc[2]) {
+			continue
+		}
+		p := strings.TrimRight(prompt[loc[2]:loc[3]], ".")
+		if idx.Files[p] {
+			paths[p] = true
+		}
+	}
+}
+
+func isNestedPathSegment(prompt string, start int) bool {
+	if start == 0 || prompt[start-1] != '/' {
+		return false
+	}
+	if start >= 2 && prompt[start-2] == '.' && (start == 2 || (!isIdentByte(prompt[start-3]) && prompt[start-3] != '/' && prompt[start-3] != '.')) {
+		return false
+	}
+	return true
 }
 
 func applyPathAliases(prompt string, aliases []PathAlias, idx *SymbolIndex, paths map[string]bool) {
@@ -469,7 +552,10 @@ func (c *Registry) collectWorkOwners(files []string, g *IntentGraph) (map[string
 	return owners, northStars
 }
 
-var reNegationCue = regexp.MustCompile(`(?i)\b(no|not|never|without|remove|forbid|prevent|audit|avoid|strip|eliminate|drop|ban|disallow)\b`)
+var (
+	reNegationCue = regexp.MustCompile(`(?i)\b(no|not|never|without|remove|forbid|prevent|audit|avoid|strip|eliminate|drop|ban|disallow)\b`)
+	reClauseBreak = regexp.MustCompile(`(?i)(?:,\s*(?:and|but|then)\b|\b(?:but|however)\b)`)
+)
 
 func isNegatedMatch(prompt string, loc []int) bool {
 	if len(loc) < 2 || loc[0] <= 0 {
@@ -477,11 +563,17 @@ func isNegatedMatch(prompt string, loc []int) bool {
 	}
 	start := max(0, loc[0]-40)
 	prefix := prompt[start:loc[0]]
+	if cut := strings.LastIndexAny(prefix, ".!?;:\n"); cut >= 0 {
+		prefix = prefix[cut+1:]
+	}
+	if locs := reClauseBreak.FindAllStringIndex(prefix, -1); len(locs) > 0 {
+		prefix = prefix[locs[len(locs)-1][1]:]
+	}
 	return reNegationCue.MatchString(prefix)
 }
 
 func (c *Registry) applyWorkConcepts(prompt string, idx *SymbolIndex, plan *WorkPlan, owners map[string]*Primitive, northStars map[string]bool, g *IntentGraph) {
-	seenRule := map[string]bool{}
+	seenRule := map[string]int{}
 	for i := range c.config.concepts {
 		cr := c.config.concepts[i]
 		re := cr.compiledRegex()
@@ -496,16 +588,78 @@ func (c *Registry) applyWorkConcepts(prompt string, idx *SymbolIndex, plan *Work
 		g.Envelope.Surfaces = appendUniqueSortedStr(g.Envelope.Surfaces, cr.Surface)
 		c.addHintOwners(cr.Primitives, owners, northStars)
 		c.addHintPaths(cr.Paths, idx, owners, northStars)
-		if cr.Rule == "" || seenRule[cr.Rule] || g.Envelope.ReadOnly {
+		if cr.Rule == "" || g.Envelope.ReadOnly {
 			continue
 		}
-		seenRule[cr.Rule] = true
-		effective := cr
-		if effective.Severity == "block" && isNegatedMatch(prompt, loc) {
-			effective.Severity = "guard"
-		}
-		c.recordConceptConflict(effective, plan, g)
+		effective := resolveConceptSeverity(cr, prompt, loc)
+		c.upsertConceptConflict(effective, seenRule, plan, g)
 	}
+}
+
+func resolveConceptSeverity(cr ConceptRule, prompt string, loc []int) ConceptRule {
+	if cr.Severity == "" {
+		cr.Severity = "guard"
+	}
+	if cr.Severity == "block" && isNegatedMatch(prompt, loc) {
+		cr.Severity = "guard"
+	}
+	return cr
+}
+
+func (c *Registry) upsertConceptConflict(cr ConceptRule, seenRule map[string]int, plan *WorkPlan, g *IntentGraph) {
+	if prevIdx, ok := seenRule[cr.Rule]; ok {
+		if plan.Conflicts[prevIdx].Severity == "block" || cr.Severity != "block" {
+			return
+		}
+		plan.Conflicts[prevIdx].Severity = "block"
+		if cr.Instead != "" {
+			plan.Conflicts[prevIdx].Instead = cr.Instead
+		}
+		c.syncConflictGraph(cr.Rule, plan.Conflicts[prevIdx].Message, "block", g)
+		return
+	}
+	seenRule[cr.Rule] = len(plan.Conflicts)
+	msg := cr.Rule
+	if inv := c.Invariant(nil, cr.Rule); inv != nil {
+		msg = inv.Rule
+	}
+	plan.Conflicts = append(plan.Conflicts, WorkConflict{
+		Kind:     "hard_rule",
+		RuleID:   cr.Rule,
+		Severity: cr.Severity,
+		Message:  msg,
+		Instead:  cr.Instead,
+	})
+	c.syncConflictGraph(cr.Rule, msg, cr.Severity, g)
+}
+
+func (c *Registry) syncConflictGraph(ruleID, msg, sev string, g *IntentGraph) {
+	st := StatusGuarded
+	edge := EdgeGuards
+	if sev == "block" {
+		st = StatusBlocked
+		edge = EdgeBlocks
+		g.Envelope.Safety = appendUniqueSortedStr(g.Envelope.Safety, "hard_rule_conflict")
+	}
+	nid := "conflict:" + ruleID
+	g.AddNode(&GraphNode{ID: nid, Kind: NodeConflict, Status: st, Label: ruleID, Detail: msg})
+	if sev == "block" {
+		replaceGraphEdge(g, nid, g.RootID, EdgeGuards, EdgeBlocks, sev)
+		return
+	}
+	g.AddEdge(nid, g.RootID, edge, sev)
+}
+
+func replaceGraphEdge(g *IntentGraph, from, to string, oldKind, newKind EdgeKind, label string) {
+	for i := range g.Edges {
+		if g.Edges[i].From == from && g.Edges[i].To == to && g.Edges[i].Kind == oldKind {
+			delete(g.edgeSeen, g.Edges[i])
+			g.Edges[i] = GraphEdge{From: from, To: to, Kind: newKind, Label: label}
+			g.edgeSeen[g.Edges[i]] = true
+			return
+		}
+	}
+	g.AddEdge(from, to, newKind, label)
 }
 
 func (c *Registry) addHintPaths(rawPaths []string, idx *SymbolIndex, owners map[string]*Primitive, northStars map[string]bool) {
@@ -534,34 +688,6 @@ func (c *Registry) addHintOwners(hints []string, owners map[string]*Primitive, n
 			northStars[ns.ID] = true
 		}
 	}
-}
-
-func (c *Registry) recordConceptConflict(cr ConceptRule, plan *WorkPlan, g *IntentGraph) {
-	msg := cr.Rule
-	if inv := c.Invariant(nil, cr.Rule); inv != nil {
-		msg = inv.Rule
-	}
-	sev := cr.Severity
-	if sev == "" {
-		sev = "guard"
-	}
-	plan.Conflicts = append(plan.Conflicts, WorkConflict{
-		Kind:     "hard_rule",
-		RuleID:   cr.Rule,
-		Severity: sev,
-		Message:  msg,
-		Instead:  cr.Instead,
-	})
-	st := StatusGuarded
-	edge := EdgeGuards
-	if sev == "block" {
-		st = StatusBlocked
-		edge = EdgeBlocks
-		g.Envelope.Safety = appendUniqueSortedStr(g.Envelope.Safety, "hard_rule_conflict")
-	}
-	nid := "conflict:" + cr.Rule
-	g.AddNode(&GraphNode{ID: nid, Kind: NodeConflict, Status: st, Label: cr.Rule, Detail: msg})
-	g.AddEdge(nid, g.RootID, edge, sev)
 }
 
 func (c *Registry) detectImportBanConflicts(grounded []string, idx *SymbolIndex, plan *WorkPlan, g *IntentGraph) {

@@ -565,6 +565,8 @@ func baseIdentName(e ast.Expr) string {
 		return x.Name
 	case *ast.StarExpr:
 		return baseIdentName(x.X)
+	case *ast.ParenExpr:
+		return baseIdentName(x.X)
 	case *ast.ArrayType:
 		return baseIdentName(x.Elt)
 	case *ast.MapType:
@@ -1009,17 +1011,63 @@ func checkTypeAssertsInNode(fset *token.FileSet, file string, root ast.Node, tar
 	varTypes := collectVarTypeHints(root)
 	var violations []string
 	ast.Inspect(root, func(n ast.Node) bool {
-		ta, ok := n.(*ast.TypeAssertExpr)
-		if !ok {
-			return true
-		}
-		if typeAssertMatches(ta, varTypes, targets) {
-			line := fset.Position(ta.Pos()).Line
-			violations = append(violations, fmt.Sprintf("%s:%d: forbidden type assertion", file, line))
+		switch x := n.(type) {
+		case *ast.TypeAssertExpr:
+			if typeAssertMatches(x, varTypes, targets) {
+				line := fset.Position(x.Pos()).Line
+				violations = append(violations, fmt.Sprintf("%s:%d: forbidden type assertion", file, line))
+			}
+		case *ast.TypeSwitchStmt:
+			violations = append(violations, typeSwitchCaseViolations(fset, file, x, targets)...)
 		}
 		return true
 	})
 	return violations
+}
+
+func typeSwitchCaseViolations(fset *token.FileSet, file string, ts *ast.TypeSwitchStmt, targets []string) []string {
+	if ts.Body == nil || slices.Contains(targets, "*") {
+		return nil
+	}
+	var out []string
+	for _, stmt := range ts.Body.List {
+		cc, ok := stmt.(*ast.CaseClause)
+		if !ok {
+			continue
+		}
+		for _, typ := range cc.List {
+			if typeExprMatchesTarget(typ, targets) {
+				line := fset.Position(typ.Pos()).Line
+				out = append(out, fmt.Sprintf("%s:%d: forbidden type assertion", file, line))
+				break
+			}
+		}
+	}
+	return out
+}
+
+func targetBaseName(want string) string {
+	w := strings.ToLower(want)
+	if _, after, ok := strings.Cut(w, "."); ok {
+		return after
+	}
+	return w
+}
+
+func typeExprMatchesTarget(e ast.Expr, targets []string) bool {
+	if e == nil {
+		return false
+	}
+	name := baseIdentName(e)
+	if name == "" {
+		return false
+	}
+	for _, want := range targets {
+		if strings.EqualFold(name, targetBaseName(want)) {
+			return true
+		}
+	}
+	return false
 }
 
 func collectVarTypeHints(root ast.Node) map[string]string {
@@ -1080,15 +1128,12 @@ func propagateAssignHints(a *ast.AssignStmt, hints map[string]string) {
 }
 
 func typeAssertMatches(ta *ast.TypeAssertExpr, varTypes map[string]string, targets []string) bool {
-	if slices.Contains(targets, "*") {
+	if slices.Contains(targets, "*") || typeExprMatchesTarget(ta.Type, targets) {
 		return true
 	}
 	names := exprAllTargetNames(ta.X)
 	for _, want := range targets {
-		w := strings.ToLower(want)
-		if _, after, ok := strings.Cut(w, "."); ok {
-			w = after
-		}
+		w := targetBaseName(want)
 		for _, ident := range names {
 			hint := varTypes[ident]
 			if strings.EqualFold(hint, w) || strings.Contains(strings.ToLower(hint), w) || strings.Contains(strings.ToLower(ident), w) {
@@ -1146,64 +1191,334 @@ func evalCallOrder(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []stri
 	}
 	var violations []string
 	for _, fn := range fns {
-		firstPos := pkg.firstSyncCallPos(fn, spec.First, true)
-		secondPos := pkg.firstSyncCallPos(fn, spec.Second[0], false)
-		if firstPos == token.NoPos {
+		w := &callOrderWalker{
+			pkg:     pkg,
+			fn:      fn,
+			first:   spec.First,
+			second:  spec.Second[0],
+			seenMsg: map[string]bool{},
+		}
+		w.walkBlock(fn.decl.Body, false, true)
+		switch {
+		case len(w.violations) > 0:
+			violations = append(violations, w.violations...)
+		case !w.sawFirst:
 			violations = append(violations, fmt.Sprintf("%s: %s never synchronously calls %s", fn.file, fn.name, spec.First))
-			continue
-		}
-		if secondPos == token.NoPos {
+		case !w.sawSecond:
 			violations = append(violations, fmt.Sprintf("%s: %s never calls %s", fn.file, fn.name, spec.Second[0]))
-			continue
-		}
-		if firstPos == secondPos {
-			l2 := pkg.fset.Position(secondPos).Line
-			violations = append(violations, fmt.Sprintf("%s: %s only reaches %s inside %s (line %d), not before it", fn.file, fn.name, spec.First, spec.Second[0], l2))
-		} else if firstPos > secondPos {
-			l1 := pkg.fset.Position(firstPos).Line
-			l2 := pkg.fset.Position(secondPos).Line
-			violations = append(violations, fmt.Sprintf("%s: %s calls %s (line %d) after %s (line %d)", fn.file, fn.name, spec.First, l1, spec.Second[0], l2))
 		}
 	}
 	return violations
 }
 
-func (p *checkGoPkg) firstSyncCallPos(fn *checkFuncInfo, target string, requireSync bool) token.Pos {
-	best := token.NoPos
-	iife := map[ast.Node]bool{}
-	ast.Inspect(fn.decl.Body, func(n ast.Node) bool {
-		if skipNonSyncNode(n, requireSync, iife) {
-			return false
-		}
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		if fl, ok := call.Fun.(*ast.FuncLit); ok {
-			iife[fl] = true
-		}
-		if p.callReachesTarget(fn, call, target) && (best == token.NoPos || call.Pos() < best) {
-			best = call.Pos()
-		}
-		return true
-	})
-	return best
+type callOrderWalker struct {
+	pkg        *checkGoPkg
+	fn         *checkFuncInfo
+	first      string
+	second     string
+	sawFirst   bool
+	sawSecond  bool
+	seenMsg    map[string]bool
+	violations []string
 }
 
-func skipNonSyncNode(n ast.Node, requireSync bool, iife map[ast.Node]bool) bool {
-	if isDeadFalseIf(n) {
+func (w *callOrderWalker) addViolation(msg string) {
+	if !w.seenMsg[msg] {
+		w.seenMsg[msg] = true
+		w.violations = append(w.violations, msg)
+	}
+}
+
+func (w *callOrderWalker) walkBlock(block *ast.BlockStmt, seen, sync bool) bool {
+	if block == nil {
+		return seen
+	}
+	cur := seen
+	for _, st := range block.List {
+		cur = w.walkStmt(st, cur, sync)
+	}
+	return cur
+}
+
+func (w *callOrderWalker) walkStmt(stmt ast.Stmt, seen, sync bool) bool {
+	if stmt == nil {
+		return seen
+	}
+	switch s := stmt.(type) {
+	case *ast.BlockStmt:
+		return w.walkBlock(s, seen, sync)
+	case *ast.IfStmt:
+		return w.walkIfStmt(s, seen, sync)
+	case *ast.SwitchStmt:
+		return w.walkSwitchStmt(s.Init, s.Tag, s.Body, seen, sync)
+	case *ast.TypeSwitchStmt:
+		return w.walkSwitchStmt(s.Init, s.Assign, s.Body, seen, sync)
+	case *ast.SelectStmt:
+		return w.walkSwitchStmt(nil, nil, s.Body, seen, sync)
+	case *ast.ForStmt:
+		return w.walkForStmt(s, seen, sync)
+	case *ast.RangeStmt:
+		return w.walkRangeStmt(s, seen, sync)
+	case *ast.DeferStmt:
+		return w.walkDeferOrGo(s.Call, seen, sync)
+	case *ast.GoStmt:
+		return w.walkDeferOrGo(s.Call, seen, sync)
+	case *ast.LabeledStmt:
+		return w.walkStmt(s.Stmt, seen, sync)
+	default:
+		return w.walkLeafStmt(stmt, seen, sync)
+	}
+}
+
+func (w *callOrderWalker) walkLeafStmt(stmt ast.Stmt, seen, sync bool) bool {
+	switch s := stmt.(type) {
+	case *ast.ExprStmt:
+		return w.walkExpr(s.X, seen, sync)
+	case *ast.AssignStmt:
+		seen = w.walkExprs(s.Lhs, seen, sync)
+		return w.walkExprs(s.Rhs, seen, sync)
+	case *ast.ReturnStmt:
+		return w.walkExprs(s.Results, seen, sync)
+	case *ast.SendStmt:
+		seen = w.walkExpr(s.Chan, seen, sync)
+		return w.walkExpr(s.Value, seen, sync)
+	case *ast.IncDecStmt:
+		return w.walkExpr(s.X, seen, sync)
+	case *ast.DeclStmt:
+		return w.walkDeclStmt(s, seen, sync)
+	}
+	return seen
+}
+
+func (w *callOrderWalker) walkDeclStmt(s *ast.DeclStmt, seen, sync bool) bool {
+	gd, ok := s.Decl.(*ast.GenDecl)
+	if !ok {
+		return seen
+	}
+	for _, sp := range gd.Specs {
+		if vs, ok := sp.(*ast.ValueSpec); ok {
+			seen = w.walkExprs(vs.Values, seen, sync)
+		}
+	}
+	return seen
+}
+
+func (w *callOrderWalker) walkDeferOrGo(call *ast.CallExpr, seen, sync bool) bool {
+	if call == nil {
+		return seen
+	}
+	seen = w.walkExprs(call.Args, seen, sync)
+	if fl, ok := unwrapCallFun(call.Fun).(*ast.FuncLit); ok {
+		w.walkBlock(fl.Body, seen, false)
+		return seen
+	}
+	w.visitCall(call, seen, false)
+	return seen
+}
+
+func (w *callOrderWalker) walkIfStmt(s *ast.IfStmt, seen, sync bool) bool {
+	if s.Init != nil {
+		seen = w.walkStmt(s.Init, seen, sync)
+	}
+	if isDeadFalseIf(s) {
+		if s.Else != nil {
+			return w.walkStmt(s.Else, seen, sync)
+		}
+		return seen
+	}
+	seen = w.walkExpr(s.Cond, seen, sync)
+	thenSeen := w.walkBlock(s.Body, seen, sync)
+	if s.Else == nil {
+		return seen
+	}
+	elseSeen := w.walkStmt(s.Else, seen, sync)
+	return mergeIfSeen(seen, thenSeen, elseSeen, stmtTerminates(s.Body), stmtTerminates(s.Else))
+}
+
+func mergeIfSeen(before, thenSeen, elseSeen, thenStops, elseStops bool) bool {
+	switch {
+	case thenStops && !elseStops:
+		return elseSeen
+	case elseStops && !thenStops:
+		return thenSeen
+	case !thenStops && !elseStops:
+		return thenSeen && elseSeen
+	default:
+		return before
+	}
+}
+
+func (w *callOrderWalker) walkSwitchStmt(init ast.Stmt, header ast.Node, body *ast.BlockStmt, seen, sync bool) bool {
+	if init != nil {
+		seen = w.walkStmt(init, seen, sync)
+	}
+	switch h := header.(type) {
+	case ast.Expr:
+		seen = w.walkExpr(h, seen, sync)
+	case ast.Stmt:
+		seen = w.walkStmt(h, seen, sync)
+	}
+	return w.walkClauses(body, seen, sync)
+}
+
+func (w *callOrderWalker) walkClauses(body *ast.BlockStmt, seen, sync bool) bool {
+	if body == nil {
+		return seen
+	}
+	hasDefault, allSeen := false, true
+	for _, st := range body.List {
+		stmts, isDef := clauseBodyAndDefault(st)
+		hasDefault = hasDefault || isDef
+		cur := seen
+		for _, sub := range stmts {
+			cur = w.walkStmt(sub, cur, sync)
+		}
+		if !(len(stmts) > 0 && stmtReturns(stmts[len(stmts)-1])) && !cur {
+			allSeen = false
+		}
+	}
+	if hasDefault && allSeen {
 		return true
 	}
-	if !requireSync {
-		return false
+	return seen
+}
+
+func clauseBodyAndDefault(stmt ast.Stmt) ([]ast.Stmt, bool) {
+	switch c := stmt.(type) {
+	case *ast.CaseClause:
+		return c.Body, c.List == nil
+	case *ast.CommClause:
+		return c.Body, c.Comm == nil
 	}
-	switch x := n.(type) {
-	case *ast.DeferStmt, *ast.GoStmt:
+	return nil, false
+}
+
+func stmtReturns(stmt ast.Stmt) bool {
+	switch s := stmt.(type) {
+	case *ast.ReturnStmt:
 		return true
-	case *ast.FuncLit:
-		return !iife[x]
+	case *ast.BlockStmt:
+		return len(s.List) > 0 && stmtReturns(s.List[len(s.List)-1])
+	case *ast.ExprStmt:
+		if call, ok := s.X.(*ast.CallExpr); ok {
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "panic" {
+				return true
+			}
+		}
 	}
 	return false
+}
+
+func (w *callOrderWalker) walkForStmt(s *ast.ForStmt, seen, sync bool) bool {
+	if s.Init != nil {
+		seen = w.walkStmt(s.Init, seen, sync)
+	}
+	if s.Cond != nil {
+		seen = w.walkExpr(s.Cond, seen, sync)
+	}
+	w.walkBlock(s.Body, seen, sync)
+	if s.Post != nil {
+		w.walkStmt(s.Post, seen, sync)
+	}
+	return seen
+}
+
+func (w *callOrderWalker) walkRangeStmt(s *ast.RangeStmt, seen, sync bool) bool {
+	seen = w.walkExpr(s.X, seen, sync)
+	w.walkBlock(s.Body, seen, sync)
+	return seen
+}
+
+func (w *callOrderWalker) walkExprs(exprs []ast.Expr, seen, sync bool) bool {
+	for _, e := range exprs {
+		seen = w.walkExpr(e, seen, sync)
+	}
+	return seen
+}
+
+func (w *callOrderWalker) walkExpr(e ast.Expr, seen, sync bool) bool {
+	if e == nil {
+		return seen
+	}
+	switch x := e.(type) {
+	case *ast.CallExpr:
+		return w.walkCallExpr(x, seen, sync)
+	case *ast.FuncLit:
+		w.walkBlock(x.Body, seen, false)
+		return seen
+	case *ast.BinaryExpr:
+		seen = w.walkExpr(x.X, seen, sync)
+		rhsSeen := w.walkExpr(x.Y, seen, sync)
+		if x.Op == token.LAND || x.Op == token.LOR {
+			return seen
+		}
+		return rhsSeen
+	default:
+		return w.walkSubExpr(e, seen, sync)
+	}
+}
+
+func (w *callOrderWalker) walkSubExpr(e ast.Expr, seen, sync bool) bool {
+	switch x := e.(type) {
+	case *ast.ParenExpr:
+		return w.walkExpr(x.X, seen, sync)
+	case *ast.UnaryExpr:
+		return w.walkExpr(x.X, seen, sync)
+	case *ast.StarExpr:
+		return w.walkExpr(x.X, seen, sync)
+	case *ast.SelectorExpr:
+		return w.walkExpr(x.X, seen, sync)
+	case *ast.TypeAssertExpr:
+		return w.walkExpr(x.X, seen, sync)
+	case *ast.IndexExpr:
+		seen = w.walkExpr(x.X, seen, sync)
+		return w.walkExpr(x.Index, seen, sync)
+	case *ast.IndexListExpr:
+		seen = w.walkExpr(x.X, seen, sync)
+		return w.walkExprs(x.Indices, seen, sync)
+	case *ast.SliceExpr:
+		return w.walkExprs([]ast.Expr{x.X, x.Low, x.High, x.Max}, seen, sync)
+	case *ast.CompositeLit:
+		return w.walkExprs(x.Elts, seen, sync)
+	case *ast.KeyValueExpr:
+		seen = w.walkExpr(x.Key, seen, sync)
+		return w.walkExpr(x.Value, seen, sync)
+	case *ast.Ellipsis:
+		return w.walkExpr(x.Elt, seen, sync)
+	}
+	return seen
+}
+
+func (w *callOrderWalker) walkCallExpr(call *ast.CallExpr, seen, sync bool) bool {
+	if fl, ok := unwrapCallFun(call.Fun).(*ast.FuncLit); ok {
+		seen = w.walkExprs(call.Args, seen, sync)
+		return w.walkBlock(fl.Body, seen, sync)
+	}
+	seen = w.walkExpr(call.Fun, seen, sync)
+	seen = w.walkExprs(call.Args, seen, sync)
+	return w.visitCall(call, seen, sync)
+}
+
+func (w *callOrderWalker) visitCall(call *ast.CallExpr, seen, sync bool) bool {
+	reachesSecond := w.pkg.callReachesTarget(w.fn, call, w.second)
+	reachesFirst := sync && w.pkg.callReachesTarget(w.fn, call, w.first)
+	if reachesSecond {
+		w.sawSecond = true
+		if !seen {
+			line := w.pkg.fset.Position(call.Pos()).Line
+			if reachesFirst {
+				w.addViolation(fmt.Sprintf("%s: %s only reaches %s inside %s (line %d), not before it", w.fn.file, w.fn.name, w.first, w.second, line))
+			} else {
+				w.addViolation(fmt.Sprintf("%s:%d: %s calls %s before %s", w.fn.file, line, w.fn.name, w.second, w.first))
+			}
+		}
+		return seen
+	}
+	if reachesFirst {
+		w.sawFirst = true
+		return true
+	}
+	return seen
 }
 
 func (p *checkGoPkg) callReachesTarget(fn *checkFuncInfo, call *ast.CallExpr, target string) bool {
@@ -1701,7 +2016,7 @@ func evalForbidPattern(fsys fs.FS, spec CheckSpec, scope []string, langs []Langu
 			scan = ad.BlankComments(f, src)
 		}
 		for idx, line := range strings.Split(string(scan), "\n") {
-			if re.MatchString(line) {
+			if re.MatchString(strings.TrimSuffix(line, "\r")) {
 				violations = append(violations, fmt.Sprintf("%s:%d: forbidden pattern %q", f, idx+1, spec.Pattern))
 			}
 		}

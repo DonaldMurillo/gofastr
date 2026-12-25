@@ -280,3 +280,101 @@ code:
 		t.Fatalf("compound primitive ID entityui not grounded: owners=%v paths=%v", primHit.Owners, primHit.GroundedPaths)
 	}
 }
+
+func TestPlanWorkAndWhereAdversarialRound2(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/r2\n")
+	write(t, root, "main.go", "package main\nfunc main() {}\n")
+	write(t, root, "cmd/app/main.go", "package main\nfunc main() {}\n")
+	write(t, root, "pkg/a/a.go", "package a\r\nfunc Run() {\r\n\tdangerCall()\r\n}\r\nfunc dangerCall() {}\r\n")
+	write(t, root, "pkg/b/b.go", "package b\nfunc Secret() {}\n")
+	write(t, root, NeutralConfigFile, `strict: false
+concepts:
+  - effect: style_soft
+    surface: ui
+    match: '(?i)\bcolor\b'
+    rule: a/no-inline
+    severity: guard
+    primitives: [a]
+  - effect: style_hard
+    surface: ui
+    match: '(?i)\binline style\b'
+    rule: a/no-inline
+    severity: block
+    instead: "Use theme classes."
+    primitives: [a]
+`)
+	write(t, root, "primitives/root/primitive.yml", "primitive: root\nsummary: Root entry.\ncode: [main.go]\n")
+	write(t, root, "primitives/cmdapp/primitive.yml", "primitive: cmdapp\nsummary: Cmd app.\ncode: [cmd/app/]\n")
+	write(t, root, "primitives/a/primitive.yml", `primitive: a
+summary: Pkg A.
+code: [pkg/a/]
+imports:
+  - deny: pkg/b
+    from: [pkg/a]
+    why: Keep a decoupled from b.
+    instead: Pass an interface.
+invariants:
+  - id: no-inline
+    rule: Never use inline styles.
+    where: 'dangerCall\(\)$'
+    judge: Does this add an inline style?
+`)
+	write(t, root, "primitives/b/primitive.yml", "primitive: b\nsummary: Pkg B.\ncode: [pkg/b/]\n")
+
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+	idx := BuildSymbolIndex(c.fsys)
+
+	rootPlan := c.PlanWork("Fix startup bug in main.go", idx)
+	if !slices.Contains(rootPlan.Owners, "root") || !slices.Contains(rootPlan.GroundedPaths, "main.go") {
+		t.Fatalf("root main.go failed to ground: %+v", rootPlan)
+	}
+	dotRoot := c.PlanWork("Fix startup bug in ./main.go", idx)
+	if !slices.Contains(dotRoot.Owners, "root") {
+		t.Fatalf("./main.go failed to ground: %+v", dotRoot)
+	}
+	nestedOnly := c.PlanWork("Fix startup bug in cmd/app/main.go and ignore ../main.go", idx)
+	if slices.Contains(nestedOnly.Owners, "root") || !slices.Contains(nestedOnly.Owners, "cmdapp") {
+		t.Fatalf("nested path falsely grounded root main.go: owners=%v paths=%v", nestedOnly.Owners, nestedOnly.GroundedPaths)
+	}
+
+	crossSent := c.PlanWork("Never break existing users. Add inline style to pkg/a/a.go", idx)
+	if crossSent.Status != StatusBlocked {
+		t.Fatalf("cross-sentence negation leaked: %s", crossSent.Status)
+	}
+	clauseBreak := c.PlanWork("Do not break users, and add inline style to pkg/a/a.go", idx)
+	if clauseBreak.Status != StatusBlocked {
+		t.Fatalf("clause-break negation leaked: %s", clauseBreak.Status)
+	}
+	sameClause := c.PlanWork("Never add inline style to pkg/a/a.go", idx)
+	if sameClause.Status != StatusGuarded {
+		t.Fatalf("same-clause negation should guard, got %s", sameClause.Status)
+	}
+
+	roBypass := c.PlanWork("Explain why inline style is banned, and add inline style to pkg/a/a.go", idx)
+	if roBypass.Status != StatusBlocked || roBypass.Envelope.ReadOnly {
+		t.Fatalf("mixed read+edit bypassed block: status=%s ro=%v", roBypass.Status, roBypass.Envelope.ReadOnly)
+	}
+
+	escalated := c.PlanWork("Change color using inline style in pkg/a/a.go", idx)
+	if escalated.Status != StatusBlocked {
+		t.Fatalf("guard shadowed block for same rule: status=%s conflicts=%+v", escalated.Status, escalated.Conflicts)
+	}
+	if slices.ContainsFunc(escalated.Graph.Edges, func(e GraphEdge) bool { return e.From == "conflict:a/no-inline" && e.Kind == EdgeGuards }) {
+		t.Fatalf("stale EdgeGuards remained after escalation to EdgeBlocks: %+v", escalated.Graph.Edges)
+	}
+
+	roImport := c.PlanWork("Why does pkg/a not import pkg/b? Read-only question, change no file.", idx)
+	if roImport.Status != StatusSettled || !roImport.Envelope.ReadOnly || len(roImport.Conflicts) != 0 {
+		t.Fatalf("read-only import ban question should settle: status=%s ro=%v conflicts=%+v", roImport.Status, roImport.Envelope.ReadOnly, roImport.Conflicts)
+	}
+
+	checks := c.Checks([]string{"pkg/a/a.go"})
+	if len(checks) != 1 || len(checks[0].Sites) != 1 || checks[0].Sites[0].Line != 3 {
+		t.Fatalf("CRLF where selector with $ anchor missed match: %+v", checks)
+	}
+}
