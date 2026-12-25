@@ -31,6 +31,7 @@ type Registry struct {
 	nsByID     map[string]*NorthStar
 	unparsed   map[string]bool
 	config     projectConfig
+	languages  []LanguageAdapter
 	dir        *os.Root
 	fsys       fs.FS
 }
@@ -186,20 +187,27 @@ var yamlErrorLine = regexp.MustCompile(`^yaml:(\d+):`)
 // root/primitives/northstars. Content problems come back as findings; only a
 // tree that cannot be read is an error.
 func Load(root string) (*Registry, []Finding, error) {
+	return LoadWithOptions(root, Options{})
+}
+
+// LoadWithOptions reads the registry with optional configuration overrides and
+// custom LanguageAdapter registrations.
+func LoadWithOptions(root string, opts Options) (*Registry, []Finding, error) {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, nil, err
 	}
 	c := &Registry{
-		Root:     root,
-		byID:     map[string]*Primitive{},
-		nsByID:   map[string]*NorthStar{},
-		unparsed: map[string]bool{},
-		dir:      dir,
-		fsys:     dir.FS(),
+		Root:      root,
+		byID:      map[string]*Primitive{},
+		nsByID:    map[string]*NorthStar{},
+		unparsed:  map[string]bool{},
+		languages: resolveAdapters(opts.Languages),
+		dir:       dir,
+		fsys:      dir.FS(),
 	}
 	var findings []Finding
-	if err := c.loadConfig(&findings); err != nil {
+	if err := c.loadConfig(opts, &findings); err != nil {
 		return nil, nil, errors.Join(err, dir.Close())
 	}
 	if err := c.loadPrimitives(&findings); err != nil {
@@ -209,6 +217,11 @@ func Load(root string) (*Registry, []Finding, error) {
 		return nil, nil, errors.Join(err, dir.Close())
 	}
 	return c, findings, nil
+}
+
+// Languages returns the active language adapters registered on this Registry.
+func (c *Registry) Languages() []LanguageAdapter {
+	return slices.Clone(c.languages)
 }
 
 func (c *Registry) loadPrimitives(findings *[]Finding) error {

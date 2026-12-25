@@ -149,6 +149,12 @@ func TestProjectConfigRefusals(t *testing.T) {
 		{"contracts:\n  catalog: nope.go", "nope.go"},
 		{"contracts:\n  catalog: go.mod", ".go file"},
 		{"analyzers:\n  dir: no-such-dir\n  suite: cmd/quality/main.go", "no-such-dir"},
+		{"concepts: nope", "concepts must be a list"},
+		{"concepts:\n  - effect: bad\n    match: '['", "match regex"},
+		{"concepts:\n  - effect: bad\n    match: foo\n    severity: warn", "block or guard"},
+		{"path_aliases: nope", "path_aliases must be a list"},
+		{"path_aliases:\n  - match: '['\n    paths: [pkg/store]", "match regex"},
+		{"path_aliases:\n  - match: foo\n    paths: []", "at least one path"},
 	} {
 		t.Run(tc.body, func(t *testing.T) {
 			root := projectSources(t)

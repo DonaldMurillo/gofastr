@@ -288,7 +288,7 @@ func (l *linter) lintCheckEnforcer(e Enforcer, p *Primitive, inv Invariant) {
 		l.errf(e.Line, "check %s has no target paths: add 'in <path>'", spec.Op)
 		return
 	}
-	for _, msg := range EvaluateCheck(l.c.fsys, spec, scope) {
+	for _, msg := range EvaluateCheckWithLanguages(l.c.fsys, spec, scope, l.c.languages) {
 		l.errf(e.Line, "check %s failed: %s", spec.Op, msg)
 	}
 }
@@ -331,9 +331,15 @@ func defaultCheckScope(p *Primitive, inv Invariant) []string {
 	return out
 }
 
-// EvaluateCheck runs a parsed CheckSpec against files in fsys and returns any
-// violation messages.
+// EvaluateCheck runs a parsed CheckSpec against files in fsys using the default
+// language adapters and returns any violation messages.
 func EvaluateCheck(fsys fs.FS, spec CheckSpec, defaultScope []string) []string {
+	return EvaluateCheckWithLanguages(fsys, spec, defaultScope, DefaultLanguages())
+}
+
+// EvaluateCheckWithLanguages runs a parsed CheckSpec against files in fsys using
+// the supplied language adapters for comment blanking on polyglot checks.
+func EvaluateCheckWithLanguages(fsys fs.FS, spec CheckSpec, defaultScope []string, langs []LanguageAdapter) []string {
 	if spec.Op == CheckFileParity {
 		return evalFileParity(fsys, spec)
 	}
@@ -342,7 +348,7 @@ func EvaluateCheck(fsys fs.FS, spec CheckSpec, defaultScope []string) []string {
 		scope = defaultScope
 	}
 	if spec.Op == CheckForbidPattern {
-		return evalForbidPattern(fsys, spec, scope)
+		return evalForbidPattern(fsys, spec, scope, langs)
 	}
 	pkg, targetFiles, err := loadCheckGoScope(fsys, scope, spec.Exclude)
 	if err != nil {
@@ -1652,7 +1658,7 @@ func collectGenDeclSymbols(d *ast.GenDecl, kind string, found map[string]bool) {
 
 // --- Op 8: forbid_pattern ---
 
-func evalForbidPattern(fsys fs.FS, spec CheckSpec, scope []string) []string {
+func evalForbidPattern(fsys fs.FS, spec CheckSpec, scope []string, langs []LanguageAdapter) []string {
 	re, err := regexp.Compile(spec.Pattern)
 	if err != nil {
 		return []string{err.Error()}
@@ -1661,7 +1667,9 @@ func evalForbidPattern(fsys fs.FS, spec CheckSpec, scope []string) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	matchComments := strings.Contains(spec.Pattern, "//") || strings.Contains(spec.Pattern, "/*")
+	if len(langs) == 0 {
+		langs = DefaultLanguages()
+	}
 	var violations []string
 	for _, f := range files {
 		src, err := fs.ReadFile(fsys, f)
@@ -1669,8 +1677,8 @@ func evalForbidPattern(fsys fs.FS, spec CheckSpec, scope []string) []string {
 			continue
 		}
 		scan := src
-		if strings.HasSuffix(f, ".go") && !matchComments {
-			scan = blankGoComments(f, src)
+		if ad := adapterForPath(langs, f); ad != nil && !patternTargetsComment(ad, spec.Pattern) {
+			scan = ad.BlankComments(f, src)
 		}
 		for idx, line := range strings.Split(string(scan), "\n") {
 			if re.MatchString(line) {

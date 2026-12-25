@@ -120,8 +120,11 @@ Strict checks require north-star coverage, resolved duplicates and an
 agent guide that cites real rules. Declared limits and ownership checks
 still run when strict mode is off. Keep rules in `primitives/`. If you
 have `primitives/config.yml`, move its keys under `primitives` here and
-remove the old file. See [Choosing project paths](building-with-agents.md#choosing-project-paths)
-for `owned_go`, `analyzers` and the contract catalog.
+remove the old file. Non-GoFastr or polyglot repositories without
+`gofastr.settings.yml` can place the same keys in a root `primitives.yml`.
+See [Choosing project paths](building-with-agents.md#choosing-project-paths)
+for `owned_go`, `analyzers`, `contracts`, `concepts`, `path_aliases`,
+`docs_prefixes`, `directive_prefixes`, `tool_command`, and `import_check_pkg`.
 
 ## The unmounted section
 

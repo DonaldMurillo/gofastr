@@ -1,7 +1,6 @@
 package primitives
 
 import (
-	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -172,10 +171,13 @@ func (c *Registry) matchWhereSites(file, pattern string) []MatchedSite {
 		return nil
 	}
 	scan := src
-	if strings.HasSuffix(file, ".go") && !strings.Contains(pattern, "//") && !strings.Contains(pattern, "/*") {
-		scan = blankGoComments(file, src)
+	var spans []FuncSpan
+	if ad := adapterForPath(c.languages, file); ad != nil {
+		if !patternTargetsComment(ad, pattern) {
+			scan = ad.BlankComments(file, src)
+		}
+		spans = ad.FuncSpans(file, src)
 	}
-	enclosing := goFuncLines(file, src)
 	origLines := strings.Split(string(src), "\n")
 	scanLines := strings.Split(string(scan), "\n")
 	var out []MatchedSite
@@ -191,7 +193,7 @@ func (c *Registry) matchWhereSites(file, pattern string) []MatchedSite {
 		out = append(out, MatchedSite{
 			File:    file,
 			Line:    lineNo,
-			Func:    enclosingFuncAt(enclosing, lineNo),
+			Func:    enclosingSpanAt(spans, lineNo),
 			Snippet: snippet,
 		})
 	}
@@ -217,46 +219,4 @@ func blankGoComments(file string, src []byte) []byte {
 		}
 	}
 	return out
-}
-
-type funcSpan struct {
-	name       string
-	start, end int
-}
-
-func goFuncLines(file string, src []byte) []funcSpan {
-	if !strings.HasSuffix(file, ".go") {
-		return nil
-	}
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, file, src, parser.SkipObjectResolution)
-	if err != nil {
-		return nil
-	}
-	var out []funcSpan
-	for _, decl := range f.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok {
-			continue
-		}
-		name := fn.Name.Name
-		if recv := recvTypeName(fn); recv != "" {
-			name = recv + "." + name
-		}
-		out = append(out, funcSpan{
-			name:  name,
-			start: fset.Position(fn.Pos()).Line,
-			end:   fset.Position(fn.End()).Line,
-		})
-	}
-	return out
-}
-
-func enclosingFuncAt(spans []funcSpan, line int) string {
-	for _, sp := range spans {
-		if line >= sp.start && line <= sp.end {
-			return sp.name
-		}
-	}
-	return ""
 }

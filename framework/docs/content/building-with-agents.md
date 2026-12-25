@@ -150,26 +150,40 @@ To opt out, set `strict: false` under `primitives` in [`gofastr.settings.yml`](s
 
 ### Choosing project paths
 
-Set paths under `primitives` in the `gofastr.settings.yml` next to `primitives/`. Each key is optional. If the section already exists, add the keys to it.
+Set paths under `primitives` in the `gofastr.settings.yml` next to `primitives/`, or in a standalone `primitives.yml` at the root of a non-GoFastr or polyglot repository (even without `go.mod`). Each key is optional. If the section already exists, add the keys to it.
 
 ```yaml
 primitives:
   strict: true
   owned_go: [.]
+  tool_command: "primitives"
+  docs_prefixes: [docs/]
+  directive_prefixes: ["//mytool:"]
   analyzers:
     dir: lint
     suite: cmd/quality/main.go
   contracts:
     catalog: api/rules.go
+  path_aliases:
+    - match: '\btheme-token\b'
+      paths: [src/ui]
+  concepts:
+    - effect: inline_css
+      surface: ui
+      match: '(?i)\binline style\b'
+      rule: ui/no-inline-style
+      severity: block
+      instead: "Use theme tokens."
+      primitives: [ui]
 ```
 
-`owned_go: [.]` requires a primitive to own every non-test Go file, including files in nested modules. It skips the same directories as the Markdown scan. To start with specific directories, use `owned_go: [cmd, internal]`. The review report flags lost coverage. Expanding `[cmd, internal]` to `[.]` keeps the original coverage.
+`owned_go: [.]` requires a primitive to own every non-test Go file, including files in nested modules. It skips the same directories as the Markdown scan. To start with specific directories, use `owned_go: [cmd, internal]`. The review report flags lost coverage. Expanding `[cmd, internal]` to `[.]` keeps the original coverage. `path_aliases` and `concepts` let any repository define its own Pass-1 `plan` domain grounding and hard-rule blocks in YAML without modifying Go code.
 
 With these paths, `enforced_by` can name `analyzer: orderly` if `cmd/quality/main.go` imports your module's `lint/orderly` package. A `contract: RULE1` reference needs a string constant with the value `"RULE1"` in `api/rules.go`. Lint reads Go source to verify these references. Run the analyzers and contract checks in your own test or CI commands.
 
 ### Checking rules from Go tests
 
-Import `github.com/DonaldMurillo/gofastr/primitives` to use the CLI's parser from a project test. Check both the findings from `Load` and those from lint. `reg.Lint()` runs strict checks by default. `reg.LintStrict()` also runs them when the project opts out.
+Import `github.com/DonaldMurillo/gofastr/primitives` to use the CLI's parser from a project test. Check both the findings from `Load` (or `LoadWithOptions` when passing custom `Options` or `LanguageAdapter` implementations) and those from lint. `reg.Lint()` runs strict checks by default. `reg.LintStrict()` also runs them when the project opts out. Built-in adapters from `DefaultLanguages()` cover Go (`GoAdapter`), JavaScript/TypeScript (`JSAdapter`), Python (`PythonAdapter`), and Rust (`RustAdapter`) for comment-aware `forbid_pattern` and `where:` site matching, `co_change` API/field triggers, and `BuildSymbolIndex` / `PlanWork` symbol grounding.
 
 ```go
 package main
@@ -196,7 +210,7 @@ func TestProjectRules(t *testing.T) {
 }
 ```
 
-For project-specific tests, inspect `reg.Primitives`, `reg.NorthStars` and `reg.NorthStarsOf(id)` directly. `primitives.EnforcerKinds()` lists the supported `enforced_by` keys. `primitives.FindRoot()` returns `primitives.ErrNoRegistry` when the current checkout has no enclosing registry.
+For project-specific tests, inspect `reg.Primitives`, `reg.NorthStars`, `reg.NorthStarsOf(id)`, and `reg.Languages()` directly. `primitives.EnforcerKinds()` lists the supported `enforced_by` keys. `primitives.FindRoot()` locates the nearest `primitives/` beside either `go.mod` or `primitives.yml` and returns `primitives.ErrNoRegistry` when none exists.
 
 ## Reviewing the change
 

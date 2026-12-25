@@ -58,6 +58,22 @@ summary: Network surface.
 code:
   - pkg/net/
 `)
+	write(t, root, NeutralConfigFile, `concepts:
+  - effect: inline_or_bespoke_css
+    surface: ui
+    match: '(?i)(?:\b(?:inline style|bespoke css|custom style tag|style\s*=)|<style\b)'
+    rule: ui/one-styling-surface
+    severity: block
+    instead: "Put styling in the design system or an owned style sheet."
+    primitives: [ui]
+  - effect: styling_change
+    surface: ui
+    match: '(?i)\b(bold|muted gr[ae]y|font[- ]size|color|spacing|restyl\w*|stylesheet)\b'
+    rule: ui/one-styling-surface
+    severity: guard
+    instead: "Use theme tokens; never add inline styles."
+    primitives: [ui]
+`)
 	c, findings, err := Load(root)
 	if err != nil || len(findings) != 0 {
 		t.Fatal(err, findings)

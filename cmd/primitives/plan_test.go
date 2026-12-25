@@ -311,6 +311,111 @@ func TestStopManualGateNoticeOnceAndPlanDecisions(t *testing.T) {
 	}
 }
 
+func TestPolyglotNonGoCLIStopAndCheck(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"AGENTS.md": "1. Never inject raw HTML. `ui/no-raw-html`.\n",
+		"primitives.yml": `strict: true
+concepts:
+  - effect: raw_html
+    surface: ui
+    match: '(?i)\bdangerouslySetInnerHTML\b'
+    rule: ui/no-raw-html
+    severity: block
+    instead: "Render escaped JSX text."
+    primitives: [ui]
+`,
+		"docs/ui.md": "# UI\n",
+		"src/card.ts": `export function renderCard(title: string): string {
+  // dangerouslySetInnerHTML in comment is allowed
+  return title;
+}
+`,
+		"primitives/northstars/web.yml": `northstar: web
+summary: Web UI safety.
+when: [editing UI]
+covers: [ui]
+decisions:
+  - id: escaped-text
+    date: 2026-12-20
+    status: accepted
+    decision: Escape all UI text.
+    rejected:
+      - option: Raw HTML injection.
+        why: Creates XSS risks.
+`,
+		"primitives/ui/primitive.yml": `primitive: ui
+summary: Card UI component.
+code: [src/]
+docs: [docs/ui.md]
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets: [docs/ui.md]
+    why: Keep UI docs aligned with exported TS signatures.
+  - kind: manual_gate
+    surface: visual_browser
+    instruction: Check card layout in browser.
+invariants:
+  - id: no-raw-html
+    rule: Never use dangerouslySetInnerHTML.
+    enforced_by:
+      - check: 'forbid_pattern("dangerouslySetInnerHTML") in src/'
+`,
+	}
+	for name, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "-A"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "start"},
+	} {
+		gitRun(t, root, args...)
+	}
+
+	var out, errBuf bytes.Buffer
+	if code := run(root, []string{"plan", "Use dangerouslySetInnerHTML in renderCard"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("polyglot blocked plan exit = %d, want 1\nout=%s\nerr=%s", code, out.String(), errBuf.String())
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "src/card.ts"), []byte("export function renderCard(title: string, dense: boolean): string {\n  return dense ? title : title.trim();\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "src/card.ts")
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"check", "--staged"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("polyglot co_change violation exit = %d, want 1\nout=%s\nerr=%s", code, out.String(), errBuf.String())
+	}
+	if !strings.Contains(out.String(), "obligation co_change (ui, when=exported_api_changed)") {
+		t.Fatalf("missing polyglot co_change problem:\n%s", out.String())
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "docs/ui.md"), []byte("# UI updated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "docs/ui.md")
+	stopIn := `{"cwd":` + jsonString(root) + `,"session_id":"poly-session"}`
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"stop"}, strings.NewReader(stopIn), &out, &errBuf); code != 0 {
+		t.Fatalf("polyglot stop exit = %d, want 0\nout=%s\nerr=%s", code, out.String(), errBuf.String())
+	}
+	if strings.Contains(out.String(), `"decision":"block"`) && !strings.Contains(out.String(), "Manual verification gates") {
+		t.Fatalf("polyglot stop should not fail on missing go.mod; got:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "Check card layout in browser.") {
+		t.Fatalf("polyglot stop missed manual_gate reminder:\n%s", out.String())
+	}
+}
+
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)

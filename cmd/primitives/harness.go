@@ -166,7 +166,7 @@ func anyRegistryOrGoverned(c *primitives.Registry, changed []string) bool {
 		if c.Strict() && (file == "AGENTS.md" || file == "CLAUDE.md") {
 			return true
 		}
-		if strings.EqualFold(file, primitives.ConfigFile) || strings.HasPrefix(file, primitives.Dir+"/") || len(c.AppliedTo(file)) > 0 {
+		if strings.EqualFold(file, primitives.ConfigFile) || strings.EqualFold(file, primitives.NeutralConfigFile) || strings.HasPrefix(file, primitives.Dir+"/") || len(c.AppliedTo(file)) > 0 {
 			return true
 		}
 		if slices.ContainsFunc(c.Chain(file), func(p *primitives.Primitive) bool { return len(p.OnChange) > 0 || len(p.Obligations) > 0 }) {
@@ -222,7 +222,7 @@ func stopCheckEvent(c *primitives.Registry, loadFindings []primitives.Finding, e
 	tested := state != "" && slices.Contains(toldFiles(c.Root, "stop-pass"), state)
 	problems := lintAndStaleProblems(c, append(loadFindings, c.Lint()...))
 	problems = append(problems, coChangeProblems(c, primitives.CheckOptions{Base: scope.base}, scope.base, scope.changed)...)
-	if !tested {
+	if !tested && (len(scope.modules) > 0 || len(scope.groups) > 0) {
 		goProblems, warn := runStopGoChecks(scope.modules, scope.groups)
 		problems = append(problems, goProblems...)
 		if warn != "" {
