@@ -317,6 +317,9 @@ func (r *record) loadNumbers(cache, loc string) error {
 }
 
 func (r *record) checkComplete(loc string) error {
+	if slices.Contains(r.clocks[:], "") {
+		return fmt.Errorf("%s: CLDR has an empty entry in clocks", loc)
+	}
 	for _, f := range r.fields() {
 		if f.name == "plural" {
 			continue // generated after load; an unused category is empty
@@ -342,7 +345,6 @@ func (r *record) fields() []field {
 		{"time", r.time[:]},
 		{"dateTime", r.dateTime[:]},
 		{"skeletons", r.skeletons[:]},
-		{"clocks", r.clocks[:]},
 		{"months", r.months[:]},
 		{"monthsAbbr", r.monthsAbbr[:]},
 		{"monthsStandalone", r.monthsStandalone[:]},
@@ -782,6 +784,59 @@ func download(url string) ([]byte, error) {
 	return b, nil
 }
 
+// write writes r as an entry of cldrLocales.
+func (r *record) write(b *bytes.Buffer) error {
+	b.WriteString("\t{\n")
+	for _, f := range r.fields() {
+		if !token.IsIdentifier(f.name) {
+			return fmt.Errorf("field name %q is not an identifier", f.name)
+		}
+		switch v := f.value.(type) {
+		case string:
+			fmt.Fprintf(b, "\t\t%s: %q,\n", f.name, v)
+		case int:
+			fmt.Fprintf(b, "\t\t%s: %d,\n", f.name, v)
+		case []string:
+			fmt.Fprintf(b, "\t\t%s: %s,\n", f.name, strs(v))
+		case []period:
+			writePeriods(b, f.name, v)
+		}
+	}
+	b.WriteString("\t},\n")
+	return nil
+}
+
+func writePeriods(b *bytes.Buffer, name string, periods []period) {
+	if len(periods) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\t\t%s: []dayPeriod{\n", name)
+	for _, p := range periods {
+		fmt.Fprintf(b, "\t\t\t{%d, %d, %q},\n", p.from, p.before, p.name)
+	}
+	b.WriteString("\t\t},\n")
+}
+
+// renderClocks writes the clock patterns apart from the locale records: a few
+// patterns serve every locale.
+func renderClocks(b *bytes.Buffer, locales []string, records []record) {
+	var uniq [][4]string
+	b.WriteString("// cldrClockIndex maps a lower-cased CLDR locale id to its entry in\n// cldrClocks.\nvar cldrClockIndex = map[string]uint8{\n")
+	for i, loc := range locales {
+		n := slices.Index(uniq, records[i].clocks)
+		if n < 0 {
+			n = len(uniq)
+			uniq = append(uniq, records[i].clocks)
+		}
+		fmt.Fprintf(b, "\t%q: %d,\n", strings.ToLower(loc), n)
+	}
+	b.WriteString("}\n\n// cldrClocks holds each distinct set of hms, hm, Hms and Hm patterns once.\nvar cldrClocks = [...][4]string{\n")
+	for _, c := range uniq {
+		fmt.Fprintf(b, "\t%s,\n", strings.TrimPrefix(strs(c[:]), "[4]string"))
+	}
+	b.WriteString("}\n\n")
+}
+
 func render(locales []string, records []record, sup *supplemental, modern map[string]bool) ([]byte, error) {
 	var uniq []record
 	index := map[string]int{}
@@ -801,32 +856,12 @@ func render(locales []string, records []record, sup *supplemental, modern map[st
 	}
 	b.WriteString("}\n\n// cldrLocales holds each distinct locale record once.\nvar cldrLocales = [...]cldrLocale{\n")
 	for _, r := range uniq {
-		b.WriteString("\t{\n")
-		for _, f := range r.fields() {
-			if !token.IsIdentifier(f.name) {
-				return nil, fmt.Errorf("field name %q is not an identifier", f.name)
-			}
-			switch v := f.value.(type) {
-			case string:
-				fmt.Fprintf(&b, "\t\t%s: %q,\n", f.name, v)
-			case int:
-				fmt.Fprintf(&b, "\t\t%s: %d,\n", f.name, v)
-			case []string:
-				fmt.Fprintf(&b, "\t\t%s: %s,\n", f.name, strs(v))
-			case []period:
-				if len(v) == 0 {
-					continue
-				}
-				fmt.Fprintf(&b, "\t\t%s: []dayPeriod{\n", f.name)
-				for _, p := range v {
-					fmt.Fprintf(&b, "\t\t\t{%d, %d, %q},\n", p.from, p.before, p.name)
-				}
-				b.WriteString("\t\t},\n")
-			}
+		if err := r.write(&b); err != nil {
+			return nil, err
 		}
-		b.WriteString("\t},\n")
 	}
 	b.WriteString("}\n\n")
+	renderClocks(&b, locales, records)
 	b.WriteString("// cldrPluralOnly holds the cardinal plural rules of the languages CLDR\n" +
 		"// has rules for but no modern locale, keyed by lower-cased id.\n" +
 		"var cldrPluralOnly = map[string][5]string{\n")
