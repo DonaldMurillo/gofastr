@@ -26,7 +26,6 @@ import (
 // one viewport tall and scrolls its own overflow, and on a phone the
 // toolbar still holds the top edge.
 func TestContentRowStickyFrame(t *testing.T) {
-	t.Parallel()
 	site := app.NewApp("Sticky")
 	items := make([]ui.SidebarItem, 40)
 	for i := range items {
@@ -97,7 +96,6 @@ if(document.documentElement.scrollWidth>innerWidth)return 'phone overflow';
 // under the row's toolbar, not under the window's top edge where the
 // toolbar would paint over it.
 func TestContentRowStickyPanelClearsTheToolbar(t *testing.T) {
-	t.Parallel()
 	site := app.NewApp("Sticky panel")
 	fields := make([]render.HTML, 80)
 	for i := range fields {
@@ -142,7 +140,6 @@ return ""})()`, &result)); err != nil {
 // own region above the foot row, so no link is half hidden behind it
 // (axe's target-size found exactly that once a nav grew one row).
 func TestContentRowStickySidebarFootCoversNoLink(t *testing.T) {
-	t.Parallel()
 	site := app.NewApp("Sticky foot")
 	items := make([]ui.SidebarItem, 30)
 	for i := range items {
@@ -197,7 +194,6 @@ return ""})()`, &result)); err != nil {
 // while the window scrolls the page; the page footer below the row
 // keeps the full width.
 func TestContentRowStickyUnderHeader(t *testing.T) {
-	t.Parallel()
 	site := app.NewApp("Below header")
 	items := make([]ui.SidebarItem, 40)
 	for i := range items {
@@ -248,7 +244,6 @@ return ""})()`, &result)); err != nil {
 // the pinned nav column to the viewport's bottom edge and scrolls its
 // rail there, with no dead strip under the rail.
 func TestContentRowSectionMenuFillsColumn(t *testing.T) {
-	t.Parallel()
 	site := app.NewApp("Fill column")
 	items := make([]interactive.SectionItem, 60)
 	for i := range items {

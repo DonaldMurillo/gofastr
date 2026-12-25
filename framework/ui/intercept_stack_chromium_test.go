@@ -117,7 +117,6 @@ func interceptStackBrowser(t *testing.T, as ...string) context.Context {
 }
 
 func TestInterceptDrawersStackOverlapped(t *testing.T) {
-	t.Parallel()
 	ctx := interceptStackBrowser(t, "drawer", "drawer", "drawer", "drawer")
 	const probe = interceptStackProbe
 	var got interceptStackBoxes
@@ -216,7 +215,6 @@ func interceptStackShots(t *testing.T, ctx context.Context, suffix string) {
 // presentation, so sheets over a drawer overlap at the bottom edge,
 // full width, and the drawer under them stays docked at the inline end.
 func TestInterceptMixedStackDocksEachLayer(t *testing.T) {
-	t.Parallel()
 	ctx := interceptStackBrowser(t, "drawer", "sheet", "sheet")
 	var got interceptStackBoxes
 	if err := chromedp.Do(ctx, chromedptest.EvalInto(interceptStackProbe, &got)); err != nil {

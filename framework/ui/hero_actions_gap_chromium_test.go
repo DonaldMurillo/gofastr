@@ -28,7 +28,6 @@ import (
 // the --split root alike). This renders real heroes in Chrome and
 // measures the painted distance between the two action boxes.
 func TestHeroActionsGapSeparatesActions(t *testing.T) {
-	t.Parallel()
 	actions := func() []render.HTML {
 		return []render.HTML{
 			LinkButton(LinkButtonConfig{Label: "Start", Href: "/start"}),

@@ -22,7 +22,6 @@ import (
 // in Chrome with the full-resolution source deliberately never arriving, and
 // screenshots what a user on a slow connection actually sees.
 func TestPlaceholderPaintsWhileSourceIsPending(t *testing.T) {
-	t.Parallel()
 	// A 2x2 red LQIP, and a "real" source that never resolves.
 	const red = "data:image/gif;base64,R0lGODdhAgACAIABAP8AAP///ywAAAAAAgACAAACA0QCBQA7"
 

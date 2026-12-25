@@ -11,7 +11,6 @@ import (
 )
 
 func TestPasswordInputReservesBothTranslatedWidths(t *testing.T) {
-	t.Parallel()
 	th := theme.Default()
 	css := th.CSSCustomProperties() + passwordInputStyle.Entry().CSSFor(th)
 	for _, words := range [][2]string{{"Afficher le mot de passe", "Masquer"}, {"Afficher", "Masquer le mot de passe"}} {

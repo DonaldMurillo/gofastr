@@ -24,7 +24,6 @@ import (
 // it with one group per section). A group label now reads as a label
 // (heavier than its links) and its links sit indented under it.
 func TestCompactSidebarGroupsShowHierarchy(t *testing.T) {
-	t.Parallel()
 	nav, err := component.SafeRenderCtx(context.Background(), Sidebar(SidebarConfig{
 		NavLabel: "Help", Compact: true, CurrentPath: "/help/b",
 		Items: []SidebarItem{

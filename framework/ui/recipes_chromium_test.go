@@ -91,7 +91,6 @@ type recipeSnapshot struct {
 //   - meridian at 1280 and 390: a short page's footer bottom equals the
 //     viewport bottom, and main is centered at the page measure.
 func TestRecipeShapesKeepTheFrameGuarantees(t *testing.T) {
-	t.Parallel()
 	site := app.NewApp("Frame recipes")
 	for path, body := range recipePages(t) {
 		site.RegisterScreen(app.NewScreen(path, app.NewStaticComponent(body)), nil)
@@ -284,7 +283,6 @@ func checkMeridianFrame(t *testing.T, s recipeSnapshot, h int64, brand, heading 
 // The aside releases its width when it holds only an empty outlet —
 // the behaviour that lets an unfilled context column take no space.
 func TestAsideReleasesEmptyOutlet(t *testing.T) {
-	t.Parallel()
 	emptyOutlet := html.Div(html.DivConfig{ExtraAttrs: html.Attrs{"data-cui-outlet": "app#aside"}})
 	site := app.NewApp("Aside release")
 	site.RegisterScreen(app.NewScreen("/recipe", app.NewStaticComponent(
@@ -323,7 +321,6 @@ func TestAsideReleasesEmptyOutlet(t *testing.T) {
 // row that keeps a bare 100vh minimum scrolls by the header's height
 // and pushes the footer below the fold.
 func TestRowUnderHeaderHasNoDeadScroll(t *testing.T) {
-	t.Parallel()
 	nav, err := component.SafeRenderCtx(context.Background(),
 		ui.Sidebar(ui.SidebarConfig{NavLabel: "Primary", Items: []ui.SidebarItem{{Label: "Inbox", Href: "/inbox"}}}))
 	if err != nil {

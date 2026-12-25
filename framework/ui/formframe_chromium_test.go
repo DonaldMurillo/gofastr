@@ -53,7 +53,6 @@ func formFrameDemoForm() render.HTML {
 // the frame is narrow, on the SAME viewport, because the switch reads
 // the frame's own width (a container query) and not the window's.
 func TestFormFrameSideDropsUnderOnItsOwnWidth(t *testing.T) {
-	t.Parallel()
 	css := formFrameStyle.Entry().CSSFor(theme.Default()) +
 		formStyle.Entry().CSSFor(theme.Default()) +
 		formFieldStyle.Entry().CSSFor(theme.Default()) +

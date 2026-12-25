@@ -29,7 +29,6 @@ import (
 // button sheet in Chrome and reads the computed fill of a button in
 // and out of the scope.
 func TestPaletteOnlyScopePaintsPrimary(t *testing.T) {
-	t.Parallel()
 	button := func(name string) string {
 		return string(Button(ButtonConfig{
 			Label:      "Compare plans",

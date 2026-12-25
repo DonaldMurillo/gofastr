@@ -23,7 +23,6 @@ import (
 // distinction decides whether encodeSrcsetURL must percent-encode the
 // comma in a data: URI, and percent-encoding it corrupts base64.
 func TestSrcsetDataURICommaInBrowser(t *testing.T) {
-	t.Parallel()
 	// A 1x1 transparent GIF. The comma after "base64" is the delimiter
 	// under test: if the browser splits there, currentSrc comes back as
 	// the bare media type and the image never decodes.
@@ -67,7 +66,6 @@ func TestSrcsetDataURICommaInBrowser(t *testing.T) {
 // whole thing stays one URL token, so the only thing the browser can try
 // to load is an undecodable data: URI.
 func TestSrcsetDataURIPayloadIsNotASecondCandidate(t *testing.T) {
-	t.Parallel()
 	const smuggle = "data:image/gif;base64,https://evil.example/tracker.png"
 
 	page := fmt.Sprintf(`<!doctype html><meta charset=utf-8>

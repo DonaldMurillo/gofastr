@@ -26,7 +26,6 @@ import (
 // the name's line instead; this renders a plain and a featured card side
 // by side and compares where their names and prices paint.
 func TestPricingBadgeKeepsPricesAligned(t *testing.T) {
-	t.Parallel()
 	card := func(id string, featured bool) render.HTML {
 		return PricingCard(PricingCardConfig{
 			Name: "Team", Description: "For teams shipping fast.", Price: "$99", Period: "/mo",
@@ -92,7 +91,6 @@ func TestPricingBadgeKeepsPricesAligned(t *testing.T) {
 // Cards in one grid row share their row tracks, so the head, price,
 // features and button each start on one line across the row.
 func TestPricingRowsAlignAcrossCards(t *testing.T) {
-	t.Parallel()
 	card := func(id, desc string, features ...string) render.HTML {
 		return PricingCard(PricingCardConfig{
 			Name: "Plan", Description: desc, Price: "$29", Period: "/mo",
@@ -130,7 +128,6 @@ func TestPricingRowsAlignAcrossCards(t *testing.T) {
 // (caught in review). A wrapped card keeps its button at the bottom and
 // a mixed grid stretches every card.
 func TestPricingOutsideAPlanGrid(t *testing.T) {
-	t.Parallel()
 	card := func(id string, features ...string) render.HTML {
 		return PricingCard(PricingCardConfig{
 			Name: "Plan", Price: "$29", Features: features, CTALabel: "Choose", CTAHref: "/x",
