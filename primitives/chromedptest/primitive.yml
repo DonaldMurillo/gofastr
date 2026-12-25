@@ -84,6 +84,22 @@ invariants:
     rule: PressEnter sends Enter as one keydown that carries its text, so a page that cancels the keydown also stops the form from being sent, as with a real keyboard; chromedp.KeyEvent sends the form anyway.
     enforced_by:
       - test: internal/chromedptest.TestPressEnterObeysACancelledKeydown
+  - id: reusable-window-resets-state
+    rule: An opt-in Reusable window keeps its own isolated BrowserContext while checked out, and cleanup detaches per-test listeners and resets storage, cookies, cache, emulation overrides and navigation history before returning the slot to the pool; multi-origin navigations, open child targets, windows that acquired real focus, failed tests and failed resets dispose the BrowserContext instead of recycling it, retiring the shared Chrome on a reset error.
+    enforced_by:
+      - test: internal/chromedptest.TestReusableReusesSameWindowSlot
+      - test: internal/chromedptest.TestReusableIsolatesStorageCookiesAndCacheOnSameOrigin
+      - test: internal/chromedptest.TestReusableResetsEmulationOverrides
+      - test: internal/chromedptest.TestReusableDetachesListenersBetweenTests
+      - test: internal/chromedptest.TestReusableDiscardsMultiOriginSlot
+      - test: internal/chromedptest.TestReusableDiscardsSlotWithOpenChildTab
+      - test: internal/chromedptest.TestReusableDiscardsFocusedWindow
+      - test: internal/chromedptest.TestReusableFailedResetRetiresChrome
+  - id: parallel-concurrency-is-bounded
+    rule: Parallel marks top-level tests parallel on hosts with a shared Chrome and bounds active browser tests through a process-wide concurrency gate (default min(4, GOMAXPROCS), overridable via GOFASTR_CHROMEDPTEST_CONCURRENCY), leaving subtests and non-shared hosts serial.
+    enforced_by:
+      - test: internal/chromedptest.TestParseParallelLimit
+      - test: internal/chromedptest.TestAcquireGateBoundsConcurrency
 decisions:
   - id: share-chrome-isolate-contexts
     date: 2026-11-29
@@ -135,3 +151,15 @@ decisions:
       - option: Split every value read into its own chromedp.Run call.
         why: Hundreds of tests read values in the middle of a sequence, so each would be reordered by hand, and v0.24's Evaluate fails on a JavaScript null that v0.15 read as no change.
     upholds: [steps-keep-v015-reads]
+  - id: opt-in-reusable-window-pool
+    date: 2026-12-25
+    status: accepted
+    decision: Warm (BrowserContext, NewWindow) slot reuse is an opt-in Reusable() option paired with bounded Parallel(t) concurrency, while plain Context(t) keeps a fresh BrowserContext per test.
+    rejected:
+      - option: Recycle windows for every Context(t) call by default.
+        why: Tests that install irreversible target hooks (page.AddScriptToEvaluateOnNewDocument, fetch.Enable, network.SetBlockedURLs, webauthn.Enable) would leak those hooks into later tests.
+      - option: Pre-warm fresh BrowserContexts asynchronously without recycling.
+        why: Benchmarks on framework/headless and core-ui/runtime showed BrowserContext+NewWindow creation and disposal burns Chrome browser-thread CPU, so async pre-warming matched stock window timings whereas recycling cut wall clock 2.8x-3.8x.
+      - option: Run concurrent tests as tabs in one shared window (NewWindow false).
+        why: Background tabs suspend requestAnimationFrame and scroll settling, failing 19 carousel e2e tests in framework/headless.
+    upholds: [reusable-window-resets-state, parallel-concurrency-is-bounded, one-browser-context-per-test]

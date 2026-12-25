@@ -447,7 +447,7 @@ func TestE2E_DatePickerChangesMonthWithoutScript(t *testing.T) {
 				DatePicker(props(r.URL.Query().Get("month")), nil))
 		})
 	})
-	ctx := behaviorBrowserCtx(t)
+	ctx := freshBehaviorBrowserCtx(t)
 	chromedptest.MustDo(t, ctx, chromedptest.Send(emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: true}),
 		chromedp.Navigate(b.srv.URL+"/book"), chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Click(chromedp.CSS(`[data-hui-datepicker-nav="next-month"]`)))

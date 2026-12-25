@@ -29,6 +29,8 @@ type browser struct {
 	closeOnce   sync.Once
 	windows     int
 	retired     bool
+	slotMu      sync.Mutex
+	slots       []*windowSlot
 }
 
 var (
@@ -199,8 +201,15 @@ func (b *browser) release() {
 	}
 }
 
+func (b *browser) isRetired() bool {
+	poolMu.Lock()
+	defer poolMu.Unlock()
+	return b.retired
+}
+
 func (b *browser) close() {
 	b.closeOnce.Do(func() {
+		b.drainSlots()
 		b.disarm()
 		b.cancel()
 		b.allocCancel()

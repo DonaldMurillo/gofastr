@@ -45,7 +45,7 @@ func trapHiddenByBreakpointLetsGo(t *testing.T, observer bool) {
 		string(menu) +
 		`<a id="desktop-link" href="#y">Pricing</a><button id="outside" type="button">Save</button>`
 	b := startBehaviorServer(t, body)
-	ctx := behaviorBrowserCtx(t)
+	ctx := freshBehaviorBrowserCtx(t)
 	if !observer {
 		chromedptest.MustDo(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `Object.defineProperty(window, 'ResizeObserver', { value: undefined, configurable: true });`})

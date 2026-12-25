@@ -77,3 +77,38 @@ func TestShardItemsRefusesEmptySelection(t *testing.T) {
 		t.Fatalf("shard 0/2 over one item: got %d items, err %v", len(got), err)
 	}
 }
+
+// TestParseAxeWorkers pins GOFASTR_AXE_WORKERS: empty defaults to
+// min(defaultMaxAxeWorkers, max(1, procs)), positive integers override, and
+// every other spelling returns an error so a mistyped CI setting fails loudly.
+func TestParseAxeWorkers(t *testing.T) {
+	valid := []struct {
+		raw   string
+		procs int
+		want  int
+	}{
+		{"", 0, 1},
+		{"", 1, 1},
+		{"", 2, 2},
+		{"", 4, 4},
+		{"", 16, defaultMaxAxeWorkers},
+		{"1", 8, 1},
+		{"3", 8, 3},
+		{"6", 2, 6},
+	}
+	for _, tc := range valid {
+		got, err := parseAxeWorkers(tc.raw, tc.procs)
+		if err != nil {
+			t.Errorf("parseAxeWorkers(%q, %d): unexpected error %v", tc.raw, tc.procs, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("parseAxeWorkers(%q, %d) = %d, want %d", tc.raw, tc.procs, got, tc.want)
+		}
+	}
+	for _, raw := range []string{"0", "-1", "abc", " 2", "2/4"} {
+		if _, err := parseAxeWorkers(raw, 4); err == nil {
+			t.Errorf("parseAxeWorkers(%q, 4): accepted, want error", raw)
+		}
+	}
+}
