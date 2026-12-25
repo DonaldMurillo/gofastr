@@ -61,6 +61,14 @@ few lines, and link the PR or the docs page for the rest.
   minimised one. It did nothing while the window was hidden, which is where
   `Tray.CloseHidesWindow` puts it.
 
+- On macOS, a desktop app's first notification waits up to ten minutes while the person
+  answers the system's permission question. It was lost after ten seconds. Cancel the context
+  you pass to `Notify` to stop waiting sooner.
+
+- On macOS, commands that make the same lock file at the same moment no longer fail with "no
+  such file or directory". It affected restart requests to `gofastr dev`, writers of
+  `gofastr.settings.yml`, the screen generator and the semantic index.
+
 - **A save that comes back to its own page no longer jumps to the top.** A
   `data-cui-spa` form (`ui.Form` with `SPA: true`) whose redirect names the
   page it is on, under any query, leaves the reader where they were. A
