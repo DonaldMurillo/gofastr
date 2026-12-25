@@ -112,6 +112,10 @@ func TestAllThemeOverridesCSSDeterministic(t *testing.T) {
 	th2 := DefaultTheme()
 	th2.Colors.Primary = Color{Name: "primary", Value: "#BBBBBB"}
 	_ = RegisterThemeOverride(th2)
+	// Another hash, the same declarations: only the class tells them apart.
+	same := th2.Clone()
+	same.Components = map[string]string{"density": "compact"}
+	_ = RegisterThemeOverride(same)
 	first := AllThemeOverridesCSS()
 	for i := range 20 {
 		if got := AllThemeOverridesCSS(); got != first {
