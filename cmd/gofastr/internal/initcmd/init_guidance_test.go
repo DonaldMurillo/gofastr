@@ -19,6 +19,7 @@ import (
 // default stays (issue #65); the scaffold must teach the way out.
 
 func TestWriteEntitiesGoTeachesPublicEscapeHatch(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "entities"), 0o755); err != nil {
 		t.Fatal(err)
@@ -119,6 +120,7 @@ func TestInitIgnoresSQLiteSidecars(t *testing.T) {
 // every per-user entity (crud.scope/per-user-entity-is-scoped), and its
 // versioned migration creates the owner column.
 func TestEntitiesScaffoldScopesPostsToOwner(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "entities"), 0o755); err != nil {
 		t.Fatal(err)

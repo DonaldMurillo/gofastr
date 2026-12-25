@@ -125,6 +125,7 @@ const (
 // A field that saves as the reader types saves all of it, whatever answer comes
 // while they do.
 func TestAnUpdateWhileTyping(t *testing.T) {
+	t.Parallel()
 	f, tab := openFields(t)
 	down := do(`el('b', '` + grip + `').focus(); type('keydown', 'ArrowDown'); type('keyup', 'ArrowDown')`)
 	// Its own answer comes, and then that of a move, before the next letters are sent.
@@ -157,6 +158,7 @@ func TestAnUpdateWhileTyping(t *testing.T) {
 
 // A picker keeps what the reader picked, and submits what it shows.
 func TestAnUpdateKeepsWhatIsPicked(t *testing.T) {
+	t.Parallel()
 	_, tab := openFields(t)
 	chromedptest.MustDo(t, tab, do(`el('c', '[role=combobox]').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(`!el('c', '[role=listbox]').hidden`),
 		do(`window.heard = []; for (const its of ['input', 'change']) document.addEventListener(its, (e) => heard.push(its + ' ' + e.target.name)); [...el('c').querySelectorAll('[role=option]')].find((one) => one.textContent.includes('Ben')).click(); heard.length = 0; window.first = document.querySelector('#region').innerHTML`),
@@ -194,6 +196,7 @@ func (s swapped) check(t *testing.T, tab context.Context) {
 // Fields are told apart by their id, and then by their place among the ones of
 // their name. When one of those came or went nobody knows which is which.
 func TestAnUpdateFindsTheField(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	for _, s := range []swapped{
 		{"a row above goes", `<input name="n" id="n1" value="1"><input name="n" id="n2" value="1">`, `one('#n2').value = '25'; one('#n2').focus()`, `<input name="n" id="n2" value="1">`, "25 n2"},
@@ -221,6 +224,7 @@ func TestAnUpdateFindsTheField(t *testing.T) {
 
 // Of a box the value counts too, and of radio buttons which one is on.
 func TestAnUpdateFindsTheChoice(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	for _, s := range []swapped{
 		{"the server chooses another button", `<input type="radio" name="r" value="a" checked><input type="radio" name="r" value="b"><input type="radio" name="r" value="c">`, `one('[value=b]').click()`, `<input type="radio" name="r" value="a"><input type="radio" name="r" value="b"><input type="radio" name="r" value="c" checked>`, "afalse,bfalse,ctrue BODY"},
@@ -260,6 +264,7 @@ func openSent(t *testing.T) context.Context {
 // What a form sent shows what the server made of it, when it took it, and stays
 // until then and when it refused.
 func TestAnUpdateAfterTheFieldsWereSent(t *testing.T) {
+	t.Parallel()
 	tab := openSent(t)
 	const held = `[...el('b').querySelectorAll('[name]')].map((e) => e.type === 'checkbox' ? e.checked : e.value).join()`
 	chromedptest.MustDo(t, tab, do(`window.page = (value) => window.first.replace('Some text', '<form><input name="sent" value="' + value + '"><input name="later" value="' + value + '"><input type="checkbox" name="on"><button type="button" data-cui-rpc="/other" ' + window.more + '>Send</button></form>')`))
@@ -306,6 +311,7 @@ func TestAnUpdateAfterTheFieldsWereSent(t *testing.T) {
 
 // A file of the same name can be another one.
 func TestAnUpdateAfterAFileWasSent(t *testing.T) {
+	t.Parallel()
 	tab := openSent(t)
 	chromedptest.MustDo(t, tab, do(`hold(); window.pick = (text) => { const all = new DataTransfer(); all.items.add(new File([text], 'one.txt', { lastModified: 1 })); one('sent').files = all.files; };
 		window.page = () => window.first.replace('Some text', '<form><input type="file" name="sent"><button type="button" data-cui-rpc="/other" data-cui-rpc-signal="board">Send</button></form>'); put()`), poll(frames),
@@ -318,6 +324,7 @@ func TestAnUpdateAfterAFileWasSent(t *testing.T) {
 // What a form sent says that it was typed again when the server did not take it,
 // so that the form asks before the reader leaves.
 func TestAnUpdateAfterARefusal(t *testing.T) {
+	t.Parallel()
 	tab := openSent(t)
 	chromedptest.MustDo(t, tab, do(`document.addEventListener('input', () => heard++)`))
 	for _, form := range []string{`method="post" action="/other" data-cui-spa`, `data-cui-rpc="/other" data-cui-rpc-method="POST"`} {
@@ -337,6 +344,7 @@ func TestAnUpdateAfterARefusal(t *testing.T) {
 // refusal: the one in its place asks before the reader leaves. The answer to a
 // form that is gone does not reach the page, so nothing says it was taken either.
 func TestARefusalAfterAnUpdate(t *testing.T) {
+	t.Parallel()
 	tab := openSent(t)
 	chromedptest.MustDo(t, tab, do(`document.addEventListener('input', () => heard++)`))
 	const asks = `[one('sent').value, one('later').value, !dispatchEvent(new Event('beforeunload', { cancelable: true })), heard]`
@@ -400,6 +408,7 @@ func TestARefusalAfterAnUpdate(t *testing.T) {
 
 // A form around the board stays, and its message holds up the end of its request.
 func TestAnAnswerToAFormAroundTheBoard(t *testing.T) {
+	t.Parallel()
 	tab := openSent(t)
 	chromedptest.MustDo(t, tab, do(`hold(); const form = document.createElement('form'), region = document.querySelector('#region'); form.id = 'around'; region.before(form); form.append(region);
 		for (const [name, value] of [['rpc', '/other'], ['rpc-method', 'POST'], ['rpc-signal', 'board'], ['rpc-success-toast', 'Sent']]) form.setAttribute('data-cui-' + name, value);
@@ -415,6 +424,7 @@ func TestAnAnswerToAFormAroundTheBoard(t *testing.T) {
 // A field that saves as the reader types keeps what they typed while a save is
 // on its way, and a form around the board saves once.
 func TestAnUpdateDuringASave(t *testing.T) {
+	t.Parallel()
 	f, tab := openFields(t)
 	chromedptest.MustDo(t, tab, do(`hold(); el('a', 'input').focus()`), write("hel"), poll(`gates.length === 1`), do(`swap()`), poll(frames))
 	if got := ask(t, tab, `[`+text+`, document.activeElement === el('a', 'input')]`); got != "hel,true" {

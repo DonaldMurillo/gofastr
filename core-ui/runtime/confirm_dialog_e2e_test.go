@@ -57,6 +57,7 @@ func confirmOpenActions(base string, opened *map[string]any) []chromedp.Action[c
 }
 
 func TestConfirmDialogGatesRPCButton(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <button id="b" data-cui-rpc="/act" data-cui-rpc-method="POST"
@@ -119,6 +120,7 @@ func TestConfirmDialogGatesRPCButton(t *testing.T) {
 }
 
 func TestConfirmDialogEscapeDeclines(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <button id="b" data-cui-rpc="/act" data-cui-rpc-method="POST" data-cui-confirm="Sure?">Go</button>
@@ -153,6 +155,7 @@ func TestConfirmDialogEscapeDeclines(t *testing.T) {
 // The entity screens put the gate on an RPC form: accept must send the
 // form's request once, through the submit bridge's second pass.
 func TestConfirmDialogGatesRPCForm(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <form id="f" method="post" action="/act" data-cui-rpc="/act" data-cui-rpc-method="POST" data-cui-confirm="Purge it?">
@@ -199,6 +202,7 @@ func TestConfirmDialogGatesRPCForm(t *testing.T) {
 }
 
 func TestConfirmDialogGatesNativeForm(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <form id="f" method="post" action="/act">
@@ -236,6 +240,7 @@ func TestConfirmDialogGatesNativeForm(t *testing.T) {
 
 // Fields named like the form's own methods neither stop the question nor keep its mark.
 func TestConfirmAsksAFormWithNamedControls(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <form id="f" method="post" action="/act" data-cui-confirm="Send it?">

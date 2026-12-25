@@ -16,6 +16,7 @@ import (
 // reached a role-gated screen (2026-10-27 G17). The generator emits the
 // same function; appgen's TestAuthPolicyAsksTheDecider keeps them equal.
 func TestAuthPolicyAsksDecider(t *testing.T) {
+	t.Parallel()
 	admin := &auth.BasicUser{ID: "u1", Email: "a@example.com", Roles: []string{"admin"}}
 	deny := func(context.Context, []string, access.Permission, access.Ref) access.Decision {
 		return access.DecisionDeny

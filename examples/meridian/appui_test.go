@@ -31,6 +31,7 @@ func newTestAppUI(t *testing.T) *entityui.UI {
 }
 
 func TestMissingEntityStatFailsClosed(t *testing.T) {
+	t.Parallel()
 	ui := newTestAppUI(t)
 	if got := ui.StatValue(context.Background(), "missing", "count", "", "", ""); got != "—" {
 		t.Fatalf("StatValue for missing entity = %q, want em dash", got)
@@ -41,6 +42,7 @@ func TestMissingEntityStatFailsClosed(t *testing.T) {
 }
 
 func TestAnonymousListDrawsRefusalNotRows(t *testing.T) {
+	t.Parallel()
 	ui := newTestAppUI(t)
 	html := ui.List("customers").RenderCtx(context.Background()).String()
 	if !strings.Contains(html, entityui.AccessDeniedTitle.English()) {

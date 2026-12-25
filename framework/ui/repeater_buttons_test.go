@@ -40,6 +40,7 @@ func classTokens(tag string) []string {
 // under any marker), and every token they wear is one that sheet
 // actually draws.
 func TestRepeaterControlsWearKitButtonClasses(t *testing.T) {
+	t.Parallel()
 	h := string(Repeater(RepeaterConfig{
 		Name:  "guests",
 		Label: "Guests",
@@ -84,6 +85,7 @@ func assertControlsWearKitButtonClasses(t *testing.T, h string, cases []kitButto
 // display (the button sheet's inline-flex) beats the UA's [hidden]
 // rule and puts the button back on screen.
 func TestDefaultActionTakesNoClass(t *testing.T) {
+	t.Parallel()
 	for name, m := range map[string]headless.Classes{
 		"repeaterClasses":     repeaterClasses,
 		"formRepeaterClasses": formRepeaterClasses,

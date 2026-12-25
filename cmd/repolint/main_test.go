@@ -10,6 +10,7 @@ import (
 )
 
 func TestLintRepoAcceptsCleanTree(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "go.mod", "module example.com/clean\n\ngo 1.26.3\n")
 	writeTestFile(t, dir, "main.go", "package main\n\nfunc main() {}\n")
@@ -24,6 +25,7 @@ func TestLintRepoAcceptsCleanTree(t *testing.T) {
 }
 
 func TestLintRepoFlagsConflictMarkers(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "README.md", "# docs\n<<<<<<< ours\n")
 
@@ -35,6 +37,7 @@ func TestLintRepoFlagsConflictMarkers(t *testing.T) {
 }
 
 func TestLintRepoFlagsExternalLintToolsInBuildScripts(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "Makefile", "lint:\n\tgolangci-lint run ./...\n")
 
@@ -46,6 +49,7 @@ func TestLintRepoFlagsExternalLintToolsInBuildScripts(t *testing.T) {
 }
 
 func TestLintRepoFlagsExternalLintDependencies(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "go.mod", "module example.com/bad\n\ngo 1.26.3\n\nrequire honnef.co/go/tools v0.5.1\n")
 
@@ -57,6 +61,7 @@ func TestLintRepoFlagsExternalLintDependencies(t *testing.T) {
 }
 
 func TestLintRepoFlagsRetiredBuildPaths(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "scripts/check.sh", "go test ./framework/apiversions\ncd /tmp/.pi/worktrees/roadmap\n")
 
@@ -69,6 +74,7 @@ func TestLintRepoFlagsRetiredBuildPaths(t *testing.T) {
 }
 
 func TestLintRepoFlagsStaleCodegenStatus(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "Makefile", "generate:\n\t@echo \"No codegen yet\"\n")
 
@@ -80,6 +86,7 @@ func TestLintRepoFlagsStaleCodegenStatus(t *testing.T) {
 }
 
 func TestLintRepoFlagsSupportedVersionDrift(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n## [0.5.0] - 2026-06-10\n")
 	writeTestFile(t, dir, "SECURITY.md", "Only the latest minor release (currently `0.4.x`) is supported.\n")
@@ -92,6 +99,7 @@ func TestLintRepoFlagsSupportedVersionDrift(t *testing.T) {
 }
 
 func TestLintRepoAcceptsCurrentSupportedVersion(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n## [0.5.0] - 2026-06-10\n")
 	writeTestFile(t, dir, "SECURITY.md", "Only the latest minor release (currently `0.5.x`) is supported.\n")
@@ -106,6 +114,7 @@ func TestLintRepoAcceptsCurrentSupportedVersion(t *testing.T) {
 }
 
 func TestLintRepoSkipsBuildOutput(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "dist/bad.md", "<<<<<<< ours\n")
 
@@ -119,6 +128,7 @@ func TestLintRepoSkipsBuildOutput(t *testing.T) {
 }
 
 func TestLintRepoFlagsGoSyntax(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "broken.go", "package broken\n\nfunc nope( {\n")
 
@@ -130,6 +140,7 @@ func TestLintRepoFlagsGoSyntax(t *testing.T) {
 }
 
 func TestLintRepoFlagsControlCharFilename(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// A botched agent edit once committed a file whose NAME was a chunk
 	// of a multi-line prompt (newlines and quotes in the filename). Go
@@ -180,6 +191,7 @@ func mustFindRule(t *testing.T, findings []finding, rule string) {
 }
 
 func TestLintRepoFlagsStrayRootMarkdown(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "README.md", "# fine\n")
 	writeTestFile(t, dir, "DEPLOY_PLAN.md", "# process artifact\n")
@@ -192,6 +204,7 @@ func TestLintRepoFlagsStrayRootMarkdown(t *testing.T) {
 }
 
 func TestLintRootMarkdownAcceptsLicenseNotices(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "THIRD_PARTY_NOTICES.md", "# Third-party notices\n")
 	findings, err := lintRootMarkdown(dir)
@@ -204,6 +217,7 @@ func TestLintRootMarkdownAcceptsLicenseNotices(t *testing.T) {
 }
 
 func TestLintRepoFlagsProcessArtifactMarkdown(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, filepath.Join("pkg", "AI_TEST_AUDIT.md"), "# ledger\n")
 
@@ -215,6 +229,7 @@ func TestLintRepoFlagsProcessArtifactMarkdown(t *testing.T) {
 }
 
 func TestLintRepoAcceptsLowercaseFeatureDocs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, filepath.Join("docs", "audit-log.md"), "# feature doc\n\nCommon mistakes\n")
 	writeTestFile(t, dir, "ROADMAP.md", "# fine\n")
@@ -239,6 +254,7 @@ func TestLintRepoAcceptsLowercaseFeatureDocs(t *testing.T) {
 // prompted this rule was required as testcontainers-go/modules/postgres, not
 // as testcontainers-go, so exact equality alone would miss it.
 func TestConsumerModuleGraphRuleDistinguishesRequireFromReplace(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "go.mod", `module example.com/app
 
@@ -287,6 +303,7 @@ replace github.com/testcontainers/testcontainers-go => ../local/testcontainers
 // `require ( // pinned` is valid go.mod; the opener check wanted the bare
 // "require (" and sent the whole block to the replace/exclude branch.
 func TestRequireBlockWithCommentIsRead(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "go.mod", "module example.com/app\n\ngo 1.26\n\n"+
 		"require ( // pinned by CI\n\tgithub.com/testcontainers/testcontainers-go v0.34.0\n)\n\n"+
@@ -310,6 +327,7 @@ func TestRequireBlockWithCommentIsRead(t *testing.T) {
 // go.mod may quote a module path ("x" or `x`); the quotes are not part
 // of the path the rule matches.
 func TestQuotedRequireIsRead(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "go.mod", "module example.com/app\n\ngo 1.26\n\n"+
 		"require (\n\t\"github.com/testcontainers/testcontainers-go\" v0.34.0\n)\n"+
@@ -332,6 +350,7 @@ func TestQuotedRequireIsRead(t *testing.T) {
 // The rule must stay silent on a go.mod that requires none of them, or it
 // blocks every clean tree.
 func TestConsumerModuleGraphRuleQuietWhenAbsent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "go.mod", `module example.com/app
 
@@ -356,6 +375,7 @@ require github.com/other/thing v1.2.3
 // missing-link branch: an early version returned "no findings" for a deleted
 // README, so `rm README.md` passed the gate clean.
 func TestLintFrontDoor(t *testing.T) {
+	t.Parallel()
 	const siteURL = "https://gofastr.dev"
 
 	t.Run("README linking the site is clean", func(t *testing.T) {
@@ -403,6 +423,7 @@ func TestLintFrontDoor(t *testing.T) {
 // example may only advertise an origin that is reserved-for-documentation or
 // actually served.
 func TestLintExampleOrigins(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		source  string
@@ -469,6 +490,7 @@ func TestLintExampleOrigins(t *testing.T) {
 // scoped to this repository. The rule would report "clean" for the exact
 // reason it should have reported a finding.
 func TestLintFrontDoorSurvivesACommentOnTheModuleLine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTestFile(t, root, "go.mod", "module github.com/DonaldMurillo/gofastr // the framework\n\ngo 1.26.3\n")
 	writeTestFile(t, root, "README.md", "# Project\n\nNo link here.\n")
@@ -484,6 +506,7 @@ func TestLintFrontDoorSurvivesACommentOnTheModuleLine(t *testing.T) {
 // `module<TAB>path` is valid go.mod. Requiring a space made the module never
 // match, which silently disabled every rule scoped to this repository.
 func TestLintFrontDoorSurvivesATabAfterModule(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTestFile(t, root, "go.mod", "module\tgithub.com/DonaldMurillo/gofastr\n\ngo 1.26.3\n")
 	writeTestFile(t, root, "README.md", "# Project\n\nNo link here.\n")
@@ -500,6 +523,7 @@ func TestLintFrontDoorSurvivesATabAfterModule(t *testing.T) {
 // rule shared two, one behind): tab, trailing comment and quotes are
 // all valid spellings of the same module path.
 func TestModuleLine(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"module example.com/x\n":         "example.com/x",
 		"module\texample.com/x\n":        "example.com/x",
@@ -518,6 +542,7 @@ func TestModuleLine(t *testing.T) {
 }
 
 func TestLintFrontDoorIgnoresOtherModules(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTestFile(t, root, "go.mod", "module example.com/other\n\ngo 1.26.3\n")
 	findings, err := lintFrontDoor(root)
@@ -651,6 +676,7 @@ func TestLintCommandBinariesIgnored(t *testing.T) {
 // "clean" for a file it stopped reading, which is indistinguishable from a file
 // it read and found nothing wrong with.
 func TestExampleOriginsKeepsScanningPastAFalseBlockComment(t *testing.T) {
+	t.Parallel()
 	for name, prelude := range map[string]string{
 		"in a line comment":    "// the glob is /* and it is prose\n",
 		"in a string literal":  "var pattern = \"/*\"\n",
@@ -677,6 +703,7 @@ func TestExampleOriginsKeepsScanningPastAFalseBlockComment(t *testing.T) {
 // raw string that spans lines must still protect its content from being read
 // as a comment delimiter.
 func TestExampleOriginsRespectsMultiLineContexts(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		body string
 		want int
@@ -710,6 +737,7 @@ func TestExampleOriginsRespectsMultiLineContexts(t *testing.T) {
 }
 
 func TestLintRepoFlagsRederivedCRUDExposure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "go.mod", "module example.com/x\n\ngo 1.26.3\n")
 	writeTestFile(t, dir, "battery/docs/site.go",
@@ -727,6 +755,7 @@ func TestLintRepoFlagsRederivedCRUDExposure(t *testing.T) {
 // The rule cut each line at the first "//", so a URL string earlier on
 // the line hid the read after it.
 func TestCRUDExposureSeenPastAURLString(t *testing.T) {
+	t.Parallel()
 	body := "package docs\n\nfunc f(u string, e E) bool { u = \"https://example.com/x\"; return e.Exposure.CRUD != nil }\n" +
 		"func g(e E) bool { /* Exposure.CRUD */ return true }\n" +
 		"const link = \"https://docs.example.com/Exposure.CRUD\"\n" +
@@ -737,6 +766,7 @@ func TestCRUDExposureSeenPastAURLString(t *testing.T) {
 }
 
 func TestLintRepoAcceptsClassifiedCRUDExposure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "go.mod", "module example.com/x\n\ngo 1.26.3\n")
 	// framework/app.go is classified: it defines the predicate.

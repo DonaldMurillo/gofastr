@@ -79,6 +79,7 @@ func TestSDKAppPrefixDefaults(t *testing.T) {
 }
 
 func TestSDKAppPrefixProgrammaticOverride(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	clitest.WriteTestFile(t, filepath.Join(directory, "gofastr.yml"), "app:\n  name: repo\n")
 	opts := SdkOptions{apiPrefix: "owned"}
@@ -91,6 +92,7 @@ func TestSDKAppPrefixProgrammaticOverride(t *testing.T) {
 }
 
 func TestSDKAppPrefixMalformedSpec(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	clitest.WriteTestFile(t, filepath.Join(directory, "gofastr.yml"), "app: [not-an-app]\n")
 	if err := applySDKAppDefaults(directory, &SdkOptions{}); err == nil {
@@ -99,6 +101,7 @@ func TestSDKAppPrefixMalformedSpec(t *testing.T) {
 }
 
 func TestSDKAppPrefixFromJSONSpec(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	clitest.WriteTestFile(t, filepath.Join(directory, "gofastr.json"), `{"app": {"name": "repo"}}`)
 	opts := SdkOptions{}
@@ -115,6 +118,7 @@ func TestSDKAppPrefixFromJSONSpec(t *testing.T) {
 // Local client called the unprefixed path. The SDK cannot tell which file
 // the app was generated from, so it asks for the prefix instead.
 func TestSDKAppPrefixTwoRootSpecs(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	clitest.WriteTestFile(t, filepath.Join(directory, "gofastr.yml"), "entities: []\n")
 	clitest.WriteTestFile(t, filepath.Join(directory, "gofastr.json"), `{"app": {"name": "repo", "api_prefix": "v2"}}`)
@@ -130,6 +134,7 @@ func TestSDKAppPrefixTwoRootSpecs(t *testing.T) {
 // The Go SDK and the generated CLI call the path framework.App mounts the
 // entity API at, whichever spelling of the prefix they were given.
 func TestGeneratedClientsUseTheFrameworkAPIMount(t *testing.T) {
+	t.Parallel()
 	for prefix, want := range map[string]string{
 		"v1/api": "/v1/api", "/v1/api/": "/v1/api", "v1//api": "/v1/api", "./v1/api": "/v1/api",
 		"v1/api/.": "/v1/api", "v1/x/../api": "/v1/api", " v1/api ": "/v1/api", "": "", "/": "", "./": "",

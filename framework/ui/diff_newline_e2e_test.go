@@ -10,6 +10,7 @@ import (
 )
 
 func TestDiffFinalNewlineAddsNoRow(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []ui.DiffMode{ui.DiffUnified, ui.DiffSplit} {
 		for _, patch := range []string{"@@ -1 +1 @@\n-old\n+new", "@@ -1,2 +1,2 @@\n-old\n+new\n "} {
 			config := ui.DiffViewerConfig{Patch: patch, Mode: mode}

@@ -11,12 +11,14 @@ import (
 )
 
 func TestTagRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	Tag(TagConfig{})
 	t.Fatal("expected panic with empty Label")
 }
 
 func TestTagDefaultVariantIsNeutral(t *testing.T) {
+	t.Parallel()
 	h := Tag(TagConfig{Label: "design"})
 	mustContain(t, h, `data-cui-comp="ui-tag"`)
 	mustContain(t, h, "fui-tag--neutral")
@@ -24,6 +26,7 @@ func TestTagDefaultVariantIsNeutral(t *testing.T) {
 }
 
 func TestTagVariantsEmitClasses(t *testing.T) {
+	t.Parallel()
 	for _, v := range []StatusVariant{StatusSuccess, StatusWarning, StatusDanger, StatusInfo} {
 		h := Tag(TagConfig{Label: "x", Variant: v})
 		mustContain(t, h, "fui-tag--"+string(v))
@@ -31,18 +34,21 @@ func TestTagVariantsEmitClasses(t *testing.T) {
 }
 
 func TestTagUnknownVariantPanics(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	Tag(TagConfig{Label: "x", Variant: "purple"})
 	t.Fatal("expected panic on unknown variant")
 }
 
 func TestTagInteractiveBecomesAnchor(t *testing.T) {
+	t.Parallel()
 	h := Tag(TagConfig{Label: "design", Href: "/?tag=design"})
 	mustContain(t, h, "fui-tag--interactive")
 	mustContain(t, h, `href="/?tag=design"`)
 }
 
 func TestTagDismissAddsRPCButton(t *testing.T) {
+	t.Parallel()
 	// A dismissal is an in-page state change: the Island is required
 	// with the dismiss href, and the same anchor is the no-script
 	// destination.
@@ -55,12 +61,14 @@ func TestTagDismissAddsRPCButton(t *testing.T) {
 }
 
 func TestTagCustomDismissLabel(t *testing.T) {
+	t.Parallel()
 	h := Tag(TagConfig{Label: "x", Dismiss: "/x", DismissLabel: "Clear filter",
 		Island: headless.Island{Endpoint: "/x", Signal: "tags"}})
 	mustContain(t, h, `aria-label="Clear filter"`)
 }
 
 func TestTagNoDismissOmitsButton(t *testing.T) {
+	t.Parallel()
 	h := Tag(TagConfig{Label: "x"})
 	if strings.Contains(string(h), "fui-tag__dismiss") {
 		t.Fatalf("Tag without Dismiss should not render × button:\n%s", h)
@@ -68,6 +76,7 @@ func TestTagNoDismissOmitsButton(t *testing.T) {
 }
 
 func TestTagExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for name, h := range map[string]render.HTML{
 		"span": Tag(TagConfig{Label: "x", ExtraAttrs: extra}),
@@ -84,6 +93,7 @@ func TestTagExtraAttrsOnEveryRootShape(t *testing.T) {
 // adapter once rendered its own label span INSIDE a whole headless
 // Tag, and a reader heard the label twice.
 func TestTagLabelOccursExactlyOnce(t *testing.T) {
+	t.Parallel()
 	count := func(h string, label string) int {
 		return strings.Count(h, ">"+label+"<") + strings.Count(h, label+"×")
 	}
@@ -99,6 +109,7 @@ func TestTagLabelOccursExactlyOnce(t *testing.T) {
 }
 
 func TestTagDismissAttrsOnDismiss(t *testing.T) {
+	t.Parallel()
 	out := string(Tag(TagConfig{Label: "x", Dismiss: "/x",
 		Island:       headless.Island{Endpoint: "/x", Signal: "tags"},
 		DismissAttrs: html.Attrs{"data-test": "keep", "href": "/evil", "data-cui-rpc": "/evil"}}))
@@ -117,6 +128,7 @@ func TestTagDismissAttrsOnDismiss(t *testing.T) {
 }
 
 func TestTagDismissAttrsNoDismissInert(t *testing.T) {
+	t.Parallel()
 	out := string(Tag(TagConfig{Label: "x", DismissAttrs: html.Attrs{"data-test": "keep"}}))
 	if strings.Contains(out, "data-test") || strings.Contains(out, "fui-tag__dismiss") {
 		t.Errorf("DismissAttrs with no Dismiss rendered something:\n%s", out)

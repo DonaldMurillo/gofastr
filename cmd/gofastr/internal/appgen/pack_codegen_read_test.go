@@ -10,6 +10,7 @@ import (
 // --add (PackReadEntities), but the client, SDK, CLI and endpoint
 // generators, which never use Exposure, still read its fields.
 func TestCodegenReadsPastAnUnreadableExposure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := `package entities
 

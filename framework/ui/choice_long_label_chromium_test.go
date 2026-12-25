@@ -21,6 +21,7 @@ import (
 // the box, wrapping inside the text: the row used to wrap, so on a phone
 // the whole label dropped under the box.
 func TestLongChoiceLabelStaysBesideItsBox(t *testing.T) {
+	t.Parallel()
 	th := theme.Default(theme.Overrides{})
 	css := th.CSSCustomProperties() + toggleStyle.Entry().CSSFor(th)
 	page := CheckboxGroup(CheckboxGroupConfig{Name: "events", Legend: "Events", Options: []CheckboxGroupOption{

@@ -13,6 +13,7 @@ import (
 // what the page rendered or, after a save that kept the form, with what
 // was saved.
 func TestLeaveGuardForgetsAnEditTakenBack(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, leaveGuardBody(`<form id="gf" data-hui-leave-guard data-cui-rpc="/__hui/ok" data-cui-rpc-method="POST">
 		<textarea id="gf-text" name="text">first</textarea>
 		<select id="gf-pick" name="pick"><option>a</option><option selected>b</option></select>

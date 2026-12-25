@@ -90,6 +90,7 @@ func withLink(n string) string { return name(n) + `<a href="/delete/` + n + `">D
 
 // An edit goes to the node the server rendered it for, or the tab reloads.
 func TestHotSwapEditsTheRightRow(t *testing.T) {
+	t.Parallel()
 	const links = `[...document.querySelectorAll('#people li')].map((x) => x.textContent + x.querySelector('a').getAttribute('href')).join()`
 	const both = "annDelete/delete/ann,bobDelete/delete/bob"
 	redraw := func(markup string) string {
@@ -252,6 +253,7 @@ func TestHotSwapEditsTheRightRow(t *testing.T) {
 // What an edit says is about the record the part around it shows. When the
 // page shows another one there, or two renders of one build do, it reloads.
 func TestHotSwapEditsTheRecordItWasRenderedFor(t *testing.T) {
+	t.Parallel()
 	card := func(more string) func(string) string {
 		return func(n string) string {
 			return `<div class="card"><h2>` + n + `</h2>` + strings.ReplaceAll(more, "%", n) + `</div>`
@@ -345,6 +347,7 @@ func longTable(class string, rows int) string {
 }
 
 func TestHotSwapKeepsWhatWasTyped(t *testing.T) {
+	t.Parallel()
 	const typed = `const n = document.querySelector('#nm'); n.focus(); n.value = 'typed'; n.setSelectionRange(1, 3);`
 	const state = `(() => { const n = document.querySelector('#nm'); return [n.value, document.activeElement.id, n.selectionStart, n.selectionEnd].join('/'); })()`
 	kept := map[string]string{state: "typed/nm/1/3"}
@@ -524,6 +527,7 @@ const hearWarnings = `(() => { const warn = console.warn; console.warn = (...a) 
 
 // What was typed in one record's field does not end up in another's.
 func TestHotSwapClearsTextOfARecordThatWent(t *testing.T) {
+	t.Parallel()
 	li := func(n string) string { return `<li>` + n + ` <input name="qty"></li>` }
 	options := func(two string) func(string) string {
 		return func(n string) string {
@@ -602,6 +606,7 @@ func TestHotSwapClearsTextOfARecordThatWent(t *testing.T) {
 // Some parts of a page change without an edit. An edit beside one of them is
 // about something else.
 func TestHotSwapEditsBesideWhatChangesOnItsOwn(t *testing.T) {
+	t.Parallel()
 	const old = `<b id="old">x</b>`
 	var ids atomic.Int64
 	counted := func() string { return fmt.Sprintf(`<i id="tip-%x">x</i><p id="who">ann</p>`, 0x87+ids.Add(1)) }
@@ -700,6 +705,7 @@ func TestHotSwapEditsBesideWhatChangesOnItsOwn(t *testing.T) {
 }
 
 func TestHotSwapSaysWhichTextItDropped(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.raw = fixed(`<p><input name="old-field"><input type="hidden" name="set"></p>`)
 	s := newSwapSite(t, b)
@@ -719,6 +725,7 @@ func policy(drawn string) func(*swapBuild) {
 }
 
 func TestHotSwapMarkup(t *testing.T) {
+	t.Parallel()
 	const tops = `['#styled', '#more'].map((q) => getComputedStyle(document.querySelector(q)).top).join()`
 	var tick atomic.Int64
 	each := func(format string) func(*swapBuild) {
@@ -794,6 +801,7 @@ func TestHotSwapMarkup(t *testing.T) {
 // A counter starts over in the new process, so an id the new build counts out
 // can be on the page already.
 func TestHotSwapGivesNewMarkupItsOwnIDs(t *testing.T) {
+	t.Parallel()
 	block := func(n int, label string) string {
 		return fmt.Sprintf(`<section><h2 id="block-%d">%s</h2><pre aria-labelledby="block-%d">code</pre></section>`, n, label, n)
 	}
@@ -849,6 +857,7 @@ func TestHotSwapGivesNewMarkupItsOwnIDs(t *testing.T) {
 }
 
 func TestHotSwapSignals(t *testing.T) {
+	t.Parallel()
 	page := func(seed, body string) func(*swapBuild) {
 		return markup(`<script type="application/json" id="gofastr-signals">{"n":` + seed + `}</script><div id="box">` + body + `</div>`)
 	}
@@ -952,6 +961,7 @@ func TestHotSwapWidgets(t *testing.T) {
 }
 
 func TestHotSwapChangesAnIDAfterOneLikeItWent(t *testing.T) {
+	t.Parallel()
 	feed := func(id, inner string) string {
 		return `<i id="` + id + `">x</i><div data-cui-poll="60s" data-cui-poll-src="/feed">` + inner + `</div>`
 	}
@@ -974,6 +984,7 @@ func TestHotSwapChangesAnIDAfterOneLikeItWent(t *testing.T) {
 }
 
 func TestHotSwapWithTextInManyRows(t *testing.T) {
+	t.Parallel()
 	table := func(class string) string {
 		var out strings.Builder
 		for _, side := range []string{"a", "b"} {
@@ -1003,6 +1014,7 @@ func TestHotSwapWithTextInManyRows(t *testing.T) {
 // limit from which rows are no longer weighed, and neither may take many times
 // as long as the other, on any machine.
 func TestHotSwapIsQuickInATableOfAnyLength(t *testing.T) {
+	t.Parallel()
 	const listen = `(() => { const info = console.info; window.__took = []; console.info = (...a) => { const ms = / in, (\d+) ms$/.exec(a[0]); if (ms) window.__took.push(+ms[1]); info(...a); }; })()`
 	took := map[int]int{}
 	for _, rows := range []int{490, 2000} {
@@ -1028,6 +1040,7 @@ func TestHotSwapIsQuickInATableOfAnyLength(t *testing.T) {
 }
 
 func TestHotSwapEditsTheRecordARegionWasRefilledWith(t *testing.T) {
+	t.Parallel()
 	const link = `<a href="/delete/ann">Delete</a>`
 	for name, tc := range map[string]struct{ part, click string }{
 		"a click": {`<div id="part" data-cui-signal="who" data-cui-signal-mode="html"><h2>ann</h2>%</div><button id="go" data-cui-rpc="/who" data-cui-rpc-signal="who">Next</button>`, "#go"},
@@ -1057,6 +1070,7 @@ func TestHotSwapEditsTheRecordARegionWasRefilledWith(t *testing.T) {
 // A region the page drew again may look the same and be about another record,
 // which only the region beside it says.
 func TestHotSwapEditsOneOfTwoRegions(t *testing.T) {
+	t.Parallel()
 	const signals = `<h2 id="who" data-cui-signal="who">ann</h2><div id="acts" data-cui-signal="acts" data-cui-signal-mode="html"><button>Follow</button>%</div>`
 	const islands = `<div id="who" data-island="who"><h2>ann</h2></div><div id="acts" data-island="acts"><button>Follow</button>%</div>`
 	const polls = `<div id="who" data-cui-poll="60s" data-cui-poll-src="/who"><h2>ann</h2></div><div id="acts" data-cui-poll="60s" data-cui-poll-src="/acts"><button>Follow</button>%</div>`
@@ -1102,6 +1116,7 @@ func TestHotSwapEditsOneOfTwoRegions(t *testing.T) {
 // A server action's answer is not in the page's own render, so an edit to it
 // cannot be compared. The console says the region is from the last build.
 func TestHotSwapNamesARegionAServerActionFilled(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.raw = fixed(`<div id="found" data-cui-signal="found" data-cui-signal-mode="html"></div><button id="find" data-cui-rpc="/find" data-cui-rpc-method="POST" data-cui-rpc-signal="found">Find</button>`)
 	b.mount = func(rt *router.Router) {

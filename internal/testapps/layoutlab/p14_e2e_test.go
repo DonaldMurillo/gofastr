@@ -101,6 +101,7 @@ func assertNotFoundInShell(t *testing.T, ctx context.Context) {
 // path (an unknown route falls through to a full document load, which
 // now also renders through the shell) are both covered.
 func TestP14LiveNotFoundShowsInShell(t *testing.T) {
+	t.Parallel()
 	srv := labServe(t)
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)
@@ -161,6 +162,7 @@ func TestP14LiveNotFoundShowsInShell(t *testing.T) {
 // left out (/broken/load — excluded on purpose, its fill fails) shows
 // the not-found page inside the shell, no toast, URL kept.
 func TestP14StaticServes404Page(t *testing.T) {
+	t.Parallel()
 	srv := labExportStatic(t)
 
 	// The miss answers 404.html with status 404, HTML content type.
@@ -230,6 +232,7 @@ func TestP14StaticServes404Page(t *testing.T) {
 // applied; the toast must name the status ("(HTTP 404)"), not claim a
 // connection problem, and the URL reverts.
 func TestP14NonHTML404ToastsStatus(t *testing.T) {
+	t.Parallel()
 	srv := labServe(t)
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)
@@ -269,6 +272,7 @@ func TestP14NonHTML404ToastsStatus(t *testing.T) {
 // fill's own error fallback each carry a badge naming which fallback is
 // showing (attribute text, drawn by CSS).
 func TestP14FallbacksLabelled(t *testing.T) {
+	t.Parallel()
 	srv := labServe(t)
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)

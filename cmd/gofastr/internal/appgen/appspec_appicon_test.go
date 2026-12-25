@@ -9,6 +9,7 @@ import (
 )
 
 func TestAppSpecMainEmitsAppIcon(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{
 			Name:   "Demo",
@@ -25,12 +26,14 @@ func TestAppSpecMainEmitsAppIcon(t *testing.T) {
 }
 
 func TestAppSpecMainEmitsRobots(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"}}
 	got := RenderAppSpecMain(bp)
 	clitest.AssertContains(t, got, `uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}})`)
 }
 
 func TestAppSpecIconStopsFallBackOnNonHexPrimary(t *testing.T) {
+	t.Parallel()
 	from, to := appSpecIconStops(appspec.AppSpec{
 		App: appspec.AppSpecApp{Theme: map[string]string{"primary": "oklch(0.82 0.155 78)"}},
 	})
@@ -43,6 +46,7 @@ func TestAppSpecIconStopsFallBackOnNonHexPrimary(t *testing.T) {
 }
 
 func TestAppSpecIconStopsDarkenPrimary(t *testing.T) {
+	t.Parallel()
 	from, to := appSpecIconStops(appspec.AppSpec{
 		App: appspec.AppSpecApp{Theme: map[string]string{"primary": "#4338CA"}},
 	})

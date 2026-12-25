@@ -21,6 +21,7 @@ import (
 // wrapper: the kernel hands the scanner that node, and a
 // descendants-only lookup left the clear button and Escape dead.
 func TestE2E_SearchInputWiresAsSwapRoot(t *testing.T) {
+	t.Parallel()
 	first := ui.SearchInput(ui.SearchInputConfig{Name: "q", ID: "first", Placeholder: "Filter"})
 	second := ui.SearchInput(ui.SearchInputConfig{Name: "q2", ID: "second", Placeholder: "Filter"})
 	ctx := moduleTestCtx(t, string(first)+`<template id="tpl">`+string(second)+`</template><div id="slot"></div>`)
@@ -51,6 +52,7 @@ func TestE2E_SearchInputWiresAsSwapRoot(t *testing.T) {
 // A preview input that arrives as the inserted node itself, already
 // holding an image, renders its thumbnail.
 func TestE2E_DropzonePreviewsAsSwapRoot(t *testing.T) {
+	t.Parallel()
 	zone := ui.FileDropzone(ui.FileDropzoneConfig{Name: "a", Label: "Images", ShowPreview: true})
 	ctx := moduleTestCtx(t, string(zone)+`<div data-fui-dropzone-preview-for="late"></div><div id="slot"></div>`)
 	if !pollJS(ctx, moduleLoaded("filedropzone")) {
@@ -76,6 +78,7 @@ func TestE2E_DropzonePreviewsAsSwapRoot(t *testing.T) {
 // that modal's field neither steps the gallery beneath nor is
 // swallowed. With the lightbox on top again, it steps.
 func TestE2E_LightboxArrowsDeferToTopModal(t *testing.T) {
+	t.Parallel()
 	ctx := moduleTestCtx(t, `<div data-cui-widget="lb">
   <div data-cui-comp="ui-lightbox" data-fui-lightbox="lb" data-fui-lightbox-nav="true">
     <button data-fui-lightbox-prev>prev</button><button data-fui-lightbox-next>next</button>
@@ -137,6 +140,7 @@ func TestE2E_LightboxArrowsDeferToTopModal(t *testing.T) {
 // before any submit, a POST form, a form with no method (it posts
 // through its handler), a form wired to an RPC.
 func TestE2E_SearchInputClearResubmitsAGetForm(t *testing.T) {
+	t.Parallel()
 	box := func(id, name, value string) string {
 		return string(ui.SearchInput(ui.SearchInputConfig{Name: name, ID: id, ExtraAttrs: map[string]string{"value": value}}))
 	}

@@ -13,6 +13,7 @@ import (
 )
 
 func TestPageMetadataFollowsStaticAndPartialAreaNavigation(t *testing.T) {
+	t.Parallel()
 	for _, partial := range []bool{false, true} {
 		t.Run(fmt.Sprintf("partial=%v", partial), func(t *testing.T) {
 			js, err := RuntimeJS()

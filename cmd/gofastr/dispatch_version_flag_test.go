@@ -14,6 +14,7 @@ import (
 // step that tested nothing), and `gofastr verify -v`, verify's own
 // verbose flag, never reached verify.
 func TestVersionFlagIsGlobalOnlyInTheCommandSlot(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want bool

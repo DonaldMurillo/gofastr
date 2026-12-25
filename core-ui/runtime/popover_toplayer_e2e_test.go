@@ -42,6 +42,7 @@ const (
 )
 
 func TestAnchoredPopoverOpensAboveTheTopLayer(t *testing.T) {
+	t.Parallel()
 	var fetches atomic.Int32
 	srv := openAnchorServer(t, &fetches)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -78,6 +79,7 @@ func TestAnchoredPopoverOpensAboveTheTopLayer(t *testing.T) {
 // A popover root that leaves the page while open (a swap's re-attach)
 // comes back out of the top layer and rises again.
 func TestReattachedPopoverRisesAgain(t *testing.T) {
+	t.Parallel()
 	var fetches atomic.Int32
 	srv := openAnchorServer(t, &fetches)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -102,6 +104,7 @@ func TestReattachedPopoverRisesAgain(t *testing.T) {
 // finds the trigger gone and closes the popover, rather than leaving it
 // open and undrawn.
 func TestPopoverInAClosingDialogClosesWithIt(t *testing.T) {
+	t.Parallel()
 	srv := sheetAnchorServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var inside bool
@@ -166,6 +169,7 @@ func inlineAnchorServer(t *testing.T) *httptest.Server {
 // A hydrated popover, only re-hidden on close, leaves the top layer then,
 // so when it reopens it rises above a popover opened while it was closed.
 func TestHydratedPopoverReopensAboveALaterPopover(t *testing.T) {
+	t.Parallel()
 	srv := inlineAnchorServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var first, second string
@@ -219,6 +223,7 @@ func openStubbed(t *testing.T, stub, probe string) string {
 // popover attribute, so it still draws in place instead of being hidden
 // by the browser's rule for a [popover] out of the top layer.
 func TestPopoverTheBrowserWillNotRaiseStillDraws(t *testing.T) {
+	t.Parallel()
 	shown := openStubbed(t,
 		`HTMLElement.prototype.showPopover = function () { throw new DOMException('refused', 'InvalidStateError'); }`,
 		`(() => { const w = `+notesRoot+`; return w.hasAttribute('popover') ? 'kept the popover attribute' : getComputedStyle(w).display === 'none' ? 'not drawn' : 'drawn'; })()`)
@@ -231,6 +236,7 @@ func TestPopoverTheBrowserWillNotRaiseStillDraws(t *testing.T) {
 // invalid selector) still gets the popover placed beside its trigger, as
 // before the top layer: placement never asks it about :popover-open.
 func TestPopoverWithoutThePopoverAPIIsStillPlaced(t *testing.T) {
+	t.Parallel()
 	state := openStubbed(t, `(() => {
 			delete HTMLElement.prototype.showPopover;
 			const m = Element.prototype.matches;
@@ -299,6 +305,7 @@ const sheetOpen = `document.getElementById('sheet').matches(':popover-open')`
 // and keeps focus in the popover; it closes with the sheet and goes back
 // to <body>, and opened later from outside the sheet it is raised on top.
 func TestPopoverInsideASheetStaysWithTheSheet(t *testing.T) {
+	t.Parallel()
 	srv := sheetAnchorServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var sheetAfterClick, focusInside bool
@@ -349,6 +356,7 @@ func TestPopoverInsideASheetStaysWithTheSheet(t *testing.T) {
 // A client navigation that swaps the trigger off the page closes the
 // popover it anchored, rather than leaving it over the new page.
 func TestNavigationAwayFromTheTriggerClosesThePopover(t *testing.T) {
+	t.Parallel()
 	srv := sheetAnchorServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -372,6 +380,7 @@ func TestNavigationAwayFromTheTriggerClosesThePopover(t *testing.T) {
 // out, where the trigger still has a size, and closes instead of opening
 // over the page.
 func TestPopoverOpenedAsItsSheetClosesStaysClosed(t *testing.T) {
+	t.Parallel()
 	srv := sheetAnchorServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var state string
@@ -410,6 +419,7 @@ func TestPopoverOpenedAsItsSheetClosesStaysClosed(t *testing.T) {
 // live part of the page, and the move into the sheet must not take it out
 // to where the dialog makes it inert.
 func TestPopoverInADialogInsideASheetStaysLive(t *testing.T) {
+	t.Parallel()
 	srv := sheetAnchorServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var inDialog bool
@@ -505,6 +515,7 @@ func sheetCacheServer(t *testing.T) *httptest.Server {
 // must not bring back a stale, unmanaged copy of the open popover. The one
 // root goes back to <body> when the popover closes.
 func TestPopoverMovedIntoASheetIsNotCachedWithThePage(t *testing.T) {
+	t.Parallel()
 	srv := sheetCacheServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var state string
@@ -542,6 +553,7 @@ func TestPopoverMovedIntoASheetIsNotCachedWithThePage(t *testing.T) {
 // announce a closed modal as open. A panel stays open across the
 // navigation, and its trigger still says so.
 func TestModalTriggerIsNotExpandedAfterBack(t *testing.T) {
+	t.Parallel()
 	srv := sheetCacheServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var state string
@@ -575,6 +587,7 @@ func TestModalTriggerIsNotExpandedAfterBack(t *testing.T) {
 // open marks: only a trigger that is not an open popover's anchor loses
 // them.
 func TestPopoverWithItsTriggerInSharedChromeKeepsItsMarks(t *testing.T) {
+	t.Parallel()
 	srv := sheetCacheServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var marks string
@@ -600,6 +613,7 @@ func TestPopoverWithItsTriggerInSharedChromeKeepsItsMarks(t *testing.T) {
 // A trigger the navigation fetched fresh arrives with no aria-expanded;
 // for a panel still open from the page before, the navigation says so.
 func TestFetchedTriggerOfAnOpenPanelSaysExpanded(t *testing.T) {
+	t.Parallel()
 	srv := sheetCacheServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var state string

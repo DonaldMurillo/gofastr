@@ -17,6 +17,7 @@ import (
 // populate itself. This is the keystone the app spec entity_list / detail /
 // relation-select blocks rely on to fetch their data on first paint.
 func TestActionMount_FiresOnHydration(t *testing.T) {
+	t.Parallel()
 	runActionMount(t, "")
 }
 
@@ -27,6 +28,7 @@ func TestActionMount_FiresOnHydration(t *testing.T) {
 // pass has to wait for DOMContentLoaded, which follows every deferred
 // script.
 func TestActionMount_FiresWhenDeferred(t *testing.T) {
+	t.Parallel()
 	runActionMount(t, " defer")
 }
 

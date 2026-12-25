@@ -7,6 +7,7 @@ import (
 )
 
 func TestFilterChipBarRendersChips(t *testing.T) {
+	t.Parallel()
 	out := string(FilterChipBar(FilterChipBarConfig{
 		Filters: []FilterChip{
 			{Label: "Status: Active", DismissPath: "/filters/status/clear"},
@@ -35,6 +36,7 @@ func TestFilterChipBarRendersChips(t *testing.T) {
 }
 
 func TestFilterChipBarEmpty(t *testing.T) {
+	t.Parallel()
 	out := string(FilterChipBar(FilterChipBarConfig{}))
 	if !strings.Contains(out, `role="group"`) || !strings.Contains(out, `aria-label="Active filters"`) {
 		t.Errorf("expected an empty labelled group, got: %s", out)
@@ -45,6 +47,7 @@ func TestFilterChipBarEmpty(t *testing.T) {
 }
 
 func TestFilterChipBarClearAll(t *testing.T) {
+	t.Parallel()
 	out := string(FilterChipBar(FilterChipBarConfig{
 		Filters: []FilterChip{
 			{Label: "x", DismissPath: "/x/clear"},
@@ -65,6 +68,7 @@ func TestFilterChipBarClearAll(t *testing.T) {
 }
 
 func TestFilterChipBarClearAllOmittedWhenEmpty(t *testing.T) {
+	t.Parallel()
 	out := string(FilterChipBar(FilterChipBarConfig{
 		ClearAllPath: "/filters/clear-all",
 	}))
@@ -74,6 +78,7 @@ func TestFilterChipBarClearAllOmittedWhenEmpty(t *testing.T) {
 }
 
 func TestFilterChipBarRPCSignal(t *testing.T) {
+	t.Parallel()
 	out := string(FilterChipBar(FilterChipBarConfig{
 		Filters: []FilterChip{
 			{Label: "x", DismissPath: "/x/clear"},
@@ -96,6 +101,7 @@ func TestFilterChipBarRPCSignal(t *testing.T) {
 }
 
 func TestFilterChipBarPanicsOnInvalidChip(t *testing.T) {
+	t.Parallel()
 	cases := []FilterChip{
 		{Label: "", DismissPath: "/x"},
 		{Label: "x", DismissPath: ""},
@@ -113,6 +119,7 @@ func TestFilterChipBarPanicsOnInvalidChip(t *testing.T) {
 }
 
 func TestFilterChipBarCustomLabel(t *testing.T) {
+	t.Parallel()
 	out := string(FilterChipBar(FilterChipBarConfig{
 		Filters: []FilterChip{{Label: "x", DismissPath: "/x"}},
 		Label:   "Search filters",
@@ -123,6 +130,7 @@ func TestFilterChipBarCustomLabel(t *testing.T) {
 }
 
 func TestFilterChipBarExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := FilterChipBar(FilterChipBarConfig{
 		Filters: []FilterChip{
 			{Label: "Status: Active", DismissPath: "/filters/status/clear"},
@@ -138,6 +146,7 @@ func TestFilterChipBarExtraAttrsOnRoot(t *testing.T) {
 // handler: the whole bar re-renders from the RPC response through the
 // signal swap, the Batch 2 contract.
 func TestFilterChipBarIslandSwapContract(t *testing.T) {
+	t.Parallel()
 	h := string(FilterChipBar(FilterChipBarConfig{
 		Label:        "Filters",
 		SignalName:   "chips",
@@ -168,6 +177,7 @@ func TestFilterChipBarIslandSwapContract(t *testing.T) {
 // A chip's dismissal is a mutation: the × POSTs DismissBody to
 // DismissPath and writes no URL of its own.
 func TestFilterChipDismissPostsBody(t *testing.T) {
+	t.Parallel()
 	h := string(FilterChipBar(FilterChipBarConfig{
 		Filters: []FilterChip{{Label: "Tag: urgent", DismissPath: "/filters/remove", DismissBody: `{"tag":"urgent"}`}},
 	}))

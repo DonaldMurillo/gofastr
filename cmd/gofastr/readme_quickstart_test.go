@@ -25,6 +25,7 @@ func readmeContent(t *testing.T) string {
 }
 
 func TestReadmeAnchorMissingFails(t *testing.T) {
+	t.Parallel()
 	if _, err := clitest.ReadmeSection("# Other\n\nNo quickstart here.\n", clitest.ReadmeAppSpecHeading); err == nil {
 		t.Fatal("missing heading did not error")
 	}
@@ -303,6 +304,7 @@ func TestReadmeGoQuickstartRuns(t *testing.T) {
 //
 //gofastr:test-reads /README.md
 func TestReadmeDocsNoUnpublishedGuidance(t *testing.T) {
+	t.Parallel()
 	repoRoot := clitest.RepoRootDir(t)
 	forbidden := []string{
 		"unpublished",

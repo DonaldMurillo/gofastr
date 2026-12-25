@@ -101,6 +101,7 @@ func moduleLoaded(name string) string {
 // A CopyButton with ToastOnCopy shows a toast when clicked: the
 // config rides the button, and the copy module must find it there.
 func TestCopyButtonToastOnCopyShowsAToast(t *testing.T) {
+	t.Parallel()
 	body := `<pre id="snippet">go get gofastr</pre>` +
 		string(ui.CopyButton(ui.CopyButtonConfig{Target: "snippet", ToastOnCopy: true, ToastTitle: "Copied it"})) +
 		string(preset.ToastSlotHTML(context.Background(), "toasts"))
@@ -124,6 +125,7 @@ func TestCopyButtonToastOnCopyShowsAToast(t *testing.T) {
 // rides the row: the copy module must read it there, not only from
 // an element under the wrapper.
 func TestMenuCopyRowShowsAToast(t *testing.T) {
+	t.Parallel()
 	body := `<span id="row-url">/notes/n1</span>` +
 		string(ui.Menu(ui.MenuConfig{Label: "Row", Items: []ui.MenuItem{
 			{Label: "Copy link", Copy: &ui.MenuCopy{Target: "row-url", Toast: "Link copied"}},
@@ -165,6 +167,7 @@ const schemeState = `document.documentElement.getAttribute('data-color-scheme')+
 // data-color-scheme is never the literal "auto", which no
 // [data-color-scheme] rule matches.
 func TestThemeChoiceSetsSchemeAndMeta(t *testing.T) {
+	t.Parallel()
 	ctx := moduleTestCtx(t, colorSchemeScript(t)+string(ui.ThemeToggle(ui.ThemeToggleConfig{ID: "tt", Variant: ui.ThemeTogglePill})),
 		prefersScheme("light"))
 	if !pollJS(ctx, moduleLoaded("headless-navigation")) {
@@ -191,6 +194,7 @@ func TestThemeChoiceSetsSchemeAndMeta(t *testing.T) {
 // With no bootstrap on the page the module writes the attribute
 // itself, and still resolves auto to a real scheme.
 func TestThemeAutoWithoutBootstrapResolves(t *testing.T) {
+	t.Parallel()
 	ctx := moduleTestCtx(t, string(ui.ThemeToggle(ui.ThemeToggleConfig{ID: "tt", Variant: ui.ThemeTogglePill})),
 		prefersScheme("light"))
 	if !pollJS(ctx, moduleLoaded("headless-navigation")) {
@@ -209,6 +213,7 @@ func TestThemeAutoWithoutBootstrapResolves(t *testing.T) {
 // button's first click must show light: stepping auto to dark would
 // leave the page as it was.
 func TestThemeCycleFirstClickChangesScheme(t *testing.T) {
+	t.Parallel()
 	ctx := moduleTestCtx(t, colorSchemeScript(t)+string(ui.ThemeToggle(ui.ThemeToggleConfig{ID: "tt", Variant: ui.ThemeToggleIcon})),
 		prefersScheme("dark"))
 	if !pollJS(ctx, moduleLoaded("headless-navigation")) {
@@ -238,6 +243,7 @@ func TestThemeCycleFirstClickChangesScheme(t *testing.T) {
 // choice: on a light OS, dark then light leaves storage empty and the
 // meta following the OS, so a later OS switch still moves the page.
 func TestThemeCycleStoresNoChoiceTheOSShows(t *testing.T) {
+	t.Parallel()
 	ctx := moduleTestCtx(t, colorSchemeScript(t)+string(ui.ThemeToggle(ui.ThemeToggleConfig{ID: "tt", Variant: ui.ThemeToggleIcon})),
 		prefersScheme("light"))
 	if !pollJS(ctx, moduleLoaded("headless-navigation")) {
@@ -263,6 +269,7 @@ func TestThemeCycleStoresNoChoiceTheOSShows(t *testing.T) {
 // rows land, and says there are none when the swap is empty: the
 // "Loading…" the input event wrote does not stay.
 func TestIslandComboboxAnnouncesResults(t *testing.T) {
+	t.Parallel()
 	body := string(ui.Combobox(ui.ComboboxConfig{ID: "q", Name: "q", Label: "Search",
 		Island: &headless.Island{Endpoint: "/__test/search", Signal: "search"}, NoScriptAction: "/search", DebounceMs: 50}))
 	ctx := moduleTestCtxMux(t, body, func(mux *http.ServeMux) {
@@ -302,6 +309,7 @@ func TestIslandComboboxAnnouncesResults(t *testing.T) {
 // changes the number the badge shows, the anchor's accessible name
 // says the same number.
 func TestBellLabelFollowsUnreadSignal(t *testing.T) {
+	t.Parallel()
 	trigger, _ := ui.NotificationBell(ui.NotificationBellConfig{Name: "bell", Href: "/notifications",
 		Label: "Notifications", UnreadCount: 2, SignalUnread: "unread", ID: "bell"})
 	ctx := moduleTestCtx(t, string(trigger))
@@ -350,6 +358,7 @@ const innerTabsState = `[0,1,2].map(function(i){var t=document.getElementById('i
 // arrowing the outer tabs leaves the inner tabs' selection and roving
 // tabindex alone, and the outer arrows rotate over the outer tabs only.
 func TestNestedTabsKeepTheirOwnState(t *testing.T) {
+	t.Parallel()
 	inner := ui.Tabs(ui.TabsConfig{SignalName: "inner", ID: "inner", Tabs: []ui.TabItem{
 		{Label: "One", Content: "1"}, {Label: "Two", Content: "2"}, {Label: "Three", Content: "3"}}})
 	outer := ui.Tabs(ui.TabsConfig{SignalName: "outer", ID: "outer", Tabs: []ui.TabItem{
@@ -384,6 +393,7 @@ func TestNestedTabsKeepTheirOwnState(t *testing.T) {
 // roving tabindex and aria-selected with it, with StateAttrs off: the
 // tab of the shown panel is the one Tab reaches and the one selected.
 func TestTabsSignalMovesRovingTabindex(t *testing.T) {
+	t.Parallel()
 	strip := ui.Tabs(ui.TabsConfig{SignalName: "tb", ID: "tb", Tabs: []ui.TabItem{
 		{Label: "A", Content: "a"}, {Label: "B", Content: "b"}, {Label: "C", Content: "c"}}})
 	ctx := moduleTestCtx(t, string(strip))
@@ -413,6 +423,7 @@ var toastProbeStatus = ui.RegisterStatusVariant("toastprobe", ui.StatusVariantCS
 // variant wear their class and glyph and say no tone word, and the
 // kernel's 'error' is drawn and announced as danger.
 func TestRuntimeToastKeepsItsVariant(t *testing.T) {
+	t.Parallel()
 	ctx := moduleTestCtx(t, string(preset.ToastSlotHTML(context.Background(), "toasts")))
 	if !pollJS(ctx, moduleLoaded("headless-feedback")) {
 		t.Fatal("the stack marker never loaded headless-feedback")
@@ -445,6 +456,7 @@ func TestRuntimeToastKeepsItsVariant(t *testing.T) {
 // island swap, an appended fragment) is wired by the kernel's
 // arrival pass: its pre-selected options render as chips.
 func TestInsertedMultiSelectRendersChips(t *testing.T) {
+	t.Parallel()
 	first := ui.MultiSelect(ui.MultiSelectConfig{Name: "a", Label: "A", ID: "ms-a",
 		Options: []ui.MultiSelectOption{{Value: "x", Label: "X"}}})
 	later := ui.MultiSelect(ui.MultiSelectConfig{Name: "b", Label: "B", ID: "ms-b",
@@ -469,6 +481,7 @@ func TestInsertedMultiSelectRendersChips(t *testing.T) {
 }
 
 func TestDismissedBannerCookieIsTheOneBannerReads(t *testing.T) {
+	t.Parallel()
 	cfg := ui.BannerConfig{Title: "Sale", Dismissible: true, DismissID: "promo 2026/é(1)!'*;x=y"}
 	ctx := moduleTestCtx(t, string(ui.Banner(cfg)))
 	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`.fui-banner__dismiss`))); err != nil {

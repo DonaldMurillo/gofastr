@@ -18,6 +18,7 @@ import (
 // package's own source: where the source says "fui-<name>", the sheet
 // may not select ".ui-<name>", and the other way round.
 func TestSheetsSelectTheClassesTheirMarkupEmits(t *testing.T) {
+	t.Parallel()
 	src := packageSourceWithoutComments(t)
 	th := style.DefaultTheme()
 	for _, e := range registry.All() {
@@ -48,6 +49,7 @@ func TestSheetsSelectTheClassesTheirMarkupEmits(t *testing.T) {
 // classes alone. A sheet registered as fui-* would also have escaped
 // the walk above while it filtered on the ui- prefix.
 func TestRegisteredSheetNamesKeepTheirPrefix(t *testing.T) {
+	t.Parallel()
 	// Registered under fui- before the prefix decision, in the
 	// framework/ui rewrite this migration stack builds on (the seven
 	// at 149bd1f1). They stay until a change of their own renames

@@ -15,6 +15,7 @@ import (
 // URLs are dropped so the thumbnail renders as a non-navigating figure
 // instead of an XSS click target.
 func TestGalleryDropsDangerousHref(t *testing.T) {
+	t.Parallel()
 	dangerous := []string{
 		"javascript:alert(document.cookie)",
 		"data:text/html,<script>alert(1)</script>",
@@ -69,6 +70,7 @@ func assertNoDangerHref(t *testing.T, out, payload string) {
 // An item whose Src the anchor policy refuses renders href="#". It must
 // not also carry target=_blank, or a click opens a blank tab.
 func TestGalleryRefusedSrcGetsNoNewTab(t *testing.T) {
+	t.Parallel()
 	got := string(ui.Gallery(ui.GalleryConfig{Items: []ui.GalleryItem{
 		{Src: "javascript:alert(1)", Alt: "bad"},
 		{Src: "/ok.png", Alt: "good"},

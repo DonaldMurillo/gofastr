@@ -9,6 +9,7 @@ import (
 )
 
 func TestOrderTotalsUseDecimalScale(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and boots the storefront")
 	}

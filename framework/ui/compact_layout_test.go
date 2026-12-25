@@ -8,6 +8,7 @@ import (
 )
 
 func TestDenseRecordSemantics(t *testing.T) {
+	t.Parallel()
 	row := string(Card(CardConfig{Variant: CardRow, Href: "/issues/1", Heading: "ISS-1", Description: "Fix invoice"}, render.Text("Open")))
 	for _, want := range []string{`href="/issues/1"`, `<h3`, "ISS-1", "Fix invoice", "Open"} {
 		if !strings.Contains(row, want) {
@@ -21,6 +22,7 @@ func TestDenseRecordSemantics(t *testing.T) {
 }
 
 func TestCompactComponentsKeepAccessibleNames(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body render.HTML

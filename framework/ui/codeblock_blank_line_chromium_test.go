@@ -24,6 +24,7 @@ import (
 // of "5"). Both per-line paths are covered: Lines, and Code with a
 // per-line feature on.
 func TestCodeBlockBlankLineKeepsItsRow(t *testing.T) {
+	t.Parallel()
 	page := render.HTML(string(CodeBlock(CodeBlockConfig{
 		ExtraAttrs:  html.Attrs{"data-cb": "lines"},
 		Filename:    "main.go",

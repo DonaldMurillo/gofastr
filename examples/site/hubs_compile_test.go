@@ -31,6 +31,7 @@ import (
 )
 
 func TestFrameworkHubGoBlocksCompile(t *testing.T) {
+	t.Parallel()
 	page := string(frameworkHub().Render())
 
 	blocks := extractGetStartedGoBlocks(t, page)

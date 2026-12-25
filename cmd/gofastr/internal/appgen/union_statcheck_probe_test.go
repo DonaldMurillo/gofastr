@@ -34,6 +34,7 @@ import (
 )
 
 func TestFrameworkColumnStatBoots(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -53,6 +54,7 @@ func TestFrameworkColumnStatBoots(t *testing.T) {
 }
 
 func TestStatCardCheckedAtBoot(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +86,7 @@ func TestStatCardCheckedAtBoot(t *testing.T) {
 }
 
 func TestChartCheckedAtBoot(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)

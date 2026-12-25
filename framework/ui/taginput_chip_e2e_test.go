@@ -14,6 +14,7 @@ import (
 // same pill the SSR chip does: the ui-tag-input sheet keys on what the
 // module builds too, not on classes only the server's render carries.
 func TestTagInputAddedChipMatchesSSRChip(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	e, ok := registry.Lookup("ui-tag-input")
 	if !ok {

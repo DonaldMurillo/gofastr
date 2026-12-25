@@ -625,6 +625,7 @@ func bootGeneratedAppOnce(t *testing.T, name, bin, appDir, dbPath, addr string) 
 // TestPortTakenMatchesBothOSes pins the lost-port match on the Unix and
 // the Windows wording, and that another early exit is not one.
 func TestPortTakenMatchesBothOSes(t *testing.T) {
+	t.Parallel()
 	for out, want := range map[string]bool{
 		"listen tcp 127.0.0.1:39815: bind: address already in use":                                                                       true,
 		"listen tcp 127.0.0.1:39815: bind: Only one usage of each socket address (protocol/network address/port) is normally permitted.": true,
@@ -681,6 +682,7 @@ func TestBootRetriesOnTakenPort(t *testing.T) {
 // the probe (and let the 90s deadline fire) rather than hanging the test
 // forever on an unbounded http.Get.
 func TestBootProbeClientTimesOut(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-release // accepts, never responds

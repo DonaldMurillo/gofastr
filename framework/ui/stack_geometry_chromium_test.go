@@ -56,6 +56,7 @@ func geometryOf(t *testing.T, css string, page render.HTML, probe string) map[st
 // one leading on from the current step lit too, claiming progress
 // nobody made.
 func TestProgressStepsConnectorsMeetMarkers(t *testing.T) {
+	t.Parallel()
 	page := ProgressSteps(ProgressStepsConfig{Label: "Onboarding", Steps: []ProgressStep{
 		{Label: "One", Status: ProgressStepComplete},
 		{Label: "Two", Status: ProgressStepCurrent},
@@ -89,6 +90,7 @@ func TestProgressStepsConnectorsMeetMarkers(t *testing.T) {
 // right-to-left page it ran away from the previous step and out past
 // the list's edge (caught in review). It follows the inline direction.
 func TestProgressStepsConnectorsInRTL(t *testing.T) {
+	t.Parallel()
 	page := render.HTML(`<div dir="rtl">`) + ProgressSteps(ProgressStepsConfig{Label: "Onboarding", Steps: []ProgressStep{
 		{Label: "One", Status: ProgressStepComplete},
 		{Label: "Two", Status: ProgressStepCurrent},
@@ -119,6 +121,7 @@ func TestProgressStepsConnectorsInRTL(t *testing.T) {
 // tucks a quarter of its width under the one before it, the shadcn
 // spacing, at every size.
 func TestAvatarGroupOverlapsAQuarter(t *testing.T) {
+	t.Parallel()
 	people := []AvatarConfig{{Name: "Ada Lovelace"}, {Name: "Grace Hopper"}, {Name: "Alan Turing"}}
 	var page render.HTML
 	for _, sz := range []AvatarSize{AvatarSm, AvatarMd, AvatarLg, AvatarXl} {
@@ -150,6 +153,7 @@ func TestAvatarGroupOverlapsAQuarter(t *testing.T) {
 // above its neighbours' and the row read ragged (caught on a
 // three-up testimonial carousel). A slide's content fills the slide.
 func TestCarouselCardsShareAHeight(t *testing.T) {
+	t.Parallel()
 	quote := func(text string) CarouselSlide {
 		return CarouselSlide{Label: text, Content: Card(CardConfig{}, render.HTML("<p>"+text+"</p>"))}
 	}
@@ -175,6 +179,7 @@ func TestCarouselCardsShareAHeight(t *testing.T) {
 // so a caption under an image started 61px below it (caught in review).
 // A lone child fills the slide; several children stack from the top.
 func TestCarouselCaptionHugsImage(t *testing.T) {
+	t.Parallel()
 	figure := CarouselSlide{Label: "Photo", Content: render.HTML(
 		`<div data-img style="block-size:120px"></div><p data-cap style="margin:0">Caption</p>`)}
 	tall := CarouselSlide{Label: "Tall", Content: render.HTML(`<div style="block-size:400px"></div>`)}
@@ -195,6 +200,7 @@ func TestCarouselCaptionHugsImage(t *testing.T) {
 // measured 0px and painted nothing (caught in review). It fills the
 // row it sits in.
 func TestCarouselShowsInAFlexRow(t *testing.T) {
+	t.Parallel()
 	page := Cluster(ClusterConfig{}, Carousel(CarouselConfig{Label: "Row", NoArrows: true, Slides: []CarouselSlide{
 		{Label: "One", Content: render.HTML("<p>One</p>")}, {Label: "Two", Content: render.HTML("<p>Two</p>")},
 	}}))
@@ -215,6 +221,7 @@ func TestCarouselShowsInAFlexRow(t *testing.T) {
 // review). A phone-narrow carousel drops its arrows (the dots and a
 // swipe still move it) and gives the slide the whole column.
 func TestCarouselPhoneSlideIsFullWidth(t *testing.T) {
+	t.Parallel()
 	page := render.HTML(`<div data-col style="inline-size:320px">`) + Carousel(CarouselConfig{Label: "Phone", Slides: []CarouselSlide{
 		{Label: "One", Content: render.HTML("<p>One</p>")}, {Label: "Two", Content: render.HTML("<p>Two</p>")},
 	}}) + `</div>`
@@ -239,6 +246,7 @@ func TestCarouselPhoneSlideIsFullWidth(t *testing.T) {
 // At a wide width the arrows sit in gutters beside the track, clear of
 // every slide; with NoArrows the track takes the whole width.
 func TestCarouselArrowsSitInAGutter(t *testing.T) {
+	t.Parallel()
 	slides := []CarouselSlide{{Label: "One", Content: render.HTML("<p>One</p>")}, {Label: "Two", Content: render.HTML("<p>Two</p>")}}
 	css := carouselStyle.Entry().CSSFor(theme.Default())
 	m := geometryOf(t, css, Carousel(CarouselConfig{Label: "Wide", Slides: slides}), `(() => {
@@ -264,6 +272,7 @@ func TestCarouselArrowsSitInAGutter(t *testing.T) {
 // the knob on an ancestor never reached a star (caught in review). An
 // ancestor's value colours the filled glyphs; unset, they stay amber.
 func TestRatingColorFromAncestor(t *testing.T) {
+	t.Parallel()
 	css := ratingDisplayStyle.Entry().CSSFor(theme.Default())
 	probe := `(() => {
 		const [r, g, b] = getComputedStyle(document.querySelector('.fui-rating-display__glyph.is-on')).color.match(/\d+/g).map(Number);
@@ -294,6 +303,7 @@ func TestRatingColorFromAncestor(t *testing.T) {
 // rule, so a page without a global reset showed them all (caught in
 // review). A hidden dot takes no space on any page.
 func TestCarouselHiddenDotTakesNoSpace(t *testing.T) {
+	t.Parallel()
 	page := Carousel(CarouselConfig{Label: "Dots", Slides: []CarouselSlide{
 		{Label: "One", Content: render.HTML("<p>One</p>")}, {Label: "Two", Content: render.HTML("<p>Two</p>")},
 	}})
@@ -315,6 +325,7 @@ func TestCarouselHiddenDotTakesNoSpace(t *testing.T) {
 // 1.4.1; caught in review). An inline link is underlined; an action or
 // muted link, which sits outside prose, is not.
 func TestInlineLinkIsUnderlined(t *testing.T) {
+	t.Parallel()
 	page := render.HTML("<p>Read ") + Link(LinkConfig{Text: "the guide", Href: "/guide"}) +
 		" or " + Link(LinkConfig{Text: "edit", Href: "/edit", Variant: LinkAction}) +
 		" or " + Link(LinkConfig{Text: "see all", Href: "/all", Variant: LinkMuted}) + ".</p>"
@@ -336,6 +347,7 @@ func TestInlineLinkIsUnderlined(t *testing.T) {
 // border (caught in review). Each addon clears the border on its own
 // outer side in either direction.
 func TestInputGroupAddonsPadInRTL(t *testing.T) {
+	t.Parallel()
 	group := InputGroup(InputGroupConfig{Prepend: render.Text("$"), Input: render.HTML(`<input>`), Append: render.Text("USD")})
 	probe := `(() => {
 		const g = document.querySelector('.fui-input-group').getBoundingClientRect();
@@ -360,6 +372,7 @@ func TestInputGroupAddonsPadInRTL(t *testing.T) {
 // floated 15px below its name (caught in review). A head's name and
 // description stay together at the top.
 func TestPricingHeadKeepsNameOnCopy(t *testing.T) {
+	t.Parallel()
 	card := func(desc string, featured bool) render.HTML {
 		return PricingCard(PricingCardConfig{Name: "Team", Description: desc, Price: "$9", Period: "/mo",
 			Features: []string{"One"}, CTALabel: "Choose", CTAHref: "/x", Featured: featured})
@@ -386,6 +399,7 @@ func TestPricingHeadKeepsNameOnCopy(t *testing.T) {
 // neighbour's height and drop its button to the shared bottom line.
 // height: 100% stopped the stretch and left the short card short.
 func TestPricingCardStretchesInARow(t *testing.T) {
+	t.Parallel()
 	card := func(features ...string) render.HTML {
 		return PricingCard(PricingCardConfig{Name: "Team", Price: "$9", Period: "/mo",
 			Features: features, CTALabel: "Choose", CTAHref: "/x"})
@@ -413,6 +427,7 @@ func TestPricingCardStretchesInARow(t *testing.T) {
 // to start it still spans the column; shrunk to its content, the
 // auto-fit grid inside it sized three cards as two plus one.
 func TestSectionSpansStartAlignedStack(t *testing.T) {
+	t.Parallel()
 	cell := `<div style="height:20px"></div>`
 	page := Stack(StackConfig{Align: AlignStart},
 		Section(SectionConfig{Heading: "Plans"}, Grid(GridConfig{Min: "12rem"}, render.HTML(cell), render.HTML(cell), render.HTML(cell))))
@@ -435,6 +450,7 @@ func TestSectionSpansStartAlignedStack(t *testing.T) {
 // phone section (caught screenshotting the lab at 320px). The body's
 // column holds the section's width; the code block scrolls inside it.
 func TestSectionBodyHoldsCodeBlock(t *testing.T) {
+	t.Parallel()
 	code := CodeBlock(CodeBlockConfig{Code: strings.Repeat("handler := framework.Handler(", 4) + "nil)"})
 	page := render.HTML(`<div style="width:300px">`) +
 		Section(SectionConfig{Heading: "Install"}, Grid(GridConfig{}, Stack(StackConfig{}, code))) + render.HTML(`</div>`)
@@ -452,6 +468,7 @@ func TestSectionBodyHoldsCodeBlock(t *testing.T) {
 // border touched the description (caught in review). The header keeps
 // its bottom padding whenever the body is empty.
 func TestCardHeaderClearsFooter(t *testing.T) {
+	t.Parallel()
 	page := Card(CardConfig{Heading: "Plan", Description: "Billed monthly.", Footer: render.HTML("<p>Footer</p>")})
 	m := geometryOf(t, cardStyle.Entry().CSSFor(theme.Default()), page, `(() => ({
 		desc: document.querySelector('.fui-card__description').getBoundingClientRect().bottom,
@@ -469,6 +486,7 @@ func TestCardHeaderClearsFooter(t *testing.T) {
 // billing toggle above a pricing row spanned 1056px. It keeps its own
 // width wherever it sits.
 func TestSegmentedKeepsItsWidth(t *testing.T) {
+	t.Parallel()
 	page := Stack(StackConfig{}, SegmentedControl(SegmentedControlConfig{Name: "billing", Label: "Billing", Selected: "m",
 		Options: []SegmentedOption{{Label: "Monthly", Value: "m"}, {Label: "Annual", Value: "a"}}}))
 	css := layoutStyle.Entry().CSSFor(theme.Default()) + segmentedStyle.Entry().CSSFor(theme.Default())
@@ -489,6 +507,7 @@ func TestSegmentedKeepsItsWidth(t *testing.T) {
 // (caught on a latency card). The line keeps its stroke width at any
 // stretch.
 func TestSparklineStrokeHoldsWhenStretched(t *testing.T) {
+	t.Parallel()
 	page := render.HTML(`<div style="width:470px">`) +
 		Sparkline(SparklineConfig{Values: []float64{4, 2, 6, 3, 5}, FullWidth: true, Height: 96}) + `</div>`
 	m := geometryOf(t, sparklineStyle.Entry().CSSFor(theme.Default()), page, `(() => {

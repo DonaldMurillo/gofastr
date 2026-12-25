@@ -13,6 +13,7 @@ import (
 // the count badge and icon are in the trigger, and the panel holds the
 // caller's content.
 func TestDropdownIsADismissablePopup(t *testing.T) {
+	t.Parallel()
 	out := string(Dropdown(DropdownConfig{
 		ID: "f", Label: "Filters", Icon: "filter", Count: 2, Align: DropdownEnd,
 		Content: render.HTML(`<input name="q" aria-label="q">`),
@@ -37,6 +38,7 @@ func TestDropdownIsADismissablePopup(t *testing.T) {
 
 // No count badge for zero, and the start edge is the default.
 func TestDropdownDefaults(t *testing.T) {
+	t.Parallel()
 	out := string(Dropdown(DropdownConfig{Label: "Save view", Content: render.Text("x")}))
 	if strings.Contains(out, "fui-dropmenu__count") {
 		t.Errorf("a zero count drew a badge:\n%s", out)
@@ -49,6 +51,7 @@ func TestDropdownDefaults(t *testing.T) {
 // A caller cannot take the component's open or class through
 // ExtraAttrs; Open and Class are the spellings.
 func TestDropdownOwnsOpenAndClass(t *testing.T) {
+	t.Parallel()
 	out := string(Dropdown(DropdownConfig{Label: "x", Content: render.Text("y"), Class: "mine",
 		ExtraAttrs: html.Attrs{"open": "", "class": "theirs", "data-test": "d"}}))
 	if strings.Contains(out, "theirs") || strings.Contains(out, " open") {
@@ -62,6 +65,7 @@ func TestDropdownOwnsOpenAndClass(t *testing.T) {
 }
 
 func TestDropdownRefusals(t *testing.T) {
+	t.Parallel()
 	for name, cfg := range map[string]DropdownConfig{
 		"no label":     {Content: render.Text("x")},
 		"no content":   {Label: "x"},
@@ -82,6 +86,7 @@ func TestDropdownRefusals(t *testing.T) {
 // The panel floats (absolute, above the page) and is bounded by the
 // viewport, so it can never widen the page.
 func TestDropdownCSSFloatsInsideTheViewport(t *testing.T) {
+	t.Parallel()
 	css := dropdownStyle.Entry().CSSFor(style.DefaultTheme())
 	for _, want := range []string{
 		"position: absolute",
@@ -99,6 +104,7 @@ func TestDropdownCSSFloatsInsideTheViewport(t *testing.T) {
 }
 
 func TestListToolbarIconsRegistered(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"filter", "columns", "bookmark", "arrow-up", "arrow-down", "chevrons-up-down", "download"} {
 		if !IconRegistered(name) {
 			t.Errorf("icon %q is not registered", name)

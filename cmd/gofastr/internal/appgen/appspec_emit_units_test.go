@@ -13,6 +13,7 @@ import (
 // The expanded rows go into a fresh array even when the caller's Rows
 // slice has room past its length.
 func TestSeedExpansionLeavesSpareCapacityAlone(t *testing.T) {
+	t.Parallel()
 	rows := make([]map[string]any, 1, 8)
 	rows[0] = map[string]any{"title": "authored"}
 	bp := appspec.AppSpec{
@@ -62,6 +63,7 @@ func parsedFiles(t *testing.T, srcs map[string]string) []parsedGoFile {
 // package main_test is a package of its own: it may declare what package
 // main declares.
 func TestExternalTestPackageIsCheckedApart(t *testing.T) {
+	t.Parallel()
 	err := assertAppSpecDeclsUnique(parsedFiles(t, map[string]string{
 		"app.go":      "package main\n\nfunc helper() {}\n",
 		"app_test.go": "package main_test\n\nfunc helper() {}\n",
@@ -73,6 +75,7 @@ func TestExternalTestPackageIsCheckedApart(t *testing.T) {
 
 // An import of a /vN path binds the element before the version.
 func TestMajorVersionImportBindsTheModuleName(t *testing.T) {
+	t.Parallel()
 	clash := assertAppSpecDeclsUnique(parsedFiles(t, map[string]string{
 		"a.go": "package main\n\nimport \"example.com/widget/v2\"\n\nvar _ = widget.X\n",
 		"b.go": "package main\n\nfunc widget() {}\n",
@@ -92,6 +95,7 @@ func TestMajorVersionImportBindsTheModuleName(t *testing.T) {
 // admin: the state override it runs under needs one. The posts have no
 // owner here, since owned rows need the admin.
 func TestStateSeedTurnsOnTheAuditLog(t *testing.T) {
+	t.Parallel()
 	spec := strings.Replace(wiringSpec, "  admin:\n    enabled: true\n    seed_email: admin@example.com\n    seed_password: correct-horse-battery\n", "", 1)
 	spec = strings.Replace(spec, "    owner_field: user_id\n", "", 1)
 	main := fileContent(renderSpecYAML(t, spec), "main.go")
@@ -106,6 +110,7 @@ func TestStateSeedTurnsOnTheAuditLog(t *testing.T) {
 // A ${DATABASE_URL} reference is not a DSN: it is never the committed
 // fallback, so an unset variable stops the boot instead.
 func TestDatabaseURLReferenceIsNoFallback(t *testing.T) {
+	t.Parallel()
 	spec := strings.Replace(wiringSpec, "    url: file:wiring.db\n", "    url: ${DATABASE_URL}\n", 1)
 	main := fileContent(renderSpecYAML(t, spec), "main.go")
 	if !strings.Contains(main, `getEnv("DATABASE_URL", "")`) || strings.Contains(main, `"${DATABASE_URL}"`) {
@@ -117,6 +122,7 @@ func TestDatabaseURLReferenceIsNoFallback(t *testing.T) {
 // it resolves a driver, so the app never boots on an empty DSN; a plain
 // DSN stays the fallback and needs no refusal.
 func TestNoFallbackDSNRefusesAnEmptyDatabaseURL(t *testing.T) {
+	t.Parallel()
 	const refusal = "\tif dsn == \"\" {\n\t\treturn nil, fmt.Errorf(\"DATABASE_URL is not set"
 	for _, tc := range []struct {
 		driver, url string
@@ -139,6 +145,7 @@ func TestNoFallbackDSNRefusesAnEmptyDatabaseURL(t *testing.T) {
 // With no app.base_url the sitemap falls back to the devBaseURL constant,
 // so a reader of the source tells it apart from a declared base URL.
 func TestDevBaseURLIsAConstant(t *testing.T) {
+	t.Parallel()
 	main := fileContent(renderSpecYAML(t, wiringSpec), "main.go")
 	if !strings.Contains(main, `getEnv("APP_BASE_URL", devBaseURL)`) || !strings.Contains(main, "const devBaseURL = ") {
 		t.Errorf("main.go does not fall back to the devBaseURL constant")
@@ -150,6 +157,7 @@ func TestDevBaseURLIsAConstant(t *testing.T) {
 }
 
 func TestPackageRefIsASelectorOnTheBareName(t *testing.T) {
+	t.Parallel()
 	for code, want := range map[string]bool{
 		"html.Div(html.DivConfig{})": true,
 		"x.html.Div":                 false,
@@ -165,6 +173,7 @@ func TestPackageRefIsASelectorOnTheBareName(t *testing.T) {
 // A screen with actions carries its data-component marker on an html.Div
 // around the stack: headless refuses it from a component's ExtraAttrs.
 func TestScreenWithActionsWrapsItsStack(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Acts", Module: "example.com/acts", APIPrefix: "api"},
 		Entities: []framework.EntityDeclaration{

@@ -25,6 +25,7 @@ func two() Config {
 }
 
 func TestRender(t *testing.T) {
+	t.Parallel()
 	cfg := two()
 	cfg.Nodes[1].X = -9000
 	cfg.Class, cfg.ExtraAttrs = "mine", html.Attrs{"data-x": "y", "data-fui-board": "no", "id": "no"}
@@ -60,6 +61,7 @@ func TestRender(t *testing.T) {
 }
 
 func TestRefusals(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		change func(*Config)
 		want   string
@@ -115,6 +117,7 @@ func badRequest(t *testing.T, name string, err error) {
 }
 
 func TestMoved(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		method, body string
 		want         Move
@@ -142,6 +145,7 @@ func TestMoved(t *testing.T) {
 }
 
 func TestConnected(t *testing.T) {
+	t.Parallel()
 	want := Wire{From: "1", Out: "yes", To: "2", In: "in"}
 	for name, tc := range map[string]struct {
 		method, body string
@@ -163,6 +167,7 @@ func TestConnected(t *testing.T) {
 
 // A board reads in its order: what a node holds comes after its title.
 func TestABodyFollowsItsTitle(t *testing.T) {
+	t.Parallel()
 	cfg := two()
 	cfg.Nodes[0].Icon, cfg.Nodes[0].Body = "<svg></svg>", render.HTML("<em>body</em>")
 	got := string(Render(cfg))

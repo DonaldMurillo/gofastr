@@ -60,6 +60,7 @@ func addRedeclareFragment() string {
 // ---- Test 1: flag parsing + validation ----
 
 func TestParseAddFlag(t *testing.T) {
+	t.Parallel()
 	opts, err := parseAppGenerateArgs([]string{"--add", "f.yml"})
 	if err != nil || !opts.add || opts.Spec != "f.yml" {
 		t.Fatalf("--add not parsed: %#v", opts)

@@ -20,6 +20,7 @@ import (
 // children render via the node renderer, never html.*. Previously this
 // produced "imported and not used: core-ui/html".
 func TestRenderAppSpecNodeOnlyScreenBuilds(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skips module build in -short")
 	}
@@ -81,6 +82,7 @@ func TestRenderAppSpecNodeOnlyScreenBuilds(t *testing.T) {
 }
 
 func TestAppSpecDriverImports(t *testing.T) {
+	t.Parallel()
 	// Every engine the generated openDB switch accepts is linked on every
 	// app that opens a database, whatever the spec declares: DB_DRIVER
 	// can switch engines at boot (the reason D-07 keeps refusing
@@ -100,6 +102,7 @@ func TestAppSpecDriverImports(t *testing.T) {
 }
 
 func TestRenderAppSpecMainSqliteDefault(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "S", Module: "ex.com/s"}, Entities: []framework.EntityDeclaration{{Name: "x", Fields: []framework.FieldDeclaration{{Name: "n", Type: "string"}}}}}
 	out := RenderAppSpecMain(bp)
 	if !strings.Contains(out, `"_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"`) &&
@@ -204,6 +207,7 @@ func TestRenderAppSpecNodeAppBuildsWithoutAuthoringEngine(t *testing.T) {
 // an id; two values that fold to one field name are refused, since the stub
 // would not compile.
 func TestEndpointStubPathFields(t *testing.T) {
+	t.Parallel()
 	spec := func(path string) appspec.AppSpec {
 		return appspec.AppSpec{
 			App:       appspec.AppSpecApp{Name: "S", Module: "example.com/s"},

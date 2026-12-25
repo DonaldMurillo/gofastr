@@ -10,6 +10,7 @@ import (
 )
 
 func TestAdminTriggersRequestLocale(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser e2e builds and boots Meridian")
 	}

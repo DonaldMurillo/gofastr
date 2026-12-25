@@ -74,6 +74,7 @@ func hasHeadElement(t *testing.T, body, tag string, attrs map[string]string) boo
 }
 
 func TestHeadElementMatchesAttributes(t *testing.T) {
+	t.Parallel()
 	body := `<html><head><meta content="A &amp; B" data-cui-page-meta="" name="description"></head><body><template data-cui-page-head><link rel="canonical" href="/carrier-only"></template></body></html>`
 	if !hasHeadElement(t, body, "meta", map[string]string{"name": "description", "content": "A & B"}) {
 		t.Error("missed reordered, escaped head attributes")
@@ -87,6 +88,7 @@ func TestHeadElementMatchesAttributes(t *testing.T) {
 }
 
 func TestE2ESitemapXML(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -112,6 +114,7 @@ func TestE2ESitemapXML(t *testing.T) {
 }
 
 func TestE2ERobotsTxt(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -135,6 +138,7 @@ func TestE2ERobotsTxt(t *testing.T) {
 }
 
 func TestE2EAutoMetaDescription(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -151,6 +155,7 @@ func TestE2EAutoMetaDescription(t *testing.T) {
 }
 
 func TestE2ECanonicalLink(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -163,6 +168,7 @@ func TestE2ECanonicalLink(t *testing.T) {
 }
 
 func TestE2EHreflangAlternates(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -176,6 +182,7 @@ func TestE2EHreflangAlternates(t *testing.T) {
 }
 
 func TestE2EJSONLDArticleAndBreadcrumb(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -240,6 +247,7 @@ func snippet(body, marker string) string {
 // ─── ScreenSEO bundle ────────────────────────────────────────────────
 
 func TestE2ESEOBundleEmitsHead(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

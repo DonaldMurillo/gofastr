@@ -12,6 +12,7 @@ import (
 )
 
 func TestVisiblePreloadDropsDetachedLinks(t *testing.T) {
+	t.Parallel()
 	server, _ := newPreloadSite(t)
 	ctx := chromedptest.Context(t)
 	if err := chromedp.Do(ctx,

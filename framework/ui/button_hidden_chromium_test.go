@@ -21,6 +21,7 @@ import (
 // like the passkey buttons) must not show on a page without that
 // script: .fui-button's display beat the UA's [hidden] rule.
 func TestHiddenButtonStaysHidden(t *testing.T) {
+	t.Parallel()
 	th := theme.Default(theme.Overrides{})
 	css := th.CSSCustomProperties() + buttonStyle.Entry().CSSFor(th)
 	page := Button(ButtonConfig{Label: "Sign in with a passkey", ID: "b", ExtraAttrs: html.Attrs{"hidden": ""}})

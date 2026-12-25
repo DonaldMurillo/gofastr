@@ -61,6 +61,7 @@ func guardedPaletteServer(t *testing.T) string {
 // its list, and a row picked with Enter over a dirty leave-guarded form
 // asks first: Cancel stays, Discard opens the row.
 func TestPalettePickAsksLeaveGuard(t *testing.T) {
+	t.Parallel()
 	base := guardedPaletteServer(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(60*time.Second))
 

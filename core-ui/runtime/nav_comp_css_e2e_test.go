@@ -143,6 +143,7 @@ func probeWidth(t *testing.T, ctx context.Context, actions ...chromedp.Action[ch
 // on every page change on a phone. One case per swap path, in the core
 // navigator and in the envelope module.
 func TestNavWaitsForIncomingSheet(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		site navCSSSite
@@ -179,6 +180,7 @@ const unloadProbeSheet = `(() => { const G = window.__gofastr;
 // does. A cached screen's sheets normally loaded with its first visit;
 // the test drops the sheet so the replay path itself is what is proved.
 func TestCachedNavWaitsForSheet(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		site navCSSSite
@@ -218,6 +220,7 @@ func TestCachedNavWaitsForSheet(t *testing.T) {
 // sheets when the prefetch lands, and the click that takes the entry
 // still waits for any that are in flight.
 func TestPrefetchedNavWaitsForSheet(t *testing.T) {
+	t.Parallel()
 	for _, outlet := range []bool{false, true} {
 		t.Run(fmt.Sprintf("outlet=%v", outlet), func(t *testing.T) {
 			srv, fetches := navCSSSite{aChain: true, bChain: true, partial: true, preload: true, outlet: outlet, envelope: outlet}.serve(t)
@@ -252,6 +255,7 @@ func TestPrefetchedNavWaitsForSheet(t *testing.T) {
 // something else (an idle prewarm, a prefetched page the reader never
 // opens) must not hold the click.
 func TestNavIgnoresUnrelatedSheet(t *testing.T) {
+	t.Parallel()
 	srv, _ := navCSSSite{aChain: true, bChain: true, partial: true}.serve(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var ms float64
@@ -278,6 +282,7 @@ func TestNavIgnoresUnrelatedSheet(t *testing.T) {
 // _cssReady, and the module must still navigate (unstyled for a moment,
 // as before the wait existed) rather than fail every navigation.
 func TestEnvelopeNavOnOlderKernel(t *testing.T) {
+	t.Parallel()
 	srv, _ := navCSSSite{aChain: true, bChain: true, outlet: true, partial: true, envelope: true}.serve(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {

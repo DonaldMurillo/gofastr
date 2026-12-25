@@ -8,6 +8,7 @@ import (
 )
 
 func TestScreenFileLeftOutOfTheBuildWarns(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{Screens: []appspec.AppSpecScreen{
 		{Name: "home", Route: "/"},
 		{Name: "smoke_test", Route: "/smoke"},

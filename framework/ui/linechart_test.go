@@ -8,6 +8,7 @@ import (
 )
 
 func TestLineChartEmptyRendersEmptyState(t *testing.T) {
+	t.Parallel()
 	// No series is a normal data-bound zero state, not misuse.
 	h := string(LineChart(LineChartConfig{}))
 	if !strings.Contains(h, `data-cui-comp="ui-chart-empty"`) {
@@ -16,6 +17,7 @@ func TestLineChartEmptyRendersEmptyState(t *testing.T) {
 }
 
 func TestLineChartSeriesRequiresName(t *testing.T) {
+	t.Parallel()
 	// A missing series name is a programmer error: still a panic.
 	defer func() {
 		if recover() == nil {
@@ -26,6 +28,7 @@ func TestLineChartSeriesRequiresName(t *testing.T) {
 }
 
 func TestLineChartTooFewPointsRendersEmptyState(t *testing.T) {
+	t.Parallel()
 	// A series with <2 points can't draw a trend yet: empty state, no crash.
 	h := string(LineChart(LineChartConfig{Series: []LineSeries{
 		{Name: "S", Values: []float64{1}},
@@ -36,6 +39,7 @@ func TestLineChartTooFewPointsRendersEmptyState(t *testing.T) {
 }
 
 func TestLineChartEmitsOnePathPerSeries(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{
 		Series: []LineSeries{
 			{Name: "A", Values: []float64{1, 2, 3}},
@@ -49,6 +53,7 @@ func TestLineChartEmitsOnePathPerSeries(t *testing.T) {
 }
 
 func TestLineChartAreaEmitsAreaPath(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{
 		Series: []LineSeries{{Name: "S", Values: []float64{1, 2, 3}, Area: true}},
 	}))
@@ -58,6 +63,7 @@ func TestLineChartAreaEmitsAreaPath(t *testing.T) {
 }
 
 func TestLineChartShowLegendEmitsCircles(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{
 		ShowLegend: true,
 		Series:     []LineSeries{{Name: "A", Values: []float64{1, 2}}},
@@ -82,6 +88,7 @@ func TestLineChartShowLegendEmitsCircles(t *testing.T) {
 }
 
 func TestLineChartXLabelsEmitText(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{
 		Series: []LineSeries{{Name: "S", Values: []float64{1, 2, 3, 4}}},
 		Labels: []string{"Q1", "Q2", "Q3", "Q4"},
@@ -94,6 +101,7 @@ func TestLineChartXLabelsEmitText(t *testing.T) {
 // Edge x-axis labels anchor inward (start/end) so they don't clip against
 // the SVG boundary at x=0 / x=plotW.
 func TestLineChartEdgeLabelsAnchorInward(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{
 		Series: []LineSeries{{Name: "S", Values: []float64{1, 2, 3, 4}}},
 		Labels: []string{"Q1", "Q2", "Q3", "Q4"},
@@ -107,6 +115,7 @@ func TestLineChartEdgeLabelsAnchorInward(t *testing.T) {
 }
 
 func TestLineChartExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := LineChart(LineChartConfig{
 		Series:     []LineSeries{{Name: "a", Values: []float64{1, 2}}},
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -120,6 +129,7 @@ func TestLineChartExtraAttrsOnRoot(t *testing.T) {
 // The peak and trough sit a stroke's width inside the plot, so the
 // viewBox does not shave them, and three hairlines give the scale.
 func TestLineChartInsetsLineAndDrawsGrid(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{Height: 100, Series: []LineSeries{
 		{Name: "S", Values: []float64{0, 10}},
 	}}))
@@ -134,6 +144,7 @@ func TestLineChartInsetsLineAndDrawsGrid(t *testing.T) {
 // TestLineChartPaletteColorIsClass: a palette key picks the theme class,
 // never a raw stroke the theme can't restyle.
 func TestLineChartPaletteColorIsClass(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{Series: []LineSeries{
 		{Name: "s", Color: "success", Values: []float64{1, 2}},
 	}}))
@@ -147,6 +158,7 @@ func TestLineChartPaletteColorIsClass(t *testing.T) {
 // series padded with readings that never arrived. Scaled to its own
 // length it stretched across the plot, its points under the wrong labels.
 func TestLineChartShortSeriesSharesTheXAxis(t *testing.T) {
+	t.Parallel()
 	long := LineSeries{Name: "Plan", Values: []float64{1, 2, 3, 4, 5}}
 	nan := math.NaN()
 	short := string(LineChart(LineChartConfig{Series: []LineSeries{long,
@@ -163,6 +175,7 @@ func TestLineChartShortSeriesSharesTheXAxis(t *testing.T) {
 }
 
 func TestLineChartCockpitExtensions(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{
 		Width:     600,
 		Height:    180,
@@ -192,6 +205,7 @@ func TestLineChartCockpitExtensions(t *testing.T) {
 }
 
 func TestLineChartEdgeGeometryAndBounds(t *testing.T) {
+	t.Parallel()
 	// Small height with marker must expand height to reserve topPad + bottomPad without inverting scale.
 	small := string(LineChart(LineChartConfig{
 		Height:  8,

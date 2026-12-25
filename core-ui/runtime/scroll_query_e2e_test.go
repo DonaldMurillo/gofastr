@@ -70,6 +70,7 @@ func querySite(t *testing.T, envelope bool) *httptest.Server {
 // where they were. A link to another path still starts at the top. Core
 // and the envelope module each run their own navigation tail.
 func TestQueryNavKeepsScroll(t *testing.T) {
+	t.Parallel()
 	t.Run("core", func(t *testing.T) { queryNavKeepsScroll(t, false) })
 	t.Run("envelope", func(t *testing.T) { queryNavKeepsScroll(t, true) })
 }

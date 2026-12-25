@@ -35,6 +35,7 @@ func slotsHTML(b *widget.Builder) string {
 }
 
 func TestNoteOnlyComponentsRenderNoUIClassTokens(t *testing.T) {
+	t.Parallel()
 	items := []GalleryItem{
 		{Src: "/a.png", Alt: "a", Caption: "cap"},
 		{Src: "/b.png", Alt: "b"},

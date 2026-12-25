@@ -30,6 +30,7 @@ func summaryPage(kind string) string {
 // rpc.js loaded formerrors only for an invalid control and clear() left
 // the summary, so "Try again" stayed over a saved form.
 func TestRetryClearsServerSummary(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, c := range []struct {
 			name   string

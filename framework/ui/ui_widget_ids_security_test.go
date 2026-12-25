@@ -26,6 +26,7 @@ import (
 // is the red for the root (a repeated input must yield a distinct id,
 // e.g. by suffixing, the way autoID does).
 func TestSlugDerivedIDsCollideOnRepeat(t *testing.T) {
+	t.Parallel()
 	surfaces := []struct {
 		name string
 		id   string
@@ -82,6 +83,7 @@ func TestSlugDerivedIDsCollideOnRepeat(t *testing.T) {
 // aria-controls target of every nav button and dot) and Repeater (the
 // -items region id, also the data-cui-rpc-signal target).
 func TestAutoIDUniqueAcrossConcurrent(t *testing.T) {
+	t.Parallel()
 	const goroutines = 32
 	const perG = 4
 

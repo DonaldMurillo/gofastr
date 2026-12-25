@@ -23,6 +23,7 @@ import (
 // strong one. Hovered under the dark palette, the border is
 // --color-border-strong's dark value.
 func TestBackToTopDarkHoverBorder(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	css := th.CSSCustomProperties() + backToTopStyle.Entry().CSSFor(th)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

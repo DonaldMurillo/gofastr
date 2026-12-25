@@ -14,6 +14,7 @@ import (
 )
 
 func TestBarChartEmptyRendersEmptyState(t *testing.T) {
+	t.Parallel()
 	// No bars is a normal data-bound state (a brand-new user has no rows),
 	// not misuse. It must render a calm empty state, never panic.
 	h := string(BarChart(BarChartConfig{}))
@@ -26,6 +27,7 @@ func TestBarChartEmptyRendersEmptyState(t *testing.T) {
 }
 
 func TestBarChartRejectsNegative(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("BarChart with negative Value should panic")
@@ -35,6 +37,7 @@ func TestBarChartRejectsNegative(t *testing.T) {
 }
 
 func TestBarChartEmitsRectPerBar(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars: []BarChartBar{
 			{Label: "A", Value: 10},
@@ -48,6 +51,7 @@ func TestBarChartEmitsRectPerBar(t *testing.T) {
 }
 
 func TestBarChartLabelEmitsTitle(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars: []BarChartBar{{Label: "Q1", Value: 100}},
 	}))
@@ -60,6 +64,7 @@ func TestBarChartLabelEmitsTitle(t *testing.T) {
 }
 
 func TestBarChartShowLabelsEmitsText(t *testing.T) {
+	t.Parallel()
 	on := string(BarChart(BarChartConfig{
 		Bars:       []BarChartBar{{Label: "Q1", Value: 1}},
 		ShowLabels: true,
@@ -70,6 +75,7 @@ func TestBarChartShowLabelsEmitsText(t *testing.T) {
 }
 
 func TestBarChartShowAxisEmitsValueLabels(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars:     []BarChartBar{{Label: "x", Value: 100}},
 		ShowAxis: true,
@@ -80,6 +86,7 @@ func TestBarChartShowAxisEmitsValueLabels(t *testing.T) {
 }
 
 func TestBarChartColorOverridesViaPalette(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars: []BarChartBar{{Label: "x", Value: 1, Color: "danger"}},
 	}))
@@ -91,6 +98,7 @@ func TestBarChartColorOverridesViaPalette(t *testing.T) {
 // Value labels ride above every bar by default so magnitudes are legible
 // without hovering: the primary dashboard-readability fix.
 func TestBarChartValueLabelsOnByDefault(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars: []BarChartBar{{Label: "A", Value: 8}, {Label: "B", Value: 12}},
 	}))
@@ -104,6 +112,7 @@ func TestBarChartValueLabelsOnByDefault(t *testing.T) {
 }
 
 func TestBarChartHideValuesOptOut(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars:       []BarChartBar{{Label: "A", Value: 8}},
 		HideValues: true,
@@ -117,6 +126,7 @@ func TestBarChartHideValuesOptOut(t *testing.T) {
 // tallest bar sits well below the plot ceiling. We assert the rendered
 // bar height is meaningfully less than the plot height.
 func TestBarChartUniformDataHasHeadroom(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars:   []BarChartBar{{Label: "A", Value: 8}, {Label: "B", Value: 8}, {Label: "C", Value: 8}, {Label: "D", Value: 8}},
 		Height: 180,
@@ -149,6 +159,7 @@ func TestBarChartUniformDataHasHeadroom(t *testing.T) {
 // height pads above the caps is gone — while the bar RATIOS (the
 // nice-maximum headroom) stay identical to the fixed-height chart.
 func TestBarChartFitHeightHugsTallestBar(t *testing.T) {
+	t.Parallel()
 	bars := []BarChartBar{
 		{Label: "Open", Value: 4},
 		{Label: "In progress", Value: 2},
@@ -186,6 +197,7 @@ func TestBarChartFitHeightHugsTallestBar(t *testing.T) {
 
 // A baseline grounds the bars even without the full axis.
 func TestBarChartAlwaysDrawsBaseline(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars: []BarChartBar{{Label: "A", Value: 3}},
 	}))
@@ -197,6 +209,7 @@ func TestBarChartAlwaysDrawsBaseline(t *testing.T) {
 // Long category labels must wrap onto multiple <tspan> lines rather than
 // truncating mid-word, and the full text stays reachable via <title>.
 func TestBarChartLongLabelsWrap(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars: []BarChartBar{
 			{Label: "Waiting On The Customer To Reply", Value: 5},
@@ -225,6 +238,7 @@ func TestBarChartLongLabelsWrap(t *testing.T) {
 // ran past its 82px slot into its neighbour and off the plot. 6.5px is
 // that line's measured width per rune.
 func TestBarChartLabelsFitSlot(t *testing.T) {
+	t.Parallel()
 	labels := []string{"Trialing", "Active", "Past due", "Canceled"}
 	// Narrow slots too: 12 and 20 bars leave room for under four runes.
 	for _, n := range []int{4, 12, 20} {
@@ -246,6 +260,7 @@ func TestBarChartLabelsFitSlot(t *testing.T) {
 // color. An SVG fill="draft" renders black. It must fall back to the
 // theme primary class instead of emitting the bad value verbatim.
 func TestBarChartInvalidColorFallsBack(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars: []BarChartBar{{Label: "x", Value: 1, Color: "draft"}},
 	}))
@@ -259,6 +274,7 @@ func TestBarChartInvalidColorFallsBack(t *testing.T) {
 
 // A hex Color is a valid CSS color and passes straight through to fill.
 func TestBarChartHexColorPassesThrough(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars: []BarChartBar{{Label: "x", Value: 1, Color: "#ff6b35"}},
 	}))
@@ -269,6 +285,7 @@ func TestBarChartHexColorPassesThrough(t *testing.T) {
 
 // A var(--…) Color is a valid CSS color and passes straight through.
 func TestBarChartVarColorPassesThrough(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars: []BarChartBar{{Label: "x", Value: 1, Color: "var(--color-success)"}},
 	}))
@@ -281,6 +298,7 @@ func TestBarChartVarColorPassesThrough(t *testing.T) {
 // shorthand like {colors.primary} → var(--color-primary)) and becomes
 // the bar fill.
 func TestBarChartStatusVariantColor(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars: []BarChartBar{{Label: "x", Value: 1, Color: string(testBetaStatus)}},
 	}))
@@ -290,6 +308,7 @@ func TestBarChartStatusVariantColor(t *testing.T) {
 }
 
 func TestBarChartExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := BarChart(BarChartConfig{
 		Bars:       []BarChartBar{{Label: "x", Value: 1}},
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -298,6 +317,7 @@ func TestBarChartExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestChartExtraAttrsOnEmptyPlaceholder(t *testing.T) {
+	t.Parallel()
 	// Zero-data charts render the shared placeholder; a host's test
 	// hook must still resolve there (chartEmpty is shared by bar,
 	// line, and pie, so one chart covers the branch).
@@ -349,6 +369,7 @@ func TestBarChartManyBarsStayInsideThePlot(t *testing.T) {
 // three characters, so a count in the thousands lost its first digits
 // ("1,500" read ".500") off the chart's left edge.
 func TestBarChartAxisGutterFitsItsLongestLabel(t *testing.T) {
+	t.Parallel()
 	label := regexp.MustCompile(`<text x="([0-9.]+)"[^>]*fui-bar-chart__axis-label[^>]*>([^<]+)</text>`)
 	for _, peak := range []float64{8, 1300, 2_400_000} {
 		h := string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "a", Value: peak}, {Label: "b", Value: peak / 2}}, ShowAxis: true, Width: 480}))
@@ -373,6 +394,7 @@ func TestBarChartAxisGutterFitsItsLongestLabel(t *testing.T) {
 // top one reached above y=0 and the bottom one below the height when no
 // value labels or category labels made room, and the edge cut both.
 func TestBarChartAxisLabelsStayInsideTheDrawing(t *testing.T) {
+	t.Parallel()
 	label := regexp.MustCompile(`<text x="[0-9.]+" y="(-?[0-9.]+)"[^>]*fui-bar-chart__axis-label`)
 	height := regexp.MustCompile(`<svg width="\d+" height="(\d+)"`)
 	bars := []BarChartBar{{Label: "a", Value: 96}, {Label: "b", Value: 40}}

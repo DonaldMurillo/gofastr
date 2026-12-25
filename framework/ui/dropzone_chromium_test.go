@@ -15,6 +15,7 @@ import (
 
 // A file refused as it is chosen reads as an error in both file fields, and a reset takes the pictures away.
 func TestFileFieldsStyleALiveRefusal(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

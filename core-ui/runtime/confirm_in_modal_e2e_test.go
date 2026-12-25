@@ -22,6 +22,7 @@ import (
 // dialog. Both now stand down while a modal dialog outside the top
 // widget is showing.
 func TestConfirmInsideModalWidgetOwnsKeyboard(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

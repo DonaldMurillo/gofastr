@@ -17,6 +17,7 @@ import (
 // its value onto Object.prototype.toString and never created the
 // signal, so getSignal answered undefined.
 func TestBootSeedCreatesPrototypeNamedSignals(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

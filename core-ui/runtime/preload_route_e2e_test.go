@@ -138,6 +138,7 @@ func countReqs(reqs []preloadReq, path string) (total, prefetch int) {
 // second request. Eager routes prefetch at idle with no interaction.
 // Intercepting routes are never prefetched from their origin.
 func TestHoverPrefetchServesClick(t *testing.T) {
+	t.Parallel()
 	srv, requests := newPreloadSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -176,6 +177,7 @@ func TestHoverPrefetchServesClick(t *testing.T) {
 // /moved in the address bar. The prefetch drops it and the click's own
 // fetch takes the redirect.
 func TestPrefetchedRedirectNotCached(t *testing.T) {
+	t.Parallel()
 	srv, requests := newPreloadSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var path string
@@ -200,6 +202,7 @@ func TestPrefetchedRedirectNotCached(t *testing.T) {
 }
 
 func TestInterceptedRouteNeverPrefetched(t *testing.T) {
+	t.Parallel()
 	srv, requests := newPreloadSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -221,6 +224,7 @@ func TestInterceptedRouteNeverPrefetched(t *testing.T) {
 // click refetches. The TTL is shrunk via the test hook rather than
 // waiting 30s.
 func TestPrefetchTTLExpiryRefetches(t *testing.T) {
+	t.Parallel()
 	srv, requests := newPreloadSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -245,6 +249,7 @@ func TestPrefetchTTLExpiryRefetches(t *testing.T) {
 // invalidate() must evict prefetched entries with the same selector
 // semantics as the screen cache.
 func TestInvalidateEvictsPrefetched(t *testing.T) {
+	t.Parallel()
 	srv, requests := newPreloadSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 

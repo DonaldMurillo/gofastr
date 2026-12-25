@@ -14,6 +14,7 @@ import (
 // from headless leave existing markup unchanged.
 // GOFASTR_UPDATE_DROPZONE_GOLDEN=1 rewrites the file.
 func TestDropzoneAndUploadMarkupGolden(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		html render.HTML

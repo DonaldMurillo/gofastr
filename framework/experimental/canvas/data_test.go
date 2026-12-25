@@ -59,6 +59,7 @@ func columns(t *testing.T, payload string) (out [][]float64) {
 }
 
 func TestColumnsKeepTheirPlaces(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(1, 2))
 	xs, ys := make([]float64, 5000), make([]float64, 5000)
 	for i := range xs {
@@ -84,6 +85,7 @@ func TestColumnsKeepTheirPlaces(t *testing.T) {
 
 // One slice can be filled again for the next series.
 func TestPointsAreCopied(t *testing.T) {
+	t.Parallel()
 	cfg := canvas.Config{Width: 100, Height: 50, Label: "x", Draw: func(c *canvas.Context) {
 		xs, ys := []float64{0, 1}, make([]float64, 2)
 		for _, series := range [][]float64{{1, 2}, {10, 20}} {
@@ -105,6 +107,7 @@ func TestPointsAreCopied(t *testing.T) {
 }
 
 func TestShortColumns(t *testing.T) {
+	t.Parallel()
 	for name, col := range map[string][]float64{"one value": {5, 5}, "no value": {math.NaN()}, "empty": {}} {
 		got := columns(t, payload(t, draw(func(c *canvas.Context) { c.Polyline(col, col) })))
 		if len(got[0]) != len(col) || len(col) == 2 && got[0][1] != 5 {
@@ -114,6 +117,7 @@ func TestShortColumns(t *testing.T) {
 }
 
 func TestRecordNamesEveryCall(t *testing.T) {
+	t.Parallel()
 	calls := canvas.Record(canvas.Config{Width: 100, Height: 50, Label: "x", ID: "r", Draw: everything})
 	seen := map[string][]any{}
 	for _, c := range calls {
@@ -150,6 +154,7 @@ func TestRecordNamesEveryCall(t *testing.T) {
 }
 
 func TestRecordKeepsEachStyle(t *testing.T) {
+	t.Parallel()
 	fades := []*canvas.Gradient{canvas.LinearGradient(0, 0, 1, 1, canvas.Stop{Color: canvas.Text}), canvas.LinearGradient(0, 0, 2, 2, canvas.Stop{Color: canvas.Text})}
 	fonts := []canvas.Font{{Size: 10}, {Size: 12, Weight: 700}, {Size: 10, Weight: 400, Family: canvas.BodyFont}}
 	calls := canvas.Record(canvas.Config{Width: 100, Height: 50, Label: "x", Draw: func(c *canvas.Context) {
@@ -166,6 +171,7 @@ func TestRecordKeepsEachStyle(t *testing.T) {
 }
 
 func TestScale(t *testing.T) {
+	t.Parallel()
 	y := canvas.Scale{Min: 0, Max: 250, From: 200, To: 0}
 	if y.At(0) != 200 || y.At(250) != 0 || y.At(125) != 100 || y.Value(100) != 125 {
 		t.Errorf("At and Value: %v %v %v %v", y.At(0), y.At(250), y.At(125), y.Value(100))
@@ -197,6 +203,7 @@ func TestScale(t *testing.T) {
 func isNegativeZero(v float64) bool { return v == 0 && math.Signbit(v) }
 
 func TestTicksOfOddRanges(t *testing.T) {
+	t.Parallel()
 	odd := []float64{0, 5e-324, 1e-310, 1, 1e15, 1e300, math.MaxFloat64, math.Inf(1), math.NaN()}
 	for _, a := range odd {
 		for _, b := range odd {
@@ -213,6 +220,7 @@ func TestTicksOfOddRanges(t *testing.T) {
 }
 
 func TestSelectedArea(t *testing.T) {
+	t.Parallel()
 	read := func(query string) (canvas.Rect, error) {
 		return canvas.SelectedArea(httptest.NewRequest(http.MethodGet, "/rows?"+query, nil))
 	}
@@ -235,6 +243,7 @@ func TestSelectedArea(t *testing.T) {
 }
 
 func TestTheServersAreaIsCutToTheDrawing(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		area canvas.Rect
 		want string
@@ -260,6 +269,7 @@ func TestTheServersAreaIsCutToTheDrawing(t *testing.T) {
 }
 
 func TestSelectAndLinkMarkup(t *testing.T) {
+	t.Parallel()
 	const hostile = `"><script>alert(1)</script>`
 	catalog := i18n.NewMapCatalog()
 	catalog.Set("es", "canvas.select_help", i18n.Message{Text: "Ayuda"})

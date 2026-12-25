@@ -84,6 +84,7 @@ func paneHostDrawerBody() render.HTML {
 // The phone drawer: no scrim on a closed page, scrim + scroll lock +
 // Tab trap + backdrop close while open, all released on close.
 func TestPaneHostOverlayDrawerChromium(t *testing.T) {
+	t.Parallel()
 	srv := paneHostTestPage(t, string(paneHostDrawerBody()))
 	ctx := chromedptest.Context(t)
 	var closedScrim, modeBefore, openAttr bool
@@ -155,6 +156,7 @@ func TestPaneHostOverlayDrawerChromium(t *testing.T) {
 // data-hui-pane-open hook the module maintains, not a class only the
 // server-rendered markup carries.
 func TestPaneHostClientOpenChangesGridColumns(t *testing.T) {
+	t.Parallel()
 	srv := paneHostTestPage(t, string(paneHostDrawerBody()))
 	ctx := chromedptest.Context(t)
 	var before, after string
@@ -185,6 +187,7 @@ func TestPaneHostClientOpenChangesGridColumns(t *testing.T) {
 // Escape is light-dismiss only in overlay mode: at desktop width an
 // open inline column is page content and Escape must leave it alone.
 func TestPaneHostEscapeDoesNotCloseAtWideViewport(t *testing.T) {
+	t.Parallel()
 	srv := paneHostTestPage(t, string(paneHostDrawerBody()))
 	ctx := chromedptest.Context(t)
 	var stillOpen, noMode bool
@@ -214,6 +217,7 @@ func TestPaneHostEscapeDoesNotCloseAtWideViewport(t *testing.T) {
 // Tab trap act on the host holding focus, not the first one in the
 // document.
 func TestPaneHostKeysFollowFocusedHost(t *testing.T) {
+	t.Parallel()
 	drawer := func(p string) render.HTML {
 		return PaneHost(PaneHostConfig{
 			Primary: render.Text("list " + p),

@@ -17,6 +17,7 @@ import (
 )
 
 func TestReceiptIsTheOwnersAlone(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and boots the storefront")
 	}
@@ -54,6 +55,7 @@ func otherCustomer(t *testing.T, base string) *http.Client {
 
 // An order's own answer shows the totals its write stored.
 func TestOrderResponseCarriesTheNewTotal(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and boots the storefront")
 	}
@@ -68,6 +70,7 @@ func TestOrderResponseCarriesTheNewTotal(t *testing.T) {
 // What the order code can touch, and what each write sets off. A change to
 // this list is a change to what a customer's request can reach.
 func TestWhatTheOrderCodeCanReach(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", "file:"+t.TempDir()+"/reach.db")
 	if err != nil {
 		t.Fatal(err)

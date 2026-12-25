@@ -10,6 +10,7 @@ import (
 )
 
 func TestDiffCRLFMatchesLF(t *testing.T) {
+	t.Parallel()
 	patch := "--- a/file\n+++ b/file\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n"
 	for _, mode := range []ui.DiffMode{ui.DiffUnified, ui.DiffSplit} {
 		config := ui.DiffViewerConfig{Patch: patch, Mode: mode}

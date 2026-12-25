@@ -16,6 +16,7 @@ import (
 // A form reset puts the watched select back; the conditional region
 // follows it, hiding again and disabling the field inside.
 func TestE2E_WhenRegionFollowsAFormReset(t *testing.T) {
+	t.Parallel()
 	region := ConditionalField(ConditionalFieldProps{When: "plan", Value: "pro", ID: "pro-only"}, nil, render.HTML(`<input id="seats" name="seats">`))
 	body := `<form id="f"><select id="plan" name="plan"><option value="free" selected>Free</option><option value="pro">Pro</option></select>` + string(region) + `</form>`
 	b := startBehaviorServer(t, body)
@@ -43,6 +44,7 @@ func TestE2E_WhenRegionFollowsAFormReset(t *testing.T) {
 // edit to that form: the leave guard counts it, and the form's reset
 // cleans it again.
 func TestE2E_LeaveGuardCountsAFormAssociatedControl(t *testing.T) {
+	t.Parallel()
 	body := `<form id="lf" data-hui-leave-guard><input name="a"></form><input id="outside" name="b" form="lf">`
 	b := startBehaviorServer(t, body)
 	ctx := behaviorPage(t, b)

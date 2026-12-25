@@ -42,6 +42,7 @@ func archFetch(t *testing.T, base, path string) string {
 // data-cui-open click. Saves bytes per page; the trigger must do
 // the work the user expects without a guaranteed-loaded chrome.
 func TestArchSSR_HiddenWidgetNotInlined(t *testing.T) {
+	t.Parallel()
 	base := archStartServer(t)
 	page := archFetch(t, base, "/components/modal")
 
@@ -59,6 +60,7 @@ func TestArchSSR_HiddenWidgetNotInlined(t *testing.T) {
 // readers see the modal as part of the document, no JS required to
 // reveal it. Hydration on this element is a no-op DOM-wise.
 func TestArchSSR_DeepLinkWidgetInlined(t *testing.T) {
+	t.Parallel()
 	base := archStartServer(t)
 	// site-demo-modal is configured DeepLink("modal","user-edit") + DeepLinkParam("user_id").
 	page := archFetch(t, base, "/components/modal?modal=user-edit&user_id=42")
@@ -77,6 +79,7 @@ func TestArchSSR_DeepLinkWidgetInlined(t *testing.T) {
 // persistent panel) IS inlined on every page so it's present
 // immediately on first paint: no flicker, no per-page chrome fetch.
 func TestArchSSR_AutoMountWidgetInlined(t *testing.T) {
+	t.Parallel()
 	base := archStartServer(t)
 	// site-toasts is registered without .Hidden() in main.go so it
 	// should appear on every page.
@@ -92,6 +95,7 @@ func TestArchSSR_AutoMountWidgetInlined(t *testing.T) {
 // not just present. Closed-but-inlined would be a confusing state
 // View-source would show structure not visible in the browser.
 func TestArchSSR_DeepLinkWidgetIsOpen(t *testing.T) {
+	t.Parallel()
 	base := archStartServer(t)
 	page := archFetch(t, base, "/components/modal?modal=user-edit&user_id=42")
 
@@ -115,6 +119,7 @@ func TestArchSSR_DeepLinkWidgetIsOpen(t *testing.T) {
 // apps must rely on the chrome endpoint rather than assume the
 // elements exist at page-load time.
 func TestArchSSR_BareURLHasNoHiddenWidgets(t *testing.T) {
+	t.Parallel()
 	base := archStartServer(t)
 	for _, path := range []string{"/components/modal", "/components/popover"} {
 		page := archFetch(t, base, path)
@@ -136,6 +141,7 @@ func TestArchSSR_BareURLHasNoHiddenWidgets(t *testing.T) {
 // don't appear in unrelated pages' HTML or catalog. site-toasts
 // stays global; demo widgets are scoped to their specific pages.
 func TestArchSSR_ScopedWidgetsAbsentFromOtherPages(t *testing.T) {
+	t.Parallel()
 	routes := newTestApp(t).Router()
 	var session *http.Cookie
 	fetch := func(path string) string {
@@ -199,6 +205,7 @@ func TestArchSSR_ScopedWidgetsAbsentFromOtherPages(t *testing.T) {
 // level (position: fixed surfaces); putting them mid-page would
 // break stacking-context isolation.
 func TestArchSSR_InlineLocationIsBeforeBodyClose(t *testing.T) {
+	t.Parallel()
 	base := archStartServer(t)
 	page := archFetch(t, base, "/components/modal?modal=user-edit&user_id=42")
 

@@ -17,6 +17,7 @@ import (
 // closed on the Go side. Such an integer now arrives as its exact decimal
 // string; every other value parses as before.
 func TestJSSDKKeepsBigIntegers(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("boots Chrome")
 	}

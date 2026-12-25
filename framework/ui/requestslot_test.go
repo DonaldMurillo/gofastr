@@ -35,6 +35,7 @@ func renderBody(t *testing.T, b *widget.Builder, ctx context.Context) string {
 }
 
 func TestConfirmDialogWordsPerRequest(t *testing.T) {
+	t.Parallel()
 	_, b := ConfirmAction(ConfirmActionConfig{
 		Name: "del", TriggerLabel: "Delete", Title: "Delete?", Body: "Gone for good.", RPCPath: "/del",
 	})
@@ -50,6 +51,7 @@ func TestConfirmDialogWordsPerRequest(t *testing.T) {
 }
 
 func TestBellEmptyTextPerRequest(t *testing.T) {
+	t.Parallel()
 	_, b := NotificationBell(NotificationBellConfig{Name: "bell", Label: "Notifications", Href: "/notifications"})
 	fr := renderBody(t, b, frenchWords(map[i18n.Phrase]string{i18nui.NotificationEmpty: "Aucune notification"}))
 	if !strings.Contains(fr, "Aucune notification") {
@@ -58,6 +60,7 @@ func TestBellEmptyTextPerRequest(t *testing.T) {
 }
 
 func TestShortcutSheetTitlePerRequest(t *testing.T) {
+	t.Parallel()
 	_, b := ShortcutSheet(ShortcutSheetConfig{FallbackHref: "/keys", Items: []ShortcutItem{{Chord: "/", Label: "Search"}}})
 	fr := renderBody(t, b, frenchWords(map[i18n.Phrase]string{
 		i18nui.ShortcutSheetTitle: "Raccourcis clavier", i18nui.CommandPaletteClose: "Fermer",
@@ -68,6 +71,7 @@ func TestShortcutSheetTitlePerRequest(t *testing.T) {
 }
 
 func TestShortcutSheetFuncBuildsPerRequest(t *testing.T) {
+	t.Parallel()
 	b := ShortcutSheetFunc(func(ctx context.Context) ShortcutSheetConfig {
 		return ShortcutSheetConfig{FallbackHref: "/keys", Items: []ShortcutItem{{Chord: "/", Label: slotSearch.Text(ctx)}}}
 	})
@@ -78,6 +82,7 @@ func TestShortcutSheetFuncBuildsPerRequest(t *testing.T) {
 }
 
 func TestCommandPalettePlaceholderPerRequest(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{RPCPath: "/palette", FallbackHref: "/search"})
 	fr := renderBody(t, b, frenchWords(map[i18n.Phrase]string{i18nui.CommandPalettePlaceholder: "Tapez une commande"}))
 	if !strings.Contains(fr, "Tapez une commande") {
@@ -86,6 +91,7 @@ func TestCommandPalettePlaceholderPerRequest(t *testing.T) {
 }
 
 func TestCommandPaletteFuncBuildsPerRequest(t *testing.T) {
+	t.Parallel()
 	b := CommandPaletteFunc(func(ctx context.Context) CommandPaletteConfig {
 		return CommandPaletteConfig{FallbackHref: "/search", Commands: []PaletteCommand{{Label: slotHome.Text(ctx), Href: "/"}}}
 	})

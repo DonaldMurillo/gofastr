@@ -110,6 +110,7 @@ func side(pop, trigger tipRect) string {
 // and right following the reading direction of the tooltip's own
 // subtree, whoever places it.
 func TestTooltipOpensOnItsPreferredSide(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		placement ui.TooltipPlacement
@@ -147,6 +148,7 @@ func TestTooltipOpensOnItsPreferredSide(t *testing.T) {
 // On a screen too narrow for either side, a left or right tooltip moves
 // above or below its trigger instead of covering it.
 func TestTooltipLeavesItsTriggerUncoveredOnANarrowScreen(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []tipMode{anchoredKit, fallbackKit} {
 		t.Run(mode.String(), func(t *testing.T) {
 			tip := ui.Tooltip(ui.TooltipConfig{Text: "Opens the settings for this workspace", ID: "tip", Placement: ui.TooltipRight},
@@ -167,6 +169,7 @@ func TestTooltipLeavesItsTriggerUncoveredOnANarrowScreen(t *testing.T) {
 // does not reopen it, nor does focus leaving and coming back while the
 // pointer stays.
 func TestTooltipDismissalHoldsWhileEitherStays(t *testing.T) {
+	t.Parallel()
 	open := func(t *testing.T) context.Context {
 		ctx := tooltipPage(t, true)
 		if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
@@ -206,6 +209,7 @@ func TestTooltipDismissalHoldsWhileEitherStays(t *testing.T) {
 
 // Opening one tooltip closes the one already open.
 func TestTooltipOneOpenAtATime(t *testing.T) {
+	t.Parallel()
 	ctx := tooltipPage(t, true)
 	evalJS(t, ctx, cloneTooltip, nil)
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
@@ -223,6 +227,7 @@ func TestTooltipOneOpenAtATime(t *testing.T) {
 // Hovered and then focused, a tooltip stays open when focus leaves while
 // the pointer stays on its trigger.
 func TestTooltipHoverOutlastsFocus(t *testing.T) {
+	t.Parallel()
 	ctx := tooltipPage(t, true)
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
 		t.Fatal("headless-tooltip did not load")
@@ -240,6 +245,7 @@ func TestTooltipHoverOutlastsFocus(t *testing.T) {
 // Where the module places the pop, it keeps it beside its trigger as the
 // page scrolls and keeps it on screen at the viewport's edge.
 func TestTooltipFallbackFollowsScrollAndStaysOnScreen(t *testing.T) {
+	t.Parallel()
 	t.Run("scroll", func(t *testing.T) {
 		tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip"},
 			render.HTML(`<button id="trigger" type="button">Save</button>`))
@@ -275,6 +281,7 @@ func TestTooltipFallbackFollowsScrollAndStaysOnScreen(t *testing.T) {
 // Where the module places the pop, it hides it once its trigger has
 // scrolled out of the box that clips it.
 func TestTooltipFallbackHidesWithItsClippedTrigger(t *testing.T) {
+	t.Parallel()
 	tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip"},
 		render.HTML(`<button id="trigger" type="button">Save</button>`))
 	ctx := tooltipBodyPage(t, fallbackKit, `<div id="box" style="overflow: auto; height: 120px; width: 300px; margin: 300px 0 0 200px"><div style="height: 400px; padding-top: 40px">`+string(tip)+`</div></div>`, 900, 700)
@@ -292,6 +299,7 @@ func TestTooltipFallbackHidesWithItsClippedTrigger(t *testing.T) {
 // A tap on a trigger that cannot take focus shows the tooltip until the
 // next tap elsewhere, as the browser's sticky :hover does without script.
 func TestTooltipStaysAfterATap(t *testing.T) {
+	t.Parallel()
 	tip := ui.Tooltip(ui.TooltipConfig{Text: "Ada Lovelace", ID: "tip"},
 		render.HTML(`<span id="trigger" style="display: inline-block; width: 40px; height: 40px; background: #888; border-radius: 50%"></span>`))
 	ctx := tooltipBodyPage(t, anchoredKit, `<div style="padding: 150px 200px">`+string(tip)+`</div>`, 600, 500)
@@ -322,6 +330,7 @@ func TestTooltipStaysAfterATap(t *testing.T) {
 // A click on an open pop does not reach what the tooltip sits in: inside
 // a label it does not toggle the label's checkbox.
 func TestTooltipClickOnThePopStaysOnThePop(t *testing.T) {
+	t.Parallel()
 	tip := ui.Tooltip(ui.TooltipConfig{Text: "Explains the option", ID: "tip", Placement: ui.TooltipBottom},
 		render.HTML(`<span id="trigger" tabindex="0">Remember me</span>`))
 	ctx := tooltipBodyPage(t, anchoredKit, `<label style="display: block; padding: 150px 200px"><input type="checkbox" id="box"> `+string(tip)+`</label>`, 900, 600)
@@ -344,6 +353,7 @@ func TestTooltipClickOnThePopStaysOnThePop(t *testing.T) {
 // A tooltip in another's trigger: leaving both from the inner one clears
 // the outer one's hover, so focus leaving the outer one closes it.
 func TestTooltipNestedLetsGoOfTheOuter(t *testing.T) {
+	t.Parallel()
 	inner := ui.Tooltip(ui.TooltipConfig{Text: "Inner help", ID: "inner", Placement: ui.TooltipBottom},
 		render.HTML(`<button id="inner-trigger" type="button">Inner</button>`))
 	outer := ui.Tooltip(ui.TooltipConfig{Text: "Outer help", ID: "outer"},
@@ -368,6 +378,7 @@ func TestTooltipNestedLetsGoOfTheOuter(t *testing.T) {
 // An Escape another handler has already taken (preventDefault) is not
 // the tooltip's: the open pop stays.
 func TestTooltipLeavesAnEscapeAlreadyTaken(t *testing.T) {
+	t.Parallel()
 	taker := chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && window.__takeEscape) e.preventDefault(); }, true)`})
 		return err
@@ -389,6 +400,7 @@ func TestTooltipLeavesAnEscapeAlreadyTaken(t *testing.T) {
 // headless.Tooltip in a skin without the kit's sheet: the module places
 // the pop beside its trigger, not where the browser puts a bare popover.
 func TestHeadlessTooltipWithoutTheKitSheetSitsBesideItsTrigger(t *testing.T) {
+	t.Parallel()
 	tip := headless.Tooltip(headless.TooltipProps{Text: "Saves the draft", ID: "tip",
 		Trigger: render.HTML(`<button id="trigger" type="button">Save</button>`)}, nil)
 	ctx := tooltipBodyPage(t, noKit, `<div style="padding: 40px">`+string(tip)+`</div>`, 900, 600)
@@ -406,6 +418,7 @@ func TestHeadlessTooltipWithoutTheKitSheetSitsBesideItsTrigger(t *testing.T) {
 // A pop over a neighbouring control: a click on it dismisses the tooltip,
 // so the next click reaches the control beneath.
 func TestTooltipClickOnThePopGetsItOutOfTheWay(t *testing.T) {
+	t.Parallel()
 	row := func(n string) string {
 		tip := ui.Tooltip(ui.TooltipConfig{Text: "Edits this row and everything in it", ID: "tip" + n},
 			render.HTML(`<button id="edit`+n+`" type="button" onclick="window.__clicks`+n+` = (window.__clicks`+n+` || 0) + 1">Edit</button>`))
@@ -445,6 +458,7 @@ func TestTooltipClickOnThePopGetsItOutOfTheWay(t *testing.T) {
 // With forced colours the pop keeps a visible edge: the background turns
 // to Canvas, so without a border the text would float loose.
 func TestTooltipKeepsAnEdgeInForcedColours(t *testing.T) {
+	t.Parallel()
 	forced := chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "forced-colors", Value: "active"}}})
 	tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip"},
 		render.HTML(`<button id="trigger" type="button">Save</button>`))
@@ -460,6 +474,7 @@ func TestTooltipKeepsAnEdgeInForcedColours(t *testing.T) {
 
 // Long text wraps inside the pop and stays on a phone's screen.
 func TestTooltipLongTextWrapsOnAPhone(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []tipMode{anchoredKit, fallbackKit} {
 		t.Run(mode.String(), func(t *testing.T) {
 			tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft to your workspace without closing the editor, so you can keep writing", ID: "tip"},
@@ -480,6 +495,7 @@ func TestTooltipLongTextWrapsOnAPhone(t *testing.T) {
 // A pop hidden by other code (hidePopover, a swap that strips popover)
 // does not swallow the next Escape.
 func TestTooltipEscapePassesWhenItsPopIsAlreadyHidden(t *testing.T) {
+	t.Parallel()
 	ctx := tooltipPage(t, true)
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
 		t.Fatal("headless-tooltip did not load")
@@ -498,6 +514,7 @@ func TestTooltipEscapePassesWhenItsPopIsAlreadyHidden(t *testing.T) {
 // A tooltip open by focus comes back when another, opened by hover over
 // it, closes as the pointer leaves, since focus never left its trigger.
 func TestTooltipFocusedOneComesBackAfterAHover(t *testing.T) {
+	t.Parallel()
 	ctx := tooltipPage(t, true)
 	evalJS(t, ctx, cloneTooltip, nil)
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
@@ -517,6 +534,7 @@ func TestTooltipFocusedOneComesBackAfterAHover(t *testing.T) {
 // The gap between pop and trigger comes from the sheet's spacing token,
 // whoever places the pop, so the module does not keep its own copy.
 func TestTooltipGapFollowsTheSpacingToken(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []tipMode{anchoredKit, fallbackKit} {
 		t.Run(mode.String(), func(t *testing.T) {
 			tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip", Placement: ui.TooltipBottom},
@@ -535,6 +553,7 @@ func TestTooltipGapFollowsTheSpacingToken(t *testing.T) {
 // A box that clips only one axis does not hide a pop whose trigger
 // overflows it on the other.
 func TestTooltipFallbackClipsOnlyOnTheAxisABoxClips(t *testing.T) {
+	t.Parallel()
 	tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip"},
 		render.HTML(`<button id="trigger" type="button">Save</button>`))
 	ctx := tooltipBodyPage(t, fallbackKit, `<div style="overflow-x: clip; overflow-y: visible; height: 40px; width: 300px; margin: 150px 0 0 200px"><div style="padding-top: 80px">`+string(tip)+`</div></div>`, 900, 700)
@@ -550,6 +569,7 @@ func TestTooltipFallbackClipsOnlyOnTheAxisABoxClips(t *testing.T) {
 // A box that clips with nothing to show on that axis (no height) shows
 // none of a trigger straddling it, so its pop is not drawn.
 func TestTooltipFallbackHidesInAnEmptyClippingBox(t *testing.T) {
+	t.Parallel()
 	tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip"},
 		render.HTML(`<button id="trigger" type="button">Save</button>`))
 	ctx := tooltipBodyPage(t, fallbackKit, `<div id="box" style="overflow: hidden; height: 0; width: 300px; margin: 150px 0 0 200px"><div style="transform: translateY(-10px)">`+string(tip)+`</div></div>`, 900, 700)
@@ -572,6 +592,7 @@ func TestTooltipFallbackHidesInAnEmptyClippingBox(t *testing.T) {
 // outer tooltip too: focus leaving the outer trigger then leaves the outer
 // pop open while the pointer is still inside its wrapper.
 func TestTooltipNestedHoverReachesTheOuter(t *testing.T) {
+	t.Parallel()
 	inner := ui.Tooltip(ui.TooltipConfig{Text: "Inner help", ID: "inner", Placement: ui.TooltipBottom},
 		render.HTML(`<button id="inner-trigger" type="button">Inner</button>`))
 	outer := ui.Tooltip(ui.TooltipConfig{Text: "Outer help", ID: "outer"},

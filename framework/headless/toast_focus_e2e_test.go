@@ -19,6 +19,7 @@ type toastFocusCase struct {
 }
 
 func TestToastDismissRestoresFocus(t *testing.T) {
+	t.Parallel()
 	for _, control := range []string{"dismiss", "action"} {
 		for _, testCase := range []toastFocusCase{{"external", false, "0"}, {"next", true, "0"}, {"programmatic", false, "-1"}} {
 			t.Run(control+"/"+testCase.name, func(t *testing.T) {
@@ -80,6 +81,7 @@ func focusEmulatedToastPage(t *testing.T, body string) context.Context {
 }
 
 func TestToastFocusSkipsUnavailableRows(t *testing.T) {
+	t.Parallel()
 	ctx := focusEmulatedToastPage(t, toastStackWithTemplate())
 	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		window.__previous = window.__gofastr.toast({title:'Previous'});
@@ -97,6 +99,7 @@ func TestToastFocusSkipsUnavailableRows(t *testing.T) {
 }
 
 func TestToastRemovalRespectsNewFocus(t *testing.T) {
+	t.Parallel()
 	ctx := focusEmulatedToastPage(t, `<button id="origin">Origin</button><button id="other">Other</button>`+toastStackWithTemplate())
 	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('origin').focus();
 		const id = window.__gofastr.toast({title:'Leaving'});
@@ -118,6 +121,7 @@ func TestToastRemovalRespectsNewFocus(t *testing.T) {
 }
 
 func TestToastCapacityPreservesFocus(t *testing.T) {
+	t.Parallel()
 	ctx := focusEmulatedToastPage(t, toastStackWithTemplate())
 	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-toast-stack]').setAttribute('data-hui-toast-max', '1');
 		const id = window.__gofastr.toast({title:'First'});

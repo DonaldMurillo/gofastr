@@ -27,6 +27,7 @@ import (
 // footer back inside it. Every selector-text test stayed green. This
 // renders the variant in Chrome, focuses a link, and measures.
 func TestAutoHideRailWidensOnFocus(t *testing.T) {
+	t.Parallel()
 	page := component.RenderComponent(Sidebar(SidebarConfig{
 		Title:   "App",
 		Variant: SidebarAutoHide,

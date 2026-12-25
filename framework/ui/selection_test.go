@@ -12,6 +12,7 @@ import (
 // The bar and the body are slots: the caller's markup sits in two
 // unmarked wrappers, the bar first.
 func TestSelectionWrapsBarAndBody(t *testing.T) {
+	t.Parallel()
 	out := string(Selection(SelectionConfig{ID: "s",
 		Bar:  render.HTML(`<form id="bulk"></form>`),
 		Body: render.HTML(`<table id="rows"></table>`),
@@ -31,6 +32,7 @@ func TestSelectionWrapsBarAndBody(t *testing.T) {
 }
 
 func TestSelectionRefusals(t *testing.T) {
+	t.Parallel()
 	for name, cfg := range map[string]SelectionConfig{
 		"no bar":  {Body: render.Text("x")},
 		"no body": {Bar: render.Text("x")},
@@ -49,6 +51,7 @@ func TestSelectionRefusals(t *testing.T) {
 // The hide rule sits behind @supports, so a browser without :has()
 // shows the bar always instead of never.
 func TestSelectionHidesOnlyWhereHasWorks(t *testing.T) {
+	t.Parallel()
 	css := selectionStyle.Entry().CSSFor(style.DefaultTheme())
 	at := strings.Index(css, "@supports selector(:has(*))")
 	hide := strings.Index(css, "display: none")
@@ -62,6 +65,7 @@ func TestSelectionHidesOnlyWhereHasWorks(t *testing.T) {
 // row; the bar carries the count's word and, with Form, a reset button
 // that clears the rows joined to that form.
 func TestSelectionFloating(t *testing.T) {
+	t.Parallel()
 	out := string(Selection(SelectionConfig{ID: "s", Floating: true, Form: "bulk",
 		Bar:  render.HTML(`<form id="bulk"></form>`),
 		Body: render.HTML(`<table id="rows"></table>`),
@@ -89,6 +93,7 @@ func TestSelectionFloating(t *testing.T) {
 // The select-all box in a table header is not a row: it does not keep
 // the bar up.
 func TestSelectionIgnoresSelectAll(t *testing.T) {
+	t.Parallel()
 	css := selectionStyle.Entry().CSSFor(style.DefaultTheme())
 	if !strings.Contains(css, `:not([data-hui-table-select-all]):not(.fui-selection__body form input):checked`) {
 		t.Errorf("the hide rule counts the select-all box:\n%s", css)
@@ -96,6 +101,7 @@ func TestSelectionIgnoresSelectAll(t *testing.T) {
 }
 
 func TestSelectionControlHelpersBindFormAndName(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	sel := SelectionConfig{Ctx: ctx, Form: "bulk-pay", Name: "paid", Floating: true}
 
@@ -129,6 +135,7 @@ func TestSelectionControlHelpersBindFormAndName(t *testing.T) {
 }
 
 func TestSelectionControlHelpersRefuseIncompleteConfig(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(){
 		"selectAll no name": func() { SelectionConfig{Form: "f"}.SelectAll("All") },
 		"checkbox no form":  func() { SelectionConfig{Name: "ids"}.Checkbox("1", "One") },
@@ -150,6 +157,7 @@ func TestSelectionControlHelpersRefuseIncompleteConfig(t *testing.T) {
 }
 
 func TestSelectionCustomBarAndSignal(t *testing.T) {
+	t.Parallel()
 	custom := string(Selection(SelectionConfig{
 		ID: "s", Floating: true, CustomBar: true, Form: "bulk", SignalName: "picked", Copy: "/export.csv",
 		Bar:  render.HTML(`<form id="bulk"><button type="reset">Clear</button></form>`),
@@ -190,6 +198,7 @@ func TestSelectionCustomBarAndSignal(t *testing.T) {
 }
 
 func TestSelectionItemBindsCustomContent(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	sel := SelectionConfig{Ctx: ctx, Form: "avatar-invite", Name: "member"}
 	got := string(sel.Item("ada", "Select Ada Lovelace", Avatar(AvatarConfig{Name: "Ada Lovelace"})))
@@ -212,6 +221,7 @@ func TestSelectionItemBindsCustomContent(t *testing.T) {
 }
 
 func TestSelectionIDsWithoutScope(t *testing.T) {
+	t.Parallel()
 	sel := SelectionConfig{Form: "bulk", Name: "rows"}
 	other := SelectionConfig{Form: "bulk", Name: "groups"}
 	team := SelectionConfig{Form: "bulk", Name: "rows-team"}

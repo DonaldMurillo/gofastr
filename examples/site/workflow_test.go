@@ -22,6 +22,7 @@ import (
 )
 
 func TestFlowsAreReadAsWritten(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{startFlow, "~none", "order1--40-0-1~none", "order1-0-0_if2-8000--8000-2~1next2"} {
 		f, err := readFlow(text)
 		if err != nil || f.String() != text {
@@ -43,6 +44,7 @@ func TestFlowsAreReadAsWritten(t *testing.T) {
 }
 
 func TestAWorkflowAddressIsReadOrRefused(t *testing.T) {
+	t.Parallel()
 	const flow = "flow=order1-1-1~none"
 	for query, want := range map[string]string{
 		"": "?flow=" + startFlow, "utm_source=mail": "?flow=" + startFlow, flow: "?" + flow, "run=1&" + flow: "?" + flow + "&run=1",
@@ -61,6 +63,7 @@ func TestAWorkflowAddressIsReadOrRefused(t *testing.T) {
 // An address that ends where its wires should start is refused, and its page
 // offers the steps: whether there were wires is the reader's to say.
 func TestAnAddressWithoutItsWires(t *testing.T) {
+	t.Parallel()
 	base := siteE2EServer(t)
 	for query, want := range map[string]string{
 		"flow=order1-1-1~": "?flow=order1-1-1~none", "run=1&flow=order1-1-1_mail2-9-9~": "?flow=order1-1-1_mail2-9-9~none&run=1",
@@ -116,6 +119,7 @@ func edit(t *testing.T, what, flow, query string) string {
 }
 
 func TestWorkflowEdits(t *testing.T) {
+	t.Parallel()
 	const flow = "order1-40-40_mail2-340-40_wait3-340-200~1next2"
 	for name, tc := range map[string]struct{ what, query, want string }{
 		"move":                   {"move", "&node=2&x=-20&y=60.4", "order1-40-40_mail2--20-60_wait3-340-200~1next2"},
@@ -202,6 +206,7 @@ func TestWorkflowEdits(t *testing.T) {
 }
 
 func TestOrdersGoThroughTheFlow(t *testing.T) {
+	t.Parallel()
 	for text, want := range map[string][]int{
 		startFlow: {20, 8, 8, 12},
 		"order1-0-0_if2-0-0-2_mail3-0-0_mail4-0-0~2yes3_1next2_2no3_3next4":    {4, 20, 16, 20},
@@ -245,6 +250,7 @@ func knot(wires int) string {
 // Anyone can write an address. In this one there are over 46,000 ways from the
 // first step to the last, and an order still passes each step once.
 func TestAKnottedFlow(t *testing.T) {
+	t.Parallel()
 	f, err := readFlow(knot(maxWires))
 	if err != nil {
 		t.Fatal(err)
@@ -282,6 +288,7 @@ func TestAKnottedFlow(t *testing.T) {
 }
 
 func TestStepsOfAKindAreNumbered(t *testing.T) {
+	t.Parallel()
 	f, err := readFlow("mail1-0-0_wait3-0-0_mail2-0-0_mail5-0-0~none")
 	if err != nil {
 		t.Fatal(err)
@@ -294,6 +301,7 @@ func TestStepsOfAKindAreNumbered(t *testing.T) {
 }
 
 func TestE2E_Workflow(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -378,6 +386,7 @@ func TestE2E_Workflow(t *testing.T) {
 // An address the editor cannot read gets no board: not the first workflow, and
 // nothing to change.
 func TestABadWorkflowAddressIsRefused(t *testing.T) {
+	t.Parallel()
 	base := siteE2EServer(t)
 	for _, query := range []string{"flow=x", "flow=", "flow=%zz", "flow=" + startFlow + "&run=2", "flow=" + knot(maxWires+1)} {
 		resp, err := http.Get(base + "/examples/workflow?" + query)

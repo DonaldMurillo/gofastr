@@ -15,6 +15,7 @@ import (
 // package-internal renderers.
 
 func TestSidebarDrawerSlotGroupIdsUseDrawerPrefix(t *testing.T) {
+	t.Parallel()
 	// The inline sidebar and the drawer body render the same groups on
 	// one page. In the button dialect both mint aria-controls targets,
 	// so the drawer's must carry the -drawer prefix: with the inline
@@ -38,6 +39,7 @@ func TestSidebarDrawerSlotGroupIdsUseDrawerPrefix(t *testing.T) {
 // 44px close button wired to the widget runtime's close contract, so
 // the open panel is not a bare link list pressed against the edge.
 func TestSidebarDrawerHeaderRenders(t *testing.T) {
+	t.Parallel()
 	r := &mountRecorder{}
 	def := MountSidebar(r, SidebarConfig{
 		DrawerTitle: "Acme Tracker",
@@ -62,6 +64,7 @@ func TestSidebarDrawerHeaderRenders(t *testing.T) {
 }
 
 func TestSidebarDrawerCloseLabel(t *testing.T) {
+	t.Parallel()
 	r := &mountRecorder{}
 	def := MountSidebar(r, SidebarConfig{DrawerTitle: "Ayuda", DrawerCloseLabel: `Cerrar "navegación"`})
 	chrome := string(widget.RenderChrome(&def))
@@ -81,6 +84,7 @@ func TestSidebarDrawerCloseLabel(t *testing.T) {
 // A builder that turns Compact on per request gets a compact drawer
 // head on that request, so the brand lines up with the compact rows.
 func TestSidebarDrawerHeadFollowsCompact(t *testing.T) {
+	t.Parallel()
 	def := MountSidebarFunc(&mountRecorder{}, func(ctx context.Context) SidebarConfig {
 		on, _ := ctx.Value(sectionKey{}).(string)
 		return SidebarConfig{DrawerTitle: "Help", Compact: on == "compact"}
@@ -98,6 +102,7 @@ func TestSidebarDrawerHeadFollowsCompact(t *testing.T) {
 // the drawer keeps its 44px close button on the trailing edge while omitting
 // an empty brand span.
 func TestSidebarDrawerCloseRendersWithoutTitle(t *testing.T) {
+	t.Parallel()
 	r := &mountRecorder{}
 	def := MountSidebar(r, SidebarConfig{Items: []SidebarItem{{Label: "Home", Href: "/"}}})
 	chrome := string(widget.RenderChrome(&def))
@@ -119,6 +124,7 @@ func TestSidebarDrawerCloseRendersWithoutTitle(t *testing.T) {
 // DrawerTitle wins over Title (the inline column's heading and the
 // drawer's brand can differ).
 func TestSidebarDrawerTitleBeatsTitle(t *testing.T) {
+	t.Parallel()
 	r := &mountRecorder{}
 	def := MountSidebar(r, SidebarConfig{Title: "Sections", DrawerTitle: "Acme"})
 	chrome := string(widget.RenderChrome(&def))
@@ -150,6 +156,7 @@ func (ctxPrepend) RenderCtx(ctx context.Context) render.HTML {
 // request, and a Prepend that implements ContextComponent must see
 // that context on both the drawer and the inline path.
 func TestSidebarPrependRendersWithRequestCtx(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{
 		DrawerName: "docs-nav",
 		Prepend:    ctxPrepend{},
@@ -169,6 +176,7 @@ func TestSidebarPrependRendersWithRequestCtx(t *testing.T) {
 }
 
 func TestSidebarNoItemsRendersEmpty(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{Title: "Sections"}
 	for name, fn := range map[string]func() render.HTML{
 		"Sidebar.Render":    func() render.HTML { return Sidebar(cfg).Render() },
@@ -204,6 +212,7 @@ func footerFor(ctx context.Context) SidebarConfig {
 // depends on the session must reach the drawer with that session: a
 // config built once at boot rendered the anonymous footer to everyone.
 func TestDrawerFooterResolvesPerRequest(t *testing.T) {
+	t.Parallel()
 	r := &mountRecorder{}
 	def := MountSidebarFunc(r, footerFor)
 	ctx := context.WithValue(context.Background(), userKey{}, "ada")
@@ -225,6 +234,7 @@ func TestDrawerFooterResolvesPerRequest(t *testing.T) {
 // reader announces a bare "dialog" when the hamburger opens it. It is
 // named by an element in its own chrome, titled or not.
 func TestSidebarDrawerHasAccessibleName(t *testing.T) {
+	t.Parallel()
 	for _, cfg := range []SidebarConfig{
 		{DrawerTitle: "Acme", Items: []SidebarItem{{Label: "Home", Href: "/"}}},
 		{Items: []SidebarItem{{Label: "Home", Href: "/"}}},

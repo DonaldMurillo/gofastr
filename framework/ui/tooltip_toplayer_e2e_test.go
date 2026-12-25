@@ -156,6 +156,7 @@ func pressEscape(t *testing.T, ctx context.Context) {
 func settle() { time.Sleep(400 * time.Millisecond) }
 
 func TestTooltipRisesIntoTheTopLayerOutOfAClippingBox(t *testing.T) {
+	t.Parallel()
 	ctx := tooltipPage(t, true)
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
 		t.Fatal("headless-tooltip did not load")
@@ -184,6 +185,7 @@ func TestTooltipRisesIntoTheTopLayerOutOfAClippingBox(t *testing.T) {
 }
 
 func TestTooltipCanBeHoveredAndClosesWhenThePointerLeaves(t *testing.T) {
+	t.Parallel()
 	ctx := tooltipPage(t, true)
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
 		t.Fatal("headless-tooltip did not load")
@@ -209,6 +211,7 @@ func TestTooltipCanBeHoveredAndClosesWhenThePointerLeaves(t *testing.T) {
 }
 
 func TestTooltipEscapeDismissesWithoutMovingThePointer(t *testing.T) {
+	t.Parallel()
 	ctx := tooltipPage(t, true)
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
 		t.Fatal("headless-tooltip did not load")
@@ -252,6 +255,7 @@ func TestTooltipEscapeDismissesWithoutMovingThePointer(t *testing.T) {
 }
 
 func TestTooltipFollowsFocus(t *testing.T) {
+	t.Parallel()
 	ctx := tooltipPage(t, true)
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
 		t.Fatal("headless-tooltip did not load")
@@ -274,6 +278,7 @@ func TestTooltipFollowsFocus(t *testing.T) {
 // Escape closes the tooltip first: the dialog it sits in stays open
 // until the next Escape.
 func TestTooltipEscapeLeavesTheDialogOpen(t *testing.T) {
+	t.Parallel()
 	ctx := tooltipPage(t, true)
 	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('dlg').showModal()`)); err != nil {
 		t.Fatal(err)
@@ -309,6 +314,7 @@ func TestTooltipEscapeLeavesTheDialogOpen(t *testing.T) {
 // A browser without anchor positioning: the module places the pop, on
 // the opposite side when the preferred one has no room.
 func TestTooltipPlacesItselfWithoutAnchorPositioning(t *testing.T) {
+	t.Parallel()
 	noAnchor := chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `(() => { const s = CSS.supports.bind(CSS); CSS.supports = (...a) => /anchor|position-area/.test(a.join(':')) ? false : s(...a); })()`})
 		return err
@@ -340,6 +346,7 @@ func TestTooltipPlacesItselfWithoutAnchorPositioning(t *testing.T) {
 // Escape that closes a tooltip goes no further: a page-level Escape
 // handler (an overlay's close, a drawer's) does not also see it.
 func TestTooltipEscapeIsConsumed(t *testing.T) {
+	t.Parallel()
 	ctx := tooltipPage(t, true)
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
 		t.Fatal("headless-tooltip did not load")
@@ -375,6 +382,7 @@ func TestTooltipEscapeIsConsumed(t *testing.T) {
 // by Escape stays closed while focus is still on its trigger, even when
 // the pointer comes back over it.
 func TestTooltipFocusAndDismissalOutlastThePointer(t *testing.T) {
+	t.Parallel()
 	ctx := tooltipPage(t, true)
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
 		t.Fatal("headless-tooltip did not load")
@@ -440,6 +448,7 @@ func gateModule(requested, release chan struct{}) func(mux *http.ServeMux) {
 // or hover; with both, it stays open when focus leaves and the pointer
 // stays.
 func TestTooltipOpensForATriggerUsedBeforeTheModuleLoads(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"focus", "hover", "focus and hover", "focus here, hover there"} {
 		t.Run(how, func(t *testing.T) {
 			tooltipOpensForEarlyTrigger(t, how)
@@ -503,6 +512,7 @@ func tooltipOpensForEarlyTrigger(t *testing.T, how string) {
 // A tooltip whose wrapper a swap has removed does not swallow the next
 // Escape: the page sees it.
 func TestTooltipEscapePassesWhenItsTooltipIsGone(t *testing.T) {
+	t.Parallel()
 	ctx := tooltipPage(t, true)
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
 		t.Fatal("headless-tooltip did not load")
@@ -527,6 +537,7 @@ func TestTooltipEscapePassesWhenItsTooltipIsGone(t *testing.T) {
 // Moving the pointer from an open tooltip onto one dismissed by Escape
 // still closes the first: the dismissed one does not cancel its hide.
 func TestTooltipDismissedOneLetsTheOpenOneClose(t *testing.T) {
+	t.Parallel()
 	ctx := tooltipPage(t, true)
 	// A second tooltip, cloned before either is upgraded.
 	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](cloneTooltip)); err != nil {

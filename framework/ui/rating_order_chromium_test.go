@@ -26,6 +26,7 @@ import (
 // and every one before it over a lower checked value, and ArrowRight
 // moves to the star drawn to the right.
 func TestRatingInputFillAndOrderFollowReadingOrder(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	css := th.CSSCustomProperties() + ratingStyle.Entry().CSSFor(th)
 	body := string(RatingInput(RatingConfig{Name: "ltr", Label: "LTR", Value: 2})) +

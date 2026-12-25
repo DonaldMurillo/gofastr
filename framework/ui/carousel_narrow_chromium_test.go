@@ -27,6 +27,7 @@ import (
 // phone-wide, a tablet-wide and a desktop-wide column and counts how
 // many slides fit the track.
 func TestCarouselDropsSlidesWhenNarrow(t *testing.T) {
+	t.Parallel()
 	carousel := func(id string) render.HTML {
 		slides := make([]CarouselSlide, 6)
 		for i := range slides {

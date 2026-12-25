@@ -89,10 +89,18 @@ type swapBuild struct {
 // fixed is markup that every render repeats.
 func fixed(markup string) func() string { return func() string { return markup } }
 
+func (b swapBuild) usesDefaultRegistry() bool {
+	return b.pad == "11px" && b.panel == "" && !b.extra && !b.stuck && !b.shut && b.inModal == nil && b.modal == "first note"
+}
+
+var defaultQuickDef *widget.Definition
+
 func (b swapBuild) handler(t *testing.T) http.Handler {
+	return b.handlerWith(t, false)
+}
+
+func (b swapBuild) handlerWith(t *testing.T, forceCustom bool) http.Handler {
 	t.Helper()
-	widget.IsolateForTest(t)
-	swapPanelPad.Store(b.pad)
 	rt := router.New()
 	dev.RegisterLiveReload(rt)
 	rt.Get("/extra.js", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -103,7 +111,15 @@ func (b swapBuild) handler(t *testing.T) http.Handler {
 		w.Header().Set("Content-Type", "text/css")
 		_, _ = fmt.Fprint(w, b.site)
 	}))
-	b.mountWidgets(rt)
+	if !forceCustom && b.usesDefaultRegistry() {
+		widget.MountShared(rt, defaultQuickDef)
+	} else {
+		widget.IsolateForTest(t)
+		prevPad := swapPanelPad.Load()
+		swapPanelPad.Store(b.pad)
+		t.Cleanup(func() { swapPanelPad.Store(prevPad) })
+		b.mountWidgets(rt)
+	}
 	if b.mount != nil {
 		b.mount(rt)
 	}
@@ -291,16 +307,42 @@ func (b swapBuild) quick() render.HTML {
 // swapSite serves one build at a time at one address, the way gofastr dev
 // does: a new one drops every connection of the last.
 type swapSite struct {
-	t   *testing.T
-	srv *httptest.Server
-	cur atomic.Pointer[http.Handler]
-	ctx context.Context
+	t              *testing.T
+	srv            *httptest.Server
+	cur            atomic.Pointer[http.Handler]
+	ctx            context.Context
+	customRegistry bool
 }
 
-// devEnv turns the dev build on. A test calls it before subtests that run in
-// parallel, which cannot set the environment themselves.
+func TestMain(m *testing.M) {
+	// Default the dev-mode environment and shared widget registry once so
+	// isolated hot-swap browser tests can run in parallel without calling
+	// t.Setenv or widget.IsolateForTest. Non-parallel tests that exercise
+	// opt-out flags or custom widgets run serially first and restore these
+	// defaults before parallel tests resume.
+	_ = os.Setenv("GOFASTR_DEV", "1")
+	_ = os.Setenv("GOFASTR_ENV", "")
+	_ = os.Setenv("GOFASTR_DEV_LIVERELOAD", "")
+	_ = os.Setenv("GOFASTR_DEV_SWAP", "")
+	_ = os.Setenv("GOFASTR_DEV_LAYOUT", "")
+	_ = os.Setenv("GOFASTR_DEV_MCP", "")
+	swapPanelPad.Store("11px")
+	q := preset.Modal("quick").Hidden().LabelledBy("quick-title").Pages("/").Slot("body", app.NewStaticComponent(firstBuild().quick())).Build()
+	defaultQuickDef = &q
+	widget.Mount(router.New(), defaultQuickDef)
+	os.Exit(m.Run())
+}
+
+// devEnv turns the dev build on. When TestMain already set the default dev
+// environment, this is a no-op so parallel tests can call it safely.
 func devEnv(t *testing.T) {
 	t.Helper()
+	if os.Getenv("GOFASTR_DEV") == "1" &&
+		os.Getenv("GOFASTR_ENV") == "" &&
+		os.Getenv("GOFASTR_DEV_LIVERELOAD") == "" &&
+		os.Getenv("GOFASTR_DEV_SWAP") == "" {
+		return
+	}
 	t.Setenv("GOFASTR_DEV", "1")
 	t.Setenv("GOFASTR_ENV", "")
 	t.Setenv("GOFASTR_DEV_LIVERELOAD", "")
@@ -309,15 +351,16 @@ func devEnv(t *testing.T) {
 func newSwapSite(t *testing.T, b swapBuild) *swapSite {
 	t.Helper()
 	path := chromedptest.BrowserPath(t)
-	if os.Getenv("GOFASTR_DEV") != "1" {
-		devEnv(t)
-	}
+	devEnv(t)
 	s := &swapSite{t: t}
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		(*s.cur.Load()).ServeHTTP(w, r)
 	}))
 	t.Cleanup(func() { s.srv.CloseClientConnections(); s.srv.Close() })
-	s.serve(b.handler(t))
+	if !b.usesDefaultRegistry() {
+		s.customRegistry = true
+	}
+	s.serve(b.handlerWith(t, s.customRegistry))
 	s.ctx = chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(path)))
 	s.do("open the page", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitReady(chromedp.CSS("#greeting")))
 	s.mark()
@@ -378,7 +421,10 @@ func (s *swapSite) mark() {
 func (s *swapSite) swapTo(b swapBuild) {
 	s.t.Helper()
 	was := s.eval(`window.__gofastrLiveReload.build`)
-	s.serve(b.handler(s.t))
+	if !b.usesDefaultRegistry() {
+		s.customRegistry = true
+	}
+	s.serve(b.handlerWith(s.t, s.customRegistry))
 	s.wait(`window.__gofastrLiveReload?.ready && window.__gofastrLiveReload.build !== '` + was + `'`)
 	if s.eval(`window.__kept`) != "true" {
 		s.t.Fatalf("the page was reloaded: %s", s.eval(`window.__gofastrLiveReload.reason`))
@@ -388,7 +434,10 @@ func (s *swapSite) swapTo(b swapBuild) {
 // reloadTo deploys b and waits for a full reload for the reason given.
 func (s *swapSite) reloadTo(b swapBuild, reason string) {
 	s.t.Helper()
-	s.serve(b.handler(s.t))
+	if !b.usesDefaultRegistry() {
+		s.customRegistry = true
+	}
+	s.serve(b.handlerWith(s.t, s.customRegistry))
 	s.wait(`document.readyState === 'complete' && !window.__kept`)
 	if got := s.eval(`window.__gofastrLiveReload.reason`); !strings.Contains(got, reason) {
 		s.t.Errorf("reloaded because %q, want %q", got, reason)

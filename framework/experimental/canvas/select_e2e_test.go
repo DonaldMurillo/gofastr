@@ -50,6 +50,7 @@ func ask(t *testing.T, tab context.Context, js string) string {
 // A parent that stretches the drawing's root, and padding on it, move nothing
 // that sits on the drawing.
 func TestWhatIsOverADrawingStaysOnIt(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	chromedptest.MustDo(t, tab, run(`(() => {
 		document.querySelector('#region').style.cssText = 'display:grid;height:400px;width:600px';
@@ -70,6 +71,7 @@ func TestWhatIsOverADrawingStaysOnIt(t *testing.T) {
 // The drawing is replaced in the same task that sent the area, so the answer
 // always comes after.
 func TestAnAnswerSurvivesAnUpdate(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	press := func(key string) string {
 		return `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '` + key + `', bubbles: true }));`
@@ -85,6 +87,7 @@ func TestAnAnswerSurvivesAnUpdate(t *testing.T) {
 }
 
 func TestAnUnsentBoxSurvivesAnUpdate(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.ArrowRight))
 	before := ask(t, tab, markJS)
@@ -96,6 +99,7 @@ func TestAnUnsentBoxSurvivesAnUpdate(t *testing.T) {
 
 // A modal puts the focus on the drawing before the browser has this script.
 func TestAnUnsentBoxSurvivesInAModal(t *testing.T) {
+	t.Parallel()
 	tab := openedTab(t, "/modal")
 	chromedptest.MustDo(t, tab, poll(`document.activeElement.id === 'slide-select'`), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.ArrowRight), swapSlide(slide(0, "", canvas.Rect{})))
 	if got := ask(t, tab, markJS+` + ' ' + document.activeElement.id`); got != "42% 40% 20% 20% slide-select" {
@@ -111,6 +115,7 @@ func TestAnUnsentBoxSurvivesInAModal(t *testing.T) {
 // Its box is the reader's while they are at it. When they leave it for a
 // button that takes it away, the answer does.
 func TestAnUnsentBoxGoesWhenTheReaderLeaves(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t, focusOn)
 	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), run(`document.querySelector('main a').focus()`))
 	if got := ask(t, tab, markJS); got != "40% 40% 20% 20%" {
@@ -131,6 +136,7 @@ func TestAnUnsentBoxGoesWhenTheReaderLeaves(t *testing.T) {
 // The server marks another area while the reader has the button down, and the
 // drag ends without a box.
 func TestAPressLeavesTheServersArea(t *testing.T) {
+	t.Parallel()
 	area := func(x float64) render.HTML { return slide(0, "", canvas.Rect{X: x, Y: 10, W: 40, H: 40}) }
 	for name, tc := range map[string]struct {
 		before, after []chromedp.Action[chromedp.Void]
@@ -151,6 +157,7 @@ func TestAPressLeavesTheServersArea(t *testing.T) {
 }
 
 func TestALostDragLeavesTheUnsentBox(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t, focusOn)
 	x, y := origin(t, tab)
 	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), mouse(pressed, x+60, y+80), mouse(moved, x+100, y+90), hover(x+120, y+90),
@@ -162,6 +169,7 @@ func TestALostDragLeavesTheUnsentBox(t *testing.T) {
 
 // The browser takes the pointer back while the drawing is out of the page.
 func TestALostDragWithNoDrawing(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	x, y := origin(t, tab)
 	chromedptest.MustDo(t, tab, run(`window.failed = []; addEventListener('error', (e) => failed.push(e.message))`),
@@ -174,6 +182,7 @@ func TestALostDragWithNoDrawing(t *testing.T) {
 
 // A palm on the screen ends a drag of the mouse, which leaves the box as it was.
 func TestAnotherPointerEndsTheDrag(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t, chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true}))
 	x, y := origin(t, tab)
 	chromedptest.MustDo(t, tab, swapSlide(slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 40})), mouse(pressed, x+60, y+80), mouse(moved, x+100, y+40),
@@ -185,6 +194,7 @@ func TestAnotherPointerEndsTheDrag(t *testing.T) {
 
 // Each box that is sent leaves one form in the page, not one more.
 func TestOneFormWaits(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`),
 		chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '84 40 40 20'`))
@@ -203,6 +213,7 @@ func TestOneFormWaits(t *testing.T) {
 
 // The rest of the action runs when the answer takes the place of the drawing.
 func TestAnAnswerCanReplaceItsDrawing(t *testing.T) {
+	t.Parallel()
 	base := startHost(t)
 	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chart := canvas.Render(canvas.Config{Width: 200, Height: 100, Label: "Chart", ID: "chart", Draw: func(*canvas.Context) {},
@@ -214,12 +225,14 @@ func TestAnAnswerCanReplaceItsDrawing(t *testing.T) {
 
 // The page has the module that sends a box before the first one.
 func TestTheRequestModuleComesWithTheDrawing(t *testing.T) {
+	t.Parallel()
 	chromedptest.MustDo(t, slideTab(t), poll(`!!window.__gofastr.loadedModules.rpc`))
 }
 
 // The answer to a box is dropped when it finds no drawing: the rows, the
 // address and all.
 func TestAFormGoesWithItsDrawing(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	const mark = `;for (const key of ['ArrowRight', 'Enter']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`
 	chart := canvas.Render(canvas.Config{Width: 200, Height: 100, Label: "Chart", ID: "chart", Draw: func(*canvas.Context) {},
@@ -263,6 +276,7 @@ const waitingJS = `
 
 // The server's boxes are at 10%, and the reader moves one to 12% and sends it.
 func TestABoxOnItsWay(t *testing.T) {
+	t.Parallel()
 	drawing := func(id, signal string) render.HTML {
 		return canvas.Render(canvas.Config{Width: 200, Height: 100, Label: id, ID: id, Draw: func(*canvas.Context) {},
 			Select: &canvas.Select{Label: "Choose", Action: interactive.Get("/rows").OnSuccess(interactive.SetSignal(signal)), Area: canvas.Rect{X: 20, Y: 10, W: 40, H: 40}}})
@@ -301,6 +315,7 @@ func TestABoxOnItsWay(t *testing.T) {
 // An answer the server gave is applied to its end, also when the drawing or the
 // widget around it goes and the reader sends a box on another drawing.
 func TestAnAnswerIsReadToItsEnd(t *testing.T) {
+	t.Parallel()
 	drawing := func(id, signal string) render.HTML {
 		return canvas.Render(canvas.Config{Width: 200, Height: 100, Label: id, ID: id, Draw: func(*canvas.Context) {},
 			Select: &canvas.Select{Label: "Choose", Action: interactive.Get("/rows").OnSuccess(interactive.SetSignal(signal))}})
@@ -327,6 +342,7 @@ func TestAnAnswerIsReadToItsEnd(t *testing.T) {
 }
 
 func TestEscapeTakesBackABoxOnItsWay(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	const keys = `;for (const key of ['ArrowRight', 'Enter', 'Escape']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`
 	chromedptest.MustDo(t, tab, run(focusArea+keys), poll(rowsJS+` === '0 0 0 0'`))
@@ -338,6 +354,7 @@ func TestEscapeTakesBackABoxOnItsWay(t *testing.T) {
 // An app's own form keeps its fields when a drawing sits in it, and gets none
 // of the drawing's.
 func TestADrawingInAForm(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	field := func(name string) render.HTML {
 		return render.VoidTag("input", map[string]string{"name": name, "value": name})
@@ -351,6 +368,7 @@ func TestADrawingInAForm(t *testing.T) {
 
 // A side the arrow key does not move keeps its length, however thin.
 func TestAThinBoxGrowsOneWay(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	shift := chromedp.KeyModifiers(chromedp.ModifierShift)
 	chromedptest.MustDo(t, tab, swapSlide(slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 1})), run(focusArea),
@@ -362,6 +380,7 @@ func TestAThinBoxGrowsOneWay(t *testing.T) {
 
 // The keys that work the box do nothing else, and the rest stay the page's.
 func TestOnlyItsKeysAreTaken(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	got := ask(t, tab, `(() => {
 		const area = document.querySelector('.canvas-area');
@@ -380,6 +399,7 @@ func TestOnlyItsKeysAreTaken(t *testing.T) {
 // A press, a drag over an update and an Escape for the box are not a click
 // outside or an Escape for what holds the drawing. The next Escape is.
 func TestAPopoverStaysOpen(t *testing.T) {
+	t.Parallel()
 	tab := openedTab(t, "/popover")
 	chromedptest.MustDo(t, tab, run(`window.clicks = []; addEventListener('click', (e) => clicks.push(e.target.id))`))
 	expect := func(after, want string) {
@@ -402,6 +422,7 @@ func TestAPopoverStaysOpen(t *testing.T) {
 }
 
 func TestAFlatDragMarksAThinArea(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	x, y := origin(t, tab)
 	chromedptest.MustDo(t, tab, mouse(pressed, x+60, y+80), mouse(moved, x+140, y+80), mouse(released, x+140, y+80), poll(rowsJS+` === '60 80 80 1'`),
@@ -410,6 +431,7 @@ func TestAFlatDragMarksAThinArea(t *testing.T) {
 }
 
 func TestEscapeEndsADrag(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	x, y := origin(t, tab)
 	chromedptest.MustDo(t, tab, run(`window.failed = []; addEventListener('error', (e) => failed.push(e.message))`),
@@ -422,6 +444,7 @@ func TestEscapeEndsADrag(t *testing.T) {
 // Escape tells the server when it was sent the box, and leaves a box it never
 // heard of alone.
 func TestEscapeClearsWhatWasSent(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Escape), chromedp.Sleep(200*time.Millisecond))
 	if got := ask(t, tab, markJS+` + `+rowsJS); got != "none" {
@@ -437,6 +460,7 @@ func TestEscapeClearsWhatWasSent(t *testing.T) {
 }
 
 func TestKeysSayWhereTheBoxIs(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	const said = `document.querySelector('#slide [role="status"]').textContent`
 	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.ArrowDown))
@@ -453,6 +477,7 @@ func TestKeysSayWhereTheBoxIs(t *testing.T) {
 // on text outside <main> focuses nothing, and the update must not take the
 // focus back.
 func TestFocusStaysWhereTheReaderPutIt(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t, focusOn)
 	const focus = `document.activeElement.id || document.activeElement.tagName`
 	chromedptest.MustDo(t, tab, run(focusArea), run(`document.querySelector('#region').textContent = ''`), chromedp.Sleep(50*time.Millisecond), swapSlide(slide(0, "", canvas.Rect{})))
@@ -473,6 +498,7 @@ func TestFocusStaysWhereTheReaderPutIt(t *testing.T) {
 }
 
 func TestABoxStaysOnItsPage(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	mark := func() {
 		chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), poll(markJS+` !== 'none'`))
@@ -496,6 +522,7 @@ func TestABoxStaysOnItsPage(t *testing.T) {
 }
 
 func TestFormsGoWithTheirPage(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	const forms = `document.querySelectorAll('body > form').length + ''`
 	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`))
@@ -508,6 +535,7 @@ func TestFormsGoWithTheirPage(t *testing.T) {
 
 // A popover can outlive the page it was opened on.
 func TestAPopoverKeepsNoBoxOfAnotherPage(t *testing.T) {
+	t.Parallel()
 	tab := openedTab(t, "/popover")
 	chromedptest.MustDo(t, tab, run(focusArea), chromedp.KeyEvent(kb.ArrowRight), run(`window.__gofastr.navigate('/every')`), poll(`!!document.querySelector('#every canvas')?.style.width`))
 	if got := ask(t, tab, openJS+` + ' ' + `+markJS); got != "true none" {
@@ -526,6 +554,7 @@ func both(area canvas.Rect) render.HTML {
 const othersJS = `document.querySelector('#others').textContent.trim()`
 
 func TestEachDrawingGetsItsAnswer(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	const mark = `;for (const key of ['ArrowRight', 'Enter']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`
 	second := `;document.querySelector('#second-select').focus()` + mark
@@ -541,6 +570,7 @@ func TestEachDrawingGetsItsAnswer(t *testing.T) {
 // The keys take the box to the second drawing while the button is down on the
 // first, whose drag ends without a box.
 func TestADragStaysOnItsDrawing(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	x, y := origin(t, tab)
 	chromedptest.MustDo(t, tab, swapSlide(both(canvas.Rect{})), mouse(pressed, x+60, y+80), mouse(moved, x+100, y+40),
@@ -553,6 +583,7 @@ func TestADragStaysOnItsDrawing(t *testing.T) {
 // Only one drawing on a page has a box that was not sent, and to pass through
 // another with Tab does not start one.
 func TestASecondDrawingTakesTheBox(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	const hidden = `[...document.querySelectorAll('.canvas-area > span')].map((s) => s.hidden).join(' ')`
 	focusSecond := run(`document.querySelector('#second-select').focus()`)
@@ -578,6 +609,7 @@ func touch(kind input.DispatchTouchEventType, at ...float64) chromedp.Action[chr
 // A finger marks an area across, over an update, and scrolls the page up and
 // down, which leaves the box as it was.
 func TestTouch(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t, chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true}))
 	chromedptest.MustDo(t, tab, run(`document.querySelector('main').style.minHeight = '3000px'`))
 	x, y := origin(t, tab)
@@ -599,6 +631,7 @@ func TestTouch(t *testing.T) {
 
 // The finger that is on the page already is the one that works.
 func TestASecondFingerMarksNothing(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t, chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true, MaxTouchPoints: 2}))
 	x, y := origin(t, tab)
 	fingers := func(kind input.DispatchTouchEventType, points ...*input.TouchPoint) chromedp.Action[chromedp.Void] {
@@ -616,6 +649,7 @@ func TestASecondFingerMarksNothing(t *testing.T) {
 }
 
 func TestOnlyTheMainButtonMarks(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	x, y := origin(t, tab)
 	right := func(kind input.DispatchMouseEventType, x, y float64) chromedp.Action[chromedp.Void] {
@@ -628,6 +662,7 @@ func TestOnlyTheMainButtonMarks(t *testing.T) {
 }
 
 func TestLabelsSitWhereTheyAreAligned(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	label := func(align canvas.Align, baseline canvas.Baseline) render.HTML {
 		return canvas.Render(canvas.Config{Width: 200, Height: 100, Label: "x", Draw: func(c *canvas.Context) { c.Label("Label", 100, 50, align, baseline) }})

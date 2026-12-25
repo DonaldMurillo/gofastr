@@ -91,6 +91,7 @@ const labSettle = 350 * time.Millisecond
 // survives a KEPT-layer navigation untouched, forward navigations start
 // at the top, and a hash link lands on its section.
 func TestScrollRestoreBackE2E(t *testing.T) {
+	t.Parallel()
 	app := buildApp()
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("init plugins: %v", err)
@@ -166,6 +167,7 @@ func TestScrollRestoreBackE2E(t *testing.T) {
 // (identical content, so pixel restore is exact). The height-changed
 // case lives in TestScrollRestoreHeightChangeE2E.
 func TestScrollRestoreWindowAnchorE2E(t *testing.T) {
+	t.Parallel()
 	app := buildApp()
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("init plugins: %v", err)
@@ -345,6 +347,7 @@ func TestScrollAnchorGoneFallsBackToPixelsE2E(t *testing.T) {
 // /items/30#lab-detail-p2 lands ON the section (scrollToHash), not the
 // top and not a recorded position.
 func TestScrollHashLinkE2E(t *testing.T) {
+	t.Parallel()
 	app := buildApp()
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("init plugins: %v", err)

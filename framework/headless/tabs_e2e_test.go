@@ -37,6 +37,7 @@ func tabKey(key string) chromedp.Action[chromedp.Void] {
 // The keyboard contract: roving tabindex follows selection, the arrows
 // move and select, Home/End jump, and the aria-selected mirror tracks.
 func TestE2E_TabsKeyboardContract(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, string(tabsStrip("kb", "General", "Secrets", "Advanced")))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, tabsLoaded) {
@@ -96,6 +97,7 @@ func TestE2E_TabsKeyboardContract(t *testing.T) {
 // Under dir=rtl the arrows swap: ArrowLeft moves forward (selects the
 // next tab), ArrowRight moves back.
 func TestE2E_TabsArrowsSwapInRTL(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, `<div dir="rtl">`+string(tabsStrip("rtl", "One", "Two"))+`</div>`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, tabsLoaded) {
@@ -123,6 +125,7 @@ func TestE2E_TabsArrowsSwapInRTL(t *testing.T) {
 // (counted by instrumenting addEventListener before and after an
 // insertion).
 func TestE2E_TabsInsertedStripArmedOnceSingleListener(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, string(tabsStrip("first", "A", "B")))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, tabsLoaded) {
@@ -180,6 +183,7 @@ func jsonUnmarshalInts(src string, out *[]int) error {
 // it by keyboard restores the live nodes and consumes the stash;
 // switching away and back reuses the same nodes — no duplicates.
 func TestE2E_TabsVacateRestoreOnShowRoundTrip(t *testing.T) {
+	t.Parallel()
 	strip := Tabs(TabsProps{Name: "vac", VacateHidden: true, StateAttrs: true, Tabs: []Tab{
 		{Label: "One", Panel: render.HTML(`<p id="vac-p1">First panel body</p>`)},
 		{Label: "Two", Panel: render.HTML(`<p id="vac-p2">Second panel body</p>`)},
@@ -230,6 +234,7 @@ func TestE2E_TabsVacateRestoreOnShowRoundTrip(t *testing.T) {
 // already skipped it, but a click wrote the signal and moved the
 // selection, showing its panel (2026-10-27 bug bash U39).
 func TestE2E_TabsDisabledTabIgnoresClicks(t *testing.T) {
+	t.Parallel()
 	strip := Tabs(TabsProps{Name: "dis", StateAttrs: true, Tabs: []Tab{
 		{Label: "General", Panel: render.Text("General panel")},
 		{Label: "Locked", Panel: render.Text("Locked panel"), Disabled: true},
@@ -267,6 +272,7 @@ func TestE2E_TabsDisabledTabIgnoresClicks(t *testing.T) {
 }
 
 func TestDisabledTabArrowsKeepOrder(t *testing.T) {
+	t.Parallel()
 	for _, dir := range []string{"ltr", "rtl"} {
 		page := `<div dir="` + dir + `">` + string(Tabs(TabsProps{Name: "disabled", Active: 1,
 			Tabs: []Tab{{Label: "First"}, {Label: "Blocked", Disabled: true}, {Label: "Next"}, {Label: "Last"}}}, nil)) + `</div>`

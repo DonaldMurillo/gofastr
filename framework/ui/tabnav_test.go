@@ -8,6 +8,7 @@ import (
 )
 
 func TestTabNavRendersLabelledNavOfLinks(t *testing.T) {
+	t.Parallel()
 	h := string(TabNav(TabNavConfig{
 		Label: "Views",
 		Items: []TabNavItem{
@@ -29,6 +30,7 @@ func TestTabNavRendersLabelledNavOfLinks(t *testing.T) {
 }
 
 func TestTabNavMarksExactlyTheCurrentLink(t *testing.T) {
+	t.Parallel()
 	h := string(TabNav(TabNavConfig{
 		Label: "Views",
 		Items: []TabNavItem{
@@ -50,6 +52,7 @@ func TestTabNavMarksExactlyTheCurrentLink(t *testing.T) {
 }
 
 func TestTabNavBadgeIsInsideTheLinkAndHiddenFromAT(t *testing.T) {
+	t.Parallel()
 	h := string(TabNav(TabNavConfig{
 		Label: "Views",
 		Items: []TabNavItem{{Text: "Open", Href: "/x", Badge: "12"}},
@@ -66,6 +69,7 @@ func TestTabNavBadgeIsInsideTheLinkAndHiddenFromAT(t *testing.T) {
 }
 
 func TestTabNavRefusesBrokenConfiguration(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(){
 		"no label": func() { TabNav(TabNavConfig{Items: []TabNavItem{{Text: "A", Href: "/a"}}}) },
 		"no items": func() { TabNav(TabNavConfig{Label: "Views"}) },
@@ -88,6 +92,7 @@ func TestTabNavRefusesBrokenConfiguration(t *testing.T) {
 }
 
 func TestTabNavExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := TabNav(TabNavConfig{
 		Label:      "Views",
 		Items:      []TabNavItem{{Text: "A", Href: "/a"}},
@@ -103,6 +108,7 @@ func TestTabNavExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestTabNavCSSSingleRowScrollAndCoarseTouchTarget(t *testing.T) {
+	t.Parallel()
 	css := tabNavCSS(style.Theme{})
 	for _, want := range []string{
 		`flex-wrap: nowrap;`,

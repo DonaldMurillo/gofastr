@@ -9,6 +9,7 @@ import (
 )
 
 func TestPaneURLWritesKeepQueryInPane(t *testing.T) {
+	t.Parallel()
 	for _, write := range []struct {
 		name string
 		url  string
@@ -49,6 +50,7 @@ func paneURLWriteKeepsQuery(t *testing.T, url string, replace bool) {
 }
 
 func TestPaneURLWritesCloseToBase(t *testing.T) {
+	t.Parallel()
 	for _, nested := range []bool{false, true} {
 		t.Run(map[bool]string{false: "single", true: "nested"}[nested], func(t *testing.T) { paneURLWritesCloseToBase(t, nested) })
 	}
@@ -81,6 +83,7 @@ func paneURLWritesCloseToBase(t *testing.T, nested bool) {
 }
 
 func TestPaneURLWriteOutsideRouteNavigatesPage(t *testing.T) {
+	t.Parallel()
 	site := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t)
 	if err := chromedp.Do(ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID("ready"))); err != nil {

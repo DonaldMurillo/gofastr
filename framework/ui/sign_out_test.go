@@ -6,6 +6,7 @@ import (
 )
 
 func TestSignOutRendersFormAndButton(t *testing.T) {
+	t.Parallel()
 	h := string(SignOut(SignOutConfig{}))
 	for _, want := range []string{
 		`data-cui-comp="ui-sign-out"`,
@@ -20,6 +21,7 @@ func TestSignOutRendersFormAndButton(t *testing.T) {
 }
 
 func TestSignOutExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := SignOut(SignOutConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	if !strings.Contains(root, `data-test="hook"`) {

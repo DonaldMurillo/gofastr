@@ -8,6 +8,7 @@ import (
 )
 
 func TestReturnRefocusesFreshPane(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"parent", "self"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := returnRig(t)
@@ -32,6 +33,7 @@ func TestReturnRefocusesFreshPane(t *testing.T) {
 }
 
 func TestHistoryRefocusesFreshPane(t *testing.T) {
+	t.Parallel()
 	for _, nested := range []bool{false, true} {
 		t.Run(map[bool]string{false: "query", true: "lower"}[nested], func(t *testing.T) {
 			_, ctx := interceptOpenRecord(t)

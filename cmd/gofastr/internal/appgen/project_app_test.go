@@ -9,6 +9,7 @@ import (
 // Other batteries take a Config with a PathPrefix too (print.Config). Only
 // admin.Config names the admin path, whichever literal comes last.
 func TestProjectAdminPathIgnoresOtherConfig(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name, src string) {
 		t.Helper()
@@ -39,6 +40,7 @@ func main() {
 // the literal as unset made --add refuse an absolute login action the
 // whole spec accepts.
 func TestProjectBaseURLExplicitLocalhost(t *testing.T) {
+	t.Parallel()
 	for fallback, want := range map[string]string{
 		`"http://localhost:8080"`: "http://localhost:8080",
 		`"https://shop.example"`:  "https://shop.example",

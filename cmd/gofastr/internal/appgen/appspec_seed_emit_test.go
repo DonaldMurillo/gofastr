@@ -21,6 +21,7 @@ func seedStubs(t *testing.T, fields []framework.FieldDeclaration, row map[string
 // A decimal column validates as a decimal string, so a YAML number seeds
 // as one.
 func TestDecimalSeedIsAString(t *testing.T) {
+	t.Parallel()
 	stubs := seedStubs(t, []framework.FieldDeclaration{{Name: "price", Type: "decimal"}}, map[string]any{"price": 12.5})
 	if !strings.Contains(stubs, `"price": "12.5"`) {
 		t.Errorf("the decimal seed value is not its decimal string:\n%s", stubs)
@@ -30,6 +31,7 @@ func TestDecimalSeedIsAString(t *testing.T) {
 // Row keys and object keys are emitted sorted, so a regenerate does not
 // churn the diff.
 func TestSeedLiteralKeysAreSorted(t *testing.T) {
+	t.Parallel()
 	keys := []string{"h", "c", "f", "a", "g", "b", "e", "d"}
 	var fields []framework.FieldDeclaration
 	row, obj := map[string]any{}, map[string]any{}
@@ -49,6 +51,7 @@ func TestSeedLiteralKeysAreSorted(t *testing.T) {
 // An earlier list of another entity drew the page's h1, so a later list's
 // title drops to level 2.
 func TestSecondListTitleIsLevelTwo(t *testing.T) {
+	t.Parallel()
 	entities := []framework.EntityDeclaration{
 		{Name: "widgets", Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}}},
 		{Name: "gadgets", Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}}},

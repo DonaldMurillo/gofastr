@@ -23,6 +23,7 @@ func frenchWords(words map[i18n.Phrase]string) context.Context {
 // TestDefaultLabelsSpeakCtx: each component's default words come from
 // its Ctx, and a nil Ctx keeps the English.
 func TestDefaultLabelsSpeakCtx(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		phrase  i18n.Phrase
@@ -115,6 +116,7 @@ func TestDefaultLabelsSpeakCtx(t *testing.T) {
 // TestNumbersSpeakCtx: the slider's edge labels and the JSON viewer's
 // counts are written in the digits of the Ctx locale.
 func TestNumbersSpeakCtx(t *testing.T) {
+	t.Parallel()
 	ar := i18n.WithContext(context.Background(), i18n.Locale{Tag: "ar-EG"})
 	slider := string(Slider(SliderConfig{Ctx: ar, Name: "v", Label: "Volume", Min: 0, Max: 40, Value: 10, ShowEdgeLabels: true}))
 	if !strings.Contains(slider, "٤٠") {

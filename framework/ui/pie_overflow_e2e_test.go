@@ -12,6 +12,7 @@ import (
 )
 
 func TestPieOverflowShowsEmptyState(t *testing.T) {
+	t.Parallel()
 	for _, values := range [][]float64{{1e308, 1e308}, {math.MaxFloat64, math.MaxFloat64 / 2}, {6e307, 6e307, 6e307}} {
 		var slices []ui.PieSlice
 		for _, value := range values {
