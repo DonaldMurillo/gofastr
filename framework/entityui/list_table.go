@@ -275,13 +275,7 @@ func (u *UI) resolveRowLabels(ctx context.Context, s *listState, rows []map[stri
 		if !ok || f.Type != schema.Relation {
 			continue
 		}
-		ids := make([]string, 0, len(rows))
-		for _, row := range rows {
-			if v := fieldtext.Cell(s.m.rowValue(row, name)); v != "" {
-				ids = append(ids, v)
-			}
-		}
-		out[name] = u.resolveLabels(ctx, s.m, name, ids)
+		out[name] = u.resolveLabels(ctx, s.m, name, columnIDs(s.m, rows, name))
 		if base, ok := u.relatedBase(ctx, s.m, name); ok {
 			if s.relBase == nil {
 				s.relBase = map[string]string{}

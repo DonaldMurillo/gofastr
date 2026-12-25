@@ -57,11 +57,16 @@ func TestHarness(t testing.TB, app *App) *TestApp {
 	}
 }
 
-// TestHandler initializes plugins, starts and cleans up batteries, and returns a guarded http.Handler.
+// TestHandler initializes plugins, finalizes framework routes (health,
+// well-known, OpenAPI, MCP, A2A, and LLM/debug routes), starts and cleans up
+// batteries, and returns a guarded http.Handler.
 func TestHandler(t testing.TB, app *App) http.Handler {
 	t.Helper()
 	if err := app.InitPlugins(); err != nil {
 		t.Fatalf("TestHandler: InitPlugins: %v", err)
+	}
+	if _, _, err := app.finalizeRoutes(); err != nil {
+		t.Fatalf("TestHandler: finalizeRoutes: %v", err)
 	}
 	t.Cleanup(func() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

@@ -109,6 +109,10 @@ invariants:
       - test: core-ui/runtime.TestRPCAddressStaysWithTheReader
       - test: core-ui/runtime.TestRPCAddressIsOfThePaneTheControlIsIn
       - test: core-ui/runtime.TestRPCInAnEmbedWritesNoAddress
+  - id: a-save-keeps-the-readers-place
+    rule: A plain form whose redirect names the page it is on, under any query, leaves the reader at their scroll position; a redirect to another page starts at its top.
+    enforced_by:
+      - test: core-ui/runtime.TestSPAFormBackToItsPageKeepsTheReadersPlace
   - id: no-hard-navigation
     rule: Navigation goes through the client router; nothing assigns location.href or reloads the page to move between pages or to refresh one.
     enforced_by:
@@ -321,6 +325,11 @@ invariants:
     rule: The active-link module's locale-switcher sweep falls back to the root path when unlocalizing the pathname yields a double-slash or backslash prefix and writes only same-origin hrefs.
     enforced_by:
       - test: core-ui/runtime.TestLocaleAlternatesStaySameOrigin
+  - id: match-prefix-true-is-the-bare-flag
+    rule: A link's data-cui-match-prefix value of "true" means the same as an empty one, so the link's own href is the prefix; any other non-empty value is the prefix.
+    enforced_by:
+      - test: core-ui/runtime.TestMatchPrefixTrueReadsAsTheBareFlag
+      - test: core-ui/runtime.TestMatchPrefixAttributeValueWinsOverHref
   - id: credentialed-rpc-refuses-redirects
     rule: The kernel page fetch (fetchPage), server-action POST (_serverActionFor), kiln tool POST, desktop bridge POST, and embed grant refresh fetch pass redirect error so cookies, CSRF tokens, grants, and request bodies never follow a redirect.
     enforced_by:

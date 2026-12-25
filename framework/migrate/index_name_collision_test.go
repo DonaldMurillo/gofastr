@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/internal/testdb"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // Both engines keep one index per name in a schema, and the migrator
@@ -120,6 +121,73 @@ func TestIndexNamesSharedByOneTableBoot(t *testing.T) {
 		}
 		if acceptsDuplicate(t, db, "cx_c", "code") {
 			t.Fatal("cx_c takes duplicates")
+		}
+	})
+}
+
+// clashAcross gives two tables one unique index name between them.
+func clashAcross(first, second string) fkReg {
+	idx := entity.Index{Name: "ux_code", Columns: []string{"code"}, Unique: true}
+	return fkReg{collideEntity("ca", first, "code", idx), collideEntity("cb", second, "code", idx)}
+}
+
+func wantClash(t *testing.T, from string, err error) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), "index name") {
+		t.Errorf("%s = %v, want the shared index name refused", from, err)
+	}
+}
+
+// A table named with the schema an unqualified one is in shares its index
+// names. The check took main.zza and zzb for two schemas, and the second
+// table's unique index was skipped.
+func TestIndexNameSharedAcrossSpellingsRefused(t *testing.T) {
+	ctx := context.Background()
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		here, _ := schemas(t, db, d)
+		for _, reg := range []fkReg{clashAcross(here+".zza", "zzb"), clashAcross("zza", here+".zzb")} {
+			_, err := migrate.DiffSchema(ctx, db, reg)
+			wantClash(t, "DiffSchema", err)
+			err = migrate.AutoMigrate(db, reg)
+			wantClash(t, "boot", err)
+			if err == nil && acceptsDuplicate(t, db, "zzb", "code") {
+				t.Error("zzb takes duplicates: its unique index was skipped")
+			}
+		}
+		file := map[migrate.Dialect]string{migrate.DialectPostgres: "public", migrate.DialectSQLite: "main"}[d]
+		_, _, _, err := migrate.GeneratePlan(migrate.Plan{Registry: clashAcross(file+".zza", "zzb")}, migrate.SchemaSnapshot{}, d)
+		wantClash(t, "GeneratePlan", err)
+	})
+}
+
+// schemas names the schema an unqualified table is in, and another one.
+func schemas(t *testing.T, db *sql.DB, d migrate.Dialect) (here, other string) {
+	t.Helper()
+	if d == migrate.DialectPostgres {
+		return sqltest.Column(t, db, `SELECT current_schema()`)[0], otherSchema(t, db)
+	}
+	fkExec(t, db, `ATTACH DATABASE ':memory:' AS aux`)
+	return "main", "aux"
+}
+
+// The same name in two schemas is two indexes, and two spellings of one
+// table hold one.
+func TestIndexNamesInOtherSchemasBoot(t *testing.T) {
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		here, other := schemas(t, db, d)
+		for _, reg := range []fkReg{clashAcross(other+".zza", "zzb"), clashAcross(here+".zzc", "zzc")} {
+			bootPlan(t, db, reg[0].GetTable(), reg...)
+			if _, err := migrate.DiffSchema(context.Background(), db, reg); err != nil {
+				t.Errorf("DiffSchema: %v", err)
+			}
+			if _, _, _, err := migrate.GeneratePlan(migrate.Plan{Registry: reg}, migrate.SchemaSnapshot{}, d); err != nil {
+				t.Errorf("GeneratePlan: %v", err)
+			}
+		}
+		for _, table := range []string{other + ".zza", "zzb"} {
+			if acceptsDuplicate(t, db, table, "code") {
+				t.Errorf("%s takes duplicates", table)
+			}
 		}
 	})
 }

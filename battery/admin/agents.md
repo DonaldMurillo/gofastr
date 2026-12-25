@@ -27,6 +27,7 @@ app.RegisterBattery(admin.New(admin.Config{
     Queue:    myQueue,                             // optional Jobs page
     Pages:    []admin.Page{...},                   // optional app pages
     Cards:    []admin.Card{...},                   // optional dashboard cards
+    Time:     browserzone.Display{},               // default zone and clock; readers change theirs on /account
 }))
 ```
 

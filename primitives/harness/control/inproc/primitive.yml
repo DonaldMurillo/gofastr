@@ -10,6 +10,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/control/inproc.TestClosedClientRefusesSendAndEndsSubscribe
       - test: framework/experimental/harness/control/inproc.TestInprocCloseStopsSend
+  - id: subscribe-queues-for-a-slow-reader
+    rule: Subscribe reads its bus subscription into a queue of its own that has no limit, so a reader held up by a slow stdout or terminal still gets the text and the turn's end that arrive meanwhile, and Publish waits for neither. Only a burst that fills the bus subscription's own buffer before the queue runs can still drop events.
+    enforced_by:
+      - test: cmd/gofastr/internal/harnesscmd.TestPromptPrintsAllOfALongAnswerToASlowReader
 decisions:
   - id: dispatcher-interface
     date: 2026-11-18

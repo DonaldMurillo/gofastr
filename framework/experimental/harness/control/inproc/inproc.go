@@ -62,7 +62,37 @@ func (c *Client) Subscribe(ctx context.Context) <-chan control.EventEnvelope {
 		case <-ctx.Done():
 		}
 	}()
-	return c.bus.Subscribe(subCtx)
+	return queued(subCtx, c.bus.Subscribe(subCtx))
+}
+
+// queued passes in on without ever making it wait, holding what the reader has not taken yet until ctx ends.
+func queued(ctx context.Context, in <-chan control.EventEnvelope) <-chan control.EventEnvelope {
+	out := make(chan control.EventEnvelope)
+	go func() {
+		defer close(out)
+		var waiting []control.EventEnvelope
+		for in != nil || len(waiting) > 0 {
+			var next control.EventEnvelope
+			var ready chan<- control.EventEnvelope
+			if len(waiting) > 0 {
+				next, ready = waiting[0], out
+			}
+			select {
+			case env, ok := <-in:
+				if !ok {
+					in = nil
+					continue
+				}
+				waiting = append(waiting, env)
+			case ready <- next:
+				waiting[0] = control.EventEnvelope{}
+				waiting = waiting[1:]
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out
 }
 
 // Send implements control.Client by routing through the dispatcher.

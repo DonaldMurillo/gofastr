@@ -1,6 +1,7 @@
 package style
 
 import (
+	"cmp"
 	"fmt"
 	"reflect"
 	"slices"
@@ -95,6 +96,11 @@ func ThemeOverrideCSS(hash string, t Theme) string {
 	b.WriteString("  :root.cui-theme-" + hash + ":not([data-color-scheme=\"light\"]),\n  :root:not([data-color-scheme=\"light\"]) .cui-theme-" + hash + " {\n")
 	writeScopeLines(&b, "    ", darkLines)
 	b.WriteString("  }\n")
+	b.WriteString("}\n")
+	b.WriteString("@scope ([data-color-scheme=\"light\"]) to ([data-color-scheme=\"dark\"]) {\n")
+	b.WriteString("  :root :scope .cui-theme-" + hash + " {\n")
+	writeScopeLines(&b, "    ", lightScopeLines(t, opts))
+	b.WriteString("  }\n")
 	b.WriteString("}")
 	return b.String()
 }
@@ -106,6 +112,19 @@ func darkScopeLines(t Theme, opts []string) []string {
 		lines = append(lines, "color-scheme: dark;")
 	}
 	return lines
+}
+
+func lightScopeLines(t Theme, opts []string) []string {
+	light := lightValues(tokensOf(t))
+	for name := range t.DarkColors {
+		light["color-"+name] = cmp.Or(light["color-"+name], "inherit")
+	}
+	for name := range t.DarkCode {
+		light["tk-"+name] = cmp.Or(light["tk-"+name], "inherit")
+	}
+	_, lines := paletteLines(t.DarkColors, t.DarkCode, light)
+	lines = append(lines, opts...)
+	return append(lines, "color-scheme: light;")
 }
 
 func sortedMapKeys(m map[string]string) []string {
@@ -126,23 +145,17 @@ func writeScopeLines(b *strings.Builder, indent string, lines []string) {
 }
 
 // AllThemeOverridesCSS emits every registered override as a concatenated CSS
-// block.
+// block, themes with similar tokens next to each other.
 func AllThemeOverridesCSS() string {
 	all := AllThemeOverrides()
-	if len(all) == 0 {
-		return ""
+	blocks := make([]string, 0, len(all))
+	for h, t := range all {
+		blocks = append(blocks, ThemeOverrideCSS(h, t))
 	}
-	hashes := make([]string, 0, len(all))
-	for h := range all {
-		hashes = append(hashes, h)
-	}
-	sort.Strings(hashes)
-	var b strings.Builder
-	for i, h := range hashes {
-		if i > 0 {
-			b.WriteString("\n")
-		}
-		b.WriteString(ThemeOverrideCSS(h, all[h]))
-	}
-	return b.String()
+	slices.SortFunc(blocks, func(a, b string) int {
+		_, x, _ := strings.Cut(a, "{")
+		_, y, _ := strings.Cut(b, "{")
+		return cmp.Or(strings.Compare(x, y), strings.Compare(a, b))
+	})
+	return strings.Join(blocks, "\n")
 }

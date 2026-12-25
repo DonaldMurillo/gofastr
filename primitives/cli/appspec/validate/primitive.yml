@@ -102,6 +102,10 @@ invariants:
       - test: cmd/gofastr/internal/appspec.TestDisplayCheckedAtValidate
       - test: cmd/gofastr/internal/appspec.TestFieldDefaultCheckedAtValidate
       - test: cmd/gofastr/internal/appspec.TestBootRefusalParity
+  - id: field-pattern-compiles
+    rule: A string or text field whose pattern does not compile as a Go regular expression is refused at validate, since the app would refuse every value of it.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestFieldPatternCheckedAtValidate
   - id: references-resolve
     rule: A relation field's to and a relation's entity name a declared entity, and a relation names its target.
     enforced_by:
@@ -114,6 +118,10 @@ invariants:
       - test: cmd/gofastr/internal/appspec.TestRenamesRejectUnsafeIdentifier
       - test: cmd/gofastr/internal/appspec.TestRenamesTargetMustBeDeclared
       - test: cmd/gofastr/internal/appspec.TestValidateRefusals
+  - id: finished-rename-hint-can-go
+    rule: The refusal of a rename whose old name is a declared field names both ways out, removing the old field, or removing the hint once the rename has run.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestRenameHintAdvisesItsOwnRemoval
   - id: indices-cover-real-columns
     rule: An index names at least one column, none twice, each a column the entity's table has.
     enforced_by:

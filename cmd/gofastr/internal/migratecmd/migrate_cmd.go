@@ -16,8 +16,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
 	"github.com/DonaldMurillo/gofastr/core/migrate"
+	"github.com/DonaldMurillo/gofastr/core/tracing"
 	"github.com/DonaldMurillo/gofastr/framework"
 	fwmigrate "github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -42,6 +44,11 @@ func RunMigrate(args []string) {
 		cli.Fail("%v", err)
 		printMigrateUsage()
 		cli.OsExit(2)
+		return
+	}
+
+	if err := migrateURLError(subcmd, rest); err != nil {
+		cli.UsageFail("%v", err)
 		return
 	}
 
@@ -248,7 +255,7 @@ func openRepairDB(args []string) (*sql.DB, error) {
 	if err := ensureDriverRegistered(driver); err != nil {
 		return nil, err
 	}
-	return sql.Open(driver, dbURL)
+	return tracing.OpenDB(driver, dbURL)
 }
 
 func loadRepairRegistry(from string) (*framework.Registry, error) {
@@ -459,7 +466,7 @@ func migratorFromArgs(args []string) (*migrate.Migrator, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	db, err := sql.Open(driver, dbURL)
+	db, err := tracing.OpenDB(driver, dbURL)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -543,28 +550,38 @@ func hasFlag(args []string, flag string) bool {
 	return false
 }
 
+func migrateURLError(subcmd string, args []string) error {
+	if !slices.Contains(migrateFlags[subcmd].valued, "--db-url") || slices.ContainsFunc(args, isMigrateDriverFlag) {
+		return nil
+	}
+	url, err := getMigrateDBURL(args)
+	if err != nil {
+		return nil
+	}
+	if bare := strings.Trim(url, "\"' \t\r\n"); bare != url && dsnredact.IsPostgresURL(bare) {
+		return fmt.Errorf("migrate %s: the database URL has quotes or spaces around it; remove them (a .env file that Docker reads keeps its quotes)", subcmd)
+	}
+	if !dsnredact.IsKeyword(url) {
+		return nil
+	}
+	return fmt.Errorf("migrate %s: the database URL %s; write it as postgres://user:password@host:5432/dbname, or pass --driver=postgres (--driver=sqlite if it is a file)", subcmd, appspec.KeywordDSNRefusal)
+}
+
+func isMigrateDriverFlag(arg string) bool {
+	_, ok := migrateDriverFlag(arg)
+	return ok
+}
+
 func migrateDriverForURL(args []string, dbURL string) string {
 	for _, a := range args {
 		if v, ok := migrateDriverFlag(a); ok {
 			return project.CanonicalDBDriver(v)
 		}
 	}
-	if isPostgresURL(dbURL) {
+	if dsnredact.IsPostgresURL(dbURL) {
 		return "postgres"
 	}
 	return "sqlite3"
-}
-
-func isPostgresURL(url string) bool {
-	scheme, _, ok := strings.Cut(url, "://")
-	if !ok {
-		return false
-	}
-	switch strings.ToLower(scheme) {
-	case "postgres", "postgresql":
-		return true
-	}
-	return false
 }
 
 func migrateDriverFlag(arg string) (string, bool) {

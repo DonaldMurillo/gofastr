@@ -10,6 +10,12 @@ invariants:
       - test: internal/reviewgate.TestFailuresNeverExitOne
     applies:
       - .claude/skills/review-gate/review3.py
+  - id: long-input-goes-in-a-file
+    rule: A primitives packet too long for the prompt is saved whole to a file the prompt names; it is never cut short.
+    enforced_by:
+      - test: internal/reviewgate.TestALongPacketIsSavedWhole
+    applies:
+      - .claude/skills/review-gate/review3.py
   - id: reviewer-found-and-isolated
     rule: review3.py finds codex off PATH, falls back to the Claude CLI when codex is missing, refuses a reviewer binary that is not executable, and runs codex without the hook's git environment.
     enforced_by:

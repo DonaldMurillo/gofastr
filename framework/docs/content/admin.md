@@ -31,7 +31,7 @@ Because `battery/admin` reuses your app's `*entityui.UI` (passed via `Config.UI`
 | `<prefix>/search` | Global search across exposed entities and admin pages |
 | `<prefix>/entities/<name>` | List view with query box, columns menu, facets, trash view, saved views, bulk actions, and CSV export |
 | `<prefix>/entities/<name>/create` | Create record form |
-| `<prefix>/entities/<name>/<id>` | Record detail with Edit, Related, Activity (audit trail), and API JSON tabs |
+| `<prefix>/entities/<name>/<id>` | Record detail with Edit, Related (one list per exposed entity that holds a foreign key to this one in a column that is neither `Hidden` nor `NoQuery`), Activity (audit trail), and API JSON tabs |
 | `<prefix>/queue` | `battery/queue` job inspector and dead-letter replay (when `Config.Queue` is set) |
 | `<prefix>/audit` | Filterable audit log viewer (tenant-scoped when a tenant is in context) |
 | `<prefix>/rbac/roles` | Role permissions manager (when `Config.Policy` is set) |
@@ -73,6 +73,12 @@ Register sample payloads in `Config.EmailPreviews` so operators and developers c
 
 - Add custom entity columns, record tabs, views, and actions once via `app.EntityUI(entityui.Extensions{...})` and pass the returned `*entityui.UI` in `admin.Config.UI`.
 - Customize navigation, `AdminRole`/`Authorize`, `LoginPath`, email previews, and dashboard options via `admin.Config`.
+- Set how times show with `admin.Config.Time`, a `browserzone.Display` with a `Zone` and `Hours`. Unset, times are in the reader's browser zone (UTC until the browser has said which) and on their locale's 12- or 24-hour clock. Each reader can change both on the account page, under Appearance, and the choice stays in that browser. It covers the dashboard, jobs, audit log and [telemetry](telemetry.md) pages. In your own `Page` or `Card`, write a time with `i18n.DateTime(ctx, browserzone.In(ctx, t), ...)`. Two things keep their zone: a record's own timestamps, which match its edit form, and the audit log's From and To days, which are UTC.
+  ```go
+  berlin, err := time.LoadLocation("Europe/Berlin")
+  // ...
+  admin.Config{Time: browserzone.Display{Zone: berlin, Hours: i18n.Hour24}}
+  ```
 - Add pages of your own with `admin.Config.Pages`, a list of `admin.Page` (`Path`, `Title`, `Nav`, `Build`, optional `Part` for a polled region at `PagePartPath`, optional `Action` for POST handlers at `PageActionPath`, and optional `NoCache` to opt out of the client router's screen cache so every navigation fetches fresh server state). `Build`, `Part`, and `Action` get the caller's own context, never the admin's elevation. Set `Page.Access` to narrow who sees or posts to a page beyond the admin gate: it returns false for a caller who gets 403, and a panic in it counts as false. Nil admits every admin.
 - Add dashboard cards with `admin.Config.Cards` (`Key`, `Title`, `Build`, optional `Poll`, and optional `Access` to gate both initial render and `/_card/{key}` polling beyond the admin gate; nil admits every admin).
   ```go

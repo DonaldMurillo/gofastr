@@ -360,7 +360,7 @@ func TestSweepCorePivotIndexNameIsClaimed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := checkIndexNames(ordered, all); err == nil {
+	if err := checkIndexNames(ordered, all, ""); err == nil {
 		t.Fatal("an index named like a generated pivot's index was accepted")
 	}
 }
@@ -439,7 +439,7 @@ func TestSweepCoreIndexNamesCompareCut(t *testing.T) {
 	b := rawEnt("b", "b", []schema.Field{{Name: "id", Type: schema.String}, {Name: "x", Type: schema.String}}, nil, "id")
 	b.Config.Indices = []entity.Index{{Name: long + "_two", Columns: []string{"x"}}}
 	all := map[string]*entity.Entity{"a": a, "b": b}
-	if err := checkIndexNames([]*entity.Entity{a, b}, all); err == nil {
+	if err := checkIndexNames([]*entity.Entity{a, b}, all, ""); err == nil {
 		t.Fatal("two index names alike in their first 63 bytes were accepted")
 	}
 }

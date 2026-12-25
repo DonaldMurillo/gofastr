@@ -11,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
+	"github.com/DonaldMurillo/gofastr/framework/contracts"
 )
 
 // Under `go test`, runGoVet's os.Executable is this test binary, and
@@ -110,6 +111,45 @@ esac
 		!strings.Contains(calls[1], "-vettool=") ||
 		!strings.HasSuffix(calls[1], " -hostport=false -waitgroup=false ./...") {
 		t.Errorf("vet commands = %q, want plain vet followed by the suite with the two duplicate passes disabled", calls)
+	}
+}
+
+// The cookie fix moves the closing brace, and the waiver behind it, below
+// the client it covers, so only a second vet can see what the fix broke.
+func TestVerifyFixFailsWhenTheFixedTreeFailsVet(t *testing.T) {
+	const cookie = `package main
+
+import "net/http"
+
+func remember(w http.ResponseWriter, read func(*http.Client) string) {
+	http.SetCookie(w, &http.Cookie{Name: "n", Value: read(&http.Client{})}) //gofastr:allow(clienttimeout) read sets its own deadline
+}
+`
+	write := func() string {
+		dir := writeVetApp(t, "//gofastr:allow(clienttimeout) probes a closed local port")
+		clitest.WriteTestFile(t, filepath.Join(dir, "cookie.go"), cookie)
+		return dir
+	}
+	text, code := captureVerifyBoth(t, []string{"--root", write(), "--fix"})
+	if code != 1 || !strings.Contains(text, "1 fix was already written to cookie.go") {
+		t.Errorf("exit = %d, want 1 and the rewritten file named:\n%s", code, text)
+	}
+
+	out, code := captureVerify(t, []string{"--root", write(), "--fix", "--json"})
+	var doc struct {
+		Passed  bool                        `json:"passed"`
+		Fixed   []contracts.FixedDiagnostic `json:"fixed"`
+		Notices []string                    `json:"notices"`
+		Vet     contracts.VetResult         `json:"vet"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("stdout is not one JSON document: %v\n%s", err, out)
+	}
+	if code != 1 || doc.Passed || doc.Vet.Passed || !strings.Contains(doc.Vet.Output, "cookie.go") {
+		t.Errorf("exit = %d, document %+v; want 1 and the vet failure in cookie.go", code, doc)
+	}
+	if len(doc.Fixed) != 1 || !strings.Contains(strings.Join(doc.Notices, "\n"), "cookie.go") {
+		t.Errorf("fixed = %+v, notices = %q; want the fix that was written", doc.Fixed, doc.Notices)
 	}
 }
 

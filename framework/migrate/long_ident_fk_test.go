@@ -41,23 +41,62 @@ func TestLongIdentifierForeignKeysConverge(t *testing.T) {
 					Relations:  []entity.Relation{entity.BelongsTo("parent", "lfp", tc.fkCol)},
 				}.WithTimestamps(false))
 				reg := fkReg{parent, child}
-				for i := range 3 {
-					if err := migrate.AutoMigrate(db, reg); err != nil {
-						t.Fatalf("boot %d: %v", i+1, err)
-					}
-				}
-				changes, err := migrate.DiffSchema(context.Background(), db, reg)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(changes) != 0 {
-					var s []string
-					for _, c := range changes {
-						s = append(s, c.Summary)
-					}
-					t.Fatalf("DiffSchema on a converged schema proposed %d change(s): %s", len(changes), strings.Join(s, "; "))
-				}
+				checkConverges(t, db, reg)
 			})
 		})
 	}
+}
+
+// checkConverges boots reg three times and wants DiffSchema to find nothing.
+func checkConverges(t *testing.T, db *sql.DB, reg fkReg) {
+	t.Helper()
+	for i := range 3 {
+		if err := migrate.AutoMigrate(db, reg); err != nil {
+			t.Fatalf("boot %d: %v", i+1, err)
+		}
+	}
+	changes, err := migrate.DiffSchema(context.Background(), db, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 0 {
+		var s []string
+		for _, c := range changes {
+			s = append(s, c.Summary)
+		}
+		t.Fatalf("DiffSchema on a converged schema proposed %d change(s): %s", len(changes), strings.Join(s, "; "))
+	}
+}
+
+// A generated pivot's columns were compared by their whole names with the
+// ones Postgres had cut to 63 bytes, so the app booted once and then never
+// again: column "...": declared TEXT, stored "".
+func TestLongPivotColumnsConverge(t *testing.T) {
+	tags := entity.Define("tags", keyedOn("tags", "id"))
+	longTag := "tag_" + strings.Repeat("reference_", 7) + "id"
+	tagged := func(key string) fkReg {
+		return fkReg{tags, relatedTo(codeEntity("posts", key), entity.ManyToMany("tags", "tags", "post_tags", longLink, longTag))}
+	}
+	testdb.ForEachDialect(t, func(t *testing.T, db *sql.DB, d migrate.Dialect) {
+		checkConverges(t, db, tagged("id"))
+		if d != migrate.DialectPostgres {
+			return
+		}
+		want := func(key string) string {
+			return "post_tags FOREIGN KEY (" + longLink[:63] + ") REFERENCES posts(" + key + ") ON DELETE CASCADE\n" +
+				"post_tags FOREIGN KEY (" + longTag[:63] + ") REFERENCES tags(id) ON DELETE CASCADE"
+		}
+		checkConverges(t, db, tagged("code"))
+		if got := keyDefs(t, db, d); got != want("code") {
+			t.Errorf("foreign keys after a boot with posts keyed on code:\n%s\nwant:\n%s", got, want("code"))
+		}
+		changes, err := migrate.DiffSchema(context.Background(), db, tagged("id"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fkApply(t, db, changes)
+		if got := keyDefs(t, db, d); got != want("id") {
+			t.Errorf("foreign keys after DiffSchema keys posts on id:\n%s\nwant:\n%s", got, want("id"))
+		}
+	})
 }

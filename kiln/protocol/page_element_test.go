@@ -2,6 +2,7 @@ package protocol_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/kiln/protocol"
@@ -393,5 +394,31 @@ func TestUpdatePageElement_DescriptorRegistered(t *testing.T) {
 	d, _ := tools.Describe("update_page_element")
 	if d.Destructive {
 		t.Error("update_page_element marked Destructive — page edits don't lose persisted data and shouldn't trigger the plan flow")
+	}
+}
+
+// Every place that says where element ids are read names world_get, and
+// the path it names answers them. They used to name an address that
+// answers the HTML page.
+func TestElementIDsAreReadWhereTheToolsSay(t *testing.T) {
+	tools := newTools(t)
+	want := makeDashboard(t, tools).Tree.ID
+	missing := tools.UpdatePageElement(t.Context(), protocol.UpdatePageElementArgs{Path: "/dashboard"})
+	unknown := tools.UpdatePageElement(t.Context(), protocol.UpdatePageElementArgs{
+		Path: "/dashboard", ElementID: "nope", Patch: protocol.PageElementOp{Op: "remove"},
+	})
+	d, _ := tools.Describe("update_page_element")
+	idText := d.Schema["properties"].(map[string]any)["element_id"].(map[string]any)["description"].(string)
+	for where, text := range map[string]string{
+		"missing element_id": missing.Error, "unknown element": unknown.Hint,
+		"tool description": d.Description, "element_id description": idText,
+	} {
+		if !strings.Contains(text, "world_get") || !strings.Contains(text, "pages.") || strings.Contains(text, "/kiln/world") {
+			t.Errorf("%s names no read that answers the ids: %q", where, text)
+		}
+	}
+	res := tools.WorldGet(t.Context(), protocol.WorldGetArgs{Path: "pages./dashboard"})
+	if page, ok := res.Result.(*world.Page); !ok || page.Tree.ID != want || !strings.Contains(unknown.Hint, "pages./dashboard") {
+		t.Errorf("world_get pages./dashboard = %+v, want the page with root id %s", res, want)
 	}
 }

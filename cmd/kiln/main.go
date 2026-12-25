@@ -12,10 +12,12 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
+	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/framework"
 	kilnacp "github.com/DonaldMurillo/gofastr/kiln/acp"
@@ -63,6 +65,7 @@ Usage:
   kiln acp   [flags]      HTTP + ACP over stdio
   kiln freeze [flags]     Read journal, emit gofastr.yml + world.json
                           for one-shot owned-Go generation
+                          --dir names the directory to write (default: build)
                           --diff to print a review summary instead of writing
 
 Flags:
@@ -105,9 +108,28 @@ type runOptions struct {
 	allowCustom bool
 }
 
+// listenAddr is a host:port flag. An empty one, such as an unset shell
+// variable, would listen on a random port of every interface.
+type listenAddr string
+
+func (a *listenAddr) String() string { return string(*a) }
+
+func (a *listenAddr) Set(s string) error {
+	_, port, err := net.SplitHostPort(s)
+	if err == nil && port == "" {
+		err = &net.AddrError{Err: "missing port in address", Addr: s}
+	}
+	if err == nil {
+		_, err = net.LookupPort("tcp", port)
+	}
+	*a = listenAddr(s)
+	return err
+}
+
 func parseFlags(args []string) runOptions {
 	fs := flag.NewFlagSet("kiln", flag.ExitOnError)
-	addr := fs.String("addr", "127.0.0.1:8765", "HTTP listen address (loopback by default; the tool API is unauthenticated: pass 0.0.0.0:8765 to expose it deliberately)")
+	addr := listenAddr("127.0.0.1:8765")
+	fs.Var(&addr, "addr", "HTTP listen address, `host:port` (loopback by default; the tool API is unauthenticated: pass 0.0.0.0:8765 to expose it deliberately)")
 	journalPath := fs.String("journal", ".kiln.session.jsonl", "JSONL journal path (use :memory: to disable persistence)")
 	noHTTP := fs.Bool("no-http", false, "Skip the HTTP server in stdio modes")
 	keepDB := fs.Bool("keep-db", false, "Don't delete the ephemeral SQLite on exit")
@@ -118,8 +140,8 @@ func parseFlags(args []string) runOptions {
   none                       : explicitly run no agent (default if unset)
   "<freeform cmd>"           : custom, e.g. "omp -p --model glm-5.2"
 KILN_URL is injected into the env so the agent can drive the runtime.`)
-	_ = fs.Parse(args)
-	return runOptions{addr: *addr, journal: *journalPath, noHTTP: *noHTTP, keepDB: *keepDB, agentCmd: *agentCmd, allowCustom: *allowCustom}
+	parseOnlyFlags(fs, args, "the flags after it were not read")
+	return runOptions{addr: string(addr), journal: *journalPath, noHTTP: *noHTTP, keepDB: *keepDB, agentCmd: *agentCmd, allowCustom: *allowCustom}
 }
 
 func run(args []string, mcpStdio, acpStdio bool) int {
@@ -140,25 +162,16 @@ func run(args []string, mcpStdio, acpStdio bool) int {
 		defer dbCleanup()
 	}
 
-	var j journal.Journal
-	if opts.journal == ":memory:" || opts.journal == "" {
-		j = journal.NewMemory()
-		logger.Printf("journal:   (in-memory; world is lost on restart)")
-	} else {
-		jj, err := journal.OpenJSONL(opts.journal)
-		if err != nil {
-			logger.Printf("open journal %s: %v", opts.journal, err)
-			return 1
-		}
-		j = jj
-		defer jj.Close()
-		logger.Printf("journal:   %s", opts.journal)
+	j, err := openJournal(logger, opts.journal)
+	if err != nil {
+		logger.Printf("open journal %s: %v", opts.journal, err)
+		return 1
 	}
+	defer j.Close()
 
-	factory := func() *framework.App {
+	l, err := live.New(j, func() *framework.App {
 		return framework.NewApp(framework.WithDB(d))
-	}
-	l, err := live.New(j, factory)
+	})
 	if err != nil {
 		logger.Printf("live.New: %v", err)
 		return 1
@@ -167,17 +180,64 @@ func run(args []string, mcpStdio, acpStdio bool) int {
 
 	adapter, adapterOK := resolveAdapter(opts.agentCmd)
 	store := NewAdapterStore(adapter)
-	mountAgentRoutes(l.Aux(), store, l.Notify)
+	mcpSrv, err := mountRuntime(l, tools, store)
+	if err != nil {
+		logger.Printf("mcp.NewServer: %v", err)
+		return 1
+	}
 
-	chatSrv := chat.New(l, tools)
-	chatSrv.Mount(l.Aux())
+	var watcher sync.WaitGroup
+	defer watcher.Wait()
+	ctx, cancel := signalContext()
+	defer cancel()
+
+	httpOn, err := startHTTP(ctx, logger, &opts, l, stdioMode)
+	if err != nil {
+		logger.Printf("http: %v; pass another --addr", err)
+		return 1
+	}
+
+	if announceAgent(logger, opts.agentCmd, adapter, adapterOK, stdioMode, httpOn) {
+		watcher.Go(func() { runAgentWatcher(ctx, logger, l, tools, store, opts.addr) })
+	}
+
+	switch {
+	case mcpStdio:
+		err = mcpSrv.ServeStdio(ctx, os.Stdin, os.Stdout)
+	case acpStdio:
+		err = kilnacp.NewServer(tools).Serve(ctx, os.Stdin, os.Stdout)
+	default:
+		<-ctx.Done()
+	}
+	if err != nil && ctx.Err() == nil {
+		logger.Printf("stdio: %v", err)
+		return 1
+	}
+	return 0
+}
+
+func openJournal(logger *log.Logger, path string) (journal.Journal, error) {
+	if path == ":memory:" || path == "" {
+		logger.Printf("journal:   (in-memory; world is lost on restart)")
+		return journal.NewMemory(), nil
+	}
+	j, err := journal.OpenJSONL(path)
+	if err != nil {
+		return nil, err
+	}
+	logger.Printf("journal:   %s", path)
+	return j, nil
+}
+
+func mountRuntime(l *live.Live, tools *protocol.Tools, store *AdapterStore) (*mcp.Server, error) {
+	mountAgentRoutes(l.Aux(), store, l.Notify)
+	chat.New(l, tools).Mount(l.Aux())
 	chat.MountPanel(l.Aux(), l, tools, func() any { return agentState(store) })
 	l.SetFallbackFunc(chat.HostHTMLForLive(l))
 
 	mcpSrv, err := kilnmcp.NewServer(tools)
 	if err != nil {
-		logger.Printf("mcp.NewServer: %v", err)
-		return 1
+		return nil, err
 	}
 	l.Aux().Handle("POST", "/mcp", mcpSrv)
 	l.Aux().Handle("GET", "/mcp", mcpSrv)
@@ -191,69 +251,40 @@ func run(args []string, mcpStdio, acpStdio bool) int {
 	})
 	l.Aux().Handle("POST", "/mcp/app", appMCP)
 	l.Aux().Handle("GET", "/mcp/app", appMCP)
+	return mcpSrv, nil
+}
 
-	var watcherDone chan struct{}
-	defer func() {
-		if watcherDone != nil {
-			<-watcherDone
-		}
-	}()
-	ctx, cancel := signalContext()
-	defer cancel()
-	startWatcher := func() {
-		watcherDone = make(chan struct{})
-		go func() {
-			defer close(watcherDone)
-			runAgentWatcher(ctx, logger, l, tools, store, opts.addr)
-		}()
+func announceAgent(logger *log.Logger, agentCmd string, adapter Adapter, adapterOK, stdioMode, httpOn bool) (watch bool) {
+	if adapterOK && !httpOn {
+		logger.Printf("agent:     %s not started: an agent works over HTTP, which is off", adapter.Display)
+		return false
 	}
-
-	if !(stdioMode && opts.noHTTP) {
-		go runHTTP(ctx, logger, opts.addr, l)
-		printBanner(logger, opts.addr, stdioMode)
-	}
-
 	if adapterOK {
 		if path, err := installSkill(); err == nil {
 			logger.Printf("skill:     %s (synced)", path)
 		} else {
 			logger.Printf("skill install: %v (continuing)", err)
 		}
-		startWatcher()
 		logger.Printf("agent:     %s", adapter.Display)
-	} else if !stdioMode {
-		startWatcher()
-		switch opts.agentCmd {
-		case "":
-			logger.Printf("agent:     (none: pass --agent auto to pick an installed CLI,")
-			logger.Printf("            or --agent omp|claude-code|pi|codex to be explicit)")
-		case "auto":
-			logger.Printf("agent:     auto-detect found nothing on PATH (omp, claude-code, pi, codex)")
-			logger.Printf("           : install one or pass --agent \"<full cmd>\"")
-		case "none":
-			logger.Printf("agent:     (none: explicit)")
-		default:
-			logger.Printf("agent:     %q is not a known adapter and its binary isn't on PATH", opts.agentCmd)
-			logger.Printf("           : pass --agent omp|claude-code|pi|codex|auto|none")
-		}
+		return true
 	}
-
-	switch {
-	case mcpStdio:
-		if err := mcpSrv.ServeStdio(ctx, os.Stdin, os.Stdout); err != nil && ctx.Err() == nil {
-			logger.Printf("mcp stdio: %v", err)
-			return 1
-		}
-	case acpStdio:
-		acpSrv := kilnacp.NewServer(tools)
-		if err := acpSrv.Serve(ctx, os.Stdin, os.Stdout); err != nil && ctx.Err() == nil {
-			logger.Printf("acp stdio: %v", err)
-			return 1
-		}
+	if stdioMode {
+		return false
+	}
+	switch agentCmd {
+	case "":
+		logger.Printf("agent:     (none: pass --agent auto to pick an installed CLI,")
+		logger.Printf("            or --agent omp|claude-code|pi|codex to be explicit)")
+	case "auto":
+		logger.Printf("agent:     auto-detect found nothing on PATH (omp, claude-code, pi, codex)")
+		logger.Printf("           : install one or pass --agent \"<full cmd>\"")
+	case "none":
+		logger.Printf("agent:     (none: explicit)")
 	default:
-		<-ctx.Done()
+		logger.Printf("agent:     %q is not a known adapter and its binary isn't on PATH", agentCmd)
+		logger.Printf("           : pass --agent omp|claude-code|pi|codex|auto|none")
 	}
-	return 0
+	return true
 }
 
 func originGuard(next http.Handler) http.Handler {
@@ -298,19 +329,42 @@ func sameOrigin(origin, host string) bool {
 	return u.Host == host
 }
 
-func runHTTP(ctx context.Context, logger *log.Logger, addr string, l *live.Live) {
-	srv := &http.Server{
-		Addr:    addr,
-		Handler: originGuard(l),
+func startHTTP(ctx context.Context, logger *log.Logger, opts *runOptions, l *live.Live, stdioMode bool) (on bool, err error) {
+	if stdioMode && opts.noHTTP {
+		return false, nil
 	}
+	addr, err := runHTTP(ctx, logger, opts.addr, l)
+	if err != nil && stdioMode {
+		logger.Printf("http:      off, and the panel with it: %v; pass another --addr to have them", err)
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	opts.addr = addr
+	printBanner(logger, addr, stdioMode)
+	return true, nil
+}
+
+func runHTTP(ctx context.Context, logger *log.Logger, addr string, l *live.Live) (bound string, err error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	srv := &http.Server{Handler: originGuard(l)}
 	go func() {
 		<-ctx.Done()
 		logger.Printf("http: shutting down")
 		_ = srv.Shutdown(context.Background())
 	}()
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		logger.Printf("http: %v", err)
-	}
+	go func() {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			logger.Printf("http: %v", err)
+		}
+	}()
+	host, _, _ := net.SplitHostPort(addr)
+	_, port, err := net.SplitHostPort(ln.Addr().String())
+	return net.JoinHostPort(host, port), err
 }
 
 func printBanner(logger *log.Logger, addr string, stdioMode bool) {

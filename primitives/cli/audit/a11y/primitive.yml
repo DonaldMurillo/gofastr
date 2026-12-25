@@ -1,8 +1,9 @@
 primitive: cli.audit.a11y
-summary: gofastr audit a11y - the static accessibility lint over a source tree, or with --url an axe-core scan of a running app under both color schemes in headless Chrome, either one exiting 1 on any finding.
+summary: gofastr audit a11y - the static accessibility lint over a source tree, or with --url an axe-core scan and a second-skip-link check of a running app under both color schemes in headless Chrome, either one exiting 1 on any finding.
 code:
   - cmd/gofastr/internal/auditcmd/audit_a11y.go
   - cmd/gofastr/internal/auditcmd/audit_a11y_axe.go
+  - cmd/gofastr/internal/auditcmd/audit_a11y_skiplink.go
 docs:
   - framework/docs/content/cli.md
 invariants:
@@ -32,6 +33,10 @@ invariants:
       - test: cmd/gofastr/internal/auditcmd.TestAuditA11yURLCountsRedirectsAsUnreachable
       - test: cmd/gofastr/internal/auditcmd.TestAxeReportShowsCoverage
       - test: cmd/gofastr/internal/auditcmd.TestAxeReportFlagsLoginOnly
+  - id: http-errors-are-unreachable
+    rule: A page whose document answers a 4xx or 5xx, with a body or without one, is recorded as unreachable and not scanned, and the pages after it are still audited.
+    enforced_by:
+      - test: cmd/gofastr/internal/auditcmd.TestAuditA11yURLCountsHTTPErrorsAsUnreachable
   - id: sitemap-discovery
     rule: With no --pages, pages come from /sitemap.xml, a URL set or an index whose parts are each read once and must be URL sets, and each page location, an http or https URL with a host or a root-relative path, is reduced to its path whatever its origin; a missing sitemap means /, while any other read failure, a redirected sitemap, or a sitemap with no page location fails the run.
     enforced_by:
@@ -49,7 +54,21 @@ invariants:
     rule: The axe report gives each violation its impact, rule id, help text, help URL and DOM targets.
     enforced_by:
       - test: cmd/gofastr/internal/auditcmd.TestAuditA11yURLFindsImageAltViolation
+  - id: one-skip-link-to-the-main-content
+    rule: With --url, a page with more than one link in the Tab order that comes before the main content and leads to it is a duplicate-skip-link violation naming every such link but the app shell's own (the first when the shell rendered none); a link to another target or page, one inside or after the main content, one that Tab does not reach, and a back-to-top control are not reported.
+    enforced_by:
+      - test: cmd/gofastr/internal/auditcmd.TestAuditA11yURLReportsASecondSkipLink
 decisions:
+  - id: skip-link-check-reads-the-running-page
+    date: 2026-12-24
+    status: accepted
+    decision: The second skip link is looked for in the running page, by the audit command only.
+    rejected:
+      - option: Add it to the static accessibility lint.
+        why: The shell's link and the layout's link are written in different packages and only meet in the rendered page, and the lint stops gofastr dev and gofastr build.
+      - option: Add it to axetest.Scan.
+        why: Every app's own axe test would start to fail on an upgrade for a rule axe does not have.
+    upholds: [one-skip-link-to-the-main-content]
   - id: login-clicks-the-real-button
     date: 2026-11-28
     status: accepted

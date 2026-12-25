@@ -25,6 +25,442 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **Choose how the admin shows times.** The account page has a time zone
+  (this browser, UTC or the app's) and a 12- or 24-hour clock, kept in that
+  browser. `admin.Config.Time` and `telemetryui.Config.Time` set the default.
+  `i18n.WithHourCycle` and `browserzone.With` do the same for your own pages.
+  See [Customizing the admin](framework/docs/content/admin.md#customizing-the-admin).
+
+- **`gofastr audit a11y --url` reports a second skip link.** Every page already
+  starts with a link to the main content, so one in your layout makes keyboard
+  users tab through two. The audit names yours as `duplicate-skip-link` and exits 1.
+  Remove it, and set the words with `App.WithSkipLabel`.
+
+### Changed
+
+- **Admin and telemetry pages write times in the reader's browser zone**
+  instead of UTC. To keep UTC as the default, set
+  `Time: browserzone.Display{Zone: time.UTC}`; a reader can still choose
+  another zone. The audit log's From and To are still UTC days.
+
+- **BREAKING:** the phrase `i18nui.TelemetryUTC` is gone. Translate
+  `i18nui.TelemetryZoned`, `{{time}} {{zone}}`, instead, and write
+  `{{zone}}` for UTC in your translation of `ui.telemetry.chartPeak`.
+
+### Fixed
+
+- **A save that comes back to its own page no longer jumps to the top.** A
+  `data-cui-spa` form (`ui.Form` with `SPA: true`) whose redirect names the
+  page it is on, under any query, leaves the reader where they were. A
+  redirect to another page still starts at its top. Nothing to change. See
+  [Server redirects](framework/docs/content/runtime-contract.md#server-redirects-after-intercept).
+
+- A nav link with `data-cui-match-prefix="true"` now stays current on the pages under
+  its href, the same as with an empty value. The runtime read `true` as the path to
+  match, so a Blog link lit up on `/blog` but on no post under it.
+
+- An agent that calls the harness over MCP with `wait: "turn"` gets the answer that
+  follows a failed tool call. The call used to end at the first error while the turn
+  went on. A turn that fails, is cancelled or loses its session now answers with an
+  error and the reason; it could come back as a finished answer with half the text.
+
+- A `ui.Themed` section inside `ui.ColorScheme(ui.SchemeLight, ...)` paints its light
+  colours on a dark page. It took the dark ones from any dark ancestor, even with a
+  light one nearer. The rule uses CSS `@scope`; a browser without it paints as before.
+
+- `gofastr validate` refuses a string or text field whose `pattern` is not a Go regular
+  expression, such as one with a look-ahead, and names the field. The app used to start
+  and then refuse every value of that field.
+
+- A sub-agent in the harness follows the `system` instructions that the calling model
+  gives it. OpenRouter and ZAI models were never sent them.
+
+- An answer that a model cuts off at its token limit ends its turn in the harness as
+  `length`. It was logged and shown as `complete`.
+
+- `gofastr harness --prompt` prints all of a long answer when something reads its output
+  slowly, such as a pager. Parts were missing with exit code 0, or the command never
+  ended.
+
+- A page with an HTML comment written `<!-->` or `<!--->`, or one that ends in `--!>`,
+  loads the stylesheets of all its components. Next to a `<template>`, such a comment
+  could leave some out.
+
+- An app that imports `framework/experimental/webmcp` from a published version now
+  compiles. The published module left out the package's polyfill file.
+
+- `gofastr remount` and `gofastr unmount` stop and name the file when a Go file that
+  imports the package does not parse. Remount used to delete the copy such a file still
+  imported.
+
+- `gofastr audit a11y --url` lists a page that answers a 4xx or 5xx as unreachable and
+  exits 1. It used to scan the error page and report it as clean.
+
+- `gofastr verify --fix` changes a cookie's `HttpOnly: false` or `Secure: false` to true
+  in place. It used to write the field a second time, which does not compile, and
+  reported success. It now runs `go vet` again after a fix, and exits 1 and names the
+  files when that fails.
+
+- An app with a many-to-many relation to an `Unmanaged` entity starts a second time
+  when that entity's table is named with its schema, or is longer than 63 bytes on
+  Postgres. `DiffSchema` no longer offers to drop and add foreign keys to such tables,
+  or to a table that two entities name in two ways, with and without its schema.
+
+- `gofastr generate screen --from-a11y` gives two tables with similar captions, such as
+  `Users` and `Users!`, different ids, and two options with one label different values.
+
+- Kiln names what to change, with a hint, in the cases that still answered "internal
+  error": an index named like a table, a many-to-many relation with a wrong target or
+  table, text ids under an `int` id, and a file field whose name storage cannot hold.
+  It also refuses a relation without an entity, an index without columns and a
+  `pattern` that is no regular expression; it took these without a word.
+
+- The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
+  whose record was that long looked as if it had never been logged.
+
+- Kiln: an edit that is refused because of the rows leaves nothing behind in the
+  preview. The join table of a new relation, or the columns of an entity moving
+  into another table, stayed there until the next reload.
+
+- The refusal of a rename hint whose old name is in use again says that you can
+  remove the hint once the rename has run.
+
+- `gofastr validate` refuses a button link such as `/ /host`. The page that drew
+  it panicked. `ui.CheckLinkButtonHref` gives the reason a link is refused.
+
+- `gofastr validate` judges demo data as the app stores it. It refuses a whole
+  number in quotes below `min`, `..` in an image address and `"1.0"` beside `1`
+  in a unique decimal column. The first start on an empty database stopped at
+  each of these.
+
+- `kiln freeze --diff` lists every kind of edit. It called the world empty when
+  only the navigation, the theme or the middleware had changed. It also names
+  the JSON names the app really serves (camelCase) and prints no control codes
+  from the journal.
+
+- `kiln serve`, `mcp`, `acp` and `freeze` stop with exit code 2 at an argument
+  they do not know. `kiln freeze myapp` wrote to `build/` without a word, and
+  flags after such an argument were not read.
+
+- Kiln says what is wrong with an entity or a field it refuses, such as an enum
+  without values, a relation without a target or a `search_fields` entry that
+  names no field. It answered only "internal error" before.
+
+- An app logs a warning at its start for each foreign key you declared that the
+  database lacks, or holds with another target or `OnDelete`. A start adds none
+  to a table that is already there, and nothing said so.
+
+- `list -o table` of a generated CLI no longer ends the last page of a
+  `--cursor` list with "page 0/0, 0 total". With `--fields`, the table draws
+  only the columns the server answered with, `created_at` included, and no
+  blank ones.
+
+- `kiln freeze` writes `driver: postgres` for a database address in the form
+  `host=... dbname=...`. The generated app opened a SQLite file instead, or
+  `gofastr generate app` refused the spec that freeze had just written.
+
+- `gofastr validate` and `gofastr generate` warn about an endpoint whose handler
+  file has a name that Go builds on one system only, such as
+  `entities/refund_windows.go`. The app then failed to build elsewhere with
+  "undefined" for a handler that was there.
+
+- A program that ends well and leaves another one running no longer counts as
+  failed when it is a CLI plugin asked for its manifest, a command extension of
+  the code generator, a tool the service battery runs, or the generate step of
+  `kiln freeze`.
+
+- `gofastr migrate` says so when `DATABASE_URL` or `--db-url` holds a Postgres
+  URL with quotes or spaces around it. It took the address for a SQLite file and
+  answered "unable to open database file".
+
+- `gofastr validate` names the columns of a unique index that leaves out the
+  entity's owner when the index has no name. It said `field "" is unique`.
+
+- `kiln serve`, `kiln mcp` and `kiln acp` refuse an `--addr` that is not
+  `host:port` with exit code 2. With `--addr 8765`, `kiln mcp` ran without its
+  HTTP server and panel, and an empty address listened on a random port of every
+  network interface.
+
+- Kiln's chat no longer ends a turn with "-2 tools" when the agent reset the
+  session during it. The line counts the tools of that turn only.
+
+- `gofastr validate` refuses demo data whose relation names a row that is not
+  there, such as `plan_id: "@plans.name=Taem"`, and says which row, field and
+  value. It used to pass, and the generated app then stopped at its first start
+  with a foreign key error. The docs now describe how a
+  [seed row names another row](framework/docs/content/app-spec.md#seed-data-seed).
+
+- A CLI made with `gofastr generate cli --from-openapi` can
+  [download a file of any size](framework/docs/content/app-cli.md). It stopped
+  with an error at 1 MiB. The OpenAPI document must declare the answer's media
+  type, such as `text/csv`. Generate your CLI again to get this.
+
+- A generated `client.js` no longer calls another address for an id of `".."`,
+  `"."` or `""`. Deleting the member `".."` of an org sent
+  `DELETE /orgs/a/`. Such a call now
+  [throws a `TypeError`](framework/docs/content/sdk.md#common-mistakes) and
+  nothing is sent. Generate your SDK again to get this.
+
+- A CLI made with `gofastr generate cli --from-openapi` no longer sends your
+  token to the address of a webhook. On an operation whose body has a `url`
+  field, `--url https://example.com/hook` was taken as the server, and the call
+  went there. It is now refused, as is a call without a required body field that
+  has no flag of its own; the
+  [command's help](framework/docs/content/app-cli.md) lists those fields.
+  Generate your CLI again to get this.
+
+- A generated app on SQLite finds the right rows when it compares a `date`
+  field with a `time.Time`. `Eq` and `Gte` missed the rows of that day and `Lt`
+  returned them. Generate the app again: a date field's typed column is now made
+  with [`framework.NewDateColumn`](framework/docs/content/entity-declarations.md),
+  which compares by day. On Postgres too, a time now stands for the day its own
+  clock shows, not the day in UTC.
+
+- When a page or the app settings changed under an edit, Kiln tells the agent to
+  call `world_get` with the page's path. It named a URL that an agent on
+  `kiln mcp --no-http` does not have.
+
+- `kiln freeze` carries a callout's text, a card's title and description and a
+  hero's buttons into the app, whichever name the page used for them. It dropped
+  them without a word. It now prints a warning for each part of a block that
+  `gofastr.yml` cannot hold, such as a
+  [card's link](framework/docs/content/kiln.md#graduating-to-owned-go).
+
+- On Postgres, a migration that changes a table's key while another table
+  renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on
+  the right column. It landed on `c` without an error.
+
+- A column that is both a `schema.Relation` field and an `entity.BelongsTo` gets
+  one index statement in a generated migration instead of two, and `DiffSchema`
+  can rename it: SQLite refused with "index already exists", and on Postgres the
+  change could not be undone.
+
+- A generated app adds an entity's demo data in one step. When a row failed on
+  the first start, the rows before it stayed, and every later start saw a table
+  with data and left out the rest.
+
+- `kiln serve` exits with an error when its port is taken. It said "Kiln runtime
+  ready" with no server behind it, and an `--agent` could end up editing the app
+  of the Kiln that held the port. `kiln mcp` and `kiln acp` still work over
+  stdio then, say that the HTTP server and the panel are off, and
+  [start no agent](framework/docs/content/kiln.md).
+
+- `gofastr validate` and `gofastr generate` warn when a screen's name makes Go
+  leave its file out of the app, as with `smoke_test`. Its page answers 404.
+
+- An entity whose name ends in an operating system, a CPU type or `test`, such
+  as `user_windows`, is now part of the generated app. Go left its file out, so
+  there was no table and no route, without a message. In an app that still has
+  the old file, `gofastr generate --add` asks you to
+  [rename it](framework/docs/content/app-spec.md#additive-generation---add).
+
+- Two Kilns can no longer write one journal, which could leave a file neither
+  could open. The second is refused and told to use its own `--journal`.
+
+- The e2e test of a generated app no longer fails when the app's name holds an
+  ampersand, an apostrophe or a quote.
+
+- `gofastr validate` refuses a field whose `min` and `max` no value fits, such
+  as a negative `max` on a string. The app used to start and then refuse every
+  value sent for that field.
+
+- A `null` in a decimal column of a seed row no longer stops a generated app
+  from starting.
+
+- A database address that cannot be read, for example because of a `#` in its
+  password, no longer puts the password in the error that `gofastr migrate` or
+  a starting app prints or logs. The message says what to change in the
+  address.
+
+- `gofastr validate` refuses seed rows that belong to a user (`owner_field`)
+  when the app creates no admin to own them, and names the missing settings.
+  Before, such an app stopped at every start.
+
+- `gofastr validate` refuses seed rows the app's first start would refuse,
+  naming the entity, row and field: a required field left out, a unique value
+  used twice, a date or decimal that is none. A seed's `count:` now makes
+  values that fit the field's `min`, `max` and `unique`.
+
+- A command that worked is no longer reported as failed when it leaves a
+  program running, such as a dev server started with `&`: in the harness
+  Bash tool and hooks, in CLI plugins and in Kiln's agent turns. A command
+  that ended in time is also no longer called timed out because of that
+  program.
+
+- Kiln says which field is wrong when its type does not exist or its name
+  cannot be a column, and what is allowed, instead of "internal error". New:
+  `entity.FieldTypeNames()` lists the field types a declaration takes.
+
+- Kiln tells its agent where to read the ids of page elements, and no longer
+  says that `undo` and `reset_session` need an approved plan.
+
+- Kiln answers a field or entity name that already exists in another case
+  with a conflict that names it, instead of "internal error".
+
+- A coding tool connected to Kiln over ACP gets tool results as JSON. Before,
+  what `world_get` returned held Go memory addresses.
+
+- `gofastr.yml` refuses a number written in quotes or in words, for `min`,
+  `max`, `max_list_limit`, `limit` and `level`, and names the line. Before,
+  it was read as 0, so `max: "200"` made an app that refused every value.
+
+- A Kiln page with a card, callout or link button the design system refuses
+  now shows its other blocks. Before, one such block made the whole page
+  answer 500, although `add_page` had said ok.
+
+- `primitives stop` no longer leaves things behind. In a module with a single
+  program, its build wrote that program into the folder as a new file. And
+  when its tests ran past five minutes, the test programs kept running for up
+  to ten more, with their temporary files left on disk.
+
+- Two views with the same name, in any letter case, but different definitions
+  now stop the start of the app and `gofastr migrate generate` with an error
+  that names them. Before, one of the two was silently left out. The same view
+  declared twice is still created once.
+
+- A view whose `DependsOn` names another view with the default schema
+  (`public.v`, or `main.v` on SQLite) is now created after that view and
+  dropped before it. Before, the app could fail to start on Postgres.
+
+- The Kiln preview's database now follows every entity edit at once and keeps
+  the rows: deleting an entity, removing a relation, renaming a table, and
+  changing a field's type, default or the case of its name. Before, it stayed
+  wrong until a restart, and creating a record could answer 500. An edit the
+  rows do not allow now says which column to change. **BREAKING** if you call
+  `kiln/db.DropTable` yourself: it is gone, use `db.Converge`.
+
+- Kiln keeps a field's seed values when `update_entity` renames it only by
+  case, such as `title` to `Title`. Before, the next restart lost them.
+
+- A `gofastr.yml` with a `postgres://` `app.db.url` and no `app.db.driver` now
+  generates a Postgres app. Before, the app opened the URL as a SQLite file
+  while `gofastr migrate generate` wrote Postgres SQL. An address written as
+  `host=... dbname=...` with no driver is now refused.
+
+- An app whose many-to-many link column has a name over 63 bytes now starts
+  again on Postgres. Before, the first start created the tables and every
+  later one was refused, because Postgres had cut the name.
+
+- On Postgres, a primary key can now change between text and a number while
+  other tables reference it, both in files from `gofastr migrate generate` and
+  in `DiffSchema`. Before, the whole migration failed with a foreign key
+  error.
+
+- An index you change under the same name, by making it unique or moving it to
+  other columns, is now replaced by `DiffSchema`. When the new index lets rows
+  repeat that the old one refused, that needs `AllowDestructive`. Before, boot and
+  `DiffSchema` both left the old index in place without a message, so the
+  table went on taking rows the new index should refuse. Boot still drops
+  nothing, and now logs a warning for each unique index you declared that the
+  database does not enforce.
+
+- `gofastr migrate` refuses a `host=... dbname=...` database address when no
+  driver is named, instead of creating a SQLite file of that name and
+  reporting success. Write it as `postgres://...` or add `--driver=postgres`;
+  an app spec with such an `app.db.url` needs `app.db.driver`.
+
+- A view's `DependsOn` now matches the other view's name in any case, so on
+  Postgres boot and generated migrations create the two in the right order.
+
+- Renaming a column with `DiffSchema` now renames the indexes named after it
+  too, so a new column that takes the old name gets its own index. Before, a
+  unique one was left out without a message and duplicates got in.
+
+- On Postgres, a generated migration that changes a table's primary key, or
+  drops a unique index on it, no longer fails with "other objects depend on
+  it" or leaves the old foreign key behind when a table that stays references
+  it.
+
+- Two tables that use the same index name in one schema are now refused when
+  only one of them names the schema, as with `main.orders` and `invoices` on
+  SQLite. Before, the second table's index was left out without a message, so
+  a unique one let duplicates in.
+
+- **Renaming a `Unique` column in a generated migration renames its index too.**
+  The index kept the old column's name, so a new `Unique` column given that
+  name got none and accepted duplicates, and clearing `Unique` on the renamed
+  column could do nothing on Postgres. A database that already renamed such a
+  column keeps the old index name: check it before you reuse the old column
+  name.
+
+- **`migrate generate` handles a rename hint whose old name is in use again.**
+  A hint in `Renames` stays in the code after its rename has run. When a new
+  column took the old name, every later file repeated the rename and failed to
+  apply; the hint now does nothing once both columns exist. Renaming a column
+  and declaring a new one under its old name in the same step used to leave
+  the new column out for good. That is now refused, with the columns named,
+  and so are a swap, a merge and a chain the renames cannot run in order.
+
+- **On Postgres, a generated migration can drop a table and change the key of
+  a table it referenced.** The old key could not go while the dropped table's
+  foreign key still depended on it. The same holds for a unique index whose
+  name moves to another table in that file.
+
+- **A generated migration can change a trigger or function together with a
+  column it reads.** Rolling back a rename failed, because the old body came
+  back before the column had its old name, and dropping a column failed while
+  the old trigger still read it.
+
+- **The admin's Related tab shows no "Couldn't load this section" box for an
+  entity that points at the record only through a `Hidden` or `NoQuery`
+  column.** An entity that also holds a visible key is listed by that one:
+  `ForeignKeyTo` returns a hidden key only when there is no other.
+
+- **Rolling back a generated migration that dropped a table and renamed its
+  parent's key works on Postgres.** The rollback created the dropped table
+  again before the key had its old name back, so it failed and changed
+  nothing.
+
+- **`gofastr migrate generate` keeps an index whose name moves to another
+  table.** The generated file created it while the old table still held the
+  name, which was skipped without an error, so the new table could end up with
+  no index, a unique one included.
+
+- **A record's Related tab lists only entities that hold a key to it.** With
+  `HasMany` and `BelongsTo` declared on both sides, the admin gave each child
+  record a section that could not load, and opened the parent's New form over
+  it. `entity.ForeignKeyTo` answers which columns an entity holds for another.
+
+- **A chart grouped by a relation shows names, not ids.** The label is the
+  related record's title, or its id when the caller cannot read that record.
+  A number keeps its minus sign, and a date or yes/no value reads as it does
+  in the list.
+
+- **A decimal input follows its column's scale.** Every one stepped by
+  0.0001, so the browser refused fine values a `NUMERIC(20,8)` column holds
+  and took ones a `NUMERIC(10,2)` column refuses. Lists round to that scale
+  too, so `NUMERIC(30,18)` shows all its digits.
+
+- **Duplicating a record with an image leaves out the image's previews.** The
+  copy got the original's variants, blurhash and placeholder without its
+  image, so saving it answered 400. `crud.DerivedColumns` names those columns.
+
+- **Duplicating a record asks for its uploaded image or file again.** The
+  form showed the original's, but saving the copy answered 400, or stored it
+  without the file when the field was optional.
+
+- **Duplicating a record keeps its empty text fields empty.** The copy's form
+  filled them with the field's default, so saving it stored a value the
+  original never had.
+
+- **A bulk action works on more than 1,000 selected records.** It answered
+  500, and a list page of more than 1,000 rows showed none of its related
+  records' names. Both read every id in one query, past the list limit.
+
+- **A list filter with more than ten terms survives Apply.** The query box
+  drew a row for every term but read back only ten, so pressing Apply
+  without a change dropped the rest and the excluded rows came back.
+
+- **The record drawer steps in the order its list shows.** With
+  `ColumnsMenu`, a list ignores a sort on a column the reader hid, but the
+  drawer's previous and next kept using it.
+
+- **The Replace form of a masked Decimal or Float field takes fractions.**
+  The record screen drew the input without a step, so the browser accepted
+  whole numbers only and refused `12.50`.
+
 ## [0.103.0] - 2026-12-24
 
 ### Added
