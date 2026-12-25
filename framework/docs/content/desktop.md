@@ -153,7 +153,7 @@ OnNotificationClick: func(n desktop.Notification) (string, bool) {
 
 Windows does not say which notification was clicked. The app takes the one Windows last put on screen. If that is not clear, for example for an older one in the notification centre, a click only shows the window. A Linux notification service without actions still shows notifications, but a click does nothing.
 
-> **Not tested yet:** clicking a notification on a real Mac or Windows computer. Linux is tested on X11. On Wayland the desktop decides whether the window may come to the front.
+> **Not tested yet:** clicking a notification on a real Windows computer. macOS is tested with a packaged app, and Linux on X11. On Wayland the desktop decides whether the window may come to the front.
 
 A shell of your own reports a click by calling `WindowConfig.OnNotificationClick` with the notification it showed. One that never calls it keeps working as before.
 
