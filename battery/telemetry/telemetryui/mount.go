@@ -121,7 +121,8 @@ func mountTelemetryRoutes(app *framework.App, path string, screens *Screens, all
 				return
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(draw(browserzone.With(ctx, times))))
+			ctx = browserzone.With(ctx, times)
+			_, _ = w.Write([]byte(render.Join(draw(ctx), browserzone.Follow(ctx))))
 		})
 	}
 	app.Router().Get(path+"/_rows/overview", rows(screens.OverviewRows))

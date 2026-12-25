@@ -3,7 +3,7 @@ notes:
   - change: "BREAKING - the i18nui.TelemetryUTC phrase is gone; the telemetry screens name the reader's zone through i18nui.TelemetryZoned"
     breaking: true
     hits: edit
-    guidance: "Replace i18nui.TelemetryUTC with i18nui.TelemetryZoned, which takes a zone as well as a time, and translate its key in your catalogs as {{time}} {{zone}}. In your translation of ui.telemetry.chartPeak, write {{zone}} where it says UTC. To keep the admin and telemetry pages in UTC, set Time: browserzone.Display{Zone: time.UTC} on admin.Config and telemetryui.Config."
+    guidance: "Replace i18nui.TelemetryUTC with i18nui.TelemetryZoned, which takes a zone as well as a time, and translate its key in your catalogs as {{time}} {{zone}}. In your translation of ui.telemetry.chartPeak, write {{zone}} where it says UTC. To keep UTC as the default on the admin and telemetry pages, set Time: browserzone.Display{Zone: time.UTC} on admin.Config and telemetryui.Config; a reader can still choose another zone."
     find:
       uses:
         - gofastr/framework/i18nui.TelemetryUTC

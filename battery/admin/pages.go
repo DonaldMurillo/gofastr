@@ -195,6 +195,11 @@ func (b *Battery) buildSlot(ctx context.Context, slot string, build func(*http.R
 	return html
 }
 
+func (b *Battery) polledSlot(ctx context.Context, slot string, build func(*http.Request) (component.Component, error)) render.HTML {
+	ctx = browserzone.With(ctx, b.cfg.Time)
+	return render.Join(b.buildSlot(ctx, slot, build), browserzone.Follow(ctx))
+}
+
 func (b *Battery) cardPath(key string) string {
 	return b.cfg.PathPrefix + "/_card/" + key
 }
@@ -210,7 +215,7 @@ func (b *Battery) mountParts(r *router.Router) {
 					return
 				}
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				_, _ = w.Write([]byte(b.buildSlot(ctx, "page part "+p.Path, p.Part)))
+				_, _ = w.Write([]byte(b.polledSlot(ctx, "page part "+p.Path, p.Part)))
 			}))
 		}
 		if p.Action != nil {
@@ -238,7 +243,7 @@ func (b *Battery) mountCards(r *router.Router) {
 					return
 				}
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				_, _ = w.Write([]byte(b.buildSlot(ctx, "card "+c.Key, c.Build)))
+				_, _ = w.Write([]byte(b.polledSlot(ctx, "card "+c.Key, c.Build)))
 				return
 			}
 		}

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -104,6 +105,31 @@ func TestAppSlotsGetTheReadersZone(t *testing.T) {
 		r.Header.Set("Cookie", "gofastr_zone=Asia%2FTokyo")
 		if rr := serve(h, r); !strings.Contains(rr.Body.String(), "zone=Asia/Tokyo") {
 			t.Errorf("%s (%d) does not see the reader's zone", name, rr.Code)
+		}
+	}
+}
+
+// A time in a page's title alone, or first drawn by a poll, still asks the browser for its zone. One
+// with no time does not.
+func TestEveryTimeAsksForTheZone(t *testing.T) {
+	timed := func(r *http.Request) (component.Component, error) {
+		return says(browserzone.In(r.Context(), time.Now()).Format(time.TimeOnly))(r)
+	}
+	p := page("/slots", "Slots", says("no time"))
+	p.TabTitle = func(ctx context.Context) string { return browserzone.In(ctx, time.Now()).Format(time.TimeOnly) }
+	p.Part = timed
+	q := page("/plain", "Plain", says("no time"))
+	q.Part = says("no time")
+	card := func(key string, build func(*http.Request) (component.Component, error)) Card {
+		return Card{Key: key, Title: i18n.Define("test."+key, key), Build: build, Poll: time.Minute}
+	}
+	h := setup(t, nil, Config{Pages: []Page{p, q}, Cards: []Card{card("timed", timed), card("plain", says("no time"))}}, nil).as(theAdmin)
+	for path, want := range map[string]bool{
+		"/admin/slots": true, PagePartPath("/admin", "/slots"): true, "/admin/_card/timed": true,
+		"/admin/plain": false, PagePartPath("/admin", "/plain"): false, "/admin/_card/plain": false,
+	} {
+		if got := strings.Contains(getWith(h, path, ""), "data-cui-browser-zone"); got != want {
+			t.Errorf("%s asks for the zone: %v, want %v", path, got, want)
 		}
 	}
 }

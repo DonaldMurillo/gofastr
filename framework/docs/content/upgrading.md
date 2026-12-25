@@ -52,7 +52,8 @@ and date-picker form values still use Gregorian `YYYY-MM-DD`. See
 
 From v0.104.0 these pages write times in the reader's browser zone instead of
 UTC. Set `Time: browserzone.Display{Zone: time.UTC}` on `admin.Config` and
-`telemetryui.Config` to keep UTC.
+`telemetryui.Config` to keep UTC as the default. A reader who picks another zone
+on the account page still sees that one.
 
 If you translate the framework's text, change two catalog keys. A catalog file
 is not scanned, so `gofastr upgrade` does not find them:
