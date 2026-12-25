@@ -34,6 +34,10 @@ invariants:
     rule: A zero Temperature or MaxTokens is left out of the request body, so the provider's default applies, and the system prompt is always the first message.
     enforced_by:
       - test: framework/experimental/harness/provider/internal/openai.TestSweepTemperatureZeroIsOmitted
+  - id: system-messages-reach-the-model
+    rule: The text of every system message in Request.Messages follows Request.System in the one system message that opens the request, so a sub-agent's focus hint and the Agent tool's system argument reach the model, and a model that takes a single leading system message accepts the request.
+    enforced_by:
+      - test: framework/experimental/harness/engine.TestSpawnHintsReachTheModel
   - id: ambiguous-chunk-ends-stream
     rule: An SSE chunk with duplicate or case-folded JSON keys ends the stream with a KindError event before any of its deltas are sent; unknown keys are still accepted.
     enforced_by:
