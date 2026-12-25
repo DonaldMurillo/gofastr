@@ -6,4 +6,7 @@ code:
 invariants:
   - id: seed-writes-through-root
     rule: telemetrytest.Append opens the day file through os.Root, so a symlinked component cannot send a seed line out of the directory.
+    enforced_by:
+      - check: "forbid_call(os.OpenFile, os.Create, os.WriteFile) in internal/telemetry/telemetrytest/ func=Append"
+      - check: "require_call(os.OpenRoot) in internal/telemetry/telemetrytest/ func=Append"
     judge: Does this change open a seeded day file by path instead of through os.Root?

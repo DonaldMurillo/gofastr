@@ -84,6 +84,7 @@ invariants:
       - test: framework/uihost.TestFocusedControlClearsABottomBar
   - id: ephemeral-surfaces-never-deep-link
     rule: Modals and drawers may deep-link through URL query params, while ephemeral surfaces such as toasts and dropdowns never encode open state in the URL (no ?toast= URLs).
+    where: "DeepLink|deepLink|toast|dropdown|Query"
     judge: Does this change add URL query-param deep-linking (such as ?toast= or dropdown state in the URL) to an ephemeral surface like a toast or dropdown?
 decisions:
   - id: session-is-not-authentication

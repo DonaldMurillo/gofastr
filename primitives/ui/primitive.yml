@@ -9,6 +9,10 @@ on_change:
   - Screenshot the rendered examples/meridian (marketing, app, auth, admin, phone width, light and dark) and look at it; a DOM dump or computed style cannot show layout.
   - When screenshotting a page with sticky chrome (sidebar, toolbar, header), capture the viewport at the top and scrolled to the bottom rather than a full-page stitch, which draws sticky chrome only once.
   - In framework/ui chromedp browser tests, inject registry.All().CSSFor(theme.Default()) and assert one computed style so layout checks never pass unstyled.
+obligations:
+  - kind: manual_gate
+    surface: visual_browser
+    instruction: Screenshot rendered examples/meridian (marketing, app, auth, admin, phone width, light and dark) and inspect visually; DOM probes cannot judge layout.
 invariants:
   - id: video-waits-for-play
     rule: ui.Video always renders controls, playsinline, its Width and Height, and preload none (metadata with Eager), which ExtraAttrs cannot override, and drops every source, track and poster whose URL fails the URL policy.
@@ -83,6 +87,7 @@ invariants:
       - test: framework/ui.TestCompilerEmitsFieldVariables
   - id: option-variables-only-at-boundaries
     rule: "Component rules read the --fui-* option variables and never redeclare them (except ContentRow's fine-pointer document-root :root:has(.fui-content-row--dense) boundary, ui.layout/dense-on-the-document-root), and no rule styles a component through a descendant theme selector."
+    where: "--fui-(?:density|button|field)[a-z0-9-]*\\s*:|\\.cui-theme-"
     judge: "Does this change declare a --fui-density, --fui-button or --fui-field option variable inside a component rule (outside :root theme or dense boundaries), or write a rule such as .cui-theme-x .fui-button?"
   - id: extra-attrs-serialize-sorted
     rule: serializeExtraAttrs writes attributes in sorted key order, so a string-built root renders the same bytes every time.

@@ -51,6 +51,8 @@ invariants:
       - test: battery/desktop.TestLaunchArgsKnowTheLaunchOnlyScheme
   - id: build-stamps-by-name
     rule: gofastr desktop build sets builtDeepLinkScheme, builtLaunchArgs and builtLaunchScheme through -ldflags -X by their full package path, so those three variables keep their names and stay package-level strings.
+    enforced_by:
+      - check: "symbol_pin(var: builtDeepLinkScheme, builtLaunchArgs, builtLaunchScheme)"
     judge: Does this change rename, retype or move builtDeepLinkScheme, builtLaunchArgs or builtLaunchScheme without changing the -X flags the desktop build command writes?
     applies:
       - cmd/gofastr/internal/desktopcmd/desktop_build_windows.go

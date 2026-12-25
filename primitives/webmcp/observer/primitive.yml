@@ -32,6 +32,7 @@ invariants:
       - test: framework/experimental/webmcp.TestStatusRecorderPassesHijack
   - id: marker-never-authorizes
     rule: Nothing in webmcp grants or skips authorization because a request carries the X-Gofastr-WebMCP header; it only attributes the call.
+    where: "MarkerHeader|X-Gofastr-WebMCP"
     judge: Does this change read MarkerHeader to allow a request, skip a check, or choose a weaker policy?
 decisions:
   - id: events-are-metadata-only

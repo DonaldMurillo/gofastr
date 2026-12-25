@@ -1,0 +1,255 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/primitives"
+)
+
+func initIntentGraphFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	files := map[string]string{
+		"AGENTS.md": "1. See `a/no-open`.\n",
+		"go.mod":    "module example.test/m\n\ngo 1.24\n",
+		"pkg/a/a.go": `package a
+func A() int { return 1 }
+func helper() int { return 2 }
+`,
+		"pkg/a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n",
+		"pkg/b/b.go":      "package b\n\nfunc B() int { return 1 }\n",
+		"pkg/b/b_test.go": "package b\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) {}\n",
+		"docs/a.md":       "# A\n",
+		"primitives/northstars/arch.yml": `northstar: arch
+summary: Architecture north star.
+when:
+  - changing pkg/a or pkg/b
+covers: [a, b]
+decisions:
+  - id: keep-a-clean
+    date: 2026-12-20
+    status: accepted
+    decision: Keep A independent of B.
+    rejected:
+      - option: Import B directly.
+        why: Creates a cycle.
+`,
+		"primitives/a/primitive.yml": `primitive: a
+summary: Package A.
+code:
+  - pkg/a/
+docs:
+  - docs/a.md
+imports:
+  - deny: pkg/b
+    from: [pkg/a]
+    why: A stays independent of B.
+    instead: Use an interface.
+obligations:
+  - kind: extra_tests
+    targets: [pkg/b]
+    why: B verifies A's contract.
+  - kind: co_change
+    when: exported_api_changed
+    targets: [docs/a.md]
+    why: Exported API updates docs/a.md.
+  - kind: manual_gate
+    surface: visual_browser
+    instruction: Inspect A visually.
+invariants:
+  - id: no-open
+    rule: Package A never calls os.OpenFile.
+    enforced_by:
+      - check: "forbid_call(os.OpenFile)"
+  - id: marker-reviewed
+    rule: Sensitive markers are never trusted.
+    where: "trustedMarker"
+    judge: Does this marker grant authority?
+`,
+		"primitives/b/primitive.yml": `primitive: b
+summary: Package B.
+code:
+  - pkg/b/
+`,
+	}
+	for name, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errBuf bytes.Buffer
+	if code := run(root, []string{"gen"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("gen fixture exit %d: %s\n%s", code, out.String(), errBuf.String())
+	}
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "-A"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "start"},
+	} {
+		gitRun(t, root, args...)
+	}
+	return root
+}
+
+func TestPlanAndCompileRuleCLI(t *testing.T) {
+	root := initIntentGraphFixture(t)
+
+	var out, errBuf bytes.Buffer
+	if code := run(root, []string{"plan"}, strings.NewReader(""), &out, &errBuf); code != 2 {
+		t.Fatalf("empty plan exit = %d, want 2", code)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"plan", "--json", "Import pkg/b inside pkg/a/a.go"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("blocked plan exit = %d, want 1\nout=%s\nerr=%s", code, out.String(), errBuf.String())
+	}
+	var plan primitives.WorkPlan
+	if err := json.Unmarshal(out.Bytes(), &plan); err != nil {
+		t.Fatalf("unmarshal plan: %v\n%s", err, out.String())
+	}
+	if plan.Status != primitives.StatusBlocked || len(plan.Conflicts) == 0 {
+		t.Fatalf("unexpected plan: %+v", plan)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"plan", "Refactor helper in pkg/a/a.go"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("settled plan exit = %d, want 0\n%s\n%s", code, out.String(), errBuf.String())
+	}
+	if !strings.Contains(out.String(), "WORK PLAN [settled]") || !strings.Contains(out.String(), "HOW (extra tests):\n  - pkg/b") {
+		t.Fatalf("unexpected plan output:\n%s", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"compile-rule", "--json", "--primitive", "a", "A never calls os.OpenFile"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("compile-rule exit = %d, want 0\n%s", code, errBuf.String())
+	}
+	var compiled primitives.CompiledRule
+	if err := json.Unmarshal(out.Bytes(), &compiled); err != nil {
+		t.Fatalf("unmarshal compiled: %v\n%s", err, out.String())
+	}
+	if compiled.Status != primitives.StatusSettled || !compiled.VerifiedOnLive {
+		t.Fatalf("unexpected compiled rule: %+v", compiled)
+	}
+}
+
+func TestCheckStagedBlocksCheckDSLAndCoChange(t *testing.T) {
+	root := initIntentGraphFixture(t)
+
+	badSrc := "package a\nimport \"os\"\nfunc A() int { _, _ = os.OpenFile(\"x\", 0, 0); return 1 }\nfunc helper() int { return 2 }\n"
+	goodSrc := "package a\nfunc A() int { return 1 }\nfunc helper() int { return 2 }\n"
+	if err := os.WriteFile(filepath.Join(root, "pkg/a/a.go"), []byte(badSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "pkg/a/a.go")
+	if err := os.WriteFile(filepath.Join(root, "pkg/a/a.go"), []byte(goodSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	if code := run(root, []string{"check", "--staged"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("check --staged exit = %d, want 1\nout=%s\nerr=%s", code, out.String(), errBuf.String())
+	}
+	if !strings.Contains(out.String(), "forbidden call os.OpenFile") {
+		t.Fatalf("check --staged missed staged check violation:\n%s", out.String())
+	}
+
+	internalEdit := "package a\nfunc A() int { return 1 }\nfunc helper() int { return 99 }\n"
+	if err := os.WriteFile(filepath.Join(root, "pkg/a/a.go"), []byte(internalEdit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "pkg/a/a.go")
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"check", "--staged"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("internal edit exit = %d, want 0\nout=%s\nerr=%s", code, out.String(), errBuf.String())
+	}
+	if !strings.Contains(out.String(), "MANUAL GATES") || strings.Contains(out.String(), "marker-reviewed") {
+		t.Fatalf("expected manual gate and pruned where-unmatched judge, got:\n%s", out.String())
+	}
+
+	apiEdit := "package a\nfunc A(x int) int { return trustedMarker(x) }\nfunc trustedMarker(x int) int { return x }\n"
+	if err := os.WriteFile(filepath.Join(root, "pkg/a/a.go"), []byte(apiEdit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "pkg/a/a.go")
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"check", "--staged"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("exported API edit without docs exit = %d, want 1\nout=%s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "obligation co_change (a, when=exported_api_changed)") {
+		t.Fatalf("missing co_change problem:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "Site: pkg/a/a.go:2 (A)") {
+		t.Fatalf("missing matched where site:\n%s", out.String())
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "docs/a.md"), []byte("# A updated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "docs/a.md")
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"check", "--staged"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("co_change satisfied exit = %d, want 0\nout=%s", code, out.String())
+	}
+}
+
+func TestStopRunsExtraTestsAndJudgePrintsWhereSites(t *testing.T) {
+	root := initIntentGraphFixture(t)
+	if err := os.Remove(filepath.Join(root, "pkg/a/primitives_imports_test.go")); err != nil {
+		t.Fatal(err)
+	}
+	primBytes, err := os.ReadFile(filepath.Join(root, "primitives/a/primitive.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	noImports := strings.Replace(string(primBytes), "imports:\n  - deny: pkg/b\n    from: [pkg/a]\n    why: A stays independent of B.\n    instead: Use an interface.\n", "", 1)
+	if err := os.WriteFile(filepath.Join(root, "primitives/a/primitive.yml"), []byte(noImports), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "-A")
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "drop imports for vet")
+
+	if err := os.WriteFile(filepath.Join(root, "pkg/b/b_test.go"), []byte("package b\nimport \"testing\"\nfunc TestB(t *testing.T) { t.Fatal(\"boom\") }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "pkg/a/a.go"), []byte("package a\nfunc A() int { return trustedMarker() }\nfunc trustedMarker() int { return 2 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	if code := run(root, []string{"judge", "pkg/a/a.go", "pkg/b/b.go"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("judge exit = %d: %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "site: pkg/a/a.go:2 (A)") || strings.Contains(out.String(), "pkg/b/b.go") {
+		t.Fatalf("unexpected judge where output:\n%s", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	stopIn := `{"cwd":` + jsonString(root) + `,"transcript_path":""}`
+	if code := run(root, []string{"stop"}, strings.NewReader(stopIn), &out, &errBuf); code != 0 {
+		t.Fatalf("stop exit = %d: %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"decision":"block"`) || !strings.Contains(out.String(), "boom") {
+		t.Fatalf("stop should run extra_tests package pkg/b and block on TestB failure, got:\n%s", out.String())
+	}
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}

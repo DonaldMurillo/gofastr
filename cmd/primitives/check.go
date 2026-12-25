@@ -41,14 +41,15 @@ type checkNotice struct {
 }
 
 type checkReport struct {
-	Scope      string                `json:"scope"`
-	Changed    []string              `json:"changed"`
-	Problems   []string              `json:"problems,omitempty"`
-	RuleEdits  []primitives.RuleEdit `json:"rule_edits,omitempty"`
-	NorthStars []checkNorthStar      `json:"north_stars,omitempty"`
-	Twins      []checkTwin           `json:"twins,omitempty"`
-	Notices    []checkNotice         `json:"notices,omitempty"`
-	Judged     []primitives.Check    `json:"judged,omitempty"`
+	Scope       string                        `json:"scope"`
+	Changed     []string                      `json:"changed"`
+	Problems    []string                      `json:"problems,omitempty"`
+	RuleEdits   []primitives.RuleEdit         `json:"rule_edits,omitempty"`
+	NorthStars  []checkNorthStar              `json:"north_stars,omitempty"`
+	Twins       []checkTwin                   `json:"twins,omitempty"`
+	Notices     []checkNotice                 `json:"notices,omitempty"`
+	ManualGates []primitives.ManualGateNotice `json:"manual_gates,omitempty"`
+	Judged      []primitives.Check            `json:"judged,omitempty"`
 }
 
 func checkCmd(c *primitives.Registry, findings []primitives.Finding, args []string, stdout, stderr io.Writer) int {
@@ -128,19 +129,48 @@ func gitNameOnly(root string, args ...string) ([]string, error) {
 }
 
 func buildCheckReport(c *primitives.Registry, opts primitives.CheckOptions, scope string, changed []string, findings []primitives.Finding) checkReport {
+	problems := lintAndStaleProblems(c, append(findings, registryFindings(c, opts.Strict)...))
+	problems = append(problems, coChangeProblems(c, opts, scope, changed)...)
 	report := checkReport{
-		Scope:      scope,
-		Changed:    changed,
-		Problems:   lintAndStaleProblems(c, append(findings, registryFindings(c, opts.Strict)...)),
-		RuleEdits:  collectRuleEdits(c.Root, opts, scope, changed),
-		NorthStars: collectCheckNorthStars(c, changed),
-		Twins:      collectCheckTwins(c, changed),
-		Judged:     c.Checks(changed),
+		Scope:       scope,
+		Changed:     changed,
+		Problems:    problems,
+		RuleEdits:   collectRuleEdits(c.Root, opts, scope, changed),
+		NorthStars:  collectCheckNorthStars(c, changed),
+		Twins:       collectCheckTwins(c, changed),
+		ManualGates: c.ManualGates(changed),
+		Judged:      c.Checks(changed),
 	}
 	for _, n := range docsNotices(c, changed, nil) {
 		report.Notices = append(report.Notices, checkNotice{Owner: n.primitive, Text: n.text})
 	}
 	return report
+}
+
+func coChangeProblems(c *primitives.Registry, opts primitives.CheckOptions, scope string, changed []string) []string {
+	type pair struct{ before, after []byte }
+	cache := map[string]pair{}
+	load := func(file string) pair {
+		if p, ok := cache[file]; ok {
+			return p
+		}
+		b, a := readRuleVersions(c.Root, opts, scope, file)
+		p := pair{before: b, after: a}
+		cache[file] = p
+		return p
+	}
+	beforeFn := func(file string) ([]byte, error) { return load(file).before, nil }
+	afterFn := func(file string) ([]byte, error) { return load(file).after, nil }
+	var out []string
+	for _, v := range c.EvaluateCoChange(changed, beforeFn, afterFn) {
+		msg := fmt.Sprintf("obligation co_change (%s, when=%s) triggered by %s: none of [%s] changed",
+			v.Primitive, v.When, strings.Join(v.TriggerBy, ", "), strings.Join(v.Targets, ", "))
+		if v.Why != "" {
+			msg += " — " + v.Why
+		}
+		out = append(out, msg)
+	}
+	return out
 }
 
 func collectRuleEdits(root string, opts primitives.CheckOptions, scope string, changed []string) []primitives.RuleEdit {
@@ -285,10 +315,22 @@ func writeCheckReport(w io.Writer, report checkReport, asJSON bool) error {
 	writeCheckRuleEdits(&buf, report.RuleEdits)
 	writeCheckTwins(&buf, report.Twins)
 	writeCheckNotices(&buf, report.Notices)
+	writeCheckManualGates(&buf, report.ManualGates)
 	writeCheckJudged(&buf, report.Judged, report.Notices)
 	writeCheckNorthStars(&buf, report.NorthStars)
 	_, err := w.Write(buf.Bytes())
 	return err
+}
+
+func writeCheckManualGates(w io.Writer, gates []primitives.ManualGateNotice) {
+	if len(gates) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "MANUAL GATES (subjective — verify outside static checks):")
+	for _, g := range gates {
+		fmt.Fprintf(w, "  - %s [%s]: %s\n", g.Primitive, g.Surface, g.Instruction)
+	}
+	fmt.Fprintln(w)
 }
 
 func writeCheckProblems(w io.Writer, problems []string) {
@@ -372,6 +414,13 @@ func writeCheckJudged(w io.Writer, judged []primitives.Check, notices []checkNot
 	fmt.Fprintln(w, "JUDGED INVARIANTS (yes = violation):")
 	for _, j := range extra {
 		fmt.Fprintf(w, "  - %s/%s (%s): %s\n    Ask: %s\n", j.Primitive, j.Invariant, strings.Join(j.Files, ", "), j.Rule, j.Question)
+		for _, s := range j.Sites {
+			loc := fmt.Sprintf("%s:%d", s.File, s.Line)
+			if s.Func != "" {
+				loc += " (" + s.Func + ")"
+			}
+			fmt.Fprintf(w, "    Site: %s: %s\n", loc, s.Snippet)
+		}
 	}
 	fmt.Fprintln(w)
 }

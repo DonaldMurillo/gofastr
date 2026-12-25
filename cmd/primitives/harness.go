@@ -115,11 +115,47 @@ func resolveStopScope(c *primitives.Registry) (stopScope, bool) {
 	all := changed
 	changed = slices.DeleteFunc(slices.Clone(all), func(file string) bool { return commentOnly(c.Root, base, file) })
 	groups := changedPackageGroups(c.Root, changed)
+	groups = addExtraTestGroups(c.Root, groups, c.ExtraTestPackages(changed))
 	modules := changedModules(c.Root, changed)
 	if len(groups) == 0 && len(modules) == 0 && !anyRegistryOrGoverned(c, changed) {
 		return stopScope{changed: all}, false
 	}
 	return stopScope{base: base, changed: changed, groups: groups, modules: modules}, true
+}
+
+func addExtraTestGroups(root string, groups []packageGroup, extraDirs []string) []packageGroup {
+	if len(extraDirs) == 0 {
+		return groups
+	}
+	synth := make([]string, 0, len(extraDirs))
+	for _, d := range extraDirs {
+		synth = append(synth, path.Join(d, "extra.go"))
+	}
+	return mergePackageGroups(groups, changedPackageGroups(root, synth))
+}
+
+func mergePackageGroups(base, extra []packageGroup) []packageGroup {
+	byDir := map[string][]string{}
+	var order []string
+	add := func(gs []packageGroup) {
+		for _, g := range gs {
+			if _, ok := byDir[g.dir]; !ok {
+				order = append(order, g.dir)
+			}
+			for _, pkg := range g.pkgs {
+				if !slices.Contains(byDir[g.dir], pkg) {
+					byDir[g.dir] = append(byDir[g.dir], pkg)
+				}
+			}
+		}
+	}
+	add(base)
+	add(extra)
+	out := make([]packageGroup, 0, len(order))
+	for _, dir := range order {
+		out = append(out, packageGroup{dir: dir, pkgs: byDir[dir]})
+	}
+	return out
 }
 
 func anyRegistryOrGoverned(c *primitives.Registry, changed []string) bool {
@@ -133,7 +169,7 @@ func anyRegistryOrGoverned(c *primitives.Registry, changed []string) bool {
 		if strings.EqualFold(file, primitives.ConfigFile) || strings.HasPrefix(file, primitives.Dir+"/") || len(c.AppliedTo(file)) > 0 {
 			return true
 		}
-		if slices.ContainsFunc(c.Chain(file), func(p *primitives.Primitive) bool { return len(p.OnChange) > 0 }) {
+		if slices.ContainsFunc(c.Chain(file), func(p *primitives.Primitive) bool { return len(p.OnChange) > 0 || len(p.Obligations) > 0 }) {
 			return true
 		}
 	}
@@ -185,6 +221,7 @@ func stopCheckEvent(c *primitives.Registry, loadFindings []primitives.Finding, e
 	state := stopTreeState(c.Root, scope.base, scope.changed)
 	tested := state != "" && slices.Contains(toldFiles(c.Root, "stop-pass"), state)
 	problems := lintAndStaleProblems(c, append(loadFindings, c.Lint()...))
+	problems = append(problems, coChangeProblems(c, primitives.CheckOptions{Base: scope.base}, scope.base, scope.changed)...)
 	if !tested {
 		goProblems, warn := runStopGoChecks(scope.modules, scope.groups)
 		problems = append(problems, goProblems...)

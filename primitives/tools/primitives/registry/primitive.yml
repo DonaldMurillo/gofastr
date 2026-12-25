@@ -8,6 +8,13 @@ docs:
   - framework/docs/content/building-with-agents.md
 on_change:
   - A new key, or a new rule lint enforces, changes the format section or the list under What lint refuses in primitives/README.md in the same commit, and gets a case in TestLintRefuses.
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets:
+      - primitives/README.md
+      - framework/docs/content/building-with-agents.md
+    why: New exported registry types, keys, or lint rules update primitives/README.md and framework/docs/content/building-with-agents.md in the same commit.
 invariants:
   - id: import-test-package-name
     rule: A tagged main helper beside a library cannot determine the package of its generated test. Conflicting ordinary package declarations fail generation.
@@ -156,6 +163,31 @@ invariants:
     rule: Pinned invariant claims across crud.scope, stream.hub, and readscopebuilder stay at or above their required formal or property verification tier.
     enforced_by:
       - test: internal/primitives.TestFormalAssuranceFloor
+  - id: check-dsl-evaluates-and-catches-bypasses
+    rule: Declarative check enforcers parse and evaluate all nine bounded operations through fs.FS, rank in the formal assurance tier, follow same-package helpers and import aliases, and catch func-value indirection, defer/go call-order bypasses, escaped/branch lock orders, and wrapped type assertions.
+    enforced_by:
+      - test: internal/primitives.TestParseCheckSpec
+      - test: internal/primitives.TestCheckForbidCallAndAdversarialBypasses
+      - test: internal/primitives.TestCheckRequireCall
+      - test: internal/primitives.TestCheckForbidTypeAssertAndAdversarialBypasses
+      - test: internal/primitives.TestCheckCallOrderAndAdversarialBypasses
+      - test: internal/primitives.TestCheckLockOrderAndNoCallUnderLock
+      - test: internal/primitives.TestCheckSymbolPinForbidPatternAndFileParity
+  - id: typed-obligations-and-where-selectors
+    rule: Typed obligations validate in lint, resolve extra_tests and run_gen packages, evaluate AST-diff co_change triggers, surface manual_gate notices, track removals in DiffRules, and where site selectors narrow judged invariants while skipping Go comments.
+    enforced_by:
+      - test: internal/primitives.TestExtraTestPackagesAndManualGates
+      - test: internal/primitives.TestEvaluateCoChangeTriggers
+      - test: internal/primitives.TestDiffRulesDetectsObligationAndWhereEdits
+      - test: internal/primitives.TestWhereSiteSelectorFiltersAndSkipsComments
+      - test: internal/primitives.TestLintRefuses
+  - id: intent-graph-plan-and-compile-rule
+    rule: PlanWork builds a deterministic Pass-1 IntentGraph that blocks import bans and forbidden patterns while respecting negations and read-only prompts, discovers cross-package sibling symbols, and CompileRule lowers English rules into live-verified canonical check or obligation YAML.
+    enforced_by:
+      - test: internal/primitives.TestPlanWorkImportBanAndStyling
+      - test: internal/primitives.TestPlanWorkSiblingsSplitAndNeedsInfo
+      - test: internal/primitives.TestCompileRuleChecks
+      - test: internal/primitives.TestCompileRuleObligationsAndJudge
 decisions:
   - id: a-twin-is-marked-apart-by-status
     date: 2026-11-29

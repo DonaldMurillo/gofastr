@@ -238,6 +238,17 @@ func TestLintRefuses(t *testing.T) {
 		{"rule cut by a comment", "rule: Rows keep their order.", "rule: Rows keep their order and #tags.", `an unquoted " #" starts a YAML comment`},
 		{"fuzz function under test", "test: pkg/store.TestOrder", "test: pkg/store.FuzzOrder", `is a Fuzz function; only property accepts Fuzz*`},
 		{"fuzz function under parity", "pkg/store.TestRowParity", "pkg/store.FuzzOrder", `is a Fuzz function; only property accepts Fuzz*`},
+		{"check with unknown op", "contract: RULE1", `check: "bogus_op(foo)"`, `unknown check op "bogus_op"`},
+		{"check failing on live code", "contract: RULE1", `check: "symbol_pin(var: MissingVar)"`, `pinned var "MissingVar" not found`},
+		{"check in nonexistent path", "contract: RULE1", `check: "forbid_call(os.Open) in pkg/gone/"`, `matches no file`},
+		{"where without judge", "    enforced_by:\n", "    where: \"foo\"\n    enforced_by:\n", "requires a judge question"},
+		{"where with bad regex", "    judge: Is a name unkind?\n", "    where: \"[bad\"\n    judge: Is a name unkind?\n", "is not a valid regular expression"},
+		{"obligation with unknown kind", "decisions:\n", "obligations:\n  - kind: magic\ndecisions:\n", `obligation kind "magic" must be extra_tests, co_change, run_gen, or manual_gate`},
+		{"extra_tests with non-Go dir", "decisions:\n", "obligations:\n  - kind: extra_tests\n    targets: [docs]\ndecisions:\n", "extra_tests target"},
+		{"co_change with bad trigger", "decisions:\n", "obligations:\n  - kind: co_change\n    when: always\n    targets: [docs/store.md]\ndecisions:\n", `co_change when "always" must be`},
+		{"co_change with missing target", "decisions:\n", "obligations:\n  - kind: co_change\n    when: any_code_changed\n    targets: [docs/gone.md]\ndecisions:\n", `co_change target "docs/gone.md" matches no file`},
+		{"run_gen without verified_by", "decisions:\n", "obligations:\n  - kind: run_gen\n    command: go generate ./...\ndecisions:\n", "run_gen obligation requires verified_by"},
+		{"manual_gate with bad surface", "decisions:\n", "obligations:\n  - kind: manual_gate\n    surface: fax\n    instruction: Check it.\ndecisions:\n", `manual_gate surface "fax" must be`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !strings.Contains(validPrimitive, tc.old) {

@@ -8,6 +8,11 @@ docs:
   - framework/docs/content/storage.md
 on_change:
   - battery/storage's LocalStorage is this type; run battery/storage's tests too.
+obligations:
+  - kind: extra_tests
+    targets:
+      - battery/storage
+    why: battery/storage aliases core/upload.LocalStorage.
 invariants:
   - id: local-storage-judges-the-deploy-shape
     rule: LocalStorage refuses more than one replica unless the disk is declared shared, and an ephemeral disk.

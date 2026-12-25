@@ -1,0 +1,198 @@
+package primitives
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func buildGraphFixture(t *testing.T) *Registry {
+	t.Helper()
+	root := fixture(t, validPrimitive)
+	write(t, root, "primitives/northstars/data.yml", `northstar: data
+summary: Data boundary.
+covers: [store]
+invariants:
+  - id: data-safe
+    rule: Data stays safe.
+    enforced_by:
+      - test: pkg/store.TestOrder
+`)
+	write(t, root, "primitives/northstars/ui.yml", `northstar: ui
+summary: UI boundary.
+covers: [ui]
+invariants:
+  - id: one-styling-surface
+    rule: No inline style attributes.
+    enforced_by:
+      - test: pkg/store.TestOrder
+`)
+	write(t, root, "primitives/northstars/net.yml", `northstar: net
+summary: Network boundary.
+covers: [net]
+invariants:
+  - id: net-safe
+    rule: Net stays safe.
+    enforced_by:
+      - test: pkg/store.TestOrder
+`)
+	write(t, root, "pkg/store/store.go", `package store
+import "sync"
+type S struct{ aMu, bMu, mu sync.Mutex }
+func SetObserver() {}
+func emit() {}
+func (s *S) OK() { s.aMu.Lock(); s.bMu.Lock(); s.bMu.Unlock(); s.aMu.Unlock() }
+func (s *S) Release() { s.mu.Lock(); s.mu.Unlock(); emit() }
+`)
+	write(t, root, "pkg/ui/ui.go", "package ui\nfunc SetObserver() {}\nfunc Render() {}\n")
+	write(t, root, "pkg/net/net.go", "package net\nfunc Dial() {}\n")
+	write(t, root, ".claude/skills/demo/SKILL.md", "same\n")
+	write(t, root, "pkg/store/skill.md", "same\n")
+	write(t, root, "primitives/ui/primitive.yml", `primitive: ui
+summary: UI surface.
+code:
+  - pkg/ui/
+`)
+	write(t, root, "primitives/net/primitive.yml", `primitive: net
+summary: Network surface.
+code:
+  - pkg/net/
+`)
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatal(err, findings)
+	}
+	t.Cleanup(c.Close)
+	return c
+}
+
+func TestPlanWorkImportBanAndStyling(t *testing.T) {
+	c := buildGraphFixture(t)
+	idx := BuildSymbolIndex(c.fsys)
+
+	for _, prompt := range []string{
+		"Import pkg/heavy inside pkg/store/store.go",
+		"Import example.test/m/pkg/heavy inside example.test/m/pkg/store",
+	} {
+		plan := c.PlanWork(prompt, idx)
+		if plan.Status != StatusBlocked {
+			t.Fatalf("prompt %q status = %s, want blocked", prompt, plan.Status)
+		}
+		if !slices.ContainsFunc(plan.Conflicts, func(cf WorkConflict) bool { return cf.Kind == "import_ban" }) {
+			t.Fatalf("expected import_ban conflict, got %+v", plan.Conflicts)
+		}
+	}
+
+	styleCases := []struct {
+		prompt string
+		want   NodeStatus
+	}{
+		{`In pkg/ui/ui.go add style="color:red" to titles`, StatusBlocked},
+		{`In pkg/ui/ui.go add <style> tag`, StatusBlocked},
+		{`In pkg/ui/ui.go remove inline style attributes`, StatusGuarded},
+		{`In pkg/ui/ui.go make titles bold and muted grey`, StatusGuarded},
+		{`Explain why inline style is disallowed in pkg/ui/ui.go`, StatusSettled},
+	}
+	for _, tc := range styleCases {
+		plan := c.PlanWork(tc.prompt, idx)
+		if plan.Status != tc.want {
+			t.Fatalf("prompt %q status = %s, want %s", tc.prompt, plan.Status, tc.want)
+		}
+	}
+}
+
+func TestPlanWorkSiblingsSplitAndNeedsInfo(t *testing.T) {
+	c := buildGraphFixture(t)
+	idx := BuildSymbolIndex(c.fsys)
+
+	plan := c.PlanWork("Fix SetObserver panic in pkg/store/store.go", idx)
+	if len(plan.SiblingSymbols) != 1 || !slices.Equal(plan.SiblingSymbols[0].Primitives, []string{"store", "ui"}) {
+		t.Fatalf("SiblingSymbols = %+v", plan.SiblingSymbols)
+	}
+	multi := c.PlanWork("Change pkg/store/store.go, pkg/ui/ui.go, and pkg/net/net.go", idx)
+	if multi.SplitNudge == nil || !multi.SplitNudge.Triggered {
+		t.Fatalf("expected SplitNudge for 3 north stars, got %+v", multi.SplitNudge)
+	}
+	vague := c.PlanWork("make it better", idx)
+	if vague.Status != StatusNeedsInfo || len(vague.Questions) == 0 {
+		t.Fatalf("vague prompt = %+v, want needs_info", vague)
+	}
+}
+
+func TestCompileRuleChecks(t *testing.T) {
+	c := buildGraphFixture(t)
+	idx := BuildSymbolIndex(c.fsys)
+
+	cases := []struct {
+		prim, input, wantSub string
+	}{
+		{"store", "aMu is always taken before bMu", "lock_order(aMu < bMu)"},
+		{"store", "Release never calls emit while holding mu", "no_call_under_lock(mu -> emit) func=Release"},
+		{"store", "OK never calls os.OpenFile", "forbid_call(os.OpenFile) func=OK"},
+		{"store", "Keep func SetObserver pinned", "symbol_pin(func: SetObserver)"},
+		{"store", "pkg/store/skill.md matches .claude/skills/demo/SKILL.md byte for byte", "file_parity(pkg/store/skill.md == .claude/skills/demo/SKILL.md)"},
+	}
+	for _, tc := range cases {
+		got := c.CompileRule(tc.input, tc.prim, idx)
+		if got.Status != StatusSettled || !got.VerifiedOnLive || !strings.Contains(got.CanonicalCheck, tc.wantSub) {
+			t.Fatalf("CompileRule(%q) = %+v, want settled containing %q", tc.input, got, tc.wantSub)
+		}
+	}
+	needScope := c.CompileRule("never calls os.OpenFile", "", idx)
+	if needScope.Status != StatusNeedsInfo || len(needScope.Questions) == 0 {
+		t.Fatalf("missing scope compile = %+v", needScope)
+	}
+}
+
+func TestCompileRuleObligationsAndJudge(t *testing.T) {
+	c := buildGraphFixture(t)
+	idx := BuildSymbolIndex(c.fsys)
+
+	cases := []struct {
+		input, wantKind, wantSub string
+		wantStatus               NodeStatus
+	}{
+		{"Exported method changes update docs/store.md in the same commit", "obligation", "when: exported_api_changed", StatusSettled},
+		{"Run pkg/heavy tests after store changes", "obligation", "kind: extra_tests", StatusSettled},
+		{"Run go generate ./pkg/store and verify with TestOrder", "obligation", "verified_by: pkg/store.TestOrder", StatusSettled},
+		{"Take a screenshot in Safari and look at it by hand", "obligation", "kind: manual_gate", StatusSubjective},
+		{"SetObserver errors must read clearly to humans", "judge", "where:", StatusSubjective},
+	}
+	for _, tc := range cases {
+		got := c.CompileRule(tc.input, "store", idx)
+		if got.Status != tc.wantStatus || got.Kind != tc.wantKind || !strings.Contains(got.SuggestedYAML, tc.wantSub) {
+			t.Fatalf("CompileRule(%q) = %+v", tc.input, got)
+		}
+	}
+}
+
+func TestWhereSiteSelectorFiltersAndSkipsComments(t *testing.T) {
+	prim := strings.Replace(validPrimitive,
+		"    judge: Is a name unkind?\n",
+		"    where: \"markerCall|secretLog\"\n    judge: Is a name unkind?\n", 1)
+	root := fixture(t, prim)
+	write(t, root, "pkg/store/store.go", `package store
+func Clean() {
+	// markerCall in line comment
+	/* secretLog in block comment */
+	_ = 1 // markerCall trailing
+}
+func Real() {
+	markerCall()
+}
+func markerCall() {}
+`)
+	write(t, root, "pkg/heavy/heavy.go", "package heavy\nfunc Other() { /* markerCall */ }\n")
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatal(err, findings)
+	}
+	t.Cleanup(c.Close)
+	checks := c.Checks([]string{"pkg/store/store.go", "pkg/heavy/heavy.go"})
+	if len(checks) != 1 || !slices.Equal(checks[0].Files, []string{"pkg/store/store.go"}) {
+		t.Fatalf("unexpected checks: %+v", checks)
+	}
+	if len(checks[0].Sites) != 2 || checks[0].Sites[0].Func != "Real" || checks[0].Sites[0].Line != 8 {
+		t.Fatalf("unexpected matched sites: %+v", checks[0].Sites)
+	}
+}
