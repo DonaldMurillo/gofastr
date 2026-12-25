@@ -29,7 +29,6 @@ import (
 )
 
 func TestDotKeysRoundTrip(t *testing.T) {
-	t.Parallel()
 	database, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +98,6 @@ func TestDotKeysRoundTrip(t *testing.T) {
 // PathEscape), so the rule has to change there first, then in the Go
 // client, the JS SDK and both generated CLIs together.
 func TestRedSDKDotKeys(t *testing.T) {
-	t.Parallel()
 	if output, err := bughuntRunSDKFixture(t, bughuntDotKeyFixture, "TestDotKeysRoundTrip"); err != nil {
 		t.Fatalf("generated SDK cannot address a row keyed \".\" or \"..\": %v\n%s", err, output)
 	}
