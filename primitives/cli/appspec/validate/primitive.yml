@@ -102,6 +102,10 @@ invariants:
       - test: cmd/gofastr/internal/appspec.TestDisplayCheckedAtValidate
       - test: cmd/gofastr/internal/appspec.TestFieldDefaultCheckedAtValidate
       - test: cmd/gofastr/internal/appspec.TestBootRefusalParity
+  - id: field-pattern-compiles
+    rule: A string or text field whose pattern does not compile as a Go regular expression is refused at validate, since the app would refuse every value of it.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestFieldPatternCheckedAtValidate
   - id: references-resolve
     rule: A relation field's to and a relation's entity name a declared entity, and a relation names its target.
     enforced_by:

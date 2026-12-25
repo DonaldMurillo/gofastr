@@ -43,6 +43,10 @@ few lines, and link the PR or the docs page for the rest.
   went on. A turn that fails, is cancelled or loses its session now answers with an
   error and the reason; it could come back as a finished answer with half the text.
 
+- `gofastr validate` refuses a string or text field whose `pattern` is not a Go regular
+  expression, such as one with a look-ahead, and names the field. The app used to start
+  and then refuse every value of that field.
+
 - An app that imports `framework/experimental/webmcp` from a published version now
   compiles. The published module left out the package's polyfill file.
 
