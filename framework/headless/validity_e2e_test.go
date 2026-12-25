@@ -40,6 +40,7 @@ func waitFor(js string) chromedp.Action[chromedp.Void] {
 // once they leave it (typing into an untouched field marks nothing),
 // and fixing it while typing clears the mark to "false" (#704).
 func TestE2E_UserInvalidMirrorsToAriaInvalid(t *testing.T) {
+	t.Parallel()
 	run := validityPage(t, `<form id="f">
   <div data-hui-field=""><label for="email">Email</label><input id="email" name="email" type="email" required></div>
   <div data-hui-field=""><label for="city">City</label><input id="city" name="city"></div>
@@ -72,6 +73,7 @@ func TestE2E_UserInvalidMirrorsToAriaInvalid(t *testing.T) {
 // A submit the browser blocks marks every refused control at once; a
 // script's checkValidity(), which no reader caused, marks nothing.
 func TestE2E_BlockedSubmitMarksRefusedControls(t *testing.T) {
+	t.Parallel()
 	run := validityPage(t, `<form id="f">
   <div data-hui-field=""><label for="name">Name</label><input id="name" name="name" required></div>
   <div data-hui-field=""><label for="code">Code</label><input id="code" name="code" required></div>
@@ -98,6 +100,7 @@ func TestE2E_BlockedSubmitMarksRefusedControls(t *testing.T) {
 // A server's verdict stands while its words describe the control: a
 // value the browser accepts does not flip it to "false".
 func TestE2E_ServerVerdictStandsOverNativeValid(t *testing.T) {
+	t.Parallel()
 	run := validityPage(t, `<form id="f">
   <div data-hui-field=""><label for="slug">Slug</label><input id="slug" name="slug" aria-invalid="true" aria-describedby="slug-error" value="taken"><p id="slug-error" data-hui-field-error="">Already in use.</p></div>
   <div data-hui-field=""><label for="other">Other</label><input id="other" name="other"></div>
@@ -118,6 +121,7 @@ func TestE2E_ServerVerdictStandsOverNativeValid(t *testing.T) {
 // A radio group has one verdict: after a blocked submit every radio is
 // "true", and picking one makes every radio "false" (#704 review).
 func TestE2E_RadioGroupSharesOneVerdict(t *testing.T) {
+	t.Parallel()
 	run := validityPage(t, `<form id="f">
   <fieldset data-hui-field=""><legend>Plan</legend>
     <label data-hui-choice=""><input type="radio" id="pa" name="plan" value="a" required> Alpha</label>
@@ -144,6 +148,7 @@ func TestE2E_RadioGroupSharesOneVerdict(t *testing.T) {
 // A control with no id is not described by its error node, so the
 // server's verdict is read from its field's own error node instead.
 func TestE2E_ServerVerdictStandsWithoutAnID(t *testing.T) {
+	t.Parallel()
 	run := validityPage(t, `<form id="f">
   <div data-hui-field=""><label>Slug <input name="slug" aria-invalid="true" value="taken"></label><p data-hui-field-error="live">Already in use.</p></div>
   <div data-hui-field=""><label for="other">Other</label><input id="other" name="other"></div>
@@ -165,6 +170,7 @@ func TestE2E_ServerVerdictStandsWithoutAnID(t *testing.T) {
 // pattern/required errors immediately on blur/submit (blocking submit
 // and focusing the summary), and hides again once fixed.
 func TestE2E_LiveValidationSummaryMirrorsClientPatternAndBlocksSubmit(t *testing.T) {
+	t.Parallel()
 	sum := ValidationSummary(ValidationSummaryProps{ID: "sum", Live: true}, nil)
 	run := validityPage(t, `<form id="f">`+string(sum)+`
   <div data-hui-field=""><label for="slug">Workspace slug</label><input id="slug" name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" title="Lowercase letters and hyphens only"></div>

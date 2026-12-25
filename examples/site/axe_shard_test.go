@@ -10,6 +10,7 @@ import (
 // error. The error arm is the one that matters: a CI matrix entry with a
 // typo must fail loudly, not scan an empty slice and report green.
 func TestParseAxeShard(t *testing.T) {
+	t.Parallel()
 	valid := map[string][2]int{
 		"":    {0, 1},
 		"0/1": {0, 1},
@@ -39,6 +40,7 @@ func TestParseAxeShard(t *testing.T) {
 // A shard left with nothing (more shards than items) reports an error and
 // contributes no items; the partition still has to cover every item once.
 func TestAxeShardsPartitionTheWork(t *testing.T) {
+	t.Parallel()
 	for _, total := range []int{1, 2, 7, 100} {
 		items := make([]pageResult, total)
 		for i := range items {
@@ -68,6 +70,7 @@ func TestAxeShardsPartitionTheWork(t *testing.T) {
 // item under 1/2 leaves shard 1 nothing to scan, and that is an error, not
 // a pass. Shard 0 of the same split gets the item.
 func TestShardItemsRefusesEmptySelection(t *testing.T) {
+	t.Parallel()
 	one := []pageResult{{path: "/"}}
 	if got, err := shardItems(one, 1, 2); err == nil {
 		t.Fatalf("shard 1/2 over one item: selected %d items and returned no error", len(got))

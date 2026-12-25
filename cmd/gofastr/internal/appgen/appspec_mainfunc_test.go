@@ -17,6 +17,7 @@ import (
 // the command line before the setup opens the database: main is the one
 // call, and buildApp returns its errors instead of exiting.
 func TestMainBuildsTheAppInsideMainFunc(t *testing.T) {
+	t.Parallel()
 	for _, bp := range []appspec.AppSpec{
 		{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"}},
 		{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Admin: appspec.AppSpecAdmin{Enabled: true}},
@@ -34,6 +35,7 @@ func TestMainBuildsTheAppInsideMainFunc(t *testing.T) {
 // auth battery's Init error through registerAuth and RegisterGenerated, and
 // an unreadable locales/ through translatorOption, into buildApp's return.
 func TestSetupErrorsReturnToBuildApp(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true}}}
 	app := renderedFuncs(t, RenderAppSpecApp(bp))
 	main := renderedFuncs(t, RenderAppSpecMain(bp))

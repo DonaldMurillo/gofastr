@@ -17,6 +17,7 @@ import (
 // which stops following the attribute once the reader has typed or
 // clicked. aria-* keeps its "false" text: there it is a value.
 func TestSignalAttrFalseRemovesBoolean(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

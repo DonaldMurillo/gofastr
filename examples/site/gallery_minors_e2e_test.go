@@ -13,6 +13,7 @@ import (
 )
 
 func TestFilterChipNoScriptNoopSupportsGETAndPOST(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		t.Run(method, func(t *testing.T) {
 			response := serve(t, method, "/__site/toggle/noop")
@@ -27,6 +28,7 @@ func TestFilterChipNoScriptNoopSupportsGETAndPOST(t *testing.T) {
 }
 
 func TestTagDemoDismisses(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	if err := chromedp.Do(ctx,
@@ -43,6 +45,7 @@ func TestTagDemoDismisses(t *testing.T) {
 }
 
 func TestFilterChipDemoPostsSucceed(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	responses := make(chan int, 4)

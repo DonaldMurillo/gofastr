@@ -9,6 +9,7 @@ import (
 )
 
 func TestWidgetLifecycleUpdatesTriggerARIA(t *testing.T) {
+	t.Parallel()
 	site := startWidgetLifecycleServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	if err := chromedp.Do(ctx,

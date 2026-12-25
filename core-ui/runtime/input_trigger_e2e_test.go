@@ -58,6 +58,7 @@ func serveInputTriggerRPC(t *testing.T, endpoint, pageHTML string) (string, *ato
 // the control's `name` as the JSON key. The case comments record the
 // behavior each shape exists to prove.
 func TestInputTrigger(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		sel       string // the control waited for before driving it

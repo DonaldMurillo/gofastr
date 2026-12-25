@@ -10,6 +10,7 @@ import (
 )
 
 func TestBackToTopTargetDocs(t *testing.T) {
+	t.Parallel()
 	source, err := parser.ParseFile(token.NewFileSet(), "backtotop.go", nil, parser.ParseComments)
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +45,7 @@ func TestBackToTopTargetDocs(t *testing.T) {
 // href encodes them so the anchor check passes, and the scroll target
 // keeps the raw id getElementById reads.
 func TestBackToTopEncodesUnsafeTargetInHref(t *testing.T) {
+	t.Parallel()
 	for target, href := range map[string]string{
 		`a\b`:   `#a%5Cb`,
 		"x%0ay": `#x%250ay`,

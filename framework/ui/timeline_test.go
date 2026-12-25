@@ -9,6 +9,7 @@ import (
 )
 
 func TestTimelineRequiresAtLeastOneEvent(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Timeline without Events should panic")
@@ -18,6 +19,7 @@ func TestTimelineRequiresAtLeastOneEvent(t *testing.T) {
 }
 
 func TestTimelineEventRequiresTitle(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Timeline event without Title should panic")
@@ -27,6 +29,7 @@ func TestTimelineEventRequiresTitle(t *testing.T) {
 }
 
 func TestTimelineRendersAsOrderedList(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{
 		Events: []TimelineEvent{
 			{Title: "First"}, {Title: "Second"},
@@ -41,6 +44,7 @@ func TestTimelineRendersAsOrderedList(t *testing.T) {
 }
 
 func TestTimelineVariantsEmitClass(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{
 		Events: []TimelineEvent{
 			{Title: "ok", Variant: TimelineSuccess},
@@ -56,6 +60,7 @@ func TestTimelineVariantsEmitClass(t *testing.T) {
 }
 
 func TestTimelineRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Timeline event with unknown Variant should panic")
@@ -71,6 +76,7 @@ func TestTimelineRejectsUnknownVariant(t *testing.T) {
 // that loses the base class stretches into a bar (the captures
 // caught it).
 func TestTimelineVariantDotsKeepTheBaseDotClass(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{Events: []TimelineEvent{
 		{Title: "ok", Variant: TimelineSuccess},
 	}}))
@@ -83,6 +89,7 @@ func TestTimelineVariantDotsKeepTheBaseDotClass(t *testing.T) {
 // muted supporting prose is keyed on the primitive's detail part, and
 // no rule in the sheet targets a bare p that could outrank it.
 func TestTimelineTitleKeepsItsOwnRuleWithoutMeta(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{Events: []TimelineEvent{
 		{Title: "Deployed"},
 	}}))
@@ -101,6 +108,7 @@ func TestTimelineTitleKeepsItsOwnRuleWithoutMeta(t *testing.T) {
 // The caller's Body rides in the body wrapper the old markup drew,
 // so the sheet's body rule reaches it and nothing else.
 func TestTimelineBodyRidesInTheBodyWrapper(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{Events: []TimelineEvent{
 		{Title: "Deployed", Body: render.HTML("<p>Exit 0.</p>")},
 	}}))
@@ -116,6 +124,7 @@ func TestTimelineBodyRidesInTheBodyWrapper(t *testing.T) {
 // component owns (#262): class and data-cui-* variants are dropped
 // (there are no other owned attributes on the root).
 func TestTimelineExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{
 		Class:  "mine",
 		Events: []TimelineEvent{{Title: "First"}},
@@ -142,6 +151,7 @@ func TestTimelineExtraAttrsCannotOverrideOwned(t *testing.T) {
 // outrank the base dot rule; unscoped, a tinted dot rendered grey
 // (the captures caught it).
 func TestTimelineVariantDotRulesAreScoped(t *testing.T) {
+	t.Parallel()
 	css := timelineCSS(style.Theme{})
 	for _, v := range []string{"success", "warn", "danger", "info"} {
 		if !strings.Contains(css, `[data-cui-comp="ui-timeline"] .fui-timeline__dot--`+v) {
@@ -153,6 +163,7 @@ func TestTimelineVariantDotRulesAreScoped(t *testing.T) {
 // cfg.ID reaches the root through the primitive's ID: a part's attrs
 // refuse id, so routing it there dropped it silently.
 func TestTimelineIDLandsOnTheRoot(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{
 		ID:     "deploy-log",
 		Events: []TimelineEvent{{Title: "Built", Meta: "2h ago"}},
@@ -166,6 +177,7 @@ func TestTimelineIDLandsOnTheRoot(t *testing.T) {
 // Lead is a headline the caller draws (a bold actor, a linked record),
 // in place of Title; setting both is refused.
 func TestTimelineLeadReplacesTitle(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{Events: []TimelineEvent{{
 		Lead: render.HTML(`<strong>dom</strong> edited <a href="/r/1">INV-1</a>`), Meta: "2h ago",
 	}}}))

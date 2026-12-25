@@ -9,12 +9,14 @@ import (
 )
 
 func TestConditionalFieldRequiresWhenName(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	ConditionalField(ConditionalFieldConfig{WhenValue: "pro", Children: []render.HTML{render.Text("x")}})
 	t.Fatal("expected panic without WhenName")
 }
 
 func TestConditionalFieldRequiresWhenValue(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	ConditionalField(ConditionalFieldConfig{WhenName: "plan", Children: []render.HTML{render.Text("x")}})
 	t.Fatal("expected panic without WhenValue")
@@ -25,6 +27,7 @@ func TestConditionalFieldRequiresWhenValue(t *testing.T) {
 // field a scriptless reader never reaches. The module hides it until
 // the watched field matches — never the other way round.
 func TestConditionalFieldRendersVisible(t *testing.T) {
+	t.Parallel()
 	h := string(ConditionalField(ConditionalFieldConfig{
 		WhenName:  "plan",
 		WhenValue: "pro",
@@ -50,6 +53,7 @@ func TestConditionalFieldRendersVisible(t *testing.T) {
 }
 
 func TestConditionalFieldCustomClass(t *testing.T) {
+	t.Parallel()
 	h := string(ConditionalField(ConditionalFieldConfig{
 		WhenName:  "plan",
 		WhenValue: "pro",
@@ -65,6 +69,7 @@ func TestConditionalFieldCustomClass(t *testing.T) {
 // cannot forge the hooks the module binds to, and cannot pre-hide or
 // pre-aria-hide the region the module owns the visibility of.
 func TestConditionalFieldExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(ConditionalField(ConditionalFieldConfig{
 		WhenName:  "plan",
 		WhenValue: "pro",
@@ -91,6 +96,7 @@ func TestConditionalFieldExtraAttrsCannotOverrideOwned(t *testing.T) {
 // encoding keeps a member containing a comma, a quote or a bracket one
 // member.
 func TestConditionalFieldInRendersJSONList(t *testing.T) {
+	t.Parallel()
 	h := string(ConditionalField(ConditionalFieldConfig{
 		WhenName:   "notify",
 		WhenValues: []string{"email", `webhook, "both"]`},
@@ -122,6 +128,7 @@ func TestConditionalFieldInRendersJSONList(t *testing.T) {
 // Exactly one condition per region: both spellings is two conditions
 // wearing one region, and neither is a div.
 func TestConditionalFieldInRefusesAmbiguous(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	ConditionalField(ConditionalFieldConfig{
 		WhenName:   "plan",
@@ -133,6 +140,7 @@ func TestConditionalFieldInRefusesAmbiguous(t *testing.T) {
 }
 
 func TestConditionalFieldInRequiresValues(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	ConditionalField(ConditionalFieldConfig{
 		WhenName: "plan",
@@ -144,6 +152,7 @@ func TestConditionalFieldInRequiresValues(t *testing.T) {
 // The list hook is the runtime's contract like the others: a caller
 // cannot forge the list the module will obey.
 func TestConditionalFieldInExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(ConditionalField(ConditionalFieldConfig{
 		WhenName:   "plan",
 		WhenValues: []string{"pro"},

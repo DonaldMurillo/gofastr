@@ -16,6 +16,7 @@ import (
 // named auth_sessions broke every session read. If the generator renames
 // a battery table, this fails until the validator learns the new name.
 func TestAppSpecRefusesEntityOnBatteryTable(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{
 			Name: "Tables", Module: "example.com/tables",

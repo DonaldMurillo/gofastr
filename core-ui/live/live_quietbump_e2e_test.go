@@ -6,6 +6,7 @@ import "testing"
 // sends in place of a value patch, reads the value again through the
 // sync and leaves the bump counter alone; a bare bump still counts.
 func TestLiveQuietValueBumpRereadsWithoutCounting(t *testing.T) {
+	t.Parallel()
 	f, c := openValues(t)
 	n := f.syncCount()
 	f.mu.Lock()

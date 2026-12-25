@@ -16,6 +16,7 @@ import (
 // A field may stand in several parts, such as a line of a product. Its text
 // stays when each of them is about the same record in the new build.
 func TestHotSwapKeepsTextInPartsWithinParts(t *testing.T) {
+	t.Parallel()
 	const inCards = `[...document.querySelectorAll('#zone input')].map((x) => x.closest('.card').querySelector('h2, h3').textContent + ' ' + (x.closest('.line')?.firstChild.data.trim() || x.name) + '=' + x.value).filter((s) => !s.endsWith('=')).join()`
 	// Each field stands in a box of its own.
 	card := replacer(`<div class="card"><h3>%</h3><div class="field"><label>Qty <input name="qty"></label></div><div class="field"><label>Note <input name="note"></label></div></div>`)
@@ -68,6 +69,7 @@ func TestHotSwapKeepsTextInPartsWithinParts(t *testing.T) {
 
 // A table may give each record more than one row.
 func TestHotSwapKeepsTextInTheRowsOfARecord(t *testing.T) {
+	t.Parallel()
 	const show = `(() => { let who = ''; return [...document.querySelectorAll('#zone tr')].map((r) => { who = r.querySelector('b')?.textContent || who; return [...r.querySelectorAll('input')].filter((x) => x.value).map((x) => who + '=' + x.value).join(); }).filter(Boolean).join(); })()`
 	table := func(rows string) string { return `<table>` + rows + `</table>` }
 	each := func(tpl string, names ...string) string {
@@ -116,6 +118,7 @@ func TestHotSwapKeepsTextInTheRowsOfARecord(t *testing.T) {
 
 // Two cards are records of one kind, however much is in each.
 func TestHotSwapTellsCardsOfAnySizeApart(t *testing.T) {
+	t.Parallel()
 	const js = `window.__extra = 1; window.__log = []; for (const b of document.querySelectorAll('.del')) { const id = b.dataset.id; b.addEventListener('click', () => window.__log.push(id)); }`
 	const show = `[...document.querySelectorAll('#zone .ticket')].map((c) => { window.__log = []; c.querySelector('.del').click(); return c.querySelector('h3').textContent + ':' + c.querySelector('textarea').value + ':' + window.__log; }).join()`
 	card := func(who string, comments int, more string) string {

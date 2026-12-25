@@ -50,6 +50,7 @@ func TestPaletteTriggerRequestLocale(t *testing.T) {
 }
 
 func TestPaletteTriggerKeepsOverrides(t *testing.T) {
+	t.Parallel()
 	ctx := frenchWords(map[i18n.Phrase]string{i18nui.CommandPalettePlaceholder: "Rechercher"})
 	cfg := CommandPaletteConfig{FallbackHref: "/search", RPCPath: "/commands", Trigger: PaletteTriggerField,
 		TriggerLabel: "Find & open", TriggerText: "Search my workspace", Placeholder: "Find a page", Shortcut: "Alt+P"}

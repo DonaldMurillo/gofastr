@@ -32,6 +32,7 @@ func appGoFor(t *testing.T, bp appspec.AppSpec) string {
 // light background and text under the toggle. The palette is seeded from the
 // framework's complete dark palette first, then the app spec's keys win.
 func TestDarkOverlayKeepsDefaultPalette(t *testing.T) {
+	t.Parallel()
 	appGo := appGoFor(t, bpTheme(map[string]string{"primary": "#2563EB"}, map[string]string{"primary": "#ff0000"}))
 	seed := strings.Index(appGo, "theme.DarkColors = uitheme.Default().DarkColors")
 	if seed < 0 {
@@ -54,6 +55,7 @@ func TestDarkOverlayKeepsDefaultPalette(t *testing.T) {
 // appTheme guard tested the light map alone: no appTheme, no WithTheme, so the
 // dark palette was dropped while the header still showed a theme toggle.
 func TestDarkOnlyThemeEmitsAppTheme(t *testing.T) {
+	t.Parallel()
 	appGo := appGoFor(t, bpTheme(map[string]string{}, map[string]string{"primary": "#ff0000"}))
 	for _, want := range []string{"func appTheme() style.Theme", "site.WithTheme(appTheme())", `theme.DarkColors["primary"] = "#ff0000"`} {
 		if !strings.Contains(appGo, want) {

@@ -61,6 +61,7 @@ func renderSummaryMenu() string {
 // checkpoint gets its own Run + immediate assert so later actions
 // cannot overwrite shared state before the assert runs.
 func TestMenuTriggerPanelDisplay(t *testing.T) {
+	t.Parallel()
 	srv := menuTriggerAxeServer(t, renderTriggerMenu()+"\n"+renderSummaryMenu())
 	browser := axetest.NewBrowser(t)
 	ctx, cancel := axetest.NewTab(t, browser)
@@ -156,6 +157,7 @@ func menuPanelVisible(dst *string, id string) chromedp.Action[chromedp.Void] {
 // the opened-state assertions below are the regression guard, and they
 // also demand computed display leave "none".
 func TestMenuTriggerPanelSubmenuDisplay(t *testing.T) {
+	t.Parallel()
 	srv := menuTriggerAxeServer(t, renderTriggerMenu())
 	browser := axetest.NewBrowser(t)
 	ctx, cancel := axetest.NewTab(t, browser)

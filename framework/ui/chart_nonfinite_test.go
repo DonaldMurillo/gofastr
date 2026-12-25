@@ -17,6 +17,7 @@ import (
 // SVG. A span too wide for a float64 (max - min overflows) is the same
 // shape from finite inputs.
 func TestChartsNeverWriteNaN(t *testing.T) {
+	t.Parallel()
 	// Word-bounded so a class or token such as "info" never matches.
 	nonFinite := regexp.MustCompile(`\bNaN\b|[+-]?\bInf\b`)
 	nan, inf := math.NaN(), math.Inf(1)
@@ -106,6 +107,7 @@ func TestChartsNeverWriteNaN(t *testing.T) {
 // and slice still render, and a series of one finite point is the
 // not-enough-data state.
 func TestChartsDrawTheReadingsThatArrived(t *testing.T) {
+	t.Parallel()
 	nan := math.NaN()
 	line := string(ui.LineChart(ui.LineChartConfig{
 		Series: []ui.LineSeries{{Name: "s", Values: []float64{1, nan, 3}}},
@@ -163,6 +165,7 @@ func TestChartsDrawTheReadingsThatArrived(t *testing.T) {
 // instead of stretching across the plot, and only the label on the last
 // point anchors to the end.
 func TestLineChartLabelsSitOnPoints(t *testing.T) {
+	t.Parallel()
 	h := string(ui.LineChart(ui.LineChartConfig{
 		Width:  300,
 		Series: []ui.LineSeries{{Name: "S", Values: []float64{1, 2, 3, 4}}},

@@ -19,6 +19,7 @@ import (
 // outside the swapped <main>, which is the whole reason a save that
 // bounces the reader to the record page still says "Saved".
 func TestRPCSuccessToastShowsTitleAndSurvivesNavigate(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

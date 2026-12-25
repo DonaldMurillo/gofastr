@@ -11,6 +11,7 @@ import (
 )
 
 func TestResizableStructureAndPresets(t *testing.T) {
+	t.Parallel()
 	h := string(Resizable(ResizableConfig{
 		ID:       "stage-1",
 		Min:      240,
@@ -73,6 +74,7 @@ func TestResizableStructureAndPresets(t *testing.T) {
 }
 
 func TestResizableVerticalSplitAndCustomHandle(t *testing.T) {
+	t.Parallel()
 	v := string(Resizable(ResizableConfig{
 		Axis:       ResizableVertical,
 		Min:        120,
@@ -115,6 +117,7 @@ func TestResizableVerticalSplitAndCustomHandle(t *testing.T) {
 }
 
 func TestResizableWithoutBar(t *testing.T) {
+	t.Parallel()
 	h := string(Resizable(ResizableConfig{}, render.Text("Bare")))
 	if strings.Contains(h, "fui-resizable__bar") {
 		t.Errorf("Resizable without Presets/ShowSize should omit bar:\n%s", h)

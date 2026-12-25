@@ -11,6 +11,7 @@ import (
 )
 
 func TestCLIEntryYAMLQuotesStar(t *testing.T) {
+	t.Parallel()
 	got, err := cliEntryYAML(CliOptions{OutDir: "cmd/shop", ApiPrefix: "api", verbs: "posts=*;documents=list"}, "shop")
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +33,7 @@ func TestSettingsCLIFromOpenAPI(t *testing.T) {
 // The printed entry must read back, through the settings parser, as the
 // options that printed it.
 func TestCLIEntryYAMLRoundTrips(t *testing.T) {
+	t.Parallel()
 	for name, opts := range map[string]CliOptions{
 		"bool binary":    {Binary: "true", OutDir: "cmd/true", ApiPrefix: "api"},
 		"number binary":  {Binary: "7", OutDir: "cmd/7", ApiPrefix: "1.5"},
@@ -84,6 +86,7 @@ func TestOpenAPIFlagSkipsEntrySelection(t *testing.T) {
 // holding such a byte read back as a different directory. A value YAML
 // cannot carry is refused instead of printed.
 func TestCLIEntryYAMLRefusesNonUTF8(t *testing.T) {
+	t.Parallel()
 	for name, opts := range map[string]CliOptions{
 		"output": {Binary: "shop", OutDir: "cmd/\xffshop", ApiPrefix: "api"},
 		"binary": {Binary: "sh\xffop", OutDir: "cmd/shop", ApiPrefix: "api"},

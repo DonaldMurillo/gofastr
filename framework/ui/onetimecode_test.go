@@ -13,6 +13,7 @@ import (
 // a text input asking for one-time-code on the digit keyboard, six
 // digits by pattern and length, never spell-checked, named by its label.
 func TestOneTimeCodeIsAFillableCodeField(t *testing.T) {
+	t.Parallel()
 	out := string(FormField(FormFieldConfig{Label: "Authentication code", For: "otp", Required: true,
 		Input: func(c headless.FieldControl) render.HTML { return OneTimeCode(OneTimeCodeConfig{Field: c}) }}))
 	for _, want := range []string{
@@ -30,6 +31,7 @@ func TestOneTimeCodeIsAFillableCodeField(t *testing.T) {
 }
 
 func TestOneTimeCodePlaceholderAndDisabled(t *testing.T) {
+	t.Parallel()
 	out := string(OneTimeCode(OneTimeCodeConfig{
 		Field:       headless.FieldControl{ID: "otp-d"},
 		Placeholder: "000000",
@@ -43,6 +45,7 @@ func TestOneTimeCodePlaceholderAndDisabled(t *testing.T) {
 }
 
 func TestOneTimeCodeSegmentedCellsAndGrouping(t *testing.T) {
+	t.Parallel()
 	out := string(OneTimeCode(OneTimeCodeConfig{
 		Field:     headless.FieldControl{ID: "otp-seg", Required: true},
 		Digits:    6,
@@ -74,6 +77,7 @@ func TestOneTimeCodeSegmentedCellsAndGrouping(t *testing.T) {
 // A revealed password is a text input: spell check and capitalisation
 // stay off on it, and the sign-in hints reach the input that submits.
 func TestPasswordInputSignInHints(t *testing.T) {
+	t.Parallel()
 	out := string(PasswordInput(PasswordInputConfig{Name: "password", ID: "pw", Autocomplete: "new-password", MinLength: 8, EnterKeyHint: "go"}))
 	input := out[strings.Index(out, "<input"):]
 	input = input[:strings.Index(input, ">")]
@@ -86,6 +90,7 @@ func TestPasswordInputSignInHints(t *testing.T) {
 
 // The identifier field's hints land on the input.
 func TestControlSignInHints(t *testing.T) {
+	t.Parallel()
 	out := string(Control(ControlConfig{Field: headless.FieldControl{ID: "e"}, Type: "email", Name: "email", AutoComplete: "username", EnterKeyHint: "next", InputMode: "email", NoSpellCheck: true}))
 	for _, want := range []string{`autocomplete="username"`, `enterkeyhint="next"`, `inputmode="email"`, `spellcheck="false"`, `autocapitalize="off"`} {
 		if !strings.Contains(out, want) {
@@ -97,6 +102,7 @@ func TestControlSignInHints(t *testing.T) {
 // AutoCapitalize lands on the input, wins over NoSpellCheck's "off",
 // and a value outside the attribute's vocabulary is refused.
 func TestControlAutoCapitalize(t *testing.T) {
+	t.Parallel()
 	out := string(Control(ControlConfig{Field: headless.FieldControl{ID: "n"}, Name: "name", AutoCapitalize: AutoCapitalizeWords, NoSpellCheck: true}))
 	if !strings.Contains(out, `autocapitalize="words"`) || strings.Contains(out, `autocapitalize="off"`) {
 		t.Errorf("the control should carry autocapitalize=words only: %s", out)
@@ -113,6 +119,7 @@ func TestControlAutoCapitalize(t *testing.T) {
 }
 
 func TestOneTimeCodeRequiresFieldAndWaitsForBinding(t *testing.T) {
+	t.Parallel()
 	assertPanics(t, "missing Field.ID", func() { OneTimeCode(OneTimeCodeConfig{}) })
 	css := oneTimeCodeCSS(style.Theme{})
 	if strings.Contains(css, "scripting: enabled") || !strings.Contains(css, "[data-hui-otp-ready] .fui-otp__input") {

@@ -16,6 +16,7 @@ import (
 // A stretched card's body is the heading link's hit area, while its
 // footer control is still the control a click reaches.
 func TestCardHeadingHrefCoversTheCardButNotItsControls(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -66,6 +67,7 @@ func TestCardHeadingHrefCoversTheCardButNotItsControls(t *testing.T) {
 // own surface: a click on the inner card's body reaches the inner link,
 // and one on the outer card's body the outer link.
 func TestCardHeadingHrefNestedCardKeepsItsOwnLink(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -101,6 +103,7 @@ func TestCardHeadingHrefNestedCardKeepsItsOwnLink(t *testing.T) {
 // a mapped area follows the area's link, while plain body text still
 // follows the heading link.
 func TestCardHeadingHrefKeepsImageMapRegions(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

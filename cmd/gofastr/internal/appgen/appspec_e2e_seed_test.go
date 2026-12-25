@@ -8,6 +8,7 @@ import (
 )
 
 func TestE2ELoadsTheSeedPasswordWithoutGatedScreens(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:     appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true}, Admin: appspec.AppSpecAdmin{SeedEmail: "a@example.com", SeedPassword: "x"}},
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/"}},

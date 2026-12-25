@@ -25,6 +25,7 @@ import (
 // that means teaching the router which query parameters describe
 // in-page state, which is its own change.
 func TestE2E_Modal_DeepLinkPopstateCloses(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

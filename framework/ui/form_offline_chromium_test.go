@@ -25,6 +25,7 @@ const offlineForms = `<main><h1>Page</h1><a id="away" href="/other">Other</a>
 // A page has what its forms need before the connection goes: nothing was
 // pressed yet, and sending, asking first and leaving an edit still answer.
 func TestFormsAnswerOffline(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

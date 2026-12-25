@@ -17,6 +17,7 @@ import (
 //
 //gofastr:test-reads examples/meridian/
 func TestPack_ReadEntities(t *testing.T) {
+	t.Parallel()
 	a, err := appspec.DecodeAppSpecFile(clitest.MeridianYML())
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -31,6 +32,7 @@ func TestPack_ReadEntities(t *testing.T) {
 }
 
 func TestPackReadRelations_UnsupportedOnDeleteFails(t *testing.T) {
+	t.Parallel()
 	src := `package entities
 
 import (

@@ -12,6 +12,7 @@ import (
 )
 
 func TestSearchClearTracksFormReset(t *testing.T) {
+	t.Parallel()
 	for _, initial := range []string{"server search", ""} {
 		t.Run(initial, func(t *testing.T) {
 			input := ui.SearchInput(ui.SearchInputConfig{Name: "q", ID: "query", ExtraAttrs: map[string]string{"value": initial}})
@@ -30,6 +31,7 @@ func TestSearchClearTracksFormReset(t *testing.T) {
 }
 
 func TestSearchClearWithNamedFormControl(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, control, clear, legacy string }{
 		{name: "click", control: "requestSubmit", clear: `document.querySelector('.fui-search__clear').click()`},
 		{name: "Escape with legacy submit", control: "submit",
@@ -69,6 +71,7 @@ func TestSearchClearWithNamedFormControl(t *testing.T) {
 // The browser honours autofocus once per document, so a field a client
 // navigation brings takes focus from the page, and from nothing in use.
 func TestSearchAutofocusAfterArrival(t *testing.T) {
+	t.Parallel()
 	field := func(id, value string) string {
 		return string(ui.SearchInput(ui.SearchInputConfig{Name: "q", ID: id, Value: value, Autofocus: true}))
 	}

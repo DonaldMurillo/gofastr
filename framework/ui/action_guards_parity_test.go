@@ -18,6 +18,7 @@ func guardRefuses(f func()) (refused bool) {
 }
 
 func TestSameOriginPathGuardsAgree(t *testing.T) {
+	t.Parallel()
 	sites := map[string]func(p string){
 		"CommandPalette FallbackHref": func(p string) {
 			CommandPaletteTrigger(context.Background(), CommandPaletteConfig{RPCPath: "/s", FallbackHref: p})
@@ -52,6 +53,7 @@ func TestSameOriginPathGuardsAgree(t *testing.T) {
 }
 
 func TestSignalNameGuardsAgree(t *testing.T) {
+	t.Parallel()
 	sites := map[string]func(name string){
 		"ConfirmAction SuccessSignal": func(n string) {
 			ConfirmAction(ConfirmActionConfig{Name: "d", TriggerLabel: "Delete", Title: "T", Body: "B", RPCPath: "/d", SuccessSignal: n})
@@ -76,6 +78,7 @@ func TestSignalNameGuardsAgree(t *testing.T) {
 }
 
 func TestShortcutSheetFallbackHrefStaysOnOrigin(t *testing.T) {
+	t.Parallel()
 	base, _ := url.Parse("https://app.example/page")
 	hrefRe := regexp.MustCompile(`href="([^"]*)"`)
 	browserStrip := strings.NewReplacer("\t", "", "\n", "", "\r", "")

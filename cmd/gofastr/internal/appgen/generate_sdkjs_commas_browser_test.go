@@ -20,6 +20,7 @@ import (
 // " Jane" (2026-10-27 bug bash D30). A list without commas still goes
 // as one joined value.
 func TestJSSDKRefusesCommaInList(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("boots Chrome")
 	}
@@ -101,6 +102,7 @@ func TestJSSDKRefusesCommaInList(t *testing.T) {
 // is literally "a,b". The top-level lists (sort here) still go
 // comma-joined.
 func TestJSSDKRefusesArrayOnBareKey(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("boots Chrome")
 	}

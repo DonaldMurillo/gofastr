@@ -66,6 +66,7 @@ func sortableAxeViolations(t *testing.T, browser context.Context, srvURL, scheme
 // buttons scans clean with InteractiveItems, at rest and with a row
 // grabbed, under both color schemes and the real component CSS.
 func TestSortableInteractiveItemsAxeClean(t *testing.T) {
+	t.Parallel()
 	body := string(ui.SortableList(ui.SortableListConfig{
 		Label: "Backlog", RPCPath: "/commit", InteractiveItems: true, Items: interactiveSortableCards(),
 	}))
@@ -85,6 +86,7 @@ func TestSortableInteractiveItemsAxeClean(t *testing.T) {
 // option, which axe reports. Without it, a scanner blind to the rule
 // would make the clean scan above vacuous.
 func TestSortableListboxAroundCardsFailsAxe(t *testing.T) {
+	t.Parallel()
 	body := string(ui.SortableList(ui.SortableListConfig{
 		Label: "Backlog", RPCPath: "/commit", Items: interactiveSortableCards(),
 	}))

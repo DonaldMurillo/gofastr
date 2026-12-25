@@ -18,6 +18,7 @@ import (
 // (X-Gofastr-Session-Expires-In); the preload cache drops the entry at
 // that point when it comes before the TTL, so the click fetches.
 func TestPrefetchDroppedAtSessionEnd(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, expiresIn string
 		bodyDelay, wait time.Duration

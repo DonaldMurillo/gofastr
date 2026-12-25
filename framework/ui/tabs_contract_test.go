@@ -19,6 +19,7 @@ import (
 // default output, that is a compat decision, not a test fix: update the
 // golden AND say so in the changelog.
 func TestTabsZeroValueOutputPinned(t *testing.T) {
+	t.Parallel()
 	got := string(Tabs(TabsConfig{
 		SignalName: "t",
 		Tabs: []TabItem{
@@ -39,6 +40,7 @@ func TestTabsZeroValueOutputPinned(t *testing.T) {
 // the full zero-value shape; this asserts the specific absence so a failure
 // names the regression).
 func TestTabsStateAttrsOnAndOff(t *testing.T) {
+	t.Parallel()
 	on := string(Tabs(TabsConfig{
 		SignalName: "s",
 		StateAttrs: true,
@@ -84,6 +86,7 @@ var idRe = regexp.MustCompile(` id="([^"]+)"`)
 // and no tab carries aria-controls. This is the pairing a port's AT
 // parity and test locators lean on.
 func TestTabsPanelsNameTheirTabs(t *testing.T) {
+	t.Parallel()
 	const idBase = "settings"
 	out := string(Tabs(TabsConfig{
 		SignalName: "c",
@@ -129,6 +132,7 @@ var stashBodyRe = regexp.MustCompile(`(?s)data-hui-tabs-stash="true"[^>]*>(.*?)<
 // content ships in the DOM, every INACTIVE panel ships empty, and their
 // content lives only in the adjacent JSON stash keyed by tab index.
 func TestTabsVacateHiddenShipsStashOnly(t *testing.T) {
+	t.Parallel()
 	out := string(Tabs(TabsConfig{
 		SignalName:   "v",
 		VacateHidden: true,
@@ -191,6 +195,7 @@ func TestTabsVacateHiddenShipsStashOnly(t *testing.T) {
 // stash body must contain no raw "</" sequence and must JSON-decode back to
 // the original content.
 func TestTabsVacateStashEscapesScriptTerminator(t *testing.T) {
+	t.Parallel()
 	raw := `<p>alpha</p><script>alert(1)</script>`
 	out := string(Tabs(TabsConfig{
 		SignalName:   "e",
@@ -219,6 +224,7 @@ func TestTabsVacateStashEscapesScriptTerminator(t *testing.T) {
 // TestTabsVacateSingleTabNoStash: with one tab there is no hidden panel, so
 // no stash script and no dead marker weight beyond the vacate opt-in.
 func TestTabsVacateSingleTabNoStash(t *testing.T) {
+	t.Parallel()
 	out := string(Tabs(TabsConfig{
 		SignalName:   "one",
 		VacateHidden: true,
@@ -236,6 +242,7 @@ func TestTabsVacateSingleTabNoStash(t *testing.T) {
 // carrying both markers and one prefetch attr (not two), ids on every
 // button/panel, and a stash that references panels by index only.
 func TestTabsContractKnobsCompose(t *testing.T) {
+	t.Parallel()
 	out := string(Tabs(TabsConfig{
 		SignalName:   "x",
 		ID:           "allthree",
@@ -260,6 +267,7 @@ func TestTabsContractKnobsCompose(t *testing.T) {
 }
 
 func TestTabsCSSCoarseTouchTargetAndInsetFocus(t *testing.T) {
+	t.Parallel()
 	css := tabsCSS(style.Theme{})
 	for _, want := range []string{
 		`@media (hover: hover){[data-cui-comp="fui-tabs"] .fui-tab:not([aria-disabled="true"]):hover`,
@@ -276,6 +284,7 @@ func TestTabsCSSCoarseTouchTargetAndInsetFocus(t *testing.T) {
 }
 
 func TestTabsItemDisabledAndHref(t *testing.T) {
+	t.Parallel()
 	out := string(Tabs(TabsConfig{
 		SignalName: "svc",
 		ID:         "svc",

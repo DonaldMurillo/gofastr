@@ -14,6 +14,7 @@ import (
 )
 
 func TestAddToastSetsJSONArrayHeader(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToast(rec, ui.ToastTrigger{
 		Variant: ui.StatusSuccess,
@@ -35,6 +36,7 @@ func TestAddToastSetsJSONArrayHeader(t *testing.T) {
 }
 
 func TestAddToastAccumulatesMultipleCalls(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToast(rec, ui.ToastTrigger{Title: "First", Variant: ui.StatusInfo})
 	ui.AddToast(rec, ui.ToastTrigger{Title: "Second", Variant: ui.StatusDanger})
@@ -59,6 +61,7 @@ func TestAddToastAccumulatesMultipleCalls(t *testing.T) {
 }
 
 func TestAddToastIgnoresEmptyTitle(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToast(rec, ui.ToastTrigger{Title: ""})
 	if rec.Header().Get("X-Gofastr-Toast") != "" {
@@ -67,6 +70,7 @@ func TestAddToastIgnoresEmptyTitle(t *testing.T) {
 }
 
 func TestAddToastSuccessSetsHeader(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToastSuccess(rec, "Saved", "All good.", 3000)
 	h := rec.Header().Get("X-Gofastr-Toast")
@@ -78,6 +82,7 @@ func TestAddToastSuccessSetsHeader(t *testing.T) {
 }
 
 func TestAddToastErrorIsPersistent(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToastError(rec, "Upload failed", "Retry?")
 	h := rec.Header().Get("X-Gofastr-Toast")
@@ -90,6 +95,7 @@ func TestAddToastErrorIsPersistent(t *testing.T) {
 }
 
 func TestToastSlotRendersEmptyContainer(t *testing.T) {
+	t.Parallel()
 	html := string(ui.ToastSlot("site-toasts").Render())
 	for _, want := range []string{
 		`data-cui-comp="ui-toast-stack"`,
@@ -106,6 +112,7 @@ func TestToastSlotRendersEmptyContainer(t *testing.T) {
 // the owned-style marker, and the slot ships it inside every stack so
 // the headless-feedback module never names a class.
 func TestToastTemplateCarriesTheKitSkin(t *testing.T) {
+	t.Parallel()
 	tpl, ok := registry.Template(context.Background(), preset.ToastTemplate)
 	if !ok {
 		t.Fatal("framework/ui registers no toast row template")
@@ -137,6 +144,7 @@ func TestToastTemplateCarriesTheKitSkin(t *testing.T) {
 // A server toast carries its one button as the runtime reads it: the
 // label and the RPC attributes.
 func TestAddToastCarriesAction(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToast(rec, ui.ToastTrigger{Title: "2 deleted", Action: interactive.NewToastAction("Undo",
 		interactive.Post("/api/notes/_bulk").WithBody(`{"ids":["a"]}`))})

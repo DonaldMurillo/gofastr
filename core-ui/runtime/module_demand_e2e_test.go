@@ -214,6 +214,7 @@ func blockModule(ctx context.Context, t *testing.T, name string) {
 // below: boot requests nothing, the first click loads the envelope
 // module exactly once and its fills apply).
 func TestDemandModuleTriggers(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		variant string
 		want    string
@@ -349,6 +350,7 @@ func demandTriggerLoads(t *testing.T, variant, want string) {
 //   - loading blocked: the busy dim alone — the region is marked
 //     aria-busy while in flight, no loading clone parks.
 func TestDemandModuleBeforeLoad(t *testing.T) {
+	t.Parallel()
 	t.Run("envelope", demandEnvelopeBlocked)
 	t.Run("parts", demandPartsBlocked)
 	t.Run("transition", demandTransitionBlocked)
@@ -479,6 +481,7 @@ func demandEnvelopeBlocked(t *testing.T) {
 // leaves the module to the first click's hand-off and the boot-time
 // request never happens.
 func TestDeferredMarkerPageBootLoadsEnvelope(t *testing.T) {
+	t.Parallel()
 	s := newDemandSite(t, "outlet+defer")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 	if err := chromedp.Do(ctx,

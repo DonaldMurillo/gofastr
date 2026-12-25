@@ -9,6 +9,7 @@ import (
 )
 
 func TestCarouselRequiresSlides(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Carousel without Slides should panic")
@@ -18,6 +19,7 @@ func TestCarouselRequiresSlides(t *testing.T) {
 }
 
 func TestCarouselRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Carousel without Label should panic")
@@ -27,6 +29,7 @@ func TestCarouselRequiresLabel(t *testing.T) {
 }
 
 func TestCarouselCSSRestoresTheOverlaidChrome(t *testing.T) {
+	t.Parallel()
 	css := carouselCSS(style.Theme{})
 	// Item 18's contract: the stage is the arrows' positioning
 	// context (so they centre on the track, not the dot row), the
@@ -50,6 +53,7 @@ func TestCarouselCSSRestoresTheOverlaidChrome(t *testing.T) {
 }
 
 func TestCarouselArrowsFollowDirection(t *testing.T) {
+	t.Parallel()
 	css := carouselCSS(style.Theme{})
 	for _, want := range []struct{ button, angle string }{
 		{"prev", "45deg"},
@@ -64,6 +68,7 @@ func TestCarouselArrowsFollowDirection(t *testing.T) {
 }
 
 func TestCarouselSlideRequiresContent(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Carousel slide without Content should panic")
@@ -73,6 +78,7 @@ func TestCarouselSlideRequiresContent(t *testing.T) {
 }
 
 func TestCarouselRendersRegionAndSlideRoles(t *testing.T) {
+	t.Parallel()
 	h := string(Carousel(CarouselConfig{
 		Label: "Featured products",
 		Slides: []CarouselSlide{
@@ -92,6 +98,7 @@ func TestCarouselRendersRegionAndSlideRoles(t *testing.T) {
 }
 
 func TestCarouselDotsByDefault(t *testing.T) {
+	t.Parallel()
 	h := string(Carousel(CarouselConfig{
 		Label: "x",
 		Slides: []CarouselSlide{
@@ -109,6 +116,7 @@ func TestCarouselDotsByDefault(t *testing.T) {
 }
 
 func TestCarouselNoDotsHidesPagination(t *testing.T) {
+	t.Parallel()
 	h := string(Carousel(CarouselConfig{
 		Label:  "x",
 		NoDots: true,
@@ -122,6 +130,7 @@ func TestCarouselNoDotsHidesPagination(t *testing.T) {
 }
 
 func TestCarouselArrowsByDefault(t *testing.T) {
+	t.Parallel()
 	h := string(Carousel(CarouselConfig{
 		Label:  "x",
 		Slides: []CarouselSlide{{Content: render.Text("a")}, {Content: render.Text("b")}},
@@ -132,6 +141,7 @@ func TestCarouselArrowsByDefault(t *testing.T) {
 }
 
 func TestCarouselAutoRotateMarker(t *testing.T) {
+	t.Parallel()
 	h := string(Carousel(CarouselConfig{
 		Label:        "x",
 		AutoRotateMs: 4000,
@@ -143,6 +153,7 @@ func TestCarouselAutoRotateMarker(t *testing.T) {
 }
 
 func TestCarouselLoopMarker(t *testing.T) {
+	t.Parallel()
 	h := string(Carousel(CarouselConfig{
 		Label:  "x",
 		Loop:   true,
@@ -154,6 +165,7 @@ func TestCarouselLoopMarker(t *testing.T) {
 }
 
 func TestCarouselVisiblePerViewClampedAndApplied(t *testing.T) {
+	t.Parallel()
 	h := string(Carousel(CarouselConfig{
 		Label:          "x",
 		VisiblePerView: 99,
@@ -165,6 +177,7 @@ func TestCarouselVisiblePerViewClampedAndApplied(t *testing.T) {
 }
 
 func TestCarouselConcurrentRenderUniqueIDs(t *testing.T) {
+	t.Parallel()
 	// carouselSeqCounter was a plain int, racy under concurrent renders
 	// (`go test -race`). It also collided with autoID's namespace. Run
 	// N parallel renders and assert every emitted id="ui-carousel-…" is
@@ -207,6 +220,7 @@ func TestCarouselConcurrentRenderUniqueIDs(t *testing.T) {
 }
 
 func TestCarouselExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Carousel(CarouselConfig{
 		Label:  "Featured",
 		Slides: []CarouselSlide{{Content: render.Text("a")}},
@@ -237,6 +251,7 @@ func TestCarouselExtraAttrsCannotOverrideOwned(t *testing.T) {
 // arrow at a finite end dims on aria-disabled; and the rotation button
 // sits at the end of the dot row.
 func TestCarouselCSSControlsContract(t *testing.T) {
+	t.Parallel()
 	css := carouselCSS(style.Theme{})
 	for _, want := range []string{
 		"@media (scripting: none) {\n  [data-cui-comp=\"ui-carousel\"] :is(.fui-carousel__prev, .fui-carousel__next, .fui-carousel__dots, .fui-carousel__pause) { display: none; }",
@@ -255,6 +270,7 @@ func TestCarouselCSSControlsContract(t *testing.T) {
 }
 
 func TestCarouselAutoRotateDrawsThePauseButton(t *testing.T) {
+	t.Parallel()
 	h := string(Carousel(CarouselConfig{
 		Label:        "x",
 		AutoRotateMs: 4000,

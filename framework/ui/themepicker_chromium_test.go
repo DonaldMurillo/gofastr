@@ -30,6 +30,7 @@ const pickerState = `(() => {
 })()`
 
 func TestThemePickerSwitchesThePage(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -116,6 +117,7 @@ func TestThemePickerSwitchesThePage(t *testing.T) {
 // hash moved) draws the app's own theme; the picker must say Default,
 // not leave every option unchecked.
 func TestThemePickerStaleStoreShowsDefault(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -149,6 +151,7 @@ func TestThemePickerStaleStoreShowsDefault(t *testing.T) {
 // Arrow keys move the choice through the group, wrapping at the ends,
 // the way a native radio set does; focus follows the choice.
 func TestThemePickerArrowKeysPick(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

@@ -21,6 +21,7 @@ import (
 // echoes a status back to its sender, so the module puts the
 // remembered document back on the new self itself.
 func TestRTCReconnectKeepsSelfStatus(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.status.phase === 'hydrated')`, 10*time.Second)
@@ -43,6 +44,7 @@ func TestRTCReconnectKeepsSelfStatus(t *testing.T) {
 // of the page: the loader drops a failed load, and the next
 // connectRoom fetches the module again and joins.
 func TestRTCRetriesFailedWSModuleLoad(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -162,6 +164,7 @@ const rtcBrokenScript = `
 `
 
 func TestRTCReplacesAConnectionThatCannotNegotiate(t *testing.T) {
+	t.Parallel()
 	// alpha joined first, so alpha offers and bravo answers. With nothing
 	// to send alpha makes no offer, and bravo's is the only one.
 	for name, q := range map[string]struct{ alpha, bravo string }{
@@ -189,6 +192,7 @@ func TestRTCReplacesAConnectionThatCannotNegotiate(t *testing.T) {
 
 // A machine where no connection can negotiate must not open them forever.
 func TestRTCStopsReplacingBrokenConnections(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t, "&broken=99&hold=5000", "")
 	rtcPollTrue(t, env.a, `window.__broken.tried() >= 4`, 20*time.Second)
 	time.Sleep(2 * time.Second) // bravo makes its own offer in this time
@@ -201,6 +205,7 @@ func TestRTCStopsReplacingBrokenConnections(t *testing.T) {
 // of the three replacements in five seconds. A far side that causes such
 // connections could have them opened forever otherwise.
 func TestRTCNewConnectionGetsNoNewReplacements(t *testing.T) {
+	t.Parallel()
 	t.Run("too many offers", func(t *testing.T) {
 		env := rtcSetup(t, "&broken=2&hold=5000", "")
 		rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
@@ -233,6 +238,7 @@ func rtcWantTried(t *testing.T, tab context.Context, want, what string) {
 // makes its own. It makes none once alpha's has come, and none on a
 // connection that is closed by then.
 func TestRTCFallbackOfferIsTheLastResort(t *testing.T) {
+	t.Parallel()
 	const silent = "&channels=" // alpha has nothing to offer
 	for name, tc := range map[string]struct {
 		alpha, until, first string
@@ -297,6 +303,7 @@ func rtcKeptCandidates(t *testing.T, env *rtcEnv, offer string, n int, want stri
 // The candidates that follow an offer are kept for a replay of it. A
 // hostile peer could fill the page's memory with them.
 func TestRTCCandidatesKeptForAnOfferAreBounded(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ offer, before, want string }{
 		"an offer that cannot be read": {offer: `{"sdp":{"type":"offer","sdp":{"toString":1,"valueOf":1}}}`, want: "0"},
 		"an offer still being taken": {
@@ -317,6 +324,7 @@ func TestRTCCandidatesKeptForAnOfferAreBounded(t *testing.T) {
 }
 
 func TestRTCDroppedPeerReplacesNoConnection(t *testing.T) {
+	t.Parallel()
 	for name, bravoLeaves := range map[string]bool{"the room closed": false, "the peer left": true} {
 		t.Run(name, func(t *testing.T) {
 			env := rtcSetup(t, "&broken=99", "")
@@ -349,6 +357,7 @@ func rtcAddVideo(t *testing.T, tab context.Context) {
 // on when it fails to make an offer, or refuses an answer or an offer
 // from the connection it did that with. A new one might refuse it too.
 func TestRTCRefusedDescriptionKeepsTheCall(t *testing.T) {
+	t.Parallel()
 	ownOffer := func(t *testing.T, env *rtcEnv) {
 		rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__broken.next = true`))
 		rtcAddVideo(t, env.a)
@@ -401,6 +410,7 @@ func TestRTCRefusedDescriptionKeepsTheCall(t *testing.T) {
 // A browser that cannot build a replacement keeps the connection it has
 // and logs nothing.
 func TestRTCReplacementThatCannotBeBuilt(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcAddVideo(t, env.a)
@@ -448,6 +458,7 @@ func rtcMakeOffers(t *testing.T, tab context.Context, stop string) {
 // no socket reconnected. bravo does it more often than alpha may replace
 // its connection in five seconds.
 func TestRTCCallSurvivesAFarSideThatStartsOver(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcAddVideo(t, env.a)
@@ -473,6 +484,7 @@ func rtcCallIsBack(t *testing.T, env *rtcEnv, n int) {
 // waits for the answer to that offer and ignores any other, so bravo's
 // new connection has to get it.
 func TestRTCReplacesForAnOfferBehindAnAnswer(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t, "&pairAnswer=1", "")
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
@@ -491,6 +503,7 @@ func TestRTCReplacesForAnOfferBehindAnAnswer(t *testing.T) {
 // the connection alpha kept refuses. It happens on every reconnect, so
 // more of them than there may be replacements in a row must all recover.
 func TestRTCCallWithVideoSurvivesReconnects(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcAddVideo(t, env.a)

@@ -7,6 +7,7 @@ import (
 
 // A malformed .env fails the boot instead of opening a fallback database.
 func TestMainReturnsDotenvError(t *testing.T) {
+	t.Parallel()
 	var sb strings.Builder
 	writeAppSpecMainPrelude(&sb)
 	got := sb.String()

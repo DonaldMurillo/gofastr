@@ -12,6 +12,7 @@ import (
 
 // A polled region keeps the form its open confirm dialog asks about.
 func TestPolledRegionWaitsForAnOpenConfirm(t *testing.T) {
+	t.Parallel()
 	var polls, sent atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <div id="r" data-cui-poll="5s" data-cui-poll-src="/part"><form method="post" action="/act" data-cui-confirm="Sure?"><button id="b">Go</button></form></div>

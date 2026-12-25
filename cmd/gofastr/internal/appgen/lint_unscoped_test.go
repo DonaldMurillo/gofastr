@@ -11,6 +11,7 @@ import (
 
 // The generator warns about unscoped reads even for fields without PII names.
 func TestLintUnscopedFlagsNonPIIEntities(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
 	clitest.WriteTestFile(t, path, `
@@ -75,6 +76,7 @@ entities:
 
 // Public entities get a separate warning about anonymous reads and writes.
 func TestLintPublicEntitiesFlagsPublicTrue(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
 	clitest.WriteTestFile(t, path, `

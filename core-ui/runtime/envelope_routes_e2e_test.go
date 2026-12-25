@@ -9,6 +9,7 @@ import (
 )
 
 func TestEnvelopeRouteMatchesNav(t *testing.T) {
+	t.Parallel()
 	base := widgetHelpersServer(t, `<script type="application/json" id="gofastr-routes">[
 {"path":"/orders/:id:int"},{"path":"/orders/:slug"},
 {"path":"/letters/:id:alpha"},{"path":"/letters/:slug"},

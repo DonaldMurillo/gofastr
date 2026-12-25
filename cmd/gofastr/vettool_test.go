@@ -9,6 +9,7 @@ import (
 // GOFASTR_VETTOOL left in a shell must not turn `gofastr docs` into
 // the analyzer driver: only vet's own calls hand off.
 func TestVettoolEnvNeedsVetArgs(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		args []string
 		want bool

@@ -12,6 +12,7 @@ import (
 )
 
 func TestDropdownEscapeRestoresPanelFocusWithoutStealingOtherDismissals(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

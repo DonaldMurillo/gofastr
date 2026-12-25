@@ -19,6 +19,7 @@ import (
 )
 
 func TestE2E_PaneHostCraftedValueNoOp(t *testing.T) {
+	t.Parallel()
 	// Tertiary first in document order: a two-branch crafted selector
 	// must not resolve to it.
 	host := PaneHost(PaneHostProps{
@@ -66,6 +67,7 @@ func TestE2E_PaneHostCraftedValueNoOp(t *testing.T) {
 // pane, Back closes, and Forward replays the KEYED TRIGGER (so the
 // content it loads comes back) without appending a history entry.
 func TestE2E_PaneHostDeepLinkRoundTrip(t *testing.T) {
+	t.Parallel()
 	host := PaneHost(PaneHostProps{
 		Primary: render.Join(
 			render.Tag("button", map[string]string{"id": "keyed", "type": "button", "data-hui-pane-open-control": "secondary", "data-hui-pane-key": "k1"}, render.Text("open k1")),
@@ -143,6 +145,7 @@ func TestE2E_PaneHostDeepLinkRoundTrip(t *testing.T) {
 // action, so the sibling's close writes nothing and the open records
 // the result — one entry, not a strip followed by a push.
 func TestE2E_PaneHostSwapIsOneHistoryEntry(t *testing.T) {
+	t.Parallel()
 	host := PaneHost(PaneHostProps{
 		Primary: render.Join(
 			render.Tag("button", map[string]string{"id": "sec", "type": "button", "data-hui-pane-open-control": "secondary", "data-hui-pane-key": "a"}, render.Text("a")),
@@ -183,6 +186,7 @@ func TestE2E_PaneHostSwapIsOneHistoryEntry(t *testing.T) {
 // (presence decides, not the value), so the with-value arm of the
 // click handler can never strand an empty-valued trigger.
 func TestE2E_PaneHostBareCloseClosesTopmost(t *testing.T) {
+	t.Parallel()
 	host := PaneHost(PaneHostProps{
 		Primary: render.Join(
 			render.Tag("button", map[string]string{"id": "open-sec", "type": "button", "data-hui-pane-open-control": "secondary"}, render.Text("sec")),
@@ -219,6 +223,7 @@ func TestE2E_PaneHostBareCloseClosesTopmost(t *testing.T) {
 // first host) and every open and close dispatches pane-host:open /
 // pane-host:close from the host with detail.pane.
 func TestE2E_PaneHostAPIAndEvents(t *testing.T) {
+	t.Parallel()
 	host := PaneHost(PaneHostProps{
 		ID:        "host-a",
 		Primary:   render.Text("P"),
@@ -257,6 +262,7 @@ document.addEventListener('pane-host:close', function (e) { window.__evts.push([
 // trigger beyond every host drives the host its
 // data-hui-pane-host-target names, not the first host on the page.
 func TestE2E_PaneHostOutsideTriggerTarget(t *testing.T) {
+	t.Parallel()
 	mk := func(id string) render.HTML {
 		return PaneHost(PaneHostProps{
 			ID:        id,
@@ -305,6 +311,7 @@ const pageScrollLocked = `document.documentElement.style.overflow === 'hidden'`
 // page left the document, so a lookup in the live document never
 // finds it, and every later page would stay unable to scroll.
 func TestE2E_PaneLockFreedWhenHostSwappedOut(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, phonePaneHost("a"))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, paneHostLoaded) {
@@ -332,6 +339,7 @@ func TestE2E_PaneLockFreedWhenHostSwappedOut(t *testing.T) {
 // Two id-less hosts each hold their own lock: closing one drawer
 // leaves the page locked while the other is still open.
 func TestE2E_PaneLocksAreOwnedPerHost(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, phonePaneHost("a")+phonePaneHost("b"))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, paneHostLoaded) {

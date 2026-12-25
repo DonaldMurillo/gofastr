@@ -197,6 +197,7 @@ func closeWidget() chromedp.Action[chromedp.Void] {
 // cache — the server sees exactly one fetch per ctx. A test where both
 // triggers share a ctx proves nothing; this one varies it.
 func TestWidgetChromeCtx_DistinctPerCtxAndCachedPerCtx(t *testing.T) {
+	t.Parallel()
 	body := `
 <button id="open-a" data-cui-open="dlg" data-cui-ctx="inv-42">A</button>
 <button id="open-b" data-cui-open="dlg" data-cui-ctx="inv-99">B</button>`
@@ -254,6 +255,7 @@ func TestWidgetChromeCtx_DistinctPerCtxAndCachedPerCtx(t *testing.T) {
 // render happening under a different principal, exactly what session
 // middleware produces on the first request after the session dies.
 func TestWidgetChromeCacheClearedOnPrincipalChange(t *testing.T) {
+	t.Parallel()
 	body := `
 <button id="open1" data-cui-open="dlg">Open</button>
 <a id="nav-out" href="/after">Sign out</a>`
@@ -297,6 +299,7 @@ func TestWidgetChromeCacheClearedOnPrincipalChange(t *testing.T) {
 // eviction. Opening 34 distinct contexts then re-opening the FIRST must
 // refetch (it was evicted), not serve a 33-entry-stale cache.
 func TestWidgetChromeCtx_CacheCapped(t *testing.T) {
+	t.Parallel()
 	var body strings.Builder
 	for i := range 34 {
 		fmt.Fprintf(&body, `<button id="open-%d" data-cui-open="dlg" data-cui-ctx="c%d">%d</button>`+"\n", i, i, i)
@@ -346,6 +349,7 @@ func TestWidgetChromeCtx_CacheCapped(t *testing.T) {
 // cache evicts the new page's entry, so the next open refetches — one
 // extra request per failure (measured as 3 fetches where 2 suffice).
 func TestWidgetChromeCtx_FailedFetchAfterNavKeepsNewCache(t *testing.T) {
+	t.Parallel()
 	body := `
 <button id="open-slow" data-cui-open="dlg" data-cui-ctx="slowfail">Slow</button>
 <a id="nav-out" href="/after">Go</a>`
@@ -421,6 +425,7 @@ func TestWidgetChromeCtx_FailedFetchAfterNavKeepsNewCache(t *testing.T) {
 // most-recently-used, so a later overflow evicts a colder entry instead.
 // Without the hit-refresh the cache is plain FIFO and this test fails.
 func TestWidgetChromeCtx_LRURecency(t *testing.T) {
+	t.Parallel()
 	var body strings.Builder
 	// c0..c32: 33 distinct ctx buttons. The script fills the cache with
 	// c0..c31 (32 entries, no eviction), refreshes c0 by re-opening it,
@@ -483,6 +488,7 @@ func TestWidgetChromeCtx_LRURecency(t *testing.T) {
 // re-inserted (that would re-show ctx-less chrome, the #321 bug), and a
 // SUCCESSFUL ctx open must not toast.
 func TestWidgetChromeCtx_FailedFetchSurfacesToast(t *testing.T) {
+	t.Parallel()
 	body := `
 <div data-cui-widget="dlg" hidden><span>ssr chrome</span></div>
 <button id="open-ok" data-cui-open="dlg" data-cui-ctx="okctx">OK</button>

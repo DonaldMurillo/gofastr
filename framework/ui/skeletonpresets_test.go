@@ -8,6 +8,7 @@ import (
 )
 
 func TestSkeletonCard_RendersCardWithSkeletonLines(t *testing.T) {
+	t.Parallel()
 	got := string(SkeletonCard(SkeletonCardConfig{}))
 	checks := []string{
 		"fui-card",           // wrapped in a Card surface
@@ -27,6 +28,7 @@ func TestSkeletonCard_RendersCardWithSkeletonLines(t *testing.T) {
 // hidden, and the announcement happens exactly once however many bars
 // the preset draws (was TestAriaHiddenAlwaysTrue).
 func TestSkeletonPresets_HiddenBarsOneAnnouncement(t *testing.T) {
+	t.Parallel()
 	for name, h := range map[string]string{
 		"card":   string(SkeletonCard(SkeletonCardConfig{BodyLines: 5, ShowFooter: true})),
 		"row":    string(SkeletonRow(SkeletonRowConfig{})),
@@ -46,6 +48,7 @@ func TestSkeletonPresets_HiddenBarsOneAnnouncement(t *testing.T) {
 // The line count the caller asks for is the count the primitive draws
 // and publishes on data-hui-lines (was TestCountRendersStack).
 func TestSkeletonCard_BodyLines(t *testing.T) {
+	t.Parallel()
 	got := string(SkeletonCard(SkeletonCardConfig{BodyLines: 4, ShowFooter: true}))
 	if n := strings.Count(got, `class="fui-skeleton__line"`); n != 6 { // title + 4 body + footer
 		t.Errorf("expected 6 bars (title + 4 body + footer), got %d:\n%s", n, got)
@@ -61,6 +64,7 @@ func TestSkeletonCard_BodyLines(t *testing.T) {
 // the footer itself is 35% under its own border, and body lines sit
 // a tight rhythm apart.
 func TestSkeletonCard_FooterOptional(t *testing.T) {
+	t.Parallel()
 	withFooter := string(SkeletonCard(SkeletonCardConfig{ShowFooter: true}))
 	withoutFooter := string(SkeletonCard(SkeletonCardConfig{}))
 
@@ -90,6 +94,7 @@ func TestSkeletonCard_FooterOptional(t *testing.T) {
 // Label/Ctx for exactly this, and the one polite announcement is the
 // invariant both paths keep.
 func TestSkeletonPresets_LabelCustomAndLocalised(t *testing.T) {
+	t.Parallel()
 	custom := string(SkeletonCard(SkeletonCardConfig{Label: "Loading the invoice"}))
 	if !strings.Contains(custom, "Loading the invoice") {
 		t.Errorf("a custom Label did not become the announcement:\n%s", custom)
@@ -111,6 +116,7 @@ func TestSkeletonPresets_LabelCustomAndLocalised(t *testing.T) {
 }
 
 func TestSkeletonCard_RespectsCustomClass(t *testing.T) {
+	t.Parallel()
 	got := string(SkeletonCard(SkeletonCardConfig{Class: "my-custom"}))
 	if !strings.Contains(got, "my-custom") {
 		t.Errorf("expected custom class in output, got: %s", got)
@@ -118,6 +124,7 @@ func TestSkeletonCard_RespectsCustomClass(t *testing.T) {
 }
 
 func TestSkeletonRow_RendersLabelValueChevron(t *testing.T) {
+	t.Parallel()
 	got := string(SkeletonRow(SkeletonRowConfig{}))
 	checks := []string{
 		"fui-skeleton-row",
@@ -136,6 +143,7 @@ func TestSkeletonRow_RendersLabelValueChevron(t *testing.T) {
 }
 
 func TestSkeletonRow_NoChevron(t *testing.T) {
+	t.Parallel()
 	got := string(SkeletonRow(SkeletonRowConfig{HideChevron: true}))
 	if strings.Contains(got, "fui-skeleton-row--chevron") {
 		t.Errorf("expected no chevron modifier when HideChevron=true, got: %s", got)
@@ -143,6 +151,7 @@ func TestSkeletonRow_NoChevron(t *testing.T) {
 }
 
 func TestSkeletonAvatar_RendersCircleAndLines(t *testing.T) {
+	t.Parallel()
 	got := string(SkeletonAvatar(SkeletonAvatarConfig{}))
 	if n := strings.Count(got, `class="fui-skeleton__line"`); n != 3 { // circle + name + sub
 		t.Errorf("expected 3 bars (circle, name, sub), got %d:\n%s", n, got)
@@ -153,6 +162,7 @@ func TestSkeletonAvatar_RendersCircleAndLines(t *testing.T) {
 }
 
 func TestSkeletonCardExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := SkeletonCard(SkeletonCardConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	if !strings.Contains(root, `data-test="hook"`) {
@@ -161,6 +171,7 @@ func TestSkeletonCardExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestSkeletonRowExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := SkeletonRow(SkeletonRowConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	if !strings.Contains(root, `data-test="hook"`) {
@@ -169,6 +180,7 @@ func TestSkeletonRowExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestSkeletonAvatarExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := SkeletonAvatar(SkeletonAvatarConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	if !strings.Contains(root, `data-test="hook"`) {
@@ -180,6 +192,7 @@ func TestSkeletonAvatarExtraAttrsOnRoot(t *testing.T) {
 // shimmer keyframes, the reduced-motion opt-out, and the circle's
 // equal sides (was TestStyleHasKeyframes + TestCircleUsesEqualSides).
 func TestSkeletonPresets_CSSCarriesThePatternPins(t *testing.T) {
+	t.Parallel()
 	for _, want := range []string{
 		"@keyframes fui-skeleton-shimmer",
 		"prefers-reduced-motion",
@@ -204,6 +217,7 @@ func TestSkeletonPresets_CSSCarriesThePatternPins(t *testing.T) {
 // pattern's numbers, proved by the captures: 65% for a body's last
 // line, 35% for the footer.
 func TestSkeletonCardKeepsThePatternWidths(t *testing.T) {
+	t.Parallel()
 	css := skeletonPresetsCSS
 	for _, want := range []string{
 		".fui-skeleton-card > .fui-skeleton__line[data-hui-skeleton-last]:nth-child(n+3) {\n  inline-size: 65%;",
@@ -219,6 +233,7 @@ func TestSkeletonCardKeepsThePatternWidths(t *testing.T) {
 // two text lines) — the shape ui.Timeline arrivals have — with the
 // sheet placing the dot on a 16px rail exactly like the real timeline.
 func TestSkeletonTimelineRowsAndRail(t *testing.T) {
+	t.Parallel()
 	got := string(SkeletonTimeline(SkeletonTimelineConfig{}))
 	if !strings.Contains(got, `data-hui-lines="12"`) {
 		t.Errorf("default 3 rows must draw 12 bars:\n%s", got)
@@ -252,6 +267,7 @@ func TestSkeletonTimelineRowsAndRail(t *testing.T) {
 // The row chevron is drawn from its inline-end border, which moves to the
 // left under RTL; the fixed 45deg turn then points it up, not at the row's end.
 func TestSkeletonRowChevronFollowsDirection(t *testing.T) {
+	t.Parallel()
 	rule := `.fui-skeleton-row--chevron:dir(rtl)::after { transform: rotate(-45deg); }`
 	if !strings.Contains(skeletonPresetsCSS, rule) {
 		t.Errorf("skeleton row chevron lacks its RTL rotation %q", rule)

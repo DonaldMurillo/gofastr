@@ -22,6 +22,7 @@ func sweepDataPanics(t *testing.T, want string, fn func()) {
 }
 
 func TestSweepDataCardsWrapEachCellInOneValue(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{
 		Responsive: ResponsiveCards,
 	}, []Column{{Key: "role", Header: "Role"}}, []Row{{Cells: map[string]render.HTML{"role": `Role <b>·</b> billing`}}}))
@@ -35,6 +36,7 @@ func TestSweepDataCardsWrapEachCellInOneValue(t *testing.T) {
 }
 
 func TestSweepDataTruncateExcludesWrapAndFit(t *testing.T) {
+	t.Parallel()
 	for name, col := range map[string]Column{
 		"wrap": {Key: "v", Truncate: true, Wrap: true},
 		"fit":  {Key: "v", Truncate: true, Fit: true},
@@ -48,6 +50,7 @@ func TestSweepDataTruncateExcludesWrapAndFit(t *testing.T) {
 }
 
 func TestSweepDataTableStatusIsVisuallyHidden(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "a", Header: "A", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"a": "x"}}}))
 	at := strings.Index(h, `role="status"`)
 	if at < 0 {
@@ -60,6 +63,7 @@ func TestSweepDataTableStatusIsVisuallyHidden(t *testing.T) {
 }
 
 func TestSweepDataPillIDsStayDistinct(t *testing.T) {
+	t.Parallel()
 	h := string(FilterToolbar(FilterToolbarConfig{Action: "/x", Facets: []Facet{{
 		Name: "car", Label: "Car", Kind: FacetPills,
 		Options: []FacetOption{{Label: "Red Car", Value: "red car"}, {Label: "red car", Value: "Red Car"}},
@@ -79,12 +83,14 @@ func TestSweepDataPillIDsStayDistinct(t *testing.T) {
 }
 
 func TestSweepDataFilterToolbarRefusesNegativeApplied(t *testing.T) {
+	t.Parallel()
 	sweepDataPanics(t, "Applied must not be negative", func() {
 		FilterToolbar(FilterToolbarConfig{Action: "/x", Search: &FilterSearch{Name: "q"}, Applied: -1})
 	})
 }
 
 func TestSweepDataChangeListNamesBothSides(t *testing.T) {
+	t.Parallel()
 	h := string(ChangeList(ChangeListConfig{Changes: []Change{{Label: "Plan", From: "Free", To: ""}}}))
 	del := h[strings.Index(h, "<del"):strings.Index(h, "</del>")]
 	ins := h[strings.Index(h, "<ins"):strings.Index(h, "</ins>")]
@@ -98,6 +104,7 @@ func TestSweepDataChangeListNamesBothSides(t *testing.T) {
 }
 
 func TestSweepDataEntryListItemsKeepTheirMarker(t *testing.T) {
+	t.Parallel()
 	css := entryListStyle.Entry().CSSFor(style.DefaultTheme())
 	at := strings.Index(css, ".fui-entry-list__item {")
 	if at < 0 {
@@ -110,6 +117,7 @@ func TestSweepDataEntryListItemsKeepTheirMarker(t *testing.T) {
 }
 
 func TestSweepDataSortableListItemsIsBareRows(t *testing.T) {
+	t.Parallel()
 	h := string(SortableListItems(SortableListConfig{Label: "Todo", Items: []SortableItem{{Key: "a", Label: "A"}}}))
 	if strings.Contains(h, "data-cui-comp") || strings.Contains(h, "<ol") {
 		t.Errorf("the conflict fragment is wrapped, not bare rows:\n%s", h)
@@ -120,6 +128,7 @@ func TestSweepDataSortableListItemsIsBareRows(t *testing.T) {
 }
 
 func TestSweepDataFilterRowsBlankRowTakesFirstOperator(t *testing.T) {
+	t.Parallel()
 	h := string(FilterRows(FilterRowsConfig{
 		ID: "fr", FieldName: "f", OpName: "o", ValueName: "v",
 		Legend: "Filters", FieldLabel: "Field", OpLabel: "Op", ValueLabel: "Value",
@@ -137,6 +146,7 @@ func TestSweepDataFilterRowsBlankRowTakesFirstOperator(t *testing.T) {
 }
 
 func TestSweepDataColumnPickerMovesOnlyShownColumns(t *testing.T) {
+	t.Parallel()
 	h := string(ColumnPicker(ColumnPickerConfig{ID: "cols", Label: "Columns", Columns: []ColumnChoice{
 		{Label: "Name", Shown: true, ToggleHref: "/l?hide=name", UpHref: "", DownHref: "/l?down=name"},
 		{Label: "Email", ToggleHref: "/l?show=email", UpHref: "/l?up=email", DownHref: "/l?down=email"},
@@ -153,6 +163,7 @@ func TestSweepDataColumnPickerMovesOnlyShownColumns(t *testing.T) {
 }
 
 func TestSweepDataSelectionCopyNeedsFloating(t *testing.T) {
+	t.Parallel()
 	cfg := SelectionConfig{Copy: "/export", Bar: render.HTML(`<p>bar</p>`), Body: render.HTML(`<p>body</p>`)}
 	if h := string(Selection(cfg)); strings.Contains(h, "fui-selection__copy") {
 		t.Errorf("a docked bar drew the copy button:\n%s", h)

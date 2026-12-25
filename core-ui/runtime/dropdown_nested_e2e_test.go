@@ -9,6 +9,7 @@ import (
 )
 
 func TestNestedDropdownKeepsAncestors(t *testing.T) {
+	t.Parallel()
 	base := startPollServer(t, `<!doctype html><html><head><title>Nested menus</title></head><body>
 <div data-cui-dropdown-wrap><button id="outer" data-cui-dropdown>Outer</button><div id="outer-panel" data-cui-dropdown-panel hidden>
   <div data-cui-dropdown-wrap><button id="middle" data-cui-dropdown>Middle</button><div id="middle-panel" data-cui-dropdown-panel hidden>

@@ -9,6 +9,7 @@ import (
 )
 
 func TestFilterGuidesReadTheQuery(t *testing.T) {
+	t.Parallel()
 	for target, wants := range map[string][]string{
 		"/components/filtertoolbar?q=studio&status=Overdue&order=amount-desc": {"2 of 12 invoices", "<code", "amount-desc"},
 		"/components/filtertoolbar?status=Lost&order=bogus":                   {"12 of 12 invoices"},
@@ -30,6 +31,7 @@ func TestFilterGuidesReadTheQuery(t *testing.T) {
 }
 
 func TestFilterChipPostSwapsRegion(t *testing.T) {
+	t.Parallel()
 	rec := serve(t, http.MethodPost, "/components/filterchipbar?status=Paid&order=newest")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST: got %d", rec.Code)
@@ -44,6 +46,7 @@ func TestFilterChipPostSwapsRegion(t *testing.T) {
 }
 
 func TestFeedbackGuideQueryFilteringAndHighlight(t *testing.T) {
+	t.Parallel()
 	sliceRegion := func(page, startMark, endMark string) string {
 		i := strings.Index(page, startMark)
 		if i < 0 {
@@ -95,6 +98,7 @@ func TestFeedbackGuideQueryFilteringAndHighlight(t *testing.T) {
 }
 
 func TestE2E_FilterGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

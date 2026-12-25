@@ -9,6 +9,7 @@ import (
 )
 
 func TestAuthCardRendersTitleAndFooter(t *testing.T) {
+	t.Parallel()
 	h := AuthCard(AuthCardConfig{
 		Title:  "Sign in",
 		Footer: render.Text("No account?"),
@@ -24,6 +25,7 @@ func TestAuthCardRendersTitleAndFooter(t *testing.T) {
 }
 
 func TestAuthCardExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := AuthCard(AuthCardConfig{
 		Title:      "Sign in",
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -35,6 +37,7 @@ func TestAuthCardExtraAttrsOnRoot(t *testing.T) {
 // it renders as a polite status with its own class, never in the
 // danger-styled alert slot.
 func TestAuthCardNoticeIsStatus(t *testing.T) {
+	t.Parallel()
 	h := string(AuthCard(AuthCardConfig{Title: "Sign in", Notice: render.Text("Account created.")}))
 	mustContain(t, render.HTML(h), `class="fui-auth-card__notice" role="status"`)
 	mustContain(t, render.HTML(h), "Account created.")

@@ -11,6 +11,7 @@ import (
 // A detail screen slides over its entity's list only when its base route
 // is that list's route; one under another base is a page of its own.
 func TestDrawerOnlyOverTheListItSitsUnder(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Shop", Module: "example.com/shop", APIPrefix: "api"},
 		Entities: []framework.EntityDeclaration{
@@ -34,6 +35,7 @@ func TestDrawerOnlyOverTheListItSitsUnder(t *testing.T) {
 // The emitter also serves renders validation never saw: a screen whose
 // type name would not be a Go identifier is left out, not emitted broken.
 func TestScreenWithNoGoNameIsLeftOut(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Odd", Module: "example.com/odd"},
 		Screens: []appspec.AppSpecScreen{
@@ -51,6 +53,7 @@ func TestScreenWithNoGoNameIsLeftOut(t *testing.T) {
 }
 
 func TestCrudScreenWithNoGoNameIsLeftOut(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Odd", Module: "example.com/odd", APIPrefix: "api"},
 		Entities: []framework.EntityDeclaration{
@@ -73,6 +76,7 @@ func TestCrudScreenWithNoGoNameIsLeftOut(t *testing.T) {
 // A link's href is a string in the emitted code; naming html.Div there is
 // not a call, so it does not pull in core-ui/html.
 func TestHTMLImportIgnoresStringsThatNameIt(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Mention", Module: "example.com/mention"},
 		Screens: []appspec.AppSpecScreen{{Name: "docs", Route: "/docs", Body: []appspec.AppSpecBlock{

@@ -9,6 +9,7 @@ import (
 )
 
 func TestPaneHostBreakpointParity(t *testing.T) {
+	t.Parallel()
 	js, err := os.ReadFile("../headless/panehost.js")
 	if err != nil {
 		t.Fatal(err)

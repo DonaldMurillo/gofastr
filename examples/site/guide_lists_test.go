@@ -18,6 +18,7 @@ func renderListGuide(guide func(context.Context) render.HTML, query string) stri
 }
 
 func TestPagerKeepsStatus(t *testing.T) {
+	t.Parallel()
 	for query, wants := range map[string][]string{
 		"":                       {"1–4 of 12", `aria-current="page" href="?page=1"`, `href="?page=2"`},
 		"?status=Paid&page=2":    {"5–6 of 6", `href="?page=1&amp;status=Paid"`, "Rowan Labs"},
@@ -34,6 +35,7 @@ func TestPagerKeepsStatus(t *testing.T) {
 }
 
 func TestMarkPaidAndRestore(t *testing.T) {
+	t.Parallel()
 	start := renderListGuide(guideSelection, "")
 	if strings.Count(start, `id="mark-paid-`) != 6 || strings.Contains(start, `id="paid-receipt"`) {
 		t.Fatalf("selection start: want 6 unpaid rows and no receipt")
@@ -54,6 +56,7 @@ func TestMarkPaidAndRestore(t *testing.T) {
 }
 
 func TestColumnPickerDrivesTable(t *testing.T) {
+	t.Parallel()
 	for query, want := range map[string]string{
 		"": "Customer Invoice Due date Amount",
 		"?col=amount&col=bogus&col=amount&col=status": "Customer Amount Status",
@@ -79,6 +82,7 @@ func TestColumnPickerDrivesTable(t *testing.T) {
 }
 
 func TestE2E_ListGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

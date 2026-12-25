@@ -15,6 +15,7 @@ import (
 )
 
 func TestIMEKeepsEscapeConsumers(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range []struct {
 		name, body, module, selector, setup, kept, closed string
 	}{

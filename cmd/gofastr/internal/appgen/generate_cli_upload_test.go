@@ -11,6 +11,7 @@ import (
 // A file flag joins the mutation verbs' flag set, so it gets the checks a
 // field flag gets: a usable name, not a reserved one, not a duplicate.
 func TestCLIUploadFlagChecks(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		fields []framework.FieldDeclaration
 		want   string
@@ -30,6 +31,7 @@ func TestCLIUploadFlagChecks(t *testing.T) {
 // The CLI offers a file flag for exactly the fields the client has an
 // upload slot for: never a read-only, auto-generated or hidden one.
 func TestCLIUploadFlagsMatchClient(t *testing.T) {
+	t.Parallel()
 	decl := uploadDecl()
 	decl.Fields = append(decl.Fields, framework.FieldDeclaration{Name: "stamp", Type: "file", AutoGenerate: "uuid"})
 	spec, err := buildCLISpec([]framework.EntityDeclaration{decl}, defaultCLIOptions(), "example.com/app/entities/client")

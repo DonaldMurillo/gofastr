@@ -26,6 +26,7 @@ func waitModule(expr string) chromedp.Action[chromedp.Void] {
 // --- Multiselect ----------------------------------------------------------
 
 func TestE2E_MultiselectChipShowsLabel(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var bootChip, bothChips string
@@ -59,6 +60,7 @@ func TestE2E_MultiselectChipShowsLabel(t *testing.T) {
 }
 
 func TestE2E_MultiselectChipRemove(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var chipCount int
@@ -88,6 +90,7 @@ func TestE2E_MultiselectChipRemove(t *testing.T) {
 // --- Combobox --------------------------------------------------------------
 
 func TestE2E_ComboboxFilterAndSelect(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var ssrExpanded, pickedValue, expandedAfterPick string
@@ -131,6 +134,7 @@ func TestE2E_ComboboxFilterAndSelect(t *testing.T) {
 }
 
 func TestE2E_ComboboxEscapeDismisses(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var expanded, openedExpanded string

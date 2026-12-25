@@ -20,6 +20,7 @@ import (
 // on screen. A header that holds focus is drawn, so a keyboard user
 // sees where focus is and can still sort.
 func TestDataTablePhoneHeaderShownWhileFocused(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

@@ -46,6 +46,7 @@ func manifestSource(t *testing.T) string {
 // zero check runs and the gate times out red, so dropping the tag trigger
 // keeps the gate fail-closed.
 func TestMainPushCICoversReleaseTags(t *testing.T) {
+	t.Parallel()
 	ci := workflowSource(t, "ci.yml")
 	if !strings.Contains(ci, "branches: [main]") {
 		t.Fatal("ci.yml does not run on main pushes — the merge commit a release tag points at gets no check runs and the release gate has nothing to consult")
@@ -80,6 +81,7 @@ func workflowTriggers(t *testing.T, src string) string {
 // that desyncs the manifest) break the BUILD instead of silently making the
 // gate wait an hour and fail at release time.
 func TestReleaseManifestMatchesCI(t *testing.T) {
+	t.Parallel()
 	manifest := manifestSource(t)
 	want := manifestNames(manifest)
 
@@ -168,6 +170,7 @@ func sameSet(a, b []string) bool {
 // scripts/release-gate.sh with the manifest, or the (well-tested) script is
 // orphaned and an untested inline gate ships instead.
 func TestReleaseWorkflowInvokesGate(t *testing.T) {
+	t.Parallel()
 	rel := workflowSource(t, "release.yml")
 	for _, want := range []string{
 		"scripts/release-gate.sh",     // invokes the extracted, tested gate
@@ -219,6 +222,7 @@ func releaseCommands(t *testing.T, step string) []string {
 //
 //gofastr:test-reads /framework/docs/content/devtools.md
 func TestReleaseAttachesTheExtension(t *testing.T) {
+	t.Parallel()
 	const asset = "gofastr-devtools.zip"
 	build := `go run ./cmd/gofastr devtools --zip=/tmp/` + asset + ` --version="$TAG"`
 	if got := releaseCommands(t, "Build the DevTools extension"); !slices.Contains(got, build) {
@@ -558,6 +562,7 @@ func writeFixture(t *testing.T, path, content string) {
 // comment explaining expression injection took the release workflow down.
 // Every expression in a workflow must have a body.
 func TestWorkflowsHaveNoEmptyExpressions(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join("..", "..", ".github", "workflows")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -826,6 +831,7 @@ func TestNarrowedVetPassesCompareWithTheFullPass(t *testing.T) {
 // do not, and a row would then skip a suite its change reaches. A pattern
 // is held to the shared part, and must also compile in Go.
 func TestBrowserE2EPatternsArePortable(t *testing.T) {
+	t.Parallel()
 	var wf struct {
 		Jobs map[string]struct {
 			Strategy struct {

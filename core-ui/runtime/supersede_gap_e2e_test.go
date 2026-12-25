@@ -204,6 +204,7 @@ func warmModule(t *testing.T, ctx context.Context, r *gapRig) {
 // between them that one alone guards, so they are pinned as a pair;
 // each alone is backstopped by its neighbour.
 func TestDoubleClickCrossChainPlain(t *testing.T) {
+	t.Parallel()
 	r := newGapRig(t, "", "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	if err := chromedp.Do(ctx,
@@ -235,6 +236,7 @@ func TestDoubleClickCrossChainPlain(t *testing.T) {
 // cross-chain resume pair on a marker page (the module live): same
 // shape, the loser's full-document answer arrives last.
 func TestDoubleClickCrossChainEnvelope(t *testing.T) {
+	t.Parallel()
 	r := newGapRig(t, "", "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	warmModule(t, ctx, r)
@@ -273,6 +275,7 @@ func TestDoubleClickCrossChainEnvelope(t *testing.T) {
 // round exercises the plain navigator's finally (the handoff window),
 // the warm round the envelope module's.
 func TestSupersededNavKeepsBusy(t *testing.T) {
+	t.Parallel()
 	r := newGapRig(t, "", "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 	if err := chromedp.Do(ctx,
@@ -348,6 +351,7 @@ func TestSupersededNavKeepsBusy(t *testing.T) {
 // post-loading-wait resume: a navigation superseded while its Min hold
 // or exit animation runs must not apply after the wait.
 func TestDoubleClickDuringLoadingHold(t *testing.T) {
+	t.Parallel()
 	tpl := `<template data-cui-loading="l:x" data-cui-after="0" data-cui-min="600"><span id="skeleton">SKELETON</span></template>`
 	r := newGapRig(t, tpl, "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
@@ -387,6 +391,7 @@ func TestDoubleClickDuringLoadingHold(t *testing.T) {
 // after-timer guard: a superseded navigation's pending timer must not
 // park its skeleton over the newer navigation's content.
 func TestSupersededLoadingTimerSleeps(t *testing.T) {
+	t.Parallel()
 	tpl := `<template data-cui-loading="l:x" data-cui-after="500" data-cui-min="0"><span id="skeleton">SKELETON</span></template>`
 	r := newGapRig(t, tpl, "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
@@ -418,6 +423,7 @@ func TestSupersededLoadingTimerSleeps(t *testing.T) {
 // between its claim and its landing must not show the claimed
 // region's loading content over the winner.
 func TestSupersededPartDoesNotShowLoading(t *testing.T) {
+	t.Parallel()
 	r := newGapRig(t, `<template data-cui-loading="l:x#aside" data-cui-after="0" data-cui-min="0"><span id="sk-part">PART-SKELETON</span></template>`, "/d", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 	// Boot on the deferred page: its address is live in the document,
@@ -467,6 +473,7 @@ func TestSupersededPartDoesNotShowLoading(t *testing.T) {
 // still in flight (2026-10-27 bug bash R3). The winner still clears its
 // own marks when it lands.
 func TestSupersededNavKeepsRegionBusy(t *testing.T) {
+	t.Parallel()
 	r := newGapRig(t, "", "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 	warmModule(t, ctx, r)

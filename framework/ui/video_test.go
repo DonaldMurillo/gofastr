@@ -8,6 +8,7 @@ import (
 )
 
 func TestVideoReservesItsBoxAndWaitsForPlay(t *testing.T) {
+	t.Parallel()
 	out := string(Video(VideoConfig{
 		Sources: []VideoSource{{URL: "/v/intro.webm", Type: "video/webm"}, {URL: "/v/intro.mp4", Type: "video/mp4"}},
 		Width:   1280, Height: 720,
@@ -34,6 +35,7 @@ func TestVideoReservesItsBoxAndWaitsForPlay(t *testing.T) {
 }
 
 func TestVideoDropsUnsafeURLsAndKeepsItsOwnAttributes(t *testing.T) {
+	t.Parallel()
 	out := string(Video(VideoConfig{
 		Sources: []VideoSource{{URL: "javascript:alert(1)"}, {URL: "/ok.mp4"}},
 		Width:   16, Height: 9,
@@ -53,6 +55,7 @@ func TestVideoDropsUnsafeURLsAndKeepsItsOwnAttributes(t *testing.T) {
 }
 
 func TestVideoPanicsOnMissingRequiredFields(t *testing.T) {
+	t.Parallel()
 	for name, cfg := range map[string]VideoConfig{
 		"no sources": {Width: 1, Height: 1},
 		"no size":    {Sources: []VideoSource{{URL: "/v.mp4"}}},

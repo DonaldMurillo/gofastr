@@ -16,6 +16,7 @@ import (
 // A card's Action sits at the header's end, level with the heading, and
 // the heading and its description keep the rest of the row.
 func TestCardActionSitsBesideHeading(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -61,6 +62,7 @@ func TestCardActionSitsBesideHeading(t *testing.T) {
 // Href makes the whole card one link, so an Action inside it would be a
 // control nested in an anchor: the pair panics.
 func TestCardActionWithHrefPanics(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Card with Action and Href rendered")

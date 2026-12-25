@@ -14,6 +14,7 @@ import (
 // and the IME's keyCode 229 (found by core-ui/check's keyguard lint). A
 // plain Enter afterwards still submits.
 func TestSubmitOnEnterSkipsComposing(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head><title>ime</title></head><body>
 <form id="f" data-cui-submit-on-enter><textarea id="ta" name="requestSubmit">きょう</textarea></form>
 <script src="/__gofastr/runtime.js"></script></body></html>`

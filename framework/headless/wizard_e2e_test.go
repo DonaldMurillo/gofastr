@@ -33,6 +33,7 @@ func wizardIslandPage(t *testing.T, current int, errors string) string {
 // A successful step change: focus lands on the new step's heading and
 // the step-of sentence is re-said through the live region.
 func TestWizardSwapAnnouncesStep(t *testing.T) {
+	t.Parallel()
 	answer := wizardIslandPage(t, 1, "")
 	extra := func(mux *http.ServeMux) {
 		mux.HandleFunc("/__hui/setup", func(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +74,7 @@ func TestWizardSwapAnnouncesStep(t *testing.T) {
 // A failed submit answers 200 with the same step and a summary: focus
 // lands on the summary, and the step-of sentence is not re-said.
 func TestE2E_WizardFailedSubmitFocusesTheSummary(t *testing.T) {
+	t.Parallel()
 	summary := ValidationSummary(ValidationSummaryProps{
 		ID:     "setup-errors",
 		Errors: []FieldError{{Message: "Pick a source"}},

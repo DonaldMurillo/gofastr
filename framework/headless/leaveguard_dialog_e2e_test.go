@@ -51,6 +51,7 @@ const leaveDialogForm = `<form id="gf" data-hui-leave-guard data-hui-leave-guard
 	`<input id="gf-name" name="name"></form>`
 
 func TestLeaveGuardLinkAsksInKitDialog(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, leaveGuardBody(leaveDialogForm)+leaveDialogTemplate)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!window.__gofastr.loadedModules['headless-leaveguard']`) {
@@ -114,6 +115,7 @@ func TestLeaveGuardLinkAsksInKitDialog(t *testing.T) {
 }
 
 func TestLeaveGuardDialogSaysTheFormsCancel(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, leaveGuardBody(leaveDialogForm)+leaveDialogTemplate)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!window.__gofastr.loadedModules['headless-leaveguard']`) {
@@ -128,6 +130,7 @@ func TestLeaveGuardDialogSaysTheFormsCancel(t *testing.T) {
 }
 
 func TestLeaveGuardPageBackDiscardReplays(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, leaveGuardBody(leaveDialogForm)+leaveDialogTemplate)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!window.__gofastr.loadedModules['headless-leaveguard']`) {
@@ -177,6 +180,7 @@ func TestLeaveGuardPageBackDiscardReplays(t *testing.T) {
 }
 
 func TestLeaveGuardLayerCloseDiscardCloses(t *testing.T) {
+	t.Parallel()
 	b := leaveGuardLayerServer(t, leaveDialogTemplate)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
@@ -223,6 +227,7 @@ func TestLeaveGuardLayerCloseDiscardCloses(t *testing.T) {
 }
 
 func TestLeaveGuardLayerBackDiscardCloses(t *testing.T) {
+	t.Parallel()
 	b := leaveGuardLayerServer(t, leaveDialogTemplate)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
@@ -264,6 +269,7 @@ func TestLeaveGuardLayerBackDiscardCloses(t *testing.T) {
 // its dirty form: the dialog opens over the entry it left, and Discard
 // goes forward again.
 func TestLeaveGuardLayerForwardDiscardReplays(t *testing.T) {
+	t.Parallel()
 	b := leaveGuardStackServer(t, leaveDialogTemplate)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
@@ -311,6 +317,7 @@ func TestLeaveGuardLayerForwardDiscardReplays(t *testing.T) {
 // re-rendering it and dropping its edits: the dialog asks first, and
 // Discard makes the return.
 func TestLeaveGuardSaveReturnDiscardReturns(t *testing.T) {
+	t.Parallel()
 	body := `<script type="application/json" id="gofastr-routes">` +
 		`[{"path":"/"},{"path":"/rec/:id","intercept":{"from":"/","as":"drawer"}},` +
 		`{"path":"/new","intercept":{"from":"/rec/:id","as":"drawer"}}]</script>` +
@@ -378,6 +385,7 @@ func TestLeaveGuardSaveReturnDiscardReturns(t *testing.T) {
 // declined, the page is pushed again, and Discard navigates to the URL
 // the Back was headed for.
 func TestLeaveGuardUntaggedBackDiscardNavigates(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, leaveGuardBody(leaveDialogForm)+leaveDialogTemplate)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!window.__gofastr.loadedModules['headless-leaveguard']`) {

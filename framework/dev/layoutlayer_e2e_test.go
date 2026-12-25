@@ -40,6 +40,7 @@ const layoutPageCSS = `body { margin: 0 }
 // that widens the page (not a scroll box's or a clip's content, not an
 // off-canvas fixed drawer), and keeps its on/off across a reload.
 func TestLayoutLayerDrawsAndFlags(t *testing.T) {
+	t.Parallel()
 	path := chromedptest.BrowserPath(t)
 	r := router.New()
 	RegisterLayoutLayer(r)
@@ -140,6 +141,7 @@ const topLayerCSS = `body { margin: 0 }
 // in the top layer, above any z-index. The layer has to be read on top of
 // them, since they are what it is most often opened to inspect.
 func TestLayoutLayerPaintsOverTopLayer(t *testing.T) {
+	t.Parallel()
 	path := chromedptest.BrowserPath(t)
 	r := router.New()
 	RegisterLayoutLayer(r)

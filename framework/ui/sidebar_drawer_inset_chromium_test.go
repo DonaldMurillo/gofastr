@@ -20,6 +20,7 @@ import (
 // must start where the rows' text does, in the default and compact
 // spellings. The drawer head's brand starts there too.
 func TestDrawerBodyTitleAlignsWithRows(t *testing.T) {
+	t.Parallel()
 	for _, compact := range []bool{false, true} {
 		cfg := SidebarConfig{
 			Title:   "Meridian",

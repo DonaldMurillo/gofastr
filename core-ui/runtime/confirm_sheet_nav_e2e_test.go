@@ -29,6 +29,7 @@ window.__gofastr.loadComponentCSS = (n) => {
 // check ran before the sheet wait, so /a's dialog opened modal on /b
 // and took focus.
 func TestConfirmWaitingOnSheetStaysOnItsPage(t *testing.T) {
+	t.Parallel()
 	tpl := strings.Replace(confirmTemplate, `<dialog>`, `<dialog data-cui-comp="confirm-probe">`, 1)
 	for _, c := range confirmCarriers {
 		t.Run(c.name, func(t *testing.T) { confirmSheetAfterNav(t, c.form+tpl, c.click) })
@@ -71,6 +72,7 @@ func confirmSheetAfterNav(t *testing.T, form, click string) {
 // the fix /a's unopened question still counted as the one being asked,
 // so /b's was declined and nothing opened.
 func TestStaleConfirmLetsNextPageAsk(t *testing.T) {
+	t.Parallel()
 	tpl := strings.Replace(confirmTemplate, `<dialog>`, `<dialog data-cui-comp="confirm-probe">`, 1)
 	for _, c := range confirmCarriers {
 		t.Run(c.name, func(t *testing.T) { confirmOnNextPage(t, c.form+tpl, c.click) })

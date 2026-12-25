@@ -14,6 +14,7 @@ import (
 )
 
 func TestBellRequestLocaleLiveCount(t *testing.T) {
+	t.Parallel()
 	catalog := i18n.NewMapCatalog()
 	catalog.Set("fr", i18nui.HuiNotificationCount.Key(), i18n.Message{Text: "{{n}} notifications non lues"})
 	ctx := i18n.WithContext(context.Background(), i18n.Locale{Tag: "fr"})

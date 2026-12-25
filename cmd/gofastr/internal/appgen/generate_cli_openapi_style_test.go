@@ -116,6 +116,7 @@ import (
 )
 
 func TestDoKeepsDigits(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(` + "`" + `{"n":9007199254740993}` + "`" + `))
 	}))

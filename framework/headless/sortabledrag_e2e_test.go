@@ -128,6 +128,7 @@ func waitForCommit(ctx context.Context, commits commitLog) {
 // pointer moves, mark the landing place on the row under it, and on
 // release move the row once and commit the new order.
 func TestE2E_SortablePointerDragMovesOnRelease(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"mouse", "touch"} {
 		t.Run(kind, func(t *testing.T) {
 			sortablePointerDragMovesOnRelease(t, kind)
@@ -189,6 +190,7 @@ func sortablePointerDragMovesOnRelease(t *testing.T, kind string) {
 }
 
 func TestE2E_SortablePreviewResizesAtEdge(t *testing.T) {
+	t.Parallel()
 	server, _ := sortableServer(t, sortableLayout+sortablePage(
 		SortableItem{Key: "a", Label: "Alpha", Preview: render.Tag("strong", nil, render.Text("A"))},
 		SortableItem{Key: "b", Label: "Beta"},
@@ -207,6 +209,7 @@ func TestE2E_SortablePreviewResizesAtEdge(t *testing.T) {
 }
 
 func TestE2E_SortableReducedMotion(t *testing.T) {
+	t.Parallel()
 	server, _ := sortableServer(t, sortableLayout+sortablePage(
 		SortableItem{Key: "a", Label: "Alpha", Content: render.Text("Expanded details")},
 		SortableItem{Key: "b", Label: "Beta"},
@@ -266,6 +269,7 @@ type sortableEdgeDragCase struct {
 }
 
 func TestE2E_SortablePointerDragScrollsAtEdge(t *testing.T) {
+	t.Parallel()
 	for _, c := range []sortableEdgeDragCase{
 		{"viewport bottom", sortableScrollBottom, false, false},
 		{"container bottom", sortableScrollBottom, true, false},
@@ -312,6 +316,7 @@ func checkSortableEdgeDrop(t *testing.T, c sortableEdgeDragCase) {
 }
 
 func TestE2E_SortablePointerDragStopsEdgeScroll(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		end  chromedp.Action[chromedp.Void]
@@ -352,6 +357,7 @@ func TestE2E_SortablePointerDragStopsEdgeScroll(t *testing.T) {
 
 // The upper half of a row lands the dragged row before it.
 func TestE2E_SortablePointerDragUpperHalfLandsBefore(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, sortableLayout+sortablePage(
 		SortableItem{Key: "a", Label: "Alpha"},
 		SortableItem{Key: "b", Label: "Beta"},
@@ -374,6 +380,7 @@ func TestE2E_SortablePointerDragUpperHalfLandsBefore(t *testing.T) {
 // nothing: a release off every list, Escape while held, and a pointer
 // whose capture is lost (the browser's pointercancel).
 func TestE2E_SortablePointerDragCancels(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		end  chromedp.Action[chromedp.Void]
@@ -420,6 +427,7 @@ func TestE2E_SortablePointerDragCancels(t *testing.T) {
 // A touch that starts on the row outside the grip is not a drag: the
 // page keeps the gesture (it scrolls), and nothing moves or commits.
 func TestE2E_SortableTouchOutsideTheGripIsNoDrag(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, sortableLayout+sortablePage(
 		SortableItem{Key: "a", Label: "Alpha"},
 		SortableItem{Key: "b", Label: "Beta"},
@@ -450,6 +458,7 @@ func TestE2E_SortableTouchOutsideTheGripIsNoDrag(t *testing.T) {
 // A row held over itself marks no landing place, and released there
 // moves and commits nothing.
 func TestE2E_SortablePointerDropOnItselfIsNoMove(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, sortableLayout+sortablePage(
 		SortableItem{Key: "a", Label: "Alpha"},
 		SortableItem{Key: "b", Label: "Beta"},
@@ -492,6 +501,7 @@ type gapDropCase struct {
 // dragged row is its own place (no move), and the gap under another row
 // lands before the next one.
 func TestE2E_SortablePointerDragInAGapLandsByPosition(t *testing.T) {
+	t.Parallel()
 	for _, c := range []gapDropCase{
 		{"the gap under the dragged row", gapBelow("a"), "a,b,c,d", false},
 		{"the gap between b and c", gapBelow("b"), "b,a,c,d", true},
@@ -530,6 +540,7 @@ func sortableDropInAGap(t *testing.T, c gapDropCase) {
 // nothing and leaves no second copy of the dragged row, in a single
 // list or across a linked board.
 func TestE2E_SortablePointerDragEndsWhenTheListIsReRendered(t *testing.T) {
+	t.Parallel()
 	board := string(SortableList(SortableListProps{
 		Label: "To do", Group: "board", Container: "todo", RPCPath: "/commit",
 		Items: []SortableItem{{Key: "a", Label: "Alpha"}, {Key: "b", Label: "Beta"}},
@@ -583,6 +594,7 @@ func TestE2E_SortablePointerDragEndsWhenTheListIsReRendered(t *testing.T) {
 // keyboard grab: one would outlive the drop, and its Escape would put
 // the list back to the order from before the committed move.
 func TestE2E_SortableKeyboardGrabWaitsOutAPointerDrag(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, sortableLayout+sortablePage(
 		SortableItem{Key: "a", Label: "Alpha"},
 		SortableItem{Key: "b", Label: "Beta"},
@@ -614,6 +626,7 @@ func TestE2E_SortableKeyboardGrabWaitsOutAPointerDrag(t *testing.T) {
 // the row closest() finds there is the outer one, which is not a row of
 // the list under the pointer.
 func TestE2E_SortableDropOnANestedListStaysInIt(t *testing.T) {
+	t.Parallel()
 	inner := string(SortableList(SortableListProps{
 		Label: "Inner", RPCPath: "/commit",
 		Items: []SortableItem{{Key: "i1", Label: "One"}, {Key: "i2", Label: "Two"}},
@@ -643,6 +656,7 @@ func TestE2E_SortableDropOnANestedListStaysInIt(t *testing.T) {
 }
 
 func TestSortableSkipsListsInsideMovingRow(t *testing.T) {
+	t.Parallel()
 	child := SortableList(SortableListProps{
 		ID: "child", Group: "board", Label: "Child", RPCPath: "/commit",
 		Items: []SortableItem{{Key: "inside", Label: "Inside"}},

@@ -12,6 +12,7 @@ func sdkDecl(name, table string) framework.EntityDeclaration {
 }
 
 func TestSDKRefusesNamesTheClientOwns(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		decls []framework.EntityDeclaration
 		want  string
@@ -30,6 +31,7 @@ func TestSDKRefusesNamesTheClientOwns(t *testing.T) {
 }
 
 func TestSDKModulePathRefusesEmptyElements(t *testing.T) {
+	t.Parallel()
 	for _, module := range []string{"local//app-sdk", "local/app-sdk/"} {
 		if err := validateSDKModulePath(module); err == nil {
 			t.Errorf("module %q accepted", module)

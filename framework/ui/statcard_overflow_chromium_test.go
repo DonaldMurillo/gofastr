@@ -19,6 +19,7 @@ import (
 // horizontal scroll, and in /admin's StatStrip it painted over the
 // neighbouring cell's label. The value wraps inside its card instead.
 func TestStatCardLongValueStaysInCard(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

@@ -8,6 +8,7 @@ import (
 )
 
 func TestSignalToggleBasic(t *testing.T) {
+	t.Parallel()
 	s := string(SignalToggle(SignalToggleConfig{SignalName: "dark"}))
 	for _, want := range []string{
 		`data-cui-signal-toggle="dark"`,
@@ -25,6 +26,7 @@ func TestSignalToggleBasic(t *testing.T) {
 }
 
 func TestSignalToggleLabelFallsBackToSignal(t *testing.T) {
+	t.Parallel()
 	s := string(SignalToggle(SignalToggleConfig{SignalName: "wifi"}))
 	if !strings.Contains(s, `aria-label="wifi"`) {
 		t.Fatalf("label should fall back to signal name: %s", s)
@@ -32,6 +34,7 @@ func TestSignalToggleLabelFallsBackToSignal(t *testing.T) {
 }
 
 func TestSignalToggleCustomLabel(t *testing.T) {
+	t.Parallel()
 	s := string(SignalToggle(SignalToggleConfig{SignalName: "wifi", Label: "Wi-Fi"}))
 	if !strings.Contains(s, `aria-label="Wi-Fi"`) {
 		t.Fatalf("custom label not applied: %s", s)
@@ -42,6 +45,7 @@ func TestSignalToggleCustomLabel(t *testing.T) {
 // break out of the aria-label attribute (it is interpolated into the
 // final Sprintf, so escaping is on this component, not render.Tag).
 func TestSignalToggleLabelEscaped(t *testing.T) {
+	t.Parallel()
 	s := string(SignalToggle(SignalToggleConfig{
 		SignalName: "dark",
 		Label:      `"><img src=x onerror=alert(1)>`,
@@ -58,6 +62,7 @@ func TestSignalToggleLabelEscaped(t *testing.T) {
 // name, which is interpolated into three attributes and falls back
 // into aria-label.
 func TestSignalToggleNameEscaped(t *testing.T) {
+	t.Parallel()
 	s := string(SignalToggle(SignalToggleConfig{
 		SignalName: `x" onmouseover="alert(1)`,
 	}))
@@ -67,6 +72,7 @@ func TestSignalToggleNameEscaped(t *testing.T) {
 }
 
 func TestSignalTogglePanicsMissingSignal(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("expected panic for empty SignalName")
@@ -79,6 +85,7 @@ func TestSignalTogglePanicsMissingSignal(t *testing.T) {
 // scoped CSS: it stamps data-cui-comp="fui-toggle" but had no
 // registered style, so the track/thumb rendered unstyled.
 func TestSignalToggleRegistersCSS(t *testing.T) {
+	t.Parallel()
 	css := signalToggleStyle.Entry().CSSFor(style.Theme{})
 	for _, sel := range []string{
 		`[data-cui-comp="fui-toggle"]`,
@@ -94,6 +101,7 @@ func TestSignalToggleRegistersCSS(t *testing.T) {
 // TestSignalToggleCarriesCompMarker ensures the host can find the
 // component to emit its CSS.
 func TestSignalToggleCarriesCompMarker(t *testing.T) {
+	t.Parallel()
 	s := string(SignalToggle(SignalToggleConfig{SignalName: "x"}))
 	if !strings.Contains(s, `data-cui-comp="fui-toggle"`) {
 		t.Fatalf("toggle missing comp marker: %s", s)
@@ -101,6 +109,7 @@ func TestSignalToggleCarriesCompMarker(t *testing.T) {
 }
 
 func TestSignalToggleExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	s := string(SignalToggle(SignalToggleConfig{
 		SignalName: "dark",
 		ExtraAttrs: map[string]string{"data-test": "hook", "type": "submit", "TYPE": "reset"},

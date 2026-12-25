@@ -55,6 +55,7 @@ import (
 )
 
 func TestComponentIDProbe(t *testing.T) {
+	t.Parallel()
 	s := &NewPostScreen{}
 	if _, ok := any(s).(app.ScreenDescriber); ok {
 		t.Fatal("NewPostScreen has a ScreenDescription; the probe needs a screen without one")

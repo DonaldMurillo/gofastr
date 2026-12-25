@@ -16,6 +16,7 @@ const catalogDetail = "/examples/catalog/kettle"
 // page. If this regresses, the URL people share renders nothing, and no
 // amount of overlay polish makes up for it. Plain HTTP, no JavaScript.
 func TestInterceptRouteIsStillAPage(t *testing.T) {
+	t.Parallel()
 	base := siteE2EServer(t)
 
 	get := func(t *testing.T, path string, hdr map[string]string) (*http.Response, string) {
@@ -112,6 +113,7 @@ func TestInterceptRouteIsStillAPage(t *testing.T) {
 // as a drawer over a list that never unmounted; Escape closes it and
 // hands the URL back without a refetch.
 func TestInterceptOpensAsDrawerAndClosesToList(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}

@@ -19,6 +19,7 @@ import (
 // bug bash R1). Inside a widget a node carrying both a signal mutation
 // and data-cui-rpc mutates the signal and sends nothing, as outside one.
 func TestSignalControlsWorkInWidget(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

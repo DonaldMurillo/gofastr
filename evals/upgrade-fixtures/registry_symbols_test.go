@@ -56,6 +56,7 @@ func TestRegistrySymbolsExistedAtPriorTag(t *testing.T) {
 	if os.Getenv("GOFASTR_UPGRADE_FIXTURES") != "1" {
 		t.Skip("set GOFASTR_UPGRADE_FIXTURES=1 to run the registry symbol gate (reads git history)")
 	}
+	t.Parallel()
 	reg, err := upgrade.Load()
 	if err != nil {
 		t.Fatalf("load the migration registry: %v", err)

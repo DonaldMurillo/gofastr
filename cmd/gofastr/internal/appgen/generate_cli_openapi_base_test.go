@@ -59,6 +59,7 @@ func TestOpenAPIServerBasePath(t *testing.T) {
 // octet-stream, else the first by name: the generated CLI is the same on
 // every run, not whichever key map order reached first.
 func TestOpenAPIBinaryMediaDeterministic(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ content, want string }{
 		{`"image/png":{"schema":{"format":"binary"}},"application/octet-stream":{},"application/gzip":{"schema":{"format":"binary"}}`, "application/octet-stream"},
 		{`"image/png":{"schema":{"format":"binary"}},"image/jpeg":{"schema":{"format":"binary"}},"image/gif":{"schema":{"format":"binary"}}`, "image/gif"},
@@ -142,6 +143,7 @@ func TestOpenAPIBasePathOnTheWire(t *testing.T) {
 // and location (OpenAPI 3 "Path Item Object"): one flag, the operation's
 // description.
 func TestOpenAPIOpParamOverridesPath(t *testing.T) {
+	t.Parallel()
 	doc := `{"openapi":"3.0.3","paths":{"/pet/{petId}":{
 	  "parameters":[{"name":"petId","in":"path","required":true,"description":"path-level id","schema":{"type":"string"}}],
 	  "get":{"operationId":"getPetById","parameters":[
@@ -179,6 +181,7 @@ func TestOpenAPIOpParamOverridesPath(t *testing.T) {
 
 // A description is help text: line breaks fold, a terminal escape is refused.
 func TestOpenAPIParamDescription(t *testing.T) {
+	t.Parallel()
 	build := func(desc string) (cliSpec, error) {
 		doc := `{"openapi":"3.0.3","paths":{"/pet":{"get":{"operationId":"findPets","parameters":[
 		  {"name":"tag","in":"query","description":` + string(mustJSON(desc)) + `,"schema":{"type":"string"}}]}}}}`
