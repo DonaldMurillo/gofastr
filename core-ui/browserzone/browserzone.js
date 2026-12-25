@@ -68,15 +68,22 @@
     const c = e.target, f = c.form || c.closest?.('form');
     if (f && (c.closest('main') || f.closest('main')) && !c.closest('[data-cui-time-choice]')) edited.add(f);
   }
-  // Whether c holds something else than the page came with. A hidden field
-  // is a script's, and a colour or a range with no value makes one up.
+  // Whether c holds something else than the page came with. A hidden
+  // field never does: setting its value sets its default too. A colour and a
+  // range rewrite the value they came with, so a copy says what that made.
   function changed(c) {
     if (c.options) {
       const all = [...c.options], one = all.findLast((o) => o.defaultSelected) || all.find((o) => !o.disabled);
       return all.some((o) => o.selected !== (c.multiple ? o.defaultSelected : o === one));
     }
     if (/^(checkbox|radio)$/.test(c.type)) return c.checked !== c.defaultChecked;
-    return !/^(hidden|color|range)$/.test(c.type) && c.value !== c.defaultValue;
+    let was = c.defaultValue;
+    if (/^(color|range)$/.test(c.type)) {
+      const copy = c.cloneNode();
+      copy.value = was;
+      was = copy.value;
+    }
+    return c.value !== was;
   }
   // The reader may have been at a form before this script arrived.
   for (const c of document.querySelectorAll('input,select,textarea')) if (changed(c)) edit({ target: c });

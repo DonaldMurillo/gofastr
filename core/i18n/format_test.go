@@ -457,6 +457,9 @@ func TestHourCycle(t *testing.T) {
 		// Catalan's full pattern is 24-hour and quotes a literal 'h'.
 		{Time(at("ca", Hour24), sample, TimeFull), Time(inLocale("ca"), sample, TimeFull)},
 		{Time(at("ko", Hour24), sample, TimeLong), "14시 5분 9초 GMT+1"},
+		// CLDR's own 12-hour clock for Cameroon has no day period.
+		{Time(at("fr-CM", Hour12), sample, TimeShort), "2:05\u202fsoir"},
+		{Time(at("fr-CM", Hour12), sample, TimeMedium), "2:05:09\u202fsoir"},
 		// Bulgarian's 12-hour clock brings the unit its long pattern ends with.
 		{Time(at("bg", Hour12), sample, TimeMedium), "2:05:09 ч. pm"},
 		{Time(at("bg", Hour12), sample, TimeLong), "2:05:09 ч. pm Гринуич+1"},
@@ -491,8 +494,16 @@ func TestHourCycleInEveryLocale(t *testing.T) {
 	}
 }
 
+// onClock reports whether p's hour is on h's clock, a 12-hour one with its day period.
 func onClock(p string, h HourCycle) bool {
-	return strings.Contains(p, "H") == (h == Hour24) && !strings.Contains(p, "Hh") && !strings.Contains(p, "HHH")
+	fields := ""
+	for i, part := range strings.Split(p, "'") {
+		if i%2 == 0 {
+			fields += part
+		}
+	}
+	return strings.Contains(fields, "H") == (h == Hour24) && strings.ContainsAny(fields, "abB") == (h == Hour12) &&
+		!strings.Contains(p, "Hh") && !strings.Contains(p, "HHH")
 }
 
 // twiceQuoted reports whether p writes a quoted unit twice.
