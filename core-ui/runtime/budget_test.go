@@ -2267,7 +2267,11 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// TestConfirmedCheckableRPC). Core keeps only the put-back for a
 		// missing rpc.js, paid for by dropping guards it repeated.
 		// 5596 measured with the entries above it together; plus 2 clearance.
-		"rpc": 5598,
+		// 5649 measured (+53) after a plain form whose redirect names its
+		// own page reloads it at the reader's place (2026-12-25,
+		// TestSPAFormBackToItsPageKeepsTheReadersPlace). The redirect is
+		// read only here; plus 2 clearance.
+		"rpc": 5651,
 		// 3296 measured + 2 (2026-12-23), over the goal by the owner's
 		// decision (over-the-size-goal in primitives/runtime/rtc). It
 		// bought an answer that says which offer it is for
