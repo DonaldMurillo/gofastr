@@ -87,6 +87,10 @@ invariants:
       - test: core-ui/style.TestRegisterThemeOverrideDoesNotHash
       - test: core-ui/style.TestAllThemeOverridesCSSDeterministic
       - test: core-ui/style.TestRegisterThemeOverrideIdempotent
+  - id: overrides-follow-the-nearest-scheme
+    rule: A theme override with a dark palette paints the scheme of the nearest data-color-scheme ancestor however deep the schemes nest, and the page's own, forced or from the OS, when no ancestor below the root pins one.
+    enforced_by:
+      - test: framework/ui.TestThemedFollowsTheNearestScheme
   - id: motion-uses-theme-duration-and-easing-tokens
     rule: Component CSS reads animation durations and easings from Theme.Durations and Theme.Easings via var(--duration-*) and var(--easing-*) tokens rather than hard-coding literal transition timings or easing curves.
     enforced_by:
@@ -103,6 +107,16 @@ invariants:
     enforced_by:
       - test: core-ui/style.TestComponentOptionsCompilerRegistrationRules
 decisions:
+  - id: nearest-scheme-by-css-scope
+    date: 2026-12-25
+    status: accepted
+    decision: A theme override with a dark palette emits one more light block inside @scope, from each light wrapper down to the next dark one; a browser without @scope drops that block and paints what it painted before.
+    rejected:
+      - option: Match any dark ancestor, as the override did until every major browser had @scope.
+        why: A ui.Themed section in a light part of a dark page stayed dark.
+      - option: One plain selector for each depth of nested wrappers.
+        why: A plain selector cannot tell which of two ancestors is nearer, so every depth needs its own rule and one level deeper is wrong again.
+    upholds: [overrides-follow-the-nearest-scheme]
   - id: hash-without-the-compiler
     date: 2026-11-20
     status: accepted
