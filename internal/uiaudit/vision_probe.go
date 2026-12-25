@@ -166,6 +166,32 @@ func (p *VisionLinearProbe) Score(emb []float64, scheme string) (float64, error)
 	return math.Round(sigmoid(z)*1000) / 10, nil
 }
 
+// ResolveVisionHeadPath resolves the path to a serialized VisionLinearProbe JSON file
+// from an explicit CLI flag or GOFASTR_AUDIT_VISION_HEAD env var.
+func ResolveVisionHeadPath(flagVal string) string {
+	v := strings.TrimSpace(flagVal)
+	if v == "" {
+		v = strings.TrimSpace(os.Getenv("GOFASTR_AUDIT_VISION_HEAD"))
+	}
+	return v
+}
+
+// LoadVisionLinearProbe reads and validates a VisionLinearProbe JSON weights file.
+func LoadVisionLinearProbe(path string) (*VisionLinearProbe, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read vision head %s: %w", path, err)
+	}
+	var p VisionLinearProbe
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, fmt.Errorf("parse vision head %s: %w", path, err)
+	}
+	if len(p.Weights) == 0 {
+		return nil, fmt.Errorf("vision head %s has empty weights", path)
+	}
+	return &p, nil
+}
+
 // VisionPair is one labeled pairwise embedding sample (Better > Worse) for fitting VisionLinearProbe.
 type VisionPair struct {
 	Scheme string

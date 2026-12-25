@@ -75,11 +75,24 @@ func runAuditUI(args []string) {
 		byoLLM = uiaudit.NewBYOLLMAuditor(llmCfg)
 	}
 
-	// Wire optional Tier 1b local vision embedding sidecar (--vision-url / GOFASTR_AUDIT_VISION_URL).
+	// Wire optional Tier 1b local vision embedding sidecar (--vision-url / GOFASTR_AUDIT_VISION_URL)
+	// paired with a trained Bradley-Terry linear head (--vision-head / GOFASTR_AUDIT_VISION_HEAD).
 	var visionEmbedder uiaudit.VisionEmbedder
+	var visionProbe *uiaudit.VisionLinearProbe
 	vCfg := uiaudit.ResolveVisionConfig(opts.visionURL, opts.visionModel)
 	if vCfg.Enabled() {
+		headPath := uiaudit.ResolveVisionHeadPath(opts.visionHead)
+		if headPath == "" {
+			cli.Fprintf(os.Stderr, "audit ui: --vision-url requires --vision-head <weights.json> (or GOFASTR_AUDIT_VISION_HEAD) so vision embeddings can be scored\n")
+			cli.OsExit(2)
+		}
+		vp, verr := uiaudit.LoadVisionLinearProbe(headPath)
+		if verr != nil {
+			cli.Fprintf(os.Stderr, "audit ui: %v\n", verr)
+			cli.OsExit(2)
+		}
 		visionEmbedder = uiaudit.NewHTTPVisionEmbedder(vCfg)
+		visionProbe = vp
 	}
 
 	// Load user-defined custom UI rules (--rules <file> or project gofastr.settings.yml `ui_audit:`).
@@ -123,6 +136,7 @@ func runAuditUI(args []string) {
 		DisableTaste:      opts.noTaste,
 		TasteProfileSpec:  opts.tasteProfile,
 		VisionEmbedder:    visionEmbedder,
+		VisionProbe:       visionProbe,
 	})
 	if err != nil {
 		cli.Fprintf(os.Stderr, "audit ui: %v\n", err)
@@ -172,6 +186,7 @@ func printAuditUIHelp() {
 	fmt.Println("  --model <spec>             auto|gguf|local|off|<path.gguf> (default: auto)")
 	fmt.Println("  --vision-url <url>         Optional local vision embedding endpoint (or GOFASTR_AUDIT_VISION_URL)")
 	fmt.Println("  --vision-model <name>      Optional vision embedding model name (default: siglip-base)")
+	fmt.Println("  --vision-head <file.json>  Trained VisionLinearProbe JSON weights required with --vision-url (or GOFASTR_AUDIT_VISION_HEAD)")
 	fmt.Println("  --llm-url <url>            Optional BYO-LLM endpoint (or GOFASTR_AUDIT_LLM_URL)")
 	fmt.Println("  --llm-model <name>         Optional BYO-LLM model (or GOFASTR_AUDIT_LLM_MODEL)")
 	fmt.Println("  --llm-provider <kind>      openai|anthropic (default: inferred from URL)")
@@ -186,7 +201,7 @@ func printAuditUIHelp() {
 type uiArgs struct {
 	baseURL, dir, asUser, email, password string
 	model, rules, tasteProfile            string
-	visionURL, visionModel                string
+	visionURL, visionModel, visionHead    string
 	llmURL, llmModel, llmProvider         string
 	llmKeyEnv                             string
 	baseline, writeBaseline, screenshots  string
@@ -216,6 +231,7 @@ func parseUIArgs(args []string) uiArgs {
 		"--taste-profile":  &out.tasteProfile,
 		"--vision-url":     &out.visionURL,
 		"--vision-model":   &out.visionModel,
+		"--vision-head":    &out.visionHead,
 		"--llm-url":        &out.llmURL,
 		"--llm-model":      &out.llmModel,
 		"--llm-provider":   &out.llmProvider,

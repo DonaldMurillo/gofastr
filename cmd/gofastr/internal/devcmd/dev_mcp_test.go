@@ -594,3 +594,31 @@ func TestBridgeRemovesAKilledCommandsProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestDevVerifyResolvesProjectRootFromDevStateDir(t *testing.T) {
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "go.mod"), []byte("module example.com/devverify\n\ngo 1.26\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "main_test.go"), []byte("package main\nimport \"testing\"\nfunc TestMain(t *testing.T) {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := newDevBridge(devstate.Dir(project), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.projectRoot(); got != filepath.Clean(project) {
+		t.Fatalf("projectRoot() = %q, want %q (devstate.Dir=%q)", got, project, devstate.Dir(project))
+	}
+	ans, err := b.verifyCode(context.Background(), map[string]any{})
+	if err != nil {
+		t.Fatalf("dev_verify failed when initialized from devstate.Dir(project): %v", err)
+	}
+	if ans == nil {
+		t.Fatal("dev_verify returned nil answer")
+	}
+}
