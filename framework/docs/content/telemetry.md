@@ -67,6 +67,10 @@ gofastr telemetry logs --level error
 gofastr telemetry request <trace-id>
 ```
 
+## Times on the screens
+
+The screens write times in the reader's browser zone, in UTC until the browser has said which, and on the clock their locale uses. Set `telemetryui.Config.Time` to a `browserzone.Display` to change the default zone or clock. Inside the admin, `admin.Config.Time` sets the default. Each reader can choose others on the admin's [account page](admin.md#customizing-the-admin), and that choice wins over both. It holds in that browser for every page of this host that writes its times through [`browserzone`](i18n.md#plurals-errors-and-formatting); other pages keep their own. Day files are still cut at midnight UTC.
+
 ## Alerts, MCP tools & external OTel
 
 - **Built-in alerts:** checks `Config.Alerts` every 15s and delivers transitions to `Config.Notify` (disable with `NoAlerts: true`). Two rules are on by default: 10 failed requests within 5 minutes (`telemetry.AlertFailed`), and the disk holding the directory 90% full (`telemetry.AlertDisk`, whose `AtLeast` is a percentage and which takes no `Within` or `Route`). Rules of your own replace both. Each transition is logged as `telemetry.alert` (ERROR when firing, INFO when resolved). `telemetry.WebhookNotifier(url)` posts to Slack, Discord, Teams or Mattermost:

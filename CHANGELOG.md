@@ -27,6 +27,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Choose how the admin shows times.** The account page has a time zone
+  (this browser, UTC or the app's) and a 12- or 24-hour clock, kept in that
+  browser. `admin.Config.Time` and `telemetryui.Config.Time` set the default.
+  `i18n.WithHourCycle` and `browserzone.With` do the same for your own pages.
+  See [Customizing the admin](framework/docs/content/admin.md#customizing-the-admin).
+
 - **`gofastr audit a11y --url` reports a second skip link.** Every page already
   starts with a link to the main content, so one in your layout makes keyboard
   users tab through two. The audit names yours as `duplicate-skip-link` and exits 1.
@@ -38,11 +44,28 @@ few lines, and link the PR or the docs page for the rest.
   `desktoptest` can click a notification and the Dock icon. See
   [desktop](framework/docs/content/desktop.md#notifications-and-what-a-click-opens).
 
+### Changed
+
+- **Admin and telemetry pages write times in the reader's browser zone**
+  instead of UTC. To keep UTC as the default, set
+  `Time: browserzone.Display{Zone: time.UTC}`; a reader can still choose
+  another zone. The audit log's From and To are still UTC days.
+
+- **BREAKING:** the phrase `i18nui.TelemetryUTC` is gone. Translate
+  `i18nui.TelemetryZoned`, `{{time}} {{zone}}`, instead, and write
+  `{{zone}}` for UTC in your translation of `ui.telemetry.chartPeak`.
+
 ### Fixed
 
 - On macOS, a click on the Dock icon shows a desktop app's hidden main window or restores a
   minimised one. It did nothing while the window was hidden, which is where
   `Tray.CloseHidesWindow` puts it.
+
+- **A save that comes back to its own page no longer jumps to the top.** A
+  `data-cui-spa` form (`ui.Form` with `SPA: true`) whose redirect names the
+  page it is on, under any query, leaves the reader where they were. A
+  redirect to another page still starts at its top. Nothing to change. See
+  [Server redirects](framework/docs/content/runtime-contract.md#server-redirects-after-intercept).
 
 - A nav link with `data-cui-match-prefix="true"` now stays current on the pages under
   its href, the same as with an empty value. The runtime read `true` as the path to
