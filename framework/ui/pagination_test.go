@@ -43,8 +43,8 @@ func TestPaginationClassMapKeepsTheSheetsNames(t *testing.T) {
 
 // The labels resolve through the i18n keys: the nav's aria-label from
 // KeyPaginationLabel, the ends' words from StringsFor.
+// Kept serial: swapDefault mutates the process-wide i18n default.
 func TestPaginationLabelsResolveThroughI18n(t *testing.T) {
-	t.Parallel()
 	swapDefault(t, i18nui.PaginationLabel, "PROBE-PAG")
 	swapDefault(t, i18nui.PaginationPrevious, "PROBE-PREV")
 	swapDefault(t, i18nui.PaginationNext, "PROBE-NEXT")
