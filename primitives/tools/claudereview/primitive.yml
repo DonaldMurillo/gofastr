@@ -33,6 +33,7 @@ invariants:
     enforced_by:
       - test: internal/claudereview.TestPartsCoverTheWholeDiff
       - test: internal/claudereview.TestLongLinesAreWrapped
+      - test: internal/claudereview.TestStrayBytesAreWrapped
       - test: internal/claudereview.TestEveryPartIsRead
       - test: internal/claudereview.TestAnswersReachThePost
       - test: internal/claudereview.TestThePartsMakeOneReview

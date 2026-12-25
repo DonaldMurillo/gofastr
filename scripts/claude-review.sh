@@ -73,11 +73,12 @@ prepare() {
   git -c core.quotePath=false diff --no-color --no-ext-diff --no-textconv --find-renames \
     refs/claude-review/base...refs/claude-review/head |
     LC_ALL=C awk -v files="$OUT/files.txt" -v lines="$OUT/lines.tsv" -v width=1500 '
-      # Wraps between characters: a byte from \200 to \277 is inside one.
+      # Wraps between characters: a byte from \200 to \277 is inside one, and none
+      # has more than three. A run of them in a file that is not UTF-8 is cut anywhere.
       function show(prefix, at, end, size) {
         size = length($0)
         for (at = 1; size - at >= width; at = end) {
-          for (end = at + width; substr($0, end, 1) ~ /[\200-\277]/; end--);
+          for (end = at + width; end > at + width - 3 && substr($0, end, 1) ~ /[\200-\277]/; end--);
           print prefix substr($0, at, end - at)
           prefix = "     ~ "
           out++

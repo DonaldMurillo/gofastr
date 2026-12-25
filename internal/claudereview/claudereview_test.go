@@ -257,6 +257,17 @@ func TestLongLinesAreWrapped(t *testing.T) {
 	}
 }
 
+// Git calls a file with no NUL byte text, so stray bytes that are inside a
+// character in UTF-8 can fill a line. The wrap has to end there too.
+func TestStrayBytesAreWrapped(t *testing.T) {
+	stray := strings.Repeat("\x80", 5000)
+	dir, _ := prepareFiles(t, map[string]string{"stray.txt": stray + "\n"})
+	diff := read(t, filepath.Join(dir, "diff.patch"))
+	if !strings.Contains(strings.ReplaceAll(diff, "\n     ~ ", ""), "\n     1 +"+stray+"\n") {
+		t.Error("the line does not read as it was written")
+	}
+}
+
 // request is one call the script made that changes something on GitHub.
 type request struct {
 	Method, Path string
