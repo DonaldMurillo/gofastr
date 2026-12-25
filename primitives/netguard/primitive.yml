@@ -6,6 +6,10 @@ docs:
   - framework/docs/content/core-packages.md
 on_change:
   - battery/webhook, core/a2a, core/webbotauth, battery/print and the harness WebFetch tool all refuse through this predicate; run their SSRF tests too.
+obligations:
+  - kind: extra_tests
+    targets: [battery/webhook, core/a2a, core/webbotauth, battery/print]
+    why: Outbound-fetch surfaces enforce SSRF blocks through netguard.IsInternal and Reason.
 invariants:
   - id: internal-ranges
     rule: IsInternal is true for nil, unspecified, loopback, private, link-local, multicast, 0.0.0.0/8, 100.64.0.0/10, 240.0.0.0/4, fec0::/10 and 169.254.169.254, at their exact boundaries, and false for the public address next to each.

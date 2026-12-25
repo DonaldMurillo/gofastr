@@ -4,6 +4,10 @@ code:
   - internal/analyzers/internal/pathflow/
 on_change:
   - pathflow is imported by most analyzers; run the tests of the ones that call a changed function, rootwrite and rootread always.
+obligations:
+  - kind: extra_tests
+    targets: [internal/analyzers/rootwrite, internal/analyzers/rootread]
+    why: rootwrite and rootread analyzers exercise pathflow's core symlink and containment analysis.
 invariants:
   - id: o-nofollow-and-ordered-resolution
     rule: An O_NOFOLLOW flag makes a function a guard, and an EvalSymlinks resolution counts only when it dominates the sink and is filepath.EvalSymlinks itself.

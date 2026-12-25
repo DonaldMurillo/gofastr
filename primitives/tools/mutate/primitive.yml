@@ -72,6 +72,8 @@ invariants:
       - test: cmd/mutate.TestWriteVerifiedCatchesEveryWayAMutationCanBeAFiction
   - id: mutant-must-land
     rule: writeVerified re-reads the file and refuses when its content is not the mutant.
+    enforced_by:
+      - check: "call_order(os.WriteFile < os.ReadFile) in cmd/mutate/main.go func=writeVerified"
     judge: Does this change let a mutant's test run start without re-reading the written file and comparing it with the mutant?
   - id: restore-is-exact
     rule: restore writes the original bytes back unchanged.

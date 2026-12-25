@@ -485,3 +485,128 @@ func Exported() {
 		t.Fatalf("file_parity missed content mismatch")
 	}
 }
+
+func TestCheckWave2GenericParenAndClosureLocks(t *testing.T) {
+	scope := []string{"pkg/a/"}
+
+	callCases := []struct {
+		name     string
+		expr     string
+		src      string
+		wantFail bool
+	}{
+		{
+			name:     "forbid-parenthesized-callee",
+			expr:     "forbid_call(os.OpenFile) func=Target",
+			src:      "package a\nimport \"os\"\nfunc Target() { _, _ = (os.OpenFile)(\"x\", 0, 0) }",
+			wantFail: true,
+		},
+		{
+			name:     "forbid-generic-callee",
+			expr:     "forbid_call(slices.Sort) func=Target",
+			src:      "package a\nimport \"slices\"\nfunc Target(xs []int) { slices.Sort[[]int](xs) }",
+			wantFail: true,
+		},
+		{
+			name:     "require-generic-callee",
+			expr:     "require_call(slices.Equal) func=Target",
+			src:      "package a\nimport \"slices\"\nfunc Target(a, b []int) bool { return slices.Equal[[]int, int](a, b) }",
+			wantFail: false,
+		},
+		{
+			name:     "lock-order-parenthesized-lock",
+			expr:     "lock_order(aMu < bMu)",
+			src:      "package a\nimport \"sync\"\ntype S struct{ aMu, bMu sync.Mutex }\nfunc (s *S) Bad() { (s.bMu).Lock(); (s.aMu).Lock() }",
+			wantFail: true,
+		},
+		{
+			name: "lock-order-prebound-closure-under-lock",
+			expr: "lock_order(aMu < bMu)",
+			src: `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) Bad() {
+	cb := func() { s.aMu.Lock(); s.aMu.Unlock() }
+	s.bMu.Lock()
+	cb()
+	s.bMu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-prebound-closure",
+			expr: "no_call_under_lock(mu -> emit)",
+			src: `package a
+import "sync"
+type S struct{ mu sync.Mutex }
+func emit() {}
+func (s *S) Bad() {
+	cb := func() { emit() }
+	s.mu.Lock()
+	cb()
+	s.mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "closure-defined-under-lock-called-after-unlock-ok",
+			expr: "no_call_under_lock(mu -> emit)",
+			src: `package a
+import "sync"
+type S struct{ mu sync.Mutex }
+func emit() {}
+func (s *S) OK() {
+	s.mu.Lock()
+	cb := func() { emit() }
+	s.mu.Unlock()
+	cb()
+}`,
+			wantFail: false,
+		},
+		{
+			name: "lock-order-closure-defined-under-lock-called-after-unlock-ok",
+			expr: "lock_order(aMu < bMu)",
+			src: `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) OK() {
+	s.bMu.Lock()
+	cb := func() { s.aMu.Lock(); s.aMu.Unlock() }
+	s.bMu.Unlock()
+	cb()
+}`,
+			wantFail: false,
+		},
+		{
+			name: "call-order-chained-field-selector-exact",
+			expr: "call_order(toggleMu.Lock < .write) func=Do",
+			src: `package a
+import "sync"
+type S struct{ mu, toggleMu sync.Mutex }
+func (s *S) write() { s.mu.Lock(); s.mu.Unlock() }
+func (s *S) Do() { s.mu.Lock(); s.mu.Unlock(); s.write() }`,
+			wantFail: true,
+		},
+		{
+			name: "call-order-first-only-inside-second-fails",
+			expr: "call_order(.Lock < .write) func=Do",
+			src: `package a
+import "sync"
+type S struct{ mu sync.Mutex }
+func (s *S) write() { s.mu.Lock(); s.mu.Unlock() }
+func (s *S) Do() { s.write(); s.mu.Lock(); s.mu.Unlock() }`,
+			wantFail: true,
+		},
+	}
+	for _, tc := range callCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := evalSpecOnMap(t, map[string]string{"pkg/a/a.go": tc.src}, tc.expr, scope)
+			if tc.wantFail && len(got) == 0 {
+				t.Fatalf("%s unexpectedly passed %q", tc.name, tc.expr)
+			}
+			if !tc.wantFail && len(got) != 0 {
+				t.Fatalf("%s unexpectedly failed %q: %v", tc.name, tc.expr, got)
+			}
+		})
+	}
+}

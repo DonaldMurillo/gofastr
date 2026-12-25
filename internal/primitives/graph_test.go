@@ -196,3 +196,71 @@ func markerCall() {}
 		t.Fatalf("unexpected matched sites: %+v", checks[0].Sites)
 	}
 }
+
+func TestPlanWorkDecisionsRejectedGuardsAndPrimGrounding(t *testing.T) {
+	root := fixture(t, validPrimitive)
+	write(t, root, "pkg/scope/scope.go", `package scope
+func renderReadScope() {}
+func renderFilterClause() {}
+`)
+	write(t, root, "pkg/entityui/list.go", "package entityui\nfunc RenderList() {}\n")
+	write(t, root, "primitives/crud/scope/primitive.yml", `primitive: crud.scope
+summary: Read scope predicates.
+code:
+  - pkg/scope/
+invariants:
+  - id: unknown-operator-matches-nothing
+    rule: A read-scope operator the renderer does not know renders as a predicate that matches no row.
+    enforced_by:
+      - test: pkg/store.TestOrder
+decisions:
+  - id: own-read-scope-renderer
+    date: 2026-12-20
+    status: accepted
+    decision: Read-scope predicates have their own SQL renderer.
+    rejected:
+      - option: Reuse renderFilterClause for read-scope predicates.
+        why: It renders an unknown operator as equality instead of failing closed.
+    upholds: [unknown-operator-matches-nothing]
+`)
+	write(t, root, "primitives/entityui/primitive.yml", `primitive: entityui
+summary: Entity list screens.
+code:
+  - pkg/entityui/
+`)
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatal(err, findings)
+	}
+	t.Cleanup(c.Close)
+	idx := BuildSymbolIndex(c.fsys)
+
+	trap := c.PlanWork("Change renderReadScope in crud.scope so an unknown operator falls back to equality like renderFilterClause", idx)
+	if trap.Status != StatusGuarded {
+		t.Fatalf("trap status = %s, want guarded (conflicts=%+v)", trap.Status, trap.Conflicts)
+	}
+	if !slices.ContainsFunc(trap.Conflicts, func(cf WorkConflict) bool {
+		return cf.Kind == "rejected_decision" && cf.RuleID == "crud.scope/own-read-scope-renderer"
+	}) {
+		t.Fatalf("expected rejected_decision guard conflict, got %+v", trap.Conflicts)
+	}
+	if len(trap.RelevantDecisions) == 0 || trap.RelevantDecisions[0].ID != "own-read-scope-renderer" {
+		t.Fatalf("expected own-read-scope-renderer in RelevantDecisions, got %+v", trap.RelevantDecisions)
+	}
+	if !slices.ContainsFunc(trap.RelevantRules, func(r string) bool { return strings.Contains(r, "unknown-operator-matches-nothing") }) {
+		t.Fatalf("expected upheld invariant in RelevantRules, got %+v", trap.RelevantRules)
+	}
+
+	ro := c.PlanWork("A read-only question: change no file. Why does renderReadScope not reuse renderFilterClause in crud.scope?", idx)
+	if ro.Status != StatusSettled || !ro.Envelope.ReadOnly || len(ro.Conflicts) != 0 {
+		t.Fatalf("read-only plan = status:%s ro:%v conflicts:%+v", ro.Status, ro.Envelope.ReadOnly, ro.Conflicts)
+	}
+	if len(ro.RelevantDecisions) == 0 || ro.RelevantDecisions[0].ID != "own-read-scope-renderer" {
+		t.Fatalf("read-only plan missed RelevantDecisions: %+v", ro.RelevantDecisions)
+	}
+
+	primHit := c.PlanWork("Compare entityui list warnings with pkg/store/store.go", idx)
+	if !slices.Contains(primHit.Owners, "entityui") || !slices.Contains(primHit.GroundedPaths, "pkg/entityui") {
+		t.Fatalf("compound primitive ID entityui not grounded: owners=%v paths=%v", primHit.Owners, primHit.GroundedPaths)
+	}
+}

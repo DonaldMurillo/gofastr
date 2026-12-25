@@ -7,6 +7,10 @@ docs:
   - framework/docs/content/desktop.md
 on_change:
   - Its shell tests run on windows only; run them on a Windows host before merging a change here.
+obligations:
+  - kind: manual_gate
+    surface: cross_os
+    instruction: Run battery/desktop/windows shell tests on a Windows host before merging; Linux CI cannot run Win32/WebView2 shell tests.
 invariants:
   - id: overlap-scales-with-dpi
     rule: A remembered frame is kept only when it overlaps a monitor's work area by 100 by 50 logical pixels, scaled to physical pixels by that monitor's DPI.

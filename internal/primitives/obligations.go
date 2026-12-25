@@ -309,13 +309,18 @@ func exportedGenDeclLines(fset *token.FileSet, d *ast.GenDecl) []string {
 		switch s := sp.(type) {
 		case *ast.TypeSpec:
 			if s.Name.IsExported() {
-				out = append(out, "type:"+s.Name.Name+"="+formatASTNode(fset, s.Type))
+				out = append(out, exportedTypeSpecLine(fset, s))
 			}
 		case *ast.ValueSpec:
 			out = append(out, exportedValueSpecLines(fset, d.Tok, s)...)
 		}
 	}
 	return out
+}
+
+func exportedTypeSpecLine(fset *token.FileSet, s *ast.TypeSpec) string {
+	clean := &ast.TypeSpec{Name: s.Name, TypeParams: s.TypeParams, Assign: s.Assign, Type: s.Type}
+	return "type:" + formatASTNode(fset, &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{clean}})
 }
 
 func exportedValueSpecLines(fset *token.FileSet, tok token.Token, s *ast.ValueSpec) []string {

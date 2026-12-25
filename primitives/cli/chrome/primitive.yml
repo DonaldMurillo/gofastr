@@ -9,6 +9,13 @@ on_change:
   - "A package here is copied into apps with its tests: it imports only public framework packages, its look stays in its owned sheet in tokens (hard rule 7), and after a sheet edit `gofastr gen styles` regenerates its _style.gen.go so appgen's TestCanonicalPackageGenFilesCurrent passes."
   - examples/site and examples/meridian keep customised copies of these packages; a fix here that they also need is made there by hand.
   - Judge the packages by screenshots of examples/meridian and run their chromium tests (go test -tags chromium ./cmd/gofastr/packages/...).
+obligations:
+  - kind: run_gen
+    command: gofastr gen styles
+    verified_by: cmd/gofastr/internal/appgen.TestCanonicalPackageGenFilesCurrent
+  - kind: manual_gate
+    surface: visual_browser
+    instruction: Judge canonical chrome changes by screenshots of examples/meridian and run go test -tags chromium ./cmd/gofastr/packages/...
 invariants:
   - id: shipped-files-import-no-internal
     rule: No Go file in a package here, test files included, imports an internal package of this module, since the app's copy lives in another module where that import does not compile.

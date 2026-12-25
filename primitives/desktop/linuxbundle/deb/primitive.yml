@@ -8,6 +8,10 @@ docs:
   - framework/docs/content/desktop.md
 on_change:
   - No Go test installs the package. After a change to what it holds, install one with dpkg -i on a machine that can be thrown away, run dpkg -V, open the app, upgrade it and remove it.
+obligations:
+  - kind: manual_gate
+    surface: cross_os
+    instruction: Install the generated .deb with dpkg -i on a disposable Linux host, run dpkg -V, open, upgrade, and remove the app.
 invariants:
   - id: installs-under-usr-as-root
     rule: The package holds the payload under /usr/lib/<package>, a relative link in /usr/bin, a desktop entry and an icon, and every directory of theirs, all owned by root at 0755 or 0644, with no maintainer scripts.

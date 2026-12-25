@@ -43,6 +43,9 @@ invariants:
     judge: Does this change let gofastr harness mcp prompt for consent or read anything from stdin before the MCP server takes it?
   - id: mcp-logs-to-stderr-only
     rule: gofastr harness mcp writes its logs and errors to stderr only, so stdout carries nothing but JSON-RPC.
+    enforced_by:
+      - check: "forbid_call(fmt.Print, fmt.Printf, fmt.Println, cli.Print, cli.Printf, cli.Println) in cmd/gofastr/internal/harnesscmd/harness_mcp.go func=runHarnessMCP"
+      - check: 'forbid_pattern("os\\.Stdout") in cmd/gofastr/internal/harnesscmd/harness_mcp.go'
     judge: Does this change make gofastr harness mcp write anything but the MCP server's JSON-RPC to stdout?
   - id: provider-text-is-scrubbed
     rule: The REPL and the --prompt run print a turn's text through streamOneTurn, which scrubs it with textsafe.ScrubTerminal.

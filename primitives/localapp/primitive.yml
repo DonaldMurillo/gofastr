@@ -6,6 +6,10 @@ docs:
   - framework/docs/content/local-apps.md
 on_change:
   - battery/desktop and battery/service open their state through this package; run their tests too.
+obligations:
+  - kind: extra_tests
+    targets: [battery/desktop, battery/service]
+    why: Desktop and service batteries open their state directories through localapp.
 invariants:
   - id: absolute-dir-only
     rule: Open refuses an empty or relative data directory and creates a missing one owner-only.

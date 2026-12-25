@@ -6,6 +6,10 @@ docs:
   - framework/docs/content/desktop.md
 on_change:
   - Its tests run on darwin only, except the source scans, and CI does not run them; run them on a Mac before merging a change here.
+obligations:
+  - kind: manual_gate
+    surface: cross_os
+    instruction: Run battery/desktop/macos tests on macOS (darwin) before merging; Linux CI only runs non-darwin source scans.
 invariants:
   - id: modals-wait-for-the-person
     rule: Every runModal (the permission alert and the open, save and folder panels) runs inside onMainWithTimeout(modalTimeout, ...), never onMain's ten-second default, so a person's slow answer still reaches the bridge.
@@ -23,6 +27,7 @@ invariants:
     judge: Does this change make onMain, onMainWithTimeout or Main dispatch and wait when the caller is already on the main thread?
   - id: unified-toolbar-before-title-visibility
     rule: applyWindowStyle attaches the toolbar before it sets titleVisibility to NSWindowTitleHidden (1), so an AppKit release that resets the visibility when a toolbar is attached cannot bring the title back.
+    where: "applyWindowStyle|setToolbar:|setTitleVisibility:"
     judge: Does this change set titleVisibility before setToolbar in applyWindowStyle, or change the NSWindowTitleHidden value from 1?
   - id: frames-flip-on-the-primary-screen
     rule: Frames convert between the Frame contract's top-left coordinates and AppKit's bottom-left ones against the primary screen, never the main screen, and a remembered frame that no longer meets any screen by the minimum overlap is dropped.

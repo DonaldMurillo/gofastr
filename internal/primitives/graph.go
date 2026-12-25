@@ -1,6 +1,7 @@
 package primitives
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 const GraphVersion = "primitives-graph-v1"
@@ -25,6 +27,7 @@ const (
 	NodePrimitive  NodeKind = "primitive"
 	NodeNorthStar  NodeKind = "northstar"
 	NodeRule       NodeKind = "rule"
+	NodeDecision   NodeKind = "decision"
 	NodeObligation NodeKind = "obligation"
 	NodeTwin       NodeKind = "twin"
 	NodeConflict   NodeKind = "conflict"
@@ -50,6 +53,7 @@ const (
 	EdgeContains      EdgeKind = "contains"
 	EdgeOwns          EdgeKind = "owns"
 	EdgeAppliesTo     EdgeKind = "applies_to"
+	EdgeDecidedBy     EdgeKind = "decided_by"
 	EdgeBlocks        EdgeKind = "blocks"
 	EdgeGuards        EdgeKind = "guards"
 	EdgeFlowsTo       EdgeKind = "flows_to"
@@ -272,13 +276,22 @@ type PlanQuestion struct {
 	Default     string   `json:"default,omitempty"`
 }
 
-// WorkConflict is a deterministic hard-rule or import-ban collision.
+// WorkConflict is a deterministic hard-rule, import-ban, or rejected-decision collision.
 type WorkConflict struct {
-	Kind     string `json:"kind"` // import_ban | hard_rule
+	Kind     string `json:"kind"` // import_ban | hard_rule | rejected_decision
 	RuleID   string `json:"rule_id"`
 	Severity string `json:"severity"` // block | guard
 	Message  string `json:"message"`
 	Instead  string `json:"instead,omitempty"`
+}
+
+// DecisionHint reports an accepted architectural decision relevant to a task.
+type DecisionHint struct {
+	Owner     string   `json:"owner"`
+	ID        string   `json:"id"`
+	Decision  string   `json:"decision"`
+	Rejected  []string `json:"rejected,omitempty"`
+	RevisitIf string   `json:"revisit_if,omitempty"`
 }
 
 // SiblingHint reports a cross-package symbol sibling discovered from the Go AST.
@@ -297,24 +310,25 @@ type SplitNudge struct {
 
 // WorkPlan is the 0ms grounded Who / What / Where / How brief for a coding task.
 type WorkPlan struct {
-	Prompt         string             `json:"prompt"`
-	Status         NodeStatus         `json:"status"`
-	Envelope       EnvelopeTraits     `json:"envelope"`
-	GroundedPaths  []string           `json:"grounded_paths,omitempty"`
-	GroundedSyms   []string           `json:"grounded_symbols,omitempty"`
-	Owners         []string           `json:"owners,omitempty"`
-	NorthStars     []string           `json:"north_stars,omitempty"`
-	Conflicts      []WorkConflict     `json:"conflicts,omitempty"`
-	SiblingSymbols []SiblingHint      `json:"sibling_symbols,omitempty"`
-	Twins          []string           `json:"twins,omitempty"`
-	Docs           []string           `json:"docs,omitempty"`
-	ExtraTests     []string           `json:"extra_tests,omitempty"`
-	ManualGates    []ManualGateNotice `json:"manual_gates,omitempty"`
-	OnChange       []string           `json:"on_change,omitempty"`
-	RelevantRules  []string           `json:"relevant_rules,omitempty"`
-	Questions      []PlanQuestion     `json:"questions,omitempty"`
-	SplitNudge     *SplitNudge        `json:"split_nudge,omitempty"`
-	Graph          *IntentGraph       `json:"graph,omitempty"`
+	Prompt            string             `json:"prompt"`
+	Status            NodeStatus         `json:"status"`
+	Envelope          EnvelopeTraits     `json:"envelope"`
+	GroundedPaths     []string           `json:"grounded_paths,omitempty"`
+	GroundedSyms      []string           `json:"grounded_symbols,omitempty"`
+	Owners            []string           `json:"owners,omitempty"`
+	NorthStars        []string           `json:"north_stars,omitempty"`
+	Conflicts         []WorkConflict     `json:"conflicts,omitempty"`
+	SiblingSymbols    []SiblingHint      `json:"sibling_symbols,omitempty"`
+	Twins             []string           `json:"twins,omitempty"`
+	Docs              []string           `json:"docs,omitempty"`
+	ExtraTests        []string           `json:"extra_tests,omitempty"`
+	ManualGates       []ManualGateNotice `json:"manual_gates,omitempty"`
+	OnChange          []string           `json:"on_change,omitempty"`
+	RelevantRules     []string           `json:"relevant_rules,omitempty"`
+	RelevantDecisions []DecisionHint     `json:"relevant_decisions,omitempty"`
+	Questions         []PlanQuestion     `json:"questions,omitempty"`
+	SplitNudge        *SplitNudge        `json:"split_nudge,omitempty"`
+	Graph             *IntentGraph       `json:"graph,omitempty"`
 }
 
 type workConcept struct {
@@ -470,6 +484,12 @@ func (c *Registry) groundPromptEntities(prompt string, idx *SymbolIndex, g *Inte
 	return paths, symFiles, syms
 }
 
+var (
+	reWorkPrimTok      = regexp.MustCompile(`\b([a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)*)\b`)
+	reWorkBacktickPrim = regexp.MustCompile("`([a-z][a-z0-9_-]*(?:\\.[a-z0-9_-]+)*)`")
+	compoundPrimEnds   = []string{"ui", "host", "kit", "db", "fs", "spec", "guard", "lint", "test", "mcp", "proto", "app", "delete"}
+)
+
 func (c *Registry) groundPromptPaths(prompt string, idx *SymbolIndex) map[string]bool {
 	modPrefix := ""
 	if mod, err := modulePath(c.fsys); err == nil && mod != "" {
@@ -486,8 +506,50 @@ func (c *Registry) groundPromptPaths(prompt string, idx *SymbolIndex) map[string
 			paths[p] = true
 		}
 	}
+	c.addPromptPrimitivePaths(prompt, idx, paths)
 	addPromptDomainPaths(prompt, paths)
 	return paths
+}
+
+func (c *Registry) addPromptPrimitivePaths(prompt string, idx *SymbolIndex, paths map[string]bool) {
+	addPrim := func(id string) {
+		p := c.Primitive(id)
+		if p == nil {
+			return
+		}
+		for _, code := range p.Code {
+			clean := strings.TrimRight(code.Value, "/")
+			if idx.Files[clean] || idx.Dirs[clean] {
+				paths[clean] = true
+			}
+		}
+	}
+	for _, m := range reWorkBacktickPrim.FindAllStringSubmatch(prompt, -1) {
+		addPrim(m[1])
+	}
+	for _, m := range reWorkPrimTok.FindAllStringSubmatch(prompt, -1) {
+		tok := m[1]
+		if strings.Contains(tok, ".") || isCompoundPrimID(tok) {
+			addPrim(tok)
+		}
+	}
+}
+
+func isCompoundPrimID(tok string) bool {
+	if len(tok) < 6 {
+		return false
+	}
+	for _, r := range tok {
+		if unicode.IsDigit(r) {
+			return true
+		}
+	}
+	for _, end := range compoundPrimEnds {
+		if len(tok) > len(end)+1 && strings.HasSuffix(tok, end) {
+			return true
+		}
+	}
+	return false
 }
 
 func addPromptDomainPaths(prompt string, paths map[string]bool) {
@@ -708,8 +770,33 @@ func (c *Registry) discoverSiblingSymbols(syms []string, symFiles map[string][]s
 	_ = idx
 }
 
+const (
+	maxPlanRules      = 8
+	maxPlanDecisions  = 5
+	minPlanMatchScore = 6
+)
+
+var planStopWords = map[string]bool{
+	"already": true, "also": true, "another": true, "away": true, "back": true,
+	"because": true, "been": true, "being": true, "both": true, "case": true,
+	"changed": true, "changes": true, "come": true, "comes": true, "could": true,
+	"decide": true, "doesn": true, "done": true, "down": true, "each": true,
+	"file": true, "files": true, "from": true, "have": true, "here": true,
+	"instead": true, "into": true, "just": true, "keep": true, "keeps": true,
+	"like": true, "made": true, "makes": true, "many": true, "more": true,
+	"most": true, "much": true, "only": true, "onto": true, "other": true,
+	"people": true, "reply": true, "said": true, "same": true, "says": true,
+	"short": true, "should": true, "small": true, "some": true, "still": true,
+	"such": true, "summary": true, "than": true, "that": true, "their": true,
+	"them": true, "then": true, "there": true, "these": true, "they": true,
+	"think": true, "this": true, "those": true, "through": true, "very": true,
+	"well": true, "were": true, "whether": true, "which": true, "while": true,
+	"whose": true, "will": true, "word": true, "words": true, "works": true,
+	"would": true, "your": true,
+}
+
 func (c *Registry) collectWorkObligations(files []string, owners map[string]*Primitive, prompt string, syms []string, plan *WorkPlan, g *IntentGraph) {
-	twins, docs, oc, rules := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	twins, docs, oc := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, f := range files {
 		for _, tw := range c.TwinsOf(f) {
 			twins[tw.Job] = true
@@ -719,50 +806,272 @@ func (c *Registry) collectWorkObligations(files []string, owners map[string]*Pri
 	}
 	plan.ExtraTests = c.ExtraTestPackages(files)
 	plan.ManualGates = c.ManualGates(files)
-	words := promptKeywordSet(prompt)
-	for _, p := range owners {
+	words := promptKeywordSet(prompt, syms)
+	for _, pid := range sortedPrimIDs(owners) {
+		p := owners[pid]
 		for _, d := range p.Docs {
 			docs[d.Value] = true
 		}
 		for _, ref := range p.OnChange {
 			oc[p.ID+": "+ref.Value] = true
 		}
-		collectMatchedInvariants(p, syms, words, rules)
 	}
+	upheld := collectMatchedDecisions(owners, prompt, syms, words, plan, g)
+	plan.RelevantRules = collectRankedInvariants(owners, syms, words, upheld, g)
 	plan.Twins = sortedMapKeys(twins)
 	plan.Docs = sortedMapKeys(docs)
 	plan.OnChange = sortedMapKeys(oc)
-	plan.RelevantRules = sortedMapKeys(rules)
 }
 
-func promptKeywordSet(prompt string) map[string]bool {
+func promptKeywordSet(prompt string, syms []string) map[string]bool {
 	words := map[string]bool{}
-	for _, w := range reWorkWord.FindAllString(strings.ToLower(prompt), -1) {
-		if len(w) >= 5 && !aboutStopWords[w] {
+	add := func(w string) {
+		if len(w) >= 4 && !aboutStopWords[w] && !planStopWords[w] {
 			words[w] = true
+		}
+	}
+	for _, w := range reWorkWord.FindAllString(strings.ToLower(prompt), -1) {
+		add(w)
+	}
+	for _, sym := range syms {
+		for _, part := range splitSymbolWords(sym) {
+			add(part)
 		}
 	}
 	return words
 }
 
-func collectMatchedInvariants(p *Primitive, syms []string, words, out map[string]bool) {
-	for _, inv := range p.Invariants {
-		score := 0
-		lower := strings.ToLower(inv.ID + " " + inv.Rule)
-		for _, sym := range syms {
-			if strings.Contains(inv.Rule, sym) {
-				score += 5
-			}
-		}
-		for w := range words {
-			if strings.Contains(lower, w) {
-				score++
-			}
-		}
-		if score >= 5 {
-			out[p.ID+"/"+inv.ID+": "+inv.Rule] = true
+func splitSymbolWords(sym string) []string {
+	var out []string
+	var cur []rune
+	flush := func() {
+		if len(cur) > 0 {
+			out = append(out, strings.ToLower(string(cur)))
+			cur = cur[:0]
 		}
 	}
+	runes := []rune(sym)
+	for i, r := range runes {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			flush()
+			continue
+		}
+		if len(cur) > 0 && isCamelBoundary(runes, i) {
+			flush()
+		}
+		cur = append(cur, r)
+	}
+	flush()
+	return out
+}
+
+func isCamelBoundary(runes []rune, i int) bool {
+	prev := runes[i-1]
+	cur := runes[i]
+	if unicode.IsLower(prev) && unicode.IsUpper(cur) {
+		return true
+	}
+	return i+1 < len(runes) && unicode.IsUpper(prev) && unicode.IsUpper(cur) && unicode.IsLower(runes[i+1])
+}
+
+func scoreTextMatch(raw string, syms []string, words map[string]bool) int {
+	score := 0
+	for _, sym := range syms {
+		if strings.Contains(raw, sym) {
+			score += 6
+		}
+	}
+	lower := strings.ToLower(raw)
+	toks := textWordSet(lower)
+	for w := range words {
+		if toks[w] {
+			score += 2
+		} else if len(w) >= 5 && strings.Contains(lower, w) {
+			score++
+		}
+	}
+	return score
+}
+
+type scoredDecision struct {
+	score int
+	hint  DecisionHint
+}
+
+func collectMatchedDecisions(owners map[string]*Primitive, prompt string, syms []string, words map[string]bool, plan *WorkPlan, g *IntentGraph) map[string]bool {
+	upheld := map[string]bool{}
+	var scored []scoredDecision
+	for _, pid := range sortedPrimIDs(owners) {
+		scored = append(scored, collectPrimitiveDecisions(owners[pid], prompt, syms, words, upheld, plan, g)...)
+	}
+	slices.SortFunc(scored, func(a, b scoredDecision) int {
+		if c := cmp.Compare(b.score, a.score); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.hint.Owner+"/"+a.hint.ID, b.hint.Owner+"/"+b.hint.ID)
+	})
+	if len(scored) > maxPlanDecisions {
+		scored = scored[:maxPlanDecisions]
+	}
+	for _, sd := range scored {
+		plan.RelevantDecisions = append(plan.RelevantDecisions, sd.hint)
+		nid := "dec:" + sd.hint.Owner + "/" + sd.hint.ID
+		g.AddNode(&GraphNode{ID: nid, Kind: NodeDecision, Status: StatusSettled, Label: sd.hint.Owner + "/" + sd.hint.ID, Detail: sd.hint.Decision})
+		g.AddEdge("prim:"+sd.hint.Owner, nid, EdgeDecidedBy, "accepted")
+	}
+	return upheld
+}
+
+func collectPrimitiveDecisions(p *Primitive, prompt string, syms []string, words map[string]bool, upheld map[string]bool, plan *WorkPlan, g *IntentGraph) []scoredDecision {
+	var out []scoredDecision
+	for _, d := range p.Decisions {
+		if d.Status != StatusAccepted {
+			continue
+		}
+		hit, hint := scoreDecision(p.ID, d, syms, words)
+		if !g.Envelope.ReadOnly {
+			recordRejectedDecisionConflict(p.ID, d, prompt, syms, words, plan, g)
+		}
+		if hit < minPlanMatchScore {
+			continue
+		}
+		out = append(out, scoredDecision{score: hit, hint: hint})
+		markUpheldInvariants(p.ID, d.Upholds, upheld)
+	}
+	return out
+}
+
+func markUpheldInvariants(owner string, refs []Ref, upheld map[string]bool) {
+	for _, u := range refs {
+		ref := u.Value
+		if !strings.Contains(ref, "/") {
+			ref = owner + "/" + ref
+		}
+		upheld[ref] = true
+	}
+}
+
+func scoreDecision(owner string, d Decision, syms []string, words map[string]bool) (int, DecisionHint) {
+	var b strings.Builder
+	b.WriteString(d.ID)
+	b.WriteByte(' ')
+	b.WriteString(d.Decision)
+	b.WriteByte(' ')
+	b.WriteString(d.RevisitIf)
+	var rejected []string
+	for _, r := range d.Rejected {
+		line := r.Option
+		if r.Why != "" {
+			line += " — " + r.Why
+		}
+		rejected = append(rejected, line)
+		b.WriteByte(' ')
+		b.WriteString(r.Option)
+		b.WriteByte(' ')
+		b.WriteString(r.Why)
+	}
+	hint := DecisionHint{
+		Owner:     owner,
+		ID:        d.ID,
+		Decision:  d.Decision,
+		Rejected:  rejected,
+		RevisitIf: d.RevisitIf,
+	}
+	return scoreTextMatch(b.String(), syms, words), hint
+}
+
+func recordRejectedDecisionConflict(owner string, d Decision, prompt string, syms []string, words map[string]bool, plan *WorkPlan, g *IntentGraph) {
+	for _, r := range d.Rejected {
+		if !rejectedOptionMatches(r, prompt, syms, words) {
+			continue
+		}
+		rid := owner + "/" + d.ID
+		instead := "Previously rejected: " + r.Option
+		if r.Why != "" {
+			instead += " — " + r.Why
+		}
+		plan.Conflicts = append(plan.Conflicts, WorkConflict{
+			Kind:     "rejected_decision",
+			RuleID:   rid,
+			Severity: "guard",
+			Message:  d.Decision,
+			Instead:  instead,
+		})
+		nid := "conflict:dec:" + rid
+		g.AddNode(&GraphNode{ID: nid, Kind: NodeConflict, Status: StatusGuarded, Label: rid, Detail: instead})
+		g.AddEdge(nid, g.RootID, EdgeGuards, "rejected_decision")
+		return
+	}
+}
+
+func rejectedOptionMatches(r Rejected, prompt string, syms []string, words map[string]bool) bool {
+	optHits, optTotal := optionWordCoverage(r.Option, words)
+	whyScore := scoreTextMatch(r.Why, nil, words)
+	for _, sym := range syms {
+		if !strings.Contains(r.Option, sym) {
+			continue
+		}
+		if pos := strings.Index(prompt, sym); pos >= 0 && !isNegatedMatch(prompt, []int{pos, pos + len(sym)}) {
+			if optHits*2+whyScore >= 6 {
+				return true
+			}
+		}
+	}
+	return optHits >= 3 && optTotal > 0 && optHits*2 >= optTotal && whyScore >= 2
+}
+
+func optionWordCoverage(option string, words map[string]bool) (hits, total int) {
+	for w := range textWordSet(option) {
+		if len(w) < 4 || aboutStopWords[w] || planStopWords[w] {
+			continue
+		}
+		total++
+		if words[w] {
+			hits++
+		}
+	}
+	return hits, total
+}
+
+type scoredRule struct {
+	score int
+	id    string
+	line  string
+}
+
+func collectRankedInvariants(owners map[string]*Primitive, syms []string, words map[string]bool, upheld map[string]bool, g *IntentGraph) []string {
+	var scored []scoredRule
+	for _, pid := range sortedPrimIDs(owners) {
+		p := owners[pid]
+		for _, inv := range p.Invariants {
+			id := p.ID + "/" + inv.ID
+			score := scoreTextMatch(inv.ID+" "+inv.Rule, syms, words)
+			if upheld[id] {
+				score += 4
+			}
+			if score < minPlanMatchScore {
+				continue
+			}
+			scored = append(scored, scoredRule{score: score, id: id, line: id + ": " + inv.Rule})
+		}
+	}
+	slices.SortFunc(scored, func(a, b scoredRule) int {
+		if c := cmp.Compare(b.score, a.score); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+	if len(scored) > maxPlanRules {
+		scored = scored[:maxPlanRules]
+	}
+	out := make([]string, 0, len(scored))
+	for _, sr := range scored {
+		out = append(out, sr.line)
+		nid := "rule:" + sr.id
+		g.AddNode(&GraphNode{ID: nid, Kind: NodeRule, Status: StatusSettled, Label: sr.id})
+		g.AddEdge(nid, g.RootID, EdgeAppliesTo, "relevant")
+	}
+	return out
 }
 
 func computeSplitNudge(northStars []string, readOnly bool) *SplitNudge {
