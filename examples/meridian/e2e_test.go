@@ -21,7 +21,6 @@ import (
 )
 
 func TestE2E(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}

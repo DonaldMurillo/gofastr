@@ -11,8 +11,8 @@ import (
 // /components/sortablelist: a keyboard cross-column move (Space →
 // ArrowRight → Space) moves a card to the adjacent column, the RPC
 // persists it, and a fresh page load reflects the new position.
+// Kept serial: resetKanbanBoard clears the process-wide demoSessions store.
 func TestE2E_SortableKanbanDragPersist(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -83,8 +83,8 @@ func TestE2E_SortableKanbanDragPersist(t *testing.T) {
 // the destination, each waited out before the next. Every 204 renews
 // the board's token on every column, so each move saves and a reload
 // shows all three.
+// Kept serial: resetKanbanBoard clears the process-wide demoSessions store.
 func TestE2E_SortableKanbanThreeMoves(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
