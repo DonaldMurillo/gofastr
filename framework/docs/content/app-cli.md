@@ -24,7 +24,7 @@ myapp posts watch                          # live SSE feed, JSON lines
 Built-in conventions:
 - **Subcommands per entity:** `list`, `get`, `create`, `update`, `patch`, `delete`, `batch-create`, `batch-update`, `batch-delete`, `watch`, plus custom endpoints from `gofastr.settings.yml` in kebab case.
 - **Presence-faithful flags:** `--published=false` sends `false` explicitly; `--json` accepts inline JSON, `@file`, or `-` (stdin); `Image`/`File` fields accept file paths (or `-`) as multipart uploads.
-- **Output modes:** `-o json` (default, exact numeric precision) or `-o table` (aligned, stripped of terminal control/bidi characters).
+- **Output modes:** `-o json` (default, exact numeric precision) or `-o table` (aligned, stripped of terminal control/bidi characters). With `--fields`, the table has only the columns the server answered with: the ones you asked for, the key and the required fields. A table of a `--cursor` list ends with the next cursor, or with `last page`.
 - **Connection precedence:** `--url` → `<BINARY>_URL` / `<BINARY>_TOKEN` env vars → `login` config (`0600` in `os.UserConfigDir()`). Stored tokens are only sent to the exact origin logged into; there is intentionally no `--token` CLI flag (avoiding `ps` leaks).
 - **Exit codes:** `0` success, `1` API/transport error, `2` usage, `4` auth failure (`401`/`403`).
 
@@ -53,6 +53,9 @@ Generates a self-contained CLI (with its own `internal/client`) directly from Op
 
 Each parameter becomes a flag. A parameter named after a flag the CLI keeps for itself (`url`, `token`, `o`, `json`, `file`, `help`, `h`, `with-token`) is refused. In a GoFastr app this includes the keys you list in `AllowedFilterParams`. Rename the parameter in the API or, if other clients already use it, delete it from the saved document: the CLI is then generated without that flag.
 
+An answer the document declares as something other than JSON, such as `text/csv` or `image/png`, goes to stdout as it arrives and may have any size: `pets export > pets.csv`. If the connection breaks off, the command exits 1. Every other answer may be at most 1 MiB, so declare the media type of a large download in the document.
+
+A JSON body field gets no flag when its name is one of those, when a parameter already has that flag, or when it holds a list or an object. The command's help lists these fields. Pass the whole body with `--json` to set them. `--url` always names the server: on an operation whose body has a `url` field, the command refuses `--url` without `--json`, so a call such as `create-hook --url https://example.com/hook` does not send your token there.
 
 Operations pretty-print JSON responses even if the server capitalizes the `Content-Type` (for example, `Application/JSON` or `application/problem+JSON`). Other bodies are written as received.
 

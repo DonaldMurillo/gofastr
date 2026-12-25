@@ -1,6 +1,9 @@
 package style
 
 import (
+	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -109,11 +112,46 @@ func TestAllThemeOverridesCSSDeterministic(t *testing.T) {
 	th2 := DefaultTheme()
 	th2.Colors.Primary = Color{Name: "primary", Value: "#BBBBBB"}
 	_ = RegisterThemeOverride(th2)
+	// Another hash, the same declarations: only the class tells them apart.
+	same := th2.Clone()
+	same.Components = map[string]string{"density": "compact"}
+	_ = RegisterThemeOverride(same)
 	first := AllThemeOverridesCSS()
 	for i := range 20 {
 		if got := AllThemeOverridesCSS(); got != first {
 			t.Fatalf("non-deterministic at iter %d", i)
 		}
+	}
+}
+
+// gzip finds a repeat only within 32 KB, so copies must stand close and in one order.
+func TestThemeOverridesLineUpForGzip(t *testing.T) {
+	var pairs [][2]ThemeRef
+	for i := range 8 {
+		th := DefaultTheme()
+		th.Colors.Accent.Value = fmt.Sprintf("#12%02d56", i)
+		th.DarkColors = map[string]string{"border": "#111111", "border-strong": "#222222", "text": "#eeeeee"}
+		twin := th.Clone()
+		twin.DarkColors["text"] = "#dddddd"
+		pairs = append(pairs, [2]ThemeRef{RegisterThemeOverride(th), RegisterThemeOverride(twin)})
+	}
+	css := AllThemeOverridesCSS()
+	place := map[string]int{}
+	for i, m := range regexp.MustCompile(`(?m)^:root\.(cui-theme-[0-9a-f]+),$`).FindAllStringSubmatch(css, -1) {
+		place[m[1]] = i
+	}
+	for i, p := range pairs {
+		if a, b := place[p[0].Class()], place[p[1].Class()]; a-b != 1 && b-a != 1 {
+			t.Errorf("themes %d, alike but for one dark colour, stand at %d and %d", i, a, b)
+		}
+	}
+	base, rest, _ := strings.Cut(ThemeOverrideCSS("x", AllThemeOverrides()[pairs[0][0].Hash()]), "}")
+	_, light, _ := strings.Cut(rest, "@scope")
+	order := func(block string) []string {
+		return regexp.MustCompile(`--color-(?:border|border-strong|text):`).FindAllString(block, -1)
+	}
+	if b, l := order(base), order(light); len(b) != 3 || !slices.Equal(b, l) {
+		t.Errorf("the nearest-light block orders its tokens %v, the base block %v", l, b)
 	}
 }
 

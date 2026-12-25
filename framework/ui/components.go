@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	stdhtml "html"
 	"strconv"
@@ -318,14 +319,8 @@ func LinkButton(cfg LinkButtonConfig) render.HTML {
 	if cfg.Label == "" {
 		panic("ui: LinkButton requires Label")
 	}
-	if cfg.Href == "" {
-		panic("ui: LinkButton requires Href. Use Button for non-navigating actions")
-	}
-	if isUnsafeScheme(cfg.Href) {
-		panic("ui: LinkButton refuses unsafe Href scheme: " + cfg.Href)
-	}
-	if isCrossOriginAbsolute(cfg.Href) {
-		panic("ui: LinkButton refuses a protocol-relative Href — name the scheme (https://…) or keep the path root-relative: " + cfg.Href)
+	if err := CheckLinkButtonHref(cfg.Href); err != nil {
+		panic("ui: " + err.Error())
 	}
 	v := buttonVariant("LinkButton", cfg.Variant)
 	checkButtonSize("LinkButton", cfg.Size)
@@ -440,6 +435,20 @@ func stripURLControls(href string) string {
 		b.WriteByte(c)
 	}
 	return b.String()
+}
+
+// CheckLinkButtonHref returns the reason LinkButton panics on href, or nil.
+func CheckLinkButtonHref(href string) error {
+	switch {
+	case href == "":
+		return errors.New("LinkButton requires Href. Use Button for non-navigating actions")
+	case isUnsafeScheme(href):
+		return errors.New("LinkButton refuses unsafe Href scheme: " + href)
+	case isCrossOriginAbsolute(href):
+		return errors.New("LinkButton refuses a protocol-relative Href — name the scheme (https://…) or keep the path root-relative: " + href)
+	default:
+		return nil
+	}
 }
 
 func isUnsafeScheme(href string) bool {
@@ -1214,7 +1223,8 @@ func matchWordAt(text string, at int, words []string) string {
 }
 
 // SkipLinkConfig configures a skip-navigation link, shown on keyboard
-// focus; place it first inside <body>.
+// focus. Every page an App renders already starts with one to
+// #main-content, so set Target to somewhere else.
 type SkipLinkConfig struct {
 	Target string // the id to jump to; defaults to "main-content"
 	Text   string // the label; defaults to "Skip to main content" in Ctx's language

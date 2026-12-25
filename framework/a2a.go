@@ -108,7 +108,7 @@ func (a *App) resolveA2AStore() (a2a.Store, error) {
 	return a.a2aStore, nil
 }
 
-func (a *App) mountA2A() error {
+func (a *App) prepareA2A() (*a2a.Server, string, error) {
 	cfg := *a.a2aCfg
 	path := cfg.Path
 	if path == "" {
@@ -116,7 +116,7 @@ func (a *App) mountA2A() error {
 	}
 	store, err := a.resolveA2AStore()
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	srv, err := a2a.NewServer(a2a.Config{
 		Skills:         a.a2aSkills(),
@@ -131,11 +131,23 @@ func (a *App) mountA2A() error {
 		AllowedOrigins: cfg.AllowedOrigins,
 	})
 	if err != nil {
-		return fmt.Errorf("framework: WithA2A: %w", err)
+		return nil, "", fmt.Errorf("framework: WithA2A: %w", err)
 	}
+	return srv, path, nil
+}
+
+func (a *App) attachA2A(srv *a2a.Server, path string) {
 	a.a2a = srv
 	a.a2aPath = path
 	a.router.Post(path, refuseA2AEmbedGrant(srv))
+}
+
+func (a *App) mountA2A() error {
+	srv, path, err := a.prepareA2A()
+	if err != nil {
+		return err
+	}
+	a.attachA2A(srv, path)
 	return nil
 }
 

@@ -62,6 +62,8 @@ func diffPivotKeyChange(t *testing.T, table string) {
 	catalog.ExpectQuery("con.contype = 'p'").WillReturnRows(sqlmock.NewRows([]string{"table", "constraint", "column"}).
 		AddRow(0, "posts_pkey", "id").AddRow(1, "tags_pkey", "id"))
 	catalog.ExpectQuery("con.contype = 'f'").WillReturnRows(sqlmock.NewRows([]string{"table", "constraint", "schema", "current", "reference", "column", "key", "action"}))
+	catalog.ExpectQuery("JOIN pg_index i").WillReturnRows(sqlmock.NewRows([]string{"table", "name", "unique", "partial", "constraint", "column"}).
+		AddRow(0, "posts_pkey", true, false, false, "id").AddRow(1, "tags_pkey", true, false, false, "id"))
 	catalog.ExpectQuery("con.contype = 'p'").WillReturnRows(sqlmock.NewRows([]string{"table", "constraint", "column"}).
 		AddRow(0, "post_tags_pkey", "post_id").AddRow(0, "post_tags_pkey", "tag_id"))
 	catalog.ExpectQuery("con.contype = 'f'").WillReturnRows(sqlmock.NewRows([]string{"table", "constraint", "schema", "current", "reference", "column", "key", "action"}).

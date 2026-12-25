@@ -51,6 +51,22 @@ func TestOwnerScopedUniqueIndexWarns(t *testing.T) {
 	}
 }
 
+// An index needs no name. The warning then blamed a field with no name.
+func TestOwnerScopedUniqueIndexWithoutANameWarns(t *testing.T) {
+	decl := ownerUniqueEntity()
+	decl.Indices = []framework.Index{{Columns: []string{"email", "title"}, Unique: true}}
+	got := LintOwnerScopedUnique(appspec.AppSpec{Entities: []framework.EntityDeclaration{decl}})
+	if len(got) != 1 {
+		t.Fatalf("want 1 finding, got %+v", got)
+	}
+	msg := got[0].Message()
+	for _, want := range []string{"unique index on (email, title) leaves out user_id", "[user_id, email, title]"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("message should mention %q:\n%s", want, msg)
+		}
+	}
+}
+
 func TestOwnerScopedUniqueQuietCases(t *testing.T) {
 	cases := map[string]func(*framework.EntityDeclaration){
 		"composite with owner": func(d *framework.EntityDeclaration) {

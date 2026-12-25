@@ -276,6 +276,11 @@ type App struct {
 	docsDebugMounted  atomic.Bool
 	docsDebugHasLLMMD bool
 
+	routesFinalizedMu       sync.Mutex
+	routesFinalized         bool
+	routesFinalizedHasAPI   bool
+	routesFinalizedHasLLMMD bool
+
 	startHooks []func(ctx context.Context) error
 	appCtx     context.Context
 	appCancel  context.CancelFunc
@@ -2704,6 +2709,21 @@ func (a *App) logCSPReport(r *http.Request, rep handler.CSPReport) {
 }
 
 func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
+	a.routesFinalizedMu.Lock()
+	defer a.routesFinalizedMu.Unlock()
+	if a.routesFinalized {
+		return a.routesFinalizedHasAPI, a.routesFinalizedHasLLMMD, nil
+	}
+	var (
+		a2aSrv  *a2a.Server
+		a2aPath string
+	)
+	if a.a2aCfg != nil {
+		a2aSrv, a2aPath, err = a.prepareA2A()
+		if err != nil {
+			return false, false, err
+		}
+	}
 	hasAPI = len(a.Registry.All()) > 0
 	if hasAPI {
 		a.mountOpenAPIRoutes()
@@ -2711,10 +2731,8 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 	a.mountObservabilityRoutes()
 	hasLLMMD = a.MountLLMMDAndDebugRoutes()
 	a.mountMCPRoutes()
-	if a.a2aCfg != nil {
-		if err := a.mountA2A(); err != nil {
-			return hasAPI, hasLLMMD, err
-		}
+	if a2aSrv != nil {
+		a.attachA2A(a2aSrv, a2aPath)
 	}
 	a.mountWellKnownRoutes(hasAPI)
 	a.installAPIMissProblems()
@@ -2725,6 +2743,9 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 	a.registerHealthEndpoints()
 	a.checkLocaleRoutes()
 	a.validateMountables()
+	a.routesFinalized = true
+	a.routesFinalizedHasAPI = hasAPI
+	a.routesFinalizedHasLLMMD = hasLLMMD
 	return hasAPI, hasLLMMD, nil
 }
 

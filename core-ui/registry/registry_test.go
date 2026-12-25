@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
@@ -429,6 +430,12 @@ func TestScanSkipsInertTemplates(t *testing.T) {
 		{"template in a textarea", `<TEXTAREA><template></TEXTAREA><i data-cui-comp="c"></i>`, "c", ""},
 		{"end tag in a held comment", `<template><!-- </template> --><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i>`, "c", "a"},
 		{"unterminated comment", `<i data-cui-comp="c"></i><!-- <template>`, "c", ""},
+		{"empty comment", `<!--><template><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"held empty comment", `<template><!--><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"empty comment with a dash", `<!---><template><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"held empty comment with a dash", `<template><!---><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"comment closed by --!>", `<!-- x --!><template><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"held comment closed by --!>", `<template><!-- x --!><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := strings.Join(Scan(c.html), ","); got != c.want {
@@ -515,5 +522,20 @@ func TestIsolateForTestHidesAndRestoresDataBlocks(t *testing.T) {
 	})
 	if got := DataBlocksHTML(); !strings.Contains(got, "gofastr-outer") || strings.Contains(got, "gofastr-inner") {
 		t.Fatalf("after restore: %s", got)
+	}
+}
+
+func TestTemplateScanIsLinearInComments(t *testing.T) {
+	for name, comment := range map[string]string{
+		"closed":     "<!-- a -->",
+		"closed --!": "<!-- a --!>",
+		"dashes":     "<!-- a - - -- b -->",
+	} {
+		page := "<template></template>" + strings.Repeat(comment+"<p>text</p>", 60000)
+		start := time.Now()
+		ScanSplit(page)
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("%s: 60000 comments took %v, want well under 2s", name, took)
+		}
 	}
 }

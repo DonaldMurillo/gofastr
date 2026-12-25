@@ -45,25 +45,24 @@ func checkGeneratedPivotDeclarations(ordered []*entity.Entity, all map[string]*e
 	return nil
 }
 
-func checkLivePivotConstraints(ctx context.Context, database queryer, spec pivotSpec, all map[string]*entity.Entity, dialect Dialect) error {
+func checkLivePivotConstraints(ctx context.Context, database queryer, spec pivotSpec, dialect Dialect) ([]liveFK, error) {
 	keys, err := readLiveKeysQ(ctx, database, []string{spec.Safe}, dialect)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !sameColumnSet(keys[spec.Safe].cols, slices.Sorted(maps.Keys(spec.Cols))) {
-		return fmt.Errorf("pivot table %q: composite primary key drifted; migrate the pivot explicitly", spec.Safe)
+	if !sameColumnSet(uncutKey(spec.links, keys[spec.Safe].cols, dialect), slices.Sorted(maps.Keys(spec.Cols))) {
+		return nil, fmt.Errorf("pivot table %q: composite primary key drifted; migrate the pivot explicitly", spec.Safe)
 	}
 	foreignKeys, err := readLiveForeignKeysQ(ctx, database, []string{spec.Safe}, dialect)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	canonicalRefTables(foreignKeys, all, dialect)
-	return spec.checkKeys(foreignKeys[spec.Safe])
+	return foreignKeys[spec.Safe], spec.checkKeys(foreignKeys[spec.Safe], dialect)
 }
 
-func (spec pivotSpec) checkKeys(fks []liveFK) error {
+func (spec pivotSpec) checkKeys(fks []liveFK, dialect Dialect) error {
 	for _, expected := range spec.fks {
-		if !slices.ContainsFunc(fks, func(actual liveFK) bool { return sameForeignKey(actual, expected) }) {
+		if !slices.ContainsFunc(expected.liveOnes(spec.links, fks, dialect), func(actual liveFK) bool { return sameForeignKey(actual, expected) }) {
 			return fmt.Errorf("pivot table %q: cascading foreign key for %v drifted; migrate the pivot explicitly", spec.Safe, expected.cols)
 		}
 	}

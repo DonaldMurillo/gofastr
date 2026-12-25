@@ -62,6 +62,11 @@ invariants:
     enforced_by:
       - test: framework/ui.TestLinkButtonRefusesUnsafeSchemes
       - test: framework/ui.TestLinkButtonRejectsControlByteScheme
+  - id: link-button-href-has-one-check
+    rule: CheckLinkButtonHref returns the reason LinkButton panics on an Href, and nil for every other one, and the app-spec load asks it for a link_button, a hero's two actions and a pricing plan's action, so no spec it passes panics a page on one of those links.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestRenderPanicParity
+      - test: framework/ui.TestLinkButtonRefusesUnsafeSchemes
   - id: content-links-degrade-to-inert
     rule: Link and Tag render an Href the anchor policy refuses as an inert link instead of panicking.
     enforced_by:

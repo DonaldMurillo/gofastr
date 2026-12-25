@@ -13,6 +13,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 // liveFK is one foreign key as the database records it.
@@ -67,7 +68,7 @@ func refIsTable(fk liveFK, table string, dialect Dialect) bool {
 	if dialect != DialectPostgres {
 		return strings.EqualFold(tableBase(fk.refTable), name)
 	}
-	if !strings.EqualFold(tableBase(fk.refTable), pgIdentCut(name)) {
+	if !asciicase.EqualFold(pgIdentCut(tableBase(fk.refTable)), pgIdentCut(name)) {
 		return false
 	}
 	if schema == "" {
@@ -247,23 +248,6 @@ type fkDiffEnv struct {
 	indexed         map[string]map[string]bool
 }
 
-// renamesApplied maps each column a rename hint renames (lower case) to its
-// new name.
-func renamesApplied(ent *entity.Entity, live map[string]string) map[string]string {
-	out := map[string]string{}
-	for _, oldName := range slices.Sorted(maps.Keys(ent.Config.Renames)) {
-		newName := ent.Config.Renames[oldName]
-		if !hasColumns(live, []string{oldName}) {
-			continue
-		}
-		if _, ok := declaredField(ent, newName); !ok {
-			continue
-		}
-		out[strings.ToLower(oldName)] = newName
-	}
-	return out
-}
-
 func entityForTable(all map[string]*entity.Entity, table string) *entity.Entity {
 	for _, name := range slices.Sorted(maps.Keys(all)) {
 		if e := all[name]; !e.Config.Unmanaged && strings.EqualFold(e.GetTable(), table) {
@@ -281,7 +265,7 @@ func foreignKeyChanges(ent *entity.Entity, all map[string]*entity.Entity, dialec
 	if err != nil {
 		return nil, false, err
 	}
-	missing, stale := foreignKeyDifference(declared, liveForeignKeys(ent, all, env, declared, renameNewByOld))
+	missing, stale := foreignKeyDifference(declared, liveForeignKeys(ent, all, env, declared, renameNewByOld, dialect))
 	if len(missing) == 0 && len(stale) == 0 {
 		return nil, false, nil
 	}
@@ -321,18 +305,18 @@ func foreignKeyChanges(ent *entity.Entity, all map[string]*entity.Entity, dialec
 // liveForeignKeys lists the foreign keys of ent's table under the names its
 // columns and the tables it references will have. A key onto a table whose
 // key changes counts as the declared one, which that change re-adds.
-func liveForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, env *fkDiffEnv, declared []declaredFK, renameNewByOld map[string]string) []liveFK {
+func liveForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, env *fkDiffEnv, declared []declaredFK, renameNewByOld map[string]string, dialect Dialect) []liveFK {
 	var live []liveFK
 	for _, fk := range lookupFKsCase(env.fks, ent.GetTable()) {
-		fk.cols = renamedColumns(fk.cols, renameNewByOld)
-		if ref := entityForTable(all, fk.refTable); ref != nil {
-			fk.refCols = renamedColumns(fk.refCols, renamesApplied(ref, lookupTableCols(env.tables, ref.GetTable())))
-		}
+		fk = env.renamedKey(fk, all, renameNewByOld)
 		old, ok := env.keyChanged[strings.ToLower(fk.refTable)]
 		if ok && sameColumnSet(fk.refCols, old) && slices.ContainsFunc(declared, func(d declaredFK) bool {
 			return strings.EqualFold(d.refTable, fk.refTable) && sameColumnSet(d.cols, fk.cols)
 		}) {
 			continue
+		}
+		for _, d := range declared {
+			fk = d.named(fk, dialect)
 		}
 		live = append(live, fk)
 	}
@@ -383,7 +367,7 @@ func declareForeignKey(ent *entity.Entity, qtable string, d declaredFK, name str
 		from = append(from, describeFK(l.cols, l.refTable, l.refCols))
 	}
 	add, down := addForeignKeySQL(qtable, name, d.clause(DialectPostgres))
-	summary := addForeignKeySummary(ent, d)
+	summary := addForeignKeySummary(ent.GetName(), d)
 	if len(from) > 0 {
 		summary = fmt.Sprintf("%s: change foreign key %s → %s", ent.GetName(), strings.Join(from, ", "), d.describe())
 		down = ""
@@ -401,8 +385,8 @@ func dropForeignKeySQL(qtable, name string) string {
 	return fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s", ddlIdent(qtable), query.QuoteIdent(name))
 }
 
-func addForeignKeySummary(ent *entity.Entity, fk declaredFK) string {
-	return fmt.Sprintf("%s: add foreign key %s", ent.GetName(), fk.describe())
+func addForeignKeySummary(name string, fk declaredFK) string {
+	return fmt.Sprintf("%s: add foreign key %s", name, fk.describe())
 }
 
 func (fk declaredFK) describe() string {
@@ -411,6 +395,106 @@ func (fk declaredFK) describe() string {
 		s += " ON DELETE " + string(fk.onDelete)
 	}
 	return s
+}
+
+func (env *fkDiffEnv) retypedKeyChanges(all map[string]*entity.Entity, dialect Dialect) error {
+	if dialect != DialectPostgres {
+		return nil
+	}
+	for _, child := range slices.Sorted(maps.Keys(env.fks)) {
+		ent := entityForTable(all, child)
+		if ent == nil {
+			continue
+		}
+		qchild, err := query.SafeIdent(ent.GetTable())
+		if err != nil {
+			return fmt.Errorf("invalid table name %q: %w", child, err)
+		}
+		declared, err := declaredForeignKeys(ent, all)
+		if err != nil {
+			return err
+		}
+		renames := renamesApplied(ent, uncutLiveColumns(ent, env.tables[child], DialectPostgres))
+		for _, fk := range env.fks[child] {
+			if env.releaseRetyped(ent.GetName(), qchild, fk, all) {
+				env.restoreKey(ent, qchild, fk, declared, all, renames)
+			}
+		}
+	}
+	return nil
+}
+
+func (env *fkDiffEnv) releaseRetyped(name, qchild string, fk liveFK, all map[string]*entity.Entity) bool {
+	parent := entityForTable(all, fk.refTable)
+	if parent == nil || !retypesUnder(parent, all, env.tables[parent.GetTable()], fk.refCols) {
+		return false
+	}
+	was := fk.asDeclared()
+	back, _ := addForeignKeySQL(qchild, "", was.clause(DialectPostgres))
+	env.dropped = append(env.dropped, SchemaChange{
+		Summary: fmt.Sprintf("%s: release foreign key %s", name, was.describe()),
+		SQL:     dropForeignKeySQL(qchild, fk.name),
+		Down:    back,
+	})
+	return true
+}
+
+func (env *fkDiffEnv) releasePivotKeys(table string, fks []liveFK, all map[string]*entity.Entity, dialect Dialect) {
+	if dialect != DialectPostgres {
+		return
+	}
+	canonicalRefTables(map[string][]liveFK{table: fks}, all, dialect)
+	for _, fk := range fks {
+		env.releaseRetyped(table, table, fk, all)
+	}
+}
+
+func (env *fkDiffEnv) restoreKey(ent *entity.Entity, qchild string, fk liveFK, declared []declaredFK, all map[string]*entity.Entity, renames map[string]string) {
+	if _, rekeyed := env.keyChanged[strings.ToLower(fk.refTable)]; rekeyed {
+		return
+	}
+	fk = env.renamedKey(fk, all, renames)
+	i := slices.IndexFunc(declared, func(d declaredFK) bool { return sameForeignKey(fk, d) })
+	if i < 0 {
+		return
+	}
+	add, _ := addForeignKeySQL(qchild, "", declared[i].clause(DialectPostgres))
+	env.deferred = append(env.deferred, SchemaChange{
+		Summary: fmt.Sprintf("%s: restore foreign key %s", ent.GetName(), declared[i].describe()),
+		SQL:     add,
+		Down:    dropForeignKeysOntoSQL(qchild, declared[i]),
+	})
+}
+
+func (l liveFK) asDeclared() declaredFK {
+	return declaredFK{cols: l.cols, refTable: l.refTable, refCols: l.refCols, onDelete: entity.OnDeleteAction(l.onDelete)}
+}
+
+func (env *fkDiffEnv) renamedKey(fk liveFK, all map[string]*entity.Entity, renames map[string]string) liveFK {
+	fk.cols = renamedColumns(fk.cols, renames)
+	fk.refCols = env.renamedCols(fk.refTable, fk.refCols, all)
+	return fk
+}
+
+func (env *fkDiffEnv) renamedCols(table string, cols []string, all map[string]*entity.Entity) []string {
+	ent := entityForTable(all, table)
+	if ent == nil {
+		return cols
+	}
+	return renamedColumns(cols, renamesApplied(ent, lookupTableCols(env.tables, table)))
+}
+
+func retypesUnder(ent *entity.Entity, all map[string]*entity.Entity, live map[string]string, cols []string) bool {
+	live = uncutLiveColumns(ent, live, DialectPostgres)
+	family := func(t string) string { return typeFamily(canonicalType(t, DialectPostgres)) }
+	for i, name := range renamedColumns(cols, renamesApplied(ent, live)) {
+		f, ok := declaredField(ent, name)
+		was := lookupStringCase(live, cols[i])
+		if ok && was != "" && f.RawType == "" && family(was) != family(columnSQLType(ent, f, all, DialectPostgres)) {
+			return true
+		}
+	}
+	return false
 }
 
 func inCircle(ent *entity.Entity, fk declaredFK, all map[string]*entity.Entity) bool {
@@ -449,7 +533,7 @@ func circleForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, dialec
 	for _, fk := range fks {
 		if inCircle(ent, fk, all) {
 			up, down := addForeignKeySQL(table, circleKeyName(table, fk.cols, names), fk.clause(dialect))
-			out = append(out, SchemaChange{Summary: addForeignKeySummary(ent, fk), SQL: up, Down: down})
+			out = append(out, SchemaChange{Summary: addForeignKeySummary(ent.GetName(), fk), SQL: up, Down: down})
 		}
 	}
 	return out, nil
@@ -543,10 +627,10 @@ type incomingFKs struct {
 func fkKeepKey(table string, cols []string) string {
 	low := make([]string, len(cols))
 	for i, c := range cols {
-		low[i] = pgIdentCut(strings.ToLower(strings.Trim(strings.TrimSpace(c), `"`)))
+		low[i] = pgIdentCut(asciicase.Lower(strings.Trim(strings.TrimSpace(c), `"`)))
 	}
 	slices.Sort(low)
-	parts := strings.Split(strings.ToLower(table), ".")
+	parts := strings.Split(asciicase.Lower(table), ".")
 	for i, part := range parts {
 		parts[i] = pgIdentCut(part)
 	}
@@ -568,16 +652,20 @@ func recordedReferencesOnto(dialect Dialect, tableDDL map[string]string, table s
 			if !refersTo(dialect, name, unquoteDDLIdent(m[1]), table) {
 				continue
 			}
-			var cols []string
-			for _, c := range strings.Split(m[2], ",") {
-				if c = strings.Trim(strings.TrimSpace(c), `"`); c != "" {
-					cols = append(cols, c)
-				}
-			}
-			out[name] = append(out[name], cols)
+			out[name] = append(out[name], splitKeyColumns(m[2]))
 		}
 	}
 	return out
+}
+
+func splitKeyColumns(list string) []string {
+	var cols []string
+	for _, c := range strings.Split(list, ",") {
+		if c = strings.Trim(strings.TrimSpace(c), `"`); c != "" {
+			cols = append(cols, c)
+		}
+	}
+	return cols
 }
 
 // incomingForeignKeys lists the declared foreign keys onto ent held by the
@@ -603,6 +691,7 @@ func incomingForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, tabl
 		if err != nil {
 			return incomingFKs{}, err
 		}
+		cols = uncutLiveColumns(spec.links, cols, DialectPostgres)
 		fks := slices.DeleteFunc(slices.Clone(spec.fks), func(fk declaredFK) bool { return !hasColumns(cols, fk.cols) })
 		if err := in.add(rel.Through, rel.Through, ent, cols, nil, fks, func(declaredFK) bool { return false }); err != nil {
 			return incomingFKs{}, err
@@ -619,10 +708,19 @@ func (in *incomingFKs) ofEntity(holder, ent *entity.Entity, all map[string]*enti
 	if err != nil {
 		return err
 	}
-	return in.add(holder.GetName(), holder.GetTable(), ent, cols, oldNames(renamesApplied(holder, cols)), fks,
+	cols = uncutLiveColumns(holder, cols, DialectPostgres)
+	renames := renamesApplied(holder, cols)
+	ready := maps.Clone(cols)
+	maps.DeleteFunc(ready, func(c, _ string) bool {
+		_, moves := renames[strings.ToLower(c)]
+		return moves || retypesUnder(holder, all, cols, []string{c})
+	})
+	return in.add(holder.GetName(), holder.GetTable(), ent, ready, oldNames(renames), fks,
 		func(fk declaredFK) bool { return inCircle(holder, fk, all) })
 }
 
+// add records those of fks, held by table, that reference ent; cols are the
+// columns table holds as the relations need them.
 func (in *incomingFKs) add(holder, table string, ent *entity.Entity, cols, oldNames map[string]string, fks []declaredFK, circle func(declaredFK) bool) error {
 	qchild, err := query.SafeIdent(table)
 	if err != nil {

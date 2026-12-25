@@ -9,37 +9,47 @@ import (
 	"os"
 )
 
-const historyFirstWindow = 1 << 20
+const (
+	historyFirstWindow = 1 << 20
+	historyLineLimit   = 1 << 20
+)
 
-func tailFile(ctx context.Context, path string, maxLines int, limit int64, keep func(map[string]any) bool) (entries []map[string]any, cut bool, err error) {
+// unread says what a search of the file left out: entries before its window,
+// and lines over historyLineLimit.
+type unread struct{ older, overlong bool }
+
+func tailFile(ctx context.Context, path string, maxLines int, limit int64, keep func(map[string]any) bool) (entries []map[string]any, left unread, err error) {
 	for window := min(historyFirstWindow, limit); ; window = min(window*4, limit) {
-		entries, whole, err := tailFileWithWindow(ctx, path, maxLines, window, keep)
-		if err != nil || whole || len(entries) == maxLines {
-			return entries, false, err
+		if err := ctx.Err(); err != nil {
+			return nil, unread{}, err
 		}
-		if window == limit {
-			return entries, true, nil
+		entries, left, err = tailFileWithWindow(ctx, path, maxLines, window, keep)
+		if err != nil || !left.older || len(entries) == maxLines || window == limit {
+			return entries, left, err
 		}
 	}
 }
 
-func tailFileWithWindow(ctx context.Context, path string, maxLines int, window int64, keep func(map[string]any) bool) (entries []map[string]any, whole bool, err error) {
+func tailFileWithWindow(ctx context.Context, path string, maxLines int, window int64, keep func(map[string]any) bool) (entries []map[string]any, left unread, err error) {
 	f, offset, err := openTail(path, window)
 	if f == nil {
-		return nil, true, err
+		return nil, unread{}, err
 	}
 	defer f.Close()
 
+	left.older = offset > 0
 	rd := bufio.NewReaderSize(f, 64*1024)
 	if offset > 0 {
-		_, err = readLineCapped(rd, 0)
+		_, _, err = readLineCapped(rd, 0)
 	}
 	for err == nil {
 		if err := ctx.Err(); err != nil {
-			return nil, false, err
+			return nil, unread{}, err
 		}
 		var line []byte
-		line, err = readLineCapped(rd, 1<<20)
+		var over bool
+		line, over, err = readLineCapped(rd, historyLineLimit)
+		left.overlong = left.overlong || over
 		if m := decodeLogEntry(line); m != nil && keep(m) {
 			if len(entries) == maxLines {
 				entries = entries[1:]
@@ -48,9 +58,9 @@ func tailFileWithWindow(ctx context.Context, path string, maxLines int, window i
 		}
 	}
 	if err != io.EOF {
-		return nil, false, fmt.Errorf("log: tail scan %s: %w", path, err)
+		return nil, unread{}, fmt.Errorf("log: tail scan %s: %w", path, err)
 	}
-	return entries, offset == 0, nil
+	return entries, left, nil
 }
 
 func openTail(path string, window int64) (*os.File, int64, error) {
@@ -77,9 +87,8 @@ func openTail(path string, window int64) (*os.File, int64, error) {
 	return f, offset, nil
 }
 
-func readLineCapped(rd *bufio.Reader, limit int) ([]byte, error) {
-	var buf []byte
-	over := false
+// readLineCapped reads one line, or reports over in place of a line longer than limit.
+func readLineCapped(rd *bufio.Reader, limit int) (buf []byte, over bool, _ error) {
 	for {
 		chunk, err := rd.ReadSlice('\n')
 		if !over {
@@ -92,16 +101,13 @@ func readLineCapped(rd *bufio.Reader, limit int) ([]byte, error) {
 		if err == bufio.ErrBufferFull {
 			continue
 		}
-		if over {
-			return nil, err
-		}
 		buf = bytes.TrimSuffix(buf, []byte{'\n'})
-		if len(buf) > limit {
-			return nil, err
+		if over || len(buf) > limit {
+			return nil, true, err
 		}
 		if err == io.EOF && len(buf) == 0 {
-			return nil, io.EOF
+			return nil, false, io.EOF
 		}
-		return buf, err
+		return buf, false, err
 	}
 }

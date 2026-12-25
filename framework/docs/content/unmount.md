@@ -103,7 +103,10 @@ and deletes the copy.
 Remount refuses when the copy changed since unmount wrote it and names
 each changed file: edited, added or deleted. `--force` deletes the copy
 anyway, and your changes with it. It also refuses when the gofastr version
-your go.mod requires no longer has the package. A copy you already
+your go.mod requires no longer has the package, and when a file that
+names the copy's import path does not parse: its import cannot be
+rewired, so fix that file first. Unmount refuses such a file too, by the
+framework's import path. A copy you already
 deleted holds nothing to lose: remount rewires the imports back and drops
 the entry without `--force`.
 

@@ -30,23 +30,35 @@ func TestAppSpecScalarHelpers(t *testing.T) {
 	if boolValue(nil) || boolValue(lst()) {
 		t.Fatal("boolValue non-scalar")
 	}
-	// intValue
-	if intValue(sc(int64(5))) != 5 || intValue(sc(float64(3.9))) != 3 {
-		t.Fatal("intValue numeric")
-	}
-	if intValue(sc("x")) != 0 || intValue(nil) != 0 {
-		t.Fatal("intValue non-numeric")
-	}
-	// floatValue
-	if floatValue(sc(int64(2))) != 2 || floatValue(sc(float64(1.5))) != 1.5 {
-		t.Fatal("floatValue numeric")
-	}
-	if floatValue(sc("x")) != 0 || floatValue(nil) != 0 {
-		t.Fatal("floatValue non-numeric")
-	}
 	// scalarValue
 	if scalarValue(sc("hi")) != "hi" || scalarValue(lst()) != nil {
 		t.Fatal("scalarValue")
+	}
+}
+
+func TestAppSpecNumberHelpers(t *testing.T) {
+	numbers := map[string]*coreyaml.Node{"int": sc(int64(5)), "float": sc(1.5), "word": sc("x")}
+	// intValue
+	if n, err := intValue(numbers, "int", "c"); n != 5 || err != nil {
+		t.Fatalf("intValue int = %d, %v", n, err)
+	}
+	if n, err := intValue(numbers, "absent", "c"); n != 0 || err != nil {
+		t.Fatalf("intValue absent = %d, %v", n, err)
+	}
+	for _, key := range []string{"float", "word"} {
+		if n, err := intValue(numbers, key, "c"); err == nil {
+			t.Fatalf("intValue %s = %d, want an error", key, n)
+		}
+	}
+	// floatValue
+	if n, err := floatValue(numbers, "float", "c"); err != nil || n == nil || *n != 1.5 {
+		t.Fatalf("floatValue float = %v, %v", n, err)
+	}
+	if n, err := floatValue(numbers, "absent", "c"); n != nil || err != nil {
+		t.Fatalf("floatValue absent = %v, %v", n, err)
+	}
+	if n, err := floatValue(numbers, "word", "c"); err == nil {
+		t.Fatalf("floatValue word = %v, want an error", n)
 	}
 }
 

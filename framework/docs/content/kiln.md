@@ -14,6 +14,21 @@ kiln agent -p "build a small issue tracker"
 kiln serve --agent auto
 ```
 
+One running Kiln at a time can use a journal. While `kiln serve`, `kiln mcp`,
+`kiln acp` or `kiln agent` has it open, it holds a lock on
+`.kiln.session.jsonl.lock`, and a second one on the same file exits with an
+error. Stop the first, or give the second its own file with
+`--journal other.jsonl`. `kiln freeze` only reads, so it works while a Kiln
+runs. The lock ends with the process, also when it is killed; the empty
+`.lock` file stays and can be ignored by Git along with the journal.
+
+Kiln listens before it says it is ready. If the port is taken, `kiln serve`
+exits with code 1: pass another `--addr`. `kiln mcp` and `kiln acp` keep
+working over stdio and log that the HTTP server and the panel are off. An
+agent set with `--agent` works over HTTP, so it does not start when the port
+is taken or `--no-http` is set. An `--addr` that is not `host:port`, an empty
+one included, exits with code 2 in every mode.
+
 Default bind: `127.0.0.1:8765` (loopback-only). Important routes:
 - `GET /kiln/world` / `GET /kiln/status` — current redacted world IR and status
 - `POST /kiln/tool/<name>` — JSON authoring tool dispatch
@@ -35,6 +50,39 @@ Agents mutate the app through Kiln's typed tools rather than editing files direc
 - **Pages & behavior:** `add_page`, `update_page_element` (optimistic version checks), `delete_page`, `add_hook`, `delete_hook`, `add_route`, `delete_route`. Page nodes use `framework/ui` component kinds and reject `class`, `style`, and `on*` props.
 - **Plans & undo:** `propose_plan`, `approve_plan`, `reject_plan`, `undo`, `reset_session`. Destructive deletes and `update_entity` require a single-use approved plan (enforced at both call time and journal replay). `undo` truncates the journal and deterministically rebuilds the preview DB from seeds.
 
+An edit takes the preview database to the tables a reload would create and
+keeps the rows, those created through the preview's API included. Changing
+an entity's `table` moves its rows, changing a field's type converts the
+column, and removing a relation, or the entity it names, removes the foreign
+key. If the rows do not fit the new tables, for example because two rows
+repeat a value the edit makes unique, Kiln refuses the edit, leaves every
+table as it was, and answers with a `validation` error that names the table
+and column to change. A field made required, or a required field added while
+some row has no value for it, does not become `NOT NULL` in the preview
+database until the next reload; the API checks it at once. A relation also
+gets no foreign key until then while some row names a record that does not
+exist, so that row can still be saved. The package that does this is
+`kiln/db`: `Converge` compares the entities before and after an edit, and
+`DeferDanglingRelations` leaves out a relation whose entity the world does
+not have yet. `MainName` gives a table or index name without a leading
+`main.` and refuses one the preview database cannot hold.
+
+`add_entity`, `update_entity`, `add_field` and `delete_field` check the
+entity an edit would leave before they apply it. An entity the runtime would
+refuse is answered with a `validation` error, or a `conflict` when two names
+collide, that names the part to change and says what is allowed: for example
+a field type the runtime does not have, an enum without `values`, a default
+its own field would refuse, a `pattern` that is not a regular expression, a
+table name with a space in it, a relation that names no entity, an index with
+no columns, or `search_fields`, `cursor_field` or an index naming a field the
+entity does not have, which includes a field `delete_field` is asked to
+remove. A clash with another entity or with the rows is answered the same way,
+for example an index named like a table, a `many_to_many` whose `through` is an
+entity's table without the key columns, or an `id` made an int while rows hold
+text ids.
+`EntityConfig` in `kiln/render` is what the tools read an entity with: it
+returns the `framework.EntityConfig` a world entity becomes.
+
 `add_route` rejects a numeric `respond_json` status that is not an integer
 from 200 to 999 after JSON decoding. If decoding rounds a number to an integer,
 Kiln uses that integer both when adding the route and when serving it. For
@@ -45,8 +93,8 @@ expressions when a request runs the route.
 
 ## API prefix and hook points
 
-`kiln/world` exports the two rules the world applies to `api_prefix` and
-to hooks, so a tool that reads a world spells them the same way:
+`kiln/world` exports the rules the world applies to `api_prefix`, to hooks
+and to page blocks, so a tool that reads a world spells them the same way:
 
 - `world.CleanAPIPrefix(prefix)` returns the prefix as the app mounts
   entity CRUD, without the leading slash: `v1//api`, `/v1/api/` and
@@ -60,6 +108,11 @@ to hooks, so a tool that reads a world spells them the same way:
   lists the same names in lifecycle order, and the app spec's hook check
   reads the same table, so a hook that freezes is one `gofastr generate
   app` accepts.
+- `world.BlockPropNames` maps each design-system kind to the props the
+  preview draws and the names each answers to; the first name set wins.
+  `world.BlockProps(node)` returns a node's props under those keys, and
+  `world.BlockKind(kind)` returns the spelling the map is keyed by. The
+  preview and `kiln freeze` both read them.
 
 ## Graduating to owned Go
 
@@ -74,10 +127,13 @@ cd app && go test ./...
 ```
 
 Notes on freezing:
+- `--diff` lists everything the journal changed: entities, pages, navigation, theme, hooks, routes, endpoints, seeds, middleware, plugins, helpers and plans, and the names of the changed `app` settings without their values, because `db_url` and the admin settings can hold a password. Control characters from the journal print as `%xx`, so a field default cannot clear or move the terminal it is read on.
+- `--dir` names the directory to write; the default is `build`. An argument that belongs to no flag, as in `kiln freeze myapp`, ends any `kiln` command but `agent` with exit code 2 and changes nothing.
 - Credentialed database URLs are replaced with `${DATABASE_URL}` rather than written into `gofastr.yml`.
 - `app.json_case` must be camelCase (or empty) to freeze for generated clients.
 - Freeze reports map keys with control or invisible characters or invalid UTF-8 before writing any files. Rename the key in the Kiln world and run freeze again.
 - Freeze quotes keys with YAML punctuation such as `:` or `#` so the parser reads the original key.
+- A page block keeps what `gofastr.yml` can hold, whichever name the page used for a prop (`title` or `heading` on a card, `text` or `description` on a callout). Freeze prints a warning for each part it cannot hold, such as a card's `href` or a callout's children, with the page and block it was on. `world.json` keeps those parts; add them in the generated Go.
 - Declarative hooks and entity endpoints graduate as owned Go handler stubs to implement in your generated app.
 
 ## Security boundary

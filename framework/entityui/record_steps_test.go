@@ -3,6 +3,8 @@ package entityui
 import (
 	"context"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -161,6 +163,30 @@ func TestDrawerStepsKeepListConfig(t *testing.T) {
 		prev, next, ok := drawerSteps(t, x, a, "a3", tc.origin)
 		if !ok || prev != "" || next != "/rec/invoices/a1" {
 			t.Errorf("%s: steps = %q, %q (drawn %v), want \"\", /rec/invoices/a1", tc.name, prev, next, ok)
+		}
+	}
+}
+
+// A sort the columns menu has since hidden is ignored by the list, and
+// the drawer went on stepping by it, so Next was not the row below.
+func TestDrawerStepsFollowTheColumnsMenu(t *testing.T) {
+	columnsList := func(u *UI) *ListBuilder { return u.List("invoices").Base("/rec/invoices").ColumnsMenu() }
+	rowRe := regexp.MustCompile(`href="(/rec/invoices/a\d)"`)
+	for _, query := range []string{"?sort=status&dir=desc", "?sort=status&dir=desc&cols=number"} {
+		x, a := stepWorld(t, columnsList)
+		rows := []string{""}
+		for _, m := range rowRe.FindAllStringSubmatch(listHTML(t, columnsList(x.ui), x.userCtx("/rec/invoices", query, "u1")), -1) {
+			rows = append(rows, m[1])
+		}
+		rows = append(slices.Compact(rows), "")
+		if len(rows) != 5 {
+			t.Fatalf("%s: the list shows %q, want three rows", query, rows)
+		}
+		for i, row := range rows[1:4] {
+			prev, next, ok := drawerSteps(t, x, a, strings.TrimPrefix(row, "/rec/invoices/"), "/rec/invoices"+query)
+			if !ok || prev != rows[i] || next != rows[i+2] {
+				t.Errorf("%s: the list shows %q; %s steps = %q, %q (drawn %v), want %q, %q", query, rows[1:4], row, prev, next, ok, rows[i], rows[i+2])
+			}
 		}
 	}
 }

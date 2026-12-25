@@ -15,12 +15,14 @@ ta.Post("/invoices", body).AssertStatus(t, http.StatusCreated)
 
 Every API route and screen a harness request reaches, a refused request included, is written to `.gofastr/semantic-coverage.json`, which `gofastr verify` reads for its route checks (`GOFASTR1101`); see [Semantic coverage](contracts.md#semantic-coverage).
 
-When an app registers lifecycle batteries that need `OnStart` / `OnStop` in `httptest` (such as `battery/sitesearch` building its index in `OnStart`), call `framework.TestHandler(t, app)` instead of `app.Router()` directly. It runs `InitPlugins()`, `Batteries.StartAll(t.Context())`, registers `t.Cleanup` to call `Batteries.StopAll`, wires `RecordSemanticCoverage`, and returns the test-wrapped `http.Handler` (you can also read the wrapped handler off an existing `*TestApp` via `ta.Handler()`):
+Callers that need lifecycle batteries (`OnStart` / `OnStop`, such as `battery/sitesearch` building its index in `OnStart`) or finalized framework routes (`/.well-known/*`, `/healthz`, `/readyz`, `/openapi.json`, `/mcp`, `/a2a`, `/api/llm.md`) must use `framework.TestHandler(t, app)` instead of `app.Router()` directly. It runs `InitPlugins()`, finalizes framework routes, starts `Batteries.StartAll(t.Context())`, registers `t.Cleanup` to call `Batteries.StopAll`, wires `RecordSemanticCoverage`, and returns the test-wrapped `http.Handler`:
 
 ```go
 srv := httptest.NewServer(framework.TestHandler(t, app))
 defer srv.Close()
 ```
+
+To read the wrapped `http.Handler` off an existing `*TestApp`, call `ta.Handler()`. It only returns the handler already built by `TestHarness` and performs no additional initialization, battery startup, or route finalization.
 
 Built-in test guards active automatically in Go test binaries:
 - **Render panics fail tests loudly:** any component or layout panic fails `t` (and plain UI host requests return `500` in test binaries) even if a production error boundary would fall back gracefully. For tests deliberately asserting production recovery, wrap the handler with `testkit.AllowRenderPanics(t, handler)`.

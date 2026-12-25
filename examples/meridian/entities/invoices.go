@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=3304c625096abbd3
+//gofastr:generated generator=app kind=scaffold version=dev sum=dd8c27d759314a22
 
 package entities
 
@@ -75,9 +75,9 @@ var (
 	InvoicesNumber     = framework.NewStringColumn("number")
 	InvoicesAmount     = framework.NewFloatColumn("amount")
 	InvoicesStatus     = framework.NewEnumColumn[InvoicesStatusValue]("status")
-	InvoicesIssuedOn   = framework.NewTimestampColumn("issued_on")
-	InvoicesDueOn      = framework.NewTimestampColumn("due_on")
-	InvoicesPaidOn     = framework.NewTimestampColumn("paid_on")
+	InvoicesIssuedOn   = framework.NewDateColumn("issued_on")
+	InvoicesDueOn      = framework.NewDateColumn("due_on")
+	InvoicesPaidOn     = framework.NewDateColumn("paid_on")
 	InvoicesUserId     = framework.NewStringColumn("user_id")
 )
 

@@ -100,8 +100,11 @@ type cliOp struct {
 	HeaderParams []cliOpParam
 	// BodyKind: "" (none), "json" (object with field flags + --json),
 	// "raw" (--json only), "binary" (--file).
-	BodyKind        string
-	BodyFields      []cliOpBodyField
+	BodyKind   string
+	BodyFields []cliOpBodyField
+	// NoFlagFields are the body fields only --json can set.
+	NoFlagFields    []cliOpBodyField
+	Download        bool
 	BodyContentType string
 	// BodyRequired mirrors requestBody.required: the runner refuses to
 	// send nothing.
@@ -542,11 +545,47 @@ func BuildOpenAPICLISpec(doc map[string]any, opts CliOptions, clientImport strin
 	if err != nil {
 		return spec, err
 	}
+	for i := range spec.Ops {
+		op := &spec.Ops[i]
+		if err = oaCheckBodyFields(doc, op); err != nil {
+			return spec, err
+		}
+		answer, _, _, _ := oaResponse(doc, op.node)
+		op.Download = answer == "binary"
+	}
 	spec.Binary = binary
 	spec.EnvPrefix = CLIEnvPrefix(binary)
 	spec.ClientImport = clientImport
 	spec.SelfClient = true
 	return spec, nil
+}
+
+func oaCheckBodyFields(doc map[string]any, op *cliOp) error {
+	if op.BodyKind != "json" {
+		return nil
+	}
+	schema, err := oaRequestSchema(doc, op.node)
+	if err != nil {
+		return err
+	}
+	if schema, err = oaResolve(doc, orEmpty(schema)); err != nil {
+		return err
+	}
+	props, _ := schema["properties"].(map[string]any)
+	names, _ := schema["required"].([]any)
+	for _, name := range slices.Sorted(maps.Keys(props)) {
+		prop, _ := props[name].(map[string]any)
+		if prop, err = oaResolve(doc, orEmpty(prop)); err != nil {
+			return err
+		}
+		required := prop["readOnly"] != true && slices.Contains(names, any(name))
+		if i := slices.IndexFunc(op.BodyFields, func(f cliOpBodyField) bool { return f.Wire == name }); i >= 0 {
+			op.BodyFields[i].Required = required
+		} else if !slices.ContainsFunc(op.PathParams, func(p cliOpParam) bool { return p.Name == name }) {
+			op.NoFlagFields = append(op.NoFlagFields, cliOpBodyField{Wire: name, Flag: oaKebab(name), Required: required})
+		}
+	}
+	return nil
 }
 
 type oaModelOptions struct {

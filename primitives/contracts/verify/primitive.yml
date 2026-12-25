@@ -93,6 +93,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/verifycmd.TestVerifyFixReportsPartialWritesOnFailure
       - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONFixFailureCarriesPartialWrites
+  - id: fixed-tree-is-vetted-again
+    rule: After --fix writes a file the vet stage runs again unless --no-vet is set, and when it fails verify exits 1 and names the files the fixes wrote, in text and in JSON.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyFixFailsWhenTheFixedTreeFailsVet
   - id: fix-says-what-it-cannot-fix
     rule: --fix warns for each --rule with no autofix and still fixes the others, and when nothing is fixed it says whether fixable findings sit outside the --changed files or none in scope has a fix.
     enforced_by:

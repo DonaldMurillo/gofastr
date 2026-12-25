@@ -43,6 +43,17 @@ invariants:
   - id: watcher-ends-before-run-returns
     rule: run waits for the agent watcher to return after cancelling its context and before the journal and database close, so no adapter process outlives kiln and a turn's closing note is journaled.
     judge: Does this change let run return, or close the journal or database, before the agent watcher goroutine has finished?
+  - id: ready-means-listening
+    rule: run listens on --addr before it logs that the runtime is ready or starts an agent. When it cannot listen, kiln serve exits 1, and kiln mcp and kiln acp go on over stdio after one log line that the HTTP server and panel are off. The banner's URLs and an agent's KILN_URL name the bound port, and no agent starts while this Kiln has no HTTP server, so none is sent to a server that is not this Kiln's.
+    enforced_by:
+      - test: cmd/kiln.TestBusyPortEndsServe
+      - test: cmd/kiln.TestBusyPortKeepsStdio
+      - test: cmd/kiln.TestRunHTTPNamesTheBoundPort
+      - test: cmd/kiln.TestNoHTTPStartsNoAgent
+  - id: addr-names-a-port
+    rule: An --addr that is not host:port with a known port, an empty one included, is a usage error with exit 2 in every mode, before the journal opens.
+    enforced_by:
+      - test: cmd/kiln.TestAddrThatNamesNoPortIsAUsageError
   - id: freeze-reads-without-healing
     rule: kiln freeze reads the journal with journal.ReadFile and never opens it for writing, so a torn tail that a running kiln serve is still appending is left as it is.
     enforced_by:
@@ -55,6 +66,20 @@ invariants:
     rule: kiln freeze --diff lists entities and pages in name order, so two summaries compare with diff(1).
     enforced_by:
       - test: cmd/kiln.TestPrintFreezeDiffIsSorted
+  - id: freeze-diff-shows-every-edit
+    rule: kiln freeze --diff lists every kind of part a world holds, navigation, theme, middleware, endpoints, stubs and changed app settings included, says the world is empty only when it holds none, and shows camelCase for an app that sets no json_case. A changed app setting is listed by name and never by value.
+    enforced_by:
+      - test: cmd/kiln.TestFreezeDiffShowsEveryKindOfEdit
+      - test: cmd/kiln.TestFreezeDiffKnowsEveryAppSetting
+      - test: cmd/kiln.TestFreezeDiffNamesTheJSONCaseTheAppServes
+  - id: freeze-output-is-scrubbed
+    rule: kiln freeze passes journal text through textsafe.ScrubControlBytes before it prints it, so a name, default, title or path moves no cursor and adds no line.
+    enforced_by:
+      - test: cmd/kiln.TestFreezeDiffPrintsNoControlCodes
+  - id: argument-no-flag-takes-is-a-usage-error
+    rule: kiln serve, mcp, acp and freeze end with exit 2 and name the argument when one belongs to no flag, before a journal opens or a file is written, because the flag parser stops reading flags there.
+    enforced_by:
+      - test: cmd/kiln.TestArgumentNoFlagTakesIsAUsageError
 decisions:
   - id: host-pin-only-on-loopback
     date: 2026-11-26

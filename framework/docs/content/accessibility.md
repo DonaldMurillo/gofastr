@@ -31,7 +31,9 @@ gofastr audit a11y \
   --pages /admin,/admin/entities/products
 ```
 
-Drives headless Chromium with vendored axe-core (zero CDN calls) across **both light and dark color schemes**, discovering routes from `/sitemap.xml` (falling back to `/` when no sitemap exists) or `--pages`. Unreachable/redirected pages fail the run so a silent `/login` redirect never reports a false pass.
+Drives headless Chromium with vendored axe-core (zero CDN calls) across **both light and dark color schemes**, discovering routes from `/sitemap.xml` (falling back to `/` when no sitemap exists) or `--pages`. A page that redirects elsewhere or answers a 4xx or 5xx is listed as unreachable and fails the run, so a silent `/login` redirect or an error page never reports a false pass.
+
+It also reports `duplicate-skip-link` when a page has a second link to the main content ahead of it. Every page already starts with one, so remove the one your layout adds.
 
 ## Pinning axe in `go test` (`framework/testkit/axetest`)
 
@@ -66,6 +68,7 @@ Use `axetest.ScanSchemes` to scan both schemes on one loaded page. Every success
 
 - **Omitting `Alt` instead of setting `Alt: ""` on decorative images:** explicit `""` tells screen readers to skip the image; omitting `Alt` fails the static lint.
 - **Using `--no-a11y` as a permanent flag:** fix the underlying primitive instead (for example use `Div` when a container is not a landmark `Section`).
+- **Adding your own "Skip to content" link to a layout:** every page already starts with one that jumps to `#main-content`, so keyboard users tab through two. Change its words with `App.WithSkipLabel("…")`, or per route with `App.WithSkipLabelFunc`. Use `ui.SkipLink` only for another target, such as a long article. `gofastr audit a11y --url` reports the extra link.
 - **Auditing only one color scheme:** contrast regressions hide in dark mode; always run both schemes.
 - **Auditing protected routes without `--email` / `--password`:** redirects to `/login` fail the run as unreachable pages.
 - **Patching contrast findings with ad-hoc CSS:** fix the theme token (`--color-text-subtle`, `--color-surface`) so every component inherits the fix.

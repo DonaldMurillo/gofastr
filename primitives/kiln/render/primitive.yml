@@ -28,6 +28,15 @@ invariants:
       - test: kiln/render.TestKilnToolNameKeepsRealTools
       - test: kiln/render.TestUnsafeHrefDegradesNotPanics
       - test: kiln/render.TestSafeHrefStillRenders
+  - id: a-block-the-design-system-refuses-costs-only-itself
+    rule: RenderNode never panics on a typed kind - a callout with no words renders as an unknown kind, a card heading level outside 1 to 6 takes the default, and an href the anchor policy or ui.LinkButton refuses is dropped - so the page answers 200 with its other blocks.
+    enforced_by:
+      - test: kiln/render.TestRefusedBlockKeepsThePage
+      - test: kiln/render.TestTypedKindsNeverPanic
+  - id: block-props-read-from-one-list
+    rule: RenderNode reads a design-system kind's props through world.BlockProps, and each name in world.BlockPropNames changes what it draws, so freeze works from the same list the preview does.
+    enforced_by:
+      - test: kiln/render.TestEveryListedPropIsDrawn
   - id: pwa-manifest-paths-stay-same-origin
     rule: sameOriginPWAPath coerces non-root-absolute or scheme-relative PWA start_url and scope values (including backslash spellings) to / in the live preview manifest.
     enforced_by:
