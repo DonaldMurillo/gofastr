@@ -1,0 +1,63 @@
+primitive: cli.audit.ui
+summary: gofastr audit ui and gofastr audit model - 3-tier UI/UX layout and interaction auditor combining GoFastr introspection, headless Chrome geometry/shift/sidebar/hierarchy probes, a pure-Go lazy GGUF S1 runner with calibrated zero-download fallback, and optional BYO-LLM escalation behind one deterministic verification gate.
+code:
+  - cmd/gofastr/internal/auditcmd/audit_ui.go
+  - cmd/gofastr/internal/auditcmd/audit_taste.go
+  - cmd/gofastr/internal/auditcmd/audit_model.go
+  - internal/uiaudit/
+  - internal/auditgguf/
+  - cmd/auditdatagen/
+  - cmd/auditeval/
+docs:
+  - framework/docs/content/audit-ui.md
+  - framework/docs/content/cli.md
+invariants:
+  - id: verifier-blocks-hallucinations
+    rule: Every candidate finding from Pass 1, Pass 2 (GGUF), or Tier 2 (BYO-LLM) must reference a $NODEk slot present in the live NodeMask and be grounded in measured browser geometry before acceptance.
+    enforced_by:
+      - test: internal/uiaudit.TestMaskVerifyAndRejectsHallucinations
+      - test: internal/uiaudit.TestBYOLLMEscalationUsesVerifierGate
+  - id: calibrated-s1-separates-bloat-from-forms
+    rule: The built-in zero-download calibrated S1 evaluator flags stacked filter bloat above primary data, passes dedicated forms, and escalates borderline hierarchy rather than guessing silently.
+    enforced_by:
+      - test: internal/uiaudit.TestCalibratedS1DistinguishesFilterBloatFromIntentionalForm
+  - id: lazy-gguf-zero-cost-on-clean-pages
+    rule: LazyAuditor does not load GGUF model weights into RAM when Tier 0 geometry invariants settle a page cleanly, and supports hybrid Q8_0/Q4_0 pure-Go forward passes with SHA-256 verification.
+    enforced_by:
+      - test: internal/auditgguf.TestLazyAuditorDefersLoadUntilNeeded
+      - test: internal/auditgguf.TestSyntheticGGUFFullForwardPassAndInstallVerify
+  - id: live-probes-catch-four-ux-classes
+    rule: Live headless Chrome probes catch horizontal overflow, stacked filter bloat (including card-grid catalogs), feedback layout shifts, scrolling sidebars, crushed text columns, element occlusion/initial overlays (including tablet DetailList/MetricBand text collisions), squeezed toolbar inputs, desktop table action clipping, header nav wrap bloat, staggered card grid media baselines, and broken images while reporting zero false positives on clean responsive layouts and dedicated POST creation forms.
+    enforced_by:
+      - test: internal/uiaudit.TestLiveBrowserProbesCatchAllFourDefectClassesAndPassCleanPages
+      - test: internal/uiaudit.TestLiveBrowserProbesEdgeCaseDefectsAndFormExemption
+      - test: internal/uiaudit.TestLiveBrowserProbesTabletHeaderMediaAndBrokenAssets
+  - id: baseline-waiver-lock
+    rule: Hash-pinned baseline waivers suppress matching findings deterministically without hiding unwaived regressions.
+    enforced_by:
+      - test: internal/uiaudit.TestBaselineWaiverLock
+  - id: custom-rules-validated-and-sandboxed
+    rule: User-defined ui_audit rules in gofastr.settings.yml or --rules YAML files are strictly validated with core/yaml, evaluated via sandboxed selector geometry probing (never arbitrary JS eval), support non-blocking advisory taste rules and built-in threshold overrides, and compose with Go CustomRule hooks and baseline waivers.
+    enforced_by:
+      - test: internal/uiaudit.TestParseRuleSetYAMLValidAndStrictRejection
+      - test: internal/uiaudit.TestLoadRuleSetFromProjectSettings
+      - test: internal/uiaudit.TestLiveCustomRulesDeclarativeProgrammaticThresholdsAndAdvisory
+      - test: internal/uiaudit.TestCustomPromptRuleWithBYOLLMAndHallucinationRejection
+  - id: taste-engine-advisory-and-grounded
+    rule: Tier 0.5/1a/1b taste telemetry computes OKLab effective surface separation (without penalizing DefaultTheme light bordered cards), APCA contrast, media-masked PNG pixel metrics, built-in Taste Profiles (including brutal), pure-Go Bradley-Terry preference training/scoring with bootstrap disagreement ESCALATE, composite contact-sheet Tier 2 critique with verifier-grounded TASTE claims separated from unverified CritiqueNotes, and stays non-blocking advisory by default without churning LayoutHash waivers.
+    enforced_by:
+      - test: internal/uiaudit.TestComputeAPCALcAndOKLabSurfaceSeparation
+      - test: internal/uiaudit.TestAnalyzeScreenshotPixelsMasksMediaAndRespectsBrutalPreset
+      - test: internal/uiaudit.TestTasteProfileYAMLAndBradleyTerryTrainScoreEscalate
+      - test: internal/uiaudit.TestContactSheetBuilderAndTier2CriticVerifierSplit
+      - test: internal/uiaudit.TestHTTPVisionEmbedderAndLateFusionDisagreementEscalate
+      - test: internal/uiaudit.TestLiveBrowserTasteEngineCleanVsSlopAdvisoryOnly
+  - id: cli-flags-and-help-exit-codes
+    rule: audit ui, audit taste, and audit model print help with exit 0, refuse missing values or invalid URLs with exit 2, and accept both space and equals flag forms.
+    enforced_by:
+      - test: cmd/gofastr/internal/auditcmd.TestParseUIArgsSpaceAndEqualsForms
+      - test: cmd/gofastr/internal/auditcmd.TestParseUIArgsTasteAndVisionFlags
+      - test: cmd/gofastr/internal/auditcmd.TestUIArgsRefusesMissingValueAndBadFlag
+      - test: cmd/gofastr/internal/auditcmd.TestRunAuditUIHelpAndValidationExits
+      - test: cmd/gofastr/internal/auditcmd.TestAuditTasteHelpAndValidationExits
+      - test: cmd/gofastr/internal/auditcmd.TestAuditTasteLabelAndTrainEndToEnd

@@ -28,6 +28,7 @@ var sections = map[string]bool{
 	"isolation":  true,
 	"plugins":    true,
 	"primitives": true,
+	"ui_audit":   true,
 	"unmounted":  true,
 }
 

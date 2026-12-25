@@ -31,7 +31,7 @@ func init() {
 
 // bridgeOwn are the tools the bridge has with or without an app.
 var bridgeOwn = []string{
-	"browser_act", "browser_audit", "browser_eval", "browser_open", "browser_page", "browser_screenshot", "dev_call", "dev_output", "dev_restart", "dev_status",
+	"browser_act", "browser_audit", "browser_audit_ui", "browser_eval", "browser_open", "browser_page", "browser_screenshot", "browser_taste_profile", "dev_call", "dev_output", "dev_restart", "dev_status",
 }
 
 // bridgeClient speaks the stdio protocol to a bridge.

@@ -74,15 +74,22 @@ type PhoneSlot string
 
 const (
 	PhoneNone     PhoneSlot = ""
-	PhoneLead     PhoneSlot = "lead"
-	PhoneTitle    PhoneSlot = "title"
-	PhoneSubtitle PhoneSlot = "subtitle"
-	PhoneMeta     PhoneSlot = "meta"
-	PhoneDetail   PhoneSlot = "detail"
-	PhoneEnd      PhoneSlot = "end"
+	PhoneLead     PhoneSlot = "lead"     // compact leading control (checkbox or small icon/badge)
+	PhoneTitle    PhoneSlot = "title"    // primary row identifier (required with ResponsiveRows)
+	PhoneSubtitle PhoneSlot = "subtitle" // secondary line under PhoneTitle
+	PhoneMeta     PhoneSlot = "meta"     // short status badge or tag at top-end
+	PhoneDetail   PhoneSlot = "detail"   // short numeric/date detail under PhoneMeta
+	PhoneEnd      PhoneSlot = "end"      // compact trailing menu or action (buttons wrap onto a footer row on phones)
 )
 
 // DataTableConfig configures a DataTable.
+//
+// Keep desktop tables to 5–6 columns so row actions stay visible without
+// horizontal clipping: combine secondary metadata into two-line cells (ui.Stack),
+// mark short ID/status/action columns Fit: true, and mark wide text columns
+// Truncate: true or Wrap: true. On narrow containers, pair ResponsiveRows with
+// Phone slots (at least PhoneTitle) and keep row action buttons at default size
+// (ContentRow{Dense: true} already compacts fine-pointer desktop controls).
 type DataTableConfig struct {
 	// Caption names the table and its scroll region.
 	Caption string

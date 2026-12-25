@@ -42,6 +42,7 @@ const bridgeInstructions = "The running GoFastr app of this project, through its
 	"This connection outlives the app: it works while the app builds, fails to build, crashes or restarts, and before gofastr dev starts. " +
 	"After you save an edit, call dev_status with after_build set to the last build number you saw: it waits for the rebuild and returns the compiler error if it failed. " +
 	"To see a page, call browser_open and browser_screenshot; to use it, browser_act. `as` signs in as a user without a password. " +
+	"Before finishing UI work, call browser_audit_ui to audit desktop and mobile layout, table clipping, filter bloat, feedback shifts, sidebar scroll-out, and touch targets. " +
 	"To test an endpoint, call dev_request: it returns the response with the SQL it ran, the panic and what the app printed. " +
 	"dev_requests lists what the browser and the user just did. app_find_route names the code behind a URL, app_pages and app_entities the pages and data. " +
 	"dev_db_query reads the database. dev_output has the full log. " +

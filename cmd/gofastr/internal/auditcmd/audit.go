@@ -208,7 +208,7 @@ func formatAuditReport(findings []AuditFinding) string {
 	return b.String()
 }
 
-// RunAudit implements `gofastr audit deps` and `gofastr audit a11y`.
+// RunAudit implements `gofastr audit deps`, `gofastr audit a11y`, `gofastr audit ui`, and `gofastr audit model`.
 func RunAudit(args []string) {
 	auditUsage := func() {
 		fmt.Println("Usage: gofastr audit <subcommand>")
@@ -217,11 +217,15 @@ func RunAudit(args []string) {
 		fmt.Println("  deps    Find candidate global registration calls in a source tree")
 		fmt.Println("  a11y    Accessibility audit: static lint of core-ui/html usage, or a full")
 		fmt.Println("          axe-core scan of a running app with --url (see `gofastr audit a11y --help`)")
+		fmt.Println("  ui      3-tier UI/UX layout & interaction audit (horizontal overflow, feedback")
+		fmt.Println("          layout shifts, sidebar scroll-out, visual hierarchy, taste, local S1 + optional BYO-LLM)")
+		fmt.Println("  taste   Inspect Taste Profiles, record pairwise UI preferences, and train local weights")
+		fmt.Println("  model   Manage the optional local pure-Go GGUF S1 model (`status`, `install`, `verify`)")
 		fmt.Println()
 		fmt.Println("`gofastr verify` covers the source rules and the static half of a11y, with a")
 		fmt.Println("reason and a fix attached to every finding, a config file, and per-line")
-		fmt.Println("suppression. `audit` remains for what verify does not do: the runtime")
-		fmt.Println("browser scan (`a11y --url`) and the registration report (`deps`).")
+		fmt.Println("suppression. `audit` remains for what verify does not do: runtime browser")
+		fmt.Println("audits (`ui`, `a11y --url`) and the registration report (`deps`).")
 	}
 	if len(args) > 0 && (args[0] == "deps" || args[0] == "--help" || args[0] == "-h") {
 		for _, a := range args {
@@ -259,6 +263,12 @@ func RunAudit(args []string) {
 		}
 	case "a11y":
 		runAuditA11y(args[1:])
+	case "ui":
+		runAuditUI(args[1:])
+	case "taste":
+		runAuditTaste(args[1:])
+	case "model":
+		runAuditModel(args[1:])
 	default:
 		cli.Fprintf(os.Stderr, "Unknown audit subcommand: %s\n", args[0])
 		cli.OsExit(2)
