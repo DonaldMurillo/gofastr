@@ -60,6 +60,7 @@ type sortableShot struct {
 // and nothing scrolls sideways on a phone. The screenshots land in the
 // test's artifact directory (go test -artifacts).
 func TestSortableInteractiveCardsLayout(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

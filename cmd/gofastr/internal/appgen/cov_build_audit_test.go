@@ -7,6 +7,7 @@ import (
 // ── generate_typed.go columnConstructor ───────────────────────────────
 
 func TestColumnConstructorAll(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"int": "framework.NewIntColumn", "integer": "framework.NewIntColumn",
 		"float": "framework.NewFloatColumn", "decimal": "framework.NewFloatColumn",

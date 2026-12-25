@@ -25,6 +25,7 @@ import (
 // signal never receives the value). With the fix, click 1 completes and
 // the signal lands.
 func TestDispatchRPC_ConfirmCancelDoesNotAbortInFlight(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

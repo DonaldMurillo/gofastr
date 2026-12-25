@@ -28,6 +28,7 @@ import (
 // authoring gofastr.yml"); C1 CSI (U+009B) is additionally
 // terminal-interpretable.
 func TestAppSpecRejectsInvisibleEnumChars(t *testing.T) {
+	t.Parallel()
 	shapes := map[string]string{
 		"c1_csi":     "open\u009b31;31mRED",
 		"bidi_rlo":   "open\u202eevades",

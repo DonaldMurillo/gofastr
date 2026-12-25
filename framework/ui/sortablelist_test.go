@@ -15,6 +15,7 @@ var cssRule = regexp.MustCompile(`(?s)([^{}]+)\{([^{}]*)\}`)
 // a touch on the rest of the row scrolls the page, and each landing
 // mark the drag module sets has a rule drawn with a border or outline.
 func TestSortableListGripAloneTakesTheTouch(t *testing.T) {
+	t.Parallel()
 	css := sortablelistCSS(style.Theme{})
 	var touch []string
 	for _, m := range cssRule.FindAllStringSubmatch(css, -1) {

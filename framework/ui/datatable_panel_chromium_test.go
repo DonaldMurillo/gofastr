@@ -27,6 +27,7 @@ type tablePanelCase struct {
 // the table instead; the panel floats free of the box, and flips above
 // its trigger when the viewport has no room below.
 func TestDataTablePanelsEscapeTheScrollBox(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

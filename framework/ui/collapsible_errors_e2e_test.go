@@ -15,6 +15,7 @@ import (
 // first click on a summary closes it rather than "opening" content
 // already shown.
 func TestCollapsibleOpensOnFieldError(t *testing.T) {
+	t.Parallel()
 	section := ui.Collapsible(ui.CollapsibleConfig{Summary: "Advanced", ID: "outer"},
 		ui.Collapsible(ui.CollapsibleConfig{Summary: "Billing", ID: "sec"},
 			ui.TextField(ui.TextFieldConfig{Name: "estimate", Label: "Estimate", ID: "f-estimate"})))

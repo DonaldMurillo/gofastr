@@ -26,6 +26,7 @@ func bannerSystemID(t *testing.T, h render.HTML) string {
 }
 
 func TestSweepFeedbackDismissCookieMatchesTheModule(t *testing.T) {
+	t.Parallel()
 	js, err := os.ReadFile("../headless/behavior.js")
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +37,7 @@ func TestSweepFeedbackDismissCookieMatchesTheModule(t *testing.T) {
 }
 
 func TestSweepFeedbackBannerIdentityIsStable(t *testing.T) {
+	t.Parallel()
 	base := BannerConfig{Title: "Maintenance", Body: "Tonight at nine"}
 	first := bannerSystemID(t, Banner(base))
 	if again := bannerSystemID(t, Banner(base)); again != first {
@@ -62,6 +64,7 @@ func TestSweepFeedbackBannerIdentityIsStable(t *testing.T) {
 }
 
 func TestSweepFeedbackNotificationIDKeepsItsClasses(t *testing.T) {
+	t.Parallel()
 	h := string(Notification(NotificationConfig{Title: "x", ID: "n1", Class: "mine", Position: NotificationTopRight}))
 	root := h[:strings.IndexByte(h, '>')+1]
 	for _, want := range []string{`id="n1"`, "mine", "fui-notification--floating", "fui-notification--at-top-right"} {
@@ -72,6 +75,7 @@ func TestSweepFeedbackNotificationIDKeepsItsClasses(t *testing.T) {
 }
 
 func TestSweepFeedbackNotificationRegisteredVariantKeepsTheInfoTone(t *testing.T) {
+	t.Parallel()
 	h := string(Notification(NotificationConfig{Title: "Beta", Variant: testBetaStatus}))
 	root := h[:strings.IndexByte(h, '>')+1]
 	for _, want := range []string{"fui-notification--info", "fui-notification--beta", `role="status"`} {
@@ -85,6 +89,7 @@ func TestSweepFeedbackNotificationRegisteredVariantKeepsTheInfoTone(t *testing.T
 }
 
 func TestSweepFeedbackNotificationWarningInterrupts(t *testing.T) {
+	t.Parallel()
 	for v, role := range map[StatusVariant]string{
 		StatusWarning: "alert", StatusDanger: "alert",
 		StatusInfo: "status", StatusSuccess: "status", StatusNeutral: "status",
@@ -97,6 +102,7 @@ func TestSweepFeedbackNotificationWarningInterrupts(t *testing.T) {
 }
 
 func TestSweepFeedbackToastTriggerFieldsMatchTheModule(t *testing.T) {
+	t.Parallel()
 	js, err := os.ReadFile("../headless/feedback.js")
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +129,7 @@ func toastHeader(t *testing.T, existing string, add ToastTrigger) []ToastTrigger
 }
 
 func TestSweepFeedbackAddToastKeepsAManualObject(t *testing.T) {
+	t.Parallel()
 	got := toastHeader(t, `{"title":"manual"}`, ToastTrigger{Title: "mine"})
 	if len(got) != 2 || got[0].Title != "manual" || got[1].Title != "mine" {
 		t.Fatalf("a single-object header was not kept before the new toast: %+v", got)
@@ -130,6 +137,7 @@ func TestSweepFeedbackAddToastKeepsAManualObject(t *testing.T) {
 }
 
 func TestSweepFeedbackAddToastDropsAMalformedArray(t *testing.T) {
+	t.Parallel()
 	got := toastHeader(t, `[{"title":"half"},{"title":5}]`, ToastTrigger{Title: "mine"})
 	if len(got) != 1 || got[0].Title != "mine" {
 		t.Fatalf("a malformed array header was not dropped whole: %+v", got)
@@ -137,6 +145,7 @@ func TestSweepFeedbackAddToastDropsAMalformedArray(t *testing.T) {
 }
 
 func TestSweepFeedbackToastTemplateCarriesEveryVariant(t *testing.T) {
+	t.Parallel()
 	tpl := string(toastTemplate(context.Background()))
 	const key = `data-hui-toast-variants="`
 	i := strings.Index(tpl, key)
@@ -160,6 +169,7 @@ func TestSweepFeedbackToastTemplateCarriesEveryVariant(t *testing.T) {
 }
 
 func TestSweepFeedbackTooltipSkipsLeadingComments(t *testing.T) {
+	t.Parallel()
 	h := string(Tooltip(TooltipConfig{Text: "x", Ctx: render.WithIDScope(context.Background())}, render.HTML(` <!-- a > b --><button>Hi</button>`)))
 	if !strings.Contains(h, `<!-- a > b --><button aria-describedby="tip-x">`) {
 		t.Fatalf("the splice did not skip the leading comment:\n%s", h)
@@ -167,6 +177,7 @@ func TestSweepFeedbackTooltipSkipsLeadingComments(t *testing.T) {
 }
 
 func TestSweepFeedbackTooltipSplicesBeforeASelfClose(t *testing.T) {
+	t.Parallel()
 	h := string(Tooltip(TooltipConfig{Text: "x", Ctx: render.WithIDScope(context.Background())}, render.HTML(`<input type="text"/>`)))
 	if !strings.Contains(h, `<input type="text" aria-describedby="tip-x"/>`) {
 		t.Fatalf("the splice landed after the self-closing slash:\n%s", h)
@@ -174,6 +185,7 @@ func TestSweepFeedbackTooltipSplicesBeforeASelfClose(t *testing.T) {
 }
 
 func TestSweepFeedbackPollingIndicatorOwnsItsLiveRegion(t *testing.T) {
+	t.Parallel()
 	h := string(PollingIndicator(PollingIndicatorConfig{ExtraAttrs: map[string]string{
 		"role": "alert", "aria-live": "assertive", "data-test": "hook",
 	}}))
@@ -186,6 +198,7 @@ func TestSweepFeedbackPollingIndicatorOwnsItsLiveRegion(t *testing.T) {
 }
 
 func TestSweepFeedbackBellSignalListSwapsTheList(t *testing.T) {
+	t.Parallel()
 	h := string((&notificationBellSlot{name: "bell", label: "Inbox", emptyText: "none", signalList: "inbox.list"}).Render())
 	if !strings.Contains(h, `class="fui-notification-bell__body" data-cui-signal="inbox.list" data-cui-signal-mode="html"`) {
 		t.Fatalf("SignalList did not bind the list body as html:\n%s", h)
@@ -197,6 +210,7 @@ func TestSweepFeedbackBellSignalListSwapsTheList(t *testing.T) {
 }
 
 func TestSweepFeedbackSkeletonModifiersMarkTheShape(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, html, class string
 		want              bool
@@ -214,6 +228,7 @@ func TestSweepFeedbackSkeletonModifiersMarkTheShape(t *testing.T) {
 }
 
 func TestSweepFeedbackSkeletonLineIsOneBar(t *testing.T) {
+	t.Parallel()
 	h := string(SkeletonLine(SkeletonLineConfig{}))
 	if n := strings.Count(h, `class="fui-skeleton__line"`); n != 1 {
 		t.Fatalf("SkeletonLine draws %d bars, want 1:\n%s", n, h)

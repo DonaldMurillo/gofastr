@@ -9,6 +9,7 @@ import (
 )
 
 func TestToolbarRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Toolbar without Label should panic")
@@ -18,6 +19,7 @@ func TestToolbarRequiresLabel(t *testing.T) {
 }
 
 func TestToolbarRequiresAtLeastOneGroup(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Toolbar without Groups should panic")
@@ -27,6 +29,7 @@ func TestToolbarRequiresAtLeastOneGroup(t *testing.T) {
 }
 
 func TestToolbarEmitsLabelledGroup(t *testing.T) {
+	t.Parallel()
 	h := string(Toolbar(ToolbarConfig{
 		Label: "Format",
 		Groups: []ToolbarGroup{
@@ -43,6 +46,7 @@ func TestToolbarEmitsLabelledGroup(t *testing.T) {
 }
 
 func TestToolbarGroupRoleEmittedWhenLabeled(t *testing.T) {
+	t.Parallel()
 	h := string(Toolbar(ToolbarConfig{
 		Label: "x",
 		Groups: []ToolbarGroup{
@@ -63,6 +67,7 @@ func TestToolbarGroupRoleEmittedWhenLabeled(t *testing.T) {
 }
 
 func TestToolbarAlignVariantClass(t *testing.T) {
+	t.Parallel()
 	for _, a := range []string{"center", "end", "between"} {
 		h := string(Toolbar(ToolbarConfig{
 			Label:  "x",
@@ -76,6 +81,7 @@ func TestToolbarAlignVariantClass(t *testing.T) {
 }
 
 func TestToolbarRejectsUnknownAlign(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Toolbar with unknown Align should panic")
@@ -91,6 +97,7 @@ func TestToolbarRejectsUnknownAlign(t *testing.T) {
 // ExtraAttrs land on the root element but never override what the
 // component owns (#262): role and aria-label keep framework values.
 func TestToolbarExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(Toolbar(ToolbarConfig{
 		Label: "Format", Class: "mine",
 		Groups: []ToolbarGroup{{Children: []render.HTML{Button(ButtonConfig{Label: "B"})}}},
@@ -115,6 +122,7 @@ func TestToolbarExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestToolbarCSSBetweenSuppressesSeparatorAndGroupsWrap(t *testing.T) {
+	t.Parallel()
 	css := toolbarCSS(style.DefaultTheme())
 	for _, want := range []string{
 		"flex-wrap: wrap;",
@@ -136,6 +144,7 @@ func TestToolbarCSSBetweenSuppressesSeparatorAndGroupsWrap(t *testing.T) {
 }
 
 func TestToolbarCollapsibleEmitsOverflowDisclosureAndPin(t *testing.T) {
+	t.Parallel()
 	h := string(Toolbar(ToolbarConfig{
 		Label:         "Formatting",
 		Collapsible:   true,

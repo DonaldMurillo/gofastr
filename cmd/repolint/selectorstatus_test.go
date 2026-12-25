@@ -5,6 +5,7 @@ import "testing"
 // The browser-suite scope step tested `[ -n "$(go run ./cmd/affected …)" ]`,
 // so a selector error printed nothing and the suite skipped with a notice.
 func TestSelectorStatusInWorkflow(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, ".github/workflows/ci.yml", "jobs:\n  x:\n    steps:\n      - run: |\n"+
 		"          if [ -n \"$(go run ./cmd/affected -match \"$PKG\")\" ]; then echo run; fi\n")
@@ -16,6 +17,7 @@ func TestSelectorStatusInWorkflow(t *testing.T) {
 }
 
 func TestSelectorStatusInScript(t *testing.T) {
+	t.Parallel()
 	for _, test := range []string{
 		`[[ -z "$(go run ./cmd/affected -format dir)" ]]`,
 		`[ ! -z "$(go run ./cmd/affected -format dir)" ]`,
@@ -33,6 +35,7 @@ func TestSelectorStatusInScript(t *testing.T) {
 // The fixed spelling assigns first, and a test of some other command's
 // output is not this rule's business.
 func TestSelectorStatusAssignedFirst(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, ".github/workflows/ci.yml", "jobs:\n  x:\n    steps:\n      - run: |\n"+
 		"          matched=$(go run ./cmd/affected -match \"$PKG\")\n"+
@@ -53,6 +56,7 @@ func TestSelectorStatusAssignedFirst(t *testing.T) {
 // synonym, a nested $(…) before cmd/affected and a substitution split
 // across lines all lost the selector's status unflagged.
 func TestSelectorStatusOtherSpellings(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{
 		"if test -n \"$(go run ./cmd/affected -format dir)\"; then exit 0; fi\n",
 		"if [ -n \"$(cd \"$(dirname \"$0\")\" && go run ./cmd/affected)\" ]; then exit 0; fi\n",
@@ -100,6 +104,7 @@ func TestSelectorStatusOtherSpellings(t *testing.T) {
 // Two selector tests on one line are one finding: the report names the
 // line, and a second copy adds nothing.
 func TestSelectorStatusOneFindingPerLine(t *testing.T) {
+	t.Parallel()
 	body := "if [ -n \"$(go run ./cmd/affected)\" ] && [ -n \"$(go run ./cmd/affected -format dir)\" ]; then exit 0; fi\n"
 	if got := selectorStatusFindings("scripts/gate.sh", []byte(body)); len(got) != 1 {
 		t.Fatalf("findings %+v, want exactly one", got)
@@ -109,6 +114,7 @@ func TestSelectorStatusOneFindingPerLine(t *testing.T) {
 // A backslash inside a comment continues nothing: the test on the next
 // line runs and is flagged on its own line.
 func TestSelectorStatusCommentBackslash(t *testing.T) {
+	t.Parallel()
 	body := "# Example command: go run ./cmd/affected \\\nif test -n \"$(go run ./cmd/affected)\"; then exit 0; fi\n"
 	got := selectorStatusFindings("scripts/gate.sh", []byte(body))
 	if len(got) != 1 || got[0].Line != 2 {

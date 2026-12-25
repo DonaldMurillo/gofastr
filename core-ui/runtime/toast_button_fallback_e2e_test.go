@@ -18,6 +18,7 @@ import (
 // takes. The click delegator called NS.toast directly and dropped its
 // null, so the button did nothing.
 func TestToastButtonFallsBackWithoutStack(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

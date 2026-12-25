@@ -23,6 +23,7 @@ import (
 )
 
 func TestE2E_PersistedDisclosureBootMatchesHydration(t *testing.T) {
+	t.Parallel()
 	owned := Disclosure(DisclosureProps{ID: "owned", Summary: render.Text("Owned"), Open: true, PersistKey: "parity:owned",
 		Content: render.Raw(`<a href="/" data-cui-activelink aria-current="page">Here</a>`)}, nil)
 	hand := Disclosure(DisclosureProps{ID: "hand", Summary: render.Text("Hand"), Open: true, PersistKey: "parity:hand",
@@ -123,6 +124,7 @@ func embedDisclosureServer(t *testing.T) *httptest.Server {
 // mirrors aria-expanded and a persistent one comes back as the session
 // stored it, with no page error.
 func TestE2E_DisclosureRunsInTheEmbedFrame(t *testing.T) {
+	t.Parallel()
 	srv := embedDisclosureServer(t)
 	ctx := behaviorBrowserCtx(t)
 	if err := chromedp.Do(ctx,

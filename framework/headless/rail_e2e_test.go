@@ -44,6 +44,7 @@ func railActiveExpr(sel, id string) string {
 // The observer marks the first section on load (the bootstrap pick),
 // the section the reader scrolls to after, and only that one.
 func TestE2E_RailMarksTheAnchorWhoseSectionIsInView(t *testing.T) {
+	t.Parallel()
 	nav := Rail(RailProps{
 		Label: "On this page", ObserveSelector: "#region",
 		Items: []RailItem{
@@ -84,6 +85,7 @@ func TestE2E_RailMarksTheAnchorWhoseSectionIsInView(t *testing.T) {
 // malformed observe selector is a safe no-op: the links stay links and
 // nothing throws.
 func TestE2E_RailStaticAndMalformedSelectorAreSafe(t *testing.T) {
+	t.Parallel()
 	static := Rail(RailProps{Label: "Steps", Items: []RailItem{{Anchor: "one", Text: "One"}}}, nil)
 	b := startBehaviorServer(t, railPage(t, static))
 	ctx := behaviorPage(t, b)
@@ -114,6 +116,7 @@ func TestE2E_RailStaticAndMalformedSelectorAreSafe(t *testing.T) {
 // entry moves with the reader through the observer headless-rail owns
 // (the toc module declares Requires, so the observer is loaded first).
 func TestE2E_TOCListIsServerRenderedAndActiveStateMoves(t *testing.T) {
+	t.Parallel()
 	nav := TableOfContents(TableOfContentsProps{
 		TargetSelector: "#region",
 		Items: []TOCItem{
@@ -149,6 +152,7 @@ func TestE2E_TOCListIsServerRenderedAndActiveStateMoves(t *testing.T) {
 // active entry is "two". The header height is any length expression:
 // a toolbar's workspace multiplies inside its calc.
 func TestE2E_RailSkipsSectionUnderStickyHeader(t *testing.T) {
+	t.Parallel()
 	for _, top := range []string{
 		"--ui-sticky-top:100px",
 		"--ui-sticky-top:calc(40px + calc(2 * 25px + 10px))",
@@ -182,6 +186,7 @@ func TestE2E_RailSkipsSectionUnderStickyHeader(t *testing.T) {
 // width (a phone sheet's bar) joins the band when the window narrows
 // past it after the rail was armed.
 func TestE2E_RailBandFollowsResize(t *testing.T) {
+	t.Parallel()
 	nav := TableOfContents(TableOfContentsProps{
 		TargetSelector: "#region",
 		Items:          []TOCItem{{ID: "one", Label: "One"}, {ID: "two", Label: "Two"}},
@@ -211,6 +216,7 @@ func TestE2E_RailBandFollowsResize(t *testing.T) {
 // next scan: nothing the module holds keeps it alive, so it does not
 // wait for a resize that may never come.
 func TestE2E_RailReleasesRemovedNav(t *testing.T) {
+	t.Parallel()
 	nav := TableOfContents(TableOfContentsProps{
 		TargetSelector: "#region",
 		Items:          []TOCItem{{ID: "one", Label: "One"}, {ID: "two", Label: "Two"}},
@@ -249,6 +255,7 @@ func TestE2E_RailReleasesRemovedNav(t *testing.T) {
 // next one scrolls to the top, and an edge that only touches the band
 // reports as intersecting with no change when it gets there.
 func TestE2E_RailIgnoresSliverInBand(t *testing.T) {
+	t.Parallel()
 	for _, spacer := range []string{"0px", "100.4px"} {
 		t.Run(spacer, func(t *testing.T) {
 			nav := TableOfContents(TableOfContentsProps{
@@ -282,6 +289,7 @@ func TestE2E_RailIgnoresSliverInBand(t *testing.T) {
 // observer and its own active anchor, and the first rail's state is
 // untouched.
 func TestE2E_RailArmsInsertedMarkupWithoutDoubleBinding(t *testing.T) {
+	t.Parallel()
 	first := Rail(RailProps{Label: "First", ObserveSelector: "#region", Items: []RailItem{
 		{Anchor: "one", Text: "One"},
 	}}, nil)
@@ -317,6 +325,7 @@ func TestE2E_RailArmsInsertedMarkupWithoutDoubleBinding(t *testing.T) {
 // observer stays quiet; the rail still marks the last section the
 // reader passed, not the one marked before the jump.
 func TestE2E_RailMarksLastPassedAfterJump(t *testing.T) {
+	t.Parallel()
 	nav := Rail(RailProps{
 		Label: "Steps", ObserveSelector: "#region",
 		Items: []RailItem{
@@ -351,6 +360,7 @@ func TestE2E_RailMarksLastPassedAfterJump(t *testing.T) {
 // one watched detached nodes, which read as zero boxes, so every pick
 // marked the last anchor whatever was in view.
 func TestE2E_RailFollowsASwappedRegion(t *testing.T) {
+	t.Parallel()
 	nav := Rail(RailProps{
 		Label: "On this page", ObserveSelector: "#region",
 		Items: []RailItem{
@@ -385,6 +395,7 @@ func TestE2E_RailFollowsASwappedRegion(t *testing.T) {
 }
 
 func TestE2E_RailScrollsToAndMarksAnEncodedFragment(t *testing.T) {
+	t.Parallel()
 	nav := Rail(RailProps{
 		Label: "Contents", ObserveSelector: "#region",
 		Items: []RailItem{

@@ -27,6 +27,7 @@ func postForm(t *testing.T, target, body string) int {
 // deliberately below go1.27's 10 MiB stdlib urlencoded floor so the floor
 // cannot mask the missing per-handler cap.
 func TestDemoFormBodiesCapped(t *testing.T) {
+	t.Parallel()
 	big := strings.Repeat("x", 4<<20)
 
 	if code := postForm(t, "/forms/wizard", "wizard_action=next&_step=2&wd_name="+big); code != http.StatusRequestEntityTooLarge {
@@ -57,6 +58,7 @@ func TestDemoFormBodiesCapped(t *testing.T) {
 // is ambiguous input and must be refused, not silently resolved by the
 // decoder's last-key-wins rule.
 func TestDemoSubmitDecodesStrictly(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	post := func(body, ctype string) int {
 		t.Helper()
@@ -79,6 +81,7 @@ func TestDemoSubmitDecodesStrictly(t *testing.T) {
 }
 
 func TestTextareaSummaryDemoValidation(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	post := func(body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -103,6 +106,7 @@ func TestTextareaSummaryDemoValidation(t *testing.T) {
 // The browser's pattern attribute is advice: the endpoint refuses the
 // same values on its own.
 func TestSubdomainDemoValidation(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for subdomain, want := range map[any]int{
 		"acme-2":                http.StatusOK,
@@ -129,6 +133,7 @@ func TestSubdomainDemoValidation(t *testing.T) {
 }
 
 func TestTextFieldDemoValidation(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, tc := range []struct {
 		slug, domain string
@@ -156,6 +161,7 @@ func TestTextFieldDemoValidation(t *testing.T) {
 }
 
 func TestPasswordCheckDemoValidation(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	post := func(body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -178,6 +184,7 @@ func TestPasswordCheckDemoValidation(t *testing.T) {
 }
 
 func TestOneTimeCodeDemoVerify(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	post := func(body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -200,6 +207,7 @@ func TestOneTimeCodeDemoVerify(t *testing.T) {
 }
 
 func TestNumberFieldSeatsDemoValidation(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	post := func(body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -222,6 +230,7 @@ func TestNumberFieldSeatsDemoValidation(t *testing.T) {
 }
 
 func TestCheckboxTermsDemoValidation(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	post := func(body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -244,6 +253,7 @@ func TestCheckboxTermsDemoValidation(t *testing.T) {
 }
 
 func TestSwitchMFADemoValidation(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	post := func(body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -266,6 +276,7 @@ func TestSwitchMFADemoValidation(t *testing.T) {
 }
 
 func TestSelectRegionDemoValidation(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	post := func(body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -288,6 +299,7 @@ func TestSelectRegionDemoValidation(t *testing.T) {
 }
 
 func TestDatePickerSingleMonthDemo(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	req := httptest.NewRequest(http.MethodGet, "/__site/datepicker/single-month?single_month=2027-01", nil)
 	rec := httptest.NewRecorder()
@@ -298,6 +310,7 @@ func TestDatePickerSingleMonthDemo(t *testing.T) {
 }
 
 func TestFormProjectDemoValidation(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	post := func(body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -321,6 +334,7 @@ func TestFormProjectDemoValidation(t *testing.T) {
 
 // The InputGroup guide shows the pattern its example's code names.
 func TestInputGroupGuideShowsItsPattern(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	newTestApp(t).Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/components/inputgroup", nil))
 	if n := strings.Count(rec.Body.String(), "subdomainPattern"); n != 2 {

@@ -3,6 +3,7 @@ package main
 import "testing"
 
 func TestEmittedRPCMarkupIsUntypedWiring(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{
 		"package main\nvar markup = `<button data-cui-rpc=\"save\">Save</button>`\n",
 		"package main\nvar markup = \"<button data-cui-rpc=\\\"save\\\">Save</button>\"\n",

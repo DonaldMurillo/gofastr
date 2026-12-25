@@ -8,6 +8,7 @@ import (
 )
 
 func TestResponsiveEmitsBothVariants(t *testing.T) {
+	t.Parallel()
 	h := string(Responsive(ResponsiveConfig{},
 		render.Text("DESKTOP"), render.Text("MOBILE")))
 	for _, want := range []string{
@@ -23,6 +24,7 @@ func TestResponsiveEmitsBothVariants(t *testing.T) {
 }
 
 func TestResponsivePostureClass(t *testing.T) {
+	t.Parallel()
 	md := string(Responsive(ResponsiveConfig{}, render.Text("d"), render.Text("m")))
 	if strings.Contains(md, "fui-responsive--stack-below-lg") {
 		t.Errorf("the md default carries the lg modifier:\n%s", md)
@@ -34,6 +36,7 @@ func TestResponsivePostureClass(t *testing.T) {
 }
 
 func TestResponsiveUnknownBreakpointPanics(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("an unknown Below value was accepted")
@@ -43,6 +46,7 @@ func TestResponsiveUnknownBreakpointPanics(t *testing.T) {
 }
 
 func TestResponsiveExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Responsive(ResponsiveConfig{
 		ExtraAttrs: map[string]string{"data-test": "hook"},
 	}, render.Text("d"), render.Text("m"))

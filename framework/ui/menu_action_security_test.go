@@ -34,6 +34,7 @@ import (
 // like Radio+Children); the assert below accepts either, demanding presence.
 
 func TestMenuFormActionScheme(t *testing.T) {
+	t.Parallel()
 	unsafe := []string{
 		"javascript:alert(1)",
 		"vbscript:msgbox(1)",
@@ -66,6 +67,7 @@ func TestMenuFormActionScheme(t *testing.T) {
 }
 
 func TestMenuConfirmOnActionRow(t *testing.T) {
+	t.Parallel()
 	h := ui.Menu(ui.MenuConfig{
 		Label: "m",
 		Items: []ui.MenuItem{{Label: "del", Confirm: "Really delete?", Action: &ui.MenuAction{Path: "/go", Unsafe: true}}},

@@ -31,6 +31,7 @@ func clickEdgeVariants(t *testing.T, run func(t *testing.T, r *dcRig)) {
 // before preventDefault, so the browser loaded /b as a whole document.
 // The repeat click is a no-op: one request, the page stamp survives.
 func TestRepeatClickOnInFlightLinkStaysSoft(t *testing.T) {
+	t.Parallel()
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		r.hold("/b")
@@ -69,6 +70,7 @@ func TestRepeatClickOnInFlightLinkStaysSoft(t *testing.T) {
 // TestLinkToCurrentPageStaysSoft: a link naming the page already shown
 // (no fragment) was handed to the browser, which reloaded the document.
 func TestLinkToCurrentPageStaysSoft(t *testing.T) {
+	t.Parallel()
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		var stamp, path string
@@ -95,6 +97,7 @@ func TestLinkToCurrentPageStaysSoft(t *testing.T) {
 // itself runs before the router's document listener; when it calls
 // preventDefault the router must stand down, as the browser would.
 func TestPreventedLinkClickDoesNotNavigate(t *testing.T) {
+	t.Parallel()
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		var path, main string
@@ -124,6 +127,7 @@ func TestPreventedLinkClickDoesNotNavigate(t *testing.T) {
 // also sets a signal (interactive.SetLocal on an <a href>) sets it and
 // navigates, as it did before the router honoured page prevents.
 func TestSignalLinkStillNavigates(t *testing.T) {
+	t.Parallel()
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		var sig string
@@ -148,6 +152,7 @@ func TestSignalLinkStillNavigates(t *testing.T) {
 // #anchor jump returns to; the router's popstate saw the same path and
 // did nothing, leaving the reader at the section.
 func TestBackAfterHashJumpRestoresScroll(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -211,6 +216,7 @@ func TestBackAfterHashJumpRestoresScroll(t *testing.T) {
 // store[k] test read the inherited function: a page seed wrote .value
 // onto Object.prototype.valueOf, and a global seed was never created.
 func TestNavSeedPrototypeNamedKey(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

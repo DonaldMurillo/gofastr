@@ -144,6 +144,7 @@ func TestInitGeneratedSQLiteMigrationsRunFromCLI(t *testing.T) {
 }
 
 func TestInitCreatesGitRepo(t *testing.T) {
+	t.Parallel()
 	bin := BuildGofastrBin(t)
 	work := t.TempDir()
 
@@ -165,6 +166,7 @@ func TestInitCreatesGitRepo(t *testing.T) {
 }
 
 func TestInitWritesCLAUDEmd(t *testing.T) {
+	t.Parallel()
 	bin := BuildGofastrBin(t)
 	work := t.TempDir()
 

@@ -21,6 +21,7 @@ import (
 // box before and the row menu after. Unslotted columns are not drawn
 // and nothing scrolls sideways. On a wide screen it stays a table.
 func TestDataTableRowsOnPhone(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -92,6 +93,7 @@ func TestDataTableRowsOnPhone(t *testing.T) {
 // A truncated column holds its value to one capped line with an
 // ellipsis; the table does not widen past its box for it.
 func TestDataTableTruncatedColumn(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -130,6 +132,7 @@ func TestDataTableTruncatedColumn(t *testing.T) {
 // subtitle, meta and detail each have a line of their own, so none is
 // cut and the badge never runs over the price.
 func TestDataTableRowsNarrowKeepTitle(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -203,6 +206,7 @@ func TestDataTableRowsNarrowKeepTitle(t *testing.T) {
 // "just now" subtitle drew as "j" and a status badge as its left edge.
 // Each slotted Fit cell is as wide as its content on a phone.
 func TestDataTableRowsFitCellsKeepTheirContent(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

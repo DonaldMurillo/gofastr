@@ -27,6 +27,7 @@ const comboboxLoaded = `!!(window.__gofastr && window.__gofastr.loadedModules &&
 // The keyboard contract: active descendant movement, Enter commits,
 // Escape twice.
 func TestE2E_ComboboxKeyboardContract(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{ID: "kb", Name: "q", Label: "Search", Options: []ComboboxOption{
 		{Label: "Alpha"},
 		{Label: "Beta"},
@@ -125,6 +126,7 @@ func TestE2E_ComboboxKeyboardContract(t *testing.T) {
 // The static list filters client-side, skips hidden rows in the
 // rotation, and announces through the count sentence.
 func TestE2E_ComboboxStaticFilterAndAnnouncement(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{ID: "st", Name: "q", Label: "Search", Options: []ComboboxOption{
 		{Label: "Deployment"},
 		{Label: "Docs"},
@@ -173,6 +175,7 @@ func TestE2E_ComboboxStaticFilterAndAnnouncement(t *testing.T) {
 // A shortcut chord focuses its target: the wrapper carries the chord
 // and the selector, the module resolves the first connected match.
 func TestE2E_ShortcutChordFocusesTarget(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{ID: "sc", Name: "q", Label: "Search", Options: []ComboboxOption{
 		{Label: "Docs"},
 	}}, nil)
@@ -198,6 +201,7 @@ func TestE2E_ShortcutChordFocusesTarget(t *testing.T) {
 // (ShortcutHint's BindTarget contract), and a composing keydown is
 // ignored — an IME confirmation is not a hotkey.
 func TestE2E_ShortcutChordClicksTargetAndSkipsComposing(t *testing.T) {
+	t.Parallel()
 	page := `<span data-hui-shortcut-hint="#go" data-hui-shortcut-click="?" data-hui-shortcut-target="#go">?</span>` +
 		`<button type="button" id="go" onclick="window.__went=true">Go</button>`
 	b := startBehaviorServer(t, page)
@@ -253,6 +257,7 @@ var _ = render.Text
 // core-ui combobox module's filter-nav e2e, rendered here from the real
 // primitive.
 func TestE2E_ComboboxKeyboardSkipsFilteredOutRows(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{ID: "pick", Name: "pick", Label: "Pick a word", Options: []ComboboxOption{
 		{Label: "Alpha", Value: "alpha"},
 		{Label: "Bravo", Value: "bravo"},
@@ -326,6 +331,7 @@ func TestE2E_ComboboxKeyboardSkipsFilteredOutRows(t *testing.T) {
 // arrows mid-composition must not move the highlight. A plain Enter
 // after the composition still picks.
 func TestE2E_ComboboxSkipsComposingKeys(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{ID: "ime", Name: "city", Label: "City", Options: []ComboboxOption{
 		{Label: "Tokyo"},
 		{Label: "Kyoto"},
@@ -398,6 +404,7 @@ func TestE2E_ComboboxSkipsComposingKeys(t *testing.T) {
 // otherwise see the same key. A second Escape (listbox closed) still
 // reaches them.
 func TestE2E_ComboboxEscapeStaysInListbox(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{ID: "esc", Name: "q", Label: "Search", Options: []ComboboxOption{
 		{Label: "Alpha"},
 		{Label: "Beta"},
@@ -442,6 +449,7 @@ func TestE2E_ComboboxEscapeStaysInListbox(t *testing.T) {
 // announces it through the status region, ignores clicks on the empty
 // message, dismisses it on Escape, and restores options when cleared.
 func TestE2E_ComboboxEmptyMessageOnNoMatches(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{
 		ID:        "emp",
 		Name:      "q",
@@ -507,6 +515,7 @@ func TestE2E_ComboboxEmptyMessageOnNoMatches(t *testing.T) {
 // An inline island combobox with SSR initial Options shows them on
 // focus without fetching the endpoint, then swaps in RPC rows on input.
 func TestE2E_ComboboxIslandInitialOptionsThenRPC(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{
 		ID:             "hub",
 		Name:           "q",
@@ -568,6 +577,7 @@ func TestE2E_ComboboxIslandInitialOptionsThenRPC(t *testing.T) {
 // An inline island combobox with EmptyHTML shows that fallback before
 // the first keystroke and swaps in RPC rows once the reader types.
 func TestE2E_ComboboxIslandEmptyHTMLThenRPC(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{
 		ID:             "emp",
 		Name:           "q",
@@ -609,6 +619,7 @@ func TestE2E_ComboboxIslandEmptyHTMLThenRPC(t *testing.T) {
 }
 
 func TestE2E_ComboboxRepeatedEmptyIslandResults(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{ID: "lookup", Name: "q", Label: "Search", EmptyText: "Nothing here",
 		Island: &Island{Endpoint: "/lookup", Signal: "lookup-result"}, NoScriptAction: "/search", DebounceMS: 10}, nil)
 	var hits atomic.Int32
@@ -634,6 +645,7 @@ func TestE2E_ComboboxRepeatedEmptyIslandResults(t *testing.T) {
 }
 
 func TestE2E_ComboboxDismissedIslandResults(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{ID: "lookup", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Recent"}},
 		Island: &Island{Endpoint: "/lookup", Signal: "lookup-result"}, NoScriptAction: "/search", DebounceMS: 10}, nil)
 	release := make(chan struct{})

@@ -8,6 +8,7 @@ import (
 )
 
 func TestStickyEmitsZTierAttr(t *testing.T) {
+	t.Parallel()
 	h := string(Sticky(StickyConfig{ZIndexTier: "modal"}))
 	if !strings.Contains(h, `data-fui-z-tier="modal"`) {
 		t.Errorf("expected data-fui-z-tier=modal, got:\n%s", h)
@@ -15,6 +16,7 @@ func TestStickyEmitsZTierAttr(t *testing.T) {
 }
 
 func TestStickyZTierWiredToCSS(t *testing.T) {
+	t.Parallel()
 	css := stickyCSS(style.Theme{})
 	// ZIndexTier must not be a silent no-op: each non-default tier
 	// needs a CSS rule mapping the attribute to its theme z token.
@@ -37,6 +39,7 @@ func TestStickyZTierWiredToCSS(t *testing.T) {
 }
 
 func TestStickyUnknownTierPanics(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Sticky with an unknown ZIndexTier must panic — a typo would silently fall back")

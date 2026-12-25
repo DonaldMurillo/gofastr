@@ -16,6 +16,7 @@ import (
 // between the template close and the panel close. Nested submenu
 // markup renders INSIDE the template, so it mounts with the rest.
 func TestMenuLazyPanelWrapsRowsInTemplate(t *testing.T) {
+	t.Parallel()
 	items := []ui.MenuItem{
 		{Label: "Profile", Href: "/me"},
 		{Label: "Palette", Children: []ui.MenuItem{
@@ -64,6 +65,7 @@ func TestMenuLazyPanelWrapsRowsInTemplate(t *testing.T) {
 // re-asserts against them (no re-pinning), plus a direct no-template
 // check.
 func TestMenuLazyPanelFalseIsByteIdentical(t *testing.T) {
+	t.Parallel()
 	for _, g := range goldenMenus {
 		t.Run(g.name, func(t *testing.T) {
 			cfg := g.cfg

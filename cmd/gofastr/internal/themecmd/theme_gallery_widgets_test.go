@@ -13,6 +13,7 @@ import (
 )
 
 func TestPreviewOpensGalleryWidgets(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("boots Chrome")
 	}

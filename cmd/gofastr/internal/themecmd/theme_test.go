@@ -38,6 +38,7 @@ func TestThemeStarterBoots(t *testing.T) {
 // Primary while the same file set the neutral one (caught in review).
 // The header quotes the primary the file sets.
 func TestThemeStarterDocQuotesPrimary(t *testing.T) {
+	t.Parallel()
 	src := themeStarterSource("theme")
 	want := uitheme.Default().Colors.Primary.Value
 	if !strings.Contains(src, fmt.Sprintf("Primary.Value  → %q (literal)", want)) {
@@ -99,6 +100,7 @@ func bootThemeModule(t *testing.T, src string) {
 import "testing"
 
 func TestThemeBoots(t *testing.T) {
+	t.Parallel()
 	if err := App.Validate(); err != nil {
 		t.Fatalf("theme does not validate (a host would panic at boot): %v", err)
 	}
@@ -131,6 +133,7 @@ func TestThemeBoots(t *testing.T) {
 // palette (framework/ui/theme.Default), not hand-maintained; this pins the
 // two against drifting apart.
 func TestThemeStarterDarkColorsMatchCanonical(t *testing.T) {
+	t.Parallel()
 	dark := uitheme.Default().DarkColors
 	if len(dark) == 0 {
 		t.Fatal("canonical theme has no DarkColors")
@@ -151,6 +154,7 @@ func TestThemeStarterDarkColorsMatchCanonical(t *testing.T) {
 // "framework-ui", and declares no component options, since the
 // framework's complete default set is compiled into :root anyway.
 func TestThemeStarterIsTheAppsOwn(t *testing.T) {
+	t.Parallel()
 	if !strings.Contains(themeStarter, "\tName: \"app\",\n") {
 		t.Error(`theme starter does not name the theme "app"`)
 	}

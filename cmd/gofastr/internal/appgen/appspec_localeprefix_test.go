@@ -12,6 +12,7 @@ import (
 // A marketing footer under locale_prefixes carries the language
 // switcher; without the key it does not.
 func TestFooterLanguageMenuFollowsPrefixes(t *testing.T) {
+	t.Parallel()
 	appGo := func(spec string) string {
 		path := filepath.Join(t.TempDir(), "gofastr.yml")
 		clitest.WriteTestFile(t, path, spec)

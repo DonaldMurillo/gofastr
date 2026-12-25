@@ -9,12 +9,14 @@ import (
 )
 
 func TestFormRepeaterRequiresName(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	FormRepeater(FormRepeaterConfig{})
 	t.Fatal("expected panic without Name")
 }
 
 func TestFormRepeaterRendersEmpty(t *testing.T) {
+	t.Parallel()
 	h := string(FormRepeater(FormRepeaterConfig{
 		Name: "items",
 	}))
@@ -32,6 +34,7 @@ func TestFormRepeaterRendersEmpty(t *testing.T) {
 }
 
 func TestFormRepeaterRendersItems(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "items[0].name", ID: "i0"})
 	h := string(FormRepeater(FormRepeaterConfig{
 		Name:  "items",
@@ -52,6 +55,7 @@ func TestFormRepeaterRendersItems(t *testing.T) {
 }
 
 func TestFormRepeaterMinItemsDisablesRemove(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "n", ID: "n"})
 	h := string(FormRepeater(FormRepeaterConfig{
 		Name:     "items",
@@ -66,6 +70,7 @@ func TestFormRepeaterMinItemsDisablesRemove(t *testing.T) {
 // D-2: MinItems must not exceed MaxItems: creates impossible state
 // where both add and remove are permanently disabled.
 func TestFormRepeaterPanicOnMinExceedsMax(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("FormRepeater with MinItems > MaxItems should panic")
@@ -80,6 +85,7 @@ func TestFormRepeaterPanicOnMinExceedsMax(t *testing.T) {
 }
 
 func TestFormRepeaterMaxItemsDisablesAdd(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "n", ID: "n"})
 	h := string(FormRepeater(FormRepeaterConfig{
 		Name:     "items",
@@ -92,6 +98,7 @@ func TestFormRepeaterMaxItemsDisablesAdd(t *testing.T) {
 }
 
 func TestFormRepeaterCustomLabels(t *testing.T) {
+	t.Parallel()
 	h := string(FormRepeater(FormRepeaterConfig{
 		Name:        "links",
 		AddLabel:    "Add link",
@@ -107,6 +114,7 @@ func TestFormRepeaterCustomLabels(t *testing.T) {
 }
 
 func TestFormRepeaterMultipleItems(t *testing.T) {
+	t.Parallel()
 	in1 := html.Input(html.InputConfig{Type: "text", Name: "n1", ID: "n1"})
 	in2 := html.Input(html.InputConfig{Type: "text", Name: "n2", ID: "n2"})
 	h := string(FormRepeater(FormRepeaterConfig{
@@ -126,6 +134,7 @@ func TestFormRepeaterMultipleItems(t *testing.T) {
 }
 
 func TestFormRepeaterCustomClass(t *testing.T) {
+	t.Parallel()
 	h := string(FormRepeater(FormRepeaterConfig{
 		Name:  "items",
 		Class: "extra",
@@ -136,6 +145,7 @@ func TestFormRepeaterCustomClass(t *testing.T) {
 }
 
 func TestFormRepeaterHasAriaLive(t *testing.T) {
+	t.Parallel()
 	h := string(FormRepeater(FormRepeaterConfig{
 		Name: "items",
 	}))
@@ -145,6 +155,7 @@ func TestFormRepeaterHasAriaLive(t *testing.T) {
 }
 
 func TestFormRepeaterExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := FormRepeater(FormRepeaterConfig{
 		Name:       "items",
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -153,6 +164,7 @@ func TestFormRepeaterExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestFormRepeaterIconsAndCustomPlacement(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "urls[0]", ID: "u0"})
 	withIcons := string(FormRepeater(FormRepeaterConfig{
 		Name:           "urls",

@@ -60,6 +60,7 @@ func (s staleStep) serve(w http.ResponseWriter, r *http.Request, crossOrigin str
 // in flight (TestFormPOSTResubmitInFlightSendsOnce), so only a PUT or
 // PATCH form, or a button in the form, can race two submits.
 func TestDispatchRPC_StaleFormResponseDropped(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

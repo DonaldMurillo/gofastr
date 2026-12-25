@@ -17,6 +17,7 @@ import (
 // that only contains it, ranks below. Add the query a reader complains
 // about here before changing the ranking.
 func TestSearchTopResults(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for q, want := range map[string]string{
 		"form":            "/components/form",
@@ -69,6 +70,7 @@ func TestSearchTopResults(t *testing.T) {
 // The search page answers over the same index, and every page's search
 // trigger leads to it for a reader without script.
 func TestSearchPageAnswers(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	rec := httptest.NewRecorder()
 	app.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/search?q=datatable", nil))

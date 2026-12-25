@@ -16,6 +16,7 @@ import (
 // sheets and waits for them (bounded) before the markup lands, so the
 // component is styled the instant it enters the DOM.
 func TestEmbedContentPaintsStyled(t *testing.T) {
+	t.Parallel()
 	embedJS, err := EmbedJS()
 	if err != nil {
 		t.Fatal(err)

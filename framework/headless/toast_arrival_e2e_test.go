@@ -9,6 +9,7 @@ import (
 )
 
 func TestServerToastArrivalHasLiveRole(t *testing.T) {
+	t.Parallel()
 	stack := ToastStack(ToastStackProps{Label: "News", ID: "news"}, nil)
 	rows := Toast(ToastProps{ID: "default", Title: "Saved"}, nil) +
 		Toast(ToastProps{ID: "polite", Title: "Synced", Live: LivePolite}, nil) +

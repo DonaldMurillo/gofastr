@@ -46,6 +46,7 @@ func newTestServer(t *testing.T) *themecmd.ThemeEditServer {
 // that silently visited nothing would make the injection test vacuous, the
 // exact failure mode the hand-written list had, just harder to see.
 func TestInjectEveryThemeStringReachesNestedFields(t *testing.T) {
+	t.Parallel()
 	th := uitheme.Default()
 	clitest.InjectEveryThemeString(reflect.ValueOf(&th).Elem(), "SENTINEL")
 	for name, got := range map[string]string{

@@ -69,6 +69,7 @@ func TestEnvFileIsOwnerOnly(t *testing.T) {
 // crash or a full disk mid-write left them empty. Each is renamed over
 // whole, and a refreshed file keeps its mode.
 func TestInitRewritesReplaceWhole(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	env := filepath.Join(dir, ".env")
 	gi := filepath.Join(dir, "main.go")

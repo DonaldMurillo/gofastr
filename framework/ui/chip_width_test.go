@@ -13,6 +13,7 @@ import (
 // width is definite. fit-content keeps it chip-sized in a row or a
 // column alike.
 func TestChipsKeepTheirWidth(t *testing.T) {
+	t.Parallel()
 	thm := style.DefaultTheme()
 	for _, name := range []string{"ui-tag", "ui-badge"} {
 		var css string

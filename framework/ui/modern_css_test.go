@@ -12,6 +12,7 @@ import (
 // No kit sheet mixes colours in sRGB: it muddies tints toward grey, and
 // oklab keeps them even (#711).
 func TestKitMixesColoursInOklab(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	for _, e := range registry.All() {
 		if css := e.CSSFor(th); strings.Contains(css, "in srgb") {
@@ -25,6 +26,7 @@ func TestKitMixesColoursInOklab(t *testing.T) {
 // vw so it follows the reader's font size, and inline code is sized by
 // x-height where the browser can (#711).
 func TestKitTypography(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	for _, c := range []struct {
 		name  string
@@ -52,6 +54,7 @@ func TestKitTypography(t *testing.T) {
 // :user-invalid, so a required or mistyped field shows the error once
 // the user has left it, not only after the server answers (#704).
 func TestKitInvalidStateFollowsUserInvalid(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	// Every spelling of the attribute match: quoted either way or bare.
 	invalidRe := regexp.MustCompile(`\[aria-invalid=["']?true["']?\]`)
@@ -76,6 +79,7 @@ func TestKitInvalidStateFollowsUserInvalid(t *testing.T) {
 var deprecatedClip = regexp.MustCompile(`(^|[^-])clip\s*:`)
 
 func TestKitHidesWithClipPath(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	for _, e := range registry.All() {
 		if css := e.CSSFor(th); deprecatedClip.MatchString(css) {
@@ -88,6 +92,7 @@ func TestKitHidesWithClipPath(t *testing.T) {
 // follows a single-value line, so an engine that drops the two-value
 // declaration still draws the asterisk (#704).
 func TestRequiredMarkKeepsAFallback(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	seen := 0
 	for _, e := range registry.All() {

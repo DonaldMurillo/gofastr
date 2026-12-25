@@ -14,6 +14,7 @@ import (
 // /create screen, the detail mounts as a drawer over the list, both land
 // in the entity's CRUD file, and the generated e2e test targets them.
 func TestAppSpec_NestedCRUDBlocksSynthesized(t *testing.T) {
+	t.Parallel()
 	section := func(children ...appspec.AppSpecBlock) []appspec.AppSpecBlock {
 		return []appspec.AppSpecBlock{{Kind: "section", Props: map[string]any{"heading": "Rows"}, Children: []appspec.AppSpecBlock{
 			{Kind: "card", Children: children},
@@ -60,6 +61,7 @@ func TestAppSpec_NestedCRUDBlocksSynthesized(t *testing.T) {
 // with zero entities, so a later --add entity screen never edits an owned
 // file, and it imports only the entityui package.
 func TestAppSpec_ExtensionSeamShipsAlways(t *testing.T) {
+	t.Parallel()
 	if !strings.Contains(appSpecExtensionsGo, `"github.com/DonaldMurillo/gofastr/framework/entityui"`) {
 		t.Fatal("extensions.go must import framework/entityui")
 	}

@@ -68,6 +68,7 @@ const insertLazy = `(() => { const d = document.createElement('div'); d.setAttri
 // app.css, so the host's override wins a tie. Appending after app.css
 // reversed it for every lazily loaded component.
 func TestLazyComponentSheetLandsBeforeAppCSS(t *testing.T) {
+	t.Parallel()
 	srv, _ := compCSSServer(t, 0)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	var color string
@@ -89,6 +90,7 @@ func TestLazyComponentSheetLandsBeforeAppCSS(t *testing.T) {
 // unstyled for the rest of the visit: the next time its marker is scanned
 // the runtime asks again.
 func TestFailedComponentSheetIsRetried(t *testing.T) {
+	t.Parallel()
 	srv, hits := compCSSServer(t, 1)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	if err := chromedp.Do(ctx,
@@ -129,6 +131,7 @@ func TestFailedComponentSheetIsRetried(t *testing.T) {
 // failed (a 503 mid-deploy) covers nothing: its names must stay with the
 // scanner, which loads each component's own sheet.
 func TestFailedBundleLeavesItsNamesToTheScanner(t *testing.T) {
+	t.Parallel()
 	srv, hits := compCSSServer(t, 0,
 		`<link rel="stylesheet" href="/bundle-down.css" data-cui-bundle="lazy">`,
 		`<div data-cui-comp="lazy"><span class="x">x</span></div>`)
@@ -146,6 +149,7 @@ func TestFailedBundleLeavesItsNamesToTheScanner(t *testing.T) {
 // still loads the sheets of the components it brings: boot's mutation
 // observer scans every inserted subtree, the root included.
 func TestInsertedMarkupLoadsItsSheets(t *testing.T) {
+	t.Parallel()
 	srv, _ := compCSSServer(t, 0)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	if err := chromedp.Do(ctx,

@@ -63,6 +63,7 @@ screens:
 }
 
 func TestSignedOutScreenWarns(t *testing.T) {
+	t.Parallel()
 	got := LintSignedOutScreens(loadSignedOutSpec(t, "", ""))
 	if len(got) != 1 {
 		t.Fatalf("want one finding (packages; notes is public), got %d: %+v", len(got), got)
@@ -78,6 +79,7 @@ func TestSignedOutScreenWarns(t *testing.T) {
 // Each of these makes the entity readable, or is a gate the author chose:
 // the lint stays quiet.
 func TestSignedOutScreenQuiet(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ app, entity string }{
 		"auth on":       {app: "  auth:\n    enabled: true\n"},
 		"public entity": {entity: "    public: true\n"},
@@ -94,6 +96,7 @@ func TestSignedOutScreenQuiet(t *testing.T) {
 // A fragment (generate app --add) has no app section of its own; the
 // project it joins turns auth on, so its screens are not signed out.
 func TestSignedOutScreenFragmentReadsProject(t *testing.T) {
+	t.Parallel()
 	bp := loadSignedOutSpec(t, "", "")
 	bp.App = appspec.AppSpecApp{} // a fragment carries no app section
 	bp.SetProjectApp(appspec.AppSpecApp{Auth: appspec.AppSpecAuth{Enabled: true}})

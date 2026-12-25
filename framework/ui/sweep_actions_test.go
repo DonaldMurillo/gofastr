@@ -33,6 +33,7 @@ func sweepActionsBefore(t *testing.T, h, first, second string) {
 }
 
 func TestSweepActionsPaletteTriggerLinksToFallback(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []PaletteTrigger{PaletteTriggerHidden, PaletteTriggerField} {
 		h := string(CommandPaletteTrigger(context.Background(), CommandPaletteConfig{RPCPath: "/s", FallbackHref: "/find", Trigger: kind}))
 		if !strings.HasPrefix(strings.TrimSpace(h), "<a ") || !strings.Contains(h, `href="/find"`) || !strings.Contains(h, `data-cui-open="command-palette"`) {
@@ -42,10 +43,12 @@ func TestSweepActionsPaletteTriggerLinksToFallback(t *testing.T) {
 }
 
 func TestSweepActionsPaletteNeedsASource(t *testing.T) {
+	t.Parallel()
 	sweepActionsPanics(t, "a palette with no RPCPath or Commands", func() { CommandPalette(CommandPaletteConfig{FallbackHref: "/s"}) })
 }
 
 func TestSweepActionsPaletteCommandsSeedRPC(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{RPCPath: "/s", FallbackHref: "/s", Commands: []PaletteCommand{{Label: "Docs", Href: "/docs"}}})
 	h := renderBody(t, b, context.Background())
 	for _, want := range []string{
@@ -64,6 +67,7 @@ func TestSweepActionsPaletteCommandsSeedRPC(t *testing.T) {
 }
 
 func TestSweepActionsPaletteComboboxIsInline(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{RPCPath: "/s", FallbackHref: "/s"})
 	if h := renderBody(t, b, context.Background()); !strings.Contains(h, "data-hui-combobox-inline") {
 		t.Errorf("the palette's combobox is not inline, so Escape stops at the listbox:\n%s", h)
@@ -71,11 +75,13 @@ func TestSweepActionsPaletteComboboxIsInline(t *testing.T) {
 }
 
 func TestSweepActionsConfirmActionCancelFirst(t *testing.T) {
+	t.Parallel()
 	_, b := ConfirmAction(ConfirmActionConfig{Name: "d", TriggerLabel: "Delete", Title: "T", Body: "B", RPCPath: "/d"})
 	sweepActionsBefore(t, renderBody(t, b, context.Background()), "fui-button--ghost", "fui-button--danger")
 }
 
 func TestSweepActionsConfirmTemplateCancelFirst(t *testing.T) {
+	t.Parallel()
 	h := string(confirmDialogTemplate(context.Background()))
 	sweepActionsBefore(t, h, `data-cui-confirm-part="cancel"`, `data-cui-confirm-part="accept"`)
 	sweepActionsBefore(t, h, `data-cui-confirm-part="cancel"`, `data-cui-confirm-part="accept-danger"`)
@@ -87,6 +93,7 @@ func TestSweepActionsConfirmTemplateCancelFirst(t *testing.T) {
 }
 
 func TestSweepActionsConfirmTemplateWordsPerRequest(t *testing.T) {
+	t.Parallel()
 	h := string(confirmDialogTemplate(frenchWords(map[i18n.Phrase]string{
 		i18nui.DialogConfirmTitle: "Êtes-vous sûr ?", i18nui.DialogCancel: "Annuler", i18nui.DialogConfirm: "Confirmer",
 	})))
@@ -98,6 +105,7 @@ func TestSweepActionsConfirmTemplateWordsPerRequest(t *testing.T) {
 }
 
 func TestSweepActionsConfirmUnknownVariantIsDanger(t *testing.T) {
+	t.Parallel()
 	trigger, _ := ConfirmAction(ConfirmActionConfig{Name: "d", TriggerLabel: "Delete", TriggerVariant: "loud", Title: "T", Body: "B", RPCPath: "/d"})
 	if !strings.Contains(string(trigger), "fui-button--danger") {
 		t.Errorf("an unknown variant did not fall back to danger:\n%s", trigger)
@@ -105,6 +113,7 @@ func TestSweepActionsConfirmUnknownVariantIsDanger(t *testing.T) {
 }
 
 func TestSweepActionsSignalNamesRefuseReservedKeys(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"__proto__", "constructor", "prototype"} {
 		sweepActionsPanics(t, "ConfirmAction SuccessSignal "+name, func() {
 			ConfirmAction(ConfirmActionConfig{Name: "d", TriggerLabel: "Delete", Title: "T", Body: "B", RPCPath: "/d", SuccessSignal: name})
@@ -114,6 +123,7 @@ func TestSweepActionsSignalNamesRefuseReservedKeys(t *testing.T) {
 }
 
 func TestSweepActionsConfirmWithoutEndpointIsPlain(t *testing.T) {
+	t.Parallel()
 	h := string((&confirmDialogSlot{titleID: "t", bodyID: "b", title: "T", body: "B", confirmLabel: "OK", cancelLabel: "Cancel"}).Render())
 	if strings.Contains(h, "data-cui-rpc=") || strings.Contains(h, "data-cui-rpc-method") {
 		t.Errorf("a confirm with no endpoint carries request wiring:\n%s", h)
@@ -121,6 +131,7 @@ func TestSweepActionsConfirmWithoutEndpointIsPlain(t *testing.T) {
 }
 
 func TestSweepActionsCopyIconFallback(t *testing.T) {
+	t.Parallel()
 	icon := string(CopyButton(CopyButtonConfig{Target: "c", IconOnly: true, Icon: "no-such-icon"}))
 	if !strings.Contains(icon, "⧉") {
 		t.Errorf("an IconOnly button with an unknown icon lost the copy glyph:\n%s", icon)
@@ -132,6 +143,7 @@ func TestSweepActionsCopyIconFallback(t *testing.T) {
 }
 
 func TestSweepActionsShortcutHintRefusesBadTarget(t *testing.T) {
+	t.Parallel()
 	for _, sel := range []string{"#a\nb", "#a\x7f", "<b>"} {
 		sweepActionsPanics(t, "BindTarget "+sel, func() { ShortcutHint(ShortcutHintConfig{Chord: "Mod+K", BindTarget: sel}) })
 	}
@@ -144,6 +156,7 @@ func TestSweepActionsShortcutHintRefusesBadTarget(t *testing.T) {
 }
 
 func TestSweepActionsAriaKeyShortcuts(t *testing.T) {
+	t.Parallel()
 	for chord, want := range map[string]string{
 		"Mod+S":       "Meta+S Control+S",
 		"Shift+Mod+p": "Meta+Shift+P Control+Shift+P",
@@ -157,6 +170,7 @@ func TestSweepActionsAriaKeyShortcuts(t *testing.T) {
 }
 
 func TestSweepActionsToolbarSkipsEmptyGroups(t *testing.T) {
+	t.Parallel()
 	h := string(Toolbar(ToolbarConfig{Label: "Edit", Groups: []ToolbarGroup{{Label: "Empty"}, {Children: []render.HTML{render.Text("B")}}}}))
 	if n := strings.Count(h, "fui-toolbar__group"); n != 1 || strings.Contains(h, "Empty") {
 		t.Errorf("an empty group rendered (%d groups):\n%s", n, h)
@@ -164,6 +178,7 @@ func TestSweepActionsToolbarSkipsEmptyGroups(t *testing.T) {
 }
 
 func TestSweepActionsSignalToggleEscapesClass(t *testing.T) {
+	t.Parallel()
 	h := string(SignalToggle(SignalToggleConfig{SignalName: "on", Class: `x" onclick="alert(1)`}))
 	if strings.Contains(h, `" onclick="`) {
 		t.Errorf("a class broke out of its attribute:\n%s", h)
@@ -171,6 +186,7 @@ func TestSweepActionsSignalToggleEscapesClass(t *testing.T) {
 }
 
 func TestSweepActionsSearchInputLabelTargetsInput(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"", "/search"} {
 		h := string(SearchInput(SearchInputConfig{Name: "q", ID: "find", Action: action}))
 		if !strings.Contains(h, `<label class="fui-search" `) || !strings.Contains(h, `for="find"`) {
@@ -180,6 +196,7 @@ func TestSweepActionsSearchInputLabelTargetsInput(t *testing.T) {
 }
 
 func TestSweepActionsSearchInputRefusesUnsafeAction(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"javascript:alert(1)", "//evil.example/q"} {
 		sweepActionsPanics(t, "SearchInput unsafe Action "+action, func() {
 			SearchInput(SearchInputConfig{Name: "q", ID: "find", Action: action})
@@ -188,6 +205,7 @@ func TestSweepActionsSearchInputRefusesUnsafeAction(t *testing.T) {
 }
 
 func TestSweepActionsShortcutSheetTriggerOwnsItsWiring(t *testing.T) {
+	t.Parallel()
 	h := string(ShortcutSheetTrigger(context.Background(), ShortcutSheetConfig{
 		FallbackHref: "/keys", Items: []ShortcutItem{{Chord: "?", Label: "Help"}},
 		ExtraAttrs: map[string]string{"href": "/evil", "aria-label": "evil", "data-hui-shortcut-click": "evil", "data-test": "hook"},
@@ -204,6 +222,7 @@ func TestSweepActionsShortcutSheetTriggerOwnsItsWiring(t *testing.T) {
 }
 
 func TestSweepActionsShortcutHintStaysExposed(t *testing.T) {
+	t.Parallel()
 	h := string(ShortcutHint(ShortcutHintConfig{Chord: "Mod+K", ExtraAttrs: map[string]string{"aria-hidden": "true"}}))
 	root := h[:strings.Index(h, ">")+1]
 	if strings.Contains(root, `aria-hidden="true"`) || !strings.Contains(root, `aria-hidden="false"`) {
@@ -212,6 +231,7 @@ func TestSweepActionsShortcutHintStaysExposed(t *testing.T) {
 }
 
 func TestSweepActionsActionButtonsOwnTheirLifecycle(t *testing.T) {
+	t.Parallel()
 	spoof := map[string]string{"type": "submit", "data-state": "spoofed", "aria-pressed": "mixed", "data-test": "hook"}
 	for name, h := range map[string]render.HTML{
 		"OptimisticAction": OptimisticAction(OptimisticActionConfig{Endpoint: "/x", IdleLabel: "Follow", SuccessLabel: "Following", ExtraAttrs: spoof}),
@@ -225,6 +245,7 @@ func TestSweepActionsActionButtonsOwnTheirLifecycle(t *testing.T) {
 }
 
 func TestSweepActionsSignalToggleOwnsTheSwitch(t *testing.T) {
+	t.Parallel()
 	h := string(SignalToggle(SignalToggleConfig{SignalName: "dark", Label: "Dark", ExtraAttrs: map[string]string{"role": "evil", "aria-checked": "evil", "aria-label": "evil"}}))
 	root := h[:strings.Index(h, ">")+1]
 	if strings.Contains(root, "evil") || !strings.Contains(root, `role="switch"`) {
@@ -233,6 +254,7 @@ func TestSweepActionsSignalToggleOwnsTheSwitch(t *testing.T) {
 }
 
 func TestSweepActionsActionButtonsCheckVariantAndSize(t *testing.T) {
+	t.Parallel()
 	sweepActionsPanics(t, "OptimisticAction variant", func() {
 		OptimisticAction(OptimisticActionConfig{Endpoint: "/x", IdleLabel: "A", SuccessLabel: "B", Variant: "bogus"})
 	})
@@ -245,6 +267,7 @@ func TestSweepActionsActionButtonsCheckVariantAndSize(t *testing.T) {
 }
 
 func TestSweepActionsFallbackHrefParity(t *testing.T) {
+	t.Parallel()
 	refused := func(f func()) (r bool) {
 		defer func() { r = recover() != nil }()
 		f()

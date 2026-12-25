@@ -65,6 +65,7 @@ func (h *harness) addEntity(t *testing.T, e *world.Entity) {
 // Kiln accepts every framework field type and the resulting CRUD
 // endpoint round-trips a row covering each non-auto column.
 func TestAllFieldTypesFunctional(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	max := 200.0
 
@@ -111,6 +112,7 @@ func TestAllFieldTypesFunctional(t *testing.T) {
 // --- (2) hook events --------------------------------------------------
 
 func TestEveryHookEventCanRegister(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.addEntity(t, &world.Entity{
 		Name:   "items",
@@ -142,6 +144,7 @@ func TestEveryHookEventCanRegister(t *testing.T) {
 }
 
 func TestBeforeCreateHookRejectsRow(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.addEntity(t, &world.Entity{
 		Name:   "items",
@@ -174,6 +177,7 @@ func TestBeforeCreateHookRejectsRow(t *testing.T) {
 // --- (3) action kinds at the route layer -----------------------------
 
 func TestRespondJSONWithComputedBody(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	r := h.tools.AddRoute(t.Context(), protocol.AddRouteArgs{Route: &world.Route{
 		Method: "GET", Path: "/echo",
@@ -202,6 +206,7 @@ func TestRespondJSONWithComputedBody(t *testing.T) {
 // --- (4) destructive ops require an approved plan -------------------
 
 func TestDeleteEntityPlanFlow(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.addEntity(t, &world.Entity{Name: "trash", Fields: []world.Field{{Name: "x", Type: "string"}}})
 
@@ -243,6 +248,7 @@ func TestDeleteEntityPlanFlow(t *testing.T) {
 // --- (5) undo across many entries ------------------------------------
 
 func TestUndoUnwindsHistory(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	for _, n := range []string{"a", "b", "c"} {
 		h.addEntity(t, &world.Entity{Name: n, Fields: []world.Field{{Name: "x", Type: "string"}}})
@@ -272,6 +278,7 @@ func TestUndoUnwindsHistory(t *testing.T) {
 // --- (6) freeze round-trip --------------------------------------------
 
 func TestFreezeRoundTripWithRichWorld(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.addEntity(t, &world.Entity{
 		Name: "posts",
@@ -395,6 +402,7 @@ func TestTransportParityNativeMCPAndACP(t *testing.T) {
 // --- (8) widget injection on every page -----------------------------
 
 func TestWidgetInjectedOnEveryPage(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	for _, p := range []string{"/", "/dashboard", "/settings"} {
 		r := h.tools.AddPage(t.Context(), protocol.AddPageArgs{Page: &world.Page{
@@ -428,6 +436,7 @@ func TestWidgetInjectedOnEveryPage(t *testing.T) {
 // --- (9) seed flow inserts visible rows ------------------------------
 
 func TestSeedFlowInsertsVisibleRows(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.addEntity(t, &world.Entity{
 		Name:   "todos",
@@ -452,6 +461,7 @@ func TestSeedFlowInsertsVisibleRows(t *testing.T) {
 // --- (10) propose / approve plan ------------------------------------
 
 func TestProposeApprovePlanFlow(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	r := h.tools.ProposePlan(t.Context(), protocol.ProposePlanArgs{
 		PlanID: "p1",
@@ -480,6 +490,7 @@ func TestProposeApprovePlanFlow(t *testing.T) {
 // --- (11) chat carries page context (functional check) -------------
 
 func TestChatRecordsMessageWithPageHeader(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	chatSrv := chat.New(h.live, h.tools)
 	chatSrv.Mount(h.live.Aux())
@@ -628,6 +639,7 @@ func floatPtr(f float64) *float64 { return new(f) }
 // --- (13) framework primitives still produce OpenAPI ----------------
 
 func TestOpenAPIIsServedAfterAddEntity(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t)
 	h.addEntity(t, &world.Entity{
 		Name:   "posts",

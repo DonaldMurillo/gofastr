@@ -8,6 +8,7 @@ import (
 )
 
 func TestTreeBranchEnterFollowsLink(t *testing.T) {
+	t.Parallel()
 	for _, lazy := range []bool{false, true} {
 		node := TreeNode{ID: "docs", Label: "Docs", Href: "/docs", Children: []TreeNode{{ID: "guide", Label: "Guide", Href: "/guide"}}}
 		if lazy {

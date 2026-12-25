@@ -17,6 +17,7 @@ import (
 // gofastr:navigate event all name /rail-a. Before the fix the module
 // loaded the first Back's /rail-a?pane=1 under the URL /rail-a.
 func TestColdEnvelopeLandsOnTheLatestBack(t *testing.T) {
+	t.Parallel()
 	srv := railSite(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	const pane = `document.body.insertAdjacentHTML('beforeend', '<div data-hui-pane-deeplink="pane" hidden></div>')`

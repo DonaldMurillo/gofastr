@@ -18,6 +18,7 @@ import (
 // a reopened dialog's RPC button sends one request per click, and closing
 // it again re-hides the root instead of removing it.
 func TestHydratedWidgetReopenWiresOnce(t *testing.T) {
+	t.Parallel()
 	testHydratedWidgetReopen(t, "")
 }
 

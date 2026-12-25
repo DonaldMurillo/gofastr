@@ -18,6 +18,7 @@ import (
 // percent-encoding (a proxy or another server writing it raw) is kept
 // as sent.
 func TestNavKeepsPercentTitle(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

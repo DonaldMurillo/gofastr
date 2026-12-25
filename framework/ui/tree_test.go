@@ -15,6 +15,7 @@ import (
 )
 
 func TestTreeIconsCompactAndCSSContract(t *testing.T) {
+	t.Parallel()
 	unsizedSVG := render.HTML(`<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>`)
 	customCaret := render.HTML(`<svg viewBox="0 0 16 16"><path d="M5 3l6 5-6 5z"/></svg>`)
 
@@ -86,6 +87,7 @@ func TestTreeIconsCompactAndCSSContract(t *testing.T) {
 }
 
 func TestTreeVisualHierarchyAndSVGContainment(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

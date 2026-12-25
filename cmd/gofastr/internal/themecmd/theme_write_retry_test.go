@@ -9,6 +9,7 @@ import (
 )
 
 func TestThemeWriteRetriesAfterFailure(t *testing.T) {
+	t.Parallel()
 	server := newTestServer(t)
 	write := func() int {
 		request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:0/__theme/writeback", nil)

@@ -9,6 +9,7 @@ import (
 )
 
 func TestParseLineRanges(t *testing.T) {
+	t.Parallel()
 	ok := []struct {
 		in   string
 		want []LineRange
@@ -53,6 +54,7 @@ func rangesEqual(a, b []LineRange) bool {
 // Ranges are 1-based; To == 0 means "From only". A range past the last
 // line matches nothing rather than panicking.
 func TestCodeBlockHighlightLineClasses(t *testing.T) {
+	t.Parallel()
 	ranges, err := ParseLineRanges("2,9-99")
 	if err != nil {
 		t.Fatalf("ParseLineRanges: %v", err)
@@ -73,6 +75,7 @@ func TestCodeBlockHighlightLineClasses(t *testing.T) {
 }
 
 func TestCodeBlockDiffLineClasses(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{
 		Code: "+added\n-removed\n ctx\n+++ new.go\n--- old.go",
 		Diff: true,
@@ -94,6 +97,7 @@ func TestCodeBlockDiffLineClasses(t *testing.T) {
 // On the Lines (pre-rendered HTML) path the marker sits behind a token
 // span; classification must skip tags, not read the raw first byte.
 func TestCodeBlockDiffLinesPathTags(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{
 		Lines: []render.HTML{
 			render.HTML(`<span class="tk-pn">-</span><span class="tk-str">gone</span>`),
@@ -116,6 +120,7 @@ func TestCodeBlockDiffLinesPathTags(t *testing.T) {
 // Words match literally in the SOURCE text: `<b>` in the source is data,
 // never a tag. Marks wrap the escaped text.
 func TestCodeBlockWordMarksEscapeSafe(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{
 		Code:           `call <b> & done`,
 		HighlightWords: []string{"<b>", "done"},
@@ -137,6 +142,7 @@ func TestCodeBlockWordMarksEscapeSafe(t *testing.T) {
 // A word never matches across a tag boundary on the Lines path: marking
 // is per text node, so a caller's token markup stays intact.
 func TestCodeBlockWordsNeverMarkAcrossTags(t *testing.T) {
+	t.Parallel()
 	line := render.HTML(`foo<span class="tk-str">bar</span>baz`)
 	h := string(CodeBlock(CodeBlockConfig{Lines: []render.HTML{line}, HighlightWords: []string{"foobar"}}))
 	if strings.Contains(h, "<mark") {
@@ -149,6 +155,7 @@ func TestCodeBlockWordsNeverMarkAcrossTags(t *testing.T) {
 }
 
 func TestCodeBlockWrapModifier(t *testing.T) {
+	t.Parallel()
 	bare := string(CodeBlock(CodeBlockConfig{Code: "x", Wrap: true}))
 	if !strings.Contains(bare, `class="fui-code-block fui-code-block--wrap"`) {
 		t.Errorf("bare Wrap block missing modifier:\n%s", bare)
@@ -162,6 +169,7 @@ func TestCodeBlockWrapModifier(t *testing.T) {
 // The compatibility contract: a config that sets none of the new fields
 // renders byte-identical markup to before they existed.
 func TestCodeBlockZeroConfigUnchanged(t *testing.T) {
+	t.Parallel()
 	bare := string(CodeBlock(CodeBlockConfig{Code: "x := 1\ny := 2\nit's <tagged>"}))
 	wantBare := "<pre aria-label=\"source code\" class=\"fui-code-block\" tabindex=\"0\" data-cui-comp=\"ui-code-block\"><code>x := 1\ny := 2\nit&#39;s &lt;tagged&gt;</code></pre>"
 	if bare != wantBare {
@@ -200,6 +208,7 @@ func TestCodeBlockZeroConfigUnchanged(t *testing.T) {
 // margin over the body's horizontal padding) and read their colours from
 // overridable tokens derived from the theme's status colours.
 func TestCodeBlockCSSPerLineRules(t *testing.T) {
+	t.Parallel()
 	css := codeBlockCSS(style.Theme{})
 	for _, want := range []string{
 		"--ui-code-block-highlight-bg",
@@ -233,6 +242,7 @@ func TestCodeBlockCSSPerLineRules(t *testing.T) {
 }
 
 func TestCodeBlockTrailingNewlineNoBlankRow(t *testing.T) {
+	t.Parallel()
 	out := string(CodeBlock(CodeBlockConfig{Code: "one\n", Diff: true}))
 	if n := strings.Count(out, `class="fui-code-block__line`); n != 1 {
 		t.Fatalf("line wrappers = %d, want 1 (a trailing newline is not a row):\n%s", n, out)
@@ -240,6 +250,7 @@ func TestCodeBlockTrailingNewlineNoBlankRow(t *testing.T) {
 }
 
 func TestCodeBlockNumberedBandsReachGutter(t *testing.T) {
+	t.Parallel()
 	css := codeBlockCSS(style.Theme{})
 	for _, want := range []string{
 		`.fui-code-block--numbered .fui-code-block__line--highlight,`,
@@ -255,6 +266,7 @@ func TestCodeBlockNumberedBandsReachGutter(t *testing.T) {
 }
 
 func TestFramedCodeBlockIDsAreUniqueAndCopyTargetsBody(t *testing.T) {
+	t.Parallel()
 	for _, cfg := range []CodeBlockConfig{{ID: "sample", Scroll: true}, {ID: "sample", Filename: "main.go"}, {ID: "sample", ShowCopy: true}, {ID: "sample", Lines: []render.HTML{render.Text("line")}}} {
 		out := string(CodeBlock(cfg))
 		if strings.Count(out, `id="sample"`) != 1 || strings.Count(out, `id="sample-code"`) != 1 {

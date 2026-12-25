@@ -17,6 +17,7 @@ import (
 // the module in, or at its boot capture when it loads with the first
 // navigation.
 func TestEnvelopeLeaveSkipsAnInvalidatedPage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, warm string }{
 		{"module loaded before the save", `window.__gofastr.loadModule('envelope')`},
 		{"module loaded by the navigation", `0`},

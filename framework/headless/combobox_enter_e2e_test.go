@@ -9,6 +9,7 @@ import (
 )
 
 func TestComboboxEnterNeverSubmits(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{ID: "search", Name: "q", Label: "Search",
 		Island: &Island{Endpoint: "/results", Signal: "results"}, NoScriptAction: "/search",
 	}, nil)

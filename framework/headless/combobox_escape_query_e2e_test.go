@@ -8,6 +8,7 @@ import (
 )
 
 func TestComboboxClearStaysClosed(t *testing.T) {
+	t.Parallel()
 	server := startBehaviorServer(t, string(Combobox(ComboboxProps{
 		ID: "clear", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Juniper"}, {Label: "Maple"}},
 	}, nil)))
@@ -37,6 +38,7 @@ func TestComboboxClearStaysClosed(t *testing.T) {
 }
 
 func TestComboboxRetainedDismissedStaysClosedOnRescan(t *testing.T) {
+	t.Parallel()
 	server := startBehaviorServer(t, string(Combobox(ComboboxProps{
 		ID: "retained", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Juniper"}, {Label: "Maple"}},
 	}, nil)))

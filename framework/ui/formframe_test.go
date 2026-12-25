@@ -13,6 +13,7 @@ import (
 // the fields inside arrive with their own labels, and a region name
 // would be read before each one.
 func TestFormFrameRendersMainAndSide(t *testing.T) {
+	t.Parallel()
 	h := string(FormFrame(FormFrameConfig{
 		Main: []render.HTML{render.Text("main body")},
 		Side: []render.HTML{render.Text("side body")},
@@ -42,6 +43,7 @@ func TestFormFrameRendersMainAndSide(t *testing.T) {
 // the main column takes the full width instead of waiting on a rail
 // that never arrives.
 func TestFormFrameEmptySideDropsTheColumn(t *testing.T) {
+	t.Parallel()
 	h := string(FormFrame(FormFrameConfig{
 		Main: []render.HTML{render.Text("solo")},
 	}))
@@ -59,6 +61,7 @@ func TestFormFrameEmptySideDropsTheColumn(t *testing.T) {
 // An empty Main leaves the side column alone at full width, the mirror
 // of the empty-Side case.
 func TestFormFrameEmptyMainDropsTheColumn(t *testing.T) {
+	t.Parallel()
 	h := string(FormFrame(FormFrameConfig{
 		Side: []render.HTML{render.Text("solo")},
 	}))
@@ -75,6 +78,7 @@ func TestFormFrameEmptyMainDropsTheColumn(t *testing.T) {
 // the grid inside an @container query, so the same form sits side by
 // side on a full page and stacks in a drawer on a wide screen.
 func TestFormFrameSwitchesOnItsOwnWidth(t *testing.T) {
+	t.Parallel()
 	css := formFrameStyle.Entry().CSSFor(theme.Default())
 	if !strings.Contains(css, "@container (min-width:") {
 		t.Errorf("the two-column posture is not a container query:\n%s", css)
@@ -96,6 +100,7 @@ func TestFormFrameSwitchesOnItsOwnWidth(t *testing.T) {
 // token — never an inline style attribute, which the default CSP
 // strips, and never a free-form length from caller config.
 func TestFormFrameSideWidthIsANamedModifier(t *testing.T) {
+	t.Parallel()
 	narrow := string(FormFrame(FormFrameConfig{
 		Side:      []render.HTML{render.Text("s")},
 		SideWidth: FormFrameSideNarrow,
@@ -137,6 +142,7 @@ func TestFormFrameSideWidthIsANamedModifier(t *testing.T) {
 // ExtraAttrs cannot smuggle a style attribute — no surface of this
 // component ever ships one, so the default CSP never strips part of it.
 func TestFormFrameSeams(t *testing.T) {
+	t.Parallel()
 	h := string(FormFrame(FormFrameConfig{
 		Main:      []render.HTML{render.Text("m")},
 		Side:      []render.HTML{render.Text("s")},
@@ -175,6 +181,7 @@ func TestFormFrameSeams(t *testing.T) {
 // drawer, a pinned panel would cover them. The main column holds a
 // readable measure either way.
 func TestFormFrameSidePanelSticksBesideFields(t *testing.T) {
+	t.Parallel()
 	h := string(FormFrame(FormFrameConfig{
 		Main:      []render.HTML{render.Text("m")},
 		Side:      []render.HTML{render.Text("s")},

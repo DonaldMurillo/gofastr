@@ -11,6 +11,7 @@ import (
 // reads invalid, its custom validity is its own sentence (the form's
 // submit stops on it), and valid or empty text clears both.
 func TestE2E_TextareaJSONCheck(t *testing.T) {
+	t.Parallel()
 	area := Textarea(TextareaProps{Name: "meta", ID: "meta", JSON: "Enter valid JSON"}, nil)
 	b := startBehaviorServer(t, `<form id="f">`+string(area)+`</form>`)
 	ctx := behaviorPage(t, b)

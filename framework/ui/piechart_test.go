@@ -6,6 +6,7 @@ import (
 )
 
 func TestPieChartEmptyRendersEmptyState(t *testing.T) {
+	t.Parallel()
 	// No slices is a normal data-bound zero state, not misuse.
 	h := string(PieChart(PieChartConfig{}))
 	if !strings.Contains(h, `data-cui-comp="ui-chart-empty"`) {
@@ -14,6 +15,7 @@ func TestPieChartEmptyRendersEmptyState(t *testing.T) {
 }
 
 func TestPieChartAllZeroRendersEmptyState(t *testing.T) {
+	t.Parallel()
 	// Every slice zero: nothing to draw, but a legitimate empty state.
 	h := string(PieChart(PieChartConfig{Slices: []PieSlice{{Value: 0}, {Value: 0}}}))
 	if !strings.Contains(h, `data-cui-comp="ui-chart-empty"`) {
@@ -22,6 +24,7 @@ func TestPieChartAllZeroRendersEmptyState(t *testing.T) {
 }
 
 func TestPieChartRejectsNegative(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("PieChart with negative Value should panic")
@@ -31,6 +34,7 @@ func TestPieChartRejectsNegative(t *testing.T) {
 }
 
 func TestPieChartEmitsOnePathPerSlice(t *testing.T) {
+	t.Parallel()
 	h := string(PieChart(PieChartConfig{
 		Slices: []PieSlice{
 			{Label: "A", Value: 30},
@@ -44,6 +48,7 @@ func TestPieChartEmitsOnePathPerSlice(t *testing.T) {
 }
 
 func TestPieChartLabelEmitsTitle(t *testing.T) {
+	t.Parallel()
 	h := string(PieChart(PieChartConfig{
 		Slices: []PieSlice{{Label: "Sales", Value: 1}, {Value: 1}},
 	}))
@@ -53,6 +58,7 @@ func TestPieChartLabelEmitsTitle(t *testing.T) {
 }
 
 func TestPieChartDonutAddsCenterLabel(t *testing.T) {
+	t.Parallel()
 	h := string(PieChart(PieChartConfig{
 		Slices:        []PieSlice{{Value: 3}, {Value: 7}},
 		InnerRadius:   0.6,
@@ -68,6 +74,7 @@ func TestPieChartDonutAddsCenterLabel(t *testing.T) {
 }
 
 func TestPieChartDefaultAriaHidden(t *testing.T) {
+	t.Parallel()
 	h := string(PieChart(PieChartConfig{Slices: []PieSlice{{Value: 1}, {Value: 1}}}))
 	if !strings.Contains(h, `aria-hidden="true"`) {
 		t.Errorf("default PieChart should be aria-hidden:\n%s", h)
@@ -75,6 +82,7 @@ func TestPieChartDefaultAriaHidden(t *testing.T) {
 }
 
 func TestPieChartLabelledByAddsRole(t *testing.T) {
+	t.Parallel()
 	h := string(PieChart(PieChartConfig{
 		Slices:     []PieSlice{{Value: 1}, {Value: 1}},
 		LabelledBy: "kpi-1",
@@ -88,6 +96,7 @@ func TestPieChartLabelledByAddsRole(t *testing.T) {
 }
 
 func TestPieChartExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := PieChart(PieChartConfig{
 		Slices:     []PieSlice{{Label: "A", Value: 2}, {Label: "B", Value: 1}},
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -104,6 +113,7 @@ func TestPieChartExtraAttrsOnRoot(t *testing.T) {
 // circle (a donut's hole wound the other way), and so is a slice beside a
 // sliver too thin to move the written coordinates.
 func TestPieChartWholePieSliceDrawsACircle(t *testing.T) {
+	t.Parallel()
 	const disc = `d="M80,2 A78,78 0 1 1 80,158 A78,78 0 1 1 80,2 Z"`
 	for name, slices := range map[string][]PieSlice{
 		"one slice":             {{Label: "All", Value: 10}},

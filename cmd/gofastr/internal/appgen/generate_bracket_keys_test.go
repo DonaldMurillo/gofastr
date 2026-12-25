@@ -27,6 +27,7 @@ func stageDecls() []framework.EntityDeclaration {
 // generator refuses the entity and names both fields. The SDKs below
 // still spell the bracket keys.
 func TestRenderCLI_CollidingInFlagRefused(t *testing.T) {
+	t.Parallel()
 	_, err := buildCLISpec(stageDecls(), CliOptions{OutDir: "cli", Binary: "myapp", verbs: "list"}, "example.com/app/entities/client")
 	if err == nil || !strings.Contains(err.Error(), `fields "stage" and "stage_in" both derive CLI flag --stage-in`) {
 		t.Fatalf("buildCLISpec err = %v, want the --stage-in collision", err)
@@ -36,6 +37,7 @@ func TestRenderCLI_CollidingInFlagRefused(t *testing.T) {
 // The SDK readmes name each ambiguous key with its bracket spellings, and
 // a spec with none gets the readme it always had.
 func TestSDKReadmesNameCollidingKeys(t *testing.T) {
+	t.Parallel()
 	spec, err := buildSDKSpec(stageDecls(), &SdkOptions{name: "app"})
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +66,7 @@ func TestSDKReadmesNameCollidingKeys(t *testing.T) {
 // An OpenAPI spec naming a colliding key's two readings (x[in], x_in[eq])
 // derives plain kebab flags, and the wire name is sent as declared.
 func TestOAKebabSplitsBracketOperator(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{"x[in]": "x-in", "x_in[eq]": "x-in-eq", "created_at[gte]": "created-at-gte"} {
 		if got := oaKebab(in); got != want || !oaValidFlag(got) {
 			t.Errorf("oaKebab(%q) = %q, want %q", in, got, want)
@@ -72,6 +75,7 @@ func TestOAKebabSplitsBracketOperator(t *testing.T) {
 }
 
 func TestSDKReadmesNameControlNamedFields(t *testing.T) {
+	t.Parallel()
 	spec, err := buildSDKSpec([]framework.EntityDeclaration{{
 		Name: "transfers", Table: "transfers",
 		Fields: []framework.FieldDeclaration{{Name: "direction", Type: "string"}, {Name: "title", Type: "string"}},
@@ -97,6 +101,7 @@ func TestSDKReadmesNameControlNamedFields(t *testing.T) {
 }
 
 func TestSDKReadmesSkipNoQueryControlField(t *testing.T) {
+	t.Parallel()
 	spec, err := buildSDKSpec([]framework.EntityDeclaration{{
 		Name: "transfers", Table: "transfers",
 		Fields: []framework.FieldDeclaration{{Name: "direction", Type: "string", NoQuery: true}},

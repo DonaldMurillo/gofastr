@@ -18,6 +18,7 @@ import (
 // invalidation had swept only the finished entries. The server holds the
 // prefetch response until the mutation's invalidation has run.
 func TestInflightPrefetchInvalidated(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

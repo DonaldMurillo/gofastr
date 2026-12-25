@@ -21,6 +21,7 @@ import (
 // stub that records what arrives. A write the server would refuse throws
 // before it is sent; a good one goes as multipart with parts by column.
 func TestJSSDKUploadGuards(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("boots Chrome")
 	}

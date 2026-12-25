@@ -36,6 +36,7 @@ func pollLiveReload(ctx context.Context, timeout time.Duration) error {
 }
 
 func TestLivereloadProbesFailClosed(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(writer, `<!doctype html><script>window.__readyCount = 0;</script>`)
 	}))

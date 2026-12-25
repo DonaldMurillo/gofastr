@@ -13,6 +13,7 @@ import (
 // the entities at mountpath.NormalizePrefix of it; a generated screen must
 // post to that same path, whatever spelling the spec used.
 func TestScreenAPIBaseMatchesTheFrameworkMount(t *testing.T) {
+	t.Parallel()
 	for _, prefix := range []string{"v1//api", "./v1/api", "v1/api/."} {
 		t.Run(prefix, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "gofastr.yml")

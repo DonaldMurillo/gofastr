@@ -8,6 +8,7 @@ import (
 )
 
 func TestRTCReconnectRebuildsPendingOffer(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `__room.peers.get('bravo')?.channels.chat?.readyState==='open'`, 15*time.Second)
 	rtcPollTrue(t, env.b, `__room.peers.get('alpha')?.channels.chat?.readyState==='open'`, 15*time.Second)

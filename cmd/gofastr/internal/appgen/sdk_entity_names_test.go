@@ -13,6 +13,7 @@ import (
 // CursorPage<T>, a silent merge of two shapes for the rest (2026-10-27
 // G2). Each entity-derived name is checked like an endpoint's.
 func TestSDKRefusesEntityTypeClash(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ tables []string }{
 		{[]string{"resource"}},
 		{[]string{"client"}},

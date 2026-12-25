@@ -14,6 +14,7 @@ import (
 // to reset the backoff on every open: the client redialed every second
 // forever. The delay must grow while no socket stays up.
 func TestWSQuickCloseBacksOff(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var dials []time.Time
 	mux := http.NewServeMux()

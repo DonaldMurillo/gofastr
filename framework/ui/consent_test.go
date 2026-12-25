@@ -78,6 +78,7 @@ func consentButtons(doc *html.Node) []*html.Node {
 // and size, both submit buttons outside any disclosure: refusing is
 // never harder to find or press than accepting.
 func TestConsentRejectAsProminentAsAccept(t *testing.T) {
+	t.Parallel()
 	doc := parseConsent(t, string(ConsentBanner(consentTestConfig(context.Background()))))
 	var reject, accept *html.Node
 	order := []string{}
@@ -118,6 +119,7 @@ func TestConsentRejectAsProminentAsAccept(t *testing.T) {
 // The consent banner is a region named by its heading. It is not a
 // dialog, carries no live role, traps nothing and takes no focus.
 func TestConsentBannerIsANamedRegion(t *testing.T) {
+	t.Parallel()
 	out := string(ConsentBanner(consentTestConfig(context.Background())))
 	doc := parseConsent(t, out)
 	var section *html.Node
@@ -162,6 +164,7 @@ func consentText(n *html.Node) string {
 // The form posts the choice as a document: CSRF token, return path,
 // button values, one grant field per optional category.
 func TestConsentBannerFormWiring(t *testing.T) {
+	t.Parallel()
 	ctx, token := ctxWithCSRFToken(t)
 	out := string(ConsentBanner(consentTestConfig(ctx)))
 	for _, want := range []string{
@@ -184,6 +187,7 @@ func TestConsentBannerFormWiring(t *testing.T) {
 
 // From and Policy are posted when they are set, and only then.
 func TestConsentPostsFrom(t *testing.T) {
+	t.Parallel()
 	cfg := consentTestConfig(context.Background())
 	if out := string(ConsentBanner(cfg)); strings.Contains(out, `name="from"`) || strings.Contains(out, `name="policy"`) {
 		t.Error("an empty From or Policy is posted")
@@ -202,6 +206,7 @@ func TestConsentPostsFrom(t *testing.T) {
 // Enter in a form presses its first submit button: with a box in the form
 // that button saves the boxes.
 func TestConsentEnterSavesTheBoxes(t *testing.T) {
+	t.Parallel()
 	cfg := consentTestConfig(context.Background())
 	for name, out := range map[string]render.HTML{"banner": ConsentBanner(cfg), "settings": ConsentSettings(cfg)} {
 		forms := consentFormsWithBoxes(parseConsent(t, string(out)))
@@ -235,6 +240,7 @@ func consentHasBox(form *html.Node) bool {
 
 // The settings form keeps Reject all and Accept all alike too.
 func TestConsentSettingsRejectLooksLikeAccept(t *testing.T) {
+	t.Parallel()
 	class := map[string]string{}
 	for _, b := range consentButtons(parseConsent(t, string(ConsentSettings(consentTestConfig(context.Background()))))) {
 		v, _ := consentAttr(b, "value")
@@ -248,6 +254,7 @@ func TestConsentSettingsRejectLooksLikeAccept(t *testing.T) {
 // The necessary box is ticked and locked; the optional ones start off
 // inside the disclosure.
 func TestConsentOptionalBoxesStartOff(t *testing.T) {
+	t.Parallel()
 	doc := parseConsent(t, string(ConsentBanner(consentTestConfig(context.Background()))))
 	var boxes []*html.Node
 	consentWalk(doc, func(n *html.Node) {
@@ -280,6 +287,7 @@ func TestConsentOptionalBoxesStartOff(t *testing.T) {
 // Notice mode is a strip banner with one acknowledging button and no
 // categories.
 func TestConsentNoticeModeIsAStrip(t *testing.T) {
+	t.Parallel()
 	cfg := consentTestConfig(context.Background())
 	cfg.Categories = nil
 	cfg.Notice = true
@@ -305,6 +313,7 @@ func TestConsentNoticeModeIsAStrip(t *testing.T) {
 // Every form posts as a document in every mode. Sent through the runtime,
 // a Reject queued behind a pending Accept is lost when the page navigates.
 func TestConsentPostsAsADocument(t *testing.T) {
+	t.Parallel()
 	cfg := consentTestConfig(context.Background())
 	notice := cfg
 	notice.Notice, notice.Categories = true, nil
@@ -321,6 +330,7 @@ func TestConsentPostsAsADocument(t *testing.T) {
 
 // The settings form shows every category open, ticked as chosen.
 func TestConsentSettingsShowsCurrentChoice(t *testing.T) {
+	t.Parallel()
 	cfg := consentTestConfig(context.Background())
 	cfg.Categories[1].Checked = true
 	out := string(ConsentSettings(cfg))
@@ -344,6 +354,7 @@ func TestConsentSettingsShowsCurrentChoice(t *testing.T) {
 // The consent components compose kit components and register no sheet
 // of their own.
 func TestConsentHasNoBespokeCSS(t *testing.T) {
+	t.Parallel()
 	for _, e := range registry.All() {
 		if strings.Contains(e.Name, "consent") {
 			t.Errorf("a consent sheet %q is registered", e.Name)
@@ -366,6 +377,7 @@ func TestConsentHasNoBespokeCSS(t *testing.T) {
 }
 
 func TestConsentConfigRefusesMissingFields(t *testing.T) {
+	t.Parallel()
 	for name, mut := range map[string]func(*ConsentBannerConfig){
 		"no title":    func(c *ConsentBannerConfig) { c.Title = "" },
 		"no action":   func(c *ConsentBannerConfig) { c.Action = "" },
@@ -387,6 +399,7 @@ func TestConsentConfigRefusesMissingFields(t *testing.T) {
 
 // ExtraAttrs reach one element in every mode, and cannot plant wiring.
 func TestConsentForwardsExtraAttrs(t *testing.T) {
+	t.Parallel()
 	cfg := consentTestConfig(context.Background())
 	cfg.ExtraAttrs = map[string]string{"data-track": "consent", "data-cui-rpc": "/evil", "style": "display:none"}
 	notice := cfg
@@ -411,6 +424,7 @@ func TestConsentForwardsExtraAttrs(t *testing.T) {
 // The policy link ends the banner's own sentence, not a line of its own
 // against the buttons.
 func TestConsentBodyCarriesThePolicyLink(t *testing.T) {
+	t.Parallel()
 	out := string(ConsentBanner(consentTestConfig(context.Background())))
 	doc := parseConsent(t, out)
 	var desc string

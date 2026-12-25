@@ -22,6 +22,7 @@ const paneHostLoaded = `!!(window.__gofastr && window.__gofastr.loadedModules &&
 // focus lands inside), close restores focus to the trigger, and ESC
 // closes the topmost.
 func TestE2E_PaneHostLifecycleAndFocus(t *testing.T) {
+	t.Parallel()
 	host := PaneHost(PaneHostProps{
 		Primary:   render.Text("The list"),
 		Secondary: render.HTML(`<a id="in-pane" href="/x">detail</a>`),
@@ -80,6 +81,7 @@ const sidebarLoaded = `!!(window.__gofastr && window.__gofastr.loadedModules && 
 // its collapse under the namespaced, component-encoded key; a keyless
 // one never writes a thing.
 func TestE2E_SidebarStorageContract(t *testing.T) {
+	t.Parallel()
 	keyed := Sidebar(SidebarProps{NavLabel: "Primary", Variant: "collapsible",
 		Collapse: "auto", CollapseStorageKey: "nav.side",
 		Items: []SidebarItem{{Label: "One", Href: "/one"}}}, nil)
@@ -113,6 +115,7 @@ func TestE2E_SidebarStorageContract(t *testing.T) {
 }
 
 func TestSidebarMissingLabelUsesNav(t *testing.T) {
+	t.Parallel()
 	for _, expandOnly := range []bool{false, true} {
 		p := SidebarProps{NavLabel: "Navigation", Variant: "collapsible", Items: []SidebarItem{{Label: "Start", Href: "/start"}}}
 		wantExpanded, wantCollapsed := "Fold menu", "Navigation"

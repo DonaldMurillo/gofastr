@@ -12,6 +12,7 @@ import (
 )
 
 func TestGuardStopsPendingPaneMount(t *testing.T) {
+	t.Parallel()
 	for _, accept := range []bool{false, true} {
 		t.Run(fmt.Sprint(accept), func(t *testing.T) {
 			guardStopsPendingPaneMount(t, accept)

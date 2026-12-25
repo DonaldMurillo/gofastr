@@ -17,6 +17,7 @@ import (
 // descendant-only selector never matched the root nav, which carries
 // data-cui-comp itself.
 func TestE2E_TabNavStyledInBothShapes(t *testing.T) {
+	t.Parallel()
 	items := []ui.TabNavItem{{Text: "All", Href: "/", Current: true}, {Text: "Open", Href: "/?v=open"}}
 	plain := ui.TabNav(ui.TabNavConfig{ID: "plain", Label: "Plain", Items: items})
 	row := ui.TabNav(ui.TabNavConfig{ID: "inrow", Label: "Row", Items: items,

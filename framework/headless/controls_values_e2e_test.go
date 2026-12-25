@@ -24,6 +24,7 @@ type counterLiveCase struct {
 // animation callbacks makes each ordering deterministic. A rescan of
 // the same markup is not a second arrival.
 func TestE2E_CounterAnimationDoesNotOverwriteALiveValue(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []counterLiveCase{
 		{name: "before-first-frame", liveValue: "42"},
 		{name: "between-frames", firstFrame: true, liveValue: "42"},
@@ -85,6 +86,7 @@ window.requestAnimationFrame = callback => window.__counterFrames.push({callback
 // step=5 the valid values are 1, 6, 11, ... and the form's validity
 // agrees with what the stepper wrote. At the ceiling it stays put.
 func TestE2E_StepperRespectsTheStepBase(t *testing.T) {
+	t.Parallel()
 	min, max := 1, 11
 	n := NumberInput(NumberInputProps{Name: "qty", Label: "Qty", Min: &min, Max: &max, Step: 5, Value: "3"}, nil)
 	b := startBehaviorServer(t, `<form>`+string(n)+`</form>`)

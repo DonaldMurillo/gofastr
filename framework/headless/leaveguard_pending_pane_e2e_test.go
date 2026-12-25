@@ -12,6 +12,7 @@ import (
 )
 
 func TestPaneDeclineDropsPendingReply(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"close", "return"} {
 		for _, reply := range []string{"layer", "query"} {
 			t.Run(action+"/"+reply, func(t *testing.T) {
@@ -91,6 +92,7 @@ func serveGuardedPane(reply string, hold func(*http.Request) bool) http.HandlerF
 }
 
 func TestPaneRetryKeepsNewLayer(t *testing.T) {
+	t.Parallel()
 	body := `<script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/rec/:id","intercept":{"from":"/","as":"drawer"}}]</script>` +
 		leaveDialogTemplate + `<a id="open" href="/rec/1">Open</a><a id="next" href="/rec/2">Next</a>`
 	server := startBehaviorServer(t, body, func(mux *http.ServeMux) {

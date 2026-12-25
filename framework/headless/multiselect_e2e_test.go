@@ -36,6 +36,7 @@ func multiSelectBody() string {
 }
 
 func TestE2E_MultiSelectChipsFollowCheckboxes(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, multiSelectBody())
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, multiSelectLoaded) {
@@ -96,6 +97,7 @@ func TestE2E_MultiSelectChipsFollowCheckboxes(t *testing.T) {
 // contract: on a page with NO runtime script at all, the checkbox
 // group submits the repeated field name through a real form POST.
 func TestE2E_MultiSelectSubmitsAsAPlainForm(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var forms []url.Values
 	mux := http.NewServeMux()
@@ -153,6 +155,7 @@ func TestE2E_MultiSelectSubmitsAsAPlainForm(t *testing.T) {
 // the id page-wide and uncheck the first's, while the second still
 // submitted the value (2026-10-27 bug bash U38).
 func TestE2E_MultiSelectChipRemovesItsOwnOption(t *testing.T) {
+	t.Parallel()
 	field := func() string {
 		return string(MultiSelect(MultiSelectProps{
 			Name: "langs", Label: "Pick languages",
@@ -189,6 +192,7 @@ func TestE2E_MultiSelectChipRemovesItsOwnOption(t *testing.T) {
 // button; focus lands on the chip that took its place, then the one
 // before it, then the field's trigger, never on the body.
 func TestE2E_MultiSelectChipRemoveKeepsFocus(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, string(MultiSelect(MultiSelectProps{
 		ID: "ms", Name: "langs", Label: "Pick languages",
 		Options: []MultiSelectOption{

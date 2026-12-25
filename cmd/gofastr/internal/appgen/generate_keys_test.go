@@ -22,6 +22,7 @@ func goStructBody(src, name string) string {
 // carries them. The create payload sets them, and a batch update item
 // names its record by them, each a plain value.
 func TestCompositeKeyWriteShapes(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name:       "enrollments",
 		PrimaryKey: []string{"student_id", "course_id"},
@@ -69,6 +70,7 @@ func TestCompositeKeyWriteShapes(t *testing.T) {
 // Each key column takes its own Go parameter: one that would shadow an
 // imported package, or repeat another column's, moves aside.
 func TestKeyParamsDistinct(t *testing.T) {
+	t.Parallel()
 	for key, want := range map[string]string{
 		"framework,slug": "frameworkKey string, slug string",
 		"ctx,ctx_key":    "ctxKey string, ctxKeyKey string",

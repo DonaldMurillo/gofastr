@@ -8,6 +8,7 @@ import (
 )
 
 func TestPhraseScopesNeverFold(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{Screens: []appspec.AppSpecScreen{{Name: "PostsList", Route: "/a"}, {Name: "postslist", Route: "/b"}}}
 	scopes := appSpecPhraseScopes(bp)
 	if a, b := scopes["screen:PostsList"], scopes["screen:postslist"]; a == b {
@@ -16,6 +17,7 @@ func TestPhraseScopesNeverFold(t *testing.T) {
 }
 
 func TestMergeEndpointsKeepsTheProjectsEntry(t *testing.T) {
+	t.Parallel()
 	project := []settings.Endpoint{{Name: "publish", Entity: "posts", Method: "POST"}}
 	fragment := []settings.Endpoint{{Name: "publish", Entity: "posts", Method: "GET"}, {Name: "archive", Entity: "posts", Method: "POST"}}
 	got := mergeEndpoints(project, fragment)

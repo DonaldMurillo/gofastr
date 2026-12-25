@@ -10,6 +10,7 @@ import (
 )
 
 func TestInputGroupRequiresInput(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("InputGroup without Input should panic")
@@ -19,6 +20,7 @@ func TestInputGroupRequiresInput(t *testing.T) {
 }
 
 func TestInputGroupRendersInputOnly(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "price", ID: "price"})
 	h := string(InputGroup(InputGroupConfig{Input: in}))
 	if !strings.Contains(h, `name="price"`) {
@@ -33,6 +35,7 @@ func TestInputGroupRendersInputOnly(t *testing.T) {
 }
 
 func TestInputGroupWithPrepend(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "price", ID: "price"})
 	h := string(InputGroup(InputGroupConfig{
 		Prepend: render.Text("$"),
@@ -47,6 +50,7 @@ func TestInputGroupWithPrepend(t *testing.T) {
 }
 
 func TestInputGroupWithAppend(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "weight", ID: "weight"})
 	h := string(InputGroup(InputGroupConfig{
 		Input:  in,
@@ -61,6 +65,7 @@ func TestInputGroupWithAppend(t *testing.T) {
 }
 
 func TestInputGroupWithPrependAndAppend(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "url", ID: "url"})
 	h := string(InputGroup(InputGroupConfig{
 		Prepend: render.Text("https://"),
@@ -82,6 +87,7 @@ func TestInputGroupWithPrependAndAppend(t *testing.T) {
 }
 
 func TestInputGroupPrependHasAriaHidden(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "price", ID: "price"})
 	h := string(InputGroup(InputGroupConfig{
 		Prepend: render.Text("$"),
@@ -93,6 +99,7 @@ func TestInputGroupPrependHasAriaHidden(t *testing.T) {
 }
 
 func TestInputGroupAppendHasAriaHidden(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "weight", ID: "weight"})
 	h := string(InputGroup(InputGroupConfig{
 		Input:  in,
@@ -104,6 +111,7 @@ func TestInputGroupAppendHasAriaHidden(t *testing.T) {
 }
 
 func TestInputGroupCustomClass(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "x", ID: "x"})
 	h := string(InputGroup(InputGroupConfig{
 		Input: in,
@@ -120,6 +128,7 @@ func TestInputGroupCustomClass(t *testing.T) {
 // the right class, and the wrapper carries the data-cui-comp marker
 // the runtime expects so the CSS for the visual join is applied.
 func TestInputGroupComposesPrependInputAppend(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "price", ID: "price"})
 	h := string(InputGroup(InputGroupConfig{
 		Prepend: render.Text("$"),
@@ -151,6 +160,7 @@ func TestInputGroupComposesPrependInputAppend(t *testing.T) {
 }
 
 func TestInputGroupExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := InputGroup(InputGroupConfig{
 		Input:      html.Input(html.InputConfig{Type: "text", Name: "price"}),
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -162,6 +172,7 @@ func TestInputGroupExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestInputGroupCSSDisabled(t *testing.T) {
+	t.Parallel()
 	css := inputGroupCSS(style.Theme{})
 	for _, want := range []string{
 		`.fui-input-group:has(> :is(input, select):disabled)`,

@@ -10,6 +10,7 @@ import (
 // What the generated .env says is what core/dotenv reads back, with no
 // ${VAR} expansion, for values that need quoting and values that do not.
 func TestEnvValueReadsBackVerbatim(t *testing.T) {
+	t.Parallel()
 	for _, v := range []string{"plain", "a$b", " lead ${HOME}", `"quoted`, "'single", "tab\tend ", "x${PATH} ", ` x\`, ` a\$HOME`} {
 		got, err := dotenv.Parse(strings.NewReader("K=" + envQuote(v) + "\n"))
 		if err != nil {
@@ -24,6 +25,7 @@ func TestEnvValueReadsBackVerbatim(t *testing.T) {
 // An app with no description and no entities still gets one: uihost's
 // strict mode, which every generated app runs, refuses a site without it.
 func TestSiteDescriptionIsNeverEmpty(t *testing.T) {
+	t.Parallel()
 	main := fileContent(renderSpecYAML(t, `app:
   name: Bare
   module: example.com/bare

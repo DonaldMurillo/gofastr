@@ -21,6 +21,7 @@ func controlsLoadedExpr(name string) string {
 // The stepper steps by the input's own step attribute, clamps at the
 // declared bounds, and reports the change as a real input event.
 func TestE2E_ControlsStepperStepsAndClamps(t *testing.T) {
+	t.Parallel()
 	min, max := 1, 3
 	body := NumberInput(NumberInputProps{Name: "replicas", Label: "Replicas",
 		Value: "2", Min: &min, Max: &max}, nil)
@@ -61,6 +62,7 @@ func TestE2E_ControlsStepperStepsAndClamps(t *testing.T) {
 // The slider's output mirrors the thumb from the SSR value onward; a
 // bare slider (no output) never loads the module for its mirror.
 func TestE2E_ControlsSliderMirrorsItsOutput(t *testing.T) {
+	t.Parallel()
 	body := Slider(SliderProps{Name: "cpu", Label: "CPU share", Value: 40, ShowValue: true}, nil)
 	b := startBehaviorServer(t, string(body))
 	ctx := behaviorPage(t, b)
@@ -95,6 +97,7 @@ func TestE2E_ControlsSliderMirrorsItsOutput(t *testing.T) {
 // On an Egyptian Arabic page the slider outputs keep the page's digits:
 // the arrival scan and every drag write ٧٠, never the input's raw 70.
 func TestE2E_SliderOutputsUsePageDigits(t *testing.T) {
+	t.Parallel()
 	body := `<script>document.documentElement.lang = 'ar-EG'</script>` +
 		string(Slider(SliderProps{Name: "cpu", Label: "CPU share", Value: 40, ShowValue: true}, nil)) +
 		string(RangeSlider(RangeSliderProps{Name: "price", Label: "Price",
@@ -123,6 +126,7 @@ func TestE2E_SliderOutputsUsePageDigits(t *testing.T) {
 // output through the sentence the component rendered into its hook —
 // the {name}-free "%s to %s" the server's Strings resolved.
 func TestE2E_ControlsRangePairClampsAndSpeaksInServerWords(t *testing.T) {
+	t.Parallel()
 	body := RangeSlider(RangeSliderProps{Name: "price", Label: "Price",
 		Min: 0, Max: 100, ValueLow: new(20), ValueHigh: new(80), ShowValue: true}, nil)
 	b := startBehaviorServer(t, string(body))
@@ -147,6 +151,7 @@ func TestE2E_ControlsRangePairClampsAndSpeaksInServerWords(t *testing.T) {
 // low back down instead of hitting high and clamping at Max; once
 // separated (or stacked at Min), the override clears.
 func TestE2E_ControlsRangePairStackedAtMaxRaisesLowThumb(t *testing.T) {
+	t.Parallel()
 	body := RangeSlider(RangeSliderProps{Name: "lat", Label: "Latency",
 		Min: 0, Max: 200, ValueLow: new(200), ValueHigh: new(200), ShowValue: true}, nil)
 	b := startBehaviorServer(t, string(body))
@@ -183,6 +188,7 @@ func TestE2E_ControlsRangePairStackedAtMaxRaisesLowThumb(t *testing.T) {
 // and lands on it exactly; an unanimated counter never needs the
 // module at all.
 func TestE2E_ControlsCounterAnimatesToTheSSRValue(t *testing.T) {
+	t.Parallel()
 	from := 0
 	body := Counter(CounterProps{Signal: "deployed", Label: "Deployed", Value: 4820,
 		AnimateFrom: &from, DurationMS: 300}, nil)
@@ -200,6 +206,7 @@ func TestE2E_ControlsCounterAnimatesToTheSSRValue(t *testing.T) {
 // "4,820" for English, and a German page's increment reads "4.821", not
 // the kernel's raw "4821".
 func TestE2E_CounterNumbersFollowLang(t *testing.T) {
+	t.Parallel()
 	body := Counter(CounterProps{Signal: "seats", Label: "Seats", Value: 4820}, nil)
 	b := startBehaviorServer(t, string(body))
 	ctx := behaviorPage(t, b)
@@ -231,6 +238,7 @@ func TestE2E_CounterNumbersFollowLang(t *testing.T) {
 // input; it used to resolve the id page-wide and step the first
 // (2026-10-27 bug bash U37).
 func TestE2E_ControlsStepperStepsItsOwnInput(t *testing.T) {
+	t.Parallel()
 	field := func() string {
 		return string(NumberInput(NumberInputProps{Name: "replicas", Label: "Replicas", Value: "2"}, nil))
 	}

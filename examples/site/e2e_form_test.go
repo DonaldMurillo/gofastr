@@ -33,6 +33,7 @@ import (
 // "?page=" prefix.
 
 func TestE2E_Pagination_FirstPagePrevDisabled(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
@@ -55,6 +56,7 @@ func TestE2E_Pagination_FirstPagePrevDisabled(t *testing.T) {
 }
 
 func TestE2E_Pagination_PageLinkPointsAtCorrectURL(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
@@ -76,6 +78,7 @@ func TestE2E_Pagination_PageLinkPointsAtCorrectURL(t *testing.T) {
 }
 
 func TestE2E_Breadcrumbs_AriaCurrentIsExactlyOne(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 

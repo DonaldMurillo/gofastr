@@ -18,6 +18,7 @@ import (
 // The app offers a tool with no name, which the bridge warns about: the client reads stdout as the protocol, so the
 // warning belongs on stderr.
 func TestDevMCPKeepsStdoutForTheProtocol(t *testing.T) {
+	t.Parallel()
 	bin, err := clitest.GofastrTestBinary()
 	if err != nil {
 		t.Fatal(err)

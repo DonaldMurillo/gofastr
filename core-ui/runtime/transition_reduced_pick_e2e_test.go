@@ -10,6 +10,7 @@ import (
 )
 
 func TestReducedMotionRetainsCachedTransitionPick(t *testing.T) {
+	t.Parallel()
 	for _, envelope := range []bool{false, true} {
 		t.Run(map[bool]string{false: "plain", true: "envelope"}[envelope], func(t *testing.T) {
 			site := newResolveSite(t, envelope)

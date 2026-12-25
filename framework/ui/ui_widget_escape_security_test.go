@@ -27,6 +27,7 @@ const labelPayload = `"><img src=x onerror=alert(1)>`
 // polling-indicator labels, pane-host region labels, and collapsible
 // summaries.
 func TestWidgetLabelsEscapeMarkupPayload(t *testing.T) {
+	t.Parallel()
 	surfaces := []struct {
 		name   string
 		render func() string
@@ -97,6 +98,7 @@ const valuePayload = `"><script>alert(1)</script>`
 // tags (hidden inputs), TextField values, and Select option
 // values/text (the FilterToolbar filter engine).
 func TestRoundTripValuesEscapeAttrPayload(t *testing.T) {
+	t.Parallel()
 	surfaces := []struct {
 		name   string
 		render func() string
@@ -143,6 +145,7 @@ func TestRoundTripValuesEscapeAttrPayload(t *testing.T) {
 // runtime later parses; the payload must stay attribute-escaped so it
 // cannot inject a second attribute onto the +/- buttons.
 func TestCounterSignalAttrsEscapePayload(t *testing.T) {
+	t.Parallel()
 	payload := `c" onclick="alert(1)`
 	h := string(ui.Counter(ui.CounterConfig{SignalName: payload, Step: 3}))
 	// A live handler needs a raw `onclick="…"` attribute; the escaped

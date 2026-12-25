@@ -16,6 +16,7 @@ var dtsExport = regexp.MustCompile(`(?m)^export (?:declare )?(?:class|interface|
 // checkDTSTypeNames lets an entity reuse one and the d.ts fails to
 // type-check with "Duplicate identifier".
 func TestDTSRuntimeTypesListsEveryExport(t *testing.T) {
+	t.Parallel()
 	// One entity, since the README needs one; its own exports are dropped
 	// below so only the runtime block's remain.
 	decl := framework.EntityDeclaration{Name: "posts", Table: "posts",
@@ -49,6 +50,7 @@ func TestDTSRuntimeTypesListsEveryExport(t *testing.T) {
 // An entity named no_blob derives the interface NoBlob, which the runtime
 // already exports; it is refused instead of shipping a broken d.ts.
 func TestNoBlobEntityRefused(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{Name: "no_blob", Table: "no_blob",
 		Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}
 	spec := sdkSpec{Decls: []framework.EntityDeclaration{decl}, Entities: []cliEntity{buildEntityModel(decl, nil)}}

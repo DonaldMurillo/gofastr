@@ -20,6 +20,7 @@ func requiredSelect() string {
 // (required), and the stylesheet draws the mark from the state — a
 // sibling span would become its own grid row under the label text.
 func TestSelectRequiredMarksLabelAndControl(t *testing.T) {
+	t.Parallel()
 	h := requiredSelect()
 	marker := strings.Index(h, `data-required`)
 	if marker == -1 {
@@ -47,6 +48,7 @@ func TestSelectRequiredMarksLabelAndControl(t *testing.T) {
 // field's (ui-form-field, on the root) and its own (ui-select, on the
 // control) — so a Select outside any Form still loads both sheets.
 func TestSelectCarriesItsOwnMarkerBesideTheFields(t *testing.T) {
+	t.Parallel()
 	h := requiredSelect()
 	root := h[:strings.Index(h, ">")+1]
 	if !strings.Contains(root, `data-cui-comp="ui-form-field"`) {
@@ -64,6 +66,7 @@ func TestSelectCarriesItsOwnMarkerBesideTheFields(t *testing.T) {
 // The select's own sheet styles the classes it emits, so the marker is
 // never styled by another component's sheet happening to be present.
 func TestSelectCSSStylesItsOwnClasses(t *testing.T) {
+	t.Parallel()
 	css := selectCSS(style.Theme{})
 	for _, want := range []string{".fui-select", "var(--fui-field-radius)"} {
 		if !strings.Contains(css, want) {
@@ -75,6 +78,7 @@ func TestSelectCSSStylesItsOwnClasses(t *testing.T) {
 // ExtraAttrs land on the <select> but never override what the component
 // owns (#262): name and required keep their framework values.
 func TestSelectExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{
 		Name: "country", Label: "Country", Class: "mine", Required: true,
 		Options: []SelectOption{{Value: "fr", Text: "France"}},
@@ -110,6 +114,7 @@ func TestSelectExtraAttrsCannotOverrideOwned(t *testing.T) {
 // Action draws the caller's control after the select on one row, left
 // reachable (no internal mark); with no Action there is no row.
 func TestSelectActionSitsOnTheRow(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{
 		Name: "owner", Label: "Owner",
 		Options: []SelectOption{{Value: "1", Text: "One"}},
@@ -133,6 +138,7 @@ func TestSelectActionSitsOnTheRow(t *testing.T) {
 // and both ids ride the control's described-by — the field family's
 // contract, which Select inherits from headless.Field.
 func TestSelectHelpAndErrorBothVisible(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{
 		Name: "policy", Label: "Policy",
 		Options: []SelectOption{{Value: "a", Text: "A"}},
@@ -157,6 +163,7 @@ func TestSelectHelpAndErrorBothVisible(t *testing.T) {
 // LabelHidden keeps the label for assistive tech and hides it from view:
 // the field root carries the modifier the field sheet hides it by.
 func TestSelectLabelHidden(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{Name: "scope", Label: "Apply to", LabelHidden: true,
 		Options: []SelectOption{{Value: "a", Text: "A"}}}))
 	if !strings.Contains(h, "fui-field--label-hidden") || !strings.Contains(h, ">Apply to</label>") {
@@ -183,6 +190,7 @@ func optionTag(t *testing.T, h, text string) string {
 // An option with an empty value is selectable like any other: "All"
 // flagged Selected is the one the form submits.
 func TestSelectSelectsEmptyValue(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{Name: "status", Label: "Status", Options: []SelectOption{
 		{Value: "open", Text: "Open"},
 		{Value: "", Text: "All", Selected: true},
@@ -196,6 +204,7 @@ func TestSelectSelectsEmptyValue(t *testing.T) {
 }
 
 func TestSelectPlaceholderOverridesEmptyFlag(t *testing.T) {
+	t.Parallel()
 	markup := string(Select(SelectConfig{Name: "status", Label: "Status", Placeholder: "Choose status", Options: []SelectOption{
 		{Value: "open", Text: "Open"},
 		{Value: "", Text: "All", Selected: true},
@@ -208,6 +217,7 @@ func TestSelectPlaceholderOverridesEmptyFlag(t *testing.T) {
 // With nothing flagged, the browser's default stands: the first
 // option, not a later one whose value happens to be empty.
 func TestSelectUnflaggedKeepsFirstOption(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{Name: "status", Label: "Status", Options: []SelectOption{
 		{Value: "open", Text: "Open"},
 		{Value: "", Text: "All"},

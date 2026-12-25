@@ -13,6 +13,7 @@ import (
 )
 
 func TestColorSchemeAndThemeFollowOtherTabs(t *testing.T) {
+	t.Parallel()
 	js, err := ColorSchemeJS()
 	if err != nil {
 		t.Fatal(err)

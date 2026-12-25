@@ -33,6 +33,7 @@ func radioStates(t *testing.T, out string) [][3]string {
 // first-visit choice (Default for the picker, Auto for the pill) and
 // makes it the one Tab stop; the runtime re-checks from storage.
 func TestThemeRadiosSSRCheckFirstVisit(t *testing.T) {
+	t.Parallel()
 	alt := style.DefaultTheme()
 	alt.Colors.Primary = style.Color{Name: "primary", Value: "#00aa00"}
 	brutal := style.RegisterThemeOverride(alt)
