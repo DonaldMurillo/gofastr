@@ -11,3 +11,7 @@ invariants:
       - test: battery/admin.TestAccountNameNamesTheShell
       - test: battery/admin.TestAccountNameNeedsUserID
       - test: battery/admin.TestAccountNameChangeIsAudited
+  - id: time-choice-shows-what-applies
+    rule: The Appearance card's zone and clock selects show the choice the page is drawn with, the reader's own or else Config.Time.
+    enforced_by:
+      - test: battery/admin.TestAccountPageShowsTheTimeChoices

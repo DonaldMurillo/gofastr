@@ -1255,9 +1255,7 @@
 28 core/i18n/check.go CheckCatalog
 19 core/i18n/i18n.go flatten
 24 core/i18n/internal/cldrgen/main.go (*supplemental).periodsFor
-25 core/i18n/internal/cldrgen/main.go load
 27 core/i18n/internal/cldrgen/main.go loadSupplemental
-26 core/i18n/internal/cldrgen/main.go render
 24 core/i18n/number.go (*cldrLocale).affix
 19 core/i18n/number.go (*cldrLocale).formatNumber
 27 core/i18n/plural_samples_test.go TestPluralRulesMatchCLDRSamples
