@@ -44,6 +44,7 @@ type Shell struct {
 	settingsFires int
 	appearance    desktop.Appearance
 	notifications []desktop.Notification
+	onScreen      []desktop.Notification // shown and not clicked yet
 	notifyErr     error
 
 	fileManagerCalls []FileManagerCall
@@ -66,7 +67,7 @@ func (f *Shell) Run(ctx context.Context, w desktop.WindowConfig, ready func(desk
 	if f.openWindows == nil {
 		f.openWindows = make(map[string]*Window)
 	}
-	win := &Window{shell: f, id: desktop.MainWindowID, title: w.Title, sidebarWidth: w.SidebarWidth}
+	win := &Window{shell: f, id: desktop.MainWindowID, title: w.Title, sidebarWidth: w.SidebarWidth, panel: w.Style.Panel}
 	f.openWindows[desktop.MainWindowID] = win
 	f.mu.Unlock()
 
@@ -95,7 +96,7 @@ func (f *Shell) OpenWindow(id string, spec desktop.WindowSpec, url string) (desk
 	if w, ok := f.openWindows[id]; ok && !w.IsClosed() {
 		return w, nil
 	}
-	w := &Window{shell: f, id: id, title: spec.Title, sidebarWidth: spec.SidebarWidth}
+	w := &Window{shell: f, id: id, title: spec.Title, sidebarWidth: spec.SidebarWidth, panel: spec.Style.Panel}
 	f.openWindows[id] = w
 	return w, nil
 }
@@ -292,6 +293,7 @@ func (f *Shell) Show(_ context.Context, n desktop.Notification) error {
 		return f.notifyErr
 	}
 	f.notifications = append(f.notifications, n)
+	f.onScreen = append(f.onScreen, n)
 	return nil
 }
 

@@ -69,8 +69,8 @@ persisted grant store + OS prompt.
 **Testing:** `desktoptest.Run(t, app, d)` (with
 `desktop.Config{Shell: desktoptest.NewShell()}`) runs the real `Run`
 flow with no native code: `h.Get/Post/Call` as the page,
-`h.ClickMenu/ClickTray/PressKey/OpenSettings/CloseWindow/Answer` as the
-user, `h.Shell.Notifications()/h.Events()/h.Navigations()` as the
+`h.ClickMenu/ClickTray/PressKey/OpenSettings/CloseWindow/Answer` and
+`h.ClickNotification/ClickDock/MinimizeWindow` as the user, `h.Shell.Notifications()/h.Events()/h.Navigations()` as the
 record. Set `GOFASTR_DESKTOP_DATA_DIR` before `AppOptions`.
 
 Full doc: `framework/docs/content/desktop.md` (`gofastr docs desktop`).

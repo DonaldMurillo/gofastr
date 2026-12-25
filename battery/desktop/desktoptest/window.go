@@ -20,6 +20,8 @@ type Window struct {
 	focuses      int
 	closed       bool
 	hidden       bool
+	minimized    bool
+	panel        bool // set once, by the shell
 	evalHook     func(js string) error
 	frame        desktop.Frame
 	setFrames    []desktop.Frame
@@ -50,7 +52,7 @@ func (w *Window) ID() string {
 func (w *Window) Focus() error {
 	w.mu.Lock()
 	w.focuses++
-	w.hidden = false
+	w.hidden, w.minimized = false, false
 	shell, id := w.shell, w.id
 	w.mu.Unlock()
 	if shell != nil {
@@ -215,9 +217,20 @@ func (w *Window) Hidden() bool {
 	return w.hidden
 }
 
-func (w *Window) hide() {
+// Minimized reports whether the window is minimised (Harness.MinimizeWindow).
+func (w *Window) Minimized() bool {
 	w.mu.Lock()
-	w.hidden = true
+	defer w.mu.Unlock()
+	return w.minimized
+}
+
+func (w *Window) hide() { w.leaveScreen(&w.hidden) }
+
+func (w *Window) minimize() { w.leaveScreen(&w.minimized) }
+
+func (w *Window) leaveScreen(how *bool) {
+	w.mu.Lock()
+	*how = true
 	shell, id := w.shell, w.id
 	w.mu.Unlock()
 	if shell != nil {

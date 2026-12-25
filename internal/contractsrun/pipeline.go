@@ -24,10 +24,7 @@ type PipelineError struct {
 func (e *PipelineError) Error() string { return e.Err.Error() }
 func (e *PipelineError) Unwrap() error { return e.Err }
 
-// DevPipeline and DevApply are populated by framework/contracts/analyzers when
-// the built-in analyzers are linked (-tags gofastr_dev or tests). Keeping
-// framework's dev MCP tools behind these hooks lets production builds eliminate
-// the source-scanning and Go-parsing engine when analyzers are not linked.
+// DevPipeline and DevApply are set by framework/contracts/analyzers when linked.
 var (
 	DevPipeline func(root, baselinePath string, opts contracts.RunOptions, applyBaseline bool) (*contracts.Report, error)
 	DevApply    func(rep *contracts.Report, ruleID string) ([]contracts.Diagnostic, error)

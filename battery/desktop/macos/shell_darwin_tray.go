@@ -114,8 +114,5 @@ func (s *darwinShell) statusItemButtonTitle() string {
 }
 
 func (s *darwinShell) showMainWindow() {
-	if win := s.windowID(); win != 0 {
-		objc.Send(win, objc.Sel("makeKeyAndOrderFront:"), 0)
-	}
-	objc.Send(s.appID(), objc.Sel("activateIgnoringOtherApps:"), 1)
+	s.bringForward(s.windowID())
 }
