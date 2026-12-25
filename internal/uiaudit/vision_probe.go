@@ -15,14 +15,12 @@ import (
 	"time"
 )
 
-// VisionEmbedder produces a dense frozen visual embedding vector (e.g. SigLIP-base or MobileCLIP-S0)
-// for a rendered viewport PNG screenshot. Optional Tier 1b sidecar interface.
+// VisionEmbedder produces a dense frozen visual embedding vector for a viewport PNG.
 type VisionEmbedder interface {
 	EmbedImage(ctx context.Context, pngBytes []byte) ([]float64, error)
 }
 
-// VisionConfig configures an optional loopback/remote local vision embedding server
-// (--vision-url or GOFASTR_AUDIT_VISION_URL).
+// VisionConfig configures an optional Tier 1b vision embedding server.
 type VisionConfig struct {
 	Endpoint string
 	Model    string
@@ -55,7 +53,16 @@ func ResolveVisionConfig(endpoint, model string) VisionConfig {
 	}
 }
 
-// HTTPVisionEmbedder calls a local or remote HTTP embedding endpoint (SigLIP/MobileCLIP/OpenAI-style).
+func newNoRedirectHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// HTTPVisionEmbedder calls an HTTP vision embedding endpoint.
 type HTTPVisionEmbedder struct {
 	cfg VisionConfig
 }
@@ -66,13 +73,12 @@ func NewHTTPVisionEmbedder(cfg VisionConfig) *HTTPVisionEmbedder {
 		cfg.Timeout = 15 * time.Second
 	}
 	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: cfg.Timeout}
+		cfg.Client = newNoRedirectHTTPClient(cfg.Timeout)
 	}
 	return &HTTPVisionEmbedder{cfg: cfg}
 }
 
-// EmbedImage sends a PNG screenshot as base64 and parses either `{"embedding":[...]}` or
-// OpenAI-compatible `{"data":[{"embedding":[...]}]}`.
+// EmbedImage posts a PNG screenshot as base64 and extracts the returned embedding vector.
 func (e *HTTPVisionEmbedder) EmbedImage(ctx context.Context, pngBytes []byte) ([]float64, error) {
 	if !e.cfg.Enabled() {
 		return nil, errors.New("vision embedder not configured")
@@ -129,8 +135,6 @@ func (e *HTTPVisionEmbedder) EmbedImage(ctx context.Context, pngBytes []byte) ([
 }
 
 // VisionLinearProbe is a Tier 1b L2 Bradley-Terry linear head over frozen vision embeddings.
-// SchemeMeans subtracts per-scheme mean embeddings before scoring so the linear probe learns
-// composition/craft rather than dark-vs-light palette shortcuts.
 type VisionLinearProbe struct {
 	Version     string               `json:"version"`
 	Weights     []float64            `json:"weights"`
@@ -138,8 +142,7 @@ type VisionLinearProbe struct {
 	SchemeMeans map[string][]float64 `json:"scheme_means,omitempty"`
 }
 
-// Score computes a 0..100 preference score from a frozen vision embedding after subtracting
-// the scheme mean (when available) and L2-normalizing.
+// Score computes a 0..100 preference score from a frozen vision embedding.
 func (p *VisionLinearProbe) Score(emb []float64, scheme string) (float64, error) {
 	if p == nil || len(p.Weights) == 0 {
 		return 0, errors.New("vision linear probe has no weights")
@@ -147,27 +150,13 @@ func (p *VisionLinearProbe) Score(emb []float64, scheme string) (float64, error)
 	if len(emb) != len(p.Weights) {
 		return 0, fmt.Errorf("vision embedding dim mismatch: got %d, want %d", len(emb), len(p.Weights))
 	}
-	centered := make([]float64, len(emb))
 	mean := p.SchemeMeans[strings.ToLower(strings.TrimSpace(scheme))]
-	normSq := 0.0
-	for i, v := range emb {
-		if len(mean) == len(emb) {
-			v -= mean[i]
-		}
-		centered[i] = v
-		normSq += v * v
-	}
-	if norm := math.Sqrt(normSq); norm > 1e-8 {
-		for i := range centered {
-			centered[i] /= norm
-		}
-	}
+	centered := centerAndNormalizeVec(emb, mean)
 	z := p.Bias + dot(p.Weights, centered)
 	return math.Round(sigmoid(z)*1000) / 10, nil
 }
 
-// ResolveVisionHeadPath resolves the path to a serialized VisionLinearProbe JSON file
-// from an explicit CLI flag or GOFASTR_AUDIT_VISION_HEAD env var.
+// ResolveVisionHeadPath resolves the VisionLinearProbe JSON path from flag or env.
 func ResolveVisionHeadPath(flagVal string) string {
 	v := strings.TrimSpace(flagVal)
 	if v == "" {
@@ -192,15 +181,14 @@ func LoadVisionLinearProbe(path string) (*VisionLinearProbe, error) {
 	return &p, nil
 }
 
-// VisionPair is one labeled pairwise embedding sample (Better > Worse) for fitting VisionLinearProbe.
+// VisionPair is one labeled pairwise embedding sample (Better > Worse).
 type VisionPair struct {
 	Scheme string
 	Better []float64
 	Worse  []float64
 }
 
-// TrainVisionLinearProbe fits a per-scheme mean-centered L2-regularized Bradley-Terry head
-// over frozen vision embeddings in pure Go.
+// TrainVisionLinearProbe fits a scheme-centered L2 Bradley-Terry head over frozen embeddings.
 func TrainVisionLinearProbe(pairs []VisionPair, lambda float64) (*VisionLinearProbe, error) {
 	if len(pairs) < 2 {
 		return nil, fmt.Errorf("need at least 2 vision pairs (got %d)", len(pairs))
@@ -213,68 +201,11 @@ func TrainVisionLinearProbe(pairs []VisionPair, lambda float64) (*VisionLinearPr
 		lambda = 1.0
 	}
 
-	// Compute per-scheme mean embeddings to prevent light/dark palette memorization.
-	sums := map[string][]float64{}
-	counts := map[string]int{}
-	for _, p := range pairs {
-		if len(p.Better) != d || len(p.Worse) != d {
-			return nil, fmt.Errorf("inconsistent embedding dim")
-		}
-		sc := strings.ToLower(strings.TrimSpace(p.Scheme))
-		if sc == "" {
-			sc = "light"
-		}
-		if sums[sc] == nil {
-			sums[sc] = make([]float64, d)
-		}
-		for j := 0; j < d; j++ {
-			sums[sc][j] += p.Better[j] + p.Worse[j]
-		}
-		counts[sc] += 2
+	schemeMeans, err := computeVisionSchemeMeans(pairs, d)
+	if err != nil {
+		return nil, err
 	}
-	schemeMeans := make(map[string][]float64, len(sums))
-	for sc, s := range sums {
-		m := make([]float64, d)
-		c := float64(counts[sc])
-		for j := 0; j < d; j++ {
-			m[j] = s[j] / c
-		}
-		schemeMeans[sc] = m
-	}
-
-	normVec := func(v, mean []float64) []float64 {
-		out := make([]float64, d)
-		sq := 0.0
-		for j := 0; j < d; j++ {
-			x := v[j] - mean[j]
-			out[j] = x
-			sq += x * x
-		}
-		if n := math.Sqrt(sq); n > 1e-8 {
-			for j := 0; j < d; j++ {
-				out[j] /= n
-			}
-		}
-		return out
-	}
-
-	diffs := make([][]float64, len(pairs))
-	idxs := make([]int, len(pairs))
-	for i, p := range pairs {
-		sc := strings.ToLower(strings.TrimSpace(p.Scheme))
-		if sc == "" {
-			sc = "light"
-		}
-		a := normVec(p.Better, schemeMeans[sc])
-		b := normVec(p.Worse, schemeMeans[sc])
-		diff := make([]float64, d)
-		for j := 0; j < d; j++ {
-			diff[j] = a[j] - b[j]
-		}
-		diffs[i] = diff
-		idxs[i] = i
-	}
-
+	diffs, idxs := buildVisionPairDiffs(pairs, schemeMeans, d)
 	w := fitBTLogistic(diffs, idxs, d, lambda, 0.25, 300, nil, 0)
 	return &VisionLinearProbe{
 		Version:     "vision-bt-v1",
@@ -284,8 +215,84 @@ func TrainVisionLinearProbe(pairs []VisionPair, lambda float64) (*VisionLinearPr
 	}, nil
 }
 
-// FuseTasteAndVision performs late fusion between Tier 1a (BT_stats) and Tier 1b (BT_vis).
-// Large disagreement (>= 22 pts) triggers ESCALATE to the Tier 2 composite contact-sheet critic.
+func normalizeVisionScheme(s string) string {
+	sc := strings.ToLower(strings.TrimSpace(s))
+	if sc == "" {
+		return "light"
+	}
+	return sc
+}
+
+func computeVisionSchemeMeans(pairs []VisionPair, dim int) (map[string][]float64, error) {
+	sums := map[string][]float64{}
+	counts := map[string]int{}
+	for _, p := range pairs {
+		if len(p.Better) != dim || len(p.Worse) != dim {
+			return nil, fmt.Errorf("inconsistent embedding dim")
+		}
+		sc := normalizeVisionScheme(p.Scheme)
+		acc := sums[sc]
+		if acc == nil {
+			acc = make([]float64, dim)
+			sums[sc] = acc
+		}
+		for j := 0; j < dim; j++ {
+			acc[j] += p.Better[j] + p.Worse[j]
+		}
+		counts[sc] += 2
+	}
+	means := make(map[string][]float64, len(sums))
+	for sc, s := range sums {
+		means[sc] = scaleSlice(s, 1.0/float64(counts[sc]))
+	}
+	return means, nil
+}
+
+func scaleSlice(v []float64, factor float64) []float64 {
+	out := make([]float64, len(v))
+	for i, x := range v {
+		out[i] = x * factor
+	}
+	return out
+}
+
+func centerAndNormalizeVec(v, mean []float64) []float64 {
+	out := make([]float64, len(v))
+	hasMean := len(mean) == len(v)
+	sq := 0.0
+	for i, x := range v {
+		if hasMean {
+			x -= mean[i]
+		}
+		out[i] = x
+		sq += x * x
+	}
+	if n := math.Sqrt(sq); n > 1e-8 {
+		for i := range out {
+			out[i] /= n
+		}
+	}
+	return out
+}
+
+func buildVisionPairDiffs(pairs []VisionPair, schemeMeans map[string][]float64, dim int) ([][]float64, []int) {
+	diffs := make([][]float64, len(pairs))
+	idxs := make([]int, len(pairs))
+	for i, p := range pairs {
+		mean := schemeMeans[normalizeVisionScheme(p.Scheme)]
+		a := centerAndNormalizeVec(p.Better, mean)
+		b := centerAndNormalizeVec(p.Worse, mean)
+		diff := make([]float64, dim)
+		for j := 0; j < dim; j++ {
+			diff[j] = a[j] - b[j]
+		}
+		diffs[i] = diff
+		idxs[i] = i
+	}
+	return diffs, idxs
+}
+
+// FuseTasteAndVision fuses Tier 1a stats and Tier 1b vision scores, escalating on >=22pt gaps.
 func FuseTasteAndVision(assessment *TasteAssessment, visionScore float64) {
 	if assessment == nil {
 		return

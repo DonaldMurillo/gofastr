@@ -9,21 +9,17 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/csscolor"
 )
 
-// TasteMediaMask is a viewport-relative rectangle excluded from chrome color/glare pixel analysis
-// (e.g. <img>, <video>, <canvas>, <pre>, code blocks, charts, and opposite-scheme subtrees).
+// TasteMediaMask is a viewport-relative rectangle excluded from chrome pixel analysis.
 type TasteMediaMask struct {
 	X      float64 `json:"x"`
 	Y      float64 `json:"y"`
 	Width  float64 `json:"width"`
 	Height float64 `json:"height"`
-	Kind   string  `json:"kind,omitempty"` // media | code | chart | alt_scheme
+	Kind   string  `json:"kind,omitempty"`
 }
 
-// TasteVector holds Tier 0.5 deterministic style, geometry, color-harmony, and pixel telemetry
-// for one rendered (route × viewport × scheme). Excluded from PageSnapshot.LayoutHash() so
-// baseline defect waivers never churn on styling adjustments.
+// TasteVector holds Tier 0.5 deterministic style, geometry, color-harmony, and pixel telemetry.
 type TasteVector struct {
-	// A. Typography & rhythm
 	H1FontSizePx                  float64 `json:"h1_font_size_px,omitempty"`
 	BodyFontSizePx                float64 `json:"body_font_size_px,omitempty"`
 	HeadingBodyRatio              float64 `json:"heading_body_ratio,omitempty"`
@@ -40,7 +36,6 @@ type TasteVector struct {
 	HeadingLineHeightRatio        float64 `json:"heading_line_height_ratio,omitempty"`
 	GapCV                         float64 `json:"gap_cv,omitempty"`
 
-	// B. Whitespace, density & spatial entropy
 	WhitespaceRatioAboveFold float64 `json:"whitespace_ratio_above_fold,omitempty"`
 	WhitespaceRatioFull      float64 `json:"whitespace_ratio_full,omitempty"`
 	BoxedInkRatio            float64 `json:"boxed_ink_ratio,omitempty"`
@@ -49,7 +44,6 @@ type TasteVector struct {
 	SobelEdgeGini            float64 `json:"sobel_edge_gini,omitempty"`
 	RightEmptyRailRatio      float64 `json:"right_empty_rail_ratio,omitempty"`
 
-	// C. Color harmony, dark-mode optical weight & APCA contrast
 	MinEffectiveSurfaceSep   float64 `json:"min_effective_surface_sep,omitempty"`
 	WeakSurfaceSepCount      int     `json:"weak_surface_sep_count,omitempty"`
 	DarkElevationMonotonic   bool    `json:"dark_elevation_monotonic,omitempty"`
@@ -63,7 +57,6 @@ type TasteVector struct {
 	MinMutedAPCALc           float64 `json:"min_muted_apca_lc,omitempty"`
 	LowContrastTextCount     int     `json:"low_contrast_text_count,omitempty"`
 
-	// D. Alignment coherence, visual weight & template-tell fingerprints
 	NearMissXAlignCount       int     `json:"near_miss_x_align_count,omitempty"`
 	CardFooterStaggerCount    int     `json:"card_footer_stagger_count,omitempty"`
 	AboveFoldPrimaryCTACount  int     `json:"above_fold_primary_cta_count,omitempty"`
@@ -75,7 +68,6 @@ type TasteVector struct {
 	UniformCardMonotony       bool    `json:"uniform_card_monotony,omitempty"`
 	RedundantBannerAndSummary bool    `json:"redundant_banner_and_summary,omitempty"`
 
-	// Grounded selector hints for actionable top-3 reporting
 	WorstSurfaceSepSelector string `json:"worst_surface_sep_selector,omitempty"`
 	WorstContrastSelector   string `json:"worst_contrast_selector,omitempty"`
 	WorstNearMissSelector   string `json:"worst_near_miss_selector,omitempty"`
@@ -86,7 +78,6 @@ type TasteVector struct {
 	TemplateTellSelector    string `json:"template_tell_selector,omitempty"`
 	ProseMeasureSelector    string `json:"prose_measure_selector,omitempty"`
 
-	// Metadata flags
 	HasDOMTelemetry   bool `json:"has_dom_telemetry,omitempty"`
 	HasPixelTelemetry bool `json:"has_pixel_telemetry,omitempty"`
 }
@@ -98,7 +89,7 @@ type TasteSignal struct {
 	Selector     string  `json:"selector,omitempty"`
 	Measured     float64 `json:"measured"`
 	TargetBand   string  `json:"target_band"`
-	Contribution float64 `json:"contribution"` // negative hurts taste score; more negative => weaker decision
+	Contribution float64 `json:"contribution"`
 	Summary      string  `json:"summary"`
 	FixHint      string  `json:"fix_hint"`
 }
@@ -106,24 +97,23 @@ type TasteSignal struct {
 // TasteAssessment summarizes the non-blocking advisory taste evaluation of one AuditNode.
 type TasteAssessment struct {
 	Profile       string        `json:"profile"`
-	Score         float64       `json:"score"`      // 0..100 calibrated preference score
-	Confidence    float64       `json:"confidence"` // 0..1 ensemble agreement
+	Score         float64       `json:"score"`
+	Confidence    float64       `json:"confidence"`
 	VisionScore   *float64      `json:"vision_score,omitempty"`
 	Escalate      bool          `json:"escalate,omitempty"`
 	EscalateWhy   string        `json:"escalate_why,omitempty"`
-	WeakDecisions []TasteSignal `json:"weak_decisions,omitempty"` // capped at top 3 weakest visible decisions
+	WeakDecisions []TasteSignal `json:"weak_decisions,omitempty"`
 }
 
-// CritiqueNote stores qualitative Tier 2 vision-LLM observations that cannot be verified
-// deterministically against DOM/pixel telemetry. Never blocks CI.
+// CritiqueNote stores qualitative Tier 2 vision-LLM observations that never block CI.
 type CritiqueNote struct {
-	Stage    ProvenanceStage `json:"stage"` // stage=byo_llm_unverified
+	Stage    ProvenanceStage `json:"stage"`
 	Category string          `json:"category,omitempty"`
 	Summary  string          `json:"summary"`
 	FixHint  string          `json:"fix_hint,omitempty"`
 }
 
-// PixelTasteMetrics holds the pure-Go PNG pixel telemetry computed in taste_pixel.go.
+// PixelTasteMetrics holds pure-Go PNG pixel telemetry computed in taste_pixel.go.
 type PixelTasteMetrics struct {
 	WhitespaceRatioAboveFold float64
 	WhitespaceRatioFull      float64
@@ -157,7 +147,6 @@ type tasteTextSample struct {
 	SchemeAttr string  `json:"scheme_attr"`
 }
 
-// tasteDOMPayload is the raw JSON payload returned by jsCollectTasteTelemetry.
 type tasteDOMPayload struct {
 	H1FontSizePx                  float64              `json:"h1_font_size_px"`
 	BodyFontSizePx                float64              `json:"body_font_size_px"`
@@ -199,8 +188,6 @@ type tasteDOMPayload struct {
 	MediaMasks                    []TasteMediaMask     `json:"media_masks"`
 }
 
-// buildTasteVector combines the Chromium DOM telemetry payload with pure-Go OKLab/APCA
-// calculations and pure-Go PNG pixel telemetry into a complete TasteVector.
 func buildTasteVector(rawDOMJSON string, pngBytes []byte, vw, vh int, scheme string) *TasteVector {
 	vec := &TasteVector{
 		DarkElevationMonotonic: true,
@@ -211,145 +198,116 @@ func buildTasteVector(rawDOMJSON string, pngBytes []byte, vw, vh int, scheme str
 	if strings.TrimSpace(rawDOMJSON) != "" {
 		var p tasteDOMPayload
 		if err := json.Unmarshal([]byte(rawDOMJSON), &p); err == nil {
-			vec.HasDOMTelemetry = true
-			vec.H1FontSizePx = round3(p.H1FontSizePx)
-			vec.BodyFontSizePx = round3(p.BodyFontSizePx)
-			if p.BodyFontSizePx > 0 && p.H1FontSizePx > 0 {
-				vec.HeadingBodyRatio = round3(p.H1FontSizePx / p.BodyFontSizePx)
-			}
-			vec.H1FontWeight = p.H1FontWeight
-			vec.BodyFontWeight = p.BodyFontWeight
-			if p.H1FontWeight > 0 && p.BodyFontWeight > 0 {
-				vec.HeadingWeightDelta = p.H1FontWeight - p.BodyFontWeight
-			}
-			vec.DistinctTypePairs = p.DistinctTypePairs
-			vec.DistinctFontSizes = p.DistinctFontSizes
-			vec.DistinctBodyWeights = p.DistinctBodyWeights
-			vec.DistinctFontFamilies = p.DistinctFontFamilies
-			vec.HeadingMonotonicityViolations = p.HeadingMonotonicityViolations
-			vec.MaxProseCharsPerLine = round3(p.MaxProseCharsPerLine)
-			vec.ProseMeasureSelector = p.ProseMeasureSelector
-			vec.BodyLineHeightRatio = round3(p.BodyLineHeightRatio)
-			vec.HeadingLineHeightRatio = round3(p.HeadingLineHeightRatio)
-			vec.GapCV = round3(p.GapCV)
-
-			vec.BoxedInkRatio = round3(p.BoxedInkRatio)
-			vec.MaxNestedCardDepth = p.MaxNestedCardDepth
-			vec.NestedCardSelector = p.NestedCardSelector
-
-			vec.NearMissXAlignCount = p.NearMissXAlignCount
-			vec.WorstNearMissSelector = p.WorstNearMissSelector
-			vec.CardFooterStaggerCount = p.CardFooterStaggerCount
-			vec.CardStaggerSelector = p.CardStaggerSelector
-			vec.AboveFoldPrimaryCTACount = p.AboveFoldPrimaryCTACount
-			vec.PrimaryCTASelector = p.PrimaryCTASelector
-			vec.MaxPillsPerCard = p.MaxPillsPerCard
-			vec.PillSpamSelector = p.PillSpamSelector
-			vec.SemanticPillDilutionRatio = round3(p.SemanticPillDilutionRatio)
-			vec.DominantSalienceRatio = round3(p.DominantSalienceRatio)
-			vec.TemplateTrifecta = p.TemplateTrifecta
-			vec.GradientHeroNoArtifact = p.GradientHeroNoArtifact
-			vec.UniformCardMonotony = p.UniformCardMonotony
-			vec.RedundantBannerAndSummary = p.RedundantBannerAndSummary
-			vec.TemplateTellSelector = p.TemplateTellSelector
-
+			applyDOMPayload(vec, &p, scheme)
 			primaryCSS = p.PrimaryColorCSS
 			masks = p.MediaMasks
-			evaluateDOMColorHarmony(vec, &p, scheme)
 		}
 	}
 
 	if len(pngBytes) > 0 && vw > 0 && vh > 0 {
 		if px, err := AnalyzeScreenshotPixels(pngBytes, vw, vh, scheme, primaryCSS, masks); err == nil {
-			vec.HasPixelTelemetry = true
-			vec.WhitespaceRatioAboveFold = round3(px.WhitespaceRatioAboveFold)
-			vec.WhitespaceRatioFull = round3(px.WhitespaceRatioFull)
-			vec.SobelMeanEdgeDensity = round3(px.SobelMeanEdgeDensity)
-			vec.SobelEdgeGini = round3(px.SobelEdgeGini)
-			vec.RightEmptyRailRatio = round3(px.RightEmptyRailRatio)
-			vec.DarkBrightIslandRatio = round3(px.DarkBrightIslandRatio)
-			vec.ChromeChromaShare = round3(px.ChromeChromaShare)
-			vec.PrimaryHueAlignmentShare = round3(px.PrimaryHueAlignmentShare)
-			vec.ChromeHueClusters = px.ChromeHueClusters
-			vec.OverSaturatedFillRatio = round3(px.OverSaturatedFillRatio)
+			applyPixelMetrics(vec, px)
 		}
 	}
 
 	return vec
 }
 
-// evaluateDOMColorHarmony computes OKLab effective surface separation, dark-mode elevation
-// monotonicity, halation glare detection, and APCA-W3 Lc contrast from DOM color pairs.
+func applyDOMPayload(vec *TasteVector, p *tasteDOMPayload, scheme string) {
+	vec.HasDOMTelemetry = true
+	vec.H1FontSizePx = round3(p.H1FontSizePx)
+	vec.BodyFontSizePx = round3(p.BodyFontSizePx)
+	if p.BodyFontSizePx > 0 && p.H1FontSizePx > 0 {
+		vec.HeadingBodyRatio = round3(p.H1FontSizePx / p.BodyFontSizePx)
+	}
+	vec.H1FontWeight = p.H1FontWeight
+	vec.BodyFontWeight = p.BodyFontWeight
+	if p.H1FontWeight > 0 && p.BodyFontWeight > 0 {
+		vec.HeadingWeightDelta = p.H1FontWeight - p.BodyFontWeight
+	}
+	vec.DistinctTypePairs = p.DistinctTypePairs
+	vec.DistinctFontSizes = p.DistinctFontSizes
+	vec.DistinctBodyWeights = p.DistinctBodyWeights
+	vec.DistinctFontFamilies = p.DistinctFontFamilies
+	vec.HeadingMonotonicityViolations = p.HeadingMonotonicityViolations
+	vec.MaxProseCharsPerLine = round3(p.MaxProseCharsPerLine)
+	vec.ProseMeasureSelector = p.ProseMeasureSelector
+	vec.BodyLineHeightRatio = round3(p.BodyLineHeightRatio)
+	vec.HeadingLineHeightRatio = round3(p.HeadingLineHeightRatio)
+	vec.GapCV = round3(p.GapCV)
+
+	vec.BoxedInkRatio = round3(p.BoxedInkRatio)
+	vec.MaxNestedCardDepth = p.MaxNestedCardDepth
+	vec.NestedCardSelector = p.NestedCardSelector
+
+	vec.NearMissXAlignCount = p.NearMissXAlignCount
+	vec.WorstNearMissSelector = p.WorstNearMissSelector
+	vec.CardFooterStaggerCount = p.CardFooterStaggerCount
+	vec.CardStaggerSelector = p.CardStaggerSelector
+	vec.AboveFoldPrimaryCTACount = p.AboveFoldPrimaryCTACount
+	vec.PrimaryCTASelector = p.PrimaryCTASelector
+	vec.MaxPillsPerCard = p.MaxPillsPerCard
+	vec.PillSpamSelector = p.PillSpamSelector
+	vec.SemanticPillDilutionRatio = round3(p.SemanticPillDilutionRatio)
+	vec.DominantSalienceRatio = round3(p.DominantSalienceRatio)
+	vec.TemplateTrifecta = p.TemplateTrifecta
+	vec.GradientHeroNoArtifact = p.GradientHeroNoArtifact
+	vec.UniformCardMonotony = p.UniformCardMonotony
+	vec.RedundantBannerAndSummary = p.RedundantBannerAndSummary
+	vec.TemplateTellSelector = p.TemplateTellSelector
+
+	evaluateDOMColorHarmony(vec, p, scheme)
+}
+
+func applyPixelMetrics(vec *TasteVector, px PixelTasteMetrics) {
+	vec.HasPixelTelemetry = true
+	vec.WhitespaceRatioAboveFold = round3(px.WhitespaceRatioAboveFold)
+	vec.WhitespaceRatioFull = round3(px.WhitespaceRatioFull)
+	vec.SobelMeanEdgeDensity = round3(px.SobelMeanEdgeDensity)
+	vec.SobelEdgeGini = round3(px.SobelEdgeGini)
+	vec.RightEmptyRailRatio = round3(px.RightEmptyRailRatio)
+	vec.DarkBrightIslandRatio = round3(px.DarkBrightIslandRatio)
+	vec.ChromeChromaShare = round3(px.ChromeChromaShare)
+	vec.PrimaryHueAlignmentShare = round3(px.PrimaryHueAlignmentShare)
+	vec.ChromeHueClusters = px.ChromeHueClusters
+	vec.OverSaturatedFillRatio = round3(px.OverSaturatedFillRatio)
+}
+
 func evaluateDOMColorHarmony(vec *TasteVector, p *tasteDOMPayload, scheme string) {
 	isDark := strings.EqualFold(scheme, "dark")
-
-	// Check dark-mode halation glare (#000 bg with #FFF text).
-	if isDark {
-		if bgR, bgG, bgB, _, okBG := csscolor.Parse(p.PageBGCSS); okBG {
-			if fgR, fgG, fgB, _, okFG := csscolor.Parse(p.PageTextCSS); okFG {
-				bgL, _, _ := csscolor.OKLab(bgR, bgG, bgB)
-				fgL, _, _ := csscolor.OKLab(fgR, fgG, fgB)
-				if bgL <= 0.03 && fgL >= 0.97 {
-					vec.DarkGlareDetected = true
-				}
-			}
-		}
+	if isDark && detectDarkHalationGlare(p.PageBGCSS, p.PageTextCSS) {
+		vec.DarkGlareDetected = true
 	}
+	evaluateSurfaceSeparations(vec, p.Surfaces, scheme, isDark)
+	evaluateTextAPCAContrast(vec, p.Texts, scheme)
+}
 
-	// Effective surface separation: sep = max(|ΔL_oklab|, borderSep, shadowSep).
-	// Never penalizes GoFastr DefaultTheme() light mode (#FFF on #FFF with 1px border/shadow).
+func detectDarkHalationGlare(bgCSS, fgCSS string) bool {
+	bgR, bgG, bgB, _, okBG := csscolor.Parse(bgCSS)
+	fgR, fgG, fgB, _, okFG := csscolor.Parse(fgCSS)
+	if !okBG || !okFG {
+		return false
+	}
+	bgL, _, _ := csscolor.OKLab(bgR, bgG, bgB)
+	fgL, _, _ := csscolor.OKLab(fgR, fgG, fgB)
+	return bgL <= 0.03 && fgL >= 0.97
+}
+
+func evaluateSurfaceSeparations(vec *TasteVector, surfaces []tasteSurfaceSample, scheme string, isDark bool) {
 	minSep := 1.0
 	hasSurface := false
 	weakCount := 0
 	worstSel := ""
 	darkMono := true
 
-	for _, s := range p.Surfaces {
-		// Respect subtree [data-color-scheme] overrides (e.g. dark code block on light page).
+	for _, s := range surfaces {
 		if s.SchemeAttr != "" && !strings.EqualFold(s.SchemeAttr, scheme) {
 			continue
 		}
-		pR, pG, pB, _, okP := csscolor.Parse(s.ParentBG)
-		cR, cG, cB, cA, okC := csscolor.Parse(s.BG)
-		if !okP || !okC {
+		effSep, borderSep, cL, pL, ok := computeSurfaceSeparation(s, isDark)
+		if !ok {
 			continue
 		}
-		if cA < 0.99 {
-			cR, cG, cB = compositeOver(cR, cG, cB, cA, pR, pG, pB)
-		}
-		pL, _, _ := csscolor.OKLab(pR, pG, pB)
-		cL, _, _ := csscolor.OKLab(cR, cG, cB)
-		dl := math.Abs(cL - pL)
-
-		borderSep := 0.0
-		if s.BorderW >= 0.5 && s.BorderCol != "" {
-			if bR, bG, bB, bA, okB := csscolor.Parse(s.BorderCol); okB && bA >= 0.08 {
-				bR, bG, bB = compositeOver(bR, bG, bB, bA, pR, pG, pB)
-				bL, _, _ := csscolor.OKLab(bR, bG, bB)
-				// Compare border against BOTH parent and child surfaces so merged #27272A
-				// border on #27272A soft surface correctly yields ~0 separation.
-				diffParent := math.Abs(bL - pL)
-				diffChild := math.Abs(bL - cL)
-				borderContrast := math.Min(diffParent, diffChild)
-				if dl < 0.01 {
-					// White-on-white bordered card: border only needs to contrast against the shared surface.
-					borderContrast = math.Max(diffParent, diffChild)
-				}
-				borderSep = borderContrast * math.Min(1.2, 0.85+0.2*s.BorderW)
-			}
-		}
-
-		shadowSep := 0.0
-		if s.HasShadow && s.ShadowVal != "" && s.ShadowVal != "none" {
-			// Subtle shadow provides real visual elevation in light mode, weaker in dark mode.
-			if isDark {
-				shadowSep = 0.02
-			} else {
-				shadowSep = 0.045
-			}
-		}
-
-		effSep := math.Max(dl, math.Max(borderSep, shadowSep))
 		hasSurface = true
 		if effSep < minSep {
 			minSep = effSep
@@ -358,8 +316,6 @@ func evaluateDOMColorHarmony(vec *TasteVector, p *tasteDOMPayload, scheme string
 		if effSep < 0.025 {
 			weakCount++
 		}
-		// In dark mode, elevated card surfaces shouldn't sink darker than the canvas background
-		// without a visible border.
 		if isDark && cL < pL-0.025 && borderSep < 0.03 {
 			darkMono = false
 		}
@@ -372,56 +328,78 @@ func evaluateDOMColorHarmony(vec *TasteVector, p *tasteDOMPayload, scheme string
 		vec.MinEffectiveSurfaceSep = 1.0
 	}
 	vec.DarkElevationMonotonic = darkMono
+}
 
-	// Rendered APCA-W3 Lc contrast on body & muted text samples.
-	minBodyLc := 108.0
-	minMutedLc := 108.0
-	hasBody := false
-	hasMuted := false
+func computeSurfaceSeparation(s tasteSurfaceSample, isDark bool) (effSep, borderSep, cL, pL float64, ok bool) {
+	pR, pG, pB, _, okP := csscolor.Parse(s.ParentBG)
+	cR, cG, cB, cA, okC := csscolor.Parse(s.BG)
+	if !okP || !okC {
+		return 0, 0, 0, 0, false
+	}
+	if cA < 0.99 {
+		cR, cG, cB = compositeOver(cR, cG, cB, cA, pR, pG, pB)
+	}
+	pL, _, _ = csscolor.OKLab(pR, pG, pB)
+	cL, _, _ = csscolor.OKLab(cR, cG, cB)
+	dl := math.Abs(cL - pL)
+	borderSep = computeBorderSeparation(s, pR, pG, pB, pL, cL, dl)
+	shadowSep := computeShadowSeparation(s, isDark)
+	return math.Max(dl, math.Max(borderSep, shadowSep)), borderSep, cL, pL, true
+}
+
+func computeBorderSeparation(s tasteSurfaceSample, pR, pG, pB, pL, cL, dl float64) float64 {
+	if s.BorderW < 0.5 || s.BorderCol == "" {
+		return 0
+	}
+	bR, bG, bB, bA, okB := csscolor.Parse(s.BorderCol)
+	if !okB || bA < 0.08 {
+		return 0
+	}
+	bR, bG, bB = compositeOver(bR, bG, bB, bA, pR, pG, pB)
+	bL, _, _ := csscolor.OKLab(bR, bG, bB)
+	diffParent := math.Abs(bL - pL)
+	diffChild := math.Abs(bL - cL)
+	borderContrast := math.Min(diffParent, diffChild)
+	if dl < 0.01 {
+		borderContrast = math.Max(diffParent, diffChild)
+	}
+	return borderContrast * math.Min(1.2, 0.85+0.2*s.BorderW)
+}
+
+func computeShadowSeparation(s tasteSurfaceSample, isDark bool) float64 {
+	if !s.HasShadow || s.ShadowVal == "" || s.ShadowVal == "none" {
+		return 0
+	}
+	if isDark {
+		return 0.02
+	}
+	return 0.045
+}
+
+func evaluateTextAPCAContrast(vec *TasteVector, texts []tasteTextSample, scheme string) {
+	minBodyLc, minMutedLc := 108.0, 108.0
+	hasBody, hasMuted := false, false
 	lowCount := 0
 	worstTextSel := ""
 	worstLc := 108.0
 
-	for _, t := range p.Texts {
-		if t.SchemeAttr != "" && !strings.EqualFold(t.SchemeAttr, scheme) {
+	for _, t := range texts {
+		lc, isLow, ok := evalTextContrastSample(t, scheme)
+		if !ok {
 			continue
 		}
-		bgR, bgG, bgB, _, okBG := csscolor.Parse(t.BG)
-		fgR, fgG, fgB, fgA, okFG := csscolor.Parse(t.FG)
-		if !okBG || !okFG {
-			continue
-		}
-		if fgA < 0.99 {
-			fgR, fgG, fgB = compositeOver(fgR, fgG, fgB, fgA, bgR, bgG, bgB)
-		}
-		lc := math.Abs(ComputeAPCALc(fgR, fgG, fgB, bgR, bgG, bgB))
 		if t.IsMuted {
 			hasMuted = true
-			if lc < minMutedLc {
-				minMutedLc = lc
-			}
-			if lc < 45.0 {
-				lowCount++
-				if lc < worstLc {
-					worstLc = lc
-					worstTextSel = t.Selector
-				}
-			}
+			minMutedLc = math.Min(minMutedLc, lc)
 		} else {
 			hasBody = true
-			if lc < minBodyLc {
-				minBodyLc = lc
-			}
-			target := 60.0
-			if t.FontSize >= 24 {
-				target = 45.0
-			}
-			if lc < target {
-				lowCount++
-				if lc < worstLc {
-					worstLc = lc
-					worstTextSel = t.Selector
-				}
+			minBodyLc = math.Min(minBodyLc, lc)
+		}
+		if isLow {
+			lowCount++
+			if lc < worstLc {
+				worstLc = lc
+				worstTextSel = t.Selector
 			}
 		}
 	}
@@ -435,9 +413,27 @@ func evaluateDOMColorHarmony(vec *TasteVector, p *tasteDOMPayload, scheme string
 	vec.WorstContrastSelector = worstTextSel
 }
 
-// ComputeAPCALc computes APCA-W3 (0.0.98G-4g) signed lightness contrast Lc in [-108, +106]
-// for sRGB foreground (fgR, fgG, fgB) over background (bgR, bgG, bgB), each in [0, 1].
-// Positive Lc is dark text on light background; negative Lc is light text on dark background.
+func evalTextContrastSample(t tasteTextSample, scheme string) (lc float64, isLow, ok bool) {
+	if t.SchemeAttr != "" && !strings.EqualFold(t.SchemeAttr, scheme) {
+		return 0, false, false
+	}
+	bgR, bgG, bgB, _, okBG := csscolor.Parse(t.BG)
+	fgR, fgG, fgB, fgA, okFG := csscolor.Parse(t.FG)
+	if !okBG || !okFG {
+		return 0, false, false
+	}
+	if fgA < 0.99 {
+		fgR, fgG, fgB = compositeOver(fgR, fgG, fgB, fgA, bgR, bgG, bgB)
+	}
+	lc = math.Abs(ComputeAPCALc(fgR, fgG, fgB, bgR, bgG, bgB))
+	target := 60.0
+	if t.IsMuted || t.FontSize >= 24 {
+		target = 45.0
+	}
+	return lc, lc < target, true
+}
+
+// ComputeAPCALc computes APCA-W3 (0.0.98G-4g) signed lightness contrast Lc in [-108, +106].
 func ComputeAPCALc(fgR, fgG, fgB, bgR, bgG, bgB float64) float64 {
 	const (
 		mainTRC     = 2.4
@@ -472,7 +468,6 @@ func ComputeAPCALc(fgR, fgG, fgB, bgR, bgG, bgB float64) float64 {
 
 	var sapc, out float64
 	if yBG > yTxt {
-		// Dark text on light background (BoW)
 		sapc = (math.Pow(yBG, normBG) - math.Pow(yTxt, normTXT)) * scaleBoW
 		if sapc < loClip {
 			out = 0
@@ -480,7 +475,6 @@ func ComputeAPCALc(fgR, fgG, fgB, bgR, bgG, bgB float64) float64 {
 			out = (sapc - loBoWOffset) * 100.0
 		}
 	} else {
-		// Light text on dark background (WoB)
 		sapc = (math.Pow(yBG, revBG) - math.Pow(yTxt, revTXT)) * scaleWoB
 		if sapc > -loClip {
 			out = 0
@@ -547,8 +541,6 @@ func ComputeGini(vals []float64) float64 {
 	return g
 }
 
-// jsCollectTasteTelemetry collects Tier 0.5 style, typography, alignment, CTA, pill,
-// template-tell, surface/text color pairs, and media mask rects in a single Chromium pass.
 const jsCollectTasteTelemetry = `(() => {
   const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
   const vh = window.innerHeight || document.documentElement.clientHeight || 900;

@@ -2,10 +2,8 @@ package auditcmd
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
@@ -15,47 +13,58 @@ import (
 
 func runAuditUI(args []string) {
 	opts := parseUIArgs(args)
+	validateUIArgs(opts)
+
+	graph, err := uiaudit.Run(context.Background(), buildUIRunConfig(opts))
+	if err != nil {
+		auditFail(1, "audit ui: %v", err)
+	}
+
+	if opts.jsonOut {
+		encodeJSONStdout(graph)
+	} else {
+		cli.Print(uiaudit.FormatReport(graph))
+	}
+
+	if graph.HasBlockingFailures() {
+		cli.OsExit(1)
+	}
+}
+
+func validateUIArgs(opts uiArgs) {
 	if opts.help {
 		printAuditUIHelp()
 		cli.OsExit(0)
 	}
 	if opts.badFlag != "" {
-		cli.Fprintf(os.Stderr, "audit ui: unknown flag %s\n", opts.badFlag)
-		cli.OsExit(2)
+		auditFail(2, "audit ui: unknown flag %s", opts.badFlag)
 	}
 	if opts.missingValue != "" {
-		cli.Fprintf(os.Stderr, "audit ui: %v\n", cli.NeedsValue(opts.missingValue))
-		cli.OsExit(2)
+		auditFail(2, "audit ui: %v", cli.NeedsValue(opts.missingValue))
 	}
 	if (opts.email == "") != (opts.password == "") {
-		fmt.Fprintln(os.Stderr, "audit ui: --email and --password must be provided together")
-		cli.OsExit(2)
+		auditFail(2, "audit ui: --email and --password must be provided together")
 	}
 	if opts.baseURL == "" && opts.dir == "" {
-		fmt.Fprintln(os.Stderr, "audit ui: pass --url <http://...> or --dir <project-dir> of a running gofastr dev app")
-		cli.OsExit(2)
+		auditFail(2, "audit ui: pass --url <http://...> or --dir <project-dir> of a running gofastr dev app")
 	}
 	if opts.baseURL != "" {
-		base, err := url.Parse(opts.baseURL)
-		if err != nil || base.Hostname() == "" || (base.Scheme != "http" && base.Scheme != "https") {
-			fmt.Fprintln(os.Stderr, "audit ui: --url must be an absolute HTTP or HTTPS URL")
-			cli.OsExit(2)
-		}
+		validateHTTPBaseURL(opts.baseURL)
 	}
+}
 
-	var password string
-	if opts.password != "" {
-		password = resolveAuditPassword(opts.password)
-		if password == "" {
-			fmt.Fprintln(os.Stderr, "audit ui: --password requires a non-empty secret")
-			cli.OsExit(2)
-		}
+func validateHTTPBaseURL(raw string) {
+	base, err := url.Parse(raw)
+	if err != nil || base.Hostname() == "" || (base.Scheme != "http" && base.Scheme != "https") {
+		auditFail(2, "audit ui: --url must be an absolute HTTP or HTTPS URL")
 	}
+}
 
+func buildUIRunConfig(opts uiArgs) uiaudit.RunConfig {
+	password := resolveUIPassword(opts.password)
 	viewports, err := parseViewportList(opts.viewports)
 	if err != nil {
-		cli.Fprintf(os.Stderr, "audit ui: %v\n", err)
-		cli.OsExit(2)
+		auditFail(2, "audit ui: %v", err)
 	}
 	schemes := opts.schemes
 	if len(schemes) == 0 {
@@ -75,45 +84,10 @@ func runAuditUI(args []string) {
 		byoLLM = uiaudit.NewBYOLLMAuditor(llmCfg)
 	}
 
-	// Wire optional Tier 1b local vision embedding sidecar (--vision-url / GOFASTR_AUDIT_VISION_URL)
-	// paired with a trained Bradley-Terry linear head (--vision-head / GOFASTR_AUDIT_VISION_HEAD).
-	var visionEmbedder uiaudit.VisionEmbedder
-	var visionProbe *uiaudit.VisionLinearProbe
-	vCfg := uiaudit.ResolveVisionConfig(opts.visionURL, opts.visionModel)
-	if vCfg.Enabled() {
-		headPath := uiaudit.ResolveVisionHeadPath(opts.visionHead)
-		if headPath == "" {
-			cli.Fprintf(os.Stderr, "audit ui: --vision-url requires --vision-head <weights.json> (or GOFASTR_AUDIT_VISION_HEAD) so vision embeddings can be scored\n")
-			cli.OsExit(2)
-		}
-		vp, verr := uiaudit.LoadVisionLinearProbe(headPath)
-		if verr != nil {
-			cli.Fprintf(os.Stderr, "audit ui: %v\n", verr)
-			cli.OsExit(2)
-		}
-		visionEmbedder = uiaudit.NewHTTPVisionEmbedder(vCfg)
-		visionProbe = vp
-	}
+	visionEmbedder, visionProbe := resolveUIVision(opts)
+	ruleSet := loadUIRuleSet(opts)
 
-	// Load user-defined custom UI rules (--rules <file> or project gofastr.settings.yml `ui_audit:`).
-	var ruleSet *uiaudit.RuleSetConfig
-	if opts.rules != "" {
-		rs, rerr := uiaudit.LoadRuleSetFile(opts.rules)
-		if rerr != nil {
-			cli.Fprintf(os.Stderr, "audit ui: %v\n", rerr)
-			cli.OsExit(1)
-		}
-		ruleSet = rs
-	} else {
-		rs, _, rerr := uiaudit.LoadRuleSetFromProject(opts.dir)
-		if rerr != nil {
-			cli.Fprintf(os.Stderr, "audit ui: %v\n", rerr)
-			cli.OsExit(1)
-		}
-		ruleSet = rs
-	}
-
-	graph, err := uiaudit.Run(context.Background(), uiaudit.RunConfig{
+	return uiaudit.RunConfig{
 		Introspection: uiaudit.IntrospectionOptions{
 			BaseURL:    opts.baseURL,
 			ProjectDir: opts.dir,
@@ -137,26 +111,54 @@ func runAuditUI(args []string) {
 		TasteProfileSpec:  opts.tasteProfile,
 		VisionEmbedder:    visionEmbedder,
 		VisionProbe:       visionProbe,
-	})
-	if err != nil {
-		cli.Fprintf(os.Stderr, "audit ui: %v\n", err)
-		cli.OsExit(1)
 	}
+}
 
-	if opts.jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(graph); err != nil {
-			cli.Fprintf(os.Stderr, "audit ui: encode json: %v\n", err)
-			cli.OsExit(1)
+func resolveUIPassword(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	password := resolveAuditPassword(raw)
+	if password == "" {
+		auditFail(2, "audit ui: --password requires a non-empty secret")
+	}
+	return password
+}
+
+// resolveUIVision wires the optional Tier 1b local vision embedding sidecar
+// (--vision-url / GOFASTR_AUDIT_VISION_URL) paired with a trained Bradley-Terry
+// linear head (--vision-head / GOFASTR_AUDIT_VISION_HEAD).
+func resolveUIVision(opts uiArgs) (uiaudit.VisionEmbedder, *uiaudit.VisionLinearProbe) {
+	vCfg := uiaudit.ResolveVisionConfig(opts.visionURL, opts.visionModel)
+	if !vCfg.Enabled() {
+		return nil, nil
+	}
+	headPath := uiaudit.ResolveVisionHeadPath(opts.visionHead)
+	if headPath == "" {
+		auditFail(2, "audit ui: --vision-url requires --vision-head <weights.json> (or GOFASTR_AUDIT_VISION_HEAD) so vision embeddings can be scored")
+	}
+	vp, verr := uiaudit.LoadVisionLinearProbe(headPath)
+	if verr != nil {
+		auditFail(2, "audit ui: %v", verr)
+	}
+	return uiaudit.NewHTTPVisionEmbedder(vCfg), vp
+}
+
+// loadUIRuleSet loads user-defined custom UI rules (--rules <file> or project
+// gofastr.settings.yml `ui_audit:`).
+func loadUIRuleSet(opts uiArgs) *uiaudit.RuleSetConfig {
+	if opts.rules != "" {
+		rs, rerr := uiaudit.LoadRuleSetFile(opts.rules)
+		if rerr != nil {
+			auditFail(1, "audit ui: %v", rerr)
 		}
-	} else {
-		cli.Print(uiaudit.FormatReport(graph))
+		return rs
 	}
-
-	if graph.HasBlockingFailures() {
-		cli.OsExit(1)
+	rs, _, rerr := uiaudit.LoadRuleSetFromProject(opts.dir)
+	if rerr != nil {
+		auditFail(1, "audit ui: %v", rerr)
 	}
+	return rs
 }
 
 func printAuditUIHelp() {
@@ -214,94 +216,133 @@ type uiArgs struct {
 
 func parseUIArgs(args []string) uiArgs {
 	out := uiArgs{}
-	firstErr := func() bool { return out.badFlag == "" && out.missingValue == "" }
-	missing := func(flag string) {
-		if firstErr() {
-			out.missingValue = flag
-		}
-	}
-	stringFlags := map[string]*string{
-		"--url":            &out.baseURL,
-		"--dir":            &out.dir,
-		"--as":             &out.asUser,
-		"--email":          &out.email,
-		"--password":       &out.password,
-		"--model":          &out.model,
-		"--rules":          &out.rules,
-		"--taste-profile":  &out.tasteProfile,
-		"--vision-url":     &out.visionURL,
-		"--vision-model":   &out.visionModel,
-		"--vision-head":    &out.visionHead,
-		"--llm-url":        &out.llmURL,
-		"--llm-model":      &out.llmModel,
-		"--llm-provider":   &out.llmProvider,
-		"--llm-key-env":    &out.llmKeyEnv,
-		"--baseline":       &out.baseline,
-		"--write-baseline": &out.writeBaseline,
-		"--screenshots":    &out.screenshots,
-	}
-	listFlags := map[string]*[]string{
-		"--pages":     &out.pages,
-		"--viewports": &out.viewports,
-		"--schemes":   &out.schemes,
-	}
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if _, isStr := stringFlags[arg]; isStr {
-			if i+1 >= len(args) || cli.IsFlagToken(args[i+1]) {
-				missing(arg)
-				continue
-			}
-			arg = arg + "=" + args[i+1]
-			i++
-		} else if _, isList := listFlags[arg]; isList {
-			if i+1 >= len(args) || cli.IsFlagToken(args[i+1]) {
-				missing(arg)
-				continue
-			}
-			arg = arg + "=" + args[i+1]
-			i++
-		}
-		if name, val, ok := strings.Cut(arg, "="); ok {
-			if dst := stringFlags[name]; dst != nil {
-				if *dst = val; val == "" {
-					missing(name)
-				}
-				continue
-			}
-			if dst := listFlags[name]; dst != nil {
-				before := len(*dst)
-				for _, item := range strings.Split(val, ",") {
-					if item = strings.TrimSpace(item); item != "" {
-						*dst = append(*dst, item)
-					}
-				}
-				if len(*dst) == before {
-					missing(name)
-				}
-				continue
-			}
-		}
-		switch arg {
-		case "--help", "-h":
-			out.help = true
-		case "--a11y":
-			out.a11y = true
-		case "--probe-mutations":
-			out.probeMutations = true
-		case "--llm-images":
-			out.llmImages = true
-		case "--no-taste":
-			out.noTaste = true
-		case "--json":
-			out.jsonOut = true
-		default:
-			if firstErr() {
-				out.badFlag = arg
-			}
-		}
-	}
+	res := parseAuditFlags(args, flagParseSpec{
+		strings: map[string]*string{
+			"--url":            &out.baseURL,
+			"--dir":            &out.dir,
+			"--as":             &out.asUser,
+			"--email":          &out.email,
+			"--password":       &out.password,
+			"--model":          &out.model,
+			"--rules":          &out.rules,
+			"--taste-profile":  &out.tasteProfile,
+			"--vision-url":     &out.visionURL,
+			"--vision-model":   &out.visionModel,
+			"--vision-head":    &out.visionHead,
+			"--llm-url":        &out.llmURL,
+			"--llm-model":      &out.llmModel,
+			"--llm-provider":   &out.llmProvider,
+			"--llm-key-env":    &out.llmKeyEnv,
+			"--baseline":       &out.baseline,
+			"--write-baseline": &out.writeBaseline,
+			"--screenshots":    &out.screenshots,
+		},
+		lists: map[string]*[]string{
+			"--pages":     &out.pages,
+			"--viewports": &out.viewports,
+			"--schemes":   &out.schemes,
+		},
+		bools: map[string]*bool{
+			"--help":            &out.help,
+			"-h":                &out.help,
+			"--a11y":            &out.a11y,
+			"--probe-mutations": &out.probeMutations,
+			"--llm-images":      &out.llmImages,
+			"--no-taste":        &out.noTaste,
+			"--json":            &out.jsonOut,
+		},
+	})
+	out.badFlag = res.badFlag
+	out.missingValue = res.missingValue
 	return out
+}
+
+type flagParseSpec struct {
+	strings map[string]*string
+	lists   map[string]*[]string
+	bools   map[string]*bool
+}
+
+type flagParseResult struct {
+	badFlag      string
+	missingValue string
+}
+
+func (r *flagParseResult) setBad(flag string) {
+	if r.badFlag == "" && r.missingValue == "" {
+		r.badFlag = flag
+	}
+}
+
+func (r *flagParseResult) setMissing(flag string) {
+	if r.badFlag == "" && r.missingValue == "" {
+		r.missingValue = flag
+	}
+}
+
+func parseAuditFlags(args []string, spec flagParseSpec) flagParseResult {
+	var res flagParseResult
+	for i := 0; i < len(args); i++ {
+		arg, consumed, missing := expandFlagToken(args, i, spec)
+		if missing {
+			res.setMissing(args[i])
+			continue
+		}
+		i += consumed
+		applyFlagToken(arg, spec, &res)
+	}
+	return res
+}
+
+func expandFlagToken(args []string, i int, spec flagParseSpec) (string, int, bool) {
+	arg := args[i]
+	if spec.strings[arg] == nil && spec.lists[arg] == nil {
+		return arg, 0, false
+	}
+	if i+1 >= len(args) || cli.IsFlagToken(args[i+1]) {
+		return arg, 0, true
+	}
+	return arg + "=" + args[i+1], 1, false
+}
+
+func applyFlagToken(arg string, spec flagParseSpec, res *flagParseResult) {
+	if name, val, ok := strings.Cut(arg, "="); ok {
+		if applyKeyValueFlag(name, val, spec, res) {
+			return
+		}
+	}
+	if dst := spec.bools[arg]; dst != nil {
+		*dst = true
+		return
+	}
+	res.setBad(arg)
+}
+
+func applyKeyValueFlag(name, val string, spec flagParseSpec, res *flagParseResult) bool {
+	if dst := spec.strings[name]; dst != nil {
+		*dst = val
+		if val == "" {
+			res.setMissing(name)
+		}
+		return true
+	}
+	if dst := spec.lists[name]; dst != nil {
+		appendListItems(dst, val, name, res)
+		return true
+	}
+	return false
+}
+
+func appendListItems(dst *[]string, val, name string, res *flagParseResult) {
+	before := len(*dst)
+	for _, item := range strings.Split(val, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			*dst = append(*dst, item)
+		}
+	}
+	if len(*dst) == before {
+		res.setMissing(name)
+	}
 }
 
 func parseViewportList(names []string) ([]uiaudit.ViewportSpec, error) {
@@ -317,7 +358,10 @@ func parseViewportList(names []string) ([]uiaudit.ViewportSpec, error) {
 	var out []uiaudit.ViewportSpec
 	seen := map[string]bool{}
 	for _, n := range names {
-		k := strings.ToLower(strings.TrimSpace(n))
+		k, okASCII := asciiLower(strings.TrimSpace(n))
+		if !okASCII {
+			return nil, fmt.Errorf("unknown viewport %q (want desktop, mobile, narrow, or tablet)", n)
+		}
 		vp, ok := byName[k]
 		if !ok {
 			return nil, fmt.Errorf("unknown viewport %q (want desktop, mobile, narrow, or tablet)", n)
@@ -328,4 +372,19 @@ func parseViewportList(names []string) ([]uiaudit.ViewportSpec, error) {
 		}
 	}
 	return out, nil
+}
+
+func asciiLower(s string) (string, bool) {
+	b := make([]byte, len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x80 {
+			return "", false
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b[i] = c
+	}
+	return string(b), true
 }

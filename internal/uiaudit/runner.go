@@ -12,95 +12,37 @@ import (
 
 // RunConfig configures one complete 3-tier `gofastr audit ui` execution.
 type RunConfig struct {
-	Introspection  IntrospectionOptions
-	Viewports      []ViewportSpec
-	Schemes        []string
-	Email          string
-	Password       string
-	IncludeA11y    bool
-	ProbeMutations bool
-	ScreenshotDir  string
-	// LocalNeural is an optional Pass 2 pure-Go GGUF auditor (lazy-loaded only when needed).
-	LocalNeural NeuralAuditor
-	// DisableS1 turns off Pass 2 + built-in calibrated S1 (Tier 0 geometry invariants only).
-	DisableS1 bool
-	// MinConfidence is the local neural acceptance threshold (default 0.85).
-	MinConfidence float64
-	// BYOLLM is an optional Tier 2 external LLM escalator invoked only on ESCALATE / low-confidence nodes.
-	BYOLLM NeuralAuditor
-	// BaselinePath optionally loads hash-pinned waivers.
-	BaselinePath string
-	// WriteBaselinePath optionally saves current findings as a new baseline lock.
+	Introspection     IntrospectionOptions
+	Viewports         []ViewportSpec
+	Schemes           []string
+	Email             string
+	Password          string
+	IncludeA11y       bool
+	ProbeMutations    bool
+	ScreenshotDir     string
+	LocalNeural       NeuralAuditor
+	DisableS1         bool
+	MinConfidence     float64
+	BYOLLM            NeuralAuditor
+	BaselinePath      string
 	WriteBaselinePath string
-	// RulesFile optionally loads a standalone custom UI rules YAML file.
-	// When empty, Run auto-loads `ui_audit:` from gofastr.settings.yml if ProjectDir is set.
-	RulesFile string
-	// RuleSet optionally passes a pre-parsed declarative custom rule set directly.
-	RuleSet *RuleSetConfig
-	// CustomRules runs programmatic Go rules over every captured PageSnapshot.
-	CustomRules []CustomRule
-	// Thresholds optionally overrides built-in Tier 0 geometry thresholds.
-	Thresholds AuditThresholds
-	// DisableTaste skips Tier 0.5/1a/1b aesthetic telemetry and scoring.
-	DisableTaste bool
-	// TasteProfileSpec selects a built-in preset or YAML file path (default: project settings or default-product).
-	TasteProfileSpec string
-	// TasteProfile optionally passes a pre-resolved TasteProfile directly.
-	TasteProfile *TasteProfile
-	// TasteModel optionally overrides the embedded Bradley-Terry weights model.
-	TasteModel *BradleyTerryModel
-	// VisionEmbedder is an optional Tier 1b local/HTTP frozen vision embedding sidecar.
-	VisionEmbedder VisionEmbedder
-	// VisionProbe is an optional Tier 1b linear Bradley-Terry head over VisionEmbedder outputs.
-	VisionProbe *VisionLinearProbe
+	RulesFile         string
+	RuleSet           *RuleSetConfig
+	CustomRules       []CustomRule
+	Thresholds        AuditThresholds
+	DisableTaste      bool
+	TasteProfileSpec  string
+	TasteProfile      *TasteProfile
+	TasteModel        *BradleyTerryModel
+	VisionEmbedder    VisionEmbedder
+	VisionProbe       *VisionLinearProbe
 }
 
-// Run executes Discovery -> Tier 0 Probes -> Tier 0.5/1a Taste Engine -> Custom Rules -> Pass 2 GGUF / Pass 3 Calibrated S1 -> Tier 2 BYO-LLM.
+// Run executes Discovery, Tier 0 Probes, Taste Engine, Custom Rules, S1/GGUF, and Tier 2 BYO-LLM.
 func Run(ctx context.Context, cfg RunConfig) (*AuditGraph, error) {
 	t0 := time.Now()
-	if cfg.MinConfidence <= 0 {
-		cfg.MinConfidence = 0.85
-	}
-	if len(cfg.Viewports) == 0 {
-		cfg.Viewports = DefaultViewports()
-	}
-	if len(cfg.Schemes) == 0 {
-		cfg.Schemes = []string{"light"}
-	}
-	if cfg.RuleSet == nil {
-		if cfg.RulesFile != "" {
-			rs, err := LoadRuleSetFile(cfg.RulesFile)
-			if err != nil {
-				return nil, err
-			}
-			cfg.RuleSet = rs
-		} else if cfg.Introspection.ProjectDir != "" {
-			rs, _, err := LoadRuleSetFromProject(cfg.Introspection.ProjectDir)
-			if err != nil {
-				return nil, err
-			}
-			cfg.RuleSet = rs
-		}
-	}
-	if cfg.RuleSet != nil {
-		if cfg.Thresholds.TableClipMinViewportPx == 0 {
-			cfg.Thresholds.TableClipMinViewportPx = cfg.RuleSet.Thresholds.TableClipMinViewportPx
-		}
-		if cfg.Thresholds.MaxControlsFoldRatio == 0 {
-			cfg.Thresholds.MaxControlsFoldRatio = cfg.RuleSet.Thresholds.MaxControlsFoldRatio
-		}
-	}
-	if !cfg.DisableTaste && cfg.TasteProfile == nil {
-		tp, _, err := ResolveTasteProfile(cfg.TasteProfileSpec, cfg.Introspection.ProjectDir, cfg.RuleSet)
-		if err != nil {
-			return nil, err
-		}
-		cfg.TasteProfile = tp
-	}
-	if !cfg.DisableTaste && cfg.TasteModel == nil && cfg.TasteProfile != nil && cfg.TasteProfile.CalibrationWeights != "" {
-		if loaded, err := LoadBradleyTerryModel(cfg.TasteProfile.CalibrationWeights); err == nil {
-			cfg.TasteModel = loaded
-		}
+	if err := normalizeRunConfig(&cfg); err != nil {
+		return nil, err
 	}
 
 	disc, err := DiscoverApp(ctx, cfg.Introspection)
@@ -108,26 +50,7 @@ func Run(ctx context.Context, cfg RunConfig) (*AuditGraph, error) {
 		return nil, err
 	}
 
-	var declRules []DeclarativeRule
-	if cfg.RuleSet != nil {
-		declRules = cfg.RuleSet.Rules
-	}
-
-	probeOpts := ProbeOptions{
-		BaseURL:        disc.BaseURL,
-		Viewports:      cfg.Viewports,
-		Schemes:        cfg.Schemes,
-		Email:          cfg.Email,
-		Password:       cfg.Password,
-		DevCookie:      disc.Cookie,
-		IncludeA11y:    cfg.IncludeA11y,
-		ProbeMutations: cfg.ProbeMutations,
-		ScreenshotDir:  cfg.ScreenshotDir,
-		CustomRules:    declRules,
-		DisableTaste:   cfg.DisableTaste,
-	}
-
-	sess, err := NewProbeSession(ctx, probeOpts)
+	sess, err := NewProbeSession(ctx, buildProbeOptions(cfg, disc))
 	if err != nil {
 		return nil, err
 	}
@@ -142,81 +65,190 @@ func Run(ctx context.Context, cfg RunConfig) (*AuditGraph, error) {
 
 	for _, pageCtx := range disc.Pages {
 		routeStart := len(graph.Nodes)
-		for _, vp := range cfg.Viewports {
-			for _, scheme := range cfg.Schemes {
-				snap, axeViols, err := sess.ProbePage(pageCtx, vp, scheme)
-				if err != nil {
-					if errors.Is(err, errSkipGuestRoute) {
-						break
-					}
-					graph.Unreachable = append(graph.Unreachable, Unreachable{
-						Route:  pageCtx.Path,
-						Reason: err.Error(),
-					})
-					break
-				}
-				node := EvaluateSnapshot(ctx, snap, axeViols, cfg)
-				graph.Nodes = append(graph.Nodes, node)
-				graph.Findings = append(graph.Findings, node.Findings...)
-				if node.Status == AuditEscalate {
-					graph.Escalations++
-				}
-			}
-		}
-
-		// Tier 2 composite contact-sheet critic: invoked at most once per escalated route.
-		if !cfg.DisableTaste && cfg.BYOLLM != nil {
-			if critic, ok := cfg.BYOLLM.(TasteContactSheetCritic); ok {
-				escalateIdx := -1
-				for i := routeStart; i < len(graph.Nodes); i++ {
-					if graph.Nodes[i].Taste != nil && graph.Nodes[i].Taste.Escalate {
-						escalateIdx = i
-						break
-					}
-				}
-				if escalateIdx >= 0 {
-					anchors := TasteAnchors{}
-					if cfg.TasteProfile != nil {
-						anchors = cfg.TasteProfile.Anchors
-					}
-					if sheetPNG, labels, serr := BuildRouteContactSheet(graph.Nodes[routeStart:], pageCtx.Path, anchors); serr == nil {
-						target := &graph.Nodes[escalateIdx]
-						_, mask := MaskLayoutSnapshot(target.Snapshot)
-						vFindings, notes, trace, cerr := critic.AuditTasteContactSheet(ctx, sheetPNG, labels, cfg.TasteProfile, target.Snapshot, mask)
-						target.Traces = append(target.Traces, trace)
-						if cerr == nil {
-							beforeLen := len(target.Findings)
-							target.Findings = appendUniqueFindings(target.Findings, vFindings)
-							if len(target.Findings) > beforeLen {
-								graph.Findings = append(graph.Findings, target.Findings[beforeLen:]...)
-							}
-							target.CritiqueNotes = append(target.CritiqueNotes, notes...)
-						}
-					}
-				}
-			}
-		}
+		probeRouteAcrossMatrix(ctx, sess, pageCtx, cfg, graph)
+		runRouteTasteCritic(ctx, cfg, graph, routeStart, pageCtx.Path)
 	}
 
-	if cfg.BaselinePath != "" {
-		if b, err := LoadBaseline(cfg.BaselinePath); err == nil {
-			ApplyBaseline(graph, b)
-		} else {
-			return nil, err
-		}
+	if err := applyAndSaveBaselines(cfg, graph); err != nil {
+		return nil, err
 	}
-	if cfg.WriteBaselinePath != "" {
-		if err := SaveBaseline(cfg.WriteBaselinePath, graph); err != nil {
-			return nil, err
-		}
-	}
-
 	graph.DurationMs = time.Since(t0).Milliseconds()
 	return graph, nil
 }
 
+func normalizeRunConfig(cfg *RunConfig) error {
+	if cfg.MinConfidence <= 0 {
+		cfg.MinConfidence = 0.85
+	}
+	if len(cfg.Viewports) == 0 {
+		cfg.Viewports = DefaultViewports()
+	}
+	if len(cfg.Schemes) == 0 {
+		cfg.Schemes = []string{"light"}
+	}
+	if err := loadConfigRuleSet(cfg); err != nil {
+		return err
+	}
+	mergeRuleSetThresholds(cfg)
+	return resolveConfigTaste(cfg)
+}
+
+func loadConfigRuleSet(cfg *RunConfig) error {
+	if cfg.RuleSet != nil {
+		return nil
+	}
+	if cfg.RulesFile != "" {
+		rs, err := LoadRuleSetFile(cfg.RulesFile)
+		if err != nil {
+			return err
+		}
+		cfg.RuleSet = rs
+		return nil
+	}
+	if cfg.Introspection.ProjectDir == "" {
+		return nil
+	}
+	rs, _, err := LoadRuleSetFromProject(cfg.Introspection.ProjectDir)
+	if err != nil {
+		return err
+	}
+	cfg.RuleSet = rs
+	return nil
+}
+
+func mergeRuleSetThresholds(cfg *RunConfig) {
+	if cfg.RuleSet == nil {
+		return
+	}
+	if cfg.Thresholds.TableClipMinViewportPx == 0 {
+		cfg.Thresholds.TableClipMinViewportPx = cfg.RuleSet.Thresholds.TableClipMinViewportPx
+	}
+	if cfg.Thresholds.MaxControlsFoldRatio == 0 {
+		cfg.Thresholds.MaxControlsFoldRatio = cfg.RuleSet.Thresholds.MaxControlsFoldRatio
+	}
+}
+
+func resolveConfigTaste(cfg *RunConfig) error {
+	if cfg.DisableTaste {
+		return nil
+	}
+	if cfg.TasteProfile == nil {
+		tp, _, err := ResolveTasteProfile(cfg.TasteProfileSpec, cfg.Introspection.ProjectDir, cfg.RuleSet)
+		if err != nil {
+			return err
+		}
+		cfg.TasteProfile = tp
+	}
+	if cfg.TasteModel == nil && cfg.TasteProfile != nil && cfg.TasteProfile.CalibrationWeights != "" {
+		if loaded, err := LoadBradleyTerryModel(cfg.TasteProfile.CalibrationWeights); err == nil {
+			cfg.TasteModel = loaded
+		}
+	}
+	return nil
+}
+
+func buildProbeOptions(cfg RunConfig, disc DiscoveryResult) ProbeOptions {
+	var declRules []DeclarativeRule
+	if cfg.RuleSet != nil {
+		declRules = cfg.RuleSet.Rules
+	}
+	return ProbeOptions{
+		BaseURL:        disc.BaseURL,
+		Viewports:      cfg.Viewports,
+		Schemes:        cfg.Schemes,
+		Email:          cfg.Email,
+		Password:       cfg.Password,
+		DevCookie:      disc.Cookie,
+		IncludeA11y:    cfg.IncludeA11y,
+		ProbeMutations: cfg.ProbeMutations,
+		ScreenshotDir:  cfg.ScreenshotDir,
+		CustomRules:    declRules,
+		DisableTaste:   cfg.DisableTaste,
+	}
+}
+
+func probeRouteAcrossMatrix(ctx context.Context, sess *ProbeSession, pageCtx PageContext, cfg RunConfig, graph *AuditGraph) {
+	for _, vp := range cfg.Viewports {
+		for _, scheme := range cfg.Schemes {
+			snap, axeViols, err := sess.ProbePage(pageCtx, vp, scheme)
+			if err != nil {
+				if !errors.Is(err, errSkipGuestRoute) {
+					graph.Unreachable = append(graph.Unreachable, Unreachable{
+						Route:  pageCtx.Path,
+						Reason: err.Error(),
+					})
+				}
+				break
+			}
+			node := EvaluateSnapshot(ctx, snap, axeViols, cfg)
+			graph.Nodes = append(graph.Nodes, node)
+			graph.Findings = append(graph.Findings, node.Findings...)
+			if node.Status == AuditEscalate {
+				graph.Escalations++
+			}
+		}
+	}
+}
+
+func runRouteTasteCritic(ctx context.Context, cfg RunConfig, graph *AuditGraph, routeStart int, routePath string) {
+	if cfg.DisableTaste || cfg.BYOLLM == nil {
+		return
+	}
+	critic, ok := cfg.BYOLLM.(TasteContactSheetCritic)
+	if !ok {
+		return
+	}
+	escalateIdx := findEscalatedTasteNode(graph.Nodes, routeStart)
+	if escalateIdx < 0 {
+		return
+	}
+	var anchors TasteAnchors
+	if cfg.TasteProfile != nil {
+		anchors = cfg.TasteProfile.Anchors
+	}
+	sheetPNG, labels, err := BuildRouteContactSheet(graph.Nodes[routeStart:], routePath, anchors)
+	if err != nil {
+		return
+	}
+	target := &graph.Nodes[escalateIdx]
+	_, mask := MaskLayoutSnapshot(target.Snapshot)
+	vFindings, notes, trace, cerr := critic.AuditTasteContactSheet(ctx, sheetPNG, labels, cfg.TasteProfile, target.Snapshot, mask)
+	target.Traces = append(target.Traces, trace)
+	if cerr != nil {
+		return
+	}
+	beforeLen := len(target.Findings)
+	target.Findings = appendUniqueFindings(target.Findings, vFindings)
+	if len(target.Findings) > beforeLen {
+		graph.Findings = append(graph.Findings, target.Findings[beforeLen:]...)
+	}
+	target.CritiqueNotes = append(target.CritiqueNotes, notes...)
+}
+
+func findEscalatedTasteNode(nodes []AuditNode, start int) int {
+	for i := start; i < len(nodes); i++ {
+		if nodes[i].Taste != nil && nodes[i].Taste.Escalate {
+			return i
+		}
+	}
+	return -1
+}
+
+func applyAndSaveBaselines(cfg RunConfig, graph *AuditGraph) error {
+	if cfg.BaselinePath != "" {
+		b, err := LoadBaseline(cfg.BaselinePath)
+		if err != nil {
+			return err
+		}
+		ApplyBaseline(graph, b)
+	}
+	if cfg.WriteBaselinePath != "" {
+		return SaveBaseline(cfg.WriteBaselinePath, graph)
+	}
+	return nil
+}
+
 // EvaluateSnapshot runs the complete 3-tier pipeline over a single captured PageSnapshot.
-// Exported so cmd/auditeval and tests can run identical settlement logic without a browser.
 func EvaluateSnapshot(ctx context.Context, snap *PageSnapshot, axeViols []axetest.Violation, cfg RunConfig) AuditNode {
 	if cfg.MinConfidence <= 0 {
 		cfg.MinConfidence = 0.85
@@ -236,9 +268,21 @@ func EvaluateSnapshot(ctx context.Context, snap *PageSnapshot, axeViols []axetes
 		Snapshot:   snap,
 	}
 
-	// Tier 0: deterministic browser-geometry invariants (0.0s, 0 MB model RAM).
+	tier0Findings := evaluateTier0Stage(&node, snap, mask, cfg.Thresholds)
+	evaluateTasteStage(ctx, &node, snap, mask, cfg)
+	evaluateCustomRuleStage(ctx, &node, snap, mask, prompt, hash, cfg)
+	appendAxeViolations(&node, axeViols, snap, hash)
+
+	if !cfg.DisableS1 && NeedsS1Judgment(snap, tier0Findings) {
+		evaluateBorderlineS1AndTier2(ctx, &node, snap, mask, prompt, cfg)
+	}
+	markBlockingFailure(&node)
+	return node
+}
+
+func evaluateTier0Stage(node *AuditNode, snap *PageSnapshot, mask *NodeMask, thresholds AuditThresholds) []AuditFinding {
 	t0 := time.Now()
-	tier0Findings := EvaluateTier0InvariantsWithConfig(snap, mask, cfg.Thresholds)
+	tier0Findings := EvaluateTier0InvariantsWithConfig(snap, mask, thresholds)
 	node.Findings = append(node.Findings, tier0Findings...)
 	node.Traces = append(node.Traces, AuditTrace{
 		Stage:      StageGeometryInvariant,
@@ -248,44 +292,61 @@ func EvaluateSnapshot(ctx context.Context, snap *PageSnapshot, axeViols []axetes
 		LatencyMs:  time.Since(t0).Milliseconds(),
 		Reason:     fmt.Sprintf("%d deterministic geometry invariant finding(s)", len(tier0Findings)),
 	})
+	return tier0Findings
+}
 
-	// Tier 0.5 / Tier 1a / Tier 1b: non-blocking advisory taste engine.
-	if !cfg.DisableTaste && snap.Taste != nil {
-		tTaste := time.Now()
-		tp := cfg.TasteProfile
-		if tp == nil && cfg.RuleSet != nil && cfg.RuleSet.Taste != nil {
-			tp = cfg.RuleSet.Taste
-		}
-		if tp == nil {
-			tp, _ = BuiltinTasteProfile("default-product")
-		}
-		assessment, tasteFindings := EvaluateTasteProfile(snap, mask, tp, cfg.TasteModel)
-		if assessment != nil && cfg.VisionEmbedder != nil && cfg.VisionProbe != nil && len(snap.ScreenshotPNG) > 0 {
-			if emb, verr := cfg.VisionEmbedder.EmbedImage(ctx, snap.ScreenshotPNG); verr == nil {
-				if vScore, serr := cfg.VisionProbe.Score(emb, snap.Scheme); serr == nil {
-					FuseTasteAndVision(assessment, vScore)
-				}
-			}
-		}
-		node.Taste = assessment
-		node.Findings = appendUniqueFindings(node.Findings, tasteFindings)
-		if assessment != nil {
-			decision := fmt.Sprintf("TASTE(%.1f/100)", assessment.Score)
-			if assessment.Escalate {
-				decision = "ESCALATE_TASTE"
-			}
-			node.Traces = append(node.Traces, AuditTrace{
-				Stage:      StageTasteEngine,
-				Model:      "taste:" + assessment.Profile,
-				Decision:   decision,
-				Confidence: assessment.Confidence,
-				LatencyMs:  time.Since(tTaste).Milliseconds(),
-				Reason:     nonEmpty(assessment.EscalateWhy, fmt.Sprintf("%d weak decision(s)", len(assessment.WeakDecisions))),
-			})
-		}
+func evaluateTasteStage(ctx context.Context, node *AuditNode, snap *PageSnapshot, mask *NodeMask, cfg RunConfig) {
+	if cfg.DisableTaste || snap.Taste == nil {
+		return
 	}
+	tTaste := time.Now()
+	tp := resolveEffectiveTasteProfile(cfg)
+	assessment, tasteFindings := EvaluateTasteProfile(snap, mask, tp, cfg.TasteModel)
+	fuseOptionalVisionProbe(ctx, assessment, snap, cfg)
+	node.Taste = assessment
+	node.Findings = appendUniqueFindings(node.Findings, tasteFindings)
+	if assessment == nil {
+		return
+	}
+	decision := fmt.Sprintf("TASTE(%.1f/100)", assessment.Score)
+	if assessment.Escalate {
+		decision = "ESCALATE_TASTE"
+	}
+	node.Traces = append(node.Traces, AuditTrace{
+		Stage:      StageTasteEngine,
+		Model:      "taste:" + assessment.Profile,
+		Decision:   decision,
+		Confidence: assessment.Confidence,
+		LatencyMs:  time.Since(tTaste).Milliseconds(),
+		Reason:     nonEmpty(assessment.EscalateWhy, fmt.Sprintf("%d weak decision(s)", len(assessment.WeakDecisions))),
+	})
+}
 
-	// User-defined custom rules (declarative YAML + programmatic Go CustomRule).
+func resolveEffectiveTasteProfile(cfg RunConfig) *TasteProfile {
+	if cfg.TasteProfile != nil {
+		return cfg.TasteProfile
+	}
+	if cfg.RuleSet != nil && cfg.RuleSet.Taste != nil {
+		return cfg.RuleSet.Taste
+	}
+	tp, _ := BuiltinTasteProfile("default-product")
+	return tp
+}
+
+func fuseOptionalVisionProbe(ctx context.Context, assessment *TasteAssessment, snap *PageSnapshot, cfg RunConfig) {
+	if assessment == nil || cfg.VisionEmbedder == nil || cfg.VisionProbe == nil || len(snap.ScreenshotPNG) == 0 {
+		return
+	}
+	emb, err := cfg.VisionEmbedder.EmbedImage(ctx, snap.ScreenshotPNG)
+	if err != nil {
+		return
+	}
+	if vScore, err := cfg.VisionProbe.Score(emb, snap.Scheme); err == nil {
+		FuseTasteAndVision(assessment, vScore)
+	}
+}
+
+func evaluateCustomRuleStage(ctx context.Context, node *AuditNode, snap *PageSnapshot, mask *NodeMask, prompt, hash string, cfg RunConfig) {
 	if cfg.RuleSet != nil && len(cfg.RuleSet.Rules) > 0 {
 		tCustom := time.Now()
 		declFindings := EvaluateDeclarativeRules(cfg.RuleSet.Rules, snap, mask)
@@ -308,35 +369,7 @@ func EvaluateSnapshot(ctx context.Context, snap *PageSnapshot, axeViols []axetes
 		}
 		tRule := time.Now()
 		got := cr.Evaluate(snap, mask)
-		for i := range got {
-			if got[i].RuleID == "" {
-				got[i].RuleID = cr.ID()
-			}
-			if got[i].Route == "" {
-				got[i].Route = snap.Context.Path
-			}
-			if got[i].Viewport == "" {
-				got[i].Viewport = snap.Viewport.Name
-			}
-			if got[i].Scheme == "" {
-				got[i].Scheme = snap.Scheme
-			}
-			if got[i].Severity == "" {
-				got[i].Severity = SeverityMedium
-			}
-			if got[i].Stage == "" {
-				got[i].Stage = StageCustomRule
-			}
-			if got[i].Confidence == 0 {
-				got[i].Confidence = 1.0
-			}
-			if got[i].LayoutHash == "" {
-				got[i].LayoutHash = hash
-			}
-			if got[i].ScreenshotPath == "" {
-				got[i].ScreenshotPath = snap.ScreenshotPath
-			}
-		}
+		normalizeCustomFindings(got, cr.ID(), snap, hash)
 		node.Findings = appendUniqueFindings(node.Findings, got)
 		node.Traces = append(node.Traces, AuditTrace{
 			Stage:      StageCustomRule,
@@ -347,22 +380,38 @@ func EvaluateSnapshot(ctx context.Context, snap *PageSnapshot, axeViols []axetes
 			Reason:     fmt.Sprintf("%d programmatic custom rule finding(s)", len(got)),
 		})
 	}
+}
 
-	// Optional axe-core accessibility findings.
+func normalizeCustomFindings(got []AuditFinding, ruleID string, snap *PageSnapshot, hash string) {
+	for i := range got {
+		f := &got[i]
+		f.RuleID = nonEmpty(f.RuleID, ruleID)
+		f.Route = nonEmpty(f.Route, snap.Context.Path)
+		f.Viewport = nonEmpty(f.Viewport, snap.Viewport.Name)
+		f.Scheme = nonEmpty(f.Scheme, snap.Scheme)
+		if f.Severity == "" {
+			f.Severity = SeverityMedium
+		}
+		if f.Stage == "" {
+			f.Stage = StageCustomRule
+		}
+		if f.Confidence == 0 {
+			f.Confidence = 1.0
+		}
+		f.LayoutHash = nonEmpty(f.LayoutHash, hash)
+		f.ScreenshotPath = nonEmpty(f.ScreenshotPath, snap.ScreenshotPath)
+	}
+}
+
+func appendAxeViolations(node *AuditNode, axeViols []axetest.Violation, snap *PageSnapshot, hash string) {
 	for _, v := range axeViols {
 		targets := ""
 		if len(v.Nodes) > 0 && len(v.Nodes[0].Target) > 0 {
 			targets = strings.Join(v.Nodes[0].Target, " ")
 		}
-		sev := SeverityMedium
-		if v.Impact == "critical" || v.Impact == "serious" {
-			sev = SeverityHigh
-		} else if v.Impact == "minor" {
-			sev = SeverityLow
-		}
 		node.Findings = append(node.Findings, AuditFinding{
 			RuleID:         RuleA11yViolation,
-			Severity:       sev,
+			Severity:       axeImpactSeverity(v.Impact),
 			Route:          snap.Context.Path,
 			Viewport:       snap.Viewport.Name,
 			Scheme:         snap.Scheme,
@@ -377,126 +426,153 @@ func EvaluateSnapshot(ctx context.Context, snap *PageSnapshot, axeViols []axetes
 			ScreenshotPath: snap.ScreenshotPath,
 		})
 	}
+}
 
-	// Pass 2 / Pass 3: only invoked when borderline hierarchy/shift ambiguity remains.
-	if !cfg.DisableS1 && NeedsS1Judgment(snap, tier0Findings) {
-		settledByNeural := false
-		needsEscalation := false
-
-		// Pass 2: Lazy-loaded pure-Go GGUF model (if configured).
-		if cfg.LocalNeural != nil {
-			res, err := cfg.LocalNeural.AuditLayout(ctx, prompt, snap)
-			if err != nil {
-				node.Traces = append(node.Traces, AuditTrace{
-					Stage:    StageNeuralGGUF,
-					Model:    "gguf",
-					Decision: "FALLBACK",
-					Reason:   err.Error(),
-				})
-			} else if res.RawText != "" {
-				parsed, perr := ParseAuditOutput(res.RawText)
-				if perr == nil {
-					verified, verr := verifyParsedOutputWithThresholds(parsed, snap, mask, StageNeuralGGUF, res.Confidence, cfg.Thresholds)
-					if verr == nil && res.Confidence >= cfg.MinConfidence && parsed.Tag != TagEscalate {
-						node.Findings = appendUniqueFindings(node.Findings, verified)
-						node.Stage = StageNeuralGGUF
-						node.Confidence = res.Confidence
-						node.Traces = append(node.Traces, AuditTrace{
-							Stage:      StageNeuralGGUF,
-							Model:      res.ModelName,
-							Decision:   string(parsed.Tag),
-							Confidence: res.Confidence,
-							LatencyMs:  res.LatencyMs,
-							Reason:     parsed.Reason,
-						})
-						settledByNeural = true
-					} else {
-						if parsed.Tag == TagEscalate || res.Confidence < cfg.MinConfidence {
-							needsEscalation = true
-						}
-						reason := parsed.Reason
-						if verr != nil {
-							reason = "verifier rejected: " + verr.Error()
-						}
-						node.Traces = append(node.Traces, AuditTrace{
-							Stage:      StageNeuralGGUF,
-							Model:      res.ModelName,
-							Decision:   string(parsed.Tag),
-							Confidence: res.Confidence,
-							LatencyMs:  res.LatencyMs,
-							Reason:     reason,
-						})
-					}
-				} else {
-					node.Traces = append(node.Traces, AuditTrace{
-						Stage:      StageNeuralGGUF,
-						Model:      res.ModelName,
-						Decision:   "FALLBACK",
-						Confidence: res.Confidence,
-						LatencyMs:  res.LatencyMs,
-						Reason:     "parse failed: " + perr.Error(),
-					})
-				}
-			}
-		}
-
-		// Pass 3: Built-in Zero-Token Calibrated System One Engine (<1 ms, zero downloads).
-		if !settledByNeural {
-			s1 := EvaluateLocalS1(snap, mask)
-			node.Traces = append(node.Traces, s1.Trace)
-			switch s1.Parsed.Tag {
-			case TagIssue:
-				if verified, err := verifyParsedOutputWithThresholds(s1.Parsed, snap, mask, StageCalibratedS1, s1.Confidence, cfg.Thresholds); err == nil {
-					node.Findings = appendUniqueFindings(node.Findings, verified)
-					node.Stage = StageCalibratedS1
-					node.Confidence = s1.Confidence
-				}
-			case TagEscalate:
-				needsEscalation = true
-				node.Status = AuditEscalate
-				node.Stage = StageCalibratedS1
-				node.Confidence = s1.Confidence
-			case TagPass:
-				node.Stage = StageCalibratedS1
-				node.Confidence = s1.Confidence
-			}
-		}
-
-		// Tier 2: Optional BYO-LLM Escalation — ONLY for nodes still marked ESCALATE.
-		if needsEscalation && cfg.BYOLLM != nil {
-			res, err := cfg.BYOLLM.AuditLayout(ctx, prompt, snap)
-			if err == nil && res.RawText != "" {
-				if parsed, perr := ParseAuditOutput(res.RawText); perr == nil {
-					if verified, verr := verifyParsedOutputWithThresholds(parsed, snap, mask, StageBYOLLM, res.Confidence, cfg.Thresholds); verr == nil {
-						node.Findings = appendUniqueFindings(node.Findings, verified)
-						node.Stage = StageBYOLLM
-						node.Confidence = res.Confidence
-						if len(verified) > 0 {
-							node.Status = AuditFail
-						} else {
-							node.Status = AuditPass
-						}
-						node.Traces = append(node.Traces, AuditTrace{
-							Stage:      StageBYOLLM,
-							Model:      res.ModelName,
-							Decision:   string(parsed.Tag),
-							Confidence: res.Confidence,
-							LatencyMs:  res.LatencyMs,
-							Reason:     parsed.Reason,
-						})
-					}
-				}
-			}
-		}
+func axeImpactSeverity(impact string) Severity {
+	switch impact {
+	case "critical", "serious":
+		return SeverityHigh
+	case "minor":
+		return SeverityLow
+	default:
+		return SeverityMedium
 	}
+}
 
+func evaluateBorderlineS1AndTier2(ctx context.Context, node *AuditNode, snap *PageSnapshot, mask *NodeMask, prompt string, cfg RunConfig) {
+	settled, needsEscalation := tryLocalNeuralStage(ctx, node, snap, mask, prompt, cfg)
+	if !settled && runCalibratedS1Stage(node, snap, mask, cfg.Thresholds) {
+		needsEscalation = true
+	}
+	if needsEscalation && cfg.BYOLLM != nil {
+		tryBYOLLMStage(ctx, node, snap, mask, prompt, cfg)
+	}
+}
+
+func tryLocalNeuralStage(ctx context.Context, node *AuditNode, snap *PageSnapshot, mask *NodeMask, prompt string, cfg RunConfig) (bool, bool) {
+	if cfg.LocalNeural == nil {
+		return false, false
+	}
+	res, err := cfg.LocalNeural.AuditLayout(ctx, prompt, snap)
+	if err != nil {
+		node.Traces = append(node.Traces, AuditTrace{
+			Stage:    StageNeuralGGUF,
+			Model:    "gguf",
+			Decision: "FALLBACK",
+			Reason:   err.Error(),
+		})
+		return false, false
+	}
+	if res.RawText == "" {
+		return false, false
+	}
+	parsed, perr := ParseAuditOutput(res.RawText)
+	if perr != nil {
+		node.Traces = append(node.Traces, AuditTrace{
+			Stage:      StageNeuralGGUF,
+			Model:      res.ModelName,
+			Decision:   "FALLBACK",
+			Confidence: res.Confidence,
+			LatencyMs:  res.LatencyMs,
+			Reason:     "parse failed: " + perr.Error(),
+		})
+		return false, false
+	}
+	return settleLocalNeuralOutput(node, parsed, res, snap, mask, cfg)
+}
+
+func settleLocalNeuralOutput(node *AuditNode, parsed ParsedAuditOutput, res NeuralAuditResult, snap *PageSnapshot, mask *NodeMask, cfg RunConfig) (bool, bool) {
+	verified, verr := verifyParsedOutputWithThresholds(parsed, snap, mask, StageNeuralGGUF, res.Confidence, cfg.Thresholds)
+	if verr == nil && res.Confidence >= cfg.MinConfidence && parsed.Tag != TagEscalate {
+		node.Findings = appendUniqueFindings(node.Findings, verified)
+		node.Stage = StageNeuralGGUF
+		node.Confidence = res.Confidence
+		node.Traces = append(node.Traces, AuditTrace{
+			Stage:      StageNeuralGGUF,
+			Model:      res.ModelName,
+			Decision:   string(parsed.Tag),
+			Confidence: res.Confidence,
+			LatencyMs:  res.LatencyMs,
+			Reason:     parsed.Reason,
+		})
+		return true, false
+	}
+	needsEscalation := parsed.Tag == TagEscalate || res.Confidence < cfg.MinConfidence
+	reason := parsed.Reason
+	if verr != nil {
+		reason = "verifier rejected: " + verr.Error()
+	}
+	node.Traces = append(node.Traces, AuditTrace{
+		Stage:      StageNeuralGGUF,
+		Model:      res.ModelName,
+		Decision:   string(parsed.Tag),
+		Confidence: res.Confidence,
+		LatencyMs:  res.LatencyMs,
+		Reason:     reason,
+	})
+	return false, needsEscalation
+}
+
+func runCalibratedS1Stage(node *AuditNode, snap *PageSnapshot, mask *NodeMask, thresholds AuditThresholds) bool {
+	s1 := EvaluateLocalS1(snap, mask)
+	node.Traces = append(node.Traces, s1.Trace)
+	switch s1.Parsed.Tag {
+	case TagIssue:
+		if verified, err := verifyParsedOutputWithThresholds(s1.Parsed, snap, mask, StageCalibratedS1, s1.Confidence, thresholds); err == nil {
+			node.Findings = appendUniqueFindings(node.Findings, verified)
+			node.Stage = StageCalibratedS1
+			node.Confidence = s1.Confidence
+		}
+	case TagEscalate:
+		node.Status = AuditEscalate
+		node.Stage = StageCalibratedS1
+		node.Confidence = s1.Confidence
+		return true
+	case TagPass:
+		node.Stage = StageCalibratedS1
+		node.Confidence = s1.Confidence
+	}
+	return false
+}
+
+func tryBYOLLMStage(ctx context.Context, node *AuditNode, snap *PageSnapshot, mask *NodeMask, prompt string, cfg RunConfig) {
+	res, err := cfg.BYOLLM.AuditLayout(ctx, prompt, snap)
+	if err != nil || res.RawText == "" {
+		return
+	}
+	parsed, perr := ParseAuditOutput(res.RawText)
+	if perr != nil {
+		return
+	}
+	verified, verr := verifyParsedOutputWithThresholds(parsed, snap, mask, StageBYOLLM, res.Confidence, cfg.Thresholds)
+	if verr != nil {
+		return
+	}
+	node.Findings = appendUniqueFindings(node.Findings, verified)
+	node.Stage = StageBYOLLM
+	node.Confidence = res.Confidence
+	if len(verified) > 0 {
+		node.Status = AuditFail
+	} else {
+		node.Status = AuditPass
+	}
+	node.Traces = append(node.Traces, AuditTrace{
+		Stage:      StageBYOLLM,
+		Model:      res.ModelName,
+		Decision:   string(parsed.Tag),
+		Confidence: res.Confidence,
+		LatencyMs:  res.LatencyMs,
+		Reason:     parsed.Reason,
+	})
+}
+
+func markBlockingFailure(node *AuditNode) {
 	for _, f := range node.Findings {
 		if !f.Advisory {
 			node.Status = AuditFail
-			break
+			return
 		}
 	}
-	return node
 }
 
 func tier0Decision(n int) string {

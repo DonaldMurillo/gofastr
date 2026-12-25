@@ -2,6 +2,7 @@ package codeaudit
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,20 +12,20 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
+	"github.com/DonaldMurillo/gofastr/internal/uiaudit"
 )
 
-// CodeMask maps real files, routes, and entities to canonical masked slots ($FILEk, $ROUTEk, $ENTITYk)
-// so Tier 1 Local-S1 and Tier 2 BYO-LLM can NEVER hallucinate paths, routes, or packages.
+// CodeMask maps files, routes, and entities to canonical masked slots ($FILEk, $ROUTEk, $ENTITYk).
 type CodeMask struct {
-	Files       map[string]string          // $FILE0 -> rel path
-	Routes      map[string]analyzers.Route // $ROUTE0 -> Route
+	Files       map[string]string
+	Routes      map[string]analyzers.Route
 	Entities    map[string]analyzers.EntityInfo
 	FileToSlot  map[string]string
 	RouteToSlot map[string]string
@@ -56,14 +57,9 @@ func BuildCodeMask(p *contracts.Pass) *CodeMask {
 	return m
 }
 
-// ParsedCodeDecision represents one strict 4-tag Tier 1/2 output line:
-//
-//	PASS: <reason>
-//	RECIPE: slot=<$FILEk|$ROUTEk|$ENTITYk> recipe=<id> reason=<short> fix=<short>
-//	HYGIENE: slot=<$FILEk|$ROUTEk|$ENTITYk> rule=<id> reason=<short> fix=<short>
-//	ESCALATE: slot=<$FILEk|$ROUTEk|$ENTITYk> reason=<short>
+// ParsedCodeDecision represents one strict 4-tag PASS/RECIPE/HYGIENE/ESCALATE output line.
 type ParsedCodeDecision struct {
-	Tag      string // PASS | RECIPE | HYGIENE | ESCALATE
+	Tag      string
 	Slot     string
 	RuleID   string
 	RecipeID string
@@ -71,8 +67,7 @@ type ParsedCodeDecision struct {
 	FixHint  string
 }
 
-// VerifyCodeDecision is the single deterministic AST truth gate shared by Pass 2 (GGUF),
-// Pass 3 (Calibrated Local S1), and Tier 2 (BYO-LLM). Rejects unknown slots or invalid recipe IDs.
+// VerifyCodeDecision validates a masked decision against CodeMask and canonical recipes.
 func VerifyCodeDecision(d ParsedCodeDecision, mask *CodeMask, stage ProvenanceStage, conf float64) (*CodeFinding, *CodeEscalation, error) {
 	if mask == nil {
 		return nil, nil, errors.New("verifier requires non-nil CodeMask")
@@ -156,7 +151,6 @@ func lookupMaskedSlot(slot string, mask *CodeMask) (file string, line int, targe
 	return "", 0, "", false
 }
 
-// Built-in zero-download calibrated Local S1 semantic lexicons for borderline route/file triage.
 var (
 	publicRouteLexicon = map[string]float64{
 		"health": -3.0, "healthz": -3.0, "ready": -3.0, "metrics": -2.5, "ping": -3.0,
@@ -179,225 +173,248 @@ var (
 	}
 )
 
-// EvaluateCodeLocalS1 runs the zero-download calibrated Local S1 semantic engine (<2 ms)
-// over borderline routes, files, and multi-tenant boundaries not already settled by Tier 0.
+// EvaluateCodeLocalS1 runs the calibrated Local S1 semantic engine over borderline surfaces.
 func EvaluateCodeLocalS1(p *contracts.Pass, mask *CodeMask, usage analyzers.Usage, alreadyFlagged map[string]bool) ([]CodeFinding, []CodeEscalation, []CodeTrace) {
 	t0 := time.Now()
-	var findings []CodeFinding
-	var escalations []CodeEscalation
-	var traces []CodeTrace
-
 	hasAuth := usage.Auth.Configured || usage.Auth.Mounted
 	hasTenant := usage.Entities.TenantScoped > 0
 
-	// 1. Borderline unguarded GET routes: separate clearly public pages vs likely leaked internal routes vs ESCALATE.
-	for slot, r := range mask.Routes {
-		if strings.ToUpper(r.Method) != "GET" || r.Guarded || r.Pattern == "/" {
-			continue
-		}
-		if alreadyFlagged[r.File+"|"+r.Pattern] {
-			continue
-		}
-		logit := -0.6 // prior slightly leans public unless evidence accumulates
-		if hasAuth {
-			logit += 0.55
-		}
-		if hasTenant {
-			logit += 0.45
-		}
-		clean := path.Clean("/" + strings.TrimSpace(r.Pattern))
-		parts := strings.Split(strings.Trim(clean, "/"), "/")
-		matchedWords := []string{}
-		for _, seg := range parts {
-			if strings.HasPrefix(seg, "{") || strings.HasPrefix(seg, ":") {
-				continue
-			}
-			low := strings.ToLower(seg)
-			if w, ok := publicRouteLexicon[low]; ok {
-				logit += w
-				matchedWords = append(matchedWords, low+"(pub)")
-			}
-			if w, ok := privateRouteLexicon[low]; ok {
-				logit += w
-				matchedWords = append(matchedWords, low+"(priv)")
-			}
-		}
-		if len(matchedWords) == 0 {
-			continue
-		}
-		probPrivate := 1.0 / (1.0 + math.Exp(-logit))
-		if probPrivate >= 0.78 && (hasAuth || hasTenant) {
-			dec := ParsedCodeDecision{
-				Tag:     "HYGIENE",
-				Slot:    slot,
-				RuleID:  "code.s1.unguarded_private_get",
-				Reason:  fmt.Sprintf("GET %s looks like an internal/customer route (%s) with no access guard in an authenticated app", r.Pattern, strings.Join(matchedWords, ", ")),
-				FixHint: "Mount this route under an access-guarded group (routegroup.WithAccess / auth.RequireAuth) or mark intentionally public routes explicitly.",
-			}
-			if f, _, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, round3(probPrivate)); err == nil && f != nil {
-				findings = append(findings, *f)
-			}
-		} else if probPrivate >= 0.45 && probPrivate < 0.78 && (hasAuth || hasTenant) {
-			dec := ParsedCodeDecision{
-				Tag:    "ESCALATE",
-				Slot:   slot,
-				Reason: fmt.Sprintf("borderline route visibility for GET %s (p_private=%.2f, signals=%s)", r.Pattern, probPrivate, strings.Join(matchedWords, ",")),
-			}
-			if _, esc, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, round3(probPrivate)); err == nil && esc != nil {
-				escalations = append(escalations, *esc)
-			}
-		}
+	findings, escalations := evalBorderlineRoutes(mask, hasAuth, hasTenant, alreadyFlagged)
+	if f := evalUIKitUnderuse(p, mask, usage); f != nil {
+		findings = append(findings, *f)
 	}
-
-	// 2. Borderline UI kit under-utilization: app writes many raw core-ui/html calls with zero framework/ui kit usage.
-	if usage.UI.Elements >= 15 && usage.UI.Kit == 0 && len(mask.Files) > 0 {
-		// Find the file with the highest core-ui/html call density.
-		bestSlot := ""
-		bestScore := 0
-		for slot, rel := range mask.Files {
-			if body, ok := p.Source(rel); ok {
-				src := string(body)
-				cnt := strings.Count(src, "html.")
-				if cnt > bestScore {
-					bestScore = cnt
-					bestSlot = slot
-				}
-			}
-		}
-		if bestSlot != "" && bestScore >= 8 {
-			dec := ParsedCodeDecision{
-				Tag:      "RECIPE",
-				Slot:     bestSlot,
-				RecipeID: "ui-components",
-				Reason:   fmt.Sprintf("File builds UI with %d low-level core-ui/html calls and zero framework/ui kit components", bestScore),
-				FixHint:  "Compose framework/ui primitives (ui.Layout, ui.PageHeader, ui.Card, ui.DataTable, ui.FilterToolbar, ui.Form) so responsive breakpoints, dark mode, and ARIA semantics come built-in.",
-			}
-			if f, _, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, 0.88); err == nil && f != nil {
-				findings = append(findings, *f)
-			}
-		}
-	}
-
-	// 3. Multi-tenant app raw SQL / DB query boundary hygiene (inspects actual Query* call literals via AST).
 	if hasTenant {
-		for slot, rel := range mask.Files {
-			af, ok := p.AST(rel)
-			if !ok {
-				continue
-			}
-			body, ok := p.Source(rel)
-			if !ok {
-				continue
-			}
-			lowFile := strings.ToLower(string(body))
-			if strings.Contains(lowFile, "applytenantfilter") || strings.Contains(lowFile, "allowcrosstenant") {
-				continue
-			}
-			unscopedSQL := ""
-			ast.Inspect(af, func(n ast.Node) bool {
-				if unscopedSQL != "" {
-					return false
-				}
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				switch sel.Sel.Name {
-				case "Query", "QueryContext", "QueryRow", "QueryRowContext":
-				default:
-					return true
-				}
-				for _, arg := range call.Args {
-					lit, ok := arg.(*ast.BasicLit)
-					if !ok || lit.Kind != token.STRING {
-						continue
-					}
-					sqlText := strings.ToLower(lit.Value)
-					if !strings.Contains(sqlText, "select ") {
-						continue
-					}
-					if !strings.Contains(sqlText, "tenant_id") && !strings.Contains(sqlText, "org_id") && !strings.Contains(sqlText, "workspace_id") {
-						unscopedSQL = strings.Trim(lit.Value, "\"`")
-						return false
-					}
-				}
-				return true
-			})
-			if unscopedSQL != "" {
-				dec := ParsedCodeDecision{
-					Tag:     "HYGIENE",
-					Slot:    slot,
-					RuleID:  "code.s1.unscoped_tenant_query",
-					Reason:  fmt.Sprintf("Direct SQL SELECT (%q) in a multi-tenant app has no tenant_id filter or tenant.ApplyTenantFilter", unscopedSQL),
-					FixHint: "Use the entity's typed repository (auto-scoped by tenant) or call tenant.ApplyTenantFilter / filter explicitly by tenant.GetTenantID(ctx).",
-				}
-				if f, _, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, 0.86); err == nil && f != nil {
-					findings = append(findings, *f)
-				}
-			}
-		}
+		findings = append(findings, evalUnscopedTenantQueries(p, mask)...)
 	}
+	findings = append(findings, evalInterpolatedSQL(p, mask)...)
 
-	// 4. Raw SQL string concatenation / fmt.Sprintf interpolation hygiene across all apps.
-	for slot, rel := range mask.Files {
-		af, ok := p.AST(rel)
-		if !ok {
-			continue
-		}
-		interpolated := ""
-		ast.Inspect(af, func(n ast.Node) bool {
-			if interpolated != "" {
-				return false
-			}
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			switch sel.Sel.Name {
-			case "Query", "QueryContext", "QueryRow", "QueryRowContext", "Exec", "ExecContext":
-			default:
-				return true
-			}
-			for _, arg := range call.Args {
-				if isInterpolatedSQL(arg) {
-					interpolated = sel.Sel.Name
-					return false
-				}
-			}
-			return true
-		})
-		if interpolated != "" {
-			dec := ParsedCodeDecision{
-				Tag:     "HYGIENE",
-				Slot:    slot,
-				RuleID:  "code.s1.raw_sql_interpolation",
-				Reason:  fmt.Sprintf("Direct %s call builds a SQL statement via string concatenation or fmt.Sprintf", interpolated),
-				FixHint: "Use parameterized placeholders (?, $1) or the entity's typed repository (app.Reader) to prevent SQL injection.",
-			}
-			if f, _, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, 0.94); err == nil && f != nil {
-				f.RecipeID = "raw-sql-hygiene"
-				findings = append(findings, *f)
-			}
-		}
-	}
-
-	traces = append(traces, CodeTrace{
+	traces := []CodeTrace{{
 		Stage:      StageCalibratedS1,
 		Model:      "codeaudit:calibrated-s1",
 		Decision:   fmt.Sprintf("SETTLED(%d_findings,%d_escalations)", len(findings), len(escalations)),
 		Confidence: 0.90,
 		LatencyMs:  time.Since(t0).Milliseconds(),
 		Reason:     fmt.Sprintf("routes=%d entities=%d auth=%t tenant=%t", len(mask.Routes), len(mask.Entities), hasAuth, hasTenant),
-	})
+	}}
 	return findings, escalations, traces
+}
+
+func evalBorderlineRoutes(mask *CodeMask, hasAuth, hasTenant bool, alreadyFlagged map[string]bool) ([]CodeFinding, []CodeEscalation) {
+	if !hasAuth && !hasTenant {
+		return nil, nil
+	}
+	var findings []CodeFinding
+	var escalations []CodeEscalation
+	for slot, r := range mask.Routes {
+		if !isCandidateGETRoute(r, alreadyFlagged) {
+			continue
+		}
+		f, esc := classifyBorderlineRoute(slot, r, mask, hasAuth, hasTenant)
+		if f != nil {
+			findings = append(findings, *f)
+		}
+		if esc != nil {
+			escalations = append(escalations, *esc)
+		}
+	}
+	return findings, escalations
+}
+
+func classifyBorderlineRoute(slot string, r analyzers.Route, mask *CodeMask, hasAuth, hasTenant bool) (*CodeFinding, *CodeEscalation) {
+	probPrivate, matchedWords := scoreRouteVisibility(r.Pattern, hasAuth, hasTenant)
+	if len(matchedWords) == 0 {
+		return nil, nil
+	}
+	if probPrivate >= 0.78 {
+		dec := ParsedCodeDecision{
+			Tag:     "HYGIENE",
+			Slot:    slot,
+			RuleID:  "code.s1.unguarded_private_get",
+			Reason:  fmt.Sprintf("GET %s looks like an internal/customer route (%s) with no access guard in an authenticated app", r.Pattern, strings.Join(matchedWords, ", ")),
+			FixHint: "Mount this route under an access-guarded group (routegroup.WithAccess / auth.RequireAuth) or mark intentionally public routes explicitly.",
+		}
+		if f, _, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, round3(probPrivate)); err == nil {
+			return f, nil
+		}
+		return nil, nil
+	}
+	if probPrivate >= 0.45 {
+		dec := ParsedCodeDecision{
+			Tag:    "ESCALATE",
+			Slot:   slot,
+			Reason: fmt.Sprintf("borderline route visibility for GET %s (p_private=%.2f, signals=%s)", r.Pattern, probPrivate, strings.Join(matchedWords, ",")),
+		}
+		if _, esc, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, round3(probPrivate)); err == nil {
+			return nil, esc
+		}
+	}
+	return nil, nil
+}
+
+func scoreRouteVisibility(pattern string, hasAuth, hasTenant bool) (float64, []string) {
+	logit := -0.6
+	if hasAuth {
+		logit += 0.55
+	}
+	if hasTenant {
+		logit += 0.45
+	}
+	clean := path.Clean("/" + strings.TrimSpace(pattern))
+	parts := strings.Split(strings.Trim(clean, "/"), "/")
+	var matchedWords []string
+	for _, seg := range parts {
+		if strings.HasPrefix(seg, "{") || strings.HasPrefix(seg, ":") {
+			continue
+		}
+		low := strings.ToLower(seg)
+		if w, ok := publicRouteLexicon[low]; ok {
+			logit += w
+			matchedWords = append(matchedWords, low+"(pub)")
+		}
+		if w, ok := privateRouteLexicon[low]; ok {
+			logit += w
+			matchedWords = append(matchedWords, low+"(priv)")
+		}
+	}
+	return 1.0 / (1.0 + math.Exp(-logit)), matchedWords
+}
+
+func evalUIKitUnderuse(p *contracts.Pass, mask *CodeMask, usage analyzers.Usage) *CodeFinding {
+	if usage.UI.Elements < 15 || usage.UI.Kit != 0 || len(mask.Files) == 0 {
+		return nil
+	}
+	bestSlot, bestScore := densestHTMLFileSlot(p, mask)
+	if bestSlot == "" || bestScore < 8 {
+		return nil
+	}
+	dec := ParsedCodeDecision{
+		Tag:      "RECIPE",
+		Slot:     bestSlot,
+		RecipeID: "ui-components",
+		Reason:   fmt.Sprintf("File builds UI with %d low-level core-ui/html calls and zero framework/ui kit components", bestScore),
+		FixHint:  "Compose framework/ui primitives (ui.Layout, ui.PageHeader, ui.Card, ui.DataTable, ui.FilterToolbar, ui.Form) so responsive breakpoints, dark mode, and ARIA semantics come built-in.",
+	}
+	if f, _, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, 0.88); err == nil {
+		return f
+	}
+	return nil
+}
+
+func densestHTMLFileSlot(p *contracts.Pass, mask *CodeMask) (string, int) {
+	bestSlot := ""
+	bestScore := 0
+	for slot, rel := range mask.Files {
+		body, ok := p.Source(rel)
+		if !ok {
+			continue
+		}
+		if cnt := strings.Count(string(body), "html."); cnt > bestScore {
+			bestScore = cnt
+			bestSlot = slot
+		}
+	}
+	return bestSlot, bestScore
+}
+
+func evalUnscopedTenantQueries(p *contracts.Pass, mask *CodeMask) []CodeFinding {
+	var findings []CodeFinding
+	for slot, rel := range mask.Files {
+		af, ok := p.AST(rel)
+		if !ok {
+			continue
+		}
+		body, ok := p.Source(rel)
+		if !ok {
+			continue
+		}
+		lowFile := strings.ToLower(string(body))
+		if strings.Contains(lowFile, "applytenantfilter") || strings.Contains(lowFile, "allowcrosstenant") {
+			continue
+		}
+		unscopedSQL := findUnscopedTenantSelect(af)
+		if unscopedSQL == "" {
+			continue
+		}
+		dec := ParsedCodeDecision{
+			Tag:     "HYGIENE",
+			Slot:    slot,
+			RuleID:  "code.s1.unscoped_tenant_query",
+			Reason:  fmt.Sprintf("Direct SQL SELECT (%q) in a multi-tenant app has no tenant_id filter or tenant.ApplyTenantFilter", unscopedSQL),
+			FixHint: "Use the entity's typed repository (auto-scoped by tenant) or call tenant.ApplyTenantFilter / filter explicitly by tenant.GetTenantID(ctx).",
+		}
+		if f, _, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, 0.86); err == nil && f != nil {
+			findings = append(findings, *f)
+		}
+	}
+	return findings
+}
+
+func findUnscopedTenantSelect(af *ast.File) string {
+	unscopedSQL := ""
+	ast.Inspect(af, func(n ast.Node) bool {
+		if unscopedSQL != "" {
+			return false
+		}
+		call, name, ok := sqlExecOrQueryCall(n)
+		if !ok || strings.HasPrefix(name, "Exec") {
+			return true
+		}
+		for _, arg := range call.Args {
+			if sqlStr := isUnscopedTenantSelectArg(arg); sqlStr != "" {
+				unscopedSQL = sqlStr
+				return false
+			}
+		}
+		return true
+	})
+	return unscopedSQL
+}
+
+func evalInterpolatedSQL(p *contracts.Pass, mask *CodeMask) []CodeFinding {
+	var findings []CodeFinding
+	for slot, rel := range mask.Files {
+		af, ok := p.AST(rel)
+		if !ok {
+			continue
+		}
+		interpolated := findInterpolatedSQLCall(af)
+		if interpolated == "" {
+			continue
+		}
+		dec := ParsedCodeDecision{
+			Tag:     "HYGIENE",
+			Slot:    slot,
+			RuleID:  "code.s1.raw_sql_interpolation",
+			Reason:  fmt.Sprintf("Direct %s call builds a SQL statement via string concatenation or fmt.Sprintf", interpolated),
+			FixHint: "Use parameterized placeholders (?, $1) or the entity's typed repository (app.Reader) to prevent SQL injection.",
+		}
+		if f, _, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, 0.94); err == nil && f != nil {
+			f.RecipeID = "raw-sql-hygiene"
+			findings = append(findings, *f)
+		}
+	}
+	return findings
+}
+
+func findInterpolatedSQLCall(af *ast.File) string {
+	interpolated := ""
+	ast.Inspect(af, func(n ast.Node) bool {
+		if interpolated != "" {
+			return false
+		}
+		call, name, ok := sqlExecOrQueryCall(n)
+		if !ok {
+			return true
+		}
+		for _, arg := range call.Args {
+			if isInterpolatedSQL(arg) {
+				interpolated = name
+				return false
+			}
+		}
+		return true
+	})
+	return interpolated
 }
 
 func isInterpolatedSQL(expr ast.Expr) bool {
@@ -427,7 +444,7 @@ func exprHasSQLKeyword(expr ast.Expr) bool {
 		strings.Contains(low, "insert into")
 }
 
-// BYOLLMConfig configures optional Tier 2 external LLM escalation ONLY for ESCALATE items.
+// BYOLLMConfig configures optional Tier 2 external LLM escalation for ESCALATE items.
 type BYOLLMConfig struct {
 	Endpoint string
 	Model    string
@@ -441,117 +458,33 @@ func (c BYOLLMConfig) Enabled() bool {
 	return strings.TrimSpace(c.Endpoint) != "" && strings.TrimSpace(c.Model) != ""
 }
 
-// ResolveBYOLLMConfig merges flags with GOFASTR_AUDIT_LLM_* env vars.
+// ResolveBYOLLMConfig merges flags with GOFASTR_AUDIT_LLM_* env vars via uiaudit.
 func ResolveBYOLLMConfig(endpoint, model, keyEnv string) BYOLLMConfig {
-	if endpoint == "" {
-		endpoint = os.Getenv("GOFASTR_AUDIT_LLM_URL")
-	}
-	if model == "" {
-		model = os.Getenv("GOFASTR_AUDIT_LLM_MODEL")
-	}
-	if keyEnv == "" {
-		keyEnv = "GOFASTR_AUDIT_LLM_API_KEY"
-	}
+	shared := uiaudit.ResolveLLMConfig(endpoint, model, "", keyEnv, false)
 	return BYOLLMConfig{
-		Endpoint: strings.TrimSpace(endpoint),
-		Model:    strings.TrimSpace(model),
-		APIKey:   strings.TrimSpace(os.Getenv(keyEnv)),
+		Endpoint: shared.Endpoint,
+		Model:    shared.Model,
+		APIKey:   shared.APIKey,
 		Timeout:  25 * time.Second,
 	}
 }
 
-// EscalateBorderlineToBYOLLM asks an optional OpenAI-compatible LLM to adjudicate ONLY
-// escalated masked slots using strict 4-tag syntax verified by VerifyCodeDecision.
+// EscalateBorderlineToBYOLLM adjudicates escalated masked slots via an OpenAI-compatible LLM.
 func EscalateBorderlineToBYOLLM(ctx context.Context, cfg BYOLLMConfig, escalations []CodeEscalation, mask *CodeMask) ([]CodeFinding, []CodeEscalation, CodeTrace) {
 	if !cfg.Enabled() || len(escalations) == 0 {
 		return nil, escalations, CodeTrace{}
 	}
-	if cfg.Timeout <= 0 {
-		cfg.Timeout = 25 * time.Second
-	}
-	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: cfg.Timeout}
-	}
 	t0 := time.Now()
-	var sb strings.Builder
-	sb.WriteString("Review these borderline GoFastr app surfaces and reply with ONE line per slot using ONLY:\n")
-	sb.WriteString("  PASS: slot=<$SLOT> reason=<short>\n")
-	sb.WriteString("  HYGIENE: slot=<$SLOT> rule=code.llm.unguarded_route reason=<short> fix=<short>\n")
-	sb.WriteString("  RECIPE: slot=<$SLOT> recipe=<screens-layout|auth|multi-tenant|entities-crud|middleware|ui-components|testing-hygiene|batteries> reason=<short> fix=<short>\n\n")
-	for _, e := range escalations {
-		fmt.Fprintf(&sb, "- %s (%s): %s\n", e.Slot, e.Target, e.Reason)
-	}
-
-	payload := map[string]any{
-		"model":       cfg.Model,
-		"temperature": 0.0,
-		"max_tokens":  260,
-		"messages": []map[string]any{
-			{"role": "system", "content": "You are GoFastr's strict architectural auditor. Output only PASS/HYGIENE/RECIPE lines referencing the given $SLOT tokens."},
-			{"role": "user", "content": sb.String()},
-		},
-	}
-	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.Endpoint, bytes.NewReader(body))
+	content, err := callBYOLLM(ctx, cfg, buildBYOLLMPrompt(escalations))
 	if err != nil {
-		return nil, escalations, CodeTrace{Stage: StageBYOLLM, Model: "byo:" + cfg.Model, Decision: "ERROR", Reason: err.Error()}
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if cfg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-	}
-	resp, err := cfg.Client.Do(req)
-	if err != nil {
-		return nil, escalations, CodeTrace{Stage: StageBYOLLM, Model: "byo:" + cfg.Model, Decision: "ERROR", Reason: err.Error()}
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, escalations, CodeTrace{Stage: StageBYOLLM, Model: "byo:" + cfg.Model, Decision: "ERROR", Reason: fmt.Sprintf("status %d", resp.StatusCode)}
-	}
-	var out struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil || len(out.Choices) == 0 {
-		return nil, escalations, CodeTrace{Stage: StageBYOLLM, Model: "byo:" + cfg.Model, Decision: "ERROR", Reason: "empty response"}
-	}
-
-	settledSlots := map[string]bool{}
-	var findings []CodeFinding
-	rejected := 0
-	for _, dec := range ParseCodeDecisions(out.Choices[0].Message.Content) {
-		if dec.Tag == "PASS" {
-			if _, _, _, ok := lookupMaskedSlot(dec.Slot, mask); ok {
-				settledSlots[dec.Slot] = true
-			} else {
-				rejected++
-			}
-			continue
-		}
-		if dec.Tag == "ESCALATE" {
-			continue
-		}
-		f, _, verr := VerifyCodeDecision(dec, mask, StageBYOLLM, 0.85)
-		if verr != nil {
-			rejected++
-			continue
-		}
-		if f != nil {
-			findings = append(findings, *f)
-			settledSlots[dec.Slot] = true
+		return nil, escalations, CodeTrace{
+			Stage:    StageBYOLLM,
+			Model:    "byo:" + cfg.Model,
+			Decision: "ERROR",
+			Reason:   err.Error(),
 		}
 	}
-
-	var remaining []CodeEscalation
-	for _, e := range escalations {
-		if !settledSlots[e.Slot] {
-			remaining = append(remaining, e)
-		}
-	}
+	findings, remaining, rejected := adjudicateBYOLLMDecisions(content, escalations, mask)
 	trace := CodeTrace{
 		Stage:      StageBYOLLM,
 		Model:      "byo:" + cfg.Model,
@@ -562,8 +495,123 @@ func EscalateBorderlineToBYOLLM(ctx context.Context, cfg BYOLLMConfig, escalatio
 	return findings, remaining, trace
 }
 
-// ParseCodeDecisions parses strict 4-tag code-audit-output-v1 lines
-// (PASS / RECIPE / HYGIENE / ESCALATE) emitted by Pass 2 GGUF or Tier 2 BYO-LLM.
+func byoLLMClient(cfg BYOLLMConfig) *http.Client {
+	if cfg.Client != nil {
+		return cfg.Client
+	}
+	timeout := cfg.Timeout
+	if timeout <= 0 {
+		timeout = 25 * time.Second
+	}
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+func buildBYOLLMPrompt(escalations []CodeEscalation) string {
+	var sb strings.Builder
+	sb.WriteString("Review these borderline GoFastr app surfaces and reply with ONE line per slot using ONLY:\n")
+	sb.WriteString("  PASS: slot=<$SLOT> reason=<short>\n")
+	sb.WriteString("  HYGIENE: slot=<$SLOT> rule=code.llm.unguarded_route reason=<short> fix=<short>\n")
+	sb.WriteString("  RECIPE: slot=<$SLOT> recipe=<screens-layout|auth|multi-tenant|entities-crud|middleware|ui-components|testing-hygiene|batteries> reason=<short> fix=<short>\n\n")
+	for _, e := range escalations {
+		fmt.Fprintf(&sb, "- %s (%s): %s\n", e.Slot, e.Target, e.Reason)
+	}
+	return sb.String()
+}
+
+func callBYOLLM(ctx context.Context, cfg BYOLLMConfig, prompt string) (string, error) {
+	payload := map[string]any{
+		"model":       cfg.Model,
+		"temperature": 0.0,
+		"max_tokens":  260,
+		"messages": []map[string]any{
+			{"role": "system", "content": "You are GoFastr's strict architectural auditor. Output only PASS/HYGIENE/RECIPE lines referencing the given $SLOT tokens."},
+			{"role": "user", "content": prompt},
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.Endpoint, bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if cfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+	}
+	resp, err := byoLLMClient(cfg).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("status %d", resp.StatusCode)
+	}
+	var out struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || len(out.Choices) == 0 {
+		return "", errors.New("empty response")
+	}
+	return out.Choices[0].Message.Content, nil
+}
+
+func adjudicateBYOLLMDecisions(content string, escalations []CodeEscalation, mask *CodeMask) ([]CodeFinding, []CodeEscalation, int) {
+	settledSlots := map[string]bool{}
+	var findings []CodeFinding
+	rejected := 0
+	for _, dec := range ParseCodeDecisions(content) {
+		finding, wasRejected := adjudicateBYOLLMDecision(dec, mask, settledSlots)
+		if wasRejected {
+			rejected++
+		}
+		if finding != nil {
+			findings = append(findings, *finding)
+		}
+	}
+	var remaining []CodeEscalation
+	for _, e := range escalations {
+		if !settledSlots[e.Slot] {
+			remaining = append(remaining, e)
+		}
+	}
+	return findings, remaining, rejected
+}
+
+func adjudicateBYOLLMDecision(dec ParsedCodeDecision, mask *CodeMask, settledSlots map[string]bool) (*CodeFinding, bool) {
+	switch dec.Tag {
+	case "PASS":
+		if _, _, _, ok := lookupMaskedSlot(dec.Slot, mask); ok {
+			settledSlots[dec.Slot] = true
+			return nil, false
+		}
+		return nil, true
+	case "ESCALATE":
+		return nil, false
+	default:
+		f, _, verr := VerifyCodeDecision(dec, mask, StageBYOLLM, 0.85)
+		if verr != nil {
+			return nil, true
+		}
+		if f != nil {
+			settledSlots[dec.Slot] = true
+		}
+		return f, false
+	}
+}
+
+// ParseCodeDecisions parses strict 4-tag PASS/RECIPE/HYGIENE/ESCALATE lines.
 func ParseCodeDecisions(raw string) []ParsedCodeDecision {
 	var out []ParsedCodeDecision
 	for _, line := range strings.Split(raw, "\n") {
@@ -598,33 +646,28 @@ func ParseCodeDecisions(raw string) []ParsedCodeDecision {
 	return out
 }
 
+var decisionKVKeys = []string{"slot", "rule", "recipe", "reason", "fix"}
+
 func parseKV(s string) map[string]string {
-	out := map[string]string{}
-	keys := []string{"slot=", "rule=", "recipe=", "reason=", "fix="}
-	type pos struct {
-		idx int
-		key string
+	type kvSpan struct {
+		key   string
+		start int
+		valAt int
 	}
-	var found []pos
-	for _, k := range keys {
-		if i := strings.Index(s, k); i >= 0 {
-			found = append(found, pos{idx: i, key: strings.TrimSuffix(k, "=")})
+	spans := make([]kvSpan, 0, len(decisionKVKeys))
+	for _, key := range decisionKVKeys {
+		if idx := strings.Index(s, key+"="); idx >= 0 {
+			spans = append(spans, kvSpan{key: key, start: idx, valAt: idx + len(key) + 1})
 		}
 	}
-	for i := 0; i < len(found); i++ {
-		for j := i + 1; j < len(found); j++ {
-			if found[j].idx < found[i].idx {
-				found[i], found[j] = found[j], found[i]
-			}
-		}
-	}
-	for i, f := range found {
-		start := f.idx + len(f.key) + 1
+	slices.SortFunc(spans, func(a, b kvSpan) int { return cmp.Compare(a.start, b.start) })
+	out := make(map[string]string, len(spans))
+	for i, sp := range spans {
 		end := len(s)
-		if i+1 < len(found) {
-			end = found[i+1].idx
+		if i+1 < len(spans) {
+			end = spans[i+1].start
 		}
-		out[f.key] = strings.TrimSpace(s[start:end])
+		out[sp.key] = strings.TrimSpace(s[sp.valAt:end])
 	}
 	return out
 }

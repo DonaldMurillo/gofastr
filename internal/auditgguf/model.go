@@ -13,8 +13,7 @@ import (
 
 const defaultMaxSeqLen = 1024
 
-// ModelConfig captures the Llama-family transformer hyperparameters loaded from
-// GGUF metadata.
+// ModelConfig captures Llama-family transformer hyperparameters loaded from GGUF metadata.
 type ModelConfig struct {
 	Arch          string
 	Name          string
@@ -53,8 +52,7 @@ type q8Matrix struct {
 	data     []byte
 }
 
-// Model holds loaded weights, tokenizer, reusable scratch buffers, and an
-// optional cached KV prefix for repeated prompts sharing the same system header.
+// Model holds loaded weights, tokenizer, scratch buffers, and an optional cached KV prefix.
 type Model struct {
 	Config    ModelConfig
 	Tokenizer *Tokenizer
@@ -64,13 +62,11 @@ type Model struct {
 	outputNorm []float32
 	layers     []layerWeights
 
-	// Precomputed RoPE tables: [maxSeq * (ropeDim/2)].
 	ropeCos []float32
 	ropeSin []float32
 
 	workers int
 
-	// Mutable inference state guarded by mu.
 	mu       sync.Mutex
 	x        []float32
 	xb       []float32
@@ -82,16 +78,15 @@ type Model struct {
 	hb2      []float32
 	att      []float32
 	logits   []float32
-	keyCache [][]float32 // [nLayers][maxSeq * kvDim]
-	valCache [][]float32 // [nLayers][maxSeq * kvDim]
+	keyCache [][]float32
+	valCache [][]float32
 
-	// Optional cached KV prefix (e.g., constant ChatML system prompt).
 	prefixTokens []int
 	prefixKey    [][]float32
 	prefixVal    [][]float32
 }
 
-// LoadModel loads a GGUF v2/v3 Q8_0 Llama-family model from disk.
+// LoadModel loads a GGUF v2/v3 Llama-family model from disk.
 func LoadModel(path string) (*Model, error) {
 	f, err := ReadGGUFFile(path)
 	if err != nil {
@@ -102,77 +97,85 @@ func LoadModel(path string) (*Model, error) {
 
 // LoadModelFromGGUF constructs an inference-ready Model from a parsed GGUFFile.
 func LoadModelFromGGUF(f *GGUFFile) (*Model, error) {
-	arch, ok := f.kvString("general.architecture")
-	if !ok || arch != "llama" {
-		return nil, fmt.Errorf("gguf: unsupported architecture %q (want \"llama\")", arch)
-	}
 	tok, err := LoadTokenizer(f)
 	if err != nil {
 		return nil, err
 	}
+	cfg, err := parseModelConfig(f, tok)
+	if err != nil {
+		return nil, err
+	}
+	tokEmbd, lmHead, outputNorm, err := loadTopWeights(f, cfg)
+	if err != nil {
+		return nil, err
+	}
+	layers, err := loadAllLayerWeights(f, cfg)
+	if err != nil {
+		return nil, err
+	}
+	ropeCos, ropeSin := buildRoPETables(cfg.MaxSeqLen, cfg.RopeDim, cfg.RopeFreqBase)
+	keyCache, valCache := allocKVCache(cfg.NLayers, cfg.MaxSeqLen, cfg.KVDim)
+	qDim := cfg.NHeads * cfg.HeadDim
 
-	reqInt := func(key string) (int, error) {
-		v, ok := f.kvInt(key)
-		if !ok || v <= 0 {
-			return 0, fmt.Errorf("gguf: missing or invalid %s", key)
-		}
-		return v, nil
+	return &Model{
+		Config:     cfg,
+		Tokenizer:  tok,
+		tokenEmbd:  tokEmbd,
+		lmHead:     lmHead,
+		outputNorm: outputNorm,
+		layers:     layers,
+		ropeCos:    ropeCos,
+		ropeSin:    ropeSin,
+		workers:    defaultModelWorkers(),
+		x:          make([]float32, cfg.Dim),
+		xb:         make([]float32, cfg.Dim),
+		xb2:        make([]float32, cfg.Dim),
+		q:          make([]float32, qDim),
+		k:          make([]float32, cfg.KVDim),
+		v:          make([]float32, cfg.KVDim),
+		hb:         make([]float32, cfg.HiddenDim),
+		hb2:        make([]float32, cfg.HiddenDim),
+		att:        make([]float32, cfg.MaxSeqLen),
+		logits:     make([]float32, cfg.VocabSize),
+		keyCache:   keyCache,
+		valCache:   valCache,
+	}, nil
+}
+
+func parseModelConfig(f *GGUFFile, tok *Tokenizer) (ModelConfig, error) {
+	arch, ok := f.kvString("general.architecture")
+	if !ok || arch != "llama" {
+		return ModelConfig{}, fmt.Errorf("gguf: unsupported architecture %q (want \"llama\")", arch)
 	}
-	dim, err := reqInt("llama.embedding_length")
+	dim, err := reqPositiveKVInt(f, "llama.embedding_length")
 	if err != nil {
-		return nil, err
+		return ModelConfig{}, err
 	}
-	hiddenDim, err := reqInt("llama.feed_forward_length")
+	hiddenDim, err := reqPositiveKVInt(f, "llama.feed_forward_length")
 	if err != nil {
-		return nil, err
+		return ModelConfig{}, err
 	}
-	nLayers, err := reqInt("llama.block_count")
+	nLayers, err := reqPositiveKVInt(f, "llama.block_count")
 	if err != nil {
-		return nil, err
+		return ModelConfig{}, err
 	}
-	nHeads, err := reqInt("llama.attention.head_count")
+	nHeads, err := reqPositiveKVInt(f, "llama.attention.head_count")
 	if err != nil {
-		return nil, err
+		return ModelConfig{}, err
 	}
-	nKVHeads, ok := f.kvInt("llama.attention.head_count_kv")
-	if !ok || nKVHeads <= 0 {
-		nKVHeads = nHeads
-	}
+	nKVHeads := optPositiveKVInt(f, "llama.attention.head_count_kv", nHeads)
 	if nHeads%nKVHeads != 0 {
-		return nil, fmt.Errorf("gguf: head_count %d not divisible by head_count_kv %d", nHeads, nKVHeads)
+		return ModelConfig{}, fmt.Errorf("gguf: head_count %d not divisible by head_count_kv %d", nHeads, nKVHeads)
 	}
-	headDim, ok := f.kvInt("llama.attention.key_length")
-	if !ok || headDim <= 0 {
-		headDim = dim / nHeads
-	}
-	vocabSize, ok := f.kvInt("llama.vocab_size")
-	if !ok || vocabSize <= 0 {
-		vocabSize = len(tok.tokens)
-	}
-	ctxLen, ok := f.kvInt("llama.context_length")
-	if !ok || ctxLen <= 0 {
-		ctxLen = 2048
-	}
-	ropeDim, ok := f.kvInt("llama.rope.dimension_count")
-	if !ok || ropeDim <= 0 {
-		ropeDim = headDim
-	}
-	ropeFreqBase := 10000.0
-	if fb, ok := f.kvFloat32("llama.rope.freq_base"); ok && fb > 0 {
-		ropeFreqBase = float64(fb)
-	}
-	rmsEps := float32(1e-5)
-	if eps, ok := f.kvFloat32("llama.attention.layer_norm_rms_epsilon"); ok && eps > 0 {
-		rmsEps = eps
-	}
+	headDim := optPositiveKVInt(f, "llama.attention.key_length", dim/nHeads)
+	vocabSize := optPositiveKVInt(f, "llama.vocab_size", len(tok.tokens))
+	ctxLen := optPositiveKVInt(f, "llama.context_length", 2048)
+	ropeDim := optPositiveKVInt(f, "llama.rope.dimension_count", headDim)
+	ropeFreqBase := float64(optPositiveKVFloat32(f, "llama.rope.freq_base", 10000.0))
+	rmsEps := optPositiveKVFloat32(f, "llama.attention.layer_norm_rms_epsilon", 1e-5)
 	name, _ := f.kvString("general.name")
 
-	maxSeq := defaultMaxSeqLen
-	if ctxLen < maxSeq {
-		maxSeq = ctxLen
-	}
-
-	cfg := ModelConfig{
+	return ModelConfig{
 		Arch:          arch,
 		Name:          name,
 		Dim:           dim,
@@ -184,114 +187,135 @@ func LoadModelFromGGUF(f *GGUFFile) (*Model, error) {
 		KVDim:         nKVHeads * headDim,
 		VocabSize:     vocabSize,
 		ContextLength: ctxLen,
-		MaxSeqLen:     maxSeq,
+		MaxSeqLen:     min(ctxLen, defaultMaxSeqLen),
 		RopeDim:       ropeDim,
 		RopeFreqBase:  ropeFreqBase,
 		RMSEpsilon:    rmsEps,
-	}
+	}, nil
+}
 
-	tokEmbd, err := loadQ8Matrix(f, "token_embd.weight", vocabSize, dim)
+func reqPositiveKVInt(f *GGUFFile, key string) (int, error) {
+	v, ok := f.kvInt(key)
+	if !ok || v <= 0 {
+		return 0, fmt.Errorf("gguf: missing or invalid %s", key)
+	}
+	return v, nil
+}
+
+func optPositiveKVInt(f *GGUFFile, key string, fallback int) int {
+	if v, ok := f.kvInt(key); ok && v > 0 {
+		return v
+	}
+	return fallback
+}
+
+func optPositiveKVFloat32(f *GGUFFile, key string, fallback float32) float32 {
+	if v, ok := f.kvFloat32(key); ok && v > 0 {
+		return v
+	}
+	return fallback
+}
+
+func loadTopWeights(f *GGUFFile, cfg ModelConfig) (q8Matrix, q8Matrix, []float32, error) {
+	tokEmbd, err := loadQ8Matrix(f, "token_embd.weight", cfg.VocabSize, cfg.Dim)
 	if err != nil {
-		return nil, err
+		return q8Matrix{}, q8Matrix{}, nil, err
 	}
 	lmHead := tokEmbd
 	if _, hasOutput := f.Tensors["output.weight"]; hasOutput {
-		lmHead, err = loadQ8Matrix(f, "output.weight", vocabSize, dim)
+		lmHead, err = loadQ8Matrix(f, "output.weight", cfg.VocabSize, cfg.Dim)
 		if err != nil {
-			return nil, err
+			return q8Matrix{}, q8Matrix{}, nil, err
 		}
 	}
-	outputNorm, err := loadF32Vector(f, "output_norm.weight", dim)
+	outputNorm, err := loadF32Vector(f, "output_norm.weight", cfg.Dim)
 	if err != nil {
-		return nil, err
+		return q8Matrix{}, q8Matrix{}, nil, err
 	}
+	return tokEmbd, lmHead, outputNorm, nil
+}
 
-	qDim := nHeads * headDim
-	kvDim := nKVHeads * headDim
-	layers := make([]layerWeights, nLayers)
-	for l := 0; l < nLayers; l++ {
-		prefix := fmt.Sprintf("blk.%d.", l)
-		var lw layerWeights
-		if lw.attnNorm, err = loadF32Vector(f, prefix+"attn_norm.weight", dim); err != nil {
-			return nil, err
-		}
-		if lw.ffnNorm, err = loadF32Vector(f, prefix+"ffn_norm.weight", dim); err != nil {
-			return nil, err
-		}
-		if lw.wq, err = loadQ8Matrix(f, prefix+"attn_q.weight", qDim, dim); err != nil {
-			return nil, err
-		}
-		if lw.wk, err = loadQ8Matrix(f, prefix+"attn_k.weight", kvDim, dim); err != nil {
-			return nil, err
-		}
-		if lw.wv, err = loadQ8Matrix(f, prefix+"attn_v.weight", kvDim, dim); err != nil {
-			return nil, err
-		}
-		if lw.wo, err = loadQ8Matrix(f, prefix+"attn_output.weight", dim, qDim); err != nil {
-			return nil, err
-		}
-		if lw.wGate, err = loadQ8Matrix(f, prefix+"ffn_gate.weight", hiddenDim, dim); err != nil {
-			return nil, err
-		}
-		if lw.wUp, err = loadQ8Matrix(f, prefix+"ffn_up.weight", hiddenDim, dim); err != nil {
-			return nil, err
-		}
-		if lw.wDown, err = loadQ8Matrix(f, prefix+"ffn_down.weight", dim, hiddenDim); err != nil {
+func loadAllLayerWeights(f *GGUFFile, cfg ModelConfig) ([]layerWeights, error) {
+	layers := make([]layerWeights, cfg.NLayers)
+	for l := 0; l < cfg.NLayers; l++ {
+		lw, err := loadLayerWeights(f, l, cfg)
+		if err != nil {
 			return nil, err
 		}
 		layers[l] = lw
 	}
+	return layers, nil
+}
 
+func loadLayerWeights(f *GGUFFile, layer int, cfg ModelConfig) (layerWeights, error) {
+	prefix := fmt.Sprintf("blk.%d.", layer)
+	qDim := cfg.NHeads * cfg.HeadDim
+	var lw layerWeights
+	var err error
+	if lw.attnNorm, err = loadF32Vector(f, prefix+"attn_norm.weight", cfg.Dim); err != nil {
+		return lw, err
+	}
+	if lw.ffnNorm, err = loadF32Vector(f, prefix+"ffn_norm.weight", cfg.Dim); err != nil {
+		return lw, err
+	}
+	if lw.wq, err = loadQ8Matrix(f, prefix+"attn_q.weight", qDim, cfg.Dim); err != nil {
+		return lw, err
+	}
+	if lw.wk, err = loadQ8Matrix(f, prefix+"attn_k.weight", cfg.KVDim, cfg.Dim); err != nil {
+		return lw, err
+	}
+	if lw.wv, err = loadQ8Matrix(f, prefix+"attn_v.weight", cfg.KVDim, cfg.Dim); err != nil {
+		return lw, err
+	}
+	if lw.wo, err = loadQ8Matrix(f, prefix+"attn_output.weight", cfg.Dim, qDim); err != nil {
+		return lw, err
+	}
+	if lw.wGate, err = loadQ8Matrix(f, prefix+"ffn_gate.weight", cfg.HiddenDim, cfg.Dim); err != nil {
+		return lw, err
+	}
+	if lw.wUp, err = loadQ8Matrix(f, prefix+"ffn_up.weight", cfg.HiddenDim, cfg.Dim); err != nil {
+		return lw, err
+	}
+	if lw.wDown, err = loadQ8Matrix(f, prefix+"ffn_down.weight", cfg.Dim, cfg.HiddenDim); err != nil {
+		return lw, err
+	}
+	return lw, nil
+}
+
+func buildRoPETables(maxSeq, ropeDim int, freqBase float64) ([]float32, []float32) {
 	halfRope := ropeDim / 2
 	ropeCos := make([]float32, maxSeq*halfRope)
 	ropeSin := make([]float32, maxSeq*halfRope)
 	for p := 0; p < maxSeq; p++ {
 		for i := 0; i < halfRope; i++ {
-			freq := 1.0 / math.Pow(ropeFreqBase, float64(2*i)/float64(ropeDim))
+			freq := 1.0 / math.Pow(freqBase, float64(2*i)/float64(ropeDim))
 			angle := float64(p) * freq
 			ropeCos[p*halfRope+i] = float32(math.Cos(angle))
 			ropeSin[p*halfRope+i] = float32(math.Sin(angle))
 		}
 	}
+	return ropeCos, ropeSin
+}
 
-	workers := runtime.GOMAXPROCS(0)
-	if workers < 1 {
-		workers = 1
-	}
-	if workers > 8 {
-		workers = 8
-	}
-
+func allocKVCache(nLayers, maxSeq, kvDim int) ([][]float32, [][]float32) {
 	keyCache := make([][]float32, nLayers)
 	valCache := make([][]float32, nLayers)
 	for l := 0; l < nLayers; l++ {
 		keyCache[l] = make([]float32, maxSeq*kvDim)
 		valCache[l] = make([]float32, maxSeq*kvDim)
 	}
+	return keyCache, valCache
+}
 
-	return &Model{
-		Config:     cfg,
-		Tokenizer:  tok,
-		tokenEmbd:  tokEmbd,
-		lmHead:     lmHead,
-		outputNorm: outputNorm,
-		layers:     layers,
-		ropeCos:    ropeCos,
-		ropeSin:    ropeSin,
-		workers:    workers,
-		x:          make([]float32, dim),
-		xb:         make([]float32, dim),
-		xb2:        make([]float32, dim),
-		q:          make([]float32, qDim),
-		k:          make([]float32, kvDim),
-		v:          make([]float32, kvDim),
-		hb:         make([]float32, hiddenDim),
-		hb2:        make([]float32, hiddenDim),
-		att:        make([]float32, maxSeq),
-		logits:     make([]float32, vocabSize),
-		keyCache:   keyCache,
-		valCache:   valCache,
-	}, nil
+func defaultModelWorkers() int {
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		return 1
+	}
+	if workers > 8 {
+		return 8
+	}
+	return workers
 }
 
 func loadF32Vector(f *GGUFFile, name string, wantLen int) ([]float32, error) {
@@ -341,9 +365,7 @@ func loadQ8Matrix(f *GGUFFile, name string, wantRows, wantCols int) (q8Matrix, e
 	}, nil
 }
 
-// WarmPrefix precomputes and caches the KV states for a constant prompt prefix
-// (such as the ChatML system message) so subsequent Generate calls skip
-// re-prefilling those tokens.
+// WarmPrefix caches KV states for a constant prompt prefix to skip re-prefilling.
 func (m *Model) WarmPrefix(prefixText string) {
 	toks := m.Tokenizer.Encode(prefixText)
 	if len(toks) == 0 || len(toks) >= m.Config.MaxSeqLen-16 {
@@ -370,16 +392,14 @@ func (m *Model) WarmPrefix(prefixText string) {
 	m.prefixVal = pv
 }
 
-// GenerateResult holds the decoded output, raw token IDs, and geometric-mean
-// token probability confidence matching the training evaluation harness.
+// GenerateResult holds decoded output, token IDs, and geometric-mean token confidence.
 type GenerateResult struct {
 	Text       string
 	TokenIDs   []int
 	Confidence float64
 }
 
-// Generate runs greedy decoding on promptText for up to maxNewTokens tokens,
-// stopping on <|im_end|> or <|endoftext|>.
+// Generate runs greedy decoding on promptText for up to maxNewTokens tokens.
 func (m *Model) Generate(ctx context.Context, promptText string, maxNewTokens int) (GenerateResult, error) {
 	if maxNewTokens <= 0 {
 		maxNewTokens = 160
@@ -395,33 +415,55 @@ func (m *Model) Generate(ctx context.Context, promptText string, maxNewTokens in
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// Reuse cached KV prefix if promptIDs starts with m.prefixTokens.
-	startPos := 0
-	if len(m.prefixTokens) > 0 && len(promptIDs) > len(m.prefixTokens) && intsHasPrefix(promptIDs, m.prefixTokens) {
-		kvFloats := len(m.prefixTokens) * m.Config.KVDim
-		for l := 0; l < m.Config.NLayers; l++ {
-			copy(m.keyCache[l][:kvFloats], m.prefixKey[l])
-			copy(m.valCache[l][:kvFloats], m.prefixVal[l])
-		}
-		startPos = len(m.prefixTokens)
+	startPos := m.restorePrefixCache(promptIDs)
+	if err := m.prefillPrompt(ctx, promptIDs, startPos); err != nil {
+		return GenerateResult{}, err
+	}
+	genIDs, sumLogProb, err := m.decodeGreedy(ctx, len(promptIDs), maxNewTokens)
+	if err != nil {
+		return GenerateResult{}, err
 	}
 
-	// Prefill prompt tokens (computing logits only on the final prompt token).
+	conf := 0.0
+	if len(genIDs) > 0 {
+		conf = math.Round(math.Exp(sumLogProb/float64(len(genIDs)))*10000) / 10000
+	}
+	return GenerateResult{
+		Text:       strings.TrimSpace(m.Tokenizer.Decode(genIDs, true)),
+		TokenIDs:   genIDs,
+		Confidence: conf,
+	}, nil
+}
+
+func (m *Model) restorePrefixCache(promptIDs []int) int {
+	if len(m.prefixTokens) == 0 || len(promptIDs) <= len(m.prefixTokens) || !intsHasPrefix(promptIDs, m.prefixTokens) {
+		return 0
+	}
+	kvFloats := len(m.prefixTokens) * m.Config.KVDim
+	for l := 0; l < m.Config.NLayers; l++ {
+		copy(m.keyCache[l][:kvFloats], m.prefixKey[l])
+		copy(m.valCache[l][:kvFloats], m.prefixVal[l])
+	}
+	return len(m.prefixTokens)
+}
+
+func (m *Model) prefillPrompt(ctx context.Context, promptIDs []int, startPos int) error {
 	for pos := startPos; pos < len(promptIDs); pos++ {
 		if err := ctx.Err(); err != nil {
-			return GenerateResult{}, err
+			return err
 		}
-		computeLogits := pos == len(promptIDs)-1
-		m.forward(promptIDs[pos], pos, computeLogits)
+		m.forward(promptIDs[pos], pos, pos == len(promptIDs)-1)
 	}
+	return nil
+}
 
-	// Greedy decode loop.
+func (m *Model) decodeGreedy(ctx context.Context, startPos, maxNewTokens int) ([]int, float64, error) {
 	var genIDs []int
 	sumLogProb := 0.0
-	pos := len(promptIDs)
+	pos := startPos
 	for step := 0; step < maxNewTokens && pos < m.Config.MaxSeqLen; step++ {
 		if err := ctx.Err(); err != nil {
-			return GenerateResult{}, err
+			return nil, 0, err
 		}
 		nextID, logProb := argmaxWithLogProb(m.logits)
 		if nextID == m.Tokenizer.EOSID || nextID == m.Tokenizer.EOTID {
@@ -432,18 +474,7 @@ func (m *Model) Generate(ctx context.Context, promptText string, maxNewTokens in
 		m.forward(nextID, pos, true)
 		pos++
 	}
-
-	conf := 0.0
-	if len(genIDs) > 0 {
-		conf = math.Exp(sumLogProb / float64(len(genIDs)))
-		conf = math.Round(conf*10000) / 10000
-	}
-	text := strings.TrimSpace(m.Tokenizer.Decode(genIDs, true))
-	return GenerateResult{
-		Text:       text,
-		TokenIDs:   genIDs,
-		Confidence: conf,
-	}, nil
+	return genIDs, sumLogProb, nil
 }
 
 func (m *Model) forward(tokID, pos int, computeLogits bool) {
@@ -458,91 +489,94 @@ func (m *Model) forward(tokID, pos int, computeLogits bool) {
 	attScale := float32(1.0 / math.Sqrt(float64(cfg.HeadDim)))
 
 	for l := 0; l < cfg.NLayers; l++ {
-		lw := &m.layers[l]
-
-		// 1. Attention RMSNorm.
-		rmsNorm(m.xb, m.x, lw.attnNorm, cfg.RMSEpsilon)
-
-		// 2. Q, K, V projections.
-		m.matVecQ8(m.q, lw.wq, m.xb)
-		m.matVecQ8(m.k, lw.wk, m.xb)
-		m.matVecQ8(m.v, lw.wv, m.xb)
-
-		// 3. Interleaved Llama RoPE on Q and K heads.
-		applyRoPE(m.q, cfg.NHeads, cfg.HeadDim, cfg.RopeDim, cosTbl, sinTbl)
-		applyRoPE(m.k, cfg.NKVHeads, cfg.HeadDim, cfg.RopeDim, cosTbl, sinTbl)
-
-		// 4. Write K and V into KV cache at pos.
-		kvOff := pos * cfg.KVDim
-		copy(m.keyCache[l][kvOff:kvOff+cfg.KVDim], m.k)
-		copy(m.valCache[l][kvOff:kvOff+cfg.KVDim], m.v)
-
-		// 5. Grouped-query multi-head causal attention.
-		kCache := m.keyCache[l]
-		vCache := m.valCache[l]
-		for h := 0; h < cfg.NHeads; h++ {
-			qh := m.q[h*cfg.HeadDim : (h+1)*cfg.HeadDim]
-			kvHeadOff := (h / kvMul) * cfg.HeadDim
-
-			maxScore := float32(-math.MaxFloat32)
-			for t := 0; t <= pos; t++ {
-				kh := kCache[t*cfg.KVDim+kvHeadOff : t*cfg.KVDim+kvHeadOff+cfg.HeadDim]
-				score := dotF32(qh, kh) * attScale
-				m.att[t] = score
-				if score > maxScore {
-					maxScore = score
-				}
-			}
-
-			sumExp := float32(0)
-			for t := 0; t <= pos; t++ {
-				e := float32(math.Exp(float64(m.att[t] - maxScore)))
-				m.att[t] = e
-				sumExp += e
-			}
-			invSum := 1.0 / sumExp
-
-			outH := m.xb[h*cfg.HeadDim : (h+1)*cfg.HeadDim]
-			for i := range outH {
-				outH[i] = 0
-			}
-			for t := 0; t <= pos; t++ {
-				w := m.att[t] * invSum
-				vh := vCache[t*cfg.KVDim+kvHeadOff : t*cfg.KVDim+kvHeadOff+cfg.HeadDim]
-				for i := 0; i < cfg.HeadDim; i++ {
-					outH[i] += w * vh[i]
-				}
-			}
-		}
-
-		// 6. Output projection + residual connection.
-		m.matVecQ8(m.xb2, lw.wo, m.xb)
-		for i := 0; i < cfg.Dim; i++ {
-			m.x[i] += m.xb2[i]
-		}
-
-		// 7. FFN RMSNorm + SwiGLU + residual connection.
-		rmsNorm(m.xb, m.x, lw.ffnNorm, cfg.RMSEpsilon)
-		m.matVecQ8(m.hb, lw.wGate, m.xb)
-		m.matVecQ8(m.hb2, lw.wUp, m.xb)
-		for i := 0; i < cfg.HiddenDim; i++ {
-			v := m.hb[i]
-			silu := v / (1.0 + float32(math.Exp(float64(-v))))
-			m.hb[i] = silu * m.hb2[i]
-		}
-		m.matVecQ8(m.xb2, lw.wDown, m.hb)
-		for i := 0; i < cfg.Dim; i++ {
-			m.x[i] += m.xb2[i]
-		}
+		m.forwardLayer(l, pos, kvMul, attScale, cosTbl, sinTbl)
 	}
-
 	if !computeLogits {
 		return
 	}
-
-	// 8. Final RMSNorm + tied LM head.
 	rmsNorm(m.x, m.x, m.outputNorm, cfg.RMSEpsilon)
 	m.matVecQ8(m.logits, m.lmHead, m.x)
+}
+
+func (m *Model) forwardLayer(l, pos, kvMul int, attScale float32, cosTbl, sinTbl []float32) {
+	cfg := m.Config
+	lw := &m.layers[l]
+
+	rmsNorm(m.xb, m.x, lw.attnNorm, cfg.RMSEpsilon)
+	m.matVecQ8(m.q, lw.wq, m.xb)
+	m.matVecQ8(m.k, lw.wk, m.xb)
+	m.matVecQ8(m.v, lw.wv, m.xb)
+
+	applyRoPE(m.q, cfg.NHeads, cfg.HeadDim, cfg.RopeDim, cosTbl, sinTbl)
+	applyRoPE(m.k, cfg.NKVHeads, cfg.HeadDim, cfg.RopeDim, cosTbl, sinTbl)
+
+	kvOff := pos * cfg.KVDim
+	copy(m.keyCache[l][kvOff:kvOff+cfg.KVDim], m.k)
+	copy(m.valCache[l][kvOff:kvOff+cfg.KVDim], m.v)
+
+	kCache := m.keyCache[l]
+	vCache := m.valCache[l]
+	for h := 0; h < cfg.NHeads; h++ {
+		m.attendHead(h, pos, kvMul, attScale, kCache, vCache)
+	}
+
+	m.matVecQ8(m.xb2, lw.wo, m.xb)
+	addVecInPlace(m.x, m.xb2)
+	m.forwardFFN(lw)
+}
+
+func (m *Model) attendHead(h, pos, kvMul int, attScale float32, kCache, vCache []float32) {
+	cfg := m.Config
+	qh := m.q[h*cfg.HeadDim : (h+1)*cfg.HeadDim]
+	kvHeadOff := (h / kvMul) * cfg.HeadDim
+
+	maxScore := float32(-math.MaxFloat32)
+	for t := 0; t <= pos; t++ {
+		kh := kCache[t*cfg.KVDim+kvHeadOff : t*cfg.KVDim+kvHeadOff+cfg.HeadDim]
+		score := dotF32(qh, kh) * attScale
+		m.att[t] = score
+		if score > maxScore {
+			maxScore = score
+		}
+	}
+
+	sumExp := float32(0)
+	for t := 0; t <= pos; t++ {
+		e := float32(math.Exp(float64(m.att[t] - maxScore)))
+		m.att[t] = e
+		sumExp += e
+	}
+	invSum := 1.0 / sumExp
+
+	outH := m.xb[h*cfg.HeadDim : (h+1)*cfg.HeadDim]
+	clear(outH)
+	for t := 0; t <= pos; t++ {
+		w := m.att[t] * invSum
+		vh := vCache[t*cfg.KVDim+kvHeadOff : t*cfg.KVDim+kvHeadOff+cfg.HeadDim]
+		for i := 0; i < cfg.HeadDim; i++ {
+			outH[i] += w * vh[i]
+		}
+	}
+}
+
+func (m *Model) forwardFFN(lw *layerWeights) {
+	cfg := m.Config
+	rmsNorm(m.xb, m.x, lw.ffnNorm, cfg.RMSEpsilon)
+	m.matVecQ8(m.hb, lw.wGate, m.xb)
+	m.matVecQ8(m.hb2, lw.wUp, m.xb)
+	for i := 0; i < cfg.HiddenDim; i++ {
+		v := m.hb[i]
+		silu := v / (1.0 + float32(math.Exp(float64(-v))))
+		m.hb[i] = silu * m.hb2[i]
+	}
+	m.matVecQ8(m.xb2, lw.wDown, m.hb)
+	addVecInPlace(m.x, m.xb2)
+}
+
+func addVecInPlace(dst, src []float32) {
+	for i := range dst {
+		dst[i] += src[i]
+	}
 }
 
 func dequantRowQ8_0(dst []float32, mat q8Matrix, row int) {

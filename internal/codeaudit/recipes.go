@@ -1,21 +1,13 @@
-// Package codeaudit implements GoFastr's 3-tier code architecture, recipe-nudge,
-// and app-hygiene auditor (`gofastr audit code` & MCP `dev_verify` / `dev_recipes`).
-//
-// It shares the single deterministic AST rule engine in framework/contracts (zero
-// duplicated analyzers), cleanly separating blocking contract errors (`gofastr verify`
-// lane) from optional best-practice recipe nudges (`gofastr audit code` lane) while
-// letting teams move any rule between lanes via gofastr.settings.yml or CLI flags.
+// Package codeaudit implements GoFastr's 3-tier code architecture and recipe auditor.
 package codeaudit
 
 import "strings"
 
-// Recipe describes one canonical GoFastr pattern, package set, and pitfalls so coding
-// agents choose the right framework primitive BEFORE writing code and Tier 1/2 verifiers
-// can only recommend real GoFastr packages.
+// Recipe describes one canonical GoFastr pattern and package set.
 type Recipe struct {
 	ID          string   `json:"id"`
 	Title       string   `json:"title"`
-	Category    string   `json:"category"` // ui | auth | tenant | data | middleware | testing | battery
+	Category    string   `json:"category"`
 	Packages    []string `json:"packages"`
 	Keywords    []string `json:"keywords"`
 	WhenToUse   string   `json:"when_to_use"`
@@ -86,16 +78,14 @@ framework.OnBeforeCreate[Order](fwApp, "orders", validateOrder)`,
 			ContractIDs: []string{"GOFASTR2001", "GOFASTR2003", "GOFASTR2004", "GOFASTR1703"},
 		},
 		{
-			ID:        "middleware",
-			Title:     "Cross-Cutting Middleware (app.Use + defaults)",
-			Category:  "middleware",
-			Packages:  []string{"framework", "framework/routegroup"},
-			Keywords:  []string{"middleware", "cors", "csp", "headers", "recover", "timeout", "ratelimit", "logging"},
-			WhenToUse: "Security headers, CSP, panic recovery, timeouts, CORS, request logging, and route-group access checks.",
-			Avoid:     "Never disable WithoutDefaultMiddleware or manually write Access-Control-Allow-Origin / X-Frame-Options / Content-Security-Policy inside individual handlers.",
-			Snippet: `// Default middleware (recovery, security headers, CSP, timeout) is installed automatically.
-// Add cross-cutting policies once at the app or route-group boundary:
-fwApp.Use(myMiddleware)`,
+			ID:          "middleware",
+			Title:       "Cross-Cutting Middleware (app.Use + defaults)",
+			Category:    "middleware",
+			Packages:    []string{"framework", "framework/routegroup"},
+			Keywords:    []string{"middleware", "cors", "csp", "headers", "recover", "timeout", "ratelimit", "logging"},
+			WhenToUse:   "Security headers, CSP, panic recovery, timeouts, CORS, request logging, and route-group access checks.",
+			Avoid:       "Never disable WithoutDefaultMiddleware or manually write Access-Control-Allow-Origin / X-Frame-Options / Content-Security-Policy inside individual handlers.",
+			Snippet:     `fwApp.Use(myMiddleware) // default recovery, security headers, CSP, and timeout are automatic`,
 			ContractIDs: []string{"GOFASTR1419", "GOFASTR2009"},
 		},
 		{
@@ -105,7 +95,7 @@ fwApp.Use(myMiddleware)`,
 			Packages:  []string{"framework/ui", "framework/headless", "core-ui/widget/preset"},
 			Keywords:  []string{"table", "form", "modal", "dialog", "filter", "toolbar", "tabs", "toast", "pagination", "dropdown", "card"},
 			WhenToUse: "Tables, filter toolbars, forms, modals, tabs, pagination, badges, and record summaries.",
-			Avoid:     "Never hand-roll <div class=\"modal-backdrop\">, <div class=\"filter-bar\">, custom pagination JS, or inline <style>/<script> tags.",
+			Avoid:     "Never hand-roll modal-backdrop or filter-bar divs, custom pagination JS, or inline style/script tags.",
 			Snippet: `ui.FilterToolbar(ui.FilterToolbarConfig{SearchName: "q", Filters: filters})
 ui.Form(ui.FormConfig{Action: "/orders", Method: "POST", ReserveError: true}, fields...)`,
 			ContractIDs: []string{"GOFASTR2005", "GOFASTR2006", "GOFASTR2010", "GOFASTR1804", "GOFASTR1805"},
@@ -134,22 +124,19 @@ ui.Form(ui.FormConfig{Action: "/orders", Method: "POST", ReserveError: true}, fi
 			Keywords:  []string{"job", "jobs", "queue", "async", "worker", "background", "cron", "schedule", "ticker", "goroutine", "outbox"},
 			WhenToUse: "Any async task (email send, invoice PDF, webhook dispatch, report export) or recurring job.",
 			Avoid:     "Never spawn unmanaged `go func()` in HTTP handlers or bare `time.NewTicker` loops that drop work on deploys and skip retries.",
-			Snippet: `// Durable async job:
-queue.Enqueue(ctx, "send_invoice_pdf", InvoiceJob{ID: id})
-// Recurring schedule:
+			Snippet: `queue.Enqueue(ctx, "send_invoice_pdf", InvoiceJob{ID: id})
 fwApp.Cron("0 9 * * *", "daily-digest", runDailyDigest)`,
 			ContractIDs: []string{"GOFASTR2002", "GOFASTR2011"},
 		},
 		{
-			ID:        "webhooks",
-			Title:     "Signed Inbound & Outbound Webhooks (battery/webhook)",
-			Category:  "battery",
-			Packages:  []string{"battery/webhook", "framework/outbox"},
-			Keywords:  []string{"webhook", "webhooks", "hmac", "signature", "stripe", "callback", "hook", "event"},
-			WhenToUse: "Receiving third-party provider webhooks (Stripe, GitHub, Slack) or delivering signed outbound events with retries.",
-			Avoid:     "Never mount an unverified POST /webhooks/... handler without HMAC signature verification on the raw request body.",
-			Snippet: `// Verify inbound webhooks before parsing payloads:
-r.Post("/webhooks/stripe", webhook.VerifySignature(secret, handleStripeEvent))`,
+			ID:          "webhooks",
+			Title:       "Signed Inbound & Outbound Webhooks (battery/webhook)",
+			Category:    "battery",
+			Packages:    []string{"battery/webhook", "framework/outbox"},
+			Keywords:    []string{"webhook", "webhooks", "hmac", "signature", "stripe", "callback", "hook", "event"},
+			WhenToUse:   "Receiving third-party provider webhooks (Stripe, GitHub, Slack) or delivering signed outbound events with retries.",
+			Avoid:       "Never mount an unverified POST /webhooks/... handler without HMAC signature verification on the raw request body.",
+			Snippet:     `r.Post("/webhooks/stripe", webhook.VerifySignature(secret, handleStripeEvent))`,
 			ContractIDs: []string{"GOFASTR1907", "GOFASTR2002"},
 		},
 		{
@@ -176,41 +163,36 @@ _ = mailer.Send(ctx, email.Message{To: []string{to}, Subject: "Invoice ready", H
 			ContractIDs: []string{"GOFASTR2002", "GOFASTR2013"},
 		},
 		{
-			ID:        "realtime-polling",
-			Title:     "Freshness Ladder: data-cui-poll First, /__gofastr/sse Last Resort",
-			Category:  "ui",
-			Packages:  []string{"framework/ui", "framework/live", "framework/uihost"},
-			Keywords:  []string{"sse", "realtime", "real-time", "live", "poll", "polling", "stream", "event-stream", "websocket", "push"},
-			WhenToUse: "Live status badges, dashboards, job progress, and collaborative feeds.",
-			Avoid:     "Never hand-roll Content-Type: text/event-stream handlers or new EventSource() scripts; use data-cui-poll first, or the single /__gofastr/sse bus via framework/live.",
-			Snippet: `// 1. Passive freshness (default):
-html.Div(html.DivConfig{Attrs: render.Attrs{"data-cui-poll": "5s", "data-cui-poll-src": "/status"}}, statusView)
-// 2. Push-only live updates when polling is insufficient: framework/live on /__gofastr/sse`,
+			ID:          "realtime-polling",
+			Title:       "Freshness Ladder: data-cui-poll First, /__gofastr/sse Last Resort",
+			Category:    "ui",
+			Packages:    []string{"framework/ui", "framework/live", "framework/uihost"},
+			Keywords:    []string{"sse", "realtime", "real-time", "live", "poll", "polling", "stream", "event-stream", "websocket", "push"},
+			WhenToUse:   "Live status badges, dashboards, job progress, and collaborative feeds.",
+			Avoid:       "Never hand-roll Content-Type: text/event-stream handlers or new EventSource() scripts; use data-cui-poll first, or the single /__gofastr/sse bus via framework/live.",
+			Snippet:     `html.Div(html.DivConfig{Attrs: render.Attrs{"data-cui-poll": "5s", "data-cui-poll-src": "/status"}}, statusView)`,
 			ContractIDs: []string{"GOFASTR1803", "GOFASTR2012"},
 		},
 		{
-			ID:        "raw-sql-hygiene",
-			Title:     "Typed Repositories & Safe Raw SQL Hygiene",
-			Category:  "data",
-			Packages:  []string{"framework", "framework/entity", "framework/tenant"},
-			Keywords:  []string{"sql", "raw-sql", "query", "reporting", "analytics", "injection", "parameterized", "select"},
-			WhenToUse: "Reading/writing entity records (use app.Reader / typed repo) or complex analytical reporting queries.",
-			Avoid:     "Never concatenate user strings into SQL queries or run unscoped SELECT queries in multi-tenant apps without tenant_id filtering.",
-			Snippet: `// Prefer app.Reader / typed entity repos (auto-scoped by owner & tenant).
-// For genuine reporting SQL, parameterize every value, filter by tenant_id, and annotate:
-// reporting-query: aggregated invoice summary`,
+			ID:          "raw-sql-hygiene",
+			Title:       "Typed Repositories & Safe Raw SQL Hygiene",
+			Category:    "data",
+			Packages:    []string{"framework", "framework/entity", "framework/tenant"},
+			Keywords:    []string{"sql", "raw-sql", "query", "reporting", "analytics", "injection", "parameterized", "select"},
+			WhenToUse:   "Reading/writing entity records (use app.Reader / typed repo) or complex analytical reporting queries.",
+			Avoid:       "Never concatenate user strings into SQL queries or run unscoped SELECT queries in multi-tenant apps without tenant_id filtering.",
+			Snippet:     `rows, err := db.QueryContext(ctx, "SELECT total FROM invoices WHERE tenant_id = ?", tid) // reporting-query: summary`,
 			ContractIDs: []string{"GOFASTR2003", "GOFASTR1905"},
 		},
 		{
-			ID:        "batteries",
-			Title:     "GoFastr Batteries Overview (cache, search, telemetry, admin, relay)",
-			Category:  "battery",
-			Packages:  []string{"battery/cache", "battery/search", "battery/telemetry", "battery/admin", "battery/relay"},
-			Keywords:  []string{"battery", "batteries", "cache", "search", "telemetry", "admin", "relay", "overview"},
-			WhenToUse: "Caching, full-text search, observability, admin consoles, and vendor analytics proxies.",
-			Avoid:     "Never wire ad-hoc third-party cache, search, or cron libraries when a GoFastr battery integrates with lifecycle, telemetry, and test harnesses.",
-			Snippet: `// Register batteries on fwApp and keep domain logic inside typed hooks/handlers.
-// Run 'gofastr docs overview' to list every available battery.`,
+			ID:          "batteries",
+			Title:       "GoFastr Batteries Overview (cache, search, telemetry, admin, relay)",
+			Category:    "battery",
+			Packages:    []string{"battery/cache", "battery/search", "battery/telemetry", "battery/admin", "battery/relay"},
+			Keywords:    []string{"battery", "batteries", "cache", "search", "telemetry", "admin", "relay", "overview"},
+			WhenToUse:   "Caching, full-text search, observability, admin consoles, and vendor analytics proxies.",
+			Avoid:       "Never wire ad-hoc third-party cache, search, or cron libraries when a GoFastr battery integrates with lifecycle, telemetry, and test harnesses.",
+			Snippet:     `fwApp.Use(batteryMiddleware) // run 'gofastr docs overview' to list every available battery`,
 			ContractIDs: []string{"GOFASTR2002"},
 		},
 	}
@@ -237,7 +219,6 @@ func LookupRecipe(id string) (Recipe, bool) {
 }
 
 // MatchRecipes filters canonical recipes by free-text intent/topic query.
-// An empty or "all" query returns all canonical recipes.
 func MatchRecipes(query string) []Recipe {
 	all := CanonicalRecipes()
 	q := strings.ToLower(strings.TrimSpace(query))

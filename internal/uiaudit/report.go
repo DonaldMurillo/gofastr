@@ -11,25 +11,8 @@ func FormatReport(g *AuditGraph) string {
 	var b strings.Builder
 	active := g.ActiveFindings()
 
-	fmt.Fprintf(&b, "GoFastr UI Audit (%s, discovery=%s, %dms)\n", g.BaseURL, g.Discovery, g.DurationMs)
-	fmt.Fprintf(&b, "Pages: %d | Checks: %d | Findings: %d", len(g.Pages), len(g.Nodes), len(active))
-	if g.WaivedCount > 0 {
-		fmt.Fprintf(&b, " (%d waived)", g.WaivedCount)
-	}
-	if g.Escalations > 0 {
-		fmt.Fprintf(&b, " | Escalated: %d", g.Escalations)
-	}
-	if len(g.Unreachable) > 0 {
-		fmt.Fprintf(&b, " | Unreachable: %d", len(g.Unreachable))
-	}
-	b.WriteString("\n")
-
-	if len(g.Unreachable) > 0 {
-		b.WriteString("\nUnreachable pages:\n")
-		for _, u := range g.Unreachable {
-			fmt.Fprintf(&b, "  - %s: %s\n", u.Route, u.Reason)
-		}
-	}
+	appendReportHeader(&b, g, len(active))
+	appendUnreachableSection(&b, g.Unreachable)
 
 	if len(active) == 0 && len(g.Unreachable) == 0 && g.Escalations == 0 {
 		b.WriteString("\nAll checked pages passed layout, interaction-shift, sidebar, and visual-hierarchy checks.\n")
@@ -38,103 +21,166 @@ func FormatReport(g *AuditGraph) string {
 	}
 
 	if len(active) > 0 {
-		sorted := append([]AuditFinding(nil), active...)
-		sort.SliceStable(sorted, func(i, j int) bool {
-			if sorted[i].Advisory != sorted[j].Advisory {
-				return !sorted[i].Advisory // blocking defects first, advisory taste notes after
-			}
-			if severityRank(sorted[i].Severity) != severityRank(sorted[j].Severity) {
-				return severityRank(sorted[i].Severity) < severityRank(sorted[j].Severity)
-			}
-			if sorted[i].Route != sorted[j].Route {
-				return sorted[i].Route < sorted[j].Route
-			}
-			if sorted[i].Viewport != sorted[j].Viewport {
-				return sorted[i].Viewport < sorted[j].Viewport
-			}
-			return sorted[i].RuleID < sorted[j].RuleID
-		})
-		b.WriteString("\nFindings:\n")
-		for _, f := range sorted {
-			tag := strings.ToUpper(string(f.Severity))
-			if f.Advisory {
-				tag += "|ADVISORY"
-			}
-			fmt.Fprintf(&b, "\n[%s] %s\n", tag, f.RuleID)
-			where := fmt.Sprintf("%s (%s, %s)", f.Route, f.Viewport, f.Scheme)
-			if f.Selector != "" {
-				where += " -> " + f.Selector
-			}
-			if f.SourceFile != "" {
-				where += " [" + f.SourceFile + "]"
-			}
-			fmt.Fprintf(&b, "  WHERE:    %s\n", where)
-			fmt.Fprintf(&b, "  WHAT:     %s\n", f.Summary)
-			fmt.Fprintf(&b, "  EVIDENCE: %s (tier=%s, conf=%.2f)\n", f.Evidence, f.Stage, f.Confidence)
-			fmt.Fprintf(&b, "  HOW:      %s\n", f.FixHint)
-			if f.ScreenshotPath != "" {
-				fmt.Fprintf(&b, "  SHOT:     %s\n", f.ScreenshotPath)
-			}
-		}
+		appendFindingsSection(&b, active)
 	}
-
 	appendTasteSummary(&b, g)
-
 	if g.Escalations > 0 {
-		b.WriteString("\nNeeds visual review (ESCALATE — re-run with --llm-url/--llm-model or inspect screenshots):\n")
-		for _, n := range g.Nodes {
-			if n.Status == AuditEscalate {
-				reason := "borderline hierarchy"
-				if len(n.Traces) > 0 {
-					reason = n.Traces[len(n.Traces)-1].Reason
-				}
-				fmt.Fprintf(&b, "  - %s (%s, %s): %s\n", n.Route, n.Viewport, n.Scheme, reason)
-			}
-		}
+		appendEscalationsSection(&b, g.Nodes)
 	}
-
 	return b.String()
 }
 
-func appendTasteSummary(b *strings.Builder, g *AuditGraph) {
-	var sum float64
-	var count int
-	profileName := ""
-	var notes []string
-	var escalated []string
-	for _, n := range g.Nodes {
-		if n.Taste != nil {
-			sum += n.Taste.Score
-			count++
-			if profileName == "" {
-				profileName = n.Taste.Profile
-			}
-			if n.Taste.Escalate {
-				escalated = append(escalated, fmt.Sprintf("%s (%s, %s): %s", n.Route, n.Viewport, n.Scheme, n.Taste.EscalateWhy))
-			}
+func appendReportHeader(b *strings.Builder, g *AuditGraph, activeCount int) {
+	fmt.Fprintf(b, "GoFastr UI Audit (%s, discovery=%s, %dms)\n", g.BaseURL, g.Discovery, g.DurationMs)
+	fmt.Fprintf(b, "Pages: %d | Checks: %d | Findings: %d", len(g.Pages), len(g.Nodes), activeCount)
+	if g.WaivedCount > 0 {
+		fmt.Fprintf(b, " (%d waived)", g.WaivedCount)
+	}
+	if g.Escalations > 0 {
+		fmt.Fprintf(b, " | Escalated: %d", g.Escalations)
+	}
+	if len(g.Unreachable) > 0 {
+		fmt.Fprintf(b, " | Unreachable: %d", len(g.Unreachable))
+	}
+	b.WriteString("\n")
+}
+
+func appendUnreachableSection(b *strings.Builder, unreachable []Unreachable) {
+	if len(unreachable) == 0 {
+		return
+	}
+	b.WriteString("\nUnreachable pages:\n")
+	for _, u := range unreachable {
+		fmt.Fprintf(b, "  - %s: %s\n", u.Route, u.Reason)
+	}
+}
+
+func appendFindingsSection(b *strings.Builder, active []AuditFinding) {
+	sorted := append([]AuditFinding(nil), active...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return findingLess(sorted[i], sorted[j])
+	})
+	b.WriteString("\nFindings:\n")
+	for _, f := range sorted {
+		appendFindingEntry(b, f)
+	}
+}
+
+func findingLess(a, b AuditFinding) bool {
+	if a.Advisory != b.Advisory {
+		return !a.Advisory
+	}
+	if severityRank(a.Severity) != severityRank(b.Severity) {
+		return severityRank(a.Severity) < severityRank(b.Severity)
+	}
+	if a.Route != b.Route {
+		return a.Route < b.Route
+	}
+	if a.Viewport != b.Viewport {
+		return a.Viewport < b.Viewport
+	}
+	return a.RuleID < b.RuleID
+}
+
+func appendFindingEntry(b *strings.Builder, f AuditFinding) {
+	tag := strings.ToUpper(string(f.Severity))
+	if f.Advisory {
+		tag += "|ADVISORY"
+	}
+	fmt.Fprintf(b, "\n[%s] %s\n", tag, f.RuleID)
+	where := fmt.Sprintf("%s (%s, %s)", f.Route, f.Viewport, f.Scheme)
+	if f.Selector != "" {
+		where += " -> " + f.Selector
+	}
+	if f.SourceFile != "" {
+		where += " [" + f.SourceFile + "]"
+	}
+	fmt.Fprintf(b, "  WHERE:    %s\n", where)
+	fmt.Fprintf(b, "  WHAT:     %s\n", f.Summary)
+	fmt.Fprintf(b, "  EVIDENCE: %s (tier=%s, conf=%.2f)\n", f.Evidence, f.Stage, f.Confidence)
+	fmt.Fprintf(b, "  HOW:      %s\n", f.FixHint)
+	if f.ScreenshotPath != "" {
+		fmt.Fprintf(b, "  SHOT:     %s\n", f.ScreenshotPath)
+	}
+}
+
+func appendEscalationsSection(b *strings.Builder, nodes []AuditNode) {
+	b.WriteString("\nNeeds visual review (ESCALATE — re-run with --llm-url/--llm-model or inspect screenshots):\n")
+	for _, n := range nodes {
+		if n.Status != AuditEscalate {
+			continue
 		}
+		reason := "borderline hierarchy"
+		if len(n.Traces) > 0 {
+			reason = n.Traces[len(n.Traces)-1].Reason
+		}
+		fmt.Fprintf(b, "  - %s (%s, %s): %s\n", n.Route, n.Viewport, n.Scheme, reason)
+	}
+}
+
+type tasteSummaryData struct {
+	sum         float64
+	count       int
+	profileName string
+	escalated   []string
+	notes       []string
+}
+
+func collectTasteSummary(nodes []AuditNode) tasteSummaryData {
+	var data tasteSummaryData
+	for _, n := range nodes {
+		accumulateNodeTaste(&data, n)
 		for _, cn := range n.CritiqueNotes {
-			line := fmt.Sprintf("  - %s (%s, %s) [%s|%s]: %s", n.Route, n.Viewport, n.Scheme, cn.Category, cn.Stage, cn.Summary)
-			if cn.FixHint != "" {
-				line += " -> " + cn.FixHint
-			}
-			notes = append(notes, line)
+			data.notes = append(data.notes, formatCritiqueNote(n, cn))
 		}
 	}
-	if count > 0 {
-		fmt.Fprintf(b, "\nTaste Summary (advisory, profile=%s): avg=%.1f/100 across %d view(s)\n", profileName, sum/float64(count), count)
-		if len(escalated) > 0 {
-			b.WriteString("  Taste uncertainty (re-run with --llm-url/--llm-model for composite contact-sheet critique):\n")
-			for _, e := range escalated {
-				fmt.Fprintf(b, "    - %s\n", e)
-			}
-		}
+	return data
+}
+
+func accumulateNodeTaste(data *tasteSummaryData, n AuditNode) {
+	if n.Taste == nil {
+		return
 	}
-	if len(notes) > 0 {
+	data.sum += n.Taste.Score
+	data.count++
+	if data.profileName == "" {
+		data.profileName = n.Taste.Profile
+	}
+	if n.Taste.Escalate {
+		data.escalated = append(data.escalated, fmt.Sprintf("%s (%s, %s): %s", n.Route, n.Viewport, n.Scheme, n.Taste.EscalateWhy))
+	}
+}
+
+func formatCritiqueNote(n AuditNode, cn CritiqueNote) string {
+	line := fmt.Sprintf("  - %s (%s, %s) [%s|%s]: %s", n.Route, n.Viewport, n.Scheme, cn.Category, cn.Stage, cn.Summary)
+	if cn.FixHint != "" {
+		line += " -> " + cn.FixHint
+	}
+	return line
+}
+
+func appendTasteSummary(b *strings.Builder, g *AuditGraph) {
+	data := collectTasteSummary(g.Nodes)
+	if data.count > 0 {
+		fmt.Fprintf(b, "\nTaste Summary (advisory, profile=%s): avg=%.1f/100 across %d view(s)\n",
+			data.profileName, data.sum/float64(data.count), data.count)
+		appendTasteEscalations(b, data.escalated)
+	}
+	if len(data.notes) > 0 {
 		b.WriteString("\nQualitative Vision Critique Notes (unverified, non-blocking):\n")
-		for _, ln := range notes {
+		for _, ln := range data.notes {
 			b.WriteString(ln + "\n")
 		}
+	}
+}
+
+func appendTasteEscalations(b *strings.Builder, escalated []string) {
+	if len(escalated) == 0 {
+		return
+	}
+	b.WriteString("  Taste uncertainty (re-run with --llm-url/--llm-model for composite contact-sheet critique):\n")
+	for _, e := range escalated {
+		fmt.Fprintf(b, "    - %s\n", e)
 	}
 }
 

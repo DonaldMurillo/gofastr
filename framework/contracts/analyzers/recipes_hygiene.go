@@ -51,23 +51,45 @@ var negativeAuthTestSignals = []string{
 	"unauth", "forbidden", "cross-tenant", "crosstenant", "otheruser", "othertenant", "denied",
 }
 
+type packageSurface struct {
+	dir      string
+	file     string
+	pos      token.Pos
+	hasGuard bool
+	label    string
+	count    int
+}
+
 func checkMissingTests(p *contracts.Pass) []contracts.Diagnostic {
-	// Map package directory -> test files in that directory.
+	pkgTests := indexTestFilesByDir(p)
+	order, byDir := collectPackageSurfaces(p)
+
+	var out []contracts.Diagnostic
+	for _, dir := range order {
+		s := byDir[dir]
+		tests := pkgTests[dir]
+		if len(tests) == 0 {
+			out = append(out, missingTestsDiag(p, dir, s))
+			continue
+		}
+		if s.hasGuard && !testsHaveNegativeAuthSignal(p, tests) {
+			out = append(out, missingNegativeAuthDiag(p, dir, s))
+		}
+	}
+	return out
+}
+
+func indexTestFilesByDir(p *contracts.Pass) map[string][]string {
 	pkgTests := map[string][]string{}
 	for _, f := range p.TestFiles() {
 		dir := filepath.ToSlash(filepath.Dir(f.Rel))
 		pkgTests[dir] = append(pkgTests[dir], f.Rel)
 	}
+	return pkgTests
+}
 
-	type surface struct {
-		dir      string
-		file     string
-		pos      token.Pos
-		hasGuard bool
-		label    string
-		count    int
-	}
-	byDir := map[string]*surface{}
+func collectPackageSurfaces(p *contracts.Pass) ([]string, map[string]*packageSurface) {
+	byDir := map[string]*packageSurface{}
 	var order []string
 	record := func(rel string, pos token.Pos, guarded bool, label string) {
 		if frameworkSource(p, rel) || strings.HasPrefix(rel, "examples/") {
@@ -76,7 +98,7 @@ func checkMissingTests(p *contracts.Pass) []contracts.Diagnostic {
 		dir := filepath.ToSlash(filepath.Dir(rel))
 		s, ok := byDir[dir]
 		if !ok {
-			s = &surface{dir: dir, file: rel, pos: pos, label: label}
+			s = &packageSurface{dir: dir, file: rel, pos: pos, label: label}
 			byDir[dir] = s
 			order = append(order, dir)
 		}
@@ -85,55 +107,53 @@ func checkMissingTests(p *contracts.Pass) []contracts.Diagnostic {
 			s.hasGuard = true
 		}
 	}
-
 	for _, r := range Routes(p).Routes {
 		record(r.File, r.Pos, r.Guarded, fmt.Sprintf("%s %s", r.Method, r.Pattern))
 	}
 	for _, e := range Entities(p) {
 		record(e.File, e.Pos, e.MultiTenant || e.OwnerField != "" || !e.Public, fmt.Sprintf("entity %q", e.Name))
 	}
+	return order, byDir
+}
 
-	var out []contracts.Diagnostic
-	for _, dir := range order {
-		s := byDir[dir]
-		tests := pkgTests[dir]
-		if len(tests) == 0 {
-			d := diag(p, contracts.RuleMissingTests, s.file, s.pos, fmt.Sprintf(
-				"package %q registers %d route/entity surface(s) (first: %s) with no *_test.go file",
-				dir, s.count, s.label))
-			d.Suggestion = "add a *_test.go file using framework.TestHarness (or httptest) exercising these routes and entities"
-			d.Evidence = map[string]string{"package_dir": dir, "first_surface": s.label}
-			out = append(out, d)
+func testsHaveNegativeAuthSignal(p *contracts.Pass, testFiles []string) bool {
+	for _, tf := range testFiles {
+		body, ok := p.Source(tf)
+		if !ok {
 			continue
 		}
-		if !s.hasGuard {
-			continue
-		}
-		hasNegTest := false
-		for _, tf := range tests {
-			if body, ok := p.Source(tf); ok {
-				lower := strings.ToLower(string(body))
-				for _, sig := range negativeAuthTestSignals {
-					if strings.Contains(lower, sig) {
-						hasNegTest = true
-						break
-					}
-				}
-			}
-			if hasNegTest {
-				break
-			}
-		}
-		if !hasNegTest {
-			d := diag(p, contracts.RuleMissingTests, s.file, s.pos, fmt.Sprintf(
-				"package %q has guarded/scoped surfaces (%s) but its *_test.go files contain no 401/403 or cross-tenant denial assertions",
-				dir, s.label))
-			d.Suggestion = "add a negative test verifying anonymous (401) and unauthorized/cross-tenant (403) callers are rejected"
-			d.Evidence = map[string]string{"package_dir": dir, "kind": "missing_negative_auth_test"}
-			out = append(out, d)
+		if containsAnySignal(strings.ToLower(string(body)), negativeAuthTestSignals) {
+			return true
 		}
 	}
-	return out
+	return false
+}
+
+func containsAnySignal(lower string, signals []string) bool {
+	for _, sig := range signals {
+		if strings.Contains(lower, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+func missingTestsDiag(p *contracts.Pass, dir string, s *packageSurface) contracts.Diagnostic {
+	d := diag(p, contracts.RuleMissingTests, s.file, s.pos, fmt.Sprintf(
+		"package %q registers %d route/entity surface(s) (first: %s) with no *_test.go file",
+		dir, s.count, s.label))
+	d.Suggestion = "add a *_test.go file using framework.TestHarness (or httptest) exercising these routes and entities"
+	d.Evidence = map[string]string{"package_dir": dir, "first_surface": s.label}
+	return d
+}
+
+func missingNegativeAuthDiag(p *contracts.Pass, dir string, s *packageSurface) contracts.Diagnostic {
+	d := diag(p, contracts.RuleMissingTests, s.file, s.pos, fmt.Sprintf(
+		"package %q has guarded/scoped surfaces (%s) but its *_test.go files contain no 401/403 or cross-tenant denial assertions",
+		dir, s.label))
+	d.Suggestion = "add a negative test verifying anonymous (401) and unauthorized/cross-tenant (403) callers are rejected"
+	d.Evidence = map[string]string{"package_dir": dir, "kind": "missing_negative_auth_test"}
+	return d
 }
 
 // --- GOFASTR1905: Multi-tenant wiring & scoping ---
@@ -150,65 +170,88 @@ func checkTenantMisconfigured(p *contracts.Pass) []contracts.Diagnostic {
 	if len(entities) == 0 {
 		return nil
 	}
-
-	tenantMiddlewareMounted := false
-	usesTenantPkg := false
-	for _, f := range p.AppFiles() {
-		file, ok := p.AST(f.Rel)
-		if !ok {
-			continue
-		}
-		if importsAny(file, "framework/tenant") {
-			usesTenantPkg = true
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			_, method, _, isCall := selectorCall(n)
-			if isCall && (method == "TenantMiddleware" || method == "ResolveMiddleware") {
-				tenantMiddlewareMounted = true
-				usesTenantPkg = true
-				return false
-			}
-			return true
-		})
-	}
+	tenantMiddlewareMounted, usesTenantPkg := detectTenantWiring(p)
 
 	var out []contracts.Diagnostic
 	for _, e := range entities {
 		if frameworkSource(p, e.File) {
 			continue
 		}
-		if e.MultiTenant && !tenantMiddlewareMounted {
-			d := diag(p, contracts.RuleTenantMisconfigured, e.File, e.Pos, fmt.Sprintf(
-				"entity %q enables Scope.MultiTenant, but no tenant.ResolveMiddleware or tenant.TenantMiddleware is mounted",
-				e.Name))
-			d.Suggestion = "mount app.Use(tenant.ResolveMiddleware(resolveTenant)) so every request carries a verified tenant ID"
-			d.Evidence = map[string]string{"entity": e.Name, "issue": "tenant_middleware_missing"}
+		if d, ok := checkEntityTenantConfig(p, e, tenantMiddlewareMounted, usesTenantPkg); ok {
 			out = append(out, d)
-			continue
-		}
-		if !e.MultiTenant && e.Exposed() && !e.Public && e.FieldsResolved {
-			var tenantCol string
-			for _, fld := range e.Fields {
-				if tenantColumnNames[strings.ToLower(strings.TrimSpace(fld))] {
-					tenantCol = fld
-					break
-				}
-			}
-			if tenantCol != "" {
-				why := "declares a tenant column without Scope.MultiTenant: true"
-				if usesTenantPkg {
-					why = "declares a tenant column in a multi-tenant app without Scope.MultiTenant: true"
-				}
-				d := diag(p, contracts.RuleTenantMisconfigured, e.File, e.Pos, fmt.Sprintf(
-					"entity %q has field %q and %s: auto-CRUD/MCP will not isolate rows by tenant",
-					e.Name, tenantCol, why))
-				d.Suggestion = "set Scope: &entity.ScopeConfig{MultiTenant: true} (or wrap with tenant.WithMultiTenant)"
-				d.Evidence = map[string]string{"entity": e.Name, "field": tenantCol, "issue": "missing_multitenant_scope"}
-				out = append(out, d)
-			}
 		}
 	}
 	return out
+}
+
+func detectTenantWiring(p *contracts.Pass) (mounted, usesPkg bool) {
+	for _, f := range p.AppFiles() {
+		file, ok := p.AST(f.Rel)
+		if !ok {
+			continue
+		}
+		if importsAny(file, "framework/tenant") {
+			usesPkg = true
+		}
+		if fileMountsTenantMiddleware(file) {
+			mounted = true
+			usesPkg = true
+		}
+	}
+	return mounted, usesPkg
+}
+
+func fileMountsTenantMiddleware(file *ast.File) bool {
+	found := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		_, method, _, isCall := selectorCall(n)
+		if isCall && (method == "TenantMiddleware" || method == "ResolveMiddleware") {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func checkEntityTenantConfig(p *contracts.Pass, e EntityInfo, mounted, usesPkg bool) (contracts.Diagnostic, bool) {
+	if e.MultiTenant && !mounted {
+		d := diag(p, contracts.RuleTenantMisconfigured, e.File, e.Pos, fmt.Sprintf(
+			"entity %q enables Scope.MultiTenant, but no tenant.ResolveMiddleware or tenant.TenantMiddleware is mounted",
+			e.Name))
+		d.Suggestion = "mount app.Use(tenant.ResolveMiddleware(resolveTenant)) so every request carries a verified tenant ID"
+		d.Evidence = map[string]string{"entity": e.Name, "issue": "tenant_middleware_missing"}
+		return d, true
+	}
+	if e.MultiTenant || !e.Exposed() || e.Public || !e.FieldsResolved {
+		return contracts.Diagnostic{}, false
+	}
+	tenantCol := findTenantColumn(e.Fields)
+	if tenantCol == "" {
+		return contracts.Diagnostic{}, false
+	}
+	why := "declares a tenant column without Scope.MultiTenant: true"
+	if usesPkg {
+		why = "declares a tenant column in a multi-tenant app without Scope.MultiTenant: true"
+	}
+	d := diag(p, contracts.RuleTenantMisconfigured, e.File, e.Pos, fmt.Sprintf(
+		"entity %q has field %q and %s: auto-CRUD/MCP will not isolate rows by tenant",
+		e.Name, tenantCol, why))
+	d.Suggestion = "set Scope: &entity.ScopeConfig{MultiTenant: true} (or wrap with tenant.WithMultiTenant)"
+	d.Evidence = map[string]string{"entity": e.Name, "field": tenantCol, "issue": "missing_multitenant_scope"}
+	return d, true
+}
+
+func findTenantColumn(fields []string) string {
+	for _, fld := range fields {
+		if tenantColumnNames[strings.ToLower(strings.TrimSpace(fld))] {
+			return fld
+		}
+	}
+	return ""
 }
 
 // --- GOFASTR1906: Unguarded sensitive GET routes/screens ---
@@ -339,126 +382,143 @@ func checkHandrolledRecipes(p *contracts.Pass) []contracts.Diagnostic {
 }
 
 func checkHandrolledHTMLPage(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
-	var out []contracts.Diagnostic
-	reported := false
+	if pos, ok := findDirectHTMLTemplateImport(file); ok {
+		d := diag(p, contracts.RuleHandrolledHTMLPage, rel, pos,
+			"imports html/template directly instead of rendering through GoFastr Screens + ui.Layout")
+		d.Suggestion = "register a GoFastr screen (uihost.Screen / app.NewScreen) with ui.Layout and framework/ui components"
+		d.Evidence = map[string]string{"pattern": "html/template"}
+		return []contracts.Diagnostic{d}
+	}
+	if pos, ok := findRawHTMLDocLiteral(file); ok {
+		d := diag(p, contracts.RuleHandrolledHTMLPage, rel, pos,
+			"writes a raw HTML document string instead of using GoFastr Screens + ui.Layout")
+		d.Suggestion = "render pages via uihost.Screen + ui.Layout so theme tokens, CSP nonces, dark mode, and client routing apply automatically"
+		d.Evidence = map[string]string{"pattern": "raw_html_document"}
+		return []contracts.Diagnostic{d}
+	}
+	return nil
+}
 
-	// 1. Direct html/template usage in app handlers/routes.
-	if importsAny(file, "html/template") && !importsAny(file, "core-ui/app", "framework/uihost") {
-		for _, imp := range file.Imports {
-			if target, err := strconv.Unquote(imp.Path.Value); err == nil && target == "html/template" {
-				d := diag(p, contracts.RuleHandrolledHTMLPage, rel, imp.Pos(),
-					"imports html/template directly instead of rendering through GoFastr Screens + ui.Layout")
-				d.Suggestion = "register a GoFastr screen (uihost.Screen / app.NewScreen) with ui.Layout and framework/ui components"
-				d.Evidence = map[string]string{"pattern": "html/template"}
-				out = append(out, d)
-				reported = true
-				break
-			}
+func findDirectHTMLTemplateImport(file *ast.File) (token.Pos, bool) {
+	if !importsAny(file, "html/template") || importsAny(file, "core-ui/app", "framework/uihost") {
+		return token.NoPos, false
+	}
+	for _, imp := range file.Imports {
+		if target, err := strconv.Unquote(imp.Path.Value); err == nil && target == "html/template" {
+			return imp.Pos(), true
 		}
 	}
-	if reported {
-		return out
-	}
+	return token.NoPos, false
+}
 
-	// 2. Writing a literal full HTML document (<!doctype html>, <html>, <body>) to a response writer.
+func findRawHTMLDocLiteral(file *ast.File) (token.Pos, bool) {
+	var pos token.Pos
 	ast.Inspect(file, func(n ast.Node) bool {
-		if reported {
+		if pos.IsValid() {
 			return false
 		}
 		lit, ok := n.(*ast.BasicLit)
 		if !ok || lit.Kind != token.STRING {
 			return true
 		}
-		val, err := strconv.Unquote(lit.Value)
-		if err != nil || !reFullHTMLDoc.MatchString(val) {
-			return true
+		if val, err := strconv.Unquote(lit.Value); err == nil && reFullHTMLDoc.MatchString(val) {
+			pos = lit.Pos()
+			return false
 		}
-		d := diag(p, contracts.RuleHandrolledHTMLPage, rel, lit.Pos(),
-			"writes a raw HTML document string instead of using GoFastr Screens + ui.Layout")
-		d.Suggestion = "render pages via uihost.Screen + ui.Layout so theme tokens, CSP nonces, dark mode, and client routing apply automatically"
-		d.Evidence = map[string]string{"pattern": "raw_html_document"}
-		out = append(out, d)
-		reported = true
-		return false
+		return true
 	})
-	return out
+	return pos, pos.IsValid()
 }
 
 func checkHandrolledAuth(p *contracts.Pass, rel string, file *ast.File, appUsesBatteryAuth bool) []contracts.Diagnostic {
 	if importsAny(file, "battery/auth") {
 		return nil
 	}
-	var out []contracts.Diagnostic
-	reported := false
+	if d, ok := checkHandrolledAuthImport(p, rel, file); ok {
+		return []contracts.Diagnostic{d}
+	}
+	if d, ok := checkManualSessionCookie(p, rel, file); ok {
+		return []contracts.Diagnostic{d}
+	}
+	if appUsesBatteryAuth {
+		return nil
+	}
+	if d, ok := checkHandrolledLoginRoute(p, rel); ok {
+		return []contracts.Diagnostic{d}
+	}
+	return nil
+}
 
-	// 1. Third-party JWT/session packages where battery/auth belongs.
+func checkHandrolledAuthImport(p *contracts.Pass, rel string, file *ast.File) (contracts.Diagnostic, bool) {
 	for _, imp := range file.Imports {
 		target, err := strconv.Unquote(imp.Path.Value)
 		if err != nil {
 			continue
 		}
-		for _, bad := range handrolledAuthImports {
-			if target == bad || strings.HasPrefix(target, bad+"/") {
-				d := diag(p, contracts.RuleHandrolledAuth, rel, imp.Pos(), fmt.Sprintf(
-					"imports %s directly for auth/sessions instead of battery/auth", bad))
-				d.Suggestion = "use battery/auth (auth.New + auth.SessionMiddleware or auth.BFF) for sessions, tokens, CSRF binding, and dev_session support"
-				d.Evidence = map[string]string{"import": target}
-				out = append(out, d)
-				reported = true
-				break
-			}
-		}
-		if reported {
-			break
+		if bad := matchHandrolledAuthImport(target); bad != "" {
+			d := diag(p, contracts.RuleHandrolledAuth, rel, imp.Pos(), fmt.Sprintf(
+				"imports %s directly for auth/sessions instead of battery/auth", bad))
+			d.Suggestion = "use battery/auth (auth.New + auth.SessionMiddleware or auth.BFF) for sessions, tokens, CSRF binding, and dev_session support"
+			d.Evidence = map[string]string{"import": target}
+			return d, true
 		}
 	}
-	if reported {
-		return out
-	}
+	return contracts.Diagnostic{}, false
+}
 
-	// 2. Manual http.SetCookie with a session/auth/token cookie name.
+func matchHandrolledAuthImport(target string) string {
+	for _, bad := range handrolledAuthImports {
+		if target == bad || strings.HasPrefix(target, bad+"/") {
+			return bad
+		}
+	}
+	return ""
+}
+
+func checkManualSessionCookie(p *contracts.Pass, rel string, file *ast.File) (contracts.Diagnostic, bool) {
 	aliases := importAliases(file)
+	var found contracts.Diagnostic
+	matched := false
 	ast.Inspect(file, func(n ast.Node) bool {
-		if reported {
+		if matched {
 			return false
 		}
 		call, ok := qualifiedCall(n, aliases, "net/http", "SetCookie")
 		if !ok || len(call.Args) < 2 {
 			return true
 		}
-		cookieLit := compositeOf(call.Args[1])
-		if cookieLit == nil {
-			return true
-		}
-		for _, elt := range cookieLit.Elts {
-			kv, ok := elt.(*ast.KeyValueExpr)
-			if !ok || !isIdentNamed(kv.Key, "Name") {
-				continue
-			}
-			name, ok := stringLit(kv.Value)
-			if !ok {
-				continue
-			}
-			low := strings.ToLower(name)
-			for _, hint := range sessionCookieHints {
-				if strings.Contains(low, hint) {
-					d := diag(p, contracts.RuleHandrolledAuth, rel, call.Pos(), fmt.Sprintf(
-						"sets auth/session cookie %q manually via http.SetCookie instead of battery/auth", name))
-					d.Suggestion = "let battery/auth manage session cookies (rotation, signing, HttpOnly/Secure/SameSite, CSRF)"
-					d.Evidence = map[string]string{"cookie": name}
-					out = append(out, d)
-					reported = true
-					return false
-				}
-			}
+		if name, isSession := sessionCookieName(call.Args[1]); isSession {
+			d := diag(p, contracts.RuleHandrolledAuth, rel, call.Pos(), fmt.Sprintf(
+				"sets auth/session cookie %q manually via http.SetCookie instead of battery/auth", name))
+			d.Suggestion = "let battery/auth manage session cookies (rotation, signing, HttpOnly/Secure/SameSite, CSRF)"
+			d.Evidence = map[string]string{"cookie": name}
+			found = d
+			matched = true
+			return false
 		}
 		return true
 	})
-	if reported || appUsesBatteryAuth {
-		return out
-	}
+	return found, matched
+}
 
-	// 3. Hand-written POST /login or /signin when battery/auth is not wired anywhere.
+func sessionCookieName(arg ast.Expr) (string, bool) {
+	cookieLit := compositeOf(arg)
+	if cookieLit == nil {
+		return "", false
+	}
+	for _, elt := range cookieLit.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok || !isIdentNamed(kv.Key, "Name") {
+			continue
+		}
+		if name, ok := stringLit(kv.Value); ok && containsAnySignal(strings.ToLower(name), sessionCookieHints) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func checkHandrolledLoginRoute(p *contracts.Pass, rel string) (contracts.Diagnostic, bool) {
 	for _, r := range Routes(p).Routes {
 		if r.File != rel || strings.ToUpper(r.Method) != "POST" {
 			continue
@@ -469,11 +529,10 @@ func checkHandrolledAuth(p *contracts.Pass, rel string, file *ast.File, appUsesB
 				"hand-written POST %s route with no battery/auth configured", r.Pattern))
 			d.Suggestion = "mount battery/auth instead of hand-rolling login endpoints and password/session handling"
 			d.Evidence = map[string]string{"route": r.Pattern}
-			out = append(out, d)
-			break
+			return d, true
 		}
 	}
-	return out
+	return contracts.Diagnostic{}, false
 }
 
 func checkHandrolledMiddleware(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
@@ -553,28 +612,8 @@ func checkUnverifiedWebhook(p *contracts.Pass) []contracts.Diagnostic {
 	}
 	var out []contracts.Diagnostic
 	for _, r := range table.Routes {
-		if frameworkSource(p, r.File) || strings.HasPrefix(r.File, "examples/") {
+		if !isCandidateWebhookRoute(p, r) || routeHasWebhookVerification(p, r.File) {
 			continue
-		}
-		if strings.ToUpper(r.Method) != "POST" || r.Guarded {
-			continue
-		}
-		clean := path.Clean("/" + strings.TrimSpace(r.Pattern))
-		parts := strings.Split(strings.Trim(clean, "/"), "/")
-		matched := false
-		for _, seg := range parts {
-			if webhookPathSegments[strings.ToLower(seg)] {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			continue
-		}
-		if file, ok := p.AST(r.File); ok {
-			if importsAny(file, "battery/webhook", "crypto/hmac") || fileHasWebhookVerification(file) {
-				continue
-			}
 		}
 		d := diag(p, contracts.RuleUnverifiedWebhook, r.File, r.Pos, fmt.Sprintf(
 			"POST %s receives inbound webhooks with no battery/webhook or HMAC signature verification detected in %s",
@@ -586,33 +625,54 @@ func checkUnverifiedWebhook(p *contracts.Pass) []contracts.Diagnostic {
 	return out
 }
 
+func isCandidateWebhookRoute(p *contracts.Pass, r Route) bool {
+	if frameworkSource(p, r.File) || strings.HasPrefix(r.File, "examples/") {
+		return false
+	}
+	if strings.ToUpper(r.Method) != "POST" || r.Guarded {
+		return false
+	}
+	clean := path.Clean("/" + strings.TrimSpace(r.Pattern))
+	for _, seg := range strings.Split(strings.Trim(clean, "/"), "/") {
+		if webhookPathSegments[strings.ToLower(seg)] {
+			return true
+		}
+	}
+	return false
+}
+
+func routeHasWebhookVerification(p *contracts.Pass, rel string) bool {
+	file, ok := p.AST(rel)
+	if !ok {
+		return false
+	}
+	return importsAny(file, "battery/webhook", "crypto/hmac") || fileHasWebhookVerification(file)
+}
+
 func fileHasWebhookVerification(file *ast.File) bool {
 	found := false
 	ast.Inspect(file, func(n ast.Node) bool {
 		if found {
 			return false
 		}
-		switch x := n.(type) {
-		case *ast.Ident:
-			low := strings.ToLower(x.Name)
-			for _, kw := range webhookVerifyIdents {
-				if strings.Contains(low, kw) {
-					found = true
-					return false
-				}
-			}
-		case *ast.SelectorExpr:
-			low := strings.ToLower(x.Sel.Name)
-			for _, kw := range webhookVerifyIdents {
-				if strings.Contains(low, kw) {
-					found = true
-					return false
-				}
-			}
+		if name := webhookIdentName(n); name != "" && containsAnySignal(strings.ToLower(name), webhookVerifyIdents) {
+			found = true
+			return false
 		}
 		return true
 	})
 	return found
+}
+
+func webhookIdentName(n ast.Node) string {
+	switch x := n.(type) {
+	case *ast.Ident:
+		return x.Name
+	case *ast.SelectorExpr:
+		return x.Sel.Name
+	default:
+		return ""
+	}
 }
 
 // --- GOFASTR2011: Unmanaged background goroutine or ticker ---
@@ -694,27 +754,7 @@ func checkHandrolledFileUpload(p *contracts.Pass, rel string, file *ast.File) []
 	if importsAny(file, "battery/storage", "framework/file", "framework/imagefield") {
 		return nil
 	}
-	var uploadPos token.Pos
-	var diskWritePos token.Pos
-	ast.Inspect(file, func(n ast.Node) bool {
-		if recv, method, call, ok := selectorCall(n); ok {
-			if method == "FormFile" || method == "ParseMultipartForm" {
-				if !uploadPos.IsValid() {
-					uploadPos = call.Pos()
-				}
-			}
-			if exprText(recv) == "os" && (method == "Create" || method == "WriteFile") {
-				if !diskWritePos.IsValid() {
-					diskWritePos = call.Pos()
-				}
-			}
-		} else if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "MultipartForm" {
-			if !uploadPos.IsValid() {
-				uploadPos = sel.Pos()
-			}
-		}
-		return true
-	})
+	uploadPos, diskWritePos := findMultipartDiskWritePositions(file)
 	if !uploadPos.IsValid() || !diskWritePos.IsValid() {
 		return nil
 	}
@@ -723,4 +763,39 @@ func checkHandrolledFileUpload(p *contracts.Pass, rel string, file *ast.File) []
 	d.Suggestion = "store uploaded files through battery/storage (or framework/file / framework/imagefield) for MIME/size validation and signed URLs"
 	d.Evidence = map[string]string{"pattern": "multipart_to_local_disk"}
 	return []contracts.Diagnostic{d}
+}
+
+func findMultipartDiskWritePositions(file *ast.File) (uploadPos, diskWritePos token.Pos) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		if !uploadPos.IsValid() {
+			if pos, ok := multipartUploadPos(n); ok {
+				uploadPos = pos
+			}
+		}
+		if !diskWritePos.IsValid() {
+			if pos, ok := directDiskWritePos(n); ok {
+				diskWritePos = pos
+			}
+		}
+		return true
+	})
+	return uploadPos, diskWritePos
+}
+
+func multipartUploadPos(n ast.Node) (token.Pos, bool) {
+	if _, method, call, ok := selectorCall(n); ok && (method == "FormFile" || method == "ParseMultipartForm") {
+		return call.Pos(), true
+	}
+	if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "MultipartForm" {
+		return sel.Pos(), true
+	}
+	return token.NoPos, false
+}
+
+func directDiskWritePos(n ast.Node) (token.Pos, bool) {
+	recv, method, call, ok := selectorCall(n)
+	if ok && exprText(recv) == "os" && (method == "Create" || method == "WriteFile") {
+		return call.Pos(), true
+	}
+	return token.NoPos, false
 }

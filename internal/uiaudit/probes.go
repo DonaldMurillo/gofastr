@@ -27,12 +27,12 @@ import (
 type ProbeOptions struct {
 	BaseURL        string
 	Viewports      []ViewportSpec
-	Schemes        []string // default: ["light"]
+	Schemes        []string
 	Email          string
 	Password       string
 	DevCookie      *devstate.Session
 	IncludeA11y    bool
-	ProbeMutations bool // if true, also tests valid form submissions in addition to invalid/GET probes
+	ProbeMutations bool
 	ScreenshotDir  string
 	PerPageTimeout time.Duration
 	CustomRules    []DeclarativeRule
@@ -63,7 +63,6 @@ func NewProbeSession(parent context.Context, opts ProbeOptions) (*ProbeSession, 
 	}
 	s := &ProbeSession{ctx: browserCtx, cancel: cancel, opts: opts}
 
-	// Authenticate once if credentials or dev session cookie were provided.
 	if opts.DevCookie != nil {
 		if err := s.applyDevCookie(opts.DevCookie); err != nil {
 			cancel()
@@ -127,72 +126,99 @@ func (s *ProbeSession) loginWithForm(email, password string) error {
 	return nil
 }
 
-// ProbePage visits one page under one viewport and color scheme, running all Tier 0
-// composable geometry and interaction probes.
+// ProbePage visits one page under one viewport and color scheme, running all Tier 0 probes.
 func (s *ProbeSession) ProbePage(pctx PageContext, vp ViewportSpec, scheme string) (*PageSnapshot, []axetest.Violation, error) {
 	ctx, cancel := axetest.NewTabContext(s.ctx, s.opts.PerPageTimeout)
 	defer cancel()
 
+	finalURL, status, err := s.navigateAndSettle(ctx, pctx, vp, scheme)
+	if err != nil {
+		return nil, nil, err
+	}
+	if redirSnap, rerr := s.checkRedirectGuard(pctx, vp, scheme, finalURL, status); rerr != nil {
+		return redirSnap, nil, rerr
+	}
+
+	snap, err := captureLayoutSnapshot(ctx, pctx, vp, scheme, finalURL, status)
+	if err != nil {
+		return nil, nil, err
+	}
+	s.probeCustomSelectors(ctx, snap, pctx.Path, vp.Name, scheme)
+	if !vp.Mobile {
+		probeSidebarScroll(ctx, snap)
+	}
+	s.captureAndSaveScreenshot(ctx, snap, pctx.Path, vp.Name, scheme)
+	if !s.opts.DisableTaste {
+		tasteRaw, _ := evalString(ctx, jsCollectTasteTelemetry, false)
+		snap.Taste = buildTasteVector(tasteRaw, snap.ScreenshotPNG, vp.Width, vp.Height, scheme)
+	}
+	s.probeFeedbackShifts(ctx, snap)
+	return snap, s.probeA11yViolations(ctx, scheme), nil
+}
+
+func (s *ProbeSession) navigateAndSettle(ctx context.Context, pctx PageContext, vp ViewportSpec, scheme string) (string, int, error) {
 	targetURL := strings.TrimRight(s.opts.BaseURL, "/") + normalizeRoutePath(pctx.Path)
 	var vpOpts []chromedp.EmulateViewportOption
 	if vp.Mobile {
 		vpOpts = append(vpOpts, chromedp.EmulateMobile, chromedp.EmulateTouch)
 	}
-
 	if err := chromedp.Do(ctx, chromedp.EmulateViewport(int64(vp.Width), int64(vp.Height), vpOpts...)); err != nil {
-		return nil, nil, fmt.Errorf("configure viewport %s: %w", vp.Name, err)
+		return "", 0, fmt.Errorf("configure viewport %s: %w", vp.Name, err)
 	}
 	if _, err := chromedp.Call(ctx, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
 		Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: scheme}},
 	}); err != nil {
-		return nil, nil, fmt.Errorf("configure scheme %s: %w", scheme, err)
+		return "", 0, fmt.Errorf("configure scheme %s: %w", scheme, err)
 	}
-
 	resp, err := chromedp.RunResponse(ctx, chromedp.Navigate(targetURL))
 	if err != nil {
-		return nil, nil, fmt.Errorf("navigate %s: %w", pctx.Path, err)
+		return "", 0, fmt.Errorf("navigate %s: %w", pctx.Path, err)
 	}
 	if err := chromedp.Do(ctx, axetest.WaitReady(), chromedp.Sleep(150*time.Millisecond)); err != nil {
-		return nil, nil, fmt.Errorf("settle %s: %w", pctx.Path, err)
+		return "", 0, fmt.Errorf("settle %s: %w", pctx.Path, err)
 	}
-
 	finalURL, err := chromedp.Run(ctx, chromedp.Location())
 	if err != nil {
-		return nil, nil, err
+		return "", 0, err
 	}
 	status := 200
 	if resp != nil {
 		status = int(resp.Status)
 	}
-	// Guard against silent login redirects just like audit a11y.
-	if fu, err := url.Parse(finalURL); err == nil {
-		wantPath := strings.TrimRight(normalizeRoutePath(pctx.Path), "/")
-		gotPath := strings.TrimRight(normalizeRoutePath(fu.Path), "/")
-		if wantPath != gotPath {
-			if (s.opts.Email != "" || s.opts.DevCookie != nil) && isGuestAuthRoute(wantPath) {
-				// Authenticated sessions intentionally bounce guest-only auth routes to the app.
-				return nil, nil, errSkipGuestRoute
-			}
-			return &PageSnapshot{
-				Context:  pctx,
-				FinalURL: finalURL,
-				Status:   status,
-				Viewport: vp,
-				Scheme:   scheme,
-			}, nil, fmt.Errorf("redirected from %s to %s", pctx.Path, fu.Path)
-		}
-	}
+	return finalURL, status, nil
+}
 
-	// Capture initial geometry, overflow, and hierarchy telemetry.
+func (s *ProbeSession) checkRedirectGuard(pctx PageContext, vp ViewportSpec, scheme, finalURL string, status int) (*PageSnapshot, error) {
+	fu, err := url.Parse(finalURL)
+	if err != nil {
+		return nil, nil
+	}
+	wantPath := strings.TrimRight(normalizeRoutePath(pctx.Path), "/")
+	gotPath := strings.TrimRight(normalizeRoutePath(fu.Path), "/")
+	if wantPath == gotPath {
+		return nil, nil
+	}
+	if (s.opts.Email != "" || s.opts.DevCookie != nil) && isGuestAuthRoute(wantPath) {
+		return nil, errSkipGuestRoute
+	}
+	return &PageSnapshot{
+		Context:  pctx,
+		FinalURL: finalURL,
+		Status:   status,
+		Viewport: vp,
+		Scheme:   scheme,
+	}, fmt.Errorf("redirected from %s to %s", pctx.Path, fu.Path)
+}
+
+func captureLayoutSnapshot(ctx context.Context, pctx PageContext, vp ViewportSpec, scheme, finalURL string, status int) (*PageSnapshot, error) {
 	rawJSON, err := evalString(ctx, jsCollectLayoutSnapshot, false)
 	if err != nil {
-		return nil, nil, fmt.Errorf("collect layout snapshot: %w", err)
+		return nil, fmt.Errorf("collect layout snapshot: %w", err)
 	}
 	var payload jsSnapshotPayload
 	if err := json.Unmarshal([]byte(rawJSON), &payload); err != nil {
-		return nil, nil, fmt.Errorf("decode layout snapshot: %w", err)
+		return nil, fmt.Errorf("decode layout snapshot: %w", err)
 	}
-
 	snap := &PageSnapshot{
 		Context:    pctx,
 		FinalURL:   finalURL,
@@ -207,78 +233,91 @@ func (s *ProbeSession) ProbePage(pctx PageContext, vp ViewportSpec, scheme strin
 	if snap.Context.Title == "" && payload.Title != "" {
 		snap.Context.Title = payload.Title
 	}
+	return snap, nil
+}
 
-	// Probe 1b: User-defined custom CSS selector measurements (sandboxed JSON data, no JS eval).
-	if sels := collectCustomSelectors(s.opts.CustomRules, pctx.Path, vp.Name, scheme); len(sels) > 0 {
-		if jsExpr, jerr := jsProbeCustomSelectors(sels); jerr == nil {
-			if rawCustom, cerr := evalString(ctx, jsExpr, false); cerr == nil && rawCustom != "" {
-				var customMap map[string]CustomSelectorProbeResult
-				if uerr := json.Unmarshal([]byte(rawCustom), &customMap); uerr == nil {
-					snap.CustomSelectors = customMap
-				}
-			}
+func (s *ProbeSession) probeCustomSelectors(ctx context.Context, snap *PageSnapshot, route, vpName, scheme string) {
+	sels := collectCustomSelectors(s.opts.CustomRules, route, vpName, scheme)
+	if len(sels) == 0 {
+		return
+	}
+	jsExpr, err := jsProbeCustomSelectors(sels)
+	if err != nil {
+		return
+	}
+	rawCustom, err := evalString(ctx, jsExpr, false)
+	if err != nil || rawCustom == "" {
+		return
+	}
+	var customMap map[string]CustomSelectorProbeResult
+	if err := json.Unmarshal([]byte(rawCustom), &customMap); err == nil {
+		snap.CustomSelectors = customMap
+	}
+}
+
+func probeSidebarScroll(ctx context.Context, snap *PageSnapshot) {
+	sbRaw, err := evalString(ctx, jsProbeSidebarScroll, false)
+	if err == nil && sbRaw != "" {
+		var sb SidebarMeasurement
+		if err := json.Unmarshal([]byte(sbRaw), &sb); err == nil {
+			sb.NodeIdx = findNodeIndexBySelector(snap.Nodes, sb.Selector)
+			snap.Sidebar = sb
 		}
 	}
+	_, _ = evalString(ctx, `window.scrollTo(0, 0); "ok"`, false)
+}
 
-	// Probe 2: Sidebar scroll-out check (when a visible sidebar exists and viewport isn't mobile collapsed).
-	if !vp.Mobile {
-		sbRaw, err := evalString(ctx, jsProbeSidebarScroll, false)
-		if err == nil && sbRaw != "" {
-			var sb SidebarMeasurement
-			if err := json.Unmarshal([]byte(sbRaw), &sb); err == nil {
-				sb.NodeIdx = findNodeIndexBySelector(snap.Nodes, sb.Selector)
-				snap.Sidebar = sb
-			}
-		}
-		// Reset scroll to top before subsequent probes / screenshot.
-		_, _ = evalString(ctx, `window.scrollTo(0, 0); "ok"`, false)
+func (s *ProbeSession) captureAndSaveScreenshot(ctx context.Context, snap *PageSnapshot, route, vpName, scheme string) {
+	buf, err := captureViewportPNG(ctx)
+	if err != nil || len(buf) == 0 {
+		return
 	}
-
-	// Capture initial settled viewport PNG BEFORE interactive form submit probes so
-	// screenshots are never canceled mid-navigation or polluted by post-SPA focus rings.
-	if buf, err := captureViewportPNG(ctx); err == nil && len(buf) > 0 {
-		snap.ScreenshotPNG = buf
-		if s.opts.ScreenshotDir != "" {
-			if err := os.MkdirAll(s.opts.ScreenshotDir, 0o755); err == nil {
-				fname := sanitizeFilename(pctx.Path) + "_" + vp.Name + "_" + scheme + ".png"
-				full := filepath.Join(s.opts.ScreenshotDir, fname)
-				if err := os.WriteFile(full, buf, 0o644); err == nil {
-					snap.ScreenshotPath = full
-				}
-			}
-		}
+	snap.ScreenshotPNG = buf
+	if s.opts.ScreenshotDir == "" {
+		return
 	}
-
-	// Probe 2b: Tier 0.5 deterministic taste telemetry (DOM styles + OKLab/APCA + downsampled PNG pixels).
-	if !s.opts.DisableTaste {
-		tasteRaw, _ := evalString(ctx, jsCollectTasteTelemetry, false)
-		snap.Taste = buildTasteVector(tasteRaw, snap.ScreenshotPNG, vp.Width, vp.Height, scheme)
+	if err := os.MkdirAll(s.opts.ScreenshotDir, 0o700); err != nil {
+		return
 	}
+	root, err := os.OpenRoot(s.opts.ScreenshotDir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	fname := sanitizeFilename(route) + "_" + vpName + "_" + scheme + ".png"
+	if err := root.WriteFile(fname, buf, 0o600); err == nil {
+		snap.ScreenshotPath = filepath.Join(s.opts.ScreenshotDir, fname)
+	}
+}
 
-	// Probe 3: Layout shift on validation/feedback (async JS waits ~280ms after click).
+func (s *ProbeSession) probeFeedbackShifts(ctx context.Context, snap *PageSnapshot) {
 	shiftRaw, err := evalString(ctx, jsProbeFeedbackShift(s.opts.ProbeMutations), true)
-	if err == nil && shiftRaw != "" {
-		var shifts []ShiftMeasurement
-		if err := json.Unmarshal([]byte(shiftRaw), &shifts); err == nil {
-			for i := range shifts {
-				shifts[i].TriggerNodeIdx = findNodeIndexBySelector(snap.Nodes, shifts[i].TriggerSelector)
-				shifts[i].ShiftedNodeIdx = findNodeIndexBySelector(snap.Nodes, shifts[i].ShiftedSelector)
-			}
-			snap.Shifts = shifts
-		}
+	if err != nil || shiftRaw == "" {
+		return
 	}
-
-	// Optional axe-core pass on the same settled page.
-	var axeViolations []axetest.Violation
-	if s.opts.IncludeA11y {
-		if err := chromedp.Do(ctx, axetest.Prepare(scheme)); err == nil {
-			if viols, err := axetest.Scan(ctx, scheme, nil); err == nil {
-				axeViolations = viols
-			}
-		}
+	var shifts []ShiftMeasurement
+	if err := json.Unmarshal([]byte(shiftRaw), &shifts); err != nil {
+		return
 	}
+	for i := range shifts {
+		shifts[i].TriggerNodeIdx = findNodeIndexBySelector(snap.Nodes, shifts[i].TriggerSelector)
+		shifts[i].ShiftedNodeIdx = findNodeIndexBySelector(snap.Nodes, shifts[i].ShiftedSelector)
+	}
+	snap.Shifts = shifts
+}
 
-	return snap, axeViolations, nil
+func (s *ProbeSession) probeA11yViolations(ctx context.Context, scheme string) []axetest.Violation {
+	if !s.opts.IncludeA11y {
+		return nil
+	}
+	if err := chromedp.Do(ctx, axetest.Prepare(scheme)); err != nil {
+		return nil
+	}
+	viols, err := axetest.Scan(ctx, scheme, nil)
+	if err != nil {
+		return nil
+	}
+	return viols
 }
 
 func evalString(ctx context.Context, expr string, awaitPromise bool) (string, error) {
@@ -361,17 +400,17 @@ type jsSnapshotPayload struct {
 	Hierarchy HierarchyMeasurement `json:"hierarchy"`
 }
 
-// EvaluateTier0Invariants checks deterministic Pass-1 browser-geometry invariants
-// with GoFastr's default thresholds.
+// EvaluateTier0Invariants checks deterministic Pass-1 geometry invariants with default thresholds.
 func EvaluateTier0Invariants(snap *PageSnapshot, mask *NodeMask) []AuditFinding {
 	return EvaluateTier0InvariantsWithConfig(snap, mask, AuditThresholds{})
 }
 
-// EvaluateTier0InvariantsWithConfig checks deterministic Pass-1 browser-geometry
-// invariants using optional project threshold overrides.
+type tier0Adder func(ruleID, slot string, sev Severity, summary string)
+
+// EvaluateTier0InvariantsWithConfig checks Pass-1 geometry invariants with optional threshold overrides.
 func EvaluateTier0InvariantsWithConfig(snap *PageSnapshot, mask *NodeMask, thresholds AuditThresholds) []AuditFinding {
 	var out []AuditFinding
-	add := func(ruleID string, slot string, sev Severity, summary string) {
+	add := func(ruleID, slot string, sev Severity, summary string) {
 		parsed := ParsedAuditOutput{
 			Tag: TagIssue,
 			Issues: []ParsedIssue{{
@@ -386,126 +425,92 @@ func EvaluateTier0InvariantsWithConfig(snap *PageSnapshot, mask *NodeMask, thres
 		}
 	}
 
-	// 1. Horizontal overflow (> 1px tolerance for subpixel rounding)
+	evalTier0CoreInvariants(snap, mask, thresholds, add)
+	evalTier0LayoutInvariants(snap, mask, thresholds, add)
+	evalTier0MobileAndMediaInvariants(snap, mask, add)
+	return out
+}
+
+func evalTier0CoreInvariants(snap *PageSnapshot, mask *NodeMask, thresholds AuditThresholds, add tier0Adder) {
 	if snap.Overflow.OverflowPx > 1 {
-		slot := mask.IndexToSlot[snap.Overflow.OffenderIdx]
-		add(RuleHorizontalOverflow, slot, SeverityHigh,
+		add(RuleHorizontalOverflow, mask.IndexToSlot[snap.Overflow.OffenderIdx], SeverityHigh,
 			fmt.Sprintf("Page overflows horizontally by %.0fpx on %s (%dx%d)",
 				math.Round(snap.Overflow.OverflowPx), snap.Viewport.Name, snap.Viewport.Width, snap.Viewport.Height))
 	}
-
-	// 2. Sidebar scrolls out of view on desktop dashboards/docs
 	if snap.Sidebar.Present && snap.Sidebar.ScrolledOutOfView {
-		slot := mask.IndexToSlot[snap.Sidebar.NodeIdx]
-		add(RuleSidebarScrollOut, slot, SeverityHigh,
+		add(RuleSidebarScrollOut, mask.IndexToSlot[snap.Sidebar.NodeIdx], SeverityHigh,
 			"Sidebar scrolls out of view when scrolling main content")
 	}
-
-	// 3. Unexpected layout shift on form validation / status feedback
 	for _, sh := range snap.Shifts {
 		if sh.MaxShiftPx >= 8 || sh.CLSScore >= 0.05 {
-			slot := mask.IndexToSlot[sh.ShiftedNodeIdx]
-			add(RuleLayoutShiftFeedback, slot, SeverityHigh,
+			add(RuleLayoutShiftFeedback, mask.IndexToSlot[sh.ShiftedNodeIdx], SeverityHigh,
 				fmt.Sprintf("Feedback after %s shifts page layout by %.0fpx (CLS %.3f)", sh.ActionKind, sh.MaxShiftPx, sh.CLSScore))
 			break
 		}
 	}
-
-	// 4. Severe unambiguous filter/search stacking bloat (Tier 0 hard threshold;
-	// borderline 0.28..0.44 / 2..3 bands are intentionally left for S1 / Pass 2!)
 	h := snap.Hierarchy
 	if snap.Context.PageKind != "form" && h.HasDataDisplay && h.ControlBandsAbove >= 3 && h.ControlsFoldRatio >= thresholds.maxControlsFoldRatio() {
-		slot := mask.IndexToSlot[h.FilterContainerIdx]
-		add(RuleFilterChromeBloat, slot, SeverityHigh,
+		add(RuleFilterChromeBloat, mask.IndexToSlot[h.FilterContainerIdx], SeverityHigh,
 			fmt.Sprintf("Search/button/filter controls stack across %d rows and eat %.0f%% of the viewport before content",
 				h.ControlBandsAbove, h.ControlsFoldRatio*100))
 	}
+}
 
-	// 5. Orphan inline control wrap (search input + button splitting onto 2 lines)
+func evalTier0LayoutInvariants(snap *PageSnapshot, mask *NodeMask, thresholds AuditThresholds, add tier0Adder) {
+	h := snap.Hierarchy
 	if h.OrphanWrapCount > 0 {
-		slot := mask.IndexToSlot[h.FirstOrphanIdx]
-		add(RuleOrphanControlWrap, slot, SeverityMedium,
+		add(RuleOrphanControlWrap, mask.IndexToSlot[h.FirstOrphanIdx], SeverityMedium,
 			"Inline input and action button wrap onto separate lines")
 	}
-
-	// 6. Crushed text column (<64px wide vertical ribbon with height > 2.4x width)
 	if h.CrushedTextCount > 0 {
-		slot := mask.IndexToSlot[h.FirstCrushedTextIdx]
-		add(RuleCrushedTextColumn, slot, SeverityHigh,
+		add(RuleCrushedTextColumn, mask.IndexToSlot[h.FirstCrushedTextIdx], SeverityHigh,
 			fmt.Sprintf("%d text column/cell(s) crushed into a narrow vertical ribbon", h.CrushedTextCount))
 	}
-
-	// 7. Element occlusion (overlapping card/header/row siblings or initial stuck-open overlay covering <main>)
 	if h.OcclusionCount > 0 || h.OverlayCoverageRatio >= 0.12 {
-		slot := mask.IndexToSlot[h.FirstOcclusionIdx]
 		msg := fmt.Sprintf("%d visible element pair(s) overlap inside a card, header, or row", h.OcclusionCount)
 		if h.OverlayCoverageRatio >= 0.12 {
 			msg = fmt.Sprintf("Open popover/overlay covers %.0f%% of <main> on initial load", h.OverlayCoverageRatio*100)
 		}
-		add(RuleElementOcclusion, slot, SeverityHigh, msg)
+		add(RuleElementOcclusion, mask.IndexToSlot[h.FirstOcclusionIdx], SeverityHigh, msg)
 	}
-
-	// 8. Squeezed toolbar search/text input (<115px wide beside sibling controls)
 	if h.SqueezedInputCount > 0 {
-		slot := mask.IndexToSlot[h.FirstSqueezedInputIdx]
-		add(RuleSqueezedInput, slot, SeverityMedium,
+		add(RuleSqueezedInput, mask.IndexToSlot[h.FirstSqueezedInputIdx], SeverityMedium,
 			"Toolbar text or search input is squeezed below 115px beside sibling controls")
 	}
-
-	// 9. Table horizontal clip hiding row actions or overflowing wide wrapper
-	tableClipMinVP := thresholds.tableClipMinViewport()
-	if snap.Viewport.Width >= tableClipMinVP && h.DesktopTableClipPx >= 24 && (h.DesktopTableClipActs || h.DesktopTableClipPx >= 180) {
-		slot := mask.IndexToSlot[h.DesktopTableClipIdx]
-		add(RuleDesktopTableClip, slot, SeverityMedium,
+	if snap.Viewport.Width >= thresholds.tableClipMinViewport() && h.DesktopTableClipPx >= 24 && (h.DesktopTableClipActs || h.DesktopTableClipPx >= 180) {
+		add(RuleDesktopTableClip, mask.IndexToSlot[h.DesktopTableClipIdx], SeverityMedium,
 			fmt.Sprintf("Table overflows scroll wrapper by %.0fpx on %s (actions_clipped=%t)", h.DesktopTableClipPx, snap.Viewport.Name, h.DesktopTableClipActs))
 	}
-
-	// 10. Clipped heading, breadcrumb, or detail value
 	if h.TextClipCount > 0 {
-		slot := mask.IndexToSlot[h.FirstTextClipIdx]
-		add(RuleTextTruncationClip, slot, SeverityLow,
+		add(RuleTextTruncationClip, mask.IndexToSlot[h.FirstTextClipIdx], SeverityLow,
 			fmt.Sprintf("%d heading, breadcrumb, or detail value(s) clipped horizontally", h.TextClipCount))
 	}
-
-	// 11. Mobile iOS Safari auto-zoom (< 16px input font-size)
-	if snap.Viewport.Mobile && h.IOSZoomInputCount > 0 {
-		slot := mask.IndexToSlot[h.FirstIOSZoomIdx]
-		add(RuleIOSInputZoom, slot, SeverityMedium,
-			"Input font-size is below 16px on mobile and triggers iOS Safari auto-zoom")
-	}
-
-	// 12. Mobile tiny touch targets (< 32px hard fail on phone)
-	if snap.Viewport.Mobile && h.TinyTouchTargetCount > 0 {
-		slot := mask.IndexToSlot[h.FirstTinyTargetIdx]
-		add(RuleTouchTargetTooSmall, slot, SeverityLow,
-			"Interactive control touch target is smaller than 36px on mobile")
-	}
-
-	// 13. Header nav link multi-line wrap or narrow top-bar 3+ row bloat
-	if h.HeaderWrapCount > 0 {
-		slot := mask.IndexToSlot[h.FirstHeaderWrapIdx]
-		add(RuleHeaderWrapBloat, slot, SeverityMedium,
-			fmt.Sprintf("%d top navigation/header control(s) wrapped onto multiple lines or stacked into >=3 rows", h.HeaderWrapCount))
-	}
-
-	// 14. Sibling card grid media vertical stagger (cover art misaligned across row)
-	if h.CardMediaStaggerCount > 0 {
-		slot := mask.IndexToSlot[h.FirstCardMediaStaggerIdx]
-		add(RuleCardMediaMisaligned, slot, SeverityLow,
-			fmt.Sprintf("%d card grid row(s) stagger cover/media images vertically by >=14px", h.CardMediaStaggerCount))
-	}
-
-	// 15. Broken visible <img> assets (failed to load / naturalWidth === 0)
-	if h.BrokenMediaCount > 0 {
-		slot := mask.IndexToSlot[h.FirstBrokenMediaIdx]
-		add(RuleBrokenMedia, slot, SeverityHigh,
-			fmt.Sprintf("%d visible <img> element(s) failed to load", h.BrokenMediaCount))
-	}
-
-	return out
 }
 
-// Keep unused cdp import cleanly referenced if needed by build tags.
+func evalTier0MobileAndMediaInvariants(snap *PageSnapshot, mask *NodeMask, add tier0Adder) {
+	h := snap.Hierarchy
+	if snap.Viewport.Mobile && h.IOSZoomInputCount > 0 {
+		add(RuleIOSInputZoom, mask.IndexToSlot[h.FirstIOSZoomIdx], SeverityMedium,
+			"Input font-size is below 16px on mobile and triggers iOS Safari auto-zoom")
+	}
+	if snap.Viewport.Mobile && h.TinyTouchTargetCount > 0 {
+		add(RuleTouchTargetTooSmall, mask.IndexToSlot[h.FirstTinyTargetIdx], SeverityLow,
+			"Interactive control touch target is smaller than 36px on mobile")
+	}
+	if h.HeaderWrapCount > 0 {
+		add(RuleHeaderWrapBloat, mask.IndexToSlot[h.FirstHeaderWrapIdx], SeverityMedium,
+			fmt.Sprintf("%d top navigation/header control(s) wrapped onto multiple lines or stacked into >=3 rows", h.HeaderWrapCount))
+	}
+	if h.CardMediaStaggerCount > 0 {
+		add(RuleCardMediaMisaligned, mask.IndexToSlot[h.FirstCardMediaStaggerIdx], SeverityLow,
+			fmt.Sprintf("%d card grid row(s) stagger cover/media images vertically by >=14px", h.CardMediaStaggerCount))
+	}
+	if h.BrokenMediaCount > 0 {
+		add(RuleBrokenMedia, mask.IndexToSlot[h.FirstBrokenMediaIdx], SeverityHigh,
+			fmt.Sprintf("%d visible <img> element(s) failed to load", h.BrokenMediaCount))
+	}
+}
+
 var _ = cdp.NodeID(0)
 
 const jsCollectLayoutSnapshot = `(() => {
@@ -591,7 +596,6 @@ const jsCollectLayoutSnapshot = `(() => {
     const cs = getComputedStyle(el);
     if (!isVisible(el, rect, cs)) continue;
     const kind = classifyNode(el, rect, cs);
-    // Keep nodes reasonably bounded while preserving all structural & form controls.
     if (nodes.length >= 160 && !['sidebar','header','nav','main','table','form','search','filter','button','input','select'].includes(kind)) {
       continue;
     }
@@ -619,7 +623,6 @@ const jsCollectLayoutSnapshot = `(() => {
     });
   }
 
-  // Find worst horizontal overflow offender across ALL elements if overflowPx > 1.
   let offenderIdx = -1;
   let offenderSel = '';
   let offenderRight = vw;
@@ -657,7 +660,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // Helper to register an extra DOM element into nodes if not already indexed.
   function ensureNodeIdx(el, fallbackKind) {
     if (!el) return -1;
     if (elToIdx.has(el)) return elToIdx.get(el);
@@ -687,7 +689,6 @@ const jsCollectLayoutSnapshot = `(() => {
     return idx;
   }
 
-  // Hierarchy telemetry: locate primary data display and controls stacked above it.
   let headerHeight = 0;
   let primaryIdx = -1;
   let primaryTop = vh;
@@ -708,8 +709,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // Also detect repeated card-grid data displays (e.g. product catalogs, course grids, ticket feeds),
-  // excluding KPI summary strips (StatStrip / MetricBand) and page layout wrappers (ui.Stack containing toolbar/table).
   const filterToolbarEl = document.querySelector('[data-cui-comp="ui-filter-toolbar"], [role="search"]');
   const filterToolbarBottom = filterToolbarEl ? filterToolbarEl.getBoundingClientRect().bottom : 0;
   const gridCandidates = Array.from(document.querySelectorAll('main div, main section, [data-cui-comp="ui-gallery"], .fui-grid, .fui-gallery'));
@@ -718,7 +717,6 @@ const jsCollectLayoutSnapshot = `(() => {
         el.closest('[data-cui-comp="ui-stat-strip"], [data-cui-comp="ui-metric-band"], [class*="stat-strip"], [class*="metric-band"]')) {
       continue;
     }
-    // Never treat an outer page wrapper that contains the filter toolbar, a page header, or a table as a card grid.
     if (filterToolbarEl && (el === filterToolbarEl || el.contains(filterToolbarEl))) continue;
     if (el.querySelector('table, [data-cui-comp="ui-data-table"], [data-cui-comp="ui-filter-toolbar"], [data-cui-comp="ui-page-header"], [role="search"]')) continue;
     const r = el.getBoundingClientRect();
@@ -726,7 +724,6 @@ const jsCollectLayoutSnapshot = `(() => {
     if (!isVisible(el, r, cs)) continue;
     if (r.width < vw * 0.45 || r.height < 120) continue;
     if (cs.display !== 'grid' && cs.display !== 'flex') continue;
-    // Never let a KPI/summary card row sitting above a FilterToolbar steal primaryTop from the real data below it.
     if (filterToolbarBottom > 0 && r.bottom <= filterToolbarBottom + 16) continue;
     const cardKids = Array.from(el.children).filter(c => {
       const cr = c.getBoundingClientRect();
@@ -758,8 +755,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // Collect interactive search/filter/action controls located inside main content flow above primary data display.
-  // Exclude nav/header/footer/popovers/charts/POST-forms; allow filter <aside> only when stacked vertically above content on mobile.
   function isExcludedControl(el) {
     if (!el) return true;
     if (el.closest('nav, header, footer, [role="navigation"], [data-cui-sidebar], [role="menu"], [role="dialog"], [aria-hidden="true"], [class*="dropmenu"], [class*="heatmap"], [class*="chart"], svg')) {
@@ -808,7 +803,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // Cluster controls above primary data display into vertical Y bands (12px tolerance).
   const bands = [];
   let minCtrlY = Infinity;
   let maxCtrlBottom = 0;
@@ -831,7 +825,6 @@ const jsCollectLayoutSnapshot = `(() => {
   const controlsHeightPx = maxCtrlBottom > minCtrlY ? (maxCtrlBottom - minCtrlY) : 0;
   const controlsFoldRatio = vh > 0 ? Math.min(1, controlsHeightPx / vh) : 0;
 
-  // Orphan inline wrap detection: input + adjacent submit/button inside the same flex/form row wrapping onto a second line.
   let orphanWrapCount = 0;
   let firstOrphanIdx = -1;
   for (const form of document.querySelectorAll('form, [role="search"], [class*="toolbar"], [class*="search"]')) {
@@ -855,7 +848,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // Crushed text column detector: horizontal text squeezed into <= 64px vertical ribbon (e.g. D/u/p/l/i/c/a/t/e or Ele/vat/ed).
   let crushedTextCount = 0;
   let firstCrushedTextIdx = -1;
   const crushedEls = [];
@@ -877,8 +869,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // Element occlusion detector:
-  // (A) Stuck-open initial popover/dropdown covering >12% of <main> before interaction.
   let occlusionCount = 0;
   let firstOcclusionIdx = -1;
   let overlayCoverageRatio = 0;
@@ -908,7 +898,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // (B) Visible non-ancestor sibling overlap (>20% of smaller box) inside cards, headers, or table rows.
   for (const box of document.querySelectorAll('.fui-card, [data-cui-comp="ui-card"], .fui-page-header')) {
     const br = box.getBoundingClientRect();
     const bcs = getComputedStyle(box);
@@ -938,8 +927,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // (C) Range-based text-box collision detection inside DetailList rows (dt vs dd) and MetricBand/StatCard items
-  // (catches plain text overflowing left onto a label or right into an adjacent grid column at tablet widths).
   function textRangeRect(el) {
     if (!el) return null;
     const range = document.createRange();
@@ -974,9 +961,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // Header & top-bar wrap bloat detector:
-  // (1) At desktop/tablet (vw >= 768), horizontal nav links or header CTAs must not wrap onto >= 2 lines.
-  // (2) At phone/narrow (vw <= 480), top utility bars/headers must not wrap into >= 3 vertical rows (>135px tall).
   let headerWrapCount = 0;
   let firstHeaderWrapIdx = -1;
   if (vw >= 768) {
@@ -1019,7 +1003,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // Squeezed toolbar input detector: text/search input < 115px wide beside sibling controls on the same horizontal row.
   let squeezedInputCount = 0;
   let firstSqueezedInputIdx = -1;
   for (const inp of document.querySelectorAll('form input, [role="search"] input, [class*="toolbar"] input')) {
@@ -1046,7 +1029,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // Table horizontal clip detector (measured at vw >= 640; Go threshold defaults to 1024 and can be lowered to 768).
   let desktopTableClipPx = 0;
   let desktopTableClipIdx = -1;
   let desktopTableClipActs = false;
@@ -1079,7 +1061,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // Text truncation clip detector for headings, breadcrumbs, and detail values.
   let textClipCount = 0;
   let firstTextClipIdx = -1;
   for (const el of document.querySelectorAll('main h1, main h2, .fui-breadcrumbs a, .fui-breadcrumbs span, .fui-detail-list dd')) {
@@ -1094,7 +1075,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // Mobile touch target & iOS auto-zoom checks.
   let tinyTouchCount = 0;
   let firstTinyIdx = -1;
   let iosZoomCount = 0;
@@ -1116,7 +1096,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // 14. Sibling card grid media vertical stagger (same horizontal card row, media tops differ by >=14px).
   let cardMediaStaggerCount = 0;
   let firstCardMediaStaggerIdx = -1;
   const cardsByParent = new Map();
@@ -1161,7 +1140,6 @@ const jsCollectLayoutSnapshot = `(() => {
     }
   }
 
-  // 15. Broken visible <img> elements (complete && naturalWidth === 0, excluding intentional lazy off-screen placeholders).
   let brokenMediaCount = 0;
   let firstBrokenMediaIdx = -1;
   for (const img of Array.from(document.querySelectorAll('img'))) {
@@ -1242,7 +1220,6 @@ const jsProbeSidebarScroll = `(() => {
     return tag;
   }
 
-  // Locate a dashboard/app sidebar: aside, [role="complementary"], [data-cui-sidebar], or tall narrow left/right nav.
   const candidates = Array.from(document.querySelectorAll('aside, [role="complementary"], [data-cui-sidebar], nav[class*="sidebar"], div[class*="sidebar"]'));
   let sidebar = null;
   for (const el of candidates) {
@@ -1260,7 +1237,6 @@ const jsProbeSidebarScroll = `(() => {
 
   const cs = getComputedStyle(sidebar);
   const initRect = sidebar.getBoundingClientRect();
-  // Check if main content scrolls independently inside an overflow container rather than window scroll.
   const mainEl = document.querySelector('main, [role="main"]');
   let independentScroller = false;
   if (mainEl) {
@@ -1346,8 +1322,6 @@ func jsProbeFeedbackShift(allowMutations bool) string {
     return false;
   }
 
-  // Scroll-adjusted coordinates (summing window + any inner scrolling ancestors) so
-  // browser scroll-to-invalid-input inside app shells never masquerades as layout shift.
   function scrollAdjustedPos(el) {
     const r = el.getBoundingClientRect();
     let sx = window.scrollX || 0;
@@ -1384,13 +1358,10 @@ func jsProbeFeedbackShift(allowMutations bool) string {
       });
   }
 
-  // Test up to 2 forms safely without navigating away from the document.
   for (const form of forms.slice(0, 2)) {
     const method = (form.getAttribute('method') || 'get').toLowerCase();
     const submitBtn = form.querySelector('button[type="submit"], input[type="submit"], button:not([type="button"]):not([type="reset"])');
     if (!submitBtn) continue;
-    // Never submit non-GET (POST/PUT/PATCH/DELETE) forms unless the caller
-    // explicitly opted into mutation probing (--probe-mutations / ProbeMutations=true).
     if (method !== 'get' && !allowMutations) continue;
     const requiredInputs = Array.from(form.querySelectorAll('input[required], textarea[required], select[required]'));
 
@@ -1416,9 +1387,6 @@ func jsProbeFeedbackShift(allowMutations bool) string {
         inp.value = '';
       }
     }
-    // When ProbeMutations is explicitly enabled, temporarily bypass native HTML5
-    // constraint tooltips on GoFastr POST forms so server-side 422 validation
-    // feedback layout shifts are exercised and measured.
     const prevNoValidate = form.noValidate;
     const bypassNative = allowMutations && method === 'post' && requiredInputs.length > 0 && (form.hasAttribute('data-cui-action') || form.hasAttribute('data-cui-island') || form.hasAttribute('data-cui-nav'));
     if (bypassNative) form.noValidate = true;

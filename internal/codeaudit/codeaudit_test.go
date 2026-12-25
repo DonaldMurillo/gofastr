@@ -34,6 +34,33 @@ func writeAppTree(t *testing.T, files map[string]string) string {
 	return dir
 }
 
+func hasCodeFinding(list []CodeFinding, id string) bool {
+	for _, f := range list {
+		if f.RuleID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func assertAuditContainsAll(t *testing.T, list []CodeFinding, ruleIDs []string) {
+	t.Helper()
+	for _, want := range ruleIDs {
+		if !hasCodeFinding(list, want) {
+			t.Errorf("expected %s in AuditFindings; got %+v", want, list)
+		}
+	}
+}
+
+func assertNoFindingSummaryContains(t *testing.T, list []CodeFinding, substr string) {
+	t.Helper()
+	for _, f := range list {
+		if strings.Contains(f.Summary, substr) {
+			t.Errorf("false positive on %s: %+v", substr, f)
+		}
+	}
+}
+
 func TestRunSeparatesVerifyAndAuditLanesAndSupportsMoveBetweenThem(t *testing.T) {
 	dir := writeAppTree(t, map[string]string{
 		"main.go": `package main
@@ -65,46 +92,22 @@ func wire(app *framework.App, r *router.Router, db *sql.DB, mgr *auth.Manager) {
 `,
 	})
 
-	// 1. Default run: GOFASTR1905 (tenant middleware missing) lands in blocking verify lane;
-	// GOFASTR2007/2009/1111 + Tier 1 S1 (unguarded /customers, unscoped SQL) land in advisory audit lane.
 	g, err := Run(context.Background(), RunConfig{Root: dir})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if !g.HasBlockingFailures() {
-		t.Fatalf("expected blocking verify finding (GOFASTR1905), got %+v", g.VerifyFindings)
-	}
-
-	hasIn := func(list []CodeFinding, id string) bool {
-		for _, f := range list {
-			if f.RuleID == id {
-				return true
-			}
-		}
-		return false
-	}
-	if !hasIn(g.VerifyFindings, contracts.RuleTenantMisconfigured) {
+	if !g.HasBlockingFailures() || !hasCodeFinding(g.VerifyFindings, contracts.RuleTenantMisconfigured) {
 		t.Fatalf("expected %s in VerifyFindings, got %+v", contracts.RuleTenantMisconfigured, g.VerifyFindings)
 	}
-	for _, wantAudit := range []string{
+	assertAuditContainsAll(t, g.AuditFindings, []string{
 		contracts.RuleHandrolledHTMLPage,
 		contracts.RuleHandrolledMiddleware,
 		contracts.RuleMissingTests,
 		"code.s1.unguarded_private_get",
 		"code.s1.unscoped_tenant_query",
-	} {
-		if !hasIn(g.AuditFindings, wantAudit) {
-			t.Errorf("expected %s in AuditFindings; got %+v", wantAudit, g.AuditFindings)
-		}
-	}
-	// /pricing is clearly public and must NOT be flagged as private or escalated.
-	for _, f := range g.AuditFindings {
-		if strings.Contains(f.Summary, "/pricing") {
-			t.Errorf("false positive on public route /pricing: %+v", f)
-		}
-	}
+	})
+	assertNoFindingSummaryContains(t, g.AuditFindings, "/pricing")
 
-	// 2. Seamless lane movement: promote GOFASTR2007 to verify, demote GOFASTR1905 to audit.
 	moved, err := Run(context.Background(), RunConfig{
 		Root:    dir,
 		Promote: []string{contracts.RuleHandrolledHTMLPage},
@@ -113,10 +116,10 @@ func wire(app *framework.App, r *router.Router, db *sql.DB, mgr *auth.Manager) {
 	if err != nil {
 		t.Fatalf("Run with promote/demote: %v", err)
 	}
-	if !hasIn(moved.VerifyFindings, contracts.RuleHandrolledHTMLPage) {
+	if !hasCodeFinding(moved.VerifyFindings, contracts.RuleHandrolledHTMLPage) {
 		t.Fatalf("expected promoted GOFASTR2007 in VerifyFindings")
 	}
-	if hasIn(moved.VerifyFindings, contracts.RuleTenantMisconfigured) || !hasIn(moved.AuditFindings, contracts.RuleTenantMisconfigured) {
+	if hasCodeFinding(moved.VerifyFindings, contracts.RuleTenantMisconfigured) || !hasCodeFinding(moved.AuditFindings, contracts.RuleTenantMisconfigured) {
 		t.Fatalf("expected demoted GOFASTR1905 moved from VerifyFindings to AuditFindings")
 	}
 
@@ -166,15 +169,9 @@ func Mount(r *router.Router) {
 	if err != nil {
 		t.Fatalf("Run with code_audit YAML: %v", err)
 	}
-	foundProtected, foundTests, foundPattern := false, false, false
-	for _, f := range g.VerifyFindings {
-		if f.RuleID == "custom.protected_route_prefix" {
-			foundProtected = true
-		}
-		if f.RuleID == "custom.require_tests_for" {
-			foundTests = true
-		}
-	}
+	foundProtected := hasCodeFinding(g.VerifyFindings, "custom.protected_route_prefix")
+	foundTests := hasCodeFinding(g.VerifyFindings, "custom.require_tests_for")
+	foundPattern := false
 	for _, f := range g.AuditFindings {
 		if f.RuleID == "team.no_fmt_println" && f.Advisory {
 			foundPattern = true
@@ -184,8 +181,6 @@ func Mount(r *router.Router) {
 		t.Fatalf("missing expected custom findings: protected=%t tests=%t pattern=%t (verify=%+v audit=%+v)",
 			foundProtected, foundTests, foundPattern, g.VerifyFindings, g.AuditFindings)
 	}
-
-	// Unknown key rejected strictly.
 	if _, err := ParseConfigYAML("bad.yml", []byte("code_audit:\n  mystery_key: true\n")); err == nil {
 		t.Fatalf("expected unknown key in code_audit YAML to fail")
 	}
@@ -205,7 +200,6 @@ import (
 
 func wire(app *framework.App, r *router.Router, mgr *auth.Manager) {
 	app.Use(auth.SessionMiddleware(mgr))
-	// Borderline route (/reports): p_private sits in [0.45, 0.78) -> ESCALATE!
 	r.Get("/reports", func(w http.ResponseWriter, req *http.Request) {})
 }
 `,
@@ -215,7 +209,6 @@ func TestReports(t *testing.T) {}
 `,
 	})
 
-	// Without BYO-LLM -> surfaces honest ESCALATE.
 	gEsc, err := Run(context.Background(), RunConfig{Root: dir})
 	if err != nil {
 		t.Fatalf("Run without LLM: %v", err)
@@ -225,7 +218,6 @@ func TestReports(t *testing.T) {}
 	}
 	realSlot := gEsc.Escalations[0].Slot
 
-	// Mock Tier 2 BYO-LLM returning 1 valid RECIPE + 1 hallucinated slot + 1 unknown recipe.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []map[string]any{{

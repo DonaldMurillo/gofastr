@@ -220,9 +220,6 @@ func recordSummaryCSS(t style.Theme) string {
 		Rule(".fui-record-summary__footer-copy").Set("min-inline-size", "0", "color", "var(--color-text-muted, currentColor)").End().
 		Rule(".fui-record-summary__actions").Set("display", "flex", "flex-wrap", "wrap", "align-items", "center", "gap", "var(--spacing-md, 8px)", "inline-size", "fit-content", "max-inline-size", "100%").End().
 		Rule(":where(& .fui-record-summary__actions) > [data-cui-comp=\"ui-layout\"]").Set("max-inline-size", "100%").End().
-		Container("", "(max-width: 44rem)", func(s *style.ComponentSheet) {
-			stackRecordSummary(s, "100%")
-		}).
 		Container("", "(max-width: 36rem)", func(s *style.ComponentSheet) {
 			stackRecordSummary(s, "100%")
 		}).
@@ -273,7 +270,7 @@ func metricBandCSS(t style.Theme) string {
 		Rule(".fui-metric-band__label").Set("order", "2", "min-inline-size", "0", "overflow-wrap", "anywhere", "font-size", "var(--text-xs, 0.75rem)", "font-weight", "{font-weight.medium}", "color", "var(--color-text-muted, currentColor)").End().
 		Rule(".fui-metric-band__value").Set("order", "1", "margin", "0", "min-inline-size", "0", "overflow-wrap", "anywhere", "font-size", "var(--text-lg, 1.125rem)", "font-weight", "{font-weight.semibold}", "font-variant-numeric", "tabular-nums", "color", "var(--color-text, currentColor)").End().
 		Rule(".fui-metric-band__hint").Set("order", "3", "margin", "0", "min-inline-size", "0", "overflow-wrap", "anywhere", "font-size", "var(--text-xs, 0.75rem)", "color", "var(--color-text-muted, currentColor)").End().
-		Container("", "(min-width: 32.01rem) and (max-width: 46rem)", stackMetricBandTablet).
+		Container("", "(min-width: 32.01rem) and (max-width: 40rem)", stackMetricBandTablet).
 		Container("", "(min-width: 32.01rem) and (max-width: 38rem)", func(s *style.ComponentSheet) {
 			s.Rule("&.fui-metric-band--4").Set("grid-template-columns", "repeat(2, minmax(0, 1fr))").End()
 			s.Rule("&.fui-metric-band--4 .fui-metric-band__item").Set("border-inline-start", "0", "border-block-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()

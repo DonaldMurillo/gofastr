@@ -88,13 +88,60 @@ func TestComputeAPCALcAndOKLabSurfaceSeparation(t *testing.T) {
 	}
 }
 
+func hasRuleFinding(findings []AuditFinding, ruleID string) bool {
+	for _, f := range findings {
+		if f.RuleID == ruleID {
+			return true
+		}
+	}
+	return false
+}
+
+func testCleanTasteVec(hbr, ws, gini float64) *TasteVector {
+	return &TasteVector{
+		HasDOMTelemetry:          true,
+		HasPixelTelemetry:        true,
+		HeadingBodyRatio:         hbr,
+		HeadingWeightDelta:       300,
+		DistinctFontSizes:        4,
+		DistinctFontFamilies:     1,
+		MaxProseCharsPerLine:     64,
+		WhitespaceRatioAboveFold: ws,
+		MaxNestedCardDepth:       1,
+		SobelEdgeGini:            gini,
+		MinEffectiveSurfaceSep:   0.09,
+		MinBodyAPCALc:            90,
+		AboveFoldPrimaryCTACount: 1,
+	}
+}
+
+func testSlopTasteVec(hbr, ws float64, ctas int) *TasteVector {
+	return &TasteVector{
+		HasDOMTelemetry:          true,
+		HasPixelTelemetry:        true,
+		HeadingBodyRatio:         hbr,
+		HeadingWeightDelta:       0,
+		DistinctFontSizes:        11,
+		DistinctFontFamilies:     4,
+		MaxProseCharsPerLine:     120,
+		WhitespaceRatioAboveFold: ws,
+		MaxNestedCardDepth:       3,
+		SobelEdgeGini:            0.05,
+		MinEffectiveSurfaceSep:   0.005,
+		WeakSurfaceSepCount:      3,
+		MinBodyAPCALc:            32,
+		NearMissXAlignCount:      6,
+		AboveFoldPrimaryCTACount: ctas,
+		TemplateTrifecta:         true,
+		GradientHeroNoArtifact:   true,
+	}
+}
+
 func TestAnalyzeScreenshotPixelsMasksMediaAndRespectsBrutalPreset(t *testing.T) {
-	// Dark canvas with a bright white box at x=[200..600], y=[100..400].
 	darkPNG := makeTestPNG(t, 800, 600, color.RGBA{9, 9, 11, 255}, func(img *image.RGBA) {
 		draw.Draw(img, image.Rect(200, 100, 600, 400), &image.Uniform{C: color.RGBA{255, 255, 255, 255}}, image.Point{}, draw.Src)
 	})
 
-	// Without media mask -> catches un-themed bright island!
 	unmasked, err := AnalyzeScreenshotPixels(darkPNG, 800, 600, "dark", "", nil)
 	if err != nil {
 		t.Fatalf("AnalyzeScreenshotPixels unmasked: %v", err)
@@ -103,7 +150,6 @@ func TestAnalyzeScreenshotPixelsMasksMediaAndRespectsBrutalPreset(t *testing.T) 
 		t.Fatalf("expected unmasked dark bright island >= 0.20, got %.3f", unmasked.DarkBrightIslandRatio)
 	}
 
-	// With media mask covering the <img> box -> DarkBrightIslandRatio drops to 0 (False-positive guard #4)!
 	masked, err := AnalyzeScreenshotPixels(darkPNG, 800, 600, "dark", "", []TasteMediaMask{
 		{X: 195, Y: 95, Width: 410, Height: 310, Kind: "media"},
 	})
@@ -114,8 +160,6 @@ func TestAnalyzeScreenshotPixelsMasksMediaAndRespectsBrutalPreset(t *testing.T) 
 		t.Fatalf("masked media polluted DarkBrightIslandRatio: got %.3f", masked.DarkBrightIslandRatio)
 	}
 
-	// False-positive guard #2: theme.Brutal() bold #FFD60A accent block (~30% chrome) passes `brutal`
-	// preset chroma budget (<= 0.45) while `swiss-editorial` (<= 0.12) flags excessive chrome chroma.
 	brutalPNG := makeTestPNG(t, 800, 600, color.RGBA{255, 255, 255, 255}, func(img *image.RGBA) {
 		draw.Draw(img, image.Rect(40, 40, 760, 240), &image.Uniform{C: color.RGBA{255, 214, 10, 255}}, image.Point{}, draw.Src)
 	})
@@ -141,23 +185,14 @@ func TestAnalyzeScreenshotPixelsMasksMediaAndRespectsBrutalPreset(t *testing.T) 
 	brutalProf, _ := BuiltinTasteProfile("brutal")
 	swissProf, _ := BuiltinTasteProfile("swiss-editorial")
 	_, brutalFindings := EvaluateTasteProfile(snap, nil, brutalProf, nil)
-	for _, f := range brutalFindings {
-		if f.RuleID == "taste.excessive_chrome_chroma" {
-			t.Fatalf("brutal preset falsely flagged theme.Brutal() chroma share %.3f", brutalPx.ChromeChromaShare)
-		}
+	if hasRuleFinding(brutalFindings, "taste.excessive_chrome_chroma") {
+		t.Fatalf("brutal preset falsely flagged theme.Brutal() chroma share %.3f", brutalPx.ChromeChromaShare)
 	}
 	_, swissFindings := EvaluateTasteProfile(snap, nil, swissProf, nil)
-	sawSwissChroma := false
-	for _, f := range swissFindings {
-		if f.RuleID == "taste.excessive_chrome_chroma" {
-			sawSwissChroma = true
-		}
-	}
-	if !sawSwissChroma {
+	if !hasRuleFinding(swissFindings, "taste.excessive_chrome_chroma") {
 		t.Fatalf("swiss-editorial preset should have flagged %.3f chrome chroma share", brutalPx.ChromeChromaShare)
 	}
 
-	// Asymmetric right-side empty rail detection on desktop.
 	rightVoidPNG := makeTestPNG(t, 1280, 900, color.RGBA{255, 255, 255, 255}, func(img *image.RGBA) {
 		draw.Draw(img, image.Rect(20, 120, 600, 820), &image.Uniform{C: color.RGBA{30, 30, 36, 255}}, image.Point{}, draw.Src)
 	})
@@ -170,8 +205,8 @@ func TestAnalyzeScreenshotPixelsMasksMediaAndRespectsBrutalPreset(t *testing.T) 
 	}
 }
 
-func TestTasteProfileYAMLAndBradleyTerryTrainScoreEscalate(t *testing.T) {
-	// 1. Strict YAML parsing inside `ui_audit:` alongside rules & thresholds.
+func assertTasteProfileYAMLAndLayoutHash(t *testing.T) {
+	t.Helper()
 	yamlDoc := `ui_audit:
   profile: swiss-editorial
   density: spacious
@@ -196,13 +231,10 @@ func TestTasteProfileYAMLAndBradleyTerryTrainScoreEscalate(t *testing.T) {
 	if rs.Taste.Metrics.WhitespaceRatio.Min != 0.42 || rs.Taste.Anchors.Golden != "anchors/golden.png" {
 		t.Fatalf("unexpected metrics/anchors: %+v", rs.Taste)
 	}
-
-	// Unknown preset must fail strictly.
 	if _, err := ParseRuleSetYAML("bad.yml", []byte("ui_audit:\n  profile: nonexistent-preset\n")); err == nil {
 		t.Fatalf("expected unknown taste preset to fail validation")
 	}
 
-	// 2. LayoutHash invariance: mutating TasteVector must NEVER change LayoutHash (waivers stay stable).
 	snap := &PageSnapshot{
 		Context:  PageContext{Path: "/orders", PageKind: "entity_list"},
 		Viewport: ViewportSpec{Name: "desktop", Width: 1280, Height: 900},
@@ -210,59 +242,22 @@ func TestTasteProfileYAMLAndBradleyTerryTrainScoreEscalate(t *testing.T) {
 	}
 	hBefore := snap.LayoutHash()
 	snap.Taste = &TasteVector{HasDOMTelemetry: true, HeadingBodyRatio: 1.1, MaxNestedCardDepth: 3, TemplateTrifecta: true}
-	hAfter := snap.LayoutHash()
-	if hBefore != hAfter {
+	if hAfter := snap.LayoutHash(); hBefore != hAfter {
 		t.Fatalf("LayoutHash changed when TasteVector mutated: %s != %s", hBefore, hAfter)
 	}
+}
 
-	// 3. Pure-Go Bradley-Terry training with app-grouped CV + JSONL persistence.
-	cleanVec := func(hbr, ws, gini float64) *TasteVector {
-		return &TasteVector{
-			HasDOMTelemetry:          true,
-			HasPixelTelemetry:        true,
-			HeadingBodyRatio:         hbr,
-			HeadingWeightDelta:       300,
-			DistinctFontSizes:        4,
-			DistinctFontFamilies:     1,
-			MaxProseCharsPerLine:     64,
-			WhitespaceRatioAboveFold: ws,
-			MaxNestedCardDepth:       1,
-			SobelEdgeGini:            gini,
-			MinEffectiveSurfaceSep:   0.09,
-			MinBodyAPCALc:            90,
-			AboveFoldPrimaryCTACount: 1,
-		}
-	}
-	slopVec := func(hbr, ws float64, ctas int) *TasteVector {
-		return &TasteVector{
-			HasDOMTelemetry:          true,
-			HasPixelTelemetry:        true,
-			HeadingBodyRatio:         hbr,
-			HeadingWeightDelta:       0,
-			DistinctFontSizes:        11,
-			DistinctFontFamilies:     4,
-			MaxProseCharsPerLine:     120,
-			WhitespaceRatioAboveFold: ws,
-			MaxNestedCardDepth:       3,
-			SobelEdgeGini:            0.05,
-			MinEffectiveSurfaceSep:   0.005,
-			WeakSurfaceSepCount:      3,
-			MinBodyAPCALc:            32,
-			NearMissXAlignCount:      6,
-			AboveFoldPrimaryCTACount: ctas,
-			TemplateTrifecta:         true,
-			GradientHeroNoArtifact:   true,
-		}
-	}
+func TestTasteProfileYAMLAndBradleyTerryTrainScoreEscalate(t *testing.T) {
+	assertTasteProfileYAMLAndLayoutHash(t)
 
 	pairsPath := filepath.Join(t.TempDir(), "pairs.jsonl")
 	rawPairs := []TastePair{
-		{AppID: "appA", Better: cleanVec(2.2, 0.50, 0.35), Worse: slopVec(1.1, 0.14, 4)},
-		{AppID: "appA", Better: cleanVec(2.0, 0.46, 0.32), Worse: slopVec(1.0, 0.12, 5)},
-		{AppID: "appB", Better: cleanVec(2.4, 0.54, 0.38), Worse: slopVec(1.15, 0.16, 4)},
-		{AppID: "appB", Better: cleanVec(1.9, 0.48, 0.30), Worse: slopVec(1.05, 0.10, 3)},
-		{AppID: "appC", Better: cleanVec(2.1, 0.52, 0.36), Worse: slopVec(1.12, 0.15, 4)},
-		{AppID: "appC", Better: cleanVec(2.3, 0.49, 0.33), Worse: slopVec(1.08, 0.11, 5)},
+		{AppID: "appA", Better: testCleanTasteVec(2.2, 0.50, 0.35), Worse: testSlopTasteVec(1.1, 0.14, 4)},
+		{AppID: "appA", Better: testCleanTasteVec(2.0, 0.46, 0.32), Worse: testSlopTasteVec(1.0, 0.12, 5)},
+		{AppID: "appB", Better: testCleanTasteVec(2.4, 0.54, 0.38), Worse: testSlopTasteVec(1.15, 0.16, 4)},
+		{AppID: "appB", Better: testCleanTasteVec(1.9, 0.48, 0.30), Worse: testSlopTasteVec(1.05, 0.10, 3)},
+		{AppID: "appC", Better: testCleanTasteVec(2.1, 0.52, 0.36), Worse: testSlopTasteVec(1.12, 0.15, 4)},
+		{AppID: "appC", Better: testCleanTasteVec(2.3, 0.49, 0.33), Worse: testSlopTasteVec(1.08, 0.11, 5)},
 	}
 	for _, p := range rawPairs {
 		if err := AppendTastePair(pairsPath, p); err != nil {
@@ -284,11 +279,10 @@ func TestTasteProfileYAMLAndBradleyTerryTrainScoreEscalate(t *testing.T) {
 	if report.ValAccuracy < 0.95 {
 		t.Fatalf("expected app-grouped val accuracy >= 0.95 on separable pairs, got %.2f", report.ValAccuracy)
 	}
-	if prob := model.PredictPairProb(cleanVec(2.1, 0.50, 0.34), slopVec(1.1, 0.13, 4), nil); prob < 0.80 {
+	if prob := model.PredictPairProb(testCleanTasteVec(2.1, 0.50, 0.34), testSlopTasteVec(1.1, 0.13, 4), nil); prob < 0.80 {
 		t.Fatalf("expected P(clean > slop) >= 0.80, got %.3f", prob)
 	}
 
-	// 4. Bootstrap ensemble disagreement triggers ESCALATE cleanly.
 	d := len(TasteFeatureNames())
 	posW := make([]float64, d)
 	negW := make([]float64, d)
@@ -302,7 +296,7 @@ func TestTasteProfileYAMLAndBradleyTerryTrainScoreEscalate(t *testing.T) {
 		BaseWeights:  make([]float64, d),
 		Ensemble:     [][]float64{posW, negW, posW, negW, posW},
 	}
-	res := disagreeModel.Score(cleanVec(3.0, 0.5, 0.3), nil)
+	res := disagreeModel.Score(testCleanTasteVec(3.0, 0.5, 0.3), nil)
 	if !res.Escalate {
 		t.Fatalf("expected ensemble disagreement to set Escalate=true (std=%.1f)", res.EnsembleStd)
 	}

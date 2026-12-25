@@ -2,7 +2,6 @@ package auditgguf
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,12 +11,9 @@ import (
 )
 
 const (
-	// DefaultCodeQ4Filename is the hybrid Q4_0/Q8_0 GGUF artifact for `gofastr audit code` (~219 MB).
 	DefaultCodeQ4Filename = "gofastr-code-audit-s1-q4_0.gguf"
-	// DefaultCodeQ8Filename is the full Q8_0 GGUF artifact for `gofastr audit code` (~369 MB).
 	DefaultCodeQ8Filename = "gofastr-code-audit-s1-q8_0.gguf"
-	// EnvCodeModelPath overrides automatic code-audit GGUF discovery. Set to "off" or "none" to disable.
-	EnvCodeModelPath = "GOFASTR_CODE_AUDIT_MODEL"
+	EnvCodeModelPath      = "GOFASTR_CODE_AUDIT_MODEL"
 )
 
 // DefaultCodeModelFilenames lists code-audit GGUF filenames searched in precedence order.
@@ -43,8 +39,7 @@ type CodeAuditor struct {
 	maxNewTokens int
 }
 
-// LazyCodeAuditor defers GGUF weight loading and ChatML system-prompt KV prefix warmup via
-// sync.Once until AuditCode is actually invoked (0 ms startup and 0 MB RAM on clean apps).
+// LazyCodeAuditor defers GGUF weight loading and KV prefix warmup until AuditCode is called.
 type LazyCodeAuditor struct {
 	path string
 	name string
@@ -71,7 +66,7 @@ func (l *LazyCodeAuditor) Name() string { return l.name }
 // Loaded reports whether model weights have been loaded into RAM.
 func (l *LazyCodeAuditor) Loaded() bool { return l.aud != nil }
 
-// AuditCode implements codeaudit.NeuralCodeAuditor with lazy weight loading and KV prefix warmup.
+// AuditCode implements codeaudit.NeuralCodeAuditor with lazy weight loading and KV warmup.
 func (l *LazyCodeAuditor) AuditCode(ctx context.Context, prompt string) (codeaudit.NeuralCodeResult, error) {
 	l.once.Do(func() {
 		l.aud, l.err = OpenCodeAuditor(l.path)
@@ -82,8 +77,7 @@ func (l *LazyCodeAuditor) AuditCode(ctx context.Context, prompt string) (codeaud
 	return l.aud.AuditCode(ctx, prompt)
 }
 
-// OpenCodeAuditor loads a Q4_0/Q8_0/F32 GGUF model and pre-warms the constant code-audit
-// ChatML system prompt into the KV cache.
+// OpenCodeAuditor loads a GGUF model and pre-warms the code-audit ChatML system prompt.
 func OpenCodeAuditor(path string) (*CodeAuditor, error) {
 	m, err := LoadModel(path)
 	if err != nil {
@@ -133,34 +127,7 @@ func DefaultCodeModelPath() (string, error) {
 	return filepath.Join(dir, DefaultCodeQ4Filename), nil
 }
 
-// ResolveCodeModelPath finds a local code-audit GGUF model path using:
-//  1. explicit flag value ("off"/"none" disables; "auto"/"gguf"/"local" searches cache)
-//  2. GOFASTR_CODE_AUDIT_MODEL env var
-//  3. cached code-audit GGUF under ~/.cache/gofastr/models/
+// ResolveCodeModelPath finds a local code-audit GGUF model path from flag, env, or cache.
 func ResolveCodeModelPath(flagVal string) string {
-	v := strings.TrimSpace(flagVal)
-	if v == "" {
-		v = strings.TrimSpace(os.Getenv(EnvCodeModelPath))
-	}
-	switch strings.ToLower(v) {
-	case "", "auto", "off", "none", "false", "0":
-		return ""
-	case "gguf", "local":
-		dir, err := ModelCacheDir()
-		if err != nil {
-			return ""
-		}
-		for _, fname := range DefaultCodeModelFilenames {
-			p := filepath.Join(dir, fname)
-			if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Size() > 0 {
-				return p
-			}
-		}
-		return ""
-	default:
-		if st, err := os.Stat(v); err == nil && !st.IsDir() && st.Size() > 0 {
-			return v
-		}
-		return ""
-	}
+	return resolveModelPath(flagVal, EnvCodeModelPath, DefaultCodeModelFilenames)
 }

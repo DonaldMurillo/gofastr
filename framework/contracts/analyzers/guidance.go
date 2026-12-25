@@ -158,22 +158,22 @@ func handrolledBattery(p *contracts.Pass) []contracts.Diagnostic {
 		if !ok {
 			continue
 		}
-		for _, signal := range batterySignals {
-			if !importsAny(file, signal.Imports...) {
-				continue
-			}
-			if importsAny(file, signal.Battery) {
-				continue
-			}
-			if unmountedCopyOf(p, f.Rel, signal.Battery) {
-				continue
-			}
-			d := diag(p, contracts.RuleHandrolledBattery, f.Rel, file.Pos(), fmt.Sprintf(
-				"this file implements %s directly: %s already provides it", signal.What, signal.Battery))
-			d.Suggestion = fmt.Sprintf("register %s and keep the custom parts in a hook", signal.Battery)
-			d.Evidence = map[string]string{"battery": signal.Battery, "subsystem": signal.What}
-			out = append(out, d)
+		out = append(out, fileBatteryDiagnostics(p, f.Rel, file)...)
+	}
+	return out
+}
+
+func fileBatteryDiagnostics(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	for _, signal := range batterySignals {
+		if !importsAny(file, signal.Imports...) || importsAny(file, signal.Battery) || unmountedCopyOf(p, rel, signal.Battery) {
+			continue
 		}
+		d := diag(p, contracts.RuleHandrolledBattery, rel, file.Pos(), fmt.Sprintf(
+			"this file implements %s directly: %s already provides it", signal.What, signal.Battery))
+		d.Suggestion = fmt.Sprintf("register %s and keep the custom parts in a hook", signal.Battery)
+		d.Evidence = map[string]string{"battery": signal.Battery, "subsystem": signal.What}
+		out = append(out, d)
 	}
 	return out
 }

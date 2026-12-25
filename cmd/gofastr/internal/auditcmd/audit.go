@@ -210,59 +210,17 @@ func formatAuditReport(findings []AuditFinding) string {
 
 // RunAudit implements `gofastr audit deps`, `gofastr audit a11y`, `gofastr audit ui`, and `gofastr audit model`.
 func RunAudit(args []string) {
-	auditUsage := func() {
-		fmt.Println("Usage: gofastr audit <subcommand>")
-		fmt.Println()
-		fmt.Println("Subcommands:")
-		fmt.Println("  deps    Find candidate global registration calls in a source tree")
-		fmt.Println("  a11y    Accessibility audit: static lint of core-ui/html usage, or a full")
-		fmt.Println("          axe-core scan of a running app with --url (see `gofastr audit a11y --help`)")
-		fmt.Println("  ui      3-tier UI/UX layout & interaction audit (horizontal overflow, feedback")
-		fmt.Println("          layout shifts, sidebar scroll-out, visual hierarchy, taste, local S1 + optional BYO-LLM)")
-		fmt.Println("  code    3-tier recipe nudges & app hygiene audit (optional best practices, promote/demote")
-		fmt.Println("          between audit and verify, canonical recipes, Local S1 + optional BYO-LLM)")
-		fmt.Println("  taste   Inspect Taste Profiles, record pairwise UI preferences, and train local weights")
-		fmt.Println("  model   Manage the optional local pure-Go GGUF S1 model (`status`, `install`, `verify`)")
-		fmt.Println()
-		fmt.Println("`gofastr verify` covers the source rules and the static half of a11y, with a")
-		fmt.Println("reason and a fix attached to every finding, a config file, and per-line")
-		fmt.Println("suppression. `audit` remains for what verify does not do: runtime browser")
-		fmt.Println("audits (`ui`, `a11y --url`), optional recipe/hygiene nudges (`code`), and the registration report (`deps`).")
-	}
-	if len(args) > 0 && (args[0] == "deps" || args[0] == "--help" || args[0] == "-h") {
-		for _, a := range args {
-			if a == "--help" || a == "-h" {
-				auditUsage()
-				cli.OsExit(0)
-			}
-		}
+	if wantsAuditHelp(args) {
+		printAuditUsage()
+		cli.OsExit(0)
 	}
 	if len(args) == 0 {
-		auditUsage()
+		printAuditUsage()
 		cli.OsExit(2)
 	}
 	switch args[0] {
 	case "deps":
-		root := "."
-		if len(args) > 1 {
-			root = args[1]
-		}
-		findings, err := auditDeps(root)
-		if err != nil {
-			cli.Fprintf(os.Stderr, "audit deps: %v\n", err)
-			cli.OsExit(1)
-		}
-		cli.Print(formatAuditReport(findings))
-		if _, entries, err := project.UnmountedSettings(root); err != nil {
-			cli.Fprintf(os.Stderr, "audit deps: %v\n", err)
-			cli.OsExit(1)
-		} else if len(entries) > 0 {
-			fmt.Println()
-			fmt.Println("Unmounted gofastr packages (copies this app owns; framework fixes no longer reach them):")
-			for _, e := range entries {
-				cli.Printf("  %s\n", project.DescribeUnmounted(e))
-			}
-		}
+		runAuditDeps(args[1:])
 	case "a11y":
 		runAuditA11y(args[1:])
 	case "ui":
@@ -276,6 +234,67 @@ func RunAudit(args []string) {
 	default:
 		cli.Fprintf(os.Stderr, "Unknown audit subcommand: %s\n", args[0])
 		cli.OsExit(2)
+	}
+}
+
+func wantsAuditHelp(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	if args[0] != "deps" && args[0] != "--help" && args[0] != "-h" {
+		return false
+	}
+	for _, a := range args {
+		if a == "--help" || a == "-h" {
+			return true
+		}
+	}
+	return false
+}
+
+func printAuditUsage() {
+	fmt.Println("Usage: gofastr audit <subcommand>")
+	fmt.Println()
+	fmt.Println("Subcommands:")
+	fmt.Println("  deps    Find candidate global registration calls in a source tree")
+	fmt.Println("  a11y    Accessibility audit: static lint of core-ui/html usage, or a full")
+	fmt.Println("          axe-core scan of a running app with --url (see `gofastr audit a11y --help`)")
+	fmt.Println("  ui      3-tier UI/UX layout & interaction audit (horizontal overflow, feedback")
+	fmt.Println("          layout shifts, sidebar scroll-out, visual hierarchy, taste, local S1 + optional BYO-LLM)")
+	fmt.Println("  code    3-tier recipe nudges & app hygiene audit (optional best practices, promote/demote")
+	fmt.Println("          between audit and verify, canonical recipes, Local S1 + optional BYO-LLM)")
+	fmt.Println("  taste   Inspect Taste Profiles, record pairwise UI preferences, and train local weights")
+	fmt.Println("  model   Manage the optional local pure-Go GGUF S1 model (`status`, `install`, `verify`)")
+	fmt.Println()
+	fmt.Println("`gofastr verify` covers the source rules and the static half of a11y, with a")
+	fmt.Println("reason and a fix attached to every finding, a config file, and per-line")
+	fmt.Println("suppression. `audit` remains for what verify does not do: runtime browser")
+	fmt.Println("audits (`ui`, `a11y --url`), optional recipe/hygiene nudges (`code`), and the registration report (`deps`).")
+}
+
+func runAuditDeps(args []string) {
+	root := "."
+	if len(args) > 0 {
+		root = args[0]
+	}
+	findings, err := auditDeps(root)
+	if err != nil {
+		cli.Fprintf(os.Stderr, "audit deps: %v\n", err)
+		cli.OsExit(1)
+	}
+	cli.Print(formatAuditReport(findings))
+	_, entries, err := project.UnmountedSettings(root)
+	if err != nil {
+		cli.Fprintf(os.Stderr, "audit deps: %v\n", err)
+		cli.OsExit(1)
+	}
+	if len(entries) == 0 {
+		return
+	}
+	fmt.Println()
+	fmt.Println("Unmounted gofastr packages (copies this app owns; framework fixes no longer reach them):")
+	for _, e := range entries {
+		cli.Printf("  %s\n", project.DescribeUnmounted(e))
 	}
 }
 

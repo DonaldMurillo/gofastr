@@ -99,6 +99,9 @@ func loadGoldPromptHashes(path string) map[string]bool {
 			out[promptHash(uiaudit.FormatAuditPrompt(gc.Snapshot))] = true
 		}
 	}
+	if err := sc.Err(); err != nil {
+		fmt.Fprintf(os.Stderr, "warn: scan gold prompts %s: %v\n", path, err)
+	}
 	return out
 }
 
@@ -216,6 +219,33 @@ func addNoiseNodes(rng *rand.Rand, snap *uiaudit.PageSnapshot) {
 	}
 }
 
+type bandSpec struct {
+	selector string
+	tag      string
+	kind     string
+	y        float64
+	height   float64
+}
+
+func setStackedPairNodes(rng *rand.Rand, snap *uiaudit.PageSnapshot, pad float64, top, bottom bandSpec) {
+	w := float64(snap.Viewport.Width) - 2*pad
+	snap.Nodes = []uiaudit.LayoutNode{
+		{Selector: top.selector, Tag: top.tag, Kind: top.kind, Rect: uiaudit.DOMRect{X: pad, Y: top.y, Width: w, Height: top.height}},
+		{Selector: bottom.selector, Tag: bottom.tag, Kind: bottom.kind, Rect: uiaudit.DOMRect{X: pad, Y: bottom.y, Width: w, Height: bottom.height}},
+	}
+	addNoiseNodes(rng, snap)
+}
+
+func setFilterHierarchy(snap *uiaudit.PageSnapshot, bands int, ctrlH, fold, primaryY float64, primaryIdx, filterIdx int) {
+	snap.Hierarchy.ControlBandsAbove = bands
+	snap.Hierarchy.ControlsHeightPx = ctrlH
+	snap.Hierarchy.ControlsFoldRatio = fold
+	snap.Hierarchy.PrimaryContentTop = primaryY
+	snap.Hierarchy.PrimaryContentIdx = primaryIdx
+	snap.Hierarchy.FilterContainerIdx = filterIdx
+	snap.Hierarchy.HasDataDisplay = true
+}
+
 func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) {
 	viewports := uiaudit.DefaultViewports()
 	vp := viewports[rng.Intn(len(viewports))]
@@ -274,32 +304,20 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 			Present: true, NodeIdx: 0, Selector: "aside.sidebar", Position: "sticky",
 			ScrollDeltaY: scrollDy, InitialTop: 0, AfterScrollTop: 0, VisibleRatioAfter: 1.0, ScrolledOutOfView: false,
 		}
-		snap.Hierarchy.ControlBandsAbove = 1
-		snap.Hierarchy.ControlsHeightPx = ctrlH
-		snap.Hierarchy.ControlsFoldRatio = ctrlH / float64(vp.Height)
-		snap.Hierarchy.PrimaryContentTop = tblY
-		snap.Hierarchy.PrimaryContentIdx = 2
-		snap.Hierarchy.FilterContainerIdx = 1
+		setFilterHierarchy(snap, 1, ctrlH, ctrlH/float64(vp.Height), tblY, 2, 1)
 		snap.Hierarchy.SearchControlCount = 1
-		snap.Hierarchy.HasDataDisplay = true
 		return snap, "PASS: sticky dashboard sidebar and compact single-row toolbar keep primary data above the fold"
 
 	case "clean_entity_list":
 		ctrlH := float64(40 + rng.Intn(44))
 		tblY := hdrH + ctrlH + float64(16+rng.Intn(28))
-		snap.Nodes = []uiaudit.LayoutNode{
-			{Selector: "form.toolbar", Tag: "form", Kind: "filter", Rect: uiaudit.DOMRect{X: pad, Y: hdrH + 10, Width: float64(vp.Width) - 2*pad, Height: ctrlH}},
-			{Selector: "table", Tag: "table", Kind: "table", Rect: uiaudit.DOMRect{X: pad, Y: tblY, Width: float64(vp.Width) - 2*pad, Height: float64(300 + rng.Intn(240))}},
-		}
-		addNoiseNodes(rng, snap)
-		snap.Hierarchy.ControlBandsAbove = 1
-		snap.Hierarchy.ControlsHeightPx = ctrlH
-		snap.Hierarchy.ControlsFoldRatio = ctrlH / float64(vp.Height)
-		snap.Hierarchy.PrimaryContentTop = tblY
-		snap.Hierarchy.PrimaryContentIdx = 1
-		snap.Hierarchy.FilterContainerIdx = 0
+		tableH := float64(300 + rng.Intn(240))
+		setStackedPairNodes(rng, snap, pad,
+			bandSpec{selector: "form.toolbar", tag: "form", kind: "filter", y: hdrH + 10, height: ctrlH},
+			bandSpec{selector: "table", tag: "table", kind: "table", y: tblY, height: tableH},
+		)
+		setFilterHierarchy(snap, 1, ctrlH, ctrlH/float64(vp.Height), tblY, 1, 0)
 		snap.Hierarchy.SearchControlCount = 1
-		snap.Hierarchy.HasDataDisplay = true
 		return snap, "PASS: clean single-row toolbar with no overflow or layout shift"
 
 	case "clean_form":
@@ -362,11 +380,11 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 		snap.Context.EntityName = ""
 		formH := float64(320 + rng.Intn(220))
 		listY := hdrH + formH + float64(28+rng.Intn(40))
-		snap.Nodes = []uiaudit.LayoutNode{
-			{Selector: "form#create-job", Tag: "form", Kind: "form", Rect: uiaudit.DOMRect{X: pad, Y: hdrH + 20, Width: float64(vp.Width) - 2*pad, Height: formH}},
-			{Selector: "ul.guidelines", Tag: "ul", Kind: "list", Rect: uiaudit.DOMRect{X: pad, Y: listY, Width: float64(vp.Width) - 2*pad, Height: float64(130 + rng.Intn(120))}},
-		}
-		addNoiseNodes(rng, snap)
+		listH := float64(130 + rng.Intn(120))
+		setStackedPairNodes(rng, snap, pad,
+			bandSpec{selector: "form#create-job", tag: "form", kind: "form", y: hdrH + 20, height: formH},
+			bandSpec{selector: "ul.guidelines", tag: "ul", kind: "list", y: listY, height: listH},
+		)
 		snap.Hierarchy.ControlBandsAbove = 0
 		snap.Hierarchy.ControlsHeightPx = 0
 		snap.Hierarchy.ControlsFoldRatio = 0
@@ -406,15 +424,9 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 			{Selector: "table.records", Tag: "table", Kind: "table", Rect: uiaudit.DOMRect{X: pad, Y: primaryY, Width: float64(vp.Width) - 2*pad, Height: float64(260 + rng.Intn(180))}},
 		}
 		addNoiseNodes(rng, snap)
-		snap.Hierarchy.ControlBandsAbove = bands
-		snap.Hierarchy.ControlsHeightPx = ctrlH
-		snap.Hierarchy.ControlsFoldRatio = fold
-		snap.Hierarchy.PrimaryContentTop = primaryY
-		snap.Hierarchy.PrimaryContentIdx = 3
-		snap.Hierarchy.FilterContainerIdx = 0
+		setFilterHierarchy(snap, bands, ctrlH, fold, primaryY, 3, 0)
 		snap.Hierarchy.SearchControlCount = 1
 		snap.Hierarchy.FilterControlCount = bands - 1
-		snap.Hierarchy.HasDataDisplay = true
 		_, mask := uiaudit.MaskLayoutSnapshot(snap)
 		slot := mask.IndexToSlot[0]
 		sev := "medium"
@@ -428,20 +440,14 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 		fold := 0.30 + rng.Float64()*0.10
 		ctrlH := math.Round(float64(vp.Height) * fold)
 		primaryY := hdrH + ctrlH + float64(16+rng.Intn(24))
-		snap.Nodes = []uiaudit.LayoutNode{
-			{Selector: "div.controls", Tag: "div", Kind: "filter", Rect: uiaudit.DOMRect{X: pad, Y: hdrH + 12, Width: float64(vp.Width) - 2*pad, Height: ctrlH}},
-			{Selector: "table", Tag: "table", Kind: "table", Rect: uiaudit.DOMRect{X: pad, Y: primaryY, Width: float64(vp.Width) - 2*pad, Height: float64(260 + rng.Intn(180))}},
-		}
-		addNoiseNodes(rng, snap)
-		snap.Hierarchy.ControlBandsAbove = bands
-		snap.Hierarchy.ControlsHeightPx = ctrlH
-		snap.Hierarchy.ControlsFoldRatio = fold
-		snap.Hierarchy.PrimaryContentTop = primaryY
-		snap.Hierarchy.PrimaryContentIdx = 1
-		snap.Hierarchy.FilterContainerIdx = 0
+		tableH := float64(260 + rng.Intn(180))
+		setStackedPairNodes(rng, snap, pad,
+			bandSpec{selector: "div.controls", tag: "div", kind: "filter", y: hdrH + 12, height: ctrlH},
+			bandSpec{selector: "table", tag: "table", kind: "table", y: primaryY, height: tableH},
+		)
+		setFilterHierarchy(snap, bands, ctrlH, fold, primaryY, 1, 0)
 		snap.Hierarchy.OrphanWrapCount = 1
 		snap.Hierarchy.FirstOrphanIdx = 0
-		snap.Hierarchy.HasDataDisplay = true
 		_, mask := uiaudit.MaskLayoutSnapshot(snap)
 		slot := mask.IndexToSlot[0]
 		return snap, fmt.Sprintf("ISSUE:\nrule=%s node=%s severity=medium reason=fragmented control hierarchy splits search and action rows above primary content", uiaudit.RuleBrokenHierarchy, slot)
@@ -617,24 +623,18 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 		fold := 0.27 + rng.Float64()*0.05
 		ctrlH := math.Round(float64(vp.Height) * fold)
 		primaryY := hdrH + ctrlH + float64(16+rng.Intn(24))
-		snap.Nodes = []uiaudit.LayoutNode{
-			{Selector: "div.advanced-filters", Tag: "div", Kind: "filter", Rect: uiaudit.DOMRect{X: pad, Y: hdrH + 12, Width: float64(vp.Width) - 2*pad, Height: ctrlH}},
-			{Selector: "table", Tag: "table", Kind: "table", Rect: uiaudit.DOMRect{X: pad, Y: primaryY, Width: float64(vp.Width) - 2*pad, Height: float64(300 + rng.Intn(160))}},
-		}
-		addNoiseNodes(rng, snap)
-		snap.Hierarchy.ControlBandsAbove = 2
-		snap.Hierarchy.ControlsHeightPx = ctrlH
-		snap.Hierarchy.ControlsFoldRatio = fold
-		snap.Hierarchy.PrimaryContentTop = primaryY
-		snap.Hierarchy.PrimaryContentIdx = 1
-		snap.Hierarchy.FilterContainerIdx = 0
-		snap.Hierarchy.HasDataDisplay = true
+		tableH := float64(300 + rng.Intn(160))
+		setStackedPairNodes(rng, snap, pad,
+			bandSpec{selector: "div.advanced-filters", tag: "div", kind: "filter", y: hdrH + 12, height: ctrlH},
+			bandSpec{selector: "table", tag: "table", kind: "table", y: primaryY, height: tableH},
+		)
+		setFilterHierarchy(snap, 2, ctrlH, fold, primaryY, 1, 0)
 		return snap, "ESCALATE: borderline two-row filter bar may be intentional advanced search; inspect screenshot"
 	}
 }
 
 func generateGoldBenchmark(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	rng := rand.New(rand.NewSource(20261224))
