@@ -310,7 +310,8 @@ func TestTimeChoiceKeepsEditsElsewhere(t *testing.T) {
 // What was typed or picked before the behaviour arrived is an edit too, and what the page came with is not.
 func TestTimeChoiceKeepsEarlyEdits(t *testing.T) {
 	const fields = `<form><input id="text" value="Ada"><input id="tick" type="checkbox"><textarea id="area">x</textarea>
-		<input type="color"><input type="range"><input type="hidden" id="hid" value="1">
+		<input type="color" id="color"><input type="color" id="color2" value="#ABCDEF">
+		<input type="range" id="range"><input type="range" id="range2" min="3" max="9" value="1"><input type="hidden" id="hid" value="1">
 		<select id="one"><option disabled>-</option><option>a</option><option>b</option></select>
 		<select id="set"><option>a</option><option selected>b</option></select>
 		<select id="many" multiple><option selected>a</option><option>b</option><option selected>c</option></select></form>`
@@ -320,6 +321,8 @@ func TestTimeChoiceKeepsEarlyEdits(t *testing.T) {
 	}{
 		{"nothing", ``, false}, {"hidden", `$('hid').value = '2'`, false},
 		{"text", `$('text').value = 'Grace'`, true}, {"tick", `$('tick').checked = true`, true}, {"area", `$('area').value = 'y'`, true},
+		{"color", `$('color').value = '#112233'`, true}, {"color with a default", `$('color2').value = '#112233'`, true},
+		{"range", `$('range').value = '7'`, true}, {"range with a default", `$('range2').value = '7'`, true},
 		{"one", `$('one').value = 'b'`, true}, {"set", `$('set').value = 'a'`, true}, {"many", `$('many').options[1].selected = true`, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {

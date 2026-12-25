@@ -107,6 +107,9 @@ func loadRecords(cache string, locales []string) ([]record, error) {
 }
 
 func addSupplementalRecords(records []record, locales []string, sup *supplemental) (map[string]bool, error) {
+	if err := inheritDayPeriods(records, locales, sup); err != nil {
+		return nil, err
+	}
 	modern := map[string]bool{}
 	for i, loc := range locales {
 		modern[strings.ToLower(loc)] = true
@@ -656,18 +659,41 @@ func minutes(hm string) (int, error) {
 
 func usesFlexiblePeriod(r *record) bool {
 	pats := slices.Concat(r.time[:], r.dateTime[:], r.skeletons[:], r.clocks[:])
-	for _, p := range pats {
-		quoted := false
-		for _, c := range p {
-			switch {
-			case c == '\'':
-				quoted = !quoted
-			case c == 'B' && !quoted:
-				return true
-			}
+	return slices.ContainsFunc(pats, func(p string) bool { return hasField(p, "B") })
+}
+
+// hasField reports whether pattern p has one of the field letters outside its quotes.
+func hasField(p, letters string) bool {
+	quoted := false
+	for _, c := range p {
+		if c == '\'' {
+			quoted = !quoted
+		} else if !quoted && strings.ContainsRune(letters, c) {
+			return true
 		}
 	}
 	return false
+}
+
+// inheritDayPeriods takes a 12-hour pattern that names no day period, as CLDR
+// has for fr-CM, from the nearest parent whose pattern does.
+func inheritDayPeriods(records []record, locales []string, sup *supplemental) error {
+	byID := map[string]*record{}
+	for i, loc := range locales {
+		byID[strings.ToLower(loc)] = &records[i]
+	}
+	for _, loc := range locales {
+		r := byID[strings.ToLower(loc)]
+		for i := range r.clocks[:2] {
+			named := func(id string) bool { return byID[id] != nil && hasField(byID[id].clocks[i], "abB") }
+			at := slices.IndexFunc(sup.chain(loc), named)
+			if at < 0 {
+				return fmt.Errorf("%s: no day period in %q or a parent's", loc, r.clocks[i])
+			}
+			r.clocks[i] = byID[sup.chain(loc)[at]].clocks[i]
+		}
+	}
+	return nil
 }
 
 type gregorian struct {
