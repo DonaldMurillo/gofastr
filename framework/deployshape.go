@@ -162,7 +162,9 @@ func (a *App) deployShapeFindings(ctx context.Context, s DeployShape) ([]DeployF
 	var out []DeployFinding
 	out = append(out, a.sqliteShapeFindings(ctx, s)...)
 	out = append(out, a.replicaShapeFindings(s)...)
-	out = append(out, a.cronShapeFindings(s)...)
+	if a.cronShapeFindingsFn != nil {
+		out = append(out, a.cronShapeFindingsFn(s)...)
+	}
 	out = append(out, a.sharedStateShapeFindings(s)...)
 	out = append(out, a.tlsShapeFindings(s)...)
 	setup, err := a.setupShapeFindings(ctx, s)
@@ -245,12 +247,14 @@ func (a *App) deployShapeCheckers() ([]DeployShapeChecker, error) {
 func (a *App) heldShapeValues() ([]any, error) {
 	held := []any{a.Storage, a.currentFlagStore()}
 	if a.role != RoleWorker {
-		held = append(held, a.embedHost)
+		if a.embedHost != nil {
+			held = append(held, a.embedHost)
+		}
 		if a.idempotency != nil {
 			held = append(held, a.idempotency.Store)
 		}
-		if a.a2aCfg != nil {
-			store, err := a.resolveA2AStore()
+		if a.a2aCfg != nil && a.resolveA2AStoreFn != nil {
+			store, err := a.resolveA2AStoreFn()
 			if err != nil {
 				return nil, err
 			}
@@ -368,7 +372,10 @@ func (a *App) cronShapeFindings(s DeployShape) []DeployFinding {
 		return nil
 	}
 	var out []DeployFinding
-	if s.Replicas > 1 && slices.ContainsFunc(a.crons, func(c *cron.Scheduler) bool { return !c.HasLeaderElection() }) {
+	if s.Replicas > 1 && slices.ContainsFunc(a.crons, func(raw any) bool {
+		c, ok := raw.(*cron.Scheduler)
+		return ok && !c.HasLeaderElection()
+	}) {
 		out = append(out, DeployFinding{
 			Refuse:  true,
 			Problem: fmt.Sprintf("Each of the %d replicas fires every cron job, so each job runs %d times.", s.Replicas, s.Replicas),

@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed navigation.js
-var navigationJS string
+var navigationJS = behaviorsFS.MustString("navigation.js")
 
 // NavigationBehaviorName is the module that binds back-to-top, the theme controls and the keyboard shortcuts.
 const NavigationBehaviorName = "headless-navigation"

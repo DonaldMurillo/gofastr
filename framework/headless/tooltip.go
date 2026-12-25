@@ -78,8 +78,8 @@ func warnUndescribedTrigger(id string, err error) {
 		"id", id, "err", err)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_tooltip_1() {
+	registerBuiltin(Spec{
 		Name:    "Tooltip",
 		Anatomy: []Part{PartRoot, PartTooltipPop},
 		Hooks:   []string{"data-hui-tooltip", "data-hui-tooltip-placement", "data-hui-tooltip-pop"},

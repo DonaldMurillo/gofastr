@@ -137,8 +137,8 @@ func deeplinkEscape(s string) string {
 	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_gallery_1() {
+	registerBuiltin(Spec{
 		Name: "Gallery",
 		Anatomy: []Part{PartRoot, PartControl, PartHeader,
 			PartLabel, PartBody, PartText},

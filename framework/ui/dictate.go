@@ -11,16 +11,19 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/icons"
+	"github.com/DonaldMurillo/gofastr/internal/gzembed"
 )
 
-//go:embed dictate.js
-var dictateJS string
+//go:embed dictate_assets.tar.gz
+var dictateAssetsTarGZ []byte
 
-//go:embed dictate-audio.js
-var dictateAudioJS string
+var dictateAssetsFS = &gzembed.TarFS{Data: dictateAssetsTarGZ}
 
-//go:embed dictate-ui.js
-var dictateUIJS string
+var (
+	dictateJS      = dictateAssetsFS.MustString("dictate.js")
+	dictateAudioJS = dictateAssetsFS.MustString("dictate-audio.js")
+	dictateUIJS    = dictateAssetsFS.MustString("dictate-ui.js")
+)
 
 var (
 	dictateButtonLabel       = i18n.Define("ui.dictate.label", "Dictate")

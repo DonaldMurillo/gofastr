@@ -1,0 +1,105 @@
+[data-cui-comp="ui-stat-card"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  /* A card wrapped in a grid cell (a polled region) fills the cell, so
+     a row's cards share one height. */
+  block-size: 100%;
+  box-sizing: border-box;
+  gap: var(--spacing-sm, 4px);
+  padding: var(--spacing-xl, 24px);
+  background: var(--color-surface);
+  border: var(--stroke-thin, 1px) solid var(--color-border);
+  border-radius: var(--radii-xl);
+  box-shadow: var(--shadow-xs);
+}
+[data-cui-comp="ui-stat-card"].fui-stat-card--plain {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+/* Two figures to a phone's row leave each half the width: a plain
+   figure steps its value down and its padding in so "$1,194.00" fits. */
+@media (max-width: 45rem) {
+  [data-cui-comp="ui-stat-card"].fui-stat-card--plain { padding: var(--spacing-lg, 16px); }
+  [data-cui-comp="ui-stat-card"].fui-stat-card--plain .fui-stat-card__value { font-size: var(--text-2xl); }
+}
+[data-cui-comp="ui-stat-card"] .fui-stat-card__label {
+  margin: 0;
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+}
+[data-cui-comp="ui-stat-card"] .fui-stat-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm, 4px) var(--spacing-md, 8px);
+}
+/* The label takes the line; an action that no longer fits beside a
+   long (or translated) label drops under it instead of leaving the
+   card. */
+[data-cui-comp="ui-stat-card"] .fui-stat-card__head > .fui-stat-card__label {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+/* Tile: the icon in a tinted square and the action share the first
+   line, the label sits under them. */
+[data-cui-comp="ui-stat-card"].fui-stat-card--tile .fui-stat-card__head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "icon . action" "label label label";
+  row-gap: var(--spacing-md, 8px);
+}
+[data-cui-comp="ui-stat-card"].fui-stat-card--tile .fui-stat-card__icon {
+  grid-area: icon;
+  justify-content: center;
+  align-items: center;
+  inline-size: var(--ui-stat-card-tile-size, 2rem);
+  block-size: var(--ui-stat-card-tile-size, 2rem);
+  border-radius: var(--radii-md, 8px);
+  background: var(--color-surface-soft);
+  border: var(--stroke-thin, 1px) solid var(--color-border);
+}
+[data-cui-comp="ui-stat-card"].fui-stat-card--tile .fui-stat-card__head > .fui-stat-card__label {
+  grid-area: label;
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
+}
+[data-cui-comp="ui-stat-card"].fui-stat-card--tile .fui-stat-card__head > :not(.fui-stat-card__icon):not(.fui-stat-card__label) {
+  grid-area: action;
+}
+[data-cui-comp="ui-stat-card"] .fui-stat-card__icon {
+  display: inline-flex;
+  color: var(--color-text-muted);
+}
+[data-cui-comp="ui-stat-card"] .fui-stat-card__link {
+  color: inherit;
+  text-decoration: none;
+}
+[data-cui-comp="ui-stat-card"] .fui-stat-card__link:hover {
+  color: var(--color-text);
+  text-decoration: underline;
+}
+[data-cui-comp="ui-stat-card"] .fui-stat-card__value {
+  margin: 0;
+  font-size: var(--text-3xl);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--tracking-tight, -0.02em);
+  line-height: var(--leading-tight, 1.2);
+  color: var(--color-text);
+  /* A figure is one word with no break point: a large one wraps in
+     its card instead of running out of it (into a strip neighbour, or
+     past a phone's edge). */
+  overflow-wrap: anywhere;
+}
+[data-cui-comp="ui-stat-card"] .fui-stat-card__trend {
+  margin: 0;
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-medium);
+}
+[data-cui-comp="ui-stat-card"] .fui-stat-card__trend--up   { color: var(--color-success, #166534); }
+[data-cui-comp="ui-stat-card"] .fui-stat-card__trend--down { color: var(--color-danger, #B91C1C); }
+[data-cui-comp="ui-stat-card"] .fui-stat-card__trend--flat { color: var(--color-text-muted, #52525B); }

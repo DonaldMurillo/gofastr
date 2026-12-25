@@ -26,7 +26,6 @@ import (
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
-	"github.com/lib/pq"
 )
 
 const (
@@ -783,10 +782,7 @@ func (r *Runtime) postgresDSN(dsn string) (string, error) {
 		return "", fmt.Errorf("isolation: %w", dsnredact.Error(err))
 	}
 	params := u.Query()
-	db, err := postgresURLDatabase(dsn, strings.TrimPrefix(u.Path, "/"), params)
-	if err != nil {
-		return "", err
-	}
+	db := postgresURLDatabase(strings.TrimPrefix(u.Path, "/"), params)
 	hasQueryDB := params.Get("dbname") != "" || params.Get("database") != ""
 	if hasQueryDB {
 		params.Del("dbname")
@@ -803,23 +799,27 @@ func (r *Runtime) postgresDSN(dsn string) (string, error) {
 	return u.String(), nil
 }
 
-// postgresURLDatabase returns the database lib/pq connects to for dsn.
-func postgresURLDatabase(dsn, inPath string, params url.Values) (string, error) {
+var pqURLEscaper = strings.NewReplacer(`'`, `\'`, `\`, `\\`)
+
+// postgresURLDatabase returns the database lib/pq connects to for a URL DSN.
+// When both a path database and a dbname query parameter are present, lib/pq's
+// convertURL accrues both as "dbname='<escaped>'" entries, sorts them, and lets
+// the lexicographically later entry win.
+func postgresURLDatabase(inPath string, params url.Values) string {
 	if alias := params.Get("database"); alias != "" {
-		return alias, nil
+		return alias
 	}
 	inQuery := params.Get("dbname")
 	if inQuery == "" || inQuery == inPath {
-		return inPath, nil
+		return inPath
 	}
 	if inPath == "" {
-		return inQuery, nil
+		return inQuery
 	}
-	cfg, err := pq.NewConfig(dsn)
-	if err != nil {
-		return "", errors.New("isolation: invalid Postgres URL settings")
+	if "dbname='"+pqURLEscaper.Replace(inQuery)+"'" > "dbname='"+pqURLEscaper.Replace(inPath)+"'" {
+		return inQuery
 	}
-	return cfg.Database, nil
+	return inPath
 }
 
 // postgresName is db with the runtime's suffix, unless it has it already.

@@ -1,0 +1,64 @@
+
+[data-cui-comp="ui-tag-input"] .fui-tag-input__field {
+  flex: 1 1 8rem;
+  min-inline-size: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--color-text, #09090B);
+  min-block-size: var(--ui-tag-input-field-min-height, 28px);
+  padding: 0;
+}
+[data-cui-comp="ui-tag-input"] .fui-tag-input__field::placeholder { color: var(--color-text-subtle); }
+[data-cui-comp="ui-tag-input"] .fui-tag-input__add {
+  position: absolute;
+  inset-inline-end: var(--spacing-sm, 4px);
+  inset-block-end: calc((var(--spacing-touch-target, 44px) - var(--ui-tag-input-add-size, 28px) - var(--stroke-thin, 1px) * 2) / 2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--ui-tag-input-add-size, 28px);
+  min-block-size: var(--ui-tag-input-add-size, 28px);
+  border: 0;
+  border-radius: var(--radii-sm, 6px);
+  background: transparent;
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted, #52525B);
+  cursor: pointer;
+}
+[data-cui-comp="ui-tag-input"] .fui-tag-input__add:hover {
+  color: var(--color-text, #09090B);
+  background: var(--color-surface-soft, #F4F4F5);
+}
+[data-cui-comp="ui-tag-input"] .fui-tag-input__add:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+[data-cui-comp="ui-tag-input"] .fui-tag-input__help {
+  margin: 0;
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text-muted, #52525B);
+}
+[data-cui-comp="ui-tag-input"].is-disabled .fui-tag-input__zone {
+  background: var(--color-surface-soft, #F4F4F5);
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}
+[data-cui-comp="ui-tag-input"] .fui-tag-input__field:disabled,
+[data-cui-comp="ui-tag-input"] .fui-tag-input__add:disabled,
+[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove] > button:disabled {
+  cursor: not-allowed;
+}
+/* Scoped copy of the visually-hidden recipe: the status live region
+   must not be seen on a page that loads only this sheet. */
+[data-cui-comp="ui-tag-input"] .fui-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: clip;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

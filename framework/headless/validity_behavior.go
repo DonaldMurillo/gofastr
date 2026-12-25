@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed validity.js
-var validityJS string
+var validityJS = behaviorsFS.MustString("validity.js")
 
 // ValidityBehaviorName is the runtime module that copies the browser's
 // :user-invalid verdict onto aria-invalid for every Field and Choice.

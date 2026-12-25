@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -1057,11 +1058,13 @@ func mergedDuration(ivs []spanInterval) time.Duration {
 	if len(ivs) == 0 {
 		return 0
 	}
-	slices.SortFunc(ivs, func(a, b spanInterval) int {
-		if a.start != b.start {
-			return cmp.Compare(a.start, b.start)
-		}
-		return cmp.Compare(a.end, b.end)
+	sort.Slice(ivs, func(i, j int) bool {
+		return (func(a, b spanInterval) int {
+			if a.start != b.start {
+				return cmp.Compare(a.start, b.start)
+			}
+			return cmp.Compare(a.end, b.end)
+		})(ivs[i], ivs[j]) < 0
 	})
 	var total time.Duration
 	cur := ivs[0]

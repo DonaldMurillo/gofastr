@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -654,14 +655,16 @@ func (s *Signaler) mergedPeersLocked(roomName string, now time.Time) []PeerInfo 
 			out = append(out, remote[id])
 		}
 	}
-	slices.SortStableFunc(out, func(a, b PeerInfo) int {
-		if a.Order != b.Order {
-			if a.Order < b.Order {
-				return -1
+	sort.SliceStable(out, func(i, j int) bool {
+		return (func(a, b PeerInfo) int {
+			if a.Order != b.Order {
+				if a.Order < b.Order {
+					return -1
+				}
+				return 1
 			}
-			return 1
-		}
-		return strings.Compare(a.ID, b.ID)
+			return strings.Compare(a.ID, b.ID)
+		})(out[i], out[j]) < 0
 	})
 	return out
 }

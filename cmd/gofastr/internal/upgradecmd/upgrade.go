@@ -8,7 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
@@ -186,14 +186,16 @@ func sortedHits(result *scan.Result, note *upgrade.Note) []scan.Hit {
 		return nil
 	}
 	hits := append([]scan.Hit(nil), result.Hits[note]...)
-	slices.SortStableFunc(hits, func(a, b scan.Hit) int {
-		if c := strings.Compare(a.File, b.File); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.Line, b.Line); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Col, b.Col)
+	sort.SliceStable(hits, func(i, j int) bool {
+		return (func(a, b scan.Hit) int {
+			if c := strings.Compare(a.File, b.File); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(a.Line, b.Line); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.Col, b.Col)
+		})(hits[i], hits[j]) < 0
 	})
 	return hits
 }

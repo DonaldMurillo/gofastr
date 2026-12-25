@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -144,7 +145,9 @@ func gatedListResponse[T listedItem](
 		return newErrorResponse(req.ID, ErrInvalidParams, err.Error())
 	}
 	list := gatedSnapshot(s, registry, func(v T) T { return v }, func(v T) bool { return !gateRefused(v.listGate(), ctx) })
-	slices.SortFunc(list, func(a, b T) int { return strings.Compare(a.listKey(), b.listKey()) })
+	sort.Slice(list, func(i, j int) bool {
+		return (func(a, b T) int { return strings.Compare(a.listKey(), b.listKey()) })(list[i], list[j]) < 0
+	})
 	page, next := pageList(s, method, list, offset)
 	return newSuccessResponse(req.ID, wrap(page, next))
 }

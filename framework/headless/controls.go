@@ -517,9 +517,9 @@ func Rating(p RatingProps, s Classes) render.HTML {
 	return b.El("fieldset", PartRoot, own, items...)
 }
 
-func init() {
+func registerSpec_controls_1() {
 	one, five, ten := 1, 5, 10
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "NumberInput",
 		Anatomy: []Part{PartRoot, PartLabel, PartFieldRow, PartControl,
 			PartNumberDecrement, PartNumberIncrement, PartHint, PartError},
@@ -549,7 +549,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Slider",
 		Anatomy: []Part{PartRoot, PartLabel, PartControl, PartSliderOutput,
 			PartSliderEdges, PartSliderEdge},
@@ -577,7 +577,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "RangeSlider",
 		Anatomy: []Part{PartRoot, PartLabel, PartRangeOutput, PartRangeTrack,
 			PartRangeLow, PartRangeHigh},
@@ -611,7 +611,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Rating",
 		Anatomy: []Part{PartRoot, PartControl, PartOptionChoice, PartIcon},
 		WithParts: func(s Classes, parts Parts) render.HTML {

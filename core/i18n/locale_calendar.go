@@ -155,11 +155,12 @@ func (c Calendar) parts(t time.Time) calendarParts {
 	case buddhist:
 		return calendarParts{year: y + 543, month: int(m), day: d, yearDay: t.YearDay()}
 	case japanese:
-		era := max(0, sort.Search(len(japaneseEraStarts), func(i int) bool {
-			return japaneseEraStarts[i].date > y*10000+int(m)*100+d
+		eras := loadCLDRCalendars().japaneseEraStarts
+		era := max(0, sort.Search(len(eras), func(i int) bool {
+			return eras[i].date > y*10000+int(m)*100+d
 		})-1)
-		startYear := japaneseEraStarts[era].date / 10000
-		return calendarParts{year: y - startYear + 1, month: int(m), day: d, yearDay: t.YearDay(), era: japaneseEraStarts[era].id}
+		startYear := eras[era].date / 10000
+		return calendarParts{year: y - startYear + 1, month: int(m), day: d, yearDay: t.YearDay(), era: eras[era].id}
 	}
 	return calendarParts{year: y, month: int(m), day: d, yearDay: t.YearDay()}
 }
@@ -186,13 +187,16 @@ func (c Calendar) offsetParts(jd int) calendarParts {
 func (c Calendar) monthJD(year, month int) int {
 	if c == persian {
 		n := 365*(year-1) + floorDiv(8*year+21, 33)
-		if _, corrected := slices.BinarySearch(persianLeapCorrections[:], year-1); corrected {
+		if _, corrected := slices.BinarySearch(loadCLDRCalendars().persianLeapCorrections, year-1); corrected {
 			n--
 		}
 		return persianEpoch + n + 31*month - max(0, month-6)
 	}
-	if c == ummAlQura && year >= ummAlQuraFirstYear && year < ummAlQuraFirstYear+len(ummAlQuraYears) {
-		return ummAlQuraYears[year-ummAlQuraFirstYear][month]
+	if c == ummAlQura {
+		years := loadCLDRCalendars().ummAlQuraYears
+		if year >= ummAlQuraFirstYear && year < ummAlQuraFirstYear+len(years) {
+			return years[year-ummAlQuraFirstYear][month]
+		}
 	}
 	epoch := hijriEpoch
 	if c == hijriTabular {
@@ -218,9 +222,10 @@ type calendarText struct {
 
 func (m cldrMatch) calendarDate(c Calendar, style DateStyle, t time.Time) (date, join string) {
 	join = m.loc.dateTime[style.lengthIndex()]
-	names := cldrCalendarText[c]
+	calData := loadCLDRCalendars()
+	names := calData.text[c]
 	if c == ummAlQura || c == hijriCivil || c == hijriTabular {
-		names = cldrCalendarText["islamic"]
+		names = calData.text["islamic"]
 	}
 	if names == nil {
 		return m.formatDate(m.loc.datePattern(style), t), join
@@ -232,8 +237,8 @@ func (m cldrMatch) calendarDate(c Calendar, style DateStyle, t time.Time) (date,
 	if !ok {
 		index = names["en"]
 	}
-	words := &cldrCalendarRecords[index]
-	fallback := &cldrCalendarRecords[names["en"]]
+	words := &calData.records[index]
+	fallback := &calData.records[names["en"]]
 	if pattern := words.dateTime[style.lengthIndex()]; pattern != "" {
 		join = pattern
 	}

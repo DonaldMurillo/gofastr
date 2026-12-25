@@ -8,7 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
+	"sort"
 	"strings"
 )
 
@@ -54,7 +54,7 @@ func findSigntool() (string, error) {
 	root := filepath.Join(os.Getenv("ProgramFiles(x86)"), "Windows Kits", "10", "bin")
 	matches, _ := filepath.Glob(filepath.Join(root, "10.*", arch, "signtool.exe"))
 	if len(matches) > 0 {
-		slices.SortFunc(matches, compareSDKPaths)
+		sort.Slice(matches, func(i, j int) bool { return (compareSDKPaths)(matches[i], matches[j]) < 0 })
 		return matches[len(matches)-1], nil
 	}
 	return "", fmt.Errorf("signtool.exe is not on PATH or in %s; install the Windows SDK signing tools", root)

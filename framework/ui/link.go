@@ -83,42 +83,5 @@ func Link(cfg LinkConfig) render.HTML {
 var linkStyle = registry.RegisterStyle("ui-link", linkCSS)
 
 func linkCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-link"], .fui-link {
-  color: var(--color-primary);
-  text-decoration: none;
-  font-weight: var(--font-weight-medium);
-  cursor: pointer;
-}
-[data-cui-comp="ui-link"]:hover, .fui-link:hover { text-decoration: underline; }
-/* An inline link sits in prose, where the neutral primary is the text's
-   own colour: the underline is what tells it from its sentence (WCAG
-   1.4.1). Action, muted and title links sit outside prose and stay bare. */
-:where([data-cui-comp="ui-link"], .fui-link):not(.fui-link--action, .fui-link--muted, .fui-link--title) {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-[data-cui-comp="ui-link"]:focus-visible, .fui-link:focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: var(--stroke-focus-offset, 2px);
-  border-radius: var(--radii-sm, 6px);
-}
-
-/* Action variant — 44×44 tap target so the link can sit beside a
-   Button in a row action without violating WCAG 2.5.5. */
-.fui-link--action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-block-size: var(--spacing-touch-target);
-  min-inline-size: var(--spacing-touch-target);
-  padding: 0 var(--spacing-xs, 2px);
-}
-
-/* Muted — quieter affordance ("see all", "view details") that doesn't
-   compete with primary CTAs. */
-.fui-link--muted { color: var(--color-text-muted); font-weight: var(--font-weight-normal); }
-.fui-link--muted:hover { color: var(--color-text); }
-
-/* Title — a record's name heading a row or card. */
-.fui-link--title { color: var(--color-text); font-weight: var(--font-weight-semibold, 600); }`
+	return staticCSS("link.css")
 }

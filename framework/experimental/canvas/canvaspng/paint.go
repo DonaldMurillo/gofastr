@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"image"
 	"math"
-	"slices"
+	"sort"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
 	"github.com/DonaldMurillo/gofastr/internal/csscolor"
@@ -54,7 +54,9 @@ func (t tokens) gradient(g *canvas.Gradient) (gradient, error) {
 			c[0], c[1], c[2] = csscolor.OKLab(s.color[0], s.color[1], s.color[2])
 		}
 	}
-	slices.SortStableFunc(out.stops, func(a, b stop) int { return cmp.Compare(a.at, b.at) })
+	sort.SliceStable(out.stops, func(i, j int) bool {
+		return (func(a, b stop) int { return cmp.Compare(a.at, b.at) })(out.stops[i], out.stops[j]) < 0
+	})
 	return out, nil
 }
 

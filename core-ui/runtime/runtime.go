@@ -1,7 +1,7 @@
 package runtime
 
 import (
-	"embed"
+	_ "embed"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -11,26 +11,47 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/compute"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
+	"github.com/DonaldMurillo/gofastr/internal/gzembed"
 	"github.com/DonaldMurillo/gofastr/internal/mediatype"
 )
 
-//go:embed frag/*.js
-var fragFS embed.FS
+//go:embed assets.tar.gz
+var runtimeAssetsTarGZ []byte
 
-//go:embed colorscheme.js
-var colorSchemeFS embed.FS
-
-//go:embed src/*.js
-var modulesFS embed.FS
+var runtimeAssetsFS = &gzembed.TarFS{DataPtr: &runtimeAssetsTarGZ}
 
 var (
-	rpcSource      = mediatype.WithJSONResponseCheck(mustReadScript(modulesFS, "src/rpc.js"))
-	envelopeSource = mediatype.WithHTMLResponseCheck(mustReadScript(modulesFS, "src/envelope.js"))
-	navSource      = mediatype.WithHTMLResponseCheck(mustReadScript(fragFS, "frag/nav.js"))
+	rpcSourceOnce      sync.Once
+	rpcSourceVal       string
+	envelopeSourceOnce sync.Once
+	envelopeSourceVal  string
+	navSourceOnce      sync.Once
+	navSourceVal       string
 )
 
-func mustReadScript(files embed.FS, path string) string {
-	raw, err := files.ReadFile(path)
+func rpcSource() string {
+	rpcSourceOnce.Do(func() {
+		rpcSourceVal = mediatype.WithJSONResponseCheck(mustReadScript(runtimeAssetsFS, "src/rpc.js"))
+	})
+	return rpcSourceVal
+}
+
+func envelopeSource() string {
+	envelopeSourceOnce.Do(func() {
+		envelopeSourceVal = mediatype.WithHTMLResponseCheck(mustReadScript(runtimeAssetsFS, "src/envelope.js"))
+	})
+	return envelopeSourceVal
+}
+
+func navSource() string {
+	navSourceOnce.Do(func() {
+		navSourceVal = mediatype.WithHTMLResponseCheck(mustReadScript(runtimeAssetsFS, "frag/nav.js"))
+	})
+	return navSourceVal
+}
+
+func mustReadScript(files fs.FS, path string) string {
+	raw, err := fs.ReadFile(files, path)
 	if err != nil {
 		panic(err)
 	}
@@ -57,9 +78,9 @@ var fullFragmentOrder = []string{"kernel", "signals", "nav", "widgets-boot", "bo
 
 func readFragment(name string) (string, error) {
 	if name == "nav" {
-		return navSource, nil
+		return navSource(), nil
 	}
-	raw, err := fs.ReadFile(fragFS, "frag/"+name+".js")
+	raw, err := fs.ReadFile(runtimeAssetsFS, "frag/"+name+".js")
 	return string(raw), err
 }
 
@@ -196,9 +217,6 @@ func MustEmbedJS() string {
 	return js
 }
 
-//go:embed embed-loader.js
-var embedLoaderFS embed.FS
-
 var (
 	embedLoaderOnce sync.Once
 	embedLoaderData string
@@ -208,7 +226,7 @@ var (
 // EmbedLoaderJS returns the loader a customer pastes into their own page.
 func EmbedLoaderJS() (string, error) {
 	embedLoaderOnce.Do(func() {
-		raw, err := fs.ReadFile(embedLoaderFS, "embed-loader.js")
+		raw, err := fs.ReadFile(runtimeAssetsFS, "embed-loader.js")
 		if err != nil {
 			embedLoaderErr = err
 			return
@@ -231,7 +249,7 @@ func MustEmbedLoaderJS() string {
 // colour scheme and page theme before the page renders.
 func ColorSchemeJS() (string, error) {
 	colorSchemeOnce.Do(func() {
-		data, err := fs.ReadFile(colorSchemeFS, "colorscheme.js")
+		data, err := fs.ReadFile(runtimeAssetsFS, "colorscheme.js")
 		if err != nil {
 			colorSchemeErr = err
 			return
@@ -259,7 +277,7 @@ func Module(name string) (string, bool) {
 }
 
 func loadModules() {
-	entries, err := fs.ReadDir(modulesFS, "src")
+	entries, err := fs.ReadDir(runtimeAssetsFS, "src")
 	if err != nil {
 		modulesData = map[string]string{}
 		return
@@ -273,13 +291,13 @@ func loadModules() {
 		name := strings.TrimSuffix(n, ".js")
 		switch name {
 		case "rpc":
-			modulesData[name] = minify.ServedJS(rpcSource)
+			modulesData[name] = minify.ServedJS(rpcSource())
 			continue
 		case "envelope":
-			modulesData[name] = minify.ServedJS(envelopeSource)
+			modulesData[name] = minify.ServedJS(envelopeSource())
 			continue
 		}
-		raw, err := fs.ReadFile(modulesFS, "src/"+n)
+		raw, err := fs.ReadFile(runtimeAssetsFS, "src/"+n)
 		if err != nil {
 			continue
 		}

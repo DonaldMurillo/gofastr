@@ -1,0 +1,55 @@
+[data-cui-comp="ui-cmd-palette"] {
+  display: flex;
+  flex-direction: column;
+  /* Knobs: --ui-cmd-palette-width (36rem) is the panel's inline size
+     (capped by the viewport); --ui-cmd-palette-height (30rem) is its
+     block size, held while the reader types so a filter that leaves
+     one row, or none, does not jump the field and footer. The list
+     fills what the field and footer leave. The elevation reads the
+     theme's dialog-tier shadow. */
+  inline-size: min(var(--ui-cmd-palette-width, 36rem), 92vw);
+  block-size: var(--ui-cmd-palette-height, 30rem);
+  /* Bound the dialog to the viewport (#325). The modal chrome centers
+     the panel in a fixed wrapper padded by --spacing-lg on all sides,
+     so the cap is the viewport minus both paddings. Without it a list
+     longer than the screen grows the centered panel past the top edge,
+     where clipped content is unreachable (no page scroll under a modal
+     scroll lock). */
+  max-block-size: calc(100dvh - 2 * var(--spacing-lg, 16px));
+  background: var(--color-surface, #fff);
+  border-radius: var(--radii-md, 8px);
+  box-shadow: var(--shadow-xl, 0 16px 48px rgba(0,0,0,0.18));
+  overflow: clip;
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__combobox {
+  max-inline-size: none;
+  /* Flex child of the palette column AND flex container for the form +
+     listbox. min-block-size: 0 lets it shrink below its content so the
+     listbox (not the whole dialog) absorbs long command lists; growing
+     keeps the footer at the bottom of the fixed-height panel when the
+     list is short. */
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__field {
+  /* The combobox root between the no-script form and the listbox: a
+     flex column that may shrink, or the listbox grows to its content
+     and the dialog clips the tail on a phone, where the listbox has no
+     height cap of its own. */
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__combobox:has(> .fui-cmd-palette__input) {
+  /* The carrier row (the div directly wrapping the input — the
+     no-script FORM also wears the combobox class, so :has() picks
+     the row): the search field's padding and seam. */
+  padding: var(--spacing-md, 8px);
+  border-bottom: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+  flex: 0 0 auto;
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__input {
+  font-size: 

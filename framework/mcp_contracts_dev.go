@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 
@@ -23,14 +22,26 @@ var getwd = os.Getwd
 
 var builtinRule = regexp.MustCompile(`^GOFASTR[0-9]`)
 
-// registeredAnalyzers is a test seam: framework's own tests always link the built-in ones.
-var registeredAnalyzers = contracts.Analyzers
+// registeredAnalyzers is an optional test seam: when non-nil it overrides the
+// registered analyzer lookup.
+var registeredAnalyzers func() []*contracts.Analyzer
 
 // contractAnalyzersLinked looks for a GOFASTR rule: an app's own rule registers an analyzer too.
 func contractAnalyzersLinked() bool {
-	return slices.ContainsFunc(registeredAnalyzers(), func(a *contracts.Analyzer) bool {
-		return slices.ContainsFunc(a.Rules, builtinRule.MatchString)
-	})
+	if contractsrun.DevPipeline == nil {
+		return false
+	}
+	if registeredAnalyzers != nil {
+		for _, a := range registeredAnalyzers() {
+			for _, id := range a.Rules {
+				if builtinRule.MatchString(id) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return contracts.HasAnalyzerRuleMatching(builtinRule.MatchString)
 }
 
 func contractsSourceRoot() (string, error) {
@@ -94,6 +105,9 @@ func (a *App) registerContractDevTools() error {
 }
 
 func runContractsPass(capability string, applyBaseline bool) (*contracts.Report, error) {
+	if contractsrun.DevPipeline == nil {
+		return nil, errors.New("contract analyzers are not linked in this binary; build with -tags gofastr_dev")
+	}
 	var opts contracts.RunOptions
 	if capability != "" {
 		parsed, err := contracts.ParseCapability(capability)
@@ -106,7 +120,7 @@ func runContractsPass(capability string, applyBaseline bool) (*contracts.Report,
 	if err != nil {
 		return nil, err
 	}
-	report, err := contractsrun.RunPipeline(root, "", opts, applyBaseline)
+	report, err := contractsrun.DevPipeline(root, "", opts, applyBaseline)
 	if err != nil {
 		return nil, pipelineErrWithStage(root, err)
 	}
@@ -207,7 +221,10 @@ func (a *App) toolContractsFix(ctx context.Context, params map[string]any) (any,
 	if err != nil {
 		return nil, err
 	}
-	applied, err := rep.Only(rule.ID).Apply()
+	if contractsrun.DevApply == nil {
+		return nil, errors.New("contract analyzers are not linked in this binary; build with -tags gofastr_dev")
+	}
+	applied, err := contractsrun.DevApply(rep, rule.ID)
 	if err != nil {
 		msg := "contracts_fix: " + err.Error()
 		if len(applied) > 0 {
