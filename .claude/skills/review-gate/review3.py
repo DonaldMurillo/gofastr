@@ -36,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNS = 3
 DIFF_CAP = 120_000  # characters of diff pasted into the prompt
-PRIMITIVES_CAP = 24_000  # characters of primitives check context pasted into the prompt
+PRIMITIVES_CAP = 24_000  # characters of primitives check context pasted; past it, all of it goes in a file
 MAC_APPS = "/Applications"  # a module name, so the tests can move it
 
 # Live codex processes, so a SIGTERM (the hook giving up) stops them
@@ -187,10 +187,11 @@ def default_range():
     return None
 
 
-def primitives_context(top, rng, mode):
+def primitives_context(top, rng, mode, save_dir):
     """Collect the harness-agnostic primitives review packet (twins, docs,
     on_change, judged invariants, and governing north stars) when the repo
-    ships cmd/primitives. Never fails the review if unavailable."""
+    ships cmd/primitives. Never fails the review if unavailable. A packet
+    past PRIMITIVES_CAP is saved whole in save_dir for the reviewer to read."""
     if not (os.path.isdir(os.path.join(top, "primitives"))
             and os.path.isfile(os.path.join(top, "cmd", "primitives", "main.go"))):
         return ""
@@ -215,7 +216,11 @@ def primitives_context(top, rng, mode):
     if not body:
         return ""
     if len(body) > PRIMITIVES_CAP:
-        body = body[:PRIMITIVES_CAP] + "\n... (truncated; run `go run ./cmd/primitives check` for full output)"
+        path = os.path.join(save_dir, "primitives.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(body)
+        body = (body[:PRIMITIVES_CAP] + "\n... (too long to paste here; read the rest in the file "
+                + path + ")")
     return (
         "\nGoverning primitives, twins, on_change obligations, judged invariants, "
         "and North Star decisions for the changed files:\n\n"
@@ -225,9 +230,9 @@ def primitives_context(top, rng, mode):
     )
 
 
-def build_prompt(rng, mode, diff_file=None):
+def build_prompt(rng, mode, save_dir, can_git):
     """The filled prompt. A diff past DIFF_CAP is summarized: the reviewer
-    reads the rest with git, or from diff_file when it cannot run git."""
+    reads the rest with git, or from a file in save_dir when it cannot run git."""
     top = git("rev-parse", "--show-toplevel").strip()
     repo = os.path.basename(top)
     if mode == "staged":
@@ -244,14 +249,15 @@ def build_prompt(rng, mode, diff_file=None):
     if len(diff) > DIFF_CAP:
         stat = git("diff", "--stat", rng)
         how = f"read the full diff with `git diff {rng}`"
-        if diff_file:
+        if not can_git:
+            diff_file = os.path.join(save_dir, "full.diff")
             with open(diff_file, "w", encoding="utf-8") as f:
                 f.write(diff)
             how = f"read the full diff in the file {diff_file}"
         diff = (f"The diff is too long to paste here. Its summary is below; {how}.\n\n" + stat)
     else:
         diff = "```diff\n" + diff + "\n```"
-    prim = primitives_context(top, rng, mode)
+    prim = primitives_context(top, rng, mode, save_dir)
     with open(os.path.join(HERE, "prompt.md"), encoding="utf-8") as f:
         text = f.read()
     values = {"{repo}": repo, "{range}": rng, "{log}": log, "{diff}": diff, "{primitives}": prim}
@@ -281,7 +287,7 @@ CLAUDE_NOTE = ("\n\nIn this session you can read and search files but cannot run
                "commands. Judge the change from the diff and the files.\n")
 
 
-def command(kind, binary, model, out_file, diff_dir=None):
+def command(kind, binary, model, out_file, diff_dir):
     if kind == "claude":
         # The answer comes on stdout; the prompt goes in on stdin. No
         # user or project settings, no MCP servers, nothing saved.
@@ -290,12 +296,11 @@ def command(kind, binary, model, out_file, diff_dir=None):
                "--allowedTools", *CLAUDE_TOOLS,
                "--permission-mode", "dontAsk",
                "--setting-sources", "", "--strict-mcp-config",
-               "--no-session-persistence"]
-        if diff_dir:
-            # Only the directory holding the saved diff. The run
-            # directory holds the other runs' answers and logs, and a
-            # reviewer that read them would not be an independent vote.
-            cmd += ["--add-dir", diff_dir]
+               "--no-session-persistence",
+               # Only the directory holding the saved diff. The run
+               # directory holds the other runs' answers and logs, and a
+               # reviewer that read them would not be an independent vote.
+               "--add-dir", diff_dir]
     else:
         cmd = [binary, "exec", "-s", "read-only", "-m", model,
                "-c", 'model_reasoning_effort="high"',
@@ -323,7 +328,7 @@ def parse(text):
     return found
 
 
-def run_one(n, kind, binary, model, prompt, timeout, workdir, env, diff_dir=None):
+def run_one(n, kind, binary, model, prompt, timeout, workdir, env, diff_dir):
     out_file = os.path.join(workdir, f"run{n}.txt")
     log_file = os.path.join(workdir, f"run{n}.log")
     with open(log_file, "w", encoding="utf-8") as log, contextlib.ExitStack() as stack:
@@ -428,13 +433,11 @@ def main():
         signal.signal(sig, _stop)
     workdir = tempfile.mkdtemp(prefix="review-gate-")
     claude = kind == "claude"
-    # The saved diff gets a directory of its own, apart from the runs'
-    # answers and logs in workdir.
-    diff_dir = None
-    if claude:
-        diff_dir = os.path.join(workdir, "diff")
-        os.mkdir(diff_dir)
-    prompt, rng = build_prompt(rng, mode, os.path.join(diff_dir, "full.diff") if claude else None)
+    # What is too long for the prompt gets a directory of its own, apart
+    # from the runs' answers and logs in workdir.
+    diff_dir = os.path.join(workdir, "diff")
+    os.mkdir(diff_dir)
+    prompt, rng = build_prompt(rng, mode, diff_dir, can_git=not claude)
     if prompt is None:
         print(f"review-gate: nothing to review in {rng}")
         return 0
