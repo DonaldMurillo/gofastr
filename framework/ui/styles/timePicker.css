@@ -1,0 +1,10 @@
+[data-cui-comp="ui-time-picker"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-xs, 2px);
+}
+[data-cui-comp="ui-time-picker"] .fui-time-picker__label {
+  font-weight: var(--font-weight-medium);
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text, #09090B);
+}

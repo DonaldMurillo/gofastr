@@ -75,7 +75,17 @@ func (h *Hub) verify(ctx context.Context, s string) (descriptor, bool) {
 	return d, true
 }
 
-var maskedInput = strings.TrimSuffix(middleware.CSRFHiddenInput("m1."), `">`)
+var (
+	maskedInputOnce sync.Once
+	maskedInputVal  string
+)
+
+func maskedInputPrefix() string {
+	maskedInputOnce.Do(func() {
+		maskedInputVal = strings.TrimSuffix(middleware.CSRFHiddenInput("m1."), `">`)
+	})
+	return maskedInputVal
+}
 
 // contentTag hashes a region's HTML without what every render stamps anew, so a form alone is no change.
 func contentTag(html render.HTML) string {
@@ -105,9 +115,10 @@ func contentTag(html render.HTML) string {
 
 // unstamped cuts the value out of the input s starts with if each render gives it another.
 func unstamped(s string) (before, after string) {
-	if rest, ok := strings.CutPrefix(s, maskedInput); ok {
+	prefix := maskedInputPrefix()
+	if rest, ok := strings.CutPrefix(s, prefix); ok {
 		_, after, _ = strings.Cut(rest, `"`)
-		return maskedInput, after
+		return prefix, after
 	}
 	end := strings.IndexByte(s, '>') + 1
 	if end == 0 {

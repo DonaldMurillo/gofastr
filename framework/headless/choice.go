@@ -121,8 +121,8 @@ func Group(p GroupProps, s Classes, items ...render.HTML) render.HTML {
 	return El("fieldset", s, PartRoot, attrs, kids...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_choice_1() {
+	registerBuiltin(Spec{
 		Name:    "Choice",
 		Anatomy: []Part{PartRoot, PartControl, PartText, PartHint},
 		Hooks:   []string{"data-hui-choice"},
@@ -141,7 +141,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Switch",
 		Anatomy: []Part{PartRoot, PartControl, PartText},
 		Hooks:   []string{"data-hui-choice"},
@@ -155,7 +155,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Group",
 		Anatomy: []Part{PartRoot, PartLabel},
 		Cases: func(k Kit) []Case {

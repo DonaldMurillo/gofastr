@@ -129,8 +129,8 @@ func Alert(p AlertProps, s Classes) render.HTML {
 	return b.El("div", PartRoot, own, kids...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_feedback_1() {
+	registerBuiltin(Spec{
 		Name:    "Alert",
 		Anatomy: []Part{PartRoot, PartHeader, PartIcon, PartToneWord, PartTitle, PartDesc, PartBody, PartFooter, PartDismiss},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -173,7 +173,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Button",
 		Anatomy: []Part{PartRoot, PartIcon},
 		WithParts: func(s Classes, parts Parts) render.HTML {

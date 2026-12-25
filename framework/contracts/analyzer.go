@@ -2,7 +2,6 @@ package contracts
 
 import (
 	"fmt"
-	"maps"
 	"runtime"
 	"slices"
 	"sort"
@@ -74,10 +73,28 @@ func Register(as ...*Analyzer) {
 // Analyzers returns every registered analyzer, name-sorted.
 func Analyzers() []*Analyzer {
 	analyzerMu.RLock()
+	out := make([]*Analyzer, 0, len(analyzers))
+	for _, a := range analyzers {
+		out = append(out, a)
+	}
+	analyzerMu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// HasAnalyzerRuleMatching reports whether any registered analyzer declares a rule
+// matching pred, without allocating or reflecting on *Analyzer slices.
+func HasAnalyzerRuleMatching(pred func(string) bool) bool {
+	analyzerMu.RLock()
 	defer analyzerMu.RUnlock()
-	return slices.SortedFunc(maps.Values(analyzers), func(a, b *Analyzer) int {
-		return strings.Compare(a.Name, b.Name)
-	})
+	for _, a := range analyzers {
+		for _, id := range a.Rules {
+			if pred(id) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // RunOptions narrows a run. An empty filter means everything.

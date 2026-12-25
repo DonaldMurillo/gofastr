@@ -134,8 +134,8 @@ func jsonNodeObject(b Box, obj map[string]any, depth int, p JSONTreeProps, w *St
 	return b.El("details", PartControl, Merge(jsonOpenAttr(p, depth), own), summary, list)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_jsontree_1() {
+	registerBuiltin(Spec{
 		Name: "JSONTree",
 		Anatomy: []Part{PartRoot, PartControl, PartTitle, PartBody,
 			PartLabel, PartText, PartJSONColon, PartJSONType, PartJSONCount,

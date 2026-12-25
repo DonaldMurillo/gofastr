@@ -988,7 +988,6 @@
 17 core-ui/app/transition_pick_test.go TestOutletMarksItsPickedTransition
 25 core-ui/check/allowscope_parity_test.go TestAllowScopeParity
 24 core-ui/check/behaviors.go RegisteredBehaviorSources
-23 core-ui/check/behaviors.go behaviorSourcesInFile
 31 core-ui/check/behaviors.go embedDirectives
 28 core-ui/check/behaviors.go embedPatterns
 33 core-ui/check/clipboardawait.go writeDropped
@@ -1073,7 +1072,6 @@
 23 core-ui/ownstyle/compile.go animationNameTokens
 16 core-ui/ownstyle/compile.go emitRun
 22 core-ui/ownstyle/container_media_test.go TestContainerRefusesCustomMedia
-64 core-ui/ownstyle/gen.go (*fileGen).declareIdentifiers
 32 core-ui/ownstyle/kitroot.go (*kitRootChecker).subjectRoot
 16 core-ui/ownstyle/kitroot.go (*kitRootChecker).walk
 29 core-ui/ownstyle/model.go (*modelBuilder).compound
@@ -1263,7 +1261,6 @@
 24 core/i18n/internal/cldrgen/main.go (*supplemental).periodsFor
 25 core/i18n/internal/cldrgen/main.go load
 27 core/i18n/internal/cldrgen/main.go loadSupplemental
-26 core/i18n/internal/cldrgen/main.go render
 24 core/i18n/number.go (*cldrLocale).affix
 19 core/i18n/number.go (*cldrLocale).formatNumber
 27 core/i18n/plural_samples_test.go TestPluralRulesMatchCLDRSamples
@@ -1423,10 +1420,8 @@
 52 framework/agentready_isagentic_test.go TestAgentReady_IsAgentic
 16 framework/api_method_security_test.go TestAPIWrongMethodIsProblemJSON
 21 framework/api_prefix_llmmd_test.go TestLLMIndexLinksUnderAPIPrefix
-43 framework/app.go (*App).Mount
 29 framework/app.go (*App).printStartupBanner
 30 framework/app.go (*App).validateEntityRegistration
-27 framework/app.go DefaultMiddleware
 45 framework/app_security_test.go TestDevMCPRefusesExposedStartLive
 21 framework/app_serve_test.go TestServeClosesTheListenerOnce
 32 framework/app_shutdown_test.go TestShutdownBoundsAccessFanoutStop
@@ -1883,7 +1878,6 @@
 25 framework/entityui_bulkstore_test.go TestSQLBulkStoreResumeAndPrune
 40 framework/entityui_bulkstore_test.go TestSQLBulkStoreRoundTrip
 65 framework/entityui_endpoint_security_test.go TestUIEndpointRefusalIsAtomic
-21 framework/entityui_host.go (*App).EntityUI
 24 framework/entityui_host_test.go TestEntityUIAuditTrail
 16 framework/erase_cascade_test.go TestEraseDeletesUnownedChildRows
 21 framework/erase_cascade_test.go TestEraseRefusesRestrictChild
@@ -2070,7 +2064,6 @@
 31 framework/headless/sidebar.go Sidebar
 33 framework/headless/sidebar.go sidebarItem
 19 framework/headless/sortablelist_version_e2e_test.go (*versionBoard).routes
-61 framework/headless/strings_test.go TestHeadlessSaysNothingInEnglishOutsideStrings
 44 framework/headless/surface.go Card
 18 framework/headless/surface.go holdsInteractiveContent
 21 framework/headless/table.go tableHeaderCell
@@ -2263,7 +2256,6 @@
 18 framework/pluginhost/manifest.go (Manifest).Validate
 21 framework/pluginhost/mount.go validAttributeName
 44 framework/processmodule.go ValidateProcessModuleDescriptor
-17 framework/processmodule_app.go (*App).RegisterProcessModule
 24 framework/processmodule_broker.go (*Broker).dispatchEntity
 16 framework/processmodule_broker.go (*Broker).gate
 16 framework/processmodule_broker.go queryableFieldKeys

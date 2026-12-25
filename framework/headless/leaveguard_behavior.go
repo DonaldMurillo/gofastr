@@ -1,15 +1,12 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
-//go:embed leaveguard.js
-var leaveguardJS string
+var leaveguardJS = behaviorsFS.MustString("leaveguard.js")
 
 // LeaveGuardBehaviorName is the runtime module that keeps a
 // data-hui-leave-guard form's unsaved-changes state and asks before a

@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed menu.js
-var menuJS string
+var menuJS = behaviorsFS.MustString("menu.js")
 
 // MenuBehaviorName is the module that binds the menu's hooks and its keyboard contract.
 const MenuBehaviorName = "headless-menu"

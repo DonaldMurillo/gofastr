@@ -1,0 +1,50 @@
+package headless
+
+import (
+	"bytes"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+//gofastr:test-reads framework/headless/*.js
+
+func TestBehaviorsArchiveMatchesDisk(t *testing.T) {
+	diskPaths, err := filepath.Glob("*.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(diskPaths)
+	if len(diskPaths) == 0 {
+		t.Fatal("expected headless *.js files on disk")
+	}
+
+	entries, err := fs.ReadDir(&behaviorsFS, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveNames := make([]string, 0, len(entries))
+	for _, de := range entries {
+		archiveNames = append(archiveNames, de.Name())
+	}
+	slices.Sort(archiveNames)
+	if !slices.Equal(diskPaths, archiveNames) {
+		t.Fatalf("behaviors.tar.gz entries mismatch disk *.js:\ndisk:    %v\narchive: %v", diskPaths, archiveNames)
+	}
+
+	for _, name := range diskPaths {
+		want, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := behaviorsFS.ReadFile(name)
+		if err != nil {
+			t.Fatalf("behaviors.tar.gz missing %s: %v", name, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("behaviors.tar.gz entry %s differs from disk %s; regenerate behaviors.tar.gz", name, name)
+		}
+	}
+}

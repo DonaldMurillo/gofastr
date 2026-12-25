@@ -187,8 +187,8 @@ func stepWizardRootAttrs(p StepWizardProps, method string) html.Attrs {
 	return own
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_stepwizard_1() {
+	registerBuiltin(Spec{
 		Name: "StepWizard",
 		Anatomy: []Part{PartRoot, PartDefaultAction, PartSteps, PartStep, PartStepRow, PartMarker,
 			PartStepText, PartTitle, PartDesc, PartBody, PartActions, PartPrev,

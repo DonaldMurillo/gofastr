@@ -229,8 +229,8 @@ func Resizable(p ResizableProps, s Classes, children ...render.HTML) render.HTML
 	return b.El("div", PartRoot, rootAttrs, kids...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_resizable_1() {
+	registerBuiltin(Spec{
 		Name: "Resizable",
 		Anatomy: []Part{
 			PartRoot, PartResizableBar, PartResizablePreset, PartResizableSize,

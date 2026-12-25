@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed tabs.js
-var tabsJS string
+var tabsJS = behaviorsFS.MustString("tabs.js")
 
 // TabsBehaviorName is the module that binds the tab strips' keyboard contract.
 const TabsBehaviorName = "headless-tabs"

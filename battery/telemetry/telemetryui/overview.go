@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -881,12 +882,14 @@ func (s *Screens) countTable(ctx context.Context, routes []itel.RouteStats, tota
 
 func sortRouteStats(routes []itel.RouteStats, key string, dir ui.SortDir) []itel.RouteStats {
 	out := slices.Clone(routes)
-	slices.SortStableFunc(out, func(a, b itel.RouteStats) int {
-		c := sortKeys[key](a, b)
-		if dir == ui.SortAsc {
-			return -c
-		}
-		return c
+	sort.SliceStable(out, func(i, j int) bool {
+		return (func(a, b itel.RouteStats) int {
+			c := sortKeys[key](a, b)
+			if dir == ui.SortAsc {
+				return -c
+			}
+			return c
+		})(out[i], out[j]) < 0
 	})
 	return out
 }

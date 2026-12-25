@@ -1,0 +1,43 @@
+.fui-form-section {
+  /* Reset the fieldset UA box: a 2px side margin and a min-content
+     floor that let long fields push the card past its column.
+     flow-root (instead of grid) ensures float: inline-start on the
+     <legend> genuinely un-notches the top border in WebKit/iOS Safari
+     as well as Blink and Gecko. */
+  margin: 0;
+  min-inline-size: 0;
+  display: flow-root;
+  padding: var(--spacing-xl, 24px);
+  border: var(--stroke-thin, 1px) solid var(--color-border);
+  border-radius: var(--radii-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-xs);
+}
+/* A floated legend leaves the fieldset border and becomes a block-flow
+   card title across WebKit, Blink, and Gecko instead of notching the
+   top border. */
+.fui-form-section__heading {
+  float: inline-start;
+  inline-size: 100%;
+  margin: 0 0 var(--spacing-lg, 16px);
+  padding: 0;
+  font-size: var(--text-base, 1rem);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text, #09090B);
+}
+.fui-form-section__heading + * {
+  clear: both;
+}
+.fui-form-section__description {
+  margin: 0 0 var(--spacing-lg, 16px);
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text-muted, #52525B);
+}
+.fui-form-section__fields {
+  display: grid;
+  gap: var(--spacing-md, 8px);
+}
+/* Title and description read as one header block. */
+.fui-form-section__heading:has(+ .fui-form-section__description) {
+  margin-block-end: var(--spacing-sm, 4px);
+}

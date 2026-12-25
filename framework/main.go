@@ -29,6 +29,7 @@ func WithMigrations(register func(m *coremig.Migrator)) AppOption {
 	}
 	return func(a *App) {
 		a.versionedMigrations = append(a.versionedMigrations, register)
+		a.runVersionedMigrationsFn = a.runVersionedMigrations
 	}
 }
 

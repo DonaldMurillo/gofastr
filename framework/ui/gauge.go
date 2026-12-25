@@ -177,33 +177,5 @@ func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 var gaugeStyle = registry.RegisterStyle("ui-gauge", gaugeCSS)
 
 func gaugeCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-gauge"] {
-  display: inline-grid;
-  justify-items: center;
-  gap: var(--spacing-xs, 2px);
-  vertical-align: middle;
-}
-[data-cui-comp="ui-gauge"] .fui-gauge__track {
-  fill: none;
-  stroke: var(--color-border, #E4E4E7);
-  stroke-linecap: round;
-}
-[data-cui-comp="ui-gauge"] .fui-gauge__value {
-  fill: none;
-  stroke-linecap: round;
-}
-[data-cui-comp="ui-gauge"] .fui-gauge__value--primary { stroke: var(--color-primary, #18181B); }
-[data-cui-comp="ui-gauge"] .fui-gauge__value--info    { stroke: var(--color-info, #1D4ED8); }
-[data-cui-comp="ui-gauge"] .fui-gauge__value--success { stroke: var(--color-success, #166534); }
-[data-cui-comp="ui-gauge"] .fui-gauge__value--warning { stroke: var(--color-warning, #854D0E); }
-[data-cui-comp="ui-gauge"] .fui-gauge__value--danger  { stroke: var(--color-danger, #B91C1C); }
-[data-cui-comp="ui-gauge"] .fui-gauge__text {
-  font-weight: var(--font-weight-bold);
-  font-variant-numeric: tabular-nums;
-  fill: var(--color-text, #09090B);
-}
-[data-cui-comp="ui-gauge"] .fui-gauge__label {
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-text-muted, #52525B);
-}`
+	return staticCSS("gauge.css")
 }

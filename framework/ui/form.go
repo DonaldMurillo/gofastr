@@ -308,46 +308,7 @@ func ValidationSummary(cfg ValidationSummaryConfig) render.HTML {
 var validationSummaryStyle = registry.RegisterStyle("ui-validation-summary", validationSummaryCSS)
 
 func validationSummaryCSS(_ style.Theme) string {
-	return `.fui-validation-summary {
-  display: grid;
-  gap: var(--spacing-sm, 4px);
-  padding: calc(var(--spacing-sm, 4px) * 3) var(--spacing-lg, 16px);
-  /* The destructive-alert shape Banner uses: the danger hue tints the
-     hairline and the title, with no side stripe. */
-  border: var(--stroke-thin, 1px) solid color-mix(in oklab, var(--color-danger, #B91C1C) 35%, var(--color-border, #E4E4E7));
-  border-radius: var(--radii-lg, 10px);
-  background: var(--color-surface, #FFFFFF);
-}
-.fui-validation-summary[hidden] {
-  display: none;
-}
-.fui-validation-summary:focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: var(--stroke-focus-offset, 2px);
-}
-.fui-validation-summary__title {
-  font-size: var(--text-sm, 0.875rem);
-  font-weight: var(--font-weight-semibold);
-  margin: 0;
-  color: var(--color-danger, #B91C1C);
-}
-.fui-validation-summary__list {
-  margin: 0;
-  padding-inline-start: var(--spacing-lg, 16px);
-  list-style: disc;
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-text, #09090B);
-}
-.fui-validation-summary__list a {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: var(--ui-validation-summary-link-min-height, 24px);
-  color: var(--color-danger, #B91C1C);
-  text-decoration: underline;
-}
-.fui-validation-summary__list a:hover {
-  color: var(--color-text, #09090B);
-}`
+	return staticCSS("validationSummary.css")
 }
 
 // formErrorsSummary renders the ValidationSummary Form and StepWizard share
