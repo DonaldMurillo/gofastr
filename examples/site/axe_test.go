@@ -100,9 +100,11 @@ func axeScanOptsFor(path string) []axetest.ScanOption {
 // axe can't measure (focus traps move the active element). Empty by default.
 var axePageAllowlist = map[string]string{}
 
-const (
-	defaultMaxAxeWorkers = 4
-	axePageTimeout       = 30 * time.Second
+const defaultMaxAxeWorkers = 4
+
+var (
+	axePageTimeout    = 30 * time.Second
+	axeCleanupTimeout = 10 * time.Second
 )
 
 // parseAxeWorkers accepts "" (default min(4, max(1, procs))) or a positive
@@ -163,29 +165,39 @@ func scanAxeItems(t *testing.T, browser context.Context, base string, selected [
 
 func runAxeWorker(t *testing.T, browser context.Context, base string, selected []pageResult, jobs <-chan int, results []pageResult) {
 	session := chromedp.FromContext(browser).Browser
-	bc, err := cdp.Call(browser, session, target.CreateBrowserContext, target.CreateBrowserContextParams{})
+	bcCtx, bcCancel := context.WithTimeout(browser, axePageTimeout)
+	bc, err := cdp.Call(bcCtx, session, target.CreateBrowserContext, target.CreateBrowserContextParams{})
+	bcCancel()
 	if err != nil {
 		t.Errorf("axe worker: create browser context: %v", err)
 		return
 	}
 	defer func() {
-		_, _ = cdp.Call(browser, session, target.DisposeBrowserContext, target.DisposeBrowserContextParams{
+		disposeCtx, disposeCancel := context.WithTimeout(browser, axeCleanupTimeout)
+		defer disposeCancel()
+		_, _ = cdp.Call(disposeCtx, session, target.DisposeBrowserContext, target.DisposeBrowserContextParams{
 			BrowserContextID: bc.BrowserContextID,
 		})
 	}()
 	for idx := range jobs {
 		it := selected[idx]
-		it.violations = scanAxeItemInContext(t, browser, session, bc.BrowserContextID, base, it)
+		vs, err := scanAxeItemInContext(browser, session, bc.BrowserContextID, base, it)
+		if err != nil {
+			t.Errorf("%v", err)
+		}
+		it.violations = vs
 		results[idx] = it
 	}
 }
 
-func scanAxeItemInContext(t *testing.T, browser context.Context, session *chromedp.Browser, bcID cdp.BrowserContextID, base string, it pageResult) []axetest.Violation {
+func scanAxeItemInContext(browser context.Context, session *chromedp.Browser, bcID cdp.BrowserContextID, base string, it pageResult) ([]axetest.Violation, error) {
 	w, h := int64(1280), int64(800)
 	if it.viewport != "desktop" {
 		w, h = 390, 844
 	}
-	created, err := cdp.Call(browser, session, target.CreateTarget, target.CreateTargetParams{
+	deadline := time.Now().Add(axePageTimeout)
+	createCtx, createCancel := context.WithDeadline(browser, deadline)
+	created, err := cdp.Call(createCtx, session, target.CreateTarget, target.CreateTargetParams{
 		URL:              "about:blank",
 		BrowserContextID: bcID,
 		NewWindow:        new(true),
@@ -193,35 +205,34 @@ func scanAxeItemInContext(t *testing.T, browser context.Context, session *chrome
 		Width:            w,
 		Height:           h,
 	})
+	createCancel()
 	if err != nil {
-		t.Errorf("axe setup on %s (%s): create window: %v", it.path, it.viewport, err)
-		return nil
+		return nil, fmt.Errorf("axe setup on %s (%s): create window: %w", it.path, it.viewport, err)
 	}
 	tabCtx, tabCancel := chromedp.NewContext(browser, chromedp.WithTargetID(created.TargetID))
 	chromedp.FromContext(tabCtx).BrowserContextID = bcID
+	ctx, cancel := context.WithDeadline(tabCtx, deadline)
 	defer func() {
+		cancel()
 		tabCancel()
-		_, _ = cdp.Call(browser, session, target.CloseTarget, target.CloseTargetParams{TargetID: created.TargetID})
+		if chromedp.FromContext(tabCtx).Target == nil {
+			closeCtx, closeCancel := context.WithTimeout(browser, axeCleanupTimeout)
+			defer closeCancel()
+			_, _ = cdp.Call(closeCtx, session, target.CloseTarget, target.CloseTargetParams{TargetID: created.TargetID})
+		}
 	}()
-	if err := chromedp.Do(tabCtx); err != nil {
-		t.Errorf("axe setup on %s (%s): attach window: %v", it.path, it.viewport, err)
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(tabCtx, axePageTimeout)
-	defer cancel()
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(w, h),
 		chromedp.Navigate(base+it.path),
 		axetest.WaitReady(),
 	); err != nil {
-		t.Errorf("axe setup on %s (%s): %v", it.path, it.viewport, err)
-		return nil
+		return nil, fmt.Errorf("axe setup on %s (%s): %w", it.path, it.viewport, err)
 	}
 	vs, err := axetest.ScanSchemes(ctx, axetest.Schemes, axeAllowlistFor(it.path), axeScanOptsFor(it.path)...)
 	if err != nil {
-		t.Errorf("axe on %s (%s): %v", it.path, it.viewport, err)
+		return vs, fmt.Errorf("axe on %s (%s): %w", it.path, it.viewport, err)
 	}
-	return vs
+	return vs, nil
 }
 
 // axePages returns every /components/<slug> route (from the catalog) plus the

@@ -1,8 +1,18 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/remote"
+	"golang.org/x/net/websocket"
 )
 
 // TestParseAxeShard pins the shard knob's contract: empty is the whole gate,
@@ -111,4 +121,71 @@ func TestParseAxeWorkers(t *testing.T) {
 			t.Errorf("parseAxeWorkers(%q, 4): accepted, want error", raw)
 		}
 	}
+}
+
+// TestScanAxeItemBoundsStalledAttach proves that a Chrome that creates a window
+// but stops answering Target.attachToTarget (and Target.closeTarget) fails
+// within axePageTimeout + axeCleanupTimeout instead of hanging scanAxeItems.
+func TestScanAxeItemBoundsStalledAttach(t *testing.T) {
+	origPage, origCleanup := axePageTimeout, axeCleanupTimeout
+	axePageTimeout, axeCleanupTimeout = 150*time.Millisecond, 100*time.Millisecond
+	t.Cleanup(func() {
+		axePageTimeout, axeCleanupTimeout = origPage, origCleanup
+	})
+
+	var sawAttach, sawClose atomic.Bool
+	wsURL := startStalledAttachCDP(t, &sawAttach, &sawClose)
+	alloc, allocCancel := remote.NewAllocator(context.Background(), wsURL)
+	t.Cleanup(allocCancel)
+	browser, browserCancel := chromedp.NewContext(alloc)
+	t.Cleanup(browserCancel)
+	if _, err := chromedp.Targets(browser); err != nil {
+		t.Fatalf("connect fake DevTools browser: %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := scanAxeItemInContext(browser, chromedp.FromContext(browser).Browser, "bc-1", "http://127.0.0.1:0", pageResult{path: "/", viewport: "desktop"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("scanAxeItemInContext = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("scanAxeItemInContext hung on stalled Target.attachToTarget")
+	}
+	if !sawAttach.Load() {
+		t.Fatal("fake CDP server never received Target.attachToTarget")
+	}
+	if !sawClose.Load() {
+		t.Fatal("fake CDP server never received fallback Target.closeTarget")
+	}
+}
+
+func startStalledAttachCDP(t *testing.T, sawAttach, sawClose *atomic.Bool) string {
+	t.Helper()
+	srv := httptest.NewServer(websocket.Server{
+		Handler: func(ws *websocket.Conn) {
+			var req struct {
+				ID     int64  `json:"id"`
+				Method string `json:"method"`
+			}
+			for websocket.JSON.Receive(ws, &req) == nil {
+				switch req.Method {
+				case "Target.getTargets":
+					_ = websocket.JSON.Send(ws, map[string]any{"id": req.ID, "result": map[string]any{"targetInfos": []any{}}})
+				case "Target.createTarget":
+					_ = websocket.JSON.Send(ws, map[string]any{"id": req.ID, "result": map[string]any{"targetId": "stalled-target"}})
+				case "Target.attachToTarget":
+					sawAttach.Store(true)
+				case "Target.closeTarget":
+					sawClose.Store(true)
+				}
+			}
+		},
+	})
+	t.Cleanup(srv.Close)
+	return "ws" + strings.TrimPrefix(srv.URL, "http") + "/devtools/browser/fake"
 }
