@@ -224,6 +224,19 @@ func (c *Registry) Languages() []LanguageAdapter {
 	return slices.Clone(c.languages)
 }
 
+// IsSourceFile reports whether rel is a non-test source file recognized by an
+// active language adapter.
+func (c *Registry) IsSourceFile(rel string) bool {
+	ad := adapterForPath(c.languages, rel)
+	return ad != nil && !ad.IsTestFile(rel)
+}
+
+// IsTestFile reports whether rel is a test file recognized by an active
+// language adapter.
+func (c *Registry) IsTestFile(rel string) bool {
+	return isTestSourcePath(c.languages, rel)
+}
+
 func (c *Registry) loadPrimitives(findings *[]Finding) error {
 	err := fs.WalkDir(c.fsys, Dir, func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {

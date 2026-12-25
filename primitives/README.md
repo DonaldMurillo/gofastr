@@ -268,14 +268,21 @@ primitives:
       paths: [src/ui]
 ```
 
-Each key under `primitives` is optional. The analyzer and contract paths above are
+Each key under `primitives` is optional; keep settings in one file (having both
+`gofastr.settings.yml` and `primitives.yml` is a lint error). Lint also checks
+that every `concepts` rule, primitive ID, and path and every `path_aliases` path
+exists, and that `severity` is paired with a `rule`. Weakening `concepts` or
+`path_aliases` in either config file appears in `RuleEdits` during `check` and
+`stop`. `check --staged` and `install-hooks` work with either `go.mod` or a
+standalone `primitives.yml`. The analyzer and contract paths above are
 the defaults. Set them to the files in your own module. An `analyzer` names
 a package under `dir` imported by `suite`. A `contract` names a string literal
 declared as a Go constant in `catalog`. Lint checks the Go source without
 running either tool. For custom languages or programmatic overrides in Go, call
 `primitives.LoadWithOptions(root, primitives.Options{...})` with any custom
 `LanguageAdapter` implementations alongside the built-in `GoAdapter`,
-`JSAdapter`, `PythonAdapter`, and `RustAdapter` returned by `DefaultLanguages()`.
+`JSAdapter`, `PythonAdapter`, and `RustAdapter` returned by `DefaultLanguages()`
+(and inspect `reg.Languages()`, `reg.IsSourceFile(path)`, and `reg.IsTestFile(path)`).
 The [other-module walkthrough](../framework/docs/content/building-with-agents.md#using-primitives-in-another-go-module)
 shows how to use `github.com/DonaldMurillo/gofastr/primitives` from Go tests.
 

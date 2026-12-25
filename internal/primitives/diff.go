@@ -32,7 +32,7 @@ func RuleFiles(files []string) []string {
 // IsRuleFile reports whether rel is a registry file.
 func IsRuleFile(rel string) bool {
 	clean := path.Clean(strings.ReplaceAll(rel, "\\", "/"))
-	if clean == ConfigFile {
+	if clean == ConfigFile || clean == NeutralConfigFile {
 		return true
 	}
 	if _, ok := northStarIDFromPath(clean); ok {
@@ -54,8 +54,9 @@ type rulesSnapshot struct {
 // dropped or narrowed obligations, changes to invariants and accepted
 // decisions, and changes to project checks, including disabling defaults.
 func DiffRules(rel string, before, after []byte) []RuleEdit {
-	if path.Clean(strings.ReplaceAll(rel, "\\", "/")) == ConfigFile {
-		return diffConfig(before, after)
+	clean := path.Clean(strings.ReplaceAll(rel, "\\", "/"))
+	if clean == ConfigFile || clean == NeutralConfigFile {
+		return diffConfig(clean, before, after)
 	}
 	prev, _ := parseRulesSnapshot(rel, before)
 	cur, ok := parseRulesSnapshot(rel, after)
@@ -71,30 +72,20 @@ func DiffRules(rel string, before, after []byte) []RuleEdit {
 	return edits
 }
 
-func diffConfig(before, after []byte) []RuleEdit {
-	old, err := settings.Parse(ConfigFile, before)
-	if err != nil {
-		return nil
-	}
-	next, err := settings.Parse(ConfigFile, after)
-	if err != nil {
-		return nil
-	}
-	prev, cur := defaultConfig(), defaultConfig()
-	var findings []Finding
-	prev.decode(old, &findings)
-	cur.decode(next, &findings)
-	if len(findings) != 0 {
+func diffConfig(file string, before, after []byte) []RuleEdit {
+	prev, prevHasSec, okPrev := parseConfigSnapshot(file, before)
+	cur, _, okCur := parseConfigSnapshot(file, after)
+	if !okPrev || !okCur {
 		return nil
 	}
 	var edits []RuleEdit
 	changed := func(id string) {
-		edits = append(edits, RuleEdit{File: ConfigFile, Owner: "project", Kind: "config", ID: id, Change: "edited"})
+		edits = append(edits, RuleEdit{File: file, Owner: "project", Kind: "config", ID: id, Change: "edited"})
 	}
 	if prev.strict && !cur.strict {
 		changed("strict")
 	}
-	if old.Section("primitives") == nil {
+	if !prevHasSec {
 		return edits
 	}
 	if ownershipReduced(prev.ownedGo, cur.ownedGo) {
@@ -106,7 +97,75 @@ func diffConfig(before, after []byte) []RuleEdit {
 	if prev.catalog.Value != cur.catalog.Value {
 		changed("contracts")
 	}
+	if conceptsWeakened(prev.concepts, cur.concepts) {
+		changed("concepts")
+	}
+	if aliasesRemoved(prev.pathAliases, cur.pathAliases) {
+		changed("path_aliases")
+	}
 	return edits
+}
+
+func parseConfigSnapshot(file string, data []byte) (projectConfig, bool, bool) {
+	var findings []Finding
+	if file == NeutralConfigFile {
+		cfg, hasSec, ok := decodeStandaloneConfigBytes(file, data, &findings)
+		return cfg, hasSec, ok && len(findings) == 0
+	}
+	parsed, err := settings.Parse(ConfigFile, data)
+	if err != nil {
+		return projectConfig{}, false, false
+	}
+	cfg := defaultConfig()
+	cfg.decode(parsed, &findings)
+	return cfg, parsed.Section("primitives") != nil, len(findings) == 0
+}
+
+func conceptsWeakened(before, after []ConceptRule) bool {
+	cur := make(map[string]ConceptRule, len(after))
+	for _, c := range after {
+		cur[c.Effect] = c
+	}
+	for _, prev := range before {
+		next, ok := cur[prev.Effect]
+		if !ok || next.Match != prev.Match || (prev.Rule != "" && next.Rule != prev.Rule) {
+			return true
+		}
+		if conceptSeverityRank(next.Severity) < conceptSeverityRank(prev.Severity) {
+			return true
+		}
+	}
+	return false
+}
+
+func conceptSeverityRank(sev string) int {
+	switch sev {
+	case "block":
+		return 2
+	case "guard":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func aliasesRemoved(before, after []PathAlias) bool {
+	cur := make(map[string][]string, len(after))
+	for _, a := range after {
+		cur[a.Match] = a.Paths
+	}
+	for _, prev := range before {
+		paths, ok := cur[prev.Match]
+		if !ok {
+			return true
+		}
+		for _, p := range prev.Paths {
+			if !slices.Contains(paths, p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func ownershipReduced(before, after []Ref) bool {

@@ -488,15 +488,15 @@ func docsNotices(c *primitives.Registry, changed, told []string) []docsNotice {
 	}
 	for _, file := range changed {
 		col.record(c, file, told, &out)
-		if strings.HasSuffix(file, "_test.go") {
+		if c.IsTestFile(file) {
 			continue
 		}
-		goFile := strings.HasSuffix(file, ".go")
+		sourceFile := c.IsSourceFile(file)
 		for _, p := range c.Chain(file) {
 			if seen[p.ID] || slices.Contains(told, p.ID) {
 				continue
 			}
-			if notice, ok := primitiveDocsNotice(p, changed, goFile); ok {
+			if notice, ok := primitiveDocsNotice(p, changed, sourceFile); ok {
 				seen[p.ID] = true
 				out = append(out, notice)
 			}

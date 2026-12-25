@@ -415,3 +415,65 @@ invariants:
 		t.Fatalf("import_check_pkg override missing in generated file: err=%v out=%s", err, string(genFiles["pkg/a/"+ImportsTestFile]))
 	}
 }
+
+func TestLanguageAdapterAdversarialCases(t *testing.T) {
+	js := JSAdapter()
+	if got := string(js.BlankComments("a.ts", []byte("const r = /https:\\/\\//; eval(x);\nconst r2 = /\\/\\*/;\neval(y);\n"))); !strings.Contains(got, "eval(x)") || !strings.Contains(got, "eval(y)") {
+		t.Fatalf("JS regex literals corrupted comment blanking:\n%s", got)
+	}
+	jsBrace := []byte("export function renderCard() {\n  const s = \"}\";\n  return dangerCall();\n}\n")
+	if spans := js.FuncSpans("a.ts", jsBrace); len(spans) != 1 || spans[0].End != 4 {
+		t.Fatalf("JS brace in string cut FuncSpan short: %+v", spans)
+	}
+	jsClassA := []byte("export class AuthService {\n  private helper() {\n    innerCall();\n  }\n  verifyToken(\n    raw: string,\n  ): boolean {\n    innerCall();\n    return raw.length > 0;\n  }\n}\n")
+	jsClassBody := []byte(strings.Replace(string(jsClassA), "raw.length > 0", "raw.length > 5", 1))
+	jsClassAPI := []byte(strings.Replace(string(jsClassA), "raw: string,", "raw: string,\n    strict: boolean,", 1))
+	aSurf, _ := js.APISurface(TriggerExportedAPI, jsClassA)
+	bSurf, _ := js.APISurface(TriggerExportedAPI, jsClassBody)
+	cSurf, _ := js.APISurface(TriggerExportedAPI, jsClassAPI)
+	if aSurf != bSurf {
+		t.Fatalf("JS class body edit false-positived API surface:\n%s\nvs\n%s", aSurf, bSurf)
+	}
+	if aSurf == cSurf {
+		t.Fatalf("JS multiline class method param change missed:\n%s", aSurf)
+	}
+	if strings.Contains(aSurf, "innerCall") || strings.Contains(aSurf, "helper") {
+		t.Fatalf("JS private method or inner call leaked into exported API:\n%s", aSurf)
+	}
+	classSpans := js.FuncSpans("a.ts", jsClassA)
+	if got := enclosingSpanAt(classSpans, 8); got != "AuthService.verifyToken" {
+		t.Fatalf("line inside JS class method mapped to %q, want AuthService.verifyToken (spans=%+v)", got, classSpans)
+	}
+
+	py := PythonAdapter()
+	pyClassA := []byte("class AuthService:\n    def verify_token(\n        self,\n        raw: str,\n    ) -> bool:\n        return True\n")
+	pyClassBody := []byte(strings.Replace(string(pyClassA), "return True", "return len(raw) > 0", 1))
+	pyClassAPI := []byte(strings.Replace(string(pyClassA), "raw: str,", "raw: str,\n        strict: bool = True,", 1))
+	pa, _ := py.APISurface(TriggerExportedAPI, pyClassA)
+	pb, _ := py.APISurface(TriggerExportedAPI, pyClassBody)
+	pc, _ := py.APISurface(TriggerExportedAPI, pyClassAPI)
+	if pa != pb {
+		t.Fatalf("Python class body edit false-positived API surface:\n%s\nvs\n%s", pa, pb)
+	}
+	if pa == pc {
+		t.Fatalf("Python multiline public class method change missed:\n%s", pa)
+	}
+
+	rs := RustAdapter()
+	rsRaw := []byte("fn ok() {\n    let a = r#\"C:\\\"#;\n    let b = r#\"say \"hi\" /* not comment\"#;\n    unsafe { boom(); }\n}\n")
+	if got := string(rs.BlankComments("lib.rs", rsRaw)); !strings.Contains(got, "unsafe") {
+		t.Fatalf("Rust raw strings broke comment blanking:\n%s", got)
+	}
+	rsImpl := []byte("impl<'a> Cache<'a> for CacheStore<'a> {\n    pub fn evict(\n        &mut self,\n        now: u64,\n    ) {\n        let _ = now;\n    }\n}\npub enum Role {\n    Admin,\n}\n")
+	if spans := rs.FuncSpans("lib.rs", rsImpl); len(spans) != 1 || spans[0].Name != "CacheStore.evict" {
+		t.Fatalf("Rust impl<'a> Trait<'a> for Type<'a> span mismatch: %+v", spans)
+	}
+	rsEnumB := []byte(strings.Replace(string(rsImpl), "Admin,", "Admin,\n    Guest,", 1))
+	rsFnB := []byte(strings.Replace(string(rsImpl), "now: u64,", "now: u64,\n        limit: usize,", 1))
+	ra, _ := rs.APISurface(TriggerExportedAPI, rsImpl)
+	rb, _ := rs.APISurface(TriggerExportedAPI, rsEnumB)
+	rc, _ := rs.APISurface(TriggerExportedAPI, rsFnB)
+	if ra == rb || ra == rc {
+		t.Fatalf("Rust enum variant or multiline pub fn change missed:\nbase=%s\nenum=%s\nfn=%s", ra, rb, rc)
+	}
+}

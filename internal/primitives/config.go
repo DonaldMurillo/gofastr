@@ -126,11 +126,8 @@ func (c *Registry) loadDefaultConfigFile(findings *[]Finding) error {
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		if name := entry.Name(); name != ConfigFile && strings.EqualFold(name, ConfigFile) {
-			*findings = append(*findings, Finding{ConfigFile, 1, "rename " + name + " to " + ConfigFile + " so every checkout uses the same settings"})
-			return nil
-		}
+	if checkConfigCaseMismatch(entries, findings) {
+		return nil
 	}
 	info, err := c.dir.Lstat(ConfigFile)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -139,11 +136,29 @@ func (c *Registry) loadDefaultConfigFile(findings *[]Finding) error {
 	if err != nil {
 		return err
 	}
+	if _, nErr := c.dir.Lstat(NeutralConfigFile); nErr == nil {
+		*findings = append(*findings, Finding{NeutralConfigFile, 1, "both " + ConfigFile + " and " + NeutralConfigFile + " exist; keep primitives settings in one file"})
+	}
 	if !info.Mode().IsRegular() {
 		*findings = append(*findings, Finding{ConfigFile, 1, "expected a regular file"})
 		return nil
 	}
 	return c.loadSettingsFile(findings)
+}
+
+func checkConfigCaseMismatch(entries []fs.DirEntry, findings *[]Finding) bool {
+	for _, entry := range entries {
+		name := entry.Name()
+		if name != ConfigFile && strings.EqualFold(name, ConfigFile) {
+			*findings = append(*findings, Finding{ConfigFile, 1, "rename " + name + " to " + ConfigFile + " so every checkout uses the same settings"})
+			return true
+		}
+		if name != NeutralConfigFile && strings.EqualFold(name, NeutralConfigFile) {
+			*findings = append(*findings, Finding{NeutralConfigFile, 1, "rename " + name + " to " + NeutralConfigFile + " so every checkout uses the same settings"})
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Registry) loadSettingsFile(findings *[]Finding) error {
@@ -186,22 +201,39 @@ func (c *Registry) loadStandaloneConfigFile(rel string, findings *[]Finding) err
 		}
 		return err
 	}
+	cfg, _, ok := decodeStandaloneConfigBytes(rel, data, findings)
+	if ok {
+		c.config = cfg
+	}
+	return nil
+}
+
+func decodeStandaloneConfigBytes(rel string, data []byte, findings *[]Finding) (projectConfig, bool, bool) {
+	cfg := defaultConfig()
+	cfg.file = rel
+	if strings.TrimSpace(string(data)) == "" {
+		return cfg, false, true
+	}
 	d := decoder{file: rel, lines: strings.Split(string(data), "\n"), findings: findings}
 	root, err := coreyaml.Parse(string(data))
 	if err != nil {
 		d.yamlErr(err)
-		return nil
+		return cfg, false, false
 	}
 	if root == nil {
-		return nil
+		return cfg, false, true
 	}
-	if sec := root.Map["primitives"]; sec != nil && root.Kind == coreyaml.Map {
-		root = sec
+	if root.Kind == coreyaml.Map && root.Map["primitives"] != nil {
+		if !d.mapping(root, rel, "version", "primitives") {
+			return cfg, false, false
+		}
+		root = root.Map["primitives"]
 	}
-	if d.mapping(root, "primitives", configAllowedKeys...) {
-		d.config(root, &c.config)
+	if !d.mapping(root, "primitives", configAllowedKeys...) {
+		return cfg, false, false
 	}
-	return nil
+	d.config(root, &cfg)
+	return cfg, true, true
 }
 
 var configAllowedKeys = []string{
@@ -356,6 +388,9 @@ func (d decoder) validateConcept(cr *ConceptRule, checkRequired bool) bool {
 	}
 	if cr.Severity != "" && cr.Severity != "block" && cr.Severity != "guard" {
 		d.errf(line, "concept %q severity %q must be block or guard", cr.Effect, cr.Severity)
+		ok = false
+	} else if cr.Severity != "" && cr.Rule == "" {
+		d.errf(line, "concept %q sets severity %q without rule", cr.Effect, cr.Severity)
 		ok = false
 	}
 	return ok

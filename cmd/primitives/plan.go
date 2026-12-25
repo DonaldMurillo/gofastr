@@ -31,7 +31,10 @@ func planCmd(c *primitives.Registry, args []string, stdout, stderr io.Writer) in
 }
 
 func parsePlanArgs(args []string) (asJSON bool, words []string, ok bool) {
-	for _, a := range args {
+	for i, a := range args {
+		if a == "--" {
+			return asJSON, append(words, args[i+1:]...), true
+		}
 		if a == "--json" {
 			asJSON = true
 			continue
@@ -171,6 +174,8 @@ func compileRuleCmd(c *primitives.Registry, args []string, stdout, stderr io.Wri
 func parseCompileRuleArgs(args []string) (asJSON bool, primID string, words []string, ok bool) {
 	for i := 0; i < len(args); i++ {
 		switch {
+		case args[i] == "--":
+			return asJSON, primID, append(words, args[i+1:]...), true
 		case args[i] == "--json":
 			asJSON = true
 		case args[i] == "--primitive" && i+1 < len(args):

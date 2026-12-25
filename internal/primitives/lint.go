@@ -330,6 +330,49 @@ func (l *linter) configuredSources() {
 			l.errf(cfg.catalog.Line, "cannot read contract catalog %q: %v", cfg.catalog.Value, err)
 		}
 	}
+	l.lintConfigRefs(cfg)
+}
+
+func (l *linter) lintConfigRefs(cfg projectConfig) {
+	for _, cr := range cfg.concepts {
+		l.lintConceptRef(cr)
+	}
+	for _, pa := range cfg.pathAliases {
+		l.lintConfigPaths(max(1, pa.Line), "path_alias", pa.Paths)
+	}
+}
+
+func (l *linter) lintConceptRef(cr ConceptRule) {
+	line := max(1, cr.Line)
+	if cr.Rule != "" {
+		owner, id, ok := strings.Cut(cr.Rule, "/")
+		if !ok || !l.c.hasRule(owner, id) {
+			l.errf(line, "concept %q rule %q does not name an invariant of a primitive or north star", cr.Effect, cr.Rule)
+		}
+	}
+	for _, pid := range cr.Primitives {
+		if l.c.Primitive(pid) == nil {
+			l.errf(line, "concept %q primitive %q does not exist", cr.Effect, pid)
+		}
+	}
+	l.lintConfigPaths(line, "concept "+strconv.Quote(cr.Effect), cr.Paths)
+}
+
+func (l *linter) lintConfigPaths(line int, label string, paths []string) {
+	for _, p := range paths {
+		clean := strings.TrimRight(p, "/")
+		if !projectPath(clean) || !l.pathExists(clean) {
+			l.errf(line, "%s path %q does not exist", label, p)
+		}
+	}
+}
+
+func (l *linter) pathExists(rel string) bool {
+	if l.c.fsys == nil || !fs.ValidPath(rel) {
+		return false
+	}
+	_, err := fs.Stat(l.c.fsys, rel)
+	return err == nil
 }
 
 func (l *linter) checkAnalyzer(e Enforcer) {

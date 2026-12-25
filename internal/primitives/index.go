@@ -101,7 +101,7 @@ func stagedRoot() (string, string, error) {
 		return "", "", err
 	}
 	for {
-		entries, err := indexEntries(dir, tree, []string{"go.mod", "go.sum", Dir})
+		entries, err := indexEntries(dir, tree, []string{"go.mod", "go.sum", NeutralConfigFile, Dir})
 		if err != nil {
 			return "", "", err
 		}
@@ -116,7 +116,7 @@ func stagedRoot() (string, string, error) {
 		}
 		dir = filepath.Dir(dir)
 	}
-	return "", "", fmt.Errorf("no staged go.mod beside %s/. Stage the module files and project rules together", Dir)
+	return "", "", fmt.Errorf("no staged go.mod or %s beside %s/. Stage the project files and rules together", NeutralConfigFile, Dir)
 }
 
 func PinIndex(root, tree string) (string, func(), error) {
@@ -141,7 +141,7 @@ func stagedRegistry(entries []IndexEntry) bool {
 	for _, entry := range entries {
 		file := entry.Name
 		switch {
-		case file == "go.mod":
+		case file == "go.mod" || file == NeutralConfigFile:
 			mod = true
 		case strings.HasPrefix(file, Dir+"/"):
 			directory = true
@@ -154,7 +154,7 @@ func stagedRegistry(entries []IndexEntry) bool {
 
 func checkStagedModule(entries []IndexEntry) error {
 	for _, entry := range entries {
-		if entry.Name != "go.mod" && entry.Name != "go.sum" {
+		if entry.Name != "go.mod" && entry.Name != "go.sum" && entry.Name != NeutralConfigFile {
 			continue
 		}
 		if entry.Mode != "100644" && entry.Mode != "100755" {

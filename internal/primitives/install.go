@@ -16,11 +16,10 @@ import (
 )
 
 const ToolPath = "github.com/DonaldMurillo/gofastr/cmd/primitives"
-const preCommit = "#!/bin/sh\nexec gofastr primitives check --staged\n"
 
-var ErrNoRegistry = errors.New("no " + Dir + "/ directory beside a go.mod above the working directory in this checkout")
+var ErrNoRegistry = errors.New("no " + Dir + "/ directory beside a go.mod or " + NeutralConfigFile + " above the working directory in this checkout")
 
-// FindRoot finds the nearest registry and go.mod pair in this checkout.
+// FindRoot finds the nearest registry paired with go.mod or primitives.yml in this checkout.
 func FindRoot() (string, error) {
 	wd, err := callerDirectory()
 	if err != nil {
@@ -108,9 +107,23 @@ func (c *Registry) ToolCommand() string {
 	return "gofastr primitives"
 }
 
+func hookCheckCommand(dir string) string {
+	if isRegularFile(filepath.Join(dir, "go.mod")) {
+		return "gofastr primitives check --staged"
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, NeutralConfigFile)); err == nil {
+		var findings []Finding
+		cfg, _, ok := decodeStandaloneConfigBytes(NeutralConfigFile, data, &findings)
+		if ok && cfg.toolCommand != "" {
+			return cfg.toolCommand + " check --staged"
+		}
+	}
+	return "primitives check --staged"
+}
+
 // HookCommand runs from Git's checkout root even for a registry in a subdirectory.
 func HookCommand(dir string) string {
-	const check = "gofastr primitives check --staged"
+	check := hookCheckCommand(dir)
 	raw, err := exec.Command("git", "-C", dir, "rev-parse", "--show-prefix").Output()
 	prefix := strings.TrimSuffix(strings.TrimRight(string(raw), "\r\n"), "/")
 	if err != nil || prefix == "" {
@@ -130,25 +143,36 @@ func InstallHook(dir string) error {
 		return err
 	}
 	defer root.Close()
-	if err := checkProjectTool(root); err != nil {
+	if err := checkInstallPrereq(root); err != nil {
 		return err
 	}
 	if err := checkHooksDir(root, dir); err != nil {
 		return err
 	}
+	script := "#!/bin/sh\nexec " + hookCheckCommand(dir) + "\n"
 	const name = ".git/hooks/pre-commit"
 	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
 	if errors.Is(err, fs.ErrExist) {
-		return checkInstalledHook(root, name)
+		return checkInstalledHook(root, name, script)
 	}
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(preCommit)
+	_, err = f.WriteString(script)
 	if err = errors.Join(err, f.Close()); err != nil {
 		return errors.Join(err, root.Remove(name))
 	}
 	return nil
+}
+
+func checkInstallPrereq(root *os.Root) error {
+	if _, err := root.Lstat("go.mod"); err == nil {
+		return checkProjectTool(root)
+	}
+	if info, err := root.Lstat(NeutralConfigFile); err == nil && info.Mode().IsRegular() {
+		return nil
+	}
+	return checkProjectTool(root)
 }
 
 func checkProjectTool(root *os.Root) error {
@@ -192,11 +216,11 @@ func checkHooksDir(root *os.Root, dir string) error {
 	return nil
 }
 
-func checkInstalledHook(root *os.Root, name string) error {
+func checkInstalledHook(root *os.Root, name, script string) error {
 	info, err := root.Lstat(name)
-	if err == nil && info.Mode().IsRegular() && info.Size() == int64(len(preCommit)) &&
+	if err == nil && info.Mode().IsRegular() && info.Size() == int64(len(script)) &&
 		(runtime.GOOS == "windows" || info.Mode()&0o100 != 0) {
-		if data, err := root.ReadFile(name); err == nil && string(data) == preCommit {
+		if data, err := root.ReadFile(name); err == nil && string(data) == script {
 			return nil
 		}
 	}
