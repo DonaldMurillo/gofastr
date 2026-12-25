@@ -288,21 +288,52 @@ func TestTimeChoiceDuringAFailedLoad(t *testing.T) {
 	}
 }
 
+// A redraw that fails leaves the next refresh of the page alone: it scrolls to its fragment and does
+// not send the focus back to the choice.
+func TestTimeChoiceAfterAFailedRedraw(t *testing.T) {
+	ctx, _ := choiceSite(t, browserzone.Display{})
+	if err := chromedp.Do(ctx, reads("1:00 PM"),
+		run(`window.online = window.fetch; window.fetch = () => Promise.reject(new TypeError('down'))`),
+		pick("hours", "24"), until(`!!document.querySelector('.cui-nav-toast') && !document.documentElement.hasAttribute('aria-busy')`), reads("1:00 PM"),
+		run(`window.fetch = window.online; document.activeElement.blur(); location.hash = 'end'; window.jumped = scrollY;`), until(`window.jumped > 100`),
+		run(`scrollTo(0, 0); __gofastr.refresh()`),
+		reads("13:00"), until(`scrollY === window.jumped`), chromedp.Sleep(200*time.Millisecond),
+		until(`scrollY === window.jumped && document.activeElement?.id !== 'hours'`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // keepsForm fails when a choice made after edit draws the page again.
 func keepsForm(t *testing.T, ctx context.Context, name string, edit chromedp.Action[chromedp.Void]) {
 	t.Helper()
-	if err := chromedp.Do(ctx, reads("1:00 PM"), edit, pick("hours", "24"), chromedp.Sleep(900*time.Millisecond), reads("1:00 PM")); err != nil {
+	if err := chromedp.Do(ctx, reads("1:00 PM"), edit, run(`const was = __gofastr.refresh; __gofastr.refresh = () => { window.redrew = true; was(); }`),
+		pick("hours", "24"), chromedp.Sleep(900*time.Millisecond), reads("1:00 PM"), until(`!window.redrew`)); err != nil {
 		t.Errorf("%s: %v", name, err)
 	}
 }
 
-// The edits a choice keeps include those in a field outside <main> whose form is inside it, and those
-// the leave guard knows of.
+// The edits a choice keeps include those in a field outside <main> whose form is inside it, those in
+// another area the router fills, and those the leave guard knows of. A form in the lasting layout is not
+// drawn over, so it holds nothing up.
 func TestTimeChoiceKeepsEditsElsewhere(t *testing.T) {
 	ctx, _ := choiceSite(t, browserzone.Display{})
 	keepsForm(t, ctx, "field in the header", run(`document.querySelector('main form').id = 'f';
 		const el = document.createElement('input'); el.setAttribute('form', 'f'); document.body.prepend(el);
 		el.value = 'Grace'; el.dispatchEvent(new Event('input', {bubbles: true}));`))
+	ctx, _ = choiceSite(t, browserzone.Display{})
+	form := func(area string) chromedp.Action[chromedp.Void] {
+		return run(`const [el, f, c] = ['div', 'form', 'input'].map((n) => document.createElement(n));
+			el.setAttribute('` + area + `', 'side'); f.append(c); el.append(f); document.body.prepend(el);
+			c.value = 'Grace'; c.dispatchEvent(new Event('input', {bubbles: true}));`)
+	}
+	for _, area := range []string{"data-cui-outlet", "data-cui-area", "data-cui-layout-slot"} {
+		ctx, _ = choiceSite(t, browserzone.Display{})
+		keepsForm(t, ctx, area, form(area))
+	}
+	ctx, _ = choiceSite(t, browserzone.Display{})
+	if err := chromedp.Do(ctx, reads("1:00 PM"), form("data-lasting"), pick("hours", "24"), reads("13:00")); err != nil {
+		t.Errorf("form in the lasting layout: %v", err)
+	}
 	ctx, _ = choiceSite(t, browserzone.Display{})
 	keepsForm(t, ctx, "leave guard", run(`__gofastr._leaveGuard = {dirtyIn: () => document.body}`))
 }
@@ -314,7 +345,11 @@ func TestTimeChoiceKeepsEarlyEdits(t *testing.T) {
 		<input type="range" id="range"><input type="range" id="range2" min="3" max="9" value="1"><input type="hidden" id="hid" value="1">
 		<select id="one"><option disabled>-</option><option>a</option><option>b</option></select>
 		<select id="set"><option>a</option><option selected>b</option></select>
-		<select id="many" multiple><option selected>a</option><option>b</option><option selected>c</option></select></form>`
+		<select id="many" multiple><option selected>a</option><option>b</option><option selected>c</option></select>
+		<select id="list" size="2"><option>a</option><option>b</option></select>
+		<select id="group"><optgroup disabled><option>a</option></optgroup><option>b</option><option>c</option></select>
+		<input name="reset" id="clash"></form>
+		<input id="away" form="named" value="Ada"><form id="named"></form>`
 	for _, c := range []struct {
 		name, edit string
 		kept       bool
@@ -324,6 +359,7 @@ func TestTimeChoiceKeepsEarlyEdits(t *testing.T) {
 		{"color", `$('color').value = '#112233'`, true}, {"color with a default", `$('color2').value = '#112233'`, true},
 		{"range", `$('range').value = '7'`, true}, {"range with a default", `$('range2').value = '7'`, true},
 		{"one", `$('one').value = 'b'`, true}, {"set", `$('set').value = 'a'`, true}, {"many", `$('many').options[1].selected = true`, true},
+		{"list", `$('list').value = 'a'`, true}, {"group", `$('group').value = 'c'`, true}, {"away", `$('away').value = 'Grace'`, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ctx := earlyEdit(t, fields, c.edit)

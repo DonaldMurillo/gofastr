@@ -11,7 +11,7 @@
   if (NS.loadedModules?.browserzone) return;
   (NS.loadedModules ||= {}).browserzone = true;
   let tried = '', held = null, back = '', ours = false;
-  const edited = new WeakSet();
+  const edited = new WeakSet(), drawn = 'main,[data-cui-layout-slot],[data-cui-outlet],[data-cui-area]';
   function save(name, value) {
     const pair = encodeURIComponent(name) + '=' + encodeURIComponent(value);
     const had = document.cookie.split('; ').includes(pair);
@@ -28,20 +28,27 @@
     if (!NS.refresh) return;
     NS.invalidate('*');
     if (NS._navBase != null && NS._navBase !== NS.currentPath) {
-      settled.observe(document.documentElement, { attributes: true, attributeFilter: ['aria-busy'] });
-      return;
+      return ended(() => NS._sheetsFor(document).then(() => setTimeout(redraw)));
     }
     if ([...document.forms].some((f) => edited.has(f)) || NS._leaveGuard?.dirtyIn(document)) return;
     ours = true;
     NS._navEpoch++;
     NS.refresh();
+    // One that failed has no navigate event to forget it on.
+    ended(() => { if (ours) held = null, ours = false; });
   }
-  // The router clears _navBase, then aria-busy, when a navigation ends.
+  // Runs fn once no navigation is under way: the router clears _navBase,
+  // then aria-busy, when one ends.
+  let then = null;
   const settled = new MutationObserver(() => {
     if (NS._navBase != null) return;
     settled.disconnect();
-    NS._sheetsFor(document).then(() => setTimeout(redraw));
+    then();
   });
+  function ended(fn) {
+    then = fn;
+    settled.observe(document.documentElement, { attributes: true, attributeFilter: ['aria-busy'] });
+  }
   function saveZone() {
     let tz = '';
     try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { return ''; }
@@ -65,24 +72,16 @@
   });
   function edit(e) {
     const c = e.target, f = c.form || c.closest?.('form');
-    if (f && (c.closest('main') || f.closest('main')) && !c.closest('[data-cui-time-choice]')) edited.add(f);
+    if (f && (c.closest(drawn) || f.closest(drawn)) && !c.closest('[data-cui-time-choice]')) edited.add(f);
   }
-  // Whether c holds something else than the page came with. A hidden
-  // field never does: setting its value sets its default too. A colour and a
-  // range rewrite the value they came with, so a copy says what that made.
+  // Whether c holds something else than the page came with. What that was is
+  // the browser's to say: a copy of c takes it when its form is reset.
   function changed(c) {
-    if (c.options) {
-      const all = [...c.options], one = all.findLast((o) => o.defaultSelected) || all.find((o) => !o.disabled);
-      return all.some((o) => o.selected !== (c.multiple ? o.defaultSelected : o === one));
-    }
-    if (/^(checkbox|radio)$/.test(c.type)) return c.checked !== c.defaultChecked;
-    let was = c.defaultValue;
-    if (/^(color|range)$/.test(c.type)) {
-      const copy = c.cloneNode();
-      copy.value = was;
-      was = copy.value;
-    }
-    return c.value !== was;
+    const f = document.createElement('form'), copy = c.cloneNode(true);
+    f.append(copy);
+    HTMLFormElement.prototype.reset.call(f);
+    return c.options ? [...c.options].some((o, i) => o.selected !== copy.options[i].selected)
+      : c.value !== copy.value || c.checked !== copy.checked;
   }
   // The reader may have been at a form before this script arrived.
   for (const c of document.querySelectorAll('input,select,textarea')) if (changed(c)) edit({ target: c });
