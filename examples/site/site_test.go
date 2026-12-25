@@ -66,8 +66,8 @@ func body(t *testing.T, target string) string {
 	return rec.Body.String()
 }
 
+// Kept serial: mutates package-level siteVersion.
 func TestInstallTargetMatchesRenderedRelease(t *testing.T) {
-	t.Parallel()
 	old := siteVersion
 	t.Cleanup(func() { siteVersion = old })
 

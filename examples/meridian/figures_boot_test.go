@@ -40,7 +40,6 @@ func bootFigures(t *testing.T) (r any) {
 // Every stat and chart Meridian draws with a hand-written reader passes
 // entityui's boot checks: the checks refuse nothing that computes.
 func TestFiguresPassBootCheck(t *testing.T) {
-	t.Parallel()
 	if r := bootFigures(t); r != nil {
 		t.Fatalf("Meridian's own figures stopped the boot: %v", r)
 	}
@@ -49,7 +48,6 @@ func TestFiguresPassBootCheck(t *testing.T) {
 // A hand-written figure that could never compute stops the boot, named
 // by its surface and label, on the Revenue page and the Billing panel.
 func TestBrokenFigureStopsBoot(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name  string
 		brk   func() (restore func())
@@ -101,7 +99,6 @@ func TestBrokenFigureStopsBoot(t *testing.T) {
 // which both the Active customers card and the chart read, stops the
 // mount naming the screen, the card and the column.
 func TestDashboardStatCheckedAtBoot(t *testing.T) {
-	t.Parallel()
 	db := sqltest.OpenMemory(t)
 	fwApp := framework.NewApp(framework.WithDB(db))
 	text := func(names ...string) []schema.Field {

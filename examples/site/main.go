@@ -129,12 +129,6 @@ func exportBase(args []string) string {
 	return ""
 }
 
-// ── Presence demo wiring (additive) ────────────────────────────────
-// siteIslands holds the host's island manager so the presence demo
-// screen (screen_presence.go) can read the live roster at render time.
-// Set once in setupServer.
-var siteIslands *island.Manager
-
 // setupServer wires the whole site and returns the framework.App without
 // binding a port, main() calls Start, tests drive app.Router() directly so
 // the site is testable end-to-end.
@@ -173,7 +167,8 @@ func setupServer() *framework.App {
 	docsLink := app.NewOutlet("docs-link")
 	site.SetDefaultLayout(mainLayout(docsLink))
 	registerHome(site, docsLink, siteheader.HomeDocs())
-	registerScreens(site, search)
+	presence := &PresenceScreen{}
+	registerScreens(site, search, presence)
 
 	// allowAIBots is the *bool passed into WithAgentReady below so the
 	// robots.txt advertises explicit AI-crawler rules.
@@ -242,7 +237,7 @@ func setupServer() *framework.App {
 	// roster push: when a topic's roster changes (join/leave), re-render the
 	// AvatarGroup and push it to every session on that topic via the existing
 	// island SSE lane. This reuses PushUpdate, no new transport.
-	siteIslands = host.Islands
+	presence.islands = host.Islands
 	host.Islands.SetOnPresenceChange(func(topic string) {
 		rosterHTML := string(renderPresenceRoster(host.Islands.PresenceRoster(topic)))
 		for _, sid := range host.Islands.PresenceSessions(topic) {
@@ -897,7 +892,7 @@ func siteSearchConfig() sitesearch.Config {
 // registerScreens wires every route, the main pages plus the per-
 // component showcase pages. Lives in main.go so the route catalog and
 // the palette seed stay editable side by side.
-func registerScreens(site *app.App, search *sitesearch.Battery) {
+func registerScreens(site *app.App, search *sitesearch.Battery, presence *PresenceScreen) {
 	group, out := docsGroup()
 	group.Screen(groupScreen("/search", sitesearch.Screen(search)), nil)
 	for _, hub := range hubScreens() {
@@ -928,7 +923,7 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 	// /examples/presence, a live avatar roster. The screen declares its
 	// topic (PresenceTopics), and handlePage signs it into the SSE <meta>
 	// tag so the connection joins it.
-	group.Screen(groupScreen("/examples/presence", &PresenceScreen{}), nil)
+	group.Screen(groupScreen("/examples/presence", presence), nil)
 	// ── Live-dashboard demo ────────────────────────────────────────
 	// /examples/live-dashboard, an ops
 	// dashboard fed by SSE island push. The ticker that advances the

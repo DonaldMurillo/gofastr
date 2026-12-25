@@ -18,7 +18,6 @@ func withRoles(t *testing.T, roles ...string) {
 }
 
 func TestSidebarEveryItemGatedAwayRendersNothing(t *testing.T) {
-	t.Parallel()
 	withRoles(t, "guest")
 	cfg := SidebarConfig{Items: []SidebarItem{
 		{Label: "Admin", Href: "/admin", Roles: []string{"admin"}},
@@ -33,7 +32,6 @@ func TestSidebarEveryItemGatedAwayRendersNothing(t *testing.T) {
 }
 
 func TestSidebarGroupWithEveryChildGatedAwayIsDropped(t *testing.T) {
-	t.Parallel()
 	withRoles(t, "guest")
 	cfg := SidebarConfig{Items: []SidebarItem{
 		{Label: "Home", Href: "/"},
@@ -51,7 +49,6 @@ func TestSidebarGroupWithEveryChildGatedAwayIsDropped(t *testing.T) {
 }
 
 func TestSidebarVisibleEntriesStillRenderForTheRightRole(t *testing.T) {
-	t.Parallel()
 	withRoles(t, "admin")
 	cfg := SidebarConfig{Items: []SidebarItem{
 		{Label: "Admin", Href: "/admin", Roles: []string{"admin"}},

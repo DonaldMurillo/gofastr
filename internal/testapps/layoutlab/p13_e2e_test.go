@@ -114,7 +114,6 @@ func labJSON(t *testing.T, ctx context.Context, expr string, out any) {
 // typed filter died with it. The entry must instead be keyed at the
 // layer a later Back actually swaps at.
 func TestP13LiveBackKeepsGroupLayer(t *testing.T) {
-	t.Parallel()
 	srv := labServe(t)
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)
@@ -154,7 +153,6 @@ func TestP13LiveBackKeepsGroupLayer(t *testing.T) {
 // outlets OUTSIDE the swapped slot (toolbar, aside, crumbs) show the
 // destination's fills. Back replays the captured entry the same way.
 func TestP13StaticNavKeepsLayerAndFills(t *testing.T) {
-	t.Parallel()
 	srv := labExportStatic(t)
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)
@@ -222,7 +220,6 @@ func TestP13StaticNavKeepsLayerAndFills(t *testing.T) {
 // slot — but the outlets outside it (toolbar, aside, crumbs) still
 // belong to the destination and must show ITS fills, not the origin's.
 func TestP13StaticCrossGroupSwapsAtSharedLayer(t *testing.T) {
-	t.Parallel()
 	srv := labExportStatic(t)
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)
@@ -258,7 +255,6 @@ func TestP13StaticCrossGroupSwapsAtSharedLayer(t *testing.T) {
 // except /broken/load — route iteration order is the router map's, so
 // the refusal is pinned to the one route that can fail.
 func TestP13ExportRefusesContainedFill(t *testing.T) {
-	t.Parallel()
 	fwApp := buildApp()
 	if err := fwApp.InitPlugins(); err != nil {
 		t.Fatalf("init plugins: %v", err)
@@ -284,7 +280,6 @@ func TestP13ExportRefusesContainedFill(t *testing.T) {
 // swap — while it shows there is no active view transition, and the
 // transition that wraps the swap starts only when the response lands.
 func TestP13LoadingShowsOutsideTransition(t *testing.T) {
-	t.Parallel()
 	srv := labServe(t)
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)
@@ -349,7 +344,6 @@ func TestP13LoadingShowsOutsideTransition(t *testing.T) {
 // applies as a plain content update — a part never starts a view
 // transition of its own.
 func TestP13PartLandingSkipsNoPageTransition(t *testing.T) {
-	t.Parallel()
 	srv := labServe(t)
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)
@@ -387,7 +381,6 @@ func TestP13PartLandingSkipsNoPageTransition(t *testing.T) {
 // the entry, so Back to it would replay the ORIGIN's bytes under the
 // destination's URL. The _liveDomPath guard drops the mismatch.
 func TestP13SupersededNavDoesNotPoisonCache(t *testing.T) {
-	t.Parallel()
 	srv := labServe(t)
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)

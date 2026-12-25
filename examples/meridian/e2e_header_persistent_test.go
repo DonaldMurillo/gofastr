@@ -13,7 +13,6 @@ import (
 // Measured, not probed: the assertions are on rendered bounding boxes
 // inside the viewport.
 func TestE2E_SignInStaysInBarAt390(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}

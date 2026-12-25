@@ -61,7 +61,6 @@ func mixRead(t *testing.T, ctx context.Context) (fast, slow float64) {
 // together (the response is atomic; the fast fill's paint time equals
 // the slow one's within noise, both ≈ the 800ms fill).
 func TestP10ANoStreamE2E(t *testing.T) {
-	t.Parallel()
 	srv := labServe(t) // streaming off by default
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)
@@ -209,7 +208,6 @@ func TestP10PartsE2E(t *testing.T) {
 // degrade its outlet only — the PART answers 200 with the region's
 // fallback, even under the PAGE error policy.
 func TestP10PartsFailureContainedE2E(t *testing.T) {
-	t.Parallel()
 	srv := labServe(t)
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)
@@ -245,7 +243,6 @@ func TestP10PartsFailureContainedE2E(t *testing.T) {
 // TestP10PartsSupersededE2E: a navigation superseded while its parts
 // are in flight must leave no late part in the winner's page.
 func TestP10PartsSupersededE2E(t *testing.T) {
-	t.Parallel()
 	srv := labServe(t)
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)
@@ -287,7 +284,6 @@ func TestP10PartsSupersededE2E(t *testing.T) {
 // so a client without JavaScript sees the aside's own content inline in
 // the outlet cell. Nothing travels as an inert template anymore.
 func TestP10CFirstLoadCarriesDeferredRegions(t *testing.T) {
-	t.Parallel()
 	srv := labServe(t)
 	res, err := http.Get(srv.URL + "/parts")
 	if err != nil {
@@ -324,7 +320,6 @@ func TestP10CFirstLoadCarriesDeferredRegions(t *testing.T) {
 // navigation must replay at the layer the entry swapped, keeping every
 // layer above it (the P8 rule holds under the parts transport).
 func TestP10PartsBackKeepsGroupLayer(t *testing.T) {
-	t.Parallel()
 	srv := labServe(t)
 	browser := labBrowserCtx(t)
 	ctx, cancel := chromedp.NewContext(browser)

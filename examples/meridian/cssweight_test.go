@@ -25,7 +25,6 @@ const meridianCSSFloor = 1 << 10
 // gate scans, then of the signed-in app and admin screens, against
 // meridianCSSCap.
 func TestCSSWeightMeridian(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds + boots the binary")
 	}

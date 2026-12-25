@@ -33,7 +33,6 @@ type visualInkBandMetrics struct {
 // framework/design-system changes. It covers one representative marketing,
 // auth, app, and admin surface at desktop and phone widths in both schemes.
 func TestE2EVisualSurfaces(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("visual e2e: builds + boots the binary")
 	}

@@ -15,7 +15,6 @@ import (
 //
 //	go test ./examples/meridian/ -run TestNoJSMeridianWorks
 func TestNoJSMeridianWorks(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("no-JS e2e: builds + boots the binary")
 	}

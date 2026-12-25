@@ -125,7 +125,6 @@ const (
 // A field that saves as the reader types saves all of it, whatever answer comes
 // while they do.
 func TestAnUpdateWhileTyping(t *testing.T) {
-	t.Parallel()
 	f, tab := openFields(t)
 	down := do(`el('b', '` + grip + `').focus(); type('keydown', 'ArrowDown'); type('keyup', 'ArrowDown')`)
 	// Its own answer comes, and then that of a move, before the next letters are sent.
