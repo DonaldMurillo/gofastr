@@ -52,6 +52,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/provider/internal/openai.TestStreamBoundaryEOFSignalsTruncation
       - test: framework/experimental/harness/provider/internal/openai.TestOversizeLineSignalsTerminal
+  - id: done-keeps-the-finish-reason
+    rule: The KindStop sent for [DONE] repeats the last finish_reason the stream carried and says "stop" only when it carried none, so an answer cut at the token limit ends its turn as length and not as complete.
+    enforced_by:
+      - test: framework/experimental/harness/engine.TestAnswerCutAtTheLengthLimitEndsAsLength
   - id: abort-releases-pump
     rule: Every send of the stream pump also selects on ctx.Done, so a consumer that stops reading after cancel never parks the goroutine or leaves the body open.
     enforced_by:

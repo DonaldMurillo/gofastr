@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider/zai"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
@@ -45,5 +46,25 @@ func TestSpawnHintsReachTheModel(t *testing.T) {
 	}
 	if n := strings.Count(body, `"role":"system"`); n != 1 {
 		t.Errorf("the request has %d system messages, want one: some models take no second; it was %s", n, body)
+	}
+}
+
+func TestAnswerCutAtTheLengthLimitEndsAsLength(t *testing.T) {
+	e, _ := wireEngine(t, `data: {"choices":[{"delta":{"content":"half an ans"},"finish_reason":"length"}]}`+"\n\ndata: [DONE]\n\n")
+	events := e.Bus.Subscribe(t.Context())
+	if err := e.RunTurn(context.Background(), ids.NewClientID(), SimpleInput("hi")); err != nil {
+		t.Fatal(err)
+	}
+	for env := range events {
+		ev, err := control.DecodeEvent(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if end, ok := ev.(control.TurnEnded); ok {
+			if end.Reason != "length" {
+				t.Errorf("the turn ended as %q, want length: the model stopped at its token limit", end.Reason)
+			}
+			return
+		}
 	}
 }

@@ -50,6 +50,9 @@ few lines, and link the PR or the docs page for the rest.
 - A sub-agent in the harness follows the `system` instructions that the calling model
   gives it. OpenRouter and ZAI models were never sent them.
 
+- An answer that a model cuts off at its token limit ends its turn in the harness as
+  `length`. It was logged and shown as `complete`.
+
 - An app that imports `framework/experimental/webmcp` from a published version now
   compiles. The published module left out the package's polyfill file.
 
