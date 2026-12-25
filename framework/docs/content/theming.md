@@ -143,7 +143,7 @@ ui.Themed(DarkBand,
 )
 ```
 
-`RegisterThemeOverride` clones the theme and emits a `.cui-theme-<hash>` block. Overrides without `DarkColors` intentionally stay light in dark mode; add `DarkColors` if the section should follow the page toggle.
+`RegisterThemeOverride` clones the theme and emits a `.cui-theme-<hash>` block. Overrides without `DarkColors` intentionally stay light in dark mode; add `DarkColors` if the section should follow the page toggle. An override with `DarkColors` inside `ui.ColorScheme` takes the scheme of the nearest one around it, on a light and on a dark page.
 
 ### Page themes: `ui.ThemePicker`
 
