@@ -473,8 +473,8 @@ func TestE2E_RuntimeSplit_ToastModuleFailureShowsFallback(t *testing.T) {
 
 // TestE2E_RuntimeSplit_Toast500NotMaskedByStalePortCache primes an immutable 200
 // and rebinds the same origin to a 500 server in a separate browser context (#278).
+// Kept serial: rebinds a freed port.
 func TestE2E_RuntimeSplit_Toast500NotMaskedByStalePortCache(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

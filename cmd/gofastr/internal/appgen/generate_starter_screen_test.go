@@ -168,7 +168,6 @@ func TestStarterScreenRequiresManualRegistrationForRegisterScreen(t *testing.T) 
 }
 
 func TestStarterScreenRollsBackWhenMainChanges(t *testing.T) {
-	t.Parallel()
 	dir := starterScreenTestDir(t, starterWithMount)
 	root, err := os.OpenRoot(dir)
 	if err != nil {
