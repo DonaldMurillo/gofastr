@@ -1960,7 +1960,6 @@
 44 framework/experimental/harness/profile/profile.go readArray
 45 framework/experimental/harness/profile/profile.go readInlineTable
 24 framework/experimental/harness/profile/profile.go readString
-113 framework/experimental/harness/provider/internal/openai/client.go parseSSEStream
 24 framework/experimental/harness/provider/internal/openai/client.go translateOutbound
 20 framework/experimental/harness/provider/internal/openai/stream_security_test.go TestStreamBoundaryEOFSignalsTruncation
 16 framework/experimental/harness/provider/zai_catalog_test.go TestZAICatalogMatchesOpenRouterSnapshot

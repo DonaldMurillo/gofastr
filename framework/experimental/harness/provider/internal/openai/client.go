@@ -3,6 +3,7 @@ package openai
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -307,131 +308,126 @@ type deltaToolCallFunc struct {
 func parseSSEStream(ctx context.Context, body io.ReadCloser, ch chan<- provider.StreamEvent) {
 	defer body.Close()
 	defer close(ch)
-	send := func(ev provider.StreamEvent) bool {
-		select {
-		case ch <- ev:
-			return true
-		default:
-		}
-		select {
-		case ch <- ev:
-			return true
-		case <-ctx.Done():
-			return false
-		}
-	}
+	p := &streamPump{ctx: ctx, ch: ch, calls: map[int]*control.ToolUse{}}
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-
-	activeToolCalls := map[int]*control.ToolUse{}
-	emittedStarts := map[int]bool{}
-	sawTerminal := false
-
 	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
+		payload, ok := strings.CutPrefix(scanner.Text(), "data: ")
+		if !ok {
 			continue
 		}
-		payload := strings.TrimPrefix(line, "data: ")
 		if payload == "[DONE]" {
-			if !send(provider.StreamEvent{Kind: provider.KindStop, FinishReason: "stop"}) {
-				return
-			}
+			p.send(provider.StreamEvent{Kind: provider.KindStop, FinishReason: cmp.Or(p.finishReason, "stop")})
 			return
 		}
 		var chunk streamChunk
 		if err := decodeStrict([]byte(payload), &chunk); err != nil {
-			if !send(provider.StreamEvent{Kind: provider.KindError, Err: fmt.Errorf("parse chunk: %w", err)}) {
-				return
-			}
+			p.send(provider.StreamEvent{Kind: provider.KindError, Err: fmt.Errorf("parse chunk: %w", err)})
 			return
 		}
-		for _, c := range chunk.Choices {
-			if reasoning := c.Delta.ReasoningContent + c.Delta.Reasoning; reasoning != "" {
-				if quoted, err := json.Marshal(reasoning); err == nil {
-					if !send(provider.StreamEvent{Kind: provider.KindThinkingDelta, Thinking: quoted}) {
-						return
-					}
-				}
-			}
-			if c.Delta.Content != "" {
-				if !send(provider.StreamEvent{Kind: provider.KindTextDelta, Text: c.Delta.Content}) {
-					return
-				}
-			}
-			for _, tc := range c.Delta.ToolCalls {
-				if _, exists := activeToolCalls[tc.Index]; !exists {
-					name := ""
-					id := tc.ID
-					if tc.Function != nil {
-						name = tc.Function.Name
-					}
-					activeToolCalls[tc.Index] = &control.ToolUse{ID: id, Name: name}
-				} else if tc.ID != "" {
-					activeToolCalls[tc.Index].ID = tc.ID
-				}
-				active := activeToolCalls[tc.Index]
-				if tc.Function != nil && tc.Function.Name != "" && active.Name == "" {
-					active.Name = tc.Function.Name
-				}
-				if !emittedStarts[tc.Index] && active.Name != "" {
-					if !send(provider.StreamEvent{Kind: provider.KindToolUseStart, ToolUse: &control.ToolUse{ID: active.ID, Name: active.Name}}) {
-						return
-					}
-					emittedStarts[tc.Index] = true
-				}
-				if tc.Function != nil && tc.Function.Arguments != "" {
-					if !send(provider.StreamEvent{
-						Kind:       provider.KindToolUseDelta,
-						ToolUseID:  active.ID,
-						InputDelta: tc.Function.Arguments,
-					}) {
-						return
-					}
-				}
-			}
-			if c.FinishReason != nil {
-				for idx := range emittedStarts {
-					if emittedStarts[idx] {
-						if !send(provider.StreamEvent{Kind: provider.KindToolUseStop, ToolUseID: activeToolCalls[idx].ID}) {
-							return
-						}
-					}
-				}
-				if !send(provider.StreamEvent{Kind: provider.KindStop, FinishReason: *c.FinishReason}) {
-					return
-				}
-				sawTerminal = true
-			}
-		}
-		if chunk.Usage != nil {
-			cacheRead := max(chunk.Usage.CacheReadInputTokens, chunk.Usage.PromptCacheHit)
-			if chunk.Usage.PromptTokensDetails != nil &&
-				chunk.Usage.PromptTokensDetails.CachedTokens > cacheRead {
-				cacheRead = chunk.Usage.PromptTokensDetails.CachedTokens
-			}
-			usage := &provider.Usage{
-				InputTokens:      chunk.Usage.PromptTokens,
-				OutputTokens:     chunk.Usage.CompletionTokens,
-				CacheReadTokens:  cacheRead,
-				CacheWriteTokens: chunk.Usage.CacheCreationInputTokens,
-			}
-			if !send(provider.StreamEvent{Kind: provider.KindUsage, Usage: usage}) {
-				return
-			}
+		if !p.chunk(&chunk) {
+			return
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		if !send(provider.StreamEvent{Kind: provider.KindError, Err: err}) {
-			return
-		}
-		return
+		p.send(provider.StreamEvent{Kind: provider.KindError, Err: err})
+	} else if !p.finished {
+		p.send(provider.StreamEvent{Kind: provider.KindError, Err: ErrStreamTruncated})
 	}
-	if !sawTerminal {
-		if !send(provider.StreamEvent{Kind: provider.KindError, Err: ErrStreamTruncated}) {
-			return
+}
+
+type streamPump struct {
+	ctx          context.Context
+	ch           chan<- provider.StreamEvent
+	calls        map[int]*control.ToolUse
+	started      []int
+	finished     bool
+	finishReason string
+}
+
+func (p *streamPump) send(ev provider.StreamEvent) bool {
+	select {
+	case p.ch <- ev:
+		return true
+	default:
+	}
+	select {
+	case p.ch <- ev:
+		return true
+	case <-p.ctx.Done():
+		return false
+	}
+}
+
+func (p *streamPump) chunk(chunk *streamChunk) bool {
+	for i := range chunk.Choices {
+		if !p.choice(&chunk.Choices[i]) {
+			return false
 		}
 	}
+	if chunk.Usage == nil {
+		return true
+	}
+	cacheRead := max(chunk.Usage.CacheReadInputTokens, chunk.Usage.PromptCacheHit)
+	if chunk.Usage.PromptTokensDetails != nil {
+		cacheRead = max(cacheRead, chunk.Usage.PromptTokensDetails.CachedTokens)
+	}
+	return p.send(provider.StreamEvent{Kind: provider.KindUsage, Usage: &provider.Usage{
+		InputTokens:      chunk.Usage.PromptTokens,
+		OutputTokens:     chunk.Usage.CompletionTokens,
+		CacheReadTokens:  cacheRead,
+		CacheWriteTokens: chunk.Usage.CacheCreationInputTokens,
+	}})
+}
+
+func (p *streamPump) choice(c *streamChoice) bool {
+	if reasoning := c.Delta.ReasoningContent + c.Delta.Reasoning; reasoning != "" {
+		if quoted, err := json.Marshal(reasoning); err == nil && !p.send(provider.StreamEvent{Kind: provider.KindThinkingDelta, Thinking: quoted}) {
+			return false
+		}
+	}
+	if c.Delta.Content != "" && !p.send(provider.StreamEvent{Kind: provider.KindTextDelta, Text: c.Delta.Content}) {
+		return false
+	}
+	for _, tc := range c.Delta.ToolCalls {
+		if !p.toolCall(tc) {
+			return false
+		}
+	}
+	return c.FinishReason == nil || p.finish(*c.FinishReason)
+}
+
+func (p *streamPump) toolCall(tc deltaToolCall) bool {
+	fn := cmp.Or(tc.Function, &deltaToolCallFunc{})
+	call := p.calls[tc.Index]
+	if call == nil {
+		call = &control.ToolUse{}
+		p.calls[tc.Index] = call
+	}
+	call.ID = cmp.Or(tc.ID, call.ID)
+	call.Name = cmp.Or(call.Name, fn.Name)
+	if call.Name != "" && !slices.Contains(p.started, tc.Index) {
+		if !p.send(provider.StreamEvent{Kind: provider.KindToolUseStart, ToolUse: &control.ToolUse{ID: call.ID, Name: call.Name}}) {
+			return false
+		}
+		p.started = append(p.started, tc.Index)
+	}
+	return fn.Arguments == "" || p.send(provider.StreamEvent{
+		Kind:       provider.KindToolUseDelta,
+		ToolUseID:  call.ID,
+		InputDelta: fn.Arguments,
+	})
+}
+
+func (p *streamPump) finish(reason string) bool {
+	for _, idx := range p.started {
+		if !p.send(provider.StreamEvent{Kind: provider.KindToolUseStop, ToolUseID: p.calls[idx].ID}) {
+			return false
+		}
+	}
+	p.finished = true
+	p.finishReason = cmp.Or(reason, p.finishReason)
+	return p.send(provider.StreamEvent{Kind: provider.KindStop, FinishReason: reason})
 }
 
 // ErrStreamTruncated is the error event sent when the SSE body ends without [DONE] or a finish_reason.
