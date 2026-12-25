@@ -144,8 +144,8 @@ func TestE2E_Optimistic_InlineEdit_SuccessAndRollback(t *testing.T) {
 // Add fires the create RPC, the response replaces the list region with
 // the authoritative HTML, and the new row appears with a real server-
 // assigned id. A fresh page load reflects the persisted append.
+// Kept serial: resetOptimisticNotes clears the process-wide demoSessions store.
 func TestE2E_Optimistic_Create_AppendsAndPersists(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -222,8 +222,8 @@ func TestE2E_Optimistic_Create_AppendsAndPersists(t *testing.T) {
 // row's Delete trigger opens the ConfirmAction modal; clicking Confirm
 // fires the delete RPC and the list region swaps to the shorter
 // authoritative list.
+// Kept serial: resetOptimisticNotes clears the process-wide demoSessions store.
 func TestE2E_Optimistic_Delete_RemovesOnConfirm(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -411,8 +411,8 @@ func TestE2E_Optimistic_Fail_RollsBack(t *testing.T) {
 // invariant the runtime change in setSignal guarantees (html-mode +
 // non-string value = no DOM write) and defends against regressions
 // that would corrupt the list with the auto-built error object.
+// Kept serial: resetOptimisticNotes clears the process-wide demoSessions store.
 func TestE2E_Optimistic_Delete_Fail_LeavesListUnchanged(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
