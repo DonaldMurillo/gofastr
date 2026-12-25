@@ -53,6 +53,10 @@ few lines, and link the PR or the docs page for the rest.
 - An answer that a model cuts off at its token limit ends its turn in the harness as
   `length`. It was logged and shown as `complete`.
 
+- `gofastr harness --prompt` prints all of a long answer when something reads its output
+  slowly, such as a pager. Parts were missing with exit code 0, or the command never
+  ended.
+
 - An app that imports `framework/experimental/webmcp` from a published version now
   compiles. The published module left out the package's polyfill file.
 
