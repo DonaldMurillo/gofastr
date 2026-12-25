@@ -11,7 +11,7 @@
   if (NS.loadedModules?.browserzone) return;
   (NS.loadedModules ||= {}).browserzone = true;
   let tried = '', held = null, back = '', ours = false;
-  const edited = new Set();
+  const edited = new WeakSet();
   function save(name, value) {
     const pair = encodeURIComponent(name) + '=' + encodeURIComponent(value);
     const had = document.cookie.split('; ').includes(pair);
@@ -31,8 +31,7 @@
       settled.observe(document.documentElement, { attributes: true, attributeFilter: ['aria-busy'] });
       return;
     }
-    for (const f of edited) if (!f.isConnected) edited.delete(f);
-    if (edited.size || NS._leaveGuard?.dirtyIn(document)) return;
+    if ([...document.forms].some((f) => edited.has(f)) || NS._leaveGuard?.dirtyIn(document)) return;
     ours = true;
     NS._navEpoch++;
     NS.refresh();
