@@ -108,6 +108,7 @@ type Symbols struct {
 	GSignalConnectData    uintptr // g_signal_connect_data
 	GObjectRefSink        uintptr // g_object_ref_sink
 	GObjectUnref          uintptr // g_object_unref
+	GObjectGet            uintptr // g_object_get
 	GTypeCheckInstanceIsA uintptr // g_type_check_instance_is_a
 
 	// GDK.
@@ -203,12 +204,13 @@ type Symbols struct {
 	GdkX11ScreenSupportsNetWMHint uintptr // gdk_x11_screen_supports_net_wm_hint
 
 	// Optional: gdk-pixbuf turns a snapshot's cairo surface into PNG bytes; libnotify carries notifications.
-	GdkPixbufSaveToBufferv uintptr // gdk_pixbuf_save_to_bufferv
-	NotifyInit             uintptr // notify_init
-	NotifySetAppName       uintptr // notify_set_app_name
-	NotifyGetServerCaps    uintptr // notify_get_server_caps
-	NotifyNotificationNew  uintptr // notify_notification_new
-	NotifyNotificationShow uintptr // notify_notification_show
+	GdkPixbufSaveToBufferv      uintptr // gdk_pixbuf_save_to_bufferv
+	NotifyInit                  uintptr // notify_init
+	NotifySetAppName            uintptr // notify_set_app_name
+	NotifyGetServerCaps         uintptr // notify_get_server_caps
+	NotifyNotificationNew       uintptr // notify_notification_new
+	NotifyNotificationShow      uintptr // notify_notification_show
+	NotifyNotificationAddAction uintptr // notify_notification_add_action
 }
 
 // Sym is the resolved table.
@@ -290,6 +292,7 @@ func table() []symbol {
 		{&Sym.GSignalConnectData, libGObject, "g_signal_connect_data"},
 		{&Sym.GObjectRefSink, libGObject, "g_object_ref_sink"},
 		{&Sym.GObjectUnref, libGObject, "g_object_unref"},
+		{&Sym.GObjectGet, libGObject, "g_object_get"},
 		{&Sym.GTypeCheckInstanceIsA, libGObject, "g_type_check_instance_is_a"},
 
 		{&Sym.GdkDisplayGetDefault, libGdk, "gdk_display_get_default"},
@@ -377,6 +380,7 @@ func table() []symbol {
 		{&Sym.NotifyGetServerCaps, libNotify, "notify_get_server_caps"},
 		{&Sym.NotifyNotificationNew, libNotify, "notify_notification_new"},
 		{&Sym.NotifyNotificationShow, libNotify, "notify_notification_show"},
+		{&Sym.NotifyNotificationAddAction, libNotify, "notify_notification_add_action"},
 	}
 }
 

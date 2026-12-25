@@ -77,6 +77,7 @@ func linuxDesktopSuiteNames() []string {
 		"TestNativeActivation", "TestNativeActivationGraphical", "TestNativeFileManager", "TestNativeProfile",
 		"TestNativeTray", "TestNativeTrayGraphical",
 		"TestNativeNotifications", "TestNativeNotificationGraphical",
+		"TestNativeNotificationSignals", "TestNativeNotificationOpensPath",
 		"TestNativePickersAutomated", "TestLinuxDesktopUpdateNative",
 	}
 }
@@ -161,6 +162,8 @@ func assertLinuxDesktopPass(t *testing.T, trace string, out []byte, err error) {
 		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeTrayGraphical$ -count=1 -timeout=180s -v\n" +
 		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeNotifications$ -count=1 -timeout=90s -v\n" +
 		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeNotificationGraphical$ -count=1 -timeout=90s -v\n" +
+		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeNotificationSignals$ -count=1 -timeout=90s -v\n" +
+		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeNotificationOpensPath$ -count=1 -timeout=90s -v\n" +
 		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativePickersAutomated$ -count=1 -timeout=90s -v\n" +
 		"dbus\nxvfb\ngo test ./cmd/gofastr/internal/desktopcmd -run ^TestLinuxDesktopUpdateNative$ -count=1 -timeout=300s -v\n"
 	if string(got) != want {
@@ -209,7 +212,7 @@ printf 'go %s\n' "$*" >> "$TRACE"
 name=${4#^}; name=${name%$}
 if [[ $name = TestLinuxDesktopUpdateNative ]]; then [[ $2 = ./cmd/gofastr/internal/desktopcmd ]]; else [[ $2 = ./battery/desktop/linux ]]; fi
 case "$name" in
-  TestNativeGTKWebKit|TestNativeGTKLifetimes|TestNativeWindowEffects|TestNativeGoFastrBridge|TestNativeFileManager|TestNativeNotifications|TestNativeNotificationGraphical|TestNativePickersAutomated) [[ $# = 7 && $6 = -timeout=90s ]] ;;
+  TestNativeGTKWebKit|TestNativeGTKLifetimes|TestNativeWindowEffects|TestNativeGoFastrBridge|TestNativeFileManager|TestNativeNotifications|TestNativeNotificationGraphical|TestNativeNotificationSignals|TestNativeNotificationOpensPath|TestNativePickersAutomated) [[ $# = 7 && $6 = -timeout=90s ]] ;;
   TestNativeProfile) [[ $# = 7 && $6 = -timeout=240s ]] ;;
   TestNativeTray) [[ $# = 7 && $6 = -timeout=120s ]] ;;
   TestNativeTrayGraphical) [[ $# = 7 && $6 = -timeout=180s ]] ;;
