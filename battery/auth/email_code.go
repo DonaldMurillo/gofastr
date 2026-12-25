@@ -509,7 +509,7 @@ func (p *EmailCodePlugin) finishSignIn(w http.ResponseWriter, r *http.Request, i
 		target = successRedirect(w, r, target)
 	}
 	if pending {
-		target = p.config.TwoFactorURL
+		target = heldAt(p.config.TwoFactorURL, formNext(r))
 	}
 	target = safeRedirectURL(target)
 	if isForm {
