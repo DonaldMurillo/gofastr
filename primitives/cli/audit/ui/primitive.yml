@@ -2,9 +2,11 @@ primitive: cli.audit.ui
 summary: gofastr audit ui and gofastr audit model - 3-tier UI/UX layout and interaction auditor combining GoFastr introspection, headless Chrome geometry/shift/sidebar/hierarchy probes, a pure-Go lazy GGUF S1 runner with calibrated zero-download fallback, and optional BYO-LLM escalation behind one deterministic verification gate.
 code:
   - cmd/gofastr/internal/auditcmd/audit_ui.go
+  - cmd/gofastr/internal/auditcmd/audit_code.go
   - cmd/gofastr/internal/auditcmd/audit_taste.go
   - cmd/gofastr/internal/auditcmd/audit_model.go
   - internal/uiaudit/
+  - internal/codeaudit/
   - internal/auditgguf/
   - cmd/auditdatagen/
   - cmd/auditeval/
@@ -52,12 +54,22 @@ invariants:
       - test: internal/uiaudit.TestContactSheetBuilderAndTier2CriticVerifierSplit
       - test: internal/uiaudit.TestHTTPVisionEmbedderAndLateFusionDisagreementEscalate
       - test: internal/uiaudit.TestLiveBrowserTasteEngineCleanVsSlopAdvisoryOnly
+  - id: code-audit-shares-contracts-and-moves-between-lanes
+    rule: gofastr audit code shares the single framework/contracts AST engine with gofastr verify, keeps optional best-practice recipe nudges advisory (exit 0) while letting teams move any rule between audit (advisory) and verify (error) via gofastr.settings.yml or CLI --promote/--demote, validates code_audit YAML strictly, and gates Tier 1/Tier 2 borderline route/recipe/tenant decisions through a masked AST verifier.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestRecipesAndHygieneRulesDetectAndCleanPasses
+      - test: internal/codeaudit.TestRunSeparatesVerifyAndAuditLanesAndSupportsMoveBetweenThem
+      - test: internal/codeaudit.TestCodeAuditYAMLCustomRulesAndStrictRejection
+      - test: internal/codeaudit.TestTier1EscalationAndBYOLLMVerifierRejectsHallucinations
+      - test: internal/codeaudit.TestMatchRecipesLookup
   - id: cli-flags-and-help-exit-codes
-    rule: audit ui, audit taste, and audit model print help with exit 0, refuse missing values or invalid URLs with exit 2, and accept both space and equals flag forms.
+    rule: audit ui, audit code, audit taste, and audit model print help with exit 0, refuse missing values or invalid URLs with exit 2, and accept both space and equals flag forms.
     enforced_by:
       - test: cmd/gofastr/internal/auditcmd.TestParseUIArgsSpaceAndEqualsForms
       - test: cmd/gofastr/internal/auditcmd.TestParseUIArgsTasteAndVisionFlags
+      - test: cmd/gofastr/internal/auditcmd.TestParseCodeArgsSpaceAndEqualsForms
       - test: cmd/gofastr/internal/auditcmd.TestUIArgsRefusesMissingValueAndBadFlag
       - test: cmd/gofastr/internal/auditcmd.TestRunAuditUIHelpAndValidationExits
+      - test: cmd/gofastr/internal/auditcmd.TestAuditCodeHelpFlagsAndAdvisoryExitBehavior
       - test: cmd/gofastr/internal/auditcmd.TestAuditTasteHelpAndValidationExits
       - test: cmd/gofastr/internal/auditcmd.TestAuditTasteLabelAndTrainEndToEnd

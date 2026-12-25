@@ -1,0 +1,265 @@
+package analyzers_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
+)
+
+func runTreeContracts(t *testing.T, files map[string]string, cfg *contracts.Config) *contracts.Report {
+	t.Helper()
+	dir := t.TempDir()
+	for rel, content := range files {
+		full := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := files["go.mod"]; !ok {
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/testapp\n\ngo 1.26\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cfg == nil {
+		cfg = contracts.DefaultConfig()
+	}
+	pass, err := contracts.NewPass(dir, cfg)
+	if err != nil {
+		t.Fatalf("NewPass: %v", err)
+	}
+	rep, err := contracts.Run(pass, contracts.RunOptions{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	return rep
+}
+
+func hasDiagRule(rep *contracts.Report, ruleID string) bool {
+	for _, d := range rep.Diagnostics {
+		if d.RuleID == ruleID {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRecipesAndHygieneRulesDetectAndCleanPasses(t *testing.T) {
+	// 1. Dirty app exercising all 7 new rules.
+	dirty := runTreeContracts(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"fmt"
+	"html/template"
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App, r *router.Router) {
+	_ = template.New("home")
+	app.Entity("invoices", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "amount"}},
+	})
+	app.Entity("projects", entity.EntityConfig{
+		Scope: &entity.ScopeConfig{MultiTenant: true},
+	})
+	r.Get("/admin/users", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		http.SetCookie(w, &http.Cookie{Name: "session_token", Value: "abc", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+		_ = html.Div(html.DivConfig{Class: "modal-backdrop"})
+		fmt.Fprint(w, "<!doctype html><html><body>hi</body></html>")
+	})
+}
+`,
+	}, nil)
+
+	for _, want := range []string{
+		contracts.RuleMissingTests,
+		contracts.RuleTenantMisconfigured,
+		contracts.RuleUnguardedSensitiveGet,
+		contracts.RuleHandrolledHTMLPage,
+		contracts.RuleHandrolledAuth,
+		contracts.RuleHandrolledMiddleware,
+		contracts.RuleHandrolledUIPattern,
+	} {
+		if !hasDiagRule(dirty, want) {
+			t.Errorf("expected rule %s to fire on dirty app; got diagnostics: %+v", want, dirty.Diagnostics)
+		}
+	}
+
+	// 2. Clean idiomatic GoFastr app: none of the 7 new rules fire.
+	clean := runTreeContracts(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/routegroup"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+)
+
+func setup(app *framework.App, authMgr *auth.Manager) {
+	app.Use(auth.SessionMiddleware(authMgr))
+	app.Use(tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" }))
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+	admin := app.Group("/admin", routegroup.WithAccess(access.RequireRole("admin")))
+	admin.Get("/users", func(w http.ResponseWriter, r *http.Request) {
+		_ = ui.PageHeader(ui.PageHeaderConfig{Title: "Users"})
+	})
+}
+`,
+		"main_test.go": `package main
+
+import (
+	"net/http"
+	"testing"
+)
+
+func TestAdminUsersRequiresAuth(t *testing.T) {
+	if http.StatusUnauthorized != 401 || http.StatusForbidden != 403 {
+		t.Fatal("impossible")
+	}
+}
+`,
+	}, nil)
+
+	for _, forbidden := range []string{
+		contracts.RuleMissingTests,
+		contracts.RuleTenantMisconfigured,
+		contracts.RuleUnguardedSensitiveGet,
+		contracts.RuleHandrolledHTMLPage,
+		contracts.RuleHandrolledAuth,
+		contracts.RuleHandrolledMiddleware,
+		contracts.RuleHandrolledUIPattern,
+	} {
+		if hasDiagRule(clean, forbidden) {
+			t.Errorf("false positive %s on clean idiomatic GoFastr app", forbidden)
+		}
+	}
+
+	// 3. Seamless movement between audit (advisory/info) and verify (error) via gofastr.settings.yml.
+	cfgYAML := `version: 1
+contracts:
+  rules:
+    GOFASTR2007: error
+    GOFASTR1905: advisory
+`
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/move\n\ngo 1.26\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "gofastr.settings.yml"), []byte(cfgYAML), 0o644)
+	cfg, err := contracts.LoadConfig(dir, "")
+	if err != nil {
+		t.Fatalf("LoadConfig with advisory/error overrides: %v", err)
+	}
+	rHTML, _ := contracts.LookupRule(contracts.RuleHandrolledHTMLPage)
+	if cfg.SeverityFor(rHTML) != contracts.SeverityError {
+		t.Fatalf("expected GOFASTR2007 promoted to error, got %s", cfg.SeverityFor(rHTML))
+	}
+	rTenant, _ := contracts.LookupRule(contracts.RuleTenantMisconfigured)
+	if cfg.SeverityFor(rTenant) != contracts.SeverityInfo {
+		t.Fatalf("expected GOFASTR1905 demoted to info/advisory, got %s", cfg.SeverityFor(rTenant))
+	}
+}
+
+func TestDomainHygieneRules(t *testing.T) {
+	bad := runTreeContracts(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"net/http"
+	"os"
+	"time"
+	"github.com/DonaldMurillo/gofastr/core/router"
+)
+
+func wire(r *router.Router) {
+	r.Post("/webhooks/stripe", handleStripe)
+	r.Get("/events", handleSSE)
+	r.Post("/upload", handleUpload)
+}
+
+func handleStripe(w http.ResponseWriter, req *http.Request) {
+	go func() { _ = time.NewTicker(time.Second) }()
+}
+
+func handleSSE(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+}
+
+func handleUpload(w http.ResponseWriter, req *http.Request) {
+	_, hdr, _ := req.FormFile("file")
+	_ = os.WriteFile(hdr.Filename, []byte("x"), 0o644)
+}
+`,
+		"main_test.go": `package main
+import "testing"
+func TestMain(t *testing.T) {}
+`,
+	}, nil)
+	for _, want := range []string{
+		contracts.RuleUnverifiedWebhook,
+		contracts.RuleHandrolledBackgroundJob,
+		contracts.RuleHandrolledSSE,
+		contracts.RuleHandrolledFileUpload,
+	} {
+		if !hasDiagRule(bad, want) {
+			t.Errorf("expected %s to fire on bad fixture, got %+v", want, bad.Diagnostics)
+		}
+	}
+
+	clean := runTreeContracts(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"crypto/hmac"
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/battery/queue"
+	"github.com/DonaldMurillo/gofastr/battery/storage"
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework/live"
+)
+
+var _ = hmac.Equal
+var _ = queue.New
+var _ = storage.PutOptions{}
+var _ = live.NewHub
+
+func wire(r *router.Router) {
+	r.Post("/webhooks/stripe", func(w http.ResponseWriter, req *http.Request) {})
+}
+`,
+		"main_test.go": `package main
+import "testing"
+func TestMain(t *testing.T) {}
+`,
+	}, nil)
+	for _, forbidden := range []string{
+		contracts.RuleUnverifiedWebhook,
+		contracts.RuleHandrolledBackgroundJob,
+		contracts.RuleHandrolledSSE,
+		contracts.RuleHandrolledFileUpload,
+	} {
+		if hasDiagRule(clean, forbidden) {
+			t.Errorf("false positive %s on clean idiomatic fixture", forbidden)
+		}
+	}
+}

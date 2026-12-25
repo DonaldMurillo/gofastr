@@ -1,6 +1,9 @@
 package verifycmd
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	goversion "go/version"
@@ -17,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
+	"github.com/DonaldMurillo/gofastr/internal/codeaudit"
 	"github.com/DonaldMurillo/gofastr/internal/contractsrun"
 	"golang.org/x/mod/modfile"
 )
@@ -51,12 +55,13 @@ func RunVerify(args []string) {
 
 // verifyRun is one run over a tree: each step reads what the one before left.
 type verifyRun struct {
-	opts    verifyOptions
-	cfg     *contracts.Config
-	pass    *contracts.Pass
-	vet     *contracts.VetResult
-	report  *contracts.Report
-	waivers []contracts.Waiver
+	opts      verifyOptions
+	cfg       *contracts.Config
+	pass      *contracts.Pass
+	vet       *contracts.VetResult
+	report    *contracts.Report
+	codeAudit *codeaudit.CodeGraph
+	waivers   []contracts.Waiver
 	// changed is nil when the report covers every file.
 	changed map[string]bool
 	notices []string
@@ -91,6 +96,17 @@ func (v *verifyRun) run() (int, error) {
 		return 0, err
 	}
 	v.narrow()
+	if v.opts.audit {
+		g, err := codeaudit.Run(context.Background(), codeaudit.RunConfig{
+			Root:   v.opts.root,
+			Strict: v.opts.strict,
+		})
+		if err != nil {
+			v.noteWarn("--audit: %v", err)
+		} else {
+			v.codeAudit = g
+		}
+	}
 	return v.print()
 }
 
@@ -326,6 +342,10 @@ func (v *verifyRun) print() (int, error) {
 			Timings: v.opts.timings,
 		}))
 		printVerifyOutcome(v.report, v.opts.fix)
+		if v.codeAudit != nil {
+			fmt.Println()
+			fmt.Print(codeaudit.FormatReport(v.codeAudit))
+		}
 	}
 	return v.report.ExitCode(), nil
 }
@@ -349,11 +369,23 @@ func (v *verifyRun) printJSON() error {
 	if err == nil && v.opts.report {
 		data, err = withReport(data, newChoiceReport(v.pass, v.report, v.waivers))
 	}
+	if err == nil && v.codeAudit != nil {
+		data, err = withCodeAudit(data, v.codeAudit)
+	}
 	if err != nil {
 		return err
 	}
 	emitVerifyJSON(data)
 	return nil
+}
+
+func withCodeAudit(doc []byte, g *codeaudit.CodeGraph) ([]byte, error) {
+	field, err := json.MarshalIndent(g, "  ", "  ")
+	if err != nil {
+		return nil, err
+	}
+	head := bytes.TrimSuffix(bytes.TrimSpace(doc), []byte("\n}"))
+	return slices.Concat(head, []byte(",\n  \"code_audit\": "), field, []byte("\n}")), nil
 }
 
 func printVerdict(report *contracts.Report) {
@@ -575,6 +607,7 @@ type verifyOptions struct {
 	timings       bool
 	noVet         bool
 	report        bool
+	audit         bool
 	help          bool
 }
 
@@ -610,7 +643,8 @@ func (o *verifyOptions) switches() map[string]*bool {
 	return map[string]*bool{
 		"--help": &o.help, "-h": &o.help, "--json": &o.json, "--list": &o.list, "--fix": &o.fix,
 		"--strict": &o.strict, "--verbose": &o.verbose, "-v": &o.verbose, "--timings": &o.timings,
-		"--no-vet": &o.noVet, "--baseline-write": &o.baselineWrite, "--changed": &o.changed, "--report": &o.report,
+		"--no-vet": &o.noVet, "--baseline-write": &o.baselineWrite, "--changed": &o.changed,
+		"--report": &o.report, "--audit": &o.audit,
 	}
 }
 
@@ -679,6 +713,9 @@ severity unless a gofastr.settings.yml relaxes it, or a
                      by hand or protection it turned off, and print the reasons
                      already in the code. Exit codes stay the same; with --json
                      it adds a "report" field.
+  --audit            Also run the optional GoFastr code/recipe/hygiene audit
+                     (same engine as 'gofastr audit code'). Exit codes stay the
+                     same for advisory nudges; with --json it adds "code_audit".
   --sarif <file>     Write SARIF 2.1.0 for code scanning / IDE integration
   --fix              Apply the mechanical fixes, then re-verify
   --baseline-write   Write current gating findings as accepted debt to the

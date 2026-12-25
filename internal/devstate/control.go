@@ -199,10 +199,12 @@ func noneYet(err error) error {
 // session reaches the agent.
 const SessionTool = "dev_session"
 
-// RestartTool, CallTool and the tools that start with BrowserPrefix are the bridge's own.
+// RestartTool, CallTool, RecipesTool, VerifyTool and the tools that start with BrowserPrefix are the bridge's own.
 const (
 	RestartTool   = "dev_restart"
 	CallTool      = "dev_call"
+	RecipesTool   = "dev_recipes"
+	VerifyTool    = "dev_verify"
 	BrowserPrefix = "browser_"
 )
 
@@ -210,7 +212,7 @@ const (
 // can be called by it.
 func Reserved(name string) bool {
 	switch name {
-	case StatusTool, OutputTool, RestartTool, CallTool, SessionTool:
+	case StatusTool, OutputTool, RestartTool, CallTool, RecipesTool, VerifyTool, SessionTool:
 		return true
 	}
 	return strings.HasPrefix(name, BrowserPrefix)

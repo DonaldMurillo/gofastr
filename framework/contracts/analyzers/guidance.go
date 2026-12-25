@@ -125,13 +125,27 @@ var batterySignals = []struct {
 	Battery string
 	What    string
 }{
-	{[]string{"net/smtp"}, "battery/email", "transactional email"},
+	{[]string{
+		"net/smtp",
+		"github.com/resend/resend-go", "github.com/resend/resend-go/v2",
+		"github.com/sendgrid/sendgrid-go",
+		"github.com/mailgun/mailgun-go", "github.com/mailgun/mailgun-go/v4",
+		"gopkg.in/gomail.v2", "github.com/wneessen/go-mail",
+	}, "battery/email", "transactional email"},
 	{[]string{"golang.org/x/crypto/bcrypt", "golang.org/x/crypto/argon2", "golang.org/x/crypto/scrypt"},
 		"battery/auth", "password hashing and session management"},
 	{[]string{"github.com/aws/aws-sdk-go-v2/service/s3", "github.com/minio/minio-go/v7"},
 		"battery/storage", "file storage with signed URLs"},
 	{[]string{"github.com/robfig/cron", "github.com/robfig/cron/v3", "github.com/go-co-op/gocron"},
 		"framework/cron", "scheduled jobs"},
+	{[]string{"github.com/hibiken/asynq", "github.com/riverqueue/river", "github.com/RichardKnop/machinery"},
+		"battery/queue", "background job queue"},
+	{[]string{"github.com/svix/svix-webhooks"},
+		"battery/webhook", "signed webhook delivery"},
+	{[]string{"github.com/patrickmn/go-cache", "github.com/dgraph-io/ristretto", "github.com/allegro/bigcache"},
+		"battery/cache", "application cache"},
+	{[]string{"github.com/blevesearch/bleve", "github.com/meilisearch/meilisearch-go"},
+		"battery/search", "full-text search"},
 }
 
 func handrolledBattery(p *contracts.Pass) []contracts.Diagnostic {

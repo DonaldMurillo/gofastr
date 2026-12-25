@@ -105,9 +105,9 @@ func TestBrowserHoldsItsBounds(t *testing.T) {
 
 func TestBridgesHintsSayWhatACallChanges(t *testing.T) {
 	want := map[string]effect{
-		"dev_status": reads, "dev_output": reads, "browser_page": reads, "browser_screenshot": reads,
-		"browser_taste_profile": reads,
-		"browser_open":          movesBrowser, "browser_audit": movesBrowser, "browser_audit_ui": movesBrowser,
+		"dev_status": reads, "dev_output": reads, "dev_recipes": reads, "dev_verify": reads,
+		"browser_page": reads, "browser_screenshot": reads, "browser_taste_profile": reads,
+		"browser_open": movesBrowser, "browser_audit": movesBrowser, "browser_audit_ui": movesBrowser,
 		"dev_restart": acts, "dev_call": acts, "browser_act": acts, "browser_eval": acts,
 	}
 	listed := testBridge(t).srv.ListTools()
