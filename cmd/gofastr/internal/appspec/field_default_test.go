@@ -3,6 +3,7 @@ package appspec
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -40,6 +41,25 @@ func TestFieldDefaultCheckedAtValidate(t *testing.T) {
 	} {
 		if err := load(field); err != nil {
 			t.Errorf("field\n%s: refused: %v", field, err)
+		}
+	}
+}
+
+// A pattern that is no Go regular expression passed validate, and the app
+// then refused every value written to the field.
+func TestFieldPatternCheckedAtValidate(t *testing.T) {
+	check := func(kind, pattern string) error {
+		_, err := validateSeedSpec(t, "entities:\n  - name: things\n    fields:\n      - name: code\n        type: "+kind+"\n        pattern: "+strconv.Quote(pattern)+"\n")
+		return err
+	}
+	for kind, pattern := range map[string]string{"string": "[A-Z", "text": "^(?=.*[0-9]).+$", "": `(a)\1`} {
+		if err := check(kind, pattern); err == nil || !strings.Contains(err.Error(), `entity "things" field "code" has the pattern`) {
+			t.Errorf("%s with pattern %q: got %v, want the pattern refused", kind, pattern, err)
+		}
+	}
+	for kind, pattern := range map[string]string{"string": `^[A-Z]{2}\d+$`, "int": "[A-Z"} {
+		if err := check(kind, pattern); err != nil {
+			t.Errorf("%s with pattern %q, which refuses no value, is refused: %v", kind, pattern, err)
 		}
 	}
 }

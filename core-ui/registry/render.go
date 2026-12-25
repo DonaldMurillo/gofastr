@@ -149,47 +149,49 @@ func splitInertTemplates(html string, held *strings.Builder) string {
 }
 
 func indexTemplateTag(html string, from int) int {
-	for i := from; i < len(html); {
+	for i := from; i >= 0 && i < len(html); {
 		j := strings.IndexByte(html[i:], '<')
 		if j < 0 {
 			return -1
 		}
 		i += j
-		if strings.HasPrefix(html[i:], "<!--") {
-			end := strings.Index(html[i+4:], "-->")
-			if end < 0 {
-				return -1
-			}
-			i += 4 + end + 3
-			continue
-		}
-		n := i + 1
-		closing := n < len(html) && html[n] == '/'
-		if closing {
-			n++
-		}
-		k := n
-		for k < len(html) && isTagNameByte(html[k]) {
-			k++
-		}
-		name := html[n:k]
-		switch {
-		case name == "" || n == i+1 && !isASCIILetter(html[n]):
-			i++
-			continue
-		case asciicase.EqualFold(name, "template"):
+		name, closing := tagNameAt(html, i)
+		if asciicase.EqualFold(name, "template") {
 			return i
 		}
-		i = startTagEnd(html, i)
-		if !closing && isRawTextElement(name) {
-			end := indexEndTag(html, i, name)
-			if end < 0 {
-				return -1
-			}
-			i = end
-		}
+		i = markupEnd(html, i, name, closing)
 	}
 	return -1
+}
+
+func tagNameAt(html string, lt int) (name string, closing bool) {
+	n := lt + 1
+	closing = n < len(html) && html[n] == '/'
+	if closing {
+		n++
+	}
+	k := n
+	for k < len(html) && isTagNameByte(html[k]) {
+		k++
+	}
+	if !closing && k > n && !isASCIILetter(html[n]) {
+		return "", false
+	}
+	return html[n:k], closing
+}
+
+func markupEnd(html string, lt int, name string, closing bool) int {
+	if strings.HasPrefix(html[lt:], "<!--") {
+		return commentEnd(html, lt)
+	}
+	if name == "" {
+		return lt + 1
+	}
+	end := startTagEnd(html, lt)
+	if closing || !isRawTextElement(name) {
+		return end
+	}
+	return indexEndTag(html, end, name)
 }
 
 var rawTextElements = []string{"script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"}

@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
@@ -368,7 +367,7 @@ func streamOneTurn(sub <-chan control.EventEnvelope) (ended, ok bool) {
 		case "TurnEnded":
 			e, _ := control.DecodeEvent(env)
 			end, _ := e.(control.TurnEnded)
-			if slices.Contains([]string{"error", "cancelled", "empty", "iteration_limit"}, end.Reason) {
+			if end.Failed() {
 				cli.Fprintf(os.Stderr, "\n[error] turn ended: %s\n", end.Reason)
 				return true, false
 			}

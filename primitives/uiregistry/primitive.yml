@@ -49,6 +49,10 @@ invariants:
       - test: core-ui/registry.TestScanIgnoresOtherAttrs
       - test: core-ui/registry.TestScanRequiresAttributeBoundary
       - test: core-ui/registry.TestScanSkipsInertTemplates
+  - id: template-scan-is-linear
+    rule: The template scan reads each comment of a page once, looking for "-->" and "--!>" in one pass, so its time grows with the page's size and not with the square of its comments.
+    enforced_by:
+      - test: core-ui/registry.TestTemplateScanIsLinearInComments
   - id: eager-is-load-always
     rule: EagerNames lists exactly the LoadAlways entries, sorted.
     enforced_by:

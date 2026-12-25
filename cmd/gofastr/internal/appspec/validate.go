@@ -254,6 +254,9 @@ func validateFieldNames(errs *schemaErrors, decl framework.EntityDeclaration) {
 	for _, f := range decl.Fields {
 		validateFieldSpelling(errs, decl.Name, f, fieldOwner)
 		validateEnumValues(errs, decl.Name, f)
+		if _, err := regexp.Compile(f.Pattern); err != nil && appSpecTextType(f.Type) {
+			errs.add(fmt.Errorf("app spec: entity %q field %q has the pattern %q, which is not a regular expression, so the app would refuse every value: write it in Go's regexp syntax, which has no look-ahead and no back-references", decl.Name, f.Name, f.Pattern))
+		}
 	}
 }
 

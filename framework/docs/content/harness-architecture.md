@@ -879,6 +879,10 @@ The bus API in `engine`:
   reader, until the subscription's context ends or `Close` starts.
   `Subscribe` drops for a slow reader, which recovers what it missed
   with `SubscribeSince`.
+  The `inproc` client the CLI and the TUI use reads it into a queue
+  of its own, so text and the end of a turn still arrive when stdout
+  or the terminal is slow. Only a burst of more than 256 events
+  before that queue gets to run can still drop some.
 - `NewSubBus(parent, subAgent)` builds a sub-agent's bus. Its ids
   come from the parent's sequence, so one session has one id order,
   and every event it publishes carries `subAgent` and is forwarded
@@ -1462,6 +1466,11 @@ synchronous (`wait: "turn"` blocks until the next `TurnEnded` and
 returns the final assistant message + tool-call summary) and async
 (`wait: "none"` returns immediately; the client reads the events
 resource with `?since=` to follow the turn).
+A tool call that fails inside a `wait: "turn"` call does not end it: the
+model reads the error and goes on, and the answer after it is returned.
+When the turn itself fails (`TurnEnded.Failed()`: reason `error`,
+`cancelled`, `empty` or `iteration_limit`) the call gets a JSON-RPC error
+with that reason and the last error of the turn.
 
 #### Resources exposed (URI-addressable, subscribable per MCP)
 

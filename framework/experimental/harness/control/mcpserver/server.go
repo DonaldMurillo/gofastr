@@ -473,53 +473,78 @@ func (s *Server) runAgentWithShellAccess(ctx context.Context, reqID json.RawMess
 		return
 	}
 
-	var text strings.Builder
-	var cost float64
-	var toolCalls []string
-	turns := 0
+	turn, err := awaitTurn(ctx, cli.ID(), sub)
+	if err != nil {
+		if ctx.Err() != nil {
+			s.abandonTurn(ctx, cli, sess)
+			return
+		}
+		s.writeErr(reqID, -32603, err.Error())
+		return
+	}
+	s.write(rpcResponse{ID: reqID, Result: map[string]any{
+		"content": []any{textContent(turn.text.String())},
+		"_meta": map[string]any{
+			"cost":      turn.cost,
+			"turns":     1,
+			"toolCalls": turn.toolCalls,
+		},
+	}})
+}
+
+type turnSummary struct {
+	text      strings.Builder
+	cost      float64
+	toolCalls []string
+	lastError string
+}
+
+func awaitTurn(ctx context.Context, originator ids.ClientID, sub <-chan control.EventEnvelope) (*turnSummary, error) {
+	turn := &turnSummary{}
 	deadline := time.After(5 * time.Minute)
 	for {
 		select {
 		case <-deadline:
-			s.writeErr(reqID, -32603, "turn timed out after 5 minutes")
-			return
+			return nil, errors.New("turn timed out after 5 minutes")
 		case <-ctx.Done():
-			s.abandonTurn(ctx, cli, sess)
-			return
+			return nil, ctx.Err()
 		case env, ok := <-sub:
 			if !ok {
-				if ctx.Err() != nil {
-					s.abandonTurn(ctx, cli, sess)
-					return
-				}
-				goto done
+				return nil, errors.New("the session closed before the turn ended")
+			}
+			if env.Originator != originator {
+				continue
 			}
 			ev, _ := control.DecodeEvent(env)
-			switch v := ev.(type) {
-			case control.TextDelta:
-				text.WriteString(v.Text)
-			case control.ToolCallStarted:
-				toolCalls = append(toolCalls, v.Tool)
-			case control.CostIncremented:
-				cost += v.USD
-			case control.TurnEnded:
-				turns++
-				goto done
-			case control.Error:
-				s.writeErr(reqID, -32603, v.Message)
-				return
+			if end, ok := ev.(control.TurnEnded); ok {
+				return turn, turn.failure(end)
 			}
+			turn.add(ev)
 		}
 	}
-done:
-	s.write(rpcResponse{ID: reqID, Result: map[string]any{
-		"content": []any{textContent(text.String())},
-		"_meta": map[string]any{
-			"cost":      cost,
-			"turns":     turns,
-			"toolCalls": toolCalls,
-		},
-	}})
+}
+
+func (t *turnSummary) add(ev control.Event) {
+	switch v := ev.(type) {
+	case control.TextDelta:
+		t.text.WriteString(v.Text)
+	case control.ToolCallStarted:
+		t.toolCalls = append(t.toolCalls, v.Tool)
+	case control.CostIncremented:
+		t.cost += v.USD
+	case control.Error:
+		t.lastError = v.Message
+	}
+}
+
+func (t *turnSummary) failure(end control.TurnEnded) error {
+	if !end.Failed() {
+		return nil
+	}
+	if t.lastError == "" {
+		return errors.New("turn ended: " + end.Reason)
+	}
+	return errors.New("turn ended: " + end.Reason + "; last error: " + t.lastError)
 }
 
 func (s *Server) abandonTurn(ctx context.Context, cli control.Client, sess ids.SessionID) {
