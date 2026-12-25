@@ -78,8 +78,19 @@ func (l *linter) lintObligations(p *Primitive) {
 }
 
 func (l *linter) lintExtraTestsOblig(ob Obligation) {
+	if ob.Command != "" {
+		for _, ref := range ob.Targets {
+			files, err := l.expand(ref.Value)
+			if err != nil {
+				l.errf(ref.Line, "extra_tests target %q could not be read: %v", ref.Value, err)
+			} else if len(files) == 0 {
+				l.errf(ref.Line, "extra_tests target %q matches no file", ref.Value)
+			}
+		}
+		return
+	}
 	if len(ob.Targets) == 0 {
-		l.errf(ob.Line, "extra_tests obligation requires at least one target directory")
+		l.errf(ob.Line, "extra_tests obligation requires at least one target directory or command")
 	}
 	for _, ref := range ob.Targets {
 		if _, _, err := resolveGoPackage(l.c.fsys, strings.TrimSuffix(ref.Value, "/")); err != nil {
@@ -110,10 +121,21 @@ func (l *linter) lintRunGenOblig(ob Obligation) {
 		l.errf(ob.Line, "run_gen obligation requires command")
 	}
 	if ob.VerifiedBy.Value == "" {
-		l.errf(ob.Line, "run_gen obligation requires verified_by (<package dir>.<TestName>)")
+		l.errf(ob.Line, "run_gen obligation requires verified_by (<package dir>.<TestName> or test file)")
+		return
+	}
+	if isNonGoAdapterFile(l.c.languages, ob.VerifiedBy.Value) {
+		if !l.isFile(ob.VerifiedBy.Value) {
+			l.errf(ob.VerifiedBy.Line, "run_gen verified_by %q is not a file", ob.VerifiedBy.Value)
+		}
 		return
 	}
 	l.checkGoTestRef(Enforcer{Kind: KindTest, Ref: ob.VerifiedBy.Value, Line: ob.VerifiedBy.Line}, false)
+}
+
+func isNonGoAdapterFile(langs []LanguageAdapter, ref string) bool {
+	ad := adapterForPath(langs, ref)
+	return ad != nil && ad.Name() != "go"
 }
 
 func (l *linter) lintManualGateOblig(ob Obligation) {
@@ -132,20 +154,23 @@ func (c *Registry) ExtraTestPackages(changed []string) []string {
 	dirs := map[string]bool{}
 	for _, p := range c.changedCodePrimitives(changed) {
 		for _, ob := range p.Obligations {
-			collectObligTestDirs(ob, dirs)
+			collectObligTestDirs(c.languages, ob, dirs)
 		}
 	}
 	return slices.Sorted(maps.Keys(dirs))
 }
 
-func collectObligTestDirs(ob Obligation, dirs map[string]bool) {
+func collectObligTestDirs(langs []LanguageAdapter, ob Obligation, dirs map[string]bool) {
 	if ob.Kind == ObligExtraTests {
+		if ob.Command != "" {
+			return
+		}
 		for _, ref := range ob.Targets {
 			dirs[path.Clean(strings.TrimSuffix(ref.Value, "/"))] = true
 		}
 		return
 	}
-	if ob.Kind == ObligRunGen && ob.VerifiedBy.Value != "" {
+	if ob.Kind == ObligRunGen && ob.VerifiedBy.Value != "" && !isNonGoAdapterFile(langs, ob.VerifiedBy.Value) {
 		if i := strings.LastIndex(ob.VerifiedBy.Value, "."); i > 0 {
 			dirs[path.Clean(ob.VerifiedBy.Value[:i])] = true
 		}
@@ -171,17 +196,17 @@ func (c *Registry) ManualGates(changed []string) []ManualGateNotice {
 }
 
 // EvaluateCoChange checks every co_change obligation whose owning primitive has
-// changed code files, using AST diff inspection for exported_api_changed and
-// struct_field_changed triggers.
+// changed code files, using language-adapter API surface inspection for
+// exported_api_changed and struct_field_changed triggers.
 func (c *Registry) EvaluateCoChange(changed []string, readBefore, readAfter func(string) ([]byte, error)) []ObligationViolation {
 	var violations []ObligationViolation
 	for _, p := range c.changedCodePrimitives(changed) {
-		owned := ownedChangedCode(p, changed)
+		owned := ownedChangedCode(c.languages, p, changed)
 		for _, ob := range p.Obligations {
 			if ob.Kind != ObligCoChange || coChangeSatisfied(ob.Targets, changed) {
 				continue
 			}
-			triggers := matchingTriggerFiles(ob.When, owned, readBefore, readAfter)
+			triggers := matchingTriggerFiles(c.languages, ob.When, owned, readBefore, readAfter)
 			if len(triggers) == 0 {
 				continue
 			}
@@ -202,7 +227,7 @@ func (c *Registry) changedCodePrimitives(changed []string) []*Primitive {
 	seen := map[string]bool{}
 	var out []*Primitive
 	for _, f := range changed {
-		if strings.HasSuffix(f, "_test.go") {
+		if isTestSourcePath(c.languages, f) {
 			continue
 		}
 		for _, p := range c.Chain(f) {
@@ -216,10 +241,10 @@ func (c *Registry) changedCodePrimitives(changed []string) []*Primitive {
 	return out
 }
 
-func ownedChangedCode(p *Primitive, changed []string) []string {
+func ownedChangedCode(langs []LanguageAdapter, p *Primitive, changed []string) []string {
 	var out []string
 	for _, f := range changed {
-		if !strings.HasSuffix(f, "_test.go") && p.Owns(f) {
+		if !isTestSourcePath(langs, f) && p.Owns(f) {
 			out = append(out, f)
 		}
 	}
@@ -243,33 +268,25 @@ func refValues(refs []Ref) []string {
 	return out
 }
 
-func matchingTriggerFiles(when string, files []string, readBefore, readAfter func(string) ([]byte, error)) []string {
+func matchingTriggerFiles(langs []LanguageAdapter, when string, files []string, readBefore, readAfter func(string) ([]byte, error)) []string {
 	if when == TriggerAnyCode {
 		return files
 	}
 	var out []string
 	for _, f := range files {
-		if !strings.HasSuffix(f, ".go") {
+		ad := adapterForPath(langs, f)
+		if ad == nil {
 			continue
 		}
 		before, _ := readBefore(f)
 		after, _ := readAfter(f)
-		if astSurfaceChanged(when, before, after) {
+		beforeSurf, ok1 := ad.APISurface(when, before)
+		afterSurf, ok2 := ad.APISurface(when, after)
+		if ok1 && ok2 && beforeSurf != afterSurf {
 			out = append(out, f)
 		}
 	}
 	return out
-}
-
-func astSurfaceChanged(when string, before, after []byte) bool {
-	switch when {
-	case TriggerExportedAPI:
-		return exportedAPISignature(before) != exportedAPISignature(after)
-	case TriggerStructField:
-		return structFieldsSignature(before) != structFieldsSignature(after)
-	default:
-		return true
-	}
 }
 
 func exportedAPISignature(src []byte) string {

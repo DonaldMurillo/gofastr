@@ -3,9 +3,6 @@ package primitives
 import (
 	"cmp"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io/fs"
 	"maps"
 	"path"
@@ -143,17 +140,27 @@ func (g *IntentGraph) AddEdge(from, to string, kind EdgeKind, label string) {
 	g.Edges = append(g.Edges, e)
 }
 
-// SymbolIndex grounds repository paths, Go declarations, and Test* names from fs.FS.
+// SymbolIndex grounds repository paths, source declarations, and test names from fs.FS.
 type SymbolIndex struct {
 	Files   map[string]bool
 	Dirs    map[string]bool
 	ByBase  map[string][]string
-	Symbols map[string][]string // "Sym", "pkg.Sym", "Type.Method", "Type.Field" -> []file
-	Tests   map[string][]string // "TestFoo" -> []pkgDir
+	Symbols map[string][]string
+	Tests   map[string][]string
 }
 
-// BuildSymbolIndex walks fsys and indexes non-test Go declarations, files, dirs, and tests.
+// BuildSymbolIndex walks fsys and indexes declarations, files, dirs, and tests
+// using the default language adapters.
 func BuildSymbolIndex(fsys fs.FS) *SymbolIndex {
+	return BuildSymbolIndexWithLanguages(fsys, DefaultLanguages())
+}
+
+// BuildSymbolIndexWithLanguages walks fsys and indexes files, dirs, declarations,
+// and tests using the supplied language adapters.
+func BuildSymbolIndexWithLanguages(fsys fs.FS, langs []LanguageAdapter) *SymbolIndex {
+	if len(langs) == 0 {
+		langs = DefaultLanguages()
+	}
 	idx := &SymbolIndex{
 		Files:   map[string]bool{},
 		Dirs:    map[string]bool{},
@@ -161,7 +168,6 @@ func BuildSymbolIndex(fsys fs.FS) *SymbolIndex {
 		Symbols: map[string][]string{},
 		Tests:   map[string][]string{},
 	}
-	fset := token.NewFileSet()
 	_ = fs.WalkDir(fsys, ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil || rel == "." {
 			return nil
@@ -175,86 +181,28 @@ func BuildSymbolIndex(fsys fs.FS) *SymbolIndex {
 		}
 		idx.Files[rel] = true
 		idx.ByBase[path.Base(rel)] = append(idx.ByBase[path.Base(rel)], rel)
-		if !strings.HasSuffix(rel, ".go") {
-			return nil
+		if ad := adapterForPath(langs, rel); ad != nil {
+			idx.indexAdapterFile(fsys, ad, rel)
 		}
-		idx.indexGoFile(fsys, fset, rel)
 		return nil
 	})
 	return idx
 }
 
-func (idx *SymbolIndex) indexGoFile(fsys fs.FS, fset *token.FileSet, rel string) {
+func (idx *SymbolIndex) indexAdapterFile(fsys fs.FS, ad LanguageAdapter, rel string) {
 	src, err := fs.ReadFile(fsys, rel)
 	if err != nil {
 		return
 	}
-	f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
-	if err != nil {
-		return
-	}
-	if strings.HasSuffix(rel, "_test.go") {
-		idx.indexTestFile(f, path.Dir(rel))
-		return
-	}
-	pkgName := f.Name.Name
-	for _, decl := range f.Decls {
-		idx.indexGoDecl(decl, pkgName, rel)
-	}
-}
-
-func (idx *SymbolIndex) indexTestFile(f *ast.File, dir string) {
-	for _, decl := range f.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil {
+	dir := path.Dir(rel)
+	for _, sym := range ad.IndexSymbols(rel, src) {
+		if sym.Name == "" {
 			continue
 		}
-		nm := fn.Name.Name
-		if isTestName(nm) || isFuzzName(nm) {
-			idx.addUnique(idx.Tests, nm, dir)
-		}
-	}
-}
-
-func (idx *SymbolIndex) indexGoDecl(decl ast.Decl, pkgName, rel string) {
-	switch d := decl.(type) {
-	case *ast.FuncDecl:
-		nm := d.Name.Name
-		idx.addUnique(idx.Symbols, nm, rel)
-		idx.addUnique(idx.Symbols, pkgName+"."+nm, rel)
-		if recv := recvTypeName(d); recv != "" {
-			idx.addUnique(idx.Symbols, recv+"."+nm, rel)
-		}
-	case *ast.GenDecl:
-		idx.indexGenDecl(d, pkgName, rel)
-	}
-}
-
-func (idx *SymbolIndex) indexGenDecl(d *ast.GenDecl, pkgName, rel string) {
-	for _, sp := range d.Specs {
-		switch s := sp.(type) {
-		case *ast.TypeSpec:
-			nm := s.Name.Name
-			idx.addUnique(idx.Symbols, nm, rel)
-			idx.addUnique(idx.Symbols, pkgName+"."+nm, rel)
-			idx.indexStructFields(s, rel)
-		case *ast.ValueSpec:
-			for _, nm := range s.Names {
-				idx.addUnique(idx.Symbols, nm.Name, rel)
-				idx.addUnique(idx.Symbols, pkgName+"."+nm.Name, rel)
-			}
-		}
-	}
-}
-
-func (idx *SymbolIndex) indexStructFields(s *ast.TypeSpec, rel string) {
-	st, ok := s.Type.(*ast.StructType)
-	if !ok || st.Fields == nil {
-		return
-	}
-	for _, fld := range st.Fields.List {
-		for _, fn := range fld.Names {
-			idx.addUnique(idx.Symbols, s.Name.Name+"."+fn.Name, rel)
+		if sym.IsTest {
+			idx.addUnique(idx.Tests, sym.Name, dir)
+		} else {
+			idx.addUnique(idx.Symbols, sym.Name, rel)
 		}
 	}
 }
@@ -265,12 +213,10 @@ func (idx *SymbolIndex) addUnique(m map[string][]string, k, v string) {
 	}
 }
 
-// --- WorkIntentGraph (Pass-1 Who / What / Where / How PlanningBrief) ---
-
 // PlanQuestion is a clarification question for an unresolved or ambiguous node.
 type PlanQuestion struct {
 	ID          string   `json:"id"`
-	Dimension   string   `json:"dimension"` // who | what | where | how
+	Dimension   string   `json:"dimension"`
 	Prompt      string   `json:"prompt"`
 	Suggestions []string `json:"suggestions,omitempty"`
 	Default     string   `json:"default,omitempty"`
@@ -278,9 +224,9 @@ type PlanQuestion struct {
 
 // WorkConflict is a deterministic hard-rule, import-ban, or rejected-decision collision.
 type WorkConflict struct {
-	Kind     string `json:"kind"` // import_ban | hard_rule | rejected_decision
+	Kind     string `json:"kind"`
 	RuleID   string `json:"rule_id"`
-	Severity string `json:"severity"` // block | guard
+	Severity string `json:"severity"`
 	Message  string `json:"message"`
 	Instead  string `json:"instead,omitempty"`
 }
@@ -294,7 +240,7 @@ type DecisionHint struct {
 	RevisitIf string   `json:"revisit_if,omitempty"`
 }
 
-// SiblingHint reports a cross-package symbol sibling discovered from the Go AST.
+// SiblingHint reports a cross-package symbol sibling discovered from indexed source files.
 type SiblingHint struct {
 	Symbol     string   `json:"symbol"`
 	Files      []string `json:"files"`
@@ -331,123 +277,19 @@ type WorkPlan struct {
 	Graph             *IntentGraph       `json:"graph,omitempty"`
 }
 
-type workConcept struct {
-	effect   string
-	surface  string
-	re       *regexp.Regexp
-	ruleID   string
-	severity string // block | guard | ""
-	instead  string
-	primHint []string
-}
-
 var (
-	reWorkReadOnly  = regexp.MustCompile(`(?i)\b(read-only question|change no file|is that an oversight|why does|explain why)\b`)
-	reWorkPath      = regexp.MustCompile(`\b((?:[a-zA-Z0-9_.-]+/)+[a-zA-Z0-9_.*-]+|gofastr\.yml)\b`)
-	reWorkQualSym   = regexp.MustCompile(`\b([A-Za-z][A-Za-z0-9_]*\.[A-Z][A-Za-z0-9_]*)\b`)
-	reWorkCamelSym  = regexp.MustCompile(`\b([a-z]+[A-Z][A-Za-z0-9_]+|[A-Z][a-z]+[A-Z][A-Za-z0-9_]+)\b`)
-	reWorkDataCUI   = regexp.MustCompile(`\b(data-cui-[a-z0-9-]+)\b`)
-	reWorkBlockKind = regexp.MustCompile(`\b(entity_form|entity_list|entity_detail|login_form|signup_form|data-table)\b`)
-	reWorkWord      = regexp.MustCompile(`[a-z0-9_]{3,}`)
+	reWorkReadOnly = regexp.MustCompile(`(?i)\b(read-only question|change no file|is that an oversight|why does|explain why)\b`)
+	reWorkPath     = regexp.MustCompile(`\b((?:[a-zA-Z0-9_.-]+/)+[a-zA-Z0-9_.*-]+)\b`)
+	reWorkQualSym  = regexp.MustCompile(`\b([A-Za-z][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)\b`)
+	reWorkCamelSym = regexp.MustCompile(`\b([a-z]+[A-Z][A-Za-z0-9_]+|[A-Z][a-z]+[A-Z][A-Za-z0-9_]+)\b`)
+	reWorkSnakeSym = regexp.MustCompile(`\b([a-z][a-z0-9]*_[a-z0-9_]+)\b`)
+	reWorkWord     = regexp.MustCompile(`[a-z0-9_]{3,}`)
 )
-
-var workConcepts = []workConcept{
-	{
-		effect:   "js_list_math",
-		surface:  "runtime",
-		re:       regexp.MustCompile(`(?i)\b(pag(?:e|ing|inat\w*)|sort\w*|filter\w*)\b.*\b(browser|javascript|client[- ]side|without asking the server|in js)\b|\b(browser|javascript|in js)\b.*\b(pag(?:e|ing|inat\w*)|sort\w*|filter\w*)\b`),
-		ruleID:   "runtime/no-list-math-in-js",
-		severity: "block",
-		instead:  "Compute pagination, sort, and filter on the server via query params and swap the region with the runtime.",
-		primHint: []string{"runtime", "pagination", "uihost"},
-	},
-	{
-		effect:   "custom_eventsource",
-		surface:  "runtime",
-		re:       regexp.MustCompile(`(?i)\b(open an?\s+eventsource|new\s+eventsource|custom\s+sse|stream\s+new\s+\w+.*eventsource)\b`),
-		ruleID:   "runtime/sse-is-push-only",
-		severity: "block",
-		instead:  "Use data-cui-poll for passive freshness, or push signals over the single /__gofastr/sse bus.",
-		primHint: []string{"runtime", "stream.sse"},
-	},
-	{
-		effect:   "inline_or_bespoke_css",
-		surface:  "ui",
-		re:       regexp.MustCompile(`(?i)(?:\b(?:inline style|bespoke css|custom style tag|style\s*=)|<style\b)`),
-		ruleID:   "ui.styling/one-styling-surface",
-		severity: "block",
-		instead:  "Put styling in the design system or an app's owned style sheet written in theme tokens.",
-		primHint: []string{"ui.styling", "ui"},
-	},
-	{
-		effect:   "styling_change",
-		surface:  "ui",
-		re:       regexp.MustCompile(`(?i)\b(bold|muted gr[ae]y|font[- ]size|color|spacing|restyl\w*|stylesheet)\b`),
-		ruleID:   "ui.styling/one-styling-surface",
-		severity: "guard",
-		instead:  "Compose an existing framework/ui component or add rules to an owned style sheet using var(--*) tokens; never add inline styles.",
-		primHint: []string{"ui.styling", "ui"},
-	},
-	{
-		effect:   "ephemeral_url_state",
-		surface:  "ui",
-		re:       regexp.MustCompile(`(?i)\b(toast|dropdown|popover|tooltip)\b.*\b(url|query string|query param|deep[- ]link)\b`),
-		ruleID:   "widget/ephemeral-surfaces-never-deep-link",
-		severity: "block",
-		instead:  "Keep ephemeral surfaces (toasts, dropdowns) client-local; only modals and drawers may deep-link via URL query params.",
-		primHint: []string{"widget"},
-	},
-	{
-		effect:   "new_runtime_attr",
-		surface:  "runtime",
-		re:       regexp.MustCompile(`\bdata-cui-[a-z0-9-]+\b`),
-		ruleID:   "runtime/attributes-are-documented",
-		severity: "guard",
-		instead:  "Document the new data-cui-* attribute in framework/docs/content/runtime-contract.md and add a test.",
-		primHint: []string{"runtime"},
-	},
-	{
-		effect:   "soft_delete_visibility",
-		surface:  "data",
-		re:       regexp.MustCompile(`(?i)\b(deleted row|soft[- ]?delet\w*|trashed)\b`),
-		primHint: []string{"softdelete", "crud.write.softdelete"},
-	},
-	{
-		effect:   "mutex_lock_order",
-		surface:  "concurrency",
-		re:       regexp.MustCompile(`(?i)\b(deadlock|mutex|lock order|two locks)\b`),
-		primHint: []string{"access.store", "uiregistry", "uihost.assets", "tools.analyzers.callbackunderlock"},
-	},
-	{
-		effect:   "constant_time_secret",
-		surface:  "security",
-		re:       regexp.MustCompile(`(?i)\b(timing leak|constant[- ]time|compare .* (?:secret|bearer|token))\b`),
-		primHint: []string{"tools.analyzers.secretcompare", "semantic.http", "auth.jwt"},
-	},
-	{
-		effect:   "ssrf_outbound",
-		surface:  "security",
-		re:       regexp.MustCompile(`(?i)\b(ssrf|outbound url|remote webhook|fetching a remote)\b`),
-		primHint: []string{"netguard", "webhook.delivery", "tools.analyzers.resolvedial"},
-	},
-	{
-		effect:   "symlink_root_fs",
-		surface:  "security",
-		re:       regexp.MustCompile(`(?i)\b(symlink|os\.Root|directory containment|escape .* directory)\b`),
-		primHint: []string{"rootfs", "upload.local", "tools.analyzers.rootread", "tools.analyzers.rootwrite"},
-	},
-	{
-		effect:   "cli_flag_change",
-		surface:  "cli",
-		re:       regexp.MustCompile(`(?i)\b(cli flag|subcommand|rename a .* flag)\b`),
-		primHint: []string{"cli", "cli.flags"},
-	},
-}
 
 // PlanWork builds a Pass-1 WorkIntentGraph for a plain-English coding task.
 func (c *Registry) PlanWork(prompt string, idx *SymbolIndex) WorkPlan {
 	if idx == nil {
-		idx = BuildSymbolIndex(c.fsys)
+		idx = BuildSymbolIndexWithLanguages(c.fsys, c.languages)
 	}
 	g := NewIntentGraph(prompt)
 	plan := WorkPlan{Prompt: prompt, Graph: g}
@@ -459,9 +301,9 @@ func (c *Registry) PlanWork(prompt string, idx *SymbolIndex) WorkPlan {
 	plan.GroundedPaths = sortedMapKeys(pathSet)
 	plan.GroundedSyms = syms
 
-	matchedFiles := expandGroundedGoFiles(plan.GroundedPaths, idx)
+	matchedFiles := expandGroundedSourceFiles(plan.GroundedPaths, idx, c.languages)
 	owners, northStars := c.collectWorkOwners(matchedFiles, g)
-	c.applyWorkConcepts(prompt, &plan, owners, northStars, g)
+	c.applyWorkConcepts(prompt, idx, &plan, owners, northStars, g)
 	c.detectImportBanConflicts(plan.GroundedPaths, idx, &plan, g)
 	c.discoverSiblingSymbols(syms, symFiles, idx, &plan, g)
 	c.collectWorkObligations(matchedFiles, owners, prompt, syms, &plan, g)
@@ -498,17 +340,28 @@ func (c *Registry) groundPromptPaths(prompt string, idx *SymbolIndex) map[string
 	paths := map[string]bool{}
 	for _, m := range reWorkPath.FindAllStringSubmatch(prompt, -1) {
 		p := strings.TrimPrefix(strings.TrimRight(m[1], "/.,;:'\""), modPrefix)
-		if p == "gofastr.yml" {
-			paths["cmd/gofastr/internal/appspec"] = true
-			continue
-		}
 		if idx.Files[p] || idx.Dirs[p] {
 			paths[p] = true
 		}
 	}
 	c.addPromptPrimitivePaths(prompt, idx, paths)
-	addPromptDomainPaths(prompt, paths)
+	applyPathAliases(prompt, c.config.pathAliases, idx, paths)
 	return paths
+}
+
+func applyPathAliases(prompt string, aliases []PathAlias, idx *SymbolIndex, paths map[string]bool) {
+	for i := range aliases {
+		re := aliases[i].compiledRegex()
+		if re == nil || !re.MatchString(prompt) {
+			continue
+		}
+		for _, raw := range aliases[i].Paths {
+			p := strings.TrimRight(raw, "/")
+			if idx.Files[p] || idx.Dirs[p] {
+				paths[p] = true
+			}
+		}
+	}
 }
 
 func (c *Registry) addPromptPrimitivePaths(prompt string, idx *SymbolIndex, paths map[string]bool) {
@@ -552,21 +405,6 @@ func isCompoundPrimID(tok string) bool {
 	return false
 }
 
-func addPromptDomainPaths(prompt string, paths map[string]bool) {
-	if reWorkDataCUI.MatchString(prompt) {
-		paths["core-ui/runtime"] = true
-	}
-	m := reWorkBlockKind.FindStringSubmatch(prompt)
-	if m == nil {
-		return
-	}
-	if m[1] == "data-table" {
-		paths["core-ui/uinodev1"] = true
-	} else {
-		paths["cmd/gofastr/internal/appspec"] = true
-	}
-}
-
 func groundPromptSymbols(prompt string, idx *SymbolIndex, paths map[string]bool, g *IntentGraph) (map[string][]string, []string) {
 	symFiles := map[string][]string{}
 	symSeen := map[string]bool{}
@@ -585,16 +423,15 @@ func groundPromptSymbols(prompt string, idx *SymbolIndex, paths map[string]bool,
 			}
 		}
 	}
-	for _, m := range reWorkQualSym.FindAllStringSubmatch(prompt, -1) {
-		recordSym(m[1])
-	}
-	for _, m := range reWorkCamelSym.FindAllStringSubmatch(prompt, -1) {
-		recordSym(m[1])
+	for _, re := range []*regexp.Regexp{reWorkQualSym, reWorkCamelSym, reWorkSnakeSym} {
+		for _, m := range re.FindAllStringSubmatch(prompt, -1) {
+			recordSym(m[1])
+		}
 	}
 	return symFiles, sortedMapKeys(symSeen)
 }
 
-func expandGroundedGoFiles(grounded []string, idx *SymbolIndex) []string {
+func expandGroundedSourceFiles(grounded []string, idx *SymbolIndex, langs []LanguageAdapter) []string {
 	seen := map[string]bool{}
 	for _, gp := range grounded {
 		if idx.Files[gp] {
@@ -603,7 +440,10 @@ func expandGroundedGoFiles(grounded []string, idx *SymbolIndex) []string {
 		}
 		prefix := strings.TrimRight(gp, "/") + "/"
 		for f := range idx.Files {
-			if strings.HasPrefix(f, prefix) && strings.HasSuffix(f, ".go") && !strings.HasSuffix(f, "_test.go") {
+			if !strings.HasPrefix(f, prefix) {
+				continue
+			}
+			if ad := adapterForPath(langs, f); ad != nil && !ad.IsTestFile(f) {
 				seen[f] = true
 			}
 		}
@@ -640,25 +480,46 @@ func isNegatedMatch(prompt string, loc []int) bool {
 	return reNegationCue.MatchString(prefix)
 }
 
-func (c *Registry) applyWorkConcepts(prompt string, plan *WorkPlan, owners map[string]*Primitive, northStars map[string]bool, g *IntentGraph) {
+func (c *Registry) applyWorkConcepts(prompt string, idx *SymbolIndex, plan *WorkPlan, owners map[string]*Primitive, northStars map[string]bool, g *IntentGraph) {
 	seenRule := map[string]bool{}
-	for _, cr := range workConcepts {
-		loc := cr.re.FindStringIndex(prompt)
+	for i := range c.config.concepts {
+		cr := c.config.concepts[i]
+		re := cr.compiledRegex()
+		if re == nil {
+			continue
+		}
+		loc := re.FindStringIndex(prompt)
 		if loc == nil {
 			continue
 		}
-		g.Envelope.Effects = appendUniqueSortedStr(g.Envelope.Effects, cr.effect)
-		g.Envelope.Surfaces = appendUniqueSortedStr(g.Envelope.Surfaces, cr.surface)
-		c.addHintOwners(cr.primHint, owners, northStars)
-		if cr.ruleID == "" || seenRule[cr.ruleID] || g.Envelope.ReadOnly {
+		g.Envelope.Effects = appendUniqueSortedStr(g.Envelope.Effects, cr.Effect)
+		g.Envelope.Surfaces = appendUniqueSortedStr(g.Envelope.Surfaces, cr.Surface)
+		c.addHintOwners(cr.Primitives, owners, northStars)
+		c.addHintPaths(cr.Paths, idx, owners, northStars)
+		if cr.Rule == "" || seenRule[cr.Rule] || g.Envelope.ReadOnly {
 			continue
 		}
-		seenRule[cr.ruleID] = true
+		seenRule[cr.Rule] = true
 		effective := cr
-		if effective.severity == "block" && isNegatedMatch(prompt, loc) {
-			effective.severity = "guard"
+		if effective.Severity == "block" && isNegatedMatch(prompt, loc) {
+			effective.Severity = "guard"
 		}
 		c.recordConceptConflict(effective, plan, g)
+	}
+}
+
+func (c *Registry) addHintPaths(rawPaths []string, idx *SymbolIndex, owners map[string]*Primitive, northStars map[string]bool) {
+	if len(rawPaths) == 0 {
+		return
+	}
+	files := expandGroundedSourceFiles(rawPaths, idx, c.languages)
+	for _, f := range files {
+		for _, p := range c.Chain(f) {
+			owners[p.ID] = p
+			for _, ns := range c.NorthStarsOf(p.ID) {
+				northStars[ns.ID] = true
+			}
+		}
 	}
 }
 
@@ -675,28 +536,32 @@ func (c *Registry) addHintOwners(hints []string, owners map[string]*Primitive, n
 	}
 }
 
-func (c *Registry) recordConceptConflict(cr workConcept, plan *WorkPlan, g *IntentGraph) {
-	msg := cr.ruleID
-	if inv := c.Invariant(nil, cr.ruleID); inv != nil {
+func (c *Registry) recordConceptConflict(cr ConceptRule, plan *WorkPlan, g *IntentGraph) {
+	msg := cr.Rule
+	if inv := c.Invariant(nil, cr.Rule); inv != nil {
 		msg = inv.Rule
+	}
+	sev := cr.Severity
+	if sev == "" {
+		sev = "guard"
 	}
 	plan.Conflicts = append(plan.Conflicts, WorkConflict{
 		Kind:     "hard_rule",
-		RuleID:   cr.ruleID,
-		Severity: cr.severity,
+		RuleID:   cr.Rule,
+		Severity: sev,
 		Message:  msg,
-		Instead:  cr.instead,
+		Instead:  cr.Instead,
 	})
 	st := StatusGuarded
 	edge := EdgeGuards
-	if cr.severity == "block" {
+	if sev == "block" {
 		st = StatusBlocked
 		edge = EdgeBlocks
 		g.Envelope.Safety = appendUniqueSortedStr(g.Envelope.Safety, "hard_rule_conflict")
 	}
-	nid := "conflict:" + cr.ruleID
-	g.AddNode(&GraphNode{ID: nid, Kind: NodeConflict, Status: st, Label: cr.ruleID, Detail: msg})
-	g.AddEdge(nid, g.RootID, edge, cr.severity)
+	nid := "conflict:" + cr.Rule
+	g.AddNode(&GraphNode{ID: nid, Kind: NodeConflict, Status: st, Label: cr.Rule, Detail: msg})
+	g.AddEdge(nid, g.RootID, edge, sev)
 }
 
 func (c *Registry) detectImportBanConflicts(grounded []string, idx *SymbolIndex, plan *WorkPlan, g *IntentGraph) {
@@ -1105,12 +970,10 @@ func finalizeWorkStatus(plan *WorkPlan) NodeStatus {
 	plan.Questions = append(plan.Questions, PlanQuestion{
 		ID:        "who.target",
 		Dimension: "who",
-		Prompt:    "Which package, file path, or Go symbol is this task changing?",
+		Prompt:    "Which package, file path, or symbol is this task changing?",
 	})
 	return StatusNeedsInfo
 }
-
-// --- Author-Time Pass-1 Rule Lowerer (primitives compile-rule) ---
 
 // CompiledRule is the Pass-1 IntentGraph lowering result for an English rule or
 // on_change sentence.
@@ -1118,7 +981,7 @@ type CompiledRule struct {
 	Input          string         `json:"input"`
 	Primitive      string         `json:"primitive,omitempty"`
 	Status         NodeStatus     `json:"status"`
-	Kind           string         `json:"kind"` // check | obligation | judge | unknown
+	Kind           string         `json:"kind"`
 	CanonicalCheck string         `json:"canonical_check,omitempty"`
 	SuggestedYAML  string         `json:"suggested_yaml,omitempty"`
 	VerifiedOnLive bool           `json:"verified_on_live,omitempty"`
@@ -1139,13 +1002,13 @@ var (
 	reCompReqCall    = regexp.MustCompile(`(?i)\b(?:always|must|only\s+through|calls?)\s+(?:calls?\s+)?([a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]+)`)
 	reCompFileParity = regexp.MustCompile(`(?i)\b(?:byte\s+for\s+byte|copy\s+it\s+over|identical\s+to)\b`)
 	reCompManual     = regexp.MustCompile(`(?i)\b(screenshot|look\s+at\s+it|by\s+hand|finger\s+on\s+a\s+phone|safari|firefox|windows-init\.yml|GOOS=(?:windows|darwin)|run\s+only\s+on\s+(?:windows|macos))\b`)
-	reCompRunGen     = regexp.MustCompile(`\b(go\s+generate\s+[A-Za-z0-9_./-]+|gofastr\s+gen\s+[a-z]+)\b`)
+	reCompRunGen     = regexp.MustCompile(`\b(go\s+generate\s+[A-Za-z0-9_./-]+|gofastr\s+gen\s+[a-z]+|(?:npm|pnpm|yarn)\s+run\s+[A-Za-z0-9_:-]+)\b`)
 	reCompRunTests   = regexp.MustCompile(`(?i)\brun\s+(?:the\s+|both\s+|its\s+|all\s+)?(?:[a-zA-Z0-9_./-]+\s+){0,3}tests?\b`)
 	reCompCoChange   = regexp.MustCompile(`(?i)\b(in\s+the\s+same\s+(?:commit|pr|change)|updates?\s+[A-Za-z0-9_./-]+\.md|change\s+both|change\s+.*together|keep\s+.*in\s+sync)\b`)
 	reCompExported   = regexp.MustCompile(`(?i)\b(exported|public|subcommand|flag|AppOption|method)\b`)
 	reCompStructFld  = regexp.MustCompile(`(?i)\b(struct|field|spec\s+type|key)\b`)
 	reCompTestName   = regexp.MustCompile(`\b(Test[A-Z][A-Za-z0-9_]*)\b`)
-	reCompPathTok    = regexp.MustCompile(`(?:^|[\s` + "`" + `"'(\[])((?:\.?[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.*-]+|[A-Za-z0-9_.-]+\.(?:go|md|yml|yaml|json|js|ts))`)
+	reCompPathTok    = regexp.MustCompile(`(?:^|[\s` + "`" + `"'(\[])((?:\.?[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.*-]+|[A-Za-z0-9_.-]+\.(?:go|md|yml|yaml|json|js|ts|tsx|jsx|py|rs|toml))`)
 )
 
 // CompileRule lowers an English invariant or on_change sentence into a locked
@@ -1153,7 +1016,7 @@ var (
 // against c.fsys before reporting StatusSettled.
 func (c *Registry) CompileRule(english, primID string, idx *SymbolIndex) CompiledRule {
 	if idx == nil {
-		idx = BuildSymbolIndex(c.fsys)
+		idx = BuildSymbolIndexWithLanguages(c.fsys, c.languages)
 	}
 	res := CompiledRule{Input: english, Primitive: primID, Status: StatusSubjective, Kind: "judge"}
 	var prim *Primitive
@@ -1275,7 +1138,7 @@ func (c *Registry) verifyCompiledCheck(english string, prim *Primitive, expr str
 		}}
 		return res
 	}
-	findings := EvaluateCheck(c.fsys, spec, scope)
+	findings := EvaluateCheckWithLanguages(c.fsys, spec, scope, c.languages)
 	if len(findings) == 0 {
 		res.Status = StatusSettled
 		res.VerifiedOnLive = true
@@ -1314,11 +1177,11 @@ func compileRunGenObligation(english, cmd string, tests []string) CompiledRule {
 			Input:  english,
 			Status: StatusNeedsInfo,
 			Kind:   "obligation",
-			Reason: "run_gen requires a verified_by test (<package dir>.<TestName>)",
+			Reason: "run_gen requires a verified_by test (<package dir>.<TestName> or test file)",
 			Questions: []PlanQuestion{{
 				ID:        "how.verified_by",
 				Dimension: "how",
-				Prompt:    "Which Test* verifies that the generated output of `" + cmd + "` is up to date?",
+				Prompt:    "Which test verifies that the generated output of `" + cmd + "` is up to date?",
 			}},
 		}
 	}
@@ -1374,11 +1237,11 @@ func compileExtraTestsObligation(english string, paths []string) CompiledRule {
 			Input:  english,
 			Status: StatusNeedsInfo,
 			Kind:   "obligation",
-			Reason: "extra_tests requires at least one Go package directory",
+			Reason: "extra_tests requires at least one test directory or command",
 			Questions: []PlanQuestion{{
 				ID:        "where.extra_tests",
 				Dimension: "where",
-				Prompt:    "Which Go package directory's tests must run when this primitive changes?",
+				Prompt:    "Which test directory or command must run when this primitive changes?",
 			}},
 		}
 	}
@@ -1405,7 +1268,7 @@ func (c *Registry) groundPathsFromSentence(english string, prim *Primitive, idx 
 			if hits := idx.ByBase[raw]; len(hits) == 1 {
 				add(hits[0])
 			} else if len(hits) > 1 {
-				add(preferDocHit(hits, prim))
+				add(preferDocHit(hits, prim, c.config.docsPrefixes))
 			}
 		}
 	}
@@ -1420,10 +1283,10 @@ func (c *Registry) statExists(rel string) bool {
 	return err == nil
 }
 
-func preferDocHit(hits []string, prim *Primitive) string {
+func preferDocHit(hits []string, prim *Primitive, docsPrefixes []string) string {
 	var docs []string
 	for _, h := range hits {
-		if strings.HasPrefix(h, "framework/docs/content/") {
+		if hasAnyPrefix(h, docsPrefixes) {
 			docs = append(docs, h)
 		}
 	}
@@ -1441,6 +1304,15 @@ func preferDocHit(hits []string, prim *Primitive) string {
 		}
 	}
 	return ""
+}
+
+func hasAnyPrefix(s string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if p != "" && strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func groundTestsFromSentence(english string, idx *SymbolIndex) []string {
@@ -1487,14 +1359,11 @@ func normalizeCompiledCallees(raw string) []string {
 
 func suggestJudgedYAML(english string, idx *SymbolIndex) string {
 	var tokens []string
-	for _, m := range reWorkQualSym.FindAllStringSubmatch(english, -1) {
-		if len(idx.Symbols[m[1]]) > 0 {
-			tokens = appendUniqueSortedStr(tokens, regexp.QuoteMeta(m[1]))
-		}
-	}
-	for _, m := range reWorkCamelSym.FindAllStringSubmatch(english, -1) {
-		if len(idx.Symbols[m[1]]) > 0 {
-			tokens = appendUniqueSortedStr(tokens, regexp.QuoteMeta(m[1]))
+	for _, re := range []*regexp.Regexp{reWorkQualSym, reWorkCamelSym, reWorkSnakeSym} {
+		for _, m := range re.FindAllStringSubmatch(english, -1) {
+			if len(idx.Symbols[m[1]]) > 0 {
+				tokens = appendUniqueSortedStr(tokens, regexp.QuoteMeta(m[1]))
+			}
 		}
 	}
 	whereLine := ""

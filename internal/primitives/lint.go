@@ -50,8 +50,10 @@ func (c *Registry) lint(strict bool) []Finding {
 
 func (c *Registry) newLinter() *linter {
 	l := &linter{c: c, tests: map[string]map[string]bool{}}
-	l.goLines = sync.OnceValues(func() (goLineCounts, error) { return countGoLines(c.fsys) })
-	l.comments = sync.OnceValues(func() (productionComments, error) { return scanProductionComments(c.fsys) })
+	l.goLines = sync.OnceValues(func() (goLineCounts, error) { return countGoLines(c.fsys, c.config.directivePrefixes...) })
+	l.comments = sync.OnceValues(func() (productionComments, error) {
+		return scanProductionComments(c.fsys, c.config.directivePrefixes...)
+	})
 	l.markdown = sync.OnceValues(func() ([]string, error) { return markdownFiles(c.fsys) })
 	return l
 }
@@ -311,7 +313,7 @@ func (l *linter) enforcer(e Enforcer) {
 
 func (l *linter) configuredSources() {
 	cfg := l.c.config
-	l.file = ConfigFile
+	l.file = cfg.file
 	if cfg.dir.Line != 0 {
 		if info, err := fs.Stat(l.c.fsys, cfg.dir.Value); err != nil || !info.IsDir() {
 			l.errf(cfg.dir.Line, "analyzer root %q is not a directory", cfg.dir.Value)

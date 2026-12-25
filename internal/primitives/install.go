@@ -48,7 +48,9 @@ func registryRoot(dir string) (bool, error) {
 	if info, err := os.Lstat(filepath.Join(dir, Dir)); err != nil || !info.IsDir() {
 		return false, nil
 	}
-	if mod, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil || !mod.Mode().IsRegular() {
+	hasGoMod := isRegularFile(filepath.Join(dir, "go.mod"))
+	hasNeutralCfg := isRegularFile(filepath.Join(dir, NeutralConfigFile))
+	if !hasGoMod && !hasNeutralCfg {
 		return false, nil
 	}
 	root, err := os.OpenRoot(dir)
@@ -61,6 +63,11 @@ func registryRoot(dir string) (bool, error) {
 		return err == nil, err
 	}
 	return HasProjectRules(root)
+}
+
+func isRegularFile(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // HasProjectRules reports whether the directory already contains registry files.
@@ -88,7 +95,14 @@ func HasProjectRules(root *os.Root) (bool, error) {
 
 // ToolCommand returns the CLI invocation used in project guidance.
 func (c *Registry) ToolCommand() string {
-	if module, _ := modulePath(c.fsys); module == "github.com/DonaldMurillo/gofastr" && checkProjectTool(c.dir) != nil {
+	if c.config.toolCommand != "" {
+		return c.config.toolCommand
+	}
+	mod, err := modulePath(c.fsys)
+	if err != nil {
+		return "primitives"
+	}
+	if mod == "github.com/DonaldMurillo/gofastr" && checkProjectTool(c.dir) != nil {
 		return "go run ./cmd/primitives"
 	}
 	return "gofastr primitives"

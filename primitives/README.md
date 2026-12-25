@@ -189,12 +189,12 @@ read; a rule or a reason is one sentence on one line.
 
 - **`enforced_by: - check: "<expr>"`** runs a bounded, zero-LLM static check directly through `fs.FS` during `lint` and `check --staged` (ranked in the `formal` tier). Supported ops: `forbid_call(a, b)`, `require_call(a)`, `forbid_type_assert(Type)`, `call_order(first < second) func=<Name>`, `lock_order(aMu < bMu, cMu)`, `no_call_under_lock(mu -> target)`, `symbol_pin(<var|const|type|func>: Name)`, `forbid_pattern("<re2>")`, and `file_parity(<pathA> == <pathB>)`. Optional trailing clauses (not accepted on `file_parity`): `in <path>...`, `func=<Name>`, `exclude=<path>,...`. Default scope when `in` is omitted is the primitive's `code` plus any invariant `applies`.
 - **`obligations:`** declares executable post-change duties on a primitive:
-  - `kind: extra_tests` with `targets: [<pkg dir>...]` — `primitives stop` automatically vets and tests those downstream packages whenever the primitive's non-test code changes.
-  - `kind: co_change` with `when: any_code_changed | exported_api_changed | struct_field_changed` and `targets: [<path>...]` — `primitives check` and `primitives stop` block if the AST-diff trigger fires and none of `targets` changed in the diff.
-  - `kind: run_gen` with `command:` and `verified_by: <pkg>.<TestName>` — `lint` verifies the test exists and `stop` includes its package.
+  - `kind: extra_tests` with `targets: [<pkg dir>...]` (or a non-Go `command:` with optional path `targets:`) — for Go packages, `primitives stop` automatically vets and tests those downstream packages whenever the primitive's non-test code changes.
+  - `kind: co_change` with `when: any_code_changed | exported_api_changed | struct_field_changed` and `targets: [<path>...]` — `primitives check` and `primitives stop` block if the language-adapter API surface trigger fires and none of `targets` changed in the diff (supports Go, JS/TS, Python, Rust, and custom adapters; test files are ignored).
+  - `kind: run_gen` with `command:` and `verified_by: <pkg>.<TestName>` (or a non-Go test file path) — `lint` verifies the target exists and `stop` includes Go test packages.
   - `kind: manual_gate` with `surface: visual_browser | cross_os | hardware` and `instruction:` — surfaced under `MANUAL GATES` in `check` and `plan`, and reminded once per session by `stop`.
-- **`where: "<re2>"`** on a judged invariant narrows `judge` and `check` to changed files with at least one non-comment match and attaches exact `file:line (Func): snippet` sites.
-- **`plan`** grounds mentioned paths, primitive IDs, and Go symbols, blocks on import bans or hard rules, surfaces top matched accepted decisions and invariants (guarding when a task proposes a previously rejected option), and lists sibling symbols, twins, extra test packages, and manual gates.
+- **`where: "<re2>"`** on a judged invariant narrows `judge` and `check` to changed files with at least one non-comment match (using the file's `LanguageAdapter` comment blanker and enclosing function spans) and attaches exact `file:line (Func): snippet` sites.
+- **`plan`** grounds mentioned paths, `path_aliases`, primitive IDs, and symbols (Go, JS/TS, Python, Rust, or custom adapters), blocks on import bans or configured `concepts` hard rules, surfaces top matched accepted decisions and invariants (guarding when a task proposes a previously rejected option), and lists sibling symbols, twins, extra test packages, and manual gates.
 
 A file has one owner chain, but a rule can govern files of other
 primitives. `applies` names them, in the same form as `code`, and the
@@ -231,7 +231,9 @@ site needs no change.
 ## Project settings
 
 Configure the checker under `primitives` in `gofastr.settings.yml` at the
-registry root. Use the exact lowercase filename on every platform.
+registry root (or in a standalone `primitives.yml` for non-GoFastr and
+polyglot repositories without `go.mod`). Use the exact lowercase filename on
+every platform.
 Strict checks apply by default to `lint`, `check` and the agent
 Stop hook, including in projects without a settings file.
 Set `strict: false` in this section to opt out. Use `lint --strict` or `check --strict` to
@@ -243,18 +245,38 @@ changing an enforcer source appears in the review packet.
 primitives:
   strict: true
   owned_go: [cmd, internal]
+  tool_command: "gofastr primitives"
+  import_check_pkg: "github.com/DonaldMurillo/gofastr/cmd/primitives/importcheck"
+  docs_prefixes: [docs/, framework/docs/content/]
+  directive_prefixes: ["//mytool:"]
   analyzers:
     dir: internal/analyzers
     suite: internal/analyzers/suite/suite.go
   contracts:
     catalog: framework/contracts/catalog.go
+  path_aliases:
+    - match: '\btheme-token\b'
+      paths: [src/ui]
+  concepts:
+    - effect: inline_css
+      surface: ui
+      match: '(?i)\binline style\b'
+      rule: ui/no-inline-style
+      severity: block
+      instead: "Use theme tokens."
+      primitives: [ui]
+      paths: [src/ui]
 ```
 
 Each key under `primitives` is optional. The analyzer and contract paths above are
 the defaults. Set them to the files in your own module. An `analyzer` names
 a package under `dir` imported by `suite`. A `contract` names a string literal
 declared as a Go constant in `catalog`. Lint checks the Go source without
-running either tool. The [other-module walkthrough](../framework/docs/content/building-with-agents.md#using-primitives-in-another-go-module)
+running either tool. For custom languages or programmatic overrides in Go, call
+`primitives.LoadWithOptions(root, primitives.Options{...})` with any custom
+`LanguageAdapter` implementations alongside the built-in `GoAdapter`,
+`JSAdapter`, `PythonAdapter`, and `RustAdapter` returned by `DefaultLanguages()`.
+The [other-module walkthrough](../framework/docs/content/building-with-agents.md#using-primitives-in-another-go-module)
 shows how to use `github.com/DonaldMurillo/gofastr/primitives` from Go tests.
 
 ## What the harness enforces

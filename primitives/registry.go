@@ -25,8 +25,36 @@ func EvaluateCheck(fsys fs.FS, spec CheckSpec, defaultScope []string) []string {
 	return registry.EvaluateCheck(fsys, spec, defaultScope)
 }
 
-// BuildSymbolIndex indexes files, Go declarations, and Test* names in fsys.
+// EvaluateCheckWithLanguages runs a parsed CheckSpec against files in fsys using
+// custom language adapters for polyglot checks.
+func EvaluateCheckWithLanguages(fsys fs.FS, spec CheckSpec, defaultScope []string, langs []LanguageAdapter) []string {
+	return registry.EvaluateCheckWithLanguages(fsys, spec, defaultScope, langs)
+}
+
+// BuildSymbolIndex indexes files, declarations, and tests in fsys using the
+// default language adapters.
 func BuildSymbolIndex(fsys fs.FS) *SymbolIndex { return registry.BuildSymbolIndex(fsys) }
+
+// BuildSymbolIndexWithLanguages indexes files, declarations, and tests in fsys
+// using the supplied language adapters.
+func BuildSymbolIndexWithLanguages(fsys fs.FS, langs []LanguageAdapter) *SymbolIndex {
+	return registry.BuildSymbolIndexWithLanguages(fsys, langs)
+}
+
+// DefaultLanguages returns the built-in language adapters (Go, JS/TS, Python, Rust).
+func DefaultLanguages() []LanguageAdapter { return registry.DefaultLanguages() }
+
+// GoAdapter returns the built-in Go LanguageAdapter.
+func GoAdapter() LanguageAdapter { return registry.GoAdapter() }
+
+// JSAdapter returns the built-in JavaScript/TypeScript LanguageAdapter.
+func JSAdapter() LanguageAdapter { return registry.JSAdapter() }
+
+// PythonAdapter returns the built-in Python LanguageAdapter.
+func PythonAdapter() LanguageAdapter { return registry.PythonAdapter() }
+
+// RustAdapter returns the built-in Rust LanguageAdapter.
+func RustAdapter() LanguageAdapter { return registry.RustAdapter() }
 
 // Load opens the registry in root/primitives. Check both the returned parse
 // findings and reg.Lint() or reg.LintStrict(). On success defer reg.Close().
@@ -34,8 +62,20 @@ func Load(root string) (*Registry, []Finding, error) {
 	return registry.Load(root)
 }
 
+// LoadWithOptions opens the registry in root/primitives with custom options
+// and language adapters.
+func LoadWithOptions(root string, opts Options) (*Registry, []Finding, error) {
+	return registry.LoadWithOptions(root, opts)
+}
+
 type (
 	Registry            = registry.Registry
+	Options             = registry.Options
+	ConceptRule         = registry.ConceptRule
+	PathAlias           = registry.PathAlias
+	LanguageAdapter     = registry.LanguageAdapter
+	FuncSpan            = registry.FuncSpan
+	IndexedSymbol       = registry.IndexedSymbol
 	Finding             = registry.Finding
 	NorthStar           = registry.NorthStar
 	Primitive           = registry.Primitive
@@ -79,6 +119,7 @@ type (
 const (
 	Dir                           = registry.Dir
 	ConfigFile                    = registry.ConfigFile
+	NeutralConfigFile             = registry.NeutralConfigFile
 	PrimitiveFile                 = registry.PrimitiveFile
 	NorthStarsDir                 = registry.NorthStarsDir
 	ImportsTestFile               = registry.ImportsTestFile
