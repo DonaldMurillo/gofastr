@@ -146,10 +146,63 @@ gofastr audit taste train --pairs .gofastr/taste/pairs.jsonl --out .gofastr/tast
   `TasteVector`, while qualitative notes land in non-blocking `critique_notes`
   tagged `stage=byo_llm_unverified`.
 
+## Code, Recipe & App Hygiene Audit (`gofastr audit code`)
+
+`gofastr verify` enforces blocking contract errors (exit 1), while `gofastr audit code`
+runs the **optional best-practices and recipe-nudge lane** (exit 0 by default) over the
+same shared `framework/contracts` AST engine plus a Tier 1 zero-download Local S1 semantic
+evaluator for borderline route/tenant/UI-kit cases (and optional Tier 2 BYO-LLM escalation
+on `ESCALATE` items).
+
+### Move any rule cleanly between `audit code` (advisory) and `verify` (error)
+
+```yaml
+version: 1
+
+contracts:
+  rules:
+    GOFASTR2007: error      # promote hand-rolled HTML page check into blocking `gofastr verify`
+    GOFASTR1111: error      # promote static missing-test hygiene into blocking `gofastr verify`
+    GOFASTR1906: advisory   # demote unguarded sensitive GET into advisory `gofastr audit code`
+
+code_audit:
+  protected_route_prefixes: ["/partner", "/internal"]
+  require_tests_for: ["handlers/", "screens/"]
+  rules:
+    - id: team.no_fmt_println
+      kind: recipe
+      files: ["handlers/**"]
+      forbid_pattern: 'fmt\.Println\('
+      recipe: batteries
+      summary: "Use structured logging instead of fmt.Println"
+```
+
+Run `gofastr audit code recipes [topic]` before building a feature to print canonical
+GoFastr packages and wiring snippets (`screens-layout`, `auth`, `multi-tenant`,
+`entities-crud`, `middleware`, `ui-components`, `testing-hygiene`, `background-jobs`,
+`webhooks`, `email`, `uploads-storage`, `realtime-polling`, `raw-sql-hygiene`,
+`batteries`).
+
+- **One-shot verify + audit**: run `gofastr verify --audit` to execute both blocking
+  contracts and optional recipe/hygiene nudges together (exit code stays driven by
+  blocking rules; `--json` attaches a `code_audit` field).
+- **Post-edit agent hook**: scaffolded `.codex/hooks.json` and `.claude/settings.json`
+  run `gofastr audit code hook` alongside `gofastr primitives hook` on Go edits,
+  emitting compact non-blocking recipe nudges with zero noise on clean files.
+- **Optional Pass 2 pure-Go GGUF**: install a fine-tuned `gofastr-code-audit-s1-q4_0.gguf`
+  via `gofastr audit model install --code --file <path.gguf>` (or pass `--model <path>`).
+  It loads lazily via `sync.Once` (0 ms / 0 MB RAM on clean apps), verifies every
+  emitted slot/recipe through the deterministic AST gate, and falls back seamlessly to
+  the built-in zero-download calibrated Local S1 engine.
+
 ## MCP integration (`gofastr dev mcp`)
 
 Coding agents connected to `gofastr dev mcp` can call:
 
+- **`dev_recipes`**: read-only pre-build recipe lookup returning canonical GoFastr
+  packages, snippets, and pitfalls before writing code.
+- **`dev_verify`**: read-only post-edit check returning both `gofastr verify` blocking
+  errors and `gofastr audit code` recipe/hygiene nudges + Local S1 triage.
 - **`browser_taste_profile`**: read-only pre-build guidance returning the
   project's active Taste Profile (density, preferred recipes, patterns to avoid,
   and metric bands) before writing UI code.

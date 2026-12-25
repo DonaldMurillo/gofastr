@@ -39,7 +39,7 @@ func ParseSeverity(s string) (Severity, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "off", "none", "disabled", "false":
 		return SeverityOff, nil
-	case "info", "note", "hint":
+	case "info", "advisory", "note", "hint":
 		return SeverityInfo, nil
 	case "warn", "warning":
 		return SeverityWarn, nil

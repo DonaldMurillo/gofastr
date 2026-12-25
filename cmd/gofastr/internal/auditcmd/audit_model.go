@@ -54,26 +54,38 @@ func runAuditModelStatus() {
 		cli.OsExit(1)
 	}
 	cli.Printf("Model cache: %s\n", dir)
-	cli.Printf("Built-in calibrated S1: ready (0 MB download, offline)\n")
-	if resolved := auditgguf.ResolveModelPath("auto"); resolved != "" {
+	cli.Printf("Built-in calibrated S1 (UI + Code): ready (0 MB download, offline)\n")
+	if resolved := auditgguf.ResolveModelPath("gguf"); resolved != "" {
 		st, _ := os.Stat(resolved)
 		digest, _ := auditgguf.FileSHA256(resolved)
 		sizeMB := float64(0)
 		if st != nil {
 			sizeMB = float64(st.Size()) / (1024 * 1024)
 		}
-		cli.Printf("Local GGUF S1: installed at %s (%.1f MB, sha256=%s)\n", resolved, sizeMB, digest)
+		cli.Printf("Local UI GGUF S1: installed at %s (%.1f MB, sha256=%s)\n", resolved, sizeMB, digest)
 	} else {
-		cli.Printf("Local GGUF S1: not installed (run `gofastr audit model install --file <path.gguf>` or `--url <url>`)\n")
+		cli.Printf("Local UI GGUF S1: not installed (run `gofastr audit model install --file <path.gguf>` or `--url <url>`)\n")
+	}
+	if resolved := auditgguf.ResolveCodeModelPath("gguf"); resolved != "" {
+		st, _ := os.Stat(resolved)
+		digest, _ := auditgguf.FileSHA256(resolved)
+		sizeMB := float64(0)
+		if st != nil {
+			sizeMB = float64(st.Size()) / (1024 * 1024)
+		}
+		cli.Printf("Local Code GGUF S1: installed at %s (%.1f MB, sha256=%s)\n", resolved, sizeMB, digest)
+	} else {
+		cli.Printf("Local Code GGUF S1: not installed (run `gofastr audit model install --code --file <path.gguf>` or `--url <url>`)\n")
 	}
 }
 
 func runAuditModelInstall(args []string) {
 	var srcFile, srcURL, wantSHA, dest string
+	var forCode bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--help" || arg == "-h" {
-			fmt.Println("Usage: gofastr audit model install [--file <local.gguf> | --url <https://...>] [--sha256 <hex>] [--out <dest>]")
+			fmt.Println("Usage: gofastr audit model install [--code] [--file <local.gguf> | --url <https://...>] [--sha256 <hex>] [--out <dest>]")
 			cli.OsExit(0)
 		}
 		next := func(flag string) string {
@@ -101,6 +113,8 @@ func runAuditModelInstall(args []string) {
 			continue
 		}
 		switch arg {
+		case "--code":
+			forCode = true
 		case "--file":
 			srcFile = next("--file")
 		case "--url":
@@ -117,7 +131,11 @@ func runAuditModelInstall(args []string) {
 
 	if dest == "" {
 		var err error
-		dest, err = auditgguf.DefaultModelPath()
+		if forCode {
+			dest, err = auditgguf.DefaultCodeModelPath()
+		} else {
+			dest, err = auditgguf.DefaultModelPath()
+		}
 		if err != nil {
 			cli.Fprintf(os.Stderr, "audit model install: %v\n", err)
 			cli.OsExit(1)
@@ -129,10 +147,14 @@ func runAuditModelInstall(args []string) {
 	if srcFile != "" {
 		digest, err = auditgguf.InstallFromFile(srcFile, dest, wantSHA)
 	} else {
+		spec := auditgguf.DefaultReleaseModel
+		if forCode {
+			spec = auditgguf.DefaultCodeReleaseModel
+		}
 		if srcURL == "" {
-			srcURL = auditgguf.DefaultReleaseModel.URL
+			srcURL = spec.URL
 			if wantSHA == "" {
-				wantSHA = auditgguf.DefaultReleaseModel.SHA256
+				wantSHA = spec.SHA256
 			}
 		}
 		digest, err = auditgguf.InstallFromURL(context.Background(), srcURL, dest, wantSHA)
@@ -152,10 +174,11 @@ func runAuditModelInstall(args []string) {
 
 func runAuditModelVerify(args []string) {
 	var path, wantSHA string
+	var forCode bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--help" || arg == "-h" {
-			fmt.Println("Usage: gofastr audit model verify [--path <file.gguf>] [--sha256 <hex>]")
+			fmt.Println("Usage: gofastr audit model verify [--code] [--path <file.gguf>] [--sha256 <hex>]")
 			cli.OsExit(0)
 		}
 		if k, v, ok := strings.Cut(arg, "="); ok {
@@ -171,6 +194,8 @@ func runAuditModelVerify(args []string) {
 			continue
 		}
 		switch arg {
+		case "--code":
+			forCode = true
 		case "--path":
 			if i+1 >= len(args) {
 				cli.Fprintf(os.Stderr, "audit model verify: %v\n", cli.NeedsValue("--path"))
@@ -191,7 +216,11 @@ func runAuditModelVerify(args []string) {
 		}
 	}
 	if path == "" {
-		path = auditgguf.ResolveModelPath("auto")
+		if forCode {
+			path = auditgguf.ResolveCodeModelPath("gguf")
+		} else {
+			path = auditgguf.ResolveModelPath("gguf")
+		}
 	}
 	if path == "" {
 		fmt.Fprintln(os.Stderr, "audit model verify: no local GGUF model installed")

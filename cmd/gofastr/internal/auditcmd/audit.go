@@ -219,13 +219,15 @@ func RunAudit(args []string) {
 		fmt.Println("          axe-core scan of a running app with --url (see `gofastr audit a11y --help`)")
 		fmt.Println("  ui      3-tier UI/UX layout & interaction audit (horizontal overflow, feedback")
 		fmt.Println("          layout shifts, sidebar scroll-out, visual hierarchy, taste, local S1 + optional BYO-LLM)")
+		fmt.Println("  code    3-tier recipe nudges & app hygiene audit (optional best practices, promote/demote")
+		fmt.Println("          between audit and verify, canonical recipes, Local S1 + optional BYO-LLM)")
 		fmt.Println("  taste   Inspect Taste Profiles, record pairwise UI preferences, and train local weights")
 		fmt.Println("  model   Manage the optional local pure-Go GGUF S1 model (`status`, `install`, `verify`)")
 		fmt.Println()
 		fmt.Println("`gofastr verify` covers the source rules and the static half of a11y, with a")
 		fmt.Println("reason and a fix attached to every finding, a config file, and per-line")
 		fmt.Println("suppression. `audit` remains for what verify does not do: runtime browser")
-		fmt.Println("audits (`ui`, `a11y --url`) and the registration report (`deps`).")
+		fmt.Println("audits (`ui`, `a11y --url`), optional recipe/hygiene nudges (`code`), and the registration report (`deps`).")
 	}
 	if len(args) > 0 && (args[0] == "deps" || args[0] == "--help" || args[0] == "-h") {
 		for _, a := range args {
@@ -265,6 +267,8 @@ func RunAudit(args []string) {
 		runAuditA11y(args[1:])
 	case "ui":
 		runAuditUI(args[1:])
+	case "code":
+		runAuditCode(args[1:])
 	case "taste":
 		runAuditTaste(args[1:])
 	case "model":

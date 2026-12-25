@@ -146,13 +146,19 @@ func checkAgentHooks(t *testing.T, root, name string) {
 	if err := json.Unmarshal([]byte(data), &config); err != nil {
 		t.Fatalf("%s: invalid hook config: %v", name, err)
 	}
-	for event, command := range map[string]string{"PostToolUse": "gofastr primitives hook", "Stop": "gofastr primitives stop"} {
+	want := map[string][]string{
+		"PostToolUse": {"gofastr primitives hook", "gofastr audit code hook"},
+		"Stop":        {"gofastr primitives stop"},
+	}
+	for event, commands := range want {
 		groups := config.Hooks[event]
-		if len(groups) != 1 || len(groups[0].Hooks) != 1 {
-			t.Fatalf("%s: expected one %s hook", name, event)
+		if len(groups) != 1 || len(groups[0].Hooks) != len(commands) {
+			t.Fatalf("%s: expected %d %s hook(s), got %+v", name, len(commands), event, groups)
 		}
-		if got := groups[0].Hooks[0]; got.Type != "command" || got.Command != command {
-			t.Errorf("%s: %s invokes %+v, want %q", name, event, got, command)
+		for i, command := range commands {
+			if got := groups[0].Hooks[i]; got.Type != "command" || got.Command != command {
+				t.Errorf("%s: %s[%d] invokes %+v, want %q", name, event, i, got, command)
+			}
 		}
 	}
 }

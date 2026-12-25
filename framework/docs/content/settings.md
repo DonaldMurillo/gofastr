@@ -53,6 +53,7 @@ unmounted:      # written by gofastr unmount and gofastr remount
 | `isolation` | `framework/isolation`: `App.Start`, `gofastr dev`, generated `main.go` | [Worktree isolation](isolation.md) |
 | `plugins` | `gofastr plugin`, CLI plugin discovery and trust | [CLI plugins](cli-plugins.md) |
 | `primitives` | `gofastr primitives`, Git and agent hooks, the Go registry package | [Project rules](building-with-agents.md#project-rules) |
+| `code_audit` | `gofastr audit code`, MCP `dev_verify` | [Code & Recipe Audit](audit-ui.md) |
 | `ui_audit` | `gofastr audit ui`, MCP `browser_audit_ui` | [UI & Layout Audit](audit-ui.md) |
 | `unmounted` | `gofastr unmount`, `gofastr remount`, `gofastr verify`, `gofastr upgrade`, `gofastr audit deps` | [Unmounting a package](unmount.md) |
 
@@ -85,7 +86,7 @@ name a settings file directly instead.
 
 ## What is an error
 
-- A top-level key other than `version`, `codegen`, `endpoints`,
+- A top-level key other than `version`, `code_audit`, `codegen`, `endpoints`,
   `contracts`, `isolation`, `plugins`, `primitives`, `ui_audit` or `unmounted`.
 - A `version` other than `1`.
 - A file the settings file replaced, found where the reader looks for
