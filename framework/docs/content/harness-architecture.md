@@ -879,6 +879,10 @@ The bus API in `engine`:
   reader, until the subscription's context ends or `Close` starts.
   `Subscribe` drops for a slow reader, which recovers what it missed
   with `SubscribeSince`.
+  The `inproc` client the CLI and the TUI use reads it into a queue
+  of its own, so text and the end of a turn still arrive when stdout
+  or the terminal is slow. Only a burst of more than 256 events
+  before that queue gets to run can still drop some.
 - `NewSubBus(parent, subAgent)` builds a sub-agent's bus. Its ids
   come from the parent's sequence, so one session has one id order,
   and every event it publishes carries `subAgent` and is forwarded
