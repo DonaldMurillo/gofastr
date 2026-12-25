@@ -19,15 +19,23 @@ func TestGoPkgShardPartitionAndFastPath(t *testing.T) {
 	script := filepath.ToSlash(filepath.Join("..", "..", "scripts", "go-pkg-shard.sh"))
 
 	pkgs := sampleShardPackages()
-	seen := collectShardAssignments(t, script, pkgs, 3)
+	seen := collectShardAssignments(t, script, pkgs, 4)
 	if len(seen) != len(pkgs) {
 		t.Fatalf("union has %d packages, want %d", len(seen), len(pkgs))
 	}
-	sDev := seen["github.com/DonaldMurillo/gofastr/framework/dev"]
-	sUI := seen["github.com/DonaldMurillo/gofastr/framework/ui"]
-	sCLI := seen["github.com/DonaldMurillo/gofastr/cmd/gofastr"]
-	if sDev == sUI || sDev == sCLI || sUI == sCLI {
-		t.Errorf("top 3 heavy packages did not land on distinct shards: dev=%d ui=%d cli=%d", sDev, sUI, sCLI)
+	top4 := []string{
+		"github.com/DonaldMurillo/gofastr/framework/dev",
+		"github.com/DonaldMurillo/gofastr/cmd/gofastr",
+		"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/initcmd",
+		"github.com/DonaldMurillo/gofastr/framework",
+	}
+	used := map[int]string{}
+	for _, p := range top4 {
+		s := seen[p]
+		if prev, dup := used[s]; dup {
+			t.Errorf("heavy packages %s and %s collided on shard %d", prev, p, s)
+		}
+		used[s] = p
 	}
 
 	assertSmallPRFastPath(t, script)

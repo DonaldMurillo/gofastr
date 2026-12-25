@@ -83,21 +83,21 @@ concurrency:
 
 jobs:
   test-shards:
-    # Deterministic Go package suite sharded across 3 runners by weighted LPT
+    # Deterministic Go package suite sharded across 4 runners by weighted LPT
     # bin-packing (scripts/go-pkg-shard.sh). Not tagged "(blocking)" so the
     # 22 required check names in scripts/release-required-checks.txt and branch
     # protection stay identical; `test` (`build · vet · test (blocking)`)
     # depends on this job and fails closed if any shard fails.
-    name: test shard ${{ matrix.shard }} of 3
+    name: test shard ${{ matrix.shard }} of 4
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3]
     env:
       CGO_ENABLED: "1" # mattn/go-sqlite3 requires cgo
-      TEST_SHARDS: "3"
+      TEST_SHARDS: "4"
       # Every Postgres suite in the repo resolves through TEST_POSTGRES_DSN.
       # The service below supplies it. This replaced testcontainers-go, which
       # spawned the container from inside the tests but had to be a require in
