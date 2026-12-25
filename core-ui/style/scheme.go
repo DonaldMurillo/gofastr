@@ -85,6 +85,7 @@ func paletteLines(colors, code, light map[string]string) (darkLines, lightLines 
 			}
 		}
 	}
+	sort.Strings(lightLines)
 	return darkLines, lightLines
 }
 
