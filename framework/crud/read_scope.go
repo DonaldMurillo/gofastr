@@ -171,16 +171,20 @@ func applyReadScopeWhere(addWhere func(sql string, args ...any), preds []filter.
 	addWhere(clause, args...)
 }
 
+func applyReadScope[B interface{ Where(string, ...any) B }](ch *CrudHandler, b B, ctx context.Context) {
+	applyReadScopeWhere(func(sql string, args ...any) { b.Where(sql, args...) }, readScopeFilters(ctx, ch.Entity, ch.Registry))
+}
+
 // ApplyReadScope ANDs the entity's ReadScope predicates for the request's
 // caller into a SELECT on the entity's own table. It adds nothing when the
 // entity declares none or the caller is unrestricted. Writes do not take it.
 func (ch *CrudHandler) ApplyReadScope(qb *query.QueryBuilder, r *http.Request) {
-	applyReadScopeWhere(func(sql string, args ...any) { qb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity, ch.Registry))
+	applyReadScope(ch, qb, r.Context())
 }
 
 // ApplyReadScopeCount mirrors ApplyReadScope for count queries.
 func (ch *CrudHandler) ApplyReadScopeCount(cb *query.CountBuilder, r *http.Request) {
-	applyReadScopeWhere(func(sql string, args ...any) { cb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity, ch.Registry))
+	applyReadScope(ch, cb, r.Context())
 }
 
 // readScopeAllowsRecord evaluates the read scope against an _events record.

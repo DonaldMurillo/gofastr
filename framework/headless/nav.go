@@ -47,23 +47,16 @@ type BadgeProps struct {
 
 // Badge renders a badge.
 func Badge(p BadgeProps, s Classes) render.HTML {
-	if p.Label == "" {
-		panic("headless: Badge requires Label")
-	}
+	requireNonEmpty("Badge", "Label", p.Label, "")
 	b := p.Parts.Box(s)
 	var own html.Attrs
 	if len(p.ExtraAttrs) > 0 || p.ID != "" {
-		own = Safe(p.ExtraAttrs)
-		if p.ID != "" {
-			own["id"] = p.ID
-		}
+		own = rootAttrs(p.ExtraAttrs, p.ID)
 	}
 	if p.Icon == "" {
 		return b.El("span", PartRoot, own, render.Text(p.Label))
 	}
-	return b.El("span", PartRoot, own,
-		b.El("span", PartIcon, Attrs(map[string]string{"aria-hidden": "true"}), p.Icon),
-		render.Text(p.Label))
+	return b.El("span", PartRoot, own, b.El("span", PartIcon, kv("aria-hidden", "true"), p.Icon), render.Text(p.Label))
 }
 
 // TagProps is a badge-shaped chip standing in for an active filter, removable in place.
@@ -94,63 +87,52 @@ type TagProps struct {
 
 // Tag renders a chip, optionally dismissible.
 func Tag(p TagProps, s Classes) render.HTML {
+	requireNonEmpty("Tag", "Label", p.Label, "")
+	if p.Href != "" && urlsafe.CleanAnchor(p.Href) == "" {
+		panic("headless: Tag Href " + strconv.Quote(p.Href) + " is not a URL the anchor policy allows")
+	}
 	b := p.Parts.Box(s)
-	if p.Label == "" {
-		panic("headless: Tag requires Label")
-	}
-	if p.Href != "" {
-		if urlsafe.CleanAnchor(p.Href) == "" {
-			panic("headless: Tag Href " + strconv.Quote(p.Href) + " is not a URL the anchor policy allows")
-		}
-	}
-	kids := []render.HTML{}
+	var icon, dismiss render.HTML
 	if p.Icon != "" {
-		kids = append(kids, b.El("span", PartIcon,
-			Attrs(map[string]string{"aria-hidden": "true"}), p.Icon))
+		icon = b.El("span", PartIcon, kv("aria-hidden", "true"), p.Icon)
 	}
-	kids = append(kids, b.El("span", PartLabel, Internal(nil), render.Text(p.Label)))
 	if p.DismissHref != "" {
-		aria := p.DismissAriaLabel
-		if aria == "" {
-			w := p.Strings.Resolve()
-			aria = w.fill(w.RemoveLabelled, "label", p.Label)
-		}
-		requireIsland("Tag with DismissHref", p.Island)
-		if urlsafe.CleanAnchor(p.DismissHref) == "" {
-			panic("headless: Tag DismissHref " + strconv.Quote(p.DismissHref) + " is not a URL the anchor policy allows")
-		}
-		dismiss := Attrs(map[string]string{
-			"href":       p.DismissHref,
-			"aria-label": aria,
-		})
-		method := strings.ToUpper(p.DismissMethod)
-		switch method {
-		case "":
-			method = "GET"
-		case "GET", "POST", "PUT", "PATCH", "DELETE":
-		default:
-			panic("headless: Tag DismissMethod " + strconv.Quote(p.DismissMethod) + " is not a method the runtime sends")
-		}
-		dismiss = Merge(dismiss, p.Island.attrs(p.DismissHref, method))
-		if p.DismissBody != "" {
-			if method == "GET" {
-				panic("headless: Tag DismissBody needs a DismissMethod other than GET — a GET sends no body")
-			}
-			if !json.Valid([]byte(p.DismissBody)) {
-				panic("headless: Tag DismissBody is not JSON — the runtime sends it verbatim and the server refuses it")
-			}
-			dismiss["data-cui-rpc-body"] = p.DismissBody
-		}
-		kids = append(kids, b.El("a", PartBadgeDismiss, Internal(dismiss), render.Text("×")))
+		dismiss = tagDismissEl(b, p)
 	}
-
-	rootAttrs := Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID}))
-	tag := "span"
+	own, tag := rootAttrs(p.ExtraAttrs, p.ID), "span"
 	if p.Href != "" {
-		tag = "a"
-		rootAttrs["href"] = urlsafe.CleanAnchor(p.Href)
+		tag, own["href"] = "a", urlsafe.CleanAnchor(p.Href)
 	}
-	return b.El(tag, PartRoot, rootAttrs, kids...)
+	return b.El(tag, PartRoot, own, icon, b.El("span", PartLabel, Internal(nil), render.Text(p.Label)), dismiss)
+}
+
+func tagDismissEl(b Box, p TagProps) render.HTML {
+	aria := p.DismissAriaLabel
+	if aria == "" {
+		w := p.Strings.Resolve()
+		aria = w.fill(w.RemoveLabelled, "label", p.Label)
+	}
+	requireIsland("Tag with DismissHref", p.Island)
+	if urlsafe.CleanAnchor(p.DismissHref) == "" {
+		panic("headless: Tag DismissHref " + strconv.Quote(p.DismissHref) + " is not a URL the anchor policy allows")
+	}
+	method := orDefault(strings.ToUpper(p.DismissMethod), "GET")
+	switch method {
+	case "GET", "POST", "PUT", "PATCH", "DELETE":
+	default:
+		panic("headless: Tag DismissMethod " + strconv.Quote(p.DismissMethod) + " is not a method the runtime sends")
+	}
+	dismiss := Merge(kv("href", p.DismissHref, "aria-label", aria), p.Island.attrs(p.DismissHref, method))
+	if p.DismissBody != "" {
+		if method == "GET" {
+			panic("headless: Tag DismissBody needs a DismissMethod other than GET — a GET sends no body")
+		}
+		if !json.Valid([]byte(p.DismissBody)) {
+			panic("headless: Tag DismissBody is not JSON — the runtime sends it verbatim and the server refuses it")
+		}
+		dismiss["data-cui-rpc-body"] = p.DismissBody
+	}
+	return b.El("a", PartBadgeDismiss, Internal(dismiss), render.Text("×"))
 }
 
 // ToolbarProps configures a toolbar, which claims no role of its own.
@@ -177,35 +159,20 @@ func ToolbarPinHooks() html.Attrs {
 
 // Toolbar renders a row of control-height children: ToolbarGroup, ToolbarSpacer and ToolbarSearch.
 func Toolbar(p ToolbarProps, s Classes, children ...render.HTML) render.HTML {
-	rootAttrs := Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID}))
+	own := rootAttrs(p.ExtraAttrs, p.ID)
 	if !p.Overflow {
-		return El("div", s, PartRoot, rootAttrs, children...)
+		return El("div", s, PartRoot, own, children...)
 	}
-	w := p.Strings.Resolve()
-	label := p.OverflowLabel
-	if label == "" {
-		label = w.ToolbarMore
-	}
-	Mark(rootAttrs, "data-hui-toolbar-overflow")
+	label := orDefault(p.OverflowLabel, p.Strings.Resolve().ToolbarMore)
+	Mark(own, "data-hui-toolbar-overflow")
 	triggerOwned := p.OverflowTrigger == "" || ownedSlot(p.OverflowTrigger)
-	trigger := p.OverflowTrigger
-	if trigger == "" {
-		trigger = render.Tag("span", Attrs(map[string]string{"aria-hidden": "true"}), render.Text("⋯"))
-	}
-	summaryAttrs := Attrs(map[string]string{"aria-label": label})
-	overflowAttrs := Mark(nil, "data-hui-disclosure", "data-hui-disclosure-dismiss", "data-hui-toolbar-overflow-menu", "hidden")
-	if triggerOwned {
-		summaryAttrs = Internal(summaryAttrs)
-		overflowAttrs = Internal(overflowAttrs)
-	}
-	summary := El("summary", s, PartToolbarOverflowTrigger, summaryAttrs, trigger)
-	panel := El("div", s, PartToolbarOverflowPanel,
-		Internal(Mark(nil, "data-hui-toolbar-overflow-panel")))
-	overflow := El("details", s, PartToolbarOverflow, overflowAttrs, summary, panel)
-	kids := make([]render.HTML, 0, len(children)+1)
-	kids = append(kids, children...)
-	kids = append(kids, overflow)
-	return El("div", s, PartRoot, rootAttrs, kids...)
+	trigger := orDefaultHTML(p.OverflowTrigger, render.Tag("span", kv("aria-hidden", "true"), render.Text("⋯")))
+	summaryAttrs := internalIf(triggerOwned, kv("aria-label", label))
+	overflowAttrs := internalIf(triggerOwned, Mark(nil, "data-hui-disclosure", "data-hui-disclosure-dismiss", "data-hui-toolbar-overflow-menu", "hidden"))
+	overflow := El("details", s, PartToolbarOverflow, overflowAttrs,
+		El("summary", s, PartToolbarOverflowTrigger, summaryAttrs, trigger),
+		El("div", s, PartToolbarOverflowPanel, Internal(Mark(nil, "data-hui-toolbar-overflow-panel"))))
+	return El("div", s, PartRoot, own, append(append([]render.HTML{}, children...), overflow)...)
 }
 
 // ToolbarGroup clusters controls under a visible label; an empty label renders none.
@@ -214,8 +181,7 @@ func ToolbarGroup(s Classes, label string, children ...render.HTML) render.HTML 
 	if label != "" {
 		kids = append(kids, El("span", s, PartToolbarLabel, Internal(nil), render.Text(label)))
 	}
-	kids = append(kids, children...)
-	return El("div", s, PartToolbarGroup, nil, kids...)
+	return El("div", s, PartToolbarGroup, nil, append(kids, children...)...)
 }
 
 // ToolbarSpacer pushes everything after it to the far end of the row.
@@ -232,9 +198,7 @@ type ToolbarSearchProps struct {
 // ToolbarSearch wraps the search field in the GET form that submits it to the Island.
 func ToolbarSearch(p ToolbarSearchProps, s Classes, child render.HTML) render.HTML {
 	requireIsland("ToolbarSearch", p.Island)
-	return El("form", s, PartToolbarSearch,
-		Merge(Attrs(map[string]string{"method": "get"}), p.Island.attrs("", "GET")),
-		child)
+	return El("form", s, PartToolbarSearch, Merge(kv("method", "get"), p.Island.attrs("", "GET")), child)
 }
 
 // PaginationProps configures a pagination bar.
@@ -274,52 +238,33 @@ type PaginationProps struct {
 
 // Pagination renders Previous, the numbered pages and Next inside a nav landmark.
 func Pagination(p PaginationProps, s Classes) render.HTML {
-	b := p.Parts.Box(s)
-	if p.AriaLabel == "" {
-		panic("headless: Pagination requires AriaLabel")
-	}
+	requireNonEmpty("Pagination", "AriaLabel", p.AriaLabel, "")
 	if !p.Island.zero() {
 		p.Island.check()
 	}
-	if p.Path != "" {
-		checkSameOrigin("Pagination", "Path", p.Path)
-		if strings.ContainsAny(p.Path, "?#") {
-			panic("headless: Pagination Path " + strconv.Quote(p.Path) +
-				" carries its own query or fragment — the carry belongs in Query, where it survives the page turn; a Path query is silently replaced, and a value lost with no error is the defect this component exists to make structural")
-		}
-	}
+	checkPathNoQuery("Pagination", p.Path, "the carry belongs in Query, where it survives the page turn; a Path query is silently replaced, and a value lost with no error is the defect this component exists to make structural")
 	if p.Pages < 1 {
 		panic("headless: Pagination requires Pages >= 1")
 	}
 	if p.Page < 1 || p.Page > p.Pages {
 		panic("headless: Pagination Page " + strconv.Itoa(p.Page) + " outside 1.." + strconv.Itoa(p.Pages))
 	}
-	w := p.Strings.Resolve()
-	prev := orDefault(p.PrevLabel, w.Previous)
-	next := orDefault(p.NextLabel, w.Next)
-
+	b, w := p.Parts.Box(s), p.Strings.Resolve()
 	links := make([]render.HTML, 0, 10)
 	if !p.OmitPrevNext {
-		links = append(links, paginationLink(b, p, p.Page-1, prev, p.Page == 1, false))
+		links = append(links, paginationLink(b, p, p.Page-1, orDefault(p.PrevLabel, w.Previous), p.Page == 1, false))
 	}
 	for _, n := range pageNumbers(p.Pages, p.Page, max(p.Window, 1)) {
 		if n == 0 {
-			links = append(links, b.El("span", PartPaginationGap,
-				Attrs(map[string]string{"aria-hidden": "true"}),
-				render.Text("…")))
+			links = append(links, b.El("span", PartPaginationGap, kv("aria-hidden", "true"), render.Text("…")))
 			continue
 		}
 		links = append(links, paginationLink(b, p, n, w.Number(n), false, n == p.Page))
 	}
 	if !p.OmitPrevNext {
-		links = append(links, paginationLink(b, p, p.Page+1, next, p.Page == p.Pages, false))
+		links = append(links, paginationLink(b, p, p.Page+1, orDefault(p.NextLabel, w.Next), p.Page == p.Pages, false))
 	}
-
-	return b.El("nav", PartRoot,
-		Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{
-			"aria-label": p.AriaLabel,
-			"id":         p.ID,
-		})),
+	return b.El("nav", PartRoot, putKV(rootAttrs(p.ExtraAttrs, p.ID), "aria-label", p.AriaLabel),
 		b.El("div", PartPagination, Internal(nil), links...))
 }
 
@@ -329,8 +274,7 @@ func paginationLink(b Box, p PaginationProps, page int, label string, disabled, 
 		attrs["aria-current"] = "page"
 	}
 	if disabled {
-		attrs["aria-disabled"] = "true"
-		attrs["tabindex"] = "-1"
+		putKV(attrs, "aria-disabled", "true", "tabindex", "-1")
 	} else {
 		href := pageHref(p, page)
 		attrs["href"] = href
@@ -373,8 +317,7 @@ func pageNumbers(pages, page, window int) []int {
 		}
 		return out
 	}
-	left := max(2, page-window)
-	right := page + min(window, pages-1-page)
+	left, right := max(2, page-window), page+min(window, pages-1-page)
 	out := []int{1}
 	if left > 2 {
 		out = append(out, 0)
@@ -385,8 +328,7 @@ func pageNumbers(pages, page, window int) []int {
 	if right < pages-1 {
 		out = append(out, 0)
 	}
-	out = append(out, pages)
-	return out
+	return append(out, pages)
 }
 
 // Step is one entry on a Steps rail.
@@ -418,7 +360,16 @@ type StepsProps struct {
 
 // Steps renders a progress rail of states, of which at most one is current.
 func Steps(p StepsProps, s Classes) render.HTML {
+	validateStepsProps(p)
 	w := p.Strings.Resolve()
+	items := make([]render.HTML, len(p.Steps))
+	for i, st := range p.Steps {
+		items[i] = stepItemEl(s, w, p.Current, i, st)
+	}
+	return El("ol", s, PartRoot, rootAttrs(p.ExtraAttrs, p.ID), items...)
+}
+
+func validateStepsProps(p StepsProps) {
 	if len(p.Steps) == 0 {
 		panic("headless: Steps requires Steps")
 	}
@@ -439,241 +390,57 @@ func Steps(p StepsProps, s Classes) render.HTML {
 		panic("headless: Steps Current is " + strconv.Itoa(p.Current) + " and step " +
 			strconv.Itoa(explicit+1) + " says State current — exactly one step may be current")
 	}
-	items := make([]render.HTML, 0, len(p.Steps))
-	for i, st := range p.Steps {
-		if st.Label == "" {
-			panic("headless: Step requires Label")
-		}
-		state, current := "todo", false
-		switch {
-		case i+1 < p.Current:
-			state = "done"
-		case i+1 == p.Current:
-			state, current = "current", true
-		}
-		if st.State != "" {
-			switch st.State {
-			case "done", "current", "todo":
-				state = st.State
-			default:
-				panic("headless: Step State " + strconv.Quote(st.State) + ` is not one of: "" (derived), done, current, todo`)
-			}
-		}
-		current = state == "current"
-		marker := st.Marker
-		if marker == "" {
-			if state == "done" {
-				marker = render.Text("✓")
-			} else {
-				marker = render.Text(w.Number(i + 1))
-			}
-		}
-		attrs := Attrs(map[string]string{"data-state": state})
-		if current {
-			attrs["aria-current"] = "step"
-		}
-		text := []render.HTML{El("span", s, PartLabel, nil, render.Text(st.Label))}
-		if st.Hint != "" {
-			text = append(text, El("span", s, PartStepHint, nil, render.Text(st.Hint)))
-		}
-		rowAttrs := Attrs(nil)
-		tag := "span"
-		if st.Href != "" {
-			href := urlsafe.CleanAnchor(st.Href)
-			if href == "" {
-				panic("headless: Step Href " + strconv.Quote(st.Href) + " is not a URL the anchor policy allows")
-			}
-			tag = "a"
-			rowAttrs["href"] = href
-		}
-		stepOwn, textOwn := html.Attrs(nil), Internal(nil)
-		if st.Marker == "" {
-			stepOwn, textOwn = Internal(nil), nil
-		}
-		items = append(items, El("li", s, PartStep, Merge(attrs, stepOwn),
-			El(tag, s, PartStepRow, rowAttrs,
-				El("span", s, PartMarker,
-					Attrs(map[string]string{"aria-hidden": "true"}), marker),
-				El("span", s, PartStepText, textOwn, text...),
-			),
-		))
-	}
-
-	return El("ol", s, PartRoot,
-		Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID})),
-		items...)
 }
 
-func init() {
-	Register(Spec{
-		Name: "Badge",
-		WithParts: func(s Classes, parts Parts) render.HTML {
-			return Badge(BadgeProps{Label: "running", Parts: parts}, s)
-		},
-		Anatomy: []Part{PartRoot, PartIcon},
-		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "plain",
-				Why:  "a badge is a word, and the word is the accessible name — which is why the icon beside it is hidden rather than read twice",
-				HTML: Badge(BadgeProps{Label: "running"}, s),
-			}, {
-				Name: "with an icon",
-				Why:  "the icon adds emphasis and no meaning: anything it means that the label does not say belongs in the label",
-				HTML: Badge(BadgeProps{Label: "degraded", Icon: SpecimenGlyph}, s),
-			}}
-		},
-	})
+func resolveStepState(st Step, idx, current int) string {
+	if st.State != "" {
+		if st.State != "done" && st.State != "current" && st.State != "todo" {
+			panic("headless: Step State " + strconv.Quote(st.State) + ` is not one of: "" (derived), done, current, todo`)
+		}
+		return st.State
+	}
+	if idx+1 < current {
+		return "done"
+	}
+	if idx+1 == current {
+		return "current"
+	}
+	return "todo"
+}
 
-	Register(Spec{
-		Name:    "Tag",
-		Anatomy: []Part{PartRoot, PartIcon, PartLabel, PartBadgeDismiss},
-		WithParts: func(s Classes, parts Parts) render.HTML {
-			return Tag(TagProps{Label: "env=prod", Parts: parts}, s)
-		},
-		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "removable",
-				Why:  "the × names what it removes — twelve controls all called Remove tell a screen reader user nothing — and it is an anchor that keeps its href for no script while carrying the island contract, because dropping a filter is an in-page state change and never a route",
-				HTML: Tag(TagProps{Label: "env=prod", DismissHref: "/apps?env=",
-					Island: Island{Endpoint: "/island/apps", Signal: "apps"}}, s),
-			}, {
-				Name: "fixed",
-				Why:  "a tag with nothing to navigate to renders no control at all rather than a dead ×, and its icon is hidden from assistive technology exactly as a badge's is, because a tag is a badge with a dismiss control and the two must not drift",
-				HTML: Tag(TagProps{Label: "leader", Icon: SpecimenGlyph}, s),
-			}}
-		},
-	})
-
-	Register(Spec{
-		Name:    "Pagination",
-		Anatomy: []Part{PartRoot, PartPagination, PartPaginationLink, PartPaginationGap},
-		Hooks:   []string{"data-hui-page"},
-		WithParts: func(s Classes, parts Parts) render.HTML {
-			return Pagination(PaginationProps{Page: 1, Pages: 2, Path: "/apps",
-				AriaLabel: "Pages", Island: Island{Endpoint: "/island/apps", Signal: "apps"},
-				Parts: parts}, s)
-		},
-		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "plain, on a list screen",
-				Why:  "the URL is the truth for a list and a pager on it is list state: the page anchors are plain navigations the client router intercepts, and no data-hui-page renders without an Island — a hook nothing reads is markup carried for no one",
-				HTML: Pagination(PaginationProps{Page: 2, Pages: 3, Path: "/apps",
-					AriaLabel: "Application pages, plain"}, s),
-			}, {
-				Name: "middle of a long run, an island pager",
-				Why:  "the gap is a span and not a link, the current page says aria-current=page rather than being told apart by weight, and an embedded pager's anchors carry the RPC contract beside their hrefs — the page without script, the region update with it — plus the data-hui-page the module restores focus through",
-				HTML: Pagination(PaginationProps{Page: 5, Pages: 12, Path: "/apps",
-					AriaLabel: "Application pages, middle",
-					Island:    Island{Endpoint: "/island/apps", Signal: "apps"}}, s),
-			}, {
-				Name: "at the first page",
-				Why:  "Previous stays visible and named with no href — removing it moves every other control one place left — and a disabled end carries no island contract, because a control that goes nowhere fires nothing",
-				HTML: Pagination(PaginationProps{Page: 1, Pages: 3, Path: "/apps",
-					AriaLabel: "Application pages, first",
-					Island:    Island{Endpoint: "/island/apps", Signal: "apps"}}, s),
-			}}
-		},
-	})
-	Register(Spec{
-		Name:    "Steps",
-		Anatomy: []Part{PartRoot, PartStep, PartStepRow, PartMarker, PartStepText, PartLabel, PartStepHint},
-		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "part way",
-				Why:  "a rail of states, not a set of controls: each step's data-state drives both its marker and the line drawn between markers, so the picture cannot disagree with the states",
-				HTML: Steps(StepsProps{Steps: []Step{
-					{Label: "Source"}, {Label: "Build", Hint: "About a minute"}, {Label: "Deploy"},
-				}, Current: 2}, s),
-			}, {
-				Name: "not started",
-				Why:  "zero is a real value — nothing has begun — and is not the same as being on the first step",
-				HTML: Steps(StepsProps{Steps: []Step{{Label: "Source"}, {Label: "Build"}, {Label: "Deploy"}}}, s),
-			}, {
-				Name: "a completed step links back",
-				Why:  "a step that is done is somewhere the reader may want to return to, and the link keeps its href for a reader with no script",
-				HTML: Steps(StepsProps{Steps: []Step{
-					{Label: "Source", Href: "/setup/source", Marker: "01"},
-					{Label: "Build", Marker: "02"},
-				}, Current: 2}, s),
-			}}
-		},
-	})
-	Register(Spec{
-		Name:    "Toolbar",
-		Anatomy: []Part{PartRoot, PartToolbarOverflow, PartToolbarOverflowTrigger, PartToolbarOverflowPanel},
-		Hooks: []string{
-			"data-hui-toolbar-overflow",
-			"data-hui-toolbar-overflow-menu",
-			"data-hui-toolbar-overflow-panel",
-			"data-hui-toolbar-pin",
-			"data-hui-disclosure",
-			"data-hui-disclosure-dismiss",
-		},
-		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{
-				{
-					Name: "controls in a row",
-					Why:  "no role=toolbar: that role promises arrow-key roving with a single tab stop, and a promise a script-free component cannot keep is worse than saying nothing",
-					HTML: Toolbar(ToolbarProps{}, s,
-						Button(ButtonProps{Label: "New app", Variant: "secondary"}, k.For("Button")),
-						Button(ButtonProps{Label: "Refresh", Variant: "secondary"}, k.For("Button"))),
-				},
-				{
-					Name: "collapsible overflow",
-					Why:  "opt-in overflow renders a single DOM with a hidden disclosure populated by headless-toolbar on narrow viewports while pinned children stay on the bar",
-					HTML: Toolbar(ToolbarProps{Overflow: true}, s,
-						render.Tag("div", ToolbarPinHooks(), Button(ButtonProps{Label: "Bold", Variant: "secondary"}, k.For("Button"))),
-						Button(ButtonProps{Label: "Export", Variant: "secondary"}, k.For("Button"))),
-				},
-			}
-		},
-	})
-
-	Register(Spec{
-		Name:    "ToolbarGroup",
-		Anatomy: []Part{PartToolbarGroup, PartToolbarLabel},
-		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "labelled group",
-				Why:  "the label names what the group of controls acts on, so the controls inside can stay short without becoming ambiguous",
-				HTML: ToolbarGroup(s, "Sort", Button(ButtonProps{Label: "Name", Variant: "secondary"}, k.For("Button"))),
-			}}
-		},
-	})
-
-	Register(Spec{
-		Name:    "ToolbarSpacer",
-		Anatomy: []Part{PartToolbarSpacer},
-		Hooks:   []string{"data-hui-toolbar-spacer"},
-		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "gap",
-				Why:  "an empty element that pushes what follows to the far end — it renders nothing, says nothing, and is in the markup only because the layout needs a thing to grow",
-				HTML: ToolbarSpacer(s),
-			}}
-		},
-	})
-
-	Register(Spec{
-		Name:    "ToolbarSearch",
-		Anatomy: []Part{PartToolbarSearch},
-		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "search slot",
-				Why:  "the search field is the one control in a toolbar that should grow, so its wrapper is the GET form that submits it — an island update with script, the page's own query without",
-				HTML: ToolbarSearch(ToolbarSearchProps{Island: Island{Endpoint: "/island/apps", Signal: "apps"}}, s,
-					Input(InputProps{Type: "search", Name: "q", AriaLabel: "Search apps"}, k.For("Input"))),
-			}}
-		},
-	})
+func stepItemEl(s Classes, w *Strings, current, i int, st Step) render.HTML {
+	requireNonEmpty("Step", "Label", st.Label, "")
+	state := resolveStepState(st, i, current)
+	marker := st.Marker
+	if marker == "" {
+		if state == "done" {
+			marker = render.Text("✓")
+		} else {
+			marker = render.Text(w.Number(i + 1))
+		}
+	}
+	attrs := kv("data-state", state)
+	if state == "current" {
+		attrs["aria-current"] = "step"
+	}
+	var hintEl render.HTML
+	if st.Hint != "" {
+		hintEl = El("span", s, PartStepHint, nil, render.Text(st.Hint))
+	}
+	rowAttrs, tag := html.Attrs{}, "span"
+	if st.Href != "" {
+		href := urlsafe.CleanAnchor(st.Href)
+		if href == "" {
+			panic("headless: Step Href " + strconv.Quote(st.Href) + " is not a URL the anchor policy allows")
+		}
+		tag, rowAttrs["href"] = "a", href
+	}
+	stepOwn, textOwn := internalIf(st.Marker == "", attrs), internalIf(st.Marker != "", nil)
+	return El("li", s, PartStep, stepOwn,
+		El(tag, s, PartStepRow, rowAttrs,
+			El("span", s, PartMarker, kv("aria-hidden", "true"), marker),
+			El("span", s, PartStepText, textOwn, El("span", s, PartLabel, nil, render.Text(st.Label)), hintEl),
+		))
 }
 
 // BackToTopProps configures the page's way back to its top.
@@ -700,74 +467,135 @@ type BackToTopProps struct {
 
 // BackToTop renders the jump link the headless-navigation module shows past the threshold.
 func BackToTop(p BackToTopProps, s Classes) render.HTML {
-	if p.Href == "" {
-		panic("headless: BackToTop requires Href — a jump control with no destination is a dead link on the no-script page")
-	}
-	if urlsafe.CleanAnchor(p.Href) == "" {
+	requireNonEmpty("BackToTop", "Href", p.Href, "a jump control with no destination is a dead link on the no-script page")
+	href := urlsafe.CleanAnchor(p.Href)
+	if href == "" {
 		panic("headless: BackToTop Href " + strconv.Quote(p.Href) + " is not a URL the anchor policy allows")
 	}
 	if p.Target != "" && (strings.ContainsAny(p.Target, " \t\n\r") || strings.HasPrefix(p.Target, "#")) {
 		panic("headless: BackToTop Target " + strconv.Quote(p.Target) + " is not an element id — an id, not a selector")
 	}
-	if p.Threshold < 0 {
-		panic("headless: BackToTop Threshold " + strconv.Itoa(p.Threshold) + " is negative — an offset before the top of the page is no threshold")
-	}
+	checkNonNegative("BackToTop", "Threshold", p.Threshold, "an offset before the top of the page is no threshold")
 
-	b := p.Parts.Box(s)
-	own := Merge(Safe(p.ExtraAttrs, "href"), Attrs(map[string]string{
-		"href":       urlsafe.CleanAnchor(p.Href),
-		"aria-label": orDefault(p.Label, p.Strings.Resolve().BackToTop),
-		"id":         p.ID,
-	}))
-	Mark(own, "data-hui-back-to-top")
-	if p.Target != "" {
-		own["data-hui-back-to-top-target"] = p.Target
-	}
+	b, label := p.Parts.Box(s), orDefault(p.Label, p.Strings.Resolve().BackToTop)
+	own := Flag(Mark(putKV(rootAttrs(p.ExtraAttrs, p.ID, "href"),
+		"href", href, "aria-label", label, "data-hui-back-to-top-target", p.Target),
+		"data-hui-back-to-top"), "data-hui-back-to-top-smooth", p.Smooth)
 	if p.Threshold > 0 {
 		own["data-hui-back-to-top-threshold"] = strconv.Itoa(p.Threshold)
 	}
-	if p.Smooth {
-		own["data-hui-back-to-top-smooth"] = ""
-	}
-	label := orDefault(p.Label, p.Strings.Resolve().BackToTop)
-	icon := p.Icon
-	if icon == "" {
-		icon = render.Text("↑")
-	}
-	iconOwn, labelOwn := Attrs(map[string]string{"aria-hidden": "true"}), Internal(nil)
-	if p.Icon == "" || ownedSlot(p.Icon) {
-		iconOwn = Internal(iconOwn)
-	}
+	icon := orDefaultHTML(p.Icon, render.Text("↑"))
 	return b.El("a", PartRoot, own,
-		b.El("span", PartIcon, iconOwn, icon),
-		b.El("span", PartLabel, labelOwn, render.Text(label)),
+		b.El("span", PartIcon, internalIf(p.Icon == "" || ownedSlot(p.Icon), kv("aria-hidden", "true")), icon),
+		b.El("span", PartLabel, Internal(nil), render.Text(label)),
 	)
 }
 
 func init() {
 	Register(Spec{
-		Name:    "BackToTop",
-		Anatomy: []Part{PartRoot, PartIcon, PartLabel},
-		Hooks:   []string{"data-hui-back-to-top", "data-hui-back-to-top-target", "data-hui-back-to-top-threshold", "data-hui-back-to-top-smooth"},
+		Name: "Badge", Anatomy: []Part{PartRoot, PartIcon},
+		WithParts: func(s Classes, parts Parts) render.HTML { return Badge(BadgeProps{Label: "running", Parts: parts}, s) },
+		Cases: func(k Kit) []Case {
+			s := k.Classes
+			return []Case{
+				specCase("plain", "a badge is a word, and the word is the accessible name — which is why the icon beside it is hidden rather than read twice", Badge(BadgeProps{Label: "running"}, s)),
+				specCase("with an icon", "the icon adds emphasis and no meaning: anything it means that the label does not say belongs in the label", Badge(BadgeProps{Label: "degraded", Icon: SpecimenGlyph}, s)),
+			}
+		},
+	})
+	Register(Spec{
+		Name: "Tag", Anatomy: []Part{PartRoot, PartIcon, PartLabel, PartBadgeDismiss},
+		WithParts: func(s Classes, parts Parts) render.HTML { return Tag(TagProps{Label: "env=prod", Parts: parts}, s) },
+		Cases: func(k Kit) []Case {
+			s := k.Classes
+			return []Case{
+				specCase("removable", "the × names what it removes — twelve controls all called Remove tell a screen reader user nothing — and it is an anchor that keeps its href for no script while carrying the island contract, because dropping a filter is an in-page state change and never a route",
+					Tag(TagProps{Label: "env=prod", DismissHref: "/apps?env=", Island: Island{Endpoint: "/island/apps", Signal: "apps"}}, s)),
+				specCase("fixed", "a tag with nothing to navigate to renders no control at all rather than a dead ×, and its icon is hidden from assistive technology exactly as a badge's is, because a tag is a badge with a dismiss control and the two must not drift",
+					Tag(TagProps{Label: "leader", Icon: SpecimenGlyph}, s)),
+			}
+		},
+	})
+	Register(Spec{
+		Name: "Pagination", Anatomy: []Part{PartRoot, PartPagination, PartPaginationLink, PartPaginationGap}, Hooks: []string{"data-hui-page"},
+		WithParts: func(s Classes, parts Parts) render.HTML {
+			return Pagination(PaginationProps{Page: 1, Pages: 2, Path: "/apps", AriaLabel: "Pages", Island: Island{Endpoint: "/island/apps", Signal: "apps"}, Parts: parts}, s)
+		},
+		Cases: func(k Kit) []Case {
+			s, isl := k.Classes, Island{Endpoint: "/island/apps", Signal: "apps"}
+			return []Case{
+				specCase("plain, on a list screen", "the URL is the truth for a list and a pager on it is list state: the page anchors are plain navigations the client router intercepts, and no data-hui-page renders without an Island — a hook nothing reads is markup carried for no one",
+					Pagination(PaginationProps{Page: 2, Pages: 3, Path: "/apps", AriaLabel: "Application pages, plain"}, s)),
+				specCase("middle of a long run, an island pager", "the gap is a span and not a link, the current page says aria-current=page rather than being told apart by weight, and an embedded pager's anchors carry the RPC contract beside their hrefs — the page without script, the region update with it — plus the data-hui-page the module restores focus through",
+					Pagination(PaginationProps{Page: 5, Pages: 12, Path: "/apps", AriaLabel: "Application pages, middle", Island: isl}, s)),
+				specCase("at the first page", "Previous stays visible and named with no href — removing it moves every other control one place left — and a disabled end carries no island contract, because a control that goes nowhere fires nothing",
+					Pagination(PaginationProps{Page: 1, Pages: 3, Path: "/apps", AriaLabel: "Application pages, first", Island: isl}, s)),
+			}
+		},
+	})
+	Register(Spec{
+		Name: "Steps", Anatomy: []Part{PartRoot, PartStep, PartStepRow, PartMarker, PartStepText, PartLabel, PartStepHint},
+		Cases: func(k Kit) []Case {
+			s := k.Classes
+			return []Case{
+				specCase("part way", "a rail of states, not a set of controls: each step's data-state drives both its marker and the line drawn between markers, so the picture cannot disagree with the states",
+					Steps(StepsProps{Steps: []Step{{Label: "Source"}, {Label: "Build", Hint: "About a minute"}, {Label: "Deploy"}}, Current: 2}, s)),
+				specCase("not started", "zero is a real value — nothing has begun — and is not the same as being on the first step",
+					Steps(StepsProps{Steps: []Step{{Label: "Source"}, {Label: "Build"}, {Label: "Deploy"}}}, s)),
+				specCase("a completed step links back", "a step that is done is somewhere the reader may want to return to, and the link keeps its href for a reader with no script",
+					Steps(StepsProps{Steps: []Step{{Label: "Source", Href: "/setup/source", Marker: "01"}, {Label: "Build", Marker: "02"}}, Current: 2}, s)),
+			}
+		},
+	})
+	Register(Spec{
+		Name: "Toolbar", Anatomy: []Part{PartRoot, PartToolbarOverflow, PartToolbarOverflowTrigger, PartToolbarOverflowPanel},
+		Hooks: []string{"data-hui-toolbar-overflow", "data-hui-toolbar-overflow-menu", "data-hui-toolbar-overflow-panel", "data-hui-toolbar-pin", "data-hui-disclosure", "data-hui-disclosure-dismiss"},
+		Cases: func(k Kit) []Case {
+			s := k.Classes
+			return []Case{
+				specCase("controls in a row", "no role=toolbar: that role promises arrow-key roving with a single tab stop, and a promise a script-free component cannot keep is worse than saying nothing",
+					Toolbar(ToolbarProps{}, s, Button(ButtonProps{Label: "New app", Variant: "secondary"}, k.For("Button")), Button(ButtonProps{Label: "Refresh", Variant: "secondary"}, k.For("Button")))),
+				specCase("collapsible overflow", "opt-in overflow renders a single DOM with a hidden disclosure populated by headless-toolbar on narrow viewports while pinned children stay on the bar",
+					Toolbar(ToolbarProps{Overflow: true}, s, render.Tag("div", ToolbarPinHooks(), Button(ButtonProps{Label: "Bold", Variant: "secondary"}, k.For("Button"))), Button(ButtonProps{Label: "Export", Variant: "secondary"}, k.For("Button")))),
+			}
+		},
+	})
+	Register(Spec{
+		Name: "ToolbarGroup", Anatomy: []Part{PartToolbarGroup, PartToolbarLabel},
+		Cases: func(k Kit) []Case {
+			return []Case{specCase("labelled group", "the label names what the group of controls acts on, so the controls inside can stay short without becoming ambiguous",
+				ToolbarGroup(k.Classes, "Sort", Button(ButtonProps{Label: "Name", Variant: "secondary"}, k.For("Button"))))}
+		},
+	})
+	Register(Spec{
+		Name: "ToolbarSpacer", Anatomy: []Part{PartToolbarSpacer}, Hooks: []string{"data-hui-toolbar-spacer"},
+		Cases: func(k Kit) []Case {
+			return []Case{specCase("gap", "an empty element that pushes what follows to the far end — it renders nothing, says nothing, and is in the markup only because the layout needs a thing to grow", ToolbarSpacer(k.Classes))}
+		},
+	})
+	Register(Spec{
+		Name: "ToolbarSearch", Anatomy: []Part{PartToolbarSearch},
+		Cases: func(k Kit) []Case {
+			return []Case{specCase("search slot", "the search field is the one control in a toolbar that should grow, so its wrapper is the GET form that submits it — an island update with script, the page's own query without",
+				ToolbarSearch(ToolbarSearchProps{Island: Island{Endpoint: "/island/apps", Signal: "apps"}}, k.Classes, Input(InputProps{Type: "search", Name: "q", AriaLabel: "Search apps"}, k.For("Input"))))}
+		},
+	})
+	Register(Spec{
+		Name: "BackToTop", Anatomy: []Part{PartRoot, PartIcon, PartLabel},
+		Hooks: []string{"data-hui-back-to-top", "data-hui-back-to-top-target", "data-hui-back-to-top-threshold", "data-hui-back-to-top-smooth"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return BackToTop(BackToTopProps{Href: "#main-content", Label: "Back to top", Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "to the page top",
-				Why:  "the anchor is a real same-origin link, so the no-script page jumps exactly where it says; the module only adds the threshold, the scroll and the focus return",
-				HTML: BackToTop(BackToTopProps{Href: "#main-content", Label: "Back to top"}, s),
-			}, {
-				Name: "the default name",
-				Why:  "a jump control with no label of its own still names itself — the default word is the one Strings carries, and a translated page says it in the reader's language",
-				HTML: BackToTop(BackToTopProps{Href: "#top"}, s),
-			}, {
-				Name: "an explicit target and threshold",
-				Why:  "the target is an element id, never a selector — the module resolves it — and a threshold of zero would be the module's default, so an explicit one is the caller tuning when the link becomes true",
-				HTML: BackToTop(BackToTopProps{Href: "#toc", Target: "toc", Label: "Back to contents",
-					Threshold: 480, Smooth: true}, s),
-			}}
+			return []Case{
+				specCase("to the page top", "the anchor is a real same-origin link, so the no-script page jumps exactly where it says; the module only adds the threshold, the scroll and the focus return",
+					BackToTop(BackToTopProps{Href: "#main-content", Label: "Back to top"}, s)),
+				specCase("the default name", "a jump control with no label of its own still names itself — the default word is the one Strings carries, and a translated page says it in the reader's language",
+					BackToTop(BackToTopProps{Href: "#top"}, s)),
+				specCase("an explicit target and threshold", "the target is an element id, never a selector — the module resolves it — and a threshold of zero would be the module's default, so an explicit one is the caller tuning when the link becomes true",
+					BackToTop(BackToTopProps{Href: "#toc", Target: "toc", Label: "Back to contents", Threshold: 480, Smooth: true}, s)),
+			}
 		},
 	})
 }

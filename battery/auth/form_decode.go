@@ -33,37 +33,28 @@ func isFormRequest(r *http.Request) bool {
 }
 
 func decodeAuthCredentials(w http.ResponseWriter, r *http.Request, canonicalize func(string) (string, error)) (email, password string, form bool, ok bool) {
+	var rawEmail string
 	if isFormRequest(r) {
-		r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)
-		if !parseAuthFormOrRefuse(w, r) {
-			return "", "", true, false
-		}
-		for _, field := range []string{"email", "password"} {
-			if len(r.PostForm[field]) > 1 {
-				writeAuthError(w, r, http.StatusBadRequest, i18n.ReasonInvalidForm)
-				return "", "", true, false
-			}
-		}
-		email, ok = canonicalizeDecodedEmail(w, r, canonicalize, r.PostFormValue("email"))
+		v, ok := decodeFormFields(w, r, "email", "password")
 		if !ok {
 			return "", "", true, false
 		}
-		password = r.PostFormValue("password")
-		return email, password, true, true
+		rawEmail, password, form = v["email"], v["password"], true
+	} else {
+		var body struct {
+			Email    string `json:"email"`
+			Password string `json:"password"`
+		}
+		if !decodeJSONLimited(w, r, &body) {
+			return "", "", false, false
+		}
+		rawEmail, password = body.Email, body.Password
 	}
-
-	var body struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
-	}
-	if !decodeJSONLimited(w, r, &body) {
-		return "", "", false, false
-	}
-	email, ok = canonicalizeDecodedEmail(w, r, canonicalize, body.Email)
+	email, ok = canonicalizeDecodedEmail(w, r, canonicalize, rawEmail)
 	if !ok {
-		return "", "", false, false
+		return "", "", form, false
 	}
-	return email, body.Password, false, true
+	return email, password, form, true
 }
 
 var errAuthFormFile = errors.New("auth: form carries a file part")
@@ -118,6 +109,22 @@ func canonicalizeDecodedEmail(w http.ResponseWriter, r *http.Request, canonicali
 		return "", false
 	}
 	return email, true
+}
+
+func decodeCanonicalEmail(w http.ResponseWriter, r *http.Request, canonicalize func(string) (string, error)) (string, bool) {
+	var body struct {
+		Email string `json:"email"`
+	}
+	if isFormRequest(r) {
+		v, ok := decodeFormFields(w, r, "email")
+		if !ok {
+			return "", false
+		}
+		body.Email = v["email"]
+	} else if !decodeJSONLimited(w, r, &body) {
+		return "", false
+	}
+	return canonicalizeDecodedEmail(w, r, canonicalize, body.Email)
 }
 
 // ErrEmailNotComposed is the error a CanonicalizeEmail override returns to refuse an address; handlers answer it with 400.
@@ -215,41 +222,32 @@ func successRedirect(w http.ResponseWriter, r *http.Request, fallback string) st
 	return handler.SafeRelativePathOr(next, fallback)
 }
 
-var defaultLoginErrorPath atomic.Pointer[string]
+var (
+	defaultLoginErrorPath    atomic.Pointer[string]
+	defaultRegisterErrorPath atomic.Pointer[string]
+)
+
+func storeOptionalString(dst *atomic.Pointer[string], s string) {
+	if s == "" {
+		dst.Store(nil)
+		return
+	}
+	dst.Store(&s)
+}
+
+func loadOptionalString(src *atomic.Pointer[string]) string {
+	if p := src.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
 
 // SetDefaultLoginErrorPath sets where a form auth error with no usable same-origin Referer redirects; empty answers JSON.
-func SetDefaultLoginErrorPath(path string) {
-	if path == "" {
-		defaultLoginErrorPath.Store(nil)
-		return
-	}
-	defaultLoginErrorPath.Store(&path)
-}
-
-func getDefaultLoginErrorPath() string {
-	if p := defaultLoginErrorPath.Load(); p != nil {
-		return *p
-	}
-	return ""
-}
-
-var defaultRegisterErrorPath atomic.Pointer[string]
+func SetDefaultLoginErrorPath(path string) { storeOptionalString(&defaultLoginErrorPath, path) }
+func getDefaultLoginErrorPath() string     { return loadOptionalString(&defaultLoginErrorPath) }
 
 // SetDefaultRegisterErrorPath is SetDefaultLoginErrorPath for the register form.
-func SetDefaultRegisterErrorPath(path string) {
-	if path == "" {
-		defaultRegisterErrorPath.Store(nil)
-		return
-	}
-	defaultRegisterErrorPath.Store(&path)
-}
-
-func getDefaultRegisterErrorPath() string {
-	if p := defaultRegisterErrorPath.Load(); p != nil {
-		return *p
-	}
-	return ""
-}
+func SetDefaultRegisterErrorPath(path string) { storeOptionalString(&defaultRegisterErrorPath, path) }
 
 type registerFormKey struct{}
 
@@ -259,11 +257,11 @@ func asRegisterForm(r *http.Request) *http.Request {
 
 func errorFallbackPath(r *http.Request) string {
 	if on, _ := r.Context().Value(registerFormKey{}).(bool); on {
-		if p := getDefaultRegisterErrorPath(); p != "" {
+		if p := loadOptionalString(&defaultRegisterErrorPath); p != "" {
 			return p
 		}
 	}
-	return getDefaultLoginErrorPath()
+	return loadOptionalString(&defaultLoginErrorPath)
 }
 
 func writeFormAuthError(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase) {

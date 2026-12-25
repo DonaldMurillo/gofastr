@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -87,10 +85,7 @@ type FormConfig struct {
 // Form renders a <form>: an optional error summary, the fields, a submit button.
 func Form(cfg FormConfig, fields ...render.HTML) render.HTML {
 	method := validateFormConfig(cfg)
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 
 	body := formBody(method, cfg.Ctx, fields)
 	actions := formSubmitAction(ctx, cfg)
@@ -187,21 +182,14 @@ func formShouldSPA(method string, cfg FormConfig, request html.Attrs) bool {
 }
 
 func splitFormAttrs(extra html.Attrs) (request, plain html.Attrs) {
-	request, plain = html.Attrs{}, html.Attrs{}
-	for k, v := range extra {
-		lk := strings.ToLower(k)
-		if _, dup := request[lk]; dup {
-			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
+	request, plain = splitPrefixedAttrs(extra, func(lk string) int {
+		if strings.HasPrefix(lk, "data-cui-") || strings.HasPrefix(lk, "data-fui-") || strings.HasPrefix(lk, "data-action-") {
+			return attrSpecial
 		}
-		if _, dup := plain[lk]; dup {
-			panic("ui: ExtraAttrs carries " + lk + " under two spellings; one attribute, one spelling")
-		}
-		switch {
-		case strings.HasPrefix(lk, "data-cui-"), strings.HasPrefix(lk, "data-fui-"), strings.HasPrefix(lk, "data-action-"):
-			request[lk] = v
-		default:
-			plain[lk] = v
-		}
+		return attrPlain
+	})
+	if request == nil {
+		return html.Attrs{}, html.Attrs{}
 	}
 	return request, plain
 }
@@ -285,10 +273,7 @@ func ValidationSummary(cfg ValidationSummaryConfig) render.HTML {
 	if len(cfg.Errors) == 0 && cfg.General == "" && !cfg.Live {
 		return ""
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	titleText := cfg.Title
 	if titleText == "" {
 		titleText = i18nui.ValidationSummaryTitle.Text(ctx)
@@ -305,50 +290,12 @@ func ValidationSummary(cfg ValidationSummaryConfig) render.HTML {
 	}, withRootClass(validationSummaryClasses, cfg.Class)))
 }
 
-var validationSummaryStyle = registry.RegisterStyle("ui-validation-summary", validationSummaryCSS)
-
-func validationSummaryCSS(_ style.Theme) string {
-	return `.fui-validation-summary {
-  display: grid;
-  gap: var(--spacing-sm, 4px);
-  padding: calc(var(--spacing-sm, 4px) * 3) var(--spacing-lg, 16px);
-  /* The destructive-alert shape Banner uses: the danger hue tints the
-     hairline and the title, with no side stripe. */
-  border: var(--stroke-thin, 1px) solid color-mix(in oklab, var(--color-danger, #B91C1C) 35%, var(--color-border, #E4E4E7));
-  border-radius: var(--radii-lg, 10px);
-  background: var(--color-surface, #FFFFFF);
-}
-.fui-validation-summary[hidden] {
-  display: none;
-}
-.fui-validation-summary:focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: var(--stroke-focus-offset, 2px);
-}
-.fui-validation-summary__title {
-  font-size: var(--text-sm, 0.875rem);
-  font-weight: var(--font-weight-semibold);
-  margin: 0;
-  color: var(--color-danger, #B91C1C);
-}
-.fui-validation-summary__list {
-  margin: 0;
-  padding-inline-start: var(--spacing-lg, 16px);
-  list-style: disc;
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-text, #09090B);
-}
-.fui-validation-summary__list a {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: var(--ui-validation-summary-link-min-height, 24px);
-  color: var(--color-danger, #B91C1C);
-  text-decoration: underline;
-}
-.fui-validation-summary__list a:hover {
-  color: var(--color-text, #09090B);
-}`
-}
+var validationSummaryStyle = registerStaticStyle("ui-validation-summary", `.fui-validation-summary { display: grid; gap: var(--spacing-sm, 4px); padding: calc(var(--spacing-sm, 4px) * 3) var(--spacing-lg, 16px); border: var(--stroke-thin, 1px) solid color-mix(in oklab, var(--color-danger, #B91C1C) 35%, var(--color-border, #E4E4E7)); border-radius: var(--radii-lg, 10px); background: var(--color-surface, #FFFFFF); }
+.fui-validation-summary[hidden] { display: none; }
+`+cssFocusRing(`.fui-validation-summary:focus-visible`)+`.fui-validation-summary__title { font-size: var(--text-sm, 0.875rem); font-weight: var(--font-weight-semibold); margin: 0; color: var(--color-danger, #B91C1C); }
+.fui-validation-summary__list { margin: 0; padding-inline-start: var(--spacing-lg, 16px); list-style: disc; font-size: var(--text-sm, 0.875rem); color: var(--color-text, #09090B); }
+.fui-validation-summary__list a { display: inline-flex; align-items: center; min-block-size: var(--ui-validation-summary-link-min-height, 24px); color: var(--color-danger, #B91C1C); text-decoration: underline; }
+.fui-validation-summary__list a:hover { color: var(--color-text, #09090B); }`)
 
 // formErrorsSummary renders the ValidationSummary Form and StepWizard share
 // when they carry errors or a summary. It panics when id is empty: the

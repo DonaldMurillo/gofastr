@@ -46,10 +46,7 @@ func uploadedKeys(ctx context.Context) map[string]bool {
 	return m
 }
 
-type mediaRef struct {
-	field string
-	ref   string
-}
+type mediaRef struct{ field, ref string }
 
 func (ch *CrudHandler) variantsColumn(name string) string {
 	v := name + derivedColumnSuffixes.variants
@@ -122,14 +119,22 @@ func (ch *CrudHandler) checkMediaProvenance(ctx context.Context, body map[string
 			}
 			cur, loaded = c, true
 		}
-		if cur[m.ref] {
-			continue
+		if !cur[m.ref] {
+			return &ValidationError{fields: map[string][]schema.Violation{m.field: {{Reason: reasonKeyNotUploaded}}}}
 		}
-		return &ValidationError{fields: map[string][]schema.Violation{
-			m.field: {{Reason: reasonKeyNotUploaded}},
-		}}
 	}
 	return nil
+}
+
+func storedObjectKeySet(objs []storedObject) map[string]bool {
+	keys := make(map[string]bool, len(objs))
+	for _, o := range objs {
+		keys[o.key] = true
+		for _, ref := range o.renditions {
+			keys[ref] = true
+		}
+	}
+	return keys
 }
 
 // currentMediaKeys returns a reader for the storage keys on the row keyed by
@@ -140,14 +145,7 @@ func (ch *CrudHandler) currentMediaKeys(ctx context.Context, r *http.Request, id
 		if err != nil || objs == nil {
 			return nil, err
 		}
-		keys := map[string]bool{}
-		for _, o := range objs {
-			keys[o.key] = true
-			for _, ref := range o.renditions {
-				keys[ref] = true
-			}
-		}
-		return keys, nil
+		return storedObjectKeySet(objs), nil
 	}
 }
 
@@ -166,29 +164,42 @@ func (ch *CrudHandler) mediaFields() [][2]string {
 	return out
 }
 
+func hasEmptyKeyPart(key []any) bool {
+	for _, v := range key {
+		if v == nil || fmt.Sprint(v) == "" {
+			return true
+		}
+	}
+	return false
+}
+
 // rowObjects reads the stored objects on the row keyed by key under the
 // write's scope; trashed reads the soft-deleted row.
 func (ch *CrudHandler) rowObjects(ctx context.Context, r *http.Request, id string, key []any, trashed bool) ([]storedObject, error) {
 	fields := ch.mediaFields()
 	cols := mediaColumns(fields)
-	if len(cols) == 0 || len(key) == 0 {
+	if len(cols) == 0 || len(key) == 0 || hasEmptyKeyPart(key) {
 		return nil, nil
-	}
-	for _, v := range key {
-		if v == nil || fmt.Sprint(v) == "" {
-			return nil, nil
-		}
 	}
 	sel := cols
 	if id != "" {
 		sel = ch.keyedCols(cols)
 	}
+	qb := ch.rowObjectsQuery(r, sel, key, trashed)
+	got, found, err := ch.scanRowStrings(ctx, qb, sel)
+	if err != nil || !found {
+		return nil, err
+	}
+	if id != "" && !ch.rowStringsOwn(id, cols, got) {
+		return nil, nil
+	}
+	return appendObjects([]storedObject{}, fields, got), nil
+}
+
+func (ch *CrudHandler) rowObjectsQuery(r *http.Request, sel []string, key []any, trashed bool) *query.QueryBuilder {
 	kc, ka := ch.keyCond(key)
-	qb := query.Select(sel...).
-		From(ch.Entity.GetTable()).
-		Where(kc, ka...)
-	ch.ApplyTenantScope(qb, r)
-	applyOwnerScope(ch, qb, r, false)
+	qb := query.Select(sel...).From(ch.Entity.GetTable()).Where(kc, ka...)
+	applyWriteScopes(ch, qb, r)
 	if ch.Entity.Config.Scope.SoftDelete {
 		if trashed {
 			qb.Where("deleted_at IS NOT NULL")
@@ -196,6 +207,10 @@ func (ch *CrudHandler) rowObjects(ctx context.Context, r *http.Request, id strin
 			qb.Where("deleted_at IS NULL")
 		}
 	}
+	return qb
+}
+
+func (ch *CrudHandler) scanRowStrings(ctx context.Context, qb *query.QueryBuilder, sel []string) (map[string]string, bool, error) {
 	sqlStr, args := qb.Build()
 	vals := make([]sql.NullString, len(sel))
 	dest := make([]any, len(sel))
@@ -204,25 +219,24 @@ func (ch *CrudHandler) rowObjects(ctx context.Context, r *http.Request, id strin
 	}
 	err := ch.conn(ctx).QueryRowContext(ctx, sqlStr, args...).Scan(dest...)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read current file columns: %w", err)
+		return nil, false, fmt.Errorf("read current file columns: %w", err)
 	}
 	got := make(map[string]string, len(sel))
 	for i, c := range sel {
 		got[c] = vals[i].String
 	}
-	if id != "" {
-		row := make(map[string]any, len(sel))
-		for c, v := range got {
-			row[ch.convertKey(c)] = v
-		}
-		if !ch.ownRow(id, row, cols) {
-			return nil, nil
-		}
+	return got, true, nil
+}
+
+func (ch *CrudHandler) rowStringsOwn(id string, cols []string, got map[string]string) bool {
+	row := make(map[string]any, len(got))
+	for c, v := range got {
+		row[ch.convertKey(c)] = v
 	}
-	return appendObjects([]storedObject{}, fields, got), nil
+	return ch.ownRow(id, row, cols)
 }
 
 func mediaColumns(fields [][2]string) []string {

@@ -20,21 +20,20 @@ import (
 	xhtml "golang.org/x/net/html"
 )
 
+func jsonScript(id string, buf []byte) string {
+	if len(buf) == 0 {
+		return ""
+	}
+	return `<script type="application/json" id="` + id + `">` + escapeJSONForScript(buf) + `</script>`
+}
+
 func catalogJSONScript(ds *UIHost) string {
-	ds.catalogCacheOnce.Do(func() {
-		ds.catalogCache = catalogJSONScriptFor(ds, ds.activeTheme(), "")
-	})
+	ds.catalogCacheOnce.Do(func() { ds.catalogCache = catalogJSONScriptFor(ds, ds.activeTheme(), "") })
 	return ds.catalogCache
 }
 
 func catalogJSONScriptFor(ds *UIHost, theme style.Theme, variantKey string) string {
-	buf := catalogJSON(ds, theme, variantKey)
-	if buf == nil {
-		return ""
-	}
-	return `<script type="application/json" id="gofastr-catalog">` +
-		escapeJSONForScript(buf) +
-		`</script>`
+	return jsonScript("gofastr-catalog", catalogJSON(ds, theme, variantKey))
 }
 
 func catalogJSON(ds *UIHost, theme style.Theme, variantKey string) []byte {
@@ -75,9 +74,7 @@ func signalsJSONScript(seed map[string]any) string {
 	if err != nil {
 		return ""
 	}
-	return `<script type="application/json" id="gofastr-signals">` +
-		escapeJSONForScript(buf) +
-		`</script>`
+	return jsonScript("gofastr-signals", buf)
 }
 
 func signalPageNamesScript(seed map[string]any) string {
@@ -94,15 +91,11 @@ func signalPageNamesScript(seed map[string]any) string {
 	if err != nil {
 		return ""
 	}
-	return `<script type="application/json" id="gofastr-signals-page">` + escapeJSONForScript(buf) + `</script>`
+	return jsonScript("gofastr-signals-page", buf)
 }
 
 func runtimeStringsScript(ctx context.Context) string {
-	strs := runtime.StringsJSON(ctx)
-	if strs == nil {
-		return ""
-	}
-	return `<script type="application/json" id="gofastr-strings">` + escapeJSONForScript(strs) + `</script>`
+	return jsonScript("gofastr-strings", runtime.StringsJSON(ctx))
 }
 
 func headDataBlock(ctx context.Context, fragments ...string) string {
@@ -138,20 +131,8 @@ func partialSeedIsland(ctx context.Context, html string) string {
 func partialSeedIslandDelta(ctx context.Context, html string, sent map[string]string) string {
 	page, global := store.SeedSplit(ctx, html)
 	if sent != nil {
-		for scope, m := range map[string]map[string]any{"p": page, "g": global} {
-			for k, v := range m {
-				j, err := json.Marshal(v)
-				if err != nil {
-					continue
-				}
-				key := scope + ":" + k
-				if prev, ok := sent[key]; ok && prev == string(j) {
-					delete(m, k)
-					continue
-				}
-				sent[key] = string(j)
-			}
-		}
+		pruneSentSeed(page, "p:", sent)
+		pruneSentSeed(global, "g:", sent)
 	}
 	if len(page) == 0 && len(global) == 0 {
 		return ""
@@ -160,18 +141,25 @@ func partialSeedIslandDelta(ctx context.Context, html string, sent map[string]st
 	if err != nil {
 		return ""
 	}
-	return `<script type="application/json" id="gofastr-signals-partial">` +
-		escapeJSONForScript(buf) +
-		`</script>`
+	return jsonScript("gofastr-signals-partial", buf)
 }
 
-func runtimeModuleManifestScript() string {
-	return widget.RuntimeModuleManifestScript()
+func pruneSentSeed(m map[string]any, prefix string, sent map[string]string) {
+	for k, v := range m {
+		j, err := json.Marshal(v)
+		if err != nil {
+			continue
+		}
+		key := prefix + k
+		if prev, ok := sent[key]; ok && prev == string(j) {
+			delete(m, k)
+			continue
+		}
+		sent[key] = string(j)
+	}
 }
 
-func runtimeModulePreloadLinks(pageHTML string, skip ...string) string {
-	return runtimeModulePreloadLinksExtra(pageHTML, "", skip...)
-}
+func runtimeModuleManifestScript() string { return widget.RuntimeModuleManifestScript() }
 
 func mergeNeededModules(pageHTML, extraHTML string) []string {
 	mods := runtime.NeededModules(pageHTML)
@@ -201,22 +189,19 @@ func runtimeModulePreloadLinksExtra(pageHTML, extraHTML string, skip ...string) 
 		if slices.Contains(skip, name) {
 			continue
 		}
-		hash := widget.RuntimeModuleHash(name)
 		href := "/__gofastr/runtime/" + name + ".js"
-		if hash != "" {
+		if hash := widget.RuntimeModuleHash(name); hash != "" {
 			href += "?v=" + hash
 		}
 		if b.Len() > 0 {
-			b.WriteString("\n")
+			b.WriteByte('\n')
 		}
 		b.WriteString(`<link rel="preload" as="script" fetchpriority="low" href="` + href + `">`)
 	}
 	return b.String()
 }
 
-func escapeJSONForScript(buf []byte) string {
-	return strings.ReplaceAll(string(buf), "</", `<\/`)
-}
+func escapeJSONForScript(buf []byte) string { return strings.ReplaceAll(string(buf), "</", `<\/`) }
 
 var validNameRe = regexp.MustCompile(`^[a-zA-Z0-9_:.-]+$`)
 

@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -62,10 +60,7 @@ func Sparkline(cfg SparklineConfig) render.HTML {
 		panic("ui: Sparkline unknown Color " + strconv.Quote(string(cfg.Color)) +
 			`. Pick one of: "" (primary), success, warning, danger, info`)
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	min, max, finiteN := finiteRange(cfg.Values)
 	if finiteN < 2 {
 		return sparklineEmpty(cfg, ctx)
@@ -76,39 +71,24 @@ func Sparkline(cfg SparklineConfig) render.HTML {
 		panic("ui: Sparkline unknown Shape " + string(cfg.Shape) +
 			`. Pick one of: "" (line), area`)
 	}
-	w := cfg.Width
-	if w == 0 {
-		w = 120
-	}
-	h := cfg.Height
-	if h == 0 {
-		h = 32
-	}
+	w, h := defaultSize(cfg.Width, 120), defaultSize(cfg.Height, 32)
+	const pad = 1.0
+	pts, firstX, lastX := chartPoints(cfg.Values, len(cfg.Values)-1, float64(w), pad, float64(h)-2*pad, min, max)
 
-	pad := 1.0
-	plotW := float64(w)
-	plotH := float64(h) - 2*pad
-	n := len(cfg.Values)
-	pts, firstX, lastX := chartPoints(cfg.Values, n-1, plotW, pad, plotH, min, max)
-
-	cls := "fui-sparkline"
+	c := "fui-sparkline"
 	if cfg.Color != "" {
-		cls += " fui-sparkline--" + string(cfg.Color)
+		c += " fui-sparkline--" + string(cfg.Color)
 	}
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
-
 	var sb strings.Builder
-	chartRoot{w: w, h: h, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-sparkline",
-		extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...), fullWidth: cfg.FullWidth}.write(&sb)
+	chartRoot{
+		w: w, h: h, class: cls(c, cfg.Class), id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-sparkline",
+		extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...), fullWidth: cfg.FullWidth,
+	}.write(&sb)
 	sb.WriteString(sparklinePaths(pts, firstX, lastX, h, cfg.Shape))
 	sb.WriteString(`</svg>`)
 	return sparklineStyle.WrapHTML(render.HTML(sb.String()))
 }
 
-// sparklineEmpty is the dash a sparkline shows with fewer than two finite
-// values.
 func sparklineEmpty(cfg SparklineConfig, ctx context.Context) render.HTML {
 	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "aria-label")
 	if attrs == nil {
@@ -125,20 +105,13 @@ func sparklineEmpty(cfg SparklineConfig, ctx context.Context) render.HTML {
 	return render.Tag("span", attrs, render.Text("—"))
 }
 
-// sparklinePaths draws the line through pts, with the area under it for
-// SparklineArea.
 func sparklinePaths(pts []string, firstX, lastX float64, h int, shape SparklineShape) string {
-	var pathD strings.Builder
-	pathD.WriteString("M" + pts[0])
-	for i := 1; i < len(pts); i++ {
-		pathD.WriteString(" L" + pts[i])
-	}
-	line := `<path d="` + pathD.String() + `" class="fui-sparkline__line" data-cui-internal=""/>`
+	pathD := "M" + strings.Join(pts, " L")
+	line := `<path d="` + pathD + `" class="fui-sparkline__line" data-cui-internal=""/>`
 	if shape != SparklineArea {
 		return line
 	}
-	areaD := pathD.String() + " L" + ftoa(lastX) + "," + ftoa(float64(h)) +
-		" L" + ftoa(firstX) + "," + ftoa(float64(h)) + " Z"
+	areaD := pathD + " L" + ftoa(lastX) + "," + ftoa(float64(h)) + " L" + ftoa(firstX) + "," + ftoa(float64(h)) + " Z"
 	return `<path d="` + areaD + `" class="fui-sparkline__area" data-cui-internal=""/>` + line
 }
 
@@ -159,33 +132,10 @@ func ftoa(f float64) string {
 	return s
 }
 
-var sparklineStyle = registry.RegisterStyle("ui-sparkline", sparklineCSS)
-
-func sparklineCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-sparkline"] {
-  display: inline-block;
-  vertical-align: middle;
-  color: var(--color-primary, #18181B);
-}
-[data-cui-comp="ui-sparkline"] .fui-sparkline__line {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-  /* FullWidth stretches the viewBox with preserveAspectRatio none; the
-     stroke stays 1.5px instead of stretching with it. */
-  vector-effect: non-scaling-stroke;
-}
-[data-cui-comp="ui-sparkline"] .fui-sparkline__area {
-  fill: currentColor;
-  opacity: var(--opacity-faint, 0.2);
-  stroke: none;
-}
-
-/* Color presets — recolor via currentColor on the SVG root. */
+var sparklineStyle = registerStaticStyle("ui-sparkline", `[data-cui-comp="ui-sparkline"] { display: inline-block; vertical-align: middle; color: var(--color-primary, #18181B); }
+[data-cui-comp="ui-sparkline"] .fui-sparkline__line { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+[data-cui-comp="ui-sparkline"] .fui-sparkline__area { fill: currentColor; opacity: var(--opacity-faint, 0.2); stroke: none; }
 .fui-sparkline.fui-sparkline--success { color: var(--color-success, #166534); }
 .fui-sparkline.fui-sparkline--warning { color: var(--color-warning, #854D0E); }
-.fui-sparkline.fui-sparkline--danger  { color: var(--color-danger, #B91C1C); }
-.fui-sparkline.fui-sparkline--info    { color: var(--color-info, #1D4ED8); }`
-}
+.fui-sparkline.fui-sparkline--danger { color: var(--color-danger, #B91C1C); }
+.fui-sparkline.fui-sparkline--info { color: var(--color-info, #1D4ED8); }`)

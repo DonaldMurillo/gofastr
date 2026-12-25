@@ -17,9 +17,7 @@ const (
 )
 
 func checkActionEndpoint(component, what, endpoint string) {
-	if endpoint == "" {
-		panic("headless: " + component + " requires " + what)
-	}
+	requireNonEmpty(component, what, endpoint, "")
 	checkSameOrigin(component, what, endpoint)
 }
 
@@ -41,13 +39,7 @@ func checkLabelsDiffer(component, idle, done string) {
 	}
 }
 
-var actionLifecycleAttrs = []string{
-	"type", "disabled", "data-state", "aria-busy", "aria-pressed", "aria-live",
-}
-
-func safeActionExtras(extra html.Attrs) html.Attrs {
-	return Safe(extra, actionLifecycleAttrs...)
-}
+var actionLifecycleAttrs = []string{"type", "disabled", "data-state", "aria-busy", "aria-pressed", "aria-live"}
 
 func hasLifecycleAttr(a html.Attrs) bool {
 	for k := range a {
@@ -131,57 +123,30 @@ type ToggleActionProps struct {
 }
 
 type action struct {
-	endpoint string
-	method   string // "" means POST and renders no attribute
-
-	idleLabel string
-	doneLabel string
-	idleIcon  render.HTML
-	doneIcon  render.HTML
-
-	state   string
-	pressed string
-
-	group         string
-	allowUntoggle bool
-	untoggle      string
-
-	variant    string
-	size       string
-	disabled   bool
-	failedText string
-	id         string
-	extra      html.Attrs
-	parts      Parts
-	strings    *Strings
+	endpoint, method          string
+	idleLabel, doneLabel      string
+	idleIcon, doneIcon        render.HTML
+	state, pressed            string
+	group, untoggle           string
+	allowUntoggle, disabled   bool
+	variant, size, failedText string
+	id                        string
+	extra                     html.Attrs
+	parts                     Parts
+	strings                   *Strings
 }
 
 // OptimisticAction renders a one-shot button bound by the data-hui-action hooks.
 func OptimisticAction(p OptimisticActionProps, s Classes) render.HTML {
 	checkActionEndpoint("OptimisticAction", "Endpoint", p.Endpoint)
-	if p.IdleLabel == "" {
-		panic("headless: OptimisticAction requires IdleLabel")
-	}
-	if p.SuccessLabel == "" {
-		panic("headless: OptimisticAction requires SuccessLabel")
-	}
+	requireNonEmpty("OptimisticAction", "IdleLabel", p.IdleLabel, "")
+	requireNonEmpty("OptimisticAction", "SuccessLabel", p.SuccessLabel, "")
 	checkLabelsDiffer("OptimisticAction", p.IdleLabel, p.SuccessLabel)
 	return renderAction(action{
-		endpoint:   p.Endpoint,
-		method:     actionMethod("OptimisticAction", p.Method),
-		idleLabel:  p.IdleLabel,
-		doneLabel:  p.SuccessLabel,
-		idleIcon:   p.IdleIcon,
-		doneIcon:   p.DoneIcon,
-		state:      "idle",
-		variant:    p.Variant,
-		size:       p.Size,
-		disabled:   p.Disabled,
-		failedText: p.FailedText,
-		id:         p.ID,
-		extra:      p.ExtraAttrs,
-		parts:      p.Parts,
-		strings:    p.Strings,
+		endpoint: p.Endpoint, method: actionMethod("OptimisticAction", p.Method),
+		idleLabel: p.IdleLabel, doneLabel: p.SuccessLabel, idleIcon: p.IdleIcon, doneIcon: p.DoneIcon,
+		state: "idle", variant: p.Variant, size: p.Size, disabled: p.Disabled,
+		failedText: p.FailedText, id: p.ID, extra: p.ExtraAttrs, parts: p.Parts, strings: p.Strings,
 	}, s)
 }
 
@@ -189,12 +154,8 @@ func OptimisticAction(p OptimisticActionProps, s Classes) render.HTML {
 // [ToggleAction] and returns the normalized method ("" for POST).
 func (p ToggleActionProps) Validate() string {
 	checkActionEndpoint("ToggleAction", "Endpoint", p.Endpoint)
-	if p.IdleLabel == "" {
-		panic("headless: ToggleAction requires IdleLabel")
-	}
-	if p.CommittedLabel == "" {
-		panic("headless: ToggleAction requires CommittedLabel")
-	}
+	requireNonEmpty("ToggleAction", "IdleLabel", p.IdleLabel, "")
+	requireNonEmpty("ToggleAction", "CommittedLabel", p.CommittedLabel, "")
 	checkLabelsDiffer("ToggleAction", p.IdleLabel, p.CommittedLabel)
 	if p.UntoggleEndpoint != "" {
 		checkActionEndpoint("ToggleAction", "UntoggleEndpoint", p.UntoggleEndpoint)
@@ -211,25 +172,12 @@ func ToggleAction(p ToggleActionProps, s Classes) render.HTML {
 		state, pressed = "committed", "true"
 	}
 	return renderAction(action{
-		endpoint:      p.Endpoint,
-		method:        method,
-		idleLabel:     p.IdleLabel,
-		doneLabel:     p.CommittedLabel,
-		idleIcon:      p.IdleIcon,
-		doneIcon:      p.DoneIcon,
-		state:         state,
-		pressed:       pressed,
-		group:         p.Group,
-		allowUntoggle: p.AllowUntoggle || p.UntoggleEndpoint != "",
-		untoggle:      p.UntoggleEndpoint,
-		variant:       p.Variant,
-		size:          p.Size,
-		disabled:      p.Disabled,
-		failedText:    p.FailedText,
-		id:            p.ID,
-		extra:         p.ExtraAttrs,
-		parts:         p.Parts,
-		strings:       p.Strings,
+		endpoint: p.Endpoint, method: method,
+		idleLabel: p.IdleLabel, doneLabel: p.CommittedLabel, idleIcon: p.IdleIcon, doneIcon: p.DoneIcon,
+		state: state, pressed: pressed, group: p.Group,
+		allowUntoggle: p.AllowUntoggle || p.UntoggleEndpoint != "", untoggle: p.UntoggleEndpoint,
+		variant: p.Variant, size: p.Size, disabled: p.Disabled,
+		failedText: p.FailedText, id: p.ID, extra: p.ExtraAttrs, parts: p.Parts, strings: p.Strings,
 	}, s)
 }
 
@@ -245,25 +193,18 @@ func renderAction(a action, s Classes) render.HTML {
 	return button.Render(own, func(tag, name string, attrs map[string]string, children ...render.HTML) render.HTML {
 		part := Part(name)
 		if actionPartIsInternal(part, a) {
-			attrs = markInternalInPlace(attrs)
+			attrs = Mark(attrs, "data-cui-internal")
 		}
 		return b.El(tag, part, attrs, children...)
 	})
 }
 
 func buildActionOwnAttrs(a action, s Classes) html.Attrs {
-	var own html.Attrs
+	own := make(html.Attrs, 10)
 	if len(a.extra) > 0 {
-		own = safeActionExtras(a.extra)
-	} else {
-		own = make(html.Attrs, 10)
+		own = Safe(a.extra, actionLifecycleAttrs...)
 	}
-	if a.id != "" {
-		own["id"] = a.id
-	}
-	if a.group != "" {
-		own["data-hui-action-group"] = a.group
-	}
+	putKV(own, "id", a.id, "data-hui-action-group", a.group)
 	if a.allowUntoggle {
 		own["data-hui-action-untoggle"] = a.untoggle
 	}
@@ -274,11 +215,8 @@ func buildActionOwnAttrs(a action, s Classes) html.Attrs {
 		}
 	}
 	Flag(own, "disabled", a.disabled)
-	if cls := s.Variant(PartRoot, a.variant); cls != "" {
+	if cls := joinClasses(s.Variant(PartRoot, a.variant), s.Variant(PartRoot, a.size)); cls != "" {
 		own["class"] = cls
-	}
-	if cls := s.Variant(PartRoot, a.size); cls != "" {
-		own["class"] = joinClasses(own["class"], cls)
 	}
 	return own
 }
@@ -303,20 +241,12 @@ func actionPartIsInternal(part Part, a action) bool {
 		part == PartActionDone && a.doneIcon == ""
 }
 
-func markInternalInPlace(attrs map[string]string) map[string]string {
-	if attrs == nil {
-		return html.Attrs{"data-cui-internal": ""}
-	}
-	attrs["data-cui-internal"] = ""
-	return attrs
-}
-
 func actionLabel(b Box, label string, icon render.HTML) render.HTML {
 	text := render.Text(label)
 	if icon == "" {
 		return text
 	}
-	return b.El("span", PartIcon, Attrs(map[string]string{"aria-hidden": "true"}), icon) + text
+	return b.El("span", PartIcon, kv("aria-hidden", "true"), icon) + text
 }
 
 func init() {
@@ -325,115 +255,54 @@ func init() {
 		Anatomy: []Part{PartRoot, PartIcon, PartActionIdle, PartActionDone, PartVisuallyHidden},
 		Hooks:   []string{"data-hui-action", "data-hui-action-endpoint", "data-hui-action-method", "data-hui-action-idle", "data-hui-action-done", "data-hui-action-failed", "data-hui-action-status"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return OptimisticAction(OptimisticActionProps{
-				Endpoint: "/follow", IdleLabel: "Follow", SuccessLabel: "Following",
-				Parts: parts,
-			}, s)
+			return OptimisticAction(OptimisticActionProps{Endpoint: "/follow", IdleLabel: "Follow", SuccessLabel: "Following", Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "default",
-				Why: "both labels ship in the SSR so the optimistic flip needs no round-trip, the method is " +
-					"absent because POST is the runtime's default, and the status span exists because the " +
-					"framework's shake announces nothing",
-				HTML: OptimisticAction(OptimisticActionProps{
-					Endpoint: "/apps/blog/restart", IdleLabel: "Restart now", SuccessLabel: "Restarting",
-					Variant: "primary",
-				}, s),
-			}, {
-				Name: "with icons",
-				Why: "each label carries its own icon so the flip swaps glyph and word together, and both are " +
-					"aria-hidden because the words are the meaning — a check mark nobody can hear says nothing",
-				HTML: OptimisticAction(OptimisticActionProps{
-					Endpoint: "/apps/blog/pin", IdleLabel: "Pin", SuccessLabel: "Pinned",
-					IdleIcon: SpecimenGlyph, DoneIcon: SpecimenGlyph, Variant: "secondary",
-				}, s),
-			}, {
-				Name: "delete, not post",
-				Why: "a method other than POST is published as an attribute, because the runtime defaults to " +
-					"POST and an unstated DELETE would fire the wrong request entirely",
-				HTML: OptimisticAction(OptimisticActionProps{
-					Endpoint: "/webhooks/9", Method: "DELETE",
-					IdleLabel: "Remove webhook", SuccessLabel: "Removed", Variant: "danger",
-				}, s),
-			}, {
-				Name: "disabled",
-				Why: "a disabled optimistic button still ships both labels and its announcement hook — " +
-					"disabling is a state of the click, not of the contract, and the runtime re-enables " +
-					"the button itself while a mutation is in flight",
-				HTML: OptimisticAction(OptimisticActionProps{
-					Endpoint: "/apps/blog/redeploy", IdleLabel: "Redeploy", SuccessLabel: "Redeploying",
-					Variant: "ghost", Disabled: true,
-				}, s),
-			}}
+			return []Case{
+				specCase("default",
+					"both labels ship in the SSR so the optimistic flip needs no round-trip, the method is absent because POST is the runtime's default, and the status span exists because the framework's shake announces nothing",
+					OptimisticAction(OptimisticActionProps{Endpoint: "/apps/blog/restart", IdleLabel: "Restart now", SuccessLabel: "Restarting", Variant: "primary"}, s)),
+				specCase("with icons",
+					"each label carries its own icon so the flip swaps glyph and word together, and both are aria-hidden because the words are the meaning — a check mark nobody can hear says nothing",
+					OptimisticAction(OptimisticActionProps{Endpoint: "/apps/blog/pin", IdleLabel: "Pin", SuccessLabel: "Pinned", IdleIcon: SpecimenGlyph, DoneIcon: SpecimenGlyph, Variant: "secondary"}, s)),
+				specCase("delete, not post",
+					"a method other than POST is published as an attribute, because the runtime defaults to POST and an unstated DELETE would fire the wrong request entirely",
+					OptimisticAction(OptimisticActionProps{Endpoint: "/webhooks/9", Method: "DELETE", IdleLabel: "Remove webhook", SuccessLabel: "Removed", Variant: "danger"}, s)),
+				specCase("disabled",
+					"a disabled optimistic button still ships both labels and its announcement hook — disabling is a state of the click, not of the contract, and the runtime re-enables the button itself while a mutation is in flight",
+					OptimisticAction(OptimisticActionProps{Endpoint: "/apps/blog/redeploy", IdleLabel: "Redeploy", SuccessLabel: "Redeploying", Variant: "ghost", Disabled: true}, s)),
+			}
 		},
 	})
-
 	Register(Spec{
 		Name:    "ToggleAction",
 		Anatomy: []Part{PartRoot, PartIcon, PartActionIdle, PartActionDone, PartVisuallyHidden},
 		Hooks:   []string{"data-hui-action", "data-hui-action-endpoint", "data-hui-action-method", "data-hui-action-group", "data-hui-action-untoggle", "data-hui-action-idle", "data-hui-action-done", "data-hui-action-failed", "data-hui-action-status"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return ToggleAction(ToggleActionProps{
-				Endpoint: "/watch", IdleLabel: "Watch", CommittedLabel: "Watching",
-				Parts: parts,
-			}, s)
+			return ToggleAction(ToggleActionProps{Endpoint: "/watch", IdleLabel: "Watch", CommittedLabel: "Watching", Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "idle",
-				Why: "aria-pressed false and the committed span hidden: first paint matches the server's " +
-					"answer, and the runtime only ever flips what is already there. The name is the idle " +
-					"label in both states, a toggle button's one name, so aria-pressed alone says it is on",
-				HTML: ToggleAction(ToggleActionProps{
-					Endpoint: "/apps/blog/watch", IdleLabel: "Watch", CommittedLabel: "Watching",
-					Variant: "primary",
-				}, s),
-			}, {
-				Name: "committed at load",
-				Why: "the server knows: aria-pressed is true and it is the idle span that is hidden, so a page " +
-					"that loads already-watching does not flash through the wrong label first — and each label " +
-					"carries its own aria-hidden icon, so the flip swaps glyph and word together",
-				HTML: ToggleAction(ToggleActionProps{
-					Endpoint: "/apps/blog/watch", IdleLabel: "Watch", CommittedLabel: "Watching",
-					IdleIcon: SpecimenGlyph, DoneIcon: SpecimenGlyph,
-					Committed: true, Variant: "secondary",
-				}, s),
-			}, {
-				Name: "unwatch, not post",
-				Why: "a method other than POST is published as an attribute, because the primitive defaults " +
-					"to POST and an unstated DELETE would fire the wrong request entirely — the same rule " +
-					"the optimistic button's delete case states",
-				HTML: ToggleAction(ToggleActionProps{
-					Endpoint: "/apps/blog/watch", Method: "DELETE",
-					IdleLabel: "Watch", CommittedLabel: "Watching", Committed: true,
-				}, s),
-			}, {
-				Name: "two in a mutex group",
-				Why: "committing one member of a group revokes the other with no second request, so a plan " +
-					"picker reads as one choice rather than three independent buttons that can all be on",
-				HTML: group(
-					ToggleAction(ToggleActionProps{
-						Endpoint: "/plan/starter", IdleLabel: "Starter", CommittedLabel: "Starter ✓",
-						Group: "plan", Committed: true, Variant: "ghost",
-					}, s),
-					ToggleAction(ToggleActionProps{
-						Endpoint: "/plan/pro", IdleLabel: "Pro", CommittedLabel: "Pro ✓",
-						Group: "plan", Variant: "ghost",
-					}, s)),
-			}, {
-				Name: "untoggle, with its own endpoint",
-				Why: "a committed button that can be clicked again publishes the untoggle endpoint and ships " +
-					"committed — the only state from which untoggle is reachable — so the revert is a request " +
-					"the server can refuse, not just a local flip",
-				HTML: ToggleAction(ToggleActionProps{
-					Endpoint: "/plan/pro", UntoggleEndpoint: "/plan/none",
-					IdleLabel: "Pro", CommittedLabel: "Pro ✓", Committed: true,
-					AllowUntoggle: true, Variant: "primary",
-				}, s),
-			}}
+			return []Case{
+				specCase("idle",
+					"aria-pressed false and the committed span hidden: first paint matches the server's answer, and the runtime only ever flips what is already there. The name is the idle label in both states, a toggle button's one name, so aria-pressed alone says it is on",
+					ToggleAction(ToggleActionProps{Endpoint: "/apps/blog/watch", IdleLabel: "Watch", CommittedLabel: "Watching", Variant: "primary"}, s)),
+				specCase("committed at load",
+					"the server knows: aria-pressed is true and it is the idle span that is hidden, so a page that loads already-watching does not flash through the wrong label first — and each label carries its own aria-hidden icon, so the flip swaps glyph and word together",
+					ToggleAction(ToggleActionProps{Endpoint: "/apps/blog/watch", IdleLabel: "Watch", CommittedLabel: "Watching", IdleIcon: SpecimenGlyph, DoneIcon: SpecimenGlyph, Committed: true, Variant: "secondary"}, s)),
+				specCase("unwatch, not post",
+					"a method other than POST is published as an attribute, because the primitive defaults to POST and an unstated DELETE would fire the wrong request entirely — the same rule the optimistic button's delete case states",
+					ToggleAction(ToggleActionProps{Endpoint: "/apps/blog/watch", Method: "DELETE", IdleLabel: "Watch", CommittedLabel: "Watching", Committed: true}, s)),
+				specCase("two in a mutex group",
+					"committing one member of a group revokes the other with no second request, so a plan picker reads as one choice rather than three independent buttons that can all be on",
+					group(
+						ToggleAction(ToggleActionProps{Endpoint: "/plan/starter", IdleLabel: "Starter", CommittedLabel: "Starter ✓", Group: "plan", Committed: true, Variant: "ghost"}, s),
+						ToggleAction(ToggleActionProps{Endpoint: "/plan/pro", IdleLabel: "Pro", CommittedLabel: "Pro ✓", Group: "plan", Variant: "ghost"}, s))),
+				specCase("untoggle, with its own endpoint",
+					"a committed button that can be clicked again publishes the untoggle endpoint and ships committed — the only state from which untoggle is reachable — so the revert is a request the server can refuse, not just a local flip",
+					ToggleAction(ToggleActionProps{Endpoint: "/plan/pro", UntoggleEndpoint: "/plan/none", IdleLabel: "Pro", CommittedLabel: "Pro ✓", Committed: true, AllowUntoggle: true, Variant: "primary"}, s)),
+			}
 		},
 	})
 }

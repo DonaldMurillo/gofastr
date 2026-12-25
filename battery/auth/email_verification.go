@@ -6,10 +6,8 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -67,27 +65,12 @@ func NewEmailVerificationPlugin(cfg EmailVerificationConfig) *EmailVerificationP
 	if store == nil {
 		store = NewMemoryMagicLinkTokenStore()
 	}
-	if cfg.RateLimit == nil {
-		cfg.RateLimit = &RateLimiterConfig{
-			MaxAttempts:   10,
-			Window:        time.Minute,
-			BlockDuration: 15 * time.Minute,
-		}
-	}
-	if cfg.VerifyRateLimit == nil {
-		cfg.VerifyRateLimit = &RateLimiterConfig{
-			MaxAttempts:   30,
-			Window:        time.Minute,
-			BlockDuration: 5 * time.Minute,
-		}
-	}
-	p := &EmailVerificationPlugin{
+	return &EmailVerificationPlugin{
 		cfg:         cfg,
 		store:       store,
-		limit:       newScopedRateLimiter(*cfg.RateLimit, "email_verification"),
-		verifyLimit: newScopedRateLimiter(*cfg.VerifyRateLimit, "email_verification_verify"),
+		limit:       defaultScopedLimiter(cfg.RateLimit, "email_verification", 10, time.Minute, 15*time.Minute),
+		verifyLimit: defaultScopedLimiter(cfg.VerifyRateLimit, "email_verification_verify", 30, time.Minute, 5*time.Minute),
 	}
-	return p
 }
 
 func (p *EmailVerificationPlugin) Name() string { return "email-verification" }
@@ -162,28 +145,20 @@ func (p *EmailVerificationPlugin) sendHandler(w http.ResponseWriter, r *http.Req
 	verifyURL := fmt.Sprintf("%s%s/verify-email?token=%s",
 		p.cfg.BaseURL, p.mgr.Config().BasePath, p.linkToken(tok, p.boundAddress(user)))
 
-	switch {
-	case p.cfg.EmailSender != nil:
-		emailBody := verifyURL
-		if p.cfg.BodyTemplate != nil {
-			emailBody = p.cfg.BodyTemplate(r.Context(), verifyURL)
+	var send func() bool
+	if p.cfg.EmailSender != nil {
+		send = func() bool {
+			if err := p.cfg.EmailSender.Send(r.Context(), user.GetEmail(), renderMailBody(r.Context(), verifyURL, p.cfg.BodyTemplate)); err != nil {
+				writeAuthError(w, r, http.StatusInternalServerError, reasonEmailSendFailed)
+				return false
+			}
+			return true
 		}
-		if err := p.cfg.EmailSender.Send(r.Context(), user.GetEmail(), emailBody); err != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonEmailSendFailed)
-			return
-		}
-	case p.cfg.DevMode:
-		slog.Info("email-verification dev",
-			"plugin", "email-verification",
-			"email_hash", hashedIdentifier(user.GetEmail()),
-			"token_hash", hashedIdentifier(tok))
-	default:
-		writeAuthError(w, r, http.StatusServiceUnavailable, reasonEmailDeliveryNotConfigured)
+	}
+	if !deliverOrDevLog(w, r, "email-verification", user.GetEmail(), "token_hash", tok, p.cfg.DevMode, reasonEmailDeliveryNotConfigured, send) {
 		return
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"sent": true})
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"sent": true}, skipCredentialHeaders)
 }
 
 // linkToken is tok with the tag binding it to the address its link is
@@ -246,8 +221,7 @@ func (p *EmailVerificationPlugin) verifyHandler(w http.ResponseWriter, r *http.R
 		UserID: userID,
 		Remote: remoteHost(r),
 	})
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"verified": true})
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"verified": true}, skipCredentialHeaders)
 }
 
 // fullSession is the request's session once it is past the second factor,

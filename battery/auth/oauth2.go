@@ -115,19 +115,12 @@ const minStateSecretLen = 16
 
 // NewOAuth2Plugin creates an OAuth2 plugin with the given configuration.
 func NewOAuth2Plugin(cfg OAuth2Config) *OAuth2Plugin {
-	if cfg.CallbackRateLimit == nil {
-		cfg.CallbackRateLimit = &RateLimiterConfig{
-			MaxAttempts:   30,
-			Window:        time.Minute,
-			BlockDuration: 5 * time.Minute,
-		}
-	}
 	p := &OAuth2Plugin{
 		providers:     make(map[string]OAuth2Provider),
 		usedNonces:    make(map[string]time.Time),
 		tokenStore:    cfg.TokenStore,
 		twoFactorURL:  cfg.TwoFactorURL,
-		callbackLimit: newScopedRateLimiter(*cfg.CallbackRateLimit, "oauth_callback"),
+		callbackLimit: defaultScopedLimiter(cfg.CallbackRateLimit, "oauth_callback", 30, time.Minute, 5*time.Minute),
 		stateStore:    cfg.StateStore,
 		autoStore:     cfg.StateStore == nil,
 	}
@@ -169,10 +162,7 @@ func (p *OAuth2Plugin) rateLimiters() []*RateLimiter {
 // Init refuses, outside DevMode and AllowInMemoryStores, a UserStore that is not an OAuthLinker.
 func (p *OAuth2Plugin) Init(mgr *AuthManager) error {
 	p.mgr = mgr
-	if err := checkTwoFactorURL("oauth2", "OAuth2Config.TwoFactorURL", p.twoFactorURL); err != nil {
-		return err
-	}
-	if err := requireTwoFactorURL(mgr, "oauth2", "OAuth2Config.TwoFactorURL", p.twoFactorURL, "an OAuth sign-in", "\"/\""); err != nil {
+	if err := initTwoFactorRedirect(mgr, "oauth2", "OAuth2Config.TwoFactorURL", "OAuth2Config.TwoFactorURL", p.twoFactorURL, "an OAuth sign-in", "\"/\""); err != nil {
 		return err
 	}
 	if mgr.UserStore() == nil {
@@ -272,34 +262,15 @@ const (
 )
 
 func (p *OAuth2Plugin) stateCookieName() string {
-	if p.mgr.Config().SessionSecure {
-		return oauthStateCookie
-	}
-	return oauthStateCookieDev
+	return flowCookieName(p.mgr.Config().SessionSecure, oauthStateCookie, oauthStateCookieDev)
 }
 
 func (p *OAuth2Plugin) bindStateToBrowser(w http.ResponseWriter, state string) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     p.stateCookieName(),
-		Value:    state,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   p.mgr.Config().SessionSecure,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(stateTTL / time.Second),
-	})
+	setFlowCookie(w, p.stateCookieName(), state, p.mgr.Config().SessionSecure, http.SameSiteLaxMode, stateTTL)
 }
 
 func (p *OAuth2Plugin) requireBoundBrowser(w http.ResponseWriter, r *http.Request, state string) bool {
-	http.SetCookie(w, &http.Cookie{
-		Name:     p.stateCookieName(),
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   p.mgr.Config().SessionSecure,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   -1,
-	})
+	setFlowCookie(w, p.stateCookieName(), "", p.mgr.Config().SessionSecure, http.SameSiteLaxMode, 0)
 	c, err := r.Cookie(p.stateCookieName())
 	if err != nil || c.Value == "" {
 		return false
@@ -350,24 +321,8 @@ func (p *OAuth2Plugin) linkHandler() http.HandlerFunc {
 }
 
 func (p *OAuth2Plugin) linkSessionHolds(r *http.Request, userID string) bool {
-	sess, err := p.mgr.requestSession(r, false)
-	if err != nil || sess.PendingTwoFactor || sess.UserID != userID {
-		return false
-	}
-	if _, _, ok := p.mgr.checkSessionUser(r.Context(), sess.UserID); !ok {
-		return false
-	}
-	passed, err := p.factorPassed(r.Context(), sess)
-	return err == nil && passed
-}
-
-// factorPassed reports whether sess passed its account's second factor, or the account has none.
-func (p *OAuth2Plugin) factorPassed(ctx context.Context, sess *Session) (bool, error) {
-	if sess.TwoFactorVerified {
-		return true, nil
-	}
-	on, err := p.mgr.twoFactorEnabled(ctx, sess.UserID)
-	return !on, err
+	sess, _, _ := p.mgr.checkInteractiveSession(r, reasonNoSession)
+	return sess != nil && sess.UserID == userID
 }
 
 func (p *OAuth2Plugin) undoLink(ctx context.Context, store UserStore, userID, provider string) bool {
@@ -388,32 +343,8 @@ func (p *OAuth2Plugin) undoLink(ctx context.Context, store UserStore, userID, pr
 }
 
 func (p *OAuth2Plugin) requireSessionUserID(w http.ResponseWriter, r *http.Request) (string, bool) {
-	if rejectInProcessAccountOperation(w, r) || rejectDelegatedCaller(w, r) {
-		return "", false
-	}
-	sess, err := p.mgr.requestSession(r, false)
-	if err != nil {
-		writeAuthError(w, r, http.StatusUnauthorized, reasonNoSession)
-		return "", false
-	}
-	if sess.UserID == "" {
-		writeAuthError(w, r, http.StatusUnauthorized, reasonNoSession)
-		return "", false
-	}
-	if !p.mgr.requireSessionUser(w, r, sess.UserID) {
-		return "", false
-	}
-	if sess.PendingTwoFactor {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
-		return "", false
-	}
-	passed, err := p.factorPassed(r.Context(), sess)
-	if err != nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reason2faLookupFailed)
-		return "", false
-	}
-	if !passed {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+	sess, ok := p.mgr.requireInteractiveSession(w, r, reasonNoSession)
+	if !ok {
 		return "", false
 	}
 	return sess.UserID, true
@@ -649,21 +580,10 @@ func (p *OAuth2Plugin) refuseResolution(w http.ResponseWriter, r *http.Request, 
 }
 
 // mintOAuthSession mints the session and answers its failure, returning ok false then.
-func (p *OAuth2Plugin) mintOAuthSession(w http.ResponseWriter, r *http.Request, providerName string, info *OAuth2UserInfo, user User, cfg AuthConfig) (*Session, bool, bool) {
-	sess, pending, err := p.mgr.MintSession(r.Context(), user.GetID(), cfg.SessionTTL)
-	if errors.Is(err, ErrTwoFactorEnforcement) {
-		p.mgr.emitSecurity(r.Context(), SecurityEvent{
-			Kind: "login.failed", UserID: user.GetID(), Email: info.Email, Remote: remoteHost(r),
-			Meta: map[string]string{"reason": "twofa_failclosed", "via": "oauth", "provider": providerName},
-		})
-		writeAuthError(w, r, http.StatusInternalServerError, reasonTwoFactorUnavailable)
-		return nil, false, false
-	}
-	if err != nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reasonSessionCreateFailed)
-		return nil, false, false
-	}
-	return sess, pending, true
+func (p *OAuth2Plugin) mintOAuthSession(w http.ResponseWriter, r *http.Request, providerName string, info *OAuth2UserInfo, user User, _ AuthConfig) (*Session, bool, bool) {
+	return p.mgr.mintSessionOrRefuse(w, r, user.GetID(), info.Email, map[string]string{
+		"reason": "twofa_failclosed", "via": "oauth", "provider": providerName,
+	})
 }
 
 // keepSessionIfLinked stores the provider's tokens and, when the link no longer names the user, drops the session and the tokens and answers 401.
@@ -1117,11 +1037,7 @@ func (p *OAuth2Plugin) verifyState(state, expectedProvider string) (userID, nonc
 }
 
 func (p *OAuth2Plugin) purgeExpiredNoncesLocked(now time.Time) {
-	for n, exp := range p.usedNonces {
-		if !now.Before(exp) {
-			delete(p.usedNonces, n)
-		}
-	}
+	purgeMatching(p.usedNonces, func(exp time.Time) bool { return !now.Before(exp) })
 	p.lastNonceSweep = now
 }
 
@@ -1165,8 +1081,100 @@ func postTokenRequest(ctx context.Context, client *http.Client, endpoint string,
 	return json.NewDecoder(io.LimitReader(resp.Body, oauthProviderMaxBody)).Decode(body)
 }
 
+func getProviderJSON(ctx context.Context, client *http.Client, endpoint string, maxBody int64, prepare func(*http.Request), statusErr func(int) error, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	if prepare != nil {
+		prepare(req)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return statusErr(resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		return err
+	}
+	//gofastr:allow(floatnum) callers decode provider JSON into typed structs or read string/bool claims only
+	return json.Unmarshal(body, out)
+}
+
 func acceptTokenJSON(req *http.Request) {
 	req.Header.Set("Accept", "application/json")
+}
+
+func bearerAuth(token string) func(*http.Request) {
+	return func(req *http.Request) {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+}
+
+func bearerJSON(token string) func(*http.Request) {
+	return func(req *http.Request) {
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Accept", "application/json")
+	}
+}
+
+func buildAuthURL(rawEndpoint, clientID, redirectURL, scope, state, challenge string, extra map[string]string) string {
+	u, err := url.Parse(rawEndpoint)
+	if err != nil {
+		u = &url.URL{Path: "/"}
+	}
+	q := u.Query()
+	q.Set("client_id", clientID)
+	q.Set("redirect_uri", redirectURL)
+	q.Set("scope", scope)
+	q.Set("state", state)
+	for k, v := range extra {
+		q.Set(k, v)
+	}
+	if challenge != "" {
+		q.Set("code_challenge", challenge)
+		q.Set("code_challenge_method", "S256")
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+type oauthEndpointBase struct {
+	clientID         string
+	clientSecret     string
+	redirectURL      string
+	httpClient       *http.Client
+	tokenEndpoint    string // override for tests
+	userInfoEndpoint string // override for tests
+}
+
+func (b *oauthEndpointBase) codeExchangeForm(code, verifier, grantType string) url.Values {
+	data := url.Values{
+		"code":          {code},
+		"client_id":     {b.clientID},
+		"client_secret": {b.clientSecret},
+		"redirect_uri":  {b.redirectURL},
+	}
+	if grantType != "" {
+		data.Set("grant_type", grantType)
+	}
+	if verifier != "" {
+		data.Set("code_verifier", verifier)
+	}
+	return data
+}
+
+func (b *oauthEndpointBase) refreshForm(refreshToken string) url.Values {
+	return url.Values{
+		"refresh_token": {refreshToken},
+		"client_id":     {b.clientID},
+		"client_secret": {b.clientSecret},
+		"grant_type":    {"refresh_token"},
+	}
 }
 
 const maxTokenLifetime = 10 * 365 * 24 * time.Hour
@@ -1188,23 +1196,20 @@ type GoogleProvider struct {
 	// DisablePKCE stops sending PKCE.
 	DisablePKCE bool
 
-	clientID         string
-	clientSecret     string
-	redirectURL      string
-	httpClient       *http.Client
-	tokenEndpoint    string // override for tests; defaults to Google's URL
-	userInfoEndpoint string // override for tests; defaults to Google's URL
+	oauthEndpointBase
 }
 
 // NewGoogleProvider creates a Google OAuth2 provider.
 func NewGoogleProvider(clientID, clientSecret, redirectURL string) *GoogleProvider {
 	return &GoogleProvider{
-		clientID:         clientID,
-		clientSecret:     clientSecret,
-		redirectURL:      redirectURL,
-		httpClient:       defaultOAuthHTTPClient,
-		tokenEndpoint:    "https://oauth2.googleapis.com/token",
-		userInfoEndpoint: "https://www.googleapis.com/oauth2/v2/userinfo",
+		oauthEndpointBase: oauthEndpointBase{
+			clientID:         clientID,
+			clientSecret:     clientSecret,
+			redirectURL:      redirectURL,
+			httpClient:       defaultOAuthHTTPClient,
+			tokenEndpoint:    "https://oauth2.googleapis.com/token",
+			userInfoEndpoint: "https://www.googleapis.com/oauth2/v2/userinfo",
+		},
 	}
 }
 
@@ -1214,18 +1219,16 @@ func (g *GoogleProvider) AuthURL(state string) string { return g.AuthURLWithChal
 
 // AuthURLWithChallenge implements OAuth2PKCEProvider.
 func (g *GoogleProvider) AuthURLWithChallenge(state, challenge string) string {
-	u, _ := url.Parse("https://accounts.google.com/o/oauth2/v2/auth")
-	q := u.Query()
-	q.Set("client_id", g.clientID)
-	q.Set("redirect_uri", g.redirectURL)
-	q.Set("response_type", "code")
-	q.Set("scope", "openid email profile")
-	q.Set("state", state)
-	q.Set("access_type", "offline")
-	q.Set("prompt", "consent")
-	setPKCEChallenge(q, challenge, g.DisablePKCE)
-	u.RawQuery = q.Encode()
-	return u.String()
+	return buildAuthURL(
+		"https://accounts.google.com/o/oauth2/v2/auth",
+		g.clientID, g.redirectURL, "openid email profile", state,
+		pkceValue(challenge, g.DisablePKCE),
+		map[string]string{
+			"response_type": "code",
+			"access_type":   "offline",
+			"prompt":        "consent",
+		},
+	)
 }
 
 func (g *GoogleProvider) ExchangeCode(ctx context.Context, code string) (*OAuth2Token, error) {
@@ -1234,14 +1237,7 @@ func (g *GoogleProvider) ExchangeCode(ctx context.Context, code string) (*OAuth2
 
 // ExchangeCodeWithVerifier implements OAuth2PKCEProvider.
 func (g *GoogleProvider) ExchangeCodeWithVerifier(ctx context.Context, code, verifier string) (*OAuth2Token, error) {
-	data := url.Values{}
-	data.Set("code", code)
-	setPKCEVerifier(data, verifier, g.DisablePKCE)
-	data.Set("client_id", g.clientID)
-	data.Set("client_secret", g.clientSecret)
-	data.Set("redirect_uri", g.redirectURL)
-	data.Set("grant_type", "authorization_code")
-
+	data := g.codeExchangeForm(code, pkceValue(verifier, g.DisablePKCE), "authorization_code")
 	var body tokenBody
 	err := postTokenRequest(ctx, g.httpClient, g.tokenEndpoint, data, &body, nil, func(resp *http.Response) error {
 		return fmt.Errorf("google: token exchange returned %d", resp.StatusCode)
@@ -1254,14 +1250,8 @@ func (g *GoogleProvider) ExchangeCodeWithVerifier(ctx context.Context, code, ver
 
 // RefreshToken exchanges a Google refresh token for a fresh access token.
 func (g *GoogleProvider) RefreshToken(ctx context.Context, refreshToken string) (*OAuth2Token, error) {
-	data := url.Values{}
-	data.Set("refresh_token", refreshToken)
-	data.Set("client_id", g.clientID)
-	data.Set("client_secret", g.clientSecret)
-	data.Set("grant_type", "refresh_token")
-
 	var body tokenBody
-	err := postTokenRequest(ctx, g.httpClient, g.tokenEndpoint, data, &body, nil, func(resp *http.Response) error {
+	err := postTokenRequest(ctx, g.httpClient, g.tokenEndpoint, g.refreshForm(refreshToken), &body, nil, func(resp *http.Response) error {
 		return fmt.Errorf("google: token refresh returned %d", resp.StatusCode)
 	})
 	if err != nil {
@@ -1271,23 +1261,6 @@ func (g *GoogleProvider) RefreshToken(ctx context.Context, refreshToken string) 
 }
 
 func (g *GoogleProvider) FetchUserInfo(ctx context.Context, token string) (*OAuth2UserInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		g.userInfoEndpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-
-	resp, err := g.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("google: userinfo returned %d", resp.StatusCode)
-	}
-
 	var body struct {
 		ID            string `json:"id"`
 		Email         string `json:"email"`
@@ -1296,8 +1269,10 @@ func (g *GoogleProvider) FetchUserInfo(ctx context.Context, token string) (*OAut
 		EmailVerified any    `json:"email_verified"`
 		VerifiedEmail any    `json:"verified_email"`
 	}
-	//gofastr:allow(floatnum) email_verified is read as a bool or string only
-	if err := json.NewDecoder(io.LimitReader(resp.Body, oauthProviderMaxBody)).Decode(&body); err != nil {
+	err := getProviderJSON(ctx, g.httpClient, g.userInfoEndpoint, oauthProviderMaxBody, bearerAuth(token), func(code int) error {
+		return fmt.Errorf("google: userinfo returned %d", code)
+	}, &body)
+	if err != nil {
 		return nil, err
 	}
 
@@ -1321,23 +1296,20 @@ type GitHubProvider struct {
 	// DisablePKCE stops sending PKCE.
 	DisablePKCE bool
 
-	clientID         string
-	clientSecret     string
-	redirectURL      string
-	httpClient       *http.Client
-	tokenEndpoint    string // override for tests
-	userInfoEndpoint string // override for tests
+	oauthEndpointBase
 }
 
 // NewGitHubProvider creates a GitHub OAuth2 provider.
 func NewGitHubProvider(clientID, clientSecret, redirectURL string) *GitHubProvider {
 	return &GitHubProvider{
-		clientID:         clientID,
-		clientSecret:     clientSecret,
-		redirectURL:      redirectURL,
-		httpClient:       defaultOAuthHTTPClient,
-		tokenEndpoint:    "https://github.com/login/oauth/access_token",
-		userInfoEndpoint: "https://api.github.com/user",
+		oauthEndpointBase: oauthEndpointBase{
+			clientID:         clientID,
+			clientSecret:     clientSecret,
+			redirectURL:      redirectURL,
+			httpClient:       defaultOAuthHTTPClient,
+			tokenEndpoint:    "https://github.com/login/oauth/access_token",
+			userInfoEndpoint: "https://api.github.com/user",
+		},
 	}
 }
 
@@ -1347,15 +1319,11 @@ func (g *GitHubProvider) AuthURL(state string) string { return g.AuthURLWithChal
 
 // AuthURLWithChallenge implements OAuth2PKCEProvider.
 func (g *GitHubProvider) AuthURLWithChallenge(state, challenge string) string {
-	u, _ := url.Parse("https://github.com/login/oauth/authorize")
-	q := u.Query()
-	q.Set("client_id", g.clientID)
-	q.Set("redirect_uri", g.redirectURL)
-	q.Set("scope", "user:email")
-	q.Set("state", state)
-	setPKCEChallenge(q, challenge, g.DisablePKCE)
-	u.RawQuery = q.Encode()
-	return u.String()
+	return buildAuthURL(
+		"https://github.com/login/oauth/authorize",
+		g.clientID, g.redirectURL, "user:email", state,
+		pkceValue(challenge, g.DisablePKCE), nil,
+	)
 }
 
 func (g *GitHubProvider) ExchangeCode(ctx context.Context, code string) (*OAuth2Token, error) {
@@ -1364,13 +1332,7 @@ func (g *GitHubProvider) ExchangeCode(ctx context.Context, code string) (*OAuth2
 
 // ExchangeCodeWithVerifier implements OAuth2PKCEProvider.
 func (g *GitHubProvider) ExchangeCodeWithVerifier(ctx context.Context, code, verifier string) (*OAuth2Token, error) {
-	data := url.Values{}
-	data.Set("code", code)
-	setPKCEVerifier(data, verifier, g.DisablePKCE)
-	data.Set("client_id", g.clientID)
-	data.Set("client_secret", g.clientSecret)
-	data.Set("redirect_uri", g.redirectURL)
-
+	data := g.codeExchangeForm(code, pkceValue(verifier, g.DisablePKCE), "")
 	var body githubTokenBody
 	err := postTokenRequest(ctx, g.httpClient, g.tokenEndpoint, data, &body, acceptTokenJSON, func(resp *http.Response) error {
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -1387,14 +1349,8 @@ func (g *GitHubProvider) ExchangeCodeWithVerifier(ctx context.Context, code, ver
 
 // RefreshToken exchanges a GitHub refresh token for a fresh access token.
 func (g *GitHubProvider) RefreshToken(ctx context.Context, refreshToken string) (*OAuth2Token, error) {
-	data := url.Values{}
-	data.Set("refresh_token", refreshToken)
-	data.Set("client_id", g.clientID)
-	data.Set("client_secret", g.clientSecret)
-	data.Set("grant_type", "refresh_token")
-
 	var body githubTokenBody
-	err := postTokenRequest(ctx, g.httpClient, g.tokenEndpoint, data, &body, acceptTokenJSON, func(resp *http.Response) error {
+	err := postTokenRequest(ctx, g.httpClient, g.tokenEndpoint, g.refreshForm(refreshToken), &body, acceptTokenJSON, func(resp *http.Response) error {
 		// Drain a bounded body and keep provider bytes out of caller logs.
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("github: token refresh returned %d", resp.StatusCode)
@@ -1432,24 +1388,6 @@ func githubTokenRefusal(what, code, accessToken string) error {
 }
 
 func (g *GitHubProvider) FetchUserInfo(ctx context.Context, token string) (*OAuth2UserInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		g.userInfoEndpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := g.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("github: user info returned %d", resp.StatusCode)
-	}
-
 	var body struct {
 		ID        int    `json:"id"`
 		Login     string `json:"login"`
@@ -1457,7 +1395,10 @@ func (g *GitHubProvider) FetchUserInfo(ctx context.Context, token string) (*OAut
 		Name      string `json:"name"`
 		AvatarURL string `json:"avatar_url"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, oauthProviderMaxBody)).Decode(&body); err != nil {
+	err := getProviderJSON(ctx, g.httpClient, g.userInfoEndpoint, oauthProviderMaxBody, bearerJSON(token), func(code int) error {
+		return fmt.Errorf("github: user info returned %d", code)
+	}, &body)
+	if err != nil {
 		return nil, err
 	}
 
@@ -1481,29 +1422,15 @@ func (g *GitHubProvider) FetchUserInfo(ctx context.Context, token string) (*OAut
 }
 
 func (g *GitHubProvider) fetchPrimaryEmail(ctx context.Context, token string) (string, bool, error) {
-	emailsURL := g.userInfoEndpoint + "/emails"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, emailsURL, nil)
-	if err != nil {
-		return "", false, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := g.httpClient.Do(req)
-	if err != nil {
-		return "", false, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", false, fmt.Errorf("github: /user/emails returned %d", resp.StatusCode)
-	}
-
 	var emails []struct {
 		Email    string `json:"email"`
 		Primary  bool   `json:"primary"`
 		Verified bool   `json:"verified"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, oauthProviderMaxBody)).Decode(&emails); err != nil {
+	err := getProviderJSON(ctx, g.httpClient, g.userInfoEndpoint+"/emails", oauthProviderMaxBody, bearerJSON(token), func(code int) error {
+		return fmt.Errorf("github: /user/emails returned %d", code)
+	}, &emails)
+	if err != nil {
 		return "", false, err
 	}
 	for _, e := range emails {
@@ -1519,19 +1446,17 @@ func (g *GitHubProvider) fetchPrimaryEmail(ctx context.Context, token string) (s
 	return "", false, nil
 }
 
-func setPKCEChallenge(q url.Values, challenge string, disabled bool) {
-	if challenge == "" || disabled {
-		return
+func pkceValue(val string, disabled bool) string {
+	if disabled {
+		return ""
 	}
-	q.Set("code_challenge", challenge)
-	q.Set("code_challenge_method", "S256")
+	return val
 }
 
 func setPKCEVerifier(form url.Values, verifier string, disabled bool) {
-	if verifier == "" || disabled {
-		return
+	if v := pkceValue(verifier, disabled); v != "" {
+		form.Set("code_verifier", v)
 	}
-	form.Set("code_verifier", verifier)
 }
 
 var (

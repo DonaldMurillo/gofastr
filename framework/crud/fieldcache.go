@@ -94,48 +94,44 @@ func buildFieldSnapshot(ch *CrudHandler) *fieldCacheData {
 		dateColumns:      map[string]struct{}{},
 		timestampColumns: map[string]struct{}{},
 		boolColumns:      map[string]struct{}{},
+		jsonCase:         ch.JSONCase,
 	}
-	s.jsonCase = ch.JSONCase
 	if ch.Entity == nil {
 		return s
 	}
-	fields := ch.Entity.GetFields()
-	s.fields = append([]schema.Field(nil), fields...)
-	for _, f := range fields {
-		wk := ch.wireKeyOfField(f)
-		s.wireKeyOf[f.Name] = wk
-		if _, exists := s.columnOfWire[wk]; !exists {
-			s.columnOfWire[wk] = f.Name
-		}
-		for _, key := range []string{casing.ToCamel(f.Name), casing.ToCamel(wk)} {
-			markKey(s.columnOfCamel, key, f.Name)
-		}
-		for _, key := range []string{casing.ToSnake(f.Name), casing.ToSnake(wk)} {
-			markKey(s.columnOfSnake, key, f.Name)
-		}
-		if f.Type == schema.JSON {
-			s.jsonColumns[f.Name] = struct{}{}
-			s.jsonWireKeys[wk] = struct{}{}
-		}
-		if f.Type == schema.Decimal {
-			s.decimalWireKeys[wk] = struct{}{}
-		}
-		if f.Type == schema.Date {
-			s.dateWireKeys[wk] = struct{}{}
-			s.dateColumns[f.Name] = struct{}{}
-		}
-		if f.Type == schema.Timestamp {
-			s.timestampColumns[f.Name] = struct{}{}
-		}
-		if f.Type == schema.Bool {
-			s.boolColumns[f.Name] = struct{}{}
-		}
-		if !f.Hidden {
-			s.visible = append(s.visible, f.Name)
-		}
+	s.fields = append([]schema.Field(nil), ch.Entity.GetFields()...)
+	for _, f := range s.fields {
+		s.addField(f, ch.wireKeyOfField(f))
 	}
 	s.visibleJSONs = convertedKeys(s.visible, func(col string) string { return s.wireKeyOf[col] })
 	return s
+}
+
+func (s *fieldCacheData) addField(f schema.Field, wk string) {
+	s.wireKeyOf[f.Name] = wk
+	if _, exists := s.columnOfWire[wk]; !exists {
+		s.columnOfWire[wk] = f.Name
+	}
+	markKey(s.columnOfCamel, casing.ToCamel(f.Name), f.Name)
+	markKey(s.columnOfCamel, casing.ToCamel(wk), f.Name)
+	markKey(s.columnOfSnake, casing.ToSnake(f.Name), f.Name)
+	markKey(s.columnOfSnake, casing.ToSnake(wk), f.Name)
+	switch f.Type {
+	case schema.JSON:
+		s.jsonColumns[f.Name], s.jsonWireKeys[wk] = struct{}{}, struct{}{}
+	case schema.Decimal:
+		s.decimalWireKeys[wk] = struct{}{}
+	case schema.Date:
+		s.dateWireKeys[wk], s.dateColumns[f.Name] = struct{}{}, struct{}{}
+	case schema.Timestamp:
+		s.timestampColumns[f.Name] = struct{}{}
+	case schema.Bool:
+		s.boolColumns[f.Name] = struct{}{}
+	default:
+	}
+	if !f.Hidden {
+		s.visible = append(s.visible, f.Name)
+	}
 }
 
 func (ch *CrudHandler) snapshotFields() []schema.Field {

@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -32,10 +30,7 @@ type AnimatedCounterConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var animatedCounterClasses = headless.Classes{
-	headless.PartRoot:         "fui-animated-counter",
-	headless.PartCounterValue: "fui-animated-counter__value",
-}
+var animatedCounterClasses = headless.Classes{headless.PartRoot: "fui-animated-counter", headless.PartCounterValue: "fui-animated-counter__value"}
 
 // AnimatedCounter renders To, animated from From on first appearance.
 func AnimatedCounter(cfg AnimatedCounterConfig) render.HTML {
@@ -76,22 +71,6 @@ func AnimatedCounter(cfg AnimatedCounterConfig) render.HTML {
 		map[string]string{"class": "fui-animated-counter"}, kids...))
 }
 
-var animatedCounterStyle = registry.RegisterStyle("ui-animated-counter", animatedCounterCSS)
-
-func animatedCounterCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-animated-counter"] {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--spacing-xs, 2px);
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--font-weight-bold);
-}
-[data-cui-comp="ui-animated-counter"] .fui-animated-counter__value {
-  color: var(--color-text, #09090B);
-}
-[data-cui-comp="ui-animated-counter"] .fui-animated-counter__prefix,
-[data-cui-comp="ui-animated-counter"] .fui-animated-counter__suffix {
-  color: var(--color-text-muted, #52525B);
-  font-weight: var(--font-weight-semibold);
-}`
-}
+var animatedCounterStyle = registerStaticStyle("ui-animated-counter", `[data-cui-comp="ui-animated-counter"] { display: inline-flex; align-items: baseline; gap: var(--spacing-xs, 2px); font-variant-numeric: tabular-nums; font-weight: var(--font-weight-bold); }
+[data-cui-comp="ui-animated-counter"] .fui-animated-counter__value { color: var(--color-text, #09090B); }
+[data-cui-comp="ui-animated-counter"] .fui-animated-counter__prefix, [data-cui-comp="ui-animated-counter"] .fui-animated-counter__suffix { color: var(--color-text-muted, #52525B); font-weight: var(--font-weight-semibold); }`)

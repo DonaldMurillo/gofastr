@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -197,23 +198,7 @@ func (ch *CrudHandler) checkStateCreate(ctx context.Context, body map[string]any
 		return nil
 	}
 	initial := st.InitialValues(ch.Entity.Config.Fields)
-	var changed string
-	if v, ok := body[st.Field]; ok {
-		if s, isStr := v.(string); !isStr || !slices.Contains(initial, s) {
-			changed = st.Field
-		}
-	}
-	for _, col := range st.Guarded()[1:] {
-		if v, ok := body[col]; ok {
-			if v == nil {
-				delete(body, col)
-				continue
-			}
-			if changed == "" {
-				changed = col
-			}
-		}
-	}
+	changed := stateCreateChanged(st, initial, body)
 	if changed == "" {
 		return nil
 	}
@@ -227,6 +212,27 @@ func (ch *CrudHandler) checkStateCreate(ctx context.Context, body map[string]any
 	return e
 }
 
+func stateCreateChanged(st *entity.StatesConfig, initial []string, body map[string]any) string {
+	var changed string
+	if v, ok := body[st.Field]; ok {
+		if s, isStr := v.(string); !isStr || !slices.Contains(initial, s) {
+			changed = st.Field
+		}
+	}
+	for _, col := range st.Guarded()[1:] {
+		v, ok := body[col]
+		if !ok {
+			continue
+		}
+		if v == nil {
+			delete(body, col)
+		} else if changed == "" {
+			changed = col
+		}
+	}
+	return changed
+}
+
 // checkStateUpdate refuses an update that changes a guarded column of row
 // id unless an override allows it, and drops one sent with its stored
 // value from body.
@@ -236,14 +242,7 @@ func (ch *CrudHandler) checkStateUpdate(ctx context.Context, r *http.Request, id
 		return ctx, nil
 	}
 	guarded := st.Guarded()
-	touched := false
-	for _, col := range guarded {
-		if _, ok := body[col]; ok {
-			touched = true
-			break
-		}
-	}
-	if !touched {
+	if !slices.ContainsFunc(guarded, func(col string) bool { _, ok := body[col]; return ok }) {
 		return ctx, nil
 	}
 	stored, err := ch.selectMoveTarget(ctx, r, id, guarded)
@@ -251,20 +250,7 @@ func (ch *CrudHandler) checkStateUpdate(ctx context.Context, r *http.Request, id
 		return ctx, err
 	}
 	override := hasStateOverride(ctx)
-	var changed []string
-	for _, col := range guarded {
-		given, ok := body[col]
-		if !ok {
-			continue
-		}
-		if sameGuardedValue(ch.fieldByName(col), stored[ch.convertKey(col)], given) {
-			if !override {
-				delete(body, col)
-			}
-			continue
-		}
-		changed = append(changed, col)
-	}
+	changed := ch.changedGuardedCols(guarded, stored, body, override)
 	if len(changed) == 0 {
 		return ctx, nil
 	}
@@ -278,6 +264,24 @@ func (ch *CrudHandler) checkStateUpdate(ctx context.Context, r *http.Request, id
 	e := &StateError{Field: changed[0]}
 	e.Current, e.Moves, e.hidden = ch.refusalState(ctx, r, id, st, current)
 	return ctx, e
+}
+
+func (ch *CrudHandler) changedGuardedCols(guarded []string, stored, body map[string]any, keepUnchanged bool) []string {
+	var changed []string
+	for _, col := range guarded {
+		given, ok := body[col]
+		if !ok {
+			continue
+		}
+		if sameGuardedValue(ch.fieldByName(col), stored[ch.convertKey(col)], given) {
+			if !keepUnchanged {
+				delete(body, col)
+			}
+			continue
+		}
+		changed = append(changed, col)
+	}
+	return changed
 }
 
 // checkStateUpsert checks an upsert as an update of the visible row its
@@ -401,6 +405,27 @@ func dateOf(v any) (string, bool) {
 	return s[:len(time.DateOnly)], true
 }
 
+func (ch *CrudHandler) checkTransitionAccess(ctx context.Context, id string, t entity.Transition) error {
+	if ch.Entity.Config.Scope.OwnerField != "" && !serverWrites(ctx) {
+		if err := ch.requireOwnerContext(ctx); err != nil {
+			return err
+		}
+	}
+	if err := ch.requireTenantContext(ctx); err != nil {
+		return err
+	}
+	if t.System {
+		return nil
+	}
+	if !ch.itemPermitted(ctx, opUpdate, id) {
+		return &transitionDeniedError{perm: ch.permissionForOp(opUpdate)}
+	}
+	if t.Permission != "" && !access.CanResourceExact(ctx, access.Permission(t.Permission), access.Ref{Type: ch.Entity.GetName(), ID: id}) {
+		return &transitionDeniedError{perm: t.Permission}
+	}
+	return nil
+}
+
 // RunTransition runs the move key on record id, the one way an enforced
 // state field changes, and returns the moved row. A non-System move needs
 // the update permission and the move's own Permission for this record
@@ -424,33 +449,16 @@ func (ch *CrudHandler) RunTransition(ctx context.Context, id, key string) (map[s
 	if recordWriteInFlight(ctx, ch.Entity.GetName(), id) {
 		return nil, ErrReentrantMove
 	}
-	if ch.Entity.Config.Scope.OwnerField != "" && !serverWrites(ctx) {
-		if err := ch.requireOwnerContext(ctx); err != nil {
-			return nil, err
-		}
-	}
-	if err := ch.requireTenantContext(ctx); err != nil {
+	if err := ch.checkTransitionAccess(ctx, id, t); err != nil {
 		return nil, err
-	}
-	if !t.System {
-		if !ch.itemPermitted(ctx, opUpdate, id) {
-			return nil, &transitionDeniedError{perm: ch.permissionForOp(opUpdate)}
-		}
-		if t.Permission != "" && !access.CanResourceExact(ctx, access.Permission(t.Permission), access.Ref{Type: ch.Entity.GetName(), ID: id}) {
-			return nil, &transitionDeniedError{perm: t.Permission}
-		}
 	}
 	req := syntheticRequest(ctx, http.MethodPatch, "/")
 	var result map[string]any
-	err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
-		res, err := ch.doTransition(ctx, req, id, st, t)
-		if err != nil {
-			return err
-		}
-		result = res
-		return nil
-	})
-	if err != nil {
+	if err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
+		var err error
+		result, err = ch.doTransition(ctx, req, id, st, t)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	ch.EmitEvent(ctx, event.EntityUpdated, result)
@@ -470,6 +478,12 @@ func (e *transitionDeniedError) Phrased() (i18n.Phrase, map[string]any) {
 		return reasonOpRefused, nil
 	}
 	return handler.ReasonMissingPermission, map[string]any{"permission": e.perm}
+}
+
+func (ch *CrudHandler) transitionConflict(ctx context.Context, r *http.Request, id string, st *entity.StatesConfig, key, current string) error {
+	e := &TransitionConflictError{Key: key}
+	e.Current, e.Moves, e.hidden = ch.refusalState(ctx, r, id, st, current)
+	return e
 }
 
 func (ch *CrudHandler) doTransition(ctx context.Context, r *http.Request, id string, st *entity.StatesConfig, t entity.Transition) (map[string]any, error) {
@@ -493,29 +507,30 @@ func (ch *CrudHandler) doTransition(ctx context.Context, r *http.Request, id str
 	}
 	current, _ := pre[ch.convertKey(st.Field)].(string)
 	if !slices.Contains(t.From, current) {
-		e := &TransitionConflictError{Key: t.Key}
-		e.Current, e.Moves, e.hidden = ch.refusalState(ctx, r, id, st, current)
-		return nil, e
+		return nil, ch.transitionConflict(ctx, r, id, st, t.Key, current)
 	}
-	ctx = WithAuditPreImage(ctx, pre)
-	ctx = withAuditOperation(ctx, ch.Entity.GetName(), id, "transition:"+t.Key)
-	ctx = context.WithValue(ctx, transitionKey{}, t.Key)
-	ctx = withRecordWrite(ctx, ch.Entity.GetName(), id)
+	ctx = withRecordWrite(context.WithValue(withAuditOperation(WithAuditPreImage(ctx, pre), ch.Entity.GetName(), id, "transition:"+t.Key), transitionKey{}, t.Key), ch.Entity.GetName(), id)
 
 	writes := map[string]any{st.Field: t.To}
 	if t.Stamp != "" {
 		writes[t.Stamp] = stampValue(ch.fieldByName(t.Stamp))
 	}
 	if ch.Hooks != nil {
-		body := make(map[string]any, len(writes))
-		for k, v := range writes {
-			body[k] = v
-		}
-		if err := runHooks(ch.Hooks, ctx, hook.BeforeUpdate, body); err != nil {
+		if err := runHooks(ch.Hooks, ctx, hook.BeforeUpdate, maps.Clone(writes)); err != nil {
 			return nil, &beforeHookError{err: err}
 		}
 	}
+	result, err := ch.execTransitionUpdate(ctx, r, id, st, t, writes, cols)
+	if err != nil {
+		return nil, err
+	}
+	if err := ch.finishRowWrite(ctx, hook.AfterUpdate, "after-update hook", event.EntityUpdated, result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
 
+func (ch *CrudHandler) execTransitionUpdate(ctx context.Context, r *http.Request, id string, st *entity.StatesConfig, t entity.Transition, writes map[string]any, cols []string) (map[string]any, error) {
 	ub := query.Update(ch.Entity.GetTable()).Set(st.Field, t.To)
 	if t.Stamp != "" {
 		ub.Set(t.Stamp, ch.bindJSONValue(t.Stamp, writes[t.Stamp]))
@@ -532,11 +547,7 @@ func (ch *CrudHandler) doTransition(ctx context.Context, r *http.Request, id str
 		from[i] = v
 	}
 	ub.Where(query.QuoteKeyword(st.Field)+" IN ("+strings.Join(placeholders, ", ")+")", from...)
-	ch.ApplyTenantScopeUpdate(ub, r)
-	ch.ApplyOwnerScopeUpdate(ub, r)
-	if ch.Entity.Config.Scope.SoftDelete {
-		ub.Where("deleted_at IS NULL")
-	}
+	applyLiveWriteScopes(ch, ub, r)
 	visFields := ch.visibleFields()
 	ub.Returning(ch.keyedCols(visFields)...)
 	sqlStr, args := ub.Build()
@@ -547,36 +558,16 @@ func (ch *CrudHandler) doTransition(ctx context.Context, r *http.Request, id str
 			return nil, rerr
 		}
 		cur, _ := now[ch.convertKey(st.Field)].(string)
-		e := &TransitionConflictError{Key: t.Key}
-		e.Current, e.Moves, e.hidden = ch.refusalState(ctx, r, id, st, cur)
-		return nil, e
+		return nil, ch.transitionConflict(ctx, r, id, st, t.Key, cur)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("transition %s: %w", t.Key, err)
-	}
-	if ch.Hooks != nil {
-		if err := ch.afterRow(ctx, hook.AfterUpdate, result); err != nil {
-			return nil, fmt.Errorf("after-update hook: %w", err)
-		}
-	}
-	if err := ch.StageEvent(ctx, event.EntityUpdated, result); err != nil {
-		return nil, fmt.Errorf("stage event: %w", err)
 	}
 	return result, nil
 }
 
 func (ch *CrudHandler) selectMoveTarget(ctx context.Context, r *http.Request, id string, cols []string) (map[string]any, error) {
-	kc, ka := ch.keyWhere(id)
-	qb := query.Select(ch.keyedCols(cols)...).
-		From(ch.Entity.GetTable()).
-		Where(kc, ka...)
-	ch.ApplyTenantScope(qb, r)
-	applyOwnerScope(ch, qb, r, false)
-	if ch.Entity.Config.Scope.SoftDelete {
-		qb.Where("deleted_at IS NULL")
-	}
-	sqlStr, args := qb.Build()
-	row, err := ch.scanOwn(ctx, id, cols, sqlStr, args)
+	row, err := ch.selectStored(ctx, r, id, cols)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}

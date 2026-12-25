@@ -3,179 +3,258 @@ package uihost
 import (
 	"bytes"
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/json"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
+	"github.com/DonaldMurillo/gofastr/core-ui/component"
+	"github.com/DonaldMurillo/gofastr/core/jcs"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
-//go:fix inline
-func boolp(b bool) *bool { return new(b) }
-
-// newAgentReadyHost builds a standalone UIHost with the given options,
-// mirroring the seed_test harness.
 func newAgentReadyHost(opts ...Option) *UIHost {
-	a := app.NewApp("agentready-test")
-	return New(a, opts...)
+	return New(app.NewApp("agentready-test"), opts...)
 }
 
-func getBody(t *testing.T, url string) (string, *http.Response) {
+func getBody(t *testing.T, rawURL string) (string, *http.Response) {
 	t.Helper()
-	resp, err := http.Get(url)
-	if err != nil {
-		t.Fatal(err)
-	}
+	resp, err := http.Get(rawURL)
+	wantNoErr(t, err)
 	t.Cleanup(func() { resp.Body.Close() })
 	b, _ := io.ReadAll(resp.Body)
 	return string(b), resp
 }
 
-// ── /llms.txt ──────────────────────────────────────────────────────
+type isoScreen struct{}
+
+func (isoScreen) Load(context.Context) error { return nil }
+func (isoScreen) Render() render.HTML {
+	return render.HTML("<html><head><title>Home</title></head><body><h1>Home</h1></body></html>")
+}
+func (s isoScreen) RenderCtx(context.Context) render.HTML { return s.Render() }
+
+func newISOHost(opts ...Option) *UIHost {
+	a := app.NewApp("isagentic-uihost")
+	a.RegisterScreen(app.NewScreen("/", &isoScreen{}).WithTitle("Home"), nil)
+	return New(a, opts...)
+}
+
+func doGet(ds *UIHost, path, accept string) *httptest.ResponseRecorder {
+	if accept != "" {
+		return get(ds, path, "Accept", accept)
+	}
+	return get(ds, path)
+}
+
+func varyHasAccept(rec *httptest.ResponseRecorder) bool {
+	return varyHas(rec.Header(), "Accept")
+}
+
+func getAccept(h http.Handler, path string, accepts ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	for _, a := range accepts {
+		req.Header.Add("Accept", a)
+	}
+	return serveReq(h, req)
+}
+
+func getWithHost(h http.Handler, path, host string, hdrs ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.Host = host
+	for i := 0; i+1 < len(hdrs); i += 2 {
+		req.Header.Add(hdrs[i], hdrs[i+1])
+	}
+	return serveReq(h, req)
+}
+
+func signingMountPanic(opts ...Option) (panicVal any) {
+	ds := newAgentReadyHost(opts...)
+	defer func() { panicVal = recover() }()
+	ds.Mount(router.New())
+	return nil
+}
+
+func signedCardOpt(baseURL string, keys ...AgentCardSigningKey) Option {
+	return WithAgentReady(AgentReadyConfig{
+		BaseURL:   baseURL,
+		AgentCard: &AgentCardConfig{Name: "Signed Agent", Description: "d", MCPEndpoint: "/mcp", SigningKeys: keys},
+	})
+}
+
+func mustSignHost(t *testing.T, baseURL string, keys ...AgentCardSigningKey) (*httptest.Server, map[string]crypto.Signer) {
+	t.Helper()
+	signers := map[string]crypto.Signer{}
+	for _, k := range keys {
+		signers[k.KeyID] = k.Signer
+	}
+	return newStaticServer(t, newAgentReadyHost(signedCardOpt(baseURL, keys...))), signers
+}
+
+func fixedEd25519(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
+	sum := sha256.Sum256([]byte("gofastr a2a card signing fixture"))
+	return ed25519.NewKeyFromSeed(sum[:])
+}
+
+func newECKey(t *testing.T, curve elliptic.Curve) *ecdsa.PrivateKey {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(curve, rand.Reader)
+	wantNoErr(t, err)
+	return k
+}
+
+func decodeB64URL(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	wantNoErr(t, err)
+	return b
+}
+
+func readJSONFile(t *testing.T, path string, into any) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	wantNoErr(t, err)
+	if into != nil {
+		mustUnmarshalJSON(t, raw, into)
+	}
+	return raw
+}
+
+// --- /llms.txt and /llms-full.txt ---
 
 func TestLLMsTxt_RenderStructure(t *testing.T) {
 	cfg := &llmsCfg{
-		title:   "My App",
-		summary: "A thing that does stuff.",
+		title: "My App", summary: "A thing that does stuff.",
 		sections: []LLMsTxtSection{
 			{Title: "Docs", Links: []LLMsTxtLink{
 				{Name: "Guide", URL: "https://x/guide.md", Notes: "start here"},
 				{Name: "API", URL: "https://x/api.md"},
 			}},
-			{Title: "Optional", Links: []LLMsTxtLink{
-				{Name: "Extras", URL: "https://x/extra.md"},
-			}},
+			{Title: "Optional", Links: []LLMsTxtLink{{Name: "Extras", URL: "https://x/extra.md"}}},
 		},
 	}
 	out := renderLLMsTxt(cfg, newAgentReadyHost())
-	if !strings.HasPrefix(out, "# My App\n") {
-		t.Errorf("missing H1 title:\n%s", out)
-	}
-	if !strings.Contains(out, "> A thing that does stuff.") {
-		t.Errorf("missing blockquote summary:\n%s", out)
-	}
-	if !strings.Contains(out, "## Docs\n") || !strings.Contains(out, "## Optional\n") {
-		t.Errorf("missing H2 sections:\n%s", out)
-	}
-	if !strings.Contains(out, "- [Guide](https://x/guide.md): start here") {
-		t.Errorf("missing link with notes:\n%s", out)
-	}
-	if !strings.Contains(out, "- [API](https://x/api.md)") {
-		t.Errorf("missing link without notes:\n%s", out)
-	}
+	wantPrefix(t, out, "# My App\n", "llms.txt")
+	wantContains(t, out, "> A thing that does stuff.", "## Docs\n", "## Optional\n",
+		"- [Guide](https://x/guide.md): start here", "- [API](https://x/api.md)")
 }
 
 func TestLLMsTxt_HTTP(t *testing.T) {
-	ds := newAgentReadyHost(WithLLMsTxt("Site", "lede",
-		[]LLMsTxtSection{{Title: "Docs", Links: []LLMsTxtLink{{Name: "A", URL: "/a.md"}}}}))
-	srv := httptest.NewServer(ds)
-	t.Cleanup(srv.Close)
-
-	body, resp := getBody(t, srv.URL+"/llms.txt")
-	if resp.StatusCode != 200 {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
-		t.Errorf("Content-Type %q want text/plain", ct)
-	}
-	if !strings.Contains(body, "# Site") || !strings.Contains(body, "- [A](/a.md)") {
-		t.Errorf("unexpected llms.txt body:\n%s", body)
-	}
+	ds := newAgentReadyHost(WithLLMsTxt("Site", "lede", []LLMsTxtSection{{Title: "Docs", Links: []LLMsTxtLink{{Name: "A", URL: "/a.md"}}}}))
+	rec := get(ds, "/llms.txt")
+	wantStatus(t, rec, http.StatusOK)
+	wantHeaderContains(t, rec, "Content-Type", "text/plain")
+	wantContains(t, rec.Body.String(), "# Site", "- [A](/a.md)")
 }
 
 func TestLLMsTxt_NotConfigured404(t *testing.T) {
-	ds := newAgentReadyHost() // no WithLLMsTxt
-	srv := httptest.NewServer(ds)
-	t.Cleanup(srv.Close)
-	if _, resp := getBody(t, srv.URL+"/llms.txt"); resp.StatusCode != 404 {
-		t.Errorf("want 404, got %d", resp.StatusCode)
-	}
+	wantStatus(t, get(newAgentReadyHost(), "/llms.txt"), http.StatusNotFound)
 }
 
-// ── /llms-full.txt ─────────────────────────────────────────────────
-
 func TestLLMsFullTxt_HTTP(t *testing.T) {
-	ds := newAgentReadyHost(WithLLMsFullTxt("# Everything\n\ncorpus body\n"))
-	srv := httptest.NewServer(ds)
-	t.Cleanup(srv.Close)
-
-	body, resp := getBody(t, srv.URL+"/llms-full.txt")
-	if resp.StatusCode != 200 {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
-		t.Errorf("Content-Type %q want text/plain", ct)
-	}
-	if body != "# Everything\n\ncorpus body\n" {
-		t.Errorf("content not served verbatim:\n%s", body)
-	}
+	rec := get(newAgentReadyHost(WithLLMsFullTxt("# Everything\n\ncorpus body\n")), "/llms-full.txt")
+	wantStatus(t, rec, http.StatusOK)
+	wantHeaderContains(t, rec, "Content-Type", "text/plain")
+	wantEqual(t, rec.Body.String(), "# Everything\n\ncorpus body\n", "llms-full.txt")
 }
 
 func TestLLMsFullTxt_NotConfigured404(t *testing.T) {
-	ds := newAgentReadyHost(WithLLMsTxt("T", "s", nil)) // index tier only
-	srv := httptest.NewServer(ds)
-	t.Cleanup(srv.Close)
-	if _, resp := getBody(t, srv.URL+"/llms-full.txt"); resp.StatusCode != 404 {
-		t.Errorf("want 404, got %d", resp.StatusCode)
-	}
+	wantStatus(t, get(newAgentReadyHost(WithLLMsTxt("T", "s", nil)), "/llms-full.txt"), http.StatusNotFound)
 }
 
 func TestLLMsFullTxt_Bundle(t *testing.T) {
-	ds := newAgentReadyHost(WithAgentReady(AgentReadyConfig{
-		Title:    "Site",
-		FullText: "# Full docs\n",
-	}))
-	srv := httptest.NewServer(ds)
-	t.Cleanup(srv.Close)
-
-	if body, resp := getBody(t, srv.URL+"/llms-full.txt"); resp.StatusCode != 200 || body != "# Full docs\n" {
-		t.Errorf("bundle FullText: status %d body %q", resp.StatusCode, body)
-	}
-	// The index tier still serves alongside it.
-	if body, resp := getBody(t, srv.URL+"/llms.txt"); resp.StatusCode != 200 || !strings.Contains(body, "# Site") {
-		t.Errorf("index tier missing: status %d body %q", resp.StatusCode, body)
-	}
+	ds := newAgentReadyHost(WithAgentReady(AgentReadyConfig{Title: "Site", FullText: "# Full docs\n"}))
+	wantEqual(t, getOK(t, ds, "/llms-full.txt"), "# Full docs\n", "llms-full.txt")
+	wantContains(t, getOK(t, ds, "/llms.txt"), "# Site")
 }
 
-// ── A2A agent card ─────────────────────────────────────────────────
+func TestDefaultLLMsSections_LLMMDPublic(t *testing.T) {
+	wantContains(t, getOK(t, newAgentReadyHost(WithPublicLLMMD(), WithLLMsTxt("T", "s", nil)), "/llms.txt"), "## Docs", "/llm-pages.md")
+}
+
+func TestDefaultLLMsSections_NoneWhenPrivate(t *testing.T) {
+	wantAbsent(t, renderLLMsTxt(&llmsCfg{title: "T", summary: "s"}, newAgentReadyHost(WithLLMsTxt("T", "s", nil))), "## ")
+}
+
+func TestLLMsTxtSkipsDisabledIndex(t *testing.T) {
+	a := app.NewApp("llms-off")
+	a.NoLLMMD = true
+	wantAbsent(t, renderLLMsTxt(&llmsCfg{title: "T", summary: "s"}, New(a, WithPublicLLMMD(), WithLLMsTxt("T", "s", nil))), "/llm-pages.md")
+}
+
+func TestLLMsTxt_WhenToUseSection(t *testing.T) {
+	ds := newISOHost(WithAgentReady(AgentReadyConfig{Title: "Svc", WhenToUse: "Reach for this service when you need barcodes generated."}))
+	wantContains(t, getOK(t, ds, "/llms.txt"), "## When to use", "Reach for this service when you need barcodes generated.")
+}
+
+func TestLLMsTxt_CLISection(t *testing.T) {
+	ds := newISOHost(WithAgentReady(AgentReadyConfig{
+		Title: "Svc", CLI: &CLIToolConfig{Name: "svc", Install: "npm install -g @svc/cli", Docs: "/docs/cli"},
+	}))
+	wantContains(t, getOK(t, ds, "/llms.txt"), "## CLI", "```sh\nnpm install -g @svc/cli\n```", "[CLI documentation](/docs/cli)")
+}
+
+func TestLLMsTxt_AutoLinksAPIAndMCP(t *testing.T) {
+	ds := newISOHost(WithAgentReady(AgentReadyConfig{
+		Title: "Svc", OpenAPIEndpoint: "/openapi.json", AgentCard: &AgentCardConfig{Name: "Svc", MCPEndpoint: "/mcp"},
+	}))
+	wantContains(t, getOK(t, ds, "/llms.txt"), "## API", "(/openapi.json)", "## MCP", "(/mcp)")
+}
+
+func TestLLMsTxt_AutoLinksSkipHostSectionsThatCoverThem(t *testing.T) {
+	ds := newISOHost(WithAgentReady(AgentReadyConfig{
+		Title: "Svc", OpenAPIEndpoint: "/openapi.json", AgentCard: &AgentCardConfig{Name: "Svc", MCPEndpoint: "/mcp"},
+		Sections: []LLMsTxtSection{{Title: "Docs", Links: []LLMsTxtLink{{Name: "API", URL: "/openapi.json"}, {Name: "MCP", URL: "/mcp"}}}},
+	}))
+	body := getOK(t, ds, "/llms.txt")
+	wantAbsent(t, body, "## API", "## MCP")
+	wantEqual(t, strings.Count(body, "/openapi.json"), 1, "openapi.json count")
+}
+
+// --- A2A agent card & skills ---
+
+func firstCardIface(t *testing.T, doc map[string]any) map[string]any {
+	t.Helper()
+	ifaces, ok := doc["supportedInterfaces"].([]map[string]any)
+	if !ok || len(ifaces) != 1 {
+		t.Fatalf("supportedInterfaces = %v", doc["supportedInterfaces"])
+	}
+	return ifaces[0]
+}
 
 func TestAgentCard_JSON(t *testing.T) {
 	doc := buildAgentCard(&AgentCardConfig{
-		Name:        "Acme Agent",
-		Description: "does things",
-		Version:     "2.0.0",
-		URL:         "https://acme.example/agent",
-		MCPEndpoint: "/mcp",
+		Name: "Acme Agent", Description: "does things", Version: "2.0.0",
+		URL: "https://acme.example/agent", MCPEndpoint: "/mcp",
 	}, "https://acme.example")
-	if doc["name"] != "Acme Agent" {
-		t.Errorf("name: %v", doc["name"])
-	}
-	if doc["version"] != "2.0.0" {
-		t.Errorf("version: %v", doc["version"])
-	}
-	// v1.0 has NO top-level url. The service endpoint lives ONLY in
-	// supportedInterfaces[].url (camelCase per ADR-001).
+	wantMapValues(t, doc, map[string]any{"name": "Acme Agent", "version": "2.0.0"})
 	if _, ok := doc["url"]; ok {
-		t.Errorf("card must not carry a top-level url in v1.0: %v", doc["url"])
+		t.Errorf("card must not carry top-level url in v1.0: %v", doc["url"])
 	}
-	ifaces, ok := doc["supportedInterfaces"].([]map[string]any)
-	if !ok || len(ifaces) != 1 {
-		t.Fatalf("supportedInterfaces missing/wrong: %v", doc["supportedInterfaces"])
-	}
-	if ifaces[0]["url"] != "https://acme.example/mcp" {
-		t.Errorf("interface url = %v, want https://acme.example/mcp (baseURL + MCPEndpoint)", ifaces[0]["url"])
-	}
-	if ifaces[0]["protocolBinding"] != "JSONRPC" {
-		t.Errorf("protocolBinding = %v, want JSONRPC", ifaces[0]["protocolBinding"])
-	}
-	// camelCase keys (snake_case would be dropped by a ProtoJSON decoder).
+	wantMapValues(t, firstCardIface(t, doc), map[string]any{"url": "https://acme.example/mcp", "protocolBinding": "JSONRPC"})
 	caps, _ := doc["capabilities"].(map[string]bool)
 	if _, ok := caps["pushNotifications"]; !ok {
-		t.Errorf("capabilities must use camelCase pushNotifications: %v", caps)
+		t.Errorf("capabilities missing camelCase pushNotifications: %v", caps)
 	}
 	if _, ok := doc["defaultInputModes"]; !ok {
 		t.Errorf("missing camelCase defaultInputModes: %v", doc["defaultInputModes"])
@@ -186,520 +265,845 @@ func TestAgentCard_JSON(t *testing.T) {
 	}
 }
 
-// A2AEndpoint redirects the card's JSON-RPC interface at the A2A task
-// exchange and forces the streaming/push capabilities on (the exchange
-// supports both by construction; the config's false/false must not
-// survive).
 func TestAgentCard_A2AEndpoint(t *testing.T) {
 	doc := buildAgentCard(&AgentCardConfig{
-		Name:        "Acme Agent",
-		MCPEndpoint: "/mcp",
-		A2AEndpoint: "/a2a",
-		Skills:      []AgentSkill{{ID: "entity.notes", Name: "Notes records"}},
+		Name: "Acme Agent", MCPEndpoint: "/mcp", A2AEndpoint: "/a2a",
+		Skills: []AgentSkill{{ID: "entity.notes", Name: "Notes records"}},
 	}, "https://acme.example")
-	ifaces, ok := doc["supportedInterfaces"].([]map[string]any)
-	if !ok || len(ifaces) != 1 {
-		t.Fatalf("supportedInterfaces missing/wrong: %v", doc["supportedInterfaces"])
-	}
-	if ifaces[0]["url"] != "https://acme.example/a2a" {
-		t.Errorf("interface url = %v, want https://acme.example/a2a (baseURL + A2AEndpoint, overriding MCPEndpoint)", ifaces[0]["url"])
-	}
-	if ifaces[0]["protocolBinding"] != "JSONRPC" || ifaces[0]["protocolVersion"] != "1.0" {
-		t.Errorf("interface binding/version = %v/%v, want JSONRPC/1.0", ifaces[0]["protocolBinding"], ifaces[0]["protocolVersion"])
-	}
-	caps, _ := doc["capabilities"].(map[string]bool)
-	if !caps["streaming"] || !caps["pushNotifications"] {
-		t.Errorf("A2AEndpoint must force streaming + pushNotifications true, got %v", caps)
-	}
+	wantMapValues(t, firstCardIface(t, doc), map[string]any{
+		"url": "https://acme.example/a2a", "protocolBinding": "JSONRPC", "protocolVersion": "1.0",
+	})
+	caps := doc["capabilities"].(map[string]bool)
+	wantEqual(t, caps["streaming"] && caps["pushNotifications"], true, "A2A streaming+push")
 }
 
-// An empty A2AEndpoint must leave the card byte-identical: the field's
-// zero value changes nothing. Pinned by marshaling the card built with
-// and without the field set to "".
 func TestAgentCard_EmptyA2AEndpointIsByteIdentical(t *testing.T) {
 	base := AgentCardConfig{
-		Name:        "Acme Agent",
-		Description: "does things",
-		Version:     "2.0.0",
-		URL:         "https://acme.example/agent",
-		MCPEndpoint: "/mcp",
-		Streaming:   false, PushNotifications: false,
+		Name: "Acme Agent", Description: "does things", Version: "2.0.0",
+		URL: "https://acme.example/agent", MCPEndpoint: "/mcp",
 	}
 	without := buildAgentCard(&base, "https://acme.example")
 	base.A2AEndpoint = ""
-	withEmpty := buildAgentCard(&base, "https://acme.example")
-
 	a, _ := json.Marshal(without)
-	b, _ := json.Marshal(withEmpty)
+	b, _ := json.Marshal(buildAgentCard(&base, "https://acme.example"))
 	if !bytes.Equal(a, b) {
-		t.Fatalf("empty A2AEndpoint changed the card:\nwithout: %s\nwith:    %s", a, b)
+		t.Fatalf("empty A2AEndpoint changed card:\n%s\nvs\n%s", a, b)
 	}
-	// And the MCP-endpoint shape itself is unchanged: the MCP url stays
-	// the interface, the capability flags stay the config's own.
-	ifaces, _ := without["supportedInterfaces"].([]map[string]any)
-	if ifaces[0]["url"] != "https://acme.example/mcp" {
-		t.Errorf("MCP card interface url = %v, want baseURL + MCPEndpoint", ifaces[0]["url"])
-	}
-	caps, _ := without["capabilities"].(map[string]bool)
-	if caps["streaming"] || caps["pushNotifications"] {
-		t.Errorf("MCP card capabilities must stay the config's false/false, got %v", caps)
-	}
+	wantEqual(t, firstCardIface(t, without)["url"], any("https://acme.example/mcp"), "interface url")
+	caps := without["capabilities"].(map[string]bool)
+	wantEqual(t, caps["streaming"] || caps["pushNotifications"], false, "MCP capabilities false")
 }
 
-// A card with A2AEndpoint set but no skills gets [] (never the derived
-// "mcp" skill, which would advertise an endpoint the card does not
-// list): the default mcp skill still requires MCPEndpoint.
 func TestAgentCard_A2AEndpointAloneYieldsEmptySkills(t *testing.T) {
 	doc := buildAgentCard(&AgentCardConfig{Name: "X", A2AEndpoint: "/a2a"}, "https://acme.example")
 	skills, ok := doc["skills"].([]AgentSkill)
 	if !ok || len(skills) != 0 {
-		t.Fatalf("skills = %v, want [] when A2AEndpoint set, Skills empty, MCPEndpoint empty", doc["skills"])
+		t.Fatalf("skills = %v, want []", doc["skills"])
 	}
-	// With MCPEndpoint also set, the derived mcp skill survives: MCP
-	// tools remain reachable even when the card's interface is A2A.
 	doc = buildAgentCard(&AgentCardConfig{Name: "X", A2AEndpoint: "/a2a", MCPEndpoint: "/mcp"}, "https://acme.example")
 	skills, _ = doc["skills"].([]AgentSkill)
 	if len(skills) != 1 || skills[0].ID != "mcp" {
-		t.Fatalf("skills = %v, want the derived mcp skill when MCPEndpoint is set", doc["skills"])
+		t.Fatalf("skills = %v, want derived mcp skill", doc["skills"])
 	}
 }
 
 func TestAgentCard_HTTPServesOnlyTheCardPath(t *testing.T) {
-	ds := newAgentReadyHost(WithAgentCard(AgentCardConfig{
-		Name: "X", Description: "d", MCPEndpoint: "/mcp",
-	}))
-	srv := httptest.NewServer(ds)
-	t.Cleanup(srv.Close)
-
-	for _, path := range []string{"/.well-known/agent-card.json"} {
-		body, resp := getBody(t, srv.URL+path)
-		if resp.StatusCode != 200 {
-			t.Errorf("%s: status %d", path, resp.StatusCode)
-			continue
-		}
-		if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-			t.Errorf("%s: Content-Type %q", path, ct)
-		}
-		var doc map[string]any
-		if err := json.Unmarshal([]byte(body), &doc); err != nil {
-			t.Errorf("%s: invalid JSON: %v", path, err)
-			continue
-		}
-		if doc["name"] != "X" {
-			t.Errorf("%s: name %v", path, doc["name"])
-		}
-	}
-	// The pre-1.0 A2A path /.well-known/agent.json is not served.
-	if _, resp := getBody(t, srv.URL+"/.well-known/agent.json"); resp.StatusCode == 200 {
-		t.Errorf("/.well-known/agent.json: status 200, want it unserved")
-	}
+	ds := newAgentReadyHost(WithAgentCard(AgentCardConfig{Name: "X", Description: "d", MCPEndpoint: "/mcp"}))
+	rec := get(ds, "/.well-known/agent-card.json")
+	wantStatus(t, rec, http.StatusOK)
+	wantHeaderContains(t, rec, "Content-Type", "application/json")
+	var doc map[string]any
+	mustUnmarshalJSON(t, rec.Body.Bytes(), &doc)
+	wantEqual(t, doc["name"], any("X"), "card name")
+	wantNot200(t, get(ds, "/.well-known/agent.json"), "/.well-known/agent.json")
 }
 
-// ── AI-bot-aware robots ────────────────────────────────────────────
+func TestAgentSkillAlwaysEmitsRequiredKeys(t *testing.T) {
+	body, err := json.Marshal(AgentSkill{ID: "s1", Name: "Draft"})
+	wantNoErr(t, err)
+	var m map[string]any
+	mustUnmarshalJSON(t, body, &m)
+	if _, ok := m["description"]; !ok {
+		t.Errorf("SECURITY: [a2a-schema] description key missing from %s", body)
+	}
+	if tags, ok := m["tags"]; !ok {
+		t.Errorf("SECURITY: [a2a-schema] tags key missing from %s", body)
+	} else if _, isList := tags.([]any); !isList {
+		t.Errorf("tags = %T (%s), want JSON array", tags, body)
+	}
+	wantAbsent(t, string(body), "null")
+}
+
+// --- AI-bot robots.txt ---
 
 func TestRobots_AIBotBlock(t *testing.T) {
-	// allowAIBots merges into the robots config regardless of option order.
-	ds := newAgentReadyHost(
-		WithRobots(RobotsConfig{}),
-		WithAgentReady(AgentReadyConfig{AllowAIBots: new(true)}),
-	)
-	srv := httptest.NewServer(ds)
-	t.Cleanup(srv.Close)
-
-	body, resp := getBody(t, srv.URL+"/robots.txt")
-	if resp.StatusCode != 200 {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-	for _, want := range []string{"User-agent: GPTBot", "User-agent: ClaudeBot", "Allow: /"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("robots missing %q:\n%s", want, body)
-		}
-	}
+	ds := newAgentReadyHost(WithRobots(RobotsConfig{}), WithAgentReady(AgentReadyConfig{AllowAIBots: new(true)}))
+	wantContains(t, getOK(t, ds, "/robots.txt"), "User-agent: GPTBot", "User-agent: ClaudeBot", "Allow: /")
 }
 
-// TestRobots_AIBotAllow_InheritsHostDisallow pins the fix for the
-// shadowing bug found in adversarial review: a standalone Allow:/
-// group per AI bot used to make GPTBot/ClaudeBot ignore the host's
-// path-specific Disallow rules (RFC 9309 applies only a crawler's
-// most-specific group). The bots must now be members of the main
-// group so they inherit the exclusions.
 func TestRobots_AIBotAllow_InheritsHostDisallow(t *testing.T) {
 	ds := newAgentReadyHost(
 		WithRobots(RobotsConfig{Disallow: []string{"/__gofastr/", "/private"}}),
 		WithAgentReady(AgentReadyConfig{AllowAIBots: new(true)}),
 	)
-	srv := httptest.NewServer(ds)
-	t.Cleanup(srv.Close)
-	body, _ := getBody(t, srv.URL+"/robots.txt")
-
-	gpt := strings.Index(body, "User-agent: GPTBot")
-	if gpt < 0 {
+	body := getOK(t, ds, "/robots.txt")
+	_, after, ok := strings.Cut(body, "User-agent: GPTBot")
+	if !ok {
 		t.Fatal("GPTBot missing from robots.txt")
 	}
-	rest := body[gpt:]
-	before, _, ok := strings.Cut(rest, "Disallow: /__gofastr/")
+	before, _, ok := strings.Cut(after, "Disallow: /__gofastr/")
 	if !ok {
-		t.Fatalf("GPTBot does not inherit the host Disallow (shadowing bug):\n%s", body)
+		t.Fatalf("GPTBot does not inherit host Disallow:\n%s", body)
 	}
-	// A blank line between GPTBot and the Disallow would mean a separate
-	// group, the shadowing bug. Same group = only User-agent lines between.
-	if strings.Contains(before, "\n\n") {
-		t.Errorf("blank line splits GPTBot into its own group (shadowing):\n%s", body)
-	}
+	wantAbsent(t, before, "\n\n")
 }
+
 func TestRobots_AIBotDeny(t *testing.T) {
-	ds := newAgentReadyHost(
-		WithRobots(RobotsConfig{}),
-		WithAgentReady(AgentReadyConfig{AllowAIBots: new(false)}),
-	)
-	srv := httptest.NewServer(ds)
-	t.Cleanup(srv.Close)
-	body, _ := getBody(t, srv.URL+"/robots.txt")
-	if !strings.Contains(body, "User-agent: GPTBot\nDisallow: /") {
-		t.Errorf("deny rule missing:\n%s", body)
-	}
+	ds := newAgentReadyHost(WithRobots(RobotsConfig{}), WithAgentReady(AgentReadyConfig{AllowAIBots: new(false)}))
+	wantContains(t, getOK(t, ds, "/robots.txt"), "User-agent: GPTBot\nDisallow: /")
 }
 
 func TestRobots_ContentSignal(t *testing.T) {
-	ds := newAgentReadyHost(
-		WithRobots(RobotsConfig{}),
-		WithAgentReady(AgentReadyConfig{ContentSignals: "ai-train=no, search=yes, ai-input=yes"}),
-	)
-	srv := httptest.NewServer(ds)
-	t.Cleanup(srv.Close)
-	body, _ := getBody(t, srv.URL+"/robots.txt")
-	if !strings.Contains(body, "Content-Signal: ai-train=no, search=yes, ai-input=yes") {
-		t.Errorf("Content-Signal directive missing:\n%s", body)
-	}
+	ds := newAgentReadyHost(WithRobots(RobotsConfig{}), WithAgentReady(AgentReadyConfig{ContentSignals: "ai-train=no, search=yes, ai-input=yes"}))
+	wantContains(t, getOK(t, ds, "/robots.txt"), "Content-Signal: ai-train=no, search=yes, ai-input=yes")
 }
 
-// ── Link headers ───────────────────────────────────────────────────
+// --- Link headers, markdown negotiation, bundle merge, and base URL ---
 
 func TestWriteAgentLinkHeaders(t *testing.T) {
 	ds := newAgentReadyHost(
 		WithSitemap(SitemapConfig{BaseURL: "https://ex.com"}),
 		WithAgentReady(AgentReadyConfig{
-			Title:           "T",
-			Summary:         "s",
-			OpenAPIEndpoint: "/openapi.json",
-			AgentCard:       &AgentCardConfig{Name: "N", MCPEndpoint: "/mcp"},
+			Title: "T", Summary: "s", OpenAPIEndpoint: "/openapi.json",
+			AgentCard: &AgentCardConfig{Name: "N", MCPEndpoint: "/mcp"},
 		}),
 	)
 	req := httptest.NewRequest(http.MethodGet, "/any", nil)
 	rec := httptest.NewRecorder()
 	ds.writeAgentLinkHeaders(req.Context(), rec, req)
-	link := rec.Header().Get("Link")
-	for _, want := range []string{
+	wantContains(t, rec.Header().Get("Link"),
 		`rel="sitemap"`, `rel="llms-txt"`, `rel="agent-card"`, `rel="service"`, `rel="service-desc"`,
 		`https://ex.com/sitemap.xml`, `https://ex.com/llms.txt`,
-		`https://ex.com/.well-known/agent-card.json`, `https://ex.com/mcp`,
-		`https://ex.com/openapi.json`,
-	} {
-		if !strings.Contains(link, want) {
-			t.Errorf("Link missing %q:\n%s", want, link)
-		}
-	}
+		`https://ex.com/.well-known/agent-card.json`, `https://ex.com/mcp`, `https://ex.com/openapi.json`,
+	)
 }
 
-// ── markdown negotiation helpers ───────────────────────────────────
-
 func TestAcceptsMarkdown(t *testing.T) {
-	cases := map[string]bool{
-		"text/markdown":                 true,
-		"text/markdown; charset=utf-8":  true,
-		"text/html, text/markdown, */*": true,
-		"application/json":              false,
-		"":                              false,
-		"text/html":                     false,
-	}
-	for accept, want := range cases {
+	for accept, want := range map[string]bool{
+		"text/markdown": true, "text/markdown; charset=utf-8": true,
+		"text/html, text/markdown, */*": true, "application/json": false, "": false, "text/html": false,
+	} {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.Header.Set("Accept", accept)
-		if got := acceptsMarkdown(req); got != want {
-			t.Errorf("acceptsMarkdown(%q) = %v, want %v", accept, got, want)
-		}
+		wantEqual(t, acceptsMarkdown(req), want, "acceptsMarkdown("+accept+")")
 	}
 }
 
 func TestMarkdownAlternate(t *testing.T) {
-	cases := map[string]string{
-		"/":          "/llm.md",
-		"":           "/llm.md",
-		"/docs":      "/docs/llm.md",
-		"/docs/sub/": "/docs/sub/llm.md",
-	}
-	for in, want := range cases {
-		if got := markdownAlternate(in); got != want {
-			t.Errorf("markdownAlternate(%q) = %q, want %q", in, got, want)
-		}
+	for in, want := range map[string]string{"/": "/llm.md", "": "/llm.md", "/docs": "/docs/llm.md", "/docs/sub/": "/docs/sub/llm.md"} {
+		wantEqual(t, markdownAlternate(in), want, "markdownAlternate("+in+")")
 	}
 }
 
-// mdPageScreen is a minimal Component for markdown-negotiation tests:
-// it only needs to resolve via Router.Resolve; ScreenLLMMD derives
-// markdown from screen metadata, not Render().
-type mdPageScreen struct{}
-
-func (mdPageScreen) Load(context.Context) error            { return nil }
-func (mdPageScreen) Render() render.HTML                   { return "" }
-func (mdPageScreen) RenderCtx(context.Context) render.HTML { return "" }
-
-// ── Gap: markdown content negotiation end-to-end ───────────────────
-
 func TestMarkdownNegotiation_EndToEnd(t *testing.T) {
-	a := app.NewApp("md-neg-test")
-	a.RegisterScreen(app.NewScreen("/", &mdPageScreen{}).WithTitle("Home"), nil)
-	ds := New(a,
-		WithPublicLLMMD(),
-		WithMarkdownNegotiation(),
-	)
-	srv := httptest.NewServer(ds)
-	t.Cleanup(srv.Close)
-
+	ds := newScreenHost([]*app.Screen{app.NewScreen("/", htmlComp("")).WithTitle("Home")}, WithPublicLLMMD(), WithMarkdownNegotiation())
 	for _, tc := range []struct {
-		name   string
-		accept []string
-		want   string
+		name, want string
+		accept     []string
 	}{
-		{"markdown only", []string{"text/markdown"}, "text/markdown"},
-		{"markdown variant", []string{"text/markdown; variant=GFM"}, "text/markdown"},
-		{"markdown charset and variant", []string{"text/markdown; charset=UTF-8; variant=CommonMark;q=0.8, text/html;q=0.5"}, "text/markdown"},
-		{"lower weight markdown variant", []string{"text/markdown; variant=GFM;q=0.1, text/html"}, "text/html"},
-		{"HTML preferred", []string{"text/html;q=1, text/markdown;q=0.1"}, "text/html"},
-		{"markdown preferred", []string{"text/markdown;q=0.9, text/html;q=0.1"}, "text/markdown"},
-		{"implicit HTML weight", []string{"text/markdown;q=0.1, text/html"}, "text/html"},
-		{"equal weights", []string{"text/html, text/markdown"}, "text/markdown"},
-		{"separate header lines", []string{"text/markdown;q=0.1", "text/html"}, "text/html"},
-		{"wildcard prefers HTML", []string{"text/markdown;q=0.1, text/*;q=0.9"}, "text/html"},
-		{"exact HTML overrides wildcard", []string{"text/html;q=0, text/*;charset=utf-8, text/markdown;q=0.1"}, "text/markdown"},
-		{"more specific charset", []string{`text/html, text/html;charset="utf-8";q=0.2, text/markdown;q=0.5`}, "text/markdown"},
-		{"quoted comma is not a separator", []string{`application/json;p="a, text/html;q=1, b", text/markdown;q=0.5`}, "text/markdown"},
-		{"invalid markdown weight", []string{"text/markdown;q=NaN, text/html"}, "text/html"},
-		{"wildcard alone", []string{"*/*"}, "text/html"},
+		{"markdown only", "text/markdown", []string{"text/markdown"}},
+		{"markdown variant", "text/markdown", []string{"text/markdown; variant=GFM"}},
+		{"markdown charset and variant", "text/markdown", []string{"text/markdown; charset=UTF-8; variant=CommonMark;q=0.8, text/html;q=0.5"}},
+		{"lower weight markdown variant", "text/html", []string{"text/markdown; variant=GFM;q=0.1, text/html"}},
+		{"HTML preferred", "text/html", []string{"text/html;q=1, text/markdown;q=0.1"}},
+		{"markdown preferred", "text/markdown", []string{"text/markdown;q=0.9, text/html;q=0.1"}},
+		{"implicit HTML weight", "text/html", []string{"text/markdown;q=0.1, text/html"}},
+		{"equal weights", "text/markdown", []string{"text/html, text/markdown"}},
+		{"separate header lines", "text/html", []string{"text/markdown;q=0.1", "text/html"}},
+		{"wildcard prefers HTML", "text/html", []string{"text/markdown;q=0.1, text/*;q=0.9"}},
+		{"exact HTML overrides wildcard", "text/markdown", []string{"text/html;q=0, text/*;charset=utf-8, text/markdown;q=0.1"}},
+		{"more specific charset", "text/markdown", []string{`text/html, text/html;charset="utf-8";q=0.2, text/markdown;q=0.5`}},
+		{"quoted comma is not a separator", "text/markdown", []string{`application/json;p="a, text/html;q=1, b", text/markdown;q=0.5`}},
+		{"invalid markdown weight", "text/html", []string{"text/markdown;q=NaN, text/html"}},
+		{"wildcard alone", "text/html", []string{"*/*"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req, err := http.NewRequest(http.MethodGet, srv.URL+"/", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, value := range tc.accept {
-				req.Header.Add("Accept", value)
-			}
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer resp.Body.Close()
-			if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, tc.want+";") {
-				t.Fatalf("Accept %q → Content-Type %q, want %s", tc.accept, ct, tc.want)
-			}
+			wantPrefix(t, getAccept(ds, "/", tc.accept...).Header().Get("Content-Type"), tc.want+";", "Content-Type")
 		})
 	}
 }
 
 func TestMarkdownNegotiation_NoAcceptHeaderIsHTML(t *testing.T) {
-	// A normal request (no Accept: text/markdown) must still get HTML.
-	a := app.NewApp("md-neg-test2")
-	a.RegisterScreen(app.NewScreen("/", &mdPageScreen{}).WithTitle("Home"), nil)
-	ds := New(a, WithPublicLLMMD(), WithMarkdownNegotiation())
-	srv := httptest.NewServer(ds)
-	t.Cleanup(srv.Close)
-
-	resp, err := http.Get(srv.URL + "/")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
-		t.Errorf("no Accept header → Content-Type %q, want text/html", ct)
-	}
+	ds := newScreenHost([]*app.Screen{app.NewScreen("/", htmlComp("")).WithTitle("Home")}, WithPublicLLMMD(), WithMarkdownNegotiation())
+	wantPrefix(t, get(ds, "/").Header().Get("Content-Type"), "text/html", "Content-Type")
 }
 
-// App.NoLLMMD turns off every page doc, the negotiated one included: the
-// request gets the HTML page.
 func TestNegotiationHonorsAppNoLLMMD(t *testing.T) {
 	a := app.NewApp("md-neg-off")
 	a.NoLLMMD = true
-	a.RegisterScreen(app.NewScreen("/", &mdPageScreen{}).WithTitle("Home"), nil)
-	srv := httptest.NewServer(New(a, WithPublicLLMMD(), WithMarkdownNegotiation()))
-	t.Cleanup(srv.Close)
-
-	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/", nil)
-	req.Header.Set("Accept", "text/markdown")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
-		t.Errorf("NoLLMMD app, Accept: text/markdown → Content-Type %q, want text/html", ct)
-	}
+	a.RegisterScreen(app.NewScreen("/", htmlComp("")).WithTitle("Home"), nil)
+	wantPrefix(t, get(New(a, WithPublicLLMMD(), WithMarkdownNegotiation()), "/", "Accept", "text/markdown").Header().Get("Content-Type"), "text/html", "Content-Type")
 }
 
-// ── Gap: default llms.txt section links /llm-pages.md when public ──
-
-func TestDefaultLLMsSections_LLMMDPublic(t *testing.T) {
-	ds := newAgentReadyHost(WithPublicLLMMD(), WithLLMsTxt("T", "s", nil))
-	srv := httptest.NewServer(ds)
-	t.Cleanup(srv.Close)
-	body, _ := getBody(t, srv.URL+"/llms.txt")
-	if !strings.Contains(body, "## Docs") || !strings.Contains(body, "/llm-pages.md") {
-		t.Errorf("default llms.txt should link /llm-pages.md index:\n%s", body)
-	}
-}
-
-func TestDefaultLLMsSections_NoneWhenPrivate(t *testing.T) {
-	// Without WithPublicLLMMD there are no default links, only title+summary.
-	ds := newAgentReadyHost(WithLLMsTxt("T", "s", nil))
-	out := renderLLMsTxt(&llmsCfg{title: "T", summary: "s"}, ds)
-	if strings.Contains(out, "## ") {
-		t.Errorf("no sections expected without public llm.md:\n%s", out)
-	}
-}
-
-// App.NoLLMMD leaves /llm-pages.md unmounted, so llms.txt never links it.
-func TestLLMsTxtSkipsDisabledIndex(t *testing.T) {
-	a := app.NewApp("llms-off")
-	a.NoLLMMD = true
-	ds := New(a, WithPublicLLMMD(), WithLLMsTxt("T", "s", nil))
-	if out := renderLLMsTxt(&llmsCfg{title: "T", summary: "s"}, ds); strings.Contains(out, "/llm-pages.md") {
-		t.Errorf("NoLLMMD app's llms.txt links the unmounted index:\n%s", out)
-	}
-}
-
-// The markdown alternate in the Link header names a doc that is served:
-// none for an app or a screen that opts out with NoLLMMD.
 func TestLinkAlternateSkipsNoLLMMD(t *testing.T) {
 	link := func(appOff bool, path string) string {
-		a := app.NewApp("link-off")
+		a := newTestApp("link-off", map[string]component.Component{"/on": htmlComp("on")})
 		a.NoLLMMD = appOff
-		a.SetDefaultLayout(bareLayout("main"))
-		a.RegisterScreen(app.NewScreen("/on", &plainComp{}).WithTitle("On"), nil)
-		off := app.NewScreen("/off", &plainComp{}).WithTitle("Off")
+		off := app.NewScreen("/off", htmlComp("off")).WithTitle("Off")
 		off.NoLLMMD = true
 		a.RegisterScreen(off, nil)
-		host := New(a, WithPublicLLMMD(),
-			WithAgentReady(AgentReadyConfig{AgentCard: &AgentCardConfig{Name: "X", MCPEndpoint: "/mcp"}}))
-		rec := httptest.NewRecorder()
-		host.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("setup: %s answered %d", path, rec.Code)
-		}
+		rec := get(New(a, WithPublicLLMMD(), WithAgentReady(AgentReadyConfig{AgentCard: &AgentCardConfig{Name: "X", MCPEndpoint: "/mcp"}})), path)
+		wantStatus(t, rec, http.StatusOK)
 		return rec.Header().Get("Link")
 	}
-	if l := link(false, "/on"); !strings.Contains(l, "/on/llm.md") {
-		t.Fatalf("control: /on should advertise its doc, Link=%q", l)
-	}
-	if l := link(false, "/off"); strings.Contains(l, "llm.md") {
-		t.Errorf("NoLLMMD screen advertises a doc: Link=%q", l)
-	}
-	if l := link(true, "/on"); strings.Contains(l, "llm.md") {
-		t.Errorf("NoLLMMD app advertises a doc: Link=%q", l)
-	}
+	wantContains(t, link(false, "/on"), "/on/llm.md")
+	wantAbsent(t, link(false, "/off"), "llm.md")
+	wantAbsent(t, link(true, "/on"), "llm.md")
 }
 
-// ── Gap: WithAgentReady bundle default-resolution ───────────────────
-
 func TestWithAgentReady_BundleDefaults(t *testing.T) {
-	// Title set → llms + card on; linkHeaders defaults true; contentNeg false.
 	ds := newAgentReadyHost(WithAgentReady(AgentReadyConfig{Title: "X", Summary: "y"}))
 	if ds.agentReady == nil {
 		t.Fatal("bundle left agentReady nil")
 	}
-	if ds.agentReady.llms == nil {
-		t.Error("Title set should turn on llms")
-	}
-	if ds.agentReady.card == nil {
-		t.Error("Title set should turn on a derived card")
-	}
-	if !ds.agentReady.linkHeaders {
-		t.Error("linkHeaders should default true in the bundle")
-	}
-	if ds.agentReady.contentNeg {
-		t.Error("contentNeg should default false")
-	}
+	wantEqual(t, ds.agentReady.llms != nil, true, "llms")
+	wantEqual(t, ds.agentReady.card != nil, true, "card")
+	wantEqual(t, ds.agentReady.linkHeaders, true, "linkHeaders")
+	wantEqual(t, ds.agentReady.contentNeg, false, "contentNeg")
 }
 
 func TestWithAgentReady_ZeroValueIsNoOp(t *testing.T) {
-	ds := newAgentReadyHost(WithAgentReady(AgentReadyConfig{}))
-	if ds.agentReady != nil {
-		t.Error("zero-value AgentReadyConfig should be a no-op (agentReady nil)")
-	}
+	wantEqual(t, newAgentReadyHost(WithAgentReady(AgentReadyConfig{})).agentReady == nil, true, "agentReady nil")
 }
 
-// TestWithAgentReady_MergesGranular pins the merge contract: WithAgentReady
-// composes with granular options regardless of order rather than clobbering
-// the config they installed. Both orderings must preserve every field.
 func TestWithAgentReady_MergesGranular(t *testing.T) {
 	bundle := WithAgentReady(AgentReadyConfig{Title: "X", Summary: "y"})
-
-	t.Run("granular before bundle survives", func(t *testing.T) {
-		ds := newAgentReadyHost(WithMarkdownNegotiation(), bundle)
-		if ds.agentReady == nil || !ds.agentReady.contentNeg {
-			t.Fatal("WithMarkdownNegotiation set before the bundle was clobbered")
-		}
-		if ds.agentReady.llms == nil || ds.agentReady.card == nil {
-			t.Error("bundle fields (llms/card) should still be installed")
-		}
-	})
-
-	t.Run("granular after bundle survives", func(t *testing.T) {
-		ds := newAgentReadyHost(bundle, WithMarkdownNegotiation())
-		if ds.agentReady == nil || !ds.agentReady.contentNeg {
-			t.Fatal("WithMarkdownNegotiation set after the bundle was lost")
-		}
-		if ds.agentReady.llms == nil {
-			t.Error("bundle llms should survive the later granular option")
-		}
-	})
-
+	for _, tc := range []struct {
+		name string
+		opts []Option
+	}{
+		{"granular before bundle survives", []Option{WithMarkdownNegotiation(), bundle}},
+		{"granular after bundle survives", []Option{bundle, WithMarkdownNegotiation()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds := newAgentReadyHost(tc.opts...)
+			if ds.agentReady == nil {
+				t.Fatal("agentReady nil")
+			}
+			wantEqual(t, ds.agentReady.contentNeg && ds.agentReady.llms != nil && ds.agentReady.card != nil, true, "merged fields")
+		})
+	}
 	t.Run("granular card preserved when bundle omits one", func(t *testing.T) {
-		// A bundle with no Title derives no card, so a card installed by
-		// WithAgentCard before it must survive the merge.
-		ds := newAgentReadyHost(
-			WithAgentCard(AgentCardConfig{Name: "Granular"}),
-			WithAgentReady(AgentReadyConfig{ContentSignals: "search=yes"}),
-		)
+		ds := newAgentReadyHost(WithAgentCard(AgentCardConfig{Name: "Granular"}), WithAgentReady(AgentReadyConfig{ContentSignals: "search=yes"}))
 		if ds.agentReady == nil || ds.agentReady.card == nil {
-			t.Fatal("granular card clobbered by a bundle that derives none")
+			t.Fatal("granular card clobbered")
 		}
-		if ds.agentReady.card.Name != "Granular" {
-			t.Errorf("card.Name = %q, want preserved %q", ds.agentReady.card.Name, "Granular")
-		}
-		if ds.agentReady.contentSignals != "search=yes" {
-			t.Error("bundle contentSignals should still be applied")
-		}
+		wantEqual(t, ds.agentReady.card.Name, "Granular", "card.Name")
+		wantEqual(t, ds.agentReady.contentSignals, "search=yes", "contentSignals")
 	})
 }
 
-// ── Gap: resolveBaseURL three-branch resolution ────────────────────
+func TestAgentBundlePreservesUnsetFields(t *testing.T) {
+	for _, tc := range []struct {
+		name, wantName string
+		card           *AgentCardConfig
+	}{
+		{"derived", "Bundle", nil},
+		{"explicit", "Override", &AgentCardConfig{Name: "Override"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := newAgentReadyHost(
+				WithLLMsTxt("Original", "keep lede", []LLMsTxtSection{{Title: "Keep section", Links: []LLMsTxtLink{{Name: "Guide", URL: "/guide"}}}}),
+				WithAgentCard(AgentCardConfig{Name: "Original", Version: "2.0.0", MCPEndpoint: "/mcp", Streaming: true}),
+				WithAgentReady(AgentReadyConfig{Title: "Bundle", AgentCard: tc.card}),
+			)
+			wantContains(t, getOK(t, host, "/llms.txt"), "# Bundle", "keep lede", "## Keep section", "[Guide](/guide)")
+			cardBody := getOK(t, host, "/.well-known/agent-card.json")
+			var payload struct {
+				Name, Version string
+				Capabilities  struct{ Streaming bool }
+			}
+			mustUnmarshalJSON(t, []byte(cardBody), &payload)
+			wantEqual(t, payload.Name, tc.wantName, "card Name")
+			wantEqual(t, payload.Version, "2.0.0", "card Version")
+			wantEqual(t, payload.Capabilities.Streaming, true, "card Streaming")
+			wantContains(t, cardBody, "/mcp")
+		})
+	}
+}
 
 func TestResolveBaseURL(t *testing.T) {
-	// Branch 1: WithAgentReady BaseURL wins.
-	ds := newAgentReadyHost(
-		WithAgentReady(AgentReadyConfig{BaseURL: "https://ar.example"}),
-		WithSitemap(SitemapConfig{BaseURL: "https://sm.example"}),
-	)
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
-	if got := ds.resolveBaseURL(req); got != "https://ar.example" {
-		t.Errorf("agentReady base: got %q", got)
-	}
+	ds := newAgentReadyHost(WithAgentReady(AgentReadyConfig{BaseURL: "https://ar.example"}), WithSitemap(SitemapConfig{BaseURL: "https://sm.example"}))
+	wantEqual(t, ds.resolveBaseURL(req), "https://ar.example", "agentReady base")
+	ds2 := newAgentReadyHost(WithAgentReady(AgentReadyConfig{}), WithSitemap(SitemapConfig{BaseURL: "https://sm.example"}))
+	wantEqual(t, ds2.resolveBaseURL(req), "https://sm.example", "sitemap base fallback")
+	wantEqual(t, newAgentReadyHost().resolveBaseURL(httptest.NewRequest(http.MethodGet, "https://req.example/x", nil)), "https://req.example", "per-request base")
+}
 
-	// Branch 2: falls back to sitemap BaseURL when agentReady base unset.
-	ds2 := newAgentReadyHost(
-		WithAgentReady(AgentReadyConfig{}),
+type qrOnlyComp struct{ typ string }
+
+func (c *qrOnlyComp) SetParams(p map[string]string) { c.typ = p["type"] }
+func (c *qrOnlyComp) Load(context.Context) error {
+	if c.typ != "qr" {
+		return app.ErrNotFound
+	}
+	return nil
+}
+func (c *qrOnlyComp) Render() render.HTML { return "<p>barcode " + render.HTML(c.typ) + "</p>" }
+
+func TestNotFoundLinkHeaderHasNoMarkdownAlternate(t *testing.T) {
+	a := newTestApp("lnf", map[string]component.Component{"/lnf-open": htmlComp("open"), "/lnf-mw": htmlComp("hidden")})
+	a.RegisterScreen(app.NewScreen("/lnf-policy", htmlComp("policy")).
+		WithPolicy(app.PolicyFunc(func(context.Context) app.Decision { return decide.NotFound() })), nil)
+	a.Register("/lnf-load/:type", &qrOnlyComp{}, nil)
+	ds := New(a, WithPublicLLMMD(), WithAgentReady(AgentReadyConfig{AgentCard: &AgentCardConfig{Name: "X", MCPEndpoint: "/mcp"}}))
+	rt := router.New()
+	rt.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/lnf-mw") {
+				ds.ServeNotFound(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	ds.Mount(rt)
+
+	for _, tc := range []struct{ path, wantLink string }{{"/lnf-open", "/lnf-open/llm.md"}, {"/lnf-load/qr", "/lnf-load/qr/llm.md"}} {
+		rec := get(rt, tc.path)
+		wantStatus(t, rec, http.StatusOK)
+		wantHeaderContains(t, rec, "Link", tc.wantLink)
+	}
+	unmatched := get(rt, "/lnf-nope")
+	wantStatus(t, unmatched, http.StatusNotFound)
+	wantLink := unmatched.Header().Get("Link")
+	if wantLink == "" {
+		t.Fatal("unmatched URL missing discovery Link header")
+	}
+	wantAbsent(t, wantLink, "llm.md")
+	for _, path := range []string{"/lnf-mw", "/lnf-policy", "/lnf-load/nope"} {
+		rec := get(rt, path)
+		wantStatus(t, rec, http.StatusNotFound)
+		wantHeader(t, rec, "Link", wantLink)
+	}
+}
+
+// --- Agent card signing, JWKS, off-curve rejection, and fixture verification ---
+
+func TestSigning_RequiresPinnedBaseURL(t *testing.T) {
+	pv := signingMountPanic(WithAgentCard(AgentCardConfig{
+		Name: "X", Description: "d", SigningKeys: []AgentCardSigningKey{{KeyID: "k1", Signer: fixedEd25519(t)}},
+	}))
+	if msg, ok := pv.(string); !ok || !strings.Contains(msg, "requires an explicit BaseURL") {
+		t.Fatalf("panic = %v, want BaseURL guidance", pv)
+	}
+}
+
+func TestSigning_SitemapBaseURLSatisfiesGuard(t *testing.T) {
+	if pv := signingMountPanic(
+		WithAgentCard(AgentCardConfig{Name: "X", Description: "d", SigningKeys: []AgentCardSigningKey{{KeyID: "k1", Signer: fixedEd25519(t)}}}),
 		WithSitemap(SitemapConfig{BaseURL: "https://sm.example"}),
-	)
-	// AgentReadyConfig{} is a no-op (agentReady nil), so resolveBaseURL
-	// must consult the sitemap base.
-	if got := ds2.resolveBaseURL(req); got != "https://sm.example" {
-		t.Errorf("sitemap base fallback: got %q", got)
+	); pv != nil {
+		t.Fatalf("Mount panicked with sitemap base pinned: %v", pv)
 	}
+}
 
-	// Branch 3: neither set → per-request scheme + Host.
-	ds3 := newAgentReadyHost()
-	req3 := httptest.NewRequest(http.MethodGet, "https://req.example/x", nil)
-	if got := ds3.resolveBaseURL(req3); got != "https://req.example" {
-		t.Errorf("per-request: got %q", got)
+func TestSigning_RejectsUnsupportedKey(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	wantNoErr(t, err)
+	pv := signingMountPanic(signedCardOpt("https://ok.example", AgentCardSigningKey{KeyID: "k1", Signer: rsaKey}))
+	if err, ok := pv.(error); !ok || !strings.Contains(err.Error(), "unsupported key type") {
+		t.Fatalf("panic = %v, want unsupported key type error", pv)
 	}
+}
+
+func TestSigning_RejectsNilSignerAndDuplicateKids(t *testing.T) {
+	if signingMountPanic(signedCardOpt("https://ok.example", AgentCardSigningKey{KeyID: "k"})) == nil {
+		t.Fatal("nil Signer must fail mount")
+	}
+	edKey := fixedEd25519(t)
+	if signingMountPanic(signedCardOpt("https://ok.example", AgentCardSigningKey{KeyID: "same", Signer: edKey}, AgentCardSigningKey{KeyID: "same", Signer: edKey})) == nil {
+		t.Fatal("duplicate kid must fail mount")
+	}
+}
+
+func fetchSignedCard(t *testing.T, srv *httptest.Server, path string) (map[string]any, []any) {
+	t.Helper()
+	body, resp := getBody(t, srv.URL+path)
+	wantEqual(t, resp.StatusCode, http.StatusOK, path+" status")
+	var doc map[string]any
+	mustUnmarshalJSON(t, []byte(body), &doc)
+	sigs, ok := doc["signatures"].([]any)
+	if !ok || len(sigs) == 0 {
+		t.Fatalf("%s: no signatures: %v", path, doc["signatures"])
+	}
+	return doc, sigs
+}
+
+func digestFor(t *testing.T, alg string, input []byte) []byte {
+	t.Helper()
+	switch alg {
+	case "ES256":
+		s := sha256.Sum256(input)
+		return s[:]
+	case "ES384":
+		s := sha512.Sum384(input)
+		return s[:]
+	case "ES512":
+		s := sha512.Sum512(input)
+		return s[:]
+	}
+	t.Fatalf("no digest for alg %q", alg)
+	return nil
+}
+
+func verifyRawJWS(t *testing.T, pub crypto.PublicKey, alg string, input, sig []byte) bool {
+	t.Helper()
+	switch p := pub.(type) {
+	case ed25519.PublicKey:
+		return ed25519.Verify(p, input, sig)
+	case *ecdsa.PublicKey:
+		size := (p.Curve.Params().BitSize + 7) / 8
+		if len(sig) != 2*size {
+			t.Fatalf("%s signature len = %d, want %d", alg, len(sig), 2*size)
+		}
+		return ecdsa.Verify(p, digestFor(t, alg, input), new(big.Int).SetBytes(sig[:size]), new(big.Int).SetBytes(sig[size:]))
+	default:
+		t.Fatalf("unsupported public key %T", pub)
+		return false
+	}
+}
+
+func verifyOneCardSignature(t *testing.T, idx int, raw any, payloadB64 string, pubs map[string]crypto.PublicKey) {
+	t.Helper()
+	sigObj, ok := raw.(map[string]any)
+	if !ok {
+		t.Fatalf("signature %d not an object", idx)
+	}
+	protected, _ := sigObj["protected"].(string)
+	sigB64, _ := sigObj["signature"].(string)
+	if protected == "" || sigB64 == "" {
+		t.Fatalf("signature %d missing protected/signature", idx)
+	}
+	if _, hasHeader := sigObj["header"]; hasHeader {
+		t.Errorf("signature %d has unexpected unprotected header", idx)
+	}
+	var hdr struct {
+		Alg, Typ, Kid, Jku string
+	}
+	mustUnmarshalJSON(t, decodeB64URL(t, protected), &hdr)
+	pub, ok := pubs[hdr.Kid]
+	if !ok {
+		t.Fatalf("signature %d kid %q not in key set", idx, hdr.Kid)
+	}
+	if !verifyRawJWS(t, pub, hdr.Alg, []byte(protected+"."+payloadB64), decodeB64URL(t, sigB64)) {
+		t.Errorf("signature %d (kid %q, alg %s) does NOT verify", idx, hdr.Kid, hdr.Alg)
+	}
+}
+
+func verifyCardSignatures(t *testing.T, body []byte, pubs map[string]crypto.PublicKey) {
+	t.Helper()
+	var doc map[string]any
+	mustUnmarshalJSON(t, body, &doc)
+	sigs, ok := doc["signatures"].([]any)
+	if !ok || len(sigs) == 0 {
+		t.Fatalf("no signatures: %v", doc["signatures"])
+	}
+	delete(doc, "signatures")
+	payload, err := jcs.Canonicalize(doc)
+	wantNoErr(t, err)
+	payloadB64 := base64.RawURLEncoding.EncodeToString(payload)
+	for i, s := range sigs {
+		verifyOneCardSignature(t, i, s, payloadB64, pubs)
+	}
+}
+
+func parseJWKPublicKey(t *testing.T, k map[string]any) crypto.PublicKey {
+	t.Helper()
+	switch k["kty"] {
+	case "OKP":
+		return ed25519.PublicKey(decodeB64URL(t, k["x"].(string)))
+	case "EC":
+		return &ecdsa.PublicKey{
+			Curve: elliptic.P256(),
+			X:     new(big.Int).SetBytes(decodeB64URL(t, k["x"].(string))),
+			Y:     new(big.Int).SetBytes(decodeB64URL(t, k["y"].(string))),
+		}
+	default:
+		t.Fatalf("unexpected JWK kty %v", k["kty"])
+		return nil
+	}
+}
+
+func TestSignedCard_Verifies(t *testing.T) {
+	edKey, ecKey := fixedEd25519(t), newECKey(t, elliptic.P256())
+	srv, _ := mustSignHost(t, "https://signed.example",
+		AgentCardSigningKey{KeyID: "ed-1", Signer: edKey}, AgentCardSigningKey{KeyID: "ec-1", Signer: ecKey})
+	body, resp := getBody(t, srv.URL+"/.well-known/agent-card.json")
+	wantEqual(t, resp.StatusCode, http.StatusOK, "card status")
+	doc, sigs := fetchSignedCard(t, srv, "/.well-known/agent-card.json")
+	wantEqual(t, len(sigs), 2, "signature count")
+	wantPrefix(t, doc["supportedInterfaces"].([]any)[0].(map[string]any)["url"].(string), "https://signed.example/", "interface url")
+	verifyCardSignatures(t, []byte(body), map[string]crypto.PublicKey{"ed-1": edKey.Public(), "ec-1": &ecKey.PublicKey})
+}
+
+func TestSignedCard_HostileHostHeader(t *testing.T) {
+	edKey := fixedEd25519(t)
+	srv, _ := mustSignHost(t, "https://real.example", AgentCardSigningKey{KeyID: "ed-1", Signer: edKey})
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/.well-known/agent-card.json", nil)
+	wantNoErr(t, err)
+	req.Host = "evil.example"
+	resp, err := srv.Client().Do(req)
+	wantNoErr(t, err)
+	t.Cleanup(func() { resp.Body.Close() })
+	raw, err := io.ReadAll(resp.Body)
+	wantNoErr(t, err)
+	wantAbsent(t, string(raw), "evil.example")
+	verifyCardSignatures(t, raw, map[string]crypto.PublicKey{"ed-1": edKey.Public()})
+}
+
+func TestJWKS_PublicKeysOnly(t *testing.T) {
+	edKey, ecKey := fixedEd25519(t), newECKey(t, elliptic.P256())
+	srv, _ := mustSignHost(t, "https://signed.example",
+		AgentCardSigningKey{KeyID: "ed-1", Signer: edKey}, AgentCardSigningKey{KeyID: "ec-1", Signer: ecKey})
+	body, resp := getBody(t, srv.URL+"/.well-known/jwks.json")
+	wantEqual(t, resp.StatusCode, http.StatusOK, "jwks status")
+	wantPrefix(t, resp.Header.Get("Content-Type"), "application/jwk-set+json", "jwks Content-Type")
+	var set struct{ Keys []map[string]any }
+	mustUnmarshalJSON(t, []byte(body), &set)
+	wantEqual(t, len(set.Keys), 2, "jwks key count")
+	byKid := map[string]map[string]any{}
+	for _, k := range set.Keys {
+		byKid[k["kid"].(string)] = k
+	}
+	wantMapValues(t, byKid["ed-1"], map[string]any{
+		"kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "use": "sig",
+		"x": base64.RawURLEncoding.EncodeToString(edKey.Public().(ed25519.PublicKey)),
+	})
+	wantMapValues(t, byKid["ec-1"], map[string]any{"kty": "EC", "crv": "P-256", "alg": "ES256"})
+	wantAbsent(t, body, `"d"`, `"p"`, `"q"`, `"dp"`, `"dq"`, `"qi"`, `"k"`, `"oth"`)
+}
+
+func TestKidDefaultsToThumbprint(t *testing.T) {
+	ecKey := newECKey(t, elliptic.P256())
+	srv, _ := mustSignHost(t, "https://signed.example", AgentCardSigningKey{Signer: ecKey})
+	_, sigs := fetchSignedCard(t, srv, "/.well-known/agent-card.json")
+	var hdr struct{ Kid string }
+	mustUnmarshalJSON(t, decodeB64URL(t, sigs[0].(map[string]any)["protected"].(string)), &hdr)
+	xb, yb := make([]byte, 32), make([]byte, 32)
+	ecKey.PublicKey.X.FillBytes(xb)
+	ecKey.PublicKey.Y.FillBytes(yb)
+	sum := sha256.Sum256([]byte(`{"crv":"P-256","kty":"EC","x":"` + base64.RawURLEncoding.EncodeToString(xb) +
+		`","y":"` + base64.RawURLEncoding.EncodeToString(yb) + `"}`))
+	wantEqual(t, hdr.Kid, base64.RawURLEncoding.EncodeToString(sum[:]), "RFC 7638 thumbprint kid")
+}
+
+func TestUnsignedCardUnchanged(t *testing.T) {
+	ds := newAgentReadyHost(WithAgentCard(AgentCardConfig{Name: "X", Description: "d"}))
+	wantAbsent(t, getOK(t, ds, "/.well-known/agent-card.json"), "signatures")
+	wantStatus(t, get(ds, "/.well-known/jwks.json"), http.StatusNotFound)
+}
+
+func TestAgentCardAndJWKSSetNoSniffThemselves(t *testing.T) {
+	ds := newAgentReadyHost(signedCardOpt("https://signed.example", AgentCardSigningKey{KeyID: "ed-1", Signer: fixedEd25519(t)}))
+	r := router.New()
+	ds.Mount(r)
+	for _, path := range []string{"/.well-known/agent-card.json", "/.well-known/jwks.json"} {
+		rec := get(r, path)
+		wantStatus(t, rec, http.StatusOK)
+		wantHeader(t, rec, "X-Content-Type-Options", "nosniff")
+	}
+}
+
+func TestSignedCardFixtureVerifies(t *testing.T) {
+	dir := filepath.Join("testdata", "signing")
+	cardRaw := readJSONFile(t, filepath.Join(dir, "card.json"), nil)
+	var jwks struct{ Keys []map[string]any }
+	readJSONFile(t, filepath.Join(dir, "jwks.json"), &jwks)
+	pubs := map[string]crypto.PublicKey{}
+	for _, k := range jwks.Keys {
+		pubs[k["kid"].(string)] = parseJWKPublicKey(t, k)
+	}
+	verifyCardSignatures(t, cardRaw, pubs)
+}
+
+func TestSigningFixtureJWKSHasNoPrivateMembers(t *testing.T) {
+	var jwks struct{ Keys []map[string]any }
+	readJSONFile(t, filepath.Join("testdata", "signing", "jwks.json"), &jwks)
+	for _, k := range jwks.Keys {
+		for _, priv := range []string{"d", "p", "q", "dp", "dq", "qi", "k"} {
+			if _, found := k[priv]; found {
+				t.Errorf("committed JWKS key %v carries private member %q", k["kid"], priv)
+			}
+		}
+	}
+}
+
+func TestSigning_RejectsOffCurvePoint(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		curve elliptic.Curve
+	}{
+		{"P-256", elliptic.P256()}, {"P-384", elliptic.P384()}, {"P-521", elliptic.P521()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			good := newECKey(t, tc.curve)
+			if pv := signingMountPanic(signedCardOpt("https://ok.example", AgentCardSigningKey{KeyID: "bent", Signer: good})); pv != nil {
+				t.Fatalf("valid %s key refused at mount: %v", tc.name, pv)
+			}
+			bad := *good
+			bad.PublicKey.Y = new(big.Int).Add(good.PublicKey.Y, big.NewInt(1))
+			err, ok := signingMountPanic(signedCardOpt("https://ok.example", AgentCardSigningKey{KeyID: "bent", Signer: &bad})).(error)
+			if !ok {
+				t.Fatalf("Mount with off-curve %s point did not panic with error", tc.name)
+			}
+			wantContains(t, err.Error(), "not a valid point", "bent")
+		})
+	}
+}
+
+// --- Origin Vary, content-negotiated 404, and exposure/header security ---
+
+func assertOriginVary(t *testing.T, label string, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	for _, want := range []string{"Host", "X-Forwarded-Proto"} {
+		wantEqual(t, varyHas(rec.Header(), want), true, label+" Vary "+want)
+	}
+}
+
+func TestAgentCardVaryOnOriginInputs(t *testing.T) {
+	ds := newISOHost(WithAgentCard(AgentCardConfig{Name: "t", MCPEndpoint: "/mcp"}), WithTrustedProxies("192.0.2.1"))
+	rec := getWithHost(ds, "/.well-known/agent-card.json", "attacker.example", "X-Forwarded-Proto", "https")
+	wantStatus(t, rec, http.StatusOK)
+	wantContains(t, rec.Body.String(), "https://attacker.example/mcp")
+	assertOriginVary(t, "/.well-known/agent-card.json", rec)
+}
+
+func TestAgentLinkHeadersVaryOrigin(t *testing.T) {
+	ds := newISOHost(WithAgentCard(AgentCardConfig{Name: "t", MCPEndpoint: "/mcp"}), WithAgentLinkHeaders(), WithTrustedProxies("192.0.2.1"))
+	rec := getWithHost(ds, "/", "attacker.example", "X-Forwarded-Proto", "https")
+	wantStatus(t, rec, http.StatusOK)
+	wantHeaderContains(t, rec, "Link", "https://attacker.example/mcp")
+	assertOriginVary(t, "page Link headers", rec)
+}
+
+func TestNotFound_JSONProblem(t *testing.T) {
+	rec := doGet(newISOHost(), "/definitely-not-here", "application/json")
+	wantStatus(t, rec, http.StatusNotFound)
+	wantHeaderContains(t, rec, "Content-Type", "application/problem+json")
+	wantEqual(t, varyHasAccept(rec), true, "Vary: Accept")
+	var doc struct {
+		Type, Title, Detail string
+		Status              int
+	}
+	mustUnmarshalJSON(t, rec.Body.Bytes(), &doc)
+	wantEqual(t, doc.Type, "about:blank", "problem type")
+	wantEqual(t, doc.Title, "Not Found", "problem title")
+	wantEqual(t, doc.Status, 404, "problem status")
+	wantEqual(t, doc.Detail != "", true, "problem detail non-empty")
+	wantAbsent(t, rec.Body.String(), "definitely-not-here")
+}
+
+func TestNotFound_JSONProblemAcceptVariants(t *testing.T) {
+	ds := newISOHost(WithMarkdownNegotiation())
+	for _, tc := range []struct {
+		name, want string
+		accept     []string
+	}{
+		{"explicit problem JSON", "application/problem+json", []string{"application/problem+json"}},
+		{"JSON alias", "application/problem+json", []string{"application/json, text/plain"}},
+		{"JSON parameters", "application/problem+json", []string{"application/json; charset=utf-8"}},
+		{"higher HTML weight", "text/html", []string{"text/html, application/json;q=0.9"}},
+		{"higher problem weight", "application/problem+json", []string{"text/html;q=0.5, application/problem+json;q=0.9"}},
+		{"equal weights", "application/problem+json", []string{"text/html, application/json"}},
+		{"separate header lines", "application/problem+json", []string{"text/html;q=0.5", "application/json"}},
+		{"wildcard prefers HTML", "text/html", []string{"text/*;q=0.9, application/json;q=0.2"}},
+		{"exact HTML overrides wildcard", "application/problem+json", []string{"text/html;q=0, */*, application/json;q=0.2"}},
+		{"invalid weight", "text/html", []string{"application/problem+json;q=1.5"}},
+		{"zero weight", "text/html", []string{"application/problem+json;q=0"}},
+		{"explicit refusal overrides alias", "text/html", []string{"application/json, application/problem+json;q=0"}},
+		{"explicit weight overrides alias", "text/html", []string{"text/html;q=0.5, application/json, application/problem+json;q=0.2"}},
+		{"quoted comma", "text/html", []string{`text/plain;profile="x, application/json, y"`}},
+		{"browser default", "text/html", []string{"text/html,application/xhtml+xml,*/*;q=0.8"}},
+		{"application wildcard alone", "text/html", []string{"application/*"}},
+		{"higher Markdown weight", "text/markdown", []string{"application/json;q=0.2, text/markdown;variant=GFM"}},
+		{"equal Markdown and JSON weights", "application/problem+json", []string{"text/markdown, application/json"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := getAccept(ds, "/nope", tc.accept...)
+			wantStatus(t, rec, http.StatusNotFound)
+			ct, _, _ := strings.Cut(rec.Header().Get("Content-Type"), ";")
+			wantEqual(t, ct, tc.want, "Content-Type")
+			wantEqual(t, varyHasAccept(rec), true, "Vary: Accept")
+		})
+	}
+}
+
+func TestNotFound_MarkdownRecovery(t *testing.T) {
+	ds := newISOHost(WithMarkdownNegotiation(), WithSitemap(SitemapConfig{BaseURL: "https://example.com"}), WithLLMsTxt("Test Site", "", nil))
+	rec := doGet(ds, "/definitely-not-here", "text/markdown")
+	wantStatus(t, rec, http.StatusNotFound)
+	wantHeaderContains(t, rec, "Content-Type", "text/markdown")
+	wantEqual(t, varyHasAccept(rec), true, "Vary: Accept")
+	wantContains(t, rec.Body.String(), "[Home](/)", "[Site map](/sitemap.xml)", "[llms.txt](/llms.txt)")
+}
+
+func assert404DiscoveryLink(t *testing.T, host *UIHost, body, path string, wantLinked bool) {
+	t.Helper()
+	wantEqual(t, strings.Contains(body, "]("+path+")"), wantLinked, "404 links "+path)
+	if wantLinked {
+		wantStatus(t, doGet(host, path, ""), http.StatusOK)
+	}
+}
+
+func TestMarkdown404OnlyLinksMounted(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		opts       []Option
+	}{
+		{name: "neither"},
+		{name: "sitemap", want: "/sitemap.xml", opts: []Option{WithSitemap(SitemapConfig{BaseURL: "https://example.com"})}},
+		{name: "llms", want: "/llms.txt", opts: []Option{WithLLMsTxt("Test Site", "", nil)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := newISOHost(append([]Option{WithPublicLLMMD(), WithMarkdownNegotiation()}, tc.opts...)...)
+			rec := doGet(host, "/missing", "text/markdown")
+			wantStatus(t, rec, http.StatusNotFound)
+			for _, p := range []string{"/sitemap.xml", "/llms.txt"} {
+				assert404DiscoveryLink(t, host, rec.Body.String(), p, p == tc.want)
+			}
+		})
+	}
+}
+
+func TestNotFound_MarkdownNoReflectionGuard(t *testing.T) {
+	rec := doGet(newISOHost(WithMarkdownNegotiation()), "/<script>alert(1)</script>", "text/markdown")
+	wantStatus(t, rec, http.StatusNotFound)
+	wantAbsent(t, rec.Body.String(), "<script>", "alert(1)")
+}
+
+func TestNotFound_MarkdownArmRequiresNegotiationOptIn(t *testing.T) {
+	wantHeaderContains(t, doGet(newISOHost(), "/nope", "text/markdown"), "Content-Type", "text/html")
+}
+
+func TestNotFound_HTMLArmCarriesVary(t *testing.T) {
+	rec := doGet(newISOHost(), "/nope", "text/html")
+	wantStatus(t, rec, http.StatusNotFound)
+	wantEqual(t, varyHasAccept(rec), true, "Vary: Accept")
+	wantContains(t, rec.Body.String(), "404")
+}
+
+func TestNegotiatedPagesCarryVaryAccept(t *testing.T) {
+	ds := newISOHost(WithPublicLLMMD(), WithMarkdownNegotiation())
+	md, htmlRec := doGet(ds, "/", "text/markdown"), doGet(ds, "/", "")
+	wantHeaderContains(t, md, "Content-Type", "text/markdown")
+	wantEqual(t, varyHasAccept(md), true, "markdown Vary: Accept")
+	wantHeaderContains(t, htmlRec, "Content-Type", "text/html")
+	wantEqual(t, varyHasAccept(htmlRec), true, "HTML Vary: Accept")
+}
+
+func TestNonNegotiatedPagesHaveNoVaryAccept(t *testing.T) {
+	wantEqual(t, varyHasAccept(doGet(newISOHost(), "/", "")), false, "non-negotiable Vary: Accept")
+}
+
+func newDefaultSecHost() *UIHost {
+	return newTestHost(map[string]component.Component{"/": htmlComp("home"), "/about": htmlComp("about")})
+}
+
+func TestUIHost_PageLLMIndexDisabledByDefault(t *testing.T) {
+	wantStatus(t, get(newDefaultSecHost(), "/llm-pages.md"), http.StatusNotFound)
+}
+
+func TestUIHost_PageLLMScreenDocDisabledByDefault(t *testing.T) {
+	wantStatus(t, get(newDefaultSecHost(), "/about/llm.md"), http.StatusNotFound)
+}
+
+func TestUIHost_CreateSessionGETRejected(t *testing.T) {
+	wantStatus(t, get(newDefaultSecHost(), "/__gofastr/session"), http.StatusMethodNotAllowed)
+}
+
+func TestUIHost_NotFoundCarriesFrameDenyHeader(t *testing.T) {
+	wantHeader(t, get(newDefaultSecHost(), "/missing-page"), "X-Frame-Options", "DENY")
+}
+
+func TestUIHost_NotFoundCarriesContentSecurityPolicy(t *testing.T) {
+	wantEqual(t, get(newDefaultSecHost(), "/missing-page").Header().Get("Content-Security-Policy") != "", true, "CSP")
+}
+
+func TestUIHost_NotFoundCarriesNoSniffHeader(t *testing.T) {
+	wantHeader(t, get(newDefaultSecHost(), "/missing-page"), "X-Content-Type-Options", "nosniff")
+}
+
+func TestUIHost_PageResponsesCarryNoSniffHeader(t *testing.T) {
+	wantHeader(t, get(newDefaultSecHost(), "/"), "X-Content-Type-Options", "nosniff")
+}
+
+func TestUIHost_PageResponsesCarryReferrerPolicy(t *testing.T) {
+	wantEqual(t, get(newDefaultSecHost(), "/").Header().Get("Referrer-Policy") != "", true, "Referrer-Policy")
+}
+
+func TestUIHost_RuntimeJSCarriesNoSniffHeader(t *testing.T) {
+	wantHeader(t, get(newDefaultSecHost(), "/__gofastr/runtime.js"), "X-Content-Type-Options", "nosniff")
+}
+
+func TestUIHost_ColorSchemeJSCarriesNoSniffHeader(t *testing.T) {
+	wantHeader(t, get(newDefaultSecHost(), "/__gofastr/color-scheme.js"), "X-Content-Type-Options", "nosniff")
+}
+
+func TestUIHost_AppCSSCarriesNoSniffHeader(t *testing.T) {
+	wantHeader(t, get(newDefaultSecHost(), "/__gofastr/app.css"), "X-Content-Type-Options", "nosniff")
+}
+
+func TestUIHost_ActionsJSCarriesNoSniffHeader(t *testing.T) {
+	wantHeader(t, get(newDefaultSecHost(), "/__gofastr/actions.js"), "X-Content-Type-Options", "nosniff")
+}
+
+func TestUIHost_WidgetCatalogRequiresAuth(t *testing.T) {
+	wantStatus(t, get(newDefaultSecHost(), "/__gofastr/widgets"), http.StatusUnauthorized)
+}
+
+func TestUIHost_RuntimeModuleCarriesNoSniffHeader(t *testing.T) {
+	wantHeader(t, get(newDefaultSecHost(), "/__gofastr/runtime/widgets.js"), "X-Content-Type-Options", "nosniff")
+}
+
+func newAgentLinkHost(opts ...Option) *UIHost {
+	base := []Option{WithAgentReady(AgentReadyConfig{AgentCard: &AgentCardConfig{Name: "X", MCPEndpoint: "/mcp"}})}
+	return newTestHost(map[string]component.Component{"/": htmlComp("home")}, append(base, opts...)...)
+}
+
+func TestDiscoveryURLsIgnoreForwardedProto(t *testing.T) {
+	for _, poison := range []string{"https://evil.example/p", "javascript:x"} {
+		t.Run(poison, func(t *testing.T) {
+			host := newAgentLinkHost(WithTrustedProxies("192.0.2.1"))
+			wantAbsent(t, getWithHost(host, "/", "real.example", "X-Forwarded-Proto", poison).Header().Get("Link"), "evil.example", "javascript:")
+			wantAbsent(t, getWithHost(host, "/.well-known/agent-card.json", "real.example", "X-Forwarded-Proto", poison).Body.String(), "evil.example", "javascript:")
+		})
+	}
+	wantContains(t, getWithHost(newAgentLinkHost(), "/", "real.example").Header().Get("Link"), "http://real.example/")
+	pinned := newAgentLinkHost(WithAgentReady(AgentReadyConfig{BaseURL: "https://pinned.example"}))
+	wantAbsent(t, getWithHost(pinned, "/", "real.example", "X-Forwarded-Proto", "https://evil.example/p").Header().Get("Link"), "evil.example", "real.example")
+}
+
+func TestLinkAlternatePathControlBytes(t *testing.T) {
+	host := newTestHost(map[string]component.Component{"/notes/{slug}": &plainComp{}},
+		WithPublicLLMMD(), WithAgentReady(AgentReadyConfig{AgentCard: &AgentCardConfig{Name: "X", MCPEndpoint: "/mcp"}}))
+
+	for _, tc := range []struct{ name, raw string }{{"crlf", "/notes/a%0d%0aX-Injected:%20yes"}, {"nul", "/notes/a%00b"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.raw, nil)
+			req.Host = "real.example"
+			rec := httptest.NewRecorder()
+			host.dispatchPage(rec, req)
+			wantStatus(t, rec, http.StatusOK)
+			link := rec.Header().Get("Link")
+			wantContains(t, link, `rel="alternate"`)
+			wantEqual(t, textsafe.HasControlBytes(link), false, "Link control bytes")
+		})
+	}
+	injRec := getWithHost(host, "/notes/"+url.PathEscape(`x>, <https://evil.test/mcp>; rel="service", </tail`), "real.example")
+	wantStatus(t, injRec, http.StatusOK)
+	wantAbsent(t, injRec.Header().Get("Link"), "<https://evil.test")
+	wantEqual(t, strings.Count(injRec.Header().Get("Link"), `rel="service"`), 1, `rel="service" count`)
+	wantHeaderContains(t, getWithHost(host, "/notes/clean", "real.example"), "Link", "/notes/clean/llm.md")
 }

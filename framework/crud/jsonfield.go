@@ -49,10 +49,6 @@ func marshalJSONColumn(v any) any {
 	return string(raw)
 }
 
-func (ch *CrudHandler) ensureFieldCache() *fieldCacheData {
-	return ch.snapshot()
-}
-
 func (ch *CrudHandler) isJSONColumn(col string) bool {
 	_, ok := ch.snapshot().jsonColumns[col]
 	return ok

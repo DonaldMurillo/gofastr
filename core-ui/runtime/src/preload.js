@@ -1,23 +1,4 @@
 // GoFastr runtime module, route preload (next-page HTML prefetch).
-//
-// Loaded by boot only when the route manifest declares a preload mode on
-// at least one route ("hover" | "visible" | "eager"). Prefetches the
-// destination's partial-nav response into a small TTL side cache that
-// loadPage consults (window.__gofastr._takePrefetched) before fetching,
-// so the eventual click paints without a round-trip.
-//
-// Safety rules (the contract, mirrored by prefetch_e2e_test.go):
-//   - GET-only by construction; the request carries X-Gofastr-Prefetch: 1
-//     so the server can skip session side effects.
-//   - X-Gofastr-Session / X-Gofastr-Invalidate / X-Gofastr-Location on a
-//     prefetch response are IGNORED, no DOM or store writes; a redirect
-//     response is simply not cached. The next real navigation handles
-//     all of those.
-//   - A route that would present as an overlay from the CURRENT page is
-//     never prefetched: overlay HTML never enters any cache.
-//   - invalidate() selectors evict prefetched entries too (core calls
-//     _invalPreload alongside its own cache sweep), and a matching
-//     prefetch still in flight is never stored.
 (function () {
   'use strict';
   const NS = window.__gofastr;
@@ -37,7 +18,6 @@
   };
   // Routes register unprefixed: /es/pricing matches /pricing. A key
   // keeps its query (the click takes the entry by path + search); the
-  // route match reads the path alone.
   const routeFor = (path) => {
     const bare = path.split('?')[0].split('#')[0];
     const u = NS._unlocalize?.(bare) ?? bare;
@@ -57,8 +37,6 @@
 
   // Consulted by loadPage before it fetches. Entries are single-use and
   // TTL-bounded: prefetched-then-first-viewed content has a tighter
-  // freshness bar than back-nav history. An entry also ends with the
-  // session it was rendered for (until), when that comes first.
   NS._takePrefetched = function (path) {
     const e = store.get(path);
     if (!e) return null;
@@ -70,8 +48,6 @@
 
   // Same selector semantics as the screen cache: "*" clears; a selector
   // with "?" is exact; a bare path drops the path and its query variants.
-  // A prefetch still in flight holds the same stale answer, so a match
-  // marks it too and its response is dropped when it lands.
   const hit = (s, k) => {
     // Keys keep the locale prefix; selectors never carry one.
     const u = NS._unlocalize?.(k) ?? k;
@@ -102,7 +78,6 @@
     if (!target || target.noCache) return;
     // Never prefetch a route that would overlay the CURRENT page, the
     // click goes through the intercept module and overlay HTML must not
-    // enter any cache.
     if (target.intercept) {
       const origin = routeFor(location.pathname);
       if (origin && (origin.path === target.intercept.from || (target.intercept.also || []).includes(origin.path))) return;
@@ -110,9 +85,6 @@
     inFlight.add(path);
     // X-Gofastr-Defer (spike/layout-parts): the prefetch fetches the
     // PAGE ONLY — never the parts — but defers it like the eventual
-    // click would, so the entry's deferred regions carry their loading
-    // content and the click applies it instantly and requests the
-    // missing parts beside nothing else.
     const hdrs = {
       'X-Gofastr-Navigate': '1',
       'X-Gofastr-From': location.pathname,
@@ -122,17 +94,12 @@
     if (NS._markup) hdrs['X-Gofastr-Markup'] = NS._markup;
     // The fills negotiation mirrors the click path (the opt-in gate):
     // only a document whose envelope module is loaded — one holding an
-    // outlet or area marker — asks for the envelope, so a prefetched
-    // entry has exactly the shape its click would have fetched.
     if (window.__gofastr._navHooks && window.__gofastr._navHooks.envelope) {
       hdrs['X-Gofastr-Fills'] = '2';
     }
     if (target.deferred && target.deferred.length) hdrs['X-Gofastr-Defer'] = '1';
     // cache:'no-store': the prefetched page shares its URL with the
     // parts the later click fires; Chrome's HTTP-cache write lock
-    // would serialize them (spike/layout-parts).
-    // priority: a hover is about to become a click, so it fetches at the
-    // default; visible and eager prefetches are speculative and yield.
     const init = { headers: hdrs, credentials: 'same-origin', cache: 'no-store' };
     if (!warm) init.priority = 'low';
     NS.fetch(path, init)
@@ -145,7 +112,6 @@
         if (mine && tab !== null && tab !== mine[1]) return null;
         // The navigators' decode: uihost percent-encodes a key holding
         // non-ASCII or % (headers read as Latin-1); a key that does not
-        // decode stays as sent. Raw, it never matched a live slot.
         let layer = r.headers.get('X-Gofastr-Swap') || '';
         try { layer = decodeURIComponent(layer); } catch (_) {}
         // Counted from the headers, so the body's transfer time does
@@ -166,10 +132,6 @@
       })
       // A hover entry's component sheets start now too, so the click
       // that takes it swaps at once instead of waiting on them; a
-      // visible or eager prefetch is no sign of intent, so its sheets
-      // wait for the click. An envelope body holds its page in
-      // <template> fills, which the kernel's scan does not enter, so
-      // each one's content is scanned too.
       .then((e) => {
         if (!e || stale.has(path)) return;
         put(path, e);

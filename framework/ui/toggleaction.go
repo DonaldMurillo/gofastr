@@ -5,8 +5,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -68,10 +66,7 @@ func ToggleAction(cfg ToggleActionConfig) render.HTML {
 	if extra := strings.TrimSpace(buttonClassTokens(tv, cfg.Size) + " fui-toggle-action " + cfg.Class); extra != "" {
 		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": strings.TrimSpace(extra)}}
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	return toggleActionStyle.WrapHTML(headless.ToggleAction(headless.ToggleActionProps{
 		Endpoint:         cfg.Endpoint,
 		Method:           cfg.Method,
@@ -95,53 +90,17 @@ func ToggleAction(cfg ToggleActionConfig) render.HTML {
 }
 
 var toggleActionClasses = headless.Classes{
-	headless.PartRoot:           "fui-button",
-	headless.PartActionIdle:     "fui-toggle-action__label",
-	headless.PartActionDone:     "fui-toggle-action__label",
-	headless.PartIcon:           "fui-toggle-action__icon",
+	headless.PartRoot: "fui-button", headless.PartActionIdle: "fui-toggle-action__label",
+	headless.PartActionDone: "fui-toggle-action__label", headless.PartIcon: "fui-toggle-action__icon",
 	headless.PartVisuallyHidden: "fui-visually-hidden",
 }
 
-var toggleActionStyle = registry.RegisterStyle("ui-toggle-action", func(_ style.Theme) string {
-	return `[data-cui-comp="ui-toggle-action"] {
-  /* Inherits .fui-button base; override only what the toggle flip needs. */
-  position: relative;
-  min-inline-size: var(--cui-action-min-w, auto);
-  transition: background-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
-}
-[data-cui-comp="ui-toggle-action"] .fui-toggle-action__label:not([hidden]) {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-sm, 4px);
-}
-[data-cui-comp="ui-toggle-action"] .fui-toggle-action__icon {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-/* Committed state — the soft secondary surface marks "on" without a
-   status color: success is for outcomes, not for a pressed toggle. */
-[data-cui-comp="ui-toggle-action"][data-state="committed"],
-[data-cui-comp="ui-toggle-action"][data-state="committed"]:hover {
-  background: var(--color-surface-soft, #F4F4F5);
-  color: var(--color-text, #09090B);
-  border-color: var(--color-border, #E4E4E7);
-}
-/* Pending — same look as committed (optimistic) plus a busy cursor
-   while the RPC is in flight. The runtime sets aria-busy without
-   disabling the button so keyboard focus stays put. */
-[data-cui-comp="ui-toggle-action"][data-state="pending"] {
-  cursor: progress;
-  background: var(--color-surface-soft, #F4F4F5);
-  color: var(--color-text, #09090B);
-  border-color: var(--color-border, #E4E4E7);
-}
-/* Roll-back animation: a tiny shake when the server rejects the
-   toggle. Pure CSS, respects prefers-reduced-motion. */
-[data-cui-comp="ui-toggle-action"][data-state="error"] {
-  transition: none;
-  animation: ui-toggle-action-shake var(--duration-slow, 400ms) var(--easing-ease-in-out, ease-in-out);
-}
+var toggleActionStyle = registerStaticStyle("ui-toggle-action", `[data-cui-comp="ui-toggle-action"] { position: relative; min-inline-size: var(--cui-action-min-w, auto); transition: background-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease); }
+[data-cui-comp="ui-toggle-action"] .fui-toggle-action__label:not([hidden]) { display: inline-flex; align-items: center; gap: var(--spacing-sm, 4px); }
+[data-cui-comp="ui-toggle-action"] .fui-toggle-action__icon { display: inline-flex; align-items: center; flex-shrink: 0; }
+[data-cui-comp="ui-toggle-action"][data-state="committed"], [data-cui-comp="ui-toggle-action"][data-state="committed"]:hover { background: var(--color-surface-soft, #F4F4F5); color: var(--color-text, #09090B); border-color: var(--color-border, #E4E4E7); }
+[data-cui-comp="ui-toggle-action"][data-state="pending"] { cursor: progress; background: var(--color-surface-soft, #F4F4F5); color: var(--color-text, #09090B); border-color: var(--color-border, #E4E4E7); }
+[data-cui-comp="ui-toggle-action"][data-state="error"] { transition: none; animation: ui-toggle-action-shake var(--duration-slow, 400ms) var(--easing-ease-in-out, ease-in-out); }
 @keyframes ui-toggle-action-shake {
   0%, 100% { transform: translateX(0); }
   20% { transform: translateX(-4px); }
@@ -149,8 +108,4 @@ var toggleActionStyle = registry.RegisterStyle("ui-toggle-action", func(_ style.
   60% { transform: translateX(-3px); }
   80% { transform: translateX(3px); }
 }
-@media (prefers-reduced-motion: reduce) {
-  [data-cui-comp="ui-toggle-action"][data-state="error"] { animation: none; }
-}
-`
-})
+`+cssReducedMotion(`[data-cui-comp="ui-toggle-action"][data-state="error"] { animation: none; }`))

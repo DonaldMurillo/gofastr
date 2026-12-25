@@ -195,12 +195,7 @@ func (ds *UIHost) ogTitleFallback(ctx context.Context, pageHead string, site []s
 	return shareTag("title", title, titled, keys, siteKeys), titled
 }
 
-func (ds *UIHost) appTitle() string {
-	if ds.App == nil || ds.App.Name == "" {
-		return "GoFastr"
-	}
-	return textsafe.StripInvisible(ds.App.Name)
-}
+func (ds *UIHost) appTitle() string { return textsafe.StripInvisible(ds.appName()) }
 
 // shareTag writes text as the head's og: tag for field, or as its twitter:
 // one when the head has no og: tag. It writes none where the page has that
@@ -304,43 +299,38 @@ func articleMetaOf(ctx context.Context, src component.Component, registered bool
 
 // ownHeadKeys reads the og: and twitter: keys a screen's HeadHTML sets.
 func ownHeadKeys(src component.Component) map[string]bool {
-	h, ok := src.(SEOScreen)
-	if !ok {
-		return nil
+	if h, ok := src.(SEOScreen); ok {
+		return socialKeys(stripInlineScripts(h.HeadHTML()))
 	}
-	return socialKeys(stripInlineScripts(h.HeadHTML()))
+	return nil
+}
+
+func appendMeta(out []string, attr, key, value string) []string {
+	if value == "" {
+		return out
+	}
+	return append(out, fmt.Sprintf(`<meta %s="%s" content="%s">`, attr, key, stdhtml.EscapeString(value)))
+}
+
+func appendSafeMetaURL(out []string, attr, key, raw string) []string {
+	if raw == "" || !isSafeHeadURL(raw) {
+		return out
+	}
+	return appendMeta(out, attr, key, raw)
+}
+
+func appendMetaPairs(out []string, attr string, pairs [][2]string) []string {
+	for _, p := range pairs {
+		out = appendMeta(out, attr, p[0], p[1])
+	}
+	return out
 }
 
 func ogTags(og OG) []string {
-	var out []string
-	if og.Title != "" {
-		out = append(out, fmt.Sprintf(`<meta property="og:title" content="%s">`,
-			stdhtml.EscapeString(og.Title)))
-	}
-	if og.Description != "" {
-		out = append(out, fmt.Sprintf(`<meta property="og:description" content="%s">`,
-			stdhtml.EscapeString(og.Description)))
-	}
-	if og.Image != "" && isSafeHeadURL(og.Image) {
-		out = append(out, fmt.Sprintf(`<meta property="og:image" content="%s">`,
-			stdhtml.EscapeString(og.Image)))
-	}
-	if og.URL != "" && isSafeHeadURL(og.URL) {
-		out = append(out, fmt.Sprintf(`<meta property="og:url" content="%s">`,
-			stdhtml.EscapeString(og.URL)))
-	}
-	if og.Type != "" {
-		out = append(out, fmt.Sprintf(`<meta property="og:type" content="%s">`,
-			stdhtml.EscapeString(og.Type)))
-	}
-	if og.SiteName != "" {
-		out = append(out, fmt.Sprintf(`<meta property="og:site_name" content="%s">`,
-			stdhtml.EscapeString(og.SiteName)))
-	}
-	if og.Locale != "" {
-		out = append(out, fmt.Sprintf(`<meta property="og:locale" content="%s">`,
-			stdhtml.EscapeString(og.Locale)))
-	}
+	out := appendMetaPairs(nil, "property", [][2]string{{"og:title", og.Title}, {"og:description", og.Description}})
+	out = appendSafeMetaURL(out, "property", "og:image", og.Image)
+	out = appendSafeMetaURL(out, "property", "og:url", og.URL)
+	out = appendMetaPairs(out, "property", [][2]string{{"og:type", og.Type}, {"og:site_name", og.SiteName}, {"og:locale", og.Locale}})
 	if og.Article != nil {
 		out = append(out, ogArticleTags(og.Article)...)
 	}
@@ -348,24 +338,13 @@ func ogTags(og OG) []string {
 }
 
 func ogArticleTags(a *OGArticle) []string {
-	var out []string
-	if a.PublishedTime != "" {
-		out = append(out, fmt.Sprintf(`<meta property="article:published_time" content="%s">`,
-			stdhtml.EscapeString(a.PublishedTime)))
-	}
-	if a.ModifiedTime != "" {
-		out = append(out, fmt.Sprintf(`<meta property="article:modified_time" content="%s">`,
-			stdhtml.EscapeString(a.ModifiedTime)))
-	}
-	if a.Author != "" {
-		out = append(out, fmt.Sprintf(`<meta property="article:author" content="%s">`,
-			stdhtml.EscapeString(a.Author)))
-	}
+	out := appendMetaPairs(nil, "property", [][2]string{
+		{"article:published_time", a.PublishedTime},
+		{"article:modified_time", a.ModifiedTime},
+		{"article:author", a.Author},
+	})
 	for _, tag := range a.Tags {
-		if tag != "" {
-			out = append(out, fmt.Sprintf(`<meta property="article:tag" content="%s">`,
-				stdhtml.EscapeString(tag)))
-		}
+		out = appendMeta(out, "property", "article:tag", tag)
 	}
 	return out
 }
@@ -533,26 +512,9 @@ func setsAny(set, keys map[string]bool) bool {
 }
 
 func twitterTags(tc TwitterCard) []string {
-	var out []string
-	if tc.Card != "" {
-		out = append(out, fmt.Sprintf(`<meta name="twitter:card" content="%s">`,
-			stdhtml.EscapeString(tc.Card)))
-	}
-	if tc.Title != "" {
-		out = append(out, fmt.Sprintf(`<meta name="twitter:title" content="%s">`,
-			stdhtml.EscapeString(tc.Title)))
-	}
-	if tc.Description != "" {
-		out = append(out, fmt.Sprintf(`<meta name="twitter:description" content="%s">`,
-			stdhtml.EscapeString(tc.Description)))
-	}
-	if tc.Image != "" && isSafeHeadURL(tc.Image) {
-		out = append(out, fmt.Sprintf(`<meta name="twitter:image" content="%s">`,
-			stdhtml.EscapeString(tc.Image)))
-	}
-	if tc.Site != "" {
-		out = append(out, fmt.Sprintf(`<meta name="twitter:site" content="%s">`,
-			stdhtml.EscapeString(tc.Site)))
-	}
-	return out
+	out := appendMetaPairs(nil, "name", [][2]string{
+		{"twitter:card", tc.Card}, {"twitter:title", tc.Title}, {"twitter:description", tc.Description},
+	})
+	out = appendSafeMetaURL(out, "name", "twitter:image", tc.Image)
+	return appendMeta(out, "name", "twitter:site", tc.Site)
 }

@@ -4,8 +4,6 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -39,15 +37,12 @@ type RepeaterConfig struct {
 }
 
 var repeaterClasses = headless.Classes{
-	headless.PartRoot:           "fui-repeater",
-	headless.PartLabel:          "fui-repeater__label",
-	headless.PartRepeaterItems:  "fui-repeater__items",
-	headless.PartRepeaterItem:   "fui-repeater__item",
-	headless.PartRepeaterFields: "fui-repeater__item-fields",
-	headless.PartActions:        "fui-repeater__item-actions",
-	headless.PartDismiss:        buttonClassTokens(ButtonGhost, ButtonSizeDefault) + " fui-repeater__remove",
-	headless.PartRepeaterAdd:    buttonClassTokens(ButtonSecondary, ButtonSizeDefault) + " fui-repeater__add",
-	headless.PartStatus:         "fui-visually-hidden",
+	headless.PartRoot: "fui-repeater", headless.PartLabel: "fui-repeater__label",
+	headless.PartRepeaterItems: "fui-repeater__items", headless.PartRepeaterItem: "fui-repeater__item",
+	headless.PartRepeaterFields: "fui-repeater__item-fields", headless.PartActions: "fui-repeater__item-actions",
+	headless.PartDismiss:     buttonClassTokens(ButtonGhost, ButtonSizeDefault) + " fui-repeater__remove",
+	headless.PartRepeaterAdd: buttonClassTokens(ButtonSecondary, ButtonSizeDefault) + " fui-repeater__add",
+	headless.PartStatus:      "fui-visually-hidden",
 }
 
 func repeaterFields(item render.HTML) []render.HTML {
@@ -87,10 +82,7 @@ func resolveRepeaterClasses(addIconOnly, removeIconOnly bool) headless.Classes {
 
 // Repeater renders a dynamic list of form fields with add/remove controls.
 func Repeater(cfg RepeaterConfig) render.HTML {
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	id := cfg.ID
 	if id == "" {
 		id = scopedID(cfg.Ctx, "rep", "-items")
@@ -130,25 +122,10 @@ func Repeater(cfg RepeaterConfig) render.HTML {
 	}, resolveRepeaterClasses(cfg.AddIconOnly, cfg.RemoveIconOnly)))
 }
 
-var repeaterStyle = registry.RegisterStyle("ui-repeater", repeaterCSS)
-
-func repeaterCSS(t style.Theme) string {
-	return `[data-cui-comp="ui-repeater"] { display: flex; flex-direction: column; gap: var(--spacing-sm); }
+var repeaterStyle = registerStaticStyle("ui-repeater", `[data-cui-comp="ui-repeater"] { display: flex; flex-direction: column; gap: var(--spacing-sm); }
 [data-cui-comp="ui-repeater"] .fui-repeater__label { font-size: var(--text-sm); font-weight: var(--font-weight-medium); color: var(--color-text); }
 [data-cui-comp="ui-repeater"] .fui-repeater__items { display: flex; flex-direction: column; gap: var(--spacing-md); list-style: none; margin: 0; padding: 0; }
 [data-cui-comp="ui-repeater"] .fui-repeater__item { display: flex; gap: var(--spacing-sm); align-items: flex-end; padding: var(--spacing-sm); border: var(--stroke-thin, 1px) solid var(--color-border); border-radius: var(--radii-md); }
 [data-cui-comp="ui-repeater"] .fui-repeater__item-fields { flex: 1; min-inline-size: 0; display: grid; gap: var(--spacing-sm); }
 [data-cui-comp="ui-repeater"] .fui-repeater__add { align-self: flex-start; }
-/* Scoped copy of the visually-hidden recipe: the status live region
-   must not be seen on a page that loads only this sheet. */
-[data-cui-comp="ui-repeater"] .fui-visually-hidden {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}`
-}
+`+cssVisuallyHidden(`[data-cui-comp="ui-repeater"] .fui-visually-hidden`))

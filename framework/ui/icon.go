@@ -33,10 +33,7 @@ func Icon(name string, cfg IconConfig) render.HTML {
 	if size == "" {
 		size = "20"
 	}
-	cls := "fui-icon"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-icon", cfg.Class)
 
 	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs,
 		"xmlns", "width", "height", "viewBox", "fill", "stroke",

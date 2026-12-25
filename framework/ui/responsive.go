@@ -2,8 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -52,13 +50,17 @@ func Responsive(cfg ResponsiveConfig, desktop, mobile render.HTML) render.HTML {
 	))
 }
 
-var responsiveStyle = registry.RegisterStyle("ui-responsive", responsiveCSS)
-
-func responsiveCSS(_ style.Theme) string {
-	return `
-@media (min-width: 48rem) { .fui-responsive:not(.fui-responsive--stack-below-lg) > .fui-responsive__mobile { display: none !important; } }
-@media (max-width: 47.99rem) { .fui-responsive:not(.fui-responsive--stack-below-lg) > .fui-responsive__desktop { display: none !important; } }
-@media (min-width: 64rem) { .fui-responsive--stack-below-lg > .fui-responsive__mobile { display: none !important; } }
-@media (max-width: 63.99rem) { .fui-responsive--stack-below-lg > .fui-responsive__desktop { display: none !important; } }
-`
+var responsiveStyle = registerStaticStyle("ui-responsive", `
+@media (min-width: 48rem) {
+  .fui-responsive:not(.fui-responsive--stack-below-lg) > .fui-responsive__mobile { display: none !important; }
 }
+@media (max-width: 47.99rem) {
+  .fui-responsive:not(.fui-responsive--stack-below-lg) > .fui-responsive__desktop { display: none !important; }
+}
+@media (min-width: 64rem) {
+  .fui-responsive--stack-below-lg > .fui-responsive__mobile { display: none !important; }
+}
+@media (max-width: 63.99rem) {
+  .fui-responsive--stack-below-lg > .fui-responsive__desktop { display: none !important; }
+}
+`)

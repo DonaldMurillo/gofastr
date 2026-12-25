@@ -261,10 +261,7 @@ func DataTableRows(cfg DataTableConfig, columns []Column, rows []Row) render.HTM
 	if len(columns) == 0 {
 		panic("ui: DataTable requires at least one Column")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	for _, c := range columns {
 		if c.Key == "" {
 			panic("ui: DataTable Column requires Key")

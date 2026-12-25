@@ -53,10 +53,8 @@ type FormRepeaterConfig struct {
 }
 
 var formRepeaterClasses = headless.Classes{
-	headless.PartRoot:           "fui-form-repeater",
-	headless.PartLabel:          "fui-visually-hidden",
-	headless.PartRepeaterItems:  "fui-form-repeater__items",
-	headless.PartRepeaterItem:   "fui-form-repeater__item",
+	headless.PartRoot: "fui-form-repeater", headless.PartLabel: "fui-visually-hidden",
+	headless.PartRepeaterItems: "fui-form-repeater__items", headless.PartRepeaterItem: "fui-form-repeater__item",
 	headless.PartRepeaterFields: "fui-form-repeater__item-fields",
 	headless.PartActions:        "fui-form-repeater__item-actions",
 	headless.PartDismiss:        buttonClassTokens(ButtonDanger, ButtonSizeDefault) + " fui-form-repeater__remove",
@@ -70,10 +68,7 @@ func FormRepeater(cfg FormRepeaterConfig) render.HTML {
 	if cfg.Name == "" {
 		panic("ui: FormRepeater requires Name")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	if cfg.MaxItems > 0 && cfg.MinItems > cfg.MaxItems {
 		panic("ui: FormRepeater MinItems (" + strconv.Itoa(cfg.MinItems) +
 			") must not exceed MaxItems (" + strconv.Itoa(cfg.MaxItems) + ")")
@@ -178,10 +173,7 @@ type RepeaterAddButtonConfig struct {
 // headless-collections' add action so callers can place it anywhere inside
 // a FormRepeater or Repeater (for example, in Header).
 func RepeaterAddButton(cfg RepeaterAddButtonConfig) render.HTML {
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	label := cfg.Label
 	if label == "" {
 		label = StringsFor(ctx).RepeaterAdd
@@ -246,10 +238,7 @@ type RepeaterRemoveButtonConfig struct {
 // headless-collections' remove action for row Index so callers can place
 // it anywhere inside a repeater row.
 func RepeaterRemoveButton(cfg RepeaterRemoveButtonConfig) render.HTML {
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	v := cfg.Variant
 	if v == "" {
 		v = ButtonGhost
@@ -292,48 +281,11 @@ func RepeaterRemoveButton(cfg RepeaterRemoveButtonConfig) render.HTML {
 }
 
 func formRepeaterCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-form-repeater"] {
-  display: grid;
-  gap: var(--spacing-md);
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__items {
-  display: grid;
-  gap: var(--spacing-md);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item {
-  display: grid;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-md);
-  border: var(--stroke-thin, 1px) solid var(--color-border);
-  border-radius: var(--radii-md);
-  background: var(--color-surface);
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item-fields {
-  display: grid;
-  gap: var(--spacing-sm);
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__add {
-  justify-self: start;
-}
-/* Scoped copy of the visually-hidden recipe: the group label and the
-   status live region must not be seen on a page that loads only this
-   sheet. */
-[data-cui-comp="ui-form-repeater"] .fui-visually-hidden {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-`
+	return `[data-cui-comp="ui-form-repeater"] { display: grid; gap: var(--spacing-md); }
+[data-cui-comp="ui-form-repeater"] .fui-form-repeater__items { display: grid; gap: var(--spacing-md); list-style: none; margin: 0; padding: 0; }
+[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item { display: grid; gap: var(--spacing-sm); padding: var(--spacing-md); border: var(--stroke-thin, 1px) solid var(--color-border); border-radius: var(--radii-md); background: var(--color-surface); }
+[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item-fields { display: grid; gap: var(--spacing-sm); }
+[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item-actions { display: flex; justify-content: flex-end; }
+[data-cui-comp="ui-form-repeater"] .fui-form-repeater__add { justify-self: start; }
+` + cssVisuallyHidden(`[data-cui-comp="ui-form-repeater"] .fui-visually-hidden`)
 }

@@ -1,0 +1,1356 @@
+package uihost
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+
+	xhtml "golang.org/x/net/html"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
+	"github.com/DonaldMurillo/gofastr/core-ui/component"
+	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	"github.com/DonaldMurillo/gofastr/core-ui/store"
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
+	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
+	_ "github.com/DonaldMurillo/gofastr/framework/ui" // registers confirm dialog template
+)
+
+// Preserved cross-worker fixtures and shared page/head/seed helpers.
+
+type seoTestComp struct{ headHTML string }
+
+func (*seoTestComp) Render() render.HTML { return render.Text("SEO page") }
+func (c *seoTestComp) HeadHTML() string  { return c.headHTML }
+
+func serveHomeWithComp(t *testing.T, name string, comp component.Component, opts ...Option) string {
+	t.Helper()
+	a := app.NewApp(name)
+	a.SetDefaultLayout(bareLayout("main"))
+	a.RegisterScreen(app.NewScreen("/", comp).WithTitle("Home"), nil)
+	return get(New(a, opts...), "/").Body.String()
+}
+
+func serveHomeWithOpts(t *testing.T, name string, opts ...Option) string {
+	t.Helper()
+	return serveHomeWithComp(t, name, htmlComp("<h1>Home Page</h1>"), opts...)
+}
+
+var testCompany = store.New("uihosttest").String("company", "DefaultCo").Global()
+
+type drawsMissing struct{ component.ContextOnly }
+
+func (drawsMissing) RenderCtx(ctx context.Context) render.HTML {
+	app.SetStatus(ctx, http.StatusNotFound)
+	return `<p>no such record</p>`
+}
+
+func newRecoverApp() *app.App {
+	a := app.NewApp("recoverapp")
+	a.SetDefaultLayout(bareLayout("main"))
+	return a
+}
+
+func mintEmbedGrant(t *testing.T, ds *UIHost, eh *fembed.Host, surface, origin string) string {
+	t.Helper()
+	nonce, err := eh.MintNonce(context.Background(), surface, "user-7", origin, nil)
+	if err != nil {
+		t.Fatalf("MintNonce: %v", err)
+	}
+	payload, _ := json.Marshal(map[string]string{"token": nonce, "origin": origin})
+	exRec := serveBody(ds, http.MethodPost, "/__gofastr/embed-exchange", string(payload))
+	wantStatus(t, exRec, http.StatusOK)
+	var out struct {
+		Grant string `json:"grant"`
+	}
+	if err := json.Unmarshal(exRec.Body.Bytes(), &out); err != nil || out.Grant == "" {
+		t.Fatalf("decode grant: %v, %+v", err, out)
+	}
+	return out.Grant
+}
+
+// Chrome markers, confirm dialog template, and first-load script/meta contract.
+
+func TestReplaceChromeMarker_Present(t *testing.T) {
+	wantContains(t, replaceChromeMarker("<body>hi</body>", "</body>", "<x></x></body>", "test"), "<x></x></body>")
+}
+
+func TestReplaceChromeMarker_MissingWarns(t *testing.T) {
+	logs := captureLogs(t)
+	const page = "<html>no body close</html>"
+	wantEqual(t, replaceChromeMarker(page, "</body>", "INJECT</body>", "test chrome"), page, "unchanged page")
+	wantContains(t, logs.String(), "missing a structural marker")
+}
+
+func TestPageCarriesConfirmDialog(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/": htmlComp("<p>home</p>")})
+	body := get(ds, "/").Body.String()
+	const open = `<template data-cui-confirm-dialog=""><dialog`
+	wantEqual(t, strings.Count(body, open), 1, "confirm dialog template count")
+	at := strings.Index(body, open)
+	if at < strings.Index(body, "<body") || at > strings.LastIndex(body, "</body>") {
+		t.Fatalf("confirm template not inside body")
+	}
+	tpl, _, ok := strings.Cut(body[at:], "</template>")
+	if !ok {
+		t.Fatalf("confirm template never closes")
+	}
+	for _, part := range []string{"title", "message", "cancel", "accept", "accept-danger"} {
+		wantContains(t, tpl, `data-cui-confirm-part="`+part+`"`)
+	}
+	head, _, _ := strings.Cut(body, "</head>")
+	wantContains(t, head, "ui-confirm-dialog")
+}
+
+var firstLoadScriptRe = regexp.MustCompile(`<script\b[^>]*>`)
+
+func checkFirstLoadScriptTag(t *testing.T, tag string, pos, headEnd int) (isSrc, blockedInHead bool) {
+	t.Helper()
+	if !strings.Contains(tag, " src=") {
+		return false, false
+	}
+	if strings.Contains(tag, "/__gofastr/color-scheme.js") {
+		if pos > headEnd {
+			t.Errorf("color-scheme bootstrap left <head>: %s", tag)
+		}
+		return true, false
+	}
+	if !strings.Contains(tag, " defer") && !strings.Contains(tag, " async") {
+		t.Errorf("script blocks parser: %s", tag)
+		return true, pos < headEnd
+	}
+	return true, false
+}
+
+func TestOnlyColorSchemeScriptBlocks(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/": htmlComp("<h1>Home</h1>")})
+	if err := ds.RegisterExternalScript("/plug.js"); err != nil {
+		t.Fatal(err)
+	}
+	page := get(ds, "/").Body.String()
+	headEnd := strings.Index(page, "</head>")
+	if headEnd < 0 {
+		t.Fatal("no </head> in page")
+	}
+	srcTags, blockingInHead := 0, 0
+	for _, loc := range firstLoadScriptRe.FindAllStringIndex(page, -1) {
+		isSrc, blocked := checkFirstLoadScriptTag(t, page[loc[0]:loc[1]], loc[0], headEnd)
+		if isSrc {
+			srcTags++
+		}
+		if blocked {
+			blockingInHead++
+		}
+	}
+	if srcTags < 3 {
+		t.Fatalf("found %d script tags, want >=3", srcTags)
+	}
+	wantEqual(t, blockingInHead, 0, "blocking head scripts")
+}
+
+func TestModulePreloadsAreLowPriority(t *testing.T) {
+	links := runtimeModulePreloadLinks(`<div data-cui-reveal></div><div data-cui-poll="5s"></div>`)
+	n := strings.Count(links, `rel="preload"`)
+	if n == 0 {
+		t.Fatal("no preload links for module markers")
+	}
+	wantEqual(t, strings.Count(links, `fetchpriority="low"`), n, "low-priority preload count")
+}
+
+func TestHostScriptsCloseHead(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/": htmlComp("<h1>Home</h1>")})
+	if err := ds.RegisterExternalScript("/plug.js"); err != nil {
+		t.Fatal(err)
+	}
+	page := get(ds, "/").Body.String()
+	headEnd, bodyStart := strings.Index(page, "</head>"), strings.Index(page, "<body")
+	if headEnd < 0 || bodyStart < 0 {
+		t.Fatal("missing </head> or <body>")
+	}
+	for _, src := range []string{"/__gofastr/runtime.js", "/plug.js"} {
+		i := strings.Index(page, `src="`+src)
+		if i < 0 || i > headEnd {
+			t.Errorf("%s not emitted inside <head> (idx=%d headEnd=%d)", src, i, headEnd)
+		}
+	}
+	for _, tag := range firstLoadScriptRe.FindAllString(page[bodyStart:], -1) {
+		wantAbsent(t, tag, " src=")
+	}
+}
+
+func TestManifestFetchClosesScriptRail(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/": htmlComp("home")})
+	wantStatus(t, get(ds, "/__gofastr/manifest.js"), http.StatusOK)
+	if err := ds.RegisterExternalScript("/late.js"); err == nil {
+		t.Fatal("script registered after manifest.js was accepted")
+	}
+}
+
+func TestColorSchemeMetaIsStatic(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/": htmlComp("home")})
+	page := get(ds, "/").Body.String()
+	wantContains(t, page, "<head>"+colorSchemeMeta+"<script")
+	wantEqual(t, strings.Count(page, `<meta name="color-scheme"`), 1, "color-scheme meta count")
+}
+
+func TestPagesCarryTheTextScaleMeta(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/": htmlComp("home")})
+	pages := map[string]string{
+		"page":           get(ds, "/").Body.String(),
+		"document shell": ds.documentShell(context.Background(), "/", "t", "<main></main>"),
+	}
+	for name, page := range pages {
+		wantEqual(t, strings.Count(page, `name="text-scale"`), 1, name+" text-scale count")
+		wantContains(t, page, `content="scale"`)
+	}
+}
+
+// Head injection, typed head helpers, SEOScreen, single description, and head scrubbing.
+
+func TestWithHeadHTML(t *testing.T) {
+	page := serveHomeWithOpts(t, "HeadTest",
+		WithHeadHTML(`<link rel="icon" href="/static/favicon.ico"><meta name="theme-color" content="#f7f5ee">`))
+	wantHeadContains(t, page, `<link rel="icon" href="/static/favicon.ico">`, `<meta name="theme-color" content="#f7f5ee">`)
+	headClose, bodyOpen, iconAt := strings.Index(page, "</head>"), strings.Index(page, "<body"), strings.Index(page, `<link rel="icon"`)
+	if iconAt >= headClose || iconAt >= bodyOpen {
+		t.Errorf("head HTML after </head> or <body>; iconAt=%d headClose=%d bodyOpen=%d", iconAt, headClose, bodyOpen)
+	}
+}
+
+func TestWithHeadHTMLNotInjectedByDefault(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/": htmlComp("home")})
+	wantHeadAbsent(t, get(ds, "/").Body.String(), `<link rel="icon"`, `theme-color`)
+}
+
+func TestWithFavicon(t *testing.T) {
+	wantHeadContains(t, serveHomeWithOpts(t, "FaviconTest", WithFavicon("/static/favicon.ico")),
+		`<link rel="icon" href="/static/favicon.ico">`)
+}
+
+func TestWithThemeColor(t *testing.T) {
+	wantHeadContains(t, serveHomeWithOpts(t, "ThemeColorTest", WithThemeColor("#f7f5ee")),
+		`<meta name="theme-color" content="#f7f5ee">`)
+}
+
+func TestWithDescription(t *testing.T) {
+	wantHeadContains(t, serveHomeWithOpts(t, "DescTest", WithDescription("A test site for head injection")),
+		`<meta name="description" content="A test site for head injection">`)
+}
+
+func TestWithOpenGraph(t *testing.T) {
+	page := serveHomeWithOpts(t, "OGTest", WithOpenGraph(OG{
+		Title: "My Site", Description: "Best site ever",
+		Image: "https://example.com/og.png", URL: "https://example.com", Type: "website",
+	}))
+	wantHeadContains(t, page,
+		`<meta property="og:title" content="Home — OGTest">`,
+		`<meta property="og:description" content="Best site ever">`,
+		`<meta property="og:image" content="https://example.com/og.png">`,
+		`<meta property="og:url" content="https://example.com">`,
+		`<meta property="og:type" content="website">`,
+	)
+}
+
+func TestWithTwitterCard(t *testing.T) {
+	page := serveHomeWithOpts(t, "TwitterTest", WithTwitterCard(TwitterCard{
+		Card: "summary_large_image", Title: "My Site", Description: "Best site", Image: "https://example.com/card.png",
+	}))
+	wantHeadContains(t, page,
+		`<meta name="twitter:card" content="summary_large_image">`,
+		`<meta name="twitter:title" content="Home — TwitterTest">`,
+		`<meta name="twitter:description" content="Best site">`,
+		`<meta name="twitter:image" content="https://example.com/card.png">`,
+	)
+}
+
+func TestWithCanonicalURL(t *testing.T) {
+	wantHeadContains(t, serveHomeWithOpts(t, "CanonicalTest", WithCanonicalURL("https://example.com/page")),
+		`<link rel="canonical" href="https://example.com/page">`)
+}
+
+func TestWithPreconnect(t *testing.T) {
+	page := serveHomeWithOpts(t, "PreconnectTest", WithPreconnect("https://fonts.googleapis.com", "https://fonts.gstatic.com"))
+	wantHeadContains(t, page,
+		`<link rel="preconnect" href="https://fonts.googleapis.com">`,
+		`<link rel="preconnect" href="https://fonts.gstatic.com">`,
+	)
+}
+
+func TestSEOScreenOverride(t *testing.T) {
+	a := app.NewApp("SEOTest")
+	a.SetDefaultLayout(bareLayout("main"))
+	a.RegisterScreen(app.NewScreen("/about", &seoTestComp{
+		headHTML: `<meta name="description" content="Per-screen SEO"><meta property="og:title" content="Custom OG Title">`,
+	}).WithTitle("About"), nil)
+	wantHeadContains(t, get(New(a), "/about").Body.String(),
+		`<meta name="description" content="Per-screen SEO">`,
+		`<meta property="og:title" content="Custom OG Title">`,
+	)
+}
+
+func TestSEOScreenPlusGlobalHead(t *testing.T) {
+	a := app.NewApp("CombinedTest")
+	a.SetDefaultLayout(bareLayout("main"))
+	a.RegisterScreen(app.NewScreen("/about", &seoTestComp{headHTML: `<meta property="og:title" content="Screen OG">`}).WithTitle("About"), nil)
+	a.RegisterScreen(app.NewScreen("/", htmlComp("home")).WithTitle("Home"), nil)
+	host := New(a, WithFavicon("/favicon.ico"))
+
+	wantHeadContains(t, get(host, "/about").Body.String(), `<link rel="icon" href="/favicon.ico">`, `<meta property="og:title" content="Screen OG">`)
+	home := get(host, "/").Body.String()
+	wantHeadContains(t, home, `<link rel="icon" href="/favicon.ico">`)
+	wantHeadAbsent(t, home, `Screen OG`)
+}
+
+func TestSEOScreenNoOverride(t *testing.T) {
+	page := serveHomeWithOpts(t, "NoSEOTest", WithFavicon("/favicon.ico"))
+	wantHeadContains(t, page, `<link rel="icon" href="/favicon.ico">`)
+	wantHeadAbsent(t, page, `og:title`)
+}
+
+func TestAllTypedHelpersCombined(t *testing.T) {
+	page := serveHomeWithOpts(t, "AllHelpers",
+		WithFavicon("/favicon.ico"), WithThemeColor("#0f0"), WithDescription("All helpers test"),
+		WithOpenGraph(OG{Title: "OG Title", URL: "https://example.com"}),
+		WithTwitterCard(TwitterCard{Card: "summary", Title: "Twitter Title"}),
+		WithCanonicalURL("https://example.com/"), WithPreconnect("https://cdn.example.com"),
+	)
+	wantHeadContains(t, page,
+		`<link rel="icon" href="/favicon.ico">`, `<meta name="theme-color" content="#0f0">`,
+		`<meta name="description" content="All helpers test">`, `<meta property="og:title" content="Home — AllHelpers">`,
+		`<meta name="twitter:card" content="summary">`, `<link rel="canonical" href="https://example.com/">`,
+		`<link rel="preconnect" href="https://cdn.example.com">`,
+	)
+	headClose := strings.Index(page, "</head>")
+	norm := strings.ReplaceAll(page[:headClose], ` data-cui-page-meta=""`, "")
+	wantContains(t, norm, `<link rel="icon"`, `<meta name="theme-color"`, `<meta property="og:title"`, `<link rel="canonical"`)
+}
+
+func TestTypedHelpersEscapeAttrs(t *testing.T) {
+	page := serveHomeWithOpts(t, "EscapeTest", WithDescription(`<script>alert("xss")</script>`))
+	wantHeadAbsent(t, page, `<script>alert("xss")</script>`)
+	wantHeadContains(t, page, `&lt;script&gt;`)
+}
+
+func TestRenderStaticPageIncludesHeadTags(t *testing.T) {
+	a := app.NewApp("StaticHeadTest")
+	a.SetDefaultLayout(bareLayout("main"))
+	a.RegisterScreen(app.NewScreen("/", htmlComp("home")).WithTitle("Home"), nil)
+	page, err := New(a, WithFavicon("/favicon.ico"), WithDescription("Static export head tags")).RenderStaticPage(context.Background(), "/")
+	if err != nil {
+		t.Fatalf("RenderStaticPage: %v", err)
+	}
+	wantHeadContains(t, page, `<link rel="icon" href="/favicon.ico">`, `<meta name="description" content="Static export head tags">`)
+	wantHeadAbsent(t, page, `data-sse`)
+}
+
+func TestPartialCarriesInertPageMetadata(t *testing.T) {
+	a := app.NewApp("SEO")
+	host := New(a)
+	comp := &seoTestComp{headHTML: `<link rel="alternate" hreflang="es" href="/es"><script>alert(1)</script>`}
+	a.RegisterScreen(app.NewScreen("/en", comp), nil)
+	res := app.RenderResult{HTML: render.Text("Page"), Component: comp, SwapLayer: "l:site", Fills: []app.Fill{{Addr: "l:site~header", HTML: render.Text("Header")}}}
+	req := httptest.NewRequest(http.MethodGet, "/en", nil)
+	req.Header.Set("X-Gofastr-Fills", "2")
+	rec := httptest.NewRecorder()
+	host.writePartialResult(rec, req, context.Background(), "/en", res, nil, 0)
+	body := rec.Body.String()
+	wantContains(t, body, "data-cui-page-head=", "data-cui-page-meta=")
+	wantAbsent(t, body, "<link ", "alert(1)")
+}
+
+func metaDescContent(n *xhtml.Node) (string, bool) {
+	if n.Type != xhtml.ElementNode || n.Data != "meta" {
+		return "", false
+	}
+	var name, content string
+	for _, a := range n.Attr {
+		switch a.Key {
+		case "name":
+			name = a.Val
+		case "content":
+			content = a.Val
+		}
+	}
+	return content, strings.EqualFold(strings.TrimSpace(name), "description")
+}
+
+func descriptionContents(t *testing.T, page string) []string {
+	t.Helper()
+	doc, err := xhtml.Parse(strings.NewReader(page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	var walk func(*xhtml.Node)
+	walk = func(n *xhtml.Node) {
+		if content, ok := metaDescContent(n); ok {
+			out = append(out, content)
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	return out
+}
+
+type describedHeadComp struct{ tkDesc }
+
+func (*describedHeadComp) HeadHTML() string {
+	return `<meta name="description" content="From HeadHTML"><meta name="author" content="kept">`
+}
+
+func TestOneDescriptionPerPage(t *testing.T) {
+	silent := htmlComp("<p>silent</p>")
+	described := tkDesc{htmlComp: htmlComp("<p>described</p>"), desc: "Welcome to the test site"}
+	cases := []struct {
+		name string
+		comp component.Component
+		opts []Option
+		want string
+	}{
+		{"site only", silent, nil, "Global site description"},
+		{"screen describer", described, nil, "Welcome to the test site"},
+		{"screen head html", &seoTestComp{headHTML: `<meta name="description" content="From HeadHTML">`}, nil, "From HeadHTML"},
+		{"host head html", silent, []Option{WithHeadHTML(`<meta name="description" content="From WithHeadHTML">`)}, "From WithHeadHTML"},
+		{"commented tag is no description", &seoTestComp{headHTML: `<!-- <meta name="description" content="example"> -->`}, nil, "Global site description"},
+		{"typed over screen head html", &describedHeadComp{described}, nil, "Welcome to the test site"},
+		{"gt in a site tag", silent, []Option{WithHeadHTML(`<meta name="description" content="a > b">`)}, "a > b"},
+		{"screen over gt in host head html", described, []Option{WithHeadHTML(`<meta name="description" content="a > b"><meta name="author" content="kept">`)}, "Welcome to the test site"},
+		{"character reference in the name", &seoTestComp{headHTML: `<meta name="descr&#105;ption" content="By reference">`}, nil, "By reference"},
+		{"first of two in screen head html", &seoTestComp{headHTML: `<meta name="description" content="First"><meta name="description" content="Second">`}, nil, "First"},
+		{"screen over host head html", described, []Option{WithHeadHTML(`<meta name="description" content="From WithHeadHTML"><meta name="author" content="kept">`)}, "Welcome to the test site"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := app.NewApp("Test App")
+			a.Register("/", tc.comp, nil)
+			opts := append([]Option{WithDescription("Global site description")}, tc.opts...)
+			body := get(New(a, opts...), "/").Body.String()
+			if got := descriptionContents(t, body); len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("descriptions = %q, want [%q]", got, tc.want)
+			}
+			if strings.Contains(tc.name, " over ") {
+				wantContains(t, body, `content="kept"`)
+			}
+		})
+	}
+}
+
+func renderPartialDirect(comp component.Component, opts ...Option) string {
+	a := app.NewApp("Test App")
+	a.Register("/", comp, nil)
+	host := New(a, opts...)
+	rec := httptest.NewRecorder()
+	host.writePartialResult(rec, httptest.NewRequest(http.MethodGet, "/", nil), context.Background(), "/", app.RenderResult{HTML: render.Text("Page"), Component: comp}, nil, 0)
+	return rec.Body.String()
+}
+
+func TestPartialCarriesSiteDescription(t *testing.T) {
+	wantContains(t, renderPartialDirect(htmlComp("silent"), WithDescription("Global site description")),
+		"data-cui-page-head=", "Global site description")
+}
+
+func TestPartialCarriesHostHeadDescription(t *testing.T) {
+	wantContains(t, renderPartialDirect(htmlComp("silent"), WithHeadHTML(`<meta name="description" content="From WithHeadHTML">`)),
+		"From WithHeadHTML")
+}
+
+func TestStrictTakesHostHeadDescription(t *testing.T) {
+	for _, tc := range []struct {
+		head string
+		want bool
+	}{
+		{`<meta name="description" content="From WithHeadHTML">`, false},
+		{`<meta name="description" content="  ">`, true},
+		{`<meta name="description">`, true},
+	} {
+		ds := New(app.NewApp("Test App"), WithHeadHTML(tc.head))
+		got := false
+		for _, f := range ds.strictSiteFindings() {
+			got = got || f.check == strictCheckSiteDescription
+		}
+		wantEqual(t, got, tc.want, tc.head)
+	}
+}
+
+func assertHeadScrubKeepsOut(t *testing.T, payload, forbidden, why string) {
+	t.Helper()
+	for _, sink := range []struct{ name, page string }{
+		{"WithHeadHTML", serveHomeWithComp(t, "HeadSec", htmlComp("home"), WithHeadHTML(payload))},
+		{"SEOScreen.HeadHTML", serveHomeWithComp(t, "ScreenHeadSec", tkHead{htmlComp: htmlComp("home"), head: payload})},
+		{"stripInlineScripts", stripInlineScripts(payload)},
+	} {
+		if strings.Contains(strings.ToLower(sink.page), strings.ToLower(forbidden)) {
+			t.Errorf("SECURITY: [uihost] %s emitted %q for %q: %s", sink.name, forbidden, payload, why)
+		}
+	}
+}
+
+func TestHeadScrubReadsRealAttributesOnly(t *testing.T) {
+	for _, tc := range []struct{ name, payload, forbidden string }{
+		{"preload-hidden-behind-fake-rel", `<link data-note=" rel=icon href='' " rel="preload" as="image" href="/hero.jpg">`, `rel="preload"`},
+		{"preload-hidden-single-quotes", `<link data-note=' rel=icon ' rel='preload' href='/a.js'>`, `rel='preload'`},
+		{"modulepreload-uppercase", `<link data-x=" rel=icon " REL="ModulePreload" href="/m.js">`, `modulepreload`},
+		{"unsafe-href-behind-fake-href", `<link data-n=" href='' " rel="stylesheet" href="javascript:alert(1)">`, `javascript:`},
+		{"handler-after-closing-quote", `<link rel="stylesheet"onload="alert(1)" href="/a.css">`, `onload=`},
+		{"handler-after-single-quote", `<meta name='x'onfocus='alert(1)'>`, `onfocus=`},
+		{"autofocus-after-closing-quote", `<meta name="x"autofocus>`, `autofocus`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertHeadScrubKeepsOut(t, tc.payload, tc.forbidden, "spoofed attribute slipped past")
+		})
+	}
+}
+
+func TestHeadScrubKeepsSafeLinks(t *testing.T) {
+	for _, keep := range []string{
+		`<link rel="icon" href="/favicon.png">`,
+		`<link data-note="rel=preload" rel="stylesheet" href="/a.css">`,
+		`<link rel="alternate" hreflang="es" href="https://example.com/es/">`,
+		`<link rel="manifest" href="/app.webmanifest">`,
+	} {
+		wantEqual(t, stripInlineScripts(keep), keep, "safe link")
+	}
+}
+
+func TestHeadScrubDoesNotReassembleTags(t *testing.T) {
+	for _, tc := range []struct{ name, payload, forbidden string }{
+		{"script-split-by-script", `<scr<script></script>ipt>alert(1)</scr<script></script>ipt>`, `<script>alert(1)</script>`},
+		{"script-split-by-svg", `<scr<svg/>ipt>alert(1)</scr<svg/>ipt>`, `<script>alert(1)</script>`},
+		{"script-split-by-img", `<scr<img src=x>ipt>alert(1)</script>`, `<script>alert(1)`},
+		{"meta-refresh-split-by-autofocus", `<meta http-equiv="ref/autofocusresh" content="0;url=https://evil.example">`, `http-equiv="refresh"`},
+		{"handler-split-by-autofocus", `<input/o/autofocusnfocus=alert(1)>`, `onfocus=`},
+		{"iframe-split-by-style", `<if<style></style>rame src=https://evil.example></iframe>`, `<iframe`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertHeadScrubKeepsOut(t, tc.payload, tc.forbidden, "inner removal reassembled outer tag")
+		})
+	}
+}
+
+func nestedRefresh(depth int) string {
+	m := `<meta http-equiv="ref/autofocusresh" content="0;url=https://evil.example">`
+	for range depth {
+		m = strings.Replace(m, "/autofocus", "/auto/autofocusfocus", 1)
+	}
+	return m
+}
+
+func TestHeadScrubFailsClosedAtPassCap(t *testing.T) {
+	deep := nestedRefresh(headScrubMaxPasses+4) + `<meta name="description" content="kept?">`
+	wantEqual(t, stripInlineScripts(deep), "", "past pass cap")
+	wantAbsent(t, serveHomeWithComp(t, "HeadSec", htmlComp("home"), WithHeadHTML(deep)), "kept?", "evil.example")
+	wantAbsent(t, stripInlineScripts(nestedRefresh(2)), "refresh")
+	const honest = `<meta name="description" content="Plain page"><link rel="canonical" href="https://example.com/x"><meta property="og:title" content="X">`
+	wantEqual(t, stripInlineScripts(honest), honest, "honest head HTML")
+}
+
+// Live-session no-store, PageHandler status & param dispatch, and RenderAlt meta isolation.
+
+func TestPageLiveSessionNoStore(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/plain": htmlComp("plain")})
+	sess := ds.CreateSession()
+	w := serveReq(ds, withSessionCookies(httptest.NewRequest(http.MethodGet, "/plain", nil), sess.Token))
+	wantStatus(t, w, http.StatusOK)
+	wantContains(t, w.Body.String(), sess.ID)
+	wantHeaderContains(t, w, "Cache-Control", "no-store")
+}
+
+func TestScreenStatusCodeOverridesOK(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{
+		"/gone": tkStatus{htmlComp: htmlComp("<p>no such thing</p>"), code: http.StatusNotFound},
+	})
+	rec := get(ds, "/gone")
+	wantStatus(t, rec, http.StatusNotFound)
+	wantContains(t, rec.Body.String(), "no such thing")
+}
+
+func TestScreenWithoutStatusCodeStays200(t *testing.T) {
+	wantStatus(t, get(newTestHost(map[string]component.Component{"/ok": htmlComp("ok")}), "/ok"), http.StatusOK)
+}
+
+func TestPageHandlerRendersScreenAtForeignPath(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/dash": htmlComp("<p>Home</p>")})
+	rec := httptest.NewRecorder()
+	ds.PageHandler("/dash")(rec, httptest.NewRequest(http.MethodGet, "/elsewhere/", nil))
+	wantStatus(t, rec, http.StatusOK)
+	wantContains(t, rec.Body.String(), "Home")
+}
+
+type paramIDComp struct{ id string }
+
+func (c *paramIDComp) SetParams(m map[string]string) { c.id = m["id"] }
+func (c *paramIDComp) Render() render.HTML           { return render.HTML("<p>" + c.id + "</p>") }
+
+func checkPageHandlerParamCapture(t *testing.T, pattern string) {
+	t.Helper()
+	ds := newTestHost(map[string]component.Component{"/thing/{id}": &paramIDComp{}})
+	rec := httptest.NewRecorder()
+	ds.PageHandler(pattern)(rec, httptest.NewRequest(http.MethodGet, "/thing/42", nil))
+	wantStatus(t, rec, http.StatusOK)
+	wantContains(t, rec.Body.String(), ">42<")
+}
+
+func TestPageHandlerKeepsDynamicRequestPath(t *testing.T) {
+	checkPageHandlerParamCapture(t, "/thing/{id}")
+}
+
+func TestPageHandlerKeepsColonParamPath(t *testing.T) {
+	checkPageHandlerParamCapture(t, "/thing/:id")
+}
+
+func TestPageRenderHasIDScope(t *testing.T) {
+	comp := fnComp(func(ctx context.Context) render.HTML {
+		return render.HTML("<p>" + render.UniqueID(ctx, "features") + "|" + render.UniqueID(ctx, "features") + "</p>")
+	})
+	rec := httptest.NewRecorder()
+	newTestHost(map[string]component.Component{"/ids": comp}).PageHandler("/ids")(rec, httptest.NewRequest(http.MethodGet, "/ids", nil))
+	wantContains(t, rec.Body.String(), "<p>features|features-2</p>")
+}
+
+func TestPageHandlerForcesLiteralBracePath(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/reports/rev{1}": htmlComp("<p>Home</p>")})
+	rec := httptest.NewRecorder()
+	ds.PageHandler("/reports/rev{1}")(rec, httptest.NewRequest(http.MethodGet, "/elsewhere/", nil))
+	wantStatus(t, rec, http.StatusOK)
+	wantContains(t, rec.Body.String(), "Home")
+}
+
+type guardedMetaComp struct{ kind app.ScreenType }
+
+func (guardedMetaComp) Render() render.HTML                      { return "<p>guarded-body</p>" }
+func (guardedMetaComp) ScreenTitle(context.Context) string       { return "Guarded Title Marker" }
+func (guardedMetaComp) ScreenDescription(context.Context) string { return "guarded-desc-marker" }
+func (guardedMetaComp) HeadHTML() string                         { return `<meta name="x" content="guarded-head-marker">` }
+func (g guardedMetaComp) ScreenType() app.ScreenType             { return g.kind }
+
+var guardedMarkers = []string{"guarded-body", "Guarded Title Marker", "guarded-desc-marker", "guarded-head-marker", "guarded-option-marker"}
+
+func TestRenderAltHidesGuardedMeta(t *testing.T) {
+	refuse := app.PolicyFunc(func(context.Context) app.Decision {
+		return decide.RenderAlt(func() component.Component { return htmlComp("anon-alt") })
+	})
+	guard := func(s *app.Screen) { s.WithPolicy(refuse) }
+	a := app.NewApp("x")
+	a.Register("/secret", guardedMetaComp{kind: app.ScreenPage}, nil, guard)
+	a.Register("/secret-dialog", guardedMetaComp{kind: app.ScreenDialog}, nil, guard)
+	a.Register("/secret-opt", htmlComp("real"), nil, guard, app.AsArticle(), func(s *app.Screen) {
+		s.WithTitle("guarded-option-marker").WithDescription("guarded-option-marker")
+	})
+	ds := New(a)
+	for _, path := range []string{"/secret", "/secret-dialog", "/secret-opt"} {
+		page, err := ds.RenderStaticPage(context.Background(), path)
+		if err != nil {
+			t.Fatalf("%s static: %v", path, err)
+		}
+		wantAbsent(t, page, guardedMarkers...)
+		for _, hdrs := range [][]string{nil, {"X-Gofastr-Navigate", "1"}} {
+			rec := get(ds, path, hdrs...)
+			wantContains(t, rec.Body.String(), "anon-alt")
+			wantAbsent(t, rec.Body.String(), guardedMarkers...)
+			title, _ := url.PathUnescape(rec.Header().Get("X-Gofastr-Title"))
+			wantAbsent(t, title, guardedMarkers...)
+		}
+	}
+}
+
+func TestRenderScreenHidesRouteMeta(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/secret": guardedMetaComp{kind: app.ScreenPage}})
+	for _, hdrs := range [][]string{nil, {"X-Gofastr-Navigate", "1"}} {
+		req := httptest.NewRequest(http.MethodGet, "/secret", nil)
+		for i := 0; i+1 < len(hdrs); i += 2 {
+			req.Header.Set(hdrs[i], hdrs[i+1])
+		}
+		rec := httptest.NewRecorder()
+		ds.RenderScreen(rec, req, htmlComp("recover"), ScreenResponse{Status: http.StatusUnauthorized})
+		wantContains(t, rec.Body.String(), "recover")
+		wantAbsent(t, rec.Body.String(), guardedMarkers...)
+	}
+}
+
+type keyedHeadComp struct{ id string }
+
+func (k *keyedHeadComp) SetParams(p map[string]string) { k.id = p["id"] }
+func (*keyedHeadComp) Render() render.HTML             { return "<p>keyed</p>" }
+func (k *keyedHeadComp) HeadHTML() string              { return `<meta name="k" content="key-` + k.id + `">` }
+
+func TestHeadHTMLReadsLoadedComponent(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/k/:id": &keyedHeadComp{}})
+	wantContains(t, get(ds, "/k/abc").Body.String(), `content="key-abc"`)
+}
+
+// RenderScreen contracts: status, cache, sessions, titles, query/lang context, seed, and skew.
+
+const recoverHTML = htmlComp("<section><h1>Session over</h1></section>")
+
+func renderScreenRec(ds *UIHost, target string, comp component.Component, resp ScreenResponse, hdrs ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	for i := 0; i+1 < len(hdrs); i += 2 {
+		req.Header.Set(hdrs[i], hdrs[i+1])
+	}
+	rec := httptest.NewRecorder()
+	ds.RenderScreen(rec, req, comp, resp)
+	return rec
+}
+
+func TestRenderScreenStatusAndCache(t *testing.T) {
+	rec := renderScreenRec(New(newRecoverApp()), "/session/dead", recoverHTML, ScreenResponse{Status: http.StatusGone})
+	wantStatus(t, rec, http.StatusGone)
+	wantHeader(t, rec, "Cache-Control", "no-store")
+	wantHeader(t, rec, "Vary", "Cookie")
+	wantContains(t, rec.Body.String(), "Session over", "<!DOCTYPE html>", "/__gofastr/runtime.js")
+}
+
+func TestRenderScreenPartialKeepsStatusAndCache(t *testing.T) {
+	rec := renderScreenRec(New(newRecoverApp()), "/session/dead", recoverHTML, ScreenResponse{Status: http.StatusGone}, "X-Gofastr-Navigate", "1")
+	wantStatus(t, rec, http.StatusGone)
+	wantHeader(t, rec, "Cache-Control", "private, no-store")
+	wantContains(t, rec.Body.String(), "Session over")
+	wantAbsent(t, rec.Body.String(), "<!DOCTYPE", "runtime.js", "<html")
+}
+
+func TestRenderScreenZeroResponseIs200(t *testing.T) {
+	rec := renderScreenRec(New(newRecoverApp()), "/x", recoverHTML, ScreenResponse{})
+	wantStatus(t, rec, http.StatusOK)
+	wantHeader(t, rec, "Cache-Control", "no-store")
+	wantHeader(t, rec, "Vary", "Cookie")
+}
+
+func TestRenderScreenCacheControlOverride(t *testing.T) {
+	ds := New(newRecoverApp())
+	resp := ScreenResponse{Status: http.StatusNotFound, CacheControl: "no-cache"}
+	wantHeader(t, renderScreenRec(ds, "/x", recoverHTML, resp, "X-Gofastr-Navigate", "1"), "Cache-Control", "no-cache")
+	full := renderScreenRec(ds, "/x", recoverHTML, resp)
+	wantStatus(t, full, http.StatusNotFound)
+	wantHeader(t, full, "Cache-Control", "no-store")
+}
+
+func TestRenderScreenScreenStatusCodeFallback(t *testing.T) {
+	ds := New(newRecoverApp())
+	comp := tkStatus{htmlComp: htmlComp("<p>status screen</p>"), code: http.StatusNotFound}
+	wantStatus(t, renderScreenRec(ds, "/x", comp, ScreenResponse{}), http.StatusNotFound)
+	wantStatus(t, renderScreenRec(ds, "/x", comp, ScreenResponse{Status: http.StatusGone}), http.StatusGone)
+}
+
+func TestRenderScreenInvalidStatusClamped(t *testing.T) {
+	wantStatus(t, renderScreenRec(New(newRecoverApp()), "/x", recoverHTML, ScreenResponse{Status: 99}), http.StatusInternalServerError)
+}
+
+func TestRenderScreenNilComponent(t *testing.T) {
+	rec := renderScreenRec(New(newRecoverApp()), "/x", nil, ScreenResponse{Status: http.StatusGone})
+	wantStatus(t, rec, http.StatusGone)
+	wantHeader(t, rec, "Cache-Control", "private, no-store")
+}
+
+func TestRenderScreenFullArmMintsPartialDoesNot(t *testing.T) {
+	ds := New(newRecoverApp())
+	rec := renderScreenRec(ds, "/session/dead", recoverHTML, ScreenResponse{Status: http.StatusGone})
+	if len(rec.Header().Values("Set-Cookie")) == 0 {
+		t.Error("full arm must mint session")
+	}
+	wantContains(t, rec.Body.String(), "session=")
+
+	sess := ds.CreateSession()
+	req := withSessionCookies(httptest.NewRequest(http.MethodGet, "/session/dead", nil), sess.Token)
+	rec2 := httptest.NewRecorder()
+	ds.RenderScreen(rec2, req, recoverHTML, ScreenResponse{Status: http.StatusGone})
+	wantEqual(t, len(rec2.Header().Values("Set-Cookie")), 0, "live session Set-Cookie")
+	wantContains(t, rec2.Body.String(), "session="+url.QueryEscape(sess.ID))
+
+	rec3 := renderScreenRec(ds, "/session/dead", recoverHTML, ScreenResponse{Status: http.StatusGone}, "X-Gofastr-Navigate", "1")
+	wantEqual(t, len(rec3.Header().Values("Set-Cookie")), 0, "partial Set-Cookie")
+}
+
+func TestRenderScreenTitleFromTitler(t *testing.T) {
+	comp := tkTitled{htmlComp: htmlComp("<p>gone</p>"), title: "Session expired"}
+	rec := renderScreenRec(New(newRecoverApp()), "/x", comp, ScreenResponse{Status: http.StatusGone})
+	wantContains(t, rec.Body.String(), "<title>Session expired — recoverapp</title>")
+}
+
+func TestRenderScreenPartialCarriesTitleAndHead(t *testing.T) {
+	ds := New(newRecoverApp())
+	for _, tc := range []struct {
+		comp  component.Component
+		title string
+	}{
+		{tkTitled{htmlComp: htmlComp("<p>gone</p>"), title: "Session expired"}, "Session expired — recoverapp"},
+		{recoverHTML, "410: recoverapp"},
+	} {
+		rec := renderScreenRec(ds, "/x", tc.comp, ScreenResponse{Status: http.StatusGone}, "X-Gofastr-Navigate", "1")
+		wantNavTitle(t, rec, tc.title)
+		wantContains(t, rec.Body.String(), "data-cui-page-head=", "data-cui-lang=")
+	}
+}
+
+type recoveryQueryScreen struct {
+	component.ContextOnly
+	panicTitle bool
+}
+
+func (recoveryQueryScreen) RenderCtx(ctx context.Context) render.HTML {
+	return render.Text("Body step: " + app.QueryFromContext(ctx).Get("step"))
+}
+func (s recoveryQueryScreen) ScreenTitle(ctx context.Context) string {
+	if s.panicTitle {
+		panic("test title unavailable")
+	}
+	return "Step: " + app.QueryFromContext(ctx).Get("step")
+}
+
+func checkRecoveryFull(t *testing.T, host *UIHost, screen recoveryQueryScreen, wantTitle string) {
+	t.Helper()
+	var rec *httptest.ResponseRecorder
+	noPanic(t, func() {
+		rec = renderScreenRec(host, "/checkout?step=payment", screen, ScreenResponse{Status: http.StatusGone})
+	})
+	wantStatus(t, rec, http.StatusGone)
+	wantContains(t, rec.Body.String(), "Body step: payment", "<title>"+wantTitle+"</title>", "Layout path: /checkout")
+}
+
+func checkRecoveryPartial(t *testing.T, host *UIHost, screen recoveryQueryScreen, wantTitle string) {
+	t.Helper()
+	var rec *httptest.ResponseRecorder
+	noPanic(t, func() {
+		rec = renderScreenRec(host, "/checkout?step=payment", screen, ScreenResponse{Status: http.StatusGone}, "X-Gofastr-Navigate", "1")
+	})
+	wantStatus(t, rec, http.StatusGone)
+	wantContains(t, rec.Body.String(), "Body step: payment")
+	wantNavTitle(t, rec, wantTitle)
+}
+
+func TestRecoveryTitleAndLayoutSeeRequest(t *testing.T) {
+	layoutHeader := fnComp(func(ctx context.Context) render.HTML {
+		if req := app.RequestFromContext(ctx); req != nil {
+			return render.Text("Layout path: " + req.URL.Path)
+		}
+		return ""
+	})
+	a := newRecoverApp()
+	a.SetDefaultLayout(headerLayout("recovery", layoutHeader))
+	host := New(a)
+	for _, tc := range []struct {
+		name, title string
+		panics      bool
+	}{
+		{"query", "Step: payment — recoverapp", false},
+		{"panic", "410: recoverapp", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			screen := recoveryQueryScreen{panicTitle: tc.panics}
+			checkRecoveryFull(t, host, screen, tc.title)
+			checkRecoveryPartial(t, host, screen, tc.title)
+		})
+	}
+}
+
+func checkRecoveryLang(t *testing.T, host *UIHost, screen component.Component, attr, wantLang string, calls *int, hdrs ...string) {
+	t.Helper()
+	before := *calls
+	rec := renderScreenRec(host, "/checkout", screen, ScreenResponse{Status: http.StatusGone}, hdrs...)
+	wantStatus(t, rec, http.StatusGone)
+	wantContains(t, rec.Body.String(), attr+`lang="`+wantLang+`"`, attr+`dir="rtl"`)
+	wantEqual(t, *calls-before, 1, "ScreenLang call count")
+}
+
+func TestRecoveryLanguageMatchesPage(t *testing.T) {
+	routeLang := func(path string) string {
+		if path == "/checkout" {
+			return "he"
+		}
+		return "en"
+	}
+	for _, tc := range []struct {
+		name, declared, want string
+		option               Option
+	}{
+		{"screen override", " ar ", "ar", WithLang("en")},
+		{"host fallback", "", "fa", WithLang("fa")},
+		{"host route fallback", "", "he", WithLangFunc(routeLang)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := New(newRecoverApp().WithLang("en"), tc.option)
+			calls := 0
+			screen := partialLangScreen{lang: func() string { calls++; return tc.declared }}
+			checkRecoveryLang(t, host, screen, "", tc.want, &calls)
+			checkRecoveryLang(t, host, screen, "data-cui-", tc.want, &calls, "X-Gofastr-Navigate", "1")
+		})
+	}
+}
+
+func TestRenderScreenPartialCarriesSignalSeed(t *testing.T) {
+	seedComp := fnComp(func(ctx context.Context) render.HTML {
+		testCompany.Seed(ctx, "TenantCo")
+		return testCompany.Bind(ctx, "span", map[string]string{"id": "co"})
+	})
+	ds := New(newRecoverApp())
+	wantContains(t, renderScreenRec(ds, "/guarded", seedComp, ScreenResponse{}).Body.String(), `id="gofastr-signals"`, "TenantCo")
+
+	part := renderScreenRec(ds, "/guarded", seedComp, ScreenResponse{}, "X-Gofastr-Navigate", "1")
+	_, tail, ok := strings.Cut(part.Body.String(), `id="gofastr-signals-partial"`)
+	if !ok {
+		t.Fatalf("missing #gofastr-signals-partial seed")
+	}
+	seedBlock, _, closed := strings.Cut(tail, "</script>")
+	if !closed {
+		t.Fatalf("unclosed partial seed script")
+	}
+	wantContains(t, seedBlock, "TenantCo")
+	wantEqual(t, len(part.Header().Values("Set-Cookie")), 0, "partial Set-Cookie")
+}
+
+func TestRenderScreenPartialHonoursMarkupSkew(t *testing.T) {
+	ds := New(newRecoverApp())
+	stale := renderScreenRec(ds, "/session/dead", recoverHTML, ScreenResponse{Status: http.StatusGone},
+		"X-Gofastr-Navigate", "1", "Sec-Fetch-Mode", "cors")
+	wantStatus(t, stale, http.StatusConflict)
+	wantContains(t, stale.Body.String(), `http-equiv="refresh"`)
+	wantAbsent(t, stale.Body.String(), "Session over")
+
+	for _, hdrs := range [][]string{
+		{"X-Gofastr-Navigate", "1", runtime.MarkupHeader, runtime.MarkupVersion, "Sec-Fetch-Mode", "cors"},
+		{"X-Gofastr-Navigate", "1"},
+	} {
+		rec := renderScreenRec(ds, "/session/dead", recoverHTML, ScreenResponse{Status: http.StatusGone}, hdrs...)
+		wantStatus(t, rec, http.StatusGone)
+		wantHeader(t, rec, "X-Gofastr-Partial", "true")
+		wantContains(t, rec.Body.String(), "Session over")
+	}
+}
+
+// Retired ScreenTitle signature refusal.
+
+type retiredTitlePage struct{}
+
+func (retiredTitlePage) Render() render.HTML { return "body" }
+func (retiredTitlePage) ScreenTitle() string { return "Old title" }
+
+func TestHostScreensRefuseRetiredScreenMethods(t *testing.T) {
+	for name, opt := range map[string]func(component.Component) Option{
+		"not-found": WithNotFoundScreen,
+		"error":     WithErrorScreen,
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantContains(t, mustPanic(t, func() { opt(retiredTitlePage{}) }), "ScreenTitle(ctx context.Context) now")
+		})
+	}
+}
+
+func TestRenderScreenRefusesRetiredTitle(t *testing.T) {
+	msg := mustPanic(t, func() {
+		renderScreenRec(New(newRecoverApp()), "/gone", retiredTitlePage{}, ScreenResponse{Status: http.StatusGone})
+	})
+	wantContains(t, msg, "ScreenTitle(ctx context.Context) now")
+}
+
+// Signal seeding, route.* opt-in gate, and page-scoped key list.
+
+func extractScriptBlock(page, openMarker string) string {
+	_, rest, ok := strings.Cut(page, openMarker)
+	if !ok {
+		return ""
+	}
+	block, _, _ := strings.Cut(rest, "</script>")
+	return block
+}
+
+func TestRouteSeedOptIn(t *testing.T) {
+	a := app.NewApp("RouteSeedGate")
+	a.RegisterScreen(app.NewScreen("/", htmlComp("HOME")).WithTitle("Home"), nil)
+	a.RegisterScreen(app.NewScreen("/bound", fnComp(func(ctx context.Context) render.HTML {
+		return app.Route.Title.Bind(ctx, "h1", nil)
+	})).WithTitle("Bound"), nil)
+	shell := app.NewLayout("shell", app.LayoutSpec{Areas: []app.AreaSpec{{Name: "crumbs"}}},
+		func(_ context.Context, l *app.LayoutTree) render.HTML {
+			return render.Join(l.RouteArea("crumbs", func(context.Context, app.Match) render.HTML { return "CRUMBS" }), l.Primary())
+		})
+	g := app.NewScreenGroup("/area", shell)
+	g.Screen(app.NewScreen("/area/x", htmlComp("AREA")).WithTitle("X"), nil)
+	a.Router.ScreenGroup(g)
+	host := New(a)
+
+	wantAbsent(t, extractScriptBlock(getOK(t, host, "/"), `id="gofastr-signals"`), `"route.`)
+	wantContains(t, extractScriptBlock(getOK(t, host, "/bound"), `id="gofastr-signals"`), `"route.title"`)
+	wantContains(t, extractScriptBlock(getOK(t, host, "/area/x"), `id="gofastr-signals"`), `"route.`)
+}
+
+func TestSignalsJSONScript_EmptyIsNoBlock(t *testing.T) {
+	wantEqual(t, signalsJSONScript(nil), "", "nil seed")
+	wantEqual(t, signalsJSONScript(map[string]any{}), "", "empty seed")
+}
+
+func TestSignalsJSONScript_NeutralizesScriptBreakout(t *testing.T) {
+	block := signalsJSONScript(map[string]any{"x": `</script><script>alert(1)</script>`})
+	wantAbsent(t, block, "</script><script>")
+	inner := block[strings.Index(block, ">")+1 : strings.LastIndex(block, "<")]
+	wantAbsent(t, inner, "</")
+}
+
+type seedConsumer struct{}
+
+func (*seedConsumer) Load(ctx context.Context) error { testCompany.Seed(ctx, "TenantCo"); return nil }
+func (*seedConsumer) RenderCtx(ctx context.Context) render.HTML {
+	return testCompany.Bind(ctx, "span", map[string]string{"id": "co"})
+}
+func (c *seedConsumer) Render() render.HTML { return c.RenderCtx(context.Background()) }
+
+func TestSeed_ResolvedValueInBlockAndConsumer(t *testing.T) {
+	a := app.NewApp("seed-test")
+	a.RegisterScreen(app.NewScreen("/", &seedConsumer{}).WithTitle("Seed"), nil)
+	page := getOK(t, New(a), "/")
+	block := extractScriptBlock(page, `id="gofastr-signals"`)
+	if block == "" {
+		t.Fatal("missing #gofastr-signals seed block")
+	}
+	wantContains(t, block, `"uihosttest.company":"TenantCo"`)
+	wantAbsent(t, block, "DefaultCo")
+	wantContains(t, page, `data-cui-signal="uihosttest.company"`, `>TenantCo</span>`)
+}
+
+func TestSeed_GlobalSeedsEvenWhenNotReferenced(t *testing.T) {
+	_ = store.New("uihosttest").String("flagOnly", "ON").Global()
+	ds := newTestHost(map[string]component.Component{"/": htmlComp("plain")})
+	wantContains(t, getOK(t, ds, "/"), `"uihosttest.flagOnly":"ON"`)
+}
+
+func TestSeed_NonGlobalSignalReferencedOnlyInHeadHTML(t *testing.T) {
+	sig := store.New("uihostheadonly").String("token", "HeadDefault")
+	ds := newTestHost(map[string]component.Component{"/": htmlComp("headonly")},
+		WithHeadHTML(`<meta name="probe" data-cui-signal="`+sig.Name()+`">`))
+	wantContains(t, getOK(t, ds, "/"), `"uihostheadonly.token":"HeadDefault"`)
+}
+
+var (
+	pageNamesQty  = store.New("uihostpn").Int("qty", 3)
+	pageNamesCart = store.New("uihostpn").Int("cart", 0).Global()
+)
+
+func TestSeedNamesPageScopedKeys(t *testing.T) {
+	screen := fnComp(func(ctx context.Context) render.HTML {
+		return pageNamesQty.Bind(ctx, "span", nil) + pageNamesCart.Bind(ctx, "span", nil)
+	})
+	page := getOK(t, newTestHost(map[string]component.Component{"/": screen}), "/")
+	const open = `<script type="application/json" id="gofastr-signals-page">`
+	block := extractScriptBlock(page, open)
+	if block == "" {
+		t.Fatal("missing #gofastr-signals-page block")
+	}
+	wantContains(t, block, `"uihostpn.qty"`)
+	wantAbsent(t, block, "uihostpn.cart")
+	head, _, _ := strings.Cut(page, "</head>")
+	wantContains(t, head, open)
+}
+
+func TestSignalPageNamesEmptyIsNoBlock(t *testing.T) {
+	wantEqual(t, signalPageNamesScript(map[string]any{"uihostpn.cart": 0}), "", "globals-only seed")
+}
+
+// app.SetStatus propagation across pages, partials, llm.md, negotiated markdown, RenderScreen, and embeds.
+
+type drawsMissingDeclaresGone struct{ drawsMissing }
+
+func (drawsMissingDeclaresGone) ScreenStatusCode() int { return http.StatusGone }
+
+type drawsMissingByID struct{ drawsMissing }
+
+func (*drawsMissingByID) SetParams(map[string]string) {}
+
+type goneByID struct{ drawsMissingDeclaresGone }
+
+func (*goneByID) SetParams(map[string]string) {}
+
+type thingTitleComp struct{ id, title string }
+
+func (c *thingTitleComp) SetParams(m map[string]string)      { c.id = m["id"] }
+func (c *thingTitleComp) Load(context.Context) error         { c.title = "Thing " + c.id; return nil }
+func (c *thingTitleComp) ScreenTitle(context.Context) string { return c.title }
+func (c *thingTitleComp) Render() render.HTML {
+	return render.HTML("<h1>Thing " + c.id + "</h1><p>Loaded detail body.</p>")
+}
+
+func TestSetStatusReachesPageAndPartial(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/missing": drawsMissing{}, "/": htmlComp("home")})
+	for _, hdrs := range [][]string{
+		nil,
+		{"X-Gofastr-Navigate", "1"},
+		{"X-Gofastr-Navigate", "1", "X-Gofastr-From", "/"},
+	} {
+		rec := get(ds, "/missing", hdrs...)
+		wantStatus(t, rec, http.StatusNotFound)
+		wantContains(t, rec.Body.String(), "no such record")
+	}
+}
+
+func newSetStatusLLMMDHost(opts ...Option) *UIHost {
+	a := app.NewApp("status")
+	a.Register("/", htmlComp("home"), nil)
+	a.Register("/missing/{id}", &drawsMissingByID{}, nil)
+	a.Register("/gone/{id}", &goneByID{}, nil)
+	a.Register("/things/{id}", &thingTitleComp{}, nil)
+	a.Register("/declared", drawsMissingDeclaresGone{}, nil)
+	a.Register("/drawn", drawsMissing{}, nil)
+	return New(a, opts...)
+}
+
+func TestDynamicLLMMDSetStatus404(t *testing.T) {
+	ds := newSetStatusLLMMDHost(WithPublicLLMMD())
+	for _, path := range []string{"/missing/1/llm.md", "/gone/1/llm.md"} {
+		rec := get(ds, path)
+		wantStatus(t, rec, http.StatusNotFound)
+		wantAbsent(t, rec.Body.String(), "no such record")
+	}
+	wantContains(t, getOK(t, ds, "/things/42/llm.md"), "Thing 42")
+}
+
+func TestNegotiatedMarkdownSetStatus(t *testing.T) {
+	ds := newSetStatusLLMMDHost(WithPublicLLMMD(), WithMarkdownNegotiation())
+	for path, want := range map[string]int{
+		"/missing/1": http.StatusNotFound, "/gone/1": http.StatusGone,
+		"/things/42": http.StatusOK, "/declared": http.StatusGone, "/drawn": http.StatusNotFound,
+	} {
+		rec := get(ds, path, "Accept", "text/markdown")
+		wantStatus(t, rec, want)
+		if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/markdown") {
+			t.Errorf("%s Content-Type = %q, want text/markdown", path, rec.Header().Get("Content-Type"))
+		}
+	}
+}
+
+type loadedStatus struct{ rec *struct{ gone bool } }
+
+func (*loadedStatus) SetParams(map[string]string) {}
+func (s *loadedStatus) Load(context.Context) error {
+	s.rec = &struct{ gone bool }{gone: true}
+	return nil
+}
+func (*loadedStatus) Render() render.HTML { return "<p>secret record</p>" }
+func (s *loadedStatus) ScreenStatusCode() int {
+	if s.rec.gone {
+		return http.StatusGone
+	}
+	return 0
+}
+
+func TestRefusedLLMMDSkipsStatusCheck(t *testing.T) {
+	a := app.NewApp("status")
+	a.Register("/", htmlComp("home"), nil)
+	deny := app.PolicyFunc(func(context.Context) app.Decision {
+		return app.Decision{Kind: app.DecisionBlock, Status: http.StatusForbidden}
+	})
+	a.RegisterScreen(app.NewScreen("/things/{id}", &loadedStatus{}).WithPolicy(deny), nil)
+	ds := New(a, WithPublicLLMMD(), WithMarkdownNegotiation())
+
+	wantAbsent(t, get(ds, "/things/1/llm.md").Body.String(), "secret record")
+	wantAbsent(t, get(ds, "/things/1", "Accept", "text/markdown").Body.String(), "secret record")
+}
+
+func TestNegotiatedMarkdownKeepsPolicyStatus(t *testing.T) {
+	a := app.NewApp("status")
+	a.Register("/", htmlComp("home"), nil)
+	block := app.PolicyFunc(func(context.Context) app.Decision {
+		return app.Decision{Kind: app.DecisionBlock, Status: http.StatusForbidden}
+	})
+	away := app.PolicyFunc(func(context.Context) app.Decision { return decide.Redirect("/login") })
+	a.RegisterScreen(app.NewScreen("/secret", htmlComp("secret")).WithPolicy(block), nil)
+	a.RegisterScreen(app.NewScreen("/members", htmlComp("members")).WithPolicy(away), nil)
+	ds := New(a, WithPublicLLMMD(), WithMarkdownNegotiation())
+
+	for path, want := range map[string]int{"/secret": http.StatusForbidden, "/members": http.StatusSeeOther} {
+		for _, accept := range []string{"text/html", "text/markdown"} {
+			rec := get(ds, path, "Accept", accept)
+			wantStatus(t, rec, want)
+			if want == http.StatusSeeOther {
+				wantHeader(t, rec, "Location", "/login")
+			}
+		}
+	}
+}
+
+func TestScreenStatusCodeBeatsSetStatus(t *testing.T) {
+	ds := newTestHost(map[string]component.Component{"/gone": drawsMissingDeclaresGone{}})
+	wantStatus(t, get(ds, "/gone"), http.StatusGone)
+}
+
+func TestRenderScreenSetStatus(t *testing.T) {
+	ds := New(newRecoverApp())
+	wantStatus(t, renderScreenRec(ds, "/x", drawsMissing{}, ScreenResponse{}), http.StatusNotFound)
+	wantStatus(t, renderScreenRec(ds, "/x", drawsMissing{}, ScreenResponse{Status: http.StatusUnauthorized}), http.StatusUnauthorized)
+}
+
+func TestEmbedContentKeeps200(t *testing.T) {
+	const origin = "https://acme.com"
+	a := app.NewApp("Embed Test")
+	missing := app.NewScreen("/missing", drawsMissing{}).WithTitle("Missing")
+	a.RegisterScreen(missing, nil)
+	eh, err := fembed.New(fembed.Config{
+		Surfaces:  []fembed.Surface{{Name: "missing", Screen: missing, Origins: []string{origin}}},
+		BurnStore: fembed.NewMemoryBurnStore(),
+	})
+	if err != nil {
+		t.Fatalf("embed.New: %v", err)
+	}
+	eh.SetKeys([]byte("nonce-key-nonce-key-nonce-key-32"), []byte("grant-key-grant-key-grant-key-32"))
+	ds := New(a, WithEmbed(eh))
+	grant := mintEmbedGrant(t, ds, eh, "missing", origin)
+	wantContains(t, getOK(t, ds, "/__gofastr/embed/missing/content", embedGrantHeader, grant), "no such record")
+}
+
+// Title invisible-character stripping, title suffix deduplication, version skew, and widget SSR inline context.
+
+func TestTitleTransportsStripInvisibles(t *testing.T) {
+	for _, sh := range []struct {
+		name string
+		r    rune
+	}{
+		{"RLO U+202E", '\u202e'},
+		{"LRI U+2066", '\u2066'},
+		{"ZWSP U+200B", '\u200b'},
+		{"BOM U+FEFF", '\ufeff'},
+	} {
+		ds := newTestHost(map[string]component.Component{
+			"/t": tkTitled{htmlComp: htmlComp("<main>title surface</main>"), title: "Admin " + string(sh.r) + "access"},
+		})
+		body := getOK(t, ds, "http://localhost/t")
+		_, rest, ok := strings.Cut(body, "<title>")
+		if !ok {
+			t.Fatalf("%s: missing <title>", sh.name)
+		}
+		titleEl, _, _ := strings.Cut(rest, "</title>")
+		wantAbsent(t, titleEl, string(sh.r))
+
+		raw := get(ds, "http://localhost/t", "X-Gofastr-Navigate", "1").Header().Get("X-Gofastr-Title")
+		if raw == "" {
+			t.Fatalf("%s: missing X-Gofastr-Title", sh.name)
+		}
+		decoded, err := url.PathUnescape(raw)
+		if err != nil {
+			t.Fatalf("%s: X-Gofastr-Title decode: %v", sh.name, err)
+		}
+		wantAbsent(t, decoded, string(sh.r))
+	}
+}
+
+func TestHostTitleSuffix(t *testing.T) {
+	for _, tc := range []struct{ title, want string }{
+		{"Help center", "Help center — Luna Help"},
+		{"Help center — Luna Help", "Help center — Luna Help"},
+		{"Luna Help — Other", "Luna Help — Other — Luna Help"},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			a := app.NewApp("Luna Help")
+			comp := tkTitled{htmlComp: htmlComp("Help center"), title: tc.title}
+			a.Register("/help", comp, nil)
+			host := New(a)
+			wantNavTitle(t, get(host, "/help", "X-Gofastr-Navigate", "1"), tc.want)
+			wantContains(t, renderScreenRec(host, "/help", comp, ScreenResponse{}).Body.String(), "<title>"+tc.want+"</title>")
+		})
+	}
+}
+
+func skewTestApp() *app.App {
+	a := app.NewApp("t")
+	toolbar := app.NewOutlet("toolbar")
+	shell := app.NewLayout("site", app.LayoutSpec{
+		Outlets: []*app.Outlet{toolbar},
+		Areas:   []app.AreaSpec{{Name: "crumbs"}},
+	}, func(_ context.Context, l *app.LayoutTree) render.HTML {
+		return render.Join(
+			l.RouteArea("crumbs", func(_ context.Context, m app.Match) render.HTML { return render.Text("crumbs:" + m.Path()) }),
+			l.Place(toolbar),
+			l.Primary(),
+		)
+	})
+	a.SetDefaultLayout(shell)
+	a.RegisterScreen(app.NewScreen("/", htmlComp("test-home")), nil)
+	a.RegisterScreen(app.NewScreen("/other", htmlComp("test-home")).Fill(toolbar, app.NewStaticComponent("OTHER-TOOLBAR")), nil)
+	return a
+}
+
+func TestOldClientGetsReloadSwapWhenKeptLayerHasOutlets(t *testing.T) {
+	ds := New(skewTestApp())
+	old := get(ds, "/other", "X-Gofastr-Navigate", "1", "X-Gofastr-From", "/")
+	wantStatus(t, old, http.StatusOK)
+	wantHeader(t, old, "X-Gofastr-Swap", "!reload")
+	wantHeader(t, old, "X-Gofastr-Partial", "true")
+	wantHeader(t, old, "X-Gofastr-Envelope", "")
+	if old.Body.Len() == 0 {
+		t.Fatal("old-client partial body empty")
+	}
+
+	modern := get(ds, "/other", "X-Gofastr-Navigate", "1", "X-Gofastr-From", "/", "X-Gofastr-Fills", "2")
+	wantStatus(t, modern, http.StatusOK)
+	wantHeader(t, modern, "X-Gofastr-Swap", "l:site")
+	wantHeader(t, modern, "X-Gofastr-Envelope", "2")
+	wantContains(t, modern.Body.String(), `data-cui-fill="l:site#toolbar"`, "OTHER-TOOLBAR")
+}
+
+func TestFillslessClientWithoutKeptFillsKeepsSwap(t *testing.T) {
+	wantHeader(t, partialGet(t, New(chainTestApp()), "/docs/intro", "/about"), "X-Gofastr-Swap", "l:site")
+}
+
+func TestStaleMarkupClientGetsReloadBody(t *testing.T) {
+	ds := New(chainTestApp())
+	stale := get(ds, "/docs/intro?q=it's", "X-Gofastr-Navigate", "1", "X-Gofastr-From", "/about", "Sec-Fetch-Mode", "cors")
+	wantStatus(t, stale, http.StatusConflict)
+	wantHeader(t, stale, "X-Gofastr-Swap", "l:site")
+	wantHeader(t, stale, "Cache-Control", "no-store")
+	wantContains(t, stale.Body.String(), `<meta http-equiv="refresh" content="0; url='/docs/intro?q=it%27s'">`)
+	wantAbsent(t, stale.Body.String(), "data-cui-")
+
+	for _, hdrs := range [][]string{
+		{"X-Gofastr-Navigate", "1", "X-Gofastr-From", "/about", runtime.MarkupHeader, runtime.MarkupVersion, "Sec-Fetch-Mode", "cors"},
+		{"X-Gofastr-Navigate", "1", "X-Gofastr-From", "/about"},
+	} {
+		w := get(ds, "/docs/intro", hdrs...)
+		wantStatus(t, w, http.StatusOK)
+		wantAbsent(t, w.Body.String(), "http-equiv")
+	}
+	wantStatus(t, get(ds, "/docs/intro", "X-Gofastr-Navigate", "1", "X-Gofastr-From", "/about",
+		runtime.MarkupHeader, "1", "Sec-Fetch-Mode", "same-origin"), http.StatusConflict)
+}
+
+func registerSSRCtxWidgets(t *testing.T) {
+	t.Helper()
+	slot := fnComp(func(ctx context.Context) render.HTML {
+		return render.HTML(`<span id="ctxmark">ctx=` + widget.ChromeContext(ctx) + `</span>`)
+	})
+	rtr := router.New()
+	widget.MountBuilder(rtr, widget.New("ssrctx-dialog").Mount(widget.Center).Hidden().
+		DeepLink("modal", "ssrctx-edit").DeepLinkParam("user_id").Slot("body", slot))
+	widget.MountBuilder(rtr, widget.New("ssrctx-plain-hidden").Hidden().Slot("body", slot))
+	widget.MountBuilder(rtr, widget.New("ssrctx-auto").Slot("body", slot))
+}
+
+func injectFor(t *testing.T, target string) string {
+	t.Helper()
+	widgets, _ := widgetSSRHTML(httptest.NewRequest(http.MethodGet, target, nil))
+	return injectWidgetSSR(`<!doctype html><html><body><main>x</main></body></html>`, widgets)
+}
+
+func TestInjectWidgetSSR_HiddenDeepLinkInlinedOnMatch(t *testing.T) {
+	registerSSRCtxWidgets(t)
+	page := injectFor(t, "/users?modal=ssrctx-edit&user_id=42")
+	wantContains(t, page, `data-cui-widget="ssrctx-dialog"`, `<span id="ctxmark">ctx=</span>`)
+	if _, after, ok := strings.Cut(page, `data-cui-widget="ssrctx-dialog"`); !ok || strings.HasPrefix(after, ` hidden`) {
+		t.Fatalf("deep-link inline must render open")
+	}
+	beforeBody, _, _ := strings.Cut(page, "</body>")
+	wantContains(t, beforeBody, `data-cui-widget="ssrctx-dialog"`)
+
+	plain := injectFor(t, "/users")
+	wantAbsent(t, plain, `data-cui-widget="ssrctx-dialog"`, `data-cui-widget="ssrctx-plain-hidden"`)
+	wantContains(t, plain, `data-cui-widget="ssrctx-auto"`)
+}
+
+func TestInjectWidgetSSR_WrongDeepLinkValueSkips(t *testing.T) {
+	registerSSRCtxWidgets(t)
+	wantAbsent(t, injectFor(t, "/users?modal=other-dialog"), `data-cui-widget="ssrctx-dialog"`)
+}

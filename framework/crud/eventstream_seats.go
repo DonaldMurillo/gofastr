@@ -84,16 +84,6 @@ func (r *streamSeatRegistry) release(seat *streamSeat) {
 	r.mu.Unlock()
 }
 
-func (r *streamSeatRegistry) liveSeats() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	n := 0
-	for _, q := range r.order {
-		n += len(q)
-	}
-	return n
-}
-
 func (ch *CrudHandler) seatRegistry() *streamSeatRegistry {
 	if ch.seats == nil {
 		ch.seats = newStreamSeatRegistry()

@@ -75,19 +75,6 @@ func returnPtrSlice(s *[]any) {
 	ptrSlicePool.Put(s)
 }
 
-// scanRowsPooled scans rows into pooled maps; the caller returns the result with returnRowSlice.
-func scanRowsPooled(rows *sql.Rows, cols []string, keyFunc func(string) string) (*[]map[string]any, error) {
-	return scanRowsPooledForEntity(rows, cols, keyFunc, nil)
-}
-
-func scanRowsPooledWithKeys(rows *sql.Rows, cols, keys []string) (*[]map[string]any, error) {
-	return scanRowsPooledWithKeysForEntity(rows, cols, keys, nil)
-}
-
-func scanRowsPooledForEntity(rows *sql.Rows, cols []string, keyFunc func(string) string, fields []schema.Field) (*[]map[string]any, error) {
-	return scanRowsPooledWithKeysForEntity(rows, cols, convertedKeys(cols, keyFunc), fields)
-}
-
 func scanRowsPooledWithKeysForEntity(rows *sql.Rows, cols, keys []string, fields []schema.Field) (*[]map[string]any, error) {
 	results := borrowRowSlice()
 	var err error

@@ -58,60 +58,33 @@ type OneTimeCodeProps struct {
 // group takes its name from that input's label, falling back to OneTimeCodeGroup.
 func OneTimeCode(p OneTimeCodeProps, s Classes) render.HTML {
 	digits, enter := validateOTPProps(p)
-	w := p.Strings.Resolve()
-	b := p.Parts.Box(s)
-
-	val := cleanOTPDigits(p.Value, digits)
-	placeholder := scrubControlBytes(p.Placeholder)
-	digitLen := strconv.Itoa(digits)
-
-	cellsAttrs := Attrs(map[string]string{
-		"role":       "group",
-		"aria-label": w.OneTimeCodeGroup,
-	})
-	Mark(cellsAttrs, "data-hui-otp-cells")
-
-	rootAttrs := html.Attrs{}
-	Mark(rootAttrs, "data-hui-otp")
-	if p.Invalid {
-		Mark(rootAttrs, "data-invalid")
-	}
-
-	return b.El("div", PartRoot, rootAttrs,
+	w, b := p.Strings.Resolve(), p.Parts.Box(s)
+	val, placeholder, digitLen := cleanOTPDigits(p.Value, digits), scrubControlBytes(p.Placeholder), strconv.Itoa(digits)
+	cellsAttrs := Mark(kv("role", "group", "aria-label", w.OneTimeCodeGroup), "data-hui-otp-cells")
+	root := Flag(html.Attrs{"data-hui-otp": ""}, "data-invalid", p.Invalid)
+	return b.El("div", PartRoot, root,
 		b.El("div", PartOneTimeCodeCells, Internal(cellsAttrs), otpCells(b, p, w, digits, digitLen, enter, val, placeholder)...),
 		b.El("input", PartControl, Internal(otpCanonicalInput(p, digitLen, enter, val, placeholder))),
 	)
 }
 
 func validateOTPProps(p OneTimeCodeProps) (digits int, enter string) {
-	if p.Name == "" {
-		panic("headless: OneTimeCode requires Name — a control with no name submits nothing")
-	}
-	if p.Digits < 0 {
-		panic("headless: OneTimeCode Digits " + strconv.Itoa(p.Digits) + " is negative")
-	}
-	if p.GroupSize < 0 {
-		panic("headless: OneTimeCode GroupSize " + strconv.Itoa(p.GroupSize) + " is negative")
-	}
+	requireNonEmpty("OneTimeCode", "Name", p.Name, "a control with no name submits nothing")
+	checkNonNegative("OneTimeCode", "Digits", p.Digits, "")
+	checkNonNegative("OneTimeCode", "GroupSize", p.GroupSize, "")
 	digits = p.Digits
 	if digits == 0 {
 		digits = 6
 	}
-	enter = p.EnterKeyHint
-	if enter == "" {
-		enter = "done"
-	}
-	return digits, enter
+	return digits, orDefault(p.EnterKeyHint, "done")
 }
 
 func otpCells(b Box, p OneTimeCodeProps, w *Strings, digits int, digitLen, enter, val, placeholder string) []render.HTML {
-	valRunes := []rune(val)
-	phRunes := []rune(placeholder)
+	valRunes, phRunes := []rune(val), []rune(placeholder)
 	cells := make([]render.HTML, 0, digits+digits/2)
 	for i := range digits {
 		if p.GroupSize > 0 && i > 0 && i%p.GroupSize == 0 {
-			sepAttrs := Attrs(map[string]string{"aria-hidden": "true"})
-			cells = append(cells, b.El("span", PartOneTimeCodeSeparator, Internal(sepAttrs), render.Text("–")))
+			cells = append(cells, b.El("span", PartOneTimeCodeSeparator, internalKV("aria-hidden", "true"), render.Text("–")))
 		}
 		cells = append(cells, b.El("input", PartOneTimeCodeCell, Internal(otpCellAttrs(p, w, i, digits, digitLen, enter, valRunes, phRunes))))
 	}
@@ -119,36 +92,23 @@ func otpCells(b Box, p OneTimeCodeProps, w *Strings, digits int, digitLen, enter
 }
 
 func otpCellAttrs(p OneTimeCodeProps, w *Strings, i, digits int, digitLen, enter string, valRunes, phRunes []rune) html.Attrs {
-	cellMax, cellAC := "1", "off"
+	cellMax, cellAC, cellEnter := "1", "off", "next"
 	if i == 0 {
 		cellMax, cellAC = digitLen, "one-time-code"
 	}
-	cellEnter := "next"
 	if i == digits-1 {
 		cellEnter = enter
 	}
 	cellAttrs := html.Attrs{
-		"type":              "text",
-		"inputmode":         "numeric",
-		"autocomplete":      cellAC,
-		"maxlength":         cellMax,
-		"spellcheck":        "false",
-		"autocapitalize":    "off",
-		"enterkeyhint":      cellEnter,
-		"aria-label":        w.fill(w.OneTimeCodeDigit, "n", i+1, "total", digits),
-		"data-hui-otp-cell": strconv.Itoa(i),
+		"type": "text", "inputmode": "numeric", "autocomplete": cellAC, "maxlength": cellMax,
+		"spellcheck": "false", "autocapitalize": "off", "enterkeyhint": cellEnter,
+		"aria-label": w.fill(w.OneTimeCodeDigit, "n", i+1, "total", digits), "data-hui-otp-cell": strconv.Itoa(i),
 	}
 	if i < len(valRunes) {
 		cellAttrs["value"] = string(valRunes[i])
 	}
-	if ph := otpCellPlaceholder(phRunes, i, digits); ph != "" {
-		cellAttrs["placeholder"] = ph
-	}
-	attrsSet(cellAttrs, "aria-describedby", p.DescribedBy)
-	Flag(cellAttrs, "disabled", p.Disabled)
-	if p.Invalid {
-		cellAttrs["aria-invalid"] = "true"
-	}
+	putKV(cellAttrs, "placeholder", otpCellPlaceholder(phRunes, i, digits))
+	applyControlAttrs(cellAttrs, "", "", p.DescribedBy, false, p.Disabled, p.Invalid)
 	return cellAttrs
 }
 
@@ -158,29 +118,13 @@ func otpCanonicalInput(p OneTimeCodeProps, digitLen, enter, val, placeholder str
 		"minlength", "maxlength", "spellcheck", "autocapitalize", "enterkeyhint",
 		"required", "disabled", "aria-invalid", "aria-describedby", "placeholder",
 	), html.Attrs{
-		"type":           "text",
-		"name":           p.Name,
-		"autocomplete":   "one-time-code",
-		"inputmode":      "numeric",
-		"pattern":        "[0-9]{" + digitLen + "}",
-		"minlength":      digitLen,
-		"maxlength":      digitLen,
-		"spellcheck":     "false",
-		"autocapitalize": "off",
-		"enterkeyhint":   enter,
+		"type": "text", "autocomplete": "one-time-code", "inputmode": "numeric",
+		"pattern": "[0-9]{" + digitLen + "}", "minlength": digitLen, "maxlength": digitLen,
+		"spellcheck": "false", "autocapitalize": "off", "enterkeyhint": enter, "data-hui-otp-input": "",
 	})
-	Mark(input, "data-hui-otp-input")
-	attrsSet(input, "value", val)
-	attrsSet(input, "placeholder", placeholder)
-	attrsSet(input, "id", p.ID)
-	attrsSet(input, "aria-describedby", p.DescribedBy)
-	Flag(input, "required", p.Required)
-	Flag(input, "disabled", p.Disabled)
-	Flag(input, "autofocus", p.Autofocus)
-	if p.Invalid {
-		input["aria-invalid"] = "true"
-	}
-	return input
+	putKV(input, "value", val, "placeholder", placeholder)
+	applyControlAttrs(input, p.Name, p.ID, p.DescribedBy, p.Required, p.Disabled, p.Invalid)
+	return Flag(input, "autofocus", p.Autofocus)
 }
 
 func cleanOTPDigits(raw string, limit int) string {
@@ -201,13 +145,7 @@ func cleanOTPDigits(raw string, limit int) string {
 }
 
 func otpCellPlaceholder(runes []rune, index, digits int) string {
-	if len(runes) == 0 {
-		return ""
-	}
-	if len(runes) == 1 {
-		if unicode.IsControl(runes[0]) {
-			return ""
-		}
+	if len(runes) == 1 && !unicode.IsControl(runes[0]) {
 		return string(runes[0])
 	}
 	if len(runes) == digits {
@@ -223,53 +161,23 @@ func otpCellPlaceholder(runes []rune, index, digits int) string {
 
 func init() {
 	Register(Spec{
-		Name:    "OneTimeCode",
-		Anatomy: []Part{PartRoot, PartOneTimeCodeCells, PartOneTimeCodeCell, PartOneTimeCodeSeparator, PartControl},
-		Hooks: []string{
-			"data-hui-otp",
-			"data-hui-otp-cells",
-			"data-hui-otp-cell",
-			"data-hui-otp-input",
-		},
+		Name: "OneTimeCode", Anatomy: []Part{PartRoot, PartOneTimeCodeCells, PartOneTimeCodeCell, PartOneTimeCodeSeparator, PartControl},
+		Hooks: []string{"data-hui-otp", "data-hui-otp-cells", "data-hui-otp-cell", "data-hui-otp-input"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return OneTimeCode(OneTimeCodeProps{
-				Name:      "code",
-				ID:        "otp",
-				Digits:    6,
-				GroupSize: 3,
-				Parts:     parts,
-			}, s)
+			return OneTimeCode(OneTimeCodeProps{Name: "code", ID: "otp", Digits: 6, GroupSize: 3, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "six digits",
-				Why:  "renders six separate tabbable, pasteable digit cells backed by one canonical text input carrying name, pattern, minlength, maxlength, and autocomplete=one-time-code so progressive enhancement and no-JS submission share one contract",
-				HTML: Field(FieldProps{Label: "Authentication code", For: "otp-code", Required: true}, k.For("Field"),
-					func(c FieldControl) render.HTML {
-						return OneTimeCode(OneTimeCodeProps{
-							Name:        "code",
-							ID:          c.ID,
-							Required:    c.Required,
-							Invalid:     c.Invalid,
-							DescribedBy: c.DescribedBy,
-							Placeholder: "042819",
-						}, s)
-					}),
-			}, {
-				Name: "grouped eight digits",
-				Why:  "GroupSize inserts aria-hidden visual separators between digit groups without altering the submitted single field value",
-				HTML: Field(FieldProps{Label: "Recovery code", For: "otp-recovery"}, k.For("Field"),
-					func(c FieldControl) render.HTML {
-						return OneTimeCode(OneTimeCodeProps{
-							Name:        "recovery_code",
-							ID:          c.ID,
-							Digits:      8,
-							GroupSize:   4,
-							DescribedBy: c.DescribedBy,
-						}, s)
-					}),
-			}}
+			return []Case{
+				specCase("six digits", "renders six separate tabbable, pasteable digit cells backed by one canonical text input carrying name, pattern, minlength, maxlength, and autocomplete=one-time-code so progressive enhancement and no-JS submission share one contract",
+					Field(FieldProps{Label: "Authentication code", For: "otp-code", Required: true}, k.For("Field"), func(c FieldControl) render.HTML {
+						return OneTimeCode(OneTimeCodeProps{Name: "code", ID: c.ID, Required: c.Required, Invalid: c.Invalid, DescribedBy: c.DescribedBy, Placeholder: "042819"}, s)
+					})),
+				specCase("grouped eight digits", "GroupSize inserts aria-hidden visual separators between digit groups without altering the submitted single field value",
+					Field(FieldProps{Label: "Recovery code", For: "otp-recovery"}, k.For("Field"), func(c FieldControl) render.HTML {
+						return OneTimeCode(OneTimeCodeProps{Name: "recovery_code", ID: c.ID, Digits: 8, GroupSize: 4, DescribedBy: c.DescribedBy}, s)
+					})),
+			}
 		},
 	})
 }

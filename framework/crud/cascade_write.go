@@ -7,10 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -203,43 +201,12 @@ func coercePKValue(reg entity.Registry, ent *entity.Entity, colName string, val 
 	}
 	for _, f := range entity.ValueFields(reg, ent) {
 		if f.Name == colName {
-			switch f.Type {
-			case schema.Int:
-				switch v := val.(type) {
-				case float64:
-					if !math.IsNaN(v) && !math.IsInf(v, 0) && v == math.Trunc(v) && v >= -9.223372036854775808e18 && v < 9.223372036854776e18 {
-						return int64(v)
-					}
-					return val
-				case int:
-					return int64(v)
-				case int32:
-					return int64(v)
-				case int64:
-					return v
-				case uint:
-					if uint64(v) > math.MaxInt64 { // uint64: a 32-bit uint cannot hold MaxInt64
-						return val
-					}
-					return int64(v)
-				case uint64:
-					if v > math.MaxInt64 {
-						return val
-					}
-					return int64(v)
-				case json.Number:
-					if i, err := v.Int64(); err == nil {
-						return i
-					}
-				case string:
-					if i, err := strconv.ParseInt(v, 10, 64); err == nil {
-						return i
-					}
+			if f.Type == schema.Int {
+				if i, ok := coerceInt64(val); ok {
+					return i
 				}
-			default:
-				return val
 			}
-			break
+			return val
 		}
 	}
 	return val
@@ -259,55 +226,75 @@ func (ch *CrudHandler) childKey(target *entity.Entity, targetPK string, val any)
 	return key, true
 }
 
-// checkChildOwnership refuses, with errNotFound, a child that is missing,
-// belongs to another parent, or is hidden from the caller.
-func (ch *CrudHandler) checkChildOwnership(ctx context.Context, r *http.Request, rel entity.Relation, target *entity.Entity, targetPK, fkCol string, childIDVal, parentID any) error {
-	if serverWrites(ctx) {
-		return nil
-	}
-	if target == nil {
-		return nil
-	}
+func resolveTargetIdents(target *entity.Entity, targetPK string) (table, pkCol string, err error) {
 	if targetPK == "" {
 		targetPK = "id"
 	}
-	table, err := query.SafeIdent(target.GetTable())
-	if err != nil {
-		return fmt.Errorf("target table %q: %w", target.GetTable(), err)
+	if table, err = query.SafeIdent(target.GetTable()); err != nil {
+		return "", "", fmt.Errorf("target table %q: %w", target.GetTable(), err)
 	}
-	pkCol, err := query.SafeIdent(targetPK)
+	if pkCol, err = query.SafeIdent(targetPK); err != nil {
+		return "", "", fmt.Errorf("target key %q: %w", targetPK, err)
+	}
+	return table, pkCol, nil
+}
+
+func (ch *CrudHandler) queryScopedTarget(ctx context.Context, target *entity.Entity, table, selectExpr string, conds []string, args []any) (any, error) {
+	q, allArgs := scopedTargetQuery(ctx, target, table, selectExpr, conds, args, ch.Registry)
+	var hit any
+	err := ch.pool().QueryRowContext(ctx, q, allArgs...).Scan(&hit)
+	return hit, err
+}
+
+func extractChildID(m map[string]any, pk string, conv func(string) string) (any, bool) {
+	if v, ok := m[pk]; ok {
+		return v, true
+	}
+	v, ok := m[conv(pk)]
+	return v, ok
+}
+
+func hasNonEmptyID(m map[string]any, pk string, conv func(string) string) (string, bool) {
+	v, ok := extractChildID(m, pk, conv)
+	if !ok || v == nil {
+		return "", false
+	}
+	s := fmt.Sprint(v)
+	return s, s != ""
+}
+
+// checkChildOwnership refuses, with errNotFound, a child that is missing,
+// belongs to another parent, or is hidden from the caller.
+func (ch *CrudHandler) checkChildOwnership(ctx context.Context, r *http.Request, rel entity.Relation, target *entity.Entity, targetPK, fkCol string, childIDVal, parentID any) error {
+	if serverWrites(ctx) || target == nil {
+		return nil
+	}
+	table, pkCol, err := resolveTargetIdents(target, targetPK)
 	if err != nil {
-		return fmt.Errorf("target key %q: %w", targetPK, err)
+		return err
 	}
 	foreignCol, err := query.SafeIdent(fkCol)
 	if err != nil {
 		return fmt.Errorf("foreign key %q: %w", fkCol, err)
 	}
-	conds := []string{
-		fmt.Sprintf("%s = $1", query.QuoteKeyword(pkCol)),
-		fmt.Sprintf("%s = $2", query.QuoteKeyword(foreignCol)),
-	}
 	parentPK, err := ch.keyColumn()
 	if err != nil {
 		return err
 	}
-	coercedChildID, ok := ch.childKey(target, targetPK, childIDVal)
+	coercedChildID, ok := ch.childKey(target, pkCol, childIDVal)
 	if !ok {
 		return fmt.Errorf("%w: child %s/%v names no row", errNotFound, target.GetName(), childIDVal)
 	}
-	coercedParentID := coercePKValue(ch.Registry, ch.Entity, parentPK, parentID)
-	q, allArgs := scopedTargetQuery(ctx, target, table, "1", conds, []any{coercedChildID, coercedParentID}, ch.Registry)
-	var belongs int
-	if err := ch.pool().QueryRowContext(ctx, q, allArgs...).Scan(&belongs); err != nil {
+	conds := []string{query.QuoteKeyword(pkCol) + " = $1", query.QuoteKeyword(foreignCol) + " = $2"}
+	args := []any{coercedChildID, coercePKValue(ch.Registry, ch.Entity, parentPK, parentID)}
+	if _, err := ch.queryScopedTarget(ctx, target, table, "1", conds, args); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: child %s/%v does not belong to parent %v",
-				errNotFound, target.GetName(), childIDVal, parentID)
+			return fmt.Errorf("%w: child %s/%v does not belong to parent %v", errNotFound, target.GetName(), childIDVal, parentID)
 		}
 		return err
 	}
 	if ch.childScopeHidesKey(ctx, r, target, rel, []any{coercedChildID}, fmt.Sprint(childIDVal)) {
-		return fmt.Errorf("%w: child %s/%v does not belong to parent %v",
-			errNotFound, target.GetName(), childIDVal, parentID)
+		return fmt.Errorf("%w: child %s/%v does not belong to parent %v", errNotFound, target.GetName(), childIDVal, parentID)
 	}
 	return nil
 }
@@ -318,16 +305,9 @@ func (ch *CrudHandler) findExistingHasOneChild(ctx context.Context, r *http.Requ
 	if target == nil {
 		return nil, nil
 	}
-	if targetPK == "" {
-		targetPK = "id"
-	}
-	table, err := query.SafeIdent(target.GetTable())
+	table, pkCol, err := resolveTargetIdents(target, targetPK)
 	if err != nil {
-		return nil, fmt.Errorf("target table %q: %w", target.GetTable(), err)
-	}
-	pkCol, err := query.SafeIdent(targetPK)
-	if err != nil {
-		return nil, fmt.Errorf("target key %q: %w", targetPK, err)
+		return nil, err
 	}
 	foreignCol, err := query.SafeIdent(fkCol)
 	if err != nil {
@@ -338,13 +318,11 @@ func (ch *CrudHandler) findExistingHasOneChild(ctx context.Context, r *http.Requ
 		return nil, err
 	}
 	coercedParentID := coercePKValue(ch.Registry, ch.Entity, parentPK, parentID)
-	q, allArgs := scopedTargetQuery(ctx, target, table, query.QuoteKeyword(pkCol),
-		[]string{fmt.Sprintf("%s = $1", query.QuoteKeyword(foreignCol))}, []any{coercedParentID}, ch.Registry)
-	var existingID any
-	if err := ch.pool().QueryRowContext(ctx, q, allArgs...).Scan(&existingID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
+	existingID, err := ch.queryScopedTarget(ctx, target, table, query.QuoteKeyword(pkCol), []string{query.QuoteKeyword(foreignCol) + " = $1"}, []any{coercedParentID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
 	if ch.childScopeHidesKey(ctx, r, target, rel, []any{existingID}, fmt.Sprint(existingID)) {
@@ -356,34 +334,22 @@ func (ch *CrudHandler) findExistingHasOneChild(ctx context.Context, r *http.Requ
 // checkTargetRowScope refuses, with errNotFound, a ManyToMany target the
 // caller cannot read or reach through a relation.
 func (ch *CrudHandler) checkTargetRowScope(ctx context.Context, r *http.Request, rel entity.Relation, target *entity.Entity, targetPK string, idVal any) error {
-	if serverWrites(ctx) {
-		return nil
-	}
-	if target == nil {
+	if serverWrites(ctx) || target == nil {
 		return nil
 	}
 	if (r == nil || !inProcess(r)) && !(&CrudHandler{Entity: target}).relationReachable(ctx, "read") {
 		return fmt.Errorf("%w: target %s/%v is not readable by this caller", errNotFound, target.GetName(), idVal)
 	}
-	if targetPK == "" {
-		targetPK = "id"
-	}
-	table, err := query.SafeIdent(target.GetTable())
+	table, pkCol, err := resolveTargetIdents(target, targetPK)
 	if err != nil {
-		return fmt.Errorf("target table %q: %w", target.GetTable(), err)
+		return err
 	}
-	pkCol, err := query.SafeIdent(targetPK)
-	if err != nil {
-		return fmt.Errorf("target key %q: %w", targetPK, err)
-	}
-	coercedID, ok := ch.childKey(target, targetPK, idVal)
+	coercedID, ok := ch.childKey(target, pkCol, idVal)
 	if !ok {
 		return fmt.Errorf("%w: target %s/%v names no row", errNotFound, target.GetName(), idVal)
 	}
-	q, allArgs := scopedTargetQuery(ctx, target, table, query.QuoteKeyword(pkCol),
-		[]string{fmt.Sprintf("%s = $1", query.QuoteKeyword(pkCol))}, []any{coercedID}, ch.Registry)
-	var hit any
-	if err := ch.pool().QueryRowContext(ctx, q, allArgs...).Scan(&hit); err != nil {
+	qpk := query.QuoteKeyword(pkCol)
+	if _, err := ch.queryScopedTarget(ctx, target, table, qpk, []string{qpk + " = $1"}, []any{coercedID}); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: target %s/%v is not readable by this caller", errNotFound, target.GetName(), idVal)
 		}
@@ -408,25 +374,17 @@ func (ch *CrudHandler) findCascadeValue(body map[string]any, relation entity.Rel
 		return nil, false
 	}
 	relName := relation.Name
-	if val, ok := body[relName]; ok && val != nil {
-		return val, true
-	}
 	conv := ch.convertKey(relName)
-	if val, ok := body[conv]; ok && val != nil {
-		return val, true
-	}
-	wk := ch.wireKeyColumn(relName)
-	if val, ok := body[wk]; ok && val != nil {
-		return val, true
-	}
-	if val, ok := body[casing.ToSnake(conv)]; ok && val != nil {
-		return val, true
+	for _, k := range []string{relName, conv, ch.wireKeyColumn(relName), casing.ToSnake(conv)} {
+		if val, ok := body[k]; ok && val != nil {
+			return val, true
+		}
 	}
 	return nil, false
 }
 
 func (ch *CrudHandler) hasCascadeWrites(body map[string]any) bool {
-	if ch.Entity == nil || len(ch.Entity.Config.Relations) == 0 {
+	if ch.Entity == nil {
 		return false
 	}
 	for _, rel := range ch.Entity.Config.Relations {
@@ -445,11 +403,10 @@ func (ch *CrudHandler) cascadeSetKeys(body map[string]any) map[string]bool {
 	}
 	keys := map[string]bool{}
 	for _, rel := range ch.Entity.Config.Relations {
-		if rel.Type != entity.RelManyToOne {
-			continue
-		}
-		if v, ok := ch.findCascadeValue(body, rel); ok && v != nil {
-			keys[oneFK(rel)] = true
+		if rel.Type == entity.RelManyToOne {
+			if v, ok := ch.findCascadeValue(body, rel); ok && v != nil {
+				keys[oneFK(rel)] = true
+			}
 		}
 	}
 	return keys
@@ -490,10 +447,8 @@ func (ch *CrudHandler) cascadeParentID(result, body map[string]any) any {
 		return nil
 	}
 	for _, m := range []map[string]any{result, body} {
-		for _, k := range []string{parentPK, ch.convertKey(parentPK)} {
-			if v, ok := m[k]; ok && v != nil {
-				return v
-			}
+		if v, ok := extractChildID(m, parentPK, ch.convertKey); ok && v != nil {
+			return v
 		}
 	}
 	return nil
@@ -582,75 +537,62 @@ func (ch *CrudHandler) processBelongsToCascadeWrites(ctx context.Context, r *htt
 		if !ok {
 			continue
 		}
-		childMap, ok := rawVal.(map[string]any)
-		if !ok {
-			return nil, &ValidationError{fields: map[string][]schema.Violation{rel.Name: {{Reason: reasonNotObject}}}}
-		}
-
-		target, err := entity.ResolveTarget(ch.Registry, ch.Entity, rel.Entity)
-		if err != nil {
-			return nil, fmt.Errorf("relation %q target %q cannot be resolved: %w", rel.Name, rel.Entity, err)
-		}
-		if target == nil {
-			return nil, fmt.Errorf("relation %q references unknown entity %q", rel.Name, rel.Entity)
-		}
-
-		if fk := oneFK(rel); !ch.declaresField(fk) || !ch.parentSetsKey(ctx, ch.fieldByName(fk), isUpdate) {
-			return nil, &ValidationError{fields: map[string][]schema.Violation{rel.Name: {{
-				Reason: reasonCascadeKeyFixed, Params: map[string]any{"column": fk},
-			}}}}
-		}
-		if err := ch.refuseHiddenCascade(ctx, rel); err != nil {
-			return nil, err
-		}
-
-		childHandler := ch.childHandlerFor(target)
-		childMap, err = childHandler.childColumns(r, rel.Name, childMap)
+		res, err := ch.processBelongsToRelation(ctx, r, rel, rawVal, body, isUpdate)
 		if err != nil {
 			return nil, err
 		}
-		targetPK, err := target.KeyColumn()
-		if err != nil {
-			return nil, fmt.Errorf("cascade write for relation %q: %w", rel.Name, err)
-		}
-
-		var childResult map[string]any
-		childIDVal, hasChildID := childMap[targetPK]
-		if !hasChildID {
-			childIDVal, hasChildID = childMap[childHandler.convertKey(targetPK)]
-		}
-		if isUpdate && hasChildID && childIDVal != nil && fmt.Sprint(childIDVal) != "" {
-			if !childHandler.canCascadeWrite(ctx, r, opUpdate, fmt.Sprint(childIDVal)) {
-				return nil, fmt.Errorf("%w: permission denied to update %s", errNotFound, target.GetName())
-			}
-			childResult, err = childHandler.doUpdate(ctx, r, fmt.Sprint(childIDVal), childMap)
-			if err == nil {
-				childHandler.emitCascade(ctx, event.EntityUpdated, childResult)
-			}
-		} else {
-			if !childHandler.canCascadeWrite(ctx, r, opCreate, "") {
-				return nil, fmt.Errorf("%w: permission denied to create %s", errNotFound, target.GetName())
-			}
-			childResult, err = childHandler.doCreate(ctx, r, childMap)
-			if err == nil {
-				childHandler.emitCascade(ctx, event.EntityCreated, childResult)
-			}
-		}
-		if err != nil {
-			return nil, wrapCascadeChildError(rel.Name, err)
-		}
-
-		childPKVal := childResult[targetPK]
-		if childPKVal == nil {
-			childPKVal = childResult[childHandler.convertKey(targetPK)]
-		}
-		body[oneFK(rel)] = childPKVal
-		if childResult, err = ch.cascadeReadBack(ctx, r, rel, childHandler, childResult); err != nil {
-			return nil, fmt.Errorf("%s: %w", rel.Name, err)
-		}
-		attached[ch.convertKey(rel.Name)] = childResult
+		attached[ch.convertKey(rel.Name)] = res
 	}
 	return attached, nil
+}
+
+func (ch *CrudHandler) processBelongsToRelation(ctx context.Context, r *http.Request, rel entity.Relation, rawVal any, body map[string]any, isUpdate bool) (map[string]any, error) {
+	childMap, ok := rawVal.(map[string]any)
+	if !ok {
+		return nil, &ValidationError{fields: map[string][]schema.Violation{rel.Name: {{Reason: reasonNotObject}}}}
+	}
+	target, err := entity.ResolveTarget(ch.Registry, ch.Entity, rel.Entity)
+	if err != nil {
+		return nil, fmt.Errorf("relation %q target %q cannot be resolved: %w", rel.Name, rel.Entity, err)
+	}
+	if target == nil {
+		return nil, fmt.Errorf("relation %q references unknown entity %q", rel.Name, rel.Entity)
+	}
+	if fk := oneFK(rel); !ch.declaresField(fk) || !ch.parentSetsKey(ctx, ch.fieldByName(fk), isUpdate) {
+		return nil, &ValidationError{fields: map[string][]schema.Violation{rel.Name: {{Reason: reasonCascadeKeyFixed, Params: map[string]any{"column": fk}}}}}
+	}
+	if err := ch.refuseHiddenCascade(ctx, rel); err != nil {
+		return nil, err
+	}
+	return ch.writeBelongsToChild(ctx, r, rel, target, childMap, body, isUpdate)
+}
+
+func (ch *CrudHandler) writeBelongsToChild(ctx context.Context, r *http.Request, rel entity.Relation, target *entity.Entity, childMap, body map[string]any, isUpdate bool) (map[string]any, error) {
+	childHandler := ch.childHandlerFor(target)
+	childMap, err := childHandler.childColumns(r, rel.Name, childMap)
+	if err != nil {
+		return nil, err
+	}
+	targetPK, err := target.KeyColumn()
+	if err != nil {
+		return nil, fmt.Errorf("cascade write for relation %q: %w", rel.Name, err)
+	}
+	var childResult map[string]any
+	if childID, ok := hasNonEmptyID(childMap, targetPK, childHandler.convertKey); isUpdate && ok {
+		childResult, err = cascadeChildUpdate(ctx, r, childHandler, target, rel.Name, childID, childMap)
+	} else {
+		childResult, err = cascadeChildCreateNoLinkCheck(ctx, r, childHandler, target, rel.Name, childMap)
+	}
+	if err != nil {
+		return nil, err
+	}
+	childPKVal, _ := extractChildID(childResult, targetPK, childHandler.convertKey)
+	body[oneFK(rel)] = childPKVal
+	childResult, err = ch.cascadeReadBack(ctx, r, rel, childHandler, childResult)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", rel.Name, err)
+	}
+	return childResult, nil
 }
 
 func (ch *CrudHandler) declaresField(name string) bool {
@@ -710,12 +652,7 @@ func cascadeChildUpdate(ctx context.Context, r *http.Request, childHandler *Crud
 	return res, nil
 }
 
-// cascadeChildCreate refuses an unwritten link, guards the create with the
-// cascade write permission, creates the row, and emits EntityCreated.
-func cascadeChildCreate(ctx context.Context, r *http.Request, childHandler *CrudHandler, rel entity.Relation, target *entity.Entity, path string, childMap map[string]any) (map[string]any, error) {
-	if err := childHandler.refuseUnwrittenLink(ctx, rel); err != nil {
-		return nil, err
-	}
+func cascadeChildCreateNoLinkCheck(ctx context.Context, r *http.Request, childHandler *CrudHandler, target *entity.Entity, path string, childMap map[string]any) (map[string]any, error) {
 	if !childHandler.canCascadeWrite(ctx, r, opCreate, "") {
 		return nil, fmt.Errorf("%w: permission denied to create %s", errNotFound, target.GetName())
 	}
@@ -725,6 +662,25 @@ func cascadeChildCreate(ctx context.Context, r *http.Request, childHandler *Crud
 	}
 	childHandler.emitCascade(ctx, event.EntityCreated, res)
 	return res, nil
+}
+
+// cascadeChildCreate refuses an unwritten link, guards the create with the
+// cascade write permission, creates the row, and emits EntityCreated.
+func cascadeChildCreate(ctx context.Context, r *http.Request, childHandler *CrudHandler, rel entity.Relation, target *entity.Entity, path string, childMap map[string]any) (map[string]any, error) {
+	if err := childHandler.refuseUnwrittenLink(ctx, rel); err != nil {
+		return nil, err
+	}
+	return cascadeChildCreateNoLinkCheck(ctx, r, childHandler, target, path, childMap)
+}
+
+type cascadeTarget struct {
+	rel          entity.Relation
+	target       *entity.Entity
+	childHandler *CrudHandler
+	parentPK     string
+	targetPK     string
+	parentID     any
+	isUpdate     bool
 }
 
 // processDependentCascadeWrites writes the HasOne, HasMany and
@@ -742,220 +698,230 @@ func (ch *CrudHandler) processDependentCascadeWrites(ctx context.Context, r *htt
 		if !ok || rawVal == nil {
 			continue
 		}
-		if ch.Registry == nil {
-			return nil, fmt.Errorf("cascade write for relation %q requires an entity registry", rel.Name)
-		}
-
-		target, err := entity.ResolveTarget(ch.Registry, ch.Entity, rel.Entity)
-		if err != nil || target == nil {
-			return nil, fmt.Errorf("relation %q references unknown entity %q", rel.Name, rel.Entity)
-		}
-		childHandler := ch.childHandlerFor(target)
-		parentPK, err := ch.keyColumn()
+		res, err := ch.processDependentRelation(ctx, r, rel, rawVal, parentID, isUpdate)
 		if err != nil {
-			return nil, fmt.Errorf("cascade write for relation %q: %w", rel.Name, err)
+			return nil, err
 		}
-		targetPK, err := target.KeyColumn()
-		if err != nil {
-			return nil, fmt.Errorf("cascade write for relation %q: %w", rel.Name, err)
-		}
-
-		switch rel.Type {
-		case entity.RelHasOne:
-			childMap, ok := rawVal.(map[string]any)
-			if !ok {
-				return nil, &ValidationError{fields: map[string][]schema.Violation{rel.Name: {{Reason: reasonNotObject}}}}
-			}
-			childMap, err = childHandler.childColumns(r, rel.Name, childMap)
-			if err != nil {
-				return nil, err
-			}
-			childMap[oneFK(rel)] = parentID
-
-			var childResult map[string]any
-			childIDVal, hasChildID := childMap[targetPK]
-			if !hasChildID {
-				childIDVal, hasChildID = childMap[childHandler.convertKey(targetPK)]
-			}
-			if isUpdate && hasChildID && childIDVal != nil && fmt.Sprint(childIDVal) != "" {
-				if err := ch.checkChildOwnership(ctx, r, rel, target, targetPK, oneFK(rel), childIDVal, parentID); err != nil {
-					return nil, err
-				}
-				childResult, err = cascadeChildUpdate(ctx, r, childHandler, target, rel.Name, fmt.Sprint(childIDVal), childMap)
-			} else if isUpdate {
-				existingID, scanErr := ch.findExistingHasOneChild(ctx, r, rel, target, targetPK, oneFK(rel), parentID)
-				if scanErr != nil {
-					return nil, scanErr
-				}
-				if existingID != nil {
-					childResult, err = cascadeChildUpdate(ctx, r, childHandler, target, rel.Name, fmt.Sprint(existingID), childMap)
-				} else {
-					childResult, err = cascadeChildCreate(ctx, r, childHandler, rel, target, rel.Name, childMap)
-				}
-			} else {
-				childResult, err = cascadeChildCreate(ctx, r, childHandler, rel, target, rel.Name, childMap)
-			}
-			if err != nil {
-				return nil, err
-			}
-			if childResult, err = ch.cascadeReadBack(ctx, r, rel, childHandler, childResult); err != nil {
-				return nil, fmt.Errorf("%s: %w", rel.Name, err)
-			}
-			attached[ch.convertKey(rel.Name)] = childResult
-		case entity.RelHasMany:
-			slice, ok := rawVal.([]any)
-			if !ok {
-				return nil, &ValidationError{fields: map[string][]schema.Violation{rel.Name: {{Reason: reasonNotArray}}}}
-			}
-			childResults := make([]map[string]any, 0, len(slice))
-			for idx, item := range slice {
-				path := fmt.Sprintf("%s.%d", rel.Name, idx)
-				childMap, ok := item.(map[string]any)
-				if !ok {
-					return nil, &ValidationError{fields: map[string][]schema.Violation{path: {{Reason: reasonNotObject}}}}
-				}
-				childMap, err = childHandler.childColumns(r, path, childMap)
-				if err != nil {
-					return nil, err
-				}
-				childMap[oneFK(rel)] = parentID
-
-				var childResult map[string]any
-				childIDVal, hasChildID := childMap[targetPK]
-				if !hasChildID {
-					childIDVal, hasChildID = childMap[childHandler.convertKey(targetPK)]
-				}
-				if isUpdate && hasChildID && childIDVal != nil && fmt.Sprint(childIDVal) != "" {
-					if err := ch.checkChildOwnership(ctx, r, rel, target, targetPK, oneFK(rel), childIDVal, parentID); err != nil {
-						return nil, err
-					}
-					childResult, err = cascadeChildUpdate(ctx, r, childHandler, target, path, fmt.Sprint(childIDVal), childMap)
-				} else {
-					childResult, err = cascadeChildCreate(ctx, r, childHandler, rel, target, path, childMap)
-				}
-				if err != nil {
-					return nil, err
-				}
-				if childResult, err = ch.cascadeReadBack(ctx, r, rel, childHandler, childResult); err != nil {
-					return nil, fmt.Errorf("%s: %w", path, err)
-				}
-				childResults = append(childResults, childResult)
-			}
-			attached[ch.convertKey(rel.Name)] = childResults
-
-		case entity.RelManyToMany:
-			slice, ok := rawVal.([]any)
-			if !ok {
-				return nil, &ValidationError{fields: map[string][]schema.Violation{rel.Name: {{Reason: reasonNotArray}}}}
-			}
-			childResults := make([]map[string]any, 0, len(slice))
-			if _, err := newPivotLink(rel, nil, nil); err != nil {
-				return nil, err
-			}
-			pivot, err := entity.PivotEntity(ch.Registry, ch.Entity, rel.Through)
-			if err != nil {
-				return nil, fmt.Errorf("relation %q: %w", rel.Name, err)
-			}
-			var pivotHandler *CrudHandler
-			if pivot != nil {
-				pivotHandler = ch.childHandlerFor(pivot)
-			}
-			for idx, item := range slice {
-				var childID any
-				var childResult map[string]any
-				fieldPrefix := fmt.Sprintf("%s.%d", rel.Name, idx)
-
-				switch it := item.(type) {
-				case map[string]any:
-					childMap, err := childHandler.childColumns(r, fieldPrefix, it)
-					if err != nil {
-						return nil, err
-					}
-					idVal, hasID := childMap[targetPK]
-					if !hasID {
-						idVal, hasID = childMap[childHandler.convertKey(targetPK)]
-					}
-					if hasID {
-						coerced, err := coerceLinkPK(ch.Registry, target, targetPK, fieldPrefix, idVal)
-						if err != nil {
-							return nil, err
-						}
-						childID = coerced
-						if err := ch.checkTargetRowScope(ctx, r, rel, target, targetPK, childID); err != nil {
-							return nil, fmt.Errorf("%s.%d: %w", rel.Name, idx, err)
-						}
-						if len(childMap) == 1 {
-							childResult = map[string]any{childHandler.convertKey(targetPK): childID}
-						} else {
-							if !childHandler.canCascadeWrite(ctx, r, opUpdate, fmt.Sprint(childID)) {
-								return nil, fmt.Errorf("%w: permission denied to update %s", errNotFound, target.GetName())
-							}
-							var err error
-							childResult, err = childHandler.doUpdate(ctx, r, fmt.Sprint(childID), childMap)
-							if err != nil {
-								return nil, wrapCascadeChildError(fmt.Sprintf("%s.%d", rel.Name, idx), err)
-							}
-							childHandler.emitCascade(ctx, event.EntityUpdated, childResult)
-							if childResult, err = ch.cascadeReadBack(ctx, r, rel, childHandler, childResult); err != nil {
-								return nil, fmt.Errorf("%s.%d: %w", rel.Name, idx, err)
-							}
-						}
-					} else {
-						if !childHandler.canCascadeWrite(ctx, r, opCreate, "") {
-							return nil, fmt.Errorf("%w: permission denied to create %s", errNotFound, target.GetName())
-						}
-						var err error
-						childResult, err = childHandler.doCreate(ctx, r, childMap)
-						if err != nil {
-							return nil, wrapCascadeChildError(fmt.Sprintf("%s.%d", rel.Name, idx), err)
-						}
-						childHandler.emitCascade(ctx, event.EntityCreated, childResult)
-						childID = childResult[targetPK]
-						if childID == nil {
-							childID = childResult[childHandler.convertKey(targetPK)]
-						}
-						if childResult, err = ch.cascadeReadBack(ctx, r, rel, childHandler, childResult); err != nil {
-							return nil, fmt.Errorf("%s.%d: %w", rel.Name, idx, err)
-						}
-					}
-				case string, int, int64, int32, uint, uint64, float64:
-					coerced, err := coerceLinkPK(ch.Registry, target, targetPK, fieldPrefix, it)
-					if err != nil {
-						return nil, err
-					}
-					childID = coerced
-					childResult = map[string]any{childHandler.convertKey(targetPK): childID}
-					if err := ch.checkTargetRowScope(ctx, r, rel, target, targetPK, childID); err != nil {
-						return nil, fmt.Errorf("%s.%d: %w", rel.Name, idx, err)
-					}
-				case json.Number:
-					coerced, err := coerceLinkPK(ch.Registry, target, targetPK, fieldPrefix, it)
-					if err != nil {
-						return nil, err
-					}
-					childID = coerced
-					childResult = map[string]any{childHandler.convertKey(targetPK): childID}
-					if err := ch.checkTargetRowScope(ctx, r, rel, target, targetPK, childID); err != nil {
-						return nil, fmt.Errorf("%s.%d: %w", rel.Name, idx, err)
-					}
-				default:
-					return nil, &ValidationError{fields: map[string][]schema.Violation{fmt.Sprintf("%s.%d", rel.Name, idx): {{Reason: reasonNotObjectOrID}}}}
-				}
-
-				coercedParentID := coercePKValue(ch.Registry, ch.Entity, parentPK, parentID)
-				coercedChildID := coercePKValue(ch.Registry, target, targetPK, childID)
-
-				link, err := newPivotLink(rel, coercedParentID, coercedChildID)
-				if err != nil {
-					return nil, err
-				}
-				if err := ch.writePivotLink(ctx, r, rel, pivot, pivotHandler, fieldPrefix, link); err != nil {
-					return nil, err
-				}
-				childResults = append(childResults, childResult)
-			}
-			attached[ch.convertKey(rel.Name)] = childResults
-		}
+		attached[ch.convertKey(rel.Name)] = res
 	}
 	return attached, nil
+}
+
+func (ch *CrudHandler) processDependentRelation(ctx context.Context, r *http.Request, rel entity.Relation, rawVal, parentID any, isUpdate bool) (any, error) {
+	if ch.Registry == nil {
+		return nil, fmt.Errorf("cascade write for relation %q requires an entity registry", rel.Name)
+	}
+	target, err := entity.ResolveTarget(ch.Registry, ch.Entity, rel.Entity)
+	if err != nil || target == nil {
+		return nil, fmt.Errorf("relation %q references unknown entity %q", rel.Name, rel.Entity)
+	}
+	parentPK, err := ch.keyColumn()
+	if err != nil {
+		return nil, fmt.Errorf("cascade write for relation %q: %w", rel.Name, err)
+	}
+	targetPK, err := target.KeyColumn()
+	if err != nil {
+		return nil, fmt.Errorf("cascade write for relation %q: %w", rel.Name, err)
+	}
+	ct := cascadeTarget{rel: rel, target: target, childHandler: ch.childHandlerFor(target), parentPK: parentPK, targetPK: targetPK, parentID: parentID, isUpdate: isUpdate}
+	switch rel.Type {
+	case entity.RelHasOne:
+		return ch.cascadeHasOne(ctx, r, ct, rawVal)
+	case entity.RelHasMany:
+		return ch.cascadeHasMany(ctx, r, ct, rawVal)
+	case entity.RelManyToMany:
+		return ch.cascadeManyToMany(ctx, r, ct, rawVal)
+	}
+	return nil, nil
+}
+
+func (ch *CrudHandler) cascadeHasOne(ctx context.Context, r *http.Request, ct cascadeTarget, rawVal any) (map[string]any, error) {
+	childMap, ok := rawVal.(map[string]any)
+	if !ok {
+		return nil, &ValidationError{fields: map[string][]schema.Violation{ct.rel.Name: {{Reason: reasonNotObject}}}}
+	}
+	childMap, err := ct.childHandler.childColumns(r, ct.rel.Name, childMap)
+	if err != nil {
+		return nil, err
+	}
+	childMap[oneFK(ct.rel)] = ct.parentID
+	childResult, err := ch.writeHasOneChild(ctx, r, ct, childMap)
+	if err != nil {
+		return nil, err
+	}
+	if childResult, err = ch.cascadeReadBack(ctx, r, ct.rel, ct.childHandler, childResult); err != nil {
+		return nil, fmt.Errorf("%s: %w", ct.rel.Name, err)
+	}
+	return childResult, nil
+}
+
+func (ch *CrudHandler) writeHasOneChild(ctx context.Context, r *http.Request, ct cascadeTarget, childMap map[string]any) (map[string]any, error) {
+	if !ct.isUpdate {
+		return cascadeChildCreate(ctx, r, ct.childHandler, ct.rel, ct.target, ct.rel.Name, childMap)
+	}
+	if childID, ok := hasNonEmptyID(childMap, ct.targetPK, ct.childHandler.convertKey); ok {
+		childIDVal, _ := extractChildID(childMap, ct.targetPK, ct.childHandler.convertKey)
+		if err := ch.checkChildOwnership(ctx, r, ct.rel, ct.target, ct.targetPK, oneFK(ct.rel), childIDVal, ct.parentID); err != nil {
+			return nil, err
+		}
+		return cascadeChildUpdate(ctx, r, ct.childHandler, ct.target, ct.rel.Name, childID, childMap)
+	}
+	existingID, err := ch.findExistingHasOneChild(ctx, r, ct.rel, ct.target, ct.targetPK, oneFK(ct.rel), ct.parentID)
+	if err != nil {
+		return nil, err
+	}
+	if existingID != nil {
+		return cascadeChildUpdate(ctx, r, ct.childHandler, ct.target, ct.rel.Name, fmt.Sprint(existingID), childMap)
+	}
+	return cascadeChildCreate(ctx, r, ct.childHandler, ct.rel, ct.target, ct.rel.Name, childMap)
+}
+
+func (ch *CrudHandler) cascadeHasMany(ctx context.Context, r *http.Request, ct cascadeTarget, rawVal any) ([]map[string]any, error) {
+	slice, ok := rawVal.([]any)
+	if !ok {
+		return nil, &ValidationError{fields: map[string][]schema.Violation{ct.rel.Name: {{Reason: reasonNotArray}}}}
+	}
+	childResults := make([]map[string]any, 0, len(slice))
+	for idx, item := range slice {
+		res, err := ch.cascadeHasManyItem(ctx, r, ct, fmt.Sprintf("%s.%d", ct.rel.Name, idx), item)
+		if err != nil {
+			return nil, err
+		}
+		childResults = append(childResults, res)
+	}
+	return childResults, nil
+}
+
+func (ch *CrudHandler) cascadeHasManyItem(ctx context.Context, r *http.Request, ct cascadeTarget, path string, item any) (map[string]any, error) {
+	childMap, ok := item.(map[string]any)
+	if !ok {
+		return nil, &ValidationError{fields: map[string][]schema.Violation{path: {{Reason: reasonNotObject}}}}
+	}
+	childMap, err := ct.childHandler.childColumns(r, path, childMap)
+	if err != nil {
+		return nil, err
+	}
+	childMap[oneFK(ct.rel)] = ct.parentID
+	var childResult map[string]any
+	if childID, ok := hasNonEmptyID(childMap, ct.targetPK, ct.childHandler.convertKey); ct.isUpdate && ok {
+		childIDVal, _ := extractChildID(childMap, ct.targetPK, ct.childHandler.convertKey)
+		if err := ch.checkChildOwnership(ctx, r, ct.rel, ct.target, ct.targetPK, oneFK(ct.rel), childIDVal, ct.parentID); err != nil {
+			return nil, err
+		}
+		childResult, err = cascadeChildUpdate(ctx, r, ct.childHandler, ct.target, path, childID, childMap)
+	} else {
+		childResult, err = cascadeChildCreate(ctx, r, ct.childHandler, ct.rel, ct.target, path, childMap)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if childResult, err = ch.cascadeReadBack(ctx, r, ct.rel, ct.childHandler, childResult); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return childResult, nil
+}
+
+func (ch *CrudHandler) cascadeManyToMany(ctx context.Context, r *http.Request, ct cascadeTarget, rawVal any) ([]map[string]any, error) {
+	slice, ok := rawVal.([]any)
+	if !ok {
+		return nil, &ValidationError{fields: map[string][]schema.Violation{ct.rel.Name: {{Reason: reasonNotArray}}}}
+	}
+	if _, err := newPivotLink(ct.rel, nil, nil); err != nil {
+		return nil, err
+	}
+	pivot, err := entity.PivotEntity(ch.Registry, ch.Entity, ct.rel.Through)
+	if err != nil {
+		return nil, fmt.Errorf("relation %q: %w", ct.rel.Name, err)
+	}
+	var pivotHandler *CrudHandler
+	if pivot != nil {
+		pivotHandler = ch.childHandlerFor(pivot)
+	}
+	childResults := make([]map[string]any, 0, len(slice))
+	for idx, item := range slice {
+		res, err := ch.cascadeManyToManyItem(ctx, r, ct, pivot, pivotHandler, fmt.Sprintf("%s.%d", ct.rel.Name, idx), item)
+		if err != nil {
+			return nil, err
+		}
+		childResults = append(childResults, res)
+	}
+	return childResults, nil
+}
+
+func (ch *CrudHandler) cascadeManyToManyItem(ctx context.Context, r *http.Request, ct cascadeTarget, pivot *entity.Entity, pivotHandler *CrudHandler, fieldPrefix string, item any) (map[string]any, error) {
+	var (
+		childID     any
+		childResult map[string]any
+		err         error
+	)
+	switch it := item.(type) {
+	case map[string]any:
+		childID, childResult, err = ch.cascadeManyToManyObject(ctx, r, ct, fieldPrefix, it)
+	case string, int, int64, int32, uint, uint64, float64, json.Number:
+		childID, childResult, err = ch.cascadeManyToManyScalar(ctx, r, ct, fieldPrefix, it)
+	default:
+		return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: reasonNotObjectOrID}}}}
+	}
+	if err != nil {
+		return nil, err
+	}
+	link, err := newPivotLink(ct.rel, coercePKValue(ch.Registry, ch.Entity, ct.parentPK, ct.parentID), coercePKValue(ch.Registry, ct.target, ct.targetPK, childID))
+	if err != nil {
+		return nil, err
+	}
+	if err := ch.writePivotLink(ctx, r, ct.rel, pivot, pivotHandler, fieldPrefix, link); err != nil {
+		return nil, err
+	}
+	return childResult, nil
+}
+
+func (ch *CrudHandler) cascadeManyToManyScalar(ctx context.Context, r *http.Request, ct cascadeTarget, fieldPrefix string, it any) (any, map[string]any, error) {
+	coerced, err := coerceLinkPK(ch.Registry, ct.target, ct.targetPK, fieldPrefix, it)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := ch.checkTargetRowScope(ctx, r, ct.rel, ct.target, ct.targetPK, coerced); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", fieldPrefix, err)
+	}
+	return coerced, map[string]any{ct.childHandler.convertKey(ct.targetPK): coerced}, nil
+}
+
+func (ch *CrudHandler) cascadeManyToManyObject(ctx context.Context, r *http.Request, ct cascadeTarget, fieldPrefix string, it map[string]any) (any, map[string]any, error) {
+	childMap, err := ct.childHandler.childColumns(r, fieldPrefix, it)
+	if err != nil {
+		return nil, nil, err
+	}
+	if idVal, hasID := extractChildID(childMap, ct.targetPK, ct.childHandler.convertKey); hasID {
+		return ch.cascadeManyToManyExisting(ctx, r, ct, fieldPrefix, idVal, childMap)
+	}
+	childResult, err := cascadeChildCreateNoLinkCheck(ctx, r, ct.childHandler, ct.target, fieldPrefix, childMap)
+	if err != nil {
+		return nil, nil, err
+	}
+	childID, _ := extractChildID(childResult, ct.targetPK, ct.childHandler.convertKey)
+	if childResult, err = ch.cascadeReadBack(ctx, r, ct.rel, ct.childHandler, childResult); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", fieldPrefix, err)
+	}
+	return childID, childResult, nil
+}
+
+func (ch *CrudHandler) cascadeManyToManyExisting(ctx context.Context, r *http.Request, ct cascadeTarget, fieldPrefix string, idVal any, childMap map[string]any) (any, map[string]any, error) {
+	childID, err := coerceLinkPK(ch.Registry, ct.target, ct.targetPK, fieldPrefix, idVal)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := ch.checkTargetRowScope(ctx, r, ct.rel, ct.target, ct.targetPK, childID); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", fieldPrefix, err)
+	}
+	if len(childMap) == 1 {
+		return childID, map[string]any{ct.childHandler.convertKey(ct.targetPK): childID}, nil
+	}
+	childResult, err := cascadeChildUpdate(ctx, r, ct.childHandler, ct.target, fieldPrefix, fmt.Sprint(childID), childMap)
+	if err != nil {
+		return nil, nil, err
+	}
+	if childResult, err = ch.cascadeReadBack(ctx, r, ct.rel, ct.childHandler, childResult); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", fieldPrefix, err)
+	}
+	return childID, childResult, nil
 }

@@ -169,13 +169,11 @@ func fragmentEscape(id string) string {
 }
 
 var backToTopClasses = headless.Classes{
-	headless.PartRoot:  "fui-back-to-top",
-	headless.PartIcon:  "fui-back-to-top__icon",
+	headless.PartRoot: "fui-back-to-top", headless.PartIcon: "fui-back-to-top__icon",
 	headless.PartLabel: "fui-visually-hidden",
 }
 
 var backToTopLabelledClasses = headless.Classes{
-	headless.PartRoot:  "fui-back-to-top",
-	headless.PartIcon:  "fui-back-to-top__icon",
+	headless.PartRoot: "fui-back-to-top", headless.PartIcon: "fui-back-to-top__icon",
 	headless.PartLabel: "fui-back-to-top__label",
 }

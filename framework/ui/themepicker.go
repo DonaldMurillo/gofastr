@@ -38,10 +38,7 @@ type ThemePickerConfig struct {
 // its ThemeRef.Class on <html> and stores it in
 // localStorage["gofastr.theme"]; Default removes it.
 func ThemePicker(cfg ThemePickerConfig) render.HTML {
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	defaultLabel := cfg.DefaultLabel
 	if defaultLabel == "" {
 		defaultLabel = i18nui.ThemeDefault.Text(ctx)

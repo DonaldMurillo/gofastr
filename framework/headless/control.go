@@ -48,29 +48,19 @@ type InputProps struct {
 }
 
 func Input(p InputProps, s Classes) render.HTML {
-	if p.Name == "" {
-		panic("headless: Input requires Name — a control with no name submits nothing")
-	}
-	attrs := Safe(p.Extra)
-	attrs["type"] = orDefault(p.Type, "text")
-	attrs["name"] = p.Name
-	attrsSet(attrs, "value", p.Value)
-	attrsSet(attrs, "aria-label", p.AriaLabel)
-	attrsSet(attrs, "placeholder", p.Placeholder)
-	attrsSet(attrs, "id", p.ID)
-	attrsSet(attrs, "aria-describedby", p.DescribedBy)
+	requireNonEmpty("Input", "Name", p.Name, "a control with no name submits nothing")
+	attrs := putKV(Safe(p.Extra), "type", orDefault(p.Type, "text"), "value", p.Value, "aria-label", p.AriaLabel, "placeholder", p.Placeholder)
+	applyControlAttrs(attrs, p.Name, p.ID, p.DescribedBy, p.Required, p.Disabled, p.Invalid)
 	applyDictateAttrs(attrs, p.Dictate, p.DictateModel, p.DictateWorker, p.DictateLang, p.DictateStatus)
-	Flag(attrs, "required", p.Required)
-	Flag(attrs, "disabled", p.Disabled)
-	if p.Invalid {
-		attrs["aria-invalid"] = "true"
-	}
+	applyInputOwned(attrs, p.Owned)
+	return El("input", s, PartRoot, attrs)
+}
+
+func applyInputOwned(attrs, owned html.Attrs) {
 	seen := map[string]bool{}
-	for k, v := range p.Owned {
+	for k, v := range owned {
 		key := strings.ToLower(k)
-		switch key {
-		case "min", "max", "step":
-		default:
+		if key != "min" && key != "max" && key != "step" {
 			panic("headless: Input Owned carries " + k + " — Owned is for min, max and step only")
 		}
 		if v == "" {
@@ -82,7 +72,6 @@ func Input(p InputProps, s Classes) render.HTML {
 		seen[key] = true
 		attrs[key] = v
 	}
-	return El("input", s, PartRoot, attrs)
 }
 
 // TextareaProps configures a multiline control.
@@ -117,48 +106,52 @@ type TextareaProps struct {
 
 // Textarea renders the multiline control, with the value as its content.
 func Textarea(p TextareaProps, s Classes) render.HTML {
-	if p.Name == "" {
-		panic("headless: Textarea requires Name — a control with no name submits nothing")
-	}
-	attrs := Safe(p.Extra)
-	attrs["name"] = p.Name
+	requireNonEmpty("Textarea", "Name", p.Name, "a control with no name submits nothing")
+	attrs := putKV(Safe(p.Extra), "placeholder", p.Placeholder, "data-hui-json", scrubControlBytes(p.JSON))
 	if p.Rows > 0 {
 		attrs["rows"] = strconv.Itoa(p.Rows)
 	}
-	attrsSet(attrs, "placeholder", p.Placeholder)
-	attrsSet(attrs, "id", p.ID)
-	attrsSet(attrs, "aria-describedby", p.DescribedBy)
 	Flag(attrs, "data-cui-autogrow", p.Autogrow)
 	applyDictateAttrs(attrs, p.Dictate, p.DictateModel, p.DictateWorker, p.DictateLang, p.DictateStatus)
-	if p.JSON != "" {
-		attrs["data-hui-json"] = scrubControlBytes(p.JSON)
-	}
-	Flag(attrs, "required", p.Required)
-	Flag(attrs, "disabled", p.Disabled)
-	if p.Invalid {
-		attrs["aria-invalid"] = "true"
-	}
+	applyControlAttrs(attrs, p.Name, p.ID, p.DescribedBy, p.Required, p.Disabled, p.Invalid)
 	return El("textarea", s, PartRoot, attrs, render.Text(html.TextAreaContent(p.Value)))
 }
 
+func applyControlAttrs(attrs html.Attrs, name, id, describedBy string, required, disabled, invalid bool) {
+	putKV(attrs, "name", name, "id", id, "aria-describedby", describedBy)
+	Flag(attrs, "required", required)
+	Flag(attrs, "disabled", disabled)
+	if invalid {
+		attrs["aria-invalid"] = "true"
+	}
+}
+
+func fieldLabelEl(b Box, forID, label string) render.HTML {
+	return b.El("label", PartLabel, internalKV("for", forID), render.Text(label))
+}
+
+func fieldHintEl(b Box, id, text string) render.HTML {
+	if text == "" {
+		return ""
+	}
+	return b.El("p", PartHint, internalKV("id", id), render.Text(text))
+}
+
+func fieldErrorEl(b Box, id, text string) render.HTML {
+	if text == "" {
+		return ""
+	}
+	return b.El("p", PartError, internalKV("id", id), render.Text(text))
+}
+
 func applyDictateAttrs(attrs html.Attrs, dictate bool, model, worker, lang, status string) {
-	model = scrubControlBytes(model)
-	worker = scrubControlBytes(worker)
-	lang = scrubControlBytes(lang)
-	status = scrubControlBytes(status)
+	model, worker = scrubControlBytes(model), scrubControlBytes(worker)
+	lang, status = scrubControlBytes(lang), scrubControlBytes(status)
 	if !dictate && model == "" && worker == "" && lang == "" {
 		return
 	}
 	attrs["data-cui-dictate"] = model
-	if worker != "" {
-		attrs["data-cui-dictate-worker"] = worker
-	}
-	if lang != "" {
-		attrs["data-cui-dictate-lang"] = lang
-	}
-	if status != "" {
-		attrs["data-cui-dictate-status"] = status
-	}
+	putKV(attrs, "data-cui-dictate-worker", worker, "data-cui-dictate-lang", lang, "data-cui-dictate-status", status)
 }
 
 // Option is one entry in a Select's list.
@@ -188,38 +181,23 @@ type SelectProps struct {
 
 // Select renders the native dropdown.
 func Select(p SelectProps, s Classes) render.HTML {
-	if p.Name == "" {
-		panic("headless: Select requires Name — a select with no name submits nothing")
-	}
+	requireNonEmpty("Select", "Name", p.Name, "a select with no name submits nothing")
 	kids := make([]render.HTML, 0, len(p.Options)+1)
 	if p.Placeholder != "" {
-		ph := html.Attrs{"value": "", "disabled": ""}
-		if p.Selected == "" {
-			ph["selected"] = ""
-		}
+		ph := Flag(html.Attrs{"value": "", "disabled": ""}, "selected", p.Selected == "")
 		kids = append(kids, El("option", s, PartOption, Internal(ph), render.Text(p.Placeholder)))
 	}
 	for _, o := range p.Options {
 		a := Safe(o.ExtraAttrs, "value", "selected", "disabled")
 		a["value"] = o.Value
-		if o.Value == p.Selected && (p.Selected != "" || p.Placeholder == "") {
-			a["selected"] = ""
-		}
+		Flag(a, "selected", o.Value == p.Selected && (p.Selected != "" || p.Placeholder == ""))
 		kids = append(kids, El("option", s, PartOption, Internal(a), render.Text(o.Label)))
 	}
 	if p.Selected != "" && !slices.ContainsFunc(p.Options, func(o Option) bool { return o.Value == p.Selected }) {
 		kids = append(kids, El("option", s, PartOption, Internal(html.Attrs{"value": p.Selected, "selected": ""}), render.Text(p.Selected)))
 	}
-
 	attrs := Safe(p.Extra)
-	attrs["name"] = p.Name
-	attrsSet(attrs, "id", p.ID)
-	attrsSet(attrs, "aria-describedby", p.DescribedBy)
-	Flag(attrs, "required", p.Required)
-	Flag(attrs, "disabled", p.Disabled)
-	if p.Invalid {
-		attrs["aria-invalid"] = "true"
-	}
+	applyControlAttrs(attrs, p.Name, p.ID, p.DescribedBy, p.Required, p.Disabled, p.Invalid)
 	return El("select", s, PartRoot, attrs, kids...)
 }
 
@@ -244,44 +222,24 @@ type PasswordProps struct {
 // Password renders a password input and a reveal toggle in an affix shell.
 func Password(p PasswordProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
-	if p.Name == "" {
-		panic("headless: Password requires Name — a control with no name submits nothing")
-	}
+	requireNonEmpty("Password", "Name", p.Name, "a control with no name submits nothing")
 	// The reveal retypes the input to text, where a spell checker (some
 	// send the text off the device) and auto-capitalisation would read
 	// or change the secret: both stay off whichever type it shows.
 	input := Merge(Safe(p.Extra), html.Attrs{
-		"data-hui-affix-input": "",
-		"type":                 "password",
-		"name":                 p.Name,
-		"spellcheck":           "false",
-		"autocapitalize":       "off",
+		"data-hui-affix-input": "", "data-hui-password": "",
+		"type": "password", "spellcheck": "false", "autocapitalize": "off",
 	})
-	Mark(input, "data-hui-password")
 	attrsSet(input, "placeholder", p.Placeholder)
-	attrsSet(input, "id", p.ID)
-	attrsSet(input, "aria-describedby", p.DescribedBy)
-	Flag(input, "required", p.Required)
-	Flag(input, "disabled", p.Disabled)
-	if p.Invalid {
-		input["aria-invalid"] = "true"
-	}
+	applyControlAttrs(input, p.Name, p.ID, p.DescribedBy, p.Required, p.Disabled, p.Invalid)
 
 	w := p.Strings.Resolve()
-	reveal := html.Attrs{
-		"type":                       "button",
-		"data-hui-reveal":            "",
-		"data-hui-reveal-hide":       w.RevealHide,
-		"data-hui-reveal-hide-label": w.HidePassword,
-		"aria-label":                 w.ShowPassword,
-	}
-	Flag(reveal, "disabled", p.Disabled)
-
-	shell := html.Attrs{"data-hui-affix": ""}
-	if p.Invalid {
-		shell["data-invalid"] = ""
-	}
-
+	reveal := Flag(html.Attrs{
+		"type": "button", "data-hui-reveal": "",
+		"data-hui-reveal-hide": w.RevealHide, "data-hui-reveal-hide-label": w.HidePassword,
+		"aria-label": w.ShowPassword,
+	}, "disabled", p.Disabled)
+	shell := Flag(html.Attrs{"data-hui-affix": ""}, "data-invalid", p.Invalid)
 	return b.El("div", PartRoot, shell,
 		b.El("input", PartControl, Internal(input)),
 		b.El("button", PartAffixButton, Internal(reveal), render.Text(w.RevealShow)),
@@ -309,49 +267,28 @@ type ColorProps struct {
 // Color renders an unnamed swatch beside the hex text input that submits.
 func Color(p ColorProps, s Classes) render.HTML {
 	b := p.Parts.Box(s)
-	if p.Name == "" {
-		panic("headless: Color requires Name — the hex field is what submits, and without a name it sends nothing")
-	}
+	requireNonEmpty("Color", "Name", p.Name, "the hex field is what submits, and without a name it sends nothing")
 	value, pickable := swatchValue(p.Value)
 	if !pickable {
 		value = "#000000"
 	}
 
 	w := p.Strings.Resolve()
-	swatch := html.Attrs{
-		"data-hui-affix-swatch": "",
-		"type":                  "color",
-		"value":                 value,
-		"tabindex":              "-1",
-		"aria-label":            w.fill(w.PickColor, "name", p.Name),
-	}
+	swatch := Flag(html.Attrs{
+		"data-hui-affix-swatch": "", "type": "color", "value": value,
+		"tabindex": "-1", "aria-label": w.fill(w.PickColor, "name", p.Name),
+	}, "disabled", p.Disabled)
 	if p.ID != "" {
 		swatch["id"] = p.ID + "-picker"
 	}
-	Flag(swatch, "disabled", p.Disabled)
 
 	hex := Merge(Safe(p.Extra), html.Attrs{
-		"data-hui-affix-input": "",
-		"type":                 "text",
-		"name":                 p.Name,
-		"value":                p.Value,
-		"spellcheck":           "false",
-		"autocapitalize":       "off",
-		"autocomplete":         "off",
+		"data-hui-affix-input": "", "type": "text", "value": p.Value,
+		"spellcheck": "false", "autocapitalize": "off", "autocomplete": "off",
 	})
-	attrsSet(hex, "id", p.ID)
-	attrsSet(hex, "aria-describedby", p.DescribedBy)
-	Flag(hex, "disabled", p.Disabled)
-	Flag(hex, "required", p.Required)
-	if p.Invalid {
-		hex["aria-invalid"] = "true"
-	}
+	applyControlAttrs(hex, p.Name, p.ID, p.DescribedBy, p.Required, p.Disabled, p.Invalid)
 
-	shell := html.Attrs{"data-hui-affix": "", "data-hui-color": ""}
-	if p.Invalid || (p.Value != "" && !pickable) {
-		shell["data-invalid"] = ""
-	}
-
+	shell := Flag(html.Attrs{"data-hui-affix": "", "data-hui-color": ""}, "data-invalid", p.Invalid || (p.Value != "" && !pickable))
 	return b.El("div", PartRoot, shell,
 		b.El("input", PartAffixSwatch, Internal(swatch)),
 		b.El("input", PartControl, Internal(hex)),
@@ -375,17 +312,12 @@ func swatchValue(s string) (string, bool) {
 }
 
 func isHexColor(s string) bool {
-	if len(s) != 7 && len(s) != 4 {
-		return false
-	}
-	if s[0] != '#' {
+	if (len(s) != 7 && len(s) != 4) || s[0] != '#' {
 		return false
 	}
 	for i := 1; i < len(s); i++ {
 		c := s[i]
-		switch {
-		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
-		default:
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
 			return false
 		}
 	}
@@ -394,106 +326,68 @@ func isHexColor(s string) bool {
 
 func init() {
 	Register(Spec{
-		Name:    "Input",
-		Anatomy: []Part{PartRoot},
+		Name: "Input", Anatomy: []Part{PartRoot},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "described",
-				Why:  "the description it is handed is written out: six of the eight text controls once accepted DescribedBy and dropped it, so the field wired a relationship to an attribute nobody rendered — here the control sits in a Field the way a page would use it, and the hint arrives through that relationship",
-				HTML: Field(FieldProps{Label: "Port", For: "input-port", Hint: "1–65535"}, k.For("Field"),
-					func(c FieldControl) render.HTML {
+			return []Case{
+				specCase("described", "the description it is handed is written out: six of the eight text controls once accepted DescribedBy and dropped it, so the field wired a relationship to an attribute nobody rendered — here the control sits in a Field the way a page would use it, and the hint arrives through that relationship",
+					Field(FieldProps{Label: "Port", For: "input-port", Hint: "1–65535"}, k.For("Field"), func(c FieldControl) render.HTML {
 						return Input(InputProps{Name: "port", ID: c.ID, DescribedBy: c.DescribedBy, Value: "8080"}, s)
-					}),
-			}, {
-				Name: "invalid",
-				Why:  "aria-invalid is the state; the red border is the picture of it",
-				HTML: Field(FieldProps{Label: "Port", For: "input-port-bad", Error: "Already in use."}, k.For("Field"),
-					func(c FieldControl) render.HTML {
+					})),
+				specCase("invalid", "aria-invalid is the state; the red border is the picture of it",
+					Field(FieldProps{Label: "Port", For: "input-port-bad", Error: "Already in use."}, k.For("Field"), func(c FieldControl) render.HTML {
 						return Input(InputProps{Name: "port", ID: c.ID, Invalid: c.Invalid, DescribedBy: c.DescribedBy}, s)
-					}),
-			}}
+					})),
+			}
 		},
 	})
-
 	Register(Spec{
-		Name:    "Textarea",
-		Anatomy: []Part{PartRoot},
-		Hooks:   []string{"data-hui-json"},
+		Name: "Textarea", Anatomy: []Part{PartRoot}, Hooks: []string{"data-hui-json"},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "with content",
-				Why:  "the value is the element's text, not an attribute — which is why it is the one control whose content must be escaped rather than quoted",
-				HTML: Textarea(TextareaProps{Name: "notes", ID: "notes", Value: "Restarted after the 4am alert."}, s),
-			}, {
-				Name: "growing",
-				Why:  "autogrow is the one core-runtime hook a control here renders — the behaviour belongs to the control, and the prop is the only seam that survives the prefix refusal",
-				HTML: Field(FieldProps{Label: "Release notes", For: "notes-grow"}, k.For("Field"),
-					func(c FieldControl) render.HTML {
+			return []Case{
+				specCase("with content", "the value is the element's text, not an attribute — which is why it is the one control whose content must be escaped rather than quoted",
+					Textarea(TextareaProps{Name: "notes", ID: "notes", Value: "Restarted after the 4am alert."}, s)),
+				specCase("growing", "autogrow is the one core-runtime hook a control here renders — the behaviour belongs to the control, and the prop is the only seam that survives the prefix refusal",
+					Field(FieldProps{Label: "Release notes", For: "notes-grow"}, k.For("Field"), func(c FieldControl) render.HTML {
 						return Textarea(TextareaProps{Name: "notes", ID: c.ID, Value: "Grows to fit whatever is typed.", Autogrow: true}, s)
-					}),
-			}, {
-				Name: "json",
-				Why:  "a JSON field says the text is not JSON as it is typed and before the submit, where the server would only say so after",
-				HTML: Textarea(TextareaProps{Name: "meta", ID: "meta", Value: `{"plan": "pro"}`, JSON: "Enter valid JSON"}, s),
-			}}
+					})),
+				specCase("json", "a JSON field says the text is not JSON as it is typed and before the submit, where the server would only say so after",
+					Textarea(TextareaProps{Name: "meta", ID: "meta", Value: `{"plan": "pro"}`, JSON: "Enter valid JSON"}, s)),
+			}
 		},
 	})
-
 	Register(Spec{
-		Name:    "Select",
-		Anatomy: []Part{PartRoot, PartOption},
+		Name: "Select", Anatomy: []Part{PartRoot, PartOption},
 		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "options",
-				Why:  "a real select, because the platform's own picker is the one thing that already works on a phone, with a keyboard, and under every screen reader",
-				HTML: Select(SelectProps{Name: "region", ID: "region", Options: []Option{
-					{Value: "us-east", Label: "US East"},
-					{Value: "eu-west", Label: "EU West"},
-				}, Selected: "eu-west"}, s),
-			}}
+			return []Case{specCase("options", "a real select, because the platform's own picker is the one thing that already works on a phone, with a keyboard, and under every screen reader",
+				Select(SelectProps{Name: "region", ID: "region", Options: []Option{{Value: "us-east", Label: "US East"}, {Value: "eu-west", Label: "EU West"}}, Selected: "eu-west"}, k.Classes))}
 		},
 	})
-
 	Register(Spec{
-		Name:    "Password",
-		Anatomy: []Part{PartRoot, PartControl, PartAffixButton},
-		Hooks:   []string{"data-hui-affix", "data-hui-affix-input", "data-hui-password", "data-hui-reveal", "data-hui-reveal-hide", "data-hui-reveal-hide-label"},
+		Name: "Password", Anatomy: []Part{PartRoot, PartControl, PartAffixButton},
+		Hooks: []string{"data-hui-affix", "data-hui-affix-input", "data-hui-password", "data-hui-reveal", "data-hui-reveal-hide", "data-hui-reveal-hide-label"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Password(PasswordProps{Name: "token", ID: "token", Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "revealable",
-				Why:  "the reveal button is an action button without aria-pressed: it swaps both its visible word (Show/Hide) and its accessible name (Show password/Hide password) so sighted and screen-reader users both hear what the next click will do",
-				HTML: Field(FieldProps{Label: "Registry token", For: "password-token"}, k.For("Field"),
-					func(c FieldControl) render.HTML {
-						return Password(PasswordProps{Name: "token", ID: c.ID}, s)
-					}),
-			}}
+			return []Case{specCase("revealable", "the reveal button is an action button without aria-pressed: it swaps both its visible word (Show/Hide) and its accessible name (Show password/Hide password) so sighted and screen-reader users both hear what the next click will do",
+				Field(FieldProps{Label: "Registry token", For: "password-token"}, k.For("Field"), func(c FieldControl) render.HTML {
+					return Password(PasswordProps{Name: "token", ID: c.ID}, k.Classes)
+				}))}
 		},
 	})
-
 	Register(Spec{
-		Name:    "Color",
-		Anatomy: []Part{PartRoot, PartControl, PartAffixSwatch},
-		Hooks:   []string{"data-hui-affix", "data-hui-color", "data-hui-affix-input", "data-hui-affix-swatch"},
+		Name: "Color", Anatomy: []Part{PartRoot, PartControl, PartAffixSwatch},
+		Hooks: []string{"data-hui-affix", "data-hui-color", "data-hui-affix-input", "data-hui-affix-swatch"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Color(ColorProps{Name: "accent", ID: "accent", Value: "#10b981", Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "swatch",
-				Why:  "a colour input is useless alone to anyone who cannot see it, so the hex value stays beside it as text that can be read and typed — inside a Field, so the value is a labelled setting and not a bare control",
-				HTML: Field(FieldProps{Label: "Accent colour", For: "color-accent"}, k.For("Field"),
-					func(c FieldControl) render.HTML {
-						return Color(ColorProps{Name: "accent", ID: c.ID, Value: "#10b981"}, s)
-					}),
-			}}
+			return []Case{specCase("swatch", "a colour input is useless alone to anyone who cannot see it, so the hex value stays beside it as text that can be read and typed — inside a Field, so the value is a labelled setting and not a bare control",
+				Field(FieldProps{Label: "Accent colour", For: "color-accent"}, k.For("Field"), func(c FieldControl) render.HTML {
+					return Color(ColorProps{Name: "accent", ID: c.ID, Value: "#10b981"}, k.Classes)
+				}))}
 		},
 	})
 }

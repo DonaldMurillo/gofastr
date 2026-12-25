@@ -30,17 +30,16 @@ func EagerLoad(ctx context.Context, db DBExecutor, ent *entity.Entity, relations
 	if len(reg) > 0 {
 		registry = reg[0]
 	}
-	keyCols := ent.KeyColumns()
-	result := make(map[string]map[string]any, len(ids))
-	for _, id := range ids {
-		result[id] = make(map[string]any)
-	}
 	tableName := ent.GetTable()
 	if _, err := query.SafeIdent(tableName); err != nil {
 		return nil, fmt.Errorf("eager load: invalid parent table %q: %w", tableName, err)
 	}
+	result := make(map[string]map[string]any, len(ids))
+	for _, id := range ids {
+		result[id] = make(map[string]any)
+	}
 	for _, rel := range relations {
-		if err := loadEagerRelation(ctx, db, ent, tableName, keyCols, rel, ids, result, registry); err != nil {
+		if err := loadEagerRelation(ctx, db, ent, tableName, ent.KeyColumns(), rel, ids, result, registry); err != nil {
 			return nil, err
 		}
 	}
@@ -66,8 +65,14 @@ func loadEagerRelation(ctx context.Context, db DBExecutor, ent *entity.Entity, t
 	if err != nil {
 		return fmt.Errorf("eager load %s: invalid key column: %w", rel.Name, err)
 	}
-	if err := dispatchEagerRelation(ctx, db, ent, tableName, keyCols, safeRelEntity, safeFKs, targetKey, rel, target, ids, result, registry); err != nil {
-		return err
+	node := &IncludeNode{
+		Relation:   rel,
+		Target:     target,
+		Filters:    eagerScopeFilters(ctx, target),
+		ReadScopes: readScopeFilters(ctx, target, registry),
+	}
+	if err := dispatchEagerRelation(ctx, db, ent, tableName, keyCols, safeRelEntity, safeFKs, targetKey, node, ids, result, registry); err != nil {
+		return fmt.Errorf("eager load %s: %w", rel.Name, err)
 	}
 	decodeEntityReadColumns(target, gatherLoadedRows(result, rel.Name))
 	return nil
@@ -85,10 +90,7 @@ func resolveEagerTarget(registry entity.Registry, ent *entity.Entity, rel entity
 		}
 		target = t
 	}
-	relTable := rel.Entity
-	if target != nil && target.GetTable() != "" {
-		relTable = target.GetTable()
-	}
+	relTable := resolvedTable(target, rel)
 	safeRelEntity, err := query.SafeIdent(relTable)
 	if err != nil {
 		return nil, "", fmt.Errorf("eager load %s: invalid relation table %q: %w", rel.Name, relTable, err)
@@ -96,45 +98,27 @@ func resolveEagerTarget(registry entity.Registry, ent *entity.Entity, rel entity
 	return target, safeRelEntity, nil
 }
 
-func dispatchEagerRelation(ctx context.Context, db DBExecutor, ent *entity.Entity, tableName string, keyCols []string, safeRelEntity string, safeFKs, targetKey []string, rel entity.Relation, target *entity.Entity, ids []string, result map[string]map[string]any, registry entity.Registry) error {
-	softDeleteFilter := ""
-	if target != nil && target.Config.Scope.SoftDelete {
-		softDeleteFilter = " AND deleted_at IS NULL"
-	}
-	served := servedColumns(target)
-	scopeFilters := eagerScopeFilters(ctx, target)
-	readPreds := readScopeFilters(ctx, target, registry)
-	switch rel.Type {
+func dispatchEagerRelation(ctx context.Context, db DBExecutor, ent *entity.Entity, tableName string, keyCols []string, safeRelEntity string, safeFKs, targetKey []string, node *IncludeNode, ids []string, result map[string]map[string]any, registry entity.Registry) error {
+	tr := newTargetRead(safeRelEntity, nil, node, hookScope{}, nil)
+	switch node.Relation.Type {
 	case entity.RelHasOne, entity.RelHasMany:
-		if err := loadHasManyFiltered(ctx, db, safeRelEntity, safeFKs, rel, target, scopeFilters, readPreds, hookScope{}, ids, result, softDeleteFilter, served, nil); err != nil {
-			return fmt.Errorf("eager load %s: %w", rel.Name, err)
-		}
+		tr.key = safeFKs
+		return tr.loadHasMany(ctx, db, node.Relation, ids, result)
 	case entity.RelManyToOne:
-		if err := loadBelongsToFiltered(ctx, db, tableName, keyCols, safeRelEntity, safeFKs, targetKey, rel, target, scopeFilters, readPreds, hookScope{}, ids, result, softDeleteFilter, served, nil); err != nil {
-			return fmt.Errorf("eager load %s: %w", rel.Name, err)
-		}
+		tr.key = targetKey
+		return tr.loadBelongsTo(ctx, db, tableName, keyCols, safeFKs, node.Relation, ids, result)
 	case entity.RelManyToMany:
-		return loadEagerManyToMany(ctx, db, ent, safeRelEntity, targetKey[0], rel, target, scopeFilters, readPreds, ids, result, softDeleteFilter, served, registry)
-	}
-	return nil
-}
-
-func loadEagerManyToMany(ctx context.Context, db DBExecutor, ent *entity.Entity, safeRelEntity, targetKey string, rel entity.Relation, target *entity.Entity, scopeFilters, readPreds []filter.ParsedFilter, ids []string, result map[string]map[string]any, softDeleteFilter string, served servedCols, registry entity.Registry) error {
-	mtmSoftDelete := softDeleteFilter
-	if mtmSoftDelete != "" {
-		mtmSoftDelete = " AND " + query.QuoteKeyword(safeRelEntity) + ".deleted_at IS NULL"
-	}
-	pivot, err := entity.PivotEntity(registry, ent, rel.Through)
-	if err != nil {
-		return fmt.Errorf("eager load %s: %w", rel.Name, err)
-	}
-	node := &IncludeNode{Relation: rel, Target: target, Filters: scopeFilters, ReadScopes: readPreds, Pivot: pivot, PivotScopes: pivotScopes(ctx, pivot, registry)}
-	pivotKeys, err := validatePivotIdentifiers(rel)
-	if err != nil {
-		return fmt.Errorf("eager load %s: %w", rel.Name, err)
-	}
-	if err := loadManyToManyFiltered(ctx, db, safeRelEntity, targetKey, pivotKeys, node, hookScope{}, ids, result, mtmSoftDelete, served, nil); err != nil {
-		return fmt.Errorf("eager load %s: %w", rel.Name, err)
+		pivot, err := entity.PivotEntity(registry, ent, node.Relation.Through)
+		if err != nil {
+			return err
+		}
+		node.Pivot = pivot
+		node.PivotScopes = pivotScopes(ctx, pivot, registry)
+		pivotKeys, err := validatePivotIdentifiers(node.Relation)
+		if err != nil {
+			return err
+		}
+		return loadManyToManyFiltered(ctx, db, safeRelEntity, targetKey[0], pivotKeys, node, hookScope{}, ids, result, tr.mtmSoftDelete(), tr.served, nil)
 	}
 	return nil
 }
@@ -142,18 +126,19 @@ func loadEagerManyToMany(ctx context.Context, db DBExecutor, ent *entity.Entity,
 // attachChildRow puts a child row under its parent: HasOne replaces the
 // slot, HasMany appends.
 func attachChildRow(rel entity.Relation, parentID string, row map[string]any, result map[string]map[string]any) {
-	if existing, ok := result[parentID]; ok {
-		if rel.Type == entity.RelHasOne {
-			existing[rel.Name] = row
-		} else {
-			var slice []map[string]any
-			if prev, ok := existing[rel.Name]; ok {
-				slice = prev.([]map[string]any)
-			}
-			slice = append(slice, row)
-			existing[rel.Name] = slice
-		}
+	existing, ok := result[parentID]
+	if !ok {
+		return
 	}
+	if rel.Type == entity.RelHasOne {
+		existing[rel.Name] = row
+		return
+	}
+	var slice []map[string]any
+	if prev, ok := existing[rel.Name]; ok {
+		slice = prev.([]map[string]any)
+	}
+	existing[rel.Name] = append(slice, row)
 }
 
 // eagerScopeFilters builds a relation target's owner and tenant predicates.
@@ -171,46 +156,39 @@ func eagerScopeFilters(ctx context.Context, target *entity.Entity) []filter.Pars
 	return out
 }
 
-func eagerOwnerFilter(ctx context.Context, target *entity.Entity) (filter.ParsedFilter, bool) {
-	ownerField := target.Config.Scope.OwnerField
-	if ownerField == "" || owner.IsCrossOwner(ctx) {
-		return filter.ParsedFilter{}, false
-	}
-	probe := &CrudHandler{Entity: target}
-	if probe.crossOwnerReadGranted(ctx) {
-		return filter.ParsedFilter{}, false
-	}
-	var val string
-	if id, ok := owner.Get(ctx); ok && id != nil {
-		val = fmt.Sprintf("%v", id)
-	}
+func eagerScopePred(field, val string) filter.ParsedFilter {
 	op := filter.OpEq
 	if val == "" {
 		op = readOpFailClosed
 	}
-	return filter.ParsedFilter{Field: ownerField, Op: op, Value: val}, true
+	return filter.ParsedFilter{Field: field, Op: op, Value: val}
+}
+
+func eagerOwnerFilter(ctx context.Context, target *entity.Entity) (filter.ParsedFilter, bool) {
+	ownerField := target.Config.Scope.OwnerField
+	if ownerField == "" || owner.IsCrossOwner(ctx) || (&CrudHandler{Entity: target}).crossOwnerReadGranted(ctx) {
+		return filter.ParsedFilter{}, false
+	}
+	val := ""
+	if id, ok := owner.Get(ctx); ok && id != nil {
+		val = fmt.Sprintf("%v", id)
+	}
+	return eagerScopePred(ownerField, val), true
 }
 
 func eagerTenantFilter(ctx context.Context, target *entity.Entity) (filter.ParsedFilter, bool) {
 	if !target.Config.Scope.MultiTenant || tenant.IsCrossTenant(ctx) {
 		return filter.ParsedFilter{}, false
 	}
-	tenantID := tenant.GetTenantID(ctx)
-	op := filter.OpEq
-	if tenantID == "" {
-		op = readOpFailClosed
-	}
-	return filter.ParsedFilter{Field: target.Config.TenantColumn(), Op: op, Value: tenantID}, true
+	return eagerScopePred(target.Config.TenantColumn(), tenant.GetTenantID(ctx)), true
 }
 
 // scopedTargetQuery builds a one-row target lookup: the caller's
 // equality conditions and args first, then the target's owner, tenant
 // and read scopes and its soft-delete guard.
 func scopedTargetQuery(ctx context.Context, target *entity.Entity, table, selectExpr string, conds []string, args []any, reg entity.Registry) (string, []any) {
-	preds := eagerScopeFilters(ctx, target)
-	readPreds := readScopeFilters(ctx, target, reg)
-	clause, scopeArgs := filterClause(preds, len(args)+1)
-	readClause, readArgs := renderReadScope(readPreds, "", len(args)+1+len(scopeArgs))
+	clause, scopeArgs := filterClause(eagerScopeFilters(ctx, target), len(args)+1)
+	readClause, readArgs := renderReadScope(readScopeFilters(ctx, target, reg), "", len(args)+1+len(scopeArgs))
 	if readClause != "" {
 		readClause = " AND " + readClause
 	}

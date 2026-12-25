@@ -3,7 +3,6 @@ package headless
 import (
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -102,41 +101,29 @@ type DatePickerProps struct {
 // calendar for the shown month, and its status region.
 func DatePicker(p DatePickerProps, s Classes) render.HTML {
 	p.check()
-	w := p.Strings.Resolve()
-	b := p.Parts.Box(s)
+	w, b := p.Strings.Resolve(), p.Parts.Box(s)
 
-	rootAttrs := Safe(p.ExtraAttrs, "role")
-	Mark(rootAttrs, "data-hui-datepicker")
+	root := Mark(Safe(p.ExtraAttrs, "role"), "data-hui-datepicker")
 	if p.Range != nil {
-		rootAttrs["data-hui-datepicker-range-mode"] = ""
-		rootAttrs["data-hui-datepicker-choose-end"] = w.DatePickerChooseEnd
-		rootAttrs["data-hui-datepicker-ranged"] = w.DatePickerRange
+		root["data-hui-datepicker-range-mode"] = ""
+		putKV(root, "data-hui-datepicker-choose-end", w.DatePickerChooseEnd, "data-hui-datepicker-ranged", w.DatePickerRange)
 	} else {
-		rootAttrs["data-hui-datepicker-chosen"] = w.DatePickerChosen
+		root["data-hui-datepicker-chosen"] = w.DatePickerChosen
 	}
 
-	inputs := make([]render.HTML, 0, 4)
+	var inputs []render.HTML
 	if r := p.Range; r != nil {
-		inputs = append(inputs,
+		inputs = []render.HTML{
 			datePickerInput(b, p, p.ID+"-start", r.StartName, r.Start, orDefault(r.StartLabel, w.DatePickerStart), "start", nil),
-			datePickerInput(b, p, p.ID+"-end", r.EndName, r.End, orDefault(r.EndLabel, w.DatePickerEnd), "end", nil))
+			datePickerInput(b, p, p.ID+"-end", r.EndName, r.End, orDefault(r.EndLabel, w.DatePickerEnd), "end", nil),
+		}
 	} else {
-		inputs = append(inputs, datePickerInput(b, p, p.ID, p.Name, p.Value, p.Label, "single", p.Control))
+		inputs = []render.HTML{datePickerInput(b, p, p.ID, p.Name, p.Value, p.Label, "single", p.Control)}
 	}
-
-	calAttrs := Attrs(map[string]string{
-		"id":                   p.ID + "-calendar",
-		"role":                 "group",
-		"aria-label":           scrubControlBytes(p.Label),
-		"data-cui-signal":      p.Island.Signal,
-		"data-cui-signal-mode": "html",
-	})
-	Mark(calAttrs, "data-hui-datepicker-calendar")
-
-	statusAttrs := Attrs(map[string]string{"id": p.ID + "-status", "role": "status"})
-	Mark(statusAttrs, "data-hui-datepicker-status")
-
-	return b.El("div", PartRoot, rootAttrs,
+	calAttrs := Mark(kv("id", p.ID+"-calendar", "role", "group", "aria-label", scrubControlBytes(p.Label),
+		"data-cui-signal", p.Island.Signal, "data-cui-signal-mode", "html"), "data-hui-datepicker-calendar")
+	statusAttrs := Mark(kv("id", p.ID+"-status", "role", "status"), "data-hui-datepicker-status")
+	return b.El("div", PartRoot, root,
 		b.El("div", PartDatePickerInputs, Internal(nil), inputs...),
 		b.El("div", PartDatePickerCalendar, Internal(calAttrs), datePickerMonth(b, p, w)),
 		b.El("span", PartDatePickerStatus, Internal(statusAttrs), render.HTML("")))
@@ -150,40 +137,31 @@ func DatePickerMonth(p DatePickerProps, s Classes) render.HTML {
 }
 
 func datePickerInput(b Box, p DatePickerProps, id, name, value, label, which string, c *FieldControl) render.HTML {
-	attrs := Attrs(map[string]string{
-		"type":  "date",
-		"id":    id,
-		"name":  name,
-		"value": scrubControlBytes(value),
-		"min":   p.Min,
-		"max":   p.Max,
-	})
-	attrs["data-hui-datepicker-input"] = which
-	Flag(attrs, "required", p.Required)
-	Flag(attrs, "disabled", p.Disabled)
+	attrs := kv("type", "date", "value", scrubControlBytes(value), "min", p.Min, "max", p.Max, "data-hui-datepicker-input", which)
+	req, inv, desc := p.Required, false, ""
 	if c != nil {
-		if c.DescribedBy != "" {
-			attrs["aria-describedby"] = c.DescribedBy
-		}
-		if c.Invalid {
-			attrs["aria-invalid"] = "true"
-		}
-		if c.Required {
-			attrs["required"] = ""
-		}
+		req, inv, desc = req || c.Required, c.Invalid, c.DescribedBy
+	}
+	applyControlAttrs(attrs, name, id, desc, req, p.Disabled, inv)
+	if c != nil {
 		return b.El("input", PartDatePickerInput, attrs)
 	}
 	return group(
-		b.El("label", PartLabel, Attrs(map[string]string{"for": id}), render.Text(scrubControlBytes(label))),
+		b.El("label", PartLabel, kv("for", id), render.Text(scrubControlBytes(label))),
 		b.El("input", PartDatePickerInput, attrs))
 }
 
 func (p DatePickerProps) check() {
-	if p.ID == "" {
-		panic("headless: DatePicker requires ID — the inputs, the calendar and its caption are paired by it")
-	}
+	requireNonEmpty("DatePicker", "ID", p.ID, "the inputs, the calendar and its caption are paired by it")
 	checkFragmentID("DatePicker", "ID", p.ID)
 	checkLabel("DatePicker", "Label", p.Label)
+	p.checkMode()
+	requireIsland("DatePicker", p.Island)
+	checkPathNoQuery("DatePicker", p.Path, "the carry belongs in Query, where it survives the month change")
+	p.checkDates()
+}
+
+func (p DatePickerProps) checkMode() {
 	if r := p.Range; r != nil {
 		if r.StartName == "" || r.EndName == "" {
 			panic("headless: DatePicker Range requires StartName and EndName — the two inputs submit under them")
@@ -194,25 +172,20 @@ func (p DatePickerProps) check() {
 		if p.Control != nil {
 			panic("headless: DatePicker Range refuses Control — a Field names one control, and a range is two; group them in a Fieldset")
 		}
-	} else if p.Name == "" {
-		panic("headless: DatePicker requires Name — the native input submits the date under it")
+		return
 	}
+	requireNonEmpty("DatePicker", "Name", p.Name, "the native input submits the date under it")
 	if p.Control != nil && p.Control.ID != p.ID {
 		panic("headless: DatePicker Control.ID " + p.Control.ID + " is not the input's ID " + p.ID + " — the field's label would name nothing")
 	}
-	requireIsland("DatePicker", p.Island)
-	if p.Path != "" {
-		checkSameOrigin("DatePicker", "Path", p.Path)
-		if strings.ContainsAny(p.Path, "?#") {
-			panic("headless: DatePicker Path " + strconv.Quote(p.Path) + " carries its own query or fragment — the carry belongs in Query, where it survives the month change")
-		}
-	}
+}
+
+func (p DatePickerProps) checkDates() {
 	for _, f := range []struct{ name, v string }{{"Today", p.Today}, {"Min", p.Min}, {"Max", p.Max}} {
-		if f.v == "" {
-			continue
-		}
-		if _, err := time.Parse(isoDate, f.v); err != nil {
-			panic("headless: DatePicker " + f.name + " " + strconv.Quote(f.v) + " is not a date in the HTML format, YYYY-MM-DD")
+		if f.v != "" {
+			if _, err := time.Parse(isoDate, f.v); err != nil {
+				panic("headless: DatePicker " + f.name + " " + strconv.Quote(f.v) + " is not a date in the HTML format, YYYY-MM-DD")
+			}
 		}
 	}
 	if p.Min != "" && p.Max != "" && p.Max < p.Min {
@@ -326,8 +299,9 @@ func datePickerMonth(b Box, p DatePickerProps, w *Strings) render.HTML {
 	lo, hi := p.monthBounds(c)
 	month := pickerMonth{calendar: c, start: clampMonth(c.MonthStart(p.monthReference()), lo, hi)}
 	captionID := p.ID + "-caption"
-	header := datePickerHeader(b, p, w, month, lo, hi, captionID)
-	return b.El("div", PartDatePickerMonth, nil, header, datePickerGrid(b, p, w, month, captionID))
+	return b.El("div", PartDatePickerMonth, nil,
+		datePickerHeader(b, p, w, month, lo, hi, captionID),
+		datePickerGrid(b, p, w, month, captionID))
 }
 
 func datePickerHeader(b Box, p DatePickerProps, w *Strings, month pickerMonth, lo, hi time.Time, captionID string) render.HTML {
@@ -335,12 +309,11 @@ func datePickerHeader(b Box, p DatePickerProps, w *Strings, month pickerMonth, l
 		target := pickerMonth{calendar: month.calendar, start: clampMonth(month.calendar.AddMonths(month.start, delta), lo, hi)}
 		return datePickerNav(b, p, w, target, p.Disabled || target.start.Equal(month.start), which, label, glyph)
 	}
-	captionAttrs := Mark(Attrs(map[string]string{"id": captionID}), "data-hui-datepicker-caption")
 	first, _ := month.span()
 	return b.El("div", PartDatePickerHeader, Internal(nil),
 		nav("prev-year", w.DatePickerPrevYear, "«", -12),
 		nav("prev-month", w.DatePickerPrevMonth, "‹", -1),
-		b.El("span", PartDatePickerCaption, captionAttrs, render.Text(i18n.Date(w.ctx, first, i18n.DateYearMonthLong))),
+		b.El("span", PartDatePickerCaption, Mark(kv("id", captionID), "data-hui-datepicker-caption"), render.Text(i18n.Date(w.ctx, first, i18n.DateYearMonthLong))),
 		nav("next-month", w.DatePickerNextMonth, "›", 1),
 		nav("next-year", w.DatePickerNextYear, "»", 12))
 }
@@ -351,12 +324,9 @@ func datePickerNav(b Box, p DatePickerProps, w *Strings, target pickerMonth, dis
 		attrs["aria-disabled"] = "true"
 	} else {
 		href := p.monthHref(target.key())
-		attrs["data-hui-datepicker-month-span"] = target.keyboardSpan()
-		attrs["href"] = href
-		attrs["data-cui-rpc"] = mergeQuery(p.Island.Endpoint, href)
-		attrs["data-cui-rpc-method"] = "GET"
-		attrs["data-cui-rpc-signal"] = p.Island.Signal
-		attrs["data-cui-rpc-error-toast"] = w.DatePickerMonthFailed
+		putKV(attrs, "data-hui-datepicker-month-span", target.keyboardSpan(), "href", href,
+			"data-cui-rpc", mergeQuery(p.Island.Endpoint, href), "data-cui-rpc-method", "GET",
+			"data-cui-rpc-signal", p.Island.Signal, "data-cui-rpc-error-toast", w.DatePickerMonthFailed)
 	}
 	return b.El("a", PartDatePickerNav, attrs,
 		render.Tag("span", map[string]string{"aria-hidden": "true"}, render.Text(glyph)),
@@ -371,19 +341,11 @@ func datePickerGrid(b Box, p DatePickerProps, w *Strings, month pickerMonth, cap
 	heads := make([]render.HTML, 0, 7)
 	for i := range 7 {
 		wd := time.Weekday((int(weekStart) + i) % 7)
-		heads = append(heads, b.El("th", PartDatePickerWeekday, Attrs(map[string]string{
-			"scope": "col",
-			"abbr":  i18n.WeekdayName(w.ctx, wd),
-		}), render.Text(i18n.WeekdayAbbr(w.ctx, wd))))
+		heads = append(heads, b.El("th", PartDatePickerWeekday, kv("scope", "col", "abbr", i18n.WeekdayName(w.ctx, wd)), render.Text(i18n.WeekdayAbbr(w.ctx, wd))))
 	}
-	gridAttrs := Attrs(map[string]string{
-		"role":                            "grid",
-		"aria-labelledby":                 captionID,
-		"lang":                            i18n.FromContext(w.ctx).Tag,
-		"data-hui-datepicker-grid":        month.key(),
-		"data-hui-datepicker-calendar-id": string(month.calendar),
-		"data-hui-datepicker-month-span":  month.keyboardSpan(),
-	})
+	gridAttrs := kv("role", "grid", "aria-labelledby", captionID, "lang", i18n.FromContext(w.ctx).Tag,
+		"data-hui-datepicker-grid", month.key(), "data-hui-datepicker-calendar-id", string(month.calendar),
+		"data-hui-datepicker-month-span", month.keyboardSpan())
 	if p.Range != nil {
 		gridAttrs["aria-multiselectable"] = "true"
 	}
@@ -432,29 +394,19 @@ func (p DatePickerProps) monthTabDay(first, last time.Time) string {
 }
 
 func (p DatePickerProps) refused(d string) bool {
-	if p.Disabled || (p.Min != "" && d < p.Min) || (p.Max != "" && d > p.Max) {
-		return true
-	}
-	return p.Days[d].Disabled
+	return p.Disabled || (p.Min != "" && d < p.Min) || (p.Max != "" && d > p.Max) || p.Days[d].Disabled
 }
 
 func datePickerDay(b Box, p DatePickerProps, w *Strings, d time.Time, tabDay string, day int) render.HTML {
 	iso := d.Format(isoDate)
 	sel, place := p.selected(iso)
-	cellAttrs := Attrs(map[string]string{"aria-selected": strconv.FormatBool(sel)})
-	if place != "" {
-		cellAttrs["data-hui-datepicker-range"] = place
-	}
-	dayAttrs := Attrs(map[string]string{
-		"type":       "button",
-		"aria-label": i18n.Date(w.ctx, d, i18n.DateFull),
-	})
-	dayAttrs["data-hui-date"] = iso
-	dayAttrs["aria-pressed"] = strconv.FormatBool(sel)
-	dayAttrs["tabindex"] = "-1"
+	cellAttrs := kv("aria-selected", strconv.FormatBool(sel), "data-hui-datepicker-range", place)
+	tabindex := "-1"
 	if iso == tabDay {
-		dayAttrs["tabindex"] = "0"
+		tabindex = "0"
 	}
+	dayAttrs := kv("type", "button", "aria-label", i18n.Date(w.ctx, d, i18n.DateFull),
+		"data-hui-date", iso, "aria-pressed", strconv.FormatBool(sel), "tabindex", tabindex)
 	if iso == p.Today {
 		dayAttrs["aria-current"] = "date"
 	}
@@ -465,7 +417,7 @@ func datePickerDay(b Box, p DatePickerProps, w *Strings, d time.Time, tabDay str
 	if note := scrubControlBytes(p.Days[iso].Note); note != "" {
 		noteID := p.ID + "-note-" + iso
 		dayAttrs["aria-describedby"] = noteID
-		kids = append(kids, b.El("span", PartDatePickerNote, Attrs(map[string]string{"id": noteID}), render.Text(note)))
+		kids = append(kids, b.El("span", PartDatePickerNote, kv("id", noteID), render.Text(note)))
 	}
 	return b.El("td", PartDatePickerCell, cellAttrs, b.El("button", PartDatePickerDay, dayAttrs, kids...))
 }
@@ -477,60 +429,31 @@ func (p DatePickerProps) monthHref(key string) string {
 }
 
 func init() {
-	nov := &Island{Endpoint: "/island/booking/calendar", Signal: "booking-calendar"}
-	monday := time.Monday
+	nov, monday := Island{Endpoint: "/island/booking/calendar", Signal: "booking-calendar"}, time.Monday
 	Register(Spec{
-		Name: "DatePicker",
-		Anatomy: []Part{PartRoot, PartLabel, PartDatePickerInputs, PartDatePickerInput,
-			PartDatePickerCalendar, PartDatePickerMonth, PartDatePickerHeader, PartDatePickerNav,
-			PartVisuallyHidden, PartDatePickerCaption, PartDatePickerGrid, PartDatePickerWeekday,
-			PartDatePickerCell, PartDatePickerDay, PartDatePickerNote, PartDatePickerStatus},
-		Hooks: []string{"data-hui-datepicker", "data-hui-datepicker-input",
-			"data-hui-datepicker-calendar", "data-hui-datepicker-nav",
-			"data-hui-datepicker-calendar-id", "data-hui-datepicker-month-span",
-			"data-hui-datepicker-caption", "data-hui-datepicker-grid",
-			"data-hui-date", "data-hui-datepicker-range",
-			"data-hui-datepicker-status", "data-hui-datepicker-range-mode",
-			"data-hui-datepicker-chosen", "data-hui-datepicker-choose-end",
-			"data-hui-datepicker-ranged"},
+		Name: "DatePicker", Anatomy: []Part{PartRoot, PartLabel, PartDatePickerInputs, PartDatePickerInput, PartDatePickerCalendar, PartDatePickerMonth, PartDatePickerHeader, PartDatePickerNav, PartVisuallyHidden, PartDatePickerCaption, PartDatePickerGrid, PartDatePickerWeekday, PartDatePickerCell, PartDatePickerDay, PartDatePickerNote, PartDatePickerStatus},
+		Hooks: []string{"data-hui-datepicker", "data-hui-datepicker-input", "data-hui-datepicker-calendar", "data-hui-datepicker-nav", "data-hui-datepicker-calendar-id", "data-hui-datepicker-month-span", "data-hui-datepicker-caption", "data-hui-datepicker-grid", "data-hui-date", "data-hui-datepicker-range", "data-hui-datepicker-status", "data-hui-datepicker-range-mode", "data-hui-datepicker-chosen", "data-hui-datepicker-choose-end", "data-hui-datepicker-ranged"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return DatePicker(DatePickerProps{ID: "due", Label: "Due date", Name: "due_on",
-				Value: "2026-11-05", Month: "2026-11", Island: *nov, Parts: parts}, s)
+			return DatePicker(DatePickerProps{ID: "due", Label: "Due date", Name: "due_on", Value: "2026-11-05", Month: "2026-11", Island: nov, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "a single date",
-				Why:  "the native input is the value and submits without script; the grid names each day by its full date, one day is in the tab order, the selected cell says so, and the nav anchors keep a real href beside the island contract",
-				HTML: DatePicker(DatePickerProps{ID: "due", Label: "Due date", Name: "due_on",
-					Value: "2026-11-05", Month: "2026-11", Today: "2026-11-02",
-					Island: *nov, Path: "/tasks/new"}, s),
-			}, {
-				Name: "a range with refused days and notes",
-				Why:  "two native inputs carry the start and the end, the cells between say they are selected, a booked day is aria-disabled yet reachable, a note is read after its date, and a month wholly before Min disables its anchor",
-				HTML: DatePicker(DatePickerProps{ID: "stay", Label: "Stay",
-					Range: &DateRange{StartName: "check_in", EndName: "check_out", Start: "2026-11-10", End: "2026-11-13"},
-					Month: "2026-11", Min: "2026-11-01", WeekStart: &monday,
-					Days: map[string]DateDay{
-						"2026-11-20": {Disabled: true, Note: "Full"},
-						"2026-11-21": {Note: "2 left"},
-					},
-					Island: *nov, Query: url.Values{"room": {"suite"}}}, s),
-			}}
+			return []Case{
+				specCase("a single date", "the native input is the value and submits without script; the grid names each day by its full date, one day is in the tab order, the selected cell says so, and the nav anchors keep a real href beside the island contract",
+					DatePicker(DatePickerProps{ID: "due", Label: "Due date", Name: "due_on", Value: "2026-11-05", Month: "2026-11", Today: "2026-11-02", Island: nov, Path: "/tasks/new"}, s)),
+				specCase("a range with refused days and notes", "two native inputs carry the start and the end, the cells between say they are selected, a booked day is aria-disabled yet reachable, a note is read after its date, and a month wholly before Min disables its anchor",
+					DatePicker(DatePickerProps{ID: "stay", Label: "Stay", Range: &DateRange{StartName: "check_in", EndName: "check_out", Start: "2026-11-10", End: "2026-11-13"},
+						Month: "2026-11", Min: "2026-11-01", WeekStart: &monday, Days: map[string]DateDay{"2026-11-20": {Disabled: true, Note: "Full"}, "2026-11-21": {Note: "2 left"}},
+						Island: nov, Query: url.Values{"room": {"suite"}}}, s)),
+			}
 		},
 	})
 	Register(Spec{
-		Name: "DatePickerMonth",
-		Anatomy: []Part{PartDatePickerMonth, PartDatePickerHeader, PartDatePickerNav, PartVisuallyHidden,
-			PartDatePickerCaption, PartDatePickerGrid, PartDatePickerWeekday, PartDatePickerCell, PartDatePickerDay},
+		Name: "DatePickerMonth", Anatomy: []Part{PartDatePickerMonth, PartDatePickerHeader, PartDatePickerNav, PartVisuallyHidden, PartDatePickerCaption, PartDatePickerGrid, PartDatePickerWeekday, PartDatePickerCell, PartDatePickerDay},
 		Cases: func(k Kit) []Case {
-			return []Case{{
-				Name: "a month an endpoint answers",
-				Why:  "the swapped-in calendar carries the same ids and hooks as the page's, so the module's focus and selection survive the swap, and a month wholly after Max disables its anchors",
-				HTML: render.Tag("div", map[string]string{"id": "due-calendar", "role": "group", "aria-label": "Due date"},
-					DatePickerMonth(DatePickerProps{ID: "due", Label: "Due date", Name: "due_on",
-						Month: "2026-12", Max: "2026-12-31", Island: *nov}, k.Classes)),
-			}}
+			return []Case{specCase("a month an endpoint answers", "the swapped-in calendar carries the same ids and hooks as the page's, so the module's focus and selection survive the swap, and a month wholly after Max disables its anchors",
+				render.Tag("div", map[string]string{"id": "due-calendar", "role": "group", "aria-label": "Due date"},
+					DatePickerMonth(DatePickerProps{ID: "due", Label: "Due date", Name: "due_on", Month: "2026-12", Max: "2026-12-31", Island: nov}, k.Classes)))}
 		},
 	})
 }

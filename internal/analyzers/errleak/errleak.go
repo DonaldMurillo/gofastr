@@ -8,14 +8,12 @@ package errleak
 
 import (
 	"go/ast"
-	"go/constant"
 	"go/token"
-	"go/types"
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
 
-	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
 )
 
 var Analyzer = &analysis.Analyzer{
@@ -25,44 +23,17 @@ var Analyzer = &analysis.Analyzer{
 	FactTypes: []analysis.Fact{(*rawJSONErr)(nil), (*foreignErr)(nil)},
 }
 
-const internalMsg = "sends an internal error's text in a JSON-RPC internal-error response: a server-side error string carries DSNs, paths and SQL to the caller — log it and answer a fixed message (core/mcp callTool's \"internal tool error\")"
+const (
+	serverErrMsg = "sends an internal error's text on a 5xx response: a server-side error string carries DSNs, paths and SQL to the client — log it and write a fixed message"
+	internalMsg  = "sends an internal error's text in a JSON-RPC internal-error response: a server-side error string carries DSNs, paths and SQL to the caller — log it and answer a fixed message (core/mcp callTool's \"internal tool error\")"
+)
 
 func run(pass *analysis.Pass) (any, error) {
 	reported := map[*ast.CallExpr]bool{}
-	var decls []*ast.FuncDecl
-	for _, f := range pass.Files {
-		if pathflow.IsTestFile(pass, f) {
-			continue
-		}
-		for _, d := range f.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
-				decls = append(decls, fd)
-			}
-		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			var message string
-			switch {
-			case hasServerErrorStatus(pass, call.Args):
-				message = "sends an internal error's text on a 5xx response: a server-side error string carries DSNs, paths and SQL to the client — log it and write a fixed message"
-			case hasInternalCodeArg(pass, call.Args):
-				message = internalMsg
-			}
-			if message != "" {
-				for _, arg := range call.Args {
-					if pos := firstErrorText(pass, arg); pos.IsValid() {
-						pass.Reportf(pos, "%s", message)
-						reported[call] = true
-						break
-					}
-				}
-			}
-			return true
-		})
+	for _, f := range astx.ProdFiles(pass) {
+		scanDirectErrorCalls(pass, f, reported)
 	}
+	decls := astx.FuncsWithBodies(pass)
 	c := summarize(pass, decls)
 	for _, fd := range decls {
 		checkDecode(pass, c, fd, reported)
@@ -71,30 +42,51 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
+func scanDirectErrorCalls(pass *analysis.Pass, f *ast.File, reported map[*ast.CallExpr]bool) {
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if msg := directLeakMessage(pass, call.Args); msg != "" {
+			reportFirstErrorText(pass, call, msg, reported)
+		}
+		return true
+	})
+}
+
+func directLeakMessage(pass *analysis.Pass, args []ast.Expr) string {
+	switch {
+	case hasServerErrorStatus(pass, args):
+		return serverErrMsg
+	case hasInternalCodeArg(args):
+		return internalMsg
+	}
+	return ""
+}
+
+func reportFirstErrorText(pass *analysis.Pass, call *ast.CallExpr, msg string, reported map[*ast.CallExpr]bool) {
+	for _, arg := range call.Args {
+		if pos := firstErrorText(pass, arg); pos.IsValid() {
+			pass.Reportf(pos, "%s", msg)
+			reported[call] = true
+			return
+		}
+	}
+}
+
 func hasServerErrorStatus(pass *analysis.Pass, args []ast.Expr) bool {
 	for _, a := range args {
-		tv, ok := pass.TypesInfo.Types[a]
-		if !ok || tv.Value == nil {
-			continue
-		}
-		n, ok := constant.Int64Val(constant.ToInt(tv.Value))
-		if !ok {
-			continue
-		}
-		if n >= 500 && n <= 599 {
+		if n, ok := astx.IntConst(pass, a); ok && n >= 500 && n <= 599 {
 			return true
 		}
 	}
 	return false
 }
 
-func hasInternalCodeArg(pass *analysis.Pass, args []ast.Expr) bool {
+func hasInternalCodeArg(args []ast.Expr) bool {
 	for _, a := range args {
-		id, ok := a.(*ast.Ident)
-		if !ok {
-			continue
-		}
-		if strings.Contains(id.Name, "Internal") {
+		if id, ok := a.(*ast.Ident); ok && strings.Contains(id.Name, "Internal") {
 			return true
 		}
 	}
@@ -113,5 +105,3 @@ func firstErrorText(pass *analysis.Pass, expr ast.Expr) token.Pos {
 	}
 	return formatted
 }
-
-var errorInterface = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)

@@ -49,10 +49,7 @@ func SystemBanner(p SystemBannerProps, s Classes) render.HTML {
 	tone := validateSystemBannerProps(p)
 	word := toneWord(tone, p.Strings.Resolve())
 
-	own := Merge(Safe(p.ExtraAttrs, "role", "aria-live", "hidden"), Attrs(map[string]string{
-		"data-hui-system-id": p.ID,
-	}))
-	Mark(own, "data-hui-system")
+	own := Mark(putKV(rootAttrs(p.ExtraAttrs, p.DOMID, "role", "aria-live", "hidden"), "data-hui-system-id", p.ID, "class", s.Variant(PartRoot, tone)), "data-hui-system")
 	if p.Offline {
 		own["role"] = "alert"
 		Mark(own, "data-hui-system-offline", "hidden")
@@ -60,28 +57,13 @@ func SystemBanner(p SystemBannerProps, s Classes) render.HTML {
 		own["role"] = "status"
 		Flag(own, "hidden", !p.Shown)
 	}
-	if cls := s.Variant(PartRoot, tone); cls != "" {
-		own["class"] = cls
-	}
-	if p.DOMID != "" {
-		own["id"] = p.DOMID
-	}
-
-	title := []render.HTML{
-		b.El("span", PartVisuallyHidden, nil, render.Text(word+": ")),
-		render.Text(p.Title),
-	}
-	kids := systemBannerKids(b, p, title)
-	return b.El("div", PartRoot, own, kids...)
+	title := []render.HTML{b.El("span", PartVisuallyHidden, nil, render.Text(word+": ")), render.Text(p.Title)}
+	return b.El("div", PartRoot, own, systemBannerKids(b, p, title)...)
 }
 
 func validateSystemBannerProps(p SystemBannerProps) string {
-	if p.ID == "" {
-		panic("headless: SystemBanner requires ID — it is the message's identity, so the same message is not shown twice")
-	}
-	if p.Title == "" {
-		panic("headless: SystemBanner requires Title")
-	}
+	requireNonEmpty("SystemBanner", "ID", p.ID, "it is the message's identity, so the same message is not shown twice")
+	requireNonEmpty("SystemBanner", "Title", p.Title, "")
 	tone := orDefault(p.Tone, "info")
 	if _, known := systemTones[tone]; !known {
 		panic("headless: SystemBanner unknown Tone " + tone)
@@ -96,10 +78,9 @@ func validateSystemBannerProps(p SystemBannerProps) string {
 }
 
 func systemBannerKids(b Box, p SystemBannerProps, title []render.HTML) []render.HTML {
-	kids := []render.HTML{}
+	var kids []render.HTML
 	if p.Icon != "" {
-		kids = append(kids, b.El("span", PartIcon,
-			internalIf(ownedSlot(p.Icon), Attrs(map[string]string{"aria-hidden": "true"})), p.Icon))
+		kids = append(kids, b.El("span", PartIcon, internalIf(ownedSlot(p.Icon), kv("aria-hidden", "true")), p.Icon))
 	}
 	kids = append(kids, b.El("p", PartTitle, Internal(nil), title...))
 	if p.Text != "" {
@@ -110,10 +91,7 @@ func systemBannerKids(b Box, p SystemBannerProps, title []render.HTML) []render.
 	}
 	if p.Dismiss == nil || *p.Dismiss {
 		w := p.Strings.Resolve()
-		dismiss := Internal(Mark(Attrs(map[string]string{
-			"type":       "button",
-			"aria-label": orDefault(p.DismissLabel, w.fill(w.DismissTitled, "title", p.Title)),
-		}), "data-hui-system-dismiss"))
+		dismiss := Internal(Mark(kv("type", "button", "aria-label", orDefault(p.DismissLabel, w.fill(w.DismissTitled, "title", p.Title))), "data-hui-system-dismiss"))
 		kids = append(kids, b.El("button", PartDismiss, dismiss, render.Text("×")))
 	}
 	return kids
@@ -121,64 +99,31 @@ func systemBannerKids(b Box, p SystemBannerProps, title []render.HTML) []render.
 
 func init() {
 	Register(Spec{
-		Name: "SystemBanner",
-		Anatomy: []Part{PartRoot, PartIcon, PartTitle, PartText, PartActions,
-			PartDismiss, PartVisuallyHidden},
-		Hooks: []string{"data-hui-system", "data-hui-system-id",
-			"data-hui-system-dismiss", "data-hui-system-offline"},
+		Name:    "SystemBanner",
+		Anatomy: []Part{PartRoot, PartIcon, PartTitle, PartText, PartActions, PartDismiss, PartVisuallyHidden},
+		Hooks:   []string{"data-hui-system", "data-hui-system-id", "data-hui-system-dismiss", "data-hui-system-offline"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return SystemBanner(SystemBannerProps{
-				ID: "sys-parts", Title: "Deploy in progress", Shown: true, Parts: parts,
-			}, s)
+			return SystemBanner(SystemBannerProps{ID: "sys-parts", Title: "Deploy in progress", Shown: true, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
 			noDismiss := false
-			return []Case{{
-				Name: "deploy in progress",
-				Why: "a message about the system, shown by the server's own render: role=status so it waits its turn, " +
-					"one action, and the tone said in words as well as drawn in colour",
-				HTML: SystemBanner(SystemBannerProps{
-					ID: "sys-deploy", Shown: true,
-					Icon:   SpecimenGlyph,
-					Title:  "Deploy in progress",
-					Text:   "blog is moving to image 41; the app stays reachable the whole time.",
-					Action: Button(ButtonProps{Label: "View the deploy", Variant: "secondary"}, k.For("Button")),
-				}, s),
-			}, {
-				Name: "offline",
-				Why: "the built-in connection message, and the one system banner worth interrupting for: assertive, " +
-					"marked as the runtime's, shipped hidden because the runtime — not the page — shows it, and " +
-					"carrying no dismiss because its ending is the reconnect",
-				HTML: SystemBanner(SystemBannerProps{
-					ID: "sys-offline", Tone: "warning", Offline: true, Dismiss: &noDismiss,
-					Title: "Connection lost",
-					Text:  "Changes are paused until the connection comes back.",
-				}, s),
-			}, {
-				Name: "new version",
-				Why: "a dismissable message the page did not show: it ships hidden for an island swap or the runtime " +
-					"to reveal, and the id is what keeps it from being shown twice",
-				HTML: SystemBanner(SystemBannerProps{
-					ID: "sys-version", Tone: "success",
-					Title: "A new version is ready",
-					Text:  "Reload to pick up version 0.4.2.",
-				}, s),
-			}, {
-				Name: "maintenance, and the version is old",
-				Why: "the danger tone said as a word before the title, and two banners at once to prove the ids keep " +
-					"them from doubling up",
-				HTML: group(
-					SystemBanner(SystemBannerProps{
-						ID: "sys-maint", Tone: "danger", Shown: true,
-						Title: "Ending in 4 minutes",
-						Text:  "This control plane restarts at 20:00 UTC.",
-					}, s),
-					SystemBanner(SystemBannerProps{
-						ID: "sys-old", Tone: "info",
-						Title: "This browser is not supported",
-					}, s)),
-			}}
+			return []Case{
+				specCase("deploy in progress",
+					"a message about the system, shown by the server's own render: role=status so it waits its turn, one action, and the tone said in words as well as drawn in colour",
+					SystemBanner(SystemBannerProps{ID: "sys-deploy", Shown: true, Icon: SpecimenGlyph, Title: "Deploy in progress", Text: "blog is moving to image 41; the app stays reachable the whole time.", Action: Button(ButtonProps{Label: "View the deploy", Variant: "secondary"}, k.For("Button"))}, s)),
+				specCase("offline",
+					"the built-in connection message, and the one system banner worth interrupting for: assertive, marked as the runtime's, shipped hidden because the runtime — not the page — shows it, and carrying no dismiss because its ending is the reconnect",
+					SystemBanner(SystemBannerProps{ID: "sys-offline", Tone: "warning", Offline: true, Dismiss: &noDismiss, Title: "Connection lost", Text: "Changes are paused until the connection comes back."}, s)),
+				specCase("new version",
+					"a dismissable message the page did not show: it ships hidden for an island swap or the runtime to reveal, and the id is what keeps it from being shown twice",
+					SystemBanner(SystemBannerProps{ID: "sys-version", Tone: "success", Title: "A new version is ready", Text: "Reload to pick up version 0.4.2."}, s)),
+				specCase("maintenance, and the version is old",
+					"the danger tone said as a word before the title, and two banners at once to prove the ids keep them from doubling up",
+					group(
+						SystemBanner(SystemBannerProps{ID: "sys-maint", Tone: "danger", Shown: true, Title: "Ending in 4 minutes", Text: "This control plane restarts at 20:00 UTC."}, s),
+						SystemBanner(SystemBannerProps{ID: "sys-old", Tone: "info", Title: "This browser is not supported"}, s))),
+			}
 		},
 	})
 }

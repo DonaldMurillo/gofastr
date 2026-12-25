@@ -2,7 +2,6 @@ package uihost
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	stdhtml "html"
@@ -38,9 +37,7 @@ type notFoundBodyScreen struct {
 	comp component.Component
 }
 
-func (s *notFoundBodyScreen) Render() render.HTML {
-	return s.RenderCtx(context.Background())
-}
+func (s *notFoundBodyScreen) Render() render.HTML { return s.RenderCtx(context.Background()) }
 
 func (s *notFoundBodyScreen) RenderCtx(ctx context.Context) render.HTML {
 	if nf, ok := s.comp.(NotFoundRenderer); ok {
@@ -68,11 +65,7 @@ type defaultNotFoundScreen struct {
 }
 
 func backToHomeLink(ctx context.Context) render.HTML {
-	return html.Link(html.LinkConfig{
-		Href:  "/",
-		Text:  pageBackHome.Text(ctx),
-		Class: "fui-button fui-button--primary",
-	})
+	return html.Link(html.LinkConfig{Href: "/", Text: pageBackHome.Text(ctx), Class: "fui-button fui-button--primary"})
 }
 
 func errorPageBody(ctx context.Context, title i18n.Phrase, message render.HTML) render.HTML {
@@ -132,16 +125,13 @@ func (ds *UIHost) serveNotFound(w http.ResponseWriter, r *http.Request, path str
 	preferences := readAcceptPreferences(r)
 	markdownAvailable := ds.agentReady != nil && ds.agentReady.contentNeg
 	if preferences.prefersProblemJSON(markdownAvailable) {
-		w.Header().Set("Content-Type", "application/problem+json")
-		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(newProblem(r.Context(), http.StatusNotFound, problemNotFound, problemNoRoute))
+		writeProblem(w, r, http.StatusNotFound, problemNotFound, problemNoRoute)
 		return
 	}
 	if markdownAvailable && preferences.prefersMarkdown() {
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprint(w, "# Not found\n\nNo page lives at this address. Try:\n\n"+
-			"- [Home](/)\n")
+		fmt.Fprint(w, "# Not found\n\nNo page lives at this address. Try:\n\n- [Home](/)\n")
 		if ds.sitemapConfig != nil {
 			fmt.Fprint(w, "- [Site map](/sitemap.xml)\n")
 		}
@@ -164,10 +154,7 @@ func (ds *UIHost) serveNotFound(w http.ResponseWriter, r *http.Request, path str
 
 func (ds *UIHost) writeBareNotFound(w http.ResponseWriter, r *http.Request, path string) {
 	w.WriteHeader(http.StatusNotFound)
-	appName := "GoFastr"
-	if ds.App != nil && ds.App.Name != "" {
-		appName = ds.App.Name
-	}
+	appName := ds.appName()
 	ctx := ds.requestCtx(r.Context(), r)
 	title := pageNotFoundDocTitle.Text(ctx, map[string]any{"app": appName})
 	if ds.notFoundScreen != nil {
@@ -193,8 +180,7 @@ func safeNotFoundTitle(ctx context.Context, screen component.Component, path str
 		if err := recover(); err != nil {
 			title = ""
 			slog.Error("uihost: not-found screen title panicked",
-				"path", textsafe.ScrubControlBytes(path),
-				"panic", textsafe.Recovered(err))
+				"path", textsafe.ScrubControlBytes(path), "panic", textsafe.Recovered(err))
 		}
 	}()
 	return t.ScreenTitle(ctx)
@@ -231,9 +217,7 @@ func (ds *UIHost) serveNotFoundPartial(w http.ResponseWriter, r *http.Request, p
 		slog.Warn("uihost: not-found partial render failed; serving document 404", "err", err)
 		return false
 	}
-	switch res.Kind {
-	case app.DecisionAllow, app.DecisionRenderAlt:
-	default:
+	if res.Kind != app.DecisionAllow && res.Kind != app.DecisionRenderAlt {
 		return false
 	}
 	ds.writePartialResult(w, r, ctx, path, res, nil, http.StatusNotFound)
@@ -256,9 +240,7 @@ func (ds *UIHost) errorBodyComponent() component.Component {
 func (ds *UIHost) serveResolverError(w http.ResponseWriter, r *http.Request, path string, pe *app.PageError) {
 	if !pe.Policy {
 		slog.Error("uihost: route resolver failed; serving error page",
-			"path", textsafe.StripUnsafe(path),
-			"err", textsafe.Recovered(pe.Err),
-			"not_found", pe.NotFound)
+			"path", textsafe.StripUnsafe(path), "err", textsafe.Recovered(pe.Err), "not_found", pe.NotFound)
 	}
 	if pe.NotFound {
 		ds.serveNotFound(w, r, path)
@@ -270,15 +252,13 @@ func (ds *UIHost) serveResolverError(w http.ResponseWriter, r *http.Request, pat
 func (ds *UIHost) serveRenderError(w http.ResponseWriter, r *http.Request, path string, err error) {
 	if errors.Is(err, app.ErrScreenPanicked) {
 		slog.Default().Error("uihost: screen render panicked; serving 500",
-			"path", textsafe.ScrubControlBytes(path),
-			"panic", textsafe.Recovered(err))
+			"path", textsafe.ScrubControlBytes(path), "panic", textsafe.Recovered(err))
 		ds.serveError(w, r, path)
 		return
 	}
 	if _, _, ok := ds.App.Router.Resolve(path); ok {
 		slog.Default().Warn("uihost: screen render failed; serving 404",
-			"path", textsafe.ScrubControlBytes(path),
-			"err", textsafe.Recovered(err))
+			"path", textsafe.ScrubControlBytes(path), "err", textsafe.Recovered(err))
 	}
 	ds.serveNotFound(w, r, path)
 }
@@ -308,19 +288,13 @@ func (ds *UIHost) serveError(w http.ResponseWriter, r *http.Request, path string
 func (ds *UIHost) serveServerError(w http.ResponseWriter, r *http.Request, path string) {
 	w.Header().Add("Vary", "Accept")
 	if acceptsProblemJSON(r) {
-		w.Header().Set("Content-Type", "application/problem+json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(newProblem(r.Context(), http.StatusInternalServerError, problemServerError, problemRenderFailed))
+		writeProblem(w, r, http.StatusInternalServerError, problemServerError, problemRenderFailed)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusInternalServerError)
-	appName := "GoFastr"
-	if ds.App != nil && ds.App.Name != "" {
-		appName = ds.App.Name
-	}
 	ctx := r.Context()
-	writeMinimalPage(w, ds.LangFor(ctx, path), pageServerErrorDocTitle.Text(ctx, map[string]any{"app": appName}),
+	writeMinimalPage(w, ds.LangFor(ctx, path), pageServerErrorDocTitle.Text(ctx, map[string]any{"app": ds.appName()}),
 		errorPageBody(ctx, pageServerErrorTitle, render.Text(problemRenderFailed.Text(ctx))))
 }
 
@@ -348,9 +322,7 @@ func (ds *UIHost) serveErrorPartial(w http.ResponseWriter, r *http.Request, path
 		slog.Warn("uihost: error partial render failed; serving document 500", "err", err)
 		return false
 	}
-	switch res.Kind {
-	case app.DecisionAllow, app.DecisionRenderAlt:
-	default:
+	if res.Kind != app.DecisionAllow && res.Kind != app.DecisionRenderAlt {
 		return false
 	}
 	ds.writePartialResult(w, r, ctx, path, res, nil, http.StatusInternalServerError)
@@ -394,9 +366,7 @@ func (ds *UIHost) renderMethodNotAllowed(w http.ResponseWriter, r *http.Request)
 	w.Header().Add("Vary", "Accept")
 	if acceptsProblemJSON(r) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Type", "application/problem+json")
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		json.NewEncoder(w).Encode(newProblem(r.Context(), http.StatusMethodNotAllowed, problemMethodNotAllowed, problemMethodRefused))
+		writeProblem(w, r, http.StatusMethodNotAllowed, problemMethodNotAllowed, problemMethodRefused)
 		return
 	}
 
@@ -419,13 +389,9 @@ func (ds *UIHost) renderMethodNotAllowed(w http.ResponseWriter, r *http.Request)
 			body = layout.WrapCtx(ctx, body)
 		}
 	}
-	appName := "GoFastr"
-	if ds.App != nil && ds.App.Name != "" {
-		appName = ds.App.Name
-	}
 	ds.finishPageDocument(w, r, ctx,
 		//gofastr:allow(GOFASTR1403) documentShell HTML-escapes the concatenated title; body is already rendered HTML.
-		render.HTML(ds.documentShell(ctx, path, "405: "+appName, string(body))), path, nil, http.StatusMethodNotAllowed)
+		render.HTML(ds.documentShell(ctx, path, "405: "+ds.appName(), string(body))), path, nil, http.StatusMethodNotAllowed)
 }
 
 // NotFoundOutletError is the static-render error for a route whose

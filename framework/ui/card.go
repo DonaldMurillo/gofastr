@@ -49,15 +49,11 @@ type CardConfig struct {
 }
 
 var cardClasses = headless.Classes{
-	headless.PartRoot:          "fui-card",
-	headless.PartTitle:         "fui-card__heading",
-	headless.PartDesc:          "fui-card__description",
-	headless.PartCardHeader:    "fui-card__header",
-	headless.PartCardAction:    "fui-card__action",
-	headless.PartCardBody:      "fui-card__body",
-	headless.PartCardInner:     "fui-card__inner",
-	headless.PartCardTitleLink: "fui-card__heading-link",
-	headless.PartFooter:        "fui-card__footer",
+	headless.PartRoot: "fui-card", headless.PartTitle: "fui-card__heading",
+	headless.PartDesc: "fui-card__description", headless.PartCardHeader: "fui-card__header",
+	headless.PartCardAction: "fui-card__action", headless.PartCardBody: "fui-card__body",
+	headless.PartCardInner: "fui-card__inner", headless.PartCardTitleLink: "fui-card__heading-link",
+	headless.PartFooter: "fui-card__footer",
 }
 
 // Card renders a content card: an optional header, the body and an

@@ -71,15 +71,9 @@ func (c *EmailCodeConfig) defaults() {
 	if c.OnSuccessURL == "" {
 		c.OnSuccessURL = "/"
 	}
-	if c.RateLimit == nil {
-		c.RateLimit = &RateLimiterConfig{MaxAttempts: 10, Window: time.Minute, BlockDuration: 15 * time.Minute}
-	}
-	if c.VerifyRateLimit == nil {
-		c.VerifyRateLimit = &RateLimiterConfig{MaxAttempts: 30, Window: time.Minute, BlockDuration: 5 * time.Minute}
-	}
-	if c.AddressGuessLimit == nil {
-		c.AddressGuessLimit = &RateLimiterConfig{MaxAttempts: 10, Window: time.Hour, BlockDuration: time.Hour}
-	}
+	defaultRateLimit(&c.RateLimit, 10, time.Minute, 15*time.Minute)
+	defaultRateLimit(&c.VerifyRateLimit, 30, time.Minute, 5*time.Minute)
+	defaultRateLimit(&c.AddressGuessLimit, 10, time.Hour, time.Hour)
 }
 
 const (
@@ -152,10 +146,7 @@ func (p *EmailCodePlugin) Init(mgr *AuthManager) error {
 	if to := p.config.OnFailureURL; to != "" && !handler.IsSafeRelativePath(to) {
 		return fmt.Errorf("auth: email-code plugin: EmailCodeConfig.OnFailureURL %q is not a same-origin path (one leading \"/\", no scheme or host)", to)
 	}
-	if err := checkTwoFactorURL("email-code", "EmailCodeConfig.TwoFactorURL", p.config.TwoFactorURL); err != nil {
-		return err
-	}
-	if err := requireTwoFactorURL(mgr, "email-code", "EmailCodeConfig.TwoFactorURL", p.config.TwoFactorURL, "an emailed-code sign-in", "OnSuccessURL"); err != nil {
+	if err := initTwoFactorRedirect(mgr, "email-code", "EmailCodeConfig.TwoFactorURL", "EmailCodeConfig.TwoFactorURL", p.config.TwoFactorURL, "an emailed-code sign-in", "OnSuccessURL"); err != nil {
 		return err
 	}
 	secret := mgr.Config().JWTSecret
@@ -183,27 +174,11 @@ func (p *EmailCodePlugin) codeFor(token string) string {
 }
 
 func (p *EmailCodePlugin) cookieName() string {
-	if p.mgr.Config().SessionSecure {
-		return emailCodeCookie
-	}
-	return emailCodeCookieDev
+	return flowCookieName(p.mgr.Config().SessionSecure, emailCodeCookie, emailCodeCookieDev)
 }
 
 func (p *EmailCodePlugin) setChallengeCookie(w http.ResponseWriter, token string) {
-	c := &http.Cookie{
-		Name:     p.cookieName(),
-		Value:    token,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   p.mgr.Config().SessionSecure,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   int(p.config.CodeTTL / time.Second),
-	}
-	if token == "" {
-		c.MaxAge = -1
-		c.Expires = time.Unix(0, 0)
-	}
-	http.SetCookie(w, c)
+	setFlowCookie(w, p.cookieName(), token, p.mgr.Config().SessionSecure, http.SameSiteStrictMode, p.config.CodeTTL)
 }
 
 func readField(w http.ResponseWriter, r *http.Request, isForm bool, name string) (string, bool) {
@@ -228,10 +203,7 @@ func readField(w http.ResponseWriter, r *http.Request, isForm bool, name string)
 }
 
 func (p *EmailCodePlugin) sendHandler(w http.ResponseWriter, r *http.Request) {
-	if rejectCrossSiteForm(w, r) {
-		return
-	}
-	if refuseUndecodedMediaType(w, r, true) {
+	if rejectCrossSiteForm(w, r) || refuseUndecodedMediaType(w, r, true) {
 		return
 	}
 	if !guardAuthLimit(p.sendLimit, w, r) {
@@ -242,20 +214,16 @@ func (p *EmailCodePlugin) sendHandler(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	email, err := p.mgr.canonicalizeEmail(raw)
-	if err != nil {
-		writeAuthErrorFor(w, r, http.StatusBadRequest, err, reasonComposedEmail)
+	email, ok := canonicalizeDecodedEmail(w, r, p.mgr.canonicalizeEmail, raw)
+	if !ok {
 		return
 	}
 	if email == "" {
 		refuseAuth(w, r, isForm, http.StatusBadRequest, reasonEmailIsRequired)
 		return
 	}
-	if !emailWithinLimit(w, r, email) {
-		return
-	}
 
-	requested := p.requestedEvent(r.Context(), email, remoteHost(r))
+	requested := p.mgr.emailSecurityEvent(r.Context(), "emailcode.requested", email, remoteHost(r))
 	if !p.mgr.allowMailAddress(r.Context(), email) {
 		p.sendInCooldown(w, r, requested, email)
 		return
@@ -275,17 +243,6 @@ func (p *EmailCodePlugin) sendHandler(w http.ResponseWriter, r *http.Request) {
 	p.mgr.emitSecurity(r.Context(), requested)
 	p.setChallengeCookie(w, token)
 	p.writeSent(w, r)
-}
-
-// requestedEvent is the audit event of a send for email, naming the account when the address has one.
-func (p *EmailCodePlugin) requestedEvent(ctx context.Context, email, remote string) SecurityEvent {
-	requested := SecurityEvent{Kind: "emailcode.requested", Email: email, Remote: remote}
-	if store := p.mgr.UserStore(); store != nil {
-		if u, _, err := store.FindByEmail(ctx, email); err == nil && u != nil {
-			requested.UserID = u.GetID()
-		}
-	}
-	return requested
 }
 
 // sendInCooldown answers a send inside the per-address mail cooldown: the
@@ -345,11 +302,11 @@ func (p *EmailCodePlugin) mailCode(w http.ResponseWriter, r *http.Request, email
 }
 
 func (p *EmailCodePlugin) holdsLiveChallenge(r *http.Request, email string) (bool, error) {
-	c, err := r.Cookie(p.cookieName())
-	if err != nil || c.Value == "" || len(c.Value) > 128 {
+	token, ok := p.challengeToken(r)
+	if !ok {
 		return false, nil
 	}
-	raw, err := p.peeker.PeekToken(r.Context(), c.Value)
+	raw, err := p.peeker.PeekToken(r.Context(), token)
 	if errors.Is(err, ErrTokenNotFound) {
 		return false, nil
 	}

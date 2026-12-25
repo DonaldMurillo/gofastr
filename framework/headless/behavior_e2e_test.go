@@ -12,12 +12,10 @@ package headless
 // itself serves.
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,146 +23,9 @@ import (
 
 	"github.com/chromedp/chromedp"
 
-	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
-
-// behaviorBrowserCtx opens this test's window in the test binary's shared
-// Chrome (chromedptest keeps one per allocator option set and gives every
-// call its own BrowserContext), so the file's browser tests pay for one
-// Chrome launch, not one each.
-func behaviorBrowserCtx(t *testing.T) context.Context {
-	t.Helper()
-	execPath := chromedptest.BrowserPath(t)
-	return chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(execPath)))
-}
-
-// behaviorServer serves the runtime, the headless module (counting
-// every fetch), every other module by name, and one page built from
-// body. The page carries the inline #gofastr-behaviors block in the
-// head, the shape an export or the embed frame ships.
-type behaviorServer struct {
-	srv  *httptest.Server
-	hits atomic.Int32
-}
-
-func startBehaviorServer(t *testing.T, body string, extra ...func(mux *http.ServeMux)) *behaviorServer {
-	t.Helper()
-	js, err := runtime.RuntimeJS()
-	if err != nil {
-		t.Fatal(err)
-	}
-	mod, ok := runtime.Module(BehaviorName)
-	if !ok {
-		t.Fatalf("%s is not served by runtime.Module: the registration is not live in this binary", BehaviorName)
-	}
-	block := runtime.BehaviorsJSON()
-	if block == nil {
-		t.Fatal("runtime.BehaviorsJSON returned nil: the headless behaviour is not registered in this binary")
-	}
-	b := &behaviorServer{}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/javascript")
-		w.Write([]byte(js))
-	})
-	// Mutation endpoints for the action tests: a real 204 commits, a
-	// real 422 rolls back. The action primitive forwards these the
-	// way it forwards any app endpoint, so the announcement is driven
-	// by a genuine response, not a synthetic event.
-	mux.HandleFunc("/__hui/ok", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.HandleFunc("/__hui/fail", func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "no", http.StatusUnprocessableEntity)
-	})
-	mux.HandleFunc("/__gofastr/runtime/headless.js", func(w http.ResponseWriter, r *http.Request) {
-		b.hits.Add(1)
-		w.Header().Set("Content-Type", "application/javascript")
-		w.Write([]byte(mod))
-	})
-	// Any other module the kernel decides to load must get JavaScript,
-	// not page HTML: an HTML body in a <script> is an uncaught
-	// SyntaxError with nothing to do with the behaviour under test.
-	mux.HandleFunc("/__gofastr/runtime/", func(w http.ResponseWriter, r *http.Request) {
-		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/runtime/"), ".js")
-		w.Header().Set("Content-Type", "application/javascript")
-		if src, ok := runtime.Module(name); ok {
-			w.Write([]byte(src))
-			return
-		}
-		http.NotFound(w, r)
-	})
-	for _, add := range extra {
-		add(mux)
-	}
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!doctype html><html><head><title>headless</title>`+
-			`<script type="application/json" id="gofastr-behaviors">%s</script></head><body>`+
-			`<main role="main"><span id="ready">ready</span>%s</main>`+
-			`<script src="/__gofastr/runtime.js"></script></body></html>`, block, body)
-	})
-	b.srv = httptest.NewServer(mux)
-	t.Cleanup(b.srv.Close)
-	return b
-}
-
-// behaviorPage navigates and waits for the parsed page.
-func behaviorPage(t *testing.T, b *behaviorServer) context.Context {
-	t.Helper()
-	ctx := behaviorBrowserCtx(t)
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(b.srv.URL+"/"),
-		chromedp.WaitVisible(chromedp.ID(`ready`)),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	return ctx
-}
-
-// pollTrue evaluates js (a boolean expression) until it is true or the
-// bounded budget runs out. Polls instead of sleeping a fixed settle.
-func pollTrue(ctx context.Context, js string) bool {
-	for range 40 {
-		var v bool
-		if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &v)); err == nil && v {
-			return true
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return false
-}
-
-// readMenuRadioStates reads every menuitemradio matching selector into a
-// label → aria-checked map, the read the menu radio-group tests share.
-func readMenuRadioStates(t *testing.T, ctx context.Context, selector string) map[string]string {
-	t.Helper()
-	var state string
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify(Array.from(
-		document.querySelectorAll('`+selector+`')
-	).map(r => [r.textContent.trim(), r.getAttribute('aria-checked')]))`, &state)); err != nil {
-		t.Fatal(err)
-	}
-	var pairs [][2]string
-	if err := json.Unmarshal([]byte(state), &pairs); err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]string{}
-	for _, p := range pairs {
-		out[p[0]] = p[1]
-	}
-	return out
-}
-
-const moduleLoadedExpr = `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.headless)`
-
-// bootSettledExpr is true once the kernel's initial pass has run:
-// readyState left "loading" means DOMContentLoaded fired, and the
-// module scan it triggers is synchronous, so a marker on the page has
-// started its fetch by the time this flips.
-const bootSettledExpr = `(document.readyState === 'interactive' || document.readyState === 'complete') && !!window.__gofastr`
 
 // A page whose DOM carries a marker fetches the module exactly once,
 // and a page without one never does. The second half is the waste the

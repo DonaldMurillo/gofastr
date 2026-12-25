@@ -432,10 +432,6 @@ func injectWidgetSSR(page, widgets string) string {
 	return replaceChromeMarker(page, "</body>", widgets+"</body>", "widget chrome")
 }
 
-func widgetSSRHTML(r *http.Request) (string, []string) {
-	return widgetSSRHTMLCtx(r.Context(), r)
-}
-
 func widgetSSRHTMLCtx(ctx context.Context, r *http.Request) (string, []string) {
 	b := borrowBuilder()
 	defer returnBuilder(b)
@@ -452,10 +448,7 @@ func widgetSSRHTMLCtx(ctx context.Context, r *http.Request) (string, []string) {
 		default:
 			continue
 		}
-		if !open {
-			continue
-		}
-		if !d.OfferedTo(r) {
+		if !open || !d.OfferedTo(r) {
 			continue
 		}
 		chrome := widget.RenderChromeCtx(ctx, d)
@@ -476,10 +469,6 @@ func replaceChromeMarker(page, marker, replacement, what string) string {
 		return page
 	}
 	return strings.Replace(page, marker, replacement, 1)
-}
-
-func (ds *UIHost) injectChrome(ctx context.Context, page, pagePath, sessionID, presenceTopic string) string {
-	return ds.injectChromeModeFor(ctx, page, pagePath, sessionID, presenceTopic, true, nil)
 }
 
 // screenHeadHTML is the head a client navigation swaps: the page's own
@@ -546,34 +535,15 @@ func ownHeadHTML(src component.Component, typed []string, described bool) string
 
 // seoTags renders the head tags of a page's typed SEO values.
 func seoTags(resolved SEO) []string {
-	var parts []string
-	if resolved.Description != "" {
-		parts = append(parts, fmt.Sprintf(
-			`<meta name="description" content="%s">`,
-			stdhtml.EscapeString(resolved.Description),
-		))
-	}
-	if resolved.Robots != "" {
-		parts = append(parts, fmt.Sprintf(
-			`<meta name="robots" content="%s">`,
-			stdhtml.EscapeString(resolved.Robots),
-		))
-	}
+	parts := appendMetaPairs(nil, "name", [][2]string{{"description", resolved.Description}, {"robots", resolved.Robots}})
 	if resolved.Canonical != "" && isSafeHeadURL(resolved.Canonical) {
-		parts = append(parts, fmt.Sprintf(
-			`<link rel="canonical" href="%s">`,
-			stdhtml.EscapeString(resolved.Canonical),
-		))
+		parts = append(parts, fmt.Sprintf(`<link rel="canonical" href="%s">`, stdhtml.EscapeString(resolved.Canonical)))
 	}
 	for _, link := range resolved.Hreflangs {
-		if link.Lang == "" || link.URL == "" || !isSafeHeadURL(link.URL) {
-			continue
+		if link.Lang != "" && link.URL != "" && isSafeHeadURL(link.URL) {
+			parts = append(parts, fmt.Sprintf(`<link rel="alternate" hreflang="%s" href="%s">`,
+				stdhtml.EscapeString(link.Lang), stdhtml.EscapeString(link.URL)))
 		}
-		parts = append(parts, fmt.Sprintf(
-			`<link rel="alternate" hreflang="%s" href="%s">`,
-			stdhtml.EscapeString(link.Lang),
-			stdhtml.EscapeString(link.URL),
-		))
 	}
 	if resolved.OG != nil {
 		parts = append(parts, ogTags(*resolved.OG)...)
@@ -623,17 +593,10 @@ type chromeParts struct {
 }
 
 func (c chromeParts) release() {
-	if c.headMeta != nil {
-		returnBuilder(c.headMeta)
-	}
-	if c.headAfterComp != nil {
-		returnBuilder(c.headAfterComp)
-	}
-	if c.headTail != nil {
-		returnBuilder(c.headTail)
-	}
-	if c.scripts != nil {
-		returnBuilder(c.scripts)
+	for _, b := range []*strings.Builder{c.headMeta, c.headAfterComp, c.headTail, c.scripts} {
+		if b != nil {
+			returnBuilder(b)
+		}
 	}
 }
 

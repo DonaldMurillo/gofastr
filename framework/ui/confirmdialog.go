@@ -66,10 +66,7 @@ func renderConfirmDialogTemplate(ctx context.Context) render.HTML {
 
 var _ = registry.RegisterTemplate(preset.ConfirmTemplate, confirmDialogTemplate)
 
-var confirmDialogStyle = registry.RegisterStyle("ui-confirm-dialog", confirmDialogCSS)
-
-func confirmDialogCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-confirm-dialog"] {
+var confirmDialogStyle = registerStaticStyle("ui-confirm-dialog", `[data-cui-comp="ui-confirm-dialog"] {
   box-sizing: border-box;
   inline-size: min(var(--ui-confirm-dialog-max-width, 28rem), calc(100vi - 2 * var(--spacing-lg, 16px)));
   max-inline-size: none;
@@ -85,14 +82,11 @@ func confirmDialogCSS(_ style.Theme) string {
   animation: fui-confirm-dialog-in var(--duration-overlay-enter) var(--easing-ease-out);
 }
 [data-cui-comp="ui-confirm-dialog"]::backdrop {
-` + style.OverlayBackdropCSS("  ") + `}
+`+style.OverlayBackdropCSS("  ")+`}
 @keyframes fui-confirm-dialog-in {
   from { opacity: 0; transform: scale(0.96); }
 }
-@media (prefers-reduced-motion: reduce) {
-  [data-cui-comp="ui-confirm-dialog"][open] { animation: none; }
-}
-[data-cui-comp="ui-confirm-dialog"] .fui-confirm-dialog__title {
+`+cssReducedMotion(`[data-cui-comp="ui-confirm-dialog"][open] { animation: none; }`)+`[data-cui-comp="ui-confirm-dialog"] .fui-confirm-dialog__title {
   margin: 0 0 var(--spacing-sm, 4px) 0;
   font-size: var(--text-lg, 1.125rem);
   font-weight: var(--font-weight-semibold);
@@ -108,5 +102,4 @@ func confirmDialogCSS(_ style.Theme) string {
   justify-content: flex-end;
   gap: var(--ui-confirm-dialog-actions-gap, var(--spacing-md, 8px));
 }
-`
-}
+`)

@@ -19,8 +19,9 @@ var fragments = map[string]fragmentDef{
 	"kernel":              {name: "kernel", class: bootClass, deps: nil},
 	"signals":             {name: "signals", class: markerClass, deps: []string{"kernel"}},
 	"nav":                 {name: "nav", class: bootClass, deps: []string{"kernel", "signals"}},
-	"widgets-boot":        {name: "widgets-boot", class: bootClass, deps: []string{"kernel"}},
-	"widgets-boot-static": {name: "widgets-boot-static", class: bootClass, deps: []string{"kernel"}},
+	"widgets-delegators":  {name: "widgets-delegators", class: bootClass, deps: []string{"kernel"}},
+	"widgets-boot":        {name: "widgets-boot", class: bootClass, deps: []string{"kernel", "widgets-delegators"}},
+	"widgets-boot-static": {name: "widgets-boot-static", class: bootClass, deps: []string{"kernel", "widgets-delegators"}},
 	"compute":             {name: "compute", class: markerClass, deps: []string{"kernel"}},
 	"boot-embed":          {name: "boot-embed", class: bootClass, deps: []string{"kernel"}},
 }
@@ -66,7 +67,7 @@ var fragmentAttrs = map[string][]string{
 		"data-cui-screen-group",
 		"data-cui-scroll-persist",
 	},
-	"widgets-boot": {
+	"widgets-delegators": {
 		"data-cui-open",
 		"data-cui-toast",
 		"data-cui-deeplink",

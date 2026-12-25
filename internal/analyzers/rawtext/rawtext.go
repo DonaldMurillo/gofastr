@@ -12,19 +12,16 @@ package rawtext
 
 import (
 	"go/ast"
-	"go/constant"
 	"go/token"
 	"go/types"
-	"iter"
 	"reflect"
 	"regexp"
 	"strings"
-	"sync"
 
 	"golang.org/x/tools/go/analysis"
 
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
-	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/httpshape"
 )
 
 var Analyzer = &analysis.Analyzer{
@@ -52,50 +49,83 @@ var msgParams = map[string]bool{
 	"msg": true, "message": true, "errMsg": true, "errMessage": true, "errorMessage": true,
 }
 
+type passCtx struct {
+	pass         *analysis.Pass
+	decls        map[*types.Func]*ast.FuncDecl
+	localProse   map[*types.Var]string
+	packageProse map[*types.Var]string
+	localNumber  map[*types.Var]string
+	localParams  map[*types.Var]*ast.CompositeLit
+	forwarders   map[*types.Func]bool
+	textParams   map[*types.Func]map[int]bool
+}
+
+func newPassCtx(pass *analysis.Pass) *passCtx {
+	decls := map[*types.Func]*ast.FuncDecl{}
+	astx.EachTopFunc(pass, func(fd *ast.FuncDecl, fn *types.Func) {
+		decls[fn] = fd
+	})
+	return &passCtx{
+		pass:         pass,
+		decls:        decls,
+		localProse:   collectLocalProse(pass),
+		packageProse: collectPackageProse(pass),
+		localNumber:  collectLocalNumber(pass),
+		localParams:  collectLocalParams(pass),
+		forwarders:   phraseForwarders(pass),
+		textParams:   textParams(pass),
+	}
+}
+
 func run(pass *analysis.Pass) (any, error) {
 	if !inScope(pass.Pkg.Path()) {
 		return nil, nil
 	}
-	defer localProseCache.Delete(pass)
-	defer localNumberCache.Delete(pass)
-	defer localParamsCache.Delete(pass)
-	defer packageProseCache.Delete(pass)
-	forwarders := phraseForwarders(pass)
-	texts := textParams(pass)
-	for _, f := range pass.Files {
-		if pathflow.IsTestFile(pass, f) {
-			continue
-		}
-		bodies := astx.AllBodies(f)
-		ui := uiReporter{pass: pass, specs: specLiterals(pass, f), forwarders: forwarders, textParams: texts}
-		ast.Inspect(f, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.CallExpr:
-				checkCall(pass, n, bodies, ui)
-			case *ast.CompositeLit:
-				checkLiteral(pass, n, ui)
-			case *ast.FuncDecl:
-				checkParams(pass, n.Type, n.Name.Name)
-				checkScreenText(pass, n, ui)
-				checkCtxless(pass, n.Type, n.Body, n.Recv, ui)
-			case *ast.GenDecl:
-				ast.Inspect(n, func(m ast.Node) bool {
-					if fl, ok := m.(*ast.FuncLit); ok {
-						checkCtxless(pass, fl.Type, fl.Body, nil, ui)
-						return false
-					}
-					return true
-				})
-			case *ast.FuncLit:
-				checkParams(pass, n.Type, "func literal")
-			case *ast.AssignStmt:
-				checkLabelIndex(pass, n, ui)
-				checkUIAssign(pass, n, ui)
-			}
-			return true
-		})
+	ctx := newPassCtx(pass)
+	for _, f := range astx.ProdFiles(pass) {
+		inspectFile(ctx, f)
 	}
 	return nil, nil
+}
+
+func inspectFile(ctx *passCtx, f *ast.File) {
+	pass := ctx.pass
+	bodies := astx.AllBodies(f)
+	ui := uiReporter{ctx: ctx, specs: specLiterals(pass, f)}
+	ast.Inspect(f, func(n ast.Node) bool {
+		inspectNode(pass, n, bodies, ui)
+		return true
+	})
+}
+
+func inspectNode(pass *analysis.Pass, n ast.Node, bodies []*ast.BlockStmt, ui uiReporter) {
+	switch n := n.(type) {
+	case *ast.CallExpr:
+		checkCall(pass, n, bodies, ui)
+	case *ast.CompositeLit:
+		checkLiteral(pass, n, ui)
+	case *ast.FuncDecl:
+		checkParams(pass, n.Type, n.Name.Name)
+		checkScreenText(pass, n, ui)
+		checkCtxless(pass, n.Type, n.Body, n.Recv, ui)
+	case *ast.GenDecl:
+		inspectGenDeclLits(pass, n, ui)
+	case *ast.FuncLit:
+		checkParams(pass, n.Type, "func literal")
+	case *ast.AssignStmt:
+		checkLabelIndex(pass, n, ui)
+		checkUIAssign(pass, n, ui)
+	}
+}
+
+func inspectGenDeclLits(pass *analysis.Pass, gd *ast.GenDecl, ui uiReporter) {
+	ast.Inspect(gd, func(m ast.Node) bool {
+		if fl, ok := m.(*ast.FuncLit); ok {
+			checkCtxless(pass, fl.Type, fl.Body, nil, ui)
+			return false
+		}
+		return true
+	})
 }
 
 func inBody(bodies []*ast.BlockStmt, n ast.Node) bool {
@@ -107,18 +137,9 @@ func inBody(bodies []*ast.BlockStmt, n ast.Node) bool {
 	return false
 }
 
-func callee(pass *analysis.Pass, call *ast.CallExpr) (pkg, name string) {
-	var id *ast.Ident
-	switch fun := call.Fun.(type) {
-	case *ast.SelectorExpr:
-		id = fun.Sel
-	case *ast.Ident:
-		id = fun
-	default:
-		return "", ""
-	}
-	fn, ok := pass.TypesInfo.Uses[id].(*types.Func)
-	if !ok || fn.Pkg() == nil {
+func pkgFunc(pass *analysis.Pass, call *ast.CallExpr) (pkg, name string) {
+	fn := astx.Callee(pass, call.Fun)
+	if fn == nil || fn.Pkg() == nil {
 		return "", ""
 	}
 	if sig, ok := fn.Type().(*types.Signature); ok && sig.Recv() != nil {
@@ -128,46 +149,55 @@ func callee(pass *analysis.Pass, call *ast.CallExpr) (pkg, name string) {
 }
 
 func checkCall(pass *analysis.Pass, call *ast.CallExpr, bodies []*ast.BlockStmt, ui uiReporter) {
-	pkg, name := callee(pass, call)
+	pkg, name := pkgFunc(pass, call)
+	checkKnownCall(pass, call, pkg, name, bodies, ui)
+	checkNativeSink(pass, call, pkg, name, ui)
+	checkPhraseParams(pass, call, ui)
+	checkTextArgs(pass, call, ui)
+}
+
+func checkKnownCall(pass *analysis.Pass, call *ast.CallExpr, pkg, name string, bodies []*ast.BlockStmt, ui uiReporter) {
 	switch {
 	case pkg == "net/http" && name == "Error":
 		pass.Reportf(call.Pos(), "http.Error writes untranslated text with no code: answer through i18n.HTTPError with a Phrase, or i18n.HTTPErrorFor with an error")
 	case pkg == module+"core/i18n" && name == "Define":
-		if inBody(bodies, call) {
-			pass.Reportf(call.Pos(), "i18n.Define inside a function, not a package-level var: the catalog is the set of package-level definitions, so a phrase minted here cannot be translated ahead of time")
-			return
-		}
-		for _, arg := range call.Args {
-			if tv, ok := pass.TypesInfo.Types[arg]; !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
-				pass.Reportf(arg.Pos(), "i18n.Define takes a constant key and constant English: a computed one cannot be listed in the catalog")
-			}
-		}
+		checkI18nDefine(pass, call, bodies)
 	case pkg == module+"core/handler" && name == "Errorf":
 		pass.Reportf(call.Pos(), "handler.Errorf sends text as written, with no code: framework code answers with handler.Fail and a Phrase")
-	case pkg == "fmt" && (name == "Fprint" || name == "Fprintf" || name == "Fprintln"),
-		pkg == "io" && name == "WriteString":
-		if len(call.Args) > 1 && isResponseWriter(pass.TypesInfo.TypeOf(call.Args[0])) {
+	case (pkg == "fmt" && (name == "Fprint" || name == "Fprintf" || name == "Fprintln")) || (pkg == "io" && name == "WriteString"):
+		if len(call.Args) > 1 && httpshape.IsResponseWriter(pass.TypesInfo.TypeOf(call.Args[0])) {
 			checkBody(pass, call.Args[1:])
 		}
 	case pkg == "" && isWriterWrite(pass, call):
 		checkBody(pass, call.Args)
 	case pkg == module+"core/render" && name == "Text" && len(call.Args) == 1:
-		if s, ok := uiProse(pass, call.Args[0]); ok {
+		if s, ok := ui.prose(call.Args[0]); ok {
 			ui.reportf(call.Args[0], "render.Text(%q) writes English into the page: define it as an i18n.Phrase at package level and render phrase.Text(ctx), or take it from the component's Strings", s)
 		}
 		reportNumberText(pass, call.Args[0], ui, "a number into the page")
 	}
-	if args, ok := nativeSinks[pkg][name]; ok {
-		for _, i := range args {
-			if i < len(call.Args) {
-				if s, ok := uiProse(pass, call.Args[i]); ok {
-					ui.reportf(call.Args[i], "%s(%q) hands English to the OS: define it as an i18n.Phrase at package level and pass phrase.Text of the shell's context (desktop.ShellContext)", name, s)
-				}
+}
+
+func checkI18nDefine(pass *analysis.Pass, call *ast.CallExpr, bodies []*ast.BlockStmt) {
+	if inBody(bodies, call) {
+		pass.Reportf(call.Pos(), "i18n.Define inside a function, not a package-level var: the catalog is the set of package-level definitions, so a phrase minted here cannot be translated ahead of time")
+		return
+	}
+	for _, arg := range call.Args {
+		if _, ok := astx.StringConstant(pass, arg); !ok {
+			pass.Reportf(arg.Pos(), "i18n.Define takes a constant key and constant English: a computed one cannot be listed in the catalog")
+		}
+	}
+}
+
+func checkNativeSink(pass *analysis.Pass, call *ast.CallExpr, pkg, name string, ui uiReporter) {
+	for _, i := range nativeSinks[pkg][name] {
+		if arg := astx.ArgAt(call, i); arg != nil {
+			if s, ok := ui.prose(arg); ok {
+				ui.reportf(arg, "%s(%q) hands English to the OS: define it as an i18n.Phrase at package level and pass phrase.Text of the shell's context (desktop.ShellContext)", name, s)
 			}
 		}
 	}
-	checkPhraseParams(pass, call, ui)
-	checkTextArgs(pass, call, ui)
 }
 
 var nativeSinks = map[string]map[string][]int{
@@ -199,14 +229,12 @@ var docPackages = map[string]bool{
 }
 
 type uiReporter struct {
-	pass       *analysis.Pass
-	specs      []*ast.CompositeLit
-	forwarders map[*types.Func]bool
-	textParams map[*types.Func]map[int]bool
+	ctx   *passCtx
+	specs []*ast.CompositeLit
 }
 
 func (u uiReporter) reportf(n ast.Node, format string, args ...any) {
-	if docPackages[strings.TrimPrefix(u.pass.Pkg.Path(), module)] {
+	if docPackages[strings.TrimPrefix(u.ctx.pass.Pkg.Path(), module)] {
 		return
 	}
 	for _, s := range u.specs {
@@ -214,7 +242,21 @@ func (u uiReporter) reportf(n ast.Node, format string, args ...any) {
 			return
 		}
 	}
-	u.pass.Reportf(n.Pos(), format, args...)
+	u.ctx.pass.Reportf(n.Pos(), format, args...)
+}
+
+func (u uiReporter) prose(e ast.Expr) (string, bool) {
+	if id, ok := ast.Unparen(e).(*ast.Ident); ok {
+		if v, ok := u.ctx.pass.TypesInfo.Uses[id].(*types.Var); ok {
+			if s, ok := u.ctx.localProse[v]; ok {
+				return s, true
+			}
+			if s, ok := u.ctx.packageProse[v]; ok {
+				return s, true
+			}
+		}
+	}
+	return constProse(u.ctx.pass, e)
 }
 
 func specLiterals(pass *analysis.Pass, f *ast.File) []*ast.CompositeLit {
@@ -224,12 +266,10 @@ func specLiterals(pass *analysis.Pass, f *ast.File) []*ast.CompositeLit {
 		if !ok {
 			return true
 		}
-		if named, ok := types.Unalias(pass.TypesInfo.TypeOf(lit)).(*types.Named); ok {
-			obj := named.Obj()
-			if obj.Pkg() != nil && obj.Pkg().Path() == module+"framework/headless" && (obj.Name() == "Spec" || obj.Name() == "Strings") {
-				out = append(out, lit)
-				return false
-			}
+		t := types.Unalias(pass.TypesInfo.TypeOf(lit))
+		if astx.IsNamed(t, module+"framework/headless", "Spec") || astx.IsNamed(t, module+"framework/headless", "Strings") {
+			out = append(out, lit)
+			return false
 		}
 		return true
 	})
@@ -263,32 +303,17 @@ func uiField(name string) bool {
 var (
 	reWords   = regexp.MustCompile(`\pL{2,}[,.:;!?)]*(?:\s+\S+)*?\s+\S*\pL{2,}`)
 	reCapWord = regexp.MustCompile(`^\p{Lu}\p{Ll}{2,}[.!?…]?$`)
+	reVerb    = regexp.MustCompile(`%[-+# 0-9.*\[\]]*[a-zA-Z%]`)
 )
-
-func uiProse(pass *analysis.Pass, e ast.Expr) (string, bool) {
-	if id, ok := ast.Unparen(e).(*ast.Ident); ok {
-		if v, ok := pass.TypesInfo.Uses[id].(*types.Var); ok {
-			if s, ok := localProse(pass)[v]; ok {
-				return s, true
-			}
-			if s, ok := packageProse(pass)[v]; ok {
-				return s, true
-			}
-		}
-	}
-	return constProse(pass, e)
-}
-
-var reVerb = regexp.MustCompile(`%[-+# 0-9.*\[\]]*[a-zA-Z%]`)
 
 func constProse(pass *analysis.Pass, e ast.Expr) (string, bool) {
 	if call, ok := ast.Unparen(e).(*ast.CallExpr); ok && len(call.Args) > 0 {
-		if pkg, name := callee(pass, call); pkg == "fmt" && name == "Sprintf" {
-			tv, ok := pass.TypesInfo.Types[call.Args[0]]
-			if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
+		if pkg, name := pkgFunc(pass, call); pkg == "fmt" && name == "Sprintf" {
+			s, ok := astx.StringConstant(pass, call.Args[0])
+			if !ok {
 				return "", false
 			}
-			return proseText(reVerb.ReplaceAllString(constant.StringVal(tv.Value), ""))
+			return proseText(reVerb.ReplaceAllString(s, ""))
 		}
 	}
 	tv, ok := pass.TypesInfo.Types[e]
@@ -301,18 +326,16 @@ func constProse(pass *analysis.Pass, e ast.Expr) (string, bool) {
 		}
 		return constProse(pass, bin.Y)
 	}
-	if tv.Value == nil || tv.Value.Kind() != constant.String {
+	s, ok := astx.StringConstant(pass, e)
+	if !ok {
 		return "", false
 	}
-	return proseText(constant.StringVal(tv.Value))
+	return proseText(s)
 }
 
 func proseText(s string) (string, bool) {
 	s = strings.TrimSpace(s)
-	if strings.ContainsAny(s, "<>{}=") {
-		return "", false
-	}
-	if strings.ToUpper(s) == s {
+	if strings.ContainsAny(s, "<>{}=") || strings.ToUpper(s) == s {
 		return "", false
 	}
 	return s, reWords.MatchString(s) || reCapWord.MatchString(s)
@@ -330,7 +353,7 @@ func checkScreenText(pass *analysis.Pass, fn *ast.FuncDecl, ui uiReporter) {
 			return false
 		case *ast.ReturnStmt:
 			if len(n.Results) == 1 {
-				if s, ok := uiProse(pass, n.Results[0]); ok {
+				if s, ok := ui.prose(n.Results[0]); ok {
 					ui.reportf(n.Results[0], "%s returns %q, English on every locale: define it as an i18n.Phrase at package level and return phrase.Text(ctx)", fn.Name.Name, s)
 				}
 			}
@@ -344,16 +367,14 @@ func checkLabelIndex(pass *analysis.Pass, as *ast.AssignStmt, ui uiReporter) {
 		return
 	}
 	for i, lhs := range as.Lhs {
-		if !labelIndex(pass, lhs) {
-			continue
+		if key, ok := labelIndexKey(pass, lhs); ok {
+			checkLabelValue(pass, key, as.Rhs[i], ui)
 		}
-		k := pass.TypesInfo.Types[lhs.(*ast.IndexExpr).Index]
-		checkLabelValue(pass, constant.StringVal(k.Value), as.Rhs[i], ui)
 	}
 }
 
 func checkLabelValue(pass *analysis.Pass, key string, value ast.Expr, ui uiReporter) {
-	if s, ok := uiProse(pass, value); ok {
+	if s, ok := ui.prose(value); ok {
 		ui.reportf(value, "%s %q is English written into the page: define it as an i18n.Phrase at package level and set phrase.Text(ctx), or take it from the component's Strings", key, s)
 	}
 	reportNumberText(pass, value, ui, "a number into "+key)
@@ -364,88 +385,70 @@ func checkUIAssign(pass *analysis.Pass, as *ast.AssignStmt, ui uiReporter) {
 		return
 	}
 	for i, lhs := range as.Lhs {
-		sel, ok := lhs.(*ast.SelectorExpr)
-		if !ok {
-			continue
+		if field := uiAssignedField(pass, lhs); field != nil {
+			reportUIFieldText(pass, as.Rhs[i], field, ui)
 		}
-		selInfo, ok := pass.TypesInfo.Selections[sel]
-		if !ok || selInfo.Kind() != types.FieldVal {
-			continue
-		}
-		field, ok := selInfo.Obj().(*types.Var)
-		if !ok || !uiField(field.Name()) {
-			continue
-		}
-		recv := selInfo.Recv()
-		if p, ok := recv.(*types.Pointer); ok {
-			recv = p.Elem()
-		}
-		named, ok := types.Unalias(recv).(*types.Named)
-		if !ok || named.Obj() == nil || named.Obj().Pkg() == nil || !uiPackage(named.Obj().Pkg().Path()) {
-			continue
-		}
-		reportUIFieldText(pass, as.Rhs[i], field, ui)
 	}
 }
 
+func uiAssignedField(pass *analysis.Pass, lhs ast.Expr) *types.Var {
+	sel, ok := lhs.(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	selInfo, ok := pass.TypesInfo.Selections[sel]
+	if !ok || selInfo.Kind() != types.FieldVal {
+		return nil
+	}
+	field, ok := selInfo.Obj().(*types.Var)
+	if !ok || !uiField(field.Name()) {
+		return nil
+	}
+	named, ok := types.Unalias(astx.Deref(selInfo.Recv())).(*types.Named)
+	if !ok || named.Obj() == nil || named.Obj().Pkg() == nil || !uiPackage(named.Obj().Pkg().Path()) {
+		return nil
+	}
+	return field
+}
+
 func reportUIFieldText(pass *analysis.Pass, val ast.Expr, field *types.Var, ui uiReporter) {
-	if !uiField(field.Name()) {
+	if !uiField(field.Name()) || !astx.IsString(field.Type()) {
 		return
 	}
-	if b, ok := field.Type().Underlying().(*types.Basic); !ok || b.Kind() != types.String {
-		return
-	}
-	if s, ok := uiProse(pass, val); ok {
+	if s, ok := ui.prose(val); ok {
 		ui.reportf(val, "%s: %q is English written into the page: define it as an i18n.Phrase at package level and set phrase.Text(ctx), or take it from the component's Strings", field.Name(), s)
 	}
 	reportNumberText(pass, val, ui, "a number into "+field.Name())
 }
 
-var localProseCache, localNumberCache sync.Map
-
-func localProse(pass *analysis.Pass) map[*types.Var]string {
-	return localVars(pass, &localProseCache, false, func(e ast.Expr) (string, bool) { return constProse(pass, e) })
-}
-
-var packageProseCache sync.Map
-
-func packageProse(pass *analysis.Pass) map[*types.Var]string {
-	if m, ok := packageProseCache.Load(pass); ok {
-		return m.(map[*types.Var]string)
-	}
+func collectPackageProse(pass *analysis.Pass) map[*types.Var]string {
 	out := map[*types.Var]string{}
-	for _, f := range pass.Files {
-		if pathflow.IsTestFile(pass, f) {
-			continue
-		}
+	for _, f := range astx.ProdFiles(pass) {
 		for _, d := range f.Decls {
-			gd, ok := d.(*ast.GenDecl)
-			if !ok || gd.Tok != token.VAR {
-				continue
-			}
-			for _, spec := range gd.Specs {
-				vs := spec.(*ast.ValueSpec)
-				if len(vs.Names) != len(vs.Values) {
-					continue
-				}
-				for i, name := range vs.Names {
-					v, _ := pass.TypesInfo.Defs[name].(*types.Var)
-					if v == nil {
-						continue
-					}
-					if s, ok := constProse(pass, vs.Values[i]); ok {
-						out[v] = s
-					}
-				}
+			if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.VAR {
+				recordPackageProse(pass, gd, out)
 			}
 		}
 	}
-	packageProseCache.Store(pass, out)
 	return out
 }
 
-func localNumber(pass *analysis.Pass) map[*types.Var]string {
-	return localVars(pass, &localNumberCache, true, func(e ast.Expr) (string, bool) { return numberCall(pass, e) })
+func recordPackageProse(pass *analysis.Pass, gd *ast.GenDecl, out map[*types.Var]string) {
+	for _, spec := range gd.Specs {
+		vs := spec.(*ast.ValueSpec)
+		if len(vs.Names) != len(vs.Values) {
+			continue
+		}
+		for i, name := range vs.Names {
+			v, _ := pass.TypesInfo.Defs[name].(*types.Var)
+			if v == nil {
+				continue
+			}
+			if s, ok := constProse(pass, vs.Values[i]); ok {
+				out[v] = s
+			}
+		}
+	}
 }
 
 func localVarOf(pass *analysis.Pass, e ast.Expr) *types.Var {
@@ -460,107 +463,143 @@ func localVarOf(pass *analysis.Pass, e ast.Expr) *types.Var {
 	return v
 }
 
-func localVars(pass *analysis.Pass, cache *sync.Map, every bool, classify func(ast.Expr) (string, bool)) map[*types.Var]string {
-	if m, ok := cache.Load(pass); ok {
-		return m.(map[*types.Var]string)
-	}
+func collectLocalProse(pass *analysis.Pass) map[*types.Var]string {
 	out := map[*types.Var]string{}
-	declared := map[*types.Var]bool{}
-	poisoned := map[*types.Var]bool{}
-	local := func(e ast.Expr) *types.Var { return localVarOf(pass, e) }
-	poison := func(e ast.Expr) {
-		if v := local(e); v != nil {
-			poisoned[v] = true
-		}
-	}
-	record := func(lhs, rhs ast.Expr, declares bool) {
-		v := local(lhs)
+	record := func(lhs, rhs ast.Expr) {
+		v := localVarOf(pass, lhs)
 		if v == nil {
 			return
 		}
-		s, ok := classify(rhs)
-		switch {
-		case !every:
-			if _, seen := out[v]; !seen && ok {
-				out[v] = s
-			}
-		case !ok:
-			poisoned[v] = true
-		case declares:
-			declared[v] = true
-			if _, seen := out[v]; !seen {
+		if _, seen := out[v]; !seen {
+			if s, ok := constProse(pass, rhs); ok {
 				out[v] = s
 			}
 		}
 	}
-	for _, f := range pass.Files {
-		if pathflow.IsTestFile(pass, f) {
-			continue
-		}
+	for _, f := range astx.ProdFiles(pass) {
 		ast.Inspect(f, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.AssignStmt:
-				switch {
-				case n.Tok != token.ASSIGN && n.Tok != token.DEFINE:
-				case len(n.Lhs) == len(n.Rhs):
-					for i := range n.Lhs {
-						record(n.Lhs[i], n.Rhs[i], n.Tok == token.DEFINE)
-					}
-				default:
-					for _, l := range n.Lhs {
-						poison(l)
-					}
-				}
-			case *ast.ValueSpec:
-				if len(n.Names) == len(n.Values) {
-					for i := range n.Names {
-						record(n.Names[i], n.Values[i], true)
-					}
-				} else {
-					for _, name := range n.Names {
-						poison(name)
-					}
-				}
-			case *ast.RangeStmt:
-				if n.Key != nil {
-					poison(n.Key)
-				}
-				if n.Value != nil {
-					poison(n.Value)
-				}
-			case *ast.UnaryExpr:
-				if n.Op == token.AND {
-					poison(n.X)
-				}
-			}
+			visitSimpleBindings(n, record)
 			return true
 		})
 	}
-	if every {
-		for v := range out {
-			if !declared[v] || poisoned[v] {
-				delete(out, v)
+	return out
+}
+
+func visitSimpleBindings(n ast.Node, fn func(lhs, rhs ast.Expr)) {
+	switch x := n.(type) {
+	case *ast.AssignStmt:
+		if (x.Tok == token.ASSIGN || x.Tok == token.DEFINE) && len(x.Lhs) == len(x.Rhs) {
+			for i := range x.Lhs {
+				fn(x.Lhs[i], x.Rhs[i])
+			}
+		}
+	case *ast.ValueSpec:
+		if len(x.Names) == len(x.Values) {
+			for i := range x.Names {
+				fn(x.Names[i], x.Values[i])
 			}
 		}
 	}
-	cache.Store(pass, out)
+}
+
+func collectLocalNumber(pass *analysis.Pass) map[*types.Var]string {
+	out := map[*types.Var]string{}
+	declared := map[*types.Var]bool{}
+	poisoned := map[*types.Var]bool{}
+	for _, f := range astx.ProdFiles(pass) {
+		ast.Inspect(f, func(n ast.Node) bool {
+			scanNumberBinding(pass, n, out, declared, poisoned)
+			return true
+		})
+	}
+	for v := range out {
+		if !declared[v] || poisoned[v] {
+			delete(out, v)
+		}
+	}
 	return out
+}
+
+func scanNumberBinding(pass *analysis.Pass, n ast.Node, out map[*types.Var]string, declared, poisoned map[*types.Var]bool) {
+	switch x := n.(type) {
+	case *ast.AssignStmt:
+		scanNumberAssign(pass, x, out, declared, poisoned)
+	case *ast.ValueSpec:
+		scanNumberSpec(pass, x, out, declared, poisoned)
+	case *ast.RangeStmt:
+		poisonLocal(pass, x.Key, poisoned)
+		poisonLocal(pass, x.Value, poisoned)
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			poisonLocal(pass, x.X, poisoned)
+		}
+	}
+}
+
+func scanNumberAssign(pass *analysis.Pass, x *ast.AssignStmt, out map[*types.Var]string, declared, poisoned map[*types.Var]bool) {
+	if x.Tok != token.ASSIGN && x.Tok != token.DEFINE {
+		return
+	}
+	if len(x.Lhs) != len(x.Rhs) {
+		for _, l := range x.Lhs {
+			poisonLocal(pass, l, poisoned)
+		}
+		return
+	}
+	for i := range x.Lhs {
+		recordNumberBinding(pass, x.Lhs[i], x.Rhs[i], x.Tok == token.DEFINE, out, declared, poisoned)
+	}
+}
+
+func scanNumberSpec(pass *analysis.Pass, x *ast.ValueSpec, out map[*types.Var]string, declared, poisoned map[*types.Var]bool) {
+	if len(x.Names) != len(x.Values) {
+		for _, name := range x.Names {
+			poisonLocal(pass, name, poisoned)
+		}
+		return
+	}
+	for i := range x.Names {
+		recordNumberBinding(pass, x.Names[i], x.Values[i], true, out, declared, poisoned)
+	}
+}
+
+func recordNumberBinding(pass *analysis.Pass, lhs, rhs ast.Expr, declares bool, out map[*types.Var]string, declared, poisoned map[*types.Var]bool) {
+	v := localVarOf(pass, lhs)
+	if v == nil {
+		return
+	}
+	s, ok := numberCall(pass, rhs)
+	if !ok {
+		poisoned[v] = true
+		return
+	}
+	if declares {
+		declared[v] = true
+		if _, seen := out[v]; !seen {
+			out[v] = s
+		}
+	}
+}
+
+func poisonLocal(pass *analysis.Pass, e ast.Expr, poisoned map[*types.Var]bool) {
+	if e == nil {
+		return
+	}
+	if v := localVarOf(pass, e); v != nil {
+		poisoned[v] = true
+	}
 }
 
 var proseField = regexp.MustCompile(`"(error|message|title|detail)"\s*:\s*"[^"]*\s[^"]*"`)
 
 func checkBody(pass *analysis.Pass, args []ast.Expr) {
 	for _, arg := range args {
-		if conv, ok := arg.(*ast.CallExpr); ok && len(conv.Args) == 1 {
-			if tv, ok := pass.TypesInfo.Types[conv.Fun]; ok && tv.IsType() {
-				arg = conv.Args[0]
-			}
-		}
-		tv := pass.TypesInfo.Types[arg]
-		if tv.Value == nil || tv.Value.Kind() != constant.String {
+		arg = astx.UnwrapConversion(pass, arg)
+		s, ok := astx.StringConstant(pass, arg)
+		if !ok {
 			continue
 		}
-		if m := proseField.FindStringSubmatch(constant.StringVal(tv.Value)); m != nil {
+		if m := proseField.FindStringSubmatch(s); m != nil {
 			pass.Reportf(arg.Pos(), "a raw JSON body's %s is English prose with no code: write the body from a Phrase (reason.Text(ctx) beside reason.Code())", m[1])
 		}
 	}
@@ -568,10 +607,7 @@ func checkBody(pass *analysis.Pass, args []ast.Expr) {
 
 func isWriterWrite(pass *analysis.Pass, call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Write" || len(call.Args) != 1 {
-		return false
-	}
-	return isResponseWriter(pass.TypesInfo.TypeOf(sel.X))
+	return ok && sel.Sel.Name == "Write" && len(call.Args) == 1 && httpshape.IsResponseWriter(pass.TypesInfo.TypeOf(sel.X))
 }
 
 func checkLiteral(pass *analysis.Pass, lit *ast.CompositeLit, ui uiReporter) {
@@ -579,57 +615,71 @@ func checkLiteral(pass *analysis.Pass, lit *ast.CompositeLit, ui uiReporter) {
 	if t == nil {
 		return
 	}
-	if named, ok := types.Unalias(t).(*types.Named); ok {
-		obj := named.Obj()
-		if st, ok := named.Underlying().(*types.Struct); ok && obj.Pkg() != nil && uiPackage(obj.Pkg().Path()) {
-			checkUIFields(pass, lit, st, ui)
-		}
-		if obj.Pkg() != nil && obj.Pkg().Path() == module+"core/handler" && obj.Name() == "Error" {
-			for _, e := range lit.Elts {
-				if kv, ok := e.(*ast.KeyValueExpr); ok {
-					if id, ok := kv.Key.(*ast.Ident); ok && id.Name == "Message" {
-						pass.Reportf(kv.Pos(), "handler.Error.Message sends text as written, with no code: framework code sets Reason to a Phrase")
-					}
-				}
-			}
-		}
-	}
+	checkNamedLiteral(pass, lit, t, ui)
 	if st, ok := t.Underlying().(*types.Struct); ok {
 		checkEnvelopeFields(pass, lit, st)
 	}
-	m, ok := t.Underlying().(*types.Map)
-	if !ok {
+	if m, ok := t.Underlying().(*types.Map); ok && astx.IsString(m.Key()) {
+		checkStringMapLiteral(pass, lit, ui)
+	}
+}
+
+func checkNamedLiteral(pass *analysis.Pass, lit *ast.CompositeLit, t types.Type, ui uiReporter) {
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
 		return
 	}
-	if b, ok := m.Key().Underlying().(*types.Basic); !ok || b.Info()&types.IsString == 0 {
-		return
+	pkgPath := named.Obj().Pkg().Path()
+	if _, ok := named.Underlying().(*types.Struct); ok && uiPackage(pkgPath) {
+		for fv, val := range astx.StructLitFields(pass, lit) {
+			reportUIFieldText(pass, val, fv, ui)
+		}
 	}
+	if pkgPath == module+"core/handler" && named.Obj().Name() == "Error" {
+		checkHandlerErrorMessage(pass, lit)
+	}
+}
+
+func checkHandlerErrorMessage(pass *analysis.Pass, lit *ast.CompositeLit) {
+	for _, e := range lit.Elts {
+		if kv, ok := e.(*ast.KeyValueExpr); ok {
+			if id, ok := kv.Key.(*ast.Ident); ok && id.Name == "Message" {
+				pass.Reportf(kv.Pos(), "handler.Error.Message sends text as written, with no code: framework code sets Reason to a Phrase")
+			}
+		}
+	}
+}
+
+func checkStringMapLiteral(pass *analysis.Pass, lit *ast.CompositeLit, ui uiReporter) {
 	for _, e := range lit.Elts {
 		kv, ok := e.(*ast.KeyValueExpr)
 		if !ok {
 			continue
 		}
-		key := pass.TypesInfo.Types[kv.Key]
-		if key.Value == nil || key.Value.Kind() != constant.String {
+		k, ok := astx.StringConstant(pass, kv.Key)
+		if !ok {
 			continue
 		}
-		k := constant.StringVal(key.Value)
-		if labelAttrs[k] {
-			checkLabelValue(pass, k, kv.Value, ui)
-			continue
+		checkMapEntry(pass, k, kv.Value, ui)
+	}
+}
+
+func checkMapEntry(pass *analysis.Pass, k string, val ast.Expr, ui uiReporter) {
+	if labelAttrs[k] {
+		checkLabelValue(pass, k, val, ui)
+		return
+	}
+	if k != "error" && k != "message" {
+		return
+	}
+	if s, ok := astx.StringConstant(pass, val); ok {
+		if strings.Contains(s, " ") {
+			pass.Reportf(val.Pos(), "an envelope's %s is English prose with no code: write it from a Phrase (reason.Text(ctx) beside reason.Code())", k)
 		}
-		if k != "error" && k != "message" {
-			continue
-		}
-		if v := pass.TypesInfo.Types[kv.Value]; v.Value != nil && v.Value.Kind() == constant.String {
-			if strings.Contains(constant.StringVal(v.Value), " ") {
-				pass.Reportf(kv.Value.Pos(), "an envelope's %s is English prose with no code: write it from a Phrase (reason.Text(ctx) beside reason.Code())", constant.StringVal(key.Value))
-			}
-			continue
-		}
-		if isErrorText(pass, kv.Value) {
-			pass.Reportf(kv.Value.Pos(), "an envelope's %s is an error's raw text: answer with the error's Phrase (i18n.ErrorText), never err.Error()", constant.StringVal(key.Value))
-		}
+		return
+	}
+	if isErrorText(pass, val) {
+		pass.Reportf(val.Pos(), "an envelope's %s is an error's raw text: answer with the error's Phrase (i18n.ErrorText), never err.Error()", k)
 	}
 }
 
@@ -637,40 +687,18 @@ func checkEnvelopeFields(pass *analysis.Pass, lit *ast.CompositeLit, st *types.S
 	if !hasJSONField(st, "status") {
 		return
 	}
-	for i, val := range litFields(lit, st) {
+	fields := astx.StructLitFields(pass, lit)
+	for i := range st.NumFields() {
+		val := fields[st.Field(i)]
+		if val == nil {
+			continue
+		}
 		name, _, _ := strings.Cut(reflect.StructTag(st.Tag(i)).Get("json"), ",")
 		if name != "error" && name != "message" && name != "title" && name != "detail" {
 			continue
 		}
-		if v := pass.TypesInfo.Types[val]; v.Value != nil && v.Value.Kind() == constant.String &&
-			strings.Contains(constant.StringVal(v.Value), " ") {
+		if s, ok := astx.StringConstant(pass, val); ok && strings.Contains(s, " ") {
 			pass.Reportf(val.Pos(), "a body's %s is English prose with no code: write it from a Phrase (reason.Text(ctx) beside reason.Code())", name)
-		}
-	}
-}
-
-func litFields(lit *ast.CompositeLit, st *types.Struct) iter.Seq2[int, ast.Expr] {
-	return func(yield func(int, ast.Expr) bool) {
-		for pos, e := range lit.Elts {
-			kv, ok := e.(*ast.KeyValueExpr)
-			if !ok {
-				if pos < st.NumFields() && !yield(pos, e) {
-					return
-				}
-				continue
-			}
-			id, ok := kv.Key.(*ast.Ident)
-			if !ok {
-				continue
-			}
-			for i := range st.NumFields() {
-				if st.Field(i).Name() == id.Name {
-					if !yield(i, kv.Value) {
-						return
-					}
-					break
-				}
-			}
 		}
 	}
 }
@@ -684,26 +712,14 @@ func hasJSONField(st *types.Struct, name string) bool {
 	return false
 }
 
-func checkUIFields(pass *analysis.Pass, lit *ast.CompositeLit, st *types.Struct, ui uiReporter) {
-	for i, val := range litFields(lit, st) {
-		reportUIFieldText(pass, val, st.Field(i), ui)
-	}
-}
-
 func isErrorText(pass *analysis.Pass, e ast.Expr) bool {
 	call, ok := e.(*ast.CallExpr)
 	if !ok || len(call.Args) != 0 {
 		return false
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Error" {
-		return false
-	}
-	t := pass.TypesInfo.TypeOf(sel.X)
-	return t != nil && types.Implements(t, errorType)
+	return ok && sel.Sel.Name == "Error" && astx.IsErrorType(pass.TypesInfo.TypeOf(sel.X))
 }
-
-var errorType = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 
 func checkParams(pass *analysis.Pass, ft *ast.FuncType, name string) {
 	writer := false
@@ -713,15 +729,11 @@ func checkParams(pass *analysis.Pass, ft *ast.FuncType, name string) {
 		if t == nil {
 			continue
 		}
-		if isResponseWriter(t) {
+		if httpshape.IsResponseWriter(t) {
 			writer = true
 		}
-		if b, ok := t.Underlying().(*types.Basic); ok && b.Kind() == types.String {
-			for _, n := range field.Names {
-				if msgParams[n.Name] && msg == nil {
-					msg = n
-				}
-			}
+		if astx.IsString(t) && msg == nil {
+			msg = firstMsgParam(field.Names)
 		}
 	}
 	if writer && msg != nil {
@@ -729,14 +741,11 @@ func checkParams(pass *analysis.Pass, ft *ast.FuncType, name string) {
 	}
 }
 
-func isResponseWriter(t types.Type) bool {
-	if t == nil {
-		return false
+func firstMsgParam(names []*ast.Ident) *ast.Ident {
+	for _, n := range names {
+		if msgParams[n.Name] {
+			return n
+		}
 	}
-	named, ok := types.Unalias(t).(*types.Named)
-	if !ok {
-		return false
-	}
-	obj := named.Obj()
-	return obj.Pkg() != nil && obj.Pkg().Path() == "net/http" && obj.Name() == "ResponseWriter"
+	return nil
 }
