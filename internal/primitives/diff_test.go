@@ -55,6 +55,43 @@ func TestStrictSettingEdits(t *testing.T) {
 	}
 }
 
+func TestNeutralConfigAndConceptDiffEdits(t *testing.T) {
+	if files := RuleFiles([]string{NeutralConfigFile}); !slices.Equal(files, []string{NeutralConfigFile}) {
+		t.Fatalf("NeutralConfigFile should be recognized as a rule file: %v", files)
+	}
+	base := []byte(`strict: true
+path_aliases:
+  - match: '\btheme\b'
+    paths: [src/ui]
+concepts:
+  - effect: raw_html
+    match: '\bdangerouslySetInnerHTML\b'
+    rule: ui/no-raw-html
+    severity: block
+`)
+	weakened := []byte(`strict: false
+path_aliases: []
+concepts:
+  - effect: raw_html
+    match: '\bdangerouslySetInnerHTML\b'
+    rule: ui/no-raw-html
+    severity: guard
+`)
+	got := DiffRules(NeutralConfigFile, base, weakened)
+	var ids []string
+	for _, e := range got {
+		ids = append(ids, e.ID)
+	}
+	for _, want := range []string{"strict", "concepts", "path_aliases"} {
+		if !slices.Contains(ids, want) {
+			t.Fatalf("DiffRules(primitives.yml) missing %q in %+v", want, got)
+		}
+	}
+	if clean := DiffRules(NeutralConfigFile, base, base); len(clean) != 0 {
+		t.Fatalf("unchanged primitives.yml should emit no edits: %+v", clean)
+	}
+}
+
 func TestDiffRules(t *testing.T) {
 	basePrim := []byte(`primitive: sample
 summary: Example primitive.

@@ -484,6 +484,19 @@ func Exported() {
 	if got := evalSpecOnMap(t, files, "file_parity(pkg/a/copy.txt == pkg/b/copy.txt)", scope); len(got) == 0 {
 		t.Fatalf("file_parity missed content mismatch")
 	}
+
+	reFiles := map[string]string{
+		"pkg/a/ok.js":  "const x = medieval(1);\n",
+		"pkg/a/bad.js": "const x = eval(1);\n",
+	}
+	for _, expr := range []string{`forbid_pattern("\beval\(")`, "forbid_pattern(`\\beval\\(`)"} {
+		if got := evalSpecOnMap(t, reFiles, expr, []string{"pkg/a/ok.js"}); len(got) != 0 {
+			t.Fatalf("%s falsely matched medieval(: %v", expr, got)
+		}
+		if got := evalSpecOnMap(t, reFiles, expr, []string{"pkg/a/bad.js"}); len(got) == 0 {
+			t.Fatalf("%s failed to match real eval(", expr)
+		}
+	}
 }
 
 func TestCheckWave2GenericParenAndClosureLocks(t *testing.T) {

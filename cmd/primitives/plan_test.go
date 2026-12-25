@@ -414,6 +414,43 @@ invariants:
 	if !strings.Contains(out.String(), "Check card layout in browser.") {
 		t.Fatalf("polyglot stop missed manual_gate reminder:\n%s", out.String())
 	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"plan", "--", "Fix", "--flag", "in", "renderCard"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("plan with -- separator exit = %d, want 0\nout=%s\nerr=%s", code, out.String(), errBuf.String())
+	}
+	if !strings.Contains(out.String(), "WORK PLAN [settled]") {
+		t.Fatalf("plan with -- separator did not settle:\n%s", out.String())
+	}
+
+	if err := primitives.InstallHook(root); err != nil {
+		t.Fatalf("InstallHook on non-Go primitives.yml repo failed: %v", err)
+	}
+	if err := primitives.InstallHook(root); err != nil {
+		t.Fatalf("idempotent InstallHook on non-Go repo failed: %v", err)
+	}
+	hookData, err := os.ReadFile(filepath.Join(root, ".git/hooks/pre-commit"))
+	if err != nil || !strings.Contains(string(hookData), "exec primitives check --staged") {
+		t.Fatalf("unexpected non-Go pre-commit hook: err=%v data=%q", err, string(hookData))
+	}
+
+	t.Chdir(filepath.Join(root, "src"))
+	gotRoot, tree, err := primitives.CommandRoot([]string{"check", "--staged"})
+	if err != nil || tree == "" {
+		t.Fatalf("CommandRoot(check --staged) on non-Go primitives.yml repo failed: root=%q tree=%q err=%v", gotRoot, tree, err)
+	}
+	c, findings, err := primitives.Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load polyglot repo: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+	if notices := docsNotices(c, []string{"src/card.ts"}, nil); len(notices) == 0 || !strings.Contains(notices[0].text, "docs/ui.md") {
+		t.Fatalf("expected docsNotice for changed TS source file, got %+v", notices)
+	}
+	if notices := docsNotices(c, []string{"src/card.test.ts"}, nil); len(notices) != 0 {
+		t.Fatalf("TS test file should not emit docsNotice, got %+v", notices)
+	}
 }
 
 func jsonString(s string) string {

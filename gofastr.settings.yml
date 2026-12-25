@@ -55,7 +55,7 @@ primitives:
     - effect: soft_delete_visibility
       surface: data
       match: '(?i)\b(deleted row|soft[- ]?delet\w*|trashed)\b'
-      primitives: [softdelete, crud.write.softdelete]
+      primitives: [crud.write.softdelete]
     - effect: mutex_lock_order
       surface: concurrency
       match: '(?i)\b(deadlock|mutex|lock order|two locks)\b'

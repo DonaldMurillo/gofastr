@@ -85,7 +85,7 @@ func matchingParen(s string, open int) int {
 			continue
 		}
 		switch c {
-		case '"', '\'':
+		case '"', '\'', '`':
 			inQuote = c
 		case '(':
 			depth++
@@ -160,13 +160,9 @@ func parseSymbolPinBody(spec *CheckSpec, inner string) error {
 }
 
 func parsePatternBody(spec *CheckSpec, inner string) error {
-	pat := inner
-	if strings.HasPrefix(pat, `"`) && strings.HasSuffix(pat, `"`) {
-		u, err := strconv.Unquote(pat)
-		if err != nil {
-			return fmt.Errorf("check forbid_pattern invalid quoted regex: %w", err)
-		}
-		pat = u
+	pat, err := unquotePattern(inner)
+	if err != nil {
+		return fmt.Errorf("check forbid_pattern invalid quoted regex: %w", err)
 	}
 	if pat == "" {
 		return fmt.Errorf("check forbid_pattern requires a non-empty regular expression")
@@ -176,6 +172,30 @@ func parsePatternBody(spec *CheckSpec, inner string) error {
 	}
 	spec.Pattern = pat
 	return nil
+}
+
+func unquotePattern(raw string) (string, error) {
+	if len(raw) >= 2 && raw[0] == '`' && raw[len(raw)-1] == '`' {
+		return raw[1 : len(raw)-1], nil
+	}
+	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		body := raw[1 : len(raw)-1]
+		var b strings.Builder
+		b.Grow(len(body))
+		for i := 0; i < len(body); i++ {
+			if body[i] == '\\' && i+1 < len(body) && (body[i+1] == '"' || body[i+1] == '\\') {
+				b.WriteByte(body[i+1])
+				i++
+				continue
+			}
+			b.WriteByte(body[i])
+		}
+		return b.String(), nil
+	}
+	if strings.HasPrefix(raw, `"`) || strings.HasPrefix(raw, "`") {
+		return "", fmt.Errorf("unterminated quote in %q", raw)
+	}
+	return raw, nil
 }
 
 func parseParityBody(spec *CheckSpec, inner string) error {
