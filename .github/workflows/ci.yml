@@ -339,7 +339,11 @@ jobs:
 
   test:
     name: build · vet · test (blocking)
+    # Runs even when a shard failed: a skipped blocking check reports as
+    # passing in branch protection, so the first step fails closed whenever
+    # needs.test-shards.result is not "success".
     needs: [test-shards]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -351,6 +355,15 @@ jobs:
       GOFASTR_AFFECTED_BASE: ${{ github.event.pull_request.base.sha }}
       GOFASTR_AFFECTED_DIFF_BASE: "1"
     steps:
+      - name: Require all test shards to succeed
+        env:
+          SHARDS_RESULT: ${{ needs.test-shards.result }}
+        run: |
+          if [ "$SHARDS_RESULT" != success ]; then
+            echo "::error::test-shards did not succeed ($SHARDS_RESULT); failing build · vet · test (blocking)"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Fetch the pull request base (affected scope)

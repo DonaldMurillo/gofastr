@@ -408,6 +408,7 @@ func TestHotSwapKeepsWhatWasTyped(t *testing.T) {
 }
 
 // Text typed for one record is not left in a form that now sends it to another.
+// Kept serial because the "a token" subtest sets b.inModal (mutating the shared widget registry).
 func TestHotSwapReloadsForTextTypedForAnotherTarget(t *testing.T) {
 	const field = `<input id="nm" name="nm"><input type="checkbox" id="c"><select id="s"><option>one</option><option>two</option></select>`
 	form := func(attrs, more string) string {

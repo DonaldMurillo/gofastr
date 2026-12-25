@@ -93,10 +93,58 @@ func (b swapBuild) usesDefaultRegistry() bool {
 	return b.pad == "11px" && b.panel == "" && !b.extra && !b.stuck && !b.shut && b.inModal == nil && b.modal == "first note"
 }
 
-var defaultQuickDef *widget.Definition
+var (
+	defaultQuickDef      *widget.Definition
+	registryModeMu       sync.Mutex
+	sharedRegistryOwners = map[string]int{}
+	customRegistryOwners = map[string]int{}
+)
 
 func (b swapBuild) handler(t *testing.T) http.Handler {
 	return b.handlerWith(t, false)
+}
+
+func findConflictingOwner(me string, owners ...map[string]int) string {
+	for _, m := range owners {
+		for other := range m {
+			if other != me && !strings.HasPrefix(me, other+"/") && !strings.HasPrefix(other, me+"/") {
+				return other
+			}
+		}
+	}
+	return ""
+}
+
+func claimRegistryMode(t *testing.T, custom bool) {
+	t.Helper()
+	me := t.Name()
+	registryModeMu.Lock()
+	var conflict string
+	ours := sharedRegistryOwners
+	label := "shared widget registry"
+	if custom {
+		ours = customRegistryOwners
+		label = "custom widget registry"
+		conflict = findConflictingOwner(me, sharedRegistryOwners, customRegistryOwners)
+	} else {
+		conflict = findConflictingOwner(me, customRegistryOwners)
+	}
+	if conflict == "" {
+		ours[me]++
+	}
+	registryModeMu.Unlock()
+	if conflict != "" {
+		t.Fatalf("%s entered by %s while conflicting test %s is active; keep custom-widget tests serial", label, me, conflict)
+	}
+	t.Cleanup(func() {
+		registryModeMu.Lock()
+		if ours[me] <= 1 {
+			delete(ours, me)
+		} else {
+			ours[me]--
+		}
+		registryModeMu.Unlock()
+	})
 }
 
 func (b swapBuild) handlerWith(t *testing.T, forceCustom bool) http.Handler {
@@ -112,8 +160,10 @@ func (b swapBuild) handlerWith(t *testing.T, forceCustom bool) http.Handler {
 		_, _ = fmt.Fprint(w, b.site)
 	}))
 	if !forceCustom && b.usesDefaultRegistry() {
+		claimRegistryMode(t, false)
 		widget.MountShared(rt, defaultQuickDef)
 	} else {
+		claimRegistryMode(t, true)
 		widget.IsolateForTest(t)
 		prevPad := swapPanelPad.Load()
 		swapPanelPad.Store(b.pad)
