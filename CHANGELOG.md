@@ -34,6 +34,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A save that comes back to its own page no longer jumps to the top.** A
+  `data-cui-spa` form (`ui.Form` with `SPA: true`) whose redirect names the
+  page it is on, under any query, leaves the reader where they were. A
+  redirect to another page still starts at its top. Nothing to change. See
+  [Server redirects](framework/docs/content/runtime-contract.md#server-redirects-after-intercept).
+
 - A nav link with `data-cui-match-prefix="true"` now stays current on the pages under
   its href, the same as with an empty value. The runtime read `true` as the path to
   match, so a Blog link lit up on `/blog` but on no post under it.

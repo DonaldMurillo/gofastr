@@ -1012,6 +1012,11 @@ is the browser's own job, same result. That load comes after the write
 and does not ask the navigation guards: a guard that must run before a
 form leaves the page acts before the submit, not on the redirect.
 
+A location on the page the form is on, under any query, keeps the
+reader's place: the runtime moves the address and reloads, so
+`?notice=saved` shows without a jump to the top. Any other location
+starts at its top.
+
 An answer that is not a redirect is handled as on a `data-cui-rpc`
 form. A refusal (non-2xx) renders the server's validation envelope
 (`{error, fields}`, the one error envelope every route answers with)
