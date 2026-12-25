@@ -38,6 +38,29 @@ few lines, and link the PR or the docs page for the rest.
   its href, the same as with an empty value. The runtime read `true` as the path to
   match, so a Blog link lit up on `/blog` but on no post under it.
 
+- An agent that calls the harness over MCP with `wait: "turn"` gets the answer that
+  follows a failed tool call. The call used to end at the first error while the turn
+  went on. A turn that fails, is cancelled or loses its session now answers with an
+  error and the reason; it could come back as a finished answer with half the text.
+
+- `gofastr validate` refuses a string or text field whose `pattern` is not a Go regular
+  expression, such as one with a look-ahead, and names the field. The app used to start
+  and then refuse every value of that field.
+
+- A sub-agent in the harness follows the `system` instructions that the calling model
+  gives it. OpenRouter and ZAI models were never sent them.
+
+- An answer that a model cuts off at its token limit ends its turn in the harness as
+  `length`. It was logged and shown as `complete`.
+
+- `gofastr harness --prompt` prints all of a long answer when something reads its output
+  slowly, such as a pager. Parts were missing with exit code 0, or the command never
+  ended.
+
+- A page with an HTML comment written `<!-->` or `<!--->`, or one that ends in `--!>`,
+  loads the stylesheets of all its components. Next to a `<template>`, such a comment
+  could leave some out.
+
 - An app that imports `framework/experimental/webmcp` from a published version now
   compiles. The published module left out the package's polyfill file.
 

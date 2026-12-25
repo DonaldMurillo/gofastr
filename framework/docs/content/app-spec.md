@@ -47,6 +47,8 @@ Rejected with line/column errors:
 - Numbers in quotes or in words: `fields[].min` and `fields[].max`, `max_list_limit`, a block's `level` and `limit`, and a seed's `count` and `weights` take a plain number (`200`, not `"200"`). All but `min` and `max` must be whole numbers
 - A field whose `min` and `max` no value fits, such as `min: 10` with `max: 3`, or a negative `max` on a string: they bound the length of a string or text field, and the value of a number
 
+`gofastr validate` also refuses a string or text field whose `pattern` is not a Go regular expression, such as one with a look-ahead (`(?=...)`): the app would refuse every value of that field.
+
 Quote hex/octal-looking string values (for example `values: ["0x01", "0x02"]`) so YAML 1.2 does not parse them as integers.
 
 App-spec writers can call `core/yaml.KeyRejectReason` to check a map key, then
