@@ -1481,9 +1481,9 @@ func nhMutate(t *testing.T, module, from, to string) {
 }
 
 // TestNavGuardHistoryMutationsAreCaught: each check the contract rests
-// on, taken out alone, breaks a scenario above.
+// on, taken out alone, breaks a scenario above. Kept serial because
+// nhMutate temporarily overrides package-level ngSource.
 func TestNavGuardHistoryMutationsAreCaught(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name, module, from, to string
 		run                    func(t *testing.T) []string

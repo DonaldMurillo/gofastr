@@ -72,7 +72,6 @@ func oneStream(t *testing.T, f *fakeLive) {
 // Eight tabs are more than the six connections a browser opens to a host
 // over HTTP/1.1. All of them stay live, on one.
 func TestLiveTabsShareOneStream(t *testing.T) {
-	t.Parallel()
 	f := tabFake(t, listPage)
 	tabs := []context.Context{open(t, f)}
 	for range 7 {
@@ -91,7 +90,6 @@ func TestLiveTabsShareOneStream(t *testing.T) {
 // The tab holding the stream closes, and a change lands before another
 // tab has taken over: the others still show it.
 func TestLiveTabsOutliveTheOneHoldingTheStream(t *testing.T) {
-	t.Parallel()
 	f := tabFake(t, listPage)
 	tabs := openTabs(t, f, 3)
 	holder, a, b := tabs[0], tabs[1], tabs[2]
@@ -118,7 +116,6 @@ func TestLiveTabsOutliveTheOneHoldingTheStream(t *testing.T) {
 // stream just before it hides the page, and the others still take that for
 // a hand-over, not for an outage.
 func TestLiveTabsOutliveAHolderChangingPage(t *testing.T) {
-	t.Parallel()
 	f := tabFake(t, listPage)
 	tabs := openTabs(t, f, 2)
 	holder, a := tabs[0], tabs[1]
@@ -139,7 +136,6 @@ func TestLiveTabsOutliveAHolderChangingPage(t *testing.T) {
 // A browser freezes tabs it thinks nobody needs. One that held the stream
 // answers nothing, so a tab in sight takes over; woken, it gives way.
 func TestLiveTabTakesOverFromAFrozenOne(t *testing.T) {
-	t.Parallel()
 	f := tabFake(t, listPage)
 	tabs := openTabs(t, f, 2)
 	holder, a := tabs[0], tabs[1]
@@ -158,7 +154,6 @@ func TestLiveTabTakesOverFromAFrozenOne(t *testing.T) {
 // stream and its timers stand still. It gives the stream up as it freezes,
 // or, when it had no word of that, answers no ping.
 func TestLiveTabTakesOverFromOneTheBrowserFroze(t *testing.T) {
-	t.Parallel()
 	for name, unaware := range map[string]bool{"told": false, "untold": true} {
 		t.Run(name, func(t *testing.T) {
 			f := tabFake(t, listPage)
@@ -198,7 +193,6 @@ func TestLiveTabTakesOverFromOneTheBrowserFroze(t *testing.T) {
 
 // A frozen tab with no other to take its stream asks for one as it wakes.
 func TestLiveTabAloneAsksAgainAfterAFreeze(t *testing.T) {
-	t.Parallel()
 	f := tabFake(t, listPage)
 	a := open(t, f)
 	oneStream(t, f)
@@ -221,7 +215,6 @@ func TestLiveTabAloneAsksAgainAfterAFreeze(t *testing.T) {
 // A tab asks again for an address it was refused, and that request fails
 // once: the tab hears of it and tries again.
 func TestLiveTabTriesAgainAfterAFailedRequest(t *testing.T) {
-	t.Parallel()
 	f := tabFake(t, listPage)
 	f.deny = func(_, addr string) bool { return addr == issues }
 	a := open(t, f)
@@ -242,7 +235,6 @@ func TestLiveTabTriesAgainAfterAFailedRequest(t *testing.T) {
 // Tabs that follow different addresses share a stream joining both, and
 // each hears only of its own: its refusals, and its values.
 func TestLiveTabsHearOnlyWhatTheyFollow(t *testing.T) {
-	t.Parallel()
 	const mine, theirs = "chat:mine", "chat:theirs"
 	f := tabFake(t, func(f *fakeLive) string { return f.feed(mine, "", "a.n") + f.region("list", "list") })
 	f.vals[mine] = &fakeVal{rev: 1, obj: map[string]any{"text": "one"}}
@@ -277,7 +269,6 @@ func TestLiveTabsHearOnlyWhatTheyFollow(t *testing.T) {
 // The browser's viewer changed since these tabs were rendered: none is
 // fed by another's stream.
 func TestLiveTabsPartWhenTheViewerMoved(t *testing.T) {
-	t.Parallel()
 	f := tabFake(t, listPage)
 	a := open(t, f)
 	b, _ := tab(t, a, f)
@@ -302,7 +293,6 @@ func TestLiveTabsPartWhenTheViewerMoved(t *testing.T) {
 // The page has learnt that its viewer is another, and its stream is about
 // to change: what still arrives for the one before is not for it.
 func TestLiveTabDropsFramesForTheViewerBefore(t *testing.T) {
-	t.Parallel()
 	f := tabFake(t, listPage)
 	a := open(t, f)
 	b, _ := tab(t, a, f)
@@ -320,7 +310,6 @@ func TestLiveTabDropsFramesForTheViewerBefore(t *testing.T) {
 // One stream joins 64 addresses. A tab whose own do not fit beside the
 // others' holds its own stream, and the rest go on sharing.
 func TestLiveTabPastTheJoinBoundHoldsItsOwnStream(t *testing.T) {
-	t.Parallel()
 	many := func(name string) func(f *fakeLive) string {
 		return func(f *fakeLive) string {
 			var b strings.Builder
@@ -347,7 +336,6 @@ func TestLiveTabPastTheJoinBoundHoldsItsOwnStream(t *testing.T) {
 // A pushed island cannot be read again after a change of holder, so its
 // page holds its own stream, and shares again once the island left.
 func TestLiveTabWithAPushedIslandHoldsItsOwnStream(t *testing.T) {
-	t.Parallel()
 	f := tabFake(t, listPage)
 	a := open(t, f)
 	b, _ := tab(t, a, f)
@@ -366,7 +354,6 @@ func TestLiveTabWithAPushedIslandHoldsItsOwnStream(t *testing.T) {
 
 // A tab nobody looks at stays live.
 func TestLiveTabOutOfSightKeepsTheStream(t *testing.T) {
-	t.Parallel()
 	f := tabFake(t, listPage)
 	ctx := open(t, f)
 	oneStream(t, f)

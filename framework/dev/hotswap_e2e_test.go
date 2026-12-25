@@ -589,6 +589,7 @@ func TestHotSwapAfterAClientNavigation(t *testing.T) {
 // A navigation keeps the layout and fills its outlets, and the modules have
 // written in the new page before the client looks at it.
 func TestHotSwapAfterANavigationInALayout(t *testing.T) {
+	t.Parallel()
 	const fills = `document.querySelector('#aside').textContent + '/' + document.querySelector('#late')?.textContent`
 	const menu = `[...document.querySelectorAll('#menu details')].map((d) => d.open).join()`
 	more := func(v string) func() string {
@@ -596,6 +597,7 @@ func TestHotSwapAfterANavigationInALayout(t *testing.T) {
 	}
 	for name, late := range map[string]bool{"all at once": false, "a part that comes later": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			b := firstBuild()
 			b.shell, b.late, b.raw = "first", late, more("x")
 			s := newSwapSite(t, b)
@@ -632,6 +634,7 @@ func TestHotSwapReplacesAComponentsSheet(t *testing.T) {
 }
 
 func TestHotSwapReloadsWhatItCannotProve(t *testing.T) {
+	t.Parallel()
 	setText := func(id, text string) string {
 		return fmt.Sprintf(`document.getElementById(%q).textContent = %q`, id, text)
 	}
@@ -660,6 +663,7 @@ func TestHotSwapReloadsWhatItCannotProve(t *testing.T) {
 		{"an error page", "", "", `document.querySelector('#failed') && sessionStorage.getItem('gofastr.dev.reload').includes('answers it with an error')`, func(b *swapBuild) { b.status = http.StatusInternalServerError }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			b := firstBuild()
 			b.qty = 1
 			if strings.Contains(tc.name, "row") && strings.Contains(tc.name, "number") {
@@ -682,6 +686,7 @@ func TestHotSwapReloadsWhatItCannotProve(t *testing.T) {
 }
 
 func TestHotSwapLeavesWhatThePageChangedElsewhere(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.poll = "10 orders"
 	s := newSwapSite(t, b)
@@ -699,6 +704,7 @@ func TestHotSwapLeavesWhatThePageChangedElsewhere(t *testing.T) {
 // A page rendered on every request may hold a clock or a count. Its number is
 // not an edit the page made.
 func TestHotSwapTakesANumberEveryRenderChanges(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.renders = new(atomic.Int64)
 	s := newSwapSite(t, b)
@@ -720,6 +726,7 @@ func TestHotSwapTakesANumberEveryRenderChanges(t *testing.T) {
 
 // A region that shows something else in every render does not end the swaps.
 func TestHotSwapBesideARegionEveryRenderChanges(t *testing.T) {
+	t.Parallel()
 	var renders atomic.Int64
 	feed := func(n int64) string {
 		return fmt.Sprintf(`<div id="feed" data-cui-poll="60s" data-cui-poll-src="/feed">%s</div>`, strings.Repeat("<i>x</i>", 1+int(n%2)))
@@ -736,6 +743,7 @@ func TestHotSwapBesideARegionEveryRenderChanges(t *testing.T) {
 
 // A record may change on the server right after a navigation too.
 func TestHotSwapSeesDataThatChangedAfterANavigation(t *testing.T) {
+	t.Parallel()
 	var page atomic.Pointer[func() string]
 	show := func(f func() string) { page.Store(&f) }
 	who := func(n, more string) string {
@@ -760,6 +768,7 @@ func TestHotSwapSeesDataThatChangedAfterANavigation(t *testing.T) {
 // A second save can stop the new build while the page loads its CSS. The page
 // keeps the sheets it had until a build answers.
 func TestHotSwapSurvivesABuildThatGoesAway(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.site = "#greeting { padding-left: 3px }"
 	s := newSwapSite(t, b)
@@ -815,6 +824,7 @@ func (s *swapSite) cutOff(next, hold http.Handler, path string, nth int64) http.
 // An app that crashes can stop in the middle of an answer. The page waits for
 // the next build then, and keeps what was typed.
 func TestHotSwapWaitsAfterAnAnswerThatWasCutOff(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		path string
 		nth  int64
@@ -828,6 +838,7 @@ func TestHotSwapWaitsAfterAnAnswerThatWasCutOff(t *testing.T) {
 		"a script that changed": {"/extra.js", 2, func(b *swapBuild) { b.js = "window.__extra = 2;" }},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			b := firstBuild()
 			b.raw = fixed(`<input id="memo" name="memo">`)
 			s := newSwapSite(t, b)
@@ -860,6 +871,7 @@ func TestHotSwapWaitsAfterAnAnswerThatWasCutOff(t *testing.T) {
 
 // The app's own script changes a number before the page is read a second time.
 func TestHotSwapKeepsANumberTheAppsScriptSet(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.qty = 1
 	b.js = `document.querySelector('#qty').textContent = 'Quantity: 12';`

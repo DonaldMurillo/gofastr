@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# go-pkg-shard.sh deterministically partitions a set of Go packages across N
+# shards using greedy longest-processing-time (LPT) bin packing so CI test
+# shards finish at roughly the same time while guaranteeing the N shards are
+# pairwise disjoint and their union is the exact input set.
+#
+# Usage:
+#   # Filter a newline-separated package list from stdin:
+#   go run ./cmd/affected | scripts/go-pkg-shard.sh --list K/N
+#
+#   # Wrap a command invoked via cmd/affected (preserves affected's env vars):
+#   go run ./cmd/affected -- scripts/go-pkg-shard.sh K/N go test -timeout=20m --
+#
+# In wrapped mode, arguments before `--` form the command prefix and arguments
+# after `--` are the package paths appended by cmd/affected. If shard K has no
+# packages (for example, a small PR whose entire affected set stays on shard 0),
+# the script logs "go-pkg-shard: shard K/N has no packages, skipping" to stderr
+# and exits 0.
+set -euo pipefail
+
+list_only=0
+if [ "${1:-}" = "--list" ]; then
+  list_only=1
+  shift
+fi
+
+spec=${1:?usage: go-pkg-shard.sh [--list] K/N [cmd... -- pkgs...]}
+shift
+
+if ! [[ $spec =~ ^([0-9]+)/([0-9]+)$ ]]; then
+  echo "go-pkg-shard: want K/N, got '$spec'" >&2
+  exit 2
+fi
+k=$((10#${BASH_REMATCH[1]}))
+n=$((10#${BASH_REMATCH[2]}))
+if [ "$n" -lt 1 ] || [ "$k" -ge "$n" ]; then
+  echo "go-pkg-shard: want 0 <= K < N, got '$spec'" >&2
+  exit 2
+fi
+
+cmd=()
+pkgs=()
+if [ "$list_only" -eq 1 ]; then
+  while IFS= read -r line; do
+    [ -n "$line" ] && pkgs+=("$line")
+  done
+else
+  seen_sep=0
+  for arg in "$@"; do
+    if [ "$seen_sep" -eq 0 ] && [ "$arg" = "--" ]; then
+      seen_sep=1
+      continue
+    fi
+    if [ "$seen_sep" -eq 0 ]; then
+      cmd+=("$arg")
+    else
+      pkgs+=("$arg")
+    fi
+  done
+  if [ "$seen_sep" -eq 0 ] || [ "${#cmd[@]}" -eq 0 ]; then
+    echo "go-pkg-shard: wrapped mode requires 'cmd... -- pkgs...'" >&2
+    exit 2
+  fi
+fi
+
+if [ "${#pkgs[@]}" -eq 0 ]; then
+  if [ "$list_only" -eq 0 ]; then
+    echo "go-pkg-shard: shard $spec has no packages, skipping" >&2
+  fi
+  exit 0
+fi
+
+# Partition packages deterministically via weighted LPT bin packing.
+# Small PR fast path: if <= 16 packages and total estimated weight <= 250, keep
+# the whole run on shard 0 so the remaining shard runners skip tool setup.
+picked=()
+while IFS= read -r line; do
+  [ -n "$line" ] && picked+=("$line")
+done < <(
+  printf '%s\n' "${pkgs[@]}" | python3 -c '
+import sys
+
+k, n = int(sys.argv[1]), int(sys.argv[2])
+pkgs = sorted({line.strip() for line in sys.stdin if line.strip()})
+if not pkgs:
+    sys.exit(0)
+
+# Relative duration weights (seconds, from live CI runs) for the heaviest
+# deterministic packages so LPT never stacks two giants on the same shard.
+weights = {
+    "framework/dev": 300,
+    "framework/ui": 215,
+    "cmd/gofastr": 207,
+    "cmd/gofastr/internal/initcmd": 205,
+    "framework": 167,
+    "core-ui/live": 136,
+    "cmd/gofastr/internal/appgen": 132,
+    "framework/uihost": 106,
+    "framework/experimental/canvas/canvaspng": 86,
+    "examples/localfirst": 82,
+    "internal/testapps/ecommerce/app": 74,
+    "internal/chromedptest": 66,
+    "battery/desktop/desktoptest": 60,
+    "examples/teamwork": 57,
+    "framework/experimental/canvas/board": 56,
+    "framework/experimental/canvas": 52,
+    "battery/service": 50,
+    "battery/localfirst": 50,
+    "framework/static": 48,
+    "internal/upgrade/examplescan": 44,
+    "internal/wasmhost": 40,
+    "cmd/gofastr/internal/devtoolscmd": 40,
+    "cmd/primitives": 39,
+    "cmd/gofastr/internal/buildcmd": 38,
+    "cmd/gofastr/internal/generatecmd": 38,
+    "cmd/kiln": 37,
+    "battery/auth": 37,
+    "core-ui/check": 37,
+    "cmd/gofastr/internal/auditcmd": 36,
+    "framework/uie2e": 35,
+}
+
+def weight(p):
+    for suffix, w in weights.items():
+        if p == suffix or p.endswith("/" + suffix):
+            return w
+    return 5
+
+weighted = [(weight(p), p) for p in pkgs]
+total_weight = sum(w for w, _ in weighted)
+
+if n == 1 or (len(pkgs) <= 16 and total_weight <= 250):
+    chosen = pkgs if k == 0 else []
+else:
+    weighted.sort(key=lambda item: (-item[0], item[1]))
+    loads = [0] * n
+    buckets = [[] for _ in range(n)]
+    for w, p in weighted:
+        idx = min(range(n), key=lambda i: (loads[i], i))
+        loads[idx] += w
+        buckets[idx].append(p)
+    chosen = sorted(buckets[k])
+
+for p in chosen:
+    print(p)
+' "$k" "$n"
+)
+
+if [ "$list_only" -eq 1 ]; then
+  if [ "${#picked[@]}" -gt 0 ]; then
+    printf '%s\n' "${picked[@]}"
+  fi
+  exit 0
+fi
+
+if [ "${#picked[@]}" -eq 0 ]; then
+  echo "go-pkg-shard: shard $spec has no packages, skipping" >&2
+  exit 0
+fi
+
+echo "go-pkg-shard: shard $spec runs ${#picked[@]} of ${#pkgs[@]} packages" >&2
+exec "${cmd[@]}" "${picked[@]}"

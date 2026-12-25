@@ -82,14 +82,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: build · vet · test (blocking)
+  test-shards:
+    # Deterministic Go package suite sharded across 3 runners by weighted LPT
+    # bin-packing (scripts/go-pkg-shard.sh). Not tagged "(blocking)" so the
+    # 22 required check names in scripts/release-required-checks.txt and branch
+    # protection stay identical; `test` (`build · vet · test (blocking)`)
+    # depends on this job and fails closed if any shard fails.
+    name: test shard ${{ matrix.shard }} of 3
     runs-on: ubuntu-latest
-    # Full runs on main took 44-45 minutes by 2026-11-08, so 45 cancelled
-    # a full run with tests still going.
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     env:
       CGO_ENABLED: "1" # mattn/go-sqlite3 requires cgo
+      TEST_SHARDS: "3"
       # Every Postgres suite in the repo resolves through TEST_POSTGRES_DSN.
       # The service below supplies it. This replaced testcontainers-go, which
       # spawned the container from inside the tests but had to be a require in
@@ -160,35 +168,205 @@ jobs:
         if: github.event_name == 'pull_request'
         run: git fetch --no-tags --depth=1 origin "$GOFASTR_AFFECTED_BASE"
 
-      - name: Go module + build/test cache + coverage manifests (per-SHA)
+      - name: Go module + build/test cache + coverage manifests (per-SHA, restore only)
         id: go-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          # Restored BEFORE Set up Go, here and in the two restore-only
-          # steps below. setup-go installs the go.mod `go` version, and its
-          # `go env` then downloads any newer `toolchain` version into the
-          # module cache as read-only files. A snapshot restored on top of them
-          # (it holds the same toolchain) fails tar on every one ("Cannot
-          # open: File exists", exit 2). Restored first, the toolchain comes
-          # from the snapshot and nothing is downloaded. An exclusion
-          # pattern cannot leave it out: actions/cache globs without
-          # descendants, so tar archives ~/go/pkg/mod whole. All three
-          # steps list the same paths, because the path list is part of
-          # the cache version and a drifted list never hits.
-          # TestGoCachePathsMatch holds the order and the paths.
+          # Restored BEFORE Set up Go, here and in every restore step below.
+          # All steps list the same paths; TestGoCachePathsMatch holds them.
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
             ~/.cache/gofastr-coverage
-          # Keyed on the commit, and restore-keys hands the run the newest
-          # prior snapshot. That is what lets Go's content-addressed test
-          # cache skip every package whose sources + transitive deps are
-          # unchanged since the last run, which is most of a main push.
-          # Only main saves (the step at the end of this job): an entry is
-          # 2 GB or more, the repo's cache LRU holds 10 GB, main cannot
-          # read a pull request's entries, and PR saves were evicting
-          # main's, so main runs started cold. A pull request restores
-          # main's newest snapshot instead of its own previous push.
+          key: go-test-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            go-test-${{ runner.os }}-
+
+      - name: Snapshot & age restored Go cache for delta export (main only)
+        # On main, record what was restored and age entries to 2h ago so after
+        # tests finish we can export only newly written entries and list
+        # replayed ones for the aggregator's single unified cache save.
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        run: |
+          if [ -d "$HOME/.cache/go-build" ]; then
+            find "$HOME/.cache/go-build" -mindepth 2 -maxdepth 2 \( -name '*-a' -o -name '*-d' \) -printf '%P\n' | sort > "$RUNNER_TEMP/cache-before.txt"
+          else
+            : > "$RUNNER_TEMP/cache-before.txt"
+          fi
+          scripts/go-cache-prune.sh age
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Coverage manifest directory
+        run: echo "GOFASTR_AXE_COVERAGE_DIR=$HOME/.cache/gofastr-coverage" >> "$GITHUB_ENV"
+
+      - name: Check shard workload
+        id: scope
+        shell: bash
+        run: |
+          vet_pkgs=$(go run ./cmd/affected | scripts/go-pkg-shard.sh --list "${{ matrix.shard }}/${{ env.TEST_SHARDS }}")
+          test_pkgs=$(go run ./cmd/affected -exclude "$TEST_EXCLUDE" | scripts/go-pkg-shard.sh --list "${{ matrix.shard }}/${{ env.TEST_SHARDS }}")
+          if [ -n "$vet_pkgs" ] || [ -n "$test_pkgs" ] || [ "${{ matrix.shard }}" = "0" ]; then
+            echo "run_shard=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_shard=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$test_pkgs" ]; then
+            echo "has_tests=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_tests=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Chrome (stable chromedp suites run here too)
+        if: steps.scope.outputs.has_tests == 'true'
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+        with:
+          chrome-version: "1745190"
+          install-dependencies: true
+
+      - name: Install TypeScript (type-checks the generated SDK declarations)
+        if: steps.scope.outputs.has_tests == 'true'
+        run: npm install -g "typescript@${GOFASTR_TSC_VERSION}" && tsc --version
+
+      - name: Node 22 or newer (WebAssembly tests)
+        if: steps.scope.outputs.has_tests == 'true'
+        run: |
+          if [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 22 ]; then
+            sudo ln -sf "$(ls -d "$RUNNER_TOOL_CACHE"/node/*/x64/bin/node | sort -V | tail -1)" "$(command -v node)"
+          fi
+          node --version
+
+      - name: Install bubblewrap and Linux desktop runtime
+        if: steps.scope.outputs.has_tests == 'true'
+        run: scripts/apt-install.sh bubblewrap libwebkit2gtk-4.1-0 libnotify4 dbus xvfb xauth dunst xdotool xcompmgr
+
+      - name: Install the gofastr binary
+        if: steps.scope.outputs.has_tests == 'true'
+        run: go install ./cmd/gofastr
+
+      - name: Build
+        if: matrix.shard == 0
+        run: go build ./...
+
+      - name: Vet (affected packages, sharded)
+        if: steps.scope.outputs.run_shard == 'true'
+        run: go run ./cmd/affected -- scripts/go-pkg-shard.sh "${{ matrix.shard }}/${{ env.TEST_SHARDS }}" go vet --
+
+      - name: Content-derived mtimes (test cache keys)
+        if: steps.scope.outputs.has_tests == 'true'
+        run: scripts/content-mtimes.sh
+
+      - name: Test (deterministic packages, sharded)
+        # -timeout=20m. Intentionally NO -count=1 so Go's content-addressed
+        # test cache replays unchanged packages. Excluded suites run isolated
+        # in browser-e2e. Each shard runs its LPT-balanced partition of
+        # cmd/affected's closure (preserving GOFLAGS, GOFASTR_AFFECTED_FILES,
+        # and GOFASTR_AXE_COVERAGE_DIR).
+        if: steps.scope.outputs.has_tests == 'true'
+        shell: bash
+        run: |
+          touch "$RUNNER_TEMP/test-start"
+          status=0
+          GODEBUG=gocachetest=1 go run ./cmd/affected \
+            -exclude "$TEST_EXCLUDE" \
+            -- scripts/go-pkg-shard.sh "${{ matrix.shard }}/${{ env.TEST_SHARDS }}" \
+            go test -timeout=20m -coverprofile="$RUNNER_TEMP/cover.out" \
+            -skip "$TEST_SKIP" -- \
+            2> "$RUNNER_TEMP/testcache-1.log" || status=$?
+          grep -v '^testcache: ' "$RUNNER_TEMP/testcache-1.log" >&2 || true
+          exit "$status"
+
+      - name: Test cache replays (second run re-runs nothing)
+        if: steps.scope.outputs.has_tests == 'true'
+        shell: bash
+        run: |
+          set -o pipefail
+          status=0
+          GODEBUG=gocachetest=1 go run ./cmd/affected \
+            -exclude "$TEST_EXCLUDE" \
+            -- scripts/go-pkg-shard.sh "${{ matrix.shard }}/${{ env.TEST_SHARDS }}" \
+            go test -timeout=20m -coverprofile="$RUNNER_TEMP/cover.out" \
+            -skip "$TEST_SKIP" -- \
+            2> "$RUNNER_TEMP/testcache-2.log" | tee "$RUNNER_TEMP/replay.log" || status=$?
+          grep -v '^testcache: ' "$RUNNER_TEMP/testcache-2.log" >&2 || true
+          [ "$status" = 0 ] || exit "$status"
+          if grep -qE '^(affected: no packages affected|go-pkg-shard: shard .* has no packages)' "$RUNNER_TEMP/testcache-2.log"; then
+            echo "test-cache-replay: no packages in this shard, nothing to replay"
+            exit 0
+          fi
+          scripts/test-cache-replay.sh "$RUNNER_TEMP/replay.log" "$RUNNER_TEMP/test-start" \
+            "$RUNNER_TEMP/testcache-1.log" "$RUNNER_TEMP/testcache-2.log"
+
+      - name: Stage shard outputs
+        shell: bash
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          CACHE_HIT: ${{ steps.go-cache.outputs.cache-hit }}
+        run: |
+          out="$RUNNER_TEMP/shard-out"
+          mkdir -p "$out"
+          echo "shard=$SHARD_INDEX" > "$out/meta.txt"
+          if [ -s "$RUNNER_TEMP/cover.out" ]; then
+            cp "$RUNNER_TEMP/cover.out" "$out/cover.out"
+          fi
+          if [ -d "$HOME/.cache/gofastr-coverage/.gofastr" ]; then
+            mkdir -p "$out/gofastr-coverage/.gofastr"
+            for f in axe-coverage.json semantic-coverage.json; do
+              if [ -f "$HOME/.cache/gofastr-coverage/.gofastr/$f" ]; then
+                cp "$HOME/.cache/gofastr-coverage/.gofastr/$f" "$out/gofastr-coverage/.gofastr/$f"
+              fi
+            done
+          fi
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$CACHE_HIT" != "true" ] && [ -d "$HOME/.cache/go-build" ] && [ -f "$RUNNER_TEMP/go-cache-prune.marker" ]; then
+            find "$HOME/.cache/go-build" -mindepth 2 -maxdepth 2 \( -name '*-a' -o -name '*-d' \) -newer "$RUNNER_TEMP/go-cache-prune.marker" -printf '%P\n' | sort > "$RUNNER_TEMP/cache-used.txt"
+            comm -12 "$RUNNER_TEMP/cache-before.txt" "$RUNNER_TEMP/cache-used.txt" > "$out/replayed.txt"
+            comm -13 "$RUNNER_TEMP/cache-before.txt" "$RUNNER_TEMP/cache-used.txt" > "$RUNNER_TEMP/cache-created.txt"
+            if [ -s "$RUNNER_TEMP/cache-created.txt" ]; then
+              tar -C "$HOME/.cache/go-build" -cf "$out/go-build-delta.tar" -T "$RUNNER_TEMP/cache-created.txt"
+            fi
+          fi
+
+      - name: Upload shard outputs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-out
+          retention-days: 1
+
+  test:
+    name: build · vet · test (blocking)
+    needs: [test-shards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: "1" # mattn/go-sqlite3 requires cgo
+      GOFASTR_REQUIRE_TSC: "1"
+      GOFASTR_TSC_VERSION: "6.0.2"
+      GOFASTR_REQUIRE_NODE: "1"
+      GOFASTR_TEST_ALL: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      GOFASTR_AFFECTED_BASE: ${{ github.event.pull_request.base.sha }}
+      GOFASTR_AFFECTED_DIFF_BASE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Fetch the pull request base (affected scope)
+        if: github.event_name == 'pull_request'
+        run: git fetch --no-tags --depth=1 origin "$GOFASTR_AFFECTED_BASE"
+
+      - name: Go module + build/test cache + coverage manifests (per-SHA)
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Restored BEFORE Set up Go, here and in the restore-only steps.
+          # All steps list the same paths; TestGoCachePathsMatch holds them.
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/gofastr-coverage
           key: go-test-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
             go-test-${{ runner.os }}-
@@ -204,178 +382,38 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # setup-go's built-in cache keys on go.mod alone: the entry is
-          # saved once per dependency bump, then restored read-only by every
-          # later run, test results for code that changed since are never
-          # persisted, so the test step re-executed every package on every
-          # run (observed: the v0.62.0 tag run re-ran 7.5 min of tests on a
-          # SHA whose main-push twin was concurrently running the identical
-          # suite). The explicit per-SHA cache above replaces it.
           cache: false
 
       - name: Coverage manifest directory
-        # One directory for the axe and semantic-coverage manifests, shared
-        # by cmd/affected, the test steps and gofastr verify. Outside the
-        # checkout, because a manifest the sweep rewrites inside the module
-        # is an input that moves on every run. A fixed path, because the
-        # variable's value is part of every test's cache key.
-        #
-        # The manifests ride in the Go cache entry above. A package Go
-        # replays from the test cache runs nothing and records nothing, so
-        # the manifests its earlier run wrote come back with the test
-        # results, the way nx restores a cached task's outputs. Without
-        # them gofastr verify reads a manifest missing every replayed
-        # package. One entry, because two saves can half-succeed and pair
-        # new test results with old manifests. The manifests merge, so a
-        # record outlives a test that is later deleted; the coverage rules
-        # report at info.
         run: echo "GOFASTR_AXE_COVERAGE_DIR=$HOME/.cache/gofastr-coverage" >> "$GITHUB_ENV"
 
-      - name: Install Chrome (stable chromedp suites run here too)
-        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
-        with:
-          # A pinned Chromium snapshot, the same one in every job. The
-          # default, latest, is a new snapshot every few hours, installed
-          # under a directory named for its number and put on PATH. Go's
-          # test cache keys a result on every variable the test read, and a
-          # test that looks up a binary reads PATH: the 2026-11-16 main run
-          # re-ran 175 of 403 packages over three changed files because the
-          # snapshot moved from 1745180 to 1745190. Bump it on purpose, in
-          # every step at once; TestChromeIsPinned holds them to one value.
-          chrome-version: "1745190"
-          install-dependencies: true
-
       - name: Install TypeScript (type-checks the generated SDK declarations)
-        # The release GOFASTR_TSC_VERSION pins, installed into the runner's
-        # own Node, whose bin directory is already on PATH. The test cache
-        # does not see the tsc binary, only the variable, which the test
-        # reads and checks against tsc --version. TestCITypeScriptIsPinned
+        # Kept pinned here as well as in test-shards; TestCITypeScriptIsPinned
         # holds the install, the variable and GOFASTR_REQUIRE_TSC together.
         run: npm install -g "typescript@${GOFASTR_TSC_VERSION}" && tsc --version
 
-      - name: Node 22 or newer (WebAssembly tests)
-        # The newest Node of the runner's tool cache takes the place of an
-        # older default one, under the same path: Go's test cache keys on
-        # PATH, which this leaves alone.
-        run: |
-          if [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 22 ]; then
-            sudo ln -sf "$(ls -d "$RUNNER_TOOL_CACHE"/node/*/x64/bin/node | sort -V | tail -1)" "$(command -v node)"
-          fi
-          node --version
-
-      - name: Install bubblewrap and Linux desktop runtime
-        # The process-module SandboxRunner (framework) shells to `bwrap` for
-        # the linux confinement backend; without it the conformance-probe
-        # tests skip (fail-closed "backend unavailable") and that backend's
-        # code goes uncovered in the coverage-floors gate. Installing it lets
-        # the probes actually run. If unprivileged user namespaces are
-        # restricted on the runner the probes still skip cleanly, never fail.
-        # The desktop steps moved to the lint job (2026-11); the libraries
-        # stay here so the suites below see the runner they always did.
-        # Installed in one apt-install invocation so apt-get update runs once.
-        run: scripts/apt-install.sh bubblewrap libwebkit2gtk-4.1-0 libnotify4 dbus xvfb xauth dunst xdotool xcompmgr
-
       - name: Install the gofastr binary
-        # cmd/gofastr e2e tests (migrate diff/generate, app spec) skip
-        # silently when the binary is absent, install it so they run.
         run: go install ./cmd/gofastr
 
-      - name: Build
-        run: go build ./...
-      - name: Vet (affected packages)
-        run: go run ./cmd/affected -- go vet
+      - name: Download shard outputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-shard-*
+          path: ${{ runner.temp }}/shards
+
+      - name: Merge shard outputs
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.go-cache.outputs.cache-hit }}
+        run: |
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$CACHE_HIT" != "true" ]; then
+            scripts/merge-test-shards.sh "$RUNNER_TEMP/shards" "$RUNNER_TEMP/cover.out" "$HOME/.cache/gofastr-coverage" --merge-go-cache "$HOME/.cache/go-build"
+          else
+            scripts/merge-test-shards.sh "$RUNNER_TEMP/shards" "$RUNNER_TEMP/cover.out" "$HOME/.cache/gofastr-coverage"
+          fi
 
       - name: Content-derived mtimes (test cache keys)
-        # Go keys a cached test result on the size and mtime of every file
-        # the test read. A fresh checkout stamps every file with the time
-        # of the checkout, so no package replayed from the restored cache:
-        # 0 of 158 on a push that changed one test file. This gives each
-        # tracked file an mtime derived from its blob hash, and every
-        # directory, .git included, one fixed time. Runs here, not right
-        # after checkout, so the steps above cannot stamp new times again.
         run: scripts/content-mtimes.sh
-
-      - name: Test (deterministic packages)
-        # -timeout=20m. The old `-p 2` kept chromedp sockets off the
-        # ephemeral-port ceiling while chromedp suites ran here; those now
-        # run in browser-e2e, so the step uses the runner's full core count
-        # (2026-10: with -p 2 both slots were saturated and the step was
-        # the critical path of every PR). Intentionally NO -count=1: Go's
-        # content-addressed test cache (persisted across runs by the
-        # per-SHA cache step above) then skips re-executing any package
-        # whose sources + transitive deps + test inputs are byte-identical
-        # to a prior PASS, the free, correct-by-construction analog of
-        # Nx's affected/cache. Do NOT re-add -count=1 here to "force fresh
-        # runs"; the flaky chromedp suites keep it in browser-e2e, which
-        # is where forcing a fresh run per push actually matters.
-        # Excluded here and run in browser-e2e instead:
-        #   - examples/site, kiln/integration, core-ui/runtime,
-        #     core-ui/widget (whole packages, the latter two host the
-        #     hydration chromedp suites and are documented flaky under
-        #     parallel package load; see AGENTS.md)
-        #   - examples/meridian (the 16-surface visual canary exhausts its
-        #     bounded 12s capture attempts when another chromedp suite runs
-        #     beside it under -p 2, the exact starvation class the other
-        #     exclusions document)
-        #   - framework/headless (the behaviour-module browser suite; same
-        #     Chrome-contention class as core-ui/runtime)
-        #   - evals/ui-quality/internal/evalrunner (its capture tests drive
-        #     a real headless Chrome; same class)
-        #   - internal/testapps/layoutlab (a chromedp e2e suite of about
-        #     2 minutes; it filled a -p 2 slot here for the whole step and
-        #     belongs with the other browser suites)
-        #   - cmd/gofastr browser tests via -skip (the rest of the
-        #     package stays blocking). These drive a real Chrome over a
-        #     livereload websocket; beside every other package they
-        #     contend for Chrome/sockets and the websocket connect times
-        #     out. They run serialized in browser-e2e instead.
-        # Scoped to the affected packages on pull requests (see the job
-        # env); everything on main.
-        # -coverprofile: the coverage-floors step below reads this one
-        # merged profile instead of running the floored suites a second
-        # time. Own-package coverage, the same arithmetic as `-cover`.
-        # test-start marks the run's start for the replay gate below, and
-        # GODEBUG=gocachetest=1 has go test log each package's cache
-        # decisions (what it saved, and why it declined to) to
-        # testcache-1.log for the same gate. GODEBUG is itself a cache
-        # input, so both runs set the same value.
-        shell: bash
-        run: |
-          touch "$RUNNER_TEMP/test-start"
-          status=0
-          GODEBUG=gocachetest=1 go run ./cmd/affected \
-            -exclude "$TEST_EXCLUDE" \
-            -- go test -timeout=20m -coverprofile="$RUNNER_TEMP/cover.out" \
-            -skip "$TEST_SKIP" \
-            2> "$RUNNER_TEMP/testcache-1.log" || status=$?
-          grep -v '^testcache: ' "$RUNNER_TEMP/testcache-1.log" >&2 || true
-          exit "$status"
-
-      - name: Test cache replays (second run re-runs nothing)
-        # The same command again, over a tree nothing has changed. Every
-        # package must come back "(cached)". One that re-runs reads an
-        # input that moves when no code did (a stat of .git, a file another
-        # package's test writes into the module, a directory listing that
-        # picks up run state), and every later run pays for it in full.
-        shell: bash
-        run: |
-          set -o pipefail
-          status=0
-          GODEBUG=gocachetest=1 go run ./cmd/affected \
-            -exclude "$TEST_EXCLUDE" \
-            -- go test -timeout=20m -coverprofile="$RUNNER_TEMP/cover.out" \
-            -skip "$TEST_SKIP" \
-            2> "$RUNNER_TEMP/testcache-2.log" | tee "$RUNNER_TEMP/replay.log" || status=$?
-          grep -v '^testcache: ' "$RUNNER_TEMP/testcache-2.log" >&2 || true
-          [ "$status" = 0 ] || exit "$status"
-          # A change that reaches no package (docs, workflow-only) runs no
-          # test at all, so there is nothing to replay.
-          if grep -q '^affected: no packages affected' "$RUNNER_TEMP/testcache-2.log"; then
-            echo "test-cache-replay: no packages affected, nothing to replay"
-            exit 0
-          fi
-          scripts/test-cache-replay.sh "$RUNNER_TEMP/replay.log" "$RUNNER_TEMP/test-start" \
-            "$RUNNER_TEMP/testcache-1.log" "$RUNNER_TEMP/testcache-2.log"
 
       - name: Upload coverage artifact (main only)
         # Hands the full-suite main coverprofile to the isolated `codecov` job
