@@ -176,7 +176,11 @@ func New(db *sql.DB, opts ...Option) (*Outbox, error) {
 		}
 	}
 	o.deliveryTable = deliveryTableName(o.table)
-	o.dialect = detectDialect(db)
+	dialect, err := detectDialect(db)
+	if err != nil {
+		return nil, fmt.Errorf("outbox: detect dialect: %w", err)
+	}
+	o.dialect = dialect
 	if o.dialect == dialectPostgres {
 		if err := query.RefuseCaseKeptTables(context.Background(), db, o.table, o.deliveryTable); err != nil {
 			return nil, fmt.Errorf("outbox: %w", err)
@@ -208,11 +212,15 @@ const (
 	dialectPostgres
 )
 
-func detectDialect(db *sql.DB) dialect {
-	if query.IsPostgres(db) {
-		return dialectPostgres
+func detectDialect(db *sql.DB) (dialect, error) {
+	pg, err := query.ProbePostgresStrict(context.Background(), db)
+	if err != nil {
+		return dialectSQLite, err
 	}
-	return dialectSQLite
+	if pg {
+		return dialectPostgres, nil
+	}
+	return dialectSQLite, nil
 }
 
 func (o *Outbox) qt() string {

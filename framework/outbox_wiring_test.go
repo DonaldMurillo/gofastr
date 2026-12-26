@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,11 +24,33 @@ import (
 )
 
 type stalledRelayConnector struct {
+	probed  atomic.Bool
 	entered chan struct{}
 	release chan struct{}
 }
 
+// sqliteProbeConn answers outbox.New's strict dialect probe with SQLite's
+// deterministic "no such function: version" and reports IsValid() == false so
+// database/sql discards it before the relay opens its own connection.
+type sqliteProbeConn struct{}
+
+func (sqliteProbeConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("not implemented")
+}
+func (sqliteProbeConn) Close() error              { return nil }
+func (sqliteProbeConn) Begin() (driver.Tx, error) { return nil, errors.New("not implemented") }
+func (sqliteProbeConn) IsValid() bool             { return false }
+func (sqliteProbeConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "version()") {
+		return nil, errors.New("no such function: version")
+	}
+	return nil, errors.New("connection unavailable")
+}
+
 func (c *stalledRelayConnector) Connect(context.Context) (driver.Conn, error) {
+	if c.probed.CompareAndSwap(false, true) {
+		return sqliteProbeConn{}, nil
+	}
 	if c.entered != nil {
 		select {
 		case c.entered <- struct{}{}:

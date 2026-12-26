@@ -65,15 +65,18 @@ func EnsureAuditTable(db *sql.DB, table string) error {
 	if table == "" {
 		table = "audit_log"
 	}
-	dialect := migrate.DetectDialect(db)
+	safeTable, err := query.SafeIdent(table)
+	if err != nil {
+		return fmt.Errorf("audit: invalid table name %q: %w", table, err)
+	}
+	dialect, err := migrate.DetectDialectStrict(db)
+	if err != nil {
+		return fmt.Errorf("audit: detect dialect: %w", err)
+	}
 
 	tsType := "DATETIME"
 	if dialect == migrate.DialectPostgres {
 		tsType = "TIMESTAMPTZ"
-	}
-	safeTable, err := query.SafeIdent(table)
-	if err != nil {
-		return fmt.Errorf("audit: invalid table name %q: %w", table, err)
 	}
 	if dialect == migrate.DialectPostgres {
 		if err := query.RefuseCaseKeptTables(context.Background(), db, safeTable); err != nil {
