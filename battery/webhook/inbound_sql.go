@@ -47,7 +47,11 @@ func NewSQLInboundStore(db *sql.DB, opts ...InboundSQLOption) (*SQLInboundStore,
 	if !query.SafeTableName(s.table) {
 		return nil, errors.New("webhook: unsafe inbound table name")
 	}
-	if query.IsPostgres(db) {
+	pg, err := query.ProbePostgresStrict(context.Background(), db)
+	if err != nil {
+		return nil, fmt.Errorf("webhook: detect dialect: %w", err)
+	}
+	if pg {
 		s.dialect = "postgres"
 	}
 	if err := s.ensureTable(); err != nil {
