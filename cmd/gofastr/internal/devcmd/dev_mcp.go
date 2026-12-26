@@ -19,6 +19,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/devbrowser"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
+	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
+	"github.com/DonaldMurillo/gofastr/internal/codeaudit"
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
 )
 
@@ -40,8 +42,10 @@ var (
 
 const bridgeInstructions = "The running GoFastr app of this project, through its gofastr dev loop. " +
 	"This connection outlives the app: it works while the app builds, fails to build, crashes or restarts, and before gofastr dev starts. " +
+	"Before writing a new feature, call dev_recipes (for canonical GoFastr packages like screens/layout, auth, multi-tenant, middleware, tests) and browser_taste_profile (for visual craft bands). " +
 	"After you save an edit, call dev_status with after_build set to the last build number you saw: it waits for the rebuild and returns the compiler error if it failed. " +
 	"To see a page, call browser_open and browser_screenshot; to use it, browser_act. `as` signs in as a user without a password. " +
+	"Before finishing, call dev_verify (blocking contract errors + recipe/hygiene audit nudges) and browser_audit_ui (desktop and mobile layout, table clipping, filter bloat, feedback shifts, sidebar scroll-out, touch targets, and advisory taste). " +
 	"To test an endpoint, call dev_request: it returns the response with the SQL it ran, the panic and what the app printed. " +
 	"dev_requests lists what the browser and the user just did. app_find_route names the code behind a URL, app_pages and app_entities the pages and data. " +
 	"dev_db_query reads the database. dev_output has the full log. " +
@@ -177,6 +181,20 @@ func (b *devBridge) ownTools() []bridgeTool {
 		out = append(out, tool)
 	}
 	out = append(out, bridgeTool{
+		name:        devstate.RecipesTool,
+		description: "Look up canonical GoFastr recipes and packages BEFORE writing code (screens-layout, auth, multi-tenant, entities-crud, middleware, ui-components, testing-hygiene, batteries) so you compose framework primitives instead of hand-rolling HTML/CSS/auth/middleware.",
+		schema: object(nil, map[string]any{
+			"topic": field("string", "Optional keyword or recipe ID (e.g. 'auth', 'tenant', 'screen', 'middleware', 'table', 'test'). Omit or pass 'all' for the full catalog."),
+		}),
+		handler: b.recipes,
+	}, bridgeTool{
+		name:        devstate.VerifyTool,
+		description: "Run GoFastr's combined static contract check (`gofastr verify` blocking errors) AND 3-tier code/recipe/hygiene audit (`gofastr audit code` optional best practices + Local S1 triage for hand-rolled HTML/auth/middleware, missing tenant scope, unguarded sensitive GET routes, and missing tests).",
+		schema: object(nil, map[string]any{
+			"strict": field("boolean", "Also treat warn-level contract rules as blocking verify errors."),
+		}),
+		handler: b.verifyCode,
+	}, bridgeTool{
 		name: devstate.RestartTool,
 		description: "Rebuild and restart the app now, wait for it, and return what dev_status does. A save already does this. " +
 			"Use it after a change the watcher does not see, such as an environment file, or to start the app again after it exited.",
@@ -192,6 +210,43 @@ func (b *devBridge) ownTools() []bridgeTool {
 		handler: b.callAny, effect: acts,
 	})
 	return append(out, b.browserTools()...)
+}
+
+func (b *devBridge) projectRoot() string {
+	clean := filepath.Clean(b.dir)
+	if filepath.Base(clean) == "dev" && filepath.Base(filepath.Dir(clean)) == ".gofastr" {
+		return filepath.Dir(filepath.Dir(clean))
+	}
+	if filepath.Base(clean) == ".gofastr" {
+		return filepath.Dir(clean)
+	}
+	return clean
+}
+
+func (b *devBridge) recipes(_ context.Context, params map[string]any) (any, error) {
+	var topic string
+	if err := devstate.Arg(params, "topic", &topic); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"topic":   topic,
+		"recipes": codeaudit.MatchRecipes(topic),
+	}, nil
+}
+
+func (b *devBridge) verifyCode(ctx context.Context, params map[string]any) (any, error) {
+	var strict bool
+	if err := devstate.Arg(params, "strict", &strict); err != nil {
+		return nil, err
+	}
+	graph, err := codeaudit.Run(ctx, codeaudit.RunConfig{
+		Root:   b.projectRoot(),
+		Strict: strict,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return devstate.Answer(graph, devstate.Section{Title: "report", Text: codeaudit.FormatReport(graph)})
 }
 
 func (b *devBridge) restart(ctx context.Context, _ map[string]any) (any, error) {

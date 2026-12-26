@@ -83,6 +83,9 @@ func TestRecordSummaryCSSControlsMobileScaleAndActionWidth(t *testing.T) {
 	if !strings.Contains(mbCSS, `@container (max-width: 32rem)`) {
 		t.Errorf("MetricBand CSS missing @container (max-width: 32rem)\ncss=%s", mbCSS)
 	}
+	if strings.Contains(mbCSS, `container-type: inline-size`) {
+		t.Errorf("MetricBand grid root must not self-contain; its grid and items must query the same container\ncss=%s", mbCSS)
+	}
 	// The tone tints the frame; a thick side stripe is the template tell
 	// the callout and notification sheets also refuse.
 	if strings.Contains(css, "4px solid") {

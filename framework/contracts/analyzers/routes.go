@@ -241,6 +241,7 @@ func routerish(scope *routerScope, recv ast.Expr) (name string, prefix string, g
 
 func collectRegistrations(p *contracts.Pass, src contracts.SourceFile, file *ast.File, scope *routerScope, table *RouteTable) {
 	imports := importAliases(file)
+	screenPolicies, screenRegistered := collectScreenPolicies(file)
 	ast.Inspect(file, func(n ast.Node) bool {
 		recv, method, call, ok := selectorCall(n)
 		if !ok {
@@ -252,7 +253,7 @@ func collectRegistrations(p *contracts.Pass, src contracts.SourceFile, file *ast
 		case "GroupEntity":
 			appendEntity(p, table, src.Rel, call, 1)
 		case "NewScreen":
-			appendScreen(p, table, src, call)
+			appendScreen(p, table, src, call, screenPolicies[call] || !screenRegistered[call])
 		default:
 			collectRoute(p, table, src, imports, scope, recv, method, call)
 		}
@@ -280,7 +281,7 @@ func appendEntity(p *contracts.Pass, table *RouteTable, rel string, call *ast.Ca
 	table.Registered = true
 }
 
-func appendScreen(p *contracts.Pass, table *RouteTable, src contracts.SourceFile, call *ast.CallExpr) {
+func appendScreen(p *contracts.Pass, table *RouteTable, src contracts.SourceFile, call *ast.CallExpr, hasPolicy bool) {
 	if len(call.Args) == 0 {
 		return
 	}
@@ -295,9 +296,259 @@ func appendScreen(p *contracts.Pass, table *RouteTable, src contracts.SourceFile
 		File:    src.Rel, Line: pos.Line, Col: pos.Column, Pos: call.Pos(),
 		Package: src.Package,
 		Screen:  true,
-		Guarded: true, // screens run through the host's policy chain
+		Guarded: hasPolicy,
 	})
 	table.Registered = true
+}
+
+func collectScreenPolicies(file *ast.File) (policies, registered map[*ast.CallExpr]bool) {
+	policies = map[*ast.CallExpr]bool{}
+	registered = map[*ast.CallExpr]bool{}
+	policyGroups := collectPolicyScreenGroups(file)
+	screenVars, screenCalls := collectScreenVarBindings(file)
+	markChainedScreenPolicies(file, policies)
+	markVarScreenPolicies(file, screenVars, policyGroups, policies)
+	markGroupRegisteredScreens(file, policyGroups, screenCalls, policies)
+	markFileRegisteredScreens(file, screenVars, registered)
+	return policies, registered
+}
+
+func markFileRegisteredScreens(file *ast.File, screenVars map[string]*ast.CallExpr, registered map[*ast.CallExpr]bool) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		_, method, call, ok := selectorCall(n)
+		if !ok || (method != "Screen" && method != "RegisterScreen") || len(call.Args) < 1 {
+			return true
+		}
+		if root := rootNewScreenCall(call.Args[0]); root != nil {
+			registered[root] = true
+		} else if root := lookupScreenVar(call.Args[0], screenVars); root != nil {
+			registered[root] = true
+		}
+		return true
+	})
+}
+
+func collectPolicyScreenGroups(file *ast.File) map[string]bool {
+	groups := map[string]bool{}
+	subParents := map[string]string{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.AssignStmt:
+			recordScreenGroupAssign(v, groups, subParents)
+		case *ast.CallExpr:
+			if recv, method, call, ok := selectorCall(v); ok && method == "WithPolicy" && hasNonNilPolicyArg(call.Args) {
+				if id, ok := unparen(recv).(*ast.Ident); ok {
+					groups[id.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	propagateSubGroupPolicies(groups, subParents)
+	return groups
+}
+
+func recordScreenGroupAssign(a *ast.AssignStmt, groups map[string]bool, subParents map[string]string) {
+	if len(a.Lhs) != 1 || len(a.Rhs) != 1 {
+		return
+	}
+	id, ok := a.Lhs[0].(*ast.Ident)
+	if !ok || id.Name == "_" {
+		return
+	}
+	if chainHasMethodPolicy(a.Rhs[0]) {
+		groups[id.Name] = true
+		return
+	}
+	recv, method, call, ok := rootScreenGroupCall(a.Rhs[0])
+	if !ok {
+		return
+	}
+	if method == "NewScreenGroup" && hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):]) {
+		groups[id.Name] = true
+	}
+	if method == "SubGroup" {
+		if exprHasGroupPolicy(recv, groups) || hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):]) {
+			groups[id.Name] = true
+		} else if parent := rootGroupIdent(recv); parent != "" {
+			subParents[id.Name] = parent
+		}
+	}
+}
+
+func propagateSubGroupPolicies(groups map[string]bool, subParents map[string]string) {
+	for changed := true; changed; {
+		changed = false
+		for child, parent := range subParents {
+			if groups[parent] && !groups[child] {
+				groups[child] = true
+				changed = true
+			}
+		}
+	}
+}
+
+func collectScreenVarBindings(file *ast.File) (map[string]*ast.CallExpr, map[*ast.CallExpr]string) {
+	byVar := map[string]*ast.CallExpr{}
+	byCall := map[*ast.CallExpr]string{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		a, ok := n.(*ast.AssignStmt)
+		if !ok || len(a.Lhs) != 1 || len(a.Rhs) != 1 {
+			return true
+		}
+		id, ok := a.Lhs[0].(*ast.Ident)
+		if !ok || id.Name == "_" {
+			return true
+		}
+		if root := rootNewScreenCall(a.Rhs[0]); root != nil {
+			byVar[id.Name] = root
+			byCall[root] = id.Name
+		}
+		return true
+	})
+	return byVar, byCall
+}
+
+func markChainedScreenPolicies(file *ast.File, out map[*ast.CallExpr]bool) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		_, method, call, ok := selectorCall(n)
+		if !ok || method != "WithPolicy" || !hasNonNilPolicyArg(call.Args) {
+			return true
+		}
+		if root := rootNewScreenCall(call); root != nil {
+			out[root] = true
+		}
+		return true
+	})
+}
+
+func markVarScreenPolicies(file *ast.File, screenVars map[string]*ast.CallExpr, policyGroups map[string]bool, out map[*ast.CallExpr]bool) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		recv, method, call, ok := selectorCall(n)
+		if !ok {
+			return true
+		}
+		if root := screenVarFromPolicyCall(recv, method, call, screenVars, policyGroups); root != nil {
+			out[root] = true
+		}
+		return true
+	})
+}
+
+func screenVarFromPolicyCall(recv ast.Expr, method string, call *ast.CallExpr, screenVars map[string]*ast.CallExpr, policyGroups map[string]bool) *ast.CallExpr {
+	if method == "WithPolicy" && hasNonNilPolicyArg(call.Args) {
+		return lookupScreenVar(recv, screenVars)
+	}
+	if method == "Screen" && len(call.Args) >= 1 && exprHasGroupPolicy(recv, policyGroups) {
+		return lookupScreenVar(call.Args[0], screenVars)
+	}
+	return nil
+}
+
+func lookupScreenVar(e ast.Expr, screenVars map[string]*ast.CallExpr) *ast.CallExpr {
+	id, ok := unparen(e).(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	return screenVars[id.Name]
+}
+
+func markGroupRegisteredScreens(file *ast.File, policyGroups map[string]bool, _ map[*ast.CallExpr]string, out map[*ast.CallExpr]bool) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		recv, method, call, ok := selectorCall(n)
+		if !ok || method != "Screen" || len(call.Args) < 1 || !exprHasGroupPolicy(recv, policyGroups) {
+			return true
+		}
+		if root := rootNewScreenCall(call.Args[0]); root != nil {
+			out[root] = true
+		}
+		return true
+	})
+}
+
+func exprHasGroupPolicy(e ast.Expr, policyGroups map[string]bool) bool {
+	if id := rootGroupIdent(e); id != "" && policyGroups[id] {
+		return true
+	}
+	if chainHasMethodPolicy(e) {
+		return true
+	}
+	recv, method, call, ok := rootScreenGroupCall(e)
+	if !ok {
+		return false
+	}
+	if hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):]) {
+		return true
+	}
+	if method == "SubGroup" {
+		return exprHasGroupPolicy(recv, policyGroups)
+	}
+	return false
+}
+
+func rootGroupIdent(e ast.Expr) string {
+	for cur := unparen(e); cur != nil; {
+		if id, ok := cur.(*ast.Ident); ok {
+			return id.Name
+		}
+		recv, method, _, ok := selectorCall(cur)
+		if !ok || method == "NewScreenGroup" {
+			return ""
+		}
+		cur = unparen(recv)
+	}
+	return ""
+}
+
+func rootScreenGroupCall(e ast.Expr) (ast.Expr, string, *ast.CallExpr, bool) {
+	for cur := unparen(e); cur != nil; {
+		recv, method, call, ok := selectorCall(cur)
+		if !ok {
+			return nil, "", nil, false
+		}
+		if method == "NewScreenGroup" || method == "SubGroup" {
+			return recv, method, call, true
+		}
+		cur = unparen(recv)
+	}
+	return nil, "", nil, false
+}
+
+func chainHasMethodPolicy(e ast.Expr) bool {
+	for cur := unparen(e); cur != nil; {
+		recv, method, call, ok := selectorCall(cur)
+		if !ok {
+			return false
+		}
+		if method == "WithPolicy" && hasNonNilPolicyArg(call.Args) {
+			return true
+		}
+		cur = unparen(recv)
+	}
+	return false
+}
+
+func rootNewScreenCall(e ast.Expr) *ast.CallExpr {
+	for cur := unparen(e); cur != nil; {
+		recv, method, call, ok := selectorCall(cur)
+		if !ok {
+			return nil
+		}
+		if method == "NewScreen" {
+			return call
+		}
+		cur = unparen(recv)
+	}
+	return nil
+}
+
+func hasNonNilPolicyArg(args []ast.Expr) bool {
+	for _, a := range args {
+		if !isNil(unparen(a)) {
+			return true
+		}
+	}
+	return false
 }
 
 // collectRoute records a route a router or a group registers under a

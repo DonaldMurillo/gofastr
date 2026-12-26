@@ -390,8 +390,8 @@ func frameworkHub() *TeachHubScreen {
 	return &TeachHubScreen{
 		Name:  "Framework",
 		Title: "Building an application",
-		Desc:  "GoFastr screens, themes, authentication, permissions, migrations and entities.",
-		Lede:  "Build a settings screen, apply your theme and decide who can change it.",
+		Desc:  "Screens, themes, auth, access control, migrations and entities.",
+		Lede:  "Build screens, apply your theme and control access.",
 		Concepts: []hubConcept{
 			{
 				Title:    "Components",

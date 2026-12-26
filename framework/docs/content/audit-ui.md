@@ -1,0 +1,239 @@
+# UI & Layout Audit (`gofastr audit ui`)
+
+`gofastr audit ui` audits a running GoFastr app in real headless Chrome across
+desktop (`1280x900`), tablet (`768x1024`), mobile (`390x844`), and narrow
+(`320x568`) viewports using a 3-tier pipeline that catches real UX defects
+standard DOM-presence tests miss:
+
+- **Horizontal overflow**: detects document horizontal scroll (`scrollWidth > clientWidth`) and pinpoints the overflowing node while allowing explicit inner scroll strips.
+- **Unexpected layout shifts on feedback**: measures `PerformanceObserver("layout-shift")` CLS and scroll-adjusted element `DOMRect` jumps when submitting GET forms; pass `--probe-mutations` against a disposable local/dev app to also exercise POST/non-GET forms (bypassing native constraint tooltips on SPA/island POST forms with required fields so server-side validation shifts are caught — note that `--probe-mutations` submits forms that can modify data).
+- **Dashboard sidebar scroll-out**: scrolls long pages and verifies that sidebars stay sticky or independently scrollable instead of disappearing off the top of the viewport.
+- **Visual hierarchy & wrap bloat**: detects stacked search/button/filter rows (including mobile-stacked filter `<aside>` blocks above card grids) consuming too much above-the-fold space before primary tables/lists/card grids, orphan inline button wraps, squeezed `<115px` toolbar search inputs, multi-line header nav/CTA wrapping or 3+ row mobile top bars (`header_wrap_bloat`), tiny mobile touch targets, and `<16px` mobile inputs that trigger iOS Safari auto-zoom, while exempting dedicated POST creation forms.
+- **Text crush, occlusion, clipping & media integrity**: detects text columns crushed into narrow vertical ribbons (`crushed_text_column`), overlapping sibling card/header elements, `DetailList`/`MetricBand` Range text collisions, or stuck-open initial dropdown overlays (`element_occlusion`), desktop tables clipping row actions inside scroll wrappers (`desktop_table_clip`), horizontally clipped headings, breadcrumbs, or detail values (`text_truncation_clip`), staggered sibling card cover-art baselines (`card_media_misaligned`), and broken visible `<img>` assets (`broken_media`).
+- **Accessibility (`--a11y`)**: optionally includes axe-core scans on the same settled pages.
+
+## Quick start
+
+```sh
+# Audit a running app (auto-discovers pages via MCP app_pages or /sitemap.xml)
+gofastr audit ui --url http://127.0.0.1:8080
+
+# Audit a running `gofastr dev` project with authenticated dev session
+gofastr audit ui --dir . --as admin@example.com
+
+# Authenticate via /login without putting passwords on argv
+GOFASTR_AUDIT_PASSWORD="..." gofastr audit ui --url http://127.0.0.1:8080 --email admin@example.com --password -
+
+# Also probe POST/non-GET form validation feedback (disposable local/dev app only; may mutate data)
+gofastr audit ui --url http://127.0.0.1:8080 --probe-mutations
+
+# Output machine-readable AuditGraph JSON and save screenshots
+gofastr audit ui --url http://127.0.0.1:8080 --json --screenshots ./audit-shots
+```
+
+## 3-tier execution model
+
+1. **Tier 0 — Introspection & Geometry Invariants (`0 ms` model overhead)**:
+   Reads `app_pages` and `app_entities` over `/mcp` when available (falling back
+   to `/sitemap.xml`), drives headless Chrome probes, and produces a masked
+   `audit-prompt-v1` snapshot with `$NODEk` slots.
+2. **Tier 1 — Offline Local S1 (Zero external API keys)**:
+   Borderline hierarchy and shift cases run through a built-in zero-download
+   calibrated System One scorer (`<1 ms`), or an optional lazy-loaded pure-Go
+   GGUF model (`Q4_0`/`Q8_0`, zero CGo) installed via `gofastr audit model`.
+   Every candidate output is gated by Go's deterministic verifier against live
+   DOM geometry so models cannot hallucinate selectors or metrics.
+3. **Tier 2 — Optional BYO-LLM escalation**:
+   Pass `--llm-url`, `--llm-model` (or `GOFASTR_AUDIT_LLM_URL` /
+   `GOFASTR_AUDIT_LLM_MODEL` / `GOFASTR_AUDIT_LLM_API_KEY`) to escalate only
+   ambiguous (`ESCALATE:`) pages to your own OpenAI-compatible or Anthropic
+   endpoint, optionally attaching viewport screenshots (`--llm-images`).
+
+## Local GGUF model management
+
+```sh
+gofastr audit model status
+gofastr audit model install --file ./gofastr-audit-s1-q4_0.gguf [--sha256 <hex>]
+gofastr audit model verify
+```
+
+## Baseline waivers for CI
+
+Lock intentionally accepted exceptions by route, viewport, rule, and layout hash:
+
+```sh
+gofastr audit ui --url http://127.0.0.1:8080 --write-baseline .gofastr/audit-ui-baseline.json
+gofastr audit ui --url http://127.0.0.1:8080 --baseline .gofastr/audit-ui-baseline.json
+```
+
+## Custom UI rules (`ui_audit` in `gofastr.settings.yml`)
+
+Projects can declare app-specific geometry invariants, advisory taste rules, and
+built-in threshold overrides under `ui_audit:` in `gofastr.settings.yml` (loaded
+automatically by both `gofastr audit ui` and MCP `browser_audit_ui`), or pass a
+standalone file with `--rules <file>`:
+
+```yaml
+version: 1
+
+ui_audit:
+  thresholds:
+    table_clip_min_viewport_px: 768   # default 1024; catch tablet scroll-table clips too
+    max_controls_fold_ratio: 0.35     # default 0.42
+  rules:
+    - id: custom.hero_cta_limit
+      routes: ["/"]
+      viewports: [desktop, mobile, narrow]
+      selector: ".fui-hero-split__copy .fui-button"
+      severity: medium
+      assert:
+        max_count: 2
+      fix: "Keep hero CTAs to at most 1 primary + 1 secondary action."
+
+    - id: custom.card_title_lines
+      kind: taste                     # advisory by default (does not fail CI unless blocking: true)
+      routes: ["/catalog/*"]
+      selector: "[data-cui-comp='ui-card'] .fui-card__heading"
+      severity: low
+      assert:
+        max_lines: 2
+
+    - id: custom.pricing_emphasis
+      kind: taste
+      routes: ["/pricing"]
+      prompt: "Flag if the recommended tier does not visually stand out."  # Tier 2 BYO-LLM only; skipped offline
+```
+
+Supported declarative assertions (`assert:`): `must_exist`, `forbid`,
+`min_count`, `max_count`, `above_fold`, `max_y_px`, `min_width_px`,
+`max_height_px`, `max_lines`, `min_font_px`, `min_touch_target_px`, and
+`aligned_top_delta_px`. All custom rule findings flow through the same
+`AuditGraph`, `--json` output, and `--baseline` waiver locks. In Go tests or
+custom runners, implement `uiaudit.CustomRule` (or `uiaudit.CustomRuleFunc`) and
+pass it via `uiaudit.RunConfig.CustomRules`.
+
+## Taste Profiles & Codified Taste Engine (Tier 0.5 / Tier 1a / Tier 2)
+
+Alongside blocking structural defects, `gofastr audit ui` runs a zero-dependency
+**advisory Taste Engine** (`kind: taste`, `advisory: true` by default — surfaced
+in reports without failing CI exit codes unless `taste_blocking: true` is set):
+
+- **Tier 0.5 deterministic DOM + pure-Go PNG telemetry**: measures typography
+  scale and monotonicity, prose measure (`ch`), nested card depth, near-miss
+  X-axis alignment (`5–18px`), sibling card footer stagger, above-fold primary
+  CTA competition, badge/pill clutter, GoFastr template-tell fingerprints,
+  OKLab *effective* surface separation (never penalizing `DefaultTheme()` light
+  bordered cards), rendered APCA (`Lc`) contrast, media-masked figure-ground
+  whitespace ratio, 4×4 Sobel focal-asymmetry Gini, chrome chroma/hue clusters,
+  and dark-mode bright islands.
+- **Built-in Taste Profiles**: `default-product`, `swiss-editorial`,
+  `dense-terminal`, `warm-tactile`, and `brutal` (aligned with `theme.Brutal()`).
+  Configure via `ui_audit:` in `gofastr.settings.yml`, `.gofastr/taste-profile.yml`,
+  or `--taste-profile <preset|file>` (`--no-taste` disables taste scoring).
+- **Tier 1a pure-Go Bradley-Terry preference scorer & trainer**: an embedded
+  ~5 KB pairwise preference model (`<1 ms`) with a 5-fold bootstrap ensemble for
+  uncertainty `ESCALATE`. Teams can calibrate local weights in pure Go:
+
+```bash
+gofastr audit taste profile --list
+gofastr audit taste label --better after.png --worse before.png --app myapp
+gofastr audit taste train --pairs .gofastr/taste/pairs.jsonl --out .gofastr/taste/weights.json
+```
+
+- **Tier 1b / Tier 2 visual escalation**: optionally attach a local frozen
+  vision embedding server (`--vision-url` / `GOFASTR_AUDIT_VISION_URL`) for
+  late fusion, or configure `--llm-url` / `--llm-model` so escalated routes
+  receive a single pure-Go **composite contact sheet**
+  (`desktop-light | desktop-dark | mobile-light` + optional `anchors.golden` /
+  `anchors.anti_golden` PNGs). Measurable `TASTE:` claims are verified against
+  `TasteVector`, while qualitative notes land in non-blocking `critique_notes`
+  tagged `stage=byo_llm_unverified`.
+
+## Code, Recipe & App Hygiene Audit (`gofastr audit code`)
+
+`gofastr verify` enforces blocking contract errors (exit 1), while `gofastr audit code`
+runs the **optional best-practices and recipe-nudge lane** (exit 0 by default) over the
+same shared `framework/contracts` AST engine plus a Tier 1 zero-download Local S1 semantic
+evaluator for borderline route/tenant/UI-kit cases (and optional Tier 2 BYO-LLM escalation
+on `ESCALATE` items).
+
+### Move any rule cleanly between `audit code` (advisory) and `verify` (error)
+
+```yaml
+version: 1
+
+contracts:
+  rules:
+    GOFASTR2007: error      # promote hand-rolled HTML page check into blocking `gofastr verify`
+    GOFASTR1111: error      # promote static missing-test hygiene into blocking `gofastr verify`
+    GOFASTR1906: advisory   # demote unguarded sensitive GET into advisory `gofastr audit code`
+
+code_audit:
+  protected_route_prefixes: ["/partner", "/internal"]
+  require_tests_for: ["handlers/", "screens/"]
+  rules:
+    - id: team.no_fmt_println
+      kind: recipe
+      files: ["handlers/**"]
+      forbid_pattern: 'fmt\.Println\('
+      recipe: batteries
+      summary: "Use structured logging instead of fmt.Println"
+```
+
+Run `gofastr audit code recipes [topic]` before building a feature to print canonical
+GoFastr packages and wiring snippets (`screens-layout`, `auth`, `multi-tenant`,
+`entities-crud`, `middleware`, `ui-components`, `testing-hygiene`, `background-jobs`,
+`webhooks`, `email`, `uploads-storage`, `realtime-polling`, `raw-sql-hygiene`,
+`batteries`).
+
+- **One-shot verify + audit**: run `gofastr verify --audit` to execute both blocking
+  contracts and optional recipe/hygiene nudges together (exit code stays driven by
+  blocking rules; `--json` attaches a `code_audit` field).
+- **Post-edit agent hook**: scaffolded `.codex/hooks.json` and `.claude/settings.json`
+  run `gofastr audit code hook` alongside `gofastr primitives hook` on Go edits,
+  emitting compact non-blocking recipe nudges with zero noise on clean files.
+- **Optional Pass 2 pure-Go GGUF**: install a fine-tuned `gofastr-code-audit-s1-q4_0.gguf`
+  via `gofastr audit model install --code --file <path.gguf>` (or pass `--model <path>`).
+  It loads lazily via `sync.Once` (0 ms / 0 MB RAM on clean apps), verifies every
+  emitted slot/recipe through the deterministic AST gate, and falls back seamlessly to
+  the built-in zero-download calibrated Local S1 engine.
+
+## MCP integration (`gofastr dev mcp`)
+
+Coding agents connected to `gofastr dev mcp` can call:
+
+- **`dev_recipes`**: read-only pre-build recipe lookup returning canonical GoFastr
+  packages, snippets, and pitfalls before writing code.
+- **`dev_verify`**: read-only post-edit check returning both `gofastr verify` blocking
+  errors and `gofastr audit code` recipe/hygiene nudges + Local S1 triage.
+- **`browser_taste_profile`**: read-only pre-build guidance returning the
+  project's active Taste Profile (density, preferred recipes, patterns to avoid,
+  and metric bands) before writing UI code.
+- **`browser_audit_ui`**: run the local structural + advisory taste audit
+  (Tier 0/0.5 geometry & taste probes plus Tier 1 local S1) with optional
+  `path`, `as`, `a11y`, and `taste_profile` parameters, automatically applying
+  `ui_audit:` rules and Taste Profile settings from `gofastr.settings.yml`. For
+  Tier 2 BYO-LLM escalation, run `gofastr audit ui` from the CLI with
+  `--llm-url` and `--llm-model`.
+
+## Common mistakes
+
+- **Skipping `--dir` when running against a local dev server**: passing only `--url`
+  disables GoFastr MCP introspection (`app_pages`, `app_entities`, `dev_session`),
+  falling back to `/sitemap.xml` and `/` instead of auditing authenticated routes.
+  Pass `--dir .` (or both `--dir . --url ...`) when auditing a GoFastr app.
+- **Treating advisory `audit code` or taste findings as hard CI blockers**:
+  optional best-practice recipes (`GOFASTR2007`–`2013`) and taste scores default to
+  advisory (exit `0`). Promote individual rules to blocking errors explicitly via
+  `contracts.rules` or `code_audit.promote` in `gofastr.settings.yml` rather than
+  turning every suggestion into a build break.
+- **Hand-rolling HTML/CSS or auth instead of checking recipes first**: run
+  `gofastr audit code recipes [topic]` (or MCP `dev_recipes`) before adding a new
+  feature so screens, auth, tenant isolation, and middleware stay on GoFastr's
+  first-class surfaces.
+- **Supplying `--vision-url` without `--vision-head`**: image embeddings require a
+  trained linear probe JSON (`--vision-head` or `GOFASTR_AUDIT_VISION_HEAD`) to
+  produce calibrated visual taste scores; omitting it exits with status `2` instead
+  of silently ignoring the flag.
+
+

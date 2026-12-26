@@ -36,6 +36,10 @@ var topics = []topic{
 			"wire battery/auth, or mark the entity Public if that is what you mean"},
 		{contracts.RuleAuthNotWired, "Why is auth configured but never mounted?",
 			"add app.Use(auth.SessionMiddleware(mgr))"},
+		{contracts.RuleTenantMisconfigured, "Why is multi-tenant wiring or entity tenant scope incomplete?",
+			"mount tenant.ResolveMiddleware / tenant.TenantMiddleware and set Scope.MultiTenant: true on tenant-owned entities"},
+		{contracts.RuleUnguardedSensitiveGet, "Should anonymous users read this sensitive GET route?",
+			"mount it under an access-guarded group (routegroup.WithAccess / auth.RequireAuth)"},
 		{contracts.RuleUnscopedPII, "Should every signed-in user see every other user's rows?",
 			"set Scope.OwnerField, a tenant or an access rule"},
 		{contracts.RuleUnguardedMutation, "Who may call this?",
@@ -51,13 +55,21 @@ var topics = []topic{
 		{contracts.RuleHardcodedSecret, "Why is this secret in the source?",
 			"read it from the environment"},
 	}},
-	{"batteries", "Batteries", []question{
+	{"batteries", "Batteries and middleware", []question{
 		{contracts.RuleHandrolledBattery, "Why not use the battery?",
 			"register the battery and keep the custom part in a hook"},
+		{contracts.RuleHandrolledAuth, "Why hand-roll auth or session cookies instead of battery/auth?",
+			"wire battery/auth (auth.New + auth.SessionMiddleware / auth.WithBFFPosture)"},
+		{contracts.RuleHandrolledMiddleware, "Why set cross-cutting headers/middleware in handlers?",
+			"configure CORS, security headers, and recovery once via app.Use(...)"},
 	}},
-	{"components", "Components", []question{
+	{"components", "Screens and components", []question{
+		{contracts.RuleHandrolledHTMLPage, "Why render raw HTML or html/template instead of Screens and framework/ui?",
+			"register a GoFastr Screen composing ui.Stack / ui.Grid and framework/ui components"},
 		{contracts.RuleHandrolledComponent, "Why not use the kit's component?",
 			"use the component named, or framework/headless for the behaviour without the styling"},
+		{contracts.RuleHandrolledUIPattern, "Why hand-roll this modal/filter/tab/toast pattern?",
+			"compose the matching framework/ui primitive (ui.FilterToolbar, ui.Tabs, ui.Notification, preset.Modal)"},
 	}},
 	{"styles", "Styles", []question{
 		{contracts.RuleBespokeCSS, "Why is this CSS outside the design system?",

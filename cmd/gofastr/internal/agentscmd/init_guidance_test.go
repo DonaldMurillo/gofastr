@@ -12,3 +12,10 @@ func TestBuildAgentsMDTeachesPublicEscapeHatch(t *testing.T) {
 		mustContain(t, guide, want)
 	}
 }
+
+func TestBuildAgentsMDTeachesUIAudit(t *testing.T) {
+	guide := string(BuildAgentsMD(t.TempDir()))
+	for _, want := range []string{"gofastr audit ui", "browser_audit_ui"} {
+		mustContain(t, guide, want)
+	}
+}

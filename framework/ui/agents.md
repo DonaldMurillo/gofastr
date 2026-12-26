@@ -75,12 +75,30 @@ Composition requirements:
   when the content has a clear priority.
 - Design the 390px reading/action order explicitly. Mobile is not the desktop
   DOM mechanically stacked into one column.
+- Keep desktop `DataTable` screens to 5–6 columns so row actions never clip off
+  the right edge: combine related metadata into two-line `ui.Stack` cells, mark
+  short ID/status/action columns `Fit: true`, and mark wide text columns
+  `Truncate: true` or `Wrap: true`. Pair `ResponsiveRows` with `Phone*` slots
+  and keep row action buttons at default size (not `ButtonSizeSmall`).
+- On `FilterToolbar` with 2 or more filter facets (or facets + sort), set
+  `Dropdown: true, Compact: true` so mobile keeps search + Filters on one
+  compact row instead of stacking 4–6 vertical filter bands above the data.
+- In multi-column `Card` grids with images (`OptimizedImage`), render the media
+  first in the card body (or keep `CardConfig.Description` concise enough to
+  stay single-line across sibling cards) so cover art aligns on one crisp
+  horizontal baseline across every column.
+- Keep hero action clusters to at most one primary and one secondary CTA (never
+  three stacked buttons on mobile), and keep `SegmentedLinks` labels short (1–2
+  words) so strips do not wrap into multi-row grids on phones.
 - Use realistic domain content; placeholder copy prevents credible hierarchy.
 
-Before finishing UI work, render the result near 390px and 1440px in light and
-dark schemes, inspect the actual pixels, identify the three weakest visible
-decisions, and revise them. Compilation and component compliance alone do not
-complete a UI task.
+Before finishing UI work, run `gofastr audit ui --dir .` (or MCP
+`browser_audit_ui` while `gofastr dev` is running) and fix every finding
+(horizontal overflow, desktop table clipping, mobile filter bloat, feedback
+layout shifts, sidebar scroll-out, small touch targets). Then render the result
+near 390px, 768px, and 1440px in light and dark schemes, inspect the actual
+pixels, identify the three weakest visible decisions, and revise them.
+Compilation and component compliance alone do not complete a UI task.
 
 **Before hand-rolling any markup or CSS**, check the catalog — the
 component you want almost certainly exists:

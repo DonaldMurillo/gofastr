@@ -1,0 +1,983 @@
+package analyzers_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
+)
+
+func runTreeContracts(t *testing.T, files map[string]string, cfg *contracts.Config) *contracts.Report {
+	t.Helper()
+	dir := t.TempDir()
+	for rel, content := range files {
+		full := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := files["go.mod"]; !ok {
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/testapp\n\ngo 1.26\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cfg == nil {
+		cfg = contracts.DefaultConfig()
+	}
+	pass, err := contracts.NewPass(dir, cfg)
+	if err != nil {
+		t.Fatalf("NewPass: %v", err)
+	}
+	rep, err := contracts.Run(pass, contracts.RunOptions{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	return rep
+}
+
+func hasDiagRule(rep *contracts.Report, ruleID string) bool {
+	for _, d := range rep.Diagnostics {
+		if d.RuleID == ruleID {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRecipesAndHygieneRulesDetectAndCleanPasses(t *testing.T) {
+	// 1. Dirty app exercising all 7 new rules.
+	dirty := runTreeContracts(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"fmt"
+	"html/template"
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App, r *router.Router) {
+	_ = template.New("home")
+	app.Entity("invoices", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "amount"}},
+	})
+	app.Entity("projects", entity.EntityConfig{
+		Scope: &entity.ScopeConfig{MultiTenant: true},
+	})
+	r.Get("/admin/users", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		http.SetCookie(w, &http.Cookie{Name: "session_token", Value: "abc", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+		_ = html.Div(html.DivConfig{Class: "modal-backdrop"})
+		fmt.Fprint(w, "<!doctype html><html><body>hi</body></html>")
+	})
+}
+`,
+	}, nil)
+
+	for _, want := range []string{
+		contracts.RuleMissingTests,
+		contracts.RuleTenantMisconfigured,
+		contracts.RuleUnguardedSensitiveGet,
+		contracts.RuleHandrolledHTMLPage,
+		contracts.RuleHandrolledAuth,
+		contracts.RuleHandrolledMiddleware,
+		contracts.RuleHandrolledUIPattern,
+	} {
+		if !hasDiagRule(dirty, want) {
+			t.Errorf("expected rule %s to fire on dirty app; got diagnostics: %+v", want, dirty.Diagnostics)
+		}
+	}
+
+	// 2. Clean idiomatic GoFastr app: none of the 7 new rules fire.
+	clean := runTreeContracts(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/routegroup"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+)
+
+func setup(app *framework.App, authMgr *auth.Manager) {
+	app.Use(auth.SessionMiddleware(authMgr))
+	app.Use(tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" }))
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+	admin := app.Group("/admin", routegroup.WithAccess(access.RequireRole("admin")))
+	admin.Get("/users", func(w http.ResponseWriter, r *http.Request) {
+		_ = ui.PageHeader(ui.PageHeaderConfig{Title: "Users"})
+	})
+}
+`,
+		"main_test.go": `package main
+
+import (
+	"net/http"
+	"testing"
+)
+
+func TestAdminUsersRequiresAuth(t *testing.T) {
+	if http.StatusUnauthorized != 401 || http.StatusForbidden != 403 {
+		t.Fatal("impossible")
+	}
+}
+`,
+	}, nil)
+
+	for _, forbidden := range []string{
+		contracts.RuleMissingTests,
+		contracts.RuleTenantMisconfigured,
+		contracts.RuleUnguardedSensitiveGet,
+		contracts.RuleHandrolledHTMLPage,
+		contracts.RuleHandrolledAuth,
+		contracts.RuleHandrolledMiddleware,
+		contracts.RuleHandrolledUIPattern,
+	} {
+		if hasDiagRule(clean, forbidden) {
+			t.Errorf("false positive %s on clean idiomatic GoFastr app", forbidden)
+		}
+	}
+
+	// 3. Seamless movement between audit (advisory/info) and verify (error) via gofastr.settings.yml.
+	cfgYAML := `version: 1
+contracts:
+  rules:
+    GOFASTR2007: error
+    GOFASTR1905: advisory
+`
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/move\n\ngo 1.26\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "gofastr.settings.yml"), []byte(cfgYAML), 0o644)
+	cfg, err := contracts.LoadConfig(dir, "")
+	if err != nil {
+		t.Fatalf("LoadConfig with advisory/error overrides: %v", err)
+	}
+	rHTML, _ := contracts.LookupRule(contracts.RuleHandrolledHTMLPage)
+	if cfg.SeverityFor(rHTML) != contracts.SeverityError {
+		t.Fatalf("expected GOFASTR2007 promoted to error, got %s", cfg.SeverityFor(rHTML))
+	}
+	rTenant, _ := contracts.LookupRule(contracts.RuleTenantMisconfigured)
+	if cfg.SeverityFor(rTenant) != contracts.SeverityInfo {
+		t.Fatalf("expected GOFASTR1905 demoted to info/advisory, got %s", cfg.SeverityFor(rTenant))
+	}
+}
+
+func TestDomainHygieneRules(t *testing.T) {
+	bad := runTreeContracts(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"net/http"
+	"os"
+	"time"
+	"github.com/DonaldMurillo/gofastr/core/router"
+)
+
+func wire(r *router.Router) {
+	r.Post("/webhooks/stripe", handleStripe)
+	r.Get("/events", handleSSE)
+	r.Post("/upload", handleUpload)
+}
+
+func handleStripe(w http.ResponseWriter, req *http.Request) {
+	go func() { _ = time.NewTicker(time.Second) }()
+}
+
+func handleSSE(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+}
+
+func handleUpload(w http.ResponseWriter, req *http.Request) {
+	_, hdr, _ := req.FormFile("file")
+	_ = os.WriteFile(hdr.Filename, []byte("x"), 0o644)
+}
+`,
+		"main_test.go": `package main
+import "testing"
+func TestMain(t *testing.T) {}
+`,
+	}, nil)
+	for _, want := range []string{
+		contracts.RuleUnverifiedWebhook,
+		contracts.RuleHandrolledBackgroundJob,
+		contracts.RuleHandrolledSSE,
+		contracts.RuleHandrolledFileUpload,
+	} {
+		if !hasDiagRule(bad, want) {
+			t.Errorf("expected %s to fire on bad fixture, got %+v", want, bad.Diagnostics)
+		}
+	}
+
+	clean := runTreeContracts(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"crypto/hmac"
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/battery/queue"
+	"github.com/DonaldMurillo/gofastr/battery/storage"
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework/live"
+)
+
+var _ = hmac.Equal
+var _ = queue.New
+var _ = storage.PutOptions{}
+var _ = live.NewHub
+
+func wire(r *router.Router) {
+	r.Post("/webhooks/stripe", func(w http.ResponseWriter, req *http.Request) {})
+}
+`,
+		"main_test.go": `package main
+import "testing"
+func TestMain(t *testing.T) {}
+`,
+	}, nil)
+	for _, forbidden := range []string{
+		contracts.RuleUnverifiedWebhook,
+		contracts.RuleHandrolledBackgroundJob,
+		contracts.RuleHandrolledSSE,
+		contracts.RuleHandrolledFileUpload,
+	} {
+		if hasDiagRule(clean, forbidden) {
+			t.Errorf("false positive %s on clean idiomatic fixture", forbidden)
+		}
+	}
+}
+
+func TestCodeAuditPromoteDemoteAppliesToContractsVerify(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod": "module example.com/lanemove\n\ngo 1.26\n",
+		"gofastr.settings.yml": `version: 1
+code_audit:
+  promote:
+    - GOFASTR2007
+  demote:
+    - GOFASTR1905
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func wire(app *framework.App) {
+	app.Entity("invoices", entity.EntityConfig{
+		Scope: &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+
+func rawPage(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprint(w, "<!doctype html><html><body>raw</body></html>")
+}
+`,
+		"main_test.go": "package main\nimport \"testing\"\nfunc TestWire(t *testing.T) {}\n",
+	}
+	for rel, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cfg, err := contracts.LoadConfig(dir, "")
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	r2007, _ := contracts.LookupRule(contracts.RuleHandrolledHTMLPage)
+	if cfg.SeverityFor(r2007) != contracts.SeverityError {
+		t.Fatalf("expected GOFASTR2007 promoted to error via code_audit.promote, got %s", cfg.SeverityFor(r2007))
+	}
+	r1905, _ := contracts.LookupRule(contracts.RuleTenantMisconfigured)
+	if cfg.SeverityFor(r1905) != contracts.SeverityInfo {
+		t.Fatalf("expected GOFASTR1905 demoted to info via code_audit.demote, got %s", cfg.SeverityFor(r1905))
+	}
+
+	pass, err := contracts.NewPass(dir, cfg)
+	if err != nil {
+		t.Fatalf("NewPass: %v", err)
+	}
+	rep, err := contracts.Run(pass, contracts.RunOptions{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if rep.Passed() {
+		t.Fatalf("expected verify report to fail because GOFASTR2007 was promoted to error")
+	}
+	for _, d := range rep.Diagnostics {
+		if d.RuleID == contracts.RuleTenantMisconfigured && d.Severity >= contracts.SeverityError {
+			t.Fatalf("expected demoted GOFASTR1905 to be non-blocking info, got %s", d.Severity)
+		}
+	}
+}
+
+func TestTenantMiddlewareMustBeInstalledInServingApp(t *testing.T) {
+	discarded := runTreeContracts(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+func setup(app *framework.App) {
+	_ = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+		"main_test.go": "package main\nimport \"testing\"\nfunc TestUnauth(t *testing.T) { _ = 401 }\n",
+	}, nil)
+	if !hasDiagRule(discarded, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("expected GOFASTR1905 when tenant middleware return value is discarded")
+	}
+
+	unrelatedBin := runTreeContracts(t, map[string]string{
+		"cmd/other/main.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+func wireOther(app *framework.App) {
+	app.Use(tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" }))
+}
+`,
+		"cmd/api/main.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func wireAPI(app *framework.App) {
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+		"cmd/api/main_test.go": "package main\nimport \"testing\"\nfunc TestUnauth(t *testing.T) { _ = 401 }\n",
+	}, nil)
+	if !hasDiagRule(unrelatedBin, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("expected GOFASTR1905 when tenant middleware is mounted only in an unrelated binary")
+	}
+
+	varInstalled := runTreeContracts(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+func setup(app *framework.App) {
+	mw := tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+	app.Use(mw)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+		"main_test.go": "package main\nimport \"testing\"\nfunc TestUnauth(t *testing.T) { _ = 401 }\n",
+	}, nil)
+	if hasDiagRule(varInstalled, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("unexpected GOFASTR1905 when tenant middleware variable is installed via app.Use")
+	}
+}
+
+func TestTenantScopeVariableAndUnresolvedScope(t *testing.T) {
+	viaVar := runTreeContracts(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+func setup(app *framework.App) {
+	app.Use(tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" }))
+	scope := &entity.ScopeConfig{MultiTenant: true}
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  scope,
+	})
+}
+`,
+		"main_test.go": "package main\nimport \"testing\"\nfunc TestUnauth(t *testing.T) { _ = 401 }\n",
+	}, nil)
+	if hasDiagRule(viaVar, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("unexpected GOFASTR1905 for Scope variable with MultiTenant: true: %+v", viaVar.Diagnostics)
+	}
+
+	unresolved := runTreeContracts(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+func makeScope() *entity.ScopeConfig { return &entity.ScopeConfig{MultiTenant: true} }
+
+func setup(app *framework.App) {
+	app.Use(tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" }))
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  makeScope(),
+	})
+}
+`,
+		"main_test.go": "package main\nimport \"testing\"\nfunc TestUnauth(t *testing.T) { _ = 401 }\n",
+	}, nil)
+	if hasDiagRule(unresolved, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("unexpected GOFASTR1905 for unresolved scope helper: %+v", unresolved.Diagnostics)
+	}
+}
+
+func TestSensitiveScreenRequiresPolicy(t *testing.T) {
+	unguarded := runTreeContracts(t, map[string]string{
+		"screens.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/render"
+)
+
+func wireScreens(site *app.App) {
+	site.RegisterScreen(app.NewScreen("/admin/users", app.NewStaticComponent(render.Text("users"))), nil)
+}
+`,
+		"screens_test.go": "package main\nimport \"testing\"\nfunc TestScreens(t *testing.T) {}\n",
+	}, nil)
+	if !hasDiagRule(unguarded, contracts.RuleUnguardedSensitiveGet) {
+		t.Fatalf("expected GOFASTR1906 on /admin/users screen with empty policy chain")
+	}
+
+	guarded := runTreeContracts(t, map[string]string{
+		"screens.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/render"
+)
+
+func requireAdmin() app.Policy {
+	return app.PolicyFunc(func(ctx context.Context) app.Decision { return app.Decision{Kind: app.DecisionBlock, Status: 403} })
+}
+
+func wireScreens(site *app.App) {
+	site.RegisterScreen(app.NewScreen("/admin/users", app.NewStaticComponent(render.Text("users"))).WithPolicy(requireAdmin()), nil)
+	grp := app.NewScreenGroup("/billing", nil, requireAdmin())
+	grp.Screen(app.NewScreen("/billing/invoices", app.NewStaticComponent(render.Text("inv"))), nil)
+}
+`,
+		"screens_test.go": "package main\nimport \"testing\"\nfunc TestAdmin403(t *testing.T) { _ = 403 }\n",
+	}, nil)
+	if hasDiagRule(guarded, contracts.RuleUnguardedSensitiveGet) {
+		t.Fatalf("unexpected GOFASTR1906 on policy-guarded screens: %+v", guarded.Diagnostics)
+	}
+}
+
+func TestWebhookChecksIgnoreGroupTagAndInspectHandlerFile(t *testing.T) {
+	taggedUnsigned := runTreeContracts(t, map[string]string{
+		"routes.go": `package main
+
+import (
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/routegroup"
+)
+
+func wire(app *framework.App) {
+	hooks := app.Group("/webhooks", routegroup.WithOpenAPITag("hooks"))
+	hooks.Post("/stripe", handleStripe)
+}
+`,
+		"webhook.go": `package main
+
+import "net/http"
+
+func handleStripe(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusOK)
+}
+`,
+		"routes_test.go": "package main\nimport \"testing\"\nfunc TestHooks(t *testing.T) { _ = 401 }\n",
+	}, nil)
+	if !hasDiagRule(taggedUnsigned, contracts.RuleUnverifiedWebhook) {
+		t.Fatalf("expected GOFASTR1907 on unsigned webhook in group with OpenAPI tag")
+	}
+
+	splitVerified := runTreeContracts(t, map[string]string{
+		"routes.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core/router"
+)
+
+func wire(r *router.Router) {
+	r.Post("/webhooks/stripe", handleStripe)
+}
+`,
+		"webhook.go": `package main
+
+import (
+	"crypto/hmac"
+	"net/http"
+)
+
+func handleStripe(w http.ResponseWriter, r *http.Request) {
+	_ = hmac.Equal(nil, nil)
+	w.WriteHeader(http.StatusOK)
+}
+`,
+		"routes_test.go": "package main\nimport \"testing\"\nfunc TestHooks(t *testing.T) {}\n",
+	}, nil)
+	if hasDiagRule(splitVerified, contracts.RuleUnverifiedWebhook) {
+		t.Fatalf("unexpected GOFASTR1907 when handler file verifies HMAC: %+v", splitVerified.Diagnostics)
+	}
+}
+
+func TestTenantCheckSkipsOwnerScopedEntityWithOrgID(t *testing.T) {
+	rep := runTreeContracts(t, map[string]string{
+		"entities.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func wire(app *framework.App) {
+	app.Entity("memberships", entity.EntityConfig{
+		Fields: []entity.Field{
+			{Name: "user_id", Type: entity.FieldString},
+			{Name: "org_id", Type: entity.FieldString},
+		},
+		Scope: &entity.ScopeConfig{OwnerField: "user_id"},
+	})
+}
+`,
+		"entities_test.go": "package main\nimport \"testing\"\nfunc TestEntities(t *testing.T) {}\n",
+	}, nil)
+	if hasDiagRule(rep, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("unexpected GOFASTR1905 on owner-scoped entity with org_id foreign key: %+v", rep.Diagnostics)
+	}
+}
+
+func TestChainedScreenGroupPoliciesGuardScreens(t *testing.T) {
+	guarded := runTreeContracts(t, map[string]string{
+		"screens.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+)
+
+func wire(site *app.App, layout app.LayoutFunc, comp app.Component) {
+	admin := site.NewScreenGroup("/admin", layout, access.RequireRole("admin")).Standalone()
+	admin.Screen(app.NewScreen("/admin/users", comp))
+
+	sub := admin.SubGroup("/billing", layout).Standalone()
+	sub.Screen(app.NewScreen("/admin/billing", comp))
+
+	fluentSub := admin.Standalone().SubGroup("/audit", layout)
+	fluentSub.Screen(app.NewScreen("/admin/audit-log", comp))
+
+	inlineSub := site.NewScreenGroup("/admin", layout, access.RequireRole("admin")).Standalone().SubGroup("/keys", layout)
+	inlineSub.Screen(app.NewScreen("/admin/api-keys", comp))
+
+	admin.Standalone().Screen(app.NewScreen("/admin/tenants", comp))
+
+	site.NewScreenGroup("/settings", layout, access.RequireRole("admin")).Standalone().
+		Screen(app.NewScreen("/settings/profile", comp))
+}
+`,
+		"screens_test.go": "package main\nimport \"testing\"\nfunc TestScreens(t *testing.T) {}\n",
+	}, nil)
+	if hasDiagRule(guarded, contracts.RuleUnguardedSensitiveGet) {
+		t.Fatalf("unexpected GOFASTR1906 on chained policy screen groups: %+v", guarded.Diagnostics)
+	}
+
+	unguarded := runTreeContracts(t, map[string]string{
+		"screens.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+
+func wire(site *app.App, layout app.LayoutFunc, comp app.Component) {
+	admin := site.NewScreenGroup("/admin", layout, nil).Standalone()
+	admin.Screen(app.NewScreen("/admin/secrets", comp))
+}
+`,
+		"screens_test.go": "package main\nimport \"testing\"\nfunc TestScreens(t *testing.T) {}\n",
+	}, nil)
+	if !hasDiagRule(unguarded, contracts.RuleUnguardedSensitiveGet) {
+		t.Fatalf("expected GOFASTR1906 on chained screen group with nil policy, got: %+v", unguarded.Diagnostics)
+	}
+}
+
+func TestCustomIngestHandlerNameDoesNotSuppressWebhookCheck(t *testing.T) {
+	rep := runTreeContracts(t, map[string]string{
+		"webhooks.go": `package main
+
+import (
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/core/router"
+)
+
+func myIngestHandler(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusOK)
+}
+
+func wire(r *router.Router) {
+	r.Post("/webhooks/stripe", myIngestHandler)
+}
+`,
+		"webhooks_test.go": "package main\nimport \"testing\"\nfunc TestWebhooks(t *testing.T) {}\n",
+	}, nil)
+	if !hasDiagRule(rep, contracts.RuleUnverifiedWebhook) {
+		t.Fatalf("expected GOFASTR1907 on custom myIngestHandler without signature verification, got: %+v", rep.Diagnostics)
+	}
+}
+
+func TestTenantMiddlewareInstalledInAnotherFileSatisfiesMultiTenant(t *testing.T) {
+	entityFile := `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App) {
+	app.Use(tenantMW)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`
+	testFile := "package main\nimport \"testing\"\nfunc TestMain(t *testing.T) {}\n"
+
+	// 1. Package var initialized at declaration in middleware.go, installed in main.go.
+	crossFile := runTreeContracts(t, map[string]string{
+		"middleware.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var tenantMW = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+`,
+		"main.go":      entityFile,
+		"main_test.go": testFile,
+	}, nil)
+	if hasDiagRule(crossFile, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("unexpected GOFASTR1905 when package var tenantMW is installed in another file: %+v", crossFile.Diagnostics)
+	}
+
+	// 2. Package var assigned in init() in middleware.go, installed in main.go.
+	initAssigned := runTreeContracts(t, map[string]string{
+		"middleware.go": `package main
+
+import (
+	"context"
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var tenantMW func(http.Handler) http.Handler
+
+func init() {
+	tenantMW = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+}
+`,
+		"main.go":      entityFile,
+		"main_test.go": testFile,
+	}, nil)
+	if hasDiagRule(initAssigned, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("unexpected GOFASTR1905 when package var tenantMW assigned in init is installed in another file: %+v", initAssigned.Diagnostics)
+	}
+
+	// 3. Unused package var in middleware.go still fails GOFASTR1905.
+	unused := runTreeContracts(t, map[string]string{
+		"middleware.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var tenantMW = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+`,
+		"main.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App) {
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+		"main_test.go": testFile,
+	}, nil)
+	if !hasDiagRule(unused, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("expected GOFASTR1905 when package var tenantMW is never installed: %+v", unused.Diagnostics)
+	}
+
+	// 4. Function-local discarded variable in dead.go does not match unrelated local mw in main.go.
+	localShadow := runTreeContracts(t, map[string]string{
+		"dead.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+func dead() {
+	mw := tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+	_ = mw
+}
+`,
+		"main.go": `package main
+
+import (
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App, mw func(http.Handler) http.Handler) {
+	app.Use(mw)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+		"main_test.go": testFile,
+	}, nil)
+	if !hasDiagRule(localShadow, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("expected GOFASTR1905 when function-local discarded mw is shadowed by unrelated parameter in another file: %+v", localShadow.Diagnostics)
+	}
+
+	// 5. Package var tenantMW shadowed by parameter in another file still fails GOFASTR1905.
+	paramShadow := runTreeContracts(t, map[string]string{
+		"middleware.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var tenantMW = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+`,
+		"main.go": `package main
+
+import (
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App, tenantMW func(http.Handler) http.Handler) {
+	app.Use(tenantMW)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+		"main_test.go": testFile,
+	}, nil)
+	if !hasDiagRule(paramShadow, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("expected GOFASTR1905 when package var tenantMW is shadowed by a parameter in another file: %+v", paramShadow.Diagnostics)
+	}
+
+	// 6. Local := variable sharing name with unrelated package var still fails GOFASTR1905.
+	pkgNameCollision := runTreeContracts(t, map[string]string{
+		"dead.go": `package main
+
+import (
+	"context"
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var mw func(http.Handler) http.Handler
+
+func dead() {
+	mw := tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+	_ = mw
+}
+`,
+		"main.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App) {
+	app.Use(mw)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+		"main_test.go": testFile,
+	}, nil)
+	if !hasDiagRule(pkgNameCollision, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("expected GOFASTR1905 when local := shares name with unrelated package var mw: %+v", pkgNameCollision.Diagnostics)
+	}
+
+	// 7. Block-local shadow in an earlier nested block does not hide package var tenantMW later in the function.
+	blockScopedShadow := runTreeContracts(t, map[string]string{
+		"middleware.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var tenantMW = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+`,
+		"main.go": `package main
+
+import (
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App, debug bool, other func(http.Handler) http.Handler) {
+	if debug {
+		tenantMW := other
+		_ = tenantMW
+	}
+	app.Use(tenantMW)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+		"main_test.go": testFile,
+	}, nil)
+	if hasDiagRule(blockScopedShadow, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("unexpected GOFASTR1905 when nested block-local shadow precedes app.Use(tenantMW): %+v", blockScopedShadow.Diagnostics)
+	}
+
+	// 8. Package var overwritten with a non-tenant handler still triggers GOFASTR1905.
+	overwritten := runTreeContracts(t, map[string]string{
+		"middleware.go": `package main
+
+import (
+	"context"
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var tenantMW = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+
+func override(noop func(http.Handler) http.Handler) {
+	tenantMW = noop
+}
+`,
+		"main.go":      entityFile,
+		"main_test.go": testFile,
+	}, nil)
+	if !hasDiagRule(overwritten, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("expected GOFASTR1905 when package var tenantMW is overwritten with a non-tenant handler: %+v", overwritten.Diagnostics)
+	}
+}
+
+func TestHelperBuiltScreensRegisteredOnPolicyGroupAreNotFlagged(t *testing.T) {
+	rep := runTreeContracts(t, map[string]string{
+		"admin_screens.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+
+func usersScreen(comp app.Component) *app.Screen {
+	return app.NewScreen("/admin/users", comp)
+}
+
+var billingScreen = app.NewScreen("/admin/billing", nil)
+`,
+		"wire.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+)
+
+func wire(site *app.App, layout app.LayoutFunc, comp app.Component) {
+	admin := site.NewScreenGroup("/admin", layout, access.RequireRole("admin"))
+	admin.Screen(usersScreen(comp), nil)
+	admin.Screen(billingScreen, nil)
+}
+`,
+		"wire_test.go": "package main\nimport \"testing\"\nfunc TestWire(t *testing.T) {}\n",
+	}, nil)
+	if hasDiagRule(rep, contracts.RuleUnguardedSensitiveGet) {
+		t.Fatalf("unexpected GOFASTR1906 on helper-built/package-var screens registered on policy group: %+v", rep.Diagnostics)
+	}
+
+	directUnguarded := runTreeContracts(t, map[string]string{
+		"wire.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+
+func wire(site *app.App, comp app.Component) {
+	s := app.NewScreen("/admin/secrets", comp)
+	site.RegisterScreen(s, nil)
+}
+`,
+		"wire_test.go": "package main\nimport \"testing\"\nfunc TestWire(t *testing.T) {}\n",
+	}, nil)
+	if !hasDiagRule(directUnguarded, contracts.RuleUnguardedSensitiveGet) {
+		t.Fatalf("expected GOFASTR1906 on directly registered unguarded screen var: %+v", directUnguarded.Diagnostics)
+	}
+}

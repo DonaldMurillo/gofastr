@@ -70,3 +70,43 @@ func TestCardActionWithHrefPanics(t *testing.T) {
 	}()
 	ui.Card(ui.CardConfig{Heading: "Blog", Href: "/apps/blog", Action: ui.Link(ui.LinkConfig{Href: "/x", Text: "x"})})
 }
+
+func TestCardPreservesIntrinsicWidthInClusterAndStack(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	th := theme.Default()
+	var css strings.Builder
+	for _, e := range registry.All() {
+		css.WriteString(e.CSSFor(th))
+		css.WriteString("\n")
+	}
+	head := "<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
+	cluster := ui.Cluster(ui.ClusterConfig{}, ui.Card(ui.CardConfig{
+		ID:      "cluster-card",
+		Heading: "Billing overview",
+	}, render.Text("Manage invoices and payment methods.")))
+	stack := ui.Stack(ui.StackConfig{Align: ui.AlignStart}, ui.Card(ui.CardConfig{
+		ID:      "stack-card",
+		Heading: "Team seats",
+	}, render.Text("Invite collaborators to this workspace.")))
+	body := string(cluster) + string(stack)
+	srv := themeTestPageWithHead(t, head, body)
+	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(800, 600))
+	var got map[string]float64
+	probe := `(() => {
+		const cw = document.getElementById("cluster-card").getBoundingClientRect().width;
+		const sw = document.getElementById("stack-card").getBoundingClientRect().width;
+		return {clusterWidth: cw, stackWidth: sw};
+	})()`
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(probe, &got)); err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if got["clusterWidth"] < 150 {
+		t.Errorf("card inside ui.Cluster collapsed to %.1fpx; expected intrinsic content width", got["clusterWidth"])
+	}
+	if got["stackWidth"] < 150 {
+		t.Errorf("card inside AlignStart ui.Stack collapsed to %.1fpx; expected intrinsic content width", got["stackWidth"])
+	}
+}

@@ -31,7 +31,7 @@ func init() {
 
 // bridgeOwn are the tools the bridge has with or without an app.
 var bridgeOwn = []string{
-	"browser_act", "browser_audit", "browser_eval", "browser_open", "browser_page", "browser_screenshot", "dev_call", "dev_output", "dev_restart", "dev_status",
+	"browser_act", "browser_audit", "browser_audit_ui", "browser_eval", "browser_open", "browser_page", "browser_screenshot", "browser_taste_profile", "dev_call", "dev_output", "dev_recipes", "dev_restart", "dev_status", "dev_verify",
 }
 
 // bridgeClient speaks the stdio protocol to a bridge.
@@ -592,5 +592,33 @@ func TestBridgeRemovesAKilledCommandsProfile(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the profile a killed command left is still there")
 		}
+	}
+}
+
+func TestDevVerifyResolvesProjectRootFromDevStateDir(t *testing.T) {
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "go.mod"), []byte("module example.com/devverify\n\ngo 1.26\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "main_test.go"), []byte("package main\nimport \"testing\"\nfunc TestMain(t *testing.T) {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := newDevBridge(devstate.Dir(project), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.projectRoot(); got != filepath.Clean(project) {
+		t.Fatalf("projectRoot() = %q, want %q (devstate.Dir=%q)", got, project, devstate.Dir(project))
+	}
+	ans, err := b.verifyCode(context.Background(), map[string]any{})
+	if err != nil {
+		t.Fatalf("dev_verify failed when initialized from devstate.Dir(project): %v", err)
+	}
+	if ans == nil {
+		t.Fatal("dev_verify returned nil answer")
 	}
 }

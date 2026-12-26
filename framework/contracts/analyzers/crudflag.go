@@ -13,8 +13,111 @@ import (
 type configSite struct {
 	pass    *contracts.Pass
 	file    string
+	pkg     string
+	fileAST *ast.File
 	decl    ast.Decl
 	aliases map[string]string
+}
+
+func (s configSite) scopeLit(e ast.Expr) (*ast.CompositeLit, bool) {
+	if lit := compositeOf(e); lit != nil {
+		return lit, false
+	}
+	if isNil(e) {
+		return nil, false
+	}
+	id, ok := unparen(e).(*ast.Ident)
+	if !ok {
+		return nil, true
+	}
+	if lit, resolved := findUniqueCompositeBinding(s.decl, id.Name); resolved {
+		return lit, false
+	}
+	if s.fileAST != nil {
+		if lit, resolved := findUniqueFileCompositeBinding(s.fileAST, id.Name); resolved {
+			return lit, false
+		}
+	}
+	return nil, true
+}
+
+func findUniqueCompositeBinding(root ast.Node, name string) (*ast.CompositeLit, bool) {
+	var found *ast.CompositeLit
+	count := 0
+	unread := false
+	ast.Inspect(root, func(n ast.Node) bool {
+		if unread {
+			return false
+		}
+		switch v := n.(type) {
+		case *ast.AssignStmt:
+			if lit, hit, bad := matchAssignComposite(v, name); hit {
+				count++
+				found = lit
+				unread = bad
+			}
+		case *ast.ValueSpec:
+			if lit, hit, bad := matchValueSpecComposite(v, name); hit {
+				count++
+				found = lit
+				unread = bad
+			}
+		}
+		return true
+	})
+	return found, !unread && count == 1 && found != nil
+}
+
+func findUniqueFileCompositeBinding(file *ast.File, name string) (*ast.CompositeLit, bool) {
+	var found *ast.CompositeLit
+	count := 0
+	unread := false
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			if lit, hit, bad := matchValueSpecComposite(vs, name); hit {
+				count++
+				found = lit
+				unread = bad
+			}
+		}
+	}
+	return found, !unread && count == 1 && found != nil && !ast.IsExported(name)
+}
+
+func matchAssignComposite(a *ast.AssignStmt, name string) (*ast.CompositeLit, bool, bool) {
+	for i, lhs := range a.Lhs {
+		if !isIdentNamed(lhs, name) {
+			continue
+		}
+		if i >= len(a.Rhs) {
+			return nil, true, true
+		}
+		lit := compositeOf(a.Rhs[i])
+		return lit, true, lit == nil
+	}
+	return nil, false, false
+}
+
+func matchValueSpecComposite(vs *ast.ValueSpec, name string) (*ast.CompositeLit, bool, bool) {
+	for i, id := range vs.Names {
+		if id.Name != name {
+			continue
+		}
+		if i >= len(vs.Values) {
+			return nil, true, true
+		}
+		lit := compositeOf(vs.Values[i])
+		return lit, true, lit == nil
+	}
+	return nil, false, false
 }
 
 // crud reads an Exposure's CRUD value. known is false when source does not

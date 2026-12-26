@@ -22,12 +22,14 @@ const FileName = "gofastr.settings.yml"
 
 var sections = map[string]bool{
 	"version":    true,
+	"code_audit": true,
 	"codegen":    true,
 	"contracts":  true,
 	"endpoints":  true,
 	"isolation":  true,
 	"plugins":    true,
 	"primitives": true,
+	"ui_audit":   true,
 	"unmounted":  true,
 }
 

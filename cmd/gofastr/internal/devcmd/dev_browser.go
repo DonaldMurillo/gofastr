@@ -10,8 +10,10 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/devbrowser"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
+	"github.com/DonaldMurillo/gofastr/internal/auditgguf"
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
 	"github.com/DonaldMurillo/gofastr/internal/samepath"
+	"github.com/DonaldMurillo/gofastr/internal/uiaudit"
 )
 
 const (
@@ -101,6 +103,26 @@ func (b *devBridge) browserTools() []bridgeTool {
 			schema:      object(nil, map[string]any{}),
 			handler:     b.onPage("browser_audit", b.browserAudit),
 			effect:      movesBrowser,
+		},
+		{
+			name:        "browser_taste_profile",
+			description: "Read the project's active Taste Profile (density, preferred UI recipes, patterns to avoid, and target aesthetic metric bands) BEFORE writing UI code so generated screens match the team's craft standard.",
+			schema: object(nil, map[string]any{
+				"profile": field("string", "Optional preset name (default-product, swiss-editorial, dense-terminal, warm-tactile, brutal) or YAML file path to inspect instead of the project default."),
+			}),
+			handler: b.browserTasteProfile,
+		},
+		{
+			name:        "browser_audit_ui",
+			description: "Run GoFastr's 3-tier UI/UX layout and advisory taste auditor (horizontal overflow, layout shift on feedback, sidebar scroll-out, visual hierarchy, orphan wraps, Tier 0.5/1a taste scoring, local S1) on one page or every discovered app page.",
+			schema: object(nil, map[string]any{
+				"path":          field("string", "Optional single route starting with /. Omit to audit all pages discovered via app_pages."),
+				"as":            field("string", "Optional dev user email or id to sign in as via dev_session before auditing."),
+				"a11y":          field("boolean", "Also include axe-core accessibility violations."),
+				"taste_profile": field("string", "Optional Taste Profile preset or YAML path overriding the project default."),
+			}),
+			handler: b.browserAuditUI,
+			effect:  movesBrowser,
 		},
 	}
 }
@@ -277,4 +299,78 @@ func (b *devBridge) browserAudit(ctx context.Context, _ map[string]any) (any, er
 		return nil, err
 	}
 	return map[string]any{"violations": found, "count": len(found)}, nil
+}
+
+func (b *devBridge) browserTasteProfile(_ context.Context, params map[string]any) (any, error) {
+	var spec string
+	if err := devstate.Arg(params, "profile", &spec); err != nil {
+		return nil, err
+	}
+	root := b.projectRoot()
+	rs, _, err := uiaudit.LoadRuleSetFromProject(root)
+	if err != nil {
+		return nil, err
+	}
+	profile, source, err := uiaudit.ResolveTasteProfile(spec, root, rs)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"source":          source,
+		"profile":         profile,
+		"builtin_presets": uiaudit.BuiltinTasteProfileNames(),
+	}, nil
+}
+
+func (b *devBridge) browserAuditUI(ctx context.Context, params map[string]any) (any, error) {
+	var path, as, tasteProfile string
+	var includeA11y bool
+	if err := errors.Join(
+		devstate.Arg(params, "path", &path),
+		devstate.Arg(params, "as", &as),
+		devstate.Arg(params, "a11y", &includeA11y),
+		devstate.Arg(params, "taste_profile", &tasteProfile),
+	); err != nil {
+		return nil, err
+	}
+	if path != "" && !samepath.SameOrigin(path) {
+		return nil, errors.New("path must start with a single / and hold no backslash: the browser opens only this app")
+	}
+	s, _, ok := b.settled(ctx, 0)
+	if !ok {
+		return b.appDown("browser_audit_ui")
+	}
+	if err := reachable(s.Addr); err != nil {
+		return nil, err
+	}
+	var pages []string
+	if path != "" {
+		pages = []string{path}
+	}
+	var localNeural uiaudit.NeuralAuditor
+	if mp := auditgguf.ResolveModelPath("auto"); mp != "" {
+		localNeural = auditgguf.NewLazyAuditor(mp)
+	}
+	root := b.projectRoot()
+	ruleSet, _, err := uiaudit.LoadRuleSetFromProject(root)
+	if err != nil {
+		return nil, err
+	}
+	graph, err := uiaudit.Run(ctx, uiaudit.RunConfig{
+		Introspection: uiaudit.IntrospectionOptions{
+			BaseURL:    devstate.URL(s.Addr),
+			ProjectDir: root,
+			MCPKey:     devstate.Proof(b.dir, s.AppPID),
+			AsUser:     as,
+			Pages:      pages,
+		},
+		IncludeA11y:      includeA11y,
+		LocalNeural:      localNeural,
+		RuleSet:          ruleSet,
+		TasteProfileSpec: tasteProfile,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return devstate.Answer(graph, devstate.Section{Title: "report", Text: uiaudit.FormatReport(graph)})
 }
