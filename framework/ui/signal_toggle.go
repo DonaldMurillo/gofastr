@@ -6,13 +6,13 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
-var signalToggleStyle = registry.RegisterStyle("fui-toggle", signalToggleCSS)
+var signalToggleStyle = lazyStyle{name: "fui-toggle", fn: signalToggleCSS}
 
 func signalToggleCSS(t style.Theme) string {
 	return staticCSS("signalToggle.css") +

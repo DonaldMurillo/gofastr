@@ -1,14 +1,21 @@
 package headless
 
 import (
+	"sync"
+
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
-
-var sortabledragJS = behaviorsFS.MustString("sortabledrag.js")
 
 // SortableDragBehaviorName is the runtime module that drags a sortable row by its grip.
 const SortableDragBehaviorName = "headless-sortabledrag"
 
-var _ = uiregistry.RegisterBehavior(SortableDragBehaviorName, sortabledragJS,
-	uiregistry.Markers("[data-hui-sortable]"),
-	uiregistry.Requires(SortableListBehaviorName))
+var ensureSortableDragBehaviorOnce sync.Once
+
+func ensureSortableDragBehavior() {
+	ensureSortableListBehavior()
+	registerLazyBehavior(&ensureSortableDragBehaviorOnce, func() {
+		_ = uiregistry.RegisterBehavior(SortableDragBehaviorName, behaviorsFS.MustString("sortabledrag.js"),
+			uiregistry.Markers("[data-hui-sortable]"),
+			uiregistry.Requires(SortableListBehaviorName))
+	})
+}

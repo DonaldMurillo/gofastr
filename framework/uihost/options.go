@@ -268,5 +268,7 @@ func WithStaticDir(dir string) Option {
 func WithPublicLLMMD() Option {
 	return func(ds *UIHost) {
 		ds.llmMDPublic = true
+		ds.mountLLMMDFn = ds.mountPageLLMMD
+		ds.serveDynLLMMDFn = ds.serveDynamicPageLLMMD
 	}
 }

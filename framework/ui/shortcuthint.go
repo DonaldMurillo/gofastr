@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -240,7 +240,7 @@ func humanizeChord(ctx context.Context, parts []chordPart) string {
 	return strings.Join(out, "-")
 }
 
-var shortcutHintStyle = registry.RegisterStyle("ui-shortcut-hint", shortcutHintCSS)
+var shortcutHintStyle = lazyStyle{name: "ui-shortcut-hint", fn: shortcutHintCSS}
 
 func shortcutHintCSS(_ style.Theme) string {
 	return staticCSS("shortcutHint.css")

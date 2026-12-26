@@ -1,13 +1,19 @@
 package headless
 
 import (
+	"sync"
+
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
-
-var tabsJS = behaviorsFS.MustString("tabs.js")
 
 // TabsBehaviorName is the module that binds the tab strips' keyboard contract.
 const TabsBehaviorName = "headless-tabs"
 
-var _ = uiregistry.RegisterBehavior(TabsBehaviorName, tabsJS,
-	uiregistry.Markers("[data-hui-tabs]"))
+var ensureTabsBehaviorOnce sync.Once
+
+func ensureTabsBehavior() {
+	registerLazyBehavior(&ensureTabsBehaviorOnce, func() {
+		_ = uiregistry.RegisterBehavior(TabsBehaviorName, behaviorsFS.MustString("tabs.js"),
+			uiregistry.Markers("[data-hui-tabs]"))
+	})
+}

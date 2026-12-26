@@ -2,7 +2,7 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -51,7 +51,7 @@ func Progress(cfg ProgressConfig) render.HTML {
 	return progressStyle.WrapHTML(out)
 }
 
-var progressStyle = registry.RegisterStyle("ui-progress", progressCSS)
+var progressStyle = lazyStyle{name: "ui-progress", fn: progressCSS}
 
 func progressCSS(_ style.Theme) string {
 	return staticCSS("progress.css")

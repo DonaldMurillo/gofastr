@@ -3,7 +3,6 @@ package livehub
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -11,7 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
-var errValueShape = errors.New("value breaks a bound")
+const errValueShape sentinelError = "value breaks a bound"
 
 func forbiddenKey(k string) bool {
 	return k == "__proto__" || k == "constructor" || k == "prototype"

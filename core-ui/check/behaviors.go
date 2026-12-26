@@ -105,8 +105,11 @@ func behaviorSourcesInFile(fset *token.FileSet, path string, raw []byte) ([]stri
 }
 
 func resolveBehaviorCallFiles(fset *token.FileSet, path string, call *ast.CallExpr, embeds map[string][]string, tarLookups map[string]string) ([]string, error) {
-	ident := sourceIdent(call.Args[1])
 	pos := fset.Position(call.Pos())
+	if entry, ok := mustStringArg(call.Args[1]); ok {
+		return resolveTarBehaviorFile(pos, filepath.Dir(path), "MustString", entry)
+	}
+	ident := sourceIdent(call.Args[1])
 	if ident == "" {
 		return nil, fmt.Errorf("registered behaviour at %s: the source is not a variable this file embeds, so no lint can read it", pos)
 	}

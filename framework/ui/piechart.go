@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -188,7 +188,7 @@ func pieFullCircle(cx, cy, r float64, sweep int) string {
 	return "M" + top + arc + ftoa(cx) + "," + ftoa(cy+r) + arc + top + " Z"
 }
 
-var pieChartStyle = registry.RegisterStyle("ui-pie-chart", pieChartCSS)
+var pieChartStyle = lazyStyle{name: "ui-pie-chart", fn: pieChartCSS}
 
 func pieChartCSS(_ style.Theme) string {
 	return staticCSS("pieChart.css")

@@ -2,7 +2,7 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -60,7 +60,7 @@ func TerminalOK(s string) render.HTML {
 	return html.Span(html.TextConfig{Class: "fui-terminal-block__ok"}, render.Text(s))
 }
 
-var terminalBlockStyle = registry.RegisterStyle("ui-terminal-block", terminalBlockCSS)
+var terminalBlockStyle = lazyStyle{name: "ui-terminal-block", fn: terminalBlockCSS}
 
 func terminalBlockCSS(_ style.Theme) string {
 	return staticCSS("terminalBlock.css")

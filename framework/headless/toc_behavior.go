@@ -1,14 +1,21 @@
 package headless
 
 import (
+	"sync"
+
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
-
-var tocJS = behaviorsFS.MustString("toc.js")
 
 // TOCBehaviorName is the module that marks the table of contents' active entry.
 const TOCBehaviorName = "headless-toc"
 
-var _ = uiregistry.RegisterBehavior(TOCBehaviorName, tocJS,
-	uiregistry.Markers("[data-hui-toc]"),
-	uiregistry.Requires(RailBehaviorName))
+var ensureTOCBehaviorOnce sync.Once
+
+func ensureTOCBehavior() {
+	ensureRailBehavior()
+	registerLazyBehavior(&ensureTOCBehaviorOnce, func() {
+		_ = uiregistry.RegisterBehavior(TOCBehaviorName, behaviorsFS.MustString("toc.js"),
+			uiregistry.Markers("[data-hui-toc]"),
+			uiregistry.Requires(RailBehaviorName))
+	})
+}

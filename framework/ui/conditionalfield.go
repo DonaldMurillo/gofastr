@@ -2,7 +2,7 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -47,11 +47,11 @@ func ConditionalField(cfg ConditionalFieldConfig) render.HTML {
 			Values:     cfg.WhenValues,
 			ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs, "hidden", "aria-hidden"),
 		},
-		withRootClass(whenClasses, cfg.Class),
+		withRootClass(whenClasses.get(), cfg.Class),
 		cfg.Children...))
 }
 
-var conditionalFieldStyle = registry.RegisterStyle("ui-conditional-field", conditionalFieldCSS)
+var conditionalFieldStyle = lazyStyle{name: "ui-conditional-field", fn: conditionalFieldCSS}
 
 func conditionalFieldCSS(_ style.Theme) string {
 	return staticCSS("conditionalField.css")

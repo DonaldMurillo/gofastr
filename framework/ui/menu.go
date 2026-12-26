@@ -5,7 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -105,7 +105,7 @@ type MenuConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var menuStyle = registry.RegisterStyle("ui-menu", menuCSS)
+var menuStyle = lazyStyle{name: "ui-menu", fn: menuCSS}
 
 // Menu renders a trigger and its role=menu panel through headless.Menu.
 func Menu(cfg MenuConfig) render.HTML {

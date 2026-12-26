@@ -2,7 +2,7 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -97,7 +97,7 @@ func TabNav(cfg TabNavConfig) render.HTML {
 	))
 }
 
-var tabNavStyle = registry.RegisterStyle("ui-tab-nav", tabNavCSS)
+var tabNavStyle = lazyStyle{name: "ui-tab-nav", fn: tabNavCSS}
 
 func tabNavCSS(_ style.Theme) string {
 	return staticCSS("tabNav.css")

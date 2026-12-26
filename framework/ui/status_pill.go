@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -74,7 +74,7 @@ func StatusPill(cfg StatusPillConfig) render.HTML {
 		html.Span(html.TextConfig{Class: cls, ID: cfg.ID, ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs)}, children...))
 }
 
-var statusPillStyle = registry.RegisterStyle("ui-status-pill", statusPillCSS)
+var statusPillStyle = lazyStyle{name: "ui-status-pill", fn: statusPillCSS}
 
 func statusPillCSS(_ style.Theme) string {
 	return staticCSS("statusPill.css")

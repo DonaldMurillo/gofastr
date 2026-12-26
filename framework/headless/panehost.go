@@ -37,6 +37,7 @@ type PaneHostProps struct {
 
 // PaneHost renders the shell.
 func PaneHost(p PaneHostProps, s Classes) render.HTML {
+	ensurePaneHostBehavior()
 	if p.Primary == "" {
 		panic("headless: PaneHost requires Primary — the host is the primary pane's frame; without it there is no host")
 	}
@@ -74,7 +75,7 @@ func PaneHost(p PaneHostProps, s Classes) render.HTML {
 		primaryOwn["class"] = cls
 	}
 	children := []render.HTML{b.El("div", PartPane, primaryOwn, p.Primary)}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	if p.Secondary != "" {
 		children = append(children, paneHostSlot(b, "secondary", w.PaneSecondary, p.SecondaryLabel, secondaryOpen, p.Secondary))
 	}

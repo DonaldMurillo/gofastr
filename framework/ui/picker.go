@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -86,7 +86,7 @@ func Picker(cfg PickerConfig) render.HTML {
 			Control:     &c,
 			EmptyText:   cfg.EmptyText,
 			ExtraAttrs:  headless.Safe(cfg.ExtraAttrs),
-			Strings:     StringsFor(ctx),
+			Strings:     stringsForReadOnly(ctx),
 		}, classes))
 		box = headless.Own(comboboxStyle.WrapHTML(render.Tag("div", map[string]string{"class": "fui-combobox fui-combobox--fill"}, box)))
 		if cfg.Action == "" {
@@ -101,7 +101,7 @@ func Picker(cfg PickerConfig) render.HTML {
 		Error:    cfg.Error,
 		Required: cfg.Required,
 		Parts:    rootClassParts(cfg.Class),
-	}, fieldClasses, control))
+	}, fieldClasses.get(), control))
 }
 
 // PickerRows renders a picker endpoint's answer for the picker whose ID
@@ -125,7 +125,7 @@ func pickerOptions(opts []PickerOption, more string) []headless.ComboboxOption {
 	return out
 }
 
-var pickerStyle = registry.RegisterStyle("ui-picker", pickerCSS)
+var pickerStyle = lazyStyle{name: "ui-picker", fn: pickerCSS}
 
 func pickerCSS(_ style.Theme) string {
 	return `.fui-picker {

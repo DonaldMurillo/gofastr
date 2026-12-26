@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -78,18 +78,68 @@ func OptimisticAction(cfg OptimisticActionConfig) render.HTML {
 		ID:           cfg.ID,
 		ExtraAttrs:   headless.Safe(cfg.ExtraAttrs, "type", "data-state"),
 		Parts:        parts,
-		Strings:      StringsFor(ctx),
-	}, optimisticActionClasses))
+		Strings:      stringsForReadOnly(ctx),
+	}, optimisticActionClasses.get()))
 }
 
-var optimisticActionClasses = headless.Classes{
-	headless.PartRoot:           "fui-button",
-	headless.PartActionIdle:     "fui-optimistic-action__label",
-	headless.PartActionDone:     "fui-optimistic-action__label",
-	headless.PartIcon:           "fui-optimistic-action__icon",
-	headless.PartVisuallyHidden: "fui-visually-hidden",
-}
+var optimisticActionClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:           "fui-button",
+		headless.PartActionIdle:     "fui-optimistic-action__label",
+		headless.PartActionDone:     "fui-optimistic-action__label",
+		headless.PartIcon:           "fui-optimistic-action__icon",
+		headless.PartVisuallyHidden: "fui-visually-hidden",
+	}
+}}
 
-var optimisticActionStyle = registry.RegisterStyle("ui-optimistic-action", func(_ style.Theme) string {
-	return staticCSS("ui_optimistic_action.css")
-})
+var optimisticActionStyle = lazyStyle{name: "ui-optimistic-action", fn: func(_ style.Theme) string {
+	return `[data-cui-comp="ui-optimistic-action"] {
+  /* Inherits .fui-button base; override only what the optimistic flip needs. */
+  position: relative;
+  min-inline-size: var(--cui-action-min-w, auto);
+  transition: background-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+[data-cui-comp="ui-optimistic-action"] .fui-optimistic-action__label:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm, 4px);
+}
+[data-cui-comp="ui-optimistic-action"] .fui-optimistic-action__icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+/* Committed state — the soft secondary surface marks "done" without a
+   status color: success is for outcomes, not for a pressed control. */
+[data-cui-comp="ui-optimistic-action"][data-state="committed"],
+[data-cui-comp="ui-optimistic-action"][data-state="committed"]:hover {
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text, #09090B);
+  border-color: var(--color-border, #E4E4E7);
+}
+/* Pending state — same look as committed (optimistic) plus a subtle
+   busy cursor while the RPC is in flight. */
+[data-cui-comp="ui-optimistic-action"][data-state="pending"] {
+  cursor: progress;
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text, #09090B);
+  border-color: var(--color-border, #E4E4E7);
+}
+/* Roll-back animation: a tiny shake when the server rejects the
+   action. Pure CSS, respects prefers-reduced-motion. */
+[data-cui-comp="ui-optimistic-action"][data-state="error"] {
+  transition: none;
+  animation: ui-optimistic-action-shake var(--duration-slow, 400ms) var(--easing-ease-in-out, ease-in-out);
+}
+@keyframes ui-optimistic-action-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-4px); }
+  40% { transform: translateX(4px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-cui-comp="ui-optimistic-action"][data-state="error"] { animation: none; }
+}
+`
+}}

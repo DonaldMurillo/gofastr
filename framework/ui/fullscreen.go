@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -34,18 +34,20 @@ type FullscreenConfig struct {
 	Ctx        context.Context
 }
 
-var fullscreenClasses = headless.Classes{
-	headless.PartRoot:                "fui-fullscreen",
-	headless.PartFullscreenBar:       "fui-fullscreen__bar",
-	headless.PartFullscreenTrigger:   buttonClassTokens(ButtonSecondary, ButtonSizeSmall) + " fui-fullscreen__trigger",
-	headless.PartFullscreenSlot:      "fui-fullscreen__slot",
-	headless.PartFullscreenContent:   "fui-fullscreen__content",
-	headless.PartFullscreenDialog:    "fui-fullscreen__dialog",
-	headless.PartFullscreenDialogBar: "fui-fullscreen__dialog-bar",
-	headless.PartFullscreenTitle:     "fui-fullscreen__title",
-	headless.PartFullscreenClose:     buttonClassTokens(ButtonGhost, ButtonSizeSmall) + " fui-fullscreen__close",
-	headless.PartFullscreenBody:      "fui-fullscreen__body",
-}
+var fullscreenClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:                "fui-fullscreen",
+		headless.PartFullscreenBar:       "fui-fullscreen__bar",
+		headless.PartFullscreenTrigger:   buttonClassTokens(ButtonSecondary, ButtonSizeSmall) + " fui-fullscreen__trigger",
+		headless.PartFullscreenSlot:      "fui-fullscreen__slot",
+		headless.PartFullscreenContent:   "fui-fullscreen__content",
+		headless.PartFullscreenDialog:    "fui-fullscreen__dialog",
+		headless.PartFullscreenDialogBar: "fui-fullscreen__dialog-bar",
+		headless.PartFullscreenTitle:     "fui-fullscreen__title",
+		headless.PartFullscreenClose:     buttonClassTokens(ButtonGhost, ButtonSizeSmall) + " fui-fullscreen__close",
+		headless.PartFullscreenBody:      "fui-fullscreen__body",
+	}
+}}
 
 // Fullscreen wraps content with an "Open fullscreen" trigger that moves the
 // live DOM subtree into a full-viewport top-layer <dialog> and restores it
@@ -55,7 +57,7 @@ func Fullscreen(cfg FullscreenConfig, children ...render.HTML) render.HTML {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	w := StringsFor(ctx)
+	w := stringsForReadOnly(ctx)
 	openLabel := cfg.TriggerLabel
 	if openLabel == "" {
 		openLabel = w.FullscreenOpen
@@ -93,10 +95,10 @@ func Fullscreen(cfg FullscreenConfig, children ...render.HTML) render.HTML {
 		ExtraAttrs:     headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:          rootClassParts(cls),
 		Strings:        w,
-	}, fullscreenClasses, children...)))
+	}, fullscreenClasses.get(), children...)))
 }
 
-var fullscreenStyle = registry.RegisterStyle("ui-fullscreen", fullscreenCSS)
+var fullscreenStyle = lazyStyle{name: "ui-fullscreen", fn: fullscreenCSS}
 
 func fullscreenCSS(_ style.Theme) string {
 	return staticCSS("fullscreen.css")

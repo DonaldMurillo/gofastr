@@ -4,10 +4,11 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
+	"github.com/DonaldMurillo/gofastr/internal/searchmode"
 )
 
 // Crumb is one step in the breadcrumb trail.
@@ -41,6 +42,9 @@ type BreadcrumbsConfig struct {
 
 // Breadcrumbs renders the trail: Items, then the variadic crumbs.
 func Breadcrumbs(cfg BreadcrumbsConfig, crumbs ...Crumb) render.HTML {
+	if searchmode.ContentOnly(cfg.Ctx) {
+		return ""
+	}
 	items := make([]headless.Breadcrumb, 0, len(cfg.Items)+len(crumbs))
 	for _, c := range cfg.Items {
 		items = append(items, headless.Breadcrumb{Text: c.Text, Href: c.Href, Current: c.Current})
@@ -66,12 +70,12 @@ func Breadcrumbs(cfg BreadcrumbsConfig, crumbs ...Crumb) render.HTML {
 		SeparatorsInCSS: true,
 		ID:              cfg.ID,
 		ExtraAttrs:      headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-label"),
-		Strings:         StringsFor(cfg.Ctx),
+		Strings:         stringsForReadOnly(cfg.Ctx),
 	}, classes)
 	return breadcrumbsStyle.WrapHTML(nav)
 }
 
-var breadcrumbsStyle = registry.RegisterStyle("ui-breadcrumbs", breadcrumbsCSS)
+var breadcrumbsStyle = lazyStyle{name: "ui-breadcrumbs", fn: breadcrumbsCSS}
 
 func breadcrumbsCSS(_ style.Theme) string {
 	return staticCSS("breadcrumbs.css") + compactBreadcrumbsCSS

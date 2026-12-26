@@ -3,7 +3,6 @@ package ownstyle
 import (
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -13,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/fuzzy"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // Severity grades a Diagnostic.
@@ -170,7 +170,7 @@ func buildValueIndex(tokens map[string]string) map[string][]string {
 	return out
 }
 
-var reNumberLiteral = regexp.MustCompile(`^([+-]?)(\d*\.?\d+)([a-z%]*)$`)
+var reNumberLiteral = lazyre.Pattern{Expr: `^([+-]?)(\d*\.?\d+)([a-z%]*)$`}
 
 func normalizeNumber(v string) string {
 	m := reNumberLiteral.FindStringSubmatch(v)
@@ -400,7 +400,7 @@ func isComparisonDelim(t Token) bool {
 	return t.Type == TokenDelim && (t.Text == "<" || t.Text == ">" || t.Text == "=")
 }
 
-var reWidth = regexp.MustCompile(`^(\d*\.?\d+)(px|rem|em)$`)
+var reWidth = lazyre.Pattern{Expr: `^(\d*\.?\d+)(px|rem|em)$`}
 
 func widthToPx(raw string) (float64, string, bool) {
 	m := reWidth.FindStringSubmatch(raw)
@@ -800,7 +800,7 @@ func (c *checker) checkHardcodedValue(d *Decl) {
 
 func (c *checker) report(d Diagnostic) { c.out = append(c.out, d) }
 
-var reLengthOrTime = regexp.MustCompile(`^(\d*\.?\d+)(px|rem|ms|s)$`)
+var reLengthOrTime = lazyre.Pattern{Expr: `^(\d*\.?\d+)(px|rem|ms|s)$`}
 
 // SameScaleValue reports whether two CSS literals denote the same length or
 // time.

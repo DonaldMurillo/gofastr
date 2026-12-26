@@ -30,13 +30,13 @@ func TestKitTypography(t *testing.T) {
 	th := theme.Default()
 	for _, c := range []struct {
 		name  string
-		style *registry.Style
+		style *lazyStyle
 		want  []string
 	}{
-		{"hero", heroStyle, []string{"text-wrap: balance", "calc(var(--text-2xl, 1.5rem) + 3vw)", "calc(var(--text-sm, 0.875rem) + 0.6vw)"}},
-		{"page header", pageHeaderStyle, []string{"text-wrap:balance"}},
-		{"card heading", cardStyle, []string{"text-wrap: balance"}},
-		{"inline code", inlineCodeStyle, []string{"@supports (font-size-adjust: 0.5)", "font-size-adjust: 0.5"}},
+		{"hero", &heroStyle, []string{"text-wrap: balance", "calc(var(--text-2xl, 1.5rem) + 3vw)", "calc(var(--text-sm, 0.875rem) + 0.6vw)"}},
+		{"page header", &pageHeaderStyle, []string{"text-wrap:balance"}},
+		{"card heading", &cardStyle, []string{"text-wrap: balance"}},
+		{"inline code", &inlineCodeStyle, []string{"@supports (font-size-adjust: 0.5)", "font-size-adjust: 0.5"}},
 	} {
 		css := c.style.Entry().CSSFor(th)
 		for _, w := range c.want {

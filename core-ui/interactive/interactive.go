@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
@@ -277,10 +278,73 @@ func LiveSearch(form render.HTML, action Action, debounceMs int) render.HTML {
 	return wrapped
 }
 
-var revealStyle = registry.RegisterStyle("cui-reveal", revealCSS)
+type lazyStyle struct {
+	name string
+	fn   func(style.Theme) string
+	once sync.Once
+	reg  *registry.Style
+}
+
+var (
+	prepareInteractiveOnce sync.Once
+	interactiveRegOnce     sync.Once
+)
+
+func init() {
+	registry.OnResolveBehavior(resolveBuiltinBehavior)
+}
+
+func resolveBuiltinBehavior(name string) bool {
+	switch name {
+	case "sectionmenu":
+		ensureSectionMenuBehavior()
+	case "phonesheet":
+		ensurePhoneSheetBehavior()
+	default:
+		return false
+	}
+	return true
+}
+
+// EnsureRegistered registers all built-in core-ui/interactive styles and behaviors once.
+func EnsureRegistered() {
+	interactiveRegOnce.Do(func() {
+		for _, s := range []*lazyStyle{
+			&revealStyle,
+			&dropdownStyle,
+			&sectionMenuStyle,
+			&sectionMenuDrawerStyle,
+			&sheetPillStyle,
+			&sheetHeadStyle,
+			&phoneSheetStyle,
+		} {
+			s.ensure()
+		}
+		ensureSectionMenuBehavior()
+		ensurePhoneSheetBehavior()
+	})
+}
+
+func (s *lazyStyle) ensure() *registry.Style {
+	s.once.Do(func() {
+		registry.RegisterBuiltins(func() {
+			s.reg = registry.RegisterStyle(s.name, s.fn)
+		})
+	})
+	prepareInteractiveOnce.Do(func() {
+		registry.OnPrepare(EnsureRegistered)
+	})
+	return s.reg
+}
+
+func (s *lazyStyle) Entry() *registry.Entry             { return s.ensure().Entry() }
+func (s *lazyStyle) WrapHTML(h render.HTML) render.HTML { return s.ensure().WrapHTML(h) }
+
+var revealStyle = lazyStyle{name: "cui-reveal", fn: revealCSS}
 
 // Reveal wraps an element so it animates in when it enters the viewport.
 func Reveal(html render.HTML, animationType string) render.HTML {
+	revealStyle.ensure()
 	if animationType == "" {
 		animationType = "fade-in"
 	}
@@ -332,7 +396,7 @@ func ToggleLocal(html render.HTML, signalName string) render.HTML {
 }
 
 // Dropdown wraps a trigger and a panel into a click-toggle dropdown.
-var dropdownStyle = registry.RegisterStyle("cui-dropdown", dropdownCSS)
+var dropdownStyle = lazyStyle{name: "cui-dropdown", fn: dropdownCSS}
 
 func Dropdown(trigger, panel render.HTML) render.HTML {
 	triggerAttrs := map[string]string{

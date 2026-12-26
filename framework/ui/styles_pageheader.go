@@ -5,11 +5,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 )
 
-var pageHeaderStyle = registry.RegisterStyle(
-	"ui-page-header",
-	pageHeaderCSS,
-	registry.WithLoad(registry.LoadPrewarm),
-)
+var pageHeaderStyle = lazyStyle{name: "ui-page-header", fn: pageHeaderCSS, load: registry.LoadPrewarm}
 
 func pageHeaderCSS(t style.Theme) string {
 	return style.NewComponentSheet("ui-page-header", t).

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
 //gofastr:test-reads framework/headless/*.js
@@ -46,5 +48,20 @@ func TestBehaviorsArchiveMatchesDisk(t *testing.T) {
 		if !bytes.Equal(got, want) {
 			t.Fatalf("behaviors.tar.gz entry %s differs from disk %s; run `go generate ./framework/headless`", name, name)
 		}
+	}
+}
+
+func TestResolveBuiltinBehaviorCoversAllRegisteredBehaviors(t *testing.T) {
+	EnsureRegistered()
+	for _, b := range uiregistry.Behaviors() {
+		if b.Name != BehaviorName && !bytes.HasPrefix([]byte(b.Name), []byte("headless-")) {
+			continue
+		}
+		if !resolveBuiltinBehavior(b.Name) {
+			t.Fatalf("resolveBuiltinBehavior(%q) = false; add a case in register.go", b.Name)
+		}
+	}
+	if resolveBuiltinBehavior("headless-does-not-exist") {
+		t.Fatal("resolveBuiltinBehavior unexpectedly matched unknown name")
 	}
 }

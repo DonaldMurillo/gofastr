@@ -49,6 +49,7 @@ type NumberInputProps struct {
 
 // NumberInput renders the number field between its steppers.
 func NumberInput(p NumberInputProps, s Classes) render.HTML {
+	ensureControlsBehavior()
 	if p.Name == "" {
 		panic("headless: NumberInput requires Name — a control with no name submits nothing")
 	}
@@ -68,7 +69,7 @@ func NumberInput(p NumberInputProps, s Classes) render.HTML {
 	id := instanceID(p.Ctx, p.ID, p.Name, "-hint", "-error")
 	value := scrubControlBytes(p.Value)
 
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 	describedBy, hintID, errID := Describe(id, p.Help, p.Error)
 
@@ -177,13 +178,14 @@ type SliderProps struct {
 
 // Slider renders the labelled range control.
 func Slider(p SliderProps, s Classes) render.HTML {
+	ensureControlsBehavior()
 	if p.Name == "" {
 		panic("headless: Slider requires Name — a control with no name submits nothing")
 	}
 	if strings.TrimSpace(p.Label) == "" {
 		panic("headless: Slider requires Label — the control is named by it")
 	}
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	min, max := p.Min, p.Max
 	if min == 0 && max == 0 {
 		max = 100
@@ -289,61 +291,57 @@ type RangeSliderProps struct {
 	Ctx context.Context
 }
 
-// RangeSlider renders the two-thumb range pair.
-func RangeSlider(p RangeSliderProps, s Classes) render.HTML {
+func normalizeRangeSlider(p RangeSliderProps) (lo, hi, minVal, maxVal, step int) {
 	if p.Name == "" {
 		panic("headless: RangeSlider requires Name — a control with no name submits nothing")
 	}
 	if strings.TrimSpace(p.Label) == "" {
 		panic("headless: RangeSlider requires Label — the group and both thumbs are named from it")
 	}
-	min, max := p.Min, p.Max
-	if min == 0 && max == 0 {
-		max = 100
+	minVal, maxVal = p.Min, p.Max
+	if minVal == 0 && maxVal == 0 {
+		maxVal = 100
 	}
-	if min >= max {
-		panic("headless: RangeSlider Min " + strconv.Itoa(min) + " must be below Max " + strconv.Itoa(max))
+	if minVal >= maxVal {
+		panic("headless: RangeSlider Min " + strconv.Itoa(minVal) + " must be below Max " + strconv.Itoa(maxVal))
 	}
-	step := p.Step
+	step = p.Step
 	if step == 0 {
 		step = 1
 	}
 	if step <= 0 {
 		panic("headless: RangeSlider Step " + strconv.Itoa(p.Step) + " must be positive")
 	}
-	lo, hi := min, max
+	lo, hi = minVal, maxVal
 	if p.ValueLow != nil {
 		lo = *p.ValueLow
 	}
 	if p.ValueHigh != nil {
 		hi = *p.ValueHigh
 	}
-	if lo < min {
-		lo = min
-	}
-	if lo > max {
-		lo = max
-	}
-	if hi < min {
-		hi = min
-	}
-	if hi > max {
-		hi = max
-	}
+	lo = min(max(lo, minVal), maxVal)
+	hi = min(max(hi, minVal), maxVal)
 	if lo > hi {
 		lo, hi = hi, lo
 	}
+	return lo, hi, minVal, maxVal, step
+}
+
+// RangeSlider renders the two-thumb range pair.
+func RangeSlider(p RangeSliderProps, s Classes) render.HTML {
+	ensureControlsBehavior()
+	lo, hi, minVal, maxVal, step := normalizeRangeSlider(p)
 	id := instanceID(p.Ctx, p.ID, p.Name, "-min", "-max")
 
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 	thumb := func(part Part, suffix, hook, name string, val int) render.HTML {
 		a := html.Attrs{
 			"type":       "range",
 			"name":       p.Name + "-" + suffix,
 			"id":         id + "-" + suffix,
-			"min":        strconv.Itoa(min),
-			"max":        strconv.Itoa(max),
+			"min":        strconv.Itoa(minVal),
+			"max":        strconv.Itoa(maxVal),
 			"step":       strconv.Itoa(step),
 			"value":      strconv.Itoa(val),
 			"aria-label": name,
@@ -478,7 +476,7 @@ func Rating(p RatingProps, s Classes) render.HTML {
 		value = max
 	}
 
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 	glyph := p.Icon
 	if glyph == "" {

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
@@ -59,7 +60,7 @@ func plainTokens(theme style.Theme, app string) map[string]bool {
 	clear := markUnsure(app, unsure)
 	hash := style.ThemeHash(theme)
 	for _, e := range registry.All() {
-		clear = markUnsure(e.ServedCSSForHash(theme, hash), unsure) && clear
+		clear = markUnsure(e.ServedCSSNoCache(theme, hash), unsure) && clear
 	}
 	if !clear {
 		return out
@@ -72,13 +73,33 @@ func plainTokens(theme style.Theme, app string) map[string]bool {
 	return out
 }
 
-// unsureValue matches a value that can send var() to its fallback.
-var unsureValue = regexp.MustCompile(`(?i)^\s*(?:$|initial|inherit|unset|revert)|(?:var|env|attr|if)\(|--[\w-]+\(`)
+var (
+	shortenReOnce sync.Once
+	unsureValue   *regexp.Regexp
+	cssEscape     *regexp.Regexp
+	cssToken      *regexp.Regexp
+	keyframes     *regexp.Regexp
+	declared      *regexp.Regexp
+)
 
-var cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|\s)?|[^0-9a-fA-F])`)
+func initShortenRegexes() {
+	shortenReOnce.Do(func() {
+		// unsureValue matches a value that can send var() to its fallback.
+		unsureValue = regexp.MustCompile(`(?i)^\s*(?:$|initial|inherit|unset|revert)|(?:var|env|attr|if)\(|--[\w-]+\(`)
+		cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|\s)?|[^0-9a-fA-F])`)
+		// cssToken matches a whole string, escape, comment or unquoted URL.
+		cssToken = regexp.MustCompile(`(?s)^(?:"(?:[^"\\\n\r\f]|\\.)*"|'(?:[^'\\\n\r\f]|\\.)*'|\\[^;\n\r\f]|/\*.*?\*/|(?i:url)\(\s*(?:[^\s"'(\\)\x00-\x1f\x7f]|\\[^\n\r\f])*\s*\))`)
+		keyframes = regexp.MustCompile(`(?is)@(?:-\w+-)?keyframes\b(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|/\*.*?\*/|[^{"'])*`)
+		declared = regexp.MustCompile(`(?s)--([\w-]+)(?:\s|/\*.*?\*/)*:`)
+	})
+}
 
 // plainNames writes each escaped name character in css as itself.
 func plainNames(css string) string {
+	if strings.IndexByte(css, '\\') < 0 {
+		return css
+	}
+	initShortenRegexes()
 	return cssEscape.ReplaceAllStringFunc(css, func(escape string) string {
 		code, err := strconv.ParseUint(strings.TrimSpace(escape[1:]), 16, 32)
 		if err != nil {
@@ -90,9 +111,6 @@ func plainNames(css string) string {
 		return escape
 	})
 }
-
-// cssToken matches a whole string, escape, comment or unquoted URL.
-var cssToken = regexp.MustCompile(`(?s)^(?:"(?:[^"\\\n\r\f]|\\.)*"|'(?:[^'\\\n\r\f]|\\.)*'|\\[^;\n\r\f]|/\*.*?\*/|(?i:url)\(\s*(?:[^\s"'(\\)\x00-\x1f\x7f]|\\[^\n\r\f])*\s*\))`)
 
 // wellFormed reports whether css closes all it opens, so no part hides another.
 func wellFormed(css string) bool {
@@ -109,6 +127,7 @@ func wellFormed(css string) bool {
 			}
 			closers = closers[:len(closers)-1]
 		case c == '"' || c == '\'' || c == '\\' || strings.HasPrefix(css[i:], "/*") || urlEnd(css, i) > i:
+			initShortenRegexes()
 			token := cssToken.FindString(css[i:])
 			if token == "" {
 				return false
@@ -119,12 +138,28 @@ func wellFormed(css string) bool {
 	return len(closers) == 0
 }
 
-var keyframes = regexp.MustCompile(`(?is)@(?:-\w+-)?keyframes\b(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|/\*.*?\*/|[^{"'])*`)
-
-var declared = regexp.MustCompile(`(?s)--([\w-]+)(?:\s|/\*.*?\*/)*:`)
+func containsASCIIFold(s, sub string) bool {
+	if len(sub) > len(s) {
+		return false
+	}
+	firstLo, firstHi := sub[0], sub[0]
+	if firstLo >= 'a' && firstLo <= 'z' {
+		firstHi = firstLo - 'a' + 'A'
+	}
+	for i := 0; i <= len(s)-len(sub); i++ {
+		if (s[i] == firstLo || s[i] == firstHi) && strings.EqualFold(s[i:i+len(sub)], sub) {
+			return true
+		}
+	}
+	return false
+}
 
 // markAnimated adds each custom property that an @keyframes in css declares.
 func markAnimated(css string, unsure map[string]bool) {
+	if !containsASCIIFold(css, "keyframes") {
+		return
+	}
+	initShortenRegexes()
 	for _, at := range keyframes.FindAllStringIndex(css, -1) {
 		end, _ := matchPair(css, at[1], '{', '}')
 		for _, m := range declared.FindAllStringSubmatch(css[at[1]:max(end, at[1])], -1) {
@@ -164,6 +199,7 @@ func markUnsure(css string, unsure map[string]bool) bool {
 
 // sureValue reports whether the declaration value css starts with stands alone.
 func sureValue(css string) bool {
+	initShortenRegexes()
 	for i := 0; i < len(css); {
 		switch css[i] {
 		case ';', '}':
@@ -190,6 +226,7 @@ func sureValue(css string) bool {
 }
 
 func dropFallbacks(css string, hasValue map[string]bool) string {
+	initShortenRegexes()
 	b := borrowBuilder()
 	defer returnBuilder(b)
 	last := 0

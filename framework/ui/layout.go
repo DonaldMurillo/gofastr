@@ -59,14 +59,14 @@ func layoutModifierClasses(root string) headless.Classes {
 }
 
 var (
-	stackClasses   = layoutModifierClasses("fui-stack")
-	clusterClasses = func() headless.Classes {
+	stackClasses   = lazyClasses{fn: func() headless.Classes { return layoutModifierClasses("fui-stack") }}
+	clusterClasses = lazyClasses{fn: func() headless.Classes {
 		c := layoutModifierClasses("fui-cluster")
 		c["root--wrap-none"] = "fui-cluster--nowrap"
 		return c
-	}()
-	gridClasses   = layoutModifierClasses("fui-grid")
-	spacerClasses = headless.Classes{headless.PartRoot: "fui-layout fui-spacer"}
+	}}
+	gridClasses   = lazyClasses{fn: func() headless.Classes { return layoutModifierClasses("fui-grid") }}
+	spacerClasses = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-layout fui-spacer"} }}
 )
 
 // StackConfig configures a vertical stack.
@@ -107,7 +107,7 @@ func Stack(cfg StackConfig, children ...render.HTML) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:      rootClassParts(cfg.Class),
-	}, stackClasses, children...))
+	}, stackClasses.get(), children...))
 }
 
 // ClusterConfig configures a horizontal cluster.
@@ -137,7 +137,7 @@ func Cluster(cfg ClusterConfig, children ...render.HTML) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:      rootClassParts(clusterClass(cfg)),
-	}, clusterClasses, children...))
+	}, clusterClasses.get(), children...))
 }
 
 func clusterClass(cfg ClusterConfig) string {
@@ -183,7 +183,7 @@ func Grid(cfg GridConfig, children ...render.HTML) render.HTML {
 		Gap:   string(cfg.Gap),
 		ID:    cfg.ID,
 		Parts: headless.Parts{Attrs: headless.PartAttrs{headless.PartRoot: attrs}},
-	}, gridClasses, children...))
+	}, gridClasses.get(), children...))
 }
 
 // CenterConfig configures a centered region.
@@ -219,7 +219,7 @@ func Center(cfg CenterConfig, children ...render.HTML) render.HTML {
 
 // Spacer renders an aria-hidden filler that grows to push a sibling to the far edge.
 func Spacer() render.HTML {
-	return layoutStyle.WrapHTML(headless.Spacer(headless.SpacerProps{Grow: 1}, spacerClasses))
+	return layoutStyle.WrapHTML(headless.Spacer(headless.SpacerProps{Grow: 1}, spacerClasses.get()))
 }
 
 // BoxPad selects a named padding value. "" is no padding.

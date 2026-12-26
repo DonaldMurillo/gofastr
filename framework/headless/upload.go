@@ -88,7 +88,7 @@ func FileUpload(p FileUploadProps, s Classes) render.HTML {
 	root := LimitDrop(DropHooks(p.ID, p.Strings), p.MaxMB, p.Strings)
 	clear := render.HTML("")
 	if p.Clearable {
-		clear = b.El("button", PartDropClear, DropClearHooks(), render.Text(p.Strings.Resolve().FileClear))
+		clear = b.El("button", PartDropClear, DropClearHooks(), render.Text(p.Strings.readOnly().FileClear))
 	}
 	return b.El("div", PartRoot, root,
 		b.El("label", PartDropZone, Internal(Attrs(map[string]string{"for": p.ID})), zoneKids...),
@@ -102,7 +102,9 @@ func FileUpload(p FileUploadProps, s Classes) render.HTML {
 // DropHooks returns the attributes the drop module finds a drop root by:
 // the root mark, the id of the input it watches and the sentences it says.
 func DropHooks(inputID string, s *Strings) html.Attrs {
-	w := s.Resolve()
+	ensureUploadBehavior()
+	ensureBehavior()
+	w := s.readOnly()
 	return Mark(Attrs(map[string]string{
 		"data-hui-drop-input": inputID,
 		"data-hui-drop-one":   w.FileSelected,
@@ -117,7 +119,7 @@ func LimitDrop(root html.Attrs, maxMB int, s *Strings) html.Attrs {
 			root = html.Attrs{}
 		}
 		root["data-hui-drop-max"] = strconv.Itoa(maxMB)
-		root["data-hui-drop-big"] = s.Resolve().FileTooBig
+		root["data-hui-drop-big"] = s.readOnly().FileTooBig
 	}
 	return root
 }

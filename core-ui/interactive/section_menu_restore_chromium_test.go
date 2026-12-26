@@ -24,7 +24,7 @@ func restoreMenuSite(t *testing.T) string {
 	if !ok {
 		t.Fatal("activelink module not embedded")
 	}
-	css := kitCSS(sectionMenuStyle)
+	css := kitCSS(&sectionMenuStyle)
 	page := func(path string) string {
 		cfg := longMenu()
 		cfg.FillColumn = true

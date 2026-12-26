@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -37,16 +37,18 @@ type NumberInputConfig struct {
 	Ctx context.Context
 }
 
-var numberInputClasses = headless.Classes{
-	headless.PartRoot:            "fui-number-input",
-	headless.PartLabel:           "fui-number-input__label",
-	headless.PartFieldRow:        "fui-number-input__row",
-	headless.PartControl:         "fui-number-input__input",
-	headless.PartNumberDecrement: "fui-number-input__decrement",
-	headless.PartNumberIncrement: "fui-number-input__increment",
-	headless.PartHint:            "fui-number-input__help",
-	headless.PartError:           "fui-number-input__error",
-}
+var numberInputClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:            "fui-number-input",
+		headless.PartLabel:           "fui-number-input__label",
+		headless.PartFieldRow:        "fui-number-input__row",
+		headless.PartControl:         "fui-number-input__input",
+		headless.PartNumberDecrement: "fui-number-input__decrement",
+		headless.PartNumberIncrement: "fui-number-input__increment",
+		headless.PartHint:            "fui-number-input__help",
+		headless.PartError:           "fui-number-input__error",
+	}
+}}
 
 // NumberInput renders a number field with explicit +/- buttons.
 func NumberInput(cfg NumberInputConfig) render.HTML {
@@ -88,9 +90,9 @@ func NumberInput(cfg NumberInputConfig) render.HTML {
 			"type", "name", "step", "value", "min", "max", "disabled", "required",
 			"aria-invalid", "aria-describedby"),
 		Parts:   parts,
-		Strings: StringsFor(cfg.Ctx),
+		Strings: stringsForReadOnly(cfg.Ctx),
 		Ctx:     cfg.Ctx,
-	}, numberInputClasses))
+	}, numberInputClasses.get()))
 }
 
 func modifierClass(name string, on bool) string {
@@ -100,7 +102,7 @@ func modifierClass(name string, on bool) string {
 	return name
 }
 
-var numberInputStyle = registry.RegisterStyle("ui-number-input", numberInputCSS)
+var numberInputStyle = lazyStyle{name: "ui-number-input", fn: numberInputCSS}
 
 func numberInputCSS(theme style.Theme) string {
 	return staticCSS("numberInput.css") + style.TextControlCSS(`[data-cui-comp="ui-number-input"] .fui-number-input__input`, theme) + staticCSS("numberInput_2.css")

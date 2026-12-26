@@ -43,10 +43,12 @@ type PaginationConfig struct {
 	ExtraAttrs html.Attrs
 }
 
-var paginationClasses = headless.Classes{
-	headless.PartPagination:    "pagination",
-	headless.PartPaginationGap: "pagination-gap",
-}
+var paginationClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartPagination:    "pagination",
+		headless.PartPaginationGap: "pagination-gap",
+	}
+}}
 
 // Pagination renders the pager over a list's pages; Class lands on the list.
 func Pagination(cfg PaginationConfig) render.HTML {
@@ -77,6 +79,6 @@ func Pagination(cfg PaginationConfig) render.HTML {
 		ID:           cfg.ID,
 		ExtraAttrs:   headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:        parts,
-		Strings:      StringsFor(ctx),
-	}, paginationClasses))
+		Strings:      stringsForReadOnly(ctx),
+	}, paginationClasses.get()))
 }

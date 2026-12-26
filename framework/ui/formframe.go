@@ -4,7 +4,7 @@ import (
 	"maps"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -84,7 +84,7 @@ func FormFrame(cfg FormFrameConfig) render.HTML {
 	return formFrameStyle.WrapHTML(render.Tag("div", attrs, inner...))
 }
 
-var formFrameStyle = registry.RegisterStyle("ui-form-frame", formFrameCSS)
+var formFrameStyle = lazyStyle{name: "ui-form-frame", fn: formFrameCSS}
 
 func formFrameCSS(_ style.Theme) string {
 	return staticCSS("formFrame.css")
