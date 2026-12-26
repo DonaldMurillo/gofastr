@@ -3,7 +3,6 @@ package analyzers
 import (
 	"go/ast"
 	"go/token"
-	"path"
 	"slices"
 )
 
@@ -193,72 +192,31 @@ func (s configSite) indirectTenantWrapper(reg *ast.CallExpr, name string) bool {
 	if !ok || method != "Entity" {
 		return false
 	}
-	pkg := s.wrapperPackage()
-	if len(pkg.wrappers) == 0 || !slices.Contains(setupCalls(s.decl, false), reg) {
+	idx := s.tenantSetups()
+	if len(idx.wrappers) == 0 || !slices.Contains(setupCalls(s.decl, false), reg) {
 		return false
 	}
-	for _, w := range pkg.wrappers {
+	for _, w := range idx.wrappers {
 		if w.fn == s.decl {
 			if !w.lookup.literal && w.lookup.sameApp(s.decl, app.Name, reg.End()) {
 				return true
 			}
-		} else if w.helperMatches(pkg, s.decl, reg.End(), app.Name, name) {
+		} else if w.helperMatches(idx, s.decl, reg.End(), app.Name, name) {
 			return true
 		}
 	}
 	return false
 }
 
-func (w indirectWrapper) helperMatches(pkg *tenantPackage, decl ast.Decl, after token.Pos, app, name string) bool {
+func (w indirectWrapper) helperMatches(idx *tenantSetupIndex, decl ast.Decl, after token.Pos, app, name string) bool {
 	if w.lookup.literal && w.lookup.name != name {
 		return false
 	}
-	return w.mayWrap(decl, after, app, name) || w.sharedCaller(pkg, decl, app, name)
+	return w.mayWrap(idx, decl, after, app, name) || w.sharedCaller(idx, decl, after, app, name)
 }
 
 func (l tenantLookup) sameApp(decl ast.Decl, app string, after token.Pos) bool {
 	return l.app == app && l.pos > after && !changesApp(decl, app, after, l.pos)
-}
-
-type tenantPackage struct {
-	wrappers  []indirectWrapper
-	functions []*ast.FuncDecl
-}
-
-func (s configSite) wrapperPackage() *tenantPackage {
-	type packageKey struct{ dir, name string }
-	byPackage := s.pass.Memo("analyzers.tenantWrappers", func() any {
-		out := map[packageKey]*tenantPackage{}
-		for _, f := range s.pass.AppFiles() {
-			file, ok := s.pass.AST(f.Rel)
-			if !ok {
-				continue
-			}
-			key := packageKey{path.Dir(f.Rel), file.Name.Name}
-			if out[key] == nil {
-				out[key] = &tenantPackage{}
-			}
-			out[key].indexFile(file)
-		}
-		return out
-	}).(map[packageKey]*tenantPackage)
-	return byPackage[packageKey{path.Dir(s.file), s.fileAST.Name.Name}]
-}
-
-func (pkg *tenantPackage) indexFile(file *ast.File) {
-	site := configSite{aliases: importAliases(file)}
-	canWrap := importsAny(file, "framework", "framework/tenant")
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok {
-			continue
-		}
-		pkg.functions = append(pkg.functions, fn)
-		if canWrap {
-			site.decl = fn
-			pkg.wrappers = append(pkg.wrappers, site.functionWrappers(fn)...)
-		}
-	}
 }
 
 // Follow direct setup statements only. A nested callback, branch or
@@ -274,6 +232,9 @@ func setupCalls(decl ast.Decl, includeRanges bool) []*ast.CallExpr {
 func blockSetupCalls(stmts []ast.Stmt, includeRanges bool) []*ast.CallExpr {
 	var calls []*ast.CallExpr
 	for _, stmt := range stmts {
+		if block, ok := stmt.(*ast.BlockStmt); ok {
+			calls = append(calls, blockSetupCalls(block.List, includeRanges)...)
+		}
 		if loop, ok := stmt.(*ast.RangeStmt); ok && includeRanges {
 			calls = append(calls, blockSetupCalls(loop.Body.List, false)...)
 		}
@@ -355,51 +316,34 @@ func (s configSite) functionWrappers(fn *ast.FuncDecl) []indirectWrapper {
 
 // A wrapper in a second setup function only affects a registration if a
 // caller passes the same app through both functions in that order.
-func (w indirectWrapper) sharedCaller(pkg *tenantPackage, decl ast.Decl, app, name string) bool {
+func (w indirectWrapper) sharedCaller(idx *tenantSetupIndex, decl ast.Decl, after token.Pos, app, name string) bool {
 	reg, ok := decl.(*ast.FuncDecl)
-	if !ok || reg.Recv != nil || w.fn.Recv != nil || w.param < 0 {
+	if !ok || w.param < 0 {
 		return false
 	}
 	param := ecParamIndex(reg, app)
-	if param < 0 {
+	if param < 0 || changesApp(reg, app, reg.Pos(), after) {
 		return false
 	}
-	for _, caller := range pkg.functions {
-		if w.calledAfterRegistration(caller, reg, param, name) {
-			return true
-		}
-	}
-	return false
-}
-
-func (w indirectWrapper) calledAfterRegistration(caller, reg *ast.FuncDecl, param int, name string) bool {
-	for _, call := range setupCalls(caller, false) {
-		if !unshadowedCall(caller, call, reg.Name.Name) || len(call.Args) <= param {
+	for _, c := range idx.calls[reg.Name.Name] {
+		if len(c.call.Args) <= param || !idx.matches(c, reg) {
 			continue
 		}
-		app, ok := unparen(call.Args[param]).(*ast.Ident)
-		if ok && w.mayWrap(caller, call.End(), app.Name, name) {
+		arg, ok := unparen(c.call.Args[param]).(*ast.Ident)
+		if ok && w.mayWrap(idx, c.caller, c.call.End(), arg.Name, name) {
 			return true
 		}
 	}
 	return false
 }
 
-func unshadowedCall(decl ast.Decl, call *ast.CallExpr, name string) bool {
-	id, ok := unparen(call.Fun).(*ast.Ident)
-	if !ok || id.Name != name {
+func (w indirectWrapper) mayWrap(idx *tenantSetupIndex, decl ast.Decl, after token.Pos, app, name string) bool {
+	if w.param < 0 || w.lookup.app != "" && changesApp(w.fn, w.lookup.app, w.fn.Pos(), w.lookup.pos) {
 		return false
 	}
-	_, shadow := localEntityValue(decl, id)
-	return !shadow
-}
-
-func (w indirectWrapper) mayWrap(decl ast.Decl, after token.Pos, app, name string) bool {
-	if w.fn.Recv != nil || w.param < 0 || w.lookup.app != "" && changesApp(w.fn, w.lookup.app, w.fn.Pos(), w.lookup.pos) {
-		return false
-	}
-	for _, call := range setupCalls(decl, false) {
-		if call.Pos() < after || len(call.Args) <= w.param || !unshadowedCall(decl, call, w.fn.Name.Name) {
+	for _, c := range idx.calls[w.fn.Name.Name] {
+		call := c.call
+		if c.caller != decl || call.Pos() < after || len(call.Args) <= w.param || !idx.matches(c, w.fn) {
 			continue
 		}
 		if w.matchesArgument(decl, unparen(call.Args[w.param]), after, app, name) {
@@ -423,6 +367,12 @@ func (w indirectWrapper) matchesArgument(decl ast.Decl, arg ast.Expr, after toke
 }
 
 func changesApp(decl ast.Decl, name string, start, end token.Pos) bool {
+	// Leaving a block can restore a different app without a write.
+	first, _ := tenantLocal(decl, &ast.Ident{Name: name, NamePos: start})
+	last, _ := tenantLocal(decl, &ast.Ident{Name: name, NamePos: end})
+	if first != last {
+		return true
+	}
 	for n := range ast.Preorder(decl) {
 		if n.Pos() >= start && n.Pos() < end && writesEntityReceiver(n, name, end) {
 			return true
