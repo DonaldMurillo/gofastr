@@ -42,7 +42,7 @@ require(path.join(root, "lib/wasm/wasm_exec.js"));
 const passed = /^(GOCACHE|GOFLAGS|GOMODCACHE|GOPATH|GOROOT|GORACE|HOME|PATH|TMPDIR|TZ|(GOFASTR|TEST|PGTEST)_.*)$/;
 const go = new Go();
 go.argv = node.argv.slice(2);
-go.env = Object.fromEntries(Object.entries(node.env).filter(([name]) => passed.test(name)));
+go.env = Object.fromEntries(Object.entries(node.env).filter(([name]) => name !== "GOFASTR_AFFECTED_FILES" && passed.test(name)));
 if (fs === nodeFS) {
   // SQLite follows no symbolic link here, and macOS keeps its files behind one.
   go.env.TMPDIR = nodeFS.realpathSync(go.env.TMPDIR || require("os").tmpdir());

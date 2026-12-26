@@ -1,23 +1,29 @@
 package upgrade
 
 import (
-	"embed"
+	_ "embed"
 	"fmt"
 	"io/fs"
 	"maps"
 	"path"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
+	"github.com/DonaldMurillo/gofastr/internal/gzembed"
 	"github.com/DonaldMurillo/gofastr/internal/semver"
 )
 
-//go:embed registry.yml releases/*.yml
-var registryFS embed.FS
+//go:generate go run ../gzembed/cmd/packembed -out registry.tar.gz registry.yml releases/*.yml
+
+//go:embed registry.tar.gz
+var registryTarGZ []byte
+
+var registryFS = &gzembed.TarFS{DataPtr: &registryTarGZ}
 
 // Load parses the registry embedded in the binary.
 func Load() (*Registry, error) { return ParseFS(registryFS) }
@@ -61,14 +67,8 @@ func ParseFS(fsys fs.FS) (*Registry, error) {
 		}
 		reg.Releases = append(reg.Releases, rel)
 	}
-	slices.SortFunc(reg.Releases, func(a, b Release) int {
-		switch {
-		case semver.Less(a.Version, b.Version):
-			return -1
-		case semver.Less(b.Version, a.Version):
-			return 1
-		}
-		return 0
+	sort.Slice(reg.Releases, func(i, j int) bool {
+		return semver.Less(reg.Releases[i].Version, reg.Releases[j].Version)
 	})
 	return reg, nil
 }

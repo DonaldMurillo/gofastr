@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/stream"
 	"github.com/DonaldMurillo/gofastr/internal/devmode"
+	"github.com/DonaldMurillo/gofastr/internal/gzembed"
 )
 
 // LiveReloadStreamURL is the SSE endpoint the dev client connects to.
@@ -24,8 +25,22 @@ const (
 	LiveReloadScriptURL = "/__livereload.js"
 )
 
-//go:embed livereload.js
-var liveReloadJS string
+//go:generate go run ../../internal/gzembed/cmd/packembed -out livereload.js.gz livereload.js
+
+//go:embed livereload.js.gz
+var liveReloadJSGZ []byte
+
+var (
+	liveReloadJSOnce sync.Once
+	liveReloadJSVal  string
+)
+
+func liveReloadJS() string {
+	liveReloadJSOnce.Do(func() {
+		liveReloadJSVal = gzembed.String(liveReloadJSGZ)
+	})
+	return liveReloadJSVal
+}
 
 // LiveReloadExposeEnv keeps the livereload stream on a non-loopback listener.
 const LiveReloadExposeEnv = "GOFASTR_DEV_LIVERELOAD_EXPOSE"
@@ -49,7 +64,7 @@ func devFeatureEnabled(optOutEnv string) bool {
 }
 
 func liveReloadScript() string {
-	return "(() => {\n" + devmode.FollowJS + liveReloadJS +
+	return "(() => {\n" + devmode.FollowJS + liveReloadJS() +
 		"liveReload(" + strconv.FormatBool(!devmode.OptedOut("GOFASTR_DEV_SWAP")) + ");\n})();\n"
 }
 

@@ -196,25 +196,5 @@ var _ component.Component = (*confirmDialogSlot)(nil)
 var confirmActionStyle = registry.RegisterStyle("ui-confirm-action", confirmActionCSS)
 
 func confirmActionCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-confirm-action"] {
-  display: block;
-  max-inline-size: var(--ui-confirm-action-max-width, 28rem);
-}
-[data-cui-comp="ui-confirm-action"] .fui-confirm-action__title {
-  margin: 0 0 var(--spacing-sm, 4px) 0;
-  font-size: var(--text-lg, 1.125rem);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text, #09090B);
-}
-[data-cui-comp="ui-confirm-action"] .fui-confirm-action__body {
-  margin: 0 0 var(--spacing-lg, 16px) 0;
-  color: var(--color-text-muted, #52525B);
-  line-height: var(--leading-normal, 1.5);
-}
-[data-cui-comp="ui-confirm-action"] .fui-confirm-action__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--ui-confirm-action-actions-gap, var(--spacing-md, 8px));
-}
-`
+	return staticCSS("confirmAction.css")
 }

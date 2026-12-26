@@ -404,8 +404,8 @@ func boolWord(v bool) string {
 	return "false"
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_sidebar_1() {
+	registerBuiltin(Spec{
 		Name: "Sidebar",
 		Anatomy: []Part{PartRoot, PartTitle, PartBody, PartFooter, PartIcon,
 			PartSidebarGroup, PartSidebarGroupList, PartSidebarToggle,
@@ -457,8 +457,8 @@ func init() {
 	})
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_sidebar_2() {
+	registerBuiltin(Spec{
 		Name: "SidebarRegion",
 		Anatomy: []Part{PartRoot, PartTitle, PartBody, PartFooter, PartIcon,
 			PartSidebarNav, PartSidebarPrepend, PartSidebarGroup,
@@ -499,8 +499,8 @@ func init() {
 	})
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_sidebar_3() {
+	registerBuiltin(Spec{
 		Name:    "SidebarDrawerTrigger",
 		Anatomy: []Part{PartRoot},
 		WithParts: func(s Classes, parts Parts) render.HTML {

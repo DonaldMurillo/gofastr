@@ -485,8 +485,8 @@ func repeaterControl(op, name string, index int, controlName, value, ariaLabel s
 	return b.El("button", PartRoot, own, content...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_collections_1() {
+	registerBuiltin(Spec{
 		Name: "TagInput",
 		Anatomy: []Part{PartRoot, PartLabel, PartTagInputZone, PartTagInputList,
 			PartTagInputTag, PartDismiss, PartControl, PartTagInputField,
@@ -520,7 +520,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Repeater",
 		Anatomy: []Part{PartRoot, PartDefaultAction, PartLabel, PartRepeaterItems, PartRepeaterItem,
 			PartRepeaterFields, PartActions, PartDismiss, PartRepeaterAdd, PartStatus},
@@ -573,7 +573,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "RepeaterAdd",
 		Anatomy: []Part{PartRoot},
 		Hooks:   []string{"data-hui-repeater-action"},
@@ -599,7 +599,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "RepeaterRemove",
 		Anatomy: []Part{PartRoot},
 		Hooks:   []string{"data-hui-repeater-action"},

@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed collections.js
-var collectionsJS string
+var collectionsJS = behaviorsFS.MustString("collections.js")
 
 // CollectionsBehaviorName is the runtime module that binds the tag
 // input's and the repeater's hooks.

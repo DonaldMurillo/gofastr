@@ -282,8 +282,8 @@ func safeHref(href string) string {
 	return "#"
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_tabs_1() {
+	registerBuiltin(Spec{
 		Name:    "Tabs",
 		Anatomy: []Part{PartRoot, PartTabsNav, PartTab, PartTabsPanel, PartTabPanel},
 		Hooks:   []string{"data-hui-tabs", "data-hui-tabs-state", "data-hui-tabs-vacate", "data-hui-tabs-stash"},

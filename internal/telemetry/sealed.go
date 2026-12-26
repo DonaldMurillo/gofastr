@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"sort"
 	"strconv"
 	"time"
 )
@@ -69,14 +70,16 @@ type idRec struct {
 }
 
 func encodeIndex(data, heads []blockRef, ids []idRec) []byte {
-	slices.SortFunc(ids, func(a, b idRec) int {
-		if a.prefix != b.prefix {
-			if a.prefix < b.prefix {
-				return -1
+	sort.Slice(ids, func(i, j int) bool {
+		return (func(a, b idRec) int {
+			if a.prefix != b.prefix {
+				if a.prefix < b.prefix {
+					return -1
+				}
+				return 1
 			}
-			return 1
-		}
-		return int(a.block) - int(b.block)
+			return int(a.block) - int(b.block)
+		})(ids[i], ids[j]) < 0
 	})
 	out := make([]byte, 0, 8+2*4+(len(data)+len(heads))*blockRefSize+4+len(ids)*idRecSize+4)
 	out = append(out, indexMagic[:]...)

@@ -1,0 +1,125 @@
+[data-cui-comp="ui-card"] {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: var(--stroke-thin, 1px) solid var(--color-border);
+  border-radius: var(--radii-xl);
+  box-shadow: var(--shadow-xs);
+  overflow: clip;
+  text-decoration: none;
+}
+/* Anchored cards clear a sticky header on fragment and SPA pushState
+   scrollIntoView navigation, reading the same scroll-margin knob as
+   ui.Section and ui.Markdown headings. */
+[data-cui-comp="ui-card"][id] {
+  scroll-margin-block-start: var(--ui-section-scroll-margin, calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-offset, 0px)));
+}
+[data-cui-comp="ui-card"].fui-card--outlined {
+  box-shadow: none;
+}
+[data-cui-comp="ui-card"].fui-card--flat {
+  box-shadow: none;
+  border-color: transparent;
+  background: transparent;
+}
+[data-cui-comp="ui-card"].fui-card--interactive {
+  transition: border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease),
+              box-shadow var(--duration-fast, 150ms) ease,
+              translate var(--duration-fast, 150ms) ease;
+  cursor: pointer;
+}
+/* Knobs: --ui-card-hover-shadow / -active-shadow and
+   --ui-card-hover-translate / -active-translate, each falling back to
+   the shared --ui-press-* knob, then to the state before it. */
+[data-cui-comp="ui-card"].fui-card--interactive:hover {
+  border-color: var(--color-border-strong);
+  box-shadow: var(--ui-card-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-sm)));
+  translate: var(--ui-card-hover-translate, var(--ui-press-hover-translate, none));
+}
+[data-cui-comp="ui-card"].fui-card--interactive:active {
+  box-shadow: var(--ui-card-active-shadow, var(--ui-press-active-shadow, var(--ui-card-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-sm)))));
+  translate: var(--ui-card-active-translate, var(--ui-press-active-translate, var(--ui-card-hover-translate, var(--ui-press-hover-translate, none))));
+}
+[data-cui-comp="ui-card"].fui-card--interactive[aria-current="page"] {
+  background: var(--color-surface-soft);
+  border-color: var(--color-text);
+}
+[data-cui-comp="ui-card"].fui-card--interactive:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+/* HeadingHref: the heading's link is the card's one link, stretched over
+   the card by its ::after; the header action, the footer and the body's
+   own controls sit above it and stay clickable. A card nested in the
+   body is lifted whole, not its heading link, whose ::after must still
+   stretch over the inner card. The ring is drawn on the
+   card when the link has keyboard focus. */
+:where([data-cui-comp="ui-card"].fui-card--stretched) { position: relative; }
+[data-cui-comp="ui-card"].fui-card--stretched .fui-card__heading-link {
+  color: inherit;
+  text-decoration: none;
+  outline: none;
+}
+[data-cui-comp="ui-card"].fui-card--stretched .fui-card__heading-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+[data-cui-comp="ui-card"].fui-card--stretched :is(.fui-card__action, .fui-card__footer),
+[data-cui-comp="ui-card"].fui-card--stretched .fui-card__body :is(a[href]:not(.fui-card__heading-link), button, input, select, textarea, summary, label, iframe, video, audio, img[usemap], [tabindex], [role="button"], [role="link"], [contenteditable]:not([contenteditable="false"]), .fui-card) {
+  position: relative;
+  z-index: 1;
+}
+[data-cui-comp="ui-card"].fui-card--stretched:has(.fui-card__heading-link:focus-visible) {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+[data-cui-comp="ui-layout"].fui-grid > [data-cui-comp="ui-card"]:not(.fui-card--row) {
+  container: fui-card / inline-size;
+}
+[data-cui-comp="ui-card"] .fui-card__inner {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+}
+[data-cui-comp="ui-card"] .fui-card__header {
+  padding: var(--spacing-xl, 24px) var(--spacing-xl, 24px) 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing-sm, 4px) * 1.5);
+}
+/* The header pads its own bottom when no body follows it: it is the
+   last child, or the always-drawn body slot after it is empty (with or
+   without a footer below). */
+[data-cui-comp="ui-card"] .fui-card__header:last-child,
+[data-cui-comp="ui-card"] .fui-card__header:has(+ .fui-card__body:empty) { padding-block-end: var(--spacing-xl, 24px); }
+/* With an Action the header is two columns: the heading and its
+   description, then the control at the end, level with the heading. */
+[data-cui-comp="ui-card"] .fui-card__header:has(> .fui-card__action) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--spacing-md, 8px);
+}
+[data-cui-comp="ui-card"] .fui-card__action {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: start;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm, 4px);
+}
+@container fui-card (inline-size <= 24rem) {
+  [data-cui-comp="ui-card"]:not(.fui-card--row) .fui-card__header:has(> .fui-card__action) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--spacing-sm, 4px);
+  }
+  [data-cui-comp="ui-card"]:not(.fui-card--row) .fui-card__header:has(> .fui-card__action) > .fui-card__action {
+    grid-column: 1;
+    grid-row: auto;
+    flex-wrap: wrap;
+    margin-block-start: var(--spacing-xs, 2px);
+  }
+}
+@media 

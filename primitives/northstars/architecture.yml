@@ -16,6 +16,7 @@ covers:
   - unmounted
   - bodylimit
   - bom
+  - gzembed
   - mountpath
   - settle
   - docs

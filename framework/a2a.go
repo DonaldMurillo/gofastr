@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -51,12 +52,27 @@ func WithA2A(cfg A2AConfig) AppOption {
 			panic(fmt.Sprintf("framework: WithA2A path %q must start with /", cfg.Path))
 		}
 		a.a2aCfg = &cfg
+		a.resolveA2AStoreFn = func() (any, error) {
+			return a.resolveA2AStore()
+		}
+		a.prepareA2AFn = func() (any, string, error) {
+			return a.prepareA2A()
+		}
+		a.attachA2AFn = func(srv any, path string) {
+			a.attachA2A(srv.(*a2a.Server), path)
+		}
+		a.shutdownA2AFn = func(ctx context.Context, srv any) error {
+			return srv.(*a2a.Server).Shutdown(ctx)
+		}
 	}
 }
 
 // A2A returns the mounted exchange server, or nil without WithA2A or before
 // Start mounts it.
-func (a *App) A2A() *a2a.Server { return a.a2a }
+func (a *App) A2A() *a2a.Server {
+	srv, _ := a.a2a.(*a2a.Server)
+	return srv
+}
 
 // A2ASkills returns the exchange's skills for the agent card, sorted by id:
 // the hand-written skills and the entity skills an anonymous caller may
@@ -82,7 +98,9 @@ func (a *App) A2ASkills() []uihost.AgentSkill {
 			OutputModes: sk.OutputModes,
 		})
 	}
-	slices.SortFunc(out, func(x, y uihost.AgentSkill) int { return strings.Compare(x.ID, y.ID) })
+	sort.Slice(out, func(i, j int) bool {
+		return (func(x, y uihost.AgentSkill) int { return strings.Compare(x.ID, y.ID) })(out[i], out[j]) < 0
+	})
 	return out
 }
 
@@ -90,22 +108,24 @@ func (a *App) A2ASkills() []uihost.AgentSkill {
 // the app's database, else an in-memory one, building it once so the
 // deploy shape check judges the store that serves.
 func (a *App) resolveA2AStore() (a2a.Store, error) {
-	if a.a2aStore != nil {
-		return a.a2aStore, nil
+	if s, ok := a.a2aStore.(a2a.Store); ok && s != nil {
+		return s, nil
 	}
+	var store a2a.Store
 	switch {
 	case a.a2aCfg.Store != nil:
-		a.a2aStore = a.a2aCfg.Store
+		store = a.a2aCfg.Store
 	case a.DB != nil:
 		s, err := a2a.NewSQLStore(a.DB)
 		if err != nil {
 			return nil, fmt.Errorf("framework: WithA2A store: %w", err)
 		}
-		a.a2aStore = s
+		store = s
 	default:
-		a.a2aStore = a2a.NewMemoryStore()
+		store = a2a.NewMemoryStore()
 	}
-	return a.a2aStore, nil
+	a.a2aStore = store
+	return store, nil
 }
 
 func (a *App) prepareA2A() (*a2a.Server, string, error) {

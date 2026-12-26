@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed combobox.js
-var comboboxJS string
+var comboboxJS = behaviorsFS.MustString("combobox.js")
 
 // ComboboxBehaviorName is the runtime module that binds the combobox's
 // hooks and owns its keyboard contract.

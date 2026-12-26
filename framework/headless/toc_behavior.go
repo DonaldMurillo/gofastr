@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed toc.js
-var tocJS string
+var tocJS = behaviorsFS.MustString("toc.js")
 
 // TOCBehaviorName is the module that marks the table of contents' active entry.
 const TOCBehaviorName = "headless-toc"

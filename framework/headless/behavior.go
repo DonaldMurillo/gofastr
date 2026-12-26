@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed behavior.js
-var behaviorJS string
+var behaviorJS = behaviorsFS.MustString("behavior.js")
 
 // BehaviorName is the runtime module that binds the data-hui-* hooks.
 const BehaviorName = "headless"

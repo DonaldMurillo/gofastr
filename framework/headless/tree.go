@@ -214,8 +214,8 @@ func treeGroupEl(b Box, n TreeNode, level int, expanded, lazy bool, signalPrefix
 	return b.El("ul", PartTreeGroup, internalIf(groupOwn, groupAttrs), childRendered...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_tree_1() {
+	registerBuiltin(Spec{
 		Name:    "Tree",
 		Anatomy: []Part{PartRoot, PartTreeItem, PartTreeRow, PartTreeToggle, PartTreeIcon, PartTreeGroup, PartLabel},
 		Hooks:   []string{"data-hui-tree", "data-hui-tree-toggle"},

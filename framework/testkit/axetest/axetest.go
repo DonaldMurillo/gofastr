@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,10 +19,25 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/DonaldMurillo/gofastr/internal/gzembed"
 )
 
-//go:embed testdata/axe.min.js
-var axeMinJS string
+//go:generate go run ../../../internal/gzembed/cmd/packembed -out testdata/axe.min.js.gz testdata/axe.min.js
+
+//go:embed testdata/axe.min.js.gz
+var axeMinJSGZ []byte
+
+var (
+	axeMinJSOnce sync.Once
+	axeMinJSVal  string
+)
+
+func axeMinJS() string {
+	axeMinJSOnce.Do(func() {
+		axeMinJSVal = gzembed.String(axeMinJSGZ)
+	})
+	return axeMinJSVal
+}
 
 // Schemes lists the color schemes every page is scanned under.
 var Schemes = []string{"dark", "light"}
@@ -276,7 +292,7 @@ func Scan(ctx context.Context, scheme string, ruleAllowlist map[string]string, o
 		return nil, fmt.Errorf("axe scan (%s scheme): probe engine: %w", scheme, err)
 	}
 	if !injected {
-		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](";"+axeMinJS+";window.__axetestEngine = window.axe;void 0")); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](";"+axeMinJS()+";window.__axetestEngine = window.axe;void 0")); err != nil {
 			return nil, fmt.Errorf("axe scan (%s scheme): inject engine: %w", scheme, err)
 		}
 	}

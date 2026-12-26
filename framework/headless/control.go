@@ -392,8 +392,8 @@ func isHexColor(s string) bool {
 	return true
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_control_1() {
+	registerBuiltin(Spec{
 		Name:    "Input",
 		Anatomy: []Part{PartRoot},
 		Cases: func(k Kit) []Case {
@@ -416,7 +416,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Textarea",
 		Anatomy: []Part{PartRoot},
 		Hooks:   []string{"data-hui-json"},
@@ -441,7 +441,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Select",
 		Anatomy: []Part{PartRoot, PartOption},
 		Cases: func(k Kit) []Case {
@@ -457,7 +457,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Password",
 		Anatomy: []Part{PartRoot, PartControl, PartAffixButton},
 		Hooks:   []string{"data-hui-affix", "data-hui-affix-input", "data-hui-password", "data-hui-reveal", "data-hui-reveal-hide", "data-hui-reveal-hide-label"},
@@ -477,7 +477,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Color",
 		Anatomy: []Part{PartRoot, PartControl, PartAffixSwatch},
 		Hooks:   []string{"data-hui-affix", "data-hui-color", "data-hui-affix-input", "data-hui-affix-swatch"},

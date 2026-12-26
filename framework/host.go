@@ -142,7 +142,7 @@ func (a *App) preflightRun(ctx context.Context, web *httpHost) error {
 		return err
 	}
 	if web != nil {
-		if err := web.preflight(); err != nil {
+		if err := web.preflight(a); err != nil {
 			return err
 		}
 	} else if err := a.refuseReadyHooks(); err != nil {
@@ -163,7 +163,7 @@ func (a *App) abortOnPanic() {
 func (a *App) bootSchema(web *httpHost) (stop bool, err error) {
 	a.warnUnresolvableRelations()
 	if web != nil {
-		web.prepare()
+		web.prepare(a)
 	}
 
 	if err := a.checkDeployShape(a.appCtx, false); err != nil {
@@ -172,14 +172,14 @@ func (a *App) bootSchema(web *httpHost) (stop bool, err error) {
 	if err := a.prepareSchema(); err != nil {
 		return true, err
 	}
-	if err := a.migrateAndSeed(); err != nil {
+	if err := a.runMigrateAndSeed(); err != nil {
 		return true, err
 	}
 	if a.stopRequestedNow() {
 		return true, nil
 	}
-	if err := a.runSeedHooksSerialized(); err != nil {
-		return true, fmt.Errorf("seed hooks: %w", err)
+	if err := a.runOptInSeedHooks(); err != nil {
+		return true, err
 	}
 	if a.stopRequestedNow() {
 		return true, nil
@@ -190,7 +190,7 @@ func (a *App) bootSchema(web *httpHost) (stop bool, err error) {
 		return true, fmt.Errorf("init plugins: %w", err)
 	}
 	if a.schemaSize() != schemaBefore {
-		if err := a.migrateAndSeed(); err != nil {
+		if err := a.runMigrateAndSeed(); err != nil {
 			return true, fmt.Errorf("after init plugins: %w", err)
 		}
 	}
@@ -205,9 +205,31 @@ func (a *App) bootSchema(web *httpHost) (stop bool, err error) {
 	return a.stopRequestedNow(), nil
 }
 
+func (a *App) runMigrateAndSeed() error {
+	if a.migrateAndSeedFn == nil {
+		return nil
+	}
+	return a.migrateAndSeedFn()
+}
+
+func (a *App) runOptInSeedHooks() error {
+	if a.runSeedHooksFn == nil {
+		return nil
+	}
+	if err := a.runSeedHooksFn(); err != nil {
+		return fmt.Errorf("seed hooks: %w", err)
+	}
+	return nil
+}
+
 func (a *App) prepareSchema() error {
-	if err := a.runVersionedMigrations(); err != nil || a.DB == nil || a.noAutoMigrate {
-		return err
+	if a.runVersionedMigrationsFn != nil {
+		if err := a.runVersionedMigrationsFn(); err != nil {
+			return err
+		}
+	}
+	if a.DB == nil || a.noAutoMigrate {
+		return nil
 	}
 	return a.Batteries.beforeMigrate(a.appCtx, a)
 }
@@ -241,8 +263,10 @@ func (a *App) bootRoutes(web *httpHost, setupInteractive bool) (*Session, contex
 	}
 	// After the batteries' routes exist: a claim is checked against their
 	// budgets too, whatever host serves them.
-	if err := a.checkIdempotencyInFlightTTL(); err != nil {
-		return nil, nil, err
+	if a.checkIdempotencyTTLFn != nil {
+		if err := a.checkIdempotencyTTLFn(); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	a.serverMu.Lock()
@@ -272,11 +296,14 @@ func (a *App) endsBeforeServing() (bool, error) {
 	if dir == "" {
 		return false, nil
 	}
-	res, err := a.exportStatic(a.appCtx, dir, os.Getenv(envExportBase))
+	if a.exportStaticFn == nil {
+		return true, fmt.Errorf("export: framework: ExportStatic requires a mounted uihost.UIHost")
+	}
+	pages, err := a.exportStaticFn(a.appCtx, dir, os.Getenv(envExportBase))
 	if err != nil {
 		return true, fmt.Errorf("export: %w", err)
 	}
-	if err := writeExportReceipt(dir, os.Getenv(envExportRun), len(res.Pages)); err != nil {
+	if err := writeExportReceipt(dir, os.Getenv(envExportRun), pages); err != nil {
 		return true, fmt.Errorf("export receipt: %w", err)
 	}
 	a.Logger().Info("static export written", "dir", dir)
@@ -443,10 +470,11 @@ func (a *App) refuseReadyHooks() error {
 }
 
 func (a *App) startOutboxRelay() {
-	if a.outbox == nil || !a.runsWorkers() {
+	ob, ok := a.outbox.(interface{ StartRelay(context.Context) func() })
+	if !ok || ob == nil || !a.runsWorkers() {
 		return
 	}
-	stopRelay := a.outbox.StartRelay(a.appCtx)
+	stopRelay := ob.StartRelay(a.appCtx)
 	a.lc.PrependDrainer(lifecycle.DrainFunc(func(ctx context.Context) error {
 		return a.drainWithDeadline(ctx, "outbox relay stop", func() error {
 			stopRelay()
@@ -467,10 +495,10 @@ func (a *App) startDeferred() {
 	err := errDeferredStartPanicked
 	defer func() { a.endDeferred(err) }()
 	startErr := a.runStartHooks()
-	if startErr == nil {
+	if startErr == nil && a.checkIdempotencyTTLFn != nil {
 		// The start hooks' routes exist now: a claim is checked against their
 		// budgets too, before the app answers as ready.
-		startErr = a.checkIdempotencyInFlightTTL()
+		startErr = a.checkIdempotencyTTLFn()
 	}
 	if startErr == nil {
 		a.startOutboxRelay()

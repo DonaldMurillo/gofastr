@@ -12,12 +12,35 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"sync"
+
+	"github.com/DonaldMurillo/gofastr/internal/gzembed"
 )
 
-//go:embed js/*.js js/boot.html vendor/sqlite3.wasm
+//go:embed js/*.js js/boot.html
 var assets embed.FS
 
+//go:generate go run ../gzembed/cmd/packembed -out vendor/sqlite3.wasm.gz vendor/sqlite3.wasm
+
+//go:embed vendor/sqlite3.wasm.gz
+var sqliteWasmGZ []byte
+
+var (
+	sqliteWasmOnce sync.Once
+	sqliteWasmRaw  []byte
+)
+
+func sqliteWasmBytes() []byte {
+	sqliteWasmOnce.Do(func() {
+		sqliteWasmRaw = gzembed.Bytes(sqliteWasmGZ)
+	})
+	return sqliteWasmRaw
+}
+
 func asset(name string) string {
+	if name == "vendor/sqlite3.wasm" {
+		return string(sqliteWasmBytes())
+	}
 	b, err := assets.ReadFile(name)
 	if err != nil {
 		panic(err)
@@ -70,7 +93,7 @@ func Browser(a App, env map[string]string) (map[string][]byte, error) {
 		key  string
 		wasm []byte
 		name *string
-	}{{"app", a.Wasm, &build.App}, {"sqlite", []byte(asset("vendor/sqlite3.wasm")), &build.SQLite}} {
+	}{{"app", a.Wasm, &build.App}, {"sqlite", sqliteWasmBytes(), &build.SQLite}} {
 		var packed bytes.Buffer
 		zw, err := gzip.NewWriterLevel(&packed, gzip.BestCompression)
 		if err != nil {
@@ -117,7 +140,7 @@ func Cloudflare(a App) (map[string][]byte, error) {
 		"import gofastrApp from \"./app.wasm\";\nimport gofastrSQLiteModule from \"./sqlite3.wasm\";\n"
 	return map[string][]byte{
 		"app.wasm":       a.Wasm,
-		"sqlite3.wasm":   []byte(asset("vendor/sqlite3.wasm")),
+		"sqlite3.wasm":   sqliteWasmBytes(),
 		"worker.mjs":     a.script(imports, asset("js/cloudflare.js")),
 		"wrangler.jsonc": append(config, '\n'),
 	}, nil

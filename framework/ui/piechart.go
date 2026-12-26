@@ -191,27 +191,5 @@ func pieFullCircle(cx, cy, r float64, sweep int) string {
 var pieChartStyle = registry.RegisterStyle("ui-pie-chart", pieChartCSS)
 
 func pieChartCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-pie-chart"] {
-  display: inline-block;
-  vertical-align: middle;
-}
-[data-cui-comp="ui-pie-chart"] .fui-pie-chart__slice {
-  stroke: var(--color-background, #FFFFFF);
-  stroke-width: 1;
-}
-.fui-pie-chart__slice--primary { fill: var(--color-primary, #18181B); }
-.fui-pie-chart__slice--info    { fill: var(--color-info, #1D4ED8); }
-.fui-pie-chart__slice--success { fill: var(--color-success, #166534); }
-.fui-pie-chart__slice--warning { fill: var(--color-warning, #854D0E); }
-.fui-pie-chart__slice--danger  { fill: var(--color-danger, #B91C1C); }
-
-[data-cui-comp="ui-pie-chart"] .fui-pie-chart__center-label {
-  font-size: var(--text-xl, 1.25rem);
-  font-weight: var(--font-weight-bold);
-  fill: var(--color-text, #09090B);
-}
-[data-cui-comp="ui-pie-chart"] .fui-pie-chart__center-sub {
-  font-size: var(--text-xs, 0.75rem);
-  fill: var(--color-text-muted, #52525B);
-}`
+	return staticCSS("pieChart.css")
 }

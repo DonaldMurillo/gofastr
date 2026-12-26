@@ -142,7 +142,8 @@ func (m cldrMatch) timePattern(ctx context.Context, style TimeStyle) string {
 	if want == HourLocale || !strings.Contains(p, "H") == (want == Hour12) {
 		return p
 	}
-	all := &cldrClocks[cldrClockIndex[m.id]]
+	tables := loadCLDRTables()
+	all := &tables.clocks[tables.clockIndex[m.id]]
 	clocks := all[:2]
 	if want == Hour24 {
 		clocks = all[2:]

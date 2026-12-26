@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"math/bits"
 	"slices"
+	"sort"
 
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -168,7 +169,7 @@ func split(rows []row, bits int) [][]row {
 		out[n] = append(out[n], r)
 	}
 	for _, b := range out {
-		slices.SortFunc(b, func(x, y row) int { return cmp.Compare(x.ID, y.ID) })
+		sort.Slice(b, func(i, j int) bool { return (func(x, y row) int { return cmp.Compare(x.ID, y.ID) })(b[i], b[j]) < 0 })
 	}
 	return out
 }
