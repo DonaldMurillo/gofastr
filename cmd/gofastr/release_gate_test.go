@@ -586,36 +586,49 @@ func TestWorkflowsHaveNoEmptyExpressions(t *testing.T) {
 	}
 }
 
-// The Go cache's path list is part of its cache version, so a restore step
-// whose list drifts from the saving step's never hits, and nothing fails:
-// the job just runs cold. Every step on a go-<family>- key (go-test-, and
-// the lint and race jobs' own entries) lists the same paths, and every
-// restore runs before Set up Go: setup-go's `go env` downloads the go.mod
-// toolchain into the module cache as read-only files, and a snapshot
-// restored on top of them fails tar. Each family is restored and saved
-// exactly once, by main only, since pull request entries evict main's from
-// the repo's 10 GB cache. The coverage manifests share the entry, so the
-// two are saved together.
-func TestGoCachePathsMatch(t *testing.T) {
+type ciStep struct {
+	Name string            `yaml:"name"`
+	ID   string            `yaml:"id"`
+	If   string            `yaml:"if"`
+	Uses string            `yaml:"uses"`
+	Run  string            `yaml:"run"`
+	With map[string]string `yaml:"with"`
+	Env  map[string]string `yaml:"env"`
+}
+
+type ciJob struct {
+	Needs any      `yaml:"needs"`
+	If    string   `yaml:"if"`
+	Steps []ciStep `yaml:"steps"`
+}
+
+func ciJobs(t *testing.T) map[string]ciJob {
+	t.Helper()
 	var wf struct {
-		Jobs map[string]struct {
-			Steps []struct {
-				Name string            `yaml:"name"`
-				If   string            `yaml:"if"`
-				Uses string            `yaml:"uses"`
-				With map[string]string `yaml:"with"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
+		Jobs map[string]ciJob `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal([]byte(workflowSource(t, "ci.yml")), &wf); err != nil {
 		t.Fatal(err)
 	}
+	return wf.Jobs
+}
+
+// The Go cache's path list is part of its cache version, so a restore step
+// whose list drifts from the saving step's never hits, and nothing fails:
+// the job just runs cold. Every step on a go-<family>- key (test, prep,
+// lint and race) lists the same paths. Restores run before Set up Go:
+// setup-go's `go env` downloads the go.mod toolchain as read-only files,
+// and restoring over them fails tar. Each family has a single writer on
+// main since pull request entries evict main's from the repo's 10 GB
+// cache. The coverage manifests and test results share the same entry.
+func TestGoCachePathsMatch(t *testing.T) {
+	jobs := ciJobs(t)
 	family := regexp.MustCompile(`^go-([a-z]+)-\$\{\{ runner\.os \}\}-`)
 	var want, wantAt string
 	saves, restores := map[string]int{}, map[string]int{}
-	for _, job := range slices.Sorted(maps.Keys(wf.Jobs)) {
+	for _, job := range slices.Sorted(maps.Keys(jobs)) {
 		setupGo := false
-		for _, step := range wf.Jobs[job].Steps {
+		for _, step := range jobs[job].Steps {
 			if strings.Contains(step.Uses, "actions/setup-go@") {
 				setupGo = true
 			}
@@ -658,7 +671,7 @@ func TestGoCachePathsMatch(t *testing.T) {
 			}
 		}
 	}
-	for _, fam := range []string{"test", "lint", "race"} {
+	for _, fam := range []string{"test", "prep", "lint", "race"} {
 		if restores[fam] == 0 || saves[fam] != 1 {
 			t.Errorf("want go-%s- cache restores and exactly one save, found %d restores and %d saves", fam, restores[fam], saves[fam])
 		}
@@ -666,6 +679,40 @@ func TestGoCachePathsMatch(t *testing.T) {
 	for fam := range saves {
 		if restores[fam] == 0 {
 			t.Errorf("go-%s- is saved but never restored", fam)
+		}
+	}
+}
+
+// A prefix hit reports cache-hit=false even though the archive was restored.
+// A second restore would overwrite it and can fail on read-only modules.
+func TestBrowserAndPrepCacheFallback(t *testing.T) {
+	jobs := ciJobs(t)
+	const suffix = "-${{ runner.os }}-"
+	const fallback = "steps.prep-cache.outputs.cache-matched-key == ''"
+	for _, job := range []string{"test-prep", "browser-e2e"} {
+		conditions := []string{"", fallback}
+		if job == "browser-e2e" {
+			const active = "steps.scope.outputs.run == 'true'"
+			conditions = []string{active, active + " && " + fallback}
+		}
+		var restores []ciStep
+		for _, step := range jobs[job].Steps {
+			if strings.Contains(step.Uses, "actions/cache/restore@") {
+				restores = append(restores, step)
+			}
+			if strings.Contains(step.Uses, "actions/cache/save@") && job == "browser-e2e" {
+				t.Error("only test-prep may save the shared cache")
+			}
+		}
+		if len(restores) != 2 || restores[0].ID != "prep-cache" {
+			t.Fatalf("%s must restore the prep cache first and fall back to the test cache", job)
+		}
+		for i, family := range []string{"go-prep", "go-test"} {
+			step := restores[i]
+			prefix := family + suffix
+			if step.If != conditions[i] || step.With["key"] != prefix+"${{ github.sha }}" || strings.TrimSpace(step.With["restore-keys"]) != prefix {
+				t.Errorf("%s restore %d: want %s under %q, got %v under %q", job, i, prefix, conditions[i], step.With, step.If)
+			}
 		}
 	}
 }
@@ -678,24 +725,11 @@ func TestGoCachePathsMatch(t *testing.T) {
 // Aging is the first step after the restore: an entry a go command read
 // before it would be aged afterwards and pruned though the run used it.
 func TestGoCacheIsPrunedBeforeSave(t *testing.T) {
-	var wf struct {
-		Jobs map[string]struct {
-			Steps []struct {
-				Name string            `yaml:"name"`
-				If   string            `yaml:"if"`
-				Uses string            `yaml:"uses"`
-				Run  string            `yaml:"run"`
-				With map[string]string `yaml:"with"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal([]byte(workflowSource(t, "ci.yml")), &wf); err != nil {
-		t.Fatal(err)
-	}
+	jobs := ciJobs(t)
 	const script = "scripts/go-cache-prune.sh"
 	saving := 0
-	for _, job := range slices.Sorted(maps.Keys(wf.Jobs)) {
-		steps := wf.Jobs[job].Steps
+	for _, job := range slices.Sorted(maps.Keys(jobs)) {
+		steps := jobs[job].Steps
 		restore, save := -1, -1
 		for i, step := range steps {
 			if !strings.HasPrefix(step.With["key"], "go-") {
@@ -730,8 +764,8 @@ func TestGoCacheIsPrunedBeforeSave(t *testing.T) {
 			t.Errorf("%s: the prune step runs if %q, the save if %q; they must match", job, prune.If, steps[save].If)
 		}
 	}
-	if saving != 3 {
-		t.Errorf("found %d jobs saving a Go cache, want 3 (test, lint, race); the parser or ci.yml changed shape", saving)
+	if saving != 4 {
+		t.Errorf("found %d jobs saving a Go cache, want 4 (test, prep, lint, race); the parser or ci.yml changed shape", saving)
 	}
 }
 
@@ -860,6 +894,29 @@ func TestBrowserE2EPatternsArePortable(t *testing.T) {
 		}
 		if _, err := regexp.Compile(pkg); err != nil {
 			t.Errorf("row %q: pkg %q: %v", row["suite"], pkg, err)
+		}
+	}
+}
+
+func TestChromeDependencyCheck(t *testing.T) {
+	bash := findCoverageBash(t)
+	steps := ciJobs(t)["test-shards"].Steps
+	i := slices.IndexFunc(steps, func(s ciStep) bool { return s.ID == "chrome_deps" })
+	if i < 0 || i+1 >= len(steps) || steps[i+1].With["install-dependencies"] != "${{ steps.chrome_deps.outputs.install != 'false' }}" {
+		t.Fatal("Chrome setup must install dependencies unless the probe explicitly skips them")
+	}
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{`printf 'installed\n%.0s' "${@:3}"`, "install=false"},
+		{`printf 'installed\n%.0s' "${@:4}"`, ""},
+		{`printf 'installed\n%.0s' "${@:3}"; return 1`, ""},
+	} {
+		cmd := exec.Command(bash, "-e", "-c", "dpkg-query() { "+tc.query+"; }\n"+steps[i].Run)
+		cmd.Env = append(os.Environ(), "GITHUB_OUTPUT=/dev/stdout")
+		if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != tc.want {
+			t.Errorf("probe with %q: got %q, %v, want %q", tc.query, out, err, tc.want)
 		}
 	}
 }

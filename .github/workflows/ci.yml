@@ -169,14 +169,13 @@ jobs:
         if: github.event_name == 'pull_request'
         run: git fetch --no-tags --depth=1 origin "$GOFASTR_AFFECTED_BASE"
 
-      - &restore-test-cache
-        name: Go module + build/test cache + coverage manifests (per-SHA, restore only)
+      - name: Go module + build/test cache + coverage manifests (per-SHA, restore only)
         id: go-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
+        with: &test-cache
           # Restored BEFORE Set up Go, here and in every restore step below.
           # All steps list the same paths; TestGoCachePathsMatch holds them.
-          path: |
+          path: &go-cache-paths |
             ~/go/pkg/mod
             ~/.cache/go-build
             ~/.cache/gofastr-coverage
@@ -376,7 +375,29 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *fetch-base
-      - *restore-test-cache
+      # This job builds the CLI, benchmarks and ChromePDF. Keep the objects
+      # it uses for the next run and for the browser suites, which always
+      # run fresh tests and do not need the full deterministic test cache.
+      - name: Restore the preparation cache
+        id: prep-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &prep-cache
+          path: *go-cache-paths
+          key: &prep-key go-prep-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            go-prep-${{ runner.os }}-
+
+      # On the first run or after eviction, start with the test cache.
+      # A prefix match already restored an archive even if cache-hit is false.
+      - name: Fall back to the test cache
+        if: steps.prep-cache.outputs.cache-matched-key == ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *test-cache
+
+      - name: Age the restored Go cache (main only)
+        if: &save-prep github.ref == 'refs/heads/main' && steps.prep-cache.outputs.cache-hit != 'true'
+        run: scripts/go-cache-prune.sh age
+
       - *setup-test-go
 
       - name: Prepare verification CLI and coverage scope
@@ -403,6 +424,24 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: battery/print/chromepdf
         run: go build ./... && go vet ./... && go test ./...
+
+      # Each of these test packages runs on three separate browser runners.
+      # Compile once for the next run. No test executes here, and every
+      # browser row still runs its own tests with -count=1.
+      - name: Warm shared browser test packages (main only)
+        if: *save-prep
+        run: go test -c -o /dev/null ./examples/site ./core-ui/runtime
+
+      - name: Prune the preparation cache (main only)
+        if: *save-prep
+        run: scripts/go-cache-prune.sh prune
+
+      - name: Save the preparation cache (main only)
+        if: *save-prep
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *go-cache-paths
+          key: *prep-key
 
   test:
     name: build · vet · test (blocking)
@@ -1415,30 +1454,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.scope.outputs.run == 'true'
 
-      - name: Go module + build cache (restore only)
+      - name: Restore the preparation cache
         if: steps.scope.outputs.run == 'true'
+        id: prep-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-            ~/.cache/gofastr-coverage
-          # Restore-only: every suite here runs -count=1, so the cache buys
-          # compile time, not test skips, and saving this job's
-          # near-duplicate GOCACHE would crowd the repo's 10 GB cache LRU
-          # for no extra hits.
-          key: go-test-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            go-test-${{ runner.os }}-
+        with: *prep-cache
+
+      - name: Fall back to the test cache
+        if: steps.scope.outputs.run == 'true' && steps.prep-cache.outputs.cache-matched-key == ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *test-cache
 
       - name: Set up Go
         if: steps.scope.outputs.run == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # See the test job: setup-go's go.mod-keyed cache goes stale
-          # between dependency bumps. This job restores the test job's
-          # per-SHA cache instead.
           cache: false
 
       - name: Check Chrome dependencies
