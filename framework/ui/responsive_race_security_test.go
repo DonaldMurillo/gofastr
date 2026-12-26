@@ -17,6 +17,7 @@ import (
 // package's concurrent-render contract for this primitive (like
 // TestCarouselConcurrentRenderUniqueIDs), covering both postures.
 func TestResponsiveCacheRace(t *testing.T) {
+	t.Parallel()
 	const goroutines = 64
 	const iterations = 50
 	var wg sync.WaitGroup

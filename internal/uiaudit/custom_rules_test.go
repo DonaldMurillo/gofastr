@@ -327,4 +327,33 @@ rules:
 	if f.RuleID != "custom.cta_clarity" || f.Selector != "button.buy" || !f.Advisory {
 		t.Fatalf("unexpected custom prompt finding: %+v", f)
 	}
+
+	// 3. Reject bare ISSUE:, mismatched rule=, unrecognized output, and trailing conflict after PASS:.
+	badOutputs := []string{
+		"ISSUE:",
+		"ISSUE:\nrule=custom.other_rule node=$NODE0 severity=low reason=wrong rule",
+		"I think this looks fine",
+		"PASS: looks good\nISSUE:\nrule=custom.cta_clarity node=$NODE0 severity=low reason=conflict",
+	}
+	for _, bad := range badOutputs {
+		badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{"message": map[string]any{"content": bad}}},
+			})
+		}))
+		badBYO := uiaudit.NewBYOLLMAuditor(uiaudit.LLMConfig{Endpoint: badSrv.URL, Model: "test-llm", Provider: "openai"})
+		badNode := uiaudit.EvaluateSnapshot(context.Background(), snap, nil, uiaudit.RunConfig{
+			RuleSet:   rs,
+			DisableS1: true,
+			BYOLLM:    badBYO,
+		})
+		badSrv.Close()
+		if len(badNode.Findings) != 0 {
+			t.Fatalf("expected 0 findings for malformed output %q, got %+v", bad, badNode.Findings)
+		}
+		if len(badNode.Traces) == 0 || badNode.Traces[len(badNode.Traces)-1].Decision != "REJECTED" {
+			t.Fatalf("expected REJECTED trace for %q, got %+v", bad, badNode.Traces)
+		}
+	}
 }

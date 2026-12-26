@@ -47,6 +47,22 @@ func TestAuditTasteHelpAndValidationExits(t *testing.T) {
 	if got := runExit([]string{"label", "--better", "only-one.png"}); got != 2 {
 		t.Fatalf("audit taste label missing --worse exited %d, want 2", got)
 	}
+	for _, badLambda := range []string{"NaN", "+Inf", "-Inf", "Inf", "0", "-1"} {
+		if got := runExit([]string{"train", "--lambda", badLambda}); got != 2 {
+			t.Fatalf("audit taste train --lambda %s exited %d, want 2", badLambda, got)
+		}
+	}
+}
+
+func TestExtractTasteVectorRejectsAuditGraphJSON(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "audit-graph.json")
+	if err := os.WriteFile(p, []byte(`{"base_url":"http://127.0.0.1:8080","nodes":[{"id":"n1","taste":{"profile":"default","score":0.9}}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := extractTasteVectorFromInput(p, "light")
+	if err == nil || !strings.Contains(err.Error(), "TasteVector/PageSnapshot") {
+		t.Fatalf("expected clear error for AuditGraph JSON, got %v", err)
+	}
 }
 
 func TestAuditTasteLabelAndTrainEndToEnd(t *testing.T) {

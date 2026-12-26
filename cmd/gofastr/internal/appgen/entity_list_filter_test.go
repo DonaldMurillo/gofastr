@@ -13,6 +13,7 @@ import (
 // list's builder chain, with the column's declared name (a camelJSON
 // spelling resolves to it) so entityui's byName lookup finds the field.
 func TestEntityListFilterEmitsWhere(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "D", Module: "ex.com/d"},
 		Entities: []framework.EntityDeclaration{{

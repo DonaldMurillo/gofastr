@@ -22,6 +22,7 @@ import (
 // the row on a phone: the track scrolls instead of widening the page,
 // and End brings the last option into view.
 func TestThemePickerFitsANarrowRow(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

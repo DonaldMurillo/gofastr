@@ -16,6 +16,7 @@ import (
 // wrapper as well, emitting a redundant ancestor marker directly above
 // the real one.
 func TestSidebarNativeMobileWrapsMarkerOnce(t *testing.T) {
+	t.Parallel()
 	out := string(component.RenderComponent(Sidebar(SidebarConfig{
 		NativeMobile: true,
 		Items:        []SidebarItem{{Label: "Home", Href: "/"}},

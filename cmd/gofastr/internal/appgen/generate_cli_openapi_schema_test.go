@@ -10,6 +10,7 @@ import (
 // "red"}, and the merge read every allOf as an object, so the parameter
 // failed generation as non-scalar and the body property lost its flag.
 func TestOpenAPIAllOfOfAScalar(t *testing.T) {
+	t.Parallel()
 	doc := mustDecodeDoc(t, `{"openapi":"3.0.2",
 	  "components":{"schemas":{
 	    "Color":{"enum":["red","green"],"type":"string"},
@@ -56,6 +57,7 @@ func TestOpenAPIAllOfOfAScalar(t *testing.T) {
 // without a word: the CLI generated, lacking the parameter, and a
 // required one never reached the server.
 func TestOpenAPIUnknownParamLocationFails(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{"querry", "body", "formData", ""} {
 		doc := mustDecodeDoc(t, `{"openapi":"3.0.3","paths":{"/a":{"get":{"operationId":"a","parameters":[
 		  {"name":"limit","in":"`+in+`","required":true,"schema":{"type":"integer"}}]}}}}`)
@@ -70,6 +72,7 @@ func TestOpenAPIUnknownParamLocationFails(t *testing.T) {
 // the CLI generated from the ref-holding node as if it were the
 // resolved schema. The document is malformed; say so.
 func TestOpenAPINonStringRefFails(t *testing.T) {
+	t.Parallel()
 	for _, ref := range []string{"5", "null", `["#/x"]`} {
 		doc := mustDecodeDoc(t, `{"openapi":"3.0.3","paths":{"/a":{"get":{"operationId":"a","parameters":[
 		  {"name":"v","in":"query","schema":{"$ref":`+ref+`}}]}}}}`)
@@ -85,6 +88,7 @@ func TestOpenAPINonStringRefFails(t *testing.T) {
 // and generating from it as OpenAPI 3 dropped its base path, its body
 // and every parameter's type. Refuse it, and any openapi other than 3.x.
 func TestOpenAPINotVersion3Fails(t *testing.T) {
+	t.Parallel()
 	for _, head := range []string{`"swagger":"2.0"`, `"openapi":"2.0"`, `"openapi":"4.0.0"`} {
 		doc := mustDecodeDoc(t, `{`+head+`,"paths":{"/a":{"get":{"operationId":"a"}}}}`)
 		_, err := BuildOpenAPICLISpec(doc, CliOptions{Binary: "x"}, "c")

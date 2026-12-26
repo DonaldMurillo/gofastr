@@ -138,22 +138,35 @@ func (s *ProbeSession) ProbePage(pctx PageContext, vp ViewportSpec, scheme strin
 	if redirSnap, rerr := s.checkRedirectGuard(pctx, vp, scheme, finalURL, status); rerr != nil {
 		return redirSnap, nil, rerr
 	}
+	if status >= 400 {
+		return nil, nil, fmt.Errorf("%s returned HTTP %d", pctx.Path, status)
+	}
 
 	snap, err := captureLayoutSnapshot(ctx, pctx, vp, scheme, finalURL, status)
 	if err != nil {
 		return nil, nil, err
 	}
-	s.probeCustomSelectors(ctx, snap, pctx.Path, vp.Name, scheme)
+	if err := s.probeCustomSelectors(ctx, snap, pctx.Path, vp.Name, scheme); err != nil {
+		return nil, nil, err
+	}
 	if !vp.Mobile {
-		probeSidebarScroll(ctx, snap)
+		if err := probeSidebarScroll(ctx, snap); err != nil {
+			return nil, nil, err
+		}
 	}
 	s.captureAndSaveScreenshot(ctx, snap, pctx.Path, vp.Name, scheme)
 	if !s.opts.DisableTaste {
 		tasteRaw, _ := evalString(ctx, jsCollectTasteTelemetry, false)
 		snap.Taste = buildTasteVector(tasteRaw, snap.ScreenshotPNG, vp.Width, vp.Height, scheme)
 	}
-	s.probeFeedbackShifts(ctx, snap)
-	return snap, s.probeA11yViolations(ctx, scheme), nil
+	axeViols, err := s.probeA11yViolations(ctx, scheme)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.probeFeedbackShifts(ctx, snap); err != nil {
+		return nil, nil, err
+	}
+	return snap, axeViols, nil
 }
 
 func (s *ProbeSession) navigateAndSettle(ctx context.Context, pctx PageContext, vp ViewportSpec, scheme string) (string, int, error) {
@@ -236,35 +249,48 @@ func captureLayoutSnapshot(ctx context.Context, pctx PageContext, vp ViewportSpe
 	return snap, nil
 }
 
-func (s *ProbeSession) probeCustomSelectors(ctx context.Context, snap *PageSnapshot, route, vpName, scheme string) {
+func (s *ProbeSession) probeCustomSelectors(ctx context.Context, snap *PageSnapshot, route, vpName, scheme string) error {
 	sels := collectCustomSelectors(s.opts.CustomRules, route, vpName, scheme)
 	if len(sels) == 0 {
-		return
+		return nil
 	}
 	jsExpr, err := jsProbeCustomSelectors(sels)
 	if err != nil {
-		return
+		return fmt.Errorf("build custom selector probe: %w", err)
 	}
 	rawCustom, err := evalString(ctx, jsExpr, false)
-	if err != nil || rawCustom == "" {
-		return
+	if err != nil {
+		return fmt.Errorf("probe custom selectors: %w", err)
+	}
+	if rawCustom == "" {
+		return errors.New("probe custom selectors returned empty result")
 	}
 	var customMap map[string]CustomSelectorProbeResult
-	if err := json.Unmarshal([]byte(rawCustom), &customMap); err == nil {
-		snap.CustomSelectors = customMap
+	if err := json.Unmarshal([]byte(rawCustom), &customMap); err != nil {
+		return fmt.Errorf("decode custom selectors: %w", err)
 	}
+	snap.CustomSelectors = customMap
+	return nil
 }
 
-func probeSidebarScroll(ctx context.Context, snap *PageSnapshot) {
+func probeSidebarScroll(ctx context.Context, snap *PageSnapshot) error {
+	defer func() {
+		_, _ = evalString(ctx, `window.scrollTo(0, 0); "ok"`, false)
+	}()
 	sbRaw, err := evalString(ctx, jsProbeSidebarScroll, false)
-	if err == nil && sbRaw != "" {
-		var sb SidebarMeasurement
-		if err := json.Unmarshal([]byte(sbRaw), &sb); err == nil {
-			sb.NodeIdx = findNodeIndexBySelector(snap.Nodes, sb.Selector)
-			snap.Sidebar = sb
-		}
+	if err != nil {
+		return fmt.Errorf("probe sidebar scroll: %w", err)
 	}
-	_, _ = evalString(ctx, `window.scrollTo(0, 0); "ok"`, false)
+	if sbRaw == "" {
+		return errors.New("probe sidebar scroll returned empty result")
+	}
+	var sb SidebarMeasurement
+	if err := json.Unmarshal([]byte(sbRaw), &sb); err != nil {
+		return fmt.Errorf("decode sidebar scroll: %w", err)
+	}
+	sb.NodeIdx = findNodeIndexBySelector(snap.Nodes, sb.Selector)
+	snap.Sidebar = sb
+	return nil
 }
 
 func (s *ProbeSession) captureAndSaveScreenshot(ctx context.Context, snap *PageSnapshot, route, vpName, scheme string) {
@@ -290,34 +316,49 @@ func (s *ProbeSession) captureAndSaveScreenshot(ctx context.Context, snap *PageS
 	}
 }
 
-func (s *ProbeSession) probeFeedbackShifts(ctx context.Context, snap *PageSnapshot) {
+func (s *ProbeSession) probeFeedbackShifts(ctx context.Context, snap *PageSnapshot) error {
 	shiftRaw, err := evalString(ctx, jsProbeFeedbackShift(s.opts.ProbeMutations), true)
-	if err != nil || shiftRaw == "" {
-		return
+	if err != nil {
+		if ctx.Err() == nil && isNavigationAbortError(err) {
+			return nil
+		}
+		return fmt.Errorf("probe feedback shifts: %w", err)
+	}
+	if shiftRaw == "" {
+		return errors.New("probe feedback shifts returned empty result")
 	}
 	var shifts []ShiftMeasurement
 	if err := json.Unmarshal([]byte(shiftRaw), &shifts); err != nil {
-		return
+		return fmt.Errorf("decode feedback shifts: %w", err)
 	}
 	for i := range shifts {
 		shifts[i].TriggerNodeIdx = findNodeIndexBySelector(snap.Nodes, shifts[i].TriggerSelector)
 		shifts[i].ShiftedNodeIdx = findNodeIndexBySelector(snap.Nodes, shifts[i].ShiftedSelector)
 	}
 	snap.Shifts = shifts
+	return nil
 }
 
-func (s *ProbeSession) probeA11yViolations(ctx context.Context, scheme string) []axetest.Violation {
+func isNavigationAbortError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "Inspected target navigated") || strings.Contains(msg, "Execution context was destroyed")
+}
+
+func (s *ProbeSession) probeA11yViolations(ctx context.Context, scheme string) ([]axetest.Violation, error) {
 	if !s.opts.IncludeA11y {
-		return nil
+		return nil, nil
 	}
 	if err := chromedp.Do(ctx, axetest.Prepare(scheme)); err != nil {
-		return nil
+		return nil, fmt.Errorf("prepare a11y scan: %w", err)
 	}
 	viols, err := axetest.Scan(ctx, scheme, nil)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("a11y scan: %w", err)
 	}
-	return viols
+	return viols, nil
 }
 
 func evalString(ctx context.Context, expr string, awaitPromise bool) (string, error) {
@@ -513,12 +554,7 @@ func evalTier0MobileAndMediaInvariants(snap *PageSnapshot, mask *NodeMask, add t
 
 var _ = cdp.NodeID(0)
 
-const jsCollectLayoutSnapshot = `(() => {
-  const vw = document.documentElement.clientWidth || window.innerWidth;
-  const vh = document.documentElement.clientHeight || window.innerHeight;
-  const docScrollW = document.documentElement.scrollWidth;
-  const overflowPx = Math.max(0, docScrollW - vw);
-
+const jsCanonicalCSSPath = `
   function cssPath(el) {
     if (!el || el.nodeType !== 1) return '';
     if (el.id) return '#' + CSS.escape(el.id);
@@ -546,6 +582,14 @@ const jsCollectLayoutSnapshot = `(() => {
     }
     return parts.join(' > ');
   }
+`
+
+var jsCollectLayoutSnapshot = `(() => {
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const vh = document.documentElement.clientHeight || window.innerHeight;
+  const docScrollW = document.documentElement.scrollWidth;
+  const overflowPx = Math.max(0, docScrollW - vw);
+` + jsCanonicalCSSPath + `
 
   function isVisible(el, rect, cs) {
     if (!rect || (rect.width < 1 && rect.height < 1)) return false;
@@ -1053,7 +1097,14 @@ const jsCollectLayoutSnapshot = `(() => {
         const ar = a.getBoundingClientRect();
         return ar.width > 0 && ar.right > wr.right + 4;
       });
-      if (clipPx > desktopTableClipPx || (actsClipped && !desktopTableClipActs)) {
+      const curActionable = desktopTableClipPx >= 24 && (desktopTableClipActs || desktopTableClipPx >= 180);
+      const newActionable = actsClipped || clipPx >= 180;
+      const better = (newActionable && !curActionable) ||
+        (newActionable === curActionable && (
+          (actsClipped && !desktopTableClipActs) ||
+          (actsClipped === desktopTableClipActs && clipPx > desktopTableClipPx)
+        ));
+      if (better) {
         desktopTableClipPx = clipPx;
         desktopTableClipActs = actsClipped;
         desktopTableClipIdx = ensureNodeIdx(tbl, 'table');
@@ -1207,18 +1258,11 @@ const jsCollectLayoutSnapshot = `(() => {
   });
 })()`
 
-const jsProbeSidebarScroll = `(() => {
+var jsProbeSidebarScroll = `(() => {
   const vw = document.documentElement.clientWidth || window.innerWidth;
   const vh = document.documentElement.clientHeight || window.innerHeight;
   const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
-
-  function cssPath(el) {
-    if (!el || el.nodeType !== 1) return '';
-    if (el.id) return '#' + CSS.escape(el.id);
-    const tag = el.tagName.toLowerCase();
-    if (el.classList && el.classList.length > 0) return tag + '.' + CSS.escape(el.classList[0]);
-    return tag;
-  }
+` + jsCanonicalCSSPath + `
 
   const candidates = Array.from(document.querySelectorAll('aside, [role="complementary"], [data-cui-sidebar], nav[class*="sidebar"], div[class*="sidebar"]'));
   let sidebar = null;
@@ -1302,15 +1346,7 @@ func jsProbeFeedbackShift(allowMutations bool) string {
     return r.width > 40 && r.height > 20 && cs.display !== 'none' && cs.visibility !== 'hidden';
   });
   if (forms.length === 0) return JSON.stringify(results);
-
-  function cssPath(el) {
-    if (!el || el.nodeType !== 1) return '';
-    if (el.id) return '#' + CSS.escape(el.id);
-    const tag = el.tagName.toLowerCase();
-    if (el.getAttribute('name')) return tag + '[name="' + el.getAttribute('name') + '"]';
-    if (el.classList && el.classList.length > 0) return tag + '.' + CSS.escape(el.classList[0]);
-    return tag;
-  }
+`+jsCanonicalCSSPath+`
 
   function hasFixedOrStickyAncestor(el) {
     let cur = el;
@@ -1362,7 +1398,11 @@ func jsProbeFeedbackShift(allowMutations bool) string {
     const method = (form.getAttribute('method') || 'get').toLowerCase();
     const submitBtn = form.querySelector('button[type="submit"], input[type="submit"], button:not([type="button"]):not([type="reset"])');
     if (!submitBtn) continue;
-    if (method !== 'get' && !allowMutations) continue;
+    const rpcForm = form.hasAttribute('data-cui-rpc');
+    const effectiveMethod = (rpcForm
+      ? (form.getAttribute('data-cui-rpc-method') || 'POST')
+      : (submitBtn.getAttribute('formmethod') || method)).trim().toLowerCase();
+    if (effectiveMethod !== 'get' && !allowMutations) continue;
     const requiredInputs = Array.from(form.querySelectorAll('input[required], textarea[required], select[required]'));
 
     let clsTotal = 0;
@@ -1388,7 +1428,7 @@ func jsProbeFeedbackShift(allowMutations bool) string {
       }
     }
     const prevNoValidate = form.noValidate;
-    const bypassNative = allowMutations && method === 'post' && requiredInputs.length > 0 && (form.hasAttribute('data-cui-action') || form.hasAttribute('data-cui-island') || form.hasAttribute('data-cui-nav'));
+    const bypassNative = allowMutations && effectiveMethod !== 'get' && requiredInputs.length > 0 && (form.hasAttribute('data-cui-action') || form.hasAttribute('data-cui-island') || form.hasAttribute('data-cui-nav'));
     if (bypassNative) form.noValidate = true;
     submitBtn.click();
     await new Promise(r => setTimeout(r, 320));

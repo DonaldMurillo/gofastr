@@ -88,6 +88,7 @@ func activelinkServer(t *testing.T, page string) *httptest.Server {
 // branch to the module's own .active class only leaves the stale SSR
 // mark beside the fresh one — two lit entries.
 func TestActiveLinkClearsHandedOverMarks(t *testing.T) {
+	t.Parallel()
 	srv := activelinkHandoverServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 

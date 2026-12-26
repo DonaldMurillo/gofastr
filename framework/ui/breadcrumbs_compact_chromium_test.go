@@ -19,6 +19,7 @@ import (
 // ("Customers / New Customer" did in the admin). The trailing controls
 // keep their place on the row.
 func TestCompactTrailStaysOneLine(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -85,6 +86,7 @@ func TestCompactTrailStaysOneLine(t *testing.T) {
 // and the crumb after it keeps its "/". At desktop width the full trail
 // draws a separator before every crumb but the first.
 func TestCompactTrailDropsTheLeadingSeparator(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

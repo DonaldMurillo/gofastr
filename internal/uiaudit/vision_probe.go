@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -53,13 +55,42 @@ func ResolveVisionConfig(endpoint, model string) VisionConfig {
 	}
 }
 
-func newNoRedirectHTTPClient(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+func noRedirectHTTPClient(base *http.Client, timeout time.Duration) *http.Client {
+	cp := http.Client{Timeout: timeout}
+	if base != nil {
+		cp = *base
 	}
+	cp.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &cp
+}
+
+func validateRemoteHTTPSEndpoint(rawURL string, requireLoopbackForHTTP bool) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid endpoint URL %q", rawURL)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return nil
+	case "http":
+		if isLoopbackHost(u.Hostname()) || !requireLoopbackForHTTP {
+			return nil
+		}
+		return fmt.Errorf("refusing plaintext http endpoint %q: remote endpoints require https", rawURL)
+	default:
+		return fmt.Errorf("unsupported endpoint scheme %q (want https or loopback http)", u.Scheme)
+	}
+}
+
+func isLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 // HTTPVisionEmbedder calls an HTTP vision embedding endpoint.
@@ -72,9 +103,7 @@ func NewHTTPVisionEmbedder(cfg VisionConfig) *HTTPVisionEmbedder {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 15 * time.Second
 	}
-	if cfg.Client == nil {
-		cfg.Client = newNoRedirectHTTPClient(cfg.Timeout)
-	}
+	cfg.Client = noRedirectHTTPClient(cfg.Client, cfg.Timeout)
 	return &HTTPVisionEmbedder{cfg: cfg}
 }
 
@@ -82,6 +111,9 @@ func NewHTTPVisionEmbedder(cfg VisionConfig) *HTTPVisionEmbedder {
 func (e *HTTPVisionEmbedder) EmbedImage(ctx context.Context, pngBytes []byte) ([]float64, error) {
 	if !e.cfg.Enabled() {
 		return nil, errors.New("vision embedder not configured")
+	}
+	if err := validateRemoteHTTPSEndpoint(e.cfg.Endpoint, true); err != nil {
+		return nil, err
 	}
 	if len(pngBytes) == 0 {
 		return nil, errors.New("empty screenshot png")

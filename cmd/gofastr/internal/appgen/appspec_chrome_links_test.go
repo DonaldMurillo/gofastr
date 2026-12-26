@@ -8,6 +8,7 @@ import (
 // The chrome links only to routes a screen mounts: with /pricing and
 // /about/{slug} registered, /about (another route) and /terms are not.
 func TestMarketingChromeLinksOnlyRegisteredRoutes(t *testing.T) {
+	t.Parallel()
 	appGo := fileContent(renderSpecYAML(t, `app:
   name: Chrome
   module: example.com/chrome
@@ -35,6 +36,7 @@ screens:
 // With app.output_dir the app is a subpackage, and main.go and app.go
 // import its packages, and the chrome is copied, under that path.
 func TestOutputDirMovesTheAppsImports(t *testing.T) {
+	t.Parallel()
 	files := renderSpecYAML(t, `app:
   name: Sub
   module: example.com/sub

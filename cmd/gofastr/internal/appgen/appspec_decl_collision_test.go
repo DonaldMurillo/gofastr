@@ -11,6 +11,7 @@ import (
 // stubs.go beside app.go's own. Each file parses alone, so the per-file
 // check passed and the app failed to compile after a successful generate.
 func TestHelperRedeclaringGeneratedFails(t *testing.T) {
+	t.Parallel()
 	bp := hookBp(validHook)
 	bp.Helpers = []appspec.AppSpecNamedStub{{Name: "register_generated"}}
 	_, err := RenderAppSpecFiles(bp)
@@ -28,6 +29,7 @@ func TestHelperRedeclaringGeneratedFails(t *testing.T) {
 // emitted package imports (http) shadows that import name: Go keeps
 // package-level and file-scope import names in one space.
 func TestHookShadowingImportFails(t *testing.T) {
+	t.Parallel()
 	h := validHook
 	h.Handler = "http"
 	bp := hookBp(h)
@@ -39,6 +41,7 @@ func TestHookShadowingImportFails(t *testing.T) {
 }
 
 func TestDistinctStubNamesRender(t *testing.T) {
+	t.Parallel()
 	bp := hookBp(validHook)
 	bp.Helpers = []appspec.AppSpecNamedStub{{Name: "format_price"}}
 	bp.Middleware = []appspec.AppSpecNamedStub{{Name: "audit"}}
@@ -49,6 +52,7 @@ func TestDistinctStubNamesRender(t *testing.T) {
 
 // An endpoint handler named like a type the entity emitter declares names the endpoint as a cause.
 func TestEndpointHandlerClashNamesTheEndpoint(t *testing.T) {
+	t.Parallel()
 	bp := loadSpecYAML(t, `app:
   name: Clash
   module: example.com/clash

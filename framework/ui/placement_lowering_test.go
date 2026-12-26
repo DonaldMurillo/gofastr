@@ -139,6 +139,7 @@ func internalOnlyClasses(t *testing.T) map[string]bool {
 }
 
 func TestNamesInternalReadsAncestorParts(t *testing.T) {
+	t.Parallel()
 	internal := map[string]bool{"fui-x__actions": true, "fui-x--small": true}
 	for sel, want := range map[string]bool{
 		".fui-x__actions .fui-button":                  true,

@@ -16,6 +16,7 @@ import (
 // `gofastr init --no-entity app` refused "--no-entity" as the project
 // name. Flags now go anywhere, valued ones in either form.
 func TestSplitInitArgs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args      []string
 		name      string

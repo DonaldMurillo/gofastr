@@ -15,6 +15,7 @@ import (
 )
 
 func TestPaneDeclinedLinkKeepsForwardTransition(t *testing.T) {
+	t.Parallel()
 	const first = "transition"
 	ready := make(chan struct{})
 	var release sync.Once

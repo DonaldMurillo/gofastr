@@ -13,6 +13,7 @@ import (
 )
 
 func TestOverlayPanicsOnUnknownPlacement(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("Overlay with unknown Placement should panic")
@@ -54,6 +55,7 @@ func overlayPage(t *testing.T) context.Context {
 }
 
 func TestE2E_OverlayOpenTrapEscapeAndFocusRestore(t *testing.T) {
+	t.Parallel()
 	ctx := overlayPage(t)
 	// The browser clears open before the close handler restores the trigger.
 	const closed = `document.querySelector('#demo-drawer dialog')?.open === false &&
@@ -108,6 +110,7 @@ func TestE2E_OverlayOpenTrapEscapeAndFocusRestore(t *testing.T) {
 }
 
 func TestE2E_OverlayReopenBeforeCloseEvent(t *testing.T) {
+	t.Parallel()
 	ctx := overlayPage(t)
 	var failure string
 	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(async () => {

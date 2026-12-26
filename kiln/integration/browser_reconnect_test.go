@@ -31,6 +31,7 @@ const captureEventSources = `(() => {
 // reconnect used to run a same-route SPA navigation, which keeps the head:
 // the page kept the old stylesheet until a manual reload.
 func TestBrowser_ReconnectReloadsShell(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 

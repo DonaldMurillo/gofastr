@@ -21,6 +21,7 @@ type islandToastCase struct {
 }
 
 func TestIslandToastReturnsFocus(t *testing.T) {
+	t.Parallel()
 	for _, test := range []islandToastCase{
 		{name: "persistent"},
 		{name: "timed", ttl: 60000},

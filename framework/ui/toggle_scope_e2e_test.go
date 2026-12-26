@@ -13,6 +13,7 @@ import (
 )
 
 func TestChoiceIDsSurviveSlugClashes(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	markup := ui.RadioGroup(ui.RadioGroupConfig{Name: "language", Legend: "Radio language", Help: "Choose one", Options: []ui.RadioGroupOption{
 		{Value: "C", Label: "C"}, {Value: "C++", Label: "C++"}, {Value: "C#", Label: "C#"},
@@ -45,6 +46,7 @@ func TestChoiceIDsSurviveSlugClashes(t *testing.T) {
 }
 
 func TestChoiceFamiliesStayScoped(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	group := ui.RadioGroupConfig{Ctx: ctx, ID: "language-group", Name: "language", Legend: "Languages", Help: "Choose one", Options: []ui.RadioGroupOption{{Value: "C", Label: "C"}, {Value: "C++", Label: "C++"}}}
 	markup := ui.RadioGroup(group)

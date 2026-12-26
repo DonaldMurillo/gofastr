@@ -20,6 +20,7 @@ import (
 // Attack shapes per surface: exact owned key, case-variant owned key,
 // and an on* handler.
 func TestOwnedAttrsWinOverExtraAttrsFold(t *testing.T) {
+	t.Parallel()
 	type surface struct {
 		name     string
 		render   func(extras map[string]string) string

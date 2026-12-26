@@ -10,6 +10,7 @@ import (
 // lines through writeChartText and openChartShape: numbers through ftoa,
 // every label internal and escaped.
 func TestChartShapesShareOneWriter(t *testing.T) {
+	t.Parallel()
 	var sb strings.Builder
 	writeChartText(&sb, 1.5, 2.004, "end", "c", "a<b")
 	if got, want := sb.String(), `<text x="1.5" y="2" class="c" data-cui-internal="" text-anchor="end">a&lt;b</text>`; got != want {

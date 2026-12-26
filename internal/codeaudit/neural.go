@@ -37,17 +37,35 @@ type NeuralCodeAuditor interface {
 	AuditCode(ctx context.Context, prompt string) (NeuralCodeResult, error)
 }
 
+type neuralSlot struct {
+	slot string
+	line string
+}
+
+const (
+	maxNeuralRouteSlots = 6
+	maxNeuralTotalSlots = 8
+)
+
 // BuildNeuralCodePrompt builds a masked prompt for candidate routes and files needing Pass 2 triage.
 func BuildNeuralCodePrompt(p *contracts.Pass, mask *CodeMask, usage analyzers.Usage, alreadyFlagged map[string]bool) (string, int) {
+	prompt, included, _ := buildNeuralPromptBatch(p, mask, usage, alreadyFlagged)
+	return prompt, len(included)
+}
+
+func buildNeuralPromptBatch(p *contracts.Pass, mask *CodeMask, usage analyzers.Usage, alreadyFlagged map[string]bool) (string, map[string]bool, int) {
 	hasAuth := usage.Auth.Configured || usage.Auth.Mounted
 	hasTenant := usage.Entities.TenantScoped > 0
 
-	slotLines := collectNeuralRouteSlots(mask, alreadyFlagged, hasAuth, hasTenant)
-	slotLines = append(slotLines, collectNeuralFileSlots(p, mask, hasTenant, 8-len(slotLines))...)
-	if len(slotLines) == 0 {
-		return "", 0
+	allRoutes := collectAllNeuralRouteSlots(mask, alreadyFlagged, hasAuth, hasTenant)
+	allFiles := collectAllNeuralFileSlots(p, mask, hasTenant)
+	total := len(allRoutes) + len(allFiles)
+	if total == 0 {
+		return "", nil, 0
 	}
 
+	batch := selectNeuralBatch(allRoutes, allFiles)
+	included := make(map[string]bool, len(batch))
 	var b strings.Builder
 	b.WriteString("code-audit-prompt-v1\n")
 	fmt.Fprintf(&b, "APP auth=%t tenant=%t entities=%d(tenant=%d,owner=%d) routes=%d(guarded_writes=%d) ui(kit=%d,html=%d)\n",
@@ -55,16 +73,26 @@ func BuildNeuralCodePrompt(p *contracts.Pass, mask *CodeMask, usage analyzers.Us
 		usage.Entities.Declared, usage.Entities.TenantScoped, usage.Entities.OwnerScoped,
 		len(mask.Routes), usage.Routes.GuardedWrites,
 		usage.UI.Kit, usage.UI.Elements)
-	for _, ln := range slotLines {
-		b.WriteString(ln)
+	for _, item := range batch {
+		included[item.slot] = true
+		b.WriteString(item.line)
 		b.WriteByte('\n')
 	}
-	return strings.TrimSpace(b.String()), len(slotLines)
+	return strings.TrimSpace(b.String()), included, total - len(batch)
 }
 
-func collectNeuralRouteSlots(mask *CodeMask, alreadyFlagged map[string]bool, hasAuth, hasTenant bool) []string {
+func selectNeuralBatch(routes, files []neuralSlot) []neuralSlot {
+	nRoutes := min(len(routes), maxNeuralRouteSlots)
+	nFiles := min(len(files), maxNeuralTotalSlots-nRoutes)
+	batch := make([]neuralSlot, 0, nRoutes+nFiles)
+	batch = append(batch, routes[:nRoutes]...)
+	batch = append(batch, files[:nFiles]...)
+	return batch
+}
+
+func collectAllNeuralRouteSlots(mask *CodeMask, alreadyFlagged map[string]bool, hasAuth, hasTenant bool) []neuralSlot {
 	routeSlots := sortedMapKeys(mask.Routes)
-	var lines []string
+	var out []neuralSlot
 	for _, slot := range routeSlots {
 		r := mask.Routes[slot]
 		if !isCandidateGETRoute(r, alreadyFlagged) {
@@ -78,12 +106,12 @@ func collectNeuralRouteSlots(mask *CodeMask, alreadyFlagged map[string]bool, has
 		if len(signals) > 0 {
 			sigStr = strings.Join(signals, ",")
 		}
-		lines = append(lines, fmt.Sprintf("SLOT %s kind=route method=GET pattern=%s guarded=false signals=%s", slot, clean, sigStr))
-		if len(lines) >= 6 {
-			break
-		}
+		out = append(out, neuralSlot{
+			slot: slot,
+			line: fmt.Sprintf("SLOT %s kind=route method=GET pattern=%s guarded=false signals=%s", slot, clean, sigStr),
+		})
 	}
-	return lines
+	return out
 }
 
 func isCandidateGETRoute(r analyzers.Route, alreadyFlagged map[string]bool) bool {
@@ -112,21 +140,15 @@ func routeLexiconSignals(pattern string) (string, []string) {
 	return clean, signals
 }
 
-func collectNeuralFileSlots(p *contracts.Pass, mask *CodeMask, hasTenant bool, limit int) []string {
-	if limit <= 0 {
-		return nil
-	}
+func collectAllNeuralFileSlots(p *contracts.Pass, mask *CodeMask, hasTenant bool) []neuralSlot {
 	fileSlots := sortedMapKeys(mask.Files)
-	var lines []string
+	var out []neuralSlot
 	for _, slot := range fileSlots {
-		if len(lines) >= limit {
-			break
-		}
 		if line, ok := buildNeuralFileSlotLine(p, slot, mask.Files[slot], hasTenant); ok {
-			lines = append(lines, line)
+			out = append(out, neuralSlot{slot: slot, line: line})
 		}
 	}
-	return lines
+	return out
 }
 
 func buildNeuralFileSlotLine(p *contracts.Pass, slot, rel string, hasTenant bool) (string, bool) {
@@ -224,13 +246,18 @@ func isUnscopedTenantSelectArg(arg ast.Expr) string {
 
 // RunNeuralCodePass runs Pass 2 GGUF triage and verifies every tag via VerifyCodeDecision.
 func RunNeuralCodePass(ctx context.Context, aud NeuralCodeAuditor, p *contracts.Pass, mask *CodeMask, usage analyzers.Usage, alreadyFlagged map[string]bool) (findings []CodeFinding, escalations []CodeEscalation, trace CodeTrace, settled bool) {
+	findings, escalations, _, trace, settled = runNeuralCodePass(ctx, aud, p, mask, usage, alreadyFlagged)
+	return findings, escalations, trace, settled
+}
+
+func runNeuralCodePass(ctx context.Context, aud NeuralCodeAuditor, p *contracts.Pass, mask *CodeMask, usage analyzers.Usage, alreadyFlagged map[string]bool) (findings []CodeFinding, escalations []CodeEscalation, settledSlots map[string]bool, trace CodeTrace, fullySettled bool) {
 	t0 := time.Now()
 	if aud == nil {
-		return nil, nil, CodeTrace{}, false
+		return nil, nil, nil, CodeTrace{}, false
 	}
-	prompt, nSlots := BuildNeuralCodePrompt(p, mask, usage, alreadyFlagged)
-	if nSlots == 0 {
-		return nil, nil, CodeTrace{
+	prompt, included, overflow := buildNeuralPromptBatch(p, mask, usage, alreadyFlagged)
+	if len(included) == 0 && overflow == 0 {
+		return nil, nil, nil, CodeTrace{
 			Stage:      StageNeuralGGUF,
 			Model:      aud.Name(),
 			Decision:   "SKIPPED(0_candidates)",
@@ -242,7 +269,7 @@ func RunNeuralCodePass(ctx context.Context, aud NeuralCodeAuditor, p *contracts.
 
 	res, err := aud.AuditCode(ctx, prompt)
 	if err != nil {
-		return nil, nil, CodeTrace{
+		return nil, nil, nil, CodeTrace{
 			Stage:      StageNeuralGGUF,
 			Model:      aud.Name(),
 			Decision:   "FALLBACK(error)",
@@ -254,7 +281,7 @@ func RunNeuralCodePass(ctx context.Context, aud NeuralCodeAuditor, p *contracts.
 
 	parsed := ParseCodeDecisions(res.RawText)
 	if len(parsed) == 0 {
-		return nil, nil, CodeTrace{
+		return nil, nil, nil, CodeTrace{
 			Stage:      StageNeuralGGUF,
 			Model:      nonEmpty(res.ModelName, aud.Name()),
 			Decision:   "FALLBACK(unparseable)",
@@ -268,10 +295,10 @@ func RunNeuralCodePass(ctx context.Context, aud NeuralCodeAuditor, p *contracts.
 	if conf <= 0 {
 		conf = 0.85
 	}
-	findings, escalations, validCount, rejected := verifyNeuralDecisions(parsed, mask, round3(conf))
+	findings, escalations, validCount, rejected := verifyNeuralDecisions(parsed, included, mask, round3(conf))
 	model := nonEmpty(res.ModelName, aud.Name())
 	if validCount == 0 {
-		return nil, nil, CodeTrace{
+		return nil, nil, nil, CodeTrace{
 			Stage:      StageNeuralGGUF,
 			Model:      model,
 			Decision:   fmt.Sprintf("FALLBACK(all_%d_rejected)", rejected),
@@ -281,7 +308,7 @@ func RunNeuralCodePass(ctx context.Context, aud NeuralCodeAuditor, p *contracts.
 		}, false
 	}
 	if len(findings) == 0 && len(escalations) == 0 && conf < 0.80 {
-		return nil, nil, CodeTrace{
+		return nil, nil, nil, CodeTrace{
 			Stage:      StageNeuralGGUF,
 			Model:      model,
 			Decision:   fmt.Sprintf("FALLBACK(low_conf_pass=%.2f)", conf),
@@ -290,18 +317,26 @@ func RunNeuralCodePass(ctx context.Context, aud NeuralCodeAuditor, p *contracts.
 			Reason:     "low-confidence PASS on candidate slots; falling back to calibrated S1",
 		}, false
 	}
-	return findings, escalations, CodeTrace{
+	reason := fmt.Sprintf("slots=%d valid=%d", len(included), validCount)
+	if overflow > 0 {
+		reason = fmt.Sprintf("slots=%d valid=%d overflow=%d", len(included), validCount, overflow)
+	}
+	return findings, escalations, included, CodeTrace{
 		Stage:      StageNeuralGGUF,
 		Model:      model,
 		Decision:   fmt.Sprintf("VERIFIED(%d_findings,%d_escalations,%d_rejected)", len(findings), len(escalations), rejected),
 		Confidence: round3(conf),
 		LatencyMs:  res.LatencyMs,
-		Reason:     fmt.Sprintf("slots=%d valid=%d", nSlots, validCount),
-	}, true
+		Reason:     reason,
+	}, overflow == 0
 }
 
-func verifyNeuralDecisions(parsed []ParsedCodeDecision, mask *CodeMask, conf float64) (findings []CodeFinding, escalations []CodeEscalation, validCount, rejected int) {
+func verifyNeuralDecisions(parsed []ParsedCodeDecision, included map[string]bool, mask *CodeMask, conf float64) (findings []CodeFinding, escalations []CodeEscalation, validCount, rejected int) {
 	for _, dec := range parsed {
+		if dec.Tag != "PASS" && !included[dec.Slot] {
+			rejected++
+			continue
+		}
 		f, esc, verr := VerifyCodeDecision(dec, mask, StageNeuralGGUF, conf)
 		if verr != nil {
 			rejected++

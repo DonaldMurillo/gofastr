@@ -25,10 +25,11 @@ The scaffold (`main.go`, `screens*.go`, `layout.go`, `entities/`) is reference w
 
 ## Rules you will break unless you read them
 
-1. Per-user/multi-tenant: `Scope: &entity.ScopeConfig{OwnerField: "user_id"}` or
-   `MultiTenant: true` + `tenant.ResolveMiddleware` (never hand-write `WHERE user_id`).
-   CRUD needs a session; `Public: true` opens all verbs, `framework.Anyone` in
-   `Exposure.Access` opens one (`gofastr docs access-control`).
+1. Scoping: require `Scope: &entity.ScopeConfig{OwnerField: "user_id"}` for private
+   per-user records (never hand-write `WHERE user_id`), and add `MultiTenant: true` +
+   `tenant.ResolveMiddleware` for tenant-scoped data (use both when private per-user
+   records live inside a tenant). CRUD needs a session; `Public: true` opens all verbs,
+   `framework.Anyone` in `Exposure.Access` opens one (`gofastr docs access-control`).
 2. Zero CSS: no `style=`, global sheets, or app JS. Compose `framework/ui`. Custom look:
    `framework/headless` + owned `<name>.style.css` + `gofastr generate styles` (tokens only).
    Use `ui.Link` for links.

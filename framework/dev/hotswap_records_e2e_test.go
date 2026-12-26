@@ -79,6 +79,7 @@ func replacer(tpl string) func(string) string {
 
 // What was typed for one record goes with that record, or goes away.
 func TestHotSwapKeepsTextWithItsRecord(t *testing.T) {
+	t.Parallel()
 	people := map[string]string{"1": "ann", "2": "bob", "3": "cid", "4": "dee"}
 	grid := func(attrs string, ids ...string) string {
 		return `<form><table>` + repeated(func(id string) string {
@@ -204,6 +205,7 @@ func TestHotSwapKeepsTextWithItsRecord(t *testing.T) {
 
 // A field without a label is known by the text that stands for one.
 func TestHotSwapKeepsTextUnderItsLabel(t *testing.T) {
+	t.Parallel()
 	const values = `[...document.querySelectorAll('#zone input')].map((x) => x.name + x.value).join()`
 	columns := func(a, b string) string {
 		return `<table><tr><th>` + a + `</th><th>` + b + `</th></tr><tr><td><input></td><td><input></td></tr></table>`
@@ -234,6 +236,7 @@ func TestHotSwapKeepsTextUnderItsLabel(t *testing.T) {
 
 // A field the edit turns into another field does not keep the text.
 func TestHotSwapKeepsTextInItsField(t *testing.T) {
+	t.Parallel()
 	const checked = `[...document.querySelectorAll('#zone :checked')].map((x) => x.value).join()`
 	const labels = `[...document.querySelectorAll('#zone input')].map((x) => (x.getAttribute('aria-label') || x.placeholder) + '=' + x.value).join()`
 	radio := func(v, more string) string {
@@ -366,6 +369,7 @@ func TestHotSwapKeepsTextInItsField(t *testing.T) {
 
 // A script of the page may have tied a row to its record when it loaded.
 func TestHotSwapDrawsAnotherRecordAnew(t *testing.T) {
+	t.Parallel()
 	const js = `window.__extra = 1; window.__log = []; for (const b of document.querySelectorAll('.del')) { const id = b.closest('li').dataset.id; b.addEventListener('click', () => window.__log.push(id)); }`
 	const clicks = `(() => { window.__log = []; return [...document.querySelectorAll('#zone li')].map((l) => { const n = window.__log.length; l.querySelector('.del').click(); return l.querySelector('span').textContent + ':' + (window.__log[n] || ''); }).join(); })()`
 	list := func(more string, names ...string) func() string {
@@ -404,6 +408,7 @@ func TestHotSwapDrawsAnotherRecordAnew(t *testing.T) {
 
 // Two renders of one build tell what every render draws anew from data that changed.
 func TestHotSwapTellsAChangeFromAnotherRender(t *testing.T) {
+	t.Parallel()
 	const card = `document.querySelector('.card').innerHTML`
 	in := func(n int, vals ...string) func() string {
 		i := -1
@@ -443,6 +448,7 @@ func TestHotSwapTellsAChangeFromAnotherRender(t *testing.T) {
 
 // An id that every render repeats may look like the ones a render counts.
 func TestHotSwapChangesAnIDBesideOnesThatCount(t *testing.T) {
+	t.Parallel()
 	var renders atomic.Int64
 	page := func(id string) func(*swapBuild) {
 		return func(b *swapBuild) {
@@ -456,6 +462,7 @@ func TestHotSwapChangesAnIDBesideOnesThatCount(t *testing.T) {
 
 // The third render, a second after the load, may come from the next build.
 func TestHotSwapRightAfterTheLoadOfAClock(t *testing.T) {
+	t.Parallel()
 	var ticks atomic.Int64
 	b := firstBuild()
 	b.raw = func() string { return fmt.Sprintf(`<p>It is second %d</p>`, ticks.Add(1)) }
@@ -469,6 +476,7 @@ func TestHotSwapRightAfterTheLoadOfAClock(t *testing.T) {
 
 // The page after a swap is the page a load would show.
 func TestHotSwapShowsWhatALoadWould(t *testing.T) {
+	t.Parallel()
 	const inner = `document.querySelector('#zone').innerHTML`
 	zone := func(s string) func(*swapBuild) { return markup(`<div id="zone">` + s + `</div>`) }
 	polled := func(s string) func(*swapBuild) {
@@ -512,6 +520,7 @@ func TestHotSwapShowsWhatALoadWould(t *testing.T) {
 }
 
 func TestHotSwapKeepsTheOpenTab(t *testing.T) {
+	t.Parallel()
 	tabs := func(names ...string) func(*swapBuild) {
 		items := make([]ui.TabItem, len(names))
 		for i, n := range names {
@@ -535,6 +544,7 @@ func TestHotSwapKeepsTheOpenTab(t *testing.T) {
 
 // What a component shows of the user's own input is no reason to reload.
 func TestHotSwapBesideAComponentInUse(t *testing.T) {
+	t.Parallel()
 	const pickFile = `const d = new DataTransfer(); d.items.add(new File(['x'], 'cv.png', { type: 'image/png' })); const f = document.querySelector('[type=file]'); f.files = d.files; f.dispatchEvent(new Event('change', { bubbles: true }));`
 	for name, tc := range map[string]struct {
 		el                  render.HTML

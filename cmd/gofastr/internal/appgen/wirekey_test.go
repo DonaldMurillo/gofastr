@@ -104,6 +104,7 @@ func TestGeneratedWireKeysMatchServer(t *testing.T) {
 // TestWireKeyMatchesCrudHandler pins appspec.WireKey to the server's rule
 // over the name shapes that tell the two spellings apart.
 func TestWireKeyMatchesCrudHandler(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{Name: "things", Fields: []framework.FieldDeclaration{{Name: "label", Type: "string"}}}
 	cfg, err := decl.Config()
 	if err != nil {

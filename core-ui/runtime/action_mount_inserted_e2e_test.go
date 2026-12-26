@@ -16,6 +16,7 @@ import (
 // navigated page does. The mount must fire for it, once, or the inserted
 // form never fetches its options.
 func TestActionMountFiresForInsertedComponent(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

@@ -10,9 +10,12 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/browserpath"
 )
 
 func makeTestPNG(t *testing.T, w, h int, bg color.RGBA, paint func(img *image.RGBA)) []byte {
@@ -419,6 +422,9 @@ func TestHTTPVisionEmbedderAndLateFusionDisagreementEscalate(t *testing.T) {
 }
 
 func TestLiveBrowserTasteEngineCleanVsSlopAdvisoryOnly(t *testing.T) {
+	if _, ok := browserpath.Find(); !ok {
+		t.Skip("no Chrome/Chromium binary installed")
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/clean", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -521,4 +527,267 @@ func ones(n int) []float64 {
 		out[i] = 1
 	}
 	return out
+}
+
+func TestPixelWhitespaceMasksMediaAndDeterministicTieBreak(t *testing.T) {
+	darkPNG := makeTestPNG(t, 400, 400, color.RGBA{10, 10, 12, 255}, func(img *image.RGBA) {
+		draw.Draw(img, image.Rect(0, 0, 300, 300), &image.Uniform{C: color.RGBA{255, 255, 255, 255}}, image.Point{}, draw.Src)
+	})
+	px, err := AnalyzeScreenshotPixels(darkPNG, 400, 400, "dark", "", []TasteMediaMask{
+		{X: 0, Y: 0, Width: 300, Height: 300, Kind: "media"},
+	})
+	if err != nil {
+		t.Fatalf("AnalyzeScreenshotPixels: %v", err)
+	}
+	if px.WhitespaceRatioAboveFold < 0.95 || px.WhitespaceRatioFull < 0.95 {
+		t.Fatalf("masked media polluted whitespace ratios: fold=%.3f full=%.3f", px.WhitespaceRatioAboveFold, px.WhitespaceRatioFull)
+	}
+
+	halfPNG := makeTestPNG(t, 200, 200, color.RGBA{0, 0, 0, 255}, func(img *image.RGBA) {
+		draw.Draw(img, image.Rect(100, 0, 200, 200), &image.Uniform{C: color.RGBA{255, 255, 255, 255}}, image.Point{}, draw.Src)
+	})
+	first, err := AnalyzeScreenshotPixels(halfPNG, 200, 200, "light", "", nil)
+	if err != nil {
+		t.Fatalf("AnalyzeScreenshotPixels half: %v", err)
+	}
+	for i := 0; i < 20; i++ {
+		got, err := AnalyzeScreenshotPixels(halfPNG, 200, 200, "light", "", nil)
+		if err != nil {
+			t.Fatalf("iter %d: %v", i, err)
+		}
+		if got.WhitespaceRatioFull != first.WhitespaceRatioFull {
+			t.Fatalf("nondeterministic tie-break: %.3f vs %.3f", got.WhitespaceRatioFull, first.WhitespaceRatioFull)
+		}
+	}
+}
+
+func TestContactSheetAspectRatioAndCorruptTile(t *testing.T) {
+	tall := makeTestPNG(t, 390, 844, color.RGBA{255, 255, 255, 255}, nil)
+	src, _, err := image.Decode(bytes.NewReader(tall))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resized := resizeNearestArea(src, 420, 520)
+	if resized.Bounds().Dx() != 420 || resized.Bounds().Dy() != 520 {
+		t.Fatalf("unexpected tile bounds: %v", resized.Bounds())
+	}
+	leftPad := resized.RGBAAt(5, 260)
+	center := resized.RGBAAt(210, 260)
+	if leftPad.R > 30 || center.R < 240 {
+		t.Fatalf("expected dark horizontal padding and white centered mobile content; left=%+v center=%+v", leftPad, center)
+	}
+	if _, err := BuildContactSheet([]ContactTile{{Label: "BAD", PNG: []byte("not-a-png")}}); err == nil {
+		t.Fatal("expected decode error for corrupt contact sheet tile")
+	}
+}
+
+func TestStandaloneProfileRelativePathsResolvedOnce(t *testing.T) {
+	tmp := t.TempDir()
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(".gofastr", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	yml := "profile: default-product\nanchors:\n  golden: anchors/golden.png\ncalibration_weights: taste/weights.json\n"
+	if err := os.WriteFile(filepath.Join(".gofastr", "taste-profile.yml"), []byte(yml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := ResolveTasteProfile("", ".", nil)
+	if err != nil {
+		t.Fatalf("ResolveTasteProfile: %v", err)
+	}
+	wantGolden := filepath.Join(".gofastr", "anchors", "golden.png")
+	wantWeights := filepath.Join(".gofastr", "taste", "weights.json")
+	if p.Anchors.Golden != wantGolden || p.CalibrationWeights != wantWeights {
+		t.Fatalf("double-prefixed paths: golden=%q weights=%q", p.Anchors.Golden, p.CalibrationWeights)
+	}
+}
+
+func TestTasteCustomThresholdsAndCriticParity(t *testing.T) {
+	prof, _ := BuiltinTasteProfile("swiss-editorial")
+	prof.Metrics.MinEffectiveSurfaceSep = 0.05
+	prof.Metrics.MinBodyAPCALc = 70
+
+	tv := &TasteVector{
+		HasDOMTelemetry:        true,
+		HasSurfaceSamples:      true,
+		HasBodyContrast:        true,
+		H1FontSizePx:           24,
+		BodyFontSizePx:         16,
+		HeadingBodyRatio:       1.5,
+		HeadingWeightDelta:     300,
+		MinEffectiveSurfaceSep: 0.04,
+		MinBodyAPCALc:          65,
+	}
+	snap := &PageSnapshot{
+		Context:  PageContext{Path: "/", PageKind: "custom"},
+		Viewport: ViewportSpec{Name: "desktop", Width: 1280, Height: 900},
+		Scheme:   "light",
+		Taste:    tv,
+	}
+	_, findings := EvaluateTasteProfile(snap, nil, prof, nil)
+	if hasRuleFinding(findings, "taste.flat_type_hierarchy") {
+		t.Fatal("heading weight delta 300 should exempt flat_type_hierarchy")
+	}
+	if _, ok := VerifyTasteClaim("flat_type_hierarchy", snap, prof); ok {
+		t.Fatal("VerifyTasteClaim must preserve heading weight delta exception")
+	}
+	if !hasRuleFinding(findings, "taste.merged_surface_elevation") {
+		t.Fatal("expected merged_surface_elevation for 0.04 < custom min 0.05")
+	}
+	if !hasRuleFinding(findings, "taste.low_apca_contrast") {
+		t.Fatal("expected low_apca_contrast for 65 < custom min 70")
+	}
+}
+
+func TestTasteRelaxedThresholdsAndZeroContrast(t *testing.T) {
+	relaxed, _ := BuiltinTasteProfile("default-product")
+	relaxed.Metrics.MinEffectiveSurfaceSep = 0.005
+	relaxed.Metrics.MinBodyAPCALc = 45
+	snapRelaxed := &PageSnapshot{
+		Taste: &TasteVector{
+			HasDOMTelemetry:        true,
+			HasSurfaceSamples:      true,
+			HasBodyContrast:        true,
+			WeakSurfaceSepCount:    1,
+			MinEffectiveSurfaceSep: 0.01,
+			LowContrastTextCount:   1,
+			MinBodyAPCALc:          50,
+		},
+	}
+	if _, ok := VerifyTasteClaim("merged_surface_elevation", snapRelaxed, relaxed); ok {
+		t.Fatal("VerifyTasteClaim accepted surface sep 0.01 >= profile min 0.005")
+	}
+	if _, ok := VerifyTasteClaim("low_apca_contrast", snapRelaxed, relaxed); ok {
+		t.Fatal("VerifyTasteClaim accepted body contrast 50 >= profile min 45")
+	}
+
+	zeroVec := &TasteVector{
+		HasDOMTelemetry:      true,
+		HasBodyContrast:      true,
+		MinBodyAPCALc:        0,
+		LowContrastTextCount: 1,
+	}
+	zeroSnap := &PageSnapshot{
+		Context:  PageContext{Path: "/", PageKind: "custom"},
+		Viewport: ViewportSpec{Name: "desktop", Width: 1280, Height: 900},
+		Scheme:   "light",
+		Taste:    zeroVec,
+	}
+	_, zeroFindings := EvaluateTasteProfile(zeroSnap, nil, relaxed, nil)
+	if !hasRuleFinding(zeroFindings, "taste.low_apca_contrast") {
+		t.Fatal("expected measured zero contrast to trigger taste.low_apca_contrast")
+	}
+	if feats := ExtractTasteFeatures(zeroVec); feats[20] != 0 {
+		t.Fatalf("ExtractTasteFeatures min_apca_lc = %.1f, want 0", feats[20])
+	}
+}
+
+func TestBTFeatureNamesValidationAndSingleAppCV(t *testing.T) {
+	m := DefaultBradleyTerryModel()
+	badNames := append([]string(nil), m.FeatureNames...)
+	badNames[0], badNames[1] = badNames[1], badNames[0]
+	badModel := *m
+	badModel.FeatureNames = badNames
+	p := filepath.Join(t.TempDir(), "bad_weights.json")
+	if err := SaveBradleyTerryModel(p, &badModel); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadBradleyTerryModel(p); err == nil {
+		t.Fatal("expected LoadBradleyTerryModel to reject reordered feature_names")
+	}
+
+	singleApp := []TastePair{
+		{AppID: "one", Better: testCleanTasteVec(2.2, 0.50, 0.35), Worse: testSlopTasteVec(1.1, 0.14, 4)},
+		{AppID: "one", Better: testSlopTasteVec(1.1, 0.14, 4), Worse: testCleanTasteVec(2.2, 0.50, 0.35)},
+		{AppID: "one", Better: testCleanTasteVec(2.1, 0.48, 0.33), Worse: testSlopTasteVec(1.0, 0.12, 5)},
+		{AppID: "one", Better: testSlopTasteVec(1.0, 0.12, 5), Worse: testCleanTasteVec(2.1, 0.48, 0.33)},
+	}
+	_, rep, err := TrainBradleyTerry(singleApp, TrainBTOpts{Folds: 4})
+	if err != nil {
+		t.Fatalf("TrainBradleyTerry single-app: %v", err)
+	}
+	if rep.ValSplitMethod != "pair_cv" || rep.DistinctApps != 1 {
+		t.Fatalf("unexpected single-app report: %+v", rep)
+	}
+	if rep.ValAccuracy > 0.5 {
+		t.Fatalf("expected held-out CV <= 0.5 on contradictory pairs, got %.2f", rep.ValAccuracy)
+	}
+}
+
+func TestTransportHTTPSAndRedirectGuards(t *testing.T) {
+	ve := NewHTTPVisionEmbedder(VisionConfig{
+		Endpoint: "http://example.com/embed",
+		Model:    "siglip",
+		APIKey:   "test-placeholder-token", // not-a-secret: synthetic test fixture
+	})
+	if _, err := ve.EmbedImage(context.Background(), []byte("png")); err == nil {
+		t.Fatal("expected vision embedder to reject remote http endpoint")
+	}
+	llm := NewBYOLLMAuditor(LLMConfig{
+		Endpoint: "http://example.com/v1/chat/completions",
+		Model:    "test",
+		APIKey:   "test-placeholder-token", // not-a-secret: synthetic test fixture
+	})
+	if _, err := llm.AuditLayout(context.Background(), "prompt", nil); err == nil {
+		t.Fatal("expected BYO-LLM to reject credential-bearing remote http endpoint")
+	}
+
+	targetHits := 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redir.Close()
+
+	callerClient := &http.Client{}
+	veRedir := NewHTTPVisionEmbedder(VisionConfig{Endpoint: redir.URL, Model: "siglip", Client: callerClient})
+	if _, err := veRedir.EmbedImage(context.Background(), []byte("png")); err == nil {
+		t.Fatal("expected vision embedder to refuse redirect with caller client")
+	}
+	llmRedir := NewBYOLLMAuditor(LLMConfig{Endpoint: redir.URL, Model: "m", Provider: "anthropic", APIKey: "k", Client: callerClient})
+	if _, err := llmRedir.AuditLayout(context.Background(), "p", nil); err == nil {
+		t.Fatal("expected BYO-LLM to refuse redirect with caller client")
+	}
+	if targetHits != 0 {
+		t.Fatalf("redirect target received %d request(s), want 0", targetHits)
+	}
+}
+
+func TestRejectTruncatedBYOLLMResponses(t *testing.T) {
+	oaiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "length",
+				"message":       map[string]any{"content": "PASS: cut"},
+			}},
+		})
+	}))
+	defer oaiSrv.Close()
+	oai := NewBYOLLMAuditor(LLMConfig{Endpoint: oaiSrv.URL, Model: "m", Provider: "openai"})
+	if _, err := oai.AuditLayout(context.Background(), "p", nil); err == nil {
+		t.Fatal("expected OpenAI finish_reason=length to error")
+	}
+
+	antSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"stop_reason": "max_tokens",
+			"content":     []map[string]any{{"type": "text", "text": "PASS: cut"}},
+		})
+	}))
+	defer antSrv.Close()
+	ant := NewBYOLLMAuditor(LLMConfig{Endpoint: antSrv.URL, Model: "m", Provider: "anthropic"})
+	if _, err := ant.AuditLayout(context.Background(), "p", nil); err == nil {
+		t.Fatal("expected Anthropic stop_reason=max_tokens to error")
+	}
 }

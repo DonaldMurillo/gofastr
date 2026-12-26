@@ -10,6 +10,7 @@ import (
 // An icon-only trigger draws the more glyph and keeps the label as the
 // trigger's accessible name, hidden from sight, with no caret.
 func TestMenuIconOnlyTrigger(t *testing.T) {
+	t.Parallel()
 	h := string(Menu(MenuConfig{Label: "Actions for INV-1", IconOnly: true, Items: []MenuItem{{Label: "Open", Href: "/i/1"}}}))
 	for _, want := range []string{
 		`fui-menu__trigger fui-menu__trigger--icon`,
@@ -28,6 +29,7 @@ func TestMenuIconOnlyTrigger(t *testing.T) {
 // Do carries a built interactive.Action onto the row; Copy makes the row
 // a copy command.
 func TestMenuDoAndCopyRows(t *testing.T) {
+	t.Parallel()
 	del := interactive.Delete("/api/notes/n1").
 		WithConfirm("Delete this note?").
 		OnSuccess(interactive.Navigate("/notes")).

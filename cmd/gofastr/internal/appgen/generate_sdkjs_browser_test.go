@@ -28,6 +28,7 @@ import (
 // snake_case filter params, presence-faithful PATCH ({views:0}
 // must set zero), batch rollback surfaced as a result, and the SSE watch.
 func TestGeneratedJSSDK_BrowserRoundTrip(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("boots Chrome")
 	}

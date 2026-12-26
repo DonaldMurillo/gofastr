@@ -1,11 +1,12 @@
 package uiaudit
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 )
 
 // Baseline pins intentionally accepted UI findings by (route, viewport, rule_id, layout_hash)
@@ -22,6 +23,7 @@ type BaselineEntry struct {
 	Scheme     string `json:"scheme"`
 	RuleID     string `json:"rule_id"`
 	LayoutHash string `json:"layout_hash"`
+	Identity   string `json:"identity,omitempty"`
 	Reason     string `json:"reason,omitempty"`
 }
 
@@ -46,7 +48,8 @@ func SaveBaseline(path string, graph *AuditGraph) error {
 	b := Baseline{Version: 1}
 	seen := map[string]bool{}
 	for _, f := range graph.Findings {
-		key := baselineKey(f.Route, f.Viewport, f.Scheme, f.RuleID, f.LayoutHash)
+		id := findingWaiverIdentity(f)
+		key := baselineKey(f.Route, f.Viewport, f.Scheme, f.RuleID, f.LayoutHash, id)
 		if seen[key] {
 			continue
 		}
@@ -57,21 +60,18 @@ func SaveBaseline(path string, graph *AuditGraph) error {
 			Scheme:     f.Scheme,
 			RuleID:     f.RuleID,
 			LayoutHash: f.LayoutHash,
+			Identity:   id,
 			Reason:     f.Summary,
 		})
 	}
-	sort.Slice(b.Waivers, func(i, j int) bool {
-		a, c := b.Waivers[i], b.Waivers[j]
-		if a.Route != c.Route {
-			return a.Route < c.Route
-		}
-		if a.Viewport != c.Viewport {
-			return a.Viewport < c.Viewport
-		}
-		if a.Scheme != c.Scheme {
-			return a.Scheme < c.Scheme
-		}
-		return a.RuleID < c.RuleID
+	slices.SortFunc(b.Waivers, func(a, c BaselineEntry) int {
+		return cmp.Or(
+			cmp.Compare(a.Route, c.Route),
+			cmp.Compare(a.Viewport, c.Viewport),
+			cmp.Compare(a.Scheme, c.Scheme),
+			cmp.Compare(a.RuleID, c.RuleID),
+			cmp.Compare(a.Identity, c.Identity),
+		)
 	})
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -95,12 +95,12 @@ func ApplyBaseline(graph *AuditGraph, b *Baseline) int {
 	}
 	waived := make(map[string]bool, len(b.Waivers))
 	for _, w := range b.Waivers {
-		waived[baselineKey(w.Route, w.Viewport, w.Scheme, w.RuleID, w.LayoutHash)] = true
+		waived[baselineKey(w.Route, w.Viewport, w.Scheme, w.RuleID, w.LayoutHash, w.Identity)] = true
 	}
 	count := 0
 	for i := range graph.Findings {
 		f := &graph.Findings[i]
-		if waived[baselineKey(f.Route, f.Viewport, f.Scheme, f.RuleID, f.LayoutHash)] {
+		if waived[baselineKey(f.Route, f.Viewport, f.Scheme, f.RuleID, f.LayoutHash, findingWaiverIdentity(*f))] {
 			f.Waived = true
 			count++
 		}
@@ -108,7 +108,7 @@ func ApplyBaseline(graph *AuditGraph, b *Baseline) int {
 	for i := range graph.Nodes {
 		for j := range graph.Nodes[i].Findings {
 			f := &graph.Nodes[i].Findings[j]
-			if waived[baselineKey(f.Route, f.Viewport, f.Scheme, f.RuleID, f.LayoutHash)] {
+			if waived[baselineKey(f.Route, f.Viewport, f.Scheme, f.RuleID, f.LayoutHash, findingWaiverIdentity(*f))] {
 				f.Waived = true
 			}
 		}
@@ -117,6 +117,29 @@ func ApplyBaseline(graph *AuditGraph, b *Baseline) int {
 	return count
 }
 
-func baselineKey(route, viewport, scheme, ruleID, hash string) string {
-	return route + "|" + viewport + "|" + scheme + "|" + ruleID + "|" + hash
+func findingWaiverIdentity(f AuditFinding) string {
+	if f.RuleID != RuleA11yViolation {
+		return ""
+	}
+	axeID := extractAxeRuleID(f.Summary)
+	if axeID == "" && f.Selector == "" {
+		return f.Summary
+	}
+	return axeID + "@" + f.Selector
+}
+
+func extractAxeRuleID(summary string) string {
+	if len(summary) < 3 || summary[0] != '[' {
+		return ""
+	}
+	for i := 1; i < len(summary); i++ {
+		if summary[i] == ']' {
+			return summary[1:i]
+		}
+	}
+	return ""
+}
+
+func baselineKey(route, viewport, scheme, ruleID, hash, identity string) string {
+	return route + "|" + viewport + "|" + scheme + "|" + ruleID + "|" + hash + "|" + identity
 }

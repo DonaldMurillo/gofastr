@@ -21,18 +21,18 @@ func CanonicalRecipes() []Recipe {
 	return []Recipe{
 		{
 			ID:        "screens-layout",
-			Title:     "Screens + ui.Layout + framework/ui",
+			Title:     "Screens + ui.Stack + framework/ui",
 			Category:  "ui",
 			Packages:  []string{"framework/uihost", "core-ui/app", "framework/ui"},
 			Keywords:  []string{"screen", "page", "html", "template", "layout", "css", "ssr", "view", "dashboard"},
 			WhenToUse: "Every HTML page or interactive view in a GoFastr app.",
 			Avoid:     "Never render raw HTML strings, html/template pages, or ad-hoc CSS stylesheets outside <name>.style.css.",
-			Snippet: `app.NewScreen("/orders", func(ctx *app.Context) render.Node {
-    return ui.Layout(ui.LayoutConfig{Gap: "6"},
+			Snippet: `app.NewScreen("/orders", app.NewContextComponent(func(ctx context.Context) render.HTML {
+    return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
         ui.PageHeader(ui.PageHeaderConfig{Title: "Orders"}),
-        ui.DataTable(ui.DataTableConfig{ResponsiveRows: true}, rows, cols...),
+        ui.DataTable(ui.DataTableConfig{Responsive: ui.ResponsiveRows}, orders, cols...),
     )
-})`,
+}))`,
 			ContractIDs: []string{"GOFASTR2005", "GOFASTR2007", "GOFASTR2010", "GOFASTR1801"},
 		},
 		{
@@ -45,7 +45,7 @@ func CanonicalRecipes() []Recipe {
 			Avoid:     "Never hand-roll JWT parsing, gorilla/sessions, manual http.SetCookie session cookies, or raw POST /login handlers.",
 			Snippet: `authMgr := auth.New(authCfg)
 fwApp.Use(auth.SessionMiddleware(authMgr))
-protected := fwApp.Group("/app", routegroup.WithAccess(access.RequireAuth()))`,
+protected := fwApp.Group("/app", routegroup.WithAccess(auth.RequireSession()))`,
 			ContractIDs: []string{"GOFASTR1902", "GOFASTR1903", "GOFASTR1906", "GOFASTR2008"},
 		},
 		{
@@ -96,8 +96,8 @@ framework.OnBeforeCreate[Order](fwApp, "orders", validateOrder)`,
 			Keywords:  []string{"table", "form", "modal", "dialog", "filter", "toolbar", "tabs", "toast", "pagination", "dropdown", "card"},
 			WhenToUse: "Tables, filter toolbars, forms, modals, tabs, pagination, badges, and record summaries.",
 			Avoid:     "Never hand-roll modal-backdrop or filter-bar divs, custom pagination JS, or inline style/script tags.",
-			Snippet: `ui.FilterToolbar(ui.FilterToolbarConfig{SearchName: "q", Filters: filters})
-ui.Form(ui.FormConfig{Action: "/orders", Method: "POST", ReserveError: true}, fields...)`,
+			Snippet: `ui.FilterToolbar(ui.FilterToolbarConfig{Action: "/orders", Search: &ui.FilterSearch{Name: "q"}, Facets: facets})
+ui.Form(ui.FormConfig{Action: "/orders", Method: "POST", Ctx: ctx}, fields...)`,
 			ContractIDs: []string{"GOFASTR2005", "GOFASTR2006", "GOFASTR2010", "GOFASTR1804", "GOFASTR1805"},
 		},
 		{
@@ -109,10 +109,10 @@ ui.Form(ui.FormConfig{Action: "/orders", Method: "POST", ReserveError: true}, fi
 			WhenToUse: "Every package registering routes, screens, or entities — especially auth-protected and multi-tenant surfaces.",
 			Avoid:     "Never ship screens/handlers/entities without *_test.go coverage or guarded routes without explicit 401 anonymous and 403 cross-tenant/role denial tests.",
 			Snippet: `func TestAdminRequiresAuth(t *testing.T) {
-    th := framework.NewTestHarness(t, newApp())
-    th.Get("/admin/users").ExpectStatus(http.StatusUnauthorized)
-    th.AsUser(nonAdmin).Get("/admin/users").ExpectStatus(http.StatusForbidden)
-    th.AsUser(admin).Get("/admin/users").ExpectStatus(http.StatusOK)
+    th := framework.TestHarness(t, newApp())
+    th.Get("/admin/users").AssertStatus(t, http.StatusUnauthorized)
+    th.AsUser(nonAdmin).Get("/admin/users").AssertStatus(t, http.StatusForbidden)
+    th.AsUser(admin).Get("/admin/users").AssertStatus(t, http.StatusOK)
 }`,
 			ContractIDs: []string{"GOFASTR1101", "GOFASTR1102", "GOFASTR1103", "GOFASTR1111"},
 		},
@@ -124,19 +124,23 @@ ui.Form(ui.FormConfig{Action: "/orders", Method: "POST", ReserveError: true}, fi
 			Keywords:  []string{"job", "jobs", "queue", "async", "worker", "background", "cron", "schedule", "ticker", "goroutine", "outbox"},
 			WhenToUse: "Any async task (email send, invoice PDF, webhook dispatch, report export) or recurring job.",
 			Avoid:     "Never spawn unmanaged `go func()` in HTTP handlers or bare `time.NewTicker` loops that drop work on deploys and skip retries.",
-			Snippet: `queue.Enqueue(ctx, "send_invoice_pdf", InvoiceJob{ID: id})
-fwApp.Cron("0 9 * * *", "daily-digest", runDailyDigest)`,
+			Snippet: `_ = q.Enqueue(ctx, queue.Job{Type: "send_invoice_pdf", Payload: payload})
+sched := cron.NewScheduler()
+_ = sched.Register(cron.CronJob{Name: "daily-digest", Spec: "0 9 * * *", Run: runDailyDigest})
+fwApp.AddCron(sched)`,
 			ContractIDs: []string{"GOFASTR2002", "GOFASTR2011"},
 		},
 		{
-			ID:          "webhooks",
-			Title:       "Signed Inbound & Outbound Webhooks (battery/webhook)",
-			Category:    "battery",
-			Packages:    []string{"battery/webhook", "framework/outbox"},
-			Keywords:    []string{"webhook", "webhooks", "hmac", "signature", "stripe", "callback", "hook", "event"},
-			WhenToUse:   "Receiving third-party provider webhooks (Stripe, GitHub, Slack) or delivering signed outbound events with retries.",
-			Avoid:       "Never mount an unverified POST /webhooks/... handler without HMAC signature verification on the raw request body.",
-			Snippet:     `r.Post("/webhooks/stripe", webhook.VerifySignature(secret, handleStripeEvent))`,
+			ID:        "webhooks",
+			Title:     "Signed Inbound & Outbound Webhooks (battery/webhook)",
+			Category:  "battery",
+			Packages:  []string{"battery/webhook", "framework/outbox"},
+			Keywords:  []string{"webhook", "webhooks", "hmac", "signature", "stripe", "callback", "hook", "event"},
+			WhenToUse: "Receiving third-party provider webhooks (Stripe, GitHub, Slack) or delivering signed outbound events with retries.",
+			Avoid:     "Never mount an unverified POST /webhooks/... handler without HMAC signature verification on the raw request body.",
+			Snippet: `stripeFmt := webhook.SignatureFormat{Header: "Stripe-Signature", Prefix: "t={timestamp},v1=", Signed: "{timestamp}.{body}"}
+h, _ := webhook.IngestHandler(webhook.IngestConfig{Source: "stripe", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})
+r.Post("/webhooks/stripe", h)`,
 			ContractIDs: []string{"GOFASTR1907", "GOFASTR2002"},
 		},
 		{
@@ -147,8 +151,8 @@ fwApp.Cron("0 9 * * *", "daily-digest", runDailyDigest)`,
 			Keywords:  []string{"email", "mail", "smtp", "resend", "sendgrid", "mailgun", "notification", "transactional"},
 			WhenToUse: "Password resets, magic links, receipts, digests, and multi-channel notifications.",
 			Avoid:     "Never dial net/smtp or wire raw third-party SMTP SDKs directly; battery/email includes dev preview, test capture, and queue integration.",
-			Snippet: `mailer := email.New(emailCfg)
-_ = mailer.Send(ctx, email.Message{To: []string{to}, Subject: "Invoice ready", HTML: body})`,
+			Snippet: `mailer := email.NewSMTPSender(emailCfg)
+_ = mailer.Send(ctx, email.Email{To: []string{to}, Subject: "Invoice ready", HTMLBody: body})`,
 			ContractIDs: []string{"GOFASTR2002"},
 		},
 		{
@@ -159,7 +163,7 @@ _ = mailer.Send(ctx, email.Message{To: []string{to}, Subject: "Invoice ready", H
 			Keywords:    []string{"upload", "uploads", "file", "files", "storage", "s3", "bucket", "image", "avatar", "multipart", "attachment"},
 			WhenToUse:   "User-uploaded files, avatars, invoice PDFs, or attachments needing MIME/size validation and signed URLs.",
 			Avoid:       "Never write raw r.FormFile bytes straight to local disk via os.Create/os.WriteFile without path sanitization, MIME checks, or battery/storage.",
-			Snippet:     `obj, err := store.Put(ctx, key, fileReader, storage.PutOptions{ContentType: mimeType})`,
+			Snippet:     `err := store.Save(ctx, key, fileReader)`,
 			ContractIDs: []string{"GOFASTR2002", "GOFASTR2013"},
 		},
 		{
@@ -169,7 +173,7 @@ _ = mailer.Send(ctx, email.Message{To: []string{to}, Subject: "Invoice ready", H
 			Packages:    []string{"framework/ui", "framework/live", "framework/uihost"},
 			Keywords:    []string{"sse", "realtime", "real-time", "live", "poll", "polling", "stream", "event-stream", "websocket", "push"},
 			WhenToUse:   "Live status badges, dashboards, job progress, and collaborative feeds.",
-			Avoid:       "Never hand-roll Content-Type: text/event-stream handlers or new EventSource() scripts; use data-cui-poll first, or the single /__gofastr/sse bus via framework/live.",
+			Avoid:       "Never hand-roll Content-Type: text/event-stream handlers or bespoke browser EventSource scripts; use data-cui-poll first, or the single /__gofastr/sse bus via framework/live.",
 			Snippet:     `html.Div(html.DivConfig{Attrs: render.Attrs{"data-cui-poll": "5s", "data-cui-poll-src": "/status"}}, statusView)`,
 			ContractIDs: []string{"GOFASTR1803", "GOFASTR2012"},
 		},

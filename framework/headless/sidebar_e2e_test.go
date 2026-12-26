@@ -34,6 +34,7 @@ const serverOwnedSidebar = `
 // The localStorage poison primes the pre-namespace raw spelling AND
 // the namespaced one: neither may win against the server's state.
 func TestE2E_SidebarServerOwnedCollapseIgnoresStorage(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, serverOwnedSidebar)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, sidebarLoaded) {
@@ -104,6 +105,7 @@ const groupsSidebar = `
 </div>`
 
 func TestE2E_SidebarAutoRestoreAndGroupToggle(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, "",
 		func(mux *http.ServeMux) {
 			mux.HandleFunc("/auto", func(w http.ResponseWriter, r *http.Request) {
@@ -168,6 +170,7 @@ func TestE2E_SidebarAutoRestoreAndGroupToggle(t *testing.T) {
 // name an entry inside the module's namespace — never an arbitrary
 // origin key.
 func TestE2E_SidebarStorageKeyIsEncoded(t *testing.T) {
+	t.Parallel()
 	// A dormant marker loads the module at boot; the planted sidebar
 	// arrives afterwards through the injection path.
 	b := startBehaviorServer(t, `<div data-hui-sidebar data-hui-sidebar-collapse="none"></div><div id="host"></div>`)
@@ -208,6 +211,7 @@ func TestE2E_SidebarStorageKeyIsEncoded(t *testing.T) {
 // matched [data-hui-sidebar-collapse] as a click target, so every
 // click inside the nav resolved to the root and collapsed it.)
 func TestE2E_SidebarLinkClickIsNavigationNotCollapse(t *testing.T) {
+	t.Parallel()
 	sidebar := Sidebar(SidebarProps{
 		Variant:            "collapsible",
 		Collapse:           "auto",
@@ -264,6 +268,7 @@ func TestE2E_SidebarLinkClickIsNavigationNotCollapse(t *testing.T) {
 // module, or a host that slots the region into its own chrome (a
 // drawer body, ui.SidebarBody) ships groups that can never open.
 func TestE2E_BareRegionGroupToggleOpens(t *testing.T) {
+	t.Parallel()
 	body := SidebarRegion(SidebarProps{NavLabel: "Sections", GroupMarkup: "button",
 		GroupIDPrefix: "bare", Items: []SidebarItem{
 			{Label: "Home", Href: "/"},

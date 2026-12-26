@@ -13,6 +13,7 @@ import (
 )
 
 func TestLiveGuides(t *testing.T) {
+	t.Parallel()
 	for _, slug := range []string{"button", "link", "copybutton", "toolbar", "actionlist", "shortcuthint", "kbd", "optimisticaction", "toggleaction", "textfield", "textarea", "searchinput", "passwordinput", "onetimecode", "numberfield", "numberinput", "inputgroup", "counter", "checkbox", "checkboxgroup", "radio", "switch", "toggle", "select", "multiselect", "taginput", "segmented", "slider", "rangeslider", "rating", "colorpicker", "colorfield", "datefield", "datepicker", "datetimefield", "timepicker", "form", "formfield", "formsection", "formframe", "validationsummary", "conditionalfield", "formrepeater", "repeater", "fileupload", "dropzone", "stepwizard", "progresssteps", "container", "stack", "cluster", "grid", "resizable", "center", "box", "divider", "aspectratio", "sticky", "card", "pageheader", "listdetail", "workbench", "panehost", "fullscreen", "breadcrumbs", "tabs", "tabnav", "segmentedlinks", "sidebar", "sidebardrawertrigger", "sidebarbrand", "section-menu", "toc", "anchoredrail", "steprail", "backtotop", "skiplink", "tree", "languagemenu", "menu", "dropdown", "tooltip", "popover", "collapsible", "disclosure", "modal", "confirmaction", "drawer", "drawerbar", "bottomsheet", "banner", "consentbanner", "callout", "notification", "notificationbell", "toast", "emptystate", "spinner", "progress", "skeleton", "skeletontimeline", "skeletonline", "pollingindicator", "networkretrybanner", "recordsummary", "detaillist", "factbox", "entrylist", "timeline", "commentthread", "changelist", "shortid", "tag", "statusbadge", "statuspill", "rating-display", "statcard", "statstrip", "metricband", "animatedcounter", "gauge", "barchart", "linechart", "piechart", "scatterchart", "heatmap", "sparkline", "waterfall", "icon", "image", "pipelineimage", "thumbnail", "avatar", "avatargroup", "gallery", "lightbox", "carousel", "codeblock", "codetabs", "diffviewer", "jsonviewer", "markdown", "terminalblock", "hero", "herosplit", "pricingcard", "authcard", "themetoggle", "themepicker", "rpc-signal", "rpc-open-widget", "rpc-form-signal", "rpc-navigate", "optimisticinlineedit", "optimisticcreate", "optimisticdelete", "optimisticslow", "signal-store", "signal-animate", "scroll-reveal", "combobox", "globalsearch", "commandpalette", "searchresults", "filtertoolbar", "filterchipbar", "filterrows", "pagination", "selection", "columnpicker", "sortablelist"} {
 		t.Run(slug, func(t *testing.T) {
 			guide := componentGuides[slug]
@@ -147,6 +148,7 @@ func TestLiveGuides(t *testing.T) {
 }
 
 func TestE2E_SearchGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -188,6 +190,7 @@ func TestE2E_SearchGuides(t *testing.T) {
 }
 
 func TestE2E_CopyButtonGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -210,6 +213,7 @@ func TestE2E_CopyButtonGuide(t *testing.T) {
 }
 
 func TestInvalidPriorityOrder(t *testing.T) {
+	t.Parallel()
 	site := newTestApp(t)
 	for _, order := range []string{"", "retry,search", "retry,search,retry", "export,search,unknown"} {
 		fields := "priorities=" + strings.ReplaceAll(order, ",", "&priorities=")
@@ -224,6 +228,7 @@ func TestInvalidPriorityOrder(t *testing.T) {
 }
 
 func TestNativePriorityOrder(t *testing.T) {
+	t.Parallel()
 	const fields = "priorities=search&priorities=retry&priorities=export"
 	req := httptest.NewRequest(http.MethodPost, "/__site/sortable/move?list=priorities", strings.NewReader(fields))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -235,6 +240,7 @@ func TestNativePriorityOrder(t *testing.T) {
 }
 
 func TestE2E_SortablePriorities(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -271,6 +277,7 @@ func TestE2E_SortablePriorities(t *testing.T) {
 }
 
 func TestE2E_ToolbarGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -335,6 +342,7 @@ func TestE2E_ToolbarGuide(t *testing.T) {
 }
 
 func TestE2E_ActionListGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -361,6 +369,7 @@ func TestE2E_ActionListGuide(t *testing.T) {
 }
 
 func TestE2E_ShortcutHintGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -390,6 +399,7 @@ func TestE2E_ShortcutHintGuide(t *testing.T) {
 }
 
 func TestE2E_KbdGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -412,6 +422,7 @@ func TestE2E_KbdGuide(t *testing.T) {
 }
 
 func TestE2E_OptimisticActionGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -439,6 +450,7 @@ func TestE2E_OptimisticActionGuide(t *testing.T) {
 }
 
 func TestE2E_ToggleActionGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -468,6 +480,7 @@ func TestE2E_ToggleActionGuide(t *testing.T) {
 }
 
 func TestE2E_TextFieldGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -499,6 +512,7 @@ func TestE2E_TextFieldGuide(t *testing.T) {
 }
 
 func TestE2E_TextAreaGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -568,6 +582,7 @@ func TestE2E_TextAreaGuide(t *testing.T) {
 }
 
 func TestE2E_SearchInputGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -608,6 +623,7 @@ func TestE2E_SearchInputGuide(t *testing.T) {
 }
 
 func TestE2E_PasswordInputGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -648,6 +664,7 @@ func TestE2E_PasswordInputGuide(t *testing.T) {
 }
 
 func TestE2E_OneTimeCodeGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -685,6 +702,7 @@ func TestE2E_OneTimeCodeGuide(t *testing.T) {
 }
 
 func TestE2E_NumberFieldGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -719,6 +737,7 @@ func TestE2E_NumberFieldGuide(t *testing.T) {
 }
 
 func TestE2E_NumberInputGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -748,6 +767,7 @@ func TestE2E_NumberInputGuide(t *testing.T) {
 }
 
 func TestE2E_InputGroupGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -773,6 +793,7 @@ func TestE2E_InputGroupGuide(t *testing.T) {
 }
 
 func TestE2E_CounterGuide(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -802,6 +823,7 @@ func TestE2E_CounterGuide(t *testing.T) {
 }
 
 func TestE2E_CheckboxAndRadioGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -846,6 +868,7 @@ func TestE2E_CheckboxAndRadioGuides(t *testing.T) {
 }
 
 func TestE2E_SwitchAndToggleGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -885,6 +908,7 @@ func TestE2E_SwitchAndToggleGuides(t *testing.T) {
 }
 
 func TestE2E_SelectMultiSelectTagInputGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -945,6 +969,7 @@ func TestE2E_SelectMultiSelectTagInputGuides(t *testing.T) {
 }
 
 func TestE2E_RemainingChoiceAndSliderGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1006,6 +1031,7 @@ func TestE2E_RemainingChoiceAndSliderGuides(t *testing.T) {
 }
 
 func TestE2E_DateAndTimeGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1053,6 +1079,7 @@ func TestE2E_DateAndTimeGuides(t *testing.T) {
 }
 
 func TestE2E_FormValidationAndStructureGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1103,6 +1130,7 @@ func TestE2E_FormValidationAndStructureGuides(t *testing.T) {
 }
 
 func TestE2E_RepeaterUploadAndWizardGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1185,6 +1213,7 @@ func TestE2E_RepeaterUploadAndWizardGuides(t *testing.T) {
 }
 
 func TestE2E_LayoutAndStructureGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1234,6 +1263,7 @@ func TestE2E_LayoutAndStructureGuides(t *testing.T) {
 }
 
 func TestE2E_NavigationGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1365,6 +1395,7 @@ func TestE2E_NavigationGuides(t *testing.T) {
 }
 
 func TestE2E_MenusAndDialogsGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1463,6 +1494,7 @@ func TestE2E_MenusAndDialogsGuides(t *testing.T) {
 }
 
 func TestE2E_FeedbackAndLoadingGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1525,6 +1557,7 @@ func TestE2E_FeedbackAndLoadingGuides(t *testing.T) {
 }
 
 func TestE2E_RecordsAndCodeGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1569,6 +1602,7 @@ func TestE2E_RecordsAndCodeGuides(t *testing.T) {
 }
 
 func TestE2E_MetricsAndMediaGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1617,6 +1651,7 @@ func TestE2E_MetricsAndMediaGuides(t *testing.T) {
 }
 
 func TestE2E_InteractionRecipeGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1662,6 +1697,7 @@ func TestE2E_InteractionRecipeGuides(t *testing.T) {
 }
 
 func TestE2E_PagePatternsAndThemesGuides(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

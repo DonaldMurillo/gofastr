@@ -11,6 +11,7 @@ import (
 )
 
 func TestWizardNavDropsPendingFocus(t *testing.T) {
+	t.Parallel()
 	for _, pending := range []bool{true, false} {
 		t.Run(fmt.Sprint("pending=", pending), func(t *testing.T) {
 			wizardNavDropsPendingFocus(t, pending)

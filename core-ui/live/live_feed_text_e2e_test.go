@@ -22,6 +22,7 @@ func feedsPage(f *fakeLive) string {
 // scan reads. A trusted client write of markup then lands as text in an
 // html binding of the slot and in a computed that reads it.
 func TestLiveFeedBroughtBySwapIsText(t *testing.T) {
+	t.Parallel()
 	for name, viaRegion := range map[string]bool{"region swap": true, "other swap": false} {
 		t.Run(name, func(t *testing.T) { feedBySwapIsText(t, viaRegion) })
 	}

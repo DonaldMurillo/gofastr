@@ -416,6 +416,7 @@ func TestJSONLiteralSemanticHelp(t *testing.T) {
 }
 
 func TestJSONModeDecisions(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range []struct {
 		command string
 		args    []string

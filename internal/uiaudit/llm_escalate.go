@@ -71,9 +71,7 @@ func NewBYOLLMAuditor(cfg LLMConfig) *BYOLLMAuditor {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 30 * time.Second
 	}
-	if cfg.Client == nil {
-		cfg.Client = newNoRedirectHTTPClient(cfg.Timeout)
-	}
+	cfg.Client = noRedirectHTTPClient(cfg.Client, cfg.Timeout)
 	return &BYOLLMAuditor{cfg: cfg}
 }
 
@@ -112,6 +110,9 @@ func (a *BYOLLMAuditor) callProvider(ctx context.Context, systemPrompt, userProm
 }
 
 func (a *BYOLLMAuditor) postLLMJSON(ctx context.Context, payload any, headers map[string]string, errPrefix string) ([]byte, error) {
+	if err := validateRemoteHTTPSEndpoint(a.cfg.Endpoint, a.cfg.APIKey != ""); err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -167,7 +168,8 @@ func (a *BYOLLMAuditor) callOpenAICompat(ctx context.Context, systemPrompt, user
 	}
 	var out struct {
 		Choices []struct {
-			Message struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
@@ -177,6 +179,9 @@ func (a *BYOLLMAuditor) callOpenAICompat(ctx context.Context, systemPrompt, user
 	}
 	if len(out.Choices) == 0 {
 		return "", errors.New("byo-llm returned no choices")
+	}
+	if strings.EqualFold(strings.TrimSpace(out.Choices[0].FinishReason), "length") {
+		return "", errors.New("byo-llm response truncated (finish_reason=length)")
 	}
 	return out.Choices[0].Message.Content, nil
 }
@@ -213,13 +218,17 @@ func (a *BYOLLMAuditor) callAnthropic(ctx context.Context, systemPrompt, userPro
 		return "", err
 	}
 	var out struct {
-		Content []struct {
+		StopReason string `json:"stop_reason"`
+		Content    []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return "", err
+	}
+	if strings.EqualFold(strings.TrimSpace(out.StopReason), "max_tokens") {
+		return "", errors.New("byo-llm anthropic response truncated (stop_reason=max_tokens)")
 	}
 	var sb strings.Builder
 	for _, c := range out.Content {
@@ -417,13 +426,13 @@ var tasteClaimVerifiers = map[string]tasteClaimVerifier{
 		return fmt.Sprintf("verified: max_nested_card_depth=%d (> %d)", tv.MaxNestedCardDepth, p.Metrics.MaxNestedCardDepth), true
 	},
 	"flat_type_hierarchy": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
-		if tv.HeadingBodyRatio <= 0 || tv.HeadingBodyRatio >= p.Metrics.HeadingBodyRatio.Min {
+		if !isFlatTypeHierarchy(tv, p.Metrics) {
 			return "", false
 		}
-		return fmt.Sprintf("verified: heading_body_ratio=%.2f (< %.2f)", tv.HeadingBodyRatio, p.Metrics.HeadingBodyRatio.Min), true
+		return fmt.Sprintf("verified: heading_body_ratio=%.2f (< %.2f, weight_delta=%.0f)", tv.HeadingBodyRatio, p.Metrics.HeadingBodyRatio.Min, tv.HeadingWeightDelta), true
 	},
 	"merged_surface_elevation": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
-		if tv.WeakSurfaceSepCount == 0 && tv.MinEffectiveSurfaceSep >= p.Metrics.MinEffectiveSurfaceSep {
+		if !isWeakSurfaceSeparation(tv, p.Metrics) {
 			return "", false
 		}
 		return fmt.Sprintf("verified: min_effective_surface_sep=%.3f (< %.3f)", tv.MinEffectiveSurfaceSep, p.Metrics.MinEffectiveSurfaceSep), true
@@ -470,11 +479,12 @@ var tasteClaimVerifiers = map[string]tasteClaimVerifier{
 		}
 		return fmt.Sprintf("verified: right_empty_rail_ratio=%.3f (> %.3f)", tv.RightEmptyRailRatio, p.Metrics.MaxRightEmptyRailRatio), true
 	},
-	"low_apca_contrast": func(tv *TasteVector, _ *TasteProfile, _ string) (string, bool) {
-		if tv.LowContrastTextCount == 0 {
+	"low_apca_contrast": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
+		measured, targetStr, low := worstLowAPCA(tv, p.Metrics)
+		if !low {
 			return "", false
 		}
-		return fmt.Sprintf("verified: %d low-contrast text element(s) (body_lc=%.1f, muted_lc=%.1f)", tv.LowContrastTextCount, tv.MinBodyAPCALc, tv.MinMutedAPCALc), true
+		return fmt.Sprintf("verified: low contrast APCA Lc=%.1f (target %s)", measured, targetStr), true
 	},
 	"wide_prose_measure": func(tv *TasteVector, p *TasteProfile, _ string) (string, bool) {
 		if tv.MaxProseCharsPerLine <= p.Metrics.MaxProseCharsPerLine {

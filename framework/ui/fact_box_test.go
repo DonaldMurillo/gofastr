@@ -8,6 +8,7 @@ import (
 )
 
 func TestFactBoxLabelFirstDefaultsToLabelThenValueInSource(t *testing.T) {
+	t.Parallel()
 	h := string(FactBox(FactBoxConfig{Label: "Prereqs", Value: "Go 1.26+, git"}))
 	for _, want := range []string{
 		`data-cui-comp="ui-fact-box"`,
@@ -31,6 +32,7 @@ func TestFactBoxLabelFirstDefaultsToLabelThenValueInSource(t *testing.T) {
 }
 
 func TestFactBoxValueFirstReversesSourceOrderAndAddsModifier(t *testing.T) {
+	t.Parallel()
 	h := string(FactBox(FactBoxConfig{
 		Label: "docs", Value: "53", Style: FactStyleValueFirst,
 	}))
@@ -45,6 +47,7 @@ func TestFactBoxValueFirstReversesSourceOrderAndAddsModifier(t *testing.T) {
 }
 
 func TestFactBoxFullWidthFlag(t *testing.T) {
+	t.Parallel()
 	h := string(FactBox(FactBoxConfig{Label: "x", Value: "y", FullWidth: true}))
 	if !strings.Contains(h, "fui-fact-box--full") {
 		t.Errorf("FullWidth should emit modifier class:\n%s", h)
@@ -52,6 +55,7 @@ func TestFactBoxFullWidthFlag(t *testing.T) {
 }
 
 func TestFactBoxValueHTMLOverridesValue(t *testing.T) {
+	t.Parallel()
 	h := string(FactBox(FactBoxConfig{
 		Label:     "Or",
 		ValueHTML: render.Raw(`<code>kiln serve</code>`),
@@ -62,6 +66,7 @@ func TestFactBoxValueHTMLOverridesValue(t *testing.T) {
 }
 
 func TestFactBoxRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("FactBox with empty Label should panic")
@@ -71,6 +76,7 @@ func TestFactBoxRequiresLabel(t *testing.T) {
 }
 
 func TestFactBoxRequiresValueOrValueHTML(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("FactBox with empty Value AND empty ValueHTML should panic")
@@ -80,6 +86,7 @@ func TestFactBoxRequiresValueOrValueHTML(t *testing.T) {
 }
 
 func TestFactBoxRejectsUnknownStyle(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("FactBox with unknown Style should panic")
@@ -89,6 +96,7 @@ func TestFactBoxRejectsUnknownStyle(t *testing.T) {
 }
 
 func TestFactBoxExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := FactBox(FactBoxConfig{
 		Label:      "Prereqs",
 		Value:      "Go",

@@ -8,6 +8,7 @@ import (
 )
 
 func TestCLISpecRefusals(t *testing.T) {
+	t.Parallel()
 	badStates := framework.EntityDeclaration{Name: "orders", Fields: []framework.FieldDeclaration{{Name: "status", Type: "enum", Values: []string{"a", "b"}}},
 		States: &framework.StatesConfig{Field: "status", Transitions: []framework.Transition{{Key: "go!", From: []string{"a"}, To: "b"}}}}
 	for _, tc := range []struct {

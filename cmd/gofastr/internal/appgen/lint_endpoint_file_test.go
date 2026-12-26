@@ -9,6 +9,7 @@ import (
 )
 
 func TestEndpointFileLeftOutOfTheBuildWarns(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{Endpoints: []settings.Endpoint{
 		{Name: "refund", Handler: "entities/orders_endpoints.go#Refund"},
 		{Name: "clean", Handler: "entities/clean_windows.go#CleanWindows"},

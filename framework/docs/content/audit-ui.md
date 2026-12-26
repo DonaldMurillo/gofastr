@@ -6,7 +6,7 @@ desktop (`1280x900`), tablet (`768x1024`), mobile (`390x844`), and narrow
 standard DOM-presence tests miss:
 
 - **Horizontal overflow**: detects document horizontal scroll (`scrollWidth > clientWidth`) and pinpoints the overflowing node while allowing explicit inner scroll strips.
-- **Unexpected layout shifts on feedback**: measures `PerformanceObserver("layout-shift")` CLS and scroll-adjusted element `DOMRect` jumps when submitting forms (bypassing native constraint tooltips on SPA/island POST forms with required fields so server-side validation shifts are caught).
+- **Unexpected layout shifts on feedback**: measures `PerformanceObserver("layout-shift")` CLS and scroll-adjusted element `DOMRect` jumps when submitting GET forms; pass `--probe-mutations` against a disposable local/dev app to also exercise POST/non-GET forms (bypassing native constraint tooltips on SPA/island POST forms with required fields so server-side validation shifts are caught — note that `--probe-mutations` submits forms that can modify data).
 - **Dashboard sidebar scroll-out**: scrolls long pages and verifies that sidebars stay sticky or independently scrollable instead of disappearing off the top of the viewport.
 - **Visual hierarchy & wrap bloat**: detects stacked search/button/filter rows (including mobile-stacked filter `<aside>` blocks above card grids) consuming too much above-the-fold space before primary tables/lists/card grids, orphan inline button wraps, squeezed `<115px` toolbar search inputs, multi-line header nav/CTA wrapping or 3+ row mobile top bars (`header_wrap_bloat`), tiny mobile touch targets, and `<16px` mobile inputs that trigger iOS Safari auto-zoom, while exempting dedicated POST creation forms.
 - **Text crush, occlusion, clipping & media integrity**: detects text columns crushed into narrow vertical ribbons (`crushed_text_column`), overlapping sibling card/header elements, `DetailList`/`MetricBand` Range text collisions, or stuck-open initial dropdown overlays (`element_occlusion`), desktop tables clipping row actions inside scroll wrappers (`desktop_table_clip`), horizontally clipped headings, breadcrumbs, or detail values (`text_truncation_clip`), staggered sibling card cover-art baselines (`card_media_misaligned`), and broken visible `<img>` assets (`broken_media`).
@@ -23,6 +23,9 @@ gofastr audit ui --dir . --as admin@example.com
 
 # Authenticate via /login without putting passwords on argv
 GOFASTR_AUDIT_PASSWORD="..." gofastr audit ui --url http://127.0.0.1:8080 --email admin@example.com --password -
+
+# Also probe POST/non-GET form validation feedback (disposable local/dev app only; may mutate data)
+gofastr audit ui --url http://127.0.0.1:8080 --probe-mutations
 
 # Output machine-readable AuditGraph JSON and save screenshots
 gofastr audit ui --url http://127.0.0.1:8080 --json --screenshots ./audit-shots
@@ -206,10 +209,12 @@ Coding agents connected to `gofastr dev mcp` can call:
 - **`browser_taste_profile`**: read-only pre-build guidance returning the
   project's active Taste Profile (density, preferred recipes, patterns to avoid,
   and metric bands) before writing UI code.
-- **`browser_audit_ui`**: run the full 3-tier structural + advisory taste audit
-  with optional `path`, `as`, `a11y`, and `taste_profile` parameters,
-  automatically applying `ui_audit:` rules and Taste Profile settings from
-  `gofastr.settings.yml`.
+- **`browser_audit_ui`**: run the local structural + advisory taste audit
+  (Tier 0/0.5 geometry & taste probes plus Tier 1 local S1) with optional
+  `path`, `as`, `a11y`, and `taste_profile` parameters, automatically applying
+  `ui_audit:` rules and Taste Profile settings from `gofastr.settings.yml`. For
+  Tier 2 BYO-LLM escalation, run `gofastr audit ui` from the CLI with
+  `--llm-url` and `--llm-model`.
 
 ## Common mistakes
 

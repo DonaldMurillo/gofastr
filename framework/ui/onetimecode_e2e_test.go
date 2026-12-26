@@ -25,6 +25,7 @@ func narrowColumn(t *testing.T, body render.HTML) string {
 }
 
 func TestSearchInputSizeStaysInsideItsColumn(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -39,6 +40,7 @@ func TestSearchInputSizeStaysInsideItsColumn(t *testing.T) {
 }
 
 func TestOneTimeCodeStaysOnOneLine(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

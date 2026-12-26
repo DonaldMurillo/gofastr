@@ -53,9 +53,15 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	if err := os.MkdirAll(opts.RunDir, 0o700); err != nil {
 		return Report{}, err
 	}
+	absRunDir, err := filepath.Abs(opts.RunDir)
+	if err != nil {
+		return Report{}, fmt.Errorf("resolve run dir: %w", err)
+	}
+	opts.RunDir = absRunDir
 	gofastrBin := filepath.Join(opts.RunDir, "bin", "gofastr")
 	buildCmd := exec.CommandContext(ctx, realGo, "build", "-o", gofastrBin, "./cmd/gofastr")
 	buildCmd.Dir = opts.RepoRoot
+	buildCmd.WaitDelay = 5 * time.Second
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		return Report{}, fmt.Errorf("build gofastr: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
@@ -95,6 +101,7 @@ func GradeDirectory(ctx context.Context, repoRoot, workspace string, sc Scenario
 
 	buildCmd := exec.CommandContext(ctx, realGo, "build", "-o", binPath, "./cmd/gofastr")
 	buildCmd.Dir = repoRoot
+	buildCmd.WaitDelay = 5 * time.Second
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		return Trial{}, fmt.Errorf("build gofastr: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
@@ -121,57 +128,84 @@ func GradeDirectory(ctx context.Context, repoRoot, workspace string, sc Scenario
 
 // Regrade re-grades an existing run directory without invoking any agent.
 func Regrade(ctx context.Context, repoRoot, runDir string) (Report, error) {
+	absRunDir, err := filepath.Abs(runDir)
+	if err != nil {
+		return Report{}, fmt.Errorf("resolve run dir: %w", err)
+	}
+	runDir = absRunDir
 	var prior Report
 	if err := readJSON(filepath.Join(runDir, "results.json"), &prior); err != nil {
 		return Report{}, err
 	}
-	gofastrBin := filepath.Join(runDir, "bin", "gofastr")
-	if _, err := os.Stat(gofastrBin); err != nil {
-		realGo, gerr := exec.LookPath("go")
-		if gerr != nil {
-			return Report{}, gerr
-		}
-		buildCmd := exec.CommandContext(ctx, realGo, "build", "-o", gofastrBin, "./cmd/gofastr")
-		buildCmd.Dir = repoRoot
-		if out, berr := buildCmd.CombinedOutput(); berr != nil {
-			return Report{}, fmt.Errorf("build gofastr: %w (%s)", berr, strings.TrimSpace(string(out)))
-		}
+	gofastrBin, err := ensureRegradeBin(ctx, repoRoot, runDir)
+	if err != nil {
+		return Report{}, err
 	}
 
 	out := Report{Model: prior.Model}
 	for _, p := range prior.Trials {
-		scList, err := ResolveScenarios(string(p.ScenarioID))
-		if err != nil || len(scList) == 0 {
-			return Report{}, fmt.Errorf("trial %d: %w", p.Index, err)
-		}
-		sc := scList[0]
-		tDir := trialDir(runDir, p.Index, sc.ID)
-		ws := filepath.Join(tDir, "workspace")
-		calls, _ := ParseShimLog(filepath.Join(tDir, "cli.log"))
-		events, _ := ParseTranscript(filepath.Join(tDir, "transcript.jsonl"))
-		var baseline map[string]string
-		_ = readJSON(filepath.Join(tDir, "onboarding-fingerprint.json"), &baseline)
-		intact := OnboardingUnchanged(ws, baseline)
-		sig := CollectSignals(calls, events)
-		audit := RunAuditOnApp(ctx, gofastrBin, ws, sc.Pages)
-		verdict := Grade(sc, sig, audit, intact)
-		t := Trial{
-			Index:      p.Index,
-			ScenarioID: sc.ID,
-			Signals:    sig,
-			Audit:      audit,
-			Verdict:    verdict,
-			Duration:   p.Duration,
-			Issues:     p.Issues,
+		t, err := regradeTrial(ctx, runDir, gofastrBin, p)
+		if err != nil {
+			return Report{}, err
 		}
 		out.Trials = append(out.Trials, t)
-		_ = writeJSON(filepath.Join(tDir, "grade.json"), t)
 	}
 	finalizeReport(&out)
 	if err := writeReport(runDir, out); err != nil {
 		return out, err
 	}
 	return out, nil
+}
+
+func ensureRegradeBin(ctx context.Context, repoRoot, runDir string) (string, error) {
+	gofastrBin := filepath.Join(runDir, "bin", "gofastr")
+	if _, err := os.Stat(gofastrBin); err == nil {
+		return gofastrBin, nil
+	}
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		return "", err
+	}
+	buildCmd := exec.CommandContext(ctx, realGo, "build", "-o", gofastrBin, "./cmd/gofastr")
+	buildCmd.Dir = repoRoot
+	buildCmd.WaitDelay = 5 * time.Second
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build gofastr: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return gofastrBin, nil
+}
+
+func regradeTrial(ctx context.Context, runDir, gofastrBin string, p Trial) (Trial, error) {
+	scList, err := ResolveScenarios(string(p.ScenarioID))
+	if err != nil || len(scList) == 0 {
+		return Trial{}, fmt.Errorf("trial %d: %w", p.Index, err)
+	}
+	sc := scList[0]
+	tDir := trialDir(runDir, p.Index, sc.ID)
+	ws := filepath.Join(tDir, "workspace")
+	calls, _ := ParseShimLog(filepath.Join(tDir, "cli.log"))
+	events, _ := ParseTranscript(filepath.Join(tDir, "transcript.jsonl"))
+	var baseline map[string]string
+	if err := readJSON(filepath.Join(tDir, "onboarding-fingerprint.json"), &baseline); err != nil {
+		return Trial{}, fmt.Errorf("trial %d: read onboarding fingerprint: %w", p.Index, err)
+	}
+	if len(baseline) == 0 {
+		return Trial{}, fmt.Errorf("trial %d: onboarding fingerprint is empty", p.Index)
+	}
+	intact := OnboardingUnchanged(ws, baseline)
+	sig := CollectSignals(calls, events)
+	audit := RunAuditOnApp(ctx, gofastrBin, ws, sc.Pages)
+	t := Trial{
+		Index:      p.Index,
+		ScenarioID: sc.ID,
+		Signals:    sig,
+		Audit:      audit,
+		Verdict:    Grade(sc, sig, audit, intact),
+		Duration:   p.Duration,
+		Issues:     p.Issues,
+	}
+	_ = writeJSON(filepath.Join(tDir, "grade.json"), t)
+	return t, nil
 }
 
 func runTrial(ctx context.Context, opts Options, sc Scenario, index int, gofastrBin, realGo string) Trial {
@@ -183,15 +217,50 @@ func runTrial(ctx context.Context, opts Options, sc Scenario, index int, gofastr
 	logPath := filepath.Join(tDir, "cli.log")
 	transcriptPath := filepath.Join(tDir, "transcript.jsonl")
 
-	if err := os.MkdirAll(tDir, 0o700); err != nil {
+	baseline, err := prepareTrialWorkspace(ctx, opts, sc, index, tDir, ws, gofastrBin, realGo)
+	if err != nil {
 		t.Issues = append(t.Issues, err.Error())
 		return t
 	}
+
+	devAddr, err := allocateLoopbackAddr()
+	if err != nil {
+		t.Issues = append(t.Issues, err.Error())
+		return t
+	}
+	if err := installGofastrShim(shimDir, gofastrBin, logPath, devAddr); err != nil {
+		t.Issues = append(t.Issues, err.Error())
+		return t
+	}
+	if err := runTrialAgent(ctx, opts, ws, shimDir, transcriptPath); err != nil {
+		t.Issues = append(t.Issues, "agent exit: "+err.Error())
+	}
+
+	calls, _ := ParseShimLog(logPath)
+	events, _ := ParseTranscript(transcriptPath)
+	t.Signals = CollectSignals(calls, events)
+	t.Audit = RunAuditOnApp(ctx, gofastrBin, ws, sc.Pages)
+	t.Verdict = Grade(sc, t.Signals, t.Audit, OnboardingUnchanged(ws, baseline))
+	t.Duration = time.Since(t0).Seconds()
+	return t
+}
+
+func prepareTrialWorkspace(ctx context.Context, opts Options, sc Scenario, index int, tDir, ws, gofastrBin, realGo string) (map[string]string, error) {
+	trialRel := fmt.Sprintf("trial-%02d-%s", index, sc.ID)
+	runRoot, err := os.OpenRoot(opts.RunDir)
+	if err != nil {
+		return nil, err
+	}
+	err = runRoot.MkdirAll(trialRel, 0o700)
+	_ = runRoot.Close()
+	if err != nil {
+		return nil, err
+	}
 	initCmd := exec.CommandContext(ctx, gofastrBin, "init", "workspace", "--template=ui")
 	initCmd.Dir = tDir
+	initCmd.WaitDelay = 5 * time.Second
 	if out, err := initCmd.CombinedOutput(); err != nil {
-		t.Issues = append(t.Issues, fmt.Sprintf("gofastr init: %v (%s)", err, strings.TrimSpace(string(out))))
-		return t
+		return nil, fmt.Errorf("gofastr init: %v (%s)", err, strings.TrimSpace(string(out)))
 	}
 	for _, args := range [][]string{
 		{"mod", "edit", "-replace", "github.com/DonaldMurillo/gofastr=" + opts.RepoRoot},
@@ -199,42 +268,39 @@ func runTrial(ctx context.Context, opts Options, sc Scenario, index int, gofastr
 	} {
 		c := exec.CommandContext(ctx, realGo, args...)
 		c.Dir = ws
+		c.WaitDelay = 5 * time.Second
 		if out, err := c.CombinedOutput(); err != nil {
-			t.Issues = append(t.Issues, fmt.Sprintf("go %s: %v (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out))))
-			return t
+			return nil, fmt.Errorf("go %s: %v (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}
 	}
-
 	taskMD, err := sc.TaskMarkdown()
 	if err != nil {
-		t.Issues = append(t.Issues, err.Error())
-		return t
+		return nil, err
 	}
 	if err := fileperm.WriteOwnerOnly(filepath.Join(ws, "EVAL_TASK.md"), []byte(taskMD)); err != nil {
-		t.Issues = append(t.Issues, err.Error())
-		return t
+		return nil, err
 	}
-
 	baseline, err := FingerprintOnboarding(ws)
 	if err != nil {
-		t.Issues = append(t.Issues, err.Error())
-		return t
+		return nil, err
 	}
-	_ = writeJSON(filepath.Join(tDir, "onboarding-fingerprint.json"), baseline)
+	if err := writeJSON(filepath.Join(tDir, "onboarding-fingerprint.json"), baseline); err != nil {
+		return nil, fmt.Errorf("write onboarding fingerprint: %w", err)
+	}
+	return baseline, nil
+}
 
+func allocateLoopbackAddr() (string, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Issues = append(t.Issues, err.Error())
-		return t
+		return "", err
 	}
-	devAddr := ln.Addr().String()
+	addr := ln.Addr().String()
 	_ = ln.Close()
+	return addr, nil
+}
 
-	if err := installGofastrShim(shimDir, gofastrBin, logPath, devAddr); err != nil {
-		t.Issues = append(t.Issues, err.Error())
-		return t
-	}
-
+func runTrialAgent(ctx context.Context, opts Options, ws, shimDir, transcriptPath string) error {
 	runCtx := ctx
 	var cancel context.CancelFunc
 	if opts.Timeout > 0 {
@@ -259,26 +325,15 @@ func runTrial(ctx context.Context, opts Options, sc Scenario, index int, gofastr
 	})
 	agent.Env = prependPath(env, shimDir)
 
-	tf, err := os.Create(transcriptPath)
+	tf, err := os.OpenFile(transcriptPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
-		t.Issues = append(t.Issues, err.Error())
-		return t
+		return err
 	}
 	agent.Stdout = tf
 	agent.Stderr = tf
 	runErr := proctree.Run(runCtx, agent)
 	_ = tf.Close()
-	if runErr != nil {
-		t.Issues = append(t.Issues, "agent exit: "+runErr.Error())
-	}
-
-	calls, _ := ParseShimLog(logPath)
-	events, _ := ParseTranscript(transcriptPath)
-	t.Signals = CollectSignals(calls, events)
-	t.Audit = RunAuditOnApp(ctx, gofastrBin, ws, sc.Pages)
-	t.Verdict = Grade(sc, t.Signals, t.Audit, OnboardingUnchanged(ws, baseline))
-	t.Duration = time.Since(t0).Seconds()
-	return t
+	return runErr
 }
 
 func installGofastrShim(dir, realGofastr, logPath, devAddr string) error {

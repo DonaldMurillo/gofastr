@@ -16,6 +16,7 @@ import (
 // its page commits joins that commit styled. Waiting on the page's own
 // markup alone flushed the buffered part unstyled.
 func TestEarlyPartWaitsForSheet(t *testing.T) {
+	t.Parallel()
 	sheets := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(700 * time.Millisecond)
 		w.Header().Set("Content-Type", "text/css")

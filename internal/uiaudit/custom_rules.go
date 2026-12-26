@@ -1057,7 +1057,7 @@ func evaluateSinglePromptRule(ctx context.Context, r DeclarativeRule, snap *Page
 			Reason:    err.Error(),
 		}
 	}
-	tag, slot, reason := parseCustomPromptResponse(res.RawText)
+	tag, slot, reason := parseCustomPromptResponse(res.RawText, r.ID)
 	trace := AuditTrace{
 		Stage:      StageBYOLLM,
 		Model:      nonEmpty(res.ModelName, "byo-llm"),
@@ -1096,32 +1096,66 @@ func resolveCustomPromptSelector(fallback, slot string, mask *NodeMask) (string,
 	return n.Selector, true
 }
 
-func parseCustomPromptResponse(raw string) (tag, slot, reason string) {
+func parseCustomPromptResponse(raw, expectedRuleID string) (tag, slot, reason string) {
 	text := strings.TrimSpace(raw)
-	upper := strings.ToUpper(text)
-	if strings.HasPrefix(upper, "PASS:") {
-		return "PASS", "", strings.TrimSpace(text[5:])
+	if text == "" {
+		return "REJECTED", "", "empty output"
 	}
-	if !strings.HasPrefix(upper, "ISSUE:") {
-		return "PASS", "", "unrecognized output"
+	lines := strings.Split(text, "\n")
+	head := strings.TrimSpace(lines[0])
+	upperHead := strings.ToUpper(head)
+	if strings.HasPrefix(upperHead, "PASS:") {
+		if hasNonEmptyLine(lines[1:]) {
+			return "REJECTED", "", "unexpected trailing output after PASS"
+		}
+		return "PASS", "", strings.TrimSpace(head[5:])
 	}
-	slot = "none"
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.EqualFold(line, "ISSUE:") {
+	if !strings.HasPrefix(upperHead, "ISSUE:") {
+		return "REJECTED", "", "unrecognized output"
+	}
+	issueLines := collectBlockLines(head[6:], lines[1:], "")
+	if len(issueLines) != 1 {
+		return "REJECTED", "", "incomplete or malformed ISSUE record"
+	}
+	return validateCustomIssueRecord(issueLines[0], expectedRuleID)
+}
+
+func hasNonEmptyLine(lines []string) bool {
+	for _, ln := range lines {
+		if strings.TrimSpace(ln) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func validateCustomIssueRecord(line, expectedRuleID string) (tag, slot, reason string) {
+	head := line
+	if idx := strings.Index(line, "reason="); idx >= 0 {
+		reason = strings.TrimSpace(line[idx+7:])
+		head = strings.TrimSpace(line[:idx])
+	}
+	var ruleID string
+	for _, tok := range strings.Fields(head) {
+		k, v, ok := strings.Cut(tok, "=")
+		if !ok {
 			continue
 		}
-		if idx := strings.Index(line, "node="); idx >= 0 {
-			rest := line[idx+5:]
-			if sp := strings.IndexAny(rest, " \t"); sp >= 0 {
-				slot = rest[:sp]
-			} else {
-				slot = rest
-			}
+		switch k {
+		case "rule":
+			ruleID = v
+		case "node":
+			slot = v
 		}
-		if idx := strings.Index(line, "reason="); idx >= 0 {
-			reason = strings.TrimSpace(line[idx+7:])
-		}
+	}
+	if ruleID != expectedRuleID {
+		return "REJECTED", "", fmt.Sprintf("mismatched rule id %q (want %q)", ruleID, expectedRuleID)
+	}
+	if slot == "" || (slot != "none" && !isValidNodeSlotSyntax(slot)) {
+		return "REJECTED", "", fmt.Sprintf("invalid or missing node slot %q", slot)
+	}
+	if reason == "" {
+		return "REJECTED", "", "missing issue reason"
 	}
 	return "ISSUE", slot, reason
 }

@@ -18,6 +18,7 @@ import (
 //
 //gofastr:test-reads internal/analyzers/ cmd/vettool/
 func TestGeneratedCLIWithStatesPassesRepoVettool(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skipf("no go toolchain: %v", err)
 	}

@@ -13,6 +13,7 @@ import (
 // construction, and the typed attributes (type, value, autocomplete,
 // length constraints, numeric bounds) ride with it.
 func TestControlCarriesWiringAndTypedAttributes(t *testing.T) {
+	t.Parallel()
 	fc := headless.FieldControl{
 		ID: "ctl-email", DescribedBy: "ctl-email-hint", Invalid: true, Required: true,
 	}
@@ -36,6 +37,7 @@ func TestControlCarriesWiringAndTypedAttributes(t *testing.T) {
 // which is the only way in: a caller's ExtraAttrs cannot widen a
 // bound behind the config's back.
 func TestControlCarriesOwnedBounds(t *testing.T) {
+	t.Parallel()
 	h := string(Control(ControlConfig{
 		Field: headless.FieldControl{ID: "n"},
 		Type:  "number", Name: "n", Min: "0", Max: "10", Step: "0.5",
@@ -60,6 +62,7 @@ func TestControlCarriesOwnedBounds(t *testing.T) {
 // The id and the required flag come from the field, never from the
 // config: two sources for one fact is how they drift.
 func TestControlTakesTheIDAndRequiredFromTheField(t *testing.T) {
+	t.Parallel()
 	h := string(Control(ControlConfig{
 		Field: headless.FieldControl{ID: "from-field", Required: true},
 		Type:  "text", Name: "t",
@@ -70,6 +73,7 @@ func TestControlTakesTheIDAndRequiredFromTheField(t *testing.T) {
 }
 
 func TestControlRequiresTheFieldAndName(t *testing.T) {
+	t.Parallel()
 	mustPanic := func(why string, fn func()) {
 		t.Helper()
 		defer func() {

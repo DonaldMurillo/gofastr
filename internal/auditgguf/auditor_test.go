@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"math"
 	"os"
 	"path/filepath"
@@ -221,7 +222,7 @@ func writeSyntheticGGUF(t *testing.T, path string) {
 	w.writeKVU32("llama.block_count", 1)
 	w.writeKVU32("llama.attention.head_count", nHeads)
 	w.writeKVU32("llama.attention.head_count_kv", nKV)
-	w.writeKVU32("llama.context_length", 256)
+	w.writeKVU32("llama.context_length", 512)
 	w.writeKVF32("llama.rope.freq_base", 10000.0)
 	w.writeKVF32("llama.attention.layer_norm_rms_epsilon", 1e-5)
 	w.writeKVU32("tokenizer.ggml.eos_token_id", 1)
@@ -234,5 +235,140 @@ func writeSyntheticGGUF(t *testing.T, path string) {
 
 	if err := os.WriteFile(path, w.buf.Bytes(), 0o644); err != nil {
 		t.Fatalf("write synthetic gguf: %v", err)
+	}
+}
+
+func TestLazyAuditorCancelledContextRetryable(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tiny-s1.gguf")
+	writeSyntheticGGUF(t, path)
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	lazyUI := NewLazyAuditor(path)
+	if _, err := lazyUI.AuditLayout(cancelled, "ROUTE: $ROUTE0", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on UI lazy init, got %v", err)
+	}
+	if lazyUI.Loaded() {
+		t.Fatal("LazyAuditor must not load weights on already-cancelled context")
+	}
+	if _, err := lazyUI.AuditLayout(context.Background(), "ROUTE: $ROUTE0", nil); err != nil {
+		t.Fatalf("live call after cancellation should succeed, got %v", err)
+	}
+	if !lazyUI.Loaded() {
+		t.Fatal("LazyAuditor should be loaded after live call")
+	}
+
+	lazyCode := NewLazyCodeAuditor(path)
+	if _, err := lazyCode.AuditCode(cancelled, "code-audit-prompt-v1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on code lazy init, got %v", err)
+	}
+	if lazyCode.Loaded() {
+		t.Fatal("LazyCodeAuditor must not load weights on already-cancelled context")
+	}
+	if _, err := lazyCode.AuditCode(context.Background(), "code-audit-prompt-v1"); err != nil {
+		t.Fatalf("live code call after cancellation should succeed, got %v", err)
+	}
+}
+
+func TestResolveModelPathAutoEnvAndDisable(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv(EnvModelPath, "")
+
+	cachePath, err := DefaultModelPath()
+	if err != nil {
+		t.Fatalf("DefaultModelPath: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cachePath, []byte("GGUF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	customPath := filepath.Join(home, "custom.gguf")
+	if err := os.WriteFile(customPath, []byte("GGUF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := ResolveModelPath(""); got != cachePath {
+		t.Fatalf("empty spec: got %q, want %q", got, cachePath)
+	}
+	if got := ResolveModelPath("auto"); got != cachePath {
+		t.Fatalf("auto spec: got %q, want %q", got, cachePath)
+	}
+	t.Setenv(EnvModelPath, customPath)
+	if got := ResolveModelPath("auto"); got != customPath {
+		t.Fatalf("auto with env override: got %q, want %q", got, customPath)
+	}
+	t.Setenv(EnvModelPath, "off")
+	if got := ResolveModelPath("auto"); got != "" {
+		t.Fatalf("auto with env=off: got %q, want empty", got)
+	}
+	t.Setenv(EnvModelPath, customPath)
+	for _, dis := range []string{"off", "none", "false", "0"} {
+		if got := ResolveModelPath(dis); got != "" {
+			t.Fatalf("disable spec %q: got %q, want empty", dis, got)
+		}
+	}
+}
+
+func TestTensorByteSizeRejectsOverflow(t *testing.T) {
+	if _, err := tensorByteSize([]uint64{1 << 62}, GGMLTypeF32); err == nil {
+		t.Fatal("expected F32 byte-size overflow error")
+	}
+	if _, err := tensorByteSize([]uint64{32, 542551296285575048}, GGMLTypeQ8_0); err == nil {
+		t.Fatal("expected Q8_0 byte-size overflow error")
+	}
+}
+
+func TestLoadTokenizerRejectsEmptyControlToken(t *testing.T) {
+	f := &GGUFFile{
+		KV: map[string]any{
+			"tokenizer.ggml.tokens":     []string{"", "<|im_end|>", "a"},
+			"tokenizer.ggml.merges":     []string{},
+			"tokenizer.ggml.token_type": []int32{3, 3, 1},
+		},
+	}
+	if _, err := LoadTokenizer(f); err == nil {
+		t.Fatal("expected LoadTokenizer to reject empty control token")
+	}
+}
+
+func TestGenerateAndAuditorsRejectTruncatedOutput(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tiny-s1.gguf")
+	writeSyntheticGGUF(t, path)
+
+	aud, err := OpenAuditor(path)
+	if err != nil {
+		t.Fatalf("OpenAuditor: %v", err)
+	}
+	aud.model.Tokenizer.EOSID = 999
+	aud.model.Tokenizer.EOTID = 998
+	aud.maxNewTokens = 2
+
+	gen, err := aud.model.Generate(context.Background(), aud.FormatChatML("ROUTE: $ROUTE0"), 2)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if gen.StopReason != StopReasonLength {
+		t.Fatalf("expected StopReason=%q, got %q", StopReasonLength, gen.StopReason)
+	}
+	if _, err := aud.AuditLayout(context.Background(), "ROUTE: $ROUTE0", nil); !errors.Is(err, ErrIncompleteGeneration) {
+		t.Fatalf("expected ErrIncompleteGeneration from AuditLayout, got %v", err)
+	}
+
+	codeAud, err := OpenCodeAuditor(path)
+	if err != nil {
+		t.Fatalf("OpenCodeAuditor: %v", err)
+	}
+	codeAud.model.Tokenizer.EOSID = 999
+	codeAud.model.Tokenizer.EOTID = 998
+	codeAud.maxNewTokens = 2
+	if _, err := codeAud.AuditCode(context.Background(), "code-audit-prompt-v1"); !errors.Is(err, ErrIncompleteGeneration) {
+		t.Fatalf("expected ErrIncompleteGeneration from AuditCode, got %v", err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 )
 
 func TestMobileControlsFollowThemeBreakpoint(t *testing.T) {
+	t.Parallel()
 	theme := style.DefaultTheme()
 	theme.Breakpoints.MD.Value = 840
 	for _, entry := range registry.All() {
@@ -33,6 +34,7 @@ func TestMobileControlsFollowThemeBreakpoint(t *testing.T) {
 // that owns a text control floors it at 16px below the theme's md
 // breakpoint and on a coarse pointer, which covers a phone in landscape.
 func TestTextControlsFloorAt16pxOnTouch(t *testing.T) {
+	t.Parallel()
 	floor := regexp.QuoteMeta("{ font-size: max(16px, var(--text-base, 1rem)); }")
 	below := regexp.MustCompile(`@media \(max-width: 839\.98px\) \{\s*[^{}]+` + floor)
 	coarse := regexp.MustCompile(`@media \(pointer: coarse\) \{\s*[^{}]+` + floor)

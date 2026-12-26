@@ -350,3 +350,15 @@ func TestDeepLinkWaitsForTheDesktopModule(t *testing.T) {
 		t.Fatal("no deep_link event was dispatched")
 	}
 }
+
+func TestNotificationClickWaitsForThePageRuntime(t *testing.T) {
+	b, _ := newTestBattery(t)
+	w := &twoStagePage{fakeWindow: &fakeWindow{id: MainWindowID}}
+	b.deliverNotificationClick(w, Notification{Title: "n", Path: "/a"})
+	if core, _ := w.booted(); !core {
+		t.Fatal("the click navigated before the page's runtime loaded, so the page never saw it")
+	}
+	if got := navigatedPaths(w.fakeWindow); len(got) != 1 || got[0] != `"/a"` {
+		t.Fatalf("navigations = %q, want the clicked path once", got)
+	}
+}

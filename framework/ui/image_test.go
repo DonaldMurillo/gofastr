@@ -8,24 +8,28 @@ import (
 )
 
 func TestOptimizedImageRequiresSrc(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	OptimizedImage(OptimizedImageConfig{Alt: "x", Width: 1, Height: 1})
 	t.Fatal("expected panic with empty Src")
 }
 
 func TestOptimizedImageRequiresAlt(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	OptimizedImage(OptimizedImageConfig{Src: "/x.png", Width: 1, Height: 1})
 	t.Fatal("expected panic with empty Alt and non-decorative")
 }
 
 func TestOptimizedImageRequiresWidthAndHeight(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	OptimizedImage(OptimizedImageConfig{Src: "/x.png", Alt: "x"})
 	t.Fatal("expected panic without Width/Height (CLS)")
 }
 
 func TestOptimizedImageEmitsLazyLoadingByDefault(t *testing.T) {
+	t.Parallel()
 	h := OptimizedImage(OptimizedImageConfig{Src: "/x.png", Alt: "x", Width: 100, Height: 50})
 	mustContain(t, h, `loading="lazy"`)
 	mustContain(t, h, `decoding="async"`)
@@ -34,6 +38,7 @@ func TestOptimizedImageEmitsLazyLoadingByDefault(t *testing.T) {
 }
 
 func TestOptimizedImageEagerLoading(t *testing.T) {
+	t.Parallel()
 	h := OptimizedImage(OptimizedImageConfig{
 		Src: "/x.png", Alt: "x", Width: 1, Height: 1, Eager: true,
 	})
@@ -41,6 +46,7 @@ func TestOptimizedImageEagerLoading(t *testing.T) {
 }
 
 func TestOptimizedImageHighPriority(t *testing.T) {
+	t.Parallel()
 	h := OptimizedImage(OptimizedImageConfig{
 		Src: "/x.png", Alt: "x", Width: 1, Height: 1, HighPriority: true,
 	})
@@ -48,6 +54,7 @@ func TestOptimizedImageHighPriority(t *testing.T) {
 }
 
 func TestOptimizedImagePictureWithSrcset(t *testing.T) {
+	t.Parallel()
 	h := OptimizedImage(OptimizedImageConfig{
 		Src: "/x@1x.png", Alt: "x", Width: 200, Height: 100,
 		Sources: []ImageSource{
@@ -61,6 +68,7 @@ func TestOptimizedImagePictureWithSrcset(t *testing.T) {
 }
 
 func TestOptimizedImageCustomSizes(t *testing.T) {
+	t.Parallel()
 	h := OptimizedImage(OptimizedImageConfig{
 		Src: "/a.png", Alt: "x", Width: 1, Height: 1,
 		Sources: []ImageSource{{URL: "/a.png", Width: 200}},
@@ -70,6 +78,7 @@ func TestOptimizedImageCustomSizes(t *testing.T) {
 }
 
 func TestOptimizedImageAspectAndFitClasses(t *testing.T) {
+	t.Parallel()
 	h := OptimizedImage(OptimizedImageConfig{
 		Src: "/a.png", Alt: "x", Width: 1, Height: 1,
 		Aspect: ImageAspect16x9, Fit: ImageFitContain, Rounded: true,
@@ -80,6 +89,7 @@ func TestOptimizedImageAspectAndFitClasses(t *testing.T) {
 }
 
 func TestOptimizedImageDecorativeAllowsEmptyAlt(t *testing.T) {
+	t.Parallel()
 	// Opt-in via class hook: should not panic.
 	h := OptimizedImage(OptimizedImageConfig{
 		Src: "/a.png", Alt: "", Width: 1, Height: 1, Class: "fui-image--decorative",
@@ -90,6 +100,7 @@ func TestOptimizedImageDecorativeAllowsEmptyAlt(t *testing.T) {
 }
 
 func TestOptimizedImageExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for name, h := range map[string]render.HTML{
 		"single": OptimizedImage(OptimizedImageConfig{
@@ -108,6 +119,7 @@ func TestOptimizedImageExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestImageHighPriorityLoadsEagerly(t *testing.T) {
+	t.Parallel()
 	for name, h := range map[string]render.HTML{
 		"optimized": OptimizedImage(OptimizedImageConfig{
 			Src: "/x.png", Alt: "x", Width: 1, Height: 1, HighPriority: true,
@@ -127,6 +139,7 @@ func TestImageHighPriorityLoadsEagerly(t *testing.T) {
 }
 
 func TestImageLowPriority(t *testing.T) {
+	t.Parallel()
 	for name, h := range map[string]render.HTML{
 		"optimized": OptimizedImage(OptimizedImageConfig{
 			Src: "/x.png", Alt: "x", Width: 1, Height: 1, LowPriority: true,
@@ -149,6 +162,7 @@ func TestImageLowPriority(t *testing.T) {
 }
 
 func TestAvatarImageHasDimensions(t *testing.T) {
+	t.Parallel()
 	for size, px := range map[AvatarSize]string{AvatarSm: "24", AvatarMd: "40", AvatarLg: "48", AvatarXl: "64"} {
 		h := Avatar(AvatarConfig{Name: "Ada", Src: "/a.png", Size: size})
 		mustContain(t, h, `width="`+px+`"`)

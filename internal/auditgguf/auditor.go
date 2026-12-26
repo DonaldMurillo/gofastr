@@ -55,13 +55,60 @@ type Auditor struct {
 	maxNewTokens int
 }
 
+type lazyLoader[T any] struct {
+	mu  sync.Mutex
+	val *T
+	err error
+}
+
+func (l *lazyLoader[T]) loaded() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.val != nil
+}
+
+func (l *lazyLoader[T]) get(ctx context.Context, open func(context.Context) (*T, error)) (*T, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.val != nil || l.err != nil {
+		return l.val, l.err
+	}
+	v, err := open(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		l.err = err
+		return nil, err
+	}
+	l.val = v
+	return v, nil
+}
+
+func loadAndWarmModel(ctx context.Context, path, systemPrompt string) (*Model, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	m, err := LoadModel(path)
+	if err != nil {
+		return nil, "", err
+	}
+	prefix := "<|im_start|>system\n" + systemPrompt + "<|im_end|>\n<|im_start|>user\n"
+	if err := m.WarmPrefixContext(ctx, prefix); err != nil {
+		return nil, "", err
+	}
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	return m, "gguf:" + base, nil
+}
+
 // LazyAuditor defers GGUF weight loading and KV prefix warmup until AuditLayout is called.
 type LazyAuditor struct {
-	path string
-	name string
-	once sync.Once
-	aud  *Auditor
-	err  error
+	path   string
+	name   string
+	loader lazyLoader[Auditor]
 }
 
 // NewLazyAuditor creates a deferred GGUF auditor for path.
@@ -80,34 +127,36 @@ func NewLazyAuditor(path string) *LazyAuditor {
 func (l *LazyAuditor) Name() string { return l.name }
 
 // Loaded reports whether weights have been loaded into RAM.
-func (l *LazyAuditor) Loaded() bool { return l.aud != nil }
+func (l *LazyAuditor) Loaded() bool { return l.loader.loaded() }
 
 // AuditLayout implements uiaudit.NeuralAuditor with deferred loading and KV warmup.
 func (l *LazyAuditor) AuditLayout(ctx context.Context, prompt string, snap *uiaudit.PageSnapshot) (uiaudit.NeuralAuditResult, error) {
-	l.once.Do(func() {
-		l.aud, l.err = OpenAuditor(l.path)
+	aud, err := l.loader.get(ctx, func(c context.Context) (*Auditor, error) {
+		return OpenAuditorContext(c, l.path)
 	})
-	if l.err != nil {
-		return uiaudit.NeuralAuditResult{}, l.err
+	if err != nil {
+		return uiaudit.NeuralAuditResult{}, err
 	}
-	return l.aud.AuditLayout(ctx, prompt, snap)
+	return aud.AuditLayout(ctx, prompt, snap)
 }
 
 // OpenAuditor loads a GGUF model and pre-warms the ChatML system prompt into the KV cache.
 func OpenAuditor(path string) (*Auditor, error) {
-	m, err := LoadModel(path)
+	return OpenAuditorContext(context.Background(), path)
+}
+
+// OpenAuditorContext loads a GGUF model and pre-warms the ChatML system prompt, honoring ctx cancellation.
+func OpenAuditorContext(ctx context.Context, path string) (*Auditor, error) {
+	m, name, err := loadAndWarmModel(ctx, path, uiaudit.SystemPrompt)
 	if err != nil {
 		return nil, err
 	}
-	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	aud := &Auditor{
+	return &Auditor{
 		model:        m,
-		name:         "gguf:" + base,
+		name:         name,
 		systemPrompt: uiaudit.SystemPrompt,
 		maxNewTokens: 128,
-	}
-	m.WarmPrefix(aud.systemPrefix())
-	return aud, nil
+	}, nil
 }
 
 // Model returns the underlying inference Model for diagnostics and tests.
@@ -124,17 +173,28 @@ func (a *Auditor) FormatChatML(userPrompt string) string {
 
 // AuditLayout runs local CPU inference and returns the raw audit-output-v1 response.
 func (a *Auditor) AuditLayout(ctx context.Context, prompt string, _ *uiaudit.PageSnapshot) (uiaudit.NeuralAuditResult, error) {
-	t0 := time.Now()
-	res, err := a.model.Generate(ctx, a.FormatChatML(prompt), a.maxNewTokens)
+	raw, conf, latencyMs, err := generateComplete(ctx, a.model, a.FormatChatML(prompt), a.maxNewTokens)
 	if err != nil {
 		return uiaudit.NeuralAuditResult{}, err
 	}
 	return uiaudit.NeuralAuditResult{
-		RawText:    strings.TrimSpace(res.Text),
-		Confidence: res.Confidence,
+		RawText:    raw,
+		Confidence: conf,
 		ModelName:  a.name,
-		LatencyMs:  time.Since(t0).Milliseconds(),
+		LatencyMs:  latencyMs,
 	}, nil
+}
+
+func generateComplete(ctx context.Context, m *Model, formatted string, maxNewTokens int) (string, float64, int64, error) {
+	t0 := time.Now()
+	res, err := m.Generate(ctx, formatted, maxNewTokens)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	if res.StopReason != StopReasonEOS {
+		return "", 0, 0, fmt.Errorf("%w (%s)", ErrIncompleteGeneration, res.StopReason)
+	}
+	return strings.TrimSpace(res.Text), res.Confidence, time.Since(t0).Milliseconds(), nil
 }
 
 // ModelCacheDir returns the default per-user cache directory for GoFastr audit models.
@@ -165,30 +225,34 @@ func ResolveModelPath(flagVal string) string {
 
 func resolveModelPath(explicit, envVar string, filenames []string) string {
 	v := strings.TrimSpace(explicit)
-	if v == "" {
+	if v == "" || strings.EqualFold(v, "auto") {
 		v = strings.TrimSpace(os.Getenv(envVar))
 	}
 	switch strings.ToLower(v) {
-	case "", "auto", "off", "none", "false", "0":
+	case "off", "none", "false", "0":
 		return ""
-	case "gguf", "local":
-		dir, err := ModelCacheDir()
-		if err != nil {
-			return ""
-		}
-		for _, fname := range filenames {
-			p := filepath.Join(dir, fname)
-			if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Size() > 0 {
-				return p
-			}
-		}
-		return ""
+	case "", "auto", "gguf", "local":
+		return findCachedModel(filenames)
 	default:
 		if st, err := os.Stat(v); err == nil && !st.IsDir() && st.Size() > 0 {
 			return v
 		}
 		return ""
 	}
+}
+
+func findCachedModel(filenames []string) string {
+	dir, err := ModelCacheDir()
+	if err != nil {
+		return ""
+	}
+	for _, fname := range filenames {
+		p := filepath.Join(dir, fname)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Size() > 0 {
+			return p
+		}
+	}
+	return ""
 }
 
 // FileSHA256 computes the lowercase hex SHA-256 digest of path.

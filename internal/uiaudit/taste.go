@@ -80,6 +80,9 @@ type TasteVector struct {
 
 	HasDOMTelemetry   bool `json:"has_dom_telemetry,omitempty"`
 	HasPixelTelemetry bool `json:"has_pixel_telemetry,omitempty"`
+	HasSurfaceSamples bool `json:"has_surface_samples,omitempty"`
+	HasBodyContrast   bool `json:"has_body_contrast,omitempty"`
+	HasMutedContrast  bool `json:"has_muted_contrast,omitempty"`
 }
 
 // TasteSignal is one ranked measurable aesthetic decision surfaced by Tier 0.5 / Tier 1.
@@ -320,6 +323,7 @@ func evaluateSurfaceSeparations(vec *TasteVector, surfaces []tasteSurfaceSample,
 			darkMono = false
 		}
 	}
+	vec.HasSurfaceSamples = hasSurface
 	if hasSurface {
 		vec.MinEffectiveSurfaceSep = round3(minSep)
 		vec.WeakSurfaceSepCount = weakCount
@@ -403,6 +407,8 @@ func evaluateTextAPCAContrast(vec *TasteVector, texts []tasteTextSample, scheme 
 			}
 		}
 	}
+	vec.HasBodyContrast = hasBody
+	vec.HasMutedContrast = hasMuted
 	if hasBody {
 		vec.MinBodyAPCALc = round3(minBodyLc)
 	}
@@ -574,18 +580,45 @@ const jsCollectTasteTelemetry = `(() => {
     return false;
   }
 
+  function parseRGBA(col) {
+    if (!col || col === 'transparent') return null;
+    const m = col.match(/rgba?\(\s*([0-9.]+)[\s,]+([0-9.]+)[\s,]+([0-9.]+)(?:[\s,/]+([0-9.]+))?\s*\)/i);
+    if (!m) return null;
+    return { r: parseFloat(m[1]), g: parseFloat(m[2]), b: parseFloat(m[3]), a: m[4] === undefined ? 1 : parseFloat(m[4]) };
+  }
+
   function effectiveBG(el) {
-    let cur = el;
+    const layers = [];
+    let base = null;
+    let cur = el || document.body || document.documentElement;
     while (cur && cur.nodeType === 1) {
-      const cs = getComputedStyle(cur);
-      if (!isTransparent(cs.backgroundColor)) return cs.backgroundColor;
+      const bg = getComputedStyle(cur).backgroundColor;
+      if (!isTransparent(bg)) {
+        const p = parseRGBA(bg);
+        if (!p) {
+          if (layers.length === 0) return bg;
+          break;
+        }
+        if (p.a >= 0.99) {
+          base = p;
+          break;
+        }
+        layers.push(p);
+      }
       cur = cur.parentElement;
     }
-    const bodyBG = document.body ? getComputedStyle(document.body).backgroundColor : '';
-    if (!isTransparent(bodyBG)) return bodyBG;
-    const htmlBG = getComputedStyle(document.documentElement).backgroundColor;
-    if (!isTransparent(htmlBG)) return htmlBG;
-    return docScheme === 'dark' ? 'rgb(9, 9, 11)' : 'rgb(255, 255, 255)';
+    if (!base) {
+      base = docScheme === 'dark' ? { r: 9, g: 9, b: 11, a: 1 } : { r: 255, g: 255, b: 255, a: 1 };
+    }
+    let r = base.r, g = base.g, b = base.b;
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const l = layers[i];
+      const a = Math.max(0, Math.min(1, l.a));
+      r = l.r * a + r * (1 - a);
+      g = l.g * a + g * (1 - a);
+      b = l.b * a + b * (1 - a);
+    }
+    return 'rgb(' + Math.round(r) + ', ' + Math.round(g) + ', ' + Math.round(b) + ')';
   }
 
   function schemeOf(el) {

@@ -90,7 +90,10 @@ func ParseGGUF(raw []byte) (*GGUFFile, error) {
 		}
 	}
 	headerEnd := uint64(len(raw)) - uint64(r.Len())
-	dataOffset := alignUp(headerEnd, alignment)
+	dataOffset, err := alignUp(headerEnd, alignment)
+	if err != nil {
+		return nil, err
+	}
 	if dataOffset > uint64(len(raw)) {
 		return nil, fmt.Errorf("gguf: data offset %d exceeds file size %d", dataOffset, len(raw))
 	}
@@ -216,15 +219,26 @@ func bindGGUFTensorData(raw []byte, dataOffset uint64, infos []TensorInfo) (map[
 	return tensors, nil
 }
 
-func alignUp(v, align uint64) uint64 {
+func alignUp(v, align uint64) (uint64, error) {
 	if align <= 1 {
-		return v
+		return v, nil
 	}
 	rem := v % align
 	if rem == 0 {
-		return v
+		return v, nil
 	}
-	return v + (align - rem)
+	add := align - rem
+	if v > math.MaxUint64-add {
+		return 0, errors.New("gguf: alignment overflow")
+	}
+	return v + add, nil
+}
+
+func mulUint64(a, b uint64) (uint64, error) {
+	if b != 0 && a > math.MaxUint64/b {
+		return 0, errors.New("byte size overflow")
+	}
+	return a * b, nil
 }
 
 func tensorByteSize(dims []uint64, ttype uint32) (uint64, error) {
@@ -243,17 +257,17 @@ func tensorByteSize(dims []uint64, ttype uint32) (uint64, error) {
 	}
 	switch ttype {
 	case GGMLTypeF32:
-		return elems * 4, nil
+		return mulUint64(elems, 4)
 	case GGMLTypeQ4_0:
 		if dims[0]%q4BlockSize != 0 {
 			return 0, fmt.Errorf("Q4_0 innermost dim %d not divisible by %d", dims[0], q4BlockSize)
 		}
-		return (elems / q4BlockSize) * q4BlockBytes, nil
+		return mulUint64(elems/q4BlockSize, q4BlockBytes)
 	case GGMLTypeQ8_0:
 		if dims[0]%q8BlockSize != 0 {
 			return 0, fmt.Errorf("Q8_0 innermost dim %d not divisible by %d", dims[0], q8BlockSize)
 		}
-		return (elems / q8BlockSize) * q8BlockBytes, nil
+		return mulUint64(elems/q8BlockSize, q8BlockBytes)
 	default:
 		return 0, fmt.Errorf("unsupported ggml tensor type %d (this pure-Go runner supports F32=0, Q4_0=2, and Q8_0=8)", ttype)
 	}

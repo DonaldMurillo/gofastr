@@ -62,7 +62,7 @@ func RequestRestart(dir string) (id string, err error) {
 		return "", err
 	}
 	defer root.Close()
-	lock, err := root.OpenFile(askLockFile, os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := filelock.Create(root, askLockFile)
 	if err != nil {
 		return "", err
 	}

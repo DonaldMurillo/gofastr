@@ -37,6 +37,7 @@ import (
 //
 // — the payload at expression position in generated, syntactically valid Go.
 func TestGenerateCLI_HostileTableCannotBreakOutOfPathLiterals(t *testing.T) {
+	t.Parallel()
 	for _, table := range []string{
 		`x"); pwn(); ("`,
 		`x\` + "\n" + `y`,
@@ -66,6 +67,7 @@ func TestGenerateCLI_HostileTableCannotBreakOutOfPathLiterals(t *testing.T) {
 // identifier — refused here, exactly as validateAppSpec refuses it for
 // `gofastr generate`.
 func TestGenerateCLI_EntityNameMustDeriveIdentifier(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{`po"sts`, "po sts()", "2fa_tokens", "日本"} {
 		decls := []framework.EntityDeclaration{{
 			Name: name,
@@ -85,6 +87,7 @@ func TestGenerateCLI_EntityNameMustDeriveIdentifier(t *testing.T) {
 // is gone (the settings entry records the selection), so no flag value
 // reaches a comment: the prefix appears only as a quoted constant.
 func TestCLIHeaderEchoesNoFlags(t *testing.T) {
+	t.Parallel()
 	spec := cliSpec{Binary: "myapp", EnvPrefix: "MYAPP", APIPrefix: "/api\nx()"}
 	main := renderCLIMain(spec)
 	fset := token.NewFileSet()
@@ -99,6 +102,7 @@ func TestCLIHeaderEchoesNoFlags(t *testing.T) {
 // buildCLISpec refuses a --api-prefix carrying control characters: it is
 // joined into every request URL, where a control byte is never a path.
 func TestCLIAPIPrefixControlCharsRefused(t *testing.T) {
+	t.Parallel()
 	for _, prefix := range []string{"api\nx()", "api\rv1", "api\x7fv1"} {
 		opts := defaultCLIOptions()
 		opts.ApiPrefix = prefix
@@ -119,6 +123,7 @@ func TestCLIAPIPrefixControlCharsRefused(t *testing.T) {
 // still parses. Identifiers (operationIds) are grammar-checked and refused
 // separately (TestOpenAPICLI_BadIdentifierFails).
 func TestGenerateCLI_OpenAPIHostileStringsStayQuoted(t *testing.T) {
+	t.Parallel()
 	hostilePath := `/a"); pwn(); ("/{id}`
 	hostileSummary := "sum`mary \" \\ \n end"
 	doc := fmt.Sprintf(`{"openapi":"3.0.3","paths":{%q:{"get":{"operationId":"getThing",`+
@@ -209,6 +214,7 @@ func stripGoDoubleQuoted(src string) string {
 // entities/*.go via packReadEntities); the field is the one input the
 // guard forgot.
 func TestCLIFieldNameMustDeriveIdentifier(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{
 		"x;PWN();y",  // statement-position call, parses (the NoQuery shape below)
 		"x:=pwn();y", // walrus at flag decl
@@ -254,6 +260,7 @@ func TestCLIFieldNameMustDeriveIdentifier(t *testing.T) {
 // build is the only boundary. This subtest proves the payload is live code,
 // not data, until the guard exists.
 func TestCLIFieldPayloadBecomesStatements(t *testing.T) {
+	t.Parallel()
 	decls := []framework.EntityDeclaration{{
 		Name:  "events",
 		Table: "events",
@@ -282,6 +289,7 @@ func TestCLIFieldPayloadBecomesStatements(t *testing.T) {
 // --out. Pinned green: FileSet.Add + SafeRelativePath carry this; the pin
 // keeps a future "skip the fileset, write directly" refactor from opening it.
 func TestCLIFileCollisionsFailGeneration(t *testing.T) {
+	t.Parallel()
 	t.Run("same command form collides", func(t *testing.T) {
 		decls := []framework.EntityDeclaration{
 			{Name: "userPosts", Table: "user_posts", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}},
@@ -334,6 +342,7 @@ func TestCLIFileCollisionsFailGeneration(t *testing.T) {
 // versus buildCLISpec's --api-prefix guard (the established refusal
 // pattern for this sink class).
 func TestCLISummaryControlBytesRefused(t *testing.T) {
+	t.Parallel()
 	for _, hostileSummary := range []string{
 		"list things\x1b]0;pwned\x07\r  EVIL", // OSC title-set + CR line rewrite
 		"sum\x1bmary",                         // bare ESC
@@ -478,6 +487,7 @@ func TestCLIRouteLiteralsEscapeTable(t *testing.T) {
 // against the operator's assumption. The emitted code must check the
 // error and refuse. Both CLI modes share renderCLIConfig.
 func TestGeneratedCLIChecksConfigDecode(t *testing.T) {
+	t.Parallel()
 	spec, err := buildCLISpec(cliFixtureDecls(), defaultCLIOptions(), "example.com/app/entities/client")
 	if err != nil {
 		t.Fatalf("buildCLISpec: %v", err)

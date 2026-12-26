@@ -3,6 +3,7 @@ package auditcmd
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -38,7 +39,7 @@ func printAuditTasteHelp() {
 	fmt.Println()
 	fmt.Println("Manage GoFastr Taste Profiles and pure-Go Bradley-Terry pairwise preference models:")
 	fmt.Println("  profile   Inspect the active Taste Profile or list built-in presets")
-	fmt.Println("  label     Record a pairwise preference (better > worse) from PNG screenshots or audit JSON")
+	fmt.Println("  label     Record a pairwise preference (better > worse) from PNG screenshots or TasteVector/PageSnapshot JSON")
 	fmt.Println("  train     Fit an L2-regularized Bradley-Terry preference model + 5-fold bootstrap ensemble in pure Go")
 }
 
@@ -144,7 +145,7 @@ func runAuditTasteLabel(args []string) {
 		bools: map[string]*bool{"--help": &help, "-h": &help},
 	})
 	if help {
-		fmt.Println("Usage: gofastr audit taste label --better <png|json> --worse <png|json> [--pairs .gofastr/taste/pairs.jsonl] [--profile <name>] [--app <id>] [--scheme light|dark] [--note <text>]")
+		fmt.Println("Usage: gofastr audit taste label --better <png|taste-json> --worse <png|taste-json> [--pairs .gofastr/taste/pairs.jsonl] [--profile <name>] [--app <id>] [--scheme light|dark] [--note <text>]")
 		cli.OsExit(0)
 	}
 	checkAuditFlagResult("audit taste label", res)
@@ -228,8 +229,8 @@ func parseTrainHyperparams(lambdaStr, foldsStr string) (float64, int) {
 	lambda := 0.6
 	if lambdaStr != "" {
 		f, err := strconv.ParseFloat(lambdaStr, 64)
-		if err != nil || f <= 0 {
-			auditFail(2, "audit taste train: --lambda must be > 0")
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+			auditFail(2, "audit taste train: --lambda must be a finite number > 0")
 		}
 		lambda = f
 	}
@@ -279,7 +280,7 @@ func extractTasteVectorFromInput(path, scheme string) (*uiaudit.TasteVector, err
 	if err := json.Unmarshal(raw, &snap); err == nil && snap.Taste != nil {
 		return snap.Taste, nil
 	}
-	return nil, fmt.Errorf("input %s is neither a PNG image nor a JSON file containing a TasteVector", path)
+	return nil, fmt.Errorf("input %s is neither a PNG image nor a TasteVector/PageSnapshot JSON (audit ui --json graph output does not carry raw taste vectors)", path)
 }
 
 func checkAuditFlagResult(prefix string, res flagParseResult) {

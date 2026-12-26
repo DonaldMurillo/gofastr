@@ -31,6 +31,7 @@ func sweepFormsField() render.HTML {
 }
 
 func TestSweepFormsDefaultSummarySentence(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/x", ID: "f", Errors: FieldErrors{"n": "Required"}}, sweepFormsField()))
 	want := i18nui.FormErrorsSummary.Text(context.Background())
 	if want == "" || !strings.Contains(h, want) {
@@ -39,6 +40,7 @@ func TestSweepFormsDefaultSummarySentence(t *testing.T) {
 }
 
 func TestSweepFormsWiringKeysTakeTheRequestSeam(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/x", ExtraAttrs: html.Attrs{"Data-Cui-Rpc": "/save"}}, sweepFormsField()))
 	if !strings.Contains(h, `data-cui-rpc="/save"`) {
 		t.Fatalf("a mixed-case wiring key should reach the request seam: %s", h)
@@ -49,6 +51,7 @@ func TestSweepFormsWiringKeysTakeTheRequestSeam(t *testing.T) {
 }
 
 func TestSweepFormsOneKeyTwoSpellingsPanics(t *testing.T) {
+	t.Parallel()
 	sweepFormsPanics(t, "wiring key twice", func() {
 		Form(FormConfig{Action: "/x", ExtraAttrs: html.Attrs{"data-cui-rpc": "/a", "DATA-CUI-RPC": "/b"}}, sweepFormsField())
 	})
@@ -58,6 +61,7 @@ func TestSweepFormsOneKeyTwoSpellingsPanics(t *testing.T) {
 }
 
 func TestSweepFormsCSRFStampPassesTheDefaultMiddleware(t *testing.T) {
+	t.Parallel()
 	mw := middleware.CSRF(middleware.CSRFConfig{})
 	var page string
 	get := httptest.NewRecorder()
@@ -83,6 +87,7 @@ func TestSweepFormsCSRFStampPassesTheDefaultMiddleware(t *testing.T) {
 }
 
 func TestSweepFormsTextAreaJSONSentenceIsTranslated(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.TextAreaInvalidJSON, "JSON invalide")
 	h := string(TextArea(TextAreaConfig{Name: "doc", Label: "Doc", JSON: true, Ctx: ctx}))
 	if !strings.Contains(h, "JSON invalide") {
@@ -91,6 +96,7 @@ func TestSweepFormsTextAreaJSONSentenceIsTranslated(t *testing.T) {
 }
 
 func TestSweepFormsSelectLastFlaggedOptionWins(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{Name: "s", Label: "S", Options: []SelectOption{
 		{Value: "a", Text: "A", Selected: true},
 		{Value: "b", Text: "B", Selected: true},
@@ -102,6 +108,7 @@ func TestSweepFormsSelectLastFlaggedOptionWins(t *testing.T) {
 }
 
 func TestSweepFormsSelectedOverridesTheFlags(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{Name: "s", Label: "S", Selected: "a", Options: []SelectOption{
 		{Value: "a", Text: "A"},
 		{Value: "b", Text: "B", Selected: true},
@@ -113,6 +120,7 @@ func TestSweepFormsSelectedOverridesTheFlags(t *testing.T) {
 }
 
 func TestSweepFormsNumberInputStateClasses(t *testing.T) {
+	t.Parallel()
 	h := string(NumberInput(NumberInputConfig{Name: "q", Label: "Q", Disabled: true, Error: "Too many"}))
 	root := regexp.MustCompile(`class="fui-number-input[^"]*"`).FindString(h)
 	if !strings.Contains(root, "is-disabled") || !strings.Contains(root, "is-error") {
@@ -121,6 +129,7 @@ func TestSweepFormsNumberInputStateClasses(t *testing.T) {
 }
 
 func TestSweepFormsAuthCardAlertInterrupts(t *testing.T) {
+	t.Parallel()
 	h := string(AuthCard(AuthCardConfig{Title: "Sign in", Alert: render.Text("Wrong password")}))
 	if !regexp.MustCompile(`<div class="fui-auth-card__alert" role="alert">`).MatchString(h) {
 		t.Fatalf("the alert slot should be role=alert: %s", h)
@@ -128,6 +137,7 @@ func TestSweepFormsAuthCardAlertInterrupts(t *testing.T) {
 }
 
 func TestSweepFormsRepeaterRPCSwapsItsItems(t *testing.T) {
+	t.Parallel()
 	h := string(Repeater(RepeaterConfig{Name: "g", ID: "guests", RPCPath: "/r", Items: []render.HTML{render.Text("x")}}))
 	if got := strings.Count(h, `data-cui-rpc-signal="guests-items"`); got != 2 {
 		t.Fatalf("add and remove should both swap the guests-items region, found %d in: %s", got, h)
@@ -135,6 +145,7 @@ func TestSweepFormsRepeaterRPCSwapsItsItems(t *testing.T) {
 }
 
 func TestSweepFormsSwitchShipsRequiredAndNoFor(t *testing.T) {
+	t.Parallel()
 	h := string(Switch(ToggleConfig{Name: "on", Label: "On", Required: true, ExtraAttrs: html.Attrs{"for": "elsewhere"}}))
 	input := regexp.MustCompile(`<input[^>]*>`).FindString(h)
 	if !strings.Contains(input, "required") {
@@ -146,6 +157,7 @@ func TestSweepFormsSwitchShipsRequiredAndNoFor(t *testing.T) {
 }
 
 func TestSweepFormsRadioIDSlugsTheValue(t *testing.T) {
+	t.Parallel()
 	h := string(Radio(ToggleConfig{Name: "size", Value: "Extra Large", Label: "XL"}))
 	if !strings.Contains(h, `id="size-extra-large"`) {
 		t.Fatalf("a Radio's derived id should slug its value: %s", h)
@@ -153,6 +165,7 @@ func TestSweepFormsRadioIDSlugsTheValue(t *testing.T) {
 }
 
 func TestSweepFormsChoiceErrorReplacesHelp(t *testing.T) {
+	t.Parallel()
 	h := string(Checkbox(ToggleConfig{Name: "tos", Label: "Agree", Help: "HELPTEXT", Error: "You must agree"}))
 	if strings.Contains(h, "HELPTEXT") {
 		t.Fatalf("an Error should replace the Help: %s", h)
@@ -160,6 +173,7 @@ func TestSweepFormsChoiceErrorReplacesHelp(t *testing.T) {
 }
 
 func TestSweepFormsGroupErrorReplacesHelp(t *testing.T) {
+	t.Parallel()
 	h := string(RadioGroup(RadioGroupConfig{Name: "plan", Legend: "Plan", Help: "HELPTEXT", Error: "Pick one",
 		Options: []RadioGroupOption{{Value: "a", Label: "A"}}}))
 	if strings.Contains(h, "HELPTEXT") || !strings.Contains(h, "Pick one") {
@@ -168,6 +182,7 @@ func TestSweepFormsGroupErrorReplacesHelp(t *testing.T) {
 }
 
 func TestSweepFormsFieldsOwnTheirAttributes(t *testing.T) {
+	t.Parallel()
 	forged := html.Attrs{"name": "forged", "aria-describedby": "forged", "placeholder": "forged", "maxlength": "forged"}
 	for name, h := range map[string]render.HTML{
 		"TextField": TextField(TextFieldConfig{Name: "n", Label: "N", ExtraAttrs: forged}),
@@ -180,6 +195,7 @@ func TestSweepFormsFieldsOwnTheirAttributes(t *testing.T) {
 }
 
 func TestSweepFormsNumberFieldKeepsAZeroBound(t *testing.T) {
+	t.Parallel()
 	zero := 0.0
 	h := string(NumberField(NumberFieldConfig{Name: "n", Label: "N", Min: &zero}))
 	if !strings.Contains(h, `min="0"`) {
@@ -188,6 +204,7 @@ func TestSweepFormsNumberFieldKeepsAZeroBound(t *testing.T) {
 }
 
 func TestSweepFormsChoiceErrorCarriesTheFormErrorsHook(t *testing.T) {
+	t.Parallel()
 	h := string(Checkbox(ToggleConfig{Name: "tos", Label: "Agree", Error: "You must agree"}))
 	p := regexp.MustCompile(`<p[^>]*fui-choice-field__error[^>]*>`).FindString(h)
 	if !strings.Contains(p, "data-hui-field-error") {

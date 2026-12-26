@@ -258,7 +258,7 @@ func stackMetricBandTablet(s *style.ComponentSheet) {
 
 func metricBandCSS(t style.Theme) string {
 	return style.NewComponentSheet("ui-metric-band", t).
-		Rule("&").Set("display", "grid", "container-type", "inline-size", "min-inline-size", "0", "margin", "0", "padding", "0", "border-block", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End().
+		Rule("&").Set("display", "grid", "min-inline-size", "0", "margin", "0", "padding", "0", "border-block", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End().
 		Rule("&.fui-metric-band--1").Set("grid-template-columns", "1fr").End().
 		Rule("&.fui-metric-band--2").Set("grid-template-columns", "repeat(2, minmax(0, 1fr))").End().
 		Rule("&.fui-metric-band--3").Set("grid-template-columns", "repeat(3, minmax(0, 1fr))").End().

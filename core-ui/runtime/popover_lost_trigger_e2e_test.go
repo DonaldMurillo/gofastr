@@ -9,6 +9,7 @@ import (
 )
 
 func TestPopoverClosesWithoutTrigger(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"anchor", "scroll"} {
 		for _, change := range []string{"remove", "hide"} {
 			t.Run(phase+"/"+change, func(t *testing.T) { popoverClosesWithoutTrigger(t, phase, change) })
@@ -59,6 +60,7 @@ func popoverClosesWithoutTrigger(t *testing.T, phase, change string) {
 }
 
 func TestPopoverIgnoresStalePlacement(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"reopen", "reanchor"} {
 		t.Run(action, func(t *testing.T) {
 			url := ctxSwitchServer(t, "")

@@ -84,7 +84,6 @@ func analyzeDecodedImage(img image.Image, vw, vh int, scheme, primaryCSS string,
 	meanEdge, edgeGini := grid.computeSobelEdgeStats()
 
 	out := PixelTasteMetrics{
-		WhitespaceRatioFull:  float64(acc.wsFull) / float64(max(1, dstW*dstH)),
 		SobelMeanEdgeDensity: meanEdge,
 		SobelEdgeGini:        edgeGini,
 		RightEmptyRailRatio:  grid.computeRightEmptyRail(vw),
@@ -94,6 +93,7 @@ func analyzeDecodedImage(img image.Image, vw, vh int, scheme, primaryCSS string,
 		out.WhitespaceRatioAboveFold = float64(acc.wsFold) / float64(acc.foldTotal)
 	}
 	if acc.unmaskedTotal > 0 {
+		out.WhitespaceRatioFull = float64(acc.wsFull) / float64(acc.unmaskedTotal)
 		out.DarkBrightIslandRatio = float64(acc.darkBrightCount) / float64(acc.unmaskedTotal)
 		out.ChromeChromaShare = float64(acc.chromeChromaCount) / float64(acc.unmaskedTotal)
 		out.OverSaturatedFillRatio = float64(acc.overSatCount) / float64(acc.unmaskedTotal)
@@ -229,7 +229,7 @@ func modalOKLabBG(hist map[uint16]int, sumR, sumG, sumB map[uint16]float64) (flo
 	var modalKey uint16
 	maxCount := -1
 	for k, c := range hist {
-		if c > maxCount {
+		if c > maxCount || (c == maxCount && k < modalKey) {
 			maxCount = c
 			modalKey = k
 		}
@@ -284,19 +284,19 @@ func (g *pixelGrid) accumulateColorMetrics(isDark, hasPrimaryHue bool, primaryHu
 }
 
 func (g *pixelGrid) accumulatePixel(acc *pixelColorAccum, idx int, inFold, isDark, hasPrimaryHue bool, primaryHueRad float64) {
+	if g.masked[idx] {
+		return
+	}
+	acc.unmaskedTotal++
+	if inFold {
+		acc.foldTotal++
+	}
 	if g.isNearBG(idx) {
 		acc.wsFull++
 		if inFold {
 			acc.wsFold++
 		}
 	}
-	if inFold {
-		acc.foldTotal++
-	}
-	if g.masked[idx] {
-		return
-	}
-	acc.unmaskedTotal++
 	if isDark && g.l[idx] > 0.85 {
 		acc.darkBrightCount++
 	}

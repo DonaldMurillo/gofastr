@@ -19,6 +19,7 @@ import (
 // input aria-invalid, and the input is borderless inside its shell, so
 // the shell has to take the state from it.
 func TestPasswordInvalidAfterSubmitMarksShell(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

@@ -239,7 +239,7 @@ func cardCSS(t style.Theme) string {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
 }
-[data-cui-comp="ui-card"]:not(.fui-card--row) {
+[data-cui-comp="ui-layout"].fui-grid > [data-cui-comp="ui-card"]:not(.fui-card--row) {
   container: fui-card / inline-size;
 }
 [data-cui-comp="ui-card"] .fui-card__inner {
@@ -274,6 +274,18 @@ func cardCSS(t style.Theme) string {
   gap: var(--spacing-sm, 4px);
 }
 @container fui-card (inline-size <= 24rem) {
+  [data-cui-comp="ui-card"]:not(.fui-card--row) .fui-card__header:has(> .fui-card__action) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--spacing-sm, 4px);
+  }
+  [data-cui-comp="ui-card"]:not(.fui-card--row) .fui-card__header:has(> .fui-card__action) > .fui-card__action {
+    grid-column: 1;
+    grid-row: auto;
+    flex-wrap: wrap;
+    margin-block-start: var(--spacing-xs, 2px);
+  }
+}
+@media ` + style.BelowMD(t) + ` {
   [data-cui-comp="ui-card"]:not(.fui-card--row) .fui-card__header:has(> .fui-card__action) {
     grid-template-columns: minmax(0, 1fr);
     row-gap: var(--spacing-sm, 4px);

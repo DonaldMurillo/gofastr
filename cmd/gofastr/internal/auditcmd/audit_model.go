@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/internal/auditgguf"
@@ -95,16 +96,45 @@ func runAuditModelInstall(args []string) {
 	if err != nil {
 		auditFail(1, "audit model install: %v", err)
 	}
-	digest, err := installModelArtifact(srcFile, srcURL, dest, wantSHA, forCode)
+	digest, cfg, err := installAndVerifyModel(srcFile, srcURL, dest, wantSHA, forCode)
 	if err != nil {
 		auditFail(1, "audit model install: %v", err)
 	}
-	_, cfg, verr := auditgguf.VerifyGGUF(dest, digest)
-	if verr != nil {
-		auditFail(1, "audit model install: installed file failed GGUF verification: %v", verr)
-	}
 	cli.Printf("Installed local GGUF model to %s (sha256=%s, arch=%s, layers=%d, dim=%d)\n",
 		dest, digest, cfg.Arch, cfg.NLayers, cfg.Dim)
+}
+
+func installAndVerifyModel(srcFile, srcURL, dest, wantSHA string, forCode bool) (string, *auditgguf.ModelConfig, error) {
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", nil, err
+	}
+	f, err := os.CreateTemp(dir, ".gofastr-model-stage-*.gguf")
+	if err != nil {
+		return "", nil, err
+	}
+	staged := f.Name()
+	_ = f.Close()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(staged)
+		}
+	}()
+
+	digest, err := installModelArtifact(srcFile, srcURL, staged, wantSHA, forCode)
+	if err != nil {
+		return "", nil, err
+	}
+	_, cfg, verr := auditgguf.VerifyGGUF(staged, digest)
+	if verr != nil {
+		return "", nil, fmt.Errorf("staged file failed GGUF verification: %w", verr)
+	}
+	if err := os.Rename(staged, dest); err != nil {
+		return "", nil, err
+	}
+	renamed = true
+	return digest, cfg, nil
 }
 
 func resolveModelInstallDest(dest string, forCode bool) (string, error) {

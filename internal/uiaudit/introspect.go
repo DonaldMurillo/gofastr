@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
@@ -38,19 +39,18 @@ type DiscoveryResult struct {
 
 // DiscoverApp discovers routes and schemas via MCP introspection with fallback to sitemap.xml and "/".
 func DiscoverApp(ctx context.Context, opts IntrospectionOptions) (DiscoveryResult, error) {
-	baseURL, mcpKey := resolveDiscoveryEndpoint(opts)
+	baseURL, mcpURL, mcpKey := resolveDiscoveryEndpoint(opts)
 	if baseURL == "" {
 		return DiscoveryResult{}, errors.New("audit ui: --url or a running --dir project is required")
 	}
 
-	httpClient := opts.Client
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 8 * time.Second}
-	}
-	mcpURL := nonEmpty(opts.MCPURL, baseURL+"/mcp")
+	httpClient := wrapClientRejectCrossOriginRedirects(opts.Client, 8*time.Second)
 
 	res := DiscoveryResult{BaseURL: baseURL}
-	mcpPages := discoverMCPMetadata(ctx, httpClient, mcpURL, mcpKey, opts.AsUser, &res)
+	mcpPages, err := discoverMCPMetadata(ctx, httpClient, mcpURL, mcpKey, opts.AsUser, &res)
+	if err != nil {
+		return DiscoveryResult{}, err
+	}
 
 	if len(opts.Pages) > 0 {
 		res.Source = "explicit"
@@ -68,35 +68,101 @@ func DiscoverApp(ctx context.Context, opts IntrospectionOptions) (DiscoveryResul
 	return res, nil
 }
 
-func resolveDiscoveryEndpoint(opts IntrospectionOptions) (string, string) {
-	baseURL := strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/")
-	mcpKey := opts.MCPKey
-	if opts.ProjectDir == "" {
-		return baseURL, mcpKey
-	}
-	dir := devstate.Dir(opts.ProjectDir)
-	st, err := devstate.Read(dir)
-	if err != nil {
-		return baseURL, mcpKey
-	}
-	if baseURL == "" && st.Addr != "" {
-		baseURL = devstate.URL(st.Addr)
-	}
-	if mcpKey == "" && st.AppPID > 0 {
-		mcpKey = devstate.Proof(dir, st.AppPID)
-	}
-	return baseURL, mcpKey
-}
-
-func discoverMCPMetadata(ctx context.Context, client *http.Client, mcpURL, mcpKey, asUser string, res *DiscoveryResult) []PageContext {
-	entities, _ := fetchMCPEntities(ctx, client, mcpURL, mcpKey)
-	mcpPages, _ := fetchMCPPages(ctx, client, mcpURL, mcpKey, entities)
-	if asUser != "" && mcpKey != "" {
-		if sess, err := mintDevSession(ctx, client, mcpURL, mcpKey, asUser); err == nil && sess != nil {
-			res.Cookie = sess
+func resolveDiscoveryEndpoint(opts IntrospectionOptions) (baseURL, mcpURL, mcpKey string) {
+	baseURL = strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/")
+	mcpKey = opts.MCPKey
+	var devBase, devDir string
+	var appPID int
+	if opts.ProjectDir != "" {
+		devDir = devstate.Dir(opts.ProjectDir)
+		if st, err := devstate.Read(devDir); err == nil {
+			if st.Addr != "" {
+				devBase = strings.TrimRight(devstate.URL(st.Addr), "/")
+			}
+			appPID = st.AppPID
 		}
 	}
-	return mcpPages
+	if baseURL == "" && devBase != "" {
+		baseURL = devBase
+	}
+	if baseURL != "" {
+		mcpURL = nonEmpty(strings.TrimSpace(opts.MCPURL), baseURL+"/mcp")
+	}
+	if mcpKey == "" && appPID > 0 && devBase != "" && sameOriginStr(baseURL, devBase) && sameOriginStr(mcpURL, devBase) {
+		mcpKey = devstate.Proof(devDir, appPID)
+	}
+	return baseURL, mcpURL, mcpKey
+}
+
+func wrapClientRejectCrossOriginRedirects(base *http.Client, timeout time.Duration) *http.Client {
+	cp := http.Client{Timeout: timeout}
+	if base != nil {
+		cp = *base
+	}
+	origCheck := cp.CheckRedirect
+	cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 && !sameURLOrigin(via[0].URL, req.URL) {
+			return fmt.Errorf("refused cross-origin redirect from %s to %s", via[0].URL.Host, req.URL.Host)
+		}
+		if origCheck != nil {
+			return origCheck(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &cp
+}
+
+func sameOriginStr(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil {
+		return false
+	}
+	return sameURLOrigin(ua, ub)
+}
+
+func sameURLOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil || a.Scheme == "" || b.Scheme == "" || a.Host == "" || b.Host == "" {
+		return false
+	}
+	sa, sb := asciicase.Lower(a.Scheme), asciicase.Lower(b.Scheme)
+	if sa != sb {
+		return false
+	}
+	return asciicase.EqualFold(a.Hostname(), b.Hostname()) && effectivePort(sa, a.Port()) == effectivePort(sb, b.Port())
+}
+
+func effectivePort(scheme, port string) string {
+	if port != "" {
+		return port
+	}
+	switch scheme {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	default:
+		return ""
+	}
+}
+
+func discoverMCPMetadata(ctx context.Context, client *http.Client, mcpURL, mcpKey, asUser string, res *DiscoveryResult) ([]PageContext, error) {
+	entities, _ := fetchMCPEntities(ctx, client, mcpURL, mcpKey)
+	mcpPages, _ := fetchMCPPages(ctx, client, mcpURL, mcpKey, entities)
+	if asUser != "" {
+		if mcpKey == "" {
+			return nil, fmt.Errorf("audit ui: --as %q requires a dev MCP key matching the target app", asUser)
+		}
+		sess, err := mintDevSession(ctx, client, mcpURL, mcpKey, asUser)
+		if err != nil {
+			return nil, fmt.Errorf("audit ui: establish session for %q: %w", asUser, err)
+		}
+		res.Cookie = sess
+	}
+	return mcpPages, nil
 }
 
 func buildExplicitPages(paths []string, mcpPages []PageContext) []PageContext {

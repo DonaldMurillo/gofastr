@@ -7,11 +7,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
-	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
+	"github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 )
 
 func writeAppTree(t *testing.T, files map[string]string) string {
@@ -221,11 +222,13 @@ func TestReports(t *testing.T) {}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []map[string]any{{
+				"finish_reason": "stop",
 				"message": map[string]any{
 					"content": strings.Join([]string{
-						"RECIPE: slot=" + realSlot + " recipe=auth reason=Reports route needs auth middleware fix=Guard /reports with auth.RequireAuth.",
+						"RECIPE: slot=" + realSlot + " recipe=auth reason=Reports route needs auth middleware fix=Guard /reports with auth.RequireSession().",
 						"RECIPE: slot=$ROUTE999 recipe=auth reason=Hallucinated route fix=Ignored.",
 						"RECIPE: slot=" + realSlot + " recipe=fake-recipe reason=Hallucinated recipe fix=Ignored.",
+						"HYGIENE: slot=$FILE0 rule=code.llm.scope reason=Non-escalated file slot fix=Ignored.",
 					}, "\n"),
 				},
 			}},
@@ -270,10 +273,29 @@ func TestMatchRecipesLookup(t *testing.T) {
 }
 
 func TestDomainRecipesAndRawSQLInterpolation(t *testing.T) {
-	for _, topic := range []string{"jobs", "webhook", "email", "upload", "sse", "sql"} {
-		recs := MatchRecipes(topic)
-		if len(recs) == 0 {
-			t.Fatalf("MatchRecipes(%q) returned empty", topic)
+	catalogLen := len(CanonicalRecipes())
+	cases := []struct {
+		topic   string
+		wantIDs []string
+	}{
+		{"jobs", []string{"background-jobs"}},
+		{"webhook", []string{"background-jobs", "webhooks"}},
+		{"email", []string{"background-jobs", "email"}},
+		{"upload", []string{"uploads-storage"}},
+		{"sse", []string{"realtime-polling"}},
+		{"sql", []string{"entities-crud", "raw-sql-hygiene"}},
+	}
+	for _, tc := range cases {
+		recs := MatchRecipes(tc.topic)
+		if len(recs) >= catalogLen {
+			t.Fatalf("MatchRecipes(%q) fell back to full catalog (%d recipes)", tc.topic, len(recs))
+		}
+		gotIDs := make([]string, len(recs))
+		for i, r := range recs {
+			gotIDs[i] = r.ID
+		}
+		if !slices.Equal(gotIDs, tc.wantIDs) {
+			t.Fatalf("MatchRecipes(%q) = %v, want %v", tc.topic, gotIDs, tc.wantIDs)
 		}
 	}
 	dir := writeAppTree(t, map[string]string{
@@ -305,5 +327,107 @@ func TestBad(t *testing.T) {}
 	}
 	if !found {
 		t.Fatalf("expected code.s1.raw_sql_interpolation finding, got %+v", g.AuditFindings)
+	}
+}
+
+func TestLaneOverridesRejectOverlapAndCanonicalizeIDs(t *testing.T) {
+	if _, err := ParseConfigYAML("overlap.yml", []byte("code_audit:\n  promote: [gofastr2007]\n  demote: [GOFASTR2007]\n")); err == nil {
+		t.Fatal("expected ParseConfigYAML to reject overlapping promote/demote rules")
+	}
+
+	dir := writeAppTree(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"fmt"
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func wire(app *framework.App, r *router.Router) {
+	app.Entity("invoices", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+	r.Get("/home", func(w http.ResponseWriter, req *http.Request) {
+		fmt.Fprint(w, "<!doctype html><html><body>hi</body></html>")
+	})
+}
+`,
+	})
+
+	g, err := Run(context.Background(), RunConfig{
+		Root:      dir,
+		DisableS1: true,
+		Promote:   []string{"gofastr2007"},
+		Demote:    []string{"gofastr1905"},
+	})
+	if err != nil {
+		t.Fatalf("Run with lowercase promote/demote: %v", err)
+	}
+	if !hasCodeFinding(g.VerifyFindings, contracts.RuleHandrolledHTMLPage) {
+		t.Fatalf("expected lowercase promoted GOFASTR2007 in VerifyFindings, got %+v", g.VerifyFindings)
+	}
+	if hasCodeFinding(g.VerifyFindings, contracts.RuleTenantMisconfigured) || !hasCodeFinding(g.AuditFindings, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("expected lowercase demoted GOFASTR1905 in AuditFindings")
+	}
+}
+
+func TestBYOLLMRejectsTruncatedAndInsecureAPIKeyTransport(t *testing.T) {
+	mask := &CodeMask{
+		Routes: map[string]analyzers.Route{"$ROUTE0": {Method: "GET", Pattern: "/reports", File: "main.go", Line: 10}},
+	}
+	escs := []CodeEscalation{{Slot: "$ROUTE0", File: "main.go", Line: 10, Target: "GET /reports", Reason: "borderline"}}
+
+	truncSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "length",
+				"message":       map[string]any{"content": "PASS: slot=$ROUTE0 reason=truncated"},
+			}},
+		})
+	}))
+	defer truncSrv.Close()
+
+	findings, rem, tr := EscalateBorderlineToBYOLLM(context.Background(), BYOLLMConfig{
+		Endpoint: truncSrv.URL,
+		Model:    "mock",
+	}, escs, mask)
+	if len(findings) != 0 || len(rem) != 1 || tr.Decision != "ERROR" {
+		t.Fatalf("expected truncated LLM response to retain escalation, findings=%+v rem=%+v trace=%+v", findings, rem, tr)
+	}
+
+	httpHits := 0
+	cleartextSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpHits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer cleartextSrv.Close()
+
+	_, remKey, trKey := EscalateBorderlineToBYOLLM(context.Background(), BYOLLMConfig{
+		Endpoint: cleartextSrv.URL,
+		Model:    "mock",
+		APIKey:   "test-placeholder-token", // not-a-secret: synthetic test fixture
+	}, escs, mask)
+	if httpHits != 0 || len(remKey) != 1 || trKey.Decision != "ERROR" {
+		t.Fatalf("expected HTTP endpoint with APIKey to be rejected before dialing, hits=%d rem=%+v trace=%+v", httpHits, remKey, trKey)
+	}
+
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, cleartextSrv.URL, http.StatusFound)
+	}))
+	defer tlsSrv.Close()
+
+	_, remRedir, trRedir := EscalateBorderlineToBYOLLM(context.Background(), BYOLLMConfig{
+		Endpoint: tlsSrv.URL,
+		Model:    "mock",
+		APIKey:   "test-placeholder-token", // not-a-secret: synthetic test fixture
+		Client:   tlsSrv.Client(),
+	}, escs, mask)
+	if httpHits != 0 || len(remRedir) != 1 || trRedir.Decision != "ERROR" {
+		t.Fatalf("expected HTTPS->HTTP redirect with APIKey to be refused, hits=%d rem=%+v trace=%+v", httpHits, remRedir, trRedir)
 	}
 }

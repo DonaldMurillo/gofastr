@@ -8,6 +8,7 @@ import (
 )
 
 func TestTagInputRequiresName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("TagInput without Name should panic")
@@ -17,6 +18,7 @@ func TestTagInputRequiresName(t *testing.T) {
 }
 
 func TestTagInputRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("TagInput without Label should panic")
@@ -26,6 +28,7 @@ func TestTagInputRequiresLabel(t *testing.T) {
 }
 
 func TestTagInputEmitsTextInputWithMarker(t *testing.T) {
+	t.Parallel()
 	h := string(TagInput(TagInputConfig{Name: "tags", Label: "Tags"}))
 	if !strings.Contains(h, `type="text"`) {
 		t.Errorf("expected <input type=text>:\n%s", h)
@@ -39,6 +42,7 @@ func TestTagInputEmitsTextInputWithMarker(t *testing.T) {
 }
 
 func TestTagInputInitialValuesRenderAsHiddenInputs(t *testing.T) {
+	t.Parallel()
 	h := string(TagInput(TagInputConfig{
 		Name: "tags", Label: "Tags",
 		Values: []string{"go", "rust", "ts"},
@@ -55,6 +59,7 @@ func TestTagInputInitialValuesRenderAsHiddenInputs(t *testing.T) {
 }
 
 func TestTagInputAriaLabel(t *testing.T) {
+	t.Parallel()
 	h := string(TagInput(TagInputConfig{Name: "tags", Label: "Tags"}))
 	if !strings.Contains(h, `aria-label="Tags"`) {
 		t.Errorf("text input should carry aria-label=Label:\n%s", h)
@@ -62,6 +67,7 @@ func TestTagInputAriaLabel(t *testing.T) {
 }
 
 func TestTagInputMaxLength(t *testing.T) {
+	t.Parallel()
 	h := string(TagInput(TagInputConfig{
 		Name: "tags", Label: "Tags", MaxLength: 32,
 	}))
@@ -71,6 +77,7 @@ func TestTagInputMaxLength(t *testing.T) {
 }
 
 func TestTagInputExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := TagInput(TagInputConfig{
 		Name: "tags", Label: "Tags", ExtraAttrs: map[string]string{"data-test": "hook"},
 	})
@@ -78,6 +85,7 @@ func TestTagInputExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestTagInputDisabledCSS(t *testing.T) {
+	t.Parallel()
 	css := tagInputCSS(style.Theme{})
 	for _, want := range []string{
 		`[data-cui-comp="ui-tag-input"].is-disabled .fui-tag-input__zone`,
@@ -91,6 +99,7 @@ func TestTagInputDisabledCSS(t *testing.T) {
 }
 
 func TestTagInputAnchorsAddButtonAndShrinksField(t *testing.T) {
+	t.Parallel()
 	css := tagInputCSS(style.Theme{})
 	for _, want := range []string{
 		`position: relative;`,

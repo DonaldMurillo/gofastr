@@ -16,6 +16,7 @@ import (
 // and its pill must not sit under the first segment claiming a choice
 // the group does not hold. A checked group still draws it.
 func TestSegmentedUncheckedHidesPill(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

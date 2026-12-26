@@ -66,6 +66,7 @@ func TestStagedCheckerVersionWarning(t *testing.T) {
 }
 
 func TestVersionCheckApplies(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		cmd  string
 		args []string
@@ -87,6 +88,7 @@ func TestVersionCheckApplies(t *testing.T) {
 }
 
 func TestProjectDirFlag(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		cmd  string
 		args []string
@@ -106,6 +108,7 @@ func TestProjectDirFlag(t *testing.T) {
 }
 
 func TestVersionCheckCoversEveryCommand(t *testing.T) {
+	t.Parallel()
 	skipped := map[string]bool{"init": true, "version": true, "docs": true, "doc": true, "upgrade": true, "help": true,
 		// telemetry reads an app's files wherever they are.
 		"telemetry": true,

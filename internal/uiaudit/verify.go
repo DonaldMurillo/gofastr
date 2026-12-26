@@ -44,9 +44,13 @@ func verifyIssues(issues []ParsedIssue, snap *PageSnapshot, mask *NodeMask, stag
 		if err != nil {
 			return nil, err
 		}
-		evidence, fixHint, ok := groundClaimInGeometry(iss.RuleID, snap, selector, thresholds)
+		resolvedSel, evidence, fixHint, ok := groundClaimInGeometry(iss.RuleID, snap, selector, thresholds)
 		if !ok {
 			return nil, fmt.Errorf("issue %s contradicted by measured browser geometry", iss.RuleID)
+		}
+		nodeSlot := iss.NodeSlot
+		if resolvedSel != selector {
+			nodeSlot = lookupSlotForSelector(mask, resolvedSel)
 		}
 		findings = append(findings, AuditFinding{
 			RuleID:         iss.RuleID,
@@ -54,8 +58,8 @@ func verifyIssues(issues []ParsedIssue, snap *PageSnapshot, mask *NodeMask, stag
 			Route:          snap.Context.Path,
 			Viewport:       snap.Viewport.Name,
 			Scheme:         snap.Scheme,
-			NodeSlot:       iss.NodeSlot,
-			Selector:       selector,
+			NodeSlot:       nodeSlot,
+			Selector:       resolvedSel,
 			SourceFile:     snap.Context.SourceFile,
 			Summary:        nonEmpty(iss.Reason, defaultSummaryForRule(iss.RuleID)),
 			Evidence:       evidence,
@@ -80,13 +84,14 @@ func resolveIssueSelector(iss ParsedIssue, mask *NodeMask) (string, error) {
 	return node.Selector, nil
 }
 
-type geometryGrounder func(snap *PageSnapshot, selector string, thresholds AuditThresholds) (string, string, bool)
+type geometryGrounder func(snap *PageSnapshot, selector string, thresholds AuditThresholds) (string, string, string, bool)
 
 type countRuleGroundSpec struct {
-	count    func(h HierarchyMeasurement) int
-	fallback string
-	evFmt    string
-	fixHint  string
+	count      func(h HierarchyMeasurement) int
+	mobileOnly bool
+	fallback   string
+	evFmt      string
+	fixHint    string
 }
 
 var countRuleGrounders = map[string]countRuleGroundSpec{
@@ -97,16 +102,18 @@ var countRuleGrounders = map[string]countRuleGroundSpec{
 		fixHint:  "Set flex-wrap: nowrap with min-inline-size: 0 on text inputs inside inline search/tag rows so action buttons never drop onto an orphan line.",
 	},
 	RuleTouchTargetTooSmall: {
-		count:    func(h HierarchyMeasurement) int { return h.TinyTouchTargetCount },
-		fallback: "control",
-		evFmt:    "%d interactive control(s) smaller than 36px on mobile touch viewport (first=%s)",
-		fixHint:  "Ensure mobile touch controls have at least a 44x44px hit target (or 36px minimum compact target).",
+		count:      func(h HierarchyMeasurement) int { return h.TinyTouchTargetCount },
+		mobileOnly: true,
+		fallback:   "control",
+		evFmt:      "%d interactive control(s) smaller than 36px on mobile touch viewport (first=%s)",
+		fixHint:    "Ensure mobile touch controls have at least a 44x44px hit target (or 36px minimum compact target).",
 	},
 	RuleIOSInputZoom: {
-		count:    func(h HierarchyMeasurement) int { return h.IOSZoomInputCount },
-		fallback: "input",
-		evFmt:    "%d input/select/textarea element(s) have font-size < 16px on mobile, triggering iOS Safari auto-zoom (first=%s)",
-		fixHint:  "Keep text, select, and textarea controls at >= 16px font-size under @media (pointer: coarse) and mobile viewports.",
+		count:      func(h HierarchyMeasurement) int { return h.IOSZoomInputCount },
+		mobileOnly: true,
+		fallback:   "input",
+		evFmt:      "%d input/select/textarea element(s) have font-size < 16px on mobile, triggering iOS Safari auto-zoom (first=%s)",
+		fixHint:    "Keep text, select, and textarea controls at >= 16px font-size on coarse-pointer and mobile viewports.",
 	},
 	RuleCrushedTextColumn: {
 		count:    func(h HierarchyMeasurement) int { return h.CrushedTextCount },
@@ -156,43 +163,71 @@ var customGeometryGrounders = map[string]geometryGrounder{
 	RuleDesktopTableClip:    groundDesktopTableClip,
 }
 
-func groundClaimInGeometry(ruleID string, snap *PageSnapshot, selector string, thresholds AuditThresholds) (evidence, fixHint string, ok bool) {
+func groundClaimInGeometry(ruleID string, snap *PageSnapshot, selector string, thresholds AuditThresholds) (resolvedSel, evidence, fixHint string, ok bool) {
 	if fn, exists := customGeometryGrounders[ruleID]; exists {
 		return fn(snap, selector, thresholds)
 	}
 	if spec, exists := countRuleGrounders[ruleID]; exists {
+		if spec.mobileOnly && !snap.Viewport.Mobile {
+			return "", "", "", false
+		}
 		n := spec.count(snap.Hierarchy)
 		if n <= 0 {
-			return "", "", false
+			return "", "", "", false
 		}
-		return fmt.Sprintf(spec.evFmt, n, nonEmpty(selector, spec.fallback)), spec.fixHint, true
+		return selector, fmt.Sprintf(spec.evFmt, n, nonEmpty(selector, spec.fallback)), spec.fixHint, true
 	}
-	return "", "", false
+	return "", "", "", false
 }
 
-func groundOverflow(snap *PageSnapshot, selector string, _ AuditThresholds) (string, string, bool) {
-	if snap.Overflow.OverflowPx <= 1 {
-		return "", "", false
+func resolveMeasuredSelector(snap *PageSnapshot, idx int, recorded string) string {
+	if recorded != "" {
+		return recorded
 	}
-	sel := nonEmpty(selector, snap.Overflow.OffenderSel)
-	return fmt.Sprintf("document overflows horizontally by %.0fpx (scrollWidth=%.0f > clientWidth=%.0f, offender=%s)",
+	if idx >= 0 && idx < len(snap.Nodes) {
+		return snap.Nodes[idx].Selector
+	}
+	return ""
+}
+
+func lookupSlotForSelector(mask *NodeMask, selector string) string {
+	if mask == nil || selector == "" {
+		return "none"
+	}
+	for i, n := range mask.Nodes {
+		if n.Selector == selector {
+			if slot, ok := mask.IndexToSlot[i]; ok {
+				return slot
+			}
+		}
+	}
+	return "none"
+}
+
+func groundOverflow(snap *PageSnapshot, selector string, _ AuditThresholds) (string, string, string, bool) {
+	if snap.Overflow.OverflowPx <= 1 {
+		return "", "", "", false
+	}
+	sel := nonEmpty(resolveMeasuredSelector(snap, snap.Overflow.OffenderIdx, snap.Overflow.OffenderSel), selector)
+	return sel, fmt.Sprintf("document overflows horizontally by %.0fpx (scrollWidth=%.0f > clientWidth=%.0f, offender=%s)",
 			snap.Overflow.OverflowPx, snap.Overflow.DocScrollWidth, snap.Overflow.DocClientWidth, nonEmpty(sel, "document")),
 		"Add min-inline-size: 0 on flex/grid children, minmax(0, 1fr) on grid tracks, or wrap wide tables/code in an explicit horizontal scroll container.",
 		true
 }
 
-func groundSidebarScrollOut(snap *PageSnapshot, selector string, _ AuditThresholds) (string, string, bool) {
+func groundSidebarScrollOut(snap *PageSnapshot, selector string, _ AuditThresholds) (string, string, string, bool) {
 	if !snap.Sidebar.Present || !snap.Sidebar.ScrolledOutOfView {
-		return "", "", false
+		return "", "", "", false
 	}
-	return fmt.Sprintf("sidebar (%s, position=%s) scrolled out of view after %.0fpx scroll (visible_ratio=%.2f, top=%.0f->%.0f)",
-			nonEmpty(selector, snap.Sidebar.Selector), nonEmpty(snap.Sidebar.Position, "static"),
+	sel := nonEmpty(resolveMeasuredSelector(snap, snap.Sidebar.NodeIdx, snap.Sidebar.Selector), selector)
+	return sel, fmt.Sprintf("sidebar (%s, position=%s) scrolled out of view after %.0fpx scroll (visible_ratio=%.2f, top=%.0f->%.0f)",
+			nonEmpty(sel, "sidebar"), nonEmpty(snap.Sidebar.Position, "static"),
 			snap.Sidebar.ScrollDeltaY, snap.Sidebar.VisibleRatioAfter, snap.Sidebar.InitialTop, snap.Sidebar.AfterScrollTop),
 		"Make the dashboard sidebar position: sticky (with top: 0 and max-block-size: 100dvh; overflow-y: auto) or use a bounded shell with independent main scrolling.",
 		true
 }
 
-func groundLayoutShiftFeedback(snap *PageSnapshot, selector string, _ AuditThresholds) (string, string, bool) {
+func groundLayoutShiftFeedback(snap *PageSnapshot, selector string, _ AuditThresholds) (string, string, string, bool) {
 	var worst *ShiftMeasurement
 	for i := range snap.Shifts {
 		s := &snap.Shifts[i]
@@ -201,58 +236,59 @@ func groundLayoutShiftFeedback(snap *PageSnapshot, selector string, _ AuditThres
 		}
 	}
 	if worst == nil {
-		return "", "", false
+		return "", "", "", false
 	}
-	return fmt.Sprintf("action=%s triggered layout shift of %.0fpx (CLS=%.3f) on %s (feedback_appeared=%t)",
-			worst.ActionKind, worst.MaxShiftPx, worst.CLSScore, nonEmpty(selector, worst.ShiftedSelector), worst.FeedbackAppeared),
+	sel := nonEmpty(resolveMeasuredSelector(snap, worst.ShiftedNodeIdx, worst.ShiftedSelector), selector)
+	return sel, fmt.Sprintf("action=%s triggered layout shift of %.0fpx (CLS=%.3f) on %s (feedback_appeared=%t)",
+			worst.ActionKind, worst.MaxShiftPx, worst.CLSScore, nonEmpty(sel, "element"), worst.FeedbackAppeared),
 		"Reserve vertical space for validation/status feedback (e.g. ReserveError: true on ui.Form) or render feedback in a fixed-height slot/toast overlay so controls never jump.",
 		true
 }
 
-func groundFilterChromeBloat(snap *PageSnapshot, _ string, thresholds AuditThresholds) (string, string, bool) {
+func groundFilterChromeBloat(snap *PageSnapshot, selector string, thresholds AuditThresholds) (string, string, string, bool) {
 	h := snap.Hierarchy
 	minFold := math.Min(0.28, thresholds.maxControlsFoldRatio())
 	if h.ControlsFoldRatio < minFold && h.ControlBandsAbove < 3 {
-		return "", "", false
+		return "", "", "", false
 	}
-	return fmt.Sprintf("controls above primary content span %d vertical bands and consume %.0f%% of the viewport (%.0fpx of %.0fpx; primary content starts at y=%.0fpx)",
+	return selector, fmt.Sprintf("controls above primary content span %d vertical bands and consume %.0f%% of the viewport (%.0fpx of %.0fpx; primary content starts at y=%.0fpx)",
 			h.ControlBandsAbove, h.ControlsFoldRatio*100, h.ControlsHeightPx, h.ViewportHeight, h.PrimaryContentTop),
 		"Consolidate search, primary action, and filters into a single responsive toolbar row (e.g. ui.Toolbar / collapsible filter drawer) so primary content starts above the fold.",
 		true
 }
 
-func groundBrokenHierarchy(snap *PageSnapshot, _ string, _ AuditThresholds) (string, string, bool) {
+func groundBrokenHierarchy(snap *PageSnapshot, selector string, _ AuditThresholds) (string, string, string, bool) {
 	h := snap.Hierarchy
 	if h.ControlBandsAbove < 2 && h.ControlsFoldRatio < 0.25 && h.OrphanWrapCount == 0 {
-		return "", "", false
+		return "", "", "", false
 	}
-	return fmt.Sprintf("fragmented control hierarchy: %d control rows above content (%.0f%% fold), orphan_wraps=%d, primary_y=%.0fpx",
+	return selector, fmt.Sprintf("fragmented control hierarchy: %d control rows above content (%.0f%% fold), orphan_wraps=%d, primary_y=%.0fpx",
 			h.ControlBandsAbove, h.ControlsFoldRatio*100, h.OrphanWrapCount, h.PrimaryContentTop),
 		"Align related search/action/filter controls on a shared horizontal baseline and keep the primary data region immediately visible.",
 		true
 }
 
-func groundElementOcclusion(snap *PageSnapshot, selector string, _ AuditThresholds) (string, string, bool) {
+func groundElementOcclusion(snap *PageSnapshot, selector string, _ AuditThresholds) (string, string, string, bool) {
 	if snap.Hierarchy.OcclusionCount <= 0 && snap.Hierarchy.OverlayCoverageRatio < 0.12 {
-		return "", "", false
+		return "", "", "", false
 	}
 	if snap.Hierarchy.OverlayCoverageRatio >= 0.12 {
-		return fmt.Sprintf("open popover/overlay covers %.0f%% of <main> on initial page load before interaction (node=%s)",
+		return selector, fmt.Sprintf("open popover/overlay covers %.0f%% of <main> on initial page load before interaction (node=%s)",
 				snap.Hierarchy.OverlayCoverageRatio*100, nonEmpty(selector, "overlay")),
 			"Keep dropdowns, filter popovers, and menus closed on initial load and ensure navigation active-link sweeps do not open light-dismiss <details> popovers.",
 			true
 	}
-	return fmt.Sprintf("%d visible sibling element pair(s) overlap by >20%% area inside a card, header, or row (first=%s)",
+	return selector, fmt.Sprintf("%d visible sibling element pair(s) overlap by >20%% area inside a card, header, or row (first=%s)",
 			snap.Hierarchy.OcclusionCount, nonEmpty(selector, "element")),
 		"Place card actions, headings, and body blocks in distinct non-overlapping grid tracks or flex rows so badges/buttons never paint over text.",
 		true
 }
 
-func groundDesktopTableClip(snap *PageSnapshot, selector string, thresholds AuditThresholds) (string, string, bool) {
+func groundDesktopTableClip(snap *PageSnapshot, selector string, thresholds AuditThresholds) (string, string, string, bool) {
 	if snap.Viewport.Width < thresholds.tableClipMinViewport() || snap.Hierarchy.DesktopTableClipPx < 24 || (!snap.Hierarchy.DesktopTableClipActs && snap.Hierarchy.DesktopTableClipPx < 180) {
-		return "", "", false
+		return "", "", "", false
 	}
-	return fmt.Sprintf("table overflows its scroll wrapper by %.0fpx on %s (actions_clipped=%t, node=%s)",
+	return selector, fmt.Sprintf("table overflows its scroll wrapper by %.0fpx on %s (actions_clipped=%t, node=%s)",
 			snap.Hierarchy.DesktopTableClipPx, snap.Viewport.Name, snap.Hierarchy.DesktopTableClipActs, nonEmpty(selector, "table")),
 		"Reduce column count, combine secondary metadata into two-line cells, or mark narrow columns with Fit: true / Truncate: true so row actions stay visible without horizontal scrolling.",
 		true

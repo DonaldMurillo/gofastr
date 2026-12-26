@@ -120,6 +120,7 @@ screens:
 // Without secrets in the app spec there is nothing to hide: no .env is
 // emitted, and sqlite file DSNs stay inline (they hold no credentials).
 func TestAppSpecNoEnvWithoutSecrets(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
 	clitest.WriteTestFile(t, path, `
@@ -154,6 +155,7 @@ func fileNames(files []GeneratedFile) []string {
 // detected and fully redacted. Both were paths for the credential to
 // land verbatim (or partially) in committed source.
 func TestDSNRedactionFailsClosed(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct{ dsn, redacted string }{
 		"unparseable url": {
 			// '%zz' is an invalid escape: url.Parse errors on this DSN.

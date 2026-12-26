@@ -11,6 +11,7 @@ import (
 )
 
 func TestNullableUnionFlagTypes(t *testing.T) {
+	t.Parallel()
 	for _, union := range []string{"oneOf", "anyOf"} {
 		for schemaType, goType := range map[string]string{"string": "string", "integer": "int", "number": "float64", "boolean": "bool"} {
 			t.Run(union+"/"+schemaType, func(t *testing.T) {
@@ -30,6 +31,7 @@ func TestNullableUnionFlagTypes(t *testing.T) {
 }
 
 func TestMultiTypeUnionParameterNamesUnion(t *testing.T) {
+	t.Parallel()
 	for _, union := range []string{"oneOf", "anyOf"} {
 		t.Run(union, func(t *testing.T) {
 			document := mustDecodeDoc(t, fmt.Sprintf(`{"openapi":"3.1.0","paths":{"/items":{"get":{"operationId":"list","parameters":[{"name":"q","in":"query","schema":{"%s":[{"type":"string"},{"type":"integer"},{"type":"null"}]}}]}}}}`, union))
@@ -42,6 +44,7 @@ func TestMultiTypeUnionParameterNamesUnion(t *testing.T) {
 }
 
 func TestNullableUnionReferenceTypes(t *testing.T) {
+	t.Parallel()
 	for _, union := range []string{"oneOf", "anyOf"} {
 		t.Run(union, func(t *testing.T) {
 			document := mustDecodeDoc(t, fmt.Sprintf(`{"openapi":"3.1.0","components":{"schemas":{"Value":{"type":"integer"},"Nil":{"type":"null"},"Choice":{"%s":[{"$ref":"#/components/schemas/Value"},{"$ref":"#/components/schemas/Nil"}]}}},"paths":{"/items":{"post":{"operationId":"create","parameters":[{"name":"q","in":"query","schema":{"$ref":"#/components/schemas/Choice"}}],"requestBody":{"content":{"application/json":{"schema":{"type":"object","properties":{"value":{"allOf":[{"$ref":"#/components/schemas/Choice"}]}}}}}}}}}}`, union))
@@ -58,6 +61,7 @@ func TestNullableUnionReferenceTypes(t *testing.T) {
 }
 
 func TestRecursiveUnionBodyUsesRawJSON(t *testing.T) {
+	t.Parallel()
 	document := mustDecodeDoc(t, `{"openapi":"3.1.0","components":{"schemas":{"Choice":{"anyOf":[{"type":"null"},{"$ref":"#/components/schemas/Choice"}]}}},"paths":{"/items":{"post":{"operationId":"create","requestBody":{"content":{"application/json":{"schema":{"type":"object","properties":{"value":{"$ref":"#/components/schemas/Choice"}}}}}}}}}}`)
 	spec, err := BuildOpenAPICLISpec(document, CliOptions{Binary: "recursive"}, "client")
 	if err != nil {

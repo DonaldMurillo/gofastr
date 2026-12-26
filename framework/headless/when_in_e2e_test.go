@@ -34,6 +34,7 @@ func setSelectValue(t *testing.T, ctx context.Context, id, val string) {
 // pair the form submits as one value). The box decides the condition,
 // and unchecked the hidden "false" is the value, as the form submits it.
 func TestE2E_WhenFollowsBoolPair(t *testing.T) {
+	t.Parallel()
 	page := string(Form(FormProps{Action: "/x"}, nil,
 		Input(InputProps{Type: "hidden", Name: "rush", Value: "false"}, nil),
 		Choice(ChoiceProps{Type: "checkbox", Name: "rush", Value: "true", Label: "Rush", ID: "rush"}, nil),
@@ -60,6 +61,7 @@ func TestE2E_WhenFollowsBoolPair(t *testing.T) {
 // hostile member included — hides for an unlisted one, and the hidden
 // region's control is disabled so it never submits.
 func TestE2E_WhenInShowsEachListedValue(t *testing.T) {
+	t.Parallel()
 	hostile := `webhook, "both"]`
 	sel := Select(SelectProps{Name: "notify", ID: "notify-sel", Options: []Option{
 		{Value: "email", Label: "Email"},
@@ -109,6 +111,7 @@ func TestE2E_WhenInShowsEachListedValue(t *testing.T) {
 // checked and the empty string when not — which the list form refuses
 // as a member, so an unchecked checkbox leaves the region hidden.
 func TestE2E_WhenInFollowsRadioAndCheckbox(t *testing.T) {
+	t.Parallel()
 	page := string(Form(FormProps{Action: "/x"}, nil,
 		Choice(ChoiceProps{Type: "radio", Name: "freq", Value: "daily", Label: "Daily", ID: "freq-daily"}, nil),
 		Choice(ChoiceProps{Type: "radio", Name: "freq", Value: "weekly", Label: "Weekly", ID: "freq-weekly"}, nil),
@@ -155,6 +158,7 @@ func TestE2E_WhenInFollowsRadioAndCheckbox(t *testing.T) {
 // the same posture as a value that never arrives. It never shows on a
 // guess, and nothing throws.
 func TestE2E_WhenInHidesOnAnUnparsableList(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, `<select name="plan" id="plan"><option value="pro">Pro</option></select>`+
 		`<div data-hui-when="plan" data-hui-when-in="not json"><input name="seats" id="seats"></div>`)
 	ctx := behaviorPage(t, b)

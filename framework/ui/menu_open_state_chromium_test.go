@@ -18,6 +18,7 @@ import (
 // sees which trigger owns the panel; a closed one keeps the surface.
 // The avatar trigger keeps its ring as its only chrome.
 func TestMenuTriggerFillsWhileOpen(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

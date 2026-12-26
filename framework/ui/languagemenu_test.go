@@ -18,6 +18,7 @@ func languageMenuCtx(tag, target string) context.Context {
 }
 
 func TestLanguageMenuLinksThisPage(t *testing.T) {
+	t.Parallel()
 	out := string(LanguageMenu(LanguageMenuConfig{Ctx: languageMenuCtx("es", "/pricing?plan=pro")}))
 	for _, want := range []string{
 		`href="/pricing?plan=pro"`,
@@ -36,6 +37,7 @@ func TestLanguageMenuLinksThisPage(t *testing.T) {
 // An escaped byte in the path stays escaped: a decoded %3F would turn
 // the rest of the path into a query string.
 func TestLanguageMenuKeepsEscapedPath(t *testing.T) {
+	t.Parallel()
 	out := string(LanguageMenu(LanguageMenuConfig{Ctx: languageMenuCtx("es", "/docs/a%3Fb?x=1")}))
 	if !strings.Contains(out, `href="/fr/docs/a%3Fb?x=1"`) {
 		t.Errorf("menu lost the escaped path:\n%s", out)
@@ -43,6 +45,7 @@ func TestLanguageMenuKeepsEscapedPath(t *testing.T) {
 }
 
 func TestLanguageMenuChecksCurrent(t *testing.T) {
+	t.Parallel()
 	out := string(LanguageMenu(LanguageMenuConfig{Ctx: languageMenuCtx("es", "/about")}))
 	at := strings.Index(out, `href="/es/about"`)
 	row := out[strings.LastIndex(out[:at], "<a "):]
@@ -56,6 +59,7 @@ func TestLanguageMenuChecksCurrent(t *testing.T) {
 }
 
 func TestLanguageMenuTriggerNamesBoth(t *testing.T) {
+	t.Parallel()
 	out := string(LanguageMenu(LanguageMenuConfig{Ctx: languageMenuCtx("fr", "/")}))
 	summary := out[strings.Index(out, "<summary"):strings.Index(out, "</summary>")]
 	// The accessible name holds the visible name (WCAG 2.5.3), and the
@@ -71,6 +75,7 @@ func TestLanguageMenuTriggerNamesBoth(t *testing.T) {
 }
 
 func TestLanguageMenuStripsUnroutedPrefix(t *testing.T) {
+	t.Parallel()
 	// A request the router has not stripped yet still names the page.
 	out := string(LanguageMenu(LanguageMenuConfig{Ctx: languageMenuCtx("es", "/es/about")}))
 	if !strings.Contains(out, `href="/fr/about"`) || strings.Contains(out, "/es/es/") {
@@ -79,6 +84,7 @@ func TestLanguageMenuStripsUnroutedPrefix(t *testing.T) {
 }
 
 func TestLanguageMenuNamesOverride(t *testing.T) {
+	t.Parallel()
 	out := string(LanguageMenu(LanguageMenuConfig{
 		Ctx:   languageMenuCtx("en", "/"),
 		Names: map[string]string{"es": "Castellano"},
@@ -89,6 +95,7 @@ func TestLanguageMenuNamesOverride(t *testing.T) {
 }
 
 func TestLanguageMenuEmptyWithoutPrefixes(t *testing.T) {
+	t.Parallel()
 	ctx := app.WithRequest(context.Background(), httptest.NewRequest("GET", "/", nil))
 	if out := LanguageMenu(LanguageMenuConfig{Ctx: ctx}); out != "" {
 		t.Fatalf("want nothing without path locales, got %s", out)

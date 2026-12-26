@@ -21,6 +21,7 @@ import (
 
 // The sidebar's default nav name speaks the request's language.
 func TestSidebarDefaultNavLabelLocalized(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.NavPrimary, "Principal")
 	out, err := component.SafeRenderCtx(ctx, Sidebar(SidebarConfig{Items: []SidebarItem{{Label: "Home", Href: "/"}}}))
 	if err != nil {
@@ -43,6 +44,7 @@ func makeCtxWithLocale(key i18n.Phrase, translated string) context.Context {
 
 // TestRepeaterCtxLocaleAdd: AddLabel uses ctx locale when Ctx set.
 func TestRepeaterCtxLocaleAdd(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.RepeaterAdd, "Ajouter")
 	out := string(Repeater(RepeaterConfig{Name: "x", Ctx: ctx}))
 	if !strings.Contains(out, "Ajouter") {
@@ -53,6 +55,7 @@ func TestRepeaterCtxLocaleAdd(t *testing.T) {
 // TestRepeaterCtxLocaleRemove: RemoveLabel uses ctx locale when Ctx set.
 // Provide a Template so at least one remove button is rendered.
 func TestRepeaterCtxLocaleRemove(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.RepeaterRemove, "Supprimer")
 	out := string(Repeater(RepeaterConfig{
 		Name: "x",
@@ -68,6 +71,7 @@ func TestRepeaterCtxLocaleRemove(t *testing.T) {
 
 // TestRepeaterNilCtxPreservesToday: no Ctx = English default (compat).
 func TestRepeaterNilCtxPreservesToday(t *testing.T) {
+	t.Parallel()
 	out := string(Repeater(RepeaterConfig{Name: "x"}))
 	if !strings.Contains(out, "Add item") {
 		t.Fatalf("nil Ctx should fall back to English default, got:\n%s", out)
@@ -76,6 +80,7 @@ func TestRepeaterNilCtxPreservesToday(t *testing.T) {
 
 // TestPasswordInputCtxLocale: show-password aria-label uses ctx locale.
 func TestPasswordInputCtxLocale(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.PasswordInputShow, "Afficher le mot de passe")
 	out := string(PasswordInput(PasswordInputConfig{
 		Name: "pw",
@@ -89,6 +94,7 @@ func TestPasswordInputCtxLocale(t *testing.T) {
 
 // TestPasswordInputNilCtxPreservesToday: no Ctx = English default (compat).
 func TestPasswordInputNilCtxPreservesToday(t *testing.T) {
+	t.Parallel()
 	out := string(PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw"}))
 	if !strings.Contains(out, "Show password") {
 		t.Fatalf("nil Ctx should fall back to English default, got:\n%s", out)
@@ -97,6 +103,7 @@ func TestPasswordInputNilCtxPreservesToday(t *testing.T) {
 
 // TestStepWizardCtxLocaleBack: Back button uses ctx locale.
 func TestStepWizardCtxLocaleBack(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.StepWizardBack, "Retour")
 	out := string(StepWizard(StepWizardConfig{
 		Steps:       []StepWizardStep{{Heading: "A"}, {Heading: "B"}},
@@ -111,6 +118,7 @@ func TestStepWizardCtxLocaleBack(t *testing.T) {
 
 // TestStepWizardCtxLocaleSubmit: Submit button uses ctx locale.
 func TestStepWizardCtxLocaleSubmit(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.StepWizardSubmit, "Envoyer")
 	out := string(StepWizard(StepWizardConfig{
 		Steps:       []StepWizardStep{{Heading: "A"}, {Heading: "B"}},
@@ -125,6 +133,7 @@ func TestStepWizardCtxLocaleSubmit(t *testing.T) {
 
 // TestStepWizardCtxLocaleNext: Next button uses ctx locale on non-final step.
 func TestStepWizardCtxLocaleNext(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.StepWizardNext, "Continuer")
 	out := string(StepWizard(StepWizardConfig{
 		Steps:       []StepWizardStep{{Heading: "A"}, {Heading: "B"}, {Heading: "C"}},
@@ -139,6 +148,7 @@ func TestStepWizardCtxLocaleNext(t *testing.T) {
 
 // TestStepWizardNilCtxPreservesToday: no Ctx = English default (compat).
 func TestStepWizardNilCtxPreservesToday(t *testing.T) {
+	t.Parallel()
 	out := string(StepWizard(StepWizardConfig{
 		Steps:  []StepWizardStep{{Heading: "A"}},
 		Action: "/wiz",
@@ -150,6 +160,7 @@ func TestStepWizardNilCtxPreservesToday(t *testing.T) {
 
 // TestLightboxCtxLocalePrev: Prev aria-label uses ctx locale when Ctx set.
 func TestLightboxCtxLocalePrev(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.LightboxPrev, "Image précédente")
 	slot := &lightboxSlot{name: "lb", label: "x", navArrows: true}
 	out := string(slot.RenderCtx(ctx))
@@ -160,6 +171,7 @@ func TestLightboxCtxLocalePrev(t *testing.T) {
 
 // TestLightboxCtxLocaleNext: Next aria-label uses ctx locale when Ctx set.
 func TestLightboxCtxLocaleNext(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.LightboxNext, "Image suivante")
 	slot := &lightboxSlot{name: "lb", label: "x", navArrows: true}
 	out := string(slot.RenderCtx(ctx))
@@ -170,6 +182,7 @@ func TestLightboxCtxLocaleNext(t *testing.T) {
 
 // TestLightboxCtxLocaleDownload: Download aria-label uses ctx locale.
 func TestLightboxCtxLocaleDownload(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.LightboxDownload, "Télécharger")
 	slot := &lightboxSlot{name: "lb", label: "x", allowDownload: true}
 	out := string(slot.RenderCtx(ctx))
@@ -180,6 +193,7 @@ func TestLightboxCtxLocaleDownload(t *testing.T) {
 
 // TestLightboxNilCtxPreservesToday: no Ctx = English default (compat).
 func TestLightboxNilCtxPreservesToday(t *testing.T) {
+	t.Parallel()
 	slot := &lightboxSlot{name: "lb", label: "x", navArrows: true, allowDownload: true}
 	out := string(slot.Render())
 	if !strings.Contains(out, "Previous image") {
@@ -190,6 +204,7 @@ func TestLightboxNilCtxPreservesToday(t *testing.T) {
 // TestLightboxSlotUsesRequestCtx: the mounted body slot takes its
 // locale from the render's context (verifies the wire-up in Lightbox()).
 func TestLightboxSlotUsesRequestCtx(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.LightboxPrev, "Précédent")
 	b := Lightbox(LightboxConfig{Name: "test", NavArrows: true})
 	// Find the body slot and render it.

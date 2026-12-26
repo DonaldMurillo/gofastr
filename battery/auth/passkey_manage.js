@@ -140,14 +140,14 @@
     return post(url, Object.assign({}, body, { proof: await stepUp(base) }));
   }
 
-  function create(base, name, conditional) {
+  function create(base, name, conditional, next) {
     return change(async function () {
       const opts = await guarded(base + '/passkey/register/options', base, conditional ? { conditional: true } : {}, conditional);
       const req = { publicKey: creationOptions(opts.publicKey) };
       if (conditional) req.mediation = 'conditional';
       const cred = await navigator.credentials.create(req);
       const j = createdJSON(cred), r = j.response;
-      await post(base + '/passkey/register', {
+      return post(base + '/passkey/register' + (next ? '?next=' + encodeURIComponent(next) : ''), {
         name: name, id: j.id, clientDataJSON: r.clientDataJSON, attestationObject: r.attestationObject,
         transports: Array.isArray(r.transports) ? r.transports : [], binding: opts.binding,
       });
@@ -161,8 +161,15 @@
   }
 
   async function register(btn, base) {
-    await create(base, nameIn(btn), false);
+    const out = await create(base, nameIn(btn), false, btn.getAttribute('data-passkey-next'));
     toast(say('auth.passkey_added', 'Passkey added'), 'success');
+    // The passkey finished a sign-in that waited for one: go where the
+    // server says, and forget the screens drawn signed out.
+    if (out && typeof out.redirect === 'string') {
+      if (typeof NS.invalidate === 'function') NS.invalidate('*');
+      if (typeof NS.navigate === 'function') NS.navigate(out.redirect, { force: true });
+      return;
+    }
     refresh();
   }
 

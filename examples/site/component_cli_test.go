@@ -9,6 +9,7 @@ import (
 )
 
 func TestComponentCLISection(t *testing.T) {
+	t.Parallel()
 	if got := len(componentstarter.Slugs()); got != len(gallery.Catalog) {
 		t.Fatalf("got %d starters for %d gallery pages", got, len(gallery.Catalog))
 	}

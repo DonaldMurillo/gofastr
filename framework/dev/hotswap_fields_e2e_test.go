@@ -11,6 +11,7 @@ import (
 
 // A field that took over another's name is that other one.
 func TestHotSwapKeepsTextUnderItsName(t *testing.T) {
+	t.Parallel()
 	const values = `[...document.querySelectorAll('#zone input')].map((x) => x.name + '=' + x.value).join()`
 	form := replacer(`<form>%</form>`)
 	phone := replacer(`<input name="%" placeholder="Phone">`)
@@ -27,6 +28,7 @@ func TestHotSwapKeepsTextUnderItsName(t *testing.T) {
 
 // What a field is for may stand in its own name, or in the fields beside it.
 func TestHotSwapReloadsForTextThatMeantAnother(t *testing.T) {
+	t.Parallel()
 	form := replacer(`<form>%</form>`)
 	who := func(chosen string) string {
 		return `<select name="to">` + repeated(func(v string) string {
@@ -69,6 +71,7 @@ func TestHotSwapReloadsForTextThatMeantAnother(t *testing.T) {
 
 // Every render may draw anew an attribute of what a field stands in.
 func TestHotSwapKeepsTextInABoxThatEveryRenderDraws(t *testing.T) {
+	t.Parallel()
 	devEnv(t)
 	for _, attr := range []string{"data-render", "id"} {
 		t.Run(attr, func(t *testing.T) {
@@ -92,6 +95,7 @@ func TestHotSwapKeepsTextInABoxThatEveryRenderDraws(t *testing.T) {
 
 // What a script changed, in a region that polls or beside what it took out.
 func TestHotSwapReloadsForWhatAScriptPutThere(t *testing.T) {
+	t.Parallel()
 	poll := replacer(`<div id="part" data-cui-poll="60s" data-cui-poll-src="/feed">%</div>`)
 	pane := replacer(`<h3>ann</h3><form><input type="hidden" name="id" value="ann"><textarea name="reply"></textarea>%</form>`)
 	const bob = `document.querySelector('#part h3').textContent = 'bob'; document.querySelector('[name=id]').value = 'bob';`
@@ -123,6 +127,7 @@ func TestHotSwapReloadsForWhatAScriptPutThere(t *testing.T) {
 
 // An app may keep an id that it counts out in an attribute of its own.
 func TestHotSwapFollowsACountedIDInAnAttributeOfTheApp(t *testing.T) {
+	t.Parallel()
 	devEnv(t)
 	for name, attr := range map[string]string{"an id": `data-dialog="%s"`, "a selector": `data-target="#%s"`} {
 		t.Run(name, func(t *testing.T) {

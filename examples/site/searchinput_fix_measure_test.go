@@ -19,6 +19,7 @@ import (
 // (roughly the form's content width), not the ~200px unstyled inline run
 // the bug produced (form 992px, label 202px, input 181px).
 func TestSearchInputActionVariantPixels(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("chromedp")
 	}

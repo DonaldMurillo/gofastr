@@ -14,6 +14,7 @@ import (
 // until the next answer, and is not toasted as well while that line is
 // in view; a form that is only a button keeps its shape and is toasted.
 func TestRefusalNamingNoFieldStaysInTheForm(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `<form id="typed" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><textarea name="body">words</textarea><button id="save" type="submit">Save</button></form>
 <form id="far" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><button id="top" type="submit">Save</button><textarea name="body">words</textarea>`+strings.Repeat("<p>line</p>", 80)+`</form>
 <form id="low" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><div id="tall" style="height:90vh"></div><textarea name="body">words</textarea><button id="again" type="submit">Save</button></form>
@@ -55,6 +56,7 @@ func TestRefusalNamingNoFieldStaysInTheForm(t *testing.T) {
 // The error under a refused field goes once the reader has changed that
 // field, with its mark and its description; the others keep theirs.
 func TestAChangedFieldLosesItsRefusal(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST">
 <div data-hui-field><label for="a">A</label><input id="a" name="title" aria-describedby="hint"><p id="hint">Hint</p></div>
 <div data-hui-field><label for="b">B</label><input id="b" name="other" aria-invalid="true" aria-describedby="b-error"><p id="b-error" data-hui-field-error="filled">Kept</p></div>
@@ -79,6 +81,7 @@ func TestAChangedFieldLosesItsRefusal(t *testing.T) {
 // A field the browser or its own check still refuses keeps that mark as the reader types, also after a refusal
 // has loaded this module; only the server's refusal goes with the change.
 func TestAChangedFieldKeepsAnotherChecksMark(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST" novalidate>
 <div data-hui-field><label for="a">A</label><input id="a" name="title"></div>
 <div data-hui-field><label for="mail">M</label><input id="mail" name="mail" type="email"></div>
@@ -108,6 +111,7 @@ document.addEventListener('focusout', ({target: t}) => { if (t.id === 'mail') se
 // The first click on Save after a correction sends the form. The error left
 // as the mouse went down once, and the button moved out from under it.
 func TestSaveAfterACorrectionTakesOneClick(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST">
 <div data-hui-field><label for="a">A</label><input id="a" name="title"></div>
 <button id="save" type="submit">Save</button></form>`, "title")
@@ -124,6 +128,7 @@ func TestSaveAfterACorrectionTakesOneClick(t *testing.T) {
 // A notice that an earlier save went through does not stand beside the
 // refusal of the next one.
 func TestARefusalTakesTheSavedNoticeAway(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `<p id="saved" data-cui-clear-on-refusal>Saved.</p><p id="other">Stays.</p>
 <form id="f" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><textarea name="body">words</textarea><button id="save" type="submit">Save</button></form>`, "title")
 	ctx := chromedptest.Context(t)

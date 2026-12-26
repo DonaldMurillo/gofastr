@@ -19,6 +19,7 @@ import (
 //
 //gofastr:test-reads examples/meridian/gofastr.yml
 func TestAppSpecOwnedFilesHaveNoGeneratedHeader(t *testing.T) {
+	t.Parallel()
 	bp, err := appspec.LoadAppSpec("../../../../examples/meridian/gofastr.yml")
 	if err != nil {
 		t.Fatalf("loadAppSpec: %v", err)

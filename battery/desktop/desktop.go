@@ -91,6 +91,9 @@ type Config struct {
 	// DeepLink, when set, makes the app answer URLs on its own scheme.
 	DeepLink *DeepLinkConfig
 
+	// OnNotificationClick, when set, picks the path a clicked notification opens ("" only shows the main window), or ok=false to do nothing; later clicks and deep links wait for it.
+	OnNotificationClick func(n Notification) (path string, ok bool)
+
 	// RememberWindows persists window frames and the main window's last path, and restores them on the next launch.
 	RememberWindows bool
 
@@ -644,11 +647,6 @@ func (b *Battery) SetTrayTitle(title string) error {
 	return b.shell.SetTrayTitle(title)
 }
 
-// Notify shows an OS notification through the shell's notifier.
-func (b *Battery) Notify(ctx context.Context, n Notification) error {
-	return b.shell.Notifier().Show(ctx, n)
-}
-
 // Register adds a capability; it errors after Run froze the registry or on a duplicate name.
 func (b *Battery) Register(cap Capability) error {
 	origin, _ := callerSite(2)
@@ -722,42 +720,25 @@ const runTimeout = 30 * time.Second
 
 // Run starts the App on loopback, opens the window and blocks until it closes; call it instead of app.Start.
 func (b *Battery) Run(app *framework.App) error {
-	b.initMu.Lock()
-	initialized := b.initialized
-	hostMissing := b.host == nil
-	b.initMu.Unlock()
-
-	if got, err := framework.GetAs[*Battery](app.Batteries, "desktop"); err != nil || got != b {
-		return errors.New("desktop: Run: this battery is not registered on the App; call app.RegisterBattery(desktop.New(...)) before Run, or the App never runs the battery's Init")
+	if err := b.checkRunnable(app); err != nil {
+		return err
 	}
-	if initialized && hostMissing {
-		return errors.New("desktop: Run: Init found no *uihost.UIHost; mount one (app.Mount(uihost.New(site))) before app.RegisterBattery(desktop.New(...))")
-	}
-
 	if os.Getenv(ManifestEnv) == "1" {
 		return b.runManifestMode(app, os.Stdout)
 	}
 	if update.AwaitPredecessor() {
 		b.logger.Info("desktop: started after an update; the previous instance has exited")
 	}
-	if builtDeepLinkScheme != "" {
-		if activator, ok := b.shell.(interface {
-			PrepareLaunch(appID, appName, scheme string) (handled bool, startupURLs []string, err error)
-		}); ok {
-			handled, startupURLs, err := activator.PrepareLaunch(b.cfg.ID, b.windowTitle(), builtDeepLinkScheme)
-			if err != nil {
-				return fmt.Errorf("desktop: prepare native launch: %w", err)
-			}
-			if handled {
-				return nil
-			}
-			if launch, ok := b.shell.(interface{ ReleaseLaunch() }); ok {
-				defer launch.ReleaseLaunch()
-			}
-			for _, rawURL := range startupURLs {
-				b.handleDeepLink(rawURL)
-			}
-		}
+	handled, startupURLs, releaseLaunch, err := b.prepareLaunch()
+	if err != nil {
+		return err
+	}
+	if handled {
+		return nil
+	}
+	defer releaseLaunch() // before the links: the app's OnDeepLink may panic
+	for _, rawURL := range startupURLs {
+		b.handleDeepLink(rawURL)
 	}
 
 	listenAddr, profile, err := b.prepareProfile()
@@ -777,27 +758,9 @@ func (b *Battery) Run(app *framework.App) error {
 	if !b.cfg.KeepIsolation {
 		os.Setenv(isolation.EnvIsolation, "off")
 	}
-	startErr := make(chan error, 1)
-	go func() { startErr <- app.Start(listenAddr) }()
-
-	var addr string
-	select {
-	case a := <-b.readyCh:
-		addr = a
-	case err := <-startErr:
-		b.shell.Quit()
-		return fmt.Errorf("desktop: app failed to start: %w", err)
-	case <-time.After(runTimeout):
-		b.shell.Quit()
-		shutdownErr := b.shutdownApp()
-		return fmt.Errorf("desktop: app did not report ready within %s (start error: %v)", runTimeout, shutdownErr)
-	}
-
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil || host != "127.0.0.1" {
-		b.shell.Quit()
-		b.shutdownApp()
-		return fmt.Errorf("desktop: app bound a non-loopback address %q; the desktop host requires 127.0.0.1", addr)
+	addr, startErr, err := b.startServer(app, listenAddr)
+	if err != nil {
+		return err
 	}
 	if profile != nil {
 		if err := profile.CommitProfile(addr); err != nil {
@@ -811,9 +774,73 @@ func (b *Battery) Run(app *framework.App) error {
 	b.windowMu.Lock()
 	b.addr = addr
 	b.windowMu.Unlock()
+	return b.runWindow(startErr, "http://"+addr+enterPath+"?t="+url.QueryEscape(b.bootToken))
+}
 
-	enterURL := "http://" + addr + enterPath + "?t=" + url.QueryEscape(b.bootToken)
+func (b *Battery) checkRunnable(app *framework.App) error {
+	b.initMu.Lock()
+	initialized := b.initialized
+	hostMissing := b.host == nil
+	b.initMu.Unlock()
 
+	if got, err := framework.GetAs[*Battery](app.Batteries, "desktop"); err != nil || got != b {
+		return errors.New("desktop: Run: this battery is not registered on the App; call app.RegisterBattery(desktop.New(...)) before Run, or the App never runs the battery's Init")
+	}
+	if initialized && hostMissing {
+		return errors.New("desktop: Run: Init found no *uihost.UIHost; mount one (app.Mount(uihost.New(site))) before app.RegisterBattery(desktop.New(...))")
+	}
+	return nil
+}
+
+func (b *Battery) prepareLaunch() (handled bool, startupURLs []string, release func(), err error) {
+	release = func() {}
+	if builtDeepLinkScheme == "" {
+		return false, nil, release, nil
+	}
+	activator, ok := b.shell.(interface {
+		PrepareLaunch(appID, appName, scheme string) (handled bool, startupURLs []string, err error)
+	})
+	if !ok {
+		return false, nil, release, nil
+	}
+	handled, startupURLs, err = activator.PrepareLaunch(b.cfg.ID, b.windowTitle(), builtDeepLinkScheme)
+	if err != nil {
+		return false, nil, release, fmt.Errorf("desktop: prepare native launch: %w", err)
+	}
+	if handled {
+		return true, nil, release, nil
+	}
+	if launch, ok := b.shell.(interface{ ReleaseLaunch() }); ok {
+		release = launch.ReleaseLaunch
+	}
+	return false, startupURLs, release, nil
+}
+
+func (b *Battery) startServer(app *framework.App, listenAddr string) (addr string, startErr <-chan error, err error) {
+	started := make(chan error, 1)
+	go func() { started <- app.Start(listenAddr) }()
+
+	select {
+	case addr = <-b.readyCh:
+	case err := <-started:
+		b.shell.Quit()
+		return "", nil, fmt.Errorf("desktop: app failed to start: %w", err)
+	case <-time.After(runTimeout):
+		b.shell.Quit()
+		shutdownErr := b.shutdownApp()
+		return "", nil, fmt.Errorf("desktop: app did not report ready within %s (start error: %v)", runTimeout, shutdownErr)
+	}
+
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || host != "127.0.0.1" {
+		b.shell.Quit()
+		b.shutdownApp()
+		return "", nil, fmt.Errorf("desktop: app bound a non-loopback address %q; the desktop host requires 127.0.0.1", addr)
+	}
+	return addr, started, nil
+}
+
+func (b *Battery) runWindow(startErr <-chan error, enterURL string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	b.startUpdater(ctx)
@@ -837,7 +864,13 @@ func (b *Battery) Run(app *framework.App) error {
 		b.logger.Error("desktop: the app server stopped while the window was open; closing it", "error", err)
 		b.shell.Quit()
 	}()
-	windowCfg := WindowConfig{
+	shellErr := b.shell.Run(ctx, b.windowConfig(), func(w Window) { b.windowReady(w, enterURL) })
+	closing.Store(true)
+	return b.finishRun(shellErr, startDone)
+}
+
+func (b *Battery) windowConfig() WindowConfig {
+	cfg := WindowConfig{
 		AppID:      b.cfg.ID,
 		Title:      b.windowTitle(),
 		Width:      b.windowWidth(),
@@ -853,40 +886,44 @@ func (b *Battery) Run(app *framework.App) error {
 				b.logger.Error("desktop: opening the settings window failed", "error", err)
 			}
 		},
-		OnWindowClosed:  b.handleWindowClosed,
-		AllowNavigation: b.allowNavigation,
-		OnDeepLink:      b.handleDeepLink,
-		Frame:           b.rememberedFrame(MainWindowID),
-		SidebarWidth:    b.cfg.SidebarWidth,
-		OnWindowFocus:   b.emitWindowFocus,
-		OnWindowBlur:    b.emitWindowBlur,
-		OnAppearance:    b.emitAppearance,
+		OnWindowClosed:      b.handleWindowClosed,
+		AllowNavigation:     b.allowNavigation,
+		OnDeepLink:          b.handleDeepLink,
+		OnNotificationClick: b.handleNotificationClick,
+		Frame:               b.rememberedFrame(MainWindowID),
+		SidebarWidth:        b.cfg.SidebarWidth,
+		OnWindowFocus:       b.emitWindowFocus,
+		OnWindowBlur:        b.emitWindowBlur,
+		OnAppearance:        b.emitAppearance,
 	}
-	b.frameCallbacks(&windowCfg)
-	shellErr := b.shell.Run(ctx, windowCfg, func(w Window) {
-		b.windowMu.Lock()
-		b.window = w
-		b.windows[w.ID()] = w
-		b.windowMu.Unlock()
-		if err := w.Navigate(enterURL); err != nil {
-			b.logger.Error("desktop: initial navigation failed", "error", err)
-		}
-		b.flushDeepLinks(w)
-		for _, spec := range b.cfg.Widgets {
-			if _, err := b.OpenWindow(spec); err != nil {
-				b.logger.Error("desktop: opening a configured widget window failed",
-					"path", spec.Path, "error", err)
-			}
-		}
-		if b.tray != nil {
-			if err := b.shell.SetTrayTitle(b.tray.Title); err != nil {
-				b.logger.Warn("desktop: Config.Tray is set but this host has no tray; ignoring it",
-					"host_error", err.Error())
-			}
-		}
-	})
+	b.frameCallbacks(&cfg)
+	return cfg
+}
 
-	closing.Store(true)
+func (b *Battery) windowReady(w Window, enterURL string) {
+	b.windowMu.Lock()
+	b.window = w
+	b.windows[w.ID()] = w
+	b.windowMu.Unlock()
+	if err := w.Navigate(enterURL); err != nil {
+		b.logger.Error("desktop: initial navigation failed", "error", err)
+	}
+	b.flushDeepLinks(w)
+	for _, spec := range b.cfg.Widgets {
+		if _, err := b.OpenWindow(spec); err != nil {
+			b.logger.Error("desktop: opening a configured widget window failed",
+				"path", spec.Path, "error", err)
+		}
+	}
+	if b.tray != nil {
+		if err := b.shell.SetTrayTitle(b.tray.Title); err != nil {
+			b.logger.Warn("desktop: Config.Tray is set but this host has no tray; ignoring it",
+				"host_error", err.Error())
+		}
+	}
+}
+
+func (b *Battery) finishRun(shellErr error, startDone <-chan error) error {
 	shutdownErr := b.shutdownApp()
 	var startResult error
 	select {
