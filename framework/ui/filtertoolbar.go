@@ -634,8 +634,8 @@ func filterToolbarCSS(_ style.Theme) string {
 }
 @container (min-width: 18rem) {
   [data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--compact .fui-filter-toolbar__search {
-    flex: 1 1 8rem;
-    min-inline-size: min(100%, 8rem);
+    flex: 1 1 var(--ui-filter-toolbar-compact-search-min-width, 8rem);
+    min-inline-size: min(100%, var(--ui-filter-toolbar-compact-search-min-width, 8rem));
   }
   [data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--compact .fui-filter-toolbar__actions { flex: 0 0 auto; }
   [data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--compact .fui-filter-toolbar__actions .fui-filter-toolbar__apply { flex: 0 0 auto; }
@@ -653,8 +653,8 @@ func filterToolbarCSS(_ style.Theme) string {
    keeping a 9.5rem readable floor on the search input so trailing Tools
    wrap onto a second row instead of crushing the input to a few letters. */
 [data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--dropdown.fui-filter-toolbar--compact .fui-filter-toolbar__search {
-  flex: 1 1 9.5rem;
-  min-inline-size: min(100%, 9.5rem);
+  flex: 1 1 var(--ui-filter-toolbar-dropdown-search-min-width, 9.5rem);
+  min-inline-size: min(100%, var(--ui-filter-toolbar-dropdown-search-min-width, 9.5rem));
 }
 [data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__filters,
 [data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__tools {
