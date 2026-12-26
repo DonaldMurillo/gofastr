@@ -1,14 +1,6 @@
 # Functions over the cognitive-complexity threshold, read by scripts/gocognit.sh.
 # One line per function: "<score> <file> <function>". A score may only go
 # down; see primitives/tools/gocognit/primitive.yml before adding a line.
-25 battery/admin/dashboard_create_security_test.go TestDashboardHonorsCreateGate
-40 battery/admin/jobs_recovery_security_test.go TestBulkLeaseRetriesAreDelayed
-30 battery/admin/queue_test.go TestRedisQueueJobsPageCountsOnlyWithLLEN
-20 battery/admin/r12_regression_test.go TestReadOnlyViewGetsNoAdminWrites
-31 battery/admin/r12_regression_test.go TestReplayOfAJobThatIsNotFailedDoesNothing
-18 battery/admin/rbac_test.go TestAssignAndGrantChangesHonorDeciderDeny
-23 battery/admin/rbac_test.go TestWildcardRoleChangesRequireDeciderAllow
-29 battery/admin/rbac_text_security_test.go TestRBACRefusesUnstorableNames
 37 battery/admin/readhook_parity_security_test.go TestReadHookParityAdmin
 16 battery/auth/account_claim.go (*AuthManager).claimAccount
 27 battery/auth/apitoken_middleware.go TokenMiddleware
@@ -310,12 +302,10 @@
 45 cmd/gofastr/agents_snippets_test.go TestAgentsMDSnippetsReferenceRealSymbols
 22 cmd/gofastr/agents_snippets_test.go extractStructLiteralFields
 41 cmd/gofastr/agents_snippets_test.go loadPackageAPI
-19 cmd/gofastr/appspec_phrases_test.go inlinePhrases
 50 cmd/gofastr/appspec_test.go TestAppSpecCLIGeneratesEntireWorkingAppE2E
 24 cmd/gofastr/dev_appspec_e2e_test.go TestE2E_DevLoop_AppSpecApp
 32 cmd/gofastr/dev_live_test.go TestLivereloadFullLifecycle
 30 cmd/gofastr/examples_appspec_test.go exerciseGeneratedApp
-19 cmd/gofastr/init_windows_regression_test.go TestInitFreshDirectory
 17 cmd/gofastr/internal/agentscmd/agents_args_test.go TestAgentsVerbsRefuseFlagsAndExtraArgs
 19 cmd/gofastr/internal/appgen/a11y_blocks.go (*a11yMapper).node
 24 cmd/gofastr/internal/appgen/a11y_blocks.go (*a11yMapper).siblings
@@ -501,8 +491,6 @@
 52 cmd/gofastr/lms_lessons_security_test.go TestLmsLessonsRedCreateGated
 47 cmd/gofastr/lms_records_security_test.go TestLmsGatesStudentRecords
 23 cmd/gofastr/mcp_appspec_e2e_test.go TestE2E_MCP_AppSpecApp
-16 cmd/gofastr/migrate_generate_test.go TestMigrateGenerate_EndToEnd
-21 cmd/gofastr/provenance_test.go TestGeneratedAppFilesAreMarked
 30 cmd/gofastr/read_scope_appspec_test.go TestExampleReadScopeBoots
 16 cmd/gofastr/readme_quickstart_test.go TestReadmeGoQuickstartRuns
 51 cmd/gofastr/release_gate_test.go TestActionsArePinnedBySHA
@@ -512,8 +500,6 @@
 28 cmd/gofastr/release_gate_test.go TestNarrowedVetPassesCompareWithTheFullPass
 16 cmd/gofastr/release_gate_test.go TestReleaseGate
 16 cmd/gofastr/release_gate_test.go ciBlockingCheckNames
-41 cmd/gofastr/scaffold_gate_test.go TestInitScaffoldBootsSecureByDefault
-28 cmd/gofastr/sidebar_context_gate_test.go TestGeneratedSidebarIsResolvedPerRequest
 17 cmd/kiln/acp_watcher_test.go TestWatcherSkipsACPMessages
 17 cmd/kiln/adapters_test.go TestDashPromptIsNotAFlag
 19 cmd/kiln/adapters_test.go TestResolveAdapter
@@ -547,33 +533,21 @@
 28 codegen/source.go LoadSource
 85 core-ui/app/app.go (*App).renderScreenPageIDs
 29 core-ui/app/app.go (*App).renderScreenPartial
-23 core-ui/app/catchall_empty_security_test.go TestCatchAllRefusesEmptyRemainder
 16 core-ui/app/fill.go (*App).resolveFills
 16 core-ui/app/fill.go exportFillsFor
 17 core-ui/app/fill.go validateFills
-31 core-ui/app/intercept_origin_test.go TestScreenInterceptOrigins
 16 core-ui/app/layout_chain.go (*Router).layoutChainFor
 23 core-ui/app/layout_chain.go renderLayoutChainFrom
 21 core-ui/app/layout_chain.go resolveChainKeys
 53 core-ui/app/layout_tree.go NewLayout
-16 core-ui/app/layout_tree_test.go TestFillErrorContainedToOutlet
-27 core-ui/app/notfound_outlet_test.go TestNotFoundOutletOutcome
 16 core-ui/app/outlet.go NewOutlet
-16 core-ui/app/policy_test.go TestRenderAlt_FactoryConcurrentAcrossScreens
 18 core-ui/app/redirect.go (*App).RedirectPattern
 19 core-ui/app/redirect.go patternsOverlap
 20 core-ui/app/region_guard.go guardRegions
 16 core-ui/app/region_guard.go runRegionGuards
-20 core-ui/app/region_guard_test.go TestBlockedDefaultUsesFillErrorPath
-36 core-ui/app/region_guard_test.go TestRegionGuardRendersAltAndBlocks
-40 core-ui/app/resolver_test.go TestResolverErrorByPhase
 19 core-ui/app/router.go (*Router).Screen
 31 core-ui/app/router.go matchDynamicRouting
 16 core-ui/app/router.go validateDynamicSegments
-20 core-ui/app/ssr_containment_security_test.go TestSSRPipelineContainsHostHookPanics
-37 core-ui/app/ssr_containment_security_test.go unnettedHookCalls
-23 core-ui/app/title_suffix_test.go TestPageTitleSuffix
-17 core-ui/app/transition_pick_test.go TestOutletMarksItsPickedTransition
 25 core-ui/check/allowscope_parity_test.go TestAllowScopeParity
 24 core-ui/check/behaviors.go RegisteredBehaviorSources
 31 core-ui/check/behaviors.go embedDirectives
