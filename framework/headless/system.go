@@ -119,8 +119,8 @@ func systemBannerKids(b Box, p SystemBannerProps, title []render.HTML) []render.
 	return kids
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_system_1() {
+	registerBuiltin(Spec{
 		Name: "SystemBanner",
 		Anatomy: []Part{PartRoot, PartIcon, PartTitle, PartText, PartActions,
 			PartDismiss, PartVisuallyHidden},

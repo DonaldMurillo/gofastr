@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/framework/event"
@@ -69,11 +70,13 @@ func (o *Outbox) declaredSnapshot() []consumerEntry {
 
 func (o *Outbox) declaredPairs() []consumerEntry {
 	out := o.declaredSnapshot()
-	slices.SortFunc(out, func(a, b consumerEntry) int {
-		if c := strings.Compare(a.eventType, b.eventType); c != 0 {
-			return c
-		}
-		return strings.Compare(a.name, b.name)
+	sort.Slice(out, func(i, j int) bool {
+		return (func(a, b consumerEntry) int {
+			if c := strings.Compare(a.eventType, b.eventType); c != 0 {
+				return c
+			}
+			return strings.Compare(a.name, b.name)
+		})(out[i], out[j]) < 0
 	})
 	return out
 }

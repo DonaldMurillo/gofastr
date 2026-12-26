@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -51,7 +52,9 @@ func (e Entry) CopyTo(dst io.Writer) (int64, error) {
 // them sorted, with manifest.json appended last.
 func WithManifest(m Manifest, entries []Entry) ([]Entry, error) {
 	entries = slices.Clone(entries)
-	slices.SortFunc(entries, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
+	sort.Slice(entries, func(i, j int) bool {
+		return (func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })(entries[i], entries[j]) < 0
+	})
 	m.Files = nil
 	for _, entry := range entries {
 		h := sha256.New()
@@ -95,7 +98,9 @@ func WriteArchive(dst io.Writer, root string, entries []Entry) error {
 // checkEntries also sorts entries by name.
 func checkEntries(entries []Entry) ([]Entry, error) {
 	entries = slices.Clone(entries)
-	slices.SortFunc(entries, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
+	sort.Slice(entries, func(i, j int) bool {
+		return (func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })(entries[i], entries[j]) < 0
+	})
 	previous := ""
 	for _, entry := range entries {
 		if !fs.ValidPath(entry.Name) || strings.ContainsAny(entry.Name, "\\\x00") || path.Clean(entry.Name) != entry.Name || entry.Name == "." || entry.Name == previous {

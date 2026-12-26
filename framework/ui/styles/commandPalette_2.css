@@ -1,0 +1,189 @@
+;
+  border: none;
+  background: transparent;
+  padding: 0;
+  min-block-size: var(--spacing-touch-target, 44px);
+  inline-size: 100%;
+  box-sizing: border-box;
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__input:focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__listbox {
+  position: static;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  /* The only scrolling region: takes whatever space the panel has
+     left. overflow-y: auto does double duty — it scrolls AND, per
+     flexbox §4.5, zeroes the item's automatic minimum size, so the
+     list shrinks into the remaining space instead of pushing the form
+     or footer out of the dialog. (The combobox wrapper above needs its
+     explicit min-block-size: 0 because its overflow is visible.) */
+  flex: 1 1 auto;
+  overflow-y: auto;
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__listbox {
+  list-style: none;
+  padding: var(--spacing-sm, 4px);
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__empty {
+  margin: 0;
+  padding: var(--spacing-lg, 16px) var(--spacing-md, 8px);
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text-muted, #52525B);
+  text-align: center;
+  cursor: default;
+  user-select: none;
+  flex: 1 1 auto;
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__empty[hidden] {
+  display: none;
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__option[hidden] {
+  /* Out-specifies the option rule below, which would otherwise paint
+     the rows a static list filtered away. */
+  display: none;
+}
+:where([data-cui-comp="ui-cmd-palette"]) .fui-cmd-palette__option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-md, 8px);
+  padding: calc(var(--spacing-sm, 4px) * 2) var(--spacing-md, 8px);
+  border-radius: var(--radii-sm, 6px);
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text, #09090B);
+  cursor: pointer;
+  user-select: none;
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__option.is-active {
+  background: var(--color-surface-soft, #F4F4F5);
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__option[aria-disabled="true"] {
+  color: var(--color-text-muted, #52525B);
+  cursor: default;
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__option > span:not(:first-child) {
+  /* The Meta text: a kind or a path, quiet beside the label. */
+  color: var(--color-text-muted, #52525B);
+  font-size: var(--text-xs, 0.75rem);
+  flex: 0 0 auto;
+}
+/* Search result rows (Search): the page's title and group on the
+   first line, the matching text under them, hits marked; a section's
+   row hangs from its page's on a rule. */
+:where([data-cui-comp="ui-cmd-palette"]) .fui-cmd-palette__option--result {
+  flex-wrap: wrap;
+  row-gap: var(--spacing-xs, 2px);
+  /* A result fades in as it arrives. The client keeps the row of a
+     result that stays put across keystrokes, so only new ones play. */
+  animation: fui-cmd-palette-row-in var(--duration-fast, 150ms) var(--easing-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+@keyframes fui-cmd-palette-row-in {
+  from { opacity: 0; transform: translateY(2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where([data-cui-comp="ui-cmd-palette"]) .fui-cmd-palette__option--result { animation: none; }
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__option > .fui-cmd-palette__option-excerpt:not(:first-child) {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+  line-height: var(--leading-snug, 1.4);
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__option-excerpt mark {
+  background: transparent;
+  color: var(--color-text, #09090B);
+  font-weight: var(--font-weight-medium);
+}
+/* The last result row opens the search page for the query: a link
+   out of the list, set apart from the results above it. */
+:where([data-cui-comp="ui-cmd-palette"]) .fui-cmd-palette__option--all {
+  margin-block-start: var(--spacing-xs, 2px);
+  border-block-start: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+  color: var(--color-primary);
+  font-weight: var(--font-weight-medium);
+}
+:where([data-cui-comp="ui-cmd-palette"]) .fui-cmd-palette__option--section {
+  margin-inline-start: var(--spacing-lg, 16px);
+  border-inline-start: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+@media (pointer: coarse) {
+  :where([data-cui-comp="ui-cmd-palette"]) .fui-cmd-palette__option {
+    min-block-size: var(--spacing-touch-target, 44px);
+    align-items: center;
+  }
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md, 8px);
+  padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
+  border-top: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+  background: var(--color-surface-soft, #F4F4F5);
+  flex: 0 0 auto;
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* WCAG 2.5.5 — the dismiss X needs the 44px tap floor; negative
+     block margins cancel the footer's --spacing-sm padding so the
+     visual footer stays one row tall (same trick as Banner dismiss). */
+  min-block-size: var(--spacing-touch-target, 44px);
+  min-inline-size: var(--spacing-touch-target, 44px);
+  margin-block: calc(-1 * var(--spacing-sm, 4px));
+  background: transparent;
+  border: 0;
+  color: var(--color-text-muted, #52525B);
+  cursor: pointer;
+  border-radius: var(--radii-sm, 6px);
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__close:hover {
+  background: var(--color-surface-soft, #f4f4f5);
+  color: var(--color-text, #09090B);
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__close:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__hints {
+  display: inline-flex;
+  gap: var(--spacing-md, 8px);
+  font-size: var(--text-xs, 0.75rem);
+  color: var(--color-text-muted, #52525B);
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm, 4px);
+}
+[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__kbd {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  padding: 1px calc(var(--spacing-sm, 4px) * 1.5);
+  border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+  border-bottom-width: var(--stroke-thick, 2px);
+  border-radius: var(--radii-sm, 6px);
+  background: var(--color-surface, #fff);
+  font-size: var(--text-xs, 0.75rem);
+}
+/* A touch screen has no arrow keys or Esc to hint at: the footer keeps
+   only its close button. */
+@media (hover: none) and (pointer: coarse) {
+  [data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__hints { display: none; }
+}
+@media (max-width: 540px) {
+  /* Full-screen sheet, bounded to exactly the dynamic viewport: the
+     wrapper's --spacing-lg padding is cancelled by centering overflow
+     (the 100vw/100dvh panel spans the padding box edge to edge), and
+     the list takes every remaining pixel and scrolls inside. */
+  [data-cui-comp="ui-cmd-palette"] { inline-size: 100vw; block-size: 100dvh; min-block-size: 100dvh; max-block-size: 100dvh; border-radius: 0; }
+}

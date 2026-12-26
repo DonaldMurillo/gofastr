@@ -90,18 +90,14 @@ func sharedSecurityRules(src lintSource) []contracts.Diagnostic {
 	return out
 }
 
-// GOFASTR1401: SQL built by concatenation.
-
 var (
 	sqlVerb            = `(?:SELECT\s|INSERT\s+(?:(?:OR\s+\w+|IGNORE)\s+)?INTO\s|UPDATE\s|DELETE\s+FROM\s)`
 	reSQLConcatLiteral = regexp.MustCompile(`(?i)"[^"]*\b` + sqlVerb + `[^"]*"\s*\+\s*\w+`)
 	reSQLSprintf       = regexp.MustCompile(`(?i)fmt\.S?(?:print|printf)\(\s*"[^"]*\b(?:` + sqlVerb + `|WHERE\s|HAVING\s)[^"]*%[sv]`)
 	reSQLBuilderConcat = regexp.MustCompile(`\.(?:Where|Having|OrderBy|GroupBy)\(\s*"[^"]*"\s*\+\s*\w+`)
-	// A value inside SQL quotes; an escaped %%s is a literal, not a directive.
-	reSQLQuotedInterp = regexp.MustCompile(`'"\s*\+\s*\w+|'%[sv]|(?:^|[^%])%[sv]'`)
+	reSQLQuotedInterp  = regexp.MustCompile(`'"\s*\+\s*\w+|'%[sv]|(?:^|[^%])%[sv]'`)
 )
 
-// taintMarkers advertise request-derived data; an unquoted interpolation without one is a dynamic identifier and stays quiet.
 var taintMarkers = []string{
 	"userinput", "user_input", "request.", "req.", "form.",
 	"params", "queryparam", "query_param", "filtervalue",
@@ -157,7 +153,6 @@ var sqlCallNames = map[string]bool{
 
 var reSQLVerbText = regexp.MustCompile(`(?i)\b` + sqlVerb)
 
-// ruleSQLConcatAST covers what the line scan cannot see: raw-string literals and concatenations split across lines.
 func ruleSQLConcatAST(src lintSource, already []contracts.Diagnostic, waivers []sourceSpan) []contracts.Diagnostic {
 	seen := map[int]bool{}
 	for _, d := range already {
@@ -222,7 +217,6 @@ func ruleSQLConcatAST(src lintSource, already []contracts.Diagnostic, waivers []
 	return out
 }
 
-// sqlConcatText renders e with each non-literal operand as %s; ok is false when e is no string concatenation.
 func sqlConcatText(e ast.Expr) (string, bool) {
 	var sb strings.Builder
 	lit, concat := false, false
@@ -254,8 +248,6 @@ func sqlConcatText(e ast.Expr) (string, bool) {
 	return sb.String(), lit && concat
 }
 
-// GOFASTR1403: render.HTML on a concatenation.
-
 var reRenderHTMLConcat = regexp.MustCompile(`render\.HTML\([^)]*\+[^)]*\)`)
 
 func ruleHTMLConcat(src lintSource) []contracts.Diagnostic {
@@ -276,7 +268,6 @@ func ruleHTMLConcat(src lintSource) []contracts.Diagnostic {
 	return out
 }
 
-// ruleHTMLBuiltAST covers Sprintf/Sprint/Join builds, split or call-led concatenations and locals assigned such a build.
 func ruleHTMLBuiltAST(src lintSource, already []contracts.Diagnostic) []contracts.Diagnostic {
 	seen := map[int]bool{}
 	for _, d := range already {
@@ -344,8 +335,6 @@ func localAssignments(body *ast.BlockStmt) map[string][]ast.Expr {
 	return locals
 }
 
-// isOSStdin reports whether v reads os's Stdin under any import
-// spelling: the package name, an alias, or a suffixed path.
 func isOSStdin(v *ast.SelectorExpr, aliases map[string]string) bool {
 	if v.Sel == nil || v.Sel.Name != "Stdin" {
 		return false
@@ -368,7 +357,6 @@ func unparen(e ast.Expr) ast.Expr {
 	}
 }
 
-// htmlBuild names how e builds a string around a non-literal value, or "".
 func htmlBuild(e ast.Expr, aliases map[string]string) string {
 	e = unparen(e)
 	if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == token.ADD {
@@ -416,8 +404,6 @@ func constantString(e ast.Expr) bool {
 	return false
 }
 
-// GOFASTR1402: POST form without a CSRF input.
-
 var (
 	reFormPOST   = regexp.MustCompile(`(?i)<form\b[^>]*method=["']?POST["']?`)
 	reCSRFCall   = regexp.MustCompile(`\bCSRFInputFromCtx\s*\(`)
@@ -452,8 +438,6 @@ func ruleFormCSRF(src lintSource) []contracts.Diagnostic {
 	}
 	return out
 }
-
-// GOFASTR1404: http.Cookie without security attributes.
 
 func ruleInsecureCookie(p *contracts.Pass, src lintSource) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
@@ -528,7 +512,6 @@ func deletesCookie(fields map[string]*ast.KeyValueExpr) bool {
 	return isLit && value == "" && isUnary && unary.Op == token.SUB
 }
 
-// cookieFix sets an attribute written as false in place and adds the absent ones before the closing brace; Apply gofmts the result.
 func cookieFix(p *contracts.Pass, rel string, lit *ast.CompositeLit, fields map[string]*ast.KeyValueExpr, missing []string, alias string) *contracts.SuggestedFix {
 	src, ok := p.Source(rel)
 	if !ok || !lit.Rbrace.IsValid() {
@@ -581,15 +564,12 @@ func cookieTailEdit(p *contracts.Pass, rel string, src []byte, lit *ast.Composit
 	}
 }
 
-// GOFASTR1405: secret assigned from a literal.
-
 var reSecretName = regexp.MustCompile(`(?i)(secret|password|passwd|api_?key|apikey|token|private_?key|credential|client_?secret)`)
 
 var secretPrefixes = []string{"sk_live_", "sk-live-", "sk-ant-", "ghp_", "gho_", "AKIA", "xoxb-", "xoxp-", "AIza"}
 
 var reIdentifierish = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$`)
 
-// looksLikeCredential is the entropy gate: long, and three character classes with a digit.
 func looksLikeCredential(v string) bool {
 	if len(v) < 16 {
 		return false
@@ -679,8 +659,6 @@ func ruleHardcodedSecret(p *contracts.Pass, src lintSource) []contracts.Diagnost
 	})
 	return out
 }
-
-// GOFASTR1406: X-Forwarded-Proto used as a scheme without an enum check.
 
 func ruleForwardedProto(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
@@ -820,7 +798,6 @@ func assignedIdents(body ast.Node, call *ast.CallExpr) map[string]bool {
 	return holders
 }
 
-// reflectedScheme reports whether the header value reaches output as a scheme.
 func reflectedScheme(body ast.Node, call *ast.CallExpr, holders map[string]bool) bool {
 	touches := func(e ast.Expr) bool { return exprTouches(e, call, holders) }
 	reflected := false
@@ -927,8 +904,6 @@ func exprTouches(e ast.Expr, call *ast.CallExpr, holders map[string]bool) bool {
 	}
 	return false
 }
-
-// GOFASTR1407: raw JSON decoding of a request body or client frame outside the binder.
 
 func ruleRawJSONBody(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
 	if rel == "core/handler" || strings.HasPrefix(rel, "core/handler/") {
@@ -1056,7 +1031,6 @@ const (
 	taintFrame
 )
 
-// rawJSONPkg is the package-wide taint context for one directory, computed once per pass.
 type rawJSONPkg struct {
 	files        map[string]*ast.File
 	aliases      map[string]map[string]string
@@ -1065,7 +1039,6 @@ type rawJSONPkg struct {
 	fields       map[string]taintKind
 	structFields map[string]map[string]bool
 	methodRecv   map[string][]string
-	// sourceFields hold a client-controlled source directly; only they feed methodResultTaint.
 	sourceFields map[string]bool
 }
 
@@ -1220,7 +1193,6 @@ func packageCallTargets(pkg *rawJSONPkg) map[string][]*ast.FuncDecl {
 	return targets
 }
 
-// taintFromBody returns the locals holding client-controlled bytes, to a fixpoint.
 func taintFromBody(body ast.Node, reqs map[string]bool, helpers map[string]bool, seeds map[string]taintKind, fields map[string]taintKind, aliases map[string]string, pkg *rawJSONPkg) map[string]taintKind {
 	var assigns []*ast.AssignStmt
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -1567,7 +1539,6 @@ func helperCallTainted(call *ast.CallExpr, tainted map[string]taintKind, reqs ma
 	return 0
 }
 
-// readerWrapper names the calls whose result is the same client bytes as their argument or receiver.
 var readerWrapper = map[string]bool{
 	"ReadAll":        true,
 	"MaxBytesReader": true,
@@ -1622,7 +1593,6 @@ func frameReadKind(call *ast.CallExpr, aliases map[string]string) taintKind {
 	return 0
 }
 
-// isKeyWalk reports whether this decoder only walks top-level keys (Token/More, Decode into json.RawMessage).
 func isKeyWalk(body ast.Node, call *ast.CallExpr, aliases map[string]string) bool {
 	decoders := map[string]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -1759,8 +1729,6 @@ func exprFromRequestBody(e ast.Expr, tainted map[string]taintKind, reqs map[stri
 	}
 	return 0
 }
-
-// GOFASTR1601: discarded Exec result.
 
 var reIgnoredExec = regexp.MustCompile(`(?:^|[\s;{])_,\s*_\s*=\s*\S+\.Exec(?:Context)?\b`)
 

@@ -106,8 +106,8 @@ func fragmentHref(id string) string {
 	return u.String()
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_rail_1() {
+	registerBuiltin(Spec{
 		Name:    "Rail",
 		Anatomy: []Part{PartRoot, PartLabel, PartRailList, PartRailItem, PartRailLink, PartRailEyebrow, PartRailCount},
 		Hooks:   []string{"data-hui-rail", "data-hui-rail-observe", "data-hui-rail-target"},

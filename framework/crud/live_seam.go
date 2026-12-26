@@ -23,6 +23,9 @@ func (ch *CrudHandler) stageChange(ctx context.Context, eventType string, record
 	if ch.changes == nil || ch.Entity == nil {
 		return
 	}
+	if a, ok := ch.changes.(interface{ Active() bool }); ok && !a.Active() {
+		return
+	}
 	row, ok := record.(map[string]any)
 	if !ok {
 		return

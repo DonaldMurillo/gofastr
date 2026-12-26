@@ -38,8 +38,8 @@ func Stack(p StackProps, s Classes, children ...render.HTML) render.HTML {
 	return b.El(orDefault(p.Tag, "div"), PartRoot, own, children...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_layout_1() {
+	registerBuiltin(Spec{
 		Name: "Stack",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Stack(StackProps{Gap: "lg", Parts: parts}, s, render.HTML("<p>One.</p>"))
@@ -93,8 +93,8 @@ func Cluster(p ClusterProps, s Classes, children ...render.HTML) render.HTML {
 	return b.El(orDefault(p.Tag, "div"), PartRoot, own, children...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_layout_2() {
+	registerBuiltin(Spec{
 		Name: "Cluster",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Cluster(ClusterProps{Gap: "sm", Parts: parts}, s, render.HTML("<p>One.</p>"))
@@ -147,8 +147,8 @@ func Grid(p GridProps, s Classes, children ...render.HTML) render.HTML {
 	return b.El(orDefault(p.Tag, "div"), PartRoot, own, children...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_layout_3() {
+	registerBuiltin(Spec{
 		Name: "Grid",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Grid(GridProps{Gap: "lg", Parts: parts}, s, render.HTML("<p>One.</p>"))
@@ -187,8 +187,8 @@ func Container(p ContainerProps, s Classes, children ...render.HTML) render.HTML
 	return b.El(orDefault(p.Tag, "div"), PartRoot, own, children...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_layout_4() {
+	registerBuiltin(Spec{
 		Name: "Container",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Container(ContainerProps{Size: "sm", Parts: parts}, s, render.HTML("<p>One.</p>"))
@@ -347,8 +347,8 @@ func Divider(p DividerProps, s Classes) render.HTML {
 		b.El("span", PartDividerLine, Internal(Attrs(map[string]string{"aria-hidden": "true"})), render.HTML("")),
 	)
 }
-func init() {
-	Register(Spec{
+func registerSpec_layout_5() {
+	registerBuiltin(Spec{
 		Name: "Divider",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Divider(DividerProps{Label: "or", Parts: parts}, s)
@@ -386,8 +386,8 @@ func mods(own html.Attrs, s Classes, pairs ...string) {
 	}
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_layout_6() {
+	registerBuiltin(Spec{
 		Name: "Section",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Section(SectionProps{Title: "Volumes", Parts: parts}, s, render.HTML("<p>Two.</p>"))
@@ -459,8 +459,8 @@ func Spacer(p SpacerProps, s Classes) render.HTML {
 	return El("span", s, PartRoot, own)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_layout_7() {
+	registerBuiltin(Spec{
 		Name:    "Spacer",
 		Anatomy: []Part{PartRoot},
 		Hooks:   []string{"data-hui-grow"},

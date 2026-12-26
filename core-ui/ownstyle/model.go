@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -320,11 +321,13 @@ func (b *modelBuilder) finish() {
 			}
 		}
 	}
-	slices.SortStableFunc(b.diags, func(a, b Diagnostic) int {
-		if a.Line != b.Line {
-			return a.Line - b.Line
-		}
-		return a.Col - b.Col
+	sort.SliceStable(b.diags, func(i, j int) bool {
+		return (func(a, b Diagnostic) int {
+			if a.Line != b.Line {
+				return a.Line - b.Line
+			}
+			return a.Col - b.Col
+		})(b.diags[i], b.diags[j]) < 0
 	})
 }
 

@@ -18,16 +18,26 @@ import (
 )
 
 // httpHost is the built-in HTTP host behind Start and Serve.
+// It deliberately holds no *App field so converting *httpHost to the Host
+// interface does not mark *App as UsedInIface in binaries that link reflect
+// MethodByName (e.g. via text/template or battery/email).
 type httpHost struct {
-	app     *App
 	addr    string
 	network string
 	ln      net.Listener
 	srv     *http.Server // guarded by app.serverMu
+	stopFn  func(context.Context) error
 }
 
-func (h *httpHost) preflight() error {
-	a := h.app
+func (a *App) newHTTPHost(addr string, ln net.Listener) *httpHost {
+	h := &httpHost{addr: addr, ln: ln}
+	h.stopFn = func(ctx context.Context) error {
+		return h.stop(a, ctx)
+	}
+	return h
+}
+
+func (h *httpHost) preflight(a *App) error {
 	if err := a.checkRequestWriteTimeouts(); err != nil {
 		return err
 	}
@@ -55,13 +65,13 @@ func (h *httpHost) preflight() error {
 	return a.resolveListenAddr(&h.addr)
 }
 
-func (h *httpHost) prepare() {
-	h.app.guardDevMCPBind(listenAddrFor(h.addr), h.network)
-	h.app.guardDevLiveReloadBind(listenAddrFor(h.addr), h.network)
+func (h *httpHost) prepare(a *App) {
+	a.guardDevMCPBind(listenAddrFor(h.addr), h.network)
+	a.guardDevLiveReloadBind(listenAddrFor(h.addr), h.network)
 }
 
 func (h *httpHost) Run(_ context.Context, s *Session) error {
-	a := h.app
+	a := s.app
 	name := a.Config.Name
 	if name == "" {
 		name = "gofastr"
@@ -70,7 +80,7 @@ func (h *httpHost) Run(_ context.Context, s *Session) error {
 	if err != nil {
 		return err
 	}
-	ln, stopped := h.claimServer(srv)
+	ln, stopped := h.claimServer(a, srv)
 	if stopped {
 		return nil
 	}
@@ -100,7 +110,7 @@ func (h *httpHost) Run(_ context.Context, s *Session) error {
 }
 
 func (h *httpHost) newServer(s *Session) (*http.Server, error) {
-	a := h.app
+	a := s.app
 	srv := &http.Server{
 		Addr:              h.addr,
 		Handler:           h.handler(s),
@@ -149,8 +159,7 @@ func setDuration(dst *time.Duration, v *time.Duration) {
 	}
 }
 
-func (h *httpHost) claimServer(srv *http.Server) (ln net.Listener, stopped bool) {
-	a := h.app
+func (h *httpHost) claimServer(a *App, srv *http.Server) (ln net.Listener, stopped bool) {
 	a.serverMu.Lock()
 	defer a.serverMu.Unlock()
 	if a.stopRequestedLocked() {
@@ -222,7 +231,7 @@ func serveListener(srv *http.Server, ln net.Listener) error {
 }
 
 func (h *httpHost) handler(s *Session) http.Handler {
-	a := h.app
+	a := s.app
 	realHandler := a.roleHandler()
 	serveHandler := realHandler
 	var setupPending atomic.Bool
@@ -262,7 +271,13 @@ func (h *httpHost) handler(s *Session) http.Handler {
 }
 
 func (h *httpHost) Stop(ctx context.Context) error {
-	a := h.app
+	if h.stopFn == nil {
+		return nil
+	}
+	return h.stopFn(ctx)
+}
+
+func (h *httpHost) stop(a *App, ctx context.Context) error {
 	a.serverMu.Lock()
 	srv, ln := h.srv, h.ln
 	a.serverMu.Unlock()

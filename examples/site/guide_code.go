@@ -1,58 +1,36 @@
 package main
 
 import (
-	"embed"
-	"go/ast"
-	"go/parser"
-	"go/token"
+	_ "embed"
+	"encoding/json"
 	"strings"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/gzembed"
 )
 
-//go:embed guide_inputs.go guide_choices.go guide_forms.go guide_layout.go guide_navigation.go guide_feedback.go guide_media.go guide_recipes.go guide_search.go guide_filters.go guide_lists.go guide_sortable.go headless_examples.go components.go component_index.go canvas_latency.go canvas_pages.go screen_canvas.go workflow.go screen_workflow.go
-var guideFiles embed.FS
+//go:generate go run ./internal/guidesgen/cmd
 
-var guideSources = sync.OnceValue(func() map[string]string {
-	entries, err := guideFiles.ReadDir(".")
-	if err != nil {
-		panic(err)
-	}
-	sources := make(map[string]string)
-	for _, entry := range entries {
-		data, err := guideFiles.ReadFile(entry.Name())
-		if err != nil {
-			panic(err)
-		}
-		files := token.NewFileSet()
-		file, err := parser.ParseFile(files, entry.Name(), data, parser.SkipObjectResolution)
-		if err != nil {
-			panic(err)
-		}
-		for _, decl := range file.Decls {
-			if name := guideDeclaration(decl); name != "" {
-				sources[name] = string(data[files.Position(decl.Pos()).Offset:files.Position(decl.End()).Offset])
-			}
-		}
-	}
-	return sources
-})
+//go:embed guide_sources.json.gz
+var guideSourcesGZ []byte
 
-func guideDeclaration(decl ast.Decl) string {
-	switch node := decl.(type) {
-	case *ast.FuncDecl:
-		return node.Name.Name
-	case *ast.GenDecl:
-		switch spec := node.Specs[0].(type) {
-		case *ast.TypeSpec:
-			return spec.Name.Name
-		case *ast.ValueSpec:
-			return spec.Names[0].Name
+var (
+	guideSourcesOnce sync.Once
+	guideSourcesVal  map[string]string
+)
+
+func guideSources() map[string]string {
+	guideSourcesOnce.Do(func() {
+		raw := gzembed.Bytes(guideSourcesGZ)
+		var out map[string]string
+		if err := json.Unmarshal(raw, &out); err != nil {
+			panic("site: decode guide_sources.json.gz: " + err.Error())
 		}
-	}
-	return ""
+		guideSourcesVal = out
+	})
+	return guideSourcesVal
 }
 
 func guideCode(names ...string) render.HTML {

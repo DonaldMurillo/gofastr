@@ -189,8 +189,8 @@ func InputGroup(p InputGroupProps, s Classes, children ...render.HTML) render.HT
 	return El("div", s, PartRoot, own, children...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_form_1() {
+	registerBuiltin(Spec{
 		Name:    "Form",
 		Anatomy: []Part{PartRoot, PartFormBody, PartFormActions},
 		Hooks:   []string{"data-hui-form-errors"},
@@ -244,7 +244,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "InputGroup",
 		Anatomy: []Part{PartRoot},
 		Cases: func(k Kit) []Case {

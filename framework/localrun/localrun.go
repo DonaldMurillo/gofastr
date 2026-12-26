@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -266,8 +267,10 @@ func sweep(root *os.Root) ([]Record, error) {
 		}
 		out = append(out, rec)
 	}
-	slices.SortStableFunc(out, func(a, b Record) int {
-		return b.Started.Compare(a.Started)
+	sort.SliceStable(out, func(i, j int) bool {
+		return (func(a, b Record) int {
+			return b.Started.Compare(a.Started)
+		})(out[i], out[j]) < 0
 	})
 	return out, nil
 }

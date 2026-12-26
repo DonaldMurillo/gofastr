@@ -175,8 +175,8 @@ func Fieldset(p FieldsetProps, s Classes, fields ...render.HTML) render.HTML {
 	return b.El("fieldset", PartRoot, own, kids...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_field_1() {
+	registerBuiltin(Spec{
 		Name: "Fieldset",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Fieldset(FieldsetProps{Legend: "Access", Parts: parts}, s)
@@ -253,8 +253,8 @@ func ConditionalField(p ConditionalFieldProps, s Classes, children ...render.HTM
 			Attrs(own)), children...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_field_2() {
+	registerBuiltin(Spec{
 		Name:    "Field",
 		Anatomy: []Part{PartRoot, PartLabel, PartHint, PartError},
 		Hooks:   []string{"data-hui-field", "data-hui-field-error"},
@@ -290,7 +290,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "FieldRow",
 		Anatomy: []Part{PartFieldRow},
 		Cases: func(k Kit) []Case {
@@ -309,7 +309,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "ConditionalField",
 		Anatomy: []Part{PartRoot},
 		Hooks:   []string{"data-hui-when", "data-hui-when-value", "data-hui-when-in"},

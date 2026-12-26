@@ -101,6 +101,9 @@ type UIHost struct {
 	standaloneOnce      sync.Once
 }
 
+// UIApp returns the underlying core-ui application served by this host.
+func (ds *UIHost) UIApp() *app.App { return ds.App }
+
 // New returns a host for application configured by opts.
 func New(application *app.App, opts ...Option) *UIHost {
 	ds := &UIHost{

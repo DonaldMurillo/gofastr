@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
@@ -218,7 +219,9 @@ func writeChecksums(root *outDir, res result) error {
 		}
 		lines = append(lines, sum+"  "+s)
 	}
-	slices.SortFunc(lines, func(a, b string) int { return strings.Compare(a[66:], b[66:]) })
+	sort.Slice(lines, func(i, j int) bool {
+		return (func(a, b string) int { return strings.Compare(a[66:], b[66:]) })(lines[i], lines[j]) < 0
+	})
 	return writeNew(root, "checksums.txt", []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 }
 

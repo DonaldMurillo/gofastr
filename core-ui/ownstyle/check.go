@@ -5,6 +5,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -83,26 +84,30 @@ func Check(file string, src string, kind Kind, tokens map[string]string) []Diagn
 	for _, bp := range breakpointsFromTokens(tokens) {
 		c.breakpoints = append(c.breakpoints, bp)
 	}
-	slices.SortStableFunc(c.breakpoints, func(a, b breakpoint) int {
-		if a.px < b.px {
-			return -1
-		}
-		if a.px > b.px {
-			return 1
-		}
-		return strings.Compare(a.name, b.name)
+	sort.SliceStable(c.breakpoints, func(i, j int) bool {
+		return (func(a, b breakpoint) int {
+			if a.px < b.px {
+				return -1
+			}
+			if a.px > b.px {
+				return 1
+			}
+			return strings.Compare(a.name, b.name)
+		})(c.breakpoints[i], c.breakpoints[j]) < 0
 	})
 	for _, r := range sheet.Rules {
 		c.walk(r, false, false)
 	}
-	slices.SortStableFunc(c.out, func(a, b Diagnostic) int {
-		if a.Line != b.Line {
-			return a.Line - b.Line
-		}
-		if a.Col != b.Col {
-			return a.Col - b.Col
-		}
-		return strings.Compare(a.Rule, b.Rule)
+	sort.SliceStable(c.out, func(i, j int) bool {
+		return (func(a, b Diagnostic) int {
+			if a.Line != b.Line {
+				return a.Line - b.Line
+			}
+			if a.Col != b.Col {
+				return a.Col - b.Col
+			}
+			return strings.Compare(a.Rule, b.Rule)
+		})(c.out[i], c.out[j]) < 0
 	})
 	return c.out
 }

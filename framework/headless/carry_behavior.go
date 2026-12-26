@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed carry.js
-var carryJS string
+var carryJS = behaviorsFS.MustString("carry.js")
 
 // CarryBehaviorName is the module that keeps what other guarded forms hold when a save redraws the page.
 const CarryBehaviorName = "headless-carry"

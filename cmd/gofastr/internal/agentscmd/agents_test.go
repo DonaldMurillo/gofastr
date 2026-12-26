@@ -119,7 +119,7 @@ func TestBatteryAgentsMDIsRegistered(t *testing.T) {
 	}
 	for _, path := range onDisk {
 		if name := filepath.Base(filepath.Dir(path)); !registered[name] {
-			t.Errorf("battery/%s ships an agents.md that agentsinv.All() lacks: blank-import the battery in cmd/gofastr/internal/agentscmd/agents.go", name)
+			t.Errorf("battery/%s ships an agents.md that agentsinv.All() lacks: blank-import the battery in cmd/gofastr/internal/agentscmd/agents_imports_test.go", name)
 		}
 	}
 }

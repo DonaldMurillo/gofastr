@@ -11,7 +11,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/semcov"
-	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
 const semanticCoverageOptOut = "GOFASTR_NO_SEMANTIC_COVERAGE"
@@ -61,7 +60,7 @@ func (a *App) installSemanticCoverage(afterRoute func()) {
 		}
 		afterRoute()
 	})
-	uihost.SetObserver(func(pattern string) {
+	semcov.SetScreenObserver(func(pattern string) {
 		semcov.RecordRoute(http.MethodGet, pattern)
 		afterRoute()
 	})
