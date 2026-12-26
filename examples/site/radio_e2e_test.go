@@ -14,12 +14,12 @@ import (
 )
 
 func TestSiteRadioCtoBAndPersistenceAcrossSPA(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("chromium e2e: -short")
 	}
 	baseURL := siteE2EServer(t)
-	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	var state struct {
 		PressedBefore bool   `json:"pressedBefore"`
