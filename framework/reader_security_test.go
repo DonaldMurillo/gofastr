@@ -153,8 +153,9 @@ func readHandlersAfter(t *testing.T, app *App, user context.Context, n int) int 
 			}
 		}
 	}
-	held := 0
-	app.readHandlers.Range(func(_, _ any) bool { held++; return true })
+	app.readHandlersMu.RLock()
+	held := len(app.readHandlers)
+	app.readHandlersMu.RUnlock()
 	return held
 }
 

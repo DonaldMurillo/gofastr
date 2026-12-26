@@ -54,14 +54,12 @@ const maxPooledBody = 1 << 20
 var errWriteAfterReturn = errors.New("timeout middleware: write after the handler returned")
 
 func newTimeoutWriter(w http.ResponseWriter) *timeoutWriter {
-	tw := &timeoutWriter{
+	return &timeoutWriter{
 		w:    w,
 		h:    w.Header().Clone(),
 		body: timeoutBodies.Get().(*bytes.Buffer),
 		code: http.StatusOK,
 	}
-	tw.hijackDone = sync.NewCond(&tw.mu)
-	return tw
 }
 
 func (tw *timeoutWriter) release() {
@@ -221,7 +219,9 @@ func (tw *timeoutWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 			tw.streaming = true
 			tw.freeBodyLocked()
 		}
-		tw.hijackDone.Broadcast()
+		if tw.hijackDone != nil {
+			tw.hijackDone.Broadcast()
+		}
 		tw.mu.Unlock()
 	}()
 	conn, rw, err = http.NewResponseController(tw.w).Hijack()
@@ -300,6 +300,9 @@ func (tw *timeoutWriter) expire() bool {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
 	for tw.hijacking {
+		if tw.hijackDone == nil {
+			tw.hijackDone = sync.NewCond(&tw.mu)
+		}
 		tw.hijackDone.Wait()
 	}
 	if tw.streaming || tw.timedOut {
@@ -510,6 +513,22 @@ type timeoutRun struct {
 	finishedAt time.Time
 }
 
+var timeoutTimers sync.Pool
+
+func borrowTimeoutTimer(d time.Duration) *time.Timer {
+	if v := timeoutTimers.Get(); v != nil {
+		t := v.(*time.Timer)
+		t.Reset(d)
+		return t
+	}
+	return time.NewTimer(d)
+}
+
+func returnTimeoutTimer(t *time.Timer) {
+	t.Stop()
+	timeoutTimers.Put(t)
+}
+
 func serveWithTimeout(next http.Handler, w http.ResponseWriter, r *http.Request, effective time.Duration, rt RouteTimeout, hasRoute bool) {
 	ctx := newTimeoutCtx(r.Context())
 	defer ctx.cancel(context.Canceled)
@@ -519,8 +538,8 @@ func serveWithTimeout(next http.Handler, w http.ResponseWriter, r *http.Request,
 	defer stop()
 
 	deadline := time.Now().Add(effective)
-	timer := time.NewTimer(effective)
-	defer timer.Stop()
+	timer := borrowTimeoutTimer(effective)
+	defer returnTimeoutTimer(timer)
 
 	run := &timeoutRun{
 		w:    w,
