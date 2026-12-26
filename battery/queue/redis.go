@@ -896,9 +896,6 @@ func (q *RedisQueue) dropQueuedPromote(ctx context.Context, field, raw string, q
 	if _, ok := (*queued)[raw]; !ok {
 		return false, nil
 	}
-	if _, err := q.client.LRem(ctx, q.delayedQueue, 1, raw); err != nil {
-		return false, fmt.Errorf("reclaim: remove duplicate delayed copy: %w", err)
-	}
 	if _, err := q.releaseField(ctx, q.poppedQueue, field, raw); err != nil {
 		return false, fmt.Errorf("reclaim: drop queued promote record: %w", err)
 	}
