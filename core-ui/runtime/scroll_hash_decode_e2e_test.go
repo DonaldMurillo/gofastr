@@ -62,7 +62,7 @@ func hashDecodeSite(t *testing.T, regions string) *httptest.Server {
 // target's document offset.
 func runHashNav(t *testing.T, srv *httptest.Server, link, target string) (y, want float64) {
 	t.Helper()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
 		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
@@ -81,7 +81,7 @@ func runHashNav(t *testing.T, srv *httptest.Server, link, target string) (y, wan
 // navigator and through the envelope module; a fragment that does not
 // decode falls back to the raw id instead of throwing.
 func TestEncodedHashScrollsToTarget(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct{ name, regions string }{
 		{"core", ""},
 		{"envelope", `<aside data-cui-area="side"></aside>`},
@@ -99,7 +99,7 @@ func TestEncodedHashScrollsToTarget(t *testing.T) {
 			}
 			// No target and no decoded form: the top of the page, and
 			// no URIError thrown out of the scroll callback.
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			var y float64
 			var errs []string
 			chromedptest.MustDof(t, ctx, "chromedp",

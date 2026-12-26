@@ -15,13 +15,15 @@ review `gofastr primitives check` before committing.
 
 Before building anything a battery might ship:
 
-1. Find it: `gofastr docs --grep <term>`, then `gofastr docs <topic>`.
+1. Find it: MCP `dev_recipes` / `gofastr audit code recipes [topic]`, or `gofastr docs --grep <term>` and `gofastr docs <topic>`.
 2. For package detail, read its `agents.md`:
    `cat "$(go list -m -f '{{.Dir}}' github.com/DonaldMurillo/gofastr)/<pkg>/agents.md"`
    (`battery/queue`, `framework/ui`, `framework/headless`, …)
 3. Copy the shape from the scaffold's own files (`main.go`; in `fullstack`
    also `entities/` and `screens_auth.go`) or `gofastr new component <slug>`.
-4. Finish with `gofastr verify` and a look at desktop and phone renders.
+4. Finish with `gofastr verify`, `gofastr audit code` (or MCP `dev_verify`),
+   `gofastr audit ui --dir .` (or MCP `browser_audit_ui`) until 0 blocking
+   findings, and a look at desktop and phone renders.
 
 Run the app with `gofastr dev` only. It is the one command that sets
 `GOFASTR_DEV=1` and reloads on save. Never `go run .` for development.

@@ -1,0 +1,242 @@
+package auditcmd
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+)
+
+func TestAuditCodeHelpFlagsAndAdvisoryExitBehavior(t *testing.T) {
+	origExit := cli.OsExit
+	defer func() { cli.OsExit = origExit }()
+
+	runExit := func(args []string) (code int) {
+		cli.OsExit = func(c int) {
+			code = c
+			panic("osExit")
+		}
+		defer func() {
+			if r := recover(); r != nil && r != "osExit" {
+				panic(r)
+			}
+		}()
+		runAuditCode(args)
+		return code
+	}
+
+	if got := runExit([]string{"--help"}); got != 0 {
+		t.Fatalf("audit code --help exited %d, want 0", got)
+	}
+	if got := runExit([]string{"recipes", "--help"}); got != 0 {
+		t.Fatalf("audit code recipes --help exited %d, want 0", got)
+	}
+	if got := runExit([]string{"--bogus"}); got != 2 {
+		t.Fatalf("audit code --bogus exited %d, want 2", got)
+	}
+	if got := runExit([]string{"--promote"}); got != 2 {
+		t.Fatalf("audit code --promote without value exited %d, want 2", got)
+	}
+
+	// Build a minimal app with an advisory recipe nudge (GOFASTR2007).
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/cliapp\n\ngo 1.26\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "main.go"), []byte(`package main
+import (
+	"fmt"
+	"net/http"
+)
+func h(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprint(w, "<!doctype html><html><body>raw</body></html>")
+}
+`), 0o644)
+
+	// Default audit code exits 0 even with advisory findings.
+	if got := runExit([]string{"--dir", dir}); got != 0 {
+		t.Fatalf("default audit code on advisory-only app exited %d, want 0", got)
+	}
+	// Promoting GOFASTR2007 + --fail-on-verify turns it into a blocking failure (exit 1).
+	if got := runExit([]string{"--dir", dir, "--promote", "GOFASTR2007", "--fail-on-verify"}); got != 1 {
+		t.Fatalf("promoted GOFASTR2007 with --fail-on-verify exited %d, want 1", got)
+	}
+	// Explicit missing --model fails closed with exit 2 instead of silently falling back.
+	missingModel := filepath.Join(dir, "missing.gguf")
+	if got := runExit([]string{"--dir", dir, "--model", missingModel}); got != 2 {
+		t.Fatalf("audit code with nonexistent explicit --model exited %d, want 2", got)
+	}
+}
+
+func TestParseCodeArgsSpaceAndEqualsForms(t *testing.T) {
+	got := parseCodeArgs([]string{
+		"--dir", "/tmp/app",
+		"--promote=GOFASTR2007,GOFASTR1111",
+		"--demote", "GOFASTR1906",
+		"--fail-on-verify",
+		"--no-s1",
+		"--json",
+	})
+	if got.badFlag != "" || got.missingValue != "" {
+		t.Fatalf("unexpected parse error: bad=%q missing=%q", got.badFlag, got.missingValue)
+	}
+	if got.dir != "/tmp/app" || len(got.promote) != 2 || len(got.demote) != 1 || !got.failOnVerify || !got.noS1 || !got.jsonOut {
+		t.Fatalf("unexpected parsed code args: %+v", got)
+	}
+}
+
+func TestRunAuditCodeHook(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/hookapp\n\ngo 1.26\n"), 0o644)
+	badFile := filepath.Join(dir, "handler.go")
+	_ = os.WriteFile(badFile, []byte(`package main
+import (
+	"fmt"
+	"net/http"
+)
+func h(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprint(w, "data: hi\n\n")
+}
+`), 0o644)
+
+	// Claude/Codex PostToolUse event on edited .go file -> emits additionalContext nudge.
+	var out bytes.Buffer
+	in := strings.NewReader(`{"hook_event_name":"PostToolUse","tool_input":{"file_path":"` + filepath.ToSlash(badFile) + `"}}`)
+	runAuditCodeHook(in, &out, dir)
+	if !strings.Contains(out.String(), "GOFASTR2012") || !strings.Contains(out.String(), "realtime-polling") {
+		t.Fatalf("expected PostToolUse hook output to include GOFASTR2012 & realtime-polling recipe, got:\n%s", out.String())
+	}
+
+	// Non-Go edit -> silent.
+	out.Reset()
+	runAuditCodeHook(strings.NewReader(`{"hook_event_name":"PostToolUse","tool_input":{"file_path":"README.md"}}`), &out, dir)
+	if strings.TrimSpace(out.String()) != "" {
+		t.Fatalf("expected empty output for non-Go file edit, got: %q", out.String())
+	}
+
+	// Codex apply_patch payload in tool_input.command -> extracts edited .go path and emits nudge.
+	out.Reset()
+	codexPayload := `{"hook_event_name":"PostToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: handler.go\n@@\n+x\n*** End Patch"}}`
+	runAuditCodeHook(strings.NewReader(codexPayload), &out, dir)
+	if !strings.Contains(out.String(), "GOFASTR2012") || !strings.Contains(out.String(), "realtime-polling") {
+		t.Fatalf("expected Codex apply_patch hook output to include GOFASTR2012 & realtime-polling recipe, got:\n%s", out.String())
+	}
+
+	// Regular Bash command -> silent.
+	out.Reset()
+	runAuditCodeHook(strings.NewReader(`{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"go test ./..."}}`), &out, dir)
+	if strings.TrimSpace(out.String()) != "" {
+		t.Fatalf("expected empty output for Bash command, got: %q", out.String())
+	}
+
+	// Codex apply_patch editing only test or non-Go files -> silent.
+	out.Reset()
+	nonGoPatch := `{"hook_event_name":"PostToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: handler_test.go\n*** Add File: notes.md\n*** End Patch"}}`
+	runAuditCodeHook(strings.NewReader(nonGoPatch), &out, dir)
+	if strings.TrimSpace(out.String()) != "" {
+		t.Fatalf("expected empty output for test/non-Go apply_patch, got: %q", out.String())
+	}
+}
+
+func TestRunAuditCodeHookSymlinkAndPayloadCwd(t *testing.T) {
+	realDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(realDir, "go.mod"), []byte("module example.com/hookmod\n\ngo 1.26\n"), 0o644)
+	handlersDir := filepath.Join(realDir, "handlers")
+	subDir := filepath.Join(realDir, "sub", "nested")
+	if err := os.MkdirAll(handlersDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sseFile := filepath.Join(handlersDir, "sse.go")
+	_ = os.WriteFile(sseFile, []byte(`package handlers
+import (
+	"fmt"
+	"net/http"
+)
+func Stream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprint(w, "data: hi\n\n")
+}
+`), 0o644)
+
+	// 1. Symlinked root vs real edited file path (and symlinked file path vs real root).
+	linkDir := filepath.Join(t.TempDir(), "link-app")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	var out bytes.Buffer
+	runAuditCodeHook(strings.NewReader(`{"hook_event_name":"PostToolUse","tool_input":{"file_path":"`+filepath.ToSlash(sseFile)+`"}}`), &out, linkDir)
+	if !strings.Contains(out.String(), "GOFASTR2012") {
+		t.Fatalf("expected GOFASTR2012 across symlinked root, got:\n%s", out.String())
+	}
+
+	out.Reset()
+	linkFile := filepath.Join(linkDir, "handlers", "sse.go")
+	runAuditCodeHook(strings.NewReader(`{"hook_event_name":"PostToolUse","tool_input":{"file_path":"`+filepath.ToSlash(linkFile)+`"}}`), &out, realDir)
+	if !strings.Contains(out.String(), "GOFASTR2012") {
+		t.Fatalf("expected GOFASTR2012 for symlinked file path, got:\n%s", out.String())
+	}
+
+	// 2. Payload cwd inside a subdirectory walks up to go.mod and resolves sibling edits.
+	out.Reset()
+	unrelatedCwd := t.TempDir()
+	payload := `{"hook_event_name":"PostToolUse","cwd":"` + filepath.ToSlash(subDir) + `","tool_input":{"file_path":"../../handlers/sse.go"}}`
+	runAuditCodeHook(strings.NewReader(payload), &out, unrelatedCwd)
+	if !strings.Contains(out.String(), "GOFASTR2012") {
+		t.Fatalf("expected GOFASTR2012 when payload cwd is a subdirectory of go.mod root, got:\n%s", out.String())
+	}
+
+	// 3. Payload cwd is a parent workspace directory above a nested Go module.
+	wsDir := t.TempDir()
+	nestedMod := filepath.Join(wsDir, "apps", "web")
+	if err := os.MkdirAll(filepath.Join(nestedMod, "handlers"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(nestedMod, "go.mod"), []byte("module example.com/nestedweb\n\ngo 1.26\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(nestedMod, "handlers", "sse.go"), []byte(`package handlers
+import (
+	"fmt"
+	"net/http"
+)
+func Stream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprint(w, "data: hi\n\n")
+}
+`), 0o644)
+	out.Reset()
+	wsPayload := `{"hook_event_name":"PostToolUse","cwd":"` + filepath.ToSlash(wsDir) + `","tool_input":{"file_path":"apps/web/handlers/sse.go"}}`
+	runAuditCodeHook(strings.NewReader(wsPayload), &out, unrelatedCwd)
+	if !strings.Contains(out.String(), "GOFASTR2012") || !strings.Contains(out.String(), "handlers/sse.go") {
+		t.Fatalf("expected GOFASTR2012 rooted at nested module for workspace cwd, got:\n%s", out.String())
+	}
+
+	// 4. When cwd already belongs to a parent Go module, keep parent module context and settings.
+	parentDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(parentDir, "go.mod"), []byte("module example.com/parentmod\n\ngo 1.26\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(parentDir, "gofastr.settings.yml"), []byte("contracts:\n  rules:\n    GOFASTR2012: off\n"), 0o644)
+	fixtureDir := filepath.Join(parentDir, "testdata", "fixture")
+	if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(fixtureDir, "go.mod"), []byte("module example.com/fixture\n\ngo 1.26\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(fixtureDir, "sse.go"), []byte(`package fixture
+import (
+	"fmt"
+	"net/http"
+)
+func Stream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprint(w, "data: hi\n\n")
+}
+`), 0o644)
+	out.Reset()
+	parentPayload := `{"hook_event_name":"PostToolUse","cwd":"` + filepath.ToSlash(parentDir) + `","tool_input":{"file_path":"testdata/fixture/sse.go"}}`
+	runAuditCodeHook(strings.NewReader(parentPayload), &out, unrelatedCwd)
+	if strings.Contains(out.String(), "GOFASTR2012") {
+		t.Fatalf("expected parent module settings to suppress GOFASTR2012 in nested fixture module, got:\n%s", out.String())
+	}
+}

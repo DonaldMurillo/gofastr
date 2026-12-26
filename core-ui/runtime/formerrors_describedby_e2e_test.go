@@ -55,7 +55,7 @@ func formErrorsServer(t *testing.T, page string, answer func(n int32) (int, stri
 // removed error node. Before the fix report() replaced the list with
 // the error id and clear() never restored it.
 func TestFormErrorKeepsHintDescribedBy(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := `<!doctype html><html><head><title>hint</title></head><body>
 <form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">
   <div data-hui-field="">
@@ -92,7 +92,7 @@ func refuseThenRetry(t *testing.T, page, fields, refused string, onRefused chrom
 		}
 		return http.StatusOK, `{"ok":true}`
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`go`)),

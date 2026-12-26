@@ -48,7 +48,7 @@ func TestLightbox_MultiInstanceNoCrossTalk(t *testing.T) {
 </body></html>`, block)
 	base := startPollServer(t, page, nil)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var lbCall string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),

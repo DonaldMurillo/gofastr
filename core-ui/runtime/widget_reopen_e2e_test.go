@@ -18,7 +18,7 @@ import (
 // a reopened dialog's RPC button sends one request per click, and closing
 // it again re-hides the root instead of removing it.
 func TestHydratedWidgetReopenWiresOnce(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	testHydratedWidgetReopen(t, "")
 }
 
@@ -75,7 +75,7 @@ func testHydratedWidgetReopen(t *testing.T, statePath string) {
 
 	shown := `!document.querySelector('[data-cui-widget="dlg"]').hidden`
 	hidden := `document.querySelector('[data-cui-widget="dlg"]')?.hidden === true`
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var rootLeft bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

@@ -30,7 +30,7 @@ func summaryPage(kind string) string {
 // rpc.js loaded formerrors only for an invalid control and clear() left
 // the summary, so "Try again" stayed over a saved form.
 func TestRetryClearsServerSummary(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, c := range []struct {
 			name   string
@@ -48,7 +48,7 @@ func retryClearsSummary(t *testing.T, kind string, warm bool, status int) {
 		body = `{"error":"validation failed","fields":{"email":["is taken"]}}`
 	}
 	srv := formErrorsServer(t, summaryPage(kind), func(int32) (int, string) { return status, body })
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	warmJS := `true`
 	if warm {
 		warmJS = `window.__gofastr.loadModule('formerrors').then(() => true)`

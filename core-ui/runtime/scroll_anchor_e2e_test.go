@@ -96,9 +96,9 @@ func scrollAnchorSite(t *testing.T, delayMs int, padPx int) *httptest.Server {
 // settle wait still covers any sheet that starts after the swap, so this
 // test turns the navigation's own wait off to open that window again.
 func TestScrollAnchoringDriftDoesNotCancelHashScroll(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollAnchorSite(t, 1200, 1500)
-	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var yDuringWait, deepEarly, yFinal, deepFinal float64
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
@@ -139,9 +139,9 @@ func TestScrollAnchoringDriftDoesNotCancelHashScroll(t *testing.T) {
 // place, the destination enters the DOM already grown by its cold sheet,
 // so the hash write lands on the target with no drift to survive.
 func TestHashNavLandsWithSheetWait(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollAnchorSite(t, 1200, 1500)
-	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var deepAtSwap, yFinal, deepFinal float64
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),

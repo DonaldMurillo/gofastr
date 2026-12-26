@@ -20,7 +20,7 @@ import (
 // with no seed island, so only the boot seed marks cart global. The
 // host leaves #gofastr-signals-page out when every seed key is global.
 func TestSwappedGlobalBindingShowsStore(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, arm := range []struct{ name, head string }{
 		{name: "page list", head: `<script type="application/json" id="gofastr-signals">{"quantity":1,"cart":0}</script>
   <script type="application/json" id="gofastr-signals-page">["quantity"]</script>`},
@@ -75,7 +75,7 @@ func swappedGlobalShowsStore(t *testing.T, head string) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var unseededBack, onB, backOnA, forwardOnB string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

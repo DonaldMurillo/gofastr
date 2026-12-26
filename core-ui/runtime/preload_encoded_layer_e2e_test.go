@@ -19,7 +19,7 @@ import (
 // click fetched the page again. Run for the plain navigator and the
 // envelope one (an outlet in the document hands navigation to it).
 func TestPrefetchDecodesEncodedSwapKey(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, outlet := range []bool{false, true} {
 		name := "plain"
 		if outlet {
@@ -85,7 +85,7 @@ func prefetchEncodedSwapKey(t *testing.T, outlet bool) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var stamp string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/hub"),

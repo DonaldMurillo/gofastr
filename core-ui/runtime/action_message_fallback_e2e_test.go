@@ -18,7 +18,7 @@ import (
 // vanished exactly when the fallback was needed: the feedback module
 // failed to load, or the page had no toast stack for it to render into.
 func TestStringActionMessageFallsBack(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, arm := range []struct {
 		name          string
 		moduleFailing bool
@@ -28,7 +28,7 @@ func TestStringActionMessageFallsBack(t *testing.T) {
 	} {
 		t.Run(arm.name, func(t *testing.T) {
 			srv := stringMessageServer(t, arm.moduleFailing)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			var answer string
 			chromedptest.MustDof(t, ctx, "no fallback notice for the action's string message",
 				chromedp.Navigate(srv.URL+"/"),

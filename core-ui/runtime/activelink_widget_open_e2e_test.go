@@ -14,9 +14,9 @@ import (
 )
 
 func TestWidgetOpenMarksCurrentLink(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := activelinkSweepServer(t, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	// The mounted root stands in for lazily fetched drawer chrome: the
 	// server rendered it with no current path, so nothing is marked.
@@ -48,5 +48,49 @@ func TestWidgetOpenMarksCurrentLink(t *testing.T) {
 	}
 	if orders != "" {
 		t.Errorf("drawer entry for another page has aria-current=%q, want none", orders)
+	}
+}
+
+func TestActiveLinkDoesNotOpenDismissPopoverInNav(t *testing.T) {
+	srv := activelinkSweepServer(t, nil)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+
+	// A FilterToolbar{Dropdown: true} inside ListDetail's <nav> list pane
+	// places its Reset link (<a href="/">) inside a light-dismiss <details>.
+	// The activelink sweep must open collapsed sidebar nav groups, never a
+	// light-dismiss popover or menu.
+	const mount = `(() => {
+		const nav = document.createElement('nav');
+		nav.setAttribute('aria-label', 'Ticket queue');
+		nav.innerHTML =
+			'<details id="filter-drop" data-hui-disclosure-dismiss="">' +
+			'  <summary>Filters</summary>' +
+			'  <div><a id="reset-link" href="/orders">Reset</a></div>' +
+			'</details>' +
+			'<details id="nav-group">' +
+			'  <summary>Section</summary>' +
+			'  <a id="group-link" href="/orders" data-cui-activelink>Orders</a>' +
+			'</details>';
+		document.body.appendChild(nav);
+		document.dispatchEvent(new CustomEvent('fui:widget-open',
+			{detail: {name: 'list-detail-test', root: nav, hydrated: false, reinserted: false}}));
+		return true;
+	})()`
+	var dropOpen, groupOpen bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/orders"),
+		chromedp.WaitVisible(chromedp.ID(`main`)),
+		chromedp.Poll[chromedp.Void](activelinkLoaded, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](mount),
+		chromedptest.EvalInto(`document.getElementById('filter-drop').open`, &dropOpen),
+		chromedptest.EvalInto(`document.getElementById('nav-group').open`, &groupOpen),
+	); err != nil {
+		t.Fatalf("popover nav check: %v", err)
+	}
+	if dropOpen {
+		t.Errorf("light-dismiss filter dropdown inside <nav> was auto-opened by activelink")
+	}
+	if !groupOpen {
+		t.Errorf("plain sidebar <details> group inside <nav> was not opened for active link")
 	}
 }

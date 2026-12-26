@@ -17,10 +17,12 @@ import (
 // component. The loader marked the id loaded before the fetch and never
 // cleared it, so the component's controls stayed inert for the session.
 func TestActionScriptReloadsAfterAFailure(t *testing.T) {
+	chromedptest.Parallel(t)
 	testActionScriptRetry(t, false)
 }
 
 func TestSSRActionScriptRetries(t *testing.T) {
+	chromedptest.Parallel(t)
 	testActionScriptRetry(t, true)
 }
 
@@ -29,7 +31,7 @@ func testActionScriptRetry(t *testing.T, ssr bool) {
 	var hits atomic.Int32
 	srv := actionRetryServer(t, ssr, &hits)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),

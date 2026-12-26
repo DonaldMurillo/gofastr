@@ -12,6 +12,7 @@ import (
 )
 
 func TestFallbackToastUsesRoleOnly(test *testing.T) {
+	chromedptest.Parallel(test)
 	for _, blocked := range []bool{true, false} {
 		name := "missing-stack"
 		if blocked {
@@ -24,7 +25,7 @@ func TestFallbackToastUsesRoleOnly(test *testing.T) {
 func fallbackToastUsesRoleOnly(test *testing.T, blocked bool) {
 	var moduleRequests atomic.Int32
 	base := fallbackToastServer(test, blocked, &moduleRequests)
-	ctx := chromedptest.Context(test)
+	ctx := chromedptest.Context(test, chromedptest.Reusable())
 	var rows []struct {
 		Title   string `json:"title"`
 		Role    string `json:"role"`
@@ -87,6 +88,7 @@ func fallbackToastServer(test *testing.T, blocked bool, moduleRequests *atomic.I
 }
 
 func TestSignalRolesAvoidDuplicateLive(test *testing.T) {
+	chromedptest.Parallel(test)
 	base := startPollServer(test, `<!doctype html><html><head>
 		<script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/next"}]</script>
 		</head><body><main tabindex="-1">
@@ -103,7 +105,7 @@ func TestSignalRolesAvoidDuplicateLive(test *testing.T) {
 		<span id="attr" data-cui-signal="attr" data-cui-signal-mode="attr" data-cui-signal-attr="title">0</span>
 		<span id="html" data-cui-signal="html" data-cui-signal-mode="html">0</span>
 		</main><script src="/__gofastr/runtime.js"></script></body></html>`, nil)
-	ctx := chromedptest.Context(test)
+	ctx := chromedptest.Context(test, chromedptest.Reusable())
 	chromedptest.MustDo(test, ctx, chromedp.Navigate(base))
 	for _, path := range []string{"/", "/next"} {
 		if path != "/" {

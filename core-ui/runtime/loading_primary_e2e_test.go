@@ -15,7 +15,7 @@ import (
 )
 
 func TestBarePrimaryLoading(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, scenario := range []string{"swap", "supersede", "no-loading"} {
 		t.Run(scenario, func(t *testing.T) { barePrimaryLoading(t, scenario) })
 	}
@@ -36,7 +36,7 @@ func barePrimaryLoading(t *testing.T, scenario string) {
 	release := func() { once.Do(func() { close(gate) }) }
 	base := barePrimaryServer(t, loading, gate, started, finished)
 	t.Cleanup(release)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second), chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(base),
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.navigate`),
