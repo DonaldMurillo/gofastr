@@ -39,6 +39,10 @@ func TestBuildLDFlagArgsPreservesGoFlagsAndPatterns(t *testing.T) {
 		{"pattern qualified cli extra", "", `all=-X main.commit=abc`, []string{"-ldflags=all=-s -w -X main.commit=abc"}},
 		{"package pattern cli extra", "", `example.com/pkg=-X main.commit=abc`, []string{"-ldflags=-s -w", "-ldflags=example.com/pkg=-s -w -X main.commit=abc"}},
 		{"matching pattern cli extra merges", `-ldflags=all=-X=main.ver=1.0`, `all=-X main.commit=abc`, []string{"-ldflags=all=-s -w -X=main.ver=1.0 -X main.commit=abc"}},
+		{"unscoped goflags plus all cli extra", `-ldflags=-X=main.version=prod`, `all=-X=main.commit=abc`, []string{"-ldflags=all=-s -w -X=main.commit=abc", "-ldflags=-s -w -X=main.version=prod -X=main.commit=abc"}},
+		{"package pattern goflags plus all cli extra", `-ldflags=example.com/pkg=-X=main.version=prod`, `all=-X=main.commit=abc`, []string{"-ldflags=all=-s -w -X=main.commit=abc", "-ldflags=example.com/pkg=-s -w -X=main.version=prod -X=main.commit=abc"}},
+		{"unscoped goflags plus package cli extra", `-ldflags=-X=main.version=prod`, `example.com/pkg=-X=main.commit=abc`, []string{"-ldflags=-s -w -X=main.version=prod", "-ldflags=example.com/pkg=-s -w -X=main.version=prod -X=main.commit=abc"}},
+		{"all goflags plus package cli extra", `-ldflags=all=-X=main.version=prod`, `example.com/pkg=-X=main.commit=abc`, []string{"-ldflags=all=-s -w -X=main.version=prod", "-ldflags=example.com/pkg=-s -w -X=main.version=prod -X=main.commit=abc"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := buildLDFlagArgs(tc.goflags, tc.extra); !slices.Equal(got, tc.want) {
@@ -79,6 +83,8 @@ func TestRunBuildPreservesGoFlagsLDFlags(t *testing.T) {
 	}{
 		{"unscoped", `"-ldflags=-X main.version=2.3.4"`, "-X main.commit=deadbeef", "2.3.4:deadbeef"},
 		{"all pattern", `-ldflags=all=-X=main.version=3.4.5`, "-X main.commit=cafe", "3.4.5:cafe"},
+		{"unscoped goflags plus all cli", `-ldflags=-X=main.version=prod`, "all=-X=main.commit=abc", "prod:abc"},
+		{"unscoped goflags plus matching pkg cli", `-ldflags=-X=main.version=prod`, "ldflagstest=-X=main.commit=def", "prod:def"},
 		{"matching pkg pattern", `-ldflags=ldflagstest=-X=main.version=4.5.6`, "", "4.5.6:none"},
 		{"other pkg pattern", `-ldflags=example.com/other=-X=main.version=9.9.9`, "-X main.commit=abcd", "dev:abcd"},
 	} {

@@ -183,7 +183,7 @@ func checkRenderingAppFile(p *contracts.Pass, rel string, body []byte) []contrac
 	ownsStyling := hasPrefixAny(rel, designSystemPrefixes)
 	devSurface := hasPrefixAny(rel, devOnlyPrefixes)
 	ownTheme := hasPrefixAny(rel, ownThemePrefixes)
-	var dark darkScheme
+	var dark goDarkScheme
 	if ownsStyling && !devSurface {
 		out = append(out, checkGoPhysicalSides(p, rel, body, lines)...)
 	}
@@ -927,6 +927,98 @@ func (d *darkScheme) step(c byte) {
 			d.pending = false
 		}
 	}
+}
+
+type goDarkScheme struct {
+	darkScheme
+	quote   byte
+	escaped bool
+	sawPlus bool
+}
+
+func (g *goDarkScheme) line(s string) []bool {
+	if g.depth == 0 && !g.pending && !strings.Contains(s, "dark") {
+		g.advanceQuotes(s)
+		return nil
+	}
+	dark := make([]bool, len(s))
+	preludes := reDarkPrelude.FindAllStringIndex(s, -1)
+	for i := 0; i < len(s); i++ {
+		inString := g.stepQuote(s[i])
+		if inString && g.depth == 0 && len(preludes) > 0 && i == preludes[0][0] {
+			g.pending = true
+		}
+		for len(preludes) > 0 && i >= preludes[0][1]-1 {
+			preludes = preludes[1:]
+		}
+		if inString {
+			g.step(s[i])
+		}
+		dark[i] = inString && g.depth > 0
+	}
+	g.finishLine()
+	return dark
+}
+
+func (g *goDarkScheme) advanceQuotes(s string) {
+	if g.quote != 0 || strings.ContainsAny(s, "\"'`+") {
+		for i := 0; i < len(s); i++ {
+			g.stepQuote(s[i])
+		}
+	}
+	g.finishLine()
+}
+
+func (g *goDarkScheme) finishLine() {
+	g.escaped = false
+	if g.quote == '"' || g.quote == '\'' {
+		g.quote = 0
+	}
+	if g.quote == 0 && !g.sawPlus {
+		g.pending = false
+	}
+}
+
+func (g *goDarkScheme) stepQuote(c byte) bool {
+	if g.quote != 0 {
+		return g.stepInsideQuote(c)
+	}
+	return g.stepOutsideQuote(c)
+}
+
+func (g *goDarkScheme) stepInsideQuote(c byte) bool {
+	if g.escaped {
+		g.escaped = false
+		return g.quote != '\''
+	}
+	if c == '\\' && g.quote != '`' {
+		g.escaped = true
+		return g.quote != '\''
+	}
+	if c == g.quote {
+		g.quote = 0
+		g.sawPlus = false
+		return false
+	}
+	return g.quote != '\''
+}
+
+func (g *goDarkScheme) stepOutsideQuote(c byte) bool {
+	if c == '"' || c == '`' || c == '\'' {
+		if !g.sawPlus {
+			g.pending = false
+		}
+		g.quote = c
+		g.sawPlus = false
+		return false
+	}
+	if c == '+' {
+		g.sawPlus = true
+	} else if c != ' ' && c != '\t' && c != '\r' {
+		g.sawPlus = false
+		g.pending = false
+	}
+	return false
 }
 
 var reVarFallback = regexp.MustCompile(`var\(\s*--([A-Za-z0-9_-]+)\s*,\s*([^(),]+?)\s*\)`)

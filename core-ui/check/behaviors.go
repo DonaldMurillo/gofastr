@@ -324,14 +324,14 @@ func collectVarEmbeds(fset *token.FileSet, comments []*ast.CommentGroup, prevDec
 }
 
 func embedPatternsInRange(fset *token.FileSet, comments []*ast.CommentGroup, start, end token.Pos) []string {
-	startLine := fset.Position(start).Line
+	startLine := fset.PositionFor(start, false).Line
 	var patterns []string
 	for _, cg := range comments {
 		if cg.Pos() <= start || cg.End() >= end {
 			continue
 		}
 		for _, c := range cg.List {
-			if fset.Position(c.Pos()).Line <= startLine {
+			if fset.PositionFor(c.Pos(), false).Line <= startLine {
 				continue
 			}
 			if rest, ok := strings.CutPrefix(c.Text, "//go:embed "); ok {

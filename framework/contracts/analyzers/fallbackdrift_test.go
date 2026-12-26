@@ -213,3 +213,28 @@ func TestFallbackDriftStylesheetMultilineDarkPreludeAndDeclStrings(t *testing.T)
 		want: []stylesheetFindingExpect{{line: 3, sub: "#F87171"}},
 	})
 }
+
+func TestFallbackDriftGoLiteralsScopePendingDarkPreludes(t *testing.T) {
+	ds := designFixture(t, "framework/ui/card.go", "package ui\n\n"+
+		"const darkSelector = \"[data-theme=dark]\"\n"+
+		"const css = `.card { color: var(--color-danger, #B91C1C); }`\n"+
+		"var multiline = `\n"+
+		"@media (prefers-color-scheme: dark)\n"+
+		"{\n"+
+		"  .dark { color: var(--color-danger, #F87171); }\n"+
+		"}`\n"+
+		"var joined = \"@media (prefers-color-scheme: dark)\\n\" +\n"+
+		"\"{\\n  .dark2 { color: var(--color-danger, #F87171); }\\n}\"\n")
+	if found := countRule(t, ds, contracts.RuleFallbackDrift); len(found) != 0 {
+		t.Fatalf("separate dark selector literal must not leak pending dark state, and multiline literals must stay dark: %v", found)
+	}
+	bad := designFixture(t, "framework/ui/bad.go", "package ui\n\n"+
+		"var multiline = `\n"+
+		"@media (prefers-color-scheme: dark)\n"+
+		"{\n"+
+		"  .dark { color: var(--color-danger, #B91C1C); }\n"+
+		"}`\n")
+	if found := countRule(t, bad, contracts.RuleFallbackDrift); len(found) != 1 || !strings.Contains(found[0].Message, "#F87171") {
+		t.Fatalf("want 1 GOFASTR1808 naming #F87171 for light fallback in multiline Go dark block, got %v", found)
+	}
+}

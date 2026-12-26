@@ -525,3 +525,28 @@ func TestRegisteredBehaviorSources_TarNegativeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestRegisteredBehaviorSources_EmbedDirectivePhysicalLines(t *testing.T) {
+	t.Run("line directive reset before embed is accepted", func(t *testing.T) {
+		root, write := scratchTree(t)
+		write("a/beh.go", "package a\n\nimport (\n\t_ \"embed\"\n\n\t\"github.com/DonaldMurillo/gofastr/core-ui/registry\"\n)\n\n//line source.tmpl:1\n//go:embed beh.js\nvar js string\n\nvar _ = registry.RegisterBehavior(\"a\", js)\n")
+		write("a/beh.js", "(function () { 'use strict'; })();\n")
+		files, err := RegisteredBehaviorSources(root)
+		if err != nil {
+			t.Fatalf("//line-preceded //go:embed rejected: %v", err)
+		}
+		got := relSet(t, root, files)
+		if len(got) != 1 || !got["a/beh.js"] {
+			t.Fatalf("found %v, want only a/beh.js", files)
+		}
+	})
+
+	t.Run("trailing same-line embed directive is rejected", func(t *testing.T) {
+		root, write := scratchTree(t)
+		write("a/beh.go", "package a\n\nimport (\n\t_ \"embed\"\n\n\t\"github.com/DonaldMurillo/gofastr/core-ui/registry\"\n)\n\nvar other = 1 //go:embed beh.js\nvar js string\n\nvar _ = registry.RegisterBehavior(\"a\", js)\nvar _ = other\n")
+		write("a/beh.js", "(function () {})();\n")
+		if _, err := RegisteredBehaviorSources(root); err == nil {
+			t.Fatal("trailing same-line //go:embed directive returned no error")
+		}
+	})
+}
