@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"github.com/DonaldMurillo/gofastr/core/bom"
 	"io"
-	"regexp"
+
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // Migration represents a single versioned database migration.
@@ -77,7 +78,7 @@ func New(db *sql.DB, opts ...Option) *Migrator {
 	return m
 }
 
-var groupNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var groupNameRe = lazyre.Pattern{Expr: `^[A-Za-z0-9_-]{1,64}$`}
 
 func validateGroupName(name string) error {
 	if name == "" {

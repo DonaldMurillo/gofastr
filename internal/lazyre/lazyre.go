@@ -1,0 +1,44 @@
+package lazyre
+
+import (
+	"regexp"
+	"sync"
+)
+
+type Pattern struct {
+	Expr string
+	once sync.Once
+	re   *regexp.Regexp
+}
+
+func (p *Pattern) Get() *regexp.Regexp {
+	p.once.Do(func() {
+		p.re = regexp.MustCompile(p.Expr)
+	})
+	return p.re
+}
+
+func (p *Pattern) Match(b []byte) bool                    { return p.Get().Match(b) }
+func (p *Pattern) MatchString(s string) bool              { return p.Get().MatchString(s) }
+func (p *Pattern) FindString(s string) string             { return p.Get().FindString(s) }
+func (p *Pattern) FindStringIndex(s string) []int         { return p.Get().FindStringIndex(s) }
+func (p *Pattern) FindStringSubmatch(s string) []string   { return p.Get().FindStringSubmatch(s) }
+func (p *Pattern) FindStringSubmatchIndex(s string) []int { return p.Get().FindStringSubmatchIndex(s) }
+func (p *Pattern) FindAllString(s string, n int) []string { return p.Get().FindAllString(s, n) }
+func (p *Pattern) FindAllStringSubmatch(s string, n int) [][]string {
+	return p.Get().FindAllStringSubmatch(s, n)
+}
+func (p *Pattern) FindAllStringSubmatchIndex(s string, n int) [][]int {
+	return p.Get().FindAllStringSubmatchIndex(s, n)
+}
+func (p *Pattern) FindSubmatch(b []byte) [][]byte { return p.Get().FindSubmatch(b) }
+func (p *Pattern) ReplaceAllString(src, repl string) string {
+	return p.Get().ReplaceAllString(src, repl)
+}
+func (p *Pattern) ReplaceAllLiteralString(src, repl string) string {
+	return p.Get().ReplaceAllLiteralString(src, repl)
+}
+func (p *Pattern) ReplaceAllStringFunc(src string, repl func(string) string) string {
+	return p.Get().ReplaceAllStringFunc(src, repl)
+}
+func (p *Pattern) Split(s string, n int) []string { return p.Get().Split(s, n) }

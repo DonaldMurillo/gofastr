@@ -9,7 +9,6 @@ import (
 	"iter"
 	"log/slog"
 	"maps"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -19,9 +18,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
-var jsonNumberLiteral = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
+var jsonNumberLiteral = lazyre.Pattern{Expr: `^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`}
 
 // Dialect identifies the SQL dialect the migrator emits for.
 type Dialect = coremig.Dialect
@@ -802,7 +802,7 @@ func spelledBy(ent *entity.Entity, cols []string) []string {
 	return out
 }
 
-var reWord = regexp.MustCompile(`\w+`)
+var reWord = lazyre.Pattern{Expr: `\w+`}
 
 func indexColumns(idx entity.Index, fields []schema.Field) []string {
 	words := reWord.FindAllString(idx.Expression, -1)

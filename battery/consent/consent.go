@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
@@ -88,12 +89,23 @@ type Battery struct {
 
 var ownCookies = []string{"gofastr*", "__gofastr*", "__Host-*", "session_id", "auth_csrf", "csrf_token"}
 
+type consentRegex struct {
+	expr string
+	once sync.Once
+	re   *regexp.Regexp
+}
+
+func (p *consentRegex) MatchString(s string) bool {
+	p.once.Do(func() { p.re = regexp.MustCompile(p.expr) })
+	return p.re.MatchString(s)
+}
+
 var (
-	categoryName = regexp.MustCompile(`^[a-z][a-z0-9]{0,23}$`)
-	scriptName   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	policyHref   = regexp.MustCompile(`^(/|(?i:https?)://)`)
-	policyName   = regexp.MustCompile(`^[a-z0-9-]{1,16}$`)
-	cookieLike   = regexp.MustCompile(`^[A-Za-z0-9!#$%&'+.^_|~\x60-]+\*?$`)
+	categoryName = consentRegex{expr: `^[a-z][a-z0-9]{0,23}$`}
+	scriptName   = consentRegex{expr: `^[a-z][a-z0-9-]{0,31}$`}
+	policyHref   = consentRegex{expr: `^(/|(?i:https?)://)`}
+	policyName   = consentRegex{expr: `^[a-z0-9-]{1,16}$`}
+	cookieLike   = consentRegex{expr: `^[A-Za-z0-9!#$%&'+.^_|~\x60-]+\*?$`}
 )
 
 // New returns a consent battery; a config it cannot act on panics.

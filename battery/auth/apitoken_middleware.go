@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
@@ -303,7 +302,7 @@ func RequireScope(scope string) middleware.Middleware {
 	}
 }
 
-var versionSegmentRe = regexp.MustCompile(`^v\d+(\.\d+)?$`)
+var versionSegmentRe = lazyRegex{expr: `^v\d+(\.\d+)?$`}
 
 func isVersionSegment(seg string) bool {
 	return versionSegmentRe.MatchString(seg)

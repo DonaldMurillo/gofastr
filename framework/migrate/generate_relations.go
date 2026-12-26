@@ -4,12 +4,13 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
-	"regexp"
+
 	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // recordedKeys has an empty list for a table without foreign keys, and nothing
@@ -38,7 +39,7 @@ func recordedKeys(tableDDL map[string]string, all map[string]*entity.Entity, dia
 	return out
 }
 
-var reInlineKey = regexp.MustCompile(`(?i)^(\S+) .*\bPRIMARY KEY\b`)
+var reInlineKey = lazyre.Pattern{Expr: `(?i)^(\S+) .*\bPRIMARY KEY\b`}
 
 func (g *generation) recordedKey(table string) (key []string, listed bool) {
 	if key, listed = lookupKeyCase(g.prev.PrimaryKeys, table); listed {
@@ -183,7 +184,7 @@ func (g *generation) standsInTheWay(l liveFK, changes []SchemaChange) bool {
 		retypesUnder(parent, g.all, lookupTableCols(g.prev.Tables, parent.GetTable()), l.refCols))
 }
 
-var reUniqueIndexOn = regexp.MustCompile(`(?i)\bUNIQUE INDEX (?:IF NOT EXISTS )?\S+ ON (\S+) \(([^()]*)\)`)
+var reUniqueIndexOn = lazyre.Pattern{Expr: `(?i)\bUNIQUE INDEX (?:IF NOT EXISTS )?\S+ ON (\S+) \(([^()]*)\)`}
 
 func (g *generation) dropsUniqueUnder(changes []SchemaChange, ent *entity.Entity, cols []string) bool {
 	renamed := renamedColumns(cols, g.renames(ent))
@@ -308,7 +309,7 @@ func (g *generation) missingParents() []*entity.Entity {
 	return out
 }
 
-var reDefault = regexp.MustCompile(`(?i)\bDEFAULT\b`)
+var reDefault = lazyre.Pattern{Expr: `(?i)\bDEFAULT\b`}
 
 func (g *generation) comesWithColumn(ent *entity.Entity, fk declaredFK) bool {
 	if g.dialect != DialectSQLite || len(fk.cols) != 1 || !g.exists(ent) || hasColumns(lookupTableCols(g.prev.Tables, ent.GetTable()), fk.cols) {

@@ -1,0 +1,9 @@
+primitive: lazyre
+summary: Zero-init lazy-compiled regular expression wrapper in internal/lazyre.
+code:
+  - internal/lazyre/
+invariants:
+  - id: compiles-once-on-first-use
+    rule: Pattern compiles its regular expression at most once on first match call and produces identical results to regexp.MustCompile.
+    enforced_by:
+      - test: internal/lazyre.TestPattern

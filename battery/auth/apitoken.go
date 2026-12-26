@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -90,9 +91,20 @@ type TokenSpec struct {
 	Prefix string
 }
 
-var tokenPrefixPattern = regexp.MustCompile(`^[a-z][a-z0-9]{0,14}_$`)
+type lazyRegex struct {
+	expr string
+	once sync.Once
+	re   *regexp.Regexp
+}
 
-var scopePattern = regexp.MustCompile(`^[a-z0-9_*-]+:[a-z0-9_*-]+$`)
+func (p *lazyRegex) MatchString(s string) bool {
+	p.once.Do(func() { p.re = regexp.MustCompile(p.expr) })
+	return p.re.MatchString(s)
+}
+
+var tokenPrefixPattern = lazyRegex{expr: `^[a-z][a-z0-9]{0,14}_$`}
+
+var scopePattern = lazyRegex{expr: `^[a-z0-9_*-]+:[a-z0-9_*-]+$`}
 
 // ErrInvalidTokenSpec marks an IssueToken refusal caused by the caller's spec.
 var ErrInvalidTokenSpec = errors.New("auth: invalid token spec")

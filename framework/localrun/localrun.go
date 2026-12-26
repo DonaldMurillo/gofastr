@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 	"github.com/DonaldMurillo/gofastr/internal/procalive"
 )
 
@@ -72,7 +72,7 @@ func (r Record) MCPURL() string {
 	return strings.TrimSuffix(r.URL, "/") + r.MCPPath
 }
 
-var idPattern = regexp.MustCompile(`^[1-9][0-9]{0,9}-[0-9a-f]{8}$`)
+var idPattern = lazyre.Pattern{Expr: `^[1-9][0-9]{0,9}-[0-9a-f]{8}$`}
 
 // Dir is the registry directory: $GOFASTR_RUNS_DIR, else
 // <os.UserConfigDir>/gofastr/runs.

@@ -3,7 +3,6 @@ package schema
 import (
 	"math"
 	"math/big"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -25,8 +24,6 @@ func DecimalExponentFits(s string) bool {
 	return err == nil && e >= -MaxDecimalExponent && e <= MaxDecimalExponent
 }
 
-var decimalTypeRe = regexp.MustCompile(`(?i)^\s*(?:decimal|numeric)\s*\(\s*(\d{1,4})\s*(?:,\s*(\d{1,4})\s*)?\)\s*$`)
-
 // DecimalColumn reports the precision and scale of a Decimal field's column,
 // [DecimalColumnType] when RawType is empty; bounded is false when RawType is
 // not DECIMAL(p[,s]) or NUMERIC(p[,s]) with 1 <= p <= 1000 and s <= p.
@@ -45,29 +42,63 @@ func DecimalScale(f Field) (scale int, ok bool) {
 	return scale, ok
 }
 
+func parseSmallUint(s string) (int, bool) {
+	if len(s) == 0 || len(s) > 4 {
+		return 0, false
+	}
+	v := 0
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+		v = v*10 + int(s[i]-'0')
+	}
+	return v, true
+}
+
+func trimASCIISpace(s string) string {
+	start := 0
+	for start < len(s) && isASCIISpace(s[start]) {
+		start++
+	}
+	end := len(s)
+	for end > start && isASCIISpace(s[end-1]) {
+		end--
+	}
+	return s[start:end]
+}
+
+func isASCIISpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
+}
+
 func declaredDecimal(f Field) (precision, scale int, ok bool) {
 	raw := f.RawType
 	if raw == "" {
 		raw = DecimalColumnType
 	}
-	m := decimalTypeRe.FindStringSubmatch(raw)
-	if m == nil {
+	s := trimASCIISpace(raw)
+	if len(s) < 7 || (!strings.EqualFold(s[:7], "decimal") && !strings.EqualFold(s[:7], "numeric")) {
 		return 0, 0, false
 	}
-	p, err := strconv.Atoi(m[1])
-	if err != nil {
+	rest := trimASCIISpace(s[7:])
+	if len(rest) < 2 || rest[0] != '(' || rest[len(rest)-1] != ')' {
 		return 0, 0, false
 	}
-	s := 0
-	if m[2] != "" {
-		if s, err = strconv.Atoi(m[2]); err != nil {
+	inner := rest[1 : len(rest)-1]
+	pPart, sPart, hasComma := strings.Cut(inner, ",")
+	p, ok := parseSmallUint(trimASCIISpace(pPart))
+	if !ok || p < 1 || p > MaxDecimalExponent {
+		return 0, 0, false
+	}
+	sc := 0
+	if hasComma {
+		sc, ok = parseSmallUint(trimASCIISpace(sPart))
+		if !ok || sc > MaxDecimalExponent {
 			return 0, 0, false
 		}
 	}
-	if p < 1 || p > MaxDecimalExponent || s > MaxDecimalExponent {
-		return 0, 0, false
-	}
-	return p, s, true
+	return p, sc, true
 }
 
 // SQLiteDecimalDigits is how many significant digits a SQLite column keeps

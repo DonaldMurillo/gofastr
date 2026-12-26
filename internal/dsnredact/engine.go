@@ -1,13 +1,13 @@
 package dsnredact
 
 import (
-	"regexp"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 	"strings"
 )
 
 var (
-	reKeywordStart = regexp.MustCompile(`^\s*[a-z_]+\s*=`)
-	reKeywordPair  = regexp.MustCompile(`(?:^|\s)(?:host|dbname|user)\s*=\s*(?:'[^']*'|/\S*|[^\s/']+)(?:\s|$)`)
+	reKeywordStart = lazyre.Pattern{Expr: `^\s*[a-z_]+\s*=`}
+	reKeywordPair  = lazyre.Pattern{Expr: `(?:^|\s)(?:host|dbname|user)\s*=\s*(?:'[^']*'|/\S*|[^\s/']+)(?:\s|$)`}
 )
 
 // IsKeyword reports whether dsn is a Postgres keyword string, "host=... dbname=...".
