@@ -60,7 +60,7 @@ type Policy interface {
 }
 ```
 
-Implement `Policy` yourself for DB-backed or external (e.g., OPA) authorization. The built-in `RolePolicy` supports an optional capability registry to catch typos at startup and during `gofastr verify` (rule `GOFASTR1904`):
+`*access.RolePolicy` implements `Policy`, and the built-in middleware and helpers (`access.Middleware`, `framework.WithPolicy`, `framework.NewGrantStore`) take a concrete `*access.RolePolicy`. For DB-backed or external (e.g., OPA) authorization decisions, install an `access.Decider` via `access.DeciderMiddleware` (or back `*access.RolePolicy` with a `GrantStore` or dynamic role resolver). The built-in `RolePolicy` supports an optional capability registry to catch typos at startup and during `gofastr verify` (rule `GOFASTR1904`):
 
 ```go
 p := framework.NewRolePolicy().StrictCapabilities() // omit StrictCapabilities() to warn instead of error
@@ -195,8 +195,8 @@ type Decider func(ctx context.Context, roles []string, capability access.Permiss
 ```
 
 A `Decider` returns one of three values:
-- **`access.DecisionAllow`:** Permits immediately (loosens beyond role policy; still narrowed by token scopes).
-- **`access.DecisionDeny`:** Refuses immediately (tightens below role policy; even `access.Wildcard` cannot override it).
+- **`access.DecisionAllow`:** Permits immediately on permission gates (`Can`, `CanResource`, `RequirePermission`), loosening beyond role policy while still narrowed by token scopes. Role gates (`auth.RequireRole`, `auth.MCPRole`, `framework.MCPRequireRole`, `/.debug`) consult the decider as **deny-only**, so `DecisionAllow` does not bypass a missing role.
+- **`access.DecisionDeny`:** Refuses immediately on both permission and role gates (tightens below role policy; even `access.Wildcard` cannot override it).
 - **`access.DecisionAbstain`** (zero value): Falls through to `RolePolicy`.
 
 ### Wiring it: DeciderMiddleware
@@ -224,7 +224,7 @@ func decideProjectAccess(ctx context.Context, roles []string, cap access.Permiss
 }
 ```
 
-Auto-CRUD calls `access.CanResource(ctx, cap, ref)` automatically (including per-item inside `PATCH`/`DELETE /_batch` transactions). State-transition permissions use `access.CanResourceExact`, where `access.Wildcard` does not match on abstain. Route and role gates (`RequirePermission`, `auth.RequireRole`, `MCPRequireRole`, `/.debug`) also consult the decider with a zero `Ref` (role gates pass `access.RoleGateCapability`), so resource deciders should abstain when `res.ID == ""`.
+Auto-CRUD calls `access.CanResource(ctx, cap, ref)` automatically (including per-item inside `PATCH`/`DELETE /_batch` transactions). State-transition permissions use `access.CanResourceExact`, where `access.Wildcard` does not match on abstain. Route and role gates (`RequirePermission`, `auth.RequireRole`, `MCPRequireRole`, `/.debug`) also consult the decider with a zero `Ref` (role gates pass `access.RoleGateCapability` and honor only `DecisionDeny`, never letting `DecisionAllow` bypass a role check), so resource deciders should abstain when `res.ID == ""`.
 
 ## ScopeMatch (token & module scopes)
 

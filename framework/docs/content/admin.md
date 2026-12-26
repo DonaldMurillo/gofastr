@@ -29,14 +29,14 @@ Because `battery/admin` reuses your app's `*entityui.UI` (passed via `Config.UI`
 | --- | --- |
 | `<prefix>` | Overview dashboard (entity counts, recent audit entries, queue stats) |
 | `<prefix>/search` | Global search across exposed entities and admin pages |
-| `<prefix>/entities/<name>` | List view with query box, columns menu, facets, trash view, saved views, bulk actions, and CSV export |
+| `<prefix>/entities/<name>` | List view with query box, columns menu, facets, trash view, opt-in saved views (`Config.SavedViews: true`), bulk actions, and CSV export |
 | `<prefix>/entities/<name>/create` | Create record form |
 | `<prefix>/entities/<name>/<id>` | Record detail with Edit, Related (one list per exposed entity that holds a foreign key to this one in a column that is neither `Hidden` nor `NoQuery`), Activity (audit trail), and API JSON tabs |
-| `<prefix>/queue` | `battery/queue` job inspector and dead-letter replay (when `Config.Queue` is set) |
+| `<prefix>/queue` | `battery/queue` job inspector and dead-letter replay (when `Config.Queue` is set; platform-only—returns `403` in any tenant context) |
 | `<prefix>/audit` | Filterable audit log viewer (tenant-scoped when a tenant is in context) |
-| `<prefix>/rbac/roles` | Role permissions manager (when `Config.Policy` is set) |
-| `<prefix>/rbac/users` | User role assignments (when `Config.Auth` is set) |
-| `<prefix>/modules` | Process module status and controls (when `Config.ProcessModules` is set) |
+| `<prefix>/rbac/roles` | Role permissions manager (when `Config.Policy` is set; editing requires `Config.GrantStore`; platform-only—returns `403` in any tenant context) |
+| `<prefix>/rbac/users` | User role assignments (when `Config.Auth` is set; platform-only—returns `403` in any tenant context) |
+| `<prefix>/modules` | Process module status and controls (when `Config.ProcessModules` is set; mutating controls require `Config.Policy` + `modules:manage`; platform-only—returns `403` in any tenant context) |
 | `<prefix>/emails` | Preview registered email templates with sample data (when `Config.EmailPreviews` is set) |
 
 The admin names who made a change by the email of the account `Config.Auth` holds. When `Config.Auth` is unset or has no such account, it uses the name the `UI.WithActorName` function on `Config.UI` gives, and the raw id when that gives none:
@@ -57,9 +57,9 @@ The audit page shows the changed fields only for entities the admin exposes (`En
 
 ## Security posture
 
-- **Fail-closed:** `battery/admin` requires an authenticated user holding `AdminRole` (default `"admin"`) or passing `Config.Authorize`. Anonymous callers get `401` (or redirect to `LoginPath` on HTML requests when `LoginPath` is set); signed-in users without access get `403`.
+- **Fail-closed:** `battery/admin` requires an authenticated user, refuses embed grants, enforces the `admin:access` scope on scoped tokens, and honors `access.Decider` denials before checking `AdminRole` (default `"admin"`) or `Config.Authorize`. Anonymous callers get `401` (or redirect to `LoginPath` on any `GET` request when `LoginPath` is set); signed-in users without access get `403`.
 - **Same entity pipeline:** admin reads and writes go through the entity's CRUD handlers, hooks, validation, and `AuditLog` — never raw SQL bypasses.
-- **Tenant scoping:** when the request context carries a tenant ID, `/admin/audit`, entity lists, and overview metrics scope strictly to that tenant (`WHERE tenant_id = $1`). Platform operators with no tenant context see cross-tenant records.
+- **Tenant scoping:** when the request context carries a tenant ID, `/admin/audit`, entity lists, and overview entity metrics scope strictly to that tenant (`WHERE tenant_id = $1`), while platform-only routes (`/queue`, `/rbac/*`, `/modules`, and dashboard job widgets) return `403`. Platform operators with no tenant context see cross-tenant records and platform routes.
 - **Cross-site checks:** the admin itself refuses a cross-site form POST, bulk action, role update, or job replay. CSRF tokens are checked too when you mount the CSRF middleware.
 
 ## Email previews

@@ -217,7 +217,7 @@ transaction has already committed.
 | `CrudHandler.Copy()`: `Get`, `Put`, `Delete` | Skips hooks, validation, permissions, scopes and lifecycle events, and keeps the ids and timestamps it is given. For a second copy of rows that were accepted elsewhere, as [`battery/localfirst`](local-first.md) keeps. Pages on live data still refresh. |
 | `?include=` children | Runs the child entity's `BeforeList`/`AfterList` (and `BeforeGet`/`AfterGet` for to-one relations). |
 | `_events` SSE deliveries | Evaluates each subscriber's `BeforeList`/`BeforeGet` and redacts with `AfterGet` at delivery time. |
-| Create/update HTTP responses | Runs `BeforeGet`/`AfterGet` on the returned body (if `BeforeGet` hides the written row, responds with its ID only). |
+| Create/update HTTP responses | Runs `Exposure.ReadScope`, `BeforeGet`, and `AfterGet` on the returned body after commit (if `ReadScope` or `BeforeGet` hides the written row, or `BeforeGet`/`AfterGet` errors, responds with its primary key ID only without rolling back the write). |
 | In-process reads (`ListAll`, `CountAll`, `GetOne`, `TypedQuery.Find`/`First`/`Count`) | Skips read hooks by default so background code and read-modify-write see stored values. Pass `crud.WithReadHooks(ctx)` whenever rows reach an end user (generated `entityui` screens opt in automatically), or read through `App.Reader`, which also runs the route gates. A hook's own reads are not opted in. In such a call `p.Request` is an empty `GET /` with no headers, cookies or address. Pass `crud.WithRequest(ctx, r)` as well when you make the call for a request `r`, and the hooks get `r`. |
 
 `SumAll` and `GroupCountAll` accept a column name or its configured JSON

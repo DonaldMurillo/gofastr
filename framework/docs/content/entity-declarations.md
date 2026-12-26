@@ -151,7 +151,7 @@ What `OwnerField` enforces automatically:
 | --- | --- | --- |
 | Default (no `OwnerField`, `Access`, `Public`) | `401` | Full CRUD on all rows |
 | `Scope.OwnerField` set | `401` (and **401 until an owner extractor is registered**) | Full CRUD on own rows only |
-| `Exposure.Access` set | `401` (or `403` for missing permission) | Checked per verb (`Read`, `Create`, `Update`, `Delete`) |
+| `Exposure.Access` set | Disables the `401` session gate: gated verbs return `403` (unless a `Decider` allows), blank `Read` is open (`200`), and blank write verbs return `403` to everyone | Checked per verb (`Read`, `Create`, `Update`, `Delete`); blank `Read` is allowed, blank write verbs return `403` |
 | `Exposure.Public: true` | Allowed on every CRUD verb | Allowed on every CRUD verb |
 
 Combine `Scope.OwnerField` with `Exposure.Access` when you need both per-user isolation and role/permission gates, or set `Scope.CrossOwnerRead` (`cross_owner_read:` in YAML) to let staff/admin roles read across owners while keeping writes owner-scoped:
@@ -258,7 +258,7 @@ Entities can declare custom HTTP + MCP actions in `Endpoints: []entity.Endpoint{
 
 Attach an idempotent per-entity seed hook directly on `EntityConfig` instead of hand-rolling startup `db.Exec` helpers:
 
-- `Seed`: `func(ctx context.Context, db *sql.DB) error` — runs after auto-migrate (under a migration lock on Postgres/SQLite).
+- `Seed`: `func(ctx context.Context, db *sql.DB) error` — runs once per entity after auto-migrate (tracked in `_gofastr_seeded`, under a Postgres advisory lock unless `MaxOpenConns(1)`, or a SQLite lease row; a failed seed is not rolled back and retries on the next boot).
 - `SeedFS` + `SeedPath`: an optional `fs.FS` (for example an `embed.FS`) and file path within it; setting `SeedFS` requires a non-empty `SeedPath`. Inside `Seed`, call `entity.SeedDataFromContext(ctx)` to read the file's bytes.
 - For cross-entity or bootstrap seeds (such as an initial admin user), register `app.WithSeed(fn)` on the `framework.App`.
 

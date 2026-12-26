@@ -70,7 +70,7 @@ app.Router().Get("/files/{key...}", http.HandlerFunc(func(w http.ResponseWriter,
 
 Multipart requests upload new bytes and mint a fresh storage key. JSON requests (`application/json`) and in-process Go writes (`CreateOne` / `UpdateOne`) cannot carry raw file streams — instead they accept an existing storage key string (or `""` to clear an optional field):
 
-- Valid key syntax alone (`DefaultKeyValidator`: no leading `/`, no `..`, no control bytes) does **not** authorize attaching an arbitrary existing storage key over HTTP. GoFastr's media provenance checks enforce that callers can only attach keys already owned by that record/caller (or uploaded through a verified upload flow) rather than stealing another user's or entity's private storage key.
+- Valid key syntax alone (`DefaultKeyValidator`: no leading `/`, no `..`, no control bytes) does **not** authorize attaching an arbitrary existing storage key over HTTP. Media provenance does not track per-caller key ownership: JSON `POST`/`PUT`/`PATCH` requests cannot attach arbitrary local storage keys (callers can only keep a key already stored on that record or clear it), and in-process Go writes attaching newly uploaded keys must pass `crud.WithUploadedKeys(ctx, keys...)` so provenance permits them.
 - Replacing a file or clearing the field schedules deletion of the previous object after the database transaction commits.
 
 ## Multipart vs. direct-to-S3 presigned uploads

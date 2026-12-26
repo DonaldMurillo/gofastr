@@ -55,16 +55,20 @@ func TestAuditA11yURLReportsASecondSkipLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("auditA11yURL: %v", err)
 	}
-	reports := skipLinkReports(run)
+	reports := skipLinkReports(t, run)
 	for path, p := range pages {
 		checkSkipLinkReport(t, path, reports[path], p.want)
 	}
 }
 
-func skipLinkReports(run axeAuditRun) map[string]string {
+func skipLinkReports(t *testing.T, run axeAuditRun) map[string]string {
+	t.Helper()
 	reports := map[string]string{}
 	for _, r := range run.Results {
 		if slices.ContainsFunc(r.Violations, func(v axetest.Violation) bool { return v.ID == duplicateSkipLinkID }) {
+			if _, dup := reports[r.Page]; dup {
+				t.Errorf("%s: %s reported more than once across color schemes", r.Page, duplicateSkipLinkID)
+			}
 			reports[r.Page] = formatAxeReport(axeAuditRun{Pages: []string{r.Page}, Results: []AxePageResult{r}})
 		}
 	}

@@ -75,6 +75,33 @@ func authorWithTheSameName(t *testing.T) (*protocol.Tools, *sql.DB) {
 	return tools, d
 }
 
+// A seed violating UNIQUE must not be told to "send the edit without the unique".
+func TestAddSeedUniqueRefusalHint(t *testing.T) {
+	tools, d := oneConnLive(t)
+	ent := &world.Entity{
+		Name:   "tags",
+		Fields: []world.Field{{Name: "slug", Type: "string", Unique: true}},
+	}
+	mustOK(t, "add_entity tags", tools.AddEntity(t.Context(), protocol.AddEntityArgs{Entity: ent}))
+	before := databaseOf(t, d)
+	r := tools.AddSeed(t.Context(), protocol.AddSeedArgs{Seed: &world.Seed{
+		Entity: "tags",
+		Rows:   []map[string]any{{"slug": "secret"}, {"slug": "secret"}},
+	}})
+	if r.OK || r.Kind != "validation" || !strings.Contains(r.Error, "tags.slug") {
+		t.Fatalf("refusal = %+v, want validation error naming tags.slug", r)
+	}
+	if strings.Contains(r.Hint, "without the unique") || !strings.Contains(r.Hint, "add_seed") {
+		t.Errorf("hint = %q, want add_seed guidance without schema-edit wording", r.Hint)
+	}
+	if strings.Contains(r.Error+r.Hint, "secret") {
+		t.Errorf("refusal leaks row value: %+v", r)
+	}
+	if after := databaseOf(t, d); after != before {
+		t.Errorf("refused seed left\n%s\nit was\n%s", after, before)
+	}
+}
+
 // A name the entity or the table already holds, in any case, answers the
 // conflict an exact repeat does. It used to answer "internal error".
 func TestRepeatedNamesAnswerConflict(t *testing.T) {

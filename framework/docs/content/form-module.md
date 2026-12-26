@@ -23,10 +23,11 @@ GoFastr ships accessible, server-first form primitives in `core-ui/html` and `fr
 | `ui.Checkbox` / `ui.Radio` / `ui.Switch` | ✓ | — | One labelled choice. `html.Checkbox` / `html.Radio` are the bare `<input>` with no label |
 | `ui.PasswordInput` | ✗ (use `FormField`) | ✓ (`headless`) | Show/hide toggle, no spellcheck/autocapitalize |
 | `ui.OneTimeCode` | ✗ (use `FormField`) | optional (`headless-otp`) | Segmented per-digit cells backed by a canonical `autocomplete="one-time-code"` text input (works without JS) |
-| `ui.SearchInput` | ✗ (use `FormField`) | ✓ (`searchinput`) | Clear button; `<form>` in a `<search>` landmark when `Action` is set |
+| `ui.SearchInput` | ✓ | ✓ (`searchinput`) | Renders its own `<label>`; clear button; `<form>` in a `<search>` landmark when `Action` is set |
 | `ui.InputGroup` | ✗ (use `FormField`) | — | Prefix/suffix adornments |
 | `ui.NumberInput` | ✓ | ✓ (`headless-controls`) | Stepper +/− controls |
-| `ui.ColorPicker` / `ui.RatingInput` | ✓ | — | Native color input; star rating built on radios. `ui.ColorField` keeps a swatch and a hex text field in step |
+| `ui.ColorPicker` / `ui.RatingInput` | ✓ | — | Native color input; star rating built on radios |
+| `ui.ColorField` | ✗ (use `FormField` or `SwatchLabel`) | ✓ (`headless`) | Swatch beside a hex text input; keeps both inputs in step |
 | `ui.TextArea` | ✓ | ✓ (`textarea`) | Optional `Autogrow: true` |
 | `ui.RadioGroup` / `ui.CheckboxGroup` | ✓ (`<fieldset>`) | — | Group-level legend and error |
 | `ui.ConditionalField` | — | ✓ (`headless-when`) | Show/hide + disable by `WhenValue` or `WhenValues` |
@@ -107,7 +108,7 @@ Live demos of all form components are served at `/components/?group=forms` in `e
 
 ## Common mistakes
 
-- **Wrapping self-labeled components in `ui.FormField`.** `NumberInput`, `TextArea`, `RadioGroup`, `CheckboxGroup`, `ColorPicker`, and `RatingInput` render their own label/fieldset—wrapping them produces duplicate labels and axe failures.
+- **Wrapping self-labeled components in `ui.FormField`.** `SearchInput`, `NumberInput`, `TextArea`, `RadioGroup`, `CheckboxGroup`, `ColorPicker`, and `RatingInput` render their own label/fieldset—wrapping them produces duplicate labels and axe failures.
 - **Mismatching `FormFieldConfig.For` and the input `ID`.** Use the `headless.FieldControl` handed to `FormField`'s `Input` builder so `id`, `aria-describedby`, and `aria-invalid` always match.
 - **Using camelCase keys in `ui.FieldErrors`.** Keys must match the HTML `name` attribute (typically `snake_case`) or errors won't attach to the field.
 - **Assuming `ConditionalField` skips server validation.** Hidden regions are disabled in JS, not omitted from the server's POST handler—validate all submitted fields on the server.

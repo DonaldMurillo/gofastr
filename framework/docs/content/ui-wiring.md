@@ -80,8 +80,8 @@ If entity CRUD routes and screens would collide on `/`, pass `framework.WithAPIP
 
 ## Useful `uihost.New` options
 
-- **`uihost.WithStaticDir("static")` / `uihost.SetStaticFS(fsys)`:** Serves static files with `os.Root` symlink containment (escapes fall through rather than being served), dotfile/server-config refusal (`/.well-known/` allowed), and directory fall-through so an `assets/` or `docs/` folder never shadows a screen. Use `host.AssetURL("/logo.svg")` for immutable content-hashed URLs (`?v=<hash>`).
-- **`uihost.WithCustomCSS(css)` / `uihost.ReadCustomCSSFile(path)`:** Appends site CSS (such as `style.FontFaceCSS`) to `app.css`; use root-relative `/fonts/...` URLs.
+- **`uihost.WithStaticDir("static")`** (and **`host.SetStaticFS(fsys)`** on the `*uihost.UIHost` returned by `uihost.New`): Serves static files with `os.Root` symlink containment (escapes fall through rather than being served), dotfile/server-config refusal (`/.well-known/` allowed), and directory fall-through so an `assets/` or `docs/` folder never shadows a screen. Use `host.AssetURL("/logo.svg")` for immutable content-hashed URLs (`?v=<hash>`).
+- **`uihost.WithCustomCSS(css)`** (optionally passing raw CSS loaded with **`uihost.ReadCustomCSSFile(path)`**): Appends site CSS (such as `style.FontFaceCSS`) to `app.css`; use root-relative `/fonts/...` URLs.
 - **`uihost.WithNoLiveChannel()`:** Omits the `/__gofastr/sse` meta tag so pages hold zero SSE connections (polling and islands keep working).
 - **`uihost.WithTrustedProxies("10.0.0.0/8", ...)`:** Overrides `AppConfig.TrustedProxies` for per-client SSE caps and `X-Forwarded-Proto` scheme detection when non-empty (falls back to `AppConfig.TrustedProxies` when empty/blank, and panics on malformed entries).
 - **`uihost.WithFirstPaintCache(cfg)`** controls [first-paint CSS caching](runtime-contract.md#first-paint-css-caching) per host. Adaptive admission is the default. Bundles and subsets share a byte budget, 16 MiB unless `MaxBytes` says otherwise, and idle expiry is optional.

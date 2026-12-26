@@ -394,7 +394,7 @@ All `w.WriteAttr` / `w.WriteAttrs` / `w.WriteEscaped` calls enforce the same `re
 
 ## Prefetch, scroll & history
 
-- **Prefetch:** Pass `app.Preload(app.PreloadHover | app.PreloadVisible | app.PreloadEager)` to `Register` for cheap, frequently visited read routes (30s cache, evicted by `ui.InvalidateScreens`, expires with the session).
+- **Prefetch:** Pass `app.Preload(mode)` (choosing one of `app.PreloadHover`, `app.PreloadVisible`, or `app.PreloadEager`) to `Register` for cheap, frequently visited read routes (30s cache, evicted by `ui.InvalidateScreens`, expires with the session).
 - **Scroll & history:** Back/Forward restores scroll per history entry (anchor-first on pages with outlets) and replays in-page pane/widget deep links without refetching. On a reload, or a Back/Forward that loads a document, the core runtime synchronously restores persisted disclosures (`details[data-hui-disclosure-persist]`), and the entry's keyed scrolling containers (`[data-cui-scroll-persist]`) and window scroll, at runtime boot (usually before first paint). A fresh load restores only the disclosures. Custom JS that pushes URLs must call `__gofastr._pushURL(url)` instead of raw `history.pushState`.
 
 ## Common mistakes

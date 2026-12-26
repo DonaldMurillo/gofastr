@@ -2,9 +2,9 @@ package a
 
 import "net/url"
 
-// A returned pattern carries the escapes to whoever formats it.
+// A returned pattern with no fmt sink is quiet (consumer may replace without fmt).
 func returnedPattern(q string) string {
-	return "?q=" + url.QueryEscape(q) + "&sort=%s" // want `fmtformat: URL-encoded value concatenated with fmt verbs into a handed-onward pattern`
+	return "?q=" + url.QueryEscape(q) + "&sort=%s"
 }
 
 // A doubled percent is no verb: quiet.

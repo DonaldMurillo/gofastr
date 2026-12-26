@@ -238,7 +238,7 @@ ui.Card(ui.CardConfig{
 })
 ```
 
-Attributes owned by the component (`class`, `id`, behavior attributes like `href`/`type`/`name`, and reserved `data-cui-*` keys) are stripped automatically. Four components let wiring attributes through: `LinkConfig` keeps `data-cui-*` (except `data-cui-comp`) for action links, `LinkButtonConfig` keeps the wiring keys that suit a link, `ButtonConfig` accepts the typed `interactive.Action.Attrs()` keys for click RPCs, and `FormConfig` forwards everything.
+Attributes owned by the component (`class`, `id`, `style`, `on*`, behavior attributes like `href`/`type`/`name`/`method`/`action`, and reserved `data-hui-*`/`data-cui-*` keys) are stripped automatically. Five components let documented wiring attributes through: `LinkConfig` keeps `data-cui-*` (except `data-cui-comp`) for action links, `LinkButtonConfig` keeps the link-legal wiring keys (dropping all other `data-cui-*` keys), `ListDetailConfig` keeps `data-cui-vt` and `data-cui-vt-when` from `LayoutTree.VTRegion`, `ButtonConfig` routes wiring keys through the typed `headless.ButtonProps.Action` seam (accepting `interactive.Action.Attrs()` and panicking on unknown wiring keys), and `FormConfig` routes `data-cui-*`/`data-fui-*`/`data-action-*` keys through `headless.FormProps.Request` (panicking on unknown wiring keys) while still dropping owned attributes (`class`, `id`, `style`, `method`, `action`, `on*`, and `data-hui-*`).
 
 ---
 
