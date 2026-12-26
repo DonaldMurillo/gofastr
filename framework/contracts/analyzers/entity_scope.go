@@ -326,10 +326,11 @@ func (w indirectWrapper) sharedCaller(idx *tenantSetupIndex, decl ast.Decl, afte
 		return false
 	}
 	for _, c := range idx.calls[reg.Name.Name] {
-		if len(c.call.Args) <= param || !idx.matches(c, reg) {
+		args := idx.arguments(c, reg)
+		if len(args) <= param {
 			continue
 		}
-		arg, ok := unparen(c.call.Args[param]).(*ast.Ident)
+		arg, ok := unparen(args[param]).(*ast.Ident)
 		if ok && w.mayWrap(idx, c.caller, c.call.End(), arg.Name, name) {
 			return true
 		}
@@ -342,11 +343,11 @@ func (w indirectWrapper) mayWrap(idx *tenantSetupIndex, decl ast.Decl, after tok
 		return false
 	}
 	for _, c := range idx.calls[w.fn.Name.Name] {
-		call := c.call
-		if c.caller != decl || call.Pos() < after || len(call.Args) <= w.param || !idx.matches(c, w.fn) {
+		if c.caller != decl || c.call.Pos() < after {
 			continue
 		}
-		if w.matchesArgument(decl, unparen(call.Args[w.param]), after, app, name) {
+		args := idx.arguments(c, w.fn)
+		if len(args) > w.param && w.matchesArgument(decl, unparen(args[w.param]), after, app, name) {
 			return true
 		}
 	}

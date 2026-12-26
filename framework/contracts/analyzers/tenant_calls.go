@@ -78,29 +78,63 @@ func (idx *tenantSetupIndex) indexCalls() {
 	}
 }
 
-func (idx *tenantSetupIndex) matches(c tenantCall, target *ast.FuncDecl) bool {
+// Return only the arguments corresponding to declared parameters. In a
+// method expression like (*Module).Register(m, app), m is the receiver.
+func (idx *tenantSetupIndex) arguments(c tenantCall, target *ast.FuncDecl) []ast.Expr {
 	src, dst := idx.files[c.caller], idx.files[target]
 	same := src.pkg == dst.pkg && src.file.Name.Name == dst.file.Name.Name
 	if !same && !target.Name.IsExported() {
-		return false
+		return nil
 	}
+	if target.Recv == nil {
+		if src.callsFunction(c, dst.pkg, same) {
+			return c.call.Args
+		}
+		return nil
+	}
+	fn, ok := unparen(c.call.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	name := recvBaseName(target)
+	if src.matchesType(tenantReceiverType(c.caller, fn.X), dst.pkg, name, same) {
+		return c.call.Args
+	}
+	if src.matchesType(fn.X, dst.pkg, name, same) && visibleTypeName(c.caller, fn.X) {
+		return c.call.Args[1:]
+	}
+	return nil
+}
+
+func (src *tenantSource) callsFunction(c tenantCall, pkg string, same bool) bool {
 	switch fn := unparen(c.call.Fun).(type) {
 	case *ast.Ident:
 		_, shadowed := localEntityValue(c.caller, fn)
-		return target.Recv == nil && !shadowed && (same || slices.Contains(src.dots, dst.pkg))
+		return !shadowed && (same || slices.Contains(src.dots, pkg))
 	case *ast.SelectorExpr:
-		if target.Recv != nil {
-			typ := tenantReceiverType(c.caller, fn.X)
-			return src.matchesType(typ, dst.pkg, recvBaseName(target), same)
-		}
 		id, ok := unparen(fn.X).(*ast.Ident)
-		if !ok || src.imports[id.Name] != dst.pkg || dst.pkg == "" {
+		if !ok || src.imports[id.Name] != pkg || pkg == "" {
 			return false
 		}
 		_, shadowed := localEntityValue(c.caller, id)
 		return !shadowed
 	}
 	return false
+}
+
+func visibleTypeName(fn *ast.FuncDecl, typ ast.Expr) bool {
+	if ptr, ok := unparen(typ).(*ast.StarExpr); ok {
+		typ = ptr.X
+	}
+	if sel, ok := unparen(typ).(*ast.SelectorExpr); ok {
+		typ = sel.X
+	}
+	id, ok := unparen(typ).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	_, shadowed := localEntityValue(fn, id)
+	return !shadowed
 }
 
 func (src *tenantSource) matchesType(typ ast.Expr, pkg, name string, same bool) bool {
