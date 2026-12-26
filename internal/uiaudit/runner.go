@@ -140,9 +140,11 @@ func resolveConfigTaste(cfg *RunConfig) error {
 		cfg.TasteProfile = tp
 	}
 	if cfg.TasteModel == nil && cfg.TasteProfile != nil && cfg.TasteProfile.CalibrationWeights != "" {
-		if loaded, err := LoadBradleyTerryModel(cfg.TasteProfile.CalibrationWeights); err == nil {
-			cfg.TasteModel = loaded
+		loaded, err := LoadBradleyTerryModel(cfg.TasteProfile.CalibrationWeights)
+		if err != nil {
+			return fmt.Errorf("load calibration_weights %q: %w", cfg.TasteProfile.CalibrationWeights, err)
 		}
+		cfg.TasteModel = loaded
 	}
 	return nil
 }
@@ -519,7 +521,7 @@ func settleLocalNeuralOutput(node *AuditNode, parsed ParsedAuditOutput, res Neur
 }
 
 func runCalibratedS1Stage(node *AuditNode, snap *PageSnapshot, mask *NodeMask, thresholds AuditThresholds) bool {
-	s1 := EvaluateLocalS1(snap, mask)
+	s1 := evaluateLocalS1(snap, mask, node.Findings)
 	node.Traces = append(node.Traces, s1.Trace)
 	switch s1.Parsed.Tag {
 	case TagIssue:

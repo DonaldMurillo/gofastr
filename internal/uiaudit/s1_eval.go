@@ -79,13 +79,19 @@ func hasBorderlineShift(snap *PageSnapshot, tier0 []AuditFinding) bool {
 
 // EvaluateLocalS1 computes calibrated zero-token System One layout decisions.
 func EvaluateLocalS1(snap *PageSnapshot, mask *NodeMask) LocalS1Result {
+	return evaluateLocalS1(snap, mask, nil)
+}
+
+func evaluateLocalS1(snap *PageSnapshot, mask *NodeMask, tier0Findings []AuditFinding) LocalS1Result {
 	t0 := time.Now()
 	if snap == nil {
 		return emptySnapshotS1Result()
 	}
 
-	if sh := findBorderlineShift(snap.Shifts); sh != nil {
-		return buildShiftS1Result(sh, mask, t0)
+	if !hasFindingRule(tier0Findings, RuleLayoutShiftFeedback) {
+		if sh := findBorderlineShift(snap.Shifts); sh != nil {
+			return buildShiftS1Result(sh, mask, t0)
+		}
 	}
 
 	h := snap.Hierarchy

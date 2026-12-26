@@ -573,3 +573,29 @@ func handleStripe(w http.ResponseWriter, r *http.Request) {
 		t.Fatalf("unexpected GOFASTR1907 when handler file verifies HMAC: %+v", splitVerified.Diagnostics)
 	}
 }
+
+func TestTenantCheckSkipsOwnerScopedEntityWithOrgID(t *testing.T) {
+	rep := runTreeContracts(t, map[string]string{
+		"entities.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func wire(app *framework.App) {
+	app.Entity("memberships", entity.EntityConfig{
+		Fields: []entity.Field{
+			{Name: "user_id", Type: entity.FieldString},
+			{Name: "org_id", Type: entity.FieldString},
+		},
+		Scope: &entity.ScopeConfig{OwnerField: "user_id"},
+	})
+}
+`,
+		"entities_test.go": "package main\nimport \"testing\"\nfunc TestEntities(t *testing.T) {}\n",
+	}, nil)
+	if hasDiagRule(rep, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("unexpected GOFASTR1905 on owner-scoped entity with org_id foreign key: %+v", rep.Diagnostics)
+	}
+}

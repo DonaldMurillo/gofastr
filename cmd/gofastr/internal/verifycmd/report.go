@@ -106,12 +106,17 @@ func (r *choiceReport) askOne(topic string, q question, places []place, waivers 
 	}
 }
 
-// withReport adds r to a verify JSON document as its last field.
-func withReport(doc []byte, r *choiceReport) ([]byte, error) {
-	field, err := json.MarshalIndent(r, "  ", "  ")
+// withJSONField appends a marshaled field to a verify JSON document.
+func withJSONField(doc []byte, name string, v any) ([]byte, error) {
+	field, err := json.MarshalIndent(v, "  ", "  ")
 	if err != nil {
 		return nil, err
 	}
 	head := bytes.TrimSuffix(bytes.TrimSpace(doc), []byte("\n}"))
-	return slices.Concat(head, []byte(",\n  \"report\": "), field, []byte("\n}")), nil
+	return slices.Concat(head, []byte(",\n  \""+name+"\": "), field, []byte("\n}")), nil
+}
+
+// withReport adds r to a verify JSON document as its last field.
+func withReport(doc []byte, r *choiceReport) ([]byte, error) {
+	return withJSONField(doc, "report", r)
 }

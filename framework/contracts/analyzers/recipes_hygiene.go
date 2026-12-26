@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/DonaldMurillo/gofastr/internal/piicheck"
 )
 
 func init() {
@@ -366,7 +367,7 @@ func checkEntityTenantConfig(p *contracts.Pass, e EntityInfo, mounted, usesPkg b
 		d.Evidence = map[string]string{"entity": e.Name, "issue": "tenant_middleware_missing"}
 		return d, true
 	}
-	if e.MultiTenant || e.ScopeUnread || !e.Exposed() || e.Public || !e.FieldsResolved {
+	if e.MultiTenant || e.ScopeUnread || !e.Exposed() || e.Public || !e.FieldsResolved || piicheck.Scoped(e.OwnerField, e.MultiTenant, e.readGated) {
 		return contracts.Diagnostic{}, false
 	}
 	tenantCol := findTenantColumn(e.Fields)

@@ -1395,13 +1395,16 @@ func jsProbeFeedbackShift(allowMutations bool) string {
   }
 
   for (const form of forms.slice(0, 2)) {
-    const method = (form.getAttribute('method') || 'get').toLowerCase();
+    const rawMethod = (form.getAttribute('method') || '').trim().toLowerCase();
     const submitBtn = form.querySelector('button[type="submit"], input[type="submit"], button:not([type="button"]):not([type="reset"])');
     if (!submitBtn) continue;
     const rpcForm = form.hasAttribute('data-cui-rpc');
+    const enctype = (form.getAttribute('enctype') || '').trim().toLowerCase();
+    const defaultMethod = (form.hasAttribute('data-cui-spa') || enctype === 'application/json') ? 'post' : 'get';
+    const formMethod = (submitBtn.getAttribute('formmethod') || rawMethod || defaultMethod).trim().toLowerCase();
     const effectiveMethod = (rpcForm
       ? (form.getAttribute('data-cui-rpc-method') || 'POST')
-      : (submitBtn.getAttribute('formmethod') || method)).trim().toLowerCase();
+      : formMethod).trim().toLowerCase();
     if (effectiveMethod !== 'get' && !allowMutations) continue;
     const requiredInputs = Array.from(form.querySelectorAll('input[required], textarea[required], select[required]'));
 

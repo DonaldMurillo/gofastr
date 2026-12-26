@@ -122,8 +122,12 @@ func wire(app *framework.App, r *router.Router, mgr *auth.Manager) {
 		"main_test.go": "package main\nimport \"testing\"\nfunc TestRoutes(t *testing.T) {}\n",
 	})
 
-	passAll := &stubNeuralAuditor{name: "gguf:pass-batch", reply: "PASS: batch clean"}
-	gRoutes, err := Run(context.Background(), RunConfig{Root: routeDir, NeuralAuditor: passAll})
+	var namedPasses strings.Builder
+	for i := 0; i < 6; i++ {
+		fmt.Fprintf(&namedPasses, "PASS: slot=$ROUTE%d reason=batch clean\n", i)
+	}
+	passSix := &stubNeuralAuditor{name: "gguf:pass-batch", reply: namedPasses.String()}
+	gRoutes, err := Run(context.Background(), RunConfig{Root: routeDir, NeuralAuditor: passSix})
 	if err != nil {
 		t.Fatalf("Run 7 routes: %v", err)
 	}
@@ -148,17 +152,18 @@ func badQuery%d(db *sql.DB, name string) {
 `, i)
 	}
 	sqlDir := writeAppTree(t, files)
-	gSQL, err := Run(context.Background(), RunConfig{Root: sqlDir, NeuralAuditor: passAll})
+	barePass := &stubNeuralAuditor{name: "gguf:bare-pass", reply: "PASS: batch clean"}
+	gSQL, err := Run(context.Background(), RunConfig{Root: sqlDir, NeuralAuditor: barePass})
 	if err != nil {
 		t.Fatalf("Run 9 SQL files: %v", err)
 	}
-	overflowHits := 0
+	sqlHits := 0
 	for _, f := range gSQL.AuditFindings {
-		if f.RuleID == "code.s1.raw_sql_interpolation" && f.File == "q08.go" {
-			overflowHits++
+		if f.RuleID == "code.s1.raw_sql_interpolation" {
+			sqlHits++
 		}
 	}
-	if overflowHits != 1 {
-		t.Fatalf("expected 9th overflow SQL file q08.go to be caught by Local S1, got findings=%+v", gSQL.AuditFindings)
+	if sqlHits != 9 {
+		t.Fatalf("expected all 9 SQL files (including batched q00..q07 and overflow q08) to be caught despite bare neural PASS, got %d findings=%+v", sqlHits, gSQL.AuditFindings)
 	}
 }

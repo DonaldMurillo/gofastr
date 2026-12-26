@@ -295,7 +295,7 @@ func runNeuralCodePass(ctx context.Context, aud NeuralCodeAuditor, p *contracts.
 	if conf <= 0 {
 		conf = 0.85
 	}
-	findings, escalations, validCount, rejected := verifyNeuralDecisions(parsed, included, mask, round3(conf))
+	findings, escalations, settled, validCount, rejected := verifyNeuralDecisions(parsed, included, mask, round3(conf))
 	model := nonEmpty(res.ModelName, aud.Name())
 	if validCount == 0 {
 		return nil, nil, nil, CodeTrace{
@@ -317,23 +317,25 @@ func runNeuralCodePass(ctx context.Context, aud NeuralCodeAuditor, p *contracts.
 			Reason:     "low-confidence PASS on candidate slots; falling back to calibrated S1",
 		}, false
 	}
-	reason := fmt.Sprintf("slots=%d valid=%d", len(included), validCount)
+	reason := fmt.Sprintf("slots=%d settled=%d valid=%d", len(included), len(settled), validCount)
 	if overflow > 0 {
-		reason = fmt.Sprintf("slots=%d valid=%d overflow=%d", len(included), validCount, overflow)
+		reason = fmt.Sprintf("slots=%d settled=%d valid=%d overflow=%d", len(included), len(settled), validCount, overflow)
 	}
-	return findings, escalations, included, CodeTrace{
+	allSettled := overflow == 0 && len(settled) == len(included)
+	return findings, escalations, settled, CodeTrace{
 		Stage:      StageNeuralGGUF,
 		Model:      model,
 		Decision:   fmt.Sprintf("VERIFIED(%d_findings,%d_escalations,%d_rejected)", len(findings), len(escalations), rejected),
 		Confidence: round3(conf),
 		LatencyMs:  res.LatencyMs,
 		Reason:     reason,
-	}, overflow == 0
+	}, allSettled
 }
 
-func verifyNeuralDecisions(parsed []ParsedCodeDecision, included map[string]bool, mask *CodeMask, conf float64) (findings []CodeFinding, escalations []CodeEscalation, validCount, rejected int) {
+func verifyNeuralDecisions(parsed []ParsedCodeDecision, included map[string]bool, mask *CodeMask, conf float64) (findings []CodeFinding, escalations []CodeEscalation, settled map[string]bool, validCount, rejected int) {
+	settled = make(map[string]bool, len(parsed))
 	for _, dec := range parsed {
-		if dec.Tag != "PASS" && !included[dec.Slot] {
+		if !neuralSlotAllowed(dec, included) {
 			rejected++
 			continue
 		}
@@ -343,6 +345,9 @@ func verifyNeuralDecisions(parsed []ParsedCodeDecision, included map[string]bool
 			continue
 		}
 		validCount++
+		if dec.Slot != "" {
+			settled[dec.Slot] = true
+		}
 		if f != nil {
 			findings = append(findings, *f)
 		}
@@ -350,5 +355,12 @@ func verifyNeuralDecisions(parsed []ParsedCodeDecision, included map[string]bool
 			escalations = append(escalations, *esc)
 		}
 	}
-	return findings, escalations, validCount, rejected
+	return findings, escalations, settled, validCount, rejected
+}
+
+func neuralSlotAllowed(dec ParsedCodeDecision, included map[string]bool) bool {
+	if dec.Tag == "PASS" {
+		return dec.Slot == "" || included[dec.Slot]
+	}
+	return included[dec.Slot]
 }
