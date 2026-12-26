@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// recv collects payloads from a subscription into a slice under a mutex.
 type recv struct {
 	mu  sync.Mutex
 	got [][]byte
@@ -43,17 +42,22 @@ func (r *recv) waitN(t *testing.T, n int, msg string) {
 	t.Fatalf("%s: wanted %d payloads, got %d", msg, n, len(r.snapshot()))
 }
 
-// --- envelope helpers ---
+func waitChan[T any](t *testing.T, ch <-chan T, d time.Duration, msg string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(d):
+		t.Fatal(msg)
+		var zero T
+		return zero
+	}
+}
 
 func TestNewNodeID(t *testing.T) {
 	t.Parallel()
-	a := NewNodeID()
-	b := NewNodeID()
-	if len(a) != 32 {
-		t.Fatalf("NewNodeID len = %d, want 32 hex chars", len(a))
-	}
-	if a == b {
-		t.Fatal("NewNodeID produced two identical ids (expected random)")
+	if a, b := NewNodeID(), NewNodeID(); len(a) != 32 || a == b {
+		t.Fatalf("bad node ids: %q %q", a, b)
 	}
 }
 
@@ -62,55 +66,76 @@ func TestWrapUnwrapRoundTrip(t *testing.T) {
 	body := []byte(`{"hello":"world"}`)
 	wrapped := Wrap("node-A", body)
 	if bytes.Equal(wrapped, body) {
-		t.Fatal("Wrap returned body unchanged (not enveloped)")
+		t.Fatal("Wrap returned body unchanged")
 	}
 	nodeID, got, err := Unwrap(wrapped)
-	if err != nil {
-		t.Fatalf("Unwrap: %v", err)
-	}
-	if nodeID != "node-A" {
-		t.Errorf("nodeID = %q, want %q", nodeID, "node-A")
-	}
-	if !bytes.Equal(got, body) {
-		t.Errorf("body = %q, want %q", got, body)
+	if err != nil || nodeID != "node-A" || !bytes.Equal(got, body) {
+		t.Fatalf("Unwrap = (%q, %q, %v)", nodeID, got, err)
 	}
 }
 
 func TestUnwrapInvalid(t *testing.T) {
 	t.Parallel()
-	if _, _, err := Unwrap([]byte("not json")); err == nil {
-		t.Fatal("Unwrap accepted non-json input")
-	}
-	if _, _, err := Unwrap([]byte(`{}`)); err == nil {
-		t.Fatal("Unwrap accepted envelope without node id")
+	for _, raw := range []string{"not json", `{}`} {
+		if _, _, err := Unwrap([]byte(raw)); err == nil {
+			t.Fatalf("Unwrap accepted %q", raw)
+		}
 	}
 }
 
 func TestWrapIsJSON(t *testing.T) {
 	t.Parallel()
-	// Envelope must be JSON so receivers can decode it without a custom
-	// binary framing convention; "n" and "b" are the documented keys.
-	wrapped := Wrap("n1", []byte("payload"))
-	if !strings.Contains(string(wrapped), `"n"`) {
-		t.Fatalf("envelope missing n key: %s", wrapped)
-	}
-	if !strings.Contains(string(wrapped), `"b"`) {
-		t.Fatalf("envelope missing b key: %s", wrapped)
+	if wrapped := string(Wrap("n1", []byte("payload"))); !strings.Contains(wrapped, `"n"`) || !strings.Contains(wrapped, `"b"`) {
+		t.Fatalf("envelope missing keys: %s", wrapped)
 	}
 }
 
-// --- InProcess ---
+func TestUnwrapHostileEnvelopeShapes(t *testing.T) {
+	for _, raw := range []string{
+		"", "not json", "null", "[]", `["node-a","body"]`, `"node-a"`, "123", "true",
+		`{}`, `{"b":"body"}`, `{"n":"","b":"body"}`, `{"n":"a","b":"x"}trailing`, `{"n":"a","b":"x","n":""}`,
+	} {
+		if _, _, err := Unwrap([]byte(raw)); err == nil {
+			t.Errorf("SECURITY: [fanout] Unwrap accepted %q", raw)
+		}
+	}
+}
+
+func TestWrapUnwrapBinaryRoundTrip(t *testing.T) {
+	for name, body := range map[string][]byte{
+		"quote and markup": []byte(`quote" angle<> amp& back\\ slash`),
+		"control bytes":    []byte("nl\n tab\t nul\x00 del\x7f cr\r"),
+		"invalid utf-8":    []byte("prefix\xff\xffsuffix"),
+	} {
+		if node, got, err := Unwrap(Wrap("node-A", body)); err != nil || node != "node-A" || !bytes.Equal(got, body) {
+			t.Errorf("SECURITY: [fanout] %s: (%q, %x, %v) want %x", name, node, got, err, body)
+		}
+	}
+	if env := Wrap("node-A", []byte("a\nb")); bytes.IndexByte(env, '\n') >= 0 {
+		t.Errorf("SECURITY: [fanout] envelope contains raw newline")
+	}
+}
+
+func TestSweepFanoutUnwrapForeignDropsOwnAndMalformed(t *testing.T) {
+	if _, _, ok := UnwrapForeign("me", Wrap("me", []byte("x"))); ok {
+		t.Fatal("UnwrapForeign accepted own envelope")
+	}
+	if _, _, ok := UnwrapForeign("me", []byte(`{"b":"x"}`)); ok {
+		t.Fatal("UnwrapForeign accepted envelope without node id")
+	}
+	if origin, body, ok := UnwrapForeign("me", Wrap("peer", []byte("x"))); !ok || origin != "peer" || string(body) != "x" {
+		t.Fatalf("UnwrapForeign(peer) = %q, %q, %v", origin, body, ok)
+	}
+}
 
 func TestInProcessSubscribePublish(t *testing.T) {
 	t.Parallel()
-	f := NewInProcess()
-	r := &recv{}
+	f, r := NewInProcess(), &recv{}
 	cancel, err := f.Subscribe("t", r.add)
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	defer cancel()
-
 	if err := f.Publish(context.Background(), "t", []byte("hello")); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -119,13 +144,11 @@ func TestInProcessSubscribePublish(t *testing.T) {
 
 func TestInProcessTwoSubscribers(t *testing.T) {
 	t.Parallel()
-	f := NewInProcess()
-	a, b := &recv{}, &recv{}
+	f, a, b := NewInProcess(), &recv{}, &recv{}
 	ca, _ := f.Subscribe("t", a.add)
 	defer ca()
 	cb, _ := f.Subscribe("t", b.add)
 	defer cb()
-
 	if err := f.Publish(context.Background(), "t", []byte("m1")); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -135,24 +158,15 @@ func TestInProcessTwoSubscribers(t *testing.T) {
 
 func TestInProcessTopicIsolation(t *testing.T) {
 	t.Parallel()
-	f := NewInProcess()
-	other := &recv{}
-	f.Subscribe("other", other.add)
-
+	f, other := NewInProcess(), &recv{}
+	_, _ = f.Subscribe("other", other.add)
 	got := make(chan []byte, 4)
 	cancel, _ := f.Subscribe("mine", func(p []byte) { got <- p })
 	defer cancel()
-
-	f.Publish(context.Background(), "other", []byte("nope"))
-	f.Publish(context.Background(), "mine", []byte("yes"))
-
-	select {
-	case p := <-got:
-		if string(p) != "yes" {
-			t.Fatalf("got %q, want yes", p)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for mine deliver")
+	_ = f.Publish(context.Background(), "other", []byte("nope"))
+	_ = f.Publish(context.Background(), "mine", []byte("yes"))
+	if p := waitChan(t, got, time.Second, "timed out waiting for mine"); string(p) != "yes" {
+		t.Fatalf("got %q, want yes", p)
 	}
 }
 
@@ -160,27 +174,20 @@ func TestInProcessOrderedDelivery(t *testing.T) {
 	t.Parallel()
 	f := NewInProcess()
 	var (
-		mu   sync.Mutex
-		got  []int
-		stop = make(chan struct{})
+		mu  sync.Mutex
+		got []int
 	)
-	// Use a slow consumer that blocks briefly to prove ordering survives
-	// queueing: messages must arrive in publish order per subscriber.
 	cancel, _ := f.Subscribe("ord", func(p []byte) {
-		// append under lock; the order here is the assertion.
 		mu.Lock()
 		got = append(got, int(p[0]))
 		mu.Unlock()
 	})
 	defer cancel()
-	_ = stop
-
 	for i := range 20 {
 		if err := f.Publish(context.Background(), "ord", []byte{byte(i)}); err != nil {
 			t.Fatalf("Publish %d: %v", i, err)
 		}
 	}
-	// wait for all 20
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		mu.Lock()
@@ -198,7 +205,7 @@ func TestInProcessOrderedDelivery(t *testing.T) {
 	}
 	for i, v := range got {
 		if v != i {
-			t.Fatalf("out of order at %d: got %d, want %d (full=%v)", i, v, i, got)
+			t.Fatalf("out of order at %d: got %d (%v)", i, v, got)
 		}
 	}
 }
@@ -209,7 +216,6 @@ func TestInProcessCancelStopsDelivery(t *testing.T) {
 	var n atomic.Int64
 	cancel, _ := f.Subscribe("t", func([]byte) { n.Add(1) })
 	cancel()
-
 	if err := f.Publish(context.Background(), "t", []byte("x")); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -219,20 +225,11 @@ func TestInProcessCancelStopsDelivery(t *testing.T) {
 	}
 }
 
-// TestInProcessOverflowDropOldest: a subscriber whose bounded queue fills
-// (because it never drains) must drop the oldest queued message, not block
-// the publisher, matching SSEBroker's lossy contract.
 func TestInProcessOverflowDropOldest(t *testing.T) {
 	t.Parallel()
-	// Tiny queue so the overflow path is exercised quickly.
 	f := NewInProcess(WithInProcessQueue(2))
-	// Subscriber that never drains.
-	cancel, _ := f.Subscribe("t", func([]byte) {
-		time.Sleep(time.Hour)
-	})
+	cancel, _ := f.Subscribe("t", func([]byte) { time.Sleep(time.Hour) })
 	defer cancel()
-
-	// Publish far more than the queue can hold; none of these should block.
 	done := make(chan struct{})
 	go func() {
 		for i := range 50 {
@@ -240,26 +237,37 @@ func TestInProcessOverflowDropOldest(t *testing.T) {
 		}
 		close(done)
 	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Publish blocked on a full subscriber queue (should drop-oldest)")
+	waitChan(t, done, 2*time.Second, "Publish blocked on full subscriber queue")
+}
+
+func TestInProcessDiscardsEmptyTopic(t *testing.T) {
+	ip := NewInProcess()
+	first, err := ip.Subscribe("topic", func([]byte) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := ip.Subscribe("topic", func([]byte) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer last()
+	first()
+	if len(ip.topics["topic"]) != 1 {
+		t.Fatal("cancel removed remaining subscriber")
+	}
+	last()
+	if _, ok := ip.topics["topic"]; ok {
+		t.Fatal("cancel retained empty topic")
 	}
 }
 
-// --- Redis adapter ---
-
-// fakeRedis is an in-memory implementation of RedisPubSub used to exercise
-// the NewRedis adapter without a real Redis dependency.
 type fakeRedis struct {
 	mu         sync.Mutex
 	channels   map[string][]func([]byte)
 	publishErr error
 }
 
-func newFakeRedis() *fakeRedis {
-	return &fakeRedis{channels: map[string][]func([]byte){}}
-}
+func newFakeRedis() *fakeRedis { return &fakeRedis{channels: map[string][]func([]byte){}} }
 
 func (r *fakeRedis) Publish(_ context.Context, channel string, payload []byte) error {
 	r.mu.Lock()
@@ -285,17 +293,23 @@ func (r *fakeRedis) Subscribe(_ context.Context, channel string, fn func([]byte)
 	}, nil
 }
 
+type redisCancelCounter struct {
+	*fakeRedis
+	cancels int
+}
+
+func (r *redisCancelCounter) Subscribe(context.Context, string, func([]byte)) (func(), error) {
+	return func() { r.cancels++ }, nil
+}
+
 func TestRedisAdapterSubscribePublish(t *testing.T) {
 	t.Parallel()
-	redis := newFakeRedis()
-	f := NewRedis(redis)
-	r := &recv{}
+	f, r := NewRedis(newFakeRedis()), &recv{}
 	cancel, err := f.Subscribe("t", r.add)
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	defer cancel()
-
 	if err := f.Publish(context.Background(), "t", []byte("hi")); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -304,30 +318,20 @@ func TestRedisAdapterSubscribePublish(t *testing.T) {
 
 func TestRedisAdapterPublishError(t *testing.T) {
 	t.Parallel()
-	redis := newFakeRedis()
-	boom := errors.New("redis down")
+	redis, boom := newFakeRedis(), errors.New("redis down")
 	redis.publishErr = boom
-	f := NewRedis(redis)
-	if err := f.Publish(context.Background(), "t", []byte("x")); !errors.Is(err, boom) {
+	if err := NewRedis(redis).Publish(context.Background(), "t", []byte("x")); !errors.Is(err, boom) {
 		t.Fatalf("Publish err = %v, want %v", err, boom)
 	}
 }
 
-// TestRedisAdapterSlowSubDoesNotStallOthers: a blocking subscriber must not
-// stall delivery to another subscriber on the same topic. The adapter wraps
-// each subscriber in a bounded queue, so the Redis reader's synchronous
-// fan-out is never blocked by one slow callback (the per-subscriber
-// bounded-queue + drop-oldest contract the Fanout interface promises).
 func TestRedisAdapterSlowSubDoesNotStallOthers(t *testing.T) {
 	t.Parallel()
-	redis := newFakeRedis()
-	f := NewRedis(redis)
-
+	f := NewRedis(newFakeRedis())
 	block := make(chan struct{})
-	t.Cleanup(func() { close(block) }) // unblock the slow subscriber on exit
+	t.Cleanup(func() { close(block) })
 	cancelA, _ := f.Subscribe("t", func([]byte) { <-block })
 	defer cancelA()
-
 	got := make(chan []byte, 1)
 	cancelB, _ := f.Subscribe("t", func(p []byte) {
 		select {
@@ -336,16 +340,21 @@ func TestRedisAdapterSlowSubDoesNotStallOthers(t *testing.T) {
 		}
 	})
 	defer cancelB()
-
-	// Publish in a goroutine: under the bug the reader calls A's callback
-	// inline and blocks, so B never receives and this times out.
 	go func() { _ = f.Publish(context.Background(), "t", []byte("ping")) }()
-	select {
-	case p := <-got:
-		if string(p) != "ping" {
-			t.Fatalf("got %q, want ping", p)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("subscriber B stalled by subscriber A's blocking callback (reader not queue-isolated)")
+	if p := waitChan(t, got, 2*time.Second, "subscriber B stalled"); string(p) != "ping" {
+		t.Fatalf("got %q, want ping", p)
+	}
+}
+
+func TestRedisCancelCallsUpstreamOnce(t *testing.T) {
+	r := &redisCancelCounter{}
+	cancel, err := NewRedis(r).Subscribe("topic", func([]byte) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	cancel()
+	if r.cancels != 1 {
+		t.Fatalf("upstream canceled %d times, want 1", r.cancels)
 	}
 }

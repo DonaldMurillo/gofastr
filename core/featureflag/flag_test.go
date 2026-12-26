@@ -2,232 +2,24 @@ package featureflag
 
 import (
 	"context"
+	"fmt"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/deploy"
+	"github.com/DonaldMurillo/gofastr/core/deploy/deploytest"
 )
 
-func TestMemoryStore_GetMissingReturnsNil(t *testing.T) {
+func featureflagCtx(ctx context.Context, user, tenant, env string) context.Context {
+	return WithContext(ctx, EvalContext{UserID: user, TenantID: tenant, Env: env})
+}
+
+func memEval(f Flag) *Evaluator {
 	s := NewMemoryStore()
-	f, err := s.Get(context.Background(), "nope")
-	if err != nil || f != nil {
-		t.Fatalf("missing key: got (%v, %v), want (nil, nil)", f, err)
-	}
-}
-
-func TestMemoryStore_SetEmptyKeyErrors(t *testing.T) {
-	s := NewMemoryStore()
-	if err := s.Set(Flag{}); err == nil {
-		t.Fatalf("expected error on empty key")
-	}
-}
-
-func TestMemoryStore_RolloutClamped(t *testing.T) {
-	s := NewMemoryStore()
-	if err := s.Set(Flag{Key: "x", Enabled: true, Rollout: 200}); err != nil {
-		t.Fatal(err)
-	}
-	f, _ := s.Get(context.Background(), "x")
-	if f.Rollout != 100 {
-		t.Fatalf("rollout: got %d want 100", f.Rollout)
-	}
-	if err := s.Set(Flag{Key: "y", Enabled: true, Rollout: -5}); err != nil {
-		t.Fatal(err)
-	}
-	f, _ = s.Get(context.Background(), "y")
-	if f.Rollout != 0 {
-		t.Fatalf("rollout: got %d want 0", f.Rollout)
-	}
-}
-
-func TestEvaluator_DisabledKillsEverything(t *testing.T) {
-	s := NewMemoryStore()
-	_ = s.Set(Flag{Key: "x", Enabled: false, Rollout: 100, Users: []string{"u1"}})
-	e := NewEvaluator(s)
-	ctx := WithContext(context.Background(), EvalContext{UserID: "u1"})
-	if e.Bool(ctx, "x") {
-		t.Fatalf("disabled flag should be off even for allow-listed users")
-	}
-}
-
-func TestEvaluator_UserAllowlist(t *testing.T) {
-	s := NewMemoryStore()
-	_ = s.Set(Flag{Key: "x", Enabled: true, Users: []string{"alice"}})
-	e := NewEvaluator(s)
-	for _, tc := range []struct {
-		userID string
-		want   bool
-	}{
-		{"alice", true},
-		{"bob", false},
-		{"", false}, // empty userID never matches even if Users contains ""
-	} {
-		ctx := WithContext(context.Background(), EvalContext{UserID: tc.userID})
-		if got := e.Bool(ctx, "x"); got != tc.want {
-			t.Fatalf("userID=%q: got %v want %v", tc.userID, got, tc.want)
-		}
-	}
-}
-
-func TestEvaluator_TenantAllowlist(t *testing.T) {
-	s := NewMemoryStore()
-	_ = s.Set(Flag{Key: "x", Enabled: true, Tenants: []string{"acme"}})
-	e := NewEvaluator(s)
-	yes := WithContext(context.Background(), EvalContext{TenantID: "acme"})
-	no := WithContext(context.Background(), EvalContext{TenantID: "beta"})
-	if !e.Bool(yes, "x") {
-		t.Fatalf("acme tenant should match")
-	}
-	if e.Bool(no, "x") {
-		t.Fatalf("beta tenant should not match")
-	}
-}
-
-func TestEvaluator_RolloutZeroOff(t *testing.T) {
-	s := NewMemoryStore()
-	_ = s.Set(Flag{Key: "x", Enabled: true, Rollout: 0})
-	e := NewEvaluator(s)
-	for i := range 100 {
-		ctx := WithContext(context.Background(), EvalContext{UserID: "u" + string(rune('0'+i%10))})
-		if e.Bool(ctx, "x") {
-			t.Fatalf("rollout 0 should be uniformly off")
-		}
-	}
-}
-
-func TestEvaluator_RolloutHundredOn(t *testing.T) {
-	s := NewMemoryStore()
-	_ = s.Set(Flag{Key: "x", Enabled: true, Rollout: 100})
-	e := NewEvaluator(s)
-	for i := range 100 {
-		ctx := WithContext(context.Background(), EvalContext{UserID: "u" + string(rune('0'+i%10))})
-		if !e.Bool(ctx, "x") {
-			t.Fatalf("rollout 100 should be uniformly on")
-		}
-	}
-}
-
-func TestEvaluator_RolloutStableAcrossCalls(t *testing.T) {
-	s := NewMemoryStore()
-	_ = s.Set(Flag{Key: "x", Enabled: true, Rollout: 50})
-	e := NewEvaluator(s)
-	ctx := WithContext(context.Background(), EvalContext{UserID: "alice"})
-	first := e.Bool(ctx, "x")
-	for i := range 20 {
-		if got := e.Bool(ctx, "x"); got != first {
-			t.Fatalf("same subject must return stable result, flipped on call %d", i)
-		}
-	}
-}
-
-func TestEvaluator_RolloutPartiallyDistributes(t *testing.T) {
-	s := NewMemoryStore()
-	_ = s.Set(Flag{Key: "x", Enabled: true, Rollout: 50})
-	e := NewEvaluator(s)
-	on := 0
-	const N = 1000
-	for i := range N {
-		ctx := WithContext(context.Background(), EvalContext{UserID: testSubject(i)})
-		if e.Bool(ctx, "x") {
-			on++
-		}
-	}
-	// 50% rollout over 1000 distinct subjects: allow wide tolerance
-	// since FNV bucketing is uniform but not perfect.
-	if on < 400 || on > 600 {
-		t.Fatalf("50%% rollout produced %d/%d on — expected ~500", on, N)
-	}
-}
-
-func TestEvaluator_EnvAllowlistGatesByEvalContextEnv(t *testing.T) {
-	s := NewMemoryStore()
-	_ = s.Set(Flag{Key: "x", Enabled: true, Rollout: 100, Envs: []string{"staging"}})
-	e := NewEvaluator(s)
-
-	staging := WithContext(context.Background(), EvalContext{UserID: "u", Env: "staging"})
-	prod := WithContext(context.Background(), EvalContext{UserID: "u", Env: "production"})
-	if !e.Bool(staging, "x") {
-		t.Fatalf("staging request should see flag with Envs=[staging]")
-	}
-	if e.Bool(prod, "x") {
-		t.Fatalf("production request must NOT see flag restricted to staging")
-	}
-}
-
-func TestEvaluator_EnvEmptyEnvsMeansAnyEnv(t *testing.T) {
-	s := NewMemoryStore()
-	_ = s.Set(Flag{Key: "x", Enabled: true, Rollout: 100})
-	e := NewEvaluator(s)
-	for _, env := range []string{"", "dev", "staging", "production"} {
-		ctx := WithContext(context.Background(), EvalContext{UserID: "u", Env: env})
-		if !e.Bool(ctx, "x") {
-			t.Fatalf("env=%q: flag without Envs restriction must be on", env)
-		}
-	}
-}
-
-func TestEvaluator_EnvAllowlistOverridesUserAllowlist(t *testing.T) {
-	// Env restriction is the outermost filter: a force-enable via Users
-	// must still not leak the flag into the wrong environment.
-	s := NewMemoryStore()
-	_ = s.Set(Flag{Key: "x", Enabled: true, Users: []string{"alice"}, Envs: []string{"dev"}})
-	e := NewEvaluator(s)
-
-	devAlice := WithContext(context.Background(), EvalContext{UserID: "alice", Env: "dev"})
-	prodAlice := WithContext(context.Background(), EvalContext{UserID: "alice", Env: "production"})
-	if !e.Bool(devAlice, "x") {
-		t.Fatalf("alice in dev should see flag")
-	}
-	if e.Bool(prodAlice, "x") {
-		t.Fatalf("alice in production must NOT bypass Envs restriction")
-	}
-}
-
-func TestEvaluator_MissingFlagFalse(t *testing.T) {
-	e := NewEvaluator(NewMemoryStore())
-	if e.Bool(context.Background(), "absent") {
-		t.Fatalf("absent flag should default false")
-	}
-}
-
-func TestEvaluator_NilStoreFalse(t *testing.T) {
-	if NewEvaluator(nil).Bool(context.Background(), "x") {
-		t.Fatalf("nil-store evaluator should always return false")
-	}
-}
-
-func TestDefault_Helpers(t *testing.T) {
-	s := NewMemoryStore()
-	_ = s.Set(Flag{Key: "x", Enabled: true, Rollout: 100})
-	prev := Default()
-	SetDefault(NewEvaluator(s))
-	defer SetDefault(prev)
-
-	if !Bool(context.Background(), "x") {
-		t.Fatalf("global Bool should consult Default()")
-	}
-}
-
-func TestDefault_NilAfterClear(t *testing.T) {
-	prev := Default()
-	SetDefault(nil)
-	defer SetDefault(prev)
-	if Bool(context.Background(), "anything") {
-		t.Fatalf("Bool with no default should return false, not panic")
-	}
-}
-
-func TestFromContext_ZeroValue(t *testing.T) {
-	got := FromContext(context.Background())
-	if got.UserID != "" || got.TenantID != "" || got.Env != "" || got.Attrs != nil {
-		t.Fatalf("missing eval context should yield zero value, got %+v", got)
-	}
-	gotNil := FromContext(nil)
-	if gotNil.UserID != "" || gotNil.TenantID != "" || gotNil.Env != "" || gotNil.Attrs != nil {
-		t.Fatalf("nil context should yield zero value, got %+v", gotNil)
-	}
+	_ = s.Set(f)
+	return NewEvaluator(s)
 }
 
 func testSubject(i int) string {
-	// Generate stable distinct subject ids without importing strconv.
 	b := []byte("subject-")
 	for n := i; ; n /= 10 {
 		b = append(b, byte('0'+n%10))
@@ -236,4 +28,294 @@ func testSubject(i int) string {
 		}
 	}
 	return string(b)
+}
+
+func TestMemoryStore_GetMissingReturnsNil(t *testing.T) {
+	if f, err := NewMemoryStore().Get(context.Background(), "nope"); err != nil || f != nil {
+		t.Fatalf("got (%v, %v), want (nil, nil)", f, err)
+	}
+}
+
+func TestMemoryStore_SetEmptyKeyErrors(t *testing.T) {
+	if err := NewMemoryStore().Set(Flag{}); err == nil {
+		t.Fatal("expected error on empty key")
+	}
+}
+
+func TestMemoryStore_RolloutClamped(t *testing.T) {
+	s := NewMemoryStore()
+	for _, tc := range []struct {
+		key      string
+		in, want int
+	}{{"x", 200, 100}, {"y", -5, 0}} {
+		if err := s.Set(Flag{Key: tc.key, Enabled: true, Rollout: tc.in}); err != nil {
+			t.Fatal(err)
+		}
+		if f, _ := s.Get(context.Background(), tc.key); f.Rollout != tc.want {
+			t.Fatalf("%s rollout = %d, want %d", tc.key, f.Rollout, tc.want)
+		}
+	}
+}
+
+func TestMemoryStoreDeployShape(t *testing.T) {
+	deploytest.Run(t, NewMemoryStore(), []deploytest.Case{
+		{Shape: deploy.Shape{Replicas: 1, ScaleToZero: true, Disk: deploy.Ephemeral}, Want: nil},
+		{Shape: deploy.Shape{Replicas: 2}, Want: []string{deploytest.Warn}},
+	})
+}
+
+func TestEvaluator_DisabledKillsEverything(t *testing.T) {
+	e := memEval(Flag{Key: "x", Enabled: false, Rollout: 100, Users: []string{"u1"}})
+	if e.Bool(featureflagCtx(context.Background(), "u1", "", ""), "x") {
+		t.Fatal("disabled flag should be off")
+	}
+}
+
+func TestEvaluator_UserAllowlist(t *testing.T) {
+	e := memEval(Flag{Key: "x", Enabled: true, Users: []string{"alice"}})
+	for _, tc := range []struct {
+		userID string
+		want   bool
+	}{{"alice", true}, {"bob", false}, {"", false}} {
+		if got := e.Bool(featureflagCtx(context.Background(), tc.userID, "", ""), "x"); got != tc.want {
+			t.Fatalf("userID=%q: got %v want %v", tc.userID, got, tc.want)
+		}
+	}
+}
+
+func TestEvaluator_TenantAllowlist(t *testing.T) {
+	e := memEval(Flag{Key: "x", Enabled: true, Tenants: []string{"acme"}})
+	if !e.Bool(featureflagCtx(context.Background(), "", "acme", ""), "x") {
+		t.Fatal("acme tenant should match")
+	}
+	if e.Bool(featureflagCtx(context.Background(), "", "beta", ""), "x") {
+		t.Fatal("beta tenant should not match")
+	}
+}
+
+func TestEvaluator_RolloutZeroOff(t *testing.T) {
+	e := memEval(Flag{Key: "x", Enabled: true, Rollout: 0})
+	for i := range 100 {
+		if e.Bool(featureflagCtx(context.Background(), "u"+string(rune('0'+i%10)), "", ""), "x") {
+			t.Fatal("rollout 0 should be off")
+		}
+	}
+}
+
+func TestEvaluator_RolloutHundredOn(t *testing.T) {
+	e := memEval(Flag{Key: "x", Enabled: true, Rollout: 100})
+	for i := range 100 {
+		if !e.Bool(featureflagCtx(context.Background(), "u"+string(rune('0'+i%10)), "", ""), "x") {
+			t.Fatal("rollout 100 should be on")
+		}
+	}
+}
+
+func TestEvaluator_RolloutStableAcrossCalls(t *testing.T) {
+	e := memEval(Flag{Key: "x", Enabled: true, Rollout: 50})
+	ctx := featureflagCtx(context.Background(), "alice", "", "")
+	first := e.Bool(ctx, "x")
+	for i := range 20 {
+		if e.Bool(ctx, "x") != first {
+			t.Fatalf("flipped on call %d", i)
+		}
+	}
+}
+
+func TestEvaluator_RolloutPartiallyDistributes(t *testing.T) {
+	e := memEval(Flag{Key: "x", Enabled: true, Rollout: 50})
+	on := 0
+	for i := range 1000 {
+		if e.Bool(featureflagCtx(context.Background(), testSubject(i), "", ""), "x") {
+			on++
+		}
+	}
+	if on < 400 || on > 600 {
+		t.Fatalf("50%% rollout = %d/1000", on)
+	}
+}
+
+func TestEvaluator_EnvAllowlistGatesByEvalContextEnv(t *testing.T) {
+	e := memEval(Flag{Key: "x", Enabled: true, Rollout: 100, Envs: []string{"staging"}})
+	if !e.Bool(featureflagCtx(context.Background(), "u", "", "staging"), "x") {
+		t.Fatal("staging should match")
+	}
+	if e.Bool(featureflagCtx(context.Background(), "u", "", "production"), "x") {
+		t.Fatal("production should not match")
+	}
+}
+
+func TestEvaluator_EnvEmptyEnvsMeansAnyEnv(t *testing.T) {
+	e := memEval(Flag{Key: "x", Enabled: true, Rollout: 100})
+	for _, env := range []string{"", "dev", "staging", "production"} {
+		if !e.Bool(featureflagCtx(context.Background(), "u", "", env), "x") {
+			t.Fatalf("env=%q should match", env)
+		}
+	}
+}
+
+func TestEvaluator_EnvAllowlistOverridesUserAllowlist(t *testing.T) {
+	e := memEval(Flag{Key: "x", Enabled: true, Users: []string{"alice"}, Envs: []string{"dev"}})
+	if !e.Bool(featureflagCtx(context.Background(), "alice", "", "dev"), "x") {
+		t.Fatal("alice in dev should match")
+	}
+	if e.Bool(featureflagCtx(context.Background(), "alice", "", "production"), "x") {
+		t.Fatal("alice in prod must not bypass Envs")
+	}
+}
+
+func TestEvaluator_MissingFlagFalse(t *testing.T) {
+	if NewEvaluator(NewMemoryStore()).Bool(context.Background(), "absent") {
+		t.Fatal("absent flag should be false")
+	}
+}
+
+func TestEvaluator_NilStoreFalse(t *testing.T) {
+	if NewEvaluator(nil).Bool(context.Background(), "x") {
+		t.Fatal("nil store should be false")
+	}
+}
+
+func TestDefault_Helpers(t *testing.T) {
+	prev := Default()
+	SetDefault(memEval(Flag{Key: "x", Enabled: true, Rollout: 100}))
+	defer SetDefault(prev)
+	if !Bool(context.Background(), "x") {
+		t.Fatal("global Bool should consult Default()")
+	}
+}
+
+func TestDefault_NilAfterClear(t *testing.T) {
+	prev := Default()
+	SetDefault(nil)
+	defer SetDefault(prev)
+	if Bool(context.Background(), "anything") {
+		t.Fatal("Bool with nil default should return false")
+	}
+}
+
+func TestFromContext_ZeroValue(t *testing.T) {
+	for _, ctx := range []context.Context{context.Background(), nil} {
+		if got := FromContext(ctx); got.UserID != "" || got.TenantID != "" || got.Env != "" || got.Attrs != nil {
+			t.Fatalf("got %+v", got)
+		}
+	}
+}
+
+func TestEvaluator_BoolDefaultReturnsFallbackWhenKeyMissing(t *testing.T) {
+	e := NewEvaluator(NewMemoryStore())
+	if !e.BoolDefault(context.Background(), "absent", true) || e.BoolDefault(context.Background(), "absent", false) {
+		t.Fatal("missing key must return fallback")
+	}
+}
+
+func TestEvaluator_BoolDefaultRespectsExplicitDisabled(t *testing.T) {
+	if memEval(Flag{Key: "x", Enabled: false, Rollout: 100}).BoolDefault(context.Background(), "x", true) {
+		t.Fatal("disabled flag must override default=true")
+	}
+}
+
+func TestEvaluator_BoolDefaultRespectsExplicitEnabled(t *testing.T) {
+	if !memEval(Flag{Key: "x", Enabled: true, Rollout: 100}).BoolDefault(featureflagCtx(context.Background(), "u1", "", ""), "x", false) {
+		t.Fatal("enabled flag must override default=false")
+	}
+}
+
+func TestEvaluator_EmptySubjectOffBelowFullRollout(t *testing.T) {
+	e := memEval(Flag{Key: "x", Enabled: true, Rollout: 50})
+	ctx := WithContext(context.Background(), EvalContext{})
+	for range 20 {
+		if e.Bool(ctx, "x") {
+			t.Fatal("anonymous subject must not see partial rollout")
+		}
+	}
+}
+
+func TestEvaluator_EmptySubjectOnAtFullRollout(t *testing.T) {
+	if !memEval(Flag{Key: "x", Enabled: true, Rollout: 100}).Bool(WithContext(context.Background(), EvalContext{}), "x") {
+		t.Fatal("anonymous subject at rollout=100 should see flag")
+	}
+}
+
+func TestEvaluator_SaltShiftsBuckets(t *testing.T) {
+	s := NewMemoryStore()
+	_ = s.Set(Flag{Key: "k", Enabled: true, Rollout: 50})
+	e1, e2 := NewEvaluatorWithSalt(s, "process-a"), NewEvaluatorWithSalt(s, "process-b")
+	disagreements := 0
+	for i := range 200 {
+		c := featureflagCtx(context.Background(), fmt.Sprintf("user-%c%c", 'A'+i%26, '0'+i%10), "", "")
+		if e1.Bool(c, "k") != e2.Bool(c, "k") {
+			disagreements++
+		}
+	}
+	if disagreements < 10 {
+		t.Fatalf("salted evaluators disagreed only %d/200", disagreements)
+	}
+}
+
+func TestAllSnapshotDoesNotShareSlices(t *testing.T) {
+	store := NewMemoryStore()
+	ctx := featureflagCtx(context.Background(), "admin", "t1", "prod")
+	if err := store.Set(Flag{Key: "beta", Enabled: true, Users: []string{"alice@example.com", "bob@example.com"}, Tenants: []string{"t-prod"}, Envs: []string{"prod"}}); err != nil {
+		t.Fatal(err)
+	}
+	snap := store.All()
+	if len(snap) != 1 {
+		t.Fatalf("All: len %d", len(snap))
+	}
+	snap[0].Users[0], snap[0].Tenants[0] = "SCRUBBED@example.invalid", "SCRUBBED"
+	if got, err := store.Get(ctx, "beta"); err != nil || got == nil || got.Users[0] != "alice@example.com" || got.Tenants[0] != "t-prod" {
+		t.Fatalf("SECURITY: [flag-snapshot-alias] got=%+v err=%v", got, err)
+	}
+	users := []string{"carol@example.com"}
+	if err := store.Set(Flag{Key: "beta2", Enabled: true, Users: users}); err != nil {
+		t.Fatal(err)
+	}
+	users[0] = "mallory@example.com"
+	if got, err := store.Get(ctx, "beta2"); err != nil || got == nil || got.Users[0] != "carol@example.com" {
+		t.Fatalf("SECURITY: [flag-set-alias] got=%+v err=%v", got, err)
+	}
+	snap2 := store.All()
+	for i := range snap2 {
+		snap2[i].Enabled = false
+	}
+	if g, _ := store.Get(ctx, "beta"); g != nil && !g.Enabled {
+		t.Error("value-field edits leaked into store")
+	}
+}
+
+func TestSweepFeatureflagEmptyTenantNeverMatches(t *testing.T) {
+	if memEval(Flag{Key: "f", Enabled: true, Tenants: []string{""}}).Bool(context.Background(), "f") {
+		t.Fatal("empty Tenants entry matched caller with no tenant")
+	}
+}
+
+func TestSweepFeatureflagContextEvaluatorWins(t *testing.T) {
+	SetDefault(memEval(Flag{Key: "f", Enabled: true, Rollout: 100}))
+	t.Cleanup(func() { SetDefault(nil) })
+	if !Bool(context.Background(), "f") {
+		t.Fatal("Bool ignored Default")
+	}
+	if Bool(WithEvaluator(context.Background(), nil), "f") {
+		t.Fatal("nil evaluator fell back to Default")
+	}
+	if Bool(WithEvaluator(context.Background(), NewEvaluator(NewMemoryStore())), "f") {
+		t.Fatal("context evaluator lost to Default")
+	}
+}
+
+func TestSweepFeatureflagGetReturnsACopy(t *testing.T) {
+	s := NewMemoryStore()
+	_ = s.Set(Flag{Key: "f", Enabled: true, Users: []string{"1"}})
+	got, _ := s.Get(context.Background(), "f")
+	got.Users[0] = "2"
+	if again, _ := s.Get(context.Background(), "f"); again.Users[0] != "1" {
+		t.Fatal("Get returned aliased slice")
+	}
+	in := Flag{Key: "g", Enabled: true, Users: []string{"1"}}
+	_ = s.Set(in)
+	in.Users[0] = "2"
+	if g, _ := s.Get(context.Background(), "g"); g.Users[0] != "1" {
+		t.Fatal("Set aliased caller slice")
+	}
 }
