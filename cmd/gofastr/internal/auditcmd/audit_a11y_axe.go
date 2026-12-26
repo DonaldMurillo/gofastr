@@ -345,13 +345,20 @@ func formatAxeReport(run axeAuditRun) string {
 	for _, r := range run.Results {
 		fmt.Fprintf(&b, "%s (%s scheme)\n", r.Page, r.Scheme)
 		for _, v := range r.Violations {
-			fmt.Fprintf(&b, "  [%s] %s: %s\n", v.Impact, v.ID, v.Help)
-			fmt.Fprintf(&b, "      guide: %s\n", v.HelpURL)
-			for _, n := range v.Nodes {
-				fmt.Fprintf(&b, "      at: %s\n", strings.Join(n.Target, " "))
-			}
+			writeAxeViolation(&b, v)
 		}
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+func writeAxeViolation(b *strings.Builder, v axetest.Violation) {
+	fmt.Fprintf(b, "  [%s] %s: %s\n", v.Impact, v.ID, v.Help)
+	fmt.Fprintf(b, "      guide: %s\n", v.HelpURL)
+	if v.ID == duplicateSkipLinkID {
+		b.WriteString("      counted across every color scheme\n")
+	}
+	for _, n := range v.Nodes {
+		fmt.Fprintf(b, "      at: %s\n", strings.Join(n.Target, " "))
+	}
 }

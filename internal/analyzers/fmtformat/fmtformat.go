@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 
 	"golang.org/x/tools/go/analysis"
 
@@ -52,7 +53,7 @@ func collectTaintedPass(pass *analysis.Pass, funcs []*ast.FuncDecl, out map[*typ
 		if !ok {
 			continue
 		}
-		mask := fnTaintedReturns(pass, fd, out)
+		mask := taintedReturns(pass, fd.Body, fd.Type.Results, out, map[types.Object]bool{})
 		if mask&^out[fn] != 0 {
 			out[fn] |= mask
 			changed = true
@@ -103,10 +104,9 @@ func walkWithBranchDepth(body *ast.BlockStmt, onEnter, onExit func(n ast.Node, d
 	})
 }
 
-func fnTaintedReturns(pass *analysis.Pass, fd *ast.FuncDecl, returnsTainted map[*types.Func]uint64) uint64 {
-	tainted := map[types.Object]bool{}
+func taintedReturns(pass *analysis.Pass, body *ast.BlockStmt, results *ast.FieldList, returnsTainted map[*types.Func]uint64, tainted map[types.Object]bool) uint64 {
 	var retMask uint64
-	walkWithBranchDepth(fd.Body, noopVisit, func(n ast.Node, d walkDepth) {
+	walkWithBranchDepth(body, noopVisit, func(n ast.Node, d walkDepth) {
 		switch st := n.(type) {
 		case *ast.AssignStmt:
 			recordTaintedAssigns(pass, st, returnsTainted, tainted, d.branch == 0 && st.Tok == token.ASSIGN)
@@ -116,7 +116,7 @@ func fnTaintedReturns(pass *analysis.Pass, fd *ast.FuncDecl, returnsTainted map[
 			markWriterReceiver(pass, st.X, returnsTainted, tainted)
 		case *ast.ReturnStmt:
 			if d.funcLit == 0 {
-				retMask |= returnTaintMask(pass, st, fd.Type.Results, returnsTainted, tainted)
+				retMask |= returnTaintMask(pass, st, results, returnsTainted, tainted)
 			}
 		}
 	})
@@ -160,14 +160,22 @@ func namedReturnMask(pass *analysis.Pass, results *ast.FieldList, tainted map[ty
 
 func exprTaintMask(pass *analysis.Pass, e ast.Expr, returnsTainted map[*types.Func]uint64, tainted map[types.Object]bool) uint64 {
 	if call, ok := ast.Unparen(e).(*ast.CallExpr); ok {
-		if fn := calledFunc(pass, call); fn != nil {
-			if m := returnsTainted[fn]; m != 0 {
-				return m
-			}
+		if m := calleeReturnMask(pass, call, returnsTainted, tainted); m != 0 {
+			return m
 		}
 	}
 	if taint(pass, e, returnsTainted, tainted) != nil {
 		return 1
+	}
+	return 0
+}
+
+func calleeReturnMask(pass *analysis.Pass, call *ast.CallExpr, returnsTainted map[*types.Func]uint64, tainted map[types.Object]bool) uint64 {
+	if lit, ok := ast.Unparen(call.Fun).(*ast.FuncLit); ok {
+		return taintedReturns(pass, lit.Body, lit.Type.Results, returnsTainted, maps.Clone(tainted))
+	}
+	if fn := calledFunc(pass, call); fn != nil {
+		return returnsTainted[fn]
 	}
 	return 0
 }
@@ -311,7 +319,7 @@ func callTaint(pass *analysis.Pass, v *ast.CallExpr, returnsTainted map[*types.F
 	if isTaintedBuilderString(pass, v, tainted) {
 		return v
 	}
-	if fn := calledFunc(pass, v); fn != nil && returnsTainted[fn]&1 != 0 {
+	if calleeReturnMask(pass, v, returnsTainted, tainted)&1 != 0 {
 		return v
 	}
 	if key, argIdx := fmtCall(pass, v); key != "" && anyTainted(pass, v.Args[min(1, argIdx):], returnsTainted, tainted) {

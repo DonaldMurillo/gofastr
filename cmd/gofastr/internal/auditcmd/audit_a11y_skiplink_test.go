@@ -36,6 +36,8 @@ func TestAuditA11yURLReportsASecondSkipLink(t *testing.T) {
 			`<a href="#main-content" data-hui-back-to-top="">Back to top</a>`},
 		"/light-only": {before: builtinSkipLink + `<a class="light-only" href="#main-content">skip in light</a>`,
 			want: []string{`a.light-only[href="#main-content"] "skip in light"`, "App.WithSkipLabel"}},
+		"/mixed": {before: builtinSkipLink + own + `<a class="light-only" href="#main-content">skip in light</a>`,
+			want: []string{"a.mine", "a.light-only", "counted across every color scheme"}},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, ok := pages[r.URL.Path]

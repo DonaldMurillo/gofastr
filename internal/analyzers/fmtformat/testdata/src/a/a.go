@@ -187,3 +187,31 @@ func sinkViaClosureHelpers(q string) string {
 	_ = fmt.Sprintf(closureReturnOnlyHelper(q), "ok")
 	return fmt.Sprintf(closureAssignHelper(q), 1) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
 }
+
+func invokedLiteralHelper(q string) string {
+	return func() string {
+		p := url.QueryEscape(q)
+		return p
+	}()
+}
+
+func invokedLiteralPair(q string) (int, string) {
+	return func() (int, string) {
+		return 1, url.QueryEscape(q)
+	}()
+}
+
+func invokedCleanLiteralHelper(q string) string {
+	return func() string {
+		_ = func() string { return url.QueryEscape(q) }
+		return "plain %s"
+	}()
+}
+
+func sinkViaInvokedLiterals(q string) string {
+	_ = fmt.Sprintf(invokedCleanLiteralHelper(q), "ok")
+	_, second := invokedLiteralPair(q)
+	_ = fmt.Sprintf(second, 1)                                        // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+	_ = fmt.Sprintf(func() string { return url.QueryEscape(q) }(), 1) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+	return fmt.Sprintf(invokedLiteralHelper(q), 1)                    // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+}
