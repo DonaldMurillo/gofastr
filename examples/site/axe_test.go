@@ -103,7 +103,10 @@ var axePageAllowlist = map[string]string{}
 const defaultMaxAxeWorkers = 4
 
 var (
-	axePageTimeout    = 30 * time.Second
+	// 60s gives concurrent workers on 2-core CI runners the same effective
+	// per-page CPU budget that 30s gave a single serial worker when two large
+	// docs pages scan simultaneously.
+	axePageTimeout    = 60 * time.Second
 	axeCleanupTimeout = 10 * time.Second
 )
 
