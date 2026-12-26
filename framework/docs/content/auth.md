@@ -370,7 +370,9 @@ All routes below use the default `BasePath`. Send POST bodies as `application/x-
 
 Poll at the returned interval. On `authorization_pending` keep waiting. On `slow_down` add five seconds to subsequent intervals. Stop on denial or expiry. A successful exchange returns `access_token`, `token_type`, `scope` and `expires_in`. Send the token as an Authorization Bearer header. Repeat authorization after expiry. Clients must be pre-registered and cannot request refresh tokens.
 
-Users can list and revoke approvals through `GET /auth/tokens` and `DELETE /auth/tokens/{id}`. Approval creates a token even if the client never finishes the exchange. The SQL grant table temporarily holds encrypted delivery data. Exchange deletes the row and new requests clear expired rows. Use shared PostgreSQL for multiple replicas. `RateLimit` configures the per-IP limiter across agent endpoints (60 requests per minute by default). Configure a shared limiter store for multiple replicas.
+Direct calls to `SQLAPITokenStore.Create` return `ErrInvalidTokenSpec` for a name containing NUL or invalid UTF-8, just like `IssueToken`.
+
+Users can list and revoke approvals through `GET /auth/tokens` and `DELETE /auth/tokens/{id}`. Approval creates a token even if the client never finishes the exchange. The SQL grant table temporarily holds encrypted delivery data. Exchange deletes the row. A token digest recorded before creation lets the server revoke an interrupted issuance after its one-minute deadline. Startup, new grants and polling an expired issuance trigger cleanup. If a timed-out write is still missing, cleanup retries on later runs until the token expires. Replicas serving the same resource must share both grant and token stores. The server emits `token.created` after the grant is ready. Use shared PostgreSQL for multiple replicas. `RateLimit` configures the per-IP limiter across agent endpoints (60 requests per minute by default). Configure a shared limiter store for multiple replicas.
 
 ## The 2FA flow
 

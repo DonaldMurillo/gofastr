@@ -159,10 +159,13 @@ func (p *AgentPlugin) decide(w http.ResponseWriter, r *http.Request) {
 	}
 	g := t.Grant
 	status, event := "denied", "agent.deny"
+	expires := g.Expires
 	if decision == "allow" {
 		status, event = "issuing", "agent.allow"
+		// Allow a short lease for issuance. Success restores the original grant deadline.
+		expires = min(expires, time.Now().Unix()+60)
 	}
-	res, err := p.DB.ExecContext(r.Context(), `UPDATE auth_agent_grants SET status=$1 WHERE grant_id=$2 AND status='pending' AND expires_at>$3`, status, g.ID, time.Now().Unix())
+	res, err := p.DB.ExecContext(r.Context(), `UPDATE auth_agent_grants SET status=$1, expires_at=$2, resource=$3 WHERE grant_id=$4 AND status='pending' AND expires_at>$5`, status, expires, p.Resource, g.ID, time.Now().Unix())
 	if err != nil {
 		agentError(w, r, "server_error")
 		return
@@ -175,7 +178,7 @@ func (p *AgentPlugin) decide(w http.ResponseWriter, r *http.Request) {
 		// No worker can finish an abandoned issuance. End device polling even if the browser disconnected.
 		ctx, cancel := undoContext(r.Context())
 		defer cancel()
-		if _, err := p.DB.ExecContext(ctx, "DELETE FROM auth_agent_grants WHERE grant_id=$1 AND status='issuing'", g.ID); err != nil {
+		if err := p.abortIssuance(ctx, g.ID); err != nil {
 			log.Printf("auth: clearing failed agent approval: %v", err)
 		}
 		return
@@ -199,15 +202,17 @@ func (p *AgentPlugin) approve(w http.ResponseWriter, r *http.Request, id string,
 		return false
 	}
 	spec := TokenSpec{Name: "Agent " + p.Clients[g.Client].Name + " (" + g.Client + ")", Scopes: strings.Split(g.Scope, " "), TTL: p.MaxTTL, Prefix: p.prefix}
-	token, rec, ok := p.tokens.issueForSession(w, r, id, snap, spec)
+	store := &agentIssuance{APITokenStore: p.tokens.tokens, db: p.DB, grant: g.ID}
+	token, rec, ok := p.tokens.issueForSession(w, r, id, snap, spec, store)
 	if !ok {
 		return false
 	}
 	delivery, err := p.sealer.seal(g.ID + ":" + token)
 	if err == nil {
-		res, err := p.DB.ExecContext(ctx, `UPDATE auth_agent_grants SET status='ready', delivery=$1 WHERE grant_id=$2 AND status='issuing' AND expires_at>$3`, delivery, g.ID, time.Now().Unix())
+		res, err := p.DB.ExecContext(ctx, `UPDATE auth_agent_grants SET status='ready', delivery=$1, expires_at=$2 WHERE grant_id=$3 AND status='issuing' AND expires_at>$4`, delivery, g.Expires, g.ID, time.Now().Unix())
 		if err == nil {
 			if n, err := res.RowsAffected(); err == nil && n == 1 {
+				p.tokens.tokenCreated(r, rec)
 				return true
 			}
 		}

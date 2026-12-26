@@ -142,10 +142,11 @@ func (p *TokensPlugin) createTokenHandler() http.HandlerFunc {
 			return
 		}
 		spec := TokenSpec{Name: body.Name, Scopes: body.Scopes, TTL: time.Duration(body.TTLSeconds) * time.Second, Prefix: p.prefix}
-		plaintext, rec, ok := p.issueForSession(w, r, userID, snap, spec)
+		plaintext, rec, ok := p.issueForSession(w, r, userID, snap, spec, p.tokens)
 		if !ok {
 			return
 		}
+		p.tokenCreated(r, rec)
 		writeAuthJSON(w, r, http.StatusOK, map[string]any{
 			"token":     plaintext, // shown exactly ONCE; never retrievable again
 			"id":        rec.ID,
@@ -224,9 +225,9 @@ var (
 	_ AuthPluginRoutes = (*TokensPlugin)(nil)
 )
 
-func (p *TokensPlugin) issueForSession(w http.ResponseWriter, r *http.Request, userID string, snap credentialSnapshot, spec TokenSpec) (string, APIToken, bool) {
+func (p *TokensPlugin) issueForSession(w http.ResponseWriter, r *http.Request, userID string, snap credentialSnapshot, spec TokenSpec, store APITokenStore) (string, APIToken, bool) {
 	spec.OwnerKind, spec.OwnerID = OwnerKindUser, userID
-	plaintext, rec, err := IssueToken(r.Context(), p.tokens, spec)
+	plaintext, rec, err := IssueToken(r.Context(), store, spec)
 	if err != nil {
 		if errors.Is(err, ErrInvalidTokenSpec) {
 			writeAuthErrorFor(w, r, http.StatusBadRequest, err, i18n.StatusPhrase(http.StatusBadRequest))
@@ -248,15 +249,17 @@ func (p *TokensPlugin) issueForSession(w http.ResponseWriter, r *http.Request, u
 		writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidSession)
 		return "", APIToken{}, false
 	}
+	return plaintext, rec, true
+}
+
+func (p *TokensPlugin) tokenCreated(r *http.Request, rec APIToken) {
 	p.mgr.emitSecurity(r.Context(), SecurityEvent{
 		Kind:   "token.created",
-		UserID: userID,
+		UserID: rec.OwnerID,
 		Remote: remoteHost(r),
 		Meta: map[string]string{
 			"token": rec.Prefix,
 			"name":  rec.Name,
 		},
 	})
-
-	return plaintext, rec, true
 }
