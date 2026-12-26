@@ -202,7 +202,7 @@ func generateCategoryRows(rng *rand.Rand, cat string, want int, blocked, seen ma
 	maxAttempts := want * 12
 	for len(rows) < want && attempts < maxAttempts {
 		attempts++
-		snap, expected := synthesizeCase(rng, cat)
+		snap, expected := synthesizeCase(rng, cat, uiaudit.DefaultViewports())
 		prompt, mask := uiaudit.MaskLayoutSnapshot(snap)
 		h := promptHash(prompt)
 		if blocked[h] || seen[h] {
@@ -305,8 +305,12 @@ func setFilterHierarchy(snap *uiaudit.PageSnapshot, bands int, ctrlH, fold, prim
 	snap.Hierarchy.HasDataDisplay = true
 }
 
-func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) {
-	viewports := uiaudit.DefaultViewports()
+func sampleFraction(rng *rand.Rand, base, span float64) float64 {
+	// Round the product separately so fused multiply-add cannot change the JSON.
+	return base + float64(rng.Float64()*span)
+}
+
+func synthesizeCase(rng *rand.Rand, cat string, viewports []uiaudit.ViewportSpec) (*uiaudit.PageSnapshot, string) {
 	vp := viewports[rng.Intn(len(viewports))]
 	scheme := "light"
 	if rng.Intn(2) == 1 {
@@ -316,6 +320,20 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 	route := routes[rng.Intn(len(routes))]
 	hdrH := float64(48 + rng.Intn(28))
 	pad := float64(12 + rng.Intn(20))
+
+	// Select the final viewport before deriving any document measurements.
+	switch cat {
+	case "clean_dashboard", "sidebar_scroll_out", "desktop_table_clip":
+		vp = viewports[0]
+	case "clean_inner_scroll":
+		if vp.Width >= 1024 {
+			vp = viewports[1]
+		}
+	case "ios_input_zoom", "touch_target_small", "squeezed_input_control":
+		vp = viewports[1+rng.Intn(2)]
+	case "crushed_text_column":
+		vp = viewports[rng.Intn(len(viewports))]
+	}
 
 	snap := &uiaudit.PageSnapshot{
 		Context:  uiaudit.PageContext{Path: route, PageKind: "entity_list", EntityName: "item"},
@@ -345,10 +363,7 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 
 	switch cat {
 	case "clean_dashboard":
-		vp = viewports[0] // desktop
-		snap.Viewport = vp
 		snap.Context.PageKind = "dashboard"
-		snap.Hierarchy.ViewportHeight = float64(vp.Height)
 		sbW := float64(200 + rng.Intn(80))
 		ctrlH := float64(40 + rng.Intn(24))
 		tblY := hdrH + ctrlH + float64(16+rng.Intn(32))
@@ -401,11 +416,6 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 
 	case "clean_inner_scroll":
 		snap.Context.PageKind = "entity_list"
-		if vp.Width >= 1024 {
-			vp = viewports[1]
-			snap.Viewport = vp
-			snap.Hierarchy.ViewportHeight = float64(vp.Height)
-		}
 		extraW := float64(120 + rng.Intn(360))
 		tblY := hdrH + float64(16+rng.Intn(40))
 		snap.Nodes = []uiaudit.LayoutNode{
@@ -473,7 +483,7 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 
 	case "filter_chrome_bloat":
 		bands := 3 + rng.Intn(4)
-		fold := 0.42 + rng.Float64()*0.30
+		fold := sampleFraction(rng, 0.42, 0.30)
 		ctrlH := math.Round(float64(vp.Height) * fold)
 		primaryY := hdrH + ctrlH + float64(16+rng.Intn(24))
 		snap.Nodes = []uiaudit.LayoutNode{
@@ -496,7 +506,7 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 
 	case "broken_hierarchy":
 		bands := 3
-		fold := 0.30 + rng.Float64()*0.10
+		fold := sampleFraction(rng, 0.30, 0.10)
 		ctrlH := math.Round(float64(vp.Height) * fold)
 		primaryY := hdrH + ctrlH + float64(16+rng.Intn(24))
 		tableH := float64(260 + rng.Intn(180))
@@ -513,7 +523,7 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 
 	case "layout_shift_feedback":
 		shiftPx := float64(16 + rng.Intn(120))
-		cls := 0.05 + rng.Float64()*0.25
+		cls := sampleFraction(rng, 0.05, 0.25)
 		snap.Context.PageKind = "form"
 		formW := math.Min(float64(vp.Width)-2*pad, float64(280+rng.Intn(180)))
 		snap.Nodes = []uiaudit.LayoutNode{
@@ -530,10 +540,7 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 		return snap, fmt.Sprintf("ISSUE:\nrule=%s node=%s severity=high reason=validation banner pushes form down by %.0fpx", uiaudit.RuleLayoutShiftFeedback, slot, shiftPx)
 
 	case "sidebar_scroll_out":
-		vp = viewports[0]
-		snap.Viewport = vp
 		snap.Context.PageKind = "dashboard"
-		snap.Hierarchy.ViewportHeight = float64(vp.Height)
 		sbW := float64(200 + rng.Intn(80))
 		sbH := float64(320 + rng.Intn(220))
 		scrollDy := float64(450 + rng.Intn(350))
@@ -567,9 +574,6 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 		return snap, fmt.Sprintf("ISSUE:\nrule=%s node=%s severity=medium reason=inline search action button wraps onto an orphan second line", uiaudit.RuleOrphanControlWrap, slot)
 
 	case "ios_input_zoom":
-		vp = viewports[1+rng.Intn(2)]
-		snap.Viewport = vp
-		snap.Hierarchy.ViewportHeight = float64(vp.Height)
 		fontSz := float64(11 + rng.Intn(5))
 		snap.Nodes = []uiaudit.LayoutNode{
 			{Selector: "input[name=q]", Tag: "input", Kind: "input", FontSize: fontSz, Rect: uiaudit.DOMRect{X: pad, Y: hdrH + float64(16+rng.Intn(60)), Width: float64(vp.Width) - 2*pad, Height: float64(36 + rng.Intn(12))}},
@@ -582,9 +586,6 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 		return snap, fmt.Sprintf("ISSUE:\nrule=%s node=%s severity=medium reason=mobile input font size %.0fpx triggers iOS Safari auto-zoom", uiaudit.RuleIOSInputZoom, slot, fontSz)
 
 	case "touch_target_small":
-		vp = viewports[1+rng.Intn(2)]
-		snap.Viewport = vp
-		snap.Hierarchy.ViewportHeight = float64(vp.Height)
 		sz := float64(18 + rng.Intn(13))
 		snap.Nodes = []uiaudit.LayoutNode{
 			{Selector: "button.close", Tag: "button", Kind: "button", Rect: uiaudit.DOMRect{X: float64(vp.Width) - sz - pad, Y: hdrH + float64(10+rng.Intn(120)), Width: sz, Height: sz}},
@@ -597,9 +598,6 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 		return snap, fmt.Sprintf("ISSUE:\nrule=%s node=%s severity=low reason=mobile icon button touch target is smaller than 36px", uiaudit.RuleTouchTargetTooSmall, slot)
 
 	case "crushed_text_column":
-		vp = viewports[rng.Intn(len(viewports))]
-		snap.Viewport = vp
-		snap.Hierarchy.ViewportHeight = float64(vp.Height)
 		cw := float64(12 + rng.Intn(44))
 		ch := float64(110 + rng.Intn(180))
 		snap.Nodes = []uiaudit.LayoutNode{
@@ -615,7 +613,7 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 	case "element_occlusion":
 		ovW := float64(220 + rng.Intn(140))
 		ovH := float64(180 + rng.Intn(220))
-		cov := 0.14 + rng.Float64()*0.38
+		cov := sampleFraction(rng, 0.14, 0.38)
 		snap.Nodes = []uiaudit.LayoutNode{
 			{Selector: "details.fui-dropmenu", Tag: "details", Kind: "overlay", Rect: uiaudit.DOMRect{X: pad, Y: hdrH + float64(24+rng.Intn(48)), Width: ovW, Height: ovH}},
 			{Selector: "main", Tag: "main", Kind: "main", Rect: uiaudit.DOMRect{X: 0, Y: hdrH, Width: float64(vp.Width), Height: float64(vp.Height) - hdrH}},
@@ -629,9 +627,6 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 		return snap, fmt.Sprintf("ISSUE:\nrule=%s node=%s severity=high reason=initial open overlay covers %.0f%% of primary content before interaction", uiaudit.RuleElementOcclusion, slot, cov*100)
 
 	case "squeezed_input_control":
-		vp = viewports[1+rng.Intn(2)]
-		snap.Viewport = vp
-		snap.Hierarchy.ViewportHeight = float64(vp.Height)
 		inW := float64(48 + rng.Intn(60))
 		rowY := hdrH + float64(12+rng.Intn(40))
 		snap.Nodes = []uiaudit.LayoutNode{
@@ -646,9 +641,6 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 		return snap, fmt.Sprintf("ISSUE:\nrule=%s node=%s severity=medium reason=toolbar search input is squeezed to %.0fpx beside sibling action buttons", uiaudit.RuleSqueezedInput, slot, inW)
 
 	case "desktop_table_clip":
-		vp = viewports[0]
-		snap.Viewport = vp
-		snap.Hierarchy.ViewportHeight = float64(vp.Height)
 		clipPx := float64(48 + rng.Intn(320))
 		tblY := hdrH + float64(64+rng.Intn(80))
 		snap.Nodes = []uiaudit.LayoutNode{
@@ -679,7 +671,7 @@ func synthesizeCase(rng *rand.Rand, cat string) (*uiaudit.PageSnapshot, string) 
 
 	default: // borderline_escalate
 		snap.Context.PageKind = "entity_list"
-		fold := 0.27 + rng.Float64()*0.05
+		fold := sampleFraction(rng, 0.27, 0.05)
 		ctrlH := math.Round(float64(vp.Height) * fold)
 		primaryY := hdrH + ctrlH + float64(16+rng.Intn(24))
 		tableH := float64(300 + rng.Intn(160))
@@ -696,6 +688,13 @@ func generateGoldBenchmark(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
+	// Predictions are keyed by ID. Keep the original ordered viewports
+	// independent of changes to the live audit and training defaults.
+	viewports := []uiaudit.ViewportSpec{
+		{Name: "desktop", Width: 1280, Height: 900},
+		{Name: "mobile", Width: 390, Height: 844, Mobile: true},
+		{Name: "narrow", Width: 320, Height: 568, Mobile: true},
+	}
 	rng := rand.New(rand.NewSource(20261224))
 	cats := []string{
 		"clean_dashboard", "clean_entity_list", "clean_form", "clean_inner_scroll", "clean_zero_bounce_form", "clean_post_form_with_list",
@@ -709,7 +708,7 @@ func generateGoldBenchmark(path string) error {
 	for _, cat := range cats {
 		for rep := range 4 {
 			idx++
-			snap, exp := synthesizeCase(rng, cat)
+			snap, exp := synthesizeCase(rng, cat, viewports)
 			cases = append(cases, goldCase{
 				ID:       fmt.Sprintf("gold_%03d_%s_%d", idx, cat, rep+1),
 				Category: cat,
