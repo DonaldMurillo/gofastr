@@ -139,10 +139,8 @@ func (s *SQLInboundStore) tableBaseName() string {
 	return s.table
 }
 
-// reconcileDuplicateDedupeKeys clears dedupe_key on duplicate rows from
-// pre-upgrade databases while preserving all envelope rows and keeping one
-// representative row per (source, dedupe_key) so the partial unique index can
-// be created safely.
+// reconcileDuplicateDedupeKeys keeps every pre-upgrade row but clears dedupe_key
+// on all but one per (source, dedupe_key), so the unique index can be created.
 func (s *SQLInboundStore) reconcileDuplicateDedupeKeys() error {
 	q := fmt.Sprintf(`UPDATE %s SET dedupe_key = ''
 		WHERE dedupe_key <> ''
@@ -186,8 +184,7 @@ func (s *SQLInboundStore) insertEnvelope(ctx context.Context, e InboundEnvelope,
 	})
 }
 
-// ClaimEnvelope atomically reserves (e.Source, e.DedupeKey) as an in-flight
-// claim until CommitDedupeKey or ReleaseDedupeKey is called.
+// ClaimEnvelope inserts e and holds its dedupe key until commit or release.
 func (s *SQLInboundStore) ClaimEnvelope(ctx context.Context, e InboundEnvelope) error {
 	if e.DedupeKey == "" {
 		return s.AddEnvelope(ctx, e)
@@ -252,9 +249,7 @@ func (s *SQLInboundStore) classifyDedupeConflict(ctx context.Context, source, ke
 	return false, errDedupeInFlight
 }
 
-// CommitDedupeKey marks an in-flight claim as committed after Queue.Enqueue
-// succeeds. An expired, fenced claim stays fenced and returns
-// errDedupeClaimLost, as does a missing envelope.
+// CommitDedupeKey settles a claim; a fenced or missing one is errDedupeClaimLost.
 func (s *SQLInboundStore) CommitDedupeKey(ctx context.Context, id string) error {
 	q := fmt.Sprintf("UPDATE %s SET dedupe_claimed_until = 0 WHERE id = %s AND dedupe_claimed_until >= 0",
 		s.table, s.placeholder(1))
@@ -273,9 +268,8 @@ func (s *SQLInboundStore) CommitDedupeKey(ctx context.Context, id string) error 
 	return err
 }
 
-// ReleaseDedupeKey atomically releases and fences an uncommitted in-flight
-// claim after Queue.Enqueue fails or times out, leaving envelopes already
-// claimed by a worker untouched so a late worker and a retry cannot both run.
+// ReleaseDedupeKey fences an uncommitted claim, unless a worker already took
+// the envelope, so a late worker and a retry cannot both run.
 func (s *SQLInboundStore) ReleaseDedupeKey(ctx context.Context, id, lastError string, now time.Time) error {
 	q := fmt.Sprintf(`UPDATE %s
 		SET dedupe_key = '', dedupe_claimed_until = %d, status = %s, last_error = %s, updated_at = %s

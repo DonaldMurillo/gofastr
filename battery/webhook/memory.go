@@ -36,16 +36,6 @@ func (m *MemoryStore) AddSubscriber(ctx context.Context, s Subscriber) error {
 }
 
 func (m *MemoryStore) addSubscriber(_ context.Context, s Subscriber) (Subscriber, error) {
-	return m.addSubscriberCapped(s, 0)
-}
-
-// AddSubscriberCapped stores s atomically under the store's lock, returning
-// ErrScopeLimit if adding a new subscriber would exceed limit for s.Scope().
-func (m *MemoryStore) AddSubscriberCapped(_ context.Context, s Subscriber, limit int) (Subscriber, error) {
-	return m.addSubscriberCapped(s, limit)
-}
-
-func (m *MemoryStore) addSubscriberCapped(s Subscriber, limit int) (Subscriber, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cur, ok := m.subscribers[s.ID]
@@ -55,9 +45,6 @@ func (m *MemoryStore) addSubscriberCapped(s Subscriber, limit int) (Subscriber, 
 	if s.Revision != 0 && (!ok || cur.Revision != s.Revision) {
 		return Subscriber{}, ErrConflict
 	}
-	if !ok && limit > 0 && m.scopeCountLocked(s.Scope()) >= limit {
-		return Subscriber{}, ErrScopeLimit
-	}
 	s.Revision = cur.Revision + 1
 	if ok {
 		s.Created, s.CreatedBy = cur.Created, cur.CreatedBy
@@ -66,16 +53,6 @@ func (m *MemoryStore) addSubscriberCapped(s Subscriber, limit int) (Subscriber, 
 	stored.Events = slices.Clone(s.Events)
 	m.subscribers[s.ID] = stored
 	return s, nil
-}
-
-func (m *MemoryStore) scopeCountLocked(sc Scope) int {
-	n := 0
-	for _, existing := range m.subscribers {
-		if existing.Scope() == sc {
-			n++
-		}
-	}
-	return n
 }
 
 // ScopingEnabled implements ScopedStore; MemoryStore always keeps the scope.

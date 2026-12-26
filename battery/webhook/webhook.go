@@ -462,18 +462,6 @@ func (m *Manager) logf(format string, args ...any) {
 // Subscribe registers or replaces a Subscriber, assigning an ID when empty. It
 // refuses an internal URL unless AllowPrivateNetworks is set.
 func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, error) {
-	s, err := m.prepareSubscriber(s)
-	if err != nil {
-		return Subscriber{}, err
-	}
-	stored, err := m.addSubscriber(ctx, s)
-	if err != nil {
-		return Subscriber{}, err
-	}
-	return stored, nil
-}
-
-func (m *Manager) prepareSubscriber(s Subscriber) (Subscriber, error) {
 	if err := m.checkSubscriber(s); err != nil {
 		return Subscriber{}, refusal{err}
 	}
@@ -491,7 +479,11 @@ func (m *Manager) prepareSubscriber(s Subscriber) (Subscriber, error) {
 	} else if !s.Active {
 		s.Active = true
 	}
-	return s, nil
+	stored, err := m.addSubscriber(ctx, s)
+	if err != nil {
+		return Subscriber{}, err
+	}
+	return stored, nil
 }
 
 type storedAdder interface {

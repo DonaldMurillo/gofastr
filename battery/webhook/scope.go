@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -132,14 +131,6 @@ func (m *Manager) subscribersAdmitting(ctx context.Context, ev Scope) ([]Subscri
 	return out, nil
 }
 
-// ErrScopeLimit is returned by SubscribeInCapped when the scope already holds
-// its maximum allowed number of subscribers.
-var ErrScopeLimit = errors.New("webhook: subscriber limit reached for scope")
-
-type cappedSubscriberAdder interface {
-	AddSubscriberCapped(ctx context.Context, sub Subscriber, limit int) (Subscriber, error)
-}
-
 type eventDeliveryLookup interface {
 	LastDeliveryForEvent(ctx context.Context, subscriberID, event string) (*Delivery, error)
 }
@@ -155,47 +146,6 @@ func (m *Manager) SubscribeIn(ctx context.Context, s Scope, sub Subscriber) (Sub
 	}
 	sub.Owner, sub.Tenant = s.Owner, s.Tenant
 	out, err := m.Subscribe(ctx, sub)
-	if errors.Is(err, ErrScopeChange) {
-		return Subscriber{}, ErrNotFound
-	}
-	return out, err
-}
-
-// SubscribeInCapped registers a subscriber in scope s only when the scope
-// holds fewer than limit subscribers (for limit > 0), validating the
-// subscriber before enforcing the cap and executing the check atomically when
-// the store supports it.
-func (m *Manager) SubscribeInCapped(ctx context.Context, s Scope, sub Subscriber, limit int) (Subscriber, error) {
-	ss, err := m.scopedStore(s)
-	if err != nil {
-		return Subscriber{}, err
-	}
-	if err := s.validate(); err != nil {
-		return Subscriber{}, err
-	}
-	sub.Owner, sub.Tenant = s.Owner, s.Tenant
-	prepared, err := m.prepareSubscriber(sub)
-	if err != nil {
-		return Subscriber{}, err
-	}
-	if capped, ok := m.store.(cappedSubscriberAdder); ok {
-		out, err := capped.AddSubscriberCapped(ctx, prepared, limit)
-		if errors.Is(err, ErrScopeChange) {
-			return Subscriber{}, ErrNotFound
-		}
-		return out, err
-	}
-	if limit > 0 {
-		have, err := ss.SubscribersIn(ctx, s)
-		if err != nil {
-			return Subscriber{}, err
-		}
-		update := slices.ContainsFunc(have, func(h Subscriber) bool { return h.ID == prepared.ID })
-		if !update && len(have) >= limit {
-			return Subscriber{}, ErrScopeLimit
-		}
-	}
-	out, err := m.addSubscriber(ctx, prepared)
 	if errors.Is(err, ErrScopeChange) {
 		return Subscriber{}, ErrNotFound
 	}

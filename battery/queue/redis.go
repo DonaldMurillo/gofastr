@@ -606,12 +606,10 @@ func (q *RedisQueue) promoteDelayedEntry(ctx context.Context, raw string, now ti
 	return false, q.promoteDelayedScriptless(ctx, raw, now)
 }
 
-// promoteDelayedScriptless moves one due job when the Redis client does not
-// implement ScriptRunner. It records a unique per-attempt :promote: entry in
-// poppedQueue before calling LRem so neither a crash nor a canceled LRem that
-// Redis already applied can lose the job. Losing racers (LRem == 0) clear only
-// their own entry and skip LPush; Reclaim deduplicates stale :promote: entries
-// against both processingQueue and delayedQueue before re-enqueueing.
+// promoteDelayedScriptless moves one due job when the Redis client is not a
+// ScriptRunner. The per-attempt :promote: entry goes into poppedQueue before
+// LRem, so a crash or a canceled LRem that Redis applied cannot lose the job. A
+// racer that lost (LRem == 0) clears only its own entry and skips LPush.
 func (q *RedisQueue) promoteDelayedScriptless(ctx context.Context, raw string, now time.Time) error {
 	rec := strconv.FormatInt(now.UnixNano(), 10) + ":promote:" + randomID()
 	if err := q.recordPop(ctx, rec, raw); err != nil {
