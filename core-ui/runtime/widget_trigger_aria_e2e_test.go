@@ -9,9 +9,9 @@ import (
 )
 
 func TestWidgetLifecycleUpdatesTriggerARIA(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	site := startWidgetLifecycleServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(site.srv.URL+"/one/a"),
 		chromedp.Click(chromedp.ID(`open-drawer`)),

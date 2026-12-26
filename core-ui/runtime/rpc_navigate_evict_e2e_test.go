@@ -92,11 +92,11 @@ func evictSrv(t *testing.T) *httptest.Server {
 // the deleted record from the screen cache. A successful unsafe RPC now
 // evicts the page it ran on before it navigates; a GET RPC keeps it.
 func TestUnsafeRPCEvictsItsPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, prefix := range []string{"", "/es"} {
 		t.Run("prefix="+prefix, func(t *testing.T) {
 			srv := evictSrv(t)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			back := chromedp.Evaluate[chromedp.Void](`history.back()`)
 			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+prefix+"/"),

@@ -65,9 +65,9 @@ func scrollSite(t *testing.T) *httptest.Server {
 }
 
 func TestBackRestoresScrollOffset(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var backY, forwardTopY float64
 	if err := chromedp.Do(ctx,
@@ -99,9 +99,9 @@ func TestBackRestoresScrollOffset(t *testing.T) {
 }
 
 func TestForwardRestoresScrollOffset(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	// Trace the observable internals at every step: CI Chrome fails this
 	// flow in ways local Chrome doesn't, and the failure message must say
@@ -139,9 +139,9 @@ func TestForwardRestoresScrollOffset(t *testing.T) {
 // (scroll to top) must not land after, and clobber, the forward
 // navigation's restored position. Regression for the _scrollSeq guard.
 func TestRapidBackForwardKeepsForwardScroll(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	snap := `JSON.stringify({st: history.state, ss: sessionStorage.getItem('gofastr:scroll'), y: scrollY, path: location.pathname})`
 	var after string
@@ -168,9 +168,9 @@ func TestRapidBackForwardKeepsForwardScroll(t *testing.T) {
 }
 
 func TestReloadRestoresScrollViaSessionStorage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var y float64
 	if err := chromedp.Do(ctx,
@@ -194,9 +194,9 @@ func TestReloadRestoresScrollViaSessionStorage(t *testing.T) {
 // smooth scroll writes the stored position once, when it ends, instead
 // of every 150 ms while it runs, and the write holds where it ended.
 func TestScrollPersistsOncePerGesture(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var got struct {
 		Writes int     `json:"writes"`
@@ -236,9 +236,9 @@ func TestScrollPersistsOncePerGesture(t *testing.T) {
 // scrollend still keeps a reloaded page's position, because the page
 // going hidden persists the store.
 func TestReloadRestoresScrollWithoutScrollEnd(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := scrollSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var y float64
 	if err := chromedp.Do(ctx,
@@ -274,7 +274,7 @@ func TestReloadRestoresScrollWithoutScrollEnd(t *testing.T) {
 // reload, and that a subgroup containing the active page stays open even
 // when sessionStorage recorded it closed.
 func TestReloadRestoresDisclosuresAndElementScrollBeforePaint(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -312,7 +312,7 @@ func TestReloadRestoresDisclosuresAndElementScrollBeforePaint(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var dcl struct {
 		G1      bool    `json:"g1"`
 		GActive bool    `json:"gActive"`
@@ -435,7 +435,7 @@ func leaveDocsScrolled(ctx context.Context, t *chromedp.Target) (chromedp.Void, 
 // Back into the entry that left them still restores them all, which
 // also proves the state the fresh load skipped was stored.
 func TestFreshLoadRestoresNoStaleRailOrTOC(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := restoreSite(t)
 	// Without the back/forward cache, Back loads the document again and
 	// the boot pass is what restores it.
@@ -490,9 +490,9 @@ func TestFreshLoadRestoresNoStaleRailOrTOC(t *testing.T) {
 
 // A URL fragment names the TOC anchor on any load, a fresh one too.
 func TestFreshLoadMarksTheFragmentAnchor(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := restoreSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var got bootRestore
 	if err := chromedp.Do(ctx,
@@ -510,9 +510,9 @@ func TestFreshLoadMarksTheFragmentAnchor(t *testing.T) {
 // The rail state rides the scroll store, so it shares its cap: past 50
 // entries the oldest go, and no separate, unbounded map is written.
 func TestScrollStoreCapsRailStateAt50(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := restoreSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var got struct {
 		Count   int     `json:"count"`
@@ -636,7 +636,7 @@ func railSite(t *testing.T, envelope bool) *httptest.Server {
 // a rail reveals its current link). Before the fix only the window
 // offset came back: the rail kept whatever the swap or listener left.
 func TestBackForwardRestoresKeyedRail(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, envelope := range []bool{false, true} {
 		name := "plain navigator"
 		if envelope {
@@ -651,7 +651,7 @@ func TestBackForwardRestoresKeyedRail(t *testing.T) {
 
 func backForwardRestoresKeyedRail(t *testing.T, envelope bool) {
 	srv := railSite(t, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var backTop, forwardTop float64
 	var restoredMark, envelopeRan bool
@@ -701,9 +701,9 @@ func backForwardRestoresKeyedRail(t *testing.T, envelope bool) {
 // earlier entry recorded along with the window. Before the fix only the
 // window offset came back: the rail kept the 250 the later entry left.
 func TestFragmentBackRestoresKeyedRail(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := railSite(t, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var backTop, forwardTop float64
 	var soft bool
 	if err := chromedp.Do(ctx,
@@ -751,9 +751,9 @@ func TestFragmentBackRestoresKeyedRail(t *testing.T) {
 // Forward recorded the fragment entry's scrollY 400 under the earlier
 // entry and the next Back restored 400 instead of 120.
 func TestRapidFragmentBackForwardKeepsRail(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := railSite(t, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	const top = `document.getElementById('rail').scrollTop`
 	var forwardTop, backTop, forwardY, backY float64
 	var soft, pending bool
@@ -814,7 +814,7 @@ func TestRapidFragmentBackForwardKeepsRail(t *testing.T) {
 // destination's entry at once, Forward wrote /rail-b's 250 into
 // /rail-a's slot, and the next Back put /rail-a's rail at 250, not 50.
 func TestInterruptedBackKeepsEachEntrysRail(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, envelope := range []bool{false, true} {
 		name := "plain navigator"
 		if envelope {
@@ -836,7 +836,7 @@ window.__gofastr_transport = (input, init) => {
 
 func interruptedBackKeepsRail(t *testing.T, envelope bool) {
 	srv := railSite(t, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	const top = `document.getElementById('rail').scrollTop`
 	const settled = `!document.documentElement.hasAttribute('aria-busy')`
 	var heldTop, backTop float64
@@ -885,7 +885,7 @@ func interruptedBackKeepsRail(t *testing.T, envelope bool) {
 // Before the fix the second popstate read the move as in-page: it put
 // 50 on /rail-b's rail, and the commit restored 150.
 func TestTwoBacksAcrossAPendingFragment(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, envelope := range []bool{false, true} {
 		name := "plain navigator"
 		if envelope {
@@ -897,7 +897,7 @@ func TestTwoBacksAcrossAPendingFragment(t *testing.T) {
 
 func twoBacksAcrossPendingFragment(t *testing.T, envelope bool) {
 	srv := railSite(t, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	const top = `document.getElementById('rail').scrollTop`
 	const settled = `!document.documentElement.hasAttribute('aria-busy')`
 	var outgoingTop, backTop float64

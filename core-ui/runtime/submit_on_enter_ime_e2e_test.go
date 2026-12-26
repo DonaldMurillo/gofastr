@@ -14,12 +14,12 @@ import (
 // and the IME's keyCode 229 (found by core-ui/check's keyguard lint). A
 // plain Enter afterwards still submits.
 func TestSubmitOnEnterSkipsComposing(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := `<!doctype html><html><head><title>ime</title></head><body>
 <form id="f" data-cui-submit-on-enter><textarea id="ta" name="requestSubmit">きょう</textarea></form>
 <script src="/__gofastr/runtime.js"></script></body></html>`
 	base := startPollServer(t, page, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var got string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
