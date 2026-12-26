@@ -802,14 +802,8 @@
 16 core/migrate/pg_integration_more_test.go TestRT_LegacyTrackingTableBackfill
 16 core/migrate/pg_integration_more_test.go TestRT_PartialFailureIsAtomic
 16 core/migrate/runner.go (*Migrator).Status
-30 core/moduleproto/callback_log_security_test.go TestDispatchPanicsAreLogged
 18 core/moduleproto/frame.go (*Frame).UnmarshalJSON
-17 core/moduleproto/frame_strict_security_test.go TestReadFrameRejectsAmbiguousKeysRed
-20 core/moduleproto/handshake_security_test.go TestHandshakeWarmupHostileAnswers
 30 core/moduleproto/peer.go (*Peer).dispatch
-16 core/moduleproto/peer_security_test.go TestAbandonedWindowCountsOnlyUnansweredIDs
-31 core/moduleproto/peer_stall_security_test.go TestCallersAtTheCapNeverStall
-21 core/moduleproto/peer_test.go TestInterleavedBidirectional
 37 core/netguard/netguard_test.go TestIsInternal
 20 core/openapi/docspage.go DocsHandlerWith
 18 core/openapi/sweep_openapi_test.go TestSweepOpenAPIFieldSchemaAgreesWithJSONSchema
@@ -846,12 +840,8 @@
 33 core/stream/websocket_rfc_security_test.go TestCloseEchoCodeBoundary
 23 core/stream/websocket_rfc_security_test.go TestProtocolErrorsCloseWithStatus
 20 core/textsafe/controlbytes.go ScrubControlBytes
-20 core/upload/dirkey_test.go TestDirectoryKeyIsNotAnObject
 18 core/upload/keyfold.go RefuseFoldedKey
 18 core/upload/keyfold.go foldedEntryName
-21 core/upload/keyfold_security_test.go TestFoldedKeysDoNotAlias
-16 core/upload/serve_security_test.go TestServeGuardAppliesToHeadRequests
-29 core/upload/symlink_security_test.go TestLocalStorageRefusesSymlinkEscape
 19 core/webbotauth/base.go responseComponentValue
 22 core/webbotauth/directory.go responseTTL
 20 core/webbotauth/legacy_busy_security_test.go TestResolverBusy_SurvivesTheLegacyAgentHeader
