@@ -95,7 +95,7 @@ var docIntents = []docIntent{
 			{"seo", "SEO", "Meta tags, Open Graph, JSON-LD, sitemaps, robots, and app icons."},
 			{"pwa", "PWA", "Installable web manifest, versioned offline shell, and service worker."},
 			{"accessibility", "Accessibility", "Built-in ARIA guarantees, live axe audits, and static a11y checks."},
-			{"audit-ui", "Audits", "UI & code audits."},
+			{"audit-ui", "Audits", "Live UI, taste, and code audits."},
 			{"static-export", "Static-site export", "Render every route in-process to static HTML and assets."},
 			{"site-search", "Site search", "Full-text search over rendered pages, live or in static exports."},
 			{"consent", "Cookie consent", "A cookie notice or opt-in banner, and scripts that load only after consent."},

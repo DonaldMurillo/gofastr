@@ -178,6 +178,11 @@ func buildExplicitPages(paths []string, mcpPages []PageContext) []PageContext {
 			out = append(out, existing)
 			continue
 		}
+		if existing, ok := byPath[routePathOnly(norm)]; ok {
+			existing.Path = norm
+			out = append(out, existing)
+			continue
+		}
 		out = append(out, PageContext{
 			Path:     norm,
 			PageKind: inferPageKind(norm, "", nil),
