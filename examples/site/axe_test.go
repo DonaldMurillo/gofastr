@@ -104,8 +104,18 @@ const defaultMaxAxeWorkers = 4
 
 var (
 	axePageTimeout    = 30 * time.Second
+	axeDocsTimeout    = 2 * time.Minute
 	axeCleanupTimeout = 10 * time.Second
 )
+
+// axeTimeoutFor bounds one page's scan under both schemes. A docs page can hold
+// over 200 KB of markdown, and axe's time grows with the page.
+func axeTimeoutFor(path string) time.Duration {
+	if strings.HasPrefix(path, "/docs/") {
+		return axeDocsTimeout
+	}
+	return axePageTimeout
+}
 
 // parseAxeWorkers accepts "" (default min(4, max(1, procs))) or a positive
 // integer. Any other value is an error so a mistyped CI env fails loudly.
@@ -195,7 +205,7 @@ func scanAxeItemInContext(browser context.Context, session *chromedp.Browser, bc
 	if it.viewport != "desktop" {
 		w, h = 390, 844
 	}
-	deadline := time.Now().Add(axePageTimeout)
+	deadline := time.Now().Add(axeTimeoutFor(it.path))
 	createCtx, createCancel := context.WithDeadline(browser, deadline)
 	created, err := cdp.Call(createCtx, session, target.CreateTarget, target.CreateTargetParams{
 		URL:              "about:blank",
