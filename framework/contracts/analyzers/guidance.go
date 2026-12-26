@@ -125,13 +125,27 @@ var batterySignals = []struct {
 	Battery string
 	What    string
 }{
-	{[]string{"net/smtp"}, "battery/email", "transactional email"},
+	{[]string{
+		"net/smtp",
+		"github.com/resend/resend-go", "github.com/resend/resend-go/v2",
+		"github.com/sendgrid/sendgrid-go",
+		"github.com/mailgun/mailgun-go", "github.com/mailgun/mailgun-go/v4",
+		"gopkg.in/gomail.v2", "github.com/wneessen/go-mail",
+	}, "battery/email", "transactional email"},
 	{[]string{"golang.org/x/crypto/bcrypt", "golang.org/x/crypto/argon2", "golang.org/x/crypto/scrypt"},
 		"battery/auth", "password hashing and session management"},
 	{[]string{"github.com/aws/aws-sdk-go-v2/service/s3", "github.com/minio/minio-go/v7"},
 		"battery/storage", "file storage with signed URLs"},
 	{[]string{"github.com/robfig/cron", "github.com/robfig/cron/v3", "github.com/go-co-op/gocron"},
 		"framework/cron", "scheduled jobs"},
+	{[]string{"github.com/hibiken/asynq", "github.com/riverqueue/river", "github.com/RichardKnop/machinery"},
+		"battery/queue", "background job queue"},
+	{[]string{"github.com/svix/svix-webhooks"},
+		"battery/webhook", "signed webhook delivery"},
+	{[]string{"github.com/patrickmn/go-cache", "github.com/dgraph-io/ristretto", "github.com/allegro/bigcache"},
+		"battery/cache", "application cache"},
+	{[]string{"github.com/blevesearch/bleve", "github.com/meilisearch/meilisearch-go"},
+		"battery/search", "full-text search"},
 }
 
 func handrolledBattery(p *contracts.Pass) []contracts.Diagnostic {
@@ -144,22 +158,22 @@ func handrolledBattery(p *contracts.Pass) []contracts.Diagnostic {
 		if !ok {
 			continue
 		}
-		for _, signal := range batterySignals {
-			if !importsAny(file, signal.Imports...) {
-				continue
-			}
-			if importsAny(file, signal.Battery) {
-				continue
-			}
-			if unmountedCopyOf(p, f.Rel, signal.Battery) {
-				continue
-			}
-			d := diag(p, contracts.RuleHandrolledBattery, f.Rel, file.Pos(), fmt.Sprintf(
-				"this file implements %s directly: %s already provides it", signal.What, signal.Battery))
-			d.Suggestion = fmt.Sprintf("register %s and keep the custom parts in a hook", signal.Battery)
-			d.Evidence = map[string]string{"battery": signal.Battery, "subsystem": signal.What}
-			out = append(out, d)
+		out = append(out, fileBatteryDiagnostics(p, f.Rel, file)...)
+	}
+	return out
+}
+
+func fileBatteryDiagnostics(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	for _, signal := range batterySignals {
+		if !importsAny(file, signal.Imports...) || importsAny(file, signal.Battery) || unmountedCopyOf(p, rel, signal.Battery) {
+			continue
 		}
+		d := diag(p, contracts.RuleHandrolledBattery, rel, file.Pos(), fmt.Sprintf(
+			"this file implements %s directly: %s already provides it", signal.What, signal.Battery))
+		d.Suggestion = fmt.Sprintf("register %s and keep the custom parts in a hook", signal.Battery)
+		d.Evidence = map[string]string{"battery": signal.Battery, "subsystem": signal.What}
+		out = append(out, d)
 	}
 	return out
 }
