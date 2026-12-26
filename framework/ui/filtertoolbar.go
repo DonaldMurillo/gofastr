@@ -98,10 +98,15 @@ type FilterToolbarConfig struct {
 	ApplyLabel string
 	ResetLabel string
 	HideReset  bool
-	// Compact keeps search and actions on one row in a narrow list.
+	// Compact keeps search and actions on one row in a narrow list, while
+	// keeping a 10rem floor on the search input so trailing Tools wrap cleanly.
 	Compact bool
 	// Dropdown moves the facets, sort, Extra and Apply/Reset into a
 	// Filters dropdown whose badge counts the facets set plus Applied.
+	// Set Dropdown: true (with Compact: true when Search is present)
+	// whenever a list has 2 or more facets or a sort control so mobile
+	// viewports do not stack a tall vertical tower of filter controls
+	// above the data.
 	Dropdown bool
 	// Extra are more controls of the form, drawn after the facets.
 	Extra []render.HTML

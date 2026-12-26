@@ -142,8 +142,7 @@
 
 /* Size modifiers — the default Button size meets WCAG 2.5.5 through
    the density rule above. --small explicitly opts out of the density
-   floor for compact row-action contexts (table rows, dense toolbars)
-   where the parent row already provides the tap area. --large bumps
+   floor on fine pointers for compact rows and dense toolbars. --large bumps
    padding + font-size for hero CTAs. Both set their own min-height,
    so an explicit Size wins over whatever the theme's density set.
    Knob: --ui-button-large-min-height (48px) is the large size's floor. */
@@ -165,4 +164,10 @@
 .fui-button--small:where(.fui-button--icon) {
   min-inline-size: 0;
   padding: calc(var(--spacing-sm, 4px) * 1.5);
+}
+@media (pointer: coarse) {
+  .fui-button--small {
+    min-block-size: var(--spacing-touch-target, 44px);
+    min-inline-size: var(--spacing-touch-target, 44px);
+  }
 }
