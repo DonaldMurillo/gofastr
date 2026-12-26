@@ -387,26 +387,30 @@ func runToolRequest(ctx context.Context, router http.Handler, method, path strin
 	return decodeToolResponse(rec)
 }
 
+func toolRequestBody(body any) (*bytes.Reader, error) {
+	if body == nil {
+		return bytes.NewReader(nil), nil
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.NewReader(data), nil
+}
+
 func buildToolRequest(ctx context.Context, method, path string, body any) (*http.Request, error) {
-	reader := bytes.NewReader(nil)
-	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
-			return nil, err
-		}
-		reader = bytes.NewReader(data)
+	reader, err := toolRequestBody(body)
+	if err != nil {
+		return nil, err
 	}
 	req := httptest.NewRequest(method, path, reader).WithContext(ctx)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if orig, ok := mcp.RequestFromContext(ctx); ok && orig != nil {
-		copyToolRequestHeaders(req, orig)
+	orig, ok := mcp.RequestFromContext(ctx)
+	if !ok || orig == nil {
+		return req, nil
 	}
-	return req, nil
-}
-
-func copyToolRequestHeaders(req, orig *http.Request) {
 	req.RemoteAddr = orig.RemoteAddr
 	req.Host = orig.Host
 	for _, name := range append(credheader.Names(), "X-Forwarded-For", "X-Real-IP") {
@@ -419,6 +423,7 @@ func copyToolRequestHeaders(req, orig *http.Request) {
 	if name, token, ok := middleware.VerifiedCSRFSubmission(orig.Context()); ok {
 		req.Header.Set(name, token)
 	}
+	return req, nil
 }
 
 func decodeToolResponse(rec *httptest.ResponseRecorder) (any, error) {

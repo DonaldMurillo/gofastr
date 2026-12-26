@@ -283,11 +283,6 @@ func TestTokenRoutesRejectBearerJWTWithoutSession(t *testing.T) {
 			t.Errorf("SECURITY: %s %s with Bearer JWT (2FA off) = %d %s, want 401", tc.method, tc.path, resp.Code, resp.Body.String())
 		}
 	}
-	list, err := g.tokens.List(context.Background(), OwnerKindUser, "user-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Look up the actual user ID via the seeded token to verify count and non-revocation.
 	rows, err := g.tokens.db.Query(`SELECT id, revoked_at FROM auth_api_tokens`)
 	if err != nil {
 		t.Fatal(err)
@@ -305,7 +300,9 @@ func TestTokenRoutesRejectBearerJWTWithoutSession(t *testing.T) {
 			t.Errorf("SECURITY: Bearer JWT revoked token %s", id)
 		}
 	}
-	_ = list
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if total != 1 {
 		t.Errorf("SECURITY: Bearer JWT minted extra tokens; total rows = %d, want 1", total)
 	}
