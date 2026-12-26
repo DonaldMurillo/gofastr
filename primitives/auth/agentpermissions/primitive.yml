@@ -1,0 +1,31 @@
+primitive: auth.agentpermissions
+summary: Company limits, owner consent and the decision history for user-controlled agents.
+code:
+  - battery/agentpermissions/
+docs:
+  - framework/docs/content/agent-permissions.md
+invariants:
+  - id: authority-is-intersected
+    rule: Each action requires the current company, resource, controller generation, company policy, owner authority and explicit approval. Restoring a withdrawn company permission requires fresh consent.
+    enforced_by:
+      - test: battery/agentpermissions.TestCompanyCapsAndAudit
+      - test: battery/agentpermissions.TestCompanyIsolationAndCurrentAuthority
+      - test: battery/agentpermissions.TestControllerAndGeneration
+  - id: consent-belongs-to-the-owner
+    rule: Only the current owner may change consent. Stale choices cannot overwrite newer ones, and the owner can still revoke temporarily unavailable approvals.
+    enforced_by:
+      - test: battery/agentpermissions.TestControllerAndGeneration
+      - test: battery/agentpermissions.TestConcurrentChoices
+      - test: battery/agentpermissions.TestRevokeUnavailableGrants
+  - id: audit-is-transactional
+    rule: An approval cannot commit without its audit event. A decision in the application's transaction rolls back with that transaction.
+    enforced_by:
+      - test: battery/agentpermissions.TestAuditFailureRollsBack
+      - test: battery/agentpermissions.TestCheckInAppTransaction
+  - id: admin-integration-is-optional
+    rule: Admin pages and record tabs require opt-in. The company policy action checks the administrator and CSRF submission. The record tab checks the viewer's current access independently of the shell.
+    enforced_by:
+      - test: battery/agentpermissions.TestAdminOptIn
+      - test: battery/agentpermissions.TestAdminPolicyAndActivity
+      - test: battery/agentpermissions.TestAgentRecordTab
+      - test: battery/agentpermissions.TestTwoFactorRecheckedAcrossAdmin
