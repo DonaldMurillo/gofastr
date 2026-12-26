@@ -476,10 +476,10 @@ func (p DatePickerProps) monthHref(key string) string {
 	return queryHref("DatePicker", p.Path, q)
 }
 
-func init() {
+func registerSpec_datepicker_1() {
 	nov := &Island{Endpoint: "/island/booking/calendar", Signal: "booking-calendar"}
 	monday := time.Monday
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "DatePicker",
 		Anatomy: []Part{PartRoot, PartLabel, PartDatePickerInputs, PartDatePickerInput,
 			PartDatePickerCalendar, PartDatePickerMonth, PartDatePickerHeader, PartDatePickerNav,
@@ -519,7 +519,7 @@ func init() {
 			}}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "DatePickerMonth",
 		Anatomy: []Part{PartDatePickerMonth, PartDatePickerHeader, PartDatePickerNav, PartVisuallyHidden,
 			PartDatePickerCaption, PartDatePickerGrid, PartDatePickerWeekday, PartDatePickerCell, PartDatePickerDay},

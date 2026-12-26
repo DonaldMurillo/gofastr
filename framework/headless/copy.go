@@ -176,8 +176,8 @@ func copyButtonInner(b Box, p CopyButtonProps, btnOwned bool, label, copied, fai
 	return append(inner, b.El("span", PartLabel, internalIf(!btnOwned, Mark(nil, "data-hui-copy-label")), render.Text(label)))
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_copy_1() {
+	registerBuiltin(Spec{
 		Name:    "CopyButton",
 		Anatomy: []Part{PartRoot, PartControl, PartIcon, PartLabel, PartCopyCopied, PartCopyFailed, PartStatus},
 		Hooks: []string{

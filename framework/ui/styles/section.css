@@ -1,0 +1,85 @@
+[data-cui-comp="ui-section"] {
+  display: grid;
+  /* A section a parent grid stretches keeps its head on its body: the
+     spare height goes below the body, not between the rows. */
+  align-content: start;
+  /* A section is a band of its column: in a stack aligned to start it
+     still spans the column, or an auto-fit grid inside it would size
+     against its own content and wrap three cards as two plus one. */
+  align-self: stretch;
+  /* One column that never grows past the section: an auto track sizes
+     to its content, and a scroller (a Carousel track) reports its whole
+     strip, which pushed the band off the page. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-lg, 16px);
+  margin: var(--spacing-xl, 24px) 0;
+  border: 0;
+  /* Anchored sections clear a sticky header when scrolled into view:
+     the --ui-sticky-top a StickyHeader page stack publishes, plus a
+     phone sheet's bar pinned under it (--ui-sheet-bar-offset), or the
+     --ui-section-scroll-margin knob. */
+  scroll-margin-top: var(--ui-section-scroll-margin, calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-offset, 0px)));
+}
+:where([data-cui-comp="ui-section"]).fui-section--compact { margin-block: 0; }
+[data-cui-comp="ui-section"] .fui-section__head {
+  display: grid;
+  gap: var(--spacing-sm, 4px);
+}
+[data-cui-comp="ui-section"] .fui-section__eyebrow {
+  margin: 0;
+  /* Knobs: --ui-section-eyebrow-font/-size/-weight/-tracking/-color/-case
+     let a host retune the kicker (e.g. body face instead of mono, or
+     upper case) without restyling the component's internals. */
+  font-family: var(--ui-section-eyebrow-font, inherit);
+  font-size: var(--ui-section-eyebrow-size, var(--text-sm));
+  font-weight: var(--ui-section-eyebrow-weight, var(--font-weight-medium));
+  letter-spacing: var(--ui-section-eyebrow-tracking, normal);
+  color: var(--ui-section-eyebrow-color, var(--color-text-muted));
+  text-transform: var(--ui-section-eyebrow-case, none);
+}
+[data-cui-comp="ui-section"] .fui-section__heading {
+  /* Knobs: --ui-section-heading-size/-weight/-tracking scale the heading
+     up to display type on marketing surfaces. */
+  margin: 0;
+  font-size: var(--ui-section-heading-size, var(--text-lg, 1.125rem));
+  font-weight: var(--ui-section-heading-weight, 600);
+  letter-spacing: var(--ui-section-heading-tracking, -0.01em);
+  color: var(--color-text, #09090B);
+}
+/* An eyebrow (or SectionConfig.Band) marks a page band (marketing,
+   landing), not an in-app group, so its heading steps up to display
+   size and the band opens more air under its head. The knobs still
+   win. The rules reach only the section's own heading, so a section
+   nested in the band's body keeps its own size. */
+[data-cui-comp="ui-section"].fui-section--band,
+[data-cui-comp="ui-section"]:has(> .fui-section__head > .fui-section__eyebrow) {
+  gap: var(--spacing-xl, 24px);
+}
+[data-cui-comp="ui-section"].fui-section--band > .fui-section__head > .fui-section__heading,
+[data-cui-comp="ui-section"]:has(> .fui-section__head > .fui-section__eyebrow) > .fui-section__head > .fui-section__heading {
+  font-size: var(--ui-section-heading-size, var(--text-3xl, 1.875rem));
+  letter-spacing: var(--ui-section-heading-tracking, -0.025em);
+  line-height: var(--leading-tight, 1.2);
+}
+/* Overline: the heading is a group label over a run of cards.
+   Knobs: --ui-section-overline-size/-weight/-tracking/-color. */
+[data-cui-comp="ui-section"].fui-section--overline > .fui-section__head > .fui-section__heading {
+  font-size: var(--ui-section-overline-size, var(--text-xs, 0.75rem));
+  font-weight: var(--ui-section-overline-weight, 600);
+  letter-spacing: var(--ui-section-overline-tracking, 0.06em);
+  text-transform: uppercase;
+  color: var(--ui-section-overline-color, var(--color-text-muted));
+}
+[data-cui-comp="ui-section"] .fui-section__description {
+  margin: 0;
+  color: var(--color-text-muted, #52525B);
+}
+[data-cui-comp="ui-section"] .fui-section__body {
+  display: grid;
+  /* The body is a grid of its own: an auto column would size to its
+     widest content (a code block's longest line) past the section. */
+  grid-template-columns: minmax(0, 1fr);
+  /* Knob: --ui-section-body-gap, the room between the body's blocks,
+     over the lg layout gap step. */
+  gap: var(--ui-section-body-gap, var(--ui-layout-gap-lg, var(--spacing-lg, 16px)));
+}

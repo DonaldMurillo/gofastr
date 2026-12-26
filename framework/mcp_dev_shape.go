@@ -16,7 +16,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
-	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
 )
 
@@ -57,11 +56,26 @@ func (a *App) registerDevShapeTools() error {
 func (a *App) siteApps() []*uiapp.App {
 	var out []*uiapp.App
 	for _, m := range a.mountables {
-		if host, ok := m.(*uihost.UIHost); ok && host.App != nil {
-			out = append(out, host.App)
+		if host, ok := m.(interface{ UIApp() *uiapp.App }); ok {
+			if app := host.UIApp(); app != nil {
+				out = append(out, app)
+			}
 		}
 	}
 	return out
+}
+
+func (a *App) listDevPages(want string) []map[string]any {
+	pages := []map[string]any{}
+	for _, site := range a.siteApps() {
+		for _, r := range site.Routes() {
+			page := describePage(site, r)
+			if strings.Contains(strings.ToLower(fmt.Sprint(r.Path, "\n", r.Title, "\n", page["type"])), want) {
+				pages = append(pages, page)
+			}
+		}
+	}
+	return pages
 }
 
 func (a *App) toolPages(_ context.Context, params map[string]any) (any, error) {
@@ -71,13 +85,8 @@ func (a *App) toolPages(_ context.Context, params map[string]any) (any, error) {
 	}
 	want := strings.ToLower(contains)
 	pages := []map[string]any{}
-	for _, site := range a.siteApps() {
-		for _, r := range site.Routes() {
-			page := describePage(site, r)
-			if strings.Contains(strings.ToLower(fmt.Sprint(r.Path, "\n", r.Title, "\n", page["type"])), want) {
-				pages = append(pages, page)
-			}
-		}
+	if a.devListPagesFn != nil {
+		pages = a.devListPagesFn(want)
 	}
 	return map[string]any{"pages": pages, "count": len(pages)}, nil
 }
@@ -119,7 +128,7 @@ func methodSource(v any, names ...string) string {
 	}
 	for _, name := range names {
 		for _, t := range types {
-			if m, ok := t.MethodByName(name); ok {
+			if m, ok := lookupKnownMethod(t, name); ok {
 				if _, source := funcSource(m.Func.Pointer()); source != "" {
 					return source
 				}
@@ -127,6 +136,19 @@ func methodSource(v any, names ...string) string {
 		}
 	}
 	return ""
+}
+
+func lookupKnownMethod(t reflect.Type, name string) (reflect.Method, bool) {
+	switch name {
+	case "RenderCtx":
+		return t.MethodByName("RenderCtx")
+	case "Render":
+		return t.MethodByName("Render")
+	case "ServeHTTP":
+		return t.MethodByName("ServeHTTP")
+	default:
+		return reflect.Method{}, false
+	}
 }
 
 // funcSource names the function at pc and where it is written, relative to the working directory when it is under it.
@@ -180,14 +202,16 @@ func (a *App) findRoute(r *http.Request) map[string]any {
 		return redirectFound(m.Redirect)
 	}
 	allowed := m.Allowed
-	if page := a.findPage(uiapp.RoutePath(m.Request.URL.EscapedPath())); page != nil {
-		if r.Method == http.MethodGet || r.Method == http.MethodHead || page["matched"] == "redirect" && len(allowed) == 0 {
-			return page
-		}
-		if page["matched"] == "page" {
-			allowed = append([]string{http.MethodGet, http.MethodHead}, allowed...)
-			slices.Sort(allowed)
-			allowed = slices.Compact(allowed)
+	if a.devFindPageFn != nil {
+		if page := a.devFindPageFn(m.Request.URL.EscapedPath()); page != nil {
+			if r.Method == http.MethodGet || r.Method == http.MethodHead || page["matched"] == "redirect" && len(allowed) == 0 {
+				return page
+			}
+			if page["matched"] == "page" {
+				allowed = append([]string{http.MethodGet, http.MethodHead}, allowed...)
+				slices.Sort(allowed)
+				allowed = slices.Compact(allowed)
+			}
 		}
 	}
 	if len(allowed) > 0 {
@@ -200,8 +224,9 @@ func redirectFound(target string) map[string]any {
 	return map[string]any{"matched": "redirect", "redirect_to": target}
 }
 
-// findPage is the page or registered redirect at path, or nil.
-func (a *App) findPage(path string) map[string]any {
+// findPage is the page or registered redirect at escapedPath, or nil.
+func (a *App) findPage(escapedPath string) map[string]any {
+	path := uiapp.RoutePath(escapedPath)
 	for _, site := range a.siteApps() {
 		if target, ok := site.ResolveRedirect(path); ok && handler.IsSafeRelativePath(target) {
 			return redirectFound(target)

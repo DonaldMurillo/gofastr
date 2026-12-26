@@ -1,0 +1,99 @@
+[data-cui-comp="ui-tag"] {
+  display: inline-flex;
+  /* A chip keeps its own width in a flex column too (a Card header,
+     a Stack), where a flex item with an auto width stretches. */
+  inline-size: fit-content;
+  align-items: center;
+  gap: var(--spacing-xs, 2px);
+  padding: var(--spacing-xs, 2px) var(--spacing-md, 8px);
+  border: var(--stroke-thin, 1px) solid transparent;
+  border-radius: var(--radii-md);
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--ui-tag-line-height, 1rem);
+  text-decoration: none;
+  text-transform: var(--ui-tag-case, none);
+  /* In a box narrower than the chip (a phone row's cell) the label
+     ends with an ellipsis; the icon and the dismiss keep their size. */
+  min-inline-size: 0;
+}
+[data-cui-comp="ui-tag"] .fui-tag__label {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-cui-comp="ui-tag"] .fui-tag__icon,
+[data-cui-comp="ui-tag"] .fui-tag__dismiss {
+  flex: none;
+}
+/* Same drawing as ui-badge: the tint is 15% of the status hue, the ink
+   mixes the hue toward --color-text so it holds AA on the tint in
+   either scheme. */
+[data-cui-comp="ui-tag"].fui-tag--neutral {
+  background: var(--color-surface-soft);
+  color: var(--color-text);
+  border-color: var(--color-border);
+}
+[data-cui-comp="ui-tag"].fui-tag--success {
+  background: color-mix(in oklab, var(--color-success) 15%, var(--color-surface) 85%);
+  color: color-mix(in oklab, var(--color-success) 55%, var(--color-text) 45%);
+  border-color: color-mix(in oklab, var(--color-success) 30%, var(--color-surface) 70%);
+}
+[data-cui-comp="ui-tag"].fui-tag--warning {
+  background: color-mix(in oklab, var(--color-warning) 15%, var(--color-surface) 85%);
+  color: color-mix(in oklab, var(--color-warning) 55%, var(--color-text) 45%);
+  border-color: color-mix(in oklab, var(--color-warning) 30%, var(--color-surface) 70%);
+}
+[data-cui-comp="ui-tag"].fui-tag--danger {
+  background: color-mix(in oklab, var(--color-danger) 15%, var(--color-surface) 85%);
+  color: color-mix(in oklab, var(--color-danger) 55%, var(--color-text) 45%);
+  border-color: color-mix(in oklab, var(--color-danger) 30%, var(--color-surface) 70%);
+}
+[data-cui-comp="ui-tag"].fui-tag--info {
+  background: color-mix(in oklab, var(--color-info) 15%, var(--color-surface) 85%);
+  color: color-mix(in oklab, var(--color-info) 55%, var(--color-text) 45%);
+  border-color: color-mix(in oklab, var(--color-info) 30%, var(--color-surface) 70%);
+}
+[data-cui-comp="ui-tag"].fui-tag--interactive {
+  cursor: pointer;
+  transition: border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), box-shadow var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), translate var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+/* Knobs: --ui-tag-hover-shadow / -active-shadow and
+   --ui-tag-hover-translate / -active-translate over the shared
+   --ui-press-* knobs. */
+[data-cui-comp="ui-tag"].fui-tag--interactive:hover {
+  border-color: var(--color-border-strong);
+  box-shadow: var(--ui-tag-hover-shadow, var(--ui-press-hover-shadow, none));
+  translate: var(--ui-tag-hover-translate, var(--ui-press-hover-translate, none));
+}
+[data-cui-comp="ui-tag"].fui-tag--interactive:active {
+  box-shadow: var(--ui-tag-active-shadow, var(--ui-press-active-shadow, var(--ui-tag-hover-shadow, var(--ui-press-hover-shadow, none))));
+  translate: var(--ui-tag-active-translate, var(--ui-press-active-translate, var(--ui-tag-hover-translate, var(--ui-press-hover-translate, none))));
+}
+[data-cui-comp="ui-tag"]:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+[data-cui-comp="ui-tag"] .fui-tag__dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--ui-tag-dismiss-size, 1.1rem);
+  block-size:  var(--ui-tag-dismiss-size, 1.1rem);
+  margin-inline-end: calc(var(--spacing-sm, 4px) * -1);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: var(--ui-tag-dismiss-opacity, 0.7);
+  cursor: pointer;
+  border-radius: 50%;
+  font-size: var(--text-base, 1rem);
+  line-height: 1;
+  padding: 0;
+  /* A dismiss with a DismissPath renders as an <a>; the × is an icon,
+     not link text, so it carries no underline. */
+  text-decoration: none;
+}
+[data-cui-comp="ui-tag"] .fui-tag__dismiss:hover { opacity: 1; background: color-mix(in oklab, currentColor 12%, transparent); }
+@media 

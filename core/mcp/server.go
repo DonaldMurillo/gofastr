@@ -9,6 +9,7 @@ import (
 	"maps"
 	"runtime/debug"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -334,7 +335,9 @@ func (s *Server) UnregisterDevImpliedTools() []string {
 	if len(out) == 0 {
 		return nil
 	}
-	slices.SortFunc(out, func(a, b withdrawn) int { return strings.Compare(a.name, b.name) })
+	sort.Slice(out, func(i, j int) bool {
+		return (func(a, b withdrawn) int { return strings.Compare(a.name, b.name) })(out[i], out[j]) < 0
+	})
 	names := make([]string, len(out))
 	for i, w := range out {
 		names[i] = w.name
@@ -376,7 +379,9 @@ func (s *Server) ListToolsFor(ctx context.Context) ([]Tool, error) {
 
 func (s *Server) listTools(ctx context.Context) []Tool {
 	tools := s.toolSnapshot(func(t Tool) bool { return !gateRefused(t.listingGate(), ctx) })
-	slices.SortFunc(tools, func(a, b Tool) int { return strings.Compare(a.Name, b.Name) })
+	sort.Slice(tools, func(i, j int) bool {
+		return (func(a, b Tool) int { return strings.Compare(a.Name, b.Name) })(tools[i], tools[j]) < 0
+	})
 	return tools
 }
 

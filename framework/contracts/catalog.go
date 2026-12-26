@@ -161,26 +161,26 @@ const (
 	RuleHandrolledScript    = "GOFASTR2006"
 )
 
-func init() {
-	registerCapability(CapMeta, metaRules())
-	registerCapability(CapRouting, routingRules())
-	registerCapability(CapTesting, testingRules())
-	registerCapability(CapAccessibility, accessibilityRules())
-	registerCapability(CapArchitecture, architectureRules())
-	registerCapability(CapSecurity, securityRules())
-	registerCapability(CapPerformance, performanceRules())
-	registerCapability(CapData, dataRules())
-	registerCapability(CapEntities, entityRules())
-	registerCapability(CapRendering, renderingRules())
-	registerCapability(CapPermissions, permissionRules())
-	registerCapability(CapAI, aiRules())
+func registerBuiltinRulesLocked() {
+	registerCapabilityLocked(CapMeta, metaRules())
+	registerCapabilityLocked(CapRouting, routingRules())
+	registerCapabilityLocked(CapTesting, testingRules())
+	registerCapabilityLocked(CapAccessibility, accessibilityRules())
+	registerCapabilityLocked(CapArchitecture, architectureRules())
+	registerCapabilityLocked(CapSecurity, securityRules())
+	registerCapabilityLocked(CapPerformance, performanceRules())
+	registerCapabilityLocked(CapData, dataRules())
+	registerCapabilityLocked(CapEntities, entityRules())
+	registerCapabilityLocked(CapRendering, renderingRules())
+	registerCapabilityLocked(CapPermissions, permissionRules())
+	registerCapabilityLocked(CapAI, aiRules())
 }
 
-func registerCapability(c Capability, rules []Rule) {
+func registerCapabilityLocked(c Capability, rules []Rule) {
 	for i := range rules {
 		rules[i].Capability = c
 	}
-	RegisterRules(rules...)
+	registerRulesLocked(rules...)
 }
 
 func example(bad, good string) []Example {

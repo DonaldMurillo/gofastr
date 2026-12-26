@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed multiselect.js
-var multiselectJS string
+var multiselectJS = behaviorsFS.MustString("multiselect.js")
 
 // MultiSelectBehaviorName is the runtime module that binds the
 // multiselect's chips strip, chip remove buttons and click-outside close.

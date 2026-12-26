@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"net/http"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,7 +47,9 @@ func docsInOrder(order string) []docPage {
 	pages := slices.Clone(longestDocs())
 	sorted := slices.Clone(pages)
 	if order == "name" {
-		slices.SortFunc(sorted, func(a, b docPage) int { return cmp.Compare(a.Title, b.Title) })
+		sort.Slice(sorted, func(i, j int) bool {
+			return (func(a, b docPage) int { return cmp.Compare(a.Title, b.Title) })(sorted[i], sorted[j]) < 0
+		})
 	}
 	for i := range pages {
 		pages[i].Row = slices.IndexFunc(sorted, func(p docPage) bool { return p.Href == pages[i].Href })

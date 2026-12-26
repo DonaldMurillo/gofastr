@@ -1,0 +1,7 @@
+    padding: var(--spacing-lg, 16px);
+    padding-block-start: max(var(--spacing-lg, 16px), env(safe-area-inset-top, 0px));
+    padding-block-end: max(var(--spacing-lg, 16px), env(safe-area-inset-bottom, 0px));
+    padding-inline-end: max(var(--spacing-lg, 16px), env(safe-area-inset-right, 0px));
+    /* The drawer scrolls on its own: sticky parts pin to its top. */
+    --ui-sticky-top: 0px;
+    transition: translate 

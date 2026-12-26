@@ -4,7 +4,6 @@ package mcp
 
 import (
 	"fmt"
-	"html/template"
 	"strings"
 )
 
@@ -24,31 +23,18 @@ type WidgetDocument struct {
 	Script string
 }
 
-var widgetDocumentTmpl = template.Must(template.New("widgetdoc").Parse(`<!DOCTYPE html>
-<html lang="{{.Lang}}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}}</title>
-</head>
-<body>
-<div id="{{.RootID}}">{{.Body}}</div>
-<script>{{.Client}}</script>
-<script>
-{{.Script}}
-</script>
-</body>
-</html>
-`))
-
-type widgetDocModel struct {
-	Title  string
-	Lang   string
-	RootID string
-	Body   template.HTML
-	Client template.JS
-	Script template.JS
-}
+// widgetTextReplacer matches html/template's HTML text and quoted-attribute
+// escaping (including NUL replacement and '+' escaping) without pulling
+// text/template and reflect.Value.MethodByName into every binary.
+var widgetTextReplacer = strings.NewReplacer(
+	"\x00", "\uFFFD",
+	`"`, "&#34;",
+	"&", "&amp;",
+	"'", "&#39;",
+	"+", "&#43;",
+	"<", "&lt;",
+	">", "&gt;",
+)
 
 func inlineScriptHazard(js string) (seq string, at int) {
 	for i := range len(js) {
@@ -91,15 +77,19 @@ func (d WidgetDocument) HTML() (string, error) {
 	}
 
 	var b strings.Builder
-	if err := widgetDocumentTmpl.Execute(&b, widgetDocModel{
-		Title:  d.Title,
-		Lang:   lang,
-		RootID: rootID,
-		Body:   template.HTML(d.Body),
-		Client: template.JS(client),
-		Script: template.JS(d.Script),
-	}); err != nil {
-		return "", fmt.Errorf("mcp: widget document: %w", err)
-	}
+	b.Grow(len(d.Body) + len(client) + len(d.Script) + len(d.Title) + len(lang) + len(rootID) + 256)
+	b.WriteString("<!DOCTYPE html>\n<html lang=\"")
+	b.WriteString(widgetTextReplacer.Replace(lang))
+	b.WriteString("\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
+	b.WriteString(widgetTextReplacer.Replace(d.Title))
+	b.WriteString("</title>\n</head>\n<body>\n<div id=\"")
+	b.WriteString(widgetTextReplacer.Replace(rootID))
+	b.WriteString("\">")
+	b.WriteString(d.Body)
+	b.WriteString("</div>\n<script>")
+	b.WriteString(client)
+	b.WriteString("</script>\n<script>\n")
+	b.WriteString(d.Script)
+	b.WriteString("\n</script>\n</body>\n</html>\n")
 	return b.String(), nil
 }

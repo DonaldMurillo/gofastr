@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/framework/internal/changesink"
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
 	"github.com/DonaldMurillo/gofastr/framework/live"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
@@ -21,10 +23,34 @@ import (
 const livePurpose = "gofastr/live/region/v1"
 
 type liveState struct {
+	once                 sync.Once
 	hub                  *livehub.Hub
 	handle               *live.Live
+	sink                 atomic.Pointer[changesink.Sink]
 	minWindow, maxWindow time.Duration
 	attach               sync.Once
+}
+
+type lazyLiveSink struct {
+	s *atomic.Pointer[changesink.Sink]
+}
+
+func (l lazyLiveSink) Active() bool { return l.s.Load() != nil }
+
+func (l lazyLiveSink) ByColumns(entity string) []string {
+	if p := l.s.Load(); p != nil {
+		return (*p).ByColumns(entity)
+	}
+	return nil
+}
+
+func (l lazyLiveSink) Changed(ctx context.Context, entity, id string, values map[string]any) {
+	if p := l.s.Load(); p != nil {
+		if values == nil {
+			values = map[string]any{}
+		}
+		(*p).Changed(ctx, entity, id, values)
+	}
 }
 
 // WithLiveWindow bounds the window live batch frames gather over (default 25 to 200 ms).
@@ -33,7 +59,10 @@ func WithLiveWindow(min, max time.Duration) AppOption {
 }
 
 // Live returns the App's live data registry.
-func (a *App) Live() *live.Live { return a.live.handle }
+func (a *App) Live() *live.Live {
+	a.live.once.Do(a.buildLive)
+	return a.live.handle
+}
 
 func (a *App) buildLive() {
 	h := livehub.New(livehub.Env{
@@ -52,6 +81,8 @@ func (a *App) buildLive() {
 	}
 	a.live.hub = h
 	a.live.handle = livehub.NewLive(h).(*live.Live)
+	var s changesink.Sink = h
+	a.live.sink.Store(&s)
 	if a.fanout != nil {
 		stop, err := h.SetFanout(a.fanout)
 		if err != nil {

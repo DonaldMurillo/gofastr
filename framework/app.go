@@ -27,12 +27,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/DonaldMurillo/gofastr/core-ui/urlprefix"
 	"github.com/DonaldMurillo/gofastr/core/hostenv"
 	coreoa "github.com/DonaldMurillo/gofastr/core/openapi"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 
-	"github.com/DonaldMurillo/gofastr/core/a2a"
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
 	"github.com/DonaldMurillo/gofastr/core/fanout"
 	"github.com/DonaldMurillo/gofastr/core/featureflag"
@@ -44,7 +42,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/mountpath"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/upload"
-	"github.com/DonaldMurillo/gofastr/core/webbotauth"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/cron"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
@@ -166,8 +163,6 @@ func (a *App) requestBudget() time.Duration {
 	return defaultRequestTimeout
 }
 
-// longestBudget is the longest request deadline a route is enforced under,
-// the app-wide one or a route or group budget, and whether a route has none.
 func (a *App) longestBudget() (budget time.Duration, exempt bool) {
 	longest, exempt := a.router.LongestBudget()
 	return max(a.requestBudget(), longest), exempt
@@ -212,17 +207,17 @@ type App struct {
 
 	Batteries *BatteryManager
 
-	embedHost *fembed.Host
+	embedHost any
 
 	modules *ModuleManager
 
 	access *access.GrantStore
 
-	processModules *ProcessModuleSupervisor
+	processModules any
 
 	sandbox processModuleSandbox
 
-	moduleTools *ModuleToolRegistry
+	moduleTools any
 
 	serverMu            sync.Mutex // guards server, appCtx, appCancel and the fields marked serverMu
 	server              *http.Server
@@ -250,8 +245,8 @@ type App struct {
 	mountables          []Mountable
 	noDefaults          bool
 
-	outbox          *outbox.Outbox
-	outboxOpts      []outbox.Option
+	outbox          any
+	outboxOpts      any
 	outboxEnabled   bool
 	outboxConsumers []outboxConsumerDecl
 
@@ -321,7 +316,6 @@ type App struct {
 
 	cspReports  bool
 	cspReportFn func(*http.Request, handler.CSPReport)
-	// localCAOnce mounts LocalCACertPath the first time a LocalCA TLS source loads.
 	localCAOnce sync.Once
 	tlsEnvErr   error
 	cspLog      cspLogLimit
@@ -344,8 +338,8 @@ type App struct {
 	mcpInstructions            string
 	openAIAppsChallenge        string
 	a2aCfg                     *A2AConfig
-	a2aStore                   a2a.Store
-	a2a                        *a2a.Server
+	a2aStore                   any
+	a2a                        any
 	a2aPath                    string
 	oauthResource              *OAuthProtectedResourceConfig
 	apiCatalog                 []APICatalogEntry
@@ -354,7 +348,7 @@ type App struct {
 	authMD                     *AuthMDConfig
 	authenticatorNoted         atomic.Bool
 	webBotAuth                 *WebBotAuthConfig
-	webBotAuthVerifier         *webbotauth.Verifier
+	webBotAuthVerifier         interface{ MaxValidity() time.Duration }
 	ucp                        *UCPConfig
 	acp                        *ACPConfig
 
@@ -366,7 +360,7 @@ type App struct {
 
 	deployShapeOpt DeployShape
 	deployShapeSet bool
-	crons          []*cron.Scheduler
+	crons          []any
 	queues         []schedulerStartStop
 	shapeCheckers  []DeployShapeChecker
 
@@ -382,6 +376,37 @@ type App struct {
 
 	txDialectMu  sync.Mutex
 	txDialectVal migrate.Dialect
+
+	resolveA2AStoreFn        func() (any, error)
+	prepareA2AFn             func() (any, string, error)
+	attachA2AFn              func(any, string)
+	shutdownA2AFn            func(context.Context, any) error
+	buildOutboxFn            func()
+	exportStaticFn           func(context.Context, string, string) (int, error)
+	reserveEmbedPrefixesFn   func()
+	i18nMiddlewareFn         func(func() *slog.Logger) []router.Middleware
+	localePrefixMWFn         func() router.Middleware
+	installLocalePrefixesFn  func()
+	checkLocaleRoutesFn      func()
+	tracingMiddlewareFn      func() router.Middleware
+	metricsMiddlewareFn      func() router.Middleware
+	mountMetricsFn           func()
+	isolateResourcesMWFn     func() router.Middleware
+	mountCSPReportsFn        func()
+	prepareIdempotencyFn     func()
+	installIdempotencyFn     func()
+	checkIdempotencyTTLFn    func() error
+	installWebBotAuthFn      func()
+	runVersionedMigrationsFn func() error
+	migrateAndSeedFn         func() error
+	runSeedHooksFn           func() error
+	mountOpenAPIFn           func()
+	devCronToolsFn           func() []mcpToolSpec
+	cronShapeFindingsFn      func(DeployShape) []DeployFinding
+	devDBToolsFn             func() []mcpToolSpec
+	devPeopleToolsFn         func() []mcpToolSpec
+	devListPagesFn           func(string) []map[string]any
+	devFindPageFn            func(string) map[string]any
 }
 
 type servingHandler struct {
@@ -395,6 +420,12 @@ type AppOption func(*App)
 func WithDB(db *sql.DB) AppOption {
 	return func(a *App) {
 		a.DB = db
+		if a.Registry != nil {
+			a.Registry.handlerFor = a.CrudHandlerForEntity
+		}
+		a.migrateAndSeedFn = a.migrateAndSeed
+		a.mountOpenAPIFn = a.mountOpenAPIRoutes
+		a.devDBToolsFn = a.devDBTools
 	}
 }
 
@@ -439,6 +470,7 @@ func WithAPIPrefix(prefix string) AppOption {
 func WithPublicOpenAPI() AppOption {
 	return func(a *App) {
 		a.Config.PublicOpenAPI = true
+		a.mountOpenAPIFn = a.mountOpenAPIRoutes
 	}
 }
 
@@ -481,14 +513,10 @@ func (a *App) entityMountPath(table string) string {
 	return a.apiPrefix() + "/" + table
 }
 
-// entityGrouped reports an entity registered through GroupEntity, whose
-// routes mount at its group's prefix (its Version, "" for the root
-// group) and never under the API prefix.
 func (a *App) entityGrouped(e *entity.Entity) bool {
 	return e.Version != "" || a.grouped[e]
 }
 
-// entityBase is the prefix e's routes mount under.
 func (a *App) entityBase(e *entity.Entity) string {
 	if a.entityGrouped(e) {
 		return e.Version
@@ -638,6 +666,7 @@ func WithOutbox(opts ...outbox.Option) AppOption {
 	return func(a *App) {
 		a.outboxEnabled = true
 		a.outboxOpts = opts
+		a.buildOutboxFn = a.buildOutbox
 	}
 }
 
@@ -651,6 +680,7 @@ type outboxConsumerDecl struct {
 func WithOutboxConsumer(name, eventType string, handler event.EventHandler) AppOption {
 	return func(a *App) {
 		a.outboxConsumers = append(a.outboxConsumers, outboxConsumerDecl{name, eventType, handler})
+		a.buildOutboxFn = a.buildOutbox
 	}
 }
 
@@ -705,6 +735,11 @@ func WithIdempotency(cfg middleware.IdempotencyConfig) AppOption {
 	return func(a *App) {
 		config := cfg
 		a.idempotency = &config
+		a.prepareIdempotencyFn = a.prepareIdempotency
+		a.installIdempotencyFn = func() {
+			a.router.UseInner(middleware.Idempotency(*a.idempotency))
+		}
+		a.checkIdempotencyTTLFn = a.checkIdempotencyInFlightTTL
 	}
 }
 
@@ -769,6 +804,12 @@ func credentialFingerprint(r *http.Request) string {
 func WithMetrics() AppOption {
 	return func(a *App) {
 		a.metrics = middleware.NewMetrics()
+		a.metricsMiddlewareFn = func() router.Middleware {
+			return middleware.MetricsMiddleware(a.metrics)
+		}
+		a.mountMetricsFn = func() {
+			a.router.Get("/metrics", middleware.MetricsHandler(a.Metrics()))
+		}
 	}
 }
 
@@ -785,6 +826,7 @@ func WithDebugAuthorize(fn func(ctx context.Context) bool) AppOption {
 func WithTracing() AppOption {
 	return func(a *App) {
 		a.tracing = true
+		a.tracingMiddlewareFn = middleware.Tracing
 	}
 }
 
@@ -796,6 +838,12 @@ func WithResourceIsolation(allow func(*http.Request) bool) AppOption {
 	return func(a *App) {
 		a.isolateResources = true
 		a.isolateAllow = allow
+		a.isolateResourcesMWFn = func() router.Middleware {
+			allowFn := a.isolateAllow
+			return handler.IsolateResources(func(r *http.Request) bool {
+				return r.URL.Path == fembed.LoaderPath || (allowFn != nil && allowFn(r))
+			})
+		}
 	}
 }
 
@@ -806,6 +854,13 @@ func WithCSPReports(fn func(*http.Request, handler.CSPReport)) AppOption {
 	return func(a *App) {
 		a.cspReports = true
 		a.cspReportFn = fn
+		a.mountCSPReportsFn = func() {
+			reportFn := a.cspReportFn
+			if reportFn == nil {
+				reportFn = a.logCSPReport
+			}
+			a.router.Handle("POST", middleware.CSPReportPath, handler.CSPReportHandler(reportFn))
+		}
 	}
 }
 
@@ -815,6 +870,21 @@ func WithI18n(tr *i18n.Translator) AppOption {
 	return func(a *App) {
 		a.translator = tr
 		i18n.SetDefault(tr)
+		a.i18nMiddlewareFn = a.buildI18nMiddleware
+	}
+}
+
+func (a *App) buildI18nMiddleware(getLogger func() *slog.Logger) []router.Middleware {
+	if a.translator == nil {
+		return nil
+	}
+	var negOpts []i18n.NegotiateOption
+	if a.localeResolver.Resolve != nil {
+		negOpts = append(negOpts, i18n.WithLocaleResolver(a.localeResolver))
+	}
+	return []router.Middleware{
+		i18n.Middleware(a.translator, negOpts...),
+		middleware.RecoveryFn(getLogger),
 	}
 }
 
@@ -847,58 +917,22 @@ func (a *App) SetLogger(l *slog.Logger) {
 func DefaultMiddleware(a *App) []router.Middleware {
 	var getLogger func() *slog.Logger
 	timeout := defaultRequestTimeout
-	var translator *i18n.Translator
-	var localeResolver i18n.LocaleResolver
 	if a != nil {
 		getLogger = a.Logger
 		if a.Config.RequestTimeout > 0 {
 			timeout = a.Config.RequestTimeout
 		}
-		translator = a.translator
-		localeResolver = a.localeResolver
 	}
 	chain := []router.Middleware{
 		middleware.RecoveryFn(getLogger),
 		middleware.RequestID(),
 	}
-	if translator != nil {
-		var negOpts []i18n.NegotiateOption
-		if localeResolver.Resolve != nil {
-			negOpts = append(negOpts, i18n.WithLocaleResolver(localeResolver))
-		}
-		chain = append(chain, i18n.Middleware(translator, negOpts...), middleware.RecoveryFn(getLogger))
-	}
-	if a != nil && a.Config.Compression {
-		chain = append(chain, middleware.Compress())
-	}
-	if a != nil && a.localePrefixes {
-		chain = append(chain, urlprefix.Middleware())
-	}
-	if a != nil && a.DB != nil {
-		chain = append(chain, a.DBContextMiddleware())
-	}
 	if a != nil {
-		chain = append(chain, a.FlagContextMiddleware())
+		chain = a.appendOptionalMiddleware(chain, getLogger)
 	}
-	if a != nil && a.tracing {
-		chain = append(chain, middleware.Tracing())
-	}
-	if a != nil && a.metrics != nil {
-		chain = append(chain, middleware.MetricsMiddleware(a.metrics))
-	}
-	shCfg := middleware.SecurityHeadersConfig{}
-	if a != nil {
-		shCfg = a.Config.SecurityHeaders
-		if a.cspReports && shCfg.CSPReportURI == "" {
-			shCfg.CSPReportURI = middleware.CSPReportPath
-		}
-	}
-	chain = append(chain, middleware.SecurityHeaders(shCfg))
-	if a != nil && a.isolateResources {
-		allow := a.isolateAllow
-		chain = append(chain, handler.IsolateResources(func(r *http.Request) bool {
-			return r.URL.Path == fembed.LoaderPath || (allow != nil && allow(r))
-		}))
+	chain = append(chain, middleware.SecurityHeaders(defaultSecurityHeadersConfig(a)))
+	if a != nil && a.isolateResourcesMWFn != nil {
+		chain = append(chain, a.isolateResourcesMWFn())
 	}
 	if a == nil || !a.Config.DisableRequestTimeout {
 		chain = append(chain, middleware.Timeout(timeout))
@@ -906,56 +940,112 @@ func DefaultMiddleware(a *App) []router.Middleware {
 	return chain
 }
 
+func (a *App) appendOptionalMiddleware(chain []router.Middleware, getLogger func() *slog.Logger) []router.Middleware {
+	if a.i18nMiddlewareFn != nil {
+		chain = append(chain, a.i18nMiddlewareFn(getLogger)...)
+	}
+	if a.Config.Compression {
+		chain = append(chain, middleware.Compress())
+	}
+	if a.localePrefixMWFn != nil {
+		chain = append(chain, a.localePrefixMWFn())
+	}
+	if a.DB != nil {
+		chain = append(chain, a.DBContextMiddleware())
+	}
+	chain = append(chain, a.FlagContextMiddleware())
+	if a.tracingMiddlewareFn != nil {
+		chain = append(chain, a.tracingMiddlewareFn())
+	}
+	if a.metricsMiddlewareFn != nil {
+		chain = append(chain, a.metricsMiddlewareFn())
+	}
+	return chain
+}
+
+func defaultSecurityHeadersConfig(a *App) middleware.SecurityHeadersConfig {
+	if a == nil {
+		return middleware.SecurityHeadersConfig{}
+	}
+	shCfg := a.Config.SecurityHeaders
+	if a.cspReports && shCfg.CSPReportURI == "" {
+		shCfg.CSPReportURI = middleware.CSPReportPath
+	}
+	return shCfg
+}
+
 // Mount registers m's routes now and hands it the app's fanout and keys.
 // Panics on a route that is an entity's CRUD path or keys it cannot derive.
 func (a *App) Mount(m Mountable) *App {
-	if provider, ok := m.(interface{ RoutePatterns() []string }); ok {
-		for _, ent := range a.Registry.AllSorted() {
-			if !a.entityCRUDEnabled(ent) {
-				continue
-			}
-			mountPath := a.entityMountPath(ent.GetTable())
-			for _, pattern := range provider.RoutePatterns() {
-				if strings.TrimRight(pattern, "/") == strings.TrimRight(mountPath, "/") {
-					panic("framework: " + entityScreenCollisionMessage(ent.Config.Name, mountPath, pattern))
-				}
-			}
-		}
-	}
+	a.checkMountEntityCollisions(m)
 	a.mountables = append(a.mountables, m)
+	a.exportStaticFn = a.exportStaticPages
+	a.devListPagesFn = a.listDevPages
+	a.devFindPageFn = a.findPage
 	if a.localePrefixes {
 		if pl, ok := m.(interface{ SetPathLocales(i18n.PathLocales) }); ok {
 			pl.SetPathLocales(a.pathLocales)
 		}
 	}
 	m.Mount(a.router)
-	if a.fanout != nil {
-		switch fm := m.(type) {
-		case interface {
-			SetFanoutContext(fanout.Fanout) (func(context.Context) error, error)
-		}:
-			stop, err := fm.SetFanoutContext(a.fanout)
-			if err != nil {
-				panic("framework: WithFanout: wiring mounted host: " + err.Error())
+	a.wireMountFanout(m)
+	a.wireMountSessionKeys(m)
+	a.wireMountEmbedHost(m)
+	return a
+}
+
+func (a *App) checkMountEntityCollisions(m Mountable) {
+	provider, ok := m.(interface{ RoutePatterns() []string })
+	if !ok {
+		return
+	}
+	patterns := provider.RoutePatterns()
+	for _, ent := range a.Registry.AllSorted() {
+		if !a.entityCRUDEnabled(ent) {
+			continue
+		}
+		mountPath := a.entityMountPath(ent.GetTable())
+		trimmedMount := strings.TrimRight(mountPath, "/")
+		for _, pattern := range patterns {
+			if strings.TrimRight(pattern, "/") == trimmedMount {
+				panic("framework: " + entityScreenCollisionMessage(ent.Config.Name, mountPath, pattern))
 			}
-			a.lc.PrependDrainer(lifecycle.DrainFunc(func(ctx context.Context) error {
-				return a.drainWithDeadline(ctx, "island fanout stop", func() error {
-					return stop(ctx)
-				}, "island fanout stop abandoned after the drain deadline")
-			}))
-		case interface {
-			SetFanout(fanout.Fanout) (func(), error)
-		}:
-			stop, err := fm.SetFanout(a.fanout)
-			if err != nil {
-				panic("framework: WithFanout: wiring mounted host: " + err.Error())
-			}
-			a.OnStop(func() error {
-				stop()
-				return nil
-			})
 		}
 	}
+}
+
+func (a *App) wireMountFanout(m Mountable) {
+	if a.fanout == nil {
+		return
+	}
+	switch fm := m.(type) {
+	case interface {
+		SetFanoutContext(fanout.Fanout) (func(context.Context) error, error)
+	}:
+		stop, err := fm.SetFanoutContext(a.fanout)
+		if err != nil {
+			panic("framework: WithFanout: wiring mounted host: " + err.Error())
+		}
+		a.lc.PrependDrainer(lifecycle.DrainFunc(func(ctx context.Context) error {
+			return a.drainWithDeadline(ctx, "island fanout stop", func() error {
+				return stop(ctx)
+			}, "island fanout stop abandoned after the drain deadline")
+		}))
+	case interface {
+		SetFanout(fanout.Fanout) (func(), error)
+	}:
+		stop, err := fm.SetFanout(a.fanout)
+		if err != nil {
+			panic("framework: WithFanout: wiring mounted host: " + err.Error())
+		}
+		a.OnStop(func() error {
+			stop()
+			return nil
+		})
+	}
+}
+
+func (a *App) wireMountSessionKeys(m Mountable) {
 	switch s := m.(type) {
 	case interface {
 		SetSessionKeys(current []byte, previous ...[]byte)
@@ -976,20 +1066,27 @@ func (a *App) Mount(m Mountable) *App {
 			s.SetSessionKey(currentKey)
 		}
 	}
-	if eh, ok := m.(interface{ EmbedHost() *fembed.Host }); ok {
-		if host := eh.EmbedHost(); host != nil {
-			nonceKey, grantKey, err := embedKeysForMount(a.secret)
-			if err != nil {
-				panic(err.Error())
-			}
-			host.SetKeys(nonceKey, grantKey)
-			if prevNonce, prevGrant := embedPreviousKeysForMount(a.previousSecrets); len(prevNonce) > 0 {
-				host.SetPreviousKeys(prevNonce, prevGrant)
-			}
-			a.embedHost = host
-		}
+}
+
+func (a *App) wireMountEmbedHost(m Mountable) {
+	eh, ok := m.(interface{ EmbedHost() *fembed.Host })
+	if !ok {
+		return
 	}
-	return a
+	host := eh.EmbedHost()
+	if host == nil {
+		return
+	}
+	nonceKey, grantKey, err := embedKeysForMount(a.secret)
+	if err != nil {
+		panic(err.Error())
+	}
+	host.SetKeys(nonceKey, grantKey)
+	if prevNonce, prevGrant := embedPreviousKeysForMount(a.previousSecrets); len(prevNonce) > 0 {
+		host.SetPreviousKeys(prevNonce, prevGrant)
+	}
+	a.embedHost = host
+	a.reserveEmbedPrefixesFn = a.reserveEmbedPrefixes
 }
 
 // EmbedReserving is implemented by a Mountable, plugin or battery whose routes
@@ -1005,7 +1102,8 @@ type BootValidator interface {
 }
 
 func (a *App) reserveEmbedPrefixes() {
-	if a.embedHost == nil {
+	host, _ := a.embedHost.(*fembed.Host)
+	if host == nil {
 		return
 	}
 	var prefixes []string
@@ -1027,7 +1125,7 @@ func (a *App) reserveEmbedPrefixes() {
 	if len(prefixes) == 0 {
 		return
 	}
-	if err := a.embedHost.AddReservedPrefixes(prefixes...); err != nil {
+	if err := host.AddReservedPrefixes(prefixes...); err != nil {
 		panic(err.Error())
 	}
 }
@@ -1047,6 +1145,8 @@ func (a *App) Group(prefix string, opts ...routegroup.GroupOption) *routegroup.R
 // GroupEntity is App.Entity under g's prefix, MCP namespace and OpenAPI tag.
 // Panics on any misconfiguration.
 func (a *App) GroupEntity(g *routegroup.RouteGroup, name string, config entity.EntityConfig) *App {
+	a.migrateAndSeedFn = a.migrateAndSeed
+	a.mountOpenAPIFn = a.mountOpenAPIRoutes
 	if queued := a.pendingEndpoints[name]; len(queued) > 0 {
 		config.Endpoints = append(slices.Clip(config.Endpoints), queued...)
 	}
@@ -1080,7 +1180,6 @@ func (a *App) GroupEntity(g *routegroup.RouteGroup, name string, config entity.E
 	return a
 }
 
-// entityServing is where an entity's routes and tools go; full is "" without CRUD.
 type entityServing struct {
 	router          *router.Router
 	base, rel, full string
@@ -1108,7 +1207,6 @@ func (a *App) checkEntityMount(e *entity.Entity, crudMount string) error {
 	return nil
 }
 
-// serveEntity registers e and its routes and tools.
 func (a *App) serveEntity(e *entity.Entity, endpoints []entity.Endpoint, s entityServing) error {
 	if err := a.register(e); err != nil {
 		return fmt.Errorf("failed to register %s: %w", s.what, err)
@@ -1214,12 +1312,15 @@ func NewApp(opts ...AppOption) *App {
 	if a.Config.TLS == nil {
 		a.Config.TLS, a.tlsEnvErr = tlsConfigFromEnv()
 	}
-	a.buildOutbox()
+	if a.buildOutboxFn != nil {
+		a.buildOutboxFn()
+	}
 	a.attachEventFanout()
 	a.wireModules()
 	a.attachAccessFanout()
-	a.buildLive()
-	a.prepareIdempotency()
+	if a.prepareIdempotencyFn != nil {
+		a.prepareIdempotencyFn()
+	}
 	a.warnLocalModuleToggles()
 	a.checkCustomChainOptions()
 	a.installMiddleware()
@@ -1254,7 +1355,7 @@ func newAppShell() *App {
 		lateLC:        lifecycle.New(),
 		startupOutput: os.Stdout,
 	}
-	a.Registry.handlerFor = a.CrudHandlerForEntity
+	a.Registry.ownedByApp = true
 	a.Batteries.logger = a.Logger
 	return a
 }
@@ -1315,7 +1416,8 @@ func (a *App) buildOutbox() {
 		if a.DB == nil {
 			panic("framework: WithOutbox requires WithDB: the outbox stages event rows in the entity write transaction")
 		}
-		ob, err := outbox.New(a.DB, a.outboxOpts...)
+		opts, _ := a.outboxOpts.([]outbox.Option)
+		ob, err := outbox.New(a.DB, opts...)
 		if err != nil {
 			panic("framework: WithOutbox: " + dsnredact.Error(err).Error())
 		}
@@ -1404,16 +1506,14 @@ func (a *App) prepareIdempotency() {
 	}
 }
 
-// checkCustomChainOptions panics on an option that needs the default
-// middleware chain when WithoutDefaultMiddleware dropped it.
 func (a *App) checkCustomChainOptions() {
 	if a.noDefaults && a.translator != nil {
 		panic("framework: WithI18n is incompatible with WithoutDefaultMiddleware: " +
 			"the i18n middleware lives in the default chain; mount it explicitly via " +
 			"router.Middleware(i18n.Middleware(translator)) in your custom chain instead")
 	}
-	if a.localePrefixes {
-		a.installLocalePrefixes()
+	if a.localePrefixes && a.installLocalePrefixesFn != nil {
+		a.installLocalePrefixesFn()
 	}
 	if a.noDefaults && a.metrics != nil {
 		panic("framework: WithMetrics is incompatible with WithoutDefaultMiddleware: " +
@@ -1452,13 +1552,12 @@ func (a *App) installMiddleware() {
 	if a.devInspect != nil {
 		a.router.Use(devRequestInside())
 	}
-	if a.idempotency != nil {
-		a.router.UseInner(middleware.Idempotency(*a.idempotency))
+	if a.installIdempotencyFn != nil {
+		a.installIdempotencyFn()
 	}
 
-	if a.webBotAuth != nil && a.webBotAuth.Verify != nil {
-		a.webBotAuthVerifier = webbotauth.New(a.webBotAuth.Verify.Require, a.Logger(), webbotauth.WithMaxValidity(a.webBotAuth.Verify.MaxValidity))
-		a.router.Use(a.webBotAuthVerifier.Middleware)
+	if a.installWebBotAuthFn != nil {
+		a.installWebBotAuthFn()
 	}
 
 	a.router.Use(retired.Middleware(dev.Enabled))
@@ -1533,6 +1632,8 @@ func (a *App) EntityEndpoints(name string, endpoints ...entity.Endpoint) *App {
 // TryEntity registers an entity, returning any misconfiguration as an error;
 // a rejected declaration leaves nothing registered.
 func (a *App) TryEntity(name string, config entity.EntityConfig) (err error) {
+	a.migrateAndSeedFn = a.migrateAndSeed
+	a.mountOpenAPIFn = a.mountOpenAPIRoutes
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("entity %q: %v", name, textsafe.Recovered(r))
@@ -1593,8 +1694,6 @@ func (a *App) CrudHandler(name string) (*crud.CrudHandler, error) {
 	return a.wireCrudHandler(ent), nil
 }
 
-// wireCrudHandler builds the app's handlers for entities and views.
-// Callers set BasePath for their own mount.
 func (a *App) wireCrudHandler(ent *entity.Entity) *crud.CrudHandler {
 	name := ent.GetName()
 	ch := crud.NewCrudHandler(ent, a.DB).WithJSONCase(a.JSONCasing())
@@ -1606,13 +1705,11 @@ func (a *App) wireCrudHandler(ent *entity.Entity) *crud.CrudHandler {
 	ch.FieldImageDerivers = a.fieldImageDerivers[name]
 	ch.StripUploadMetadata = a.stripUploadMetadata
 	ch.Events = a.Events()
-	if a.outbox != nil {
-		ch.Outbox = a.outbox
+	if ob, ok := a.outbox.(crud.EventOutbox); ok && ob != nil {
+		ch.Outbox = ob
 	}
 	ch.Registry = a.Registry
-	if a.live.hub != nil {
-		changesink.Set(ch, a.live.hub)
-	}
+	changesink.Set(ch, lazyLiveSink{s: &a.live.sink})
 	return ch
 }
 
@@ -1677,6 +1774,8 @@ func (a *App) MustCrudHandler(name string) *crud.CrudHandler {
 // Table registers a raw table for migration only: no CRUD, routes,
 // validation or injected columns. It panics when registration fails.
 func (a *App) Table(t migrate.Table) *App {
+	a.migrateAndSeedFn = a.migrateAndSeed
+	a.mountOpenAPIFn = a.mountOpenAPIRoutes
 	e := t.ToEntity()
 	if a.DB != nil {
 		e.SetDB(a.DB)
@@ -1690,6 +1789,7 @@ func (a *App) Table(t migrate.Table) *App {
 // Routine registers a stored routine, whose Up runs on every boot after
 // tables are migrated and which `migrate generate` tracks.
 func (a *App) Routine(r migrate.Routine) *App {
+	a.migrateAndSeedFn = a.migrateAndSeed
 	a.migrationRoutines = append(a.migrationRoutines, r)
 	return a
 }
@@ -1697,6 +1797,7 @@ func (a *App) Routine(r migrate.Routine) *App {
 // RoutinesFS registers every routine migrate.RoutinesFS loads from dir in
 // fsys, and panics on a loader error.
 func (a *App) RoutinesFS(fsys fs.FS, dir string) *App {
+	a.migrateAndSeedFn = a.migrateAndSeed
 	rs, err := migrate.RoutinesFS(fsys, dir)
 	if err != nil {
 		panic(fmt.Sprintf("framework: App.RoutinesFS(%q): %v", dir, err))
@@ -1709,6 +1810,8 @@ func (a *App) RoutinesFS(fsys fs.FS, dir string) *App {
 // tables. A view that declares Columns is also a read-only entity with
 // read routes only. It panics on a misdeclared view.
 func (a *App) View(v migrate.View) *App {
+	a.migrateAndSeedFn = a.migrateAndSeed
+	a.mountOpenAPIFn = a.mountOpenAPIRoutes
 	a.migrationViews = append(a.migrationViews, v)
 
 	ent := v.ToEntity()
@@ -1753,8 +1856,6 @@ func (a *App) RegisterEntities(entities map[string]entity.EntityConfig) *App {
 	return a
 }
 
-// entityRouteCollision returns a diagnostic when the entity's CRUD routes
-// at mountPath would collide with a registered route, or "" when none do.
 func (a *App) entityRouteCollision(ent *entity.Entity, mountPath string) string {
 	name := ent.Config.Name
 	mountPath = strings.TrimRight(mountPath, "/")
@@ -1790,8 +1891,6 @@ func (a *App) entityRouteCollision(ent *entity.Entity, mountPath string) string 
 	return ""
 }
 
-// muxReplay is a scratch ServeMux holding the router's routes and the
-// patterns added since, each with its owner.
 type muxReplay struct {
 	mux  *http.ServeMux
 	held []heldPattern
@@ -2068,7 +2167,9 @@ func (a *App) InitPlugins() (err error) {
 	if err := a.modules.loadFromStore(context.Background()); err != nil {
 		return err
 	}
-	a.reserveEmbedPrefixes()
+	if a.reserveEmbedPrefixesFn != nil {
+		a.reserveEmbedPrefixesFn()
+	}
 	a.probeReadinessRegistrars()
 	return a.initMCPTools()
 }
@@ -2083,7 +2184,8 @@ func (a *App) Events() *event.EventBus {
 
 // Outbox returns the transactional event outbox, or nil without WithOutbox.
 func (a *App) Outbox() *outbox.Outbox {
-	return a.outbox
+	ob, _ := a.outbox.(*outbox.Outbox)
+	return ob
 }
 
 // HookRegistry returns (or creates) the hook registry for a named entity.
@@ -2101,7 +2203,6 @@ func (a *App) HookRegistry(entityName string) *hook.HookRegistry {
 	return a.hooks[entityName]
 }
 
-// lookupHookRegistry is HookRegistry without the create: nil when none exists.
 func (a *App) lookupHookRegistry(entityName string) *hook.HookRegistry {
 	a.hooksMu.RLock()
 	defer a.hooksMu.RUnlock()
@@ -2164,6 +2265,8 @@ func (a *App) AddCron(s *cron.Scheduler) *App {
 		s.SetGate(a.modules.cronGate(mod))
 	}
 	a.crons = append(a.crons, s)
+	a.devCronToolsFn = a.devCronTools
+	a.cronShapeFindingsFn = a.cronShapeFindings
 	a.OnStart(func(ctx context.Context) error {
 		s.Start(ctx)
 		return nil
@@ -2182,8 +2285,8 @@ func (a *App) runStartHooks() error {
 	if a.stopRequestedNow() {
 		return context.Canceled
 	}
-	if a.processModules != nil {
-		a.processModules.StartLoops()
+	if pm, ok := a.processModules.(interface{ StartLoops() }); ok {
+		pm.StartLoops()
 	}
 	a.startRetentionSweep(a.appCtx)
 	for _, fn := range a.startHooks {
@@ -2211,8 +2314,6 @@ type schedulerStartStop interface {
 	Close() error
 }
 
-// startBlocker is a schedulerStartStop whose Start may run until its context
-// ends, as queue.Scheduler's does.
 type startBlocker interface {
 	StartBlocks() bool
 }
@@ -2245,9 +2346,6 @@ func (a *App) AddQueue(q schedulerStartStop) *App {
 	return a
 }
 
-// startOnGoroutine returns a start that runs q.Start on a goroutine, logging a
-// panic, and a stop that waits for it to return and then closes q. The
-// lifecycle context Start gets is cancelled before the drainers run.
 func (a *App) startOnGoroutine(q schedulerStartStop) (start func(context.Context), stop func() error) {
 	var wg sync.WaitGroup
 	start = func(ctx context.Context) {
@@ -2325,7 +2423,6 @@ func (a *App) Shutdown(ctx context.Context) error {
 	return err
 }
 
-// stop is Shutdown; began reports whether this call ran the teardown.
 func (a *App) stop(ctx context.Context) (began bool, err error) {
 	a.shutdownMu.Lock()
 	if done := a.shutdownDone; done != nil {
@@ -2379,8 +2476,8 @@ func (a *App) shutdown(ctx context.Context) error {
 	if cancel != nil {
 		cancel()
 	}
-	if a2aSrv != nil {
-		if err := a2aSrv.Shutdown(ctx); err != nil {
+	if a2aSrv != nil && a.shutdownA2AFn != nil {
+		if err := a.callShutdownHook("stopping a2a runs", func() error { return a.shutdownA2AFn(ctx, a2aSrv) }); err != nil {
 			firstErr = fmt.Errorf("stopping a2a runs: %w", err)
 		}
 	}
@@ -2392,8 +2489,8 @@ func (a *App) shutdown(ctx context.Context) error {
 	if err := a.awaitRetentionSweep(ctx, swept); err != nil && firstErr == nil {
 		firstErr = err
 	}
-	if a.processModules != nil {
-		_ = a.processModules.Drain(ctx)
+	if pm, ok := a.processModules.(interface{ Drain(context.Context) error }); ok {
+		_ = a.callShutdownHook("draining process modules", func() error { return pm.Drain(ctx) })
 	}
 	if err := a.Batteries.StopAll(ctx); err != nil && firstErr == nil {
 		firstErr = fmt.Errorf("stopping batteries: %w", err)
@@ -2402,6 +2499,16 @@ func (a *App) shutdown(ctx context.Context) error {
 		firstErr = fmt.Errorf("running stop hooks: %w", err)
 	}
 	return firstErr
+}
+
+func (a *App) callShutdownHook(step string, fn func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			a.Logger().Error("framework: shutdown hook panicked", "step", step, "panic", textsafe.Recovered(r))
+			err = fmt.Errorf("panic in %s", step)
+		}
+	}()
+	return fn()
 }
 
 func (a *App) awaitRetentionSweep(ctx context.Context, swept <-chan struct{}) error {
@@ -2513,7 +2620,7 @@ func (a *App) warnUnresolvableRelations() {
 // isolation may remap. It returns nil after Shutdown, and handles SIGINT
 // and SIGTERM unless AppConfig.DisableSignalHandling is set.
 func (a *App) Start(addr string) error {
-	return a.run(context.Background(), &httpHost{app: a, addr: addr})
+	return a.run(context.Background(), a.newHTTPHost(addr, nil))
 }
 
 // Serve is Start on a listener the caller owns, which isolation never
@@ -2525,7 +2632,7 @@ func (a *App) Serve(ln net.Listener) error {
 	}
 	l := &onceCloseListener{Listener: ln}
 	defer func() { _ = l.Close() }()
-	return a.run(context.Background(), &httpHost{app: a, ln: l})
+	return a.run(context.Background(), a.newHTTPHost("", l))
 }
 
 type onceCloseListener struct {
@@ -2577,8 +2684,6 @@ const (
 	setupWizard
 )
 
-// planSetup decides what the boot does about setup: nothing, run the steps
-// headless, or serve the interactive wizard.
 func (a *App) planSetup(ctx context.Context) (setupPlan, error) {
 	if a.setup == nil {
 		return setupNothing, nil
@@ -2661,7 +2766,6 @@ func (a *App) MountLLMMDAndDebugRoutes() (hasLLMMD bool) {
 	return hasLLMMD
 }
 
-// cspLogLimit caps the default report log: anyone can post to the sink.
 type cspLogLimit struct {
 	mu      sync.Mutex
 	window  time.Time
@@ -2715,24 +2819,24 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 		return a.routesFinalizedHasAPI, a.routesFinalizedHasLLMMD, nil
 	}
 	var (
-		a2aSrv  *a2a.Server
+		a2aSrv  any
 		a2aPath string
 	)
-	if a.a2aCfg != nil {
-		a2aSrv, a2aPath, err = a.prepareA2A()
+	if a.a2aCfg != nil && a.prepareA2AFn != nil {
+		a2aSrv, a2aPath, err = a.prepareA2AFn()
 		if err != nil {
 			return false, false, err
 		}
 	}
 	hasAPI = len(a.Registry.All()) > 0
-	if hasAPI {
-		a.mountOpenAPIRoutes()
+	if hasAPI && a.mountOpenAPIFn != nil {
+		a.mountOpenAPIFn()
 	}
 	a.mountObservabilityRoutes()
 	hasLLMMD = a.MountLLMMDAndDebugRoutes()
 	a.mountMCPRoutes()
-	if a2aSrv != nil {
-		a.attachA2A(a2aSrv, a2aPath)
+	if a2aSrv != nil && a.attachA2AFn != nil {
+		a.attachA2AFn(a2aSrv, a2aPath)
 	}
 	a.mountWellKnownRoutes(hasAPI)
 	a.installAPIMissProblems()
@@ -2741,7 +2845,9 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 		a.RegisterReadiness(c.Name, c.Check)
 	}
 	a.registerHealthEndpoints()
-	a.checkLocaleRoutes()
+	if a.checkLocaleRoutesFn != nil {
+		a.checkLocaleRoutesFn()
+	}
 	a.validateMountables()
 	a.routesFinalized = true
 	a.routesFinalizedHasAPI = hasAPI
@@ -2764,15 +2870,11 @@ func (a *App) mountOpenAPIRoutes() {
 }
 
 func (a *App) mountObservabilityRoutes() {
-	if a.metrics != nil {
-		a.router.Get("/metrics", middleware.MetricsHandler(a.Metrics()))
+	if a.mountMetricsFn != nil {
+		a.mountMetricsFn()
 	}
-	if a.cspReports {
-		fn := a.cspReportFn
-		if fn == nil {
-			fn = a.logCSPReport
-		}
-		a.router.Handle("POST", middleware.CSPReportPath, handler.CSPReportHandler(fn))
+	if a.mountCSPReportsFn != nil {
+		a.mountCSPReportsFn()
 	}
 }
 

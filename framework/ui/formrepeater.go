@@ -292,48 +292,5 @@ func RepeaterRemoveButton(cfg RepeaterRemoveButtonConfig) render.HTML {
 }
 
 func formRepeaterCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-form-repeater"] {
-  display: grid;
-  gap: var(--spacing-md);
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__items {
-  display: grid;
-  gap: var(--spacing-md);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item {
-  display: grid;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-md);
-  border: var(--stroke-thin, 1px) solid var(--color-border);
-  border-radius: var(--radii-md);
-  background: var(--color-surface);
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item-fields {
-  display: grid;
-  gap: var(--spacing-sm);
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__add {
-  justify-self: start;
-}
-/* Scoped copy of the visually-hidden recipe: the group label and the
-   status live region must not be seen on a page that loads only this
-   sheet. */
-[data-cui-comp="ui-form-repeater"] .fui-visually-hidden {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-`
+	return staticCSS("formRepeater.css")
 }

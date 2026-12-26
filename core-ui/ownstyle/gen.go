@@ -6,9 +6,13 @@ import (
 	"fmt"
 	"go/format"
 	"go/token"
-	"reflect"
 	"strings"
 )
+
+// sheetExportedMethods lists the exported methods of *Sheet so gen.go does not
+// call reflect.Type.Method (which disables linker method dead-code elimination).
+// TestGenRefusesEverySheetMethodName checks every method on *Sheet via reflect.
+var sheetExportedMethods = []string{"Kind", "Name", "OwnedSheet", "Scope"}
 
 const (
 	// GeneratedByHeader is the conventional generated-code marker naming the CSS
@@ -70,20 +74,60 @@ type fileGen struct {
 	withAny bool
 }
 
-func (g *fileGen) declareIdentifiers() error {
-	reserve := func(ident, source string) error {
+func (g *fileGen) reserveDecl(ident, source string) error {
+	if !token.IsIdentifier(ident) {
+		return fmt.Errorf("gofastr gen styles: %s: %q becomes the invalid Go identifier %q; rename it",
+			StyleFileName(g.name), source, ident)
+	}
+	if prev, taken := g.decls[ident]; taken {
+		return fmt.Errorf("gofastr gen styles: %s: %q and %q both become the Go identifier %q; rename one",
+			StyleFileName(g.name), prev, source, ident)
+	}
+	g.decls[ident] = source
+	return nil
+}
+
+func (g *fileGen) reserveMethod(ident, source string) error {
+	if !token.IsIdentifier(ident) {
+		return fmt.Errorf("gofastr gen styles: %s: %q becomes the invalid Go identifier %q; rename it",
+			StyleFileName(g.name), source, ident)
+	}
+	if prev, taken := g.methods[ident]; taken {
+		return fmt.Errorf("gofastr gen styles: %s: %q and %q both become the method %s.%s; rename one",
+			StyleFileName(g.name), prev, source, g.handle, ident)
+	}
+	g.methods[ident] = source
+	return nil
+}
+
+func (g *fileGen) checkVariantFields(base string, flags []FlagModel, groups []string) error {
+	seen := map[string]string{}
+	take := func(ident, source string) error {
 		if !token.IsIdentifier(ident) {
 			return fmt.Errorf("gofastr gen styles: %s: %q becomes the invalid Go identifier %q; rename it",
 				StyleFileName(g.name), source, ident)
 		}
-		if prev, taken := g.decls[ident]; taken {
-			return fmt.Errorf("gofastr gen styles: %s: %q and %q both become the Go identifier %q; rename one",
-				StyleFileName(g.name), prev, source, ident)
+		if prev, taken := seen[ident]; taken {
+			return fmt.Errorf("gofastr gen styles: %s: variants %q and %q of %s both become the field %s; rename one",
+				StyleFileName(g.name), prev, source, base, ident)
 		}
-		g.decls[ident] = source
+		seen[ident] = source
 		return nil
 	}
+	for _, f := range flags {
+		if err := take(camelUpper(f.Name), fmt.Sprintf("the flag %q", f.Name)); err != nil {
+			return err
+		}
+	}
+	for _, name := range groups {
+		if err := take(camelUpper(name), fmt.Sprintf("the group %q", name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
+func (g *fileGen) declareTopLevel() error {
 	owner := camelIdent(g.name)
 	g.handle = owner + "Style"
 	g.cssConst = owner + "CSS"
@@ -97,102 +141,84 @@ func (g *fileGen) declareIdentifiers() error {
 		{g.cssConst, fmt.Sprintf("the CSS constant for owner %q", g.name)},
 		{g.varName, fmt.Sprintf("the exported style var for owner %q", g.name)},
 	} {
-		if err := reserve(id.ident, id.source); err != nil {
+		if err := g.reserveDecl(id.ident, id.source); err != nil {
 			return err
 		}
 	}
-
-	sheetType := reflect.TypeFor[*Sheet]()
-	for i := range sheetType.NumMethod() {
-		shadow := sheetType.Method(i).Name
+	for _, shadow := range sheetExportedMethods {
 		g.methods[shadow] = "the embedded *ownstyle.Sheet's " + shadow + " method"
 	}
-	method := func(ident, source string) error {
-		if !token.IsIdentifier(ident) {
-			return fmt.Errorf("gofastr gen styles: %s: %q becomes the invalid Go identifier %q; rename it",
-				StyleFileName(g.name), source, ident)
-		}
-		if prev, taken := g.methods[ident]; taken {
-			return fmt.Errorf("gofastr gen styles: %s: %q and %q both become the method %s.%s; rename one",
-				StyleFileName(g.name), prev, source, g.handle, ident)
-		}
-		g.methods[ident] = source
-		return nil
-	}
-	fields := func(base string, flags []FlagModel, groups []string) error {
-		seen := map[string]string{}
-		take := func(ident, source string) error {
-			if !token.IsIdentifier(ident) {
-				return fmt.Errorf("gofastr gen styles: %s: %q becomes the invalid Go identifier %q; rename it",
-					StyleFileName(g.name), source, ident)
-			}
-			if prev, taken := seen[ident]; taken {
-				return fmt.Errorf("gofastr gen styles: %s: variants %q and %q of %s both become the field %s; rename one",
-					StyleFileName(g.name), prev, source, base, ident)
-			}
-			seen[ident] = source
-			return nil
-		}
-		for _, f := range flags {
-			if err := take(camelUpper(f.Name), fmt.Sprintf("the flag %q", f.Name)); err != nil {
-				return err
-			}
-		}
-		for _, name := range groups {
-			if err := take(camelUpper(name), fmt.Sprintf("the group %q", name)); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
+	return nil
+}
 
-	if g.model.Root != nil {
-		g.withAny = true
-		if err := method("Root", `the ":scope" base`); err != nil {
-			return err
-		}
-		if err := method("RootWith", `the ":scope" variant selector`); err != nil {
-			return err
-		}
-		if err := reserve("RootVariants", `the ":scope" variant struct`); err != nil {
-			return err
-		}
-		if err := fields(`":scope"`, g.model.Root.Flags, g.model.Root.Groups); err != nil {
-			return err
-		}
+func (g *fileGen) declareRoot() error {
+	if g.model.Root == nil {
+		return nil
 	}
+	g.withAny = true
+	if err := g.reserveMethod("Root", `the ":scope" base`); err != nil {
+		return err
+	}
+	if err := g.reserveMethod("RootWith", `the ":scope" variant selector`); err != nil {
+		return err
+	}
+	if err := g.reserveDecl("RootVariants", `the ":scope" variant struct`); err != nil {
+		return err
+	}
+	return g.checkVariantFields(`":scope"`, g.model.Root.Flags, g.model.Root.Groups)
+}
+
+func (g *fileGen) declareGroups() error {
 	for _, grp := range g.model.Groups {
 		typeName := camelUpper(grp.Name)
-		if err := reserve(typeName, fmt.Sprintf("the group %q", grp.Name)); err != nil {
+		if err := g.reserveDecl(typeName, fmt.Sprintf("the group %q", grp.Name)); err != nil {
 			return err
 		}
-		if err := reserve("Parse"+typeName, fmt.Sprintf("the parser for group %q", grp.Name)); err != nil {
+		if err := g.reserveDecl("Parse"+typeName, fmt.Sprintf("the parser for group %q", grp.Name)); err != nil {
 			return err
 		}
 		for _, val := range grp.Values {
-			if err := reserve(typeName+camelUpper(val.Value), fmt.Sprintf("the group value \".%s--%s\"", grp.Name, val.Value)); err != nil {
-				return err
-			}
-		}
-	}
-	for _, cls := range g.model.Classes {
-		if err := method(camelUpper(cls.Name), fmt.Sprintf("the class %q", cls.Name)); err != nil {
-			return err
-		}
-		if len(cls.Flags) > 0 || len(cls.Groups) > 0 {
-			g.withAny = true
-			if err := method(camelUpper(cls.Name)+"With", fmt.Sprintf("the variant selector for class %q", cls.Name)); err != nil {
-				return err
-			}
-			if err := reserve(camelUpper(cls.Name)+"Variants", fmt.Sprintf("the variant struct for class %q", cls.Name)); err != nil {
-				return err
-			}
-			if err := fields(fmt.Sprintf("the class %q", cls.Name), cls.Flags, cls.Groups); err != nil {
+			if err := g.reserveDecl(typeName+camelUpper(val.Value), fmt.Sprintf("the group value \".%s--%s\"", grp.Name, val.Value)); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+func (g *fileGen) declareClasses() error {
+	for _, cls := range g.model.Classes {
+		if err := g.reserveMethod(camelUpper(cls.Name), fmt.Sprintf("the class %q", cls.Name)); err != nil {
+			return err
+		}
+		if len(cls.Flags) == 0 && len(cls.Groups) == 0 {
+			continue
+		}
+		g.withAny = true
+		if err := g.reserveMethod(camelUpper(cls.Name)+"With", fmt.Sprintf("the variant selector for class %q", cls.Name)); err != nil {
+			return err
+		}
+		if err := g.reserveDecl(camelUpper(cls.Name)+"Variants", fmt.Sprintf("the variant struct for class %q", cls.Name)); err != nil {
+			return err
+		}
+		if err := g.checkVariantFields(fmt.Sprintf("the class %q", cls.Name), cls.Flags, cls.Groups); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (g *fileGen) declareIdentifiers() error {
+	if err := g.declareTopLevel(); err != nil {
+		return err
+	}
+	if err := g.declareRoot(); err != nil {
+		return err
+	}
+	if err := g.declareGroups(); err != nil {
+		return err
+	}
+	return g.declareClasses()
 }
 
 func (g *fileGen) ident(name string) string {
