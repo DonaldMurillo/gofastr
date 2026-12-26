@@ -9,6 +9,7 @@
 //	go run ./cmd/affected -format dir             # ./relative/dir per line
 //	go run ./cmd/affected -- go test -short       # run with the set appended
 //	go run ./cmd/affected -exclude 'examples/site$' -match '/framework(/|$)'
+//	go run ./cmd/affected -max-line 24000 -- go vet  # ./relative/dir paths when the line is longer
 //	go run ./cmd/affected -coverage-dir           # where wrapped commands keep coverage manifests
 //	GOOS=windows affected -files-differ-from 'GOOS=linux CGO_ENABLED=1' -- go vet
 //
@@ -106,6 +107,7 @@ func main() {
 		format   = flag.String("format", "import", "output form: import (import paths) or dir (./relative dirs)")
 		covDir   = flag.Bool("coverage-dir", false, "print the coverage-manifest directory a wrapped command gets, then exit")
 		differ   = flag.String("files-differ-from", "", "keep only packages whose Go files differ from those built under this space-separated KEY=VALUE environment, e.g. 'GOOS=linux CGO_ENABLED=1'")
+		maxLine  = flag.Int("max-line", defaultMaxLine(), "longest command line, in characters, that may hold import paths; a longer one gets ./relative/dir paths (0: no limit)")
 		allIf    stringList
 	)
 	flag.Var(&allIf, "all-if-changed", "repo-relative file or dir/ prefix whose change widens to every package (repeatable)")
@@ -147,7 +149,7 @@ func main() {
 	}
 
 	if flag.NArg() > 0 {
-		pkgs, err := commandPackages(opts, selected, flag.Args(), commandLineLimit())
+		pkgs, err := commandPackages(opts, selected, flag.Args(), *maxLine)
 		if err != nil {
 			fatal(err)
 		}
@@ -194,7 +196,7 @@ func environFlag(name, value string) []string {
 	return pairs
 }
 
-func commandLineLimit() int {
+func defaultMaxLine() int {
 	if runtime.GOOS != "windows" {
 		return 0
 	}

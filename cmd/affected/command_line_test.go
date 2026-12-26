@@ -57,15 +57,25 @@ func TestWrappedCommandTakesALongPackageList(t *testing.T) {
 		t.Fatalf("exit status %d and a list of %d bytes, want 0 and more than Windows accepts", code, len(list))
 	}
 	want := strings.Fields(list)
-	for _, dir := range []string{root, filepath.Join(root, "p00")} {
-		out, code := affectedIn(t, bin, dir, nil, "-all", "--", "go", "list")
+	for _, tc := range []struct{ dir, second string }{{root, "[./p01]"}, {filepath.Join(root, "p00"), "[./../p01]"}} {
+		out, code := affectedIn(t, bin, tc.dir, nil, "-all", "-max-line", "24000", "--", "go", "list", "-f", "{{.ImportPath}} {{.Match}}")
 		if code != 0 {
-			t.Fatalf("from %s: exit status %d, want 0", dir, code)
+			t.Fatalf("from %s: exit status %d, want 0", tc.dir, code)
 		}
-		got := strings.Fields(out)
+		var got []string
+		for line := range strings.Lines(out) {
+			pkg, match, _ := strings.Cut(strings.TrimSpace(line), " ")
+			got = append(got, pkg)
+			if strings.HasSuffix(pkg, "/p01") && match != tc.second {
+				t.Errorf("from %s: the command got p01 as %s, want %s", tc.dir, match, tc.second)
+			}
+		}
 		slices.Sort(got)
 		if !slices.Equal(got, want) {
-			t.Errorf("from %s: the command got %d packages, want %d", dir, len(got), len(want))
+			t.Errorf("from %s: the command got %d packages, want %d", tc.dir, len(got), len(want))
 		}
+	}
+	if _, code := affectedIn(t, bin, root, nil, "-all", "--", "go", "list"); code != 0 {
+		t.Errorf("with this system's default limit: exit status %d, want 0", code)
 	}
 }
