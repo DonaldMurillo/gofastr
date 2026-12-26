@@ -4,6 +4,7 @@ code:
   - battery/sitesearch/index.go
   - battery/sitesearch/search.go
   - battery/sitesearch/tokenize.go
+  - internal/searchmode/searchmode.go
 docs:
   - framework/docs/content/site-search.md
 twins:

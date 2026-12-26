@@ -8,8 +8,8 @@ package main
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -200,7 +200,7 @@ func gsBody() render.HTML {
 }
 
 // gsNextItem is one Where next entry: "- [Title](doc.md): what it covers."
-var gsNextItem = regexp.MustCompile(`^- \[([^\]]+)\]\(([^)\s]+)\):\s*(.+)$`)
+var gsNextItem = lazyRegexp{expr: `^- \[([^\]]+)\]\(([^)\s]+)\):\s*(.+)$`}
 
 // gsNext renders the Where next list as cards, or as prose when a line
 // is not a card entry.
@@ -355,7 +355,7 @@ func (s *ExamplesScreen) ScreenDescription(ctx context.Context) string {
 func (s *ExamplesScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 
 func (s *ExamplesScreen) Render() render.HTML {
-	return pageBody(exHero(), exRows(), builtWithBody)
+	return pageBody(exHero(), exRows(), getBuiltWithBody())
 }
 
 func exHero() render.HTML {
@@ -707,12 +707,22 @@ func (s *PhilosophyScreen) ScreenDescription(ctx context.Context) string {
 }
 func (s *PhilosophyScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 
-func (s *PhilosophyScreen) Render() render.HTML { return phArticle }
+func (s *PhilosophyScreen) Render() render.HTML { return getPhArticle() }
 
-func phTOC() render.HTML { return articleOutline(phArticle) }
+func phTOC() render.HTML { return articleOutline(getPhArticle()) }
 
-var phArticle = articleBookmarks("philosophy", render.HTML(siteDocLinks(string(
-	ui.Markdown(ui.MarkdownConfig{Source: mustDoc("philosophy"), ID: "philosophy-essay"})))))
+var (
+	phArticleOnce sync.Once
+	phArticleVal  render.HTML
+)
+
+func getPhArticle() render.HTML {
+	phArticleOnce.Do(func() {
+		phArticleVal = articleBookmarks("philosophy", render.HTML(siteDocLinks(string(
+			ui.Markdown(ui.MarkdownConfig{Source: mustDoc("philosophy"), ID: "philosophy-essay"})))))
+	})
+	return phArticleVal
+}
 
 // =============================================================================
 // /404  (registered as the custom NotFound handler, see main.go)

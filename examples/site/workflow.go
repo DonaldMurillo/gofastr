@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"regexp"
+
 	"slices"
 	"strconv"
 	"strings"
@@ -67,8 +67,8 @@ const (
 const startFlow = "order1-40-200_if2-340-200-1_chat3-640-40_mail4-640-200-1_mail5-640-360~1next2_2yes3_2yes4_2no5"
 
 var (
-	stepText = regexp.MustCompile(`^([a-z]+)([1-9][0-9]{0,2})-(-?[0-9]{1,4})-(-?[0-9]{1,4})(?:-([0-9]))?$`)
-	wireText = regexp.MustCompile(`^([1-9][0-9]{0,2})([a-z]+)([1-9][0-9]{0,2})$`)
+	stepText = lazyRegexp{expr: `^([a-z]+)([1-9][0-9]{0,2})-(-?[0-9]{1,4})-(-?[0-9]{1,4})(?:-([0-9]))?$`}
+	wireText = lazyRegexp{expr: `^([1-9][0-9]{0,2})([a-z]+)([1-9][0-9]{0,2})$`}
 )
 
 // noWires stands for the wires of a flow without any. An app that turns an
