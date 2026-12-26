@@ -206,8 +206,8 @@ func (s *ProbeSession) checkRedirectGuard(pctx PageContext, vp ViewportSpec, sch
 	if err != nil {
 		return nil, nil
 	}
-	wantPath := strings.TrimRight(normalizeRoutePath(pctx.Path), "/")
-	gotPath := strings.TrimRight(normalizeRoutePath(fu.Path), "/")
+	wantPath := strings.TrimRight(routePathOnly(pctx.Path), "/")
+	gotPath := strings.TrimRight(routePathOnly(fu.Path), "/")
 	if wantPath == gotPath {
 		return nil, nil
 	}

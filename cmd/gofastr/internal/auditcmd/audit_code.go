@@ -35,7 +35,7 @@ func runAuditCode(args []string) {
 	graph, err := codeaudit.Run(context.Background(), codeaudit.RunConfig{
 		Root:          dir,
 		Strict:        opts.strict,
-		DisableS1:     opts.noS1,
+		DisableS1:     opts.noS1 || isDisabledModelSpec(opts.model),
 		RulesFile:     opts.rules,
 		Promote:       opts.promote,
 		Demote:        opts.demote,

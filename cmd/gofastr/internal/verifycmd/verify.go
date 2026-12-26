@@ -119,8 +119,9 @@ func (v *verifyRun) runCodeAudit() {
 
 func (v *verifyRun) buildCodeAuditConfig() (codeaudit.RunConfig, error) {
 	cfg := codeaudit.RunConfig{
-		Root:   v.opts.root,
-		Strict: v.opts.strict || v.cfg.FailOn <= contracts.SeverityWarn,
+		Root:            v.opts.root,
+		Strict:          v.opts.strict || v.cfg.FailOn <= contracts.SeverityWarn,
+		ContractsConfig: v.cfg,
 	}
 	if v.opts.configPath == "" {
 		return cfg, nil
@@ -130,7 +131,6 @@ func (v *verifyRun) buildCodeAuditConfig() (codeaudit.RunConfig, error) {
 		return cfg, err
 	}
 	cfg.AuditConfig = auditCfg
-	cfg.Promote, cfg.Demote = v.configLaneOverrides()
 	return cfg, nil
 }
 
@@ -146,21 +146,6 @@ func loadSelectedCodeAuditConfig(path string) (*codeaudit.CodeAuditConfig, error
 		return &codeaudit.CodeAuditConfig{}, nil
 	}
 	return codeaudit.LoadConfigFile(path)
-}
-
-func (v *verifyRun) configLaneOverrides() (promote, demote []string) {
-	for _, r := range contracts.AllRules() {
-		sev := v.cfg.SeverityFor(r)
-		if sev == r.Severity || sev == contracts.SeverityOff {
-			continue
-		}
-		if sev >= v.cfg.FailOn && r.Severity < v.cfg.FailOn {
-			promote = append(promote, r.ID)
-		} else if sev < v.cfg.FailOn && r.Severity >= v.cfg.FailOn {
-			demote = append(demote, r.ID)
-		}
-	}
-	return promote, demote
 }
 
 func (v *verifyRun) narrowCodeAudit(g *codeaudit.CodeGraph) {
