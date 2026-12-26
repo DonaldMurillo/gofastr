@@ -79,6 +79,7 @@ All plugins mount under `AuthConfig.BasePath` (default `/auth`). Built-in auth r
 | `EmailVerificationPlugin` | `POST /auth/send-verification`, `GET /auth/verify-email` | Mails a verification token; redemption requires an active session of the requesting account. |
 | `PasswordResetPlugin` | `POST /auth/forgot-password`, `POST /auth/reset-password` | Anti-enumeration async mail queue (200 for any address). Reset revokes all sessions, passkeys (unless [required](#requiring-a-passkey)), OAuth links/tokens, API tokens, magic links, and email codes, then emails a security notice. |
 | `PasskeyPlugin` | `POST /auth/passkey/{login,register,reauth}/options`, `POST /auth/passkey/{login,register,rename,delete,reauth}`, `GET /auth/passkey/list` | WebAuthn passkeys, conditional autofill, silent upgrade, step-up reauth, and [accounts that must use one](#requiring-a-passkey). |
+| `AgentPlugin` | `/auth/agent/*` | [Delegated agent access](#delegated-agent-access) through authorization code with PKCE or device authorization. |
 | `TokensPlugin` | `POST/GET /auth/tokens`, `DELETE /auth/tokens/{id}` | Self-service scoped personal API tokens (`gfsk_...`) for logged-in browser sessions. |
 
 Link-minting plugins (`MagicLinkPlugin`, `EmailVerificationPlugin`, `PasswordResetPlugin`) validate `BaseURL` at `Init` (must be absolute `http`/`https` or empty). Their `BodyTemplate` callbacks and `EmailSender.Send` receive the requester's locale context.
@@ -307,6 +308,69 @@ app.Use(auth.RequireAPIScopes("/api")) // enforces <resource>:read / <resource>:
 - **Scopes narrow capabilities:** Scopes follow `resource:verb` with `*` wildcards (`posts:*`, `*:read`, `*:*`; max 32 scopes). Sessions and JWTs pass `auth.RequireScope` / `auth.RequireAPIScopes` unscoped; API tokens must hold the required scope on the route, on any `?include=` / `?rel.field=` / cascade target, and `"role:<name>"` for role gates (`RequireRole`, `MCPRole`). Without `RequireAPIScopes` or `RequireScope`, scopes still limit what declared `Access` permissions, role gates and relation reads allow, but a route with no permission of its own does not check them.
 - **Self-service (`TokensPlugin`):** `POST/GET /auth/tokens` and `DELETE /auth/tokens/{id}` require an interactive browser session (and completed 2FA if enrolled)—an API token or embed grant cannot mint or list tokens (`401`). Omitted `ttl_seconds` mints a non-expiring token.
 - **Generated clients:** Set `client.Token = plaintext`; Bearer requests skip CSRF automatically.
+
+## Delegated agent access
+
+Use `auth.AgentPlugin` to let a person approve a registered client for one HTTPS resource, such as an MCP endpoint. The person remains the owner of their data. A public client ID identifies a software registration. It cannot prove the identity of an individual agent or device. Use a [service account](#service-accounts--scoped-api-tokens) for a job that needs its own permissions.
+
+This example adds delegation to an existing manager before initialization. It uses a SQL database, an existing UI host, and a dedicated secret of at least 32 random bytes shared by all replicas.
+
+```go
+tokens, err := auth.NewSQLAPITokenStore(db)
+if err != nil {
+    return err
+}
+agents := &auth.AgentPlugin{
+    DB: db, Key: agentKey,
+    Resource:  "https://app.example.com/mcp",
+    LoginPath: "/login",
+    MaxTTL:    time.Hour,
+    Render:    authui.AgentPages(host),
+    Clients: map[string]auth.AgentClient{
+        "notebook": {
+            Name:         "Notebook",
+            RedirectURIs: []string{"https://notebook.example.org/callback"},
+            Device:       true,
+            Scopes:       []string{"notes:read", "notes:write"},
+        },
+    },
+}
+mgr.Use(auth.NewTokensPlugin(tokens)).Use(agents)
+if err := mgr.Init(nil); err != nil {
+    return err
+}
+opts := append(agents.Discovery(), framework.WithDB(db),
+    framework.WithAPIPrefix("/api"), framework.WithMCP())
+app := framework.NewUIHostApp(host, opts...)
+app.AddDeployShapeChecker(mgr)
+app.Use(auth.SessionMiddleware(mgr), agents.Protect("notes:read"),
+    auth.CSRF(agents.CSRFOption()), auth.RequireAPIScopes("/api"))
+mgr.RegisterRoutes(app.Router())
+```
+
+Import `github.com/DonaldMurillo/gofastr/battery/auth/authui` for the built-in pages. Add `authui.ConnectAgent(ctx, mgr)` to an account screen for device code entry. For browser authorization the client opens the authorization endpoint itself. An optional same-origin `LoginPath` receives a relative `next` query parameter. Without it an unauthenticated request gets 401. Validate the return path when completing sign-in.
+
+The middleware order matters. `Protect` reserves the exact resource path for agent tokens with the named scope. It returns a Bearer challenge with the resource metadata URL. Install it after session resolution and before CSRF so a client can discover the authorization server on its first POST. `CSRFOption()` exempts the two machine POST endpoints. Approval and code entry require the CSRF middleware, a live browser session, and completed two-factor authentication when enrolled. Serve the configured origin over HTTPS and preserve its Host header at the proxy.
+
+Check every tool's permissions. In this example even a writer needs `notes:read` to enter MCP. `RequireAPIScopes` checks the underlying entity routes, including MCP calls that dispatch to those routes. A custom tool must check its own scope with `auth.HasScope` and enforce its ownership policy. A token for `/mcp` cannot be used directly on `/api/notes`.
+
+To enforce [company and owner permissions](agent-permissions.md), check the current policy in each tool before acting. The OAuth plugin handles the user’s delegation to a registered client. It does not map a client ID to a specific agent or company. The [audit log](audit-log.md) records `agent.allow` and `agent.deny` with the client ID, resource and requested scope when an audit sink is configured.
+
+### Client requests
+
+All routes below use the default `BasePath`. Send POST bodies as `application/x-www-form-urlencoded`. Scopes are space-separated, explicit permissions from that client's list. Wildcards and role scopes are refused. The default grant window is ten minutes. The access token lifetime starts at approval and defaults to one hour. Set `MaxTTL` in whole seconds up to 24 hours.
+
+| Route | Client or browser action |
+|---|---|
+| `GET /auth/agent/authorize` | Send `response_type=code`, `client_id`, an exact registered HTTPS `redirect_uri` without query or fragment, `resource`, `scope`, `state`, `code_challenge`, and `code_challenge_method=S256` (RFC 7636). Check the returned state. Denial returns `error=access_denied`. |
+| `POST /auth/agent/device` | For a client with `Device: true`, send `client_id` and `scope`. Show the returned `user_code` and `verification_uri` to the user. Keep the `device_code` private (RFC 8628). |
+| `GET/POST /auth/agent/activate` | The person enters `user_code` from their own device and reviews the client, account, permissions and lifetime. |
+| `POST /auth/agent/decision` | The consent form submits the session-bound `ticket` and `decision=allow` or `decision=deny` once. A custom `Render` function receives `auth.AgentPage`. Include the CSRF field in both browser forms. |
+| `POST /auth/agent/token` | For `grant_type=authorization_code`, send `client_id`, `code`, `code_verifier`, `redirect_uri` and the same `resource`. For `grant_type=urn:ietf:params:oauth:grant-type:device_code`, send `client_id` and `device_code`. Device requests default to the single configured resource. |
+
+Poll at the returned interval. On `authorization_pending` keep waiting. On `slow_down` add five seconds to subsequent intervals. Stop on denial or expiry. A successful exchange returns `access_token`, `token_type`, `scope` and `expires_in`. Send the token as an Authorization Bearer header. Repeat authorization after expiry. Clients must be pre-registered and cannot request refresh tokens.
+
+Users can list and revoke approvals through `GET /auth/tokens` and `DELETE /auth/tokens/{id}`. Approval creates a token even if the client never finishes the exchange. The SQL grant table temporarily holds encrypted delivery data. Exchange deletes the row and new requests clear expired rows. Use shared PostgreSQL for multiple replicas. `RateLimit` configures the per-IP limiter across agent endpoints (60 requests per minute by default). Configure a shared limiter store for multiple replicas.
 
 ## The 2FA flow
 
