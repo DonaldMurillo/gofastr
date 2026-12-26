@@ -54,6 +54,14 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **BREAKING: the query builders refuse a malformed table or column name.**
+  `query.Select`, `Insert`, `Update`, `Delete`, `Count`, joins, `Order` and
+  `Cursor` used to remove the bad characters and run with the rest, so
+  `Delete("po-sts")` deleted from `posts`. The statement now fails with a
+  database syntax error. If you pass an expression such as `COUNT(*)` or
+  `lower(name)` as a name, write that query in SQL. See
+  [names the builders accept](framework/docs/content/query-dsl.md#table-column-sort-and-cursor-names).
+
 - **Admin and telemetry pages write times in the reader's browser zone**
   instead of UTC. To keep UTC as the default, set
   `Time: browserzone.Display{Zone: time.UTC}`; a reader can still choose

@@ -226,11 +226,14 @@ func fragmentIsClean(s string) bool {
 	return true
 }
 
+// refusedIdent stands in for a malformed name: neither SQLite nor Postgres parses it there, so the statement fails.
+const refusedIdent = "!"
+
 func sanitizeColumn(s string) string {
 	if parsed, ok := parseSelectColumn(s); ok {
 		return parsed
 	}
-	return scrubOrderIdent(s)
+	return refusedIdent
 }
 
 func parseSelectColumn(s string) (string, bool) {
@@ -273,14 +276,14 @@ func sanitizeSingleIdent(s string) string {
 	if part, end, _, ok := parseOrderPart(s, 0, false); ok && end == len(s) {
 		return part
 	}
-	return scrubOrderIdent(s)
+	return refusedIdent
 }
 
 func sanitizeTableRef(s string) string {
 	if parsed, ok := parseTableRef(s); ok {
 		return parsed
 	}
-	return scrubOrderIdent(s)
+	return refusedIdent
 }
 
 func parseTableRef(s string) (string, bool) {
@@ -364,7 +367,7 @@ func sanitizeOrderIdent(s string) string {
 	if parsed, ok := parseOrderIdent(s, false); ok {
 		return parsed
 	}
-	return scrubOrderIdent(s)
+	return refusedIdent
 }
 
 func parseOrderIdent(s string, quoteAll bool) (string, bool) {
@@ -458,21 +461,6 @@ func scanBareIdent(s string, start int) (int, bool) {
 
 func isIdentStart(b byte) bool {
 	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
-}
-
-func scrubOrderIdent(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := range len(s) {
-		if c := s[i]; isIdentByte(c) {
-			b.WriteByte(c)
-		}
-	}
-	out := b.String()
-	if out == "" || isASCIIDigit(out[0]) {
-		return ""
-	}
-	return QuoteKeyword(out)
 }
 
 func sanitizeDirection(s string) string {
