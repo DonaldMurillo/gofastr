@@ -189,7 +189,7 @@ func visit(id, want string) []chromedp.Action[chromedp.Void] {
 
 func TestInvalidateHeaderEviction(t *testing.T) {
 	srv := invalidationSrv(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	// mutate clicks a mutation button and waits for the response body
 	// to land in the signal-bound #mutsig span. The runtime writes the
@@ -265,7 +265,7 @@ func TestInvalidateHeaderEviction(t *testing.T) {
 
 func TestInvalidateJSAndRefresh(t *testing.T) {
 	srv := invalidationSrv(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var n int
 	var search string

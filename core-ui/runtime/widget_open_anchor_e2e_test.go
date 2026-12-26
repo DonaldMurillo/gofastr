@@ -88,10 +88,10 @@ func openAnchorServer(t *testing.T, spaFetches *atomic.Int32) *httptest.Server {
 // link load is awaited), so placement lands beside the trigger rather
 // than clamped to the viewport's left margin.
 func TestOpenAnchorClickOpensWidgetWithoutNavigating(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var fetches atomic.Int32
 	srv := openAnchorServer(t, &fetches)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var state string
 	if err := chromedp.Do(ctx,
@@ -162,10 +162,10 @@ func TestOpenAnchorClickOpensWidgetWithoutNavigating(t *testing.T) {
 // On a right-to-left page a popover below its trigger lines up with
 // the trigger's right edge, the start of the line, not its left.
 func TestAnchoredPopoverAlignsToStartInRTL(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var fetches atomic.Int32
 	srv := openAnchorServer(t, &fetches)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var edges []int
 	if err := chromedp.Do(ctx,

@@ -20,6 +20,7 @@ import (
 // error tracker, found by rage-clicking the tracker's issue list. The
 // skip itself is the runtime's own choice and must stay silent.
 func TestSkippedTransitionRaisesNoUnhandledRejection(t *testing.T) {
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +54,7 @@ func TestSkippedTransitionRaisesNoUnhandledRejection(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/")); err != nil {
 		t.Fatal(err)
 	}
