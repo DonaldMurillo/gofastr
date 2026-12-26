@@ -201,7 +201,7 @@ invariants:
     enforced_by:
       - test: framework/crud.TestBatchDeleteManyMissingIDRollsBack
   - id: simple-create-skips-tx
-    rule: A single-row create with Go-generated (non-AutoIncrement) keys and no ambient transaction, create hooks, cascade writes, belongs_to reference lookups, outbox, live change sink, owner or tenant scope, or active ReadScope runs as one statement without BeginTx; any of those requirements keeps the write inside inTx.
+    rule: A single-row create with Go-generated (non-AutoIncrement) keys and no ambient transaction, create hooks, uploaded files, cascade writes, belongs_to reference lookups, outbox, live change sink, owner or tenant scope, or active ReadScope runs as one statement without BeginTx; any of those requirements keeps the write inside inTx.
     enforced_by:
       - test: framework/crud.TestSimpleCreateSkipsTransaction
       - test: framework/crud.TestComplexCreateUsesTransaction

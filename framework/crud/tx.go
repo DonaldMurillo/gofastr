@@ -22,14 +22,16 @@ func (ch *CrudHandler) runCreate(ctx context.Context, body map[string]any, fn fu
 // canSkipCreateTx reports whether a single-row create needs no enclosing
 // transaction: no ambient tx, no BeforeCreate/AfterCreate hooks (audit logs
 // register AfterCreate), no cascade writes, no belongs_to reference lookups,
-// no transactional outbox or live change sink, no owner/tenant row-stamping
-// or read-scope re-query after INSERT, and every key column is Go-generated
-// (non-AutoIncrement) so refuseNullKey cannot roll back after INSERT.
+// no uploaded files (whose cleanup relies on rollback if scanning the insert
+// fails), no transactional outbox or live change sink, no owner/tenant
+// row-stamping or read-scope re-query after INSERT, and every key column is
+// Go-generated (non-AutoIncrement) so refuseNullKey cannot roll back after
+// INSERT.
 func (ch *CrudHandler) canSkipCreateTx(ctx context.Context, body map[string]any) bool {
 	if ch.inTransaction(ctx) || ch.hasTxCreateExtras() || ch.hasCreateHooks() {
 		return false
 	}
-	if ch.hasCascadeWrites(body) || !ch.snapshot().autoKeys {
+	if len(uploadedKeys(ctx)) > 0 || ch.hasCascadeWrites(body) || !ch.snapshot().autoKeys {
 		return false
 	}
 	return !ch.needsCreateScopeReads(ctx)

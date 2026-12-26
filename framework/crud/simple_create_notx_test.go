@@ -85,6 +85,7 @@ func TestComplexCreateUsesTransaction(t *testing.T) {
 	t.Run("BelongsTo reference relation", testCreateBelongsToRefUsesTx)
 	t.Run("Ambient tx rollback", testCreateAmbientTxRollback)
 	t.Run("Mutated PrimaryKey invalidates autoKeys", testCreateMutatedPKUsesTx)
+	t.Run("Uploaded files", testCreateUploadedFilesUsesTx)
 }
 
 func testCreateHookUsesTx(t *testing.T, ht hook.HookType) {
@@ -377,6 +378,24 @@ func testCreateMutatedPKUsesTx(t *testing.T) {
 	}
 	if got := cdb.begins.Load(); got != 1 {
 		t.Fatalf("mutated PrimaryKey BeginTx count = %d, want 1", got)
+	}
+}
+
+func testCreateUploadedFilesUsesTx(t *testing.T) {
+	rawDB := setupDB(t, `CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT, updated_at TEXT)`)
+	cdb := &txCountingDB{DB: rawDB}
+	ent := entity.Define("notes", entity.EntityConfig{
+		Table:    "notes",
+		Fields:   []schema.Field{{Name: "title", Type: schema.String, Required: true}},
+		Exposure: &entity.ExposureConfig{Public: true},
+	})
+	ch := NewCrudHandler(ent, cdb)
+	ctx := WithUploadedKeys(context.Background(), "uploads/photo.png")
+	if _, err := ch.CreateOne(ctx, map[string]any{"title": "with-upload"}); err != nil {
+		t.Fatalf("CreateOne: %v", err)
+	}
+	if got := cdb.begins.Load(); got != 1 {
+		t.Fatalf("uploaded files BeginTx count = %d, want 1", got)
 	}
 }
 
