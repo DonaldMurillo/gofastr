@@ -1,0 +1,37 @@
+package main
+
+import (
+	"math/rand"
+	"testing"
+)
+
+func TestGenerateSplitsHasZeroPromptLeakage(t *testing.T) {
+	train, val, evals, err := generateSplits(rand.New(rand.NewSource(42)), 160, 40, 24)
+	if err != nil {
+		t.Fatalf("generateSplits: %v", err)
+	}
+	if len(train) != 160 || len(val) != 40 || len(evals) != 24 {
+		t.Fatalf("unexpected split sizes: train=%d val=%d eval=%d", len(train), len(val), len(evals))
+	}
+	seen := map[string]string{}
+	for _, r := range train {
+		p := r.Messages[1].Content
+		if prev, dup := seen[p]; dup {
+			t.Fatalf("duplicate prompt in train (already in %s)", prev)
+		}
+		seen[p] = "train"
+	}
+	for _, r := range val {
+		p := r.Messages[1].Content
+		if prev, dup := seen[p]; dup {
+			t.Fatalf("val prompt leaked from %s", prev)
+		}
+		seen[p] = "val"
+	}
+	for _, e := range evals {
+		if prev, dup := seen[e.Prompt]; dup {
+			t.Fatalf("eval prompt %s leaked from %s", e.ID, prev)
+		}
+		seen[e.Prompt] = "eval"
+	}
+}

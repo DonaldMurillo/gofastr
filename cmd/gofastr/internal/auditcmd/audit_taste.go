@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -272,15 +273,68 @@ func extractTasteVectorFromInput(path, scheme string) (*uiaudit.TasteVector, err
 	if err != nil {
 		return nil, err
 	}
-	var direct uiaudit.TasteVector
-	if err := json.Unmarshal(raw, &direct); err == nil && (direct.HasDOMTelemetry || direct.HasPixelTelemetry || direct.HeadingBodyRatio > 0 || direct.WhitespaceRatioAboveFold > 0) {
-		return &direct, nil
-	}
-	var snap uiaudit.PageSnapshot
-	if err := json.Unmarshal(raw, &snap); err == nil && snap.Taste != nil {
-		return snap.Taste, nil
+	if vec, ok := decodeTasteVectorJSON(raw); ok {
+		return vec, nil
 	}
 	return nil, fmt.Errorf("input %s is neither a PNG image nor a TasteVector/PageSnapshot JSON (audit ui --json graph output does not carry raw taste vectors)", path)
+}
+
+func decodeTasteVectorJSON(raw []byte) (*uiaudit.TasteVector, bool) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, false
+	}
+	if _, hasTaste := obj["taste"]; hasTaste {
+		var snap uiaudit.PageSnapshot
+		if err := json.Unmarshal(raw, &snap); err == nil && snap.Taste != nil {
+			return snap.Taste, true
+		}
+	}
+	if hasTasteVectorKey(obj) {
+		var direct uiaudit.TasteVector
+		if err := json.Unmarshal(raw, &direct); err == nil {
+			return &direct, true
+		}
+	}
+	return nil, false
+}
+
+var tasteVectorKeys = func() map[string]bool {
+	out := map[string]bool{}
+	collectJSONTags(reflect.TypeFor[uiaudit.TasteVector](), out)
+	return out
+}()
+
+func collectJSONTags(rt reflect.Type, out map[string]bool) {
+	if rt.Kind() == reflect.Pointer {
+		rt = rt.Elem()
+	}
+	if rt.Kind() != reflect.Struct {
+		return
+	}
+	for i := 0; i < rt.NumField(); i++ {
+		f := rt.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		tag := strings.Split(f.Tag.Get("json"), ",")[0]
+		if f.Anonymous && tag == "" {
+			collectJSONTags(f.Type, out)
+			continue
+		}
+		if tag != "" && tag != "-" {
+			out[tag] = true
+		}
+	}
+}
+
+func hasTasteVectorKey(obj map[string]json.RawMessage) bool {
+	for k := range obj {
+		if tasteVectorKeys[k] {
+			return true
+		}
+	}
+	return false
 }
 
 func checkAuditFlagResult(prefix string, res flagParseResult) {

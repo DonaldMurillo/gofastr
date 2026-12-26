@@ -46,3 +46,26 @@ func TestGenerateDatasetPreservesRequestedSize(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordRowPromptHashesPreventsTrainValOverlap(t *testing.T) {
+	blocked := map[string]bool{}
+	rng := rand.New(rand.NewSource(42))
+	trainRows, err := generateDataset(rng, 40, blocked)
+	if err != nil {
+		t.Fatalf("generate train: %v", err)
+	}
+	recordRowPromptHashes(blocked, trainRows)
+	valRows, err := generateDataset(rand.New(rand.NewSource(42)), 40, blocked)
+	if err != nil {
+		t.Fatalf("generate val: %v", err)
+	}
+	trainPrompts := map[string]bool{}
+	for _, r := range trainRows {
+		trainPrompts[r.Messages[1].Content] = true
+	}
+	for _, r := range valRows {
+		if trainPrompts[r.Messages[1].Content] {
+			t.Fatalf("validation row duplicated a training prompt")
+		}
+	}
+}

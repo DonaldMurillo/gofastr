@@ -167,3 +167,14 @@ func TestVerifyAuditRecordsJSONNoticesOnConfigError(t *testing.T) {
 	}
 	t.Fatalf("expected --audit failure notice in JSON notices, got %v", noticeDoc.Notices)
 }
+
+func TestVerifyRefusesBaselineWriteWithAudit(t *testing.T) {
+	dir := writeVerifyAuditFixture(t)
+	if err := (verifyOptions{baselineWrite: true, audit: true}).conflict(); err == nil || !strings.Contains(err.Error(), "--baseline-write and --audit cannot be combined") {
+		t.Fatalf("expected conflict error for --baseline-write --audit, got %v", err)
+	}
+	_, code := captureVerify(t, []string{"--no-vet", "--baseline-write", "--audit", "--root", dir})
+	if code != 2 {
+		t.Fatalf("verify --baseline-write --audit exited %d, want 2", code)
+	}
+}

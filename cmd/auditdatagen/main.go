@@ -79,6 +79,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "generate train dataset: %v\n", err)
 		os.Exit(1)
 	}
+	recordRowPromptHashes(blocked, trainRows)
 	valRows, err := generateDataset(rng, *nVal, blocked)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "generate val dataset: %v\n", err)
@@ -100,6 +101,16 @@ func main() {
 func promptHash(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
+}
+
+func recordRowPromptHashes(blocked map[string]bool, rows []trainRow) {
+	for _, r := range rows {
+		for _, m := range r.Messages {
+			if m.Role == "user" {
+				blocked[promptHash(m.Content)] = true
+			}
+		}
+	}
 }
 
 func loadGoldPromptHashes(path string) (map[string]bool, error) {

@@ -65,6 +65,21 @@ func TestExtractTasteVectorRejectsAuditGraphJSON(t *testing.T) {
 	}
 }
 
+func TestExtractTasteVectorAcceptsPartialTasteVectorJSON(t *testing.T) {
+	dir := t.TempDir()
+	partial := filepath.Join(dir, "partial-taste.json")
+	if err := os.WriteFile(partial, []byte(`{"min_body_apca_lc":48.5,"max_pills_per_card":4}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	vec, err := extractTasteVectorFromInput(partial, "light")
+	if err != nil {
+		t.Fatalf("expected partial TasteVector JSON to be accepted, got %v", err)
+	}
+	if vec.MinBodyAPCALc != 48.5 || vec.MaxPillsPerCard != 4 {
+		t.Fatalf("unexpected decoded partial TasteVector: %+v", vec)
+	}
+}
+
 func TestAuditTasteLabelAndTrainEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	writePNG := func(name string, bg, box color.RGBA, boxW, boxH int) string {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/internal/auditgguf"
@@ -160,8 +161,20 @@ func installModelArtifact(srcFile, srcURL, dest, wantSHA string, forCode bool) (
 		if wantSHA == "" {
 			wantSHA = spec.SHA256
 		}
+		if wantSHA == "" {
+			return "", fmt.Errorf("default release %s has no pinned SHA-256 yet; pass --sha256 <hex> or --file <local.gguf>", spec.Name)
+		}
 	}
 	return auditgguf.InstallFromURL(context.Background(), srcURL, dest, wantSHA)
+}
+
+func isExplicitModelPath(spec string) bool {
+	switch strings.ToLower(strings.TrimSpace(spec)) {
+	case "", "auto", "gguf", "local", "off", "none", "false", "0":
+		return false
+	default:
+		return true
+	}
 }
 
 func runAuditModelVerify(args []string) {

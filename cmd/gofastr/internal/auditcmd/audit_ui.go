@@ -74,10 +74,11 @@ func buildUIRunConfig(opts uiArgs) uiaudit.RunConfig {
 		schemes = []string{"light"}
 	}
 
-	// Wire optional Pass 2 lazy GGUF model if installed or explicitly specified.
 	var localNeural uiaudit.NeuralAuditor
 	if modelPath := auditgguf.ResolveModelPath(opts.model); modelPath != "" {
 		localNeural = auditgguf.NewLazyAuditor(modelPath)
+	} else if isExplicitModelPath(opts.model) {
+		auditFail(2, "audit ui: --model %q not found or unreadable", opts.model)
 	}
 
 	// Wire optional Tier 2 BYO-LLM escalation for flagged/ESCALATE nodes.

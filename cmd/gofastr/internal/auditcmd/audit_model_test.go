@@ -44,3 +44,11 @@ func TestInstallAndVerifyModelPreservesExistingDestOnInvalidGGUF(t *testing.T) {
 	defer srv.Close()
 	assertInvalidInstallPreservesDest(t, "", srv.URL+"/bad.gguf", dest, existing)
 }
+
+func TestInstallModelArtifactRefusesUnpinnedDefaultRelease(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "model.gguf")
+	_, err := installModelArtifact("", "", dest, "", false)
+	if err == nil || !strings.Contains(err.Error(), "no pinned SHA-256") {
+		t.Fatalf("expected unpinned default release refusal, got %v", err)
+	}
+}
