@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/gzembed"
@@ -68,5 +70,41 @@ func TestPackGzipRoundTripAndErrors(t *testing.T) {
 	}
 	if err := run("../escape.gz", []string{"one.js"}); err == nil {
 		t.Fatal("expected error for escaping output path")
+	}
+}
+
+func TestCleanRelRejectsEscapesAndDot(t *testing.T) {
+	bad := []string{"", ".", "./", "..", "../out.gz", "/abs.gz"}
+	if runtime.GOOS == "windows" {
+		bad = append(bad, `\foo`, `C:foo`, `C:\foo`)
+	}
+	for _, p := range bad {
+		if _, err := cleanRel(p); err == nil {
+			t.Errorf("cleanRel(%q) succeeded, want error", p)
+		}
+	}
+	if got, err := cleanRel("sub/file.txt"); err != nil || got != "sub/file.txt" {
+		t.Errorf("cleanRel(sub/file.txt) = %q, %v", got, err)
+	}
+}
+
+func TestExpandPatternsSkipsAndRejectsDirectories(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("alpha"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := expandPatterns([]string{"*"})
+	if err != nil {
+		t.Fatalf("expandPatterns(*) returned error: %v", err)
+	}
+	if !slices.Equal(got, []string{"a.txt"}) {
+		t.Fatalf("expandPatterns(*) = %v, want [a.txt]", got)
+	}
+	if _, err := expandPatterns([]string{"sub"}); err == nil {
+		t.Fatal("expandPatterns([sub]) succeeded for directory-only pattern")
 	}
 }
