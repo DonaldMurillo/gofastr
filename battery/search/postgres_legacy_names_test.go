@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"testing"
@@ -31,26 +32,7 @@ func TestPostgresSchemaQualifiedUpgradeKeepsOneIndexPairAndTrigger(t *testing.T)
 	if err := old.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
-	qs := query.QuoteFolded(schema)
-	for cur, legacy := range map[string]string{
-		old.quotedIndex: query.QuoteIndexName(legacyPgTsvIndexName(old.table)),
-		old.prefixIndex: query.QuoteIndexName(legacyPgRelName(old.table, "_tsv_prefix_idx")),
-	} {
-		if cur == legacy {
-			t.Fatalf("fixture does not reach a renamed index: %s", cur)
-		}
-		if _, err := db.Exec(fmt.Sprintf("ALTER INDEX %s.%s RENAME TO %s", qs, cur, legacy)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	legacyTrg := storedTriggerName(legacyPgName(old.table + "_tsv_prefix"))
-	if legacyTrg == old.prefixTrg {
-		t.Fatal("fixture does not reach a renamed trigger")
-	}
-	if _, err := db.Exec(fmt.Sprintf("ALTER TRIGGER %s ON %s RENAME TO %s",
-		query.QuoteIndexName(old.prefixTrg), old.quotedTable, query.QuoteIndexName(legacyTrg))); err != nil {
-		t.Fatal(err)
-	}
+	renameSearchObjectsToLegacy(t, db, old, schema)
 
 	upgraded, err := NewPostgres(db, PostgresConfig{Table: table})
 	if err != nil {
@@ -70,5 +52,31 @@ func TestPostgresSchemaQualifiedUpgradeKeepsOneIndexPairAndTrigger(t *testing.T)
 	}
 	if gin != 2 || triggers != 1 {
 		t.Fatalf("after upgrade: %d GIN indexes and %d triggers, want 2 and 1", gin, triggers)
+	}
+}
+
+// renameSearchObjectsToLegacy gives old's GIN indexes and tsv_prefix trigger
+// the names a release before the schema-aware names created.
+func renameSearchObjectsToLegacy(t *testing.T, db *sql.DB, old *PostgresSearch, schema string) {
+	t.Helper()
+	qs := query.QuoteFolded(schema)
+	for cur, legacy := range map[string]string{
+		old.quotedIndex: query.QuoteIndexName(legacyPgTsvIndexName(old.table)),
+		old.prefixIndex: query.QuoteIndexName(legacyPgRelName(old.table, "_tsv_prefix_idx")),
+	} {
+		if cur == legacy {
+			t.Fatalf("fixture does not reach a renamed index: %s", cur)
+		}
+		if _, err := db.Exec(fmt.Sprintf("ALTER INDEX %s.%s RENAME TO %s", qs, cur, legacy)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacyTrg := storedTriggerName(legacyPgName(old.table + "_tsv_prefix"))
+	if legacyTrg == old.prefixTrg {
+		t.Fatal("fixture does not reach a renamed trigger")
+	}
+	if _, err := db.Exec(fmt.Sprintf("ALTER TRIGGER %s ON %s RENAME TO %s",
+		query.QuoteIndexName(old.prefixTrg), old.quotedTable, query.QuoteIndexName(legacyTrg))); err != nil {
+		t.Fatal(err)
 	}
 }
