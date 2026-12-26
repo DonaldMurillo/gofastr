@@ -224,12 +224,28 @@ jobs:
             echo "has_tests=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check Chrome dependencies
+        if: steps.scope.outputs.has_tests == 'true'
+        id: chrome_deps
+        run: &check-chrome-deps |
+          # setup-chrome v2.2.0's Ubuntu dependencies. Let the action install
+          # them on any missing package, unfamiliar image or failed query.
+          packages=(
+            libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libcairo2
+            libcups2t64 libdbus-1-3 libexpat1 libgbm1 libglib2.0-0t64 libnss3
+            libpango-1.0-0 libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2
+          )
+          if states=$(dpkg-query -W -f='${db:Status-Status}\n' "${packages[@]}") &&
+             [ "$(grep -cx installed <<< "$states")" -eq "${#packages[@]}" ]; then
+            echo "install=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install Chrome (stable chromedp suites run here too)
         if: steps.scope.outputs.has_tests == 'true'
         uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
-        with:
+        with: &chrome-options
           chrome-version: "1745190"
-          install-dependencies: true
+          install-dependencies: ${{ steps.chrome_deps.outputs.install != 'false' }}
 
       - name: Install TypeScript (type-checks the generated SDK declarations)
         if: steps.scope.outputs.has_tests == 'true'
@@ -905,12 +921,13 @@ jobs:
           # See the test job: the cache step above replaces setup-go's.
           cache: false
 
+      - name: Check Chrome dependencies
+        id: chrome_deps
+        run: *check-chrome-deps
+
       - name: Install Chrome (framework/uihost's chromedp tests)
         uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
-        with:
-          # Pinned with the test job's Chrome step; see the reason there.
-          chrome-version: "1745190"
-          install-dependencies: true
+        with: *chrome-options
 
       - name: Install bubblewrap (the framework's sandbox probes)
         run: scripts/apt-install.sh bubblewrap
@@ -1424,13 +1441,15 @@ jobs:
           # per-SHA cache instead.
           cache: false
 
+      - name: Check Chrome dependencies
+        if: steps.scope.outputs.run == 'true'
+        id: chrome_deps
+        run: *check-chrome-deps
+
       - name: Install Chrome
         if: steps.scope.outputs.run == 'true'
         uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
-        with:
-          # Pinned with the test job's Chrome step; see the reason there.
-          chrome-version: "1745190"
-          install-dependencies: true
+        with: *chrome-options
 
       - name: Install the gofastr binary
         if: steps.scope.outputs.run == 'true' && matrix.install_cli == 'true'
@@ -1488,12 +1507,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Check Chrome dependencies
+        id: chrome_deps
+        run: *check-chrome-deps
+
       - name: Install Chrome (the chromedp suites read files too)
         uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
-        with:
-          # Pinned with the test job's Chrome step; see the reason there.
-          chrome-version: "1745190"
-          install-dependencies: true
+        with: *chrome-options
 
       - name: Install bubblewrap (the sandbox probes skip without it)
         run: scripts/apt-install.sh bubblewrap
