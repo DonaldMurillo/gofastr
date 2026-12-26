@@ -1273,6 +1273,122 @@ func wire(comp app.Component) {
 			want1906: true,
 		},
 		{
+			name: "unrelated_policy_assignment_does_not_hide_unguarded_group",
+			files: map[string]string{
+				"wire.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+)
+
+var admin = app.NewScreenGroup("/admin", nil)
+
+func unused() {
+	admin = app.NewScreenGroup("/admin", nil, access.RequireRole("admin"))
+}
+
+func wire(comp app.Component) {
+	admin.Screen(app.NewScreen("/admin/users", comp), nil)
+}
+`,
+				"wire_test.go": testFile,
+			},
+			want1906: true,
+		},
+		{
+			name: "range_assignment_replaces_package_group",
+			files: map[string]string{
+				"wire.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+)
+
+var admin = app.NewScreenGroup("/admin", nil, access.RequireRole("admin"))
+
+func replace() {
+	for _, admin = range []*app.ScreenGroup{
+		app.NewScreenGroup("/admin", nil),
+		app.NewScreenGroup("/admin", nil, access.RequireRole("admin")),
+	} {}
+}
+
+func wire(comp app.Component) {
+	admin.Screen(app.NewScreen("/admin/users", comp), nil)
+}
+`,
+				"wire_test.go": testFile,
+			},
+			want1906: true,
+		},
+		{
+			name: "closure_replaces_package_group",
+			files: map[string]string{
+				"wire.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+)
+
+var admin = app.NewScreenGroup("/admin", nil, access.RequireRole("admin"))
+
+func replace() {
+	func() { admin = app.NewScreenGroup("/admin", nil) }()
+}
+
+func wire(comp app.Component) {
+	admin.Screen(app.NewScreen("/admin/users", comp), nil)
+}
+`,
+				"wire_test.go": testFile,
+			},
+			want1906: true,
+		},
+		{
+			name: "empty_range_preserves_unguarded_group",
+			files: map[string]string{
+				"wire.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+
+func wire(comp app.Component) {
+	admin := app.NewScreenGroup("/admin", nil)
+	for _, admin = range []*app.ScreenGroup{} {}
+	admin.Screen(app.NewScreen("/admin/users", comp), nil)
+}
+`,
+				"wire_test.go": testFile,
+			},
+			want1906: true,
+		},
+		{
+			name: "package_group_policy_installed_in_init",
+			files: map[string]string{
+				"wire.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+)
+
+var admin = app.NewScreenGroup("/admin", nil)
+
+func init() {
+	admin.WithPolicy(access.RequireRole("admin"))
+}
+
+func wire(comp app.Component) {
+	admin.Screen(app.NewScreen("/admin/users", comp), nil)
+}
+`,
+				"wire_test.go": testFile,
+			},
+			want1906: false,
+		},
+		{
 			name: "known_unguarded_subgroup_still_flagged",
 			files: map[string]string{
 				"wire.go": `package main

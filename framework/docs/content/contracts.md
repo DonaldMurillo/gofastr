@@ -40,7 +40,9 @@ The entity rules read `CRUD` from source: a literal such as `boolPtr(false)`, or
 
 `GOFASTR1902` accepts any middleware on the route's group, or a guard around its handler. It also finds the guard inside `http.HandlerFunc`, or another `net/http` function that takes only the handler, and inside a middleware a framework package returned, such as `middleware.Timeout(d)`. A guarded handler inside your own wrapper is still reported, because the rule does not read whether the wrapper calls it. Put the guard outside: `auth.RequireSession()(logged(h))`, not `logged(auth.RequireSession()(h))`. In `middleware.Chain`, list the guard before your own middleware.
 
-`GOFASTR1905` counts `tenant.ResolveMiddleware` and `tenant.TenantMiddleware` as mounted when installed directly, through a package variable in the same package, or through an exported `pkg.Var` variable imported from another package in the module (respecting lexical shadowing and overwrites). `GOFASTR1906` flags sensitive `GET` screens only when registered directly on the app (`RegisterScreen`) or on a screen group whose construction is visible in the same file without a policy; groups received as parameters, fields, or cross-file variables are treated as unknown and skipped.
+For `GOFASTR1905`, you can install `tenant.ResolveMiddleware` or `tenant.TenantMiddleware` directly, through a variable in the same package, or through an exported variable from another package in the module. Importing the package alone does not install the middleware.
+
+`GOFASTR1906` checks sensitive GET screens registered with `RegisterScreen` or on a group whose construction it can trace in the same file. If several functions assign a package variable, a visible assignment without a policy can trigger a warning even when another function assigns a guarded group. The check skips groups with unknown origins, such as parameters, fields, or variables defined in another file.
 
 `gofastr build` also runs contracts and fails on error-severity findings (`--no-contracts` skips it).
 

@@ -354,6 +354,13 @@ func (g *screenGroupState) drop(name string) {
 	}
 }
 
+func (g *screenGroupState) replaceBinding(name string, src *screenGroupState) {
+	g.drop(name)
+	g.known[name] = src.known[name]
+	g.policy[name] = src.policy[name]
+	g.screens[name] = src.screens[name]
+}
+
 func (g *screenGroupState) propagate() {
 	for changed := true; changed; {
 		changed = false
@@ -370,21 +377,13 @@ func (g *screenGroupState) propagate() {
 	}
 }
 
-type lexicalStmtVisitor interface {
-	cloneVisitor(conditional bool) lexicalStmtVisitor
-	onDecl(*ast.DeclStmt)
-	onAssign(*ast.AssignStmt)
-	onRange(*ast.RangeStmt)
-	onNode(ast.Node)
-}
-
-func walkLexicalStmts(v lexicalStmtVisitor, stmts []ast.Stmt) {
+func walkLexicalStmts(v *screenScopeWalker, stmts []ast.Stmt) {
 	for _, stmt := range stmts {
 		walkLexicalStmt(v, stmt)
 	}
 }
 
-func walkLexicalStmt(v lexicalStmtVisitor, stmt ast.Stmt) {
+func walkLexicalStmt(v *screenScopeWalker, stmt ast.Stmt) {
 	if stmt == nil {
 		return
 	}
@@ -409,7 +408,7 @@ func walkLexicalStmt(v lexicalStmtVisitor, stmt ast.Stmt) {
 	}
 }
 
-func walkLexicalControlStmt(child lexicalStmtVisitor, stmt ast.Stmt) {
+func walkLexicalControlStmt(child *screenScopeWalker, stmt ast.Stmt) {
 	switch s := stmt.(type) {
 	case *ast.IfStmt:
 		walkLexicalStmt(child, s.Init)
@@ -438,7 +437,7 @@ func walkLexicalControlStmt(child lexicalStmtVisitor, stmt ast.Stmt) {
 	}
 }
 
-func walkLexicalExprs(v lexicalStmtVisitor, exprs []ast.Expr) {
+func walkLexicalExprs(v *screenScopeWalker, exprs []ast.Expr) {
 	for _, e := range exprs {
 		v.onNode(e)
 	}
@@ -492,13 +491,14 @@ func inspectGenDeclScreenLits(
 type screenScopeWalker struct {
 	outer       *screenScopeWalker
 	declared    map[string]bool
+	written     map[string]bool
 	conditional bool
 	state       *screenGroupState
 	policies    map[*ast.CallExpr]bool
 	registered  map[*ast.CallExpr]bool
 }
 
-func (w *screenScopeWalker) cloneVisitor(conditional bool) lexicalStmtVisitor {
+func (w *screenScopeWalker) cloneVisitor(conditional bool) *screenScopeWalker {
 	child := w.cloneExcluding(nil)
 	child.outer = w
 	child.declared = map[string]bool{}
@@ -515,7 +515,24 @@ func (w *screenScopeWalker) cloneExcluding(shadowed map[string]bool) *screenScop
 }
 
 func (w *screenScopeWalker) onRange(rs *ast.RangeStmt) {
-	w.bindExprs(rs.Tok, []ast.Expr{rs.Key, rs.Value}, nil)
+	var key, value ast.Expr
+	if lit, ok := unparen(rs.X).(*ast.CompositeLit); ok {
+		for _, item := range lit.Elts {
+			if kv, ok := item.(*ast.KeyValueExpr); ok {
+				key = w.rangeCandidate(key, kv.Key)
+				item = kv.Value
+			}
+			value = w.rangeCandidate(value, item)
+		}
+	}
+	w.bindExprs(rs.Tok, []ast.Expr{rs.Key, rs.Value}, []ast.Expr{key, value})
+}
+
+func (w *screenScopeWalker) rangeCandidate(prev, next ast.Expr) ast.Expr {
+	if prev == nil || (exprHasKnownGroupOrigin(next, w.state.known) && !exprHasGroupPolicy(next, w.state.policy)) {
+		return next
+	}
+	return prev
 }
 
 func (w *screenScopeWalker) onDecl(ds *ast.DeclStmt) {
@@ -557,22 +574,32 @@ func (w *screenScopeWalker) bindExprs(tok token.Token, lhs, rhs []ast.Expr) {
 
 func (w *screenScopeWalker) bind(name string, tok token.Token, rhs []ast.Expr, i int) {
 	w.state.drop(name)
-	if i < len(rhs) {
+	if i < len(rhs) && rhs[i] != nil {
 		recordScreenBinding(name, rhs[i], w.state)
 		w.state.propagate()
 	}
-	if tok == token.DEFINE && w.outer != nil {
-		w.declared[name] = true
+	if tok == token.DEFINE {
+		if w.declared != nil {
+			w.declared[name] = true
+		}
+		return
 	}
-	for scope := w; scope.outer != nil && !scope.declared[name]; scope = scope.outer {
+	w.writeOuter(name)
+}
+
+func (w *screenScopeWalker) writeOuter(name string) {
+	for scope := w; !scope.declared[name]; scope = scope.outer {
+		if scope.outer == nil {
+			if scope.written != nil {
+				scope.written[name] = true
+			}
+			return
+		}
 		dst := scope.outer.state
 		if scope.conditional && dst.known[name] && !dst.policy[name] {
 			break
 		}
-		dst.drop(name)
-		dst.known[name] = w.state.known[name]
-		dst.policy[name] = w.state.policy[name]
-		dst.screens[name] = w.state.screens[name]
+		dst.replaceBinding(name, w.state)
 	}
 }
 
@@ -583,7 +610,12 @@ func (w *screenScopeWalker) onNode(root ast.Node) {
 	ast.Inspect(root, func(n ast.Node) bool {
 		if fl, ok := n.(*ast.FuncLit); ok {
 			if fl.Body != nil {
-				walkLexicalStmts(w.cloneExcluding(funcSigShadows(nil, fl.Type)), fl.Body.List)
+				shadows := funcSigShadows(nil, fl.Type)
+				child := w.cloneExcluding(shadows)
+				child.outer = w
+				child.declared = shadows
+				child.conditional = true
+				walkLexicalStmts(child, fl.Body.List)
 			}
 			return false
 		}
@@ -591,20 +623,15 @@ func (w *screenScopeWalker) onNode(root ast.Node) {
 		if !ok {
 			return true
 		}
-		recordScreenCallInScope(recv, method, call, w.state, w.policies, w.registered)
+		w.recordScreenCall(recv, method, call)
 		return true
 	})
 }
 
-func recordScreenCallInScope(
-	recv ast.Expr,
-	method string,
-	call *ast.CallExpr,
-	state *screenGroupState,
-	policies, registered map[*ast.CallExpr]bool,
-) {
+func (w *screenScopeWalker) recordScreenCall(recv ast.Expr, method string, call *ast.CallExpr) {
+	state, policies, registered := w.state, w.policies, w.registered
 	if method == "WithPolicy" && hasNonNilPolicyArg(call.Args) {
-		recordWithPolicyInScope(recv, state, policies)
+		w.recordWithPolicy(recv)
 		return
 	}
 	if len(call.Args) < 1 {
@@ -627,11 +654,8 @@ func recordScreenCallInScope(
 	}
 }
 
-func recordWithPolicyInScope(
-	recv ast.Expr,
-	state *screenGroupState,
-	policies map[*ast.CallExpr]bool,
-) {
+func (w *screenScopeWalker) recordWithPolicy(recv ast.Expr) {
+	state, policies := w.state, w.policies
 	if root := lookupScreenVar(recv, state.screens); root != nil {
 		policies[root] = true
 	}
@@ -639,6 +663,7 @@ func recordWithPolicyInScope(
 		state.policy[id.Name] = true
 		state.known[id.Name] = true
 		state.propagate()
+		w.writeOuter(id.Name)
 	}
 }
 
@@ -659,89 +684,49 @@ func collectPkgScreenGroups(file *ast.File) *screenGroupState {
 		}
 		recordPkgGroupVarDecl(gd, pkgVars, state)
 	}
+	state.propagate()
+	if len(pkgVars) == 0 {
+		return state
+	}
+	initialized := collectGroupWrites(file, state, pkgVars, true)
+	return collectGroupWrites(file, initialized, pkgVars, false)
+}
+
+func collectGroupWrites(file *ast.File, state *screenGroupState, pkgVars map[string]bool, initializing bool) *screenGroupState {
+	result := state.cloneExcluding(nil)
 	for _, decl := range file.Decls {
 		fd, ok := decl.(*ast.FuncDecl)
-		if !ok || fd.Body == nil {
+		if !ok || fd.Body == nil || (fd.Recv == nil && fd.Name.Name == "init") != initializing {
 			continue
 		}
-		w := &pkgGroupWriteWalker{
-			shadows: funcSigShadows(fd.Recv, fd.Type),
-			pkgVars: pkgVars,
-			state:   state,
+		shadows := funcSigShadows(fd.Recv, fd.Type)
+		w := &screenScopeWalker{
+			declared:   shadows,
+			written:    map[string]bool{},
+			state:      state.cloneExcluding(shadows),
+			policies:   map[*ast.CallExpr]bool{},
+			registered: map[*ast.CallExpr]bool{},
 		}
 		walkLexicalStmts(w, fd.Body.List)
+		w.mergePackageWrites(result, pkgVars, initializing)
+		if initializing {
+			state = result
+		}
 	}
-	state.propagate()
-	return state
+	return result
 }
 
-type pkgGroupWriteWalker struct {
-	shadows map[string]bool
-	pkgVars map[string]bool
-	state   *screenGroupState
-}
-
-func (w *pkgGroupWriteWalker) cloneVisitor(_ bool) lexicalStmtVisitor {
-	return &pkgGroupWriteWalker{
-		shadows: cloneBoolMap(w.shadows),
-		pkgVars: w.pkgVars,
-		state:   w.state,
-	}
-}
-
-func (w *pkgGroupWriteWalker) onRange(rs *ast.RangeStmt) {
-	if rs.Tok == token.DEFINE {
-		addAssignedIdents([]ast.Expr{rs.Key, rs.Value}, w.shadows)
-	}
-}
-
-func (w *pkgGroupWriteWalker) onDecl(ds *ast.DeclStmt) {
-	gd, ok := ds.Decl.(*ast.GenDecl)
-	if !ok {
-		return
-	}
-	for _, spec := range gd.Specs {
-		vs, ok := spec.(*ast.ValueSpec)
-		if !ok {
+func (w *screenScopeWalker) mergePackageWrites(dst *screenGroupState, pkgVars map[string]bool, initializing bool) {
+	for name := range w.written {
+		if !pkgVars[name] || w.declared[name] {
 			continue
 		}
-		walkLexicalExprs(w, vs.Values)
-		addIdentSlice(vs.Names, w.shadows)
-	}
-}
-
-func (w *pkgGroupWriteWalker) onAssign(as *ast.AssignStmt) {
-	walkLexicalExprs(w, as.Rhs)
-	if as.Tok == token.DEFINE {
-		addAssignedIdents(as.Lhs, w.shadows)
-		return
-	}
-	if name, rhs, ok := singleIdentAssign(as); ok && w.pkgVars[name] && !w.shadows[name] {
-		w.state.drop(name)
-		recordScreenBinding(name, rhs, w.state)
-	}
-}
-
-func (w *pkgGroupWriteWalker) onNode(root ast.Node) {
-	if root == nil {
-		return
-	}
-	ast.Inspect(root, func(n ast.Node) bool {
-		if fl, ok := n.(*ast.FuncLit); ok {
-			if fl.Body != nil {
-				child := w.cloneVisitor(false).(*pkgGroupWriteWalker)
-				for name := range funcSigShadows(nil, fl.Type) {
-					child.shadows[name] = true
-				}
-				walkLexicalStmts(child, fl.Body.List)
-			}
-			return false
+		if !initializing && dst.known[name] && !dst.policy[name] {
+			continue
 		}
-		if call, ok := n.(*ast.CallExpr); ok {
-			recordGroupWithPolicyCall(call, w.pkgVars, w.shadows, w.state)
-		}
-		return true
-	})
+		dst.replaceBinding(name, w.state)
+	}
+	dst.propagate()
 }
 
 func recordPkgGroupVarDecl(gd *ast.GenDecl, pkgVars map[string]bool, state *screenGroupState) {
@@ -760,46 +745,6 @@ func recordPkgGroupVarDecl(gd *ast.GenDecl, pkgVars map[string]bool, state *scre
 			}
 		}
 	}
-}
-
-func recordGroupWithPolicyCall(call *ast.CallExpr, allow, shadowed map[string]bool, state *screenGroupState) {
-	recv, method, _, ok := selectorCall(call)
-	if !ok || method != "WithPolicy" || !hasNonNilPolicyArg(call.Args) {
-		return
-	}
-	id, ok := unparen(recv).(*ast.Ident)
-	if !ok || shadowed[id.Name] || (allow != nil && !allow[id.Name]) {
-		return
-	}
-	state.policy[id.Name] = true
-	state.known[id.Name] = true
-}
-
-func addIdentSlice(ids []*ast.Ident, dst map[string]bool) {
-	for _, id := range ids {
-		if id.Name != "_" {
-			dst[id.Name] = true
-		}
-	}
-}
-
-func addAssignedIdents(exprs []ast.Expr, dst map[string]bool) {
-	for _, e := range exprs {
-		if id, ok := e.(*ast.Ident); ok && id.Name != "_" {
-			dst[id.Name] = true
-		}
-	}
-}
-
-func singleIdentAssign(a *ast.AssignStmt) (string, ast.Expr, bool) {
-	if len(a.Lhs) != 1 || len(a.Rhs) != 1 {
-		return "", nil, false
-	}
-	id, ok := a.Lhs[0].(*ast.Ident)
-	if !ok || id.Name == "_" {
-		return "", nil, false
-	}
-	return id.Name, a.Rhs[0], true
 }
 
 func recordScreenBinding(name string, rhs ast.Expr, state *screenGroupState) {
