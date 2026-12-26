@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -260,11 +261,112 @@ func runGoGroupCheck(ctx context.Context, args []string, groups []packageGroup) 
 	return nil, "", false
 }
 
+var (
+	goCommandWaitDelay = 10 * time.Second
+	goEnvTmpDirMu      sync.Mutex
+	goEnvTmpDirCached  bool
+	goEnvTmpDirVal     string
+)
+
+func cachedGoEnvTmpDir() (string, bool) {
+	goEnvTmpDirMu.Lock()
+	defer goEnvTmpDirMu.Unlock()
+	return goEnvTmpDirVal, goEnvTmpDirCached
+}
+
+func storeGoEnvTmpDir(v string) {
+	goEnvTmpDirMu.Lock()
+	defer goEnvTmpDirMu.Unlock()
+	goEnvTmpDirVal = v
+	goEnvTmpDirCached = true
+}
+
+func goTmpBase(ctx context.Context, dir string) string {
+	if v := os.Getenv("GOTMPDIR"); v != "" {
+		return v
+	}
+	if os.Getenv("GOENV") != "" {
+		v, err := readGoEnvTmpDir(ctx, dir)
+		if err != nil {
+			return ""
+		}
+		return v
+	}
+	if v, ok := cachedGoEnvTmpDir(); ok {
+		return v
+	}
+	v, err := readGoEnvTmpDir(context.Background(), dir)
+	if err != nil {
+		return ""
+	}
+	storeGoEnvTmpDir(v)
+	return v
+}
+
+func isRootedPath(p string) bool {
+	return filepath.IsAbs(p) || filepath.VolumeName(p) != "" ||
+		strings.HasPrefix(p, "/") || strings.HasPrefix(p, "\\")
+}
+
+func resolveRelativeToDir(dir, p string) string {
+	if p == "" || isRootedPath(p) {
+		return p
+	}
+	target := p
+	if dir != "" {
+		target = filepath.Join(dir, p)
+	}
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		return target
+	}
+	return abs
+}
+
+func resolveGoEnvPath(dir, ge string) string {
+	if ge == "" || ge == "off" || isRootedPath(ge) {
+		return ""
+	}
+	return resolveRelativeToDir(dir, ge)
+}
+
+func readGoEnvTmpDir(ctx context.Context, dir string) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, "go", "env", "GOTMPDIR")
+	cmd.Dir = os.TempDir()
+	env := append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local")
+	if resolved := resolveGoEnvPath(dir, os.Getenv("GOENV")); resolved != "" {
+		env = slices.DeleteFunc(env, func(entry string) bool {
+			name, _, _ := strings.Cut(entry, "=")
+			return strings.EqualFold(name, "GOENV")
+		})
+		env = append(env, "GOENV="+resolved)
+	}
+	cmd.Env = env
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 func runGoCommand(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = dir
 	cmd.Env = primitives.ProjectEnv(cmd)
-	cmd.WaitDelay = 10 * time.Second
+	cmd.WaitDelay = goCommandWaitDelay
+	base := resolveRelativeToDir(dir, goTmpBase(ctx, dir))
+	if tmpDir, err := os.MkdirTemp(base, "primitives-go-*"); err == nil {
+		if abs, err := filepath.Abs(tmpDir); err == nil {
+			tmpDir = abs
+		}
+		// RemoveAll runs after ownGoGroup's release kills the group so a
+		// SIGKILL'd go command never leaves go-build* directories behind.
+		defer os.RemoveAll(tmpDir)
+		cmd.Env = append(cmd.Env, "GOTMPDIR="+tmpDir)
+	}
 	defer ownGoGroup(cmd)()
 	out, err := cmd.CombinedOutput()
 	if err != nil {

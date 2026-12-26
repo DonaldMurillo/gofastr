@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -62,14 +63,67 @@ func TestTurnCountsItsToolsAcrossAReset(t *testing.T) {
 	for range 5 {
 		call("add_page")
 	}
-	start := time.Now()
-	if calls, errors := countToolsAndErrors(l, start); calls != 0 || errors != 0 {
+	priorIDs := chatEntryIDs(l)
+	if len(priorIDs) == 0 {
+		t.Fatal("expected chat entry ids after prior tool calls")
+	}
+	if calls, errors := countToolsAndErrors(l, priorIDs); calls != 0 || errors != 0 {
 		t.Errorf("counted %d tools and %d errors before the turn did anything", calls, errors)
 	}
+	call("add_page")
+	if calls, errors := countToolsAndErrors(l, priorIDs); calls != 1 || errors != 1 {
+		t.Errorf("counted %d tools and %d errors after one call, want 1 and 1", calls, errors)
+	}
+	priorIDs = chatEntryIDs(l)
 	for _, tool := range []string{"reset_session", "add_page", "add_page"} {
 		call(tool)
 	}
-	if calls, errors := countToolsAndErrors(l, start); calls != 2 || errors != 2 {
+	if calls, errors := countToolsAndErrors(l, priorIDs); calls != 2 || errors != 2 {
 		t.Errorf("counted %d tools and %d errors, want the 2 failed ones since the reset", calls, errors)
+	}
+}
+
+func TestTurnCountsItsToolsAcrossUndo(t *testing.T) {
+	l, err := live.New(journal.NewMemory(), func() *framework.App { return framework.NewApp() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat.New(l, protocol.New(l)).Mount(l.Aux())
+	call := func(tool, body string) protocol.Result {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/kiln/tool/"+tool, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		l.Aux().ServeHTTP(rec, req)
+		var res protocol.Result
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("POST /kiln/tool/%s: decode %v: %s", tool, err, rec.Body.String())
+		}
+		return res
+	}
+	// Earlier history retained across undo, followed by a world edit and a
+	// trailing entry that undo truncates.
+	call("add_page", `{}`)
+	call("add_page", `{}`)
+	if res := call("add_entity", `{"entity":{"name":"posts","fields":[{"name":"title","type":"string"}]}}`); !res.OK {
+		t.Fatalf("add_entity: %+v", res)
+	}
+	call("add_page", `{}`)
+
+	priorIDs := chatEntryIDs(l)
+	if res := call("undo", `{}`); !res.OK {
+		t.Fatalf("undo: %+v", res)
+	}
+	var retained int
+	l.ReadSession(func(sess *journal.Session) { retained = len(sess.Chat) })
+	if retained == 0 || retained >= len(priorIDs) {
+		t.Fatalf("retained chat entries = %d (prior %d), want partial truncation", retained, len(priorIDs))
+	}
+	if calls, errors := countToolsAndErrors(l, priorIDs); calls != 0 || errors != 0 {
+		t.Errorf("counted %d tools and %d errors after undo, want 0 and 0", calls, errors)
+	}
+	call("add_page", `{}`)
+	if calls, errors := countToolsAndErrors(l, priorIDs); calls != 1 || errors != 1 {
+		t.Errorf("counted %d tools and %d errors after post-undo call, want 1 and 1", calls, errors)
 	}
 }

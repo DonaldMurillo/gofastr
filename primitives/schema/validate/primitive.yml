@@ -20,7 +20,7 @@ invariants:
     enforced_by:
       - test: core/schema.TestDecimalCanonicalForm
       - test: framework/filter.TestCoerceValueByType
-    judge: Do decimal literal checks use schema.DecimalRegexp?
+    judge: Does any decimal-literal validation or Decimal/Float filter coercion path bypass schema.DecimalRegexp instead of matching literals with it?
   - id: decimal-fits-its-column
     rule: A Decimal write is refused when its exponent is past ±MaxDecimalExponent, or when its digits after or before the point exceed the scale or precision minus scale of the column DecimalColumn reports.
     enforced_by:

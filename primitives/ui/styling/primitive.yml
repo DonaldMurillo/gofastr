@@ -5,8 +5,6 @@ code:
 docs:
   - framework/docs/content/runtime-contract.md
   - framework/docs/content/codegen.md
-on_change:
-  - Screenshot the rendered examples/meridian (marketing, app, auth, admin, phone width, light and dark) and look at it; a DOM dump or computed style cannot show layout.
 invariants:
   - id: kit-layers-yield-to-owned-css
     rule: Served kit rules use the gofastr-kit layer and owned sheets remain unlayered by default, so an owned declaration wins over a more specific normal kit declaration regardless of the stylesheet load order.

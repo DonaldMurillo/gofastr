@@ -83,7 +83,7 @@ invariants:
       - test: framework/outbox.TestParentWaitsForLaggingConsumer
       - test: framework/outbox.TestRollingAdd_YoungParentNotCompletedBeforeNewConsumerExpands
       - test: framework/outbox.TestSweepBackstopCompletesAgedParent
-    judge: Do completeParent and the sweep backstop get their shared completion conditions from parentCompletionCondition?
+    judge: Do completeParent and the sweep backstop duplicate or diverge from parentCompletionCondition instead of sharing it?
   - id: orphan-drop-needs-age-and-unconsumed-type
     rule: The sweep drops a pending parent with no delivery only when it is older than the handler grace and no consumer here declares its type.
     enforced_by:

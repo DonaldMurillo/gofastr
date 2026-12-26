@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -163,6 +164,7 @@ func auditA11yURL(base string, pages []string, credentials a11yCredentials) (axe
 }
 
 func (r *axeAuditRun) scan(browser context.Context, base, page string) error {
+	skipIdx := -1
 	for _, scheme := range axetest.Schemes {
 		vs, unreachable, err := axeScanPage(browser, base, page, scheme)
 		if err != nil {
@@ -172,11 +174,39 @@ func (r *axeAuditRun) scan(browser context.Context, base, page string) error {
 			r.Unreachable = append(r.Unreachable, a11yUnreachable{Page: page, Reason: unreachable})
 			return nil
 		}
+		vs = r.dedupeSkipLinks(vs, &skipIdx)
 		if len(vs) > 0 {
 			r.Results = append(r.Results, AxePageResult{Page: page, Scheme: scheme, Violations: vs})
 		}
 	}
 	return nil
+}
+
+func (r *axeAuditRun) dedupeSkipLinks(vs []axetest.Violation, skipIdx *int) []axetest.Violation {
+	pos := slices.IndexFunc(vs, func(v axetest.Violation) bool { return v.ID == duplicateSkipLinkID })
+	if pos < 0 {
+		return vs
+	}
+	if *skipIdx < 0 {
+		*skipIdx = len(r.Results)
+		return vs
+	}
+	mergeSkipLinkNodes(r.Results[*skipIdx].Violations, vs[pos].Nodes)
+	return slices.Delete(vs, pos, pos+1)
+}
+
+func mergeSkipLinkNodes(existing []axetest.Violation, extra []axetest.ViolatedNode) {
+	pos := slices.IndexFunc(existing, func(v axetest.Violation) bool { return v.ID == duplicateSkipLinkID })
+	if pos < 0 {
+		return
+	}
+	for _, node := range extra {
+		if !slices.ContainsFunc(existing[pos].Nodes, func(cur axetest.ViolatedNode) bool {
+			return cur.HTML == node.HTML && slices.Equal(cur.Target, node.Target)
+		}) {
+			existing[pos].Nodes = append(existing[pos].Nodes, node)
+		}
+	}
 }
 
 func loginA11y(browser context.Context, base string, credentials a11yCredentials) error {
@@ -264,7 +294,7 @@ func axeScanPage(browser context.Context, base, page, scheme string) (found []ax
 	}
 	found, err = axetest.Scan(ctx, scheme, nil)
 	if err != nil {
-		return nil, "", err
+		return found, "", err
 	}
 	skips, err := duplicateSkipLinks(ctx, scheme)
 	return append(found, skips...), "", err

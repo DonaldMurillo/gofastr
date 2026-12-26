@@ -18,8 +18,8 @@ gofastr upgrade --from vA.B.C   # if go.mod was already bumped before scanning
 ```
 
 Notes on `gofastr upgrade`:
-- Exits `1` while any **BREAKING** edit note still matches your code (`2` for a refused downgrade without `--allow-downgrade`).
-- Lists any unreadable, oversized (>8 MiB), symlink-escaping, or complex build-tag files in a note at the end (`could not be scanned`) so you can review them manually.
+- Exits `1` while any **BREAKING** edit note still matches your code (`2` under `--apply` for a refused downgrade without `--allow-downgrade`, or for unknown/incomplete flags).
+- Lists any unreadable, oversized (>8 MiB), symlink-escaping, or complex build-tag files in a note at the top of the report (`could not be scanned`) so you can review them manually.
 - Reports any [unmounted](unmount.md) framework packages with links to their upstream diffs (never overwrites unmounted copies).
 
 ## Manual upgrade checklist

@@ -2606,11 +2606,6 @@
 19 internal/analyzers/floatnum/floatnum.go decodeTarget
 36 internal/analyzers/floatnum/floatnum.go passthroughs
 22 internal/analyzers/floatnum/floatnum.go recordUseNumberOptions
-53 internal/analyzers/fmtformat/fmtformat.go diagnose
-22 internal/analyzers/fmtformat/fmtformat.go fnReturnsTainted
-18 internal/analyzers/fmtformat/fmtformat.go isEncoder
-18 internal/analyzers/fmtformat/fmtformat.go run
-30 internal/analyzers/fmtformat/fmtformat.go taint
 74 internal/analyzers/growmap/growmap.go checkBody
 18 internal/analyzers/growmap/growmap.go deferReleased
 23 internal/analyzers/growmap/growmap.go derivesFrom

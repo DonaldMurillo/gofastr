@@ -74,7 +74,7 @@ app:
   admin:
     enabled: true
     path: /admin
-    roles: [admin]
+    role: admin
   theme:
     primary: "#2563eb"
     font_heading: Bricolage Grotesque

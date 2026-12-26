@@ -160,8 +160,11 @@ Implement `LLen(ctx, key)` on your Redis adapter so `Browsable.Stats` can report
 
 ### Optional: `ScriptRunner`
 
-Implement `queue.PopRecorder.RPopHSet` to record a pop atomically and
-`queue.ScriptRunner.Eval` to support atomic moves during recovery. Use
+Implement `queue.PopRecorder.RPopHSet` to record a pop atomically,
+`queue.CompareAndDeleter.HDelIfEqual` / `queue.CompareAndMover.MoveIfEqual` for
+atomic claim release/requeue, and `queue.ScriptRunner.Eval` to support atomic
+moves during recovery, atomic dead-letter replay, and user-data erasure
+(`App.EraseUserData` fails on `RedisQueue` without `ScriptRunner`). Use
 hash-tagged queue keys like `{myapp}:jobs` on Redis Cluster.
 
 `Eval` passes the script to the driver. Where `rdb` is a go-redis client, it

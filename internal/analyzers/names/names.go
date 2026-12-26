@@ -31,6 +31,7 @@ var Analyzers = []string{
 	"fieldtypeswitch",
 	"fixedtmp",
 	"floatnum",
+	"fmtformat",
 	"growmap",
 	"intwrap",
 	"iounderlock",

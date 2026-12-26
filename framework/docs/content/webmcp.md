@@ -25,7 +25,7 @@ wm.Mount(fwApp.Router(), host) // host (*uihost.UIHost) registers the bridge scr
 - `Host.Register(tool)` declares a tool for a route you already mounted yourself. Both return an error naming the field they refuse, and both refuse after `Mount`.
 - Group related tools with `wm.Group(name, webmcp.WithDescription(...), webmcp.WithPreferredFirst(tool))`. `Group.Register` and `Group.Handle` are `Host.Register` and `Host.Handle` with the tool tagged into the group.
 - `webmcp.WithInstructions(text)` on `webmcp.New` adds a `get_app_instructions` tool that returns your cross-tool workflow text.
-- `webmcp.WithObserver(fn)` on `webmcp.New` receives a `webmcp.ToolEvent` (name, method, path, status, duration, error class, invocation ID) after each call. It runs inline: it must not panic or call back into the `Host`.
+- `webmcp.WithObserver(fn)` on `webmcp.New` receives a `webmcp.ToolEvent` (phase, name, method, path, status, duration, error class, invocation ID) on refused tool declarations (`webmcp.PhaseRegister`) and on `X-Gofastr-WebMCP`-marked invocations of routes wired through `Host.Handle` (routes declared only with `Host.Register` and unmarked requests are not observed). It runs inline: it must not panic or call back into the `Host`.
 
 When the tools exist only for signed-in users, gate the bridge script and manifest like the endpoints, with `Mount` options:
 

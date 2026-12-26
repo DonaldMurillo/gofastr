@@ -8,7 +8,7 @@ gofastr verify
 
 ## Capabilities & CLI flags
 
-Run all rules, or pass one or more capabilities (or short aliases like `a11y`, `sec`, `perf`, `arch`, `test`, `perms`, `entity`, `route`, `ui`, `db`, `guidance`):
+Run all rules, or pass one or more capabilities (or short aliases like `a11y`, `sec`, `perf`, `arch`, `test`, `tests`, `coverage`, `perms`, `authz`, `entity`, `route`, `routes`, `render`, `ui`, `db`, `guidance`, `idiomatic`, plus `meta`):
 
 ```bash
 gofastr verify routing security
@@ -35,6 +35,7 @@ gofastr verify --report                   # what the project uses, and why it wr
 | `performance` | Per-call `regexp.Compile`, N+1 queries, reflection on the request path |
 | `testing` | Routes, permissions, roles, entity ops, hooks, and event subscribers unexercised by tests; coverage floor |
 | `ai` | Hand-rolled CRUD, write routes by hand for a declared entity (`GOFASTR2004`), components and JavaScript the framework already has (`GOFASTR2005`, `GOFASTR2006`), reimplementing built-in batteries, raw SQL bypassing entity scoping |
+| `meta` | Suppression directive checks: missing reasons (`GOFASTR0001`), stale suppressions (`GOFASTR0002`), unknown rules (`GOFASTR0003`), and file-level waivers on vet analyzers (`GOFASTR0004`) |
 
 The entity rules read `CRUD` from source: a literal such as `boolPtr(false)`, or `&noCRUD` when `noCRUD` is a local variable, or an unexported variable of the same package, that only ever holds `true` or only ever holds `false`. Taking the variable's address anywhere outside an `app.Entity` or `app.GroupEntity` call makes it unreadable. When a value cannot be read, such as `Exposure: headless()` or a variable set from the environment, `GOFASTR1901` still reports unscoped personal data and says it could not read the setting. `GOFASTR1701` and `GOFASTR1703` stay quiet, because they state that the routes are off or on.
 
@@ -160,7 +161,7 @@ Record existing debt once so CI fails only on *new* findings:
 gofastr verify --strict --baseline-write
 ```
 
-This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file)`, not line numbers, so formatting edits don't churn it). Commit it to the repo—`gofastr verify`, `gofastr build`, `gofastr dev`, and MCP `contracts_verify` all read that conventional path. When you fix baselined debt, verify nudges you to re-record so the ratchet tightens. (`--baseline-write` refuses `--sarif` or filtered runs so you never accidentally drop accepted debt.)
+This atomically writes `.gofastr-contracts-baseline.json` (keyed by `(rule, file)`, not line numbers, so formatting edits don't churn it). Commit it to the repo—`gofastr verify`, `gofastr build`, `gofastr dev`, and MCP `contracts_verify` all read that conventional path. When you fix baselined debt, verify nudges you to re-record so the ratchet tightens. (`--baseline-write` refuses `--sarif`, `--report`, and `--rule` / capability / `--analyzer` filters so you never accidentally drop accepted debt; `--changed` is not refused and is ignored during `--baseline-write`, which always writes the full-tree baseline before change narrowing.)
 
 ## Owned-style rules (`*.style.css`)
 
