@@ -134,7 +134,7 @@ const wsConsoleTap = `
 // Applied in this order: snapshot 41 (banner live), event 42 (clear),
 // the delayed snapshot 41 again, a duplicated event 42.
 func TestWSReducerRejectsStaleSnapshot(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
 	script := wsConsoleTap + `
@@ -152,7 +152,7 @@ func TestWSReducerRejectsStaleSnapshot(t *testing.T) {
     });
   `
 	base := wsTestPage(t, mux, script)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
@@ -220,7 +220,7 @@ type wsProbe struct {
 // discarded as a duplicate. A healthy peer survives the reconnect; a
 // failed peer is replaced; generation ids are distinct.
 func TestWSReconnectFreshEventNotDiscarded(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var conns atomic.Int32
 	hold := make(chan struct{})
 	t.Cleanup(func() { close(hold) })
@@ -290,7 +290,7 @@ func TestWSReconnectFreshEventNotDiscarded(t *testing.T) {
     });
   `
 	base := wsTestPage(t, mux, script)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	chromedptest.MustDof(t, ctx, "chromedp",
 		wsBooted(base),
@@ -371,7 +371,7 @@ func wsPulseThenResync(conns *atomic.Int32, hold <-chan struct{}) http.HandlerFu
 // server closes with a close frame whose REASON carries a planted
 // secret, and only a bounded reason class may survive.
 func TestWSCloseReasonNeverLogged(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	const secret = "hunter2-close-secret"
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -412,7 +412,7 @@ func TestWSCloseReasonNeverLogged(t *testing.T) {
     });
   `
 	base := wsTestPage(t, mux, script)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	if err := chromedp.Do(ctx,
 		wsBooted(base),
@@ -455,7 +455,7 @@ func TestWSCloseReasonNeverLogged(t *testing.T) {
 // applied" mark sits below 0, not at it. A second sequence-0 snapshot
 // after event 1 is still rejected.
 func TestWSReducerAppliesSequenceZeroSnapshot(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
 	script := wsConsoleTap + `
@@ -469,7 +469,7 @@ func TestWSReducerAppliesSequenceZeroSnapshot(t *testing.T) {
     });
   `
 	base := wsTestPage(t, mux, script)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -492,7 +492,7 @@ func TestWSReducerAppliesSequenceZeroSnapshot(t *testing.T) {
 // generation the strict rule holds again. A call without a generation
 // keeps the plain rule.
 func TestWSReducerNewGenerationHydrates(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
 	script := wsConsoleTap + `
@@ -510,7 +510,7 @@ func TestWSReducerNewGenerationHydrates(t *testing.T) {
     });
   `
 	base := wsTestPage(t, mux, script)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -536,7 +536,7 @@ func TestWSReducerNewGenerationHydrates(t *testing.T) {
 // completion from an earlier generation, or a resync before hydration,
 // is refused instead of advancing the current generation.
 func TestWSLifecycleBoundToGeneration(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
@@ -570,7 +570,7 @@ func TestWSLifecycleBoundToGeneration(t *testing.T) {
     });
   `
 	base := wsTestPage(t, mux, script)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -593,7 +593,7 @@ func TestWSLifecycleBoundToGeneration(t *testing.T) {
 // the status, and there is no retry. A refusal is not a blip: without
 // this, a signed-out or over-cap tab re-dialed every 30 s for ever.
 func TestWSRefusedStopsReconnect(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var dials atomic.Int32
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -613,7 +613,7 @@ func TestWSRefusedStopsReconnect(t *testing.T) {
     });
   `
 	base := wsTestPage(t, mux, script)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		wsBooted(base),
 		chromedp.Poll[chromedp.Void](`window.__ws.status.reasonClass === 'refused'`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
@@ -638,7 +638,7 @@ func TestWSRefusedStopsReconnect(t *testing.T) {
 // and is retried with the normal backoff. The battery's own 503 reads
 // "try again"; a client coded never to try again was wrong for it.
 func TestWS5xxRefusalRetries(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var dials atomic.Int32
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -660,7 +660,7 @@ func TestWS5xxRefusalRetries(t *testing.T) {
     });
   `
 	base := wsTestPage(t, mux, script)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		wsBooted(base),
 		chromedp.Poll[chromedp.Void](`window.__openedGeneration >= 2`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
@@ -685,7 +685,7 @@ func TestWS5xxRefusalRetries(t *testing.T) {
 // saying "try again" looked like a deliberate goodbye while the module
 // redialed. The class is 'error' and the retry still runs.
 func TestWS5xxCleanCloseReadsError(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
@@ -716,7 +716,7 @@ func TestWS5xxCleanCloseReadsError(t *testing.T) {
     });
   `
 	base := wsTestPage(t, mux, script)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		wsBooted(base),
 		chromedp.Poll[chromedp.Void](`window.__ws.status.generation >= 2`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),

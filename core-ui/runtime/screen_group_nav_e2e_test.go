@@ -17,7 +17,7 @@ import (
 // same layout chain, as its slashed siblings, so its first sibling nav
 // swaps at the shared group layer instead of rebuilding the shell.
 func TestGroupSlashlessIndexNavPreservesShell(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestGroupSlashlessIndexNavPreservesShell(t *testing.T) {
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var tabsSurvived bool
 	if err := chromedp.Do(ctx,
@@ -83,7 +83,7 @@ func TestGroupSlashlessIndexNavPreservesShell(t *testing.T) {
 // Without the copy, a server restart leaves the SSE reconnect loop
 // pinned to the dead stream id until a hard reload.
 func TestCrossLayoutNavCopiesSSEMeta(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func TestCrossLayoutNavCopiesSSEMeta(t *testing.T) {
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var meta string
 	if err := chromedp.Do(ctx,

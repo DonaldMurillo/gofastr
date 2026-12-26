@@ -11,10 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 )
 
 // The frame's only credential is the grant header. Every /__gofastr/* endpoint
@@ -66,6 +70,59 @@ func TestEmbedRuntimeCarriesActions(t *testing.T) {
 			"life of the frame: data-action-mount nodes never fill, and data-action\n"+
 			"clicks are preventDefault()ed and then dropped.\ntail: %s",
 			js[max(0, len(js)-200):])
+	}
+}
+
+type adminOnlyActionComp struct{}
+
+func (c *adminOnlyActionComp) Render() render.HTML { return render.Text("admin") }
+func (c *adminOnlyActionComp) Actions() {
+	component.On("admin-secret-purge", func(_ *component.ComponentContext) {},
+		component.WithClientJS("/* admin-only-secret-action */"))
+}
+
+// /__gofastr/embed-runtime.js is unauthenticated, so it must ship only compiled
+// actions belonging to components reachable from declared embed surfaces —
+// never non-embed or /admin screens.
+func TestEmbedRuntimeDoesNotLeakNonEmbedActions(t *testing.T) {
+	application := app.NewApp("Embed Scoped Actions")
+	reportsScreen := app.NewScreen("/reports", &embedSubjectComp{}).WithTitle("Reports")
+	adminScreen := app.NewScreen("/admin", &adminOnlyActionComp{}).WithTitle("Admin")
+	adminSharedScreen := app.NewScreen("/admin-shared", &embedSubjectComp{}).WithTitle("Admin Shared")
+	application.RegisterScreen(reportsScreen, nil)
+	application.RegisterScreen(adminScreen, nil)
+	application.RegisterScreen(adminSharedScreen, nil)
+
+	eh, err := fembed.New(fembed.Config{
+		Surfaces: []fembed.Surface{
+			{Name: "reports", Screen: reportsScreen, Origins: []string{embedTestOrigin}},
+		},
+		BurnStore: fembed.NewMemoryBurnStore(),
+		Resolve:   func(_ context.Context, subject string) (any, error) { return subject, nil },
+	})
+	if err != nil {
+		t.Fatalf("embed.New: %v", err)
+	}
+	eh.SetKeys([]byte("nonce-key-nonce-key-nonce-key-32"), []byte("grant-key-grant-key-grant-key-32"))
+
+	host := New(application, WithEmbed(eh))
+	rec := httptest.NewRecorder()
+	host.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/__gofastr/embed-runtime.js", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200", rec.Code)
+	}
+	fullJS := host.GetActionJS()
+	if !strings.Contains(fullJS, "admin-secret-purge") {
+		t.Fatalf("test setup: full action bundle missing admin action:\n%s", fullJS)
+	}
+	embedJS := rec.Body.String()
+	if !strings.Contains(embedJS, "embed-probe") {
+		t.Errorf("embed runtime missing declared surface action:\n%s", embedJS[max(0, len(embedJS)-400):])
+	}
+	for _, forbidden := range []string{"admin-secret-purge", "admin-only-secret-action", `const id = "admin"`, `const id = "admin-shared"`} {
+		if strings.Contains(embedJS, forbidden) {
+			t.Errorf("SECURITY: [uihost] unauthenticated /__gofastr/embed-runtime.js leaked non-embed action %q", forbidden)
+		}
 	}
 }
 

@@ -23,8 +23,9 @@ import (
 // gofastr:navigate) and asserts the group set no longer holds the
 // detached member, through the module's test-only _groupCount().
 func TestActionPrunesGroupMembersOnNavigate(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := startGroupRetentionSrv(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),

@@ -10,6 +10,7 @@ import (
 )
 
 func TestFullNavSessionClearsCache(t *testing.T) {
+	chromedptest.Parallel(t)
 	for name, marker := range map[string]string{"plain": "", "envelope": `<div data-cui-outlet="side"></div>`} {
 		for _, changed := range []bool{false, true} {
 			suffix, session := "same", "old-id"
@@ -34,7 +35,7 @@ func fullNavSessionClearsCache(t *testing.T, marker, session string, changed boo
 		"/bridge": {shell: true, stream: oldStream, inner: okPage(`<a id="to-b" href="/b">B</a>`)},
 		"/b":      {stream: newStream, inner: okPage(`<p id="new-page">New identity</p>`)},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(site.srv.URL+"/"),
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.navigate`),

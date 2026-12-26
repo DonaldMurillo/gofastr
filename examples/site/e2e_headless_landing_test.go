@@ -452,7 +452,7 @@ func TestE2E_HeadlessLanding_NewsletterNoScriptRoundTrip(t *testing.T) {
 		t.Skip("e2e: -short")
 	}
 	base := startE2EServer(t)
-	ctx := newE2EBrowserCtx(t)
+	ctx := freshSiteBrowserCtx(t)
 	var afterInvalid, afterValid string
 	var summaryShown, doneShown bool
 	err := chromedp.Do(ctx,

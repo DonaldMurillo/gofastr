@@ -10,13 +10,13 @@ import (
 )
 
 func TestReducedMotionRetainsCachedTransitionPick(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, envelope := range []bool{false, true} {
 		t.Run(map[bool]string{false: "plain", true: "envelope"}[envelope], func(t *testing.T) {
 			site := newResolveSite(t, envelope)
 			site.pickOf["/a"] = "slide"
 			site.pickOf["/b"] = "fade"
-			ctx := chromedptest.Context(t)
+			ctx := chromedptest.Context(t, chromedptest.Reusable())
 			chromedptest.MustDo(t, ctx,
 				chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}}),
 				chromedp.Navigate(site.srv.URL),

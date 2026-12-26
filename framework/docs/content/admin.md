@@ -71,6 +71,8 @@ Register sample payloads in `Config.EmailPreviews` so operators and developers c
 
 ## Customizing the admin
 
+- Opt into [agent permissions](agent-permissions.md) with `ConfigureAdmin` for company policy and activity pages. `AddAgentTab` adds a read-only summary to an existing agent profile. Only the owner can change a grant.
+
 - Add custom entity columns, record tabs, views, and actions once via `app.EntityUI(entityui.Extensions{...})` and pass the returned `*entityui.UI` in `admin.Config.UI`.
 - Customize navigation, `AdminRole`/`Authorize`, `LoginPath`, email previews, and dashboard options via `admin.Config`.
 - Set how times show with `admin.Config.Time`, a `browserzone.Display` with a `Zone` and `Hours`. Unset, times are in the reader's browser zone (UTC until the browser has said which) and on their locale's 12- or 24-hour clock. Each reader can change both on the account page, under Appearance, and the choice stays in that browser. It covers the dashboard, jobs, audit log and [telemetry](telemetry.md) pages. In your own `Page` or `Card`, write a time with `i18n.DateTime(ctx, browserzone.In(ctx, t), ...)`. Two things keep their zone: a record's own timestamps, which match its edit form, and the audit log's From and To days, which are UTC.

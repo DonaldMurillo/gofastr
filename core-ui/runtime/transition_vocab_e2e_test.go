@@ -18,6 +18,7 @@ import (
 // outgoing page's copy on <html>, which the commit replaces only inside
 // the transition's own update callback.
 func TestTransitionPickUsesIncomingVocab(t *testing.T) {
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +66,7 @@ func TestTransitionPickUsesIncomingVocab(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.transition)`) {
 		t.Fatal("the transition module never loaded on a page with a [data-cui-vt] cell")

@@ -12,7 +12,7 @@ import (
 
 // A polled region keeps the form its open confirm dialog asks about.
 func TestPolledRegionWaitsForAnOpenConfirm(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var polls, sent atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <div id="r" data-cui-poll="5s" data-cui-poll-src="/part"><form method="post" action="/act" data-cui-confirm="Sure?"><button id="b">Go</button></form></div>
@@ -21,7 +21,7 @@ func TestPolledRegionWaitsForAnOpenConfirm(t *testing.T) {
 		"/part": func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintf(w, `<p>poll %d</p>`, polls.Add(1)) },
 		"/act":  func(w http.ResponseWriter, _ *http.Request) { sent.Add(1); fmt.Fprint(w, `<p id="done">done</p>`) },
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.Click(chromedp.ID(`b`)),

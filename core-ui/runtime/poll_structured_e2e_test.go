@@ -19,7 +19,7 @@ import (
 // never matched it: each tick rewrote the bound node and replayed its
 // flash. The same object stays untouched; a changed one still renders.
 func TestPollSkipsUnchangedObject(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestPollSkipsUnchangedObject(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var unchanged, after string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

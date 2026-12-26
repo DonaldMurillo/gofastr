@@ -2,9 +2,11 @@ package uihost
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"sort"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/internal/actionscan"
 )
@@ -234,6 +236,32 @@ func (w *reachWalker) record(t reflect.Type) {
 	if isComponentType(t) {
 		w.found[componentTypeKey(t)] = true
 	}
+}
+
+func (ds *UIHost) embedReachableSurfaceComponents() (map[reflect.Type]bool, map[*app.Screen]bool) {
+	if ds.embedHost == nil || ds.App == nil || ds.App.Router == nil {
+		return nil, nil
+	}
+	types := map[reflect.Type]bool{}
+	screens := map[*app.Screen]bool{}
+	for _, name := range ds.embedHost.Names() {
+		resolved, ok := ds.embedHost.Lookup(name)
+		if !ok {
+			continue
+		}
+		scr, ok := ds.App.Router.ScreenByPattern(resolved.Path())
+		if !ok || scr.Component == nil {
+			continue
+		}
+		screens[scr] = true
+		maps.Copy(types, reachableComponentTypes(scr.Component))
+	}
+	return types, screens
+}
+
+func (ds *UIHost) embedActionJS() string {
+	types, screens := ds.embedReachableSurfaceComponents()
+	return ds.getActionJSFor(types, screens)
 }
 
 func serverActionCall(clientJS string) bool {

@@ -19,7 +19,7 @@ import (
 // module POSTs /__gofastr/session, rewrites the stream meta to the fresh
 // id, and reconnects, converging a purely idle tab.
 func TestSSEIdleSessionRecovery(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var minted atomic.Int32
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -78,7 +78,7 @@ func TestSSEIdleSessionRecovery(t *testing.T) {
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var meta string
 	if err := chromedp.Do(ctx,

@@ -13,9 +13,9 @@ import (
 // its money field and read-only fields unstyled because the pane's
 // innerHTML swap skipped the scan every other swap path runs.
 func TestInterceptPaneLoadsComponentCSS(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := startInterceptStackServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 		t.Fatal(err)
 	}
@@ -34,10 +34,10 @@ func TestInterceptPaneLoadsComponentCSS(t *testing.T) {
 // brings the way a navigation does, so a slow sheet never shows the pane
 // unstyled first.
 func TestInterceptPaneWaitsForSheet(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := startInterceptStackServer(t)
 	s.cssDelay.Store(700)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Evaluate[chromedp.Void](`new MutationObserver(() => { const p = document.querySelector('#rec-a [data-cui-comp="intercept-probe"]');
 			if (p && window.__paneW === undefined) window.__paneW = p.getBoundingClientRect().width; })
@@ -62,10 +62,10 @@ func TestInterceptPaneWaitsForSheet(t *testing.T) {
 // the record's URL over the navigation's own, and the page that then
 // commits would sit under a URL that is not its own.
 func TestPlainNavDropsPendingPane(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := startInterceptStackServer(t)
 	s.cssDelay.Store(700)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 		t.Fatal(err)
 	}
@@ -87,12 +87,12 @@ func TestPlainNavDropsPendingPane(t *testing.T) {
 // or dropped) is dropped too. Its fallback is a plain navigation to the
 // record, which would replace the page the user asked for after it.
 func TestPlainNavOutlivesMissedPane(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, miss := range []string{"decline", "fail", "drop"} {
 		t.Run(miss, func(t *testing.T) {
 			s := startInterceptStackServer(t)
 			s.overlayMiss.Store(miss)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			if err := chromedp.Do(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 				t.Fatal(err)
 			}
