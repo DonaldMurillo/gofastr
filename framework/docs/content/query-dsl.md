@@ -19,7 +19,7 @@ Multiple query parameters combine with `AND`. Use `_in` to match any listed valu
 
 ### Columns named like a list control
 
-The bare keys `page`, `limit`, `per_page`, `offset`, `sort`, `cursor`, `direction`, `where`, `fields`, `include`, `trashed` and `stream` always mean the list control, even when the entity has a column of the same name. `?direction=forward` or `?direction=backward` sets the cursor direction (`?direction=desc` returns `400`); it does not filter a `direction` column. Filter that column with the bracket key: `?direction[eq]=in`. The other operators keep their suffix keys (`?direction_ne=out`). `q` follows the same rule only when the entity has `SearchFields` (see below); without them, `?q=` filters a column named `q`.
+The bare keys `page`, `limit`, `per_page`, `offset`, `sort`, `cursor`, `direction`, `where`, `fields`, `include`, `trashed` and `stream` always mean the list control, even when the entity has a column of the same name. `?direction=forward` or `?direction=backward` sets the cursor direction when `cursor` is present (`?direction=desc` returns `400` with `cursor`; without `cursor`, offset pagination ignores `direction`); it does not filter a `direction` column. Filter that column with the bracket key: `?direction[eq]=in`. The other operators keep their suffix keys (`?direction_ne=out`). `q` follows the same rule only when the entity has `SearchFields` (see below); without them, `?q=` filters a column named `q`.
 
 Every surface that names filter keys spells such a column's equality filter in bracket form, so you can see why a bare key did not filter:
 

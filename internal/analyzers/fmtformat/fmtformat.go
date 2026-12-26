@@ -38,76 +38,187 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-func collectTaintedReturns(pass *analysis.Pass, funcs []*ast.FuncDecl) map[*types.Func]bool {
-	out := map[*types.Func]bool{}
+func collectTaintedReturns(pass *analysis.Pass, funcs []*ast.FuncDecl) map[*types.Func]uint64 {
+	out := map[*types.Func]uint64{}
 	for collectTaintedPass(pass, funcs, out) {
 	}
 	return out
 }
 
-func collectTaintedPass(pass *analysis.Pass, funcs []*ast.FuncDecl, out map[*types.Func]bool) bool {
+func collectTaintedPass(pass *analysis.Pass, funcs []*ast.FuncDecl, out map[*types.Func]uint64) bool {
 	changed := false
 	for _, fd := range funcs {
 		fn, ok := pass.TypesInfo.Defs[fd.Name].(*types.Func)
-		if !ok || out[fn] {
+		if !ok {
 			continue
 		}
-		if fnReturnsTainted(pass, fd.Body, out) {
-			out[fn] = true
+		mask := fnTaintedReturns(pass, fd, out)
+		if mask&^out[fn] != 0 {
+			out[fn] |= mask
 			changed = true
 		}
 	}
 	return changed
 }
 
-func fnReturnsTainted(pass *analysis.Pass, body *ast.BlockStmt, returnsTainted map[*types.Func]bool) bool {
-	tainted := map[types.Object]bool{}
-	ret := false
+func branchDelta(n ast.Node) int {
+	switch n.(type) {
+	case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt, *ast.FuncLit:
+		return 1
+	}
+	return 0
+}
+
+func isFuncLit(n ast.Node) bool {
+	_, ok := n.(*ast.FuncLit)
+	return ok
+}
+
+func noopVisit(ast.Node, int) {}
+
+func walkWithBranchDepth(body *ast.BlockStmt, skipFuncLit bool, onEnter, onExit func(n ast.Node, depth int)) {
+	var stack []ast.Node
+	depth := 0
 	ast.Inspect(body, func(n ast.Node) bool {
+		if n == nil {
+			top := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			depth -= branchDelta(top)
+			onExit(top, depth)
+			return false
+		}
+		if skipFuncLit && isFuncLit(n) {
+			return false
+		}
+		onEnter(n, depth)
+		stack = append(stack, n)
+		depth += branchDelta(n)
+		return true
+	})
+}
+
+func fnTaintedReturns(pass *analysis.Pass, fd *ast.FuncDecl, returnsTainted map[*types.Func]uint64) uint64 {
+	tainted := map[types.Object]bool{}
+	var retMask uint64
+	walkWithBranchDepth(fd.Body, true, noopVisit, func(n ast.Node, depth int) {
 		switch st := n.(type) {
 		case *ast.AssignStmt:
-			recordTaintedAssigns(pass, st, returnsTainted, tainted)
+			recordTaintedAssigns(pass, st, returnsTainted, tainted, depth == 0 && st.Tok == token.ASSIGN)
 		case *ast.ValueSpec:
 			recordTaintedValueSpec(pass, st, returnsTainted, tainted)
 		case *ast.ExprStmt:
 			markWriterReceiver(pass, st.X, returnsTainted, tainted)
 		case *ast.ReturnStmt:
-			if anyTainted(pass, st.Results, returnsTainted, tainted) {
-				ret = true
-			}
+			retMask |= returnTaintMask(pass, st, fd.Type.Results, returnsTainted, tainted)
 		}
-		return true
 	})
-	return ret
+	return retMask
 }
 
-func recordTaintedAssigns(pass *analysis.Pass, st *ast.AssignStmt, returnsTainted map[*types.Func]bool, tainted map[types.Object]bool) {
-	for i, rhs := range st.Rhs {
-		markWriterReceiver(pass, rhs, returnsTainted, tainted)
-		if i >= len(st.Lhs) || taint(pass, rhs, returnsTainted, tainted) == nil {
-			continue
+func returnTaintMask(pass *analysis.Pass, st *ast.ReturnStmt, results *ast.FieldList, returnsTainted map[*types.Func]uint64, tainted map[types.Object]bool) uint64 {
+	if len(st.Results) == 0 {
+		return namedReturnMask(pass, results, tainted)
+	}
+	if len(st.Results) == 1 {
+		return exprTaintMask(pass, st.Results[0], returnsTainted, tainted)
+	}
+	var mask uint64
+	for i, r := range st.Results {
+		if i < 64 && taint(pass, r, returnsTainted, tainted) != nil {
+			mask |= 1 << i
 		}
-		if id, ok := st.Lhs[i].(*ast.Ident); ok {
-			if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
-				tainted[obj] = true
+	}
+	return mask
+}
+
+func namedReturnMask(pass *analysis.Pass, results *ast.FieldList, tainted map[types.Object]bool) uint64 {
+	if results == nil {
+		return 0
+	}
+	var mask uint64
+	idx := 0
+	for _, f := range results.List {
+		for _, name := range f.Names {
+			if idx < 64 {
+				if obj := pass.TypesInfo.ObjectOf(name); obj != nil && tainted[obj] {
+					mask |= 1 << idx
+				}
+			}
+			idx++
+		}
+	}
+	return mask
+}
+
+func exprTaintMask(pass *analysis.Pass, e ast.Expr, returnsTainted map[*types.Func]uint64, tainted map[types.Object]bool) uint64 {
+	if call, ok := ast.Unparen(e).(*ast.CallExpr); ok {
+		if fn := calledFunc(pass, call); fn != nil {
+			if m := returnsTainted[fn]; m != 0 {
+				return m
 			}
 		}
 	}
+	if taint(pass, e, returnsTainted, tainted) != nil {
+		return 1
+	}
+	return 0
 }
 
-func recordTaintedValueSpec(pass *analysis.Pass, spec *ast.ValueSpec, returnsTainted map[*types.Func]bool, tainted map[types.Object]bool) {
-	for i, rhs := range spec.Values {
+func recordTaintedAssigns(pass *analysis.Pass, st *ast.AssignStmt, returnsTainted map[*types.Func]uint64, tainted map[types.Object]bool, canClear bool) {
+	for _, rhs := range st.Rhs {
 		markWriterReceiver(pass, rhs, returnsTainted, tainted)
-		if i >= len(spec.Names) || taint(pass, rhs, returnsTainted, tainted) == nil {
+	}
+	slots := rhsTaintSlots(pass, len(st.Lhs), st.Rhs, returnsTainted, tainted)
+	for i, lhs := range st.Lhs {
+		id, ok := lhs.(*ast.Ident)
+		if !ok {
 			continue
 		}
-		if obj := pass.TypesInfo.ObjectOf(spec.Names[i]); obj != nil {
-			tainted[obj] = true
-		}
+		updateTaintObj(pass.TypesInfo.ObjectOf(id), i < len(slots) && slots[i], canClear, tainted)
 	}
 }
 
-func anyTainted(pass *analysis.Pass, exprs []ast.Expr, returnsTainted map[*types.Func]bool, tainted map[types.Object]bool) bool {
+func recordTaintedValueSpec(pass *analysis.Pass, spec *ast.ValueSpec, returnsTainted map[*types.Func]uint64, tainted map[types.Object]bool) {
+	for _, rhs := range spec.Values {
+		markWriterReceiver(pass, rhs, returnsTainted, tainted)
+	}
+	slots := rhsTaintSlots(pass, len(spec.Names), spec.Values, returnsTainted, tainted)
+	for i, name := range spec.Names {
+		updateTaintObj(pass.TypesInfo.ObjectOf(name), i < len(slots) && slots[i], false, tainted)
+	}
+}
+
+func rhsTaintSlots(pass *analysis.Pass, lhsCount int, rhs []ast.Expr, returnsTainted map[*types.Func]uint64, tainted map[types.Object]bool) []bool {
+	slots := make([]bool, lhsCount)
+	if len(rhs) == 1 && lhsCount > 1 {
+		mask := exprTaintMask(pass, rhs[0], returnsTainted, tainted)
+		for i := 0; i < lhsCount && i < 64; i++ {
+			slots[i] = (mask & (1 << i)) != 0
+		}
+		return slots
+	}
+	for i, e := range rhs {
+		if i < lhsCount {
+			slots[i] = taint(pass, e, returnsTainted, tainted) != nil
+		}
+	}
+	return slots
+}
+
+func updateTaintObj(obj types.Object, isTainted, canClear bool, tainted map[types.Object]bool) {
+	if obj == nil {
+		return
+	}
+	if isTainted {
+		tainted[obj] = true
+		return
+	}
+	if canClear {
+		delete(tainted, obj)
+	}
+}
+
+func anyTainted(pass *analysis.Pass, exprs []ast.Expr, returnsTainted map[*types.Func]uint64, tainted map[types.Object]bool) bool {
 	for _, e := range exprs {
 		if taint(pass, e, returnsTainted, tainted) != nil {
 			return true
@@ -116,24 +227,28 @@ func anyTainted(pass *analysis.Pass, exprs []ast.Expr, returnsTainted map[*types
 	return false
 }
 
-func diagnose(pass *analysis.Pass, body *ast.BlockStmt, returnsTainted map[*types.Func]bool) {
+func diagnose(pass *analysis.Pass, body *ast.BlockStmt, returnsTainted map[*types.Func]uint64) {
 	tainted := map[types.Object]bool{}
-	ast.Inspect(body, func(n ast.Node) bool {
-		switch st := n.(type) {
-		case *ast.AssignStmt:
-			recordTaintedAssigns(pass, st, returnsTainted, tainted)
-		case *ast.ValueSpec:
-			recordTaintedValueSpec(pass, st, returnsTainted, tainted)
-		case *ast.ExprStmt:
-			markWriterReceiver(pass, st.X, returnsTainted, tainted)
-		case *ast.CallExpr:
-			checkFmtCall(pass, st, returnsTainted, tainted)
-		}
-		return true
-	})
+	walkWithBranchDepth(body, false,
+		func(n ast.Node, _ int) {
+			if call, ok := n.(*ast.CallExpr); ok {
+				checkFmtCall(pass, call, returnsTainted, tainted)
+			}
+		},
+		func(n ast.Node, depth int) {
+			switch st := n.(type) {
+			case *ast.AssignStmt:
+				recordTaintedAssigns(pass, st, returnsTainted, tainted, depth == 0 && st.Tok == token.ASSIGN)
+			case *ast.ValueSpec:
+				recordTaintedValueSpec(pass, st, returnsTainted, tainted)
+			case *ast.ExprStmt:
+				markWriterReceiver(pass, st.X, returnsTainted, tainted)
+			}
+		},
+	)
 }
 
-func checkFmtCall(pass *analysis.Pass, call *ast.CallExpr, returnsTainted map[*types.Func]bool, tainted map[types.Object]bool) {
+func checkFmtCall(pass *analysis.Pass, call *ast.CallExpr, returnsTainted map[*types.Func]uint64, tainted map[types.Object]bool) {
 	key, argIdx := fmtCall(pass, call)
 	if key == "" || argIdx >= len(call.Args) {
 		return
@@ -143,7 +258,7 @@ func checkFmtCall(pass *analysis.Pass, call *ast.CallExpr, returnsTainted map[*t
 	}
 }
 
-func markWriterReceiver(pass *analysis.Pass, e ast.Expr, rt map[*types.Func]bool, tainted map[types.Object]bool) {
+func markWriterReceiver(pass *analysis.Pass, e ast.Expr, rt map[*types.Func]uint64, tainted map[types.Object]bool) {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 {
 		return
@@ -159,7 +274,7 @@ func markWriterReceiver(pass *analysis.Pass, e ast.Expr, rt map[*types.Func]bool
 	}
 }
 
-func taint(pass *analysis.Pass, e ast.Expr, returnsTainted map[*types.Func]bool, tainted map[types.Object]bool) ast.Expr {
+func taint(pass *analysis.Pass, e ast.Expr, returnsTainted map[*types.Func]uint64, tainted map[types.Object]bool) ast.Expr {
 	switch v := e.(type) {
 	case *ast.ParenExpr:
 		return taint(pass, v.X, returnsTainted, tainted)
@@ -181,14 +296,14 @@ func taint(pass *analysis.Pass, e ast.Expr, returnsTainted map[*types.Func]bool,
 	return nil
 }
 
-func callTaint(pass *analysis.Pass, v *ast.CallExpr, returnsTainted map[*types.Func]bool, tainted map[types.Object]bool) ast.Expr {
+func callTaint(pass *analysis.Pass, v *ast.CallExpr, returnsTainted map[*types.Func]uint64, tainted map[types.Object]bool) ast.Expr {
 	if isEncoder(pass, v) {
 		return v
 	}
 	if isTaintedBuilderString(pass, v, tainted) {
 		return v
 	}
-	if fn := calledFunc(pass, v); fn != nil && returnsTainted[fn] {
+	if fn := calledFunc(pass, v); fn != nil && returnsTainted[fn]&1 != 0 {
 		return v
 	}
 	if key, argIdx := fmtCall(pass, v); key != "" && anyTainted(pass, v.Args[min(1, argIdx):], returnsTainted, tainted) {

@@ -27,7 +27,7 @@ GoFastr ships accessible, server-first form primitives in `core-ui/html` and `fr
 | `ui.InputGroup` | ✗ (use `FormField`) | — | Prefix/suffix adornments |
 | `ui.NumberInput` | ✓ | ✓ (`headless-controls`) | Stepper +/− controls |
 | `ui.ColorPicker` / `ui.RatingInput` | ✓ | — | Native color input; star rating built on radios |
-| `ui.ColorField` | ✗ (use `FormField` or `SwatchLabel`) | ✓ (`headless`) | Swatch beside a hex text input; keeps both inputs in step |
+| `ui.ColorField` | ✗ (use `FormField`; `SwatchLabel` is always required) | ✓ (`headless`) | Swatch beside a hex text input; `SwatchLabel` names the swatch (and panics if empty even inside `FormField`) |
 | `ui.TextArea` | ✓ | ✓ (`textarea`) | Optional `Autogrow: true` |
 | `ui.RadioGroup` / `ui.CheckboxGroup` | ✓ (`<fieldset>`) | — | Group-level legend and error |
 | `ui.ConditionalField` | — | ✓ (`headless-when`) | Show/hide + disable by `WhenValue` or `WhenValues` |
