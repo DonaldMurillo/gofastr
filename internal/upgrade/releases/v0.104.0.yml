@@ -18,3 +18,7 @@ notes:
     breaking: true
     guidance: "TypedQuery.Find, First, Count, Exists, UpdateAll, and DeleteAll on an entity with Scope.OwnerField now return an error when ctx has no owner instead of reading or mutating across all owners. Wrap ctx with owner.AllowCrossOwner(ctx) for background jobs or admin Go callers that intentionally operate across owners."
     nodetect: "whether a TypedQuery targets an owner-scoped entity and whether the passed ctx carries an owner are runtime properties"
+  - change: "BREAKING - an API token holding only admin:access no longer reads or writes entities that declare Access through the admin"
+    breaking: true
+    guidance: "Add the permissions each entity names in its Access block to the admin token, such as posts:read, or posts:* for all of them. A create, update or delete the block leaves blank needs <table>:write. Browser sessions carry no scopes and are unaffected."
+    nodetect: "the scopes a token holds are data in the token store"
