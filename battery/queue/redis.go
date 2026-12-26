@@ -531,13 +531,23 @@ func (q *RedisQueue) pop(ctx context.Context, token string) (data, rec string, e
 }
 
 func (q *RedisQueue) settle(ctx context.Context, recs ...string) {
+	_ = q.settleErr(ctx, recs...)
+}
+
+func (q *RedisQueue) settleErr(ctx context.Context, recs ...string) error {
 	recs = slices.DeleteFunc(slices.Clone(recs), func(r string) bool { return r == "" })
 	if len(recs) == 0 {
-		return
+		return nil
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisRecoveryTimeout)
 	defer cancel()
-	_ = q.client.HDel(rctx, q.poppedQueue, recs...)
+	return q.client.HDel(rctx, q.poppedQueue, recs...)
+}
+
+func (q *RedisQueue) recordPop(ctx context.Context, rec, raw string) error {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisRecoveryTimeout)
+	defer cancel()
+	return q.client.HSet(rctx, q.poppedQueue, rec, raw)
 }
 
 func (q *RedisQueue) recoveryPush(ctx context.Context, list string, values ...any) error {
@@ -596,28 +606,40 @@ func (q *RedisQueue) promoteDelayedEntry(ctx context.Context, raw string, now ti
 	return false, q.promoteDelayedScriptless(ctx, raw, now)
 }
 
+// promoteDelayedScriptless moves one due job when the Redis client does not
+// implement ScriptRunner. It claims ownership with LRem before touching
+// poppedQueue so losing racers never write recovery records or push duplicates,
+// then holds a recovery record across LPush. Without Lua scripts, a hard crash
+// between LPush and HDel preserves at-least-once delivery via Reclaim.
 func (q *RedisQueue) promoteDelayedScriptless(ctx context.Context, raw string, now time.Time) error {
-	rec := strconv.FormatInt(now.UnixNano(), 10) + ":" + randomID()
-	if err := q.client.HSet(ctx, q.poppedQueue, rec, raw); err != nil {
-		return fmt.Errorf("dequeue: record delayed promote: %w", err)
-	}
 	n, err := q.client.LRem(ctx, q.delayedQueue, 1, raw)
 	if err != nil {
-		q.settle(ctx, rec)
 		return fmt.Errorf("dequeue: take due delayed job: %w", err)
 	}
 	if n != 1 {
-		q.settle(ctx, rec)
 		return nil
 	}
-	if err := q.client.LPush(ctx, q.queueName, raw); err != nil {
-		if rerr := q.recoveryPush(ctx, q.delayedQueue, raw); rerr == nil {
-			q.settle(ctx, rec)
-		}
-		return fmt.Errorf("dequeue: promote delayed job: %w", err)
+	rec := strconv.FormatInt(now.UnixNano(), 10) + ":promote:" + randomID()
+	if err := q.recordPop(ctx, rec, raw); err != nil {
+		_ = q.recoveryPush(ctx, q.delayedQueue, raw)
+		return fmt.Errorf("dequeue: record delayed promote: %w", err)
 	}
-	q.settle(ctx, rec)
+	if err := q.client.LPush(ctx, q.queueName, raw); err != nil {
+		return q.rollbackDelayedPromote(ctx, rec, raw, err)
+	}
+	if err := q.settleErr(ctx, rec); err != nil {
+		return fmt.Errorf("dequeue: settle promoted job: %w", err)
+	}
 	return nil
+}
+
+func (q *RedisQueue) rollbackDelayedPromote(ctx context.Context, rec, raw string, pushErr error) error {
+	if rerr := q.recoveryPush(ctx, q.delayedQueue, raw); rerr == nil {
+		if derr := q.settleErr(ctx, rec); derr != nil {
+			return fmt.Errorf("dequeue: promote delayed job: %w (cleanup pop record: %v)", pushErr, derr)
+		}
+	}
+	return fmt.Errorf("dequeue: promote delayed job: %w", pushErr)
 }
 
 const maxSkipDrain = 1024
@@ -838,7 +860,9 @@ func (q *RedisQueue) reclaimPop(ctx context.Context, field, raw, token string) (
 		if err != nil {
 			return false, nil
 		}
-		if found && subtle.ConstantTimeCompare([]byte(cur.ClaimToken), []byte(token)) == 1 {
+		alreadyClaimed := found && (strings.HasPrefix(token, "promote:") ||
+			subtle.ConstantTimeCompare([]byte(cur.ClaimToken), []byte(token)) == 1)
+		if alreadyClaimed {
 			if _, err := q.releaseField(ctx, q.poppedQueue, field, raw); err != nil {
 				return false, fmt.Errorf("reclaim: drop pop record: %w", err)
 			}

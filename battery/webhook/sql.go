@@ -391,7 +391,7 @@ func (s *SQLStore) addSubscriber(ctx context.Context, sub Subscriber) (Subscribe
 		return Subscriber{}, err
 	}
 	if sub.Revision != 0 {
-		return s.updateSubscriberAt(ctx, sub, row.encSecret, row.events, row.active, row.encAuth, row.encPrevious, row.previousUntil)
+		return s.updateSubscriberAtOn(ctx, s.db, sub, row)
 	}
 	err = s.db.QueryRowContext(ctx, s.subUpsert(), s.subUpsertArgs(sub, row)...).Scan(&sub.Created, &sub.CreatedBy, &sub.Revision)
 	if errors.Is(err, sql.ErrNoRows) && s.scoped {
@@ -452,6 +452,9 @@ func (s *SQLStore) addSubscriberCappedSQLite(ctx context.Context, sub Subscriber
 }
 
 func (s *SQLStore) upsertWithinCap(ctx context.Context, q sqlRowQuerier, sub Subscriber, row preparedSubRow, limit int) (Subscriber, error) {
+	if sub.Revision != 0 {
+		return s.updateSubscriberAtOn(ctx, q, sub, row)
+	}
 	countQ := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE owner = %s AND tenant = %s AND id <> %s",
 		s.subTable, s.placeholder(1), s.placeholder(2), s.placeholder(3))
 	var count int
@@ -468,19 +471,18 @@ func (s *SQLStore) upsertWithinCap(ctx context.Context, q sqlRowQuerier, sub Sub
 	return sub, err
 }
 
-// updateSubscriberAt writes sub only where the stored row is still at
+// updateSubscriberAtOn writes sub on q only where the stored row is still at
 // sub.Revision and in sub's scope: ErrScopeChange when another scope holds
 // the id, ErrConflict when the row moved on or is gone.
-func (s *SQLStore) updateSubscriberAt(ctx context.Context, sub Subscriber, encSecret, events string, active int,
-	encAuth, encPrevious string, previousUntil any) (Subscriber, error) {
+func (s *SQLStore) updateSubscriberAtOn(ctx context.Context, q sqlRowQuerier, sub Subscriber, row preparedSubRow) (Subscriber, error) {
 	where := fmt.Sprintf("id = %s AND revision = %s", s.placeholder(10), s.placeholder(11))
-	args := []any{sub.URL, encSecret, events, active, encAuth, encPrevious, previousUntil, sub.ConsecutiveFailures,
-		sub.Revision + 1, sub.ID, sub.Revision}
+	args := []any{sub.URL, row.encSecret, row.events, row.active, row.encAuth, row.encPrevious, row.previousUntil,
+		sub.ConsecutiveFailures, sub.Revision + 1, sub.ID, sub.Revision}
 	if s.scoped {
 		where += fmt.Sprintf(" AND owner = %s AND tenant = %s", s.placeholder(12), s.placeholder(13))
 		args = append(args, sub.Owner, sub.Tenant)
 	}
-	err := s.db.QueryRowContext(ctx, fmt.Sprintf(`UPDATE %s SET url = %s, secret = %s, events = %s, active = %s,
+	err := q.QueryRowContext(ctx, fmt.Sprintf(`UPDATE %s SET url = %s, secret = %s, events = %s, active = %s,
 		auth = %s, previous_secret = %s, previous_until = %s, consecutive_failures = %s, revision = %s WHERE %s
 		RETURNING created, created_by, revision`, s.subTable,
 		s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4), s.placeholder(5),
@@ -488,9 +490,13 @@ func (s *SQLStore) updateSubscriberAt(ctx context.Context, sub Subscriber, encSe
 	if !errors.Is(err, sql.ErrNoRows) {
 		return sub, err
 	}
-	cur, err := s.GetSubscriber(ctx, sub.ID)
-	if err == nil && cur != nil && cur.Scope() != sub.Scope() {
-		return Subscriber{}, ErrScopeChange
+	if s.scoped {
+		var owner, tenant string
+		err := q.QueryRowContext(ctx, fmt.Sprintf("SELECT owner, tenant FROM %s WHERE id = %s",
+			s.subTable, s.placeholder(1)), sub.ID).Scan(&owner, &tenant)
+		if err == nil && (owner != sub.Owner || tenant != sub.Tenant) {
+			return Subscriber{}, ErrScopeChange
+		}
 	}
 	return Subscriber{}, ErrConflict
 }

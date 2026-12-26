@@ -17,9 +17,25 @@ import (
 // SQLInboundStore is a SQL-backed InboundStore over one table, on SQLite or
 // Postgres.
 type SQLInboundStore struct {
-	db      *sql.DB
-	table   string
-	dialect string
+	db       *sql.DB
+	table    string
+	dialect  string
+	nowFn    func() time.Time
+	claimTTL time.Duration
+}
+
+func (s *SQLInboundStore) now() time.Time {
+	if s.nowFn != nil {
+		return s.nowFn().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (s *SQLInboundStore) ttl() time.Duration {
+	if s.claimTTL > 0 {
+		return s.claimTTL
+	}
+	return defaultInboundClaimTTL
 }
 
 // InboundSQLOption configures SQLInboundStore.
@@ -58,43 +74,71 @@ func NewSQLInboundStore(db *sql.DB, opts ...InboundSQLOption) (*SQLInboundStore,
 }
 
 func (s *SQLInboundStore) ensureTable() error {
-	ts, blob := "DATETIME", "BLOB"
+	ts, blob, int64Col := "DATETIME", "BLOB", "INTEGER"
 	if s.dialect == "postgres" {
-		ts, blob = "TIMESTAMPTZ", "BYTEA"
+		ts, blob, int64Col = "TIMESTAMPTZ", "BYTEA", "BIGINT"
 	}
-	stmts := []string{
-		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-			id          TEXT PRIMARY KEY NOT NULL,
-			source      TEXT NOT NULL,
-			dedupe_key  TEXT NOT NULL DEFAULT '',
-			headers     TEXT NOT NULL DEFAULT '{}',
-			payload     %s NOT NULL,
-			status      TEXT NOT NULL,
-			attempts    INTEGER NOT NULL DEFAULT 0,
-			last_error  TEXT NOT NULL DEFAULT '',
-			received_at %s NOT NULL,
-			updated_at  %s NOT NULL,
-			owner       TEXT NOT NULL DEFAULT ''
-		)`, s.table, blob, ts, ts),
-		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (source, dedupe_key)",
-			query.IndexOn(s.dialect == "sqlite", s.table+"_dedupe_idx", s.table)),
-		fmt.Sprintf("CREATE UNIQUE INDEX IF NOT EXISTS %s (source, dedupe_key) WHERE dedupe_key <> ''",
-			query.IndexOn(s.dialect == "sqlite", s.dedupeUniqueIdxName(), s.table)),
-		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (status)",
-			query.IndexOn(s.dialect == "sqlite", s.table+"_status_idx", s.table)),
+	createTable := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
+			id                   TEXT PRIMARY KEY NOT NULL,
+			source               TEXT NOT NULL,
+			dedupe_key           TEXT NOT NULL DEFAULT '',
+			headers              TEXT NOT NULL DEFAULT '{}',
+			payload              %s NOT NULL,
+			status               TEXT NOT NULL,
+			attempts             INTEGER NOT NULL DEFAULT 0,
+			last_error           TEXT NOT NULL DEFAULT '',
+			received_at          %s NOT NULL,
+			updated_at           %s NOT NULL,
+			owner                TEXT NOT NULL DEFAULT '',
+			dedupe_claimed_until %s NOT NULL DEFAULT 0
+		)`, s.table, blob, ts, ts, int64Col)
+	if _, err := s.db.Exec(createTable); err != nil {
+		return err
 	}
-	for _, q := range stmts {
+	if err := addColumns(s.db, s.dialect, s.table,
+		"owner TEXT NOT NULL DEFAULT ''",
+		fmt.Sprintf("dedupe_claimed_until %s NOT NULL DEFAULT 0", int64Col),
+	); err != nil {
+		return err
+	}
+	if err := s.reconcileDuplicateDedupeKeys(); err != nil {
+		return err
+	}
+	for _, q := range s.inboundIndexStmts() {
 		if _, err := s.db.Exec(q); err != nil {
 			return err
 		}
-	}
-	if err := addColumn(s.db, s.dialect, s.table, "owner TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
 	}
 	if s.dialect == "postgres" {
 		return nil
 	}
 	return normalizeSQLiteTimes(s.db, s.table, "received_at", "updated_at")
+}
+
+func (s *SQLInboundStore) inboundIndexStmts() []string {
+	sqlite := s.dialect == "sqlite"
+	return []string{
+		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (source, dedupe_key)",
+			query.IndexOn(sqlite, s.table+"_dedupe_idx", s.table)),
+		fmt.Sprintf("CREATE UNIQUE INDEX IF NOT EXISTS %s (source, dedupe_key) WHERE dedupe_key <> ''",
+			query.IndexOn(sqlite, s.dedupeUniqueIdxName(), s.table)),
+		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (status)",
+			query.IndexOn(sqlite, s.table+"_status_idx", s.table)),
+	}
+}
+
+// reconcileDuplicateDedupeKeys clears dedupe_key on duplicate rows from
+// pre-upgrade databases while preserving all envelope rows and keeping one
+// representative row per (source, dedupe_key) so the partial unique index can
+// be created safely.
+func (s *SQLInboundStore) reconcileDuplicateDedupeKeys() error {
+	q := fmt.Sprintf(`UPDATE %s SET dedupe_key = ''
+		WHERE dedupe_key <> ''
+		  AND id NOT IN (
+		    SELECT MIN(id) FROM %s WHERE dedupe_key <> '' GROUP BY source, dedupe_key
+		  )`, s.table, s.table)
+	_, err := s.db.Exec(q)
+	return err
 }
 
 func (s *SQLInboundStore) registerData() {
@@ -111,19 +155,117 @@ func (s *SQLInboundStore) registerData() {
 // AddEnvelope inserts e. A duplicate non-empty (source, dedupe_key) returns
 // ErrDuplicateDedupeKey.
 func (s *SQLInboundStore) AddEnvelope(ctx context.Context, e InboundEnvelope) error {
-	headers, err := encodeHeaders(e.Headers)
-	if err != nil {
-		return err
-	}
-	err = sqlbusy.Retry(ctx, func(ctx context.Context) error {
-		_, execErr := s.db.ExecContext(ctx, s.insert(), e.ID, e.Source, e.DedupeKey,
-			headers, e.Payload, e.Status, e.Attempts, e.LastError, e.ReceivedAt.UTC(), e.UpdatedAt.UTC(), e.Owner)
-		return execErr
-	})
+	err := s.insertEnvelope(ctx, e, 0)
 	if err != nil && e.DedupeKey != "" && s.isDedupeUniqueViolation(err) {
 		return ErrDuplicateDedupeKey
 	}
 	return err
+}
+
+func (s *SQLInboundStore) insertEnvelope(ctx context.Context, e InboundEnvelope, claimUntil int64) error {
+	headers, err := encodeHeaders(e.Headers)
+	if err != nil {
+		return err
+	}
+	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		_, execErr := s.db.ExecContext(ctx, s.insert(), e.ID, e.Source, e.DedupeKey,
+			headers, e.Payload, e.Status, e.Attempts, e.LastError, e.ReceivedAt.UTC(), e.UpdatedAt.UTC(), e.Owner, claimUntil)
+		return execErr
+	})
+}
+
+// ClaimEnvelope atomically reserves (e.Source, e.DedupeKey) as an in-flight
+// claim until CommitDedupeKey or ReleaseDedupeKey is called.
+func (s *SQLInboundStore) ClaimEnvelope(ctx context.Context, e InboundEnvelope) error {
+	if e.DedupeKey == "" {
+		return s.AddEnvelope(ctx, e)
+	}
+	for range 3 {
+		now := s.now()
+		nowNano := now.UnixNano()
+		if err := s.reclaimExpiredClaim(ctx, e.Source, e.DedupeKey, now, nowNano); err != nil {
+			return err
+		}
+		err := s.insertEnvelope(ctx, e, now.Add(s.ttl()).UnixNano())
+		if err == nil {
+			return nil
+		}
+		if !s.isDedupeUniqueViolation(err) {
+			return err
+		}
+		retry, cerr := s.classifyDedupeConflict(ctx, e.Source, e.DedupeKey, nowNano)
+		if !retry {
+			return cerr
+		}
+	}
+	return errDedupeInFlight
+}
+
+func (s *SQLInboundStore) reclaimExpiredClaim(ctx context.Context, source, key string, now time.Time, nowNano int64) error {
+	q := fmt.Sprintf(`UPDATE %s
+		SET dedupe_key = '', dedupe_claimed_until = 0, status = %s, last_error = 'ingest claim expired', updated_at = %s
+		WHERE source = %s AND dedupe_key = %s
+		  AND dedupe_claimed_until > 0 AND dedupe_claimed_until <= %s
+		  AND status <> %s AND status <> %s`,
+		s.table, s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4),
+		s.placeholder(5), s.placeholder(6), s.placeholder(7))
+	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, q, InboundStatusFailed, now, source, key, nowNano,
+			InboundStatusProcessing, InboundStatusProcessed)
+		return err
+	})
+}
+
+func (s *SQLInboundStore) classifyDedupeConflict(ctx context.Context, source, key string, nowNano int64) (retry bool, err error) {
+	q := fmt.Sprintf("SELECT status, dedupe_claimed_until FROM %s WHERE source = %s AND dedupe_key = %s LIMIT 1",
+		s.table, s.placeholder(1), s.placeholder(2))
+	var status string
+	var claimUntil int64
+	if err := s.db.QueryRowContext(ctx, q, source, key).Scan(&status, &claimUntil); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, nil
+		}
+		return false, err
+	}
+	if claimUntil == 0 {
+		return false, ErrDuplicateDedupeKey
+	}
+	if status == InboundStatusProcessing || status == InboundStatusProcessed {
+		_ = s.commitDedupeByKey(ctx, source, key)
+		return false, ErrDuplicateDedupeKey
+	}
+	if claimUntil <= nowNano {
+		return true, nil
+	}
+	return false, errDedupeInFlight
+}
+
+func (s *SQLInboundStore) commitDedupeByKey(ctx context.Context, source, key string) error {
+	q := fmt.Sprintf("UPDATE %s SET dedupe_claimed_until = 0 WHERE source = %s AND dedupe_key = %s",
+		s.table, s.placeholder(1), s.placeholder(2))
+	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, q, source, key)
+		return err
+	})
+}
+
+// CommitDedupeKey marks an in-flight claim as committed after Queue.Enqueue succeeds.
+func (s *SQLInboundStore) CommitDedupeKey(ctx context.Context, id string) error {
+	q := fmt.Sprintf("UPDATE %s SET dedupe_claimed_until = 0 WHERE id = %s", s.table, s.placeholder(1))
+	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, q, id)
+		return err
+	})
+}
+
+// ReleaseDedupeKey clears an uncommitted in-flight claim after Queue.Enqueue fails.
+func (s *SQLInboundStore) ReleaseDedupeKey(ctx context.Context, id string) error {
+	q := fmt.Sprintf("UPDATE %s SET dedupe_key = '', dedupe_claimed_until = 0 WHERE id = %s AND dedupe_claimed_until > 0",
+		s.table, s.placeholder(1))
+	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, q, id)
+		return err
+	})
 }
 
 func (s *SQLInboundStore) dedupeUniqueIdxName() string {
@@ -166,7 +308,7 @@ func (s *SQLInboundStore) UpdateEnvelope(ctx context.Context, e InboundEnvelope)
 	if err != nil {
 		return err
 	}
-	q := s.update()
+	q := s.update(e.Status == InboundStatusProcessed)
 	args := []any{e.DedupeKey, headers, e.Status, e.LastError, e.UpdatedAt.UTC(), e.ID}
 	if e.Status != InboundStatusProcessed {
 		q += ` AND status <> ` + s.placeholder(7)
@@ -181,7 +323,8 @@ func (s *SQLInboundStore) UpdateEnvelope(ctx context.Context, e InboundEnvelope)
 // RegisterDedupeKey sets the envelope's dedupe key and nothing else; a missing
 // id matches no row.
 func (s *SQLInboundStore) RegisterDedupeKey(ctx context.Context, id, key string) error {
-	q := fmt.Sprintf("UPDATE %s SET dedupe_key = %s WHERE id = %s", s.table, s.placeholder(1), s.placeholder(2))
+	q := fmt.Sprintf("UPDATE %s SET dedupe_key = %s, dedupe_claimed_until = 0 WHERE id = %s",
+		s.table, s.placeholder(1), s.placeholder(2))
 	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
 		_, err := s.db.ExecContext(ctx, q, key, id)
 		return err
@@ -192,7 +335,7 @@ func (s *SQLInboundStore) RegisterDedupeKey(ctx context.Context, id, key string)
 // in SQL; false for a missing or processed one.
 func (s *SQLInboundStore) MarkEnvelopeProcessing(ctx context.Context, id string) (bool, error) {
 	q := fmt.Sprintf(
-		"UPDATE %s SET status = %s, attempts = attempts + 1, last_error = '', updated_at = %s WHERE id = %s",
+		"UPDATE %s SET status = %s, attempts = attempts + 1, last_error = '', updated_at = %s, dedupe_claimed_until = 0 WHERE id = %s",
 		s.table, s.placeholder(1), s.placeholder(2), s.placeholder(3))
 	args := []any{InboundStatusProcessing, time.Now().UTC(), id}
 	q += " AND status <> " + s.placeholder(4)
@@ -246,12 +389,12 @@ func (s *SQLInboundStore) ListEnvelopes(ctx context.Context, status string, limi
 	return out, rows.Err()
 }
 
-// SeenDedupeKey reports whether a (source, key) pair already exists.
+// SeenDedupeKey reports whether a committed (source, key) pair already exists.
 func (s *SQLInboundStore) SeenDedupeKey(ctx context.Context, source, key string) (bool, error) {
 	if key == "" {
 		return false, nil
 	}
-	q := fmt.Sprintf("SELECT 1 FROM %s WHERE source = %s AND dedupe_key = %s LIMIT 1",
+	q := fmt.Sprintf("SELECT 1 FROM %s WHERE source = %s AND dedupe_key = %s AND dedupe_claimed_until = 0 LIMIT 1",
 		s.table, s.placeholder(1), s.placeholder(2))
 	var one int
 	err := s.db.QueryRowContext(ctx, q, source, key).Scan(&one)
@@ -275,19 +418,24 @@ func (s *SQLInboundStore) ReapTerminalBefore(ctx context.Context, cutoff time.Ti
 const inboundColumns = "id, source, dedupe_key, headers, payload, status, attempts, last_error, received_at, updated_at, owner"
 
 func (s *SQLInboundStore) insert() string {
-	return fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", s.table, inboundColumns, placeholderList(11, s.placeholder))
+	return fmt.Sprintf("INSERT INTO %s (%s, dedupe_claimed_until) VALUES (%s)",
+		s.table, inboundColumns, placeholderList(12, s.placeholder))
 }
 
 func (s *SQLInboundStore) selectOne() string {
 	return fmt.Sprintf("SELECT %s FROM %s WHERE id = %s", inboundColumns, s.table, s.placeholder(1))
 }
 
-func (s *SQLInboundStore) update() string {
+func (s *SQLInboundStore) update(commitDedupe bool) string {
+	commit := ""
+	if commitDedupe {
+		commit = ", dedupe_claimed_until = 0"
+	}
 	return fmt.Sprintf(`UPDATE %s SET
-		dedupe_key = COALESCE(NULLIF(CAST(%s AS TEXT), ''), dedupe_key), headers = %s, status = %s, last_error = %s, updated_at = %s
+		dedupe_key = COALESCE(NULLIF(CAST(%s AS TEXT), ''), dedupe_key), headers = %s, status = %s, last_error = %s, updated_at = %s%s
 		WHERE id = %s`,
 		s.table,
-		s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4), s.placeholder(5),
+		s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4), s.placeholder(5), commit,
 		s.placeholder(6))
 }
 

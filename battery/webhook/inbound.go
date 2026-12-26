@@ -77,12 +77,22 @@ type dedupeKeyRegistrar interface {
 	RegisterDedupeKey(ctx context.Context, id, key string) error
 }
 
+type inboundDedupeClaimer interface {
+	ClaimEnvelope(ctx context.Context, e InboundEnvelope) error
+	CommitDedupeKey(ctx context.Context, id string) error
+	ReleaseDedupeKey(ctx context.Context, id string) error
+}
+
+const defaultInboundClaimTTL = 30 * time.Second
+
 // InboundVerifier verifies an inbound request's authenticity.
 type InboundVerifier func(r *http.Request, body []byte) error
 
 // ErrDuplicateDedupeKey is returned by InboundStore.AddEnvelope when a
 // non-empty (source, dedupe_key) pair is already persisted.
 var ErrDuplicateDedupeKey = errors.New("webhook: duplicate inbound dedupe key")
+
+var errDedupeInFlight = errors.New("webhook: inbound dedupe key in flight")
 
 var errVerifyFailed = i18n.NewError(reasonVerifyFailed)
 
@@ -198,12 +208,7 @@ func serveIngestRequest(w http.ResponseWriter, r *http.Request, cfg IngestConfig
 	if !ok {
 		return
 	}
-	if perr := cfg.Store.AddEnvelope(r.Context(), env); perr != nil {
-		if errors.Is(perr, ErrDuplicateDedupeKey) {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+	if !persistInboundEnvelope(w, r, cfg, env) {
 		return
 	}
 	if cfg.Queue != nil && !enqueueInboundEnvelope(w, r, cfg, env, dedupeKey, logf) {
@@ -212,6 +217,29 @@ func serveIngestRequest(w http.ResponseWriter, r *http.Request, cfg IngestConfig
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(map[string]string{"id": env.ID})
+}
+
+func persistInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestConfig, env InboundEnvelope) bool {
+	var perr error
+	if claimer, ok := cfg.Store.(inboundDedupeClaimer); ok && cfg.Queue != nil {
+		perr = claimer.ClaimEnvelope(r.Context(), env)
+	} else {
+		perr = cfg.Store.AddEnvelope(r.Context(), env)
+	}
+	if perr == nil {
+		return true
+	}
+	if errors.Is(perr, ErrDuplicateDedupeKey) {
+		w.WriteHeader(http.StatusOK)
+		return false
+	}
+	if errors.Is(perr, errDedupeInFlight) {
+		w.Header().Set("Retry-After", "1")
+		i18n.HTTPError(w, r, http.StatusServiceUnavailable, i18n.StatusPhrase(http.StatusServiceUnavailable))
+		return false
+	}
+	i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+	return false
 }
 
 func readAndVerifyInbound(w http.ResponseWriter, r *http.Request, cfg IngestConfig, maxBody int64) ([]byte, bool) {
@@ -271,8 +299,8 @@ func buildInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestConf
 		}
 		env.Owner = owner
 	}
-	_, canReleaseDedupe := cfg.Store.(dedupeKeyRegistrar)
-	if cfg.Queue == nil || canReleaseDedupe {
+	_, canClaimDedupe := cfg.Store.(inboundDedupeClaimer)
+	if cfg.Queue == nil || canClaimDedupe {
 		env.DedupeKey = dedupeKey
 	}
 	return env, true
@@ -300,18 +328,31 @@ func enqueueInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestCo
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 		return false
 	}
-	if dedupeKey != "" && env.DedupeKey == "" {
-		registerInboundDedupeKey(ctx, cfg.Store, env, dedupeKey, logf)
-	}
+	commitOrRegisterInboundDedupe(ctx, cfg.Store, env, dedupeKey, logf)
 	return true
+}
+
+func commitOrRegisterInboundDedupe(ctx context.Context, store InboundStore, env InboundEnvelope, dedupeKey string, logf func(string, ...any)) {
+	if dedupeKey == "" {
+		return
+	}
+	if claimer, ok := store.(inboundDedupeClaimer); ok && env.DedupeKey != "" {
+		if err := claimer.CommitDedupeKey(ctx, env.ID); err != nil {
+			logf("webhook: envelope %s: committing dedupe key after enqueue failed: %v", env.ID, err)
+		}
+		return
+	}
+	if env.DedupeKey == "" {
+		registerInboundDedupeKey(ctx, store, env, dedupeKey, logf)
+	}
 }
 
 func releaseInboundDedupeKey(ctx context.Context, store InboundStore, env *InboundEnvelope, logf func(string, ...any)) {
 	if env.DedupeKey == "" {
 		return
 	}
-	if reg, ok := store.(dedupeKeyRegistrar); ok {
-		if err := reg.RegisterDedupeKey(ctx, env.ID, ""); err != nil {
+	if claimer, ok := store.(inboundDedupeClaimer); ok {
+		if err := claimer.ReleaseDedupeKey(ctx, env.ID); err != nil {
 			logf("webhook: envelope %s: releasing dedupe key after enqueue failure failed: %v", env.ID, err)
 		}
 	}
