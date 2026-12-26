@@ -163,8 +163,6 @@ func (a *App) requestBudget() time.Duration {
 	return defaultRequestTimeout
 }
 
-// longestBudget is the longest request deadline a route is enforced under,
-// the app-wide one or a route or group budget, and whether a route has none.
 func (a *App) longestBudget() (budget time.Duration, exempt bool) {
 	longest, exempt := a.router.LongestBudget()
 	return max(a.requestBudget(), longest), exempt
@@ -318,7 +316,6 @@ type App struct {
 
 	cspReports  bool
 	cspReportFn func(*http.Request, handler.CSPReport)
-	// localCAOnce mounts LocalCACertPath the first time a LocalCA TLS source loads.
 	localCAOnce sync.Once
 	tlsEnvErr   error
 	cspLog      cspLogLimit
@@ -380,8 +377,6 @@ type App struct {
 	txDialectMu  sync.Mutex
 	txDialectVal migrate.Dialect
 
-	// Opt-in subsystem hooks populated by their respective options/methods so
-	// binaries that never opt in can dead-code-eliminate those subsystems.
 	resolveA2AStoreFn        func() (any, error)
 	prepareA2AFn             func() (any, string, error)
 	attachA2AFn              func(any, string)
@@ -518,14 +513,10 @@ func (a *App) entityMountPath(table string) string {
 	return a.apiPrefix() + "/" + table
 }
 
-// entityGrouped reports an entity registered through GroupEntity, whose
-// routes mount at its group's prefix (its Version, "" for the root
-// group) and never under the API prefix.
 func (a *App) entityGrouped(e *entity.Entity) bool {
 	return e.Version != "" || a.grouped[e]
 }
 
-// entityBase is the prefix e's routes mount under.
 func (a *App) entityBase(e *entity.Entity) string {
 	if a.entityGrouped(e) {
 		return e.Version
@@ -1189,7 +1180,6 @@ func (a *App) GroupEntity(g *routegroup.RouteGroup, name string, config entity.E
 	return a
 }
 
-// entityServing is where an entity's routes and tools go; full is "" without CRUD.
 type entityServing struct {
 	router          *router.Router
 	base, rel, full string
@@ -1217,7 +1207,6 @@ func (a *App) checkEntityMount(e *entity.Entity, crudMount string) error {
 	return nil
 }
 
-// serveEntity registers e and its routes and tools.
 func (a *App) serveEntity(e *entity.Entity, endpoints []entity.Endpoint, s entityServing) error {
 	if err := a.register(e); err != nil {
 		return fmt.Errorf("failed to register %s: %w", s.what, err)
@@ -1517,8 +1506,6 @@ func (a *App) prepareIdempotency() {
 	}
 }
 
-// checkCustomChainOptions panics on an option that needs the default
-// middleware chain when WithoutDefaultMiddleware dropped it.
 func (a *App) checkCustomChainOptions() {
 	if a.noDefaults && a.translator != nil {
 		panic("framework: WithI18n is incompatible with WithoutDefaultMiddleware: " +
@@ -1707,8 +1694,6 @@ func (a *App) CrudHandler(name string) (*crud.CrudHandler, error) {
 	return a.wireCrudHandler(ent), nil
 }
 
-// wireCrudHandler builds the app's handlers for entities and views.
-// Callers set BasePath for their own mount.
 func (a *App) wireCrudHandler(ent *entity.Entity) *crud.CrudHandler {
 	name := ent.GetName()
 	ch := crud.NewCrudHandler(ent, a.DB).WithJSONCase(a.JSONCasing())
@@ -1871,8 +1856,6 @@ func (a *App) RegisterEntities(entities map[string]entity.EntityConfig) *App {
 	return a
 }
 
-// entityRouteCollision returns a diagnostic when the entity's CRUD routes
-// at mountPath would collide with a registered route, or "" when none do.
 func (a *App) entityRouteCollision(ent *entity.Entity, mountPath string) string {
 	name := ent.Config.Name
 	mountPath = strings.TrimRight(mountPath, "/")
@@ -1908,8 +1891,6 @@ func (a *App) entityRouteCollision(ent *entity.Entity, mountPath string) string 
 	return ""
 }
 
-// muxReplay is a scratch ServeMux holding the router's routes and the
-// patterns added since, each with its owner.
 type muxReplay struct {
 	mux  *http.ServeMux
 	held []heldPattern
@@ -2222,7 +2203,6 @@ func (a *App) HookRegistry(entityName string) *hook.HookRegistry {
 	return a.hooks[entityName]
 }
 
-// lookupHookRegistry is HookRegistry without the create: nil when none exists.
 func (a *App) lookupHookRegistry(entityName string) *hook.HookRegistry {
 	a.hooksMu.RLock()
 	defer a.hooksMu.RUnlock()
@@ -2334,8 +2314,6 @@ type schedulerStartStop interface {
 	Close() error
 }
 
-// startBlocker is a schedulerStartStop whose Start may run until its context
-// ends, as queue.Scheduler's does.
 type startBlocker interface {
 	StartBlocks() bool
 }
@@ -2368,9 +2346,6 @@ func (a *App) AddQueue(q schedulerStartStop) *App {
 	return a
 }
 
-// startOnGoroutine returns a start that runs q.Start on a goroutine, logging a
-// panic, and a stop that waits for it to return and then closes q. The
-// lifecycle context Start gets is cancelled before the drainers run.
 func (a *App) startOnGoroutine(q schedulerStartStop) (start func(context.Context), stop func() error) {
 	var wg sync.WaitGroup
 	start = func(ctx context.Context) {
@@ -2448,7 +2423,6 @@ func (a *App) Shutdown(ctx context.Context) error {
 	return err
 }
 
-// stop is Shutdown; began reports whether this call ran the teardown.
 func (a *App) stop(ctx context.Context) (began bool, err error) {
 	a.shutdownMu.Lock()
 	if done := a.shutdownDone; done != nil {
@@ -2710,8 +2684,6 @@ const (
 	setupWizard
 )
 
-// planSetup decides what the boot does about setup: nothing, run the steps
-// headless, or serve the interactive wizard.
 func (a *App) planSetup(ctx context.Context) (setupPlan, error) {
 	if a.setup == nil {
 		return setupNothing, nil
@@ -2794,7 +2766,6 @@ func (a *App) MountLLMMDAndDebugRoutes() (hasLLMMD bool) {
 	return hasLLMMD
 }
 
-// cspLogLimit caps the default report log: anyone can post to the sink.
 type cspLogLimit struct {
 	mu      sync.Mutex
 	window  time.Time

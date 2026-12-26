@@ -241,10 +241,10 @@ type commentCeiling struct {
 func TestCommentRatioStaysUnderCeiling(t *testing.T) {
 	root := filepath.Join("..", "..")
 	ceilings := []commentCeiling{
-		{dir: ".", codeBps: 534, testBps: 1134},
+		{dir: ".", codeBps: 530, testBps: 1134},
 		{dir: "core", codeBps: 611, testBps: 1125},
 		{dir: "core-ui", codeBps: 533, testBps: 1433},
-		{dir: "framework", codeBps: 615, testBps: 1137},
+		{dir: "framework", codeBps: 579, testBps: 1137},
 		{dir: "battery", codeBps: 542, testBps: 1045},
 		{dir: "cmd", codeBps: 272, testBps: 984},
 		{dir: "internal", codeBps: 385, testBps: 947},

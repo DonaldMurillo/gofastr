@@ -16,7 +16,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
-// liveFK is one foreign key as the database records it.
 type liveFK struct {
 	name     string
 	cols     []string
@@ -28,8 +27,6 @@ type liveFK struct {
 	refCurrent bool
 }
 
-// canonicalRefTables renames each live foreign key's columns, referenced
-// table and referenced columns to the spelling the declarations use.
 func canonicalRefTables(fks map[string][]liveFK, all map[string]*entity.Entity, dialect Dialect) {
 	names := slices.Sorted(maps.Keys(all))
 	for _, table := range slices.Sorted(maps.Keys(fks)) {
@@ -47,7 +44,6 @@ func canonicalRefTables(fks map[string][]liveFK, all map[string]*entity.Entity, 
 	}
 }
 
-// referencedEntity prefers, on SQLite, the table in child's own database.
 func referencedEntity(fk liveFK, child string, all map[string]*entity.Entity, names []string, dialect Dialect) *entity.Entity {
 	var namesake *entity.Entity
 	for _, n := range names {
@@ -85,8 +81,6 @@ func canonicalOnDelete(a string) string {
 	return a
 }
 
-// sameForeignKey reports whether a live and a declared foreign key have the
-// same referenced table, column pairs in any order, and ON DELETE action.
 func sameForeignKey(l liveFK, d declaredFK) bool {
 	if !strings.EqualFold(l.refTable, d.refTable) || len(l.cols) != len(d.cols) || len(l.refCols) != len(l.cols) {
 		return false
@@ -111,7 +105,6 @@ func describeFK(cols []string, refTable string, refCols []string) string {
 	return fmt.Sprintf("(%s) → %s(%s)", strings.Join(cols, ", "), refTable, strings.Join(refCols, ", "))
 }
 
-// readLiveForeignKeysQ returns the foreign keys each table holds.
 func readLiveForeignKeysQ(ctx context.Context, q queryer, tables []string, dialect Dialect) (map[string][]liveFK, error) {
 	out := make(map[string][]liveFK, len(tables))
 	if len(tables) == 0 {
@@ -233,8 +226,6 @@ func postgresDeleteAction(code string) string {
 	return string(entity.OnDeleteNoAction)
 }
 
-// fkDiffEnv carries what the foreign-key comparison needs beyond the one
-// table.
 type fkDiffEnv struct {
 	fks             map[string][]liveFK
 	tables          map[string]map[string]string
@@ -257,9 +248,6 @@ func entityForTable(all map[string]*entity.Entity, table string) *entity.Entity 
 	return nil
 }
 
-// foreignKeyChanges compares an existing table's live foreign keys with the
-// declared ones: constraint changes on Postgres, only whether they differ on
-// SQLite.
 func foreignKeyChanges(ent *entity.Entity, all map[string]*entity.Entity, dialect Dialect, qtable string, env *fkDiffEnv, renameNewByOld map[string]string) (changes []SchemaChange, differ bool, err error) {
 	declared, err := declaredForeignKeys(ent, all)
 	if err != nil {
@@ -302,9 +290,6 @@ func foreignKeyChanges(ent *entity.Entity, all map[string]*entity.Entity, dialec
 	return changes, true, nil
 }
 
-// liveForeignKeys lists the foreign keys of ent's table under the names its
-// columns and the tables it references will have. A key onto a table whose
-// key changes counts as the declared one, which that change re-adds.
 func liveForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, env *fkDiffEnv, declared []declaredFK, renameNewByOld map[string]string, dialect Dialect) []liveFK {
 	var live []liveFK
 	for _, fk := range lookupFKsCase(env.fks, ent.GetTable()) {
@@ -613,8 +598,6 @@ func lookupFKsCase(m map[string][]liveFK, table string) []liveFK {
 	return nil
 }
 
-// incomingFKs is what a Postgres key change needs about the foreign keys
-// onto its table.
 type incomingFKs struct {
 	children []string
 	keep     []string
@@ -622,8 +605,6 @@ type incomingFKs struct {
 	deferred []SchemaChange
 }
 
-// fkKeepKey identifies a foreign key by its child table and sorted column
-// set, as Postgres spells their names.
 func fkKeepKey(table string, cols []string) string {
 	low := make([]string, len(cols))
 	for i, c := range cols {
@@ -639,9 +620,6 @@ func fkKeepKey(table string, cols []string) string {
 
 var reFKReferenceCols = regexp.MustCompile(`(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*(?:\(([^)]*)\))?`)
 
-// recordedReferencesOnto lists, per table, the column lists of the foreign
-// keys onto table in the snapshot's CREATE TABLEs; an empty list references
-// the key.
 func recordedReferencesOnto(dialect Dialect, tableDDL map[string]string, table string) map[string][][]string {
 	out := map[string][][]string{}
 	for _, name := range slices.Sorted(maps.Keys(tableDDL)) {
@@ -668,9 +646,6 @@ func splitKeyColumns(list string) []string {
 	return cols
 }
 
-// incomingForeignKeys lists the declared foreign keys onto ent held by the
-// tables in tables, entity tables and generated pivots. extraKeep is the
-// fkKeepKey of others to detach.
 func incomingForeignKeys(ent *entity.Entity, all map[string]*entity.Entity, tables map[string]map[string]string, extraKeep []string) (incomingFKs, error) {
 	in := incomingFKs{keep: slices.Clone(extraKeep)}
 	for _, name := range slices.Sorted(maps.Keys(all)) {
@@ -719,8 +694,6 @@ func (in *incomingFKs) ofEntity(holder, ent *entity.Entity, all map[string]*enti
 		func(fk declaredFK) bool { return inCircle(holder, fk, all) })
 }
 
-// add records those of fks, held by table, that reference ent; cols are the
-// columns table holds as the relations need them.
 func (in *incomingFKs) add(holder, table string, ent *entity.Entity, cols, oldNames map[string]string, fks []declaredFK, circle func(declaredFK) bool) error {
 	qchild, err := query.SafeIdent(table)
 	if err != nil {
@@ -790,8 +763,6 @@ BEGIN
 END $$`, quoteSQLLiteral(qtable), quoteSQLLiteral(fk.refTable), quoteSQLLiteral(strings.Join(pairs, ",")))
 }
 
-// detachForeignKeysSQL renders a Postgres block that drops the foreign keys
-// children hold onto table's primary key and fails on one not in keep.
 func detachForeignKeysSQL(qtable string, children, keep []string) string {
 	regs := make([]string, len(children))
 	for i, c := range children {

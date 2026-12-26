@@ -62,7 +62,6 @@ func scrubTitleInvisibles(page string) string {
 	return before + textsafe.StripInvisible(inner) + after
 }
 
-// cutTitle splits page around the escaped text of its first <title>.
 func cutTitle(page string) (before, inner, after string, ok bool) {
 	const openTag = "<title>"
 	start := strings.Index(page, openTag)
@@ -77,8 +76,6 @@ func cutTitle(page string) (before, inner, after string, ok bool) {
 	return page[:start], page[start : start+end], page[start+end:], true
 }
 
-// suffixTitle appends " — <app name>" unless the title already ends
-// with it.
 func suffixTitle(title, appName string) string {
 	if suffix := " — " + appName; !strings.HasSuffix(title, suffix) {
 		return title + suffix
@@ -139,8 +136,6 @@ func (ds *UIHost) dispatchPage(w http.ResponseWriter, r *http.Request) {
 	ds.finishPageDocument(w, r, ds.withOutcome(ctx, res), res.HTML, path, res.Component, pageStatus(res, recorded()))
 }
 
-// redirectRegistered answers a path registered as a redirect with the 308 to
-// its target, the request's query carried over.
 func (ds *UIHost) redirectRegistered(w http.ResponseWriter, r *http.Request, path string) bool {
 	target, ok := ds.App.ResolveRedirect(path)
 	if !ok || !handler.IsSafeRelativePath(target) {
@@ -150,8 +145,6 @@ func (ds *UIHost) redirectRegistered(w http.ResponseWriter, r *http.Request, pat
 	return true
 }
 
-// answerPageMarkdown answers a page that asks for text/markdown with its
-// markdown; otherwise it notes that the answer varies with Accept.
 func (ds *UIHost) answerPageMarkdown(w http.ResponseWriter, r *http.Request) bool {
 	if !ds.negotiatesMarkdown() {
 		return false
@@ -163,8 +156,6 @@ func (ds *UIHost) answerPageMarkdown(w http.ResponseWriter, r *http.Request) boo
 	return false
 }
 
-// answerPageDecision answers a policy redirect or block; it answers nothing
-// for a page that renders.
 func answerPageDecision(w http.ResponseWriter, r *http.Request, res app.RenderResult) bool {
 	switch res.Kind {
 	case app.DecisionRedirect:
@@ -188,8 +179,6 @@ func (ds *UIHost) servePageFailure(w http.ResponseWriter, r *http.Request, path 
 	ds.serveRenderError(w, r, path, err)
 }
 
-// negotiatesMarkdown reports whether a page answers text/markdown to a
-// request that asks for it.
 func (ds *UIHost) negotiatesMarkdown() bool {
 	return ds.agentReady != nil && ds.agentReady.contentNeg && ds.llmMDPublic
 }
@@ -207,8 +196,6 @@ func routeMetaOff(ctx context.Context) bool {
 	return nf
 }
 
-// withOutcome carries what the render decided to the head: its resolvers,
-// and whether the route's own meta applies.
 func (ds *UIHost) withOutcome(ctx context.Context, res app.RenderResult) context.Context {
 	if res.NotFoundOutlet {
 		ctx = withoutRouteMeta(ctx)
@@ -218,8 +205,6 @@ func (ds *UIHost) withOutcome(ctx context.Context, res app.RenderResult) context
 
 type pageTitleKey struct{}
 
-// withPageTitle records the text of the document's <title>, for the
-// head's og:title.
 func withPageTitle(ctx context.Context, title string) context.Context {
 	return context.WithValue(ctx, pageTitleKey{}, title)
 }
@@ -314,7 +299,6 @@ func writeDocumentStream(w io.Writer, parts chromeParts, headData, confirmTpl, w
 	headOpen := strings.Index(p, "<head>")
 	headClose := strings.Index(p, "</head>")
 	if headOpen < 0 || headClose < 0 || headClose < headOpen {
-		// Fallback to exact marker-by-marker behavior for unusual layouts.
 		if confirmTpl != "" {
 			parts.page = replaceChromeMarker(parts.page, "</body>", confirmTpl+"</body>", "confirm dialog")
 		}
@@ -329,7 +313,6 @@ func writeDocumentStream(w io.Writer, parts chromeParts, headData, confirmTpl, w
 		_, _ = io.WriteString(w, out)
 		return
 	}
-	// Fast single-pass stream: zero full-document copies, zero 61 KiB CSS builder copies.
 	headOpenEnd := headOpen + len("<head>")
 	_, _ = io.WriteString(w, p[:headOpenEnd])
 	_, _ = io.WriteString(w, parts.headOpenInsert)
@@ -482,9 +465,6 @@ func (ds *UIHost) injectChrome(ctx context.Context, page, pagePath, sessionID, p
 	return ds.injectChromeModeFor(ctx, page, pagePath, sessionID, presenceTopic, true, nil)
 }
 
-// screenHeadHTML is the head a client navigation swaps: the page's own
-// tags plus the site description and site social tags it does not set.
-// The site's social tags are the typed options', then WithHeadHTML's.
 func (ds *UIHost) screenHeadHTML(ctx context.Context, pagePath string, comp component.Component) string {
 	head, own := scanDescriptions(ds.screenOwnHead(ctx, pagePath, comp), 1)
 	_, host := ds.hostHead()
@@ -525,9 +505,6 @@ func (ds *UIHost) screenOwnHead(ctx context.Context, pagePath string, comp compo
 	return strings.Join(parts, "\n")
 }
 
-// ownHeadHTML is the HeadHTML of a screen, scrubbed, without the social
-// tags its typed ones already set, nor a second description. A raw
-// og:image:alt stays beside a typed og:image: both are the page's.
 func ownHeadHTML(src component.Component, typed []string, described bool) string {
 	s, ok := src.(SEOScreen)
 	if !ok {
@@ -544,7 +521,6 @@ func ownHeadHTML(src component.Component, typed []string, described bool) string
 	return strings.TrimSpace(rest + "\n" + strings.Join(social, "\n"))
 }
 
-// seoTags renders the head tags of a page's typed SEO values.
 func seoTags(resolved SEO) []string {
 	var parts []string
 	if resolved.Description != "" {

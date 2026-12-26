@@ -17,7 +17,6 @@ import (
 
 type readHooksKey struct{}
 
-// realRequestKey carries the request being served down to child read hooks.
 type realRequestKey struct{}
 
 func withRealRequest(ctx context.Context, r *http.Request) context.Context {
@@ -37,8 +36,6 @@ func WithRequest(ctx context.Context, r *http.Request) context.Context {
 	return context.WithValue(ctx, servedRequestKey{}, r)
 }
 
-// requestFrom is the request being served, or a synthetic GET carrying
-// hookCtx(ctx).
 func (ch *CrudHandler) requestFrom(ctx context.Context) *http.Request {
 	if r, ok := ctx.Value(realRequestKey{}).(*http.Request); ok && r != nil {
 		return r
@@ -62,7 +59,6 @@ func readHooksEnabled(ctx context.Context) bool {
 	return v
 }
 
-// hookCtx is ctx without the read-hook opt-in or a Reader's mark.
 func hookCtx(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, readHooksKey{}, false)
 	if inScopedReader(ctx) {
@@ -83,8 +79,6 @@ func (ch *CrudHandler) ReadHooksRestrict(ctx context.Context, id string) bool {
 	return err != nil || len(clauses) > 0
 }
 
-// runBeforeList runs BeforeList for an in-process read under WithReadHooks
-// and returns the clauses its hooks appended.
 func (ch *CrudHandler) runBeforeList(ctx context.Context, r *http.Request) ([]hook.WhereClause, error) {
 	if ch.Hooks == nil || !readHooksEnabled(ctx) {
 		return nil, nil
@@ -96,7 +90,6 @@ func (ch *CrudHandler) runBeforeList(ctx context.Context, r *http.Request) ([]ho
 	return payload.Where, nil
 }
 
-// runBeforeGet is runBeforeList for a by-id read: the BeforeGet chain.
 func (ch *CrudHandler) runBeforeGet(ctx context.Context, r *http.Request, id string) ([]hook.WhereClause, error) {
 	if ch.Hooks == nil || !readHooksEnabled(ctx) {
 		return nil, nil
@@ -108,14 +101,10 @@ func (ch *CrudHandler) runBeforeGet(ctx context.Context, r *http.Request, id str
 	return payload.Where, nil
 }
 
-// childBeforeScopes runs target's own BeforeList, and for a to-one relation
-// BeforeGet, for a read reaching its rows through rel, and returns the
-// clauses they appended.
 func (ch *CrudHandler) childBeforeScopes(ctx context.Context, target *entity.Entity, rel entity.Relation) ([]hook.WhereClause, error) {
 	return ch.childBeforeScopesFor(ctx, target, rel, "")
 }
 
-// childBeforeScopesFor is childBeforeScopes with the id a to-one BeforeGet sees.
 func (ch *CrudHandler) childBeforeScopesFor(ctx context.Context, target *entity.Entity, rel entity.Relation, id string) ([]hook.WhereClause, error) {
 	if ch.ChildHooks == nil || target == nil {
 		return nil, nil
@@ -144,8 +133,6 @@ func (ch *CrudHandler) childBeforeScopesFor(ctx context.Context, target *entity.
 	return where, nil
 }
 
-// childHookError is a child entity's Before hook refusing a read reached
-// through a relation.
 type childHookError struct {
 	rel, chain string
 	err        error
@@ -157,7 +144,6 @@ func (e *childHookError) Error() string {
 
 func (e *childHookError) Unwrap() error { return e.err }
 
-// childHookRegistry is ChildHooks(name), with a panic returned as an error.
 func (ch *CrudHandler) childHookRegistry(name string) (reg *hook.HookRegistry, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -167,7 +153,6 @@ func (ch *CrudHandler) childHookRegistry(name string) (reg *hook.HookRegistry, e
 	return ch.ChildHooks(name), nil
 }
 
-// applyChildBeforeHooks sets node.HookScopes and node.PivotHookScopes.
 func (ch *CrudHandler) applyChildBeforeHooks(ctx context.Context, node *IncludeNode) error {
 	if node == nil || !readHooksEnabled(ctx) {
 		return nil
@@ -192,8 +177,6 @@ func pivotHookScope(pivot *entity.Entity, through string, clauses []hook.WhereCl
 	return hookScopeSubquery(through, through, pivot.KeyColumns(), clauses)
 }
 
-// hookScopeSubquery renders Before-hook clauses as
-// "qualifier.key IN (SELECT key FROM table WHERE ...)", numbered from $1.
 func hookScopeSubquery(qualifier, table string, key []string, clauses []hook.WhereClause) (string, []any) {
 	if len(clauses) == 0 {
 		return "", nil
@@ -217,7 +200,6 @@ func hookScopeSubquery(qualifier, table string, key []string, clauses []hook.Whe
 	return left + " IN (" + sub + ")", args
 }
 
-// runAfterGet masks an in-process result and runs AfterGet over it.
 func (ch *CrudHandler) runAfterGet(ctx context.Context, r *http.Request, id string, result map[string]any) (map[string]any, error) {
 	if !readHooksEnabled(ctx) || result == nil {
 		return result, nil
@@ -233,7 +215,6 @@ func (ch *CrudHandler) runAfterGet(ctx context.Context, r *http.Request, id stri
 	return payload.Result, nil
 }
 
-// identityOnly reduces a write response to its primary key.
 func (ch *CrudHandler) identityOnly(result map[string]any) map[string]any {
 	out := map[string]any{}
 	for _, c := range ch.keyCols() {
@@ -245,8 +226,6 @@ func (ch *CrudHandler) identityOnly(result map[string]any) map[string]any {
 	return out
 }
 
-// hookRequest is r without the read-hook opt-in on its context, and for a
-// placeholder the request that WithRequest named.
 func hookRequest(r *http.Request) *http.Request {
 	if r == nil {
 		return nil
@@ -287,14 +266,10 @@ func (ch *CrudHandler) runAfterList(ctx context.Context, r *http.Request, result
 	return payload.Results, nil
 }
 
-// applyChildReadHooks runs each included relation's own masks and read
-// hooks over the rows attached to rows, after key conversion, recursively.
 func (ch *CrudHandler) applyChildReadHooks(ctx context.Context, nodes []*IncludeNode, rows []map[string]any) error {
 	return ch.applyChildReadHooksUnder(ctx, nodes, rows, ch.convertKey)
 }
 
-// applyChildReadHooksUnder is applyChildReadHooks over rows whose keys
-// convert with keyOf.
 func (ch *CrudHandler) applyChildReadHooksUnder(ctx context.Context, nodes []*IncludeNode, rows []map[string]any, keyOf func(string) string) error {
 	if !readHooksEnabled(ctx) || len(nodes) == 0 || len(rows) == 0 {
 		return nil
@@ -381,7 +356,6 @@ func mergeHookRelations(nodes []*IncludeNode) []*IncludeNode {
 	return merged
 }
 
-// attachedRows collects the rows attached under key across rows, each map once.
 func attachedRows(rows []map[string]any, key string) []map[string]any {
 	seen := map[uintptr]bool{}
 	var out []map[string]any
@@ -415,8 +389,6 @@ func attachedRows(rows []map[string]any, key string) []map[string]any {
 	return out
 }
 
-// runResponseHooks masks a deep copy of a write's response and runs the
-// cascade children's read hooks and the entity's AfterGet over it.
 func (ch *CrudHandler) runResponseHooks(r *http.Request, result map[string]any) (map[string]any, error) {
 	parentHooks := ch.Hooks != nil && len(ch.Hooks.HooksFor(hook.AfterGet)) > 0
 	if result == nil || (!parentHooks && !ch.hasMasks() && !ch.hasCascadeAttachments(result)) {
@@ -438,8 +410,6 @@ func (ch *CrudHandler) runResponseHooks(r *http.Request, result map[string]any) 
 	return payload.Result, nil
 }
 
-// reattachHookResults folds a child AfterList hook's output back into the
-// attached rows by primary key.
 func reattachHookResults(relation string, pkKeys []string, original, returned []map[string]any) error {
 	pkKey := strings.Join(pkKeys, ", ")
 	if len(returned) != len(original) {
@@ -527,8 +497,6 @@ func reattachHookResults(relation string, pkKeys []string, original, returned []
 	return nil
 }
 
-// foldHookRow copies a replacement row's contents into the map the parents
-// reference.
 func foldHookRow(relation string, i int, row, want map[string]any) error {
 	if want == nil {
 		return fmt.Errorf("include %s: read hook nil'd row %d", relation, i)
@@ -559,8 +527,6 @@ func (ch *CrudHandler) hasCascadeAttachments(result map[string]any) bool {
 	return false
 }
 
-// applyCascadeChildReadHooks runs each cascade-written child's masks and
-// read hooks over a write response under WithReadHooks.
 func (ch *CrudHandler) applyCascadeChildReadHooks(ctx context.Context, result map[string]any) error {
 	if !readHooksEnabled(ctx) || len(result) == 0 || ch.Entity == nil {
 		return nil
@@ -573,8 +539,6 @@ func (ch *CrudHandler) applyCascadeChildReadHooks(ctx context.Context, result ma
 	return ch.applyChildReadHooks(ctx, nodes, rows)
 }
 
-// cascadeNodes is the include tree of the cascade relations attached to rows,
-// at every depth written.
 func (ch *CrudHandler) cascadeNodes(ent *entity.Entity, keyOf func(string) string, rows []map[string]any) []*IncludeNode {
 	var nodes []*IncludeNode
 	for _, rel := range ent.Config.Relations {
