@@ -68,7 +68,7 @@ few lines, and link the PR or the docs page for the rest.
   with an error when `ctx` carries no owner instead of reading or mutating
   across all owners. Wrap `ctx` with `owner.AllowCrossOwner(ctx)` in background
   jobs or admin Go callers when cross-owner access is intended. See
-  [Row-level filtering, OpenAPI & in-process reads](framework/docs/content/access-control.md#row-level-filtering-openapi--in-process-reads)
+  [Row-level filtering, OpenAPI & in-process reads](framework/docs/content/access-control.md#row-level-filtering-openapi-in-process-reads)
   (PR #1279).
 
 ### Fixed
