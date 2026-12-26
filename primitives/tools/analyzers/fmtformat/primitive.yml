@@ -4,7 +4,7 @@ code:
   - internal/analyzers/fmtformat/
 invariants:
   - id: fires-on-encoder-output-in-a-format
-    rule: A fmt call in a non-test file is reported when its format argument is encoder output, a concatenation holding it, a local or strings.Builder it was assigned or written into, a fmt result formatting it, or a call to a same-package helper whose returns are tainted.
+    rule: A fmt call in a non-test file is reported when its format argument is encoder output, a concatenation holding it, a local or strings.Builder it was assigned or written into, a fmt result formatting it, or a call to a same-package helper, or of a function literal on the spot, whose returns are tainted.
     enforced_by:
       - test: internal/analyzers/fmtformat.TestFmtFormat
   - id: local-patterns-and-doubling-are-quiet

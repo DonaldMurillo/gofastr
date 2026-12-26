@@ -314,7 +314,14 @@ func resolveRelativeToDir(dir, p string) string {
 	}
 	target := p
 	if dir != "" {
-		target = filepath.Join(dir, p)
+		target = dir + string(filepath.Separator) + p
+	}
+	return absUncleaned(target)
+}
+
+func absUncleaned(target string) string {
+	if filepath.IsAbs(target) {
+		return target
 	}
 	abs, err := filepath.Abs(target)
 	if err != nil {
@@ -359,9 +366,7 @@ func runGoCommand(ctx context.Context, dir string, args ...string) (string, erro
 	cmd.WaitDelay = goCommandWaitDelay
 	base := resolveRelativeToDir(dir, goTmpBase(ctx, dir))
 	if tmpDir, err := os.MkdirTemp(base, "primitives-go-*"); err == nil {
-		if abs, err := filepath.Abs(tmpDir); err == nil {
-			tmpDir = abs
-		}
+		tmpDir = absUncleaned(tmpDir)
 		// RemoveAll runs after ownGoGroup's release kills the group so a
 		// SIGKILL'd go command never leaves go-build* directories behind.
 		defer os.RemoveAll(tmpDir)
