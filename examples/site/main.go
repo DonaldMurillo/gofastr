@@ -214,7 +214,7 @@ func setupServer() *framework.App {
 			// doc as a raw-markdown link, grouped by the /docs/ reading
 			// intents; /llms-full.txt is the whole corpus in one file.
 			Sections:           llmsSections(),
-			FullText:           llmsFullText(),
+			FullTextFunc:       llmsFullText,
 			AllowAIBots:        &allowAIBots,
 			ContentNegotiation: &markdownNeg,
 			ContentSignals:     "ai-train=no, search=yes, ai-input=yes",
@@ -961,11 +961,18 @@ func registerScreens(site *app.App, search *sitesearch.Battery, presence *Presen
 
 	group.Screen(groupScreen("/components/", &ComponentsIndexScreen{}), nil)
 	for _, entry := range componentCatalog {
-		showcase := &ComponentShowcaseScreen{Entry: entry}
-		detail := groupScreen("/components/"+entry.Slug, showcase).
+		e := entry
+		showcase := &ComponentShowcaseScreen{Entry: e}
+		detail := groupScreen("/components/"+e.Slug, showcase).
 			Fill(out.Crumbs, app.NewContextComponent(showcase.crumbs))
-		if guide := componentGuides[entry.Slug]; guide.published() && !guide.Wide {
-			detail.Fill(out.Rail, app.NewStaticComponent(guide.outline(entry.Slug, entry.Name)))
+		if guide := componentGuides[e.Slug]; guide.published() && !guide.Wide {
+			g := guide
+			detail.Fill(out.Rail, app.NewContextComponent(func(ctx context.Context) render.HTML {
+				if sitesearch.Indexing(ctx) {
+					return ""
+				}
+				return g.outline(e.Slug, e.Name)
+			}))
 		}
 		group.Screen(detail, nil)
 	}
@@ -978,7 +985,12 @@ func registerScreens(site *app.App, search *sitesearch.Battery, presence *Presen
 		prim := &HeadlessPrimitiveScreen{Spec: spec}
 		detail := groupScreen(headlessPath(spec.Name), prim).
 			Fill(hOut.Crumbs, app.NewContextComponent(prim.crumbs)).
-			Fill(hOut.Rail, app.NewStaticComponent(prim.outline()))
+			Fill(hOut.Rail, app.NewContextComponent(func(ctx context.Context) render.HTML {
+				if sitesearch.Indexing(ctx) {
+					return ""
+				}
+				return prim.outline()
+			}))
 		hGroup.Screen(detail, nil)
 	}
 	site.Router.ScreenGroup(hGroup)

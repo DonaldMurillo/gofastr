@@ -2,7 +2,7 @@ package main
 
 import (
 	"path"
-	"regexp"
+
 	"strings"
 )
 
@@ -18,10 +18,10 @@ import (
 // scheme, a root path, a bare anchor) is left as written.
 
 // docHref matches an href attribute as core/markdown writes it.
-var docHref = regexp.MustCompile(`href="([^"]*)"`)
+var docHref = lazyRegexp{expr: `href="([^"]*)"`}
 
 // docSibling is a sibling doc's file name: the corpus's slug spelling.
-var docSibling = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.md$`)
+var docSibling = lazyRegexp{expr: `^[a-z0-9][a-z0-9-]*\.md$`}
 
 const (
 	docsContentDir = "framework/docs/content"
