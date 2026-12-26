@@ -129,11 +129,13 @@ Send the returned version back with the form or JSON body and a valid CSRF submi
 {"version":"<Version from GET>","mode":"custom","actions":["builds:read","builds:start"]}
 ```
 
-Use `"mode":"all"` or `"mode":"revoke"` without an actions list to select every eligible action or withdraw all. A forbidden or unknown selection returns 400. A stale version returns 409. Reload and review the current selection before resubmitting.
+Use `"mode":"all"` or `"mode":"revoke"` without an actions list to select every eligible action or withdraw all. A forbidden or unknown selection returns 400. The JSON parser also rejects duplicate keys, case variants of the same key, unknown fields and trailing values. A stale version returns 409. Reload and review the current selection before resubmitting.
 
 ## Audit boundary
 
 Changes and audit events commit together. SQLite stores the company, agent, owner, generation, target, actor, decision, time and before/after selection for changes. Activity pages show the latest 50 entries, newest first (`TestHistoryBound`). The company view includes policy changes and the effects on individual agents. The owner sees only the current relationship. Checks on resolved principals record allowed and denied decisions. A failed audit write prevents approval.
+
+`App.ExportData` includes the private `agent_allow` and `agent_events` tables. Protect these backups as authorization data. `App.EraseUserData` deletes the user's approvals and replaces matching owner and actor IDs in the history with `[erased]`. The company policy and the decisions themselves remain. Keep agent and resource IDs opaque and handle any personal data in the host directory separately.
 
 For a sensitive database write, call `Check` inside `App.InTx` or a transactional CRUD hook on the same SQLite database. Use the context from the callback. The decision and operation share that transaction. A rollback also removes the audit row, so record failed or rolled-back operations separately if you need a durable record of attempts. Only pass contexts with transactions on the configured database.
 

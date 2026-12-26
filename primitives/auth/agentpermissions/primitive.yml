@@ -29,3 +29,11 @@ invariants:
       - test: battery/agentpermissions.TestAdminPolicyAndActivity
       - test: battery/agentpermissions.TestAgentRecordTab
       - test: battery/agentpermissions.TestTwoFactorRecheckedAcrossAdmin
+  - id: permissions-follow-user-data
+    rule: Export includes permissions and history. Erasing a user deletes their approvals and anonymizes their owner and actor identifiers without deleting the company's policy or the audit trail.
+    enforced_by:
+      - test: battery/agentpermissions.TestExportAndErasePermissions
+  - id: choices-are-unambiguous
+    rule: Permission submissions reject duplicate JSON keys, case variants of the same key, unknown fields and trailing values.
+    enforced_by:
+      - test: battery/agentpermissions.TestStrictChoiceJSON

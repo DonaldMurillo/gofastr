@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"mime"
 	"net/http"
 	"regexp"
@@ -14,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
@@ -110,31 +110,43 @@ func (p *Plugin) session(next http.Handler) http.Handler {
 
 func readChoice(w http.ResponseWriter, r *http.Request) (Choice, error) {
 	var c Choice
-	r.Body = http.MaxBytesReader(w, r.Body, 16384)
-	typ, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)
+	typ := r.Header.Get("Content-Type")
+	if handler.IsJSONContentType(typ) {
+		if err := handler.DecodeStrict(r.Body, &c); err != nil {
+			return c, err
+		}
+		return c, nil
+	}
+	if media, _, err := mime.ParseMediaType(typ); err != nil || media != "application/x-www-form-urlencoded" {
+		return c, unsupported
+	}
+	if err := r.ParseForm(); err != nil {
+		return c, err
+	}
+	if len(r.PostForm["version"]) != 1 || len(r.PostForm["mode"]) != 1 {
 		return c, invalid
 	}
-	switch typ {
-	case "application/json":
-		dec := json.NewDecoder(r.Body)
-		dec.DisallowUnknownFields()
-		if dec.Decode(&c) != nil || dec.Decode(new(json.RawMessage)) != io.EOF {
-			return c, invalid
-		}
-	case "application/x-www-form-urlencoded":
-		if r.ParseForm() != nil || len(r.PostForm["version"]) != 1 || len(r.PostForm["mode"]) != 1 {
-			return c, invalid
-		}
-		mode := r.PostForm.Get("mode")
-		if !textsafe.Storable(mode) {
-			return c, invalid
-		}
-		c = Choice{Version: r.PostForm.Get("version"), Mode: mode, Actions: r.PostForm["actions"]}
-	default:
+	mode := r.PostForm.Get("mode")
+	if !textsafe.Storable(mode) {
 		return c, invalid
 	}
+	c = Choice{Version: r.PostForm.Get("version"), Mode: mode, Actions: r.PostForm["actions"]}
 	return c, nil
+}
+
+var unsupported = errors.New("unsupported permission media type")
+
+func choiceError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case bodylimit.TooLarge(err):
+		status, phrase := bodylimit.TooLargeRefusal()
+		i18n.HTTPError(w, r, status, phrase)
+	case errors.Is(err, unsupported):
+		i18n.HTTPError(w, r, http.StatusUnsupportedMediaType, i18n.StatusPhrase(http.StatusUnsupportedMediaType))
+	default:
+		i18n.HTTPError(w, r, http.StatusBadRequest, invalidChoice)
+	}
 }
 
 type screen struct {
@@ -149,7 +161,7 @@ func (p *Plugin) page(w http.ResponseWriter, r *http.Request, id string, activit
 	if r.Method == http.MethodPost {
 		c, err := readChoice(w, r)
 		if err != nil {
-			i18n.HTTPError(w, r, http.StatusBadRequest, invalidChoice)
+			choiceError(w, r, err)
 			return
 		}
 		choice = &c
