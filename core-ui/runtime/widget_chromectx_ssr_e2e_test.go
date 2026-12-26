@@ -134,9 +134,9 @@ func startSSRChromeCtxServer(t *testing.T) *ssrCtxServer {
 // produce two distinct chromes, and the ctx-less inline must never be
 // served for either.
 func TestWidgetChromeCtx_SSRInlinedDeepLinkOpensPerCtx(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := startSSRChromeCtxServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second), chromedptest.Reusable())
 
 	var mark string
 	mounted := `window.__gofastr && window.__gofastr._widgets && !!window.__gofastr._widgets['user-edit']`

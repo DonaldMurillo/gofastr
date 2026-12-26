@@ -12,6 +12,7 @@ import (
 // A save that comes back to the page it was on, under any query, leaves the
 // reader where they were. One that goes to another page starts at its top.
 func TestSPAFormBackToItsPageKeepsTheReadersPlace(t *testing.T) {
+	chromedptest.Parallel(t)
 	for name, c := range map[string]struct {
 		back string
 		want float64
@@ -25,7 +26,7 @@ func TestSPAFormBackToItsPageKeepsTheReadersPlace(t *testing.T) {
 <form id="f" action="/submit" method="POST" data-cui-spa><button id="go" type="submit">Save</button></form>
 <div style="height:3000px"></div>`,
 				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, c.back, http.StatusSeeOther) }), nil)
-			ctx := chromedptest.Context(t)
+			ctx := chromedptest.Context(t, chromedptest.Reusable())
 			chromedptest.MustDo(t, ctx,
 				chromedp.Navigate(url+"/"),
 				chromedp.Poll[chromedp.Void](`typeof __gofastr.loadModule === 'function'`),

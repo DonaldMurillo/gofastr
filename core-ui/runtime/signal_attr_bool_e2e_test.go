@@ -17,7 +17,7 @@ import (
 // which stops following the attribute once the reader has typed or
 // clicked. aria-* keeps its "false" text: there it is a value.
 func TestSignalAttrFalseRemovesBoolean(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestSignalAttrFalseRemovesBoolean(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var off, on map[string]any
 	read := `(() => {
   const $ = (id) => document.getElementById(id);

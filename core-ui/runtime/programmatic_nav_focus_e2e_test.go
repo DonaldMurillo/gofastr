@@ -19,6 +19,7 @@ import (
 // after a mouse click, a ring after a keyboard activation. Both
 // navigators (plain core and the outlet envelope module) are covered.
 func TestProgrammaticNavigationLeavesFocusRingToBrowser(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, plain := range []bool{true, false} {
 		name := "outlet"
 		if plain {
@@ -33,7 +34,7 @@ func TestProgrammaticNavigationLeavesFocusRingToBrowser(t *testing.T) {
 // key shows it.
 func programmaticNavFocusRing(t *testing.T, plain bool) {
 	r := newDoubleClickRig(t, false, plain)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "mouse leg",
 		chromedp.Navigate(r.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),

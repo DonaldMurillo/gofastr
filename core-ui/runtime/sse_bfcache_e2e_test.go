@@ -21,7 +21,7 @@ import (
 // navigations starve the tab, the server here observes exactly that:
 // its stream handler never unblocks.
 func TestSSEClosesStreamOnHardNav(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var active atomic.Int32
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -74,7 +74,7 @@ func TestSSEClosesStreamOnHardNav(t *testing.T) {
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),

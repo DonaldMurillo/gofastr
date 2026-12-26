@@ -77,3 +77,18 @@ func TestTextControlsFloorAt16pxOnTouch(t *testing.T) {
 		}
 	}
 }
+
+func TestSmallButtonOwnsTouchTarget(t *testing.T) {
+	t.Parallel()
+	css := staticCSS("button.css")
+	coarse := regexp.MustCompile(`@media \(pointer: coarse\)\s*\{\s*\.fui-button--small\s*\{([^}]*)\}`)
+	body := coarse.FindStringSubmatch(css)
+	for _, axis := range []string{"block", "inline"} {
+		if body == nil || !strings.Contains(body[1], "min-"+axis+"-size: var(--spacing-touch-target, 44px)") {
+			t.Errorf("small buttons need a minimum touch size on the %s axis, including icon buttons", axis)
+		}
+	}
+	if strings.Contains(staticCSS("dataTable.css"), ".fui-button--small") {
+		t.Error("DataTable must leave small button sizing to Button")
+	}
+}

@@ -41,9 +41,9 @@ const refuseAnswer = `new Response('{"error":"validation failed","fields":{"emai
 // fix the failure arm skipped the page check the success arm makes and
 // replayed the native submit with /b's unsaved edit.
 func TestFailedRPCLoadSkipsTheNativeReplay(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := commitSite(t, commitForm("plain"), true, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	const spyReplay = `window.__replays = []; HTMLFormElement.prototype.requestSubmit = function () { window.__replays.push(new FormData(this).get('email')); }`
 	var replays string
 	var cold bool
@@ -92,7 +92,7 @@ const acceptConfirm = `document.querySelector('body > dialog [data-cui-confirm-p
 // after the answer: the dialog opened on /b and its accept posted /b's
 // unsaved edit.
 func TestConfirmStaysOnItsPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, c := range confirmCarriers {
 		t.Run(c.name+" load", func(t *testing.T) { confirmDuringLoad(t, c.form+confirmTemplate, c.click) })
 		t.Run(c.name+" open", func(t *testing.T) { confirmWhileOpen(t, c.form+confirmTemplate, c.click) })
@@ -101,7 +101,7 @@ func TestConfirmStaysOnItsPage(t *testing.T) {
 
 func confirmDuringLoad(t *testing.T, form, click string) {
 	srv := commitSite(t, form, true, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var shown bool
 	var bodies string
 	if err := chromedp.Do(ctx,
@@ -131,7 +131,7 @@ func confirmDuringLoad(t *testing.T, form, click string) {
 
 func confirmWhileOpen(t *testing.T, form, click string) {
 	srv := commitSite(t, form, true, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var bodies string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
@@ -161,7 +161,7 @@ func confirmWhileOpen(t *testing.T, form, click string) {
 // double click and /a's refusal, its page gone, reported nothing: no
 // POST and no result for /b.
 func TestNextPageSaveIsNotADoubleClick(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, kind := range []string{"rpc", "plain"} {
 		t.Run(kind, func(t *testing.T) { nextPageSaveSent(t, kind) })
 	}
@@ -169,7 +169,7 @@ func TestNextPageSaveIsNotADoubleClick(t *testing.T) {
 
 func nextPageSaveSent(t *testing.T, kind string) {
 	srv := commitSite(t, commitForm(kind), true, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var sent int
 	var results string
 	if err := chromedp.Do(ctx,
@@ -205,7 +205,7 @@ func nextPageSaveSent(t *testing.T, kind string) {
 // every success stopped checking the form, so the removed form still
 // navigated or opened its widget.
 func TestSuccessEffectsSkipARemovedForm(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct{ name, attrs, module, spy string }{
 		{"navigate after the toast", `data-cui-rpc-success-toast="Saved" data-cui-rpc-navigate="/b"`, "headless-feedback",
 			`const G = window.__gofastr, nav = G.navigate; window.__did = []; G.navigate = function (p, o) { window.__did.push(p); return nav.call(this, p, o); }`},
@@ -219,7 +219,7 @@ func TestSuccessEffectsSkipARemovedForm(t *testing.T) {
 func removedFormSkipsEffect(t *testing.T, attrs, module, spy string) {
 	form := strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`, `data-cui-rpc-method="POST" `+attrs, 1)
 	srv := commitSite(t, form, false, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var did string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
@@ -244,12 +244,12 @@ func removedFormSkipsEffect(t *testing.T, attrs, module, spy string) {
 // answers with a redirect, and the page reads the whole answer before it
 // follows. The reader moves to /b meanwhile and stays there.
 func TestRedirectReadOnAnotherPageStaysThere(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := commitSite(t, commitForm("plain"), true, false)
 	const redirected = `Object.defineProperties(new Response('<p>saved</p>'), { redirected: { value: true }, url: { value: location.origin + '/a?saved=1' } })`
 	for name, moves := range map[string]bool{"moved": true, "stayed": false} {
 		t.Run(name, func(t *testing.T) {
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			chromedptest.MustDo(t, ctx,
 				chromedp.Navigate(srv.URL+"/a"),
 				chromedp.WaitVisible(chromedp.ID(`save`)),
