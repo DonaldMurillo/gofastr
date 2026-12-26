@@ -315,6 +315,22 @@ func runS1AndEscalation(ctx context.Context, cfg RunConfig, pass *contracts.Pass
 		graph.Escalations = remEsc
 		graph.Traces = append(graph.Traces, llmTrace)
 	}
+	graph.AuditFindings = preferLocatedFindings(graph.AuditFindings)
+}
+
+// The neural prompt describes the whole file. A matching local diagnosis
+// already gives every affected line, so keep those locations only.
+func preferLocatedFindings(findings []CodeFinding) []CodeFinding {
+	type fileRule struct{ slot, rule string }
+	located := map[fileRule]bool{}
+	for _, f := range findings {
+		if f.Stage == StageCalibratedS1 && f.Line > 1 && strings.HasPrefix(f.SymbolSlot, "$FILE") {
+			located[fileRule{f.SymbolSlot, f.RuleID}] = true
+		}
+	}
+	return slices.DeleteFunc(findings, func(f CodeFinding) bool {
+		return (f.Stage == StageNeuralGGUF || f.Stage == StageBYOLLM) && f.Line == 1 && located[fileRule{f.SymbolSlot, f.RuleID}]
+	})
 }
 
 func findingDedupKey(f CodeFinding) string {

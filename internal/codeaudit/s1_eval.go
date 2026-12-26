@@ -202,10 +202,17 @@ func evaluateCodeLocalS1(p *contracts.Pass, mask *CodeMask, usage analyzers.Usag
 
 func evalDeterministicSQL(p *contracts.Pass, mask *CodeMask, hasTenant bool) []CodeFinding {
 	var out []CodeFinding
-	if hasTenant {
-		out = append(out, evalUnscopedTenantQueries(p, mask, nil)...)
+	for _, slot := range sortedMapKeys(mask.Files) {
+		rel := mask.Files[slot]
+		af, ok := p.AST(rel)
+		if !ok {
+			continue
+		}
+		body, _ := p.Source(rel)
+		for _, hit := range fileSQLSignals(af, string(body), hasTenant) {
+			out = appendSQLFindings(out, mask, slot, hit, p.Position(hit.pos).Line)
+		}
 	}
-	out = append(out, evalInterpolatedSQL(p, mask, nil)...)
 	return out
 }
 
@@ -329,111 +336,35 @@ func densestHTMLFileSlot(p *contracts.Pass, mask *CodeMask, settledSlots map[str
 	return bestSlot, bestScore
 }
 
-func evalUnscopedTenantQueries(p *contracts.Pass, mask *CodeMask, settledSlots map[string]bool) []CodeFinding {
-	var findings []CodeFinding
-	for slot, rel := range mask.Files {
-		if settledSlots[slot] {
-			continue
-		}
-		af, ok := p.AST(rel)
-		if !ok {
-			continue
-		}
-		body, ok := p.Source(rel)
-		if !ok {
-			continue
-		}
-		lowFile := strings.ToLower(string(body))
-		if strings.Contains(lowFile, "applytenantfilter") || strings.Contains(lowFile, "allowcrosstenant") {
-			continue
-		}
-		unscopedSQL := findUnscopedTenantSelect(af)
-		if unscopedSQL == "" {
-			continue
-		}
+func appendSQLFindings(findings []CodeFinding, mask *CodeMask, slot string, hit sqlCallSignal, line int) []CodeFinding {
+	if hit.unscoped != "" && !strings.HasPrefix(hit.method, "Exec") {
 		dec := ParsedCodeDecision{
 			Tag:     "HYGIENE",
 			Slot:    slot,
 			RuleID:  "code.s1.unscoped_tenant_query",
-			Reason:  fmt.Sprintf("Direct SQL SELECT (%q) in a multi-tenant app has no tenant_id filter or tenant.ApplyTenantFilter", unscopedSQL),
+			Reason:  fmt.Sprintf("Direct SQL SELECT (%q) in a multi-tenant app has no tenant_id filter or tenant.ApplyTenantFilter", hit.unscoped),
 			FixHint: "Use the entity's typed repository (auto-scoped by tenant) or call tenant.ApplyTenantFilter / filter explicitly by tenant.GetTenantID(ctx).",
 		}
 		if f, _, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, 0.86); err == nil && f != nil {
+			f.Line = line
 			findings = append(findings, *f)
 		}
 	}
-	return findings
-}
-
-func findUnscopedTenantSelect(af *ast.File) string {
-	unscopedSQL := ""
-	ast.Inspect(af, func(n ast.Node) bool {
-		if unscopedSQL != "" {
-			return false
-		}
-		call, name, ok := sqlExecOrQueryCall(n)
-		if !ok || strings.HasPrefix(name, "Exec") {
-			return true
-		}
-		for _, arg := range call.Args {
-			if sqlStr := isUnscopedTenantSelectArg(arg); sqlStr != "" {
-				unscopedSQL = sqlStr
-				return false
-			}
-		}
-		return true
-	})
-	return unscopedSQL
-}
-
-func evalInterpolatedSQL(p *contracts.Pass, mask *CodeMask, settledSlots map[string]bool) []CodeFinding {
-	var findings []CodeFinding
-	for slot, rel := range mask.Files {
-		if settledSlots[slot] {
-			continue
-		}
-		af, ok := p.AST(rel)
-		if !ok {
-			continue
-		}
-		interpolated := findInterpolatedSQLCall(af)
-		if interpolated == "" {
-			continue
-		}
+	if hit.interpolated {
 		dec := ParsedCodeDecision{
 			Tag:     "HYGIENE",
 			Slot:    slot,
 			RuleID:  "code.s1.raw_sql_interpolation",
-			Reason:  fmt.Sprintf("Direct %s call builds a SQL statement via string concatenation or fmt.Sprintf", interpolated),
+			Reason:  fmt.Sprintf("Direct %s call builds a SQL statement via string concatenation or fmt.Sprintf", hit.method),
 			FixHint: "Use parameterized placeholders (?, $1) or the entity's typed repository (app.Reader) to prevent SQL injection.",
 		}
 		if f, _, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, 0.94); err == nil && f != nil {
+			f.Line = line
 			f.RecipeID = "raw-sql-hygiene"
 			findings = append(findings, *f)
 		}
 	}
 	return findings
-}
-
-func findInterpolatedSQLCall(af *ast.File) string {
-	interpolated := ""
-	ast.Inspect(af, func(n ast.Node) bool {
-		if interpolated != "" {
-			return false
-		}
-		call, name, ok := sqlExecOrQueryCall(n)
-		if !ok {
-			return true
-		}
-		for _, arg := range call.Args {
-			if isInterpolatedSQL(arg) {
-				interpolated = name
-				return false
-			}
-		}
-		return true
-	})
-	return interpolated
 }
 
 func isInterpolatedSQL(expr ast.Expr) bool {

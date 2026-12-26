@@ -422,3 +422,46 @@ func TestDefaultAuditThresholds(t *testing.T) {
 		t.Fatalf("controls_fold_ratio=0.42 should trigger %s under default 0.42 threshold; got=%+v", uiaudit.RuleFilterChromeBloat, got)
 	}
 }
+
+func checkCustomPromptPayload(t *testing.T, r *http.Request) {
+	t.Helper()
+	var req json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		t.Error(err)
+		return
+	}
+	body := string(req)
+	for _, bad := range []string{"PROBE:", "ESCALATE:", "horizontal_overflow", "audit-output-v1"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("custom request included %q", bad)
+		}
+	}
+	for _, want := range []string{"rule=custom.clarity", "PASS:", "ISSUE:", "$NODE0", "Check clarity", "image/png"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("custom request missing %q", want)
+		}
+	}
+}
+
+func TestCustomPromptProviderInstructions(t *testing.T) {
+	for _, provider := range []string{"openai", "anthropic"} {
+		t.Run(provider, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				checkCustomPromptPayload(t, r)
+				const reply = "ISSUE: rule=custom.clarity node=$NODE0 severity=low reason=unclear"
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"choices": []any{map[string]any{"message": map[string]string{"content": reply}}},
+					"content": []any{map[string]string{"type": "text", "text": reply}},
+				})
+			}))
+			defer srv.Close()
+			cfg := uiaudit.LLMConfig{Provider: provider, Endpoint: srv.URL, Model: "mock", IncludeImage: true}
+			rs := &uiaudit.RuleSetConfig{Rules: []uiaudit.DeclarativeRule{{ID: "custom.clarity", Prompt: "Check clarity", Severity: "low"}}}
+			snap := &uiaudit.PageSnapshot{Context: uiaudit.PageContext{Path: "/"}, Nodes: []uiaudit.LayoutNode{{Kind: "button", Tag: "button", Selector: "button.buy"}}, ScreenshotPNG: []byte("fixture")}
+			n := uiaudit.EvaluateSnapshot(context.Background(), snap, nil, uiaudit.RunConfig{RuleSet: rs, DisableS1: true, DisableTaste: true, BYOLLM: uiaudit.NewBYOLLMAuditor(cfg)})
+			if len(n.Findings) != 1 || n.Findings[0].Selector != "button.buy" {
+				t.Fatalf("unexpected findings: %+v", n.Findings)
+			}
+		})
+	}
+}

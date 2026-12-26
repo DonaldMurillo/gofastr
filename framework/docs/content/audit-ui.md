@@ -104,6 +104,12 @@ ui_audit:
       prompt: "Flag if the recommended tier does not visually stand out."  # Tier 2 BYO-LLM only; skipped offline
 ```
 
+For each matching `prompt` rule the provider receives a separate request. It
+can return `PASS:` or a single `ISSUE:` with that rule's exact ID and a
+provided node slot or `none`. The auditor rejects a different rule ID or
+an unknown slot. Custom providers implement `AuditCustomRule` to handle
+these requests separately from built-in layout checks.
+
 Supported declarative assertions (`assert:`): `must_exist`, `forbid`,
 `min_count`, `max_count`, `above_fold`, `max_y_px`, `min_width_px`,
 `max_height_px`, `max_lines`, `min_font_px`, `min_touch_target_px`, and
@@ -132,7 +138,9 @@ in reports without failing CI exit codes unless `taste_blocking: true` is set):
   or `--taste-profile <preset|file>` (`--no-taste` disables taste scoring).
 - **Tier 1a pure-Go Bradley-Terry preference scorer & trainer**: an embedded
   ~5 KB pairwise preference model (`<1 ms`) with a 5-fold bootstrap ensemble for
-  uncertainty `ESCALATE`. Teams can calibrate local weights in pure Go:
+  uncertainty `ESCALATE`. If the page has no usable surface samples, scoring
+  and training use the bundled mean separation (0.08). A measured zero
+  stays zero. Teams can calibrate local weights in pure Go:
 
 ```bash
 gofastr audit taste profile --list
@@ -156,6 +164,10 @@ runs the **optional best-practices and recipe-nudge lane** (exit 0 by default) o
 same shared `framework/contracts` AST engine plus a Tier 1 zero-download Local S1 semantic
 evaluator for borderline route/tenant/UI-kit cases (and optional Tier 2 BYO-LLM escalation
 on `ESCALATE` items).
+
+The local SQL checks report each affected source line. A file-level model
+response for the same rule leaves those call locations intact, so a file
+with several matching calls on different lines shows each line once.
 
 ### Move any rule cleanly between `audit code` (advisory) and `verify` (error)
 

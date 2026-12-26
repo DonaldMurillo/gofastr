@@ -486,3 +486,39 @@ func wire(app *framework.App, authMgr *auth.Manager, r *router.Router) {
 		t.Fatalf("baselined GOFASTR1906 must not produce S1 escalations, got %+v", g.Escalations)
 	}
 }
+
+func TestSQLFindingLocations(t *testing.T) {
+	dir := writeAppTree(t, map[string]string{"queries.go": `package main
+import "database/sql"
+import "github.com/DonaldMurillo/gofastr/framework"
+func wire(app *framework.App, db *sql.DB, table string) {
+	app.Entity("notes", framework.EntityConfig{Scope:&framework.ScopeConfig{MultiTenant:true}})
+	db.Query("SELECT id FROM notes")
+	db.Query("SELECT id FROM " + table)
+	db.Query("SELECT id FROM notes WHERE tenant_id=?", 1)
+	db.QueryRow("SELECT title FROM notes")
+	db.Exec("UPDATE " + table + " SET title = ?", "test")
+}
+`})
+	for _, aud := range []NeuralCodeAuditor{
+		nil,
+		&stubNeuralAuditor{name: "gguf", reply: "PASS: batch clean"},
+		&stubNeuralAuditor{name: "gguf", reply: "HYGIENE: slot=$FILE0 rule=code.s1.raw_sql_interpolation reason=file signal"},
+	} {
+		g, err := Run(context.Background(), RunConfig{Root: dir, NeuralAuditor: aud})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string][]int{}
+		for _, f := range g.AuditFindings {
+			if f.File == "queries.go" {
+				got[f.RuleID] = append(got[f.RuleID], f.Line)
+			}
+		}
+		for id, want := range map[string][]int{"code.s1.unscoped_tenant_query": {6, 9}, "code.s1.raw_sql_interpolation": {7, 10}} {
+			if !slices.Equal(got[id], want) {
+				t.Errorf("%T: %s lines = %v, want %v", aud, id, got[id], want)
+			}
+		}
+	}
+}

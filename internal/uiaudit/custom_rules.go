@@ -1016,15 +1016,20 @@ func makeCustomFinding(r DeclarativeRule, snap *PageSnapshot, hash, selector, su
 	}
 }
 
+type customPromptAuditor interface {
+	AuditCustomRule(context.Context, DeclarativeRule, string, *PageSnapshot) (NeuralAuditResult, error)
+}
+
 func evaluateCustomPromptRules(ctx context.Context, rules []DeclarativeRule, snap *PageSnapshot, mask *NodeMask, basePrompt string, byo NeuralAuditor) ([]AuditFinding, []AuditTrace) {
 	var findings []AuditFinding
 	var traces []AuditTrace
 	hash := snap.LayoutHash()
+	provider, _ := byo.(customPromptAuditor)
 	for _, r := range rules {
 		if r.Prompt == "" || !r.matchesScope(snap.Context.Path, snap.Viewport.Name, snap.Scheme) {
 			continue
 		}
-		finding, trace := evaluateSinglePromptRule(ctx, r, snap, mask, basePrompt, hash, byo)
+		finding, trace := evaluateSinglePromptRule(ctx, r, snap, mask, basePrompt, hash, provider)
 		traces = append(traces, trace)
 		if finding != nil {
 			findings = append(findings, *finding)
@@ -1033,7 +1038,7 @@ func evaluateCustomPromptRules(ctx context.Context, rules []DeclarativeRule, sna
 	return findings, traces
 }
 
-func evaluateSinglePromptRule(ctx context.Context, r DeclarativeRule, snap *PageSnapshot, mask *NodeMask, basePrompt, hash string, byo NeuralAuditor) (*AuditFinding, AuditTrace) {
+func evaluateSinglePromptRule(ctx context.Context, r DeclarativeRule, snap *PageSnapshot, mask *NodeMask, basePrompt, hash string, byo customPromptAuditor) (*AuditFinding, AuditTrace) {
 	if byo == nil {
 		return nil, AuditTrace{
 			Stage:    StageCustomRule,
@@ -1043,11 +1048,7 @@ func evaluateSinglePromptRule(ctx context.Context, r DeclarativeRule, snap *Page
 		}
 	}
 	t0 := time.Now()
-	customPrompt := fmt.Sprintf(
-		"Evaluate this project-specific UI rule (%s): %s\nReply ONLY with:\n  PASS: <short reason>\nor\n  ISSUE:\n  rule=%s node=<$NODEk|none> severity=%s reason=<short reason>\n\n%s",
-		r.ID, r.Prompt, r.ID, r.Severity, basePrompt,
-	)
-	res, err := byo.AuditLayout(ctx, customPrompt, snap)
+	res, err := byo.AuditCustomRule(ctx, r, basePrompt, snap)
 	if err != nil {
 		return nil, AuditTrace{
 			Stage:     StageBYOLLM,

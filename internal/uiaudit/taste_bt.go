@@ -59,7 +59,7 @@ func ExtractTasteFeatures(tv *TasteVector) []float64 {
 	hwd := defaultIfFalse(hasHeadingWeightDelta(tv), tv.HeadingWeightDelta, 200)
 	prose := defaultIfNonPositive(tv.MaxProseCharsPerLine, 65)
 	ws := defaultIfFalse(tv.HasPixelTelemetry && !tv.FoldPixelsMasked, tv.WhitespaceRatioAboveFold, 0.48)
-	minSep := defaultIfFalse(tv.HasDOMTelemetry, tv.MinEffectiveSurfaceSep, 0.08)
+	minSep := defaultIfFalse(tv.HasDOMTelemetry && tv.HasSurfaceSamples, tv.MinEffectiveSurfaceSep, 0.08)
 	gini := defaultIfFalse(tv.HasPixelTelemetry, tv.SobelEdgeGini, 0.28)
 
 	return []float64{

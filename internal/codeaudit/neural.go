@@ -179,24 +179,44 @@ func sortedMapKeys[V any](m map[string]V) []string {
 }
 
 func inspectFileSQLSignal(af *ast.File, src string, hasTenant bool) string {
+	signal := "none"
+	for _, hit := range fileSQLSignals(af, src, hasTenant) {
+		if hit.interpolated {
+			return "interpolated"
+		}
+		signal = "unscoped_tenant_select"
+	}
+	return signal
+}
+
+type sqlCallSignal struct {
+	pos          token.Pos
+	method       string
+	interpolated bool
+	unscoped     string
+}
+
+func fileSQLSignals(af *ast.File, src string, hasTenant bool) []sqlCallSignal {
 	lowFile := strings.ToLower(src)
 	checkTenant := hasTenant && !strings.Contains(lowFile, "applytenantfilter") && !strings.Contains(lowFile, "allowcrosstenant")
-	signal := "none"
-	ast.Inspect(af, func(n ast.Node) bool {
-		if signal == "interpolated" {
-			return false
-		}
-		call, _, ok := sqlExecOrQueryCall(n)
+	var hits []sqlCallSignal
+	for n := range ast.Preorder(af) {
+		call, name, ok := sqlExecOrQueryCall(n)
 		if !ok {
-			return true
+			continue
 		}
-		if next := sqlArgsSignal(call.Args, checkTenant); next != "" {
-			signal = next
-			return next != "interpolated"
+		hit := sqlCallSignal{pos: call.Pos(), method: name}
+		for _, arg := range call.Args {
+			hit.interpolated = hit.interpolated || isInterpolatedSQL(arg)
+			if checkTenant && hit.unscoped == "" {
+				hit.unscoped = isUnscopedTenantSelectArg(arg)
+			}
 		}
-		return true
-	})
-	return signal
+		if hit.interpolated || hit.unscoped != "" {
+			hits = append(hits, hit)
+		}
+	}
+	return hits
 }
 
 func sqlExecOrQueryCall(n ast.Node) (*ast.CallExpr, string, bool) {
@@ -214,19 +234,6 @@ func sqlExecOrQueryCall(n ast.Node) (*ast.CallExpr, string, bool) {
 	default:
 		return nil, "", false
 	}
-}
-
-func sqlArgsSignal(args []ast.Expr, checkTenant bool) string {
-	signal := ""
-	for _, arg := range args {
-		if isInterpolatedSQL(arg) {
-			return "interpolated"
-		}
-		if checkTenant && isUnscopedTenantSelectArg(arg) != "" {
-			signal = "unscoped_tenant_select"
-		}
-	}
-	return signal
 }
 
 func isUnscopedTenantSelectArg(arg ast.Expr) string {
