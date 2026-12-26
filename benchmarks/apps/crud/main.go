@@ -22,21 +22,16 @@ func main() {
 	db.SetMaxOpenConns(1)
 
 	app := framework.NewApp(framework.WithDB(db))
-	posts := framework.Define("posts", framework.EntityConfig{
+	//gofastr:allow(GOFASTR1702) benchmark app intentionally serves anonymous CRUD on an in-memory SQLite table
+	app.Entity("posts", framework.EntityConfig{
 		Table: "posts",
 		Fields: []schema.Field{
 			{Name: "title", Type: schema.String, Required: true},
 			{Name: "body", Type: schema.Text},
 			{Name: "status", Type: schema.String, Default: "draft"},
 		},
+		Exposure: &framework.ExposureConfig{Public: true},
 	})
-	if err := app.Registry.Register(posts); err != nil {
-		log.Fatal(err)
-	}
-	if err := framework.AutoMigrate(db, app.Registry); err != nil {
-		log.Fatal(err)
-	}
-	framework.RegisterCrudRoutes(app.Router(), framework.NewCrudHandler(posts, db), "/posts")
 
 	// No manual /healthz: App.Start auto-mounts GET /healthz
 	// (framework/health.go registerHealthEndpoints), and a second

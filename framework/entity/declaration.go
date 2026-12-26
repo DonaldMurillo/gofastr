@@ -24,6 +24,7 @@ type EntityDeclaration struct {
 	Pagination   *PaginationDeclaration `json:"pagination,omitempty"`
 	Exposure     *ExposureDeclaration   `json:"exposure,omitempty"`
 	SearchFields []string               `json:"search_fields,omitempty"`
+	StrictInput  bool                   `json:"strict_input,omitempty"`
 	Timestamps   *bool                  `json:"timestamps,omitempty"`
 	Indices      []Index                `json:"indices,omitempty"`
 	Properties   map[string]any         `json:"properties,omitempty"`
@@ -302,6 +303,7 @@ func (d EntityDeclaration) Config() (EntityConfig, error) {
 		Pagination:   pagination,
 		Exposure:     exposure,
 		SearchFields: slices.Clone(d.SearchFields),
+		StrictInput:  d.StrictInput,
 		Timestamps:   d.Timestamps,
 		Indices:      copyIndices(d.Indices),
 		Properties:   d.Properties,

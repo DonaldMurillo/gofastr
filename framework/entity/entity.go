@@ -60,6 +60,10 @@ type EntityConfig struct {
 	// LenientFilters stops List from refusing unknown filter keys with 400. Default false (strict).
 	LenientFilters bool
 
+	// StrictInput refuses unknown write-body fields and malformed pagination
+	// parameters (?page=, ?limit=, ?per_page=, ?offset=) with 400. Default false.
+	StrictInput bool
+
 	// AllowedFilterParams lists non-column query keys strict filter parsing skips,
 	// such as a param a BeforeList hook reads.
 	AllowedFilterParams []string

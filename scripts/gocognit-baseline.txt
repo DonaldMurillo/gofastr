@@ -501,7 +501,6 @@
 20 battery/webhook/webhookapi/webhookapi_test.go TestOperationsApplyTheRouteRules
 21 battery/webhook/webhookapi/webhookapi_test.go TestSelfServiceLifecycle
 52 battery/webhook/zero_due_test.go TestZeroAttemptIsDue
-21 benchmarks/apps/registration_test.go TestBenchRejectsInvalidEntities
 24 cmd/affected/main.go (*testReadSet).parse
 18 cmd/affected/main.go closure
 19 cmd/affected/main.go format
@@ -1652,7 +1651,6 @@
 22 framework/crud/event_hidden_owner_security_test.go TestCreateRoutesStampHookOwner
 19 framework/crud/event_stamp.go (*CrudHandler).stampRow
 17 framework/crud/field_roundtrip_test.go TestTypedCreateKeepsDigitColumn
-20 framework/crud/fieldcache.go buildFieldSnapshot
 24 framework/crud/form_values_test.go TestBlankFormValuesDropOrNil
 17 framework/crud/hidden_row_write_security_test.go TestHiddenRowBatchWritesFailLikeMissing
 20 framework/crud/hidden_row_write_security_test.go TestHiddenRowRecordWritesAnswer404
