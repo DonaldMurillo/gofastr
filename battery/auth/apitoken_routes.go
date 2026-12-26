@@ -63,11 +63,6 @@ func (p *TokensPlugin) requireSessionUserID(w http.ResponseWriter, r *http.Reque
 	if rejectInProcessAccountOperation(w, r) {
 		return "", false
 	}
-	u := GetCurrentUser(r.Context())
-	if u == nil {
-		writeAuthError(w, r, http.StatusUnauthorized, handler.ReasonAuthenticationRequired)
-		return "", false
-	}
 	if _, tokenAuth := TokenScopes(r.Context()); tokenAuth {
 		writeAuthError(w, r, http.StatusUnauthorized, reasonTokensNeedSession)
 		return "", false
@@ -76,35 +71,19 @@ func (p *TokensPlugin) requireSessionUserID(w http.ResponseWriter, r *http.Reque
 		writeAuthError(w, r, http.StatusUnauthorized, reasonTokensNeedSessionEmbed)
 		return "", false
 	}
-	if p.mgr != nil {
-		on, err := p.mgr.twoFactorEnabled(r.Context(), u.GetID())
-		if err != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reason2faLookupFailed)
-			return "", false
-		}
-		if on {
-			mine, verified := false, false
-			for _, sess := range p.mgr.requestSessions(r) {
-				if sess.UserID != u.GetID() {
-					continue
-				}
-				mine = true
-				if !sess.PendingTwoFactor && sess.TwoFactorVerified {
-					verified = true
-					break
-				}
-			}
-			if !mine {
-				writeAuthError(w, r, http.StatusUnauthorized, reasonTokensNeedSession)
-				return "", false
-			}
-			if !verified {
-				writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
-				return "", false
-			}
-		}
+	if p.mgr == nil {
+		writeAuthError(w, r, http.StatusUnauthorized, reasonTokensNeedSession)
+		return "", false
 	}
-	return u.GetID(), true
+	sess, err := p.mgr.requestSession(r, false)
+	if err != nil {
+		writeAuthError(w, r, http.StatusUnauthorized, reasonTokensNeedSession)
+		return "", false
+	}
+	if !p.mgr.requireSessionUser(w, r, sess.UserID) || !p.mgr.requireTwoFASession(w, r, sess) {
+		return "", false
+	}
+	return sess.UserID, true
 }
 
 func sessionStillHolds(ctx context.Context) bool {

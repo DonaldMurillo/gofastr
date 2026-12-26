@@ -180,7 +180,7 @@ func (g *accountsAssuranceRig) login(t *testing.T) string {
 	return mintedSession(w)
 }
 
-func (g *accountsAssuranceRig) enrollTwoFA(t *testing.T, session string) {
+func (g *accountsAssuranceRig) enrollTwoFA(t *testing.T, session string) string {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/enroll", nil)
 	req.AddCookie(&http.Cookie{Name: "session_id", Value: session})
@@ -196,6 +196,7 @@ func (g *accountsAssuranceRig) enrollTwoFA(t *testing.T, session string) {
 	if vw.Code != http.StatusOK {
 		t.Fatalf("2fa verify: %d %s", vw.Code, vw.Body.String())
 	}
+	return steppedUpSessionCookie(t, vw, "session_id", session)
 }
 
 // Property: GET /auth/accounts and DELETE /auth/unlink/{provider} require an
@@ -205,7 +206,7 @@ func TestAccountsRequireTwoFAAndSession(t *testing.T) {
 	g := newAccountsAssuranceRig(t)
 	early := g.login(t)
 	owner := g.login(t)
-	g.enrollTwoFA(t, owner)
+	owner = g.enrollTwoFA(t, owner)
 	pending := g.login(t)
 	plainTok, _, err := IssueToken(context.Background(), g.tokens, TokenSpec{
 		Name: "read-only", OwnerKind: OwnerKindUser, OwnerID: g.user.GetID(), Scopes: []string{"posts:read"},
