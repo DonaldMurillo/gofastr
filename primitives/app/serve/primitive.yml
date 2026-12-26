@@ -11,6 +11,10 @@ code:
   - framework/localrun_app.go
   - framework/export.go
   - framework/main.go
+  - internal/lazyre/lazyre.go
+  - internal/memtrim/caches.go
+  - internal/memtrim/memtrim_linux.go
+  - internal/memtrim/memtrim_other.go
 docs:
   - framework/docs/content/application-hosts.md
   - framework/docs/content/deploy.md

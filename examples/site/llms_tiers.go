@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -51,15 +52,20 @@ func llmsSections() []uihost.LLMsTxtSection {
 }
 
 func llmsFullText() string {
+	var b strings.Builder
+	writeLLMsFullText(&b)
+	return b.String()
+}
+
+func writeLLMsFullText(w io.Writer) {
 	topics, err := docs.List()
 	if err != nil {
-		return ""
+		return
 	}
-	var b strings.Builder
-	b.WriteString("# GoFastr: full documentation\n\n")
-	b.WriteString("> All " + strconv.Itoa(len(topics)-1) + " embedded framework docs in one file. ")
-	b.WriteString("The index tier is llms.txt; each doc is also served alone at the docs/<name>.md path named before it.\n")
-	served := map[string]bool{}
+	_, _ = io.WriteString(w, "# GoFastr: full documentation\n\n")
+	_, _ = io.WriteString(w, "> All "+strconv.Itoa(len(topics)-1)+" embedded framework docs in one file. ")
+	_, _ = io.WriteString(w, "The index tier is llms.txt; each doc is also served alone at the docs/<name>.md path named before it.\n")
+	served := make(map[string]bool, len(topics))
 	for _, t := range topics {
 		served[t.Name] = t.Name != "README"
 	}
@@ -71,27 +77,47 @@ func llmsFullText() string {
 		if err != nil {
 			continue
 		}
-		b.WriteString("\n\n---\n\n<!-- /docs/" + t.Name + ".md -->\n\n")
-		b.Write(rewriteOutsideFences(body, func(seg []byte) []byte {
+		_, _ = io.WriteString(w, "\n\n---\n\n<!-- /docs/"+t.Name+".md -->\n\n")
+		_, _ = w.Write(rewriteOutsideFences(body, func(seg []byte) []byte {
 			return rewriteRootRelativeLinks(siblingLinksUnderDocs(repoRelativeLinksToGitHubRaw(seg), served), "", "./")
 		}))
 	}
-	return b.String()
 }
 
 var siblingDocLink = regexp.MustCompile(`\]\(([a-z0-9][a-z0-9-]*)\.md(#[^)\s]*)?\)`)
 
 func siblingLinksUnderDocs(md []byte, served map[string]bool) []byte {
-	return siblingDocLink.ReplaceAllFunc(md, func(m []byte) []byte {
-		sub := siblingDocLink.FindSubmatch(m)
-		if !served[string(sub[1])] {
-			return m
+	matches := siblingDocLink.FindAllSubmatchIndex(md, -1)
+	if len(matches) == 0 {
+		return md
+	}
+	out := make([]byte, 0, len(md)+len(matches)*5)
+	last := 0
+	for _, m := range matches {
+		out = append(out, md[last:m[0]]...)
+		name := string(md[m[2]:m[3]])
+		if served[name] {
+			out = append(out, "](docs/"...)
+			out = append(out, md[m[2]:m[3]]...)
+			out = append(out, ".md"...)
+			if m[4] >= 0 {
+				out = append(out, md[m[4]:m[5]]...)
+			}
+			out = append(out, ')')
+		} else {
+			out = append(out, md[m[0]:m[1]]...)
 		}
-		return []byte("](docs/" + string(sub[1]) + ".md" + string(sub[2]) + ")")
-	})
+		last = m[1]
+	}
+	return append(out, md[last:]...)
 }
 
 func registerDocMarkdownRoutes(r *router.Router) {
+	r.Get("/llms-full.txt", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		writeLLMsFullText(w)
+	}))
 	topics, err := docs.List()
 	if err != nil {
 		return
@@ -153,16 +179,31 @@ func (e *llmsExport) ExportFiles(ctx context.Context) (map[string][]byte, error)
 var rootRelativeLink = regexp.MustCompile(`\]\((/[^)\s]*)\)`)
 
 func rewriteRootRelativeLinks(md []byte, prefix, rootDest string) []byte {
-	return rootRelativeLink.ReplaceAllFunc(md, func(m []byte) []byte {
-		dest := string(rootRelativeLink.FindSubmatch(m)[1])
-		if strings.HasPrefix(dest, "//") {
-			return m
+	matches := rootRelativeLink.FindAllSubmatchIndex(md, -1)
+	if len(matches) == 0 {
+		return md
+	}
+	out := make([]byte, 0, len(md)+len(matches)*len(prefix))
+	last := 0
+	for _, m := range matches {
+		out = append(out, md[last:m[0]]...)
+		dest := md[m[2]:m[3]]
+		switch {
+		case bytes.HasPrefix(dest, []byte("//")):
+			out = append(out, md[m[0]:m[1]]...)
+		case len(dest) == 1 && dest[0] == '/':
+			out = append(out, "]("...)
+			out = append(out, rootDest...)
+			out = append(out, ')')
+		default:
+			out = append(out, "]("...)
+			out = append(out, prefix...)
+			out = append(out, dest[1:]...)
+			out = append(out, ')')
 		}
-		if dest == "/" {
-			return []byte("](" + rootDest + ")")
-		}
-		return []byte("](" + prefix + dest[1:] + ")")
-	})
+		last = m[1]
+	}
+	return append(out, md[last:]...)
 }
 
 func exportedDocMarkdown(md []byte) []byte {
@@ -178,13 +219,24 @@ func repoRelativeLinksToGitHub(md []byte) []byte {
 }
 
 func repoRelativeLinksToGitHubRaw(md []byte) []byte {
-	return repoRelativeLink.ReplaceAllFunc(md, func(m []byte) []byte {
-		href := string(repoRelativeLink.FindSubmatch(m)[1])
-		if to, ok := siteDocHref(href); ok {
-			return []byte("](" + to + ")")
+	matches := repoRelativeLink.FindAllSubmatchIndex(md, -1)
+	if len(matches) == 0 {
+		return md
+	}
+	out := make([]byte, 0, len(md)+len(matches)*32)
+	last := 0
+	for _, m := range matches {
+		out = append(out, md[last:m[0]]...)
+		if to, ok := siteDocHref(string(md[m[2]:m[3]])); ok {
+			out = append(out, "]("...)
+			out = append(out, to...)
+			out = append(out, ')')
+		} else {
+			out = append(out, md[m[0]:m[1]]...)
 		}
-		return m
-	})
+		last = m[1]
+	}
+	return append(out, md[last:]...)
 }
 
 func rewriteOutsideFences(md []byte, fn func([]byte) []byte) []byte {

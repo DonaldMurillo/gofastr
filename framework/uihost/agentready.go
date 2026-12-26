@@ -1,10 +1,13 @@
 package uihost
 
 import (
+	"bytes"
 	"cmp"
+	"compress/zlib"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"mime"
@@ -104,8 +107,27 @@ type AgentSecurityScheme map[string]any
 // WithMarkdownNegotiation, WithAgentLinkHeaders) in either order; a field
 // the bundle sets wins.
 func WithAgentReady(cfg AgentReadyConfig) Option {
-	ar := &agentReadyConfig{baseURL: cfg.BaseURL}
+	ar := buildAgentReadyConfig(cfg)
+	return func(ds *UIHost) {
+		if ar.isEmpty() {
+			return
+		}
+		cur := ds.agentReady
+		if cur == nil {
+			cur = &agentReadyConfig{}
+		}
+		mergeAgentReadyConfig(cur, ar, cfg)
+		ds.agentReady = cur
+	}
+}
 
+func buildAgentReadyConfig(cfg AgentReadyConfig) *agentReadyConfig {
+	ar := &agentReadyConfig{
+		baseURL:        cfg.BaseURL,
+		openAPI:        cfg.OpenAPIEndpoint,
+		contentSignals: cfg.ContentSignals,
+		linkHeaders:    true,
+	}
 	if cfg.Title != "" || cfg.Summary != "" || cfg.Sections != nil || cfg.WhenToUse != "" || cfg.CLI != nil {
 		ar.llms = &llmsCfg{
 			title:     cfg.Title,
@@ -115,73 +137,61 @@ func WithAgentReady(cfg AgentReadyConfig) Option {
 			cli:       cfg.CLI,
 		}
 	}
-
-	switch {
-	case cfg.AgentCard != nil:
+	if cfg.AgentCard != nil {
 		ar.card = cfg.AgentCard
-	case cfg.Title != "":
+	} else if cfg.Title != "" {
 		ar.card = &AgentCardConfig{Name: cfg.Title, Description: cfg.Summary}
 	}
-
 	if cfg.AllowAIBots != nil {
 		b := *cfg.AllowAIBots
 		ar.allowAIBots = &b
 	}
-
-	lh := true
 	if cfg.LinkHeaders != nil {
-		lh = *cfg.LinkHeaders
+		ar.linkHeaders = *cfg.LinkHeaders
 	}
-	ar.linkHeaders = lh
-
 	if cfg.ContentNegotiation != nil {
 		ar.contentNeg = *cfg.ContentNegotiation
 	}
+	ar.setFullText(cfg.FullText)
+	return ar
+}
 
-	ar.openAPI = cfg.OpenAPIEndpoint
-	ar.fullTxt = cfg.FullText
-	ar.contentSignals = cfg.ContentSignals
+func (ar *agentReadyConfig) isEmpty() bool {
+	return ar.llms == nil && ar.card == nil && ar.allowAIBots == nil &&
+		ar.baseURL == "" && !ar.contentNeg && ar.openAPI == "" &&
+		ar.contentSignals == "" && !ar.hasFullText()
+}
 
-	return func(ds *UIHost) {
-		if ar.llms == nil && ar.card == nil && ar.allowAIBots == nil &&
-			ar.baseURL == "" && !ar.contentNeg && ar.openAPI == "" && ar.contentSignals == "" &&
-			ar.fullTxt == "" {
-			return
-		}
-		cur := ds.agentReady
-		if cur == nil {
-			cur = &agentReadyConfig{}
-		}
-		if ar.baseURL != "" {
-			cur.baseURL = ar.baseURL
-		}
-		if ar.llms != nil {
-			cur.llms = mergeLLMsCfg(cur.llms, ar.llms)
-		}
-		if ar.card != nil {
-			cur.card = mergeAgentCardCfg(cur.card, ar.card)
-		}
-		if ar.allowAIBots != nil {
-			cur.allowAIBots = ar.allowAIBots
-		}
-		if cfg.LinkHeaders != nil {
-			cur.linkHeaders = *cfg.LinkHeaders
-		} else {
-			cur.linkHeaders = cur.linkHeaders || ar.linkHeaders
-		}
-		if cfg.ContentNegotiation != nil {
-			cur.contentNeg = *cfg.ContentNegotiation
-		}
-		if ar.openAPI != "" {
-			cur.openAPI = ar.openAPI
-		}
-		if ar.contentSignals != "" {
-			cur.contentSignals = ar.contentSignals
-		}
-		if ar.fullTxt != "" {
-			cur.fullTxt = ar.fullTxt
-		}
-		ds.agentReady = cur
+func mergeAgentReadyConfig(cur, ar *agentReadyConfig, cfg AgentReadyConfig) {
+	if ar.baseURL != "" {
+		cur.baseURL = ar.baseURL
+	}
+	if ar.llms != nil {
+		cur.llms = mergeLLMsCfg(cur.llms, ar.llms)
+	}
+	if ar.card != nil {
+		cur.card = mergeAgentCardCfg(cur.card, ar.card)
+	}
+	if ar.allowAIBots != nil {
+		cur.allowAIBots = ar.allowAIBots
+	}
+	if cfg.LinkHeaders != nil {
+		cur.linkHeaders = *cfg.LinkHeaders
+	} else {
+		cur.linkHeaders = cur.linkHeaders || ar.linkHeaders
+	}
+	if cfg.ContentNegotiation != nil {
+		cur.contentNeg = *cfg.ContentNegotiation
+	}
+	if ar.openAPI != "" {
+		cur.openAPI = ar.openAPI
+	}
+	if ar.contentSignals != "" {
+		cur.contentSignals = ar.contentSignals
+	}
+	if ar.hasFullText() {
+		cur.fullTxt = ar.fullTxt
+		cur.fullTxtZlib = ar.fullTxtZlib
 	}
 }
 
@@ -247,7 +257,7 @@ func WithLLMsFullTxt(content string) Option {
 		if ds.agentReady == nil {
 			ds.agentReady = &agentReadyConfig{}
 		}
-		ds.agentReady.fullTxt = content
+		ds.agentReady.setFullText(content)
 	}
 }
 
@@ -300,7 +310,34 @@ type agentReadyConfig struct {
 	openAPI        string
 	contentSignals string
 	fullTxt        string
+	fullTxtZlib    []byte
 	signing        *agentCardSigning
+}
+
+const compressFullTextThreshold = 4096
+
+func (c *agentReadyConfig) setFullText(content string) {
+	c.fullTxt = ""
+	c.fullTxtZlib = nil
+	if len(content) < compressFullTextThreshold {
+		c.fullTxt = content
+		return
+	}
+	var buf bytes.Buffer
+	zw, err := zlib.NewWriterLevel(&buf, zlib.DefaultCompression)
+	if err == nil {
+		_, werr := io.WriteString(zw, content)
+		cerr := zw.Close()
+		if werr == nil && cerr == nil && buf.Len() < len(content) {
+			c.fullTxtZlib = buf.Bytes()
+			return
+		}
+	}
+	c.fullTxt = content
+}
+
+func (c *agentReadyConfig) hasFullText() bool {
+	return c.fullTxt != "" || len(c.fullTxtZlib) > 0
 }
 
 type llmsCfg struct {
@@ -318,7 +355,7 @@ func (ds *UIHost) mountAgentReady(r *router.Router) {
 	if ds.agentReady.llms != nil {
 		r.Get("/llms.txt", http.HandlerFunc(ds.handleLLMsTxt))
 	}
-	if ds.agentReady.fullTxt != "" {
+	if ds.agentReady.hasFullText() {
 		r.Get("/llms-full.txt", http.HandlerFunc(ds.handleLLMsFullTxt))
 	}
 	if ds.agentReady.card != nil {
@@ -357,14 +394,23 @@ func (ds *UIHost) handleLLMsTxt(w http.ResponseWriter, req *http.Request) {
 }
 
 func (ds *UIHost) handleLLMsFullTxt(w http.ResponseWriter, req *http.Request) {
-	full := ds.agentReady.fullTxt
-	if full == "" {
+	if !ds.agentReady.hasFullText() {
 		http.NotFound(w, req)
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	w.Write([]byte(full))
+	if len(ds.agentReady.fullTxtZlib) > 0 {
+		zr, err := zlib.NewReader(bytes.NewReader(ds.agentReady.fullTxtZlib))
+		if err != nil {
+			i18n.HTTPError(w, req, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+			return
+		}
+		_, _ = io.Copy(w, zr)
+		_ = zr.Close()
+		return
+	}
+	w.Write([]byte(ds.agentReady.fullTxt))
 }
 
 func renderLLMsTxt(cfg *llmsCfg, ds *UIHost) string {

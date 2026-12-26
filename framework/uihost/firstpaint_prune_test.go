@@ -241,7 +241,13 @@ func TestFirstPaintSubsetOverBudgetLinks(t *testing.T) {
 }
 
 func TestFirstPaintInvalidSubset(t *testing.T) {
-	plan := &cssPrunePlan{roots: []cssRuleNode{{alwaysKeep: true, raw: "</style>"}}}
+	const raw = "</style>"
+	plan := &cssPrunePlan{
+		css:       raw,
+		rootStart: 0,
+		rootCount: 1,
+		nodes:     []cssRuleNode{{start: 0, end: uint32(len(raw)), flags: ruleAlwaysKeep}},
+	}
 	ds := &UIHost{}
 	out := ds.buildSubsetBlock(bundleBlock{prunePlan: plan, fullURL: "/full.css"}, nil)
 	if out.ok || out.tagHTML != "" || out.href != "" {

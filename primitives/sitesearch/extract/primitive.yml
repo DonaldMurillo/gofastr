@@ -2,6 +2,7 @@ primitive: sitesearch.extract
 summary: Extract, which reads a rendered page's main content into sections, skipping chrome, hidden content and pages marked noindex.
 code:
   - battery/sitesearch/extract.go
+  - internal/searchrender/searchrender.go
 docs:
   - framework/docs/content/site-search.md
 invariants:

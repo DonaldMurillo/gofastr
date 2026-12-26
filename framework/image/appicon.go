@@ -1,13 +1,25 @@
 package image
 
 import (
+	"bytes"
 	"fmt"
 	stdimage "image"
 	"image/draw"
+	"image/png"
 	"log/slog"
 )
 
 var defaultAppIconSizes = []int{32, 180, 192, 512}
+
+type singlePNGBufPool struct{ buf *png.EncoderBuffer }
+
+func (p *singlePNGBufPool) Get() *png.EncoderBuffer {
+	b := p.buf
+	p.buf = nil
+	return b
+}
+
+func (p *singlePNGBufPool) Put(b *png.EncoderBuffer) { p.buf = b }
 
 // DeriveAppIcons decodes source, applies its EXIF orientation, center-crops it
 // to a square, and encodes a PNG for each requested pixel size (defaulting to
@@ -27,16 +39,22 @@ func DeriveAppIcons(source []byte, sizes ...int) (map[int][]byte, error) {
 		return nil, err
 	}
 	sq := squareCrop(src.AutoOrient())
+	side := sq.Bounds().Dx()
+	enc := png.Encoder{BufferPool: &singlePNGBufPool{}}
 	icons := make(map[int][]byte, len(sizes))
 	for _, size := range sizes {
 		if err := sq.checkResize(size, size); err != nil {
 			return nil, fmt.Errorf("image: DeriveAppIcons size %dpx: %w", size, err)
 		}
-		b, err := sq.Resize(size, size).PNG().Bytes()
-		if err != nil {
+		target := sq.img
+		if size != side {
+			target = sq.Resize(size, size).img
+		}
+		var buf bytes.Buffer
+		if err := enc.Encode(&buf, target); err != nil {
 			return nil, fmt.Errorf("image: DeriveAppIcons encode %dpx: %w", size, err)
 		}
-		icons[size] = b
+		icons[size] = buf.Bytes()
 	}
 	return icons, nil
 }

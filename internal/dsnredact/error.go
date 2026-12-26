@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 const (
@@ -15,16 +16,22 @@ const (
 )
 
 var (
-	reURLInText     = regexp.MustCompile(`(?i)(parse )?["' ]*postgres(?:ql)?://[^\n]*`)
-	reKeywordInText = regexp.MustCompile(`missing "=" after "(?:[^"\\]|\\.)*" in connection info string`)
-	reSettingInText = regexp.MustCompile(`(?i)unrecognized configuration parameter ["' ]*postgres(?:ql)?://[^\n]*`)
+	reURLInText = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)(parse )?["' ]*postgres(?:ql)?://[^\n]*`)
+	})
+	reKeywordInText = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`missing "=" after "(?:[^"\\]|\\.)*" in connection info string`)
+	})
+	reSettingInText = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)unrecognized configuration parameter ["' ]*postgres(?:ql)?://[^\n]*`)
+	})
 )
 
 // Text is Error for an error that is only text.
 func Text(s string) string {
-	s = reSettingInText.ReplaceAllLiteralString(s, unreadableKeywords)
-	s = reKeywordInText.ReplaceAllLiteralString(s, unreadableKeywords)
-	return reURLInText.ReplaceAllStringFunc(s, func(part string) string {
+	s = reSettingInText().ReplaceAllLiteralString(s, unreadableKeywords)
+	s = reKeywordInText().ReplaceAllLiteralString(s, unreadableKeywords)
+	return reURLInText().ReplaceAllStringFunc(s, func(part string) string {
 		if strings.HasPrefix(part, "parse ") || HasSecret(strings.TrimLeft(part, `"' `)) {
 			return unreadableURL
 		}

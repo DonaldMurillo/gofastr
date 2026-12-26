@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
+	"github.com/DonaldMurillo/gofastr/internal/httpwrite"
 )
 
 const (
@@ -140,6 +141,24 @@ func (rw *countingResponseWriter) Write(b []byte) (int, error) {
 		rw.wroteHeader = true
 	}
 	n, err := rw.ResponseWriter.Write(b)
+	rw.bytes += int64(n)
+	return n, err
+}
+
+func (rw *countingResponseWriter) WriteString(s string) (int, error) {
+	if !rw.wroteHeader {
+		rw.wroteHeader = true
+	}
+	n, err := io.WriteString(rw.ResponseWriter, s)
+	rw.bytes += int64(n)
+	return n, err
+}
+
+func (rw *countingResponseWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	if !rw.wroteHeader {
+		rw.wroteHeader = true
+	}
+	n, err := httpwrite.WritePrecompressedDeflate(rw.ResponseWriter, flateBytes, rawCRC, raw)
 	rw.bytes += int64(n)
 	return n, err
 }

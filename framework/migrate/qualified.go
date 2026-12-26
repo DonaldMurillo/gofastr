@@ -9,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"sync"
 )
 
 func splitTable(table string) (schema, name string) {
@@ -145,13 +146,15 @@ func uncutKey(ent *entity.Entity, cols []string, dialect Dialect) []string {
 	return out
 }
 
-var reCreateObject = regexp.MustCompile(`(?is)^\s*CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?`)
+var reCreateObject = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?is)^\s*CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?`)
+})
 
 func inSchema(ddl, schema string) string {
 	if schema == "" {
 		return ddl
 	}
-	loc := reCreateObject.FindStringIndex(ddl)
+	loc := reCreateObject().FindStringIndex(ddl)
 	if loc == nil {
 		return ddl
 	}

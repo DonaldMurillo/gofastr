@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"reflect"
 	"runtime"
 	"sort"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	_ "github.com/DonaldMurillo/gofastr/internal/memtrim"
 )
 
 // LoadMode controls when a component's CSS is fetched by the browser.
@@ -38,6 +40,8 @@ type Entry struct {
 	unlayered bool
 
 	mu           sync.Mutex
+	lastVerTheme string
+	lastVerVal   string
 	versionCache map[string]string
 	cssCache     map[string]string
 	servedCache  map[string]string
@@ -54,7 +58,6 @@ func (e *Entry) CSSForHash(theme style.Theme, h string) string {
 	defer e.mu.Unlock()
 	if e.cssCache == nil {
 		e.cssCache = make(map[string]string, 1)
-		e.versionCache = make(map[string]string, 1)
 	}
 	if css, ok := e.cssCache[h]; ok {
 		return css
@@ -69,11 +72,16 @@ const kitLayer = "gofastr-kit"
 // CSSLayerOrder declares the cascade order used by the host and kit sheets.
 const CSSLayerOrder = "@layer gofastr-reset, " + kitLayer + ", gofastr-app;"
 
+const (
+	kitLayerOpen  = CSSLayerOrder + "\n@layer " + kitLayer + " {\n"
+	kitLayerClose = "\n}"
+)
+
 func (e *Entry) layerCSS(css string) string {
 	if e.unlayered || strings.TrimSpace(css) == "" {
 		return css
 	}
-	return CSSLayerOrder + "\n@layer " + kitLayer + " {\n" + css + "\n}"
+	return kitLayerOpen + css + kitLayerClose
 }
 
 // IsUnlayered reports whether this entry was registered without the default
@@ -87,9 +95,8 @@ func (e *Entry) ServedCSSFor(theme style.Theme) string {
 
 // ServedCSSForHash is ServedCSSFor with the theme hash supplied.
 func (e *Entry) ServedCSSForHash(theme style.Theme, h string) string {
-	css := e.CSSForHash(theme, h)
 	if !minify.Enabled() {
-		return e.layerCSS(css)
+		return e.layerCSS(e.CSSForHash(theme, h))
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -98,6 +105,10 @@ func (e *Entry) ServedCSSForHash(theme style.Theme, h string) string {
 	}
 	if out, ok := e.servedCache[h]; ok {
 		return out
+	}
+	css, ok := e.cssCache[h]
+	if !ok {
+		css = e.StyleFn(theme)
 	}
 	out := minify.CSS(e.layerCSS(css))
 	e.servedCache[h] = out
@@ -111,16 +122,46 @@ func (e *Entry) VersionFor(theme style.Theme) string {
 
 // VersionForHash is VersionFor with the theme hash supplied.
 func (e *Entry) VersionForHash(theme style.Theme, h string) string {
-	served := e.ServedCSSForHash(theme, h)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.lastVerVal != "" && e.lastVerTheme == h {
+		return e.lastVerVal
+	}
 	if v, ok := e.versionCache[h]; ok {
 		return v
 	}
-	sum := sha256.Sum256([]byte(h + "\x00" + served))
-	v := hex.EncodeToString(sum[:6])
+	served, hasServed := e.servedCache[h]
+	raw, hasRaw := e.cssCache[h]
+	v := e.computeVersionHash(theme, h, served, hasServed, raw, hasRaw)
+	if e.lastVerVal == "" || e.lastVerTheme == h {
+		e.lastVerTheme, e.lastVerVal = h, v
+		return v
+	}
+	if e.versionCache == nil {
+		e.versionCache = make(map[string]string, 1)
+	}
 	e.versionCache[h] = v
 	return v
+}
+
+func (e *Entry) computeVersionHash(theme style.Theme, h, served string, hasServed bool, raw string, hasRaw bool) string {
+	hw := sha256.New()
+	_, _ = io.WriteString(hw, h)
+	_, _ = hw.Write([]byte{0})
+	if hasServed {
+		_, _ = io.WriteString(hw, served)
+	} else {
+		if !hasRaw {
+			raw = e.StyleFn(theme)
+		}
+		if e.unlayered || strings.TrimSpace(raw) == "" {
+			_ = minify.WriteServedCSSParts(hw, raw)
+		} else {
+			_ = minify.WriteServedCSSParts(hw, kitLayerOpen, raw, kitLayerClose)
+		}
+	}
+	var sum [sha256.Size]byte
+	return hex.EncodeToString(hw.Sum(sum[:0])[:6])
 }
 
 // EvictTheme drops this entry's caches for hash.
@@ -130,13 +171,25 @@ func (e *Entry) EvictTheme(hash string) {
 	delete(e.cssCache, hash)
 	delete(e.versionCache, hash)
 	delete(e.servedCache, hash)
+	if e.lastVerVal != "" && e.lastVerTheme == hash {
+		e.lastVerTheme, e.lastVerVal = "", ""
+	}
 }
 
 // HasCachedTheme reports whether this entry holds CSS cached for hash.
 func (e *Entry) HasCachedTheme(hash string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	_, ok := e.cssCache[hash]
+	if e.lastVerVal != "" && e.lastVerTheme == hash {
+		return true
+	}
+	if _, ok := e.cssCache[hash]; ok {
+		return true
+	}
+	if _, ok := e.servedCache[hash]; ok {
+		return true
+	}
+	_, ok := e.versionCache[hash]
 	return ok
 }
 
@@ -180,7 +233,7 @@ func RegisterStyle(name string, fn func(style.Theme) string, opts ...Option) *St
 }
 
 func registerStyle(name string, fn func(style.Theme) string, late bool, opts []Option) *Style {
-	if !behaviorName.MatchString(name) {
+	if !isValidBehaviorName(name) {
 		panic(fmt.Sprintf("registry.RegisterStyle: name %q must match ^[a-z][a-z0-9-]{0,63}$ — it is a URL segment and the data-cui-comp marker value", name))
 	}
 	if fn == nil {

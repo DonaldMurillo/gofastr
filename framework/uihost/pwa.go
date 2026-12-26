@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 	stdhtml "html"
 	"io/fs"
 	"log/slog"
@@ -13,7 +14,6 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -170,7 +170,7 @@ func pwaAllowedPrecache(p string, deny []string) bool {
 	return true
 }
 
-var pwaAssetURL = regexp.MustCompile(`<([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*?\s(?:src|href)="(/[^"]+)"`)
+var pwaAssetURL = lazyre.Must(`<([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*?\s(?:src|href)="(/[^"]+)"`)
 
 var pwaNavTags = map[string]bool{"a": true, "area": true, "base": true}
 

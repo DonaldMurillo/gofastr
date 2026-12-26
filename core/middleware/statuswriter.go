@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/internal/httpwrite"
 )
 
 // statusRecorder records the final status a response sent. A 1xx other
@@ -36,6 +38,20 @@ func (w *statusRecorder) Write(b []byte) (int, error) {
 		w.WriteHeader(http.StatusOK)
 	}
 	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusRecorder) WriteString(s string) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return io.WriteString(w.ResponseWriter, s)
+}
+
+func (w *statusRecorder) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return httpwrite.WritePrecompressedDeflate(w.ResponseWriter, flateBytes, rawCRC, raw)
 }
 
 // latchImplicit records the implicit 200 a flush or copy commits when no status was sent.

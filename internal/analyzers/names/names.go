@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -110,7 +111,9 @@ func SplitRuleList(list string) []string {
 	})
 }
 
-var marker = regexp.MustCompile(`^(?://|/\*)\s*gofastr:allow(-file)?\(([^)]*)\)([^\n]*)`)
+var marker = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?://|/\*)\s*gofastr:allow(-file)?\(([^)]*)\)([^\n]*)`)
+})
 
 // Marker is a parsed directive; the caller validates it and picks its lines.
 type Marker struct {
@@ -121,7 +124,7 @@ type Marker struct {
 
 // ParseMarker recognizes a directive at the start of a comment token.
 func ParseMarker(comment string) (Marker, bool) {
-	m := marker.FindStringSubmatch(comment)
+	m := marker().FindStringSubmatch(comment)
 	if m == nil {
 		return Marker{}, false
 	}

@@ -78,10 +78,23 @@ func TestTarFSConformance(t *testing.T) {
 		t.Fatal(err)
 	}
 	tfs := &TarFS{Data: buf.Bytes()}
+	if got := tfs.MustStringOne("sub/b.txt"); got != "beta" {
+		t.Fatalf("cold MustStringOne() = %q, want %q", got, "beta")
+	}
+	batch, err := tfs.ReadBatch("a.txt", "sub/deep/c.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(batch["a.txt"]) != "alpha" || string(batch["sub/deep/c.txt"]) != "gamma" {
+		t.Fatalf("cold ReadBatch() = %q", batch)
+	}
 	if err := fstest.TestFS(tfs, "a.txt", "sub/b.txt", "sub/deep/c.txt"); err != nil {
 		t.Fatal(err)
 	}
 	if got := tfs.MustString("sub/b.txt"); got != "beta" {
 		t.Fatalf("MustString() = %q, want %q", got, "beta")
+	}
+	if got := tfs.MustStringOne("sub/deep/c.txt"); got != "gamma" {
+		t.Fatalf("warm MustStringOne() = %q, want %q", got, "gamma")
 	}
 }

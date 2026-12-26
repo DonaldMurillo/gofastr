@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/mountpath"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"sync"
 )
 
 // TokenMiddlewareOption tunes TokenMiddleware.
@@ -26,7 +27,7 @@ type tokenMiddlewareOpts struct {
 
 // WithTokenPrefix sets the brand TokenMiddleware recognizes; it must match TokenSpec.Prefix.
 func WithTokenPrefix(prefix string) TokenMiddlewareOption {
-	if !tokenPrefixPattern.MatchString(prefix) {
+	if !isValidTokenPrefix(prefix) {
 		panic("auth.WithTokenPrefix: invalid prefix " + prefix + " (want lowercase alnum starting with a letter, trailing underscore)")
 	}
 	return func(o *tokenMiddlewareOpts) { o.prefix = prefix }
@@ -303,8 +304,10 @@ func RequireScope(scope string) middleware.Middleware {
 	}
 }
 
-var versionSegmentRe = regexp.MustCompile(`^v\d+(\.\d+)?$`)
+var versionSegmentRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^v\d+(\.\d+)?$`)
+})
 
 func isVersionSegment(seg string) bool {
-	return versionSegmentRe.MatchString(seg)
+	return versionSegmentRe().MatchString(seg)
 }

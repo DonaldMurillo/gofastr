@@ -1,9 +1,20 @@
 package minify
 
 import (
+	"io"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
+
+const maxPooledCSSBuf = 64 << 10
+
+var cssMinBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 0, 4096)
+		return &b
+	},
+}
 
 // ServedCSS returns CSS(css) when Enabled, css otherwise.
 func ServedCSS(css string) string {
@@ -13,11 +24,45 @@ func ServedCSS(css string) string {
 	return CSS(css)
 }
 
+// WriteServedCSSParts writes the served CSS of concatenating parts directly to
+// w without allocating intermediate concatenated or minified strings.
+func WriteServedCSSParts(w io.Writer, parts ...string) error {
+	if !Enabled() {
+		for _, p := range parts {
+			if _, err := io.WriteString(w, p); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	bp := cssMinBufPool.Get().(*[]byte)
+	m := cssMinifier{out: (*bp)[:0]}
+	for _, p := range parts {
+		m.src = p
+		if !m.run() {
+			break
+		}
+	}
+	_, err := w.Write(m.out)
+	if cap(m.out) <= maxPooledCSSBuf {
+		*bp = m.out[:0]
+		cssMinBufPool.Put(bp)
+	}
+	return err
+}
+
 // CSS minifies a stylesheet without parsing it; CSS(CSS(x)) == CSS(x).
 func CSS(src string) string {
-	m := cssMinifier{src: src, out: make([]byte, 0, len(src))}
+	bp := cssMinBufPool.Get().(*[]byte)
+	buf := (*bp)[:0]
+	m := cssMinifier{src: src, out: buf}
 	m.run()
-	return string(m.out)
+	res := string(m.out)
+	if cap(m.out) <= maxPooledCSSBuf {
+		*bp = m.out[:0]
+		cssMinBufPool.Put(bp)
+	}
+	return res
 }
 
 type cssMinifier struct {
@@ -29,7 +74,7 @@ type cssMinifier struct {
 	semi, semiRun int
 }
 
-func (m *cssMinifier) run() {
+func (m *cssMinifier) run() bool {
 	src := m.src
 	for i := 0; i < len(src); {
 		c := src[i]
@@ -37,7 +82,7 @@ func (m *cssMinifier) run() {
 		case c == '/' && i+1 < len(src) && src[i+1] == '*':
 			end := strings.Index(src[i+2:], "*/")
 			if end < 0 {
-				return
+				return false
 			}
 			i += 2 + end + 2
 			m.comment = true
@@ -66,6 +111,7 @@ func (m *cssMinifier) run() {
 			i = j
 		}
 	}
+	return true
 }
 
 func (m *cssMinifier) token(t string, p byte) {

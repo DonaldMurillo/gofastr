@@ -2860,13 +2860,50 @@ func (a *App) mountOpenAPIRoutes() {
 	if appName == "" {
 		appName = "GoFastr API"
 	}
-	spec := a.OpenAPISpec(appName)
-	if a.Config.PublicOpenAPI {
-		a.router.Get("/openapi.json", coreoa.PublicHandler(spec))
-	} else {
-		a.router.Get("/openapi.json", coreoa.Handler(spec))
+	public := a.Config.PublicOpenAPI
+	var (
+		specOnce  sync.Once
+		spec      *coreoa.Spec
+		specHOnce sync.Once
+		specH     http.Handler
+		docsHOnce sync.Once
+		docsH     http.Handler
+	)
+	getSpec := func() *coreoa.Spec {
+		specOnce.Do(func() { spec = a.OpenAPISpec(appName) })
+		return spec
 	}
-	a.router.Get("/api/docs/", coreoa.DocsHandler(spec, "/api/docs", a.Config.PublicOpenAPI))
+	unauthSpec := coreoa.Handler(nil)
+	unauthDocs := coreoa.DocsHandler(nil, "/api/docs", false)
+
+	a.router.Get("/openapi.json", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !public {
+			if _, ok := handler.GetUser(r.Context()); !ok {
+				unauthSpec.ServeHTTP(w, r)
+				return
+			}
+		}
+		specHOnce.Do(func() {
+			if public {
+				specH = coreoa.PublicHandler(getSpec())
+			} else {
+				specH = coreoa.Handler(getSpec())
+			}
+		})
+		specH.ServeHTTP(w, r)
+	}))
+	a.router.Get("/api/docs/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !public {
+			if _, ok := handler.GetUser(r.Context()); !ok {
+				unauthDocs.ServeHTTP(w, r)
+				return
+			}
+		}
+		docsHOnce.Do(func() {
+			docsH = coreoa.DocsHandler(getSpec(), "/api/docs", public)
+		})
+		docsH.ServeHTTP(w, r)
+	}))
 }
 
 func (a *App) mountObservabilityRoutes() {

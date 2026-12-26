@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
@@ -307,12 +308,14 @@ func (ds *UIHost) strictLayouts() []*app.Layout {
 	return layouts
 }
 
-var chromeHrefRe = regexp.MustCompile(`[\s<]href\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+var chromeHrefRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`[\s<]href\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+})
 
 func extractChromeHrefs(html string) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, m := range chromeHrefRe.FindAllStringSubmatch(html, -1) {
+	for _, m := range chromeHrefRe().FindAllStringSubmatch(html, -1) {
 		v := m[1]
 		if v == "" {
 			v = m[2]

@@ -111,10 +111,35 @@ func (c *paintStore) index(key subsetKey) *paintIndex {
 }
 
 func (c *paintStore) get(key subsetKey, build func() bundleBlock) bundleBlock {
-	if cached := c.lookup(key, true); cached != nil {
-		return cached.block
+	return c.getWith(key, false, build)
+}
+
+func (c *paintStore) getWith(key subsetKey, wantsPrecomp bool, build func() bundleBlock) bundleBlock {
+	if block, ok := c.lookupBlock(key, true); ok {
+		return c.ensureFlate(key, block, wantsPrecomp)
 	}
-	return c.load(key, build)
+	block := c.load(key, build)
+	return c.ensureFlate(key, block, wantsPrecomp)
+}
+
+func (c *paintStore) ensureFlate(key subsetKey, block bundleBlock, wantsPrecomp bool) bundleBlock {
+	if !wantsPrecomp || block.tagHTML == "" || len(block.tagFlate) > 0 {
+		return block
+	}
+	fl, crc := deflateSyncBlock(block.tagHTML)
+	block.tagFlate, block.tagCRC = fl, crc
+	if c.cfg.Mode == FirstPaintCacheOff || len(fl) == 0 {
+		return block
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.index(key).entries[key]; e != nil && len(e.block.tagFlate) == 0 {
+		e.block.tagFlate, e.block.tagCRC = fl, crc
+		delta := int64(cap(fl))
+		e.size += delta
+		c.bytes += delta
+	}
+	return block
 }
 
 func (c *paintStore) load(key subsetKey, build func() bundleBlock) bundleBlock {
@@ -124,8 +149,8 @@ func (c *paintStore) load(key subsetKey, build func() bundleBlock) bundleBlock {
 	var retry bool
 	v, _, shared := c.flights.Do(id, func() (any, error) {
 		// Another flight may have published between the lookup and Do.
-		if prior := c.lookup(key, false); prior != nil {
-			return prior.block, nil
+		if prior, ok := c.lookupBlock(key, false); ok {
+			return prior, nil
 		}
 		block := build()
 		if c.cfg.Mode != FirstPaintCacheOff {
@@ -142,12 +167,29 @@ func (c *paintStore) load(key subsetKey, build func() bundleBlock) bundleBlock {
 	return block
 }
 
+func (c *paintStore) lookupBlock(key subsetKey, record bool) (bundleBlock, bool) {
+	if c.cfg.Mode == FirstPaintCacheOff {
+		return bundleBlock{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.lookupLocked(key, record)
+	if e == nil {
+		return bundleBlock{}, false
+	}
+	return e.block, true
+}
+
 func (c *paintStore) lookup(key subsetKey, record bool) *paintEntry {
 	if c.cfg.Mode == FirstPaintCacheOff {
 		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.lookupLocked(key, record)
+}
+
+func (c *paintStore) lookupLocked(key subsetKey, record bool) *paintEntry {
 	idx := c.index(key)
 	if record && c.cfg.Mode != FirstPaintCacheFixed {
 		if idx.history == nil {
@@ -276,19 +318,14 @@ func paintBytes(key subsetKey, b bundleBlock) int64 {
 	n += (cap(b.names) + cap(b.droppable)) * int(unsafe.Sizeof(""))
 	n += len(b.droppableIdx) * int(unsafe.Sizeof("")+unsafe.Sizeof(int(0)))
 	if b.prunePlan != nil {
-		n += paintRuleBytes(b.prunePlan.roots)
+		n += paintPlanBytes(b.prunePlan)
 	}
 	return int64(n)
 }
 
-func paintRuleBytes(nodes []cssRuleNode) int {
-	n := cap(nodes) * int(unsafe.Sizeof(cssRuleNode{}))
-	for _, node := range nodes {
-		n += cap(node.branches) * int(unsafe.Sizeof([]uint64{}))
-		for _, bits := range node.branches {
-			n += cap(bits) * 8
-		}
-		n += paintRuleBytes(node.children)
-	}
-	return n
+func paintPlanBytes(p *cssPrunePlan) int {
+	return int(unsafe.Sizeof(*p)) +
+		cap(p.nodes)*int(unsafe.Sizeof(cssRuleNode{})) +
+		cap(p.branches)*int(unsafe.Sizeof(pruneBranch{})) +
+		cap(p.masks)*int(unsafe.Sizeof(pruneWordMask{}))
 }

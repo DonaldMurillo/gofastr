@@ -4,16 +4,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sync"
 )
 
-var extensionName = regexp.MustCompile(`^[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?)*/[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$`)
+var extensionName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?)*/[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$`)
+})
 
 // RegisterExtension advertises a named extension capability in discovery and
 // initialization. Register during setup; duplicate names fail rather than
 // silently replacing an existing contract. Capabilities are public metadata,
 // not authorization or a way to register RPC methods.
 func (s *Server) RegisterExtension(name string, capability map[string]any) error {
-	if len(name) > 256 || !extensionName.MatchString(name) || capability == nil {
+	if len(name) > 256 || !extensionName().MatchString(name) || capability == nil {
 		return fmt.Errorf("mcp: invalid extension capability")
 	}
 	raw, err := json.Marshal(capability)

@@ -122,6 +122,16 @@ func (s stripCredsWriter) Write(b []byte) (int, error) {
 	return s.ResponseWriter.Write(b)
 }
 
+func (s stripCredsWriter) WriteString(str string) (int, error) {
+	s.stripCredentialsForWildcard()
+	return io.WriteString(s.ResponseWriter, str)
+}
+
+func (s stripCredsWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	s.stripCredentialsForWildcard()
+	return writePreFlateOrRaw(s.ResponseWriter, flateBytes, rawCRC, raw)
+}
+
 func (s stripCredsWriter) ReadFrom(src io.Reader) (int64, error) {
 	s.stripCredentialsForWildcard()
 	return io.Copy(s.ResponseWriter, src)

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/memtrim"
 )
 
 // Root spellings of framework/migrate.
@@ -31,15 +32,21 @@ const (
 )
 
 func AutoMigrate(db *sql.DB, registry entity.Registry) error {
-	return migrate.AutoMigrate(db, registry)
+	err := migrate.AutoMigrate(db, registry)
+	memtrim.ReleaseColdBootPages()
+	return err
 }
 
 func AutoMigrateContext(ctx context.Context, db *sql.DB, registry entity.Registry) error {
-	return migrate.AutoMigrateContext(ctx, db, registry)
+	err := migrate.AutoMigrateContext(ctx, db, registry)
+	memtrim.ReleaseColdBootPages()
+	return err
 }
 
 func AutoMigratePlanContext(ctx context.Context, db *sql.DB, plan migrate.Plan) error {
-	return migrate.AutoMigratePlanContext(ctx, db, plan)
+	err := migrate.AutoMigratePlanContext(ctx, db, plan)
+	memtrim.ReleaseColdBootPages()
+	return err
 }
 
 func MigrateEntity(db *sql.DB, ent *entity.Entity) error { return migrate.MigrateEntity(db, ent) }

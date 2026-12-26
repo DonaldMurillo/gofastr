@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"sync"
 )
 
 // SchemaChange is one DDL statement of a diff, with a summary.
@@ -1249,10 +1250,12 @@ func columnDef(ent *entity.Entity, f schema.Field, all map[string]*entity.Entity
 	return col + c.dflt, nil
 }
 
-var reIndexName = regexp.MustCompile(`(?i)\bINDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?:"?[a-zA-Z0-9_]+"?\.)?"?([a-zA-Z0-9_]+)`)
+var reIndexName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\bINDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?:"?[a-zA-Z0-9_]+"?\.)?"?([a-zA-Z0-9_]+)`)
+})
 
 func parseIndexName(ddl string) string {
-	m := reIndexName.FindStringSubmatch(ddl)
+	m := reIndexName().FindStringSubmatch(ddl)
 	if len(m) > 1 {
 		return m[1]
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
+	"sync"
 )
 
 // LayoutFunc builds one layout layer's body per render.
@@ -126,9 +127,11 @@ func validVTName(name string) bool {
 	return true
 }
 
-var vtWidthRe = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?(px|rem|em)$`)
+var vtWidthRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9]+(\.[0-9]+)?(px|rem|em)$`)
+})
 
-func validVTWidth(w string) bool { return vtWidthRe.MatchString(w) }
+func validVTWidth(w string) bool { return vtWidthRe().MatchString(w) }
 
 // NewLayout creates a layout whose body is built by build on every render (see LayoutSpec).
 func NewLayout(name string, spec LayoutSpec, build LayoutFunc) *Layout {

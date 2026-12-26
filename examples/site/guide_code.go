@@ -1,14 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	_ "embed"
 	"encoding/json"
 	"strings"
-	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
-	"github.com/DonaldMurillo/gofastr/internal/gzembed"
+	"github.com/DonaldMurillo/gofastr/internal/memtrim"
 )
 
 //go:generate go run ./internal/guidesgen/cmd
@@ -16,21 +17,21 @@ import (
 //go:embed guide_sources.json.gz
 var guideSourcesGZ []byte
 
-var (
-	guideSourcesOnce sync.Once
-	guideSourcesVal  map[string]string
-)
+var guideSourcesCache memtrim.IdleCache[map[string]string]
 
 func guideSources() map[string]string {
-	guideSourcesOnce.Do(func() {
-		raw := gzembed.Bytes(guideSourcesGZ)
+	return *guideSourcesCache.Get(func() *map[string]string {
+		zr, err := gzip.NewReader(bytes.NewReader(guideSourcesGZ))
+		if err != nil {
+			panic("site: open guide_sources.json.gz: " + err.Error())
+		}
+		defer zr.Close()
 		var out map[string]string
-		if err := json.Unmarshal(raw, &out); err != nil {
+		if err := json.NewDecoder(zr).Decode(&out); err != nil {
 			panic("site: decode guide_sources.json.gz: " + err.Error())
 		}
-		guideSourcesVal = out
+		return &out
 	})
-	return guideSourcesVal
 }
 
 func guideCode(names ...string) render.HTML {

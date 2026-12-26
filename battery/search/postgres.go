@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -49,7 +48,18 @@ type PostgresConfig struct {
 	WeightedFields map[string]byte
 }
 
-var langRe = regexp.MustCompile(`^[a-z_]+$`)
+func isValidSearchLang(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || c == '_') {
+			return false
+		}
+	}
+	return true
+}
 
 // NewPostgres constructs a PostgresSearch, validating the table
 // identifier (via the same core/query.SafeIdent used across the
@@ -70,7 +80,7 @@ func NewPostgres(db *sql.DB, cfg PostgresConfig) (*PostgresSearch, error) {
 	if lang == "" {
 		lang = "english"
 	}
-	if !langRe.MatchString(lang) {
+	if !isValidSearchLang(lang) {
 		return nil, fmt.Errorf("search: invalid language %q (must match ^[a-z_]+$)", lang)
 	}
 	wf := make(map[string]byte, len(cfg.WeightedFields))

@@ -105,11 +105,8 @@ func matchCLDR(tag string) cldrMatch {
 		}
 	}
 	cands = append(cands, b+"-"+s, b)
-	tbl := loadCLDRTables()
-	for _, c := range cands {
-		if i, ok := tbl.localeIndex[c]; ok {
-			return cldrMatch{loc: &tbl.locales[i], id: c}
-		}
+	if m, ok := lookupSingleCLDRLocale(cands); ok {
+		return m
 	}
 	return cldrEnglish()
 }
@@ -131,7 +128,7 @@ func scriptFallback(tag, base string) (form string, keepBase bool) {
 			f := base + "-" + strings.ToLower(script.String())
 			if script != usual {
 				s = scriptStep{form: f, keepBase: false}
-			} else if _, split := loadCLDRTables().localeIndex[f]; split {
+			} else if hasCLDRLocaleKey(f) {
 				s = scriptStep{form: f, keepBase: true}
 			}
 		}
@@ -148,11 +145,14 @@ type scriptStep struct {
 var (
 	scriptCache     sync.Map // tag → scriptStep
 	scriptCacheSize atomic.Int32
+	englishCLDR     = sync.OnceValue(func() cldrMatch {
+		m, _ := lookupSingleCLDRLocale([]string{"en"})
+		return m
+	})
 )
 
 func cldrEnglish() cldrMatch {
-	tbl := loadCLDRTables()
-	return cldrMatch{loc: &tbl.locales[tbl.localeIndex["en"]], id: "en"}
+	return englishCLDR()
 }
 
 func (m cldrMatch) lang() string {

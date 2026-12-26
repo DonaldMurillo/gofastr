@@ -18,11 +18,10 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/httpwrite"
 )
 
-type precompressedFlateWriter interface {
-	WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error)
-}
+type precompressedFlateWriter = httpwrite.PrecompressedFlateWriter
 
 type timeoutPreFlateSeg struct {
 	offset     int
@@ -54,14 +53,12 @@ const maxPooledBody = 1 << 20
 var errWriteAfterReturn = errors.New("timeout middleware: write after the handler returned")
 
 func newTimeoutWriter(w http.ResponseWriter) *timeoutWriter {
-	tw := &timeoutWriter{
+	return &timeoutWriter{
 		w:    w,
 		h:    w.Header().Clone(),
 		body: timeoutBodies.Get().(*bytes.Buffer),
 		code: http.StatusOK,
 	}
-	tw.hijackDone = sync.NewCond(&tw.mu)
-	return tw
 }
 
 func (tw *timeoutWriter) release() {
@@ -86,6 +83,23 @@ func poolableBody(b *bytes.Buffer) bool { return b.Cap() <= maxPooledBody }
 func (tw *timeoutWriter) Header() http.Header { return tw.h }
 
 func (tw *timeoutWriter) Unwrap() http.ResponseWriter { return tw.w }
+
+// HintBodySize pre-sizes tw.body once to the expected response length (up to
+// maxPooledBody) before the first write, avoiding bytes.Buffer power-of-two
+// doubling overhead on large HTML pages.
+func (tw *timeoutWriter) HintBodySize(n int) {
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+	if tw.timedOut || tw.returned || tw.streaming || tw.body == nil || tw.body.Len() > 0 || n <= 0 {
+		return
+	}
+	if n > maxPooledBody {
+		n = maxPooledBody
+	}
+	if tw.body.Cap() < n {
+		tw.body = bytes.NewBuffer(make([]byte, 0, n))
+	}
+}
 
 func (tw *timeoutWriter) WriteHeader(code int) {
 	tw.mu.Lock()
@@ -168,10 +182,7 @@ func (tw *timeoutWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uin
 }
 
 func writePreFlateOrRaw(w http.ResponseWriter, flateBytes []byte, rawCRC uint32, raw string) (int, error) {
-	if pw, ok := w.(precompressedFlateWriter); ok && len(flateBytes) > 0 {
-		return pw.WritePrecompressedDeflate(flateBytes, rawCRC, raw)
-	}
-	return io.WriteString(w, raw)
+	return httpwrite.WritePrecompressedDeflate(w, flateBytes, rawCRC, raw)
 }
 
 func (tw *timeoutWriter) Flush() { _ = tw.FlushError() }
@@ -221,7 +232,9 @@ func (tw *timeoutWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 			tw.streaming = true
 			tw.freeBodyLocked()
 		}
-		tw.hijackDone.Broadcast()
+		if tw.hijackDone != nil {
+			tw.hijackDone.Broadcast()
+		}
 		tw.mu.Unlock()
 	}()
 	conn, rw, err = http.NewResponseController(tw.w).Hijack()
@@ -300,6 +313,9 @@ func (tw *timeoutWriter) expire() bool {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
 	for tw.hijacking {
+		if tw.hijackDone == nil {
+			tw.hijackDone = sync.NewCond(&tw.mu)
+		}
 		tw.hijackDone.Wait()
 	}
 	if tw.streaming || tw.timedOut {
@@ -406,7 +422,7 @@ func handlerBeatTheDeadline(done <-chan struct{}, finishedAt *time.Time, deadlin
 }
 
 const (
-	maxIdleTimeoutWorkers = 12
+	maxIdleTimeoutWorkers = 4
 	timeoutWorkerIdleTTL  = 500 * time.Millisecond
 )
 

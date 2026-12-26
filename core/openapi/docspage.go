@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"sync"
 )
 
 var (
@@ -40,10 +41,12 @@ type DocsConfig struct {
 	Public bool
 }
 
-var reDocsSubpath = regexp.MustCompile(`^(?:/[A-Za-z0-9._~-]+)+$`)
+var reDocsSubpath = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:/[A-Za-z0-9._~-]+)+$`)
+})
 
 func validDocsSubpath(p string) bool {
-	return reDocsSubpath.MatchString(p) && path.Clean(p) == p
+	return reDocsSubpath().MatchString(p) && path.Clean(p) == p
 }
 
 const docsCSP = "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"

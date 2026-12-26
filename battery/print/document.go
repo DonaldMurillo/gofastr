@@ -2,7 +2,6 @@ package print
 
 import (
 	"net/http"
-	"regexp"
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -96,10 +95,42 @@ func LetterPortrait(m Margins) PageConfig {
 	return PageConfig{Size: Letter, Orientation: Portrait, Margin: m}
 }
 
-var safeLength = regexp.MustCompile(`^(?:[0-9]+(?:\.[0-9]+)?(?:mm|cm|in|px|pt)|auto)$`)
+func isSafeCSSLength(v string) bool {
+	if v == "auto" {
+		return true
+	}
+	if len(v) < 3 {
+		return false
+	}
+	switch v[len(v)-2:] {
+	case "mm", "cm", "in", "px", "pt":
+	default:
+		return false
+	}
+	num := v[:len(v)-2]
+	i := 0
+	for i < len(num) && num[i] >= '0' && num[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return false
+	}
+	if i == len(num) {
+		return true
+	}
+	if num[i] != '.' {
+		return false
+	}
+	i++
+	start := i
+	for i < len(num) && num[i] >= '0' && num[i] <= '9' {
+		i++
+	}
+	return i > start && i == len(num)
+}
 
 func safeCSSLengthOr(v, fallback string) string {
-	if safeLength.MatchString(v) {
+	if isSafeCSSLength(v) {
 		return v
 	}
 	return fallback

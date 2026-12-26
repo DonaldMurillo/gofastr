@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -90,9 +89,38 @@ type TokenSpec struct {
 	Prefix string
 }
 
-var tokenPrefixPattern = regexp.MustCompile(`^[a-z][a-z0-9]{0,14}_$`)
+// isValidTokenPrefix matches ^[a-z][a-z0-9]{0,14}_$.
+func isValidTokenPrefix(s string) bool {
+	if len(s) < 2 || len(s) > maxTokenBrandLen || s[0] < 'a' || s[0] > 'z' || s[len(s)-1] != '_' {
+		return false
+	}
+	for i := 1; i < len(s)-1; i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+			return false
+		}
+	}
+	return true
+}
 
-var scopePattern = regexp.MustCompile(`^[a-z0-9_*-]+:[a-z0-9_*-]+$`)
+// isValidScope matches ^[a-z0-9_*-]+:[a-z0-9_*-]+$.
+func isValidScope(s string) bool {
+	colon := strings.IndexByte(s, ':')
+	if colon <= 0 || colon >= len(s)-1 {
+		return false
+	}
+	return isScopeSegment(s[:colon]) && isScopeSegment(s[colon+1:])
+}
+
+func isScopeSegment(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '*' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
 
 // ErrInvalidTokenSpec marks an IssueToken refusal caused by the caller's spec.
 var ErrInvalidTokenSpec = errors.New("auth: invalid token spec")
@@ -133,14 +161,14 @@ func validateTokenSpec(spec TokenSpec) error {
 		return invalidTokenSpec(reasonTooManyScopes, map[string]any{"count": len(spec.Scopes), "max": maxTokenScopes})
 	}
 	for _, sc := range spec.Scopes {
-		if !scopePattern.MatchString(sc) {
+		if !isValidScope(sc) {
 			return invalidTokenSpec(reasonInvalidScope, map[string]any{"scope": strconv.Quote(sc)})
 		}
 	}
 	if spec.TTL < 0 {
 		return invalidTokenSpec(reasonNegativeTokenTTL, map[string]any{"ttl": spec.TTL.String()})
 	}
-	if spec.Prefix != "" && !tokenPrefixPattern.MatchString(spec.Prefix) {
+	if spec.Prefix != "" && !isValidTokenPrefix(spec.Prefix) {
 		return invalidTokenSpec(reasonInvalidTokenPrefix, map[string]any{"prefix": strconv.Quote(spec.Prefix), "example": strconv.Quote(TokenPrefix)})
 	}
 	return nil

@@ -6,11 +6,33 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/lifecycle"
 	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
+	"github.com/DonaldMurillo/gofastr/internal/memtrim"
 )
+
+const defaultProdGCPercent = 30
+
+var prodGCTuneOnce sync.Once
+
+func applyDefaultProdGCPercent() {
+	prodGCTuneOnce.Do(func() {
+		if os.Getenv("GOGC") != "" || os.Getenv("GOMEMLIMIT") != "" {
+			return
+		}
+		if prev := debug.SetGCPercent(defaultProdGCPercent); prev != 100 {
+			debug.SetGCPercent(prev)
+		}
+	})
+}
+
+func init() {
+	memtrim.ReleaseColdBootPages()
+}
 
 // Host serves a booted App and owns its transport; App.Run owns every
 // boot and shutdown phase.
@@ -93,6 +115,7 @@ func (a *App) Run(ctx context.Context, host Host) error {
 }
 
 func (a *App) run(ctx context.Context, host Host) (err error) {
+	applyDefaultProdGCPercent()
 	web, _ := host.(*httpHost)
 	if err := a.preflightRun(ctx, web); err != nil {
 		return err
@@ -119,6 +142,9 @@ func (a *App) run(ctx context.Context, host Host) (err error) {
 	if s == nil {
 		return a.abortRun(err)
 	}
+	memtrim.DropColdCaches()
+	debug.FreeOSMemory()
+	memtrim.ReleaseColdBootPages()
 	if err := host.Run(hostCtx, s); err != nil {
 		return a.abortRun(err)
 	}
@@ -184,6 +210,7 @@ func (a *App) bootSchema(web *httpHost) (stop bool, err error) {
 	if a.stopRequestedNow() {
 		return true, nil
 	}
+	memtrim.ReleaseColdBootPages()
 
 	schemaBefore := a.schemaSize()
 	if err := a.InitPlugins(); err != nil {

@@ -425,11 +425,8 @@
 19 battery/setup/render.go (*Runner).buildStepForm
 20 battery/setup/submission_test.go TestRejectedStepKeepsPublicValues
 36 battery/setup/wizard_flow_test.go TestCompletedElsewhereSwapsOnAnyPath
-20 battery/sitesearch/files.go (*Index).files
 19 battery/sitesearch/files.go splitShards
-28 battery/sitesearch/index.go Build
 20 battery/sitesearch/scale_test.go bigCorpus
-79 battery/sitesearch/search.go (*Index).SearchPage
 41 battery/sitesearch/search.go excerpt
 35 battery/storage/casecollide_security_test.go TestCaseFoldKeysStayDistinct
 17 battery/storage/close_test.go TestLocalStorageCloseReleasesDirectory
@@ -2426,7 +2423,6 @@
 17 framework/uihost/agentcard_offcurve_security_test.go TestSigning_RejectsOffCurvePoint
 27 framework/uihost/agentcard_signing_test.go verifyCardSignatures
 16 framework/uihost/agentready.go (*UIHost).writeAgentLinkHeaders
-31 framework/uihost/agentready.go WithAgentReady
 32 framework/uihost/agentready.go readAcceptPreferences
 32 framework/uihost/agentready.go renderLLMsTxt
 20 framework/uihost/agentready_merge_test.go TestAgentBundlePreservesUnsetFields
@@ -2446,7 +2442,6 @@
 18 framework/uihost/headdata.go partialSeedIslandDelta
 24 framework/uihost/isagentic_test.go TestMarkdown404OnlyLinksMounted
 16 framework/uihost/llmmd_seo.go screenSEOFrontMatter
-16 framework/uihost/manifestjs.go (*UIHost).manifestFor
 34 framework/uihost/notfound_effective_title_test.go TestNotFoundEffectiveTitles
 18 framework/uihost/notfound_route_meta_test.go TestNotFoundOutcomeCarriesNoRouteMeta
 51 framework/uihost/partial_lang_test.go TestPartialScreenLanguageMatchesPage

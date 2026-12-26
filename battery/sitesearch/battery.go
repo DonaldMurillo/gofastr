@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/static"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/memtrim"
+	"github.com/DonaldMurillo/gofastr/internal/searchrender"
 )
 
 // Config configures the battery.
@@ -63,11 +66,14 @@ type Battery struct {
 	building   chan struct{}
 	mu         sync.Mutex
 	idx        *Index
-	files      map[string][]byte
 	builtAt    time.Time
 	failed     error
 	failedAt   time.Time
 	rebuilding bool
+
+	filesMu  sync.Mutex
+	filesFor *Index
+	files    map[string][]byte
 
 	exportPages []Page
 
@@ -133,6 +139,10 @@ func (b *Battery) OnStart(ctx context.Context) error {
 		}()
 		if _, err := b.Index(ctx); err != nil && ctx.Err() == nil {
 			app.Logger().Warn("sitesearch: index build failed; the next query retries", "err", err)
+		} else if err == nil {
+			memtrim.DropColdCaches()
+			debug.FreeOSMemory()
+			memtrim.ReleaseColdBootPages()
 		}
 	}()
 	return nil
@@ -169,64 +179,89 @@ func (b *Battery) Refresh(ctx context.Context) error {
 		return err
 	}
 	defer b.unlockBuild()
-	_, _, err := b.renderAndSettle(ctx)
+	_, err := b.renderAndSettle(ctx)
 	return err
 }
 
 // Index returns the live index, building it on first use.
 func (b *Battery) Index(ctx context.Context) (*Index, error) {
-	idx, _, err := b.current(ctx)
-	return idx, err
+	return b.current(ctx)
 }
 
-func (b *Battery) current(ctx context.Context) (*Index, map[string][]byte, error) {
+func (b *Battery) current(ctx context.Context) (*Index, error) {
 	b.mu.Lock()
-	if idx, files := b.idx, b.files; idx != nil {
+	if idx := b.idx; idx != nil {
 		if b.expired() {
 			b.rebuild()
 		}
 		b.mu.Unlock()
-		return idx, files, nil
+		return idx, nil
 	}
 	b.mu.Unlock()
 
 	if err := b.lockBuild(ctx); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer b.unlockBuild()
 	b.mu.Lock()
-	idx, files, failed := b.idx, b.files, b.failed
+	idx, failed := b.idx, b.failed
 	retry := failed != nil && time.Since(b.failedAt) < buildRetry
 	b.mu.Unlock()
 	if idx != nil {
-		return idx, files, nil
+		return idx, nil
 	}
 	if retry {
-		return nil, nil, failed
+		return nil, failed
 	}
 	return b.renderAndSettle(ctx)
 }
 
+func (b *Battery) currentFiles(ctx context.Context) (map[string][]byte, error) {
+	idx, err := b.current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b.filesMu.Lock()
+	defer b.filesMu.Unlock()
+	if b.filesFor == idx && b.files != nil {
+		return b.files, nil
+	}
+	files, err := idx.Files()
+	if err != nil {
+		return nil, err
+	}
+	b.filesFor, b.files = idx, files
+	return files, nil
+}
+
 var errBuildPanicked = errors.New("sitesearch: index build panicked")
 
-func (b *Battery) renderAndSettle(ctx context.Context) (idx *Index, files map[string][]byte, err error) {
+func (b *Battery) renderAndSettle(ctx context.Context) (idx *Index, err error) {
 	err = errBuildPanicked
 	defer func() {
 		b.mu.Lock()
-		defer b.mu.Unlock()
-		b.settle(ctx, idx, files, err)
+		replaced := b.settle(ctx, idx, err)
+		b.mu.Unlock()
+		if replaced {
+			b.filesMu.Lock()
+			if b.filesFor != idx {
+				b.filesFor, b.files = nil, nil
+			}
+			b.filesMu.Unlock()
+		}
 	}()
 	return b.render(ctx)
 }
 
-func (b *Battery) settle(ctx context.Context, idx *Index, files map[string][]byte, err error) {
+func (b *Battery) settle(ctx context.Context, idx *Index, err error) bool {
 	if err != nil {
 		if ctx.Err() == nil {
 			b.failed, b.failedAt = err, time.Now()
 		}
-		return
+		return false
 	}
-	b.idx, b.files, b.builtAt, b.failed = idx, files, time.Now(), nil
+	b.idx, b.builtAt, b.failed = idx, time.Now(), nil
+	return true
 }
 
 func (b *Battery) expired() bool {
@@ -259,37 +294,41 @@ func (b *Battery) rebuild() {
 			return
 		}
 		defer b.unlockBuild()
-		if _, _, err := b.renderAndSettle(ctx); err != nil && ctx.Err() == nil {
+		if _, err := b.renderAndSettle(ctx); err != nil && ctx.Err() == nil {
 			app.Logger().Warn("sitesearch: index rebuild failed; serving the old index", "err", err)
 		}
 	}()
 }
 
-func (b *Battery) render(caller context.Context) (*Index, map[string][]byte, error) {
+func (b *Battery) render(caller context.Context) (*Index, error) {
 	app := b.app.Load()
 	if app == nil {
-		return nil, nil, fmt.Errorf("sitesearch: battery not initialized")
+		return nil, fmt.Errorf("sitesearch: battery not initialized")
 	}
 	host := mountedHost(app)
 	if host == nil {
-		return nil, nil, fmt.Errorf("sitesearch: no mounted uihost.UIHost to render pages from")
+		return nil, fmt.Errorf("sitesearch: no mounted uihost.UIHost to render pages from")
 	}
 	ctx, done := anonymous(caller)
 	defer done()
-	pages, err := b.collectPages(ctx, app, host)
-	if err != nil {
-		return nil, nil, fmt.Errorf("sitesearch: render pages: %w", err)
+	sess := newIndexSession(64)
+	if err := b.streamPages(ctx, app, host, sess); err != nil {
+		return nil, fmt.Errorf("sitesearch: render pages: %w", err)
 	}
-	idx, files, err := b.build(ctx, pages)
-	if err == nil && caller.Err() != nil {
-		return nil, nil, caller.Err()
+	if err := b.addSources(ctx, sess); err != nil {
+		return nil, err
 	}
-	return idx, files, err
+	memtrim.ReleaseColdBootPages()
+	idx := sess.finish()
+	if caller.Err() != nil {
+		return nil, caller.Err()
+	}
+	return idx, nil
 }
 
-func (b *Battery) collectPages(ctx context.Context, app *framework.App, host *uihost.UIHost) ([]Page, error) {
-	var pages []Page
-	err := static.Walk(ctx, host, b.excluded, func(path, page string, err error) error {
+func (b *Battery) streamPages(ctx context.Context, app *framework.App, host *uihost.UIHost, sess *indexSession) error {
+	walkCtx := searchrender.WithContentOnly(ctx)
+	return static.Walk(walkCtx, host, b.excluded, func(path, page string, err error) error {
 		if err != nil {
 			if ctx.Err() != nil {
 				return err
@@ -305,11 +344,10 @@ func (b *Battery) collectPages(ctx context.Context, app *framework.App, host *ui
 			return err
 		}
 		if ok {
-			pages = append(pages, p)
+			sess.addPage(p)
 		}
 		return nil
 	})
-	return pages, err
 }
 
 func anonymous(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -365,11 +403,11 @@ func (b *Battery) group(path string) string {
 	return label
 }
 
-func (b *Battery) build(ctx context.Context, pages []Page) (*Index, map[string][]byte, error) {
+func (b *Battery) addSources(ctx context.Context, sess *indexSession) error {
 	for _, src := range b.cfg.Sources {
 		extra, err := src(ctx)
 		if err != nil {
-			return nil, nil, fmt.Errorf("sitesearch: source: %w", err)
+			return fmt.Errorf("sitesearch: source: %w", err)
 		}
 		for _, p := range extra {
 			if b.excluded(p.URL) {
@@ -381,15 +419,21 @@ func (b *Battery) build(ctx context.Context, pages []Page) (*Index, map[string][
 			if len(p.Sections) == 0 {
 				p.Sections = []Section{{}}
 			}
-			pages = append(pages, p)
+			sess.addPage(p)
 		}
 	}
-	idx := Build(pages)
-	files, err := idx.Files()
-	if err != nil {
-		return nil, nil, err
+	return nil
+}
+
+func (b *Battery) buildIndex(ctx context.Context, pages []Page) (*Index, error) {
+	sess := newIndexSession(len(pages))
+	for _, p := range pages {
+		sess.addPage(p)
 	}
-	return idx, files, nil
+	if err := b.addSources(ctx, sess); err != nil {
+		return nil, err
+	}
+	return sess.finish(), nil
 }
 
 // ExportStart implements static.Contributor: it drops the pages a build
@@ -428,7 +472,11 @@ func (b *Battery) ExportFiles(ctx context.Context) (map[string][]byte, error) {
 	b.mu.Unlock()
 	ctx, done := anonymous(ctx)
 	defer done()
-	_, files, err := b.build(ctx, pages)
+	idx, err := b.buildIndex(ctx, pages)
+	if err != nil {
+		return nil, err
+	}
+	files, err := idx.Files()
 	if err != nil {
 		return nil, err
 	}
@@ -488,12 +536,12 @@ func (b *Battery) serveQuery(w http.ResponseWriter, r *http.Request) {
 
 func (b *Battery) serveFile(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("file")
-	_, files, err := b.current(r.Context())
-	body, ok := files[name]
+	files, err := b.currentFiles(r.Context())
 	if err != nil {
 		i18n.HTTPError(w, r, http.StatusServiceUnavailable, reasonIndexUnavailable)
 		return
 	}
+	body, ok := files[name]
 	if !ok {
 		http.NotFound(w, r)
 		return

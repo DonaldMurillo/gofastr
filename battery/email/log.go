@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"sync"
 )
 
 var sensitiveHeaderNames = map[string]struct{}{
@@ -23,12 +24,18 @@ var sensitiveHeaderNames = map[string]struct{}{
 
 const secretQueryParameter = `(?:[?&#]|&amp;|&#0*38;|&#x0*26;)[\w.-]*(?:token|code|key|secret|password)[\w.-]*=`
 
-var urlWithSecretPattern = regexp.MustCompile(`(?i)[^\s"'<>]*` + secretQueryParameter + `[^\s"'<>]*`)
+var urlWithSecretPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)[^\s"'<>]*` + secretQueryParameter + `[^\s"'<>]*`)
+})
 
 // A header encodes control bytes, so a space is the only whitespace delimiter.
-var headerURLWithSecretPattern = regexp.MustCompile(`(?i)[^ "'<>]*` + secretQueryParameter + `[^ "'<>]*`)
+var headerURLWithSecretPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)[^ "'<>]*` + secretQueryParameter + `[^ "'<>]*`)
+})
 
-var bearerPattern = regexp.MustCompile(`(?i)Bearer\s+\S+`)
+var bearerPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)Bearer\s+\S+`)
+})
 
 // RedactBody scrubs anything resembling a live credential out of a
 // rendered body before it is written to a development log: it strips
@@ -37,15 +44,15 @@ var bearerPattern = regexp.MustCompile(`(?i)Bearer\s+\S+`)
 // parameter and any Bearer token substring.
 func RedactBody(s string) string {
 	s = logText(s)
-	s = urlWithSecretPattern.ReplaceAllString(s, "[REDACTED-URL]")
-	s = bearerPattern.ReplaceAllString(s, "Bearer [REDACTED]")
+	s = urlWithSecretPattern().ReplaceAllString(s, "[REDACTED-URL]")
+	s = bearerPattern().ReplaceAllString(s, "Bearer [REDACTED]")
 	return s
 }
 
 func redactLogHeader(value string) string {
 	value = normalizeHeaderValue(value)
-	value = headerURLWithSecretPattern.ReplaceAllString(value, "[REDACTED-URL]")
-	value = bearerPattern.ReplaceAllString(value, "Bearer [REDACTED]")
+	value = headerURLWithSecretPattern().ReplaceAllString(value, "[REDACTED-URL]")
+	value = bearerPattern().ReplaceAllString(value, "Bearer [REDACTED]")
 	return RedactBody(encodeHeaderControlBytes(value))
 }
 

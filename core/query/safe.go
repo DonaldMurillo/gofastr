@@ -4,21 +4,48 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
-var (
-	identRe       = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$`)
-	singleIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-)
-
 // IsSafeSingleIdent reports whether s is a single dotless ASCII SQL identifier
 // matching [A-Za-z_][A-Za-z0-9_]*.
 func IsSafeSingleIdent(s string) bool {
-	return singleIdentRe.MatchString(s)
+	if s == "" || !isIdentStart(s[0]) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if !isIdentByte(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isSafeIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	start := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if start {
+			if !isIdentStart(c) {
+				return false
+			}
+			start = false
+			continue
+		}
+		if c == '.' {
+			start = true
+			continue
+		}
+		if !isIdentByte(c) {
+			return false
+		}
+	}
+	return !start
 }
 
 // SafeIdent returns s unchanged when it is dot-separated parts of [A-Za-z_][A-Za-z0-9_]*, and an error otherwise.
@@ -26,7 +53,7 @@ func SafeIdent(s string) (string, error) {
 	if s == "" {
 		return "", fmt.Errorf("query: empty SQL identifier")
 	}
-	if !identRe.MatchString(s) {
+	if !isSafeIdent(s) {
 		return "", fmt.Errorf("query: unsafe SQL identifier %q", s)
 	}
 	return s, nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	stdhtml "html"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -120,7 +121,7 @@ func serveSeoDoc(w http.ResponseWriter, r *http.Request, contentType string, not
 	}
 	w.Header().Set("Content-Type", contentType)
 	//gofastr:allow(nostore) sitemap and robots bodies are built from context.Background with no request or principal, so every caller gets the same bytes; the principal handleSitemapPart can reach is serveOrRender's, on the miss path, which writes its own response.
-	w.Write([]byte(doc))
+	_, _ = io.WriteString(w, doc)
 }
 
 const (

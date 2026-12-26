@@ -15,12 +15,15 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/internal/contractsrun"
+	"sync"
 )
 
 // getwd is a test seam: a dev server can outlive its working directory.
 var getwd = os.Getwd
 
-var builtinRule = regexp.MustCompile(`^GOFASTR[0-9]`)
+var builtinRule = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^GOFASTR[0-9]`)
+})
 
 // registeredAnalyzers is an optional test seam: when non-nil it overrides the
 // registered analyzer lookup.
@@ -31,17 +34,18 @@ func contractAnalyzersLinked() bool {
 	if contractsrun.DevPipeline == nil {
 		return false
 	}
+	re := builtinRule()
 	if registeredAnalyzers != nil {
 		for _, a := range registeredAnalyzers() {
 			for _, id := range a.Rules {
-				if builtinRule.MatchString(id) {
+				if re.MatchString(id) {
 					return true
 				}
 			}
 		}
 		return false
 	}
-	return contracts.HasAnalyzerRuleMatching(builtinRule.MatchString)
+	return contracts.HasAnalyzerRuleMatching(re.MatchString)
 }
 
 func contractsSourceRoot() (string, error) {

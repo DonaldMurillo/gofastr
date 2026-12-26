@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	stdhtml "html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -27,6 +28,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/internal/credheader"
+	"github.com/DonaldMurillo/gofastr/internal/searchrender"
 )
 
 func (ds *UIHost) handleRuntimeJS(w http.ResponseWriter, r *http.Request) {
@@ -475,9 +477,24 @@ func (ds *UIHost) RenderStaticPageResult(ctx context.Context, path string) (stri
 	if status := pageStatus(res, recorded()); status != 0 && status != http.StatusOK {
 		return "", nil, &StatusPageError{Path: path, Status: status}
 	}
+	if searchrender.ContentOnly(ctx) {
+		page := ds.injectSearchHead(ds.withOutcome(ctx, res), string(res.HTML), path, res.Component)
+		return injectHeadData(ctx, page), res.FillFailures, nil
+	}
 	page := ds.injectChromeModeFor(ds.withOutcome(ctx, res), string(res.HTML), path, "", "", false, res.Component)
 	page = injectDictateTemplate(render.WithIDScopeFrom(ctx, context.Background()), page)
 	return injectHeadData(ctx, page), res.FillFailures, nil
+}
+
+func (ds *UIHost) injectSearchHead(ctx context.Context, page, pagePath string, comp component.Component) string {
+	if _, title, _, ok := cutTitle(page); ok {
+		ctx = withPageTitle(ctx, stdhtml.UnescapeString(title))
+	}
+	screenHead := ds.screenHeadHTML(ctx, pagePath, comp)
+	if screenHead == "" {
+		return page
+	}
+	return replaceChromeMarker(page, "</head>", markScreenHead(screenHead)+"\n</head>", "search head")
 }
 
 // RenderStaticNotFoundPage renders the not-found page for a static export's

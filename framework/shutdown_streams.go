@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/stream"
+	"github.com/DonaldMurillo/gofastr/internal/httpwrite"
 )
 
 const streamEndWait = 2 * time.Second
@@ -219,6 +220,16 @@ func (w *streamWriter) WriteHeader(code int) {
 func (w *streamWriter) Write(b []byte) (int, error) {
 	w.noteHeaders()
 	return w.ResponseWriter.Write(b)
+}
+
+func (w *streamWriter) WriteString(s string) (int, error) {
+	w.noteHeaders()
+	return io.WriteString(w.ResponseWriter, s)
+}
+
+func (w *streamWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	w.noteHeaders()
+	return httpwrite.WritePrecompressedDeflate(w.ResponseWriter, flateBytes, rawCRC, raw)
 }
 
 func (w *streamWriter) ReadFrom(src io.Reader) (int64, error) {

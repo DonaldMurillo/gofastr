@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -215,8 +214,6 @@ func (b *Builder) dumpSEOAssets(res *Result) error {
 	return nil
 }
 
-var sitemapLoc = regexp.MustCompile(`<loc>([^<]*)</loc>`)
-
 func (b *Builder) exportedSitemap(pages map[string]bool) ([]uihost.SitemapFile, bool) {
 	files, ok := b.Host.SitemapFiles(b.BasePath, func(p string) bool { return pages[p] })
 	if !ok {
@@ -240,6 +237,7 @@ func escapedPageSet(pages map[string]bool) map[string]bool {
 }
 
 func slashSitemapLocs(doc string, escaped map[string]bool) string {
+	ensureStaticRegexes()
 	return sitemapLoc.ReplaceAllStringFunc(doc, func(m string) string {
 		loc := sitemapLoc.FindStringSubmatch(m)[1]
 		u, err := url.Parse(stdhtml.UnescapeString(loc))

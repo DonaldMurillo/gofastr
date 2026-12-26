@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/internal/memtrim"
 )
 
 type manifestEntry struct {
@@ -19,38 +20,56 @@ func (ds *UIHost) manifestJS(ctx context.Context) (body, hash string) {
 	return m.body, m.hash
 }
 
+func (ds *UIHost) manifestSharedPrefix() string {
+	ds.manifestPrefixMu.Lock()
+	defer ds.manifestPrefixMu.Unlock()
+	if ds.manifestPrefixSet {
+		return ds.manifestPrefix
+	}
+	ds.markServingBegun()
+	memtrim.ReleaseColdBootPages()
+	var b []byte
+	b = append(b, "window.__gofastr_catalog="...)
+	if cat := catalogJSON(ds, ds.activeTheme(), ""); cat != nil {
+		b = append(b, cat...)
+	} else {
+		b = append(b, "{}"...)
+	}
+	memtrim.DropColdCaches()
+	memtrim.ReleaseColdBootPages()
+	b = append(b, ";\nwindow.__gofastr_runtime_modules="...)
+	if mods := widget.RuntimeModuleManifestJSON(); mods != nil {
+		b = append(b, mods...)
+	} else {
+		b = append(b, "{}"...)
+	}
+	memtrim.ReleaseColdBootPages()
+	b = append(b, ";\nwindow.__gofastr_behaviors="...)
+	if beh := runtime.BehaviorsJSON(); beh != nil {
+		b = append(b, beh...)
+	} else {
+		b = append(b, "{}"...)
+	}
+	b = append(b, ";\nwindow.__gofastr_actions="...)
+	ds.mu.RLock()
+	acts, err := json.Marshal(ds.actionHash)
+	ds.mu.RUnlock()
+	if err == nil {
+		b = append(b, acts...)
+	} else {
+		b = append(b, "{}"...)
+	}
+	b = append(b, ";\n"...)
+	ds.manifestPrefix = string(b)
+	ds.manifestPrefixSet = true
+	return ds.manifestPrefix
+}
+
 func (ds *UIHost) manifestFor(lr localeRender) manifestEntry {
 	return ds.manifests.get(lr.key, func() manifestEntry {
-		ds.markServingBegun()
+		prefix := ds.manifestSharedPrefix()
 		var b []byte
-		b = append(b, "window.__gofastr_catalog="...)
-		if cat := catalogJSON(ds, ds.activeTheme(), ""); cat != nil {
-			b = append(b, cat...)
-		} else {
-			b = append(b, "{}"...)
-		}
-		b = append(b, ";\nwindow.__gofastr_runtime_modules="...)
-		if mods := widget.RuntimeModuleManifestJSON(); mods != nil {
-			b = append(b, mods...)
-		} else {
-			b = append(b, "{}"...)
-		}
-		b = append(b, ";\nwindow.__gofastr_behaviors="...)
-		if beh := runtime.BehaviorsJSON(); beh != nil {
-			b = append(b, beh...)
-		} else {
-			b = append(b, "{}"...)
-		}
-		b = append(b, ";\nwindow.__gofastr_actions="...)
-		ds.mu.RLock()
-		acts, err := json.Marshal(ds.actionHash)
-		ds.mu.RUnlock()
-		if err == nil {
-			b = append(b, acts...)
-		} else {
-			b = append(b, "{}"...)
-		}
-		b = append(b, ";\n"...)
+		b = append(b, prefix...)
 		if rs := strings.TrimSpace(ds.routeScriptFor(lr)); rs != "" {
 			b = append(b, rs...)
 			b = append(b, '\n')

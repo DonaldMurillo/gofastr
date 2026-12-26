@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/internal/httpwrite"
 )
 
 func withheldCookieArrival(r *http.Request, cookie string) bool {
@@ -59,6 +60,22 @@ func (w *arrivalHopWriter) Write(p []byte) (int, error) {
 	}
 	w.wrote = true
 	return w.ResponseWriter.Write(p)
+}
+
+func (w *arrivalHopWriter) WriteString(s string) (int, error) {
+	if w.hopped {
+		return len(s), nil
+	}
+	w.wrote = true
+	return io.WriteString(w.ResponseWriter, s)
+}
+
+func (w *arrivalHopWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	if w.hopped {
+		return len(raw), nil
+	}
+	w.wrote = true
+	return httpwrite.WritePrecompressedDeflate(w.ResponseWriter, flateBytes, rawCRC, raw)
 }
 
 func (w *arrivalHopWriter) ReadFrom(src io.Reader) (int64, error) {

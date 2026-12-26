@@ -2,8 +2,8 @@ package style
 
 import (
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 	"reflect"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -274,7 +274,7 @@ func (t Theme) Validate() error {
 	return t.validatePairContrast()
 }
 
-var knobKeyPattern = regexp.MustCompile(`^ui-[a-z0-9]+(-[a-z0-9]+)*$`)
+var knobKeyPattern = lazyre.Must(`^ui-[a-z0-9]+(-[a-z0-9]+)*$`)
 
 func validateKnobs(knobs map[string]string) error {
 	for _, k := range sortedMapKeys(knobs) {
@@ -363,7 +363,7 @@ func inkPairError(where, name, bg, fg string) error {
 // control's boundary must clear against the surface it sits on.
 const ControlBoundaryFloor = 3.0
 
-var paletteRef = regexp.MustCompile(`^var\(\s*--color-([a-z0-9-]+)\s*(?:,[^)]*)?\)$`)
+var paletteRef = lazyre.Must(`^var\(\s*--color-([a-z0-9-]+)\s*(?:,[^)]*)?\)$`)
 
 func ContrastWarnings(t Theme) []string {
 	light := map[string]string{}

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	stdhtml "html"
 
 	"github.com/DonaldMurillo/gofastr/battery/admin"
 	"github.com/DonaldMurillo/gofastr/battery/email"
@@ -12,38 +14,32 @@ import (
 // sends. Each renders from a fixed sample, so the page never reads a
 // real customer.
 
-var welcomeMail = email.Template{
-	Subject:  "Welcome to Meridian, {{.name}}",
-	TextBody: "Hi {{.name}},\n\nYour workspace {{.workspace}} is ready. Sign in at {{.url}} to add your first customer.\n\nThe Meridian team",
-	HTMLBody: `<h1>Welcome, {{.name}}</h1>
-<p>Your workspace <strong>{{.workspace}}</strong> is ready.</p>
-<p><a href="{{.url}}">Sign in</a> to add your first customer.</p>
-<p>The Meridian team</p>`,
+func renderWelcomePreview(name, workspace, link string) email.Email {
+	return email.Email{
+		Subject:  "Welcome to Meridian, " + name,
+		TextBody: "Hi " + name + ",\n\nYour workspace " + workspace + " is ready. Sign in at " + link + " to add your first customer.\n\nThe Meridian team",
+		HTMLBody: fmt.Sprintf("<h1>Welcome, %s</h1>\n<p>Your workspace <strong>%s</strong> is ready.</p>\n<p><a href=\"%s\">Sign in</a> to add your first customer.</p>\n<p>The Meridian team</p>",
+			stdhtml.EscapeString(name), stdhtml.EscapeString(workspace), stdhtml.EscapeString(link)),
+	}
 }
 
-var invoiceMail = email.Template{
-	Subject:  "Invoice {{.number}} from Meridian",
-	TextBody: "Invoice {{.number}} for {{.amount}} is due on {{.due}}.\n\nView it at {{.url}}.",
-	HTMLBody: `<h1>Invoice {{.number}}</h1>
-<table>
-<tr><th>Amount</th><td>{{.amount}}</td></tr>
-<tr><th>Due</th><td>{{.due}}</td></tr>
-</table>
-<p><a href="{{.url}}">View the invoice</a></p>`,
+func renderInvoicePreview(number, amount, due, link string) email.Email {
+	return email.Email{
+		Subject:  "Invoice " + number + " from Meridian",
+		TextBody: "Invoice " + number + " for " + amount + " is due on " + due + ".\n\nView it at " + link + ".",
+		HTMLBody: fmt.Sprintf("<h1>Invoice %s</h1>\n<table>\n<tr><th>Amount</th><td>%s</td></tr>\n<tr><th>Due</th><td>%s</td></tr>\n</table>\n<p><a href=\"%s\">View the invoice</a></p>",
+			stdhtml.EscapeString(number), stdhtml.EscapeString(amount), stdhtml.EscapeString(due), stdhtml.EscapeString(link)),
+	}
 }
 
 // adminEmails are the previews the admin's Emails page draws.
 func adminEmails() []admin.EmailPreview {
 	return []admin.EmailPreview{
 		{Name: "welcome", Render: func(context.Context) (email.Email, error) {
-			return email.Execute(welcomeMail, map[string]any{
-				"name": "Ada", "workspace": "Acme Corp", "url": "https://meridian.example/login",
-			})
+			return renderWelcomePreview("Ada", "Acme Corp", "https://meridian.example/login"), nil
 		}},
 		{Name: "invoice", Render: func(context.Context) (email.Email, error) {
-			return email.Execute(invoiceMail, map[string]any{
-				"number": "INV-1042", "amount": "$1,240.00", "due": "1 Nov 2026", "url": "https://meridian.example/invoices/1042",
-			})
+			return renderInvoicePreview("INV-1042", "$1,240.00", "1 Nov 2026", "https://meridian.example/invoices/1042"), nil
 		}},
 	}
 }

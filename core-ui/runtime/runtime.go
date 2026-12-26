@@ -27,45 +27,34 @@ var (
 	rpcSourceVal       string
 	envelopeSourceOnce sync.Once
 	envelopeSourceVal  string
-	navSourceOnce      sync.Once
-	navSourceVal       string
 )
 
 func rpcSource() string {
 	rpcSourceOnce.Do(func() {
-		rpcSourceVal = mediatype.WithJSONResponseCheck(mustReadScript(runtimeAssetsFS, "src/rpc.js"))
+		rpcSourceVal = mediatype.WithJSONResponseCheck(mustReadScript("src/rpc.js"))
 	})
 	return rpcSourceVal
 }
 
 func envelopeSource() string {
 	envelopeSourceOnce.Do(func() {
-		envelopeSourceVal = mediatype.WithHTMLResponseCheck(mustReadScript(runtimeAssetsFS, "src/envelope.js"))
+		envelopeSourceVal = mediatype.WithHTMLResponseCheck(mustReadScript("src/envelope.js"))
 	})
 	return envelopeSourceVal
 }
 
 func navSource() string {
-	navSourceOnce.Do(func() {
-		navSourceVal = mediatype.WithHTMLResponseCheck(mustReadScript(runtimeAssetsFS, "frag/nav.js"))
-	})
-	return navSourceVal
+	return mediatype.WithHTMLResponseCheck(mustReadScript("frag/nav.js"))
 }
 
-func mustReadScript(files fs.FS, path string) string {
-	raw, err := fs.ReadFile(files, path)
-	if err != nil {
-		panic(err)
-	}
-	return string(raw)
+func mustReadScript(path string) string {
+	return runtimeAssetsFS.MustStringOne(path)
 }
 
 var (
-	bundleOnce  sync.Once
-	bundleData  string
-	bundleErr   error
-	modulesOnce sync.Once
-	modulesData map[string]string
+	bundleOnce sync.Once
+	bundleData string
+	bundleErr  error
 )
 
 const iifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: full = kernel+signals+nav+widgets-boot)\n" +
@@ -82,17 +71,29 @@ func readFragment(name string) (string, error) {
 	if name == "nav" {
 		return navSource(), nil
 	}
-	raw, err := fs.ReadFile(runtimeAssetsFS, "frag/"+name+".js")
+	raw, err := runtimeAssetsFS.ReadOne("frag/" + name + ".js")
 	return string(raw), err
 }
 
 func composeFragments(header string, order []string) (string, error) {
+	paths := make([]string, len(order))
+	for i, name := range order {
+		paths[i] = "frag/" + name + ".js"
+	}
+	batch, err := runtimeAssetsFS.ReadBatch(paths...)
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	b.WriteString(header)
-	for _, name := range order {
-		data, err := readFragment(name)
-		if err != nil {
-			return "", fmt.Errorf("compose fragment %q: %w", name, err)
+	for i, name := range order {
+		raw, ok := batch[paths[i]]
+		if !ok {
+			return "", fmt.Errorf("compose fragment %q: %w", name, fs.ErrNotExist)
+		}
+		data := string(raw)
+		if name == "nav" {
+			data = mediatype.WithHTMLResponseCheck(data)
 		}
 		b.WriteByte('\n')
 		b.WriteString(strings.TrimRight(data, "\n"))
@@ -228,7 +229,7 @@ var (
 // EmbedLoaderJS returns the loader a customer pastes into their own page.
 func EmbedLoaderJS() (string, error) {
 	embedLoaderOnce.Do(func() {
-		raw, err := fs.ReadFile(runtimeAssetsFS, "embed-loader.js")
+		raw, err := runtimeAssetsFS.ReadOne("embed-loader.js")
 		if err != nil {
 			embedLoaderErr = err
 			return
@@ -251,7 +252,7 @@ func MustEmbedLoaderJS() string {
 // colour scheme and page theme before the page renders.
 func ColorSchemeJS() (string, error) {
 	colorSchemeOnce.Do(func() {
-		data, err := fs.ReadFile(runtimeAssetsFS, "colorscheme.js")
+		data, err := runtimeAssetsFS.ReadOne("colorscheme.js")
 		if err != nil {
 			colorSchemeErr = err
 			return
@@ -278,33 +279,26 @@ func Module(name string) (string, bool) {
 	return registeredModule(name)
 }
 
-func loadModules() {
-	entries, err := fs.ReadDir(runtimeAssetsFS, "src")
+func rawEmbeddedModule(name string) (string, bool) {
+	switch name {
+	case "rpc":
+		return rpcSource(), true
+	case "envelope":
+		return envelopeSource(), true
+	}
+	raw, err := runtimeAssetsFS.ReadOne("src/" + name + ".js")
 	if err != nil {
-		modulesData = map[string]string{}
-		return
+		return "", false
 	}
-	modulesData = make(map[string]string, len(entries))
-	for _, e := range entries {
-		n := e.Name()
-		if !strings.HasSuffix(n, ".js") {
-			continue
-		}
-		name := strings.TrimSuffix(n, ".js")
-		switch name {
-		case "rpc":
-			modulesData[name] = minify.ServedJS(rpcSource())
-			continue
-		case "envelope":
-			modulesData[name] = minify.ServedJS(envelopeSource())
-			continue
-		}
-		raw, err := fs.ReadFile(runtimeAssetsFS, "src/"+n)
-		if err != nil {
-			continue
-		}
-		modulesData[name] = minify.ServedJS(string(raw))
+	return string(raw), true
+}
+
+func loadOneEmbeddedModule(name string) (string, bool) {
+	raw, ok := rawEmbeddedModule(name)
+	if !ok {
+		return "", false
 	}
+	return minify.ServedJS(raw), true
 }
 
 // ModuleSize returns the byte size of a module, or 0.

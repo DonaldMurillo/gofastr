@@ -16,7 +16,6 @@ type Sheet struct {
 	name  string
 	kind  Kind
 	css   string
-	sheet *Stylesheet
 	entry *registry.Entry
 }
 
@@ -54,7 +53,8 @@ func Must(name string, kind Kind, css string) *Sheet {
 			"ownstyle: an owned style named %q is already registered; owned style names are unique across the program (GOFASTR1816). Rename one file.",
 			name))
 	}
-	s := &Sheet{name: name, kind: kind, css: css, sheet: sheet}
+	// Do not retain the parsed AST: s.css stays in .rodata and registry.Entry caches compiled CSS per theme.
+	s := &Sheet{name: name, kind: kind, css: css}
 	opts := []registry.Option{registry.WithUnlayeredCSS()}
 	if kind == KindApp {
 		opts = append(opts, registry.WithLoad(registry.LoadAlways))
@@ -83,7 +83,8 @@ func CheckTheme(t style.Theme) error {
 		if s == nil {
 			continue
 		}
-		if _, err := Compile(s.sheet, s.name, s.kind, tokens); err != nil {
+		parsed, _ := Parse(s.css)
+		if _, err := Compile(parsed, s.name, s.kind, tokens); err != nil {
 			errs = append(errs, fmt.Errorf("ownstyle: %s: %w", s.name, err))
 		}
 	}
@@ -91,7 +92,8 @@ func CheckTheme(t style.Theme) error {
 }
 
 func (s *Sheet) buildCSS(t style.Theme) string {
-	out, err := Compile(s.sheet, s.name, s.kind, style.ThemeToTokens(t))
+	parsed, _ := Parse(s.css)
+	out, err := Compile(parsed, s.name, s.kind, style.ThemeToTokens(t))
 	if err != nil {
 		slog.Error("ownstyle: owned sheet does not compile against this theme; serving it empty",
 			"sheet", s.name, "theme", t.Name, "err", err)

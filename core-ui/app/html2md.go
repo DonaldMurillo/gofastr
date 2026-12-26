@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -28,56 +29,52 @@ var blockTags = []string{
 	"footer", "form", "header", "hgroup", "legend", "main", "nav", "search", "section",
 }
 
-// Pre-compiled regexes, compiled once, reused per request.
+// Lazily compiled regexes: compiled once on first htmlToMarkdown call so
+// servers that never render /llm.md do not hold ~515 KiB of DFA state at idle.
 var (
-	reScript   = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	reStyle    = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	reCode     = regexp.MustCompile(`(?is)<code` + tagRest + `(.*?)</code>`)
-	reStrong   = regexp.MustCompile(`(?is)<strong` + tagRest + `(.*?)</strong>`)
-	reB        = regexp.MustCompile(`(?is)<b` + tagRest + `(.*?)</b>`)
-	reEm       = regexp.MustCompile(`(?is)<em` + tagRest + `(.*?)</em>`)
-	reI        = regexp.MustCompile(`(?is)<i` + tagRest + `(.*?)</i>`)
-	reLink     = regexp.MustCompile(`(?is)(<a` + tagEnd + `)(.*?)</a>`)
-	reImg      = regexp.MustCompile(`(?is)<img` + tagEnd)
-	reHR       = regexp.MustCompile(`(?is)<hr` + tagRest)
-	reListTag  = regexp.MustCompile(`(?is)<(/?)(?:(ol)|(ul|menu)|li)` + tagRest)
-	reItemLead = regexp.MustCompile(`(?is)^(?:\s|<(?:p|` + strings.Join(blockTags, "|") + `)` + tagRest + `)+`)
-	rePOpen    = regexp.MustCompile(`(?is)<p` + tagRest + `[ \t]*`)
-	rePClose   = regexp.MustCompile(`(?is)</p>`)
-	reBlockTag = regexp.MustCompile(`(?is)</?(?:` + strings.Join(blockTags, "|") + `)` + tagRest + `[ \t]*`)
-	reBR       = regexp.MustCompile(`(?is)<br` + tagRest)
-	reAnyTag   = regexp.MustCompile(`</?[a-zA-Z!?][^>]*>`)
-	// reQuotedTag is reAnyTag that reads past a > inside a quoted attribute.
-	reQuotedTag = regexp.MustCompile(`</?[a-zA-Z!?][^\s<>"'/]*` + tagEnd + `|</?[a-zA-Z!?][^>]*>`)
-	reStripTag  = regexp.MustCompile(`<[^>]+>`)
+	html2mdOnce sync.Once
 
-	reTable     = regexp.MustCompile(`(?is)<table` + tagRest + `(.*?)</table>`)
-	reCaption   = regexp.MustCompile(`(?is)<caption` + tagRest + `(.*?)</caption>`)
-	reRow       = regexp.MustCompile(`(?is)<tr` + tagRest + `(.*?)</tr>`)
-	reCell      = regexp.MustCompile(`(?is)<t[hd]` + tagRest + `(.*?)</t[hd]>`)
-	reLineBreak = regexp.MustCompile(`(?is)(?:\s*</?(?:br|p|ol|ul|menu|li|dl|dt|dd|` + strings.Join(blockTags, "|") + `)` + tagRest + `)+`)
+	reScript        *regexp.Regexp
+	reStyle         *regexp.Regexp
+	reCode          *regexp.Regexp
+	reStrong        *regexp.Regexp
+	reB             *regexp.Regexp
+	reEm            *regexp.Regexp
+	reI             *regexp.Regexp
+	reLink          *regexp.Regexp
+	reImg           *regexp.Regexp
+	reHR            *regexp.Regexp
+	reListTag       *regexp.Regexp
+	reItemLead      *regexp.Regexp
+	rePOpen         *regexp.Regexp
+	rePClose        *regexp.Regexp
+	reBlockTag      *regexp.Regexp
+	reBR            *regexp.Regexp
+	reAnyTag        *regexp.Regexp
+	reQuotedTag     *regexp.Regexp
+	reStripTag      *regexp.Regexp
+	reTable         *regexp.Regexp
+	reCaption       *regexp.Regexp
+	reRow           *regexp.Regexp
+	reCell          *regexp.Regexp
+	reLineBreak     *regexp.Regexp
+	reDtDd          *regexp.Regexp
+	reDlBreak       *regexp.Regexp
+	reCellSlot      *regexp.Regexp
+	rePreBlock      *regexp.Regexp
+	rePreBare       *regexp.Regexp
+	reCodeBlockLine *regexp.Regexp
+	reFenceSlot     *regexp.Regexp
+	reTagStart      *regexp.Regexp
+	reEntityAmp     *regexp.Regexp
+	headingRes      [7]*regexp.Regexp // index 1-6 used
+	reHeadingMark   *regexp.Regexp
 
-	reDtDd     = regexp.MustCompile(`(?is)</dt>\s*<dd(?:\s[^>]*)?>`)
-	reDlBreak  = regexp.MustCompile(`(?is)<d[td](?:\s[^>]*)?>|</d[td]>`)
-	reCellSlot = regexp.MustCompile(slotOpen + "a([0-9]+)" + slotClose)
-
-	rePreBlock      = regexp.MustCompile(`(?is)<pre[^>]*>\s*<code[^>]*>(.*?)</code>\s*</pre>`)
-	rePreBare       = regexp.MustCompile(`(?is)<pre(?:\s[^>]*)?>(.*?)</pre>`)
-	reCodeBlockLine = regexp.MustCompile(`(?i)<span\s[^>]*class="[^"]*\bfui-code-block__line\b`)
-	reFenceSlot     = regexp.MustCompile(slotOpen + "f([0-9]+)" + slotClose)
-	reTagStart      = regexp.MustCompile(`<([a-zA-Z!/?` + slotOpen + `])`)
-	reEntityAmp     = regexp.MustCompile(`&(#[0-9]+;|#[xX][0-9a-fA-F]+;|[a-zA-Z][a-zA-Z0-9]*;)`)
-
-	textWS = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
-
+	textWS            = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
 	mdTextEscaper     = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`)
 	mdLinkTextEscaper = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`)
 	mdCellEscaper     = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`, `|`, `\|`)
-
-	headingRes    [7]*regexp.Regexp // index 1-6 used
-	reHeadingMark = regexp.MustCompile(`\n(?:#{1,6} )?`)
-
-	angleParker = strings.NewReplacer("<", parkedLT, ">", parkedGT)
+	angleParker       = strings.NewReplacer("<", parkedLT, ">", parkedGT)
 )
 
 const (
@@ -87,7 +84,47 @@ const (
 	parkedGT  = "\x03"
 )
 
-func init() {
+func ensureHTML2MD() {
+	html2mdOnce.Do(initHTML2MD)
+}
+
+func initHTML2MD() {
+	blocks := strings.Join(blockTags, "|")
+	reScript = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
+	reStyle = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
+	reCode = regexp.MustCompile(`(?is)<code` + tagRest + `(.*?)</code>`)
+	reStrong = regexp.MustCompile(`(?is)<strong` + tagRest + `(.*?)</strong>`)
+	reB = regexp.MustCompile(`(?is)<b` + tagRest + `(.*?)</b>`)
+	reEm = regexp.MustCompile(`(?is)<em` + tagRest + `(.*?)</em>`)
+	reI = regexp.MustCompile(`(?is)<i` + tagRest + `(.*?)</i>`)
+	reLink = regexp.MustCompile(`(?is)(<a` + tagEnd + `)(.*?)</a>`)
+	reImg = regexp.MustCompile(`(?is)<img` + tagEnd)
+	reHR = regexp.MustCompile(`(?is)<hr` + tagRest)
+	reListTag = regexp.MustCompile(`(?is)<(/?)(?:(ol)|(ul|menu)|li)` + tagRest)
+	reItemLead = regexp.MustCompile(`(?is)^(?:\s|<(?:p|` + blocks + `)` + tagRest + `)+`)
+	rePOpen = regexp.MustCompile(`(?is)<p` + tagRest + `[ \t]*`)
+	rePClose = regexp.MustCompile(`(?is)</p>`)
+	reBlockTag = regexp.MustCompile(`(?is)</?(?:` + blocks + `)` + tagRest + `[ \t]*`)
+	reBR = regexp.MustCompile(`(?is)<br` + tagRest)
+	reAnyTag = regexp.MustCompile(`</?[a-zA-Z!?][^>]*>`)
+	// reQuotedTag is reAnyTag that reads past a > inside a quoted attribute.
+	reQuotedTag = regexp.MustCompile(`</?[a-zA-Z!?][^\s<>"'/]*` + tagEnd + `|</?[a-zA-Z!?][^>]*>`)
+	reStripTag = regexp.MustCompile(`<[^>]+>`)
+	reTable = regexp.MustCompile(`(?is)<table` + tagRest + `(.*?)</table>`)
+	reCaption = regexp.MustCompile(`(?is)<caption` + tagRest + `(.*?)</caption>`)
+	reRow = regexp.MustCompile(`(?is)<tr` + tagRest + `(.*?)</tr>`)
+	reCell = regexp.MustCompile(`(?is)<t[hd]` + tagRest + `(.*?)</t[hd]>`)
+	reLineBreak = regexp.MustCompile(`(?is)(?:\s*</?(?:br|p|ol|ul|menu|li|dl|dt|dd|` + blocks + `)` + tagRest + `)+`)
+	reDtDd = regexp.MustCompile(`(?is)</dt>\s*<dd(?:\s[^>]*)?>`)
+	reDlBreak = regexp.MustCompile(`(?is)<d[td](?:\s[^>]*)?>|</d[td]>`)
+	reCellSlot = regexp.MustCompile(slotOpen + "a([0-9]+)" + slotClose)
+	rePreBlock = regexp.MustCompile(`(?is)<pre[^>]*>\s*<code[^>]*>(.*?)</code>\s*</pre>`)
+	rePreBare = regexp.MustCompile(`(?is)<pre(?:\s[^>]*)?>(.*?)</pre>`)
+	reCodeBlockLine = regexp.MustCompile(`(?i)<span\s[^>]*class="[^"]*\bfui-code-block__line\b`)
+	reFenceSlot = regexp.MustCompile(slotOpen + "f([0-9]+)" + slotClose)
+	reTagStart = regexp.MustCompile(`<([a-zA-Z!/?` + slotOpen + `])`)
+	reEntityAmp = regexp.MustCompile(`&(#[0-9]+;|#[xX][0-9a-fA-F]+;|[a-zA-Z][a-zA-Z0-9]*;)`)
+	reHeadingMark = regexp.MustCompile(`\n(?:#{1,6} )?`)
 	for i := 1; i <= 6; i++ {
 		tag := string(rune('0' + i))
 		headingRes[i] = regexp.MustCompile(`(?is)<h` + tag + tagRest + `(.*?)</h` + tag + `>`)
@@ -98,6 +135,7 @@ func init() {
 }
 
 func htmlToMarkdown(h string) string {
+	ensureHTML2MD()
 	s := scrubControls(h)
 
 	s = reScript.ReplaceAllString(s, "")
@@ -681,7 +719,15 @@ func oneLine(s string) string {
 }
 
 func stripTags(s string) string {
-	return reStripTag.ReplaceAllString(s, "")
+	const maxPasses = 8
+	for range maxPasses {
+		next := reStripTag.ReplaceAllString(s, "")
+		if next == s {
+			return next
+		}
+		s = next
+	}
+	return ""
 }
 
 func collapseWhitespace(s string) string {

@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
+	"github.com/DonaldMurillo/gofastr/internal/httpwrite"
 	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
 )
 
@@ -236,6 +237,22 @@ func (w *visitorStatusWriter) Write(b []byte) (int, error) {
 		w.wroteHeader = true
 	}
 	return w.ResponseWriter.Write(b)
+}
+
+func (w *visitorStatusWriter) WriteString(s string) (int, error) {
+	if !w.wroteHeader {
+		w.status = http.StatusOK
+		w.wroteHeader = true
+	}
+	return io.WriteString(w.ResponseWriter, s)
+}
+
+func (w *visitorStatusWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	if !w.wroteHeader {
+		w.status = http.StatusOK
+		w.wroteHeader = true
+	}
+	return httpwrite.WritePrecompressedDeflate(w.ResponseWriter, flateBytes, rawCRC, raw)
 }
 
 func (w *visitorStatusWriter) ReadFrom(src io.Reader) (int64, error) {

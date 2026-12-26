@@ -18,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/internal/credheader"
+	"github.com/DonaldMurillo/gofastr/internal/httpwrite"
 )
 
 type grantCtxKey struct{}
@@ -206,6 +207,18 @@ func (w *grantResponseWriter) Write(p []byte) (int, error) {
 	w.setCachePolicy()
 	w.committed = true
 	return w.ResponseWriter.Write(p)
+}
+
+func (w *grantResponseWriter) WriteString(s string) (int, error) {
+	w.setCachePolicy()
+	w.committed = true
+	return io.WriteString(w.ResponseWriter, s)
+}
+
+func (w *grantResponseWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	w.setCachePolicy()
+	w.committed = true
+	return httpwrite.WritePrecompressedDeflate(w.ResponseWriter, flateBytes, rawCRC, raw)
 }
 
 func (w *grantResponseWriter) ReadFrom(src io.Reader) (int64, error) {

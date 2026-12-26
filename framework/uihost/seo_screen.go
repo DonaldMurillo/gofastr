@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	stdhtml "html"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -153,21 +154,72 @@ func isDescriptionMeta(attrs []xhtml.Attribute) bool {
 	return false
 }
 
+type siteHeadState struct {
+	hostRest     string
+	hostSocial   []string
+	siteDescTag  string
+	siteDescText string
+	siteTags     []string
+	siteKeys     map[string]bool
+	siteTagKeys  []map[string]bool
+}
+
+func (ds *UIHost) cachedSiteHead() *siteHeadState {
+	ds.siteHeadOnce.Do(func() {
+		scrubbed := stripInlineScripts(ds.headHTML)
+		rest, headDesc := scanDescriptions(scrubbed, 0)
+		hostRest, hostSocial := splitSocialTags(rest)
+		descTag := headDesc
+		if descTag == "" && ds.siteDescription != "" {
+			descTag = fmt.Sprintf(`<meta name="description" content="%s">`, stdhtml.EscapeString(ds.siteDescription))
+		}
+		var hostSocialKeys map[string]bool
+		if len(hostSocial) > 0 {
+			hostSocialKeys = socialKeys(strings.Join(hostSocial, "\n"))
+		}
+		siteTags := slices.Concat(tagsWithout(ds.socialTags, hostSocialKeys), hostSocial)
+		var siteKeys map[string]bool
+		var siteTagKeys []map[string]bool
+		if len(siteTags) > 0 {
+			siteKeys = socialKeys(strings.Join(siteTags, "\n"))
+			siteTagKeys = make([]map[string]bool, len(siteTags))
+			for i, t := range siteTags {
+				siteTagKeys[i] = socialKeys(t)
+			}
+		}
+		ds.siteHead = siteHeadState{
+			hostRest:     hostRest,
+			hostSocial:   hostSocial,
+			siteDescTag:  descTag,
+			siteDescText: metaContent(descTag),
+			siteTags:     siteTags,
+			siteKeys:     siteKeys,
+			siteTagKeys:  siteTagKeys,
+		}
+	})
+	return &ds.siteHead
+}
+
 func (ds *UIHost) siteDescriptionTag() string {
-	if _, tag := scanDescriptions(stripInlineScripts(ds.headHTML), 0); tag != "" {
-		return tag
-	}
-	if ds.siteDescription != "" {
-		return fmt.Sprintf(`<meta name="description" content="%s">`, stdhtml.EscapeString(ds.siteDescription))
-	}
-	return ""
+	return ds.cachedSiteHead().siteDescTag
 }
 
 func (ds *UIHost) siteDescriptionText() string {
-	return metaContent(ds.siteDescriptionTag())
+	return ds.cachedSiteHead().siteDescText
 }
 
+const canonicalDescPrefix = `<meta name="description" content="`
+
 func metaContent(tag string) string {
+	if tag == "" {
+		return ""
+	}
+	if strings.HasPrefix(tag, canonicalDescPrefix) && strings.HasSuffix(tag, `">`) {
+		val := tag[len(canonicalDescPrefix) : len(tag)-2]
+		if strings.IndexByte(val, '"') < 0 {
+			return strings.TrimSpace(stdhtml.UnescapeString(val))
+		}
+	}
 	z := xhtml.NewTokenizer(strings.NewReader(tag))
 	if tt := z.Next(); tt != xhtml.StartTagToken && tt != xhtml.SelfClosingTagToken {
 		return ""
@@ -180,11 +232,11 @@ func metaContent(tag string) string {
 	return ""
 }
 
-func (ds *UIHost) ogTitleFallback(ctx context.Context, pageHead string, site []string) (tag string, titled bool) {
+func (ds *UIHost) ogTitleFallbackKeys(ctx context.Context, pageKeys, siteKeys map[string]bool) (key, tag string, titled bool) {
 	title, _ := ctx.Value(pageTitleKey{}).(string)
 	titled = title != ds.appTitle()
-	keys, siteKeys := socialKeys(pageHead), socialKeys(strings.Join(site, "\n"))
-	return shareTag("title", title, titled, keys, siteKeys), titled
+	key, tag = shareTagWithKey("title", title, titled, pageKeys, siteKeys)
+	return key, tag, titled
 }
 
 func (ds *UIHost) appTitle() string {
@@ -194,16 +246,19 @@ func (ds *UIHost) appTitle() string {
 	return textsafe.StripInvisible(ds.App.Name)
 }
 
-func shareTag(field, text string, own bool, page, site map[string]bool) string {
+func shareTagWithKey(field, text string, own bool, page, site map[string]bool) (string, string) {
+	if text == "" || (len(page) == 0 && len(site) == 0) {
+		return "", ""
+	}
 	attr, prefix := "property", "og:"
 	if !hasKind(page, prefix) && !hasKind(site, prefix) {
 		attr, prefix = "name", "twitter:"
 	}
 	key := prefix + field
-	if text == "" || page[key] || !own && site[key] || !hasKind(page, prefix) && !hasKind(site, prefix) {
-		return ""
+	if page[key] || !own && site[key] || !hasKind(page, prefix) && !hasKind(site, prefix) {
+		return "", ""
 	}
-	return fmt.Sprintf(`<meta %s="%s" content="%s">`, attr, key, stdhtml.EscapeString(text))
+	return key, fmt.Sprintf(`<meta %s="%s" content="%s">`, attr, key, stdhtml.EscapeString(text))
 }
 
 func hasKind(keys map[string]bool, prefix string) bool {
@@ -215,8 +270,15 @@ func hasKind(keys map[string]bool, prefix string) bool {
 	return false
 }
 
-func ogDescriptionFallback(own, siteDesc, pageHead string, site []string) string {
-	return shareTag("description", metaContent(own+siteDesc), own != "", socialKeys(pageHead), socialKeys(strings.Join(site, "\n")))
+func ogDescriptionFallbackKeys(own, siteDescText string, pageKeys, siteKeys map[string]bool) (string, string) {
+	if len(pageKeys) == 0 && len(siteKeys) == 0 {
+		return "", ""
+	}
+	text := siteDescText
+	if own != "" {
+		text = metaContent(own)
+	}
+	return shareTagWithKey("description", text, own != "", pageKeys, siteKeys)
 }
 
 func resolveScreenSEOFor(ctx context.Context, screen *app.Screen, comp component.Component) SEO {
@@ -347,8 +409,8 @@ func ogArticleTags(a *OGArticle) []string {
 }
 
 func (ds *UIHost) hostHead() (rest string, social []string) {
-	rest, _ = scanDescriptions(stripInlineScripts(ds.headHTML), 0)
-	return splitSocialTags(rest)
+	st := ds.cachedSiteHead()
+	return st.hostRest, st.hostSocial
 }
 
 func splitSocialTags(head string) (rest string, social []string) {
@@ -379,12 +441,33 @@ func splitSocialTags(head string) (rest string, social []string) {
 
 func siteTagsNotOverridden(tags []string, screenHead string) []string {
 	set := socialKeys(screenHead)
+	expandTwitterOverrides(set)
+	return tagsWithout(tags, set)
+}
+
+func expandTwitterOverrides(set map[string]bool) {
+	if len(set) == 0 {
+		return
+	}
 	for _, k := range []string{"title", "description", "image"} {
 		if set["og:"+k] {
 			set["twitter:"+k] = true
 		}
 	}
-	return tagsWithout(tags, set)
+}
+
+func siteTagsNotOverriddenWithKeys(tags []string, tagKeys []map[string]bool, set map[string]bool) []string {
+	if len(tags) == 0 || len(set) == 0 {
+		return tags
+	}
+	expandTwitterOverrides(set)
+	out := make([]string, 0, len(tags))
+	for i, t := range tags {
+		if !setsAny(set, tagKeys[i]) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func tagsWithout(tags []string, set map[string]bool) []string {

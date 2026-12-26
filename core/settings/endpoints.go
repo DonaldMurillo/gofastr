@@ -2,9 +2,9 @@ package settings
 
 import (
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 	"maps"
 	"path"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,10 +61,10 @@ func (e Endpoint) PathParams() []string {
 var (
 	endpointKeys    = []string{"name", "entity", "method", "path", "handler", "description", "mcp", "public", "hints"}
 	endpointMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
-	snakeNameRe     = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
-	pathLiteralRe   = regexp.MustCompile(`^[a-z0-9]+([-_][a-z0-9]+)*$`)
-	handlerFileRe   = regexp.MustCompile(`^entities/[a-z0-9][a-z0-9_]*\.go$`)
-	goExportedRe    = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
+	snakeNameRe     = lazyre.Must(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
+	pathLiteralRe   = lazyre.Must(`^[a-z0-9]+([-_][a-z0-9]+)*$`)
+	handlerFileRe   = lazyre.Must(`^entities/[a-z0-9][a-z0-9_]*\.go$`)
+	goExportedRe    = lazyre.Must(`^[A-Z][A-Za-z0-9]*$`)
 )
 
 // Endpoints decodes and checks the endpoints section, or returns nil.

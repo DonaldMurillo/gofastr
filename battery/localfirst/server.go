@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
+	"github.com/DonaldMurillo/gofastr/internal/httpwrite"
 )
 
 type server struct {
@@ -66,6 +67,16 @@ func (w *keepWriter) WriteHeader(status int) {
 func (w *keepWriter) Write(p []byte) (int, error) {
 	w.keep()
 	return w.ResponseWriter.Write(p)
+}
+
+func (w *keepWriter) WriteString(s string) (int, error) {
+	w.keep()
+	return io.WriteString(w.ResponseWriter, s)
+}
+
+func (w *keepWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	w.keep()
+	return httpwrite.WritePrecompressedDeflate(w.ResponseWriter, flateBytes, rawCRC, raw)
 }
 
 func (w *keepWriter) ReadFrom(src io.Reader) (int64, error) {

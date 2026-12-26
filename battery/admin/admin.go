@@ -408,7 +408,7 @@ func (b *Battery) checkConfig() error {
 }
 
 func (b *Battery) checkFeatureConfig() error {
-	if !savedViewsTableRe.MatchString(b.cfg.SavedViewsTable) {
+	if !isValidSavedViewsTable(b.cfg.SavedViewsTable) {
 		return fmt.Errorf("admin: SavedViewsTable %q must be a lowercase identifier ([a-z_][a-z0-9_]*)", b.cfg.SavedViewsTable)
 	}
 	if b.cfg.SavedViews && b.db == nil {

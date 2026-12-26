@@ -3,6 +3,7 @@ package migrate
 import (
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // ParseDialect resolves a driver flag value (sqlite, sqlite3, postgres,
@@ -38,8 +39,8 @@ func DestructiveDrops(content string) []string {
 	var drops []string
 	walkSQL(up, func(stmt string) {
 		stmt = strings.TrimSpace(stmt)
-		if m := dropTableRe.FindStringSubmatch(stmt); m != nil {
-			for _, t := range qualNameRe.FindAllString(m[1], -1) {
+		if m := dropTableRe().FindStringSubmatch(stmt); m != nil {
+			for _, t := range qualNameRe().FindAllString(m[1], -1) {
 				drops = append(drops, "DROP TABLE "+unquoteQualIdent(t))
 			}
 			return
@@ -48,7 +49,7 @@ func DestructiveDrops(content string) []string {
 			drops = append(drops, "DROP COLUMN "+t+"."+c)
 		}
 	}, func(comment string) {
-		if m := rebuildDropNote.FindStringSubmatch(comment); m != nil {
+		if m := rebuildDropNote().FindStringSubmatch(comment); m != nil {
 			drops = append(drops, "DROP COLUMN "+unquoteQualIdent(m[1])+"."+unquoteQualIdent(m[2]))
 		}
 	})
@@ -136,7 +137,7 @@ func scanQuoted(sql string, start int, quote byte, escapes bool) int {
 }
 
 func scanDollarQuoted(sql string, start int) (int, bool) {
-	delim := dollarQuoteRe.FindString(sql[start:])
+	delim := dollarQuoteRe().FindString(sql[start:])
 	if delim == "" {
 		return 0, false
 	}
@@ -179,15 +180,25 @@ const (
 )
 
 var (
-	dollarQuoteRe   = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
-	dropTableRe     = regexp.MustCompile(`(?i)^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(` + qualName + `(?:\s*,\s*` + qualName + `)*)`)
-	qualNameRe      = regexp.MustCompile(qualName)
-	dropColumnRe    = regexp.MustCompile(`(?i)^ALTER\s+TABLE\s+(` + qualName + `)\s+DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?(` + identPart + `)`)
-	rebuildDropNote = regexp.MustCompile(`^-- DROP COLUMN (` + qualName + `)\.(` + identPart + `) by table rebuild`)
+	dollarQuoteRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
+	})
+	dropTableRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(` + qualName + `(?:\s*,\s*` + qualName + `)*)`)
+	})
+	qualNameRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(qualName)
+	})
+	dropColumnRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)^ALTER\s+TABLE\s+(` + qualName + `)\s+DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?(` + identPart + `)`)
+	})
+	rebuildDropNote = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^-- DROP COLUMN (` + qualName + `)\.(` + identPart + `) by table rebuild`)
+	})
 )
 
 func dropColumnTarget(stmt string) (table, column string, ok bool) {
-	m := dropColumnRe.FindStringSubmatch(stmt)
+	m := dropColumnRe().FindStringSubmatch(stmt)
 	if m == nil {
 		return "", "", false
 	}

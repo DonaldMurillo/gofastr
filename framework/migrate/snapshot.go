@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -327,7 +327,7 @@ func readsAny(body string, names map[string]bool) bool {
 	return slices.ContainsFunc(words, func(w string) bool { return names[asciicase.Lower(w)] })
 }
 
-var reDropTrigger = regexp.MustCompile(`(?i)^\s*DROP\s+TRIGGER\b`)
+var reDropTrigger = lazyre.Must(`(?i)^\s*DROP\s+TRIGGER\b`)
 
 func triggerDrops(down string) string {
 	var drops []string
@@ -568,9 +568,9 @@ func SaveSnapshot(path string, snap SchemaSnapshot) error {
 	return nil
 }
 
-var reFKReferences = regexp.MustCompile(`(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)`)
+var reFKReferences = lazyre.Must(`(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)`)
 
-var reMutatingFK = regexp.MustCompile(`(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*\([^)]*\)\s*ON\s+DELETE\s+(?:CASCADE|SET\s+NULL)\b`)
+var reMutatingFK = lazyre.Must(`(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*\([^)]*\)\s*ON\s+DELETE\s+(?:CASCADE|SET\s+NULL)\b`)
 
 func ddlWithoutLiterals(ddl string) string {
 	var b strings.Builder

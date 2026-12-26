@@ -38,21 +38,33 @@ func Define(key, english string) Phrase {
 	return Phrase{key: key, english: english}
 }
 
+func isPhraseKeyByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+}
+
 func checkPhraseKey(key string) error {
-	segs := strings.Split(key, ".")
-	if len(segs) < 2 {
+	segs := 1
+	segLen := 0
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if c == '.' {
+			if segLen == 0 {
+				return fmt.Errorf("key %q has an empty segment", key)
+			}
+			segs++
+			segLen = 0
+			continue
+		}
+		if !isPhraseKeyByte(c) {
+			return fmt.Errorf("key %q has byte %#x outside [A-Za-z0-9_-]", key, c)
+		}
+		segLen++
+	}
+	if segs < 2 {
 		return fmt.Errorf("key %q needs a namespace (a.b)", key)
 	}
-	for _, s := range segs {
-		if s == "" {
-			return fmt.Errorf("key %q has an empty segment", key)
-		}
-		for i := 0; i < len(s); i++ {
-			c := s[i]
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
-				return fmt.Errorf("key %q has byte %#x outside [A-Za-z0-9_-]", key, c)
-			}
-		}
+	if segLen == 0 {
+		return fmt.Errorf("key %q has an empty segment", key)
 	}
 	return nil
 }

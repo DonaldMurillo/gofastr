@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/markdown"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"sync"
 )
 
 // MarkdownConfig configures a Markdown renderer.
@@ -75,13 +76,15 @@ func Markdown(cfg MarkdownConfig) render.HTML {
 }
 
 // core/markdown escapes the source's own tags, so every heading tag is one it wrote.
-var headingTag = regexp.MustCompile(`(</?h)([1-6])`)
+var headingTag = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(</?h)([1-6])`)
+})
 
 func lowerHeadings(body string, top int) string {
 	if top <= 1 {
 		return body
 	}
-	return headingTag.ReplaceAllStringFunc(body, func(tag string) string {
+	return headingTag().ReplaceAllStringFunc(body, func(tag string) string {
 		level := int(tag[len(tag)-1] - '0')
 		return tag[:len(tag)-1] + strconv.Itoa(min(level+top-1, 6))
 	})

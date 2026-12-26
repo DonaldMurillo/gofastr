@@ -397,10 +397,12 @@ func IsGeneratedSource(body []byte) bool {
 	if len(head) > 512 {
 		head = head[:512]
 	}
-	return reGeneratedHeader.Match(head)
+	return reGeneratedHeader().Match(head)
 }
 
-var reGeneratedHeader = regexp.MustCompile(`(?m)^// Code generated .* DO NOT EDIT\.$`)
+var reGeneratedHeader = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^// Code generated .* DO NOT EDIT\.$`)
+})
 
 // ReadModulePath returns the module path from root/go.mod, unquoted, or
 // "" when the file is missing or declares no module.

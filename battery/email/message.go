@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"sync"
 )
 
 func buildMessage(email Email) ([]byte, error) {
@@ -240,7 +241,9 @@ func isFieldName(s string) bool {
 	return true
 }
 
-var reMessageIDDomain = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
+var reMessageIDDomain = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
+})
 
 func newMessageID(from string) (string, error) {
 	var b [16]byte
@@ -250,7 +253,7 @@ func newMessageID(from string) (string, error) {
 	domain := "localhost"
 	if addrs, err := mail.ParseAddressList(from); err == nil && len(addrs) > 0 {
 		if at := strings.LastIndexByte(addrs[0].Address, '@'); at >= 0 {
-			if d := addrs[0].Address[at+1:]; len(d) <= 253 && reMessageIDDomain.MatchString(d) {
+			if d := addrs[0].Address[at+1:]; len(d) <= 253 && reMessageIDDomain().MatchString(d) {
 				domain = d
 			}
 		}

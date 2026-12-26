@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -92,19 +94,74 @@ var (
 	reservedBehaviorNames = map[string]bool{}
 )
 
-var (
-	behaviorName   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
-	behaviorMarker = regexp.MustCompile(`^\[(data-[a-z0-9-]+)(="[^"\]\\\x00-\x1f\x7f]*")?\]$`)
-)
+func isValidBehaviorName(s string) bool {
+	if len(s) == 0 || len(s) > 64 || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
 
-var (
-	iaAttr     = `\[(?:[A-Za-z][A-Za-z0-9_-]*)(?:="[^"\\\x00-\x1f\x7f]*")?\]`
-	iaWS       = `[ \t\n\f\r]`
-	iaCompound = `(?:` + iaAttr + `|:not\(` + iaAttr + `\))+`
-	iaChain    = iaCompound + `(?:` + iaWS + `*(?:` + iaWS + `+|[>+~]` + iaWS + `*)` + iaCompound + `)*`
-	iaItem     = iaWS + `*` + iaChain + `(?::focus)?` + iaWS + `*`
-	iaSelector = regexp.MustCompile(`^` + iaItem + `(?:,` + iaItem + `)*$`)
-)
+func isMarkerAttrByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
+}
+
+func isValidMarkerVal(val string) bool {
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		if c == '"' || c == ']' || c == '\\' || c <= 0x1f || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// parseBehaviorMarker matches ^\[(data-[a-z0-9-]+)(="[^"\]\\\x00-\x1f\x7f]*")?\]$.
+func parseBehaviorMarker(s string) (attr, val string, hasVal, ok bool) {
+	if len(s) < 8 || s[0] != '[' || s[len(s)-1] != ']' {
+		return "", "", false, false
+	}
+	inner := s[1 : len(s)-1]
+	if !strings.HasPrefix(inner, "data-") {
+		return "", "", false, false
+	}
+	i := len("data-")
+	for i < len(inner) && isMarkerAttrByte(inner[i]) {
+		i++
+	}
+	if i == len("data-") {
+		return "", "", false, false
+	}
+	attr = inner[:i]
+	if i == len(inner) {
+		return attr, "", false, true
+	}
+	rest := inner[i:]
+	if len(rest) < 3 || rest[0] != '=' || rest[1] != '"' || rest[len(rest)-1] != '"' {
+		return "", "", false, false
+	}
+	val = rest[2 : len(rest)-1]
+	if !isValidMarkerVal(val) {
+		return "", "", false, false
+	}
+	return attr, val, true, true
+}
+
+var iaSelector = sync.OnceValue(func() *regexp.Regexp {
+	const (
+		iaAttr     = `\[(?:[A-Za-z][A-Za-z0-9_-]*)(?:="[^"\\\x00-\x1f\x7f]*")?\]`
+		iaWS       = `[ \t\n\f\r]`
+		iaCompound = `(?:` + iaAttr + `|:not\(` + iaAttr + `\))+`
+		iaChain    = iaCompound + `(?:` + iaWS + `*(?:` + iaWS + `+|[>+~]` + iaWS + `*)` + iaCompound + `)*`
+		iaItem     = iaWS + `*` + iaChain + `(?::focus)?` + iaWS + `*`
+	)
+	return regexp.MustCompile(`^` + iaItem + `(?:,` + iaItem + `)*$`)
+})
 
 // ReserveBehaviorNames records the embedded runtime modules' names, which no behaviour may take.
 func ReserveBehaviorNames(names ...string) {
@@ -120,7 +177,7 @@ func ReserveBehaviorNames(names ...string) {
 
 // RegisterBehavior registers a runtime module under a unique name; every mistake panics.
 func RegisterBehavior(name, js string, opts ...BehaviorOption) *Behavior {
-	if !behaviorName.MatchString(name) {
+	if !isValidBehaviorName(name) {
 		panic(fmt.Sprintf("registry.RegisterBehavior: name %q must match ^[a-z][a-z0-9-]{0,63}$ — it is a URL segment and a manifest key", name))
 	}
 	if strings.TrimSpace(js) == "" {
@@ -133,8 +190,10 @@ func RegisterBehavior(name, js string, opts ...BehaviorOption) *Behavior {
 	validateBehaviorMarkers(name, e)
 	validateBehaviorInteractions(name, e.Interactions)
 	e.Requires = dedupeBehaviorRequires(name, e.Requires)
-	sum := sha256.Sum256([]byte(e.Source))
-	e.sourceHash = hex.EncodeToString(sum[:8])
+	hw := sha256.New()
+	_, _ = io.WriteString(hw, e.Source)
+	var sum [sha256.Size]byte
+	e.sourceHash = hex.EncodeToString(hw.Sum(sum[:0])[:8])
 	e.markerSubs = precomputeMarkerSubs(e.Markers)
 	return storeBehaviorEntry(name, e)
 }
@@ -150,7 +209,7 @@ func validateBehaviorMarkers(name string, e *BehaviorEntry) {
 		panic("registry.RegisterBehavior(" + name + "): no Markers — the kernel loads a behaviour when a marker appears, and this one would never load (an API module loaded by page code is OnRequest)")
 	}
 	for _, m := range e.Markers {
-		if !behaviorMarker.MatchString(m) {
+		if _, _, _, ok := parseBehaviorMarker(m); !ok {
 			panic(fmt.Sprintf("registry.RegisterBehavior(%s): marker %q must be an attribute selector on a data- attribute, [data-x] or [data-x=\"v\"]", name, m))
 		}
 	}
@@ -180,7 +239,7 @@ func validateClickInteraction(where string, ia Interaction) {
 	if ia.Selector == "" {
 		panic(where + " (click): Selector is empty — the bridge would resolve no node and retain nothing")
 	}
-	if !iaSelector.MatchString(ia.Selector) {
+	if !iaSelector().MatchString(ia.Selector) {
 		panic(fmt.Sprintf("%s (click): Selector %q must be a selector list of attribute selectors ([attr], [attr=\"v\"]), :not([attr]) and combinators — the grammar querySelector accepts, wider than a marker's", where, ia.Selector))
 	}
 }
@@ -200,7 +259,7 @@ func validateKeydownInteraction(where string, ia Interaction) {
 	if ia.Scope == "" {
 		panic(where + " (keydown): Scope is empty — the kernel resolves querySelector(scope) on every keydown and querySelector('') throws, so the listener would die on its first event")
 	}
-	if !iaSelector.MatchString(ia.Scope) {
+	if !iaSelector().MatchString(ia.Scope) {
 		panic(fmt.Sprintf("%s (keydown): Scope %q must be a selector list of attribute selectors ([attr], [attr=\"v\"]), :not([attr]) and combinators — the grammar querySelector accepts, wider than a marker's", where, ia.Scope))
 	}
 }
@@ -211,7 +270,7 @@ func dedupeBehaviorRequires(name string, requires []string) []string {
 		if r == name {
 			panic("registry.RegisterBehavior(" + name + "): a behaviour cannot require itself — the loader would wait on its own registration")
 		}
-		if !behaviorName.MatchString(r) {
+		if !isValidBehaviorName(r) {
 			panic(fmt.Sprintf("registry.RegisterBehavior(%s): requirement %q must match ^[a-z][a-z0-9-]{0,63}$ — it names a runtime module", name, r))
 		}
 		if !slices.Contains(deduped, r) {
@@ -256,7 +315,9 @@ func storeBehaviorEntry(name string, e *BehaviorEntry) *Behavior {
 	behaviorsCache = nil
 	markerIndexCache = nil
 	for _, m := range e.Markers {
-		behaviorMarkerAttrs[behaviorMarker.FindStringSubmatch(m)[1]] = true
+		if attr, _, _, ok := parseBehaviorMarker(m); ok {
+			behaviorMarkerAttrs[attr] = true
+		}
 	}
 	return &Behavior{e: e}
 }
@@ -335,15 +396,14 @@ func BehaviorMarkerIndex() map[string][]BehaviorMarkerMatch {
 
 // MarkerSubstring returns a marker selector as it appears in rendered HTML.
 func MarkerSubstring(selector string) string {
-	m := behaviorMarker.FindStringSubmatch(selector)
-	if m == nil {
+	attr, val, hasVal, ok := parseBehaviorMarker(selector)
+	if !ok {
 		return ""
 	}
-	if m[2] == "" {
-		return m[1]
+	if !hasVal {
+		return attr
 	}
-	value := m[2][2 : len(m[2])-1]
-	return m[1] + `="` + render.Escape(value) + `"`
+	return attr + `="` + render.Escape(val) + `"`
 }
 
 func sameBehavior(a, b *BehaviorEntry) bool {

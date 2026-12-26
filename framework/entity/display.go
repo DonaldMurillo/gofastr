@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -182,10 +181,26 @@ func (fi *FormItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-var displayKeyGrammar = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+type displayKeyMatcher struct{}
 
-// ValidKey reports whether s is a display key: a lowercase ASCII slug led by a letter.
-func ValidKey(s string) bool { return displayKeyGrammar.MatchString(s) }
+func (displayKeyMatcher) MatchString(s string) bool { return ValidKey(s) }
+
+var displayKeyGrammar displayKeyMatcher
+
+// ValidKey reports whether s is a valid display key (lower-case ASCII
+// identifier: `[a-z][a-z0-9_]*`).
+func ValidKey(s string) bool {
+	if s == "" || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+			return false
+		}
+	}
+	return true
+}
 
 var reservedDisplayKeys = map[string]bool{"all": true, "deleted": true}
 
