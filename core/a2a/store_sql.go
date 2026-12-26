@@ -59,7 +59,11 @@ func NewSQLStore(db *sql.DB, opts ...SQLStoreOption) (*SQLStore, error) {
 	if _, err := query.SafeIdent(s.pushTable); err != nil {
 		return nil, fmt.Errorf("a2a: push table name: %w", err)
 	}
-	s.dialect = detectSQLDialect(db)
+	dialect, err := detectSQLDialect(db)
+	if err != nil {
+		return nil, fmt.Errorf("a2a: detect dialect: %w", err)
+	}
+	s.dialect = dialect
 	if err := s.ensureTables(); err != nil {
 		return nil, fmt.Errorf("a2a: ensure tables: %w", err)
 	}
@@ -86,11 +90,15 @@ func (s *SQLStore) registerData() {
 	})
 }
 
-func detectSQLDialect(db *sql.DB) sqlDialect {
-	if query.IsPostgres(db) {
-		return dialectPostgres
+func detectSQLDialect(db *sql.DB) (sqlDialect, error) {
+	pg, err := query.ProbePostgresStrict(context.Background(), db)
+	if err != nil {
+		return dialectSQLite, err
 	}
-	return dialectSQLite
+	if pg {
+		return dialectPostgres, nil
+	}
+	return dialectSQLite, nil
 }
 
 func (s *SQLStore) ph(n int) string {

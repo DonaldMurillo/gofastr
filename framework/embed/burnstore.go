@@ -14,7 +14,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/db"
-	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
 // BurnStore records which handshake nonces have been spent.
@@ -154,8 +153,11 @@ func NewSQLBurnStore(database *sql.DB, opts ...SQLBurnStoreOption) (*SQLBurnStor
 		return nil, fmt.Errorf("embed: burn table %q: %w", c.table, err)
 	}
 	s := &SQLBurnStore{db: database, table: c.table}
+	pg, err := query.ProbePostgresStrict(context.Background(), database)
+	if err != nil {
+		return nil, fmt.Errorf("embed: detect dialect: %w", err)
+	}
 	tsType := "DATETIME"
-	pg := migrate.DetectDialect(database) == migrate.DialectPostgres
 	if pg {
 		tsType = "TIMESTAMP"
 		if err := query.RefuseCaseKeptTables(context.Background(), database, s.table); err != nil {
