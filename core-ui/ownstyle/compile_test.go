@@ -228,10 +228,10 @@ func TestCompileDarkSplit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	wantAttr := `@scope ([data-color-scheme="dark"] [data-cui-scope="board"]) to (:scope [data-cui-scope]>*,[data-cui-internal])` +
-		`{.column{background:var(--color-surface)}}`
-	wantMedia := `@media (prefers-color-scheme: dark){@scope (:root:not([data-color-scheme="light"]) [data-cui-scope="board"]) to (:scope [data-cui-scope]>*,[data-cui-internal])` +
+	wantAttr := `@scope ([data-color-scheme="dark"]) to ([data-color-scheme="light"]){@scope ([data-cui-scope="board"],:scope[data-cui-scope="board"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal])` +
 		`{.column{background:var(--color-surface)}}}`
+	wantMedia := `@media (prefers-color-scheme: dark){@scope (:root:not([data-color-scheme="light"])) to ([data-color-scheme="light"]){@scope ([data-cui-scope="board"],:scope[data-cui-scope="board"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal])` +
+		`{.column{background:var(--color-surface)}}}}`
 	if !strings.Contains(out, wantAttr) {
 		t.Fatalf("attribute variant missing:\n%s", out)
 	}
@@ -250,10 +250,10 @@ func TestCompileDarkSplitAppRoots(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	if !strings.Contains(out, `@scope (:root[data-color-scheme="dark"]) to ([data-cui-internal]){.a{color:red}}`) {
+	if !strings.Contains(out, `@scope ([data-color-scheme="dark"]) to ([data-color-scheme="light"],[data-cui-internal]){.a{color:red}}`) {
 		t.Fatalf("app attribute variant missing:\n%s", out)
 	}
-	if !strings.Contains(out, `@scope (:root:not([data-color-scheme="light"])) to ([data-cui-internal]){.a{color:red}}`) {
+	if !strings.Contains(out, `@scope (:root:not([data-color-scheme="light"])) to ([data-color-scheme="light"],[data-cui-internal]){.a{color:red}}`) {
 		t.Fatalf("app media variant missing:\n%s", out)
 	}
 }
@@ -386,8 +386,8 @@ func TestCompileDarkNestedInsideMediaLeavesNoJunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `@media (min-width: 768px){@scope ([data-color-scheme="dark"] [data-cui-scope="x"]) to (:scope [data-cui-scope]>*,[data-cui-internal]){.a{color:red}}}` +
-		`@media (prefers-color-scheme: dark) and (min-width: 768px){@scope (:root:not([data-color-scheme="light"]) [data-cui-scope="x"]) to (:scope [data-cui-scope]>*,[data-cui-internal]){.a{color:red}}}`
+	want := `@media (min-width: 768px){@scope ([data-color-scheme="dark"]) to ([data-color-scheme="light"]){@scope ([data-cui-scope="x"],:scope[data-cui-scope="x"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal]){.a{color:red}}}}` +
+		`@media (prefers-color-scheme: dark) and (min-width: 768px){@scope (:root:not([data-color-scheme="light"])) to ([data-color-scheme="light"]){@scope ([data-cui-scope="x"],:scope[data-cui-scope="x"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal]){.a{color:red}}}}`
 	if out != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
 	}
@@ -430,8 +430,8 @@ func TestCompileNoCustomMediaSurvives(t *testing.T) {
 
 func TestCompileDarkNestedInStyleRule(t *testing.T) {
 	tokens := style.ThemeToTokens(style.DefaultTheme())
-	attr := `@scope ([data-color-scheme="dark"] [data-cui-scope="x"]) to (:scope [data-cui-scope]>*,[data-cui-internal])`
-	mediaInner := `@scope (:root:not([data-color-scheme="light"]) [data-cui-scope="x"]) to (:scope [data-cui-scope]>*,[data-cui-internal])`
+	attr := `@scope ([data-color-scheme="dark"]) to ([data-color-scheme="light"]){@scope ([data-cui-scope="x"],:scope[data-cui-scope="x"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal])`
+	mediaInner := `@scope (:root:not([data-color-scheme="light"])) to ([data-color-scheme="light"]){@scope ([data-cui-scope="x"],:scope[data-cui-scope="x"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal])`
 
 	// Directly inside a style rule: the declarations apply to .a under
 	// both dark roots, and nothing is silently dropped.
@@ -440,8 +440,8 @@ func TestCompileDarkNestedInStyleRule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	want := attr + "{.a{color:var(--color-text)}}" +
-		"@media (prefers-color-scheme: dark){" + mediaInner + "{.a{color:var(--color-text)}}}"
+	want := attr + "{.a{color:var(--color-text)}}}" +
+		"@media (prefers-color-scheme: dark){" + mediaInner + "{.a{color:var(--color-text)}}}}"
 	if out != want {
 		t.Fatalf("direct:\ngot  %s\nwant %s", out, want)
 	}
@@ -454,8 +454,8 @@ func TestCompileDarkNestedInStyleRule(t *testing.T) {
 	}
 	// The chain emits the ancestor rules as written; the browser's
 	// nesting resolves &:hover to .a:hover.
-	want = attr + "{.a{&:hover{color:var(--color-primary)}}}" +
-		"@media (prefers-color-scheme: dark){" + mediaInner + "{.a{&:hover{color:var(--color-primary)}}}}"
+	want = attr + "{.a{&:hover{color:var(--color-primary)}}}}" +
+		"@media (prefers-color-scheme: dark){" + mediaInner + "{.a{&:hover{color:var(--color-primary)}}}}}"
 	if out != want {
 		t.Fatalf("deeper:\ngot  %s\nwant %s", out, want)
 	}
@@ -470,7 +470,7 @@ func TestCompileDarkNestedInStyleRule(t *testing.T) {
 	if !strings.Contains(out, `{.a{color:var(--color-text)}}`) {
 		t.Fatalf("light declaration lost:\n%s", out)
 	}
-	if !strings.Contains(out, attr+"{.a{color:var(--color-primary)}}") {
+	if !strings.Contains(out, attr+"{.a{color:var(--color-primary)}}}") {
 		t.Fatalf("dark declaration missing:\n%s", out)
 	}
 
@@ -481,7 +481,7 @@ func TestCompileDarkNestedInStyleRule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	if !strings.Contains(out, attr+"{.a{.b{color:var(--color-text)}}}") {
+	if !strings.Contains(out, attr+"{.a{.b{color:var(--color-text)}}}}") {
 		t.Fatalf("nested rule lost its parent:\n%s", out)
 	}
 }
@@ -528,7 +528,7 @@ func TestCompileNonEmptyRulesNeverVanish(t *testing.T) {
 
 func TestCompileDarkChainKeepsSelectorLists(t *testing.T) {
 	tokens := style.ThemeToTokens(style.DefaultTheme())
-	attr := `@scope ([data-color-scheme="dark"] [data-cui-scope="x"]) to (:scope [data-cui-scope]>*,[data-cui-internal])`
+	attr := `@scope ([data-color-scheme="dark"]) to ([data-color-scheme="light"]){@scope ([data-cui-scope="x"],:scope[data-cui-scope="x"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal])`
 	compile := func(t *testing.T, src string) string {
 		t.Helper()
 		out, err := Compile(mustParse(t, src), "x", KindScoped, tokens)
@@ -544,14 +544,14 @@ func TestCompileDarkChainKeepsSelectorLists(t *testing.T) {
 		src  string
 		want string // the attribute-variant block's body
 	}{
-		{".a, .b { .c { @media (--dark) { color: var(--color-text); } } }", attr + `{.a,.b{.c{color:var(--color-text)}}}`},
-		{".a, .b { .x & { @media (--dark) { color: var(--color-text); } } }", attr + `{.a,.b{.x &{color:var(--color-text)}}}`},
-		{".a { .c, .d { @media (--dark) { color: var(--color-text); } } }", attr + `{.a{.c,.d{color:var(--color-text)}}}`},
-		{".a { &.on, &:hover { @media (--dark) { color: var(--color-text); } } }", attr + `{.a{&.on,&:hover{color:var(--color-text)}}}`},
+		{".a, .b { .c { @media (--dark) { color: var(--color-text); } } }", attr + `{.a,.b{.c{color:var(--color-text)}}}}`},
+		{".a, .b { .x & { @media (--dark) { color: var(--color-text); } } }", attr + `{.a,.b{.x &{color:var(--color-text)}}}}`},
+		{".a { .c, .d { @media (--dark) { color: var(--color-text); } } }", attr + `{.a{.c,.d{color:var(--color-text)}}}}`},
+		{".a { &.on, &:hover { @media (--dark) { color: var(--color-text); } } }", attr + `{.a{&.on,&:hover{color:var(--color-text)}}}}`},
 		// A non-dark wrapper stays in the chain at its position.
-		{".a { @media (--above-md) { @media (--dark) { color: var(--color-text); } } }", attr + `{.a{@media (min-width: 768px){color:var(--color-text)}}}`},
+		{".a { @media (--above-md) { @media (--dark) { color: var(--color-text); } } }", attr + `{.a{@media (min-width: 768px){color:var(--color-text)}}}}`},
 		// Dark inside dark: the inner wrapper drops (already dark).
-		{".a { @media (--dark) { .b { @media (--dark) { color: var(--color-text); } } } }", attr + `{.a{.b{color:var(--color-text)}}}`},
+		{".a { @media (--dark) { .b { @media (--dark) { color: var(--color-text); } } } }", attr + `{.a{.b{color:var(--color-text)}}}}`},
 	}
 	for _, tc := range rows {
 		out := compile(t, tc.src)
