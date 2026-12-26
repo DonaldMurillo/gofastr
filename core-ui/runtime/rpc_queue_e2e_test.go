@@ -103,6 +103,7 @@ func (r *dcRig) hold(path string) {
 
 // TestDoubleClickAppliesWinnerOutlets: two rapid clicks start two navigations; the FIRST click's response is released LAST.
 func TestDoubleClickAppliesWinnerOutlets(t *testing.T) {
+	t.Parallel()
 	r := newDoubleClickRig(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(r.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
@@ -134,6 +135,7 @@ func TestDoubleClickAppliesWinnerOutlets(t *testing.T) {
 
 // TestDoubleClickCacheHoldsWinner: the same double click, asserted through the CACHE: after the loser's late.
 func TestDoubleClickCacheHoldsWinner(t *testing.T) {
+	t.Parallel()
 	r := newDoubleClickRig(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDof(t, ctx, "navigate/warm", chromedp.Navigate(r.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)), chromedp.Click(chromedp.ID(`goB`)), chromedptest.PollInto(`window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"] && document.getElementById('main').textContent.includes('MAIN-B')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/', {force: true})`), chromedptest.PollInto(`location.pathname === '/' && document.getElementById('main').textContent.includes('HOME')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)))
@@ -154,6 +156,7 @@ func TestDoubleClickCacheHoldsWinner(t *testing.T) {
 
 // TestDoubleClickWithTransitionCommit: the same double click on a page that declares a transition vocabulary, so the.
 func TestDoubleClickWithTransitionCommit(t *testing.T) {
+	t.Parallel()
 	r := newDoubleClickRig(t, true)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDof(t, ctx, "navigate (transition module)", chromedp.Navigate(r.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)), chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["transition"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)))
@@ -173,6 +176,7 @@ func TestDoubleClickWithTransitionCommit(t *testing.T) {
 
 // TestHandoffFirstNavNotPoisoned pins the served-page keying of the module's evaluation-time capture: the hand-off's.
 func TestHandoffFirstNavNotPoisoned(t *testing.T) {
+	t.Parallel()
 	r := newDoubleClickRig(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(r.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
@@ -189,6 +193,7 @@ func TestHandoffFirstNavNotPoisoned(t *testing.T) {
 
 // TestReturnToPendingPathWins: A, then B, then A again while both answers are held.
 func TestReturnToPendingPathWins(t *testing.T) {
+	t.Parallel()
 	for _, plain := range []bool{true, false} {
 		name := map[bool]string{true: "core", false: "envelope"}[plain]
 		t.Run(name, func(t *testing.T) {
@@ -211,6 +216,7 @@ func TestReturnToPendingPathWins(t *testing.T) {
 
 // TestRepeatNavFetchesOnce: repeated forced navigations to the path already in flight join it: one request, however many calls.
 func TestRepeatNavFetchesOnce(t *testing.T) {
+	t.Parallel()
 	for _, plain := range []bool{true, false} {
 		name := map[bool]string{true: "core", false: "envelope"}[plain]
 		t.Run(name, func(t *testing.T) {
@@ -234,6 +240,7 @@ func TestRepeatNavFetchesOnce(t *testing.T) {
 
 // TestStaleNavKeepsDedup: after A, B, A, the first A's late answer is stale.
 func TestStaleNavKeepsDedup(t *testing.T) {
+	t.Parallel()
 	for _, plain := range []bool{true, false} {
 		name := map[bool]string{true: "core", false: "envelope"}[plain]
 		t.Run(name, func(t *testing.T) { staleNavKeepsDedup(t, plain) })
@@ -369,6 +376,7 @@ func submitAs(v string) string {
 
 // A POST form saved as A, edited to B and saved again while A is still out sends B once A answers: the newest value.
 func TestFormPOSTResubmitChangedIsQueued(t *testing.T) {
+	t.Parallel()
 	srv, g := newPostQueueRig(t, postQueueForm, false)
 	ctx := chromedptest.Context(t)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL), chromedp.Evaluate[chromedp.Void](submitAs("A")), chromedp.Sleep(300*time.Millisecond), chromedp.Evaluate[chromedp.Void](submitAs("B")), chromedp.Evaluate[chromedp.Void](submitAs("C")), chromedp.Sleep(300*time.Millisecond))
@@ -390,6 +398,7 @@ func TestFormPOSTResubmitChangedIsQueued(t *testing.T) {
 
 // The double click: a re-submit carrying the payload already in flight is dropped, and one that returns to it.
 func TestFormPOSTResubmitSamePayloadDropped(t *testing.T) {
+	t.Parallel()
 	srv, g := newPostQueueRig(t, postQueueForm, false)
 	ctx := chromedptest.Context(t)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL), chromedp.Evaluate[chromedp.Void](submitAs("A")), chromedp.Sleep(300*time.Millisecond), chromedp.Evaluate[chromedp.Void](submitAs("A")), chromedp.Evaluate[chromedp.Void](submitAs("B")), chromedp.Evaluate[chromedp.Void](submitAs("A")), chromedp.Sleep(300*time.Millisecond))
@@ -402,6 +411,7 @@ func TestFormPOSTResubmitSamePayloadDropped(t *testing.T) {
 
 // A hung POST unlocks the form after the runtime's 30 s request window: the test page scales that one delay to 300 ms.
 func TestFormPOSTHungRequestUnlocks(t *testing.T) {
+	t.Parallel()
 	scale := `<script>(() => { const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => st(f, ms === 30000 ? 600 : ms, ...a); })()</script>`
 	srv, g := newPostQueueRig(t, scale+postQueueForm, false)
 	ctx := chromedptest.Context(t)
@@ -418,6 +428,7 @@ func TestFormPOSTHungRequestUnlocks(t *testing.T) {
 // A POST whose fetch rejects (the connection dropped) releases the form:
 // the next submit of the same payload goes out.
 func TestFormPOSTFailedFetchUnlocks(t *testing.T) {
+	t.Parallel()
 	srv, g := newPostQueueRig(t, postQueueForm, true)
 	ctx := chromedptest.Context(t)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL), chromedp.Evaluate[chromedp.Void](submitAs("A")), chromedp.Poll[chromedp.Void](`!document.getElementById('f').hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(5*time.Second)))
@@ -430,6 +441,7 @@ func TestFormPOSTFailedFetchUnlocks(t *testing.T) {
 
 // TestSaveSuccessKeepsNewerEdits: the reader saves, then types on without saving while that save is in flight (in.
 func TestSaveSuccessKeepsNewerEdits(t *testing.T) {
+	t.Parallel()
 	forms := map[string]string{
 		"rpc":   strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`, `data-cui-rpc-method="POST" data-cui-rpc-reset`, 1),
 		"plain": commitForm("plain"),
@@ -489,6 +501,7 @@ func pairForm(kind string) string {
 
 // TestQueuedJSONSendsTheConfirmedPair: a JSON save queued behind the one in flight, then the pair's checkbox leaves.
 func TestQueuedJSONSendsTheConfirmedPair(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		t.Run(kind, func(t *testing.T) { queuedPairSent(t, kind) })
 	}
@@ -506,6 +519,7 @@ func queuedPairSent(t *testing.T, kind string) {
 
 // A form refusal belongs to the page its submit went out on.
 func TestLateRefusalKeepsTheNextPagesSignal(t *testing.T) {
+	t.Parallel()
 	for _, envelope := range []bool{false, true} {
 		for _, inLayout := range []bool{false, true} {
 			name := "plain navigator"
@@ -545,6 +559,7 @@ func runLateRefusalSignal(t *testing.T, envelope, inLayout bool) {
 
 // TestNamedButtonInputDisabledInFlight: a named <input type="button"> inside a form still disables itself while its.
 func TestNamedButtonInputDisabledInFlight(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `<div data-hui-field="">`,
 		`<input id="act" type="button" name="save" value="Run" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, false, false)
@@ -573,11 +588,13 @@ func assertSignalNonEditableDoesNotCountAsEdit(t *testing.T, markup string) {
 }
 
 func TestSignalInsertingButtonDoesNotCountAsEdit(t *testing.T) {
+	t.Parallel()
 	assertSignalNonEditableDoesNotCountAsEdit(t, `<button type="button">Done</button>`)
 }
 
 // TestQueuedUploadKeepsFileContentsAfterInputRemoved: queueing a changed file upload and removing the <input.
 func TestQueuedUploadKeepsFileContentsAfterInputRemoved(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `<div data-hui-field="">`,
 		`<input id="photo" type="file" name="photo"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, false, false)
@@ -609,6 +626,7 @@ func TestQueuedUploadKeepsFileContentsAfterInputRemoved(t *testing.T) {
 
 // TestDistinctFilesWithSameMetadataCompareDistinct: replacing a selected File with a distinct File having identical.
 func TestDistinctFilesWithSameMetadataCompareDistinct(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(withAttrs(`data-cui-rpc-reset data-cui-rpc-navigate="/b"`), `<div data-hui-field="">`,
 		`<input id="photo" type="file" name="photo"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, false, false)
@@ -627,6 +645,7 @@ func TestDistinctFilesWithSameMetadataCompareDistinct(t *testing.T) {
 
 // TestFormSubmitCancelsPendingChildDebounce: submitting a form before a child input's debounce timer expires cancels.
 func TestFormSubmitCancelsPendingChildDebounce(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(withAttrs(`data-cui-rpc-reset data-cui-rpc-navigate="/b"`), `<div data-hui-field="">`,
 		`<input id="q" name="q" value="alpha" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="80"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, false, false)
@@ -641,6 +660,7 @@ func TestFormSubmitCancelsPendingChildDebounce(t *testing.T) {
 
 // TestColdSubmitSendsConfirmedPayloadAndKeepsLaterEdits: submitting a plain SPA form while rpc.js is still.
 func TestColdSubmitSendsConfirmedPayloadAndKeepsLaterEdits(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("plain"), true, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var sentBody, val, results string
@@ -653,6 +673,7 @@ func TestColdSubmitSendsConfirmedPayloadAndKeepsLaterEdits(t *testing.T) {
 
 // TestQueuedFixedBodyKeepsConfirmedAttribute: mutating data-cui-rpc-body after queueing a second fixed-body save.
 func TestQueuedFixedBodyKeepsConfirmedAttribute(t *testing.T) {
+	t.Parallel()
 	form := withAttrs(`data-cui-rpc-body='{"v":1}'`)
 	srv := commitSite(t, form, false, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
@@ -672,6 +693,7 @@ func TestQueuedFixedBodyKeepsConfirmedAttribute(t *testing.T) {
 
 // TestColdQueuedSavesKeepLaterEdits: submitting two different values while rpc.js is still downloading and then.
 func TestColdQueuedSavesKeepLaterEdits(t *testing.T) {
+	t.Parallel()
 	// Start without data-cui-rpc so the boot scanner keeps rpc.js cold, then
 	// attach the RPC attributes after installing holdRPCModule.
 	form := strings.Replace(commitForm("plain"), `data-cui-spa`, `data-cui-rpc-method="POST" data-cui-rpc-reset data-cui-rpc-navigate="/b"`, 1)
@@ -688,6 +710,7 @@ func TestColdQueuedSavesKeepLaterEdits(t *testing.T) {
 // TestNamedTagNameControlDeduplicatesPlainPOST: a plain SPA form holding an
 // <input name="tagName"> still deduplicates double-clicks and emits formresult.
 func TestNamedTagNameControlDeduplicatesPlainPOST(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("plain"), `<div data-hui-field="">`,
 		`<input type="hidden" name="tagName" value="shadow"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, false, false)
@@ -703,6 +726,7 @@ func TestNamedTagNameControlDeduplicatesPlainPOST(t *testing.T) {
 
 // TestPlainFormWithRPCSignalAttrDoesNotCorruptCtls: a plain SPA form carrying data-cui-rpc-signal must not store.
 func TestPlainFormWithRPCSignalAttrDoesNotCorruptCtls(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("plain"), `data-cui-spa`, `data-cui-spa data-cui-rpc-signal="shared"`, 1) +
 		`<button type="button" id="ping" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST" data-cui-rpc-signal="shared">Ping</button>` +
 		`<span id="out" data-cui-signal="shared">initial</span>`
@@ -720,6 +744,7 @@ func TestPlainFormWithRPCSignalAttrDoesNotCorruptCtls(t *testing.T) {
 // TestSiblingDebouncedInputsStayIndependent: typing in two sibling debounced
 // inputs inside the same form within their debounce window sends both RPCs.
 func TestSiblingDebouncedInputsStayIndependent(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `<div data-hui-field="">`,
 		`<input id="city" name="city" data-cui-rpc="/rpc/city" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="50">`+
 			`<input id="country" name="country" data-cui-rpc="/rpc/country" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="50">`+
@@ -749,6 +774,7 @@ func TestSiblingDebouncedInputsStayIndependent(t *testing.T) {
 
 // TestQueuedPOSTKeepsConfirmedMethodAndAction: mutating form.method to GET and form.action to /changed after.
 func TestQueuedPOSTKeepsConfirmedMethodAndAction(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("plain"), false, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var sent, did string
@@ -776,6 +802,7 @@ func TestQueuedPOSTKeepsConfirmedMethodAndAction(t *testing.T) {
 
 // TestFailedColdLoadSkipsReplayWhenEdited: submitting a plain SPA form while rpc.js is held, typing an unsubmitted.
 func TestFailedColdLoadSkipsReplayWhenEdited(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("plain"), true, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var replays, results, toastText string
@@ -794,6 +821,7 @@ func TestFailedColdLoadSkipsReplayWhenEdited(t *testing.T) {
 // TestPlainTransportAbortSurfacesFailure: a plain SPA form whose host
 // transport rejects with AbortError emits formresult(false) and a toast.
 func TestPlainTransportAbortSurfacesFailure(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("plain"), false, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var results, toasts string
@@ -819,6 +847,7 @@ func TestPlainTransportAbortSurfacesFailure(t *testing.T) {
 
 // TestPlainRedirectPreservesInFlightEdits: editing a plain SPA form while its submit is in flight prevents a.
 func TestPlainRedirectPreservesInFlightEdits(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("plain"), false, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var path, val, results string
@@ -833,6 +862,7 @@ func TestPlainRedirectPreservesInFlightEdits(t *testing.T) {
 // TestDisabledFileInputKeepsMultipartEncoding: an RPC form carrying a disabled
 // <input type="file"> still encodes its POST as multipart FormData, not JSON.
 func TestDisabledFileInputKeepsMultipartEncoding(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `<div data-hui-field="">`,
 		`<input id="photo" type="file" name="photo" disabled><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, false, false)
@@ -854,12 +884,14 @@ func TestDisabledFileInputKeepsMultipartEncoding(t *testing.T) {
 }
 
 func TestSignalInsertingButtonInputDoesNotCountAsEdit(t *testing.T) {
+	t.Parallel()
 	assertSignalNonEditableDoesNotCountAsEdit(t, `<input type="button" value="Done">`)
 }
 
 // TestColdUnnamedEditStaysDirty: editing an unnamed input while rpc.js is
 // downloading withholds formresult(true) and preserves the unnamed value.
 func TestColdUnnamedEditStaysDirty(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(
 		strings.Replace(commitForm("plain"), `data-cui-spa`, `data-cui-rpc-method="POST" data-cui-rpc-reset data-cui-rpc-navigate="/b"`, 1),
 		`<div data-hui-field="">`, `<input id="note" value="before"><div data-hui-field="">`, 1)
@@ -875,6 +907,7 @@ func TestColdUnnamedEditStaysDirty(t *testing.T) {
 
 // TestWidgetFormTagNameControlClickDoesNotSubmit: clicking inside an input named "tagName" inside a mounted widget.
 func TestWidgetFormTagNameControlClickDoesNotSubmit(t *testing.T) {
+	t.Parallel()
 	form := `<div id="w" data-cui-widget="w"><form id="f" data-cui-rpc="/rpc/refuse" data-cui-rpc-reset>` +
 		`<input id="tn" name="tagName" value="orig">` +
 		`<button id="save" type="submit" data-cui-confirm="Confirm?">Save</button></form></div>`
@@ -904,6 +937,7 @@ func TestWidgetFormTagNameControlClickDoesNotSubmit(t *testing.T) {
 
 // TestImplicitPOSTMethodSurvivesMutationDuringColdLoad: omitting data-cui-rpc-method snapshots implicit POST at.
 func TestImplicitPOSTMethodSurvivesMutationDuringColdLoad(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("plain"), `data-cui-spa`, ``, 1)
 	srv := commitSite(t, form, false, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
@@ -927,6 +961,7 @@ func TestImplicitPOSTMethodSurvivesMutationDuringColdLoad(t *testing.T) {
 
 // TestFailedColdLoadSkipsReplayWhenSubmitterValueChanges: mutating a submitter's value or disabling a submitted.
 func TestFailedColdLoadSkipsReplayWhenSubmitterValueChanges(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		mutate string
@@ -958,6 +993,7 @@ func TestFailedColdLoadSkipsReplayWhenSubmitterValueChanges(t *testing.T) {
 
 // TestControlNamedClosestDoesNotBreakFormSubmitInterception: a control named "closest" must not break submit.
 func TestControlNamedClosestDoesNotBreakFormSubmitInterception(t *testing.T) {
+	t.Parallel()
 	for _, inWidget := range []bool{false, true} {
 		name := "document"
 		form := `<form id="f" action="/b" method="post" data-cui-rpc="/rpc/refuse">` +
@@ -1015,6 +1051,7 @@ func runReadySaveClick(t *testing.T, srvURL, setup, doneExpr string, tail ...chr
 
 // TestControlNamedOkCannotBypassConfirmation: a control named "_ok" must not shadow confirmation state and bypass.
 func TestControlNamedOkCannotBypassConfirmation(t *testing.T) {
+	t.Parallel()
 	for _, inWidget := range []bool{false, true} {
 		name := "document"
 		form := `<form id="f" data-cui-rpc="/rpc/refuse" data-cui-confirm="Delete item?">` +
@@ -1056,6 +1093,7 @@ func TestControlNamedOkCannotBypassConfirmation(t *testing.T) {
 
 // TestControlNamedGetAttributeAllowsConfirmedSubmit: a control named "getAttribute" inside a form with.
 func TestControlNamedGetAttributeAllowsConfirmedSubmit(t *testing.T) {
+	t.Parallel()
 	form := `<div id="w" data-cui-widget="w"><form id="f" data-cui-rpc="/rpc/refuse" data-cui-confirm="Proceed?">` +
 		`<input name="getAttribute" value="1"><button id="save" type="submit">Go</button></form></div>`
 	srv := commitSite(t, form, false, false)
@@ -1085,6 +1123,7 @@ func TestControlNamedGetAttributeAllowsConfirmedSubmit(t *testing.T) {
 // TestNonElementEventTargetsDoNotThrowInRuntime: dispatching events on document
 // or a Text node inside a mounted widget must not throw inside _E.
 func TestNonElementEventTargetsDoNotThrowInRuntime(t *testing.T) {
+	t.Parallel()
 	form := `<div id="w" data-cui-widget="w"><span id="txt">hello</span></div>`
 	srv := commitSite(t, form, false, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
@@ -1114,6 +1153,7 @@ func TestNonElementEventTargetsDoNotThrowInRuntime(t *testing.T) {
 
 // TestActionSubmitFormWithClosestAndAttributesControls: a data-action-submit form with controls named "closest" and.
 func TestActionSubmitFormWithClosestAndAttributesControls(t *testing.T) {
+	t.Parallel()
 	form := `<div data-component="locator"><form id="f" data-action-submit="find" data-param-kind="shop" action="/b" method="post">` +
 		`<input name="closest" value="1"><input name="attributes" value="2"><button id="save" type="submit">Find</button></form></div>`
 	srv := commitSite(t, form, false, false)
@@ -1136,6 +1176,7 @@ func TestActionSubmitFormWithClosestAndAttributesControls(t *testing.T) {
 
 // TestActionSubmitHonorsConfirmGate: a data-action-submit or html.OnSubmit (data-action + data-action-type="submit").
 func TestActionSubmitHonorsConfirmGate(t *testing.T) {
+	t.Parallel()
 	for _, formAttr := range []struct {
 		name string
 		attr string
@@ -1191,6 +1232,7 @@ func runActionSubmitConfirmCase(t *testing.T, formAttr string, inWidget, accept 
 }
 
 func TestEmbedAllowsActionSubmit(t *testing.T) {
+	t.Parallel()
 	embedJS, err := EmbedJS()
 	if err != nil {
 		t.Fatalf("EmbedJS: %v", err)
@@ -1236,6 +1278,7 @@ func TestEmbedAllowsActionSubmit(t *testing.T) {
 }
 
 func TestNonControlDebounceCarrierCancelledOnFormSubmit(t *testing.T) {
+	t.Parallel()
 	form := `<form id="f" data-cui-rpc="/rpc/refuse" data-cui-rpc-reset method="post">` +
 		`<div id="wrap" data-cui-rpc="/rpc/draft" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="150">` +
 		`<input id="email" name="email" value=""></div>` +

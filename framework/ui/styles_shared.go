@@ -11,6 +11,10 @@ func registerStaticStyle(name, css string, opts ...registry.Option) *registry.St
 	return registry.RegisterStyle(name, func(_ style.Theme) string { return css }, opts...)
 }
 
+func registerStaticCSS(name, file string, opts ...registry.Option) *registry.Style {
+	return registry.RegisterStyle(name, func(_ style.Theme) string { return staticCSS(file) }, opts...)
+}
+
 func cssFocusRing(selectors ...string) string {
 	return strings.Join(selectors, ", ") + " { outline: var(--stroke-focus, 2px) solid var(--color-text-subtle); outline-offset: var(--stroke-focus-offset, 2px); }\n"
 }

@@ -76,8 +76,8 @@ func TableOfContents(p TableOfContentsProps, s Classes) render.HTML {
 	return b.El("nav", PartRoot, own, b.El("ol", PartTOCList, Internal(nil), items...))
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_toc_1() {
+	registerBuiltin(Spec{
 		Name:    "TableOfContents",
 		Anatomy: []Part{PartRoot, PartTOCList, PartTOCItem, PartTOCLink},
 		Hooks:   []string{"data-hui-toc", "data-hui-toc-target"},

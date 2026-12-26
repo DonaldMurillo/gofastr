@@ -16,9 +16,4 @@ func InlineCodeDanger(text string) render.HTML {
 		map[string]string{"class": "fui-code fui-code--danger"}, render.Text(text)))
 }
 
-var inlineCodeStyle = registerStaticStyle("ui-code", `[data-cui-comp="ui-code"] { font-family: var(--font-mono, ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", monospace); font-size: 0.9em; padding: 0.05em 0.35em; border-radius: var(--radii-sm, 6px); background: var(--color-surface-soft, #F4F4F5); color: var(--color-text, #09090B); overflow-wrap: anywhere; }
-@supports (font-size-adjust: 0.5) {
-  [data-cui-comp="ui-code"] { font-size: 1em; font-size-adjust: 0.5; }
-}
-[data-cui-comp="ui-code"].fui-code--danger { background: color-mix(in oklab, var(--color-danger, #B91C1C) 10%, var(--color-surface, #fff) 90%); color: color-mix(in oklab, var(--color-danger, #B91C1C) 55%, var(--color-text, #09090B) 45%); }
-`)
+var inlineCodeStyle = registerStaticCSS("ui-code", "inlineCode.css")

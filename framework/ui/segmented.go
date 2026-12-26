@@ -119,28 +119,4 @@ func SegmentedControl(cfg SegmentedControlConfig) render.HTML {
 	return segmentedStyle.WrapHTML(render.Tag("div", flattenAttrs(wrapAttrs), items...))
 }
 
-var segmentedStyle = registerStaticStyle("ui-segmented", `[data-cui-comp="ui-segmented"] { position: relative; anchor-scope: --fui-segmented-checked; display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: var(--spacing-sm, 4px); gap: 0; border-radius: var(--radii-md, 8px); background: var(--color-surface-soft, #F4F4F5); border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); font-size: var(--text-sm, 0.875rem); vertical-align: middle; isolation: isolate; inline-size: fit-content; max-inline-size: 100%; }
-:where([data-cui-comp="ui-segmented"])[data-count="2"] { min-inline-size: min(var(--ui-segmented-min-width-2, 16rem), 100%); }
-:where([data-cui-comp="ui-segmented"])[data-count="3"] { min-inline-size: min(var(--ui-segmented-min-width-3, 22rem), 100%); }
-:where([data-cui-comp="ui-segmented"])[data-count="4"] { min-inline-size: min(var(--ui-segmented-min-width-4, 26rem), 100%); }
-:where([data-cui-comp="ui-segmented"])[data-count="5"] { min-inline-size: min(var(--ui-segmented-min-width-5, 30rem), 100%); }
-:where([data-cui-comp="ui-segmented"])[data-count="6"] { min-inline-size: min(var(--ui-segmented-min-width-6, 34rem), 100%); }
-[data-cui-comp="ui-segmented"] .fui-segmented__option { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-height: var(--spacing-touch-target, 44px); padding: 0 var(--spacing-md, 8px); border-radius: calc(var(--radii-md, 8px) - 4px); cursor: pointer; color: var(--color-text-muted, #52525B); transition: color var(--duration-fast, 150ms) var(--easing-ease-out, ease); user-select: none; text-align: center; white-space: nowrap; margin: 0; }
-[data-cui-comp="ui-segmented"] .fui-segmented__option:not(:has(.fui-segmented__input:disabled)):hover { color: var(--color-text, #09090B); }
-[data-cui-comp="ui-segmented"] .fui-segmented__input { position: absolute; opacity: 0; pointer-events: none; inline-size: 0; block-size: 0; margin: 0; }
-[data-cui-comp="ui-segmented"] .fui-segmented__option:has(.fui-segmented__input:checked) { color: var(--color-text, #09090B); font-weight: var(--font-weight-semibold); }
-[data-cui-comp="ui-segmented"] .fui-segmented__label { display: inline-grid; justify-items: center; }
-[data-cui-comp="ui-segmented"] .fui-segmented__label::after { content: attr(data-label); font-weight: var(--font-weight-semibold); visibility: hidden; block-size: 0; overflow: clip; user-select: none; pointer-events: none; }
-`+cssFocusRing(`[data-cui-comp="ui-segmented"] .fui-segmented__option:has(.fui-segmented__input:focus-visible)`)+`[data-cui-comp="ui-segmented"] .fui-segmented__option:has(.fui-segmented__input:disabled) { cursor: not-allowed; opacity: var(--opacity-disabled, 0.5); }
-[data-cui-comp="ui-segmented"] .fui-segmented__option:has(.fui-segmented__input:checked) { anchor-name: --fui-segmented-checked; }
-[data-cui-comp="ui-segmented"] .fui-segmented__indicator { position: absolute; z-index: 0; position-anchor: --fui-segmented-checked; top: anchor(top); bottom: anchor(bottom); inset-inline-start: anchor(start); inset-inline-end: anchor(end); border-radius: calc(var(--radii-md, 8px) - 4px); background: var(--color-surface, #fff); box-shadow: var(--ui-segmented-indicator-shadow, 0 1px 2px rgba(0,0,0,0.08), 0 0 0 var(--stroke-thin, 1px) rgba(0,0,0,0.05)); transition: inset-inline-start var(--duration-normal, 250ms) var(--easing-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)), inset-inline-end var(--duration-normal, 250ms) var(--easing-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)); pointer-events: none; }
-[data-cui-comp="ui-segmented"]:not(:has(.fui-segmented__input:checked)) .fui-segmented__indicator { visibility: hidden; }
-@supports not (anchor-name: --x) {
-  [data-cui-comp="ui-segmented"] .fui-segmented__indicator { display: none; }
-  [data-cui-comp="ui-segmented"] .fui-segmented__option:has(.fui-segmented__input:checked) { background: var(--color-surface, #fff); box-shadow: var(--ui-segmented-indicator-shadow, 0 1px 2px rgba(0,0,0,0.08), 0 0 0 var(--stroke-thin, 1px) rgba(0,0,0,0.05)); }
-}
-`+cssReducedMotion(`[data-cui-comp="ui-segmented"] .fui-segmented__indicator { transition: none; }`)+`@media (forced-colors: active) {
-  [data-cui-comp="ui-segmented"] .fui-segmented__option:has(.fui-segmented__input:checked) { outline: var(--stroke-thick, 2px) solid Highlight; outline-offset: calc(-1 * var(--stroke-thick, 2px)); }
-  [data-cui-comp="ui-segmented"] .fui-segmented__option:has(.fui-segmented__input:checked):has(.fui-segmented__input:focus-visible) { outline-offset: var(--stroke-focus-offset, 2px); }
-}
-`)
+var segmentedStyle = registerStaticCSS("ui-segmented", "segmented.css")

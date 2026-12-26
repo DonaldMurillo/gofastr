@@ -35,7 +35,10 @@ type sqlSavedViews struct {
 var _ entityui.SavedViewStore = (*sqlSavedViews)(nil)
 
 func newSavedViews(ctx context.Context, db *sql.DB, table string) (*sqlSavedViews, error) {
-	pg := query.IsPostgres(db)
+	pg, err := query.ProbePostgresStrict(ctx, db)
+	if err != nil {
+		return nil, fmt.Errorf("admin: detect dialect: %w", err)
+	}
 	ts := "DATETIME"
 	if pg {
 		ts = "TIMESTAMPTZ"

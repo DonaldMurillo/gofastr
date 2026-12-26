@@ -77,8 +77,8 @@ func paneHostSlot(b Box, slot, defLabel, label string, open bool, content render
 	return b.El("div", PartPane, own, content)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_panehost_1() {
+	registerBuiltin(Spec{
 		Name: "PaneHost", Anatomy: []Part{PartRoot, PartPane},
 		Hooks: []string{"data-hui-panehost", "data-hui-pane-open", "data-hui-pane-deeplink", "data-hui-pane", "data-hui-pane-open-control", "data-hui-pane-host-target"},
 		WithParts: func(s Classes, parts Parts) render.HTML {

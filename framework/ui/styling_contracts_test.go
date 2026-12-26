@@ -329,6 +329,7 @@ func TestPaletteOnlyScopeRebindsOptions(t *testing.T) {
 		{"light", ".cui-theme-h {\n"},
 		{"explicit dark", "\n[data-color-scheme=\"dark\"] .cui-theme-h {\n"},
 		{"media dark", "  :root:not([data-color-scheme=\"light\"]) .cui-theme-h {\n"},
+		{"nearest light", "  :root :scope .cui-theme-h {\n"},
 	} {
 		i := strings.Index(css, probe.opener)
 		fatalIf(t, i < 0, "%s scope block missing its opener %q in:\n%s", probe.block, probe.opener, css)
@@ -347,6 +348,7 @@ func TestCompilerEmitsOptionsInsideScopeBlocks(t *testing.T) {
 		{"light", ".cui-theme-" + ref.Hash() + " {\n"},
 		{"explicit dark", "\n[data-color-scheme=\"dark\"] .cui-theme-" + ref.Hash() + " {\n"},
 		{"media dark", "  :root:not([data-color-scheme=\"light\"]) .cui-theme-" + ref.Hash() + " {\n"},
+		{"nearest light", "  :root :scope .cui-theme-" + ref.Hash() + " {\n"},
 	} {
 		i := strings.Index(css, probe.opener)
 		fatalIf(t, i < 0, "%s scope block missing its opener %q in:\n%s", probe.block, probe.opener, css)
@@ -534,7 +536,7 @@ func TestForcedColorsFallbacks(t *testing.T) {
 			t.Errorf("%s: no forced-colors block", c.name)
 			continue
 		}
-		block := css[i:]
+		block := flatCSS(css[i:])
 		for _, w := range c.want {
 			mustContainS(t, block, w)
 		}

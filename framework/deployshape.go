@@ -84,9 +84,6 @@ func resolveDeployShape(opt DeployShape, optSet bool) (DeployShape, error) {
 	return s, validateShape(s)
 }
 
-// deployShapeFromEnv reads each variable whose field the option leaves at
-// its zero value, so a bad value in a variable the option overrides is
-// ignored.
 func deployShapeFromEnv(opt DeployShape) (DeployShape, error) {
 	var s DeployShape
 	if v := strings.TrimSpace(os.Getenv("GOFASTR_REPLICAS")); v != "" && opt.Replicas == 0 {
@@ -127,10 +124,6 @@ func (a *App) AddDeployShapeChecker(c DeployShapeChecker) {
 	a.shapeCheckers = append(a.shapeCheckers, c)
 }
 
-// checkDeployShape refuses the boot when the app's setup does not fit the
-// declared shape. The early pass, before migrations, judges only the
-// database, which Init cannot change; the final pass, after Init, judges
-// everything and logs each finding that only degrades the app.
 func (a *App) checkDeployShape(ctx context.Context, final bool) error {
 	s, err := resolveDeployShape(a.deployShapeOpt, a.deployShapeSet)
 	if err != nil || !s.Declared() {
@@ -160,10 +153,14 @@ func (a *App) checkDeployShape(ctx context.Context, final bool) error {
 }
 
 func (a *App) deployShapeFindings(ctx context.Context, s DeployShape) ([]DeployFinding, error) {
+	var cronFindings []DeployFinding
+	if a.cronShapeFindingsFn != nil {
+		cronFindings = a.cronShapeFindingsFn(s)
+	}
 	out := slices.Concat(
 		a.sqliteShapeFindings(ctx, s),
 		a.replicaShapeFindings(s),
-		a.cronShapeFindings(s),
+		cronFindings,
 		a.sharedStateShapeFindings(s),
 		a.tlsShapeFindings(s),
 	)
@@ -190,8 +187,6 @@ func (a *App) deployShapeFindings(ctx context.Context, s DeployShape) ([]DeployF
 	return uniqueFindings(out), nil
 }
 
-// uniqueFindings drops a finding equal to an earlier one, as when a part is
-// asked through its holder and on its own.
 func uniqueFindings(in []DeployFinding) []DeployFinding {
 	var out []DeployFinding
 	for _, f := range in {
@@ -202,9 +197,6 @@ func uniqueFindings(in []DeployFinding) []DeployFinding {
 	return out
 }
 
-// deployShapeCheckers lists the registered plugins, batteries and mounted
-// components that check the shape, then the values the app holds, then the
-// added checkers, each once.
 func (a *App) deployShapeCheckers() ([]DeployShapeChecker, error) {
 	var out []DeployShapeChecker
 	add := func(v any) {
@@ -238,18 +230,17 @@ func (a *App) deployShapeCheckers() ([]DeployShapeChecker, error) {
 	return out, nil
 }
 
-// heldShapeValues lists the stores and workers the app itself holds:
-// file storage, the flag store, the embed host and the idempotency and A2A
-// stores (left out in a worker, which serves no requests), and the queues.
 func (a *App) heldShapeValues() ([]any, error) {
 	held := []any{a.Storage, a.currentFlagStore()}
 	if a.role != RoleWorker {
-		held = append(held, a.embedHost)
+		if a.embedHost != nil {
+			held = append(held, a.embedHost)
+		}
 		if a.idempotency != nil {
 			held = append(held, a.idempotency.Store)
 		}
-		if a.a2aCfg != nil {
-			store, err := a.resolveA2AStore()
+		if a.a2aCfg != nil && a.resolveA2AStoreFn != nil {
+			store, err := a.resolveA2AStoreFn()
 			if err != nil {
 				return nil, err
 			}
@@ -262,9 +253,6 @@ func (a *App) heldShapeValues() ([]any, error) {
 	return held, nil
 }
 
-// sqliteDatabases reports whether the app's database is SQLite, the first
-// non-empty file path among its main or attached databases, and whether the
-// main database is in memory. A database that is not SQLite fails the pragma.
 func (a *App) sqliteDatabases(ctx context.Context) (isSQLite bool, file string, mainInMemory bool) {
 	if a.DB == nil {
 		return false, "", false
@@ -338,8 +326,6 @@ func (a *App) replicaShapeFindings(s DeployShape) []DeployFinding {
 	return out
 }
 
-// mountsSessionHost reports whether a mounted host signs sessions with a
-// key derived from the app secret.
 func (a *App) mountsSessionHost() bool {
 	return slices.ContainsFunc(a.Mountables(), func(m Mountable) bool {
 		switch m.(type) {
@@ -357,7 +343,10 @@ func (a *App) cronShapeFindings(s DeployShape) []DeployFinding {
 		return nil
 	}
 	var out []DeployFinding
-	if s.Replicas > 1 && slices.ContainsFunc(a.crons, func(c *cron.Scheduler) bool { return !c.HasLeaderElection() }) {
+	if s.Replicas > 1 && slices.ContainsFunc(a.crons, func(raw any) bool {
+		c, ok := raw.(*cron.Scheduler)
+		return ok && !c.HasLeaderElection()
+	}) {
 		out = append(out, refuseFinding(
 			fmt.Sprintf("Each of the %d replicas fires every cron job, so each job runs %d times.", s.Replicas, s.Replicas),
 			"Run cron in one GOFASTR_ROLE=worker process that declares GOFASTR_REPLICAS=1, and the replicas as GOFASTR_ROLE=serve, or give the scheduler WithLeaderElection."))
@@ -370,9 +359,6 @@ func (a *App) cronShapeFindings(s DeployShape) []DeployFinding {
 	return out
 }
 
-// sharedStateShapeFindings judges state the app keeps per process unless a
-// fanout or database carries it: RBAC grants, module toggles and MCP list
-// cursors.
 func (a *App) sharedStateShapeFindings(s DeployShape) []DeployFinding {
 	if !s.Replicated() {
 		return nil
@@ -429,8 +415,6 @@ func (a *App) tlsShapeFindings(s DeployShape) []DeployFinding {
 	return out
 }
 
-// setupShapeFindings refuses an unfinished setup wizard on replicas: its
-// token and progress live in the process that printed the token.
 func (a *App) setupShapeFindings(ctx context.Context, s DeployShape) ([]DeployFinding, error) {
 	if !a.servesSetup() {
 		return nil, nil
@@ -453,9 +437,6 @@ func (a *App) setupShapeFindings(ctx context.Context, s DeployShape) ([]DeployFi
 	return out, nil
 }
 
-// servesSetup reports whether this run reaches setup: migrate and the
-// static export stop before it, and a worker refuses an unfinished setup
-// at boot on its own.
 func (a *App) servesSetup() bool {
 	return !a.migrateOnly && os.Getenv(envExport) == "" && a.role != RoleWorker
 }

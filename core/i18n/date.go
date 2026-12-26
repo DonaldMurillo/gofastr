@@ -43,6 +43,37 @@ const (
 	TimeFull
 )
 
+// HourCycle picks the 12-hour or the 24-hour clock; the zero value is the
+// locale's own.
+type HourCycle int
+
+const (
+	// HourLocale follows the locale: "2:05 PM" in English, "14:05" in German.
+	HourLocale HourCycle = iota
+	// Hour12 is "2:05 PM" in English.
+	Hour12
+	// Hour24 is "14:05" in English.
+	Hour24
+)
+
+type hourCycleKey struct{}
+
+// WithHourCycle makes Time and DateTime write h's clock under ctx.
+func WithHourCycle(ctx context.Context, h HourCycle) context.Context {
+	return context.WithValue(ctx, hourCycleKey{}, h)
+}
+
+// HourCycleFor is the clock ctx asks for.
+func HourCycleFor(ctx context.Context) HourCycle {
+	if ctx == nil {
+		return HourLocale
+	}
+	if h, _ := ctx.Value(hourCycleKey{}).(HourCycle); h == Hour12 || h == Hour24 {
+		return h
+	}
+	return HourLocale
+}
+
 func (s DateStyle) lengthIndex() int {
 	switch s {
 	case DateFull:
@@ -95,14 +126,57 @@ func Date(ctx context.Context, t time.Time, style DateStyle) string {
 // Time writes t's time of day in ctx's locale and t's zone.
 func Time(ctx context.Context, t time.Time, style TimeStyle) string {
 	m := cldrFor(ctx)
-	return m.formatDate(m.loc.time[style.lengthIndex()], t)
+	return m.formatDate(m.timePattern(ctx, style), t)
+}
+
+// ZoneName is the short name of t's zone in ctx's locale, as TimeLong ends:
+// "UTC" or "EST" in English, "GMT-5" where the locale has no name for it.
+func ZoneName(ctx context.Context, t time.Time) string {
+	return cldrFor(ctx).shortZone(t)
+}
+
+func (m cldrMatch) timePattern(ctx context.Context, style TimeStyle) string {
+	p := m.loc.time[style.lengthIndex()]
+	want := HourCycleFor(ctx)
+	// Patterns quote a literal 'h' or 'kl', so only H tells a 24-hour one.
+	if want == HourLocale || !strings.Contains(p, "H") == (want == Hour12) {
+		return p
+	}
+	tables := loadCLDRTables()
+	all := &tables.clocks[tables.clockIndex[m.id]]
+	clocks := all[:2]
+	if want == Hour24 {
+		clocks = all[2:]
+	}
+	if style == TimeShort {
+		return clocks[1]
+	}
+	// "H:mm:ss" is also inside "HH:mm:ss", where it is not the whole clock.
+	own := m.loc.time[TimeMedium.lengthIndex()]
+	if i := strings.Index(p, own); i == 0 || i > 0 && p[i-1] != own[0] {
+		return p[:i] + clocks[0] + dropUnit(p[i+len(own):], clocks[0])
+	}
+	if style == TimeFull {
+		return clocks[0] + " zzzz"
+	}
+	return clocks[0] + " z"
+}
+
+// dropUnit is rest without the quoted unit it starts with, when clock already
+// writes that unit: Bulgarian's "H:mm:ss 'ч'. z" on "h:mm:ss 'ч'. a".
+func dropUnit(rest, clock string) string {
+	unit, _, _ := strings.Cut(rest, "z")
+	if u := strings.TrimSpace(unit); u != "" && strings.Contains(clock, u) {
+		return " " + rest[len(unit):]
+	}
+	return rest
 }
 
 // DateTime writes t's date and time joined the locale's way.
 func DateTime(ctx context.Context, t time.Time, date DateStyle, tm TimeStyle) string {
 	m := cldrFor(ctx)
 	d, join := m.calendarDate(CalendarFor(ctx), date, t)
-	c := m.formatDate(m.loc.time[tm.lengthIndex()], t)
+	c := m.formatDate(m.timePattern(ctx, tm), t)
 	return joinPattern(join, c, d, true)
 }
 

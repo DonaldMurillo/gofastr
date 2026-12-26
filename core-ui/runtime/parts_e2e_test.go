@@ -17,6 +17,7 @@ import (
 
 // TestEarlyPartWaitsForSheet: a deferred part lands only once the component sheets it renders have loaded, so a part.
 func TestEarlyPartWaitsForSheet(t *testing.T) {
+	t.Parallel()
 	sheets := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(700 * time.Millisecond)
 		writeCSS(w, `#ppart{display:block;width:7px}`)
@@ -341,6 +342,7 @@ func (nl *netLog) snapshot() map[string]*netReq {
 
 // TestPartsAreSeparateRequestsWithBodies: one CDP network request per deferred outlet, each finishing with.
 func TestPartsAreSeparateRequestsWithBodies(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	nl := newNetLog(ctx, t)
@@ -402,6 +404,7 @@ func checkPartRequest(t *testing.T, ctx context.Context, id string, r *netReq) (
 
 // TestPartLandsBeforePageHeldUntilCommit: a fast part landing while the slow page is still in flight waits in the.
 func TestPartLandsBeforePageHeldUntilCommit(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	pageGate := s.gatePage(t, "/a")
 
@@ -432,6 +435,7 @@ func TestPartLandsBeforePageHeldUntilCommit(t *testing.T) {
 
 // TestSupersededNavAbortsParts: a newer navigation aborts the older one's part requests — CDP reports.
 func TestSupersededNavAbortsParts(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	relAside := s.gatePart(t, "/a|aside")
 	relRail := s.gatePart(t, "/a|rail")
@@ -473,6 +477,7 @@ func TestSupersededNavAbortsParts(t *testing.T) {
 
 // TestPageRedirectDropsParts: a fast part beside a slow page answer that REDIRECTS — the buffered part must never.
 func TestPageRedirectDropsParts(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	s.setPageResp("/a", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Gofastr-Location", "/b")
@@ -496,6 +501,7 @@ func TestPageRedirectDropsParts(t *testing.T) {
 // TestPartFailureContained: a part answering 200 with the region's
 // fallback applies it to ITS region only; the page stands, no toast.
 func TestPartFailureContained(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	s.setPartResp("/a|aside", func(w http.ResponseWriter, _ *http.Request) {
 		writeHTML(w, `<template data-cui-fill="l:site#aside">CONTAINED-FALLBACK</template>`)
@@ -516,6 +522,7 @@ func TestPartFailureContained(t *testing.T) {
 
 // TestPartLoadingRestoredOnAbort: each part owns its region's loading content; when the navigation is superseded.
 func TestPartLoadingRestoredOnAbort(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 0) // After 0: the loading parks immediately
 	relAside := s.gatePart(t, "/a|aside")
 	relRail := s.gatePart(t, "/a|rail")
@@ -555,6 +562,7 @@ func TestPartLoadingRestoredOnAbort(t *testing.T) {
 
 // TestPartResetReloadsOnce: parts answering the 409 reset make the runtime reload the URL as a whole document — at.
 func TestPartResetReloadsOnce(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	reset := func(w http.ResponseWriter) {
 		w.Header().Set("X-Gofastr-Part-Reset", "1")
@@ -584,6 +592,7 @@ func TestPartResetReloadsOnce(t *testing.T) {
 
 // TestPartLandingDoesNotSkipPageTransition: the page's commit runs through one view transition; a part landing.
 func TestPartLandingDoesNotSkipPageTransition(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000, true)
 	// Gate the parts so they land AFTER the page's commit — the apply
 	// path that could wrongly start a second view transition.
@@ -611,6 +620,7 @@ func TestPartLandingDoesNotSkipPageTransition(t *testing.T) {
 
 // TestBackToEntryWithUnlandedParts: Back to an entry whose parts never landed replays what the entry holds and.
 func TestBackToEntryWithUnlandedParts(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	relAside := s.gatePart(t, "/a|aside")
 	relRail := s.gatePart(t, "/a|rail")
@@ -642,6 +652,7 @@ func TestBackToEntryWithUnlandedParts(t *testing.T) {
 // TestFailedPartNotCached: a failed part is not stored on the entry;
 // returning to the page re-requests it.
 func TestFailedPartNotCached(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	// Two failures: the request and its one retry. The region ends in
 	// the error state; the third request (Back) answers.
@@ -683,6 +694,7 @@ func TestFailedPartNotCached(t *testing.T) {
 
 // TestPrefetchedEntryRequestsParts: hover prefetch fetches the PAGE ONLY (deferred, so its regions carry loading.
 func TestPrefetchedEntryRequestsParts(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
@@ -717,6 +729,7 @@ func TestPrefetchedEntryRequestsParts(t *testing.T) {
 
 // TestCacheClearedOnSessionChange: X-Gofastr-Session arriving on a navigation answer is an identity change — the.
 func TestCacheClearedOnSessionChange(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	// The /b page answer carries a fresh session id (the rollover).
 	s.setPageResp("/b", func(w http.ResponseWriter, r *http.Request) {
@@ -751,6 +764,7 @@ func TestCacheClearedOnSessionChange(t *testing.T) {
 
 // TestPartResetWaitsForThePage: a 409 part reset reloads only a page that committed OK.
 func TestPartResetWaitsForThePage(t *testing.T) {
+	t.Parallel()
 	t.Run("error page keeps its page", func(t *testing.T) {
 		s := runPartReset(t, false)
 		if n := s.count("doc", "/a"); n != 0 {
@@ -820,6 +834,7 @@ func runPartReset(t *testing.T, ok bool) *partsSite {
 
 // A deferred part's seed adds to the page's seed; it never replaces it.
 func TestPartSeedKeepsPageSeed(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	envelope := func(seed, primary string, fills ...string) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
@@ -863,6 +878,7 @@ func TestPartSeedKeepsPageSeed(t *testing.T) {
 
 // A deferred part whose request fails (a proxy 502, a dropped connection) is retried once; a second failure puts its.
 func TestPartFailureRetriesThenErrors(t *testing.T) {
+	t.Parallel()
 	const msg = "This section could not load."
 	for _, tc := range []partFailureCase{
 		{"retry lands", 1, false, "PART-A-ASIDE", ""},
@@ -955,6 +971,7 @@ func partFailureRetries(t *testing.T, tc partFailureCase) {
 }
 
 func TestPartsHandlesEnvelopeLoadFailure(t *testing.T) {
+	t.Parallel()
 	kernel, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -1005,6 +1022,7 @@ addEventListener('error',event=>{
 }
 
 func TestPartsReplayKeepsInlineRegions(t *testing.T) {
+	t.Parallel()
 	site := newPartsSite(t, 0)
 	ctx := chromedptest.Context(t)
 	var regions []struct {
@@ -1038,6 +1056,7 @@ func sessionReset(w http.ResponseWriter) {
 
 // TestPartSessionResetRetriesOnce: one retry after the page commit, no reload, the part applied; a server that.
 func TestPartSessionResetRetriesOnce(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	// Gate the page answer so the part's session reset lands BEFORE
 	// the commit — the wait-for-commit path.
@@ -1100,6 +1119,7 @@ func TestPartSessionResetRetriesOnce(t *testing.T) {
 
 // TestPartSessionResetRespectsSupersede: a newer navigation during the retry wait kills the retry — the superseded.
 func TestPartSessionResetRespectsSupersede(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	// /a's page answer stays gated while the part resets (session) and
 	// the retry waits for a commit that a newer click must cancel.

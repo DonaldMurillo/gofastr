@@ -13,6 +13,7 @@ import (
 // TestOpenAPISDKTypesCompile type-checks the generated SDK declarations
 // there instead of skipping, against the tsc the variable records.
 func TestCITypeScriptIsPinned(t *testing.T) {
+	t.Parallel()
 	var wf struct {
 		Jobs map[string]struct {
 			Env   map[string]string `yaml:"env"`

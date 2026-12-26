@@ -10,6 +10,7 @@ import (
 
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
+	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -123,7 +124,7 @@ func (b *Battery) buildSlot(ctx context.Context, slot string, build func(*http.R
 		b.logger().Error("admin: app slot failed", "slot", slot, "reason", reason)
 		return callout(ui.StatusDanger, i18nui.AdminFailed.Text(ctx))
 	}
-	ctx = crud.WithoutElevation(ctx)
+	ctx = browserzone.With(crud.WithoutElevation(ctx), b.cfg.Time)
 	r := appui.RequestFromContext(ctx)
 	if r == nil {
 		return failed("no request")
@@ -147,6 +148,11 @@ func (b *Battery) buildSlot(ctx context.Context, slot string, build func(*http.R
 	return html
 }
 
+func (b *Battery) polledSlot(ctx context.Context, slot string, build func(*http.Request) (component.Component, error)) render.HTML {
+	ctx = browserzone.With(ctx, b.cfg.Time)
+	return render.Join(b.buildSlot(ctx, slot, build), browserzone.Follow(ctx))
+}
+
 func (b *Battery) cardPath(key string) string { return b.cfg.PathPrefix + "/_card/" + key }
 
 func (b *Battery) serveSlot(w http.ResponseWriter, r *http.Request, allowed bool, slot string, build func(*http.Request) (component.Component, error)) {
@@ -156,7 +162,7 @@ func (b *Battery) serveSlot(w http.ResponseWriter, r *http.Request, allowed bool
 		forbid(w, r)
 		return
 	}
-	writePrivateHTML(w, b.buildSlot(ctx, slot, build))
+	writePrivateHTML(w, b.polledSlot(ctx, slot, build))
 }
 
 func (b *Battery) mountParts(r *router.Router) {
@@ -174,7 +180,7 @@ func (b *Battery) mountParts(r *router.Router) {
 					forbid(w, r)
 					return
 				}
-				p.Action(w, r.WithContext(ctx))
+				p.Action(w, r.WithContext(browserzone.With(ctx, b.cfg.Time)))
 			}))
 		}
 	}

@@ -63,6 +63,8 @@ type Notification struct {
 	Title    string
 	Subtitle string
 	Body     string
+	// Path is the app path a click opens in the main window; empty only brings the window forward.
+	Path string
 }
 
 // FileFilter is one entry in an open-file dialog's type filter.
@@ -260,6 +262,8 @@ type WindowConfig struct {
 	// OnDeepLink is called by the shell (on a goroutine) with the raw
 	// URL the OS asked the app to open (a custom URL scheme).
 	OnDeepLink func(rawURL string)
+	// OnNotificationClick is called by the shell, on any thread, once per clicked notification with what Show received; it returns at once and brings the window forward itself.
+	OnNotificationClick func(n Notification)
 }
 
 // WindowFrameReporter returns the configured frame callback, or nil if neither

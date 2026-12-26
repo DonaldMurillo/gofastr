@@ -212,8 +212,8 @@ func DetailList(p DetailListProps, s Classes) render.HTML {
 	return b.El("dl", PartRoot, rootAttrs(p.ExtraAttrs, p.ID), rows...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_page_1() {
+	registerBuiltin(Spec{
 		Name:    "PageHeader",
 		Anatomy: []Part{PartRoot, PartPageEyebrow, PartTitle, PartPageTitleRow, PartPageSubtitle, PartPageText, PartPageActions},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -233,7 +233,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "EmptyState",
 		Anatomy: []Part{PartRoot, PartEmptyTitle, PartEmptyDesc, PartEmptyAct},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -249,7 +249,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "StatCard",
 		Anatomy: []Part{PartRoot, PartHeader, PartIcon, PartLabel, PartStatLink, PartStatValue, PartStatTrend},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -267,7 +267,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "DetailList",
 		Anatomy: []Part{PartRoot, PartDetailRow, PartDetailTerm, PartDetailValue},
 		WithParts: func(s Classes, parts Parts) render.HTML {

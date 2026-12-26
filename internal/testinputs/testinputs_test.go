@@ -34,17 +34,26 @@ func TestCommandReadsGeneratorSources(t *testing.T) {
 	if goroot == "" {
 		t.Fatal("go env GOROOT is empty")
 	}
-	embedded := false
+	docsArchive := false
+	nestedEmbedded := false
+	wantDocsArchive := filepath.Join(root, "framework", "docs", "content.tar.gz")
+	wantNestedPrefix := filepath.Join(root, "internal", "wasmhost", "js") + string(filepath.Separator)
 	for _, p := range read {
 		if strings.HasPrefix(p, goroot+string(filepath.Separator)) {
 			t.Errorf("read a standard-library path %s", p)
 		}
-		if strings.HasPrefix(p, filepath.Join(root, "framework", "docs", "content")+string(filepath.Separator)) {
-			embedded = true
+		if p == wantDocsArchive {
+			docsArchive = true
+		}
+		if strings.HasPrefix(p, wantNestedPrefix) {
+			nestedEmbedded = true
 		}
 	}
-	if !embedded {
-		t.Error("read no embedded file under framework/docs/content")
+	if !docsArchive {
+		t.Errorf("did not read embedded archive %s", wantDocsArchive)
+	}
+	if !nestedEmbedded {
+		t.Error("read no embedded file under internal/wasmhost/js")
 	}
 }
 

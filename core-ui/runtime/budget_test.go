@@ -220,7 +220,7 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		"loading":    1400,
 		"parts":      2422,
 		"transition": 1491,
-		"rpc":        5598,
+		"rpc":        5651,
 		"rtc":        3298,
 	}
 	const coreOverride = 0

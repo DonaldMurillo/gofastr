@@ -15,6 +15,7 @@ import (
 )
 
 func TestLoadingArrivesWithNavigation(t *testing.T) {
+	t.Parallel()
 	page := htmlDoc(
 		`<title>Late loading layout</title><script type="application/json" id="gofastr-routes">[{"path":"/","layouts":["l:x"]},{"path":"/warm","layouts":["l:x"]},{"path":"/introduced","layouts":["l:x","l:y"]},{"path":"/slow","layouts":["l:x","l:y"]}]</script>`,
 		`<nav><a id="warm" href="/warm">Warm</a><a id="introduce" href="/introduced">Introduce</a><a id="slow" href="/slow">Slow</a></nav>
@@ -57,6 +58,7 @@ func TestLoadingArrivesWithNavigation(t *testing.T) {
 }
 
 func TestLoadingMinSpansSheetWait(t *testing.T) {
+	t.Parallel()
 	const plant = `const take = G._takePrefetched;
 		G._takePrefetched = (p) => p === '/d'
 			? { html: '<template data-cui-fill="l:x">MAIN-PF</template><template data-cui-fill="l:x#aside">ASIDE-PF</template>', envelope: true, layer: 'l:x', title: 'PF', at: Date.now() }
@@ -92,6 +94,7 @@ func TestLoadingMinSpansSheetWait(t *testing.T) {
 }
 
 func TestLoadingExitSurvivesSupersede(t *testing.T) {
+	t.Parallel()
 	rig := newGapRig(t, `<template data-cui-loading="l:x" data-cui-after="0"><span>Loading</span></template>`, "", "")
 	tab := openTab(t, "", chromedptest.Timeout(45*time.Second))
 	warmModule(t, tab.ctx, rig)
@@ -117,6 +120,7 @@ func TestLoadingExitSurvivesSupersede(t *testing.T) {
 }
 
 func TestBarePrimaryLoading(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"swap", "supersede", "no-loading"} {
 		t.Run(scenario, func(t *testing.T) { barePrimaryLoading(t, scenario) })
 	}
@@ -227,6 +231,7 @@ func TestLoadingProbeRejectsReadFailure(t *testing.T) {
 }
 
 func TestSupersededNavKeepsPark(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name        string
 		winnerShows bool
@@ -262,6 +267,7 @@ func TestSupersededNavKeepsPark(t *testing.T) {
 }
 
 func TestSweepRestoresUnfilledRegion(t *testing.T) {
+	t.Parallel()
 	r := newGapRig(t, `<template data-cui-loading="l:x#aside" data-cui-after="300" data-cui-min="0"><span id="sk-aside">ASIDE-SKELETON</span></template>`, "", "")
 	r.mu.Lock()
 	r.noAside = map[string]bool{"/d": true}

@@ -91,7 +91,7 @@ invariants:
       - test: battery/auth.TestPasswordReset_TokenSurvivesBadPassword
       - test: battery/auth.TestPasswordResetRefusesOverlongPasswordKeepingToken
   - id: reset-evicts-everything
-    rule: A completed reset drops the user's other reset links, removes passkeys, unlinks every OAuth identity and only then revokes sessions, drops mailed sign-ins and revokes API tokens, running each step even after one fails and answering 500 when any failed; it then claims an unverified account and mails a notice.
+    rule: A completed reset drops the user's other reset links, removes passkeys (except those of an account that must have one), unlinks every OAuth identity and only then revokes sessions, drops mailed sign-ins and revokes API tokens, running each step even after one fails and answering 500 when any failed; it then claims an unverified account and mails a notice.
     enforced_by:
       - test: battery/auth.TestResetRevokesIdPSessionMidUnlink
       - test: battery/auth.TestPasswordReset_KillsSiblingTokens

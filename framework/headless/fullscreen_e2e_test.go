@@ -9,6 +9,7 @@ import (
 )
 
 func TestE2E_FullscreenMovesLiveContentIntoDialogAndRestores(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -54,6 +55,7 @@ func TestE2E_FullscreenMovesLiveContentIntoDialogAndRestores(t *testing.T) {
 }
 
 func TestE2E_FullscreenUsesSharedScrollLock(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser test")
 	}

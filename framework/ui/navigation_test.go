@@ -602,7 +602,7 @@ func TestMenuCSSHidesClosedPanel(t *testing.T) {
 }
 
 func TestMenuCSSPopoverFlexColumnAndMaxContentBlockSize(t *testing.T) {
-	css := menuCSS(style.Theme{})
+	css := flatCSS(menuCSS(style.Theme{}))
 	mustContainS(t, css, "display: flex; flex-direction: column;", "block-size: max-content;", "@media (hover: hover)")
 	if !strings.Contains(css, "@media "+style.BelowMD(style.Theme{})) || !strings.Contains(css, "details.fui-menu__sub > .fui-menu__panel { position: static;") {
 		t.Fatal("menuCSS must expand nested submenus inline below md so phones never clip side flyouts off-screen")
@@ -1058,7 +1058,7 @@ func TestSidebarRaisedCurrent(t *testing.T) {
 	mustContainS(t, string(sidebarComponent{cfg: SidebarConfig{RaisedCurrent: true, Variant: SidebarPersistent, Items: items}}.Render()), "fui-sidebar--raised-current")
 	mustNotContainS(t, string(sidebarComponent{cfg: SidebarConfig{Variant: SidebarPersistent, Items: items}}.Render()), "fui-sidebar--raised-current")
 	want := `[data-cui-comp="ui-sidebar"].fui-sidebar--raised-current .fui-sidebar__link[aria-current="page"] { background: var(--color-surface); box-shadow: var(--shadow-xs), 0 0 0 var(--stroke-thin, 1px) var(--color-border);`
-	mustContainS(t, sheetCSS(sidebarStyle), want)
+	mustContainS(t, flatCSS(sheetCSS(sidebarStyle)), want)
 }
 
 func TestSidebarLabelledTriggerSizesToContentOutsideCompactShell(t *testing.T) {

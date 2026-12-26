@@ -164,19 +164,5 @@ func searchInputAttrs(cfg SearchInputConfig) html.Attrs {
 var searchInputStyle = registry.RegisterStyle("ui-search-input", searchInputCSS)
 
 func searchInputCSS(theme style.Theme) string {
-	return `.fui-search { display: inline-flex; max-inline-size: 100%; align-items: stretch; border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle)); border-radius: var(--radii-md, 8px); background: var(--color-surface, #FFFFFF); box-shadow: var(--shadow-xs); overflow: clip; box-sizing: border-box; min-block-size: var(--fui-density-control-h, var(--spacing-touch-target, 44px)); }
-.fui-search .fui-search__icon { display: inline-flex; align-items: center; justify-content: center; padding-block: 0; padding-inline: calc(var(--spacing-sm, 4px) * 3) var(--spacing-sm, 4px); color: var(--color-text-subtle, #71717A); user-select: none; }
-.fui-search .fui-search__input { flex: 1; min-inline-size: 0; border: 0; background: transparent; padding: var(--ui-control-padding-y, 10px) var(--spacing-xs, 2px); color: var(--color-text, #09090B); appearance: none; -webkit-appearance: none; }
-.fui-search .fui-search__input::placeholder { color: var(--color-text-subtle, #71717A); }
-` + style.TextControlCSS(".fui-search .fui-search__input", theme) + `
-.fui-search .fui-search__input::-webkit-search-cancel-button, .fui-search .fui-search__input::-webkit-search-decoration { -webkit-appearance: none; }
-.fui-search .fui-search__input:focus, .fui-search .fui-search__input:focus-visible { outline: var(--stroke-focus, 2px) solid var(--color-text-subtle); outline-offset: calc(-1 * var(--stroke-focus-offset, 2px)); border-radius: var(--radii-md, 8px); }
-.fui-search .fui-search__clear:focus-visible { border-radius: var(--radii-md, 8px); outline: var(--stroke-focus, 2px) solid var(--color-text-subtle); outline-offset: calc(-1 * var(--stroke-focus-offset, 2px)); }
-.fui-search .fui-search__clear { display: inline-flex; align-items: center; justify-content: center; min-inline-size: var(--ui-search-clear-min-width, 2rem); background: transparent; border: 0; color: var(--color-text-subtle, #71717A); cursor: pointer; user-select: none; padding: 0 var(--spacing-sm, 4px); }
-.fui-search .fui-search__clear:hover { color: var(--color-text, #09090B); background: var(--color-surface-soft, #F4F4F5); }
-.fui-search .fui-search__clear[hidden] { display: none; }
-.fui-search__landmark { display: inline-flex; max-inline-size: 100%; }
-.fui-search__landmark > .fui-search__form { flex: 1 1 auto; min-inline-size: 0; }
-.fui-search__form { display: inline-flex; gap: var(--spacing-sm, 4px); }
-.fui-search__form > .fui-search { flex: 1 1 auto; min-inline-size: 0; }`
+	return staticCSS("searchInput.css") + style.TextControlCSS(".fui-search .fui-search__input", theme) + staticCSS("searchInput_2.css")
 }

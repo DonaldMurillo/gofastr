@@ -104,13 +104,5 @@ func Select(cfg SelectConfig) render.HTML {
 var selectStyle = registry.RegisterStyle("ui-select", selectCSS)
 
 func selectCSS(theme style.Theme) string {
-	return `.fui-select__control { position: relative; min-inline-size: 0; }
-.fui-select__control::after { content: ""; position: absolute; inset-inline-end: calc(var(--spacing-sm, 4px) * 3); inset-block: 0; margin-block: auto; inline-size: var(--ui-select-chevron-size, 12px); block-size: var(--ui-select-chevron-size, 12px); background: var(--color-text-muted, currentColor); -webkit-mask: var(--fui-chevron-down-mask) center / contain no-repeat; mask: var(--fui-chevron-down-mask) center / contain no-repeat; pointer-events: none; }
-.fui-select__control:has(> .fui-select:disabled)::after { opacity: var(--opacity-disabled, 0.5); }
-` + cssForcedColors(`.fui-select__control::after { forced-color-adjust: none; background: CanvasText; }`) + style.TextControlCSS(".fui-select", theme) + `
-.fui-select { padding: var(--ui-control-padding-y, 10px) calc(var(--spacing-sm, 4px) * 3); border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle)); box-shadow: var(--shadow-xs); transition: border-color var(--duration-fast, 150ms); background-color: var(--color-surface, #FFFFFF); border-radius: var(--fui-field-radius); color: var(--color-text, #09090B); appearance: none; -webkit-appearance: none; padding-inline-end: calc(var(--spacing-sm, 4px) * 9); cursor: pointer; min-block-size: var(--fui-density-control-h); inline-size: 100%; }
-` + cssFocusRing(`.fui-select:focus-visible`) + `.fui-select:is(:user-invalid, [aria-invalid="true"]) { border-color: var(--color-danger, #B91C1C); box-shadow: inset 0 0 0 var(--stroke-thin, 1px) var(--color-danger, #B91C1C); }
-.fui-select:disabled { opacity: var(--opacity-disabled, 0.5); cursor: not-allowed; }
-.fui-select__row { display: flex; align-items: center; gap: var(--spacing-sm, 4px); }
-.fui-select__row > .fui-select__control { flex: 1; }`
+	return staticCSS("select.css") + style.TextControlCSS(".fui-select", theme) + staticCSS("select_2.css")
 }

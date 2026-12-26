@@ -571,6 +571,7 @@ func startGroupRetentionSrv(t *testing.T) *httptest.Server {
 
 // An action's answer carries its message as a string, which the kernel hands to _toastOrFallback.
 func TestStringActionMessageFallsBack(t *testing.T) {
+	t.Parallel()
 	for _, arm := range []struct {
 		name          string
 		moduleFailing bool
@@ -634,11 +635,13 @@ func stringMessageServer(t *testing.T, moduleFailing bool) *httptest.Server {
 
 // TestActionMount_FiresOnHydration drives the data-action-mount contract in a real browser: a component action.
 func TestActionMount_FiresOnHydration(t *testing.T) {
+	t.Parallel()
 	runActionMount(t, "")
 }
 
 // The host emits runtime.js and the action scripts with defer.
 func TestActionMount_FiresWhenDeferred(t *testing.T) {
+	t.Parallel()
 	runActionMount(t, " defer")
 }
 
@@ -683,6 +686,7 @@ func runActionMount(t *testing.T, attr string) {
 
 // A component inserted after load (an intercepted route's overlay, an island swap, a widget's chrome) carries the.
 func TestActionMountFiresForInsertedComponent(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -739,6 +743,7 @@ window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: {} })); 0`),
 
 // A component inserted after load (an overlay, an island swap) whose compiled action script this page has not loaded.
 func TestActionLoaderLoadsInsertedComponentScript(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

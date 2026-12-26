@@ -85,8 +85,8 @@ func Fullscreen(p FullscreenProps, s Classes, children ...render.HTML) render.HT
 	return b.El("div", PartRoot, root, bar, slot, dialog)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_fullscreen_1() {
+	registerBuiltin(Spec{
 		Name: "Fullscreen",
 		Anatomy: []Part{
 			PartRoot, PartFullscreenBar, PartFullscreenTrigger, PartFullscreenSlot, PartFullscreenContent,

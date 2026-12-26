@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed tree.js
-var treeJS string
+var treeJS = behaviorsFS.MustString("tree.js")
 
 // TreeBehaviorName is the runtime module that binds the tree's data-hui-* hooks.
 const TreeBehaviorName = "headless-tree"

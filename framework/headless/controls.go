@@ -376,9 +376,9 @@ func Rating(p RatingProps, s Classes) render.HTML {
 	return b.El("fieldset", PartRoot, own, items...)
 }
 
-func init() {
+func registerSpec_controls_1() {
 	one, five, ten := 1, 5, 10
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "NumberInput", Anatomy: []Part{PartRoot, PartLabel, PartFieldRow, PartControl, PartNumberDecrement, PartNumberIncrement, PartHint, PartError},
 		Hooks: []string{"data-hui-number-input-decrement", "data-hui-number-input-increment", "data-hui-number-input-for"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -396,7 +396,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Slider", Anatomy: []Part{PartRoot, PartLabel, PartControl, PartSliderOutput, PartSliderEdges, PartSliderEdge},
 		Hooks: []string{"data-hui-slider", "data-hui-slider-output"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -414,7 +414,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "RangeSlider", Anatomy: []Part{PartRoot, PartLabel, PartRangeOutput, PartRangeTrack, PartRangeLow, PartRangeHigh},
 		Hooks: []string{"data-hui-range-slider", "data-hui-range-slider-low", "data-hui-range-slider-high", "data-hui-range-slider-output"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -434,7 +434,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Rating", Anatomy: []Part{PartRoot, PartControl, PartOptionChoice, PartIcon},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Rating(RatingProps{Name: "score", Label: "Score", Parts: parts}, s)

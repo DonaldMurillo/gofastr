@@ -49,5 +49,4 @@ func ConditionalField(cfg ConditionalFieldConfig) render.HTML {
 		cfg.Children...))
 }
 
-var conditionalFieldStyle = registerStaticStyle("ui-conditional-field", `.fui-when { display: grid; gap: var(--spacing-md, 8px); }
-.fui-when[hidden] { display: none; }`)
+var conditionalFieldStyle = registerStaticCSS("ui-conditional-field", "conditionalField.css")

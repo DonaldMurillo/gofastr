@@ -71,6 +71,7 @@ func modalCfg(name string) string {
 
 // Escape pressed while widgetfocus.js is still in flight closes the modal once it lands.
 func TestEscapeBeforeFocusModuleLoadsClosesModal(t *testing.T) {
+	t.Parallel()
 	url, free := heldFocusServer(t, "["+modalCfg("dlg")+"]")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var loadedAtEsc, open bool
@@ -85,6 +86,7 @@ func TestEscapeBeforeFocusModuleLoadsClosesModal(t *testing.T) {
 
 // A held Escape meant for modal a does not close modal b, opened after a closed.
 func TestHeldEscapeSkipsALaterLayer(t *testing.T) {
+	t.Parallel()
 	url, free := heldFocusServer(t, "["+modalCfg("a")+","+modalCfg("b")+"]")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var loadedAtEsc, open bool
@@ -99,6 +101,7 @@ func TestHeldEscapeSkipsALaterLayer(t *testing.T) {
 
 // A modal that refuses Escape owns the key: Escape fell through to the popover stack and closed a popover under the scrim.
 func TestEscapeSparesPopoverUnderModal(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -137,6 +140,7 @@ func TestEscapeSparesPopoverUnderModal(t *testing.T) {
 
 // Escape belongs to the newest layer.
 func TestEscapeClosesPopoverAboveModal(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -248,6 +252,7 @@ func startGadgetServer(t *testing.T, widgets, body string) *gadgetServer {
 
 // TestBehaviorAttrRejectsForeignSrc pins that `data-behavior` only loads the one script shape the framework emits.
 func TestBehaviorAttrRejectsForeignSrc(t *testing.T) {
+	t.Parallel()
 	g := startGadgetServer(t, `[]`, `<div id="host"></div>`)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -262,6 +267,7 @@ func TestBehaviorAttrRejectsForeignSrc(t *testing.T) {
 
 // TestFormActionRejectsProtocolRelative pins that the SPA form-submit interceptor's cross-origin test cannot be.
 func TestFormActionRejectsProtocolRelative(t *testing.T) {
+	t.Parallel()
 	// The action points back at this server so a hit proves the guard let it through, rather than proving an unreachable host failed.
 	assertGadgetEvilFetchNotHit(t,
 		`
@@ -288,6 +294,7 @@ func assertGadgetEvilFetchNotHit(t *testing.T, bodyHTML, evalJS, clickSel, failF
 
 // TestRuntimeFetchRefusesForeignOrigin pins that a DOM-attribute-supplied RPC URL cannot point the runtime, and the.
 func TestRuntimeFetchRefusesForeignOrigin(t *testing.T) {
+	t.Parallel()
 	// localhost and 127.0.0.1 are different origins to the browser
 	// but the same server here, so a hit is unambiguous evidence.
 	assertGadgetEvilFetchNotHit(t,
@@ -300,6 +307,7 @@ func TestRuntimeFetchRefusesForeignOrigin(t *testing.T) {
 
 // TestSetSignalRejectsProtoKey pins that a DOM-attribute-controlled signal name cannot re-parent the signal store.
 func TestSetSignalRejectsProtoKey(t *testing.T) {
+	t.Parallel()
 	g := startGadgetServer(t, `[]`, `
 <button id="pollute" data-cui-signal-set="__proto__:POLLUTED">pollute</button>`)
 
@@ -316,6 +324,7 @@ func TestSetSignalRejectsProtoKey(t *testing.T) {
 
 // TestDeepLinkParamNeverReachesInnerHTML pins that a value seeded from location.search cannot be rendered as HTML.
 func TestDeepLinkParamNeverReachesInnerHTML(t *testing.T) {
+	t.Parallel()
 	// hidden:true keeps the widget out of the boot auto-mount, so _syncDeepLinks is what opens it, that is the path that.
 	catalog := `[{"hidden":true,"cfg":{"name":"dl","deepLinkParams":["x"],` +
 		`"deepLinkKey":"pane","deepLinkValue":"dl","chromePath":"/chrome/dl",` +
@@ -339,6 +348,7 @@ func TestDeepLinkParamNeverReachesInnerHTML(t *testing.T) {
 
 // TestPrefetchAttrRejectsForeignModule pins that `data-cui-prefetch` only ever loads a module name of the shape the.
 func TestPrefetchAttrRejectsForeignModule(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		label string
 		attr  string
@@ -440,6 +450,7 @@ func TestPanelFetchFailureOpensPage(t *testing.T) {
 
 // TestToastButtonFallsBackWithoutStack: a data-cui-toast trigger on a page with no toast stack must still show the.
 func TestToastButtonFallsBackWithoutStack(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -464,6 +475,7 @@ func TestToastButtonFallsBackWithoutStack(t *testing.T) {
 
 // The navigate re-fetch asks for the destination's page, not its URL: a link to /b?x=1 lands on /b, and a widget.
 func TestNavCatalogDropsTheQuery(t *testing.T) {
+	t.Parallel()
 
 	var mu sync.Mutex
 	var pages []string
@@ -650,6 +662,7 @@ func closeWidget() chromedp.Action[chromedp.Void] {
 
 // TestWidgetChromeCtx_DistinctPerCtxAndCachedPerCtx pins #321: two open triggers with different data-cui-ctx must.
 func TestWidgetChromeCtx_DistinctPerCtxAndCachedPerCtx(t *testing.T) {
+	t.Parallel()
 	body := `
 <button id="open-a" data-cui-open="dlg" data-cui-ctx="inv-42">A</button>
 <button id="open-b" data-cui-open="dlg" data-cui-ctx="inv-99">B</button>`
@@ -682,6 +695,7 @@ func TestWidgetChromeCtx_DistinctPerCtxAndCachedPerCtx(t *testing.T) {
 
 // TestWidgetChromeCacheClearedOnPrincipalChange pins #329: the chrome cache lives on window and SPA navigation keeps.
 func TestWidgetChromeCacheClearedOnPrincipalChange(t *testing.T) {
+	t.Parallel()
 	body := `
 <button id="open1" data-cui-open="dlg">Open</button>
 <a id="nav-out" href="/after">Sign out</a>`
@@ -721,6 +735,7 @@ func TestWidgetChromeCacheClearedOnPrincipalChange(t *testing.T) {
 
 // TestWidgetChromeCtx_CacheCapped pins the bound on the (name, ctx) cache: a page with one delete dialog per row.
 func TestWidgetChromeCtx_CacheCapped(t *testing.T) {
+	t.Parallel()
 	var body strings.Builder
 	for i := range 34 {
 		fmt.Fprintf(&body, `<button id="open-%d" data-cui-open="dlg" data-cui-ctx="c%d">%d</button>`+"\n", i, i, i)
@@ -763,6 +778,7 @@ func TestWidgetChromeCtx_CacheCapped(t *testing.T) {
 
 // TestWidgetChromeCtx_FailedFetchAfterNavKeepsNewCache pins the error path of the chrome cache: a fetch that fails.
 func TestWidgetChromeCtx_FailedFetchAfterNavKeepsNewCache(t *testing.T) {
+	t.Parallel()
 	body := `
 <button id="open-slow" data-cui-open="dlg" data-cui-ctx="slowfail">Slow</button>
 <a id="nav-out" href="/after">Go</a>`
@@ -825,6 +841,7 @@ func TestWidgetChromeCtx_FailedFetchAfterNavKeepsNewCache(t *testing.T) {
 
 // TestWidgetChromeCtx_LRURecency pins the RECENCY half of the LRU, which the cap test above does not: a cache HIT.
 func TestWidgetChromeCtx_LRURecency(t *testing.T) {
+	t.Parallel()
 	var body strings.Builder
 	// c0..c32: 33 distinct ctx buttons.
 	for i := range 33 {
@@ -873,6 +890,7 @@ func TestWidgetChromeCtx_LRURecency(t *testing.T) {
 
 // TestWidgetChromeCtx_FailedFetchSurfacesToast pins #339: when a ctx-carrying trigger drops SSR-inlined chrome (its.
 func TestWidgetChromeCtx_FailedFetchSurfacesToast(t *testing.T) {
+	t.Parallel()
 	body := `
 <div data-cui-widget="dlg" hidden><span>ssr chrome</span></div>
 <button id="open-ok" data-cui-open="dlg" data-cui-ctx="okctx">OK</button>
@@ -1026,6 +1044,7 @@ func startSSRChromeCtxServer(t *testing.T) *ssrCtxServer {
 
 // TestWidgetChromeCtx_SSRInlinedDeepLinkOpensPerCtx is the release blocker: a Hidden().DeepLink() widget SSR-inlined.
 func TestWidgetChromeCtx_SSRInlinedDeepLinkOpensPerCtx(t *testing.T) {
+	t.Parallel()
 	s := startSSRChromeCtxServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 
@@ -1108,6 +1127,7 @@ func ctxSwitchServer(t *testing.T, head string) string {
 
 // A per-entity widget follows the trigger that opened it.
 func TestWidgetOpenWithOtherCtxRemounts(t *testing.T) {
+	t.Parallel()
 	url := ctxSwitchServer(t, "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var mark string
@@ -1131,6 +1151,7 @@ func TestWidgetOpenWithOtherCtxRemounts(t *testing.T) {
 
 // A popover dismissed in the same task that mounted it (a fui:widget-open listener closing it at once) must leave no.
 func TestWidgetDismissedAtMountLeavesNoOutsideHandler(t *testing.T) {
+	t.Parallel()
 	url := ctxSwitchServer(t, `<script>
 (() => {
   const add = EventTarget.prototype.addEventListener, rem = EventTarget.prototype.removeEventListener;
@@ -1158,6 +1179,7 @@ func TestWidgetDismissedAtMountLeavesNoOutsideHandler(t *testing.T) {
 
 // The newest trigger wins whatever order the chromes land in: a click on the slow row and then on the slower one.
 func TestWidgetLateChromeOfEarlierOpenMountsNothing(t *testing.T) {
+	t.Parallel()
 	url := ctxSwitchServer(t, "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var mark string
@@ -1238,6 +1260,7 @@ func openDialog(name string) chromedp.Action[chromedp.Void] {
 // A default-chrome modal opens as a modal <dialog>: in the top layer, no
 // backdrop div, and the page scroll locked.
 func TestModalWidgetOpensAsNativeDialog(t *testing.T) {
+	t.Parallel()
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+"]", map[string]string{"dlg": dialogChrome("dlg", "")})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var got struct {
@@ -1262,6 +1285,7 @@ func TestModalWidgetOpensAsNativeDialog(t *testing.T) {
 // #753: Tab pressed before widgetfocus loads never moves focus out of the
 // modal, because the browser makes the page inert from the moment it opens.
 func TestTabBeforeFocusModuleStaysInDialog(t *testing.T) {
+	t.Parallel()
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+"]", map[string]string{"dlg": dialogChrome("dlg", "")})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var escaped []string
@@ -1291,6 +1315,7 @@ func TestTabBeforeFocusModuleStaysInDialog(t *testing.T) {
 // Escape, with widgetfocus never loaded, closes the dialog and hands focus
 // back to the trigger; a modal that refuses Escape stays open.
 func TestDialogEscapeClosesWithoutFocusModule(t *testing.T) {
+	t.Parallel()
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+","+dialogCfg("stay", false, false)+"]", map[string]string{
 		"dlg":  dialogChrome("dlg", ""),
 		"stay": dialogChrome("stay", ` closedby="none"`),
@@ -1315,6 +1340,7 @@ func TestDialogEscapeClosesWithoutFocusModule(t *testing.T) {
 // A click on the scrim closes the dialog; a press that starts in the panel
 // and ends on the scrim (a dragged text selection) does not.
 func TestDialogBackdropClickCloses(t *testing.T) {
+	t.Parallel()
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+"]", map[string]string{"dlg": dialogChrome("dlg", "")})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var afterDrag, afterClick bool
@@ -1340,6 +1366,7 @@ func TestDialogBackdropClickCloses(t *testing.T) {
 // A panel opened over a <dialog> modal mounts inside it, so it is not inert
 // under the top layer, and goes back to <body> when the modal closes.
 func TestPanelOverDialogMountsInside(t *testing.T) {
+	t.Parallel()
 	panel := `{"hidden":true,"cfg":{"name":"pop","chromePath":"/chrome/pop","closeOnEscape":true}}`
 	url, free := dialogServer(t, "["+dialogCfg("dlg", true, true)+","+panel+"]", map[string]string{
 		"dlg": dialogChrome("dlg", ""),
@@ -1368,6 +1395,7 @@ func TestPanelOverDialogMountsInside(t *testing.T) {
 
 // A modal opened from inside a modal stacks: the inner one is on top and owns Tab, Escape and the scrim click, each.
 func TestStackedDialogsCloseOneAtATime(t *testing.T) {
+	t.Parallel()
 	outer := `<dialog class="cui-widget cui-pos-center" data-cui-widget="a" aria-label="a" open><div class="cui-panel"><div class="cui-slot cui-slot-body">` +
 		`<button id="a-a">a</button><button id="a-b" data-cui-open="b">open b</button></div></div></dialog>`
 	url, free := dialogServer(t, "["+dialogCfg("a", true, true)+","+dialogCfg("b", true, true)+"]", map[string]string{"a": outer, "b": dialogChrome("b", "")})
@@ -1409,6 +1437,7 @@ func TestStackedDialogsCloseOneAtATime(t *testing.T) {
 
 // Clicking a modal's backdrop, tapping its close button, or closing it on a navigation/drag dismiss must not leave.
 func TestDialogBackdropClickDoesNotFocusLandmark(t *testing.T) {
+	t.Parallel()
 	chrome := `<dialog class="cui-widget cui-pos-center" data-cui-widget="dlg" aria-label="dlg" open>` +
 		`<div class="cui-panel"><div class="cui-slot cui-slot-body">` +
 		`<button id="dlg-close" type="button" data-cui-action="close">Close</button>` +
@@ -1434,6 +1463,7 @@ func TestDialogBackdropClickDoesNotFocusLandmark(t *testing.T) {
 }
 
 func TestPrototypeNamedWidgetsMount(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -1605,6 +1635,7 @@ var widgetPollOpts = chromedp.WithPollingTimeout(10 * time.Second)
 
 // TestAppwideWidgetRootsSurviveShellSwap pins the DOM lifetime contract for app-wide widgets (#409):
 func TestAppwideWidgetRootsSurviveShellSwap(t *testing.T) {
+	t.Parallel()
 	site := startWidgetLifecycleServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -1727,6 +1758,7 @@ return n===2&&root.isConnected&&root.parentElement===document.body;})()`, &settl
 
 // TestSwappedSSRPanelMovesToFreshInline pins the other half of the lifetime contract: when the destination page.
 func TestSwappedSSRPanelMovesToFreshInline(t *testing.T) {
+	t.Parallel()
 	site := startWidgetLifecycleServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -1803,6 +1835,7 @@ func openAnchorServer(t *testing.T, spaFetches *atomic.Int32) *httptest.Server {
 
 // TestOpenAnchorClickOpensWidgetWithoutNavigating: an anchor carrying data-cui-open is a widget trigger, not a navigation.
 func TestOpenAnchorClickOpensWidgetWithoutNavigating(t *testing.T) {
+	t.Parallel()
 	var fetches atomic.Int32
 	srv := openAnchorServer(t, &fetches)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -1863,6 +1896,7 @@ func TestOpenAnchorClickOpensWidgetWithoutNavigating(t *testing.T) {
 // On a right-to-left page a popover below its trigger lines up with
 // the trigger's right edge, the start of the line, not its left.
 func TestAnchoredPopoverAlignsToStartInRTL(t *testing.T) {
+	t.Parallel()
 	var fetches atomic.Int32
 	srv := openAnchorServer(t, &fetches)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -1884,6 +1918,7 @@ func TestAnchoredPopoverAlignsToStartInRTL(t *testing.T) {
 
 // The mirror of TestStaleChromeSkipsNextPage: a widget opened WHILE a navigation is already in flight belongs to the.
 func TestOpenDuringNavigationSurvivesCommit(t *testing.T) {
+	t.Parallel()
 	t.Run("chrome held", func(t *testing.T) { midNavOpenCase(t, "/chrome/late", false) })
 	t.Run("widgetlinks held", func(t *testing.T) { midNavOpenCase(t, "/__gofastr/runtime/widgetlinks.js", false) })
 	t.Run("modal lands before commit", func(t *testing.T) { midNavOpenCase(t, "", true) })
@@ -2113,6 +2148,7 @@ func hasLate(c context.Context) bool {
 
 // An SSR-inlined widget is hydrated in place and re-hidden on close, so every reopen mounts the same root.
 func TestHydratedWidgetReopenWiresOnce(t *testing.T) {
+	t.Parallel()
 	testHydratedWidgetReopen(t, "")
 }
 
@@ -2173,6 +2209,7 @@ func testHydratedWidgetReopen(t *testing.T, statePath string) {
 
 // A signal control inside a widget root did nothing: the document delegate skipped widget roots and the widget's own.
 func TestSignalControlsWorkInWidget(t *testing.T) {
+	t.Parallel()
 
 	var posts atomic.Int64
 	catalog := `[{"hidden":true,"cfg":{"name":"dlg","position":"center","backdrop":false,` +
@@ -2245,6 +2282,7 @@ func TestSignalControlsWorkInWidget(t *testing.T) {
 
 // An RPC control inside SSR-inlined widget chrome works before the widget catalog mounts that chrome.
 func TestSSRWidgetRPCWorksBeforeMount(t *testing.T) {
+	t.Parallel()
 
 	var hits atomic.Int32
 	release := make(chan struct{})
@@ -2301,6 +2339,7 @@ func TestSSRWidgetRPCWorksBeforeMount(t *testing.T) {
 
 // A widget opened on /a whose chrome is still loading when the reader navigates to /b must not open on /b.
 func TestStaleChromeSkipsNextPage(t *testing.T) {
+	t.Parallel()
 	t.Run("chrome held", func(t *testing.T) { staleOpenCase(t, "/chrome/late") })
 	t.Run("modal stylesheet held", func(t *testing.T) { staleOpenCase(t, "/late.css") })
 	t.Run("widgetlinks held", func(t *testing.T) { staleOpenCase(t, "/__gofastr/runtime/widgetlinks.js") })
@@ -2405,6 +2444,7 @@ func serveTwoScreens(mux *http.ServeMux, toB string) {
 }
 
 func TestWidgetLifecycleUpdatesTriggerARIA(t *testing.T) {
+	t.Parallel()
 	site := startWidgetLifecycleServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(site.srv.URL+"/one/a"), chromedp.Click(chromedp.ID(`open-drawer`)), chromedp.Poll[chromedp.Void](`document.getElementById('open-drawer').getAttribute('aria-expanded') === 'true' && document.getElementById('open-drawer').getAttribute('aria-controls') === 'drawer-root'`, widgetPollOpts), chromedp.Click(`[data-cui-widget="appwide-drawer"] [data-cui-action="close"]`), chromedp.Poll[chromedp.Void](`document.getElementById('open-drawer').getAttribute('aria-expanded') === 'false'`, widgetPollOpts))
@@ -2412,6 +2452,7 @@ func TestWidgetLifecycleUpdatesTriggerARIA(t *testing.T) {
 
 // When the widgets module fails to load at boot, the catalog boot path must settle and stop.
 func TestWidgetsLoadFailureStopsBoot(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		compose func() (string, error)

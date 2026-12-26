@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/battery/queue"
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/deploy"
@@ -39,6 +40,7 @@ type Config struct {
 	Entities                       []string
 	AllEntities                    bool
 	Themes                         []ui.ThemeChoice
+	Time                           browserzone.Display
 	Queue                          queue.Browsable
 	DB                             *sql.DB
 	AuditTable                     string

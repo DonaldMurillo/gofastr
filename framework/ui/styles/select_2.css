@@ -1,0 +1,39 @@
+
+.fui-select {
+  padding: var(--ui-control-padding-y, 10px) calc(var(--spacing-sm, 4px) * 3);
+  border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--duration-fast, 150ms);
+  /* Same field surface as the text inputs (.fui-input): without an
+     explicit background the UA paints its own base colour, which in
+     dark schemes is a lighter grey than --color-surface. */
+  background-color: var(--color-surface, #FFFFFF);
+  border-radius: var(--fui-field-radius);
+  color: var(--color-text, #09090B);
+  appearance: none;
+  -webkit-appearance: none;
+  padding-inline-end: calc(var(--spacing-sm, 4px) * 9);
+  cursor: pointer;
+  min-block-size: var(--fui-density-control-h);
+  inline-size: 100%;
+}
+.fui-select:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+.fui-select:is(:user-invalid, [aria-invalid="true"]) {
+  border-color: var(--color-danger, #B91C1C);
+  box-shadow: inset 0 0 0 var(--stroke-thin, 1px) var(--color-danger, #B91C1C);
+}
+.fui-select:disabled {
+  opacity: var(--opacity-disabled, 0.5);
+  cursor: not-allowed;
+}
+/* An Action sits after the select on one row; the select takes the
+   rest of it. */
+.fui-select__row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm, 4px);
+}
+.fui-select__row > .fui-select__control { flex: 1; }

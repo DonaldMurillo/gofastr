@@ -262,8 +262,8 @@ func Spacer(p SpacerProps, s Classes) render.HTML {
 	return El("span", s, PartRoot, own)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_layout_1() {
+	registerBuiltin(Spec{
 		Name: "Stack", Anatomy: []Part{PartRoot},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Stack(StackProps{Gap: "lg", Parts: parts}, s, render.HTML("<p>One.</p>"))
@@ -280,7 +280,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Cluster", Anatomy: []Part{PartRoot},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Cluster(ClusterProps{Gap: "sm", Parts: parts}, s, render.HTML("<p>One.</p>"))
@@ -303,7 +303,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Grid", Anatomy: []Part{PartRoot},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Grid(GridProps{Gap: "lg", Parts: parts}, s, render.HTML("<p>One.</p>"))
@@ -314,7 +314,7 @@ func init() {
 				Grid(GridProps{Min: "md", Gap: "lg"}, k.Classes, render.HTML("<p>blog — 2 vCPU</p>"), render.HTML("<p>wiki — 1 vCPU</p>"), render.HTML("<p>api — 4 vCPU</p>")))}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Container", Anatomy: []Part{PartRoot},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Container(ContainerProps{Size: "sm", Parts: parts}, s, render.HTML("<p>One.</p>"))
@@ -337,7 +337,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Divider", Anatomy: []Part{PartRoot, PartDividerLine, PartText},
 		WithParts: func(s Classes, parts Parts) render.HTML { return Divider(DividerProps{Label: "or", Parts: parts}, s) },
 		Cases: func(k Kit) []Case {
@@ -349,7 +349,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Section",
 		Anatomy: []Part{PartRoot, PartSectionBrow, PartTitle, PartDesc, PartHeader, PartSectionHead, PartSectionBody, PartFooter},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -371,7 +371,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Spacer", Anatomy: []Part{PartRoot}, Hooks: []string{"data-hui-grow"},
 		Cases: func(k Kit) []Case {
 			s := k.Classes

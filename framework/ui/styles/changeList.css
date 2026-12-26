@@ -1,0 +1,36 @@
+[data-cui-comp="ui-change-list"] {
+  display: grid;
+  gap: var(--spacing-xs, 2px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  /* In a table cell that scrolls, min-content would wrap every word
+     onto its own line; hold a readable width instead. */
+  min-width: var(--ui-change-list-min-width, 14rem);
+  font-size: var(--text-sm, 0.875rem);
+  line-height: var(--leading-normal, 1.5);
+}
+[data-cui-comp="ui-change-list"] .fui-change-list__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--spacing-xs, 2px) var(--spacing-sm, 4px);
+  min-width: 0;
+}
+[data-cui-comp="ui-change-list"] .fui-change-list__label {
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+}
+[data-cui-comp="ui-change-list"] .fui-change-list__from {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+  overflow-wrap: anywhere;
+}
+[data-cui-comp="ui-change-list"] .fui-change-list__arrow {
+  color: var(--color-text-subtle, var(--color-text-muted));
+}
+[data-cui-comp="ui-change-list"] .fui-change-list__to {
+  color: var(--color-text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}

@@ -115,8 +115,4 @@ func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
 	return filterChipBarStyle.WrapHTML(render.Tag("div", flattenAttrs(wrapAttrs), items...))
 }
 
-var filterChipBarStyle = registerStaticStyle("ui-filter-bar", `[data-cui-comp="ui-filter-bar"] { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm, 4px); padding: var(--spacing-sm, 4px) 0; }
-[data-cui-comp="ui-filter-bar"]:empty { display: none; }
-[data-cui-comp="ui-filter-bar"] .fui-filter-bar__clear { display: inline-flex; align-items: center; min-height: var(--spacing-touch-target, 44px); padding: 0 var(--spacing-md, 8px); margin-inline-start: var(--spacing-sm, 4px); border: 0; border-radius: var(--radii-md, 8px); background: transparent; color: var(--color-text-muted, #52525B); font: inherit; font-size: var(--text-sm, 0.875rem); font-weight: var(--font-weight-medium); text-decoration: none; cursor: pointer; }
-[data-cui-comp="ui-filter-bar"] .fui-filter-bar__clear:hover { color: var(--color-text, #09090B); background: var(--color-surface-soft, #F4F4F5); }
-`+cssFocusRing(`[data-cui-comp="ui-filter-bar"] .fui-filter-bar__clear:focus-visible`))
+var filterChipBarStyle = registerStaticCSS("ui-filter-bar", "filterChipBar.css")

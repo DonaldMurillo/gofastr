@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"math"
 	"strconv"
 	"strings"
@@ -175,4 +176,8 @@ func Rating(cfg RatingDisplayConfig) render.HTML {
 		ID:         cfg.ID,
 		ExtraAttrs: attrs,
 	}, glyphs...))
+}
+
+func ratingDisplayCSS(_ style.Theme) string {
+	return staticCSS("ratingDisplay.css")
 }

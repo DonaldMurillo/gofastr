@@ -36,6 +36,7 @@ func (a *App) DevPeople() DevPeople {
 func (a *App) SetDevPeople(p DevPeople) {
 	if a.devInspect != nil {
 		a.devInspect.people = p
+		a.devPeopleToolsFn = a.devPeopleTools
 	}
 }
 

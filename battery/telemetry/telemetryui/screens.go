@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/battery/telemetry"
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -228,15 +230,16 @@ func pagerSummary(ctx context.Context, c cursor, n int, newerAt, olderAt, newest
 	if (!c.set() && olderAt.IsZero() && newerAt.IsZero()) || n == 0 {
 		return ""
 	}
-	o, nw := oldest.UTC(), newest.UTC()
-	var fromStr, toStr string
-	if o.Year() == nw.Year() && o.YearDay() == nw.YearDay() {
-		fromStr = i18n.Time(ctx, o, i18n.TimeShort)
-		toStr = i18nui.TelemetryUTC.Text(ctx, map[string]any{"time": i18n.Time(ctx, nw, i18n.TimeShort)})
-	} else {
+	o, nw := browserzone.In(ctx, oldest), browserzone.In(ctx, newest)
+	fromStr, toStr := i18n.Time(ctx, o, i18n.TimeShort), i18n.Time(ctx, nw, i18n.TimeShort)
+	if !sameDay(ctx, oldest, newest) {
 		fromStr = i18n.DateTime(ctx, o, i18n.DateShort, i18n.TimeShort)
-		toStr = i18nui.TelemetryUTC.Text(ctx, map[string]any{"time": i18n.DateTime(ctx, nw, i18n.DateShort, i18n.TimeShort)})
+		toStr = i18n.DateTime(ctx, nw, i18n.DateShort, i18n.TimeShort)
 	}
+	if zoneName(ctx, oldest) != zoneName(ctx, newest) {
+		fromStr = zoned(ctx, oldest, fromStr)
+	}
+	toStr = zoned(ctx, newest, toStr)
 	return i18nui.TelemetryPageRange.Text(ctx, map[string]any{
 		"n":    i18n.Number(ctx, n),
 		"from": fromStr,
@@ -399,13 +402,13 @@ func problem(ctx context.Context, msg i18n.Phrase) render.HTML {
 }
 
 func timeCell(ctx context.Context, now, t time.Time) render.HTML {
-	u, today := t.UTC(), now.UTC()
-	full := i18n.DateTime(ctx, u, i18n.DateMedium, i18n.TimeLong)
+	at := browserzone.In(ctx, t)
+	full := i18n.DateTime(ctx, at, i18n.DateMedium, i18n.TimeLong)
 	shown := full
-	if u.Year() == today.Year() && u.YearDay() == today.YearDay() {
-		shown = i18n.Time(ctx, u, i18n.TimeLong)
+	if sameDay(ctx, t, now) {
+		shown = i18n.Time(ctx, at, i18n.TimeLong)
 	}
-	return html.Time(html.TimeConfig{Datetime: u.Format(time.RFC3339Nano),
+	return html.Time(html.TimeConfig{Datetime: t.UTC().Format(time.RFC3339Nano),
 		ExtraAttrs: html.Attrs{"title": full + " (" + ui.Ago(ctx, now, t) + ")"}},
 		render.Text(shown))
 }
@@ -786,7 +789,7 @@ func requestRouteCell(ctx context.Context, t itel.TraceSummary, href string) ren
 	}
 	cell := ui.Link(ui.LinkConfig{Href: href, Text: name,
 		ExtraAttrs: html.Attrs{"aria-label": i18nui.TelemetryOpenTraceOf.Text(ctx, map[string]any{
-			"route": name, "time": i18n.DateTime(ctx, t.Time.UTC(), i18n.DateMedium, i18n.TimeLong)})}})
+			"route": name, "time": i18n.DateTime(ctx, browserzone.In(ctx, t.Time), i18n.DateMedium, i18n.TimeLong)})}})
 	switch p := pathBeside(t.Route, t.Path); {
 	case t.Error && t.Err != "":
 		return ui.Stack(ui.StackConfig{Gap: ui.GapNone}, cell, ui.Muted(render.Text(t.Err)))
@@ -934,8 +937,8 @@ func (s *Screens) renderTracePage(ctx context.Context, tr itel.Trace, q url.Valu
 		Label: i18nui.TelemetrySummary.Text(ctx),
 		Items: []ui.MetricBandItem{
 			{Label: i18nui.TelemetryColDuration.Text(ctx), Value: ui.DurationText(ctx, tr.Dur)},
-			{Label: i18nui.TelemetryEnded.Text(ctx), Value: i18n.Time(ctx, tr.Time.UTC(), i18n.TimeLong),
-				Hint: i18n.Date(ctx, tr.Time.UTC(), i18n.DateMedium)},
+			{Label: i18nui.TelemetryEnded.Text(ctx), Value: i18n.Time(ctx, browserzone.In(ctx, tr.Time), i18n.TimeLong),
+				Hint: i18n.Date(ctx, browserzone.In(ctx, tr.Time), i18n.DateMedium)},
 			{Label: i18nui.TelemetryStepsCount.Text(ctx), Value: i18n.Number(ctx, len(tr.Spans))},
 		},
 	})
@@ -1057,11 +1060,13 @@ func mergedDuration(ivs []spanInterval) time.Duration {
 	if len(ivs) == 0 {
 		return 0
 	}
-	slices.SortFunc(ivs, func(a, b spanInterval) int {
-		if a.start != b.start {
-			return cmp.Compare(a.start, b.start)
-		}
-		return cmp.Compare(a.end, b.end)
+	sort.Slice(ivs, func(i, j int) bool {
+		return (func(a, b spanInterval) int {
+			if a.start != b.start {
+				return cmp.Compare(a.start, b.start)
+			}
+			return cmp.Compare(a.end, b.end)
+		})(ivs[i], ivs[j]) < 0
 	})
 	var total time.Duration
 	cur := ivs[0]
@@ -1795,7 +1800,7 @@ func (s *Screens) renderLogsPage(ctx context.Context, store *itel.Store, lq itel
 			olderAt = stopped
 		}
 		stoppedNote = ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo}, render.Text(i18nui.TelemetrySearchStopped.Text(ctx, map[string]any{
-			"time": i18n.DateTime(ctx, stopped.UTC(), i18n.DateMedium, i18n.TimeLong)})))
+			"time": i18n.DateTime(ctx, browserzone.In(ctx, stopped), i18n.DateMedium, i18n.TimeLong)})))
 	}
 	sinceP, untilP := cursorParam(since), cursorParam(until)
 	nav := pagerNav(ctx, cur, len(lines), newerAt, olderAt, func(before, after string) string {
@@ -1926,7 +1931,7 @@ func (s *Screens) logTableWithFooter(ctx context.Context, lines []itel.LogEntry,
 			if f.traceID != "" {
 				acts = append(acts, ui.Link(ui.LinkConfig{Href: link(s.RequestsPath(), "trace", f.traceID) + atTop, Text: i18nui.TelemetryOpenTrace.Text(ctx), Variant: ui.LinkAction,
 					ExtraAttrs: html.Attrs{"aria-label": i18nui.TelemetryOpenLoggedBy.Text(ctx, map[string]any{
-						"message": f.msg, "time": i18n.DateTime(ctx, e.Time.UTC(), i18n.DateMedium, i18n.TimeLong)})}}))
+						"message": f.msg, "time": i18n.DateTime(ctx, browserzone.In(ctx, e.Time), i18n.DateMedium, i18n.TimeLong)})}}))
 			}
 			acts = append(acts, ui.Link(ui.LinkConfig{
 				Href:    link(s.LogsPath(), "since", stampParam(e.Time.Add(-30*time.Second)), "until", stampParam(e.Time.Add(30*time.Second)), "window", "all") + atTop,

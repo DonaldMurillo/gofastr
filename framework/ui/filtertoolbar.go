@@ -468,38 +468,4 @@ func cls(base, extra string) string {
 	return base + " " + extra
 }
 
-var filterToolbarStyle = registerStaticStyle("ui-filter-toolbar", `[data-cui-comp="ui-filter-toolbar"] { container-type: inline-size; display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--spacing-md, 8px) var(--spacing-md, 8px); margin: 0; padding: 0; border: 0; }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__facet { flex: 1 1 12rem; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__search { flex: 2 1 14rem; position: relative; }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__search-key { position: absolute; inset-inline-end: var(--spacing-md, 8px); inset-block-start: 50%; transform: translateY(-50%); pointer-events: none; }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__search:has(input:not(:placeholder-shown)) .fui-filter-toolbar__search-key { display: none; }
-@media (pointer: coarse) {
-  [data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__search-key { display: none; }
-}
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__pills { flex: 0 1 max-content; }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__search [data-cui-comp="ui-search-input"] { display: flex; inline-size: 100%; }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm, 4px); margin-inline-start: auto; }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__actions .fui-button { min-block-size: var(--spacing-touch-target, 44px); }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__legend { padding: 0; margin-block-end: var(--fui-density-gap, var(--spacing-md, 8px)); font-weight: var(--font-weight-medium); font-size: var(--text-sm, 0.875rem); color: var(--color-text, #09090B); }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__pill-group { display: flex; flex-wrap: wrap; gap: var(--spacing-xs, 2px); padding: var(--spacing-sm, 4px); border-radius: var(--radii-lg, 10px); background: var(--color-surface-soft, #F4F4F5); }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__pill { display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; min-block-size: calc(var(--spacing-touch-target, 44px) - 2 * var(--spacing-sm, 4px)); padding: 0 var(--spacing-md, 8px); border-radius: var(--radii-md, 8px); background: transparent; color: var(--color-text-muted, #52525B); font-size: var(--text-sm, 0.875rem); font-weight: var(--font-weight-medium); cursor: pointer; user-select: none; transition: background-color var(--duration-fast, 150ms), color var(--duration-fast, 150ms); }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__pill:hover { color: var(--color-text, #09090B); }
-`+cssVisuallyHiddenNoBorder(`[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__pill-input`)+`[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__pill:has(.fui-filter-toolbar__pill-input:checked) { background: var(--color-surface, #FFFFFF); color: var(--color-text, #09090B); box-shadow: var(--shadow-xs); }
-`+cssFocusRing(`[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__pill:has(.fui-filter-toolbar__pill-input:focus-visible)`)+`@container (max-width: 32rem) {
-  [data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__facet, [data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__actions { flex-basis: 100%; margin-inline-start: 0; }
-  [data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__actions .fui-filter-toolbar__apply { flex: 1 1 auto; }
-}
-@container (min-width: 18rem) {
-  [data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--compact .fui-filter-toolbar__search { flex: 1 1 0; }
-  [data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--compact .fui-filter-toolbar__actions { flex: 0 0 auto; }
-  [data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--compact .fui-filter-toolbar__actions .fui-filter-toolbar__apply { flex: 0 0 auto; }
-}
-[data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--dropdown .fui-filter-toolbar__search { flex: 0 1 var(--ui-filter-toolbar-search-width, 22.5rem); }
-[data-cui-comp="ui-filter-toolbar"].fui-filter-toolbar--dropdown.fui-filter-toolbar--compact .fui-filter-toolbar__search { flex: 1 1 0; }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__filters, [data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__tools { flex: none; }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__tools { display: flex; flex-wrap: wrap; max-inline-size: 100%; align-items: center; gap: var(--spacing-md, 8px); }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__filters { --ui-dropdown-min-width: var(--ui-filter-toolbar-panel-width, 20rem); }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__panel { display: flex; flex-direction: column; gap: var(--spacing-lg, 16px); padding: var(--spacing-sm, 4px); }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__panel .fui-filter-toolbar__facet, [data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__panel .fui-filter-toolbar__actions { flex: none; margin-inline-start: 0; }
-[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__panel .fui-filter-toolbar__actions { justify-content: flex-end; padding-block-start: var(--spacing-md, 8px); border-block-start: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); }
-`+cssReducedMotion(`[data-cui-comp="ui-filter-toolbar"] .fui-filter-toolbar__pill { transition: none; }`))
+var filterToolbarStyle = registerStaticCSS("ui-filter-toolbar", "filterToolbar.css")

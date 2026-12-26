@@ -93,21 +93,4 @@ func renderSegmentLink(it SegmentLink, iconOnly bool) render.HTML {
 	return render.Tag(tag, attrs, body...)
 }
 
-var segmentedLinksStyle = registerStaticStyle("ui-segmented-links", `:where([data-cui-comp="ui-segmented-links"]).fui-seglinks { display: inline-flex; inline-size: fit-content; max-inline-size: 100%; box-sizing: border-box; flex-wrap: wrap; gap: var(--spacing-xs, 2px); padding: var(--spacing-xs, 2px); border: var(--stroke-thin, 1px) solid var(--color-border); border-radius: var(--radii-md, 8px); background: var(--color-surface-soft); }
-:where([data-cui-comp="ui-segmented-links"]).fui-seglinks--full { display: flex; inline-size: 100%; }
-[data-cui-comp="ui-segmented-links"].fui-seglinks--full .fui-seglinks__item { flex: 1 1 0; }
-[data-cui-comp="ui-segmented-links"] .fui-seglinks__item { display: inline-flex; align-items: center; justify-content: center; gap: var(--spacing-sm, 4px); min-block-size: calc(var(--fui-density-control-h, 36px) - 2 * var(--spacing-xs, 2px) - 2 * var(--stroke-thin, 1px)); padding-inline: var(--spacing-md, 8px); border-radius: calc(var(--radii-md, 8px) - var(--spacing-xs, 2px)); color: var(--color-text-muted); text-decoration: none; font-size: var(--text-sm, 0.875rem); flex: none; white-space: nowrap; }
-@media (hover: hover) {
-  [data-cui-comp="ui-segmented-links"] a.fui-seglinks__item:not([aria-disabled="true"]):hover { color: var(--color-text); }
-}
-`+cssFocusRingInset(`[data-cui-comp="ui-segmented-links"] .fui-seglinks__item:focus-visible`)+`[data-cui-comp="ui-segmented-links"] .fui-seglinks__item[aria-disabled="true"] { opacity: var(--opacity-disabled, 0.5); cursor: not-allowed; }
-@media (pointer: coarse) {
-  [data-cui-comp="ui-segmented-links"] .fui-seglinks__item { min-block-size: var(--spacing-touch-target, 44px); min-inline-size: var(--spacing-touch-target, 44px); }
-}
-[data-cui-comp="ui-segmented-links"] .fui-seglinks__count { color: var(--color-text-muted); font-weight: var(--font-weight-normal, 400); font-variant-numeric: tabular-nums; }
-[data-cui-comp="ui-segmented-links"] .fui-seglinks__item[aria-current="true"] { background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-xs); font-weight: var(--font-weight-medium); }
-@media (forced-colors: active) {
-  [data-cui-comp="ui-segmented-links"] .fui-seglinks__item[aria-current="true"] { outline: var(--stroke-thick, 2px) solid Highlight; outline-offset: calc(-1 * var(--stroke-thick, 2px)); }
-  [data-cui-comp="ui-segmented-links"] .fui-seglinks__item[aria-current="true"]:focus-visible { outline-offset: var(--stroke-focus-offset, 2px); }
-  [data-cui-comp="ui-segmented-links"] .fui-seglinks__item[aria-disabled="true"] { color: GrayText; }
-}`)
+var segmentedLinksStyle = registerStaticCSS("ui-segmented-links", "segmentedLinks.css")

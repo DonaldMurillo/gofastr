@@ -288,8 +288,8 @@ func comboboxOptionEl(b Box, o ComboboxOption, labelled, root bool) render.HTML 
 	return b.El("li", PartComboboxOption, attrs, kids...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_combobox_1() {
+	registerBuiltin(Spec{
 		Name: "Combobox",
 		Anatomy: []Part{PartRoot, PartLabel, PartComboboxForm, PartComboboxInput,
 			PartComboboxListbox, PartComboboxOption, PartComboboxEmpty, PartComboboxStatus, PartText, PartComboboxMeta},
@@ -316,7 +316,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "ComboboxRows",
 		Anatomy: []Part{PartComboboxOption, PartText, PartComboboxMeta},
 		Cases: func(k Kit) []Case {

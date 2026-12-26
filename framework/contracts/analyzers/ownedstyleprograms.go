@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -302,7 +303,9 @@ func finalizeTokenGroup(g *StyleGroup, srcs []ownstyle.SheetSource) {
 }
 
 func sortInputs(in []SheetInput) {
-	slices.SortFunc(in, func(a, b SheetInput) int { return strings.Compare(a.Path, b.Path) })
+	sort.Slice(in, func(i, j int) bool {
+		return (func(a, b SheetInput) int { return strings.Compare(a.Path, b.Path) })(in[i], in[j]) < 0
+	})
 }
 
 type styleProgram struct {

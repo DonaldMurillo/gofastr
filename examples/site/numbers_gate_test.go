@@ -19,6 +19,7 @@ import (
 )
 
 func TestNumbersStripRendersMeasuredValues(t *testing.T) {
+	t.Parallel()
 	section := string(numbersSection())
 
 	gz := measuredRuntimeGz()
@@ -50,6 +51,7 @@ func TestNumbersStripRendersMeasuredValues(t *testing.T) {
 }
 
 func TestNumbersStripContractRuleCount(t *testing.T) {
+	t.Parallel()
 	section := string(numbersSection())
 	got := strconv.Itoa(len(contracts.AllRules()))
 	if !strings.Contains(section, got) {
@@ -84,6 +86,7 @@ func skipZeroNpmDir(root, path, name string) bool {
 
 //gofastr:test-reads package.json
 func TestNumbersStripZeroNpmPackages(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -121,6 +124,7 @@ func TestNumbersStripZeroNpmPackages(t *testing.T) {
 // the rendered string against a fresh DefaultCompression measurement pins the
 // two together, so the next level change has to move both.
 func TestStripMeasuresAtTheGatesLevel(t *testing.T) {
+	t.Parallel()
 	src, err := runtime.RuntimeJS()
 	if err != nil {
 		t.Fatalf("RuntimeJS: %v", err)

@@ -142,7 +142,4 @@ func pieFullCircle(cx, cy, r float64, sweep int) string {
 	return "M" + top + arc + ftoa(cx) + "," + ftoa(cy+r) + arc + top + " Z"
 }
 
-var pieChartStyle = registerStaticStyle("ui-pie-chart", `[data-cui-comp="ui-pie-chart"] { display: inline-block; vertical-align: middle; }
-[data-cui-comp="ui-pie-chart"] .fui-pie-chart__slice { stroke: var(--color-background, #FFFFFF); stroke-width: 1; }
-`+cssChartPalette(`.fui-pie-chart__slice--%s`, "fill")+`[data-cui-comp="ui-pie-chart"] .fui-pie-chart__center-label { font-size: var(--text-xl, 1.25rem); font-weight: var(--font-weight-bold); fill: var(--color-text, #09090B); }
-[data-cui-comp="ui-pie-chart"] .fui-pie-chart__center-sub { font-size: var(--text-xs, 0.75rem); fill: var(--color-text-muted, #52525B); }`)
+var pieChartStyle = registerStaticCSS("ui-pie-chart", "pieChart.css")

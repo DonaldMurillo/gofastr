@@ -56,6 +56,20 @@ func classTokenPrefixPresent(h, prefix string) bool {
 }
 
 func sheetCSS(s *registry.Style) string { return s.Entry().CSSFor(style.DefaultTheme()) }
+func flatCSS(s string) string {
+	for {
+		i := strings.Index(s, "/*")
+		if i < 0 {
+			break
+		}
+		j := strings.Index(s[i+2:], "*/")
+		if j < 0 {
+			break
+		}
+		s = s[:i] + " " + s[i+2+j+2:]
+	}
+	return strings.Join(strings.Fields(s), " ")
+}
 
 func mustContain(t *testing.T, h render.HTML, subs ...string) {
 	t.Helper()

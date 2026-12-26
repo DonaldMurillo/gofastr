@@ -48,6 +48,15 @@ var (
 )
 
 var (
+	AdminTimeZone        = i18n.Define("ui.admin.timeZone", "Time zone")
+	AdminTimeZoneBrowser = i18n.Define("ui.admin.timeZoneBrowser", "This browser ({{zone}})")
+	AdminClock           = i18n.Define("ui.admin.clock", "Clock")
+	AdminClockAuto       = i18n.Define("ui.admin.clockAuto", "Automatic")
+	AdminClock12         = i18n.Define("ui.admin.clock12", "12-hour")
+	AdminClock24         = i18n.Define("ui.admin.clock24", "24-hour")
+)
+
+var (
 	AdminRefused      = i18n.Define("ui.admin.refused", "You may not do that.")
 	AdminFailed       = i18n.Define("ui.admin.failed", "That did not work. Check the server logs for details.")
 	AdminBadInput     = i18n.Define("ui.admin.badInput", "Fill in every field the form asks for.")

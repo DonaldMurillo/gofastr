@@ -77,8 +77,8 @@ func Breadcrumbs(p BreadcrumbsProps, s Classes) render.HTML {
 	return b.El("nav", PartRoot, own, b.El("ol", PartBreadcrumbList, Internal(nil), items...))
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_breadcrumbs_1() {
+	registerBuiltin(Spec{
 		Name:    "Breadcrumbs",
 		Anatomy: []Part{PartRoot, PartBreadcrumbList, PartBreadcrumbItem, PartBreadcrumbLink, PartBreadcrumbSeparator},
 		WithParts: func(s Classes, parts Parts) render.HTML {

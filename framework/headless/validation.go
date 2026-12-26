@@ -168,8 +168,8 @@ func timelineWhenEl(b Box, e Event, slot bool) render.HTML {
 	return b.El("time", PartTimelineTime, internalIf(slot, kv("datetime", e.Machine)), render.Text(e.When))
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_validation_1() {
+	registerBuiltin(Spec{
 		Name: "ValidationSummary", Anatomy: []Part{PartRoot, PartTitle, PartErrorList, PartErrorItem, PartErrorLink}, Hooks: []string{"data-hui-validation-live"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return ValidationSummary(ValidationSummaryProps{ID: "errors", Errors: []FieldError{{For: "name", Message: "Enter an app name."}}, Parts: parts}, s)
@@ -192,7 +192,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Timeline", Anatomy: []Part{PartRoot, PartTimelineItem, PartTimelineMark, PartTimelineTime, PartTimelineHead, PartTimelineMeta, PartTimelineBody, PartTitle, PartDesc},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Timeline(TimelineProps{Events: []Event{{Title: "Deployed"}}, Parts: parts}, s)

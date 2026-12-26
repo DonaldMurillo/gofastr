@@ -31,6 +31,7 @@ import (
 
 // A browser that refuses Web Storage (blocked site data, some private modes, a sandboxed frame) makes every.
 func TestColorSchemeToggleWorksWithStorageBlocked(t *testing.T) {
+	t.Parallel()
 	js, err := ColorSchemeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +59,7 @@ Object.defineProperty(window, 'localStorage', { configurable: true, get() { thro
 }
 
 func TestColorSchemeAndThemeFollowOtherTabs(t *testing.T) {
+	t.Parallel()
 	js, err := ColorSchemeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +80,7 @@ func TestColorSchemeAndThemeFollowOtherTabs(t *testing.T) {
 
 // desktop.available is the boolean the d.ts and the docs promise: false in a plain browser, so a truthiness guard.
 func TestDesktopAvailableIsABoolean(t *testing.T) {
+	t.Parallel()
 	module, ok := Module("desktop")
 	if !ok {
 		t.Fatal("desktop module not embedded")
@@ -103,6 +106,7 @@ func TestDesktopAvailableIsABoolean(t *testing.T) {
 }
 
 func TestDesktopStartDragUsesWebView2Channel(t *testing.T) {
+	t.Parallel()
 	module, ok := Module("desktop")
 	if !ok {
 		t.Fatal("desktop module not embedded")
@@ -128,6 +132,7 @@ func TestDesktopStartDragUsesWebView2Channel(t *testing.T) {
 
 // A drag region may be a whole card holding controls.
 func TestWindowDragSkipsControlsAndRightClick(t *testing.T) {
+	t.Parallel()
 	module, ok := Module("desktop")
 	if !ok {
 		t.Fatal("desktop module not embedded")
@@ -177,6 +182,7 @@ func TestWindowDragSkipsControlsAndRightClick(t *testing.T) {
 }
 
 func TestDropdownEscapeRestoresPanelFocusWithoutStealingOtherDismissals(t *testing.T) {
+	t.Parallel()
 
 	dropdownJS, ok := Module("dropdown")
 	if !ok {
@@ -253,6 +259,7 @@ func TestDropdownEscapeRestoresPanelFocusWithoutStealingOtherDismissals(t *testi
 }
 
 func TestNestedDropdownKeepsAncestors(t *testing.T) {
+	t.Parallel()
 	base := startPollServer(t, `<!doctype html><html><head><title>Nested menus</title></head><body>
 <div data-cui-dropdown-wrap><button id="outer" data-cui-dropdown>Outer</button><div id="outer-panel" data-cui-dropdown-panel hidden>
   <div data-cui-dropdown-wrap><button id="middle" data-cui-dropdown>Middle</button><div id="middle-panel" data-cui-dropdown-panel hidden>
@@ -286,6 +293,7 @@ func TestNestedDropdownKeepsAncestors(t *testing.T) {
 
 // TestFanout_ProducerUpdatesConsumersWithoutPerConsumerRequests is the headline proof of the store primitive: one.
 func TestFanout_ProducerUpdatesConsumersWithoutPerConsumerRequests(t *testing.T) {
+	t.Parallel()
 
 	var renameHits, unexpectedHits int64
 	var unexpectedMu sync.Mutex
@@ -354,6 +362,7 @@ func TestFanout_ProducerUpdatesConsumersWithoutPerConsumerRequests(t *testing.T)
 }
 
 func TestHelpersLoadWithoutWidgets(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"fill":                   `<input id="target"><button data-cui-fill-input="#target">Fill</button>`,
 		"elapsed":                `<span data-cui-tick-elapsed="1"></span>`,
@@ -442,6 +451,7 @@ func helpersFollowValidity(t *testing.T, ctx context.Context, name string) {
 
 // An unmarked control inserted into a form the helper already wired takes part at once: a submitter starts disabled.
 func TestValidityTracksInsertedControls(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct{ body, insert, want string }{
 		"submitter":          {`<form id="vf" data-cui-disable-when-invalid><input required><button>Save</button></form>`, `document.getElementById('vf').insertAdjacentHTML('beforeend', '<button id="late">Again</button>')`, `document.getElementById('late').disabled`},
 		"external-submitter": {`<form id="vf" data-cui-disable-when-invalid><input required><button>Save</button></form>`, `document.querySelector('main').insertAdjacentHTML('beforeend', '<input id="late" type="image" form="vf" alt="Again">')`, `document.getElementById('late').disabled`},
@@ -457,6 +467,7 @@ func TestValidityTracksInsertedControls(t *testing.T) {
 
 // TestHostTransportCarriesRequests: a transport installed after boot carries the client navigation and the RPC form.
 func TestHostTransportCarriesRequests(t *testing.T) {
+	t.Parallel()
 
 	var (
 		mu   sync.Mutex
@@ -517,6 +528,7 @@ var globalFetch = regexp.MustCompile(`(^|[^\w.$'"` + "`" + `])fetch\s*([(;,)}\]]
 // The guard's pattern, case by case: every shape that reaches the
 // global fetch matches, and the spellings that do not reach it stay quiet.
 func TestGlobalFetchPattern(t *testing.T) {
+	t.Parallel()
 	for line, want := range map[string]bool{
 		`fetch(url)`:                        true,
 		`await fetch(url, init);`:           true,
@@ -559,6 +571,7 @@ var fetchExempt = map[string]bool{
 // TestJSFetchesThroughHost: every request page JavaScript makes goes through the host transport, so a shipped script.
 
 func TestJSFetchesThroughHost(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -978,6 +991,7 @@ func blockModule(ctx context.Context, t *testing.T, name string) {
 
 // TestDemandModuleTriggers pins the Opt-in table's trigger rows.
 func TestDemandModuleTriggers(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		variant string
 		want    string
@@ -1091,6 +1105,7 @@ func demandTriggerLoads(t *testing.T, variant, want string) {
 
 // TestDemandModuleBeforeLoad pins the Opt-in table's before-load columns, per module, with the module's request.
 func TestDemandModuleBeforeLoad(t *testing.T) {
+	t.Parallel()
 	t.Run("envelope", demandEnvelopeBlocked)
 	t.Run("parts", demandPartsBlocked)
 	t.Run("transition", demandTransitionBlocked)
@@ -1202,6 +1217,7 @@ func demandEnvelopeBlocked(t *testing.T) {
 
 // TestDeferredMarkerPageBootLoadsEnvelope pins the deferred trigger's module-side half (the address walk at the.
 func TestDeferredMarkerPageBootLoadsEnvelope(t *testing.T) {
+	t.Parallel()
 	s := newDemandSite(t, "outlet+defer")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 	if err := chromedp.Do(ctx,
@@ -1221,6 +1237,7 @@ func TestDeferredMarkerPageBootLoadsEnvelope(t *testing.T) {
 
 // A lazily-mounted widget's chrome is appended to <body> as a single root element that itself carries the module marker (e.g.
 func TestModuleLoadsForRootMarkerNode(t *testing.T) {
+	t.Parallel()
 
 	mod, ok := Module("dragdismiss")
 	if !ok {
@@ -1263,6 +1280,7 @@ func TestModuleLoadsForRootMarkerNode(t *testing.T) {
 
 // The reveal module loads after first paint (it is demand-loaded off its marker once the document has parsed).
 func TestRevealDoesNotHidePaintedContent(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head><script>
 window.__hid = [];
 // A record whose OLD class list held cui-hidden proves the element was
@@ -1362,6 +1380,7 @@ var (
 
 // A phrase the catalog check accepts must read the same from the browser's say() as from Phrase.Text: i18n.Fill.
 func TestRuntimeSayFillsLikeGo(t *testing.T) {
+	t.Parallel()
 	catalog := i18n.NewMapCatalog()
 	catalog.Set("fr", sayFillCanonical.Key(), i18n.Message{Text: "Bonjour, {{name}} !"})
 	catalog.Set("fr", sayFillSpaced.Key(), i18n.Message{Text: "Bonjour, {{ name }} !"})
@@ -1460,6 +1479,7 @@ func widgetConfirmerCatalog() string {
 
 // TestWidgetRPC_ConfirmHonored: inside a widget, a data-cui-confirm button MUST call window.confirm and ABORT on cancel.
 func TestWidgetRPC_ConfirmHonored(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	delHits := 0
 
@@ -1509,6 +1529,7 @@ func TestWidgetRPC_ConfirmHonored(t *testing.T) {
 
 // TestWidgetRPC_GetFormEncodesToQuery: inside a widget, a GET-method form RPC MUST encode its fields as the query string.
 func TestWidgetRPC_GetFormEncodesToQuery(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var gotMethod, gotQuery string
 	var gotBodyLen int
@@ -1583,6 +1604,7 @@ func detachPage(body string) string {
 // TestAnimate_TearsDownOnNonNavigateDetach: removing an animate node
 // without navigating MUST splice its listener out of the signal slot.
 func TestAnimate_TearsDownOnNonNavigateDetach(t *testing.T) {
+	t.Parallel()
 	body := `<div id="host"><div id="t" data-cui-animate-signal="a" data-cui-animate-class="on">x</div></div>`
 	base := startPollServer(t, detachPage(body), nil)
 
@@ -1599,6 +1621,7 @@ func TestAnimate_TearsDownOnNonNavigateDetach(t *testing.T) {
 
 // TestComputed_TearsDownOnNonNavigateDetach: same shape for a computed node, its recompute closure must leave the.
 func TestComputed_TearsDownOnNonNavigateDetach(t *testing.T) {
+	t.Parallel()
 	body := `<div id="host"><div id="c" data-cui-computed="echo" data-cui-computed-deps="a" data-cui-signal="total">0</div></div>`
 	base := startPollServer(t, detachPage(body), nil)
 
@@ -1616,6 +1639,7 @@ func TestComputed_TearsDownOnNonNavigateDetach(t *testing.T) {
 // The scrollHeight fallback: the engine is told it cannot size a field
 // to its content, so the module measures.
 func TestHiddenTextareaGrowsOnReveal(t *testing.T) {
+	t.Parallel()
 	for _, container := range []string{"section", "details"} {
 		t.Run(container, func(t *testing.T) {
 			attributes := ` hidden`
@@ -1672,6 +1696,7 @@ window.ResizeObserver = class extends NativeResizeObserver {
 
 // Where the engine sizes a field to its content, the module hands the textarea to field-sizing: content and measures.
 func TestAutogrowUsesFieldSizing(t *testing.T) {
+	t.Parallel()
 	markup := `<section id="container" hidden><textarea id="draft" data-cui-autogrow>` + strings.Repeat("prefilled text\n", 12) + `</textarea></section>` +
 		`<textarea id="empty" rows="5" data-cui-autogrow style="padding:8px;border:1px solid;box-sizing:border-box"></textarea>` +
 		`<div style="width:90px"><textarea id="narrow" data-cui-autogrow style="width:100%;box-sizing:border-box"></textarea></div>` +
@@ -1766,6 +1791,7 @@ func loadWidgetHelpers() chromedp.Action[chromedp.Void] {
 
 // The character counter and the elapsed ticker wrote "1234 chars" and "2.4s" on every locale (2026-10-27 R4): both.
 func TestHelpersSayCountsInPageLocale(t *testing.T) {
+	t.Parallel()
 	start := time.Now().Add(-2300 * time.Millisecond).UnixMilli()
 	url := widgetHelpersServer(t, fmt.Sprintf(`<textarea id="src">%s</textarea>
 <span id="count" data-cui-charcount-source="#src"></span>
@@ -1785,6 +1811,7 @@ func TestHelpersSayCountsInPageLocale(t *testing.T) {
 
 // The elapsed ticker ran querySelectorAll five times a second for the life of the page, after a navigation removed.
 func TestTickerStopsWithNoNodes(t *testing.T) {
+	t.Parallel()
 	url := widgetHelpersServer(t, fmt.Sprintf(`<span id="tick" data-cui-tick-elapsed="%d"></span>`, time.Now().UnixMilli()))
 	ctx := chromedptest.Context(t)
 	chromedptest.MustDof(t, ctx, "ticker kept running after its last node left", chromedp.Navigate(url), loadWidgetHelpers(), chromedp.Poll[chromedp.Void](`document.getElementById('tick').textContent !== ''`, chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](`document.getElementById('tick').remove()`), chromedp.Poll[chromedp.Void](`window.__cleared > 0`, chromedp.WithPollingTimeout(3*time.Second)))

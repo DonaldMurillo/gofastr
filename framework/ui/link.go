@@ -78,11 +78,4 @@ func Link(cfg LinkConfig) render.HTML {
 	}))
 }
 
-var linkStyle = registerStaticStyle("ui-link", `[data-cui-comp="ui-link"], .fui-link { color: var(--color-primary); text-decoration: none; font-weight: var(--font-weight-medium); cursor: pointer; }
-[data-cui-comp="ui-link"]:hover, .fui-link:hover { text-decoration: underline; }
-:where([data-cui-comp="ui-link"], .fui-link):not(.fui-link--action, .fui-link--muted, .fui-link--title) { text-decoration: underline; text-underline-offset: 0.2em; }
-[data-cui-comp="ui-link"]:focus-visible, .fui-link:focus-visible { outline: var(--stroke-focus, 2px) solid var(--color-text-subtle); outline-offset: var(--stroke-focus-offset, 2px); border-radius: var(--radii-sm, 6px); }
-.fui-link--action { display: inline-flex; align-items: center; justify-content: center; min-block-size: var(--spacing-touch-target); min-inline-size: var(--spacing-touch-target); padding: 0 var(--spacing-xs, 2px); }
-.fui-link--muted { color: var(--color-text-muted); font-weight: var(--font-weight-normal); }
-.fui-link--muted:hover { color: var(--color-text); }
-.fui-link--title { color: var(--color-text); font-weight: var(--font-weight-semibold, 600); }`)
+var linkStyle = registerStaticCSS("ui-link", "link.css")

@@ -33,6 +33,7 @@ func TestDiscoverGenerateConfigKeepsRefusedConfig(t *testing.T) {
 }
 
 func TestRenderGeneratedProjectFromDeclarations(t *testing.T) {
+	t.Parallel()
 	crud := true
 	timestamps := false
 	files, err := RenderGeneratedProject([]framework.EntityDeclaration{
@@ -128,6 +129,7 @@ codegen:
 }
 
 func TestSafeCleanOutputDirRejectsSymlinkRoot(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	outside := filepath.Join(dir, "outside")
 	mustNoErr(t, os.Mkdir(outside, 0o755))
@@ -188,6 +190,7 @@ entities:
 }
 
 func TestParseGenerateOptionsRefusesFlagLikeOutValue(t *testing.T) {
+	t.Parallel()
 	_, err := ParseGenerateOptions([]string{"--out", "-dir"})
 	if err == nil || !strings.Contains(err.Error(), "write --out=") {
 		t.Fatalf("--out -dir: err = %v, want the --out=-dir refusal", err)

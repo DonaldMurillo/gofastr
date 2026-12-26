@@ -687,6 +687,9 @@
     registerRoutes,
     _routeSeg,
     _routeMatch,
+    _settleScroll,
+    _scrollToHash: scrollToHash,
+    _restoreKeyed,
     _navLive,
     _navCore: {
       domChainKeys, findSlot, sharedDepth, mainEl, shellEl,

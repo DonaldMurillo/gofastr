@@ -79,14 +79,4 @@ func FormFrame(cfg FormFrameConfig) render.HTML {
 	return formFrameStyle.WrapHTML(render.Tag("div", attrs, inner...))
 }
 
-var formFrameStyle = registerStaticStyle("ui-form-frame", `[data-cui-comp="ui-form-frame"] { container-type: inline-size; inline-size: 100%; }
-[data-cui-comp="ui-form-frame"] .fui-form-frame__columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-lg, 16px); align-items: start; }
-[data-cui-comp="ui-form-frame"] .fui-form-frame__main, [data-cui-comp="ui-form-frame"] .fui-form-frame__side { display: grid; gap: var(--spacing-lg, 16px); min-inline-size: 0; }
-[data-cui-comp="ui-form-frame"].fui-form-frame--side-panel .fui-form-frame__side { padding: var(--spacing-lg, 16px); background: var(--color-surface); border: var(--stroke-thin, 1px) solid var(--color-border); border-radius: var(--radii-lg, 10px); }
-[data-cui-comp="ui-form-frame"].fui-form-frame--side-narrow { --ui-form-frame-side: var(--ui-form-frame-side-narrow, 12rem); }
-[data-cui-comp="ui-form-frame"].fui-form-frame--side-wide { --ui-form-frame-side: var(--ui-form-frame-side-wide, 22rem); }
-@container (min-width: 48rem) {
-  [data-cui-comp="ui-form-frame"] .fui-form-frame__main { max-inline-size: var(--ui-form-frame-main-max, 45rem); }
-  [data-cui-comp="ui-form-frame"] .fui-form-frame__columns.fui-form-frame--with-side { grid-template-columns: minmax(0, 1fr) var(--ui-form-frame-side, 16rem); }
-  [data-cui-comp="ui-form-frame"].fui-form-frame--side-panel .fui-form-frame__side { position: sticky; inset-block-start: calc(var(--ui-sticky-top, 0px) + var(--spacing-lg, 16px)); }
-}`)
+var formFrameStyle = registerStaticCSS("ui-form-frame", "formFrame.css")

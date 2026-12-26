@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"hash/fnv"
 	"net/http"
 	"strconv"
@@ -189,6 +190,10 @@ func bannerIcon(v BannerVariant) string {
 		name = "danger"
 	}
 	return string(Icon(name, IconConfig{Size: "20"}))
+}
+
+func bannerCSS(_ style.Theme) string {
+	return staticCSS("banner.css")
 }
 
 func bannerIdentity(cfg BannerConfig) string {

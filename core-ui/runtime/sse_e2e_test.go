@@ -42,6 +42,7 @@ func checkStreams(t *testing.T, body, script string) {
 }
 
 func TestSSERetriesBackOffWithJitter(t *testing.T) {
+	t.Parallel()
 	checkStreams(t, `<div data-island="live" data-cui-push>Live</div>`, `(() => {
 		const failures = [], G = window.__gofastr;
 		const timeout = window.setTimeout, random = Math.random;
@@ -91,6 +92,7 @@ func waitAtomicInt32(v *atomic.Int32, want int32, timeout time.Duration) bool {
 }
 
 func TestSSEClosesStreamOnHardNav(t *testing.T) {
+	t.Parallel()
 	var active atomic.Int32
 	base := newRuntimeSite(t,
 		route("/__gofastr/sse", func(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +117,7 @@ func TestSSEClosesStreamOnHardNav(t *testing.T) {
 }
 
 func TestSSE_IslandSwapLoadsComponentCSS(t *testing.T) {
+	t.Parallel()
 	var cssHits atomic.Int32
 	base := newRuntimeSite(t,
 		route("/__gofastr/sse", func(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +147,7 @@ func TestSSE_IslandSwapLoadsComponentCSS(t *testing.T) {
 }
 
 func TestSSEIdleSessionRecovery(t *testing.T) {
+	t.Parallel()
 	var minted atomic.Int32
 	base := newRuntimeSite(t,
 		route("/__gofastr/sse", func(w http.ResponseWriter, r *http.Request) {
@@ -239,6 +243,7 @@ func openSSETab(t *testing.T, url string, opts ...chromedptest.Option) (*e2eTab,
 }
 
 func TestSSERescanDuringRetryOpensOneStream(t *testing.T) {
+	t.Parallel()
 	var n atomic.Int32
 	base := newRuntimeSite(t,
 		route("/__gofastr/sse", func(w http.ResponseWriter, r *http.Request) {
@@ -296,6 +301,7 @@ func sseDemandURL(t *testing.T) string {
 }
 
 func TestSSEClosedOnPageWithoutPushTargets(t *testing.T) {
+	t.Parallel()
 	tab, log := openSSETab(t, sseDemandURL(t)+"/plain", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#plain")
 	time.Sleep(1500 * time.Millisecond)
@@ -305,6 +311,7 @@ func TestSSEClosedOnPageWithoutPushTargets(t *testing.T) {
 }
 
 func TestSSEOpensForIsland(t *testing.T) {
+	t.Parallel()
 	tab, log := openSSETab(t, sseDemandURL(t)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#home")
 	tab.waitJS(`window.__gofastr?.sseStatus?.connected === true`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond))
@@ -315,6 +322,7 @@ func TestSSEOpensForIsland(t *testing.T) {
 }
 
 func TestSSEClosesAndReopensAcrossNavigation(t *testing.T) {
+	t.Parallel()
 	tab, log := openSSETab(t, sseDemandURL(t)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#home")
 	tab.waitJS(`window.__gofastr?.sseStatus?.connected === true`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond))
@@ -341,6 +349,7 @@ func TestSSEClosesAndReopensAcrossNavigation(t *testing.T) {
 }
 
 func TestSSEClosesWhenLastIslandRemoved(t *testing.T) {
+	t.Parallel()
 	tab, log := openSSETab(t, sseDemandURL(t)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#home")
 	tab.waitJS(`window.__gofastr?.sseStatus?.connected === true`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond))
@@ -353,6 +362,7 @@ func TestSSEClosesWhenLastIslandRemoved(t *testing.T) {
 }
 
 func TestRPCOnlyIslandNeverDemandsSSE(t *testing.T) {
+	t.Parallel()
 	tab, log := openSSETab(t, sseDemandURL(t)+"/rpc")
 	tab.click("#rpc")
 	tab.waitJS(`document.getElementById('rpc').textContent === 'Done'`)
@@ -374,6 +384,7 @@ func TestRPCOnlyIslandNeverDemandsSSE(t *testing.T) {
 }
 
 func TestSSEFollowsMarkerChangesInPlace(t *testing.T) {
+	t.Parallel()
 	tab, log := openSSETab(t, sseDemandURL(t)+"/rpc")
 	tab.waitVisible("#rpc")
 	for _, marker := range []string{"data-cui-push", "data-hui-system-offline"} {
@@ -388,6 +399,7 @@ func TestSSEFollowsMarkerChangesInPlace(t *testing.T) {
 }
 
 func TestPushSubscribersReconnectAcrossNavigation(t *testing.T) {
+	t.Parallel()
 	base := sseDemandURL(t)
 	for _, r := range []string{"/presence", "/banner", "/subscriber"} {
 		t.Run(r, func(t *testing.T) {
@@ -492,6 +504,7 @@ func openLiveStream(t *testing.T, withErrTrap bool) (*e2eTab, *liveStreams, int)
 }
 
 func TestLiveGetsFramesWithTheirStream(t *testing.T) {
+	t.Parallel()
 	base, ls := liveHookSite(t, `<div data-island="i" data-cui-push></div>`)
 	tab := openTab(t, base+"/", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#ready")
@@ -509,6 +522,7 @@ func TestLiveGetsFramesWithTheirStream(t *testing.T) {
 }
 
 func TestLiveSetChangeIsMakeBeforeBreak(t *testing.T) {
+	t.Parallel()
 	tab, ls, a := openLiveStream(t, false)
 	tab.eval(`window.__j = 'J2'; window.__gofastr.sseRejoin()`)
 	b := waitOpen(t, ls)
@@ -528,6 +542,7 @@ func TestLiveSetChangeIsMakeBeforeBreak(t *testing.T) {
 }
 
 func TestLiveRejoinTakesOverWhenTheOldStreamFails(t *testing.T) {
+	t.Parallel()
 	tab, ls, a := openLiveStream(t, true)
 	tab.eval(`window.__j = 'J2'; window.__gofastr.sseRejoin()`)
 	b := waitOpen(t, ls)
@@ -547,6 +562,7 @@ func TestLiveRejoinTakesOverWhenTheOldStreamFails(t *testing.T) {
 }
 
 func TestLiveChannelsArePushTargetsOnceLiveCanJoin(t *testing.T) {
+	t.Parallel()
 	base, ls := liveHookSite(t, `<div id="r" data-cui-live="d" data-cui-live-ch="a/1"></div><template id="f" data-cui-live-ch="b/2"></template>`)
 	tab := openTab(t, base+"/", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#ready")
@@ -570,6 +586,7 @@ func TestLiveChannelsArePushTargetsOnceLiveCanJoin(t *testing.T) {
 }
 
 func TestLiveFailedRejoinTriesTheRejoinAgain(t *testing.T) {
+	t.Parallel()
 	tab, ls, _ := openLiveStream(t, true)
 	tab.eval(`window.__j = 'J2'; window.__gofastr.sseRejoin()`)
 	b := waitOpen(t, ls)

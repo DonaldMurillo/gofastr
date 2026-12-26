@@ -222,24 +222,7 @@ func whenStringSpan(s, cls string) render.HTML {
 
 var _ component.Component = (*notificationBellSlot)(nil)
 
-var notificationBellStyle = registerStaticStyle("ui-notification-bell", `[data-cui-comp="ui-notification-bell"] { position: relative; display: inline-flex; align-items: center; justify-content: center; min-block-size: var(--spacing-touch-target, 44px); min-inline-size: var(--spacing-touch-target, 44px); background: transparent; border: 0; border-radius: var(--radii-md, 8px); color: var(--color-text, #09090B); cursor: pointer; }
-[data-cui-comp="ui-notification-bell"]:hover:not(.is-popover-trigger-active) { background: var(--color-surface-soft, #F4F4F5); }
-[data-cui-comp="ui-notification-bell"].is-popover-trigger-active { background: var(--color-primary, #18181B); color: var(--color-primary-fg, #FFFFFF); }
-`+cssFocusRing(`[data-cui-comp="ui-notification-bell"]:focus-visible`)+`[data-cui-comp="ui-notification-bell"] .fui-notification-bell__icon { position: relative; display: inline-flex; line-height: 0; }
-[data-cui-comp="ui-notification-bell"] .fui-notification-bell__badge { position: absolute; inset-block-start: var(--ui-notification-bell-badge-inset-block, -12px); inset-inline-end: var(--ui-notification-bell-badge-inset-inline, -10px); box-sizing: border-box; min-inline-size: var(--ui-notification-bell-badge-size, 18px); block-size: var(--ui-notification-bell-badge-size, 18px); padding: 0 calc(var(--spacing-sm, 4px) * 1.25); border-radius: var(--radii-full, 9999px); background: var(--color-danger, #B91C1C); color: var(--color-primary-fg, #FFFFFF); font-size: var(--text-xs, 0.75rem); font-weight: var(--font-weight-bold); display: inline-flex; align-items: center; justify-content: center; border: var(--stroke-thick, 2px) solid var(--color-surface, #FFFFFF); }
-[data-cui-comp="ui-notification-bell"] .fui-notification-bell__badge:empty { display: none; }
-.fui-notification-bell__panel { display: grid; gap: var(--spacing-sm, 4px); min-inline-size: var(--ui-notification-bell-panel-min-width, 18rem); max-inline-size: var(--ui-notification-bell-panel-max-width, 24rem); padding: var(--spacing-md, 8px); }
-.fui-notification-bell__title { margin: 0; font-size: var(--text-sm, 0.875rem); font-weight: var(--font-weight-semibold); color: var(--color-text, #09090B); }
-.fui-notification-bell__empty { margin: 0; font-size: var(--text-sm, 0.875rem); color: var(--color-text-muted, #52525B); text-align: center; padding: var(--spacing-md, 8px) 0; }
-.fui-notification-bell__list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--spacing-xs, 2px); }
-.fui-notification-bell__row { margin: 0; }
-.fui-notification-bell__row.is-unread .fui-notification-bell__row-link { background: var(--color-surface-soft, #F4F4F5); font-weight: var(--font-weight-medium); }
-.fui-notification-bell__row-link { display: block; padding: var(--spacing-sm, 4px) var(--spacing-md, 8px); border-radius: var(--radii-sm, 6px); color: var(--color-text, #09090B); text-decoration: none; }
-a.fui-notification-bell__row-link:hover { background: var(--color-surface-soft, #F4F4F5); }
-.fui-notification-bell__row-header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-sm, 4px); }
-.fui-notification-bell__row-title { font-weight: var(--font-weight-semibold); font-size: var(--text-sm, 0.875rem); }
-.fui-notification-bell__row-time { font-size: var(--text-xs, 0.75rem); color: var(--color-text-muted, #52525B); }
-.fui-notification-bell__row-body { margin: var(--spacing-xs, 2px) 0 0; font-size: var(--text-sm, 0.875rem); color: var(--color-text-muted, #52525B); line-height: var(--leading-snug, 1.4); }`)
+var notificationBellStyle = registerStaticCSS("ui-notification-bell", "notificationBell.css")
 
 var notificationBellClasses = headless.Classes{
 	headless.PartRoot: "fui-notification-bell", headless.PartIcon: "fui-notification-bell__icon",

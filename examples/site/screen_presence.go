@@ -26,7 +26,9 @@ func renderPresenceRoster(members []island.PresenceMember) render.HTML {
 	return ui.AvatarGroup(ui.AvatarGroupConfig{Avatars: avatars})
 }
 
-type PresenceScreen struct{}
+type PresenceScreen struct {
+	islands *island.Manager
+}
 
 func (*PresenceScreen) ScreenTitle(context.Context) string { return "Live Presence" }
 func (*PresenceScreen) ScreenDescription(context.Context) string {
@@ -35,10 +37,10 @@ func (*PresenceScreen) ScreenDescription(context.Context) string {
 func (*PresenceScreen) ScreenType() app.ScreenType              { return app.ScreenPage }
 func (*PresenceScreen) PresenceTopics(context.Context) []string { return []string{presenceDemoTopic} }
 
-func (*PresenceScreen) Render() render.HTML {
+func (s *PresenceScreen) Render() render.HTML {
 	var members []island.PresenceMember
-	if siteIslands != nil {
-		members = siteIslands.PresenceRoster(presenceDemoTopic)
+	if s.islands != nil {
+		members = s.islands.PresenceRoster(presenceDemoTopic)
 	}
 	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
 		ui.PageHeader(ui.PageHeaderConfig{

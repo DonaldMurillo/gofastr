@@ -15,6 +15,10 @@ invariants:
     rule: ?from= and ?to= are UTC days and ?to= covers its whole day, read as before the next day's midnight.
     enforced_by:
       - test: battery/admin.TestAuditFilterByDateRange
+  - id: row-times-in-the-readers-zone
+    rule: A row's written-out time is in the reader's zone and clock, and its datetime attribute stays UTC.
+    enforced_by:
+      - test: battery/admin.TestAuditFollowsTheReadersZone
   - id: tenant-reads-its-own-rows
     rule: A caller with a tenant reads only audit rows stamped with that tenant, and a caller with none reads every row.
     enforced_by:

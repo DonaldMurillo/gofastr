@@ -112,7 +112,7 @@ func TestCarouselRequiresLabel(t *testing.T) {
 }
 
 func TestCarouselCSSRestoresTheOverlaidChrome(t *testing.T) {
-	css := sheetCSS(carouselStyle)
+	css := flatCSS(sheetCSS(carouselStyle))
 	mustContainS(t, css, `[data-cui-comp="ui-carousel"] .fui-carousel__stage { position: relative; min-block-size: var(--spacing-touch-target, 44px); }`, "border-radius: var(--radii-full, 9999px);", ".fui-carousel__prev::before,", ".fui-carousel__dot::after {", "inline-size: var(--ui-carousel-dot-size, 10px);")
 }
 
@@ -208,8 +208,8 @@ func TestCarouselExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestCarouselCSSControlsContract(t *testing.T) {
-	css := sheetCSS(carouselStyle)
-	mustContainS(t, css, "@media (scripting: none) {\n  [data-cui-comp=\"ui-carousel\"] :is(.fui-carousel__prev, .fui-carousel__next, .fui-carousel__dots, .fui-carousel__pause) { display: none; }", "scrollbar-width: thin; touch-action: manipulation;", "cursor: pointer; touch-action: manipulation; transition:", "background: transparent; cursor: pointer; touch-action: manipulation; font-size: 0;", "color: var(--color-text-muted, #52525B); cursor: pointer; touch-action: manipulation;", ".fui-carousel__pause[aria-pressed=\"true\"]::before {", ":is(.fui-carousel__prev, .fui-carousel__next)[aria-disabled=\"true\"] {", "[data-cui-comp=\"ui-carousel\"] > .fui-carousel__pause { grid-column: 3; justify-self: end; }")
+	css := flatCSS(sheetCSS(carouselStyle))
+	mustContainS(t, css, `@media (scripting: none) { [data-cui-comp="ui-carousel"] :is(.fui-carousel__prev, .fui-carousel__next, .fui-carousel__dots, .fui-carousel__pause) { display: none; }`, "scrollbar-width: thin; touch-action: manipulation;", "cursor: pointer; touch-action: manipulation; transition:", "background: transparent; cursor: pointer; touch-action: manipulation; font-size: 0;", "color: var(--color-text-muted, #52525B); cursor: pointer; touch-action: manipulation;", ".fui-carousel__pause[aria-pressed=\"true\"]::before {", ":is(.fui-carousel__prev, .fui-carousel__next)[aria-disabled=\"true\"] {", "[data-cui-comp=\"ui-carousel\"] > .fui-carousel__pause { grid-column: 3; justify-self: end; }")
 }
 
 func TestCarouselAutoRotateDrawsThePauseButton(t *testing.T) {
@@ -1991,7 +1991,7 @@ func TestMarkdownTableScrollsInItsOwnBox(t *testing.T) {
 	h := string(Markdown(MarkdownConfig{Source: "| A | B |\n|---|---|\n| 1 | 2 |\n\n| C |\n|---|\n| 3 |\n"}))
 	mustCount(t, h, `<div class="fui-markdown__table" tabindex="0"><table>`, 2)
 	mustCount(t, h, "</table></div>", 2)
-	css := sheetCSS(markdownStyle)
+	css := flatCSS(sheetCSS(markdownStyle))
 	mustContainS(t, css, ".fui-markdown__table { overflow-x: auto; margin-block-start: 1.5em; container-type: inline-size;", "max-inline-size: 70cqi; overflow-wrap: break-word;")
 }
 
@@ -2460,7 +2460,7 @@ func TestTerminalLineTones(t *testing.T) {
 	mustClass(t, string(TerminalOut("x")), "fui-terminal-block__out")
 	mustClass(t, string(TerminalOK("y")), "fui-terminal-block__ok")
 	mustClass(t, string(TerminalErr("z")), "fui-terminal-block__err")
-	mustContainS(t, sheetCSS(terminalBlockStyle), ".fui-terminal-block__err { color: var(--ui-terminal-block-err-color, var(--color-danger")
+	mustContainS(t, flatCSS(sheetCSS(terminalBlockStyle)), ".fui-terminal-block__err { color: var(--ui-terminal-block-err-color, var(--color-danger")
 }
 
 func TestTerminalBlockRequiresLabel(t *testing.T) {

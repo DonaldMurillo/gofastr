@@ -431,8 +431,8 @@ func menuPositionsForHash(items []MenuItem) string {
 	return b.String()
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_menu_1() {
+	registerBuiltin(Spec{
 		Name: "Menu", Anatomy: []Part{PartRoot, PartSummary, PartMenuCaret, PartPanel, PartMenuItem, PartIcon, PartText, PartDividerLine, PartMenuSubmenu, PartMenuTrigger, PartMenuToggle, PartMenuForm},
 		Hooks: []string{"data-hui-menu", "data-hui-menu-trigger", "data-hui-menu-panel", "data-hui-menu-radio", "data-hui-menu-lazy", "data-hui-disclosure", "data-hui-disclosure-dismiss"},
 		WithParts: func(s Classes, parts Parts) render.HTML {

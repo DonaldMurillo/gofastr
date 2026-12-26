@@ -138,8 +138,8 @@ func Overlay(p OverlayProps, s Classes, children ...render.HTML) render.HTML {
 	return b.El("div", PartRoot, root, append(rootKids, dialog)...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_overlay_1() {
+	registerBuiltin(Spec{
 		Name: "Overlay",
 		Anatomy: []Part{
 			PartRoot, PartOverlayTrigger, PartOverlayDialog, PartOverlayPanel,

@@ -1553,5 +1553,9 @@ func TestSetupPanicsHideAnUnreadableAddress(t *testing.T) {
 			setup(openUnreadable(t, pgtest.UnreadableDSNs[0]))
 		})
 	}
+	if logged := fmt.Sprint(sink.Attrs()); strings.Contains(logged, "hunter2") {
+		t.Errorf("the log holds the password:\n%s", logged)
+	}
+	_ = DetectDialect(openUnreadable(t, pgtest.UnreadableDSNs[0]))
 	pgtest.HidesUnreadableDSN(t, "the log", sink.Get("err"))
 }

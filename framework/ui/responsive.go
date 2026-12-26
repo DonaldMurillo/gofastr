@@ -50,17 +50,4 @@ func Responsive(cfg ResponsiveConfig, desktop, mobile render.HTML) render.HTML {
 	))
 }
 
-var responsiveStyle = registerStaticStyle("ui-responsive", `
-@media (min-width: 48rem) {
-  .fui-responsive:not(.fui-responsive--stack-below-lg) > .fui-responsive__mobile { display: none !important; }
-}
-@media (max-width: 47.99rem) {
-  .fui-responsive:not(.fui-responsive--stack-below-lg) > .fui-responsive__desktop { display: none !important; }
-}
-@media (min-width: 64rem) {
-  .fui-responsive--stack-below-lg > .fui-responsive__mobile { display: none !important; }
-}
-@media (max-width: 63.99rem) {
-  .fui-responsive--stack-below-lg > .fui-responsive__desktop { display: none !important; }
-}
-`)
+var responsiveStyle = registerStaticCSS("ui-responsive", "responsive.css")

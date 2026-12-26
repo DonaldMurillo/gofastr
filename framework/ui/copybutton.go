@@ -144,28 +144,4 @@ func copyButtonParts(cfg CopyButtonConfig) headless.Parts {
 	return headless.Parts{Attrs: attrs}
 }
 
-var copyButtonStyle = registerStaticStyle("ui-copy-btn", `[data-cui-comp="ui-copy-btn"] { display: inline-block; }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn { display: inline-grid; align-items: center; justify-content: center; justify-items: center; min-height: var(--ui-copy-btn-size, var(--spacing-touch-target, 44px)); min-width: var(--ui-copy-btn-size, var(--spacing-touch-target, 44px)); padding: calc(var(--spacing-sm, 4px) * 1.5) var(--spacing-md, 8px); border: var(--stroke-thin, 1px) solid var(--ui-copy-btn-border, var(--color-border, #E4E4E7)); border-radius: var(--radii-md, 8px); background: var(--ui-copy-btn-bg, var(--color-surface, #fff)); color: var(--ui-copy-btn-color, var(--color-text, #09090B)); box-shadow: var(--ui-copy-btn-shadow, var(--shadow-xs)); font: inherit; font-size: var(--text-sm, 0.875rem); font-weight: var(--font-weight-medium); cursor: pointer; transition: background-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), box-shadow var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), translate var(--duration-fast, 150ms) var(--easing-ease-in-out, ease); }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn:hover { background: var(--ui-copy-btn-hover-bg, var(--color-surface-soft, #F4F4F5)); color: var(--ui-copy-btn-hover-color, var(--ui-copy-btn-color, var(--color-text, #09090B))); box-shadow: var(--ui-copy-btn-hover-shadow, var(--ui-press-hover-shadow, var(--ui-copy-btn-shadow, var(--shadow-xs)))); translate: var(--ui-copy-btn-hover-translate, var(--ui-press-hover-translate, none)); }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn:active { box-shadow: var(--ui-copy-btn-active-shadow, var(--ui-press-active-shadow, var(--ui-copy-btn-hover-shadow, var(--ui-press-hover-shadow, var(--ui-copy-btn-shadow, var(--shadow-xs)))))); translate: var(--ui-copy-btn-active-translate, var(--ui-press-active-translate, var(--ui-copy-btn-hover-translate, var(--ui-press-hover-translate, none)))); }
-`+cssFocusRing(`[data-cui-comp="ui-copy-btn"] .fui-copy-btn:focus-visible`)+`[data-cui-comp="ui-copy-btn"] .fui-copy-btn :is(.fui-copy-btn__label, .fui-copy-btn__copied, .fui-copy-btn__failed) { grid-area: 1 / 2; }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn__icon ~ span { margin-inline-start: var(--spacing-sm, 4px); }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn .fui-copy-btn__failed { display: none; }
-[data-cui-comp="ui-copy-btn"][data-hui-copy-state="done"] .fui-copy-btn { background: color-mix(in oklab, var(--color-success, #166534) 14%, transparent); border-color: var(--color-success, #166534); }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn .fui-copy-btn__copied, [data-cui-comp="ui-copy-btn"][data-hui-copy-state] .fui-copy-btn .fui-copy-btn__label { opacity: 0; }
-[data-cui-comp="ui-copy-btn"][data-hui-copy-state="done"] .fui-copy-btn .fui-copy-btn__copied { opacity: 1; color: var(--color-success, #166534); }
-[data-cui-comp="ui-copy-btn"][data-hui-copy-state="failed"] .fui-copy-btn { background: color-mix(in oklab, var(--color-danger, #B91C1C) 12%, transparent); border-color: var(--color-danger, #B91C1C); }
-[data-cui-comp="ui-copy-btn"][data-hui-copy-state="failed"] .fui-copy-btn .fui-copy-btn__failed { display: inline; color: var(--color-danger, #B91C1C); }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn--icon { padding: calc(var(--spacing-sm, 4px) * 1.5) calc(var(--spacing-sm, 4px) * 2.5); }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn--inline { --ui-copy-btn-size: 1.5rem; --ui-copy-btn-border: transparent; --ui-copy-btn-bg: transparent; --ui-copy-btn-shadow: none; --ui-copy-btn-color: var(--color-text-muted, #52525b); --ui-copy-btn-hover-color: var(--color-text, #09090B); position: relative; padding: var(--spacing-xs, 2px); }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn--ghost { --ui-copy-btn-size: auto; --ui-copy-btn-border: transparent; --ui-copy-btn-bg: transparent; --ui-copy-btn-shadow: none; padding: calc(var(--spacing-sm, 4px) * 1.5); }
-@media (pointer: coarse) {
-  [data-cui-comp="ui-copy-btn"] .fui-copy-btn--inline::after { content: ""; position: absolute; inset: calc((var(--spacing-touch-target, 44px) - 100%) / -2); }
-  [data-cui-comp="ui-copy-btn"] .fui-copy-btn--ghost { --ui-copy-btn-size: var(--spacing-touch-target, 44px); }
-}
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn__icon { line-height: 1; }
-:where([data-cui-comp="ui-copy-btn"]).fui-copy-btn-wrap--tile { display: block; block-size: 100%; }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn--tile { display: grid; grid-template-columns: minmax(0, 100%); align-content: center; inline-size: 100%; min-inline-size: 0; min-block-size: var(--ui-copy-btn-tile-min-height, 6rem); block-size: 100%; gap: var(--spacing-md, 8px); padding: var(--spacing-lg, 16px) var(--spacing-sm, 4px); box-shadow: none; font-size: var(--text-xs, 0.75rem); font-weight: var(--font-weight-normal, 400); }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn--tile .fui-copy-btn__icon { display: flex; }
-[data-cui-comp="ui-copy-btn"] .fui-copy-btn--tile :is(.fui-copy-btn__label, .fui-copy-btn__copied, .fui-copy-btn__failed) { grid-area: 2 / 1; margin: 0; max-inline-size: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-`)
+var copyButtonStyle = registerStaticCSS("ui-copy-btn", "copyButton.css")

@@ -86,8 +86,4 @@ func InlineEdit(cfg InlineEditConfig) render.HTML {
 	return inlineEditStyle.WrapHTML(out)
 }
 
-var inlineEditStyle = registerStaticStyle("ui-inline-edit", `:where([data-cui-comp="ui-inline-edit"]).fui-inline-edit { position: relative; display: inline; }
-[data-cui-comp="ui-inline-edit"] > .fui-inline-edit__trigger { display: inline; padding: var(--spacing-xs, 2px) var(--spacing-sm, 4px); margin-inline: calc(-1 * var(--spacing-sm, 4px)); border-radius: var(--radii-sm, 6px); cursor: text; list-style: none; }
-[data-cui-comp="ui-inline-edit"] > .fui-inline-edit__trigger::-webkit-details-marker { display: none; }
-[data-cui-comp="ui-inline-edit"] > .fui-inline-edit__trigger:hover { background: var(--color-surface-soft, var(--color-surface)); }
-`+cssFocusRing(`[data-cui-comp="ui-inline-edit"] > .fui-inline-edit__trigger:focus-visible`)+`[data-cui-comp="ui-inline-edit"] > .fui-inline-edit__panel { position: absolute; inset-block-start: 50%; inset-inline-start: calc(-1 * var(--spacing-md, 8px)); translate: 0 -50%; z-index: var(--z-dropdown, 100); inline-size: max-content; min-inline-size: var(--ui-inline-edit-min-inline-size, 12rem); max-inline-size: min(var(--ui-inline-edit-max-inline-size, 26rem), 90vw); padding: var(--spacing-xs, 2px); background: var(--color-surface); border: var(--stroke-thin, 1px) solid var(--color-border-strong, var(--color-border)); border-radius: var(--radii-md, 8px); box-shadow: var(--shadow-lg); white-space: normal; text-align: start; }`)
+var inlineEditStyle = registerStaticCSS("ui-inline-edit", "inlineEdit.css")

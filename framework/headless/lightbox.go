@@ -115,8 +115,8 @@ func lightboxToolbar(p LightboxViewerProps, w *Strings, b Box, wired bool) rende
 	return b.El("div", PartToolbar, nil, tools...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_lightbox_1() {
+	registerBuiltin(Spec{
 		Name:    "LightboxViewer",
 		Anatomy: []Part{PartRoot, PartVisuallyHidden, PartFigure, PartViewport, PartImage, PartStatus, PartCaption, PartToolbar, PartPrev, PartNext, PartDownload},
 		Hooks:   []string{"data-hui-lightbox", "data-hui-lightbox-nav", "data-hui-lightbox-image", "data-hui-lightbox-prev", "data-hui-lightbox-next"},

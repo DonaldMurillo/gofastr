@@ -137,8 +137,8 @@ func cardHeaderEl(b Box, p CardProps, titleHref string, mark bool) render.HTML {
 	return b.El("div", PartCardHeader, headOwn, b.Fill(PartCardHeader, group(titleEl, descEl, actionEl)))
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_surface_1() {
+	registerBuiltin(Spec{
 		Name: "Card", Anatomy: []Part{PartRoot, PartTitle, PartCardTitleLink, PartDesc, PartCardHeader, PartCardAction, PartCardBody, PartCardInner, PartFooter},
 		Fillable: []Part{PartCardHeader},
 		WithParts: func(s Classes, parts Parts) render.HTML {

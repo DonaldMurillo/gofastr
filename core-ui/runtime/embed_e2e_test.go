@@ -11,6 +11,7 @@ import (
 )
 
 func TestEmbedContentPaintsStyled(t *testing.T) {
+	t.Parallel()
 	embedJS, err := EmbedJS()
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +45,7 @@ func TestEmbedContentPaintsStyled(t *testing.T) {
 }
 
 func TestEmbedLoaderDestroyStopsWatchdog(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser test")
 	}

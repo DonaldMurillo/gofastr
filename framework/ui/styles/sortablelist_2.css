@@ -1,0 +1,21 @@
+, (pointer: coarse) {
+  [data-cui-comp="ui-sortablelist"] .fui-sortablelist__grip {
+    --ui-sortablelist-grip-size: var(--spacing-touch-target, 44px);
+    flex-shrink: 0;
+  }
+}
+[data-cui-comp="ui-sortablelist"] .fui-sortablelist__label {
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text, #09090B);
+}
+/* The live region the module mints carries its own hook: clip it out
+   of the view here rather than with an inline style, which the CSP
+   posture drops. */
+[data-hui-sortable-live] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: clip;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

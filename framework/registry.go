@@ -29,6 +29,7 @@ type Registry struct {
 	entities   map[entityKey]*entity.Entity
 	db         *sql.DB
 	handlerFor func(*entity.Entity) (*crud.CrudHandler, error)
+	ownedByApp bool
 }
 
 // NewRegistry creates a new empty entity registry.
@@ -182,6 +183,9 @@ func (r *Registry) SetDB(db *sql.DB) {
 // owns this registry, or nil, nil for one no App owns (NewRegistry).
 func (r *Registry) CrudHandlerFor(ent *entity.Entity) (*crud.CrudHandler, error) {
 	if r.handlerFor == nil {
+		if r.ownedByApp {
+			return nil, fmt.Errorf("app.CrudHandlerForEntity: no DB configured")
+		}
 		return nil, nil
 	}
 	return r.handlerFor(ent)

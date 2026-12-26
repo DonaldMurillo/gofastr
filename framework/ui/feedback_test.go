@@ -1089,7 +1089,7 @@ func TestStatusPillExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestStatusPillHonorsHidden(t *testing.T) {
-	css := sheetCSS(statusPillStyle)
+	css := flatCSS(sheetCSS(statusPillStyle))
 	mustContainS(t, css, `[data-cui-comp="ui-status-pill"][hidden]:not([hidden="until-found"]) { display: none; }`)
 }
 

@@ -35,11 +35,4 @@ func SidebarBrand(cfg SidebarBrandConfig) render.HTML {
 		html.Span(html.TextConfig{Class: "fui-sidebar-brand__text", ExtraAttrs: internal}, text...)))
 }
 
-var sidebarBrandStyle = registerStaticStyle("ui-sidebar-brand", `[data-cui-comp="ui-sidebar-brand"] { display: flex; align-items: center; gap: var(--spacing-md, 8px); min-inline-size: 0; }
-[data-cui-comp="ui-sidebar-brand"] .fui-sidebar-brand__tile { display: inline-flex; --ui-avatar-size: var(--ui-sidebar-brand-tile, 1.75rem); --ui-avatar-bg: var(--color-text, #09090B); --ui-avatar-fg: var(--color-background, #FFF); }
-[data-cui-comp="ui-sidebar-brand"] .fui-sidebar-brand__text { display: flex; flex-direction: column; min-inline-size: 0; line-height: var(--leading-tight, 1.2); }
-[data-cui-comp="ui-sidebar-brand"] .fui-sidebar-brand__name { font-size: var(--text-sm, 0.875rem); font-weight: var(--font-weight-semibold); color: var(--color-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-cui-comp="ui-sidebar-brand"] .fui-sidebar-brand__sub { font-size: var(--text-xs, 0.75rem); color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-cui-comp="ui-sidebar"][data-collapsed="true"] .fui-sidebar__inline [data-cui-comp="ui-sidebar-brand"] { justify-content: center; }
-[data-cui-comp="ui-sidebar"][data-collapsed="true"] .fui-sidebar__inline [data-cui-comp="ui-sidebar-brand"] .fui-sidebar-brand__text { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; overflow: clip; clip-path: inset(50%); white-space: nowrap; }
-`)
+var sidebarBrandStyle = registerStaticCSS("ui-sidebar-brand", "sidebarBrand.css")

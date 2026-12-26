@@ -414,7 +414,7 @@ func wantCopyModifier(t *testing.T, cfg CopyButtonConfig, class, rule string) {
 	t.Helper()
 	mustClass(t, string(CopyButton(cfg)), class)
 	mustNotClass(t, string(CopyButton(CopyButtonConfig{Target: "x", IconOnly: true})), class)
-	mustContainS(t, sheetCSS(copyButtonStyle), "."+class+" { "+rule)
+	mustContainS(t, flatCSS(sheetCSS(copyButtonStyle)), "."+class+" { "+rule)
 }
 
 func TestCopyButtonInline(t *testing.T) {
@@ -1464,7 +1464,7 @@ func TestControlAutoCapitalize(t *testing.T) {
 
 func TestOneTimeCodeRequiresFieldAndWaitsForBinding(t *testing.T) {
 	assertPanics(t, "missing Field.ID", func() { OneTimeCode(OneTimeCodeConfig{}) })
-	css := sheetCSS(oneTimeCodeStyle)
+	css := flatCSS(sheetCSS(oneTimeCodeStyle))
 	failIf(t, strings.Contains(css, "scripting: enabled") || !strings.Contains(css, "[data-hui-otp-ready] .fui-otp__input"), "the submitted input must remain usable until the cells have been bound")
 	mustContainS(t, css, ".fui-otp__cells { direction: ltr;", ".fui-otp__input { direction: ltr;")
 }
@@ -3144,6 +3144,6 @@ func TestValidationSummaryExtraAttrsOnRoot(t *testing.T) {
 func TestValidationSummaryLiveRendersHiddenShell(t *testing.T) {
 	got := string(ValidationSummary(ValidationSummaryConfig{ID: "tsum-live", Live: true}))
 	mustContainS(t, got, `id="tsum-live"`, `data-hui-validation-live=""`, ` hidden`, `role="alert"`)
-	css := sheetCSS(validationSummaryStyle)
+	css := flatCSS(sheetCSS(validationSummaryStyle))
 	mustContainS(t, css, ".fui-validation-summary[hidden] { display: none; }")
 }

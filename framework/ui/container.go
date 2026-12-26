@@ -82,21 +82,4 @@ func Container(cfg ContainerConfig, children ...render.HTML) render.HTML {
 	return render.Render(ContainerNode(cfg, htmlNodes(children)...))
 }
 
-var containerStyle = registerStaticStyle("ui-container", `[data-cui-comp="ui-container"]:has([data-cui-comp="ui-step-rail"]) { container: gofastr-page / inline-size; }
-[data-cui-comp="ui-container"] { display: block; inline-size: 100%; max-inline-size: var(--size-content-width, 1080px); margin-inline: auto; padding-inline: var(--spacing-md, 8px); box-sizing: border-box; }
-@media (min-width: 720px) {
-  [data-cui-comp="ui-container"] { padding-inline: var(--spacing-lg, 16px); }
-}
-@media (min-width: 1080px) {
-  [data-cui-comp="ui-container"] { padding-inline: var(--spacing-xl, 24px); }
-}
-:where([data-cui-comp="ui-container"]).fui-container--narrow { max-inline-size: var(--size-narrow-width, 640px); }
-:where([data-cui-comp="ui-container"]).fui-container--wide { max-inline-size: var(--size-wide-width, 1280px); }
-:where([data-cui-comp="ui-container"]).fui-container--page { --ui-layout-gutter: var(--size-page-gutter, clamp(20px, 5vw, 32px)); max-inline-size: calc(var(--size-page-width, 66rem) + 2 * var(--ui-layout-gutter)); padding-inline: var(--ui-layout-gutter); }
-:where([data-cui-comp="ui-container"]).fui-container--full { max-inline-size: none; }
-:where([data-cui-comp="ui-container"]).fui-container--pad-page, :where([data-cui-comp="ui-container"]).fui-container--pad-end { padding-inline: var(--size-page-gutter, clamp(20px, 5vw, 32px)); }
-:where(.fui-content-row--has-nav main, .fui-content-row--has-nav .layout-content) :where([data-cui-comp="ui-container"]).fui-container--pad-page, :where(.fui-content-row--has-nav main, .fui-content-row--has-nav .layout-content) :where([data-cui-comp="ui-container"]).fui-container--pad-end { --ui-layout-gutter: 0px; padding-inline: 0; }
-:where([data-cui-comp="ui-container"]).fui-container--start { --ui-layout-gutter: 0px; margin-inline: 0 auto; padding-inline: 0; }
-:where([data-cui-comp="ui-container"]).fui-container--query { container-type: inline-size; }
-[data-cui-comp="ui-container"].fui-container--pad-page { padding-block: var(--ui-container-pad-start, clamp(40px, 6vw, 64px)) var(--ui-container-pad-end, clamp(48px, 7vw, 80px)); }
-[data-cui-comp="ui-container"].fui-container--pad-end { padding-block-end: var(--ui-container-pad-end, clamp(48px, 7vw, 80px)); }`)
+var containerStyle = registerStaticCSS("ui-container", "container.css")

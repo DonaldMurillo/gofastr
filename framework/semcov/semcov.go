@@ -52,12 +52,32 @@ func newManifest() *Manifest {
 }
 
 var (
-	enabled atomic.Bool
-	mu      sync.Mutex
-	current *Manifest
-	dir     string
-	dirty   bool
+	enabled        atomic.Bool
+	mu             sync.Mutex
+	current        *Manifest
+	dir            string
+	dirty          bool
+	screenObserver atomic.Pointer[func(pattern string)]
 )
+
+// SetScreenObserver installs fn to observe UIHost screen matches without
+// requiring callers to import framework/uihost; nil clears it.
+func SetScreenObserver(fn func(pattern string)) {
+	if fn == nil {
+		screenObserver.Store(nil)
+		return
+	}
+	screenObserver.Store(&fn)
+}
+
+// ScreenObserver returns the currently installed screen observer, or nil.
+func ScreenObserver() func(pattern string) {
+	fn := screenObserver.Load()
+	if fn == nil {
+		return nil
+	}
+	return *fn
+}
 
 // Enable turns recording on into root, [DefaultDir] for "", keeping data.
 func Enable(root string) {

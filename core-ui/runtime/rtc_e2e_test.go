@@ -591,6 +591,7 @@ func rtcSetup(t *testing.T, query ...string) *rtcEnv {
 
 // Both tabs hydrate, see exactly each other, and derive complementary politeness from the join order: bravo joined.
 func TestRTCPeersSeeEachOther(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.status.phase === 'hydrated' && window.__room.peers.size === 1 && window.__room.self && window.__room.self.id === 'alpha' && window.__rtc.selfId === 'alpha')`, 10*time.Second)
@@ -613,6 +614,7 @@ func TestRTCPeersSeeEachOther(t *testing.T) {
 // Tab A shares the fake camera; tab B receives the track and both peer
 // connections reach connected.
 func TestRTCMediaConnects(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.peers.size === 1)`, 10*time.Second)
@@ -635,6 +637,7 @@ func TestRTCMediaConnects(t *testing.T) {
 // The negotiated 'chat' channel opens on both sides and carries
 // messages both directions; send reports how many channels it used.
 func TestRTCChannelRoundTrip(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 15*time.Second)
@@ -655,6 +658,7 @@ func TestRTCChannelRoundTrip(t *testing.T) {
 
 // A status document set on A arrives on B as the same object.
 func TestRTCStatusPropagates(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.peers.size === 1)`, 10*time.Second)
@@ -669,6 +673,7 @@ func TestRTCStatusPropagates(t *testing.T) {
 
 // The server kills A's socket; A reconnects in a new generation, rehydrates, and KEEPS its connected peer.
 func TestRTCReconnectKeepsConnectedPeer(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 
 	// ICE is up on both sides through the negotiated channel.
@@ -705,6 +710,7 @@ func TestRTCReconnectKeepsConnectedPeer(t *testing.T) {
 // B closes its room; A sees the leave and its roster empties, and B's
 // own phase lands on the stop class.
 func TestRTCCloseRemovesPeer(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.peers.size === 1)`, 10*time.Second)
@@ -717,6 +723,7 @@ func TestRTCCloseRemovesPeer(t *testing.T) {
 
 // Nothing sensitive reaches the console in either tab: no SDP (a=candidate, v=0), no credential, and not the planted.
 func TestRTCNothingSensitiveLogged(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 15*time.Second)
@@ -745,6 +752,7 @@ func TestRTCNothingSensitiveLogged(t *testing.T) {
 
 // Both tabs add a fake camera track after the chat channel is open on both sides, back to back, so the second round.
 func TestRTCRenegotiateBothSidesAtOnce(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 
 	// The initial negotiation must be complete before both sides
@@ -775,6 +783,7 @@ func TestRTCRenegotiateBothSidesAtOnce(t *testing.T) {
 
 // A silent older peer and a newer peer with a track: alpha (joined first, impolite) has no channels and never adds.
 func TestRTCNewerPeerBroadcastsToSilentOlder(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t, "&channels=", "&channels=")
 
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.status.phase === 'hydrated' && window.__room.peers.size === 1)`, 10*time.Second)
@@ -796,6 +805,7 @@ func TestRTCNewerPeerBroadcastsToSilentOlder(t *testing.T) {
 
 // The object form of the channels option: a 'pose' channel declared unordered with zero retransmits opens on both.
 func TestRTCUnreliableChannelOpens(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t, "&channels=chat,pose!", "&channels=chat,pose!")
 
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.indexOf('bravo:pose:unordered:0') >= 0 && window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:ordered:'))`, 15*time.Second)
@@ -810,6 +820,7 @@ func TestRTCUnreliableChannelOpens(t *testing.T) {
 
 // Two first offers cross: alpha (impolite) has its first offer held by the server for longer than bravo's fallback,.
 func TestRTCFirstOfferGlareConverges(t *testing.T) {
+	t.Parallel()
 	// alpha's first offer is parked until bravo's fallback offer passes (bravo is polite and offers only from its 1500.
 	env := rtcSetup(t, "&crossOffer=1", "")
 
@@ -836,6 +847,7 @@ func TestRTCFirstOfferGlareConverges(t *testing.T) {
 
 // A duplicate snapshot on a live socket (same sequence again) is refused by the reducer and must not count as a.
 func TestRTCDuplicateSnapshotHydratesOnce(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.phases.indexOf('hydrated') >= 0 && window.__room.peers.size === 1`, 10*time.Second)
 
@@ -852,6 +864,7 @@ func TestRTCDuplicateSnapshotHydratesOnce(t *testing.T) {
 
 // A status set before a peer arrives reaches that peer through its snapshot as an onStatus event, not only as a.
 func TestRTCLateJoinerSeesStatus(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.peers.size === 1)`, 10*time.Second)
 	rtcPollTrue(t, env.b, `!!(window.__room && window.__room.peers.size === 1)`, 10*time.Second)
@@ -866,6 +879,7 @@ func TestRTCLateJoinerSeesStatus(t *testing.T) {
 
 // An offer that arrives while setRemoteDescription(answer) is still on the operations chain is not a collision: the.
 func TestRTCOfferDuringPendingAnswer(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t, "", "&pairAnswer=1")
 
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.status.phase === 'hydrated' && window.__room.peers.size === 1)`, 15*time.Second)
@@ -908,6 +922,7 @@ func TestRTCOfferDuringPendingAnswer(t *testing.T) {
 
 // A refreshed ICE list (the battery pushes a re-minted TURN credential every half TTL) reaches the live peer.
 func TestRTCIceServersRefreshApplied(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.peers.get('bravo') && window.__room.peers.get('bravo').state === 'connected')`, 20*time.Second)
 
@@ -926,6 +941,7 @@ func TestRTCIceServersRefreshApplied(t *testing.T) {
 
 // A refused join (the battery closes with 4000+status after the handshake) surfaces as phase 'closed:refused' with.
 func TestRTCRefusedPhase(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t, "&refuse=409", "")
 	rtcPollTrue(t, env.a, `window.__rtc.phases.indexOf('closed:refused') >= 0`, 15*time.Second)
 	time.Sleep(3 * time.Second)
@@ -937,6 +953,7 @@ func TestRTCRefusedPhase(t *testing.T) {
 
 // room.send passes binary through untouched: an ArrayBuffer view arrives as binary on the other side, not as the.
 func TestRTCBinarySendPassesThrough(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 15*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.some((c) => c.startsWith('alpha:chat:'))`, 15*time.Second)
@@ -953,6 +970,7 @@ func TestRTCBinarySendPassesThrough(t *testing.T) {
 
 // room.replaceTrack swaps the track on every sender without a renegotiation, and updates the module's own track.
 func TestRTCReplaceTrackKeepsTrackList(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 15*time.Second)
 
@@ -996,6 +1014,7 @@ func TestRTCReplaceTrackKeepsTrackList(t *testing.T) {
 
 // setStatus updates room.self.status locally too, so a page that renders its own pill from room.self is not stale.
 func TestRTCSetStatusEchoesSelf(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.status.phase === 'hydrated')`, 15*time.Second)
 	if got := rtcEval(t, env.a, `(() => { window.__room.setStatus({ muted: true }); return String(!!(window.__room.self && window.__room.self.status && window.__room.self.status.muted === true)); })()`); got != "true" {
@@ -1005,6 +1024,7 @@ func TestRTCSetStatusEchoesSelf(t *testing.T) {
 
 // room.replaceTrack(track, null) is the spec's "stop sending on this sender" idiom.
 func TestRTCReplaceTrackNullDropsEntry(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 20*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.some((c) => c.startsWith('alpha:chat:'))`, 20*time.Second)
@@ -1046,6 +1066,7 @@ func TestRTCReplaceTrackNullDropsEntry(t *testing.T) {
 
 // Both sides renegotiate at the same instant (one wall-clock epoch, both tabs in one browser process),.
 func TestRTCAsymmetricMidCallGlare(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 25*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.some((c) => c.startsWith('alpha:chat:'))`, 25*time.Second)
@@ -1084,6 +1105,7 @@ func TestRTCAsymmetricMidCallGlare(t *testing.T) {
 
 // A signaling reconnect that lands under a NEW peer id (the battery mints one per socket when Join.PeerID is empty).
 func TestRTCNewSelfIdRebuildsConnections(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t, "&rotate=1", "")
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 20*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.some((c) => c.startsWith('alpha-1:chat:'))`, 20*time.Second)
@@ -1111,6 +1133,7 @@ func rtcVideoSent(t *testing.T, env *rtcEnv, direction string) {
 
 // bravo is slow to answer alpha's offer, and an answer to another offer comes first.
 func TestRTCAnswerToAnotherOfferIsDropped(t *testing.T) {
+	t.Parallel()
 	const pc = `window.__room.peers.get('bravo').pc`
 	for name, answer := range map[string]string{
 		"an earlier offer of the same connection":             `window.__answers[1]`,
@@ -1149,6 +1172,7 @@ func TestRTCAnswerToAnotherOfferIsDropped(t *testing.T) {
 
 // bravo's socket reconnects twice, and alpha opens a new connection each time.
 func TestRTCOnlyTheNewestOfferIsAnswered(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	for _, tab := range []context.Context{env.a, env.b} {
 		rtcPollTrue(t, tab, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
@@ -1181,6 +1205,7 @@ func TestRTCOnlyTheNewestOfferIsAnswered(t *testing.T) {
 // A page loaded before a deploy runs an older module, whose answers do not
 // say which offer they are for.
 func TestRTCAnswerFromAnOlderModuleIsTaken(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`(() => {
@@ -1264,6 +1289,7 @@ const (
 
 // The far side sends two offers from one new connection, and alpha refuses the second.
 func TestRTCReplacesForTheNewestOffer(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`WebSocket.prototype.send = () => {}`))
@@ -1287,6 +1313,7 @@ func TestRTCReplacesForTheNewestOffer(t *testing.T) {
 // A second offer arrives while alpha makes the answer to the first. alpha
 // is the impolite side, but has no offer of its own out, so it takes it.
 func TestRTCNewerOfferIsNoCollision(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`WebSocket.prototype.send = () => {}`))
@@ -1310,6 +1337,7 @@ func TestRTCNewerOfferIsNoCollision(t *testing.T) {
 
 // The answer to alpha's offer and two offers of far connections opened since arrive together.
 func TestRTCOffersBehindAnAnswerAreNoCollision(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`WebSocket.prototype.send = () => {}`))
@@ -1339,6 +1367,7 @@ func TestRTCOffersBehindAnAnswerAreNoCollision(t *testing.T) {
 // alpha is the impolite side and waits for the answer to its second offer.
 // The answer to the first is applied, so it ends no collision any more.
 func TestRTCImpoliteSideIgnoresACollidingOffer(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcAddVideo(t, env.a)
@@ -1364,6 +1393,7 @@ func TestRTCImpoliteSideIgnoresACollidingOffer(t *testing.T) {
 
 // Three replacements in five seconds are made at once.
 func TestRTCFourthReplacementWaits(t *testing.T) {
+	t.Parallel()
 	for name, meanwhile := range map[string]func(*testing.T, *rtcEnv, int){
 		"nothing else comes": func(*testing.T, *rtcEnv, int) {},
 		"alpha refuses a newer offer too": func(t *testing.T, env *rtcEnv, n int) {
@@ -1398,6 +1428,7 @@ func TestRTCFourthReplacementWaits(t *testing.T) {
 // The replacement that waits would end the call if alpha's connection has
 // agreed with the far side by the time its turn comes.
 func TestRTCWaitingReplacementIsNotMade(t *testing.T) {
+	t.Parallel()
 	answered := func(call string) func(*testing.T, *rtcEnv, int) {
 		return func(t *testing.T, env *rtcEnv, _ int) {
 			rtcAddVideo(t, env.a)
@@ -1442,6 +1473,7 @@ func TestRTCWaitingReplacementIsNotMade(t *testing.T) {
 // A far side that leaves and joins again starts with new limits, so a
 // replacement that waits must not hold on to its offer until its turn.
 func TestRTCWaitingReplacementGoesWithThePeer(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t, "&hold=5000", "")
 	rtcFillWindow(t, env)
 	rtcEval(t, env.b, `window.__room.close(), ''`)
@@ -1470,6 +1502,7 @@ func rtcOffersTooMany(t *testing.T, env *rtcEnv) {
 
 // A far side that refuses the data channel in every answer makes alpha offer over and over.
 func TestRTCTooManyOffersWaitTheirTurn(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t, "&hold=5000", "")
 	rtcFillWindow(t, env)
 	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__had = window.__replaced; `+rtcOffers(13)))
@@ -1483,6 +1516,7 @@ func TestRTCTooManyOffersWaitTheirTurn(t *testing.T) {
 
 // A status set before a signalling reconnect is still room.self.status after it.
 func TestRTCReconnectKeepsSelfStatus(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.status.phase === 'hydrated')`, 10*time.Second)
@@ -1503,6 +1537,7 @@ func TestRTCReconnectKeepsSelfStatus(t *testing.T) {
 
 // One failed load of the ws module does not disable rtc for the rest of the page: the loader drops a failed load,.
 func TestRTCRetriesFailedWSModuleLoad(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1601,6 +1636,7 @@ const rtcBrokenScript = `
 `
 
 func TestRTCReplacesAConnectionThatCannotNegotiate(t *testing.T) {
+	t.Parallel()
 	// alpha joined first, so alpha offers and bravo answers. With nothing
 	// to send alpha makes no offer, and bravo's is the only one.
 	for name, q := range map[string]struct{ alpha, bravo string }{
@@ -1628,6 +1664,7 @@ func TestRTCReplacesAConnectionThatCannotNegotiate(t *testing.T) {
 
 // A machine where no connection can negotiate must not open them forever.
 func TestRTCStopsReplacingBrokenConnections(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t, "&broken=99&hold=5000", "")
 	rtcPollTrue(t, env.a, `window.__broken.tried() >= 4`, 20*time.Second)
 	time.Sleep(2 * time.Second) // bravo makes its own offer in this time
@@ -1638,6 +1675,7 @@ func TestRTCStopsReplacingBrokenConnections(t *testing.T) {
 
 // A connection opened for another reason than a refusal gets what is left of the three replacements in five seconds.
 func TestRTCNewConnectionGetsNoNewReplacements(t *testing.T) {
+	t.Parallel()
 	t.Run("too many offers", func(t *testing.T) {
 		env := rtcSetup(t, "&broken=2&hold=5000", "")
 		rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
@@ -1668,6 +1706,7 @@ func rtcWantTried(t *testing.T, tab context.Context, want, what string) {
 
 // bravo, the polite side, waits 1.5 s for alpha's first offer and then makes its own.
 func TestRTCFallbackOfferIsTheLastResort(t *testing.T) {
+	t.Parallel()
 	const silent = "&channels=" // alpha has nothing to offer
 	for name, tc := range map[string]struct {
 		alpha, until, first string
@@ -1730,6 +1769,7 @@ func rtcKeptCandidates(t *testing.T, env *rtcEnv, offer string, n int, want stri
 // The candidates that follow an offer are kept for a replay of it. A
 // hostile peer could fill the page's memory with them.
 func TestRTCCandidatesKeptForAnOfferAreBounded(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ offer, before, want string }{
 		"an offer that cannot be read": {offer: `{"sdp":{"type":"offer","sdp":{"toString":1,"valueOf":1}}}`, want: "0"},
 		"an offer still being taken": {
@@ -1750,6 +1790,7 @@ func TestRTCCandidatesKeptForAnOfferAreBounded(t *testing.T) {
 }
 
 func TestRTCDroppedPeerReplacesNoConnection(t *testing.T) {
+	t.Parallel()
 	for name, bravoLeaves := range map[string]bool{"the room closed": false, "the peer left": true} {
 		t.Run(name, func(t *testing.T) {
 			env := rtcSetup(t, "&broken=99", "")
@@ -1780,6 +1821,7 @@ func rtcAddVideo(t *testing.T, tab context.Context) {
 
 // The call on a connection that has completed an offer and answer goes on when it fails to make an offer, or refuses.
 func TestRTCRefusedDescriptionKeepsTheCall(t *testing.T) {
+	t.Parallel()
 	ownOffer := func(t *testing.T, env *rtcEnv) {
 		rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__broken.next = true`))
 		rtcAddVideo(t, env.a)
@@ -1832,6 +1874,7 @@ func TestRTCRefusedDescriptionKeepsTheCall(t *testing.T) {
 // A browser that cannot build a replacement keeps the connection it has
 // and logs nothing.
 func TestRTCReplacementThatCannotBeBuilt(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcAddVideo(t, env.a)
@@ -1872,6 +1915,7 @@ func rtcMakeOffers(t *testing.T, tab context.Context, stop string) {
 
 // bravo makes too many offers and opens a new connection.
 func TestRTCCallSurvivesAFarSideThatStartsOver(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcAddVideo(t, env.a)
@@ -1893,6 +1937,7 @@ func rtcCallIsBack(t *testing.T, env *rtcEnv, n int) {
 
 // The offer from alpha's new connection reaches bravo right behind the answer from alpha's old one, while bravo.
 func TestRTCReplacesForAnOfferBehindAnAnswer(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t, "&pairAnswer=1", "")
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
@@ -1908,6 +1953,7 @@ func TestRTCReplacesForAnOfferBehindAnAnswer(t *testing.T) {
 
 // alpha's socket drops and comes back, so alpha keeps its connection and bravo opens a new one.
 func TestRTCCallWithVideoSurvivesReconnects(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcAddVideo(t, env.a)
@@ -1924,6 +1970,7 @@ func TestRTCCallWithVideoSurvivesReconnects(t *testing.T) {
 }
 
 func TestRTCReconnectRebuildsPendingOffer(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `__room.peers.get('bravo')?.channels.chat?.readyState==='open'`, 15*time.Second)
 	rtcPollTrue(t, env.b, `__room.peers.get('alpha')?.channels.chat?.readyState==='open'`, 15*time.Second)

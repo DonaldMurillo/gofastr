@@ -154,8 +154,8 @@ func sortableField(p SortableListProps, liOwn html.Attrs) render.HTML {
 	return html.Input(html.InputConfig{Type: "hidden", Name: p.Name, Value: liOwn["data-hui-sort-key"], ExtraAttrs: Internal(nil)})
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_sortablelist_1() {
+	registerBuiltin(Spec{
 		Name:    "SortableList",
 		Anatomy: []Part{PartRoot, PartSortableItem, PartSortableGrip, PartLabel},
 		Hooks: []string{
@@ -191,7 +191,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "SortableItems",
 		Anatomy: []Part{PartSortableItem, PartSortableGrip, PartLabel},
 		Hooks:   []string{"data-hui-sortable-item", "data-hui-sortable-grip", "data-hui-sort-key", "data-hui-sortable-preview"},

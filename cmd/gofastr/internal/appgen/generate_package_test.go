@@ -51,6 +51,7 @@ func TestGeneratePackageListsAllPackages(t *testing.T) {
 }
 
 func TestFirstDocSentenceStopsAtTheFirstSentence(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ text, want string }{
 		{"Package x is A. B.", "is A."},
 		{"Package x is A! B.", "is A!"},
@@ -66,6 +67,7 @@ func TestFirstDocSentenceStopsAtTheFirstSentence(t *testing.T) {
 }
 
 func TestCanonicalPackageInfosSkipRootFiles(t *testing.T) {
+	t.Parallel()
 	entries, err := fs.ReadDir(canonicalPackages, ".")
 	mustNoErr(t, err)
 	var dirs, files []string
@@ -516,6 +518,7 @@ func packageCopyFiles(t *testing.T, dir string) []copiedFile {
 }
 
 func TestGeneratePackageRefusesASiblingModule(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustNoErr(t, errors.Join(os.MkdirAll(filepath.Join(dir, "a"), 0o755), os.MkdirAll(filepath.Join(dir, "b"), 0o755)))
 	clitest.WriteTestModule(t, filepath.Join(dir, "a"))
@@ -526,6 +529,7 @@ func TestGeneratePackageRefusesASiblingModule(t *testing.T) {
 }
 
 func TestCanonicalSheetFindingsFailUnlessWaived(t *testing.T) {
+	t.Parallel()
 	d := ownstyle.Diagnostic{Rule: "raw-dimension", Severity: ownstyle.SeverityWarning, Line: 1, Col: 1, Message: "use a token"}
 	if err := canonicalPackageSheetFinding("x.style.css", ".a { margin: 3px; }\n", d); err == nil {
 		t.Fatal("an unwaived warning in a canonical sheet must fail the copy")
@@ -533,6 +537,7 @@ func TestCanonicalSheetFindingsFailUnlessWaived(t *testing.T) {
 }
 
 func TestFirstDocSentenceSkipsDotsInNames(t *testing.T) {
+	t.Parallel()
 	got := firstDocSentence("Package siteheader renders the header from siteheader.style.css and _style.gen.go. It is owned.\n", "siteheader")
 	if want := "renders the header from siteheader.style.css and _style.gen.go."; got != want {
 		t.Fatalf("got %q, want %q", got, want)
@@ -540,6 +545,7 @@ func TestFirstDocSentenceSkipsDotsInNames(t *testing.T) {
 }
 
 func TestCheckCanonicalPackageSheetsComparesDarkColors(t *testing.T) {
+	t.Parallel()
 	theme := style.DefaultTheme()
 	theme.DarkColors = style.DefaultDarkColors()
 	builtins := style.ThemeToTokens(theme)

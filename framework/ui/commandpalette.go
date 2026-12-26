@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"strconv"
 	"strings"
 
@@ -379,53 +380,10 @@ func hintChip(key, label string) render.HTML {
 
 var _ component.Component = (*commandPaletteSlot)(nil)
 
-var commandPaletteStyle = registerStaticStyle("ui-cmd-palette", `[data-cui-comp="ui-cmd-palette"] { display: flex; flex-direction: column; inline-size: min(var(--ui-cmd-palette-width, 36rem), 92vw); block-size: var(--ui-cmd-palette-height, 30rem); max-block-size: calc(100dvh - 2 * var(--spacing-lg, 16px)); background: var(--color-surface, #fff); border-radius: var(--radii-md, 8px); box-shadow: var(--shadow-xl, 0 16px 48px rgba(0,0,0,0.18)); overflow: clip; }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__combobox { max-inline-size: none; display: flex; flex-direction: column; flex: 1 1 auto; min-block-size: 0; }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__field { display: flex; flex-direction: column; flex: 1 1 auto; min-block-size: 0; }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__combobox:has(> .fui-cmd-palette__input) { padding: var(--spacing-md, 8px); border-bottom: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); flex: 0 0 auto; }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__input { font-size: `+style.TouchFloor("var(--text-base, 1rem)")+`; border: none; background: transparent; padding: 0; min-block-size: var(--spacing-touch-target, 44px); inline-size: 100%; box-sizing: border-box; }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__input:focus-visible { box-shadow: none; outline: none; }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__listbox { position: static; margin: 0; border: none; border-radius: 0; box-shadow: none; flex: 1 1 auto; overflow-y: auto; }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__listbox { list-style: none; padding: var(--spacing-sm, 4px); }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__empty { margin: 0; padding: var(--spacing-lg, 16px) var(--spacing-md, 8px); font-size: var(--text-sm, 0.875rem); color: var(--color-text-muted, #52525B); text-align: center; cursor: default; user-select: none; flex: 1 1 auto; }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__empty[hidden] { display: none; }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__option[hidden] { display: none; }
-:where([data-cui-comp="ui-cmd-palette"]) .fui-cmd-palette__option { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-md, 8px); padding: calc(var(--spacing-sm, 4px) * 2) var(--spacing-md, 8px); border-radius: var(--radii-sm, 6px); font-size: var(--text-sm, 0.875rem); color: var(--color-text, #09090B); cursor: pointer; user-select: none; }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__option.is-active { background: var(--color-surface-soft, #F4F4F5); }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__option[aria-disabled="true"] { color: var(--color-text-muted, #52525B); cursor: default; }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__option > span:not(:first-child) { color: var(--color-text-muted, #52525B); font-size: var(--text-xs, 0.75rem); flex: 0 0 auto; }
-:where([data-cui-comp="ui-cmd-palette"]) .fui-cmd-palette__option--result { flex-wrap: wrap; row-gap: var(--spacing-xs, 2px); animation: fui-cmd-palette-row-in var(--duration-fast, 150ms) var(--easing-ease-out, cubic-bezier(0.16, 1, 0.3, 1)); }
-@keyframes fui-cmd-palette-row-in {
-  from { opacity: 0; transform: translateY(2px); }
-}
-`+cssReducedMotion(`:where([data-cui-comp="ui-cmd-palette"]) .fui-cmd-palette__option--result { animation: none; }`)+`[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__option > .fui-cmd-palette__option-excerpt:not(:first-child) { flex: 1 1 100%; min-inline-size: 0; line-height: var(--leading-snug, 1.4); }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__option-excerpt mark { background: transparent; color: var(--color-text, #09090B); font-weight: var(--font-weight-medium); }
-:where([data-cui-comp="ui-cmd-palette"]) .fui-cmd-palette__option--all { margin-block-start: var(--spacing-xs, 2px); border-block-start: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); border-start-start-radius: 0; border-start-end-radius: 0; color: var(--color-primary); font-weight: var(--font-weight-medium); }
-:where([data-cui-comp="ui-cmd-palette"]) .fui-cmd-palette__option--section { margin-inline-start: var(--spacing-lg, 16px); border-inline-start: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); border-start-start-radius: 0; border-end-start-radius: 0; }
-@media (pointer: coarse) {
-  :where([data-cui-comp="ui-cmd-palette"]) .fui-cmd-palette__option { min-block-size: var(--spacing-touch-target, 44px); align-items: center; }
-}
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__footer { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-md, 8px); padding: var(--spacing-sm, 4px) var(--spacing-md, 8px); border-top: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); background: var(--color-surface-soft, #F4F4F5); flex: 0 0 auto; }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__close { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-block-size: var(--spacing-touch-target, 44px); min-inline-size: var(--spacing-touch-target, 44px); margin-block: calc(-1 * var(--spacing-sm, 4px)); background: transparent; border: 0; color: var(--color-text-muted, #52525B); cursor: pointer; border-radius: var(--radii-sm, 6px); }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__close:hover { background: var(--color-surface-soft, #f4f4f5); color: var(--color-text, #09090B); }
-`+cssFocusRing(`[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__close:focus-visible`)+`[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__hints { display: inline-flex; gap: var(--spacing-md, 8px); font-size: var(--text-xs, 0.75rem); color: var(--color-text-muted, #52525B); }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__hint { display: inline-flex; align-items: center; gap: var(--spacing-sm, 4px); }
-[data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__kbd { font-family: var(--font-mono, ui-monospace, monospace); padding: 1px calc(var(--spacing-sm, 4px) * 1.5); border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); border-bottom-width: var(--stroke-thick, 2px); border-radius: var(--radii-sm, 6px); background: var(--color-surface, #fff); font-size: var(--text-xs, 0.75rem); }
-@media (hover: none) and (pointer: coarse) {
-  [data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__hints { display: none; }
-}
-@media (max-width: 540px) {
-  [data-cui-comp="ui-cmd-palette"] { inline-size: 100vw; block-size: 100dvh; min-block-size: 100dvh; max-block-size: 100dvh; border-radius: 0; }
-}
-`)
+var commandPaletteStyle = registry.RegisterStyle("ui-cmd-palette", commandPaletteCSS)
 
-var commandPaletteTriggerStyle = registerStaticStyle("ui-cmd-palette-trigger", `[data-cui-comp="ui-cmd-palette-trigger"] { display: inline-flex; align-items: center; gap: var(--spacing-sm, 4px); inline-size: var(--ui-cmd-trigger-width, 16rem); max-inline-size: 100%; min-block-size: var(--ui-cmd-trigger-height, 36px); padding-inline: calc(var(--spacing-sm, 4px) * 2.5); box-sizing: border-box; border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); border-radius: var(--radii-md, 8px); background: var(--color-surface, #fff); color: var(--color-text-muted, #52525B); font: inherit; font-size: var(--text-sm, 0.875rem); text-decoration: none; cursor: pointer; }
-[data-cui-comp="ui-cmd-palette-trigger"]:hover { color: var(--color-text, #09090B); }
-`+cssFocusRing(`[data-cui-comp="ui-cmd-palette-trigger"]:focus-visible`)+`[data-cui-comp="ui-cmd-palette-trigger"] .fui-cmd-trigger__icon { flex: 0 0 auto; inline-size: var(--ui-cmd-trigger-icon-size, 1rem); block-size: var(--ui-cmd-trigger-icon-size, 1rem); }
-[data-cui-comp="ui-cmd-palette-trigger"] .fui-cmd-trigger__text { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-cui-comp="ui-cmd-palette-trigger"] .fui-cmd-trigger__kbd { flex: 0 0 auto; font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--text-xs, 0.75rem); padding: 1px calc(var(--spacing-sm, 4px) * 1.5); border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); border-radius: var(--radii-sm, 6px); background: var(--color-surface-soft, #F4F4F5); }
-@media (max-width: 47.98rem) {
-  [data-cui-comp="ui-cmd-palette-trigger"] { inline-size: var(--spacing-touch-target, 44px); min-block-size: var(--spacing-touch-target, 44px); justify-content: center; padding: 0; }
-  [data-cui-comp="ui-cmd-palette-trigger"] .fui-cmd-trigger__text, [data-cui-comp="ui-cmd-palette-trigger"] .fui-cmd-trigger__kbd { display: none; }
+func commandPaletteCSS(_ style.Theme) string {
+	return staticCSS("commandPalette.css") + style.TouchFloor("var(--text-base, 1rem)") + staticCSS("commandPalette_2.css")
 }
-`)
+
+var commandPaletteTriggerStyle = registerStaticCSS("ui-cmd-palette-trigger", "commandPaletteTrigger.css")

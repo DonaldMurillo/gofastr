@@ -305,8 +305,8 @@ func sidebarInitial(label string) string {
 
 func boolWord(v bool) string { return strconv.FormatBool(v) }
 
-func init() {
-	Register(Spec{
+func registerSpec_sidebar_1() {
+	registerBuiltin(Spec{
 		Name: "Sidebar", Anatomy: []Part{PartRoot, PartTitle, PartBody, PartFooter, PartIcon, PartSidebarGroup, PartSidebarGroupList, PartSidebarToggle, PartSidebarDrawer, PartSidebarInline, PartSidebarItem, PartSidebarNav, PartSidebarPrepend, PartControl, PartText, PartSidebarGroupToggle},
 		Hooks: []string{"data-hui-sidebar", "data-hui-sidebar-variant", "data-hui-sidebar-collapse", "data-hui-sidebar-storage", "data-hui-sidebar-toggle", "data-hui-sidebar-collapse-label", "data-hui-sidebar-expand-label", "data-hui-sidebar-group-toggle"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -326,7 +326,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "SidebarRegion", Anatomy: []Part{PartRoot, PartTitle, PartBody, PartFooter, PartIcon, PartSidebarNav, PartSidebarPrepend, PartSidebarGroup, PartSidebarGroupList, PartSidebarItem, PartControl, PartText, PartSidebarGroupToggle},
 		Hooks: []string{"data-hui-sidebar-group-toggle"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -343,7 +343,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "SidebarDrawerTrigger", Anatomy: []Part{PartRoot},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return SidebarDrawerTrigger(SidebarProps{NavLabel: "Primary", DrawerName: "nav-drawer", DrawerLabel: "Open navigation", Items: []SidebarItem{{Label: "Home", Href: "/"}}, Parts: parts}, s)
