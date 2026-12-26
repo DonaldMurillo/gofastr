@@ -60,8 +60,7 @@ func (m *MemoryInboundStore) AddEnvelope(_ context.Context, e InboundEnvelope) e
 	return nil
 }
 
-// ClaimEnvelope atomically reserves (e.Source, e.DedupeKey) as an in-flight
-// claim until CommitDedupeKey or ReleaseDedupeKey is called.
+// ClaimEnvelope inserts e and holds its dedupe key until commit or release.
 func (m *MemoryInboundStore) ClaimEnvelope(ctx context.Context, e InboundEnvelope) error {
 	if e.DedupeKey == "" {
 		return m.AddEnvelope(ctx, e)
@@ -111,9 +110,7 @@ func (m *MemoryInboundStore) classifyOrExpireClaimLocked(id string, cur memoryIn
 	return nil
 }
 
-// CommitDedupeKey marks an in-flight claim as committed after Queue.Enqueue
-// succeeds. An expired, fenced claim stays fenced and returns
-// errDedupeClaimLost, as does a missing envelope.
+// CommitDedupeKey settles a claim; a fenced or missing one is errDedupeClaimLost.
 func (m *MemoryInboundStore) CommitDedupeKey(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -126,9 +123,8 @@ func (m *MemoryInboundStore) CommitDedupeKey(_ context.Context, id string) error
 	return nil
 }
 
-// ReleaseDedupeKey atomically releases and fences an uncommitted in-flight
-// claim after Queue.Enqueue fails or times out, leaving envelopes already
-// claimed by a worker untouched so a late worker and a retry cannot both run.
+// ReleaseDedupeKey fences an uncommitted claim, unless a worker already took
+// the envelope, so a late worker and a retry cannot both run.
 func (m *MemoryInboundStore) ReleaseDedupeKey(_ context.Context, id, lastError string, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -687,11 +687,9 @@ func legacyIndexName(table, suffix string) string {
 	return table[:prefixLen] + tag + suffix
 }
 
-// keepLegacySchedulerTables makes schedulerName return the pre-upgrade name
-// for each scheduler table and index a schema-qualified Postgres queue already
-// has under that name and not under the current one, so an upgrade keeps the
-// schedules, occurrence history, leases and indexes instead of building empty
-// tables or second copies of the indexes beside them.
+// keepLegacySchedulerTables makes schedulerName return the pre-upgrade name for
+// each scheduler table and index that exists only under it, so an upgrade keeps
+// its schedules, history and leases instead of starting from empty tables.
 func (s *DurableScheduler) keepLegacySchedulerTables() error {
 	q := s.queue
 	schema, _ := splitSchemaTable(q.table)
