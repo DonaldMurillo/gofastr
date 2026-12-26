@@ -165,3 +165,25 @@ func sinkViaSanitizedHelpers(q string, flag bool) string {
 	_ = fmt.Sprintf(sanitizedHelperUnconditional(q))
 	return fmt.Sprintf(sanitizedHelperConditional(q, flag)) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
 }
+
+// closure writing into captured outer local taints the enclosing helper's return.
+func closureAssignHelper(q string) string {
+	var out string
+	func() {
+		out = url.QueryEscape(q)
+	}()
+	return out
+}
+
+// closure returning a tainted value does not taint an outer helper returning clean text.
+func closureReturnOnlyHelper(q string) string {
+	_ = func() string {
+		return url.QueryEscape(q)
+	}
+	return "plain %s"
+}
+
+func sinkViaClosureHelpers(q string) string {
+	_ = fmt.Sprintf(closureReturnOnlyHelper(q), "ok")
+	return fmt.Sprintf(closureAssignHelper(q), 1) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+}

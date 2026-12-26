@@ -61,6 +61,11 @@ func collectTaintedPass(pass *analysis.Pass, funcs []*ast.FuncDecl, out map[*typ
 	return changed
 }
 
+type walkDepth struct {
+	branch  int
+	funcLit int
+}
+
 func branchDelta(n ast.Node) int {
 	switch n.(type) {
 	case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt, *ast.FuncLit:
@@ -69,30 +74,31 @@ func branchDelta(n ast.Node) int {
 	return 0
 }
 
-func isFuncLit(n ast.Node) bool {
-	_, ok := n.(*ast.FuncLit)
-	return ok
+func funcLitDelta(n ast.Node) int {
+	if _, ok := n.(*ast.FuncLit); ok {
+		return 1
+	}
+	return 0
 }
 
-func noopVisit(ast.Node, int) {}
+func noopVisit(ast.Node, walkDepth) {}
 
-func walkWithBranchDepth(body *ast.BlockStmt, skipFuncLit bool, onEnter, onExit func(n ast.Node, depth int)) {
+func walkWithBranchDepth(body *ast.BlockStmt, onEnter, onExit func(n ast.Node, d walkDepth)) {
 	var stack []ast.Node
-	depth := 0
+	var d walkDepth
 	ast.Inspect(body, func(n ast.Node) bool {
 		if n == nil {
 			top := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
-			depth -= branchDelta(top)
-			onExit(top, depth)
+			d.branch -= branchDelta(top)
+			d.funcLit -= funcLitDelta(top)
+			onExit(top, d)
 			return false
 		}
-		if skipFuncLit && isFuncLit(n) {
-			return false
-		}
-		onEnter(n, depth)
+		onEnter(n, d)
 		stack = append(stack, n)
-		depth += branchDelta(n)
+		d.branch += branchDelta(n)
+		d.funcLit += funcLitDelta(n)
 		return true
 	})
 }
@@ -100,16 +106,18 @@ func walkWithBranchDepth(body *ast.BlockStmt, skipFuncLit bool, onEnter, onExit 
 func fnTaintedReturns(pass *analysis.Pass, fd *ast.FuncDecl, returnsTainted map[*types.Func]uint64) uint64 {
 	tainted := map[types.Object]bool{}
 	var retMask uint64
-	walkWithBranchDepth(fd.Body, true, noopVisit, func(n ast.Node, depth int) {
+	walkWithBranchDepth(fd.Body, noopVisit, func(n ast.Node, d walkDepth) {
 		switch st := n.(type) {
 		case *ast.AssignStmt:
-			recordTaintedAssigns(pass, st, returnsTainted, tainted, depth == 0 && st.Tok == token.ASSIGN)
+			recordTaintedAssigns(pass, st, returnsTainted, tainted, d.branch == 0 && st.Tok == token.ASSIGN)
 		case *ast.ValueSpec:
 			recordTaintedValueSpec(pass, st, returnsTainted, tainted)
 		case *ast.ExprStmt:
 			markWriterReceiver(pass, st.X, returnsTainted, tainted)
 		case *ast.ReturnStmt:
-			retMask |= returnTaintMask(pass, st, fd.Type.Results, returnsTainted, tainted)
+			if d.funcLit == 0 {
+				retMask |= returnTaintMask(pass, st, fd.Type.Results, returnsTainted, tainted)
+			}
 		}
 	})
 	return retMask
@@ -229,16 +237,16 @@ func anyTainted(pass *analysis.Pass, exprs []ast.Expr, returnsTainted map[*types
 
 func diagnose(pass *analysis.Pass, body *ast.BlockStmt, returnsTainted map[*types.Func]uint64) {
 	tainted := map[types.Object]bool{}
-	walkWithBranchDepth(body, false,
-		func(n ast.Node, _ int) {
+	walkWithBranchDepth(body,
+		func(n ast.Node, _ walkDepth) {
 			if call, ok := n.(*ast.CallExpr); ok {
 				checkFmtCall(pass, call, returnsTainted, tainted)
 			}
 		},
-		func(n ast.Node, depth int) {
+		func(n ast.Node, d walkDepth) {
 			switch st := n.(type) {
 			case *ast.AssignStmt:
-				recordTaintedAssigns(pass, st, returnsTainted, tainted, depth == 0 && st.Tok == token.ASSIGN)
+				recordTaintedAssigns(pass, st, returnsTainted, tainted, d.branch == 0 && st.Tok == token.ASSIGN)
 			case *ast.ValueSpec:
 				recordTaintedValueSpec(pass, st, returnsTainted, tainted)
 			case *ast.ExprStmt:
