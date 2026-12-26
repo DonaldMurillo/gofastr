@@ -101,7 +101,7 @@ func okPage(html string) func(int) (int, string) {
 // click leaves the shell the way an unprefetched one does, in the plain
 // navigator and in the envelope one (an outlet marker hands it over).
 func TestPrefetchedBarePageLeavesShell(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for name, marker := range map[string]string{"plain": "", "envelope": `<div data-cui-outlet="side"></div>`} {
 		t.Run(name, func(t *testing.T) {
 			routes := `[{"path":"/hub","layouts":["l:site"]},{"path":"/bare","preload":"eager"}]`
@@ -109,7 +109,7 @@ func TestPrefetchedBarePageLeavesShell(t *testing.T) {
 				"/hub":  {shell: true, inner: okPage(`<h1 id="hub">Hub</h1><a id="to-bare" href="/bare">Bare</a>` + marker)},
 				"/bare": {inner: okPage(`<p id="bare">BARE</p>`)},
 			})
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			chromedptest.MustDo(t, ctx,
 				chromedp.Navigate(s.srv.URL+"/hub"),
 				chromedp.WaitVisible(chromedp.ID(`hub`)),
@@ -139,7 +139,7 @@ func TestPrefetchedBarePageLeavesShell(t *testing.T) {
 // An error page a cross-chain navigation fetched is not cached: going
 // back to it fetches it again.
 func TestCrossChainErrorPageNotCached(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	routes := `[{"path":"/hub","layouts":["l:site"]},{"path":"/oops"},{"path":"/other"}]`
 	s := newNavGapSite(t, routes, map[string]navGapPage{
 		"/hub": {shell: true, inner: okPage(`<h1 id="hub">Hub</h1><a id="to-oops" href="/oops">Oops</a>`)},
@@ -151,7 +151,7 @@ func TestCrossChainErrorPageNotCached(t *testing.T) {
 		}},
 		"/other": {inner: okPage(`<p id="m">OTHER</p>`)},
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var text string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/hub"),
@@ -175,14 +175,14 @@ func TestCrossChainErrorPageNotCached(t *testing.T) {
 // X-Gofastr-Session on a navigation answer is an identity change: the
 // plain navigator drops its cache, as the envelope navigator does.
 func TestNavSessionChangeClearsCache(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	routes := `[{"path":"/"},{"path":"/a"},{"path":"/b"}]`
 	s := newNavGapSite(t, routes, map[string]navGapPage{
 		"/":  {inner: okPage(`<p id="m">HOME</p><a id="to-a" href="/a">A</a>`)},
 		"/a": {inner: okPage(`<p id="m">PAGE-A</p><a id="to-b" href="/b">B</a>`)},
 		"/b": {inner: okPage(`<p id="m">PAGE-B</p>`), header: http.Header{"X-Gofastr-Session": {"fresh-id"}}},
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`to-a`)),

@@ -19,7 +19,7 @@ import (
 // redirect destination is served from a stale cached copy even though
 // the RPC just mutated the state it displays.
 func TestRedirectNavBypassesStaleCache(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestRedirectNavBypassesStaleCache(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var v string
 	if err := chromedp.Do(ctx,

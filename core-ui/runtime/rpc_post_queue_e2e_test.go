@@ -95,9 +95,9 @@ func submitAs(v string) string {
 // out sends B once A answers: the newest value reaches the server. D-09
 // dropped B, so A landed and the page went on showing A.
 func TestFormPOSTResubmitChangedIsQueued(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv, g := newPostQueueRig(t, postQueueForm, false)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.Evaluate[chromedp.Void](submitAs("A")),
@@ -135,9 +135,9 @@ func TestFormPOSTResubmitChangedIsQueued(t *testing.T) {
 // dropped, and one that returns to it cancels a queued edit (the newest
 // value is the one already out).
 func TestFormPOSTResubmitSamePayloadDropped(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv, g := newPostQueueRig(t, postQueueForm, false)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.Evaluate[chromedp.Void](submitAs("A")),
@@ -165,10 +165,10 @@ func TestFormPOSTResubmitSamePayloadDropped(t *testing.T) {
 // the test page scales that one delay to 300 ms. A queued save goes out
 // when the window closes; before it, a re-submit stays held.
 func TestFormPOSTHungRequestUnlocks(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	scale := `<script>(() => { const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => st(f, ms === 30000 ? 600 : ms, ...a); })()</script>`
 	srv, g := newPostQueueRig(t, scale+postQueueForm, false)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.Evaluate[chromedp.Void](submitAs("A")),
@@ -192,9 +192,9 @@ func TestFormPOSTHungRequestUnlocks(t *testing.T) {
 // A POST whose fetch rejects (the connection dropped) releases the form:
 // the next submit of the same payload goes out.
 func TestFormPOSTFailedFetchUnlocks(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv, g := newPostQueueRig(t, postQueueForm, true)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.Evaluate[chromedp.Void](submitAs("A")),

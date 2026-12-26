@@ -15,9 +15,9 @@ import (
 // and recording a page again makes it the most recent: "/" is seeded
 // oldest of a full store, left, then "/a" is recorded new on Back.
 func TestScrollAnchorsEvictOldest(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := leaveCaptureServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	seed := `(() => { const o = {'/': {a: null, e: {}}}; for (let i = 0; i < 49; i++) o['/z' + String(i).padStart(2, '0')] = {a: null, e: {}};
 		sessionStorage.setItem('gofastr:anchors', JSON.stringify(o)); return true; })()`
 	var kept string

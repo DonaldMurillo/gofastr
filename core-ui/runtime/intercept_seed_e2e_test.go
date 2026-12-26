@@ -14,7 +14,7 @@ import (
 // An overlay pane applies the signal seed its answer carries, as an
 // in-page navigation does, and drops the inert seed script.
 func TestInterceptPaneAppliesSeed(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestInterceptPaneAppliesSeed(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var got struct {
 		Open   any  `json:"open"`
 		Script bool `json:"script"`

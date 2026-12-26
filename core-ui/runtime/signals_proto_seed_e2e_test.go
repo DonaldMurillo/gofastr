@@ -17,7 +17,7 @@ import (
 // its value onto Object.prototype.toString and never created the
 // signal, so getSignal answered undefined.
 func TestBootSeedCreatesPrototypeNamedSignals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +37,7 @@ func TestBootSeedCreatesPrototypeNamedSignals(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var got map[string]any
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

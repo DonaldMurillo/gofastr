@@ -82,7 +82,7 @@ func nonHTMLServer(t *testing.T, envelope bool) *httptest.Server {
 }
 
 func TestNavAcceptsMixedCaseHTMLAnswer(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, envelope := range []bool{false, true} {
 		t.Run(fmt.Sprintf("envelope=%v", envelope), func(t *testing.T) { navAcceptsMixedCaseHTML(t, envelope) })
 	}
@@ -92,7 +92,7 @@ func TestNavAcceptsMixedCaseHTMLAnswer(t *testing.T) {
 // through the envelope navigator when envelope.
 func navAcceptsMixedCaseHTML(t *testing.T, envelope bool) {
 	srv := nonHTMLServer(t, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.CSS("#screen-home"))); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func navAcceptsMixedCaseHTML(t *testing.T, envelope bool) {
 // stays. The navigator swapped the parsed text's missing <main> in as ”
 // and cached the blank screen.
 func TestNavRefusesNonHTMLAnswer(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	cases := []nonHTMLCase{
 		{"", "#goRaw", "screen-home", "HOME", "/"},
 		{"", "#goRawX", "screen-home", "HOME", "/"},
@@ -148,7 +148,7 @@ func TestNavRefusesNonHTMLAnswer(t *testing.T) {
 type nonHTMLCase struct{ via, link, keep, text, at string }
 
 func navRefusesNonHTML(t *testing.T, srv *httptest.Server, c nonHTMLCase) {
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	acts := []chromedp.Action[chromedp.Void]{
 		chromedp.Navigate(srv.URL + "/"),
 		chromedp.WaitVisible(chromedp.ID(`screen-home`)),

@@ -100,40 +100,90 @@ func DefaultConfig() *Config {
 }
 
 // LoadConfig resolves configuration for a project root from the
-// `contracts:` section of gofastr.settings.yml. An explicit path must
-// exist; otherwise the file is looked up from root, and defaults apply
-// when there is none or it has no contracts section. A malformed file,
-// an unknown key or an unknown rule is an error.
+// `contracts:` (and optional `code_audit.promote` / `code_audit.demote`)
+// sections of gofastr.settings.yml. An explicit path must exist; otherwise
+// the file is looked up from root, and defaults apply when there is none or
+// neither section is present. A malformed file, an unknown key or an unknown
+// rule is an error.
 func LoadConfig(root, explicit string) (*Config, error) {
-	var f settings.File
-	if explicit != "" {
-		var err error
-		if f, err = settings.Load(explicit); err != nil {
-			return nil, fmt.Errorf("read contracts config: %w", err)
-		}
-	} else {
-		found, ok, err := settings.Find(root, "contracts")
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return DefaultConfig(), nil
-		}
-		f = found
+	f, ok, err := findConfigFile(root, explicit)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return DefaultConfig(), nil
 	}
 	cfg := DefaultConfig()
 	cfg.Path = f.Path
-	section := f.Section("contracts")
-	if section == nil {
-		return cfg, nil
-	}
-	if section.Kind != coreyaml.Map {
-		return nil, fmt.Errorf("%s:%d: contracts must be a map", f.Path, section.Line)
-	}
-	if err := cfg.applyNode(f.Path, section); err != nil {
+	if err := cfg.applyContractsSection(f); err != nil {
 		return nil, err
 	}
+	if codeAuditSec := f.Section("code_audit"); codeAuditSec != nil {
+		if err := cfg.applyCodeAuditLanes(f.Path, codeAuditSec); err != nil {
+			return nil, err
+		}
+	}
 	return cfg, nil
+}
+
+func findConfigFile(root, explicit string) (settings.File, bool, error) {
+	if explicit != "" {
+		f, err := settings.Load(explicit)
+		if err != nil {
+			return settings.File{}, false, fmt.Errorf("read contracts config: %w", err)
+		}
+		return f, true, nil
+	}
+	for _, section := range []string{"contracts", "code_audit"} {
+		found, ok, err := settings.Find(root, section)
+		if err != nil || ok {
+			return found, ok, err
+		}
+	}
+	return settings.File{}, false, nil
+}
+
+func (c *Config) applyContractsSection(f settings.File) error {
+	section := f.Section("contracts")
+	if section == nil {
+		return nil
+	}
+	if section.Kind != coreyaml.Map {
+		return fmt.Errorf("%s:%d: contracts must be a map", f.Path, section.Line)
+	}
+	return c.applyNode(f.Path, section)
+}
+
+// applyCodeAuditLanes applies `code_audit.promote` (-> SeverityError) and
+// `code_audit.demote` (-> SeverityInfo) directly into the shared contract
+// config so `gofastr verify`, `gofastr verify --audit`, and `gofastr audit code`
+// agree on every rule's lane.
+func (c *Config) applyCodeAuditLanes(path string, sec *coreyaml.Node) error {
+	if sec.Kind != coreyaml.Map {
+		return nil
+	}
+	applyList := func(key string, sev Severity) error {
+		n, ok := sec.Map[key]
+		if !ok {
+			return nil
+		}
+		items, err := stringList(path, n)
+		if err != nil {
+			return err
+		}
+		for _, id := range items {
+			rule, ok := LookupRule(id)
+			if !ok {
+				return fmt.Errorf("%s:%d: code_audit.%s: unknown rule %q", path, n.Line, key, id)
+			}
+			c.ruleSeverity[rule.ID] = sev
+		}
+		return nil
+	}
+	if err := applyList("promote", SeverityError); err != nil {
+		return err
+	}
+	return applyList("demote", SeverityInfo)
 }
 
 func (c *Config) applyNode(path string, root *coreyaml.Node) error {

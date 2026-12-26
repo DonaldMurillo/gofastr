@@ -10,9 +10,9 @@ import (
 )
 
 func TestLoadingExitSurvivesSupersede(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	rig := newGapRig(t, `<template data-cui-loading="l:x" data-cui-after="0"><span>Loading</span></template>`, "", "")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	warmModule(t, ctx, rig)
 	rig.hold("/x3")
 	t.Cleanup(func() { rig.release("/x3") })
