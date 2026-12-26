@@ -613,6 +613,34 @@ func ciJobs(t *testing.T) map[string]ciJob {
 	return wf.Jobs
 }
 
+// actions/cache without a suffix restores, then saves in a post step.
+func (s ciStep) restoresCache() bool {
+	return strings.Contains(s.Uses, "actions/cache/restore@") || strings.Contains(s.Uses, "actions/cache@")
+}
+
+func (s ciStep) savesCache() bool {
+	return strings.Contains(s.Uses, "actions/cache/save@") || strings.Contains(s.Uses, "actions/cache@")
+}
+
+func checkGoCacheStep(t *testing.T, step ciStep, at, family string, afterSetup bool) {
+	t.Helper()
+	for _, key := range strings.Split(step.With["restore-keys"], "\n") {
+		key = strings.TrimSpace(key)
+		if key != "" && !strings.HasPrefix(key, "go-"+family+"-") {
+			t.Errorf("%s restores %s from %q, another family's entry", at, family, key)
+		}
+	}
+	if step.savesCache() && !strings.Contains(step.If, "github.ref == 'refs/heads/main'") {
+		t.Errorf("%s saves outside main; pull request entries evict main's from the 10 GB cache", at)
+	}
+	if step.restoresCache() && afterSetup {
+		t.Errorf("%s restores after Set up Go; tar fails on the toolchain setup-go already downloaded", at)
+	}
+	if !strings.Contains(step.With["path"], "~/.cache/gofastr-coverage") {
+		t.Errorf("%s leaves out the coverage manifests; replayed packages write none", at)
+	}
+}
+
 // The Go cache's path list is part of its cache version, so a restore step
 // whose list drifts from the saving step's never hits, and nothing fails:
 // the job just runs cold. Every step on a go-<family>- key (test, prep,
@@ -624,53 +652,35 @@ func ciJobs(t *testing.T) map[string]ciJob {
 func TestGoCachePathsMatch(t *testing.T) {
 	jobs := ciJobs(t)
 	family := regexp.MustCompile(`^go-([a-z]+)-\$\{\{ runner\.os \}\}-`)
-	var want, wantAt string
+	paths := map[string]string{}
 	saves, restores := map[string]int{}, map[string]int{}
-	for _, job := range slices.Sorted(maps.Keys(jobs)) {
+	for job, spec := range jobs {
 		setupGo := false
-		for _, step := range jobs[job].Steps {
-			if strings.Contains(step.Uses, "actions/setup-go@") {
-				setupGo = true
-			}
+		for _, step := range spec.Steps {
+			setupGo = setupGo || strings.Contains(step.Uses, "actions/setup-go@")
 			m := family.FindStringSubmatch(step.With["key"])
 			if m == nil {
 				continue
 			}
-			fam := m[1]
 			at := job + ": " + step.Name
-			// Each family restores from its own entries only.
-			for _, rk := range strings.Split(step.With["restore-keys"], "\n") {
-				if rk = strings.TrimSpace(rk); rk != "" && !strings.HasPrefix(rk, "go-"+fam+"-") {
-					t.Errorf("%s restores %s from %q, another family's entry", at, fam, rk)
-				}
+			checkGoCacheStep(t, step, at, m[1], setupGo)
+			paths[step.With["path"]] = at
+			if step.savesCache() {
+				saves[m[1]]++
 			}
-			// actions/cache (no suffix) restores, and saves in its post step.
-			plain := strings.Contains(step.Uses, "actions/cache@")
-			if plain || strings.Contains(step.Uses, "actions/cache/save@") {
-				saves[fam]++
-				if !strings.Contains(step.If, "github.ref == 'refs/heads/main'") {
-					t.Errorf("%s saves outside main; pull request entries evict main's from the 10 GB cache", at)
-				}
-			}
-			if plain || strings.Contains(step.Uses, "actions/cache/restore@") {
-				restores[fam]++
-				if setupGo {
-					t.Errorf("%s restores after Set up Go; tar fails on the toolchain setup-go already downloaded", at)
-				}
-			}
-			got := step.With["path"]
-			// One entry, so a half-failed pair of saves cannot match new
-			// test results with old coverage manifests.
-			if !strings.Contains(got, "~/.cache/gofastr-coverage") {
-				t.Errorf("%s leaves out the coverage manifests; replayed packages write none", at)
-			}
-			if want == "" {
-				want, wantAt = got, at
-			} else if got != want {
-				t.Errorf("%s lists cache paths\n%s\nbut %s lists\n%s", at, got, wantAt, want)
+			if step.restoresCache() {
+				restores[m[1]]++
 			}
 		}
 	}
+	if len(paths) != 1 {
+		t.Errorf("Go cache paths differ between jobs: %v", paths)
+	}
+	checkGoCacheCounts(t, restores, saves)
+}
+
+func checkGoCacheCounts(t *testing.T, restores, saves map[string]int) {
+	t.Helper()
 	for _, fam := range []string{"test", "prep", "lint", "race"} {
 		if restores[fam] == 0 || saves[fam] != 1 {
 			t.Errorf("want go-%s- cache restores and exactly one save, found %d restores and %d saves", fam, restores[fam], saves[fam])
@@ -687,32 +697,33 @@ func TestGoCachePathsMatch(t *testing.T) {
 // A second restore would overwrite it and can fail on read-only modules.
 func TestBrowserAndPrepCacheFallback(t *testing.T) {
 	jobs := ciJobs(t)
-	const suffix = "-${{ runner.os }}-"
+	const active = "steps.scope.outputs.run == 'true'"
 	const fallback = "steps.prep-cache.outputs.cache-matched-key == ''"
-	for _, job := range []string{"test-prep", "browser-e2e"} {
-		conditions := []string{"", fallback}
-		if job == "browser-e2e" {
-			const active = "steps.scope.outputs.run == 'true'"
-			conditions = []string{active, active + " && " + fallback}
+	checkCacheFallback(t, jobs["test-prep"], "", fallback)
+	checkCacheFallback(t, jobs["browser-e2e"], active, active+" && "+fallback)
+	for _, step := range jobs["browser-e2e"].Steps {
+		if step.savesCache() {
+			t.Error("only test-prep may save the shared cache")
 		}
-		var restores []ciStep
-		for _, step := range jobs[job].Steps {
-			if strings.Contains(step.Uses, "actions/cache/restore@") {
-				restores = append(restores, step)
-			}
-			if strings.Contains(step.Uses, "actions/cache/save@") && job == "browser-e2e" {
-				t.Error("only test-prep may save the shared cache")
-			}
+	}
+}
+
+func checkCacheFallback(t *testing.T, job ciJob, primary, fallback string) {
+	t.Helper()
+	var restores []ciStep
+	for _, step := range job.Steps {
+		if step.restoresCache() {
+			restores = append(restores, step)
 		}
-		if len(restores) != 2 || restores[0].ID != "prep-cache" {
-			t.Fatalf("%s must restore the prep cache first and fall back to the test cache", job)
-		}
-		for i, family := range []string{"go-prep", "go-test"} {
-			step := restores[i]
-			prefix := family + suffix
-			if step.If != conditions[i] || step.With["key"] != prefix+"${{ github.sha }}" || strings.TrimSpace(step.With["restore-keys"]) != prefix {
-				t.Errorf("%s restore %d: want %s under %q, got %v under %q", job, i, prefix, conditions[i], step.With, step.If)
-			}
+	}
+	if len(restores) != 2 || restores[0].ID != "prep-cache" {
+		t.Fatal("expected prep-cache followed by the test cache")
+	}
+	for i, condition := range []string{primary, fallback} {
+		step := restores[i]
+		prefix := []string{"go-prep-", "go-test-"}[i] + "${{ runner.os }}-"
+		if step.If != condition || step.With["key"] != prefix+"${{ github.sha }}" || strings.TrimSpace(step.With["restore-keys"]) != prefix {
+			t.Errorf("%s: want %s under %q, got %v under %q", step.Name, prefix, condition, step.With, step.If)
 		}
 	}
 }
@@ -726,46 +737,49 @@ func TestBrowserAndPrepCacheFallback(t *testing.T) {
 // before it would be aged afterwards and pruned though the run used it.
 func TestGoCacheIsPrunedBeforeSave(t *testing.T) {
 	jobs := ciJobs(t)
-	const script = "scripts/go-cache-prune.sh"
 	saving := 0
-	for _, job := range slices.Sorted(maps.Keys(jobs)) {
-		steps := jobs[job].Steps
+	for job, spec := range jobs {
 		restore, save := -1, -1
-		for i, step := range steps {
+		for i, step := range spec.Steps {
 			if !strings.HasPrefix(step.With["key"], "go-") {
 				continue
 			}
-			switch {
-			case strings.Contains(step.Uses, "actions/cache/restore@"):
+			if step.restoresCache() {
 				restore = i
-			case strings.Contains(step.Uses, "actions/cache/save@"):
+			}
+			if step.savesCache() {
 				save = i
 			}
 		}
-		if save < 0 {
-			continue
-		}
-		saving++
-		if restore < 0 || restore+1 >= len(steps) || save == 0 {
-			t.Errorf("%s saves a Go cache it does not restore in a step of its own", job)
-			continue
-		}
-		age, prune := steps[restore+1], steps[save-1]
-		if strings.TrimSpace(age.Run) != script+" age" {
-			t.Errorf("%s: the step after the cache restore runs %q, want %q", job, age.Run, script+" age")
-		}
-		if !strings.Contains(age.If, "github.ref == 'refs/heads/main'") {
-			t.Errorf("%s: the age step runs outside main, where nothing is saved", job)
-		}
-		if strings.TrimSpace(prune.Run) != script+" prune" {
-			t.Errorf("%s: the step before the cache save runs %q, want %q", job, prune.Run, script+" prune")
-		}
-		if prune.If != steps[save].If {
-			t.Errorf("%s: the prune step runs if %q, the save if %q; they must match", job, prune.If, steps[save].If)
+		if save >= 0 {
+			saving++
+			checkGoCachePruning(t, job, spec.Steps, restore, save)
 		}
 	}
 	if saving != 4 {
 		t.Errorf("found %d jobs saving a Go cache, want 4 (test, prep, lint, race); the parser or ci.yml changed shape", saving)
+	}
+}
+
+func checkGoCachePruning(t *testing.T, job string, steps []ciStep, restore, save int) {
+	t.Helper()
+	const script = "scripts/go-cache-prune.sh"
+	if restore < 0 || restore+1 >= len(steps) || save == 0 {
+		t.Errorf("%s saves a Go cache it does not restore in a step of its own", job)
+		return
+	}
+	age, prune := steps[restore+1], steps[save-1]
+	if strings.TrimSpace(age.Run) != script+" age" {
+		t.Errorf("%s: the step after the cache restore runs %q, want %q", job, age.Run, script+" age")
+	}
+	if !strings.Contains(age.If, "github.ref == 'refs/heads/main'") {
+		t.Errorf("%s: the age step runs outside main, where nothing is saved", job)
+	}
+	if strings.TrimSpace(prune.Run) != script+" prune" {
+		t.Errorf("%s: the step before the cache save runs %q, want %q", job, prune.Run, script+" prune")
+	}
+	if prune.If != steps[save].If {
+		t.Errorf("%s: the prune step runs if %q, the save if %q; they must match", job, prune.If, steps[save].If)
 	}
 }
 
