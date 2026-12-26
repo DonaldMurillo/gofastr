@@ -365,7 +365,7 @@ func (ds *UIHost) handleEmbedRuntimeJS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write([]byte(js))
-	if actions := ds.GetActionJS(); actions != "" {
+	if actions := ds.embedActionJS(); actions != "" {
 		_, _ = w.Write([]byte("\n"))
 		_, _ = w.Write([]byte(actions))
 	}
