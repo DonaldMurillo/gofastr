@@ -90,6 +90,7 @@ func analyzeDecodedImage(img image.Image, vw, vh int, scheme, primaryCSS string,
 		ChromeHueClusters:    countCircularHueClusters(acc.hueBins, acc.chromeChromaCount, acc.unmaskedTotal),
 	}
 	if acc.foldTotal > 0 {
+		out.HasFoldPixels = true
 		out.WhitespaceRatioAboveFold = float64(acc.wsFold) / float64(acc.foldTotal)
 	}
 	if acc.unmaskedTotal > 0 {

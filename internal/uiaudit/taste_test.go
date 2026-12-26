@@ -572,6 +572,41 @@ func TestPixelWhitespaceMasksMediaAndDeterministicTieBreak(t *testing.T) {
 	}
 }
 
+func TestFullyMaskedFoldSkipsWhitespaceScoring(t *testing.T) {
+	darkPNG := makeTestPNG(t, 400, 400, color.RGBA{10, 10, 12, 255}, func(img *image.RGBA) {
+		draw.Draw(img, image.Rect(0, 0, 400, 400), &image.Uniform{C: color.RGBA{255, 255, 255, 255}}, image.Point{}, draw.Src)
+	})
+	heroPx, err := AnalyzeScreenshotPixels(darkPNG, 400, 400, "dark", "", []TasteMediaMask{
+		{X: 0, Y: 0, Width: 400, Height: 400, Kind: "media"},
+	})
+	if err != nil {
+		t.Fatalf("AnalyzeScreenshotPixels full mask: %v", err)
+	}
+	if heroPx.HasFoldPixels {
+		t.Fatal("expected HasFoldPixels=false when media mask covers the entire fold")
+	}
+	vec := &TasteVector{}
+	applyPixelMetrics(vec, heroPx)
+	if !vec.FoldPixelsMasked {
+		t.Fatal("expected FoldPixelsMasked=true when no unmasked fold pixels exist")
+	}
+	profile, _ := BuiltinTasteProfile("default")
+	var signals []TasteSignal
+	add := func(metric, ruleID, selector string, measured float64, band string, penalty float64, summary, fix string) {
+		signals = append(signals, TasteSignal{Metric: metric, RuleID: ruleID, Measured: measured, Contribution: -penalty})
+	}
+	collectPixelTasteSignals(add, vec, profile, profile.Metrics.WhitespaceRatio.Min, profile.Metrics.WhitespaceRatio.Max, true, true)
+	for _, s := range signals {
+		if s.RuleID == "taste.cramped_canvas" || s.RuleID == "taste.sparse_empty_canvas" {
+			t.Fatalf("unexpected fold whitespace signal %s on fully masked fold", s.RuleID)
+		}
+	}
+	feats := ExtractTasteFeatures(vec)
+	if feats[8] != 0.48 {
+		t.Fatalf("expected neutral whitespace feature 0.48 on fully masked fold, got %.3f", feats[8])
+	}
+}
+
 func TestContactSheetAspectRatioAndCorruptTile(t *testing.T) {
 	tall := makeTestPNG(t, 390, 844, color.RGBA{255, 255, 255, 255}, nil)
 	src, _, err := image.Decode(bytes.NewReader(tall))
