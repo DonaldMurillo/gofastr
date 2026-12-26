@@ -1156,7 +1156,6 @@ func (a *App) wireEntityHooks() {
 // GroupEntity is App.Entity under g's prefix, MCP namespace and OpenAPI tag.
 // Panics on any misconfiguration.
 func (a *App) GroupEntity(g *routegroup.RouteGroup, name string, config entity.EntityConfig) *App {
-	a.wireEntityHooks()
 	if queued := a.pendingEndpoints[name]; len(queued) > 0 {
 		config.Endpoints = append(slices.Clip(config.Endpoints), queued...)
 	}
@@ -1186,6 +1185,7 @@ func (a *App) GroupEntity(g *routegroup.RouteGroup, name string, config entity.E
 	if err := a.serveEntity(e, config.Endpoints, s); err != nil {
 		panic("framework: " + err.Error())
 	}
+	a.wireEntityHooks()
 	a.claimQueuedEndpoints(name)
 	return a
 }
@@ -1642,7 +1642,6 @@ func (a *App) EntityEndpoints(name string, endpoints ...entity.Endpoint) *App {
 // TryEntity registers an entity, returning any misconfiguration as an error;
 // a rejected declaration leaves nothing registered.
 func (a *App) TryEntity(name string, config entity.EntityConfig) (err error) {
-	a.wireEntityHooks()
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("entity %q: %v", name, textsafe.Recovered(r))
@@ -1678,6 +1677,7 @@ func (a *App) TryEntity(name string, config entity.EntityConfig) (err error) {
 	if err := a.serveEntity(e, config.Endpoints, s); err != nil {
 		return err
 	}
+	a.wireEntityHooks()
 	a.claimQueuedEndpoints(name)
 	return nil
 }
@@ -1819,11 +1819,10 @@ func (a *App) RoutinesFS(fsys fs.FS, dir string) *App {
 // tables. A view that declares Columns is also a read-only entity with
 // read routes only. It panics on a misdeclared view.
 func (a *App) View(v migrate.View) *App {
-	a.wireEntityHooks()
-	a.migrationViews = append(a.migrationViews, v)
-
 	ent := v.ToEntity()
 	if ent == nil {
+		a.migrationViews = append(a.migrationViews, v)
+		a.migrateAndSeedFn = a.migrateAndSeed
 		return a
 	}
 	if err := ent.CheckRecordKey(); err != nil {
@@ -1835,6 +1834,8 @@ func (a *App) View(v migrate.View) *App {
 	if err := a.register(ent); err != nil {
 		panic(fmt.Sprintf("framework: failed to register view %q: %v", v.Name, err))
 	}
+	a.migrationViews = append(a.migrationViews, v)
+	a.wireEntityHooks()
 	if a.DB != nil {
 		ch := a.wireCrudHandler(ent)
 		ch.BasePath = a.apiPrefix()

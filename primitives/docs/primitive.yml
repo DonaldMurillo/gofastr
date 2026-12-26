@@ -4,6 +4,7 @@ code:
   - framework/docs/docs.go
   - framework/docs/content.tar.gz
   - framework/docs/content_archive_test.go
+  - framework/docs/content/*.md
 docs:
   - framework/docs/content/cli.md
 on_change:

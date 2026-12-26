@@ -172,22 +172,44 @@ func TestSplicedColourFallbackIsQuiet(t *testing.T) {
 }
 
 func TestFallbackDriftInDesignSystemStylesheetIsReported(t *testing.T) {
-	ds := designFixture(t, "framework/ui/styles/card.css",
-		"/* .a { padding: var(--spacing-md, 12px); } */\n"+
-			".card { padding: var(--spacing-md, 12px); }\n"+
-			"[data-color-scheme=\"dark\"] .card { color: var(--color-danger, #F87171); }\n"+
-			"@media (prefers-color-scheme: dark) {\n"+
-			"  .card::after { content: \"}\"; }\n"+
-			"  .card { color: var(--color-danger, #B91C1C); }\n"+
-			"}\n")
-	found := countRule(t, ds, contracts.RuleFallbackDrift)
-	if len(found) != 2 {
-		t.Fatalf("want 2 GOFASTR1808 (spacing drift on line 2 and light fallback in dark block on line 6), got %d: %v", len(found), found)
-	}
-	if found[0].Line != 2 || !strings.Contains(found[0].Message, "--spacing-md") {
-		t.Errorf("first finding = %+v, want line 2 naming --spacing-md", found[0])
-	}
-	if found[1].Line != 6 || !strings.Contains(found[1].Message, "#F87171") {
-		t.Errorf("second finding = %+v, want line 6 naming #F87171", found[1])
-	}
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFallbackDrift,
+		rel:    "framework/ui/styles/card.css",
+		css: "/* .a { padding: var(--spacing-md, 12px); } */\n" +
+			".card { padding: var(--spacing-md, 12px); }\n" +
+			"[data-color-scheme=\"dark\"] .card { color: var(--color-danger, #F87171); }\n" +
+			"@media (prefers-color-scheme: dark) {\n" +
+			"  .card::after { content: \"}\"; }\n" +
+			"  .card { color: var(--color-danger, #B91C1C); }\n" +
+			"}\n",
+		want: []stylesheetFindingExpect{
+			{line: 2, sub: "--spacing-md"},
+			{line: 6, sub: "#F87171"},
+		},
+	})
+}
+
+func TestFallbackDriftStylesheetMultilineDarkPreludeAndDeclStrings(t *testing.T) {
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFallbackDrift,
+		rel:    "framework/ui/styles/dark.css",
+		css: "@media (prefers-color-scheme: dark)\n" +
+			"{\n" +
+			"  .card { color: var(--color-danger, #F87171); }\n" +
+			"}\n" +
+			"@media (prefers-color-scheme: dark) { .same { color: var(--color-danger, #F87171); } }\n" +
+			"[data-theme=\"dark\"] .sel { color: var(--color-danger, #F87171); }\n" +
+			".note::after { content: \"data-theme=dark\"; } .light {\n" +
+			"  color: var(--color-danger, #B91C1C);\n" +
+			"}\n",
+	})
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFallbackDrift,
+		rel:    "framework/ui/styles/dark_bad.css",
+		css: "@media (prefers-color-scheme: dark)\n" +
+			"{\n" +
+			"  .card { color: var(--color-danger, #B91C1C); }\n" +
+			"}\n",
+		want: []stylesheetFindingExpect{{line: 3, sub: "#F87171"}},
+	})
 }

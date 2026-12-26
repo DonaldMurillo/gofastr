@@ -3,37 +3,46 @@ package buildcmd
 import (
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 )
 
-func TestMergeBuildLDFlagsPreservesGoFlags(t *testing.T) {
+func TestBuildLDFlagArgsPreservesGoFlagsAndPatterns(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		goflags string
 		extra   string
-		want    string
+		want    []string
 	}{
-		{"default", "", "", "-s -w"},
-		{"other goflags only", "-mod=mod -tags=fts5", "", "-s -w"},
-		{"unquoted ldflags", "-mod=mod -ldflags=-X=main.ver=1.0", "", "-s -w -X=main.ver=1.0"},
-		{"double-dash ldflags", "--ldflags=-X=main.ver=1.0", "", "-s -w -X=main.ver=1.0"},
-		{"double-quoted whole field", `"-ldflags=-X main.ver=1.0 -X main.env=prod"`, "", "-s -w -X main.ver=1.0 -X main.env=prod"},
-		{"single-quoted whole field", `'-ldflags=-X main.ver=1.0'`, "", "-s -w -X main.ver=1.0"},
-		{"quoted value after equals", `-ldflags="-X main.ver=1.0"`, "", "-s -w -X main.ver=1.0"},
-		{"single-quoted value after equals", `-ldflags='-X main.ver=1.0'`, "", "-s -w -X main.ver=1.0"},
-		{"embedded apostrophe in unquoted value", `-ldflags=-X=main.who=O'Reilly -mod=mod`, "", "-s -w -X=main.who=O'Reilly"},
-		{"inner quotes preserved", `"-ldflags=-X 'main.msg=hello world'"`, "", "-s -w -X 'main.msg=hello world'"},
-		{"last goflags ldflags wins", `-ldflags=-X=main.ver=old -ldflags=-X=main.ver=new`, "", "-s -w -X=main.ver=new"},
-		{"empty goflags ldflags", `-ldflags=`, "", "-s -w"},
-		{"extra cli ldflags only", "", "-X main.commit=abc", "-s -w -X main.commit=abc"},
-		{"goflags and extra cli ldflags merged in order", `"-ldflags=-X main.ver=1.0"`, "-X main.commit=abc", "-s -w -X main.ver=1.0 -X main.commit=abc"},
+		{"default", "", "", []string{"-ldflags=-s -w"}},
+		{"other goflags only", "-mod=mod -tags=fts5", "", []string{"-ldflags=-s -w"}},
+		{"unquoted ldflags", "-mod=mod -ldflags=-X=main.ver=1.0", "", []string{"-ldflags=-s -w -X=main.ver=1.0"}},
+		{"double-dash ldflags", "--ldflags=-X=main.ver=1.0", "", []string{"-ldflags=-s -w -X=main.ver=1.0"}},
+		{"double-quoted whole field", `"-ldflags=-X main.ver=1.0 -X main.env=prod"`, "", []string{"-ldflags=-s -w -X main.ver=1.0 -X main.env=prod"}},
+		{"single-quoted whole field", `'-ldflags=-X main.ver=1.0'`, "", []string{"-ldflags=-s -w -X main.ver=1.0"}},
+		{"quoted value after equals", `-ldflags="-X main.ver=1.0"`, "", []string{"-ldflags=-s -w -X main.ver=1.0"}},
+		{"single-quoted value after equals", `-ldflags='-X main.ver=1.0'`, "", []string{"-ldflags=-s -w -X main.ver=1.0"}},
+		{"embedded apostrophe in unquoted value", `-ldflags=-X=main.who=O'Reilly -mod=mod`, "", []string{"-ldflags=-s -w -X=main.who=O'Reilly"}},
+		{"inner quotes preserved", `"-ldflags=-X 'main.msg=hello world'"`, "", []string{"-ldflags=-s -w -X 'main.msg=hello world'"}},
+		{"last goflags ldflags wins", `-ldflags=-X=main.ver=old -ldflags=-X=main.ver=new`, "", []string{"-ldflags=-s -w -X=main.ver=new"}},
+		{"empty goflags ldflags", `-ldflags=`, "", []string{"-ldflags=-s -w"}},
+		{"extra cli ldflags only", "", "-X main.commit=abc", []string{"-ldflags=-s -w -X main.commit=abc"}},
+		{"goflags and extra cli ldflags merged in order", `"-ldflags=-X main.ver=1.0"`, "-X main.commit=abc", []string{"-ldflags=-s -w -X main.ver=1.0 -X main.commit=abc"}},
+		{"all pattern in goflags", `-ldflags=all=-X=main.version=1.0`, "", []string{"-ldflags=all=-s -w -X=main.version=1.0"}},
+		{"all pattern with cli extra", `"-ldflags=all=-X main.version=1.0"`, "-X main.commit=abc", []string{"-ldflags=all=-s -w -X main.version=1.0 -X main.commit=abc"}},
+		{"package pattern in goflags", `-ldflags=example.com/pkg=-X=main.version=1.0`, "", []string{"-ldflags=-s -w", "-ldflags=example.com/pkg=-s -w -X=main.version=1.0"}},
+		{"package pattern with cli extra", `-ldflags=example.com/pkg=-X=main.version=1.0`, "-X main.commit=abc", []string{"-ldflags=-s -w -X main.commit=abc", "-ldflags=example.com/pkg=-s -w -X=main.version=1.0 -X main.commit=abc"}},
+		{"multiple patterns preserve order", `"-ldflags=all=-X main.a=1" "-ldflags=example.com/pkg=-X main.b=2"`, "", []string{"-ldflags=all=-s -w -X main.a=1", "-ldflags=example.com/pkg=-s -w -X main.b=2"}},
+		{"pattern qualified cli extra", "", `all=-X main.commit=abc`, []string{"-ldflags=all=-s -w -X main.commit=abc"}},
+		{"package pattern cli extra", "", `example.com/pkg=-X main.commit=abc`, []string{"-ldflags=-s -w", "-ldflags=example.com/pkg=-s -w -X main.commit=abc"}},
+		{"matching pattern cli extra merges", `-ldflags=all=-X=main.ver=1.0`, `all=-X main.commit=abc`, []string{"-ldflags=all=-s -w -X=main.ver=1.0 -X main.commit=abc"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := mergeBuildLDFlags(tc.goflags, tc.extra); got != tc.want {
-				t.Errorf("mergeBuildLDFlags(%q, %q) = %q, want %q", tc.goflags, tc.extra, got, tc.want)
+			if got := buildLDFlagArgs(tc.goflags, tc.extra); !slices.Equal(got, tc.want) {
+				t.Errorf("buildLDFlagArgs(%q, %q) = %q, want %q", tc.goflags, tc.extra, got, tc.want)
 			}
 		})
 	}
@@ -61,20 +70,36 @@ func TestRunBuildPreservesGoFlagsLDFlags(t *testing.T) {
 	clitest.WriteFileAll(t, filepath.Join(dir, "main.go"),
 		"package main\n\nimport \"fmt\"\n\nvar version = \"dev\"\nvar commit = \"none\"\n\nfunc main() { fmt.Printf(\"%s:%s\", version, commit) }\n")
 	clitest.CovT_chdir(t, dir)
-	t.Setenv("GOFLAGS", `"-ldflags=-X main.version=2.3.4"`)
 
-	output := clitest.TestExecutablePath(filepath.Join(dir, "app"))
-	code := clitest.CovT_capExit(t, func() {
-		RunBuild([]string{"--no-generate", "--no-a11y", "--no-embed-check", "--no-contracts", "--ldflags=-X main.commit=deadbeef", "-o=" + output})
-	})
-	if code != -1 {
-		t.Fatalf("RunBuild exited %d", code)
-	}
-	out, err := exec.Command(output).Output()
-	if err != nil {
-		t.Fatalf("run built binary: %v", err)
-	}
-	if string(out) != "2.3.4:deadbeef" {
-		t.Fatalf("binary output = %q, want 2.3.4:deadbeef", out)
+	for _, tc := range []struct {
+		name    string
+		goflags string
+		extra   string
+		want    string
+	}{
+		{"unscoped", `"-ldflags=-X main.version=2.3.4"`, "-X main.commit=deadbeef", "2.3.4:deadbeef"},
+		{"all pattern", `-ldflags=all=-X=main.version=3.4.5`, "-X main.commit=cafe", "3.4.5:cafe"},
+		{"matching pkg pattern", `-ldflags=ldflagstest=-X=main.version=4.5.6`, "", "4.5.6:none"},
+		{"other pkg pattern", `-ldflags=example.com/other=-X=main.version=9.9.9`, "-X main.commit=abcd", "dev:abcd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOFLAGS", tc.goflags)
+			output := clitest.TestExecutablePath(filepath.Join(t.TempDir(), "app"))
+			args := []string{"--no-generate", "--no-a11y", "--no-embed-check", "--no-contracts", "-o=" + output}
+			if tc.extra != "" {
+				args = append(args, "--ldflags="+tc.extra)
+			}
+			code := clitest.CovT_capExit(t, func() { RunBuild(args) })
+			if code != -1 {
+				t.Fatalf("RunBuild exited %d", code)
+			}
+			out, err := exec.Command(output).Output()
+			if err != nil {
+				t.Fatalf("run built binary: %v", err)
+			}
+			if string(out) != tc.want {
+				t.Fatalf("binary output = %q, want %q", out, tc.want)
+			}
+		})
 	}
 }

@@ -499,4 +499,29 @@ func TestRegisteredBehaviorSources_TarNegativeCases(t *testing.T) {
 			t.Fatal("MustString naming a directory returned no error")
 		}
 	})
+
+	t.Run("intervening decl breaks blank-separated embed", func(t *testing.T) {
+		root, write := scratchTree(t)
+		write("a/archive.go", "package a\n\nimport _ \"embed\"\n\n//go:embed behaviors.tar.gz\n\nfunc nope() {}\nvar archiveGZ []byte\n")
+		write("a/beh.go", behSrc)
+		write("a/beh.js", "(function () {})();\n")
+		if _, err := RegisteredBehaviorSources(root); err == nil {
+			t.Fatal("directive separated by an intervening decl returned no error")
+		}
+	})
+
+	t.Run("blank line between directive and var is accepted", func(t *testing.T) {
+		root, write := scratchTree(t)
+		write("a/archive.go", "package a\n\nimport _ \"embed\"\n\n//go:embed behaviors.tar.gz\n\nvar archiveGZ []byte\n")
+		write("a/beh.go", behSrc)
+		write("a/beh.js", "(function () { 'use strict'; })();\n")
+		files, err := RegisteredBehaviorSources(root)
+		if err != nil {
+			t.Fatalf("blank-separated //go:embed rejected: %v", err)
+		}
+		got := relSet(t, root, files)
+		if len(got) != 1 || !got["a/beh.js"] {
+			t.Fatalf("found %v, want only a/beh.js", files)
+		}
+	})
 }

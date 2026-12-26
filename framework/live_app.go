@@ -84,17 +84,40 @@ func (a *App) buildLive() {
 	var s changesink.Sink = h
 	a.live.sink.Store(&s)
 	if a.fanout != nil {
-		stop, err := h.SetFanout(a.fanout)
-		if err != nil {
-			panic("framework: WithFanout: wiring live data: " + err.Error())
-		}
-		if err := a.lc.PrependDrainer(stopHookDrainer(func() error {
-			stop()
-			return nil
-		})); err != nil {
-			stop()
-		}
+		a.attachLiveFanout(h)
 	}
+}
+
+func (a *App) attachLiveFanout(h *livehub.Hub) {
+	var (
+		mu      sync.Mutex
+		stopFn  func()
+		stopped bool
+	)
+	if err := a.lc.PrependDrainer(stopHookDrainer(func() error {
+		mu.Lock()
+		stopped = true
+		fn := stopFn
+		mu.Unlock()
+		if fn != nil {
+			fn()
+		}
+		return nil
+	})); err != nil {
+		return
+	}
+	stop, err := h.SetFanout(a.fanout)
+	if err != nil {
+		panic("framework: WithFanout: wiring live data: " + err.Error())
+	}
+	mu.Lock()
+	if stopped {
+		mu.Unlock()
+		stop()
+		return
+	}
+	stopFn = stop
+	mu.Unlock()
 }
 
 func (a *App) activateLive() {
