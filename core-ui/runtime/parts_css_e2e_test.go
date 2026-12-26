@@ -16,7 +16,7 @@ import (
 // its page commits joins that commit styled. Waiting on the page's own
 // markup alone flushed the buffered part unstyled.
 func TestEarlyPartWaitsForSheet(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	sheets := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(700 * time.Millisecond)
 		w.Header().Set("Content-Type", "text/css")
@@ -30,7 +30,7 @@ func TestEarlyPartWaitsForSheet(t *testing.T) {
 	})
 	pageGate := s.gatePage(t, "/a")
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),

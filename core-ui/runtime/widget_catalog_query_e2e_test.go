@@ -18,7 +18,7 @@ import (
 // and the catalog's ?page= used to send it whole, so the server matched
 // "/b?x=1" against the widget's routes and left it out.
 func TestNavCatalogDropsTheQuery(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestNavCatalogDropsTheQuery(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var synced string
 	var inCatalog bool
 	if err := chromedp.Do(ctx,

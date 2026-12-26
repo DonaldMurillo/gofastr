@@ -22,7 +22,7 @@ import (
 // currentPath is /b. The user is stranded on A's content; clicking the B
 // link again no-ops because fullPath === currentPath.
 func TestNav_RejectsStaleResponseRace(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestNav_RejectsStaleResponseRace(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var marker, urlBar string
 	if err := chromedp.Do(ctx,

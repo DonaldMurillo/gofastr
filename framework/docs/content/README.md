@@ -64,6 +64,7 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 
 ## Auth, security & operations
 
+- [Agent permissions](agent-permissions.md) covers company policy, owner consent and the optional admin screens.
 - [Authentication](auth.md): sessions, login, OAuth, magic links, 2FA, passkeys, and password resets.
 - [Access control](access-control.md): roles, wildcard scopes, permissions, and custom policies.
 - [Security defaults](security.md): CSP, CSRF, CORS, headers, and safe defaults.

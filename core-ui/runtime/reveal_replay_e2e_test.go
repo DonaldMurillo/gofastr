@@ -17,6 +17,7 @@ import (
 // scrolled to. The observed flag used to live in an attribute, which the
 // copy carried, so the replayed section stayed invisible.
 func TestRevealReplayedSectionReveals(t *testing.T) {
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +51,7 @@ func TestRevealReplayedSectionReveals(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),

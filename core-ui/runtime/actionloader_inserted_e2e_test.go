@@ -19,7 +19,7 @@ import (
 // for again the next time the component appears, and an id that names a
 // prototype member (constructor) is never treated as a manifest entry.
 func TestActionLoaderLoadsInsertedComponentScript(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ func TestActionLoaderLoadsInsertedComponentScript(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	insert := `document.getElementById('host').innerHTML = '<div data-component="constructor"></div><div data-component="late-comp"><i data-action-mount="fill"></i><span class="out">idle</span></div>'; 0`
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.Poll[chromedp.Void](`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.actionloader)`),

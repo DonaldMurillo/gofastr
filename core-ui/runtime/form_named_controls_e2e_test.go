@@ -35,11 +35,11 @@ func namedControlPage(form, body string, hold bool) string {
 // its errors called the control, threw, and the catch reported the
 // saved form failed: [true, false].
 func TestNamedControlKeepsPlainFormClean(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := namedControlPage(`<form id="f" action="/rpc/save" method="POST" data-cui-spa>`,
 		`<input type="hidden" name="querySelector" value="x">`, false)
 	srv := formErrorsServer(t, page, func(int32) (int, string) { return 200, `{"ok":true}` })
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var results string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
@@ -62,13 +62,13 @@ func TestNamedControlKeepsPlainFormClean(t *testing.T) {
 // read the control (truthy), so the detached form's 422 replaced the
 // signal.
 func TestNamedControlDetachedFormRefusal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-signal="save-result">`,
 		`<input type="hidden" name="isConnected" value="x">`, true)
 	srv := formErrorsServer(t, page, func(int32) (int, string) {
 		return 422, `{"error":"validation failed","fields":{"email":["is taken"]}}`
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var signal string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
@@ -91,12 +91,12 @@ func TestNamedControlDetachedFormRefusal(t *testing.T) {
 // not announced. Before the fix the queue kept the detached form and the
 // live region read its errors.
 func TestRemovedFormIsNotAnnounced(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">`, ``, false)
 	srv := formErrorsServer(t, page, func(int32) (int, string) {
 		return 422, `{"error":"validation failed","fields":{"email":["is taken"]}}`
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var region string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
@@ -126,12 +126,12 @@ func TestRemovedFormIsNotAnnounced(t *testing.T) {
 // reset called the controls: the dispatch threw, the form stayed busy
 // and later saves never went out.
 func TestNamedControlsLetTheFormFinish(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-reset>`,
 		`<input type="hidden" name="setAttribute" value="x"><input type="hidden" name="removeAttribute" value="x"><button type="button" name="reset">Reset</button>`, false)
 	var hits atomic.Int32
 	srv := formErrorsServer(t, page, func(n int32) (int, string) { hits.Store(n); return 200, `{"ok":true}` })
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var results, email string
 	var busy bool
 	if err := chromedp.Do(ctx,
@@ -161,11 +161,11 @@ func TestNamedControlsLetTheFormFinish(t *testing.T) {
 // can land after the first one's answer emptied the form. It sends nothing;
 // a later press, or one after typing, does.
 func TestSecondPressAfterAResetSendsNothing(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-reset>`, ``, false)
 	var hits atomic.Int32
 	srv := formErrorsServer(t, page, func(n int32) (int, string) { hits.Store(n); return 200, `{"ok":true}` })
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`save`)),

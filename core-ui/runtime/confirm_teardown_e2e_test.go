@@ -9,7 +9,7 @@ import (
 
 // Each close path is checked inside the task that closed the confirm.
 func TestConfirmTeardownRunsInTheClosingTask(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <button id="b">b</button>
 `+confirmTemplate+`
@@ -37,7 +37,7 @@ func TestConfirmTeardownRunsInTheClosingTask(t *testing.T) {
 		{"cancel", `d.querySelector('[data-cui-confirm-part="cancel"]').click()`, false},
 		{"requestClose", `d.requestClose ? d.requestClose() : d.close()`, false},
 	}
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	for _, c := range cases {
 		var got map[string]any
 		if err := chromedp.Do(ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`b`)), chromedptest.EvalInto(probe(c.close), &got, chromedp.EvalAwaitPromise)); err != nil {

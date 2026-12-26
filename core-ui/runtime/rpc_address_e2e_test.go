@@ -17,7 +17,7 @@ import (
 // set, for code that reads both. Past its limit Chrome ignores a
 // write without an error, and Safari throws. The browser of a test has no limit.
 func TestRPCAddressFollowsWhatThePageShows(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := `<!doctype html><html><head><title>rpc address</title></head><body>
 <p id="is" data-cui-signal="is">one</p>
 <button id="go" data-cui-rpc="/api/two" data-cui-rpc-signal="is">Go</button>
@@ -43,7 +43,7 @@ func TestRPCAddressFollowsWhatThePageShows(t *testing.T) {
 		"half an answer": {``, "cut", "Request failed (?) — Network error: please try again / Cut off."},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			var got string
 			const shows = `[document.getElementById('is').textContent, location.pathname + location.search, ...(window.__set ? [window.__set] : []), ...[...document.querySelectorAll('[data-hui-toast-id]')].map((el) => el.querySelector('[data-hui-toast-title]')?.textContent ?? el.textContent)].join(' ')`
 			if err := chromedp.Do(ctx,
@@ -87,7 +87,7 @@ const held = `
 // way to another page, or has opened or closed a pane, leaves the address to what
 // they see then.
 func TestRPCAddressStaysWithTheReader(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	site := startInterceptStackServer(t)
 	const escape = `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`
 	const leave = `window.__gofastr.navigate('/slow-page')`
@@ -104,7 +104,7 @@ func TestRPCAddressStaysWithTheReader(t *testing.T) {
 		"an open pane":                  {"to-a", ``, `document.getElementById('to-a').click()`, `!!document.getElementById('a-sort')`, "/rec/a"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			chromedptest.MustDo(t, ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID("ready")))
 			switch tc.beside {
 			case "a-sort":
@@ -180,7 +180,7 @@ const sent = `
 // that of the page or the pane its control is in, whatever happened meanwhile and
 // whenever the request went out, and leaves that of another alone.
 func TestRPCAddressIsOfThePaneTheControlIsIn(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	site := ownedModalSite(t, "back", false, "")
 	for name, tc := range map[string]struct{ run, want string }{
 		"two controls of a pane": {`await open(); await press('a-sort', 'one'); await press('a-sort', 'two'); await answer('one'); const first = at(); await answer('two'); return first + ' ' + at();`,
@@ -251,7 +251,7 @@ func TestRPCAddressIsOfThePaneTheControlIsIn(t *testing.T) {
 			"/plain /list?at=two1"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			var got string
 			chromedptest.MustDo(t, ctx, chromedp.Navigate(site.URL+"/list"), chromedp.WaitVisible(chromedp.ID("ready")),
 				chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('rpc').then(async () => {`+sent+tc.run+`}).then((v) => { window.got = v; }, (e) => { window.got = String(e); })`),
@@ -266,7 +266,7 @@ func TestRPCAddressIsOfThePaneTheControlIsIn(t *testing.T) {
 // TestRPCInAnEmbedWritesNoAddress: an embed has no router, also when it loads the
 // module for view transitions, and what an answer does there is all the same.
 func TestRPCInAnEmbedWritesNoAddress(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	embedJS, err := EmbedJS()
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +291,7 @@ func TestRPCInAnEmbedWritesNoAddress(t *testing.T) {
 			})
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			var got string
 			chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("go")))
 			if mark != "" && !interceptWait(ctx, `!!window.__gofastr.loadedModules?.transition`) {

@@ -13,7 +13,7 @@ import (
 )
 
 func TestNoCacheRouteAlwaysRefetches(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func TestNoCacheRouteAlwaysRefetches(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/overview?window=24h"),
 		chromedp.Poll[chromedp.Void](`window.__gofastr && typeof window.__gofastr.navigate === 'function'`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
@@ -78,12 +78,12 @@ func TestNoCacheRouteAlwaysRefetches(t *testing.T) {
 }
 
 func TestPollSwapEvictsScreenCache(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	runPollSwapEvictionTest(t, "", "", `<script type="application/json" id="gofastr-routes">[{"path":"/live"},{"path":"/other"}]</script>`)
 }
 
 func TestPollSwapEvictsLocalizedScreenCache(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	runPollSwapEvictionTest(t, "/es", ` lang="es"`, `<script type="application/json" id="gofastr-routes">[{"path":"/live"},{"path":"/other"}]</script><script type="application/json" id="gofastr-locales">{"default":"en","prefixes":["es"],"base":""}</script>`)
 }
 
@@ -136,7 +136,7 @@ func runPollSwapEvictionTest(t *testing.T, prefix, htmlLang, routesJSON string) 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+prefix+"/live"),
 		waitText("#v", "live-1"),
@@ -152,7 +152,7 @@ func runPollSwapEvictionTest(t *testing.T, prefix, htmlLang, routesJSON string) 
 }
 
 func TestEnvelopeNoCacheRouteAlwaysRefetches(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +201,7 @@ func TestEnvelopeNoCacheRouteAlwaysRefetches(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/overview?window=24h"),
 		chromedp.Poll[chromedp.Void](`window.__gofastr && typeof window.__gofastr.navigate === 'function'`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
@@ -219,7 +219,7 @@ func TestEnvelopeNoCacheRouteAlwaysRefetches(t *testing.T) {
 }
 
 func TestPreloadSkipsNoCacheRoute(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +263,7 @@ func TestPreloadSkipsNoCacheRoute(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.preload`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
@@ -286,7 +286,7 @@ func TestPreloadSkipsNoCacheRoute(t *testing.T) {
 }
 
 func TestLayoutOwnedPollEvictsActiveRoute(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -332,7 +332,7 @@ func TestLayoutOwnedPollEvictsActiveRoute(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
 		waitText("#v", "a-1"),
@@ -383,7 +383,7 @@ func registerPollListMux(t *testing.T, mux *http.ServeMux, routesJSON, extraLink
 }
 
 func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/list"},{"path":"/items/1","intercept":{"from":"/list","as":"drawer"}},{"path":"/other"}]</script>`
 	mux := http.NewServeMux()
 	registerPollListMux(t, mux, routesJSON, `<a id="open-drawer" href="/items/1">open</a><a id="to-other" href="/other">other</a>`)
@@ -401,7 +401,7 @@ func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/list"),
 		waitText("#v", "list-1"),
@@ -422,7 +422,7 @@ func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
 }
 
 func TestHeatmapForeignObjectAnchorNavigatesClientSide(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -451,7 +451,7 @@ func TestHeatmapForeignObjectAnchorNavigatesClientSide(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second), chromedptest.Reusable())
 	var stayed int
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
@@ -472,7 +472,7 @@ func TestHeatmapForeignObjectAnchorNavigatesClientSide(t *testing.T) {
 }
 
 func TestPollSwapEvictsNavBaseDuringInFlightNavigation(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	slowStarted := make(chan struct{}, 1)
 	releaseSlow := make(chan struct{})
 	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/list"},{"path":"/slow"}]</script>`
@@ -499,7 +499,7 @@ func TestPollSwapEvictsNavBaseDuringInFlightNavigation(t *testing.T) {
 		srv.Close()
 	})
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/list"),
 		waitText("#v", "list-1"),

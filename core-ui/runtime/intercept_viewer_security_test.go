@@ -12,6 +12,7 @@ import (
 // An overlay answer names the viewer it was rendered for. One that a newer
 // move overtook may be for the viewer before, so the page keeps its own.
 func TestInterceptLateAnswerNamesNoViewer(t *testing.T) {
+	chromedptest.Parallel(t)
 	for name, late := range map[string]string{
 		"a navigation": `window.__gofastr.navigate('/other')`,
 		"another pane": `document.getElementById('pg-2').click()`,
@@ -26,7 +27,7 @@ func TestInterceptLateAnswerNamesNoViewer(t *testing.T) {
 				}
 				site.ServeHTTP(w, r)
 			})
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			chromedptest.MustDo(t, ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`)),
 				chromedp.Evaluate[chromedp.Void](`document.head.appendChild(Object.assign(document.createElement('meta'), {name: 'gofastr-sse', content: '/__gofastr/sse?session=s&tab=bob'}))`))
 			stackStep(t, ctx, 0)

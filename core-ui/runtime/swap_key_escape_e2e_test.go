@@ -17,7 +17,7 @@ import (
 // swaps below the kept layer instead of missing the slot and reloading
 // the whole document.
 func TestSwapKeyDecodesNonASCII(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestSwapKeyDecodesNonASCII(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var kept bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/p/a"),

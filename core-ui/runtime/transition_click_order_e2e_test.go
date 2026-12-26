@@ -16,6 +16,7 @@ import (
 
 // Two quick clicks during a view transition end on the page clicked last.
 func TestHeldClickNeverLandsAfterALaterClick(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := heldClickServer(t)
 
 	cases := []struct {
@@ -103,7 +104,7 @@ func heldClickServer(t *testing.T) *httptest.Server {
 // between, releases the transition and checks the page lands on
 // wantPath showing wantText.
 func heldClickOrder(t *testing.T, srv *httptest.Server, between, wantPath, wantText string) {
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.transition)`) {
 		t.Fatal("the transition module never loaded on a page with a [data-cui-vt] cell")
@@ -142,10 +143,11 @@ func heldClickOrder(t *testing.T, srv *httptest.Server, between, wantPath, wantT
 // difference. Enter on the same link paints the ring, which shows the
 // probe can see one.
 func TestHeldClickKeepsPointerModality(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := heldClickServer(t)
 
 	t.Run("held pointer click lands without a ring", func(t *testing.T) {
-		ctx := chromedptest.Context(t)
+		ctx := chromedptest.Context(t, chromedptest.Reusable())
 		chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
 		if !pollTrue(ctx, `!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.transition)`) {
 			t.Fatal("the transition module never loaded on a page with a [data-cui-vt] cell")
@@ -180,7 +182,7 @@ func TestHeldClickKeepsPointerModality(t *testing.T) {
 	})
 
 	t.Run("Enter paints the ring", func(t *testing.T) {
-		ctx := chromedptest.Context(t)
+		ctx := chromedptest.Context(t, chromedptest.Reusable())
 		chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
 		if !pollTrue(ctx, `!!(window.__gofastr && window.__gofastr.navigate)`) {
 			t.Fatal("the runtime never booted")

@@ -22,7 +22,7 @@ import (
 // control is an input: a <button> with no value is busy-guarded, which
 // would hide a second dispatch of the same click.
 func TestSSRWidgetRPCWorksBeforeMount(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestSSRWidgetRPCWorksBeforeMount(t *testing.T) {
 		}
 	})
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`act`)),

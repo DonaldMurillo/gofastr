@@ -17,9 +17,9 @@ import (
 // stayed. Script, comment and title text is skipped now (the fixture
 // carries a "<style>" in each); the body is left as it came.
 func TestParseDocSkipsHeadScriptText(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base, _, _, _ := startStaticModeServer(t, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	type parsed struct {
 		CSRF       bool   `json:"csrf"`
 		PageMeta   bool   `json:"pageMeta"`
