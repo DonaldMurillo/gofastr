@@ -283,7 +283,7 @@ srv.RegisterResourceTemplate("help://docs/{topic}", "Internal doc by topic", "te
 srv.SetGate(auth.MCPUser())
 ```
 
-Prefer `WithToolGate` over `mcp.Gated(gate, handler)`—`Gated` only runs at `tools/call` and leaves the tool visible in `tools/list`. When wrapping an already-gated `ToolHandler`, use `mcp.Decorate(h, wrap)` so gates stay outermost before argument validation. Inside a gate, call `mcp.IsListingCheck(ctx)` to detect explicit listing checks (`tools/list`, `ListToolsFor`, `resources/list`, `resources/templates/list`, `prompts/list`) and `mcp.IsNotificationCheck(ctx)` to detect SSE notification fanout checks (`list_changed`, `updated`), both returning `false` on direct invocations (`tools/call`, `resources/read`, `prompts/get`).
+Prefer `WithToolGate` as the idiomatic registration option for gating tools; `mcp.Gated(gate, handler)` is also composed into the tool's listing gate at registration, so refused callers cannot see `Gated` tools in `tools/list`, `ListToolsFor`, or `list_changed` notifications either (bare inline auth checks written inside a raw handler body still run only at `tools/call` and leave the tool listed). When wrapping an already-gated `ToolHandler`, use `mcp.Decorate(h, wrap)` so gates stay outermost before argument validation. Inside a gate, call `mcp.IsListingCheck(ctx)` to detect explicit listing checks (`tools/list`, `ListToolsFor`, `resources/list`, `resources/templates/list`, `prompts/list`) and `mcp.IsNotificationCheck(ctx)` to detect SSE notification fanout checks (`list_changed`, `updated`), both returning `false` on direct invocations (`tools/call`, `resources/read`, `prompts/get`).
 
 ## Server-initiated notifications & pagination
 
@@ -394,7 +394,7 @@ Inside the iframe, `window.__gofastrMcpApp` speaks ext-apps `2026-01-26` JSON-RP
 
 ## Common mistakes
 
-- **Using `mcp.Gated` expecting tools to disappear from `tools/list`.** `Gated` only runs on `tools/call`; use `WithToolGate` to hide from listings too.
+- **Checking auth inline inside a raw tool handler instead of `WithToolGate` or `mcp.Gated`.** An inline check runs only after schema validation on `tools/call` and leaves the tool's schema visible in `tools/list` and `list_changed` notifications; use `WithToolGate` (or wrap the handler with `mcp.Gated`) to hide restricted tools from listings and notifications too.
 - **Checking auth inside a resource contents func instead of `WithResourceGate`.** Without `WithResourceGate`, the URI/description remain visible in `resources/list` and receive update notifications.
 - **Serving `ListTools()` remotely.** It skips all gates—always use `ListToolsFor(ctx)` or the transport handler.
 - **Loading the widget client via `<script src>`.** Sandboxed MCP App iframes resolve relative URLs against the chat host, not your server. Always inline `mcp.WidgetClientJS()` or use `mcp.WidgetDocument`.
