@@ -22,7 +22,7 @@ import (
 // javascript: pushState at the browser layer, but the guard is the
 // framework's choke point, defense in depth + older engines.)
 func TestRpcNavigateRefusesJavascriptScheme(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestRpcNavigateRefusesJavascriptScheme(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var joined string
 	if err := chromedp.Do(ctx,

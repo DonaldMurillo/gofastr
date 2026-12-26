@@ -17,7 +17,7 @@ import (
 // same hold: /x is the warm-up's cached page, /x3 is fetched, and /d
 // is served from a prefetch entry the test plants.
 func TestLoadingMinSpansSheetWait(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	const plant = `const take = G._takePrefetched;
 		G._takePrefetched = (p) => p === '/d'
 			? { html: '<template data-cui-fill="l:x">MAIN-PF</template><template data-cui-fill="l:x#aside">ASIDE-PF</template>', envelope: true, layer: 'l:x', title: 'PF', at: Date.now() }
@@ -30,7 +30,7 @@ func TestLoadingMinSpansSheetWait(t *testing.T) {
 		t.Run(arm.name, func(t *testing.T) {
 			tpl := `<template data-cui-loading="l:x" data-cui-after="150" data-cui-min="1000"><span id="skeleton">SKELETON</span></template>`
 			r := newGapRig(t, tpl, "", "")
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			warmModule(t, ctx, r)
 			var shownFor float64
 			if err := chromedp.Do(ctx,

@@ -17,7 +17,7 @@ func checkStreams(t *testing.T, body, script string) {
 <meta name="gofastr-sse" content="/__gofastr/sse?session=dead"></head><body>`+body+`
 <script>window.__streams=[];window.EventSource=class{constructor(){window.__streams.push(this)}addEventListener(){}close(){this.shut=true}};</script>
 <script src="/__gofastr/runtime.js"></script></body></html>`, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	var failures []string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base),
@@ -32,7 +32,7 @@ func checkStreams(t *testing.T, body, script string) {
 }
 
 func TestSSERetriesBackOffWithJitter(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	checkStreams(t, `<div data-island="live" data-cui-push>Live</div>`, `(() => {
 			const failures = [], G = window.__gofastr;
 			const timeout = window.setTimeout, random = Math.random;

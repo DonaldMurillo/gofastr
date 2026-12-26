@@ -17,7 +17,7 @@ import (
 // user pressed, as a native submit would. The body was built from the
 // form alone, so intent=publish never reached the handler.
 func TestRPCFormSendsClickedSubmitter(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	var bodies []map[string]any
 
@@ -57,7 +57,7 @@ func TestRPCFormSendsClickedSubmitter(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`publish`)),

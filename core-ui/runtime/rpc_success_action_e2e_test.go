@@ -18,7 +18,7 @@ import (
 // its own answer. The toast lives longer than a plain one, so there is
 // time to press it.
 func TestRPCSuccessToastCarriesItsAction(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestRPCSuccessToastCarriesItsAction(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var label string
 	var ttl int
 	if err := chromedp.Do(ctx,

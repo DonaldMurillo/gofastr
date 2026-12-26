@@ -18,7 +18,7 @@ import (
 // value, so it follows the first. A PUT form replaces, so each submit
 // still reaches the server.
 func TestPlainFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	thrice := `(() => { const f = document.getElementById('f'); f.requestSubmit(); f.requestSubmit(); f.requestSubmit(); })()`
 	for _, tc := range []struct {
 		name, attrs string
@@ -38,7 +38,7 @@ func TestPlainFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
 // waits behind the one in flight.
 func plainFormResubmitSendsOnce(t *testing.T, attrs, thrice string, want int32) {
 	srv, hits, hold := busyRig(t, `<form id="f" action="/rpc" `+attrs+`><input id="title" name="title" value="x"><button type="submit">Save</button></form>`)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var busy bool
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(srv.URL),

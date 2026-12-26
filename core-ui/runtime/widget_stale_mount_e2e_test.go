@@ -21,7 +21,7 @@ import (
 // The deep-link module load is a second wait the reader can navigate
 // during (2026-11-01 review), so each wait is held in turn.
 func TestStaleChromeSkipsNextPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	t.Run("chrome held", func(t *testing.T) { staleOpenCase(t, "/chrome/late") })
 	t.Run("modal stylesheet held", func(t *testing.T) { staleOpenCase(t, "/late.css") })
 	t.Run("widgetlinks held", func(t *testing.T) { staleOpenCase(t, "/__gofastr/runtime/widgetlinks.js") })
@@ -94,7 +94,7 @@ func staleOpenCase(t *testing.T, held string) {
 		waitForRequest = chromedp.Poll[chromedp.Void](`document.querySelector('link[data-cui-style="late"]') && performance.getEntriesByName(location.origin + '/chrome/late').length > 0`)
 	}
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var openedEarly, mounted bool
 	var search, who string
 	if err := chromedp.Do(ctx,

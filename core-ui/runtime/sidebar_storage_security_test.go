@@ -35,8 +35,9 @@ import (
 // write that key — and the draft must still persist, inside the persist
 // namespace.
 func TestPersistStorageKeyIsEncoded(t *testing.T) {
+	chromedptest.Parallel(t)
 	g := startGadgetServer(t, `[]`, `<div id="host"></div>`)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var foreign, namespaced string
 	if err := chromedp.Do(ctx,

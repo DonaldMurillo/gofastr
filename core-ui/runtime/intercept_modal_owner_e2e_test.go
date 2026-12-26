@@ -13,7 +13,7 @@ import (
 )
 
 func TestPaneCloseDismissesOwnedModals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, action := range []string{"back", "direct", "return", "refresh", "pending", "pending-refresh", "pending-nested-refresh", "pending-links-refresh"} {
 		t.Run(action, func(t *testing.T) { paneCloseDismissesOwnedModals(t, action) })
 	}
@@ -26,7 +26,7 @@ func paneCloseDismissesOwnedModals(t *testing.T, action string) {
 		pendingName = "nested"
 	}
 	site := ownedModalSite(t, action, pending, pendingName)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(site.URL+"/list"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),

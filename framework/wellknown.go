@@ -283,6 +283,8 @@ func (a *App) handleAgentSkillsIndex(w http.ResponseWriter, r *http.Request) {
 type OAuthAuthorizationServerConfig struct {
 	Issuer                            string // REQUIRED: issuer identifier URL
 	AuthorizationEndpoint             string
+	DeviceAuthorizationEndpoint       string
+	CodeChallengeMethodsSupported     []string
 	TokenEndpoint                     string
 	IntrospectionEndpoint             string
 	UserinfoEndpoint                  string
@@ -297,6 +299,7 @@ type OAuthAuthorizationServerConfig struct {
 // (RFC 8414), for an app that is an OAuth2 or OpenID issuer.
 func WithOAuthAuthorizationServer(cfg OAuthAuthorizationServerConfig) AppOption {
 	cfg.ScopesSupported = slices.Clone(cfg.ScopesSupported)
+	cfg.CodeChallengeMethodsSupported = slices.Clone(cfg.CodeChallengeMethodsSupported)
 	cfg.ResponseTypesSupported = slices.Clone(cfg.ResponseTypesSupported)
 	cfg.GrantTypesSupported = slices.Clone(cfg.GrantTypesSupported)
 	cfg.TokenEndpointAuthMethodsSupported = slices.Clone(cfg.TokenEndpointAuthMethodsSupported)
@@ -317,13 +320,17 @@ func (a *App) handleOAuthAuthorizationServer(w http.ResponseWriter, r *http.Requ
 	}
 	set("authorization_endpoint", cfg.AuthorizationEndpoint)
 	set("token_endpoint", cfg.TokenEndpoint)
+	set("device_authorization_endpoint", cfg.DeviceAuthorizationEndpoint)
+	if len(cfg.CodeChallengeMethodsSupported) > 0 {
+		doc["code_challenge_methods_supported"] = cfg.CodeChallengeMethodsSupported
+	}
 	set("introspection_endpoint", cfg.IntrospectionEndpoint)
 	set("userinfo_endpoint", cfg.UserinfoEndpoint)
 	set("jwks_uri", cfg.JwksURI)
 	if len(cfg.ScopesSupported) > 0 {
 		doc["scopes_supported"] = cfg.ScopesSupported
 	}
-	if len(cfg.ResponseTypesSupported) > 0 {
+	if cfg.ResponseTypesSupported != nil {
 		doc["response_types_supported"] = cfg.ResponseTypesSupported
 	}
 	if len(cfg.GrantTypesSupported) > 0 {
