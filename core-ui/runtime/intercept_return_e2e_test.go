@@ -249,7 +249,6 @@ func TestUncoveredStalePageSurvivesStartingANewStack(t *testing.T) {
 }
 
 func TestUncoveredStaleLayerRetriesSupersededRefresh(t *testing.T) {
-	chromedptest.Parallel(t)
 	for _, history := range []bool{false, true} {
 		name := "escape"
 		if history {
@@ -330,7 +329,6 @@ func TestUncoveredStaleLayerAsksTheLeaveGuard(t *testing.T) {
 }
 
 func TestUncoveredStaleContentAsksNavigationGuards(t *testing.T) {
-	chromedptest.Parallel(t)
 	for _, tc := range []struct {
 		name, root, closed, count, before, after string
 		allow                                    bool
