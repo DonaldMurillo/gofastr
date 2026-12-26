@@ -367,27 +367,35 @@ func (p *PostgresSearch) adoptLegacyIndexNames(ctx context.Context) error {
 	if schema == "" {
 		return nil
 	}
-	for _, n := range []struct {
-		cur    *string
-		legacy string
-	}{
-		{&p.quotedIndex, legacyPgTsvIndexName(p.table)},
-		{&p.prefixIndex, legacyPgRelName(p.table, "_tsv_prefix_idx")},
-	} {
-		if _, base := splitPGIdent(n.legacy); base == "" || query.QuoteIndexName(n.legacy) == *n.cur {
-			continue
-		}
-		legacy := query.QuoteIndexName(n.legacy)
-		var hasLegacy, hasCurrent bool
-		if err := p.db.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL, to_regclass($2) IS NOT NULL`,
-			query.QuoteFolded(schema)+"."+legacy, query.QuoteFolded(schema)+"."+*n.cur).Scan(&hasLegacy, &hasCurrent); err != nil {
-			return fmt.Errorf("search: probe index names: %w", err)
-		}
-		if hasLegacy && !hasCurrent {
-			*n.cur = legacy
-		}
+	legacyTsv := legacyQuotedIndex(legacyPgTsvIndexName(p.table), p.quotedIndex)
+	legacyPrefix := legacyQuotedIndex(legacyPgRelName(p.table, "_tsv_prefix_idx"), p.prefixIndex)
+	if legacyTsv == p.quotedIndex && legacyPrefix == p.prefixIndex {
+		return nil
+	}
+	qs := query.QuoteFolded(schema) + "."
+	var hasLegacyTsv, hasTsv, hasLegacyPrefix, hasPrefix bool
+	if err := p.db.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL, to_regclass($2) IS NOT NULL,
+		to_regclass($3) IS NOT NULL, to_regclass($4) IS NOT NULL`,
+		qs+legacyTsv, qs+p.quotedIndex, qs+legacyPrefix, qs+p.prefixIndex,
+	).Scan(&hasLegacyTsv, &hasTsv, &hasLegacyPrefix, &hasPrefix); err != nil {
+		return fmt.Errorf("search: probe index names: %w", err)
+	}
+	if hasLegacyTsv && !hasTsv {
+		p.quotedIndex = legacyTsv
+	}
+	if hasLegacyPrefix && !hasPrefix {
+		p.prefixIndex = legacyPrefix
 	}
 	return nil
+}
+
+// legacyQuotedIndex quotes a pre-upgrade index name as CREATE INDEX spelled
+// it, or returns current when the old cut left no name.
+func legacyQuotedIndex(legacy, current string) string {
+	if _, base := splitPGIdent(legacy); base == "" {
+		return current
+	}
+	return query.QuoteIndexName(legacy)
 }
 
 // dropLegacyPrefixTrigger drops the tsv_prefix trigger a release before the
