@@ -18,9 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
-	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -34,27 +32,29 @@ func siteE2EServer(t *testing.T) string {
 	return srv.URL
 }
 
-// The e2e suite runs on the test binary's pooled headless Chrome
-// (internal/chromedptest): one Chrome per option set, so no test pays a
-// cold launch inside its own deadline — the flake that once came from
-// 60+ sequential per-test launches — and each test gets its own
-// BrowserContext, so cookies, storage and the HTTP cache start cold
-// (#278's cross-test cache leak cannot recur) without a
-// ClearBrowserCache dance. DOM/JS state is per-window, and every test
-// boots its own httptest server on a unique port.
+// siteBrowserCtx returns a warm reusable isolated window from the test binary's
+// shared headless Chrome. Each window opens with NewWindow: true (so Chrome
+// keeps rAF / IntersectionObserver / smooth scrolling unthrottled without
+// BringToFront) and resets storage, cookies, cache, emulation overrides and
+// navigation history between tests. Tests that install irreversible target
+// hooks (such as network.SetBlockedURLs) call freshSiteBrowserCtx instead.
 func siteBrowserCtx(t *testing.T) context.Context {
 	t.Helper()
-	ctx := chromedptest.Context(t,
+	return chromedptest.Context(t,
+		chromedptest.WindowSize(1280, 800),
+		chromedptest.Timeout(45*time.Second),
+		chromedptest.Reusable(),
+	)
+}
+
+// freshSiteBrowserCtx opens a non-reusable isolated BrowserContext for tests
+// that install irreversible CDP hooks such as network.SetBlockedURLs.
+func freshSiteBrowserCtx(t *testing.T) context.Context {
+	t.Helper()
+	return chromedptest.Context(t,
 		chromedptest.WindowSize(1280, 800),
 		chromedptest.Timeout(45*time.Second),
 	)
-	// Bring the window to the foreground: Chrome throttles background
-	// tabs' rAF / IntersectionObserver / smooth scrolling, which silently
-	// breaks every scroll- and animation-driven assertion in the suite.
-	if err := chromedp.Do(ctx, chromedptest.Send(page.BringToFront, cdp.Empty{})); err != nil {
-		t.Fatalf("bring tab to front: %v", err)
-	}
-	return ctx
 }
 
 // runtime401Sink records any /__gofastr/* response that came back 401,

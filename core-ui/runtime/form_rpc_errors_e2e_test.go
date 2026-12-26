@@ -26,7 +26,7 @@ import (
 // live nodes carry none. Before this the runtime swallowed the 400
 // and the user saw nothing move.
 func TestDispatchRPC_FormFailureShowsFieldErrors(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	js, err := RuntimeJS()
 	if err != nil {
@@ -70,7 +70,7 @@ func TestDispatchRPC_FormFailureShowsFieldErrors(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var reservedMsg, reservedState, invalid, describedBy string
 	var reservedNodes int
 	var liveMsg, liveID, liveDescribedBy, boxMsg string
@@ -134,7 +134,7 @@ func TestDispatchRPC_FormFailureShowsFieldErrors(t *testing.T) {
 // wrapped error slots until the 422 comes back. A subsequent 2xx still clears
 // every error once the server accepts the form.
 func TestDispatchRPC_RetryKeepsErrorsUntilResponse(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	js, err := RuntimeJS()
 	if err != nil {
@@ -176,7 +176,7 @@ func TestDispatchRPC_RetryKeepsErrorsUntilResponse(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var inFlightState, afterSuccess string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

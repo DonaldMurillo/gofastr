@@ -17,7 +17,7 @@ import (
 )
 
 func TestFormIntercept_SubmitterPostOverrides(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, encoding := range []string{"application/json", "multipart/form-data", "text/plain"} {
 		t.Run(encoding, func(t *testing.T) { submitterPostOverrides(t, encoding) })
 	}
@@ -28,7 +28,7 @@ func TestFormIntercept_SubmitterPostOverrides(t *testing.T) {
 func submitterPostOverrides(t *testing.T, encoding string) {
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)),
 		chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
@@ -55,10 +55,10 @@ func submitterPostOverrides(t *testing.T, encoding string) {
 }
 
 func TestFormIntercept_SubmitterTargetRemainsNative(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var original bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)),
@@ -80,7 +80,7 @@ func TestFormIntercept_SubmitterTargetRemainsNative(t *testing.T) {
 }
 
 func TestFormIntercept_GETBaseTargetRemainsNative(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var query atomic.Value
 	base := startPollServer(t, `<!doctype html><html><head><base target="answer"></head><body>
 	<iframe id="answer" name="answer"></iframe>
@@ -93,7 +93,7 @@ func TestFormIntercept_GETBaseTargetRemainsNative(t *testing.T) {
 			fmt.Fprint(w, `<html><body><p id="native-result">done</p></body></html>`)
 		},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var kept bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`go`)),
@@ -109,10 +109,10 @@ func TestFormIntercept_GETBaseTargetRemainsNative(t *testing.T) {
 }
 
 func TestFormIntercept_GETMethodFieldDoesNotClobberMethod(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var destination string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)),
@@ -134,7 +134,7 @@ func TestFormIntercept_GETMethodFieldDoesNotClobberMethod(t *testing.T) {
 }
 
 func TestFormIntercept_GETMissingModulePreservesSubmitter(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var query atomic.Value
 	base := startPollServer(t, `<!doctype html><html><body>
 	<form method="post" action="/wrong" enctype="application/json" data-cui-spa>
@@ -147,7 +147,7 @@ func TestFormIntercept_GETMissingModulePreservesSubmitter(t *testing.T) {
 			fmt.Fprint(w, `<html><body><div id="done">done</div></body></html>`)
 		},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Click(chromedp.ID(`go`)), chromedp.WaitVisible(chromedp.ID(`done`))); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestFormIntercept_GETMissingModulePreservesSubmitter(t *testing.T) {
 // Exercise the real headless guard and themed asynchronous Cancel/Discard
 // path, rather than stubbing the guard API whose invocation is under test.
 func TestFormIntercept_GETRespectsLeaveGuard(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	guard, err := os.ReadFile("../../framework/headless/leaveguard.js")
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +187,7 @@ func TestFormIntercept_GETRespectsLeaveGuard(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var afterCancel, afterDiscard bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`go`)),
@@ -215,12 +215,12 @@ func TestFormIntercept_GETRespectsLeaveGuard(t *testing.T) {
 // A data-cui-spa form with no method, or a non-GET one, keeps the fetch
 // it had before GET forms navigated: only an explicit GET goes to the URL.
 func TestFormIntercept_SPANonGETKeepsFetch(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, method := range []string{"", "patch"} {
 		t.Run("method="+method, func(t *testing.T) {
 			var recv atomic.Pointer[formRequest]
 			base := startFormE2EServer(t, &recv)
-			ctx := chromedptest.Context(t)
+			ctx := chromedptest.Context(t, chromedptest.Reusable())
 			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)),
 				chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
@@ -246,10 +246,10 @@ func TestFormIntercept_SPANonGETKeepsFetch(t *testing.T) {
 // A JSON form whose submitter picks GET navigates with the query; fetch
 // refuses a GET with a body, so the submission would otherwise be lost.
 func TestFormIntercept_JSONSubmitterGETNavigates(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var destination string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/?enctype=application/json"), chromedp.WaitVisible(chromedp.ID(`go`)),
@@ -273,7 +273,7 @@ func TestFormIntercept_JSONSubmitterGETNavigates(t *testing.T) {
 // not replayed natively: the browser would send it as a GET with its fields
 // in the URL. It stays put with the module warning.
 func TestFormIntercept_MissingModuleKeepsNonGETPut(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, method := range []string{"", "patch"} {
 		t.Run("method="+method, func(t *testing.T) {
 			var hits atomic.Int32
@@ -290,7 +290,7 @@ func TestFormIntercept_MissingModuleKeepsNonGETPut(t *testing.T) {
 					fmt.Fprint(w, `<html><body>saved</body></html>`)
 				},
 			})
-			ctx := chromedptest.Context(t)
+			ctx := chromedptest.Context(t, chromedptest.Reusable())
 			var path string
 			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`go`)),
@@ -312,7 +312,7 @@ func TestFormIntercept_MissingModuleKeepsNonGETPut(t *testing.T) {
 // A JSON form whose submitter picks GET needs no JSON body, so a module
 // failure replays it as the browser's own GET.
 func TestFormIntercept_MissingModuleJSONGETReplays(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var query atomic.Value
 	base := startPollServer(t, `<!doctype html><html><body>
 	<form method="post" action="/wrong" enctype="application/json">
@@ -325,7 +325,7 @@ func TestFormIntercept_MissingModuleJSONGETReplays(t *testing.T) {
 			fmt.Fprint(w, `<html><body><div id="done">done</div></body></html>`)
 		},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Click(chromedp.ID(`go`)), chromedp.WaitVisible(chromedp.ID(`done`))); err != nil {
 		t.Fatal(err)
 	}

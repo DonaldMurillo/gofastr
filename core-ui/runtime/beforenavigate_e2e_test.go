@@ -58,10 +58,10 @@ func beforeNavigateServer(t *testing.T, spaFetches *atomic.Int32) *httptest.Serv
 // the URL, must not fetch the target partial, and must still suppress
 // the browser default so the cancelled click is not a hard page load.
 func TestBeforeNavigateCancelStopsRouter(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var fetches atomic.Int32
 	srv := beforeNavigateServer(t, &fetches)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var path, stamp string
 	if err := chromedp.Do(ctx,
@@ -91,10 +91,10 @@ func TestBeforeNavigateCancelStopsRouter(t *testing.T) {
 // fires on the anchor with href/path/hash/anchor in detail, and the
 // SPA navigation proceeds exactly as before.
 func TestBeforeNavigateDetailProceeds(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var fetches atomic.Int32
 	srv := beforeNavigateServer(t, &fetches)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var detail, path string
 	if err := chromedp.Do(ctx,
@@ -148,10 +148,10 @@ func TestBeforeNavigateDetailProceeds(t *testing.T) {
 // gofastr:beforenavigate must not fire for it; native hash behavior
 // applies (same-document navigation, no reload).
 func TestBeforeNavigateSkipsSamePathFragment(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var fetches atomic.Int32
 	srv := beforeNavigateServer(t, &fetches)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var seen, path, stamp string
 	if err := chromedp.Do(ctx,
@@ -190,10 +190,10 @@ func TestBeforeNavigateSkipsSamePathFragment(t *testing.T) {
 // so it distinguishes "the router handled this" from "the browser did,
 // and happened to land on the same URL".
 func TestUppercaseSelfTargetIsSoftNavigated(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var fetches atomic.Int32
 	srv := beforeNavigateServer(t, &fetches)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var path, stamp string
 	if err := chromedp.Do(ctx,
@@ -222,10 +222,10 @@ func TestUppercaseSelfTargetIsSoftNavigated(t *testing.T) {
 // non-_self target must still fall through to the browser. Without this,
 // a fix for the case above could quietly hijack every target.
 func TestBlankTargetStillEscapesTheRouter(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var fetches atomic.Int32
 	srv := beforeNavigateServer(t, &fetches)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var path, fired string
 	if err := chromedp.Do(ctx,
@@ -263,10 +263,10 @@ func TestBlankTargetStillEscapesTheRouter(t *testing.T) {
 // browser's navigation (so the error collector survives long enough to be
 // read) and asserts nothing threw.
 func TestSVGAnchorDoesNotBreakTheClickPath(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var fetches atomic.Int32
 	srv := beforeNavigateServer(t, &fetches)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var errs, path string
 	if err := chromedp.Do(ctx,

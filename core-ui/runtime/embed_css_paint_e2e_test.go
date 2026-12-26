@@ -16,7 +16,7 @@ import (
 // sheets and waits for them (bounded) before the markup lands, so the
 // component is styled the instant it enters the DOM.
 func TestEmbedContentPaintsStyled(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	embedJS, err := EmbedJS()
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +43,7 @@ func TestEmbedContentPaintsStyled(t *testing.T) {
 			`<script src="/e.js"></script></body></html>`),
 	}
 	s := newRASite(t, raFullJS(t), `<!doctype html><html><body><iframe id="fr" src="/frame" style="width:600px"></iframe></body></html>`, routes)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var w float64
 	if err := chromedp.Do(ctx,
 		embedTokenGiven(s.srv.URL),

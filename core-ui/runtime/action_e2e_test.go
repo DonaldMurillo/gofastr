@@ -105,7 +105,7 @@ func startActionSrv(t *testing.T, body string) *actionSrv {
 
 func actionPage(t *testing.T, s *actionSrv) context.Context {
 	t.Helper()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -125,6 +125,7 @@ const actionBtn = `<button type="button" id="b" data-state="idle">
 // A 2xx commits: the done part is shown, the idle part hidden, and the
 // committed event fired on the button.
 func TestActionCommitShowsTheDonePart(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, actionBtn)
 	ctx := actionPage(t, s)
 	if err := chromedp.Do(ctx,
@@ -159,6 +160,7 @@ func TestActionCommitShowsTheDonePart(t *testing.T) {
 // through error, and the 600ms timer returns the button to idle so it
 // can be tried again.
 func TestActionFailureRollsBackThroughError(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, actionBtn)
 	ctx := actionPage(t, s)
 	if err := chromedp.Do(ctx,
@@ -192,6 +194,7 @@ func TestActionFailureRollsBackThroughError(t *testing.T) {
 // Committing one member of a group revokes the sibling that was
 // committed, with no second request for the sibling.
 func TestActionGroupRevokesTheSibling(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, `<button type="button" id="g1" data-state="committed">
   <span id="g1i" hidden>Starter</span><span id="g1d">Starter ✓</span>
 </button>
@@ -226,6 +229,7 @@ func TestActionGroupRevokesTheSibling(t *testing.T) {
 // A committed button with an untoggle endpoint reverts on a second
 // click, mirroring aria-pressed both ways when the spec asked for it.
 func TestActionUntoggleReverts(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, `<button type="button" id="t" data-state="committed" aria-pressed="true">
   <span id="ti" hidden>Watch</span><span id="td">Watching</span>
 </button>`)
@@ -263,6 +267,7 @@ func TestActionUntoggleReverts(t *testing.T) {
 // is what keeps an adapter's scan and the kernel's insertion pass from
 // arming a button twice.
 func TestActionDoubleBindFiresOneRequest(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, actionBtn)
 	ctx := actionPage(t, s)
 	if err := chromedp.Do(ctx,
@@ -285,6 +290,7 @@ func TestActionDoubleBindFiresOneRequest(t *testing.T) {
 // replaced button's rollback timer, if one was armed, touches nothing
 // on the page: it writes to a detached node.
 func TestActionRebindAfterSwap(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, `<div id="region">`+actionBtn+`</div>`)
 	ctx := actionPage(t, s)
 	if err := chromedp.Do(ctx,
@@ -324,6 +330,7 @@ func TestActionRebindAfterSwap(t *testing.T) {
 // request refuses a cross-origin URL without fetching: the origin
 // check runs before the fetch, so nothing leaves the page.
 func TestActionRequestRefusesCrossOrigin(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, actionBtn)
 	ctx := actionPage(t, s)
 	if err := chromedp.Do(ctx,
@@ -349,6 +356,7 @@ func TestActionRequestRefusesCrossOrigin(t *testing.T) {
 // a focused button drops focus to the body), and disabled is left to
 // whoever else owns it.
 func TestActionPendingIgnoresReentryAndKeepsDisabledAlone(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, actionBtn)
 	ctx := actionPage(t, s)
 	if err := chromedp.Do(ctx,
@@ -386,6 +394,7 @@ func TestActionPendingIgnoresReentryAndKeepsDisabledAlone(t *testing.T) {
 // server never accepted the new member, so the old one is still the
 // committed one, and only the clicked button rolls back.
 func TestActionGroupFailureRestoresTheSibling(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, `<button type="button" id="g1" data-state="committed">
   <span id="g1i" hidden>Starter</span><span id="g1d">Starter ✓</span>
 </button>
@@ -417,6 +426,7 @@ func TestActionGroupFailureRestoresTheSibling(t *testing.T) {
 // completer wins, the other ends idle, exactly one carries
 // aria-pressed="true".
 func TestActionGroupConcurrentClicksConvergeOnOne(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, `<button type="button" id="g1" data-state="idle" aria-pressed="false">
   <span id="g1i">Starter</span><span id="g1d" hidden>Starter ✓</span>
 </button>
@@ -479,6 +489,7 @@ func TestActionGroupConcurrentClicksConvergeOnOne(t *testing.T) {
 // the state must still be committed well past the 600ms error timer
 // that a rolled-back commit would have scheduled.
 func TestActionUntoggleFailureStaysCommittedQuietly(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, `<button type="button" id="t" data-state="committed" aria-pressed="true">
   <span id="ti" hidden>Watch</span><span id="td">Watching</span>
 </button>`)
@@ -524,6 +535,7 @@ func TestActionUntoggleFailureStaysCommittedQuietly(t *testing.T) {
 // two committed members, the state the settlement revoke exists to
 // make impossible.
 func TestActionRefusedUntoggleStillConvergesTheGroup(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, `<button type="button" id="a" data-state="committed" aria-pressed="true">
   <span id="ai" hidden>Starter</span><span id="ad">Starter ✓</span>
 </button>
@@ -574,6 +586,7 @@ func TestActionRefusedUntoggleStillConvergesTheGroup(t *testing.T) {
 // while its request is in flight; a fresh member arrives committed;
 // the old settlement lands and changes nothing.
 func TestActionSettlementOfADetachedMemberRevokesNothing(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, `<div id="grp"><button type="button" id="old" data-state="idle" aria-pressed="false">
   <span id="oi">Starter</span><span id="od" hidden>Starter ✓</span>
 </button></div>`)
@@ -609,6 +622,7 @@ func TestActionSettlementOfADetachedMemberRevokesNothing(t *testing.T) {
 // starts committed; g2 (slow, refused) displaces it; g3 commits inside
 // g2's round trip; g2's refusal then lands. g3 stays the one member.
 func TestActionRefusalKeepsALaterCommit(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, `<button type="button" id="g1" data-state="committed">
   <span id="g1i" hidden>Starter</span><span id="g1d">Starter ✓</span>
 </button>
@@ -651,6 +665,7 @@ func TestActionRefusalKeepsALaterCommit(t *testing.T) {
 // pre-click width so the kit sheet holds inline-size (preventing flex-wrap row
 // jumps) without touching caller min-inline-size, and removes it once idle.
 func TestActionPendingKeepsInlineSize(t *testing.T) {
+	chromedptest.Parallel(t)
 	s := startActionSrv(t, `<style>#b { min-inline-size: var(--cui-action-min-w, auto); }</style>
 <button type="button" id="b" data-state="idle">
   <span id="idle">Sync (fails 422)</span><span id="done" hidden>Synced</span>

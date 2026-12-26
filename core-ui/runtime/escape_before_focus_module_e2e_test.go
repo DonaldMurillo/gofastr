@@ -70,9 +70,9 @@ func modalCfg(name string) string {
 
 // Escape pressed while widgetfocus.js is still in flight closes the modal once it lands.
 func TestEscapeBeforeFocusModuleLoadsClosesModal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url, free := heldFocusServer(t, "["+modalCfg("dlg")+"]")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var loadedAtEsc, open bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/"),
@@ -99,9 +99,9 @@ func TestEscapeBeforeFocusModuleLoadsClosesModal(t *testing.T) {
 
 // A held Escape meant for modal a does not close modal b, opened after a closed.
 func TestHeldEscapeSkipsALaterLayer(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url, free := heldFocusServer(t, "["+modalCfg("a")+","+modalCfg("b")+"]")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var loadedAtEsc, open bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/"),
