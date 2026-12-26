@@ -3,8 +3,10 @@ package analyzers
 import (
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
+	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -550,6 +552,7 @@ func collectTopLevelTenantVarAssigns(file *ast.File, pkgAssigned map[string]map[
 }
 
 type tenantLexicalScope struct {
+	indirect      map[string]ast.Expr
 	shadows       map[string]bool
 	localTenant   map[string]bool
 	pkgVars       map[string]bool
@@ -563,6 +566,7 @@ type tenantLexicalScope struct {
 
 func (s *tenantLexicalScope) clone() *tenantLexicalScope {
 	return &tenantLexicalScope{
+		indirect:      maps.Clone(s.indirect),
 		shadows:       cloneBoolMap(s.shadows),
 		localTenant:   cloneBoolMap(s.localTenant),
 		pkgVars:       s.pkgVars,
@@ -578,6 +582,7 @@ func (s *tenantLexicalScope) shadowName(name string, isTenantCtor bool) {
 	if name == "" || name == "_" {
 		return
 	}
+	s.invalidateIndirect(name)
 	s.shadows[name] = true
 	if isTenantCtor {
 		s.localTenant[name] = true
@@ -658,8 +663,8 @@ func (s *tenantLexicalScope) walkControlStmt(stmt ast.Stmt) {
 			child.shadowExpr(v.Key)
 			child.shadowExpr(v.Value)
 		case token.ASSIGN:
-			child.clobberExpr(v.Key)
-			child.clobberExpr(v.Value)
+			child.recordAssignLHS(v.Key, token.ASSIGN, false)
+			child.recordAssignLHS(v.Value, token.ASSIGN, false)
 		}
 		child.walkStmt(v.Body)
 	case *ast.SwitchStmt:
@@ -703,7 +708,7 @@ func (s *tenantLexicalScope) walkAssignStmt(as *ast.AssignStmt) {
 }
 
 func (s *tenantLexicalScope) recordAssignLHS(lhs ast.Expr, tok token.Token, isCtor bool) {
-	if id, ok := lhs.(*ast.Ident); ok {
+	if id, ok := unparen(lhs).(*ast.Ident); ok {
 		if id.Name == "_" {
 			return
 		}
@@ -714,33 +719,67 @@ func (s *tenantLexicalScope) recordAssignLHS(lhs ast.Expr, tok token.Token, isCt
 		s.recordReassign(id.Name, isCtor)
 		return
 	}
-	if tok != token.DEFINE {
-		s.recordSelectorReassign(lhs, isCtor)
+	if tok != token.DEFINE && lhs != nil {
+		s.recordIndirectAssignment(lhs, isCtor)
 	}
 }
 
-func (s *tenantLexicalScope) recordSelectorReassign(lhs ast.Expr, isCtor bool) {
+func (s *tenantLexicalScope) recordIndirectAssignment(lhs ast.Expr, isCtor bool) {
+	if pkg, name, ok := s.importedAssignment(lhs); ok && s.pkgAssigned != nil {
+		target := s.pkgClobbered
+		if isCtor {
+			target = s.pkgAssigned
+		}
+		addPkgVar(target, pkg, name)
+		return
+	}
+	if !isCtor && len(s.indirect) == 0 {
+		return
+	}
+	key := tenantStorageKey(lhs)
+	if !isCtor {
+		delete(s.indirect, key)
+		return
+	}
+	if s.indirect == nil {
+		s.indirect = make(map[string]ast.Expr)
+	}
+	if key != "" {
+		s.indirect[key] = lhs
+	}
+}
+
+func tenantStorageKey(e ast.Expr) string {
+	var key strings.Builder
+	if format.Node(&key, token.NewFileSet(), unparen(e)) != nil {
+		return ""
+	}
+	return key.String()
+}
+
+func (s *tenantLexicalScope) invalidateIndirect(name string) {
+	for key, expr := range s.indirect {
+		ast.Inspect(expr, func(node ast.Node) bool {
+			if id, ok := node.(*ast.Ident); ok && id.Name == name {
+				delete(s.indirect, key)
+				return false
+			}
+			return true
+		})
+	}
+}
+
+func (s *tenantLexicalScope) importedAssignment(lhs ast.Expr) (string, string, bool) {
 	sel, ok := unparen(lhs).(*ast.SelectorExpr)
 	if !ok {
-		return
+		return "", "", false
 	}
 	x, ok := unparen(sel.X).(*ast.Ident)
 	if !ok || s.shadows[x.Name] {
-		return
+		return "", "", false
 	}
-	targetPkg := s.importTargets[x.Name]
-	if targetPkg == "" {
-		return
-	}
-	if isCtor {
-		if s.pkgAssigned != nil {
-			addPkgVar(s.pkgAssigned, targetPkg, sel.Sel.Name)
-		}
-		return
-	}
-	if s.pkgClobbered != nil {
-		addPkgVar(s.pkgClobbered, targetPkg, sel.Sel.Name)
-	}
+	pkg, ok := s.importTargets[x.Name]
+	return pkg, sel.Sel.Name, ok
 }
 
 func (s *tenantLexicalScope) isTenantMiddlewareSource(e ast.Expr) bool {
@@ -748,6 +787,7 @@ func (s *tenantLexicalScope) isTenantMiddlewareSource(e ast.Expr) bool {
 }
 
 func (s *tenantLexicalScope) recordReassign(name string, isCtor bool) {
+	s.invalidateIndirect(name)
 	if !isCtor {
 		delete(s.localTenant, name)
 		if !s.shadows[name] && s.pkgClobbered != nil {
@@ -770,14 +810,6 @@ func (s *tenantLexicalScope) shadowExpr(e ast.Expr) {
 	}
 }
 
-func (s *tenantLexicalScope) clobberExpr(e ast.Expr) {
-	if id, ok := e.(*ast.Ident); ok && id.Name != "_" {
-		s.recordReassign(id.Name, false)
-		return
-	}
-	s.recordSelectorReassign(e, false)
-}
-
 func (s *tenantLexicalScope) walkExprSlice(exprs []ast.Expr) {
 	for _, e := range exprs {
 		s.walkNodeExprs(e)
@@ -789,7 +821,7 @@ func (s *tenantLexicalScope) walkNodeExprs(root ast.Node) {
 		return
 	}
 	active := s.activeVars()
-	hasRefs := len(active) > 0 || len(s.importedVars) > 0
+	hasRefs := len(active) > 0 || len(s.importedVars) > 0 || len(s.indirect) > 0
 	ast.Inspect(root, func(n ast.Node) bool {
 		if s.installed {
 			return false
@@ -1006,6 +1038,9 @@ func (s *tenantLexicalScope) isInstalledVarUseNode(n ast.Node, active map[string
 }
 
 func (s *tenantLexicalScope) isActiveTenantRef(e ast.Expr, active map[string]bool) bool {
+	if len(s.indirect) > 0 && s.indirect[tenantStorageKey(e)] != nil {
+		return true
+	}
 	switch v := unparen(e).(type) {
 	case *ast.Ident:
 		return active[v.Name]

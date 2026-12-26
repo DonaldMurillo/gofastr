@@ -1394,17 +1394,36 @@ func jsProbeFeedbackShift(allowMutations bool) string {
       });
   }
 
+  function rpcMethod(node) {
+    if (node.hasAttribute('data-kiln-tool')) return 'post';
+    return (node.getAttribute('data-cui-rpc-method') || 'post').toLowerCase();
+  }
+
+  function submissionMethod(form, button) {
+    const selector = '[data-cui-rpc],[data-kiln-tool]';
+    const rpc = button.closest(selector);
+    const runtime = document.__fuiGlobalDispatch || document.__fuiStaticDispatch;
+    if (rpc && rpc !== form) {
+      const method = rpcMethod(rpc);
+      if (method !== 'get') return method;
+      if (runtime && !rpc.matches('[data-cui-rpc-trigger="input"]') &&
+          !button.closest('[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return method;
+    }
+    if (form.matches(selector)) {
+      const method = rpcMethod(form);
+      if (runtime || method !== 'get') return method;
+    }
+    const attr = name => button.hasAttribute('form' + name)
+      ? button.getAttribute('form' + name) : form.getAttribute(name);
+    const enctype = (attr('enctype') || '').toLowerCase();
+    const spa = form.hasAttribute('data-cui-spa') || enctype === 'application/json';
+    return (attr('method') || (spa ? 'post' : 'get')).toLowerCase();
+  }
+
   for (const form of forms.slice(0, 2)) {
-    const rawMethod = (form.getAttribute('method') || '').trim().toLowerCase();
     const submitBtn = form.querySelector('button[type="submit"], input[type="submit"], button:not([type="button"]):not([type="reset"])');
-    if (!submitBtn) continue;
-    const rpcForm = form.hasAttribute('data-cui-rpc');
-    const enctype = (form.getAttribute('enctype') || '').trim().toLowerCase();
-    const defaultMethod = (form.hasAttribute('data-cui-spa') || enctype === 'application/json') ? 'post' : 'get';
-    const formMethod = (submitBtn.getAttribute('formmethod') || rawMethod || defaultMethod).trim().toLowerCase();
-    const effectiveMethod = (rpcForm
-      ? (form.getAttribute('data-cui-rpc-method') || 'POST')
-      : formMethod).trim().toLowerCase();
+    if (!submitBtn || submitBtn.form !== form) continue;
+    const effectiveMethod = submissionMethod(form, submitBtn);
     if (effectiveMethod !== 'get' && !allowMutations) continue;
     const requiredInputs = Array.from(form.querySelectorAll('input[required], textarea[required], select[required]'));
 
