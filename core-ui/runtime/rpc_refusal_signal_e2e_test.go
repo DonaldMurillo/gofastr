@@ -17,7 +17,7 @@ import (
 // the fix rpc.js published the refusal before formerrors' page check,
 // so /a's validation failure replaced /b's text.
 func TestLateRefusalKeepsTheNextPagesSignal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, envelope := range []bool{false, true} {
 		for _, inLayout := range []bool{false, true} {
 			name := "plain navigator"
@@ -38,7 +38,7 @@ func runLateRefusalSignal(t *testing.T, envelope, inLayout bool) {
 	form := strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`,
 		`data-cui-rpc-method="POST" data-cui-rpc-signal="save-result"`, 1)
 	srv := commitSite(t, form, inLayout, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var soft, envelopeRan, connected bool
 	var signal string
 	var invalid int

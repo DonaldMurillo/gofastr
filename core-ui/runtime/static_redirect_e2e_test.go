@@ -18,7 +18,7 @@ import (
 // and hash, renders the destination <main>, and never fetches the meta-refresh
 // redirect stub HTML (which has no <main>).
 func TestStaticMode_ClientRedirectRewritesWithoutFetchingStub(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -65,7 +65,7 @@ func TestStaticMode_ClientRedirectRewritesWithoutFetchingStub(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var hrefAfterClick, headingAfterClick, hrefAfterPromo, hrefAfterNav, pathAfterBack string
 	var stayed bool
 	if err := chromedp.Do(ctx,

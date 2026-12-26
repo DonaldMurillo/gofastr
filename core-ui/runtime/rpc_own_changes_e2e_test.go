@@ -34,7 +34,7 @@ const spyEffects = `(() => {
 func afterSave(t *testing.T, form, click, hold, setup, typed string) (did, opened string) {
 	t.Helper()
 	srv := commitSite(t, form, false, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
 		chromedp.WaitVisible(chromedp.ID(`save`)),
@@ -83,7 +83,7 @@ func runEffectCases(t *testing.T, cases []effectCase) {
 // loads, still cancels them. Before the fix the reset itself read as a
 // newer edit, so neither ever happened.
 func TestResetSaveStillOpensAndNavigates(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	opens := withAttrs(`data-cui-rpc-reset data-cui-rpc-open="next"`)
 	navs := withAttrs(`data-cui-rpc-reset data-cui-rpc-success-toast="Saved" data-cui-rpc-navigate="/b"`)
 	runEffectCases(t, []effectCase{
@@ -100,7 +100,7 @@ func TestResetSaveStillOpensAndNavigates(t *testing.T) {
 // the reset from erasing it. Before the fix the edit check compared the
 // fixed body with itself and never saw the fields.
 func TestFixedBodySaveKeepsNewerEdits(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	const body = `data-cui-rpc-body='{"save":true}' `
 	navs := withAttrs(body + `data-cui-rpc-success-toast="Saved" data-cui-rpc-navigate="/b"`)
 	runEffectCases(t, []effectCase{
@@ -122,7 +122,7 @@ func TestFixedBodySaveKeepsNewerEdits(t *testing.T) {
 // cancels them. Before the fix the control's coming or going read as an
 // edit and both were dropped.
 func TestDisabledTriggerStillOpensAndNavigates(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	input := strings.Replace(commitForm("rpc"), `<div data-hui-field="">`,
 		`<input id="q" name="q" value="x" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST" data-cui-rpc-open="next"><div data-hui-field="">`, 1)
 	sel := strings.Replace(commitForm("rpc"), `<div data-hui-field="">`,
@@ -144,7 +144,7 @@ func TestDisabledTriggerStillOpensAndNavigates(t *testing.T) {
 // the fix the close waived the edit check either way, so the new draft
 // was discarded.
 func TestHiddenWidgetKeepsReopenedDraft(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	form := `<div data-cui-widget="qa">` + withAttrs(`data-cui-rpc-close data-cui-rpc-success-toast="Saved" data-cui-rpc-navigate="/b"`) + `</div>`
 	const hides = `window.__gofastr._widgets.qa = { dismiss() { document.getElementById('f').hidden = true; } }`
 	const reopen = `document.getElementById('f').hidden = false; document.getElementById('email').value = 'second draft'`
@@ -161,11 +161,11 @@ func TestHiddenWidgetKeepsReopenedDraft(t *testing.T) {
 // formresult(true) and navigates. Before the fix disabling the input omitted
 // it from the form POST and re-enabling it looked like a newer edit.
 func TestOverlappingInputAndFormSaveKeepsFieldAndNavigates(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	form := strings.Replace(withAttrs(`data-cui-rpc-navigate="/b"`), `<div data-hui-field="">`,
 		`<input id="q" name="q" value="alpha" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="10"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, false, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var secondBody, results, did string
 	const listenRes = `window.__res = []; document.getElementById('f').addEventListener('gofastr:formresult', (e) => window.__res.push(e.detail.ok));`
 	if err := chromedp.Do(ctx,
@@ -197,11 +197,11 @@ func TestOverlappingInputAndFormSaveKeepsFieldAndNavigates(t *testing.T) {
 // unnamed input (and a multiple email input) keeps what the reader typed into
 // the unnamed input while the save was in flight and withholds formresult(true).
 func TestUnnamedFieldEditNotErasedByReset(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	form := strings.Replace(withAttrs(`data-cui-rpc-body='{"save":true}' data-cui-rpc-reset`), `<div data-hui-field="">`,
 		`<input id="note" type="text"><input id="multi" type="email" multiple value="a@b.c"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, true, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var val, results string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
@@ -226,12 +226,12 @@ func TestUnnamedFieldEditNotErasedByReset(t *testing.T) {
 // hydrated widget, dismiss() must not inherit the close connectivity waiver
 // and navigate away.
 func TestSignalDetachBeforeDismissCancelsNavigate(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	form := `<div data-cui-widget="qa"><div id="slot" data-cui-signal="box" data-cui-signal-mode="html">` +
 		withAttrs(`data-cui-rpc-signal="box" data-cui-rpc-close data-cui-rpc-navigate="/b"`) +
 		`</div></div>`
 	srv := commitSite(t, form, false, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var did string
 	var dismissed int
 	const setup = `window.__dismissed = 0; window.__gofastr._widgets.qa = { dismiss() { window.__dismissed++; } };`

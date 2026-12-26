@@ -15,7 +15,7 @@ import (
 )
 
 func TestStaticActionsSkipRequests(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, static := range []bool{true, false} {
 		t.Run(fmt.Sprint(static), func(t *testing.T) { staticActionsSkipRequests(t, static) })
 	}
@@ -27,7 +27,7 @@ func staticActionsSkipRequests(t *testing.T, static bool) {
 	var posts atomic.Int32
 	srv := staticActionsServer(t, static, &posts)
 	defer srv.Close()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	var mounts, localClicks int
 	var notice bool
 	chromedptest.MustDo(t, ctx,
