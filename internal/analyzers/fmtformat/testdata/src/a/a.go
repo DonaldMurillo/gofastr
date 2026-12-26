@@ -86,3 +86,23 @@ func methodNameCollisionSafe() string {
 func methodCallTainted(h helperOwner, q string) string {
 	return fmt.Sprintf(h.collide(q), 1) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
 }
+
+// helper that assigns WriteString's return values still taints its builder.
+func builderAssignedHelper(q string) string {
+	var b strings.Builder
+	_, _ = b.WriteString(url.QueryEscape(q))
+	return b.String()
+}
+
+func sinkBuilderAssignedHelper(q string) string {
+	return fmt.Sprintf(builderAssignedHelper(q), 1) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+}
+
+// method on an instantiated generic type matches its declared *types.Func origin.
+type genBox[T any] struct{}
+
+func (genBox[T]) encode(q string) string { return url.QueryEscape(q) }
+
+func sinkGenericMethod(b genBox[int], q string) string {
+	return fmt.Sprintf(b.encode(q), 1) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+}
