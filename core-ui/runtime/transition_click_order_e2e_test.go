@@ -208,3 +208,76 @@ func heldClickRing(t *testing.T, ctx context.Context) bool {
 	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.activeElement.matches(':focus-visible')`, &ring))
 	return ring
 }
+
+// A press that lands on <html> while a view transition runs still clicks
+// the link under it when the button comes up after the transition has
+// ended. A press on one link released over another clicks neither, as
+// without a transition.
+func TestPressDuringATransitionStillClicksAfterIt(t *testing.T) {
+	srv := heldClickServer(t)
+	for _, tc := range []struct {
+		name, releaseOn, wantPath, wantText string
+	}{
+		{"released on the link it pressed", "goA", "/a", "PAGE-A"},
+		{"released on another link", "goB", "/", "HOME"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { pressAcrossTransition(t, srv, tc.releaseOn, tc.wantPath, tc.wantText) })
+	}
+}
+
+func pressAcrossTransition(t *testing.T, srv *httptest.Server, releaseOn, wantPath, wantText string) {
+	ctx := chromedptest.Context(t)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
+	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.transition)`) {
+		t.Fatal("the transition module never loaded on a page with a [data-cui-vt] cell")
+	}
+	type point struct{ X, Y float64 }
+	var at struct {
+		Armed      bool
+		Down, Over point
+	}
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
+		if (!document.startViewTransition || !('activeViewTransition' in document)) return {Armed: false};
+		const mid = (id) => { const b = document.getElementById(id).getBoundingClientRect(); return {X: b.x + b.width / 2, Y: b.y + b.height / 2}; };
+		window.addEventListener('mousedown', (e) => { window.__pressedOn = e.target.nodeName + (document.activeViewTransition ? ' during' : ' after'); }, true);
+		document.startViewTransition({ update: () => new Promise((r) => { window.__release = r; }) });
+		return {Armed: true, Down: mid('goA'), Over: mid('`+releaseOn+`')};
+	})()`, &at))
+	if !at.Armed {
+		t.Skip("this browser has no view transitions with document.activeViewTransition")
+	}
+	if !pollTrue(ctx, `typeof window.__release === 'function'`) {
+		t.Fatal("the held transition's update never ran, so no press can land during it")
+	}
+	mouse := func(typ input.DispatchMouseEventType, p point) {
+		chromedptest.MustDo(t, ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{
+			Type: typ, X: p.X, Y: p.Y, Button: input.MouseButtonLeft, ClickCount: 1,
+		}))
+	}
+	mouse(input.DispatchMouseEventTypeMousePressed, at.Down)
+	var pressed string
+	chromedptest.MustDo(t, ctx,
+		chromedptest.EvalInto(`window.__pressedOn || ''`, &pressed),
+		chromedp.Evaluate[chromedp.Void](`window.__release(); 1`))
+	if pressed != "HTML during" {
+		t.Fatalf("the press landed on %q, want <html> during the transition, so the test proves nothing", pressed)
+	}
+	if !pollTrue(ctx, `!document.activeViewTransition`) {
+		t.Fatal("the transition never ended")
+	}
+	mouse(input.DispatchMouseEventTypeMouseReleased, at.Over)
+	if wantPath != "/" {
+		waitTextContent(t, ctx, `#main`, wantText)
+	}
+	// A click delivered twice, or to the wrong link, navigates after the
+	// page settled; give it the time to.
+	var path, text string
+	chromedptest.MustDo(t, ctx,
+		chromedp.Sleep(500*time.Millisecond),
+		chromedptest.EvalInto(`window.__gofastr.currentPath`, &path),
+		chromedptest.EvalInto(`document.querySelector('#main').textContent`, &text),
+	)
+	if path != wantPath || text != wantText {
+		t.Fatalf("landed on %s showing %q, want %s showing %q", path, text, wantPath, wantText)
+	}
+}

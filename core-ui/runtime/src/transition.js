@@ -203,10 +203,18 @@
   // transition has finished. Clicks stay in the order they were made:
   // a click that reaches an element while earlier ones still wait is
   // preceded by them, so an older click never lands after a newer one.
+  // A press on <html> released after the transition ended clicks <html>
+  // too: it is delivered when both ends are on one element, so a drag
+  // clicks nothing.
   let _held = [];
+  let _press;
+  const _at = (e) => document.elementFromPoint(e.clientX, e.clientY);
+  document.addEventListener('pointerdown', (e) => {
+    _press = document.activeViewTransition && e.target === document.documentElement && e;
+  }, true);
   const _deliverHeld = () => {
     for (const c of _held.splice(0)) {
-      const el = document.elementFromPoint(c.clientX, c.clientY);
+      const el = _at(c);
       if (!el || el === document.documentElement) continue;
       // A dispatched MouseEvent carries the real click's modality
       // (detail 1, the pointer shape) and its coordinates; el.click()
@@ -222,10 +230,11 @@
   };
   document.addEventListener('click', (e) => {
     const vt = document.activeViewTransition;
-    if (!vt || e.target !== document.documentElement) return _deliverHeld();
+    if (e.target !== document.documentElement || !(vt || _press && _at(_press) === _at(e))) return _deliverHeld();
     e.preventDefault();
     e.stopImmediatePropagation();
     _held.push(e);
+    if (!vt) return _deliverHeld();
     vt.skipTransition();
     vt.finished.finally(_deliverHeld);
   }, true);
