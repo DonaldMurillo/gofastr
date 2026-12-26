@@ -18,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/internal/livehub"
 	"github.com/DonaldMurillo/gofastr/framework/live"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/httpwrite"
 )
 
 const livePurpose = "gofastr/live/region/v1"
@@ -142,6 +143,20 @@ func (w *receiptWriter) Write(b []byte) (int, error) {
 		w.WriteHeader(http.StatusOK)
 	}
 	return w.ResponseWriter.Write(b)
+}
+
+func (w *receiptWriter) WriteString(s string) (int, error) {
+	if !w.headed {
+		w.WriteHeader(http.StatusOK)
+	}
+	return io.WriteString(w.ResponseWriter, s)
+}
+
+func (w *receiptWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	if !w.headed {
+		w.WriteHeader(http.StatusOK)
+	}
+	return httpwrite.WritePrecompressedDeflate(w.ResponseWriter, flateBytes, rawCRC, raw)
 }
 
 // ReadFrom starts the answer, receipt included, and keeps the sendfile path.

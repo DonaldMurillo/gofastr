@@ -23,6 +23,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/internal/procalive"
+	"sync"
 )
 
 const (
@@ -72,7 +73,9 @@ func (r Record) MCPURL() string {
 	return strings.TrimSuffix(r.URL, "/") + r.MCPPath
 }
 
-var idPattern = regexp.MustCompile(`^[1-9][0-9]{0,9}-[0-9a-f]{8}$`)
+var idPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[1-9][0-9]{0,9}-[0-9a-f]{8}$`)
+})
 
 // Dir is the registry directory: $GOFASTR_RUNS_DIR, else
 // <os.UserConfigDir>/gofastr/runs.
@@ -180,7 +183,7 @@ func newRecord(rec Record) (Record, []byte, error) {
 	}
 	rec.Version = recordVersion
 	rec.ID = fmt.Sprintf("%d-%s", rec.PID, hex.EncodeToString(nonce[:]))
-	if !idPattern.MatchString(rec.ID) {
+	if !idPattern().MatchString(rec.ID) {
 		return Record{}, nil, fmt.Errorf("localrun: pid %d out of range", rec.PID)
 	}
 	body, err := json.Marshal(rec)
@@ -246,12 +249,12 @@ func sweep(root *os.Root) ([]Record, error) {
 	slices.Sort(names)
 	var out []Record
 	for _, name := range names {
-		if id, ok := strings.CutSuffix(name, startExt); ok && idPattern.MatchString(id) {
+		if id, ok := strings.CutSuffix(name, startExt); ok && idPattern().MatchString(id) {
 			dropOrphanStart(root, names, id)
 			continue
 		}
 		id, ok := strings.CutSuffix(name, recordExt)
-		if !ok || !idPattern.MatchString(id) {
+		if !ok || !idPattern().MatchString(id) {
 			continue
 		}
 		start := readStart(root, id+startExt)

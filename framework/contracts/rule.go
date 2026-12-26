@@ -2,7 +2,7 @@ package contracts
 
 import (
 	"fmt"
-	"regexp"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,8 +76,8 @@ var (
 	rulesByID      = map[string]Rule{}
 	rulesBySlug    = map[string]string{}
 
-	reRuleID   = regexp.MustCompile(`^[A-Z]{2,12}[0-9]{3,4}$`)
-	reRuleSlug = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*$`)
+	reRuleID   = lazyre.Must(`^[A-Z]{2,12}[0-9]{3,4}$`)
+	reRuleSlug = lazyre.Must(`^[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*$`)
 )
 
 func ensureBuiltinRules() {

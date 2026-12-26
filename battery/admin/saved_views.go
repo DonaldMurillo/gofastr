@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +19,18 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
-var savedViewsTableRe = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+func isValidSavedViewsTable(s string) bool {
+	if s == "" || !((s[0] >= 'a' && s[0] <= 'z') || s[0] == '_') {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+			return false
+		}
+	}
+	return true
+}
 
 var errSavedViewNoUser = errors.New("admin: saved views need a signed-in user")
 

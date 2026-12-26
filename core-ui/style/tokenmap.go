@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -353,7 +354,9 @@ func validateFreeFormCSS(v string) error {
 	return nil
 }
 
-var cssLength = regexp.MustCompile(`^(0|-?(\d+(\.\d+)?|\.\d+)(px|rem|em|ch|ex|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|%))$`)
+var cssLength = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(0|-?(\d+(\.\d+)?|\.\d+)(px|rem|em|ch|ex|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|%))$`)
+})
 
 var sizeFuncs = map[string]bool{"calc": true, "clamp": true, "min": true, "max": true, "var": true}
 
@@ -361,13 +364,13 @@ func validateSizeValue(v string) error {
 	if err := validateFreeFormCSS(v); err != nil {
 		return err
 	}
-	if cssLength.MatchString(v) {
+	if cssLength().MatchString(v) {
 		return nil
 	}
 	open := strings.IndexByte(v, '(')
 	if open > 0 && sizeFuncs[strings.ToLower(v[:open])] && closesAtEnd(v, open) {
 		ok := true
-		for _, m := range cssFuncCall.FindAllStringSubmatch(v, -1) {
+		for _, m := range cssFuncCall().FindAllStringSubmatch(v, -1) {
 			if !sizeFuncs[strings.ToLower(m[1])] {
 				ok = false
 			}
@@ -379,37 +382,45 @@ func validateSizeValue(v string) error {
 	return fmt.Errorf("not a CSS length (expected e.g. %q or %q, got %q)", "66rem", "clamp(20px, 5vw, 32px)", v)
 }
 
-var reStrokeLength = regexp.MustCompile(`^(?:0|\d*\.?\d+(?:px|rem|em))$`)
+var reStrokeLength = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:0|\d*\.?\d+(?:px|rem|em))$`)
+})
 
 func validateStrokeValue(v string) error {
-	if !reStrokeLength.MatchString(v) {
+	if !reStrokeLength().MatchString(v) {
 		return fmt.Errorf("a stroke is 0 or a non-negative px/rem/em length (got %q)", v)
 	}
 	return nil
 }
 
-var reLineHeight = regexp.MustCompile(`^(?:\d*\.?\d+)(?:px|rem|em)?$`)
+var reLineHeight = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:\d*\.?\d+)(?:px|rem|em)?$`)
+})
 
 func validateLineHeightValue(v string) error {
-	if !reLineHeight.MatchString(v) {
+	if !reLineHeight().MatchString(v) {
 		return fmt.Errorf("a line height is a unitless number or a non-negative px/rem/em length (got %q)", v)
 	}
 	return nil
 }
 
-var reLetterSpacing = regexp.MustCompile(`^(?:0|-?\d*\.?\d+(?:px|rem|em))$`)
+var reLetterSpacing = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:0|-?\d*\.?\d+(?:px|rem|em))$`)
+})
 
 func validateLetterSpacingValue(v string) error {
-	if !reLetterSpacing.MatchString(v) {
+	if !reLetterSpacing().MatchString(v) {
 		return fmt.Errorf("a letter spacing is 0 or a px/rem/em length (got %q)", v)
 	}
 	return nil
 }
 
-var reOpacity = regexp.MustCompile(`^(?:0(?:\.\d+)?|\.\d+|1(?:\.0+)?)$`)
+var reOpacity = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:0(?:\.\d+)?|\.\d+|1(?:\.0+)?)$`)
+})
 
 func validateOpacityValue(v string) error {
-	if !reOpacity.MatchString(v) {
+	if !reOpacity().MatchString(v) {
 		return fmt.Errorf("an opacity is a number from 0 to 1 (got %q)", v)
 	}
 	return nil
@@ -461,10 +472,12 @@ var allowedCSSFuncs = map[string]bool{
 	"calc": true, "clamp": true, "min": true, "max": true,
 }
 
-var cssFuncCall = regexp.MustCompile(`(?i)(-?[a-z][a-z0-9-]*)\s*\(`)
+var cssFuncCall = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(-?[a-z][a-z0-9-]*)\s*\(`)
+})
 
 func onlyAllowedFuncs(v string) bool {
-	for _, m := range cssFuncCall.FindAllStringSubmatch(v, -1) {
+	for _, m := range cssFuncCall().FindAllStringSubmatch(v, -1) {
 		if !allowedCSSFuncs[strings.ToLower(m[1])] {
 			return false
 		}

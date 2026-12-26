@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Parse reads a hex, rgb(), hsl(), oklab() or oklch() color as sRGB channels
@@ -121,7 +122,9 @@ func colorArgs(args string) (comps []string, alpha float64, commas, ok bool) {
 	return comps, alpha, commas, ok && !(commas && alphaPart == "none")
 }
 
-var number = regexp.MustCompile(`^[+-]?(\d*\.)?\d+(e[+-]?\d+)?$`)
+var number = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[+-]?(\d*\.)?\d+(e[+-]?\d+)?$`)
+})
 
 func cssNumber(s string, full float64) (float64, bool) {
 	if s == "none" {
@@ -131,7 +134,7 @@ func cssNumber(s string, full float64) (float64, bool) {
 	if p, isPct := strings.CutSuffix(s, "%"); isPct {
 		s, scale = p, full/100
 	}
-	if !number.MatchString(s) {
+	if !number().MatchString(s) {
 		return 0, false
 	}
 	v, err := strconv.ParseFloat(s, 64)

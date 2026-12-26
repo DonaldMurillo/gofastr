@@ -54,14 +54,14 @@ type VisitorTracker struct {
 	key             [32]byte
 	dayKey          [32]byte
 	dayNum          int64
-	dayAnonSeen     AnonBloom
+	dayAnonSeen     *AnonBloom
 	prevDayKey      [32]byte
 	prevDayNum      int64
-	prevDayAnonSeen AnonBloom
+	prevDayAnonSeen *AnonBloom
 	mu              sync.Mutex
 	flushMu         sync.RWMutex
-	seen            SeenBloom
-	persistedSeen   SeenBloom
+	seen            *SeenBloom
+	persistedSeen   *SeenBloom
 	persistedDirty  bool
 	minutes         map[int64]*visitorMinute
 	pendingFlush    map[int64]*visitorMinute
@@ -129,7 +129,9 @@ func NewVisitorTrackerRecover(dir string) (*VisitorTracker, string, error) {
 	warn := vt.loadOrRecoverKey()
 	_, _ = rand.Read(vt.dayKey[:])
 	if data, err := root.ReadFile(visitorBloomFile); err == nil {
+		vt.seen = &SeenBloom{}
 		vt.seen.Load(data)
+		vt.persistedSeen = &SeenBloom{}
 		vt.persistedSeen.Load(data)
 	}
 	return vt, warn, nil
@@ -182,7 +184,7 @@ func (vt *VisitorTracker) Close() error {
 	vt.mu.Lock()
 	dirty := vt.persistedDirty
 	var snap []byte
-	if dirty {
+	if dirty && vt.persistedSeen != nil {
 		snap = vt.persistedSeen.Bytes()
 		vt.persistedDirty = false
 	}
@@ -239,10 +241,10 @@ func (vt *VisitorTracker) rotateDayLocked(now time.Time) {
 	} else {
 		vt.prevDayNum = 0
 		vt.prevDayKey = [32]byte{}
-		vt.prevDayAnonSeen.Clear()
+		vt.prevDayAnonSeen = nil
 	}
 	_, _ = rand.Read(vt.dayKey[:])
-	vt.dayAnonSeen.Clear()
+	vt.dayAnonSeen = nil
 	vt.dayNum = day
 }
 
@@ -378,6 +380,9 @@ func (vt *VisitorTracker) observeAccountLocked(m *visitorMinute, ev VisitorEvent
 		return false
 	}
 	m.accounts.Add(ev.Hash1)
+	if vt.seen == nil {
+		vt.seen = &SeenBloom{}
+	}
 	isNew, promoted := vt.seen.Touch(ev.Hash1, ev.Hash2)
 	if isNew {
 		m.newAcct++
@@ -416,9 +421,15 @@ func (vt *VisitorTracker) isNewAnonForDayLocked(day int64, h1, h2 uint64) bool {
 		return true
 	}
 	if day == vt.dayNum {
+		if vt.dayAnonSeen == nil {
+			vt.dayAnonSeen = &AnonBloom{}
+		}
 		return vt.dayAnonSeen.TestAndAdd(h1, h2)
 	}
 	if day == vt.prevDayNum && vt.prevDayNum != 0 {
+		if vt.prevDayAnonSeen == nil {
+			vt.prevDayAnonSeen = &AnonBloom{}
+		}
 		return vt.prevDayAnonSeen.TestAndAdd(h1, h2)
 	}
 	return false
@@ -569,6 +580,12 @@ func (vt *VisitorTracker) stageFlushLocked(current int64, all bool) int {
 
 func (vt *VisitorTracker) promotePersistedSeenLocked(minutes map[int64]*visitorMinute) {
 	for _, m := range minutes {
+		if len(m.newSeen) == 0 && m.newBloom == nil {
+			continue
+		}
+		if vt.persistedSeen == nil {
+			vt.persistedSeen = &SeenBloom{}
+		}
 		for _, pair := range m.newSeen {
 			if _, promoted := vt.persistedSeen.Touch(pair[0], pair[1]); promoted {
 				vt.persistedDirty = true
@@ -582,7 +599,7 @@ func (vt *VisitorTracker) promotePersistedSeenLocked(minutes map[int64]*visitorM
 
 func (vt *VisitorTracker) persistBloomIfDirty() {
 	vt.mu.Lock()
-	dirty := vt.persistedDirty
+	dirty := vt.persistedDirty && vt.persistedSeen != nil
 	var snap []byte
 	if dirty {
 		snap = vt.persistedSeen.Bytes()

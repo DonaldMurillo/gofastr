@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -38,6 +37,12 @@ func catalogJSONScriptFor(ds *UIHost, theme style.Theme, variantKey string) stri
 		`</script>`
 }
 
+type catalogEntry struct {
+	StylePath string `json:"stylePath"`
+	Version   string `json:"version"`
+	LoadMode  string `json:"loadMode"`
+}
+
 func catalogJSON(ds *UIHost, theme style.Theme, variantKey string) []byte {
 	registry.Freeze()
 	all := registry.All()
@@ -49,14 +54,14 @@ func catalogJSON(ds *UIHost, theme style.Theme, variantKey string) []byte {
 		suffix = "?t=" + url.QueryEscape(variantKey)
 	}
 	th := style.ThemeHash(theme)
-	cat := make(map[string]map[string]any, len(all))
+	cat := make(map[string]catalogEntry, len(all))
 	listed := make(map[string]bool, len(all))
 	for _, e := range all {
 		listed[e.Name] = true
-		cat[e.Name] = map[string]any{
-			"stylePath": "/__gofastr/comp/" + e.Name + ".css" + suffix,
-			"version":   e.VersionForHash(theme, th),
-			"loadMode":  loadModeString(e.Load),
+		cat[e.Name] = catalogEntry{
+			StylePath: "/__gofastr/comp/" + e.Name + ".css" + suffix,
+			Version:   e.VersionForHash(theme, th),
+			LoadMode:  loadModeString(e.Load),
 		}
 	}
 	ds.catalogListed.Store(&listed)
@@ -219,7 +224,19 @@ func escapeJSONForScript(buf []byte) string {
 	return strings.ReplaceAll(string(buf), "</", `<\/`)
 }
 
-var validNameRe = regexp.MustCompile(`^[a-zA-Z0-9_:.-]+$`)
+func isValidName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '_' || c == ':' || c == '.' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
 
 type headScrubber struct {
 	out        strings.Builder

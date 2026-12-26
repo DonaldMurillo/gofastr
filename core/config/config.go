@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	_ "github.com/DonaldMurillo/gofastr/internal/memtrim"
 )
 
 // Source provides configuration values.

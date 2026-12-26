@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -30,6 +29,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/httpwrite"
 	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
 	"github.com/DonaldMurillo/gofastr/internal/retired"
@@ -277,10 +278,11 @@ func (ds *UIHost) finishPageDocument(w http.ResponseWriter, r *http.Request, ctx
 		confirmTpl += string(preset.DictateButtonTemplateHTML(tplCtx))
 	}
 	inline := &inlineHead{
-		allow:      func(styles, scripts []string) bool { return allowInlineHashes(w.Header(), styles, scripts) },
-		markup:     widgets,
-		sheets:     toastSheets,
-		confirmTpl: confirmTpl,
+		allow:        func(styles, scripts []string) bool { return allowInlineHashes(w.Header(), styles, scripts) },
+		markup:       widgets,
+		sheets:       toastSheets,
+		confirmTpl:   confirmTpl,
+		wantsPrecomp: httpwrite.AcceptsPrecompressedDeflate(w),
 	}
 	parts := ds.buildChromeParts(ctx, page, path, sessionID, boundedPresenceParam(r), true, comp, inline, status)
 	headData := headDataBlock(ctx, parts.page, parts.headOpenInsert, parts.headMeta.String(), parts.headAfterComp.String(), confirmTpl, widgets)
@@ -313,6 +315,7 @@ func writeDocumentStream(w io.Writer, parts chromeParts, headData, confirmTpl, w
 		_, _ = io.WriteString(w, out)
 		return
 	}
+	httpwrite.HintBodySize(w, estimateDocumentSize(parts, headData, confirmTpl, widgets))
 	headOpenEnd := headOpen + len("<head>")
 	_, _ = io.WriteString(w, p[:headOpenEnd])
 	_, _ = io.WriteString(w, parts.headOpenInsert)
@@ -328,6 +331,33 @@ func writeDocumentStream(w io.Writer, parts chromeParts, headData, confirmTpl, w
 		_, _ = io.WriteString(w, "\n")
 	}
 	writeBodyStream(w, p[headClose:], confirmTpl, widgets)
+}
+
+func estimateDocumentSize(parts chromeParts, headData, confirmTpl, widgets string) int {
+	n := len(parts.page) + len(parts.headOpenInsert) +
+		parts.headMeta.Len() + parts.headAfterComp.Len() +
+		parts.headTail.Len() + parts.scripts.Len() +
+		len(confirmTpl) + len(widgets) + 24
+	if headData != "" {
+		n += len(headData) + 1
+	}
+	if in := parts.inlined; in != nil {
+		if in.comp != nil {
+			if in.comp.tagHTML != "" {
+				n += len(in.comp.tagHTML)
+			} else {
+				n += len(in.comp.body) + len(in.comp.href) + 64
+			}
+		}
+		if !in.linkApp {
+			if in.app.tagHTML != "" {
+				n += len(in.app.tagHTML)
+			} else {
+				n += len(in.app.body) + 40
+			}
+		}
+	}
+	return n
 }
 
 func writeHeadInnerSafeArea(w io.Writer, headInner string) {
@@ -371,16 +401,8 @@ func writeBodyStream(w io.Writer, rest, confirmTpl, widgets string) {
 	_, _ = io.WriteString(w, rest)
 }
 
-type precompressedFlateWriter interface {
-	WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error)
-}
-
 func writePrecompressedBlock(w io.Writer, flateBytes []byte, rawCRC uint32, raw string) {
-	if pw, ok := w.(precompressedFlateWriter); ok && len(flateBytes) > 0 {
-		_, _ = pw.WritePrecompressedDeflate(flateBytes, rawCRC, raw)
-		return
-	}
-	_, _ = io.WriteString(w, raw)
+	_, _ = httpwrite.WritePrecompressedDeflate(w, flateBytes, rawCRC, raw)
 }
 
 func writeInlinedCompStyleWriter(w io.Writer, inlined *firstPaintPlan) {
@@ -466,43 +488,61 @@ func (ds *UIHost) injectChrome(ctx context.Context, page, pagePath, sessionID, p
 }
 
 func (ds *UIHost) screenHeadHTML(ctx context.Context, pagePath string, comp component.Component) string {
-	head, own := scanDescriptions(ds.screenOwnHead(ctx, pagePath, comp), 1)
-	_, host := ds.hostHead()
-	site := slices.Concat(tagsWithout(ds.socialTags, socialKeys(strings.Join(host, "\n"))), host)
-	title, titled := ds.ogTitleFallback(ctx, head, site)
+	head, own := ds.screenOwnHeadWithDesc(ctx, pagePath, comp)
+	st := ds.cachedSiteHead()
+	headKeys := socialKeys(head)
+	titleKey, title, titled := ds.ogTitleFallbackKeys(ctx, headKeys, st.siteKeys)
 	siteDesc, defaults := "", []string{}
 	if own == "" {
-		siteDesc = ds.siteDescriptionTag()
+		siteDesc = st.siteDescTag
 	}
-	desc := ogDescriptionFallback(own, siteDesc, head, site)
-	if titled {
+	descKey, desc := ogDescriptionFallbackKeys(own, st.siteDescText, headKeys, st.siteKeys)
+	if titled && title != "" {
 		head += "\n" + title
-	} else {
+		headKeys = addHeadKey(headKeys, titleKey)
+	} else if !titled && title != "" {
 		defaults = append(defaults, title)
 	}
-	if own != "" {
+	if own != "" && desc != "" {
 		head += "\n" + desc
-	} else {
+		headKeys = addHeadKey(headKeys, descKey)
+	} else if own == "" && desc != "" {
 		defaults = append(defaults, desc)
 	}
-	parts := slices.Concat([]string{siteDesc, strings.TrimSpace(head)}, siteTagsNotOverridden(site, head), defaults)
+	parts := slices.Concat([]string{siteDesc, strings.TrimSpace(head)}, siteTagsNotOverriddenWithKeys(st.siteTags, st.siteTagKeys, headKeys), defaults)
 	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n")
 }
 
-func (ds *UIHost) screenOwnHead(ctx context.Context, pagePath string, comp component.Component) string {
+func addHeadKey(keys map[string]bool, key string) map[string]bool {
+	if keys == nil {
+		return map[string]bool{key: true}
+	}
+	keys[key] = true
+	return keys
+}
+
+func (ds *UIHost) screenOwnHeadWithDesc(ctx context.Context, pagePath string, comp component.Component) (head, own string) {
 	if ds.App == nil || pagePath == "" || routeMetaOff(ctx) {
-		return ""
+		return "", ""
 	}
 	screen, _, ok := ds.App.Router.Resolve(pagePath)
 	if !ok {
-		return ""
+		return "", ""
 	}
 	resolved := ds.localizeSEO(ctx, pagePath, resolveScreenSEOFor(ctx, screen, comp))
 	parts := seoTags(resolved)
-	if own := ownHeadHTML(screenSource(screen, comp), parts, resolved.Description != ""); own != "" {
-		parts = append(parts, own)
+	ownRaw := ownHeadHTML(screenSource(screen, comp), parts, resolved.Description != "")
+	if ownRaw == "" {
+		if len(parts) == 0 {
+			return "", ""
+		}
+		if resolved.Description != "" {
+			own = parts[0]
+		}
+		return strings.Join(parts, "\n"), own
 	}
-	return strings.Join(parts, "\n")
+	parts = append(parts, ownRaw)
+	return scanDescriptions(strings.Join(parts, "\n"), 1)
 }
 
 func ownHeadHTML(src component.Component, typed []string, described bool) string {
@@ -582,10 +622,11 @@ func coverSafeArea(page string) string {
 }
 
 type inlineHead struct {
-	allow      func(styles, scripts []string) bool
-	markup     string
-	sheets     []string
-	confirmTpl string
+	allow        func(styles, scripts []string) bool
+	markup       string
+	sheets       []string
+	confirmTpl   string
+	wantsPrecomp bool
 }
 
 type chromeParts struct {
@@ -730,7 +771,7 @@ func (ds *UIHost) writeChromeStyles(ctx context.Context, headAfterComp, headTail
 	var inlined *firstPaintPlan
 	if bundle && inline != nil && !ds.noInlineFirstPaint {
 		names, held := pageSheetNamesWithTemplate(page, inline.confirmTpl, inline.sheets...)
-		if p, ok := ds.planFirstPaint(names, page, inline.markup, inline.confirmTpl); ok && inline.allow(p.styleHashes(), p.scriptHashes()) {
+		if p, ok := ds.planFirstPaintWith(inline.wantsPrecomp, names, page, inline.markup, inline.confirmTpl); ok && inline.allow(p.styleHashes(), p.scriptHashes()) {
 			inlined = p
 			theme, th := ds.activeThemeHash()
 			writeLineIf(headAfterComp, prefetchLinks(held, setOf(names), theme, th))
@@ -862,10 +903,51 @@ func (ds *UIHost) documentShellLang(ctx context.Context, path, lang, title, body
 		i18n.Dir(lang), stdhtml.EscapeString(lang), stdhtml.EscapeString(title), body)
 }
 
-var screenMetaTagPrefix = regexp.MustCompile(`(?i)<(meta|link)\b`)
+func isASCIIWordByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+func isMetaOrLinkTagAt(head string, i int) bool {
+	if i+5 > len(head) {
+		return false
+	}
+	tag := head[i+1 : i+5]
+	if !asciicase.EqualFold(tag, "meta") && !asciicase.EqualFold(tag, "link") {
+		return false
+	}
+	return i+5 == len(head) || !isASCIIWordByte(head[i+5])
+}
 
 func markScreenHead(head string) string {
-	return screenMetaTagPrefix.ReplaceAllString(head, `<$1 data-cui-page-meta=""`)
+	if head == "" {
+		return ""
+	}
+	var b *strings.Builder
+	last := 0
+	for pos := 0; pos < len(head); {
+		rel := strings.IndexByte(head[pos:], '<')
+		if rel < 0 {
+			break
+		}
+		i := pos + rel
+		if isMetaOrLinkTagAt(head, i) {
+			if b == nil {
+				b = borrowBuilder()
+				defer returnBuilder(b)
+			}
+			b.WriteString(head[last : i+5])
+			b.WriteString(` data-cui-page-meta=""`)
+			last = i + 5
+			pos = i + 5
+			continue
+		}
+		pos = i + 1
+	}
+	if b == nil {
+		return head
+	}
+	b.WriteString(head[last:])
+	return b.String()
 }
 
 func withRouteMatch(ctx context.Context, router *app.Router, path string) context.Context {

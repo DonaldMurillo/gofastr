@@ -2,35 +2,69 @@ package i18n
 
 import (
 	_ "embed"
+	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/DonaldMurillo/gofastr/internal/casing"
+	"github.com/DonaldMurillo/gofastr/internal/memtrim"
 	"golang.org/x/text/language"
 )
 
 //go:embed cldr_langnames.bin.gz
 var cldrLangNamesBinGZ []byte
 
-type cldrLangNamesData struct {
+type cldrSelfNamesData struct {
 	selfNames  map[string]string
-	regionIdx  map[string]int
-	parents    []int
-	regionRows []map[int]string
-	matcher    language.Matcher
 	scriptZzzz language.Script
 	regionZZ   language.Region
 }
 
+type cldrLangNamesData struct {
+	cldrSelfNamesData
+	regionIdx  map[string]int
+	parents    []int
+	regionRows []map[int]string
+	matcher    language.Matcher
+}
+
 var (
-	cldrLangNamesOnce sync.Once
-	cldrLangNamesVal  cldrLangNamesData
+	cldrSelfNamesCache memtrim.IdleCache[cldrSelfNamesData]
+	cldrLangNamesCache memtrim.IdleCache[cldrLangNamesData]
+	langNameCache      sync.Map // tag → string
+	langNameSize       atomic.Int32
 )
 
-func loadCLDRLangNames() *cldrLangNamesData {
-	cldrLangNamesOnce.Do(func() {
-		cldrLangNamesVal = decodeCLDRLangNames(cldrLangNamesBinGZ)
+func loadCLDRSelfNames() *cldrSelfNamesData {
+	if full := cldrLangNamesCache.Peek(); full != nil {
+		return &full.cldrSelfNamesData
+	}
+	return cldrSelfNamesCache.Get(func() *cldrSelfNamesData {
+		decoded := decodeCLDRSelfNames(cldrLangNamesBinGZ)
+		return &decoded
 	})
-	return &cldrLangNamesVal
+}
+
+func loadCLDRLangNames() *cldrLangNamesData {
+	return cldrLangNamesCache.Get(func() *cldrLangNamesData {
+		decoded := decodeCLDRLangNames(cldrLangNamesBinGZ)
+		return &decoded
+	})
+}
+
+func decodeCLDRSelfNames(gz []byte) cldrSelfNamesData {
+	r := newCLDRBinReader(gz)
+	var out cldrSelfNamesData
+	out.scriptZzzz = language.MustParseScript("Zzzz")
+	out.regionZZ = language.MustParseRegion("ZZ")
+
+	nSelf := int(r.uvarint())
+	out.selfNames = make(map[string]string, nSelf)
+	for range nSelf {
+		k := strings.Clone(r.str())
+		out.selfNames[k] = strings.Clone(r.str())
+	}
+	return out
 }
 
 func decodeCLDRLangNames(gz []byte) cldrLangNamesData {
@@ -84,7 +118,7 @@ func maximizedScript(b language.Base) language.Script {
 	return scr
 }
 
-func (d *cldrLangNamesData) selfName(x any) string {
+func (d *cldrSelfNamesData) selfName(x any) string {
 	t, err := language.All.Compose(x)
 	if err != nil {
 		return ""
@@ -113,7 +147,7 @@ func (d *cldrLangNamesData) selfName(x any) string {
 	return name
 }
 
-func (d *cldrLangNamesData) lookupSelfName(lang string, scr language.Script, reg language.Region) (string, language.Script, bool) {
+func (d *cldrSelfNamesData) lookupSelfName(lang string, scr language.Script, reg language.Region) (string, language.Script, bool) {
 	if scr != (language.Script{}) {
 		if name, ok := d.selfNames[lang+"-"+scr.String()]; ok {
 			return name, language.Script{}, true
@@ -162,25 +196,34 @@ func (d *cldrLangNamesData) regionName(t language.Tag, region language.Region) s
 // LanguageName returns tag's name in its own language, capitalized, with the
 // region added where CLDR names a regional variant no differently.
 func LanguageName(tag string) string {
+	if len(tag) <= maxCLDRTag {
+		if v, ok := langNameCache.Load(tag); ok {
+			return v.(string)
+		}
+	}
 	t, err := language.Parse(tag)
 	if err != nil {
 		return tag
 	}
-	d := loadCLDRLangNames()
-	name := d.selfName(t)
+	self := loadCLDRSelfNames()
+	name := self.selfName(t)
 	if name == "" {
 		return tag
 	}
 	base, _ := t.Base()
 	region, conf := t.Region()
 	if conf == language.Exact {
-		if bt, err := language.Compose(base); err == nil && d.selfName(bt) == name {
-			rname := d.regionName(t, region)
+		if bt, err := language.Compose(base); err == nil && self.selfName(bt) == name {
+			rname := loadCLDRLangNames().regionName(t, region)
 			if rname == "" {
 				rname = region.String()
 			}
 			name += " (" + rname + ")"
 		}
 	}
-	return casing.UpperFirst(name)
+	out := strings.Clone(casing.UpperFirst(name))
+	if len(tag) <= maxCLDRTag {
+		cacheBounded(&langNameCache, &langNameSize, tag, out)
+	}
+	return out
 }

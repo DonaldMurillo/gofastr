@@ -4,17 +4,30 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"regexp"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/router"
 )
 
-var filenameUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+func isFilenameSafeByte(c byte) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+}
 
 func safeFilenameStem(s string) string {
-	s = filenameUnsafe.ReplaceAllString(s, "-")
-	return trimDashesDots(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	inUnsafe := false
+	for i := 0; i < len(s); i++ {
+		if isFilenameSafeByte(s[i]) {
+			b.WriteByte(s[i])
+			inUnsafe = false
+		} else if !inUnsafe {
+			b.WriteByte('-')
+			inUnsafe = true
+		}
+	}
+	return trimDashesDots(b.String())
 }
 
 func trimDashesDots(s string) string {

@@ -66,7 +66,7 @@ func QuoteKeywords(names []string) []string {
 }
 
 func identSlot(s string) string {
-	if !identRe.MatchString(s) {
+	if !isSafeIdent(s) {
 		return s
 	}
 	return QuoteKeyword(s)

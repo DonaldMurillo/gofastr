@@ -75,7 +75,11 @@ func (i *Image) Resize(width, height int, opts ...ResizeOption) *Image {
 		return i
 	}
 	dst := stdimage.NewRGBA(stdimage.Rect(0, 0, tw, th))
-	o.filter.interp.Scale(dst, dst.Bounds(), i.img, i.img.Bounds(), draw.Src, nil)
+	if k, ok := o.filter.interp.(*draw.Kernel); ok {
+		scaleKernel(dst, i.img, k)
+	} else {
+		o.filter.interp.Scale(dst, dst.Bounds(), i.img, i.img.Bounds(), draw.Src, nil)
+	}
 	return i.derive(dst)
 }
 

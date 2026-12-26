@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/bom"
+	"sync"
 )
 
 type Kind int
@@ -350,7 +351,9 @@ func flowMapError(line, column int) error {
 	return fmt.Errorf(`yaml:%d:%d: flow mapping "{ ... }" is not supported; use block style (one "key: value" per indented line)`, line, column)
 }
 
-var blockScalarHeader = regexp.MustCompile(`^[|>]([1-9]?[+-]?|[+-][1-9])$`)
+var blockScalarHeader = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[|>]([1-9]?[+-]?|[+-][1-9])$`)
+})
 
 func parseScalar(raw string, line, column, depth int) (*Node, error) {
 	if depth >= maxNestingDepth {
@@ -366,7 +369,7 @@ func parseScalar(raw string, line, column, depth int) (*Node, error) {
 	if strings.HasPrefix(raw, "&") || strings.HasPrefix(raw, "*") || strings.HasPrefix(raw, "!") {
 		return nil, fmt.Errorf("yaml:%d:%d: anchors, aliases, and tags are not supported", line, column)
 	}
-	if depth == 0 && blockScalarHeader.MatchString(raw) {
+	if depth == 0 && blockScalarHeader().MatchString(raw) {
 		return nil, fmt.Errorf(`yaml:%d:%d: block scalars (| and >) are not supported; write the text on one line, in double quotes with \n for a line break`, line, column)
 	}
 	if strings.HasPrefix(raw, "[") {

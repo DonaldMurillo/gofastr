@@ -1,6 +1,7 @@
 package uihost
 
 import (
+	"bytes"
 	_ "embed"
 	"strings"
 
@@ -36,7 +37,7 @@ func buildDroppableIndex(droppable []string, behavior map[string]struct{}) (map[
 	return idx, mask
 }
 
-func (ds *UIHost) subsetBlockFor(b bundleBlock, markup ...string) (bundleBlock, bool) {
+func (ds *UIHost) subsetBlockFor(b bundleBlock, wantsPrecomp bool, markup ...string) (bundleBlock, bool) {
 	if len(b.droppable) == 0 || b.fullURL == "" {
 		return bundleBlock{}, false
 	}
@@ -62,7 +63,9 @@ func (ds *UIHost) subsetBlockFor(b bundleBlock, markup ...string) (bundleBlock, 
 		return bundleBlock{}, false
 	}
 	key := subsetKey{bundleKey: b.key, present: string(present)}
-	out := ds.firstPaint.blocks().get(key, func() bundleBlock { return ds.buildSubsetBlock(b, present) })
+	out := ds.firstPaint.blocks().getWith(key, wantsPrecomp, func() bundleBlock {
+		return ds.buildSubsetBlockWith(b, present, wantsPrecomp)
+	})
 	return out, out.ok
 }
 
@@ -83,51 +86,74 @@ func markClassTokens(s string, idx map[string]int, present []byte) {
 	}
 }
 
+const (
+	ruleAlwaysKeep uint8 = 1 << iota
+	ruleKeepEmpty
+	ruleIsGroup
+)
+
 type cssRuleNode struct {
-	alwaysKeep bool
-	keepEmpty  bool
-	prelude    string
-	raw        string
-	branches   [][]uint64 // each branch is a bitset of required droppable class bits
-	children   []cssRuleNode
+	start, end  uint32
+	branchStart uint32
+	branchCount uint32
+	childStart  uint32
+	childCount  uint32
+	flags       uint8
+}
+
+type pruneBranch struct {
+	maskStart uint32
+	maskCount uint32
+}
+
+type pruneWordMask struct {
+	bits uint64
+	word uint32
 }
 
 type cssPrunePlan struct {
+	css       string
 	droppable []string
 	words     int
-	roots     []cssRuleNode
+	rootStart uint32
+	rootCount uint32
+	nodes     []cssRuleNode
+	branches  []pruneBranch
+	masks     []pruneWordMask
 }
 
 func compileCSSPrunePlan(css string) *cssPrunePlan {
+	p := &cssPrunePlan{css: css}
 	idx := map[string]int{}
-	var droppable []string
 	var roots []cssRuleNode
-	end, ok := parsePruneBlock(css, 0, idx, &droppable, &roots)
+	end, ok := p.parseBlock(0, idx, &roots)
 	if !ok || end != len(css) {
 		return nil
 	}
-	words := (len(droppable) + 63) / 64
-	finalizePlanBitsets(roots, words)
-	return &cssPrunePlan{droppable: droppable, words: words, roots: roots}
+	p.rootStart = uint32(len(p.nodes))
+	p.rootCount = uint32(len(roots))
+	p.nodes = append(p.nodes, roots...)
+	p.words = (len(p.droppable) + 63) / 64
+	p.nodes = compactSlice(p.nodes)
+	p.branches = compactSlice(p.branches)
+	p.masks = compactSlice(p.masks)
+	return p
 }
 
-func finalizePlanBitsets(nodes []cssRuleNode, words int) {
-	for i := range nodes {
-		if len(nodes[i].children) > 0 {
-			finalizePlanBitsets(nodes[i].children, words)
-			continue
-		}
-		for j, br := range nodes[i].branches {
-			if len(br) < words {
-				padded := make([]uint64, words)
-				copy(padded, br)
-				nodes[i].branches[j] = padded
-			}
-		}
+func compactSlice[T any](s []T) []T {
+	if len(s) == 0 {
+		return nil
 	}
+	if cap(s)-len(s) > len(s)/4 {
+		out := make([]T, len(s))
+		copy(out, s)
+		return out
+	}
+	return s
 }
 
-func parsePruneBlock(css string, i int, idx map[string]int, droppable *[]string, out *[]cssRuleNode) (int, bool) {
+func (p *cssPrunePlan) parseBlock(i int, idx map[string]int, out *[]cssRuleNode) (int, bool) {
+	css := p.css
 	for {
 		i = skipSpaceAndComments(css, i)
 		if i >= len(css) || css[i] == '}' {
@@ -139,14 +165,14 @@ func parsePruneBlock(css string, i int, idx map[string]int, droppable *[]string,
 			return 0, false
 		}
 		if css[j] == ';' {
-			*out = append(*out, cssRuleNode{alwaysKeep: true, raw: css[start : j+1]})
+			*out = append(*out, cssRuleNode{start: uint32(start), end: uint32(j + 1), flags: ruleAlwaysKeep})
 			i = j + 1
 			continue
 		}
 		if j == start {
 			return 0, false
 		}
-		node, next, ok := parsePruneRule(css, start, j, idx, droppable)
+		node, next, ok := p.parseRule(start, j, idx)
 		if !ok {
 			return 0, false
 		}
@@ -155,7 +181,8 @@ func parsePruneBlock(css string, i int, idx map[string]int, droppable *[]string,
 	}
 }
 
-func parsePruneRule(css string, start, j int, idx map[string]int, droppable *[]string) (cssRuleNode, int, bool) {
+func (p *cssPrunePlan) parseRule(start, j int, idx map[string]int) (cssRuleNode, int, bool) {
+	css := p.css
 	prelude := css[start:j]
 	closePos, ok := matchBrace(css, j)
 	if !ok {
@@ -167,28 +194,42 @@ func parsePruneRule(css string, start, j int, idx map[string]int, droppable *[]s
 			name = name[:k]
 		}
 		if !groupAtRules[strings.ToLower(name)] {
-			return cssRuleNode{alwaysKeep: true, raw: css[start : closePos+1]}, closePos + 1, true
+			return cssRuleNode{start: uint32(start), end: uint32(closePos + 1), flags: ruleAlwaysKeep}, closePos + 1, true
 		}
 		var children []cssRuleNode
-		end, ok := parsePruneBlock(css, j+1, idx, droppable, &children)
+		end, ok := p.parseBlock(j+1, idx, &children)
 		if !ok || end != closePos {
 			return cssRuleNode{}, 0, false
 		}
+		childStart := uint32(len(p.nodes))
+		p.nodes = append(p.nodes, children...)
+		flags := ruleIsGroup
+		if strings.EqualFold(name, "@layer") {
+			flags |= ruleKeepEmpty
+		}
 		return cssRuleNode{
-			prelude:   prelude,
-			keepEmpty: strings.EqualFold(name, "@layer"),
-			children:  children,
+			start:      uint32(start),
+			end:        uint32(j),
+			childStart: childStart,
+			childCount: uint32(len(children)),
+			flags:      flags,
 		}, closePos + 1, true
 	}
-	branches, alwaysKeep := compileSelectorBitsets(prelude, idx, droppable)
+	brStart, brCount, alwaysKeep := p.compileSelector(prelude, idx)
+	var flags uint8
+	if alwaysKeep {
+		flags = ruleAlwaysKeep
+	}
 	return cssRuleNode{
-		alwaysKeep: alwaysKeep,
-		raw:        css[start : closePos+1],
-		branches:   branches,
+		start:       uint32(start),
+		end:         uint32(closePos + 1),
+		branchStart: brStart,
+		branchCount: brCount,
+		flags:       flags,
 	}, closePos + 1, true
 }
 
-func compileSelectorBitsets(sel string, idx map[string]int, droppable *[]string) ([][]uint64, bool) {
+func (p *cssPrunePlan) compileSelector(sel string, idx map[string]int) (uint32, uint32, bool) {
 	var rawBranches [][]string
 	var cur []string
 	depth := 0
@@ -196,10 +237,10 @@ func compileSelectorBitsets(sel string, idx map[string]int, droppable *[]string)
 		next, tok, kind := stepSelectorToken(sel, i, &depth)
 		switch kind {
 		case selKeepRule:
-			return nil, true
+			return 0, 0, true
 		case selComma:
 			if len(cur) == 0 {
-				return nil, true
+				return 0, 0, true
 			}
 			rawBranches = append(rawBranches, cur)
 			cur = nil
@@ -209,18 +250,32 @@ func compileSelectorBitsets(sel string, idx map[string]int, droppable *[]string)
 		i = next
 	}
 	if len(cur) == 0 {
-		return nil, true
+		return 0, 0, true
 	}
 	rawBranches = append(rawBranches, cur)
-	branches := make([][]uint64, len(rawBranches))
-	for b, toks := range rawBranches {
-		var mask []uint64
+	brStart := uint32(len(p.branches))
+	for _, toks := range rawBranches {
+		mStart := uint32(len(p.masks))
 		for _, tok := range toks {
-			mask = setClassBit(mask, classIndex(tok, idx, droppable))
+			bit := classIndex(tok, idx, &p.droppable)
+			p.addMaskBit(mStart, uint32(bit/64), uint64(1)<<uint(bit%64))
 		}
-		branches[b] = mask
+		p.branches = append(p.branches, pruneBranch{
+			maskStart: mStart,
+			maskCount: uint32(len(p.masks)) - mStart,
+		})
 	}
-	return branches, false
+	return brStart, uint32(len(rawBranches)), false
+}
+
+func (p *cssPrunePlan) addMaskBit(mStart, word uint32, bit uint64) {
+	for i := int(mStart); i < len(p.masks); i++ {
+		if p.masks[i].word == word {
+			p.masks[i].bits |= bit
+			return
+		}
+	}
+	p.masks = append(p.masks, pruneWordMask{bits: bit, word: word})
 }
 
 const (
@@ -281,17 +336,6 @@ func classIndex(tok string, idx map[string]int, droppable *[]string) int {
 	return pos
 }
 
-func setClassBit(words []uint64, bit int) []uint64 {
-	w := bit / 64
-	if w >= len(words) {
-		grown := make([]uint64, w+1)
-		copy(grown, words)
-		words = grown
-	}
-	words[w] |= 1 << uint(bit%64)
-	return words
-}
-
 func (p *cssPrunePlan) prune(present []byte) string {
 	var stack [8]uint64
 	var mask []uint64
@@ -305,40 +349,44 @@ func (p *cssPrunePlan) prune(present []byte) string {
 			mask[i/64] |= 1 << uint(i%64)
 		}
 	}
-	var out strings.Builder
-	evalPruneNodes(p.roots, mask, &out)
+	var out bytes.Buffer
+	p.evalNodes(p.rootStart, p.rootCount, mask, &out)
 	return out.String()
 }
 
-func evalPruneNodes(nodes []cssRuleNode, mask []uint64, out *strings.Builder) {
-	for i := range nodes {
-		n := &nodes[i]
-		if n.alwaysKeep {
-			out.WriteString(n.raw)
+func (p *cssPrunePlan) evalNodes(start, count uint32, mask []uint64, out *bytes.Buffer) {
+	for i := start; i < start+count; i++ {
+		n := &p.nodes[i]
+		if n.flags&ruleAlwaysKeep != 0 {
+			out.WriteString(p.css[n.start:n.end])
 			continue
 		}
-		if n.prelude != "" {
-			var inner strings.Builder
-			evalPruneNodes(n.children, mask, &inner)
-			if inner.Len() > 0 || n.keepEmpty {
-				out.WriteString(n.prelude)
-				out.WriteByte('{')
-				out.WriteString(inner.String())
+		if n.flags&ruleIsGroup != 0 {
+			mark := out.Len()
+			out.WriteString(p.css[n.start:n.end])
+			out.WriteByte('{')
+			bodyStart := out.Len()
+			p.evalNodes(n.childStart, n.childCount, mask, out)
+			if out.Len() > bodyStart || n.flags&ruleKeepEmpty != 0 {
 				out.WriteByte('}')
+			} else {
+				out.Truncate(mark)
 			}
 			continue
 		}
-		if selectorBitsetsMatch(n.branches, mask) {
-			out.WriteString(n.raw)
+		if p.branchesMatch(n.branchStart, n.branchCount, mask) {
+			out.WriteString(p.css[n.start:n.end])
 		}
 	}
 }
 
-func selectorBitsetsMatch(branches [][]uint64, mask []uint64) bool {
-	for _, br := range branches {
+func (p *cssPrunePlan) branchesMatch(start, count uint32, mask []uint64) bool {
+	for i := start; i < start+count; i++ {
+		br := p.branches[i]
 		matched := true
-		for w, need := range br {
-			if mask[w]&need != need {
+		for j := br.maskStart; j < br.maskStart+br.maskCount; j++ {
+			m := p.masks[j]
+			if mask[m.word]&m.bits != m.bits {
 				matched = false
 				break
 			}
@@ -351,6 +399,10 @@ func selectorBitsetsMatch(branches [][]uint64, mask []uint64) bool {
 }
 
 func (ds *UIHost) buildSubsetBlock(b bundleBlock, present []byte) bundleBlock {
+	return ds.buildSubsetBlockWith(b, present, true)
+}
+
+func (ds *UIHost) buildSubsetBlockWith(b bundleBlock, present []byte, wantsPrecomp bool) bundleBlock {
 	out := bundleBlock{names: b.names, key: b.key, href: b.fullURL}
 	if b.prunePlan == nil {
 		return out
@@ -360,14 +412,19 @@ func (ds *UIHost) buildSubsetBlock(b bundleBlock, present []byte) bundleBlock {
 	if !out.ok {
 		return bundleBlock{}
 	}
-	out.fitsHead = ds.fullInlineHeadFits(out.inlineBlock)
+	out.fitsHead = ds.fullInlineHeadFits(&out.inlineBlock)
 	if !out.fitsHead {
 		scheme, ok := colorSchemeBlock()
-		if !ok || out.gz+scheme.gz > firstPaintBudget {
+		if !ok {
+			return bundleBlock{}
+		}
+		if len(out.body)+len(scheme.body)+gzipWorstOverhead > firstPaintBudget &&
+			out.gzSize()+colorSchemeGZ(scheme) > firstPaintBudget {
 			return bundleBlock{}
 		}
 	}
-	out.prepareStyle(buildCompStyleTag(out.names, out.href, out.body))
+	tag, body := buildCompStyleTag(out.names, out.href, out.body)
+	out.prepareStyle(tag, body, wantsPrecomp)
 	return out
 }
 

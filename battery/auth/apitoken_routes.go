@@ -30,7 +30,7 @@ func NewTokensPlugin(tokens APITokenStore) *TokensPlugin {
 
 // WithPrefix brands the tokens this plugin mints; pair it with WithTokenPrefix.
 func (p *TokensPlugin) WithPrefix(prefix string) *TokensPlugin {
-	if !tokenPrefixPattern.MatchString(prefix) {
+	if !isValidTokenPrefix(prefix) {
 		panic("auth: TokensPlugin.WithPrefix: invalid prefix " + prefix)
 	}
 	p.prefix = prefix

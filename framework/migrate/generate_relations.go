@@ -10,6 +10,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"sync"
 )
 
 // recordedKeys has an empty list for a table without foreign keys, and nothing
@@ -23,7 +24,7 @@ func recordedKeys(tableDDL map[string]string, all map[string]*entity.Entity, dia
 		}
 		out[table] = []liveFK{}
 		for _, def := range defs {
-			if m := reForeignKeyDef.FindStringSubmatch(def); m != nil {
+			if m := reForeignKeyDef().FindStringSubmatch(def); m != nil {
 				ref := unquoteDDLIdent(m[2])
 				schema, _ := splitTable(ref)
 				schema = cmp.Or(schema, "public")
@@ -38,7 +39,9 @@ func recordedKeys(tableDDL map[string]string, all map[string]*entity.Entity, dia
 	return out
 }
 
-var reInlineKey = regexp.MustCompile(`(?i)^(\S+) .*\bPRIMARY KEY\b`)
+var reInlineKey = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^(\S+) .*\bPRIMARY KEY\b`)
+})
 
 func (g *generation) recordedKey(table string) (key []string, listed bool) {
 	if key, listed = lookupKeyCase(g.prev.PrimaryKeys, table); listed {
@@ -49,7 +52,7 @@ func (g *generation) recordedKey(table string) (key []string, listed bool) {
 		if list, ok := strings.CutPrefix(def, "PRIMARY KEY ("); ok {
 			return ddlColumns(strings.TrimSuffix(list, ")")), false
 		}
-		if m := reInlineKey.FindStringSubmatch(ddlWithoutLiterals(def)); m != nil {
+		if m := reInlineKey().FindStringSubmatch(ddlWithoutLiterals(def)); m != nil {
 			return ddlColumns(m[1]), false
 		}
 	}
@@ -183,12 +186,14 @@ func (g *generation) standsInTheWay(l liveFK, changes []SchemaChange) bool {
 		retypesUnder(parent, g.all, lookupTableCols(g.prev.Tables, parent.GetTable()), l.refCols))
 }
 
-var reUniqueIndexOn = regexp.MustCompile(`(?i)\bUNIQUE INDEX (?:IF NOT EXISTS )?\S+ ON (\S+) \(([^()]*)\)`)
+var reUniqueIndexOn = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\bUNIQUE INDEX (?:IF NOT EXISTS )?\S+ ON (\S+) \(([^()]*)\)`)
+})
 
 func (g *generation) dropsUniqueUnder(changes []SchemaChange, ent *entity.Entity, cols []string) bool {
 	renamed := renamedColumns(cols, g.renames(ent))
 	return slices.ContainsFunc(changes, func(c SchemaChange) bool {
-		m := reUniqueIndexOn.FindStringSubmatch(c.Down)
+		m := reUniqueIndexOn().FindStringSubmatch(c.Down)
 		if m == nil || tableKey(g.dialect, unquoteDDLIdent(m[1])) != tableKey(g.dialect, ent.GetTable()) {
 			return false
 		}
@@ -308,7 +313,9 @@ func (g *generation) missingParents() []*entity.Entity {
 	return out
 }
 
-var reDefault = regexp.MustCompile(`(?i)\bDEFAULT\b`)
+var reDefault = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\bDEFAULT\b`)
+})
 
 func (g *generation) comesWithColumn(ent *entity.Entity, fk declaredFK) bool {
 	if g.dialect != DialectSQLite || len(fk.cols) != 1 || !g.exists(ent) || hasColumns(lookupTableCols(g.prev.Tables, ent.GetTable()), fk.cols) {
@@ -316,7 +323,7 @@ func (g *generation) comesWithColumn(ent *entity.Entity, fk declaredFK) bool {
 	}
 	f, ok := declaredField(ent, fk.cols[0])
 	_, renamed := oldNames(g.renames(ent))[strings.ToLower(fk.cols[0])]
-	return ok && !renamed && ColumnDefaultClause(f, g.dialect) == "" && !reDefault.MatchString(ddlWithoutLiterals(f.RawType))
+	return ok && !renamed && ColumnDefaultClause(f, g.dialect) == "" && !reDefault().MatchString(ddlWithoutLiterals(f.RawType))
 }
 
 func (g *generation) addReferences(ent *entity.Entity, changes []SchemaChange) {

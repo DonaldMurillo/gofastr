@@ -2,13 +2,13 @@ package migrate
 
 import (
 	"fmt"
-	"regexp"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
-var reOwnForeignKey = regexp.MustCompile(`(?i)\bFOREIGN\s+KEY\s*\(([^)]*)\)`)
+var reOwnForeignKey = lazyre.Must(`(?i)\bFOREIGN\s+KEY\s*\(([^)]*)\)`)
 
 // sqliteHeldColumns returns the lower-cased columns of ent's table that
 // SQLite will not DROP COLUMN: unique, indexed, or in a foreign key.

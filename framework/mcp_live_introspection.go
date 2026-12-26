@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -534,18 +535,26 @@ func (a *App) liveSectionUnmounted(_ context.Context) map[string]any {
 const redactedPlaceholder = "[REDACTED]"
 
 var (
-	reCookieHeader     = regexp.MustCompile(`(?i)\b((?:set-)?cookie\s*:\s*)[^\s;]+=[^\s;]*(?:\s*;\s*[^\s;]+(?:=[^\s;]*)?)*`)
-	reAuthSchemeSecret = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+`)
-	reInlineKeySecret  = regexp.MustCompile(`(?i)(['"]?(?:[A-Za-z0-9_-]*[_-])?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|session[_-]?key|authorization|cookie|set-cookie)(?:[_-][A-Za-z0-9_-]*)?['"]?\s*[:=]\s*)(?:\[REDACTED\][^\s,;'"` + "`" + `}\]]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;'"` + "`" + `}\]]+)`)
-	rePEMPrivateKey    = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
+	reCookieHeader = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\b((?:set-)?cookie\s*:\s*)[^\s;]+=[^\s;]*(?:\s*;\s*[^\s;]+(?:=[^\s;]*)?)*`)
+	})
+	reAuthSchemeSecret = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+`)
+	})
+	reInlineKeySecret = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)(['"]?(?:[A-Za-z0-9_-]*[_-])?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|session[_-]?key|authorization|cookie|set-cookie)(?:[_-][A-Za-z0-9_-]*)?['"]?\s*[:=]\s*)(?:\[REDACTED\][^\s,;'"` + "`" + `}\]]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;'"` + "`" + `}\]]+)`)
+	})
+	rePEMPrivateKey = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
+	})
 )
 
 func redactDiagnosticString(s string) string {
 	s = textsafe.ScrubControlBytes(s)
-	s = rePEMPrivateKey.ReplaceAllString(s, redactedPlaceholder)
-	s = reCookieHeader.ReplaceAllString(s, "${1}"+redactedPlaceholder)
-	s = reAuthSchemeSecret.ReplaceAllString(s, "$1 "+redactedPlaceholder)
-	s = reInlineKeySecret.ReplaceAllString(s, "${1}"+redactedPlaceholder)
+	s = rePEMPrivateKey().ReplaceAllString(s, redactedPlaceholder)
+	s = reCookieHeader().ReplaceAllString(s, "${1}"+redactedPlaceholder)
+	s = reAuthSchemeSecret().ReplaceAllString(s, "$1 "+redactedPlaceholder)
+	s = reInlineKeySecret().ReplaceAllString(s, "${1}"+redactedPlaceholder)
 	s = dsnredact.Redact(s)
 	return s
 }

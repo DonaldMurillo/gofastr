@@ -26,7 +26,7 @@ func WithBFFPosture(mgr *AuthManager, cfg BFFPostureConfig) framework.AppOption 
 	if cfg.TokenPrefix == "" {
 		cfg.TokenPrefix = TokenPrefix
 	}
-	if !tokenPrefixPattern.MatchString(cfg.TokenPrefix) {
+	if !isValidTokenPrefix(cfg.TokenPrefix) {
 		panic("auth: WithBFFPosture: invalid TokenPrefix " + cfg.TokenPrefix)
 	}
 	origins := validateBFFOrigins(cfg.AllowedOrigins)

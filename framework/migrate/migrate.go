@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	coremig "github.com/DonaldMurillo/gofastr/core/migrate"
 	"github.com/DonaldMurillo/gofastr/core/query"
@@ -21,7 +22,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
-var jsonNumberLiteral = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
+var jsonNumberLiteral = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
+})
 
 // Dialect identifies the SQL dialect the migrator emits for.
 type Dialect = coremig.Dialect
@@ -802,10 +805,12 @@ func spelledBy(ent *entity.Entity, cols []string) []string {
 	return out
 }
 
-var reWord = regexp.MustCompile(`\w+`)
+var reWord = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\w+`)
+})
 
 func indexColumns(idx entity.Index, fields []schema.Field) []string {
-	words := reWord.FindAllString(idx.Expression, -1)
+	words := reWord().FindAllString(idx.Expression, -1)
 	return append(slices.DeleteFunc(words, func(word string) bool {
 		return !slices.ContainsFunc(fields, func(f schema.Field) bool { return strings.EqualFold(f.Name, word) })
 	}), idx.Columns...)
@@ -1038,7 +1043,7 @@ func SQLDefault(f schema.Field, dialect Dialect) string {
 	case int64:
 		return strconv.FormatInt(v, 10)
 	case json.Number:
-		if jsonNumberLiteral.MatchString(string(v)) {
+		if jsonNumberLiteral().MatchString(string(v)) {
 			return string(v)
 		}
 		return quoteSQLLiteral(string(v))

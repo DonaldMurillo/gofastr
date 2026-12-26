@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/fuzzy"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"sync"
 )
 
 // Severity grades a Diagnostic.
@@ -170,10 +171,12 @@ func buildValueIndex(tokens map[string]string) map[string][]string {
 	return out
 }
 
-var reNumberLiteral = regexp.MustCompile(`^([+-]?)(\d*\.?\d+)([a-z%]*)$`)
+var reNumberLiteral = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^([+-]?)(\d*\.?\d+)([a-z%]*)$`)
+})
 
 func normalizeNumber(v string) string {
-	m := reNumberLiteral.FindStringSubmatch(v)
+	m := reNumberLiteral().FindStringSubmatch(v)
 	if m == nil {
 		return v
 	}
@@ -400,10 +403,12 @@ func isComparisonDelim(t Token) bool {
 	return t.Type == TokenDelim && (t.Text == "<" || t.Text == ">" || t.Text == "=")
 }
 
-var reWidth = regexp.MustCompile(`^(\d*\.?\d+)(px|rem|em)$`)
+var reWidth = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(\d*\.?\d+)(px|rem|em)$`)
+})
 
 func widthToPx(raw string) (float64, string, bool) {
-	m := reWidth.FindStringSubmatch(raw)
+	m := reWidth().FindStringSubmatch(raw)
 	if m == nil {
 		return 0, "", false
 	}
@@ -800,7 +805,9 @@ func (c *checker) checkHardcodedValue(d *Decl) {
 
 func (c *checker) report(d Diagnostic) { c.out = append(c.out, d) }
 
-var reLengthOrTime = regexp.MustCompile(`^(\d*\.?\d+)(px|rem|ms|s)$`)
+var reLengthOrTime = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(\d*\.?\d+)(px|rem|ms|s)$`)
+})
 
 // SameScaleValue reports whether two CSS literals denote the same length or
 // time.
@@ -809,7 +816,7 @@ func SameScaleValue(a, b string) bool {
 	if a == b {
 		return true
 	}
-	ma, mb := reLengthOrTime.FindStringSubmatch(a), reLengthOrTime.FindStringSubmatch(b)
+	ma, mb := reLengthOrTime().FindStringSubmatch(a), reLengthOrTime().FindStringSubmatch(b)
 	if ma == nil || mb == nil {
 		return false
 	}

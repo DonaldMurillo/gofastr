@@ -342,7 +342,7 @@ func parseClientStylesHeader(r *http.Request) (map[string]bool, bool) {
 		if count > maxPartialStylesHeaderNames {
 			return nil, false
 		}
-		if validNameRe.MatchString(tok) {
+		if isValidName(tok) {
 			have[tok] = true
 		}
 	}

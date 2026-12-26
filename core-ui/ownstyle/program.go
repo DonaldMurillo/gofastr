@@ -9,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/names"
+	"sync"
 )
 
 // RuleRepeatedLiteral is GOFASTR1822 (warn).
@@ -162,7 +163,9 @@ func RepeatedLiteralsIn(sheets []SheetSource, tokens map[string]string) []Repeat
 	return out
 }
 
-var zeroLength = regexp.MustCompile(`^[+-]?0*\.?0+([a-z]+|%)?$`)
+var zeroLength = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[+-]?0*\.?0+([a-z]+|%)?$`)
+})
 
 func structuralLiteral(prop, lv string) bool {
 	switch lv {
@@ -174,7 +177,7 @@ func structuralLiteral(prop, lv string) bool {
 	}
 	parts := strings.Fields(lv)
 	for _, p := range parts {
-		if !zeroLength.MatchString(p) {
+		if !zeroLength().MatchString(p) {
 			return false
 		}
 	}

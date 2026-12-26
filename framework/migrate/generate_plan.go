@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
@@ -384,7 +385,9 @@ func (g *generation) dropCircle(tables []string) SchemaChange {
 	}
 }
 
-var reForeignKeyDef = regexp.MustCompile(`^FOREIGN KEY \(([^)]*)\) REFERENCES ([^\s(]+)\s*\(([^)]*)\)(?: ON DELETE (.+))?$`)
+var reForeignKeyDef = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^FOREIGN KEY \(([^)]*)\) REFERENCES ([^\s(]+)\s*\(([^)]*)\)(?: ON DELETE (.+))?$`)
+})
 
 // withoutForeignKeysOnto takes the foreign keys onto the tables that waits
 // names out of a recorded CREATE TABLE, and returns what adds each later.
@@ -395,14 +398,14 @@ func withoutForeignKeysOnto(ddl, table string, waits func(ref string) bool) (str
 	}
 	var fks []declaredFK
 	for _, def := range defs {
-		if m := reForeignKeyDef.FindStringSubmatch(def); m != nil {
+		if m := reForeignKeyDef().FindStringSubmatch(def); m != nil {
 			fks = append(fks, declaredFK{cols: strings.Split(unquoteDDLIdent(m[1]), ", ")})
 		}
 	}
 	names := keysByName(table, fks)
 	var later []string
 	defs = slices.DeleteFunc(defs, func(def string) bool {
-		m := reForeignKeyDef.FindStringSubmatch(def)
+		m := reForeignKeyDef().FindStringSubmatch(def)
 		if m == nil || !waits(unquoteDDLIdent(m[2])) {
 			return false
 		}

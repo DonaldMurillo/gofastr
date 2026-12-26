@@ -4,9 +4,12 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
-var classAttrRe = regexp.MustCompile(`class="([^"]*)"`)
+var classAttrRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`class="([^"]*)"`)
+})
 
 // CSSExtractor scans rendered HTML and extracts used utility classes to
 // generate CSS for them.
@@ -22,7 +25,7 @@ func NewCSSExtractor(theme Theme) *CSSExtractor {
 // ExtractFromHTML scans HTML for class attributes and returns the list of
 // unique classes used.
 func (e *CSSExtractor) ExtractFromHTML(html string) []string {
-	matches := classAttrRe.FindAllStringSubmatch(html, -1)
+	matches := classAttrRe().FindAllStringSubmatch(html, -1)
 	seen := make(map[string]bool)
 	for _, match := range matches {
 		if len(match) < 2 {

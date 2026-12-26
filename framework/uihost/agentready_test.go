@@ -141,6 +141,24 @@ func TestLLMsFullTxt_Bundle(t *testing.T) {
 	}
 }
 
+func TestLLMsFullTxt_CompressedLarge(t *testing.T) {
+	want := strings.Repeat("# Section heading\n\nSome repeated documentation text for compression.\n\n", 120)
+	ds := newAgentReadyHost(WithAgentReady(AgentReadyConfig{
+		Title:    "Site",
+		FullText: want,
+	}))
+	if len(ds.agentReady.fullTxtZlib) == 0 || ds.agentReady.fullTxt != "" {
+		t.Fatalf("expected large FullText to be stored compressed, got zlib=%d raw=%d", len(ds.agentReady.fullTxtZlib), len(ds.agentReady.fullTxt))
+	}
+	srv := httptest.NewServer(ds)
+	t.Cleanup(srv.Close)
+
+	body, resp := getBody(t, srv.URL+"/llms-full.txt")
+	if resp.StatusCode != 200 || body != want {
+		t.Fatalf("compressed FullText: status %d len=%d want=%d", resp.StatusCode, len(body), len(want))
+	}
+}
+
 // ── A2A agent card ─────────────────────────────────────────────────
 
 func TestAgentCard_JSON(t *testing.T) {

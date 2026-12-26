@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"sync"
 )
 
 type liveFK struct {
@@ -618,7 +619,9 @@ func fkKeepKey(table string, cols []string) string {
 	return strings.Join(parts, ".") + ":" + strings.Join(low, ",")
 }
 
-var reFKReferenceCols = regexp.MustCompile(`(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*(?:\(([^)]*)\))?`)
+var reFKReferenceCols = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\bREFERENCES\s+("?[a-zA-Z0-9_]+"?(?:\."?[a-zA-Z0-9_]+"?)*)\s*(?:\(([^)]*)\))?`)
+})
 
 func recordedReferencesOnto(dialect Dialect, tableDDL map[string]string, table string) map[string][][]string {
 	out := map[string][][]string{}
@@ -626,7 +629,7 @@ func recordedReferencesOnto(dialect Dialect, tableDDL map[string]string, table s
 		if strings.EqualFold(name, table) {
 			continue
 		}
-		for _, m := range reFKReferenceCols.FindAllStringSubmatch(ddlWithoutLiterals(tableDDL[name]), -1) {
+		for _, m := range reFKReferenceCols().FindAllStringSubmatch(ddlWithoutLiterals(tableDDL[name]), -1) {
 			if !refersTo(dialect, name, unquoteDDLIdent(m[1]), table) {
 				continue
 			}

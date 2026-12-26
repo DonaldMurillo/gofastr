@@ -2,6 +2,9 @@ package i18n
 
 import (
 	"context"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/text/language"
@@ -21,6 +24,11 @@ func weekdayIndex(d time.Weekday) int {
 	return ((int(d) % 7) + 7) % 7
 }
 
+var (
+	firstDayCache sync.Map // region → time.Weekday
+	firstDaySize  atomic.Int32
+)
+
 // FirstWeekday is the first day of the week where ctx's reader lives, from
 // the tag's -u-fw- extension, else its region or its language's likely one.
 func FirstWeekday(ctx context.Context) time.Weekday {
@@ -36,10 +44,16 @@ func FirstWeekday(ctx context.Context) time.Weekday {
 		return d
 	}
 	region, _ := t.Region()
-	if d, ok := loadCLDRTables().firstDay[region.String()]; ok {
-		return d
+	code := region.String()
+	if v, ok := firstDayCache.Load(code); ok {
+		return v.(time.Weekday)
 	}
-	return cldrWorldFirstDay
+	_, _, d, ok := lookupCLDRCurrencyAndFirstDay("", code)
+	if !ok {
+		d = cldrWorldFirstDay
+	}
+	cacheBounded(&firstDayCache, &firstDaySize, strings.Clone(code), d)
+	return d
 }
 
 var weekdayByCode = map[string]time.Weekday{

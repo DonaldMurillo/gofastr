@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"sync"
 )
 
 // Migration represents a single versioned database migration.
@@ -77,7 +78,9 @@ func New(db *sql.DB, opts ...Option) *Migrator {
 	return m
 }
 
-var groupNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var groupNameRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+})
 
 func validateGroupName(name string) error {
 	if name == "" {
@@ -86,7 +89,7 @@ func validateGroupName(name string) error {
 	if name == defaultGroupAlias {
 		return fmt.Errorf("migrate: group name %q is reserved — it addresses the default group; leave Group empty instead", defaultGroupAlias)
 	}
-	if !groupNameRe.MatchString(name) {
+	if !groupNameRe().MatchString(name) {
 		return fmt.Errorf("migrate: invalid group name %q (use letters, digits, '_' or '-', max 64 chars)", name)
 	}
 	return nil

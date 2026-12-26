@@ -3,7 +3,6 @@ package registry
 import (
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -13,9 +12,24 @@ type dataBlock struct {
 	fn func() []byte
 }
 
+const dataBlockIDPattern = `^gofastr-[a-z0-9-]{1,56}$`
+
+func isValidDataBlockID(id string) bool {
+	rest, ok := strings.CutPrefix(id, "gofastr-")
+	if !ok || len(rest) < 1 || len(rest) > 56 {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 var (
 	dataBlocks           = map[string]dataBlock{}
-	dataBlockID          = regexp.MustCompile(`^gofastr-[a-z0-9-]{1,56}$`)
 	reservedDataBlockIDs = map[string]bool{
 		"gofastr-signals": true, "gofastr-signals-partial": true,
 		"gofastr-signals-page":    true,
@@ -29,8 +43,8 @@ var (
 
 // RegisterDataBlock registers fn, run at render time, as the JSON source of block id.
 func RegisterDataBlock(id string, fn func() []byte) {
-	if !dataBlockID.MatchString(id) {
-		panic(fmt.Sprintf("registry.RegisterDataBlock: id %q must match %s — it is an element id the runtime looks up", id, dataBlockID))
+	if !isValidDataBlockID(id) {
+		panic(fmt.Sprintf("registry.RegisterDataBlock: id %q must match %s — it is an element id the runtime looks up", id, dataBlockIDPattern))
 	}
 	if fn == nil {
 		panic("registry.RegisterDataBlock(" + id + "): fn must be non-nil")

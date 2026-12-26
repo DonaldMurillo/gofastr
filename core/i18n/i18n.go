@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/text/language"
 
@@ -378,18 +379,33 @@ func matchCatalog(tag string, available map[string]struct{}) string {
 	return ""
 }
 
+var (
+	aliasCache     sync.Map // tag -> canonical alias string ("" when none)
+	aliasCacheSize atomic.Int32
+	fallbackCache  sync.Map // normalized tag -> []string
+	fallbackSize   atomic.Int32
+)
+
 func canonicalAlias(tag, base string) string {
 	if len(tag) > maxCLDRTag {
 		return ""
 	}
-	canonical, err := language.Parse(tag)
-	if err != nil {
-		return ""
+	if base == baseOf(tag) {
+		if v, ok := aliasCache.Load(tag); ok {
+			return v.(string)
+		}
 	}
-	b, _, _ := canonical.Raw()
-	alias := asciicase.Lower(canonical.String())
-	if b.String() == base || alias == tag {
-		return ""
+	canonical, err := language.Parse(tag)
+	var alias string
+	if err == nil {
+		b, _, _ := canonical.Raw()
+		cand := asciicase.Lower(canonical.String())
+		if b.String() != base && cand != tag {
+			alias = cand
+		}
+	}
+	if base == baseOf(tag) {
+		cacheBounded(&aliasCache, &aliasCacheSize, tag, alias)
 	}
 	return alias
 }
@@ -621,6 +637,20 @@ func tagFallbacks(tag string) []string {
 	if tag == "" {
 		return nil
 	}
+	if len(tag) <= maxCLDRTag {
+		if v, ok := fallbackCache.Load(tag); ok {
+			return v.([]string)
+		}
+	}
+	out := computeTagFallbacks(tag)
+	if len(tag) <= maxCLDRTag {
+		out = out[:len(out):len(out)]
+		cacheBounded(&fallbackCache, &fallbackSize, tag, out)
+	}
+	return out
+}
+
+func computeTagFallbacks(tag string) []string {
 	out := []string{tag}
 	for t := tag; ; {
 		i := strings.LastIndexByte(t, '-')
@@ -652,6 +682,17 @@ func tagFallbacks(tag string) []string {
 }
 
 func normalize(s string) string {
+	clean := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
 	return strings.ToLower(strings.TrimSpace(s))
 }
 

@@ -3,8 +3,8 @@ package sdk
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 	"io/fs"
-	"regexp"
 	"time"
 )
 
@@ -51,7 +51,7 @@ type Manifest struct {
 	Artifacts map[string]Artifact `json:"artifacts"`
 }
 
-var archiveDirectory = regexp.MustCompile(`^[A-Za-z0-9._~-]+$`)
+var archiveDirectory = lazyre.Must(`^[A-Za-z0-9._~-]+$`)
 
 // SourceOpenAPI is Manifest.Source for SDKs generated from an OpenAPI
 // document.

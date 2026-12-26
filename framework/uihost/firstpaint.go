@@ -3,7 +3,6 @@ package uihost
 import (
 	"bytes"
 	"compress/flate"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
 	"hash/crc32"
@@ -19,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/memtrim"
 )
 
 const firstPaintBudget = 16 << 10
@@ -42,25 +42,35 @@ type inlineBlock struct {
 	tagCRC   uint32 // IEEE CRC-32 of tagHTML
 }
 
-var styleDeflaters = sync.Pool{New: func() any {
-	w, _ := flate.NewWriter(io.Discard, flate.DefaultCompression)
-	return w
-}}
-var sizeWriters = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
+// styleDeflateSem bounds concurrent 1 MiB DefaultCompression flate.Writers
+// shared by deflateSyncBlock and gzipLen to one at a time without pinning the
+// compressor tables in a sync.Pool past cold-start cache fill.
+var styleDeflateSem = make(chan struct{}, 1)
+
+func borrowStyleDeflater(w io.Writer) *flate.Writer {
+	styleDeflateSem <- struct{}{}
+	fw, _ := flate.NewWriter(w, flate.DefaultCompression)
+	return fw
+}
+
+func releaseStyleDeflater(_ *flate.Writer) {
+	<-styleDeflateSem
+}
 
 func deflateSyncBlock(s string) ([]byte, uint32) {
 	if s == "" {
 		return nil, 0
 	}
 	var out bytes.Buffer
-	fw := styleDeflaters.Get().(*flate.Writer)
-	fw.Reset(&out)
-	defer func() { fw.Reset(io.Discard); styleDeflaters.Put(fw) }()
+	fw := borrowStyleDeflater(&out)
+	defer releaseStyleDeflater(fw)
 	_, _ = io.WriteString(fw, s)
 	if err := fw.Flush(); err != nil {
 		return nil, 0
 	}
-	return out.Bytes(), crc32.ChecksumIEEE([]byte(s))
+	h := crc32.NewIEEE()
+	_, _ = io.WriteString(h, s)
+	return bytes.Clone(out.Bytes()), h.Sum32()
 }
 
 func buildCompStyleTag(names []string, href, body string) (tag, css string) {
@@ -92,9 +102,18 @@ func finishStyleTag(b *strings.Builder, body string) (tag, css string) {
 	return tag, tag[start : start+len(body)]
 }
 
-func (blk *inlineBlock) prepareStyle(tag, css string) {
+func (blk *inlineBlock) prepareStyle(tag, css string, wantsPrecomp bool) {
 	blk.tagHTML, blk.body = tag, css
-	blk.tagFlate, blk.tagCRC = deflateSyncBlock(tag)
+	if wantsPrecomp {
+		blk.tagFlate, blk.tagCRC = deflateSyncBlock(tag)
+	}
+}
+
+func (blk *inlineBlock) gzSize() int {
+	if blk.gz == 0 && blk.body != "" {
+		blk.gz = gzipLen(blk.body)
+	}
+	return blk.gz
 }
 
 func newInlineBlock(body string) (inlineBlock, bool) {
@@ -108,11 +127,12 @@ func newInlineBlock(body string) (inlineBlock, bool) {
 	if strings.Contains(low, "</style") || strings.Contains(low, "</script") || strings.Contains(body, "<!--") {
 		return inlineBlock{}, false
 	}
-	sum := sha256.Sum256([]byte(body))
+	hw := sha256.New()
+	_, _ = io.WriteString(hw, body)
+	var sum [sha256.Size]byte
 	return inlineBlock{
 		body: body,
-		gz:   gzipLen(body),
-		hash: "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'",
+		hash: "'sha256-" + base64.StdEncoding.EncodeToString(hw.Sum(sum[:0])) + "'",
 	}, true
 }
 
@@ -181,22 +201,22 @@ func (c *countWriter) Write(p []byte) (int, error) {
 
 func gzipLen(parts ...string) int {
 	var n countWriter
-	zw := sizeWriters.Get().(*gzip.Writer)
-	zw.Reset(&n)
+	fw := borrowStyleDeflater(&n)
 	for _, part := range parts {
-		_, _ = io.WriteString(zw, part)
+		_, _ = io.WriteString(fw, part)
 	}
-	_ = zw.Close()
-	zw.Reset(io.Discard)
-	sizeWriters.Put(zw)
-	return int(n)
+	_ = fw.Close()
+	releaseStyleDeflater(fw)
+	return int(n) + 18
 }
 
 type firstPaintCache struct {
 	config         FirstPaintCacheConfig
 	appOnce        sync.Once
+	appMu          sync.Mutex
 	app            inlineBlock
 	appOK          bool
+	tokensOnce     sync.Once
 	tokens         map[string]bool
 	storeOnce      sync.Once
 	store          *paintStore
@@ -224,6 +244,8 @@ var (
 	schemeBlockOnce sync.Once
 	schemeBlock     inlineBlock
 	schemeBlockOK   bool
+	schemeGZOnce    sync.Once
+	schemeGZ        int
 )
 
 func colorSchemeBlock() (inlineBlock, bool) {
@@ -235,30 +257,99 @@ func colorSchemeBlock() (inlineBlock, bool) {
 	return schemeBlock, schemeBlockOK
 }
 
+func colorSchemeGZ(scheme inlineBlock) int {
+	schemeGZOnce.Do(func() {
+		schemeGZ = gzipLen(scheme.body)
+	})
+	return schemeGZ
+}
+
 func (ds *UIHost) appCSSBlock() (inlineBlock, bool) {
+	return ds.appCSSBlockWith(true)
+}
+
+func (ds *UIHost) appCSSBlockWith(wantsPrecomp bool) (inlineBlock, bool) {
 	c := &ds.firstPaint
 	c.appOnce.Do(func() {
 		body, _ := ds.appCSSCached()
 		c.app, c.appOK = newStyleBlock(body)
-		c.tokens = plainTokens(ds.activeTheme(), body)
 		if c.appOK {
-			c.app.prepareStyle(buildAppStyleTag(c.app.body))
+			tag, css := buildAppStyleTag(c.app.body)
+			c.app.prepareStyle(tag, css, false)
 		}
 	})
-	return c.app, c.appOK
+	if !c.appOK {
+		return inlineBlock{}, false
+	}
+	c.appMu.Lock()
+	app := c.app
+	needFlate := wantsPrecomp && app.tagHTML != "" && len(app.tagFlate) == 0
+	c.appMu.Unlock()
+	if needFlate {
+		fl, crc := deflateSyncBlock(app.tagHTML)
+		c.appMu.Lock()
+		if len(c.app.tagFlate) == 0 {
+			c.app.tagFlate, c.app.tagCRC = fl, crc
+		}
+		app = c.app
+		c.appMu.Unlock()
+	}
+	return app, true
 }
 
-func (ds *UIHost) fullInlineHeadFits(comp inlineBlock) bool {
-	app, appOK := ds.appCSSBlock()
+func (ds *UIHost) appCSSGZ(app inlineBlock) int {
+	if app.gz > 0 {
+		return app.gz
+	}
+	c := &ds.firstPaint
+	c.appMu.Lock()
+	gz := c.app.gz
+	c.appMu.Unlock()
+	if gz > 0 {
+		return gz
+	}
+	gz = gzipLen(app.body)
+	c.appMu.Lock()
+	if c.app.gz == 0 {
+		c.app.gz = gz
+	}
+	c.appMu.Unlock()
+	return gz
+}
+
+func (ds *UIHost) plainTokensCached() map[string]bool {
+	c := &ds.firstPaint
+	c.tokensOnce.Do(func() {
+		body, _ := ds.appCSSCached()
+		memtrim.ReleaseColdBootPages()
+		c.tokens = plainTokens(ds.activeTheme(), body)
+		memtrim.ReleaseColdBootPages()
+	})
+	return c.tokens
+}
+
+// gzipWorstOverhead is the RFC 1952 header/trailer (18B) plus one stored
+// deflate block header (5B), upper-bounding gzip length for inputs <= 64 KiB.
+const gzipWorstOverhead = 23
+
+func (ds *UIHost) fullInlineHeadFits(comp *inlineBlock) bool {
+	app, appOK := ds.appCSSBlockWith(false)
 	scheme, schemeOK := colorSchemeBlock()
 	if !appOK || !schemeOK {
 		return false
 	}
-	return scheme.gz+comp.gz+app.gz <= firstPaintBudget ||
+	if len(scheme.body)+len(comp.body)+len(app.body)+gzipWorstOverhead <= firstPaintBudget {
+		return true
+	}
+	return colorSchemeGZ(scheme)+comp.gzSize()+ds.appCSSGZ(app) <= firstPaintBudget ||
 		gzipLen(scheme.body, comp.body, app.body) <= firstPaintBudget
 }
 
 func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
+	return ds.bundleBlockForWith(names, true)
+}
+
+func (ds *UIHost) bundleBlockForWith(names []string, wantsPrecomp bool) bundleBlock {
 	kept := make([]string, 0, len(names))
 	entries := make([]*registry.Entry, 0, len(names))
 	for _, n := range names {
@@ -271,12 +362,12 @@ func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
 	}
 	theme, th := ds.activeThemeHash()
 	key := subsetKey{bundleKey: bundleKey{names: strings.Join(kept, ","), version: th}}
-	return ds.firstPaint.blocks().get(key, func() bundleBlock {
-		return ds.buildBundleBlock(kept, entries, theme, key.bundleKey)
+	return ds.firstPaint.blocks().getWith(key, wantsPrecomp, func() bundleBlock {
+		return ds.buildBundleBlock(kept, entries, theme, key.bundleKey, wantsPrecomp)
 	})
 }
 
-func (ds *UIHost) buildBundleBlock(kept []string, entries []*registry.Entry, theme style.Theme, key bundleKey) bundleBlock {
+func (ds *UIHost) buildBundleBlock(kept []string, entries []*registry.Entry, theme style.Theme, key bundleKey, wantsPrecomp bool) bundleBlock {
 	th := key.version
 	versions := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -287,17 +378,18 @@ func (ds *UIHost) buildBundleBlock(kept []string, entries []*registry.Entry, the
 	for _, e := range entries {
 		sheets = append(sheets, e.ServedCSSForHash(theme, th))
 	}
-	ds.appCSSBlock()
-	blk, ok := newStyleBlock(shortenSheets(sheets, ds.firstPaint.tokens, minify.Enabled()))
+	blk, ok := newStyleBlock(shortenSheets(sheets, ds.plainTokensCached(), minify.Enabled()))
 	if !ok {
 		return bundleBlock{}
 	}
+	fits := ds.fullInlineHeadFits(&blk)
 	out := bundleBlock{
 		inlineBlock: blk, names: kept, key: key, ok: true,
-		fitsHead: ds.fullInlineHeadFits(blk),
+		fitsHead: fits,
 	}
 	if out.fitsHead {
-		out.prepareStyle(buildCompStyleTag(kept, "", blk.body))
+		tag, css := buildCompStyleTag(kept, "", blk.body)
+		out.prepareStyle(tag, css, wantsPrecomp)
 		return out
 	}
 	plan := compileCSSPrunePlan(blk.body)
@@ -332,6 +424,10 @@ func (p *firstPaintPlan) styleHashes() []string {
 func (p *firstPaintPlan) scriptHashes() []string { return []string{p.scheme.hash} }
 
 func (ds *UIHost) planFirstPaint(names []string, markup ...string) (*firstPaintPlan, bool) {
+	return ds.planFirstPaintWith(true, names, markup...)
+}
+
+func (ds *UIHost) planFirstPaintWith(wantsPrecomp bool, names []string, markup ...string) (*firstPaintPlan, bool) {
 	if ds.App == nil {
 		return nil, false
 	}
@@ -339,23 +435,29 @@ func (ds *UIHost) planFirstPaint(names []string, markup ...string) (*firstPaintP
 	if !ok {
 		return nil, false
 	}
-	app, ok := ds.appCSSBlock()
+	app, ok := ds.appCSSBlockWith(wantsPrecomp)
 	if !ok {
 		return nil, false
 	}
 	p := &firstPaintPlan{app: app, scheme: scheme}
-	if len(names) == 0 {
-		return p, app.gz+scheme.gz <= firstPaintBudget
+	appSchemeFits := func() bool {
+		if len(app.body)+len(scheme.body)+gzipWorstOverhead <= firstPaintBudget {
+			return true
+		}
+		return ds.appCSSGZ(app)+colorSchemeGZ(scheme) <= firstPaintBudget
 	}
-	b := ds.bundleBlockFor(names)
+	if len(names) == 0 {
+		return p, appSchemeFits()
+	}
+	b := ds.bundleBlockForWith(names, wantsPrecomp)
 	if !b.ok {
 		return nil, false
 	}
 	if len(b.names) == 0 {
-		return p, app.gz+scheme.gz <= firstPaintBudget
+		return p, appSchemeFits()
 	}
 	if !b.fitsHead {
-		b, ok = ds.subsetBlockFor(b, markup...)
+		b, ok = ds.subsetBlockFor(b, wantsPrecomp, markup...)
 		if !ok {
 			return nil, false
 		}

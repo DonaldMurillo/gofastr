@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"sync"
 )
 
 func relationIntText(v any) (string, bool) {
@@ -154,10 +155,12 @@ func zonelessTimestamp(s string) (string, bool) {
 	return "", false
 }
 
-var floatTextRe = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$`)
+var floatTextRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$`)
+})
 
 func floatText(s string) (float64, bool) {
-	if !floatTextRe.MatchString(s) {
+	if !floatTextRe().MatchString(s) {
 		return 0, false
 	}
 	n, err := strconv.ParseFloat(s, 64)

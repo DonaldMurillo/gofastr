@@ -241,7 +241,38 @@ func validateEnum(f Field, value any) error {
 	return violate(ReasonNotOneOf, map[string]any{"values": fmt.Sprint(f.Values)})
 }
 
-var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+const uuidPattern = `^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`
+
+type uuidMatcher struct{}
+
+func (uuidMatcher) String() string { return uuidPattern }
+
+func (uuidMatcher) MatchString(s string) bool { return isUUID(s) }
+
+var uuidRe uuidMatcher
+
+func isHexByte(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func isUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < 36; i++ {
+		switch i {
+		case 8, 13, 18, 23:
+			if s[i] != '-' {
+				return false
+			}
+		default:
+			if !isHexByte(s[i]) {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 func validateUUID(value any) error {
 	s, ok := toString(value)

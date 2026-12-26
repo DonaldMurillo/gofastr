@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -104,11 +106,21 @@ func Currency[N Numeric](ctx context.Context, amount N, code string) string {
 	return m.loc.formatNumber(m.loc.currencyPattern, amount, 0, opts, symbol)
 }
 
+var (
+	currencyDigitsCache sync.Map // ISO code → int
+	currencyDigitsSize  atomic.Int32
+)
+
 func standardCurrencyDigits(code string) int {
-	if digits, ok := loadCLDRTables().currencyDigits[code]; ok {
-		return digits
+	if v, ok := currencyDigitsCache.Load(code); ok {
+		return v.(int)
 	}
-	return cldrCurrencyDefaultDigits
+	digits, ok, _, _ := lookupCLDRCurrencyAndFirstDay(code, "")
+	if !ok {
+		digits = cldrCurrencyDefaultDigits
+	}
+	cacheBounded(&currencyDigitsCache, &currencyDigitsSize, strings.Clone(code), digits)
+	return digits
 }
 
 func (l *cldrLocale) formatParam(v any) (string, bool) {

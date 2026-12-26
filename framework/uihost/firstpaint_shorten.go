@@ -5,11 +5,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 // shortenSheets joins served sheets for a page that also carries the app sheet
@@ -57,9 +59,8 @@ func joinKitLayers(sheets []string) string {
 func plainTokens(theme style.Theme, app string) map[string]bool {
 	unsure, out := map[string]bool{}, map[string]bool{}
 	clear := markUnsure(app, unsure)
-	hash := style.ThemeHash(theme)
 	for _, e := range registry.All() {
-		clear = markUnsure(e.ServedCSSForHash(theme, hash), unsure) && clear
+		clear = markUnsure(e.StyleFn(theme), unsure) && clear
 	}
 	if !clear {
 		return out
@@ -72,14 +73,68 @@ func plainTokens(theme style.Theme, app string) map[string]bool {
 	return out
 }
 
-// unsureValue matches a value that can send var() to its fallback.
-var unsureValue = regexp.MustCompile(`(?i)^\s*(?:$|initial|inherit|unset|revert)|(?:var|env|attr|if)\(|--[\w-]+\(`)
+var cssEscapeRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|\s)?|[^0-9a-fA-F])`)
+})
 
-var cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|\s)?|[^0-9a-fA-F])`)
+func isWordByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+func isWordOrDashByte(c byte) bool {
+	return isWordByte(c) || c == '-'
+}
+
+func hasUnsureKeywordPrefix(rest string) bool {
+	for _, kw := range [...]string{"initial", "inherit", "unset", "revert"} {
+		if len(rest) >= len(kw) && asciicase.EqualFold(rest[:len(kw)], kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func isUnsureFuncBefore(s string, open int) bool {
+	if open >= 2 && asciicase.EqualFold(s[open-2:open], "if") {
+		return true
+	}
+	if open >= 3 && (asciicase.EqualFold(s[open-3:open], "var") || asciicase.EqualFold(s[open-3:open], "env")) {
+		return true
+	}
+	if open >= 4 && asciicase.EqualFold(s[open-4:open], "attr") {
+		return true
+	}
+	start := open
+	for start > 0 && isWordOrDashByte(s[start-1]) {
+		start--
+	}
+	dd := strings.Index(s[start:open], "--")
+	return dd >= 0 && dd+2 < open-start
+}
+
+// isUnsureValue matches (?i)^\s*(?:$|initial|inherit|unset|revert)|(?:var|env|attr|if)\(|--[\w-]+\(.
+func isUnsureValue(s string) bool {
+	i := 0
+	for i < len(s) && isASCIIWhite(s[i]) {
+		i++
+	}
+	if i == len(s) || hasUnsureKeywordPrefix(s[i:]) {
+		return true
+	}
+	for j := 0; j < len(s); j++ {
+		if s[j] == '(' && isUnsureFuncBefore(s, j) {
+			return true
+		}
+	}
+	return false
+}
 
 // plainNames writes each escaped name character in css as itself.
 func plainNames(css string) string {
-	return cssEscape.ReplaceAllStringFunc(css, func(escape string) string {
+	if strings.IndexByte(css, '\\') < 0 {
+		return css
+	}
+	return cssEscapeRe().ReplaceAllStringFunc(css, func(escape string) string {
 		code, err := strconv.ParseUint(strings.TrimSpace(escape[1:]), 16, 32)
 		if err != nil {
 			code = uint64(escape[1])
@@ -91,12 +146,95 @@ func plainNames(css string) string {
 	})
 }
 
-// cssToken matches a whole string, escape, comment or unquoted URL.
-var cssToken = regexp.MustCompile(`(?s)^(?:"(?:[^"\\\n\r\f]|\\.)*"|'(?:[^'\\\n\r\f]|\\.)*'|\\[^;\n\r\f]|/\*.*?\*/|(?i:url)\(\s*(?:[^\s"'(\\)\x00-\x1f\x7f]|\\[^\n\r\f])*\s*\))`)
+func cssTokenLen(css string, i int) int {
+	switch css[i] {
+	case '"', '\'':
+		return scanQuotedCSSString(css, i)
+	case '\\':
+		if i+1 < len(css) && css[i+1] != ';' && css[i+1] != '\n' && css[i+1] != '\r' && css[i+1] != '\f' {
+			return 2
+		}
+		return 0
+	case '/':
+		if i+1 < len(css) && css[i+1] == '*' {
+			if end := strings.Index(css[i+2:], "*/"); end >= 0 {
+				return end + 4
+			}
+		}
+		return 0
+	case 'u', 'U':
+		return scanUnquotedCSSURL(css, i)
+	}
+	return 0
+}
+
+func scanQuotedCSSString(css string, i int) int {
+	q := css[i]
+	for j := i + 1; j < len(css); j++ {
+		switch css[j] {
+		case q:
+			return j - i + 1
+		case '\\':
+			j++
+			if j >= len(css) {
+				return 0
+			}
+		case '\n', '\r', '\f':
+			return 0
+		}
+	}
+	return 0
+}
+
+func isUnquotedURLStop(c byte) bool {
+	return isASCIIWhite(c) || c == '"' || c == '\'' || c == '(' || c == ')' || c <= 0x1f || c == 0x7f
+}
+
+func isCSSLineBreak(c byte) bool {
+	return c == '\n' || c == '\r' || c == '\f'
+}
+
+func skipASCIIWhite(s string, i int) int {
+	for i < len(s) && isASCIIWhite(s[i]) {
+		i++
+	}
+	return i
+}
+
+func scanUnquotedCSSURL(css string, i int) int {
+	if len(css)-i < 4 || !asciicase.EqualFold(css[i:i+4], "url(") {
+		return 0
+	}
+	j := skipASCIIWhite(css, i+4)
+	for j < len(css) {
+		c := css[j]
+		if c == '\\' {
+			if j+1 >= len(css) || isCSSLineBreak(css[j+1]) {
+				return 0
+			}
+			j += 2
+			continue
+		}
+		if isUnquotedURLStop(c) {
+			break
+		}
+		j++
+	}
+	j = skipASCIIWhite(css, j)
+	if j < len(css) && css[j] == ')' {
+		return j - i + 1
+	}
+	return 0
+}
+
+func isASCIIWhite(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
+}
 
 // wellFormed reports whether css closes all it opens, so no part hides another.
 func wellFormed(css string) bool {
-	var closers []byte
+	var stack [32]byte
+	closers := stack[:0]
 	for i := 0; i < len(css); i++ {
 		switch c := css[i]; {
 		case c == '(':
@@ -109,27 +247,121 @@ func wellFormed(css string) bool {
 			}
 			closers = closers[:len(closers)-1]
 		case c == '"' || c == '\'' || c == '\\' || strings.HasPrefix(css[i:], "/*") || urlEnd(css, i) > i:
-			token := cssToken.FindString(css[i:])
-			if token == "" {
+			n := cssTokenLen(css, i)
+			if n == 0 {
 				return false
 			}
-			i += len(token) - 1
+			i += n - 1
 		}
 	}
 	return len(closers) == 0
 }
 
-var keyframes = regexp.MustCompile(`(?is)@(?:-\w+-)?keyframes\b(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|/\*.*?\*/|[^{"'])*`)
+func containsFoldASCII(s, sub string) bool {
+	if len(sub) == 0 || len(s) < len(sub) {
+		return false
+	}
+	c0 := sub[0]
+	u0 := c0 - ('a' - 'A')
+	for i := 0; i <= len(s)-len(sub); i++ {
+		if (s[i] == c0 || s[i] == u0) && asciicase.EqualFold(s[i:i+len(sub)], sub) {
+			return true
+		}
+	}
+	return false
+}
 
-var declared = regexp.MustCompile(`(?s)--([\w-]+)(?:\s|/\*.*?\*/)*:`)
+func skipCSSVendorPrefix(css string, i int) int {
+	if i >= len(css) || css[i] != '-' {
+		return i
+	}
+	j := i + 1
+	for j < len(css) && isWordByte(css[j]) {
+		j++
+	}
+	if j > i+1 && j < len(css) && css[j] == '-' {
+		return j + 1
+	}
+	return i
+}
+
+func skipCSSBlockComment(css string, i int) int {
+	if i+1 < len(css) && css[i+1] == '*' {
+		if end := strings.Index(css[i+2:], "*/"); end >= 0 {
+			return i + end + 4
+		}
+	}
+	return i + 1
+}
+
+// matchKeyframesPrelude matches (?is)@(?:-\w+-)?keyframes\b... up to the opening '{'.
+func matchKeyframesPrelude(css string, at int) (int, bool) {
+	i := skipCSSVendorPrefix(css, at+1)
+	const kw = "keyframes"
+	if len(css)-i < len(kw) || !asciicase.EqualFold(css[i:i+len(kw)], kw) {
+		return 0, false
+	}
+	i += len(kw)
+	if i < len(css) && isWordByte(css[i]) {
+		return 0, false
+	}
+	for i < len(css) {
+		switch css[i] {
+		case '{':
+			return i, true
+		case '"', '\'':
+			i = skipString(css, i)
+		case '/':
+			i = skipCSSBlockComment(css, i)
+		default:
+			i++
+		}
+	}
+	return i, true
+}
+
+func markDeclaredInBlock(block string, unsure map[string]bool) {
+	for i := 0; i < len(block); {
+		k := strings.Index(block[i:], "--")
+		if k < 0 {
+			return
+		}
+		start := i + k + 2
+		j := start
+		for j < len(block) && isWordOrDashByte(block[j]) {
+			j++
+		}
+		if j == start {
+			i = start
+			continue
+		}
+		next := skipSpaceAndComments(block, j)
+		if next < len(block) && block[next] == ':' {
+			unsure[block[start:j]] = true
+		}
+		i = j
+	}
+}
 
 // markAnimated adds each custom property that an @keyframes in css declares.
 func markAnimated(css string, unsure map[string]bool) {
-	for _, at := range keyframes.FindAllStringIndex(css, -1) {
-		end, _ := matchPair(css, at[1], '{', '}')
-		for _, m := range declared.FindAllStringSubmatch(css[at[1]:max(end, at[1])], -1) {
-			unsure[m[1]] = true
+	if !containsFoldASCII(css, "keyframes") {
+		return
+	}
+	for i := 0; i < len(css); {
+		k := strings.IndexByte(css[i:], '@')
+		if k < 0 {
+			return
 		}
+		at := i + k
+		brace, ok := matchKeyframesPrelude(css, at)
+		if !ok {
+			i = at + 1
+			continue
+		}
+		end, _ := matchPair(css, brace, '{', '}')
+		markDeclaredInBlock(css[brace:max(end, brace)], unsure)
+		i = max(brace, at+1)
 	}
 }
 
@@ -167,7 +399,7 @@ func sureValue(css string) bool {
 	for i := 0; i < len(css); {
 		switch css[i] {
 		case ';', '}':
-			return !unsureValue.MatchString(css[:i])
+			return !isUnsureValue(css[:i])
 		case '!':
 			return false
 		case '"', '\'':
@@ -177,7 +409,7 @@ func sureValue(css string) bool {
 		case '/':
 			i = max(skipSpaceAndComments(css, i), i+1)
 		case '(', '[', '{':
-			end, ok := matchPair(css, i, css[i], map[byte]byte{'(': ')', '[': ']', '{': '}'}[css[i]])
+			end, ok := matchPair(css, i, css[i], closingPair(css[i]))
 			if !ok {
 				return false
 			}
@@ -187,6 +419,13 @@ func sureValue(css string) bool {
 		}
 	}
 	return false
+}
+
+func closingPair(open byte) byte {
+	if open == '(' {
+		return ')'
+	}
+	return open + 2
 }
 
 func dropFallbacks(css string, hasValue map[string]bool) string {
@@ -228,7 +467,7 @@ func unusedFallback(css string, i int, hasValue map[string]bool) (from, to int) 
 		return end, end
 	}
 	closing, ok := matchPair(css, i+len("var"), '(', ')')
-	if ok && !strings.ContainsAny(css[end:closing], "!;") && !unsureValue.MatchString(css[end+1:closing]) {
+	if ok && !strings.ContainsAny(css[end:closing], "!;") && !isUnsureValue(css[end+1:closing]) {
 		return end, closing
 	}
 	return end, end

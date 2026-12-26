@@ -212,9 +212,10 @@ func setupServer() *framework.App {
 			Summary: "Full-stack web apps in Go for one developer working with coding agents. Write the UI and server in plain Go, start small with progressive hydration and shared layouts, and ship one binary with SQLite or Postgres, auth, and MCP.",
 			// Tiered docs index (llmstxt.org): every embedded framework
 			// doc as a raw-markdown link, grouped by the /docs/ reading
-			// intents; /llms-full.txt is the whole corpus in one file.
+			// intents; /llms-full.txt is streamed on demand by
+			// registerDocMarkdownRoutes so startup never retains the
+			// concatenated corpus in RAM.
 			Sections:           llmsSections(),
-			FullText:           llmsFullText(),
 			AllowAIBots:        &allowAIBots,
 			ContentNegotiation: &markdownNeg,
 			ContentSignals:     "ai-train=no, search=yes, ai-input=yes",

@@ -50,7 +50,7 @@ func (ds *UIHost) AppCSSFor(t style.Theme) string {
 	if css := contrib.CSS(); css != "" {
 		out += "\n" + css
 	}
-	if bottomBarSet.MatchString(out) {
+	if strings.Contains(out, "--size-widget-bottom") && bottomBarSet().MatchString(out) {
 		out += "\nhtml { scroll-padding-block-end: var(--size-widget-bottom); }\n" +
 			":where(.cui-nav-toast) { inset-block-end: calc(var(--size-widget-bottom) + var(--fui-safe-block-end)); }\n"
 	}
@@ -58,7 +58,9 @@ func (ds *UIHost) AppCSSFor(t style.Theme) string {
 }
 
 // bottomBarSet finds an app with a fixed bottom bar: only its pages carry the rules that keep focus above it.
-var bottomBarSet = regexp.MustCompile(`@property\s+--size-widget-bottom\b|--size-widget-bottom\s*:`)
+var bottomBarSet = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`@property\s+--size-widget-bottom\b|--size-widget-bottom\s*:`)
+})
 
 func (ds *UIHost) frameworkCSS() string {
 	if ds.pageLoading != nil {
@@ -595,7 +597,7 @@ func safeComponentName(n string) bool {
 func (ds *UIHost) handleComponentCSS(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/__gofastr/comp/")
 	name = strings.TrimSuffix(name, ".css")
-	if !validNameRe.MatchString(name) {
+	if !isValidName(name) {
 		http.NotFound(w, r)
 		return
 	}
@@ -648,7 +650,7 @@ func collectBundleSheets(names []string, strict bool, theme style.Theme, th stri
 	seen := make(map[string]struct{}, len(names))
 	for _, n := range names {
 		n = strings.TrimSpace(n)
-		if !validNameRe.MatchString(n) {
+		if !isValidName(n) {
 			return nil, nil, false, false
 		}
 		if _, dup := seen[n]; dup {

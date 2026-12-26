@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // ThemeHash is the canonical content address of a theme.
@@ -31,12 +32,14 @@ func CSSFingerprint(css string) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-var tokenRefRe = regexp.MustCompile(`\{([a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)\}`)
+var tokenRefRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\{([a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)\}`)
+})
 
 // ResolveAll replaces {category.name} references with their CSS-var
 // equivalents.
 func (t Theme) ResolveAll(s string) string {
-	return tokenRefRe.ReplaceAllStringFunc(s, func(match string) string {
+	return tokenRefRe().ReplaceAllStringFunc(s, func(match string) string {
 		inner := match[1 : len(match)-1]
 		parts := strings.SplitN(inner, ".", 2)
 		if len(parts) != 2 {

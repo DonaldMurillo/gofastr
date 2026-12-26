@@ -11,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/internal/attrscan"
 	"github.com/DonaldMurillo/gofastr/internal/deepcopy"
+	"sync"
 )
 
 var refAttrs = []string{"signal-set", "signal-inc", "signal-toggle", "signal", "computed"}
@@ -94,7 +95,7 @@ func referencedNames(ctx context.Context, fragments ...string) []string {
 			continue
 		}
 		names = append(names, ScanReferenced(frag)...)
-		if !needRoute && routeDepRe.MatchString(frag) {
+		if !needRoute && routeDepRe().MatchString(frag) {
 			needRoute = true
 		}
 	}
@@ -125,10 +126,12 @@ func routeSeedDue(ctx context.Context, html string) bool {
 			return true
 		}
 	}
-	return routeDepRe.MatchString(html)
+	return routeDepRe().MatchString(html)
 }
 
-var routeDepRe = regexp.MustCompile(`data-cui-computed-deps="(?:[^"]*?,)?route\.`)
+var routeDepRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`data-cui-computed-deps="(?:[^"]*?,)?route\.`)
+})
 
 // MarkRouteArea marks the request's chain as carrying a RouteArea, so the route family seeds.
 func MarkRouteArea(ctx context.Context) {

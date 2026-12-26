@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/canvas"
@@ -70,10 +71,12 @@ func (t tokens) read(s string, depth int) (out [4]float64, spaced, ok bool) {
 }
 
 // fade is "in oklab, <color> 40%, transparent".
-var fade = regexp.MustCompile(`(?is)^\s*in\s+(?:oklab|srgb)\s*,(.+?)(?:\s(\d+(?:\.\d+)?)%)?\s*,\s*transparent\s*$`)
+var fade = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?is)^\s*in\s+(?:oklab|srgb)\s*,(.+?)(?:\s(\d+(?:\.\d+)?)%)?\s*,\s*transparent\s*$`)
+})
 
 func (t tokens) faded(mix string, depth int) (out [4]float64, ok bool) {
-	part := fade.FindStringSubmatch(mix)
+	part := fade().FindStringSubmatch(mix)
 	if part == nil {
 		return out, false
 	}

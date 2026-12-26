@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"sync"
 )
 
 // EmailPreview is one mail the Emails page renders with sample data.
@@ -29,12 +30,14 @@ type EmailPreview struct {
 	Render func(ctx context.Context) (email.Email, error)
 }
 
-var emailPreviewName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var emailPreviewName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+})
 
 func checkEmailPreviews(previews []EmailPreview) error {
 	seen := map[string]bool{}
 	for i, p := range previews {
-		if !emailPreviewName.MatchString(p.Name) {
+		if !emailPreviewName().MatchString(p.Name) {
 			return fmt.Errorf("admin: EmailPreviews[%d].Name %q must be lowercase letters, digits, - and _", i, p.Name)
 		}
 		if seen[p.Name] {

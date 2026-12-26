@@ -2,10 +2,18 @@
 package minify
 
 import (
-	"strings"
+	"bytes"
+	"io"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
+
+const maxPooledJSBuf = 64 << 10
+
+var jsMinBufPool = sync.Pool{
+	New: func() any { return bytes.NewBuffer(make([]byte, 0, 4096)) },
+}
 
 // ServedJS returns JavaScript as it goes on the wire, applying Minify when Enabled.
 func ServedJS(src string) string {
@@ -15,14 +23,40 @@ func ServedJS(src string) string {
 	return Minify(src)
 }
 
+// WriteServedJS writes ServedJS(src) directly to w using a pooled buffer so
+// callers that only hash the served bytes avoid retaining the output string.
+func WriteServedJS(w io.Writer, src string) error {
+	if !Enabled() || src == "" {
+		_, err := io.WriteString(w, src)
+		return err
+	}
+	buf := jsMinBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	m := minifier{src: src, out: buf}
+	m.run()
+	_, err := w.Write(buf.Bytes())
+	if buf.Cap() <= maxPooledJSBuf {
+		buf.Reset()
+		jsMinBufPool.Put(buf)
+	}
+	return err
+}
+
 // Minify returns src with comments and needless whitespace removed; it never panics.
 func Minify(src string) string {
 	if src == "" {
 		return ""
 	}
-	m := &minifier{src: src}
+	buf := jsMinBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	m := minifier{src: src, out: buf}
 	m.run()
-	return m.out.String()
+	res := buf.String()
+	if buf.Cap() <= maxPooledJSBuf {
+		buf.Reset()
+		jsMinBufPool.Put(buf)
+	}
+	return res
 }
 
 type tokKind int
@@ -39,7 +73,7 @@ const (
 type minifier struct {
 	src string
 	pos int
-	out strings.Builder
+	out *bytes.Buffer
 
 	hasEmitted    bool
 	lastKind      tokKind

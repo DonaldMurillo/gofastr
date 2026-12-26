@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/headerlist"
@@ -192,12 +193,23 @@ func compressibleType(ct string) bool {
 	return false
 }
 
-var gzipHeaderBytes = [10]byte{0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0xff}
+var (
+	gzipHeaderBytes      = [10]byte{0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0xff}
+	flateFinalEmptyBlock = [2]byte{0x03, 0x00}
+)
 
-var flateWriters = sync.Pool{New: func() any {
-	fw, _ := flate.NewWriter(nil, flate.BestSpeed)
-	return fw
-}}
+const (
+	flateStreamSlotCap  = 2
+	flateStreamSlotWait = 15 * time.Millisecond
+)
+
+var (
+	flateStreamSem = make(chan struct{}, flateStreamSlotCap)
+	flateWriters   = sync.Pool{New: func() any {
+		fw, _ := flate.NewWriter(nil, flate.BestSpeed)
+		return fw
+	}}
+)
 
 type compressWriter struct {
 	rw             http.ResponseWriter
@@ -208,6 +220,7 @@ type compressWriter struct {
 	wroteHeader bool
 	decided     bool
 	encoding    bool
+	streaming   bool
 	held        bool
 	cacheable   bool
 	passthrough bool
@@ -215,15 +228,40 @@ type compressWriter struct {
 	headerSent  bool
 	buf         bytes.Buffer
 	fw          *flate.Writer
+	fwPooled    bool
 	fwDirty     bool
 	streamErr   error
 	crc         uint32
 	rawSize     uint32
 }
 
+func (w *compressWriter) ensureFlateWriter() {
+	if w.fw != nil {
+		return
+	}
+	w.fw, w.fwPooled = acquireFlateWriter(w.rw)
+}
+
+func (w *compressWriter) releaseFlateWriter() {
+	if w.fw == nil {
+		return
+	}
+	releaseFlateWriterHandle(w.fw, w.fwPooled)
+	w.fwPooled = false
+	w.fw = nil
+}
+
 func (w *compressWriter) Header() http.Header { return w.rw.Header() }
 
 func (w *compressWriter) Unwrap() http.ResponseWriter { return w.rw }
+
+// HintBodySize absorbs uncompressed body-size hints so an outer buffered writer
+// does not pre-allocate the uncompressed length for a gzip-compressed body.
+func (w *compressWriter) HintBodySize(int) {}
+
+// AcceptsPrecompressedDeflate reports whether this response will splice
+// precompressed deflate blocks (true when the client accepts gzip).
+func (w *compressWriter) AcceptsPrecompressedDeflate() bool { return w.accepts }
 
 func (w *compressWriter) WriteHeader(status int) {
 	if w.wroteHeader || w.headerSent || w.decided {
@@ -350,6 +388,7 @@ func (w *compressWriter) writeFlate(p []byte) (int, error) {
 	if w.streamErr != nil {
 		return 0, w.streamErr
 	}
+	w.ensureFlateWriter()
 	w.crc = crc32.Update(w.crc, crc32.IEEETable, p)
 	w.rawSize += uint32(len(p))
 	w.fwDirty = true
@@ -382,7 +421,7 @@ func (w *compressWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uin
 	if w.streamErr != nil {
 		return 0, w.streamErr
 	}
-	if w.held || w.fw == nil {
+	if w.held || !w.streaming {
 		return io.WriteString(w, raw)
 	}
 	return w.writePrecompressedBlock(flateBytes, rawCRC, raw)
@@ -396,7 +435,7 @@ func (w *compressWriter) writePrecompressedBlock(flateBytes []byte, rawCRC uint3
 	if w.streamErr != nil {
 		return 0, w.streamErr
 	}
-	if w.fwDirty {
+	if w.fw != nil && w.fwDirty {
 		if err := w.fw.Flush(); err != nil {
 			w.streamErr = err
 			return 0, err
@@ -619,8 +658,7 @@ func (w *compressWriter) startStream() error {
 		w.buf.Reset()
 		return err
 	}
-	w.fw = flateWriters.Get().(*flate.Writer)
-	w.fw.Reset(w.rw)
+	w.streaming = true
 	w.fwDirty = false
 	w.crc = 0
 	w.rawSize = 0
@@ -663,16 +701,28 @@ func (w *compressWriter) FlushError() error {
 	if w.streamErr != nil {
 		return w.streamErr
 	}
-	if w.fw != nil && w.fwDirty {
-		if err := w.fw.Flush(); err != nil {
-			w.streamErr = err
-			return err
-		}
+	if err := w.flushAndReleaseFlate(); err != nil {
+		return err
 	}
 	if !w.headerSent {
 		w.sendHeader()
 	}
 	return http.NewResponseController(w.rw).Flush()
+}
+
+func (w *compressWriter) flushAndReleaseFlate() error {
+	if w.fw == nil {
+		return nil
+	}
+	if w.fwDirty {
+		if err := w.fw.Flush(); err != nil {
+			w.streamErr = err
+			return err
+		}
+		w.fwDirty = false
+	}
+	w.releaseFlateWriter()
+	return nil
 }
 
 func (w *compressWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
@@ -724,7 +774,7 @@ func (w *compressWriter) finishHeld() {
 	if w.cacheable {
 		body = cachedGzip(w.buf.Bytes())
 	} else {
-		body = gzipOnce(w.buf.Bytes(), gzip.DefaultCompression)
+		body = gzipBestSpeedPooled(w.buf.Bytes())
 	}
 	w.buf.Reset()
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
@@ -733,11 +783,17 @@ func (w *compressWriter) finishHeld() {
 }
 
 func (w *compressWriter) closeGzipWriter() {
-	if w.fw == nil {
+	if !w.streaming {
 		return
 	}
 	if w.streamErr == nil {
-		if err := w.fw.Close(); err != nil {
+		var err error
+		if w.fw != nil {
+			err = w.fw.Close()
+		} else {
+			_, err = w.rw.Write(flateFinalEmptyBlock[:])
+		}
+		if err != nil {
 			w.streamErr = err
 		} else {
 			var trailer [8]byte
@@ -748,17 +804,13 @@ func (w *compressWriter) closeGzipWriter() {
 			}
 		}
 	}
-	w.fw.Reset(nil)
-	flateWriters.Put(w.fw)
-	w.fw = nil
+	w.releaseFlateWriter()
+	w.streaming = false
 }
 
 func (w *compressWriter) abort() bool {
-	if w.fw != nil {
-		w.fw.Reset(nil)
-		flateWriters.Put(w.fw)
-		w.fw = nil
-	}
+	w.releaseFlateWriter()
+	w.streaming = false
 	w.buf.Reset()
 	return w.headerSent
 }
@@ -881,12 +933,64 @@ func cachedGzip(body []byte) []byte {
 	return gz
 }
 
+// gzipBestSem serializes one-shot BestCompression encodes on immutable cache
+// misses so bursts never allocate multiple ~1.1 MiB compressors concurrently,
+// while letting GC reclaim the writer after cold-start cache fills.
+var gzipBestSem = make(chan struct{}, 1)
+
+func acquireFlateWriter(dst io.Writer) (*flate.Writer, bool) {
+	select {
+	case flateStreamSem <- struct{}{}:
+		fw := flateWriters.Get().(*flate.Writer)
+		fw.Reset(dst)
+		return fw, true
+	default:
+	}
+	timer := time.NewTimer(flateStreamSlotWait)
+	defer timer.Stop()
+	select {
+	case flateStreamSem <- struct{}{}:
+		fw := flateWriters.Get().(*flate.Writer)
+		fw.Reset(dst)
+		return fw, true
+	case <-timer.C:
+		fw, _ := flate.NewWriter(dst, flate.BestSpeed)
+		return fw, false
+	}
+}
+
+func releaseFlateWriterHandle(fw *flate.Writer, pooled bool) {
+	fw.Reset(io.Discard)
+	if pooled {
+		flateWriters.Put(fw)
+		<-flateStreamSem
+	}
+}
+
+func gzipBestSpeedPooled(body []byte) []byte {
+	var out bytes.Buffer
+	out.Write(gzipHeaderBytes[:])
+	fw, pooled := acquireFlateWriter(&out)
+	_, _ = fw.Write(body)
+	_ = fw.Close()
+	releaseFlateWriterHandle(fw, pooled)
+	var trailer [8]byte
+	binary.LittleEndian.PutUint32(trailer[0:4], crc32.ChecksumIEEE(body))
+	binary.LittleEndian.PutUint32(trailer[4:8], uint32(len(body)))
+	out.Write(trailer[:])
+	return out.Bytes()
+}
+
 func gzipOnce(body []byte, level int) []byte {
+	if level == gzip.BestCompression {
+		gzipBestSem <- struct{}{}
+		defer func() { <-gzipBestSem }()
+	}
 	var out bytes.Buffer
 	zw, _ := gzip.NewWriterLevel(&out, level)
 	_, _ = zw.Write(body)
 	_ = zw.Close()
-	return out.Bytes()
+	return bytes.Clone(out.Bytes())
 }
 
 func compressCacheLen() int {

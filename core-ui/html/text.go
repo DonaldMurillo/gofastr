@@ -3,7 +3,6 @@ package html
 import (
 	"fmt"
 	"html"
-	"regexp"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -40,17 +39,35 @@ type TimeConfig struct {
 	ExtraAttrs Attrs
 }
 
-var nonAlphaNum = regexp.MustCompile(`[^a-zA-Z0-9]+`)
+func isSlugAlnum(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+}
 
 func slugify(s string) string {
 	s = html.UnescapeString(s)
 	s = strings.ToLower(strings.TrimSpace(s))
-	s = nonAlphaNum.ReplaceAllString(s, "-")
-	s = strings.Trim(s, "-")
-	if len(s) > 64 {
-		s = s[:64]
+	if s == "" {
+		return ""
 	}
-	return s
+	var b strings.Builder
+	b.Grow(min(len(s), 64))
+	pendingDash := false
+	for i := 0; i < len(s) && b.Len() < 64; i++ {
+		c := s[i]
+		if !isSlugAlnum(c) {
+			pendingDash = b.Len() > 0
+			continue
+		}
+		if pendingDash {
+			b.WriteByte('-')
+			pendingDash = false
+			if b.Len() >= 64 {
+				break
+			}
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }
 
 // Heading produces an <h1> through <h6> element. Required: Level (1-6).

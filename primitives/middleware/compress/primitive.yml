@@ -2,6 +2,7 @@ primitive: middleware.compress
 summary: Compress, the gzip middleware for text-like responses, with its own gzip entity tags and a cache of compressed immutable bodies.
 code:
   - core/middleware/compress.go
+  - internal/httpwrite/httpwrite.go
 docs:
   - framework/docs/content/security.md
 invariants:

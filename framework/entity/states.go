@@ -2,7 +2,7 @@ package entity
 
 import (
 	"fmt"
-	"regexp"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 	"slices"
 	"sync/atomic"
 
@@ -135,7 +135,7 @@ func (s *StatesConfig) InitialValues(fields []schema.Field) []string {
 	return nil
 }
 
-var transitionKeyGrammar = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z][a-z0-9]*)*$`)
+var transitionKeyGrammar = lazyre.Must(`^[a-z][a-z0-9]*(_[a-z][a-z0-9]*)*$`)
 
 // reservedTransitionKeys maps each key a generated surface already uses to the surface, for the boot error.
 var reservedTransitionKeys = map[string]string{

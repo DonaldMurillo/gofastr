@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // DecimalColumnType is the column a Decimal field with no RawType gets.
@@ -25,7 +26,9 @@ func DecimalExponentFits(s string) bool {
 	return err == nil && e >= -MaxDecimalExponent && e <= MaxDecimalExponent
 }
 
-var decimalTypeRe = regexp.MustCompile(`(?i)^\s*(?:decimal|numeric)\s*\(\s*(\d{1,4})\s*(?:,\s*(\d{1,4})\s*)?\)\s*$`)
+var decimalTypeRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^\s*(?:decimal|numeric)\s*\(\s*(\d{1,4})\s*(?:,\s*(\d{1,4})\s*)?\)\s*$`)
+})
 
 // DecimalColumn reports the precision and scale of a Decimal field's column,
 // [DecimalColumnType] when RawType is empty; bounded is false when RawType is
@@ -50,7 +53,7 @@ func declaredDecimal(f Field) (precision, scale int, ok bool) {
 	if raw == "" {
 		raw = DecimalColumnType
 	}
-	m := decimalTypeRe.FindStringSubmatch(raw)
+	m := decimalTypeRe().FindStringSubmatch(raw)
 	if m == nil {
 		return 0, 0, false
 	}
