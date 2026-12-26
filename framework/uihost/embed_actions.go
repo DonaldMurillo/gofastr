@@ -261,7 +261,7 @@ func (ds *UIHost) embedReachableSurfaceComponents() (map[reflect.Type]bool, map[
 
 func (ds *UIHost) embedActionJS() string {
 	types, screens := ds.embedReachableSurfaceComponents()
-	return ds.getActionJSFiltered(types, screens)
+	return ds.getActionJSFor(types, screens)
 }
 
 func serverActionCall(clientJS string) bool {

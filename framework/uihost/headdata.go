@@ -255,7 +255,7 @@ func (sc *headScrubber) step(tt xhtml.TokenType, tok xhtml.Token) {
 		return
 	}
 	if tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken {
-		sc.stepStart(tt, tok)
+		sc.stepStart(tok)
 	}
 }
 
@@ -272,7 +272,7 @@ func (sc *headScrubber) stepTitle(tt xhtml.TokenType, tok xhtml.Token) {
 	}
 }
 
-func (sc *headScrubber) stepStart(tt xhtml.TokenType, tok xhtml.Token) {
+func (sc *headScrubber) stepStart(tok xhtml.Token) {
 	switch tok.Data {
 	case "meta":
 		if attrs, ok := scrubMetaAttrs(tok.Attr); ok {
@@ -283,13 +283,11 @@ func (sc *headScrubber) stepStart(tt xhtml.TokenType, tok xhtml.Token) {
 			writeHeadTag(&sc.out, "link", attrs)
 		}
 	case "title":
-		if tt == xhtml.StartTagToken {
-			sc.inTitle = true
-			sc.titleAttrs = scrubHeadAttrs(tok.Attr)
-			sc.titleBuf.Reset()
-		}
+		sc.inTitle = true
+		sc.titleAttrs = scrubHeadAttrs(tok.Attr)
+		sc.titleBuf.Reset()
 	default:
-		if (tt == xhtml.StartTagToken && isSkippedHeadContainer(tok.Data)) || tok.Data == "script" {
+		if isSkippedHeadContainer(tok.Data) {
 			sc.skipTag = tok.Data
 			sc.skipDepth = 1
 		}
@@ -308,7 +306,7 @@ func advanceSkippedHead(tt xhtml.TokenType, tag, skipTag string, depth int) int 
 	if tag != skipTag {
 		return depth
 	}
-	if tt == xhtml.StartTagToken {
+	if tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken {
 		return depth + 1
 	}
 	if tt == xhtml.EndTagToken {

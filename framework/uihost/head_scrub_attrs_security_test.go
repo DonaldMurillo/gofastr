@@ -27,6 +27,11 @@ var headScrubAttrBypass = []struct {
 	{"charref-meta-refresh-hex", `<meta http-equiv="&#x72;efresh" content="0;url=https://evil.example">`, `evil.example`},
 	{"meta-csp-blocked", `<meta http-equiv="Content-Security-Policy" content="default-src *">`, `content-security-policy`},
 	{"meta-set-cookie-blocked", `<meta http-equiv="&#115;et-cookie" content="a=1">`, `set-cookie`},
+	{"self-closing-template", `<template/><link rel="stylesheet" href="https://evil.example/x.css">`, `evil.example`},
+	{"nested-self-closing-template", `<template><template/><link rel="stylesheet" href="https://evil.example/x.css"></template><link rel="stylesheet" href="https://evil.example/after.css">`, `evil.example`},
+	{"self-closing-style", `<style/><link rel="stylesheet" href="https://evil.example/x.css">`, `evil.example`},
+	{"self-closing-noscript", `<noscript/><link rel="stylesheet" href="https://evil.example/x.css">`, `evil.example`},
+	{"self-closing-title", `<title/><link rel="stylesheet" href="https://evil.example/x.css">`, `evil.example`},
 }
 
 func TestHeadScrubReadsRealAttributesOnly(t *testing.T) {
