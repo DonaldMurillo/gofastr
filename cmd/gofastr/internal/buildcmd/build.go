@@ -165,18 +165,13 @@ func readGoFlags() string {
 }
 
 func buildLDFlagArgs(goflags, extra string) []string {
-	specs := collapseSamePattern(goflagsLDFlagSpecs(goflags))
-	extraSpec := splitLDFlagPattern(extra)
-	if extraSpec.pattern != "" {
-		specs = appendExtraPatternSpec(specs, extraSpec)
-		extraSpec = ldflagSpec{}
-	}
+	specs := applyExtraLDFlags(collapseSamePattern(goflagsLDFlagSpecs(goflags)), splitLDFlagPattern(extra))
 	var out []string
 	if !coversDefaultPackage(specs) {
-		out = append(out, formatLDFlag("", joinLDFlags(defaultBuildLDFlags, extraSpec.args)))
+		out = append(out, formatLDFlag("", defaultBuildLDFlags))
 	}
 	for _, s := range specs {
-		out = append(out, formatLDFlag(s.pattern, joinLDFlags(defaultBuildLDFlags, s.args, extraSpec.args)))
+		out = append(out, formatLDFlag(s.pattern, joinLDFlags(defaultBuildLDFlags, s.args)))
 	}
 	return out
 }
@@ -223,17 +218,55 @@ func hasLaterPattern(rest []ldflagSpec, pattern string) bool {
 	return false
 }
 
-func appendExtraPatternSpec(specs []ldflagSpec, extra ldflagSpec) []ldflagSpec {
-	var out []ldflagSpec
-	merged := extra
+func applyExtraLDFlags(specs []ldflagSpec, extra ldflagSpec) []ldflagSpec {
+	if extra.pattern == "" && extra.args == "" {
+		return specs
+	}
+	switch extra.pattern {
+	case "":
+		out := make([]ldflagSpec, 0, len(specs)+1)
+		if !coversDefaultPackage(specs) {
+			out = append(out, extra)
+		}
+		for _, s := range specs {
+			out = append(out, ldflagSpec{pattern: s.pattern, args: joinLDFlags(s.args, extra.args)})
+		}
+		return out
+	case "all":
+		return applyAllExtraLDFlags(specs, extra.args)
+	default:
+		return applyScopedExtraLDFlags(specs, extra)
+	}
+}
+
+func applyAllExtraLDFlags(specs []ldflagSpec, extraArgs string) []ldflagSpec {
+	out := make([]ldflagSpec, 0, len(specs)+1)
+	hasAll := false
 	for _, s := range specs {
+		if s.pattern == "all" {
+			hasAll = true
+		}
+		out = append(out, ldflagSpec{pattern: s.pattern, args: joinLDFlags(s.args, extraArgs)})
+	}
+	if !hasAll {
+		out = append([]ldflagSpec{{pattern: "all", args: extraArgs}}, out...)
+	}
+	return out
+}
+
+func applyScopedExtraLDFlags(specs []ldflagSpec, extra ldflagSpec) []ldflagSpec {
+	inherited := ""
+	out := make([]ldflagSpec, 0, len(specs)+1)
+	for _, s := range specs {
+		if s.pattern == "" || s.pattern == "all" || s.pattern == "main" || s.pattern == extra.pattern {
+			inherited = s.args
+		}
 		if s.pattern == extra.pattern {
-			merged.args = joinLDFlags(s.args, extra.args)
 			continue
 		}
 		out = append(out, s)
 	}
-	return append(out, merged)
+	return append(out, ldflagSpec{pattern: extra.pattern, args: joinLDFlags(inherited, extra.args)})
 }
 
 func coversDefaultPackage(specs []ldflagSpec) bool {
