@@ -12,8 +12,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
-	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
-	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -22,24 +20,23 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// adminActorID names the signed-in admin in an audit row: their user
-// id, else "unknown". It is a label, never a key: a lookup or a write
-// for the caller's own account takes access.UserID.
-func adminActorID(ctx context.Context) string {
-	return cmp.Or(access.UserID(ctx), "unknown")
-}
+const (
+	usersPageSize      = 50
+	selectedRolesField = "selected_roles"
+	maxUsersPage       = 1 << 20
+	maxGridCells       = 10_000
+)
+
+func adminActorID(ctx context.Context) string { return cmp.Or(access.UserID(ctx), "unknown") }
 
 func (b *Battery) renderRoles(ctx context.Context, _ map[string]string) render.HTML {
 	p := b.cfg.Policy
-	caps := p.Capabilities()
-	roles := p.Roles()
+	caps, roles, editable := p.Capabilities(), p.Roles(), b.cfg.GrantStore != nil
 	var perms []access.Permission
 	if len(roles) > 0 {
 		perms = permissionRows(p, roles, caps)
 	}
-	editable := b.cfg.GrantStore != nil
 	page := b.cfg.PathPrefix + "/rbac/roles"
-
 	cols := []ui.Column{{Key: "permission", Header: i18nui.AdminPermission.Text(ctx)}}
 	for i, role := range roles {
 		cols = append(cols, ui.Column{Key: "role-" + strconv.Itoa(i), Header: role, Align: "center", Fit: true})
@@ -50,17 +47,11 @@ func (b *Battery) renderRoles(ctx context.Context, _ map[string]string) render.H
 		rows[j] = ui.Row{ID: string(perm), Cells: roleGrantCells(ctx, p, roles, caps, col, perm, j)}
 	}
 	grid := ui.DataTableRows(ui.DataTableConfig{
-		Caption:       i18nui.AdminRoles.Text(ctx),
-		CaptionHidden: true,
-		Responsive:    ui.ResponsiveCards,
-		Ctx:           ctx,
-		Empty:         rolesEmpty(ctx, len(roles) > 0),
+		Caption: i18nui.AdminRoles.Text(ctx), CaptionHidden: true, Responsive: ui.ResponsiveCards,
+		Ctx: ctx, Empty: rolesEmpty(ctx, len(roles) > 0),
 	}, cols, rows)
 	parts := []render.HTML{
-		ui.PageHeader(ui.PageHeaderConfig{
-			Title:    i18nui.AdminRoles.Text(ctx),
-			Subtitle: i18nui.AdminRolesSub.Text(ctx),
-		}),
+		ui.PageHeader(ui.PageHeaderConfig{Title: i18nui.AdminRoles.Text(ctx), Subtitle: i18nui.AdminRolesSub.Text(ctx)}),
 		resultNotice(ctx),
 	}
 	if len(posted) == 0 || len(rows) == 0 {
@@ -102,9 +93,8 @@ func roleGrantCells(ctx context.Context, p *access.RolePolicy, roles []string, c
 	}
 	cells := map[string]render.HTML{"permission": ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS, Align: ui.AlignCenter}, name...)}
 	for i, role := range roles {
-		cell := ui.ToggleConfig{Ctx: ctx,
-			Name:        "grant",
-			ID:          "admin-grant-" + strconv.Itoa(i) + "-" + strconv.Itoa(j),
+		cell := ui.ToggleConfig{
+			Ctx: ctx, Name: "grant", ID: "admin-grant-" + strconv.Itoa(i) + "-" + strconv.Itoa(j),
 			LabelHidden: true,
 			Label:       i18nui.AdminGrantCell.Text(ctx, map[string]any{"permission": string(perm), "role": role}),
 			Checked:     slices.Contains(p.PermissionsOf(role), perm),
@@ -124,32 +114,23 @@ func roleGrantCells(ctx context.Context, p *access.RolePolicy, roles []string, c
 
 func rolesEmpty(ctx context.Context, hasRoles bool) ui.EmptyStateConfig {
 	if hasRoles {
-		return ui.EmptyStateConfig{
-			Title:        i18nui.AdminNoPermissions.Text(ctx),
-			Description:  i18nui.AdminNoPermissionsDesc.Text(ctx),
-			HeadingLevel: 2,
-		}
+		return ui.EmptyStateConfig{Title: i18nui.AdminNoPermissions.Text(ctx), Description: i18nui.AdminNoPermissionsDesc.Text(ctx), HeadingLevel: 2}
 	}
-	return ui.EmptyStateConfig{
-		Title:        i18nui.AdminNoRoles.Text(ctx),
-		Description:  i18nui.AdminNoRolesDesc.Text(ctx),
-		HeadingLevel: 2,
-	}
+	return ui.EmptyStateConfig{Title: i18nui.AdminNoRoles.Text(ctx), Description: i18nui.AdminNoRolesDesc.Text(ctx), HeadingLevel: 2}
 }
 
 func (b *Battery) permissionsForm(ctx context.Context, page string, posted []string, perms []access.Permission, grid render.HTML) render.HTML {
 	shown := make([]render.HTML, 0, len(posted)+len(perms)+1)
 	for _, role := range posted {
-		shown = append(shown, html.Input(html.InputConfig{Type: "hidden", Name: "role", Value: role}))
+		shown = append(shown, hiddenInput("role", role))
 	}
 	for _, perm := range perms {
-		shown = append(shown, html.Input(html.InputConfig{Type: "hidden", Name: "permission", Value: string(perm)}))
+		shown = append(shown, hiddenInput("permission", string(perm)))
 	}
 	return b.opForm(ctx, opSpec{
 		path: b.cfg.PathPrefix + "/rbac/_permissions", page: page,
 		label: i18nui.AdminSavePermissions.Text(ctx), variant: ui.ButtonPrimary,
-		body: append(shown, grid),
-		wide: true,
+		body: append(shown, grid), wide: true,
 	})
 }
 
@@ -171,8 +152,7 @@ func holdsWildcard(p *access.RolePolicy, role string) bool {
 }
 
 func permissionInput(ctx context.Context, caps []access.Permission, suffix string) render.HTML {
-	label := i18nui.AdminPermission.Text(ctx)
-	id := "admin-perm"
+	label, id := i18nui.AdminPermission.Text(ctx), "admin-perm"
 	if suffix != "" {
 		id += "-" + suffix
 	}
@@ -186,18 +166,10 @@ func permissionInput(ctx context.Context, caps []access.Permission, suffix strin
 	return ui.Select(ui.SelectConfig{Ctx: ctx, Name: "permission", Label: label, ID: id, Options: opts, Required: true})
 }
 
-const usersPageSize = 50
-
 func (b *Battery) renderUsers(ctx context.Context, _ map[string]string) render.HTML {
-	var query url.Values
-	if r := appui.RequestFromContext(ctx); r != nil {
-		query = r.URL.Query()
-	}
+	query := ctxQuery(ctx)
 	opts, pageNo := listUsersOpts(query)
-	header := ui.PageHeader(ui.PageHeaderConfig{
-		Title:    i18nui.AdminUserRoles.Text(ctx),
-		Subtitle: i18nui.AdminUserRolesSub.Text(ctx),
-	})
+	header := ui.PageHeader(ui.PageHeaderConfig{Title: i18nui.AdminUserRoles.Text(ctx), Subtitle: i18nui.AdminUserRolesSub.Text(ctx)})
 	users, total, err := b.cfg.Auth.ListUsers(ctx, opts)
 	pages := pageCount(total, opts.Limit)
 	if err == nil && pageNo > pages {
@@ -208,10 +180,7 @@ func (b *Battery) renderUsers(ctx context.Context, _ map[string]string) render.H
 	if err != nil {
 		return b.loadFailed(ctx, "admin: list users", i18nui.AdminUsersLoadFailed, err, []render.HTML{header})
 	}
-	page := b.cfg.PathPrefix + "/rbac/users"
-	if encoded := query.Encode(); encoded != "" {
-		page += "?" + encoded
-	}
+	page := pageWithQuery(b.cfg.PathPrefix+"/rbac/users", query)
 	var known []string
 	if b.cfg.Policy != nil {
 		known = b.cfg.Policy.Roles()
@@ -223,55 +192,38 @@ func (b *Battery) renderUsers(ctx context.Context, _ map[string]string) render.H
 	}
 	rows := make([]ui.Row, len(users))
 	for i, u := range users {
-		direct := u.GetRoles()
-		labels := direct
-		if b.cfg.EffectiveRoles != nil {
-			labels = b.effectiveRoleLabels(ctx, u.GetID(), direct)
-		}
-		held := make([]render.HTML, 0, len(labels))
-		for _, l := range labels {
-			held = append(held, ui.Tag(ui.TagConfig{Ctx: ctx, Label: l}))
-		}
-		heldCell := ui.Muted(render.Text("—"))
-		if len(held) > 0 {
-			heldCell = ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS}, held...)
-		}
-		rows[i] = ui.Row{ID: u.GetID(), Cells: map[string]render.HTML{
-			"user":  render.Text(u.GetEmail()),
-			"roles": heldCell,
-			"set": ui.Dropdown(ui.DropdownConfig{
-				Ctx:   ctx,
-				ID:    "admin-roles-edit-" + u.GetID(),
-				Label: i18nui.AdminEditRoles.Text(ctx),
-				Align: ui.DropdownEnd,
-				Content: b.opForm(ctx, opSpec{
-					path: b.cfg.PathPrefix + "/rbac/_assign", page: page,
-					label: i18nui.AdminSaveRoles.Text(ctx), variant: ui.ButtonPrimary,
-					fields:  map[string]string{"user_id": u.GetID()},
-					body:    []render.HTML{rolesInput(ctx, u.GetID(), direct, known)},
-					stacked: true,
-				}),
-			}),
-		}}
+		rows[i] = b.userRoleRow(ctx, u, page, known)
 	}
 	query.Del(pageParam)
 	pager := pagePager(ctx, b.cfg.PathPrefix+"/rbac/users", query, pageNo, pages)
 	return ui.Stack(ui.StackConfig{Gap: ui.GapLG}, header, resultNotice(ctx),
 		ui.DataTableRows(ui.DataTableConfig{
-			Caption:       i18nui.AdminUserRoles.Text(ctx),
-			CaptionHidden: true,
-			Responsive:    ui.ResponsiveScroll,
-			Pagination:    pager,
-			Ctx:           ctx,
-			Empty:         ui.EmptyStateConfig{Title: i18nui.AdminNoUsers.Text(ctx), HeadingLevel: 2},
+			Caption: i18nui.AdminUserRoles.Text(ctx), CaptionHidden: true, Responsive: ui.ResponsiveScroll,
+			Pagination: pager, Ctx: ctx, Empty: ui.EmptyStateConfig{Title: i18nui.AdminNoUsers.Text(ctx), HeadingLevel: 2},
 		}, cols, rows),
 	)
 }
 
-const selectedRolesField = "selected_roles"
+func (b *Battery) userRoleRow(ctx context.Context, u auth.User, page string, known []string) ui.Row {
+	direct := u.GetRoles()
+	labels := direct
+	if b.cfg.EffectiveRoles != nil {
+		labels = b.effectiveRoleLabels(ctx, u.GetID(), direct)
+	}
+	return ui.Row{ID: u.GetID(), Cells: map[string]render.HTML{
+		"user":  render.Text(u.GetEmail()),
+		"roles": cmp.Or(tagCluster(ctx, labels), ui.Muted(render.Text("—"))),
+		"set": ui.Dropdown(ui.DropdownConfig{
+			Ctx: ctx, ID: "admin-roles-edit-" + u.GetID(), Label: i18nui.AdminEditRoles.Text(ctx), Align: ui.DropdownEnd,
+			Content: b.opForm(ctx, opSpec{
+				path: b.cfg.PathPrefix + "/rbac/_assign", page: page, label: i18nui.AdminSaveRoles.Text(ctx),
+				variant: ui.ButtonPrimary, fields: map[string]string{"user_id": u.GetID()},
+				body: []render.HTML{rolesInput(ctx, u.GetID(), direct, known)}, stacked: true,
+			}),
+		}),
+	}}
+}
 
-// rolesInput draws literal role checkboxes when roles are known,
-// including undeclared roles the user holds, or a comma-separated text field.
 func rolesInput(ctx context.Context, userID string, direct, known []string) render.HTML {
 	label := i18nui.AdminColRoles.Text(ctx)
 	if len(known) == 0 {
@@ -309,13 +261,10 @@ func roleOriginLabels(direct []string, effective []access.RoleWithOrigin) []stri
 		}
 	}
 	for _, role := range effective {
-		if role.Role == "" {
-			continue
+		if role.Role != "" {
+			role.Origin = cmp.Or(role.Origin, "resolved")
+			roles = append(roles, role)
 		}
-		if role.Origin == "" {
-			role.Origin = "resolved"
-		}
-		roles = append(roles, role)
 	}
 	slices.SortFunc(roles, func(a, b access.RoleWithOrigin) int {
 		return cmp.Or(cmp.Compare(a.Role, b.Role), cmp.Compare(a.Origin, b.Origin))
@@ -328,8 +277,6 @@ func roleOriginLabels(direct []string, effective []access.RoleWithOrigin) []stri
 	return labels
 }
 
-const maxUsersPage = 1 << 20
-
 func listUsersOpts(q url.Values) (auth.ListUsersOptions, int) {
 	page, limit := decodePage(q, usersPageSize, 500)
 	page = min(page, maxUsersPage)
@@ -337,18 +284,12 @@ func listUsersOpts(q url.Values) (auth.ListUsersOptions, int) {
 }
 
 func (b *Battery) handleGrant(w http.ResponseWriter, r *http.Request) {
-	b.grantOrRevoke(w, r, "grant", "granted", b.cfg.GrantStore.Grant)
-}
-
-func (b *Battery) grantOrRevoke(w http.ResponseWriter, r *http.Request, op, ok string,
-	call func(ctx context.Context, role string, perms ...access.Permission) error) {
 	page := b.cfg.PathPrefix + "/rbac/roles"
 	vals, read := b.readOps(w, r, page)
 	if !read {
 		return
 	}
-	role := strings.TrimSpace(vals.Get("role"))
-	perm := access.Permission(strings.TrimSpace(vals.Get("permission")))
+	role, perm := strings.TrimSpace(vals.Get("role")), access.Permission(strings.TrimSpace(vals.Get("permission")))
 	if !textsafe.Storable(role) {
 		b.refuse(w, r, page, http.StatusBadRequest, "bad-input", "role")
 		return
@@ -361,12 +302,39 @@ func (b *Battery) grantOrRevoke(w http.ResponseWriter, r *http.Request, op, ok s
 		b.refuse(w, r, page, http.StatusBadRequest, "bad-input")
 		return
 	}
-	if b.applyGrants(w, r, page, []grantChange{{role: role, perm: perm, grant: op == "grant"}}) {
-		b.done(w, r, page, ok)
+	if b.applyGrants(w, r, page, []grantChange{{role: role, perm: perm, grant: true}}) {
+		b.done(w, r, page, "granted")
 	}
 }
 
-const maxGridCells = 10_000
+func parseGridWant(raw []string, nRoles, nPerms int) (map[[2]int]bool, bool) {
+	want := make(map[[2]int]bool, len(raw))
+	for _, v := range raw {
+		i, j, ok := gridCell(v, nRoles, nPerms)
+		if !ok {
+			return nil, false
+		}
+		want[[2]int{i, j}] = true
+	}
+	return want, true
+}
+
+func (b *Battery) diffGridGrants(roles, perms []string, want map[[2]int]bool) []grantChange {
+	var changes []grantChange
+	for i, role := range roles {
+		held := b.cfg.Policy.PermissionsOf(role)
+		if slices.Contains(held, access.Wildcard) {
+			continue
+		}
+		for j, perm := range perms {
+			p := access.Permission(perm)
+			if want[[2]int{i, j}] != slices.Contains(held, p) {
+				changes = append(changes, grantChange{role: role, perm: p, grant: want[[2]int{i, j}]})
+			}
+		}
+	}
+	return changes
+}
 
 func (b *Battery) handlePermissions(w http.ResponseWriter, r *http.Request) {
 	page := b.cfg.PathPrefix + "/rbac/roles"
@@ -388,29 +356,12 @@ func (b *Battery) handlePermissions(w http.ResponseWriter, r *http.Request) {
 		b.refuse(w, r, page, http.StatusBadRequest, "bad-input")
 		return
 	}
-	want := map[[2]int]bool{}
-	for _, v := range vals["grant"] {
-		i, j, ok := gridCell(v, len(roles), len(perms))
-		if !ok {
-			b.refuse(w, r, page, http.StatusBadRequest, "bad-input")
-			return
-		}
-		want[[2]int{i, j}] = true
+	want, ok := parseGridWant(vals["grant"], len(roles), len(perms))
+	if !ok {
+		b.refuse(w, r, page, http.StatusBadRequest, "bad-input")
+		return
 	}
-	var changes []grantChange
-	for i, role := range roles {
-		held := b.cfg.Policy.PermissionsOf(role)
-		if slices.Contains(held, access.Wildcard) {
-			continue
-		}
-		for j, perm := range perms {
-			p := access.Permission(perm)
-			if want[[2]int{i, j}] != slices.Contains(held, p) {
-				changes = append(changes, grantChange{role: role, perm: p, grant: want[[2]int{i, j}]})
-			}
-		}
-	}
-	if b.applyGrants(w, r, page, changes) {
+	if b.applyGrants(w, r, page, b.diffGridGrants(roles, perms, want)) {
 		b.done(w, r, page, "permissions-saved")
 	}
 }
@@ -421,12 +372,8 @@ type grantChange struct {
 	grant bool
 }
 
-// applyGrants checks every change against the caller's own permissions
-// (a Wildcard change needs the Decider's allow, as on assignment), and
-// every grant against GrantStore.CheckGrant, before writing any, then
 func (b *Battery) applyGrants(w http.ResponseWriter, r *http.Request, page string, changes []grantChange) bool {
-	ctx := r.Context()
-	actor := adminActorID(ctx)
+	ctx, actor := r.Context(), adminActorID(r.Context())
 	for _, c := range changes {
 		if assignmentDeciderRefuses(ctx, c.perm) || !b.callerHoldsPermission(ctx, c.perm) {
 			b.appendAudit(ctx, "access", c.op()+"-refused", c.role, actor, map[string]any{"permission": string(c.perm)})
@@ -484,8 +431,7 @@ func (c grantChange) op() string {
 func distinctTrimmed(vals []string) ([]string, bool) {
 	out := make([]string, 0, len(vals))
 	for _, v := range vals {
-		v = strings.TrimSpace(v)
-		if v == "" || !textsafe.Storable(v) || slices.Contains(out, v) {
+		if v = strings.TrimSpace(v); v == "" || !textsafe.Storable(v) || slices.Contains(out, v) {
 			return nil, false
 		}
 		out = append(out, v)
@@ -506,6 +452,36 @@ func gridCell(v string, roles, perms int) (int, int, bool) {
 	return i, j, true
 }
 
+func roleDiff(current, next []string) []string {
+	var changed []string
+	for _, role := range next {
+		if !slices.Contains(current, role) {
+			changed = append(changed, role)
+		}
+	}
+	for _, role := range current {
+		if !slices.Contains(next, role) && !slices.Contains(changed, role) {
+			changed = append(changed, role)
+		}
+	}
+	return changed
+}
+
+func (b *Battery) checkAssignAllowed(w http.ResponseWriter, r *http.Request, page, userID, actor string, current, roles []string) bool {
+	if b.cfg.Authorize == nil && userID == access.UserID(r.Context()) &&
+		slices.Contains(current, b.adminRole()) && !slices.Contains(roles, b.adminRole()) {
+		b.appendAudit(r.Context(), "access", "assign-roles-refused", userID, actor, map[string]any{"roles": roles, "refused_role": b.adminRole()})
+		b.refuse(w, r, page, http.StatusForbidden, "own-admin-refused")
+		return false
+	}
+	if offending := b.nonAssignableRole(r.Context(), roleDiff(current, roles)); offending != "" {
+		b.appendAudit(r.Context(), "access", "assign-roles-refused", userID, actor, map[string]any{"roles": roles, "refused_role": offending})
+		b.refuse(w, r, page, http.StatusForbidden, "assign-refused")
+		return false
+	}
+	return true
+}
+
 func (b *Battery) handleAssign(w http.ResponseWriter, r *http.Request) {
 	page := b.cfg.PathPrefix + "/rbac/users"
 	vals, read := b.readOps(w, r, page)
@@ -522,7 +498,6 @@ func (b *Battery) handleAssign(w http.ResponseWriter, r *http.Request) {
 		b.refuse(w, r, page, http.StatusBadRequest, "bad-input", badField)
 		return
 	}
-	actor := adminActorID(r.Context())
 	target, err := b.cfg.Auth.UserStore().FindByID(r.Context(), userID)
 	if err != nil {
 		if errors.Is(err, auth.ErrUserNotFound) {
@@ -533,29 +508,8 @@ func (b *Battery) handleAssign(w http.ResponseWriter, r *http.Request) {
 		b.refuse(w, r, page, http.StatusInternalServerError, "failed")
 		return
 	}
-	current := slices.Clone(target.GetRoles())
-	var changed []string
-	for _, role := range roles {
-		if !slices.Contains(current, role) {
-			changed = append(changed, role)
-		}
-	}
-	for _, role := range current {
-		if !slices.Contains(roles, role) && !slices.Contains(changed, role) {
-			changed = append(changed, role)
-		}
-	}
-	if b.cfg.Authorize == nil && userID == access.UserID(r.Context()) &&
-		slices.Contains(current, b.adminRole()) && !slices.Contains(roles, b.adminRole()) {
-		b.appendAudit(r.Context(), "access", "assign-roles-refused", userID, actor,
-			map[string]any{"roles": roles, "refused_role": b.adminRole()})
-		b.refuse(w, r, page, http.StatusForbidden, "own-admin-refused")
-		return
-	}
-	if offending := b.nonAssignableRole(r.Context(), changed); offending != "" {
-		b.appendAudit(r.Context(), "access", "assign-roles-refused", userID, actor,
-			map[string]any{"roles": roles, "refused_role": offending})
-		b.refuse(w, r, page, http.StatusForbidden, "assign-refused")
+	actor, current := adminActorID(r.Context()), slices.Clone(target.GetRoles())
+	if !b.checkAssignAllowed(w, r, page, userID, actor, current, roles) {
 		return
 	}
 	swapped, err := b.cfg.Auth.SwapUserRoles(r.Context(), userID, current, roles)
@@ -595,31 +549,42 @@ func parseRoleAssignment(vals url.Values) ([]string, string) {
 	return roles, ""
 }
 
-// nonAssignableRole returns the first role whose change the caller's tier
-// or the request's Decider refuses.
-func (b *Battery) nonAssignableRole(ctx context.Context, requested []string) string {
-	held := callerHeldRoles(ctx)
-	callerPerms := map[access.Permission]bool{}
-	if b.cfg.Policy != nil {
-		for _, role := range held {
-			for _, p := range b.cfg.Policy.PermissionsOf(role) {
-				callerPerms[p] = true
-			}
+func (b *Battery) callerPermSet(held []string) map[access.Permission]bool {
+	perms := map[access.Permission]bool{}
+	if b.cfg.Policy == nil {
+		return perms
+	}
+	for _, role := range held {
+		for _, p := range b.cfg.Policy.PermissionsOf(role) {
+			perms[p] = true
 		}
 	}
+	return perms
+}
+
+func (b *Battery) canAssignRole(ctx context.Context, held []string, callerPerms map[access.Permission]bool, want string) bool {
+	byName := slices.Contains(held, want) || callerPerms[access.Wildcard]
+	var perms []access.Permission
+	if b.cfg.Policy != nil {
+		perms = b.cfg.Policy.PermissionsOf(want)
+	}
+	if len(perms) == 0 {
+		return byName
+	}
+	for _, p := range perms {
+		if assignmentDeciderRefuses(ctx, p) || (!byName && !callerPerms[p]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (b *Battery) nonAssignableRole(ctx context.Context, requested []string) string {
+	held := callerHeldRoles(ctx)
+	callerPerms := b.callerPermSet(held)
 	for _, want := range requested {
-		byName := slices.Contains(held, want) || callerPerms[access.Wildcard]
-		var perms []access.Permission
-		if b.cfg.Policy != nil {
-			perms = b.cfg.Policy.PermissionsOf(want)
-		}
-		if len(perms) == 0 && !byName {
+		if !b.canAssignRole(ctx, held, callerPerms, want) {
 			return want
-		}
-		for _, p := range perms {
-			if assignmentDeciderRefuses(ctx, p) || (!byName && !callerPerms[p]) {
-				return want
-			}
 		}
 	}
 	return ""
@@ -652,27 +617,30 @@ func permissionDenied(ctx context.Context, perm access.Permission) bool {
 	return d != nil && d(ctx, access.GetRoles(ctx), perm, access.Ref{}) == access.DecisionDeny
 }
 
+func (b *Battery) addRolePermsAfter(role string, changes []grantChange, dst map[access.Permission]bool) {
+	perms := map[access.Permission]bool{}
+	for _, p := range b.cfg.Policy.PermissionsOf(role) {
+		perms[p] = true
+	}
+	for _, c := range changes {
+		if c.role == role {
+			perms[c.perm] = c.grant
+		}
+	}
+	for p, ok := range perms {
+		if ok {
+			dst[p] = true
+		}
+	}
+}
+
 func (b *Battery) ownPermissionLost(ctx context.Context, changes []grantChange) (grantChange, bool) {
 	if b.cfg.Policy == nil {
 		return grantChange{}, false
 	}
-	held := callerHeldRoles(ctx)
-	after := map[access.Permission]bool{}
+	held, after := callerHeldRoles(ctx), map[access.Permission]bool{}
 	for _, role := range held {
-		perms := map[access.Permission]bool{}
-		for _, p := range b.cfg.Policy.PermissionsOf(role) {
-			perms[p] = true
-		}
-		for _, c := range changes {
-			if c.role == role {
-				perms[c.perm] = c.grant
-			}
-		}
-		for p, ok := range perms {
-			if ok {
-				after[p] = true
-			}
-		}
+		b.addRolePermsAfter(role, changes, after)
 	}
 	if after[access.Wildcard] {
 		return grantChange{}, false
@@ -690,9 +658,8 @@ func callerHeldRoles(ctx context.Context) []string {
 	if !ok || u == nil {
 		return nil
 	}
-	rh, ok := u.(interface{ GetRoles() []string })
-	if !ok {
-		return nil
+	if rh, ok := u.(interface{ GetRoles() []string }); ok {
+		return rh.GetRoles()
 	}
-	return rh.GetRoles()
+	return nil
 }

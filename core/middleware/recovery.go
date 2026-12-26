@@ -27,39 +27,41 @@ const (
 func RecoveryFn(getLogger func() *slog.Logger) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			rw := &recoveryWriter{statusRecorder: statusRecorder{ResponseWriter: w}}
-			spanSlot := &recoverySpanSlot{}
+			rw, spanSlot := &recoveryWriter{statusRecorder: statusRecorder{ResponseWriter: w}}, &recoverySpanSlot{}
 			r = r.WithContext(context.WithValue(r.Context(), recoverySpanSlotKey{}, spanSlot))
 			defer func() {
-				if err := recover(); err != nil {
-					if err == http.ErrAbortHandler {
-						panic(err)
-					}
-					err, stack, cut := unwrapPanic(err)
-					logRecoveredHTTPPanic(spanSlot.ctx(r.Context()), r, getLogger, err, stack)
-					if cut || rw.started() {
-						panic(http.ErrAbortHandler)
-					}
-					writeRecovery500(w, r)
+				err := recover()
+				if err == nil {
+					return
 				}
+				if err == http.ErrAbortHandler {
+					panic(err)
+				}
+				err, stack, cut := unwrapPanic(err)
+				logRecoveredHTTPPanic(spanSlot.ctx(r.Context()), r, getLogger, err, stack)
+				if cut || rw.started() {
+					panic(http.ErrAbortHandler)
+				}
+				prepareErrorHeaders(w.Header())
+				i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 			}()
 			next.ServeHTTP(rw, r)
 		})
 	}
 }
 
-type recoverySpanSlotKey struct{}
+// Recovery is RecoveryFn(nil).
+func Recovery() Middleware { return RecoveryFn(nil) }
 
-type recoverySpanSlot struct {
-	mu  sync.Mutex
-	val context.Context
-}
+type (
+	recoverySpanSlotKey struct{}
+	recoverySpanSlot    struct {
+		mu  sync.Mutex
+		val context.Context
+	}
+)
 
-func (s *recoverySpanSlot) set(ctx context.Context) {
-	s.mu.Lock()
-	s.val = ctx
-	s.mu.Unlock()
-}
+func (s *recoverySpanSlot) set(ctx context.Context) { s.mu.Lock(); s.val = ctx; s.mu.Unlock() }
 
 func (s *recoverySpanSlot) ctx(fallback context.Context) context.Context {
 	s.mu.Lock()
@@ -77,20 +79,11 @@ func noteRecoverySpanContext(ctx context.Context) {
 	}
 }
 
-func resolveRecoveryLogger(getLogger func() *slog.Logger) *slog.Logger {
-	if getLogger != nil {
-		if l := getLogger(); l != nil {
-			return l
-		}
-	}
-	return slog.Default()
-}
-
 func logRecoveredHTTPPanic(ctx context.Context, r *http.Request, getLogger func() *slog.Logger, err any, stack []byte) {
 	if stack == nil {
 		stack = debug.Stack()
 	}
-	resolveRecoveryLogger(getLogger).ErrorContext(ctx, "panic recovered",
+	resolveLogger(getLogger).ErrorContext(ctx, "panic recovered",
 		"error", textsafe.Recovered(err),
 		"panic_type", fmt.Sprintf("%T", err),
 		"path", textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen),
@@ -99,9 +92,9 @@ func logRecoveredHTTPPanic(ctx context.Context, r *http.Request, getLogger func(
 	)
 }
 
-func writeRecovery500(w http.ResponseWriter, r *http.Request) {
-	prepareErrorHeaders(w.Header())
-	i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+var recoveryDroppedHeaders = [...]string{
+	"Content-Encoding", "Content-Length", "Content-Type", "ETag", "Last-Modified",
+	"Content-Range", "Accept-Ranges", "Content-Disposition",
 }
 
 func prepareErrorHeaders(h http.Header) {
@@ -109,11 +102,6 @@ func prepareErrorHeaders(h http.Header) {
 		h.Del(k)
 	}
 	h.Set("Cache-Control", "no-store")
-}
-
-var recoveryDroppedHeaders = [...]string{
-	"Content-Encoding", "Content-Length", "Content-Type", "ETag", "Last-Modified",
-	"Content-Range", "Accept-Ranges", "Content-Disposition",
 }
 
 func unwrapPanic(v any) (val any, stack []byte, cut bool) {
@@ -138,13 +126,12 @@ type recoveryWriter struct {
 }
 
 func (w *recoveryWriter) started() bool { return w.wroteHeader || w.hijacked }
+func (w *recoveryWriter) Flush()        { _ = w.FlushError() }
 
 func (w *recoveryWriter) FlushError() error {
 	w.latchImplicit()
 	return http.NewResponseController(w.ResponseWriter).Flush()
 }
-
-func (w *recoveryWriter) Flush() { _ = w.FlushError() }
 
 func (w *recoveryWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	conn, brw, err := http.NewResponseController(w.ResponseWriter).Hijack()
@@ -160,13 +147,5 @@ func (w *recoveryWriter) ReadFrom(src io.Reader) (int64, error) {
 }
 
 func (w *recoveryWriter) Push(target string, opts *http.PushOptions) error {
-	if pu, ok := w.ResponseWriter.(http.Pusher); ok {
-		return pu.Push(target, opts)
-	}
-	return http.ErrNotSupported
-}
-
-// Recovery is RecoveryFn(nil).
-func Recovery() Middleware {
-	return RecoveryFn(nil)
+	return pushUnderlying(w.ResponseWriter, target, opts)
 }

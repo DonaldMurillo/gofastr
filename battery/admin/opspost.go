@@ -17,8 +17,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// maxAdminBodyBytes caps an ops post body at the repo's
-// bodylimit.MaxJSONBodyBytes.
 const maxAdminBodyBytes int64 = bodylimit.MaxJSONBodyBytes
 
 func isRPC(r *http.Request) bool {
@@ -35,24 +33,10 @@ func (b *Battery) readOps(w http.ResponseWriter, r *http.Request, page string) (
 			b.refuseBodyError(w, r, page, err)
 			return nil, false
 		}
-		vals := url.Values{}
-		for k, v := range raw {
-			switch t := v.(type) {
-			case string:
-				vals.Set(k, t)
-			case []any:
-				for _, item := range t {
-					s, ok := item.(string)
-					if !ok {
-						b.refuse(w, r, page, http.StatusBadRequest, "bad-input")
-						return nil, false
-					}
-					vals.Add(k, s)
-				}
-			default:
-				b.refuse(w, r, page, http.StatusBadRequest, "bad-input")
-				return nil, false
-			}
+		vals, ok := decodeRPCValues(raw)
+		if !ok {
+			b.refuse(w, r, page, http.StatusBadRequest, "bad-input")
+			return nil, false
 		}
 		return vals, true
 	}
@@ -61,6 +45,27 @@ func (b *Battery) readOps(w http.ResponseWriter, r *http.Request, page string) (
 		return nil, false
 	}
 	return r.PostForm, true
+}
+
+func decodeRPCValues(raw map[string]any) (url.Values, bool) {
+	vals := url.Values{}
+	for k, v := range raw {
+		switch t := v.(type) {
+		case string:
+			vals.Set(k, t)
+		case []any:
+			for _, item := range t {
+				s, ok := item.(string)
+				if !ok {
+					return nil, false
+				}
+				vals.Add(k, s)
+			}
+		default:
+			return nil, false
+		}
+	}
+	return vals, true
 }
 
 type result struct {
@@ -103,9 +108,8 @@ var results = map[string]result{
 }
 
 func (b *Battery) done(w http.ResponseWriter, r *http.Request, page, name string) {
-	res := results[name]
 	if isRPC(r) {
-		ui.AddToast(w, ui.ToastTrigger{Variant: ui.StatusSuccess, Title: res.key.Text(r.Context()), TTL: 4000})
+		ui.AddToast(w, ui.ToastTrigger{Variant: ui.StatusSuccess, Title: results[name].key.Text(r.Context()), TTL: 4000})
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -113,33 +117,30 @@ func (b *Battery) done(w http.ResponseWriter, r *http.Request, page, name string
 }
 
 func (b *Battery) refuse(w http.ResponseWriter, r *http.Request, page string, status int, name string, fields ...string) {
-	res := results[name]
-	if isRPC(r) {
-		message := res.key.Text(r.Context())
-		status = handler.ErrorStatus(status)
-		body := handler.ErrorBody(status, message, name)
-		if len(fields) > 0 {
-			fieldErrors := make(map[string]string, len(fields))
-			for _, field := range fields {
-				fieldErrors[field] = message
-			}
-			body["fields"] = fieldErrors
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			slog.Warn("admin: encode refusal body", "error", err)
-			handler.WriteError(w, r, handler.Fail(http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError)))
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(status)
-		w.Write(encoded)
-		w.Write([]byte("\n"))
+	if !isRPC(r) {
+		http.Redirect(w, r, withResult(page, name), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, withResult(page, name), http.StatusSeeOther)
+	message := results[name].key.Text(r.Context())
+	status = handler.ErrorStatus(status)
+	body := handler.ErrorBody(status, message, name)
+	if len(fields) > 0 {
+		fieldErrors := make(map[string]string, len(fields))
+		for _, field := range fields {
+			fieldErrors[field] = message
+		}
+		body["fields"] = fieldErrors
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		slog.Warn("admin: encode refusal body", "error", err)
+		handler.WriteError(w, r, handler.Fail(http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError)))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(append(encoded, '\n'))
 }
 
 func withResult(page, name string) string {
@@ -166,5 +167,5 @@ func resultNotice(ctx context.Context) render.HTML {
 	if !res.ok {
 		variant = ui.StatusDanger
 	}
-	return ui.Callout(ui.CalloutConfig{Variant: variant}, render.Text(res.key.Text(ctx)))
+	return callout(variant, res.key.Text(ctx))
 }

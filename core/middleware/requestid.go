@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"strings"
 	"uuid"
 )
 
@@ -11,36 +12,23 @@ type requestIDKey struct{}
 const (
 	// HeaderRequestID is the HTTP header used to convey the request ID.
 	HeaderRequestID = "X-Request-ID"
+	// MaxRequestIDLen caps a client-supplied X-Request-ID; a longer one is replaced.
+	MaxRequestIDLen = 128
 )
 
 // GetRequestID returns the request ID in ctx, or "" when there is none.
 func GetRequestID(ctx context.Context) string {
-	if v, ok := ctx.Value(requestIDKey{}).(string); ok {
-		return v
-	}
-	return ""
-}
-
-// MaxRequestIDLen caps a client-supplied X-Request-ID; a longer one is replaced.
-const MaxRequestIDLen = 128
-
-func validRequestIDChar(c byte) bool {
-	switch {
-	case c >= 'a' && c <= 'z',
-		c >= 'A' && c <= 'Z',
-		c >= '0' && c <= '9',
-		c == '-', c == '_', c == '.':
-		return true
-	}
-	return false
+	v, _ := ctx.Value(requestIDKey{}).(string)
+	return v
 }
 
 func validRequestID(s string) bool {
 	if s == "" || len(s) > MaxRequestIDLen {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
-		if !validRequestIDChar(s[i]) {
+	for i := range len(s) {
+		c := s[i]
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-_.", c) >= 0) {
 			return false
 		}
 	}
@@ -55,9 +43,8 @@ func RequestID() Middleware {
 			if !validRequestID(id) {
 				id = uuid.NewV4().String()
 			}
-			ctx := context.WithValue(r.Context(), requestIDKey{}, id)
 			w.Header().Set(HeaderRequestID, id)
-			next.ServeHTTP(w, r.WithContext(ctx))
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
 		})
 	}
 }

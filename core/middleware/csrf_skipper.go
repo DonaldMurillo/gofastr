@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -13,9 +14,7 @@ type CSRFSkipper struct {
 }
 
 // NewCSRFSkipper returns an empty skipper.
-func NewCSRFSkipper() *CSRFSkipper {
-	return &CSRFSkipper{}
-}
+func NewCSRFSkipper() *CSRFSkipper { return &CSRFSkipper{} }
 
 // Add registers path prefixes; it is safe to call concurrently with Skip.
 func (s *CSRFSkipper) Add(prefixes ...string) {
@@ -45,14 +44,8 @@ func SkipAny(predicates ...func(*http.Request) bool) func(*http.Request) bool {
 	if len(predicates) == 0 {
 		return func(*http.Request) bool { return false }
 	}
-	preds := make([]func(*http.Request) bool, len(predicates))
-	copy(preds, predicates)
+	preds := slices.Clone(predicates)
 	return func(r *http.Request) bool {
-		for _, p := range preds {
-			if p != nil && p(r) {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(preds, func(p func(*http.Request) bool) bool { return p != nil && p(r) })
 	}
 }

@@ -20,57 +20,51 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
-var savedViewsTableRe = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
-
-var errSavedViewNoUser = errors.New("admin: saved views need a signed-in user")
+var (
+	savedViewsTableRe  = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+	errSavedViewNoUser = errors.New("admin: saved views need a signed-in user")
+)
 
 type sqlSavedViews struct {
-	db    *sql.DB
-	table string
-	pg    bool
+	db     *sql.DB
+	table  string
+	quoted string
+	pg     bool
 }
 
 var _ entityui.SavedViewStore = (*sqlSavedViews)(nil)
 
 func newSavedViews(ctx context.Context, db *sql.DB, table string) (*sqlSavedViews, error) {
-	ts := "DATETIME"
 	pg := query.IsPostgres(db)
+	ts := "DATETIME"
 	if pg {
 		ts = "TIMESTAMPTZ"
 	}
-	s := &sqlSavedViews{db: db, table: table, pg: pg}
+	quoted := query.QuoteFolded(table)
+	s := &sqlSavedViews{db: db, table: table, quoted: quoted, pg: pg}
 	stmts := []string{
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-			id         TEXT PRIMARY KEY NOT NULL,
-			owner      TEXT NOT NULL,
-			tenant     TEXT NOT NULL DEFAULT '',
-			entity     TEXT NOT NULL,
-			name       TEXT NOT NULL,
-			filter     TEXT NOT NULL DEFAULT '',
-			columns    TEXT NOT NULL DEFAULT '',
-			created_at %s NOT NULL
-		)`, query.QuoteFolded(table), ts),
+			id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, tenant TEXT NOT NULL DEFAULT '',
+			entity TEXT NOT NULL, name TEXT NOT NULL, filter TEXT NOT NULL DEFAULT '',
+			columns TEXT NOT NULL DEFAULT '', created_at %s NOT NULL
+		)`, quoted, ts),
 		fmt.Sprintf(`CREATE UNIQUE INDEX IF NOT EXISTS %s (owner, tenant, entity, name)`,
-			query.IndexOn(!pg, query.QuoteIndexName(table+"_owner"), query.QuoteFolded(table))),
+			query.IndexOn(!pg, query.QuoteIndexName(table+"_owner"), quoted)),
 	}
 	for _, q := range stmts {
 		if _, err := db.ExecContext(ctx, q); err != nil {
 			return nil, fmt.Errorf("ensure table: %w", err)
 		}
 	}
-	registerSavedViews(table)
-	return s, nil
-}
-
-func registerSavedViews(table string) {
+	name := datexport.ScopedName("admin_saved_views", table)
 	datexport.Register(datexport.DataExporter{
-		Name: datexport.ScopedName("admin_saved_views", table), Source: "admin", Table: table, PrimaryKey: "id",
+		Name: name, Source: "admin", Table: table, PrimaryKey: "id",
 		Columns: []string{"id", "owner", "tenant", "entity", "name", "filter", "columns", "created_at"},
 	})
 	datexport.RegisterEraser(datexport.DataEraser{
-		Name: datexport.ScopedName("admin_saved_views", table), Source: "admin", Table: table,
-		Column: "owner", Mode: datexport.EraseDelete,
+		Name: name, Source: "admin", Table: table, Column: "owner", Mode: datexport.EraseDelete,
 	})
+	return s, nil
 }
 
 func savedViewCaller(ctx context.Context) (owner, ten string, err error) {
@@ -85,15 +79,14 @@ func savedViewCaller(ctx context.Context) (owner, ten string, err error) {
 	return id.GetID(), tenant.GetTenantID(ctx), nil
 }
 
-// List returns the caller's views of entity, by name.
 func (s *sqlSavedViews) List(ctx context.Context, entity string) ([]entityui.SavedView, error) {
 	owner, ten, err := savedViewCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(
-		`SELECT id, name, filter, columns FROM %s WHERE owner = $1 AND tenant = $2 AND entity = $3 ORDER BY name`,
-		query.QuoteFolded(s.table)), owner, ten, entity)
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, name, filter, columns FROM `+s.quoted+` WHERE owner = $1 AND tenant = $2 AND entity = $3 ORDER BY name`,
+		owner, ten, entity)
 	if err != nil {
 		return nil, err
 	}
@@ -109,26 +102,20 @@ func (s *sqlSavedViews) List(ctx context.Context, entity string) ([]entityui.Sav
 	return out, rows.Err()
 }
 
-// Get returns one of the caller's views of entity, or ErrSavedViewNotFound.
 func (s *sqlSavedViews) Get(ctx context.Context, entity, id string) (entityui.SavedView, error) {
 	owner, ten, err := savedViewCaller(ctx)
 	if err != nil {
 		return entityui.SavedView{}, err
 	}
-	v, err := scanView(s.db.QueryRowContext(ctx, fmt.Sprintf(
-		`SELECT id, name, filter, columns FROM %s WHERE owner = $1 AND tenant = $2 AND entity = $3 AND id = $4`,
-		query.QuoteFolded(s.table)), owner, ten, entity, id), entity)
+	v, err := scanView(s.db.QueryRowContext(ctx,
+		`SELECT id, name, filter, columns FROM `+s.quoted+` WHERE owner = $1 AND tenant = $2 AND entity = $3 AND id = $4`,
+		owner, ten, entity, id), entity)
 	if errors.Is(err, sql.ErrNoRows) {
 		return entityui.SavedView{}, entityui.ErrSavedViewNotFound
 	}
-	if err != nil {
-		return entityui.SavedView{}, err
-	}
-	return v, nil
+	return v, err
 }
 
-// Create stores v for the caller and returns it with its ID; a name already
-// held is ErrSavedViewExists.
 func (s *sqlSavedViews) Create(ctx context.Context, v entityui.SavedView) (entityui.SavedView, error) {
 	owner, ten, err := savedViewCaller(ctx)
 	if err != nil {
@@ -149,8 +136,7 @@ func (s *sqlSavedViews) Create(ctx context.Context, v entityui.SavedView) (entit
 		}
 		cols = string(b)
 	}
-	v.ID, err = mintSavedViewID()
-	if err != nil {
+	if v.ID, err = mintSavedViewID(); err != nil {
 		return entityui.SavedView{}, err
 	}
 	if err := s.create(ctx, v, cols, owner, ten); err != nil {
@@ -179,17 +165,16 @@ func (s *sqlSavedViews) create(ctx context.Context, v entityui.SavedView, cols, 
 		}
 	}
 	var n int
-	if err = tx.QueryRowContext(ctx, fmt.Sprintf(
-		`SELECT COUNT(*) FROM %s WHERE owner = $1 AND tenant = $2 AND entity = $3`,
-		query.QuoteFolded(s.table)), owner, ten, v.Entity).Scan(&n); err != nil {
+	if err = tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM `+s.quoted+` WHERE owner = $1 AND tenant = $2 AND entity = $3`,
+		owner, ten, v.Entity).Scan(&n); err != nil {
 		return err
 	}
 	if n >= entityui.SavedViewCap {
 		return entityui.ErrSavedViewCap
 	}
-	if _, err = tx.ExecContext(ctx, fmt.Sprintf(
-		`INSERT INTO %s (id, owner, tenant, entity, name, filter, columns, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		query.QuoteFolded(s.table)),
+	if _, err = tx.ExecContext(ctx,
+		`INSERT INTO `+s.quoted+` (id, owner, tenant, entity, name, filter, columns, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		v.ID, owner, ten, v.Entity, v.Name, v.Filter, cols, time.Now().UTC()); err != nil {
 		return err
 	}
@@ -207,32 +192,27 @@ func savedViewLockKey(parts ...string) string {
 }
 
 func (s *sqlSavedViews) nameHeld(ctx context.Context, entity, name, owner, ten string) (entityui.SavedView, bool) {
-	v, err := scanView(s.db.QueryRowContext(ctx, fmt.Sprintf(
-		`SELECT id, name, filter, columns FROM %s WHERE owner = $1 AND tenant = $2 AND entity = $3 AND name = $4`,
-		query.QuoteFolded(s.table)), owner, ten, entity, name), entity)
-	if err != nil {
-		return entityui.SavedView{}, false
-	}
-	return v, true
+	v, err := scanView(s.db.QueryRowContext(ctx,
+		`SELECT id, name, filter, columns FROM `+s.quoted+` WHERE owner = $1 AND tenant = $2 AND entity = $3 AND name = $4`,
+		owner, ten, entity, name), entity)
+	return v, err == nil
 }
 
-// Delete removes one of the caller's views of entity, or answers
-// ErrSavedViewNotFound.
 func (s *sqlSavedViews) Delete(ctx context.Context, entity, id string) error {
 	owner, ten, err := savedViewCaller(ctx)
 	if err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(ctx, fmt.Sprintf(
-		`DELETE FROM %s WHERE owner = $1 AND tenant = $2 AND entity = $3 AND id = $4`,
-		query.QuoteFolded(s.table)), owner, ten, entity, id)
+	res, err := s.db.ExecContext(ctx,
+		`DELETE FROM `+s.quoted+` WHERE owner = $1 AND tenant = $2 AND entity = $3 AND id = $4`,
+		owner, ten, entity, id)
 	if err != nil {
 		return err
 	}
-	if n, err := res.RowsAffected(); err == nil && n == 0 {
-		return entityui.ErrSavedViewNotFound
-	} else if err != nil {
+	if n, err := res.RowsAffected(); err != nil {
 		return err
+	} else if n == 0 {
+		return entityui.ErrSavedViewNotFound
 	}
 	return nil
 }

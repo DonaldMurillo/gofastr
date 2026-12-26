@@ -1,17 +1,17 @@
 package middleware
 
 import (
-	"bufio"
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"log"
-	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,13 +33,11 @@ func gunzip(t *testing.T, b []byte) string {
 }
 
 func serveCompress(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
-	rec := httptest.NewRecorder()
-	Compress()(h).ServeHTTP(rec, req)
-	return rec
+	return serveReq(Compress()(h), req)
 }
 
 func htmlHandler(body string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, body)
 	})
@@ -49,142 +47,6 @@ func gzipReq(target string) *http.Request {
 	r := httptest.NewRequest(http.MethodGet, target, nil)
 	r.Header.Set("Accept-Encoding", "gzip, deflate, br")
 	return r
-}
-
-func TestCompressGzipsLargeHTML(t *testing.T) {
-	rec := serveCompress(htmlHandler(bigHTML), gzipReq("/"))
-	if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
-		t.Fatalf("Content-Encoding = %q, want gzip", got)
-	}
-	if !strings.Contains(rec.Header().Get("Vary"), "Accept-Encoding") {
-		t.Fatalf("Vary = %q, want Accept-Encoding", rec.Header().Values("Vary"))
-	}
-	if rec.Header().Get("Content-Length") != "" {
-		t.Fatalf("Content-Length kept on a compressed body: %q", rec.Header().Get("Content-Length"))
-	}
-	if rec.Body.Len() >= len(bigHTML)/4 {
-		t.Fatalf("compressed %d bytes from %d, expected a real reduction", rec.Body.Len(), len(bigHTML))
-	}
-	if got := gunzip(t, rec.Body.Bytes()); got != bigHTML {
-		t.Fatal("decompressed body differs from the handler's")
-	}
-}
-
-func TestCompressSkipsWithoutAcceptGzip(t *testing.T) {
-	for _, ae := range []string{"", "br", "identity", "gzip;q=0", "gzip; q=0.0, br"} {
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		if ae != "" {
-			r.Header.Set("Accept-Encoding", ae)
-		}
-		rec := serveCompress(htmlHandler(bigHTML), r)
-		if rec.Header().Get("Content-Encoding") != "" || rec.Body.String() != bigHTML {
-			t.Fatalf("Accept-Encoding %q: got encoding %q", ae, rec.Header().Get("Content-Encoding"))
-		}
-		if !strings.Contains(rec.Header().Get("Vary"), "Accept-Encoding") {
-			t.Fatalf("Accept-Encoding %q: identity answer of a compressible type must still Vary", ae)
-		}
-	}
-}
-
-func TestCompressAcceptsGzipWithQuality(t *testing.T) {
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.Header.Set("Accept-Encoding", "br;q=1.0, GZIP;q=0.5")
-	if rec := serveCompress(htmlHandler(bigHTML), r); rec.Header().Get("Content-Encoding") != "gzip" {
-		t.Fatalf("gzip;q=0.5 should compress, got %q", rec.Header().Get("Content-Encoding"))
-	}
-}
-
-func TestCompressSkipsSmallBody(t *testing.T) {
-	rec := serveCompress(htmlHandler("<p>tiny</p>"), gzipReq("/"))
-	if rec.Header().Get("Content-Encoding") != "" || rec.Body.String() != "<p>tiny</p>" {
-		t.Fatalf("small body compressed: encoding %q", rec.Header().Get("Content-Encoding"))
-	}
-}
-
-func TestCompressSkipsBinaryTypes(t *testing.T) {
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/png")
-		_, _ = io.WriteString(w, bigHTML)
-	})
-	if rec := serveCompress(h, gzipReq("/x.png")); rec.Header().Get("Content-Encoding") != "" {
-		t.Fatal("image/png compressed")
-	}
-}
-
-func TestCompressSniffsUntypedBody(t *testing.T) {
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, bigHTML)
-	})
-	rec := serveCompress(h, gzipReq("/"))
-	if rec.Header().Get("Content-Encoding") != "gzip" {
-		t.Fatal("sniffed text/html body not compressed")
-	}
-	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
-		t.Fatalf("Content-Type = %q, want the sniffed text/html", rec.Header().Get("Content-Type"))
-	}
-}
-
-func TestCompressLeavesEncodedBodies(t *testing.T) {
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		w.Header().Set("Content-Encoding", "br")
-		_, _ = io.WriteString(w, bigHTML)
-	})
-	rec := serveCompress(h, gzipReq("/"))
-	if rec.Header().Get("Content-Encoding") != "br" || rec.Body.String() != bigHTML {
-		t.Fatal("already-encoded body was re-encoded")
-	}
-}
-
-func TestCompressSkipsRangeAndHead(t *testing.T) {
-	r := gzipReq("/")
-	r.Header.Set("Range", "bytes=0-10")
-	if rec := serveCompress(htmlHandler(bigHTML), r); rec.Header().Get("Content-Encoding") != "" {
-		t.Fatal("Range request compressed")
-	}
-	head := gzipReq("/")
-	head.Method = http.MethodHead
-	if rec := serveCompress(htmlHandler(bigHTML), head); rec.Header().Get("Content-Encoding") != "" {
-		t.Fatal("HEAD request compressed")
-	}
-}
-
-func TestCompressSkipsEventStream(t *testing.T) {
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "data: "+bigHTML+"\n\n")
-		w.(http.Flusher).Flush()
-	})
-	rec := serveCompress(h, gzipReq("/sse"))
-	if rec.Header().Get("Content-Encoding") != "" || !rec.Flushed {
-		t.Fatalf("SSE: encoding %q flushed %v", rec.Header().Get("Content-Encoding"), rec.Flushed)
-	}
-}
-
-func TestCompressFlushSendsDecodablePrefix(t *testing.T) {
-	first := strings.Repeat("<li>first chunk</li>", 100)
-	var mid []byte
-	var rec *httptest.ResponseRecorder
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = io.WriteString(w, first)
-		w.(http.Flusher).Flush()
-		mid = append([]byte(nil), rec.Body.Bytes()...)
-		_, _ = io.WriteString(w, "<li>tail</li>")
-	})
-	rec = httptest.NewRecorder()
-	Compress()(h).ServeHTTP(rec, gzipReq("/"))
-	zr, err := gzip.NewReader(bytes.NewReader(mid))
-	if err != nil {
-		t.Fatalf("flushed prefix is not a gzip stream: %v", err)
-	}
-	got := make([]byte, len(first))
-	if _, err := io.ReadFull(zr, got); err != nil || string(got) != first {
-		t.Fatalf("flushed prefix did not decode to the first chunk: %v", err)
-	}
-	if gunzip(t, rec.Body.Bytes()) != first+"<li>tail</li>" {
-		t.Fatal("full body mismatch after flush")
-	}
 }
 
 func etagHandler(etag string) http.Handler {
@@ -199,14 +61,128 @@ func etagHandler(etag string) http.Handler {
 	})
 }
 
-func TestCompressGivesGzipItsOwnETag(t *testing.T) {
-	rec := serveCompress(etagHandler(`"abc"`), gzipReq("/a.js"))
-	if got := rec.Header().Get("ETag"); got != `"abc-gzip"` {
-		t.Fatalf("ETag = %q, want the gzip representation's own tag", got)
+func deflateSyncOnce(s string) ([]byte, uint32) {
+	var out bytes.Buffer
+	fw, _ := flate.NewWriter(&out, flate.DefaultCompression)
+	_, _ = io.WriteString(fw, s)
+	_ = fw.Flush()
+	return out.Bytes(), crc32.ChecksumIEEE([]byte(s))
+}
+
+func TestCompressGzipsLargeHTML(t *testing.T) {
+	rec := serveCompress(htmlHandler(bigHTML), gzipReq("/"))
+	if rec.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(rec.Header().Get("Vary"), "Accept-Encoding") ||
+		rec.Header().Get("Content-Length") != "" || rec.Body.Len() >= len(bigHTML)/4 || gunzip(t, rec.Body.Bytes()) != bigHTML {
+		t.Fatalf("unexpected gzip response: headers=%v len=%d", rec.Header(), rec.Body.Len())
 	}
-	plain := httptest.NewRequest(http.MethodGet, "/a.js", nil)
-	if got := serveCompress(etagHandler(`"abc"`), plain).Header().Get("ETag"); got != `"abc"` {
-		t.Fatalf("identity ETag = %q, want unchanged", got)
+}
+
+func TestCompressSkipsWithoutAcceptGzip(t *testing.T) {
+	for _, ae := range []string{"", "br", "identity", "gzip;q=0", "gzip; q=0.0, br"} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		if ae != "" {
+			r.Header.Set("Accept-Encoding", ae)
+		}
+		rec := serveCompress(htmlHandler(bigHTML), r)
+		if rec.Header().Get("Content-Encoding") != "" || rec.Body.String() != bigHTML || !strings.Contains(rec.Header().Get("Vary"), "Accept-Encoding") {
+			t.Fatalf("ae=%q: encoding=%q vary=%v", ae, rec.Header().Get("Content-Encoding"), rec.Header().Values("Vary"))
+		}
+	}
+}
+
+func TestCompressAcceptsGzipWithQuality(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("Accept-Encoding", "br;q=1.0, GZIP;q=0.5")
+	if got := serveCompress(htmlHandler(bigHTML), r).Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("got %q, want gzip", got)
+	}
+}
+
+func TestCompressSkipsSmallBody(t *testing.T) {
+	if rec := serveCompress(htmlHandler("<p>tiny</p>"), gzipReq("/")); rec.Header().Get("Content-Encoding") != "" || rec.Body.String() != "<p>tiny</p>" {
+		t.Fatalf("small body compressed: %q", rec.Header().Get("Content-Encoding"))
+	}
+}
+
+func TestCompressSkipsBinaryTypes(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = io.WriteString(w, bigHTML)
+	})
+	if serveCompress(h, gzipReq("/x.png")).Header().Get("Content-Encoding") != "" {
+		t.Fatal("image/png compressed")
+	}
+}
+
+func TestCompressSniffsUntypedBody(t *testing.T) {
+	rec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, bigHTML) }), gzipReq("/"))
+	if rec.Header().Get("Content-Encoding") != "gzip" || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("headers=%v", rec.Header())
+	}
+}
+
+func TestCompressLeavesEncodedBodies(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Content-Encoding", "br")
+		_, _ = io.WriteString(w, bigHTML)
+	})
+	if rec := serveCompress(h, gzipReq("/")); rec.Header().Get("Content-Encoding") != "br" || rec.Body.String() != bigHTML {
+		t.Fatal("already-encoded body altered")
+	}
+}
+
+func TestCompressSkipsRangeAndHead(t *testing.T) {
+	r := gzipReq("/")
+	r.Header.Set("Range", "bytes=0-10")
+	if serveCompress(htmlHandler(bigHTML), r).Header().Get("Content-Encoding") != "" {
+		t.Fatal("Range compressed")
+	}
+	head := gzipReq("/")
+	head.Method = http.MethodHead
+	if serveCompress(htmlHandler(bigHTML), head).Header().Get("Content-Encoding") != "" {
+		t.Fatal("HEAD compressed")
+	}
+}
+
+func TestCompressSkipsEventStream(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: "+bigHTML+"\n\n")
+		w.(http.Flusher).Flush()
+	})
+	if rec := serveCompress(h, gzipReq("/sse")); rec.Header().Get("Content-Encoding") != "" || !rec.Flushed {
+		t.Fatalf("SSE: encoding=%q flushed=%v", rec.Header().Get("Content-Encoding"), rec.Flushed)
+	}
+}
+
+func TestCompressFlushSendsDecodablePrefix(t *testing.T) {
+	first := strings.Repeat("<li>first chunk</li>", 100)
+	var mid []byte
+	rec := httptest.NewRecorder()
+	Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, first)
+		w.(http.Flusher).Flush()
+		mid = append([]byte(nil), rec.Body.Bytes()...)
+		_, _ = io.WriteString(w, "<li>tail</li>")
+	})).ServeHTTP(rec, gzipReq("/"))
+	zr, err := gzip.NewReader(bytes.NewReader(mid))
+	if err != nil {
+		t.Fatalf("flushed prefix not gzip: %v", err)
+	}
+	got := make([]byte, len(first))
+	if _, err := io.ReadFull(zr, got); err != nil || string(got) != first || gunzip(t, rec.Body.Bytes()) != first+"<li>tail</li>" {
+		t.Fatalf("flushed decode mismatch: %v", err)
+	}
+}
+
+func TestCompressGivesGzipItsOwnETag(t *testing.T) {
+	if got := serveCompress(etagHandler(`"abc"`), gzipReq("/a.js")).Header().Get("ETag"); got != `"abc-gzip"` {
+		t.Fatalf("gzip ETag = %q", got)
+	}
+	if got := serveCompress(etagHandler(`"abc"`), httptest.NewRequest(http.MethodGet, "/a.js", nil)).Header().Get("ETag"); got != `"abc"` {
+		t.Fatalf("identity ETag = %q", got)
 	}
 }
 
@@ -214,49 +190,28 @@ func TestCompressRevalidatesGzipETag(t *testing.T) {
 	r := gzipReq("/a.js")
 	r.Header.Set("If-None-Match", `"abc-gzip"`)
 	rec := serveCompress(etagHandler(`"abc"`), r)
-	if rec.Code != http.StatusNotModified {
-		t.Fatalf("status = %d, want 304 for the gzip tag", rec.Code)
-	}
-	if got := rec.Header().Get("ETag"); got != `"abc-gzip"` {
-		t.Fatalf("304 ETag = %q, want the gzip tag echoed", got)
-	}
-	if rec.Header().Get("Content-Encoding") != "" || rec.Body.Len() != 0 {
-		t.Fatal("304 carried an encoding or a body")
+	if rec.Code != http.StatusNotModified || rec.Header().Get("ETag") != `"abc-gzip"` || rec.Header().Get("Content-Encoding") != "" || rec.Body.Len() != 0 {
+		t.Fatalf("304 mismatch: code=%d hdr=%v len=%d", rec.Code, rec.Header(), rec.Body.Len())
 	}
 }
-
-type failedFlushWriter struct{ *httptest.ResponseRecorder }
-
-func (*failedFlushWriter) FlushError() error { return io.ErrClosedPipe }
-
-type failedWriteRecorder struct{ *httptest.ResponseRecorder }
-
-func (*failedWriteRecorder) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
-func (*failedWriteRecorder) FlushError() error         { return nil }
 
 func TestFlushReportsBufferedBodyWriteFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		wrap Middleware
-	}{
-		{"timeout", Timeout(time.Second)},
-		{"gzip", Compress()},
-	} {
+	}{{"timeout", Timeout(time.Second)}, {"gzip", Compress()}} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := &failedWriteRecorder{httptest.NewRecorder()}
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			req.Header.Set("Accept-Encoding", "gzip")
-			var writeErr, flushErr error
-			tc.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Header.Set("Accept-Encoding", "gzip")
+			var wErr, fErr error
+			tc.wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/plain")
-				_, writeErr = w.Write([]byte("buffered"))
-				flushErr = http.NewResponseController(w).Flush()
-			})).ServeHTTP(rec, req)
-			if writeErr != nil || !errors.Is(flushErr, io.ErrClosedPipe) {
-				t.Fatalf("write = %v, flush = %v, want buffered write then flush error", writeErr, flushErr)
-			}
-			if tc.name == "gzip" && rec.Header().Get("Content-Encoding") != "gzip" {
-				t.Fatal("response was not compressed")
+				_, wErr = w.Write([]byte("buffered"))
+				fErr = http.NewResponseController(w).Flush()
+			})).ServeHTTP(rec, r)
+			if wErr != nil || !errors.Is(fErr, io.ErrClosedPipe) || (tc.name == "gzip" && rec.Header().Get("Content-Encoding") != "gzip") {
+				t.Fatalf("wErr=%v fErr=%v ce=%q", wErr, fErr, rec.Header().Get("Content-Encoding"))
 			}
 		})
 	}
@@ -264,16 +219,17 @@ func TestFlushReportsBufferedBodyWriteFailure(t *testing.T) {
 
 func TestStreamFlushFailureThroughMiddleware(t *testing.T) {
 	rec := &failedFlushWriter{httptest.NewRecorder()}
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Accept-Encoding", "gzip")
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("Accept-Encoding", "gzip")
 	var err error
-	h := Chain(Logging(), MetricsMiddleware(NewMetrics()), Tracing(), CORS(CORSConfig{}), Compress(), Timeout(time.Second))
-	h(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		err = http.NewResponseController(w).Flush()
-	})).ServeHTTP(rec, req)
+	Chain(LoggingFn(discardLogger), MetricsMiddleware(NewMetrics()), Tracing(), CORS(CORSConfig{}), Compress(), Timeout(time.Second))(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			err = http.NewResponseController(w).Flush()
+		}),
+	).ServeHTTP(rec, r)
 	if !errors.Is(err, io.ErrClosedPipe) {
-		t.Fatalf("flush returned %v, want the underlying error", err)
+		t.Fatalf("flush err = %v", err)
 	}
 }
 
@@ -282,168 +238,136 @@ func TestCompressServeContentRevalidationKeepsVary(t *testing.T) {
 		w.Header().Set("ETag", `"abc"`)
 		http.ServeContent(w, r, "page.html", time.Time{}, strings.NewReader(bigHTML))
 	})
-	for _, encoding := range []string{"gzip", "identity"} {
-		req := httptest.NewRequest(http.MethodGet, "/page.html", nil)
-		req.Header.Set("Accept-Encoding", encoding)
-		first := serveCompress(h, req)
-		if got := first.Header().Get("Vary"); got != "Accept-Encoding" {
-			t.Fatalf("%s response Vary = %q", encoding, got)
+	for _, enc := range []string{"gzip", "identity"} {
+		r := httptest.NewRequest(http.MethodGet, "/page.html", nil)
+		r.Header.Set("Accept-Encoding", enc)
+		first := serveCompress(h, r)
+		if first.Header().Get("Vary") != "Accept-Encoding" {
+			t.Fatalf("%s Vary = %q", enc, first.Header().Get("Vary"))
 		}
-		req.Header.Set("If-None-Match", first.Header().Get("ETag"))
-		revalidated := serveCompress(h, req)
-		if revalidated.Code != http.StatusNotModified || revalidated.Header().Get("Vary") != "Accept-Encoding" {
-			t.Errorf("%s revalidation: status %d, Vary = %q, want 304 and Accept-Encoding", encoding, revalidated.Code, revalidated.Header().Values("Vary"))
+		r.Header.Set("If-None-Match", first.Header().Get("ETag"))
+		reval := serveCompress(h, r)
+		if reval.Code != http.StatusNotModified || reval.Header().Get("Vary") != "Accept-Encoding" {
+			t.Errorf("%s 304: code=%d vary=%v", enc, reval.Code, reval.Header().Values("Vary"))
 		}
 	}
 }
 
 func TestCompressRelabels304OnlyForAMatchedGzipTag(t *testing.T) {
-	listHandler := func(etag string) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	for _, c := range []struct {
+		name          string
+		lines         []string
+		handler, want string
+	}{
+		{"identity + stale gzip same line", []string{`"abc", "other-gzip"`}, `"abc"`, `"abc"`},
+		{"identity + stale gzip other line", []string{`"abc"`, `"other-gzip"`}, `"abc"`, `"abc"`},
+		{"gzip + unrelated identity", []string{`"other", "abc-gzip"`}, `"abc"`, `"abc-gzip"`},
+		{"weak gzip vs strong", []string{`W/"abc-gzip"`}, `"abc"`, `"abc-gzip"`},
+		{"strong gzip vs weak", []string{`"abc-gzip"`}, `W/"abc"`, `W/"abc-gzip"`},
+		{"both named", []string{`"abc", "abc-gzip"`}, `"abc"`, `"abc-gzip"`},
+	} {
+		r := gzipReq("/a.js")
+		for _, l := range c.lines {
+			r.Header.Add("If-None-Match", l)
+		}
+		rec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/javascript")
-			w.Header().Set("ETag", etag)
-			if strings.Contains(r.Header.Get("If-None-Match"), strings.TrimPrefix(etag, "W/")) {
+			w.Header().Set("ETag", c.handler)
+			if strings.Contains(r.Header.Get("If-None-Match"), strings.TrimPrefix(c.handler, "W/")) {
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}
 			_, _ = io.WriteString(w, bigHTML)
-		})
-	}
-	cases := []struct {
-		name    string
-		lines   []string
-		handler string
-		want    string
-	}{
-		{"identity tag matched, stale gzip tag on the same line", []string{`"abc", "other-gzip"`}, `"abc"`, `"abc"`},
-		{"identity tag matched, stale gzip tag on another line", []string{`"abc"`, `"other-gzip"`}, `"abc"`, `"abc"`},
-		{"gzip tag matched beside an unrelated identity tag", []string{`"other", "abc-gzip"`}, `"abc"`, `"abc-gzip"`},
-		{"weak gzip tag matches a strong handler tag", []string{`W/"abc-gzip"`}, `"abc"`, `"abc-gzip"`},
-		{"weak handler tag matches a strong gzip tag", []string{`"abc-gzip"`}, `W/"abc"`, `W/"abc-gzip"`},
-		{"both representations named", []string{`"abc", "abc-gzip"`}, `"abc"`, `"abc-gzip"`},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			r := gzipReq("/a.js")
-			for _, l := range c.lines {
-				r.Header.Add("If-None-Match", l)
-			}
-			rec := serveCompress(listHandler(c.handler), r)
-			if rec.Code != http.StatusNotModified {
-				t.Fatalf("status = %d, want 304", rec.Code)
-			}
-			if got := rec.Header().Get("ETag"); got != c.want {
-				t.Fatalf("304 ETag = %q, want %q", got, c.want)
-			}
-		})
+		}), r)
+		if rec.Code != http.StatusNotModified || rec.Header().Get("ETag") != c.want {
+			t.Fatalf("%s: code=%d etag=%q want %q", c.name, rec.Code, rec.Header().Get("ETag"), c.want)
+		}
 	}
 }
 
 func TestCompressReusesImmutableBodies(t *testing.T) {
 	calls := 0
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mw := Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		w.Header().Set("Content-Type", "text/css")
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		_, _ = io.WriteString(w, bigHTML)
-	})
-	mw := Compress()(h)
+	}))
 	var bodies [][]byte
 	for range 3 {
-		rec := httptest.NewRecorder()
-		mw.ServeHTTP(rec, gzipReq("/app.css?v=1"))
+		rec := serveReq(mw, gzipReq("/app.css?v=1"))
 		if rec.Header().Get("Content-Encoding") != "gzip" {
-			t.Fatal("immutable asset not compressed")
+			t.Fatal("not gzipped")
 		}
 		bodies = append(bodies, rec.Body.Bytes())
 	}
-	if calls != 3 {
-		t.Fatalf("handler ran %d times; the cache must not skip the handler", calls)
-	}
-	if gunzip(t, bodies[0]) != bigHTML {
-		t.Fatal("first compressed body does not decode")
-	}
-	if !bytes.Equal(bodies[1], bodies[2]) || gunzip(t, bodies[2]) != bigHTML {
-		t.Fatal("cached compressed body differs or does not decode")
-	}
-	if cached := compressCacheLen(); cached == 0 {
-		t.Fatal("immutable body was not cached")
+	if calls != 3 || gunzip(t, bodies[0]) != bigHTML || !bytes.Equal(bodies[1], bodies[2]) || compressCacheLen() == 0 {
+		t.Fatalf("immutable cache mismatch: calls=%d cacheLen=%d", calls, compressCacheLen())
 	}
 }
 
-// An immutable body is cached at the best level; a handler that flushes
-// streams at the default level instead. The two encodings differ, so
-// the streamed one cannot carry the strong tag that names the cached
-// bytes.
+func serveTaggedSplit(ct, cc string, flush bool) *httptest.ResponseRecorder {
+	return serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", ct)
+		if cc != "" {
+			w.Header().Set("Cache-Control", cc)
+		}
+		w.Header().Set("ETag", `"v1"`)
+		_, _ = io.WriteString(w, bigHTML[:len(bigHTML)/2])
+		if flush {
+			w.(http.Flusher).Flush()
+		}
+		_, _ = io.WriteString(w, bigHTML[len(bigHTML)/2:])
+	}), gzipReq("/asset"))
+}
+
 func TestCompressFlushedImmutableTagIsWeak(t *testing.T) {
-	serve := func(flush bool) *httptest.ResponseRecorder {
-		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/css")
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-			w.Header().Set("ETag", `"v1"`)
-			_, _ = io.WriteString(w, bigHTML[:len(bigHTML)/2])
-			if flush {
-				w.(http.Flusher).Flush()
-			}
-			_, _ = io.WriteString(w, bigHTML[len(bigHTML)/2:])
-		})
-		return serveCompress(h, gzipReq("/app.css?v=1"))
-	}
-	buffered, flushed := serve(false), serve(true)
-	if gunzip(t, buffered.Body.Bytes()) != bigHTML || gunzip(t, flushed.Body.Bytes()) != bigHTML {
-		t.Fatal("a body does not decode")
-	}
-	if bytes.Equal(buffered.Body.Bytes(), flushed.Body.Bytes()) {
-		t.Fatal("the encodings match; the test no longer covers two levels")
-	}
-	if got := buffered.Header().Get("ETag"); got != `"v1-gzip"` {
-		t.Errorf("buffered ETag = %q, want the strong gzip tag", got)
-	}
-	if got := flushed.Header().Get("ETag"); got != `W/"v1-gzip"` {
-		t.Errorf("flushed ETag = %q, want it weakened", got)
+	const cc = "public, max-age=31536000, immutable"
+	buffered, flushed := serveTaggedSplit("text/css", cc, false), serveTaggedSplit("text/css", cc, true)
+	if gunzip(t, buffered.Body.Bytes()) != bigHTML || gunzip(t, flushed.Body.Bytes()) != bigHTML ||
+		bytes.Equal(buffered.Body.Bytes(), flushed.Body.Bytes()) ||
+		buffered.Header().Get("ETag") != `"v1-gzip"` || flushed.Header().Get("ETag") != `W/"v1-gzip"` {
+		t.Fatalf("etags=%q/%q", buffered.Header().Get("ETag"), flushed.Header().Get("ETag"))
 	}
 }
 
-type hijackRecorder struct {
-	*httptest.ResponseRecorder
-	hijacked bool
-}
-
-func (h *hijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	h.hijacked = true
-	return nil, nil, nil
+func TestCompressFlushedTaggedBodyTagIsWeak(t *testing.T) {
+	buffered, flushed := serveTaggedSplit("text/html", "", false), serveTaggedSplit("text/html", "", true)
+	if gunzip(t, buffered.Body.Bytes()) != bigHTML || gunzip(t, flushed.Body.Bytes()) != bigHTML ||
+		buffered.Header().Get("ETag") != `"v1-gzip"` || flushed.Header().Get("ETag") != `W/"v1-gzip"` {
+		t.Fatalf("etags=%q/%q", buffered.Header().Get("ETag"), flushed.Header().Get("ETag"))
+	}
 }
 
 func TestCompressForwardsHijack(t *testing.T) {
 	rec := &hijackRecorder{ResponseRecorder: httptest.NewRecorder()}
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if _, _, err := http.NewResponseController(w).Hijack(); err != nil {
 			t.Fatalf("hijack: %v", err)
 		}
-	})
-	Compress()(h).ServeHTTP(rec, gzipReq("/ws"))
+	})).ServeHTTP(rec, gzipReq("/ws"))
 	if !rec.hijacked {
-		t.Fatal("Hijack did not reach the underlying writer")
+		t.Fatal("Hijack did not reach underlying writer")
 	}
 }
 
 func TestCompressKeepsFirstStatus(t *testing.T) {
-	twice := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	rec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(http.StatusCreated)
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = io.WriteString(w, "ok")
-	})
-	if rec := serveCompress(twice, gzipReq("/")); rec.Code != http.StatusCreated {
-		t.Fatalf("status = %d, want the first WriteHeader (201)", rec.Code)
+	}), gzipReq("/"))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("got %d, want 201", rec.Code)
 	}
-	writeFirst := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	rec2 := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = io.WriteString(w, "ok")
 		w.WriteHeader(http.StatusInternalServerError)
-	})
-	if rec := serveCompress(writeFirst, gzipReq("/")); rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: the first Write commits it", rec.Code)
+	}), gzipReq("/"))
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200", rec2.Code)
 	}
 }
 
@@ -452,21 +376,16 @@ func TestCompressHonorsGzipQZero(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.Header.Set("Accept-Encoding", ae)
 		if got := serveCompress(htmlHandler(bigHTML), r).Header().Get("Content-Encoding"); got != "" {
-			t.Errorf("Accept-Encoding %q: Content-Encoding %q, want identity", ae, got)
+			t.Errorf("%q compressed as %q", ae, got)
 		}
 	}
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header.Set("Accept-Encoding", "br, *;q=0.1")
-	if got := serveCompress(htmlHandler(bigHTML), r).Header().Get("Content-Encoding"); got != "gzip" {
-		t.Errorf("wildcard alone: Content-Encoding %q, want gzip", got)
+	if serveCompress(htmlHandler(bigHTML), r).Header().Get("Content-Encoding") != "gzip" {
+		t.Error("wildcard alone did not compress")
 	}
 }
 
-// TestCompressIfMatchGzipTag: Compress hands gzip-accepting clients the
-// tag "x-gzip" and mapped it back to "x" for If-None-Match only. An
-// optimistic-concurrency PUT echoing that tag in If-Match reached the
-// handler unchanged and got 412 on every write. If-Match now gets the
-// same rewrite.
 func TestCompressIfMatchGzipTag(t *testing.T) {
 	const tag = `"rev-7"`
 	body := `{"items":[` + strings.Repeat(`{"name":"widget","qty":1},`, 100) + `{}]}`
@@ -483,87 +402,66 @@ func TestCompressIfMatchGzipTag(t *testing.T) {
 		w.Header().Set("ETag", tag)
 		_, _ = io.WriteString(w, body)
 	}))
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, gzipReq("/items"))
-	issued := rec.Header().Get("ETag")
-	if rec.Header().Get("Content-Encoding") != "gzip" || issued != `"rev-7-gzip"` {
-		t.Fatalf("premise: GET not gzipped under the gzip tag (ce=%q etag=%q)", rec.Header().Get("Content-Encoding"), issued)
+	get := serveReq(h, gzipReq("/items"))
+	issued := get.Header().Get("ETag")
+	if get.Header().Get("Content-Encoding") != "gzip" || issued != `"rev-7-gzip"` {
+		t.Fatalf("GET: ce=%q etag=%q", get.Header().Get("Content-Encoding"), issued)
 	}
 	put := httptest.NewRequest(http.MethodPut, "/items", strings.NewReader(`{}`))
 	put.Header.Set("Accept-Encoding", "gzip")
 	put.Header.Set("If-Match", issued)
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, put)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("PUT If-Match %s (the tag Compress issued) answered %d, want 204", issued, rec.Code)
+	if rec := serveReq(h, put); rec.Code != http.StatusNoContent {
+		t.Fatalf("PUT got %d, want 204", rec.Code)
 	}
 }
 
-type noHijackRecorder struct{ *httptest.ResponseRecorder }
-
 func TestCompressFailedHijackKeepsWriter(t *testing.T) {
 	rec := noHijackRecorder{httptest.NewRecorder()}
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if _, _, err := http.NewResponseController(w).Hijack(); err == nil {
-			t.Fatal("premise: the recorder cannot hijack")
+			t.Fatal("expected hijack error")
 		}
 		http.Error(w, "upgrade unavailable", http.StatusNotImplemented)
-	})
-	Compress()(h).ServeHTTP(rec, gzipReq("/ws"))
+	})).ServeHTTP(rec, gzipReq("/ws"))
 	if rec.Code != http.StatusNotImplemented || !strings.Contains(rec.Body.String(), "upgrade unavailable") {
-		t.Fatalf("after a failed hijack: %d %q, want the handler's 501", rec.Code, rec.Body.String())
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
 	}
 }
 
 func TestCompressSuffixesGzipLookingETag(t *testing.T) {
-	rec := serveCompress(etagHandler(`"v1-gzip"`), gzipReq("/a.js"))
-	tag := rec.Header().Get("ETag")
+	tag := serveCompress(etagHandler(`"v1-gzip"`), gzipReq("/a.js")).Header().Get("ETag")
 	if tag != `"v1-gzip-gzip"` {
-		t.Fatalf("ETag = %q, want the suffix added even to a tag ending in -gzip", tag)
+		t.Fatalf("tag = %q", tag)
 	}
 	r := gzipReq("/a.js")
 	r.Header.Set("If-None-Match", tag)
-	rec = serveCompress(etagHandler(`"v1-gzip"`), r)
-	if rec.Code != http.StatusNotModified {
-		t.Fatalf("revalidating %s: status %d, want 304", tag, rec.Code)
-	}
-	if got := rec.Header().Get("ETag"); got != tag {
-		t.Fatalf("304 ETag = %q, want %q", got, tag)
+	if rec := serveCompress(etagHandler(`"v1-gzip"`), r); rec.Code != http.StatusNotModified || rec.Header().Get("ETag") != tag {
+		t.Fatalf("304: code=%d etag=%q", rec.Code, rec.Header().Get("ETag"))
 	}
 }
 
 func TestCompressSniffsBufferedBytes(t *testing.T) {
-	// A template that opens with a newline before its doctype: the
-	// first Write alone sniffs as text/plain, the buffered 512 bytes as
-	// HTML, which is what net/http would send without Compress.
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	rec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "\n")
 		_, _ = io.WriteString(w, bigHTML)
-	})
-	rec := serveCompress(h, gzipReq("/"))
-	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
-		t.Fatalf("Content-Type = %q, want text/html sniffed from the buffered body", ct)
+	}), gzipReq("/"))
+	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") || rec.Header().Get("Content-Encoding") != "gzip" || gunzip(t, rec.Body.Bytes()) != "\n"+bigHTML {
+		t.Fatalf("buffered sniff failed: %v", rec.Header())
 	}
-	if rec.Header().Get("Content-Encoding") != "gzip" || gunzip(t, rec.Body.Bytes()) != "\n"+bigHTML {
-		t.Fatal("body not compressed intact")
-	}
-	small := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	small := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, " ")
 		_, _ = io.WriteString(w, "<!DOCTYPE html><p>hi</p>")
-	})
-	if ct := serveCompress(small, gzipReq("/")).Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
-		t.Fatalf("small body: Content-Type = %q, want text/html", ct)
+	}), gzipReq("/"))
+	if !strings.HasPrefix(small.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("small ct = %q", small.Header().Get("Content-Type"))
 	}
 }
 
 func TestCompressSniffsOnlyWhereNetHTTPDoes(t *testing.T) {
-	encoded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Encoding", "br")
 		_, _ = io.WriteString(w, "\x1f\x8b\x08 not really")
-	})
-	// A real server, not a recorder: httptest.ResponseRecorder sniffs
-	// even an encoded body, net/http does not (go.dev/issue/31753).
-	srv := httptest.NewServer(Compress()(encoded))
+	})))
 	defer srv.Close()
 	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
 	req.Header.Set("Accept-Encoding", "gzip")
@@ -573,15 +471,14 @@ func TestCompressSniffsOnlyWhereNetHTTPDoes(t *testing.T) {
 	}
 	resp.Body.Close()
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
-		t.Errorf("encoded body: Content-Type = %q, want none (net/http does not sniff it)", ct)
+		t.Errorf("encoded body sniffed: %q", ct)
 	}
-	suppressed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	rec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header()["Content-Type"] = nil
 		_, _ = io.WriteString(w, bigHTML)
-	})
-	rec := serveCompress(suppressed, gzipReq("/"))
-	if _, ok := rec.Header()["Content-Type"]; ok && rec.Header().Get("Content-Type") != "" {
-		t.Errorf("suppressed type: Content-Type = %q, want none", rec.Header().Get("Content-Type"))
+	}), gzipReq("/"))
+	if rec.Header().Get("Content-Type") != "" {
+		t.Errorf("suppressed ct = %q", rec.Header().Get("Content-Type"))
 	}
 }
 
@@ -590,76 +487,56 @@ func TestCompressDropsAcceptRanges(t *testing.T) {
 		http.ServeContent(w, r, "a.html", time.Time{}, strings.NewReader(bigHTML))
 	})
 	rec := serveCompress(h, gzipReq("/a.html"))
-	if rec.Header().Get("Content-Encoding") != "gzip" {
-		t.Fatal("premise: the body was not compressed")
+	if rec.Header().Get("Content-Encoding") != "gzip" || rec.Header().Get("Accept-Ranges") != "" {
+		t.Fatalf("gzip hdr=%v", rec.Header())
 	}
-	if ar := rec.Header().Get("Accept-Ranges"); ar != "" {
-		t.Fatalf("Accept-Ranges = %q on a gzip body: a resumed range would be identity bytes", ar)
-	}
-	plain := httptest.NewRequest(http.MethodGet, "/a.html", nil)
-	if serveCompress(h, plain).Header().Get("Accept-Ranges") != "bytes" {
-		t.Fatal("identity response lost Accept-Ranges")
+	if serveCompress(h, httptest.NewRequest(http.MethodGet, "/a.html", nil)).Header().Get("Accept-Ranges") != "bytes" {
+		t.Fatal("identity lost Accept-Ranges")
 	}
 }
 
 func TestCompressSniffsAtFlush(t *testing.T) {
-	// Progressive rendering with no Content-Type: the early Flush
-	// commits the headers, so the type is sniffed from what is
-	// buffered then, as net/http does, and the stream is compressed.
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	rec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "<!DOCTYPE html><html><head><title>t</title></head>")
-		http.NewResponseController(w).Flush()
+		_ = http.NewResponseController(w).Flush()
 		_, _ = io.WriteString(w, bigHTML)
-	})
-	rec := serveCompress(h, gzipReq("/"))
-	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
-		t.Fatalf("Content-Type = %q, want text/html", ct)
-	}
-	if rec.Header().Get("Content-Encoding") != "gzip" {
-		t.Fatal("streamed HTML was not compressed")
+	}), gzipReq("/"))
+	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") || rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("hdr=%v", rec.Header())
 	}
 }
 
 func TestCompressCachesOnSecondSighting(t *testing.T) {
-	body := bigHTML + "<!-- one-off -->"
+	body := []byte(bigHTML + "<!-- one-off -->")
 	before := compressCacheLen()
-	cachedGzip([]byte(body))
-	if got := compressCacheLen(); got != before {
-		t.Fatalf("a body seen once entered the cache (%d → %d)", before, got)
+	cachedGzip(body)
+	if compressCacheLen() != before {
+		t.Fatal("cached on first sighting")
 	}
-	cachedGzip([]byte(body))
-	if got := compressCacheLen(); got != before+1 {
-		t.Fatalf("a body seen twice is not cached (%d → %d)", before, got)
+	cachedGzip(body)
+	if compressCacheLen() != before+1 {
+		t.Fatal("not cached on second sighting")
 	}
 }
 
 func TestCompressSightingsShareBytes(t *testing.T) {
-	// One strong "-gzip" ETag labels every compressed copy of a body, so
-	// the first sighting (not cached) and the second (cached) must be
-	// the same bytes.
 	var b strings.Builder
 	for i := range 4000 {
 		fmt.Fprintf(&b, "<li data-n=%d>row %d of %d</li>", i*7919%1000, i, i%13)
 	}
-	first := cachedGzip([]byte(b.String()))
-	second := cachedGzip([]byte(b.String()))
-	if !bytes.Equal(first, second) {
-		t.Fatalf("one body, two gzip encodings under one ETag (%d vs %d bytes)", len(first), len(second))
+	if !bytes.Equal(cachedGzip([]byte(b.String())), cachedGzip([]byte(b.String()))) {
+		t.Fatal("two sightings differed")
 	}
 }
 
 func TestCompressPanicMidStreamCutsTheResponse(t *testing.T) {
-	// A panic after the gzip stream started: the status line and part
-	// of the body are on the wire, so no 500 can follow. The connection
-	// is cut, which the client reads as a truncated response, instead
-	// of plain text landing after the compressed bytes.
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := RecoveryFn(discardLogger)(Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = io.WriteString(w, bigHTML)
-		http.NewResponseController(w).Flush()
+		_ = http.NewResponseController(w).Flush()
 		panic("boom")
-	})
-	srv := httptest.NewUnstartedServer(RecoveryFn(func() *slog.Logger { return slog.New(slog.DiscardHandler) })(Compress()(h)))
+	})))
+	srv := httptest.NewUnstartedServer(h)
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	srv.Start()
 	t.Cleanup(srv.Close)
@@ -670,87 +547,448 @@ func TestCompressPanicMidStreamCutsTheResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.Header.Get("Content-Encoding") != "gzip" {
-		t.Fatal("premise: the stream had not started")
-	}
 	raw, err := io.ReadAll(resp.Body)
-	if !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatalf("reading the body: err = %v, want a truncated response", err)
-	}
-	if bytes.Contains(raw, []byte("Internal Server Error")) {
-		t.Fatal("the 500 text was appended to the gzip stream")
+	if resp.Header.Get("Content-Encoding") != "gzip" || !errors.Is(err, io.ErrUnexpectedEOF) || bytes.Contains(raw, []byte("Internal Server Error")) {
+		t.Fatalf("ce=%q err=%v raw=%q", resp.Header.Get("Content-Encoding"), err, raw)
 	}
 }
 
 func TestRecoveryLetsAbortHandlerThrough(t *testing.T) {
-	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
 	defer func() {
 		if v := recover(); v != http.ErrAbortHandler {
-			t.Fatalf("recovered %v, want http.ErrAbortHandler re-raised for net/http", v)
+			t.Fatalf("recovered %v, want ErrAbortHandler", v)
 		}
 	}()
-	RecoveryFn(func() *slog.Logger { return slog.New(slog.DiscardHandler) })(h).ServeHTTP(httptest.NewRecorder(), gzipReq("/"))
-	t.Fatal("Recovery swallowed http.ErrAbortHandler")
-}
-
-func TestCompressFlushedTaggedBodyTagIsWeak(t *testing.T) {
-	// A tagged body that is not immutable: held whole, so a request
-	// that does not flush gets one deterministic encoding under the
-	// strong tag, and one that flushes streams under a weak one.
-	serve := func(flush bool) *httptest.ResponseRecorder {
-		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/html")
-			w.Header().Set("ETag", `"v1"`)
-			_, _ = io.WriteString(w, bigHTML[:len(bigHTML)/2])
-			if flush {
-				w.(http.Flusher).Flush()
-			}
-			_, _ = io.WriteString(w, bigHTML[len(bigHTML)/2:])
-		})
-		return serveCompress(h, gzipReq("/page"))
-	}
-	buffered, flushed := serve(false), serve(true)
-	if gunzip(t, buffered.Body.Bytes()) != bigHTML || gunzip(t, flushed.Body.Bytes()) != bigHTML {
-		t.Fatal("a body does not decode")
-	}
-	if got := buffered.Header().Get("ETag"); got != `"v1-gzip"` {
-		t.Errorf("buffered ETag = %q, want the strong gzip tag", got)
-	}
-	if got := flushed.Header().Get("ETag"); got != `W/"v1-gzip"` {
-		t.Errorf("flushed ETag = %q, want it weakened", got)
-	}
+	RecoveryFn(discardLogger)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })).
+		ServeHTTP(httptest.NewRecorder(), gzipReq("/"))
+	t.Fatal("Recovery swallowed ErrAbortHandler")
 }
 
 func TestCompressPanicBeforeDecisionIs500(t *testing.T) {
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := RecoveryFn(discardLogger)(Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = io.WriteString(w, "<p>partial</p>")
 		panic("boom")
-	})
-	rec := httptest.NewRecorder()
-	RecoveryFn(func() *slog.Logger { return slog.New(slog.DiscardHandler) })(Compress()(h)).ServeHTTP(rec, gzipReq("/"))
-	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "partial") {
-		t.Fatalf("panic while buffering: %d %q, want a clean 500", rec.Code, rec.Body.String())
+	})))
+	if rec := serveReq(h, gzipReq("/")); rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "partial") {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
 	}
 }
 
 func TestCompressImmutablePanicIsPlain500(t *testing.T) {
-	// An immutable body is held whole until the handler returns. A
-	// panic first must leave no gzip label for Recovery's plain 500:
-	// http.Error keeps Content-Encoding (go.dev/issue/66343).
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := RecoveryFn(discardLogger)(Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/css")
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		w.Header().Set("ETag", `"v1"`)
 		_, _ = io.WriteString(w, bigHTML)
 		panic("boom")
-	})
-	rec := httptest.NewRecorder()
-	RecoveryFn(func() *slog.Logger { return slog.New(slog.DiscardHandler) })(Compress()(h)).ServeHTTP(rec, gzipReq("/a.css"))
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500", rec.Code)
+	})))
+	if rec := serveReq(h, gzipReq("/a.css")); rec.Code != http.StatusInternalServerError || rec.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("got %d ce=%q", rec.Code, rec.Header().Get("Content-Encoding"))
 	}
-	if ce := rec.Header().Get("Content-Encoding"); ce != "" {
-		t.Fatalf("the 500's Content-Encoding = %q over a plain-text body", ce)
+}
+
+func TestCompressReadsEveryAcceptEncodingLine(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header["Accept-Encoding"] = []string{"br", "gzip"}
+	if got := serveCompress(htmlHandler(bigHTML), r).Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("got %q, want gzip", got)
+	}
+}
+
+func TestCompressReadsEveryIfNoneMatchLine(t *testing.T) {
+	var seen string
+	r := gzipReq("/a.js")
+	r.Header["If-None-Match"] = []string{`"other"`, `"abc-gzip"`}
+	rec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.Header.Get("If-None-Match")
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Header().Set("ETag", `"abc"`)
+		if strings.Contains(seen, `"abc"`) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = io.WriteString(w, bigHTML)
+	}), r)
+	if seen != `"other", "abc"` || rec.Code != http.StatusNotModified || rec.Header().Get("ETag") != `"abc-gzip"` {
+		t.Fatalf("seen=%q code=%d etag=%q", seen, rec.Code, rec.Header().Get("ETag"))
+	}
+}
+
+func TestCompressReadsEveryIfMatchLine(t *testing.T) {
+	var seen string
+	r := httptest.NewRequest(http.MethodPut, "/items", strings.NewReader(`{}`))
+	r.Header.Set("Accept-Encoding", "gzip")
+	r.Header["If-Match"] = []string{`"other"`, `"rev-7-gzip"`}
+	serveCompress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.Header.Get("If-Match")
+		w.WriteHeader(http.StatusNoContent)
+	}), r)
+	if seen != `"other", "rev-7"` {
+		t.Fatalf("seen = %q", seen)
+	}
+}
+
+func TestCompressSkipsBlankETagLines(t *testing.T) {
+	r := gzipReq("/a.js")
+	for _, name := range []string{"If-Match", "If-None-Match"} {
+		r.Header[name] = []string{" \t", `"abc-gzip"`, " "}
+	}
+	serveCompress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, name := range []string{"If-Match", "If-None-Match"} {
+			if got := r.Header.Get(name); got != `"abc"` {
+				t.Errorf("%s = %q", name, got)
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}), r)
+}
+
+func TestCompressHoldsImmutableOnSecondLine(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rec.Header()["Cache-Control"] = []string{"public", "max-age=31536000, immutable"}
+	if w := (&compressWriter{rw: rec, accepts: true, status: http.StatusOK}); !w.holdsWhole() {
+		t.Fatal("second Cache-Control line immutable not seen")
+	}
+}
+
+func checkPrecompressedCase(t *testing.T, chain Middleware, h http.Handler, ae string, wantG bool, needle []byte, want string) {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	if ae != "" {
+		r.Header.Set("Accept-Encoding", ae)
+	}
+	rec := serveReq(chain(h), r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d", rec.Code)
+	}
+	if !wantG {
+		if rec.Header().Get("Content-Encoding") != "" || rec.Body.String() != want {
+			t.Fatalf("identity mismatch")
+		}
+		return
+	}
+	assertSingleMemberGzip(t, rec, needle, want)
+}
+
+func TestCompressWritePrecompressedDeflateSingleMember(t *testing.T) {
+	prefix := "<!DOCTYPE html><html><head><title>Hi</title>"
+	styleRaw := "<style>" + strings.Repeat(".a{color:red}", 200) + "</style>\n"
+	styleFlate, styleCRC := deflateSyncOnce(styleRaw)
+	appRaw := `<style id="cui-app-css">` + strings.Repeat("body{margin:0}", 120) + "</style>\n"
+	appFlate, appCRC := deflateSyncOnce(appRaw)
+	suffix := "</head><body><p>Hello world</p></body></html>"
+	want := prefix + styleRaw + appRaw + suffix
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, prefix)
+		pw := w.(precompressedFlateWriter)
+		if _, err := pw.WritePrecompressedDeflate(styleFlate, styleCRC, styleRaw); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pw.WritePrecompressedDeflate(appFlate, appCRC, appRaw); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(w, suffix)
+	})
+	for _, tc := range []struct {
+		name  string
+		chain Middleware
+		ae    string
+		wantG bool
+	}{
+		{"compress gzip", Compress(), "gzip", true},
+		{"compress identity", Compress(), "", false},
+		{"compress+timeout gzip", Chain(Compress(), Timeout(2*time.Second)), "gzip", true},
+		{"compress+timeout identity", Chain(Compress(), Timeout(2*time.Second)), "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkPrecompressedCase(t, tc.chain, h, tc.ae, tc.wantG, styleFlate, want)
+		})
+	}
+}
+
+func assertSingleMemberGzip(t *testing.T, rec *httptest.ResponseRecorder, needle []byte, want string) {
+	t.Helper()
+	if rec.Header().Get("Content-Encoding") != "gzip" || !bytes.Contains(rec.Body.Bytes(), needle) {
+		t.Fatal("missing gzip or precompressed bytes")
+	}
+	br := bytes.NewReader(rec.Body.Bytes())
+	zr, err := gzip.NewReader(br)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	zr.Multistream(false)
+	dec, err := io.ReadAll(zr)
+	if err != nil || string(dec) != want || br.Len() != 0 {
+		t.Fatalf("single-member decode failed: err=%v trailing=%d", err, br.Len())
+	}
+}
+
+func TestCompressWriteString(t *testing.T) {
+	large := strings.Repeat("<p>streaming html payload</p>", 400)
+	rec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<!DOCTYPE html>")
+		_, _ = io.WriteString(w, large)
+	}), gzipReq("/"))
+	if rec.Header().Get("Content-Encoding") != "gzip" || gunzip(t, rec.Body.Bytes()) != "<!DOCTYPE html>"+large {
+		t.Fatal("WriteString gzip mismatch")
+	}
+}
+
+func TestCompressGzipHeaderWriteErrorPropagates(t *testing.T) {
+	errBoom := errors.New("broken pipe on header")
+	fw := &failNthWriteRW{header: http.Header{}, failAt: 1, err: errBoom}
+	large := strings.Repeat("<p>streaming payload</p>", 120)
+	var e1, e2 error
+	Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, e1 = io.WriteString(w, large)
+		_, e2 = io.WriteString(w, large)
+	})).ServeHTTP(fw, gzipReq("/"))
+	if !errors.Is(e1, errBoom) || !errors.Is(e2, errBoom) || fw.buf.Len() != 0 {
+		t.Fatalf("e1=%v e2=%v len=%d", e1, e2, fw.buf.Len())
+	}
+}
+
+func TestCompressBlockWriteErrorIsSticky(t *testing.T) {
+	errBlock := errors.New("block write failed")
+	styleRaw := "<style>" + strings.Repeat(".a{color:red}", 200) + "</style>\n"
+	styleFlate, styleCRC := deflateSyncOnce(styleRaw)
+	fw := &failNthWriteRW{header: http.Header{}, failAt: 2, err: errBlock}
+	var preErr, sufErr, flErr error
+	Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, preErr = w.(precompressedFlateWriter).WritePrecompressedDeflate(styleFlate, styleCRC, styleRaw)
+		_, sufErr = io.WriteString(w, "<p>trailing suffix</p>")
+		flErr = http.NewResponseController(w).Flush()
+	})).ServeHTTP(fw, gzipReq("/"))
+	if !errors.Is(preErr, errBlock) || !errors.Is(sufErr, errBlock) || !errors.Is(flErr, errBlock) || fw.buf.Len() != len(gzipHeaderBytes) {
+		t.Fatalf("errs=%v/%v/%v len=%d", preErr, sufErr, flErr, fw.buf.Len())
+	}
+}
+
+func TestTimeoutFlushReportsSegmentWriteFailure(t *testing.T) {
+	const block = "static content"
+	compressed, crc := deflateSyncOnce(block)
+	for i, part := range []string{"prefix", "block", "suffix"} {
+		t.Run(part, func(t *testing.T) {
+			dst := &failNthWriteRW{header: http.Header{}, failAt: i + 1, err: io.ErrClosedPipe}
+			var flushErr error
+			Timeout(time.Second)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, "before")
+				_, _ = w.(precompressedFlateWriter).WritePrecompressedDeflate(compressed, crc, block)
+				_, _ = io.WriteString(w, "after")
+				flushErr = http.NewResponseController(w).Flush()
+			})).ServeHTTP(dst, httptest.NewRequest(http.MethodGet, "/", nil))
+			if !errors.Is(flushErr, io.ErrClosedPipe) || dst.writes != dst.failAt {
+				t.Fatalf("flush=%v writes=%d want %d", flushErr, dst.writes, dst.failAt)
+			}
+		})
+	}
+}
+
+// --- ReadFrom & stream buffer tests ---
+
+type compressReadError struct{ err error }
+
+func (s compressReadError) Read([]byte) (int, error) { return 0, s.err }
+
+type compressFinalReadError struct {
+	body string
+	err  error
+}
+
+func (s *compressFinalReadError) Read(b []byte) (int, error) {
+	if s.body == "" {
+		return 0, io.EOF
+	}
+	n := copy(b, s.body)
+	s.body = s.body[n:]
+	if s.body == "" {
+		return n, s.err
+	}
+	return n, nil
+}
+
+func runIdentityReadFromCase(t *testing.T, accepts, ct, prefix string, initialWrite int) {
+	t.Helper()
+	body := prefix + strings.Repeat("response bytes\n", 4096)
+	rec := &readerFromRecorder{ResponseRecorder: httptest.NewRecorder()}
+	r := httptest.NewRequest(http.MethodGet, "/file", nil)
+	r.Header.Set("Accept-Encoding", accepts)
+	Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if ct != "" {
+			w.Header().Set("Content-Type", ct)
+		}
+		w.WriteHeader(http.StatusCreated)
+		if initialWrite != 0 {
+			_, _ = io.WriteString(w, body[:initialWrite])
+		}
+		if copied, err := io.Copy(w, fileLike(body[initialWrite:])); err != nil || copied != int64(len(body)-initialWrite) {
+			t.Fatalf("copy = %d, %v", copied, err)
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	})).ServeHTTP(rec, r)
+	if !rec.readFrom || rec.Body.String() != body || rec.Code != http.StatusCreated || rec.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("readFrom=%v code=%d ce=%q", rec.readFrom, rec.Code, rec.Header().Get("Content-Encoding"))
+	}
+}
+
+func TestCompressKeepsIdentityReadFrom(t *testing.T) {
+	for _, tc := range []struct{ name, accepts, ct, prefix string }{
+		{"identity text", "", "text/plain", ""},
+		{"sniffed text", "", "", ""},
+		{"refused gzip", "gzip;q=0", "text/html", ""},
+		{"binary", "gzip", "application/octet-stream", ""},
+		{"sniffed image", "gzip", "", "\x89PNG\r\n\x1a\n"},
+	} {
+		for _, initW := range []int{0, 3} {
+			t.Run(tc.name+strconv.Itoa(initW), func(t *testing.T) {
+				runIdentityReadFromCase(t, tc.accepts, tc.ct, tc.prefix, initW)
+			})
+		}
+	}
+}
+
+func TestCompressReadFromKeepsGzip(t *testing.T) {
+	for _, etag := range []string{"", `"file"`} {
+		body := strings.Repeat("compressible response\n", 2048)
+		rec := &readerFromRecorder{ResponseRecorder: httptest.NewRecorder()}
+		Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("ETag", etag)
+			if _, err := io.Copy(w, fileLike(body)); err != nil {
+				t.Fatal(err)
+			}
+		})).ServeHTTP(rec, gzipReq("/file"))
+		if rec.readFrom || rec.Header().Get("Content-Encoding") != "gzip" || gunzip(t, rec.Body.Bytes()) != body {
+			t.Fatalf("gzip ReadFrom mismatch: readFrom=%v", rec.readFrom)
+		}
+	}
+}
+
+func runEmptyCopyCase(t *testing.T, ct, accepts string, srcErr error) {
+	t.Helper()
+	rec := &readerFromRecorder{ResponseRecorder: httptest.NewRecorder()}
+	r := httptest.NewRequest(http.MethodGet, "/file", nil)
+	r.Header.Set("Accept-Encoding", accepts)
+	Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if ct != "" {
+			w.Header().Set("Content-Type", ct)
+		}
+		copied, err := io.Copy(w, compressReadError{srcErr})
+		if copied != 0 || (srcErr == io.EOF && err != nil) || (srcErr != io.EOF && !errors.Is(err, srcErr)) {
+			t.Fatalf("empty copy = %d, %v", copied, err)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, "unavailable")
+	})).ServeHTTP(rec, r)
+	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != "unavailable" {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCompressEmptyCopyKeepsStatus(t *testing.T) {
+	want := errors.New("source failed")
+	for _, ct := range []string{"text/plain", "application/octet-stream", ""} {
+		for _, ae := range []string{"", "gzip", "gzip;q=0"} {
+			for _, err := range []error{io.EOF, want} {
+				runEmptyCopyCase(t, ct, ae, err)
+			}
+		}
+	}
+}
+
+func TestCompressReadFromReturnsErrors(t *testing.T) {
+	want := errors.New("source failed")
+	for _, sniff := range []bool{false, true} {
+		rec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if !sniff {
+				w.Header().Set("Content-Type", "text/plain")
+			}
+			src := io.MultiReader(fileLike("partial"), compressReadError{want})
+			if copied, err := io.Copy(w, struct{ io.Reader }{src}); copied != 7 || !errors.Is(err, want) {
+				t.Fatalf("copy = %d, %v", copied, err)
+			}
+		}), httptest.NewRequest(http.MethodGet, "/file", nil))
+		if rec.Body.String() != "partial" {
+			t.Fatalf("partial = %q", rec.Body.String())
+		}
+	}
+}
+
+func runFinalReadErrorCase(t *testing.T, ct, ae string, size int, prefix string, want error) {
+	t.Helper()
+	body := strings.Repeat("x", size)
+	r := httptest.NewRequest(http.MethodGet, "/file", nil)
+	r.Header.Set("Accept-Encoding", ae)
+	rec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if ct != "" {
+			w.Header().Set("Content-Type", ct)
+		}
+		if prefix != "" {
+			_, _ = io.WriteString(w, prefix)
+		}
+		if copied, err := io.Copy(w, &compressFinalReadError{body, want}); copied != int64(size) || !errors.Is(err, want) {
+			t.Fatalf("copy = %d, %v", copied, err)
+		}
+	}), r)
+	if rec.Body.String() != prefix+body {
+		t.Fatalf("got %q, want %q", rec.Body.String(), prefix+body)
+	}
+}
+
+func TestCompressCopyKeepsFinalReadError(t *testing.T) {
+	want := errors.New("source failed with final bytes")
+	for _, ct := range []string{"text/plain", "application/octet-stream", ""} {
+		for _, ae := range []string{"", "gzip", "gzip;q=0"} {
+			for _, sz := range []int{1, 7, sniffLen} {
+				for _, pfx := range []string{"", "prefix"} {
+					runFinalReadErrorCase(t, ct, ae, sz, pfx, want)
+				}
+			}
+		}
+	}
+}
+
+func TestCompressServeContentDirect(t *testing.T) {
+	body := strings.Repeat("file contents\n", 4096)
+	rec := &readerFromRecorder{ResponseRecorder: httptest.NewRecorder()}
+	Compress()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "file.txt", time.Time{}, strings.NewReader(body))
+	})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/file.txt", nil))
+	if !rec.readFrom || rec.Body.String() != body {
+		t.Fatalf("readFrom=%v len=%d", rec.readFrom, rec.Body.Len())
+	}
+}
+
+func TestCompressReadFromAfterHijack(t *testing.T) {
+	copied, err := (&compressWriter{hijacked: true}).ReadFrom(strings.NewReader("unused"))
+	if copied != 0 || !errors.Is(err, http.ErrHijacked) {
+		t.Fatalf("got %d, %v", copied, err)
+	}
+}
+
+func TestCompressStreamKeepsNoBuffer(t *testing.T) {
+	for _, ct := range []string{"text/event-stream", "text/plain"} {
+		t.Run(ct, func(t *testing.T) {
+			event := "data: " + strings.Repeat("x", 4096) + "\n\n"
+			rec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", ct)
+				_, _ = w.Write([]byte(event[:100]))
+				_, _ = w.Write([]byte(event[100:]))
+				if err := http.NewResponseController(w).Flush(); err != nil {
+					t.Fatal(err)
+				}
+				if held := w.(*compressWriter).buf.Cap(); held != 0 {
+					t.Errorf("buffer still holds %d bytes", held)
+				}
+			}), gzipReq("/"))
+			if rec.Body.Len() == 0 {
+				t.Error("empty body")
+			}
+		})
 	}
 }
