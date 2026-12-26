@@ -28,6 +28,7 @@ var (
 )
 
 func TestLandingPagesFitFirstRoundTrip(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(newTestApp(t).Router())
 	t.Cleanup(srv.Close)
 	for _, path := range []string{"/", "/framework"} {

@@ -18,6 +18,7 @@ import (
 // height on a mouse, and a touch screen keeps the 44px targets. A
 // table under a compact theme scope follows the density height too.
 func TestContentRowDenseOnFinePointer(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

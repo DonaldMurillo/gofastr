@@ -21,6 +21,7 @@ import (
 // layer's slot, below the newer navigation's shallower boundary)
 // stayed aria-busy for good once the newer navigation failed.
 func TestSupersededLoadingWaitClearsItsMarks(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

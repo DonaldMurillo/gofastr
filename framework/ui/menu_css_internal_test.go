@@ -8,6 +8,7 @@ import (
 )
 
 func TestMenuCSSHidesClosedPanel(t *testing.T) {
+	t.Parallel()
 	css := menuCSS(style.Theme{})
 	if !strings.Contains(css, `details[data-cui-comp="ui-menu"]:not([open]) .fui-menu__panel { display: none; }`) {
 		t.Fatal("menuCSS must hide closed panels explicitly through a details-typed root: the author display:flex on .fui-menu__panel defeats the UA sheet's closed-details hiding, and the TriggerElement path's root is a div that never carries [open], so an untyped root-keyed rule would hide the panel unconditionally (#386)")
@@ -19,6 +20,7 @@ func TestMenuCSSHidesClosedPanel(t *testing.T) {
 // column flex container with explicit block-size: max-content on [popover]
 // prevents giant stretched menu items on iOS Safari.
 func TestMenuCSSPopoverFlexColumnAndMaxContentBlockSize(t *testing.T) {
+	t.Parallel()
 	css := menuCSS(style.Theme{})
 	if !strings.Contains(css, "display: flex;\n  flex-direction: column;") {
 		t.Fatal("menuCSS must lay out .fui-menu__panel as a flex column to avoid WebKit grid+position-area popover row stretching")

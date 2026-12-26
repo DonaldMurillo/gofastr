@@ -13,6 +13,7 @@ import (
 )
 
 func TestSweepCoreScrubAttrsDropsHandlersAndControlBytes(t *testing.T) {
+	t.Parallel()
 	in := html.Attrs{
 		"onclick": "x()", "OnLoad": "x()", "title": "a\x01b", "data-\x7fx": "v",
 		"data-x": "ok", "aria-label": "fine",
@@ -30,6 +31,7 @@ func TestSweepCoreScrubAttrsDropsHandlersAndControlBytes(t *testing.T) {
 }
 
 func TestSweepCoreShortIDTargetIsTheSameOnEveryRender(t *testing.T) {
+	t.Parallel()
 	target := regexp.MustCompile(`data-hui-copy-target="([^"]+)"`)
 	first := target.FindStringSubmatch(string(ShortID(ShortIDConfig{Value: longID})))
 	second := target.FindStringSubmatch(string(ShortID(ShortIDConfig{Value: longID})))
@@ -46,6 +48,7 @@ func TestSweepCoreShortIDTargetIsTheSameOnEveryRender(t *testing.T) {
 }
 
 func TestSweepCoreInvalidateScreensDropsAHalfDecodedHeader(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	w.Header().Set("X-Gofastr-Invalidate", `["/kept-by-mistake", 5]`)
 	InvalidateScreens(w, "/orders")
@@ -55,6 +58,7 @@ func TestSweepCoreInvalidateScreensDropsAHalfDecodedHeader(t *testing.T) {
 }
 
 func TestSweepCoreThemedWrapsInTheOverrideClass(t *testing.T) {
+	t.Parallel()
 	ref := style.RegisterThemeOverride(theme.Default(theme.Overrides{Primary: "#123456", Dark: &theme.Overrides{}}))
 	got := string(Themed(ref, render.Text("x")))
 	if want := `<div class="` + ref.Class() + `">x</div>`; got != want {
@@ -63,6 +67,7 @@ func TestSweepCoreThemedWrapsInTheOverrideClass(t *testing.T) {
 }
 
 func TestSweepCoreStatusIconRefusesCSSBreakers(t *testing.T) {
+	t.Parallel()
 	for i, icon := range []string{`"`, `\`, "a\nb", "a\rb"} {
 		wantPanic(t, "status icon "+icon, func() {
 			RegisterStatusVariant("sweep-icon-"+string(rune('a'+i)), StatusVariantCSS{Color: "#000", Icon: icon})
@@ -71,12 +76,14 @@ func TestSweepCoreStatusIconRefusesCSSBreakers(t *testing.T) {
 }
 
 func TestSweepCoreButtonClassTokensDefaultToPrimary(t *testing.T) {
+	t.Parallel()
 	if got := buttonClassTokens("", ButtonSizeDefault); got != "fui-button fui-button--primary" {
 		t.Fatalf("buttonClassTokens(\"\") = %q, want the primary variant", got)
 	}
 }
 
 func TestSweepCoreComponentCSSGoesInsideHead(t *testing.T) {
+	t.Parallel()
 	button := Button(ButtonConfig{Label: "Save"})
 	doc := render.Join(render.Raw("<html><head></head><body>"), button, render.Raw("</body></html>"))
 	if out := string(WithComponentCSS(doc, style.DefaultTheme())); !strings.HasPrefix(out, "<html><head><style>") {
@@ -88,6 +95,7 @@ func TestSweepCoreComponentCSSGoesInsideHead(t *testing.T) {
 }
 
 func TestSweepCoreButtonVariantRuleIsAPlainClassRule(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(style.DefaultTheme())
 	if !regexp.MustCompile(`(?m)^\.fui-button--brand \{`).MatchString(css) {
 		t.Fatalf("the registered variant is not a plain .fui-button--brand rule:\n%s", css)
@@ -95,6 +103,7 @@ func TestSweepCoreButtonVariantRuleIsAPlainClassRule(t *testing.T) {
 }
 
 func TestSweepCoreExtraAttrsSerializeSorted(t *testing.T) {
+	t.Parallel()
 	for range 20 {
 		if got := serializeExtraAttrs(html.Attrs{"c": "3", "a": "1", "b": "2", "d": "4"}); got != ` a="1" b="2" c="3" d="4"` {
 			t.Fatalf("serializeExtraAttrs = %q, want keys in order", got)
@@ -103,6 +112,7 @@ func TestSweepCoreExtraAttrsSerializeSorted(t *testing.T) {
 }
 
 func TestSweepCoreVariantRegistrationNamesItsFault(t *testing.T) {
+	t.Parallel()
 	ok := VariantCSS{Props: []string{"color", "red"}}
 	for _, tc := range []struct {
 		name string
@@ -134,6 +144,7 @@ func TestSweepCoreVariantRegistrationNamesItsFault(t *testing.T) {
 }
 
 func TestSweepCoreStatusVariantRefusesConsumerModifierNames(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"interactive", "floating", "at-top-right", "at-bottom-left"} {
 		wantPanic(t, "status variant "+name, func() {
 			RegisterStatusVariant(name, StatusVariantCSS{Color: "#000"})
@@ -142,6 +153,7 @@ func TestSweepCoreStatusVariantRefusesConsumerModifierNames(t *testing.T) {
 }
 
 func TestSweepCoreVariantSnapshotIsSorted(t *testing.T) {
+	t.Parallel()
 	set := &variantSet{sheet: "ui-sweep"}
 	for _, n := range []string{"delta", "alpha", "charlie", "bravo", "echo"} {
 		set.register("RegisterButtonVariant", n, kindVariant, VariantCSS{Props: []string{"color", "red"}})

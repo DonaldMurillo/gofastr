@@ -11,6 +11,7 @@ import (
 // shell capped markdown in a contained main at 72ch from outside; the
 // cap is the component's own option now.
 func TestMarkdownMeasureCapsLineLength(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{Source: "Hello.", Measure: true}))
 	if !strings.Contains(h, "fui-markdown--measure") {
 		t.Errorf("Measure should mark the root:\n%s", h)
@@ -25,6 +26,7 @@ func TestMarkdownMeasureCapsLineLength(t *testing.T) {
 }
 
 func TestMarkdownRequiresSource(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Markdown without Source should panic")
@@ -34,6 +36,7 @@ func TestMarkdownRequiresSource(t *testing.T) {
 }
 
 func TestMarkdownRendersHeadingsAndParas(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{
 		Source: "# Title\n\nHello **world**.\n",
 	}))
@@ -49,6 +52,7 @@ func TestMarkdownRendersHeadingsAndParas(t *testing.T) {
 }
 
 func TestMarkdownCompactClass(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{
 		Source: "Hello.", Compact: true,
 	}))
@@ -58,6 +62,7 @@ func TestMarkdownCompactClass(t *testing.T) {
 }
 
 func TestMarkdownDataFuiComp(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{Source: "Hi"}))
 	if !strings.Contains(h, `data-cui-comp="ui-markdown"`) {
 		t.Errorf("Markdown should emit data-cui-comp marker:\n%s", h)
@@ -70,6 +75,7 @@ func TestMarkdownDataFuiComp(t *testing.T) {
 // on the CodeBlock.
 
 func TestMarkdownFenceOptionsReachTheCodeBlock(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{
 		Source: "```go title=\"main.go\" showLineNumbers\nfunc main() {}\n```\n",
 	}))
@@ -86,6 +92,7 @@ func TestMarkdownFenceOptionsReachTheCodeBlock(t *testing.T) {
 }
 
 func TestMarkdownPlainFenceUnaffected(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{Source: "```go\nfunc main() {}\n```\n"}))
 	if !strings.Contains(h, `class="tk-kw"`) {
 		t.Errorf("a plain fence should still highlight:\n%s", h)
@@ -96,6 +103,7 @@ func TestMarkdownPlainFenceUnaffected(t *testing.T) {
 }
 
 func TestMarkdownFenceScrollForwards(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{Source: "```go scroll\nx := 1\n```\n"}))
 	if !classTokenPresent(h, "fui-code-block--scroll") {
 		t.Errorf("scroll option should reach the block:\n%s", h)
@@ -103,6 +111,7 @@ func TestMarkdownFenceScrollForwards(t *testing.T) {
 }
 
 func TestMarkdownFenceHighlightForwards(t *testing.T) {
+	t.Parallel()
 	for _, meta := range []string{"highlight=2", "{2}"} {
 		h := string(Markdown(MarkdownConfig{Source: "```txt " + meta + "\nalpha\nbeta\n```\n"}))
 		if !strings.Contains(h, `class="fui-code-block__line fui-code-block__line--highlight">beta<`) {
@@ -117,6 +126,7 @@ func TestMarkdownFenceHighlightForwards(t *testing.T) {
 // The option turns on diff rendering; a fence whose LANGUAGE is diff is
 // still just a language (a highlighter may know it) and implies nothing.
 func TestMarkdownFenceDiffForwards(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{
 		Source: "```diff title=\"p.diff\" diff\n--- a/main.go\n+++ b/main.go\n ctx\n-old\n+new\n```\n",
 	}))
@@ -138,6 +148,7 @@ func TestMarkdownFenceDiffForwards(t *testing.T) {
 }
 
 func TestMarkdownFenceWordsForwards(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{Source: "```txt words=\"beta\"\nalpha beta\n```\n"}))
 	if !strings.Contains(h, `<mark class="fui-code-block__mark">beta</mark>`) {
 		t.Errorf("words option should mark matches:\n%s", h)
@@ -145,6 +156,7 @@ func TestMarkdownFenceWordsForwards(t *testing.T) {
 }
 
 func TestMarkdownFenceWrapForwards(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{Source: "```txt wrap\nalpha\n```\n"}))
 	if !classTokenPresent(h, "fui-code-block--wrap") {
 		t.Errorf("wrap option should reach the block:\n%s", h)
@@ -154,6 +166,7 @@ func TestMarkdownFenceWrapForwards(t *testing.T) {
 // Recognized options are consumed; the raw info string still rides on
 // the block root in data-meta so tooling (and tests) can see it.
 func TestMarkdownUnknownMetaKeptInDataMeta(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{Source: "```txt foo=bar title=\"t.txt\"\nx\n```\n"}))
 	if !strings.Contains(h, `data-meta="foo=bar title=&quot;t.txt&quot;"`) {
 		t.Errorf("unknown tokens must stay in data-meta:\n%s", h)
@@ -161,6 +174,7 @@ func TestMarkdownUnknownMetaKeptInDataMeta(t *testing.T) {
 }
 
 func TestParseFenceMeta(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in       string
 		filename string
@@ -214,6 +228,7 @@ func slicesEqual(a, b []string) bool {
 }
 
 func TestMarkdownExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Markdown(MarkdownConfig{Source: "hi", ID: "real", ExtraAttrs: map[string]string{
 		"data-test": "hook", "id": "evil", "Class": "evil",
 	}})
@@ -236,6 +251,7 @@ func TestMarkdownExtraAttrsCannotOverrideOwned(t *testing.T) {
 // that clips its content column (the docs page on phones) cut the
 // table's right edge off.
 func TestMarkdownTableScrollsInItsOwnBox(t *testing.T) {
+	t.Parallel()
 	h := string(Markdown(MarkdownConfig{Source: "| A | B |\n|---|---|\n| 1 | 2 |\n\n| C |\n|---|\n| 3 |\n"}))
 	if got := strings.Count(h, `<div class="fui-markdown__table" tabindex="0"><table>`); got != 2 {
 		t.Errorf("want each table wrapped in a focusable scroll box, got %d:\n%s", got, h)
@@ -253,6 +269,7 @@ func TestMarkdownTableScrollsInItsOwnBox(t *testing.T) {
 }
 
 func TestMarkdownTopLevelLowersEveryHeading(t *testing.T) {
+	t.Parallel()
 	src := "# One\n\n### Three\n\n###### Six\n\n`<h1>` stays"
 	got := string(Markdown(MarkdownConfig{Source: src, TopLevel: 2}))
 	for _, want := range []string{`<h2 id="one">One</h2>`, `<h4 id="three">Three</h4>`, `<h6 id="six">Six</h6>`, "&lt;h1&gt;"} {
@@ -266,6 +283,7 @@ func TestMarkdownTopLevelLowersEveryHeading(t *testing.T) {
 }
 
 func TestMarkdownInlineCodeWrapsInANarrowColumn(t *testing.T) {
+	t.Parallel()
 	css := markdownCSS(style.DefaultTheme())
 	_, rule, _ := strings.Cut(css, "[data-cui-comp=\"ui-markdown\"] code {")
 	rule, _, _ = strings.Cut(rule, "}")
@@ -275,6 +293,7 @@ func TestMarkdownInlineCodeWrapsInANarrowColumn(t *testing.T) {
 }
 
 func TestMarkdownTitleWithoutLanguage(t *testing.T) {
+	t.Parallel()
 	got := string(Markdown(MarkdownConfig{Source: "```title=\"release notes.txt\" showLineNumbers\nhello\n```"}))
 	if !strings.Contains(got, `release notes.txt`) || !strings.Contains(got, `fui-code-block--numbered`) || strings.Contains(got, `language-title`) {
 		t.Fatalf("option-only fence did not use the native code component: %s", got)

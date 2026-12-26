@@ -7,6 +7,7 @@ import (
 )
 
 func TestPresenceFanoutDocs(t *testing.T) {
+	t.Parallel()
 	page := serve(t, http.MethodGet, "/examples/presence")
 	if page.Code != http.StatusOK {
 		t.Fatalf("presence page status = %d", page.Code)

@@ -14,6 +14,7 @@ import (
 // focus, and Tab with focus outside it (the page body, background nav)
 // goes into the drawer instead of the page behind the scrim.
 func TestSSROpenDrawerTakesFocus(t *testing.T) {
+	t.Parallel()
 	body := PaneHost(PaneHostConfig{
 		Primary: render.Join(
 			render.Tag("a", map[string]string{"id": "bg-nav", "href": "#nav"}, render.Text("Background nav")),
@@ -63,6 +64,7 @@ func TestSSROpenDrawerTakesFocus(t *testing.T) {
 // leaves focus in the modal: the drawer opening behind it must not take
 // focus, the same deference the keys already give an open modal.
 func TestResizeKeepsModalFocus(t *testing.T) {
+	t.Parallel()
 	body := render.Join(
 		PaneHost(PaneHostConfig{
 			Primary: render.Text("The list"),

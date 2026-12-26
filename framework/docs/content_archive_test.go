@@ -29,10 +29,10 @@ func TestContentArchiveMatchesDisk(t *testing.T) {
 		}
 		got, err := fs.ReadFile(contentFS, "content/"+e.Name())
 		if err != nil {
-			t.Fatalf("contentFS missing %s: %v", e.Name(), err)
+			t.Fatalf("contentFS missing %s: %v (run `go generate ./framework/docs`)", e.Name(), err)
 		}
 		if !bytes.Equal(got, want) {
-			t.Errorf("content/%s differs from content.tar.gz (got %d B, want %d B)", e.Name(), len(got), len(want))
+			t.Errorf("content/%s differs from content.tar.gz (got %d B, want %d B); run `go generate ./framework/docs`", e.Name(), len(got), len(want))
 		}
 	}
 	arcEntries, err := fs.ReadDir(contentFS, "content")
@@ -41,7 +41,7 @@ func TestContentArchiveMatchesDisk(t *testing.T) {
 	}
 	for _, e := range arcEntries {
 		if !wantFiles[e.Name()] {
-			t.Errorf("content.tar.gz contains extra file content/%s not on disk", e.Name())
+			t.Errorf("content.tar.gz contains extra file content/%s not on disk; run `go generate ./framework/docs`", e.Name())
 		}
 	}
 }

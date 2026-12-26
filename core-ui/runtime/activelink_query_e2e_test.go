@@ -29,6 +29,7 @@ const activelinkQueryPage = `<!doctype html><html><head><title>activelink query<
 </body></html>`
 
 func TestActiveLinkIgnoresScreenQuery(t *testing.T) {
+	t.Parallel()
 	got := activelinkMarks(t, activelinkQueryPage, []string{"ask", "all", "open"},
 		[]string{"/ask?page=2", "/orders", "/orders?status=closed", "/orders?status=open", "/orders?status=open&page=2"})
 	want := map[string]string{
@@ -95,6 +96,7 @@ const activelinkSlashPage = `<!doctype html><html><head><title>activelink slash<
 </body></html>`
 
 func TestActiveLinkIgnoresTrailingSlash(t *testing.T) {
+	t.Parallel()
 	got := activelinkMarks(t, activelinkSlashPage, []string{"root", "about", "docs", "all", "open"},
 		[]string{"/about", "/about/", "/docs/", "/", "/about/team", "/orders", "/orders?status=open", "/orders/?status=open"})
 	want := map[string]string{
@@ -131,6 +133,7 @@ const activelinkPagedPage = `<!doctype html><html><head><title>activelink paged<
 </body></html>`
 
 func TestActiveLinkClearsAllTabOnPagedView(t *testing.T) {
+	t.Parallel()
 	srv := activelinkServer(t, activelinkPagedPage)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var atLoad, afterSwap string
@@ -169,6 +172,7 @@ const activelinkFragmentPage = `<!doctype html><html><head><title>activelink fra
 </body></html>`
 
 func TestActiveLinkIgnoresFragment(t *testing.T) {
+	t.Parallel()
 	got := activelinkMarks(t, activelinkFragmentPage, []string{"all", "open"},
 		[]string{"/orders", "/orders?status=open", "/orders?page=2"})
 	want := map[string]string{
@@ -197,6 +201,7 @@ const activelinkFragmentQueryPage = `<!doctype html><html><head><title>activelin
 </body></html>`
 
 func TestActiveLinkFragmentQuestionIsNoQuery(t *testing.T) {
+	t.Parallel()
 	got := activelinkMarks(t, activelinkFragmentQueryPage, []string{"details", "ask"},
 		[]string{"/orders?page=2", "/orders", "/ask"})
 	want := map[string]string{
@@ -228,6 +233,7 @@ const activelinkResolvePage = `<!doctype html><html><head><meta charset="utf-8">
 </body></html>`
 
 func TestActiveLinkResolvesHrefsLikeTheBrowser(t *testing.T) {
+	t.Parallel()
 	got := activelinkMarks(t, activelinkResolvePage, []string{"open", "all", "cafe", "here"},
 		[]string{"/orders?status=open", "/orders", "/search?q=caf%C3%A9", "/here"})
 	want := map[string]string{
@@ -262,6 +268,7 @@ const activelinkKeyPage = `<!doctype html><html><head><title>activelink key</tit
 </body></html>`
 
 func TestActiveLinkKeysTheParsedURL(t *testing.T) {
+	t.Parallel()
 	got := activelinkMarks(t, activelinkKeyPage, []string{"dbl", "open", "spaced"},
 		[]string{"/orders?page=2", "/orders?status=open", "/orders?status=open%20"})
 	want := map[string]string{

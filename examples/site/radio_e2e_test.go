@@ -14,6 +14,7 @@ import (
 )
 
 func TestSiteRadioCtoBAndPersistenceAcrossSPA(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("chromium e2e: -short")
 	}
@@ -121,6 +122,7 @@ func TestSiteRadioCtoBAndPersistenceAcrossSPA(t *testing.T) {
 }
 
 func TestSiteRadioStaticExportIncludesTracksAndBasePath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := newTestApp(t).ExportStatic(context.Background(), dir, "/gofastr"); err != nil {
 		t.Fatalf("ExportStatic: %v", err)

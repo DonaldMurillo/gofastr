@@ -64,6 +64,7 @@ func evalOnDocState(t *testing.T, expr string) string {
 // two lockers → unlock one keeps the viewport locked; unlock the last
 // releases it; unlocking a never-registered owner is a harmless no-op.
 func TestDocScrollLockRefcount(t *testing.T) {
+	t.Parallel()
 	got := evalOnDocState(t, `(() => {
 			const D = window.__gofastr.doc;
 			const ov = () => document.documentElement.style.overflow;
@@ -94,6 +95,7 @@ func TestDocScrollLockRefcount(t *testing.T) {
 //   - reattach() re-appends a created-but-detached singleton (the hook
 //     the SPA full-shell swap calls).
 func TestDocSingletonSemantics(t *testing.T) {
+	t.Parallel()
 	got := evalOnDocState(t, `(() => {
 			const D = window.__gofastr.doc;
 			const out = [];
@@ -134,6 +136,7 @@ func TestDocSingletonSemantics(t *testing.T) {
 // frozen MANIFEST still land (warn, don't break the page) but emit a
 // console.warn naming the offender; manifest names stay silent.
 func TestDocManifestGuardWarns(t *testing.T) {
+	t.Parallel()
 	got := evalOnDocState(t, `(() => {
 			const D = window.__gofastr.doc;
 			const warns = [];

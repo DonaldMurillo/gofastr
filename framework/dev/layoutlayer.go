@@ -13,6 +13,8 @@ import (
 // the page's layouts, slots, islands and widgets (Alt+Shift+L toggles it).
 const LayoutLayerScriptURL = "/__devlayout.js"
 
+//go:generate go run ../../internal/gzembed/cmd/packembed -out layoutlayer.js.gz layoutlayer.js
+
 //go:embed layoutlayer.js.gz
 var layoutLayerJSGZ []byte
 

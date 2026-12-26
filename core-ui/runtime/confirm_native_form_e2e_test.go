@@ -36,6 +36,7 @@ func confirmStubJS(answer bool) string {
 // assertion that matters: counting confirm calls alone would pass even if
 // the form submitted anyway.
 func TestConfirmNativeFormCancelBlocks(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <form id="f" method="post" action="/act">
@@ -73,6 +74,7 @@ func TestConfirmNativeFormCancelBlocks(t *testing.T) {
 // TestConfirmNativeFormAcceptSubmits: an accepted prompt lets the native
 // submit through, exactly once.
 func TestConfirmNativeFormAcceptSubmits(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <form id="f" method="post" action="/act">
@@ -136,6 +138,7 @@ func driveConfirmFixture(t *testing.T, accept bool, formBody string, routes map[
 // submitted anyway. The cases differ only in fixture, route and expected
 // hits; each case's comment records the break it exists to catch.
 func TestConfirmGating(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		gateWhy  string // tail of the prompted-message failure
@@ -239,6 +242,7 @@ func widgetPlainFormCatalog() string {
 // the widget-scoped submit listener; a declined prompt never reaches the
 // server.
 func TestConfirmWidgetPlainFormGated(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <script src="/__gofastr/runtime.js"></script></body></html>`, map[string]http.HandlerFunc{

@@ -16,6 +16,7 @@ import (
 )
 
 func TestE2E_TabsPanelsFollowSelection(t *testing.T) {
+	t.Parallel()
 	strip := Tabs(TabsProps{Name: "pf", Tabs: []Tab{
 		{Label: "General", Panel: render.Text("General panel")},
 		{Label: "Secrets", Panel: render.Text("Secrets panel")},
@@ -42,6 +43,7 @@ func TestE2E_TabsPanelsFollowSelection(t *testing.T) {
 }
 
 func TestE2E_TabsFoundPanelSelectsItsTab(t *testing.T) {
+	t.Parallel()
 	strip := Tabs(TabsProps{Name: "fs", Tabs: []Tab{
 		{Label: "General", Panel: render.Text("General panel")},
 		{Label: "Secrets", Panel: render.HTML(`<p id="needle">API key</p>`)},
@@ -82,6 +84,7 @@ func TestE2E_TabsFoundPanelSelectsItsTab(t *testing.T) {
 // panel's hidden. The module must adopt that panel, not hide it again,
 // and a vacated panel must come back from its stash.
 func TestE2E_TabsFragmentOnLoadSelectsItsTab(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, frag string
 		vacate     bool
@@ -124,6 +127,7 @@ func TestE2E_TabsFragmentOnLoadSelectsItsTab(t *testing.T) {
 // from assistive technology: the server paints no aria-hidden, the
 // module adds it to inactive panels once it runs.
 func TestTabsServerPaintsNoAriaHidden(t *testing.T) {
+	t.Parallel()
 	h := string(Tabs(TabsProps{Name: "na", Tabs: []Tab{
 		{Label: "One", Panel: render.Text("one")},
 		{Label: "Two", Panel: render.Text("two")},
@@ -139,6 +143,7 @@ func TestTabsServerPaintsNoAriaHidden(t *testing.T) {
 // browser revealed. The strip is inserted after load with data-active
 // already moved, the state an early click leaves.
 func TestE2E_TabsEarlyClickIsNotTakenForAReveal(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, string(tabsStrip("first", "A", "B")))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, tabsLoaded) {

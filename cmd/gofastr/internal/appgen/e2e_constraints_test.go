@@ -8,6 +8,7 @@ import (
 )
 
 func TestE2ESkipsUnfillableConstraints(t *testing.T) {
+	t.Parallel()
 	for _, field := range []framework.FieldDeclaration{
 		{Name: "value", Type: "int", Required: true, Min: new(float64(10))},
 		{Name: "value", Type: "float", Required: true, Max: new(float64(-1))},

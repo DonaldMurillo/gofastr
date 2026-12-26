@@ -15,6 +15,7 @@ import (
 // class when non-empty — if either drifts, a generated app's markup
 // changes with no diff in the generator's own tests.
 func TestAppSpecTypedBlockHelpersAreByteIdentical(t *testing.T) {
+	t.Parallel()
 	for _, class := range []string{"", "lead"} {
 		attrs := map[string]string(nil)
 		if class != "" {

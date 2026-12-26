@@ -30,6 +30,7 @@ func triggerMenu(cfg ui.MenuConfig) render.HTML {
 // the top level — an interactive element inside one is axe
 // nested-interactive, the violation this path exists to avoid.
 func TestMenuTriggerElementMarkup(t *testing.T) {
+	t.Parallel()
 	out := string(triggerMenu(ui.MenuConfig{ID: "um"}))
 	for _, want := range []string{
 		`<div class="fui-menu fui-menu--bottom-start" data-cui-comp="ui-menu">`,
@@ -61,6 +62,7 @@ func TestMenuTriggerElementMarkup(t *testing.T) {
 // role=presentation div, and the button's own tags bracket no summary
 // or details.
 func TestMenuTriggerElementNoNesting(t *testing.T) {
+	t.Parallel()
 	out := string(triggerMenu(ui.MenuConfig{ID: "um"}))
 	btnAt := strings.Index(out, `<button type="button" class="rounded-full">`)
 	endAt := strings.Index(out, `</button>`)
@@ -76,6 +78,7 @@ func TestMenuTriggerElementNoNesting(t *testing.T) {
 // the summary entirely; Label and TriggerHTML are inert beside it (the
 // precedence chain is Label < TriggerHTML < TriggerElement).
 func TestMenuTriggerElementOverridesLabelAndHTML(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		ID:             "um",
 		Label:          "Actions",
@@ -98,6 +101,7 @@ func TestMenuTriggerElementOverridesLabelAndHTML(t *testing.T) {
 // other interpolated value — a quote in the id cannot break out of the
 // attribute.
 func TestMenuTriggerIDEscaped(t *testing.T) {
+	t.Parallel()
 	out := string(triggerMenu(ui.MenuConfig{ID: `it's "x"`}))
 	for _, want := range []string{
 		`data-hui-menu-trigger="it&#39;s &quot;x&quot;"`,
@@ -122,6 +126,7 @@ func TestMenuTriggerIDEscaped(t *testing.T) {
 // identical menus remain a caller bug (duplicate accessible names),
 // documented on MenuConfig.TriggerElement.
 func TestMenuTriggerAutoIDIncludesTrigger(t *testing.T) {
+	t.Parallel()
 	items := []ui.MenuItem{{Label: "x"}}
 	a := string(ui.Menu(ui.MenuConfig{TriggerElement: render.HTML(`<button type="button" class="a">A</button>`), Items: items}))
 	b := string(ui.Menu(ui.MenuConfig{TriggerElement: render.HTML(`<button type="button" class="b">B</button>`), Items: items}))
@@ -161,6 +166,7 @@ func menuTriggerID(t *testing.T, out string) string {
 // path's root div (the summary path's root is the details; the
 // ownership contract — class, id, data-cui-* dropped — is the same).
 func TestMenuTriggerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	out := string(triggerMenu(ui.MenuConfig{
 		ID:         "um",
 		ExtraAttrs: map[string]string{"data-test": "hook", "data-hui-menu": "smuggled", "id": "smuggled"},
@@ -181,6 +187,7 @@ func TestMenuTriggerExtraAttrsOnRoot(t *testing.T) {
 // button, an href row, and a radio submenu exercising the nested
 // details id chain.
 func TestMenuTriggerGoldenBytes(t *testing.T) {
+	t.Parallel()
 	got := string(ui.Menu(ui.MenuConfig{
 		ID:             "um",
 		TriggerElement: render.HTML(`<button type="button" class="rounded-full">Open user menu</button>`),

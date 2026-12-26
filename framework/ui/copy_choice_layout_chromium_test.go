@@ -14,6 +14,7 @@ import (
 // button, so in a row it only just missed it jumped up a line on a phone
 // and back again 1.2 seconds later.
 func TestCopyButtonKeepsItsWidthWhenCopied(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -85,6 +86,7 @@ func TestCopyButtonKeepsItsWidthWhenCopied(t *testing.T) {
 // A standalone choice's error sat under the box, 14px below the label,
 // while its siblings' hints sat under their labels.
 func TestChoiceMessageSitsUnderItsLabel(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -124,6 +126,7 @@ func TestChoiceMessageSitsUnderItsLabel(t *testing.T) {
 // The room a standalone errored choice makes above itself would push
 // that one option out of line with the rest.
 func TestGroupErrorKeepsItsLastOptionInLine(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

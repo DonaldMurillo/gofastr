@@ -12,6 +12,7 @@ import (
 )
 
 func TestRepeaterSkipsHiddenFocus(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		blocked  render.HTML
@@ -30,10 +31,12 @@ func TestRepeaterSkipsHiddenFocus(t *testing.T) {
 }
 
 func TestRepeaterLastRemovalFocusesPreviousRow(t *testing.T) {
+	t.Parallel()
 	testRepeaterFocus(t, "", false, true)
 }
 
 func TestRepeaterCanFocusTransparentControl(t *testing.T) {
+	t.Parallel()
 	ctx := testRepeaterFocus(t, render.Tag("input", map[string]string{"data-focus-opacity": "", "data-focus-target": ""}), false, false)
 	var transparent bool
 	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.activeElement.hasAttribute('data-focus-opacity') && getComputedStyle(document.activeElement).opacity === '0'`, &transparent)); err != nil {

@@ -18,6 +18,7 @@ import (
 // error state: data-cui-loadstate="error" and the runtime's phrase in
 // place of the loading content, which otherwise stayed for good.
 func TestPartFailureRetriesThenErrors(t *testing.T) {
+	t.Parallel()
 	const msg = "This section could not load."
 	for _, tc := range []partFailureCase{
 		{"retry lands", 1, false, "PART-A-ASIDE", ""},

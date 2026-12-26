@@ -62,6 +62,7 @@ func everyHeadlessStringField(t *testing.T, w *headless.Strings, fn func(name, v
 // TestStringsForMapsEveryField is the reflection gate: the table and
 // the struct are the same set of names.
 func TestStringsForMapsEveryField(t *testing.T) {
+	t.Parallel()
 	typ := reflect.TypeFor[headless.Strings]()
 	fields := map[string]bool{}
 	for i := range typ.NumField() {
@@ -92,6 +93,7 @@ func TestStringsForMapsEveryField(t *testing.T) {
 // TestStringsForNoTranslatorIsHeadlessEnglish: with no translator (or a
 // nil ctx) every field is headless's own English default, field by field.
 func TestStringsForNoTranslatorIsHeadlessEnglish(t *testing.T) {
+	t.Parallel()
 	want := headless.DefaultStrings()
 	for name, ctx := range map[string]context.Context{"background": context.Background(), "nil": nil} {
 		t.Run(name, func(t *testing.T) {
@@ -115,6 +117,7 @@ func TestStringsForNoTranslatorIsHeadlessEnglish(t *testing.T) {
 // so a field's {{name}} placeholders ride along and the pass-through
 // (nothing filled by the bridge) is asserted on the same fields.
 func TestStringsForTranslatesEveryField(t *testing.T) {
+	t.Parallel()
 	entries := map[i18n.Phrase]string{}
 	for _, key := range stringsKeys {
 		entries[key] = "fr·" + key.English()
@@ -135,6 +138,7 @@ func TestStringsForTranslatesEveryField(t *testing.T) {
 // misses English — which is what makes shipping a partial catalog
 // safe (headless's own Resolve semantics, unchanged by the bridge).
 func TestStringsForPartialCatalogKeepsEnglishForMisses(t *testing.T) {
+	t.Parallel()
 	got := StringsFor(stringsCtx(map[i18n.Phrase]string{
 		i18nui.PaginationNext: "Suivant",
 		i18nui.ToneInfo:       "Renseignements",
@@ -159,6 +163,7 @@ func TestStringsForPartialCatalogKeepsEnglishForMisses(t *testing.T) {
 // English differs, so two fields sharing a default would let a swap
 // through every gate. This holds the precondition.
 func TestStringsForDefaultsArePairwiseDistinct(t *testing.T) {
+	t.Parallel()
 	seen := map[string]string{}
 	everyHeadlessStringField(t, headless.DefaultStrings(), func(name, val string) {
 		if other, dup := seen[val]; dup {
@@ -173,6 +178,7 @@ func TestStringsForDefaultsArePairwiseDistinct(t *testing.T) {
 // English, because the result lands in accessible names. Moving a
 // placeholder, or a percent sign in prose, is a correct translation.
 func TestStringsForRefusesPlaceholderDrift(t *testing.T) {
+	t.Parallel()
 	got := StringsFor(stringsCtx(map[i18n.Phrase]string{
 		i18nui.DismissTitled:     "Fermer",                         // dropped {{title}}
 		i18nui.TagRemoveLabelled: "Retirer {label}",                // single braces

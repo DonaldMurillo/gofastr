@@ -54,6 +54,7 @@ func TestGeneratedListMountsNoSecondRoute(t *testing.T) {
 // an auth-only list each register with their policy, and no island
 // expression exists to carry a weaker copy of it.
 func TestGeneratedListReadsThroughScreenGate(t *testing.T) {
+	t.Parallel()
 	crud := generatedPostsCrudFile(t)
 	if !strings.Contains(crud, `WithPolicy(authPolicy("/login", "admin"))`) {
 		t.Errorf("the admin-gated screen must register its policy:\n%s", crud)
@@ -72,6 +73,7 @@ func TestGeneratedListReadsThroughScreenGate(t *testing.T) {
 // screen's render call carries its own Columns chain, and nothing is shared
 // that a sort click on one could rewrite under the other.
 func TestGeneratedListsKeepPerScreenRefinements(t *testing.T) {
+	t.Parallel()
 	crud := generatedPostsCrudFile(t)
 	if !strings.Contains(crud, `appUI.List("posts").Columns("title")`) {
 		t.Errorf("the posts screen must render its own columns:\n%s", crud)
@@ -85,6 +87,7 @@ func TestGeneratedListsKeepPerScreenRefinements(t *testing.T) {
 // policy at all, and an anonymous visitor's sort click is just another GET
 // of a page they can already read.
 func TestGeneratedPublicListNeedsNoPolicy(t *testing.T) {
+	t.Parallel()
 	files := mustRenderAppSpecFiles(t, postsListAppSpec(t))
 	crud := fileContent(files, "screen_posts_crud.go")
 	if !strings.Contains(crud, `site.Register("/posts", &PostsScreen{`) {
@@ -179,6 +182,7 @@ screens:
 // live on the ecommerce example, where every Categories and Reviews row
 // linked to a page that did not exist.
 func TestGeneratedListWithoutRecordScreenDrawsNoLinks(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
 	clitest.WriteTestFile(t, path, `app:
@@ -257,6 +261,7 @@ screens:
 // generator need not choose between a working New and rows that link
 // to a 404.
 func TestGeneratedWritableListWithoutRecordScreen(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
 	clitest.WriteTestFile(t, path, `app:

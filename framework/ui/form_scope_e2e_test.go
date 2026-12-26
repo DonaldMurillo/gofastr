@@ -13,6 +13,7 @@ import (
 )
 
 func TestFieldInstancesKeepOwnLabels(t *testing.T) {
+	t.Parallel()
 	fields := map[string]func(context.Context) render.HTML{
 		"text": func(ctx context.Context) render.HTML {
 			return ui.TextField(ui.TextFieldConfig{Ctx: ctx, Name: "shared", Label: "Text", Help: "Hint", Error: "Error"})
@@ -57,6 +58,7 @@ func TestFieldInstancesKeepOwnLabels(t *testing.T) {
 }
 
 func TestFormRepeatersHaveScopedIDs(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	config := ui.FormRepeaterConfig{Name: "rows", Ctx: ctx}
 	server := menuTriggerAxeServer(t, string(ui.FormRepeater(config))+string(ui.FormRepeater(config)))
@@ -76,6 +78,7 @@ func TestFormRepeatersHaveScopedIDs(t *testing.T) {
 }
 
 func TestFieldIDFamiliesStayReserved(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	body := ui.TextField(ui.TextFieldConfig{Ctx: ctx, ID: "shared", Name: "first", Label: "First", Help: "Hint", Error: "Error"}) +
 		ui.NumberField(ui.NumberFieldConfig{Ctx: ctx, Name: "shared", Label: "Second", Help: "Hint", Error: "Error"}) +

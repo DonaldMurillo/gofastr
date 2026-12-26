@@ -44,6 +44,7 @@ func saveShot(t *testing.T, name string, buf []byte) string {
 // (1) Empty state on host renders the current framework floating panel and
 // its server-rendered quick-start tray.
 func TestVisual_HostEmptyState(t *testing.T) {
+	t.Parallel()
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -125,6 +126,7 @@ func TestVisual_StatusFeedbackDuringTurn(t *testing.T) {
 // (3) After SSE delivers a world_edit, the system row is visibly stacked
 // in the chat log alongside the user message.
 func TestVisual_WorldEditSystemRow(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -177,6 +179,7 @@ func TestVisual_WorldEditSystemRow(t *testing.T) {
 
 // (4) Multiple rapid edits stack as a visible feed of system rows.
 func TestVisual_RapidEditsAccumulate(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -234,6 +237,7 @@ func TestVisual_RapidEditsAccumulate(t *testing.T) {
 // document reload.
 // This is the "live build" claim.
 func TestVisual_LivePageHotReload(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -318,6 +322,7 @@ func TestVisual_LivePageHotReload(t *testing.T) {
 // (6) Verify the widget chrome itself rendered (translucent panel,
 // FAB hidden when open, gradient background).
 func TestVisual_PanelChromeStyling(t *testing.T) {
+	t.Parallel()
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -361,6 +366,7 @@ func waitForPanelPoll(t *testing.T, ctx context.Context) {
 // not a blank document: the SSE-triggered SPA refresh extracts <main> from the
 // fallback response, so host.html must carry one.
 func TestVisual_DeletePageShowsFallback(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 

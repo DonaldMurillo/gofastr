@@ -16,6 +16,7 @@ import (
 // stateful-only move cleared the held entry first: /rail-b's 310 landed
 // in /rail-a's record and the commit restored it.
 func TestStatefulBackKeepsThePendingRail(t *testing.T) {
+	t.Parallel()
 	for _, envelope := range []bool{false, true} {
 		name := "plain navigator"
 		if envelope {

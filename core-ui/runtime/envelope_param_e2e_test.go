@@ -27,6 +27,7 @@ type addressAside struct{}
 func (*addressAside) Render() render.HTML { return render.Text("READY-ASIDE") }
 
 func TestDeferredParamUsesServerAddress(t *testing.T) {
+	t.Parallel()
 	for _, param := range []string{"{project}", ":project"} {
 		t.Run(param, func(t *testing.T) {
 			server, parts := addressServer(t, param)

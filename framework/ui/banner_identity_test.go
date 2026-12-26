@@ -10,6 +10,7 @@ import (
 )
 
 func TestBannersRenderTheirID(t *testing.T) {
+	t.Parallel()
 	if h := string(Banner(BannerConfig{Title: "T", ID: "promo"})); !strings.Contains(h, ` id="promo"`) {
 		t.Errorf("Banner ID is not the root's id:\n%s", h)
 	}
@@ -34,6 +35,7 @@ func tooltipID(t *testing.T, h render.HTML) string {
 }
 
 func TestTooltipsGetDistinctIDs(t *testing.T) {
+	t.Parallel()
 	page := render.WithIDScope(context.Background())
 	trigger := render.HTML(`<button>?</button>`)
 	a := tooltipID(t, Tooltip(TooltipConfig{Text: "Need help?", Ctx: page}, trigger))

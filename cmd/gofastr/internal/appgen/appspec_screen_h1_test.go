@@ -40,6 +40,7 @@ screens:
 // page-has-heading-one. A screen nothing draws an <h1> on opens with a
 // page header of its title; one that draws its own keeps it alone.
 func TestScreenWithNoH1GetsPageHeader(t *testing.T) {
+	t.Parallel()
 	const header = "ui.PageHeader(ui.PageHeaderConfig{Title: "
 	for _, tc := range []struct {
 		name, body string
@@ -111,6 +112,7 @@ func TestScreenWithNoH1GetsPageHeader(t *testing.T) {
 // An entity list's title drops to <h2> under an earlier <h1>. A node
 // heading set to level 3 is not one, so the list keeps its <h1>.
 func TestListAfterH3KeepsH1(t *testing.T) {
+	t.Parallel()
 	files := loadH1Spec(t, `  - name: tickets
     route: /tickets
     body:

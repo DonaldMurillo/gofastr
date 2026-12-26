@@ -43,8 +43,22 @@ var errNotAllowed = &desktop.Error{
 	Message: "notifications are not allowed for this app: the bundle is unsigned or the user declined them in System Settings",
 }
 
+var errPermissionUnanswered = errNotifyInternal("notification authorization timed out")
+
 func errNotifyInternal(message string) error {
 	return &desktop.Error{Code: desktop.CodeInternal, Message: message}
+}
+
+// waitForPerson lets a wait last until ctx ends or the person had modalTimeout to answer macOS.
+func waitForPerson(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeoutCause(ctx, modalTimeout, errPermissionUnanswered)
+}
+
+func waitEnded(ctx context.Context) error {
+	if cause := context.Cause(ctx); cause == errPermissionUnanswered {
+		return cause
+	}
+	return desktop.ErrCancelled
 }
 
 func appIsBundled() bool {
@@ -85,15 +99,35 @@ func (s *darwinShell) Show(ctx context.Context, n desktop.Notification) error {
 		return errNotifyInternal(desktop.InternalErrorMsg)
 	}
 
-	s.notifyMu.Lock()
-	defer s.notifyMu.Unlock()
+	ctx, stop := waitForPerson(ctx)
+	defer stop()
+	if err := s.takeNotifyTurn(ctx); err != nil {
+		return err
+	}
+	defer s.endNotifyTurn()
 	s.makeNotifyBlocks()
-	granted, err := s.authorizeNotifications(center)
+	granted, err := s.authorizeNotifications(ctx, func() error {
+		return s.onMain(func() {
+			objc.Send(center, objc.Sel("requestAuthorizationWithOptions:completionHandler:"), unAuthOptions, s.authBlock)
+		})
+	})
 	if err != nil || !granted {
 		return err
 	}
 	return s.addNotification(center, n)
 }
+
+// takeNotifyTurn waits behind a notification whose permission question is still open.
+func (s *darwinShell) takeNotifyTurn(ctx context.Context) error {
+	select {
+	case s.notifyTurn <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return waitEnded(ctx)
+	}
+}
+
+func (s *darwinShell) endNotifyTurn() { <-s.notifyTurn }
 
 func (s *darwinShell) makeNotifyBlocks() {
 	s.notifyOnce.Do(func() {
@@ -124,17 +158,15 @@ func (s *darwinShell) makeNotifyBlocks() {
 	}
 }
 
-func (s *darwinShell) authorizeNotifications(center objc.ID) (granted bool, err error) {
-	if err := s.onMain(func() {
-		objc.Send(center, objc.Sel("requestAuthorizationWithOptions:completionHandler:"), unAuthOptions, s.authBlock)
-	}); err != nil {
+func (s *darwinShell) authorizeNotifications(ctx context.Context, ask func() error) (granted bool, err error) {
+	if err := ask(); err != nil {
 		return false, errNotifyInternal(desktop.InternalErrorMsg)
 	}
 	select {
 	case auth := <-s.authRes:
 		return auth.granted, s.notifyError(auth, "desktop: notification authorization failed")
-	case <-time.After(notifTimeout):
-		return false, errNotifyInternal("notification authorization timed out")
+	case <-ctx.Done():
+		return false, waitEnded(ctx)
 	}
 }
 

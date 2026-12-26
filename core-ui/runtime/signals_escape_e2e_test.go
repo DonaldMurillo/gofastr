@@ -18,6 +18,7 @@ import (
 // sse.js already escapes its island name; signals.js was the holdout.
 // The fix runs the name through CSS.escape, the same shape sse.js:76 uses.
 func TestSetSignal_EscapesSpecialCharName(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

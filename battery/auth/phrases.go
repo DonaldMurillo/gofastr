@@ -91,6 +91,7 @@ var (
 	reasonPasskeyAlreadyRegistered       = i18n.Define("auth.passkey_already_registered", "passkey already registered")
 	reasonPasskeyConflict                = i18n.Define("auth.passkey_conflict", "passkey used concurrently; retry")
 	reasonPasskeyDeleteFailed            = i18n.Define("auth.passkey_delete_failed", "passkey delete failed")
+	reasonPasskeyLast                    = i18n.Define("auth.passkey_last", "this account needs a passkey; add another before removing this one")
 	reasonPasskeyLimit                   = i18n.Define("auth.passkey_limit", "passkey limit reached; remove one first")
 	reasonPasskeyLookupFailed            = i18n.Define("auth.passkey_lookup_failed", "passkey lookup failed")
 	reasonPasskeyNotFound                = i18n.Define("auth.passkey_not_found", "passkey not found")

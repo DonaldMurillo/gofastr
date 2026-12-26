@@ -5,6 +5,7 @@ import (
 )
 
 func TestLowerFirst(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ in, want string }{
 		{"", ""},
 		{"A", "a"},

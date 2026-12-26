@@ -13,6 +13,7 @@ import (
 // core-ui/check's keyguard lint, the combobox's e2988bd2 fix applied to
 // the tag field).
 func TestE2E_TagInputSafariCompositionEnterDoesNotCommit(t *testing.T) {
+	t.Parallel()
 	body := TagInput(TagInputProps{Name: "tags", Label: "Tags", Values: []string{"go"}}, nil)
 	b := startBehaviorServer(t, string(body))
 	ctx := behaviorPage(t, b)

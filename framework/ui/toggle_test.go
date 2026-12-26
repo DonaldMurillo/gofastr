@@ -9,18 +9,21 @@ import (
 )
 
 func TestCheckboxRequiresName(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	Checkbox(ToggleConfig{Label: "x"})
 	t.Fatal("expected panic with empty Name")
 }
 
 func TestCheckboxRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	Checkbox(ToggleConfig{Name: "n"})
 	t.Fatal("expected panic with empty Label")
 }
 
 func TestCheckboxRendersWrappedLabel(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{Name: "notify", Label: "Email me"})
 	for _, want := range []string{
 		`data-cui-comp="ui-toggle"`,
@@ -43,6 +46,7 @@ func TestCheckboxRendersWrappedLabel(t *testing.T) {
 // around it already shows (a table's select column). The form attribute
 // rides through, so the control can belong to a form outside its cell.
 func TestCheckboxLabelHidden(t *testing.T) {
+	t.Parallel()
 	h := string(Checkbox(ToggleConfig{
 		Name: "ids", Value: "r1", ID: "sel-r1", Label: "Select INV-1", LabelHidden: true,
 		ExtraAttrs: map[string]string{"form": "bulk"},
@@ -59,12 +63,14 @@ func TestCheckboxLabelHidden(t *testing.T) {
 }
 
 func TestCheckboxCheckedAndDisabled(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{Name: "n", Label: "x", Checked: true, Disabled: true})
 	mustContain(t, h, "checked")
 	mustContain(t, h, "disabled")
 }
 
 func TestCheckboxErrorWiresAriaAndAlertOutsideTheRun(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{Name: "n", Label: "x", Error: "Must agree"})
 	mustContain(t, h, `aria-invalid="true"`)
 	mustContain(t, h, `aria-describedby="n-error"`)
@@ -80,6 +86,7 @@ func TestCheckboxErrorWiresAriaAndAlertOutsideTheRun(t *testing.T) {
 }
 
 func TestCheckboxHelpRidesTheRunAsTheHintPart(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{Name: "n", Label: "x", Help: "Optional"})
 	mustContain(t, h, "Optional")
 	mustContain(t, h, "fui-choice__hint")
@@ -92,6 +99,7 @@ func TestCheckboxHelpRidesTheRunAsTheHintPart(t *testing.T) {
 }
 
 func TestChoiceHintAlignsFlushWithLabelText(t *testing.T) {
+	t.Parallel()
 	css := toggleCSS(style.Theme{})
 	hintRule := css[strings.Index(css, ".fui-choice__hint {"):]
 	hintRule = hintRule[:strings.Index(hintRule, "}")+1]
@@ -104,6 +112,7 @@ func TestChoiceHintAlignsFlushWithLabelText(t *testing.T) {
 }
 
 func TestCheckedChoiceInvalidBeatsCheckedSpecificity(t *testing.T) {
+	t.Parallel()
 	css := toggleCSS(style.Theme{})
 	for _, want := range []string{
 		`.fui-choice--checkbox .fui-choice__input:is(:user-invalid, [aria-invalid="true"])`,
@@ -116,6 +125,7 @@ func TestCheckedChoiceInvalidBeatsCheckedSpecificity(t *testing.T) {
 }
 
 func TestSwitchScalesUpOnTouchAndNarrowViewports(t *testing.T) {
+	t.Parallel()
 	css := toggleCSS(style.Theme{})
 	if !strings.Contains(css, "--ui-switch-track-width-touch") || !strings.Contains(css, "circle closest-side") {
 		t.Fatalf("toggleCSS must scale switch track and thumb proportionally on touch/narrow screens:\n%s", css)
@@ -127,12 +137,14 @@ func TestSwitchScalesUpOnTouchAndNarrowViewports(t *testing.T) {
 }
 
 func TestRadioRequiresValue(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	Radio(ToggleConfig{Name: "n", Label: "x"})
 	t.Fatal("expected panic without Value")
 }
 
 func TestRadioEmitsCorrectTypeAndDerivedID(t *testing.T) {
+	t.Parallel()
 	h := Radio(ToggleConfig{Name: "color", Value: "red", Label: "Red"})
 	mustContain(t, h, `type="radio"`)
 	mustContain(t, h, `value="red"`)
@@ -143,6 +155,7 @@ func TestRadioEmitsCorrectTypeAndDerivedID(t *testing.T) {
 }
 
 func TestSwitchRendersSwitchSemantics(t *testing.T) {
+	t.Parallel()
 	h := Switch(ToggleConfig{Name: "wifi", Label: "Wi-Fi"})
 	mustContain(t, h, `type="checkbox"`)
 	mustContain(t, h, `role="switch"`)
@@ -153,6 +166,7 @@ func TestSwitchRendersSwitchSemantics(t *testing.T) {
 }
 
 func TestSwitchMessageWiresDescribedBy(t *testing.T) {
+	t.Parallel()
 	h := Switch(ToggleConfig{Name: "wifi", Label: "Wi-Fi", Help: "Turns off at 2am"})
 	mustContain(t, h, `aria-describedby="wifi-hint"`)
 	mustContain(t, h, `id="wifi-hint"`)
@@ -167,6 +181,7 @@ func TestSwitchMessageWiresDescribedBy(t *testing.T) {
 }
 
 func TestToggleCustomIDOverridesName(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{Name: "n", Label: "x", ID: "custom"})
 	mustContain(t, h, `id="custom"`)
 	if strings.Contains(string(h), `id="n"`) {
@@ -175,6 +190,7 @@ func TestToggleCustomIDOverridesName(t *testing.T) {
 }
 
 func TestToggleRequiredAttribute(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{Name: "n", Label: "x", Required: true})
 	mustContain(t, h, "required")
 }
@@ -184,6 +200,7 @@ func TestToggleRequiredAttribute(t *testing.T) {
 // paths. The message path is covered too: the switch wraps in the
 // errored-run shell there, and the class must survive the wrap.
 func TestToggleCustomClassReachesTheRootOfAllThree(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		html string
@@ -214,6 +231,7 @@ func TestToggleCustomClassReachesTheRootOfAllThree(t *testing.T) {
 // reader looks for, on the legend. A group with only the rule looks
 // optional; one with only the cue lies.
 func TestRequiredGroupMarksTheLegendAndTheLeaves(t *testing.T) {
+	t.Parallel()
 	h := string(RadioGroup(RadioGroupConfig{
 		Name: "plan", Legend: "Plan", Required: true,
 		Options: []RadioGroupOption{{Value: "a", Label: "A"}, {Value: "b", Label: "B"}},
@@ -240,6 +258,7 @@ func TestRequiredGroupMarksTheLegendAndTheLeaves(t *testing.T) {
 }
 
 func TestRadioGroupStructure(t *testing.T) {
+	t.Parallel()
 	h := string(RadioGroup(RadioGroupConfig{
 		Name:    "freq",
 		Legend:  "Notification frequency",
@@ -264,6 +283,7 @@ func TestRadioGroupStructure(t *testing.T) {
 // The group's error belongs on the group — never on each leaf — and
 // the fieldset's described-by names it.
 func TestGroupErrorBelongsOnTheGroup(t *testing.T) {
+	t.Parallel()
 	h := string(RadioGroup(RadioGroupConfig{
 		Name: "plan", Legend: "Plan", Error: "Pick one",
 		Options: []RadioGroupOption{{Value: "a", Label: "A"}},
@@ -284,6 +304,7 @@ func TestGroupErrorBelongsOnTheGroup(t *testing.T) {
 }
 
 func TestGroupHelpWiresDescribedBy(t *testing.T) {
+	t.Parallel()
 	h := RadioGroup(RadioGroupConfig{
 		Name: "plan", Legend: "Plan", Help: "You can change this later",
 		Options: []RadioGroupOption{{Value: "a", Label: "A"}},
@@ -294,6 +315,7 @@ func TestGroupHelpWiresDescribedBy(t *testing.T) {
 }
 
 func TestToggleCSSStylesTheFamily(t *testing.T) {
+	t.Parallel()
 	css := toggleCSS(style.Theme{})
 	for _, want := range []string{
 		".fui-choice", ".fui-choice--checkbox", ".fui-choice--radio",
@@ -306,6 +328,7 @@ func TestToggleCSSStylesTheFamily(t *testing.T) {
 }
 
 func TestToggleExtraAttrsLandOnTheInput(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{
 		Name: "n", Label: "x",
 		ExtraAttrs: map[string]string{"data-test": "hook", "for": "evil"},
@@ -325,6 +348,7 @@ func TestToggleExtraAttrsLandOnTheInput(t *testing.T) {
 }
 
 func TestRadioGroupExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := RadioGroup(RadioGroupConfig{
 		Name:       "plan",
 		Legend:     "Plan",
@@ -335,6 +359,7 @@ func TestRadioGroupExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestCheckboxGroupExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := CheckboxGroup(CheckboxGroupConfig{
 		Name:       "feats",
 		Legend:     "Features",
@@ -350,6 +375,7 @@ func TestCheckboxGroupExtraAttrsOnRoot(t *testing.T) {
 // each other and every checked box drew a crossed mark (caught in a
 // desktop-window capture, then in plain Chrome).
 func TestCheckboxCheckUsesCornerGradients(t *testing.T) {
+	t.Parallel()
 	css := toggleCSS(style.Theme{})
 	i := strings.Index(css, ".fui-choice--checkbox .fui-choice__input:checked {")
 	if i < 0 {
@@ -367,6 +393,7 @@ func TestCheckboxCheckUsesCornerGradients(t *testing.T) {
 }
 
 func TestSwitchStylesLiveFieldError(t *testing.T) {
+	t.Parallel()
 	css := toggleCSS(style.Theme{})
 	if !strings.Contains(css, ".fui-switch + [data-hui-field-error]") {
 		t.Errorf("toggleCSS missing .fui-switch + [data-hui-field-error] for live RPC form errors:\n%s", css)

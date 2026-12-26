@@ -9,6 +9,7 @@ import (
 )
 
 func TestPasswordInputRequiresName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("PasswordInput without Name should panic")
@@ -18,6 +19,7 @@ func TestPasswordInputRequiresName(t *testing.T) {
 }
 
 func TestPasswordInputRequiresID(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("PasswordInput without ID (and without a Field carrying one) should panic")
@@ -27,6 +29,7 @@ func TestPasswordInputRequiresID(t *testing.T) {
 }
 
 func TestPasswordInputEmitsTypePassword(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{Name: "secret", ID: "secret"}))
 	if !strings.Contains(h, `type="password"`) {
 		t.Errorf("expected type=password:\n%s", h)
@@ -46,6 +49,7 @@ func TestPasswordInputEmitsTypePassword(t *testing.T) {
 // Hide password so both sighted and screen-reader users get the next
 // action cleanly. The retired passwordinput.js module bound none of these.
 func TestPasswordInputEmitsTheHeadlessRevealHooks(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw"}))
 	for _, want := range []string{
 		`type="button"`,
@@ -67,6 +71,7 @@ func TestPasswordInputEmitsTheHeadlessRevealHooks(t *testing.T) {
 }
 
 func TestPasswordInputPlaceholder(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{
 		Name: "pw", ID: "pw", Placeholder: "Enter password",
 	}))
@@ -76,6 +81,7 @@ func TestPasswordInputPlaceholder(t *testing.T) {
 }
 
 func TestPasswordInputAutocomplete(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{
 		Name: "pw", ID: "pw", Autocomplete: "new-password",
 	}))
@@ -89,6 +95,7 @@ func TestPasswordInputAutocomplete(t *testing.T) {
 // the input — driven by the field's wiring, never by a config Error:
 // the affix shell is a control and renders no message of its own.
 func TestPasswordInputInvalidMarksTheShell(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{
 		Name: "pw", ID: "pw",
 		Field: headless.FieldControl{ID: "pw", Invalid: true},
@@ -102,6 +109,7 @@ func TestPasswordInputInvalidMarksTheShell(t *testing.T) {
 }
 
 func TestPasswordInputAttrsCannotOverrideType(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{
 		Name: "pw", ID: "pw",
 		ExtraAttrs: map[string]string{"type": "text"},
@@ -115,6 +123,7 @@ func TestPasswordInputAttrsCannotOverrideType(t *testing.T) {
 }
 
 func TestPasswordInputAttrsCannotOverrideName(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{
 		Name: "pw", ID: "pw",
 		ExtraAttrs: map[string]string{"name": "evil"},
@@ -125,6 +134,7 @@ func TestPasswordInputAttrsCannotOverrideName(t *testing.T) {
 }
 
 func TestPasswordInputAttrsCannotOverrideID(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{
 		Name: "pw", ID: "pw",
 		ExtraAttrs: map[string]string{"id": "evil"},
@@ -140,6 +150,7 @@ func TestPasswordInputAttrsCannotOverrideID(t *testing.T) {
 // cannot be forged: a data-hui-* or data-cui-* key is dropped on the
 // way in.
 func TestPasswordInputExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{
 		Name: "pw", ID: "pw",
 		ExtraAttrs: map[string]string{
@@ -166,6 +177,7 @@ func TestPasswordInputExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestPasswordInputCarriesTheFieldsWiring(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{
 		Name: "pw", ID: "ignored",
 		Field: headless.FieldControl{
@@ -189,6 +201,7 @@ func TestPasswordInputCarriesTheFieldsWiring(t *testing.T) {
 }
 
 func TestPasswordInputDisabled(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{
 		Name: "pw", ID: "pw", Disabled: true,
 	}))

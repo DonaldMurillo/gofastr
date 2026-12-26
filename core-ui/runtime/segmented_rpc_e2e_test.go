@@ -88,6 +88,7 @@ func planSetHandler(t *testing.T, mu *sync.Mutex, recorded *map[string]string, h
 // radio dispatched with an empty body and the handler fell through to its
 // default, clicking "Unlimited machines" rendered "single".
 func TestSegmentedControl_RPCPostsSelectedValue(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -147,6 +148,7 @@ func TestSegmentedControl_RPCPostsSelectedValue(t *testing.T) {
 // passes before AND after the fix, it is a regression guard for the
 // precedence the fix must preserve.
 func TestSegmentedControl_RPCExplicitBodyWins(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -197,6 +199,7 @@ func TestSegmentedControl_RPCExplicitBodyWins(t *testing.T) {
 // runtime must not throw serializing a null form. This passes before AND
 // after the fix; it guards against the fix introducing a FormData(null) throw.
 func TestSegmentedControl_RPCNoFormDoesNotError(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -272,6 +275,7 @@ func TestSegmentedControl_RPCNoFormDoesNotError(t *testing.T) {
 // JSON body. Explicit data-kiln-args still wins; this uses a bare control
 // so the new form-serialization branch is the one under test.
 func TestKiln_RPCFormControlCarriesValue(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

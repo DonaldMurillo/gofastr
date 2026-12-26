@@ -64,7 +64,9 @@ func renderPresenceRoster(members []island.PresenceMember) render.HTML {
 
 // PresenceScreen is the /examples/presence page, a live avatar roster of
 // who's currently viewing it.
-type PresenceScreen struct{}
+type PresenceScreen struct {
+	islands *island.Manager
+}
 
 func (s *PresenceScreen) ScreenTitle(ctx context.Context) string { return "Live Presence" }
 func (s *PresenceScreen) ScreenDescription(ctx context.Context) string {
@@ -79,8 +81,8 @@ func (s *PresenceScreen) PresenceTopics(context.Context) []string {
 
 func (s *PresenceScreen) Render() render.HTML {
 	var members []island.PresenceMember
-	if siteIslands != nil {
-		members = siteIslands.PresenceRoster(presenceDemoTopic)
+	if s.islands != nil {
+		members = s.islands.PresenceRoster(presenceDemoTopic)
 	}
 
 	// The site layout already owns the document's sole <main> landmark.

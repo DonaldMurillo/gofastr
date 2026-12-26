@@ -46,6 +46,7 @@ func renderStatesShapes(t *testing.T, advisory bool) (goSrc, dts string) {
 // every write shape, the state field leaves the patch shapes, and Input
 // keeps the state field for create and PUT write-back.
 func TestTypedWriteShapesDropGuarded(t *testing.T) {
+	t.Parallel()
 	goSrc, dts := renderStatesShapes(t, false)
 	input := shapeBody(t, goSrc, "type InvoicesInput struct {")
 	if !strings.Contains(input, "Status ") || strings.Contains(input, "PaidOn") {
@@ -73,6 +74,7 @@ func TestTypedWriteShapesDropGuarded(t *testing.T) {
 // flag under enforced States, the state field keeps one for create, and
 // Advisory States keep both.
 func TestCLIFlagsDropStamp(t *testing.T) {
+	t.Parallel()
 	for _, advisory := range []bool{false, true} {
 		decls := statesFixtureDecls()
 		decls[0].States.Advisory = advisory
@@ -98,6 +100,7 @@ func TestCLIFlagsDropStamp(t *testing.T) {
 
 // Advisory States guard nothing, so the write shapes keep every field.
 func TestAdvisoryWriteShapesKeepAll(t *testing.T) {
+	t.Parallel()
 	goSrc, dts := renderStatesShapes(t, true)
 	for _, open := range []string{"type InvoicesInput struct {", "type InvoicesPatch struct {", "type InvoicesBatchPatch struct {"} {
 		body := shapeBody(t, goSrc, open)

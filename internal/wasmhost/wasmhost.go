@@ -20,6 +20,8 @@ import (
 //go:embed js/*.js js/boot.html
 var assets embed.FS
 
+//go:generate go run ../gzembed/cmd/packembed -out vendor/sqlite3.wasm.gz vendor/sqlite3.wasm
+
 //go:embed vendor/sqlite3.wasm.gz
 var sqliteWasmGZ []byte
 

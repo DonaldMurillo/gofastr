@@ -88,6 +88,7 @@ var sumWASM = []byte{
 }
 
 func TestComputeMarkerPreloads(t *testing.T) {
+	t.Parallel()
 	got := gofastrruntime.NeededModules(`<div data-cui-compute></div>`)
 	if want := []string{"compute"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("NeededModules=%v want %v", got, want)
@@ -95,6 +96,7 @@ func TestComputeMarkerPreloads(t *testing.T) {
 }
 
 func TestComputeTaskRoundTrip(t *testing.T) {
+	t.Parallel()
 	base := startComputeServer(t)
 	ctx := chromedptest.Context(t)
 	var raw string
@@ -141,6 +143,7 @@ func TestComputeTaskRoundTrip(t *testing.T) {
 }
 
 func TestComputeTaskRejects(t *testing.T) {
+	t.Parallel()
 	base := startComputeServer(t)
 	ctx := chromedptest.Context(t)
 	var raw string
@@ -182,6 +185,7 @@ func TestComputeTaskRejects(t *testing.T) {
 }
 
 func TestComputeModuleProgressEventsTransferAndTimeouts(t *testing.T) {
+	t.Parallel()
 	base := startComputeServer(t)
 	ctx := chromedptest.Context(t)
 	var raw string

@@ -18,6 +18,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/semver"
 )
 
+//go:generate go run ../gzembed/cmd/packembed -out registry.tar.gz registry.yml releases/*.yml
+
 //go:embed registry.tar.gz
 var registryTarGZ []byte
 

@@ -13,6 +13,7 @@ import (
 // dismissal cookie the runtime writes. Server-side skip is what makes
 // dismissal flash-free (localStorage alone hides only after JS runs).
 func TestBannerSkipsRenderOnDismissCookie(t *testing.T) {
+	t.Parallel()
 	cfg := BannerConfig{Title: "Notice", Dismissible: true, DismissID: "test-note"}
 
 	// Without the cookie (or without a request in ctx) the banner renders.

@@ -11,6 +11,7 @@ import (
 // auto-zooming text controls on iPads and landscape phones whose viewport is
 // wider than 767.98px but whose primary pointer is coarse.
 func TestTouchInputsKeepBaseFontOnCoarsePointers(t *testing.T) {
+	t.Parallel()
 	sheets := map[string]string{
 		"combobox":      comboboxCSS(style.Theme{}),
 		"inputgroup":    inputGroupCSS(style.Theme{}),
@@ -33,6 +34,7 @@ func TestTouchInputsKeepBaseFontOnCoarsePointers(t *testing.T) {
 // the live component audit: readable meta links in dark mode, clear active
 // step styling, and full-width stretching when stacked on phones.
 func TestStepRailMetaLinkActiveAndMobileStretch(t *testing.T) {
+	t.Parallel()
 	html := string(StepRail(StepRailConfig{
 		Title:       "Deploy",
 		ActiveIndex: 1,
@@ -66,6 +68,7 @@ func TestStepRailMetaLinkActiveAndMobileStretch(t *testing.T) {
 // touch-target floors added across Tree, DrawerBar, Counter, ThemeToggle, and
 // Carousel during the component gallery audit.
 func TestTouchTargetsFloorOnCoarsePointers(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"tree":        treeCSS(style.Theme{}),
 		"drawerbar":   drawerBarCSS(style.Theme{}),

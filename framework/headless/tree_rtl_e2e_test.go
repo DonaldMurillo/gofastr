@@ -13,6 +13,7 @@ import (
 // read only the left-to-right meaning (found by core-ui/check's keyguard
 // lint).
 func TestE2E_TreeArrowsFlipInRTL(t *testing.T) {
+	t.Parallel()
 	tree := Tree(TreeProps{ID: "rt", Label: "Files", Nodes: []TreeNode{
 		{ID: "r-branch", Label: "Branch", Children: []TreeNode{{ID: "r-leaf", Label: "Leaf"}}},
 		{ID: "r-other", Label: "Other"},

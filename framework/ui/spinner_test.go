@@ -6,6 +6,7 @@ import (
 )
 
 func TestSpinnerDefaultsRingMd(t *testing.T) {
+	t.Parallel()
 	h := Spinner(SpinnerConfig{})
 	mustContain(t, h, `data-cui-comp="ui-spinner"`)
 	mustContain(t, h, `role="status"`)
@@ -17,17 +18,20 @@ func TestSpinnerDefaultsRingMd(t *testing.T) {
 }
 
 func TestSpinnerCustomLabel(t *testing.T) {
+	t.Parallel()
 	h := Spinner(SpinnerConfig{Label: "Saving"})
 	mustContain(t, h, "Saving")
 }
 
 func TestSpinnerSizeAndInlineVariants(t *testing.T) {
+	t.Parallel()
 	h := Spinner(SpinnerConfig{Size: SpinnerLg, Inline: true})
 	mustContain(t, h, "fui-spinner--lg")
 	mustContain(t, h, "fui-spinner--inline")
 }
 
 func TestSpinnerDotsVariant(t *testing.T) {
+	t.Parallel()
 	h := Spinner(SpinnerConfig{Variant: SpinnerDots})
 	mustContain(t, h, "fui-spinner__dots")
 	if !strings.Contains(string(h), "fui-spinner__dot") {
@@ -39,6 +43,7 @@ func TestSpinnerDotsVariant(t *testing.T) {
 }
 
 func TestSpinnerGridVariantRendersNineCells(t *testing.T) {
+	t.Parallel()
 	h := Spinner(SpinnerConfig{Variant: SpinnerGrid})
 	mustContain(t, h, "fui-spinner__grid")
 	// Each cell renders as a child span; exactly 9 cells in the 3x3
@@ -53,6 +58,7 @@ func TestSpinnerGridVariantRendersNineCells(t *testing.T) {
 }
 
 func TestSpinnerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Spinner(SpinnerConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	if !strings.Contains(root, `data-test="hook"`) {
@@ -63,6 +69,7 @@ func TestSpinnerExtraAttrsOnRoot(t *testing.T) {
 // role=status already implies a polite live region, and busy belongs
 // to the region an RPC marks: the spinner writes neither attribute.
 func TestSpinnerWritesNoLiveOrBusy(t *testing.T) {
+	t.Parallel()
 	h := string(Spinner(SpinnerConfig{}))
 	for _, bad := range []string{"aria-live", "aria-busy"} {
 		if strings.Contains(h, bad) {

@@ -13,6 +13,7 @@ import (
 )
 
 func TestNavHrefServed(t *testing.T) {
+	t.Parallel()
 	base := func() appspec.AppSpec {
 		return appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", APIPrefix: "api"},
 			Screens:  []appspec.AppSpecScreen{{Name: "home", Route: "/"}, {Name: "record", Route: "/posts/{id}"}, {Name: "cafe", Route: "/café"}, {Name: "docs", Route: "/docs/{path...}"}, {Name: "typed", Route: "/typed/{id:int}"}, {Name: "colon", Route: "/colon/:slug"}},
@@ -68,6 +69,7 @@ func TestNavHrefServed(t *testing.T) {
 }
 
 func TestNavHrefInputs(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", LocalePrefixes: true, StaticDir: "public"}, Screens: []appspec.AppSpecScreen{{Name: "about", Route: "/about/"}}}
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "public"), 0700); err != nil {
@@ -143,6 +145,7 @@ nav:
 }
 
 func TestNavHrefEscapedSlashMatchesScreenRouter(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		route, href string
 		warn        bool
@@ -163,6 +166,7 @@ func TestNavHrefEscapedSlashMatchesScreenRouter(t *testing.T) {
 }
 
 func TestNavHrefSkipsFragmentsAndServesLLMMD(t *testing.T) {
+	t.Parallel()
 	frag := appspec.AppSpec{Screens: []appspec.AppSpecScreen{{Name: "page", Route: "/page"}}, Nav: []appspec.AppSpecNavItem{{Href: "/project-only"}}}
 	frag.MarkFragment()
 	if got := LintNavHrefs(frag, ""); len(got) != 0 {

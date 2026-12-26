@@ -15,6 +15,7 @@ import (
 // integer steps by 1, a decimal by its four fraction digits, a float by
 // any amount.
 func TestEntityFormNumberSteps(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name: "products",
 		Fields: []framework.FieldDeclaration{

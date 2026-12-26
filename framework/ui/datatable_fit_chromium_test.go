@@ -20,6 +20,7 @@ import (
 // header's label sits level with the values under it at either edge,
 // and the select-all box draws the kit's checkbox, filled when mixed.
 func TestDataTableFitAndHeaderAlignment(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -90,6 +91,7 @@ func TestDataTableFitAndHeaderAlignment(t *testing.T) {
 }
 
 func TestDataTableRefusesFitWithWrap(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "Fit and Wrap") {
 			t.Fatalf("a column with Fit and Wrap rendered: %v", r)

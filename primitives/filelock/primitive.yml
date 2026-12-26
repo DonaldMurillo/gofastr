@@ -4,6 +4,7 @@ code:
   - internal/filelock/
 on_change:
   - "Unsupported-target behavior can be tested on the host without changing build tags: go test internal/filelock/filelock_other.go internal/filelock/filelock_other_security_test.go. Also cross-compile the package for an unsupported GOOS and keep the supported-OS contention tests green."
+  - TestCreateAtOnceGivesEveryCallerTheFile can only fail on macOS, so run it on a Mac before merging a change to Create.
 invariants:
   - id: unsupported-locks-fail-closed
     rule: Outside the flock-supported OS list and Windows, TryLock returns false and both TryLock and Lock return errors wrapping errors.ErrUnsupported; no caller can mistake a missing OS lock for an acquired lock.
@@ -18,6 +19,12 @@ invariants:
     rule: Lock blocks while another open file holds the lock and returns once the holder closes it.
     enforced_by:
       - test: internal/filelock.TestLockWaitsForTheHolder
+  - id: create-survives-a-racing-create
+    rule: Create gives every caller that makes the same lock file in an os.Root at once an open file, trying again while the answer is ErrNotExist, and still reports a missing folder; code that locks a file in an os.Root opens it with Create.
+    enforced_by:
+      - test: internal/filelock.TestCreateAtOnceGivesEveryCallerTheFile
+      - test: internal/filelock.TestCreateReportsAMissingFolder
+      - test: internal/devstate.TestRestartRequestsAtOnceShareOneID
 decisions:
   - id: os-lock-on-the-handle
     date: 2026-11-29

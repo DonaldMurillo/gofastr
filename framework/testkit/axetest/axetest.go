@@ -22,6 +22,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/gzembed"
 )
 
+//go:generate go run ../../../internal/gzembed/cmd/packembed -out testdata/axe.min.js.gz testdata/axe.min.js
+
 //go:embed testdata/axe.min.js.gz
 var axeMinJSGZ []byte
 
@@ -88,6 +90,9 @@ func NewBrowserContextWith(parent context.Context, extra ...chromedp.ExecAllocat
 		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("disable-dev-shm-usage", true),
+		chromedp.Flag("disable-background-timer-throttling", true),
+		chromedp.Flag("disable-backgrounding-occluded-windows", true),
+		chromedp.Flag("disable-renderer-backgrounding", true),
 		chromedp.WSURLReadTimeout(browserStartBudget), chromedp.StartTimeout(browserStartBudget),
 		chromedp.WindowSize(1280, 800),
 	)

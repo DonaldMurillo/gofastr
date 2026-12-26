@@ -31,7 +31,7 @@ func TestBehaviorsArchiveMatchesDisk(t *testing.T) {
 	}
 	slices.Sort(archiveNames)
 	if !slices.Equal(diskPaths, archiveNames) {
-		t.Fatalf("behaviors.tar.gz entries mismatch disk *.js:\ndisk:    %v\narchive: %v", diskPaths, archiveNames)
+		t.Fatalf("behaviors.tar.gz entries mismatch disk *.js (run `go generate ./framework/headless`):\ndisk:    %v\narchive: %v", diskPaths, archiveNames)
 	}
 
 	for _, name := range diskPaths {
@@ -44,7 +44,7 @@ func TestBehaviorsArchiveMatchesDisk(t *testing.T) {
 			t.Fatalf("behaviors.tar.gz missing %s: %v", name, err)
 		}
 		if !bytes.Equal(got, want) {
-			t.Fatalf("behaviors.tar.gz entry %s differs from disk %s; regenerate behaviors.tar.gz", name, name)
+			t.Fatalf("behaviors.tar.gz entry %s differs from disk %s; run `go generate ./framework/headless`", name, name)
 		}
 	}
 }

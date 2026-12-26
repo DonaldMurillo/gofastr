@@ -18,6 +18,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/textcut"
 )
 
+//go:generate go run ../../internal/gzembed/cmd/packembed -out content.tar.gz content/*.md
+
 //go:embed content.tar.gz
 var contentTarGZ []byte
 

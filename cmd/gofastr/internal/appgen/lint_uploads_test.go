@@ -13,6 +13,7 @@ import (
 // 400 "server has no file storage configured". validate and generate
 // warn, naming the entity, the fields and the option main.go needs.
 func TestUploadFieldWithoutStorageWarns(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{Entities: []framework.EntityDeclaration{
 		{Name: "customers", Fields: []framework.FieldDeclaration{
 			{Name: "name", Type: "string"},

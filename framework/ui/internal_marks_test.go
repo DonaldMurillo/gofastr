@@ -160,6 +160,7 @@ var kitMarkingExempt = map[string]string{
 }
 
 func TestKitMarkingCoversEveryComponent(t *testing.T) {
+	t.Parallel()
 	listed := map[string]bool{}
 	for _, c := range kitComponents {
 		if listed[c.name] {

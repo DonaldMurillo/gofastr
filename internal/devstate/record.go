@@ -123,7 +123,7 @@ func NewRecorder(projectDir, addr string) (*Recorder, error) {
 
 // own takes the lock that a recorder holds until it closes or its process ends. There is no record without one.
 func own(root *os.Root, dir string) (*os.File, error) {
-	f, err := root.OpenFile(lockFile, os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := filelock.Create(root, lockFile)
 	if err != nil {
 		return nil, err
 	}

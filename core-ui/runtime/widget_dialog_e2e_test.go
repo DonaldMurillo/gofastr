@@ -87,6 +87,7 @@ func openDialog(name string) chromedp.Action[chromedp.Void] {
 // A default-chrome modal opens as a modal <dialog>: in the top layer, no
 // backdrop div, and the page scroll locked.
 func TestModalWidgetOpensAsNativeDialog(t *testing.T) {
+	t.Parallel()
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+"]", map[string]string{"dlg": dialogChrome("dlg", "")})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var got struct {
@@ -118,6 +119,7 @@ func TestModalWidgetOpensAsNativeDialog(t *testing.T) {
 // #753: Tab pressed before widgetfocus loads never moves focus out of the
 // modal, because the browser makes the page inert from the moment it opens.
 func TestTabBeforeFocusModuleStaysInDialog(t *testing.T) {
+	t.Parallel()
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+"]", map[string]string{"dlg": dialogChrome("dlg", "")})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var escaped []string
@@ -155,6 +157,7 @@ func TestTabBeforeFocusModuleStaysInDialog(t *testing.T) {
 // Escape, with widgetfocus never loaded, closes the dialog and hands focus
 // back to the trigger; a modal that refuses Escape stays open.
 func TestDialogEscapeClosesWithoutFocusModule(t *testing.T) {
+	t.Parallel()
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+","+dialogCfg("stay", false, false)+"]", map[string]string{
 		"dlg":  dialogChrome("dlg", ""),
 		"stay": dialogChrome("stay", ` closedby="none"`),
@@ -193,6 +196,7 @@ func TestDialogEscapeClosesWithoutFocusModule(t *testing.T) {
 // A click on the scrim closes the dialog; a press that starts in the panel
 // and ends on the scrim (a dragged text selection) does not.
 func TestDialogBackdropClickCloses(t *testing.T) {
+	t.Parallel()
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+"]", map[string]string{"dlg": dialogChrome("dlg", "")})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var afterDrag, afterClick bool
@@ -231,6 +235,7 @@ func TestDialogBackdropClickCloses(t *testing.T) {
 // A panel opened over a <dialog> modal mounts inside it, so it is not inert
 // under the top layer, and goes back to <body> when the modal closes.
 func TestPanelOverDialogMountsInside(t *testing.T) {
+	t.Parallel()
 	panel := `{"hidden":true,"cfg":{"name":"pop","chromePath":"/chrome/pop","closeOnEscape":true}}`
 	url, free := dialogServer(t, "["+dialogCfg("dlg", true, true)+","+panel+"]", map[string]string{
 		"dlg": dialogChrome("dlg", ""),
@@ -284,6 +289,7 @@ func TestPanelOverDialogMountsInside(t *testing.T) {
 // hands focus back to its trigger in the outer modal; the scroll lock
 // holds until the last modal closes.
 func TestStackedDialogsCloseOneAtATime(t *testing.T) {
+	t.Parallel()
 	outer := `<dialog class="cui-widget cui-pos-center" data-cui-widget="a" aria-label="a" open><div class="cui-panel"><div class="cui-slot cui-slot-body">` +
 		`<button id="a-a">a</button><button id="a-b" data-cui-open="b">open b</button></div></div></dialog>`
 	url, free := dialogServer(t, "["+dialogCfg("a", true, true)+","+dialogCfg("b", true, true)+"]", map[string]string{"a": outer, "b": dialogChrome("b", "")})
@@ -354,6 +360,7 @@ func TestStackedDialogsCloseOneAtATime(t *testing.T) {
 // Safari when tapping an enclosed button), which would paint a blue ring
 // around the entire page.
 func TestDialogBackdropClickDoesNotFocusLandmark(t *testing.T) {
+	t.Parallel()
 	chrome := `<dialog class="cui-widget cui-pos-center" data-cui-widget="dlg" aria-label="dlg" open>` +
 		`<div class="cui-panel"><div class="cui-slot cui-slot-body">` +
 		`<button id="dlg-close" type="button" data-cui-action="close">Close</button>` +

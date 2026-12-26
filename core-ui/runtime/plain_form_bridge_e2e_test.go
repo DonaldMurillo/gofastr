@@ -65,6 +65,7 @@ func submitPlainForm(t *testing.T, url string, after ...chromedp.Action[chromedp
 // bridge sends the page's token as the X-CSRF-Token header, the way
 // data-cui-rpc does.
 func TestJSONFormSendsCSRFHeader(t *testing.T) {
+	t.Parallel()
 	var status atomic.Int64
 	csrf := middleware.CSRF(middleware.CSRFConfig{CookieName: "auth_csrf"})
 	url := plainFormPage(t, `<meta name="csrf-token" content="{{tok}}">`,
@@ -97,6 +98,7 @@ func TestJSONFormSendsCSRFHeader(t *testing.T) {
 // A refused data-cui-spa submit shows the server's field errors in place,
 // like a refused data-cui-rpc form.
 func TestSPAFormShowsFieldErrors(t *testing.T) {
+	t.Parallel()
 	url := plainFormPage(t, "",
 		`<form id="f" action="/submit" method="POST" data-cui-spa>
   <div data-hui-field><input id="email" type="text" name="email" value="a@b.com"></div>
@@ -120,6 +122,7 @@ func TestSPAFormShowsFieldErrors(t *testing.T) {
 // A data-cui-spa submit answered 2xx with no redirect still delivers the
 // server's toast.
 func TestSPAFormDeliversToastHeader(t *testing.T) {
+	t.Parallel()
 	url := plainFormPage(t, "",
 		`<form id="f" action="/submit" method="POST" data-cui-spa>
   <input type="text" name="email" value="a@b.com">

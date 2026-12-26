@@ -13,6 +13,7 @@ import (
 // node is an alert of its own, and a successful retry empties the
 // region (#704).
 func TestRefusalIsReadFromOnePoliteRegion(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head><title>live</title></head><body>
 <form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">
   <div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>
@@ -57,6 +58,7 @@ func TestRefusalIsReadFromOnePoliteRegion(t *testing.T) {
 // with no id still gets a described live node, and a client
 // navigation empties the region (#704 review).
 func TestRefusalNamesTheGroupAndClearsOnNavigation(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head><title>live</title></head><body>
 <form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">
   <fieldset><legend>Plan</legend>

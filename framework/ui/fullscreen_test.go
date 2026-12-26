@@ -10,6 +10,7 @@ import (
 )
 
 func TestFullscreenStructureAndOptions(t *testing.T) {
+	t.Parallel()
 	h := string(Fullscreen(FullscreenConfig{
 		ID:           "fs-demo",
 		Title:        "Workbench studio",
@@ -61,6 +62,7 @@ func TestFullscreenStructureAndOptions(t *testing.T) {
 }
 
 func TestFullscreenTriggerOnlyHidesInlineSlot(t *testing.T) {
+	t.Parallel()
 	h := string(Fullscreen(FullscreenConfig{
 		Title:       "Launch shell",
 		TriggerOnly: true,

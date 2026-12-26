@@ -10,6 +10,7 @@ import (
 )
 
 func TestTerminalBlockRendersHeadDotBodyAndLines(t *testing.T) {
+	t.Parallel()
 	h := string(TerminalBlock(TerminalBlockConfig{Label: "$ install"},
 		render.Text("$ go install ...\n"),
 		TerminalOK("→ done\n"),
@@ -30,6 +31,7 @@ func TestTerminalBlockRendersHeadDotBodyAndLines(t *testing.T) {
 }
 
 func TestTerminalLineTones(t *testing.T) {
+	t.Parallel()
 	if got := string(TerminalOut("x")); !classTokenPresent(got, "fui-terminal-block__out") {
 		t.Errorf("TerminalOut should carry the muted class:\n%s", got)
 	}
@@ -45,6 +47,7 @@ func TestTerminalLineTones(t *testing.T) {
 }
 
 func TestTerminalBlockRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("TerminalBlock with empty Label should panic")
@@ -54,6 +57,7 @@ func TestTerminalBlockRequiresLabel(t *testing.T) {
 }
 
 func TestTerminalBlockExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := TerminalBlock(TerminalBlockConfig{
 		Label:      "$ install",
 		ExtraAttrs: map[string]string{"data-test": "hook"},

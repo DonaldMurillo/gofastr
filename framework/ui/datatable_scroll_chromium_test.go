@@ -19,6 +19,7 @@ import (
 // ancestor; with none inside the scroll box it escaped the clip and
 // widened the page from where it sat in the wide table.
 func TestDataTableScrollKeepsPageWidth(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -62,6 +63,7 @@ func TestDataTableScrollKeepsPageWidth(t *testing.T) {
 // scrolls instead of breaking a date at its hyphens; a Wrap column is
 // the opt-out for prose and wraps inside its own minimum width.
 func TestDataTableCellsHoldOneLine(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

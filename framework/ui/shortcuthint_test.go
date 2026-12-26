@@ -8,6 +8,7 @@ import (
 )
 
 func TestShortcutHintModK(t *testing.T) {
+	t.Parallel()
 	out := string(ShortcutHint(ShortcutHintConfig{Chord: "Mod+K"}))
 	wants := []string{
 		`<kbd `,
@@ -28,6 +29,7 @@ func TestShortcutHintModK(t *testing.T) {
 }
 
 func TestShortcutHintSlashAndEsc(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"/":     `>/<`,
 		"Esc":   `>Esc<`,
@@ -44,6 +46,7 @@ func TestShortcutHintSlashAndEsc(t *testing.T) {
 }
 
 func TestShortcutHintShiftAlt(t *testing.T) {
+	t.Parallel()
 	out := string(ShortcutHint(ShortcutHintConfig{Chord: "Mod+Shift+Alt+P"}))
 	for _, w := range []string{`>⇧<`, `fui-shortcut-hint__key--alt`, `>⌥<`, `>Alt<`, `>P<`} {
 		if !strings.Contains(out, w) {
@@ -56,6 +59,7 @@ func TestShortcutHintShiftAlt(t *testing.T) {
 }
 
 func TestShortcutHintCustomSRLabel(t *testing.T) {
+	t.Parallel()
 	out := string(ShortcutHint(ShortcutHintConfig{
 		Chord:       "Mod+K",
 		SROnlyLabel: "Open command palette",
@@ -66,6 +70,7 @@ func TestShortcutHintCustomSRLabel(t *testing.T) {
 }
 
 func TestShortcutHintPanicsOnEmptyChord(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("expected panic on empty Chord")
@@ -75,11 +80,13 @@ func TestShortcutHintPanicsOnEmptyChord(t *testing.T) {
 }
 
 func TestShortcutHintExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := ShortcutHint(ShortcutHintConfig{Chord: "Mod+K", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "ShortcutHint root")
 }
 
 func TestShortcutHintAlwaysShow(t *testing.T) {
+	t.Parallel()
 	out := string(ShortcutHint(ShortcutHintConfig{Chord: "Alt+R", AlwaysShow: true}))
 	if !strings.Contains(out, `fui-shortcut-hint--always`) {
 		t.Errorf("AlwaysShow should add fui-shortcut-hint--always: %s", out)

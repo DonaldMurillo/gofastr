@@ -101,6 +101,7 @@ func okPage(html string) func(int) (int, string) {
 // click leaves the shell the way an unprefetched one does, in the plain
 // navigator and in the envelope one (an outlet marker hands it over).
 func TestPrefetchedBarePageLeavesShell(t *testing.T) {
+	t.Parallel()
 	for name, marker := range map[string]string{"plain": "", "envelope": `<div data-cui-outlet="side"></div>`} {
 		t.Run(name, func(t *testing.T) {
 			routes := `[{"path":"/hub","layouts":["l:site"]},{"path":"/bare","preload":"eager"}]`
@@ -138,6 +139,7 @@ func TestPrefetchedBarePageLeavesShell(t *testing.T) {
 // An error page a cross-chain navigation fetched is not cached: going
 // back to it fetches it again.
 func TestCrossChainErrorPageNotCached(t *testing.T) {
+	t.Parallel()
 	routes := `[{"path":"/hub","layouts":["l:site"]},{"path":"/oops"},{"path":"/other"}]`
 	s := newNavGapSite(t, routes, map[string]navGapPage{
 		"/hub": {shell: true, inner: okPage(`<h1 id="hub">Hub</h1><a id="to-oops" href="/oops">Oops</a>`)},
@@ -173,6 +175,7 @@ func TestCrossChainErrorPageNotCached(t *testing.T) {
 // X-Gofastr-Session on a navigation answer is an identity change: the
 // plain navigator drops its cache, as the envelope navigator does.
 func TestNavSessionChangeClearsCache(t *testing.T) {
+	t.Parallel()
 	routes := `[{"path":"/"},{"path":"/a"},{"path":"/b"}]`
 	s := newNavGapSite(t, routes, map[string]navGapPage{
 		"/":  {inner: okPage(`<p id="m">HOME</p><a id="to-a" href="/a">A</a>`)},

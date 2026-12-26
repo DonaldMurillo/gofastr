@@ -9,6 +9,7 @@ import (
 )
 
 func TestSegmentedControlBasic(t *testing.T) {
+	t.Parallel()
 	out := string(SegmentedControl(SegmentedControlConfig{
 		Name:  "view",
 		Label: "View mode",
@@ -55,6 +56,7 @@ func inputTagFor(html, val string) string {
 }
 
 func TestSegmentedControlSelected(t *testing.T) {
+	t.Parallel()
 	out := string(SegmentedControl(SegmentedControlConfig{
 		Name:     "view",
 		Label:    "View mode",
@@ -82,6 +84,7 @@ func TestSegmentedControlSelected(t *testing.T) {
 // so none is checked and the group submits nothing; an empty Selected
 // still starts on the first segment.
 func TestSegmentedUnlistedChecksNothing(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ sel, want string }{{"garbage", ""}, {"", "day"}} {
 		out := string(SegmentedControl(SegmentedControlConfig{
 			Name:     "view",
@@ -101,6 +104,7 @@ func TestSegmentedUnlistedChecksNothing(t *testing.T) {
 }
 
 func TestSegmentedControlRPC(t *testing.T) {
+	t.Parallel()
 	out := string(SegmentedControl(SegmentedControlConfig{
 		Name:      "view",
 		Label:     "View mode",
@@ -123,6 +127,7 @@ func TestSegmentedControlRPC(t *testing.T) {
 }
 
 func TestSegmentedDisabledOptionDoesNotHoverHighlight(t *testing.T) {
+	t.Parallel()
 	css := segmentedCSS(style.Theme{})
 	want := `.fui-segmented__option:not(:has(.fui-segmented__input:disabled)):hover`
 	if !strings.Contains(css, want) {
@@ -138,6 +143,7 @@ func TestSegmentedDisabledOptionDoesNotHoverHighlight(t *testing.T) {
 // submit. A radio missing name/value would post an empty selection even after
 // the rpc.js fix: this pins the markup half of the contract.
 func TestSegmentedControlRPCCarriesSelectionContract(t *testing.T) {
+	t.Parallel()
 	out := string(SegmentedControl(SegmentedControlConfig{
 		Name:      "view",
 		Label:     "View mode",
@@ -170,6 +176,7 @@ func TestSegmentedControlRPCCarriesSelectionContract(t *testing.T) {
 }
 
 func TestSegmentedControlDisabled(t *testing.T) {
+	t.Parallel()
 	out := string(SegmentedControl(SegmentedControlConfig{
 		Name:  "x",
 		Label: "x",
@@ -185,6 +192,7 @@ func TestSegmentedControlDisabled(t *testing.T) {
 }
 
 func TestSegmentedControlPanics(t *testing.T) {
+	t.Parallel()
 	cases := []func(){
 		func() {
 			SegmentedControl(SegmentedControlConfig{Name: "x", Options: []SegmentedOption{{Label: "A", Value: "a"}}})
@@ -209,6 +217,7 @@ func TestSegmentedControlPanics(t *testing.T) {
 }
 
 func TestSegmentedExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := SegmentedControl(SegmentedControlConfig{
 		Name:    "view",
 		Options: []SegmentedOption{{Label: "A", Value: "a"}, {Label: "B", Value: "b"}},

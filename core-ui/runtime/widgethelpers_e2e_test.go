@@ -64,6 +64,7 @@ func loadWidgetHelpers() chromedp.Action[chromedp.Void] {
 // "2.4s" on every locale (2026-10-27 R4): both say their words and write
 // the number in the page's language.
 func TestHelpersSayCountsInPageLocale(t *testing.T) {
+	t.Parallel()
 	start := time.Now().Add(-2300 * time.Millisecond).UnixMilli()
 	url := widgetHelpersServer(t, fmt.Sprintf(`<textarea id="src">%s</textarea>
 <span id="count" data-cui-charcount-source="#src"></span>
@@ -95,6 +96,7 @@ func TestHelpersSayCountsInPageLocale(t *testing.T) {
 // life of the page, after a navigation removed every ticker
 // (2026-10-27 R5). It stops when no ticker is left.
 func TestTickerStopsWithNoNodes(t *testing.T) {
+	t.Parallel()
 	url := widgetHelpersServer(t, fmt.Sprintf(`<span id="tick" data-cui-tick-elapsed="%d"></span>`, time.Now().UnixMilli()))
 	ctx := chromedptest.Context(t)
 	if err := chromedp.Do(ctx,

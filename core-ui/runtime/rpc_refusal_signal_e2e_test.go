@@ -17,6 +17,7 @@ import (
 // the fix rpc.js published the refusal before formerrors' page check,
 // so /a's validation failure replaced /b's text.
 func TestLateRefusalKeepsTheNextPagesSignal(t *testing.T) {
+	t.Parallel()
 	for _, envelope := range []bool{false, true} {
 		for _, inLayout := range []bool{false, true} {
 			name := "plain navigator"

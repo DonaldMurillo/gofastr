@@ -14,6 +14,7 @@ import (
 // An overlay pane applies the signal seed its answer carries, as an
 // in-page navigation does, and drops the inert seed script.
 func TestInterceptPaneAppliesSeed(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

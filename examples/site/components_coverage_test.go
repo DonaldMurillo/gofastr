@@ -18,6 +18,7 @@ import (
 // index "every UI component", silently fall behind. When this fails, either
 // add a catalog entry in components.go or an allow-list line below.
 func TestComponentGalleryCoversUI(t *testing.T) {
+	t.Parallel()
 	// Constructors deliberately not given their own gallery tile, each with
 	// the reason. Aliases are shown under a different display name; chrome /
 	// layout / utilities aren't standalone tiles.

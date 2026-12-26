@@ -206,7 +206,7 @@ func applyRememberedFrame(win objc.ID, f *desktop.Frame) {
 var activeShell atomic.Pointer[darwinShell]
 
 type darwinShell struct {
-	notifyMu   sync.Mutex
+	notifyTurn chan struct{} // holds one while a notification is on its way
 	notifyOnce sync.Once
 	authBlock  uintptr
 	addBlock   uintptr
@@ -277,7 +277,7 @@ type snapOutcome struct {
 
 // New returns the macOS shell: AppKit + WKWebView on the pure-Go Objective-C bridge.
 func New() desktop.Shell {
-	return &darwinShell{logger: slog.Default()}
+	return &darwinShell{logger: slog.Default(), notifyTurn: make(chan struct{}, 1)}
 }
 
 func (s *darwinShell) Main(fn func()) error { return s.onMain(fn) }

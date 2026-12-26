@@ -17,6 +17,7 @@ import (
 // same hold: /x is the warm-up's cached page, /x3 is fetched, and /d
 // is served from a prefetch entry the test plants.
 func TestLoadingMinSpansSheetWait(t *testing.T) {
+	t.Parallel()
 	const plant = `const take = G._takePrefetched;
 		G._takePrefetched = (p) => p === '/d'
 			? { html: '<template data-cui-fill="l:x">MAIN-PF</template><template data-cui-fill="l:x#aside">ASIDE-PF</template>', envelope: true, layer: 'l:x', title: 'PF', at: Date.now() }

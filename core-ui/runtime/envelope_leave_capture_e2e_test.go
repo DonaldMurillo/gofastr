@@ -86,6 +86,7 @@ func leaveCaptureServer(t *testing.T, outlet ...bool) *httptest.Server {
 }
 
 func TestLeaveCaptureScrubsOutletRPC(t *testing.T) {
+	t.Parallel()
 	server := leaveCaptureServer(t, true)
 	ctx := chromedptest.Context(t)
 	var state string
@@ -115,6 +116,7 @@ func TestLeaveCaptureScrubsOutletRPC(t *testing.T) {
 // finally only touches the node it disabled, detached by then. The
 // cached entry carries the control at rest.
 func TestLeaveCaptureDropsInFlightState(t *testing.T) {
+	t.Parallel()
 	srv := leaveCaptureServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 

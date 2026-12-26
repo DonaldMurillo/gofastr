@@ -56,6 +56,7 @@ const hlPrimaryMetrics = `(() => {
 // theme, so the nesting fixture's B label (landingOtherName) is never
 // empty and the A → B → A walk stays inside the showcase.
 func TestLandingRoutesOtherIsARoute(t *testing.T) {
+	t.Parallel()
 	for _, r := range landingRoutes {
 		if got := landingOtherName(r); got == "" || got == r.Name {
 			t.Errorf("%s: Other resolves to %q, want another route's name", r.Segment, got)
@@ -64,6 +65,7 @@ func TestLandingRoutesOtherIsARoute(t *testing.T) {
 }
 
 func TestHeadlessLandingRoutesRender(t *testing.T) {
+	t.Parallel()
 	for _, r := range landingRoutes {
 		page := body(t, landingRoutePath(r.Segment))
 		if !strings.Contains(page, ">Headless landing") {
@@ -120,6 +122,7 @@ func TestHeadlessLandingRoutesRender(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_ThemeVariables(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -174,6 +177,7 @@ func TestE2E_HeadlessLanding_ThemeVariables(t *testing.T) {
 // TestE2E_HeadlessLanding_WrapperClassesDiffer pins that the first two routes
 // really render under two different theme scopes (the class is the scope).
 func TestE2E_HeadlessLanding_WrapperClassesDiffer(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -200,6 +204,7 @@ func TestE2E_HeadlessLanding_WrapperClassesDiffer(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_NestingABA(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -245,6 +250,7 @@ func TestE2E_HeadlessLanding_NestingABA(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_OptionsTwinKeepsPalette(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -288,6 +294,7 @@ func TestE2E_HeadlessLanding_OptionsTwinKeepsPalette(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_ScopedDarkModeFollowsDocument(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -320,6 +327,7 @@ func TestE2E_HeadlessLanding_ScopedDarkModeFollowsDocument(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_BareHeadlessStaysUnstyled(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -346,6 +354,7 @@ func TestE2E_HeadlessLanding_BareHeadlessStaysUnstyled(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_ColdLoadAutoSheet(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -392,6 +401,7 @@ func TestE2E_HeadlessLanding_ColdLoadAutoSheet(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_NewsletterIslandRoundTrip(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -437,6 +447,7 @@ func TestE2E_HeadlessLanding_NewsletterIslandRoundTrip(t *testing.T) {
 	}
 }
 func TestE2E_HeadlessLanding_NewsletterNoScriptRoundTrip(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -517,6 +528,7 @@ func fmtHL(format, selector string) string {
 // overflows — in a narrow grid CELL at a wide viewport (the
 // container case) as well as at a narrow viewport.
 func TestE2E_HeadlessLanding_FieldLayoutsUnderConstraint(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

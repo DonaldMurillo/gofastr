@@ -25,6 +25,8 @@ const (
 	LiveReloadScriptURL = "/__livereload.js"
 )
 
+//go:generate go run ../../internal/gzembed/cmd/packembed -out livereload.js.gz livereload.js
+
 //go:embed livereload.js.gz
 var liveReloadJSGZ []byte
 

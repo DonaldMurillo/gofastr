@@ -13,6 +13,7 @@ var firstID = regexp.MustCompile(`\sid="([^"]*)"`)
 // An auto id in an island is the same on the page and in the RPC
 // answer: it comes from the id scope, not a process-wide counter.
 func TestAutoIDsMatchInAnIsland(t *testing.T) {
+	t.Parallel()
 	slides := []CarouselSlide{{Content: render.Text("a")}}
 	comps := map[string]func(context.Context) render.HTML{
 		"carousel": func(ctx context.Context) render.HTML {
@@ -40,6 +41,7 @@ func TestAutoIDsMatchInAnIsland(t *testing.T) {
 // An explicit Repeater ID is reserved, so a later auto repeater on the
 // page takes the next id instead of repeating it and its -items region.
 func TestRepeaterReservesExplicitID(t *testing.T) {
+	t.Parallel()
 	page := render.WithIDScope(context.Background())
 	row := func(int) render.HTML { return render.Text("row") }
 	first := string(Repeater(RepeaterConfig{ID: "rep", Name: "a", Label: "A", Ctx: page, Template: row}))
@@ -54,6 +56,7 @@ func TestRepeaterReservesExplicitID(t *testing.T) {
 // reserving it still wins: FormRepeater's Name and AnimatedCounter's ID
 // keep theirs and the auto Repeater and Counter move.
 func TestWrittenIDsWinOnAPage(t *testing.T) {
+	t.Parallel()
 	row := func(int) render.HTML { return render.Text("row") }
 	cases := map[string]func(context.Context) (render.HTML, render.HTML){
 		"form repeater": func(ctx context.Context) (render.HTML, render.HTML) {
@@ -88,6 +91,7 @@ var systemID = regexp.MustCompile(`data-hui-system-id="([^"]*)"`)
 // so a dismissal the runtime remembers still hides it after a re-render;
 // another message gets another identity.
 func TestBannerIdentityIsStable(t *testing.T) {
+	t.Parallel()
 	id := func(title string) string {
 		m := systemID.FindStringSubmatch(string(Banner(BannerConfig{Title: title, Dismissible: true, Ctx: context.Background()})))
 		if m == nil {

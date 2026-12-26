@@ -34,6 +34,7 @@ func payload(t *testing.T, h render.HTML) string {
 }
 
 func TestDrawingWire(t *testing.T) {
+	t.Parallel()
 	fade := canvas.LinearGradient(0, 0, 0, 50, canvas.Stop{At: 0, Color: canvas.Primary}, canvas.Stop{At: 1, Color: canvas.RGB(255, 0, 128)})
 	got := payload(t, draw(func(c *canvas.Context) {
 		c.SetFillStyle(canvas.Primary)
@@ -57,6 +58,7 @@ func TestDrawingWire(t *testing.T) {
 }
 
 func TestNonFiniteDropsTheCall(t *testing.T) {
+	t.Parallel()
 	for name, bad := range map[string]float64{"NaN": math.NaN(), "+Inf": math.Inf(1), "-Inf": math.Inf(-1), "past float32": 1e300} {
 		page := draw(func(c *canvas.Context) {
 			c.MoveTo(1, 2)
@@ -81,6 +83,7 @@ func TestNonFiniteDropsTheCall(t *testing.T) {
 }
 
 func TestRefusals(t *testing.T) {
+	t.Parallel()
 	noop := func(*canvas.Context) {}
 	config := func(cfg canvas.Config) func() { return func() { canvas.Render(cfg) } }
 	call := func(f func(*canvas.Context)) func() { return func() { draw(f) } }
@@ -152,6 +155,7 @@ func TestRefusals(t *testing.T) {
 }
 
 func TestFontFamilies(t *testing.T) {
+	t.Parallel()
 	for _, family := range []canvas.Family{"", canvas.MonoFont, "serif", "Open Sans", "Inherit Me", `"a, inherit, b"`, "var(--x, inherit)", `"Exo 2"`, `'Exo 2', "Noto Sans" , sans-serif`, "var(--brand, Georgia), -apple-system", "ヒラギノ角ゴ", "Noto Serif", "ui-serif, math", "serif , Times"} {
 		page := payload(t, draw(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 1, Family: family}) }))
 		if !strings.Contains(page, `"font":["400 1px `) {
@@ -172,6 +176,7 @@ func TestFontFamilies(t *testing.T) {
 }
 
 func TestAlphaIsHeldToItsRange(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[float64]string{-1: "0.01%", 0: "0.01%", 0.25: "25%", 0.1 + 0.2: "30%", 1.0000001: "100%", 2: "100%"} {
 		if got := string(canvas.Primary.Alpha(in)); got != "color-mix(in oklab, var(--color-primary) "+want+", transparent)" {
 			t.Errorf("Alpha(%v) = %s, want %s", in, got, want)
@@ -196,6 +201,7 @@ func TestAlphaIsHeldToItsRange(t *testing.T) {
 }
 
 func TestMarkup(t *testing.T) {
+	t.Parallel()
 	const hostile = `"><script>alert(1)</script>`
 	got := string(canvas.Render(canvas.Config{
 		Width: 100, Height: 50, Label: hostile, DescribedBy: "data", ID: "c1", Class: "chart",
@@ -230,6 +236,7 @@ func TestMarkup(t *testing.T) {
 }
 
 func TestAWholeTurnGoesItsOwnWay(t *testing.T) {
+	t.Parallel()
 	const whole = 2 * math.Pi
 	for _, tc := range []struct {
 		from, to float64
@@ -257,6 +264,7 @@ func TestAWholeTurnGoesItsOwnWay(t *testing.T) {
 }
 
 func TestMarkupWithNothingExtra(t *testing.T) {
+	t.Parallel()
 	got := string(draw(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 10}) }))
 	if strings.Contains(got, "aria-describedby") || !strings.Contains(html.UnescapeString(got), `"font":["400 10px var(--font-body)"]`) {
 		t.Errorf("a plain drawing is %s", got)
@@ -264,6 +272,7 @@ func TestMarkupWithNothingExtra(t *testing.T) {
 }
 
 func TestFallbackReplacesLabel(t *testing.T) {
+	t.Parallel()
 	got := string(canvas.Render(canvas.Config{Width: 1, Height: 1, Label: "Sales", Fallback: "<p>table</p>", Draw: func(*canvas.Context) {}}))
 	if !strings.Contains(got, "<noscript><p>table</p></noscript>") {
 		t.Errorf("no fallback in %s", got)
@@ -274,6 +283,7 @@ func TestFallbackReplacesLabel(t *testing.T) {
 }
 
 func TestTokensAreInTheTheme(t *testing.T) {
+	t.Parallel()
 	css := style.CSSCustomPropertiesOf(theme.Default())
 	source, err := os.ReadFile("values.go")
 	if err != nil {
@@ -291,6 +301,7 @@ func TestTokensAreInTheTheme(t *testing.T) {
 }
 
 func TestDrawingIsJSON(t *testing.T) {
+	t.Parallel()
 	got := payload(t, draw(func(c *canvas.Context) {
 		c.Translate(1e6, -0.00001)
 		c.FillText("\xff \u2028 <&>'", 1, 1)

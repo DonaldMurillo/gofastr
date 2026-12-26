@@ -20,6 +20,7 @@ import (
 // old screen up until a manual reload. The refresh is an SPA navigation:
 // a marker set on window before the edit survives it.
 func TestBrowser_PageEditRefreshesScreen(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -99,6 +100,7 @@ func waitJS(t *testing.T, ctx context.Context, expr, msg string) {
 // until a manual reload. Undoing the theme edit restores the old colors
 // the same way.
 func TestBrowser_ShellEditRefreshesDocument(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -148,6 +150,7 @@ func TestBrowser_ShellEditRefreshesDocument(t *testing.T) {
 // document. The test holds the page's stream request while the edit
 // lands, the window a reload after a shell edit opened in CI.
 func TestBrowser_EditBeforeConnectReloads(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 

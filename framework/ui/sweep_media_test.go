@@ -12,6 +12,7 @@ import (
 )
 
 func TestSweepMediaAvatarGroupOverflowIsANamedImage(t *testing.T) {
+	t.Parallel()
 	out := string(AvatarGroup(AvatarGroupConfig{
 		Avatars: []AvatarConfig{{Name: "Ada"}, {Name: "Grace"}, {Name: "Joan"}},
 		Max:     1,
@@ -33,6 +34,7 @@ func TestSweepMediaAvatarGroupOverflowIsANamedImage(t *testing.T) {
 }
 
 func TestSweepMediaGalleryLightboxWinsOverHrefFn(t *testing.T) {
+	t.Parallel()
 	out := string(Gallery(GalleryConfig{
 		Items:    []GalleryItem{{Src: "/a.jpg", Alt: "A"}},
 		Lightbox: "viewer",
@@ -47,6 +49,7 @@ func TestSweepMediaGalleryLightboxWinsOverHrefFn(t *testing.T) {
 }
 
 func TestSweepMediaGalleryThumbsLoadLazily(t *testing.T) {
+	t.Parallel()
 	out := string(Gallery(GalleryConfig{Items: []GalleryItem{{Src: "/a.jpg", Alt: "A"}}}))
 	i := strings.Index(out, "<img")
 	if i < 0 {
@@ -59,6 +62,7 @@ func TestSweepMediaGalleryThumbsLoadLazily(t *testing.T) {
 }
 
 func TestSweepMediaHighlightStringHidesCommentMarkers(t *testing.T) {
+	t.Parallel()
 	h := highlightJoined(`u := "http://a" // c`, "go")
 	if !strings.Contains(h, spanOf("tk-str", "&quot;http://a&quot;")) || !strings.Contains(h, spanOf("tk-com", "// c")) {
 		t.Errorf("a // inside a string was read as a comment:\n%s", h)
@@ -66,6 +70,7 @@ func TestSweepMediaHighlightStringHidesCommentMarkers(t *testing.T) {
 }
 
 func TestSweepMediaHighlightUnterminatedQuoteStopsAtLineEnd(t *testing.T) {
+	t.Parallel()
 	lines := HighlightLines("a := \"oops\nb := 1\n", "go")
 	if len(lines) != 2 || !strings.Contains(string(lines[1]), spanOf("tk-num", "1")) {
 		t.Errorf("an unterminated string swallowed the next line: %q", lines)
@@ -73,6 +78,7 @@ func TestSweepMediaHighlightUnterminatedQuoteStopsAtLineEnd(t *testing.T) {
 }
 
 func TestSweepMediaHighlightHashCommentNeedsWordBoundary(t *testing.T) {
+	t.Parallel()
 	for lang, src := range map[string]string{
 		"bash": "echo ${#x} a#b\n",
 		"yaml": "key: a#b\n",
@@ -84,6 +90,7 @@ func TestSweepMediaHighlightHashCommentNeedsWordBoundary(t *testing.T) {
 }
 
 func TestSweepMediaHighlightLanguageFamilies(t *testing.T) {
+	t.Parallel()
 	h := highlightJoined("# note\nx = 'a' + 12\n", "python")
 	for _, want := range []string{spanOf("tk-com", "# note"), spanOf("tk-str", "&#39;a&#39;"), spanOf("tk-num", "12")} {
 		if !strings.Contains(h, want) {
@@ -98,12 +105,14 @@ func TestSweepMediaHighlightLanguageFamilies(t *testing.T) {
 }
 
 func TestSweepMediaHighlightDropsTrailingBlankLine(t *testing.T) {
+	t.Parallel()
 	if lines := HighlightLines("a\nb\n", "go"); len(lines) != 2 {
 		t.Errorf("lines = %q, want two: a trailing newline is not a row", lines)
 	}
 }
 
 func TestSweepMediaCodeTabsCSSCoversEveryPanelIndex(t *testing.T) {
+	t.Parallel()
 	css := codeTabsCSS(style.Theme{})
 	for i := range headless.TabsMaxPanels() {
 		for _, want := range []string{
@@ -117,6 +126,7 @@ func TestSweepMediaCodeTabsCSSCoversEveryPanelIndex(t *testing.T) {
 }
 
 func TestSweepMediaFenceMetaKeepsEarlierValidValue(t *testing.T) {
+	t.Parallel()
 	got := parseFenceMeta(`{1,3} highlight=5-3 words=a words=`)
 	if !rangesEqual(got.highlight, []LineRange{{From: 1}, {From: 3}}) {
 		t.Errorf("an invalid later highlight replaced a valid one: %v", got.highlight)
@@ -127,6 +137,7 @@ func TestSweepMediaFenceMetaKeepsEarlierValidValue(t *testing.T) {
 }
 
 func TestSweepMediaThemeToggleButtonsCarryLoaderMarker(t *testing.T) {
+	t.Parallel()
 	for _, v := range []ThemeToggleVariant{ThemeToggleIcon, ThemeToggleLabel, ThemeTogglePill} {
 		out := string(ThemeToggle(ThemeToggleConfig{Variant: v}))
 		root := out[:strings.Index(out, ">")+1]
@@ -137,6 +148,7 @@ func TestSweepMediaThemeToggleButtonsCarryLoaderMarker(t *testing.T) {
 }
 
 func TestSweepMediaPricingHeadingLevelFallsBack(t *testing.T) {
+	t.Parallel()
 	for level, want := range map[int]string{0: "<h3", 9: "<h3", 2: "<h2"} {
 		out := string(PricingCard(PricingCardConfig{Name: "Pro", Price: "$9", HeadingLevel: level}))
 		if !strings.Contains(out, want+` class="fui-pricing-card__name"`) {
@@ -146,6 +158,7 @@ func TestSweepMediaPricingHeadingLevelFallsBack(t *testing.T) {
 }
 
 func TestSweepMediaOptimizedImageLeavesCallerSourcesAlone(t *testing.T) {
+	t.Parallel()
 	sources := []ImageSource{{URL: "javascript:alert(1)", Width: 320}, {URL: "/a.jpg", Width: 640}}
 	OptimizedImage(OptimizedImageConfig{Src: "/a.jpg", Alt: "A", Width: 8, Height: 6, Sources: sources})
 	if sources[0].URL != "javascript:alert(1)" {
@@ -154,6 +167,7 @@ func TestSweepMediaOptimizedImageLeavesCallerSourcesAlone(t *testing.T) {
 }
 
 func TestSweepMediaCommentThreadMarksAnEmptyCommentAboveHeldReplies(t *testing.T) {
+	t.Parallel()
 	out := string(CommentThread(CommentThreadConfig{Label: "Comments", Comments: []Comment{{
 		Replies: []Comment{{Body: render.HTML(`<i ` + sentinelAttr + `="1"></i>`)}},
 	}}}))
@@ -163,6 +177,7 @@ func TestSweepMediaCommentThreadMarksAnEmptyCommentAboveHeldReplies(t *testing.T
 }
 
 func TestSweepMediaStepWizardClassesAreStyled(t *testing.T) {
+	t.Parallel()
 	out := string(StepWizard(StepWizardConfig{Action: "/w", Steps: []StepWizardStep{{Heading: "A", Description: "d"}, {Heading: "B"}}}))
 	css := stepWizardCSS(style.Theme{})
 	for _, m := range regexp.MustCompile(`class="([^"]*)"`).FindAllStringSubmatch(out, -1) {
@@ -175,6 +190,7 @@ func TestSweepMediaStepWizardClassesAreStyled(t *testing.T) {
 }
 
 func TestSweepMediaSourcesFromHeadersSkipIncomplete(t *testing.T) {
+	t.Parallel()
 	got := PipelineSourcesFromHeaders([]HeaderInfo{
 		{Name: "a", Width: 320, MIME: "image/webp"}, {Name: "b", Width: 640, MIME: "image/webp"},
 		{Name: "c", Width: 0, MIME: "image/webp"}, {Name: "d", Width: 800, MIME: ""},
@@ -191,6 +207,7 @@ func TestSweepMediaSourcesFromHeadersSkipIncomplete(t *testing.T) {
 }
 
 func TestSweepMediaPipelineImageOneSourcePerType(t *testing.T) {
+	t.Parallel()
 	out := string(PipelineImage(PipelineImageConfig{Fallback: "/a.jpg", Alt: "A", Width: 8, Height: 6, Sources: []PipelineSource{
 		{URL: "/a.webp", Width: 320, Type: "image/webp"}, {URL: "/b.webp", Width: 640, Type: "image/webp"},
 		{URL: "/a.jpg", Width: 320, Type: "image/jpeg"},

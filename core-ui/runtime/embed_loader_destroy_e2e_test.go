@@ -21,6 +21,7 @@ import (
 // one's no-ready report proves the watchdog ran; the destroyed one must
 // stay silent.
 func TestEmbedLoaderDestroyStopsWatchdog(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser test")
 	}

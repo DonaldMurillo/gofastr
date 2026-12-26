@@ -6,6 +6,7 @@ import (
 )
 
 func TestInvalidateScreensHeader(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	InvalidateScreens(w, "/orders")
 	if got := w.Header().Get("X-Gofastr-Invalidate"); got != `["/orders"]` {
@@ -14,6 +15,7 @@ func TestInvalidateScreensHeader(t *testing.T) {
 }
 
 func TestInvalidateScreensAccumulates(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	InvalidateScreens(w, "/orders")
 	InvalidateScreens(w, "/dashboard?range=7d", "/reports")
@@ -24,6 +26,7 @@ func TestInvalidateScreensAccumulates(t *testing.T) {
 }
 
 func TestInvalidateScreensCommaInQuery(t *testing.T) {
+	t.Parallel()
 	// Commas are legal in query values: the JSON array must carry them
 	// intact (this is why the header is not comma-separated).
 	w := httptest.NewRecorder()
@@ -34,6 +37,7 @@ func TestInvalidateScreensCommaInQuery(t *testing.T) {
 }
 
 func TestInvalidateScreensWildcard(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	InvalidateScreens(w, "*")
 	if got := w.Header().Get("X-Gofastr-Invalidate"); got != `["*"]` {
@@ -42,6 +46,7 @@ func TestInvalidateScreensWildcard(t *testing.T) {
 }
 
 func TestInvalidateScreensDropsInvalid(t *testing.T) {
+	t.Parallel()
 	// Only root-relative paths and "*" are meaningful cache keys; the
 	// rest are silently dropped so a bad value can't smuggle anything
 	// odd into the header.
@@ -55,6 +60,7 @@ func TestInvalidateScreensDropsInvalid(t *testing.T) {
 }
 
 func TestInvalidateScreensNoValidPathsNoHeader(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	InvalidateScreens(w)
 	InvalidateScreens(w, "", "relative", "https://x")
@@ -64,6 +70,7 @@ func TestInvalidateScreensNoValidPathsNoHeader(t *testing.T) {
 }
 
 func TestInvalidateScreensReplacesMalformedExisting(t *testing.T) {
+	t.Parallel()
 	// A manually written malformed value must not poison accumulation:
 	// the helper replaces it with a valid list.
 	w := httptest.NewRecorder()

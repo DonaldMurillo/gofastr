@@ -10,6 +10,7 @@ import (
 )
 
 func TestRepeaterRendersItems(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{
 		Name:  "tags",
 		Label: "Tags",
@@ -33,6 +34,7 @@ func TestRepeaterRendersItems(t *testing.T) {
 }
 
 func TestRepeaterUsesTemplateWhenNoItems(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{
 		Name:     "links",
 		MinItems: 2,
@@ -45,6 +47,7 @@ func TestRepeaterUsesTemplateWhenNoItems(t *testing.T) {
 }
 
 func TestRepeaterMinMaxAttrs(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{
 		Name:     "items",
 		MinItems: 1,
@@ -58,6 +61,7 @@ func TestRepeaterMinMaxAttrs(t *testing.T) {
 }
 
 func TestRepeaterRPCAttrs(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{
 		Name:    "items",
 		ID:      "items",
@@ -70,6 +74,7 @@ func TestRepeaterRPCAttrs(t *testing.T) {
 }
 
 func TestRepeaterHidesRemoveOnMinItems(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{
 		Name:     "items",
 		MinItems: 1,
@@ -83,6 +88,7 @@ func TestRepeaterHidesRemoveOnMinItems(t *testing.T) {
 }
 
 func TestRepeaterRPCPathWithExistingQuery(t *testing.T) {
+	t.Parallel()
 	// If RPCPath already carries a query string, the action param must
 	// be appended with `&`, not `?` (which produces an invalid URL).
 	h := Repeater(RepeaterConfig{
@@ -100,6 +106,7 @@ func TestRepeaterRPCPathWithExistingQuery(t *testing.T) {
 }
 
 func TestRepeaterItemsAriaLive(t *testing.T) {
+	t.Parallel()
 	// Add/remove must be announced to SR users: the status node is
 	// the live region the module says the operation's outcome through.
 	h := Repeater(RepeaterConfig{
@@ -110,6 +117,7 @@ func TestRepeaterItemsAriaLive(t *testing.T) {
 }
 
 func TestRepeaterCustomLabels(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{
 		Name:        "items",
 		AddLabel:    "Add row",
@@ -121,11 +129,13 @@ func TestRepeaterCustomLabels(t *testing.T) {
 }
 
 func TestRepeaterExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{Name: "items", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "Repeater root")
 }
 
 func TestRepeaterClassAndRowAlignment(t *testing.T) {
+	t.Parallel()
 	h := string(Repeater(RepeaterConfig{Name: "items", Class: "custom-rep"}))
 	if !strings.Contains(h, "fui-repeater custom-rep") {
 		t.Errorf("Repeater Class did not land on root:\n%s", h)

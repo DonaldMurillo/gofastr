@@ -61,11 +61,67 @@ func passkeyCapContract(t *testing.T, strict bool, stores ...PasskeyStore) {
 	if err := s.AddPasskey(ctx, cred("late"), max); !errors.Is(err, ErrPasskeyLimit) {
 		t.Fatalf("add at the cap: %v, want ErrPasskeyLimit", err)
 	}
+	keepLastContract(t, strict, stores...)
 	// The cap is per user.
 	other := cred("other")
 	other.UserID = "uncapped"
 	if err := s.AddPasskey(ctx, other, max); err != nil {
 		t.Fatalf("another user's add: %v", err)
+	}
+}
+
+// keepLastContract: however many deletes of a user's passkeys race, one stays.
+func keepLastContract(t *testing.T, strict bool, stores ...PasskeyStore) {
+	t.Helper()
+	ctx, s := context.Background(), stores[0]
+	keepOne(t, s)
+	const held = 8
+	for i := range held {
+		if err := s.AddPasskey(ctx, PasskeyCredential{ID: []byte("keep-" + strconv.Itoa(i)), UserID: "keeper", PublicKey: []byte{1}, Algorithm: coseAlgES256, CreatedAt: time.Unix(1_700_000_000, 0)}, held); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var wg sync.WaitGroup
+	start, errs := make(chan struct{}), make([]error, held)
+	for i := range held {
+		wg.Go(func() {
+			<-start
+			_, errs[i] = stores[i%len(stores)].(PasskeyLastKeeper).DeletePasskeyButLast(ctx, "keeper", []byte("keep-"+strconv.Itoa(i)))
+		})
+	}
+	close(start)
+	wg.Wait()
+	refused := 0
+	for _, err := range errs {
+		if err != nil {
+			refused++
+			if strict && !errors.Is(err, ErrPasskeyLast) {
+				t.Errorf("a refused delete got %v, want ErrPasskeyLast", err)
+			}
+		}
+	}
+	if list, err := s.ListPasskeys(ctx, "keeper"); err != nil || len(list) != refused || len(list) == 0 || strict && len(list) != 1 {
+		t.Fatalf("%d passkeys left after racing deletes, %d refused: %v", len(list), refused, err)
+	}
+}
+
+// keepOne: only the owner deletes, and only while another passkey stays.
+func keepOne(t *testing.T, s PasskeyStore) {
+	t.Helper()
+	ctx, keeper := context.Background(), s.(PasskeyLastKeeper)
+	for _, id := range []string{"one", "two"} {
+		if err := s.AddPasskey(ctx, PasskeyCredential{ID: []byte(id), UserID: "pair", PublicKey: []byte{1}, Algorithm: coseAlgES256, CreatedAt: time.Unix(1_700_000_000, 0)}, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		user, id string
+		gone     bool
+		err      error
+	}{{"stranger", "one", false, nil}, {"pair", "none", false, nil}, {"pair", "one", true, nil}, {"pair", "two", false, ErrPasskeyLast}} {
+		if gone, err := keeper.DeletePasskeyButLast(ctx, c.user, []byte(c.id)); gone != c.gone || !errors.Is(err, c.err) {
+			t.Errorf("%s deleting %s: %v %v, want %v %v", c.user, c.id, gone, err, c.gone, c.err)
+		}
 	}
 }
 

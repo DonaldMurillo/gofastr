@@ -12,6 +12,7 @@ import (
 // scoped CSS. It stamps data-cui-comp="fui-collapsible" but had no
 // registered style, so the summary/content rendered unstyled.
 func TestCollapsibleRegistersCSS(t *testing.T) {
+	t.Parallel()
 	css := collapsibleStyle.Entry().CSSFor(style.Theme{})
 	for _, sel := range []string{
 		`[data-cui-comp="fui-collapsible"]`,
@@ -25,6 +26,7 @@ func TestCollapsibleRegistersCSS(t *testing.T) {
 }
 
 func TestCollapsibleUsesCanonicalThemeTokens(t *testing.T) {
+	t.Parallel()
 	css := collapsibleStyle.Entry().CSSFor(style.DefaultTheme())
 	for _, token := range []string{
 		"var(--color-border", "var(--color-text", "var(--color-text-muted",
@@ -51,6 +53,7 @@ func TestCollapsibleUsesCanonicalThemeTokens(t *testing.T) {
 // A run of sections reads as one accordion list: a hairline under each
 // row, no per-section box, and a masked chevron instead of a glyph.
 func TestCollapsibleIsAccordionRow(t *testing.T) {
+	t.Parallel()
 	css := collapsibleStyle.Entry().CSSFor(style.DefaultTheme())
 	if !strings.Contains(css, `[data-cui-comp="fui-collapsible"]{border-bottom:var(--stroke-thin, 1px) solid`) {
 		t.Errorf("collapsible root should draw only a bottom hairline:\n%s", css)
@@ -65,6 +68,7 @@ func TestCollapsibleIsAccordionRow(t *testing.T) {
 // ─── Collapsible ───
 
 func TestCollapsibleBasic(t *testing.T) {
+	t.Parallel()
 	h := Collapsible(CollapsibleConfig{Summary: "Details"}, render.Text("body content"))
 	s := string(h)
 
@@ -85,6 +89,7 @@ func TestCollapsibleBasic(t *testing.T) {
 }
 
 func TestCollapsibleOpen(t *testing.T) {
+	t.Parallel()
 	h := Collapsible(CollapsibleConfig{Summary: "Expanded", Open: true}, render.Text("visible"))
 	s := string(h)
 
@@ -101,12 +106,14 @@ func TestCollapsibleOpen(t *testing.T) {
 }
 
 func TestCollapsibleDisclosure(t *testing.T) {
+	t.Parallel()
 	h := Collapsible(CollapsibleConfig{Summary: "Section"}, render.Text("content"))
 
 	mustContain(t, h, "data-hui-disclosure")
 }
 
 func TestCollapsibleMissingSummary(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -124,6 +131,7 @@ func TestCollapsibleMissingSummary(t *testing.T) {
 }
 
 func TestCollapsibleCustomClassAndID(t *testing.T) {
+	t.Parallel()
 	h := Collapsible(
 		CollapsibleConfig{Summary: "Custom", Class: "extra-class", ID: "my-collapsible"},
 		render.Text("content"),
@@ -139,6 +147,7 @@ func TestCollapsibleCustomClassAndID(t *testing.T) {
 }
 
 func TestCollapsibleExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Collapsible(CollapsibleConfig{
 		Summary:    "S",
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -149,6 +158,7 @@ func TestCollapsibleExtraAttrsOnRoot(t *testing.T) {
 // Sections sharing a Name form the native exclusive group: the browser
 // opens one <details name> at a time.
 func TestCollapsibleNameGroupsSections(t *testing.T) {
+	t.Parallel()
 	h := Collapsible(CollapsibleConfig{Summary: "Billing", Name: "faq"})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	if !strings.Contains(root, `name="faq"`) {

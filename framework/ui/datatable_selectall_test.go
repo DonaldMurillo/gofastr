@@ -8,6 +8,7 @@ import (
 )
 
 func TestEmptyTableDrawsNoSelectAll(t *testing.T) {
+	t.Parallel()
 	cols := []Column{{Key: "pick", SelectAll: "ids", Fit: true}, {Key: "name", Header: "Name"}}
 	empty := string(DataTableRows(DataTableConfig{}, cols, nil))
 	if strings.Contains(empty, "data-hui-table-select-all") {

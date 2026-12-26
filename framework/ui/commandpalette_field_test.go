@@ -12,6 +12,7 @@ import (
 // The field trigger is a visible link to the fallback that opens the
 // palette and binds the shortcut, with keycaps spelled as glyphs.
 func TestPaletteFieldTriggerDraws(t *testing.T) {
+	t.Parallel()
 	trigger, _ := CommandPalette(CommandPaletteConfig{
 		Name: "admin-palette", RPCPath: "/admin/_palette", FallbackHref: "/admin/search",
 		Trigger: PaletteTriggerField, TriggerText: "Search or jump to…",
@@ -37,6 +38,7 @@ func TestPaletteFieldTriggerDraws(t *testing.T) {
 
 // The default trigger stays the hidden link.
 func TestPaletteDefaultTriggerHidden(t *testing.T) {
+	t.Parallel()
 	trigger, _ := CommandPalette(CommandPaletteConfig{RPCPath: "/x", FallbackHref: "/docs"})
 	if !strings.Contains(string(trigger), `class="fui-visually-hidden"`) {
 		t.Fatalf("default trigger is not hidden: %s", trigger)
@@ -44,6 +46,7 @@ func TestPaletteDefaultTriggerHidden(t *testing.T) {
 }
 
 func TestPaletteUnknownTriggerPanics(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("unknown Trigger did not panic")
@@ -53,6 +56,7 @@ func TestPaletteUnknownTriggerPanics(t *testing.T) {
 }
 
 func TestShortcutGlyphs(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{"Meta+K": "⌘K", "Shift+Meta+p": "⇧⌘P", "Ctrl+K": "Ctrl K"} {
 		if got := shortcutGlyphs(in); got != want {
 			t.Errorf("shortcutGlyphs(%q) = %q, want %q", in, got, want)
@@ -63,6 +67,7 @@ func TestShortcutGlyphs(t *testing.T) {
 // Result rows are options the combobox picks: escaped text, a
 // navigation only for a safe href, unique ids per palette.
 func TestPaletteResultsRows(t *testing.T) {
+	t.Parallel()
 	h := string(PaletteResults(context.Background(), "admin-palette", []PaletteCommand{
 		{Label: "<b>Ada</b>", Href: "/admin/entities/customers/1", Meta: "Customer"},
 		{Label: "Evil", Href: "javascript:alert(1)"},
@@ -88,6 +93,7 @@ func TestPaletteResultsRows(t *testing.T) {
 }
 
 func TestPaletteResultsEmptyRow(t *testing.T) {
+	t.Parallel()
 	h := string(PaletteResults(context.Background(), "", nil, "Nothing here"))
 	if !strings.Contains(h, `aria-disabled="true"`) || !strings.Contains(h, "Nothing here") {
 		t.Fatalf("empty results = %s", h)
@@ -107,6 +113,7 @@ func TestPaletteResultsEmptyRow(t *testing.T) {
 // The palette sheet styles its option rows, including the active row
 // the combobox runtime marks.
 func TestPaletteSheetStylesOptions(t *testing.T) {
+	t.Parallel()
 	css := commandPaletteCSS(style.Theme{})
 	for _, want := range []string{".fui-cmd-palette__option {", ".fui-cmd-palette__option.is-active", ".fui-cmd-palette__option[hidden]"} {
 		if !strings.Contains(css, want) {

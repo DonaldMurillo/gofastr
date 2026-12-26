@@ -28,6 +28,7 @@ func sessionReset(w http.ResponseWriter) {
 // reload, the part applied; a server that resets the retry too causes
 // exactly one reload.
 func TestPartSessionResetRetriesOnce(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	// Gate the page answer so the part's session reset lands BEFORE
 	// the commit — the wait-for-commit path.
@@ -109,6 +110,7 @@ func TestPartSessionResetRetriesOnce(t *testing.T) {
 // with it (abort + no commit), so the reset part is re-requested once,
 // never twice.
 func TestPartSessionResetRespectsSupersede(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	// /a's page answer stays gated while the part resets (session) and
 	// the retry waits for a commit that a newer click must cancel.

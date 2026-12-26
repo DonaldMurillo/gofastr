@@ -8,6 +8,7 @@ import (
 )
 
 func TestLanguageDemoHasNoDeadLinks(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var choices, deadLinks int

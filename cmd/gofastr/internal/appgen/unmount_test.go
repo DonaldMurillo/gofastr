@@ -18,6 +18,7 @@ import (
 
 // A sibling whose name starts with the tree's is not in the tree.
 func TestRewriteImportPrefixKeepsSiblings(t *testing.T) {
+	t.Parallel()
 	src := "package x\n\nimport (\n\t\"" + project.GofastrModule + "/battery/auth\"\n\t\"" + project.GofastrModule + "/battery/auth/oidc\"\n\t\"" + project.GofastrModule + "/battery/authz\"\n)\n\n// \"" + project.GofastrModule + "/battery/auth\" in a comment\n"
 	got, changed, err := RewriteImportPrefix(src, project.GofastrModule+"/battery/auth", "example.com/app/auth")
 	if err != nil || !changed {

@@ -31,6 +31,7 @@ import (
 // ─── Wizard: happy-path full flow ──────────────────────────────────
 
 func TestE2E_Wizard_HappyPath(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -168,6 +169,7 @@ const wizardConfirmationJS = `JSON.stringify((() => {
 // answers with the whole page from the host's document pipeline. The
 // address stays /forms/wizard: no value rides in a URL.
 func TestE2E_Wizard_NoScriptFlow(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -232,6 +234,7 @@ func TestE2E_Wizard_NoScriptFlow(t *testing.T) {
 // would happily advance an empty step: the handler has to refuse it,
 // re-render step one with the messages, and record nothing.
 func TestE2E_Wizard_EmptySubmitStaysOnStepOne(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -316,6 +319,7 @@ func TestE2E_Wizard_EmptySubmitStaysOnStepOne(t *testing.T) {
 // ─── Wizard: Back preserves values ──────────────────────────────────
 
 func TestE2E_Wizard_BackPreservesState(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -376,6 +380,7 @@ func TestE2E_Wizard_BackPreservesState(t *testing.T) {
 // ─── Wizard: final-step Submit doesn't overflow ────────────────────
 
 func TestE2E_Wizard_FinalStepNoOverflow(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -473,6 +478,7 @@ func TestE2E_Wizard_FinalStepNoOverflow(t *testing.T) {
 // Retargeted to /components/passwordinput (individual site page).
 
 func TestE2E_PasswordInputToggle(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -525,6 +531,7 @@ func TestE2E_PasswordInputToggle(t *testing.T) {
 // Retargeted to /components/searchinput (individual site page).
 
 func TestE2E_SearchInputClearOnEsc(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

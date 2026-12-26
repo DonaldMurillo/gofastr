@@ -10,6 +10,7 @@ import (
 )
 
 func TestDrawerTriggerDemoOpens(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var dialogName string

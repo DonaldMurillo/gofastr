@@ -89,6 +89,7 @@ func (s *runtime401Sink) errors() []string {
 // requests came back 401. With the cookie bug, Chrome drops the cookie and
 // these all 401, exactly the storm the audit found.
 func TestE2ENoRuntime401s(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -125,6 +126,7 @@ func TestE2ENoRuntime401s(t *testing.T) {
 // asserted here because synthetic typing doesn't reliably drive the
 // debounced island fetch under headless automation.
 func TestE2ECommandPaletteOpensAndHydrates(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -153,6 +155,7 @@ func TestE2ECommandPaletteOpensAndHydrates(t *testing.T) {
 // TestE2EDocCardNavigates clicks a doc card and confirms client-side nav
 // lands on the real /docs/<slug> page with rendered markdown.
 func TestE2EDocCardNavigates(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -181,6 +184,7 @@ func TestE2EDocCardNavigates(t *testing.T) {
 // TestE2EInteractive_RPCSignal clicks the counter button and verifies
 // the signal region updates with the incremented value, no page reload.
 func TestE2EInteractive_RPCSignal(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}
@@ -208,6 +212,7 @@ func TestE2EInteractive_RPCSignal(t *testing.T) {
 }
 
 func TestE2EInteractive_FormSubmitWithSignal(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}
@@ -240,6 +245,7 @@ func TestE2EInteractive_FormSubmitWithSignal(t *testing.T) {
 // accessible label (aria-label or associated <label>) so screen
 // readers can announce it.
 func TestE2EInteractive_FormInputHasLabel(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}
@@ -267,6 +273,7 @@ func TestE2EInteractive_FormInputHasLabel(t *testing.T) {
 // TestE2EInteractive_RPCOpenWidget clicks the "open drawer" button and
 // verifies the drawer widget appears in the DOM after the RPC succeeds.
 func TestE2EInteractive_RPCOpenWidget(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}
@@ -292,6 +299,7 @@ func TestE2EInteractive_RPCOpenWidget(t *testing.T) {
 // TestE2EInteractive_ModalAriaLabelledBy verifies the modal widget has
 // aria-labelledby pointing to a visible heading inside the modal.
 func TestE2EInteractive_ModalAriaLabelledBy(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}
@@ -325,6 +333,7 @@ func TestE2EInteractive_ModalAriaLabelledBy(t *testing.T) {
 // TestE2EInteractive_SPANavigate clicks the navigate button and verifies
 // the page changed without a full reload (SPA navigation).
 func TestE2EInteractive_SPANavigate(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}
@@ -353,6 +362,7 @@ func TestE2EInteractive_SPANavigate(t *testing.T) {
 // screen readers do not announce signal-region updates (counter clicks,
 // form results, error feedback) because the DOM mutations are silent.
 func TestE2EInteractive_SignalHasAriaLive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}
@@ -385,6 +395,7 @@ func TestE2EInteractive_SignalHasAriaLive(t *testing.T) {
 // TestE2EInteractive_RPCErrorFeedback verifies that when an RPC returns 500,
 // the signal region shows a human-readable error message, not raw JSON.
 func TestE2EInteractive_RPCErrorFeedback(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}
@@ -420,6 +431,7 @@ func TestE2EInteractive_RPCErrorFeedback(t *testing.T) {
 // instead of staying unchanged. Before the fix, network errors propagated
 // as unhandled promise rejections and the signal stayed at its previous value.
 func TestE2EInteractive_NetworkErrorFeedback(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}
@@ -461,6 +473,7 @@ func TestE2EInteractive_NetworkErrorFeedback(t *testing.T) {
 // cui-loading CSS class and aria-busy="true" attribute to the trigger
 // node during an in-flight RPC, and removes them after completion.
 func TestE2EInteractive_LoadingState(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}
@@ -531,6 +544,7 @@ func TestE2EInteractive_LoadingState(t *testing.T) {
 // to signal nodes on update. Users who prefer reduced motion should
 // not see the flash animation.
 func TestE2EInteractive_ReducedMotionFlashSkip(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}
@@ -584,6 +598,7 @@ func TestE2EInteractive_ReducedMotionFlashSkip(t *testing.T) {
 // ─── Client-only Interactive Component E2E Tests ───────────────────────
 
 func TestE2E_CounterIncrementsLocally(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -647,6 +662,7 @@ func TestE2E_CounterIncrementsLocally(t *testing.T) {
 }
 
 func TestE2E_TabsSwitchPanels(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -735,6 +751,7 @@ func TestE2E_TabsSwitchPanels(t *testing.T) {
 }
 
 func TestE2E_ToggleFlipsValue(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -797,6 +814,7 @@ func TestE2E_ToggleFlipsValue(t *testing.T) {
 }
 
 func TestE2E_CollapsibleExpandsAndCollapses(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -854,6 +872,7 @@ func TestE2E_CollapsibleExpandsAndCollapses(t *testing.T) {
 // ─── New Interactive Primitives E2E Tests ──────────────────────────────
 
 func TestE2E_DropdownOpensAndCloses(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -924,6 +943,7 @@ func TestE2E_DropdownOpensAndCloses(t *testing.T) {
 }
 
 func TestE2E_ScrollRevealShowsOnViewport(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -974,6 +994,7 @@ func TestE2E_ScrollRevealShowsOnViewport(t *testing.T) {
 }
 
 func TestE2E_SignalAnimateTogglesClass(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1028,6 +1049,7 @@ func TestE2E_SignalAnimateTogglesClass(t *testing.T) {
 // ─── E2E Sweep: existing interactive components ────────────────────────
 
 func TestE2E_CopyButtonWorks(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1066,6 +1088,7 @@ func TestE2E_CopyButtonWorks(t *testing.T) {
 }
 
 func TestE2E_PasswordToggleWorks(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1111,6 +1134,7 @@ func TestE2E_PasswordToggleWorks(t *testing.T) {
 }
 
 func TestE2E_TextareaAutogrow(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1152,6 +1176,7 @@ func TestE2E_TextareaAutogrow(t *testing.T) {
 // secondary pane AND loads its detail via RPC (no navigation), then
 // "View customer" fills the tertiary pane the same way.
 func TestE2EInteractive_WorkspacePanes(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}
@@ -1188,6 +1213,7 @@ func TestE2EInteractive_WorkspacePanes(t *testing.T) {
 }
 
 func TestE2EHomeAdaptsAtTabletAndPhoneWidths(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -1259,6 +1285,7 @@ func TestE2EHomeAdaptsAtTabletAndPhoneWidths(t *testing.T) {
 }
 
 func TestE2EPhoneHeaderDocsAndSearch(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

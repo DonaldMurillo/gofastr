@@ -26,6 +26,7 @@ import (
 // answers huge; JSON.parse then doubles the buffer and a Node consumer
 // of the zip OOMs on a single response.
 func TestJSClientBoundsEveryBodyRead(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name:   "posts",
 		Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}},

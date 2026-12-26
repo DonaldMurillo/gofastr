@@ -10,6 +10,7 @@ import (
 )
 
 func TestBackToTopThresholdTracksPage(t *testing.T) {
+	t.Parallel()
 	page := func(threshold int) string {
 		return fmt.Sprintf(`<a href="#" data-hui-back-to-top data-hui-back-to-top-threshold="%d">Top</a>`, threshold)
 	}
@@ -41,6 +42,7 @@ func TestBackToTopThresholdTracksPage(t *testing.T) {
 }
 
 func TestBackToTopRemovalLowersThreshold(t *testing.T) {
+	t.Parallel()
 	for _, thresholds := range [][2]int{{100, 800}, {170, 640}} {
 		t.Run(fmt.Sprint(thresholds), func(t *testing.T) {
 			backToTopRemovalLowersThreshold(t, thresholds)
@@ -66,6 +68,7 @@ func backToTopRemovalLowersThreshold(t *testing.T, thresholds [2]int) {
 }
 
 func TestBackToTopReattachedLinkRearms(t *testing.T) {
+	t.Parallel()
 	ctx := behaviorPage(t, startBehaviorServer(t, `<a id="low" href="#" data-hui-back-to-top data-hui-back-to-top-threshold="100">Low</a><a id="high" href="#" data-hui-back-to-top data-hui-back-to-top-threshold="800">High</a>`))
 	if !pollTrue(ctx, `document.getElementById('cui-backtotop-sentinel')?.style.height === '800px'`) {
 		t.Fatal("initial threshold was not armed")

@@ -77,6 +77,7 @@ func barBottom(t *testing.T, ctx context.Context, sel string) float64 {
 // counted a control behind the bars as in view and did not scroll, so
 // on a phone it stayed hidden.
 func TestStickyBarsClearFocusedControl(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -114,6 +115,7 @@ func TestStickyBarsClearFocusedControl(t *testing.T) {
 // page leaves the page where it is, though the control carries the
 // scroll margin too: the bar already holds it in view.
 func TestStickyBarControlsDoNotScroll(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

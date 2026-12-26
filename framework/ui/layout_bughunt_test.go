@@ -31,6 +31,7 @@ func layoutPanics(f func()) (did bool) {
 // height:100% of a box with no aspect-ratio, so the media collapses to
 // 0px tall; a value with a space smuggles extra classes onto the root.
 func TestLayoutEnumsAreValidated(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(){
 		"AspectRatio Ratio empty (documented required)": func() {
 			AspectRatioComponent(AspectRatioConfig{}, render.HTML("<img alt=x src=/a.png>"))
@@ -63,6 +64,7 @@ func TestLayoutEnumsAreValidated(t *testing.T) {
 // first paint lights two entries and the sweep then clears one — the
 // "two lit entries" bug class the sweep's own comment names.
 func TestLayoutSidebarRootMatchPathNotEverywhere(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{CurrentPath: "/customers", Items: []SidebarItem{
 		{Label: "Home", Href: "/", MatchPath: "/"},
 		{Label: "Customers", Href: "/customers"},
@@ -80,6 +82,7 @@ func TestLayoutSidebarRootMatchPathNotEverywhere(t *testing.T) {
 // "/customers/", while the runtime sweep strips the slash (bare()) and
 // lights it — first paint and the post-hydration sweep disagree.
 func TestLayoutSidebarTrailingSlashMatchPathLightsRoot(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{CurrentPath: "/customers", Items: []SidebarItem{
 		{Label: "Customers", Href: "/customers/", MatchPath: "/customers/"},
 		{Label: "Orders", Href: "/orders"},
@@ -96,6 +99,7 @@ func TestLayoutSidebarTrailingSlashMatchPathLightsRoot(t *testing.T) {
 // and its rule keys on the root class, so the phone drawer of an app
 // that asked for the raised pill (battery/admin) draws the grey fill.
 func TestLayoutSidebarRaisedCurrentOnBodyPaths(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{RaisedCurrent: true, CurrentPath: "/a", Items: []SidebarItem{{Label: "A", Href: "/a"}}}
 	if out := string(SidebarBody(cfg)); !strings.Contains(out, "fui-sidebar--raised-current") {
 		t.Errorf("SidebarBody dropped RaisedCurrent:\n%s", out)
@@ -121,6 +125,7 @@ var bbIDRe = regexp.MustCompile(` id="([^"]*)"`)
 // DIFFERENT headings ("概要", "料金") both render id="section--title"
 // and the second section's aria-labelledby names the first heading.
 func TestLayoutSectionNonLatinHeadingIDs(t *testing.T) {
+	t.Parallel()
 	a := string(Section(SectionConfig{Heading: "概要"}, render.HTML("<p>a</p>")))
 	b := string(Section(SectionConfig{Heading: "料金"}, render.HTML("<p>b</p>")))
 	if !strings.Contains(a, `<section`) || bbIDRe.FindStringSubmatch(a) == nil {
@@ -160,6 +165,7 @@ func TestLayoutSectionNonLatinHeadingIDs(t *testing.T) {
 // title name it), and HeroSplit wires no aria-labelledby. A hero with
 // an h1 and no AriaLabel is an unnamed section: no region landmark.
 func TestLayoutHeroSplitNamedByItsHeading(t *testing.T) {
+	t.Parallel()
 	out := string(HeroSplit(HeroSplitConfig{
 		Copy:      render.HTML(`<h1 id="hero-title">Ship faster</h1>`),
 		Media:     render.HTML(`<p>media</p>`),
@@ -178,6 +184,7 @@ func TestLayoutHeroSplitNamedByItsHeading(t *testing.T) {
 // width the doc promises ("When empty the column is not rendered and
 // Side takes the full width").
 func TestLayoutFormFrameSideOnlyIsOneColumn(t *testing.T) {
+	t.Parallel()
 	out := string(FormFrame(FormFrameConfig{Side: []render.HTML{render.HTML("<p>status</p>")}}))
 	if strings.Contains(out, "fui-form-frame--with-side") {
 		t.Errorf("a side-only frame armed the two-column grid: %s", out)

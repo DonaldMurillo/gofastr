@@ -60,6 +60,7 @@ func locBadgeDrift(badge, got int) (pct float64, ok bool) {
 }
 
 func TestLoCBadgeDriftBoundary(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		badge, got int
 		ok         bool
@@ -79,6 +80,7 @@ func TestLoCBadgeDriftBoundary(t *testing.T) {
 }
 
 func TestExampleLoCBadgesMatchTree(t *testing.T) {
+	t.Parallel()
 	page := body(t, "/examples")
 	for slug, badge := range exampleLoC {
 		got := measureExampleLoC(t, slug)

@@ -55,6 +55,7 @@ func sortedFileNames(files []GeneratedFile) []string {
 // screens_register.go is byte-identical whether the project declares one
 // screen or many. Adding a screen is a new file, never an edit to the seam.
 func TestScreenSeamIdenticalForAnyCount(t *testing.T) {
+	t.Parallel()
 	one := appspec.AppSpec{App: appspec.AppSpecApp{Name: "T", Module: "m"}, Screens: []appspec.AppSpecScreen{
 		{Name: "solo", Route: "/", Title: "Solo"},
 	}}
@@ -85,6 +86,7 @@ func TestScreenSeamIdenticalForAnyCount(t *testing.T) {
 // CRUD screens grouped per entity into one file, and app.go naming no screen
 // type at all.
 func TestPerScreenFileLayout(t *testing.T) {
+	t.Parallel()
 	files, err := RenderAppSpecFiles(perscreenBP())
 	if err != nil {
 		t.Fatal(err)
@@ -133,6 +135,7 @@ func TestPerScreenFileLayout(t *testing.T) {
 // entity's screens live in its per-entity crud screen file, never in
 // app.go, and render through the appUI builders.
 func TestCrudScreensLiveInCrudFile(t *testing.T) {
+	t.Parallel()
 	files, err := RenderAppSpecFiles(perscreenBP())
 	if err != nil {
 		t.Fatal(err)

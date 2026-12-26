@@ -15,6 +15,7 @@ import (
 )
 
 func TestComboboxMiddleClickOpensTab(t *testing.T) {
+	t.Parallel()
 	server := startBehaviorServer(t, string(Combobox(ComboboxProps{
 		ID: "links", Name: "q", Label: "Search", Options: []ComboboxOption{
 			{Label: "Birch", Href: "/birch?view=tree#leaves", Meta: "Tree"},
@@ -103,6 +104,7 @@ func middleClickAt(ctx context.Context, x, y float64) error {
 }
 
 func TestComboboxKeepsModifiedLinks(t *testing.T) {
+	t.Parallel()
 	server := startBehaviorServer(t, string(Combobox(ComboboxProps{
 		ID: "links", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Cedar", Href: "/cedar"}},
 	}, nil)))

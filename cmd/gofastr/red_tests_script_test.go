@@ -16,6 +16,7 @@ import (
 //
 //gofastr:test-reads scripts/red-tests.sh
 func TestRedScriptRunsAllWhenAffectedFails(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("runs go test in a temp module")
 	}
