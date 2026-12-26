@@ -83,6 +83,7 @@ func fnReturnsTainted(pass *analysis.Pass, body *ast.BlockStmt, returnsTainted m
 
 func recordTaintedAssigns(pass *analysis.Pass, st *ast.AssignStmt, returnsTainted map[*types.Func]bool, tainted map[types.Object]bool) {
 	for i, rhs := range st.Rhs {
+		markWriterReceiver(pass, rhs, returnsTainted, tainted)
 		if i >= len(st.Lhs) || taint(pass, rhs, returnsTainted, tainted) == nil {
 			continue
 		}
@@ -96,6 +97,7 @@ func recordTaintedAssigns(pass *analysis.Pass, st *ast.AssignStmt, returnsTainte
 
 func recordTaintedValueSpec(pass *analysis.Pass, spec *ast.ValueSpec, returnsTainted map[*types.Func]bool, tainted map[types.Object]bool) {
 	for i, rhs := range spec.Values {
+		markWriterReceiver(pass, rhs, returnsTainted, tainted)
 		if i >= len(spec.Names) || taint(pass, rhs, returnsTainted, tainted) == nil {
 			continue
 		}
@@ -119,14 +121,8 @@ func diagnose(pass *analysis.Pass, body *ast.BlockStmt, returnsTainted map[*type
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch st := n.(type) {
 		case *ast.AssignStmt:
-			for _, rhs := range st.Rhs {
-				markWriterReceiver(pass, rhs, returnsTainted, tainted)
-			}
 			recordTaintedAssigns(pass, st, returnsTainted, tainted)
 		case *ast.ValueSpec:
-			for _, rhs := range st.Values {
-				markWriterReceiver(pass, rhs, returnsTainted, tainted)
-			}
 			recordTaintedValueSpec(pass, st, returnsTainted, tainted)
 		case *ast.ExprStmt:
 			markWriterReceiver(pass, st.X, returnsTainted, tainted)
@@ -202,19 +198,28 @@ func callTaint(pass *analysis.Pass, v *ast.CallExpr, returnsTainted map[*types.F
 }
 
 func calledFunc(pass *analysis.Pass, call *ast.CallExpr) *types.Func {
-	switch fun := ast.Unparen(call.Fun).(type) {
+	fun := ast.Unparen(call.Fun)
+	switch idx := fun.(type) {
+	case *ast.IndexExpr:
+		fun = ast.Unparen(idx.X)
+	case *ast.IndexListExpr:
+		fun = ast.Unparen(idx.X)
+	}
+	var fn *types.Func
+	switch fun := fun.(type) {
 	case *ast.Ident:
-		fn, _ := pass.TypesInfo.Uses[fun].(*types.Func)
-		return fn
+		fn, _ = pass.TypesInfo.Uses[fun].(*types.Func)
 	case *ast.SelectorExpr:
 		if sel := pass.TypesInfo.Selections[fun]; sel != nil {
-			fn, _ := sel.Obj().(*types.Func)
-			return fn
+			fn, _ = sel.Obj().(*types.Func)
+		} else {
+			fn, _ = pass.TypesInfo.Uses[fun.Sel].(*types.Func)
 		}
-		fn, _ := pass.TypesInfo.Uses[fun.Sel].(*types.Func)
-		return fn
 	}
-	return nil
+	if fn == nil {
+		return nil
+	}
+	return fn.Origin()
 }
 
 func isTaintedBuilderString(pass *analysis.Pass, v *ast.CallExpr, tainted map[types.Object]bool) bool {

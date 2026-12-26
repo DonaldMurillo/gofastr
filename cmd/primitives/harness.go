@@ -267,23 +267,26 @@ var (
 	goEnvTmpDirVal     string
 )
 
-func goTmpBase(ctx context.Context) string {
+func goTmpBase(ctx context.Context, dir string) string {
 	if v := os.Getenv("GOTMPDIR"); v != "" {
 		return v
 	}
 	if os.Getenv("GOENV") != "" {
-		return readGoEnvTmpDir(ctx)
+		return readGoEnvTmpDir(ctx, dir)
 	}
 	goEnvTmpDirOnce.Do(func() {
-		goEnvTmpDirVal = readGoEnvTmpDir(context.Background())
+		goEnvTmpDirVal = readGoEnvTmpDir(context.Background(), dir)
 	})
 	return goEnvTmpDirVal
 }
 
-func readGoEnvTmpDir(ctx context.Context) string {
+func readGoEnvTmpDir(ctx context.Context, dir string) string {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(cctx, "go", "env", "GOTMPDIR").Output()
+	cmd := exec.CommandContext(cctx, "go", "env", "GOTMPDIR")
+	cmd.Dir = dir
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -295,7 +298,7 @@ func runGoCommand(ctx context.Context, dir string, args ...string) (string, erro
 	cmd.Dir = dir
 	cmd.Env = primitives.ProjectEnv(cmd)
 	cmd.WaitDelay = goCommandWaitDelay
-	if tmpDir, err := os.MkdirTemp(goTmpBase(ctx), "primitives-go-*"); err == nil {
+	if tmpDir, err := os.MkdirTemp(goTmpBase(ctx, dir), "primitives-go-*"); err == nil {
 		// RemoveAll runs after ownGoGroup's release kills the group so a
 		// SIGKILL'd go command never leaves go-build* directories behind.
 		defer os.RemoveAll(tmpDir)
