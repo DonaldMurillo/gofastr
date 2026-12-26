@@ -229,11 +229,11 @@ func (s *SQLInboundStore) reclaimExpiredClaim(ctx context.Context, source, key s
 }
 
 func (s *SQLInboundStore) classifyDedupeConflict(ctx context.Context, source, key string, nowNano int64) (retry bool, err error) {
-	q := fmt.Sprintf("SELECT status, dedupe_claimed_until FROM %s WHERE source = %s AND dedupe_key = %s LIMIT 1",
+	q := fmt.Sprintf("SELECT id, status, dedupe_claimed_until FROM %s WHERE source = %s AND dedupe_key = %s LIMIT 1",
 		s.table, s.placeholder(1), s.placeholder(2))
-	var status string
+	var id, status string
 	var claimUntil int64
-	if err := s.db.QueryRowContext(ctx, q, source, key).Scan(&status, &claimUntil); err != nil {
+	if err := s.db.QueryRowContext(ctx, q, source, key).Scan(&id, &status, &claimUntil); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return true, nil
 		}
@@ -243,22 +243,13 @@ func (s *SQLInboundStore) classifyDedupeConflict(ctx context.Context, source, ke
 		return false, ErrDuplicateDedupeKey
 	}
 	if status == InboundStatusProcessing || status == InboundStatusProcessed {
-		_ = s.commitDedupeByKey(ctx, source, key)
+		_ = s.CommitDedupeKey(ctx, id)
 		return false, ErrDuplicateDedupeKey
 	}
 	if claimUntil <= nowNano {
 		return true, nil
 	}
 	return false, errDedupeInFlight
-}
-
-func (s *SQLInboundStore) commitDedupeByKey(ctx context.Context, source, key string) error {
-	q := fmt.Sprintf("UPDATE %s SET dedupe_claimed_until = 0 WHERE source = %s AND dedupe_key = %s",
-		s.table, s.placeholder(1), s.placeholder(2))
-	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
-		_, err := s.db.ExecContext(ctx, q, source, key)
-		return err
-	})
 }
 
 // CommitDedupeKey marks an in-flight claim as committed after Queue.Enqueue
