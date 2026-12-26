@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -460,5 +461,41 @@ func TestRedisReclaimSkipsPromoteRecordAlreadyWaitingInMainQueue(t *testing.T) {
 	if len(r.lists["jobs"]) != 1 || len(r.hashes["jobs:popped"]) != 0 || len(r.lists["jobs:delayed"]) != 0 {
 		t.Fatalf("after Reclaim: main=%d popped=%d delayed=%d; want 1, 0, 0",
 			len(r.lists["jobs"]), len(r.hashes["jobs:popped"]), len(r.lists["jobs:delayed"]))
+	}
+}
+
+func TestRedisReclaimDropQueuedPromotePreservesSecondDelayedCopy(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	r := newMockRedis()
+	q := NewRedisQueue(r, "jobs")
+	q.SetVisibilityTimeout(time.Minute)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	raw, err := json.Marshal(Job{ID: "dup-delayed", Type: "send", MaxAttempts: 3, ScheduledAt: clock.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One copy already promoted onto queueName with a stale :promote: record,
+	// plus a second identical copy still scheduled in delayedQueue.
+	if err := r.LPush(ctx, "jobs", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.LPush(ctx, "jobs:delayed", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	staleRec := strconv.FormatInt(clock.Now().Add(-5*time.Minute).UnixNano(), 10) + ":promote:stale"
+	if err := r.HSet(ctx, "jobs:popped", staleRec, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := q.Reclaim(ctx)
+	if err != nil || n != 0 {
+		t.Fatalf("Reclaim = %d, %v; want 0, nil", n, err)
+	}
+	if len(r.hashes["jobs:popped"]) != 0 || len(r.lists["jobs"]) != 1 || len(r.lists["jobs:delayed"]) != 1 {
+		t.Fatalf("after Reclaim: popped=%d main=%d delayed=%d; want 0, 1, 1",
+			len(r.hashes["jobs:popped"]), len(r.lists["jobs"]), len(r.lists["jobs:delayed"]))
 	}
 }
