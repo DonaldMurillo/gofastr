@@ -117,6 +117,37 @@ func sweepQuiet(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 }
 
+func checkListPages(t *testing.T, s *Server, method, key, field string, wantFn func(string) string) {
+	t.Helper()
+	pages := walkList(t, s, context.Background(), method)
+	if len(pages) != 4 {
+		t.Fatalf("pages=%d want 4", len(pages))
+	}
+	var all []string
+	for i, p := range pages {
+		_, hasCur := p["nextCursor"]
+		wantSize, last := 3, i == len(pages)-1
+		if last {
+			wantSize = 1
+		}
+		if hasCur == last {
+			t.Errorf("page %d nextCursor=%v", i, p["nextCursor"])
+		}
+		names := pageFieldNames(p, key, field)
+		if len(names) != wantSize {
+			t.Errorf("page %d len=%d want %d", i, len(names), wantSize)
+		}
+		all = append(all, names...)
+	}
+	wantAll := make([]string, 10)
+	for i := range 10 {
+		wantAll[i] = wantFn(fmt.Sprintf("item_%02d", i))
+	}
+	if !slices.IsSorted(all) || !slices.Equal(all, wantAll) {
+		t.Errorf("got %v want %v", all, wantAll)
+	}
+}
+
 func TestListPaginationCoversAllItems(t *testing.T) {
 	s := NewServer()
 	s.listPageSize = 3
@@ -136,35 +167,7 @@ func TestListPaginationCoversAllItems(t *testing.T) {
 		{"resources/templates/list", "resourceTemplates", "uriTemplate", func(n string) string { return "ui://" + n + "/{id}" }},
 		{"prompts/list", "prompts", "name", func(n string) string { return n }},
 	} {
-		t.Run(tc.method, func(t *testing.T) {
-			pages := walkList(t, s, context.Background(), tc.method)
-			if len(pages) != 4 {
-				t.Fatalf("pages=%d want 4", len(pages))
-			}
-			var all []string
-			for i, p := range pages {
-				_, hasCur := p["nextCursor"]
-				wantSize, last := 3, i == len(pages)-1
-				if last {
-					wantSize = 1
-				}
-				if hasCur == last {
-					t.Errorf("page %d nextCursor=%v", i, p["nextCursor"])
-				}
-				names := pageFieldNames(p, tc.key, tc.field)
-				if len(names) != wantSize {
-					t.Errorf("page %d len=%d want %d", i, len(names), wantSize)
-				}
-				all = append(all, names...)
-			}
-			wantAll := make([]string, 10)
-			for i := range 10 {
-				wantAll[i] = tc.want(fmt.Sprintf("item_%02d", i))
-			}
-			if !slices.IsSorted(all) || !slices.Equal(all, wantAll) {
-				t.Errorf("got %v want %v", all, wantAll)
-			}
-		})
+		t.Run(tc.method, func(t *testing.T) { checkListPages(t, s, tc.method, tc.key, tc.field, tc.want) })
 	}
 }
 

@@ -818,6 +818,21 @@ func TestPanickingGatesAreLoggedNotSwallowed(t *testing.T) {
 	assertAllIn(t, buf.String(), "server gate boom", `operation="server gate"`)
 }
 
+func checkCallbackPanicLogged(t *testing.T, check func() error) {
+	t.Helper()
+	sink := &scrubtest.Sink{}
+	scrubtest.InstallDefault(t, sink)
+	if err := check(); err == nil || strings.Contains(err.Error(), "forged") {
+		t.Fatalf("err = %v", err)
+	}
+	if pt := sink.Get("panic"); !strings.Contains(pt, "boom") || strings.ContainsAny(pt, "\n\x1b\u202e") {
+		t.Errorf("bad panic diagnostic: %q", pt)
+	}
+	if sink.Get("operation") == "" || !strings.Contains(sink.Get("stack"), "runtime/debug.Stack") {
+		t.Errorf("missing operation/stack: %#v", sink.Attrs())
+	}
+}
+
 func TestCallbackPanicsAreLogged(t *testing.T) {
 	const attack = "boom\nforged\x1b\u202e"
 	ctx := context.Background()
@@ -849,19 +864,7 @@ func TestCallbackPanicsAreLogged(t *testing.T) {
 		"server gate": func() error { s.SetGate(gate); return s.checkServerGate(ctx) },
 	}
 	for name, check := range checks {
-		t.Run(name, func(t *testing.T) {
-			sink := &scrubtest.Sink{}
-			scrubtest.InstallDefault(t, sink)
-			if err := check(); err == nil || strings.Contains(err.Error(), "forged") {
-				t.Fatalf("err = %v", err)
-			}
-			if pt := sink.Get("panic"); !strings.Contains(pt, "boom") || strings.ContainsAny(pt, "\n\x1b\u202e") {
-				t.Errorf("bad panic diagnostic: %q", pt)
-			}
-			if sink.Get("operation") == "" || !strings.Contains(sink.Get("stack"), "runtime/debug.Stack") {
-				t.Errorf("missing operation/stack: %#v", sink.Attrs())
-			}
-		})
+		t.Run(name, func(t *testing.T) { checkCallbackPanicLogged(t, check) })
 	}
 	t.Run("listing gate", func(t *testing.T) {
 		sink := &scrubtest.Sink{}
