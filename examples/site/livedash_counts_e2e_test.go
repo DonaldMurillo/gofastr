@@ -8,6 +8,7 @@ import (
 )
 
 func TestIncidentCountsStayLive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

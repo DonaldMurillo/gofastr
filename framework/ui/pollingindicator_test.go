@@ -6,6 +6,7 @@ import (
 )
 
 func TestPollingIndicator_DefaultRendersLiveLabelAndDot(t *testing.T) {
+	t.Parallel()
 	got := string(PollingIndicator(PollingIndicatorConfig{}))
 	checks := []string{
 		"ui-polling-indicator",
@@ -22,6 +23,7 @@ func TestPollingIndicator_DefaultRendersLiveLabelAndDot(t *testing.T) {
 }
 
 func TestPollingIndicator_CustomLabel(t *testing.T) {
+	t.Parallel()
 	got := string(PollingIndicator(PollingIndicatorConfig{Label: "Syncing"}))
 	if !strings.Contains(got, "Syncing") {
 		t.Errorf("expected custom label, got: %s", got)
@@ -32,6 +34,7 @@ func TestPollingIndicator_CustomLabel(t *testing.T) {
 }
 
 func TestPollingIndicator_PausedVariant(t *testing.T) {
+	t.Parallel()
 	got := string(PollingIndicator(PollingIndicatorConfig{Paused: true}))
 	if !classTokenPresent(got, "fui-polling-indicator--paused") {
 		t.Errorf("expected paused modifier class, got: %s", got)
@@ -39,6 +42,7 @@ func TestPollingIndicator_PausedVariant(t *testing.T) {
 }
 
 func TestPollingIndicator_CSSRegistered(t *testing.T) {
+	t.Parallel()
 	for _, cls := range []string{
 		".fui-polling-indicator",
 		".fui-polling-indicator__dot",
@@ -52,6 +56,7 @@ func TestPollingIndicator_CSSRegistered(t *testing.T) {
 }
 
 func TestPollingIndicatorExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := PollingIndicator(PollingIndicatorConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	if !strings.Contains(root, `data-test="hook"`) {

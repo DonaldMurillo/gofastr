@@ -413,8 +413,18 @@ func (p *PasswordResetPlugin) evictAfterReset(r *http.Request, userID string) (u
 	return unlinked, incomplete
 }
 
-// purgeResetPasskeys removes the account's passkeys, auditing each; it reports a failure.
+// purgeResetPasskeys removes the account's passkeys, auditing each; it reports a failure. An account that
+// must have one keeps them, as it does an authenticator app, or a mailbox alone would open it.
 func (p *PasswordResetPlugin) purgeResetPasskeys(r *http.Request, userID string) (failed bool) {
+	required, err := p.mgr.passkeyRequired(r.Context(), userID)
+	if err != nil {
+		slog.Warn("password-reset passkey lookup failed",
+			"plugin", "password-reset", "user_hash", hashedIdentifier(userID), "err", err)
+		return true
+	}
+	if required {
+		return false
+	}
 	n, err := p.mgr.purgeUserPasskeys(r.Context(), userID)
 	if err != nil {
 		slog.Warn("password-reset passkey removal failed",

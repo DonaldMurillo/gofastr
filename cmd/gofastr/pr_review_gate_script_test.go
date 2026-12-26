@@ -90,6 +90,7 @@ func runReviewGate(t *testing.T, page1, page2 string, env ...string) (string, er
 //
 //gofastr:test-reads scripts/pr-review-findings.sh
 func TestReviewGateReadsEveryThreadPage(t *testing.T) {
+	t.Parallel()
 	out, err := runReviewGate(t,
 		threadsPage(true, reviewThread(true, `"fixed"`)),
 		threadsPage(false, reviewThread(false, `"line one\n  ! line two"`)))
@@ -106,6 +107,7 @@ func TestReviewGateReadsEveryThreadPage(t *testing.T) {
 //
 //gofastr:test-reads scripts/pr-review-findings.sh
 func TestReviewGatePassesWhenAllResolved(t *testing.T) {
+	t.Parallel()
 	out, err := runReviewGate(t,
 		threadsPage(true, reviewThread(true, `"a"`)),
 		threadsPage(false, reviewThread(true, `"b"`)))
@@ -122,6 +124,7 @@ func TestReviewGatePassesWhenAllResolved(t *testing.T) {
 //
 //gofastr:test-reads scripts/pr-review-findings.sh
 func TestReviewGateFallsBackToREST(t *testing.T) {
+	t.Parallel()
 	open := `[{"comment_ids":[1,2],"line":7,"path":"a.go","resolved":false},{"comment_ids":[3],"line":null,"path":"b.go","resolved":true}]`
 	out, err := runReviewGate(t, "", "", "GQL_FAIL=1", "REST="+open)
 	if err == nil || !strings.Contains(out, "GATE: 1 unresolved") || !strings.Contains(out, "a.go:7") {
@@ -140,6 +143,7 @@ func TestReviewGateFallsBackToREST(t *testing.T) {
 //
 //gofastr:test-reads scripts/pr-review-findings.sh
 func TestReviewGateFailsWhenNoRouteAnswers(t *testing.T) {
+	t.Parallel()
 	out, err := runReviewGate(t, "", "", "GQL_FAIL=1", "REST_FAIL=1")
 	if err == nil || strings.Contains(out, "GATE: all review threads resolved.") {
 		t.Fatalf("gate passed with no thread route answering (%v):\n%s", err, out)

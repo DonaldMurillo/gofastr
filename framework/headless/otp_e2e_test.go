@@ -12,6 +12,7 @@ import (
 )
 
 func TestE2E_OneTimeCodeTypingPasteKeyboardAndFormSubmit(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -143,6 +144,7 @@ func assertOTPInvalidAfterBlur(t *testing.T, ctx context.Context) {
 }
 
 func TestE2E_OneTimeCodeCanonicalAutofill(t *testing.T) {
+	t.Parallel()
 	field := Field(FieldProps{Label: "Recovery code", For: "otp"}, nil, func(c FieldControl) render.HTML {
 		return OneTimeCode(OneTimeCodeProps{ID: c.ID, Name: "code"}, nil)
 	})
@@ -172,6 +174,7 @@ func TestE2E_OneTimeCodeCanonicalAutofill(t *testing.T) {
 // The browser honours autofocus once per document, so a code a client
 // navigation brings takes focus from the page, and from nothing in use.
 func TestE2E_OneTimeCodeAutofocusAfterArrival(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

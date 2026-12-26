@@ -21,6 +21,7 @@ import (
 // ─── Card ───────────────────────────────────────────────────────────
 
 func TestE2E_Card_HeadingInsideTheCard(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
@@ -42,6 +43,7 @@ func TestE2E_Card_HeadingInsideTheCard(t *testing.T) {
 }
 
 func TestE2E_Card_InteractiveIsAnchor(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
@@ -65,6 +67,7 @@ func TestE2E_Card_InteractiveIsAnchor(t *testing.T) {
 // ─── OptimizedImage ─────────────────────────────────────────────────
 
 func TestE2E_OptimizedImage_HasWidthHeightAndLazyLoading(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
@@ -93,6 +96,7 @@ func TestE2E_OptimizedImage_HasWidthHeightAndLazyLoading(t *testing.T) {
 // ─── Tooltip ────────────────────────────────────────────────────────
 
 func TestE2E_Tooltip_TriggerHasAriaDescribedBy(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
@@ -116,6 +120,7 @@ func TestE2E_Tooltip_TriggerHasAriaDescribedBy(t *testing.T) {
 // ─── Tag ────────────────────────────────────────────────────────────
 
 func TestE2E_Tag_DismissButtonHasAccessibleLabel(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
@@ -139,6 +144,7 @@ func TestE2E_Tag_DismissButtonHasAccessibleLabel(t *testing.T) {
 // ─── Spinner ────────────────────────────────────────────────────────
 
 func TestE2E_Spinner_HasStatusRoleAndAriaBusy(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
@@ -165,6 +171,7 @@ func TestE2E_Spinner_HasStatusRoleAndAriaBusy(t *testing.T) {
 // ─── Divider ────────────────────────────────────────────────────────
 
 func TestE2E_Divider_PlainUsesHR(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
@@ -184,6 +191,7 @@ func TestE2E_Divider_PlainUsesHR(t *testing.T) {
 // ─── FileUpload ─────────────────────────────────────────────────────
 
 func TestE2E_FileUpload_NativeInputAndDropZone(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
@@ -211,6 +219,7 @@ func TestE2E_FileUpload_NativeInputAndDropZone(t *testing.T) {
 }
 
 func TestE2E_FileUpload_PreviewShowsFilename(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 

@@ -25,6 +25,7 @@ import (
 // A checkbox GROUP (two checkboxes, no hidden) still serializes as an
 // array: TestDispatchRPC_MultiValueFormKeys holds that side.
 func TestDispatchRPC_HiddenCheckboxPairIsScalar(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var bodies []map[string]any
 

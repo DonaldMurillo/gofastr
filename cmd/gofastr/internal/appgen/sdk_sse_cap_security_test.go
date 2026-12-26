@@ -25,6 +25,7 @@ import (
 )
 
 func TestWatchBoundsEventData(t *testing.T) {
+	t.Parallel()
 	const lines = 16
 	piece := strings.Repeat("A", maxBodyBytes/lines-1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +54,7 @@ func TestWatchBoundsEventData(t *testing.T) {
 }
 
 func TestWatchBoundsSingleDataLine(t *testing.T) {
+	t.Parallel()
 	const dataPrefix = "\ufeffdata: "
 	piece := strings.Repeat("é", maxBodyBytes/2-1)
 	for _, tc := range []struct {
@@ -101,6 +103,7 @@ func TestWatchBoundsSingleDataLine(t *testing.T) {
 // Surfaces: generate_sdkjs.go jsClientMethods._sse (line buffer, event
 // data), generate_client.go watchSSE (event data).
 func TestSDKClientsBoundSSEEventData(t *testing.T) {
+	t.Parallel()
 	t.Run("go", func(t *testing.T) {
 		runGeneratedClientTest(t, bodyCapFixtureDecls(), "sse_test.go", clientSSECapTest)
 	})

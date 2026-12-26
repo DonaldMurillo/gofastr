@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed toolbar.js
-var toolbarJS string
+var toolbarJS = behaviorsFS.MustString("toolbar.js")
 
 // ToolbarBehaviorName is the module that moves overflowing toolbar items into
 // the toolbar's disclosure panel when the bar narrows, and restores them as it

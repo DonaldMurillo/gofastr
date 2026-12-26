@@ -12,6 +12,7 @@ import (
 // border and fill. It draws as a small ghost icon button and keeps its
 // 44px tap target on a pseudo-element.
 func TestNotificationDismissIsGhost(t *testing.T) {
+	t.Parallel()
 	css := notificationCSS(style.DefaultTheme())
 	sel := `[data-cui-comp="ui-notification"] .fui-notification__dismiss`
 	body := ruleBody(t, css, sel)
@@ -30,12 +31,14 @@ func TestNotificationDismissIsGhost(t *testing.T) {
 }
 
 func TestNotificationRequiresTitle(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	Notification(NotificationConfig{})
 	t.Fatal("expected panic without Title")
 }
 
 func TestNotificationDefaultsToInfo(t *testing.T) {
+	t.Parallel()
 	h := string(Notification(NotificationConfig{Title: "Hello"}))
 	if !strings.Contains(h, "fui-notification--info") {
 		t.Errorf("expected default info variant, got: %s", h)
@@ -52,6 +55,7 @@ func TestNotificationDefaultsToInfo(t *testing.T) {
 // Callout. A typo'd variant must panic instead of silently emitting
 // an unmatched class.
 func TestNotificationRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Errorf("expected panic for unknown Notification Variant, got none")
@@ -61,6 +65,7 @@ func TestNotificationRejectsUnknownVariant(t *testing.T) {
 }
 
 func TestNotificationDangerGetsAlertRole(t *testing.T) {
+	t.Parallel()
 	h := string(Notification(NotificationConfig{Title: "x", Variant: StatusDanger}))
 	if !strings.Contains(h, `role="alert"`) {
 		t.Errorf("expected role=alert for danger, got: %s", h)
@@ -76,6 +81,7 @@ func TestNotificationDangerGetsAlertRole(t *testing.T) {
 }
 
 func TestNotificationVariantsRenderClass(t *testing.T) {
+	t.Parallel()
 	for _, v := range []StatusVariant{StatusSuccess, StatusWarning, StatusInfo, StatusNeutral} {
 		h := string(Notification(NotificationConfig{Title: "x", Variant: v}))
 		want := "fui-notification--" + string(v)
@@ -91,6 +97,7 @@ func TestNotificationVariantsRenderClass(t *testing.T) {
 }
 
 func TestNotificationDismissLink(t *testing.T) {
+	t.Parallel()
 	h := string(Notification(NotificationConfig{
 		Title: "Saved", Variant: StatusSuccess, DismissHref: "/notif/dismiss/123",
 		Island: headless.Island{Endpoint: "/island/notifications", Signal: "notifications"},
@@ -108,6 +115,7 @@ func TestNotificationDismissLink(t *testing.T) {
 }
 
 func TestNotificationOmitsDismissWhenNoHref(t *testing.T) {
+	t.Parallel()
 	h := string(Notification(NotificationConfig{Title: "x"}))
 	if strings.Contains(h, "fui-notification__dismiss") {
 		t.Errorf("expected no dismiss link, got: %s", h)
@@ -115,6 +123,7 @@ func TestNotificationOmitsDismissWhenNoHref(t *testing.T) {
 }
 
 func TestNotificationBodyRenders(t *testing.T) {
+	t.Parallel()
 	h := string(Notification(NotificationConfig{Title: "Saved", Body: "All changes persisted."}))
 	if !strings.Contains(h, "All changes persisted.") {
 		t.Errorf("expected body text, got: %s", h)
@@ -122,6 +131,7 @@ func TestNotificationBodyRenders(t *testing.T) {
 }
 
 func TestNotificationPositionAddsFloatingClasses(t *testing.T) {
+	t.Parallel()
 	cases := map[NotificationPosition]string{
 		NotificationTopRight:    "fui-notification--at-top-right",
 		NotificationTopLeft:     "fui-notification--at-top-left",
@@ -140,6 +150,7 @@ func TestNotificationPositionAddsFloatingClasses(t *testing.T) {
 }
 
 func TestNotificationInlineHasNoFloatingClass(t *testing.T) {
+	t.Parallel()
 	h := string(Notification(NotificationConfig{Title: "x"}))
 	if strings.Contains(h, "fui-notification--floating") {
 		t.Errorf("default (inline) should not be floating, got: %s", h)
@@ -147,6 +158,7 @@ func TestNotificationInlineHasNoFloatingClass(t *testing.T) {
 }
 
 func TestNotificationGlyphPerVariant(t *testing.T) {
+	t.Parallel()
 	cases := map[StatusVariant]string{
 		StatusSuccess: "✓",
 		StatusWarning: "!",
@@ -163,6 +175,7 @@ func TestNotificationGlyphPerVariant(t *testing.T) {
 }
 
 func TestNotificationExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Notification(NotificationConfig{
 		Title:      "Saved",
 		ExtraAttrs: map[string]string{"data-test": "hook"},

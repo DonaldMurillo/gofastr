@@ -126,8 +126,8 @@ func MultiSelect(p MultiSelectProps, s Classes) render.HTML {
 	)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_multiselect_1() {
+	registerBuiltin(Spec{
 		Name:     "MultiSelect",
 		Anatomy:  []Part{PartRoot, PartMultiSelectChips, PartSummary, PartPanel, PartMultiSelectGroup, PartMultiSelectRow, PartControl, PartLabel},
 		Hooks:    []string{"data-hui-multiselect", "data-hui-multiselect-chips", "data-hui-multiselect-placeholder", "data-hui-multiselect-remove-label"},

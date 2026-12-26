@@ -5,7 +5,6 @@ package linux
 import (
 	"context"
 	"fmt"
-	"html"
 	"runtime"
 	"strings"
 	"sync"
@@ -156,6 +155,7 @@ func (s *linuxShell) closeCapabilities() {
 		}
 		return true
 	})
+	s.forgetNotifications()
 }
 
 func capsContext(ctx context.Context) context.Context {
@@ -471,94 +471,6 @@ func (s *linuxShell) WriteText(ctx context.Context, text string) error {
 		return err
 	}
 	return s.waitCaps(ctx, op).err
-}
-
-// libnotify is optional; GTK/WebKit still work when it is not installed.
-func (s *linuxShell) Notifier() desktop.Notifier { return s }
-
-func (s *linuxShell) Show(ctx context.Context, n desktop.Notification) error {
-	ctx = capsContext(ctx)
-	if ctx.Err() != nil {
-		return desktop.ErrCancelled
-	}
-	if !capsValidText(n.Title) || !capsValidText(n.Subtitle) || !capsValidText(n.Body) {
-		return capsInvalid("notification must be valid text")
-	}
-	op := newCapsOperation(s, false, false)
-	if err := s.launchCaps(ctx, op, func() error {
-		if gtk.Sym.NotifyInit == 0 || gtk.Sym.NotifySetAppName == 0 || gtk.Sym.NotifyGetServerCaps == 0 || gtk.Sym.NotifyNotificationNew == 0 || gtk.Sym.NotifyNotificationShow == 0 {
-			return desktop.ErrUnsupported
-		}
-		appName := s.cfg.Title
-		if appName == "" {
-			appName = "GoFastr"
-		}
-		app := capsCString(appName)
-		initialized := capsCall(gtk.Sym.NotifyInit, uintptr(unsafe.Pointer(&app[0])))
-		if initialized == 0 {
-			runtime.KeepAlive(app)
-			return fmt.Errorf("desktop/linux: initialize notifications")
-		}
-		// notify_init keeps the first caller's name for the life of the
-		// process. A later shell lifetime with another title must set its own.
-		capsCall(gtk.Sym.NotifySetAppName, uintptr(unsafe.Pointer(&app[0])))
-		runtime.KeepAlive(app)
-		body := n.Body
-		if n.Subtitle != "" {
-			body = n.Subtitle + "\n" + body
-		}
-		// Capabilities belong to the current daemon; do not cache across owner
-		// replacement. Plain-body daemons display entity escapes literally.
-		body = capsNotificationBody(body)
-		title, content := capsCString(n.Title), capsCString(body)
-		notification := capsCall(gtk.Sym.NotifyNotificationNew, uintptr(unsafe.Pointer(&title[0])), uintptr(unsafe.Pointer(&content[0])), 0)
-		runtime.KeepAlive(title)
-		runtime.KeepAlive(content)
-		if notification == 0 {
-			return fmt.Errorf("desktop/linux: create notification")
-		}
-		defer capsCall(gtk.Sym.GObjectUnref, notification)
-		var nativeError uintptr
-		shown := capsCall(gtk.Sym.NotifyNotificationShow, notification, uintptr(unsafe.Pointer(&nativeError)))
-		runtime.KeepAlive(&nativeError)
-		if nativeError != 0 {
-			capsCall(gtk.Sym.GErrorFree, nativeError)
-		}
-		if shown == 0 {
-			return fmt.Errorf("desktop/linux: show notification")
-		}
-		op.close(capsResult{})
-		return nil
-	}); err != nil {
-		return err
-	}
-	return s.waitCaps(ctx, op).err
-}
-
-func capsNotificationBody(body string) string {
-	list := capsCall(gtk.Sym.NotifyGetServerCaps)
-	if list == 0 {
-		return html.EscapeString(body)
-	}
-	defer capsCall(gtk.Sym.GListFreeFull, list, gtk.Sym.GFree)
-	// The list and strings are owned. NULL means either failure or no caps;
-	// only an explicit plain-body capability allows sending unescaped text.
-	type glist struct{ data, next, previous uintptr }
-	plain, markup := false, false
-	for node := list; node != 0; {
-		item := *(*glist)(capsNativePointer(node))
-		switch capsGoString(item.data) {
-		case "body":
-			plain = true
-		case "body-markup":
-			markup = true
-		}
-		node = item.next
-	}
-	if plain && !markup {
-		return body
-	}
-	return html.EscapeString(body)
 }
 
 func capsClipboard() uintptr {

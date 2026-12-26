@@ -17,6 +17,7 @@ func renderScreen(t *testing.T, file string, entities []framework.EntityDeclarat
 var widgetsEntity = []framework.EntityDeclaration{{Name: "widgets", Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}, {Name: "kind", Type: "string"}}}}
 
 func TestEmptyScreenDrawsItsTitleAsTheH1(t *testing.T) {
+	t.Parallel()
 	src := renderScreen(t, "screen_blank.go", nil, appspec.AppSpecScreen{Name: "blank", Route: "/blank", Title: "Blank"})
 	if !strings.Contains(src, "html.Heading(html.HeadingConfig{Level: 1}, ") {
 		t.Errorf("an empty screen does not draw its title as the h1:\n%s", src)
@@ -26,6 +27,7 @@ func TestEmptyScreenDrawsItsTitleAsTheH1(t *testing.T) {
 // A sourced stat card whose source cannot compute panics at boot, naming
 // the screen and the block.
 func TestStatSourceCheckPanicsAtBoot(t *testing.T) {
+	t.Parallel()
 	src := renderScreen(t, "screen_home.go", widgetsEntity, appspec.AppSpecScreen{Name: "home", Route: "/", Body: []appspec.AppSpecBlock{
 		{Kind: "stat_card", Props: map[string]any{"label": "Widgets", "source": map[string]any{"entity": "widgets", "agg": "count"}}},
 	}})
@@ -37,6 +39,7 @@ func TestStatSourceCheckPanicsAtBoot(t *testing.T) {
 // A CRUD file mounts its screens in authored order, whatever order the
 // synthesized screens are added in.
 func TestCrudFileMountsInAuthoredOrder(t *testing.T) {
+	t.Parallel()
 	src := renderScreen(t, "screen_widgets_crud.go", widgetsEntity,
 		appspec.AppSpecScreen{Name: "widgets", Route: "/widgets", Body: []appspec.AppSpecBlock{{Kind: "entity_list", Entity: "widgets"}}},
 		appspec.AppSpecScreen{Name: "widget_detail", Route: "/widgets/{id}", Body: []appspec.AppSpecBlock{{Kind: "entity_detail", Entity: "widgets"}}},
@@ -50,6 +53,7 @@ func TestCrudFileMountsInAuthoredOrder(t *testing.T) {
 // A list title under an earlier h1 is a section of that page, level 2;
 // with none before it, it is the page's h1.
 func TestListTitleLevelFollowsTheH1Before(t *testing.T) {
+	t.Parallel()
 	list := appspec.AppSpecBlock{Kind: "entity_list", Entity: "widgets", Text: "All widgets"}
 	under := renderScreen(t, "screen_widgets_crud.go", widgetsEntity, appspec.AppSpecScreen{Name: "widgets", Route: "/widgets", Body: []appspec.AppSpecBlock{
 		{Kind: "page_header", Props: map[string]any{"title": "Widgets"}}, list,
@@ -66,6 +70,7 @@ func TestListTitleLevelFollowsTheH1Before(t *testing.T) {
 // A stack's Align is set only when the block sets it, so the component's
 // own default holds otherwise.
 func TestStackAxisOnlyWhenSet(t *testing.T) {
+	t.Parallel()
 	src := renderScreen(t, "screen_home.go", nil, appspec.AppSpecScreen{Name: "home", Route: "/", Body: []appspec.AppSpecBlock{
 		{Kind: "page_header", Props: map[string]any{"title": "Home"}},
 		{Kind: "stack", Children: []appspec.AppSpecBlock{{Kind: "divider"}}},
@@ -82,6 +87,7 @@ func TestStackAxisOnlyWhenSet(t *testing.T) {
 // Only cards flow in a section's grid; mixed children keep their width
 // in a left-aligned stack.
 func TestSectionGridOnlyForCards(t *testing.T) {
+	t.Parallel()
 	src := renderScreen(t, "screen_home.go", nil, appspec.AppSpecScreen{Name: "home", Route: "/", Body: []appspec.AppSpecBlock{
 		{Kind: "page_header", Props: map[string]any{"title": "Home"}},
 		{Kind: "section", Props: map[string]any{"heading": "Cards"}, Children: []appspec.AppSpecBlock{{Kind: "card"}, {Kind: "stat_card"}}},

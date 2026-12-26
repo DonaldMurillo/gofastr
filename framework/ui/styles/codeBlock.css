@@ -1,0 +1,186 @@
+[data-cui-comp="ui-code-block"] {
+  display: block;
+  overflow-x: auto;
+  margin: 0;
+  padding: var(--spacing-lg, 16px);
+  background: var(--color-code-surface, #18181B);
+  color: var(--color-code-text, #E4E4E7);
+  border: var(--stroke-thin, 1px) solid var(--color-code-border, #27272A);
+  border-radius: var(--radii-md, 8px);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-sm, 0.875rem);
+  line-height: var(--leading-relaxed, 1.6);
+  white-space: pre;
+  tab-size: var(--ui-code-block-tab-size, 4);
+  -webkit-text-size-adjust: 100%;
+}
+/* Theme token palette (emitted by the framework highlighter / markdown code
+   blocks). The --tk-* vars are theme slots (style.Theme.Code, dark values in
+   Theme.DarkCode) whose defaults equal these fallbacks; hosts re-skin or
+   dark-adapt code blocks by overriding the slots. The fallbacks keep bare
+   hosts (no :root theme block) colored. Comment default must hold ≥4.5:1 on
+   --color-code-surface (#18181B). */
+[data-cui-comp="ui-code-block"] :is(.tok-kw, .tk-kw)     { color: var(--tk-kw, #C792EA); }
+[data-cui-comp="ui-code-block"] :is(.tok-fn, .tk-fn)     { color: var(--tk-fn, #82AAFF); }
+[data-cui-comp="ui-code-block"] :is(.tok-str, .tk-str)   { color: var(--tk-str, #C3E88D); }
+[data-cui-comp="ui-code-block"] :is(.tok-num, .tk-num)   { color: var(--tk-num, #F78C6C); }
+[data-cui-comp="ui-code-block"] :is(.tok-com, .tk-com)   { color: var(--tk-com, #8C93B0); font-style: italic; }
+[data-cui-comp="ui-code-block"] :is(.tok-name, .tk-type) { color: var(--tk-type, #FFCB6B); }
+[data-cui-comp="ui-code-block"] .tk-pn                   { color: var(--tk-pn, inherit); }
+
+/* Framed variant: a container with a chrome header (filename + copy) over a
+   scrollable body. The container owns the surface; the body owns padding. */
+[data-cui-comp="ui-code-block"].fui-code-block--framed {
+  padding: 0;
+  overflow: clip;
+  white-space: normal;
+}
+/* The head is chrome on the same dark surface as the body, so the
+   block reads as one object; a light head over a dark body read as two.
+   Its copy button goes quiet through the CopyButton knobs. */
+[data-cui-comp="ui-code-block"] .fui-code-block__head {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-sm, 4px) * 2.5);
+  padding-block: calc(var(--spacing-sm, 4px) * 1.5);
+  padding-inline: calc(var(--spacing-sm, 4px) * 3.5) var(--spacing-md, 8px);
+  background: var(--ui-code-block-head-bg, var(--color-code-surface, #18181B));
+  border-bottom: var(--stroke-thin, 1px) solid var(--color-code-border, #27272A);
+  font-size: var(--text-xs, 12px);
+  color: color-mix(in oklab, var(--color-code-text, #E4E4E7) 62%, var(--color-code-surface, #18181B));
+  --ui-copy-btn-size: 32px;
+  --ui-copy-btn-bg: transparent;
+  --ui-copy-btn-border: transparent;
+  --ui-copy-btn-shadow: none;
+  /* Chrome, not a tile: the quiet button stays still under a
+     press-down theme. */
+  --ui-copy-btn-hover-shadow: none;
+  --ui-copy-btn-active-shadow: none;
+  --ui-copy-btn-hover-translate: none;
+  --ui-copy-btn-active-translate: none;
+  --ui-copy-btn-color: color-mix(in oklab, var(--color-code-text, #E4E4E7) 62%, var(--color-code-surface, #18181B));
+  --ui-copy-btn-hover-bg: color-mix(in oklab, var(--color-code-text, #E4E4E7) 12%, transparent);
+  --ui-copy-btn-hover-color: var(--color-code-text, #E4E4E7);
+}
+[data-cui-comp="ui-code-block"] .fui-code-block__status {
+  width: var(--ui-code-block-status-size, 7px);
+  height: var(--ui-code-block-status-size, 7px);
+  border-radius: var(--radii-full, 9999px);
+  background: var(--ui-code-block-status-color, var(--color-success, #166534));
+}
+[data-cui-comp="ui-code-block"] .fui-code-block__file {
+  color: var(--color-code-text, #E4E4E7);
+  overflow-wrap: anywhere;
+}
+[data-cui-comp="ui-code-block"] .fui-code-block__meta {
+  margin-inline-start: auto;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: calc(var(--spacing-sm, 4px) * 2.5);
+}
+[data-cui-comp="ui-code-block"] .fui-code-block__body {
+  /* Code reads left to right in every locale. */
+  direction: ltr;
+  display: block;
+  margin: 0;
+  padding: var(--spacing-md, 8px) var(--spacing-lg, 16px);
+  background: var(--color-code-surface, #18181B);
+  color: var(--color-code-text, #E4E4E7);
+  white-space: pre;
+  overflow-x: auto;
+}
+[data-cui-comp="ui-code-block"].fui-code-block--numbered .fui-code-block__body {
+  counter-reset: ui-cb-ln;
+  padding-inline-start: calc(var(--spacing-lg, 16px) + var(--ui-code-block-gutter-width, 28px) + var(--spacing-md, 8px));
+}
+[data-cui-comp="ui-code-block"].fui-code-block--scroll .fui-code-block__body {
+  /* Cap the body so a long file scrolls internally instead of dominating the
+     page. Override per-page via --ui-code-block-scroll-max if a taller/shorter
+     window is wanted. Horizontal panning still works (overflow-x above). */
+  max-block-size: var(--ui-code-block-scroll-max, 26rem);
+  overflow-y: auto;
+}
+/* The scrolling body takes keyboard focus so it can be scrolled with the
+   arrow keys. Its ring is drawn inside it, in the code's own text
+   color: the frame clips anything outside the body, and the page's
+   ring color is dark on this dark surface. */
+[data-cui-comp="ui-code-block"] .fui-code-block__body:focus-visible,
+[data-cui-comp="ui-code-block"]:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-code-text, #E4E4E7);
+  outline-offset: calc(-1 * var(--stroke-focus, 2px));
+}
+/* A blank source line is an empty span with no line box; min-block-size
+   keeps its row, so its gutter number does not land on the next line's. */
+[data-cui-comp="ui-code-block"] .fui-code-block__line { display: block; position: relative; min-block-size: 1lh; }
+[data-cui-comp="ui-code-block"].fui-code-block--numbered .fui-code-block__line::before {
+  counter-increment: ui-cb-ln;
+  content: counter(ui-cb-ln);
+  position: absolute;
+  inset-inline-start: calc((var(--ui-code-block-gutter-width, 28px) + var(--spacing-md, 8px)) * -1);
+  top: 0;
+  width: var(--ui-code-block-gutter-width, 28px);
+  text-align: end;
+  /* Derived from the code pair, not the page's text-subtle: the gutter
+     sits on the code surface, which a theme may keep dark on a light
+     page or re-skin light, and the number must recede on either. */
+  color: var(--ui-code-block-gutter-color, color-mix(in oklab, var(--color-code-text, #E4E4E7) 45%, var(--color-code-surface, #18181B)));
+  font-size: var(--text-xs, 0.75rem);
+  user-select: none;
+}
+
+/* Per-line highlight, diff bands, and word marks. The line backgrounds
+   reach the block's edge: a negative inline margin pulls the band out
+   over the body's horizontal padding (--spacing-lg in both the bare and
+   framed variants) and padding-inline pushes the text back. A numbered
+   block pads its body 52px for the gutter, so there the band reaches
+   under the gutter too and the ::before number is re-anchored to the
+   same visual spot. Colours derive from the theme's status tokens
+   through overridable knobs. */
+[data-cui-comp="ui-code-block"] .fui-code-block__line--highlight {
+  background: var(--ui-code-block-highlight-bg, color-mix(in oklab, var(--color-primary, #18181B) 14%, transparent));
+  margin-inline: calc(-1 * var(--spacing-lg, 16px));
+  padding-inline: var(--spacing-lg, 16px);
+}
+[data-cui-comp="ui-code-block"] .fui-code-block__line--added {
+  background: var(--ui-code-block-added-bg, color-mix(in oklab, var(--color-success, #166534) 12%, transparent));
+  margin-inline: calc(-1 * var(--spacing-lg, 16px));
+  padding-inline: var(--spacing-lg, 16px);
+}
+[data-cui-comp="ui-code-block"] .fui-code-block__line--removed {
+  background: var(--ui-code-block-removed-bg, color-mix(in oklab, var(--color-danger, #B91C1C) 12%, transparent));
+  margin-inline: calc(-1 * var(--spacing-lg, 16px));
+  padding-inline: var(--spacing-lg, 16px);
+}
+[data-cui-comp="ui-code-block"].fui-code-block--numbered .fui-code-block__line--highlight,
+[data-cui-comp="ui-code-block"].fui-code-block--numbered .fui-code-block__line--added,
+[data-cui-comp="ui-code-block"].fui-code-block--numbered .fui-code-block__line--removed {
+  margin-inline-start: calc(-1 * (var(--spacing-lg, 16px) + var(--ui-code-block-gutter-width, 28px) + var(--spacing-md, 8px)));
+  padding-inline-start: calc(var(--spacing-lg, 16px) + var(--ui-code-block-gutter-width, 28px) + var(--spacing-md, 8px));
+}
+[data-cui-comp="ui-code-block"].fui-code-block--numbered .fui-code-block__line--highlight::before,
+[data-cui-comp="ui-code-block"].fui-code-block--numbered .fui-code-block__line--added::before,
+[data-cui-comp="ui-code-block"].fui-code-block--numbered .fui-code-block__line--removed::before {
+  inset-inline-start: var(--spacing-lg, 16px);
+}
+/* The word mark keeps the token's own color, so its tint has to stay
+   light enough for every token color to hold 4.5:1 on top of it. The
+   code surface is dark in both schemes while --color-warning is a
+   bright amber in dark: 28% sank --tk-fn to 3.91:1 and --tk-com to
+   2.96:1. 12% matches the line bands, and the underline carries the
+   emphasis the lighter tint gives up. */
+[data-cui-comp="ui-code-block"] .fui-code-block__mark {
+  background: var(--ui-code-block-mark-bg, color-mix(in oklab, var(--color-warning, #854D0E) 12%, transparent));
+  box-shadow: inset 0 calc(-1 * var(--stroke-thick, 2px)) 0 var(--color-warning, #854D0E);
+  color: inherit;
+  border-radius: var(--radii-sm, 6px);
+}
+/* Wrap variant: soft-wrap long lines instead of horizontal scrolling.
+   The bare <pre> IS the root; the framed variant's body is the <pre>.
+   overflow-wrap breaks a token longer than the line (a URL, a hash),
+   which pre-wrap alone leaves running past the edge. */
+[data-cui-comp="ui-code-block"].fui-code-block--wrap,
+[data-cui-comp="ui-code-block"].fui-code-block--wrap .fui-code-block__body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -83,6 +83,7 @@ const disclosureLoaded = `!!(window.__gofastr && window.__gofastr.loadedModules 
 // and End jump, Escape closes one level at a time, Tab closes the
 // chain.
 func TestE2E_MenuSubmenuKeyboardContract(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "um", Label: "Account", Items: menuE2EItems()}, nil)
 	b := startBehaviorServer(t, menuPage(t, menu))
 	ctx := behaviorPage(t, b)
@@ -219,6 +220,7 @@ func checkMenuEscapeAndTabClose(t *testing.T, ctx context.Context) {
 // Type-ahead matches the label span, not the icon's text or the caret
 // pseudo-elements; the buffer resets after the quiet window.
 func TestE2E_MenuTypeAheadMatchesLabelsOnly(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "ta", Label: "Account", Items: []MenuItem{
 		{Label: "Profile"},
 		// The candidate carries an icon: the first span is the glyph,
@@ -258,6 +260,7 @@ func TestE2E_MenuTypeAheadMatchesLabelsOnly(t *testing.T) {
 // group split across a submenu boundary stays one group, and an
 // ungrouped radio row self-checks without touching anybody else.
 func TestE2E_MenuRadioArbitrationSpansSubmenus(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "rd", Label: "View", Items: []MenuItem{
 		{Label: "Palette", Children: []MenuItem{
 			{Label: "Light", Radio: "theme"},
@@ -296,6 +299,7 @@ func TestE2E_MenuRadioArbitrationSpansSubmenus(t *testing.T) {
 // The disabled submenu parent is never a focus target, and its children
 // stay closed and unreachable.
 func TestE2E_MenuDisabledParentUnreachable(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "dp", Label: "View", Items: []MenuItem{
 		{Label: "First"},
 		{Label: "Locked", Disabled: true, Children: []MenuItem{{Label: "Unreachable"}}},
@@ -330,6 +334,7 @@ func TestE2E_MenuDisabledParentUnreachable(t *testing.T) {
 // menu is closed, mount on first open ahead of the focus lookup, and
 // never double-mount.
 func TestE2E_MenuLazyPanelInflatesOnOpen(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "lz", Label: "View", LazyPanel: true, Items: []MenuItem{
 		{Label: "Row one"},
 		{Label: "Row two"},
@@ -385,6 +390,7 @@ func TestE2E_MenuLazyPanelInflatesOnOpen(t *testing.T) {
 // paint only prefetched the sheets they need. Inflating them into the
 // panel loads those sheets: a component row is styled once it mounts.
 func TestE2E_MenuLazyRowsLoadTheirSheets(t *testing.T) {
+	t.Parallel()
 	icon := render.HTML(`<span data-cui-comp="lazy-row-probe" id="lz-icon">*</span>`)
 	menu := Menu(MenuProps{ID: "lzs", Label: "View", LazyPanel: true, Items: []MenuItem{
 		{Label: "Row one", Icon: icon},
@@ -414,6 +420,7 @@ func TestE2E_MenuLazyRowsLoadTheirSheets(t *testing.T) {
 // open) has its rows mounted by the arrival pass — no toggle will ever
 // fire for it. Both moved from the retired core-ui lazy suite.
 func TestE2E_MenuLazyTriggerPathAndPreloadedOpen(t *testing.T) {
+	t.Parallel()
 	// The trigger path.
 	menu := Menu(MenuProps{ID: "lzt", TriggerElement: render.HTML(`<button type="button" id="lz-trigger">Open</button>`), LazyPanel: true, Items: []MenuItem{
 		{Label: "Row one"},
@@ -477,6 +484,7 @@ func indexOf(s, sub string) int {
 // and focuses the first row, and an anchor trigger still opens on
 // Space without navigating.
 func TestE2E_MenuCallerOwnedTriggerWiring(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "tg", TriggerElement: render.HTML(`<button type="button" id="my-trigger">Open</button>`), Items: []MenuItem{
 		{Label: "Row", Href: "/r"},
 	}}, nil)
@@ -520,6 +528,7 @@ func TestE2E_MenuCallerOwnedTriggerWiring(t *testing.T) {
 // focus returned to its controller, and the trap posture confines Tab
 // while open and releases it on close.
 func TestE2E_DisclosureMirrorEscapeAndTrap(t *testing.T) {
+	t.Parallel()
 	d := Disclosure(DisclosureProps{Summary: render.Text("Menu"), Trap: true,
 		Content: render.HTML(`<a id="in-drawer" href="/x">item</a>`)}, nil)
 	b := startBehaviorServer(t, string(d)+`<a id="outside" href="/y">outside</a>`)
@@ -582,6 +591,7 @@ func TestE2E_DisclosureMirrorEscapeAndTrap(t *testing.T) {
 // (the module listens for the kernel's gofastr:navigate, the same
 // event the SPA navigator fires on every swap).
 func TestE2E_DisclosureNavigateClosesAndRestores(t *testing.T) {
+	t.Parallel()
 	ordinary := Disclosure(DisclosureProps{Summary: render.Text("Ordinary"), Open: true,
 		Content: render.Text("c")}, nil)
 	persistent := Disclosure(DisclosureProps{Summary: render.Text("Persistent"), PersistKey: "nav.faq",
@@ -631,6 +641,7 @@ func TestE2E_DisclosureNavigateClosesAndRestores(t *testing.T) {
 // popup disclosure holding it stays open, so the widget's return focus
 // lands on the visible trigger. An ordinary link still closes it.
 func TestE2E_DisclosureKeepsWidgetLinkOpen(t *testing.T) {
+	t.Parallel()
 	d := Disclosure(DisclosureProps{Summary: render.Text("Menu"), Open: true, Dismiss: true,
 		Content: render.Raw(`<a id="w" href="#search" data-cui-open="palette">Search</a><a id="o" href="#docs">Docs</a>`)}, nil)
 	b := startBehaviorServer(t, string(d))
@@ -666,6 +677,7 @@ func TestE2E_DisclosureKeepsWidgetLinkOpen(t *testing.T) {
 // This property moved from the retired core-ui disclosure module's
 // TestTrapReleasesInertOnDetach.
 func TestE2E_TrapInertContainmentAndReleaseOnDetach(t *testing.T) {
+	t.Parallel()
 	d := Disclosure(DisclosureProps{Summary: render.Text("Menu"), Trap: true,
 		Content: render.HTML(`<a id="in-drawer" href="/x">item</a>`), ID: "the-drawer"}, nil)
 	b := startBehaviorServer(t, string(d))
@@ -729,6 +741,7 @@ func TestE2E_TrapInertContainmentAndReleaseOnDetach(t *testing.T) {
 // focuses that submenu's summary, not the whole menu. These moved from
 // the retired core-ui trigger suite.
 func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "tk", TriggerElement: render.HTML(`<button type="button" id="tk-trigger">Open</button>`), Items: []MenuItem{
 		{Label: "Row one"},
 		{Label: "Sub", Children: []MenuItem{{Label: "Inner"}}},
@@ -813,6 +826,7 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 // preventDefault path: an anchor does nothing on Space natively, and
 // the page must not scroll.
 func TestE2E_MenuAnchorTriggerOpensOnSpace(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "at", TriggerElement: render.HTML(`<a href="#nowhere" id="at-trigger">Open</a>`), Items: []MenuItem{
 		{Label: "Row"},
 	}}, nil)
@@ -845,6 +859,7 @@ func TestE2E_MenuAnchorTriggerOpensOnSpace(t *testing.T) {
 // submenu and moves focus in, ArrowRight closes it and returns focus
 // to the parent row. Moved from the retired core-ui contract suite.
 func TestE2E_MenuSubmenuArrowKeysSwapInRTL(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "rtl", Label: "Account", Items: []MenuItem{
 		{Label: "Profile"},
 		{Label: "Palette", Children: []MenuItem{
@@ -889,6 +904,7 @@ func TestE2E_MenuSubmenuArrowKeysSwapInRTL(t *testing.T) {
 // leaving the menu keyboard-dead). Moved from the retired core-ui
 // contract suite.
 func TestE2E_MenuFocusOnOpenFirstRowIsSubmenu(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "fs", Label: "Account", Items: []MenuItem{
 		{Label: "Palette", Children: []MenuItem{
 			{Label: "Light"},
@@ -920,6 +936,7 @@ func TestE2E_MenuFocusOnOpenFirstRowIsSubmenu(t *testing.T) {
 // matching EVERY radio in the scope) wipes real groups' checked state.
 // Moved from the retired core-ui contract suite.
 func TestE2E_MenuUngroupedRadioSelfChecks(t *testing.T) {
+	t.Parallel()
 	// Hand-written in the anatomy the primitive renders, with one row
 	// carrying no group key.
 	body := `<details data-hui-disclosure="" data-hui-menu="ug">` +
@@ -962,6 +979,7 @@ func TestE2E_MenuUngroupedRadioSelfChecks(t *testing.T) {
 // the module's interactive-descendant toggle the menu opens dead.
 // Moved from the retired core-ui contract suite.
 func TestE2E_MenuNestedTriggerButtonRealClick(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "nb", TriggerHTML: render.HTML(`<button type="button" id="nested-btn">Open user menu</button>`), Items: []MenuItem{
 		{Label: "Profile", Href: "/me"},
 	}}, nil)
@@ -997,6 +1015,7 @@ func TestE2E_MenuNestedTriggerButtonRealClick(t *testing.T) {
 // confirm dialog must not leave the panel hanging open behind it. A
 // radio row is a setting, not a command, and keeps the menu open.
 func TestE2E_MenuCommandRowCloses(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "cr", Label: "Record", Items: []MenuItem{
 		{Label: "Archive", RPC: "/archive"},
 		{Label: "More", Children: []MenuItem{{Label: "Purge", RPC: "/purge"}}},

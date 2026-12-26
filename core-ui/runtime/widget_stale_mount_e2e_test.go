@@ -21,6 +21,7 @@ import (
 // The deep-link module load is a second wait the reader can navigate
 // during (2026-11-01 review), so each wait is held in turn.
 func TestStaleChromeSkipsNextPage(t *testing.T) {
+	t.Parallel()
 	t.Run("chrome held", func(t *testing.T) { staleOpenCase(t, "/chrome/late") })
 	t.Run("modal stylesheet held", func(t *testing.T) { staleOpenCase(t, "/late.css") })
 	t.Run("widgetlinks held", func(t *testing.T) { staleOpenCase(t, "/__gofastr/runtime/widgetlinks.js") })

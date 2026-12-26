@@ -89,8 +89,8 @@ func progressValue(value, max float64) (float64, bool) {
 	return value, true
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_progress_1() {
+	registerBuiltin(Spec{
 		Name:    "Progress",
 		Anatomy: []Part{PartRoot, PartLabel, PartProgressValue, PartDesc},
 		WithParts: func(s Classes, parts Parts) render.HTML {

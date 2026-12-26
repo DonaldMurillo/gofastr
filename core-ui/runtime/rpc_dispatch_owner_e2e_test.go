@@ -21,6 +21,7 @@ import (
 // the unsaved "three", or a second "one" when the reader typed the
 // first value back.
 func TestQueuedSaveSendsWhatWasConfirmed(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, typed := range []string{"three", "one"} {
 			t.Run(kind+" then "+typed, func(t *testing.T) { queuedSaveSendsConfirmed(t, kind, typed) })
@@ -69,6 +70,7 @@ const holdRPCModule = `(() => {
 // types there; when the module lands nothing is sent. Before the fix
 // the bridge dispatched on arrival and posted /b's unsaved edit.
 func TestColdSubmitStaysOnItsPage(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("plain"), true, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var bodies string
@@ -105,6 +107,7 @@ func TestColdSubmitStaysOnItsPage(t *testing.T) {
 // timer sends nothing. Before the fix it checked only that the form was
 // still in the document, and posted /b's value.
 func TestDebouncedInputStaysOnItsPage(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`,
 		`data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="1500"`, 1)
 	srv := commitSite(t, form, true, false)
@@ -135,6 +138,7 @@ func TestDebouncedInputStaysOnItsPage(t *testing.T) {
 // took over the form's entry, the form's cleanup read it as superseded
 // and left aria-busy and cui-loading on the form.
 func TestFormBusyClearsAfterAButtonInside(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `<button type="submit"`,
 		`<button type="button" id="ping" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="PATCH">Ping</button><button type="submit"`, 1)
 	srv := commitSite(t, form, true, false)
@@ -166,6 +170,7 @@ func TestFormBusyClearsAfterAButtonInside(t *testing.T) {
 // called the control, threw, and the catch replaced the signal with a
 // network error.
 func TestAfterDisableWithNamedSetAttribute(t *testing.T) {
+	t.Parallel()
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-after-disable data-cui-rpc-signal="save-result">`,
 		`<input type="hidden" name="setAttribute" value="x">`, false)
 	srv := formErrorsServer(t, page, func(int32) (int, string) { return 200, `{"ok":true}` })

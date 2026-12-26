@@ -16,6 +16,7 @@ import (
 )
 
 func TestFormRequiresAction(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	Form(FormConfig{})
 	t.Fatal("expected panic without Action")
@@ -26,6 +27,7 @@ func TestFormRequiresAction(t *testing.T) {
 // contract now: a dangerous action is a programming error, said at
 // render.
 func TestFormRefusesAnUnsafeAction(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("expected a panic for a javascript: action")
@@ -43,6 +45,7 @@ func testControl(name string) func(headless.FieldControl) render.HTML {
 }
 
 func TestFormRendersDefaultsAndSubmitButton(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/x"},
 		FormField(FormFieldConfig{Label: "n", For: "n", Input: testControl("n")}),
 	))
@@ -59,6 +62,7 @@ func TestFormRendersDefaultsAndSubmitButton(t *testing.T) {
 // Multipart passes through to the form element; the default form sends
 // no enctype, so the browser's urlencoded default stands.
 func TestFormMultipartSetsEnctype(t *testing.T) {
+	t.Parallel()
 	const enc = `enctype="multipart/form-data"`
 	if h := string(Form(FormConfig{Action: "/x", Multipart: true})); !strings.Contains(h, enc) {
 		t.Errorf("Multipart form missing %s: %s", enc, h)
@@ -69,6 +73,7 @@ func TestFormMultipartSetsEnctype(t *testing.T) {
 }
 
 func TestFormErrorsRenderTheSummary(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action: "/x",
 		ID:     "f",
@@ -99,6 +104,7 @@ func TestFormErrorsRenderTheSummary(t *testing.T) {
 // summary id; two such forms on one page would share a title id. The
 // panic names the config field.
 func TestFormErrorsRequireAnID(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -114,6 +120,7 @@ func TestFormErrorsRequireAnID(t *testing.T) {
 // Two errored forms on one page keep distinct summary ids — the whole
 // reason the id is required.
 func TestTwoErroredFormsKeepDistinctSummaryIDs(t *testing.T) {
+	t.Parallel()
 	a := string(Form(FormConfig{Action: "/x", ID: "form-a", Errors: FieldErrors{"e": "a"}}))
 	b := string(Form(FormConfig{Action: "/x", ID: "form-b", Errors: FieldErrors{"e": "b"}}))
 	if !strings.Contains(a, `id="form-a-errors"`) || !strings.Contains(b, `id="form-b-errors"`) {
@@ -128,6 +135,7 @@ func TestTwoErroredFormsKeepDistinctSummaryIDs(t *testing.T) {
 // row, after the field errors: it belongs to no field, so it links to
 // nothing.
 func TestFormSummaryGeneralRowRendersAsText(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action: "/x", ID: "f",
 		Errors:  FieldErrors{"e": "Invalid"},
@@ -143,6 +151,7 @@ func TestFormSummaryGeneralRowRendersAsText(t *testing.T) {
 }
 
 func TestFormFieldForPullsErrorByName(t *testing.T) {
+	t.Parallel()
 	errs := FieldErrors{"n": "Required"}
 	h := string(FormFieldFor(errs, "n",
 		FormFieldConfig{Label: "Name", For: "n", Input: testControl("n")}))
@@ -152,6 +161,7 @@ func TestFormFieldForPullsErrorByName(t *testing.T) {
 }
 
 func TestFormFieldForNoErrorWhenNotInMap(t *testing.T) {
+	t.Parallel()
 	errs := FieldErrors{"other": "X"}
 	h := string(FormFieldFor(errs, "n",
 		FormFieldConfig{Label: "Name", For: "n", Input: testControl("n")}))
@@ -161,6 +171,7 @@ func TestFormFieldForNoErrorWhenNotInMap(t *testing.T) {
 }
 
 func TestValidationSummaryRendersErrors(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{
 		ID: "sum",
 		Errors: FieldErrors{
@@ -186,6 +197,7 @@ func TestValidationSummaryRendersErrors(t *testing.T) {
 }
 
 func TestValidationSummaryLinksMeetTouchTargetFloor(t *testing.T) {
+	t.Parallel()
 	css := validationSummaryCSS(style.Theme{})
 	for _, want := range []string{"display: inline-flex", "min-block-size: var(--ui-validation-summary-link-min-height, 24px)"} {
 		if !strings.Contains(css, want) {
@@ -195,6 +207,7 @@ func TestValidationSummaryLinksMeetTouchTargetFloor(t *testing.T) {
 }
 
 func TestValidationSummaryWithFieldLabels(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{
 		ID:          "sum",
 		Errors:      FieldErrors{"email": "Invalid"},
@@ -206,6 +219,7 @@ func TestValidationSummaryWithFieldLabels(t *testing.T) {
 }
 
 func TestValidationSummaryEmptyErrors(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{
 		ID: "sum", Errors: FieldErrors{},
 	}))
@@ -215,6 +229,7 @@ func TestValidationSummaryEmptyErrors(t *testing.T) {
 }
 
 func TestValidationSummaryURLEncodesFieldName(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{
 		ID: "sum", Errors: FieldErrors{"user[email]": "Invalid"},
 	}))
@@ -229,6 +244,7 @@ func TestValidationSummaryURLEncodesFieldName(t *testing.T) {
 // A-2: ValidationSummary must support FieldIDs map so anchor links
 // point to actual input element IDs (which may differ from FieldErrors keys).
 func TestValidationSummaryUsesFieldIDs(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{
 		ID:       "sum",
 		Errors:   FieldErrors{"val-name": "Name is required"},
@@ -241,6 +257,7 @@ func TestValidationSummaryUsesFieldIDs(t *testing.T) {
 
 // A-2: Without FieldIDs, fallback to the map key (backward compatible).
 func TestValidationSummaryFallsBackToKeyWithoutFieldIDs(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{
 		ID: "sum", Errors: FieldErrors{"email": "Invalid"},
 	}))
@@ -254,6 +271,7 @@ func TestValidationSummaryFallsBackToKeyWithoutFieldIDs(t *testing.T) {
 // name, controls carrying f_<name> ids — a miss in the map means the
 // link would point nowhere.
 func TestValidationSummaryUnknownFieldRendersAsText(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{
 		ID:       "sum",
 		Errors:   FieldErrors{"mystery": "No control has this name"},
@@ -268,6 +286,7 @@ func TestValidationSummaryUnknownFieldRendersAsText(t *testing.T) {
 }
 
 func TestValidationSummarySafeWithSpecialChars(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{
 		ID:     "sum",
 		Errors: FieldErrors{"x": "<script>alert(1)</script> & \"quotes\""},
@@ -283,12 +302,14 @@ func TestValidationSummarySafeWithSpecialChars(t *testing.T) {
 // D-1: Form Method must be GET or POST. Anything else silently produces
 // invalid HTML that browsers treat as GET, potentially exposing sensitive data.
 func TestFormPanicOnInvalidMethod(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	Form(FormConfig{Action: "/x", Method: "DELETE"})
 	t.Fatal("expected panic on invalid method")
 }
 
 func TestFormCustomMethodAndSubmitLabel(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/x", Method: "GET", SubmitLabel: "Go"},
 		FormField(FormFieldConfig{Label: "n", For: "n", Input: testControl("n")})))
 	if !strings.Contains(h, `method="GET"`) || !strings.Contains(h, ">Go<") {
@@ -300,6 +321,7 @@ func TestFormCustomMethodAndSubmitLabel(t *testing.T) {
 }
 
 func TestFormSPADefaultsAndOptOut(t *testing.T) {
+	t.Parallel()
 	// GET with NativeSubmit opts out of data-cui-spa.
 	nativeGet := string(Form(FormConfig{Action: "/x", Method: "GET", NativeSubmit: true}))
 	if strings.Contains(nativeGet, `data-cui-spa`) {
@@ -331,6 +353,7 @@ func TestFormSPADefaultsAndOptOut(t *testing.T) {
 // the first child, so callers don't have to remember it (and don't
 // 403 the moment they forget).
 func TestFormAutoStampsCSRFInput(t *testing.T) {
+	t.Parallel()
 	ctx, token := ctxWithCSRFToken(t)
 	h := string(Form(FormConfig{Action: "/x", Ctx: ctx},
 		FormField(FormFieldConfig{Label: "n", For: "n", Input: testControl("n")})))
@@ -352,6 +375,7 @@ func TestFormAutoStampsCSRFInput(t *testing.T) {
 // TestFormCSRFOmittedWithoutCtx guards backward compat: forms rendered
 // without Ctx (legacy callers) emit no hidden input, same as today.
 func TestFormCSRFOmittedWithoutCtx(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/x"},
 		FormField(FormFieldConfig{Label: "n", For: "n", Input: testControl("n")})))
 	if strings.Contains(h, "_csrf") {
@@ -363,6 +387,7 @@ func TestFormCSRFOmittedWithoutCtx(t *testing.T) {
 // they aren't behind CSRF middleware (safe method), and a hidden
 // input in a search form would surface the token in URLs.
 func TestFormCSRFOmittedOnGET(t *testing.T) {
+	t.Parallel()
 	ctx, _ := ctxWithCSRFToken(t)
 	h := string(Form(FormConfig{Action: "/x", Method: "GET", Ctx: ctx},
 		FormField(FormFieldConfig{Label: "n", For: "n", Input: testControl("n")})))
@@ -375,6 +400,7 @@ func TestFormCSRFOmittedOnGET(t *testing.T) {
 // that don't sit behind CSRF middleware: Form must not stamp an empty
 // input that would break form decoding.
 func TestFormCSRFOmittedWhenNoTokenOnCtx(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/x", Ctx: context.Background()},
 		FormField(FormFieldConfig{Label: "n", For: "n", Input: testControl("n")})))
 	if strings.Contains(h, "_csrf") {
@@ -404,6 +430,7 @@ func ctxWithCSRFToken(t *testing.T) (ctx context.Context, token string) {
 }
 
 func TestFormHideSubmitOmitsButton(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action:     "/x",
 		HideSubmit: true,
@@ -425,6 +452,7 @@ func TestFormHideSubmitOmitsButton(t *testing.T) {
 
 // The newsletter's shape: a POST whose 200 body lands in a signal.
 func TestFormRequestNewsletterShape(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action: "/__site/headless/subscribe",
 		Method: "POST",
@@ -451,6 +479,7 @@ func TestFormRequestNewsletterShape(t *testing.T) {
 // The resource engine's shape: an edit form that natively POSTs but
 // PUTs over RPC, then navigates.
 func TestFormRequestResourcePUTShape(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action: "/api/customers/42",
 		Method: "POST",
@@ -472,6 +501,7 @@ func TestFormRequestResourcePUTShape(t *testing.T) {
 // mount. data-action-mount is refused by Safe like every data-action-*
 // key — riding the seam is what keeps it rendered.
 func TestFormRequestGeneratorShape(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action: "/api/products",
 		Method: "POST",
@@ -498,6 +528,7 @@ func TestFormRequestGeneratorShape(t *testing.T) {
 
 // A key outside the vocabulary panics, naming the key and the seam.
 func TestFormRequestRefusesUnknownKeys(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -516,6 +547,7 @@ func TestFormRequestRefusesUnknownKeys(t *testing.T) {
 
 // The widget-effect family and the live-search pair all ride the seam.
 func TestFormRequestAdmitsCloseOpenRefreshTrigger(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action: "/x",
 		ExtraAttrs: html.MergeAttrs(
@@ -545,6 +577,7 @@ func TestFormRequestAdmitsCloseOpenRefreshTrigger(t *testing.T) {
 // rendered nothing at all for it — the admin battery's general flash
 // going silent on exactly the saves it exists for.
 func TestFormRendersASummaryForAGeneralOnlyFailure(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action:  "/save",
 		ID:      "settings",
@@ -564,6 +597,7 @@ func TestFormRendersASummaryForAGeneralOnlyFailure(t *testing.T) {
 // And a form with neither renders no summary at all, so an ordinary
 // form is not decorated with an empty alert.
 func TestFormWithNoErrorsAndNoSummaryRendersNoSummary(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/save", ID: "settings"}))
 	if strings.Contains(h, "settings-errors") || strings.Contains(h, "data-hui-form-errors") {
 		t.Errorf("a form with nothing wrong rendered a summary:\n%s", h)
@@ -573,6 +607,7 @@ func TestFormWithNoErrorsAndNoSummaryRendersNoSummary(t *testing.T) {
 // Every text control shares the --ui-control-padding-y knob (default
 // 10px) so a dense surface (a desktop window) tightens them together.
 func TestControlsShareControlPaddingKnob(t *testing.T) {
+	t.Parallel()
 	for name, css := range map[string]string{
 		"button":         buttonCSS(style.Theme{}),
 		"form-field":     formFieldCSS(style.Theme{}),
@@ -594,6 +629,7 @@ func TestControlsShareControlPaddingKnob(t *testing.T) {
 // desktop theme's 24) lowers it too; a literal 44px left it taller
 // than every control beside it.
 func TestTextareaFloorsAtDensityHeight(t *testing.T) {
+	t.Parallel()
 	for name, css := range map[string]string{
 		"select":   selectCSS(style.Theme{}),
 		"textarea": textAreaCSS(style.Theme{}),
@@ -605,6 +641,7 @@ func TestTextareaFloorsAtDensityHeight(t *testing.T) {
 }
 
 func TestFormSubmitVariant(t *testing.T) {
+	t.Parallel()
 	if got := string(Form(FormConfig{Action: "/x", SubmitVariant: ButtonSecondary})); !strings.Contains(got, "fui-button--secondary") || strings.Contains(got, "fui-button--primary") {
 		t.Errorf("a secondary submit is not one:\n%s", got)
 	}
@@ -618,6 +655,7 @@ func TestFormSubmitVariant(t *testing.T) {
 // accept label ride beside them; empty emits none of them (a bare mark
 // with no message is a different caller's shape).
 func TestFormLeaveGuard(t *testing.T) {
+	t.Parallel()
 	guarded := string(Form(FormConfig{Action: "/x", LeaveGuard: "You have unsaved changes.",
 		LeaveGuardTitle: "Discard changes?", LeaveGuardAccept: "Discard", LeaveGuardCancel: "Keep writing", LeaveGuardAnyQuery: true}))
 	for _, want := range []string{
@@ -646,6 +684,7 @@ func TestFormLeaveGuard(t *testing.T) {
 // would be decoration, and headless refuses unknown wiring keys), so a
 // save that navigates away can still say "Saved" before it goes.
 func TestFormCarriesRPCSuccessToast(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action: "/api/things",
 		ExtraAttrs: interactive.Post("/api/things").
@@ -665,6 +704,7 @@ func TestFormCarriesRPCSuccessToast(t *testing.T) {
 }
 
 func TestFormNativeSubmitRejectsSPAAttribute(t *testing.T) {
+	t.Parallel()
 	for _, attr := range []string{"data-cui-spa", "Data-CuI-SpA"} {
 		assertPanics(t, attr, func() {
 			Form(FormConfig{Action: "/x", Method: "GET", NativeSubmit: true, ExtraAttrs: html.Attrs{attr: ""}})

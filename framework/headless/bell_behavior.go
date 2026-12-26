@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed bell.js
-var bellJS string
+var bellJS = behaviorsFS.MustString("bell.js")
 
 // BellBehaviorName is the runtime module that keeps the bell's accessible name
 // saying the count its badge shows.

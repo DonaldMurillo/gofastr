@@ -9,6 +9,7 @@ import (
 
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
+	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
@@ -150,6 +151,7 @@ type adminScreen struct {
 	elevate bool
 	params  map[string]string
 	loaded  string
+	follow  render.HTML
 }
 
 func (s *adminScreen) SetParams(p map[string]string) { s.params = p }
@@ -157,7 +159,9 @@ func (s *adminScreen) SetParams(p map[string]string) { s.params = p }
 // Load resolves the page title in the caller's locale.
 func (s *adminScreen) Load(ctx context.Context) error {
 	if s.b.authorized(ctx) {
-		s.loaded = s.title(s.ctx(ctx), s.params)
+		ctx = s.ctx(ctx)
+		s.loaded = s.title(ctx, s.params)
+		s.follow = browserzone.Follow(ctx)
 	}
 	return nil
 }
@@ -165,7 +169,11 @@ func (s *adminScreen) Load(ctx context.Context) error {
 func (s *adminScreen) ScreenTitle(ctx context.Context) string { return s.loaded }
 
 func (s *adminScreen) ctx(ctx context.Context) context.Context {
-	if s.elevate && s.b.authorized(ctx) {
+	if !s.b.authorized(ctx) {
+		return ctx
+	}
+	ctx = browserzone.With(ctx, s.b.cfg.Time)
+	if s.elevate {
 		return s.b.elevate(ctx)
 	}
 	return ctx
@@ -175,7 +183,8 @@ func (s *adminScreen) RenderCtx(ctx context.Context) render.HTML {
 	if !s.b.authorized(ctx) {
 		return ""
 	}
-	return s.draw(s.ctx(ctx), s.params)
+	ctx = s.ctx(ctx)
+	return render.Join(s.draw(ctx, s.params), cmp.Or(browserzone.Follow(ctx), s.follow))
 }
 
 func (b *Battery) layout() *appui.Layout {

@@ -35,7 +35,19 @@ type WebBotAuthVerifyConfig struct {
 // the site's signing JWKS, and (when cfg.Verify is set) verifies inbound
 // Web Bot Auth signatures.
 func WithWebBotAuth(cfg WebBotAuthConfig) AppOption {
-	return func(a *App) { a.webBotAuth = &cfg }
+	return func(a *App) {
+		a.webBotAuth = &cfg
+		a.installWebBotAuthFn = a.installWebBotAuth
+	}
+}
+
+func (a *App) installWebBotAuth() {
+	if a.webBotAuth == nil || a.webBotAuth.Verify == nil {
+		return
+	}
+	v := webbotauth.New(a.webBotAuth.Verify.Require, a.Logger(), webbotauth.WithMaxValidity(a.webBotAuth.Verify.MaxValidity))
+	a.webBotAuthVerifier = v
+	a.router.Use(v.Middleware)
 }
 
 func (a *App) handleWebBotAuthDirectory(w http.ResponseWriter, r *http.Request) {

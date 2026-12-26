@@ -196,6 +196,7 @@ func evalPanel(t *testing.T, ctx context.Context) contrastPanelState {
 // value and assert the preview iframe's RESOLVED --color-primary actually
 // changed: the core round trip, untested before.
 func TestThemeEditPreviewReceivesEdit(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -235,6 +236,7 @@ func TestThemeEditPreviewReceivesEdit(t *testing.T) {
 // failing edit is the only thing that can introduce it, and restoring the
 // value is the only thing that can remove it.
 func TestThemeEditContrastPanelReportsFailure(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

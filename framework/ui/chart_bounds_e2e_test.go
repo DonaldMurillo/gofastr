@@ -29,6 +29,7 @@ func chartBoundsPage(t *testing.T, markup string) context.Context {
 }
 
 func TestBarChartExtremeScaleStaysFinite(t *testing.T) {
+	t.Parallel()
 	var markup strings.Builder
 	for _, value := range []float64{1.4e308, 1.5e308, math.MaxFloat64, 1e-308, math.SmallestNonzeroFloat64} {
 		for _, fit := range []bool{false, true} {
@@ -57,6 +58,7 @@ func TestBarChartExtremeScaleStaysFinite(t *testing.T) {
 }
 
 func TestLineChartTinyHeightKeepsPlot(t *testing.T) {
+	t.Parallel()
 	var markup strings.Builder
 	for _, height := range []int{30, 1, -7} {
 		markup.WriteString(string(LineChart(LineChartConfig{
@@ -82,6 +84,7 @@ func TestLineChartTinyHeightKeepsPlot(t *testing.T) {
 }
 
 func TestLineChartLegendWrapsByRunes(t *testing.T) {
+	t.Parallel()
 	var markup strings.Builder
 	for index, names := range [][]string{
 		{"Northern region", "Southern region", "Eastern markets", "Western markets"},

@@ -13,6 +13,7 @@ import (
 
 // data-cui-confirm-if asks only while a field it matches holds words.
 func TestConfirmIfAsksOnlyOverHeldWords(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <button id="b" data-cui-rpc="/act" data-cui-rpc-method="POST" data-cui-confirm="What you wrote is not sent."
@@ -65,6 +66,7 @@ func TestConfirmIfAsksOnlyOverHeldWords(t *testing.T) {
 // A form whose question is not asked still submits when the confirm module is already in: the browser
 // drops a requestSubmit made while the first submit event is still being dispatched.
 func TestConfirmIfSubmitsAFormOnceLoaded(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <iframe name="to"></iframe>

@@ -190,6 +190,7 @@ func newChainSite(t *testing.T) *chainSite {
 // site header AND docs sidebar keep DOM identity, and the request carries
 // the origin path.
 func TestSiblingNavSwapsInnermostLayer(t *testing.T) {
+	t.Parallel()
 	site := newChainSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -218,6 +219,7 @@ func TestSiblingNavSwapsInnermostLayer(t *testing.T) {
 // Navigating from a docs page to /account (shares only the site root)
 // must keep the site header, drop the docs layer, and swap at l:site.
 func TestMidChainNavRendersDelta(t *testing.T) {
+	t.Parallel()
 	site := newChainSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -243,6 +245,7 @@ func TestMidChainNavRendersDelta(t *testing.T) {
 
 // Chains with no shared root swap the whole shell via a full fetch.
 func TestCrossChainNavSwapsShell(t *testing.T) {
+	t.Parallel()
 	site := newChainSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -275,6 +278,7 @@ func TestCrossChainNavSwapsShell(t *testing.T) {
 // previously the literal-path manifest lookup returned nothing, so the
 // nav was treated as cross-layout and rebuilt the shell.
 func TestDynamicRouteResolvesChain(t *testing.T) {
+	t.Parallel()
 	site := newChainSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -301,6 +305,7 @@ func TestDynamicRouteResolvesChain(t *testing.T) {
 // Back-nav replay: a cached sibling entry swaps at its recorded layer
 // with no refetch and no duplicated chrome.
 func TestCachedRevisitReplaysAtLayer(t *testing.T) {
+	t.Parallel()
 	site := newChainSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -340,6 +345,7 @@ func TestCachedRevisitReplaysAtLayer(t *testing.T) {
 // a partial swap into <main> would keep the site chrome around the
 // plain page's content.
 func TestChainToPlainPageDropsShell(t *testing.T) {
+	t.Parallel()
 	site := newChainSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -366,6 +372,7 @@ func TestChainToPlainPageDropsShell(t *testing.T) {
 // A server echoing a swap boundary the DOM does not have (deploy skew)
 // must trigger a full-page recovery, never a wrong-cell swap.
 func TestSwapEchoMismatchRecovers(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

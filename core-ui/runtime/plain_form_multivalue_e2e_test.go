@@ -22,6 +22,7 @@ import (
 // array when a name repeats, a scalar when it occurs once, and the
 // hidden+checkbox pair a bool field renders stays one value.
 func TestPlainJSONForm_MultiValueFormKeys(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var got map[string]any
 	hits := 0

@@ -46,15 +46,24 @@ func RefuseRetiredScreenMethods(where string, comp any) {
 		return
 	}
 	t := reflect.TypeOf(comp)
-	for _, name := range retiredScreenMethods {
-		if m, ok := t.MethodByName(name); ok && m.Type.NumIn() == 1 {
-			panic(fmt.Sprintf("app: %s: %T declares %s() with no context; "+
-				"it is %s(ctx context.Context) now", where, comp, name, name))
-		}
+	if m, ok := t.MethodByName("ScreenTitle"); ok && m.Type.NumIn() == 1 {
+		panicRetiredScreenMethod(where, comp, "ScreenTitle")
+	}
+	if m, ok := t.MethodByName("ScreenDescription"); ok && m.Type.NumIn() == 1 {
+		panicRetiredScreenMethod(where, comp, "ScreenDescription")
+	}
+	if m, ok := t.MethodByName("ScreenSEO"); ok && m.Type.NumIn() == 1 {
+		panicRetiredScreenMethod(where, comp, "ScreenSEO")
+	}
+	if m, ok := t.MethodByName("ScreenSchema"); ok && m.Type.NumIn() == 1 {
+		panicRetiredScreenMethod(where, comp, "ScreenSchema")
 	}
 }
 
-var retiredScreenMethods = []string{"ScreenTitle", "ScreenDescription", "ScreenSEO", "ScreenSchema"}
+func panicRetiredScreenMethod(where string, comp any, name string) {
+	panic(fmt.Sprintf("app: %s: %T declares %s() with no context; "+
+		"it is %s(ctx context.Context) now", where, comp, name, name))
+}
 
 // ScreenLanger is an optional interface for components that declare the document language of their
 // own page as a BCP-47 tag ("es", "pt-BR").

@@ -12,6 +12,7 @@ import (
 )
 
 func TestRegisterEmitsAccessLiteral(t *testing.T) {
+	t.Parallel()
 	files, err := RenderGeneratedProject([]framework.EntityDeclaration{
 		{Scope: &framework.ScopeDeclaration{}, Pagination: &framework.PaginationDeclaration{}, Name: "posts", Exposure: &framework.ExposureDeclaration{Access: &entity.AccessDeclaration{
 			Read:   "posts:read",
@@ -43,6 +44,7 @@ func TestRegisterEmitsAccessLiteral(t *testing.T) {
 // carries the Access literal. TestUnionApp compiles and vets the same
 // emission: its notes entity declares access for all four verbs.
 func TestAccessAppSpecRendersAccessLiteral(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "gofastr.yml")
 	clitest.WriteTestFile(t, path, clitest.AccessAppSpecYAML())
 	bp, err := appspec.LoadAppSpec(path)

@@ -8,6 +8,7 @@ import (
 )
 
 func TestIcon_BuiltInsRegistered(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{
 		"check", "close", "menu", "search", "chevron-up", "chevron-down",
 		"chevron-left", "chevron-right",
@@ -24,6 +25,7 @@ func TestIcon_BuiltInsRegistered(t *testing.T) {
 }
 
 func TestIcon_RendersInlineSVG(t *testing.T) {
+	t.Parallel()
 	got := string(Icon("check", IconConfig{}))
 	if !strings.Contains(got, "<svg") {
 		t.Errorf("expected <svg>, got: %s", got)
@@ -37,6 +39,7 @@ func TestIcon_RendersInlineSVG(t *testing.T) {
 }
 
 func TestIcon_DefaultIsAriaHidden(t *testing.T) {
+	t.Parallel()
 	got := string(Icon("check", IconConfig{}))
 	if !strings.Contains(got, `aria-hidden="true"`) {
 		t.Errorf("expected aria-hidden=\"true\" without AriaLabel, got: %s", got)
@@ -44,6 +47,7 @@ func TestIcon_DefaultIsAriaHidden(t *testing.T) {
 }
 
 func TestIcon_AriaLabelSetsRoleImg(t *testing.T) {
+	t.Parallel()
 	got := string(Icon("check", IconConfig{AriaLabel: "Saved"}))
 	if !strings.Contains(got, `role="img"`) {
 		t.Errorf("expected role=\"img\" with AriaLabel, got: %s", got)
@@ -57,6 +61,7 @@ func TestIcon_AriaLabelSetsRoleImg(t *testing.T) {
 }
 
 func TestIcon_SizeOverridesDefault(t *testing.T) {
+	t.Parallel()
 	got := string(Icon("check", IconConfig{Size: "1.25rem"}))
 	if !strings.Contains(got, `width="1.25rem"`) || !strings.Contains(got, `height="1.25rem"`) {
 		t.Errorf("expected width/height = 1.25rem, got: %s", got)
@@ -64,6 +69,7 @@ func TestIcon_SizeOverridesDefault(t *testing.T) {
 }
 
 func TestIcon_CustomClass(t *testing.T) {
+	t.Parallel()
 	got := string(Icon("check", IconConfig{Class: "my-icon"}))
 	if !classTokenPresent(got, "fui-icon") || !classTokenPresent(got, "my-icon") {
 		t.Errorf("expected base + custom class, got: %s", got)
@@ -71,6 +77,7 @@ func TestIcon_CustomClass(t *testing.T) {
 }
 
 func TestIcon_UnknownNameRendersEmpty(t *testing.T) {
+	t.Parallel()
 	got := string(Icon("does-not-exist", IconConfig{}))
 	if got != "" {
 		t.Errorf("expected empty render for unknown icon, got: %s", got)
@@ -78,6 +85,7 @@ func TestIcon_UnknownNameRendersEmpty(t *testing.T) {
 }
 
 func TestRegisterIcon_AddsCustomIcon(t *testing.T) {
+	t.Parallel()
 	RegisterIcon("test-square",
 		`<rect x="2" y="2" width="20" height="20" stroke="currentColor" stroke-width="2"/>`)
 	if !IconRegistered("test-square") {
@@ -90,6 +98,7 @@ func TestRegisterIcon_AddsCustomIcon(t *testing.T) {
 }
 
 func TestIconExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Icon("check", IconConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	if !strings.Contains(root, `data-test="hook"`) {
@@ -98,6 +107,7 @@ func TestIconExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestIconBuiltinOverrideKeepsAliasIndependent(t *testing.T) {
+	t.Parallel()
 	before := string(Icon(icons.Check, IconConfig{}))
 	alias := string(Icon("success", IconConfig{}))
 	if before == "" || alias != before {

@@ -13,6 +13,7 @@ import (
 )
 
 func TestE2E_DisclosureRestoreKeepsCurrentSidebarRouteVisible(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, `<nav><details id="section" data-hui-disclosure data-hui-disclosure-persist="current-section"><summary>Section</summary><a data-cui-activelink aria-current="page" href="/">Current</a></details><details id="other" data-hui-disclosure data-hui-disclosure-persist="other-section"><summary>Other</summary>Other</details></nav>`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, disclosureLoaded) {
@@ -30,6 +31,7 @@ func TestE2E_DisclosureRestoreKeepsCurrentSidebarRouteVisible(t *testing.T) {
 // for a press inside its panel; an ordinary one ignores outside presses
 // (an accordion section is not a popup). A menu is dismissable.
 func TestE2E_DisclosureDismissOutside(t *testing.T) {
+	t.Parallel()
 	pop := Disclosure(DisclosureProps{Summary: render.Text("Filters"), Dismiss: true, Open: true, ID: "pop",
 		Content: render.HTML(`<input id="inside" aria-label="q">`)}, nil)
 	plain := Disclosure(DisclosureProps{Summary: render.Text("Section"), Open: true, ID: "plain",
@@ -73,6 +75,7 @@ func TestE2E_DisclosureDismissOutside(t *testing.T) {
 // focus target the skip link moves to is not a control, and neither is
 // a disabled one.
 func TestE2E_DisclosureDismissOnTouchRelease(t *testing.T) {
+	t.Parallel()
 	pop := Disclosure(DisclosureProps{Summary: render.Text("Filters"), Dismiss: true, Open: true, ID: "pop",
 		Content: render.Text("panel")}, nil)
 	b := startBehaviorServer(t, string(pop)+`<main tabindex="-1"><p id="outside">outside</p><button id="off" disabled>off</button></main>`)
@@ -114,6 +117,7 @@ func TestE2E_DisclosureDismissOnTouchRelease(t *testing.T) {
 // browser hit-tests the tap's click, moving the button out from under
 // the finger; a control closes the popup through its click instead.
 func TestE2E_TapBelowPopupHitsTarget(t *testing.T) {
+	t.Parallel()
 	pop := Disclosure(DisclosureProps{Summary: render.Text("Filters"), Dismiss: true, Open: true, ID: "pop",
 		Content: render.HTML(`<div style="height:300px">panel</div>`)}, nil)
 	b := startBehaviorServer(t, string(pop)+`<button id="below" style="height:40px">below</button><div style="height:2000px"></div>`)

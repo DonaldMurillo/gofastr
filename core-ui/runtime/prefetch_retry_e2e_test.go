@@ -22,6 +22,7 @@ import (
 // next hover/focus retries — to click a tab the pointer must cross the
 // strip, which fires pointerover again.
 func TestPrefetchRetriesAfterFailedFetch(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

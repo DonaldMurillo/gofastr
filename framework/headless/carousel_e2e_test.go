@@ -41,6 +41,7 @@ func carouselCurrent(ctx context.Context, id string) int {
 // Prev/Next step the active slide; without the loop flag the ends
 // refuse; the dots jump; the status sentence follows.
 func TestE2E_CarouselControlsAndStatus(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, string(carouselHTML("ctl", 3, false)))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -89,6 +90,7 @@ func TestE2E_CarouselControlsAndStatus(t *testing.T) {
 
 // Looping: Next on the last wraps to the first.
 func TestE2E_CarouselLoopsAtTheEnds(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, string(carouselHTML("loop", 2, true)))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -108,6 +110,7 @@ func TestE2E_CarouselLoopsAtTheEnds(t *testing.T) {
 // The keyboard: the arrows step on the focused track, Home/End jump,
 // and under dir=rtl the arrows swap.
 func TestE2E_CarouselKeyboardAndRTL(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, `<div dir="rtl">`+string(carouselHTML("kb", 3, false))+`</div>`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -149,6 +152,7 @@ var status string
 // Markup inserted after load is armed by the arrival pass: a carousel
 // that arrives open answers the controls.
 func TestE2E_CarouselInsertedAfterLoadIsArmed(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, string(carouselHTML("first", 2, false)))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, carouselLoaded) {
@@ -172,6 +176,7 @@ func TestE2E_CarouselInsertedAfterLoadIsArmed(t *testing.T) {
 // MutationObserver callback after the removal. The surviving carousel
 // keeps rotating: the sweep disarms only what left the tree.
 func TestE2E_CarouselDetachClearsItsTimer(t *testing.T) {
+	t.Parallel()
 	gone := Carousel(CarouselProps{Label: "Detached", ID: "rot-gone", AutoRotateMS: 300, Slides: []CarouselSlide{
 		{Content: render.Text("g0")}, {Content: render.Text("g1")},
 	}}, nil)
@@ -221,6 +226,7 @@ func jsCarousel(id string, n int) string {
 // pauses it; and a second carousel at 4000 on the same page does not
 // step when the first does.
 func TestE2E_CarouselRotationAdvancesAndPauses(t *testing.T) {
+	t.Parallel()
 	fast := Carousel(CarouselProps{Label: "Fast", ID: "rot-fast", AutoRotateMS: 300, Slides: []CarouselSlide{
 		{Content: render.Text("f0")}, {Content: render.Text("f1")},
 	}}, nil)

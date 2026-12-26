@@ -20,6 +20,7 @@ import (
 // none for /, where the live twin (widgets-boot) names its captured
 // boot path.
 func TestStaticBootSyncedNamesBootPage(t *testing.T) {
+	t.Parallel()
 	js, err := StaticJS()
 	if err != nil {
 		t.Fatal(err)

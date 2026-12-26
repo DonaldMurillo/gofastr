@@ -9,6 +9,7 @@ import (
 )
 
 func TestFileDropzoneRequiresName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("FileDropzone without Name should panic")
@@ -18,6 +19,7 @@ func TestFileDropzoneRequiresName(t *testing.T) {
 }
 
 func TestFileDropzoneRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("FileDropzone without Label should panic")
@@ -27,6 +29,7 @@ func TestFileDropzoneRequiresLabel(t *testing.T) {
 }
 
 func TestFileDropzoneEmitsFileInput(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{
 		Name: "f", Label: "Files", Accept: "image/*", Multiple: true,
 	}))
@@ -42,6 +45,7 @@ func TestFileDropzoneEmitsFileInput(t *testing.T) {
 }
 
 func TestFileDropzoneAriaLabelOnRegion(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{Name: "f", Label: "Upload"}))
 	if !strings.Contains(h, `role="region"`) {
 		t.Errorf("dropzone zone should have role=region:\n%s", h)
@@ -56,6 +60,7 @@ func TestFileDropzoneAriaLabelOnRegion(t *testing.T) {
 // status, and the two sentences — with no second drop implementation
 // anywhere in this package.
 func TestFileDropzoneUsesTheHeadlessDropHooks(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{Name: "f", Label: "Upload"}))
 	for _, want := range []string{
 		`data-hui-drop`, `data-hui-drop-input="f"`,
@@ -69,6 +74,7 @@ func TestFileDropzoneUsesTheHeadlessDropHooks(t *testing.T) {
 }
 
 func TestFileDropzoneShowPreviewEmitsMarkers(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{
 		Name: "photos", Label: "Photos", ShowPreview: true,
 	}))
@@ -81,6 +87,7 @@ func TestFileDropzoneShowPreviewEmitsMarkers(t *testing.T) {
 }
 
 func TestFileDropzoneShowPreviewDefaultOff(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{Name: "f", Label: "x"}))
 	if strings.Contains(h, "data-fui-dropzone-preview") {
 		t.Errorf("default ShowPreview=false should NOT emit preview marker:\n%s", h)
@@ -88,6 +95,7 @@ func TestFileDropzoneShowPreviewDefaultOff(t *testing.T) {
 }
 
 func TestFileDropzoneErrorState(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{
 		Name: "f", Label: "x", Error: "Too big",
 	}))
@@ -100,6 +108,7 @@ func TestFileDropzoneErrorState(t *testing.T) {
 }
 
 func TestFileDropzoneMaxSizeMBInHelp(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{
 		Name: "f", Label: "x", MaxSizeMB: 8,
 	}))
@@ -109,6 +118,7 @@ func TestFileDropzoneMaxSizeMBInHelp(t *testing.T) {
 }
 
 func TestFileDropzoneExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := FileDropzone(FileDropzoneConfig{
 		Name:       "f",
 		Label:      "x",
@@ -123,6 +133,7 @@ func TestFileDropzoneExtraAttrsOnRoot(t *testing.T) {
 // module announces — so the component's own attributes win, the way
 // every headless component resolves the same collision.
 func TestFileDropzoneRefusesForgedRuntimeHooks(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{
 		Name: "docs", ID: "docs", Label: "Drop files",
 		ExtraAttrs: html.Attrs{
@@ -154,6 +165,7 @@ func TestFileDropzoneRefusesForgedRuntimeHooks(t *testing.T) {
 // problem: a forged data-hui-drop there arms a second drop root
 // around the real one.
 func TestFileUploadWrapperRefusesForgedDropHook(t *testing.T) {
+	t.Parallel()
 	h := string(FileUpload(FileUploadConfig{
 		Name: "avatar", ID: "avatar", Label: "Avatar",
 		ExtraAttrs: html.Attrs{"data-hui-drop": "", "data-testid": "field"},
@@ -174,6 +186,7 @@ func TestFileUploadWrapperRefusesForgedDropHook(t *testing.T) {
 // input where the widgets module reads it — never on the region the
 // headless module binds.
 func TestFileDropzonePreviewDoesNotStealDropOwnership(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{
 		Name: "files", Label: "Files", ShowPreview: true,
 	}))
@@ -196,6 +209,7 @@ func TestFileDropzonePreviewDoesNotStealDropOwnership(t *testing.T) {
 }
 
 func TestDropzoneErrorKeepsHelpDescribed(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{Name: "f", Label: "Files", Help: "PDF only", Error: "Too big"}))
 	if !strings.Contains(h, `aria-describedby="f-error f-help"`) {
 		t.Fatalf("input must name the error, then the help it still shows:\n%s", h)
@@ -203,6 +217,7 @@ func TestDropzoneErrorKeepsHelpDescribed(t *testing.T) {
 }
 
 func TestUploadAndDropzoneDisabledCSS(t *testing.T) {
+	t.Parallel()
 	upload := fileUploadCSS(style.Theme{})
 	if !strings.Contains(upload, ".fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone") ||
 		!strings.Contains(upload, "cursor: not-allowed") {

@@ -15,6 +15,7 @@ import (
 // markup. A trusted write to the dependency makes the result markup
 // again.
 func TestComputedKeepsUntrustedFromDeps(t *testing.T) {
+	t.Parallel()
 	url := computedServer(t, ``, `
   <div id="out" data-cui-signal="page.out" data-cui-signal-mode="html" data-cui-computed="echo" data-cui-computed-deps="page.q"></div>`,
 		`R.echo = (v) => v['page.q'] == null ? '' : String(v['page.q']);`)

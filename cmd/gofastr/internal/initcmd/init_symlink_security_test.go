@@ -263,6 +263,7 @@ func TestReinitRefusesALinkedSkill(t *testing.T) {
 // A link that stays inside the project is followed, as atomicfile.Rewrite
 // documents: CLAUDE.md linked to AGENTS.md stays a link.
 func TestScaffoldWriterFollowsALinkInsideTheProject(t *testing.T) {
+	t.Parallel()
 	proj := t.TempDir()
 	if err := os.WriteFile(filepath.Join(proj, "AGENTS.md"), []byte("old\n"), 0o644); err != nil {
 		t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 // user already mutated (cart-style counter), while the destination
 // page's page-scoped slice IS freshly seeded.
 func TestSPAMerge_GlobalSurvivesNavPageScopedReseeds(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

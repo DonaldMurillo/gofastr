@@ -51,6 +51,7 @@ func TestHTMLImportIgnoresCopy(t *testing.T) {
 // Without a dark palette there is no toggle, and the footer is the
 // action alone.
 func TestAppShellFooterAndAuthSubmit(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Shell", Module: "example.com/shell", DBDriver: "sqlite", DBURL: "shell.db",
 			Auth: appspec.AppSpecAuth{Enabled: true}, ThemeDark: map[string]string{"primary": "#a5b4fc"}},

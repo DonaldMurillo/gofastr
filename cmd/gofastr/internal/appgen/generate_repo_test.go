@@ -18,6 +18,7 @@ import (
 // stays reachable through the value type. A control byte never reaches an
 // identifier or ends the comment.
 func TestEnumConstsSkipUnnamedValues(t *testing.T) {
+	t.Parallel()
 	out := renderEntityEnums(framework.EntityDeclaration{
 		Name: "posts",
 		Fields: []framework.FieldDeclaration{{
@@ -47,6 +48,7 @@ func TestEnumConstsSkipUnnamedValues(t *testing.T) {
 // PostsStatusValue, and "title" meets the column var of field
 // status_title. The whole file must still declare each name once.
 func TestEnumConstsAvoidFileNames(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name: "posts",
 		Fields: []framework.FieldDeclaration{
@@ -74,6 +76,7 @@ func TestEnumConstsAvoidFileNames(t *testing.T) {
 // A field whose column var is one of the new type names fails generation
 // with that name, not with advice about entities only.
 func TestFieldNamedPatchFailsGenerate(t *testing.T) {
+	t.Parallel()
 	out, err := renderEntityFile(framework.EntityDeclaration{
 		Name:   "releases",
 		Fields: []framework.FieldDeclaration{{Name: "major", Type: "int"}, {Name: "patch", Type: "int"}},
@@ -90,6 +93,7 @@ func TestFieldNamedPatchFailsGenerate(t *testing.T) {
 // A NoQuery field has no column var, so it reserves no name: the enum
 // value "title" keeps its constant beside a no_query status_title.
 func TestNoQueryFieldReservesNoName(t *testing.T) {
+	t.Parallel()
 	out := renderEntityEnums(framework.EntityDeclaration{
 		Name: "posts",
 		Fields: []framework.FieldDeclaration{
@@ -245,6 +249,7 @@ func val[T any](t *testing.T, p *T) T {
 }
 
 func TestGeneratedRepo(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)

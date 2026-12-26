@@ -15,6 +15,7 @@ import (
 // corpus's a2a.md -> entity-declarations.md link landed on the raw
 // markdown route live and on a 404 in the static export).
 func TestDocPagesLinkSiblingPages(t *testing.T) {
+	t.Parallel()
 	href := regexp.MustCompile(`href="([^"]*)"`)
 	pages := make(map[string]string)
 	fragments := make(map[string][]string)
@@ -95,6 +96,7 @@ func ownPageSlug(path string) (string, bool) {
 }
 
 func TestSiteDocHref(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ in, want string }{
 		{"entity-declarations.md", "/docs/entity-declarations"},
 		{"a2a.md#tasks", "/docs/a2a#tasks"},

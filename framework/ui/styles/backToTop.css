@@ -1,0 +1,181 @@
+[data-cui-comp="ui-back-to-top"] {
+  position: fixed;
+  z-index: var(--ui-back-to-top-z, var(--z-sticky, 200));
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-back-to-top-size, 2.75rem);
+  height: var(--ui-back-to-top-size, 2.75rem);
+  border-radius: var(--ui-back-to-top-radius, var(--radii-full, 9999px));
+  background: var(--ui-back-to-top-bg, var(--color-primary, #18181B));
+  color: var(--ui-back-to-top-fg, var(--color-primary-fg, #fff));
+  text-decoration: none;
+  box-shadow: var(--shadow-md, 0 4px 6px -1px rgba(0,0,0,.1));
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(0.5rem);
+  transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), visibility var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), transform var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), box-shadow var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), translate var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+  pointer-events: none;
+}
+
+/* ── Visible state (written by headless-navigation) ── */
+:where([data-cui-comp="ui-back-to-top"])[data-hui-back-to-top-visible] {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+@media (scripting: none) {
+  [data-cui-comp="ui-back-to-top"] {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    pointer-events: auto;
+  }
+}
+
+/* ── Interaction ── */
+/* Knobs: --ui-back-to-top-hover-shadow / -active-shadow and
+   --ui-back-to-top-hover-translate / -active-translate over the shared
+   --ui-press-* knobs. The show/hide slide is transform, so the press
+   motion's translate composes with it. */
+@media (hover: hover) {
+  [data-cui-comp="ui-back-to-top"]:hover {
+    background: var(--ui-back-to-top-hover-bg, var(--ui-back-to-top-bg, var(--color-primary, #18181B)));
+    box-shadow: var(--ui-back-to-top-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.1))));
+    translate: var(--ui-back-to-top-hover-translate, var(--ui-press-hover-translate, none));
+  }
+}
+[data-cui-comp="ui-back-to-top"]:active {
+  box-shadow: var(--ui-back-to-top-active-shadow, var(--ui-press-active-shadow, var(--ui-back-to-top-hover-shadow, var(--ui-press-hover-shadow, var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,.1))))));
+  translate: var(--ui-back-to-top-active-translate, var(--ui-press-active-translate, var(--ui-back-to-top-hover-translate, var(--ui-press-hover-translate, none))));
+}
+[data-cui-comp="ui-back-to-top"]:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+[data-cui-comp="ui-back-to-top"] .fui-back-to-top__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+[data-cui-comp="ui-back-to-top"] svg {
+  pointer-events: none;
+}
+
+/* ── Positions (defaults to bottom-right) ── */
+.fui-back-to-top--br,
+.fui-back-to-top--tr { inset-inline-end: calc(var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px))) + var(--fui-safe-inline-end, 0px)); }
+.fui-back-to-top--bl,
+.fui-back-to-top--tl { inset-inline-start: calc(var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px))) + var(--fui-safe-inline-start, 0px)); }
+.fui-back-to-top--br,
+.fui-back-to-top--bl,
+.fui-back-to-top--bc { inset-block-end: calc(var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px))) + var(--fui-safe-block-end, 0px)); }
+.fui-back-to-top--bc {
+  inset-inline: 0;
+  margin-inline: auto;
+}
+.fui-back-to-top--tr,
+.fui-back-to-top--tl { inset-block-start: calc(var(--ui-sticky-top, var(--fui-safe-block-start, 0px)) + var(--ui-sheet-bar-offset, 0px) + var(--btt-offset, var(--ui-back-to-top-offset, var(--spacing-lg, 16px)))); }
+
+/* ── Sizes ── */
+.fui-back-to-top--sm {
+  width: var(--ui-back-to-top-size-sm, 2rem);
+  height: var(--ui-back-to-top-size-sm, 2rem);
+}
+.fui-back-to-top--sm svg {
+  width: var(--ui-back-to-top-icon-size-sm, 14px);
+  height: var(--ui-back-to-top-icon-size-sm, 14px);
+}
+.fui-back-to-top--lg {
+  width: var(--ui-back-to-top-size-lg, 3.5rem);
+  height: var(--ui-back-to-top-size-lg, 3.5rem);
+}
+.fui-back-to-top--lg svg {
+  width: var(--ui-back-to-top-icon-size-lg, 24px);
+  height: var(--ui-back-to-top-icon-size-lg, 24px);
+}
+
+/* ── Labelled pill (after --sm/--lg so [0,1,0] wins source order) ── */
+.fui-back-to-top--labelled {
+  width: fit-content;
+  height: auto;
+  min-height: var(--ui-back-to-top-size, 2.75rem);
+  padding: var(--spacing-sm, 4px) var(--spacing-lg, 16px);
+  gap: var(--spacing-sm, 4px);
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+}
+:where(.fui-back-to-top--sm).fui-back-to-top--labelled {
+  min-height: var(--ui-back-to-top-size-sm, 2rem);
+  padding-inline: var(--spacing-md, 8px);
+  font-size: var(--text-xs, 0.75rem);
+}
+:where(.fui-back-to-top--lg).fui-back-to-top--labelled {
+  min-height: var(--ui-back-to-top-size-lg, 3.5rem);
+  padding-inline: var(--spacing-xl, 24px);
+  font-size: var(--text-base, 1rem);
+}
+
+@media (pointer: coarse) {
+  [data-cui-comp="ui-back-to-top"] {
+    min-width: var(--spacing-touch-target, 44px);
+    min-height: var(--spacing-touch-target, 44px);
+  }
+}
+
+/* ── Variants ── */
+.fui-back-to-top--secondary {
+  background: var(--color-surface, #fff);
+  color: var(--color-text, #09090B);
+  border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+}
+.fui-back-to-top--ghost {
+  background: transparent;
+  color: var(--color-text-muted, #52525B);
+  box-shadow: none;
+}
+@media (hover: hover) {
+  .fui-back-to-top--secondary:hover {
+    background: var(--color-surface-soft, #F4F4F5);
+    border-color: var(--color-border-strong, #D4D4D8);
+  }
+  .fui-back-to-top--ghost:hover {
+    background: var(--color-surface-soft, #F4F4F5);
+    color: var(--color-text, #09090B);
+  }
+}
+
+/* ── Offset presets ── */
+.fui-back-to-top--offset-none {
+  --btt-offset: 0px;
+}
+.fui-back-to-top--offset-sm {
+  --btt-offset: var(--spacing-sm, 4px);
+}
+/* md is the default (spacing-lg) — no override class needed */
+.fui-back-to-top--offset-lg {
+  --btt-offset: var(--spacing-xl, 24px);
+}
+.fui-back-to-top--offset-xl {
+  --btt-offset: var(--spacing-2xl, 32px);
+}
+
+
+/* Scoped copy of the visually-hidden recipe: the link's accessible
+   name must not be seen on a page that loads only this sheet. */
+[data-cui-comp="ui-back-to-top"] .fui-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: clip;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

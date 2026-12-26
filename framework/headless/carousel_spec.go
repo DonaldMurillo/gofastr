@@ -4,8 +4,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
-func init() {
-	Register(Spec{
+func registerSpec_carousel_spec_1() {
+	registerBuiltin(Spec{
 		Name: "Carousel",
 		Anatomy: []Part{PartRoot, PartCarouselStage, PartCarouselTrack, PartCarouselSlide,
 			PartCarouselDot, PartCarouselPrev, PartCarouselNext, PartCarouselPause, PartVisuallyHidden, PartMarker},

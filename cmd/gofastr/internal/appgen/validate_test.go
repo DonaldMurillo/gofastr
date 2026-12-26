@@ -16,6 +16,7 @@ import (
 // exit 1. The banner belongs in an OnReady hook fired after the port bound.
 
 func TestMainBannerAfterBind(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"},
 		Entities: []framework.EntityDeclaration{
@@ -37,6 +38,7 @@ func TestMainBannerAfterBind(t *testing.T) {
 }
 
 func TestModuleMismatchErrors(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	clitest.WriteFileAll(t, filepath.Join(dir, "go.mod"), "module example.com/app\n\ngo 1.24\n")
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Module: "example.com/other"}}
@@ -52,6 +54,7 @@ func TestModuleMismatchErrors(t *testing.T) {
 }
 
 func TestModuleDerivedFromGoMod(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	clitest.WriteFileAll(t, filepath.Join(dir, "go.mod"), "module example.com/app\n\ngo 1.24\n")
 	bp := appspec.AppSpec{}
@@ -76,6 +79,7 @@ func TestModuleDerivedFromGoMod(t *testing.T) {
 }
 
 func TestModuleKeptWithoutGoMod(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Module: "example.com/standalone"}}
 	if err := ResolveAppSpecModule(&bp, t.TempDir()); err != nil {
 		t.Fatal(err)

@@ -139,8 +139,8 @@ func Card(p CardProps, s Classes, body ...render.HTML) render.HTML {
 	return b.El(tag, PartRoot, own, kids...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_surface_1() {
+	registerBuiltin(Spec{
 		Name:     "Card",
 		Anatomy:  []Part{PartRoot, PartTitle, PartCardTitleLink, PartDesc, PartCardHeader, PartCardAction, PartCardBody, PartCardInner, PartFooter},
 		Fillable: []Part{PartCardHeader},

@@ -13,6 +13,7 @@ import (
 // isComposing false and the IME's keyCode 229. Neither picks the
 // highlighted option over the reader's conversion.
 func TestE2E_ComboboxEnterDuringCompositionDoesNotPick(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, init string }{
 		{"isComposing", `{key: 'Enter', isComposing: true, bubbles: true, cancelable: true}`},
 		{"keyCode 229", `{key: 'Enter', keyCode: 229, bubbles: true, cancelable: true}`},

@@ -42,6 +42,7 @@ func navRollbackContent(base, id string) string {
 // loads and E fails: the rollback names D, so the chain's starting page
 // is not kept past the navigation that ended it.
 func TestFailedNavRollsBackToTheShownPage(t *testing.T) {
+	t.Parallel()
 	hold := make(chan struct{})
 	t.Cleanup(func() { close(hold) })
 	srv := navRollbackServer(t, hold)

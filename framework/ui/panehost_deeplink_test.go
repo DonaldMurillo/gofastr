@@ -9,6 +9,7 @@ import (
 )
 
 func TestPaneHostDeepLinkMarker(t *testing.T) {
+	t.Parallel()
 	h := PaneHost(PaneHostConfig{
 		Primary:       render.Text("P"),
 		Secondary:     render.Text("S"),
@@ -21,6 +22,7 @@ func TestPaneHostDeepLinkMarker(t *testing.T) {
 // the marker, or the runtime would start rewriting URLs under every
 // existing PaneHost.
 func TestPaneHostNoDeepLinkMarkerByDefault(t *testing.T) {
+	t.Parallel()
 	h := string(PaneHost(PaneHostConfig{
 		Primary:   render.Text("P"),
 		Secondary: render.Text("S"),
@@ -31,6 +33,7 @@ func TestPaneHostNoDeepLinkMarkerByDefault(t *testing.T) {
 }
 
 func TestPaneDeepLinkParse(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		query     string
@@ -72,6 +75,7 @@ func TestPaneDeepLinkParse(t *testing.T) {
 // The parsed slot feeds SecondaryOpen/TertiaryOpen, so a caller can wire
 // first paint straight from the URL.
 func TestPaneDeepLinkDrivesSSROpen(t *testing.T) {
+	t.Parallel()
 	q, _ := url.ParseQuery("pane=tertiary:north")
 	slot, _, ok := PaneDeepLink(q, "pane")
 	if !ok {

@@ -15,6 +15,7 @@ import (
 // ExposureConfig.Reader and the generated registration, so a declared
 // CRUD-off entity can open itself to a crud.Reader.
 func TestExposureReaderDeclarationReachesTheConfig(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "gofastr.yml")
 	clitest.WriteTestFile(t, path, `
 app:

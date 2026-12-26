@@ -15,6 +15,7 @@ import (
 // column is still filterable: the declaration promises a protection the
 // generated code does not have.
 func TestNoQueryReachesGeneratedField(t *testing.T) {
+	t.Parallel()
 	literal, err := renderFieldLiteral(framework.FieldDeclaration{
 		Name:    "card",
 		Type:    "string",
@@ -32,6 +33,7 @@ func TestNoQueryReachesGeneratedField(t *testing.T) {
 // TestNoQueryOmittedWhenUnset keeps the generated source clean for the common
 // case, matching how the other flags render.
 func TestNoQueryOmittedWhenUnset(t *testing.T) {
+	t.Parallel()
 	literal, err := renderFieldLiteral(framework.FieldDeclaration{Name: "title", Type: "string"})
 	if err != nil {
 		t.Fatalf("renderFieldLiteral: %v", err)
@@ -49,6 +51,7 @@ func TestNoQueryOmittedWhenUnset(t *testing.T) {
 // no_query column is entityui's half (pinned against entityui in the
 // framework's own suite).
 func TestNoQueryReachesGeneratedScreens(t *testing.T) {
+	t.Parallel()
 	bp, err := covT_decode(t, clitest.AppSpecWithNoQuery+`
 screens:
   - name: cards

@@ -52,8 +52,6 @@ func isMultipart(r *http.Request) bool {
 
 var errCrossSiteForm = errors.New("cross-site form write")
 
-// enforceJSONContentType admits application/json (and +json media types), and
-// multipart/form-data that passes the cross-site guard.
 func enforceJSONContentType(r *http.Request) error {
 	if handler.IsJSONContentType(r.Header.Get("Content-Type")) {
 		return nil
@@ -71,7 +69,6 @@ func enforceJSONContentType(r *http.Request) error {
 	return errUnsupportedMediaType
 }
 
-// enforceJSONOnly admits application/json and +json media types only, for _batch and transitions.
 func enforceJSONOnly(r *http.Request) error {
 	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
 		return errUnsupportedMediaType
@@ -111,7 +108,6 @@ func limitJSONBody(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, MaxJSONBodyBytes)
 }
 
-// readBodyBytes reads a capped r.Body; it refuses a body that is not UTF-8.
 func readBodyBytes(r *http.Request) ([]byte, error) {
 	//gofastr:allow(unboundedbody) every production caller caps the body first (limitRequestBody); decodeJSONBody is test-only
 	data, err := io.ReadAll(r.Body)
@@ -130,7 +126,6 @@ func readBodyBytes(r *http.Request) ([]byte, error) {
 	return data, nil
 }
 
-// bodyDecodeError is an invalid_json error with a phrased detail.
 func bodyDecodeError(err error) error {
 	return &i18n.Error{Reason: handler.ReasonInvalidJSON, Params: map[string]any{"detail": handler.JSONErrorDetail(err)}, Err: err}
 }
@@ -139,7 +134,6 @@ func bodyReadError(err error) error {
 	return &i18n.Error{Reason: reasonInvalidBody, Params: map[string]any{"detail": handler.BodyReadDetail(err)}, Err: err}
 }
 
-// decodeJSONBody decodes a capped r.Body into v with handler.UnmarshalStrict.
 func decodeJSONBody(r *http.Request, v any) error {
 	data, err := readBodyBytes(r)
 	if err != nil {
@@ -148,9 +142,6 @@ func decodeJSONBody(r *http.Request, v any) error {
 	return handler.UnmarshalStrict(data, v)
 }
 
-// readRequestBody decodes a JSON or multipart write body into a map keyed by
-// column, and returns the storage keys a multipart parse saved, which the
-// caller deletes (deleteSavedUploads) if the write then fails.
 func (ch *CrudHandler) readRequestBody(r *http.Request) (map[string]any, []string, error) {
 	if isMultipart(r) {
 		return ch.parseMultipartBody(r)
@@ -172,8 +163,6 @@ func (ch *CrudHandler) readRequestBody(r *http.Request) (map[string]any, []strin
 	return ch.unconvertMapKeys(body), nil, nil
 }
 
-// isFormToken reports whether key is the CSRF token a page's form posts
-// beside its fields, not a field the entity spells that way.
 func (ch *CrudHandler) isFormToken(key string) bool {
 	if key != middleware.CSRFFormField {
 		return false
@@ -182,8 +171,6 @@ func (ch *CrudHandler) isFormToken(key string) bool {
 	return !isColumn
 }
 
-// parseMultipartBody is readRequestBody for a multipart body. On error it
-// still returns the keys saved so far.
 func (ch *CrudHandler) parseMultipartBody(r *http.Request) (map[string]any, []string, error) {
 	if err := r.ParseMultipartForm(MaxMultipartMemory); err != nil {
 		if bodylimit.TooLarge(err) || strings.Contains(err.Error(), "request body too large") {
@@ -302,7 +289,6 @@ func (ch *CrudHandler) isBoolColumn(name string) bool {
 	return false
 }
 
-// saveFilePart saves one file part and sets body[key] to its storage key.
 func saveFilePart(ctx context.Context, ch *CrudHandler, store upload.Storage, key string, fieldType schema.FieldType, fh *multipart.FileHeader, body map[string]any) error {
 	f, err := fh.Open()
 	if err != nil {
@@ -332,8 +318,6 @@ func saveFilePart(ctx context.Context, ch *CrudHandler, store upload.Storage, ke
 	return nil
 }
 
-// deriverFor is field's FieldImageDerivers entry, nil included, else
-// ImageDeriver.
 func (ch *CrudHandler) deriverFor(field string) file.ImageDeriver {
 	if ch.FieldImageDerivers != nil {
 		if d, ok := ch.FieldImageDerivers[field]; ok {
@@ -343,8 +327,6 @@ func (ch *CrudHandler) deriverFor(field string) file.ImageDeriver {
 	return ch.ImageDeriver
 }
 
-// derivedColumnSuffixes names the sibling columns an Image field's derived
-// values go to, when the entity declares them.
 var derivedColumnSuffixes = struct {
 	blurHash    string
 	placeholder string
@@ -449,8 +431,6 @@ type storageSaveError struct{ err error }
 func (e *storageSaveError) Error() string { return "storage save: " + e.err.Error() }
 func (e *storageSaveError) Unwrap() error { return e.err }
 
-// writeBodyError answers a readRequestBody failure: 413, a fixed 500 for a
-// storage failure, or 400.
 func writeBodyError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, errBodyTooLarge) {
 		status, phrase := bodylimit.TooLargeRefusal()
@@ -506,7 +486,6 @@ func deleteKey(keys []string, key string) []string {
 	return keys
 }
 
-// deleteSavedUploads deletes the keys a failed write's parse saved.
 func (ch *CrudHandler) deleteSavedUploads(ctx context.Context, keys []string) {
 	if len(keys) == 0 || ch.Storage == nil {
 		return

@@ -1,0 +1,24 @@
+.fui-form { display: grid; gap: var(--spacing-xl, 24px); grid-template-columns: minmax(0, 1fr); max-inline-size: var(--ui-form-max, 42rem); }
+.fui-form--wide { max-inline-size: none; }
+/* Fields sit a step further apart than a field's own label and control,
+   so each label reads as belonging to the control under it. */
+.fui-form__body { display: grid; gap: var(--spacing-lg, 16px); grid-template-columns: minmax(0, 1fr); }
+.fui-form__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-md, 8px);
+}
+/* A form that is still sending after a moment dims its submit button; a
+   quick answer never flashes. */
+.fui-form[aria-busy="true"] .fui-button[type="submit"] {
+  opacity: var(--opacity-disabled, 0.5);
+  transition: opacity var(--duration-slow, 400ms) var(--duration-slow, 400ms);
+}
+.fui-form--block-actions .fui-form__actions {
+  display: grid;
+  grid-template-columns: 1fr;
+}
+.fui-form--block-actions .fui-form__actions .fui-button {
+  width: 100%;
+  box-sizing: border-box;
+}

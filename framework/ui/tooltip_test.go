@@ -10,12 +10,14 @@ import (
 )
 
 func TestTooltipRequiresText(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	Tooltip(TooltipConfig{}, render.Text("x"))
 	t.Fatal("expected panic with empty Text")
 }
 
 func TestTooltipWrapsTriggerAndAddsAriaDescribedBy(t *testing.T) {
+	t.Parallel()
 	trigger := render.HTML(`<button class="fui-button">Help</button>`)
 	h := Tooltip(TooltipConfig{Text: "Need help?", Ctx: render.WithIDScope(context.Background())}, trigger)
 	for _, want := range []string{
@@ -29,12 +31,14 @@ func TestTooltipWrapsTriggerAndAddsAriaDescribedBy(t *testing.T) {
 }
 
 func TestTooltipPlacementVariantClass(t *testing.T) {
+	t.Parallel()
 	h := Tooltip(TooltipConfig{Text: "x", Placement: TooltipBottom},
 		render.Text("trigger"))
 	mustContain(t, h, "fui-tooltip--bottom")
 }
 
 func TestTooltipDefaultPlacementOmitsModifier(t *testing.T) {
+	t.Parallel()
 	h := Tooltip(TooltipConfig{Text: "x"}, render.Text("trigger"))
 	if classTokenPresent(string(h), "fui-tooltip--top") {
 		t.Fatalf("default top placement should not emit modifier:\n%s", h)
@@ -42,6 +46,7 @@ func TestTooltipDefaultPlacementOmitsModifier(t *testing.T) {
 }
 
 func TestTooltipCustomIDOverridesSlug(t *testing.T) {
+	t.Parallel()
 	h := Tooltip(TooltipConfig{Text: "Hello", ID: "my-id"},
 		render.HTML(`<span>x</span>`))
 	mustContain(t, h, `aria-describedby="my-id"`)
@@ -49,6 +54,7 @@ func TestTooltipCustomIDOverridesSlug(t *testing.T) {
 }
 
 func TestTooltipExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Tooltip(TooltipConfig{
 		Text:       "tip",
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -61,6 +67,7 @@ func TestTooltipExtraAttrsOnRoot(t *testing.T) {
 // description inside the trigger) must not read as the trigger root
 // being wired, or the tooltip's own relationship never lands.
 func TestTooltipWiresTheRootWhenADescendantCarriesDescribedBy(t *testing.T) {
+	t.Parallel()
 	trigger := render.HTML(`<button class="fui-button"><svg aria-label="info" aria-describedby="icon-note"></svg>Help</button>`)
 	h := Tooltip(TooltipConfig{Text: "Need help?", Ctx: render.WithIDScope(context.Background())}, trigger)
 	s := string(h)
@@ -79,6 +86,7 @@ func TestTooltipWiresTheRootWhenADescendantCarriesDescribedBy(t *testing.T) {
 // (title="a > b") must not terminate the tag early and splice the
 // attribute into the value.
 func TestTooltipSplicesPastAGtInsideAQuotedValue(t *testing.T) {
+	t.Parallel()
 	trigger := render.HTML(`<button type="button" title="small > large">Sort</button>`)
 	h := Tooltip(TooltipConfig{Text: "Sort order", Ctx: render.WithIDScope(context.Background())}, trigger)
 	// The value is intact and the attribute landed after it, inside
@@ -94,6 +102,7 @@ func TestTooltipSplicesPastAGtInsideAQuotedValue(t *testing.T) {
 // A trigger root that already carries the attribute is returned
 // unchanged — idempotence survives the scoping fix.
 func TestTooltipIdempotentWhenRootCarriesDescribedBy(t *testing.T) {
+	t.Parallel()
 	trigger := render.HTML(`<button aria-describedby="tip-x">Help</button>`)
 	h := Tooltip(TooltipConfig{Text: "Need help?", ID: "tip-x"}, trigger)
 	if n := strings.Count(string(h), `aria-describedby="tip-x"`); n != 1 {
@@ -102,12 +111,14 @@ func TestTooltipIdempotentWhenRootCarriesDescribedBy(t *testing.T) {
 }
 
 func TestTooltipWiresTriggerWithDescribedByInTitle(t *testing.T) {
+	t.Parallel()
 	trigger := render.HTML(`<button title="example aria-describedby=help">Help</button>`)
 	h := Tooltip(TooltipConfig{Text: "Need help?", ID: "tip-help"}, trigger)
 	mustContain(t, h, `<button title="example aria-describedby=help" aria-describedby="tip-help">`)
 }
 
 func TestTooltipKeepsTextOnlyTrigger(t *testing.T) {
+	t.Parallel()
 	h := Tooltip(TooltipConfig{Text: "Need help?", ID: "tip-help"}, render.Text("Help & support"))
 	mustContain(t, h, `>Help &amp; support<span`)
 	if strings.Contains(string(h), "aria-describedby=") {
@@ -118,6 +129,7 @@ func TestTooltipKeepsTextOnlyTrigger(t *testing.T) {
 // TestTooltipsWithoutAScopeGetDistinctIDs: with no id scope on Ctx (or
 // no Ctx), two same-text tooltips still get two ids.
 func TestTooltipsWithoutAScopeGetDistinctIDs(t *testing.T) {
+	t.Parallel()
 	trigger := render.HTML(`<button>?</button>`)
 	for _, ctx := range []context.Context{nil, context.Background()} {
 		a := tooltipID(t, Tooltip(TooltipConfig{Text: "Need help?", Ctx: ctx}, trigger))
@@ -129,6 +141,7 @@ func TestTooltipsWithoutAScopeGetDistinctIDs(t *testing.T) {
 }
 
 func TestTooltipCSSNoHiddenOverflowAndPopoverBackdropNone(t *testing.T) {
+	t.Parallel()
 	css := tooltipCSS(style.DefaultTheme())
 	for _, want := range []string{
 		"display: none;",

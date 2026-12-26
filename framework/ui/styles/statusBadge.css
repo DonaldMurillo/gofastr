@@ -1,0 +1,60 @@
+[data-cui-comp="ui-badge"] {
+  display: inline-flex;
+  /* A chip keeps its own width in a flex column too (a Card header,
+     a Stack), where a flex item with an auto width stretches. */
+  inline-size: fit-content;
+  align-items: center;
+  padding: var(--spacing-xs, 2px) var(--spacing-md, 8px);
+  border-radius: var(--radii-md);
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--ui-badge-line-height, 1rem);
+  text-transform: var(--ui-badge-case, none);
+  border: var(--stroke-thin, 1px) solid transparent;
+  /* A pill states one word; wrapping mid-label breaks the shape and
+     the reading. Narrow columns must give the badge room, not fold
+     it (a detail-list value column, a table cell). */
+  white-space: nowrap;
+}
+/* Dot: a filled circle in the label's tone before the word, the
+   status-column shape. --ui-badge-dot-size (0.375rem) sizes it. */
+[data-cui-comp="ui-badge"].fui-badge--dot {
+  gap: var(--spacing-sm, 4px);
+}
+[data-cui-comp="ui-badge"].fui-badge--dot::before {
+  content: "";
+  flex: none;
+  inline-size: var(--ui-badge-dot-size, 0.375rem);
+  block-size: var(--ui-badge-dot-size, 0.375rem);
+  border-radius: 50%;
+  background: currentColor;
+}
+[data-cui-comp="ui-badge"].fui-badge--success {
+  background: color-mix(in oklab, var(--color-success, #166534) 15%, var(--color-surface, #fff) 85%);
+  /* Text mixes the status hue toward --color-text so it darkens on a
+     light scheme and lightens on a dark one — AA contrast on the 15%
+     tinted background for any reasonable palette, not just the default
+     (raw status hues sit near 2.5–4:1 and fail axe). */
+  color: color-mix(in oklab, var(--color-success, #166534) 55%, var(--color-text, #09090B) 45%);
+  border-color: color-mix(in oklab, var(--color-success, #166534) 30%, var(--color-surface, #fff) 70%);
+}
+[data-cui-comp="ui-badge"].fui-badge--warning {
+  background: color-mix(in oklab, var(--color-warning, #854D0E) 15%, var(--color-surface, #fff) 85%);
+  color: color-mix(in oklab, var(--color-warning, #854D0E) 55%, var(--color-text, #09090B) 45%);
+  border-color: color-mix(in oklab, var(--color-warning, #854D0E) 30%, var(--color-surface, #fff) 70%);
+}
+[data-cui-comp="ui-badge"].fui-badge--danger {
+  background: color-mix(in oklab, var(--color-danger, #B91C1C) 15%, var(--color-surface, #fff) 85%);
+  color: color-mix(in oklab, var(--color-danger, #B91C1C) 55%, var(--color-text, #09090B) 45%);
+  border-color: color-mix(in oklab, var(--color-danger, #B91C1C) 30%, var(--color-surface, #fff) 70%);
+}
+[data-cui-comp="ui-badge"].fui-badge--info {
+  background: color-mix(in oklab, var(--color-info, #1D4ED8) 15%, var(--color-surface, #fff) 85%);
+  color: color-mix(in oklab, var(--color-info, #1D4ED8) 55%, var(--color-text, #09090B) 45%);
+  border-color: color-mix(in oklab, var(--color-info, #1D4ED8) 30%, var(--color-surface, #fff) 70%);
+}
+[data-cui-comp="ui-badge"].fui-badge--neutral {
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text-muted, #52525B);
+  border-color: var(--color-border, #E4E4E7);
+}

@@ -13,6 +13,7 @@ import (
 // never a box of the same name in another table, and shows checked,
 // clear or mixed from the rows' states.
 func TestE2E_SelectAllGovernsItsRows(t *testing.T) {
+	t.Parallel()
 	box := func(v string) render.HTML {
 		return Choice(ChoiceProps{Type: "checkbox", Name: "ids", Value: v, Label: "Select " + v}, nil)
 	}

@@ -1,0 +1,21 @@
+:where([data-cui-comp="ui-combobox"]).fui-combobox {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  max-inline-size: var(--ui-combobox-max-width, 24rem);
+}
+/* The fill variant takes its field's width: a Picker in a form. */
+:where([data-cui-comp="ui-combobox"]).fui-combobox--fill {
+  max-inline-size: none;
+}
+[data-cui-comp="ui-combobox"] .fui-combobox__label {
+  display: block;
+  margin-block-end: var(--spacing-sm, 4px);
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text, #09090B);
+}
+[data-cui-comp="ui-combobox"] .fui-combobox__form {
+  display: block;
+  margin: 0;
+}

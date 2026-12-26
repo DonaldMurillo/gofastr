@@ -25,7 +25,7 @@ func pluralRulesFor(tag string) *[5]string {
 	if m.id == "en" {
 		base, _, _ := strings.Cut(strings.ToLower(tag), "-")
 		base, _, _ = strings.Cut(base, "_")
-		if r, ok := cldrPluralOnly[base]; ok {
+		if r, ok := loadCLDRTables().pluralOnly[base]; ok {
 			return &r
 		}
 	}

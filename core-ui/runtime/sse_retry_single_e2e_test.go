@@ -63,6 +63,7 @@ func sseFlakyServer(t *testing.T) *httptest.Server {
 // so two streams stayed open for the life of the page, every island
 // frame applied twice. Exactly one stream may be live afterwards.
 func TestSSERescanDuringRetryOpensOneStream(t *testing.T) {
+	t.Parallel()
 	srv := sseFlakyServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	log := newSSENetLog()

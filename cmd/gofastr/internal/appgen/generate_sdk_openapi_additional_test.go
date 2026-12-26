@@ -122,6 +122,7 @@ import (
 )
 
 func TestRoundTrip(t *testing.T) {
+	t.Parallel()
 	const common = "{\"known\":\"x\",\"count\":9007199254740993,\"missing\":null," +
 		"\"flex\":{\"label\":\"y\",\"extra\":{\"n\":9007199254740993}},\"emptySchema\":{\"other\":[true,null]}," +
 		"\"merged\":{\"id\":\"1\",\"label\":\"x\",\"extra\":1},\"mergedTyped\":{\"id\":\"2\",\"count\":3,\"missing\":null}," +
@@ -170,6 +171,7 @@ func TestRoundTrip(t *testing.T) {
 }
 
 func TestAdditionalPropertyNames(t *testing.T) {
+	t.Parallel()
 	const want = "{\"label\":\"y\",\"Label\":42}"
 	var flex client.RecordDataFlex
 	if err := json.Unmarshal([]byte(want), &flex); err != nil {
@@ -198,6 +200,7 @@ func TestAdditionalPropertyNames(t *testing.T) {
 }
 
 func TestRecursiveMixedObject(t *testing.T) {
+	t.Parallel()
 	defer debug.SetMaxStack(debug.SetMaxStack(1 << 20))
 	for _, tc := range []struct {
 		name string

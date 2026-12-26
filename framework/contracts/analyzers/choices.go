@@ -49,8 +49,6 @@ func runChoices(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 	return append(out, handrolledScripts(p)...), nil
 }
 
-// frameworkSource reports a file of the framework's own module, whose
-// packages are what the choice rules tell an app to use. Its examples are apps.
 func frameworkSource(p *contracts.Pass, rel string) bool {
 	return p.ModulePath == frameworkModule && !strings.HasPrefix(rel, "examples/")
 }
@@ -68,7 +66,6 @@ func usesFramework(p *contracts.Pass) bool {
 	}).(bool)
 }
 
-// handWritten is the write routes one entity has beside its own.
 type handWritten struct {
 	entity EntityInfo
 	first  Route
@@ -119,7 +116,6 @@ func entitiesByPath(p *contracts.Pass) map[string]EntityInfo {
 	return byPath
 }
 
-// mountPrefixes are the APIPrefix values the app sets, as "/api".
 type mountPrefixes map[string]bool
 
 func apiPrefixes(p *contracts.Pass) mountPrefixes {
@@ -155,9 +151,6 @@ func isIdentNamed(e ast.Expr, name string) bool {
 
 var reAPIPath = regexp.MustCompile(`^(/(api|v\d+))+$`)
 
-// recordPath returns the lower-case collection segment of a pattern an
-// entity could serve: the segment and at most one parameter, under nothing,
-// an APIPrefix, or a path such as /api/v1. It returns "" for any other.
 func (m mountPrefixes) recordPath(pattern string) string {
 	collection := strings.ToLower(collectionPath(pattern))
 	if collection == "" || strings.Count(strings.Trim(pattern, "/"), "/")-strings.Count(strings.Trim(collection, "/"), "/") > 1 {
@@ -248,7 +241,6 @@ var safeDefaultCalls = []safeDefault{
 	{"framework/tenant", "AllowCrossTenant", "the query sees every tenant's rows"},
 }
 
-// safeDefaultMethods are found by name in a file that imports the package.
 var safeDefaultMethods = []safeDefault{
 	{"battery/semantic", "WithInsecureNoAuth", "the search endpoints answer without authentication"},
 }
@@ -292,9 +284,8 @@ func safeDefaultsOff(p *contracts.Pass, rel string, file *ast.File) []contracts.
 }
 
 type safeDefaultScan struct {
-	file    *ast.File
-	aliases map[string]string
-	// fields and methods are the options of the packages the file imports.
+	file            *ast.File
+	aliases         map[string]string
 	fields, methods []safeDefault
 }
 
@@ -303,7 +294,6 @@ type turnedOff struct {
 	pos token.Pos
 }
 
-// off returns the protections n itself turns off.
 func (s safeDefaultScan) off(n ast.Node) []turnedOff {
 	switch v := n.(type) {
 	case *ast.CallExpr:
@@ -359,8 +349,6 @@ func (s safeDefaultScan) assigned(v *ast.AssignStmt) []turnedOff {
 	return out
 }
 
-// setTrue takes the expression that names the option's type, nil when the
-// source does not show it.
 func (s safeDefaultScan) setTrue(typ ast.Expr, name string, value ast.Expr, pos token.Pos) []turnedOff {
 	i := slices.IndexFunc(s.fields, func(d safeDefault) bool { return d.name == name })
 	if i < 0 || !isTrue(unparen(value)) || typ != nil && s.packageOf(typ) != frameworkModule+"/"+s.fields[i].pkg {
@@ -369,8 +357,6 @@ func (s safeDefaultScan) setTrue(typ ast.Expr, name string, value ast.Expr, pos 
 	return []turnedOff{{s.fields[i], pos}}
 }
 
-// packageOf returns the import path a type is qualified with, "" for a type
-// of the file's own package.
 func (s safeDefaultScan) packageOf(typ ast.Expr) string {
 	if star, ok := typ.(*ast.StarExpr); ok {
 		return s.packageOf(star.X)
@@ -383,8 +369,6 @@ func (s safeDefaultScan) packageOf(typ ast.Expr) string {
 	return ""
 }
 
-// typeOf returns the type a value shows: a literal's own, or for a call to
-// another package the function, which that package's types come from.
 func (s safeDefaultScan) typeOf(value ast.Expr) ast.Expr {
 	if lit := compositeOf(value); lit != nil {
 		return lit.Type
@@ -395,8 +379,6 @@ func (s safeDefaultScan) typeOf(value ast.Expr) ast.Expr {
 	return nil
 }
 
-// boundTo returns the type the file's nearest earlier binding gives a
-// variable, nil when e is no variable or the source does not show its type.
 func (s safeDefaultScan) boundTo(e ast.Expr) ast.Expr {
 	id, ok := unparen(e).(*ast.Ident)
 	if !ok {
@@ -450,7 +432,6 @@ var (
 	reKitRole    = regexp.MustCompile(`\brole=["'](\w+)["']`)
 )
 
-// kitUse is the markup in one file that one kit component replaces.
 type kitUse struct {
 	component string
 	pos       token.Pos
@@ -495,7 +476,6 @@ func handrolledComponents(p *contracts.Pass, rel string, file *ast.File) []contr
 
 type kitMatch struct{ what, component string }
 
-// kitMarkup returns the markup n itself writes that the kit has a component for.
 func kitMarkup(n ast.Node, aliases map[string]string) []kitMatch {
 	var found []kitMatch
 	switch v := n.(type) {
@@ -539,7 +519,6 @@ func isRoleKey(e ast.Expr) bool {
 
 func literalMarkup(lit *ast.BasicLit) []kitMatch {
 	text, ok := stringLit(lit)
-	// Prose that quotes a tag is documentation; markup opens with one.
 	if !ok || !strings.HasPrefix(strings.TrimSpace(text), "<") {
 		return nil
 	}
@@ -565,8 +544,6 @@ var scriptJobs = []struct {
 	{regexp.MustCompile(`\b(?:local|session)Storage\b`), "stores state in the browser", "the signal store"},
 }
 
-// registeredScripts holds the .js files a go:embed directive brings into a
-// Go file that calls registry.RegisterBehavior, by path from the pass root.
 func registeredScripts(p *contracts.Pass) map[string]bool {
 	return p.Memo("analyzers.registeredscripts", func() any {
 		out := map[string]bool{}
@@ -611,8 +588,6 @@ func callsRegisterBehavior(file *ast.File) bool {
 	return found
 }
 
-// appScripts returns the app's own browser JavaScript: no minified file, test
-// script, fixture, Node.js CLI script, or source of the framework itself.
 func appScripts(p *contracts.Pass) []contracts.SourceFile {
 	var out []contracts.SourceFile
 	for _, f := range p.ScriptFiles() {

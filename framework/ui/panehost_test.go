@@ -47,6 +47,7 @@ func paneHasClass(t *testing.T, h, marker, token string) {
 }
 
 func TestPaneHostPanicsWithoutPrimary(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("PaneHost with empty Primary should panic")
@@ -56,6 +57,7 @@ func TestPaneHostPanicsWithoutPrimary(t *testing.T) {
 }
 
 func TestPaneHostRootEmitsMarkerAttrs(t *testing.T) {
+	t.Parallel()
 	h := string(PaneHost(PaneHostConfig{Primary: render.Text("P")}))
 	mustContain(t, render.HTML(h), `data-cui-comp="ui-pane-host"`)
 	mustContain(t, render.HTML(h), `data-hui-panehost=""`)
@@ -66,6 +68,7 @@ func TestPaneHostRootEmitsMarkerAttrs(t *testing.T) {
 }
 
 func TestPaneHostSSROpenPaneVisible(t *testing.T) {
+	t.Parallel()
 	h := string(PaneHost(PaneHostConfig{
 		Primary:        render.Text("P"),
 		Secondary:      render.Text("S"),
@@ -96,6 +99,7 @@ func TestPaneHostSSROpenPaneVisible(t *testing.T) {
 }
 
 func TestPaneHostClosedOptionalPaneHidden(t *testing.T) {
+	t.Parallel()
 	h := string(PaneHost(PaneHostConfig{
 		Primary:   render.Text("P"),
 		Secondary: render.Text("S"),
@@ -115,6 +119,7 @@ func TestPaneHostClosedOptionalPaneHidden(t *testing.T) {
 }
 
 func TestPaneHostTertiaryLabelDefault(t *testing.T) {
+	t.Parallel()
 	h := string(PaneHost(PaneHostConfig{
 		Primary:      render.Text("P"),
 		Tertiary:     render.Text("T"),
@@ -126,6 +131,7 @@ func TestPaneHostTertiaryLabelDefault(t *testing.T) {
 }
 
 func TestPaneHostNoInlineStyle(t *testing.T) {
+	t.Parallel()
 	// Hard Rule 9b: column state is driven by classes/attrs, never
 	// inline style, so CSP stays strict.
 	h := string(PaneHost(PaneHostConfig{
@@ -149,6 +155,7 @@ func TestPaneHostNoInlineStyle(t *testing.T) {
 }
 
 func TestPaneHostCSSHasBreakpoint(t *testing.T) {
+	t.Parallel()
 	css := paneHostCSS(style.Theme{})
 	if !strings.Contains(css, "@media (max-width: 768px) {") {
 		t.Fatal("pane-host CSS missing its 768px collapse breakpoint")
@@ -169,6 +176,7 @@ func TestPaneHostCSSHasBreakpoint(t *testing.T) {
 }
 
 func TestPaneHostExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := PaneHost(PaneHostConfig{
 		Primary:    render.Text("p"),
 		ExtraAttrs: map[string]string{"data-test": "hook"},

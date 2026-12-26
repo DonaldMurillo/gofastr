@@ -18,6 +18,7 @@ import (
 // page down), a click outside closes it, and Enter in a field outside
 // the closed panel still submits the panel's fields with the form.
 func TestE2E_DropdownInsideAForm(t *testing.T) {
+	t.Parallel()
 	dd := ui.Dropdown(ui.DropdownConfig{ID: "dd", Label: "Filters", Icon: "filter",
 		Content: render.HTML(`<select name="status" id="status" aria-label="Status">` +
 			`<option value="">Any</option><option value="paid" selected>Paid</option></select>`)})
@@ -80,6 +81,7 @@ func TestE2E_DropdownInsideAForm(t *testing.T) {
 // anchor edge is chosen at render, and only a measure after open knows
 // whether it has room.
 func TestE2E_PopupPanelStaysInTheViewport(t *testing.T) {
+	t.Parallel()
 	dd := ui.Dropdown(ui.DropdownConfig{ID: "dd", Label: "Filters",
 		Content: render.HTML(`<p>a panel at least fourteen rem wide</p>`)})
 	mn := ui.Menu(ui.MenuConfig{ID: "mn", Label: "Columns",

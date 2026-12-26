@@ -30,12 +30,23 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
-// behaviorBrowserCtx opens this test's window in the test binary's shared
-// Chrome (chromedptest keeps one per allocator option set and gives every
-// call its own BrowserContext), so the file's browser tests pay for one
-// Chrome launch, not one each.
+// behaviorBrowserCtx opens a warm pooled window in the test binary's shared
+// Chrome (chromedptest keeps one per allocator option set, isolates each test
+// in its own BrowserContext while checked out, and resets state on return)
+// and gates concurrent top-level tests through chromedptest.Parallel.
 func behaviorBrowserCtx(t *testing.T) context.Context {
 	t.Helper()
+	chromedptest.Parallel(t)
+	execPath := chromedptest.BrowserPath(t)
+	return chromedptest.Context(t, chromedptest.Reusable(), chromedptest.AllocatorOptions(chromedp.ExecPath(execPath)))
+}
+
+// freshBehaviorBrowserCtx opens a non-reusable isolated BrowserContext for
+// tests that install irreversible target hooks (such as
+// page.AddScriptToEvaluateOnNewDocument).
+func freshBehaviorBrowserCtx(t *testing.T) context.Context {
+	t.Helper()
+	chromedptest.Parallel(t)
 	execPath := chromedptest.BrowserPath(t)
 	return chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(execPath)))
 }
@@ -51,6 +62,7 @@ type behaviorServer struct {
 
 func startBehaviorServer(t *testing.T, body string, extra ...func(mux *http.ServeMux)) *behaviorServer {
 	t.Helper()
+	chromedptest.Parallel(t)
 	js, err := runtime.RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 )
 
 func TestEntityFormUsesWireNames(t *testing.T) {
+	t.Parallel()
 	var fields []framework.FieldDeclaration
 	for _, field := range []struct{ name, kind string }{
 		{"street_line_1", "string"},

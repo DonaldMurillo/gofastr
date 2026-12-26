@@ -47,6 +47,11 @@ func (a *App) ExportStatic(ctx context.Context, dir, basePath string) error {
 	return err
 }
 
+func (a *App) exportStaticPages(ctx context.Context, dir, basePath string) (int, error) {
+	res, err := a.exportStatic(ctx, dir, basePath)
+	return len(res.Pages), err
+}
+
 func (a *App) exportStatic(ctx context.Context, dir, basePath string) (static.Result, error) {
 	for _, m := range a.Mountables() {
 		if host, ok := m.(*uihost.UIHost); ok {

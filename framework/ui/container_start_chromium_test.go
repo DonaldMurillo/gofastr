@@ -17,6 +17,7 @@ import (
 // its own, at every breakpoint: its text lines up with a sibling that
 // is not in a container. The default still centers inside its gutter.
 func TestContainerStartPinsToFrameEdge(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

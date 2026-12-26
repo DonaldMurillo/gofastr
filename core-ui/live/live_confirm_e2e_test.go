@@ -8,6 +8,7 @@ import (
 // A region whose form is being asked about waits for the answer: swapped
 // out behind the dialog, the form would submit nothing.
 func TestLiveRegionWaitsForAnOpenConfirm(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	eval[any](t, a, `(() => {

@@ -504,8 +504,8 @@ func Steps(p StepsProps, s Classes) render.HTML {
 		items...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_nav_1() {
+	registerBuiltin(Spec{
 		Name: "Badge",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Badge(BadgeProps{Label: "running", Parts: parts}, s)
@@ -525,7 +525,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Tag",
 		Anatomy: []Part{PartRoot, PartIcon, PartLabel, PartBadgeDismiss},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -546,7 +546,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Pagination",
 		Anatomy: []Part{PartRoot, PartPagination, PartPaginationLink, PartPaginationGap},
 		Hooks:   []string{"data-hui-page"},
@@ -577,7 +577,7 @@ func init() {
 			}}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Steps",
 		Anatomy: []Part{PartRoot, PartStep, PartStepRow, PartMarker, PartStepText, PartLabel, PartStepHint},
 		Cases: func(k Kit) []Case {
@@ -602,7 +602,7 @@ func init() {
 			}}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Toolbar",
 		Anatomy: []Part{PartRoot, PartToolbarOverflow, PartToolbarOverflowTrigger, PartToolbarOverflowPanel},
 		Hooks: []string{
@@ -634,7 +634,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "ToolbarGroup",
 		Anatomy: []Part{PartToolbarGroup, PartToolbarLabel},
 		Cases: func(k Kit) []Case {
@@ -647,7 +647,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "ToolbarSpacer",
 		Anatomy: []Part{PartToolbarSpacer},
 		Hooks:   []string{"data-hui-toolbar-spacer"},
@@ -661,7 +661,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "ToolbarSearch",
 		Anatomy: []Part{PartToolbarSearch},
 		Cases: func(k Kit) []Case {
@@ -744,8 +744,8 @@ func BackToTop(p BackToTopProps, s Classes) render.HTML {
 	)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_nav_2() {
+	registerBuiltin(Spec{
 		Name:    "BackToTop",
 		Anatomy: []Part{PartRoot, PartIcon, PartLabel},
 		Hooks:   []string{"data-hui-back-to-top", "data-hui-back-to-top-target", "data-hui-back-to-top-threshold", "data-hui-back-to-top-smooth"},

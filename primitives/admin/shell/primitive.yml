@@ -40,6 +40,10 @@ invariants:
     enforced_by:
       - test: battery/admin.TestPageAccessIsNotElevated
       - test: battery/admin.TestPageBuildIsNotElevated
+  - id: app-slots-get-the-readers-times
+    rule: An app Page's Build, Part and Action and a Card's Build get a request context browserzone.With has settled, so browserzone.In answers in the reader's zone in each.
+    enforced_by:
+      - test: battery/admin.TestAppSlotsGetTheReadersZone
   - id: app-slot-failure-is-contained
     rule: A Build, Part or card that panics, errors or returns nil draws a generic danger callout in its place, never the error's text, and the rest of the page still draws.
     enforced_by:

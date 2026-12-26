@@ -8,6 +8,7 @@ import (
 )
 
 func TestPartsReplayKeepsInlineRegions(t *testing.T) {
+	t.Parallel()
 	site := newPartsSite(t, 0)
 	ctx := chromedptest.Context(t)
 	var regions []struct {

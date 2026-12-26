@@ -66,6 +66,7 @@ func body(t *testing.T, target string) string {
 	return rec.Body.String()
 }
 
+// Kept serial: mutates package-level siteVersion.
 func TestInstallTargetMatchesRenderedRelease(t *testing.T) {
 	old := siteVersion
 	t.Cleanup(func() { siteVersion = old })
@@ -92,6 +93,7 @@ func TestInstallTargetMatchesRenderedRelease(t *testing.T) {
 // ── localhost, or every island RPC + the SSE stream 401s. ──────────────
 
 func TestSessionCookieIsBrowserUsableOverLocalhost(t *testing.T) {
+	t.Parallel()
 	// We assert the cookie ATTRIBUTES, not a Go-client round-trip: Go's
 	// net/http cookiejar (unlike a browser) will happily send a Secure
 	// cookie over http://127.0.0.1, so a round-trip test passes even with
@@ -120,6 +122,7 @@ func TestSessionCookieIsBrowserUsableOverLocalhost(t *testing.T) {
 // ── Docs: catalog ↔ embedded markdown integrity (no dead doc pages). ────
 
 func TestEveryDocSlugMapsToEmbeddedDoc(t *testing.T) {
+	t.Parallel()
 	for _, it := range docIntents {
 		for _, d := range it.Docs {
 			if _, err := docs.Get(d.Slug); err != nil {
@@ -135,6 +138,7 @@ func TestEveryDocSlugMapsToEmbeddedDoc(t *testing.T) {
 // missing from the catalog therefore renders a live A–Z link to a 404, the
 // exact drift that shipped agent-ready.md without a /docs/agent-ready page.
 func TestEveryEmbeddedDocIsInCatalog(t *testing.T) {
+	t.Parallel()
 	topics, err := docs.List()
 	if err != nil {
 		t.Fatalf("docs.List: %v", err)
@@ -150,6 +154,7 @@ func TestEveryEmbeddedDocIsInCatalog(t *testing.T) {
 }
 
 func TestDocCountMatchesCatalog(t *testing.T) {
+	t.Parallel()
 	n := 0
 	for _, it := range docIntents {
 		n += len(it.Docs)
@@ -165,6 +170,7 @@ func TestDocCountMatchesCatalog(t *testing.T) {
 }
 
 func TestDocIndexCardsAreLinks(t *testing.T) {
+	t.Parallel()
 	html := between(body(t, "/docs/"), "<article", "</article>")
 	for _, it := range docIntents {
 		for _, d := range it.Docs {
@@ -176,6 +182,7 @@ func TestDocIndexCardsAreLinks(t *testing.T) {
 }
 
 func TestDocPageRendersEmbeddedMarkdown(t *testing.T) {
+	t.Parallel()
 	rec := serve(t, http.MethodGet, "/docs/entity-declarations")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("/docs/entity-declarations: got %d", rec.Code)
@@ -186,6 +193,7 @@ func TestDocPageRendersEmbeddedMarkdown(t *testing.T) {
 }
 
 func TestPhilosophyContentsResolve(t *testing.T) {
+	t.Parallel()
 	page := body(t, "/philosophy")
 	for _, link := range []string{"/docs/runtime-contract#registered-behaviours", "/docs/plugin-platform#building-a-custom-ui-plugin"} {
 		path, id, _ := strings.Cut(link, "#")
@@ -206,6 +214,7 @@ func TestPhilosophyContentsResolve(t *testing.T) {
 }
 
 func TestGetStartedRailAnchorsResolve(t *testing.T) {
+	t.Parallel()
 	html := body(t, "/get-started")
 	if !strings.Contains(html, `<nav aria-label="On this page"`) || strings.Contains(html, `>Step 01<`) {
 		t.Error("expected the docs navigation outline and plain tutorial headings")
@@ -228,6 +237,7 @@ func TestGetStartedRailAnchorsResolve(t *testing.T) {
 // TestDocIndexRailAnchorsResolve: every intent-rail entry (and the A–Z
 // entry) lands on a section of the same id inside the observed region.
 func TestDocIndexRailAnchorsResolve(t *testing.T) {
+	t.Parallel()
 	html := body(t, "/docs/")
 	if !strings.Contains(html, `id="docs-sections"`) {
 		t.Fatal("/docs/ lost the #docs-sections region the rail observes")
@@ -246,6 +256,7 @@ func TestDocIndexRailAnchorsResolve(t *testing.T) {
 // ── Titles: exactly one " — GoFastr" suffix (no doubling). ──────────────
 
 func TestPageTitlesSingleSuffix(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/", "/get-started", "/docs/", "/examples", "/kiln", "/philosophy", "/components/", "/components/button"} {
 		html := body(t, path)
 		title := between(html, "<title>", "</title>")
@@ -258,6 +269,7 @@ func TestPageTitlesSingleSuffix(t *testing.T) {
 // ── Examples: distinct snippets, source links, no app.Serve. ────
 
 func TestExamplesHaveSourceLinksAndAnchors(t *testing.T) {
+	t.Parallel()
 	html := body(t, "/examples")
 	slugs := []string{"meridian", "site"}
 	for _, slug := range slugs {
@@ -279,6 +291,7 @@ func TestExamplesHaveSourceLinksAndAnchors(t *testing.T) {
 }
 
 func TestHomeReadingLinks(t *testing.T) {
+	t.Parallel()
 	page := body(t, "/")
 	for _, path := range []string{"/philosophy/llm.md", "/philosophy", "/get-started", "/docs/browser-runtime"} {
 		if !strings.Contains(page, `href="`+path+`"`) {
@@ -290,6 +303,7 @@ func TestHomeReadingLinks(t *testing.T) {
 // ── 404: echoes the real path, no placeholder, no false search box. ─────
 
 func TestNotFoundEchoesRequestedPath(t *testing.T) {
+	t.Parallel()
 	rec := serve(t, http.MethodGet, "/no-such-page-xyz")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("got %d, want 404", rec.Code)
@@ -309,6 +323,7 @@ func TestNotFoundEchoesRequestedPath(t *testing.T) {
 // ── Route convention: copy uses real paths, never the fictional /_/ . ───
 
 func TestNoFictionalUnderscorePaths(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/", "/get-started", "/kiln", "/components/datatable"} {
 		if strings.Contains(body(t, path), "/_/") {
 			t.Errorf("%s still references a fictional /_/ path", path)
@@ -317,6 +332,7 @@ func TestNoFictionalUnderscorePaths(t *testing.T) {
 }
 
 func TestKilnPanelPortIsConsistent(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/", "/kiln"} {
 		b := body(t, path)
 		if strings.Contains(b, "localhost:8080/_/kiln") || strings.Contains(b, "8080/_/kiln") {
@@ -328,6 +344,7 @@ func TestKilnPanelPortIsConsistent(t *testing.T) {
 // ── Components: honest Live/Note labels + real package links. ───────────
 
 func TestComponentDemoLabels(t *testing.T) {
+	t.Parallel()
 	labelPattern := func(label string) *regexp.Regexp {
 		// The demo sits in a ui.Section whose heading names it.
 		return regexp.MustCompile(`<h2[^>]*class="[^"]*\bfui-section__heading\b[^"]*"[^>]*>` + label + `</h2>`)
@@ -344,6 +361,7 @@ func TestComponentDemoLabels(t *testing.T) {
 }
 
 func TestDocShellCollapsesOnMobile(t *testing.T) {
+	t.Parallel()
 	// /docs/<slug> pages render the site's docpage package, whose owned
 	// sheet owns the nav-rail + content grid AND its mobile collapse in
 	// lockstep with SectionMenu's 900px swap. Here we just confirm the
@@ -354,6 +372,7 @@ func TestDocShellCollapsesOnMobile(t *testing.T) {
 }
 
 func TestComponentPageHasSingleMain(t *testing.T) {
+	t.Parallel()
 	// Component pages compose a group (sidebar) layout inside the default
 	// (header/footer) layout. Both used to emit <main id="main-content">,
 	// producing a duplicate id + two landmarks. There must be exactly one.
@@ -370,6 +389,7 @@ func TestComponentPageHasSingleMain(t *testing.T) {
 }
 
 func TestComponentPackageLinks(t *testing.T) {
+	t.Parallel()
 	if got := componentPkg("button"); got != "framework/ui" {
 		t.Errorf("componentPkg(button)=%q", got)
 	}
@@ -385,6 +405,7 @@ func TestComponentPackageLinks(t *testing.T) {
 }
 
 func TestWizardsCategoryHoldsOnlyWizards(t *testing.T) {
+	t.Parallel()
 	for _, c := range componentCatalog {
 		if c.Category == "Wizards" && c.Slug != "stepwizard" && c.Slug != "progresssteps" {
 			t.Errorf("%q should not be in Wizards", c.Slug)
@@ -398,6 +419,7 @@ func TestWizardsCategoryHoldsOnlyWizards(t *testing.T) {
 // ── Code block: real copy button + contiguous gutter (#13/#14). ─────────
 
 func TestCodeBlockHasFunctionalCopyButton(t *testing.T) {
+	t.Parallel()
 	// The chrome + copy button now come from the framework's ui.CodeBlock; the
 	// behaviour is unchanged, a real <button> that targets this block's own
 	// <pre> by id through data-hui-copy-target (the feedback module's
@@ -419,6 +441,7 @@ func TestCodeBlockHasFunctionalCopyButton(t *testing.T) {
 }
 
 func TestBlankCodeLineGetsLineBox(t *testing.T) {
+	t.Parallel()
 	out := string(ln()) // blank source line
 	if !strings.Contains(out, "\u200b") {
 		t.Error("blank ln() should emit a zero-width space so its gutter number shows")
@@ -426,6 +449,7 @@ func TestBlankCodeLineGetsLineBox(t *testing.T) {
 }
 
 func TestCodeBlockLineCountMatchesLines(t *testing.T) {
+	t.Parallel()
 	lines := []render.HTML{ln(kw("a")), ln(), ln(kw("b"))}
 	out := string(codeBlock("x.go", lines))
 	if !strings.Contains(out, "3 lines") {
@@ -456,6 +480,7 @@ func firstN(s string, n int) string {
 }
 
 func TestDocumentationTree(t *testing.T) {
+	t.Parallel()
 	menu := docsSectionMenuConfig()
 	labels := []string{"Start here", "Building interfaces", "Components", "Headless", "Routing and handlers", "Data and entities", "Application services", "Working with agents", "Generators and tooling", "Testing and deployment", "Examples", "Plugins", "Reference", "Experimental"}
 	if len(menu.Groups) != len(labels) {
@@ -519,6 +544,7 @@ func TestDocumentationTree(t *testing.T) {
 }
 
 func TestGuideDemoFormActionsUseCatalogSlugs(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	actionRE := regexp.MustCompile(`action="(/__gallery/demo-form[^"]*)"`)
 	checked := 0
@@ -550,6 +576,7 @@ func TestGuideDemoFormActionsUseCatalogSlugs(t *testing.T) {
 }
 
 func TestTagDismissEndpointAndNoJS(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 
 	// No-JS GET with ?dismissed=beta renders dismissed state.
@@ -588,6 +615,7 @@ func TestTagDismissEndpointAndNoJS(t *testing.T) {
 }
 
 func TestSortableMoveOversizedBodyReturns413(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	oversized := strings.Repeat("a", 8<<10)
 

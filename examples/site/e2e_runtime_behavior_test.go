@@ -19,6 +19,7 @@ import (
 // dangerous-scheme URLs (javascript:, vbscript:, data:). A benign URL
 // must pass through unchanged.
 func TestE2E_SetSignalRejectsJavascriptHref(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -70,6 +71,7 @@ func TestE2E_SetSignalRejectsJavascriptHref(t *testing.T) {
 // Item 3b: clicks on <a download> must NOT trigger SPA fetch. The
 // browser's native download handler must take over instead.
 func TestE2E_AnchorDownloadSkipsSPA(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -123,6 +125,7 @@ func TestE2E_AnchorDownloadSkipsSPA(t *testing.T) {
 // folds a second in-flight request for the same script URL into the
 // first, so a duplicate load shows as one request.
 func TestE2E_HoverPrefetchLoadsModule(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -178,6 +181,7 @@ func TestE2E_HoverPrefetchLoadsModule(t *testing.T) {
 // _scheduleIdleModules captures rIC at call time, so we observe a
 // fallback setTimeout being scheduled with delay 0.
 func TestE2E_IdleFallbackUsesRIC(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

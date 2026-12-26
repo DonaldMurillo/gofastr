@@ -24,6 +24,12 @@ type PipelineError struct {
 func (e *PipelineError) Error() string { return e.Err.Error() }
 func (e *PipelineError) Unwrap() error { return e.Err }
 
+// DevPipeline and DevApply are set by framework/contracts/analyzers when linked.
+var (
+	DevPipeline func(root, baselinePath string, opts contracts.RunOptions, applyBaseline bool) (*contracts.Report, error)
+	DevApply    func(rep *contracts.Report, ruleID string) ([]contracts.Diagnostic, error)
+)
+
 // RunPipeline loads config, scans, runs checks and optionally applies a baseline.
 // An empty baselinePath uses the conventional file under root.
 func RunPipeline(root, baselinePath string, opts contracts.RunOptions, applyBaseline bool) (*contracts.Report, error) {

@@ -27,12 +27,61 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Require a passkey for the accounts you name.** `PasskeyConfig.RequiredFor`
+  leaves a password, magic link, emailed code or OAuth sign-in of those accounts
+  pending at `TwoFactorURL` until a passkey finishes it. The first one is added
+  there, the last one cannot be removed, and a password reset keeps them. Magic
+  links and emailed codes now add `?next=` when they send a sign-in to
+  `TwoFactorURL`, the authenticator-app page included. See
+  [Requiring a passkey](framework/docs/content/auth.md#requiring-a-passkey).
+
+- **Choose how the admin shows times.** The account page has a time zone
+  (this browser, UTC or the app's) and a 12- or 24-hour clock, kept in that
+  browser. `admin.Config.Time` and `telemetryui.Config.Time` set the default.
+  `i18n.WithHourCycle` and `browserzone.With` do the same for your own pages.
+  See [Customizing the admin](framework/docs/content/admin.md#customizing-the-admin).
+
 - **`gofastr audit a11y --url` reports a second skip link.** Every page already
   starts with a link to the main content, so one in your layout makes keyboard
   users tab through two. The audit names yours as `duplicate-skip-link` and exits 1.
   Remove it, and set the words with `App.WithSkipLabel`.
 
+- **Desktop notifications can open a page.** Set `Path` on `desktop.Notification`, or pass
+  `path` to `notifications.show`, and a click shows the main window, hidden or minimised,
+  and opens that path. `Config.OnNotificationClick` lets the app decide instead. In tests,
+  `desktoptest` can click a notification and the Dock icon. See
+  [desktop](framework/docs/content/desktop.md#notifications-and-what-a-click-opens).
+
+### Changed
+
+- **Admin and telemetry pages write times in the reader's browser zone**
+  instead of UTC. To keep UTC as the default, set
+  `Time: browserzone.Display{Zone: time.UTC}`; a reader can still choose
+  another zone. The audit log's From and To are still UTC days.
+
+- **BREAKING:** the phrase `i18nui.TelemetryUTC` is gone. Translate
+  `i18nui.TelemetryZoned`, `{{time}} {{zone}}`, instead, and write
+  `{{zone}}` for UTC in your translation of `ui.telemetry.chartPeak`.
+
 ### Fixed
+
+- On macOS, a click on the Dock icon shows a desktop app's hidden main window or restores a
+  minimised one. It did nothing while the window was hidden, which is where
+  `Tray.CloseHidesWindow` puts it.
+
+- On macOS, a desktop app's first notification waits up to ten minutes while the person
+  answers the system's permission question. It was lost after ten seconds. Cancel the context
+  you pass to `Notify` to stop waiting sooner.
+
+- On macOS, commands that make the same lock file at the same moment no longer fail with "no
+  such file or directory". It affected restart requests to `gofastr dev`, writers of
+  `gofastr.settings.yml`, the screen generator and the semantic index.
+
+- **A save that comes back to its own page no longer jumps to the top.** A
+  `data-cui-spa` form (`ui.Form` with `SPA: true`) whose redirect names the
+  page it is on, under any query, leaves the reader where they were. A
+  redirect to another page still starts at its top. Nothing to change. See
+  [Server redirects](framework/docs/content/runtime-contract.md#server-redirects-after-intercept).
 
 - A nav link with `data-cui-match-prefix="true"` now stays current on the pages under
   its href, the same as with an empty value. The runtime read `true` as the path to
@@ -42,6 +91,10 @@ few lines, and link the PR or the docs page for the rest.
   follows a failed tool call. The call used to end at the first error while the turn
   went on. A turn that fails, is cancelled or loses its session now answers with an
   error and the reason; it could come back as a finished answer with half the text.
+
+- A `ui.Themed` section inside `ui.ColorScheme(ui.SchemeLight, ...)` paints its light
+  colours on a dark page. It took the dark ones from any dark ancestor, even with a
+  light one nearer. The rule uses CSS `@scope`; a browser without it paints as before.
 
 - `gofastr validate` refuses a string or text field whose `pattern` is not a Go regular
   expression, such as one with a look-ahead, and names the field. The app used to start

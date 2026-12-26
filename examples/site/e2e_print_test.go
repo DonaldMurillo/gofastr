@@ -14,6 +14,7 @@ import (
 // no nav, no runtime.js, body.print-doc, and an @page rule present. This is
 // the whole point of the battery: a clean, inert, print-friendly page.
 func TestE2EPrintRendersChromeFree(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
@@ -51,6 +52,7 @@ func TestE2EPrintRendersChromeFree(t *testing.T) {
 // TestE2EPrintNoConsoleErrors asserts a print page produces no JS console
 // errors (it has no runtime, so it should be silent).
 func TestE2EPrintNoConsoleErrors(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 
@@ -71,6 +73,7 @@ func TestE2EPrintNoConsoleErrors(t *testing.T) {
 // TestE2EPrintRouteStatuses checks the route contract over plain HTTP:
 // public doc 200, PDF-not-configured 501, RequireAuth doc 401 anonymous.
 func TestE2EPrintRouteStatuses(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	cases := []struct {
 		path string

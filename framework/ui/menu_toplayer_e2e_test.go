@@ -91,6 +91,7 @@ func lifted(t *testing.T, ctx context.Context, sel string) bool {
 // A dropdown in a box that clips it opens in the top layer under its
 // trigger, whole, and leaves the top layer when it closes.
 func TestDropdownPanelEscapesAClippingBox(t *testing.T) {
+	t.Parallel()
 	ctx := popupPage(t, true)
 	const panel = `#dd > .fui-dropmenu__panel`
 	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
@@ -120,6 +121,7 @@ func TestDropdownPanelEscapesAClippingBox(t *testing.T) {
 // keyboard lands inside the raised panel, and Escape closes it with
 // focus back on the trigger.
 func TestMenuPanelFlipsAboveNearTheBottom(t *testing.T) {
+	t.Parallel()
 	ctx := popupPage(t, true)
 	const panel = `[data-hui-menu="mb"] > .fui-menu__panel`
 	evalJS(t, ctx, `document.querySelector('[data-hui-menu="mb"] > summary').focus()`, nil)
@@ -142,6 +144,7 @@ func TestMenuPanelFlipsAboveNearTheBottom(t *testing.T) {
 
 // An end-aligned menu lines its panel up with the trigger's end edge.
 func TestMenuEndPanelLinesUpWithTheTriggerEnd(t *testing.T) {
+	t.Parallel()
 	ctx := popupPage(t, true)
 	const panel = `[data-hui-menu="me"] > .fui-menu__panel`
 	p, trig := openRaised(t, ctx, `[data-hui-menu="me"] > summary`, panel, "end-aligned menu")
@@ -158,6 +161,7 @@ func TestMenuEndPanelLinesUpWithTheTriggerEnd(t *testing.T) {
 // A top-end menu with room everywhere opens above its trigger, its end
 // at the trigger's.
 func TestMenuTopEndPanelOpensAboveTheTriggerEnd(t *testing.T) {
+	t.Parallel()
 	ctx := popupPage(t, true)
 	p, trig := openRaised(t, ctx, `[data-hui-menu="mu"] > summary`, `[data-hui-menu="mu"] > .fui-menu__panel`, "top-end menu")
 	if !near(p.Right, trig.Right) || !near(p.Bottom, trig.Top-4) {
@@ -168,6 +172,7 @@ func TestMenuTopEndPanelOpensAboveTheTriggerEnd(t *testing.T) {
 // An end-aligned dropdown lines its panel up with the trigger's end
 // edge.
 func TestDropdownEndPanelLinesUpWithTheTriggerEnd(t *testing.T) {
+	t.Parallel()
 	ctx := popupPage(t, true)
 	p, trig := openRaised(t, ctx, `#de > summary`, `#de > .fui-dropmenu__panel`, "end-aligned dropdown")
 	if !near(p.Right, trig.Right) || !near(p.Top, trig.Bottom+4) {
@@ -178,6 +183,7 @@ func TestDropdownEndPanelLinesUpWithTheTriggerEnd(t *testing.T) {
 // A menu on a caller's own trigger hangs its raised panel from that
 // element.
 func TestCallerTriggerMenuPanelHangsFromTheElement(t *testing.T) {
+	t.Parallel()
 	ctx := popupPage(t, true)
 	p, trig := openRaised(t, ctx, `#mtb`, `details[data-hui-menu="mt"] > .fui-menu__panel`, "caller-trigger menu")
 	if !near(p.Top, trig.Bottom+4) || !near(p.Left, trig.Left) {
@@ -188,6 +194,7 @@ func TestCallerTriggerMenuPanelHangsFromTheElement(t *testing.T) {
 // Without anchor positioning the panel is not raised: the measured
 // float takes it out of the clipping box as before.
 func TestPopupPanelFloatsWithoutAnchorPositioning(t *testing.T) {
+	t.Parallel()
 	ctx := popupPage(t, false)
 	const panel = `#dd > .fui-dropmenu__panel`
 	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
@@ -203,6 +210,7 @@ func TestPopupPanelFloatsWithoutAnchorPositioning(t *testing.T) {
 // is clipped out of the box that scrolls it, as a tooltip is, and drawn
 // again when the trigger comes back.
 func TestPopupPanelHidesWhileItsTriggerIsClippedOut(t *testing.T) {
+	t.Parallel()
 	ctx := popupPage(t, false)
 	const panel = `#dd > .fui-dropmenu__panel`
 	// The box sits low enough that the trigger scrolled out of it is still
@@ -254,6 +262,7 @@ func TestPopupPanelHidesWhileItsTriggerIsClippedOut(t *testing.T) {
 // viewport, and landing it (closed) clears the hidden state, so a later
 // open that does not float is drawn.
 func TestPopupPanelHidesWhileItsTriggerIsOffThePage(t *testing.T) {
+	t.Parallel()
 	ctx := popupPage(t, false)
 	const panel = `#dd > .fui-dropmenu__panel`
 	evalJS(t, ctx, `(() => { document.getElementById('clip').style.marginTop = '300px';
@@ -295,6 +304,7 @@ func TestPopupPanelHidesWhileItsTriggerIsOffThePage(t *testing.T) {
 // menu's <details>; the floating panel hides when that box clips the
 // trigger out, though the trigger is still inside the <details>'s box.
 func TestPopupPanelHidesWithACallerTriggerClippedOut(t *testing.T) {
+	t.Parallel()
 	ctx := popupPage(t, false)
 	const panel = `#mt-panel`
 	evalJS(t, ctx, `(() => {
@@ -331,6 +341,7 @@ func TestPopupPanelHidesWithACallerTriggerClippedOut(t *testing.T) {
 // with overflow-x clip and overflow-y visible, a trigger drawn below the
 // box is in view, and its floating panel stays drawn.
 func TestPopupPanelChecksOnlyTheAxesABoxClips(t *testing.T) {
+	t.Parallel()
 	ctx := popupPage(t, false)
 	const panel = `#dd > .fui-dropmenu__panel`
 	evalJS(t, ctx, `(() => { const c = document.getElementById('clip'); c.style.overflow = ''; c.style.overflowX = 'clip'; c.style.overflowY = 'visible'; c.style.height = '10px';
@@ -356,12 +367,14 @@ func TestPopupPanelChecksOnlyTheAxesABoxClips(t *testing.T) {
 // A clipping box with no height shows none of a trigger that straddles
 // it, so the floating panel hides.
 func TestPopupPanelHidesInAnEmptyClippingBox(t *testing.T) {
+	t.Parallel()
 	hidesInAnEmptyClip(t, `c.style.height = '0'`, `translateY(-10px)`, `r.top < c.top && r.bottom > c.top`, "empty box")
 }
 
 // The same on the other axis: a clipping box with no width shows none
 // of a trigger straddling its edge.
 func TestPopupPanelHidesInAZeroWidthClippingBox(t *testing.T) {
+	t.Parallel()
 	hidesInAnEmptyClip(t, `c.style.width = '0'; c.style.height = '60px'`, `translateX(-10px)`, `r.left < c.left && r.right > c.left`, "zero-width box")
 }
 
@@ -392,6 +405,7 @@ func hidesInAnEmptyClip(t *testing.T, shrink, nudge, straddle, box string) {
 // A headless disclosure the kit does not style stays in its flow: its
 // host's own CSS places it.
 func TestBareDismissDisclosureStaysInPlace(t *testing.T) {
+	t.Parallel()
 	ctx := popupPage(t, true)
 	evalJS(t, ctx, `document.querySelector('#bare > summary').click()`, nil)
 	if !pollJS(ctx, `document.getElementById('bare').open`) {
@@ -408,6 +422,7 @@ func TestBareDismissDisclosureStaysInPlace(t *testing.T) {
 // A dropdown rendered open is raised when the module arrives, with no
 // toggle for it to hear, and stays raised when the module scans again.
 func TestDropdownRenderedOpenIsRaisedOnArrival(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -433,6 +448,7 @@ func TestDropdownRenderedOpenIsRaisedOnArrival(t *testing.T) {
 // popover attribute and falls back to the measured placement: the
 // dropdown's clipping box makes that the float out of it.
 func TestPopupPanelTheBrowserWillNotRaiseStillDraws(t *testing.T) {
+	t.Parallel()
 	ctx := popupPage(t, true)
 	const panel = `#dd > .fui-dropmenu__panel`
 	var anchored string
@@ -475,6 +491,7 @@ type popupCase struct {
 // page under it and closed the popup (the icon catalog's filter toolbar,
 // #994).
 func TestPopupHangsFromItsTriggerAsSoonAsItOpens(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -546,6 +563,7 @@ func popupHangsFromItsTrigger(t *testing.T, c popupCase) {
 // sheet in its flow, it carried its flow's scroll offset into the top
 // layer and sat away from its trigger until the next frame.
 func TestPopupOpenInItsFlowHangsFromItsTriggerWhenRaised(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

@@ -4,7 +4,6 @@ package macos
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"sync"
 	"time"
@@ -112,6 +111,16 @@ func ensureBridgeClass() objc.ID {
 				Sel:   "userNotificationCenter:willPresentNotification:withCompletionHandler:",
 				Types: "v@:@@@?",
 				Fn:    ffi.NewCallbackAnyThread(bridgeWillPresentNotification),
+			},
+			{
+				Sel:   "userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:",
+				Types: "v@:@@@?",
+				Fn:    ffi.NewCallbackAnyThread(bridgeNotificationResponse),
+			},
+			{
+				Sel:   "applicationShouldHandleReopen:hasVisibleWindows:",
+				Types: "B@:@B",
+				Fn:    ffi.NewCallback(bridgeShouldHandleReopen),
 			},
 			{
 				Sel:   "quitAction:",
@@ -425,24 +434,6 @@ func bridgeMenuAction(a *ffi.Args) uintptr {
 
 func bridgeShouldTerminate(a *ffi.Args) uintptr {
 	bridgeQuitAction(a)
-	return 0
-}
-
-const unPresentBannerListSound = 16 | 8 | 2
-
-func bridgeWillPresentNotification(a *ffi.Args) uintptr {
-	block := a.Int[4]
-	if block == 0 {
-		return 0
-	}
-	raw := objc.CopyBytes(block+16, 8)
-	if len(raw) != 8 {
-		return 0
-	}
-	invoke := uintptr(binary.LittleEndian.Uint64(raw))
-	if invoke != 0 {
-		ffi.Call(invoke, []uintptr{block, unPresentBannerListSound}, nil)
-	}
 	return 0
 }
 

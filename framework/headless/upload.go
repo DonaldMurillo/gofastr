@@ -148,8 +148,8 @@ func joinIDs(a, b string) string {
 	}
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_upload_1() {
+	registerBuiltin(Spec{
 		Name:    "FileUpload",
 		Anatomy: []Part{PartRoot, PartDropZone, PartText, PartDropCTA, PartDropHint, PartDropInput, PartDropList, PartDropClear, PartStatus},
 		Hooks: []string{"data-hui-drop", "data-hui-drop-input", "data-hui-drop-list",

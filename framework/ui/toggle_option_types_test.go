@@ -7,6 +7,7 @@ import (
 )
 
 func TestToggleGroupOptionTypesAreDistinct(t *testing.T) {
+	t.Parallel()
 	kind := func(option any) string {
 		switch option.(type) {
 		case ui.RadioGroupOption:

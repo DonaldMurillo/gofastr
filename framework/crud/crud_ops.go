@@ -20,8 +20,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
-// doCreate writes one record on a tx-bound handler; body is keyed by
-// column and is modified in place.
 func (ch *CrudHandler) doCreate(ctx context.Context, r *http.Request, body map[string]any) (map[string]any, error) {
 	if body == nil {
 		body = map[string]any{}
@@ -170,7 +168,6 @@ func (ch *CrudHandler) insertRow(ctx context.Context, body map[string]any) (map[
 	return result, nil
 }
 
-// doUpdate patches record id on a tx-bound handler.
 func (ch *CrudHandler) doUpdate(ctx context.Context, r *http.Request, id string, body map[string]any) (map[string]any, error) {
 	if body == nil {
 		body = map[string]any{}
@@ -345,8 +342,6 @@ func (ch *CrudHandler) doUpdate(ctx context.Context, r *http.Request, id string,
 	return result, nil
 }
 
-// checkBelongsToScope refuses a write whose BelongsTo foreign key names
-// a row the caller cannot read, with errNotFound.
 func (ch *CrudHandler) checkBelongsToScope(ctx context.Context, r *http.Request, w fkWrite) error {
 	if err := ch.checkForeignKeyTuples(w); err != nil {
 		return err
@@ -427,8 +422,6 @@ func (ch *CrudHandler) checkBelongsToTargetRow(ctx context.Context, r *http.Requ
 	return ch.belongsToHookScope(ctx, r, rel, target, raws, fk)
 }
 
-// belongsToHookScope refuses a reference onto a row the target's own
-// Before hooks hide from this caller.
 func (ch *CrudHandler) belongsToHookScope(ctx context.Context, r *http.Request, rel entity.Relation, target *entity.Entity, raws []any, fk string) error {
 	vals := make([]any, len(raws))
 	for i, c := range target.KeyColumns() {
@@ -442,8 +435,6 @@ func (ch *CrudHandler) belongsToHookScope(ctx context.Context, r *http.Request, 
 	return nil
 }
 
-// referenceRelations is the belongs-to relations plus each Many relation
-// field, whose column holds one target id.
 func (ch *CrudHandler) referenceRelations() []entity.Relation {
 	var out []entity.Relation
 	for _, rel := range ch.Entity.Config.Relations {
@@ -460,7 +451,6 @@ func (ch *CrudHandler) referenceRelations() []entity.Relation {
 	return out
 }
 
-// updateSets reports whether an update writes f from the body.
 func (ch *CrudHandler) updateSets(ctx context.Context, f schema.Field, overrides bool) bool {
 	if ch.isKeyCol(f.Name) || f.AutoGenerate != schema.AutoNone {
 		return false
@@ -474,17 +464,11 @@ func (ch *CrudHandler) updateSets(ctx context.Context, f schema.Field, overrides
 	return !ch.Entity.Config.Scope.MultiTenant || f.Name != ch.Entity.Config.TenantColumn()
 }
 
-// fkWrite is one write as the foreign-key checks read it: each reference
-// as the row will hold it, not as the body spells it.
 type fkWrite struct {
-	body map[string]any
-	sets func(f schema.Field) bool
-	// holds is what a column the write does not take holds afterwards,
-	// or false when the write cannot know.
+	body  map[string]any
+	sets  func(f schema.Field) bool
 	holds func(c string) (any, bool)
-	// kept reports whether rel's tuple is the one the row holds now; nil
-	// except on an update.
-	kept func(rel entity.Relation, raws []any) bool
+	kept  func(rel entity.Relation, raws []any) bool
 }
 
 func (w fkWrite) takes(ch *CrudHandler, c string) bool {
@@ -510,8 +494,6 @@ func (w fkWrite) tuple(ch *CrudHandler, rel entity.Relation) ([]any, bool) {
 
 func unknownHeld(string) (any, bool) { return nil, false }
 
-// scopedHeld is fkWrite.holds for the upsert's conflict arm and the bulk
-// update: the caller's tenant and owner columns, else unknown.
 func (ch *CrudHandler) scopedHeld(ctx context.Context) func(string) (any, bool) {
 	return func(c string) (any, bool) {
 		if ch.Entity.Config.Scope.MultiTenant && c == ch.Entity.Config.TenantColumn() {
@@ -528,7 +510,6 @@ func (ch *CrudHandler) scopedHeld(ctx context.Context) func(string) (any, bool) 
 	}
 }
 
-// createWrite reads a create as doCreate's column loop writes it.
 func (ch *CrudHandler) createWrite(ctx context.Context, body map[string]any) fkWrite {
 	return fkWrite{
 		body: body,
@@ -558,8 +539,6 @@ func (ch *CrudHandler) createWrite(ctx context.Context, body map[string]any) fkW
 	}
 }
 
-// updateWrite reads a PATCH as its SET writes it, with the stored values
-// of the references the body names, read under the UPDATE's scopes.
 func (ch *CrudHandler) updateWrite(ctx context.Context, r *http.Request, id string, body map[string]any) (fkWrite, error) {
 	w := fkWrite{
 		body:  body,
@@ -603,8 +582,6 @@ func (ch *CrudHandler) updateWrite(ctx context.Context, r *http.Request, id stri
 	return w, nil
 }
 
-// checkForeignKeyTuples refuses a write that sets part of a multi-column
-// foreign key, or names one while a column it does not take is unknown.
 func (ch *CrudHandler) checkForeignKeyTuples(w fkWrite) error {
 	var fields map[string][]schema.Violation
 	add := func(c string, v schema.Violation) {
@@ -665,8 +642,6 @@ func (ch *CrudHandler) checkForeignKeyTuples(w fkWrite) error {
 	return nil
 }
 
-// readScopeHidesRow reports whether the caller's ReadScope hides the row
-// a write produced, asking the database on the tx-bound handler.
 func (ch *CrudHandler) readScopeHidesRow(ctx context.Context, row map[string]any) (bool, error) {
 	if serverWrites(ctx) {
 		return false, nil
@@ -695,8 +670,6 @@ func (ch *CrudHandler) readScopeHidesRow(ctx context.Context, row map[string]any
 	return false, nil
 }
 
-// getScopeHidesRow reports whether the BeforeGet chain would hide a row
-// an HTTP write committed; run after commit, outside the transaction.
 func (ch *CrudHandler) getScopeHidesRow(r *http.Request, row map[string]any) bool {
 	if ch.Hooks == nil || len(ch.Hooks.HooksFor(hook.BeforeGet)) == 0 {
 		return false
@@ -729,7 +702,6 @@ func autoUpdatedAtColumn(ent *entity.Entity) string {
 	return ""
 }
 
-// doDelete deletes, or soft-deletes, record id on a tx-bound handler.
 func (ch *CrudHandler) doDelete(ctx context.Context, r *http.Request, id string) error {
 	if err := ch.refuseHiddenTarget(ctx, r, id, targetLive, hook.BeforeDelete); err != nil {
 		return err
@@ -816,8 +788,6 @@ func (ch *CrudHandler) execHardDelete(ctx context.Context, r *http.Request, id s
 	return n, nil
 }
 
-// selectPreImage reads row id for the audit pre-image; callers ignore a
-// failure.
 func (ch *CrudHandler) selectPreImage(ctx context.Context, r *http.Request, id string) (map[string]any, error) {
 	cols := ch.visibleFields()
 	kc, ka := ch.keyWhere(id)
@@ -829,20 +799,15 @@ func (ch *CrudHandler) selectPreImage(ctx context.Context, r *http.Request, id s
 	ch.ApplySoftDeleteFilter(qb, r)
 	sqlStr, args := qb.Build()
 	if ch.onPostgres(ctx) {
-		// FOR UPDATE holds the row from this read to the write.
 		sqlStr += " FOR UPDATE"
 	}
 	return ch.scanOwn(ctx, id, cols, sqlStr, args)
 }
 
-// selectWriteTarget reads the row a cascade-only update writes into,
-// under the scalar UPDATE's scope.
 func (ch *CrudHandler) selectWriteTarget(ctx context.Context, r *http.Request, id string) (map[string]any, error) {
 	return ch.selectStored(ctx, r, id, ch.visibleFields())
 }
 
-// selectStored reads cols of row id under the tenant and owner write
-// scope, live rows only.
 func (ch *CrudHandler) selectStored(ctx context.Context, r *http.Request, id string, cols []string) (map[string]any, error) {
 	kc, ka := ch.keyWhere(id)
 	qb := query.Select(ch.keyedCols(cols)...).
@@ -857,10 +822,6 @@ func (ch *CrudHandler) selectStored(ctx context.Context, r *http.Request, id str
 	return ch.scanOwn(ctx, id, cols, sqlStr, args)
 }
 
-// dropEmptyFormValues reads a blank form value of a non-text field, or of an
-// optional text field whose Min or Pattern refuses it, as not provided: removed
-// on create, nil on update or when required, and left alone for a file on
-// update. It returns the create-removed fields an update would have set to nil.
 func dropEmptyFormValues(s schema.Schema, body map[string]any, update bool) (cleared []string) {
 	for _, f := range s.Fields {
 		if v, ok := body[f.Name]; !ok || v != "" || blankIsAValue(f) {

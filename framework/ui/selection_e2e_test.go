@@ -19,6 +19,7 @@ import (
 // The bar is hidden until a row's checkbox is checked, shows while one
 // is, and hides again when the last is cleared.
 func TestE2E_SelectionBarFollowsTheChecks(t *testing.T) {
+	t.Parallel()
 	sel := ui.Selection(ui.SelectionConfig{ID: "s",
 		Bar: render.HTML(`<p id="bar">2 actions</p>`),
 		Body: render.HTML(`<label><input type="checkbox" id="r1"> one</label>` +
@@ -64,6 +65,7 @@ func TestE2E_SelectionBarFollowsTheChecks(t *testing.T) {
 // sits under the rows held to the bottom of the screen, and its clear
 // button unchecks every row, which hides it again.
 func TestE2E_FloatingSelectionCountsAndClears(t *testing.T) {
+	t.Parallel()
 	sel := ui.Selection(ui.SelectionConfig{ID: "s", Floating: true, Form: "bulk",
 		Bar: render.HTML(`<form id="bulk"><button>Apply</button></form>`),
 		Body: render.HTML(`<div data-hui-table><label><input type="checkbox" id="all" data-hui-table-select-all="ids"> all</label>` +
@@ -111,6 +113,7 @@ func TestE2E_FloatingSelectionCountsAndClears(t *testing.T) {
 // yes/no field) is a value, not a row: checked, it neither shows the
 // bar nor counts.
 func TestE2E_SelectionIgnoresABodyFormsCheckbox(t *testing.T) {
+	t.Parallel()
 	sel := ui.Selection(ui.SelectionConfig{ID: "s", Floating: true, Form: "bulk",
 		Bar: render.HTML(`<form id="bulk"><button>Apply</button></form>`),
 		Body: render.HTML(`<label><input type="checkbox" name="ids" form="bulk" id="r1"> one</label>` +
@@ -151,6 +154,7 @@ func TestE2E_SelectionIgnoresABodyFormsCheckbox(t *testing.T) {
 // to the clipboard and toasts the count. A Copy URL on another origin
 // fetches nothing, so injected markup cannot fill the clipboard.
 func TestE2E_SelectionCopiesCheckedRows(t *testing.T) {
+	t.Parallel()
 	sel := ui.Selection(ui.SelectionConfig{ID: "s", Floating: true, Form: "bulk", Copy: "/api/apps/_export.csv",
 		Bar: render.HTML(`<form id="bulk"><button>Apply</button></form>`),
 		Body: render.HTML(`<div data-hui-table><label><input type="checkbox" id="all" data-hui-table-select-all="ids"> all</label>` +
@@ -248,6 +252,7 @@ func TestE2E_SelectionCopiesCheckedRows(t *testing.T) {
 }
 
 func TestE2E_SelectionSignalCustomBarAndEvent(t *testing.T) {
+	t.Parallel()
 	sel := ui.SelectionConfig{
 		ID: "custom-sel", Floating: true, CustomBar: true,
 		Form: "custom-bulk", Name: "ids", SignalName: "picked-count",

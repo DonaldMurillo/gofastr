@@ -1,14 +1,11 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/internal/mediatype"
 )
 
-//go:embed sortablelist.js
-var sortablelistJS string
+var sortablelistJS = behaviorsFS.MustString("sortablelist.js")
 
 // SortableListBehaviorName is the runtime module that binds the sortable list's data-hui-* hooks.
 const SortableListBehaviorName = "headless-sortablelist"

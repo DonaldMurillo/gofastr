@@ -1,0 +1,24 @@
+[data-cui-comp="ui-number-input"] {
+  display: grid;
+  gap: var(--spacing-xs, 2px);
+}
+[data-cui-comp="ui-number-input"] .fui-number-input__label {
+  font-weight: var(--font-weight-medium);
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text, #09090B);
+}
+[data-cui-comp="ui-number-input"] .fui-number-input__row {
+  display: inline-flex;
+  align-items: stretch;
+  border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
+  border-radius: var(--radii-md, 8px);
+  background: var(--color-surface, #FFFFFF);
+  box-shadow: var(--shadow-xs);
+  overflow: clip;
+  width: fit-content;
+}
+/* The row is the control: typing in the value rings the whole group. */
+[data-cui-comp="ui-number-input"] .fui-number-input__row:has(.fui-number-input__input:focus-visible) {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}

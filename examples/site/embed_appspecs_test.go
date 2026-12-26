@@ -13,6 +13,7 @@ import (
 //
 //gofastr:test-reads examples/meridian/gofastr.yml
 func TestEmbeddedAppSpecsMatchSource(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		src  string // relative to this package (examples/site)

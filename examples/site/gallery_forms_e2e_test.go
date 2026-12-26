@@ -14,6 +14,7 @@ import (
 // Each form guide submits cleanly in the browser and updates server-rendered
 // state, and the gallery demo-form fallback still answers 303 for each slug.
 func TestGalleryFormPostsSucceed(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	cases := []struct {
 		slug   string

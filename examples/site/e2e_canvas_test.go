@@ -24,6 +24,7 @@ import (
 )
 
 func TestE2E_CanvasDemo(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -75,6 +76,7 @@ func TestE2E_CanvasDemo(t *testing.T) {
 // A box in the drawing of one moment still marks the same requests when the
 // chart has moved on.
 func TestCanvasDemoListsWhatIsInTheBox(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	inside := request{At: now.Add(-5 * time.Minute), Took: 100 * time.Millisecond, Kind: "In the box"}
 	siteRequests.add(inside)
@@ -104,6 +106,7 @@ func TestCanvasDemoListsWhatIsInTheBox(t *testing.T) {
 }
 
 func TestCanvasDemoClearsTheBox(t *testing.T) {
+	t.Parallel()
 	for _, query := range []string{"", "?now=1&x0=&y0=&x1=&y1="} {
 		if page := get(t, http.HandlerFunc(serveLatencySelect), "/"+query, http.StatusOK); !strings.Contains(page, "Drag a box") || strings.Contains(page, "from=") {
 			t.Errorf("%q leaves a box: %s", query, page)
@@ -112,6 +115,7 @@ func TestCanvasDemoClearsTheBox(t *testing.T) {
 }
 
 func TestCanvasDemoLogsRequests(t *testing.T) {
+	t.Parallel()
 	var log requestLog
 	answer := func(path, mime string) {
 		h := log.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -152,6 +156,7 @@ func TestCanvasDemoLogsRequests(t *testing.T) {
 }
 
 func TestCanvasDemoSaysWhatItCounted(t *testing.T) {
+	t.Parallel()
 	for n, want := range map[int]string{0: "No requests in the last 10 minutes.", 2: "2 requests in the last 10 minutes. ", latencyKept: "The last 4096 requests. "} {
 		if got := latencySummary(make([]request, n)); !strings.HasPrefix(got, want) {
 			t.Errorf("%d requests: %q, want %q", n, got, want)
@@ -184,6 +189,7 @@ func TestCanvasDemoRoutes(t *testing.T) {
 }
 
 func TestCanvasDemoIsNotCached(t *testing.T) {
+	t.Parallel()
 	for name, h := range map[string]http.HandlerFunc{"chart": serveLatency, "box": serveLatencySelect, "pages": serveDocsRegion} {
 		w := httptest.NewRecorder()
 		h(w, httptest.NewRequest(http.MethodGet, "/", nil))
@@ -194,6 +200,7 @@ func TestCanvasDemoIsNotCached(t *testing.T) {
 }
 
 func TestCanvasDemoKeepsSlowRequestsOnTheChart(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	slow := request{At: now.Add(-time.Minute), Took: time.Minute}
 	draw := drawLatency([]request{slow, {At: now, Took: 1}}, now)
@@ -214,6 +221,7 @@ func TestCanvasDemoKeepsSlowRequestsOnTheChart(t *testing.T) {
 // The chart and the poll's address place a request by the millisecond and by
 // its exact time, so a box keeps what it was drawn around.
 func TestCanvasDemoKeepsRequestsOnTheEdge(t *testing.T) {
+	t.Parallel()
 	now := time.UnixMilli(1_700_000_000_000)
 	edge := request{At: now.Add(500 * time.Microsecond), Took: 30_056_692 * time.Nanosecond}
 	box := latencyArea{From: now.Add(-time.Minute), To: now, Fastest: 30.0566916864, Slowest: 100}
@@ -230,6 +238,7 @@ func TestCanvasDemoKeepsRequestsOnTheEdge(t *testing.T) {
 }
 
 func TestCanvasDemoPNG(t *testing.T) {
+	t.Parallel()
 	r := router.New()
 	mountCanvasDemo(r)
 	links := regexp.MustCompile(`href="([^"]+\.png)"`).FindAllStringSubmatch(string(docsControls()), -1)

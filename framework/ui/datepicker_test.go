@@ -12,6 +12,7 @@ import (
 // hint and error describe it, and the picker's sheet and the field's
 // both load.
 func TestDatePickerSingleIsAField(t *testing.T) {
+	t.Parallel()
 	out := string(DatePicker(DatePickerConfig{ID: "due", Label: "Due date", Name: "due_on",
 		Value: "2026-11-05", Endpoint: "/island/due", Help: "Weekdays only.", Error: "is required"}))
 	for _, want := range []string{
@@ -34,6 +35,7 @@ func TestDatePickerSingleIsAField(t *testing.T) {
 // A range is a fieldset named by Label: two labelled native inputs, the
 // group's hint and error on the group.
 func TestDatePickerRangeIsAFieldset(t *testing.T) {
+	t.Parallel()
 	out := string(DatePicker(DatePickerConfig{ID: "stay", Label: "Your stay", Endpoint: "/island/stay",
 		Range: &DatePickerRange{StartName: "check_in", EndName: "check_out", StartLabel: "Check-in"},
 		Help:  "Two nights at least."}))
@@ -52,6 +54,7 @@ func TestDatePickerRangeIsAFieldset(t *testing.T) {
 // The words are the reader's: the nav names and the pick sentences
 // come through StringsFor, the dates and the week through the locale.
 func TestDatePickerSaysItsWordsThroughCtx(t *testing.T) {
+	t.Parallel()
 	ctx := i18n.WithContext(context.Background(), i18n.Locale{Tag: "fr"})
 	out := string(DatePickerMonth(DatePickerConfig{ID: "due", Label: "Échéance", Name: "due_on",
 		Month: "2026-11", Endpoint: "/island/due", Ctx: ctx}))
@@ -63,6 +66,7 @@ func TestDatePickerSaysItsWordsThroughCtx(t *testing.T) {
 }
 
 func TestDatePickerRequiresEndpoint(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil || !strings.Contains(r.(string), "Endpoint") {
 			t.Fatalf("panic = %v, want one naming Endpoint", r)

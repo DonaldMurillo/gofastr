@@ -18,6 +18,7 @@ import (
 // header or footer band drawn with --size-page-gutter uses. A Start
 // container still owns no gutter.
 func TestPageContainerUsesPageGutter(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

@@ -19,6 +19,7 @@ import (
 // a server-pushed island bringing in a styled
 // component rendered unstyled.
 func TestSSE_IslandSwapLoadsComponentCSS(t *testing.T) {
+	t.Parallel()
 	var cssHits atomic.Int32
 	js, err := RuntimeJS()
 	if err != nil {

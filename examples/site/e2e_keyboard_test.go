@@ -491,6 +491,7 @@ func kbgatePage(t *testing.T, base, path string) {
 }
 
 func TestKeyboardWalkHome(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -499,6 +500,7 @@ func TestKeyboardWalkHome(t *testing.T) {
 }
 
 func TestKeyboardSkipDocsNavigation(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -523,6 +525,7 @@ func TestKeyboardSkipDocsNavigation(t *testing.T) {
 }
 
 func TestKeyboardWalkGetStarted(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -531,6 +534,7 @@ func TestKeyboardWalkGetStarted(t *testing.T) {
 }
 
 func TestKeyboardWalkDatatable(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

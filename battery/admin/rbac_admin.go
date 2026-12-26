@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -317,8 +318,10 @@ func roleOriginLabels(direct []string, effective []access.RoleWithOrigin) []stri
 		}
 		roles = append(roles, role)
 	}
-	slices.SortFunc(roles, func(a, b access.RoleWithOrigin) int {
-		return cmp.Or(cmp.Compare(a.Role, b.Role), cmp.Compare(a.Origin, b.Origin))
+	sort.Slice(roles, func(i, j int) bool {
+		return (func(a, b access.RoleWithOrigin) int {
+			return cmp.Or(cmp.Compare(a.Role, b.Role), cmp.Compare(a.Origin, b.Origin))
+		})(roles[i], roles[j]) < 0
 	})
 	roles = slices.Compact(roles)
 	labels := make([]string, len(roles))

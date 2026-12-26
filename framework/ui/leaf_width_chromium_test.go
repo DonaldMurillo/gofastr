@@ -13,6 +13,7 @@ import (
 )
 
 func TestLeafContainersKeepIntrinsicWidth(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -46,6 +47,7 @@ func TestLeafContainersKeepIntrinsicWidth(t *testing.T) {
 }
 
 func TestCompactTrailSharesWrappingToolbar(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

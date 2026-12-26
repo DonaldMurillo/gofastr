@@ -8,6 +8,7 @@ import (
 )
 
 func TestImageDemoLoadsRaster(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/components/image"), pageReady(),

@@ -7,6 +7,7 @@ import (
 )
 
 func TestFilterToolbarBasic(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action: "/customers",
 		Facets: []Facet{{
@@ -46,6 +47,7 @@ func TestFilterToolbarBasic(t *testing.T) {
 }
 
 func TestFilterToolbarSelectSelected(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action: "/tickets",
 		Facets: []Facet{{
@@ -121,6 +123,7 @@ func TestFacetKeepsUnlistedValue(t *testing.T) {
 // the browser showed the first option and Apply submitted it in place
 // of the active sort. The value draws as its own chosen option.
 func TestSortKeepsUnlistedValue(t *testing.T) {
+	t.Parallel()
 	sorts := []SortOption{{Label: "Newest", Value: "-created"}, {Label: "Name", Value: "name"}}
 	out := string(FilterToolbar(FilterToolbarConfig{Action: "/tickets", Sort: sorts, SortValue: "-priority"}))
 	if tag := optionTagFor(out, "-priority"); !strings.Contains(tag, "selected") {
@@ -156,6 +159,7 @@ func optionTagFor(html, val string) string {
 }
 
 func TestFilterToolbarPills(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action: "/tickets",
 		Facets: []Facet{{
@@ -196,6 +200,7 @@ func TestFilterToolbarPills(t *testing.T) {
 }
 
 func TestFilterToolbarSearchAndSort(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action: "/customers",
 		Facets: []Facet{{
@@ -230,6 +235,7 @@ func TestFilterToolbarSearchAndSort(t *testing.T) {
 }
 
 func TestFilterToolbarHideReset(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action:    "/x",
 		HideReset: true,
@@ -245,6 +251,7 @@ func TestFilterToolbarHideReset(t *testing.T) {
 }
 
 func TestFilterToolbarCustomLabels(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action:     "/x",
 		Label:      "Refine results",
@@ -264,6 +271,7 @@ func TestFilterToolbarCustomLabels(t *testing.T) {
 }
 
 func TestFilterToolbarPanics(t *testing.T) {
+	t.Parallel()
 	cases := []func(){
 		func() { // no Action
 			FilterToolbar(FilterToolbarConfig{Facets: []Facet{{Name: "a", Label: "A", Options: []FacetOption{{Label: "x", Value: "x"}}}}})
@@ -293,6 +301,7 @@ func TestFilterToolbarPanics(t *testing.T) {
 // TestFilterToolbarSearchOnly proves the toolbar is valid with only a
 // search field (no facets), a common minimal list-screen filter.
 func TestFilterToolbarSearchOnly(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action: "/q",
 		Search: &FilterSearch{Name: "q"},
@@ -303,6 +312,7 @@ func TestFilterToolbarSearchOnly(t *testing.T) {
 }
 
 func TestFilterToolbarExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := FilterToolbar(FilterToolbarConfig{
 		Action: "/list",
 		Sort:   []SortOption{{Value: "x", Label: "X"}},
@@ -325,6 +335,7 @@ func TestFilterToolbarExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestFilterToolbarHiddenCarriesRequestState(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action: "/orders",
 		Search: &FilterSearch{Name: "q"},
@@ -355,6 +366,7 @@ func TestFilterToolbarHiddenCarriesRequestState(t *testing.T) {
 // The sort control's defaulted name ("sort") is owned like a named
 // one: a carried sort=old beside it would submit twice.
 func TestFilterHiddenRefusesDefaultSortName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("a Hidden sort beside the defaulted sort control must panic")
@@ -370,6 +382,7 @@ func TestFilterHiddenRefusesDefaultSortName(t *testing.T) {
 // A search with a Shortcut takes focus on that chord: the facet carries
 // the shortcut hooks, aimed at its input, and a chip shows the key.
 func TestFilterSearchShortcut(t *testing.T) {
+	t.Parallel()
 	h := string(FilterToolbar(FilterToolbarConfig{
 		Action: "/orders",
 		Search: &FilterSearch{Name: "q", Shortcut: "/"},

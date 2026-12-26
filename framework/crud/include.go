@@ -42,7 +42,6 @@ func (b *includeBudget) spend(n int) error {
 	return nil
 }
 
-// convertedSubtree is a converted map and the row references it serialises to.
 type convertedSubtree struct {
 	out   map[string]any
 	nodes int
@@ -76,7 +75,6 @@ type IncludeNode struct {
 	childMap        map[string]*IncludeNode
 }
 
-// scopedClauseKey is the canonical spelling of a scoped-filter set.
 func scopedClauseKey(parsed []filter.ParsedFilter) string {
 	var b strings.Builder
 	for _, f := range parsed {
@@ -94,8 +92,6 @@ func scopedClauseKey(parsed []filter.ParsedFilter) string {
 	return b.String()
 }
 
-// parseIncludeTreeQ parses ?include= ("author.profile,comments") into the
-// roots of the include forest, resolving each segment against the registry.
 func parseIncludeTreeQ(q url.Values, ent *entity.Entity, registry entity.Registry) ([]*IncludeNode, error) {
 	raw := strings.TrimSpace(q.Get("include"))
 	if raw == "" {
@@ -193,7 +189,6 @@ func parseIncludeTreeQ(q url.Values, ent *entity.Entity, registry entity.Registr
 	return roots, nil
 }
 
-// splitSegmentFilter splits "rel(filter=val)" into ("rel", "filter=val").
 func splitSegmentFilter(seg string) (name, filter string) {
 	open := strings.Index(seg, "(")
 	if open < 0 {
@@ -206,7 +201,6 @@ func splitSegmentFilter(seg string) (name, filter string) {
 	return seg[:open], seg[open+1 : close]
 }
 
-// splitIncludeDelim splits s on sep outside parentheses.
 func splitIncludeDelim(s string, sep byte) []string {
 	var out []string
 	depth := 0
@@ -234,8 +228,6 @@ func splitIncludeDelim(s string, sep byte) []string {
 	return out
 }
 
-// parseScopedFilters parses "status=published,body_like=foo" with the
-// top-level suffix operators; nil fields accepts every name.
 func parseScopedFilters(raw string, fields []schema.Field, pathForErrors string) ([]filter.ParsedFilter, error) {
 	knownField := map[string]bool{}
 	colType := map[string]schema.FieldType{}
@@ -318,8 +310,6 @@ func parseScopedFilters(raw string, fields []schema.Field, pathForErrors string)
 	return out, nil
 }
 
-// scopedTyped types pf's value for column type t and points it at column
-// col; a mistyped value is an error naming the field the caller sent.
 func scopedTyped(pf filter.ParsedFilter, col string, t schema.FieldType, pathForErrors string) (filter.ParsedFilter, error) {
 	typed, err := pf.Typed(t)
 	if err != nil {
@@ -331,8 +321,6 @@ func scopedTyped(pf filter.ParsedFilter, col string, t schema.FieldType, pathFor
 
 const maxScopedINEntries = 256
 
-// relationByName finds the relation a caller may name; one the entity
-// hides (entity.HidesRelation) is not found.
 func relationByName(ent *entity.Entity, name string) (entity.Relation, bool) {
 	for _, rel := range ent.Config.Relations {
 		if rel.Name == name && !ent.HidesRelation(rel) {
@@ -342,8 +330,6 @@ func relationByName(ent *entity.Entity, name string) (entity.Relation, bool) {
 	return entity.Relation{}, false
 }
 
-// includeNearMiss names the relation an unknown segment most likely meant
-// (its foreign key or target entity), or "".
 func includeNearMiss(ent *entity.Entity, seg string) string {
 	for _, rel := range ent.Config.Relations {
 		if ent.HidesRelation(rel) {
@@ -358,8 +344,6 @@ func includeNearMiss(ent *entity.Entity, seg string) string {
 	return ""
 }
 
-// writeIncludeError renders an include failure: 400 for a blown row budget
-// or a child hook's refusal, 403 for an unreadable target, else 500.
 func writeIncludeError(w http.ResponseWriter, r *http.Request, surface string, err error) {
 	if errors.Is(err, errIncludeBudget) {
 		writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
@@ -377,9 +361,6 @@ func writeIncludeError(w http.ResponseWriter, r *http.Request, surface string, e
 	writeJSONError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 }
 
-// applyIncludeTree loads the include forest onto rows, which carry wire
-// keys. Nested rows keep raw column names until the last step converts
-// everything attached to wire keys.
 func (ch *CrudHandler) applyIncludeTree(ctx context.Context, rows []map[string]any, nodes []*IncludeNode) error {
 	if len(nodes) == 0 {
 		return nil
@@ -454,8 +435,6 @@ func (ch *CrudHandler) attachIncludeNodes(rows []map[string]any, parentKey []str
 	return nil
 }
 
-// recurseLoadOnRawRows loads children onto rawRows, which carry raw column
-// names, and recurses.
 func (ch *CrudHandler) recurseLoadOnRawRows(ctx context.Context, target *entity.Entity, children []*IncludeNode, rawRows []map[string]any, budget *includeBudget) error {
 	key := target.KeyColumns()
 	ids := collectRowKeys(rawRows, key, nil)
@@ -480,8 +459,6 @@ func (ch *CrudHandler) recurseLoadOnRawRows(ctx context.Context, target *entity.
 	return nil
 }
 
-// dedupeRepeatedRelations keeps each child row once per parent, by key, for
-// a relation the include names more than once.
 func dedupeRepeatedRelations(nodes []*IncludeNode, loaded map[string]map[string]any) {
 	mentions := make(map[string]int, len(nodes))
 	for _, node := range nodes {
@@ -519,7 +496,6 @@ func dedupeRepeatedRelations(nodes []*IncludeNode, loaded map[string]map[string]
 	}
 }
 
-// recurseIncludeChildren loads each node's children onto its loaded rows.
 func (ch *CrudHandler) recurseIncludeChildren(ctx context.Context, nodes []*IncludeNode, loaded map[string]map[string]any, budget *includeBudget) error {
 	for _, node := range nodes {
 		if len(node.Children) == 0 || node.Target == nil {
@@ -536,7 +512,6 @@ func (ch *CrudHandler) recurseIncludeChildren(ctx context.Context, nodes []*Incl
 	return nil
 }
 
-// gatherLoadedRows flattens the rows loaded under relName, each map once.
 func gatherLoadedRows(loaded map[string]map[string]any, relName string) []map[string]any {
 	var out []map[string]any
 	seen := map[uintptr]bool{}
@@ -565,7 +540,6 @@ func gatherLoadedRows(loaded map[string]map[string]any, relName string) []map[st
 	return out
 }
 
-// collectRowKeys returns the rows' record ids; nil names reads raw rows.
 func collectRowKeys(rows []map[string]any, cols []string, names func(string) string) []string {
 	out := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -582,7 +556,6 @@ func collectRowKeys(rows []map[string]any, cols []string, names func(string) str
 	return out
 }
 
-// rawRowKey is a raw row's record id, its key columns matched ignoring case.
 func rawRowKey(row map[string]any, cols []string) (string, bool) {
 	return entity.RowKey(row, cols, func(c string) string {
 		if _, ok := row[c]; ok {
@@ -620,8 +593,6 @@ func rawRelationValue(rel entity.Relation, val any, present bool) any {
 	}
 }
 
-// convTree converts one include hop's keys, with the trees of the hops
-// under it by relation name; documents names its schema.JSON columns.
 type convTree struct {
 	conv      func(string) string
 	children  map[string]*convTree
@@ -644,7 +615,6 @@ func (ch *CrudHandler) hopTree(target *entity.Entity) *convTree {
 	return t
 }
 
-// includeConvTrees builds each relation's converter tree, by relation name.
 func (ch *CrudHandler) includeConvTrees(nodes []*IncludeNode) map[string]*convTree {
 	out := map[string]*convTree{}
 	for _, node := range nodes {
@@ -674,8 +644,6 @@ func mergeConvTree(dst, src *convTree) {
 	}
 }
 
-// formatRelationValueDeep converts an attached relation value, and every
-// subtree under it, to wire keys with tree.
 func (ch *CrudHandler) formatRelationValueDeep(rel entity.Relation, tree *convTree, val any, present bool, converted map[uintptr]*convertedSubtree, budget *includeBudget) (any, error) {
 	if tree == nil {
 		tree = ch.hopTreeFor(rel.Entity)
@@ -714,9 +682,6 @@ func (ch *CrudHandler) formatRelationValueDeep(rel entity.Relation, tree *convTr
 	}
 }
 
-// deepConvertMap converts every map key under v with tree, memoised by map
-// identity in converted, and returns the value and the row references it
-// serialises to.
 func (ch *CrudHandler) deepConvertMap(v any, tree *convTree, converted map[uintptr]*convertedSubtree, budget *includeBudget) (any, int, error) {
 	if tree == nil || tree.conv == nil {
 		tree = &convTree{conv: ch.convertKey}
@@ -784,8 +749,6 @@ func (ch *CrudHandler) deepConvertMap(v any, tree *convTree, converted map[uintp
 	}
 }
 
-// applyRelatedScope prepends the target's owner and tenant predicates to
-// node.Filters.
 func applyRelatedScope(ctx context.Context, node *IncludeNode) {
 	if node == nil || node.Target == nil {
 		return
@@ -807,8 +770,6 @@ func applyRelatedReadScope(ctx context.Context, node *IncludeNode, reg entity.Re
 	node.ReadScopes = readScopeFilters(ctx, node.Target, reg)
 }
 
-// hopTreeFor is the converter tree of the entity targetName resolves to
-// from this handler's version, or the handler's own when it resolves to none.
 func (ch *CrudHandler) hopTreeFor(targetName string) *convTree {
 	if ch.Registry == nil {
 		return ch.hopTree(nil)
@@ -820,8 +781,6 @@ func (ch *CrudHandler) hopTreeFor(targetName string) *convTree {
 	return ch.hopTree(target)
 }
 
-// wireConverterOf converts target's columns to the keys its included rows
-// carry: a field's WireName, else this handler's JSON case.
 func (ch *CrudHandler) wireConverterOf(target *entity.Entity) func(string) string {
 	wire := make(map[string]string, len(target.GetFields()))
 	for _, f := range target.GetFields() {
@@ -840,7 +799,6 @@ func (ch *CrudHandler) wireConverterOf(target *entity.Entity) func(string) strin
 	}
 }
 
-// includeForbiddenError is an include whose target the caller may not read.
 type includeForbiddenError struct{ Entity string }
 
 func (e *includeForbiddenError) Error() string {
@@ -855,8 +813,6 @@ func (e *includeForbiddenError) Phrased() (i18n.Phrase, map[string]any) {
 	return reasonIncludeForbidden, map[string]any{"entity": e.Entity}
 }
 
-// checkIncludeReadable refuses the forest when any node's target, or its
-// registered pivot, fails the read posture of its own list route.
 func (ch *CrudHandler) checkIncludeReadable(ctx context.Context, nodes []*IncludeNode) error {
 	for _, node := range nodes {
 		if node == nil || node.Target == nil {
@@ -876,8 +832,6 @@ func (ch *CrudHandler) checkIncludeReadable(ctx context.Context, nodes []*Includ
 	return nil
 }
 
-// checkPivotReadable refuses a registered join entity the caller may not
-// read; nil passes.
 func (ch *CrudHandler) checkPivotReadable(ctx context.Context, pivot *entity.Entity) error {
 	if pivot == nil {
 		return nil

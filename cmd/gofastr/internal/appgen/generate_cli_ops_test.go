@@ -16,6 +16,7 @@ import (
 // the emitter uses, so the spec is refused at generate time naming both
 // fields.
 func TestRenderCLI_SuffixFieldFlagCollision(t *testing.T) {
+	t.Parallel()
 	decls := []framework.EntityDeclaration{{
 		Name:  "invoices",
 		Table: "invoices",
@@ -94,6 +95,7 @@ func TestRenderCLI_FilterFlagsMatchOpMatrix(t *testing.T) {
 // "a,b". A list now has its own -in flag bound to the _in param, and the
 // bare flag is equality only.
 func TestRenderCLI_InFlagBindsInParam(t *testing.T) {
+	t.Parallel()
 	posts := renderedCLI(t, defaultCLIOptions())["posts.gen.go"]
 	if !strings.Contains(posts, `{flag: "title-in", param: "title_in"`) {
 		t.Errorf("posts.go has no --title-in flag bound to title_in")

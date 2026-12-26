@@ -8,6 +8,7 @@ import (
 )
 
 func TestThemeToggleExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{
 		"data-test":             "hook",
 		"aria-label":            "evil",

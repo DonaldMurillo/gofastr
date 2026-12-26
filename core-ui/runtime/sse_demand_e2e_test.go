@@ -172,6 +172,7 @@ func sseDemandServer(t *testing.T) *httptest.Server {
 // meta but no island, presence roster or connection banner must make
 // NO /__gofastr/sse request — the meta says SSE exists, not "open it".
 func TestSSEClosedOnPageWithoutPushTargets(t *testing.T) {
+	t.Parallel()
 	srv := sseDemandServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	log := newSSENetLog()
@@ -197,6 +198,7 @@ func TestSSEClosedOnPageWithoutPushTargets(t *testing.T) {
 // TestSSEOpensForIsland: a page with an island opens the stream — and
 // opens it ONCE (no duplicated EventSource per scan).
 func TestSSEOpensForIsland(t *testing.T) {
+	t.Parallel()
 	srv := sseDemandServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	log := newSSENetLog()
@@ -228,6 +230,7 @@ func TestSSEOpensForIsland(t *testing.T) {
 // carried X-Gofastr-Session: sess-2, the rollover that rewrites the
 // meta, so the reopen must connect with sess-2, not the stale sess-1.
 func TestSSEClosesAndReopensAcrossNavigation(t *testing.T) {
+	t.Parallel()
 	srv := sseDemandServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	log := newSSENetLog()
@@ -296,6 +299,7 @@ func TestSSEClosesAndReopensAcrossNavigation(t *testing.T) {
 // added nodes to the module scanners, so a removal-only change never
 // asked the module whether a push target was left.
 func TestSSEClosesWhenLastIslandRemoved(t *testing.T) {
+	t.Parallel()
 	srv := sseDemandServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	log := newSSENetLog()
@@ -323,6 +327,7 @@ func TestSSEClosesWhenLastIslandRemoved(t *testing.T) {
 }
 
 func TestRPCOnlyIslandNeverDemandsSSE(t *testing.T) {
+	t.Parallel()
 	srv := sseDemandServer(t)
 	ctx := chromedptest.Context(t)
 	log := newSSENetLog()
@@ -353,6 +358,7 @@ func TestRPCOnlyIslandNeverDemandsSSE(t *testing.T) {
 }
 
 func TestSSEFollowsMarkerChangesInPlace(t *testing.T) {
+	t.Parallel()
 	srv := sseDemandServer(t)
 	ctx := chromedptest.Context(t)
 	log := newSSENetLog()
@@ -376,6 +382,7 @@ func TestSSEFollowsMarkerChangesInPlace(t *testing.T) {
 }
 
 func TestPushSubscribersReconnectAcrossNavigation(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"/presence", "/banner", "/subscriber"} {
 		t.Run(route, func(t *testing.T) {
 			srv := sseDemandServer(t)

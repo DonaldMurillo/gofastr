@@ -1,0 +1,123 @@
+[data-cui-comp="ui-tooltip"] {
+  /* The pop's distance from its trigger, by CSS and by the module. */
+  --fui-tooltip-gap: calc(var(--spacing-sm, 4px) * 1.5);
+  position: relative;
+  display: inline-block;
+  /* Allow keyboard focus on the wrapper for :focus-within to reveal
+     the pop without requiring focus on a particular descendant
+     element. */
+}
+[data-cui-comp="ui-tooltip"] .fui-tooltip__pop {
+  display: none;
+  position: absolute;
+  inset-block-end: calc(100% + var(--fui-tooltip-gap));
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  background: var(--color-text);
+  color: var(--color-surface);
+  padding: calc(var(--spacing-sm, 4px) * 1.5) calc(var(--spacing-sm, 4px) * 3);
+  font-size: var(--text-xs, 0.75rem);
+  line-height: var(--leading-tight, 1.2);
+  border-radius: var(--radii-md);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  inline-size: max-content;
+  max-inline-size: var(--ui-tooltip-pop-max-width, 240px);
+  z-index: var(--z-popover);
+  transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease),
+              transform var(--duration-fast, 150ms) ease,
+              visibility 0s var(--duration-fast, 150ms);
+}
+[data-cui-comp="ui-tooltip"]:not([data-hui-tooltip-live]):hover .fui-tooltip__pop,
+[data-cui-comp="ui-tooltip"]:not([data-hui-tooltip-live]):focus-within .fui-tooltip__pop {
+  display: block;
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+  transition-delay: 0s;
+}
+
+[data-cui-comp="ui-tooltip"].fui-tooltip--bottom .fui-tooltip__pop {
+  inset-block-end: auto;
+  inset-block-start: calc(100% + var(--fui-tooltip-gap));
+  transform: translateX(-50%) translateY(-4px);
+}
+[data-cui-comp="ui-tooltip"].fui-tooltip--bottom:hover .fui-tooltip__pop,
+[data-cui-comp="ui-tooltip"].fui-tooltip--bottom:focus-within .fui-tooltip__pop {
+  transform: translateX(-50%) translateY(0);
+}
+[data-cui-comp="ui-tooltip"].fui-tooltip--left .fui-tooltip__pop {
+  inset-block-end: 50%;
+  left: auto;
+  inset-inline-end: calc(100% + var(--fui-tooltip-gap));
+  transform: translateY(50%) translateX(4px);
+}
+[data-cui-comp="ui-tooltip"].fui-tooltip--left:hover .fui-tooltip__pop,
+[data-cui-comp="ui-tooltip"].fui-tooltip--left:focus-within .fui-tooltip__pop {
+  transform: translateY(50%) translateX(0);
+}
+[data-cui-comp="ui-tooltip"].fui-tooltip--right .fui-tooltip__pop {
+  inset-block-end: 50%;
+  left: auto;
+  inset-inline-start: calc(100% + var(--fui-tooltip-gap));
+  transform: translateY(50%) translateX(-4px);
+}
+[data-cui-comp="ui-tooltip"].fui-tooltip--right:hover .fui-tooltip__pop,
+[data-cui-comp="ui-tooltip"].fui-tooltip--right:focus-within .fui-tooltip__pop {
+  transform: translateY(50%) translateX(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-cui-comp="ui-tooltip"] .fui-tooltip__pop { transition: none; transform: translateX(-50%) translateY(0); }
+}
+
+/* Raised by headless-tooltip: the pop is a manual popover in the top
+   layer, shown and hidden by the module, so :hover no longer shows it
+   and no ancestor's overflow clips it. It takes the pointer, so it can
+   be hovered. The module places it where anchor positioning is absent;
+   the block below places it where it is present. */
+[data-cui-comp="ui-tooltip"][data-hui-tooltip-live] .fui-tooltip__pop[popover] {
+  position: fixed;
+  inset: auto;
+  block-size: max-content;
+  margin: 0;
+  border: 0;
+  overflow: visible;
+  transform: none;
+  pointer-events: auto;
+  opacity: 0;
+  visibility: hidden;
+  transition: none;
+}
+[data-cui-comp="ui-tooltip"][data-hui-tooltip-live] .fui-tooltip__pop[popover]::backdrop {
+  display: none;
+}
+[data-cui-comp="ui-tooltip"][data-hui-tooltip-live] .fui-tooltip__pop[popover]:popover-open {
+  display: block;
+  opacity: 1;
+  visibility: visible;
+}
+/* Forced colours turn the background to Canvas: a border keeps the pop's
+   edge. */
+@media (forced-colors: active) {
+  [data-cui-comp="ui-tooltip"] .fui-tooltip__pop,
+  [data-cui-comp="ui-tooltip"][data-hui-tooltip-live] .fui-tooltip__pop[popover] {
+    border: var(--stroke-thin, 1px) solid CanvasText;
+  }
+}
+@supports (anchor-scope: --x) and (position-area: top) {
+  [data-cui-comp="ui-tooltip"][data-hui-tooltip-live] {
+    anchor-name: --fui-tooltip;
+    anchor-scope: --fui-tooltip;
+  }
+  [data-cui-comp="ui-tooltip"][data-hui-tooltip-live] .fui-tooltip__pop[popover] {
+    position-anchor: --fui-tooltip;
+    position-area: top;
+    position-try-fallbacks: flip-block;
+    margin: var(--fui-tooltip-gap);
+  }
+  [data-cui-comp="ui-tooltip"][data-hui-tooltip-live].fui-tooltip--bottom .fui-tooltip__pop[popover] { position-area: bottom; }
+  [data-cui-comp="ui-tooltip"][data-hui-tooltip-live].fui-tooltip--left .fui-tooltip__pop[popover] { position-area: self-inline-start; position-try-fallbacks: flip-inline, bottom, top; }
+  [data-cui-comp="ui-tooltip"][data-hui-tooltip-live].fui-tooltip--right .fui-tooltip__pop[popover] { position-area: self-inline-end; position-try-fallbacks: flip-inline, bottom, top; }
+}

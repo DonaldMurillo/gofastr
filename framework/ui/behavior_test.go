@@ -37,6 +37,7 @@ func flagBeforeInstall(src string) string {
 // flag at the end must fail, the flag first must pass, and a
 // minified `!0` counts as true.
 func TestFlagBeforeInstallReadsTheWriteNotTheInit(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, src string
 		ok        bool
@@ -60,6 +61,7 @@ func TestFlagBeforeInstallReadsTheWriteNotTheInit(t *testing.T) {
 // first bind throws, and it never registers — and the source must bind
 // through window.__gofastr.action rather than a machine of its own.
 func TestActionAdaptersRequireThePrimitive(t *testing.T) {
+	t.Parallel()
 	// The two adapters retired with this change: the headless action
 	// module owns the buttons, and a registration left beside it
 	// would double-bind every action button. Their absence is
@@ -84,6 +86,7 @@ func TestActionAdaptersRequireThePrimitive(t *testing.T) {
 // bare identifier match is satisfied by the guard and holds nothing.
 // Contract: core-ui/ARCHITECTURE.md "Component behaviour".
 func TestActionAdaptersSetLoadedFlagBeforeInstalling(t *testing.T) {
+	t.Parallel()
 	// Retired with the adapters: the headless module keeps the
 	// flag-before-install contract, and its own gate in
 	// framework/headless (TestModuleKeepsTheKernelContract) walks it.
@@ -99,6 +102,7 @@ func TestActionAdaptersSetLoadedFlagBeforeInstalling(t *testing.T) {
 // never names, and lives beside the component it drives. One going
 // missing is a silent break of that component, not a cleanup.
 func TestOwnModulesAreRegistered(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"filedropzone", "searchinput", "lightbox"} {
 		if _, ok := registry.LookupBehavior(name); !ok {
 			t.Errorf("%s is not registered: framework/ui owns this behaviour (its .js sits beside the component)", name)

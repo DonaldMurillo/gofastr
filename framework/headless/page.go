@@ -70,8 +70,8 @@ func PageHeader(p PageHeaderProps, s Classes) render.HTML {
 		out...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_page_1() {
+	registerBuiltin(Spec{
 		Name: "PageHeader",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return PageHeader(PageHeaderProps{Title: "Apps", Badge: Badge(BadgeProps{Label: "Ready"}, nil), Parts: parts}, s)
@@ -156,8 +156,8 @@ func EmptyState(p EmptyStateProps, s Classes) render.HTML {
 	return b.El("div", PartRoot, own, kids...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_page_2() {
+	registerBuiltin(Spec{
 		Name: "EmptyState",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return EmptyState(EmptyStateProps{Title: "No apps", Parts: parts}, s)
@@ -259,8 +259,8 @@ func StatCard(p StatCardProps, s Classes) render.HTML {
 		Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID})), kids...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_page_3() {
+	registerBuiltin(Spec{
 		Name: "StatCard",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return StatCard(StatCardProps{Label: "Builds", Value: "12", Parts: parts}, s)
@@ -334,8 +334,8 @@ func DetailList(p DetailListProps, s Classes) render.HTML {
 		Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID})), rows...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_page_4() {
+	registerBuiltin(Spec{
 		Name: "DetailList",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return DetailList(DetailListProps{Rows: []DetailRow{{Label: "Name", Value: render.Text("blog")}}, Parts: parts}, s)

@@ -6,6 +6,7 @@ import (
 )
 
 func TestColorPickerRequiresName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("ColorPicker without Name should panic")
@@ -15,6 +16,7 @@ func TestColorPickerRequiresName(t *testing.T) {
 }
 
 func TestColorPickerRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("ColorPicker without Label should panic")
@@ -24,6 +26,7 @@ func TestColorPickerRequiresLabel(t *testing.T) {
 }
 
 func TestColorPickerEmitsColorInput(t *testing.T) {
+	t.Parallel()
 	h := string(ColorPicker(ColorPickerConfig{Name: "c", Label: "Color", Value: "#FF0000"}))
 	if !strings.Contains(h, `type="color"`) {
 		t.Errorf("expected type=color:\n%s", h)
@@ -34,6 +37,7 @@ func TestColorPickerEmitsColorInput(t *testing.T) {
 }
 
 func TestColorPickerLabelAssociatedWithInput(t *testing.T) {
+	t.Parallel()
 	h := string(ColorPicker(ColorPickerConfig{Name: "brand", Label: "Brand"}))
 	if !strings.Contains(h, `for="brand"`) {
 		t.Errorf("label[for] should default to Name:\n%s", h)
@@ -44,6 +48,7 @@ func TestColorPickerLabelAssociatedWithInput(t *testing.T) {
 }
 
 func TestColorPickerDisabledClassAndAttr(t *testing.T) {
+	t.Parallel()
 	h := string(ColorPicker(ColorPickerConfig{Name: "c", Label: "x", Disabled: true}))
 	if !strings.Contains(h, "is-disabled") {
 		t.Errorf("Disabled should add .is-disabled wrapper class:\n%s", h)
@@ -57,6 +62,7 @@ func TestColorPickerDisabledClassAndAttr(t *testing.T) {
 // right, the same reading order as Checkbox. A swap back to label-first
 // changes every consumer's layout silently.
 func TestColorPickerSwatchPrecedesLabel(t *testing.T) {
+	t.Parallel()
 	h := string(ColorPicker(ColorPickerConfig{Name: "fg", Label: "Bars"}))
 	input := strings.Index(h, "<input")
 	label := strings.Index(h, "<label")
@@ -69,6 +75,7 @@ func TestColorPickerSwatchPrecedesLabel(t *testing.T) {
 }
 
 func TestColorPickerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := ColorPicker(ColorPickerConfig{
 		Name:       "fg",
 		Label:      "Bars",

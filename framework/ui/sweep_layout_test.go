@@ -28,6 +28,7 @@ func sweepLayoutRule(t *testing.T, css, selector string) string {
 }
 
 func TestSweepLayoutPaneHostBreakpointMatchesModule(t *testing.T) {
+	t.Parallel()
 	js, err := os.ReadFile(filepath.Join("..", "headless", "panehost.js"))
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +43,7 @@ func TestSweepLayoutPaneHostBreakpointMatchesModule(t *testing.T) {
 }
 
 func TestSweepLayoutContentRowPosturesAreExclusive(t *testing.T) {
+	t.Parallel()
 	scopes := map[string]string{
 		"48rem": ":not(.fui-content-row--stack-below-lg)", "47.99rem": ":not(.fui-content-row--stack-below-lg)",
 		"64rem": ".fui-content-row--stack-below-lg", "63.99rem": ".fui-content-row--stack-below-lg",
@@ -71,6 +73,7 @@ func TestSweepLayoutContentRowPosturesAreExclusive(t *testing.T) {
 }
 
 func TestSweepLayoutContentRowClaimsNoViewportHeight(t *testing.T) {
+	t.Parallel()
 	vh := regexp.MustCompile(`\d+d?vh\b`)
 	for _, line := range strings.Split(contentRowCSS(style.Theme{}), "\n") {
 		if vh.MatchString(line) && !strings.Contains(line, "fui-content-row--viewport") && !strings.Contains(line, "fui-content-row--sticky") {
@@ -80,6 +83,7 @@ func TestSweepLayoutContentRowClaimsNoViewportHeight(t *testing.T) {
 }
 
 func TestSweepLayoutSelfScrollingRegionsResetStickyTop(t *testing.T) {
+	t.Parallel()
 	md := rowBreakpointCSS{scope: ":not(.fui-content-row--stack-below-lg)", maxw: "47.99rem", minw: "48rem"}
 	cases := []struct{ name, css, selector string }{
 		{"ListDetail list", listDetailCSS(style.Theme{}), ".fui-list-detail__list {"},
@@ -97,6 +101,7 @@ func TestSweepLayoutSelfScrollingRegionsResetStickyTop(t *testing.T) {
 }
 
 func TestSweepLayoutTopStickyPartsReadStickyTop(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, css, selector string }{
 		{"AnchoredRail", anchoredRailCSS(style.Theme{}), `[data-cui-comp="ui-anchored-rail"] {`},
 		{"Sticky top", stickyCSS(style.Theme{}), ".fui-sticky--top {"},
@@ -111,6 +116,7 @@ func TestSweepLayoutTopStickyPartsReadStickyTop(t *testing.T) {
 }
 
 func TestSweepLayoutAnchoredRailStylesBothActiveSpellings(t *testing.T) {
+	t.Parallel()
 	rules := 0
 	for _, r := range regexp.MustCompile(`([^{}]+)\{[^}]*\}`).FindAllStringSubmatch(anchoredRailCSS(style.Theme{}), -1) {
 		sel := r[1]
@@ -128,6 +134,7 @@ func TestSweepLayoutAnchoredRailStylesBothActiveSpellings(t *testing.T) {
 }
 
 func TestSweepLayoutListDetailCarriesOnlyVTWiring(t *testing.T) {
+	t.Parallel()
 	out := string(ListDetail(ListDetailConfig{ListLabel: "Issues", ExtraAttrs: map[string]string{
 		"data-cui-vt": "detail", "data-cui-vt-when": "nav", "data-cui-rpc": "forged",
 		"DATA-CUI-POLL": "5s", "data-fui-pane": "forged", "data-test": "hook",
@@ -145,6 +152,7 @@ func TestSweepLayoutListDetailCarriesOnlyVTWiring(t *testing.T) {
 }
 
 func TestSweepLayoutListDetailRequiresListLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("ListDetail rendered a list with no label")
@@ -154,6 +162,7 @@ func TestSweepLayoutListDetailRequiresListLabel(t *testing.T) {
 }
 
 func TestSweepLayoutResponsiveRulesUseChildCombinator(t *testing.T) {
+	t.Parallel()
 	css := responsiveCSS(style.Theme{})
 	rules := regexp.MustCompile(`\.fui-responsive[^{]*\{ display: none`).FindAllString(css, -1)
 	if len(rules) != 4 {
@@ -167,6 +176,7 @@ func TestSweepLayoutResponsiveRulesUseChildCombinator(t *testing.T) {
 }
 
 func TestSweepLayoutSheetCompoundsMarkerAndClass(t *testing.T) {
+	t.Parallel()
 	css := layoutCSS(style.Theme{})
 	if regexp.MustCompile(`\[data-cui-comp="ui-layout"\]\)? \.fui-`).MatchString(css) {
 		t.Errorf("the ui-layout sheet reaches a layout class as a descendant of the marker, not on the same element")
@@ -177,6 +187,7 @@ func TestSweepLayoutSheetCompoundsMarkerAndClass(t *testing.T) {
 }
 
 func TestSweepLayoutGridMinLadderCoversWholeRems(t *testing.T) {
+	t.Parallel()
 	css := layoutCSS(style.Theme{})
 	for n := 1; n <= 64; n++ {
 		want := fmt.Sprintf(`.fui-grid[data-min="%drem"] { --ui-grid-min: %drem; }`, n, n)
@@ -190,6 +201,7 @@ func TestSweepLayoutGridMinLadderCoversWholeRems(t *testing.T) {
 }
 
 func TestSweepLayoutHeroNamedByTitle(t *testing.T) {
+	t.Parallel()
 	out := string(Hero(HeroConfig{Title: "Ship faster"}))
 	if !strings.Contains(out, `aria-label="Ship faster"`) {
 		t.Errorf("a Hero with no AriaLabel is not named by its Title:\n%s", out)
@@ -201,6 +213,7 @@ func TestSweepLayoutHeroNamedByTitle(t *testing.T) {
 }
 
 func TestSweepLayoutHeroSplitAriaLabelWinsOverHeadingID(t *testing.T) {
+	t.Parallel()
 	out := string(HeroSplit(HeroSplitConfig{AriaLabel: "Intro", HeadingID: "intro-h"}))
 	if !strings.Contains(out, `aria-label="Intro"`) || strings.Contains(out, "aria-labelledby") {
 		t.Errorf("HeroSplit with AriaLabel and HeadingID must be named by AriaLabel alone:\n%s", out)
@@ -208,6 +221,7 @@ func TestSweepLayoutHeroSplitAriaLabelWinsOverHeadingID(t *testing.T) {
 }
 
 func TestSweepLayoutPaneHostOpensOnlyAFilledPane(t *testing.T) {
+	t.Parallel()
 	out := string(PaneHost(PaneHostConfig{Primary: render.Text("p"), SecondaryOpen: true, TertiaryOpen: true}))
 	if strings.Contains(out, "-open") {
 		t.Errorf("a side pane with no content renders open:\n%s", out)
@@ -215,6 +229,7 @@ func TestSweepLayoutPaneHostOpensOnlyAFilledPane(t *testing.T) {
 }
 
 func TestSweepLayoutPaneHostColumnsFollowTheHook(t *testing.T) {
+	t.Parallel()
 	css := paneHostCSS(style.Theme{})
 	media := strings.Index(css, "@media")
 	rules := 0
@@ -233,12 +248,14 @@ func TestSweepLayoutPaneHostColumnsFollowTheHook(t *testing.T) {
 }
 
 func TestSweepLayoutContentRowEmptyAsideReleasesWidth(t *testing.T) {
+	t.Parallel()
 	if !strings.Contains(contentRowCSS(style.Theme{}), ".fui-content-row__aside:has(> [data-cui-outlet]:empty) { display: none; }") {
 		t.Error("an aside holding only an empty outlet keeps its column")
 	}
 }
 
 func TestSweepLayoutContentRowStickyNavDoesNotStretch(t *testing.T) {
+	t.Parallel()
 	md := rowBreakpointCSS{scope: ":not(.fui-content-row--stack-below-lg)", maxw: "47.99rem", minw: "48rem"}
 	if !strings.Contains(sweepLayoutRule(t, md.stickyCSS(), ".fui-content-row__nav {"), "align-self: flex-start") {
 		t.Error("the sticky nav column stretches to the row's height and has nothing to stick within")

@@ -79,6 +79,7 @@ func sortablePage(items ...SortableItem) string {
 }
 
 func TestE2E_SortableFormOrder(t *testing.T) {
+	t.Parallel()
 	list := SortableList(SortableListProps{Label: "Draft", Name: "rank", Items: []SortableItem{
 		{Key: "a,b", Label: "Alpha"}, {Key: "c", Label: "Charlie"}, {Key: "d", Label: "Delta"},
 	}}, nil)
@@ -108,6 +109,7 @@ func TestE2E_SortableFormOrder(t *testing.T) {
 }
 
 func TestE2E_SortableLocalDrop(t *testing.T) {
+	t.Parallel()
 	list := SortableList(SortableListProps{Label: "Draft", Group: "board", Items: []SortableItem{
 		{Key: "a", Label: "Alpha"}, {Key: "b", Label: "Beta"},
 	}}, nil)
@@ -128,6 +130,7 @@ func TestE2E_SortableLocalDrop(t *testing.T) {
 }
 
 func TestE2E_SortableFormColumns(t *testing.T) {
+	t.Parallel()
 	column := func(name string, items ...SortableItem) string {
 		return string(SortableList(SortableListProps{Label: name, Group: "board", Name: name, Items: items}, nil))
 	}
@@ -157,6 +160,7 @@ func TestE2E_SortableFormColumns(t *testing.T) {
 // follows), Space drops and the commit POSTs the new order, which a
 // fresh read of the DOM confirms survived.
 func TestE2E_SortableKeyboardReorderAnnouncesAndCommits(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, sortablePage(
 		SortableItem{Key: "a", Label: "Alpha"},
 		SortableItem{Key: "b", Label: "Beta"},
@@ -209,6 +213,7 @@ func TestE2E_SortableKeyboardReorderAnnouncesAndCommits(t *testing.T) {
 // TestE2E_SortableFailedCommitReverts proves the server stays
 // authoritative: a non-2xx commit puts the rows back where they were.
 func TestE2E_SortableFailedCommitReverts(t *testing.T) {
+	t.Parallel()
 	b, _ := sortableServer(t, sortablePage(
 		SortableItem{Key: "a", Label: "Alpha"},
 		SortableItem{Key: "b", Label: "Beta"},
@@ -239,6 +244,7 @@ func TestE2E_SortableFailedCommitReverts(t *testing.T) {
 // TestE2E_SortableEscapeCancels proves Escape puts the grabbed row
 // back uncommitted, with the cancellation announced.
 func TestE2E_SortableEscapeCancels(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, sortablePage(
 		SortableItem{Key: "a", Label: "Alpha"},
 		SortableItem{Key: "b", Label: "Beta"},
@@ -270,6 +276,7 @@ func TestE2E_SortableEscapeCancels(t *testing.T) {
 // linked lists share a Group, ArrowRight moves the grabbed row to the
 // adjacent column, and the commit carries moved= and container=.
 func TestE2E_SortableCrossContainerMove(t *testing.T) {
+	t.Parallel()
 	todo := string(SortableList(SortableListProps{
 		Label: "To do", Group: "board", Container: "todo", RPCPath: "/commit",
 		Items: []SortableItem{{Key: "k1", Label: "Design API"}},
@@ -332,6 +339,7 @@ func TestE2E_SortableCrossContainerMove(t *testing.T) {
 // fallback the pattern offered: with the runtime blocked, the page is
 // still a plain ordered list of rows a form would submit.
 func TestE2E_SortablePlainListWithoutScript(t *testing.T) {
+	t.Parallel()
 	b, _ := sortableServer(t, sortablePage(
 		SortableItem{Key: "a", Label: "Alpha"},
 		SortableItem{Key: "b", Label: "Beta"},
@@ -525,6 +533,7 @@ func readLive(ctx context.Context, dst *string) {
 // server rejected leaves column B holding exactly the server's own
 // k2 — and the source snapshot puts k1 back in column A.
 func TestE2E_Sortable409FiresConflictPath(t *testing.T) {
+	t.Parallel()
 	requests := make(chan string, 8)
 	b := conflict409Server(t, "", "", func(path string) {
 		select {
@@ -579,6 +588,7 @@ func TestE2E_Sortable409FiresConflictPath(t *testing.T) {
 // JSON error envelope surfaces its "error" message through the polite
 // live region AND still runs the authoritative refresh.
 func TestE2E_Sortable409ConflictMessageAnnounced(t *testing.T) {
+	t.Parallel()
 	t.Run("lowercase", func(t *testing.T) {
 		testSortable409ConflictMessageAnnounced(t, "application/json; charset=utf-8")
 	})
@@ -622,6 +632,7 @@ func testSortable409ConflictMessageAnnounced(t *testing.T, contentType string) {
 // surfaces its distinct message, which REPLACES the generic conflict
 // copy the way the retired module's finishConflict did.
 func TestE2E_Sortable409InvariantMessage(t *testing.T) {
+	t.Parallel()
 	msg := "ORB-9 is incomplete; complete it before moving dependents."
 	body := conflictBody(msg)
 	b := conflict409Server(t, "application/json", body)
@@ -649,6 +660,7 @@ func TestE2E_Sortable409InvariantMessage(t *testing.T) {
 // content-type but an unparseable body falls back to the generic
 // copy — and never toasts it.
 func TestE2E_Sortable409MalformedFallback(t *testing.T) {
+	t.Parallel()
 	b := conflict409Server(t, "application/json", "{not valid json")
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, sortableLoaded) {
@@ -675,6 +687,7 @@ func TestE2E_Sortable409MalformedFallback(t *testing.T) {
 // ~4 KB read bound falls back to the generic copy (truncation breaks
 // the parse); nothing of the body leaks.
 func TestE2E_Sortable409OversizedFallback(t *testing.T) {
+	t.Parallel()
 	big := strings.Repeat("x", 8000)
 	body := `{"error":"` + big + `"}`
 	b := conflict409Server(t, "application/json", body)
@@ -704,6 +717,7 @@ func TestE2E_Sortable409OversizedFallback(t *testing.T) {
 // text/html — so the content-type check is the only thing standing
 // between the body and the live region.
 func TestE2E_Sortable409HTMLFallback(t *testing.T) {
+	t.Parallel()
 	b := conflict409Server(t, "text/html; charset=utf-8", `{"error":"<html>boom</html>"}`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, sortableLoaded) {
@@ -728,6 +742,7 @@ func TestE2E_Sortable409HTMLFallback(t *testing.T) {
 // TestE2E_Sortable409EmptyBodyBackwardCompat: an empty 409 body
 // keeps the generic copy and still runs the conflict refresh.
 func TestE2E_Sortable409EmptyBodyBackwardCompat(t *testing.T) {
+	t.Parallel()
 	b := conflict409Server(t, "", "")
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, sortableLoaded) {
@@ -753,6 +768,7 @@ func TestE2E_Sortable409EmptyBodyBackwardCompat(t *testing.T) {
 // stay isolated — a drag from g1 onto g2 neither moves the row nor
 // commits anything.
 func TestE2E_SortableCrossBlockedDiffGroup(t *testing.T) {
+	t.Parallel()
 	page := sortableColumn("Column A", "a", "g1",
 		SortableItem{Key: "k1", Label: "A1"}, SortableItem{Key: "k2", Label: "A2"}) +
 		sortableColumn("Column B", "b", "g1", SortableItem{Key: "k3", Label: "B1"}) +
@@ -784,6 +800,7 @@ func TestE2E_SortableCrossBlockedDiffGroup(t *testing.T) {
 // moved=, so the server can route the write without inferring the
 // column from the key set.
 func TestE2E_SortableSameContainerPayload(t *testing.T) {
+	t.Parallel()
 	b, bodies := sortableBodyServer(t, sortableColumn("Column A", "a", "",
 		SortableItem{Key: "k1", Label: "A1"}, SortableItem{Key: "k2", Label: "A2"}))
 	ctx := behaviorPage(t, b)
@@ -817,6 +834,7 @@ func TestE2E_SortableSameContainerPayload(t *testing.T) {
 // container field, empty — cross behaviour is unchanged by the
 // same-container rules.
 func TestE2E_SortableCrossCommitNoContainer(t *testing.T) {
+	t.Parallel()
 	page := sortableColumn("Column A", "", "g1",
 		SortableItem{Key: "k1", Label: "A1"}, SortableItem{Key: "k2", Label: "A2"}) +
 		sortableColumn("Column B", "", "g1", SortableItem{Key: "k3", Label: "B1"})
@@ -851,6 +869,7 @@ func TestE2E_SortableCrossCommitNoContainer(t *testing.T) {
 // for a same-container reorder on a list with a container carries
 // container= too — the payload rules cover drag and keyboard alike.
 func TestE2E_SortableSameContainerDragWithContainer(t *testing.T) {
+	t.Parallel()
 	b, bodies := sortableBodyServer(t, sortableColumn("Column A", "a", "",
 		SortableItem{Key: "k1", Label: "A1"}, SortableItem{Key: "k2", Label: "A2"}))
 	ctx := behaviorPage(t, b)
@@ -880,6 +899,7 @@ func TestE2E_SortableSameContainerDragWithContainer(t *testing.T) {
 // empty column — no row to hit-test, the list itself is the drop
 // target — moves the row across and commits the crossing.
 func TestE2E_SortableDragIntoEmptyColumn(t *testing.T) {
+	t.Parallel()
 	page := sortableLayout + sortableColumn("Column A", "a", "g1", SortableItem{Key: "k1", Label: "A1"}) +
 		sortableColumn("Column B", "b", "g1")
 	b, bodies := sortableBodyServer(t, page)
@@ -907,6 +927,7 @@ func TestE2E_SortableDragIntoEmptyColumn(t *testing.T) {
 // of the conflict), with the error tone and the retired module's
 // 6 s lifetime. The toast module loads on demand through the kernel.
 func TestE2E_SortableConflictToastShowsTheMessage(t *testing.T) {
+	t.Parallel()
 	msg := "Cannot move ORB-12 to Done because ORB-9 is incomplete."
 	body := conflictBody(msg)
 	b := conflict409Server(t, "application/json; charset=utf-8", body)
@@ -970,6 +991,7 @@ func assertNoToast(ctx context.Context, t *testing.T) {
 // keys back through getAttribute and never interpolates one into a
 // selector.
 func TestE2E_SortableDataShapedKeysReorderAndCommit(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, sortablePage(
 		SortableItem{Key: "a b", Label: "Alpha"},
 		SortableItem{Key: `x"y`, Label: "Beta"},
@@ -1017,6 +1039,7 @@ const sortOrder = `Array.from(document.querySelectorAll('[data-hui-sortable-item
 // nothing is POSTed, and a later grab-and-drop of another row commits
 // only its own move.
 func TestE2E_SortableGrabRevertsOnBlur(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, sortablePage(
 		SortableItem{Key: "a", Label: "Alpha"},
 		SortableItem{Key: "b", Label: "Beta"},
@@ -1073,6 +1096,7 @@ func TestE2E_SortableGrabRevertsOnBlur(t *testing.T) {
 // event between them, as on an unfocused page) cancels the first grab
 // before taking the new one, so the drop commits only the new move.
 func TestE2E_SortableNewGrabCancelsTheOld(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, sortablePage(
 		SortableItem{Key: "a", Label: "Alpha"},
 		SortableItem{Key: "b", Label: "Beta"},
@@ -1110,6 +1134,7 @@ func TestE2E_SortableNewGrabCancelsTheOld(t *testing.T) {
 }
 
 func TestE2E_SortableFormDraftEvents(t *testing.T) {
+	t.Parallel()
 	list := SortableList(SortableListProps{Label: "Draft", Name: "rank", Items: []SortableItem{{Key: "a", Label: "Alpha"}, {Key: "b", Label: "Beta"}}}, nil)
 	ctx := behaviorPage(t, startBehaviorServer(t, `<form data-hui-leave-guard>`+string(list)+`</form>`))
 	if !pollTrue(ctx, sortableDragLoaded+` && window.__gofastr.loadedModules['headless-leaveguard']`) {

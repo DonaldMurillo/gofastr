@@ -8,6 +8,7 @@ import (
 )
 
 func TestBannerRequiresTitle(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Banner without Title should panic")
@@ -17,6 +18,7 @@ func TestBannerRequiresTitle(t *testing.T) {
 }
 
 func TestBannerRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -31,6 +33,7 @@ func TestBannerRejectsUnknownVariant(t *testing.T) {
 }
 
 func TestBannerVariantsRoleSemantics(t *testing.T) {
+	t.Parallel()
 	// Info / Success → role=status (polite)
 	info := string(Banner(BannerConfig{Title: "x", Variant: BannerInfo}))
 	if !strings.Contains(info, `role="status"`) {
@@ -65,6 +68,7 @@ func TestBannerVariantsRoleSemantics(t *testing.T) {
 }
 
 func TestBannerDismissibleEmitsButtonAndMarker(t *testing.T) {
+	t.Parallel()
 	h := string(Banner(BannerConfig{
 		Title: "x", Dismissible: true, DismissID: "feature-X-2026",
 	}))
@@ -80,6 +84,7 @@ func TestBannerDismissibleEmitsButtonAndMarker(t *testing.T) {
 }
 
 func TestBannerNotDismissibleByDefault(t *testing.T) {
+	t.Parallel()
 	h := string(Banner(BannerConfig{Title: "x"}))
 	if strings.Contains(h, "data-hui-system-dismiss") {
 		t.Errorf("default Banner should NOT be dismissible:\n%s", h)
@@ -87,6 +92,7 @@ func TestBannerNotDismissibleByDefault(t *testing.T) {
 }
 
 func TestBannerActionRenders(t *testing.T) {
+	t.Parallel()
 	h := string(Banner(BannerConfig{
 		Title:  "Heads up",
 		Action: Link(LinkConfig{Href: "/x", Text: "Go"}),
@@ -100,6 +106,7 @@ func TestBannerActionRenders(t *testing.T) {
 }
 
 func TestBannerCSSAvoidsDecorativeSideStripe(t *testing.T) {
+	t.Parallel()
 	css := bannerCSS(style.Theme{})
 	for _, banned := range []string{"border-left:", "border-left-color"} {
 		if strings.Contains(css, banned) {
@@ -112,6 +119,7 @@ func TestBannerCSSAvoidsDecorativeSideStripe(t *testing.T) {
 }
 
 func TestBannerExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Banner(BannerConfig{Title: "Heads up", ExtraAttrs: map[string]string{
 		"data-test": "hook", "role": "evil", "Class": "evil",
 	}})
@@ -133,6 +141,7 @@ func TestBannerExtraAttrsCannotOverrideOwned(t *testing.T) {
 // (390px wide: a 94px title column beside a 149px action). Below 30rem
 // the action drops under the body and the dismiss spans the stack (#462).
 func TestBannerCSSStacksTheActionInNarrowContainers(t *testing.T) {
+	t.Parallel()
 	css := bannerCSS(style.Theme{})
 	i := strings.Index(css, "@container fui-banner (inline-size <= 30rem)")
 	if i < 0 {

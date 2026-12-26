@@ -16,6 +16,7 @@ import (
 // foreground pair — so a re-themed danger slot recolors it through
 // the token chain, and the rule never hardcodes a hex.
 func TestDangerButtonColorTokens(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(style.DefaultTheme())
 	i := strings.Index(css, ".fui-button--danger {")
 	if i < 0 {
@@ -42,6 +43,7 @@ func TestDangerButtonColorTokens(t *testing.T) {
 
 // Same contract for the notification-bell unread badge.
 func TestBellBadgeColorTokens(t *testing.T) {
+	t.Parallel()
 	css := notificationBellCSS(style.DefaultTheme())
 	i := strings.Index(css, ".fui-notification-bell__badge {")
 	if i < 0 {
@@ -62,6 +64,7 @@ func TestBellBadgeColorTokens(t *testing.T) {
 // and --large onto the same var(--text-*, …) collapses large into the
 // default size regardless of the fallback literal.
 func TestButtonLargeUsesLargerTextToken(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(style.DefaultTheme())
 	fontSize := func(selector string) string {
 		t.Helper()
@@ -88,6 +91,7 @@ func TestButtonLargeUsesLargerTextToken(t *testing.T) {
 }
 
 func TestButtonWrapIsContainerDriven(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(style.DefaultTheme())
 	// flex: 0 0 auto gives the button a max-content base size, so wrapping
 	// action rows (Cluster) move the whole control to the next line before
@@ -166,6 +170,7 @@ func countFontSizeLiterals(css string) (int, []string) {
 // or, for a genuinely off-scale size, raise the budget with a
 // comment saying why.
 func TestFontSizeLiteralBudget(t *testing.T) {
+	t.Parallel()
 	// The 7 left: the hero's two fluid clamp() sizes, four off-step
 	// sizes written as a calc() over a --text-* token (the
 	// anchored-rail, avatar-group and callout micro-labels, the
@@ -207,6 +212,7 @@ func assertBridgeChainsToCanonical(t *testing.T, name, css string) {
 }
 
 func TestFuiBridgeChainsToColorTokens(t *testing.T) {
+	t.Parallel()
 	for name, css := range map[string]string{
 		"counter": counterCSS(style.DefaultTheme()),
 		"tabs":    tabsCSS(style.DefaultTheme()),

@@ -12,6 +12,7 @@ import (
 // caller's markup, a poll region holding a plain StatCard), the count
 // of cells on the root for the column rule, a group named by Label.
 func TestStatStrip(t *testing.T) {
+	t.Parallel()
 	out := string(StatStrip(StatStripConfig{Label: "Figures", Cells: []render.HTML{
 		StatCard(StatCardConfig{Label: "MRR", Value: "$1", Plain: true}),
 		StatCard(StatCardConfig{Label: "Due", Value: "3", Plain: true}),
@@ -39,6 +40,7 @@ func TestStatStrip(t *testing.T) {
 
 // A plain card draws no frame of its own: the strip's frame is its.
 func TestStatCardPlainDropsItsFrame(t *testing.T) {
+	t.Parallel()
 	css := statCardStyle.Entry().CSSFor(style.DefaultTheme())
 	at := strings.Index(css, `.fui-stat-card--plain`)
 	if at < 0 || !strings.Contains(css[at:], "border: 0") || !strings.Contains(css[at:], "box-shadow: none") {
@@ -51,6 +53,7 @@ func TestStatCardPlainDropsItsFrame(t *testing.T) {
 
 // A tile card marks its root; the sheet lays the head out in two lines.
 func TestStatCardTile(t *testing.T) {
+	t.Parallel()
 	if !strings.Contains(string(StatCard(StatCardConfig{Label: "a", Value: "1", Icon: "users", Tile: true})), "fui-stat-card--tile") {
 		t.Error("no tile modifier")
 	}
