@@ -351,13 +351,10 @@ func recordScreenGroupAssign(a *ast.AssignStmt, groups map[string]bool, subParen
 		groups[id.Name] = true
 	}
 	if method == "SubGroup" {
-		if pid, ok := unparen(recv).(*ast.Ident); ok {
-			subParents[id.Name] = pid.Name
-		} else if exprHasGroupPolicy(recv, groups) {
+		if exprHasGroupPolicy(recv, groups) || hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):]) {
 			groups[id.Name] = true
-		}
-		if hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):]) {
-			groups[id.Name] = true
+		} else if parent := rootGroupIdent(recv); parent != "" {
+			subParents[id.Name] = parent
 		}
 	}
 }
@@ -453,8 +450,8 @@ func markGroupRegisteredScreens(file *ast.File, policyGroups map[string]bool, _ 
 }
 
 func exprHasGroupPolicy(e ast.Expr, policyGroups map[string]bool) bool {
-	if id, ok := unparen(e).(*ast.Ident); ok {
-		return policyGroups[id.Name]
+	if id := rootGroupIdent(e); id != "" && policyGroups[id] {
+		return true
 	}
 	if chainHasMethodPolicy(e) {
 		return true
@@ -470,6 +467,20 @@ func exprHasGroupPolicy(e ast.Expr, policyGroups map[string]bool) bool {
 		return exprHasGroupPolicy(recv, policyGroups)
 	}
 	return false
+}
+
+func rootGroupIdent(e ast.Expr) string {
+	for cur := unparen(e); cur != nil; {
+		if id, ok := cur.(*ast.Ident); ok {
+			return id.Name
+		}
+		recv, method, _, ok := selectorCall(cur)
+		if !ok || method == "NewScreenGroup" {
+			return ""
+		}
+		cur = unparen(recv)
+	}
+	return ""
 }
 
 func rootScreenGroupCall(e ast.Expr) (ast.Expr, string, *ast.CallExpr, bool) {

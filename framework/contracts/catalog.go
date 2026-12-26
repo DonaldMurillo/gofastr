@@ -1375,7 +1375,7 @@ func permissionRules() []Rule {
 		Fix:     "Verify the request HMAC signature using `battery/webhook` (or `crypto/hmac` with `hmac.Equal` against the raw body) before trusting the payload, or annotate intentionally public hooks with `//gofastr:allow(GOFASTR1907) <why>`.",
 		Doc:     "overview",
 		Examples: example(`r.Post("/webhooks/stripe", handleStripeWebhook)`,
-			`stripeFmt := webhook.SignatureFormat{Header: "Stripe-Signature", Prefix: "t={timestamp},v1=", Signed: "{timestamp}.{body}"}`+"\n"+`h, _ := webhook.IngestHandler(webhook.IngestConfig{Source: "stripe", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})`+"\n"+`r.Post("/webhooks/stripe", h)`),
+			`import "github.com/DonaldMurillo/gofastr/battery/webhook"`+"\n\n"+`func mountStripeWebhook(r *router.Router, secret string, inboundStore webhook.InboundStore) {`+"\n\t"+`stripeFmt := webhook.SignatureFormat{Header: "Stripe-Signature", Prefix: "t={timestamp},v1=", Signed: "{timestamp}.{body}"}`+"\n\t"+`h, _ := webhook.IngestHandler(webhook.IngestConfig{Source: "stripe", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})`+"\n\t"+`r.Post("/webhooks/stripe", h)`+"\n"+`}`),
 	}}
 }
 
