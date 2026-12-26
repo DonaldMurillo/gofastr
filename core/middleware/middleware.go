@@ -1,8 +1,9 @@
 package middleware
 
-import "slices"
-
-import "net/http"
+import (
+	"net/http"
+	"slices"
+)
 
 // Middleware wraps an http.Handler.
 type Middleware func(next http.Handler) http.Handler
@@ -18,14 +19,10 @@ func Chain(mw ...Middleware) Middleware {
 }
 
 // Pipeline is an ordered list of middleware; Build wraps them around a final handler.
-type Pipeline struct {
-	middleware []Middleware
-}
+type Pipeline struct{ middleware []Middleware }
 
 // NewPipeline creates a Pipeline with the given middleware.
-func NewPipeline(mw ...Middleware) *Pipeline {
-	return &Pipeline{middleware: append([]Middleware{}, mw...)}
-}
+func NewPipeline(mw ...Middleware) *Pipeline { return &Pipeline{middleware: slices.Clone(mw)} }
 
 // Use appends middleware to the pipeline.
 func (p *Pipeline) Use(mw ...Middleware) *Pipeline {
@@ -34,6 +31,4 @@ func (p *Pipeline) Use(mw ...Middleware) *Pipeline {
 }
 
 // Build returns Chain(p.middleware...)(final).
-func (p *Pipeline) Build(final http.Handler) http.Handler {
-	return Chain(p.middleware...)(final)
-}
+func (p *Pipeline) Build(final http.Handler) http.Handler { return Chain(p.middleware...)(final) }

@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"runtime/debug"
@@ -19,27 +20,27 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+const maxSpanStackLen = 8 << 10
+
 // Tracing returns middleware that opens an OpenTelemetry server span per request, named "HTTP {method} {route}", extracting context with the global propagator and then W3C, and injecting the global propagator's headers into the response.
 func Tracing() Middleware {
 	tracer := otel.Tracer("github.com/DonaldMurillo/gofastr/core/middleware")
+	w3c := propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})
 	prop := otel.GetTextMapPropagator()
 	if prop == nil {
-		prop = propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})
+		prop = w3c
 	}
-	w3c := propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})
-
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := extractTraceContext(r.Context(), prop, w3c, propagation.HeaderCarrier(r.Header))
-
 			note := &routeNote{}
 			ctx = context.WithValue(ctx, routeNoteKey{}, note)
-			method, target := spanMethod(r), spanTarget(r)
+			method := textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen)
 			ctx, span := tracer.Start(ctx, "HTTP "+method,
 				trace.WithSpanKind(trace.SpanKindServer),
 				trace.WithAttributes(
 					attribute.String("http.method", method),
-					attribute.String("http.target", target),
+					attribute.String("http.target", textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen)),
 				),
 			)
 			noteRecoverySpanContext(ctx)
@@ -62,38 +63,21 @@ func Tracing() Middleware {
 }
 
 func finishTracingSpan(span trace.Span, r *http.Request, note *routeNote, status int) {
-	route := resolveTracingRoute(r.Pattern, note)
-	span.SetName("HTTP " + spanMethod(r) + " " + textsafe.ScrubControlBytes(route))
-	span.SetAttributes(
-		attribute.String("http.route", textsafe.ScrubControlBytes(route)),
-		attribute.Int("http.status_code", status),
-	)
+	route := r.Pattern
+	if route == "" || strings.HasSuffix(route, "/") || strings.HasSuffix(route, "...}") {
+		route = cmp.Or(note.load(), route)
+	}
+	route = textsafe.ScrubControlBytes(cmp.Or(route, "unmatched"))
+	span.SetName("HTTP " + textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen) + " " + route)
+	span.SetAttributes(attribute.String("http.route", route), attribute.Int("http.status_code", status))
 	if status >= 500 {
 		span.SetStatus(codes.Error, "")
 		span.SetAttributes(attribute.String("error.type", strconv.Itoa(status)))
 	}
 }
 
-// spanMethod and spanTarget are the request's method and path, scrubbed and bounded as every log sink bounds them.
-func spanMethod(r *http.Request) string {
-	return textsafe.Truncate(safeLogMethod(r.Method), maxRecoveryMethodLen)
-}
-
-func spanTarget(r *http.Request) string {
-	return textsafe.Truncate(safeLogPath(r.URL.Path), maxRecoveryPathLen)
-}
-
-func resolveTracingRoute(pattern string, note *routeNote) string {
-	route := pattern
-	if route == "" || strings.HasSuffix(route, "/") || strings.HasSuffix(route, "...}") {
-		if noted := note.load(); noted != "" {
-			route = noted
-		}
-	}
-	if route == "" {
-		return "unmatched"
-	}
-	return route
+func panicOrigin(stack []byte) string {
+	return textsafe.Truncate(panicstack.Origin(string(stack)), maxSpanStackLen)
 }
 
 func markPanickedSpan(span trace.Span, v any) {
@@ -102,10 +86,7 @@ func markPanickedSpan(span trace.Span, v any) {
 	if stack == nil {
 		stack = debug.Stack()
 	}
-	span.SetAttributes(
-		attribute.String("error.type", tracing.ErrorTypePanic),
-		attribute.String("exception.stacktrace", panicOrigin(stack)),
-	)
+	span.SetAttributes(attribute.String("error.type", tracing.ErrorTypePanic), attribute.String("exception.stacktrace", panicOrigin(stack)))
 }
 
 func extractTraceContext(parent context.Context, global, w3c propagation.TextMapPropagator, carrier propagation.TextMapCarrier) context.Context {
@@ -123,39 +104,26 @@ func extractTraceContext(parent context.Context, global, w3c propagation.TextMap
 	return ctx
 }
 
-type routeNoteKey struct{}
+type (
+	routeNoteKey struct{}
+	routeNote    struct {
+		mu    sync.Mutex
+		route string
+	}
+)
 
-type routeNote struct {
-	mu    sync.Mutex
-	route string
-}
-
-func (n *routeNote) load() string {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.route
-}
+func (n *routeNote) load() string { n.mu.Lock(); defer n.mu.Unlock(); return n.route }
 
 // NoteRoute names the matched route for a router behind a catch-all, so Tracing names the span for it; a specific mux pattern and an earlier note win, and outside Tracing it does nothing.
 func NoteRoute(ctx context.Context, route string) {
-	n, _ := ctx.Value(routeNoteKey{}).(*routeNote)
-	if n == nil || route == "" {
-		return
+	if n, _ := ctx.Value(routeNoteKey{}).(*routeNote); n != nil && route != "" {
+		n.mu.Lock()
+		if n.route == "" {
+			n.route = route
+		}
+		n.mu.Unlock()
 	}
-	n.mu.Lock()
-	if n.route == "" {
-		n.route = route
-	}
-	n.mu.Unlock()
 }
 
 // SpanFromRequest returns the span on r's context, a no-op span without Tracing.
-func SpanFromRequest(r *http.Request) trace.Span {
-	return trace.SpanFromContext(r.Context())
-}
-
-const maxSpanStackLen = 8 << 10
-
-func panicOrigin(stack []byte) string {
-	return textsafe.Truncate(panicstack.Origin(string(stack)), maxSpanStackLen)
-}
+func SpanFromRequest(r *http.Request) trace.Span { return trace.SpanFromContext(r.Context()) }

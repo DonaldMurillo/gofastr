@@ -36,19 +36,15 @@ var (
 	maxBodyBytes     int64 = 64 << 10
 )
 
-// webhookView is a webhook as the routes show it: never its secret, which
-// only the create (and rotate) answer carries.
 type webhookView struct {
-	ID      string    `json:"id"`
-	URL     string    `json:"url"`
-	Events  []string  `json:"events"`
-	Paused  bool      `json:"paused"`
-	Created time.Time `json:"created"`
-	Secret  string    `json:"secret,omitempty"`
-	// OldSecretUntil is when a rotated-out secret stops signing.
-	OldSecretUntil *time.Time `json:"oldSecretUntil,omitempty"`
-	// ConsecutiveFailures is the run of dead deliveries auto-pause counts.
-	ConsecutiveFailures int `json:"consecutiveFailures"`
+	ID                  string     `json:"id"`
+	URL                 string     `json:"url"`
+	Events              []string   `json:"events"`
+	Paused              bool       `json:"paused"`
+	Created             time.Time  `json:"created"`
+	Secret              string     `json:"secret,omitempty"`
+	OldSecretUntil      *time.Time `json:"oldSecretUntil,omitempty"`
+	ConsecutiveFailures int        `json:"consecutiveFailures"`
 }
 
 func viewOf(s webhook.Subscriber) webhookView {
@@ -56,8 +52,7 @@ func viewOf(s webhook.Subscriber) webhookView {
 	if events == nil {
 		events = []string{}
 	}
-	v := webhookView{ID: s.ID, URL: s.URL, Events: events, Paused: !s.Active, Created: s.Created,
-		ConsecutiveFailures: s.ConsecutiveFailures}
+	v := webhookView{ID: s.ID, URL: s.URL, Events: events, Paused: !s.Active, Created: s.Created, ConsecutiveFailures: s.ConsecutiveFailures}
 	if s.PreviousSecret != "" && time.Now().Before(s.PreviousSecretUntil) {
 		until := s.PreviousSecretUntil
 		v.OldSecretUntil = &until
@@ -100,10 +95,9 @@ type handlers struct {
 }
 
 func (h handlers) events(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.scope(w, r, ActionRead); !ok {
-		return
+	if _, ok := h.scope(w, r, ActionRead); ok {
+		handler.Respond(w, r, map[string]any{"data": h.api.cfg.Events})
 	}
-	handler.Respond(w, r, map[string]any{"data": h.api.cfg.Events})
 }
 
 func (h handlers) list(w http.ResponseWriter, r *http.Request) {
@@ -131,11 +125,8 @@ type createBody struct {
 
 func (h handlers) create(w http.ResponseWriter, r *http.Request) {
 	s, ok := h.scope(w, r, ActionWrite)
-	if !ok {
-		return
-	}
 	var body createBody
-	if !decode(w, r, &body) {
+	if !ok || !decode(w, r, &body) {
 		return
 	}
 	sub, secret, err := h.api.Create(r.Context(), s, body.URL, body.Events, body.Paused)
@@ -169,28 +160,41 @@ type updateBody struct {
 
 func (h handlers) update(w http.ResponseWriter, r *http.Request) {
 	s, ok := h.scope(w, r, ActionWrite)
+	var body updateBody
+	if !ok || !decode(w, r, &body) {
+		return
+	}
+	events, ok := h.validateUpdate(w, r, body)
 	if !ok {
 		return
 	}
-	var body updateBody
-	if !decode(w, r, &body) {
+	sub, err := h.applyUpdate(r, s, body, events)
+	if err != nil {
+		h.writeRefusal(w, r, s, err)
 		return
 	}
+	handler.Respond(w, r, map[string]any{"data": viewOf(sub)})
+}
+
+func (h handlers) validateUpdate(w http.ResponseWriter, r *http.Request, body updateBody) ([]string, bool) {
 	if body.URL != nil && !h.api.checkURL(*body.URL) {
 		writeFail(w, r, http.StatusBadRequest, reasonNeedHTTPS)
-		return
+		return nil, false
 	}
-	var events []string
-	if body.Events != nil {
-		if events, ok = h.api.checkEvents(*body.Events); !ok {
-			writeFail(w, r, http.StatusBadRequest, reasonBadEvents)
-			return
-		}
+	if body.Events == nil {
+		return nil, true
 	}
-	ctx := r.Context()
-	mgr := h.api.cfg.Manager
-	sub, err := webhook.RetryOnConflict(func() (webhook.Subscriber, error) {
-		sub, err := mgr.SubscriberIn(ctx, s, router.Param(r, "id"))
+	events, ok := h.api.checkEvents(*body.Events)
+	if !ok {
+		writeFail(w, r, http.StatusBadRequest, reasonBadEvents)
+	}
+	return events, ok
+}
+
+func (h handlers) applyUpdate(r *http.Request, s webhook.Scope, body updateBody, events []string) (webhook.Subscriber, error) {
+	ctx, mgr, id := r.Context(), h.api.cfg.Manager, router.Param(r, "id")
+	return webhook.RetryOnConflict(func() (webhook.Subscriber, error) {
+		sub, err := mgr.SubscriberIn(ctx, s, id)
 		if err != nil {
 			return sub, err
 		}
@@ -205,11 +209,6 @@ func (h handlers) update(w http.ResponseWriter, r *http.Request) {
 		}
 		return mgr.SubscribeIn(ctx, s, sub)
 	})
-	if err != nil {
-		h.writeRefusal(w, r, s, err)
-		return
-	}
-	handler.Respond(w, r, map[string]any{"data": viewOf(sub)})
 }
 
 func (h handlers) remove(w http.ResponseWriter, r *http.Request) {
@@ -224,29 +223,24 @@ func (h handlers) remove(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// rotateBody is the optional rotate body: how long, in seconds, the old
-// secret keeps signing; default DefaultOverlap.
 type rotateBody struct {
 	OverlapSeconds *int64 `json:"overlapSeconds"`
 }
 
 func (h handlers) rotate(w http.ResponseWriter, r *http.Request) {
 	s, ok := h.scope(w, r, ActionWrite)
-	if !ok {
-		return
-	}
 	var body rotateBody
-	if r.ContentLength != 0 && !decode(w, r, &body) {
+	if !ok || (r.ContentLength != 0 && !decode(w, r, &body)) {
 		return
 	}
 	overlap := DefaultOverlap
 	if body.OverlapSeconds != nil {
-		n := *body.OverlapSeconds
-		if n < 0 || n > int64(MaxOverlap/time.Second) {
-			writeFail(w, r, http.StatusBadRequest, reasonBadOverlap, map[string]any{"max": int64(MaxOverlap / time.Second)})
+		maxSec := int64(MaxOverlap / time.Second)
+		if *body.OverlapSeconds < 0 || *body.OverlapSeconds > maxSec {
+			writeFail(w, r, http.StatusBadRequest, reasonBadOverlap, map[string]any{"max": maxSec})
 			return
 		}
-		overlap = time.Duration(n) * time.Second
+		overlap = time.Duration(*body.OverlapSeconds) * time.Second
 	}
 	sub, secret, err := h.api.RotateSecret(r.Context(), s, router.Param(r, "id"), overlap)
 	if err != nil {
@@ -309,8 +303,6 @@ func (h handlers) replay(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// decode reads a JSON body of at most maxBodyBytes into dst, refusing an
-// unknown field, so an owner or tenant in the body is an error, never used.
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
 		writeFail(w, r, http.StatusUnsupportedMediaType, reasonJSONOnly)
@@ -356,9 +348,7 @@ func (h handlers) writeRefusal(w http.ResponseWriter, r *http.Request, s webhook
 }
 
 // RefusalDetail is a webhook.ErrRefused error's own message without the
-// package prefix: it names what was wrong with the caller's URL or events
-// and holds no secret. An internal-address refusal gets a fixed text: its
-// message names the address the host resolved to.
+// package prefix; internal-address refusals return a fixed message.
 func RefusalDetail(err error) string {
 	if errors.Is(err, netguard.ErrInternalTarget) {
 		return "the URL points to a private or internal address"
