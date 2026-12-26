@@ -57,20 +57,22 @@ type StepWizardConfig struct {
 	Ctx context.Context
 }
 
-var stepWizardClasses = headless.Classes{
-	headless.PartRoot:     "fui-step-wizard",
-	headless.PartSteps:    "fui-step-wizard__indicator",
-	headless.PartStep:     "fui-step-wizard__step-dot",
-	headless.PartMarker:   "fui-visually-hidden",
-	headless.PartStepText: "fui-visually-hidden",
-	headless.PartTitle:    "fui-step-wizard__heading",
-	headless.PartDesc:     "fui-step-wizard__description",
-	headless.PartBody:     "fui-step-wizard__fields",
-	headless.PartActions:  "fui-step-wizard__actions",
-	headless.PartPrev:     "fui-step-wizard__back",
-	headless.PartNext:     "fui-step-wizard__next",
-	headless.PartStatus:   "fui-visually-hidden",
-}
+var stepWizardClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:     "fui-step-wizard",
+		headless.PartSteps:    "fui-step-wizard__indicator",
+		headless.PartStep:     "fui-step-wizard__step-dot",
+		headless.PartMarker:   "fui-visually-hidden",
+		headless.PartStepText: "fui-visually-hidden",
+		headless.PartTitle:    "fui-step-wizard__heading",
+		headless.PartDesc:     "fui-step-wizard__description",
+		headless.PartBody:     "fui-step-wizard__fields",
+		headless.PartActions:  "fui-step-wizard__actions",
+		headless.PartPrev:     "fui-step-wizard__back",
+		headless.PartNext:     "fui-step-wizard__next",
+		headless.PartStatus:   "fui-visually-hidden",
+	}
+}}
 
 func validateStepWizardConfig(cfg StepWizardConfig) {
 	if len(cfg.Steps) == 0 {
@@ -147,8 +149,8 @@ func StepWizard(cfg StepWizardConfig) render.HTML {
 		ID:           cfg.ID,
 		ExtraAttrs:   headless.Safe(cfg.ExtraAttrs, "class", "id", "method", "action"),
 		Parts:        parts,
-		Strings:      StringsFor(ctx),
-	}, stepWizardClasses))
+		Strings:      stringsForReadOnly(ctx),
+	}, stepWizardClasses.get()))
 }
 
 func stepWizardCSS(_ style.Theme) string {

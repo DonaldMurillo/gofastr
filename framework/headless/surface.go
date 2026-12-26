@@ -196,6 +196,16 @@ var interactiveTags = map[string]bool{
 // quoted ">" or an attribute value that names one of these does not
 // mislead it, and words in the text are only text.
 func holdsInteractiveContent(markup string) bool {
+	if strings.IndexByte(markup, '<') < 0 {
+		return false
+	}
+	if hit, ok := fastHoldsInteractive(markup); ok {
+		return hit
+	}
+	return holdsInteractiveTokenizer(markup)
+}
+
+func holdsInteractiveTokenizer(markup string) bool {
 	z := xhtml.NewTokenizer(strings.NewReader(markup))
 	for {
 		switch z.Next() {
@@ -210,12 +220,191 @@ func holdsInteractiveContent(markup string) bool {
 			for hasAttr {
 				var key []byte
 				key, _, hasAttr = z.TagAttr()
-				k := string(key)
-				if k == "tabindex" || k == "contenteditable" || (k == "usemap" && tag == "img") ||
-					(k == "controls" && (tag == "audio" || tag == "video")) {
+				if isInteractiveAttr(tag, string(key)) {
 					return true
 				}
 			}
 		}
 	}
 }
+
+func isInteractiveAttr(tag, k string) bool {
+	return k == "tabindex" || k == "contenteditable" ||
+		(k == "usemap" && tag == "img") ||
+		(k == "controls" && (tag == "audio" || tag == "video"))
+}
+
+func fastHoldsInteractive(s string) (hit, ok bool) {
+	for i := 0; i < len(s); {
+		lt := strings.IndexByte(s[i:], '<')
+		if lt < 0 {
+			return false, true
+		}
+		i += lt + 1
+		if i >= len(s) {
+			return false, true
+		}
+		next, found, parsed := stepFastInteractiveTag(s, i)
+		if !parsed || found {
+			return found, parsed
+		}
+		i = next
+	}
+	return false, true
+}
+
+func stepFastInteractiveTag(s string, i int) (next int, found, ok bool) {
+	c := s[i]
+	if c == '/' {
+		end := strings.IndexByte(s[i:], '>')
+		if end < 0 {
+			return len(s), false, true
+		}
+		return i + end + 1, false, true
+	}
+	if c == '!' || c == '?' {
+		return 0, false, false
+	}
+	if !isASCIIAlphaByte(c) {
+		return i, false, true
+	}
+	return scanFastInteractiveTag(s, i)
+}
+
+func scanFastInteractiveTag(s string, start int) (next int, found, ok bool) {
+	i := start
+	for i < len(s) && isTagNameByte(s[i]) {
+		i++
+	}
+	rawTag := s[start:i]
+	if isRawOrInteractiveFastTag(rawTag) {
+		if interactiveTags[strings.ToLower(rawTag)] {
+			return i, true, true
+		}
+		return 0, false, false
+	}
+	return scanFastTagAttrs(s, strings.ToLower(rawTag), i)
+}
+
+func scanFastTagAttrs(s, tag string, i int) (next int, found, ok bool) {
+	for i < len(s) {
+		i = skipHTMLSpace(s, i)
+		if i >= len(s) {
+			return 0, false, false
+		}
+		if s[i] == '>' {
+			return i + 1, false, true
+		}
+		if s[i] == '/' {
+			if i+1 < len(s) && s[i+1] == '>' {
+				return i + 2, false, true
+			}
+			i++
+			continue
+		}
+		var hit bool
+		i, hit, ok = scanOneFastTagAttr(s, tag, i)
+		if !ok || hit {
+			return i, hit, ok
+		}
+	}
+	return 0, false, false
+}
+
+func scanOneFastTagAttr(s, tag string, i int) (next int, found, ok bool) {
+	kEnd := scanAttrNameEnd(s, i)
+	if kEnd == i {
+		return 0, false, false
+	}
+	if isInteractiveAttrASCII(tag, s[i:kEnd]) {
+		return kEnd, true, true
+	}
+	next = skipAttrValue(s, kEnd)
+	if next < 0 {
+		return 0, false, false
+	}
+	return next, false, true
+}
+
+func scanAttrNameEnd(s string, i int) int {
+	for i < len(s) && !isAttrNameEnd(s[i]) {
+		i++
+	}
+	return i
+}
+
+func isRawOrInteractiveFastTag(t string) bool {
+	switch len(t) {
+	case 1:
+		return t == "a" || t == "A"
+	case 3:
+		return strings.EqualFold(t, "xmp")
+	case 5:
+		return strings.EqualFold(t, "input") || strings.EqualFold(t, "label") ||
+			strings.EqualFold(t, "embed") || strings.EqualFold(t, "style") || strings.EqualFold(t, "title")
+	case 6:
+		return strings.EqualFold(t, "button") || strings.EqualFold(t, "select") ||
+			strings.EqualFold(t, "iframe") || strings.EqualFold(t, "object") || strings.EqualFold(t, "script")
+	case 7:
+		return strings.EqualFold(t, "details") || strings.EqualFold(t, "summary") || strings.EqualFold(t, "noembed")
+	case 8:
+		return strings.EqualFold(t, "textarea") || strings.EqualFold(t, "noscript") || strings.EqualFold(t, "noframes")
+	case 9:
+		return strings.EqualFold(t, "plaintext")
+	}
+	return false
+}
+
+func isInteractiveAttrASCII(tag, k string) bool {
+	switch len(k) {
+	case 6:
+		return tag == "img" && strings.EqualFold(k, "usemap")
+	case 8:
+		if strings.EqualFold(k, "tabindex") {
+			return true
+		}
+		return (tag == "audio" || tag == "video") && strings.EqualFold(k, "controls")
+	case 15:
+		return strings.EqualFold(k, "contenteditable")
+	}
+	return false
+}
+
+func skipAttrValue(s string, i int) int {
+	i = skipHTMLSpace(s, i)
+	if i >= len(s) || s[i] != '=' {
+		return i
+	}
+	i = skipHTMLSpace(s, i+1)
+	if i >= len(s) {
+		return -1
+	}
+	if q := s[i]; q == '"' || q == '\'' {
+		end := strings.IndexByte(s[i+1:], q)
+		if end < 0 {
+			return -1
+		}
+		return i + 1 + end + 1
+	}
+	for i < len(s) && !isHTMLWS(s[i]) && s[i] != '>' {
+		i++
+	}
+	return i
+}
+
+func skipHTMLSpace(s string, i int) int {
+	for i < len(s) && isHTMLWS(s[i]) {
+		i++
+	}
+	return i
+}
+
+func isASCIIAlphaByte(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+func isTagNameByte(c byte) bool {
+	return isASCIIAlphaByte(c) || (c >= '0' && c <= '9') || c == '-' || c == ':'
+}
+
+func isHTMLWS(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' }
+
+func isAttrNameEnd(c byte) bool { return isHTMLWS(c) || c == '=' || c == '>' || c == '/' }

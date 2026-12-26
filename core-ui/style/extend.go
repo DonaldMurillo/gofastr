@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Extend returns a copy of t that also carries the app's own tokens.
@@ -80,7 +81,9 @@ func mergeDarkTokens(dark, values map[string]string, own []tokenField, owner str
 	return out
 }
 
-var tokenNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+var tokenNamePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+})
 
 // ParseToken turns one custom-property key and CSS value into the typed token
 // it declares.
@@ -122,7 +125,7 @@ func ParseToken(key, value string) (any, error) {
 	default:
 		return nil, fmt.Errorf("--%s: an app token's name starts with a token type: %s", key, strings.Join(AppTokenPrefixes(), ", "))
 	}
-	if !tokenNamePattern.MatchString(name) {
+	if !tokenNamePattern().MatchString(name) {
 		return nil, fmt.Errorf("--%s: the name after %q must be lower-case words joined by single dashes, starting with a letter", key, cat+"-")
 	}
 	setters := map[string]tokenSetter{}

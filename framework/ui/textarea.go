@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -95,7 +95,7 @@ func TextArea(cfg TextAreaConfig) render.HTML {
 			JSON:          jsonSentence(cfg.JSON, cfg.Ctx),
 			ID:            c.ID,
 			Extra:         extra,
-		}, textAreaClasses)))
+		}, textAreaClasses.get())))
 	}
 	class := labelHiddenClass(cfg.LabelHidden, cfg.Class)
 	if cfg.Monospace {
@@ -108,7 +108,7 @@ func TextArea(cfg TextAreaConfig) render.HTML {
 		Error:    cfg.Error,
 		Required: cfg.Required,
 		Parts:    rootClassParts(class),
-	}, fieldClasses, control))
+	}, fieldClasses.get(), control))
 }
 
 func jsonSentence(on bool, ctx context.Context) string {
@@ -121,7 +121,7 @@ func jsonSentence(on bool, ctx context.Context) string {
 	return i18nui.TextAreaInvalidJSON.Text(ctx)
 }
 
-var textAreaStyle = registry.RegisterStyle("ui-textarea", textAreaCSS)
+var textAreaStyle = lazyStyle{name: "ui-textarea", fn: textAreaCSS}
 
 func textAreaCSS(theme style.Theme) string {
 	return style.TextControlCSS(".fui-textarea", theme) + staticCSS("textArea.css")

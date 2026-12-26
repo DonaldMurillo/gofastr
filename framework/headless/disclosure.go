@@ -54,6 +54,7 @@ func (p DisclosureProps) Validate() {
 
 // Disclosure renders the native details disclosure.
 func Disclosure(p DisclosureProps, s Classes) render.HTML {
+	ensureDisclosureBehavior()
 	p.Validate()
 	b := p.Parts.Box(s, PartSummary, PartPanel)
 	own := Merge(Safe(p.ExtraAttrs, "open", "name"), Attrs(map[string]string{

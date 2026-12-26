@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -96,7 +96,7 @@ func PricingCard(cfg PricingCardConfig) render.HTML {
 	}, out...))
 }
 
-var pricingCardStyle = registry.RegisterStyle("ui-pricing-card", pricingCardCSS)
+var pricingCardStyle = lazyStyle{name: "ui-pricing-card", fn: pricingCardCSS}
 
 func pricingCardCSS(_ style.Theme) string {
 	return staticCSS("pricingCard.css")

@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -240,7 +240,7 @@ func heatLevel(v, lo, hi float64) int {
 	return 1 + min(int((v/2-lo/2)/(hi/2-lo/2)*4), 3)
 }
 
-var heatmapStyle = registry.RegisterStyle("ui-heatmap", heatmapCSS)
+var heatmapStyle = lazyStyle{name: "ui-heatmap", fn: heatmapCSS}
 
 func heatmapCSS(_ style.Theme) string {
 	return staticCSS("heatmap.css")

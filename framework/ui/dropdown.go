@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -111,7 +111,7 @@ func dropdownTextTrigger(cfg DropdownConfig) []render.HTML {
 	return trigger
 }
 
-var dropdownStyle = registry.RegisterStyle("ui-dropdown", dropdownCSS)
+var dropdownStyle = lazyStyle{name: "ui-dropdown", fn: dropdownCSS}
 
 func dropdownCSS(_ style.Theme) string {
 	return staticCSS("dropdown.css")

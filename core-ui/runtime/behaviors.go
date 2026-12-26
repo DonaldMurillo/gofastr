@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"sort"
 	"strings"
 	"sync"
 
@@ -55,12 +54,43 @@ func init() {
 	registry.ReserveBehaviorNames(reservedEmbeddedModuleNames...)
 }
 
-var behaviorCache sync.Map
+var (
+	embeddedModSetOnce sync.Once
+	embeddedModSet     map[string]bool
+	embeddedModCache   sync.Map
+	embeddedHashCache  sync.Map
+)
+
+func isEmbeddedModule(name string) bool {
+	embeddedModSetOnce.Do(func() {
+		m := make(map[string]bool, len(reservedEmbeddedModuleNames))
+		for _, n := range reservedEmbeddedModuleNames {
+			m[n] = true
+		}
+		embeddedModSet = m
+	})
+	return embeddedModSet[name]
+}
+
+var (
+	behaviorCache     sync.Map
+	behaviorHashCache sync.Map
+)
 
 type servedBehavior struct {
 	sourceHash string
 	served     string
 	hash       string
+}
+
+type behaviorHash struct {
+	sourceHash string
+	hash       string
+}
+
+func hashJS(src string) string {
+	sum := sha256.Sum256([]byte(src))
+	return hex.EncodeToString(sum[:8])
 }
 
 func behaviorModule(e *registry.BehaviorEntry) *servedBehavior {
@@ -70,16 +100,45 @@ func behaviorModule(e *registry.BehaviorEntry) *servedBehavior {
 		}
 	}
 	src := minify.ServedJS(e.Source)
-	sum := sha256.Sum256([]byte(src))
-	sb := &servedBehavior{sourceHash: e.SourceHash(), served: src, hash: hex.EncodeToString(sum[:8])}
+	h := hashJS(src)
+	sb := &servedBehavior{sourceHash: e.SourceHash(), served: src, hash: h}
 	behaviorCache.Store(e.Name, sb)
+	behaviorHashCache.Store(e.Name, &behaviorHash{sourceHash: sb.sourceHash, hash: h})
 	return sb
 }
 
+func behaviorModuleHash(e *registry.BehaviorEntry) string {
+	if v, ok := behaviorHashCache.Load(e.Name); ok {
+		if bh := v.(*behaviorHash); bh.sourceHash == e.SourceHash() {
+			return bh.hash
+		}
+	}
+	if v, ok := behaviorCache.Load(e.Name); ok {
+		if sb := v.(*servedBehavior); sb.sourceHash == e.SourceHash() {
+			behaviorHashCache.Store(e.Name, &behaviorHash{sourceHash: sb.sourceHash, hash: sb.hash})
+			return sb.hash
+		}
+	}
+	h := hashJS(minify.ServedJS(e.Source))
+	behaviorHashCache.Store(e.Name, &behaviorHash{sourceHash: e.SourceHash(), hash: h})
+	return h
+}
+
 func embeddedModule(name string) (string, bool) {
-	modulesOnce.Do(loadModules)
-	src, ok := modulesData[name]
-	return src, ok
+	if !isEmbeddedModule(name) {
+		return "", false
+	}
+	if v, ok := embeddedModCache.Load(name); ok {
+		return v.(string), true
+	}
+	raw, ok := readEmbeddedModuleSource(name)
+	if !ok {
+		return "", false
+	}
+	served := minify.ServedJS(raw)
+	embeddedModCache.Store(name, served)
+	embeddedHashCache.Store(name, hashJS(served))
+	return served, true
 }
 
 func registeredModule(name string) (string, bool) {
@@ -92,37 +151,31 @@ func registeredModule(name string) (string, bool) {
 
 // ModuleHash returns a module's version, eight hex bytes of SHA-256 over its served bytes, or "".
 func ModuleHash(name string) string {
-	if src, ok := embeddedModule(name); ok {
-		embeddedHashesOnce.Do(func() {
-			for _, n := range embeddedModuleNames() {
-				if s, ok := embeddedModule(n); ok {
-					sum := sha256.Sum256([]byte(s))
-					embeddedHashes[n] = hex.EncodeToString(sum[:8])
-				}
-			}
-		})
-		_ = src
-		return embeddedHashes[name]
+	if isEmbeddedModule(name) {
+		if v, ok := embeddedHashCache.Load(name); ok {
+			return v.(string)
+		}
+		if v, ok := embeddedModCache.Load(name); ok {
+			h := hashJS(v.(string))
+			embeddedHashCache.Store(name, h)
+			return h
+		}
+		raw, ok := readEmbeddedModuleSource(name)
+		if !ok {
+			return ""
+		}
+		h := hashJS(minify.ServedJS(raw))
+		embeddedHashCache.Store(name, h)
+		return h
 	}
 	if e, ok := registry.LookupBehavior(name); ok {
-		return behaviorModule(e).hash
+		return behaviorModuleHash(e)
 	}
 	return ""
 }
 
-var (
-	embeddedHashesOnce sync.Once
-	embeddedHashes     = map[string]string{}
-)
-
 func embeddedModuleNames() []string {
-	modulesOnce.Do(loadModules)
-	out := make([]string, 0, len(modulesData))
-	for name := range modulesData {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
+	return append([]string(nil), reservedEmbeddedModuleNames...)
 }
 
 type behaviorManifest struct {
@@ -134,13 +187,13 @@ type behaviorManifest struct {
 
 // BehaviorsJSON returns the behaviours block the kernel reads, or nil when none is registered.
 func BehaviorsJSON() []byte {
-	all := registry.Behaviors()
+	all := resolveRequiredBehaviors(registry.Behaviors())
 	if len(all) == 0 {
 		return nil
 	}
 	out := make(map[string]behaviorManifest, len(all))
 	for _, e := range all {
-		if _, shadowed := embeddedModule(e.Name); shadowed {
+		if isEmbeddedModule(e.Name) {
 			panic("runtime: behaviour " + e.Name + " shadows an embedded runtime module of the same name")
 		}
 		if e.OnRequest {
@@ -154,6 +207,36 @@ func BehaviorsJSON() []byte {
 		panic("runtime: the behaviours block cannot be marshalled: " + err.Error())
 	}
 	return buf
+}
+
+func resolveRequiredBehaviors(all []*registry.BehaviorEntry) []*registry.BehaviorEntry {
+	for len(all) > 0 {
+		if !resolveMissingRequirements(all) {
+			return all
+		}
+		all = registry.Behaviors()
+	}
+	return all
+}
+
+func resolveMissingRequirements(all []*registry.BehaviorEntry) bool {
+	present := make(map[string]bool, len(all))
+	for _, e := range all {
+		present[e.Name] = true
+	}
+	resolvedAny := false
+	for _, e := range all {
+		for _, r := range e.Requires {
+			if present[r] || isEmbeddedModule(r) {
+				continue
+			}
+			if registry.ResolveBehavior(r) {
+				present[r] = true
+				resolvedAny = true
+			}
+		}
+	}
+	return resolvedAny
 }
 
 func validateRequirements(all []*registry.BehaviorEntry) {

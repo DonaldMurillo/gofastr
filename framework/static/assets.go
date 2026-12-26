@@ -11,7 +11,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
-	"regexp"
+
 	"sort"
 	"strings"
 
@@ -20,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 func jsonString(s string) string {
@@ -215,7 +216,7 @@ func (b *Builder) dumpSEOAssets(res *Result) error {
 	return nil
 }
 
-var sitemapLoc = regexp.MustCompile(`<loc>([^<]*)</loc>`)
+var sitemapLoc = lazyre.Pattern{Expr: `<loc>([^<]*)</loc>`}
 
 func (b *Builder) exportedSitemap(pages map[string]bool) ([]uihost.SitemapFile, bool) {
 	files, ok := b.Host.SitemapFiles(b.BasePath, func(p string) bool { return pages[p] })

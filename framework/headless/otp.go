@@ -57,8 +57,9 @@ type OneTimeCodeProps struct {
 // JavaScript, the canonical input submits the code directly. The bound digit
 // group takes its name from that input's label, falling back to OneTimeCodeGroup.
 func OneTimeCode(p OneTimeCodeProps, s Classes) render.HTML {
+	ensureOTPBehavior()
 	digits, enter := validateOTPProps(p)
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 
 	val := cleanOTPDigits(p.Value, digits)

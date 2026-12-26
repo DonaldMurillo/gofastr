@@ -8,20 +8,14 @@ import (
 )
 
 func TestDictateAssetsArchiveMatchesDisk(t *testing.T) {
-	for _, tc := range []struct {
-		file string
-		got  string
-	}{
-		{"dictate.js", dictateJS},
-		{"dictate-audio.js", dictateAudioJS},
-		{"dictate-ui.js", dictateUIJS},
-	} {
-		want, err := os.ReadFile(tc.file)
+	for _, file := range []string{"dictate.js", "dictate-audio.js", "dictate-ui.js"} {
+		got := dictateAssetsFS.MustString(file)
+		want, err := os.ReadFile(file)
 		if err != nil {
-			t.Fatalf("read %s: %v", tc.file, err)
+			t.Fatalf("read %s: %v", file, err)
 		}
-		if tc.got != string(want) {
-			t.Errorf("%s differs from dictate_assets.tar.gz (got %d B, want %d B); run `go generate ./framework/ui`", tc.file, len(tc.got), len(want))
+		if got != string(want) {
+			t.Errorf("%s differs from dictate_assets.tar.gz (got %d B, want %d B); run `go generate ./framework/ui`", file, len(got), len(want))
 		}
 	}
 }

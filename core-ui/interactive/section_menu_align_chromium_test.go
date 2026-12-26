@@ -22,7 +22,7 @@ import (
 // would load it.
 func menuPage(t *testing.T, body string, js bool) string {
 	t.Helper()
-	css := kitCSS(sectionMenuStyle) + "\n" + sectionMenuDrawerStyle.Entry().CSSFor(style.Theme{})
+	css := kitCSS(&sectionMenuStyle) + "\n" + sectionMenuDrawerStyle.Entry().CSSFor(style.Theme{})
 	script := ""
 	if js {
 		activeLink, ok := uiruntime.Module("activelink")
@@ -71,7 +71,7 @@ func TestSectionMenuRailShowsCollapsedGroups(t *testing.T) {
 		{Label: "Hidden one", Href: "/docs/hidden"},
 	}})
 	menu := SectionMenu(cfg)
-	css := kitCSS(sectionMenuStyle)
+	css := kitCSS(&sectionMenuStyle)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, `<!doctype html><meta charset=utf-8>
@@ -126,7 +126,7 @@ func TestSectionMenuSwapAtMatchesRow(t *testing.T) {
 		cfg.FillColumn = true
 		cfg.SwapAt = tc.swap
 		menu := SectionMenu(cfg)
-		css := kitCSS(sectionMenuStyle)
+		css := kitCSS(&sectionMenuStyle)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			fmt.Fprintf(w, `<!doctype html><meta charset=utf-8><style>body{margin:0}</style><style>%s</style>%s`, css, string(menu))

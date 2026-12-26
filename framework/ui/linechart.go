@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -524,7 +524,7 @@ func writeLineLegend(sb *strings.Builder, series []LineSeries, slots []lineLegen
 	}
 }
 
-var lineChartStyle = registry.RegisterStyle("ui-line-chart", lineChartCSS)
+var lineChartStyle = lazyStyle{name: "ui-line-chart", fn: lineChartCSS}
 
 func lineChartCSS(_ style.Theme) string {
 	return staticCSS("lineChart.css")

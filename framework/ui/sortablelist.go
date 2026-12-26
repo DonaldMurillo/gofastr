@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -65,7 +65,7 @@ func sortableListParts(cfg SortableListConfig) (headless.SortableListProps, head
 		ConflictRPC:      cfg.ConflictRPC,
 		ID:               cfg.ID,
 		ExtraAttrs:       headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-label"),
-		Strings:          StringsFor(cfg.Ctx),
+		Strings:          stringsForReadOnly(cfg.Ctx),
 	}, classes
 }
 
@@ -92,7 +92,7 @@ func RenewSortableVersion(w http.ResponseWriter, version string) {
 	headless.RenewSortableVersion(w, version)
 }
 
-var sortablelistStyle = registry.RegisterStyle("ui-sortablelist", sortablelistCSS)
+var sortablelistStyle = lazyStyle{name: "ui-sortablelist", fn: sortablelistCSS}
 
 func sortablelistCSS(theme style.Theme) string {
 	return staticCSS("sortablelist.css") + style.BelowMD(theme) + staticCSS("sortablelist_2.css")

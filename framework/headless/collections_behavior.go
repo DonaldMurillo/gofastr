@@ -1,14 +1,20 @@
 package headless
 
 import (
+	"sync"
+
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
-
-var collectionsJS = behaviorsFS.MustString("collections.js")
 
 // CollectionsBehaviorName is the runtime module that binds the tag
 // input's and the repeater's hooks.
 const CollectionsBehaviorName = "headless-collections"
 
-var _ = uiregistry.RegisterBehavior(CollectionsBehaviorName, collectionsJS,
-	uiregistry.Markers("[data-hui-tag-input]", "[data-hui-repeater]"))
+var ensureCollectionsBehaviorOnce sync.Once
+
+func ensureCollectionsBehavior() {
+	registerLazyBehavior(&ensureCollectionsBehaviorOnce, func() {
+		_ = uiregistry.RegisterBehavior(CollectionsBehaviorName, behaviorsFS.MustString("collections.js"),
+			uiregistry.Markers("[data-hui-tag-input]", "[data-hui-repeater]"))
+	})
+}

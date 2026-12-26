@@ -6,27 +6,25 @@ import (
 )
 
 var (
-	sectionStyle      = registry.RegisterStyle("ui-section", sectionCSS)
-	formFieldStyle    = registry.RegisterStyle("ui-form-field", formFieldCSS)
-	formSectionStyle  = registry.RegisterStyle("ui-form-section", formSectionCSS)
-	buttonStyle       = registry.RegisterStyle("ui-button", buttonCSS, registry.WithLoad(registry.LoadAlways))
-	statusBadgeStyle  = registry.RegisterStyle("ui-badge", statusBadgeCSS)
-	emptyStateStyle   = registry.RegisterStyle("ui-empty-state", emptyStateCSS)
-	calloutStyle      = registry.RegisterStyle("ui-callout", calloutCSS)
-	statCardStyle     = registry.RegisterStyle("ui-stat-card", statCardCSS)
-	avatarStyle       = registry.RegisterStyle("ui-avatar", avatarCSS)
-	formStyle         = registry.RegisterStyle("ui-form", formCSS)
-	notificationStyle = registry.RegisterStyle("ui-notification", notificationCSS)
-	_                 = registry.RegisterStyle("ui-toast-stack", toastStackCSS)
-	paginationStyle   = registry.RegisterStyle("ui-pagination", paginationCSS)
-	dataTableStyle    = registry.RegisterStyle("ui-data-table", dataTableCSS)
-	codeBlockStyle    = registry.RegisterStyle("ui-code-block", codeBlockCSS)
-	skipLinkStyle     = registry.RegisterStyle("ui-skip-link", skipLinkCSS)
-	themeToggleStyle  = registry.RegisterStyle("ui-theme-toggle", themeToggleCSS)
-	backToTopStyle    = registry.RegisterStyle("ui-back-to-top", backToTopCSS)
-	stepWizardStyle   = registry.RegisterStyle("ui-step-wizard", stepWizardCSS)
-	formRepeaterStyle = registry.RegisterStyle("ui-form-repeater", formRepeaterCSS)
-	_                 = registry.RegisterStyle("ui-dictate", dictateCSS)
+	sectionStyle      = lazyStyle{name: "ui-section", fn: sectionCSS}
+	formFieldStyle    = lazyStyle{name: "ui-form-field", fn: formFieldCSS}
+	formSectionStyle  = lazyStyle{name: "ui-form-section", fn: formSectionCSS}
+	buttonStyle       = lazyStyle{name: "ui-button", fn: buttonCSS, load: registry.LoadAlways}
+	statusBadgeStyle  = lazyStyle{name: "ui-badge", fn: statusBadgeCSS}
+	emptyStateStyle   = lazyStyle{name: "ui-empty-state", fn: emptyStateCSS}
+	calloutStyle      = lazyStyle{name: "ui-callout", fn: calloutCSS}
+	statCardStyle     = lazyStyle{name: "ui-stat-card", fn: statCardCSS}
+	avatarStyle       = lazyStyle{name: "ui-avatar", fn: avatarCSS}
+	formStyle         = lazyStyle{name: "ui-form", fn: formCSS}
+	notificationStyle = lazyStyle{name: "ui-notification", fn: notificationCSS}
+	paginationStyle   = lazyStyle{name: "ui-pagination", fn: paginationCSS}
+	dataTableStyle    = lazyStyle{name: "ui-data-table", fn: dataTableCSS}
+	codeBlockStyle    = lazyStyle{name: "ui-code-block", fn: codeBlockCSS}
+	skipLinkStyle     = lazyStyle{name: "ui-skip-link", fn: skipLinkCSS}
+	themeToggleStyle  = lazyStyle{name: "ui-theme-toggle", fn: themeToggleCSS}
+	backToTopStyle    = lazyStyle{name: "ui-back-to-top", fn: backToTopCSS}
+	stepWizardStyle   = lazyStyle{name: "ui-step-wizard", fn: stepWizardCSS}
+	formRepeaterStyle = lazyStyle{name: "ui-form-repeater", fn: formRepeaterCSS}
 )
 
 func buttonCSS(t style.Theme) string {

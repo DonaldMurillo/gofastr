@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -174,7 +174,7 @@ func Gauge(cfg GaugeConfig) render.HTML {
 
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
-var gaugeStyle = registry.RegisterStyle("ui-gauge", gaugeCSS)
+var gaugeStyle = lazyStyle{name: "ui-gauge", fn: gaugeCSS}
 
 func gaugeCSS(_ style.Theme) string {
 	return staticCSS("gauge.css")

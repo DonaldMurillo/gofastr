@@ -5,9 +5,9 @@ import (
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
-	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
+
 	"github.com/DonaldMurillo/gofastr/core/render"
 
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -64,9 +64,7 @@ func renderConfirmDialogTemplate(ctx context.Context) render.HTML {
 	))
 }
 
-var _ = registry.RegisterTemplate(preset.ConfirmTemplate, confirmDialogTemplate)
-
-var confirmDialogStyle = registry.RegisterStyle("ui-confirm-dialog", confirmDialogCSS)
+var confirmDialogStyle = lazyStyle{name: "ui-confirm-dialog", fn: confirmDialogCSS}
 
 func confirmDialogCSS(_ style.Theme) string {
 	return staticCSS("confirmDialog.css") + style.OverlayBackdropCSS("  ") + staticCSS("confirmDialog_2.css")

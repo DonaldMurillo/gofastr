@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -62,9 +62,9 @@ func PollingIndicator(cfg PollingIndicatorConfig) render.HTML {
 	))
 }
 
-var pollingIndicatorStyle = registry.RegisterStyle("ui-polling-indicator", func(_ style.Theme) string {
+var pollingIndicatorStyle = lazyStyle{name: "ui-polling-indicator", fn: func(_ style.Theme) string {
 	return pollingIndicatorCSSText
-})
+}}
 
 const pollingIndicatorCSSText = `
 .fui-polling-indicator {

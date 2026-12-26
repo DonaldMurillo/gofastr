@@ -133,16 +133,16 @@ func TestButtonSheetServesVariantCSS(t *testing.T) {
 // too.
 func TestRegisteredVariantLandsInTheClassMap(t *testing.T) {
 	t.Parallel()
-	if got := buttonClasses.Variant(headless.PartRoot, "brand"); got != "fui-button--brand" {
+	if got := buttonClasses.get().Variant(headless.PartRoot, "brand"); got != "fui-button--brand" {
 		t.Errorf("root--brand lookup = %q, want fui-button--brand", got)
 	}
-	if got := buttonClasses.Variant(headless.PartRoot, "hero"); got != "fui-button--hero" {
+	if got := buttonClasses.get().Variant(headless.PartRoot, "hero"); got != "fui-button--hero" {
 		t.Errorf("root--hero lookup = %q, want fui-button--hero", got)
 	}
-	if got := buttonClasses.Class(headless.PartRoot); got != "fui-button" {
+	if got := buttonClasses.get().Class(headless.PartRoot); got != "fui-button" {
 		t.Errorf("root class = %q, want fui-button", got)
 	}
-	if got := buttonClasses.Class(headless.PartIcon); got != "fui-button__icon" {
+	if got := buttonClasses.get().Class(headless.PartIcon); got != "fui-button__icon" {
 		t.Errorf("icon class = %q, want fui-button__icon", got)
 	}
 }

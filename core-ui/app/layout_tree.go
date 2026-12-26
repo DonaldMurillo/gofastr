@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -126,9 +125,33 @@ func validVTName(name string) bool {
 	return true
 }
 
-var vtWidthRe = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?(px|rem|em)$`)
+func validVTWidth(w string) bool {
+	switch {
+	case strings.HasSuffix(w, "rem"):
+		w = w[:len(w)-3]
+	case strings.HasSuffix(w, "px"), strings.HasSuffix(w, "em"):
+		w = w[:len(w)-2]
+	default:
+		return false
+	}
+	intPart, fracPart, hasDot := strings.Cut(w, ".")
+	if !isASCIIDigits(intPart) {
+		return false
+	}
+	return !hasDot || isASCIIDigits(fracPart)
+}
 
-func validVTWidth(w string) bool { return vtWidthRe.MatchString(w) }
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
 
 // NewLayout creates a layout whose body is built by build on every render (see LayoutSpec).
 func NewLayout(name string, spec LayoutSpec, build LayoutFunc) *Layout {

@@ -113,6 +113,7 @@ func overlayHeader(b Box, p OverlayProps, w *Strings) (render.HTML, string, bool
 }
 
 func Overlay(p OverlayProps, s Classes, children ...render.HTML) render.HTML {
+	ensureOverlayBehavior()
 	placement := p.Placement
 	if placement == "" {
 		placement = OverlayCenter
@@ -123,7 +124,7 @@ func Overlay(p OverlayProps, s Classes, children ...render.HTML) render.HTML {
 		panic("headless: Overlay Placement must be center, end, start, or bottom, got " + string(placement))
 	}
 
-	w := p.Strings.Resolve()
+	w := p.Strings.readOnly()
 	b := p.Parts.Box(s)
 
 	rootAttrs := Merge(Safe(p.ExtraAttrs, "id"), Attrs(map[string]string{

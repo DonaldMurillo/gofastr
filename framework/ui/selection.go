@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -57,12 +57,12 @@ func Selection(cfg SelectionConfig) render.HTML {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	w := StringsFor(ctx)
+	w := stringsForReadOnly(ctx)
 	var copyBtn render.HTML
 	if cfg.Copy != "" && cfg.Floating && !cfg.CustomBar {
 		copyBtn = headless.Own(Button(ButtonConfig{
 			Ctx:     ctx,
-			Label:   w.Resolve().SelectionCopy,
+			Label:   w.SelectionCopy,
 			Icon:    "copy",
 			Variant: ButtonSecondary,
 		}))
@@ -85,7 +85,7 @@ func Selection(cfg SelectionConfig) render.HTML {
 		ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs, "class", "id"),
 		Parts:      rootClassParts(rootClass),
 		Strings:    w,
-	}, selectionClasses))
+	}, selectionClasses.get()))
 }
 
 // SelectAll returns a DataTable column whose header checkbox toggles every
@@ -138,7 +138,7 @@ func (cfg SelectionConfig) Item(value, label string, content render.HTML) render
 		Form:    cfg.Form,
 		ID:      id,
 		Content: content,
-	}, selectionItemClasses))
+	}, selectionItemClasses.get()))
 }
 
 func unscopedSelectionIDPart(s string) string {
@@ -197,22 +197,26 @@ func (cfg SelectionConfig) checkbox(value, label string, hidden bool) render.HTM
 	})
 }
 
-var selectionClasses = headless.Classes{
-	headless.PartRoot:          "fui-selection",
-	headless.PartBody:          "fui-selection__body",
-	headless.PartActions:       "fui-selection__bar",
-	headless.PartStatus:        "fui-selection__count",
-	headless.PartControl:       "fui-selection__clear",
-	headless.PartSelectionCopy: "fui-selection__copy",
-}
+var selectionClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:          "fui-selection",
+		headless.PartBody:          "fui-selection__body",
+		headless.PartActions:       "fui-selection__bar",
+		headless.PartStatus:        "fui-selection__count",
+		headless.PartControl:       "fui-selection__clear",
+		headless.PartSelectionCopy: "fui-selection__copy",
+	}
+}}
 
-var selectionItemClasses = headless.Classes{
-	headless.PartRoot:    "fui-selection__item",
-	headless.PartControl: "fui-selection__item-input",
-	headless.PartBody:    "fui-selection__item-content",
-}
+var selectionItemClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:    "fui-selection__item",
+		headless.PartControl: "fui-selection__item-input",
+		headless.PartBody:    "fui-selection__item-content",
+	}
+}}
 
-var selectionStyle = registry.RegisterStyle("ui-selection", selectionCSS)
+var selectionStyle = lazyStyle{name: "ui-selection", fn: selectionCSS}
 
 func selectionCSS(_ style.Theme) string {
 	return staticCSS("selection.css")

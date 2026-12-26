@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -65,8 +65,6 @@ func SignOut(cfg SignOutConfig) render.HTML {
 	return signOutStyle.WrapHTML(render.HTML(b.String()))
 }
 
-var signOutStyle = registry.RegisterStyle("ui-sign-out", func(_ style.Theme) string {
+var signOutStyle = lazyStyle{name: "ui-sign-out", fn: func(_ style.Theme) string {
 	return `[data-cui-comp="ui-sign-out"] { display: inline-flex; margin: 0; }`
-})
-
-var _ = signOutStyle
+}}

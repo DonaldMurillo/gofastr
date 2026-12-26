@@ -2,7 +2,7 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -37,7 +37,7 @@ func SidebarBrand(cfg SidebarBrandConfig) render.HTML {
 		html.Span(html.TextConfig{Class: "fui-sidebar-brand__text", ExtraAttrs: internal}, text...)))
 }
 
-var sidebarBrandStyle = registry.RegisterStyle("ui-sidebar-brand", sidebarBrandCSS)
+var sidebarBrandStyle = lazyStyle{name: "ui-sidebar-brand", fn: sidebarBrandCSS}
 
 func sidebarBrandCSS(_ style.Theme) string {
 	return staticCSS("sidebarBrand.css")

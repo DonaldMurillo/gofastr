@@ -5,7 +5,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -106,4 +106,4 @@ func AnchoredRail(cfg AnchoredRailConfig) render.HTML {
 	return interactive.PhoneSheet(interactive.PhoneSheetConfig{Ctx: cfg.Ctx, ID: sheetID, Title: cfg.Label, SwapAt: cfg.SwapAt, Top: cfg.PhoneSheetTop}, rail)
 }
 
-var anchoredRailStyle = registry.RegisterStyle("ui-anchored-rail", anchoredRailCSS)
+var anchoredRailStyle = lazyStyle{name: "ui-anchored-rail", fn: anchoredRailCSS}

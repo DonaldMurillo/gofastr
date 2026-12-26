@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	_ "embed"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -20,28 +21,35 @@ var lightboxJS string
 //go:embed lightbox-zoom.js
 var lightboxZoomJS string
 
-var _ = registry.RegisterBehavior("lightbox-zoom", lightboxZoomJS, registry.OnRequest())
+var lightboxBehOnce sync.Once
 
-var _ = registry.RegisterBehavior("lightbox", lightboxJS,
-	registry.Markers("[data-fui-lightbox]"),
-	registry.Requires("widgets", "lightbox-zoom"),
-	registry.Interactions(
-		registry.Interaction{
-			Event:    "click",
-			Selector: "[data-fui-lightbox-prev],[data-fui-lightbox-next]",
-		},
-		registry.Interaction{
-			Event: "keydown",
-			Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox]",
-			Keys:  []string{"ArrowLeft", "ArrowRight"},
-		},
-		registry.Interaction{
-			Event: "keydown",
-			Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox-viewport]:focus",
-			Keys:  []string{"Enter"},
-		},
-	),
-)
+func ensureLightboxBehavior() {
+	lightboxBehOnce.Do(func() {
+		registry.RegisterBuiltins(func() {
+			_ = registry.RegisterBehavior("lightbox", lightboxJS,
+				registry.Markers("[data-fui-lightbox]"),
+				registry.Requires("widgets", "lightbox-zoom"),
+				registry.Interactions(
+					registry.Interaction{
+						Event:    "click",
+						Selector: "[data-fui-lightbox-prev],[data-fui-lightbox-next]",
+					},
+					registry.Interaction{
+						Event: "keydown",
+						Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox]",
+						Keys:  []string{"ArrowLeft", "ArrowRight"},
+					},
+					registry.Interaction{
+						Event: "keydown",
+						Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox-viewport]:focus",
+						Keys:  []string{"Enter"},
+					},
+				),
+			)
+			_ = registry.RegisterBehavior("lightbox-zoom", lightboxZoomJS, registry.OnRequest())
+		})
+	})
+}
 
 // LightboxConfig configures a Lightbox.
 type LightboxConfig struct {
@@ -66,6 +74,7 @@ type LightboxConfig struct {
 // data-cui-open="<Name>" and a data-cui-deeplink of src, alt, caption
 // and group. It panics without Name.
 func Lightbox(cfg LightboxConfig) *widget.Builder {
+	ensureLightboxBehavior()
 	if cfg.Name == "" {
 		panic("ui: Lightbox requires Name")
 	}
@@ -106,19 +115,21 @@ type lightboxSlot struct {
 	extraAttrs    html.Attrs
 }
 
-var lightboxClasses = headless.Classes{
-	headless.PartRoot:           "fui-lightbox cui-slot-bare",
-	headless.PartVisuallyHidden: "fui-visually-hidden",
-	headless.PartFigure:         "fui-lightbox__figure",
-	headless.PartViewport:       "fui-lightbox__viewport",
-	headless.PartImage:          "fui-lightbox__full",
-	headless.PartStatus:         "fui-visually-hidden",
-	headless.PartCaption:        "fui-lightbox__caption",
-	headless.PartToolbar:        "fui-lightbox__toolbar",
-	headless.PartPrev:           "fui-lightbox__nav fui-lightbox__nav--prev",
-	headless.PartNext:           "fui-lightbox__nav fui-lightbox__nav--next",
-	headless.PartDownload:       "fui-lightbox__download",
-}
+var lightboxClasses = lazyClasses{fn: func() headless.Classes {
+	return headless.Classes{
+		headless.PartRoot:           "fui-lightbox cui-slot-bare",
+		headless.PartVisuallyHidden: "fui-visually-hidden",
+		headless.PartFigure:         "fui-lightbox__figure",
+		headless.PartViewport:       "fui-lightbox__viewport",
+		headless.PartImage:          "fui-lightbox__full",
+		headless.PartStatus:         "fui-visually-hidden",
+		headless.PartCaption:        "fui-lightbox__caption",
+		headless.PartToolbar:        "fui-lightbox__toolbar",
+		headless.PartPrev:           "fui-lightbox__nav fui-lightbox__nav--prev",
+		headless.PartNext:           "fui-lightbox__nav fui-lightbox__nav--next",
+		headless.PartDownload:       "fui-lightbox__download",
+	}
+}}
 
 // Render is RenderCtx with no reader: the English viewer.
 func (s *lightboxSlot) Render() render.HTML { return s.RenderCtx(context.Background()) }
@@ -139,13 +150,13 @@ func (s *lightboxSlot) RenderCtx(ctx context.Context) render.HTML {
 		DownloadIcon: Icon("download", IconConfig{Size: "22"}),
 		Wiring:       headless.LightboxWiring{Viewer: s.name, Nav: s.navArrows},
 		ExtraAttrs:   s.extraAttrs,
-		Strings:      StringsFor(ctx),
-	}, lightboxClasses))
+		Strings:      stringsForReadOnly(ctx),
+	}, lightboxClasses.get()))
 }
 
 var _ component.ContextComponent = (*lightboxSlot)(nil)
 
-var lightboxStyle = registry.RegisterStyle("ui-lightbox", lightboxCSS)
+var lightboxStyle = lazyStyle{name: "ui-lightbox", fn: lightboxCSS}
 
 func lightboxCSS(_ style.Theme) string {
 	return staticCSS("lightbox.css")

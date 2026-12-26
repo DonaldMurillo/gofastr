@@ -53,7 +53,7 @@ func menuSite(t *testing.T, opts menuSiteOpts) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	css := kitCSS(sectionMenuStyle)
+	css := kitCSS(&sectionMenuStyle)
 	if opts.menu == nil {
 		opts.menu = func(path string) SectionMenuConfig {
 			return SectionMenuConfig{
@@ -189,7 +189,7 @@ func TestSectionMenuQueryTabsHaveOneCurrentPage(t *testing.T) {
 	if !ok {
 		t.Fatal("activelink module not embedded")
 	}
-	css := kitCSS(sectionMenuStyle)
+	css := kitCSS(&sectionMenuStyle)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/__menu-runtime.js" {
 			w.Header().Set("Content-Type", "application/javascript")
