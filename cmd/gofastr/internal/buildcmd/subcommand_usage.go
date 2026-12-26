@@ -5,13 +5,14 @@ import (
 )
 
 func printBuildUsage() {
-	fmt.Println(`Usage: gofastr build [--no-generate] [--no-a11y] [--no-embed-check] [--no-contracts] [--allow-unverified-embeds] [--pkg=<path>] [-o=<output>]
+	fmt.Println(`Usage: gofastr build [--no-generate] [--no-a11y] [--no-embed-check] [--no-contracts] [--allow-unverified-embeds] [--pkg=<path>] [-o=<output>] [--ldflags=<flags>]
        gofastr build --target=browser|cloudflare [--check] [--env-file=<path>] [flags above]
 
 Run from the project root. Build runs codegen for a codegen: section,
 an existing entities/client, or app endpoints. It then runs go vet,
 the accessibility and .ui.go hydration-sandbox lints, the embed-surface
-server-action gate, the contract gate (gofastr verify), and go build.
+server-action gate, the contract gate (gofastr verify), and
+go build -trimpath -ldflags="-s -w".
 
 --no-generate             skip the codegen step
 --no-a11y                 skip the accessibility gate (the .ui.go sandbox gate still runs)
@@ -20,6 +21,7 @@ server-action gate, the contract gate (gofastr verify), and go build.
 --allow-unverified-embeds keep proven violations fatal but downgrade a surface the analyzer cannot follow
 --pkg=<path>              package to compile (default .); e.g. --pkg ./cmd/server
 -o=<output>               binary output path (default bin/server); --output=<output> also works
+--ldflags=<flags>         extra linker flags appended to -s -w (merged with any -ldflags in GOFLAGS)
 --target=browser          compile to WebAssembly and write the static files that run the
                           app in the browser alone, to dist/browser or the -o directory
                           (experimental, not supported yet)

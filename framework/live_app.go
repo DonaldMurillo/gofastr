@@ -88,10 +88,12 @@ func (a *App) buildLive() {
 		if err != nil {
 			panic("framework: WithFanout: wiring live data: " + err.Error())
 		}
-		a.OnStop(func() error {
+		if err := a.lc.PrependDrainer(stopHookDrainer(func() error {
 			stop()
 			return nil
-		})
+		})); err != nil {
+			stop()
+		}
 	}
 }
 

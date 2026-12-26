@@ -131,11 +131,103 @@ func compile(opts buildOptions) bool {
 		return compiled != nil && writeWasm(compiled)
 	}
 	cli.Info("Compiling %s...", opts.pkg)
-	if !runGo("build", "-trimpath", "-ldflags=-s -w", "-o", opts.output, opts.pkg) {
+	if !runGo(buildArgs(opts, readGoFlags())...) {
 		cli.Fail("Build target %q failed", opts.pkg)
 		return false
 	}
 	return true
+}
+
+const defaultBuildLDFlags = "-s -w"
+
+func buildArgs(opts buildOptions, goflags string) []string {
+	return []string{"build", "-trimpath", "-ldflags=" + mergeBuildLDFlags(goflags, opts.ldflags), "-o", opts.output, opts.pkg}
+}
+
+func readGoFlags() string {
+	if v, ok := os.LookupEnv("GOFLAGS"); ok {
+		return v
+	}
+	cmd := exec.Command("go", "env", "GOFLAGS")
+	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func mergeBuildLDFlags(goflags, extra string) string {
+	parts := []string{defaultBuildLDFlags}
+	if fromEnv := goflagsLDFlags(goflags); fromEnv != "" {
+		parts = append(parts, fromEnv)
+	}
+	if extra = strings.TrimSpace(extra); extra != "" {
+		parts = append(parts, extra)
+	}
+	return strings.Join(parts, " ")
+}
+
+func goflagsLDFlags(goflags string) string {
+	var found string
+	for _, field := range splitGoFlags(goflags) {
+		flag, value, hasEq := strings.Cut(field, "=")
+		if hasEq && (flag == "-ldflags" || flag == "--ldflags") {
+			found = value
+		}
+	}
+	return strings.TrimSpace(found)
+}
+
+func splitGoFlags(s string) []string {
+	var fields []string
+	for i := 0; i < len(s); {
+		for i < len(s) && isGoFlagSpace(s[i]) {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		field, next := nextGoFlagField(s, i)
+		fields = append(fields, field)
+		i = next
+	}
+	return fields
+}
+
+func isGoFlagSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+func nextGoFlagField(s string, start int) (string, int) {
+	if q := s[start]; q == '"' || q == '\'' {
+		return consumeQuotedValue(s, start)
+	}
+	var b strings.Builder
+	sawEq := false
+	i := start
+	for i < len(s) && !isGoFlagSpace(s[i]) {
+		c := s[i]
+		b.WriteByte(c)
+		i++
+		if !sawEq && c == '=' {
+			sawEq = true
+			if i < len(s) && (s[i] == '"' || s[i] == '\'') {
+				val, next := consumeQuotedValue(s, i)
+				b.WriteString(val)
+				return b.String(), next
+			}
+		}
+	}
+	return b.String(), i
+}
+
+func consumeQuotedValue(s string, start int) (string, int) {
+	q := s[start]
+	if end := strings.IndexByte(s[start+1:], q); end >= 0 {
+		return s[start+1 : start+1+end], start + end + 2
+	}
+	return s[start+1:], len(s)
 }
 
 func vet(opts buildOptions) bool {

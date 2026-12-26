@@ -179,3 +179,16 @@ func TestDevSurfaceSkipsScaleArms(t *testing.T) {
 		t.Errorf("want the stroke arm on a dev surface, got %d: %v", len(found), found)
 	}
 }
+
+func TestBareThemeLiteralInDesignSystemStylesheetIsReported(t *testing.T) {
+	ds := designFixture(t, "framework/ui/styles/card.css",
+		"/* .a { border: 1px solid red; } */\n.a { border: 1px solid var(--color-border); }\n.b { padding: var(--spacing-md, 8px); }\n")
+	found := countRule(t, ds, contracts.RuleBareThemeLiteral)
+	if len(found) != 1 || found[0].Line != 2 || !strings.Contains(found[0].Message, "--stroke-thin") {
+		t.Fatalf("want 1 GOFASTR1823 at line 2 naming --stroke-thin, got %v", found)
+	}
+	devDS := designFixture(t, "framework/dev/styles/panel.css", ".a { padding: 6px; color: #fff; }\n")
+	if found := countRule(t, devDS, contracts.RuleBareThemeLiteral); len(found) != 0 {
+		t.Errorf("scale arms fire on a dev stylesheet: %v", found)
+	}
+}

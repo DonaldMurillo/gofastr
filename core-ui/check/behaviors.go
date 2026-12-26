@@ -146,8 +146,12 @@ func resolveTarBehaviorFile(pos token.Position, dir, ident, entry string) ([]str
 		return nil, fmt.Errorf("registered behaviour at %s: open %s: %w", pos, dir, err)
 	}
 	defer root.Close()
-	if _, err := root.Stat(entry); err != nil {
+	info, err := root.Stat(entry)
+	if err != nil {
 		return nil, fmt.Errorf("registered behaviour at %s: %s reads %q, which is not there", pos, ident, entry)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("registered behaviour at %s: %s reads %q, which is a directory", pos, ident, entry)
 	}
 	return []string{filepath.Join(dir, filepath.FromSlash(entry))}, nil
 }
@@ -203,16 +207,28 @@ func dirHasTarGZEmbed(dir string) bool {
 	if err != nil {
 		return false
 	}
+	fset := token.NewFileSet()
 	for _, de := range entries {
 		if de.IsDir() || !strings.HasSuffix(de.Name(), ".go") || strings.HasSuffix(de.Name(), "_test.go") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, de.Name()))
-		if err != nil {
-			continue
-		}
-		if strings.Contains(string(raw), "//go:embed") && strings.Contains(string(raw), ".tar.gz") {
+		if fileHasTarGZEmbed(fset, filepath.Join(dir, de.Name())) {
 			return true
+		}
+	}
+	return false
+}
+
+func fileHasTarGZEmbed(fset *token.FileSet, path string) bool {
+	f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+	if err != nil {
+		return false
+	}
+	for _, patterns := range embedDirectives(f) {
+		for _, pat := range patterns {
+			if strings.HasSuffix(strings.TrimPrefix(pat, "all:"), ".tar.gz") {
+				return true
+			}
 		}
 	}
 	return false
