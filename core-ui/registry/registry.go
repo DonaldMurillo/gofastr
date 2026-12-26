@@ -6,10 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"maps"
 	"reflect"
 	"runtime"
-	"slices"
+	"sort"
 	"strings"
 	"sync"
 
@@ -228,10 +227,12 @@ func Lookup(name string) (*Entry, bool) {
 // All returns a snapshot of every registered entry, sorted by name.
 func All() []*Entry {
 	mu.RLock()
-	out := slices.SortedFunc(maps.Values(entries), func(a, b *Entry) int {
-		return strings.Compare(a.Name, b.Name)
-	})
+	out := make([]*Entry, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e)
+	}
 	mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 

@@ -1,0 +1,141 @@
+, (pointer: coarse) {
+  .fui-switch,
+  .fui-switch + :is(.fui-choice-field__error, .fui-choice-field__hint, [data-hui-field-error]) {
+    --ui-switch-track-width: var(--ui-switch-track-width-touch, 3rem);
+    --ui-switch-track-height: var(--ui-switch-track-height-touch, 1.75rem);
+  }
+}
+.fui-switch__text {
+  flex: 1 1 auto;
+  font-size: var(--text-sm);
+  color: var(--color-text, #09090B);
+  line-height: var(--leading-snug, 1.4);
+}
+
+/* ─── Shared state styling, from the state attributes themselves. ─── */
+.fui-choice__input:focus-visible,
+.fui-switch__input:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+.fui-choice--checkbox .fui-choice__input:is(:user-invalid, [aria-invalid="true"]),
+.fui-choice--radio .fui-choice__input:is(:user-invalid, [aria-invalid="true"]),
+.fui-choice__input:is(:user-invalid, [aria-invalid="true"]),
+.fui-switch__input:is(:user-invalid, [aria-invalid="true"]) {
+  border-color: var(--color-danger, #B91C1C);
+}
+.fui-choice--radio .fui-choice__input:checked:is(:user-invalid, [aria-invalid="true"]) {
+  background-image: radial-gradient(circle at center, var(--color-danger, #B91C1C) 0 5px, transparent 5.5px);
+}
+.fui-choice__input:disabled,
+.fui-switch__input:disabled {
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}
+.fui-choice:has(.fui-choice__input:disabled),
+.fui-switch:has(.fui-switch__input:disabled) {
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}
+
+/* ─── The errored-run shell: a standalone choice with a message. ─── */
+.fui-choice-field {
+  display: grid;
+  gap: var(--spacing-xs, 2px);
+  justify-items: start;
+}
+.fui-choice-field__error,
+.fui-choice-field__hint,
+.fui-choice + [data-hui-field-error],
+.fui-switch + [data-hui-field-error] {
+  margin: 0;
+  /* Under the label's text, where a hint inside the label sits. */
+  padding-inline-start: calc(var(--ui-choice-box-size, 1.25rem) + var(--spacing-md, 8px));
+  font-size: var(--text-sm, 0.875rem);
+}
+.fui-switch + :is(.fui-choice-field__error, .fui-choice-field__hint, [data-hui-field-error]) {
+  padding-inline-start: calc(var(--ui-switch-track-width, 2.25rem) + var(--spacing-md, 8px));
+}
+/* The row keeps its touch target, but its spare height goes above the
+   label so the error reads as part of the choice it belongs to. */
+.fui-choice:not(.fui-choice-group *):has(+ [data-hui-field-error]:not(:empty)) {
+  padding-block-start: max(var(--spacing-sm, 4px), calc(var(--spacing-touch-target, 44px) - var(--ui-choice-box-size, 1.25rem) - var(--spacing-sm, 4px)));
+}
+/* The hook alias dresses the paragraph the runtime's form-errors module
+   places after a bare choice or switch (see the field sheet's twin). */
+.fui-choice-field__error,
+.fui-choice + [data-hui-field-error],
+.fui-switch + [data-hui-field-error] { color: var(--color-danger, #B91C1C); }
+.fui-choice-field__hint { color: var(--color-text-muted, #52525B); }
+
+/* ─── Choice groups: a real fieldset, laid out as a stack of rows. ─── */
+.fui-choice-group {
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: var(--spacing-sm, 4px);
+}
+.fui-choice-group__legend {
+  font-weight: var(--font-weight-medium);
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text, #09090B);
+  padding: 0;
+  margin-bottom: var(--spacing-xs, 2px);
+}
+/* The same required mark a field's label carries, drawn from the same
+   state attribute: an asterisk with empty alternative text, so the
+   legend's accessible name stays clean. The rule itself is on the
+   leaves' required attributes; this is the cue beside it. */
+.fui-choice-group__legend[data-required]::after {
+  content: " *";
+  content: " *" / "";
+  color: var(--color-danger, #B91C1C);
+}
+.fui-choice-group__hint,
+.fui-choice-group__error {
+  margin: 0;
+  font-size: var(--text-sm, 0.875rem);
+}
+.fui-choice-group__hint  { color: var(--color-text-muted, #52525B); }
+.fui-choice-group__error { color: var(--color-danger, #B91C1C); }
+
+/* Forced colours (Windows high contrast) drop background images and
+   author colours, which is all the tick, the dot and the thumb are
+   drawn with. The controls opt out and redraw in system colours. */
+@media (forced-colors: active) {
+  .fui-choice__input,
+  .fui-switch__input {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background-color: Canvas;
+  }
+  .fui-choice__input:focus-visible,
+  .fui-switch__input:focus-visible { outline-color: Highlight; }
+  .fui-choice__input:disabled,
+  .fui-switch__input:disabled { border-color: GrayText; }
+  .fui-choice--checkbox .fui-choice__input:checked {
+    background-color: Highlight;
+    border-color: Highlight;
+    background-image:
+      linear-gradient(to top right, transparent calc(50% - 1px), HighlightText calc(50% - 1px), HighlightText calc(50% + 1px), transparent calc(50% + 1px)),
+      linear-gradient(to bottom right, transparent calc(50% - 1px), HighlightText calc(50% - 1px), HighlightText calc(50% + 1px), transparent calc(50% + 1px));
+  }
+  .fui-choice--checkbox .fui-choice__input:indeterminate {
+    background-color: Highlight;
+    border-color: Highlight;
+    background-image: linear-gradient(HighlightText, HighlightText);
+  }
+  .fui-choice--radio .fui-choice__input:checked {
+    border-color: Highlight;
+    background-image: radial-gradient(circle at center, Highlight 0 5px, transparent 5.5px);
+  }
+  .fui-switch__input {
+    background-image: radial-gradient(circle, CanvasText 0 58%, transparent 66%);
+  }
+  .fui-switch__input:checked {
+    background-color: Highlight;
+    border-color: Highlight;
+    background-image: radial-gradient(circle, HighlightText 0 58%, transparent 66%);
+  }
+}

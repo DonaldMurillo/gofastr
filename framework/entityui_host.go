@@ -29,31 +29,9 @@ func (a *App) EntityUI(ext entityui.Extensions) *entityui.UI {
 	if a.entityUI != nil {
 		panic("framework: EntityUI was already called on this app; its bulk and export routes belong to that UI, so pass the *entityui.UI it returned instead of building a second")
 	}
-	held := newMuxReplay(a.router.Routes())
-	for _, ent := range a.Registry.AllSorted() {
-		if !a.entityUIOwns(ent) {
-			continue
-		}
-		if mount, ok := a.crudMounts[ent]; ok {
-			for _, pattern := range entityUIRoutePatterns(mount.full) {
-				if conflict, refused := held.add(pattern, "an EntityUI route"); refused {
-					panic(fmt.Sprintf("framework: EntityUI route %s overlaps %s, %s", pattern, conflict.pattern, conflict.owner))
-				}
-			}
-		}
-	}
-	host := entityUIHost{a: a}
-	if ext.Jobs != nil {
-		if a.DB == nil {
-			panic("framework: EntityUI: Extensions.Jobs needs a database (WithDB): queued bulk runs keep their selection there")
-		}
-		store, err := newSQLBulkStore(context.Background(), a.DB)
-		if err != nil {
-			panic(fmt.Sprintf("framework: EntityUI: %v", err))
-		}
-		host.store = store
-	}
-	u, err := entityui.New(host, ext)
+	a.checkEntityUIRouteConflicts()
+	host := a.buildEntityUIHost(ext)
+	u, err := entityui.New(newEntityUIHostAdapter(host), ext)
 	if err != nil {
 		panic(fmt.Sprintf("framework: EntityUI: %v", err))
 	}
@@ -68,6 +46,40 @@ func (a *App) EntityUI(ext entityui.Extensions) *entityui.UI {
 		})
 	}
 	return u
+}
+
+func (a *App) checkEntityUIRouteConflicts() {
+	held := newMuxReplay(a.router.Routes())
+	for _, ent := range a.Registry.AllSorted() {
+		if !a.entityUIOwns(ent) {
+			continue
+		}
+		mount, ok := a.crudMounts[ent]
+		if !ok {
+			continue
+		}
+		for _, pattern := range entityUIRoutePatterns(mount.full) {
+			if conflict, refused := held.add(pattern, "an EntityUI route"); refused {
+				panic(fmt.Sprintf("framework: EntityUI route %s overlaps %s, %s", pattern, conflict.pattern, conflict.owner))
+			}
+		}
+	}
+}
+
+func (a *App) buildEntityUIHost(ext entityui.Extensions) entityUIHost {
+	host := entityUIHost{a: a}
+	if ext.Jobs == nil {
+		return host
+	}
+	if a.DB == nil {
+		panic("framework: EntityUI: Extensions.Jobs needs a database (WithDB): queued bulk runs keep their selection there")
+	}
+	store, err := newSQLBulkStore(context.Background(), a.DB)
+	if err != nil {
+		panic(fmt.Sprintf("framework: EntityUI: %v", err))
+	}
+	host.store = store
+	return host
 }
 
 func resumeAndPruneBulkJobs(ctx context.Context, u *entityui.UI) {
@@ -138,6 +150,46 @@ type entityUIHost struct {
 	a     *App
 	store *sqlBulkStore
 }
+
+// entityUIHostAdapter implements entityui.Host and its optional interfaces
+// without holding a *App field, keeping *App out of UsedInIface when ReflectMethod is active.
+type entityUIHostAdapter struct {
+	registryFn   func() entity.Registry
+	crudFn       func(*entity.Entity) (*crud.CrudHandler, error)
+	apiPathFn    func(*entity.Entity) (string, bool)
+	translatorFn func() *i18n.Translator
+	hasScreenFn  func(string) (bool, bool)
+	auditFn      func() entityui.AuditReader
+	auditEventFn func(context.Context, string, string, string, map[string]any) error
+	bulkStoreFn  func() entityui.BulkStore
+}
+
+func newEntityUIHostAdapter(h entityUIHost) entityUIHostAdapter {
+	return entityUIHostAdapter{
+		registryFn:   h.Registry,
+		crudFn:       h.Crud,
+		apiPathFn:    h.APIPath,
+		translatorFn: h.Translator,
+		hasScreenFn:  h.HasScreen,
+		auditFn:      h.Audit,
+		auditEventFn: h.AuditEvent,
+		bulkStoreFn:  h.BulkStore,
+	}
+}
+
+func (a entityUIHostAdapter) Registry() entity.Registry                        { return a.registryFn() }
+func (a entityUIHostAdapter) Crud(e *entity.Entity) (*crud.CrudHandler, error) { return a.crudFn(e) }
+func (a entityUIHostAdapter) APIPath(e *entity.Entity) (string, bool)          { return a.apiPathFn(e) }
+func (a entityUIHostAdapter) Translator() *i18n.Translator                     { return a.translatorFn() }
+func (a entityUIHostAdapter) HasScreen(path string) (bool, bool)               { return a.hasScreenFn(path) }
+func (a entityUIHostAdapter) Audit() entityui.AuditReader                      { return a.auditFn() }
+func (a entityUIHostAdapter) AuditEvent(ctx context.Context, ent, op, id string, d map[string]any) error {
+	if d == nil {
+		d = map[string]any{}
+	}
+	return a.auditEventFn(ctx, ent, op, id, d)
+}
+func (a entityUIHostAdapter) BulkStore() entityui.BulkStore { return a.bulkStoreFn() }
 
 func (h entityUIHost) Registry() entity.Registry { return h.a.Registry }
 

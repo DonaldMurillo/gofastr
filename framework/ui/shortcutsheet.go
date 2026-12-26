@@ -166,61 +166,9 @@ var (
 )
 
 func shortcutListCSS(_ style.Theme) string {
-	return `:where([data-cui-comp="ui-shortcut-list"]).fui-shortcut-list {
-  margin: 0;
-  display: grid;
-}
-[data-cui-comp="ui-shortcut-list"] .fui-shortcut-list__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-md, 8px);
-  padding-block: var(--spacing-sm, 4px);
-  border-block-end: var(--stroke-thin, 1px) solid var(--color-border);
-}
-[data-cui-comp="ui-shortcut-list"] .fui-shortcut-list__row:last-child { border-block-end: 0; }
-[data-cui-comp="ui-shortcut-list"] .fui-shortcut-list__label {
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-text);
-}
-[data-cui-comp="ui-shortcut-list"] .fui-shortcut-list__keys { margin: 0; }`
+	return staticCSS("shortcutList.css")
 }
 
 func shortcutSheetCSS(_ style.Theme) string {
-	return `:where([data-cui-comp="ui-shortcut-sheet"]).fui-shortcut-sheet {
-  display: grid;
-  gap: var(--spacing-md, 8px);
-  padding: var(--spacing-lg, 16px);
-  min-inline-size: min(var(--ui-shortcut-sheet-min-inline-size, 26rem), calc(100vi - 2 * var(--spacing-lg, 16px)));
-}
-[data-cui-comp="ui-shortcut-sheet"] .fui-shortcut-sheet__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-md, 8px);
-}
-[data-cui-comp="ui-shortcut-sheet"] .fui-shortcut-sheet__title {
-  margin: 0;
-  font-size: var(--text-lg, 1.125rem);
-  font-family: var(--font-heading, inherit);
-  font-weight: var(--font-weight-semibold, 600);
-}
-[data-cui-comp="ui-shortcut-sheet"] .fui-shortcut-sheet__close {
-  display: inline-grid;
-  place-items: center;
-  inline-size: var(--ui-shortcut-sheet-close-size, 2rem);
-  block-size: var(--ui-shortcut-sheet-close-size, 2rem);
-  border: 0;
-  border-radius: var(--radii-sm, 6px);
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-}
-[data-cui-comp="ui-shortcut-sheet"] .fui-shortcut-sheet__close:hover {
-  background: var(--color-surface-soft);
-}
-:where([data-cui-comp="ui-shortcut-sheet"]).fui-shortcut-sheet__trigger {
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-text-muted);
-}`
+	return staticCSS("shortcutSheet.css")
 }

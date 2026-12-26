@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -55,11 +56,13 @@ func CheckKitRoots(sheet *Stylesheet, roots []KitRoot) []Diagnostic {
 	for _, r := range sheet.Rules {
 		c.walk(r, nil)
 	}
-	slices.SortStableFunc(c.out, func(a, b Diagnostic) int {
-		if a.Line != b.Line {
-			return a.Line - b.Line
-		}
-		return a.Col - b.Col
+	sort.SliceStable(c.out, func(i, j int) bool {
+		return (func(a, b Diagnostic) int {
+			if a.Line != b.Line {
+				return a.Line - b.Line
+			}
+			return a.Col - b.Col
+		})(c.out[i], c.out[j]) < 0
 	})
 	return c.out
 }

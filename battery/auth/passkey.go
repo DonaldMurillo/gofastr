@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -193,7 +194,9 @@ func (m *MemoryPasskeyStore) ListPasskeys(_ context.Context, userID string) ([]P
 			out = append(out, clonePasskey(c))
 		}
 	}
-	slices.SortStableFunc(out, func(a, b PasskeyCredential) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	sort.SliceStable(out, func(i, j int) bool {
+		return (func(a, b PasskeyCredential) int { return a.CreatedAt.Compare(b.CreatedAt) })(out[i], out[j]) < 0
+	})
 	return out, nil
 }
 

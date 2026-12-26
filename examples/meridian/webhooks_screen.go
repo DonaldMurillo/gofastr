@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"time"
 
@@ -171,7 +172,9 @@ func (s *WebhooksScreen) RenderCtx(ctx context.Context) render.HTML {
 		slog.Error("meridian: list webhooks", "error", textsafe.ScrubControlBytes(err.Error()))
 		return ui.Stack(ui.StackConfig{Gap: ui.GapXL}, header, ui.Callout(ui.CalloutConfig{Variant: ui.StatusDanger}, render.Text(whLoadFailed.Text(ctx))))
 	}
-	slices.SortStableFunc(subs, func(a, b webhook.Subscriber) int { return a.Created.Compare(b.Created) })
+	sort.SliceStable(subs, func(i, j int) bool {
+		return (func(a, b webhook.Subscriber) int { return a.Created.Compare(b.Created) })(subs[i], subs[j]) < 0
+	})
 	parts := []render.HTML{header, webhookResultNotice(ctx), webhookTable(ctx, subs)}
 	if id := app.QueryFromContext(ctx).Get("webhook"); id != "" {
 		parts = append(parts, webhookDetail(ctx, scope, id))

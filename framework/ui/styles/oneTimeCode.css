@@ -1,0 +1,20 @@
+.fui-otp {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  max-inline-size: 100%;
+}
+.fui-otp__input {
+  direction: ltr;
+  width: 100%;
+  box-sizing: border-box;
+  min-block-size: var(--fui-density-control-h);
+  padding: var(--ui-control-padding-y, 10px) calc(var(--spacing-sm, 4px) * 3);
+  border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
+  border-radius: var(--fui-field-radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-xs);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 

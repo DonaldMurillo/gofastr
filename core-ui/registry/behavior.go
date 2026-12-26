@@ -4,9 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"maps"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -289,9 +289,11 @@ func Behaviors() []*BehaviorEntry {
 
 	mu.Lock()
 	if behaviorsCache == nil {
-		behaviorsCache = slices.SortedFunc(maps.Values(behaviors), func(a, b *BehaviorEntry) int {
-			return strings.Compare(a.Name, b.Name)
-		})
+		behaviorsCache = make([]*BehaviorEntry, 0, len(behaviors))
+		for _, e := range behaviors {
+			behaviorsCache = append(behaviorsCache, e)
+		}
+		sort.Slice(behaviorsCache, func(i, j int) bool { return behaviorsCache[i].Name < behaviorsCache[j].Name })
 	}
 	out := slices.Clone(behaviorsCache)
 	mu.Unlock()

@@ -63,56 +63,5 @@ func AuthCard(cfg AuthCardConfig) render.HTML {
 var authCardStyle = registry.RegisterStyle("ui-auth-card", authCardCSS)
 
 func authCardCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-auth-card"] {
-  display: flex;
-  justify-content: center;
-  padding-block: clamp(var(--spacing-xl, 24px), 6vw, calc(var(--spacing-sm, 4px) * 16));
-}
-[data-cui-comp="ui-auth-card"] .fui-auth-card__panel {
-  inline-size: 100%;
-  max-inline-size: var(--ui-auth-card-panel-max-width, 24rem);
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xl, 24px);
-  padding: var(--spacing-xl, 24px);
-  background: var(--color-surface, #FFFFFF);
-  border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
-  border-radius: var(--radii-xl, 14px);
-  box-shadow: var(--shadow-sm);
-}
-[data-cui-comp="ui-auth-card"] .fui-auth-card__title {
-  margin: 0;
-  font-family: var(--font-heading, inherit);
-  font-size: var(--text-xl, 1.25rem);
-  font-weight: var(--font-weight-semibold);
-  line-height: calc(var(--leading-snug, 1.4) - 0.1);
-  letter-spacing: var(--tracking-tight, -0.02em);
-}
-[data-cui-comp="ui-auth-card"] .fui-auth-card__alert {
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-danger, #B91C1C);
-  background: color-mix(in oklab, var(--color-danger, #B91C1C) 8%, transparent);
-  border: var(--stroke-thin, 1px) solid color-mix(in oklab, var(--color-danger, #B91C1C) 28%, transparent);
-  border-radius: var(--radii-lg, 10px);
-  padding: calc(var(--spacing-sm, 4px) * 2.5) calc(var(--spacing-sm, 4px) * 3);
-}
-[data-cui-comp="ui-auth-card"] .fui-auth-card__notice {
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-success, #166534);
-  background: color-mix(in oklab, var(--color-success, #166534) 8%, transparent);
-  border: var(--stroke-thin, 1px) solid color-mix(in oklab, var(--color-success, #166534) 28%, transparent);
-  border-radius: var(--radii-lg, 10px);
-  padding: calc(var(--spacing-sm, 4px) * 2.5) calc(var(--spacing-sm, 4px) * 3);
-}
-[data-cui-comp="ui-auth-card"] .fui-auth-card__footer {
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-text-muted, #52525B);
-  text-align: center;
-}
-[data-cui-comp="ui-auth-card"] .fui-auth-card__footer a {
-  color: var(--color-text, #09090B);
-  text-decoration: underline;
-  text-underline-offset: 0.25em;
-}
-`
+	return staticCSS("authCard.css")
 }

@@ -22,8 +22,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/casing"
 )
 
-// pivotLink is one many_to_many link; newPivotLink is its only
-// constructor and gates each name through query.SafeIdent.
 type pivotLink struct {
 	through, localKey, fkTarget string
 	parent, child               any
@@ -45,8 +43,6 @@ func newPivotLink(rel entity.Relation, parent, child any) (pivotLink, error) {
 	return pivotLink{through: through, localKey: localKey, fkTarget: fkTarget, parent: parent, child: child}, nil
 }
 
-// pivotLinked reports whether the link's pivot row exists under a
-// registered pivot's tenant, owner and soft-delete scope.
 func (ch *CrudHandler) pivotLinked(ctx context.Context, r *http.Request, pivotHandler *CrudHandler, l pivotLink) (bool, error) {
 	cb := query.Count(l.through).
 		Where(query.QuoteKeyword(l.localKey)+" = $1", l.parent).
@@ -64,9 +60,6 @@ func (ch *CrudHandler) pivotLinked(ctx context.Context, r *http.Request, pivotHa
 	return n > 0, nil
 }
 
-// writePivotLink writes one link unless the caller already holds it,
-// through the pivot's own create when it is registered. A unique violation
-// is accepted only when a recheck finds the link.
 func (ch *CrudHandler) writePivotLink(ctx context.Context, r *http.Request, rel entity.Relation, pivot *entity.Entity, pivotHandler *CrudHandler, fieldPrefix string, l pivotLink) error {
 	linked, err := ch.pivotLinked(ctx, r, pivotHandler, l)
 	if err != nil {
@@ -101,7 +94,6 @@ func (ch *CrudHandler) writePivotLink(ctx context.Context, r *http.Request, rel 
 	return nil
 }
 
-// insertPivotLink runs the registered pivot's create, else a raw insert.
 func (ch *CrudHandler) insertPivotLink(ctx context.Context, r *http.Request, rel entity.Relation, pivot *entity.Entity, pivotHandler *CrudHandler, fieldPrefix string, l pivotLink) (map[string]any, error) {
 	if pivotHandler == nil {
 		//gofastr:allow(emitident) each name went through query.SafeIdent in newPivotLink, the only constructor
@@ -143,7 +135,6 @@ func (ch *CrudHandler) childHandlerFor(target *entity.Entity) *CrudHandler {
 	return child
 }
 
-// linkWrite is the pivot row a ManyToMany cascade inserts, by the field each column names, folded.
 func (ch *CrudHandler) linkWrite(cols map[string]any) fkWrite {
 	link := make(map[string]any, len(cols))
 	for c, v := range cols {
@@ -165,7 +156,6 @@ func (ch *CrudHandler) linkWrite(cols map[string]any) fkWrite {
 	}
 }
 
-// coerceLinkPK binds a number as an Int key, refusing one that is no exact integer.
 func coerceLinkPK(reg entity.Registry, target *entity.Entity, targetPK string, fieldPrefix string, val any) (any, error) {
 	if target == nil || val == nil {
 		return val, nil
@@ -196,7 +186,6 @@ func coerceLinkPK(reg entity.Registry, target *entity.Entity, targetPK string, f
 	return nil, &ValidationError{fields: map[string][]schema.Violation{fieldPrefix: {{Reason: c.refused}}}}
 }
 
-// coercePKValue binds val as the type of ent's column colName.
 func coercePKValue(reg entity.Registry, ent *entity.Entity, colName string, val any) any {
 	if ent == nil || val == nil {
 		return val
@@ -245,7 +234,6 @@ func coercePKValue(reg entity.Registry, ent *entity.Entity, colName string, val 
 	return val
 }
 
-// childKey binds val as the target's key column; ok is false when no stored key can equal it.
 func (ch *CrudHandler) childKey(target *entity.Entity, targetPK string, val any) (key any, ok bool) {
 	key = coercePKValue(ch.Registry, target, targetPK, val)
 	switch key.(type) {
@@ -259,8 +247,6 @@ func (ch *CrudHandler) childKey(target *entity.Entity, targetPK string, val any)
 	return key, true
 }
 
-// checkChildOwnership refuses, with errNotFound, a child that is missing,
-// belongs to another parent, or is hidden from the caller.
 func (ch *CrudHandler) checkChildOwnership(ctx context.Context, r *http.Request, rel entity.Relation, target *entity.Entity, targetPK, fkCol string, childIDVal, parentID any) error {
 	if serverWrites(ctx) {
 		return nil
@@ -312,8 +298,6 @@ func (ch *CrudHandler) checkChildOwnership(ctx context.Context, r *http.Request,
 	return nil
 }
 
-// findExistingHasOneChild returns the id of parentID's HasOne child the
-// caller can read, or nil.
 func (ch *CrudHandler) findExistingHasOneChild(ctx context.Context, r *http.Request, rel entity.Relation, target *entity.Entity, targetPK, fkCol string, parentID any) (any, error) {
 	if target == nil {
 		return nil, nil
@@ -353,8 +337,6 @@ func (ch *CrudHandler) findExistingHasOneChild(ctx context.Context, r *http.Requ
 	return existingID, nil
 }
 
-// checkTargetRowScope refuses, with errNotFound, a ManyToMany target the
-// caller cannot read or reach through a relation.
 func (ch *CrudHandler) checkTargetRowScope(ctx context.Context, r *http.Request, rel entity.Relation, target *entity.Entity, targetPK string, idVal any) error {
 	if serverWrites(ctx) {
 		return nil
@@ -437,8 +419,6 @@ func (ch *CrudHandler) hasCascadeWrites(body map[string]any) bool {
 	return false
 }
 
-// cascadeSetKeys names the foreign keys the belongs_to cascades in body
-// will set.
 func (ch *CrudHandler) cascadeSetKeys(body map[string]any) map[string]bool {
 	if ch.Entity == nil {
 		return nil
@@ -455,8 +435,6 @@ func (ch *CrudHandler) cascadeSetKeys(body map[string]any) map[string]bool {
 	return keys
 }
 
-// refuseCascadeUpsertKey refuses an upsert's belongs_to cascade that
-// sets a column of the entity's key.
 func (ch *CrudHandler) refuseCascadeUpsertKey(body map[string]any) error {
 	if ch.Entity == nil {
 		return nil
@@ -483,7 +461,6 @@ func (ch *CrudHandler) refuseCascadeUpsertKey(body map[string]any) error {
 	return nil
 }
 
-// cascadeParentID is the written row's single key, else the body's.
 func (ch *CrudHandler) cascadeParentID(result, body map[string]any) any {
 	parentPK, err := ch.keyColumn()
 	if err != nil {
@@ -499,8 +476,6 @@ func (ch *CrudHandler) cascadeParentID(result, body map[string]any) any {
 	return nil
 }
 
-// refuseHiddenCascade refuses a nested write through a relation the
-// entity hides, unless ctx carries WithServerWrites.
 func (ch *CrudHandler) refuseHiddenCascade(ctx context.Context, rel entity.Relation) error {
 	if serverWrites(ctx) || !ch.Entity.HidesRelation(rel) {
 		return nil
@@ -508,8 +483,6 @@ func (ch *CrudHandler) refuseHiddenCascade(ctx context.Context, rel entity.Relat
 	return &ValidationError{fields: map[string][]schema.Violation{rel.Name: {{Reason: reasonCascadeHidden}}}}
 }
 
-// refuseHiddenDependents runs refuseHiddenCascade over the dependent
-// cascades in body, before any row is written.
 func (ch *CrudHandler) refuseHiddenDependents(ctx context.Context, body map[string]any) error {
 	for _, rel := range ch.Entity.Config.Relations {
 		if rel.Type == entity.RelManyToOne {
@@ -525,7 +498,6 @@ func (ch *CrudHandler) refuseHiddenDependents(ctx context.Context, body map[stri
 	return nil
 }
 
-// childColumns keys a child's body by column as its parent's was, leaving m as it is.
 func (ch *CrudHandler) childColumns(r *http.Request, field string, m map[string]any) (map[string]any, error) {
 	if inProcess(r) {
 		out := maps.Clone(m)
@@ -565,7 +537,6 @@ func (ch *CrudHandler) wholeKeys(body map[string]any) map[string]any {
 	return body
 }
 
-// processBelongsToCascadeWrites writes BelongsTo children first and points the parent at them.
 func (ch *CrudHandler) processBelongsToCascadeWrites(ctx context.Context, r *http.Request, body map[string]any, isUpdate bool) (map[string]any, error) {
 	if ch.Entity == nil || len(ch.Entity.Config.Relations) == 0 {
 		return nil, nil
@@ -664,8 +635,6 @@ func (ch *CrudHandler) parentSetsKey(ctx context.Context, f schema.Field, isUpda
 	return ch.createWrite(ctx, nil).sets(f)
 }
 
-// refuseUnwrittenLink refuses a has_one or has_many child create that
-// would not store its link column; ch is the child's handler.
 func (ch *CrudHandler) refuseUnwrittenLink(ctx context.Context, rel entity.Relation) error {
 	fk := oneFK(rel)
 	if ch.declaresField(fk) && ch.createWrite(ctx, nil).sets(ch.fieldByName(fk)) {
@@ -676,9 +645,6 @@ func (ch *CrudHandler) refuseUnwrittenLink(ctx context.Context, rel entity.Relat
 	}}}}
 }
 
-// wrapCascadeChildError reports a failed child write under its relation
-// path ("notes", "notes.2"), prefixing field names rather than the message
-// when it has them. A child hook's refusal stays one, with its status.
 func wrapCascadeChildError(path string, err error) error {
 	wrapped := fmt.Errorf("%s: %w", path, err)
 	if he, ok := errors.AsType[*handler.Error](err); ok {
@@ -696,8 +662,6 @@ func wrapCascadeChildError(path string, err error) error {
 	return wrapped
 }
 
-// cascadeChildUpdate guards the child row id with the cascade write
-// permission, updates it, and emits EntityUpdated on success.
 func cascadeChildUpdate(ctx context.Context, r *http.Request, childHandler *CrudHandler, target *entity.Entity, path, id string, childMap map[string]any) (map[string]any, error) {
 	if !childHandler.canCascadeWrite(ctx, r, opUpdate, id) {
 		return nil, fmt.Errorf("%w: permission denied to update %s", errNotFound, target.GetName())
@@ -710,8 +674,6 @@ func cascadeChildUpdate(ctx context.Context, r *http.Request, childHandler *Crud
 	return res, nil
 }
 
-// cascadeChildCreate refuses an unwritten link, guards the create with the
-// cascade write permission, creates the row, and emits EntityCreated.
 func cascadeChildCreate(ctx context.Context, r *http.Request, childHandler *CrudHandler, rel entity.Relation, target *entity.Entity, path string, childMap map[string]any) (map[string]any, error) {
 	if err := childHandler.refuseUnwrittenLink(ctx, rel); err != nil {
 		return nil, err
@@ -727,8 +689,6 @@ func cascadeChildCreate(ctx context.Context, r *http.Request, childHandler *Crud
 	return res, nil
 }
 
-// processDependentCascadeWrites writes the HasOne, HasMany and
-// ManyToMany children after the parent.
 func (ch *CrudHandler) processDependentCascadeWrites(ctx context.Context, r *http.Request, parentID any, body map[string]any, isUpdate bool) (map[string]any, error) {
 	if ch.Entity == nil {
 		return nil, nil

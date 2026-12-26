@@ -104,52 +104,7 @@ var codeTabsStyle = registry.RegisterStyle("ui-code-tabs", codeTabsCSS)
 
 func codeTabsCSS(_ style.Theme) string {
 	var b strings.Builder
-	b.WriteString(`
-[data-cui-comp="ui-code-tabs"] .fui-code-tabs__nav {
-  display: flex;
-  container: fui-code-tabs / inline-size;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  /* The rule is an inset shadow, not a border: a scroll container clips
-     what lies outside its padding box, so the selected tab's underline
-     could no longer overlap a border; it paints over this instead. */
-  box-shadow: inset 0 calc(-1 * var(--stroke-thin, 1px)) 0 var(--color-border, #E4E4E7);
-  margin-bottom: 0;
-}
-[data-cui-comp="ui-code-tabs"] .fui-code-tabs__tab {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--spacing-md, 8px) var(--spacing-lg, 16px);
-  font-weight: var(--font-weight-medium);
-  font-size: var(--text-base, 1rem);
-  color: var(--color-text-muted, #52525B);
-  border-bottom: var(--stroke-thick, 2px) solid transparent;
-  transition: color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
-  white-space: nowrap;
-  text-decoration: none;
-}
-@container fui-code-tabs (inline-size <= 22rem) {
-  [data-cui-comp="ui-code-tabs"] .fui-code-tabs__tab {
-    padding-inline: var(--spacing-md, 8px);
-    font-size: var(--text-sm, 0.875rem);
-    min-block-size: var(--spacing-touch-target, 44px);
-    min-inline-size: var(--spacing-touch-target, 44px);
-    justify-content: center;
-  }
-}
-[data-cui-comp="ui-code-tabs"] .fui-code-tabs__tab:hover { color: var(--color-text, #09090B); }
-[data-cui-comp="ui-code-tabs"] .fui-code-tabs__tab:focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: calc(-1 * var(--stroke-focus-offset, 2px));
-  border-radius: var(--radii-md, 8px);
-}
-[data-cui-comp="ui-code-tabs"] .fui-code-tabs__panels {
-  padding-top: var(--spacing-md, 8px);
-  min-width: 0;
-}
-[data-cui-comp="ui-code-tabs"] .fui-code-tabs__panel { max-inline-size: 100%; }
-`)
+	b.WriteString(staticCSS("codeTabs.css"))
 	for i := range headless.TabsMaxPanels() {
 		b.WriteString(fmt.Sprintf(`[data-cui-comp="ui-code-tabs"] .fui-code-tabs__strip[data-active="%d"] .fui-code-tabs__tab[data-cui-tab-index="%d"]{color:var(--color-primary, #18181B);border-bottom-color:var(--color-primary, #18181B);font-weight:var(--font-weight-semibold)}`,
 			i, i))

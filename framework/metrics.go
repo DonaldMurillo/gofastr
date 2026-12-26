@@ -29,8 +29,8 @@ func (a *App) Metrics() *middleware.Metrics {
 			})
 		}
 	}
-	if a.outbox != nil {
-		m.RegisterCollector("outbox", a.outbox.MetricsCollector())
+	if ob := a.Outbox(); ob != nil {
+		m.RegisterCollector("outbox", ob.MetricsCollector())
 	}
 	return m
 }

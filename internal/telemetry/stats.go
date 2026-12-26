@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"sort"
 	"time"
 )
 
@@ -252,11 +253,13 @@ func (s *Store) StatsWithLive(q StatsQuery, live *Rollup) (Stats, error) {
 		return Stats{}, err
 	}
 	liveRows := snapshotLiveStats(live, from, q.To)
-	slices.SortFunc(liveRows, func(a, b statSnapRow) int {
-		if c := cmp.Compare(a.key.minute, b.key.minute); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.key.route, b.key.route)
+	sort.Slice(liveRows, func(i, j int) bool {
+		return (func(a, b statSnapRow) int {
+			if c := cmp.Compare(a.key.minute, b.key.minute); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.key.route, b.key.route)
+		})(liveRows[i], liveRows[j]) < 0
 	})
 	for _, row := range liveRows {
 		at := time.Unix(row.key.minute*60, 0).UTC()
@@ -372,7 +375,9 @@ func routeSum(into map[string]*statSum, route string) *statSum {
 }
 
 func (a *statsAcc) build() Stats {
-	slices.SortStableFunc(a.releases, func(x, y ReleaseMarker) int { return x.Time.Compare(y.Time) })
+	sort.SliceStable(a.releases, func(i, j int) bool {
+		return (func(x, y ReleaseMarker) int { return x.Time.Compare(y.Time) })(a.releases[i], a.releases[j]) < 0
+	})
 	out := Stats{
 		Total:     a.total.count(),
 		Points:    make([]StatsPoint, len(a.points)),
@@ -392,6 +397,8 @@ func sortedRouteStats(m map[string]*statSum) []RouteStats {
 	for _, route := range slices.Sorted(maps.Keys(m)) {
 		l = append(l, RouteStats{Route: route, StatsCount: m[route].count()})
 	}
-	slices.SortStableFunc(l, func(a, b RouteStats) int { return cmp.Compare(b.N, a.N) })
+	sort.SliceStable(l, func(i, j int) bool {
+		return (func(a, b RouteStats) int { return cmp.Compare(b.N, a.N) })(l[i], l[j]) < 0
+	})
 	return l
 }

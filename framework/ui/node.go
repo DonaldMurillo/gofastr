@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/url"
-	"slices"
+	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -16,8 +16,10 @@ import (
 type attrKV struct{ k, v string }
 
 func writeSortedAttrs(w *render.Buf, kvs []attrKV) {
-	slices.SortFunc(kvs, func(a, b attrKV) int {
-		return cmp.Compare(a.k, b.k)
+	sort.Slice(kvs, func(i, j int) bool {
+		return (func(a, b attrKV) int {
+			return cmp.Compare(a.k, b.k)
+		})(kvs[i], kvs[j]) < 0
 	})
 	for _, kv := range kvs {
 		w.WriteAttr(kv.k, kv.v)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -77,11 +78,13 @@ func (u *UI) relationFacetOptions(ctx context.Context, m *meta, col string) []ui
 	for id, title := range titles {
 		out = append(out, ui.FacetOption{Value: id, Label: title})
 	}
-	slices.SortStableFunc(out, func(a, b ui.FacetOption) int {
-		if a.Label == b.Label {
-			return strings.Compare(a.Value, b.Value)
-		}
-		return strings.Compare(a.Label, b.Label)
+	sort.SliceStable(out, func(i, j int) bool {
+		return (func(a, b ui.FacetOption) int {
+			if a.Label == b.Label {
+				return strings.Compare(a.Value, b.Value)
+			}
+			return strings.Compare(a.Label, b.Label)
+		})(out[i], out[j]) < 0
 	})
 	return out
 }

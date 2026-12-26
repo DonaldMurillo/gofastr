@@ -1,0 +1,41 @@
+.fui-search {
+  display: inline-flex;
+  /* A size attribute sets the preferred width; the page sets the most. */
+  max-inline-size: 100%;
+  align-items: stretch;
+  border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
+  border-radius: var(--radii-md, 8px);
+  background: var(--color-surface, #FFFFFF);
+  box-shadow: var(--shadow-xs);
+  overflow: clip;
+  /* The frame is the control: its height counts the border, so the
+     field lines up with the buttons beside it. The input and the clear
+     button stretch to fill it. */
+  box-sizing: border-box;
+  min-block-size: var(--fui-density-control-h, var(--spacing-touch-target, 44px));
+}
+.fui-search .fui-search__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-block: 0;
+  padding-inline: calc(var(--spacing-sm, 4px) * 3) var(--spacing-sm, 4px);
+  color: var(--color-text-subtle, #71717A);
+  user-select: none;
+}
+.fui-search .fui-search__input {
+  flex: 1;
+  /* An input's own minimum is about 20 characters: without this a
+     narrow field pushes the clear button out of its frame. */
+  min-inline-size: 0;
+  border: 0;
+  background: transparent;
+  padding: var(--ui-control-padding-y, 10px) var(--spacing-xs, 2px);
+  color: var(--color-text, #09090B);
+  /* Remove native search clear button (we provide our own). */
+  appearance: none;
+  -webkit-appearance: none;
+}
+.fui-search .fui-search__input::placeholder {
+  color: var(--color-text-subtle, #71717A);
+}

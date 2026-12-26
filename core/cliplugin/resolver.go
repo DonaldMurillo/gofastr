@@ -8,6 +8,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -386,8 +387,10 @@ func ResolveHooks(plugins []ResolvedPlugin, phase HookPhase, canonicalBuiltin st
 			out = append(out, p)
 		}
 	}
-	slices.SortFunc(out, func(a, b ResolvedPlugin) int {
-		return cmp.Compare(a.Name, b.Name)
+	sort.Slice(out, func(i, j int) bool {
+		return (func(a, b ResolvedPlugin) int {
+			return cmp.Compare(a.Name, b.Name)
+		})(out[i], out[j]) < 0
 	})
 	return out
 }

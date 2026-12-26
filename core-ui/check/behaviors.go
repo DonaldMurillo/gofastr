@@ -71,6 +71,7 @@ func behaviorSourcesInFile(fset *token.FileSet, path string, raw []byte) ([]stri
 		return nil, fmt.Errorf("registered behaviour: %w", err)
 	}
 	embeds := embedDirectives(f)
+	tarLookups := tarStringLookups(f)
 	pkgName, dot := registryImport(f)
 	if pkgName == "" && !dot {
 		return nil, nil
@@ -88,36 +89,133 @@ func behaviorSourcesInFile(fset *token.FileSet, path string, raw []byte) ([]stri
 		if len(call.Args) < 2 {
 			return true
 		}
-		ident := sourceIdent(call.Args[1])
-		pos := fset.Position(call.Pos())
-		if ident == "" {
-			walkErr = fmt.Errorf("registered behaviour at %s: the source is not a variable this file embeds, so no lint can read it", pos)
+		files, err := resolveBehaviorCallFiles(fset, path, call, embeds, tarLookups)
+		if err != nil {
+			walkErr = err
 			return false
 		}
-		patterns, ok := embeds[ident]
-		if !ok {
-			walkErr = fmt.Errorf("registered behaviour at %s: %s carries no //go:embed directive, so no lint can read its module", pos, ident)
-			return false
-		}
-		for _, pat := range patterns {
-			pat = strings.TrimPrefix(pat, "all:")
-			matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), pat))
-			if err != nil {
-				walkErr = fmt.Errorf("registered behaviour at %s: embed pattern %q: %w", pos, pat, err)
-				return false
-			}
-			if len(matches) == 0 {
-				walkErr = fmt.Errorf("registered behaviour at %s: %s embeds %q, which is not there", pos, ident, pat)
-				return false
-			}
-			out = append(out, matches...)
-		}
+		out = append(out, files...)
 		return true
 	})
 	if walkErr != nil {
 		return nil, walkErr
 	}
 	return out, nil
+}
+
+func resolveBehaviorCallFiles(fset *token.FileSet, path string, call *ast.CallExpr, embeds map[string][]string, tarLookups map[string]string) ([]string, error) {
+	ident := sourceIdent(call.Args[1])
+	pos := fset.Position(call.Pos())
+	if ident == "" {
+		return nil, fmt.Errorf("registered behaviour at %s: the source is not a variable this file embeds, so no lint can read it", pos)
+	}
+	if patterns, ok := embeds[ident]; ok {
+		return resolveEmbedPatterns(pos, filepath.Dir(path), ident, patterns)
+	}
+	if entry, ok := tarLookups[ident]; ok {
+		return resolveTarBehaviorFile(pos, filepath.Dir(path), ident, entry)
+	}
+	return nil, fmt.Errorf("registered behaviour at %s: %s carries no //go:embed directive, so no lint can read its module", pos, ident)
+}
+
+func resolveEmbedPatterns(pos token.Position, dir, ident string, patterns []string) ([]string, error) {
+	var out []string
+	for _, pat := range patterns {
+		pat = strings.TrimPrefix(pat, "all:")
+		matches, err := filepath.Glob(filepath.Join(dir, pat))
+		if err != nil {
+			return nil, fmt.Errorf("registered behaviour at %s: embed pattern %q: %w", pos, pat, err)
+		}
+		if len(matches) == 0 {
+			return nil, fmt.Errorf("registered behaviour at %s: %s embeds %q, which is not there", pos, ident, pat)
+		}
+		out = append(out, matches...)
+	}
+	return out, nil
+}
+
+func resolveTarBehaviorFile(pos token.Position, dir, ident, entry string) ([]string, error) {
+	if !fs.ValidPath(entry) {
+		return nil, fmt.Errorf("registered behaviour at %s: %s reads invalid entry %q", pos, ident, entry)
+	}
+	if !dirHasTarGZEmbed(dir) {
+		return nil, fmt.Errorf("registered behaviour at %s: %s reads %q via MustString without a //go:embed *.tar.gz archive in %s", pos, ident, entry, dir)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("registered behaviour at %s: open %s: %w", pos, dir, err)
+	}
+	defer root.Close()
+	if _, err := root.Stat(entry); err != nil {
+		return nil, fmt.Errorf("registered behaviour at %s: %s reads %q, which is not there", pos, ident, entry)
+	}
+	return []string{filepath.Join(dir, filepath.FromSlash(entry))}, nil
+}
+
+func tarStringLookups(f *ast.File) map[string]string {
+	out := map[string]string{}
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		collectSpecTarLookups(gd.Specs, out)
+	}
+	return out
+}
+
+func collectSpecTarLookups(specs []ast.Spec, out map[string]string) {
+	for _, spec := range specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok || len(vs.Names) != len(vs.Values) {
+			continue
+		}
+		for i, name := range vs.Names {
+			if entry, ok := mustStringArg(vs.Values[i]); ok {
+				out[name.Name] = entry
+			}
+		}
+	}
+}
+
+func mustStringArg(expr ast.Expr) (string, bool) {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return "", false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "MustString" {
+		return "", false
+	}
+	lit, ok := call.Args[0].(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	s, err := strconv.Unquote(lit.Value)
+	if err != nil || s == "" {
+		return "", false
+	}
+	return s, true
+}
+
+func dirHasTarGZEmbed(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, de := range entries {
+		if de.IsDir() || !strings.HasSuffix(de.Name(), ".go") || strings.HasSuffix(de.Name(), "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, de.Name()))
+		if err != nil {
+			continue
+		}
+		if strings.Contains(string(raw), "//go:embed") && strings.Contains(string(raw), ".tar.gz") {
+			return true
+		}
+	}
+	return false
 }
 
 const registryImportPath = "github.com/DonaldMurillo/gofastr/core-ui/registry"

@@ -1,0 +1,79 @@
+
+[data-cui-comp="ui-number-input"] .fui-number-input__input {
+  appearance: textfield;
+  -moz-appearance: textfield;
+  border: 0;
+  background: transparent;
+  text-align: center;
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text, #09090B);
+  min-block-size: var(--spacing-touch-target, 44px);
+  width: 5ch;
+  padding: 0;
+}
+[data-cui-comp="ui-number-input"] .fui-number-input__input::-webkit-outer-spin-button,
+[data-cui-comp="ui-number-input"] .fui-number-input__input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+[data-cui-comp="ui-number-input"] .fui-number-input__input:focus {
+  outline: none;
+}
+[data-cui-comp="ui-number-input"] .fui-number-input__decrement,
+[data-cui-comp="ui-number-input"] .fui-number-input__increment {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* WCAG 2.5.5 — each step button is independently tappable. */
+  min-block-size: var(--spacing-touch-target, 44px);
+  min-inline-size: var(--spacing-touch-target, 44px);
+  /* Outline-button segments: hairline dividers, no gray fill. */
+  background: transparent;
+  border: 0;
+  font-size: var(--text-lg, 1.125rem);
+  font-weight: var(--font-weight-normal);
+  color: var(--color-text-muted, #52525B);
+  cursor: pointer;
+  user-select: none;
+}
+[data-cui-comp="ui-number-input"] .fui-number-input__decrement { border-inline-end: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); }
+[data-cui-comp="ui-number-input"] .fui-number-input__increment { border-inline-start: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); }
+[data-cui-comp="ui-number-input"] .fui-number-input__decrement:hover,
+[data-cui-comp="ui-number-input"] .fui-number-input__increment:hover {
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text, #09090B);
+}
+[data-cui-comp="ui-number-input"] .fui-number-input__decrement:focus-visible,
+[data-cui-comp="ui-number-input"] .fui-number-input__increment:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: calc(-1 * var(--stroke-focus-offset, 2px));
+}
+[data-cui-comp="ui-number-input"] .fui-number-input__decrement:disabled,
+[data-cui-comp="ui-number-input"] .fui-number-input__increment:disabled {
+  opacity: var(--opacity-disabled, 0.5);
+  cursor: not-allowed;
+}
+[data-cui-comp="ui-number-input"] .fui-number-input__help {
+  margin: 0;
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text-muted, #52525B);
+}
+[data-cui-comp="ui-number-input"] .fui-number-input__error {
+  margin: 0;
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-danger, #B91C1C);
+}
+[data-cui-comp="ui-number-input"] .fui-number-input__row:has(> .fui-number-input__input:disabled) {
+  background: var(--color-surface-soft, #F4F4F5);
+}
+[data-cui-comp="ui-number-input"] .fui-number-input__input:disabled {
+  color: var(--color-text-muted, #52525B);
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}
+[data-cui-comp="ui-number-input"].is-error .fui-number-input__row,
+[data-cui-comp="ui-number-input"] .fui-number-input__row:has(> .fui-number-input__input:is(:user-invalid, [aria-invalid="true"])) {
+  border-color: var(--color-danger, #B91C1C);
+  box-shadow: inset 0 0 0 var(--stroke-thin, 1px) var(--color-danger, #B91C1C);
+}

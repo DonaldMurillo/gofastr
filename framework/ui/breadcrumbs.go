@@ -74,61 +74,7 @@ func Breadcrumbs(cfg BreadcrumbsConfig, crumbs ...Crumb) render.HTML {
 var breadcrumbsStyle = registry.RegisterStyle("ui-breadcrumbs", breadcrumbsCSS)
 
 func breadcrumbsCSS(_ style.Theme) string {
-	return `:where([data-cui-comp="ui-breadcrumbs"]).fui-breadcrumbs--compact-mobile {
-  min-inline-size: 0;
-}
-[data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-sm);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-}
-[data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__item {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-}
-/* The separator is generated content with empty alternative text: it
-   is not in the trail's text, so a copy is the steps' words and a screen
-   reader says no slash. The first declaration is for engines without
-   the alternative-text form. */
-[data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__item + .fui-breadcrumbs__item::before {
-  content: "/";
-  content: "/" / "";
-  color: var(--color-text-muted);
-  opacity: var(--opacity-disabled);
-}
-[data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__link {
-  color: var(--color-text-muted);
-  text-decoration: none;
-}
-@media (hover: hover) {
-  [data-cui-comp="ui-breadcrumbs"] a.fui-breadcrumbs__link:hover {
-    color: var(--color-primary);
-    text-decoration: underline;
-  }
-}
-[data-cui-comp="ui-breadcrumbs"] a.fui-breadcrumbs__link:focus-visible {
-  outline: var(--stroke-focus) solid var(--color-text-subtle);
-  outline-offset: var(--stroke-focus-offset);
-  border-radius: var(--radii-sm);
-}
-[data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__link[aria-current="page"] {
-  color: var(--color-text);
-  font-weight: var(--font-weight-semibold);
-}
-@media (pointer: coarse) {
-  [data-cui-comp="ui-breadcrumbs"] a.fui-breadcrumbs__link {
-    display: inline-block;
-    min-block-size: var(--spacing-touch-target);
-    align-content: center;
-  }
-}
-` + compactBreadcrumbsCSS
+	return staticCSS("breadcrumbs.css") + compactBreadcrumbsCSS
 }
 
 //gofastr:allow(GOFASTR1812) phone compaction uses the viewport so trail text keeps its natural width in a toolbar

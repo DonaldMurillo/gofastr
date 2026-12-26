@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -127,20 +128,22 @@ func invoiceResults(input url.Values) ([]invoice, url.Values) {
 		return query.Has("status") && item.status != status ||
 			!strings.Contains(strings.ToLower(item.customer+" #"+item.number), strings.ToLower(search))
 	})
-	slices.SortStableFunc(items, func(left, right invoice) int {
-		if direction == "desc" {
-			left, right = right, left
-		}
-		switch key {
-		case "amount":
-			return cmp.Compare(left.cents, right.cents)
-		case "customer":
-			return cmp.Compare(left.customer, right.customer)
-		case "due":
-			return cmp.Compare(left.due, right.due)
-		default:
-			return cmp.Compare(left.number, right.number)
-		}
+	sort.SliceStable(items, func(i, j int) bool {
+		return (func(left, right invoice) int {
+			if direction == "desc" {
+				left, right = right, left
+			}
+			switch key {
+			case "amount":
+				return cmp.Compare(left.cents, right.cents)
+			case "customer":
+				return cmp.Compare(left.customer, right.customer)
+			case "due":
+				return cmp.Compare(left.due, right.due)
+			default:
+				return cmp.Compare(left.number, right.number)
+			}
+		})(items[i], items[j]) < 0
 	})
 	return items, query
 }
