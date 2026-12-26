@@ -189,4 +189,28 @@ func Stream(w http.ResponseWriter, r *http.Request) {
 	if !strings.Contains(out.String(), "GOFASTR2012") {
 		t.Fatalf("expected GOFASTR2012 when payload cwd is a subdirectory of go.mod root, got:\n%s", out.String())
 	}
+
+	// 3. Payload cwd is a parent workspace directory above a nested Go module.
+	wsDir := t.TempDir()
+	nestedMod := filepath.Join(wsDir, "apps", "web")
+	if err := os.MkdirAll(filepath.Join(nestedMod, "handlers"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(nestedMod, "go.mod"), []byte("module example.com/nestedweb\n\ngo 1.26\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(nestedMod, "handlers", "sse.go"), []byte(`package handlers
+import (
+	"fmt"
+	"net/http"
+)
+func Stream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprint(w, "data: hi\n\n")
+}
+`), 0o644)
+	out.Reset()
+	wsPayload := `{"hook_event_name":"PostToolUse","cwd":"` + filepath.ToSlash(wsDir) + `","tool_input":{"file_path":"apps/web/handlers/sse.go"}}`
+	runAuditCodeHook(strings.NewReader(wsPayload), &out, unrelatedCwd)
+	if !strings.Contains(out.String(), "GOFASTR2012") || !strings.Contains(out.String(), "handlers/sse.go") {
+		t.Fatalf("expected GOFASTR2012 rooted at nested module for workspace cwd, got:\n%s", out.String())
+	}
 }
