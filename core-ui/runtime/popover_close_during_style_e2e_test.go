@@ -18,7 +18,7 @@ import (
 // widget nothing referenced any more, so the trigger stayed in its
 // open state and the listeners ran for the page's lifetime.
 func TestPopoverClosedDuringStyleLoadLeavesTriggerIdle(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +52,7 @@ func TestPopoverClosedDuringStyleLoadLeavesTriggerIdle(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var state string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

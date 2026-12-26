@@ -27,7 +27,7 @@ type addressAside struct{}
 func (*addressAside) Render() render.HTML { return render.Text("READY-ASIDE") }
 
 func TestDeferredParamUsesServerAddress(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, param := range []string{"{project}", ":project"} {
 		t.Run(param, func(t *testing.T) {
 			server, parts := addressServer(t, param)
@@ -98,7 +98,7 @@ func addressServer(t *testing.T, param string) (*httptest.Server, chan addressPa
 // detail page and checks the deferred part and the live layout key carry
 // the server's address for the decoded value.
 func deferredAddressFollows(t *testing.T, server *httptest.Server, parts chan addressPart, projectPath, value string) {
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	path := projectPath + "/detail"
 	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL+projectPath),
 		chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('envelope')`),

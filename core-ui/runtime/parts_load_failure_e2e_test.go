@@ -13,7 +13,7 @@ import (
 )
 
 func TestPartsHandlesEnvelopeLoadFailure(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	kernel, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ addEventListener('error',event=>{
 </script><script type="application/json" id="gofastr-routes">[{"path":"/","deferred":["l:site#aside"]}]</script></head><body><main>Ready</main><aside data-cui-outlet="l:site#aside">Inline content</aside><script src="/runtime.js"></script></body>`)
 	}))
 	defer server.Close()
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var failures []string
 	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL),
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.parts`),

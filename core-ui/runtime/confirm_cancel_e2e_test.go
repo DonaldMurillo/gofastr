@@ -25,7 +25,7 @@ import (
 // signal never receives the value). With the fix, click 1 completes and
 // the signal lands.
 func TestDispatchRPC_ConfirmCancelDoesNotAbortInFlight(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestDispatchRPC_ConfirmCancelDoesNotAbortInFlight(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var sigVal any
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

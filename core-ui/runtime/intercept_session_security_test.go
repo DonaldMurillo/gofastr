@@ -14,6 +14,7 @@ import (
 )
 
 func TestOverlayRollsSessionAndCache(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, status := range []int{http.StatusOK, http.StatusCreated, http.StatusNotFound, http.StatusForbidden} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			testOverlaySession(t, status)
@@ -58,7 +59,7 @@ func testOverlaySession(t *testing.T, status int) {
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	settled := `document.getElementById('pane') !== null`
 	if status >= http.StatusBadRequest {
 		settled = `document.getElementById('path').textContent === '/rec/a'`

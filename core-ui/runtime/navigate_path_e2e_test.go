@@ -28,7 +28,7 @@ import (
 // second page. Made on /a and later on /b, the second call must fetch
 // and show /b?p=2; the raw "?p=2" key replayed /a's screen under it.
 func TestNavigateRelativeQueryKeysByPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestNavigateRelativeQueryKeysByPage(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var got, current string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
@@ -92,7 +92,7 @@ func TestNavigateRelativeQueryKeysByPage(t *testing.T) {
 // fragment left in the path the catalog was asked for "/b#frag" and the
 // widget was missing.
 func TestNavigateFragmentKeepsPageScopedWidgets(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +122,7 @@ func TestNavigateFragmentKeepsPageScopedWidgets(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var synced, navPath, hash string
 	var inCatalog bool
 	if err := chromedp.Do(ctx,
@@ -225,7 +225,7 @@ func fragmentSite(t *testing.T, envelope bool) (*httptest.Server, *atomic.Int32)
 // left in that path made the jump re-fetch /b and swap the screen out
 // from under the reader. The arrival also scrolls to its fragment.
 func TestFragmentArrivalThenAnchorJumpKeepsPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	arrivals := []struct {
 		name   string
 		arrive chromedp.Action[chromedp.Void]
@@ -249,7 +249,7 @@ func TestFragmentArrivalThenAnchorJumpKeepsPage(t *testing.T) {
 // #other in the page, and checks the page stayed and the URL is url.
 func fragmentArrivalThenJump(t *testing.T, envelope bool, arrive chromedp.Action[chromedp.Void], url string) {
 	srv, fetchesB := fragmentSite(t, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var typed, href, current, arrived string
 	var loaded bool
 	var arrivedY, fragY float64
@@ -295,7 +295,7 @@ func fragmentArrivalThenJump(t *testing.T, envelope bool, arrive chromedp.Action
 // resolving it first would have fetched this origin's page at the same
 // path (/b here) and shown it under the requested URL.
 func TestRedirectLocationOffOriginLoadsNothing(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, nav := range []struct {
 		name     string
 		envelope bool
@@ -307,7 +307,7 @@ func TestRedirectLocationOffOriginLoadsNothing(t *testing.T) {
 func offOriginRedirectLoadsNothing(t *testing.T, envelope bool) {
 	srv, asked, fetchesB := offOriginRedirectServer(t, envelope)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var shownA bool
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(srv.URL+"/a"),
@@ -384,7 +384,7 @@ func offOriginRedirectServer(t *testing.T, envelope bool) (*httptest.Server, *at
 // path; handed the string as written it read "?p=2" as the default
 // locale and loaded a whole new document.
 func TestNavigateRelativeQueryStaysSoftUnderLocalePrefix(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -412,7 +412,7 @@ func TestNavigateRelativeQueryStaysSoftUnderLocalePrefix(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var sameDoc bool
 	var at string
 	if err := chromedp.Do(ctx,
@@ -435,7 +435,7 @@ func TestNavigateRelativeQueryStaysSoftUnderLocalePrefix(t *testing.T) {
 // history; resolved again after the write (against the URL the write
 // just made) the same string named /dir/sub/sub/b.
 func TestNavigateRelativePathResolvesOnce(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -471,7 +471,7 @@ func TestNavigateRelativePathResolvesOnce(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var at, current string
 	err = chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/dir/a"),

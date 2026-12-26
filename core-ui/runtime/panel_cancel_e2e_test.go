@@ -8,6 +8,7 @@ import (
 )
 
 func TestFailedPanelDoesNotReopen(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, navigator := range []string{"plain", "envelope"} {
 		t.Run(navigator, func(t *testing.T) { testFailedPanel(t, navigator == "envelope") })
 	}
@@ -16,7 +17,7 @@ func TestFailedPanelDoesNotReopen(t *testing.T) {
 func testFailedPanel(t *testing.T, envelope bool) {
 	t.Helper()
 	server := startInterceptStackServer(t)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(server.srv.URL+"/rec/a")); err != nil {
 		t.Fatal(err)
 	}

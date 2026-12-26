@@ -14,7 +14,7 @@ import (
 )
 
 func TestHelpersLoadWithoutWidgets(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	cases := map[string]string{
 		"fill":                   `<input id="target"><button data-cui-fill-input="#target">Fill</button>`,
 		"elapsed":                `<span data-cui-tick-elapsed="1"></span>`,
@@ -50,7 +50,7 @@ func helpersLoadOnDemand(t *testing.T, name, markup, body string, inserted bool)
 		t.Error("server preloads omit the helper module")
 	}
 	url := widgetHelpersServer(t, body)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(url),
 		chromedp.Poll[chromedp.Void](`typeof window.__gofastr?.loadModule === 'function'`),
@@ -108,7 +108,7 @@ func helpersFollowValidity(t *testing.T, ctx context.Context, name string) {
 // form, and a required field disables a valid form's submitters,
 // without waiting for the next input event.
 func TestValidityTracksInsertedControls(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	cases := map[string]struct{ body, insert, want string }{
 		"submitter":          {`<form id="vf" data-cui-disable-when-invalid><input required><button>Save</button></form>`, `document.getElementById('vf').insertAdjacentHTML('beforeend', '<button id="late">Again</button>')`, `document.getElementById('late').disabled`},
 		"external-submitter": {`<form id="vf" data-cui-disable-when-invalid><input required><button>Save</button></form>`, `document.querySelector('main').insertAdjacentHTML('beforeend', '<input id="late" type="image" form="vf" alt="Again">')`, `document.getElementById('late').disabled`},
@@ -116,7 +116,7 @@ func TestValidityTracksInsertedControls(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			ctx := chromedptest.Context(t)
+			ctx := chromedptest.Context(t, chromedptest.Reusable())
 			if err := chromedp.Do(ctx,
 				chromedp.Navigate(widgetHelpersServer(t, tc.body)),
 				chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.widgethelpers`, chromedp.WithPollingTimeout(2*time.Second)),
