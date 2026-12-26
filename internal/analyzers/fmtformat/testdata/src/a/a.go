@@ -55,3 +55,34 @@ func buildField(q string) cfg {
 	carry.WriteString(url.QueryEscape(q))
 	return cfg{Href: "?" + carry.String() + "&p=%d"}
 }
+
+// local var declaration carries taint into fmt sink.
+func sinkViaVar(q string) string {
+	var s = url.QueryEscape(q)
+	return fmt.Sprintf(s, 1) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+}
+
+// chained helper wrappers propagate taint across multiple hops.
+func wrapInner(q string) string { return url.QueryEscape(q) }
+func wrapOuter(q string) string { return wrapInner(q) }
+
+func sinkChainedHelper(q string) string {
+	return fmt.Sprintf(wrapOuter(q), 1) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+}
+
+// method-name collision must not taint an unrelated package func or local func var.
+type helperOwner struct{}
+
+func (helperOwner) collide(q string) string { return url.QueryEscape(q) }
+
+func collide() string { return "plain %s" }
+
+func methodNameCollisionSafe() string {
+	patternWith := func() string { return "local %s" }
+	_ = fmt.Sprintf(patternWith(), "ok")
+	return fmt.Sprintf(collide(), "ok")
+}
+
+func methodCallTainted(h helperOwner, q string) string {
+	return fmt.Sprintf(h.collide(q), 1) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+}
