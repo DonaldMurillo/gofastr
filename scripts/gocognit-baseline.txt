@@ -325,8 +325,6 @@
 21 battery/queue/queue_security_test.go TestUnknownTypeJobDropIsObservable
 18 battery/queue/queue_test.go (*mockRedis).evalMove
 20 battery/queue/reclaim_fence_security_test.go TestReclaimRedDoesNotDeleteNewerClaim
-66 battery/queue/redis.go (*RedisQueue).Dequeue
-34 battery/queue/redis.go (*RedisQueue).promoteDue
 20 battery/queue/redis_erase_test.go TestEraseRemovesRedisJobs
 17 battery/queue/redis_live_test.go (*liveRedis).read
 16 battery/queue/redis_live_test.go TestEraseDeepPayloadOnLiveRedis
@@ -361,7 +359,6 @@
 26 battery/rtc/peer_recheck_security_test.go TestTURNRefreshSkipsRevokedPeer
 19 battery/rtc/rtc.go New
 19 battery/rtc/seat_flood_security_test.go TestSeatFloodRedCapsSocketsPerUser
-21 battery/rtc/seat_replica_security_test.go TestCapEvictionKeepsRemotePeer
 17 battery/rtc/turn.go validEndpointPort
 23 battery/rtc/turn.go validICEURLs
 28 battery/rtc/wsclient_test.go (*wsClient).recv
@@ -1386,7 +1383,6 @@
 29 core/upload/symlink_security_test.go TestLocalStorageRefusesSymlinkEscape
 19 core/webbotauth/base.go responseComponentValue
 22 core/webbotauth/directory.go responseTTL
-20 core/webbotauth/legacy_busy_security_test.go TestResolverBusy_SurvivesTheLegacyAgentHeader
 25 core/webbotauth/sfv.go (*sfParser).parseNumber
 18 core/webbotauth/webbotauth.go (*Verifier).VerifyRequest
 17 core/webbotauth/webbotauth.go agentRefFor

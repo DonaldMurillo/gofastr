@@ -131,6 +131,18 @@ func (m *Manager) subscribersAdmitting(ctx context.Context, ev Scope) ([]Subscri
 	return out, nil
 }
 
+// ErrScopeLimit is returned by SubscribeInCapped when the scope already holds
+// its maximum allowed number of subscribers.
+var ErrScopeLimit = errors.New("webhook: subscriber limit reached for scope")
+
+type cappedSubscriberAdder interface {
+	AddSubscriberCapped(ctx context.Context, sub Subscriber, limit int) (Subscriber, error)
+}
+
+type eventDeliveryLookup interface {
+	LastDeliveryForEvent(ctx context.Context, subscriberID, event string) (*Delivery, error)
+}
+
 // SubscribeIn is Subscribe for a subscriber of scope s: it stamps s on the
 // subscriber and answers ErrNotFound when its id is held by another scope.
 func (m *Manager) SubscribeIn(ctx context.Context, s Scope, sub Subscriber) (Subscriber, error) {
@@ -142,6 +154,46 @@ func (m *Manager) SubscribeIn(ctx context.Context, s Scope, sub Subscriber) (Sub
 	}
 	sub.Owner, sub.Tenant = s.Owner, s.Tenant
 	out, err := m.Subscribe(ctx, sub)
+	if errors.Is(err, ErrScopeChange) {
+		return Subscriber{}, ErrNotFound
+	}
+	return out, err
+}
+
+// SubscribeInCapped registers a subscriber in scope s only when the scope
+// holds fewer than limit subscribers (for limit > 0), validating the
+// subscriber before enforcing the cap and executing the check atomically when
+// the store supports it.
+func (m *Manager) SubscribeInCapped(ctx context.Context, s Scope, sub Subscriber, limit int) (Subscriber, error) {
+	ss, err := m.scopedStore(s)
+	if err != nil {
+		return Subscriber{}, err
+	}
+	if err := s.validate(); err != nil {
+		return Subscriber{}, err
+	}
+	sub.Owner, sub.Tenant = s.Owner, s.Tenant
+	prepared, err := m.prepareSubscriber(sub)
+	if err != nil {
+		return Subscriber{}, err
+	}
+	if capped, ok := m.store.(cappedSubscriberAdder); ok {
+		out, err := capped.AddSubscriberCapped(ctx, prepared, limit)
+		if errors.Is(err, ErrScopeChange) {
+			return Subscriber{}, ErrNotFound
+		}
+		return out, err
+	}
+	if limit > 0 {
+		have, err := ss.SubscribersIn(ctx, s)
+		if err != nil {
+			return Subscriber{}, err
+		}
+		if len(have) >= limit {
+			return Subscriber{}, ErrScopeLimit
+		}
+	}
+	out, err := m.addSubscriber(ctx, prepared)
 	if errors.Is(err, ErrScopeChange) {
 		return Subscriber{}, ErrNotFound
 	}
@@ -252,14 +304,8 @@ func (m *Manager) TestIn(ctx context.Context, s Scope, id string) (Delivery, err
 		return Delivery{}, ErrPaused
 	}
 	now := m.nowFn()
-	recent, err := m.store.ListDeliveries(ctx, id, 20)
-	if err != nil {
+	if err := m.checkTestCooldown(ctx, id, now); err != nil {
 		return Delivery{}, err
-	}
-	for _, d := range recent {
-		if d.Event == TestEvent && now.Sub(d.CreatedAt) < TestCooldown {
-			return Delivery{}, ErrTooSoon
-		}
 	}
 	payload, err := json.Marshal(map[string]any{"type": TestEvent, "subscriberId": sub.ID, "sentAt": now.UTC()})
 	if err != nil {
@@ -273,6 +319,29 @@ func (m *Manager) TestIn(ctx context.Context, s Scope, id string) (Delivery, err
 		return Delivery{}, err
 	}
 	return d, nil
+}
+
+func (m *Manager) checkTestCooldown(ctx context.Context, id string, now time.Time) error {
+	if lookup, ok := m.store.(eventDeliveryLookup); ok {
+		last, err := lookup.LastDeliveryForEvent(ctx, id, TestEvent)
+		if err != nil {
+			return err
+		}
+		if last != nil && now.Sub(last.CreatedAt) < TestCooldown {
+			return ErrTooSoon
+		}
+		return nil
+	}
+	all, err := m.store.ListDeliveries(ctx, id, 0)
+	if err != nil {
+		return err
+	}
+	for _, d := range all {
+		if d.Event == TestEvent && now.Sub(d.CreatedAt) < TestCooldown {
+			return ErrTooSoon
+		}
+	}
+	return nil
 }
 
 func checkScopedStore(s Store) {

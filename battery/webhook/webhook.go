@@ -462,6 +462,18 @@ func (m *Manager) logf(format string, args ...any) {
 // Subscribe registers or replaces a Subscriber, assigning an ID when empty. It
 // refuses an internal URL unless AllowPrivateNetworks is set.
 func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, error) {
+	s, err := m.prepareSubscriber(s)
+	if err != nil {
+		return Subscriber{}, err
+	}
+	stored, err := m.addSubscriber(ctx, s)
+	if err != nil {
+		return Subscriber{}, err
+	}
+	return stored, nil
+}
+
+func (m *Manager) prepareSubscriber(s Subscriber) (Subscriber, error) {
 	if err := m.checkSubscriber(s); err != nil {
 		return Subscriber{}, refusal{err}
 	}
@@ -479,11 +491,7 @@ func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, erro
 	} else if !s.Active {
 		s.Active = true
 	}
-	stored, err := m.addSubscriber(ctx, s)
-	if err != nil {
-		return Subscriber{}, err
-	}
-	return stored, nil
+	return s, nil
 }
 
 type storedAdder interface {
@@ -1171,27 +1179,26 @@ func matchOne(event, pattern string) bool {
 }
 
 func matchSegments(event, pattern []string) bool {
-	if len(pattern) == 0 {
-		return len(event) == 0
-	}
-	if pattern[0] == "**" {
-		if len(event) == 0 {
+	ei, pi := 0, 0
+	starPi, starEi := -1, 0
+	for ei < len(event) {
+		switch {
+		case pi < len(pattern) && pattern[pi] == "**":
+			ei++
+			pi++
+			starPi, starEi = pi, ei
+		case pi < len(pattern) && (pattern[pi] == "*" || pattern[pi] == event[ei]):
+			ei++
+			pi++
+		case starPi >= 0:
+			starEi++
+			ei = starEi
+			pi = starPi
+		default:
 			return false
 		}
-		for i := 1; i <= len(event); i++ {
-			if matchSegments(event[i:], pattern[1:]) {
-				return true
-			}
-		}
-		return false
 	}
-	if len(event) == 0 {
-		return false
-	}
-	if pattern[0] != "*" && pattern[0] != event[0] {
-		return false
-	}
-	return matchSegments(event[1:], pattern[1:])
+	return pi == len(pattern)
 }
 
 func cloneBytes(b []byte) []byte {

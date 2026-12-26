@@ -22,11 +22,11 @@ func TestMigratingPeerGetsNoSpuriousLeave(t *testing.T) {
 	w, _ := join(t, base1, "room1", "pW")
 	defer w.close()
 
-	oldX, _ := join(t, base2, "room1", "pX")
+	oldX, _ := joinAs(t, base2, "room1", "pX", "u1")
 	defer oldX.close()
 	waitFor(t, 3*time.Second, func() bool { return hasPeer(s1, "room1", "pX") }, "S1 sees remote pX")
 
-	newX, _ := join(t, base1, "room1", "pX")
+	newX, _ := joinAs(t, base1, "room1", "pX", "u1")
 	defer newX.close()
 
 	// The remote join mirror and the local join, in either order.

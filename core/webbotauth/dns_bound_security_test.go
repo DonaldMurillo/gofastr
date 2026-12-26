@@ -2,10 +2,16 @@ package webbotauth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 )
 
 // checkHostPublic runs inside parseAgentRef, which happens before the
@@ -132,5 +138,106 @@ func TestLegacyPublicHostStillResolves(t *testing.T) {
 	}
 	if err := checkHostPublic(ctx, "93.184.216.34"); err != nil {
 		t.Errorf("checkHostPublic(canonical public IP) = %v, want nil", err)
+	}
+}
+
+func TestCachedBotBypassesDNSUnderSaturation(t *testing.T) {
+	v := loadVector[wbaVector](t, "testdata/wba-e.2.1-ed25519-dictionary.json")
+	res, _ := directoryServer(t, v.DirectoryHost, v.DirectoryBody)
+	ver := testVerifier(res, time.Now(), false)
+
+	makeReq := func() *http.Request {
+		r := v.Request.toHTTPRequest(t)
+		r.Header.Set("Signature-Input", v.SignatureInput)
+		r.Header.Set("Signature", v.SignatureLabel+"=:"+v.Signature+":")
+		return r
+	}
+	if first := ver.VerifyRequest(makeReq()); first.Outcome != OutcomeVerified {
+		t.Fatalf("warm cache: outcome = %s (%s), want verified", first.Outcome, first.Reason)
+	}
+
+	saturateDNS(t)
+	start := time.Now()
+	second := ver.VerifyRequest(makeReq())
+	if second.Outcome != OutcomeVerified {
+		t.Fatalf("cached bot under DNS saturation: outcome = %s (%s), want verified", second.Outcome, second.Reason)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("cached bot waited %v on saturated DNS", elapsed)
+	}
+}
+
+func TestShortSignatureRejectedBeforeDNS(t *testing.T) {
+	saturateDNS(t)
+	ver := New(false, nil)
+	r := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	r.Header.Set("Signature-Input",
+		`sig1=("@authority" "signature-agent";key="sig1");`+freshWindow()+`;keyid="k";tag="web-bot-auth"`)
+	r.Header.Set("Signature", `sig1=:AAAA:`)
+	r.Header.Set("Signature-Agent", `sig1="https://agent.example"`)
+
+	start := time.Now()
+	res := ver.VerifyRequest(r)
+	if res.Outcome != OutcomeInvalid || res.Retryable {
+		t.Fatalf("short signature outcome=%s retryable=%v (%s), want invalid non-retryable", res.Outcome, res.Retryable, res.Reason)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("short signature waited %v on DNS", elapsed)
+	}
+}
+
+func TestMiddlewareErrorBodiesHideInternalDetailsAndEmitValidJSON(t *testing.T) {
+	ver := New(true, nil)
+	ver.resolver.checkHost = func(_ context.Context, host string) error {
+		return fmt.Errorf("webbotauth: loopback 127.0.0.1 not allowed (via %q): %w", host, netguard.ErrInternalTarget)
+	}
+	mw := ver.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("handler ran for rejected request")
+	}))
+
+	req := func(agent string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/orders", nil)
+		r.Header.Set("Signature-Input",
+			`sig1=("@authority" "signature-agent";key="sig1");`+freshWindow()+`;keyid="k";tag="web-bot-auth"`)
+		r.Header.Set("Signature", dummyEd25519SigHeader("sig1"))
+		r.Header.Set("Signature-Agent", agent)
+		return r
+	}
+
+	// Internal target via DNS must classify as OutcomeInvalid (including cached)
+	// and never leak internal IPs or hostnames in the 403 problem body.
+	for i := range 2 {
+		if res := ver.VerifyRequest(req(`sig1="https://corp.example"`)); res.Outcome != OutcomeInvalid {
+			t.Fatalf("pass %d: internal DNS target outcome = %s (%s), want invalid", i, res.Outcome, res.Reason)
+		}
+	}
+	assertCleanProblemJSON(t, mw, req(`sig1="https://corp.example"`), http.StatusForbidden, "127.0.0.1", "corp.example")
+	assertCleanProblemJSON(t, mw, req(`sig1="https://169.254.169.254"`), http.StatusForbidden, "169.254.169.254")
+
+	// Saturated DNS -> 503 valid JSON, no hostname leaked.
+	verBusy := New(true, nil)
+	mwBusy := verBusy.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	saturateDNS(t)
+	assertCleanProblemJSON(t, mwBusy, req(`sig1="https://secret-bot.example"`), http.StatusServiceUnavailable, "secret-bot.example")
+}
+
+func assertCleanProblemJSON(t *testing.T, h http.Handler, r *http.Request, wantCode int, forbidden ...string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != wantCode {
+		t.Fatalf("status = %d, want %d (body=%q)", rec.Code, wantCode, rec.Body.String())
+	}
+	var parsed problemDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("invalid RFC 9457 JSON body %q: %v", rec.Body.String(), err)
+	}
+	if parsed.Status != wantCode || parsed.Title == "" || parsed.Detail == "" {
+		t.Fatalf("unexpected problem body: %+v", parsed)
+	}
+	for _, needle := range forbidden {
+		if strings.Contains(rec.Body.String(), needle) {
+			t.Errorf("response body leaked %q: %q", needle, rec.Body.String())
+		}
 	}
 }

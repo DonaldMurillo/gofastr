@@ -326,13 +326,23 @@ func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
 	return err
 }
 
-func (s *SQLStore) addSubscriber(ctx context.Context, sub Subscriber) (Subscriber, error) {
-	if !s.scoped && !sub.Scope().IsGlobal() {
-		return Subscriber{}, errScopingOff
-	}
+type preparedSubRow struct {
+	events        string
+	active        int
+	encSecret     string
+	encAuth       string
+	encPrevious   string
+	previousUntil any
+}
+
+type sqlRowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func (s *SQLStore) prepareSubRow(sub Subscriber) (preparedSubRow, error) {
 	events, err := json.Marshal(sub.Events)
 	if err != nil {
-		return Subscriber{}, err
+		return preparedSubRow{}, err
 	}
 	active := 0
 	if sub.Active {
@@ -340,28 +350,119 @@ func (s *SQLStore) addSubscriber(ctx context.Context, sub Subscriber) (Subscribe
 	}
 	encSecret, err := s.codec.Encode(sub.Secret)
 	if err != nil {
-		return Subscriber{}, fmt.Errorf("webhook: encode secret: %w", err)
+		return preparedSubRow{}, fmt.Errorf("webhook: encode secret: %w", err)
 	}
 	encAuth, err := s.encodeAuth(sub.Auth)
 	if err != nil {
-		return Subscriber{}, err
+		return preparedSubRow{}, err
 	}
 	encPrevious, previousUntil := "", any(nil)
 	if sub.PreviousSecret != "" {
 		if encPrevious, err = s.codec.Encode(sub.PreviousSecret); err != nil {
-			return Subscriber{}, fmt.Errorf("webhook: encode previous secret: %w", err)
+			return preparedSubRow{}, fmt.Errorf("webhook: encode previous secret: %w", err)
 		}
 		previousUntil = sub.PreviousSecretUntil.UTC()
 	}
-	if sub.Revision != 0 {
-		return s.updateSubscriberAt(ctx, sub, encSecret, string(events), active, encAuth, encPrevious, previousUntil)
-	}
-	args := []any{sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth, encPrevious, previousUntil, sub.ConsecutiveFailures, 1, sub.CreatedBy}
+	return preparedSubRow{
+		events:        string(events),
+		active:        active,
+		encSecret:     encSecret,
+		encAuth:       encAuth,
+		encPrevious:   encPrevious,
+		previousUntil: previousUntil,
+	}, nil
+}
+
+func (s *SQLStore) subUpsertArgs(sub Subscriber, row preparedSubRow) []any {
+	args := []any{sub.ID, sub.URL, row.encSecret, row.events, row.active, sub.Created, row.encAuth,
+		row.encPrevious, row.previousUntil, sub.ConsecutiveFailures, 1, sub.CreatedBy}
 	if s.scoped {
 		args = append(args, sub.Owner, sub.Tenant)
 	}
-	err = s.db.QueryRowContext(ctx, s.subUpsert(), args...).Scan(&sub.Created, &sub.CreatedBy, &sub.Revision)
+	return args
+}
+
+func (s *SQLStore) addSubscriber(ctx context.Context, sub Subscriber) (Subscriber, error) {
+	if !s.scoped && !sub.Scope().IsGlobal() {
+		return Subscriber{}, errScopingOff
+	}
+	row, err := s.prepareSubRow(sub)
+	if err != nil {
+		return Subscriber{}, err
+	}
+	if sub.Revision != 0 {
+		return s.updateSubscriberAt(ctx, sub, row.encSecret, row.events, row.active, row.encAuth, row.encPrevious, row.previousUntil)
+	}
+	err = s.db.QueryRowContext(ctx, s.subUpsert(), s.subUpsertArgs(sub, row)...).Scan(&sub.Created, &sub.CreatedBy, &sub.Revision)
 	if errors.Is(err, sql.ErrNoRows) && s.scoped {
+		return Subscriber{}, ErrScopeChange
+	}
+	return sub, err
+}
+
+// AddSubscriberCapped atomically checks that sub.Scope() has fewer than limit
+// other subscribers before upserting sub, returning ErrScopeLimit when full.
+func (s *SQLStore) AddSubscriberCapped(ctx context.Context, sub Subscriber, limit int) (Subscriber, error) {
+	if limit <= 0 {
+		return s.addSubscriber(ctx, sub)
+	}
+	if !s.scoped {
+		return Subscriber{}, errScopingOff
+	}
+	row, err := s.prepareSubRow(sub)
+	if err != nil {
+		return Subscriber{}, err
+	}
+	if s.dialect == "postgres" {
+		return s.addSubscriberCappedPostgres(ctx, sub, row, limit)
+	}
+	return s.addSubscriberCappedSQLite(ctx, sub, row, limit)
+}
+
+func (s *SQLStore) addSubscriberCappedPostgres(ctx context.Context, sub Subscriber, row preparedSubRow, limit int) (Subscriber, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Subscriber{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	lockKey := "gofastr webhook cap:" + s.subTable + ":" + sub.Owner + ":" + sub.Tenant
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+		return Subscriber{}, err
+	}
+	out, err := s.upsertWithinCap(ctx, tx, sub, row, limit)
+	if err != nil {
+		return Subscriber{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Subscriber{}, err
+	}
+	return out, nil
+}
+
+func (s *SQLStore) addSubscriberCappedSQLite(ctx context.Context, sub Subscriber, row preparedSubRow, limit int) (Subscriber, error) {
+	var out Subscriber
+	err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		return withSQLiteImmediate(ctx, s.db, "capped subscribe", func(conn *sql.Conn) error {
+			var err error
+			out, err = s.upsertWithinCap(ctx, conn, sub, row, limit)
+			return err
+		})
+	})
+	return out, err
+}
+
+func (s *SQLStore) upsertWithinCap(ctx context.Context, q sqlRowQuerier, sub Subscriber, row preparedSubRow, limit int) (Subscriber, error) {
+	countQ := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE owner = %s AND tenant = %s AND id <> %s",
+		s.subTable, s.placeholder(1), s.placeholder(2), s.placeholder(3))
+	var count int
+	if err := q.QueryRowContext(ctx, countQ, sub.Owner, sub.Tenant, sub.ID).Scan(&count); err != nil {
+		return Subscriber{}, err
+	}
+	if count >= limit {
+		return Subscriber{}, ErrScopeLimit
+	}
+	err := q.QueryRowContext(ctx, s.subUpsert(), s.subUpsertArgs(sub, row)...).Scan(&sub.Created, &sub.CreatedBy, &sub.Revision)
+	if errors.Is(err, sql.ErrNoRows) {
 		return Subscriber{}, ErrScopeChange
 	}
 	return sub, err
@@ -595,6 +696,23 @@ func (s *SQLStore) ListDeliveries(ctx context.Context, subscriberID string, limi
 	return scanDeliveries(rows)
 }
 
+// LastDeliveryForEvent returns the most recently created delivery for
+// subscriberID with the exact event name, or (nil, nil) if none exists.
+func (s *SQLStore) LastDeliveryForEvent(ctx context.Context, subscriberID, event string) (*Delivery, error) {
+	q := fmt.Sprintf("SELECT %s FROM %s WHERE subscriber_id = %s AND event = %s ORDER BY created_at DESC LIMIT 1",
+		deliveryColumns, s.delTable, s.placeholder(1), s.placeholder(2))
+	rows, err := s.db.QueryContext(ctx, q, subscriberID, event)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ds, err := scanDeliveries(rows)
+	if err != nil || len(ds) == 0 {
+		return nil, err
+	}
+	return &ds[0], nil
+}
+
 // ListDeadDeliveries implements ReplayableStore.
 func (s *SQLStore) ListDeadDeliveries(ctx context.Context, limit int) ([]Delivery, error) {
 	q := fmt.Sprintf("SELECT %s FROM %s WHERE status = %s ORDER BY created_at DESC",
@@ -712,64 +830,68 @@ func (s *SQLStore) claimPostgres(ctx context.Context, now time.Time, limit int, 
 	return claimed, err
 }
 
-func (s *SQLStore) claimSqlite(ctx context.Context, now time.Time, limit int, leasePeriod time.Duration) ([]Delivery, error) {
-	conn, err := s.db.Conn(ctx)
+func withSQLiteImmediate(ctx context.Context, db *sql.DB, op string, fn func(*sql.Conn) error) error {
+	conn, err := db.Conn(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return nil, err
+		return err
 	}
 	committed := false
 	defer func() {
 		if !committed {
 			//gofastr:allow(poisonedconn) SQLite BEGIN IMMEDIATE claim: since SQLite 3.7.11 ROLLBACK aborts pending reads instead of failing, so its error here means no transaction is left active, and retiring the conn would only drop a :memory: database
 			if _, err := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); err != nil {
-				slog.Default().Warn("webhook: rolling back an abandoned claim", "err", err)
+				slog.Default().Warn("webhook: rolling back an abandoned "+op, "err", err)
 			}
 		}
 	}()
-	commit := func() error {
-		_, err := conn.ExecContext(ctx, "COMMIT")
-		committed = err == nil
+	if err := fn(conn); err != nil {
 		return err
 	}
+	_, err = conn.ExecContext(ctx, "COMMIT")
+	committed = err == nil
+	return err
+}
 
-	selQ := fmt.Sprintf(`SELECT %s FROM %s AS d
+func (s *SQLStore) claimSqlite(ctx context.Context, now time.Time, limit int, leasePeriod time.Duration) ([]Delivery, error) {
+	var claimed []Delivery
+	err := withSQLiteImmediate(ctx, s.db, "claim", func(conn *sql.Conn) error {
+		selQ := fmt.Sprintf(`SELECT %s FROM %s AS d
 		WHERE status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
 		ORDER BY %s LIMIT %d`, deliveryColumns, s.delTable, s.dueOrder(), limit)
-	rows, err := conn.QueryContext(ctx, selQ, string(StatusPending), now)
+		rows, err := conn.QueryContext(ctx, selQ, string(StatusPending), now)
+		if err != nil {
+			return err
+		}
+		claimed, err = scanDeliveries(rows)
+		rows.Close()
+		if err != nil || len(claimed) == 0 {
+			return err
+		}
+		placeholders := make([]string, len(claimed))
+		args := []any{now.Add(leasePeriod)}
+		for i, d := range claimed {
+			placeholders[i] = "?"
+			args = append(args, d.ID)
+		}
+		updQ := fmt.Sprintf("UPDATE %s SET next_attempt_at = ?, updated_at = ?, attempts = attempts + 1 WHERE id IN (%s)",
+			s.delTable, strings.Join(placeholders, ","))
+		args = append([]any{args[0], now.Add(leasePeriod)}, args[1:]...)
+		if _, err := conn.ExecContext(ctx, updQ, args...); err != nil {
+			return err
+		}
+		for i := range claimed {
+			claimed[i].Attempts++
+			claimed[i].NextAttemptAt = now.Add(leasePeriod)
+			claimed[i].UpdatedAt = now.Add(leasePeriod)
+			claimed[i].claimedUntil = now.Add(leasePeriod)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, err
-	}
-	claimed, err := scanDeliveries(rows)
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	if len(claimed) == 0 {
-		return nil, commit()
-	}
-	placeholders := make([]string, len(claimed))
-	args := []any{now.Add(leasePeriod)}
-	for i, d := range claimed {
-		placeholders[i] = "?"
-		args = append(args, d.ID)
-	}
-	updQ := fmt.Sprintf("UPDATE %s SET next_attempt_at = ?, updated_at = ?, attempts = attempts + 1 WHERE id IN (%s)",
-		s.delTable, strings.Join(placeholders, ","))
-	args = append([]any{args[0], now.Add(leasePeriod)}, args[1:]...)
-	if _, err := conn.ExecContext(ctx, updQ, args...); err != nil {
-		return nil, err
-	}
-	for i := range claimed {
-		claimed[i].Attempts++
-		claimed[i].NextAttemptAt = now.Add(leasePeriod)
-		claimed[i].UpdatedAt = now.Add(leasePeriod)
-		claimed[i].claimedUntil = now.Add(leasePeriod)
-	}
-	if err := commit(); err != nil {
 		return nil, err
 	}
 	return claimed, nil

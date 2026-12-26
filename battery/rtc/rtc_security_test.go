@@ -152,9 +152,9 @@ func TestRoomFullRefused(t *testing.T) {
 	s := newTestSignaler(t, Config{MaxPeers: 2})
 	base := startSignaler(t, s)
 
-	a, _ := join(t, base, "room1", "pA")
+	a, _ := joinAs(t, base, "room1", "pA", "alice")
 	defer a.close()
-	b, _ := join(t, base, "room1", "pB")
+	b, _ := joinAs(t, base, "room1", "pB", "bob")
 	defer b.close()
 
 	// A plain HTTP request is enough: the cap check runs before the
@@ -181,9 +181,9 @@ func TestRoomFullRefused(t *testing.T) {
 		t.Fatalf("third join over websocket: err=%v code=%d, want close 4409", err, c.closeCode)
 	}
 
-	// A reconnecting tab (same id) replaces its old socket and is not
-	// counted against the cap.
-	re, _ := join(t, base, "room1", "pA")
+	// A reconnecting tab (same authenticated user and id) replaces its
+	// old socket and is not counted against the cap.
+	re, _ := joinAs(t, base, "room1", "pA", "alice")
 	defer re.close()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
@@ -480,8 +480,8 @@ func TestSnapshotRemintsTURNPerConnection(t *testing.T) {
 	})
 	base := startSignaler(t, s)
 
-	_, snap1 := join(t, base, "room1", "pA")
-	c2, snap2 := join(t, base, "room1", "pA")
+	_, snap1 := joinAs(t, base, "room1", "pA", "alice")
+	c2, snap2 := joinAs(t, base, "room1", "pA", "alice")
 	defer c2.close()
 
 	var v1, v2 roomSnapshot
@@ -671,4 +671,128 @@ func TestSignalBlockedAcrossRooms(t *testing.T) {
 		a.send(map[string]any{"kind": "signal", "to": "pB", "type": typ, "data": map[string]any{"sdp": "x"}})
 	}
 	b.expectSilence(t, 250*time.Millisecond)
+}
+
+func TestAnonymousPeerIDCannotHijack(t *testing.T) {
+	f := fanout.NewInProcess()
+	s1 := newTestSignaler(t, Config{MaxPeers: 2})
+	s2 := newTestSignaler(t, Config{MaxPeers: 2})
+	for _, s := range []*Signaler{s1, s2} {
+		s.heartbeatEvery, s.remoteTTL = 60*time.Millisecond, 2*time.Second
+		if _, err := s.SetFanout(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base1, base2 := startSignaler(t, s1), startSignaler(t, s2)
+	anon, _ := join(t, base1, "room1", "anon-1")
+	defer anon.close()
+	waitFor(t, 3*time.Second, func() bool { return hasPeer(s2, "room1", "anon-1") }, "s2 sees anon-1")
+
+	// Second anonymous caller must not hijack locally or across replicas.
+	for _, target := range []string{base1, base2} {
+		hijack, ok := wsTryDial(target + "/ws/room1?peer=anon-1")
+		if ok {
+			defer hijack.close()
+			if _, err := hijack.recv(2 * time.Second); !errors.Is(err, errClosed) || hijack.closeCode != 4409 {
+				t.Fatalf("anonymous hijack on %s admitted (err=%v code=%d), want close 4409", target, err, hijack.closeCode)
+			}
+		}
+	}
+	// A forged anonymous join mirror must not displace local anon-1.
+	forged := PeerInfo{ID: "anon-1", User: "", Order: time.Now().Add(time.Hour).UnixNano()}
+	fakeReplica(t, f, "rogue", fanoutMsg{Kind: evJoin, Room: "room1", Peer: &forged})
+	if !anon.alive(300 * time.Millisecond) {
+		t.Fatal("anonymous peer was evicted by forged anonymous join mirror")
+	}
+}
+
+func TestRemoteRosterRefusesPeerIDHijack(t *testing.T) {
+	bus := fanout.NewInProcess()
+	s1 := New(Config{})
+	s1.heartbeatEvery, s1.remoteTTL = time.Hour, 10*time.Second
+	if _, err := s1.SetFanout(bus); err != nil {
+		t.Fatal(err)
+	}
+	base1 := startSignaler(t, s1)
+	alice, _ := joinAs(t, base1, "room1", "peer-alice", "alice")
+	defer alice.close()
+
+	// Replica A reports remote peer-carol owned by carol.
+	fakeReplica(t, bus, "repA", fanoutMsg{
+		Kind: evRoster, Room: "room1",
+		Members: []PeerInfo{{ID: "peer-carol", User: "carol", Order: 10}},
+	})
+	waitFor(t, 2*time.Second, func() bool { return hasPeer(s1, "room1", "peer-carol") }, "s1 sees carol")
+
+	// Rogue replica B attempts to claim both local peer-alice and remote peer-carol
+	// under bob with higher Order via evRoster.
+	fakeReplica(t, bus, "repB", fanoutMsg{
+		Kind: evRoster, Room: "room1",
+		Members: []PeerInfo{
+			{ID: "peer-alice", User: "bob", Order: 999999999999999999},
+			{ID: "peer-carol", User: "bob", Order: 999999999999999999},
+			{ID: "peer-dave", User: "dave", Order: 20},
+		},
+	})
+	waitFor(t, 2*time.Second, func() bool { return hasPeer(s1, "room1", "peer-dave") }, "s1 accepts non-conflicting dave")
+	for _, p := range s1.Peers("room1") {
+		if p.ID == "peer-alice" && p.User != "alice" {
+			t.Fatalf("evRoster swapped local peer-alice owner to %q", p.User)
+		}
+		if p.ID == "peer-carol" && p.User != "carol" {
+			t.Fatalf("evRoster swapped remote peer-carol owner to %q", p.User)
+		}
+	}
+}
+
+func TestRTCRefusesCrossSiteFetchMetadata(t *testing.T) {
+	var authCalls atomic.Int32
+	s := New(Config{
+		Authorize: func(r *http.Request) (Join, error) {
+			authCalls.Add(1)
+			return Join{Room: "room1", User: "alice"}, nil
+		},
+	})
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	t.Cleanup(s.Close)
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	for _, tc := range []struct {
+		name       string
+		origins    []string
+		fetchSites []string
+	}{
+		{"cross-site without Origin", nil, []string{"cross-site"}},
+		{"two-line mixed-case Sec-Fetch-Site", nil, []string{"same-origin", "Cross-Site"}},
+		{"same-site scheme downgrade", []string{"https://" + host}, []string{"same-site"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			authCalls.Store(0)
+			if code := sendRTCFetchMeta(t, srv.URL, tc.origins, tc.fetchSites); code != http.StatusForbidden || authCalls.Load() != 0 {
+				t.Errorf("%s: status=%d authCalls=%d, want 403 and 0", tc.name, code, authCalls.Load())
+			}
+		})
+	}
+	authCalls.Store(0)
+	if code := sendRTCFetchMeta(t, srv.URL, []string{"http://" + host}, []string{"same-origin"}); code == http.StatusForbidden || authCalls.Load() != 1 {
+		t.Errorf("control same-origin: status=%d authCalls=%d, want non-403 and 1", code, authCalls.Load())
+	}
+}
+
+func sendRTCFetchMeta(t *testing.T, baseURL string, origins, fetchSites []string) int {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, baseURL+"/__gofastr/rtc?room=room1", nil)
+	for _, o := range origins {
+		req.Header.Add("Origin", o)
+	}
+	for _, fs := range fetchSites {
+		req.Header.Add("Sec-Fetch-Site", fs)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	return res.StatusCode
 }

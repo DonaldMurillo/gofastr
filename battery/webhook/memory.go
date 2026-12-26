@@ -36,6 +36,16 @@ func (m *MemoryStore) AddSubscriber(ctx context.Context, s Subscriber) error {
 }
 
 func (m *MemoryStore) addSubscriber(_ context.Context, s Subscriber) (Subscriber, error) {
+	return m.addSubscriberCapped(s, 0)
+}
+
+// AddSubscriberCapped stores s atomically under the store's lock, returning
+// ErrScopeLimit if adding a new subscriber would exceed limit for s.Scope().
+func (m *MemoryStore) AddSubscriberCapped(_ context.Context, s Subscriber, limit int) (Subscriber, error) {
+	return m.addSubscriberCapped(s, limit)
+}
+
+func (m *MemoryStore) addSubscriberCapped(s Subscriber, limit int) (Subscriber, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cur, ok := m.subscribers[s.ID]
@@ -45,6 +55,9 @@ func (m *MemoryStore) addSubscriber(_ context.Context, s Subscriber) (Subscriber
 	if s.Revision != 0 && (!ok || cur.Revision != s.Revision) {
 		return Subscriber{}, ErrConflict
 	}
+	if !ok && limit > 0 && m.scopeCountLocked(s.Scope()) >= limit {
+		return Subscriber{}, ErrScopeLimit
+	}
 	s.Revision = cur.Revision + 1
 	if ok {
 		s.Created, s.CreatedBy = cur.Created, cur.CreatedBy
@@ -53,6 +66,16 @@ func (m *MemoryStore) addSubscriber(_ context.Context, s Subscriber) (Subscriber
 	stored.Events = slices.Clone(s.Events)
 	m.subscribers[s.ID] = stored
 	return s, nil
+}
+
+func (m *MemoryStore) scopeCountLocked(sc Scope) int {
+	n := 0
+	for _, existing := range m.subscribers {
+		if existing.Scope() == sc {
+			n++
+		}
+	}
+	return n
 }
 
 // ScopingEnabled implements ScopedStore; MemoryStore always keeps the scope.
@@ -177,6 +200,25 @@ func (m *MemoryStore) ListDeliveries(_ context.Context, subscriberID string, lim
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// LastDeliveryForEvent returns the most recently created delivery for
+// subscriberID with the exact event name, or (nil, nil) if none exists.
+func (m *MemoryStore) LastDeliveryForEvent(_ context.Context, subscriberID, event string) (*Delivery, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var latest *Delivery
+	for _, d := range m.deliveries {
+		if d.SubscriberID != subscriberID || d.Event != event {
+			continue
+		}
+		if latest == nil || d.CreatedAt.After(latest.CreatedAt) {
+			cp := d
+			cp.Payload = cloneBytes(d.Payload)
+			latest = &cp
+		}
+	}
+	return latest, nil
 }
 
 // ListDeadDeliveries implements ReplayableStore.

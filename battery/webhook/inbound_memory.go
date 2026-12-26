@@ -22,10 +22,19 @@ func NewMemoryInboundStore() *MemoryInboundStore {
 	return &MemoryInboundStore{envelopes: map[string]InboundEnvelope{}}
 }
 
-// AddEnvelope stores e, replacing a record with the same ID.
+// AddEnvelope stores e, replacing a record with the same ID. A different ID
+// with an already-stored non-empty (source, dedupe_key) returns
+// ErrDuplicateDedupeKey.
 func (m *MemoryInboundStore) AddEnvelope(_ context.Context, e InboundEnvelope) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if e.DedupeKey != "" {
+		for id, cur := range m.envelopes {
+			if id != e.ID && cur.Source == e.Source && cur.DedupeKey == e.DedupeKey {
+				return ErrDuplicateDedupeKey
+			}
+		}
+	}
 	m.envelopes[e.ID] = cloneEnvelope(e)
 	return nil
 }

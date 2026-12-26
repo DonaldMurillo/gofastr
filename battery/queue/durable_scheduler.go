@@ -627,21 +627,22 @@ var schedulerSuffixes = []string{
 }
 
 func (q *DBQueue) schedulerName(suffix string) string {
-	name := q.table + suffix
+	schema, base := splitSchemaTable(q.table)
+	name := base + suffix
 	if q.dialect != dialectPostgres || len(name) <= maxIdentLen {
-		return name
+		return joinSchemaTable(schema, name)
 	}
 	cut := pgCut(name)
 	index := strings.HasSuffix(suffix, "_idx")
 	for _, other := range schedulerSuffixes {
-		if other == suffix || pgCut(q.table+other) != cut {
+		if other == suffix || pgCut(base+other) != cut {
 			continue
 		}
 		if index || !strings.HasSuffix(other, "_idx") {
 			return q.indexName(suffix)
 		}
 	}
-	return cut
+	return joinSchemaTable(schema, cut)
 }
 
 func pgCut(name string) string {

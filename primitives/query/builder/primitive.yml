@@ -12,7 +12,7 @@ on_change:
   - The SQL a chain of only Where calls builds stays byte for byte what it was, since the CRUD layer, the DSL and stored test fixtures compare it.
 invariants:
   - id: one-column-list
-    rule: The SELECT columns, the Matching SELECT, the INSERT column list and every RETURNING list render through columnList, which scrubs each column with sanitizeColumn, keyword-quotes it with identSlot and joins with a comma and a space.
+    rule: The SELECT columns, the Matching SELECT and every RETURNING list render through columnList (accepting *, table.*, integer literals and identifiers), while INSERT columns and UPDATE SET targets accept single unqualified identifiers through sanitizeSingleIdent.
     enforced_by:
       - test: core/query.TestEveryBuilderRendersColumnsAlike
   - id: where-folds-left
@@ -51,7 +51,7 @@ invariants:
     enforced_by:
       - test: core/query.TestTrailingLineCommentEndsBeforeTheCloseParen
   - id: identifier-slots-are-scrubbed
-    rule: Every table and join slot has control bytes removed and parens, semicolons and comment markers replaced by spaces before it is written, column slots also lose all spaces and tabs and iteratively strip unquoted comment markers outside closed double-quoted identifiers so space removal cannot form --, /* or */, order and cursor slots keep plain, dotted, mixed-quoted or double-quoted SQL identifiers with every unquoted keyword part quoted and scrub raw expressions to keyword-quoted non-digit-leading identifiers, and an order direction other than ASC or DESC is dropped.
+    rule: Table slots for UPDATE, DELETE, INSERT and COUNT accept single (optionally schema-qualified) identifiers; FROM and JOIN table slots accept an identifier with an optional AS alias or non-keyword alias; INSERT columns and UPDATE SET targets accept single unqualified identifiers; SELECT, Matching and RETURNING columns accept *, table.*, integer literals and identifiers; join predicates scrub control bytes, parens, semicolons and comment markers; order and cursor slots keep identifiers and scrub raw expressions; and non-ASC/DESC order directions are dropped.
     enforced_by:
       - test: core/query.TestSelectFrom_DoesNotInterpolateUnsafeTableName
       - test: core/query.TestSelectColumns_DoesNotInterpolateUnsafeColumnExpression
@@ -63,6 +63,7 @@ invariants:
       - test: core/query.TestOrderAndCursorBlockSQLInjection
       - test: core/query.TestOrderIdentQuotingAndKeywords
       - test: core/query.TestColumnScrubKeepsQuotedMarkers
+      - test: core/query.TestBuildersBlockSQLInjectionWithoutDelimiters
   - id: clean-identifier-scrub-allocates-nothing
     rule: Scrubbing an identifier that holds nothing to scrub returns it without allocating.
     enforced_by:

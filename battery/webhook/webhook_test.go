@@ -2,9 +2,11 @@ package webhook
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -235,6 +237,83 @@ func TestSubscribe_RejectsBadInput(t *testing.T) {
 	}
 	if _, err := mgr.Subscribe(ctx, Subscriber{URL: "http://x"}); err == nil {
 		t.Fatal("expected error on missing secret")
+	}
+}
+
+func TestMatchSegmentsLinearTime(t *testing.T) {
+	for _, tc := range []struct {
+		event, pattern string
+		want           bool
+	}{
+		{"a.b.c", "a.**", true},
+		{"a", "a.**", false},
+		{"a.b.c", "**.c", true},
+		{"c", "**.c", false},
+		{"a.b.c.d", "a.**.d", true},
+		{"a.d", "a.**.d", false},
+		{"a.b.c.b.d", "**.b.**.d", true},
+		{"a.b", "**.**", true},
+		{"a", "**.**", false},
+	} {
+		if got := matchOne(tc.event, tc.pattern); got != tc.want {
+			t.Errorf("matchOne(%q, %q) = %v, want %v", tc.event, tc.pattern, got, tc.want)
+		}
+	}
+	pat := strings.Repeat("**.", 20) + "x"
+	ev := strings.Repeat("a.", 30) + "y"
+	start := time.Now()
+	if matchOne(ev, pat) {
+		t.Fatal("expected mismatch for adversarial pattern")
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Millisecond {
+		t.Fatalf("matchOne took %v, want linear time (<10ms)", elapsed)
+	}
+}
+
+func TestTestInCooldownSurvivesBusyDeliveryHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		store func(t *testing.T) Store
+	}{
+		{"memory", func(*testing.T) Store { return NewMemoryStore() }},
+		{"sqlite", func(t *testing.T) Store { return openScopedSQLite(t) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertTestInCooldownAfterDeliveries(t, tc.store(t))
+		})
+	}
+}
+
+func assertTestInCooldownAfterDeliveries(t *testing.T, store Store) {
+	t.Helper()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	mgr := New(store, Options{
+		Scoped:               true,
+		AllowPrivateNetworks: true,
+		AuthorizeScoped:      func(context.Context, Subscriber, string) bool { return true },
+	})
+	mgr.nowFn = func() time.Time { return now }
+	ctx := context.Background()
+	sc := Scope{Owner: "alice", Tenant: "t1"}
+	sub, err := mgr.SubscribeIn(ctx, sc, Subscriber{URL: "https://example.com/h", Secret: "s", Events: []string{"order.paid"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.TestIn(ctx, sc, sub.ID); err != nil {
+		t.Fatalf("first TestIn: %v", err)
+	}
+	for i := range 25 {
+		now = now.Add(50 * time.Millisecond)
+		if err := store.AddDelivery(ctx, Delivery{
+			ID: newID(), SubscriberID: sub.ID, Event: "order.paid",
+			Payload: []byte(`{}`), Status: StatusSuccess,
+			CreatedAt: now, UpdatedAt: now, Owner: sc.Owner,
+		}); err != nil {
+			t.Fatalf("add delivery %d: %v", i, err)
+		}
+	}
+	if _, err := mgr.TestIn(ctx, sc, sub.ID); !errors.Is(err, ErrTooSoon) {
+		t.Fatalf("second TestIn after 25 deliveries = %v, want ErrTooSoon", err)
 	}
 }
 

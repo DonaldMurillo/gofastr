@@ -10,6 +10,17 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
 )
 
+func TestTSQueryAnySkipsOversizeLexemes(t *testing.T) {
+	maxTok := strings.Repeat("a", maxTSQueryLexemeBytes)
+	overTok := strings.Repeat("b", maxTSQueryLexemeBytes+1)
+	if got := tsqueryAny([]string{overTok}); got != "" {
+		t.Fatalf("oversize-only tsquery = %q, want empty", got)
+	}
+	if got, want := tsqueryAny([]string{"alpha", overTok, maxTok}), "'alpha' | '"+maxTok+"'"; got != want {
+		t.Fatalf("mixed tsquery = %q, want %q", got, want)
+	}
+}
+
 // Two replicas over one pgvector table: B opened before A wrote, the
 // way every replica of a running deployment has. With a MemoryKeyword
 // each, B's keyword leg never saw A's document until B restarted. The

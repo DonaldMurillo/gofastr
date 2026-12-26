@@ -103,11 +103,26 @@ func NewPostgres(db *sql.DB, cfg PostgresConfig) (*PostgresSearch, error) {
 	}, nil
 }
 
-func pgName(s string) string {
-	if len(s) > 63 {
-		return s[:63]
+func splitPGIdent(s string) (schema, base string) {
+	if i := strings.LastIndexByte(s, '.'); i >= 0 {
+		return s[:i], s[i+1:]
 	}
-	return s
+	return "", s
+}
+
+func joinPGIdent(schema, base string) string {
+	if schema == "" {
+		return base
+	}
+	return schema + "." + base
+}
+
+func pgName(s string) string {
+	schema, base := splitPGIdent(s)
+	if len(base) > 63 {
+		base = base[:63]
+	}
+	return joinPGIdent(schema, base)
 }
 
 func storedTriggerName(s string) string {
@@ -117,25 +132,34 @@ func storedTriggerName(s string) string {
 	return strings.ToLower(s)
 }
 
-func pgTsvIndexName(base string) string {
+func pgTsvIndexName(s string) string {
+	schema, base := splitPGIdent(s)
 	name := base + "_tsv_idx"
 	if len(name) > 63 {
 		name = name[:63]
 	}
 	if name == base {
-		return pgRelName(base, "_tsv_idx")
+		return pgRelName(s, "_tsv_idx")
 	}
-	return name
+	return joinPGIdent(schema, name)
 }
 
-func pgRelName(base, suffix string) string {
+func pgRelName(s, suffix string) string {
+	schema, base := splitPGIdent(s)
 	if len(base)+len(suffix) <= 63 {
-		return base + suffix
+		return joinPGIdent(schema, base+suffix)
 	}
 	h := fnv.New32a()
 	h.Write([]byte(base))
 	tag := fmt.Sprintf("_%08x", h.Sum32())
-	return base[:63-len(tag)-len(suffix)] + tag + suffix
+	prefixLen := 63 - len(tag) - len(suffix)
+	if prefixLen < 0 {
+		prefixLen = 0
+	}
+	if prefixLen > len(base) {
+		prefixLen = len(base)
+	}
+	return joinPGIdent(schema, base[:prefixLen]+tag+suffix)
 }
 
 // EnsureSchema creates the table and its GIN index if they do not already
