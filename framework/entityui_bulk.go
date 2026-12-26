@@ -51,7 +51,11 @@ type sqlBulkStore struct {
 }
 
 func newSQLBulkStore(ctx context.Context, db *sql.DB) (*sqlBulkStore, error) {
-	s := &sqlBulkStore{db: db, dialect: migrate.DetectDialect(db)}
+	dialect, err := migrate.DetectDialectStrictContext(ctx, db)
+	if err != nil {
+		return nil, fmt.Errorf("entityui: detect dialect: %w", err)
+	}
+	s := &sqlBulkStore{db: db, dialect: dialect}
 	ts := "DATETIME"
 	if s.dialect == migrate.DialectPostgres {
 		ts = "TIMESTAMPTZ"
