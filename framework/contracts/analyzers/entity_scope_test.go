@@ -71,6 +71,9 @@ func TestTenantWrapperOnRegisteredEntity(t *testing.T) {
 		{"conditional reassignment", get + `if enabled { ent = other }; ` + wrap, missing},
 		{"overwritten", get + `ent = other; ` + wrap, missing},
 		{"conditional", get + `if enabled { ` + wrap + ` }`, missing},
+		{"early return", get + `if disabled { return }; ` + wrap, missing},
+		{"completed loop", get + `for { break }; ` + wrap, ""},
+		{"completed switch", get + `switch { case enabled: break }; ` + wrap, ""},
 		{"independent definition", `ent := fw.Define("projects", fw.EntityConfig{}); ` + wrap, missing},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -153,6 +156,15 @@ func wrap(e *entity.Entity) { ten.WithMultiTenant(e, ten.DefaultTenantConfig()) 
 		{"separate registration function", "", helper + `func start(a *fw.App) { setup(a,nil); scopeProject(a) }`, "scope.go", false},
 		{"different caller apps", "", helper + `func start(a,b *fw.App) { setup(a,nil); scopeProject(b) }`, "scope.go", true},
 		{"unused helper", "", helper, "scope.go", true},
+		{"conditional helper", "if enabled { scopeProject(app) }", helper, "scope.go", true},
+		{"early return before helper", "if disabled { return }; scopeProject(app)", helper, "scope.go", true},
+		{"conditional loop skip", strings.ReplaceAll(dynamic, "e, _ :=", "if disabled { continue }; e, _ :="), "", "", true},
+		{"completed range", "for range names { if disabled { continue } }; scopeProject(app)", helper, "scope.go", false},
+		{"return inside loop", "for range names { if disabled { return } }; scopeProject(app)", helper, "scope.go", true},
+		{"deferred helper", "defer func() { scopeProject(app) }()", helper, "scope.go", true},
+		{"conditional wrapper", "scopeProject(app)", strings.ReplaceAll(helper, "fw.WithMultiTenant(e, ten.DefaultTenantConfig())", "if enabled { fw.WithMultiTenant(e, ten.DefaultTenantConfig()) }"), "scope.go", true},
+		{"exclusive callers", "", helper + `func start(a *fw.App) { if flag { setup(a,nil) }; if !flag { scopeProject(a) } }`, "scope.go", true},
+		{"conditional sibling", "", helper + `func start(a *fw.App) { setup(a,nil); if flag { scopeProject(a) } }`, "scope.go", true},
 		{"unused method", "", scopeImports + `type host struct{}
 		func (host) wrap(app *fw.App) {
 			e, _ := app.Registry.Get("projects")
