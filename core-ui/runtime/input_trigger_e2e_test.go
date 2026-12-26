@@ -58,7 +58,7 @@ func serveInputTriggerRPC(t *testing.T, endpoint, pageHTML string) (string, *ato
 // the control's `name` as the JSON key. The case comments record the
 // behavior each shape exists to prove.
 func TestInputTrigger(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	cases := []struct {
 		name      string
 		sel       string // the control waited for before driving it
@@ -134,7 +134,7 @@ func TestInputTrigger(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			base, hits, last := serveInputTriggerRPC(t, tc.endpoint, tc.pageHTML)
 
-			ctx := chromedptest.Context(t)
+			ctx := chromedptest.Context(t, chromedptest.Reusable())
 			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base+"/"),
 				chromedp.WaitVisible(chromedp.ID(tc.sel)),

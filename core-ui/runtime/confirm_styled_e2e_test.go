@@ -18,7 +18,7 @@ import (
 // click right after boot can beat the prefetch; the sheet here answers
 // slowly to stand for that.
 func TestConfirmDialogOpensStyled(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := startPollServer(t, `<!doctype html><html><head>
 <script>window.__gofastr_catalog={"confirm-probe":{stylePath:"/css/confirm-probe.css"}};</script>
 </head><body>
@@ -45,7 +45,7 @@ new MutationObserver(() => {
 	const d = document.querySelector('body > dialog');
 	if (d && d.open && window.__atOpen === null) window.__atOpen = getComputedStyle(d).outlineWidth;
 }).observe(document.body, {childList: true, subtree: true, attributes: true});`
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var atOpen string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
@@ -104,11 +104,11 @@ new MutationObserver(() => {
 // (data-cui-scope) rather than a component root; that sheet is loaded
 // and waited for too.
 func TestConfirmLoadsRootScopeSheet(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := confirmPage(t, `{"confirm-scope":{stylePath:"/css/confirm-scope.css"}}`,
 		`data-cui-scope="confirm-scope" data-probe="confirm-scope"`,
 		map[string]time.Duration{"confirm-scope": 800 * time.Millisecond}, okJSON)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var atOpen string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
@@ -128,13 +128,13 @@ func TestConfirmLoadsRootScopeSheet(t *testing.T) {
 // Two asks while the first waits on its sheet make one dialog: the
 // second is declined, so one accept sends one request.
 func TestConfirmAsksOneAtATime(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := confirmPage(t, `{"confirm-probe":{stylePath:"/css/confirm-probe.css"}}`,
 		`data-cui-comp="confirm-probe" data-probe="confirm-probe"`,
 		map[string]time.Duration{"confirm-probe": 800 * time.Millisecond},
 		func(w http.ResponseWriter, r *http.Request) { hits.Add(1); okJSON(w, r) })
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var dialogs int
 	var marked bool
 	if err := chromedp.Do(ctx,
@@ -165,11 +165,11 @@ func TestConfirmAsksOneAtATime(t *testing.T) {
 // The dialog waits for its own sheets only: a slow idle prewarm of an
 // unrelated component does not hold it closed.
 func TestConfirmIgnoresUnrelatedPrewarm(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := confirmPage(t, `{"confirm-probe":{stylePath:"/css/confirm-probe.css"},"slow-prewarm":{stylePath:"/css/slow-prewarm.css",loadMode:"prewarm"}}`,
 		`data-cui-comp="confirm-probe" data-probe="confirm-probe"`,
 		map[string]time.Duration{"confirm-probe": 0, "slow-prewarm": 2500 * time.Millisecond}, okJSON)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var waited float64
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
@@ -192,11 +192,11 @@ func TestConfirmIgnoresUnrelatedPrewarm(t *testing.T) {
 // question still opens: the one-at-a-time guard does not outlive the
 // dialog it was holding for.
 func TestConfirmRemovedDialogFreesNextAsk(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := confirmPage(t, `{"confirm-probe":{stylePath:"/css/confirm-probe.css"}}`,
 		`data-cui-comp="confirm-probe" data-probe="confirm-probe"`,
 		map[string]time.Duration{"confirm-probe": 0}, okJSON)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var reopened bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),

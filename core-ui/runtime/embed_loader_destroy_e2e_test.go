@@ -21,7 +21,7 @@ import (
 // one's no-ready report proves the watchdog ran; the destroyed one must
 // stay silent.
 func TestEmbedLoaderDestroyStopsWatchdog(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -46,7 +46,7 @@ func TestEmbedLoaderDestroyStopsWatchdog(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var errs []string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

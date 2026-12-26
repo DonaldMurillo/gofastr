@@ -421,7 +421,7 @@ site.WithTheme(t)`,
 			},
 			{
 				Title:    "Auth",
-				Body:     []render.HTML{hubP("Plugins add sign-in; SessionMiddleware finds the user.")},
+				Body:     []render.HTML{hubP("SessionMiddleware identifies the user.")},
 				CodeFile: "auth.go",
 				CodeLang: "go",
 				Code: `authMgr := auth.New(auth.AuthConfig{
@@ -439,7 +439,7 @@ app.Use(auth.SessionMiddleware(authMgr))`,
 			},
 			{
 				Title:    "Access control",
-				Body:     []render.HTML{hubP("Roles, permissions and per-user rows. Fails closed.")},
+				Body:     []render.HTML{hubP("Limit access by role and owner.")},
 				CodeFile: "entities.go",
 				CodeLang: "go",
 				Code: `app.Entity("notes", framework.EntityConfig{

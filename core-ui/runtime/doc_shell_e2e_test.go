@@ -191,9 +191,9 @@ func newDocShellSite(t *testing.T) *docShellSite {
 // doc markers on the new shell update <html lang> and the skip link
 // without a hard reload.
 func TestKeyedShellSwapSyncsDocLangAndSkip(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	site := newDocShellSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var lang, skip, result string
 	if err := chromedp.Do(ctx,
@@ -244,9 +244,9 @@ func TestKeyedShellSwapSyncsDocLangAndSkip(t *testing.T) {
 // behavior) while the swapped payload's markers still update the
 // document language and skip label.
 func TestSharedShellKeepsNodeSyncsDocLang(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	site := newDocShellSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var result string
 	if err := chromedp.Do(ctx,
@@ -292,9 +292,9 @@ func TestSharedShellKeepsNodeSyncsDocLang(t *testing.T) {
 // <main> carries them. No hard reload, and the same-language case is not
 // exercised here because it stays a bare partial (pinned server-side).
 func TestLayoutlessLangSwitchFetchesFullPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	site := newDocShellSite(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var result string
 	if err := chromedp.Do(ctx,
