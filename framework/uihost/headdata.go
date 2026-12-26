@@ -3,13 +3,12 @@ package uihost
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
+	stdhtml "html"
 	"maps"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
@@ -220,92 +219,205 @@ func escapeJSONForScript(buf []byte) string {
 
 var validNameRe = regexp.MustCompile(`^[a-zA-Z0-9_:.-]+$`)
 
-var scriptTagRe = regexp.MustCompile(`(?is)<scrip` + `t\b[^>]*?(/>|>.*?</scrip` + `t\s*>)`)
+type headScrubber struct {
+	out        strings.Builder
+	skipTag    string
+	skipDepth  int
+	inTitle    bool
+	titleAttrs []xhtml.Attribute
+	titleBuf   strings.Builder
+}
 
-var dangerousHeadTagsRe = regexp.MustCompile(
-	`(?is)<(iframe|object|style|svg|math|audio|video|form|button|picture|marquee|portal|template|noscript|foreignObject|details|summary)\b[^>]*?(/>|>(.*?</\s*\w+\s*>)?)`,
-)
-
-var voidHeadTagsRe = regexp.MustCompile(
-	`(?is)<(base|embed|img|source)\b[^>]*?/?>`,
-)
-
-// A browser starts a new attribute after whitespace, a slash or the
-// quote that closes the previous value. A leading space or slash goes
-// with the match; a closing quote is kept, so the value before it stays
-// closed.
-var eventHandlerAttrRe = regexp.MustCompile(`(?is)(?:[\s/]|(["']))on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s/>]+)`)
-
-var autofocusAttrRe = regexp.MustCompile(`(?is)(?:[\s/]|(["']))autofocus(\s*=\s*("[^"]*"|'[^']*'|[^\s/>]+))?`)
-
-var metaRefreshRe = regexp.MustCompile(`(?is)<meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh\s*["']?[^>]*>`)
-
-var linkTagRe = regexp.MustCompile(`(?is)<link\b[^>]*?/?>`)
-
+// stripInlineScripts scrubs caller-supplied head HTML in a single tokenizer
+// pass, reconstructing only allow-listed head elements from decoded tokens.
 func stripInlineScripts(s string) string {
 	if s == "" {
 		return s
 	}
-	for range headScrubMaxPasses {
-		next := stripInlineScriptsOnce(s)
-		if next == s {
-			return s
+	var sc headScrubber
+	z := xhtml.NewTokenizer(strings.NewReader(s))
+	for {
+		tt := z.Next()
+		if tt == xhtml.ErrorToken {
+			return sc.out.String()
 		}
-		s = next
+		sc.step(tt, z.Token())
 	}
-	headScrubCapWarnOnce.Do(func() {
-		slog.Default().Warn("uihost: caller-supplied head HTML still changed after the scrub's pass cap; dropping it",
-			"passes", headScrubMaxPasses,
-			"fix", "remove the nested script, handler or refresh markup from WithHeadHTML / SEOScreen.HeadHTML")
-	})
-	return ""
 }
 
-const headScrubMaxPasses = 8
+func (sc *headScrubber) step(tt xhtml.TokenType, tok xhtml.Token) {
+	if sc.skipDepth > 0 {
+		sc.skipDepth = advanceSkippedHead(tt, tok.Data, sc.skipTag, sc.skipDepth)
+		return
+	}
+	if sc.inTitle {
+		sc.stepTitle(tt, tok)
+		return
+	}
+	if tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken {
+		sc.stepStart(tok)
+	}
+}
 
-var headScrubCapWarnOnce sync.Once
+func (sc *headScrubber) stepTitle(tt xhtml.TokenType, tok xhtml.Token) {
+	if tt == xhtml.TextToken {
+		sc.titleBuf.WriteString(tok.Data)
+		return
+	}
+	if tt == xhtml.EndTagToken && tok.Data == "title" {
+		writeHeadTag(&sc.out, "title", sc.titleAttrs)
+		sc.out.WriteString(stdhtml.EscapeString(sc.titleBuf.String()))
+		sc.out.WriteString("</title>")
+		sc.inTitle = false
+	}
+}
 
-func stripInlineScriptsOnce(s string) string {
-	out := scriptTagRe.ReplaceAllString(s, "")
-	out = dangerousHeadTagsRe.ReplaceAllString(out, "")
-	out = voidHeadTagsRe.ReplaceAllString(out, "")
-	out = metaRefreshRe.ReplaceAllString(out, "")
-	out = eventHandlerAttrRe.ReplaceAllString(out, "$1")
-	out = autofocusAttrRe.ReplaceAllString(out, "$1")
-	out = linkTagRe.ReplaceAllStringFunc(out, func(tag string) string {
-		if isSafeLinkTag(tag) {
-			return tag
+func (sc *headScrubber) stepStart(tok xhtml.Token) {
+	switch tok.Data {
+	case "meta":
+		if attrs, ok := scrubMetaAttrs(tok.Attr); ok {
+			writeHeadTag(&sc.out, "meta", attrs)
 		}
-		return ""
-	})
+	case "link":
+		if attrs, ok := scrubLinkAttrs(tok.Attr); ok {
+			writeHeadTag(&sc.out, "link", attrs)
+		}
+	case "title":
+		sc.inTitle = true
+		sc.titleAttrs = scrubHeadAttrs(tok.Attr)
+		sc.titleBuf.Reset()
+	default:
+		if isSkippedHeadContainer(tok.Data) {
+			sc.skipTag = tok.Data
+			sc.skipDepth = 1
+		}
+	}
+}
+
+func isSkippedHeadContainer(tag string) bool {
+	switch tag {
+	case "script", "style", "svg", "math", "iframe", "object", "template", "noscript", "textarea", "xmp", "noembed", "noframes", "plaintext":
+		return true
+	}
+	return false
+}
+
+func advanceSkippedHead(tt xhtml.TokenType, tag, skipTag string, depth int) int {
+	if tag != skipTag {
+		return depth
+	}
+	if tt == xhtml.StartTagToken || tt == xhtml.SelfClosingTagToken {
+		return depth + 1
+	}
+	if tt == xhtml.EndTagToken {
+		return depth - 1
+	}
+	return depth
+}
+
+func scrubHeadAttrs(raw []xhtml.Attribute) []xhtml.Attribute {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]xhtml.Attribute, 0, len(raw))
+	for _, a := range raw {
+		k := strings.ToLower(a.Key)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		if !isSafeHeadAttrName(k) || strings.HasPrefix(k, "on") || k == "autofocus" {
+			continue
+		}
+		out = append(out, xhtml.Attribute{Key: k, Val: a.Val})
+	}
 	return out
 }
 
-// isSafeLinkTag reads the tag's real attributes with the HTML tokenizer,
-// the first of a repeated name winning as in a browser, so text inside
-// another attribute's value is never mistaken for a rel or an href.
-func isSafeLinkTag(tag string) bool {
-	z := xhtml.NewTokenizer(strings.NewReader(tag))
-	if tt := z.Next(); tt != xhtml.StartTagToken && tt != xhtml.SelfClosingTagToken {
+func isSafeHeadAttrName(name string) bool {
+	if name == "" {
 		return false
 	}
-	attrs := map[string]string{}
-	for _, a := range z.Token().Attr {
-		if _, seen := attrs[a.Key]; !seen {
-			attrs[a.Key] = a.Val
+	for i := range len(name) {
+		c := name[i]
+		isAlpha := c >= 'a' && c <= 'z'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 && !isAlpha {
+			return false
 		}
-	}
-	for _, tok := range strings.Fields(strings.ToLower(attrs["rel"])) {
-		switch tok {
-		case "preload", "modulepreload", "prefetch":
+		if !isAlpha && !isDigit && c != '-' && c != '_' && c != ':' && c != '.' {
 			return false
 		}
 	}
-	href, ok := attrs["href"]
-	if !ok || href == "" {
+	return true
+}
+
+func scrubMetaAttrs(raw []xhtml.Attribute) ([]xhtml.Attribute, bool) {
+	attrs := scrubHeadAttrs(raw)
+	for _, a := range attrs {
+		if a.Key == "http-equiv" && isBlockedHTTPEquiv(a.Val) {
+			return nil, false
+		}
+	}
+	return attrs, true
+}
+
+func isBlockedHTTPEquiv(val string) bool {
+	clean := strings.ToLower(strings.TrimSpace(val))
+	switch clean {
+	case "refresh", "content-security-policy", "set-cookie":
 		return true
 	}
-	return isSafeHeadURL(href)
+	for i := range len(clean) {
+		if clean[i] < 0x20 || clean[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func scrubLinkAttrs(raw []xhtml.Attribute) ([]xhtml.Attribute, bool) {
+	attrs := scrubHeadAttrs(raw)
+	if !isSafeLinkAttrs(attrs) {
+		return nil, false
+	}
+	return attrs, true
+}
+
+func isSafeLinkAttrs(attrs []xhtml.Attribute) bool {
+	for _, a := range attrs {
+		if a.Key == "rel" && hasDisallowedLinkRel(a.Val) {
+			return false
+		}
+		if a.Key == "href" && a.Val != "" && !isSafeHeadURL(a.Val) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasDisallowedLinkRel(rel string) bool {
+	for _, tok := range strings.Fields(strings.ToLower(rel)) {
+		switch tok {
+		case "preload", "modulepreload", "prefetch":
+			return true
+		}
+	}
+	return false
+}
+
+func writeHeadTag(b *strings.Builder, tag string, attrs []xhtml.Attribute) {
+	b.WriteByte('<')
+	b.WriteString(tag)
+	for _, a := range attrs {
+		b.WriteByte(' ')
+		b.WriteString(a.Key)
+		b.WriteString(`="`)
+		b.WriteString(stdhtml.EscapeString(a.Val))
+		b.WriteByte('"')
+	}
+	b.WriteByte('>')
 }
 
 func isSafeHeadURL(u string) bool {

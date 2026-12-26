@@ -567,8 +567,8 @@
         // press submit again and duplicate it.
         console.error('[gofastr] form submit', err);
         _res(src, false);
-        NS.toast?.({ variant: 'error', title: NS.say('runtime.submit_failed', 'Could not complete that submission.'),
-          body: got ? '' : off ? NS.say('runtime.submit_offline', 'You are offline, so nothing was sent.') : NS.say('runtime.submit_lost', 'No answer came back. Check whether it went through before sending it again.'), ttl: 6000, lost: !got });
+        _et(NS.say('runtime.submit_failed', 'Could not complete that submission.'),
+          got ? '' : off ? NS.say('runtime.submit_offline', 'You are offline, so nothing was sent.') : NS.say('runtime.submit_lost', 'No answer came back. Check whether it went through before sending it again.'), !got);
         return;
       }
       // A form fetch that never answered (offline) toasts, opted in or

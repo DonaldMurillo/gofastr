@@ -2,6 +2,7 @@ package static
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -393,4 +394,61 @@ func TestStaticRedirectsWithoutAppRedirects(t *testing.T) {
 	if got := readOut(t, out, "_redirects"); got != "/legacy / 301\n" {
 		t.Errorf("_redirects = %q, want the static source's file", got)
 	}
+}
+
+// TestExportRouteGraphNormalizesRedirectTargets ensures gofastr-routes redirect
+// fields carry the same BasePath + trailing-slash normalization as page links
+// when targeting an exported page, while leaving non-page targets untouched.
+func TestExportRouteGraphNormalizesRedirectTargets(t *testing.T) {
+	for _, base := range []string{"", "/docs"} {
+		t.Run("base="+base, func(t *testing.T) {
+			a := coreapp.NewApp("RedirectGraph")
+			a.Register("/", &homeScreen{}, nil)
+			a.Register("/about", &homeScreen{}, nil)
+			a.Redirect("/old", "/about")
+			a.Redirect("/old-qs", "/about?tab=2#team")
+			a.Redirect("/older", "/old")
+			a.Redirect("/api-doc", "/api/v1?x=1")
+
+			out := t.TempDir()
+			if _, err := (&Builder{Host: uihost.New(a), OutDir: out, BasePath: base}).Build(context.Background()); err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			got := readRouteGraphRedirects(t, readOut(t, out, "index.html"))
+			want := map[string]string{
+				base + "/old":     base + "/about/",
+				base + "/old-qs":  base + "/about/?tab=2#team",
+				base + "/older":   base + "/old",
+				base + "/api-doc": base + "/api/v1?x=1",
+			}
+			for k, w := range want {
+				if got[k] != w {
+					t.Errorf("route %q redirect = %q, want %q (all=%v)", k, got[k], w, got)
+				}
+			}
+		})
+	}
+}
+
+func readRouteGraphRedirects(t *testing.T, page string) map[string]string {
+	t.Helper()
+	_, rest, ok := strings.Cut(page, `<script type="application/json" id="gofastr-routes">`)
+	if !ok {
+		t.Fatalf("page missing gofastr-routes block")
+	}
+	rawJSON, _, _ := strings.Cut(rest, `</script>`)
+	var entries []struct {
+		Path     string `json:"path"`
+		Redirect string `json:"redirect"`
+	}
+	if err := json.Unmarshal([]byte(rawJSON), &entries); err != nil {
+		t.Fatalf("unmarshal gofastr-routes: %v\n%s", err, rawJSON)
+	}
+	got := map[string]string{}
+	for _, e := range entries {
+		if e.Redirect != "" {
+			got[e.Path] = e.Redirect
+		}
+	}
+	return got
 }

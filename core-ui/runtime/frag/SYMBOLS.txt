@@ -158,7 +158,6 @@ boot-embed	8	r
 boot-embed	8	r
 boot-embed	8	surfacePath
 kernel	10	link
-kernel	10	shown
 kernel	2	M
 kernel	2	_dc
 kernel	2	_fetch
@@ -213,6 +212,7 @@ kernel	6	el
 kernel	6	el
 kernel	6	el
 kernel	6	end
+kernel	6	fb
 kernel	6	html
 kernel	6	isAssertive
 kernel	6	item
@@ -222,6 +222,7 @@ kernel	6	mk
 kernel	6	r
 kernel	6	r
 kernel	6	rIC
+kernel	6	run
 kernel	6	t
 kernel	6	text
 kernel	6	trimmed
@@ -235,6 +236,7 @@ kernel	8	parsed
 kernel	8	rem
 kernel	8	result
 nav	10	cell
+nav	10	dp
 nav	10	el
 nav	10	slot
 nav	10	sourceRoot
@@ -264,6 +266,7 @@ nav	2	_pos
 nav	2	_pushPub
 nav	2	_pushURL
 nav	2	_putScroll
+nav	2	_red
 nav	2	_restoreKeyed
 nav	2	_restoreReloadState
 nav	2	_routeMatch
@@ -323,6 +326,9 @@ nav	4	changed
 nav	4	clean
 nav	4	cur
 nav	4	d
+nav	4	d
+nav	4	d
+nav	4	d
 nav	4	data
 nav	4	dest
 nav	4	doc
@@ -333,6 +339,7 @@ nav	4	el
 nav	4	epoch
 nav	4	flat
 nav	4	fresh
+nav	4	fullPath
 nav	4	glob
 nav	4	h
 nav	4	href
@@ -347,6 +354,7 @@ nav	4	names
 nav	4	navHash
 nav	4	nodes
 nav	4	out
+nav	4	p
 nav	4	p
 nav	4	p0
 nav	4	page
@@ -381,6 +389,7 @@ nav	6	cat
 nav	6	cfg
 nav	6	copy
 nav	6	d
+nav	6	d
 nav	6	e
 nav	6	followed
 nav	6	fromPath
@@ -412,6 +421,8 @@ nav	6	slot
 nav	6	swapKey
 nav	6	t
 nav	6	title
+nav	6	to
+nav	6	to
 nav	6	u
 nav	6	u
 nav	6	u
@@ -431,6 +442,7 @@ nav	8	pdoc
 nav	8	pdoc
 nav	8	pf
 nav	8	root
+nav	8	s
 nav	8	s
 nav	8	sd
 nav	8	slot

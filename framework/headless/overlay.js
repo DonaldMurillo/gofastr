@@ -15,12 +15,50 @@
   const owners = new WeakMap();
   const triggers = new WeakMap();
   const wired = new WeakSet();
+  const lockers = new Set();
+  let detachWatcher = null;
   let seq = 0;
 
   function lockOwner(root) {
     let id = owners.get(root);
     if (!id) { id = 'overlay:' + (++seq); owners.set(root, id); }
     return id;
+  }
+
+  function lock(root) {
+    lockers.add(root);
+    if (NS.doc) NS.doc.lockScroll(lockOwner(root));
+    syncDetachWatcher();
+  }
+
+  function unlock(root) {
+    lockers.delete(root);
+    if (NS.doc) NS.doc.unlockScroll(lockOwner(root));
+    syncDetachWatcher();
+  }
+
+  function releaseDetached() {
+    for (const root of Array.from(lockers)) {
+      if (!root.isConnected) {
+        triggers.delete(root);
+        const dlg = dialogOf(root);
+        if (dlg && dlg.open) {
+          if (typeof dlg.close === 'function') dlg.close();
+          else dlg.removeAttribute('open');
+        }
+        unlock(root);
+      }
+    }
+  }
+
+  function syncDetachWatcher() {
+    if (lockers.size > 0 && !detachWatcher && typeof MutationObserver === 'function' && document.body) {
+      detachWatcher = new MutationObserver(releaseDetached);
+      detachWatcher.observe(document.body, { childList: true, subtree: true });
+    } else if (lockers.size === 0 && detachWatcher) {
+      detachWatcher.disconnect();
+      detachWatcher = null;
+    }
   }
 
   function dialogOf(root) {
@@ -73,7 +111,7 @@
   }
 
   function finishClose(root) {
-    if (NS.doc) NS.doc.unlockScroll(lockOwner(root));
+    unlock(root);
     const inlineTrig = triggerOf(root);
     if (inlineTrig) inlineTrig.setAttribute('aria-expanded', 'false');
     const trig = triggers.get(root) || inlineTrig;
@@ -93,7 +131,7 @@
     if (inlineTrig) inlineTrig.setAttribute('aria-expanded', 'true');
     if (typeof dlg.showModal === 'function') dlg.showModal();
     else dlg.setAttribute('open', '');
-    if (NS.doc) NS.doc.lockScroll(lockOwner(root));
+    lock(root);
     NS._overlay?.focusFirst(panelOf(root) || dlg, false);
     const placement = root.getAttribute('data-hui-overlay-placement') || 'center';
     root.dispatchEvent(new CustomEvent('overlay:open', { bubbles: true, detail: { placement } }));
@@ -142,6 +180,8 @@
     if (!el || !el.closest) return;
     closeOverlay(el.closest('[data-hui-overlay]'));
   };
+
+  window.addEventListener('gofastr:navigate', releaseDetached);
 
   scan(document);
   NS._moduleScanners = NS._moduleScanners || {};

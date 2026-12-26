@@ -132,6 +132,26 @@
     }
     return null;
   };
+  // Follow manifest entry.redirect chains (<=8 hops), merging query/hash.
+  const _red = (cur) => {
+    let d = null;
+    for (let n = 0; n <= 8; n++) {
+      const to = routeEntry(cur)?.redirect;
+      if (!to || to.includes('/:') || to.includes('{') || !_G._originOK(to)) return d;
+      try {
+        const s = new URL(cur, document.baseURI);
+        d = new URL(routeEntry(to) ? _lp(to) : to, document.baseURI);
+        if (!d.search) d.search = s.search;
+        else if (s.search) {
+          const dp = d.searchParams, keys = new Set(dp.keys());
+          for (const [k, v] of s.searchParams) if (!keys.has(k)) dp.append(k, v);
+        }
+        d.hash ||= s.hash;
+        cur = d.pathname + d.search + d.hash;
+      } catch (_) { return null; }
+    }
+    return null;
+  };
   // Count of outermost layers the live DOM shares with the target chain.
   // An empty key never matches (unnamed layers have no stable identity).
   const sharedDepth = (layouts) => {
@@ -730,6 +750,13 @@
     // jump re-fetched it). Past the origin gate above, so a target on
     // another origin is refused as sent, never read as a local path.
     path = resolvePath(path);
+    const d = _red(path + location.hash);
+    if (d) {
+      path = d.pathname + d.search;
+      if (crossesDocBoundary(path)) { location.replace(path + d.hash); return; }
+      opts = Object.assign({ from: currentPath }, opts);
+      _pushPub(path + d.hash, { replace: true });
+    }
     if (crossesDocBoundary(path)) { location.assign(path); return; }
     // The opt-in hand-off: a document holding an outlet, area, or loading template
     // hands its navigations to the envelope module. Warm, the
@@ -869,7 +896,7 @@
             await _swapCommit(myEpoch, prevPath, path, () => {
               cacheScreen(path, pf.html, pf.title, pf.layer);
               finishNav(path, prevPath, false, swapAtSlot(slot, pf.html), ps, true);
-            }, null, pf.html, pf.title);
+            }, pf, pf.html, pf.title);
             return;
           }
         }
@@ -1145,7 +1172,8 @@
     if (!h || /^(http|\/\/|#|mailto:|tel:)/.test(h)) return null;
     if (a.matches('[download],[data-cui-rpc],[data-cui-open],[data-cui-nav="off"]')) return null;
     if (a.target && String(a.target).toLowerCase() !== '_self') return null;
-    return routeEntry(resolvePath(h)) ? a : null;
+    const p = resolvePath(h), d = _red(p);
+    return routeEntry(d ? d.pathname : p) ? a : null;
   };
 
   document.addEventListener('click', (e) => {
@@ -1156,19 +1184,23 @@
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const anchor = _navLink(e.target);
     if (!anchor) return;
-    const href = anchor.getAttribute('href'), fullPath = resolvePath(href);
-    if (crossesDocBoundary(fullPath)) return;
+    const href = anchor.getAttribute('href');
     // Preserve the #fragment: resolvePath strips it (path-only is what
     // route matching + cache keys want), but the URL bar and the
     // post-nav scroll target need it. loadPage reads location.hash, so
     // pushState must carry the fragment.
     let navHash = '';
     try { navHash = new URL(href, location.href).hash; } catch (_) { /* malformed href */ }
+    let fullPath = resolvePath(href);
+    const d = _red(fullPath + navHash);
+    if (d) fullPath = d.pathname + d.search, navHash = d.hash;
+    if (crossesDocBoundary(fullPath)) { if (d) e.preventDefault(), location.assign(fullPath + navHash); return; }
     if (fullPath === currentPath) {
       // Already there (or on the way: a repeat click while the page
       // loads). A fragment is the browser's own in-page jump; anything
       // else no-ops, the browser would reload the whole document.
-      if (!navHash) { e._cuiNav = 1; e.preventDefault(); }
+      if (!navHash || d) { e._cuiNav = 1; e.preventDefault(); }
+      if (navHash && d) { _pushPub(fullPath + navHash); scrollToHash(); }
       return;
     }
     // Suppress the browser default up front: with or without a
@@ -1348,7 +1380,10 @@
       // link click. The raw string went to loadPage before, so "?p=2"
       // was one cache key on every page and a "#fragment" made the page
       // read as another one; the fragment rides the URL only.
-      const u = new URL(path, document.baseURI), to = u.pathname + u.search;
+      let u = new URL(path, document.baseURI);
+      const d = _red(u.pathname + u.search + u.hash);
+      if (d) u = d, path = d.pathname + d.search + d.hash;
+      const to = u.pathname + u.search;
       const same = u.href === location.href;
       if (same && !force) return;
       replace ||= same;
