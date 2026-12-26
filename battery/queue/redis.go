@@ -848,11 +848,11 @@ func (q *RedisQueue) reclaimPops(ctx context.Context) (int, error) {
 			continue
 		}
 		moved, err := q.reclaimPop(ctx, field, raw, token, &queued)
-		if err != nil {
-			return reclaimed, err
-		}
 		if moved {
 			reclaimed++
+		}
+		if err != nil {
+			return reclaimed, err
 		}
 	}
 	return reclaimed, nil
@@ -867,15 +867,17 @@ func (q *RedisQueue) reclaimPop(ctx context.Context, field, raw, token string, q
 		if dropped, err := q.dropQueuedPromote(ctx, field, raw, queued); err != nil || dropped {
 			return false, err
 		}
-		// Remove any still-delayed copy (e.g. crash between recordPop and LRem)
-		// so Reclaim moves the job onto queueName once instead of duplicating it.
-		if _, err := q.client.LRem(ctx, q.delayedQueue, 1, raw); err != nil {
-			return false, fmt.Errorf("reclaim: remove delayed copy: %w", err)
-		}
 	}
 	moved, _, err := q.moveField(ctx, q.poppedQueue, field, raw, q.queueName, raw)
 	if err != nil && !moved {
 		return false, fmt.Errorf("reclaim: put back a popped job: %w", err)
+	}
+	if moved && isPromote {
+		// Only after the move: while the promoter still held the record, the
+		// delayed copy could be the job's only one.
+		if _, err := q.client.LRem(ctx, q.delayedQueue, 1, raw); err != nil {
+			return true, fmt.Errorf("reclaim: remove delayed copy: %w", err)
+		}
 	}
 	if moved && *queued != nil {
 		(*queued)[raw] = struct{}{}

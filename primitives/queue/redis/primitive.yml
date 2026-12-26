@@ -53,6 +53,11 @@ invariants:
       - test: battery/queue.TestRedisReplayDropsAResentRecord
       - test: battery/queue.TestRedisReplaySweepsARecordWrittenDuringItsCleanup
       - test: battery/queue.TestRedisStalledReclaimDoesNotListAReplayedJob
+  - id: reclaimed-promotion-keeps-a-copy
+    rule: Reclaim removes the delayed copy of an interrupted promotion only after it has moved that promotion's record to the main queue, so a promoter that resumes meanwhile can make the job run twice but never lose it.
+    enforced_by:
+      - test: battery/queue.TestRedisReclaimKeepsAJobItsPromoterClaimsLate
+      - test: battery/queue.TestRedisReclaimKeepsAJobItsPromoterPutBack
   - id: erase-reaches-replay-records
     rule: The erase script removes a user's jobs from the records of interrupted replays too.
     enforced_by:

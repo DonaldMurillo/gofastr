@@ -105,7 +105,7 @@ before calling `Build`.
 
 `Order`, `OrderPinNulls`, `OrderTerm`, and `Cursor` accept plain, dotted, or double-quoted SQL identifiers (such as `"first name"`, `"a.b"`, `"weird""name"`, or `"posts".order`). Every unquoted keyword part is quoted for you.
 
-Table names take the same forms, and `From` and `Join` also take an alias (`posts AS p`). `Select`, `Matching` and `Returning` also take `*`, `posts.*` and an integer literal. `Columns` and `Set` take one name with no dot.
+Table names take the same forms, and `From` and `Join` also take an alias (`posts AS p`). `Select`, `Matching` and `Returning` also take `*`, `posts.*`, an integer literal, and a name followed by `||''`, such as `created_at||''`. `Columns` and `Set` take one name with no dot.
 
 The builders refuse any other name, including one with a stray space: it is written as `!`, and the database reports a syntax error when the statement runs. Earlier releases removed the bad characters and used what was left, which could be another table or column. Write an expression such as `lower(name)` in SQL yourself instead of passing it as a name.
 
