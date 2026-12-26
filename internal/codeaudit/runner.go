@@ -17,15 +17,16 @@ import (
 
 // RunConfig configures one `gofastr audit code` or MCP `dev_verify` run.
 type RunConfig struct {
-	Root          string
-	Strict        bool
-	DisableS1     bool
-	RulesFile     string
-	AuditConfig   *CodeAuditConfig
-	Promote       []string
-	Demote        []string
-	NeuralAuditor NeuralCodeAuditor
-	BYOLLM        BYOLLMConfig
+	Root            string
+	Strict          bool
+	DisableS1       bool
+	RulesFile       string
+	ContractsConfig *contracts.Config
+	AuditConfig     *CodeAuditConfig
+	Promote         []string
+	Demote          []string
+	NeuralAuditor   NeuralCodeAuditor
+	BYOLLM          BYOLLMConfig
 }
 
 // Run executes contracts AST checks, custom rules, Local S1, and optional BYO-LLM triage.
@@ -36,9 +37,15 @@ func Run(ctx context.Context, cfg RunConfig) (*CodeGraph, error) {
 		return nil, err
 	}
 
-	cCfg, err := contracts.LoadConfig(absRoot, "")
-	if err != nil {
-		return nil, err
+	var cCfg *contracts.Config
+	if cfg.ContractsConfig != nil {
+		cloned := *cfg.ContractsConfig
+		cCfg = &cloned
+	} else {
+		cCfg, err = contracts.LoadConfig(absRoot, "")
+		if err != nil {
+			return nil, err
+		}
 	}
 	if cfg.Strict {
 		cCfg.FailOn = contracts.SeverityWarn
@@ -267,13 +274,17 @@ func runS1AndEscalation(ctx context.Context, cfg RunConfig, pass *contracts.Pass
 	}
 }
 
+func findingDedupKey(f CodeFinding) string {
+	return fmt.Sprintf("%s|%s|%d", f.RuleID, f.File, f.Line)
+}
+
 func appendUniqueAuditFindings(graph *CodeGraph, incoming []CodeFinding) {
 	seen := make(map[string]bool, len(graph.AuditFindings))
 	for _, f := range graph.AuditFindings {
-		seen[f.RuleID+"|"+f.File] = true
+		seen[findingDedupKey(f)] = true
 	}
 	for _, f := range incoming {
-		key := f.RuleID + "|" + f.File
+		key := findingDedupKey(f)
 		if seen[key] {
 			continue
 		}
@@ -323,7 +334,17 @@ func evalProtectedRoutePrefixes(p *contracts.Pass, prefixes []string, mask *Code
 
 func matchProtectedRoutePrefix(pattern string, prefixes []string) (string, bool) {
 	for _, pref := range prefixes {
-		norm := "/" + strings.Trim(strings.TrimSpace(pref), "/")
+		trimmed := strings.TrimSpace(pref)
+		if trimmed == "" {
+			continue
+		}
+		norm := "/" + strings.Trim(trimmed, "/")
+		if norm == "/" {
+			if strings.HasPrefix(pattern, "/") {
+				return "/", true
+			}
+			continue
+		}
 		if pattern == norm || strings.HasPrefix(pattern, norm+"/") {
 			return norm, true
 		}

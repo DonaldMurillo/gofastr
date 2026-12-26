@@ -178,3 +178,43 @@ func TestVerifyRefusesBaselineWriteWithAudit(t *testing.T) {
 		t.Fatalf("verify --baseline-write --audit exited %d, want 2", code)
 	}
 }
+
+func TestVerifyAuditSelectedConfigIgnoresDefaultSettingsOverrides(t *testing.T) {
+	dir := writeVerifyAuditFixture(t)
+	// Default gofastr.settings.yml promotes GOFASTR2007 to error, while alt.yml keeps default advisory severity.
+	if err := os.WriteFile(filepath.Join(dir, "gofastr.settings.yml"), []byte("contracts:\n  rules:\n    GOFASTR2007: error\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	altCfg := filepath.Join(dir, "alt.yml")
+	if err := os.WriteFile(altCfg, []byte("contracts:\n  fail_on: error\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, code := captureVerify(t, []string{"--no-vet", "--audit", "--json", "--config", altCfg, "--root", dir})
+	if code != 0 {
+		t.Fatalf("verify --config alt.yml --audit exited %d, want 0:\n%s", code, out)
+	}
+	var parsed struct {
+		CodeAudit struct {
+			VerifyFindings []struct {
+				RuleID string `json:"rule_id"`
+			} `json:"verify_findings"`
+			AuditFindings []struct {
+				RuleID string `json:"rule_id"`
+			} `json:"audit_findings"`
+		} `json:"code_audit"`
+	}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, out)
+	}
+	for _, f := range parsed.CodeAudit.VerifyFindings {
+		if f.RuleID == "GOFASTR2007" {
+			t.Fatalf("GOFASTR2007 leaked from default gofastr.settings.yml into verify_findings under --config alt.yml")
+		}
+	}
+	for _, f := range parsed.CodeAudit.AuditFindings {
+		if f.RuleID == "GOFASTR2007" {
+			return
+		}
+	}
+	t.Fatalf("expected GOFASTR2007 in audit_findings under alt.yml, got %+v", parsed.CodeAudit)
+}

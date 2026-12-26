@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -422,17 +423,27 @@ func matchEntityForRoute(path string, entities map[string][]FieldSchema) (string
 	if len(entities) == 0 {
 		return "", nil
 	}
-	lower := strings.ToLower(path)
-	for name, fields := range entities {
+	lower := strings.ToLower(routePathOnly(path))
+	names := make([]string, 0, len(entities))
+	for name := range entities {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if len(names[i]) != len(names[j]) {
+			return len(names[i]) > len(names[j])
+		}
+		return names[i] < names[j]
+	})
+	for _, name := range names {
 		if strings.Contains(lower, "/"+name) || strings.Contains(lower, "/"+name+"s") {
-			return name, fields
+			return name, entities[name]
 		}
 	}
 	return "", nil
 }
 
 func inferPageKind(path, title string, layouts []string) string {
-	lpath := strings.ToLower(path)
+	lpath := strings.ToLower(routePathOnly(path))
 	ltitle := strings.ToLower(title)
 	for _, l := range layouts {
 		ll := strings.ToLower(l)
@@ -460,13 +471,28 @@ func inferPageKind(path, title string, layouts []string) string {
 	}
 }
 
+func routePathOnly(p string) string {
+	path, _, _ := strings.Cut(normalizeRoutePath(p), "?")
+	return path
+}
+
 func normalizeRoutePath(p string) string {
 	p = strings.TrimSpace(p)
 	if p == "" {
 		return "/"
 	}
-	if u, err := url.Parse(p); err == nil && u.Path != "" {
-		p = u.Path
+	if u, err := url.Parse(p); err == nil && (u.Path != "" || u.RawQuery != "") {
+		path := u.Path
+		if path == "" {
+			path = "/"
+		}
+		if !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
+		if u.RawQuery != "" {
+			return path + "?" + u.RawQuery
+		}
+		return path
 	}
 	if !strings.HasPrefix(p, "/") {
 		p = "/" + p

@@ -106,7 +106,7 @@ func buildUIRunConfig(opts uiArgs) uiaudit.RunConfig {
 		ProbeMutations:    opts.probeMutations,
 		ScreenshotDir:     opts.screenshots,
 		LocalNeural:       localNeural,
-		DisableS1:         strings.EqualFold(opts.model, "off"),
+		DisableS1:         isDisabledModelSpec(opts.model),
 		BYOLLM:            byoLLM,
 		BaselinePath:      opts.baseline,
 		WriteBaselinePath: opts.writeBaseline,

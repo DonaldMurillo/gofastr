@@ -168,9 +168,21 @@ func installModelArtifact(srcFile, srcURL, dest, wantSHA string, forCode bool) (
 	return auditgguf.InstallFromURL(context.Background(), srcURL, dest, wantSHA)
 }
 
-func isExplicitModelPath(spec string) bool {
+func isDisabledModelSpec(spec string) bool {
 	switch strings.ToLower(strings.TrimSpace(spec)) {
-	case "", "auto", "gguf", "local", "off", "none", "false", "0":
+	case "off", "none", "false", "0":
+		return true
+	default:
+		return false
+	}
+}
+
+func isExplicitModelPath(spec string) bool {
+	if isDisabledModelSpec(spec) {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(spec)) {
+	case "", "auto", "gguf", "local":
 		return false
 	default:
 		return true

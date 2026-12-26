@@ -78,3 +78,16 @@ func TestRunAuditUIHelpAndValidationExits(t *testing.T) {
 		t.Fatalf("audit ui with nonexistent explicit --model exit = %d, want 2", code)
 	}
 }
+
+func TestBuildUIRunConfigDisablesS1ForAllDisableAliases(t *testing.T) {
+	for _, alias := range []string{"off", "none", "false", "0", "NONE"} {
+		cfg := buildUIRunConfig(uiArgs{baseURL: "http://127.0.0.1:8080", model: alias})
+		if !cfg.DisableS1 {
+			t.Errorf("buildUIRunConfig(--model %q): DisableS1 = false, want true", alias)
+		}
+	}
+	cfgAuto := buildUIRunConfig(uiArgs{baseURL: "http://127.0.0.1:8080", model: "auto"})
+	if cfgAuto.DisableS1 {
+		t.Error("buildUIRunConfig(--model auto): DisableS1 = true, want false")
+	}
+}

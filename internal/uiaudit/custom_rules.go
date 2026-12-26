@@ -665,7 +665,7 @@ func (r DeclarativeRule) matchesScope(route, viewport, scheme string) bool {
 }
 
 func matchesAnyRoutePattern(route string, patterns []string) bool {
-	norm := normalizeRoutePath(route)
+	norm := routePathOnly(route)
 	for _, pat := range patterns {
 		if matchesSingleRoutePattern(norm, strings.TrimSpace(pat)) {
 			return true
