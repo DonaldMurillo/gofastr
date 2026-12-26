@@ -184,7 +184,8 @@ func (s configSite) indirectTenantWrapper(reg *ast.CallExpr, name string) bool {
 	if !ok || method != "Entity" {
 		return false
 	}
-	for _, w := range s.packageWrappers() {
+	pkg := s.wrapperPackage()
+	for _, w := range pkg.wrappers {
 		if w.lookup.literal && w.lookup.name != name {
 			continue
 		}
@@ -194,7 +195,7 @@ func (s configSite) indirectTenantWrapper(reg *ast.CallExpr, name string) bool {
 			}
 			continue
 		}
-		if w.mayWrap(s.decl, reg.End(), app.Name, name) {
+		if w.mayWrap(s.decl, reg.End(), app.Name, name) || w.sharedCaller(pkg, s.decl, app.Name, name) {
 			return true
 		}
 	}
@@ -205,33 +206,45 @@ func (l tenantLookup) sameApp(decl ast.Decl, app string, after token.Pos) bool {
 	return l.app == app && l.pos > after && !changesApp(decl, app, after, l.pos)
 }
 
-func (s configSite) packageWrappers() []indirectWrapper {
+type tenantPackage struct {
+	wrappers  []indirectWrapper
+	functions []*ast.FuncDecl
+}
+
+func (s configSite) wrapperPackage() *tenantPackage {
 	type packageKey struct{ dir, name string }
 	byPackage := s.pass.Memo("analyzers.tenantWrappers", func() any {
-		out := map[packageKey][]indirectWrapper{}
+		out := map[packageKey]*tenantPackage{}
 		for _, f := range s.pass.AppFiles() {
 			file, ok := s.pass.AST(f.Rel)
-			if !ok || !importsAny(file, "framework", "framework/tenant") {
+			if !ok {
 				continue
 			}
 			key := packageKey{path.Dir(f.Rel), file.Name.Name}
-			out[key] = append(out[key], fileWrappers(file)...)
+			if out[key] == nil {
+				out[key] = &tenantPackage{}
+			}
+			out[key].indexFile(file)
 		}
 		return out
-	}).(map[packageKey][]indirectWrapper)
+	}).(map[packageKey]*tenantPackage)
 	return byPackage[packageKey{path.Dir(s.file), s.fileAST.Name.Name}]
 }
 
-func fileWrappers(file *ast.File) []indirectWrapper {
-	var out []indirectWrapper
+func (pkg *tenantPackage) indexFile(file *ast.File) {
 	site := configSite{aliases: importAliases(file)}
+	canWrap := importsAny(file, "framework", "framework/tenant")
 	for _, decl := range file.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		pkg.functions = append(pkg.functions, fn)
+		if canWrap {
 			site.decl = fn
-			out = append(out, site.functionWrappers(fn)...)
+			pkg.wrappers = append(pkg.wrappers, site.functionWrappers(fn)...)
 		}
 	}
-	return out
 }
 
 func (s configSite) functionWrappers(fn *ast.FuncDecl) []indirectWrapper {
@@ -258,30 +271,62 @@ func (s configSite) functionWrappers(fn *ast.FuncDecl) []indirectWrapper {
 	return out
 }
 
-func (w indirectWrapper) mayWrap(decl ast.Decl, after token.Pos, app, name string) bool {
-	if w.lookup.app != "" && changesApp(w.fn, w.lookup.app, w.fn.Pos(), w.lookup.pos) {
+// A wrapper in a second setup function only affects a registration if a
+// caller passes the same app through both functions in that order.
+func (w indirectWrapper) sharedCaller(pkg *tenantPackage, decl ast.Decl, app, name string) bool {
+	reg, ok := decl.(*ast.FuncDecl)
+	if !ok || reg.Recv != nil || w.fn.Recv != nil || w.param < 0 {
 		return false
 	}
-	if w.param < 0 || w.fn.Recv != nil {
-		return w.lookup.app == app
+	param := ecParamIndex(reg, app)
+	if param < 0 {
+		return false
 	}
-	called := false
-	for n := range ast.Preorder(decl) {
+	for _, caller := range pkg.functions {
+		if w.calledAfterRegistration(caller, reg, param, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w indirectWrapper) calledAfterRegistration(caller, reg *ast.FuncDecl, param int, name string) bool {
+	for n := range ast.Preorder(caller) {
 		call, ok := n.(*ast.CallExpr)
-		if !ok || !isIdentNamed(call.Fun, w.fn.Name.Name) || len(call.Args) <= w.param {
+		if !ok || !unshadowedCall(caller, call, reg.Name.Name) || len(call.Args) <= param {
 			continue
 		}
-		called = true
-		if _, shadow := localEntityValue(decl, call.Fun.(*ast.Ident)); shadow || call.Pos() < after {
+		app, ok := unparen(call.Args[param]).(*ast.Ident)
+		if ok && w.mayWrap(caller, call.End(), app.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func unshadowedCall(decl ast.Decl, call *ast.CallExpr, name string) bool {
+	id, ok := unparen(call.Fun).(*ast.Ident)
+	if !ok || id.Name != name {
+		return false
+	}
+	_, shadow := localEntityValue(decl, id)
+	return !shadow
+}
+
+func (w indirectWrapper) mayWrap(decl ast.Decl, after token.Pos, app, name string) bool {
+	if w.fn.Recv != nil || w.param < 0 || w.lookup.app != "" && changesApp(w.fn, w.lookup.app, w.fn.Pos(), w.lookup.pos) {
+		return false
+	}
+	for n := range ast.Preorder(decl) {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || call.Pos() < after || len(call.Args) <= w.param || !unshadowedCall(decl, call, w.fn.Name.Name) {
 			continue
 		}
 		if w.matchesArgument(decl, unparen(call.Args[w.param]), after, app, name) {
 			return true
 		}
 	}
-	// Registration and wrapping may be separate setup functions invoked
-	// by their caller. Only a registry lookup can link them in that case.
-	return !called && w.lookup.app != ""
+	return false
 }
 
 func (w indirectWrapper) matchesArgument(decl ast.Decl, arg ast.Expr, after token.Pos, app, name string) bool {

@@ -107,8 +107,9 @@ ui_audit:
 For each matching `prompt` rule the provider receives a separate request. It
 can return `PASS:` or a single `ISSUE:` with that rule's exact ID and a
 provided node slot or `none`. The auditor rejects a different rule ID or
-an unknown slot. Custom providers implement `AuditCustomRule` to handle
-these requests separately from built-in layout checks.
+an unknown slot. Providers can implement `AuditCustomRule` to handle these
+requests separately. Providers with only `AuditLayout` receive the complete
+custom instructions and masked layout together.
 
 Supported declarative assertions (`assert:`): `must_exist`, `forbid`,
 `min_count`, `max_count`, `above_fold`, `max_y_px`, `min_width_px`,

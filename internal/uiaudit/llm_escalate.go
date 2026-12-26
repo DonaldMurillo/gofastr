@@ -89,8 +89,17 @@ func (a *BYOLLMAuditor) AuditLayout(ctx context.Context, prompt string, snap *Pa
 
 // AuditCustomRule asks for a single decision using only the project's rule ID.
 func (a *BYOLLMAuditor) AuditCustomRule(ctx context.Context, rule DeclarativeRule, prompt string, snap *PageSnapshot) (NeuralAuditResult, error) {
-	system := fmt.Sprintf("Evaluate only the supplied project rule against the masked layout. Reply with exactly one of:\nPASS: <short reason>\nISSUE: rule=%s node=<$NODEk|none> severity=%s reason=<short reason>\nUse only provided node slots or none.", rule.ID, rule.Severity)
-	return a.auditPrompt(ctx, system, rule.Prompt+"\n\n"+prompt, snap)
+	system, user := customRulePrompts(rule, prompt)
+	return a.auditPrompt(ctx, system, user, snap)
+}
+
+func customRulePrompts(rule DeclarativeRule, prompt string) (system, user string) {
+	system = fmt.Sprintf(`Evaluate only the supplied project rule against the masked layout.
+Reply with exactly one of:
+PASS: <short reason>
+ISSUE: rule=%s node=<$NODEk|none> severity=%s reason=<short reason>
+Use only provided node slots or none.`, rule.ID, rule.Severity)
+	return system, rule.Prompt + "\n\n" + prompt
 }
 
 func (a *BYOLLMAuditor) auditPrompt(ctx context.Context, system, userPrompt string, snap *PageSnapshot) (NeuralAuditResult, error) {

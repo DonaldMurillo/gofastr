@@ -465,3 +465,21 @@ func TestCustomPromptProviderInstructions(t *testing.T) {
 		})
 	}
 }
+
+type layoutOnlyProvider struct{ prompt string }
+
+func (p *layoutOnlyProvider) AuditLayout(_ context.Context, prompt string, _ *uiaudit.PageSnapshot) (uiaudit.NeuralAuditResult, error) {
+	p.prompt = prompt
+	return uiaudit.NeuralAuditResult{RawText: "ISSUE: rule=custom.clarity node=none severity=low reason=unclear"}, nil
+}
+
+func TestCustomPromptLayoutOnlyProvider(t *testing.T) {
+	provider := &layoutOnlyProvider{}
+	rs := &uiaudit.RuleSetConfig{Rules: []uiaudit.DeclarativeRule{{ID: "custom.clarity", Prompt: "Check clarity", Severity: "low"}}}
+	node := uiaudit.EvaluateSnapshot(context.Background(), &uiaudit.PageSnapshot{}, nil, uiaudit.RunConfig{
+		RuleSet: rs, DisableS1: true, DisableTaste: true, BYOLLM: provider,
+	})
+	if !strings.Contains(provider.prompt, "rule=custom.clarity") || !strings.Contains(provider.prompt, "Check clarity") || len(node.Findings) != 1 {
+		t.Fatalf("provider got %q, findings %+v", provider.prompt, node.Findings)
+	}
+}
