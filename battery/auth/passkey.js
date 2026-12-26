@@ -6,6 +6,8 @@
 //
 //   data-passkey-login="<auth base>"     sign in, then go where the
 //                                        server says
+//   data-passkey-next="<path>"           on either: the page to go to
+//                                        after, when the server allows it
 //   data-passkey-autofill="<auth base>"  on the username field: offer
 //                                        the device's passkeys in its
 //                                        autofill list (conditional UI)
@@ -27,8 +29,7 @@
   // battery/auth), so a toast speaks the reader's language.
   const say = function (k, en, p) { return typeof NS.say === 'function' ? NS.say(k, en, p) : en; };
 
-  const KINDS = ['login', 'autofill'];
-  const SEL = KINDS.map(function (k) { return '[data-passkey-' + k + ']'; }).join(', ');
+  const SEL = '[data-passkey-login],[data-passkey-autofill]';
   // An auth base is a same-origin path: "/auth", "/api/auth". Anything
   // else leaves the element inert, so injected markup cannot aim a
   // ceremony at another origin.
@@ -178,12 +179,12 @@
     while (ceremonies) await chain;
   }
 
-  async function signIn(base, conditional, input) {
+  async function signIn(base, conditional, el) {
     const opts = await post(base + '/passkey/login/options' + (conditional ? '?autofill=1' : ''), {});
     const pk = opts.publicKey;
     // The page may have moved on, or a ceremony started, while the
     // options were on their way.
-    if (conditional && (ceremonies || leaving || field !== input || !input.isConnected)) throw withdrawn();
+    if (conditional && (ceremonies || leaving || field !== el || !el.isConnected)) throw withdrawn();
     const req = { publicKey: requestOptions(pk) };
     let renew = 0;
     if (conditional) {
@@ -206,8 +207,9 @@
     const body = assertionBody(cred);
     let out;
     try {
-      // Until this answers, no other sign-in starts.
-      const sent = post(base + '/passkey/login', body);
+      // Until this answers, no other sign-in starts. The server takes
+      // only a next of its own origin.
+      const sent = post(base + '/passkey/login?next=' + encodeURIComponent(el.getAttribute('data-passkey-next') || ''), body);
       out = await (conditional ? hold(sent) : sent);
     } catch (err) {
       // The server holds no such passkey: tell the password manager, so
@@ -294,7 +296,7 @@
     el.hidden = false;
     el.addEventListener('click', function (e) {
       e.preventDefault();
-      run(el, kind, function () { return signIn(base, false); });
+      run(el, kind, function () { return signIn(base, false, el); });
     });
   }
 

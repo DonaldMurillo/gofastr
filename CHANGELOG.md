@@ -27,6 +27,14 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Require a passkey for the accounts you name.** `PasskeyConfig.RequiredFor`
+  leaves a password, magic link, emailed code or OAuth sign-in of those accounts
+  pending at `TwoFactorURL` until a passkey finishes it. The first one is added
+  there, the last one cannot be removed, and a password reset keeps them. Magic
+  links and emailed codes now add `?next=` when they send a sign-in to
+  `TwoFactorURL`, the authenticator-app page included. See
+  [Requiring a passkey](framework/docs/content/auth.md#requiring-a-passkey).
+
 - **Choose how the admin shows times.** The account page has a time zone
   (this browser, UTC or the app's) and a 12- or 24-hour clock, kept in that
   browser. `admin.Config.Time` and `telemetryui.Config.Time` set the default.
