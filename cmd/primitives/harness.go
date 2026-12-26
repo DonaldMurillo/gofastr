@@ -263,34 +263,58 @@ func runGoGroupCheck(ctx context.Context, args []string, groups []packageGroup) 
 
 var (
 	goCommandWaitDelay = 10 * time.Second
-	goEnvTmpDirOnce    sync.Once
+	goEnvTmpDirMu      sync.Mutex
+	goEnvTmpDirCached  bool
 	goEnvTmpDirVal     string
 )
+
+func cachedGoEnvTmpDir() (string, bool) {
+	goEnvTmpDirMu.Lock()
+	defer goEnvTmpDirMu.Unlock()
+	return goEnvTmpDirVal, goEnvTmpDirCached
+}
+
+func storeGoEnvTmpDir(v string) {
+	goEnvTmpDirMu.Lock()
+	defer goEnvTmpDirMu.Unlock()
+	goEnvTmpDirVal = v
+	goEnvTmpDirCached = true
+}
 
 func goTmpBase(ctx context.Context, dir string) string {
 	if v := os.Getenv("GOTMPDIR"); v != "" {
 		return v
 	}
 	if os.Getenv("GOENV") != "" {
-		return readGoEnvTmpDir(ctx, dir)
+		v, err := readGoEnvTmpDir(ctx, dir)
+		if err != nil {
+			return ""
+		}
+		return v
 	}
-	goEnvTmpDirOnce.Do(func() {
-		goEnvTmpDirVal = readGoEnvTmpDir(context.Background(), dir)
-	})
-	return goEnvTmpDirVal
+	if v, ok := cachedGoEnvTmpDir(); ok {
+		return v
+	}
+	v, err := readGoEnvTmpDir(context.Background(), dir)
+	if err != nil {
+		return ""
+	}
+	storeGoEnvTmpDir(v)
+	return v
 }
 
-func readGoEnvTmpDir(ctx context.Context, dir string) string {
+func readGoEnvTmpDir(ctx context.Context, dir string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, "go", "env", "GOTMPDIR")
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local")
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(out)), nil
 }
 
 func runGoCommand(ctx context.Context, dir string, args ...string) (string, error) {
