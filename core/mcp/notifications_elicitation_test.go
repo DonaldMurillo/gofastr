@@ -654,37 +654,40 @@ func TestTenantChangeClosesStream(t *testing.T) {
 	}
 }
 
+func checkSSEGlobalBound(t *testing.T, perCallerCap int) {
+	t.Helper()
+	s := NewServer()
+	s.SetSSESeatCap(perCallerCap)
+	var first *sseSubscriber
+	for i := range 1024 {
+		sub, ok := s.addSSESubscriber(context.Background(), fmt.Sprintf("2001:db8::%x", i))
+		if !ok {
+			t.Fatalf("subscriber %d rejected before limit", i)
+		}
+		if first == nil {
+			first = sub
+		}
+	}
+	if _, ok := s.addSSESubscriber(context.Background(), "one-more-host"); ok {
+		t.Fatal("exceeded global subscriber bound")
+	}
+	req := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	req.Header.Set("Accept", "text/event-stream")
+	req.RemoteAddr = "[2001:db8:1::1]:1234"
+	rec := httptest.NewRecorder()
+	s.ServeSSE("/mcp").ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("wire status=%d want 429", rec.Code)
+	}
+	s.removeSSESubscriber(first)
+	if _, ok := s.addSSESubscriber(context.Background(), "replacement-host"); !ok {
+		t.Fatal("released capacity not reusable")
+	}
+}
+
 func TestSSEGlobalSubscriberBound(t *testing.T) {
 	for _, perCallerCap := range []int{0, -1} {
-		t.Run(fmt.Sprint(perCallerCap), func(t *testing.T) {
-			s := NewServer()
-			s.SetSSESeatCap(perCallerCap)
-			var first *sseSubscriber
-			for i := range 1024 {
-				sub, ok := s.addSSESubscriber(context.Background(), fmt.Sprintf("2001:db8::%x", i))
-				if !ok {
-					t.Fatalf("subscriber %d rejected before limit", i)
-				}
-				if first == nil {
-					first = sub
-				}
-			}
-			if _, ok := s.addSSESubscriber(context.Background(), "one-more-host"); ok {
-				t.Fatal("exceeded global subscriber bound")
-			}
-			req := httptest.NewRequest(http.MethodGet, "/mcp", nil)
-			req.Header.Set("Accept", "text/event-stream")
-			req.RemoteAddr = "[2001:db8:1::1]:1234"
-			rec := httptest.NewRecorder()
-			s.ServeSSE("/mcp").ServeHTTP(rec, req)
-			if rec.Code != http.StatusTooManyRequests {
-				t.Fatalf("wire status=%d want 429", rec.Code)
-			}
-			s.removeSSESubscriber(first)
-			if _, ok := s.addSSESubscriber(context.Background(), "replacement-host"); !ok {
-				t.Fatal("released capacity not reusable")
-			}
-		})
+		t.Run(fmt.Sprint(perCallerCap), func(t *testing.T) { checkSSEGlobalBound(t, perCallerCap) })
 	}
 }
 

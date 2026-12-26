@@ -128,24 +128,37 @@ func TestParamsDecodeErrorsNameNoGoTypes(t *testing.T) {
 	}
 }
 
+func checkDupToolCall(t *testing.T) {
+	s, targetRan := NewServer(), false
+	for _, n := range []string{"t_open", "t_target"} {
+		name := n
+		if err := s.RegisterTool(name, "d", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) {
+			targetRan = targetRan || name == "t_target"
+			return "ok", nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw := `{"name":"t_open","name":"t_target","arguments":{}}`
+	expectRefusedParams(t, "tools/call", raw, callRawParams(s, "tools/call", raw))
+	if targetRan {
+		t.Error("SECURITY: [param-ambiguity] tools/call executed duplicate target")
+	}
+}
+
+func checkDupResourceURI(t *testing.T, method string) {
+	s, openRan, secretRan := NewServer(), false, false
+	regStatic(t, s, "ui://open/x", &openRan)
+	regStatic(t, s, "ui://secret/x", &secretRan)
+	raw := `{"uri":"ui://open/x","uri":"ui://secret/x"}`
+	expectRefusedParams(t, method, raw, callRawParams(s, method, raw))
+	if secretRan {
+		t.Errorf("SECURITY: [param-ambiguity] %s read duplicate secret uri", method)
+	}
+}
+
 func TestParamsDuplicateKeysRefused(t *testing.T) {
-	t.Run("tools/call duplicate name", func(t *testing.T) {
-		s, targetRan := NewServer(), false
-		for _, n := range []string{"t_open", "t_target"} {
-			name := n
-			if err := s.RegisterTool(name, "d", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) {
-				targetRan = targetRan || name == "t_target"
-				return "ok", nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		raw := `{"name":"t_open","name":"t_target","arguments":{}}`
-		expectRefusedParams(t, "tools/call", raw, callRawParams(s, "tools/call", raw))
-		if targetRan {
-			t.Error("SECURITY: [param-ambiguity] tools/call executed duplicate target")
-		}
-	})
+	t.Run("tools/call duplicate name", checkDupToolCall)
 	t.Run("tools/call case-folded name", func(t *testing.T) {
 		s := NewServer()
 		_ = s.RegisterTool("t_open", "d", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ok", nil })
@@ -166,16 +179,7 @@ func TestParamsDuplicateKeysRefused(t *testing.T) {
 		}
 	})
 	for _, method := range []string{"resources/read", "resources/subscribe", "resources/unsubscribe"} {
-		t.Run(method+" duplicate uri", func(t *testing.T) {
-			s, openRan, secretRan := NewServer(), false, false
-			regStatic(t, s, "ui://open/x", &openRan)
-			regStatic(t, s, "ui://secret/x", &secretRan)
-			raw := `{"uri":"ui://open/x","uri":"ui://secret/x"}`
-			expectRefusedParams(t, method, raw, callRawParams(s, method, raw))
-			if secretRan {
-				t.Errorf("SECURITY: [param-ambiguity] %s read duplicate secret uri", method)
-			}
-		})
+		t.Run(method+" duplicate uri", func(t *testing.T) { checkDupResourceURI(t, method) })
 	}
 	t.Run("tools/list duplicate cursor", func(t *testing.T) {
 		s := NewServer()
