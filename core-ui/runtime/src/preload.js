@@ -148,9 +148,11 @@
         // decode stays as sent. Raw, it never matched a live slot.
         let layer = r.headers.get('X-Gofastr-Swap') || '';
         try { layer = decodeURIComponent(layer); } catch (_) {}
+        if (layer === '!reload') return null;
         // Counted from the headers, so the body's transfer time does
         // not stretch the session past its end.
         const until = untilFor(r);
+        const vt = r.headers.get('X-Gofastr-Transition') || '';
         return r.text().then((html) => ({
           html,
           title: NS._title(r),
@@ -158,6 +160,7 @@
           // An envelope body parses at apply time (nav owns the
           // parser); the flag tells it which shape it holds.
           envelope: r.headers.get('X-Gofastr-Envelope') === '2',
+          vt,
           at: Date.now(),
           // The seconds the session has left (uihost); painted after
           // that, the page's islands and actions would answer 401.

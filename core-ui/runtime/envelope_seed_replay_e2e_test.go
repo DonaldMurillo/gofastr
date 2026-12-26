@@ -1,6 +1,7 @@
 package runtime_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -27,7 +28,7 @@ func envelopeSeedServer(t *testing.T) *httptest.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	routes := `[{"path":"/","layouts":["l:site"]},{"path":"/a","layouts":["l:site"]},{"path":"/prototype","layouts":["l:site"]},{"path":"/s","layouts":["l:site"]},{"path":"/f","layouts":["l:site"]},{"path":"/c","layouts":["l:other"]},{"path":"/c2","layouts":["l:other"]}]`
+	routes := `[{"path":"/","layouts":["l:site"]},{"path":"/a","layouts":["l:site"]},{"path":"/prototype","layouts":["l:site"]},{"path":"/prototype-page","layouts":["l:site"]},{"path":"/s","layouts":["l:site"]},{"path":"/f","layouts":["l:site"]},{"path":"/c","layouts":["l:other"]},{"path":"/c2","layouts":["l:other"]}]`
 	doc := func(seed, body string) string {
 		return `<!doctype html><html lang="en"><head><title>seed</title>` +
 			`<script type="application/json" id="gofastr-routes">` + routes + `</script>` +
@@ -37,7 +38,7 @@ func envelopeSeedServer(t *testing.T) *httptest.Server {
 	}
 	site := func(inner string) string {
 		return `<div data-cui-layout="site" data-cui-layout-key="l:site">` +
-			`<nav><a id="goA" href="/a">A</a><a id="goPrototype" href="/prototype">Prototype names</a><a id="goS" href="/s">S</a><a id="goC" href="/c">C</a><a id="goF" href="/f">F</a></nav>` +
+			`<nav><a id="goA" href="/a">A</a><a id="goPrototype" href="/prototype">Prototype names</a><a id="goPrototypePage" href="/prototype-page">Prototype page</a><a id="goS" href="/s">S</a><a id="goC" href="/c">C</a><a id="goF" href="/f">F</a></nav>` +
 			`<div data-cui-outlet="l:site#side" id="side">SIDE</div>` +
 			`<main role="main" tabindex="-1" data-cui-layout-slot="l:site" id="main">` + inner + `</main></div>`
 	}
@@ -91,6 +92,9 @@ func envelopeSeedServer(t *testing.T) *httptest.Server {
 			if req.URL.Path == "/prototype" {
 				fmt.Fprint(w, `<script type="application/json" id="gofastr-signals-partial">{"p":{"quantity":3},"g":{"newGlobal":7,"toString":11,"valueOf":12}}</script>`+
 					`<template data-cui-fill="l:site">`+prototype+`</template>`)
+			} else if req.URL.Path == "/prototype-page" {
+				fmt.Fprint(w, `<script type="application/json" id="gofastr-signals-partial">{"p":{"quantity":3,"toString":21,"valueOf":22},"g":{}}</script>`+
+					`<template data-cui-fill="l:site"><p id="screen-prototype-page"><span data-cui-signal="toString">21</span><span data-cui-signal="valueOf">22</span></p></template>`)
 			} else if req.URL.Path == "/a" {
 				fmt.Fprint(w, `<script type="application/json" id="gofastr-signals-partial">{"p":{"quantity":10},"g":{"cart":0}}</script>`+
 					`<template data-cui-fill="l:site">`+screenA+`</template>`)
@@ -264,6 +268,34 @@ func TestEnvelopeSeedsPrototypeNamedGlobals(t *testing.T) {
 				t.Errorf("%s %s: value=%q text=%q own=%v global=%v, want %q and an own global slot", stage.name, row.Name, row.Value, row.Text, row.Own, row.Global, want)
 			}
 		}
+	}
+	assertEnvelopePagePrototypeKeys(t, ctx, srv.URL)
+}
+
+func assertEnvelopePagePrototypeKeys(t *testing.T, ctx context.Context, baseURL string) {
+	t.Helper()
+	// Verify page-scoped ("p") prototype-named keys on a fresh document where
+	// _signals has no own toString/valueOf slots yet: applyPartialSeed must
+	// create own slots without polluting Object.prototype.
+	var pageProtoClean bool
+	var pageToString, pageValueOf string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(baseURL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
+		chromedp.Click(chromedp.ID(`goPrototypePage`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-prototype-page`)),
+		chromedp.Poll[chromedp.Void](`Boolean(window.__gofastr?._navHooks?.envelope)`),
+		chromedptest.EvalInto(`Object.prototype.toString.value === undefined && Object.prototype.valueOf.value === undefined`, &pageProtoClean),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('toString'))`, &pageToString),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('valueOf'))`, &pageValueOf),
+	); err != nil {
+		t.Fatalf("chromedp (page-scoped prototype keys): %v", err)
+	}
+	if !pageProtoClean {
+		t.Errorf("SECURITY: [runtime] applyPartialSeed polluted Object.prototype.toString.value or Object.prototype.valueOf.value")
+	}
+	if pageToString != "21" || pageValueOf != "22" {
+		t.Errorf("page-scoped prototype signals = (%q, %q), want (\"21\", \"22\")", pageToString, pageValueOf)
 	}
 }
 
