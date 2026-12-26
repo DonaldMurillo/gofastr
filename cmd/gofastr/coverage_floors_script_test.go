@@ -103,3 +103,28 @@ echo 'ok package coverage: 100.0% of statements'
 		t.Errorf("coverage checks stopped after missing measurement: %s", output)
 	}
 }
+
+//gofastr:test-reads scripts/coverage-floors.sh
+func TestCoverageUsesPreparedScope(t *testing.T) {
+	t.Parallel()
+	bash := findCoverageBash(t)
+	dir := t.TempDir()
+	profile := filepath.Join(dir, "cover.out")
+	scope := filepath.Join(dir, "affected.txt")
+	writeFixture(t, profile, "mode: set\ngithub.com/DonaldMurillo/gofastr/battery/admin/admin.go:1.1,2.2 1 1\n")
+	check := func(wantSuccess bool, diagnostic string) {
+		t.Helper()
+		cmd := exec.Command(bash, "scripts/coverage-floors.sh", "--affected-file", scope)
+		cmd.Dir = filepath.Join("..", "..")
+		cmd.Env = append(os.Environ(), "GOFASTR_TEST_ALL=0", "COVERPROFILE="+profile)
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != wantSuccess || !strings.Contains(string(out), diagnostic) {
+			t.Fatalf("prepared coverage check returned %v, want success=%t and %q: %s", err, wantSuccess, diagnostic, out)
+		}
+	}
+	check(false, "affected.txt")
+	writeFixture(t, scope, "./battery/admin\n")
+	check(true, "ok    ./battery/admin/")
+	writeFixture(t, scope, "./battery/admin\n./battery/auth\n")
+	check(false, "FAIL  ./battery/auth/ — affected, but no statements")
+}
